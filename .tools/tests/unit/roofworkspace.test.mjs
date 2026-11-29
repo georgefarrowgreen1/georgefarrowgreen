@@ -124,8 +124,8 @@ test('native Atlas: a reviewed first-party pane with bounded routes, lazy public
     assert.ok(!sw.files.includes(path) && !osFiles.includes(path), path + ' is loaded on demand, outside shell startup');
   }
   const graph = await staticGraph('atlas'), closure = await lazyClosure('atlas', graph);
-  const shared = ['/roof/sheet.js', '/roof/ui.js', '/roof/toast.js'];
-  assert.deepEqual(graph.filter(path => !ATLAS_FILES.includes(path)).sort(), [...shared].sort(), 'only the three existing shell primitives accompany the Atlas graph');
+  const shared = ['/roof/router.js', '/roof/sheet.js', '/roof/ui.js', '/roof/toast.js'];
+  assert.deepEqual(graph.filter(path => !ATLAS_FILES.includes(path)).sort(), [...shared].sort(), 'only the reviewed shared shell modules accompany the Atlas graph');
   for (const path of shared) assert.ok(sw.files.includes(path), path + ' is already retained by the shared shell');
   for (const path of ATLAS_LAZY) assert.ok(!graph.includes(path), path + ' is not a first-open dependency');
   assert.ok(closure.every(path => files.includes(path)), 'every lazy import is in the declared public graph');
