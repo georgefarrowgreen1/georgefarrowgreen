@@ -9,7 +9,7 @@
 // roof map, and skip (/chats/in/…, any /chats/ address with ?engine): with the IFL beside from before stage 3, skipped.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ROOF, roofSkip, hasRideWatch, hasFollowThrough } from './fixtures/roof.mjs';
+import { ROOF, roofSkip, hasRideWatch, hasFollowThrough, hasUnifiedAtlas } from './fixtures/roof.mjs';
 
 const R = roofSkip ? null : await import(new URL('router.js', ROOF));
 const skip = roofSkip;
@@ -201,13 +201,14 @@ test('stages 2–4: REGISTRY’s Markets, Fitness and Mail exactly; link, stay a
 test('native Atlas: the complete descriptor, sections and retained object routes are explicit', { skip: atlasCase }, () => {
   assert.deepEqual(JSON.parse(JSON.stringify(R.REGISTRY.atlas)), {
     app: 'atlas', name: 'Atlas', icon: '/atlas.svg', path: '/atlas/', entry: '/atlas/roof/module.js', connector: '/atlas/roof/connector.js',
-    css: ['/atlas/assets/style.css'], sections: [['conversations', 'Conversations'], ['tasks', 'Tasks'], ['environments', 'Environments'], ['briefs', 'Briefs'], ['settings', 'Settings']],
-    aliases: { new: 'conversations', ...(hasRunLinks ? { runs: 'conversations' } : {}), ...(hasRideWatch ? { 'ride-watch': 'conversations' } : {}), ...(hasFollowThrough ? { 'follow-through': 'briefs' } : {}) },
-    stay: ['conversations', 'tasks', 'briefs', ...(hasRunLinks ? ['runs'] : [])],
+    css: ['/atlas/assets/style.css'], sections: [['conversations', 'Conversations'], ...(hasUnifiedAtlas ? [] : [['tasks', 'Tasks'], ['environments', 'Environments'], ['briefs', 'Briefs'], ['settings', 'Settings']])],
+    aliases: { new: 'conversations', ...(hasRunLinks ? { runs: 'conversations' } : {}), ...(hasRideWatch ? { 'ride-watch': 'conversations' } : {}), ...(hasFollowThrough ? { 'follow-through': hasUnifiedAtlas ? 'conversations' : 'briefs' } : {}),
+      ...(hasUnifiedAtlas ? { tasks: 'conversations', environments: 'conversations', briefs: 'conversations', settings: 'conversations' } : {}) },
+    stay: ['conversations', 'tasks', 'briefs', ...(hasRunLinks ? ['runs'] : []), ...(hasUnifiedAtlas ? ['environments','settings'] : [])],
   });
   for (const section of ['conversations', 'tasks', 'environments', 'briefs', 'settings']) {
     const path = `/atlas/#${section}`;
-    assert.deepEqual(R.parse(path, on), { kind: 'app', app: 'atlas', section, key: section, arg: null, query: '' });
+    assert.deepEqual(R.parse(path, on), { kind: 'app', app: 'atlas', section: hasUnifiedAtlas ? 'conversations' : section, key: section, arg: null, query: '' });
     assert.equal(R.format({ kind: 'app', app: 'atlas', section, key: section }), section === 'conversations' ? '/atlas/' : path);
     assert.equal(R.parse(path, off), null);
     assert.equal(R.parse(path, { ...on, roof: { weather: true } }), null);
