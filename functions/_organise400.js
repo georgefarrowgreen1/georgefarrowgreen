@@ -72,7 +72,9 @@ export async function saveRecord(env,o,input){
 export async function getRecord(env,o,{kind:k,id:i}){const D=await organisedb(env),r=await find(D,o,kind(k),id(i));if(!r||r.deleted)fail(404,'This item is no longer available.');const value=record(r);value.linkedLabels=await Promise.all(value.links.map(async ref=>{let title=null,unavailable=false;if(['calendar','notes','people'].includes(ref.app)){const linked=await find(D,o,ref.app,ref.id);title=linked&&!linked.deleted?linked.title:null;unavailable=!title}else if(ref.app==='files'){try{const {item}=await getFile(env,o,ref.id);if(item&&!item.trashedAt)title=item.name;else unavailable=true}catch(error){if([404,410].includes(error.status))unavailable=true;else throw error}}return{...ref,...(title?{title}:{}),...(unavailable?{unavailable:true}:{})}}));return{record:value}}
 
 export async function listRecords(env,o,input={}){
- keys(input,['kind','cursor','q','limit','fromDate','toDate','from','to','related']);const k=kind(input.kind),D=await organisedb(env),q=str(input.q??'',160,'the search'),args=[o,k],where=['user_id=?1','kind=?2','deleted=0',owned],limit=input.limit===undefined?60:input.limit;
+ keys(input,['kind','cursor','q','limit','fromDate','toDate','from','to','related','projection']);const k=kind(input.kind),D=await organisedb(env),q=str(input.q??'',160,'the search'),args=[o,k],where=['user_id=?1','kind=?2','deleted=0',owned],limit=input.limit===undefined?60:input.limit;
+ const references=input.projection==='reference';
+ if(input.projection!==undefined && (!references || k!=='notes'))fail(400,'Choose a valid list projection.');
  if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail(400,'Check the page size.');
  if(input.related!==undefined){
   keys(input.related,['app','id']);
@@ -83,11 +85,16 @@ export async function listRecords(env,o,input={}){
   args.push(app,i);where.push(`EXISTS(SELECT 1 FROM json_each(json_extract(payload,'$.links')) link WHERE json_extract(link.value,'$.app')=?${args.length-1} AND json_extract(link.value,'$.id')=?${args.length})`);
  }
  if(input.fromDate!==undefined){if(k!=='calendar')fail(400,'Choose a calendar range.');const a=day(input.fromDate),b=day(input.toDate),from=stamp(input.from),to=stamp(input.to);if(b<=a||Date.parse(b)-Date.parse(a)>366*DAY||to<=from||to-from>367*DAY)fail(400,'Choose a smaller date range.');args.push(a,b,from,to);const n=args.length;where.push(`((json_extract(payload,'$.allDay')=1 AND json_extract(payload,'$.startDate')<?${n-2} AND json_extract(payload,'$.endDate')>?${n-3}) OR (json_extract(payload,'$.allDay')=0 AND json_extract(payload,'$.start')<?${n} AND json_extract(payload,'$.end')>?${n-1}))`)}
- if(q){args.push('%'+q.replace(/[\\%_]/g,c=>'\\'+c)+'%');where.push(`(title LIKE ?${args.length} ESCAPE '\\' OR json_extract(payload,'$.text') LIKE ?${args.length} ESCAPE '\\' OR json_extract(payload,'$.description') LIKE ?${args.length} ESCAPE '\\' OR json_extract(payload,'$.details') LIKE ?${args.length} ESCAPE '\\' OR json_extract(payload,'$.email') LIKE ?${args.length} ESCAPE '\\' OR json_extract(payload,'$.organisation') LIKE ?${args.length} ESCAPE '\\' OR EXISTS(SELECT 1 FROM json_each(json_extract(payload,'$.checklist')) c WHERE json_extract(c.value,'$.text') LIKE ?${args.length} ESCAPE '\\'))`)}
+ if(q){args.push('%'+q.replace(/[\\%_]/g,c=>'\\'+c)+'%');where.push(references ? `title LIKE ?${args.length} ESCAPE '\\'` : `(title LIKE ?${args.length} ESCAPE '\\' OR json_extract(payload,'$.text') LIKE ?${args.length} ESCAPE '\\' OR json_extract(payload,'$.description') LIKE ?${args.length} ESCAPE '\\' OR json_extract(payload,'$.details') LIKE ?${args.length} ESCAPE '\\' OR json_extract(payload,'$.email') LIKE ?${args.length} ESCAPE '\\' OR json_extract(payload,'$.organisation') LIKE ?${args.length} ESCAPE '\\' OR EXISTS(SELECT 1 FROM json_each(json_extract(payload,'$.checklist')) c WHERE json_extract(c.value,'$.text') LIKE ?${args.length} ESCAPE '\\'))`)}
  const chronological=k==='calendar'&&input.fromDate!==undefined,sort=chronological?"COALESCE(json_extract(payload,'$.start'),CAST(strftime('%s',json_extract(payload,'$.startDate')) AS INTEGER)*1000)":'modified',direction=chronological?'ASC':'DESC',compare=chronological?'>':'<';
  if(input.cursor){const m=/^(\d{1,16}):([a-f0-9]{32})$/.exec(input.cursor);if(!m)fail(400,'Refresh the list.');args.push(Number(m[1]),m[2]);where.push(`(${sort}${compare}?${args.length-1} OR ${sort}=?${args.length-1} AND id${compare}?${args.length})`)}
- const rows=(await D.prepare(`SELECT *,${sort} AS sort_at FROM ifl_records WHERE ${where.join(' AND ')} ORDER BY sort_at ${direction},id ${direction} LIMIT ${limit+1}`).bind(...args).all()).results,items=rows.slice(0,limit);
+ const columns=references?'id,kind,title,modified':'*';
+ const rows=(await D.prepare(`SELECT ${columns},${sort} AS sort_at FROM ifl_records WHERE ${where.join(' AND ')} ORDER BY sort_at ${direction},id ${direction} LIMIT ${limit+1}`).bind(...args).all()).results,items=rows.slice(0,limit);
 
+ if(references) return {
+  records:items.map(({id,kind,title,modified})=>({id,kind,title,updatedAt:modified})),
+  cursor:rows.length>limit?`${items.at(-1).sort_at}:${items.at(-1).id}`:null
+ };
  // Lists intentionally omit large note bodies; detail requests fetch one record.
  return{records:items.map(r=>{const v=record(r);if(q){const content=[v.text,...(v.checklist||[]).map(c=>c.text),v.description,v.details,v.email,v.organisation].filter(Boolean).join(' · '),at=content.toLocaleLowerCase().indexOf(q.toLocaleLowerCase());if(at>=0)v.matchPreview=(at>60?'…':'')+content.slice(Math.max(0,at-60),at+q.length+100)}delete v.description;delete v.details;if(k==='notes'){v.preview=v.text.slice(0,180);delete v.text;v.checkCount=v.checklist.length;v.doneCount=v.checklist.filter(x=>x.done).length;delete v.checklist;}return v}),cursor:rows.length>limit?`${items.at(-1).sort_at}:${items.at(-1).id}`:null};
 }

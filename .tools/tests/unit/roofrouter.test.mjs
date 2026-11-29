@@ -9,7 +9,7 @@
 // roof map, and skip (/chats/in/…, any /chats/ address with ?engine): with the IFL beside from before stage 3, skipped.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ROOF, roofSkip, hasRideWatch } from './fixtures/roof.mjs';
+import { ROOF, roofSkip, hasRideWatch, hasFollowThrough } from './fixtures/roof.mjs';
 
 const R = roofSkip ? null : await import(new URL('router.js', ROOF));
 const skip = roofSkip;
@@ -202,7 +202,7 @@ test('native Atlas: the complete descriptor, sections and retained object routes
   assert.deepEqual(JSON.parse(JSON.stringify(R.REGISTRY.atlas)), {
     app: 'atlas', name: 'Atlas', icon: '/atlas.svg', path: '/atlas/', entry: '/atlas/roof/module.js', connector: '/atlas/roof/connector.js',
     css: ['/atlas/assets/style.css'], sections: [['conversations', 'Conversations'], ['tasks', 'Tasks'], ['environments', 'Environments'], ['briefs', 'Briefs'], ['settings', 'Settings']],
-    aliases: { new: 'conversations', ...(hasRunLinks ? { runs: 'conversations' } : {}), ...(hasRideWatch ? { 'ride-watch': 'conversations' } : {}) },
+    aliases: { new: 'conversations', ...(hasRunLinks ? { runs: 'conversations' } : {}), ...(hasRideWatch ? { 'ride-watch': 'conversations' } : {}), ...(hasFollowThrough ? { 'follow-through': 'briefs' } : {}) },
     stay: ['conversations', 'tasks', 'briefs', ...(hasRunLinks ? ['runs'] : [])],
   });
   for (const section of ['conversations', 'tasks', 'environments', 'briefs', 'settings']) {
