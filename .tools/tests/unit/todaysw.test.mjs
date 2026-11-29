@@ -570,7 +570,7 @@ test('native Atlas: its exact code graph is cacheable without credentials; APIs 
   await keepFrom(w, { ifl: 'keep', app: 'atlas', build: '1.0.1', files }, source);
   assert.deepEqual([...w.stores.get('roof-atlas-1.0.1').keys()].sort(), [...files].sort());
   assert.ok(w.fetchInit.every(init => init.credentials === 'omit' && init.redirect === 'error'));
-  const privatePaths = [...ATLAS_RIDE_PRIVATE, '/atlas/api/session', '/atlas/api/identity', '/atlas/api/activity', '/atlas/api/chat.js', '/atlas/roof/API/private.js', '/atlas/api/conversations/context.json'];
+  const privatePaths = [...ATLAS_RIDE_PRIVATE, '/atlas/api/project-briefs', '/atlas/api/project-briefs/sources', '/atlas/api/project-briefs/reply', '/atlas/api/session', '/atlas/api/identity', '/atlas/api/activity', '/atlas/api/chat.js', '/atlas/roof/API/private.js', '/atlas/api/conversations/context.json'];
   const asked = w.asked.length;
   for (const path of [...privatePaths, '/atlas/assets/app.js?token=secret', '/atlas/', '/mail/roof/mail.js']) {
     await keepFrom(w, { ifl: 'keep', app: 'atlas', build: '1.0.2', files: [...files, path] }, source);
