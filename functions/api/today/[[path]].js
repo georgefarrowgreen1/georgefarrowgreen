@@ -10,6 +10,7 @@ import { tickAuthOk } from "../../_notify.js";
 import { HttpError, logError } from "../../_pigeon.js";
 import { reminderTick } from "../../_actiontick.js";
 import { morningTick } from "../../_todaymorning.js";
+import { rideWatchTick } from "../../_atlas-ride-watchdog.js";
 
 export async function onRequest(context) {
   const ctx = schemaContext(context);
@@ -21,8 +22,12 @@ export async function onRequest(context) {
     // (what Markets fetches for everyone is written down after the answer's gone, and the dividends it asks for in the
     // background aren't dropped: its waitUntil, carried with the environment, as Markets' own router does)
     const use={...env,waitUntil:p=>ctx.waitUntil(p)},t=Date.now();
-    const [morning,reminders]=await Promise.all([morningTick(use,t),reminderTick(use,t).catch(e=>{console.error("reminder tick",e?.message);return {error:true}})]);
-    return json({...morning,reminders});
+    const [morning,reminders,rides]=await Promise.all([
+      morningTick(use,t),reminderTick(use,t).catch(e=>{console.error("reminder tick",e?.message);return {error:true}}),
+      rideWatchTick(use,t).catch(()=>({errors:1})),
+    ]);
+    if (rides.errors) console.error("Atlas ride watch could not complete a check.");
+    return json({...morning,reminders,rides});
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
     const code = await logError(env, "today tick", e);

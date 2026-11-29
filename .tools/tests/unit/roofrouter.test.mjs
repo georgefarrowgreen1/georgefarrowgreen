@@ -9,7 +9,7 @@
 // roof map, and skip (/chats/in/…, any /chats/ address with ?engine): with the IFL beside from before stage 3, skipped.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ROOF, roofSkip } from './fixtures/roof.mjs';
+import { ROOF, roofSkip, hasRideWatch } from './fixtures/roof.mjs';
 
 const R = roofSkip ? null : await import(new URL('router.js', ROOF));
 const skip = roofSkip;
@@ -202,7 +202,7 @@ test('native Atlas: the complete descriptor, sections and retained object routes
   assert.deepEqual(JSON.parse(JSON.stringify(R.REGISTRY.atlas)), {
     app: 'atlas', name: 'Atlas', path: '/atlas/', entry: '/atlas/roof/module.js', connector: '/atlas/roof/connector.js',
     css: ['/atlas/assets/style.css'], sections: [['conversations', 'Conversations'], ['tasks', 'Tasks'], ['environments', 'Environments'], ['briefs', 'Briefs'], ['settings', 'Settings']],
-    aliases: { new: 'conversations', ...(hasRunLinks ? { runs: 'conversations' } : {}) },
+    aliases: { new: 'conversations', ...(hasRunLinks ? { runs: 'conversations' } : {}), ...(hasRideWatch ? { 'ride-watch': 'conversations' } : {}) },
     stay: ['conversations', 'tasks', 'briefs', ...(hasRunLinks ? ['runs'] : [])],
   });
   for (const section of ['conversations', 'tasks', 'environments', 'briefs', 'settings']) {
@@ -218,6 +218,12 @@ test('native Atlas: the complete descriptor, sections and retained object routes
     assert.equal(R.format(R.parse(path, on)), '/atlas/');
   }
   assert.equal(R.parse('/atlas/#new', on)?.section, 'conversations');
+  if (hasRideWatch) {
+    const href = '/atlas/#ride-watch';
+    assert.deepEqual(R.parse(href, on), {kind:'app', app:'atlas', section:'conversations', key:'ride-watch', arg:null, query:''});
+    assert.equal(R.format(R.parse(href, on)), href);
+    assert.equal(R.parse(href, { ...on, roof:{ atlas:false } }), null);
+  }
   for (const section of ['conversations', 'tasks', 'briefs']) {
     const path = `/atlas/#${section}=04c7a6fd-a589-4ea3-bf9c-cb8d73a2088b`;
     assert.equal(R.format(R.parse(path, on)), path);

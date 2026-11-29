@@ -253,3 +253,23 @@ test('older native departure edits preserve the owner’s complete checkpoint ri
   assert.equal((await api('PUT','routes/plan',{data})).status,409);
   assert.equal(await routePlan(env,'ann'),null);
 });
+
+test('the Atlas entry is granted by the server only for a saved route belonging to the current administrator with a passkey', async () => {
+ const original=sql.prepare("SELECT v FROM pg_meta WHERE k='admin_user'").get()?.v;
+ sql.prepare("INSERT OR REPLACE INTO pg_meta (k,v) VALUES ('admin_user','ann')").run();
+ try {
+  const withoutPasskey=await api('PUT','routes/plan',{data:{...plan, canWatch:true}});
+  assert.equal(withoutPasskey.status,200);
+  assert.equal(withoutPasskey.body.plan.canWatch,undefined);
+  sql.prepare("INSERT INTO pg_passkeys (id,user_id,public_key,alg,created_at) VALUES ('watch-key','ann','{}',-7,0)").run();
+  assert.equal((await api('GET','routes/plan')).body.plan.canWatch,true);
+  const regular=await api('PUT','routes/plan',{who:'bo',data:{...plan,canWatch:true}});
+  assert.equal(regular.status,200);
+  assert.equal(regular.body.plan.canWatch,undefined);
+  assert.equal((await routePlan(env,'ann')).canWatch,undefined);
+ } finally {
+  sql.prepare("DELETE FROM pg_passkeys WHERE id='watch-key'").run();
+  sql.prepare("DELETE FROM pg_meta WHERE k='admin_user'").run();
+  if(original)sql.prepare("INSERT INTO pg_meta(k,v) VALUES ('admin_user',?)").run(original);
+ }
+});

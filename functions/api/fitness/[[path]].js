@@ -64,6 +64,7 @@ import { pushKey, setMorning, moveMorning, stopMorning, morningTick } from "../.
 import { newKey as healthKey, forget as healthOff, healthOf, takeNight, keyFirst, readBody as healthBody } from "../../_health.js";
 import { rideWeather } from "../../_fitwx.js";
 import { rideDepartures } from "../../_ride-departures.js";
+import { atlasOwner } from "../../_atlas-service.js";
 import { setSnapshot } from "../../_fittoday.js";
 import { connectUrl, connectBack, fetchStrava, stravaAll, stravaOf, sWaitingFile, sDone, disconnectStrava, hookCheck, hookEvent, stravaTick, stravaShare } from "../../_strava.js";
 import { offersFor, answerOffer } from "../../_fitshare.js";
@@ -97,6 +98,11 @@ async function view(env, u, since = null, { today = false, tz = null, t = Date.n
     ...appearanceOf(u) };
 }
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
+
+async function planResponse(env, owner, plan) {
+  const canWatch = plan && await atlasOwner(env, String(owner)).catch(() => null);
+  return json({ plan: canWatch ? { ...plan, canWatch: true } : plan });
+}
 
 function routeOwner(request, user, required = false) {
   const expected = request.headers.get("X-Inflite-Route-Owner");
@@ -160,7 +166,7 @@ const ROUTES = {
   "GET routes/plan": async ({ request, env }) => {
     const u = await signedIn(request, env);
     routeOwner(request, u);
-    return json({ plan: await routePlan(env, u.id) });
+    return planResponse(env, u.id, await routePlan(env, u.id));
   },
   "GET routes/departures": async ({ request, env }) => {
     const u = await signedIn(request, env);
@@ -177,7 +183,7 @@ const ROUTES = {
     routeOwner(request, u);
     const b = await body(request, 768 * 1024);
     await pace(env, `fxrouteplan:${u.id}`, 60, 3600e3);
-    return json({ plan: await saveRoutePlan(env, u.id, b) });
+    return planResponse(env, u.id, await saveRoutePlan(env, u.id, b));
   },
   "DELETE routes/plan": async ({ request, env }) => {
     sameOrigin(request);

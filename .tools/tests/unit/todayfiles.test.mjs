@@ -8,17 +8,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { roofSkip } from './fixtures/roof.mjs';
+import { IFL, roofSkip } from './fixtures/roof.mjs';
 import { OS_FILES, OS_RETIRED_JS } from './fixtures/workspace.mjs';
 
-const PUB = new URL('../../../../inflite/today/public/', import.meta.url);
+const PUB = IFL && new URL('today/public/', IFL);
 const ROOT = new URL('../../../', import.meta.url);
-const skip = !existsSync(new URL('index.html', PUB)) && 'the inflite repo isn’t beside this one';
+const skip = (!PUB || !existsSync(new URL('index.html', PUB))) && 'the inflite repo isn’t beside this one';
 // (InFlite's page's cases: skipped, not failed, where the inflite repo beside has no hub yet, as its live branch beside
 // main while this repo goes live first)
-const tfSkip = skip || (!existsSync(new URL('../../../../inflite/today/src/hub.js', import.meta.url)) && 'the inflite repo beside is from before Today First (its live branch, while this repo goes live first)');
+const tfSkip = skip || (!existsSync(new URL('../src/hub.js', PUB)) && 'the inflite repo beside is from before Today First (its live branch, while this repo goes live first)');
 // (One roof's headers, where the inflite repo beside has the roof rule (today/src/roof.js); milestone 1's where it hasn't)
-const ROOFJS = new URL('../src/roof.js', PUB);
+const ROOFJS = PUB && new URL('../src/roof.js', PUB);
 const hasRoof = !tfSkip && existsSync(ROOFJS);
 const roofCase = tfSkip || roofSkip || (!hasRoof && 'the inflite repo beside has no roof rule yet (today/src/roof.js)');
 const m1Case = tfSkip || (hasRoof && 'the inflite repo beside has the roof (today/src/roof.js): its CSP names Weather’s origins, below');

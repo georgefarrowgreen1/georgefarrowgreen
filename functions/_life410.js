@@ -29,8 +29,22 @@ export async function saveCalendar(env,o,b){const id=identifier(b?.id),version=b
 }
 export async function disconnectCalendar(env,o,b){const D=await lifedb(env),r=await D.prepare(`DELETE FROM ifl_calendars WHERE user_id=?1 AND id=?2 AND version=?3 AND ${owned}`).bind(o,identifier(b.id),Number(b.version)).run();if(!r.meta?.changes)fail(409,'This calendar changed. Refresh before removing it.');return calendars(env,o)}
 export async function refreshCalendar(env,o,b){const D=await lifedb(env),r=await D.prepare(`SELECT * FROM ifl_calendars WHERE user_id=?1 AND id=?2 AND ${owned}`).bind(o,identifier(b.id)).first();if(!r)fail(404,'That calendar is no longer connected.');if(!r.url)fail(400,'Import a new file to update this calendar.');if(r.version!==b.version)fail(409,'This calendar changed. Refresh before updating.');if(Date.now()-r.synced<60000)return calendars(env,o);await pace(env,'calendar-feed:'+o,20,60000);const contents=await readFeed(calendarURL(r.url));parseCalendar(contents);await D.prepare(`UPDATE ifl_calendars SET contents=?3,synced=?4 WHERE user_id=?1 AND id=?2 AND version=?5 AND ${owned}`).bind(o,r.id,contents,Date.now(),r.version).run();return calendars(env,o)}
-export async function calendarEvents(env,o,b){const from=b.from,to=b.to;if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||to<=from||to-from>367*DAY)fail(400,'Choose a calendar range within a year.');const D=await lifedb(env),r=await D.prepare(`SELECT * FROM ifl_calendars WHERE user_id=?1 AND ${owned} ORDER BY name,id LIMIT 6`).bind(o).all(),events=[],warnings=[];
- for(const c of r.results){const parsed=parseCalendar(c.contents,{from,to,timezone:c.timezone});for(const v of parsed.events){const token=hex(await sha256(c.id+':'+v.uid)).slice(0,32);events.push({...v,id:token,calendarId:c.id,calendarName:c.name,readOnly:true,source:{app:'calendar-feed',id:c.id},label:c.name+' · read only',syncedAt:c.synced});if(events.length>=1000)break}for(const warning of parsed.warnings)warnings.push(c.name+': '+warning);if(events.length>=1000)break}return{events,warnings:[...new Set(warnings)],calendars:r.results.map(publicCalendar)};
+export async function calendarEvents(env,o,b,{busyOnly=false}={}){const from=b.from,to=b.to;if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||to<=from||to-from>367*DAY)fail(400,'Choose a calendar range within a year.');const D=await lifedb(env),r=await D.prepare(`SELECT * FROM ifl_calendars WHERE user_id=?1 AND ${owned} ORDER BY name,id LIMIT 6`).bind(o).all(),events=[],warnings=[];
+ for(const c of r.results){
+  const parsed=parseCalendar(c.contents,{from,to,timezone:c.timezone,busyOnly});
+  for(const v of parsed.events){
+   if(busyOnly){
+    events.push(v.allDay?{allDay:true,startDate:v.startDate,endDate:v.endDate,timezone:v.timezone}:{allDay:false,start:v.start,end:v.end});
+   }else{
+    const token=hex(await sha256(c.id+':'+v.uid)).slice(0,32);
+    events.push({...v,id:token,calendarId:c.id,calendarName:c.name,readOnly:true,source:{app:'calendar-feed',id:c.id},label:c.name+' · read only',syncedAt:c.synced});
+   }
+   if(events.length>=1000)break;
+  }
+  for(const warning of parsed.warnings)warnings.push(c.name+': '+warning);
+  if(events.length>=1000)break;
+ }
+ return{events,warnings:[...new Set(warnings)],calendars:r.results.map(publicCalendar)};
 }
 export async function lifePrefs(env,o,b=null){const D=await lifedb(env);if(b){const allowed=['calendar','reminders','continue','activity'];if(!Number.isSafeInteger(b.version)||b.version<0||!Array.isArray(b.hidden)||b.hidden.length>4||b.hidden.some(v=>!allowed.includes(v))||new Set(b.hidden).size!==b.hidden.length)fail(400,'Check the Today settings.');const now=Date.now(),value=JSON.stringify({hidden:b.hidden});const r=b.version===0?await D.prepare(`INSERT INTO ifl_life_prefs(user_id,value,version,modified) SELECT ?1,?2,1,?3 WHERE ${owned} ON CONFLICT DO NOTHING`).bind(o,value,now).run():await D.prepare(`UPDATE ifl_life_prefs SET value=?2,version=version+1,modified=?3 WHERE user_id=?1 AND version=?4 AND ${owned}`).bind(o,value,now,b.version).run();if(!r.meta?.changes)fail(409,'Today settings changed on another device. Reopen to review.');}
  const r=await D.prepare(`SELECT * FROM ifl_life_prefs WHERE user_id=?1 AND ${owned}`).bind(o).first();return{prefs:{hidden:r?JSON.parse(r.value).hidden:[],version:r?.version||0}};

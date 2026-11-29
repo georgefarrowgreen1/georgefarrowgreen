@@ -33,7 +33,7 @@ function createLiveRoutes(root, opts = {}) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   };
   let dead = false, drawn = false, ticket = 0, abort = null, loc = null, locAt = 0, routes = [], active = null, map = null, mapTicket = 0, mapTimer = 0, mapCursor = null, distance = metric ? 40 : 25, surface = "road", roadPreference="main", avoidUnpaved=true, pending = false, saving = false, dirty = false, notice = "", saved = null;
-  let draftDay = null, draftTime = null, plannerMode = "pins", visible = true, savedSlot = null;
+  let draftDay = null, draftTime = null, plannerMode = "pins", visible = true, savedSlot = null, repaintOpenWatch = null;
   const pins = createPinPlanner({
     e, owner, alive, generate: opts.generate || generateRoutes, pinMap: opts.pinMap,
     light: opts.light, km, up, duration, speed, onReview: route => open(route),
@@ -273,6 +273,12 @@ function createLiveRoutes(root, opts = {}) {
     if (!saved) return;
     const plan = saved;
     slot.append(title("Planned route", "ride"), btn(`${plan.route.name} · ${km(plan.route.metres)}`, () => open(plan.route, plan), "link"));
+    if (plan.canWatch && opts.onWatch) slot.append(watchButton(plan));
+  }
+  function watchButton(plan) {
+    return btn("Plan and watch in Atlas", () => {
+      if (saved?.canWatch && saved.route.id === plan.route.id && saved.version === plan.version) opts.onWatch();
+    });
   }
   function modeControl() {
     const group = e("div", "fr-mode glass");
@@ -293,6 +299,7 @@ function createLiveRoutes(root, opts = {}) {
     closePicker();
     clearMap();
     active = null;
+    repaintOpenWatch = null;
     drawn = true;
     root.classList.add("fr-routes");
     root.replaceChildren(modeControl());
@@ -574,6 +581,16 @@ function createLiveRoutes(root, opts = {}) {
     status.setAttribute("role", "status");
     next.hidden = true;
     form.append(save, next, status, e("p", "fr-demo-foot", "Your planned route syncs across devices. Saving replaces your current planned route and leaves your training session unchanged."));
+    const paintWatch = () => {
+      form.querySelector('[data-ride-watch]')?.remove();
+      if (opts.onWatch && saved?.canWatch && saved.route.id === r.id) {
+        const action = watchButton(saved);
+        action.dataset.rideWatch = "";
+        status.before(action);
+      }
+    };
+    repaintOpenWatch = paintWatch;
+    paintWatch();
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (!alive() || saving) return;
@@ -586,6 +603,7 @@ function createLiveRoutes(root, opts = {}) {
         const kept = await (opts.save || saveRoutePlan)(owner, plan);
         if (!alive()) return;
         saved = kept;
+        paintWatch();
         opts.onSaved?.(kept);
         status.textContent = "Route saved to your account.";
         save.textContent = "Update planned route";
@@ -607,8 +625,10 @@ function createLiveRoutes(root, opts = {}) {
   function refreshPlan() {
     (opts.read || readRoutePlan)(owner).then(p => {
       if (!alive()) return;
-      const changed = JSON.stringify([saved?.route.id, saved?.day, saved?.time]) !== JSON.stringify([p?.route.id, p?.day, p?.time]);
+      const changed = saved?.version !== p?.version || saved?.canWatch !== p?.canWatch || saved?.route.id !== p?.route.id ||
+        saved?.day !== p?.day || saved?.time !== p?.time;
       saved = p;
+      if (active && changed) repaintOpenWatch?.();
       if (changed && !active && !pending && visible) {
         if (savedSlot?.isConnected) showSaved(savedSlot); else showList();
       }

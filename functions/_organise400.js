@@ -24,7 +24,11 @@ const find=(D,o,k,i)=>D.prepare(`SELECT * FROM ifl_records WHERE user_id=?1 AND 
 async function references(env,o,values,D){
  if(!Array.isArray(values)||values.length>12)fail(400,'Link up to twelve items.');const refs=[],seen=new Set();
  for(const v of values){keys(v,['app','id','item']);if(!['calendar','notes','people','files','fitness','weather','markets','chats','mail'].includes(v.app))fail(400,'That source is invalid.');
-  const r={app:v.app};if(v.id!=null)r.id=str(v.id,64,'the source',true);if(r.id&&!/^[\w-]{1,64}$/.test(r.id))fail(400,'That source is invalid.');if(v.item!=null){r.item=str(v.item,64,'the source item');if(!/^[\w-]{1,64}$/.test(r.item))fail(400,'That source item is invalid.');}
+  const r={app:v.app};
+  if(v.id!=null){
+   const isRide=v.app==='fitness' && typeof v.id==='string' && /^r-[\w-]{8,64}$/.test(v.id);
+   r.id=str(v.id,isRide?66:64,'the source',true);if(!/^[\w-]+$/.test(r.id))fail(400,'That source is invalid.');
+  }if(v.item!=null){r.item=str(v.item,64,'the source item');if(!/^[\w-]{1,64}$/.test(r.item))fail(400,'That source item is invalid.');}
   if(['calendar','notes','people','files','chats','mail'].includes(r.app)&&!r.id)fail(400,'Choose a source item.');
   if(['calendar','notes','people'].includes(r.app)){const x=await find(D,o,r.app,id(r.id));if(!x||x.deleted)fail(404,'That linked item is no longer available.');}
   if(r.app==='files'){const {item}=await getFile(env,o,/^[A-Za-z0-9_-]{32}$/.test(r.id)?r.id:fail(400,'That file reference is invalid.'));if(!item||item.trashedAt||item.status!=='ready'||item.kind!=='file')fail(404,'That file is no longer available.');}

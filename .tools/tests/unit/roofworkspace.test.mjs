@@ -6,7 +6,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import vm from 'node:vm';
-import { IFL, ROOF, roofSkip, fileOf, ATLAS_FILES, ATLAS_LAZY } from './fixtures/roof.mjs';
+import { IFL, ROOF, roofSkip, fileOf, ATLAS_FILES, ATLAS_LAZY, ATLAS_RIDE_PRIVATE } from './fixtures/roof.mjs';
 import { OS_LAUNCHER_JS,OS_LAUNCHER_CSS,OS_SECURITY_JS,OS_SECURITY_CSS,OS_LIFE_JS,OS_LIFE_CSS,OS_CAPTURE_FILES,OS_SYSTEM350_JS,OS_SYSTEM350_CSS, OS_CONTINUITY_JS, OS_CORE_JS, OS_FILES as osFiles, OS_FILES_JS, OS_FILES_CSS, OS_DIALOG_JS, OS_DIALOG_CSS, OS_ACTIVITY_JS, OS_ACTIVITY_CSS, OS_SYNC_JS, OS_RECOVERY_JS, OS_RECOVERY_CSS, OS_HANDOFF_JS, OS_ENTRIES, OS_BRIDGES as bridges } from './fixtures/workspace.mjs';
 import { minified, haveEsbuild, staticGraph, staticImports, lazyClosure, linkedStylesheets } from './fixtures/budget.mjs';
 
@@ -130,7 +130,7 @@ test('native Atlas: a reviewed first-party pane with bounded routes, lazy public
   for (const path of ATLAS_LAZY) assert.ok(!graph.includes(path), path + ' is not a first-open dependency');
   assert.ok(closure.every(path => files.includes(path)), 'every lazy import is in the declared public graph');
   assert.deepEqual(plain(sw.keepList({ app: 'atlas', build: '1.0.1', files })), files);
-  for (const path of ['/atlas/api/session', '/atlas/api/activity', '/atlas/api/chat.js', '/atlas/roof/API/private.js', '/atlas/account.json', '/atlas/assets/app.js?token=secret', '/atlas/../api/session', '/mail/roof/mail.js'])
+  for (const path of [...ATLAS_RIDE_PRIVATE, '/atlas/api/session', '/atlas/api/activity', '/atlas/api/chat.js', '/atlas/roof/API/private.js', '/atlas/account.json', '/atlas/assets/app.js?token=secret', '/atlas/../api/session', '/mail/roof/mail.js'])
     assert.equal(sw.keepList({ app: 'atlas', build: '1.0.1', files: [...files, path] }), null, path);
 });
 
