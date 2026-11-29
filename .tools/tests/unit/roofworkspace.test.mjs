@@ -6,14 +6,14 @@ import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import vm from 'node:vm';
-import { IFL, ROOF, roofSkip, fileOf, ATLAS_FILES, ATLAS_LAZY, ATLAS_RIDE_PRIVATE } from './fixtures/roof.mjs';
+import { IFL, ROOF, roofSkip, fileOf, HIVE_FILES, HIVE_LAZY, HIVE_RIDE_PRIVATE, LEGACY_HIVE_APP } from './fixtures/roof.mjs';
 import { OS_LAUNCHER_JS,OS_LAUNCHER_CSS,OS_SECURITY_JS,OS_SECURITY_CSS,OS_LIFE_JS,OS_LIFE_CSS,OS_CAPTURE_FILES,OS_SYSTEM350_JS,OS_SYSTEM350_CSS, OS_CONTINUITY_JS, OS_CORE_JS, OS_FILES as osFiles, OS_FILES_JS, OS_FILES_CSS, OS_DIALOG_JS, OS_DIALOG_CSS, OS_ACTIVITY_JS, OS_ACTIVITY_CSS, OS_SYNC_JS, OS_RECOVERY_JS, OS_RECOVERY_CSS, OS_HANDOFF_JS, OS_ENTRIES, OS_BRIDGES as bridges } from './fixtures/workspace.mjs';
 import { minified, haveEsbuild, staticGraph, staticImports, lazyClosure, linkedStylesheets } from './fixtures/budget.mjs';
 
 const skip = roofSkip || !existsSync(new URL('workspace.js', ROOF)) && 'the adjacent framework predates Workspace v1';
 const registry = roofSkip ? null : (await import(new URL('router.js', ROOF))).REGISTRY;
-const hasAtlas = !!registry?.atlas;
-const atlasCase = skip || (!hasAtlas && 'the adjacent InFlite release predates native Atlas');
+const hasHive = !!registry?.hive;
+const hiveCase = skip || (!hasHive && 'the adjacent InFlite release predates native Hive');
 const pub = f => readFileSync(new URL('today/public/' + f, IFL), 'utf8');
 const js = [...OS_CORE_JS.map(f => '/roof/' + f), ...OS_CAPTURE_FILES];
 const published = p => p.startsWith('/roof/') || p === '/os.webmanifest' ? new URL('today/public' + p, IFL) : fileOf(p);
@@ -86,7 +86,8 @@ test('the OS updater and worker list exactly the optional closure and the manife
 
 test('only curated pane adapters and styles are lazy, same-app cache-safe assets; normal module graphs exclude them', { skip }, async () => {
   const { WORKSPACE_APPS } = await import(new URL('workspace-catalog.js', ROOF));
-  assert.deepEqual(WORKSPACE_APPS.filter(a => a.pane).map(a => a.id).sort(), [...(hasAtlas ? ['atlas'] : []), 'calendar','chats', 'fitness', 'mail', 'markets','notes','people', 'weather']);
+  const expectedApps = ['calendar', 'chats', 'fitness', 'mail', 'markets', 'notes', 'people', 'weather', ...['hive', LEGACY_HIVE_APP].filter(app => registry[app])];
+  assert.deepEqual(WORKSPACE_APPS.filter(a => a.pane).map(a => a.id).sort(), expectedApps.sort());
   for (const app of ['fitness', 'weather', 'markets', 'chats', 'mail']) {
     const { connector } = await import(fileOf(`/${app}/roof/connector.js`));
     const graph = app === 'chats' ? [...new Set([...await staticGraph(app), ...await staticGraph(app, '/chats/roof/service.js'), ...await staticGraph(app, '/chats/roof/core.js')])] : await staticGraph(app), closure = await lazyClosure(app, graph), optional = bridges.filter(p => p.startsWith('/' + app + '/'));
@@ -101,37 +102,37 @@ test('only curated pane adapters and styles are lazy, same-app cache-safe assets
   }
 });
 
-test('native Atlas: a reviewed first-party pane with bounded routes, lazy public code and no private cache entries', { skip: atlasCase }, async () => {
+test('native Hive: a reviewed first-party pane with bounded routes, lazy public code and no private cache entries', { skip: hiveCase }, async () => {
   const { getWorkspaceApp, safeWorkspaceRoute } = await import(new URL('workspace-catalog.js', ROOF));
-  assert.deepEqual(plain(getWorkspaceApp('atlas')), {
-    manifestVersion: 1, id: 'atlas', name: 'Atlas', icon: 'atlas', href: '/atlas/', pane: true, trust: 'first-party',
+  assert.deepEqual(plain(getWorkspaceApp('hive')), {
+    manifestVersion: 1, id: 'hive', name: 'Hive', icon: 'hive', href: '/hive/', pane: true, trust: 'first-party',
     formFactors: ['phone', 'desktop'], capabilities: ['view', 'local-search', 'reviewed-handoffs', 'save-to-files'],
-    workspace: { css: '/atlas/roof/workspace.css' },
+    workspace: { css: '/hive/roof/workspace.css' },
   });
-  for (const path of ['/atlas/', '/atlas/#conversations', '/atlas/#tasks', '/atlas/#environments', '/atlas/#briefs', '/atlas/#settings', '/atlas/#conversations=thread-1', '/atlas/#tasks=run-1', '/atlas/#briefs=brief-1', '/atlas/#conversations=legacy-' + 'ab'.repeat(40) + '-developer'])
-    assert.equal(safeWorkspaceRoute('atlas', path), path, path);
-  for (const path of ['/atlas/?token=secret', '/atlas/#tasks=bad%2Fid', '/atlas/#environments=secret', '/atlas/#settings=secret', '/atlas/#tasks=' + 'x'.repeat(41), '/atlas/#runs=unknown', '/atlas/#runs=s_bad%2Fid', '/atlas/api/chat', '/mail/#thread=thread-1'])
-    assert.equal(safeWorkspaceRoute('atlas', path), null, path);
-  const runLink = '/atlas/#runs=b_04c7a6fd-a589-4ea3-bf9c-cb8d73a2088b';
-  const { atlasRunReference } = await import(new URL('router.js', ROOF));
-  assert.equal(safeWorkspaceRoute('atlas', runLink), atlasRunReference ? runLink : null);
-  const { connector } = await import(fileOf(registry.atlas.connector));
-  assert.deepEqual(connector.files, [...ATLAS_FILES]); assert.deepEqual(connector.lazy, [...ATLAS_LAZY]);
-  const sw = worker('https://inflite.ai/sw.js'), files = [...ATLAS_FILES, ...ATLAS_LAZY];
+  for (const path of ['/hive/', '/hive/#conversations', '/hive/#tasks', '/hive/#environments', '/hive/#briefs', '/hive/#settings', '/hive/#conversations=thread-1', '/hive/#tasks=run-1', '/hive/#briefs=brief-1', '/hive/#conversations=legacy-' + 'ab'.repeat(40) + '-developer'])
+    assert.equal(safeWorkspaceRoute('hive', path), path, path);
+  for (const path of ['/hive/?token=secret', '/hive/#tasks=bad%2Fid', '/hive/#environments=secret', '/hive/#settings=secret', '/hive/#tasks=' + 'x'.repeat(41), '/hive/#runs=unknown', '/hive/#runs=s_bad%2Fid', '/hive/api/chat', '/mail/#thread=thread-1'])
+    assert.equal(safeWorkspaceRoute('hive', path), null, path);
+  const runLink = '/hive/#runs=b_04c7a6fd-a589-4ea3-bf9c-cb8d73a2088b';
+  const { hiveRunReference } = await import(new URL('router.js', ROOF));
+  assert.equal(safeWorkspaceRoute('hive', runLink), hiveRunReference ? runLink : null);
+  const { connector } = await import(fileOf(registry.hive.connector));
+  assert.deepEqual(connector.files, [...HIVE_FILES]); assert.deepEqual(connector.lazy, [...HIVE_LAZY]);
+  const sw = worker('https://inflite.ai/sw.js'), files = [...HIVE_FILES, ...HIVE_LAZY];
   for (const path of files) {
-    assert.equal(fileOf(path).href, new URL('today/public' + path, IFL).href, 'Atlas code belongs to the root Worker');
+    assert.equal(fileOf(path).href, new URL('today/public' + path, IFL).href, 'Hive code belongs to the root Worker');
     assert.ok(existsSync(fileOf(path)), path);
     assert.ok(!sw.files.includes(path) && !osFiles.includes(path), path + ' is loaded on demand, outside shell startup');
   }
-  const graph = await staticGraph('atlas'), closure = await lazyClosure('atlas', graph);
+  const graph = await staticGraph('hive'), closure = await lazyClosure('hive', graph);
   const shared = ['/roof/router.js', '/roof/sheet.js', '/roof/ui.js', '/roof/toast.js'];
-  assert.deepEqual(graph.filter(path => !ATLAS_FILES.includes(path)).sort(), [...shared].sort(), 'only the reviewed shared shell modules accompany the Atlas graph');
+  assert.deepEqual(graph.filter(path => !HIVE_FILES.includes(path)).sort(), [...shared].sort(), 'only the reviewed shared shell modules accompany the Hive graph');
   for (const path of shared) assert.ok(sw.files.includes(path), path + ' is already retained by the shared shell');
-  for (const path of ATLAS_LAZY) assert.ok(!graph.includes(path), path + ' is not a first-open dependency');
+  for (const path of HIVE_LAZY) assert.ok(!graph.includes(path), path + ' is not a first-open dependency');
   assert.ok(closure.every(path => files.includes(path)), 'every lazy import is in the declared public graph');
-  assert.deepEqual(plain(sw.keepList({ app: 'atlas', build: '1.0.1', files })), files);
-  for (const path of [...ATLAS_RIDE_PRIVATE, '/atlas/api/session', '/atlas/api/activity', '/atlas/api/chat.js', '/atlas/roof/API/private.js', '/atlas/account.json', '/atlas/assets/app.js?token=secret', '/atlas/../api/session', '/mail/roof/mail.js'])
-    assert.equal(sw.keepList({ app: 'atlas', build: '1.0.1', files: [...files, path] }), null, path);
+  assert.deepEqual(plain(sw.keepList({ app: 'hive', build: '1.0.1', files })), files);
+  for (const path of [...HIVE_RIDE_PRIVATE, '/hive/api/session', '/hive/api/activity', '/hive/api/chat.js', '/hive/roof/API/private.js', '/hive/account.json', '/hive/assets/app.js?token=secret', '/hive/../api/session', '/mail/roof/mail.js'])
+    assert.equal(sw.keepList({ app: 'hive', build: '1.0.1', files: [...files, path] }), null, path);
 });
 
 test('all existing app connector assets remain valid static JS/CSS under the stricter worker cache boundary', { skip }, async () => {

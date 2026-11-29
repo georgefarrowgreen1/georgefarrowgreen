@@ -59,7 +59,8 @@ import {SECURITY_ROUTES} from '../../_security-app.js';
 import {exportSecurity,consumeConfirmation} from '../../_security-store.js';
 import {confirmation as securityConfirmation} from '../../_security-service.js';
 import { ORGANISE_ROUTES } from '../../_organiseapp.js';
-import { ATLAS_RIDE_ROUTES } from '../../_atlas-ride-app.js';
+import { HIVE_RIDE_ROUTES } from '../../_hive-ride-app.js';
+import { canonicalHiveAccountPath } from '../../_hive-compat.js';
 import { streamOrganiseExport } from '../../_organise400.js';
 import { SYSTEM_ROUTES } from "../../_systemapp.js";
 import {exportLife} from '../../_life410.js';
@@ -471,7 +472,7 @@ const ROUTES = {
   ...FILES_ROUTES,
   ...SYSTEM_ROUTES,
   ...ORGANISE_ROUTES,
-  ...ATLAS_RIDE_ROUTES,
+  ...HIVE_RIDE_ROUTES,
   ...WORKSPACE_ROUTES,
   // InFlite Today's version, for its About sheet here: asked of inflite.ai as the sheet opens, never as the page loads
   "GET apps/today-build": async ({ request, env }) => {
@@ -1265,7 +1266,8 @@ const AUTH_ROUTES = new Set([...AUTH_ONLY, "POST qr/look", "POST qr/answer", "PO
 
 export async function onRequest(context) {
   const ctx = schemaContext(context);
-  const url = new URL(ctx.request.url), parts = [].concat(ctx.params.path || []), key = `${ctx.request.method} ${parts.join("/")}`, route = ROUTES[key];
+  const url = new URL(ctx.request.url), parts = [].concat(ctx.params.path || []);
+  const key = `${ctx.request.method} ${canonicalHiveAccountPath(parts.join("/"))}`, route = ROUTES[key];
   // (only at the account's own address, or the sign-in page's, each its own half)
   const auth = isAuth(url, ctx.env);
   if (!route || !(auth || isAccount(url, ctx.env))) return json({ error: "Not found." }, 404);

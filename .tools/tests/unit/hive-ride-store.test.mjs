@@ -4,7 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { saveRoutePlan, routePlan } from '../../../functions/_fitroutes.js';
 import { saveRecord, getRecord, organisedb } from '../../../functions/_organise400.js';
-import { readRideWatch, commitRideWatch, stopRideWatch, keepRideWatch, updateRideWatch, dueRideOwners, readRideReceipt } from '../../../functions/_atlas-ride-store.js';
+import { readRideWatch, commitRideWatch, stopRideWatch, keepRideWatch, updateRideWatch, dueRideOwners, readRideReceipt } from '../../../functions/_hive-ride-store.js';
+import { HIVE_RIDE_WATCH_TABLE, HIVE_RIDE_RECEIPTS_TABLE } from '../../../functions/_hive-compat.js';
 
 const route = JSON.parse(readFileSync(new URL('../fixtures/cycling-loop.json', import.meta.url)));
 const now = Date.UTC(2026,10,29,7), start=now+25*3600000, end=start+2*3600000;
@@ -19,7 +20,7 @@ async function setup(t) {
     execute:()=>({meta:{changes:sql.prepare(query).run(...args).changes}}),run:async()=>statement(query,args).execute()
   });
   const DB={prepare:statement,batch:async statements=>{
-    if(inject && statements[0].query.startsWith('INSERT INTO atlas_ride_watch')) { const fn=inject;inject=null;fn(); }
+    if(inject && statements[0].query.startsWith(`INSERT INTO ${HIVE_RIDE_WATCH_TABLE}`)) { const fn=inject;inject=null;fn(); }
     sql.exec('BEGIN IMMEDIATE');
     try { const result=statements.map(item=>item.execute());sql.exec('COMMIT');return result; }
     catch(error){sql.exec('ROLLBACK');throw error;}
@@ -50,8 +51,8 @@ test('paired save and retry use one native event; even concurrent confirmations 
   assert.deepEqual(await dueRideOwners(env,end+1),[]);
   assert.equal((await getRecord(env,'rider',{kind:'calendar',id:a.calendarId})).record.deleted,false);
   sql.prepare('DELETE FROM pg_users WHERE id=?').run('rider');
-  assert.equal(sql.prepare('SELECT COUNT(*) n FROM atlas_ride_receipts').get().n,0);
-  assert.equal(sql.prepare('SELECT COUNT(*) n FROM atlas_ride_watch').get().n,0);
+  assert.equal(sql.prepare(`SELECT COUNT(*) n FROM ${HIVE_RIDE_RECEIPTS_TABLE}`).get().n,0);
+  assert.equal(sql.prepare(`SELECT COUNT(*) n FROM ${HIVE_RIDE_WATCH_TABLE}`).get().n,0);
 });
 
 test('an intervening busy event or changed external calendar aborts the whole paired write',async t=>{

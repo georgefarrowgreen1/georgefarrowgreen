@@ -10,7 +10,7 @@ import { tickAuthOk } from "../../_notify.js";
 import { HttpError, logError } from "../../_pigeon.js";
 import { reminderTick } from "../../_actiontick.js";
 import { morningTick } from "../../_todaymorning.js";
-import { rideWatchTick } from "../../_atlas-ride-watchdog.js";
+import { rideWatchTick } from "../../_hive-ride-watchdog.js";
 
 export async function onRequest(context) {
   const ctx = schemaContext(context);
@@ -26,7 +26,7 @@ export async function onRequest(context) {
       morningTick(use,t),reminderTick(use,t).catch(e=>{console.error("reminder tick",e?.message);return {error:true}}),
       rideWatchTick(use,t).catch(()=>({errors:1})),
     ]);
-    if (rides.errors) console.error("Atlas ride watch could not complete a check.");
+    if (rides.errors) console.error("Hive ride watch could not complete a check.");
     return json({...morning,reminders,rides});
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);

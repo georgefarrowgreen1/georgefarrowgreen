@@ -93,25 +93,25 @@ test("its whole surface is there, with these names, on the hub and off it", () =
 });
 
 test("the shell announces the mounted app and keeps the newest release seen", () => {
-  const p = page("https://inflite.ai/atlas/", { own: "today" });
+  const p = page("https://inflite.ai/hive/", { own: "today" });
   const notice = () => all(p.doc.body).find(n => n.classList.contains("ifm-note"));
-  const atlas = { name: "Atlas", icon: "/atlas.svg" };
-  const key = "ifl-build:atlas";
-  p.IFL.built("atlas", "2.6.9", "", atlas);
+  const hive = { name: "Hive", icon: "/hive.svg" };
+  const key = "ifl-build:hive";
+  p.IFL.built("hive", "2.6.9", "", hive);
   p.run(600);
   assert.equal(notice(), undefined);
-  p.IFL.built("atlas", "2.7.0", "First release", atlas);
-  p.IFL.built("atlas", "2.7.1", "Second release", atlas);
-  p.IFL.built("atlas", "2.6.9", "", atlas);
+  p.IFL.built("hive", "2.7.0", "First release", hive);
+  p.IFL.built("hive", "2.7.1", "Second release", hive);
+  p.IFL.built("hive", "2.6.9", "", hive);
   p.run(600);
   assert.equal(p.local.get(key), "2.7.1");
-  assert.equal(notice().textContent, "Atlas updatedV2.7.1 · Second release");
-  assert.equal(notice().children[0].src, "/atlas.svg");
-  assert.equal(all(p.doc.body).find(n => n.className === "ifm-say").textContent, "Atlas updated. V2.7.1 · Second release");
+  assert.equal(notice().textContent, "Hive updatedV2.7.1 · Second release");
+  assert.equal(notice().children[0].src, "/hive.svg");
+  assert.equal(all(p.doc.body).find(n => n.className === "ifm-say").textContent, "Hive updated. V2.7.1 · Second release");
   const shown = notice();
-  p.IFL.built("atlas", "2.7.1", "", atlas);
-  p.IFL.built("atlas", undefined, "", atlas);
-  p.IFL.built("atlas", "unknown", "", atlas);
+  p.IFL.built("hive", "2.7.1", "", hive);
+  p.IFL.built("hive", undefined, "", hive);
+  p.IFL.built("hive", "unknown", "", hive);
   p.run(600);
   assert.equal(notice(), shown);
   assert.equal(p.local.get(key), "2.7.1");

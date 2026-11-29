@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { rideWatchTick } from "../../../functions/_atlas-ride-watchdog.js";
+import { rideWatchTick } from "../../../functions/_hive-ride-watchdog.js";
 import { tddb } from "../../../functions/_today.js";
 
 const minute = 60000;
@@ -45,7 +45,7 @@ test("one contextual Today notification, persistent suggestion and Keep across r
   assert.equal(f.watch.suggestion.start,start-30*minute);
   assert.match(f.watch.suggestion.reason,/70% to 20%/);
   assert.equal(f.sent.length,1);
-  assert.equal(f.sent[0].url,"/atlas/#ride-watch");
+  assert.equal(f.sent[0].url,"/hive/#ride-watch");
   assert.equal(f.commits.length,0);
   f.now=f.watch.nextCheck;
   await f.tick();
@@ -154,7 +154,7 @@ test("notifications held in quiet hours or by transient push failures can retry;
   f.io.push=async(_e,_d,note)=>{f.sent.push(note);return "sent";};
   await f.tick();
   assert.equal(f.watch.pendingAlert,null);
-  assert.equal(f.sent[0].body,"Open Atlas to review your ride.");
+  assert.equal(f.sent[0].body,"Open Hive to review your ride.");
   const g=fixture();
   g.io.recipients=async()=>{await g.io.update({},"owner",g.watch.revision,{status:"stopped",pendingAlert:null});return {devices:[{}],details:true};};
   await g.tick();
@@ -180,7 +180,7 @@ test("production recipient lookup selects only opted-in, live owner sessions, in
   }
   const f=fixture(), endpoints=[];
   delete f.io.recipients;
-  f.io.push=async(_env,d,note)=>{endpoints.push(d.endpoint);assert.equal(note.app,"atlas");return "sent";};
+  f.io.push=async(_env,d,note)=>{endpoints.push(d.endpoint);assert.equal(note.app,"hive");return "sent";};
   await rideWatchTick(env,f.now,f.io);
   assert.deepEqual(endpoints,[]);
   sql.exec("UPDATE td_prefs SET push_every=1 WHERE user_id='owner'");

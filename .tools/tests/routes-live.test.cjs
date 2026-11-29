@@ -11,7 +11,7 @@ async function open({width=390,theme='light',geo='ok',metric=true,backend}={}){
  const state=backend||{plan:null},requests=[],errors=[];
  await context.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin!==origin)return r.abort();if(!u.pathname.startsWith('/api/fitness/routes/'))return r.continue();const req=r.request(),b=req.postDataJSON();requests.push({path:u.pathname,method:req.method(),body:b});if(u.pathname.endsWith('/generate')){const terrain=b.surface==='gravel'?{paved:50,gravel:40,unpaved:5,unknown:5,trail:35}:b.surface==='mtb'?{paved:25,gravel:20,unpaved:35,unknown:20,trail:55}:null;return r.fulfill({json:state.fail?{error:'The routing service is unavailable. Please try again shortly.'}:{routes:[{...route,surface:b.surface,...(terrain?{terrain,longestTerrainMetres:3100}:{})}]},status:state.fail?503:200});}if(req.method()==='PUT')state.plan={...b,version:require('node:crypto').randomUUID()};if(req.method()==='DELETE'&&state.plan?.route.id===b.id&&state.plan?.version===b.version)state.plan=null;return r.fulfill({json:{plan:state.plan}});});
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+'/test-live.html');
- await page.evaluate(async(metric)=>{const {createLiveRoutes}=await import('/fitness/routes-live.js');window.__user='ann';window.__busy=[];window.__view=createLiveRoutes(document.querySelector('#routes'),{owner:'ann',metric,current:()=>__user==='ann',workout:{name:'Endurance 90',minutes:90},map:()=>Promise.reject(Error('No WebGL')),onBusy:v=>__busy.push(v),onWatch:()=>{window.__openedAtlas=true},onToday:async()=>{const {renderRoutePlan}=await import('/fitness/route-plan.js');document.querySelector('#routes').hidden=true;const today=document.querySelector('#today');today.hidden=false;today.replaceChildren();const workout=document.createElement('section');workout.className='card glass session';workout.dataset.k='daycard';workout.textContent='Endurance 90';today.append(workout);await renderRoutePlan(today,{owner:'ann',current:()=>__user==='ann',onOpen:plan=>{today.hidden=true;document.querySelector('#routes').hidden=false;__view.open(plan.route,plan);}});}});__view.draw();},metric);
+ await page.evaluate(async(metric)=>{const {createLiveRoutes}=await import('/fitness/routes-live.js');window.__user='ann';window.__busy=[];window.__view=createLiveRoutes(document.querySelector('#routes'),{owner:'ann',metric,current:()=>__user==='ann',workout:{name:'Endurance 90',minutes:90},map:()=>Promise.reject(Error('No WebGL')),onBusy:v=>__busy.push(v),onWatch:()=>{window.__openedHive=true},onToday:async()=>{const {renderRoutePlan}=await import('/fitness/route-plan.js');document.querySelector('#routes').hidden=true;const today=document.querySelector('#today');today.hidden=false;today.replaceChildren();const workout=document.createElement('section');workout.className='card glass session';workout.dataset.k='daycard';workout.textContent='Endurance 90';today.append(workout);await renderRoutePlan(today,{owner:'ann',current:()=>__user==='ann',onOpen:plan=>{today.hidden=true;document.querySelector('#routes').hidden=false;__view.open(plan.route,plan);}});}});__view.draw();},metric);
  await page.getByRole('button',{name:'Find a loop',exact:true}).click();
  await page.getByRole('button',{name:'Use current location',exact:true}).waitFor();return{context,page,state,requests,errors};
 }
@@ -133,20 +133,20 @@ test('ride type choices work by keyboard and hide road-only controls for off-roa
  }finally{await context.close();}
 });
 
-test('a saved Fitness route offers Atlas only to its authorised owner', async () => {
+test('a saved Fitness route offers Hive only to its authorised owner', async () => {
  const plan={route,day:'2026-12-02',time:'10:00',tz:'Europe/London',version:'revision-1'};
  for (const canWatch of [true,false]) {
   const a=await open({backend:{plan:{...plan,canWatch}}});
   try {
    await a.page.getByText(route.name+' · ',{exact:false}).first().waitFor();
-   const watch=a.page.getByRole('button',{name:'Plan and watch in Atlas'});
+   const watch=a.page.getByRole('button',{name:'Plan and watch in Hive'});
    assert.equal(await watch.count(),Number(canWatch));
    if (canWatch) {
     await watch.click();
-    assert.equal(await a.page.evaluate(()=>!!window.__openedAtlas),true);
-    await a.page.evaluate(()=>{window.__openedAtlas=false;window.__user='other';});
+    assert.equal(await a.page.evaluate(()=>!!window.__openedHive),true);
+    await a.page.evaluate(()=>{window.__openedHive=false;window.__user='other';});
     await watch.click();
-    assert.equal(await a.page.evaluate(()=>window.__openedAtlas),false);
+    assert.equal(await a.page.evaluate(()=>window.__openedHive),false);
    }
   } finally { await a.context.close(); }
  }

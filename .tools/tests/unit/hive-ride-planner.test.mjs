@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rideOverview } from "../../../functions/_atlas-ride-planner.js";
+import { rideOverview } from "../../../functions/_hive-ride-planner.js";
 import { rideDepartures } from "../../../functions/_ride-departures.js";
 import { parseCalendar } from "../../../functions/_calendar410.js";
 

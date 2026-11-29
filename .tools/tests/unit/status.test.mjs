@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { keepReport, summary, dayOfChecks, dayState, lastDays, dayOf, statusRoute, isStatus, adminIncidents, openIncidents, noteIncident, NOTE_KINDS, startIncident, planMaint, cancelMaint, adminMaint, burstCheck, bannerFor, alertPrefs, setAlertPrefs, outsideSaw, statusHost, dayHours, codeLookup, statusTable, statusSubscribe, statusUnsubscribe, tellSubscribers } from "../../../functions/_status.js";
 import { STATUS_SERVICES, STATUS_JOBS } from "../../../functions/_statuslist.js";
-import { onRequest as atlasIncidents } from "../../../functions/api/atlas-incidents.js";
+import { onRequest as hiveIncidents } from "../../../functions/api/hive-incidents.js";
 
 function d1() {
   const s = new DatabaseSync(":memory:");
@@ -29,9 +29,9 @@ const T0 = (() => { const d = new Date(Date.now() + 864e5); return Date.UTC(d.ge
 // (a report: every address fine at 120 ms, but for `over`, and every job run)
 const report = (over = {}, jobs = {}) => ({ checks: STATUS_SERVICES.map((s) => ({ id: s.id, s: "ok", ms: 120, ...(over[s.id] || {}) })), jobs: STATUS_JOBS.map((j) => ({ path: j.path, ok: jobs[j.id] ?? true, ms: 800 })) });
 
-test("Atlas gets confirmed active incident evidence only through its authenticated account service", async () => {
-  const key = "atlas-verifier-fixture-".repeat(3);
-  const local = { ...env, DB: d1(), ATLAS_VERIFY_KEY: key };
+test("Hive gets confirmed active incident evidence only through its authenticated account service", async () => {
+  const key = "hive-verifier-fixture-".repeat(3);
+  const local = { ...env, DB: d1(), HIVE_VERIFY_KEY: key };
   const at = Date.now() - 16 * 60e3;
   const down = report({ chat: { s: "down", why: "HTTP 502", version: "2.16.8" } });
   await keepReport(local, down, at);
@@ -52,8 +52,8 @@ test("Atlas gets confirmed active incident evidence only through its authenticat
     .bind("iperffixture", "Browser measurements", '["perf-chat"]', at, "[]", "auto", 0).run();
   await local.DB.prepare("INSERT OR REPLACE INTO status_now(svc,s,at,bad,good) VALUES(?,?,?,?,?)")
     .bind("perf-chat", 2, at + 5 * 60e3, 2, 0).run();
-  const ask = (path = "", authorization = key, host = "account.inflite.ai") => atlasIncidents({
-    request: new Request("https://" + host + "/api/atlas-incidents" + path, { method: "POST", headers: { Authorization: "Bearer " + authorization } }),
+  const ask = (path = "", authorization = key, host = "account.inflite.ai") => hiveIncidents({
+    request: new Request("https://" + host + "/api/hive-incidents" + path, { method: "POST", headers: { Authorization: "Bearer " + authorization } }),
     env: local,
   });
   assert.equal((await ask("", "wrong")).status, 403);

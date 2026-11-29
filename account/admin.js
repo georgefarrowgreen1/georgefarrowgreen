@@ -339,12 +339,12 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
       repair.commands > 0 ? repair.commands + (repair.commands === 1 ? " recorded command" : " recorded commands") : null,
     ].filter(Boolean).join(" · ");
     return [
-      h("h4.app-k", { text: "Atlas repair" }),
+      h("h4.app-k", { text: "Hive repair" }),
       h("div.group", {},
         h("div.row", {}, h("span.tx", {}, h("b", { text: heading }), repair.message ? h("small", { text: repair.message }) : null,
           repair.summary ? h("small", { text: repair.summary }) : null, evidence ? h("small", { text: evidence }) : null)),
-        canOpen ? h("a.row.dk-check", { href: "https://inflite.ai/atlas/#" + path },
-          h("span.tx", {}, h("b", { text: repair.reviewReady ? "Review Atlas changes" : "Open Atlas run" })), h("span.chev", {}, icon("chev", 16, 2.4))) : null),
+        canOpen ? h("a.row.dk-check", { href: "https://inflite.ai/hive/#" + path },
+          h("span.tx", {}, h("b", { text: repair.reviewReady ? "Review Hive changes" : "Open Hive run" })), h("span.chev", {}, icon("chev", 16, 2.4))) : null),
     ];
   }
   function admIncidentView() {

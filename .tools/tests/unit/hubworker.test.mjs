@@ -14,7 +14,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { IFL, roofSkip } from './fixtures/roof.mjs';
+import { IFL, roofSkip, LEGACY_HIVE_APP } from './fixtures/roof.mjs';
 
 const SRC = IFL && new URL('today/src/hub.js', IFL);
 const INDEX = IFL && new URL('today/src/index.js', IFL);
@@ -565,7 +565,7 @@ const hasChats = hasApps && R.MODS.includes('chats');
 const chatsCase = appsCase || (!hasChats && 'the inflite repo beside has no Chats switch yet (roof.js MODS without chats: before stage 3)');
 test('stages 2–4: /api/hub says each module’s switch: Weather on unless ROOF_OFF or ROOF_OFF_WEATHER is "1"; Markets, Fitness and Mail only with ROOF_<APP> "1"', { skip: appsCase }, async () => {
   H.forgetProbe(); apps(() => new Response('{}'));
-  const native = ['calendar', 'notes', 'people', ...(R.MODS.includes('atlas') ? ['atlas'] : [])];
+  const native = ['calendar', 'notes', 'people', ...['hive', LEGACY_HIVE_APP].filter(app => R.MODS.includes(app))];
   // (stage 3's Chats, where the inflite repo beside has it: off unless ROOF_CHATS "1"; the earlier answers else)
   const A = async (o) => {
     const a = { ...(await hubAll(env(o))).apps };

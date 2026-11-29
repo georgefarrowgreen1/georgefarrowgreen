@@ -30,21 +30,22 @@ export const appsSkip = roofSkip || (!/\bmarkets: fz\(\{|\bmarkets: Object\.free
 // (where a REGISTRY app's module files are: MAIN's <app>/roof/ for Weather, Markets and Fitness; IFL's email/public/roof/
 // for Mail; MAIN's pigeon/ for Chats (stage 3: /chats/x is the hub's copy of Chat's /pigeon/x, S3-D1). A published path
 // /<app>/x → the file it is on disk, or null for an app with no files here)
-export const MODULE_HOME = Object.freeze({ weather: new URL('weather/', MAIN), markets: new URL('markets/', MAIN), fitness: new URL('fitness/', MAIN), chats: new URL('pigeon/', MAIN), ...(IFL ? { atlas:new URL('today/public/atlas/',IFL),calendar:new URL('today/public/calendar/',IFL),notes:new URL('today/public/notes/',IFL),people:new URL('today/public/people/',IFL),organise:new URL('today/public/organise/',IFL),roof:new URL('today/public/roof/',IFL),mail: new URL('email/public/', IFL) } : {}) });
+export const LEGACY_HIVE_APP = 'atlas';
+export const MODULE_HOME = Object.freeze({ weather: new URL('weather/', MAIN), markets: new URL('markets/', MAIN), fitness: new URL('fitness/', MAIN), chats: new URL('pigeon/', MAIN), ...(IFL ? { hive:new URL('today/public/hive/',IFL),[LEGACY_HIVE_APP]:new URL(`today/public/${LEGACY_HIVE_APP}/`,IFL),calendar:new URL('today/public/calendar/',IFL),notes:new URL('today/public/notes/',IFL),people:new URL('today/public/people/',IFL),organise:new URL('today/public/organise/',IFL),roof:new URL('today/public/roof/',IFL),mail: new URL('email/public/', IFL) } : {}) });
 export const fileOf = (path) => { const m = /^\/(\w+)\/(.+)$/.exec(path || ''); return m && MODULE_HOME[m[1]] ? new URL(m[2], MODULE_HOME[m[1]]) : null; };
 
-// Native Atlas is a rolling paired release: its cases apply once REGISTRY names
+// Native Hive is a rolling paired release: its cases apply once REGISTRY names
 // it. Keep its reviewed public code graph explicit, separate from private APIs.
-const atlasEntry = fileOf('/atlas/roof/module.js');
-const atlasBuild = atlasEntry && existsSync(atlasEntry) && /export const BUILD\s*=\s*"(\d+\.\d+\.\d+)"/.exec(readFileSync(atlasEntry,'utf8'));
-const [atlasMajor,atlasFeature,atlasPatch] = atlasBuild ? atlasBuild[1].split('.').map(Number) : [0,0,0];
-export const hasRideWatch = atlasMajor > 2 || atlasMajor === 2 && (atlasFeature > 7 || atlasFeature === 7 && atlasPatch >= 1);
-export const hasFollowThrough = atlasMajor > 2 || atlasMajor === 2 && atlasFeature >= 8;
-export const hasUnifiedAtlas = atlasMajor > 2 || atlasMajor === 2 && atlasFeature >= 9;
-const hasRepositoryDiscovery = atlasMajor > 2 || atlasMajor === 2 && atlasFeature >= 10;
-export const ATLAS_FILES = Object.freeze(['/atlas/roof/connector.js', '/atlas/roof/module.js', '/atlas/roof/template.js', '/atlas/roof/native.js', '/atlas/assets/app.js', '/atlas/assets/style.css', '/atlas/roof/workspace.css', ...(hasUnifiedAtlas ? ['/atlas/roof/intent.js'] : []), ...(hasRepositoryDiscovery ? ['/atlas/roof/repository-context.js'] : [])]);
-export const ATLAS_LAZY = Object.freeze(['/atlas/roof/activity.js', '/atlas/roof/handoffs.js', ...(hasRideWatch ? ['/atlas/roof/ride-watch.js','/atlas/roof/ride-watch-entries.js'] : []), ...(hasFollowThrough ? ['/atlas/roof/follow-through.js'] : [])]);
-export const ATLAS_RIDE_PRIVATE = Object.freeze(['', '/preview','/confirm','/stop','/keep','/review'].map(suffix => '/atlas/api/ride-watch' + suffix));
+const hiveEntry = fileOf('/hive/roof/module.js');
+const hiveBuild = hiveEntry && existsSync(hiveEntry) && /export const BUILD\s*=\s*"(\d+\.\d+\.\d+)"/.exec(readFileSync(hiveEntry,'utf8'));
+const [hiveMajor,hiveFeature,hivePatch] = hiveBuild ? hiveBuild[1].split('.').map(Number) : [0,0,0];
+export const hasRideWatch = hiveMajor > 2 || hiveMajor === 2 && (hiveFeature > 7 || hiveFeature === 7 && hivePatch >= 1);
+export const hasFollowThrough = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 8;
+export const hasUnifiedHive = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 9;
+const hasRepositoryDiscovery = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 10;
+export const HIVE_FILES = Object.freeze(['/hive/roof/connector.js', '/hive/roof/module.js', '/hive/roof/template.js', '/hive/roof/native.js', '/hive/assets/app.js', '/hive/assets/style.css', '/hive/roof/workspace.css', ...(hasUnifiedHive ? ['/hive/roof/intent.js'] : []), ...(hasRepositoryDiscovery ? ['/hive/roof/repository-context.js'] : [])]);
+export const HIVE_LAZY = Object.freeze(['/hive/roof/activity.js', '/hive/roof/handoffs.js', ...(hasRideWatch ? ['/hive/roof/ride-watch.js','/hive/roof/ride-watch-entries.js'] : []), ...(hasFollowThrough ? ['/hive/roof/follow-through.js'] : [])]);
+export const HIVE_RIDE_PRIVATE = Object.freeze(['', '/preview','/confirm','/stop','/keep','/review'].map(suffix => '/hive/api/ride-watch' + suffix));
 
 // Stage 3 (Chats; roof/s3/spec.md §5, §10.1). CHATS_ROOF: MAIN's pigeon/roof/ (served at /chats/roof/ through the hub).
 // chatsSkip: false when the IFL beside has stage 3's REGISTRY.chats (router.js, B0), else the reason a Chats case that

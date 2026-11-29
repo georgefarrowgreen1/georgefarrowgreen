@@ -5,6 +5,9 @@ import { tablesOnce } from './_fitness.js';
 import { routePlan } from './_fitroutes.js';
 import { organisedb } from './_organise400.js';
 import { lifedb } from './_life410.js';
+import {
+  HIVE_RIDE_WATCH_TABLE as watchTable, HIVE_RIDE_RECEIPTS_TABLE as receiptTable, HIVE_RIDE_DUE_INDEX as dueIndex,
+} from './_hive-compat.js';
 
 const MIN = 60000, DAY = 86400000;
 const owned = 'EXISTS(SELECT 1 FROM pg_users WHERE id=?1 AND delete_at IS NULL)';
@@ -16,11 +19,11 @@ const dayAt = (stamp, timezone) => new Intl.DateTimeFormat('en-CA', { timeZone: 
 const timeAt = (stamp, timezone) => new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(stamp);
 
 async function store(env) {
-  const db = await tablesOnce(env, 'atlas_ride_watch', async D => {
+  const db = await tablesOnce(env, watchTable, async D => {
     await D.batch([
-      D.prepare('CREATE TABLE IF NOT EXISTS atlas_ride_watch(user_id TEXT PRIMARY KEY REFERENCES pg_users(id) ON DELETE CASCADE, data TEXT NOT NULL, write_token TEXT NOT NULL)'),
-      D.prepare("CREATE INDEX IF NOT EXISTS atlas_ride_due ON atlas_ride_watch(json_extract(data,'$.nextCheck'))"),
-      D.prepare('CREATE TABLE IF NOT EXISTS atlas_ride_receipts(user_id TEXT NOT NULL REFERENCES pg_users(id) ON DELETE CASCADE, operation TEXT NOT NULL, signature TEXT NOT NULL, receipt TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(user_id,operation))')
+      D.prepare(`CREATE TABLE IF NOT EXISTS ${watchTable}(user_id TEXT PRIMARY KEY REFERENCES pg_users(id) ON DELETE CASCADE, data TEXT NOT NULL, write_token TEXT NOT NULL)`),
+      D.prepare(`CREATE INDEX IF NOT EXISTS ${dueIndex} ON ${watchTable}(json_extract(data,'$.nextCheck'))`),
+      D.prepare(`CREATE TABLE IF NOT EXISTS ${receiptTable}(user_id TEXT NOT NULL REFERENCES pg_users(id) ON DELETE CASCADE, operation TEXT NOT NULL, signature TEXT NOT NULL, receipt TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(user_id,operation))`)
     ]);
   });
   return db.withSession ? db.withSession('first-primary') : db;
@@ -28,7 +31,7 @@ async function store(env) {
 
 export async function readRideWatch(env, owner) {
   const D = await store(env);
-  const row = await D.prepare('SELECT data FROM atlas_ride_watch WHERE user_id=?1 AND '+owned).bind(owner).first();
+  const row = await D.prepare(`SELECT data FROM ${watchTable} WHERE user_id=?1 AND ${owned}`).bind(owner).first();
   return row ? JSON.parse(row.data) : null;
 }
 
@@ -39,7 +42,7 @@ function operationKey(value) {
 
 export async function readRideReceipt(env, owner, operationId, requestSignature) {
   const D = await store(env);
-  const row = await D.prepare('SELECT signature,receipt FROM atlas_ride_receipts WHERE user_id=?1 AND operation=?2 AND '+owned).bind(owner, operationKey(operationId)).first();
+  const row = await D.prepare(`SELECT signature,receipt FROM ${receiptTable} WHERE user_id=?1 AND operation=?2 AND ${owned}`).bind(owner, operationKey(operationId)).first();
   if (!row) return null;
   if (requestSignature !== undefined && row.signature !== requestSignature) fail(409, 'This confirmation already belongs to another ride change.');
   return JSON.parse(row.receipt);
@@ -66,9 +69,9 @@ const importedVersions = `SELECT COALESCE(group_concat(mark,','),'') FROM
 
 // This one guarded write checks every version the user reviewed. A unique write
 // token makes all subsequent statements no-ops if a competing save won.
-const claim = `INSERT INTO atlas_ride_watch(user_id,data,write_token) SELECT ?1,?2,?3
+const claim = `INSERT INTO ${watchTable}(user_id,data,write_token) SELECT ?1,?2,?3
  WHERE ${owned}
- AND COALESCE((SELECT json_extract(data,'$.revision') FROM atlas_ride_watch WHERE user_id=?1),0)=?4
+ AND COALESCE((SELECT json_extract(data,'$.revision') FROM ${watchTable} WHERE user_id=?1),0)=?4
  AND EXISTS(SELECT 1 FROM fx_route_plan WHERE user_id=?1 AND json_extract(plan,'$.version')=?5)
  AND COALESCE((SELECT version FROM ifl_records WHERE user_id=?1 AND kind='calendar' AND id=?6),0)=?7
  AND (?7>0 OR (SELECT COUNT(*) FROM ifl_records WHERE user_id=?1 AND kind='calendar' AND deleted=0)<2000)
@@ -76,9 +79,9 @@ const claim = `INSERT INTO atlas_ride_watch(user_id,data,write_token) SELECT ?1,
    AND json_extract(payload,'$.allDay')=0 AND json_extract(payload,'$.start')<?9 AND json_extract(payload,'$.end')>?8)
  AND (${importedVersions})=?10
  AND (SELECT COALESCE(group_concat(id||':'||version,','),'') FROM (${allDayCandidates.replaceAll('?2','?11').replaceAll('?3','?12')}))=?13
- AND NOT EXISTS(SELECT 1 FROM atlas_ride_receipts WHERE user_id=?1 AND operation=?14)
+ AND NOT EXISTS(SELECT 1 FROM ${receiptTable} WHERE user_id=?1 AND operation=?14)
  ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, write_token=excluded.write_token`;
-const won = 'EXISTS(SELECT 1 FROM atlas_ride_watch WHERE user_id=?1 AND write_token=?2)';
+const won = `EXISTS(SELECT 1 FROM ${watchTable} WHERE user_id=?1 AND write_token=?2)`;
 
 // Only persist the four conditions used for comparisons. A partial observation
 // stays unknown; a missing metric cannot be interpreted as calm or dry.
@@ -163,10 +166,10 @@ export async function commitRideWatch(env, owner, input, { now = Date.now(), aut
         SELECT ?1,'calendar',?3,?4,?5,1,0,?6,?6 WHERE ${won}
         ON CONFLICT(user_id,kind,id) DO UPDATE SET payload=excluded.payload,version=ifl_records.version+1,modified=excluded.modified`)
       .bind(owner,token,calendarId,event?.title ?? watch.routeName,JSON.stringify(payload),now),
-    D.prepare(`INSERT INTO atlas_ride_receipts(user_id,operation,signature,receipt,created) SELECT ?1,?3,?4,?5,?6 WHERE ${won}`)
+    D.prepare(`INSERT INTO ${receiptTable}(user_id,operation,signature,receipt,created) SELECT ?1,?3,?4,?5,?6 WHERE ${won}`)
       .bind(owner,token,operation,signature,serialized,now),
-    D.prepare(`DELETE FROM atlas_ride_receipts WHERE user_id=?1 AND operation<>?2 AND
-      (created<?3 OR operation NOT IN(SELECT operation FROM atlas_ride_receipts WHERE user_id=?1 ORDER BY created DESC,operation DESC LIMIT 250))`).bind(owner,operation,now-30*DAY)
+    D.prepare(`DELETE FROM ${receiptTable} WHERE user_id=?1 AND operation<>?2 AND
+      (created<?3 OR operation NOT IN(SELECT operation FROM ${receiptTable} WHERE user_id=?1 ORDER BY created DESC,operation DESC LIMIT 250))`).bind(owner,operation,now-30*DAY)
   ]);
   if (!changes[0].meta.changes) {
     const completed = await replay();
@@ -187,7 +190,7 @@ export async function updateRideWatch(env,owner,expectedRevision,patch) {
   if (Object.hasOwn(patch,'forecastBaseline')) next.forecastBaseline=forecastBaseline(patch.forecastBaseline);
   if (!validStatus.has(next.status) || next.nextCheck!==null && !Number.isSafeInteger(next.nextCheck)) fail(400,'Invalid ride watch state.');
   const D = await store(env);
-  const write = await D.prepare("UPDATE atlas_ride_watch SET data=?3 WHERE user_id=?1 AND json_extract(data,'$.revision')=?2 AND "+owned)
+  const write = await D.prepare(`UPDATE ${watchTable} SET data=?3 WHERE user_id=?1 AND json_extract(data,'$.revision')=?2 AND ${owned}`)
     .bind(owner,expectedRevision,JSON.stringify(next)).run();
   return write.meta.changes ? next : null;
 }
@@ -212,7 +215,7 @@ export async function keepRideWatch(env,owner,expectedRevision) {
 
 export async function dueRideOwners(env,now=Date.now(),limit=12) {
   const D = await store(env);
-  const result = await D.prepare(`SELECT user_id FROM atlas_ride_watch w JOIN pg_users u ON u.id=w.user_id AND u.delete_at IS NULL
+  const result = await D.prepare(`SELECT user_id FROM ${watchTable} w JOIN pg_users u ON u.id=w.user_id AND u.delete_at IS NULL
     WHERE json_extract(data,'$.nextCheck')<=? AND (json_extract(data,'$.status') IN ('watching','suggestion')
       OR (json_extract(data,'$.status') IN ('changed','expired') AND json_extract(data,'$.pendingAlert') IS NOT NULL))
     ORDER BY json_extract(data,'$.nextCheck'),user_id LIMIT ?`).bind(now,Math.max(1,Math.min(50,Math.floor(limit)||12))).all();

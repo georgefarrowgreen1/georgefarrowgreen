@@ -9,7 +9,7 @@
 // roof map, and skip (/chats/in/…, any /chats/ address with ?engine): with the IFL beside from before stage 3, skipped.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ROOF, roofSkip, hasRideWatch, hasFollowThrough, hasUnifiedAtlas } from './fixtures/roof.mjs';
+import { ROOF, roofSkip, hasRideWatch, hasFollowThrough, hasUnifiedHive, LEGACY_HIVE_APP } from './fixtures/roof.mjs';
 
 const R = roofSkip ? null : await import(new URL('router.js', ROOF));
 const skip = roofSkip;
@@ -23,9 +23,9 @@ const s24 = skip || (!S24 && 'the inflite repo beside has no stage 2–4 REGISTR
 // (the IFL beside has stage 3's REGISTRY.chats: B0's router)
 const S3 = !!R?.REGISTRY?.chats;
 const s3 = skip || (!S3 && 'the inflite repo beside has no REGISTRY.chats yet (router.js before stage 3’s B0)');
-const hasAtlas = !!R?.REGISTRY?.atlas;
-const atlasCase = skip || (!hasAtlas && 'the adjacent InFlite release predates native Atlas');
-const hasRunLinks = typeof R?.atlasRunReference === 'function';
+const hasHive = !!R?.REGISTRY?.hive;
+const hiveCase = skip || (!hasHive && 'the adjacent InFlite release predates native Hive');
+const hasRunLinks = typeof R?.hiveRunReference === 'function';
 const WEATHER = {
   app: 'weather', name: 'Weather', path: '/weather/', entry: '/weather/roof/weather.js', connector: '/weather/roof/connector.js',
   css: ['/weather/roof/weather.css', '/weather/roof/wxcore.css', '/weather/roof/wxsettings.css', '/weather/roof/radar.css'],
@@ -176,7 +176,7 @@ test('the router is pure: no DOM, no storage, no history, no network', { skip },
 
 // ---- stages 2–4 (s24-contracts §3) ----
 test('stages 2–4: REGISTRY’s Markets, Fitness and Mail exactly; link, stay and idb only where named; all frozen', { skip: s24 }, () => {
-  assert.deepEqual(Object.keys(R.REGISTRY), [...(hasAtlas ? ['atlas'] : []), 'calendar','notes','people','weather', 'markets', 'fitness', 'mail', ...(S3 ? ['chats'] : [])]);
+  assert.deepEqual(Object.keys(R.REGISTRY), [...['hive', LEGACY_HIVE_APP].filter(app => R.REGISTRY[app]), 'calendar','notes','people','weather', 'markets', 'fitness', 'mail', ...(S3 ? ['chats'] : [])]);
   assert.deepEqual(JSON.parse(JSON.stringify(R.REGISTRY.markets)), { app: 'markets', name: 'Markets', path: '/markets/', link: 'finance',
     entry: '/markets/roof/markets.js', connector: '/markets/roof/connector.js', css: ['/markets/roof/markets.css'],
     sections: [['today', 'Today'], ['holdings', 'Holdings'], ['news', 'News']],
@@ -198,54 +198,54 @@ test('stages 2–4: REGISTRY’s Markets, Fitness and Mail exactly; link, stay a
   }
 });
 
-test('native Atlas: the complete descriptor, sections and retained object routes are explicit', { skip: atlasCase }, () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(R.REGISTRY.atlas)), {
-    app: 'atlas', name: 'Atlas', icon: '/atlas.svg', path: '/atlas/', entry: '/atlas/roof/module.js', connector: '/atlas/roof/connector.js',
-    css: ['/atlas/assets/style.css'], sections: [['conversations', 'Conversations'], ...(hasUnifiedAtlas ? [] : [['tasks', 'Tasks'], ['environments', 'Environments'], ['briefs', 'Briefs'], ['settings', 'Settings']])],
-    aliases: { new: 'conversations', ...(hasRunLinks ? { runs: 'conversations' } : {}), ...(hasRideWatch ? { 'ride-watch': 'conversations' } : {}), ...(hasFollowThrough ? { 'follow-through': hasUnifiedAtlas ? 'conversations' : 'briefs' } : {}),
-      ...(hasUnifiedAtlas ? { tasks: 'conversations', environments: 'conversations', briefs: 'conversations', settings: 'conversations' } : {}) },
-    stay: ['conversations', 'tasks', 'briefs', ...(hasRunLinks ? ['runs'] : []), ...(hasUnifiedAtlas ? ['environments','settings'] : [])],
+test('native Hive: the complete descriptor, sections and retained object routes are explicit', { skip: hiveCase }, () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(R.REGISTRY.hive)), {
+    app: 'hive', name: 'Hive', icon: '/hive.svg', path: '/hive/', entry: '/hive/roof/module.js', connector: '/hive/roof/connector.js',
+    css: ['/hive/assets/style.css'], sections: [['conversations', 'Conversations'], ...(hasUnifiedHive ? [] : [['tasks', 'Tasks'], ['environments', 'Environments'], ['briefs', 'Briefs'], ['settings', 'Settings']])],
+    aliases: { new: 'conversations', ...(hasRunLinks ? { runs: 'conversations' } : {}), ...(hasRideWatch ? { 'ride-watch': 'conversations' } : {}), ...(hasFollowThrough ? { 'follow-through': hasUnifiedHive ? 'conversations' : 'briefs' } : {}),
+      ...(hasUnifiedHive ? { tasks: 'conversations', environments: 'conversations', briefs: 'conversations', settings: 'conversations' } : {}) },
+    stay: ['conversations', 'tasks', 'briefs', ...(hasRunLinks ? ['runs'] : []), ...(hasUnifiedHive ? ['environments','settings'] : [])],
   });
   for (const section of ['conversations', 'tasks', 'environments', 'briefs', 'settings']) {
-    const path = `/atlas/#${section}`;
-    assert.deepEqual(R.parse(path, on), { kind: 'app', app: 'atlas', section: hasUnifiedAtlas ? 'conversations' : section, key: section, arg: null, query: '' });
-    assert.equal(R.format({ kind: 'app', app: 'atlas', section, key: section }), section === 'conversations' ? '/atlas/' : path);
+    const path = `/hive/#${section}`;
+    assert.deepEqual(R.parse(path, on), { kind: 'app', app: 'hive', section: hasUnifiedHive ? 'conversations' : section, key: section, arg: null, query: '' });
+    assert.equal(R.format({ kind: 'app', app: 'hive', section, key: section }), section === 'conversations' ? '/hive/' : path);
     assert.equal(R.parse(path, off), null);
     assert.equal(R.parse(path, { ...on, roof: { weather: true } }), null);
-    assert.equal(R.parse(path, { ...on, roof: { atlas: true } })?.app, 'atlas');
+    assert.equal(R.parse(path, { ...on, roof: { hive: true } })?.app, 'hive');
   }
-  for (const path of ['/atlas/', '/atlas/index.html']) {
+  for (const path of ['/hive/', '/hive/index.html']) {
     assert.equal(R.parse(path, on)?.section, 'conversations');
-    assert.equal(R.format(R.parse(path, on)), '/atlas/');
+    assert.equal(R.format(R.parse(path, on)), '/hive/');
   }
-  assert.equal(R.parse('/atlas/#new', on)?.section, 'conversations');
+  assert.equal(R.parse('/hive/#new', on)?.section, 'conversations');
   if (hasRideWatch) {
-    const href = '/atlas/#ride-watch';
-    assert.deepEqual(R.parse(href, on), {kind:'app', app:'atlas', section:'conversations', key:'ride-watch', arg:null, query:''});
+    const href = '/hive/#ride-watch';
+    assert.deepEqual(R.parse(href, on), {kind:'app', app:'hive', section:'conversations', key:'ride-watch', arg:null, query:''});
     assert.equal(R.format(R.parse(href, on)), href);
-    assert.equal(R.parse(href, { ...on, roof:{ atlas:false } }), null);
+    assert.equal(R.parse(href, { ...on, roof:{ hive:false } }), null);
   }
   for (const section of ['conversations', 'tasks', 'briefs']) {
-    const path = `/atlas/#${section}=04c7a6fd-a589-4ea3-bf9c-cb8d73a2088b`;
+    const path = `/hive/#${section}=04c7a6fd-a589-4ea3-bf9c-cb8d73a2088b`;
     assert.equal(R.format(R.parse(path, on)), path);
   }
   const legacy = 'legacy-' + 'ab'.repeat(40) + '-developer';
-  assert.equal(R.format(R.parse('/atlas/#conversations=' + legacy, on)), '/atlas/#conversations=' + legacy);
-  assert.equal(R.parse('/atlas/#tasks=' + legacy, on)?.arg, null, 'only imported conversations have longer IDs');
+  assert.equal(R.format(R.parse('/hive/#conversations=' + legacy, on)), '/hive/#conversations=' + legacy);
+  assert.equal(R.parse('/hive/#tasks=' + legacy, on)?.arg, null, 'only imported conversations have longer IDs');
   for (const value of ['bad%2Fid', 'bad%252Fid', '%', 'x'.repeat(41), 'legacy-' + 'ab'.repeat(61) + '-developer', 'legacy-' + 'ab'.repeat(20) + '-unknown'])
-    assert.equal(R.parse('/atlas/#conversations=' + value, on)?.arg, null, value);
-  assert.equal(R.format(R.parse('/atlas/?token=secret#tasks=run-1', on)), '/atlas/#tasks=run-1', 'format never retains a query');
-  for (const path of ['/atlas', '/atlas/api/session', '/atlas/standalone', '/atlas/assets/app.js', 'https://evil.example/atlas/'])
+    assert.equal(R.parse('/hive/#conversations=' + value, on)?.arg, null, value);
+  assert.equal(R.format(R.parse('/hive/?token=secret#tasks=run-1', on)), '/hive/#tasks=run-1', 'format never retains a query');
+  for (const path of ['/hive', '/hive/api/session', '/hive/standalone', '/hive/assets/app.js', 'https://evil.example/hive/'])
     assert.equal(R.parse(path, on), null, path);
 });
 
-test('Atlas run links retain only typed, opaque references', { skip: atlasCase || (!hasRunLinks && 'the adjacent Atlas release predates run links') }, () => {
-  const arg = 'b_04c7a6fd-a589-4ea3-bf9c-cb8d73a2088b', path = '/atlas/#runs=' + arg;
-  assert.deepEqual(R.parse(path, on), { kind: 'app', app: 'atlas', section: 'conversations', key: 'runs', arg, query: '' });
+test('Hive run links retain only typed, opaque references', { skip: hiveCase || (!hasRunLinks && 'the adjacent Hive release predates run links') }, () => {
+  const arg = 'b_04c7a6fd-a589-4ea3-bf9c-cb8d73a2088b', path = '/hive/#runs=' + arg;
+  assert.deepEqual(R.parse(path, on), { kind: 'app', app: 'hive', section: 'conversations', key: 'runs', arg, query: '' });
   assert.equal(R.format(R.parse(path, on)), path);
   assert.equal(R.parse(path, off), null);
   for (const value of ['owner-name', 'x_arbitrary', 'b_private%20title', 'b_' + 'x'.repeat(39)])
-    assert.equal(R.parse('/atlas/#runs=' + value, on)?.arg, null, value);
+    assert.equal(R.parse('/hive/#runs=' + value, on)?.arg, null, value);
 });
 
 test('stages 2–4: roof as false, true or a map: an app’s routes are ours only where its flag is true; tabs always', { skip: s24 }, () => {

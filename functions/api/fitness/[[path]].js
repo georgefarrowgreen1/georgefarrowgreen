@@ -64,7 +64,7 @@ import { pushKey, setMorning, moveMorning, stopMorning, morningTick } from "../.
 import { newKey as healthKey, forget as healthOff, healthOf, takeNight, keyFirst, readBody as healthBody } from "../../_health.js";
 import { rideWeather } from "../../_fitwx.js";
 import { rideDepartures } from "../../_ride-departures.js";
-import { atlasOwner } from "../../_atlas-service.js";
+import { hiveOwner } from "../../_hive-service.js";
 import { setSnapshot } from "../../_fittoday.js";
 import { connectUrl, connectBack, fetchStrava, stravaAll, stravaOf, sWaitingFile, sDone, disconnectStrava, hookCheck, hookEvent, stravaTick, stravaShare } from "../../_strava.js";
 import { offersFor, answerOffer } from "../../_fitshare.js";
@@ -100,7 +100,7 @@ async function view(env, u, since = null, { today = false, tz = null, t = Date.n
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 
 async function planResponse(env, owner, plan) {
-  const canWatch = plan && await atlasOwner(env, String(owner)).catch(() => null);
+  const canWatch = plan && await hiveOwner(env, String(owner)).catch(() => null);
   return json({ plan: canWatch ? { ...plan, canWatch: true } : plan });
 }
 

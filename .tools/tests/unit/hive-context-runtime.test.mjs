@@ -7,10 +7,10 @@ const { build } = require("esbuild");
 const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
-test("Atlas Fitness context uses the real account and card code in workerd with D1", { timeout: 30000 }, async t => {
-  const key = "atlas-runtime-fixture-" + "x".repeat(40);
+test("Hive Fitness context uses the real account and card code in workerd with D1", { timeout: 30000 }, async t => {
+  const key = "hive-runtime-fixture-" + "x".repeat(40);
   const source = `
-    import { onRequest } from ${JSON.stringify(root + "functions/api/atlas-context.js")};
+    import { onRequest } from ${JSON.stringify(root + "functions/api/hive-context.js")};
     import { accountHost } from ${JSON.stringify(root + "functions/_acctapp.js")};
     import { db } from ${JSON.stringify(root + "functions/_pigeon.js")};
     import { fitdb } from ${JSON.stringify(root + "functions/_fitness.js")};
@@ -38,13 +38,13 @@ test("Atlas Fitness context uses the real account and card code in workerd with 
   let outbound = 0;
   const mf = new Miniflare(convertV4MiniflareOptions({
     modules: true, script: bundled.outputFiles[0].text, compatibilityDate: "2026-06-17", cf: false,
-    d1Databases: ["DB"], bindings: { ATLAS_VERIFY_KEY: key, PIGEON_ADMIN_EMAIL: "absent@example.test" },
+    d1Databases: ["DB"], bindings: { HIVE_VERIFY_KEY: key, PIGEON_ADMIN_EMAIL: "absent@example.test" },
     outboundService: async () => { outbound++; return new Response("Unexpected fixture network request", { status: 500 }); },
   }));
   t.after(() => mf.dispose());
   assert.equal((await mf.dispatchFetch("https://account.inflite.ai/_fixture")).status, 200);
   const database = await mf.getD1Database("DB");
-  const request = (body, extra = {}) => mf.dispatchFetch("https://account.inflite.ai/api/atlas-context", {
+  const request = (body, extra = {}) => mf.dispatchFetch("https://account.inflite.ai/api/hive-context", {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + key, ...extra }, body: JSON.stringify(body),
   });
   const response = await request({ owner: "owner", scope: "fitness" });

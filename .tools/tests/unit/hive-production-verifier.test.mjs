@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { prepareAtlasVerifier } from "../../workers/prepare-atlas-verifier.mjs";
+import { prepareHiveVerifier } from "../../workers/prepare-hive-verifier.mjs";
 
 const accountId = "a".repeat(32);
-function fixture({ build = "2.0.1", runsReady = true, ready = false, accountStatus, existing = [] } = {}) {
+function fixture({ build = "3.0.0", runsReady = true, ready = false, accountStatus, existing = [], existingName = "HIVE_VERIFY_KEY" } = {}) {
   const writes = [], proofs = [], bindings = new Map(existing.map(worker => [worker, "fixture-existing"]));
   const send = async (value, options) => {
     const url = new URL(value), headers = new Headers(options.headers);
@@ -12,11 +12,11 @@ function fixture({ build = "2.0.1", runsReady = true, ready = false, accountStat
       return Response.json({ build, runsReady });
     }
     if (url.hostname === "account.inflite.ai") {
-      assert.equal(url.pathname, "/api/atlas-admin");
+      assert.equal(url.pathname, "/api/hive-admin");
       const authorization = headers.get("Authorization"), key = bindings.get("inflite-apps");
       if (authorization) {
         assert.equal(authorization, "Bearer " + key);
-        assert.equal(JSON.parse(options.body).owner, "atlas-production-release-probe");
+        assert.equal(JSON.parse(options.body).owner, "hive-production-release-probe");
         proofs.push(authorization);
         return Response.json({ allowed: false });
       }
@@ -29,7 +29,7 @@ function fixture({ build = "2.0.1", runsReady = true, ready = false, accountStat
     const worker = match[1];
     if (options.method === "PUT") {
       const secret = JSON.parse(options.body);
-      assert.equal(secret.name, "ATLAS_VERIFY_KEY");
+      assert.equal(secret.name, "HIVE_VERIFY_KEY");
       assert.equal(secret.type, "secret_text");
       assert.match(secret.text, /^[A-Za-z0-9_-]{43}$/);
       writes.push(worker);
@@ -37,9 +37,9 @@ function fixture({ build = "2.0.1", runsReady = true, ready = false, accountStat
       return Response.json({ success: true, result: {} });
     }
     assert.equal(options.method, "GET");
-    return Response.json({ success: true, result: bindings.has(worker) ? [{ name: "ATLAS_VERIFY_KEY", type: "secret_text" }] : [] });
+    return Response.json({ success: true, result: bindings.has(worker) ? [{ name: existingName, type: "secret_text" }] : [] });
   };
-  return { writes, proofs, bindings, run: () => prepareAtlasVerifier({ release: "2.0.1", token: "fixture-token", accountId, send, wait: async () => {} }) };
+  return { writes, proofs, bindings, run: () => prepareHiveVerifier({ release: "3.0.0", token: "fixture-token", accountId, send, wait: async () => {} }) };
 }
 
 test("there are no production secret writes while the release is missing or its database is pending", async () => {
@@ -65,4 +65,10 @@ test("a configured verifier is preserved and an unrelated response cannot author
   const unsafe = fixture({ accountStatus: 502 });
   await assert.rejects(unsafe.run, /unexpected state/);
   assert.deepEqual(unsafe.writes, []);
+});
+
+test("an existing verifier pair survives the Hive rename without provisioning", async () => {
+  const f = fixture({ ready: true, existing: ["inflite", "inflite-apps"], existingName: "ATLAS_VERIFY_KEY" });
+  assert.deepEqual(await f.run(), { created: false });
+  assert.deepEqual(f.writes, []);
 });

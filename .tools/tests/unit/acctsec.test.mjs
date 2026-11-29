@@ -639,16 +639,16 @@ test('a new email undone: every passkey added since the owner last used their pa
 });
 
 
-test("Atlas account endpoints route narrowly and require current primary administrator and fresh session", async () => {
+test("Hive account endpoints route narrowly and require current primary administrator and fresh session", async () => {
   const { accountHost } = await import("../../../functions/_acctapp.js");
-  const { onRequest: fresh } = await import("../../../functions/api/account/atlas/fresh.js");
-  const { onRequest: verify } = await import("../../../functions/api/atlas-admin.js");
-  const owner = await account("atlasowner", "a test password");
-  const other = await account("atlasother", "a test password");
+  const { onRequest: fresh } = await import("../../../functions/api/account/hive/fresh.js");
+  const { onRequest: verify } = await import("../../../functions/api/hive-admin.js");
+  const owner = await account("hiveowner", "a test password");
+  const other = await account("hiveother", "a test password");
   const previous = await D.prepare("SELECT v FROM pg_meta WHERE k = 'admin_user'").first();
-  const key = "atlas-fixture-only-".padEnd(40, "x");
+  const key = "hive-fixture-only-".padEnd(40, "x");
   const modes = [];
-  const e = { ...env, ATLAS_VERIFY_KEY: key, DB: { ...env.DB, withSession(mode) { modes.push(mode); return env.DB; } } };
+  const e = { ...env, HIVE_VERIFY_KEY: key, DB: { ...env.DB, withSession(mode) { modes.push(mode); return env.DB; } } };
   const base = "https://account.inflite.ai";
   const makeSession = async u => {
     const site = b64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -659,13 +659,13 @@ test("Atlas account endpoints route narrowly and require current primary adminis
   const signed = await makeSession(owner), standard = await makeSession(other);
   const dispatch = (request, environment=e) => {
     const url = new URL(request.url);
-    return accountHost({ request, env: environment, next: () => url.pathname === "/api/atlas-admin" ? verify({request,env:environment}) : fresh({request,env:environment}) }, url);
+    return accountHost({ request, env: environment, next: () => url.pathname === "/api/hive-admin" ? verify({request,env:environment}) : fresh({request,env:environment}) }, url);
   };
-  const proof = (cookie, origin="https://inflite.ai") => dispatch(new Request(base+"/api/account/atlas/fresh",{headers:{Cookie:cookie,Origin:origin}}));
-  const service = (ownerId, authKey=key, host=base, environment=e) => dispatch(new Request(host+"/api/atlas-admin",{method:"POST",headers:{Authorization:"Bearer "+authKey,"Content-Type":"application/json"},body:JSON.stringify({owner:ownerId})}),environment);
+  const proof = (cookie, origin="https://inflite.ai") => dispatch(new Request(base+"/api/account/hive/fresh",{headers:{Cookie:cookie,Origin:origin}}));
+  const service = (ownerId, authKey=key, host=base, environment=e) => dispatch(new Request(host+"/api/hive-admin",{method:"POST",headers:{Authorization:"Bearer "+authKey,"Content-Type":"application/json"},body:JSON.stringify({owner:ownerId})}),environment);
   try {
     await D.prepare("INSERT OR REPLACE INTO pg_meta (k,v) VALUES ('admin_user',?)").bind(owner.id).run();
-    await D.prepare("INSERT INTO pg_passkeys (id,user_id,public_key,alg,created_at) VALUES (?,?,?,-7,?)").bind("atlas-fixture-passkey",owner.id,"fixture-only",Date.now()).run();
+    await D.prepare("INSERT INTO pg_passkeys (id,user_id,public_key,alg,created_at) VALUES (?,?,?,-7,?)").bind("hive-fixture-passkey",owner.id,"fixture-only",Date.now()).run();
     let response = await proof(signed.cookie);
     assert.equal(response.status,200);
     assert.deepEqual(await response.json(),{fresh:true,owner:owner.id});
@@ -679,7 +679,7 @@ test("Atlas account endpoints route narrowly and require current primary adminis
     assert.deepEqual(await (await service(other.id)).json(),{allowed:false});
     assert.equal((await service(owner.id,"wrong")).status,403);
     assert.equal((await service(owner.id,key,"https://auth.inflite.ai")).status,404);
-    assert.equal((await service(owner.id,key,base,{...e,ATLAS_VERIFY_KEY:undefined})).status,503);
+    assert.equal((await service(owner.id,key,base,{...e,HIVE_VERIFY_KEY:undefined})).status,503);
     for(const at of [Date.now()-600001,Date.now()+60000]){
       await D.prepare("UPDATE pg_sessions SET auth_at=? WHERE hash=?").bind(at,signed.hash).run();
       assert.equal((await proof(signed.cookie)).status,403);

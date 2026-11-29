@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { onRequest } from "../../../functions/api/atlas-context.js";
-import { onRequest as verifyAdmin } from "../../../functions/api/atlas-admin.js";
+import { onRequest } from "../../../functions/api/hive-context.js";
+import { onRequest as verifyAdmin } from "../../../functions/api/hive-admin.js";
+import { onRequest as previousVerifyAdmin } from "../../../functions/api/atlas-admin.js";
 import { accountHost } from "../../../functions/_acctapp.js";
 import { db } from "../../../functions/_pigeon.js";
 import { fitdb } from "../../../functions/_fitness.js";
@@ -11,9 +12,9 @@ import { tddb, todayPrefs, morningTz } from "../../../functions/_today.js";
 import { cardsFor, localDay } from "../../../functions/_todaycards.js";
 import { todayLinks } from "../../../functions/_sites.js";
 
-const KEY = "atlas-verifier-fixture-" + "x".repeat(40);
+const KEY = "hive-verifier-fixture-" + "x".repeat(40);
 const NOW = Date.UTC(2026, 10, 24, 12, 30);
-const URL = "https://account.inflite.ai/api/atlas-context";
+const URL = "https://account.inflite.ai/api/hive-context";
 const valid = { owner: "owner", scope: "fitness" };
 
 async function fixture(t) {
@@ -43,7 +44,7 @@ async function fixture(t) {
       catch (error) { sql.exec("ROLLBACK"); throw error; }
     },
   };
-  const env = { DB: database, ATLAS_VERIFY_KEY: KEY, PIGEON_ADMIN_EMAIL: "absent-admin@example.test" };
+  const env = { DB: database, HIVE_VERIFY_KEY: KEY, PIGEON_ADMIN_EMAIL: "absent-admin@example.test" };
   const put = (table, row) => sql.prepare(`INSERT OR REPLACE INTO ${table} (${Object.keys(row).join(",")}) VALUES (${Object.keys(row).map(() => "?").join(",")})`).run(...values(Object.values(row)));
   await db(env); await fitdb(env); await tddb(env);
   for (const owner of ["owner", "other"]) {
@@ -69,23 +70,23 @@ async function fixture(t) {
   return { env, sql, queries, sessions, put, request, run, failWhen: fn => { failQuery = fn; } };
 }
 
-test("Atlas context accepts only its exact account host, method and shared verifier", async t => {
+test("Hive context accepts only its exact account host, method and shared verifier", async t => {
   const f = await fixture(t);
   for (const [options, status, overrides] of [
     [{ method: "GET" }, 405],
-    [{ url: "https://auth.inflite.ai/api/atlas-context" }, 404],
-    [{ url: "https://fitness.inflite.ai/api/atlas-context" }, 404],
-    [{ url: "https://account.inflite.ai.evil.invalid/api/atlas-context" }, 404],
+    [{ url: "https://auth.inflite.ai/api/hive-context" }, 404],
+    [{ url: "https://fitness.inflite.ai/api/hive-context" }, 404],
+    [{ url: "https://account.inflite.ai.evil.invalid/api/hive-context" }, 404],
     [{ authorization: null, headers: { Cookie: "account=secret-session-cookie" } }, 403],
     [{ authorization: "Bearer " + "z".repeat(KEY.length) }, 403],
     [{ authorization: "Bearer short" }, 403],
-    [{}, 503, { ATLAS_VERIFY_KEY: undefined }],
-    [{}, 503, { ATLAS_VERIFY_KEY: "short" }],
+    [{}, 503, { HIVE_VERIFY_KEY: undefined }],
+    [{}, 503, { HIVE_VERIFY_KEY: "short" }],
   ]) assert.equal((await f.run(options, overrides)).status, status);
   assert.equal(f.queries.length, 0, "invalid service requests never inspect owner data");
 });
 
-test("Atlas context strictly bounds and validates its JSON scope before account reads", async t => {
+test("Hive context strictly bounds and validates its JSON scope before account reads", async t => {
   const f = await fixture(t);
   for (const body of ["{", "null", "[]", { owner: "owner" }, { scope: "fitness" }, { ...valid, owner: 7 }, { ...valid, owner: "a".repeat(129) }, { ...valid, scope: "mail" }, { ...valid, path: "/api/account/private" }])
     assert.equal((await f.run({ body })).status, 400);
@@ -110,7 +111,7 @@ test("current primary admin identity and passkey ownership gate every Fitness re
   assert.equal((await f.run()).status, 403, "a former admin is denied immediately");
   f.put("pg_meta", { k: "admin_user", v: "owner" });
   f.sql.prepare("UPDATE pg_users SET delete_at=? WHERE id='owner'").run(NOW);
-  assert.equal((await f.run()).status, 403, "a deleted or deleting account is not an Atlas owner");
+  assert.equal((await f.run()).status, 403, "a deleted or deleting account is not an Hive owner");
 });
 
 test("scheduled Fitness context matches the owner's real card and timezone without a browser session", async t => {
@@ -161,19 +162,27 @@ test("database errors and oversized summaries return static errors without priva
 test("the existing admin verifier retains its contract through the shared authentication helper", async t => {
   const f = await fixture(t);
   for (const [owner, allowed] of [["owner", true], ["other", false]]) {
-    const response = await verifyAdmin({ request: f.request({ url: "https://account.inflite.ai/api/atlas-admin", body: { owner } }), env: f.env });
+    const response = await verifyAdmin({ request: f.request({ url: "https://account.inflite.ai/api/hive-admin", body: { owner } }), env: f.env });
     assert.equal(response.status, 200); assert.deepEqual(await response.json(), { allowed });
   }
   const denied = await verifyAdmin({ request: f.request({ authorization: null }), env: f.env });
   assert.equal(denied.status, 403); assert.deepEqual(await denied.json(), { allowed: false });
+  const previous = await previousVerifyAdmin({
+    request: f.request({ url: "https://account.inflite.ai/api/atlas-admin", body: { owner: "owner" } }),
+    env: { ...f.env, HIVE_VERIFY_KEY: undefined, ATLAS_VERIFY_KEY: KEY },
+  });
+  assert.equal(previous.status, 200); assert.deepEqual(await previous.json(), { allowed: true });
 });
 
-test("account routing exposes only the two exact Atlas paths on the account host", async t => {
+test("account routing exposes only the exact Hive service paths and their retained aliases", async t => {
   const f = await fixture(t);
   for (const [host, path, allowed] of [
+    ["account.inflite.ai", "/api/hive-context", true], ["account.inflite.ai", "/api/hive-admin", true],
+    ["account.inflite.ai", "/api/hive-incidents", true],
     ["account.inflite.ai", "/api/atlas-context", true], ["account.inflite.ai", "/api/atlas-admin", true],
-    ["account.inflite.ai", "/api/atlas-context/other", false], ["account.inflite.ai", "/api/atlas-other", false],
-    ["auth.inflite.ai", "/api/atlas-context", false], ["account.georgefarrowgreen.com", "/api/atlas-context", false],
+    ["account.inflite.ai", "/api/atlas-incidents", true], ["auth.inflite.ai", "/api/atlas-admin", false],
+    ["account.inflite.ai", "/api/hive-context/other", false], ["account.inflite.ai", "/api/hive-other", false],
+    ["auth.inflite.ai", "/api/hive-context", false], ["account.georgefarrowgreen.com", "/api/hive-context", false],
   ]) {
     const request = f.request({ url: "https://" + host + path });
     const response = await accountHost({ request, env: f.env, next: () => new Response("routed", { status: 201 }) }, new globalThis.URL(request.url));

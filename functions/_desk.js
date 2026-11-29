@@ -14,6 +14,7 @@ import { appsSite } from "./_sites.js";
 import { statusTable, parse, nameOf, forgetStatus, jobsNow, STATE, lastDays, dayOf } from "./_status.js";
 import { table as bugsTable } from "./_bugs.js";
 import { STATUS_SERVICES, STATUS_JOBS, STATUS_DEPS } from "./_statuslist.js";
+import { hiveVerifierKey, LEGACY_HIVE_INCIDENTS_PATH } from "./_hive-compat.js";
 
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const words = (v, n) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
@@ -53,16 +54,22 @@ function sawOf(app, kind, sev) {
 }
 
 // ---- the whole Desk ----
-export async function deskAtlasRepairs(env, owner, items) {
+export async function deskHiveRepairs(env, owner, items) {
   const ids = items.filter(item => item.type === "incident").map(item => item.id);
-  if (!ids.length || !env.TODAY_APP?.fetch || typeof env.ATLAS_VERIFY_KEY !== "string" || env.ATLAS_VERIFY_KEY.length < 32) return {};
+  const key = hiveVerifierKey(env);
+  if (!ids.length || !env.TODAY_APP?.fetch || typeof key !== "string" || key.length < 32) return {};
   try {
-    const response = await env.TODAY_APP.fetch(new Request("https://inflite.ai/atlas/api/internal/incidents", {
+    const call = path => env.TODAY_APP.fetch(new Request(new URL(path, "https://inflite.ai"), {
       method: "POST",
-      headers: { Authorization: "Bearer " + env.ATLAS_VERIFY_KEY, "Content-Type": "application/json" },
+      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
       body: JSON.stringify({ owner: String(owner), ids }),
       redirect: "manual", signal: AbortSignal.timeout(4000),
     }));
+    let response = await call("/hive/api/internal/incidents");
+    if (response.status === 404) {
+      response.body?.cancel().catch(() => {});
+      response = await call(LEGACY_HIVE_INCIDENTS_PATH);
+    }
     if (!response.ok) {
       response.body?.cancel().catch(() => {});
       return {};

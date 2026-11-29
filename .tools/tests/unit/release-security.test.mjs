@@ -29,14 +29,14 @@ function credentialedWorkflow(ref) {
 }
 test('secret-bearing workflows use only their own repository canonical production ref', () => {
   checkWorkflow(credentialedWorkflow('refs/heads/main')); // Preserve account defaults.
-  const refs = ['refs/heads/main', 'refs/heads/claude/inflite', 'refs/heads/atlas-integration', 'refs/heads/feature/release', 'refs/heads/main-copy', 'refs/tags/main'];
+  const refs = ['refs/heads/main', 'refs/heads/claude/inflite', 'refs/heads/hive-integration', 'refs/heads/feature/release', 'refs/heads/main-copy', 'refs/tags/main'];
   for (const trustedRef of ['refs/heads/main', 'refs/heads/claude/inflite']) {
     for (const ref of refs) {
       if (ref === trustedRef) checkWorkflow(credentialedWorkflow(ref), 'workflow', trustedRef);
       else assert.throws(() => checkWorkflow(credentialedWorkflow(ref), 'workflow', trustedRef), /trusted production ref/);
     }
   }
-  for (const ref of ['refs/heads/atlas-integration', 'refs/heads/trunk', 'refs/tags/main']) {
+  for (const ref of ['refs/heads/hive-integration', 'refs/heads/trunk', 'refs/tags/main']) {
     assert.throws(() => checkWorkflow(credentialedWorkflow(ref), 'workflow', ref), /unsupported trusted production ref/);
   }
 });
@@ -48,7 +48,7 @@ test('repository inspection forwards its canonical ref without trusting the chec
     execFileSync('git', ['init', '--quiet', dir]);
     assert.throws(() => inspectRepository(dir), /trusted production ref/);
     assert.equal(inspectRepository(dir, 'refs/heads/claude/inflite'), 0);
-    writeFileSync(join(dir, '.github/workflows/deploy.yml'), credentialedWorkflow('refs/heads/atlas-integration'));
+    writeFileSync(join(dir, '.github/workflows/deploy.yml'), credentialedWorkflow('refs/heads/hive-integration'));
     assert.throws(() => inspectRepository(dir, 'refs/heads/claude/inflite'), /trusted production ref/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

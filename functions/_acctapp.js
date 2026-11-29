@@ -14,6 +14,7 @@ import { fastSignIn } from "./_signinfast.js";
 import { AUTH_LOADING } from "../account/auth-frame.js";
 import { identityPrefix } from "./_identity.js";
 import { publicApp } from "./_canonical.js";
+import { HIVE_ACCOUNT_SERVICE_PATHS } from "./_hive-compat.js";
 export const ACCOUNT_HOST = "account.inflite.ai";
 // (ACCOUNT_HOST in the environment: tests, which run the address on local names, a comma between them)
 // (and its old address on georgefarrowgreen.com, whose pages go on to the new one, but whose API still answers what was
@@ -108,7 +109,7 @@ export async function accountHost(ctx, url) {
       : publicApp(isAuth(url, ctx.env) ? "auth" : "account", ctx.env, ctx.request);
     return new Response(null, { status: 308, headers: { Location: home + (url.pathname === "/index.html" ? "/" : url.pathname) + url.search, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   }
-  if (url.pathname.startsWith("/api/")) return url.pathname.startsWith("/api/account/") || (url.hostname === ACCOUNT_HOST && ["/api/atlas-admin", "/api/atlas-context", "/api/atlas-incidents"].includes(url.pathname)) ? ctx.next() : notFound();
+  if (url.pathname.startsWith("/api/")) return url.pathname.startsWith("/api/account/") || (url.hostname === ACCOUNT_HOST && HIVE_ACCOUNT_SERVICE_PATHS.has(url.pathname)) ? ctx.next() : notFound();
   // (its version as deployed, the sign-in page's too, for the updater every app shares: functions/_version.js)
   if (url.pathname === "/version") return versionResponse(ctx, url, "account");
   // (an app's sign-in, already signed in to the site: straight back to it, no page in between: functions/_signinfast.js)

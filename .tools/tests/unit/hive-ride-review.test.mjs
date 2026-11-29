@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { fitdb } from '../../../functions/_fitness.js';
-import { rideComparison, reviewRecordedRide } from '../../../functions/_atlas-ride-review.js';
+import { rideComparison, reviewRecordedRide } from '../../../functions/_hive-ride-review.js';
 
 const start = Date.parse('2026-07-01T23:15:00Z');
 const watch = {start, end:start + 7200000, timezone:'Europe/London'};

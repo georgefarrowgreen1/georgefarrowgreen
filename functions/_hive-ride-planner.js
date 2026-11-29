@@ -1,4 +1,4 @@
-// Atlas plans against the rider's saved Fitness route and the same Calendar
+// Hive plans against the rider's saved Fitness route and the same Calendar
 // stores used by Today. Event contents are never included in the overview.
 import { estimate } from "../fitness/routes-geometry.js";
 import { validDay } from "../fitness/routes-store.js";
@@ -7,7 +7,7 @@ import { routePlan } from "./_fitroutes.js";
 import { rideDepartures } from "./_ride-departures.js";
 import { calendarEvents } from "./_life410.js";
 import { getRecord, listRecords } from "./_organise400.js";
-import { readRideWatch } from "./_atlas-ride-store.js";
+import { readRideWatch } from "./_hive-ride-store.js";
 
 const DAY = 86400000;
 const WALL_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;

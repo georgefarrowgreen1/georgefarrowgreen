@@ -1,10 +1,11 @@
 import { body, json, signedIn } from './_accountapi.js';
-import { atlasOwner } from './_atlas-service.js';
+import { hiveOwner } from './_hive-service.js';
+import { hiveRideLimitKey } from './_hive-compat.js';
 import { hex, HttpError, pace, sha256 } from './_pigeon.js';
 import { privateResponse, securityOrigin } from './_security-core.js';
-import { rideOverview } from './_atlas-ride-planner.js';
-import { reviewRecordedRide } from './_atlas-ride-review.js';
-import { readRideWatch, readRideReceipt, commitRideWatch, stopRideWatch, keepRideWatch } from './_atlas-ride-store.js';
+import { rideOverview } from './_hive-ride-planner.js';
+import { reviewRecordedRide } from './_hive-ride-review.js';
+import { readRideWatch, readRideReceipt, commitRideWatch, stopRideWatch, keepRideWatch } from './_hive-ride-store.js';
 
 const hash = value => sha256(JSON.stringify(value)).then(hex);
 const revision = value => Number.isSafeInteger(value) && value >= 0;
@@ -77,13 +78,13 @@ function handle(action) {
     securityOrigin(request, env);
     const user = await signedIn(request, env);
     const owner = String(user.id);
-    if (request.headers.get('X-Inflite-Ride-Owner') !== owner) throw new HttpError(409, 'Your account changed. Reopen Atlas.');
-    if (!await atlasOwner(env, owner)) throw new HttpError(403, 'Atlas is available to InFlite administrators.');
-    await pace(env, 'atlas-ride:' + owner, 120, 60000);
+    if (request.headers.get('X-Inflite-Ride-Owner') !== owner) throw new HttpError(409, 'Your account changed. Reopen Hive.');
+    if (!await hiveOwner(env, owner)) throw new HttpError(403, 'Hive is available to InFlite administrators.');
+    await pace(env, hiveRideLimitKey(owner), 120, 60000);
     if (action === 'read') return privateResponse(json({watch: await readRideWatch(env, owner)}));
     const input = await body(request, 4096);
     if (action === 'preview' || action === 'confirm') {
-      await pace(env, 'atlas-ride-forecast:' + owner, 40, 3600000);
+      await pace(env, hiveRideLimitKey(owner, 'forecast'), 40, 3600000);
       return privateResponse(json(await (action === 'preview' ? previewRide : confirmRide)(env, owner, input)));
     }
     fields(input, action === 'review' ? ['expectedRevision', 'activityId'] : ['expectedRevision']);
@@ -98,11 +99,11 @@ function handle(action) {
   };
 }
 
-export const ATLAS_RIDE_ROUTES = {
-  'GET today/atlas-ride': handle('read'),
-  'POST today/atlas-ride/preview': handle('preview'),
-  'POST today/atlas-ride/confirm': handle('confirm'),
-  'POST today/atlas-ride/keep': handle('keep'),
-  'POST today/atlas-ride/review': handle('review'),
-  'POST today/atlas-ride/stop': handle('stop')
+export const HIVE_RIDE_ROUTES = {
+  'GET today/hive-ride': handle('read'),
+  'POST today/hive-ride/preview': handle('preview'),
+  'POST today/hive-ride/confirm': handle('confirm'),
+  'POST today/hive-ride/keep': handle('keep'),
+  'POST today/hive-ride/review': handle('review'),
+  'POST today/hive-ride/stop': handle('stop')
 };

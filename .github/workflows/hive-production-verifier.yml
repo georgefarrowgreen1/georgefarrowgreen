@@ -1,10 +1,10 @@
-name: Set up the Atlas production verifier
+name: Set up the Hive production verifier
 
 on:
   workflow_dispatch:
     inputs:
       release:
-        description: "Atlas build already live on inflite.ai"
+        description: "Hive build already live on inflite.ai"
         type: string
         required: true
 
@@ -28,10 +28,10 @@ jobs:
         with:
           node-version: 24
       - name: Check verifier setup with fixtures
-        run: node --test .tools/tests/unit/atlas-production-verifier.test.mjs
+        run: node --test .tools/tests/unit/hive-production-verifier.test.mjs
       - name: Provision the production verifier
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          ATLAS_RELEASE: ${{ inputs.release }}
-        run: node .tools/workers/prepare-atlas-verifier.mjs
+          HIVE_RELEASE: ${{ inputs.release }}
+        run: node .tools/workers/prepare-hive-verifier.mjs

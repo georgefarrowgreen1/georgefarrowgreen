@@ -254,7 +254,7 @@ test('older native departure edits preserve the owner’s complete checkpoint ri
   assert.equal(await routePlan(env,'ann'),null);
 });
 
-test('the Atlas entry is granted by the server only for a saved route belonging to the current administrator with a passkey', async () => {
+test('the Hive entry is granted by the server only for a saved route belonging to the current administrator with a passkey', async () => {
  const original=sql.prepare("SELECT v FROM pg_meta WHERE k='admin_user'").get()?.v;
  sql.prepare("INSERT OR REPLACE INTO pg_meta (k,v) VALUES ('admin_user','ann')").run();
  try {

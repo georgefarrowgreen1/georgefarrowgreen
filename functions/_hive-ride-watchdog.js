@@ -1,6 +1,7 @@
-import { atlasOwner } from "./_atlas-service.js";
-import { rideOverview } from "./_atlas-ride-planner.js";
-import { commitRideWatch, dueRideOwners, readRideWatch, updateRideWatch } from "./_atlas-ride-store.js";
+import { hiveOwner } from "./_hive-service.js";
+import { hiveRideNotificationTag } from "./_hive-compat.js";
+import { rideOverview } from "./_hive-ride-planner.js";
+import { commitRideWatch, dueRideOwners, readRideWatch, updateRideWatch } from "./_hive-ride-store.js";
 import { isQuiet, prefsOf, pushToSub } from "./_notify.js";
 import { LIVE_PARENT, SESSION_MAX, SESSION_TTL } from "./_pigeon.js";
 import { tddb } from "./_today.js";
@@ -77,15 +78,15 @@ async function deliver(env, owner, watch, now, deps) {
   const claim = await deps.update(env, owner, watch.revision, { nextCheck: Math.min(at + 10 * MINUTE, watch.start, watch.expiresAt) });
   if (!claim || claim.pendingAlert !== fingerprint) return;
   const time = value => new Intl.DateTimeFormat("en-GB", { timeZone: claim.timezone, hour: "2-digit", minute: "2-digit" }).format(value);
-  let title = "Review your ride plan", body = "Your route or calendar event changed. Open Atlas to review your plan.";
+  let title = "Review your ride plan", body = "Your route or calendar event changed. Open Hive to review your plan.";
   if (fingerprint.startsWith("moved-")) {
     title = "Your ride time changed";
-    body = `Atlas moved your ride and Calendar event to ${time(claim.start)} under your rule.`;
+    body = `Hive moved your ride and Calendar event to ${time(claim.start)} under your rule.`;
   } else if (claim.suggestion) {
     title = "Another departure for your ride";
     body = `${time(claim.suggestion.start)} is available. ${claim.suggestion.reason}`;
   }
-  const note = { app: "atlas", title: details ? title : "Atlas", body: details ? body : "Open Atlas to review your ride.", url: "/atlas/#ride-watch", tag: "atlas-ride-" + claim.id,
+  const note = { app: "hive", title: details ? title : "Hive", body: details ? body : "Open Hive to review your ride.", url: "/hive/#ride-watch", tag: hiveRideNotificationTag(claim.id),
     ttl: Math.max(1, Math.min(3600, Math.floor((Math.min(claim.start, claim.expiresAt, claim.suggestion?.start ?? Infinity) - at) / 1000))) };
   const results = await Promise.allSettled(devices.map(device => deps.push(env, device, note)));
   if (results.some(result => result.status === "fulfilled" && result.value === "sent")) {
@@ -94,7 +95,7 @@ async function deliver(env, owner, watch, now, deps) {
 }
 
 const defaults = { due: dueRideOwners, read: readRideWatch, update: updateRideWatch, commit: commitRideWatch,
-  overview: rideOverview, allowed: atlasOwner, recipients, push: pushToSub, clock: Date.now };
+  overview: rideOverview, allowed: hiveOwner, recipients, push: pushToSub, clock: Date.now };
 
 async function checkOwner(env, owner, now, deps) {
   const watch = await deps.read(env, owner);

@@ -20,9 +20,9 @@ function routePoint(track, fraction) {
   return [(fromLon + deltaLon * step + 540) % 360 - 180, fromLat + (toLat - fromLat) * step];
 }
 
-// Today offers four nearby starts. Atlas searches the full route day against
+// Today offers four nearby starts. Hive searches the full route day against
 // a Calendar and a return deadline, reusing the same hourly weather samples.
-function atlasStarts(hours, day, time, date, clock, now, savedStart) {
+function hiveStarts(hours, day, time, date, clock, now, savedStart) {
   const byClock = new Map();
   const savedMinute = Number(time?.slice(3));
   for (const hour of hours) {
@@ -81,7 +81,7 @@ export async function rideDepartures(env, plan, { minutes, now = Date.now(), for
   if (!timed[0].hours.length) return { state: "forecast-unavailable" };
   const date = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
   const clock = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const { chosen, preferred } = (fullDay ? atlasStarts : nearbyStarts)(timed[0].hours, day, time, date, clock, now, savedStart);
+  const { chosen, preferred } = (fullDay ? hiveStarts : nearbyStarts)(timed[0].hours, day, time, date, clock, now, savedStart);
   const departures = [];
   for (const start of chosen) {
     const end = start + duration * 60000, alerts = new Map();

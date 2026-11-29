@@ -382,7 +382,7 @@ export async function burstCheck(env, code, app, t = Date.now()) {
 
 // Automatic repairs take only confirmed monitor results. Bug reports and
 // manually posted incidents are never a source of automatic repairs.
-export async function atlasIncidentEvidence(env, id = null) {
+export async function hiveIncidentEvidence(env, id = null) {
   const D = await table(env);
   const [incidents, checks, deploys] = await D.batch([
     D.prepare(`SELECT id, svcs, started FROM status_incidents

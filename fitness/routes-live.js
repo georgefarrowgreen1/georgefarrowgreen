@@ -276,7 +276,7 @@ function createLiveRoutes(root, opts = {}) {
     if (plan.canWatch && opts.onWatch) slot.append(watchButton(plan));
   }
   function watchButton(plan) {
-    return btn("Plan and watch in Atlas", () => {
+    return btn("Plan and watch in Hive", () => {
       if (saved?.canWatch && saved.route.id === plan.route.id && saved.version === plan.version) opts.onWatch();
     });
   }
