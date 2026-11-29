@@ -35,12 +35,13 @@ export const fileOf = (path) => { const m = /^\/(\w+)\/(.+)$/.exec(path || ''); 
 
 // Native Atlas is a rolling paired release: its cases apply once REGISTRY names
 // it. Keep its reviewed public code graph explicit, separate from private APIs.
-export const ATLAS_FILES = Object.freeze(['/atlas/roof/connector.js', '/atlas/roof/module.js', '/atlas/roof/template.js', '/atlas/roof/native.js', '/atlas/assets/app.js', '/atlas/assets/style.css', '/atlas/roof/workspace.css']);
 const atlasEntry = fileOf('/atlas/roof/module.js');
 const atlasBuild = atlasEntry && existsSync(atlasEntry) && /export const BUILD\s*=\s*"(\d+\.\d+\.\d+)"/.exec(readFileSync(atlasEntry,'utf8'));
 const [atlasMajor,atlasFeature,atlasPatch] = atlasBuild ? atlasBuild[1].split('.').map(Number) : [0,0,0];
 export const hasRideWatch = atlasMajor > 2 || atlasMajor === 2 && (atlasFeature > 7 || atlasFeature === 7 && atlasPatch >= 1);
 export const hasFollowThrough = atlasMajor > 2 || atlasMajor === 2 && atlasFeature >= 8;
+export const hasUnifiedAtlas = atlasMajor > 2 || atlasMajor === 2 && atlasFeature >= 9;
+export const ATLAS_FILES = Object.freeze(['/atlas/roof/connector.js', '/atlas/roof/module.js', '/atlas/roof/template.js', '/atlas/roof/native.js', '/atlas/assets/app.js', '/atlas/assets/style.css', '/atlas/roof/workspace.css', ...(hasUnifiedAtlas ? ['/atlas/roof/intent.js'] : [])]);
 export const ATLAS_LAZY = Object.freeze(['/atlas/roof/activity.js', '/atlas/roof/handoffs.js', ...(hasRideWatch ? ['/atlas/roof/ride-watch.js','/atlas/roof/ride-watch-entries.js'] : []), ...(hasFollowThrough ? ['/atlas/roof/follow-through.js'] : [])]);
 export const ATLAS_RIDE_PRIVATE = Object.freeze(['', '/preview','/confirm','/stop','/keep','/review'].map(suffix => '/atlas/api/ride-watch' + suffix));
 
