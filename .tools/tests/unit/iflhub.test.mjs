@@ -43,7 +43,7 @@ const all = (n, out = []) => { for (const c of n.children) { out.push(c); all(c,
 const textOf = (n) => n.textContent;
 // (ua: what the browser says it is; an iPhone, unless said)
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
-function page(href, { marker = null, crumb, sent, standalone = false, kept = {}, before = null, ua = IPHONE_UA, touch = 5 } = {}) {
+function page(href, { marker = null, crumb, sent, standalone = false, kept = {}, before = null, ua = IPHONE_UA, touch = 5, own } = {}) {
   const doc = new Node("#document"), head = new Node("head"), body = new Node("body");
   doc.append(head, body);
   doc.body = body;
@@ -71,7 +71,7 @@ function page(href, { marker = null, crumb, sent, standalone = false, kept = {},
     matchMedia: () => ({ matches: false }), innerHeight: 800, innerWidth: 400, screen: { width: 400, height: 800 } };
   ctx.window = ctx;
   before?.(ctx);
-  const IFL = vm.runInNewContext(`${jsBlock()}\n;IFL`, ctx);
+  const IFL = vm.runInNewContext(`${jsBlock(own)}\n;IFL`, ctx);
   const run = (ms) => { for (const t of timers.splice(0)) if (ms == null || t.ms === ms) t.fn(); else timers.push(t); };
   const visible = (v) => { doc.visibilityState = v ? "visible" : "hidden"; for (const fn of doc.listeners.visibilitychange || []) fn({ type: "visibilitychange" }); };
   return { IFL, hub: IFL.hub, win: ctx, doc, store, local, assigned, went, location, badge, ready: () => fire(winL, "ifl-chat-ready", { type: "ifl-chat-ready" }),
@@ -90,6 +90,48 @@ test("its whole surface is there, with these names, on the hub and off it", () =
   }
   // (Today's own copy, with its own name in its menu, has the same)
   assert.match(jsBlock("today"), /const hub = \{/);
+});
+
+test("the shell announces the mounted app and keeps the newest release seen", () => {
+  const p = page("https://inflite.ai/atlas/", { own: "today" });
+  const notice = () => all(p.doc.body).find(n => n.classList.contains("ifm-note"));
+  const atlas = { name: "Atlas", icon: "/atlas.svg" };
+  const key = "ifl-build:atlas";
+  p.IFL.built("atlas", "2.6.9", "", atlas);
+  p.run(600);
+  assert.equal(notice(), undefined);
+  p.IFL.built("atlas", "2.7.0", "First release", atlas);
+  p.IFL.built("atlas", "2.7.1", "Second release", atlas);
+  p.IFL.built("atlas", "2.6.9", "", atlas);
+  p.run(600);
+  assert.equal(p.local.get(key), "2.7.1");
+  assert.equal(notice().textContent, "Atlas updatedV2.7.1 · Second release");
+  assert.equal(notice().children[0].src, "/atlas.svg");
+  assert.equal(all(p.doc.body).find(n => n.className === "ifm-say").textContent, "Atlas updated. V2.7.1 · Second release");
+  const shown = notice();
+  p.IFL.built("atlas", "2.7.1", "", atlas);
+  p.IFL.built("atlas", undefined, "", atlas);
+  p.IFL.built("atlas", "unknown", "", atlas);
+  p.run(600);
+  assert.equal(notice(), shown);
+  assert.equal(p.local.get(key), "2.7.1");
+});
+
+test("shell release notices use known app artwork and can render text alone", () => {
+  for (const [app, name] of [["calendar", "Calendar"], ["notes", "Notes"], ["people", "People"], ["unknown", "InFlite"]]) {
+    const p = page("https://inflite.ai/", { own: "today", kept: { [`ifl-build:${app}`]: "4.33.3" } });
+    p.IFL.built(app, "4.34.1", "", app === "unknown" ? undefined : { name });
+    p.run(600);
+    const banner = all(p.doc.body).find(n => n.classList.contains("ifm-note"));
+    assert.equal(banner.textContent, `${name} updatedNow V4.34.1`);
+    const image = banner.children.find(n => n.tagName === "IMG");
+    if (app === "unknown") assert.equal(image, undefined);
+    else {
+      assert.equal(image.src, `/apps/${app}.svg`);
+      image.dispatch("error");
+      assert.ok(!banner.children.includes(image));
+    }
+  }
 });
 
 test("the server's marker turns it on, never the address", () => {

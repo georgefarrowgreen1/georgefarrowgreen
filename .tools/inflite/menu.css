@@ -118,6 +118,16 @@ html { touch-action: pan-x pan-y; }
 .ifm-note-tx { display: grid; line-height: 1.2; }
 .ifm-note-tx b { font-size: 16px; font-weight: 600; }
 .ifm-note-tx small { font-size: 13.5px; color: var(--ifm-text-2); font-variant-numeric: tabular-nums; }
+/*#today
+.ifm-note:not(.ifl-toast) {
+  --note-edge: max(16px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  left: var(--note-edge); right: var(--note-edge); margin-inline: auto; box-sizing: border-box; width: max-content;
+  max-width: min(28rem, calc(100% - var(--note-edge) - var(--note-edge))); transform: translateY(12px) scale(.98);
+}
+.ifm-note:not(.ifl-toast).on { transform: none; }
+.ifm-note-ic { flex: none; object-fit: contain; }
+#else*/
+/*#end*/
 /* (what it says, read out from here: always there, unseen, and taking no room on any app's page) */
 .ifm-say { position: fixed; top: 0; left: 0; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
 
