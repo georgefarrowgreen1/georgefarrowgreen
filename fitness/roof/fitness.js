@@ -27,8 +27,8 @@ import { dur, dist } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.50.0";
-export const NEWS = "Plan a cycling route through map pins, save it to your account or export it to a bike computer.";
+export const BUILD = "2.51.1";
+export const NEWS = "Open a saved cycling route in Atlas to plan a departure and watch for changes.";
 export const SECTIONS = [["today", "Today"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

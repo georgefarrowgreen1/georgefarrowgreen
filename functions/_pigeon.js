@@ -683,7 +683,7 @@ export const homeOf = (request) => {
 // handed from (the account's page opened from an app), nor the account pages handed from it
 export const OTHERS = "hash NOT IN (?, ?) AND COALESCE(parent, '') NOT IN (?, ?)";
 export const othersOf = (u) => { const a = u.sessionHash, b = u.parent || u.sessionHash; return [a, b, a, b]; };
-const LIVE_PARENT = `s.parent IS NULL OR EXISTS (
+export const LIVE_PARENT = `s.parent IS NULL OR EXISTS (
   SELECT 1 FROM pg_sessions p WHERE p.hash = s.parent AND p.user_id = s.user_id
     AND p.seen_at >= ?2 AND p.created_at >= ?3
 )`;

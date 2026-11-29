@@ -20,7 +20,47 @@ function routePoint(track, fraction) {
   return [(fromLon + deltaLon * step + 540) % 360 - 180, fromLat + (toLat - fromLat) * step];
 }
 
-export async function rideDepartures(env, plan, { minutes, now = Date.now(), forecast = hoursAt, warnings = warningsAt } = {}) {
+// Today offers four nearby starts. Atlas searches the full route day against
+// a Calendar and a return deadline, reusing the same hourly weather samples.
+function atlasStarts(hours, day, time, date, clock, now, savedStart) {
+  const byClock = new Map();
+  const savedMinute = Number(time?.slice(3));
+  for (const hour of hours) {
+    if (!Number.isFinite(hour.t) || hour.t + HOUR <= now || date.format(hour.t + HOUR - 1) < day || date.format(hour.t) > day) continue;
+    const minute = Number(clock.format(hour.t).slice(3));
+    const offsets = new Set();
+    for (let offset = (60 - minute) % 15; offset < 60; offset += 15) offsets.add(offset);
+    // Include neighbouring starts for riders with an off-grid departure, e.g. 09:08.
+    if (Number.isInteger(savedMinute)) {
+      for (let offset = (60 + savedMinute - minute) % 15; offset < 60; offset += 15) offsets.add(offset);
+    }
+    for (const offset of offsets) {
+      const start = hour.t + offset * 60000;
+      if (start < now || date.format(start) !== day) continue;
+      const local = clock.format(start);
+      if (!hour.day && local !== time) continue;
+      // Fitness stores a wall clock. Offer a repeated DST hour once, keeping
+      // an already committed absolute time when it identifies the second fold.
+      if (!byClock.has(local) || start === savedStart) byClock.set(local, start);
+    }
+  }
+  return { chosen: [...byClock.values()].sort((a, b) => a - b), preferred: byClock.get(time) ?? null };
+}
+
+function nearbyStarts(hours, day, time, date, clock, now) {
+  const today = date.format(now), target = day < today ? today : day;
+  const slots = hours.filter(hour => hour.day && hour.t >= now - HOUR && date.format(hour.t) >= target);
+  const onPlan = slots.filter(hour => date.format(hour.t) === target);
+  const nextDay = slots.length ? date.format(slots[0].t) : null;
+  const daySlots = onPlan.length || target > today ? onPlan : slots.filter(hour => date.format(hour.t) === nextDay);
+  const savedHour = daySlots.find(hour => clock.format(hour.t).slice(0, 2) === time?.slice(0, 2));
+  const preferred = savedHour ? savedHour.t + Number(time.slice(3)) * 60000 : null;
+  const candidates = [...new Set([...daySlots.map(hour => hour.t), preferred].filter(start => start != null && start >= now))];
+  const chosen = preferred == null ? candidates.slice(0, 4) : candidates.sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred)).slice(0, 4).sort((a, b) => a - b);
+  return { chosen, preferred };
+}
+
+export async function rideDepartures(env, plan, { minutes, now = Date.now(), forecast = hoursAt, warnings = warningsAt, fullDay = false, savedStart } = {}) {
   if (!plan?.route) return { state: "no-route" };
   const { route, tz, day, time } = plan;
   const duration = Number.isInteger(minutes) && minutes > 0 && minutes <= 1440 ? minutes : Math.min(1440, estimate(route));
@@ -41,15 +81,7 @@ export async function rideDepartures(env, plan, { minutes, now = Date.now(), for
   if (!timed[0].hours.length) return { state: "forecast-unavailable" };
   const date = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
   const clock = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const today = date.format(now), target = day < today ? today : day;
-  const slots = timed[0].hours.filter(hour => hour.day && hour.t >= now - HOUR && date.format(hour.t) >= target);
-  const onPlan = slots.filter(hour => date.format(hour.t) === target);
-  const nextDay = slots.length ? date.format(slots[0].t) : null;
-  const daySlots = onPlan.length || target > today ? onPlan : slots.filter(hour => date.format(hour.t) === nextDay);
-  const savedHour = daySlots.find(hour => clock.format(hour.t).slice(0, 2) === time?.slice(0, 2));
-  const preferred = savedHour ? savedHour.t + Number(time.slice(3)) * 60000 : null;
-  const candidates = [...new Set([...daySlots.map(hour => hour.t), preferred].filter(start => start != null && start >= now))];
-  const chosen = preferred == null ? candidates.slice(0, 4) : candidates.sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred)).slice(0, 4).sort((a, b) => a - b);
+  const { chosen, preferred } = (fullDay ? atlasStarts : nearbyStarts)(timed[0].hours, day, time, date, clock, now, savedStart);
   const departures = [];
   for (const start of chosen) {
     const end = start + duration * 60000, alerts = new Map();

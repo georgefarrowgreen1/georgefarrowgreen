@@ -4,7 +4,15 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),{readFile
 const filename=resolve(__dirname,'life410-integration.test.cjs');let source=readFileSync(filename,'utf8');source=source.slice(0,source.indexOf('\ntest('));
 source=source.replace('createFilesBackend;','createFilesBackend,securityAPI;').replace(" ({organiseAPI}=", " ({securityAPI}=await import(pathToFileURL(resolve(ROOT,'today/src/security.js'))));\n ({organiseAPI}=").replace("const r=await(url.pathname.startsWith('/api/organise/')?", "const r=await(url.pathname.startsWith('/api/security/')?securityAPI:url.pathname.startsWith('/api/organise/')?").replace('T.ready=true;',"T.security=await(await import('/roof/security-module.js')).createSecurityModule(T.F,{remembered:()=>T.calls.push(['remembered']),calendars:()=>T.calls.push(['calendars'])});document.querySelector('main').append(ui.btn('Open Security Module',{run:()=>T.security.open()}));T.ready=true;");
 const m=new Module(filename);m.filename=filename;m.paths=Module._nodeModulePaths(__dirname);m._compile(source+'\nmodule.exports={open,dialog,close,backend:()=>backend,account:()=>a,other:()=>b};',filename);const H=m.exports;
-const open=async()=>{const t=await H.open();await reset();await t.page.getByRole('button',{name:'Open Security Module',exact:true}).click();await H.dialog(t.page,'Security').getByRole('heading',{name:'Account protection',exact:true}).waitFor();return t};
+async function open({viewport, theme} = {}) {
+  const options = viewport ? {viewport, colorScheme:theme} : {};
+  const t = await H.open(undefined, null, options);
+  if (theme) await t.page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+  await reset();
+  await t.page.getByRole('button', {name:'Open Security Module', exact:true}).click();
+  await H.dialog(t.page,'Security').getByRole('heading', {name:'Account protection', exact:true}).waitFor();
+  return t;
+}
 const card=(page,title)=>H.dialog(page,'Security').locator('.sm-card').filter({has:page.getByRole('heading',{name:title,exact:true})});
 async function mode(page,key,value){await H.dialog(page,'Security').getByRole('radio',{name:'App access',exact:true}).click();await card(page,key).getByRole('button',{name:'Change',exact:true}).click();await H.dialog(page,'App access').getByRole('button',{name:value,exact:true}).click();}
 async function reset(){const b=H.backend(),a=H.account();await b.fetch('https://account.inflite.ai/api/account/today/security/permissions',{headers:{Origin:'https://inflite.ai',Cookie:a.cookie,'X-Inflite-Owner':a.owner}});await b.sql('DELETE FROM ifl_security_permissions WHERE user_id=?',[H.account().owner]);await b.sql('UPDATE pg_sessions SET auth_at=? WHERE user_id=?',[Date.now(),H.account().owner]);}
@@ -14,10 +22,8 @@ test('canceling an access prompt releases the pending action without returning s
 test('persistent allow asks for confirmation and an old authentication cannot apply it',async()=>{const{ctx,page}=await open();try{await mode(page,'Search inside documents','Blocked');await H.backend().sql('UPDATE pg_sessions SET auth_at=0 WHERE user_id=?',[H.account().owner]);await card(page,'Search inside documents').getByRole('button',{name:'Change',exact:true}).click();await H.dialog(page,'App access').getByRole('button',{name:'Allowed',exact:true}).click();await H.dialog(page,'Allow search inside documents?').getByRole('button',{name:'Confirm',exact:true}).click();await page.getByRole('button',{name:'Confirm identity',exact:true}).waitFor();const rows=await H.backend().sql('SELECT mode FROM ifl_security_permissions WHERE user_id=? AND capability=?',[H.account().owner,'files.content-search']);assert.equal(rows[0].mode,'block')}finally{await ctx.close();await reset()}});
 for (const width of [320, 390, 768, 1440]) for (const theme of ['light', 'dark']) {
   test('Security geometry and controls ' + width + ' ' + theme, async () => {
-    const {ctx, page, errors} = await open();
+    const {ctx, page, errors} = await open({viewport:{width, height:900}, theme});
     try {
-      await page.setViewportSize({width, height: 900});
-      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
       const sheet = H.dialog(page, 'Security');
       for (const section of ['Overview', 'Sign-in', 'App access', 'Activity']) {
         await sheet.getByRole('radio', {name: section, exact: true}).click();

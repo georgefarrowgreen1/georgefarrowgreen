@@ -59,6 +59,7 @@ import {SECURITY_ROUTES} from '../../_security-app.js';
 import {exportSecurity,consumeConfirmation} from '../../_security-store.js';
 import {confirmation as securityConfirmation} from '../../_security-service.js';
 import { ORGANISE_ROUTES } from '../../_organiseapp.js';
+import { ATLAS_RIDE_ROUTES } from '../../_atlas-ride-app.js';
 import { streamOrganiseExport } from '../../_organise400.js';
 import { SYSTEM_ROUTES } from "../../_systemapp.js";
 import {exportLife} from '../../_life410.js';
@@ -470,6 +471,7 @@ const ROUTES = {
   ...FILES_ROUTES,
   ...SYSTEM_ROUTES,
   ...ORGANISE_ROUTES,
+  ...ATLAS_RIDE_ROUTES,
   ...WORKSPACE_ROUTES,
   // InFlite Today's version, for its About sheet here: asked of inflite.ai as the sheet opens, never as the page loads
   "GET apps/today-build": async ({ request, env }) => {
