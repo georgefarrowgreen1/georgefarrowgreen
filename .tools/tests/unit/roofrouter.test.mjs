@@ -193,14 +193,14 @@ test('stages 2–4: REGISTRY’s Markets, Fitness and Mail exactly; link, stay a
     assert.ok(Object.isFrozen(r) && Object.isFrozen(r.css) && Object.isFrozen(r.sections) && Object.isFrozen(r.aliases) && r.sections.every(Object.isFrozen), r.app);
     if (r.stay) assert.ok(Object.isFrozen(r.stay));
     for (const k of ['raw', 'skip']) if (r[k]) assert.ok(Object.isFrozen(r[k]), `${r.app}.${k} frozen`);
-    for (const k of Object.keys(r)) assert.ok(['app', 'name', 'path', 'entry', 'connector', 'css', 'sections', 'aliases', 'link', 'stay', 'idb', ...(S3 ? ['tab', 'id', 'raw', 'service', 'skip'] : [])].includes(k), `${r.app}.${k}: a known field`);
+    for (const k of Object.keys(r)) assert.ok(['app', 'name', 'icon', 'path', 'entry', 'connector', 'css', 'sections', 'aliases', 'link', 'stay', 'idb', ...(S3 ? ['tab', 'id', 'raw', 'service', 'skip'] : [])].includes(k), `${r.app}.${k}: a known field`);
     assert.equal(r.path, `/${r.app}/`); assert.ok(r.entry.startsWith(`${r.path}roof/`) && r.connector.startsWith(`${r.path}roof/`));
   }
 });
 
 test('native Atlas: the complete descriptor, sections and retained object routes are explicit', { skip: atlasCase }, () => {
   assert.deepEqual(JSON.parse(JSON.stringify(R.REGISTRY.atlas)), {
-    app: 'atlas', name: 'Atlas', path: '/atlas/', entry: '/atlas/roof/module.js', connector: '/atlas/roof/connector.js',
+    app: 'atlas', name: 'Atlas', icon: '/atlas.svg', path: '/atlas/', entry: '/atlas/roof/module.js', connector: '/atlas/roof/connector.js',
     css: ['/atlas/assets/style.css'], sections: [['conversations', 'Conversations'], ['tasks', 'Tasks'], ['environments', 'Environments'], ['briefs', 'Briefs'], ['settings', 'Settings']],
     aliases: { new: 'conversations', ...(hasRunLinks ? { runs: 'conversations' } : {}), ...(hasRideWatch ? { 'ride-watch': 'conversations' } : {}) },
     stay: ['conversations', 'tasks', 'briefs', ...(hasRunLinks ? ['runs'] : [])],

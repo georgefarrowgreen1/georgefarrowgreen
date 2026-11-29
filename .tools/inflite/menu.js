@@ -96,10 +96,23 @@ const IFL = (() => {
   const sayEl = el("p", "ifm-say"); sayEl.setAttribute("role", "status"); sayEl.setAttribute("aria-live", "polite");
   document.body?.append(sayEl);
   let noteEl = null, noteT = 0;
+  /*#today
+  function note(app, title, sub, artwork = iconUrl(app)) {
+  #else*/
   function note(app, title, sub) {
+  /*#end*/
     noteEl?.remove();
     clearTimeout(noteT);
+  /*#today
+    const img = artwork ? el("img", "ifm-note-ic") : null;
+    if (img) {
+      img.alt = "";
+      img.addEventListener("error", () => img.remove(), { once: true });
+      img.src = artwork;
+    }
+  #else*/
     const img = el("img", "ifm-note-ic"); img.src = iconUrl(app); img.alt = "";
+  /*#end*/
     noteEl = el("div", "ifm-note", img, el("span", "ifm-note-tx", el("b", "", title), sub ? el("small", "", sub) : null));
     document.body.append(noteEl);
     if (!sayEl.isConnected) document.body.append(sayEl);
@@ -165,11 +178,31 @@ const IFL = (() => {
   }
   // this app's version, as it opens: said once if it's new since last time, with what's new in it (news: a line, set
   // beside the app's version with each one that goes out)
+  /*#today
+  function built(app, build, news, identity = {}) {
+    const valid = value => typeof value === "string" && /^\d+(?:\.\d+){1,2}$/.test(value);
+    if (!valid(build)) return;
+    const key = `ifl-build:${app}`;
+    let was;
+    try {
+      was = localStorage.getItem(key);
+      if (valid(was) && !older(was, build)) return;
+      localStorage.setItem(key, build);
+    } catch (_) { return; }
+    if (!valid(was)) return;
+    const title = identity.name || NAME[APP_AS[app] || app] || "InFlite";
+    setTimeout(() => {
+      try { if (localStorage.getItem(key) !== build) return; } catch (_) { return; }
+      note(app, `${title} updated`, news ? `V${build} · ${news}` : `Now V${build}`, identity.icon);
+    }, 600);
+  }
+  #else*/
   function built(app, build, news) {
     let was = null;
     try { was = localStorage.getItem(`ifl-build:${app}`); localStorage.setItem(`ifl-build:${app}`, build); } catch (_) {}
     if (was && was !== build) setTimeout(() => note(app, `${NAME[app]} updated`, news ? `V${build} · ${news}` : `Now V${build}`), 600);
   }
+  /*#end*/
 
   // ---- updates, the same in every app ----
   // A new version's looked for as the app opens, every time you come back to it, and every five minutes while it's on
