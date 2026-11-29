@@ -41,7 +41,8 @@ const [atlasMajor,atlasFeature,atlasPatch] = atlasBuild ? atlasBuild[1].split('.
 export const hasRideWatch = atlasMajor > 2 || atlasMajor === 2 && (atlasFeature > 7 || atlasFeature === 7 && atlasPatch >= 1);
 export const hasFollowThrough = atlasMajor > 2 || atlasMajor === 2 && atlasFeature >= 8;
 export const hasUnifiedAtlas = atlasMajor > 2 || atlasMajor === 2 && atlasFeature >= 9;
-export const ATLAS_FILES = Object.freeze(['/atlas/roof/connector.js', '/atlas/roof/module.js', '/atlas/roof/template.js', '/atlas/roof/native.js', '/atlas/assets/app.js', '/atlas/assets/style.css', '/atlas/roof/workspace.css', ...(hasUnifiedAtlas ? ['/atlas/roof/intent.js'] : [])]);
+const hasRepositoryDiscovery = atlasMajor > 2 || atlasMajor === 2 && atlasFeature >= 10;
+export const ATLAS_FILES = Object.freeze(['/atlas/roof/connector.js', '/atlas/roof/module.js', '/atlas/roof/template.js', '/atlas/roof/native.js', '/atlas/assets/app.js', '/atlas/assets/style.css', '/atlas/roof/workspace.css', ...(hasUnifiedAtlas ? ['/atlas/roof/intent.js'] : []), ...(hasRepositoryDiscovery ? ['/atlas/roof/repository-context.js'] : [])]);
 export const ATLAS_LAZY = Object.freeze(['/atlas/roof/activity.js', '/atlas/roof/handoffs.js', ...(hasRideWatch ? ['/atlas/roof/ride-watch.js','/atlas/roof/ride-watch-entries.js'] : []), ...(hasFollowThrough ? ['/atlas/roof/follow-through.js'] : [])]);
 export const ATLAS_RIDE_PRIVATE = Object.freeze(['', '/preview','/confirm','/stop','/keep','/review'].map(suffix => '/atlas/api/ride-watch' + suffix));
 
