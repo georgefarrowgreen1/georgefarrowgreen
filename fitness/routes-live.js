@@ -34,6 +34,8 @@ function createLiveRoutes(root, opts = {}) {
   };
   let dead = false, drawn = false, ticket = 0, abort = null, loc = null, locAt = 0, routes = [], active = null, map = null, mapTicket = 0, mapTimer = 0, mapCursor = null, distance = metric ? 40 : 25, surface = "road", roadPreference="main", avoidUnpaved=true, pending = false, saving = false, dirty = false, notice = "", saved = null;
   let draftDay = null, draftTime = null, plannerMode = "pins", visible = true, savedSlot = null, repaintOpenWatch = null;
+  let trialPanel = null, trialCourse = null, setTrialCourse = null, disposeTrial = null, trialBack = null;
+  let trialAccess = null, planRead = null, paintTrialAction = null;
   const pins = createPinPlanner({
     e, owner, alive, generate: opts.generate || generateRoutes, pinMap: opts.pinMap,
     light: opts.light, km, up, duration, speed, onReview: route => open(route),
@@ -272,6 +274,11 @@ function createLiveRoutes(root, opts = {}) {
     slot.replaceChildren(); slot.hidden = !saved;
     if (!saved) return;
     const plan = saved;
+    if (plannerMode === "trial") {
+      const use = btn("Use planned route", () => chooseTrialCourse(plan.route));
+      slot.append(e("span", "", plan.route.name), use);
+      return;
+    }
     slot.append(title("Planned route", "ride"), btn(`${plan.route.name} · ${km(plan.route.metres)}`, () => open(plan.route, plan), "link"));
     if (plan.canWatch && opts.onWatch) slot.append(watchButton(plan));
   }
@@ -283,9 +290,10 @@ function createLiveRoutes(root, opts = {}) {
   function modeControl() {
     const group = e("div", "fr-mode glass");
     group.setAttribute("role", "group"); group.setAttribute("aria-label", "Route planning mode");
-    for (const [mode, label] of [["pins", "Map pins"], ["loops", "Find a loop"]]) {
+    for (const [mode, label] of [["pins", "Map pins"], ["loops", "Find a loop"], ["trial", "Time trial"]]) {
+      if (mode === "trial" && !trialAccess) continue;
       const choice = btn(label, () => {
-        if (plannerMode === mode) return;
+        if (plannerMode === mode || (mode === "trial" && !trialAccess)) return;
         cancel(); notice = ""; plannerMode = mode; showList();
         root.querySelector(".fr-mode [aria-pressed=true]")?.focus({preventScroll:true});
       }, "fr-mode-button");
@@ -293,8 +301,46 @@ function createLiveRoutes(root, opts = {}) {
     }
     return group;
   }
+  function chooseTrialCourse(route) {
+    trialCourse = route;
+    setTrialCourse?.(route);
+  }
+  async function loadTrial(panel) {
+    panel.replaceChildren(e("p", "about", "Loading time trial planner…"));
+    const current = () => alive() && trialAccess === true && panel === trialPanel;
+    try {
+      const [{mountTimeTrialPlanner}, {readPacingCourse}] = await Promise.all([
+        import("./tt-pacing-view.js"), import("./roof/route-files.js")
+      ]);
+      if (!current()) return;
+      disposeTrial = mountTimeTrialPlanner(panel, {
+        route: trialCourse, metric, ...opts.pacingProfile?.(), importRoute: readPacingCourse,
+        isCurrent: current, onReady: select => { setTrialCourse = select; }
+      });
+    } catch {
+      if (current()) panel.replaceChildren(e("p", "about", "The time trial planner couldn’t load."),
+        btn("Try again", () => loadTrial(panel)));
+    }
+  }
+  function showTrial() {
+    if (trialBack) {
+      const {route, mode} = trialBack;
+      root.append(btn("‹ Back to route", () => {
+        plannerMode = mode; open(route);
+      }, "link fr-back"));
+    }
+    savedSlot = e("div", "fr-trial-saved");
+    showSaved(savedSlot);
+    if (!trialPanel) {
+      trialPanel = e("div", "fr-trial-panel");
+      loadTrial(trialPanel);
+    }
+    root.append(savedSlot, trialPanel);
+  }
   function showList(focus = false) {
     if (!alive() || !visible) return;
+    opts.onTitle?.(plannerMode === "trial" && trialAccess ? "Time trial" : undefined);
+    paintTrialAction = null;
     pins.hide(); savedSlot = null;
     closePicker();
     clearMap();
@@ -303,6 +349,13 @@ function createLiveRoutes(root, opts = {}) {
     drawn = true;
     root.classList.add("fr-routes");
     root.replaceChildren(modeControl());
+    if (plannerMode === "trial") {
+      if (!trialAccess) return;
+      showTrial();
+      if (focus) root.querySelector(".fr-mode [aria-pressed=true]")?.focus({preventScroll:true});
+      return;
+    }
+    trialBack = null;
     if (plannerMode === "pins") {
       const panel = e("div", "fr-pin-panel");
       savedSlot = e("section", "card glass fr-saved-link");
@@ -453,6 +506,7 @@ function createLiveRoutes(root, opts = {}) {
   function open(r, plan) {
     if (plan) { saved = plan; draftDay = plan.day; draftTime = plan.time; }
     if (!alive()) return;
+    opts.onTitle?.();
     closeMapData();
     pins.hide(); savedSlot = null;
     cancel();
@@ -509,6 +563,18 @@ function createLiveRoutes(root, opts = {}) {
     });
     exportButton.prepend(icon("download", 17, 2));
     const acts = e("div", "acts");
+    const trialAction = btn("Time trial pacing", () => {
+      if (!trialAccess) return;
+      trialBack = { route: r, mode: plannerMode };
+      chooseTrialCourse(r);
+      plannerMode = "trial";
+      showList(true);
+    });
+    paintTrialAction = () => {
+      if (trialAccess) acts.prepend(trialAction);
+      else trialAction.remove();
+    };
+    paintTrialAction();
     if (r.source === "map-pins") acts.append(btn("Edit pins", () => showList(true)));
     acts.append(exportButton);
     if (typeof opts.onWeather === "function") acts.append(btn("Check weather", () => opts.onWeather(r, saved?.route.id === r.id ? saved.day : localDay())));
@@ -622,9 +688,32 @@ function createLiveRoutes(root, opts = {}) {
     h.tabIndex = -1;
     h.focus({ preventScroll: true });
   }
+  function clearTrial() {
+    disposeTrial?.();
+    disposeTrial = null; setTrialCourse = null; trialPanel = null; trialCourse = null; trialBack = null;
+  }
+  function setTrialAccess(granted) {
+    if (trialAccess === granted) return;
+    const wasTrial = plannerMode === "trial";
+    trialAccess = granted;
+    if (!granted) {
+      clearTrial();
+      if (wasTrial) plannerMode = "pins";
+    }
+    if (active) paintTrialAction?.();
+    else if (wasTrial) showList();
+    else root.querySelector(".fr-mode")?.replaceWith(modeControl());
+  }
   function refreshPlan() {
-    (opts.read || readRoutePlan)(owner).then(p => {
-      if (!alive()) return;
+    if (planRead) return;
+    const read = {};
+    planRead = read;
+    const current = () => planRead === read && visible && alive();
+    (opts.read || readRoutePlan)(owner, {
+      force: trialAccess === null,
+      onTimeTrialAccess: granted => { if (current()) setTrialAccess(granted === true); }
+    }).then(p => {
+      if (!current()) return;
       const changed = saved?.version !== p?.version || saved?.canWatch !== p?.canWatch || saved?.route.id !== p?.route.id ||
         saved?.day !== p?.day || saved?.time !== p?.time;
       saved = p;
@@ -632,7 +721,8 @@ function createLiveRoutes(root, opts = {}) {
       if (changed && !active && !pending && visible) {
         if (savedSlot?.isConnected) showSaved(savedSlot); else showList();
       }
-    }).catch(() => {});
+    }).catch(() => { if (current()) setTrialAccess(false); })
+      .finally(() => { if (planRead === read) planRead = null; });
   }
   return { draw() {
     if (!alive()) return;
@@ -647,6 +737,11 @@ function createLiveRoutes(root, opts = {}) {
     if (show) { if (active) open(active); else showList(); }
     refreshPlan();
   }, hide() {
+    // A cached plan or a previous visit cannot authorise a new visit.
+    planRead = null; trialAccess = null;
+    trialPanel?.remove();
+    if (!disposeTrial) trialPanel = null;
+    paintTrialAction?.();
     visible = false; pins.hide();
     closePicker();
     closeMapData();
@@ -655,10 +750,13 @@ function createLiveRoutes(root, opts = {}) {
     if (wasPending) { notice = "Route planning cancelled."; root.querySelector(".fr-loading")?.remove(); }
     clearMap();
   }, destroy() {
+    opts.onTitle?.();
     pins.hide();
     closePicker();
     closeMapData();
     dead = true;
+    planRead = null; paintTrialAction = null;
+    clearTrial();
     cancel();
     clearMap();
     events.abort();

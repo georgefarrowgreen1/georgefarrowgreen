@@ -34,13 +34,15 @@ function forgetRoutePlans() {
   cache.clear();
   pending.clear();
 }
-async function readRoutePlan(owner, { force = false, signal } = {}) {
+async function readRoutePlan(owner, { force = false, signal, onTimeTrialAccess } = {}) {
   if (!owner) return null;
   const hit = cache.get(owner);
   if (!force && hit && Date.now() - hit.at < 3e4) return hit.plan;
   if (!force && pending.has(owner)) return pending.get(owner);
   const gen = generation, rev = revision, p = call("plan", { signal, owner }).then((j) => {
     const plan = check(j.plan);
+    // Grant access only from this account’s live GET response, never from a saved plan.
+    if (gen === generation) onTimeTrialAccess?.(j.canTimeTrial === true);
     if (gen === generation && rev === revision) {
       cache.clear();
       cache.set(owner, { plan, at: Date.now() });

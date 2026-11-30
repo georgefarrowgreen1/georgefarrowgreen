@@ -27,8 +27,8 @@ import { dur, dist } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.51.1";
-export const NEWS = "Open a saved cycling route in Hive to plan a departure and watch for changes.";
+export const BUILD = "2.52.0";
+export const NEWS = "Updated route planning controls in Fitness.";
 export const SECTIONS = [["today", "Today"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
@@ -266,7 +266,7 @@ export async function mount(root, fw) {
   // the header line: today's plan; Activities, this year's; Progress, fitness and form
   const lineOf = (id) => {
     if (!S.me) return S.loading ? "Loading…" : "";
-    if (id === "routes") return "Plan a cycling route";
+    if (id === "routes") return ctx.routeTitle || "Plan a route";
     if (id === "activities") { const y = new Date().getFullYear(), n = S.acts.filter((a) => new Date(a.start).getFullYear() === y).length; return `${n} this year`; }
     if (id === "progress") { const f = S.acts.length ? core.fitnessSeries().at(-1) : null; return f ? `Fitness ${Math.round(f.ctl)} · Form ${core.signed(f.tsb)}` : "Your fitness, as your rides come in"; }
     const T = core.TODAY, done = core.actsOn(T), pid = core.plannedOn(T), w = pid && pid !== "event" ? core.wkById(pid) : null;
@@ -276,11 +276,11 @@ export async function mount(root, fw) {
     if (pid === null) return "Rest day";
     return core.rhythmOn() ? rhythmSaid() : "";
   };
-  const header = () => {
+  const header = ctx.header = () => {
     if (!onScreen) return;
     const name = SECTIONS.find(([k]) => k === shown)?.[1] || "Fitness", line = lineOf(shown);
     fw.header.set({
-      title: name, compactTitle: line ? (/^Fitness\b/.test(line) ? line : `Fitness · ${line}`) : "Fitness", pick: null, line,
+      title: name, compactTitle: shown === "routes" ? ctx.routeTitle || name : line ? (/^Fitness\b/.test(line) ? line : `Fitness · ${line}`) : "Fitness", pick: null, line,
       acts: [{ icon: "upload", label: "Add Files", run: () => {
         if (!fw.workspace?.files?.open) return choose();
         const mine = episode;

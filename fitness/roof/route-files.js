@@ -2,7 +2,7 @@
 import { cleanRoute, MAX_POINTS } from "../routes-geometry.js";
 const MAX_ROUTE_BYTES = 5 * 1024 * 1024, MAX_ACTIVITY_BYTES = 25 * 1024 * 1024;
 const children = (node, name) => [...(node?.children || [])].filter(n => n.localName === name);
-function routeInput(text, filename, bytes) {
+function routeInput(text, filename, bytes, useRecordedCourse = false) {
   if (bytes > MAX_ACTIVITY_BYTES) throw Error("Use a GPX file under 25 MB.");
   if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw Error("Use a GPX file without document entities.");
   const xml = new DOMParser().parseFromString(text, "application/xml"), root = xml.documentElement;
@@ -10,7 +10,7 @@ function routeInput(text, filename, bytes) {
   const segments = children(root, "trk").flatMap(n => children(n, "trkseg")), routes = children(root, "rte");
   const groups = [...segments, ...routes];
   const pointsOf = (group) => children(group, group.localName === "rte" ? "rtept" : "trkpt");
-  if (groups.some(group => pointsOf(group).some(p => children(p, "time").length))) return null; // Recorded activities use Fitness's existing reader.
+  if (!useRecordedCourse && groups.some(group => pointsOf(group).some(p => children(p, "time").length))) return null; // General imports send recorded activities to the activity reader.
   if (bytes > MAX_ROUTE_BYTES) throw Error("Use a GPX route under 5 MB.");
   if (groups.length !== 1) throw Error("Import one continuous GPX track or route at a time.");
   const group = groups[0], points = pointsOf(group);
@@ -21,7 +21,8 @@ function routeInput(text, filename, bytes) {
   });
   const named = children(group, "name")[0] || children(group.parentElement, "name")[0] || children(children(root, "metadata")[0] || root, "name")[0];
   const name = (named?.textContent?.trim() || filename.replace(/\.gpx$/i, "")).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, 90) || "Imported route";
-  return {id:"r-" + crypto.randomUUID(), name, source:"imported-gpx", surface:"mixed", start:coords[0].slice(0,2), coords, generatedAt:Date.now()};
+  const id = crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, "0")).join("");
+  return {id:"r-" + id, name, source:"imported-gpx", surface:"mixed", start:coords[0].slice(0,2), coords, generatedAt:Date.now()};
 }
 function checked(route) {
   if (!route) throw Error("Use valid coordinates, a 100 m–500 km route and no gaps over 2.5 km.");
@@ -30,6 +31,13 @@ function checked(route) {
 export function parseGPXRoute(text, filename = "Imported route.gpx") {
   const input = routeInput(text, filename, new TextEncoder().encode(text).byteLength);
   return input ? checked(cleanRoute(input)) : null;
+}
+// Explicit course selection can use the geometry of a recorded ride without importing the activity.
+export async function readPacingCourse(file) {
+  if (!file || !/\.gpx$/i.test(file.name)) throw Error("Choose a GPX course file.");
+  if (file.size > MAX_ROUTE_BYTES) throw Error("Use a GPX route under 5 MB.");
+  const input = routeInput(await file.text(), file.name, file.size, true);
+  return checked(cleanRoute(input));
 }
 async function validateRoute(input, fw) {
   let worker, timer;

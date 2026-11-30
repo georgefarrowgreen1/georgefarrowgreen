@@ -9,7 +9,10 @@ async function open({width=390,theme='light',geo='ok',metric=true,backend}={}){
  if(geo==='denied')await context.addInitScript(()=>{Object.defineProperty(navigator,'geolocation',{value:{getCurrentPosition(ok,fail){fail({code:1});}}});});
  if(geo==='pending')await context.addInitScript(()=>{Object.defineProperty(navigator,'geolocation',{value:{getCurrentPosition(ok){window.__finishGeo=ok;}}});});
  const state=backend||{plan:null},requests=[],errors=[];
- await context.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin!==origin)return r.abort();if(!u.pathname.startsWith('/api/fitness/routes/'))return r.continue();const req=r.request(),b=req.postDataJSON();requests.push({path:u.pathname,method:req.method(),body:b});if(u.pathname.endsWith('/generate')){const terrain=b.surface==='gravel'?{paved:50,gravel:40,unpaved:5,unknown:5,trail:35}:b.surface==='mtb'?{paved:25,gravel:20,unpaved:35,unknown:20,trail:55}:null;return r.fulfill({json:state.fail?{error:'The routing service is unavailable. Please try again shortly.'}:{routes:[{...route,surface:b.surface,...(terrain?{terrain,longestTerrainMetres:3100}:{})}]},status:state.fail?503:200});}if(req.method()==='PUT')state.plan={...b,version:require('node:crypto').randomUUID()};if(req.method()==='DELETE'&&state.plan?.route.id===b.id&&state.plan?.version===b.version)state.plan=null;return r.fulfill({json:{plan:state.plan}});});
+ await context.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin!==origin)return r.abort();if(u.pathname === '/api/fitness/time-trial/model') {
+   if (state.canTimeTrial !== true) return r.fulfill({ status: 403, json: { error: 'Admin access required.' } });
+   return r.fulfill({ contentType: 'text/javascript', body: readFileSync(resolve(ROOT, 'private-assets/fitness/time-trial/model.js')) });
+ }if(!u.pathname.startsWith('/api/fitness/routes/'))return r.continue();const req=r.request(),b=req.postDataJSON();requests.push({path:u.pathname,method:req.method(),body:b});if(u.pathname.endsWith('/generate')){const terrain=b.surface==='gravel'?{paved:50,gravel:40,unpaved:5,unknown:5,trail:35}:b.surface==='mtb'?{paved:25,gravel:20,unpaved:35,unknown:20,trail:55}:null;return r.fulfill({json:state.fail?{error:'The routing service is unavailable. Please try again shortly.'}:{routes:[{...route,surface:b.surface,...(terrain?{terrain,longestTerrainMetres:3100}:{})}]},status:state.fail?503:200});}if(req.method()==='PUT')state.plan={...b,version:require('node:crypto').randomUUID()};if(req.method()==='DELETE'&&state.plan?.route.id===b.id&&state.plan?.version===b.version)state.plan=null;return r.fulfill({json:{plan:state.plan,canTimeTrial:state.canTimeTrial === true}});});
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+'/test-live.html');
  await page.evaluate(async(metric)=>{const {createLiveRoutes}=await import('/fitness/routes-live.js');window.__user='ann';window.__busy=[];window.__view=createLiveRoutes(document.querySelector('#routes'),{owner:'ann',metric,current:()=>__user==='ann',workout:{name:'Endurance 90',minutes:90},map:()=>Promise.reject(Error('No WebGL')),onBusy:v=>__busy.push(v),onWatch:()=>{window.__openedHive=true},onToday:async()=>{const {renderRoutePlan}=await import('/fitness/route-plan.js');document.querySelector('#routes').hidden=true;const today=document.querySelector('#today');today.hidden=false;today.replaceChildren();const workout=document.createElement('section');workout.className='card glass session';workout.dataset.k='daycard';workout.textContent='Endurance 90';today.append(workout);await renderRoutePlan(today,{owner:'ann',current:()=>__user==='ann',onOpen:plan=>{today.hidden=true;document.querySelector('#routes').hidden=false;__view.open(plan.route,plan);}});}});__view.draw();},metric);
  await page.getByRole('button',{name:'Find a loop',exact:true}).click();
@@ -20,6 +23,45 @@ async function pick(page, label, option) {
   await page.getByRole('button', { name: new RegExp('^' + label + ': ') }).click();
   await page.getByRole('menu', { name: label, exact: true }).getByRole('menuitemradio', { name: option, exact: true }).click();
 }
+test('time trial reuses a planned course and keeps rider inputs across navigation', async () => {
+ const backend = { canTimeTrial: true, plan: {route, day: '2026-11-30', time: '09:00', version: 'race'} };
+ const {page, context, requests, errors} = await open({backend});
+ try {
+  const button = name => page.getByRole('button', {name, exact:true});
+  await button('Time trial').click();
+  await page.locator('[name=ftpWatts]').fill('245');
+  await page.locator('[name=riderKg]').fill('72');
+  // A timestamped track is a course in this picker and an activity in the general importer.
+  const track = route.coords.map(([lon,lat,ele]) =>
+    `<trkpt lat="${lat}" lon="${lon}"><ele>${ele}</ele><time>2026-11-30T09:00:00Z</time></trkpt>`).join('');
+  await page.getByLabel('Upload GPX route').setInputFiles({
+   name:'race.gpx', mimeType:'application/gpx+xml',
+   buffer:Buffer.from(`<gpx><trk><name>Recon ride</name><trkseg>${track}</trkseg></trk></gpx>`)
+  });
+  await page.getByText('Recon ride', {exact:true}).waitFor();
+  await page.getByRole('table', {name:'Race splits'}).waitFor();
+  await button('Use planned route').click();
+  assert.equal(await page.locator('.tt-route-name').innerText(), route.name);
+  await page.evaluate(() => { __view.hide(); __view.resume(); });
+  assert.equal(await page.locator('[name=ftpWatts]').inputValue(), '245');
+  await page.getByRole('table', {name:'Race splits'}).waitFor();
+  await button('Find a loop').click();
+  await page.locator('.fr-saved-link .link').click();
+  await button('Time trial pacing').click();
+  assert.equal(await page.locator('[name=riderKg]').inputValue(), '72');
+  await button('‹ Back to route').click();
+  await page.getByRole('heading', {name:route.name, exact:true}).waitFor();
+  await button('Time trial pacing').waitFor();
+  backend.canTimeTrial = false;
+  await page.evaluate(() => { __view.hide(); __view.resume(); });
+  await page.getByRole('button', {name:'Time trial pacing', exact:true}).waitFor({state:'detached'});
+  await button('‹ All routes').click();
+  await button('Find a loop').waitFor();
+  assert.equal(await button('Time trial').count(), 0);
+  assert.ok(requests.every(request => request.method === 'GET'));
+  assert.deepEqual(errors, []);
+ } finally { await context.close(); }
+});
 test('live Routes fits phone and desktop in both themes, with no sample geometry or automatic GPS/routing request',async()=>{
  for(const width of [320,390,1440])for(const theme of ['light','dark']){const{context,page,requests,errors}=await open({width,theme});try{assert.equal(await page.locator('.fr-route-card').count(),0);assert.equal(requests.filter(r=>r.path.endsWith('/generate')).length,0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);assert.equal(await page.locator('body').innerText().then(t=>/Richmond|Sample weather|Demo ride/.test(t)),false);await page.getByRole('button',{name:'Use current location',exact:true}).click();await page.locator('.fr-route-card').waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);await page.locator('.fr-route-card').click();await page.getByRole('button',{name:'Save planned route',exact:true}).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);assert.deepEqual(errors,[]);if(width===390&&theme==='light')await shot(page,'live-mobile-detail');}finally{await context.close();}}
 });

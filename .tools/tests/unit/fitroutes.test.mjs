@@ -16,6 +16,73 @@ const FIT='http://fitness.localhost',cookies={};
 for(const id of ['ann','bo']){sql.prepare('INSERT INTO pg_users (id,handle,name,email,pub,salt,proof_hash,vault,swift,swift_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(id,id,id,id+'@example.com','{}','s','p','v',9,0,0);const h=hex(await sha256(await issueSession(env,id,new Request(FIT+'/api/fitness/me'))));cookies[id]=('f'+id).padEnd(43,'x');sql.prepare('UPDATE pg_sessions SET site_hash = ? WHERE hash = ?').run(hex(await sha256(cookies[id])),h);}
 const api=(method,path,{who='ann',origin=FIT,data,headers={}}={})=>onRequest({env,params:{path:path.split('/')},waitUntil(){},request:new Request(FIT+'/api/fitness/'+path,{method,headers:{...(who?{Cookie:'account='+cookies[who]}:{}),...(origin?{Origin:origin}:{}),'Content-Type':'application/json',...headers},...(data?{body:JSON.stringify(data)}:{})})}).then(async r=>({status:r.status,body:await r.json()}));
 const day=new Date(Date.now()+86400e3).toISOString().slice(0,10),plan={route,day,time:'09:00',tz:'UTC'};
+test('time trial capability and model access follow the current administrator even with no saved course', async t => {
+  const privatePath = '/private-assets/fitness/time-trial/model.js';
+  const assetReads = [];
+  const source = 'self.onmessage = () => {};\n';
+  const assets = {fetch: async request => {
+    const path = new URL(request.url ?? request).pathname;
+    assetReads.push(path);
+    return new Response(path === privatePath ? source : null, {
+      status: path === privatePath ? 200 : 404,
+      headers: {'Content-Type': 'application/javascript', 'Cache-Control': 'public, max-age=3600'}
+    });
+  }};
+  const model = who => onRequest({
+    env: {...env, ASSETS: assets}, params: {path: ['time-trial', 'model']}, waitUntil() {},
+    request: new Request(FIT + '/api/fitness/time-trial/model', {headers: {
+      ...(who ? {Cookie: 'account=' + cookies[who]} : {}),
+      'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Dest': 'worker'
+    }})
+  });
+  const setAdmin = sql.prepare("INSERT OR REPLACE INTO pg_meta(k,v) VALUES('admin_user',?)");
+  const original = sql.prepare("SELECT v FROM pg_meta WHERE k='admin_user'").get();
+  t.after(() => {
+    if (original) setAdmin.run(original.v);
+    else sql.prepare("DELETE FROM pg_meta WHERE k='admin_user'").run();
+  });
+  setAdmin.run('ann');
+
+  assert.equal((await api('GET','routes/plan',{who:null})).status, 401);
+  assert.deepEqual((await api('GET','routes/plan',{who:'bo'})).body, {plan:null});
+  const available = await api('GET','routes/plan',{who:'ann'});
+  assert.equal(available.status, 200);
+  assert.equal(available.body.plan, null);
+  assert.equal(available.body.canTimeTrial, true);
+
+  assert.equal((await model(null)).status, 401);
+  assert.equal((await model('bo')).status, 403);
+  assert.deepEqual(assetReads, []);
+  const allowed = await model('ann');
+  assert.equal(allowed.status, 200);
+  assert.match(allowed.headers.get('content-type') || '', /javascript/i);
+  const cache = allowed.headers.get('cache-control') || '';
+  assert.match(cache, /\bprivate\b/i);
+  assert.match(cache, /\bno-store\b/i);
+  assert.ok((await allowed.text()).includes(source.trim()));
+  assert.deepEqual(assetReads, [privatePath]);
+
+  // The existing cookies stay signed in while the site's administrator changes.
+  setAdmin.run('bo');
+  assert.equal((await model('ann')).status, 403);
+  assert.deepEqual(assetReads, [privatePath]);
+  assert.deepEqual((await api('GET','routes/plan',{who:'ann'})).body, {plan:null});
+  assert.equal((await model('bo')).status, 200);
+});
+
+test('the private time trial worker source cannot be requested from either public static host', async () => {
+  const {onRequest: middleware} = await import('../../../functions/_middleware.js');
+  const sourcePath = '/private-assets/fitness/time-trial/model.js';
+  for (const site of [FIT, 'https://www.example.test']) {
+    const response = await middleware({
+      env: {...env, ASSETS: {fetch() { assert.fail('private source reached the public assets binding'); }}},
+      request: new Request(site + sourcePath, {headers: {Accept: 'application/javascript'}}),
+      next() { assert.fail('private source reached the public asset handler'); }
+    });
+    assert.equal(response.status, 404);
+  }
+});
+
 test('location and route filters are bounded; each waypoint loop starts and ends at the requested GPS point',()=>{
  assert.deepEqual(cleanQuery(query),{...query,roadPreference:"main",avoidUnpaved:true});for(const b of [{start:[181,51]},{metres:0},{metres:120001},{metres:5.5},{surface:'motorcar'},{seed:-1},{start:['-0.2',51]}])assert.throws(()=>cleanQuery({...query,...b}),{status:400});
  for(const bearing of [0,90,180,270]){const w=waypoints(query,bearing);assert.deepEqual(w[0],query.start);assert.deepEqual(w.at(-1),query.start);assert.equal(w.length,5);assert.ok(metresBetween(w[0],w[1])>1000);}
