@@ -30,6 +30,10 @@ function courseFile() {
   };
 }
 
+function clockSeconds(clock) {
+  return clock.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+}
+
 async function openFitness(t, standalone, admin = true) {
   const { KIT, serveKit } = await import('./roofkit/serve.mjs');
   const { meAnswer, routeFitness } = await import('./mocks/fitnessmock.mjs');
@@ -94,6 +98,66 @@ for (const standalone of [false, true]) {
     assert.deepEqual(errors, []);
   });
 
+  test(`CdA adjustments change pacing at fixed power in ${standalone ? 'standalone' : 'embedded'} Fitness`, async t => {
+    const { page, errors, access } = await openFitness(t, standalone);
+    await page.getByRole('button', { name: 'Time trial', exact: true }).click();
+    const cda = page.getByRole('spinbutton', { name: /CdA/i });
+    const decrease = page.getByRole('button', { name: 'Decrease CdA', exact: true });
+    const increase = page.getByRole('button', { name: 'Increase CdA', exact: true });
+    const reset = page.getByRole('button', { name: 'Reset to benchmark', exact: true });
+    const position = page.getByRole('combobox', { name: 'Riding position' });
+    const generate = page.getByRole('button', { name: 'Generate power plan', exact: true });
+    const finish = page.locator('.tt-time');
+    const finishSeconds = async () => clockSeconds(await finish.innerText());
+    const currentCdA = async () => Number(await cda.inputValue());
+
+    assert.equal(await currentCdA(), 0.270);
+    await page.getByLabel('Upload GPX route').setInputFiles(courseFile());
+    const benchmarkTime = await finishSeconds();
+    await increase.click();
+    assert.equal(await currentCdA(), 0.275);
+    assert.equal(await finish.count(), 0, 'adjusting CdA must clear the previous estimate');
+    await decrease.click();
+    assert.equal(await currentCdA(), 0.270);
+
+    await cda.fill('0.223');
+    await generate.click();
+    assert.ok(await finishSeconds() < benchmarkTime, 'lower drag must reduce estimated time on the same course at the same FTP');
+    await page.getByText('How the estimate works', { exact: true }).click();
+    assert.match(await page.locator('.tt-assumptions').innerText(), /0\.223\s*m²/);
+    await position.selectOption({ label: 'Road drops' });
+    assert.equal(await currentCdA(), 0.320);
+    assert.equal(await finish.count(), 0);
+    await generate.click();
+    assert.ok(await finishSeconds() > benchmarkTime, 'higher drag must increase estimated time at the same FTP');
+    await decrease.click();
+    await reset.click();
+    assert.equal(await currentCdA(), 0.320, 'reset uses the selected riding position');
+    await position.selectOption({ label: 'Upright' });
+    assert.equal(await currentCdA(), 0.400);
+    await position.selectOption({ label: 'Aero bars' });
+    assert.equal(await currentCdA(), 0.270);
+
+    await cda.fill('0.121');
+    await decrease.click();
+    assert.equal(await currentCdA(), 0.120);
+    assert.equal(await cda.evaluate(input => input.validity.valid), true);
+    await cda.fill('0.899');
+    await increase.click();
+    assert.equal(await currentCdA(), 0.900);
+    assert.equal(await cda.evaluate(input => input.validity.valid), true);
+    for (const invalid of ['0.119', '0.901', '0.2701', '']) {
+      await cda.fill(invalid);
+      await generate.click();
+      const alert = page.getByRole('alert').filter({ visible: true });
+      assert.match(await alert.innerText(), /CdA|drag area/i);
+      assert.equal(await cda.getAttribute('aria-invalid'), 'true');
+      assert.equal(await finish.count(), 0);
+    }
+    assert.equal(access.modelLoads, 3, 'invalid CdA must not start a calculation');
+    assert.deepEqual(errors, []);
+  });
+
   test(`uploaded time-trial course produces a personalised power plan in ${standalone ? 'standalone' : 'embedded'} Fitness`, async t => {
     const { page, errors, state, access } = await openFitness(t, standalone);
     await page.getByRole('button', { name: 'Time trial', exact: true }).click();
@@ -108,7 +172,6 @@ for (const standalone of [false, true]) {
     await splits.waitFor();
     assert.ok(await splits.locator('tbody tr').count() > 1, 'the upload should produce distance-based splits');
     const finishTime = page.locator('.tt-time');
-    const clockSeconds = clock => clock.split(':').reduce((total, part) => total * 60 + Number(part), 0);
     const seconds = async () => clockSeconds(await finishTime.innerText());
     const firstEstimate = await seconds();
     await splits.getByRole('columnheader', { name: standalone ? 'Course (mi)' : 'Course (km)' }).waitFor();

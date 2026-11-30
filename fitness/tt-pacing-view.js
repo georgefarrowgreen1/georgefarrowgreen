@@ -133,7 +133,7 @@ function renderPlan(plan, route, metric, cda, current) {
     elevation && h("p.tt-note", {}, icon("info", 16), elevation),
     h("details.tt-assumptions", {}, h("summary", { text: "How the estimate works" }),
       h("p", { text: "The planner estimates sustainable power from your FTP and race duration. It compares terrain-based targets with riding at constant power under the same effort limits." }),
-      h("p", { text: `It assumes still air at sea level, a drag area of ${cda.toFixed(2)} m², paved-road rolling resistance (0.004) and 97.5% drivetrain efficiency. Modelled speed tops out at ${metric ? "72 km/h" : "45 mph"}. Wind, turns, starts and stops can change your finish time.` })));
+      h("p", { text: `It assumes still air at sea level, a drag area of ${cda.toFixed(3)} m², paved-road rolling resistance (0.004) and 97.5% drivetrain efficiency. Modelled speed tops out at ${metric ? "72 km/h" : "45 mph"}. Wind, turns, starts and stops can change your finish time.` })));
   return { heading, panels: [summary, splitTable(plan.segments, metric, current)] };
 }
 
@@ -154,14 +154,49 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
   });
   const rider = massField("riderKg", "Rider weight", 25, 250, massKg);
   const bike = massField("bikeKg", "Bike and kit", 3, 60, 9);
-  const fields = [power, rider, bike];
-  const position = h("select.field", { name: "cda", "aria-label": "Riding position" },
+  const position = h("select.field", { name: "position", "aria-label": "Riding position" },
     h("option", { value: "0.27", text: "Aero bars" }), h("option", { value: "0.32", text: "Road drops" }),
     h("option", { value: "0.40", text: "Upright" }));
+  const dragArea = numberField("cda", "Drag area (CdA)", "m²", {
+    min: "0.120", max: "0.900", step: 0.001, value: ""
+  });
+  const fields = [power, rider, bike, dragArea];
+  const decrease = h("button", { type: "button", "aria-label": "Decrease CdA" }, icon("minus", 18));
+  const increase = h("button", { type: "button", "aria-label": "Increase CdA" }, icon("plus", 18));
+  const reset = h("button.link", { type: "button", text: "Reset to benchmark" });
+  const benchmark = h("p.tt-sub");
+  function setDragArea(value) {
+    dragArea.input.value = value.toFixed(3);
+    dragArea.input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function adjustDragArea(delta) {
+    const { valueAsNumber, min, max } = dragArea.input;
+    const base = Number.isFinite(valueAsNumber) ? valueAsNumber : Number(position.value);
+    setDragArea(Math.max(Number(min), Math.min(Number(max), base + delta)));
+  }
+  function syncDragControls() {
+    const { valueAsNumber, min, max } = dragArea.input;
+    decrease.disabled = valueAsNumber <= Number(min);
+    increase.disabled = valueAsNumber >= Number(max);
+    reset.disabled = valueAsNumber === Number(position.value);
+  }
+  function useBenchmark() {
+    const preset = Number(position.value);
+    benchmark.textContent = `${position.selectedOptions[0].text} benchmark · ${preset.toFixed(3)} m². Lower CdA means less aerodynamic drag.`;
+    setDragArea(preset);
+  }
+  dragArea.input.addEventListener("input", syncDragControls);
+  position.addEventListener("change", useBenchmark);
+  decrease.addEventListener("click", () => adjustDragArea(-0.005));
+  increase.addEventListener("click", () => adjustDragArea(0.005));
+  reset.addEventListener("click", useBenchmark);
+  useBenchmark();
   const setup = h("section.card.glass.tt-setup", {}, sectionHeading("Race setup", "sliders"),
-    h("div.tt-fields", {}, ...fields.map(field => field.row), h("label.tt-field", {},
+    h("div.tt-fields", {}, power.row, rider.row, bike.row, h("label.tt-field", {},
       h("span", { text: "Riding position" }), position)),
-    h("p.tt-sub", { text: "Use a recent FTP. Include bottles, clothing and equipment in bike and kit weight." }));
+    h("p.tt-sub", { text: "Use a recent FTP. Include bottles, clothing and equipment in bike and kit weight." }),
+    h("div.tt-drag-area", {}, dragArea.row,
+      h("div.stepper", { role: "group", "aria-label": "Adjust CdA" }, decrease, increase), reset), benchmark);
   const upload = h("input.tt-file", { type: "file", accept: ".gpx,application/gpx+xml", "aria-label": "Upload GPX route" });
   const courseName = h("b.tt-route-name"), courseMeta = h("p.tt-sub"), uploadLabel = h("span");
   function showRoute() {
@@ -224,7 +259,10 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
       if (manual) {
         invalid.input.setAttribute("aria-invalid", "true");
         invalid.input.setAttribute("aria-describedby", feedbackId);
-        feedback.textContent = `Enter ${invalid.title.toLowerCase()} between ${invalid.input.min} and ${invalid.input.max} ${invalid.unit}.`;
+        feedback.textContent = invalid === dragArea && invalid.input.validity.stepMismatch
+          && !invalid.input.validity.rangeUnderflow && !invalid.input.validity.rangeOverflow
+          ? "Enter a CdA with up to three decimal places."
+          : `Enter ${invalid.title.toLowerCase()} between ${invalid.input.min} and ${invalid.input.max} ${invalid.unit}.`;
         invalid.input.focus();
       }
       return;
@@ -232,7 +270,7 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
     stopCalculation();
     result.replaceChildren();
     const factor = metric ? 1 : LB_PER_KG;
-    const cda = Number(position.value);
+    const cda = dragArea.input.valueAsNumber;
     const course = selected;
     const accessError = "Time trial access could not be verified. Reopen Routes while signed in as an admin.";
     let worker = null;
