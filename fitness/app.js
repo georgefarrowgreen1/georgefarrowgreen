@@ -1750,7 +1750,7 @@ const meFace = () => { const f = face(); return typeof f === "string" ? document
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
 const BUILD = "2.52.0";
-const NEWS = "Get time trial power targets and a finish estimate for your GPX course.";
+const NEWS = "Updated route planning controls in Fitness.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

@@ -1,5 +1,5 @@
 // Deterministic, local road time-trial model. Coordinates use the Fitness [lon, lat, metres] convention.
-import { MAX_POINTS, metresBetween, pointOK } from "./routes-geometry.js";
+import { MAX_POINTS, metresBetween, pointOK } from "../../../fitness/routes-geometry.js";
 
 const GRAVITY = 9.80665;
 const EFFICIENCY = 0.975;
@@ -220,5 +220,16 @@ export function planTimeTrial(coords, options = {}) {
     distanceM: course.distanceM, ascentM: samples.ascentM, elevationMode: course.elevationMode,
     timeS: best.timeS, evenTimeS: even.timeS, evenWatts, averageWatts: best.averageWatts,
     effortWatts: best.effortWatts, budgetWatts: evenWatts, segments
+  };
+}
+
+// The admin-only endpoint delivers a fresh worker for each calculation.
+if (typeof self !== "undefined" && typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
+  self.onmessage = ({ data }) => {
+    try {
+      self.postMessage({ plan: planTimeTrial(data.coords, data.options) });
+    } catch (error) {
+      self.postMessage({ error: error.message || "This course could not be modelled." });
+    }
   };
 }

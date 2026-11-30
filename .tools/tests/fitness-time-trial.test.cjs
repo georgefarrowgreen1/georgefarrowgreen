@@ -30,7 +30,7 @@ function courseFile() {
   };
 }
 
-async function openFitness(t, standalone) {
+async function openFitness(t, standalone, admin = true) {
   const { KIT, serveKit } = await import('./roofkit/serve.mjs');
   const { meAnswer, routeFitness } = await import('./mocks/fitnessmock.mjs');
   const context = await browser.newContext({
@@ -44,9 +44,21 @@ async function openFitness(t, standalone) {
   const me = meAnswer(Date.now(), { ftp: 251, units: standalone ? 'imperial' : 'metric' });
   me.data.prefs = { ...me.data.prefs, onboarded: true, ask: false, maps: 'tap' };
   const state = await routeFitness(context, KIT, { me });
+  const plan = admin ? null : {
+    route: JSON.parse(readFileSync(resolve(__dirname, 'fixtures/cycling-loop.json'), 'utf8')),
+    day: '2026-11-30', time: '09:00', version: 'race'
+  };
+  const access = { admin, modelLoads: 0 };
+  await context.route(url => url.origin === KIT && url.pathname === '/api/fitness/time-trial/model', async route => {
+    access.modelLoads++;
+    assert.equal(route.request().method(), 'GET');
+    assert.equal(route.request().postData(), null);
+    if (!access.admin) return route.fulfill({ status: 403, json: { error: 'Admin access required.' } });
+    return route.fulfill({ contentType: 'text/javascript', body: readFileSync(resolve(root, 'private-assets/fitness/time-trial/model.js')) });
+  });
   await context.route(KIT + '/api/fitness/routes/plan', route => {
     assert.equal(route.request().method(), 'GET');
-    return route.fulfill({ json: { plan: null } });
+    return route.fulfill({ json: { plan, canTimeTrial: access.admin } });
   });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
@@ -64,13 +76,27 @@ async function openFitness(t, standalone) {
     await page.evaluate(() => kit.F.nav.go('/fitness/'));
     await page.getByRole('tab', { name: 'Routes', exact: true }).click();
   }
-  await page.getByRole('group', { name: 'Route planning mode' }).getByRole('button', { name: 'Time trial', exact: true }).click();
-  return { page, errors, state };
+  await page.getByRole('group', { name: 'Route planning mode' }).waitFor();
+  return { page, errors, state, access };
 }
 
 for (const standalone of [false, true]) {
+  test(`standard accounts retain Routes with no time-trial entry in ${standalone ? 'standalone' : 'embedded'} Fitness`, async t => {
+    const { page, errors, access } = await openFitness(t, standalone, false);
+    const saved = page.locator('.fr-saved-link .link').first();
+    await saved.waitFor();
+    await page.getByRole('button', { name: 'Find a loop', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Time trial', exact: true }).count(), 0);
+    await saved.click();
+    await page.getByRole('button', { name: 'Export GPX', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Time trial pacing', exact: true }).count(), 0);
+    assert.equal(access.modelLoads, 0);
+    assert.deepEqual(errors, []);
+  });
+
   test(`uploaded time-trial course produces a personalised power plan in ${standalone ? 'standalone' : 'embedded'} Fitness`, async t => {
-    const { page, errors, state } = await openFitness(t, standalone);
+    const { page, errors, state, access } = await openFitness(t, standalone);
+    await page.getByRole('button', { name: 'Time trial', exact: true }).click();
     const upload = page.getByLabel('Upload GPX route');
     const ftp = page.locator('[name=ftpWatts]');
     assert.equal(await ftp.inputValue(), '251');
@@ -120,6 +146,7 @@ for (const standalone of [false, true]) {
     assert.ok(Math.abs(previous - (standalone ? 10 : 16.09)) < 0.02);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
     assert.deepEqual(state.uploads, [], 'planning a race must not import it as a completed activity');
+    assert.equal(access.modelLoads, 2, 'the server must authorize each generated plan');
     assert.deepEqual(errors, []);
     if (!standalone && process.env.FITNESS_TT_SCREENSHOT) {
       await page.locator('.tt-finish').evaluate(card => {
@@ -135,5 +162,11 @@ for (const standalone of [false, true]) {
       });
       await page.screenshot({ path: process.env.FITNESS_TT_SCREENSHOT });
     }
+    access.admin = false;
+    await ftp.fill('290');
+    await page.getByRole('button', { name: 'Generate power plan', exact: true }).click();
+    await page.getByRole('alert').filter({ visible: true }).waitFor();
+    assert.equal(await splits.count(), 0, 'a denied calculation must not leave a usable plan');
+    assert.equal(access.modelLoads, 3);
   });
 }

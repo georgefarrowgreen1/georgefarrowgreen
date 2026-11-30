@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planTimeTrial } from '../../../fitness/tt-pacing.js';
+import { planTimeTrial } from '../../../private-assets/fitness/time-trial/model.js';
 
 const rider = { ftpWatts: 250, riderKg: 72, bikeKg: 9, cda: 0.27, crr: 0.004, airDensity: 1.225 };
 const point = (metres, height) => [metres / 111195, 0, height];

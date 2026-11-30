@@ -1,5 +1,4 @@
 import { clock, h, icon } from "./ui.js";
-import { planTimeTrial } from "./tt-pacing.js";
 
 const LB_PER_KG = 2.20462262185;
 const M_PER_MILE = 1609.344;
@@ -65,7 +64,7 @@ function powerProfile(plan, metric) {
     svg, h("div.tt-axis", {}, h("span", { text: "Start" }), h("span", { text: courseDistance(plan.distanceM, metric) })));
 }
 
-function splitTable(splits, metric) {
+function splitTable(splits, metric, current) {
   const unit = metric ? "km" : "mi";
   const column = name => h("th", { scope: "col", text: name });
   const mark = metres => (metres / (metric ? 1000 : M_PER_MILE)).toLocaleString("en-GB", { maximumFractionDigits: 2 });
@@ -75,6 +74,7 @@ function splitTable(splits, metric) {
   const more = h("button.pill.tt-more", { type: "button" });
   const download = h("button.pill", { type: "button" }, icon("download", 16), "Download splits");
   download.addEventListener("click", () => {
+    if (!current() || !download.isConnected) return;
     const divisor = metric ? 1000 : M_PER_MILE;
     const rows = [[`start_${unit}`, `end_${unit}`, "target_watts", "elapsed_seconds"]];
     for (const split of splits) rows.push([
@@ -114,7 +114,7 @@ function splitTable(splits, metric) {
   return h("section.card.glass.tt-splits", {}, table, h("div.tt-split-actions", {}, more, download));
 }
 
-function renderPlan(plan, route, metric, cda) {
+function renderPlan(plan, route, metric, cda, current) {
   const avgSpeed = plan.distanceM / plan.timeS * (metric ? 3.6 : 3600 / M_PER_MILE);
   const gain = Math.max(0, Math.round(plan.evenTimeS) - Math.round(plan.timeS));
   const stat = (title, value) => h("div", {}, h("dt", { text: title }), h("dd", { text: value }));
@@ -134,7 +134,7 @@ function renderPlan(plan, route, metric, cda) {
     h("details.tt-assumptions", {}, h("summary", { text: "How the estimate works" }),
       h("p", { text: "The planner estimates sustainable power from your FTP and race duration. It compares terrain-based targets with riding at constant power under the same effort limits." }),
       h("p", { text: `It assumes still air at sea level, a drag area of ${cda.toFixed(2)} m², paved-road rolling resistance (0.004) and 97.5% drivetrain efficiency. Modelled speed tops out at ${metric ? "72 km/h" : "45 mph"}. Wind, turns, starts and stops can change your finish time.` })));
-  return { heading, panels: [summary, splitTable(plan.segments, metric)] };
+  return { heading, panels: [summary, splitTable(plan.segments, metric, current)] };
 }
 
 export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp = null, massKg = null, importRoute, onReady, isCurrent = () => true }) {
@@ -185,8 +185,19 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
   const panel = h("div.tt-planner", {}, form, result);
   host.replaceChildren(panel);
 
+  let activeWorker = null, responseTimer = null;
+
+  function stopCalculation() {
+    if (!activeWorker) return;
+    clearTimeout(responseTimer);
+    activeWorker.terminate();
+    activeWorker = null;
+    submit.disabled = false;
+  }
+
   function resetResult() {
-    if (result.firstChild) {
+    if (result.firstChild || activeWorker) {
+      stopCalculation();
       result.replaceChildren();
       status.textContent = "Inputs changed. Generate a new power plan.";
     }
@@ -218,24 +229,54 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
       }
       return;
     }
+    stopCalculation();
+    result.replaceChildren();
+    const factor = metric ? 1 : LB_PER_KG;
+    const cda = Number(position.value);
+    const course = selected;
+    const accessError = "Time trial access could not be verified. Reopen Routes while signed in as an admin.";
+    let worker = null;
+    const fail = message => {
+      if (worker !== activeWorker) return;
+      stopCalculation();
+      if (!current()) return;
+      status.textContent = "";
+      feedback.textContent = message;
+    };
     try {
-      const factor = metric ? 1 : LB_PER_KG;
-      const cda = Number(position.value);
-      const plan = planTimeTrial(selected.coords, {
+      // Only the worker script is fetched. The route and rider inputs stay on this device.
+      worker = new Worker("/api/fitness/time-trial/model", { type: "module" });
+      activeWorker = worker;
+      submit.disabled = true;
+      status.textContent = "Calculating your power plan…";
+      worker.onerror = event => { event.preventDefault(); fail(accessError); };
+      worker.onmessageerror = () => fail("The power plan could not be read. Try again.");
+      worker.onmessage = ({ data }) => {
+        if (activeWorker !== worker) return;
+        if (data?.error) { fail(data.error); return; }
+        stopCalculation();
+        if (!current()) return;
+        try {
+          const plan = data.plan;
+          const { heading, panels } = renderPlan(plan, course, metric, cda, current);
+          result.replaceChildren(...panels);
+          status.textContent = manual ? "" : `Power plan ready. Estimated finish ${clock(plan.timeS)}.`;
+          if (reveal && heading.getClientRects().length) {
+            heading.focus({ preventScroll: true });
+            heading.scrollIntoView({ block: "start" });
+          }
+        } catch {
+          status.textContent = "";
+          feedback.textContent = "The power plan could not be read. Try again.";
+        }
+      };
+      responseTimer = setTimeout(() => fail("The power plan timed out. Try again."), 20000);
+      worker.postMessage({ coords: course.coords, options: {
         ftpWatts: power.input.valueAsNumber, riderKg: rider.input.valueAsNumber / factor,
         bikeKg: bike.input.valueAsNumber / factor, cda
-      });
-      const { heading, panels } = renderPlan(plan, selected, metric, cda);
-      result.replaceChildren(...panels);
-      status.textContent = manual ? "" : `Power plan ready. Estimated finish ${clock(plan.timeS)}.`;
-      if (reveal && heading.getClientRects().length) {
-        heading.focus({ preventScroll: true });
-        heading.scrollIntoView({ block: "start" });
-      }
-    } catch (error) {
-      result.replaceChildren();
-      status.textContent = "";
-      feedback.textContent = error.message || "This course could not be modelled. Try another GPX.";
+      } });
+    } catch {
+      fail(accessError);
     }
   }
   form.addEventListener("submit", event => {
@@ -246,6 +287,8 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
     const file = upload.files?.[0];
     if (!file) return;
     const ticket = ++readTicket;
+    stopCalculation();
+    result.replaceChildren();
     upload.value = "";
     submit.disabled = true;
     feedback.textContent = "";
@@ -263,13 +306,14 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
       status.textContent = selected ? `Still using ${selected.name}.` : "";
       feedback.textContent = error.message || "The GPX could not be read. Choose another route.";
     } finally {
-      if (current() && ticket === readTicket) submit.disabled = false;
+      if (current() && ticket === readTicket) submit.disabled = !!activeWorker;
     }
   });
   if (selected) generate(false);
   onReady?.(nextRoute => {
     if (!current()) return;
     readTicket++;
+    stopCalculation();
     submit.disabled = false;
     selected = nextRoute;
     result.replaceChildren();
@@ -277,5 +321,5 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
     status.textContent = "";
     generate(false, true);
   });
-  return () => { disposed = true; panel.remove(); };
+  return () => { disposed = true; stopCalculation(); panel.remove(); };
 }

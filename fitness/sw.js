@@ -40,7 +40,7 @@ self.addEventListener("notificationclick", (e) => {
 const SHELL = "fitness-app-2.52.0";
 const FILES = ["rhythm2-client.js", "rhythm2-view.js", "rhythm2-standalone.js", "rhythm2.js", "routes-live.js", "routes-pins.js", "routes-pin-map.js", "routes-training.js", "routes-standalone.js", "routes-account.js", "routes-geometry.js", "route-plan.js", "routes-data.js", "routes-catalog.js", "routes-store.js", "routes-model.js", "routes-demo.js", "routes-plan.js", "routes-preview.js", "routes.css", "routes-preview.css", "routes-demo", "./", "theme.js", "styles.css", "app.js", "ui.js", "charts.js", "workouts.js", "load.js", "sample.js", "formats.js", "fit.js", "account.js", "rhythm.js",
   "progress.js", "map.js", "mapstyle.js", "besttime.js", "efforts.js", "today.js", "plan.js", "progressview.js", "activities.js", "todaycalc.js", "reader.js", "share.js", "send.js", "invites.js",
-  "roof/route-files.js", "tt-pacing.js", "tt-pacing-view.js", "tt-pacing.css",
+  "roof/route-files.js", "tt-pacing-view.js", "tt-pacing.css",
   "workout-review-entry.js", "workout-review.js", "workout-review-view.js", "workout-review-schedule.js", "workout-review.css",
   "manifest.webmanifest", "icon.svg", "icon-180.png", "icon-192.png"];
 const at = (f) => new URL(f, self.registration.scope).href;

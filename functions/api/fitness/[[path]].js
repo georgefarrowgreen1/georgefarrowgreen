@@ -64,7 +64,8 @@ import { pushKey, setMorning, moveMorning, stopMorning, morningTick } from "../.
 import { newKey as healthKey, forget as healthOff, healthOf, takeNight, keyFirst, readBody as healthBody } from "../../_health.js";
 import { rideWeather } from "../../_fitwx.js";
 import { rideDepartures } from "../../_ride-departures.js";
-import { hiveOwner } from "../../_hive-service.js";
+import { hasHivePasskey } from "../../_hive-service.js";
+import { adminOf } from "../pigeon/[[path]].js";
 import { setSnapshot } from "../../_fittoday.js";
 import { connectUrl, connectBack, fetchStrava, stravaAll, stravaOf, sWaitingFile, sDone, disconnectStrava, hookCheck, hookEvent, stravaTick, stravaShare } from "../../_strava.js";
 import { offersFor, answerOffer } from "../../_fitshare.js";
@@ -100,8 +101,12 @@ async function view(env, u, since = null, { today = false, tz = null, t = Date.n
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 
 async function planResponse(env, owner, plan) {
-  const canWatch = plan && await hiveOwner(env, String(owner)).catch(() => null);
-  return json({ plan: canWatch ? { ...plan, canWatch: true } : plan });
+  const admin = await adminOf(env).catch(() => null);
+  const isAdmin = admin != null && String(admin.id) === String(owner);
+  return json({
+    plan: plan && isAdmin && hasHivePasskey(admin) ? { ...plan, canWatch: true } : plan,
+    ...(isAdmin ? { canTimeTrial: true } : {})
+  });
 }
 
 function routeOwner(request, user, required = false) {
@@ -162,6 +167,20 @@ const ROUTES = {
       clearInterval(watcher);
       if (routing.get(u.id) === job) routing.delete(u.id);
     }
+  },
+  // The worker runs on the rider's device. This request contains no course or rider data.
+  "GET time-trial/model": async ({ request, env }) => {
+    const user = await signedIn(request, env);
+    const admin = await adminOf(env);
+    if (!admin || String(admin.id) !== String(user.id)) throw new HttpError(403, "Time trial pacing is available to the site admin.");
+    const asset = await env.ASSETS.fetch(new Request(new URL("/private-assets/fitness/time-trial/model.js", request.url)));
+    if (asset.status !== 200 || !/javascript/i.test(asset.headers.get("Content-Type") || "")) {
+      throw new HttpError(503, "The time trial planner could not load.");
+    }
+    return new Response(asset.body, { headers: {
+      "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "private, no-store",
+      "Cross-Origin-Resource-Policy": "same-origin", "X-Content-Type-Options": "nosniff"
+    } });
   },
   "GET routes/plan": async ({ request, env }) => {
     const u = await signedIn(request, env);

@@ -16,9 +16,11 @@ export function hiveServiceStatus(request, env) {
   return mismatch ? 403 : 0;
 }
 
+export const hasHivePasskey = admin => Number(admin?.passkeys) > 0;
+
 export async function currentHiveAdmin(env) {
   const admin = await adminOf(env);
-  return admin && Number(admin.passkeys) > 0 ? admin : null;
+  return hasHivePasskey(admin) ? admin : null;
 }
 
 export async function hiveOwner(env, owner) {
