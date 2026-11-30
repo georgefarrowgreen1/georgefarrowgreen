@@ -1,0 +1,139 @@
+const { before, after, test } = require('node:test');
+const assert = require('node:assert/strict');
+const { existsSync, readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
+const { chromium, webkit } = require('playwright');
+
+const root = resolve(__dirname, '../..');
+const framework = resolve(process.env.ROOF_IFL || resolve(root, '../inflite'));
+let browser;
+
+before(async () => {
+  browser = process.env.FITNESS_UI_BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({
+    executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
+    args: ['--no-sandbox'],
+  });
+});
+after(async () => browser?.close());
+
+// Synthetic ten-mile rolling course with a 50 m climb in each direction.
+function courseFile() {
+  const points = Array.from({ length: 161 }, (_, i) => {
+    const progress = Math.min(i, 160 - i) / 80;
+    const lat = (52.797 + progress * 0.07235).toFixed(6);
+    const elevation = Math.round(22 + 50 * Math.sin(progress * Math.PI) ** 4);
+    return `<trkpt lat="${lat}" lon="1.222"><ele>${elevation}</ele></trkpt>`;
+  });
+  return {
+    name: 'rolling-ten.gpx', mimeType: 'application/gpx+xml',
+    buffer: Buffer.from(`<gpx version="1.1" creator="InFlite test"><trk><name>Rolling ten (sample course)</name><trkseg>${points.join('')}</trkseg></trk></gpx>`),
+  };
+}
+
+async function openFitness(t, standalone) {
+  const { KIT, serveKit } = await import('./roofkit/serve.mjs');
+  const { meAnswer, routeFitness } = await import('./mocks/fitnessmock.mjs');
+  const context = await browser.newContext({
+    viewport: { width: standalone ? 320 : 390, height: 844 },
+    colorScheme: standalone ? 'light' : 'dark', reducedMotion: 'reduce', serviceWorkers: 'block',
+    isMobile: true, hasTouch: true,
+  });
+  t.after(() => context.close());
+  await context.route('**/*', route => new URL(route.request().url()).origin === KIT ? route.fallback() : route.abort());
+  await serveKit(context, { main: root + '/', ifl: framework + '/' });
+  const me = meAnswer(Date.now(), { ftp: 251, units: standalone ? 'imperial' : 'metric' });
+  me.data.prefs = { ...me.data.prefs, onboarded: true, ask: false, maps: 'tap' };
+  const state = await routeFitness(context, KIT, { me });
+  await context.route(KIT + '/api/fitness/routes/plan', route => {
+    assert.equal(route.request().method(), 'GET');
+    return route.fulfill({ json: { plan: null } });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  if (standalone) {
+    await page.route(KIT + '/fitness/', route => route.fulfill({
+      contentType: 'text/html', body: readFileSync(resolve(root, 'fitness/index.html')),
+    }));
+    await page.goto(KIT + '/fitness/');
+    await page.locator('button.tab').getByText('Routes', { exact: true }).click();
+  } else {
+    await page.goto(KIT + '/?module=/fitness/roof/fitness.js&apps=weather,fitness');
+    await page.waitForFunction(() => window.kit?.ready);
+    await page.evaluate(() => kit.F.nav.go('/fitness/'));
+    await page.getByRole('tab', { name: 'Routes', exact: true }).click();
+  }
+  await page.getByRole('group', { name: 'Route planning mode' }).getByRole('button', { name: 'Time trial', exact: true }).click();
+  return { page, errors, state };
+}
+
+for (const standalone of [false, true]) {
+  test(`uploaded time-trial course produces a personalised power plan in ${standalone ? 'standalone' : 'embedded'} Fitness`, async t => {
+    const { page, errors, state } = await openFitness(t, standalone);
+    const upload = page.getByLabel('Upload GPX route');
+    const ftp = page.locator('[name=ftpWatts]');
+    assert.equal(await ftp.inputValue(), '251');
+    assert.equal(await page.getByLabel(standalone ? 'Rider weight (lb)' : 'Rider weight (kg)').inputValue(), standalone ? '158.7' : '72');
+    await upload.setInputFiles({ name: 'broken.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from('<gpx><trk>') });
+    await page.getByRole('alert').filter({ visible: true }).waitFor();
+    await upload.setInputFiles(courseFile());
+    const splits = page.getByRole('table', { name: 'Race splits' });
+    await splits.waitFor();
+    assert.ok(await splits.locator('tbody tr').count() > 1, 'the upload should produce distance-based splits');
+    const finishTime = page.locator('.tt-time');
+    const clockSeconds = clock => clock.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+    const seconds = async () => clockSeconds(await finishTime.innerText());
+    const firstEstimate = await seconds();
+    await splits.getByRole('columnheader', { name: standalone ? 'Course (mi)' : 'Course (km)' }).waitFor();
+    await ftp.fill('280');
+    await page.getByRole('button', { name: 'Generate power plan', exact: true }).click();
+    const estimate = page.getByRole('heading', { name: 'Estimated finish', exact: true });
+    await estimate.waitFor();
+    if (!standalone) {
+      const tabBounds = await page.getByRole('tab', { name: 'Routes', exact: true }).boundingBox();
+      const estimateBounds = await estimate.boundingBox();
+      assert.ok(estimateBounds.y >= tabBounds.y + tabBounds.height, 'the sticky Routes tabs must clear the estimated finish heading');
+    }
+    assert.ok(await seconds() < firstEstimate, 'a higher sustainable power should lower the modelled finish time');
+    // Download while some rows are still collapsed, then compare every exported target and split time.
+    const downloaded = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download splits' }).click();
+    const file = await downloaded;
+    assert.equal(file.suggestedFilename(), 'time-trial-splits.csv');
+    const [header, ...exportedRows] = readFileSync(await file.path(), 'utf8').trim().split(/\r?\n/);
+    const unit = standalone ? 'mi' : 'km';
+    assert.equal(header, `start_${unit},end_${unit},target_watts,elapsed_seconds`);
+    const more = page.getByRole('button', { name: /Show remaining splits/ });
+    if (await more.isVisible()) await more.click();
+    const displayed = await splits.locator('tbody tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell => cell.textContent)));
+    assert.equal(exportedRows.length, displayed.length);
+    let previous = 0;
+    exportedRows.forEach((row, i) => {
+      const [start, end, watts, elapsed] = row.split(',').map(Number);
+      assert.equal(start, previous);
+      assert.ok(end > start);
+      assert.equal(watts, parseInt(displayed[i][1], 10));
+      assert.equal(elapsed, clockSeconds(displayed[i][2]));
+      previous = end;
+    });
+    assert.ok(Math.abs(previous - (standalone ? 10 : 16.09)) < 0.02);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+    assert.deepEqual(state.uploads, [], 'planning a race must not import it as a completed activity');
+    assert.deepEqual(errors, []);
+    if (!standalone && process.env.FITNESS_TT_SCREENSHOT) {
+      await page.locator('.tt-finish').evaluate(card => {
+        const tabs = document.querySelector('[role=tab][aria-selected=true]');
+        const headerBottom = tabs.getBoundingClientRect().bottom;
+        card.scrollIntoView({ block: 'start' });
+        for (let node = card.parentElement; node; node = node.parentElement) {
+          if (node.scrollTop > 0) {
+            node.scrollBy(0, card.getBoundingClientRect().top - headerBottom - 8);
+            break;
+          }
+        }
+      });
+      await page.screenshot({ path: process.env.FITNESS_TT_SCREENSHOT });
+    }
+  });
+}

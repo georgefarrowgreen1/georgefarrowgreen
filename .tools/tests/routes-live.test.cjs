@@ -20,6 +20,38 @@ async function pick(page, label, option) {
   await page.getByRole('button', { name: new RegExp('^' + label + ': ') }).click();
   await page.getByRole('menu', { name: label, exact: true }).getByRole('menuitemradio', { name: option, exact: true }).click();
 }
+test('time trial reuses a planned course and keeps rider inputs across navigation', async () => {
+ const backend = { plan: {route, day: '2026-11-30', time: '09:00', version: 'race'} };
+ const {page, context, requests, errors} = await open({backend});
+ try {
+  const button = name => page.getByRole('button', {name, exact:true});
+  await button('Time trial').click();
+  await page.locator('[name=ftpWatts]').fill('245');
+  await page.locator('[name=riderKg]').fill('72');
+  // A timestamped track is a course in this picker and an activity in the general importer.
+  const track = route.coords.map(([lon,lat,ele]) =>
+    `<trkpt lat="${lat}" lon="${lon}"><ele>${ele}</ele><time>2026-11-30T09:00:00Z</time></trkpt>`).join('');
+  await page.getByLabel('Upload GPX route').setInputFiles({
+   name:'race.gpx', mimeType:'application/gpx+xml',
+   buffer:Buffer.from(`<gpx><trk><name>Recon ride</name><trkseg>${track}</trkseg></trk></gpx>`)
+  });
+  await page.getByText('Recon ride', {exact:true}).waitFor();
+  await page.getByRole('table', {name:'Race splits'}).waitFor();
+  await button('Use planned route').click();
+  assert.equal(await page.locator('.tt-route-name').innerText(), route.name);
+  await page.evaluate(() => { __view.hide(); __view.resume(); });
+  assert.equal(await page.locator('[name=ftpWatts]').inputValue(), '245');
+  await page.getByRole('table', {name:'Race splits'}).waitFor();
+  await button('Find a loop').click();
+  await page.locator('.fr-saved-link .link').click();
+  await button('Time trial pacing').click();
+  assert.equal(await page.locator('[name=riderKg]').inputValue(), '72');
+  await button('‹ Back to route').click();
+  await page.getByRole('heading', {name:route.name, exact:true}).waitFor();
+  assert.ok(requests.every(request => request.method === 'GET'));
+  assert.deepEqual(errors, []);
+ } finally { await context.close(); }
+});
 test('live Routes fits phone and desktop in both themes, with no sample geometry or automatic GPS/routing request',async()=>{
  for(const width of [320,390,1440])for(const theme of ['light','dark']){const{context,page,requests,errors}=await open({width,theme});try{assert.equal(await page.locator('.fr-route-card').count(),0);assert.equal(requests.filter(r=>r.path.endsWith('/generate')).length,0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);assert.equal(await page.locator('body').innerText().then(t=>/Richmond|Sample weather|Demo ride/.test(t)),false);await page.getByRole('button',{name:'Use current location',exact:true}).click();await page.locator('.fr-route-card').waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);await page.locator('.fr-route-card').click();await page.getByRole('button',{name:'Save planned route',exact:true}).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);assert.deepEqual(errors,[]);if(width===390&&theme==='light')await shot(page,'live-mobile-detail');}finally{await context.close();}}
 });

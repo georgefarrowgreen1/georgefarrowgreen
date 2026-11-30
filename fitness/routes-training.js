@@ -14,5 +14,13 @@ export function routeTraining(core, state) {
       const s = core.sumOf(activity);
       return s?.moving > 900 && s.dist > 1000 ? s.dist / s.moving * 3.6 : 0;
     }).filter(speed => speed >= 10 && speed <= 40).sort((a, b) => a - b);
-  return { workout, speed: speeds.length ? speeds[Math.floor(speeds.length / 2)] : 22, speedFromHistory: !!speeds.length };
+  const pacingProfile = () => {
+    const profile = state.profile;
+    // Starter profile values are placeholders until the rider sets them or Fitness records an FTP estimate.
+    return {
+      ftp: profile?.set?.includes("ftp") || profile?.ftpLog?.length ? profile.ftp : null,
+      massKg: profile?.set?.includes("weight") ? profile.weight : null
+    };
+  };
+  return { workout, speed: speeds.length ? speeds[Math.floor(speeds.length / 2)] : 22, speedFromHistory: !!speeds.length, pacingProfile };
 }

@@ -1,0 +1,281 @@
+import { clock, h, icon } from "./ui.js";
+import { planTimeTrial } from "./tt-pacing.js";
+
+const LB_PER_KG = 2.20462262185;
+const M_PER_MILE = 1609.344;
+let plannerCount = 0;
+
+function loadStyles(doc) {
+  if (doc.querySelector("link[data-tt-pacing]")) return;
+  const url = new URL("./tt-pacing.css", import.meta.url);
+  url.search = new URL(import.meta.url).search;
+  const sheet = doc.createElement("link");
+  sheet.rel = "stylesheet";
+  sheet.href = url.href;
+  sheet.dataset.ttPacing = "";
+  sheet.addEventListener("error", () => sheet.remove(), { once: true });
+  doc.head.append(sheet);
+}
+
+function courseDistance(metres, metric, digits = 1) {
+  const distance = metres / (metric ? 1000 : M_PER_MILE);
+  return `${distance.toLocaleString("en-GB", { maximumFractionDigits: digits })} ${metric ? "km" : "mi"}`;
+}
+
+function numberField(name, title, unit, { min, max, value, step = "any" }) {
+  const input = h("input", {
+    type: "number", name, min, max, step, value, required: true,
+    inputmode: step === 1 ? "numeric" : "decimal", "aria-label": `${title} (${unit})`
+  });
+  return {
+    title, unit, input,
+    row: h("label.tt-field", {}, h("span", { text: title }),
+      h("span.tt-input", {}, input, h("span", { "aria-hidden": "true", text: unit })))
+  };
+}
+
+function sectionHeading(name, glyph) {
+  return h("h3.k", {}, icon(glyph, 16), name);
+}
+
+// The step edges use course distance so a long climb occupies its actual share of the ride.
+function powerProfile(plan, metric) {
+  const targets = plan.segments.map(s => s.targetWatts);
+  const low = Math.min(...targets);
+  const high = Math.max(...targets);
+  const width = 400, height = 54;
+  const y = watts => high === low ? height / 2 : 5 + (high - watts) / (high - low) * (height - 10);
+  let line = `M0 ${y(targets[0]).toFixed(1)}`;
+  for (const split of plan.segments) {
+    line += ` V${y(split.targetWatts).toFixed(1)} H${(split.endM / plan.distanceM * width).toFixed(2)}`;
+  }
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [cls, d] of [["tt-area", `${line} V${height} H0 Z`], ["tt-line", line]]) {
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("class", cls);
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return h("figure.tt-chart", {},
+    h("figcaption", {}, h("span", { text: "Target power" }),
+      h("strong", { text: high === low ? `${low} W` : `${low}–${high} W` })),
+    svg, h("div.tt-axis", {}, h("span", { text: "Start" }), h("span", { text: courseDistance(plan.distanceM, metric) })));
+}
+
+function splitTable(splits, metric) {
+  const unit = metric ? "km" : "mi";
+  const column = name => h("th", { scope: "col", text: name });
+  const mark = metres => (metres / (metric ? 1000 : M_PER_MILE)).toLocaleString("en-GB", { maximumFractionDigits: 2 });
+  const body = h("tbody");
+  const table = h("table.tt-table", {}, h("caption", { text: "Race splits" }),
+    h("thead", {}, h("tr", {}, column(`Course (${unit})`), column("Target"), column("Elapsed"))), body);
+  const more = h("button.pill.tt-more", { type: "button" });
+  const download = h("button.pill", { type: "button" }, icon("download", 16), "Download splits");
+  download.addEventListener("click", () => {
+    const divisor = metric ? 1000 : M_PER_MILE;
+    const rows = [[`start_${unit}`, `end_${unit}`, "target_watts", "elapsed_seconds"]];
+    for (const split of splits) rows.push([
+      (split.startM / divisor).toFixed(3), (split.endM / divisor).toFixed(3),
+      split.targetWatts, Math.round(split.elapsedS)
+    ]);
+    const csv = rows.map(row => row.join(",")).join("\r\n") + "\r\n";
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = h("a", { href: url, download: "time-trial-splits.csv", hidden: true });
+    download.ownerDocument.body.append(link);
+    try { link.click(); } finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  });
+  let shown = 0;
+  function appendSplits(count) {
+    for (const split of splits.slice(shown, shown + count)) {
+      const grade = split.gradePct.toFixed(1);
+      body.append(h("tr", {},
+        h("th", { scope: "row" }, h("span", { text: `${mark(split.startM)}–${mark(split.endM)}` }),
+          h("small", { text: `${Number(grade) > 0 ? "+" : ""}${Number(grade) || 0}% grade` })),
+        h("td.tt-watts", { text: `${split.targetWatts} W` }), h("td", { text: clock(split.elapsedS) })));
+    }
+    shown = Math.min(shown + count, splits.length);
+    more.hidden = shown === splits.length;
+    more.textContent = `Show remaining splits (${splits.length - shown})`;
+  }
+  more.addEventListener("click", () => {
+    const previous = body.lastElementChild;
+    appendSplits(splits.length - shown);
+    const next = previous.nextElementSibling.querySelector("th");
+    next.tabIndex = -1;
+    next.focus();
+  });
+  appendSplits(8);
+  return h("section.card.glass.tt-splits", {}, table, h("div.tt-split-actions", {}, more, download));
+}
+
+function renderPlan(plan, route, metric, cda) {
+  const avgSpeed = plan.distanceM / plan.timeS * (metric ? 3.6 : 3600 / M_PER_MILE);
+  const gain = Math.max(0, Math.round(plan.evenTimeS) - Math.round(plan.timeS));
+  const stat = (title, value) => h("div", {}, h("dt", { text: title }), h("dd", { text: value }));
+  const heading = h("h3.k", { tabindex: "-1" }, icon("today", 16), "Estimated finish");
+  const gainCopy = gain > 0 ? `Estimated gain of ${gain < 60 ? `${gain} s` : clock(gain)} over steady pacing at ${plan.evenWatts} W (${clock(plan.evenTimeS)}).`
+    : `Steady pacing at ${plan.evenWatts} W gives the same estimated time.`;
+  const elevation = {
+    flat: "Too few elevation points. This estimate assumes a flat course and gives a level-road power target.",
+    partial: "Some elevations are missing. The model interpolates between known heights and assumes level ground beyond them."
+  }[plan.elevationMode];
+  const summary = h("section.card.glass.tt-finish", {}, heading, h("strong.tt-time", { text: clock(plan.timeS) }),
+    h("p.tt-sub", { text: `${route.name} · ${courseDistance(plan.distanceM, metric, 2)}` }),
+    h("dl.tt-stats", {}, stat("Average power", `${Math.round(plan.averageWatts)} W`),
+      stat("Average speed", `${avgSpeed.toFixed(1)} ${metric ? "km/h" : "mph"}`)),
+    powerProfile(plan, metric), h("p.tt-comparison", { text: gainCopy }),
+    elevation && h("p.tt-note", {}, icon("info", 16), elevation),
+    h("details.tt-assumptions", {}, h("summary", { text: "How the estimate works" }),
+      h("p", { text: "The planner estimates sustainable power from your FTP and race duration. It compares terrain-based targets with riding at constant power under the same effort limits." }),
+      h("p", { text: `It assumes still air at sea level, a drag area of ${cda.toFixed(2)} m², paved-road rolling resistance (0.004) and 97.5% drivetrain efficiency. Modelled speed tops out at ${metric ? "72 km/h" : "45 mph"}. Wind, turns, starts and stops can change your finish time.` })));
+  return { heading, panels: [summary, splitTable(plan.segments, metric)] };
+}
+
+export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp = null, massKg = null, importRoute, onReady, isCurrent = () => true }) {
+  loadStyles(host.ownerDocument);
+  let disposed = false, readTicket = 0, selected = route;
+  const current = () => !disposed && isCurrent();
+  const weightUnit = metric ? "kg" : "lb";
+  function massField(name, title, minKg, maxKg, kg) {
+    const factor = metric ? 1 : LB_PER_KG;
+    const min = Math.ceil(minKg * factor * 10) / 10, max = Math.floor(maxKg * factor * 10) / 10;
+    const value = Number.isFinite(kg) && kg >= minKg && kg <= maxKg
+      ? Math.min(max, Math.max(min, Math.round(kg * factor * 10) / 10)) : "";
+    return numberField(name, title, weightUnit, { min, max, value });
+  }
+  const power = numberField("ftpWatts", "Threshold power", "W", {
+    min: 40, max: 650, step: 1, value: Number.isFinite(ftp) && ftp >= 40 && ftp <= 650 ? Math.round(ftp) : ""
+  });
+  const rider = massField("riderKg", "Rider weight", 25, 250, massKg);
+  const bike = massField("bikeKg", "Bike and kit", 3, 60, 9);
+  const fields = [power, rider, bike];
+  const position = h("select.field", { name: "cda", "aria-label": "Riding position" },
+    h("option", { value: "0.27", text: "Aero bars" }), h("option", { value: "0.32", text: "Road drops" }),
+    h("option", { value: "0.40", text: "Upright" }));
+  const setup = h("section.card.glass.tt-setup", {}, sectionHeading("Race setup", "sliders"),
+    h("div.tt-fields", {}, ...fields.map(field => field.row), h("label.tt-field", {},
+      h("span", { text: "Riding position" }), position)),
+    h("p.tt-sub", { text: "Use a recent FTP. Include bottles, clothing and equipment in bike and kit weight." }));
+  const upload = h("input.tt-file", { type: "file", accept: ".gpx,application/gpx+xml", "aria-label": "Upload GPX route" });
+  const courseName = h("b.tt-route-name"), courseMeta = h("p.tt-sub"), uploadLabel = h("span");
+  function showRoute() {
+    courseName.textContent = selected?.name || "Choose your course";
+    const ascent = Number.isFinite(selected?.ascent)
+      ? ` · ${Math.round(selected.ascent * (metric ? 1 : 3.28084))} ${metric ? "m" : "ft"} climbing` : "";
+    courseMeta.textContent = selected ? courseDistance(selected.metres, metric, 2) + ascent
+      : "Upload a GPX with elevation for climb and descent targets.";
+    uploadLabel.textContent = selected ? "Change GPX" : "Upload GPX";
+  }
+  showRoute();
+  const course = h("section.card.glass.tt-course", {}, sectionHeading("Time trial course", "ride"),
+    h("div.tt-course-row", {}, h("div.tt-course-name", {}, courseName, courseMeta),
+      h("label.pill.tt-upload", {}, icon("upload", 16), uploadLabel, upload)));
+  const feedbackId = `tt-pacing-error-${++plannerCount}`;
+  const feedback = h("p.tt-feedback", { role: "alert", id: feedbackId });
+  const status = h("p.tt-feedback", { role: "status" });
+  const submit = h("button.btn", { type: "submit", text: "Generate power plan" });
+  const form = h("form.tt-form", { novalidate: true }, course, setup, feedback, status, submit);
+  const result = h("div.tt-results");
+  const panel = h("div.tt-planner", {}, form, result);
+  host.replaceChildren(panel);
+
+  function resetResult() {
+    if (result.firstChild) {
+      result.replaceChildren();
+      status.textContent = "Inputs changed. Generate a new power plan.";
+    }
+    feedback.textContent = "";
+  }
+  setup.addEventListener("input", event => {
+    resetResult();
+    event.target.removeAttribute("aria-invalid");
+    event.target.removeAttribute("aria-describedby");
+  });
+
+  function generate(manual, reveal = manual) {
+    if (!current()) return;
+    feedback.textContent = "";
+    if (!selected) {
+      if (manual) {
+        feedback.textContent = "Choose a GPX course to generate a power plan.";
+        upload.focus();
+      }
+      return;
+    }
+    const invalid = fields.find(field => !field.input.validity.valid);
+    if (invalid) {
+      if (manual) {
+        invalid.input.setAttribute("aria-invalid", "true");
+        invalid.input.setAttribute("aria-describedby", feedbackId);
+        feedback.textContent = `Enter ${invalid.title.toLowerCase()} between ${invalid.input.min} and ${invalid.input.max} ${invalid.unit}.`;
+        invalid.input.focus();
+      }
+      return;
+    }
+    try {
+      const factor = metric ? 1 : LB_PER_KG;
+      const cda = Number(position.value);
+      const plan = planTimeTrial(selected.coords, {
+        ftpWatts: power.input.valueAsNumber, riderKg: rider.input.valueAsNumber / factor,
+        bikeKg: bike.input.valueAsNumber / factor, cda
+      });
+      const { heading, panels } = renderPlan(plan, selected, metric, cda);
+      result.replaceChildren(...panels);
+      status.textContent = manual ? "" : `Power plan ready. Estimated finish ${clock(plan.timeS)}.`;
+      if (reveal && heading.getClientRects().length) {
+        heading.focus({ preventScroll: true });
+        heading.scrollIntoView({ block: "start" });
+      }
+    } catch (error) {
+      result.replaceChildren();
+      status.textContent = "";
+      feedback.textContent = error.message || "This course could not be modelled. Try another GPX.";
+    }
+  }
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!submit.disabled) generate(true);
+  });
+  upload.addEventListener("change", async () => {
+    const file = upload.files?.[0];
+    if (!file) return;
+    const ticket = ++readTicket;
+    upload.value = "";
+    submit.disabled = true;
+    feedback.textContent = "";
+    status.textContent = "Reading course…";
+    try {
+      const imported = await importRoute(file);
+      if (!current() || ticket !== readTicket) return;
+      selected = imported;
+      result.replaceChildren();
+      showRoute();
+      status.textContent = "Course ready. Check your race setup.";
+      generate(false, true);
+    } catch (error) {
+      if (!current() || ticket !== readTicket) return;
+      status.textContent = selected ? `Still using ${selected.name}.` : "";
+      feedback.textContent = error.message || "The GPX could not be read. Choose another route.";
+    } finally {
+      if (current() && ticket === readTicket) submit.disabled = false;
+    }
+  });
+  if (selected) generate(false);
+  onReady?.(nextRoute => {
+    if (!current()) return;
+    readTicket++;
+    submit.disabled = false;
+    selected = nextRoute;
+    result.replaceChildren();
+    showRoute();
+    status.textContent = "";
+    generate(false, true);
+  });
+  return () => { disposed = true; panel.remove(); };
+}
