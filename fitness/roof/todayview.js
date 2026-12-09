@@ -619,7 +619,7 @@ export async function openNights(trigger) {
   if (!fw || !owner) return;
   try {
     const { nightsView } = await fw.lazy((q) => import("./today-details.js" + (q || "")));
-    if (trigger.isConnected && owner === S.me?.id && fw === ctx?.fw && !fw.signal?.aborted) {
+    if (trigger.isConnected && !trigger.closest("[hidden], [inert]") && owner === S.me?.id && fw === ctx?.fw && !fw.signal?.aborted) {
       openSheet(() => nightsView(lastNight, FROM), {sheet:"nights", tall:true});
     }
   } catch { if (trigger.isConnected) toast("Your nights couldn’t be opened. Try again."); }
@@ -687,7 +687,7 @@ function askToday() {
   try { if (localStorage.getItem("fitness:asked") === String(TODAY)) return; } catch (_) {}
   const fw = ctx?.fw, owner = S.me?.id;
   if (!fw || !owner) return;
-  const current = () => fw === ctx?.fw && S.me?.id === owner && !fw.signal?.aborted && !sheetEl.open && !S.feel[TODAY];
+  const current = () => (fw.visible?.() ?? true) && fw === ctx?.fw && S.me?.id === owner && !fw.signal?.aborted && !sheetEl.open && !S.feel[TODAY];
   setTimeout(async () => {
     if (!current()) return;
     try {

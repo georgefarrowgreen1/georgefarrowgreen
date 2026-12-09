@@ -17,7 +17,7 @@ export function trainingCalendar({ selected, today, compact, state, describe, se
     const info = infoByDay[i];
     const status = info.done ? "Completed" : info.missed ? "Missed" : "";
     const label = [dayName(day) + " " + shortDate(day), info.title, status, info.duration].filter(Boolean).join(", ");
-    return h("button.gday.sday" + (info.done ? ".did" : "") + (day === selected ? ".on" : "") + (day === today ? ".today" : ""), {
+    return h("button.gday.sday" + (info.done ? ".did" : "") + (day < today ? ".past" : "") + (day === selected ? ".on" : "") + (day === today ? ".today" : ""), {
       type: "button", "data-k": "day", "data-day": dateKey(day), "aria-current": day === today ? "date" : null,
       "aria-label": label, title: label, "aria-pressed": String(day === selected), onclick: () => choose(day), ...dragProps(day, info),
     }, h("b", {text: new Date(day).getDate()}), info.done ? icon("check", 14, 2.5) : info.shape || h("small", {text: info.missed ? "×" : "–"}));

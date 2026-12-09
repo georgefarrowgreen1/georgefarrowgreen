@@ -407,9 +407,10 @@ ok(/^2 activities/i.test(await L.p.locator('.ifh .ifh-line').innerText()), 'the 
 // ---- 8b. Rhythm on the laptop: the days, then a session or rest each day, with its reason ----
 await tab(L, 1);
 const strip = await L.p.locator('.strip-days .sday').count(), bal = await L.p.locator('.week-card .bal').getAttribute('aria-label').catch(() => '');
+if (await L.p.locator('.training-calendar-toggle').count()) await L.p.locator('.training-calendar-toggle').click();
 await L.p.locator('.strip-all').click(); await settle(L, 500);
 const agRows = await L.p.locator('.agenda .ag-row').count();
-ok(strip === 7 && await L.p.locator('main .session').count() === 1 && agRows === 14 && /% easy/.test(bal), 'Today has the plan: the week in the strip, today first, and both weeks a tap away', `${strip} ${agRows} ${bal}`);
+ok(strip === 14 && await L.p.locator('main .session').count() === 1 && agRows === 14 && /% easy/.test(bal), 'Today has the plan: today’s workout first, with both weeks in the calendar and day list', `${strip} ${agRows} ${bal}`);
 // (tomorrow, looked at: and a day that isn't the day for it, rest instead, Rhythm taking it in)
 // (the row after today's, in this week's group or, on a Sunday, the first of next week's)
 const agAll = L.p.locator('.agenda .ag-row'), agToday = await agAll.evaluateAll((rs) => rs.findIndex((r) => r.classList.contains('today')));
@@ -424,18 +425,18 @@ if (await L.p.locator('.day-change .chip-btn', { hasText: /^Rest$/ }).count()) {
 await L.p.screenshot({ path: `${out}/rhythm-plan.png`, fullPage: true });
 await tab(L, 1);
 ok(/^Today$/.test(await L.p.locator('.ifh .ifh-name').innerText()), 'Today, tapped again: back to today');
-const todayCard = await L.p.locator('.session').first().innerText();
+const todayCard = (await L.p.locator('.session, .training-details').allInnerTexts()).join('\n');
 ok(/Why today:|Rest, and let it sink in/.test(todayCard), 'Today: the session Rhythm chose, and why (or rest, and why)', todayCard.replace(/\s+/g, ' ').slice(0, 160));
 // (a ride today: the best time for it, from the weather where you ride, while there's daylight left)
-if (/^(Ride|Run) ·/m.test(todayCard) && new Date().getUTCHours() < 17) {
-  await L.p.waitForSelector('.session .best-time', { timeout: 8000 }).catch(() => {});
-  const bt = await L.p.locator('.session .best-time').innerText().catch(() => '');
+if (/^Planned (ride|run) ·/m.test(todayCard) && new Date().getUTCHours() < 17) {
+  await L.p.waitForSelector('.training-details .best-time', { timeout: 8000 }).catch(() => {});
+  const bt = await L.p.locator('.training-details .best-time').innerText().catch(() => '');
   ok(/^Best .+ to .+/.test(bt) && wxlog.some((x) => x.startsWith('/v1/forecast')), 'a ride or run today: the best time for it, from the forecast where you ride', bt.replace(/\s+/g, ' ') + ' | ' + wxlog.length);
 }
 await L.p.screenshot({ path: `${out}/rhythm-today.png` });
 // (today's session in full: every step with the clock, its watts and how it should feel)
-if (await L.p.locator('.session .pill', { hasText: 'Details' }).count()) {
-  await L.p.locator('.session .pill', { hasText: 'Details' }).click(); await L.p.waitForSelector('#sheet[open] .ss-step'); await settle(L, 600);
+if (await L.p.locator('.session .pill', { hasText: 'View workout' }).count()) {
+  await L.p.locator('.session .pill', { hasText: 'View workout' }).click(); await L.p.waitForSelector('#sheet[open] .ss-step'); await settle(L, 600);
   const stepsN = await L.p.locator('#sheet .ss-step').count(), firstAt = await L.p.locator('#sheet .ss-at').first().innerText();
   ok(stepsN >= 1 && firstAt === '0:00' && /Step by step/i.test(await L.p.innerText('#sheet')), 'Details: the session step by step, from 0:00', `${stepsN} steps`);
   await L.p.screenshot({ path: `${out}/rhythm-session.png` });

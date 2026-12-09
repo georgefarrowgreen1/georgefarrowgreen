@@ -63,13 +63,14 @@ for (let r = 0; r < 3; r++) {
     if (u.includes('/api/fitness/me') && res.request().method() === 'GET') meBytes = (await res.body().catch(() => Buffer.alloc(0))).length;
     else if (u.startsWith(FIT) && !u.includes('/api/')) { appFiles++; if (res.status() === 304) app304++; const sz = await res.request().sizes().catch(() => null); appBytes += sz ? sz.responseBodySize : 0; } };
   p.on('response', onResp);
-  await p.evaluate(() => { location.hash = '#today'; }); const t0 = Date.now(); await p.reload(); await p.waitForSelector('.strip-days .sday', { timeout: 600000 }).catch(async (e) => { await p.screenshot({ path: `${out}/stuck.png` }); console.log('stuck; errors: ' + errs.join(' | ')); throw e; }); await settle(); const open = Date.now() - t0; await p.waitForSelector('body[data-fresh]', { state: 'attached', timeout: 120000 }); const fresh = Date.now() - t0;
+  await p.evaluate(() => { location.hash = '#today'; }); const t0 = Date.now(); await p.reload(); await p.waitForSelector('[data-k=daycard]', { timeout: 600000 }).catch(async (e) => { await p.screenshot({ path: `${out}/stuck.png` }); console.log('stuck; errors: ' + errs.join(' | ')); throw e; }); await settle(); const open = Date.now() - t0; await p.waitForSelector('body[data-fresh]', { state: 'attached', timeout: 120000 }); const fresh = Date.now() - t0;
   p.off('response', onResp);
   await p.waitForTimeout(1500);
   // (each by a click, timed to the next frame: a redraw of Today, another day, Activities, Progress, back to Today)
   const clk = (sel) => `document.querySelector(${JSON.stringify(sel)}).click()`;
+  if (await p.locator('.training-calendar-toggle[aria-expanded=false]').count()) await p.locator('.training-calendar-toggle').click();
   const redraw = await timed(clk('.strip-all')); await settle();
-  const dayPick = await timed(clk('.strip-days .sday:nth-child(5)')); await settle();
+  const dayPick = await timed(clk('.strip-days .sday:nth-of-type(5)')); await settle();
   const acts = await timed(clk('.tab:nth-child(2)')); await settle(); await p.waitForTimeout(500);
   const shown = await p.evaluate(() => document.querySelectorAll('main .row').length);
   const prog = await timed(clk('.tab:nth-child(3)')); await settle(); await p.waitForTimeout(500);
@@ -86,7 +87,7 @@ const res = { rides: N, open: med(runs.map((r) => r.open)), fresh: med(runs.map(
   const p2 = await c2.newPage(); p2.on('console', (m) => { if (m.text().startsWith('TIME ')) console.log('P2 ' + m.text()); }); const cdp2 = await c2.newCDPSession(p2); await cdp2.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.PERF_CPU) || 4 });
   if (process.env.PERF_NET) { await cdp2.send('Network.enable'); await cdp2.send('Network.emulateNetworkConditions', { offline: false, latency: 120, downloadThroughput: 9e6 / 8, uploadThroughput: 3e6 / 8 }); }
   let firstKB = 0; p2.on('response', async (r) => { if (r.url().includes('/api/fitness/me') && !r.url().includes('older') && r.request().method() === 'GET') firstKB = Math.round((await r.body().catch(() => Buffer.alloc(0))).length / 1024); });
-  const t0 = Date.now(); await p2.goto(`${FIT}/#today`); await p2.waitForSelector('.strip-days .sday', { timeout: 600000 }); res.newPhoneToday = Date.now() - t0;
+  const t0 = Date.now(); await p2.goto(`${FIT}/#today`); await p2.waitForSelector('[data-k=daycard]', { timeout: 600000 }); res.newPhoneToday = Date.now() - t0;
   if (process.env.PERF_TRACE) console.log('NEWPHONE ' + JSON.stringify(await p2.evaluate(() => ({ nav: Math.round(performance.getEntriesByType('navigation')[0].responseEnd), dcl: Math.round(performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd),
     res: performance.getEntriesByType('resource').filter((r) => !/older/.test(r.name)).map((r) => [r.name.split('/').pop().slice(0, 18), Math.round(r.startTime), Math.round(r.responseEnd), r.encodedBodySize]), now: Math.round(performance.now()) }))));
   await p2.waitForFunction(async (n) => (await import('./app.js')).S.own.length >= n, N, { timeout: 600000, polling: 200 }); res.newPhoneAll = Date.now() - t0; res.newPhoneFirstKB = firstKB;
