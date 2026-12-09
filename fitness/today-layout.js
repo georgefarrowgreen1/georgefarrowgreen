@@ -4,7 +4,6 @@ import { addDays, mondayOf } from "./workouts.js";
 
 const shortDate = day => new Date(day).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 const dayName = day => new Date(day).toLocaleDateString("en-GB", { weekday: "long" });
-const dateKey = day => { const d = new Date(day); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-"); };
 
 export function trainingCalendar({ selected, today, compact, state, describe, select, dragProps, minutes, time }) {
   const monday = mondayOf(today), first = selected < monday ? addDays(monday, -7) : monday;
@@ -18,7 +17,7 @@ export function trainingCalendar({ selected, today, compact, state, describe, se
     const status = info.done ? "Completed" : info.missed ? "Missed" : "";
     const label = [dayName(day) + " " + shortDate(day), info.title, status, info.duration].filter(Boolean).join(", ");
     return h("button.gday.sday" + (info.done ? ".did" : "") + (day < today ? ".past" : "") + (day === selected ? ".on" : "") + (day === today ? ".today" : ""), {
-      type: "button", "data-k": "day", "data-day": dateKey(day), "aria-current": day === today ? "date" : null,
+      type: "button", "data-k": "day", "data-day": info.key, "aria-current": day === today ? "date" : null,
       "aria-label": label, title: label, "aria-pressed": String(day === selected), onclick: () => choose(day), ...dragProps(day, info),
     }, h("b", {text: new Date(day).getDate()}), info.done ? icon("check", 14, 2.5) : info.shape || h("small", {text: info.missed ? "×" : "–"}));
   });
@@ -59,6 +58,29 @@ export function workoutProfile(w, measured, ftp, chart) {
   return h("div.profile.training-profile", {}, h("div.training-profile-head", {}, h("b",{text:heading}), target && h("small",{text:target})), chart);
 }
 
-export function dayAction(label, day, open) {
-  return h("div.training-action", {}, h("button.pill.primary", {type:"button", onclick:open}, label, icon("chev", 15)), h("small", {text:dayName(day).slice(0,3) + " " + shortDate(day)}));
+// Reading a FIT can redraw Today before the review dialog opens. Preserve only the
+// pending button for this account, recording and day. Leaving the day detaches it.
+const pendingReviews = new WeakMap();
+export function cancelDayReview(scope) {
+  const pending = pendingReviews.get(scope);
+  if (!pending) return;
+  pendingReviews.delete(scope);
+  if (pending.row.isConnected) pending.row.replaceWith(pending.reset());
+}
+export function dayAction(label, day, open, scope, key) {
+  const previous = scope && pendingReviews.get(scope);
+  if (previous && previous.key === key && previous.row.isConnected) return previous.row;
+  const row = h("div.training-action", {}, h("button.pill.primary", {type:"button", onclick:async event => {
+    const button = event.currentTarget;
+    if (!scope) return open(button);
+    if (button.disabled) return;
+    button.disabled = true;
+    pendingReviews.set(scope, {key, row, reset:() => dayAction(label, day, open, scope, key)});
+    try { await open(button); }
+    finally {
+      button.disabled = false;
+      if (pendingReviews.get(scope)?.row === row) pendingReviews.delete(scope);
+    }
+  }}, label, icon("chev", 15)), h("small", {text:dayName(day).slice(0,3) + " " + shortDate(day)}));
+  return row;
 }

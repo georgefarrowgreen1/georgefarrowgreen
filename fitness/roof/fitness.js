@@ -27,8 +27,8 @@ import { dur, dist } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.53.0";
-export const NEWS = "Edit route checkpoints, see your next two weeks of training and compare each interval with its target.";
+export const BUILD = "2.53.1";
+export const NEWS = "Workout review now opens from the training calendar while ride data is still loading.";
 export const SECTIONS = [["today", "Today"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
