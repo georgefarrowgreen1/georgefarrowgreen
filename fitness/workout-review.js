@@ -7,7 +7,7 @@ const MAX_STEPS = 1200;
 const MAX_SAMPLES = 500_000;
 const MAX_GAP = 10; // seconds, as in the activity's moving-time calculation
 const MIN_COVERAGE = 0.8;
-const TARGET_TOLERANCE = 0.06;
+export const TARGET_TOLERANCE = 0.06;
 const EPSILON = 1e-6;
 const positive = (x) => Number.isFinite(x) && x > 0;
 const nonnegative = (x) => Number.isFinite(x) && x >= 0;
@@ -195,4 +195,80 @@ export function reviewWorkout(workout, recording, { ftp, thresholdSpeed } = {}) 
   const plannedSeconds = intervals.every((row) => positive(row.plannedSeconds))
     ? intervals.reduce((total, row) => total + row.plannedSeconds, 0) : null;
   return { metric, alignment, plannedSeconds, recordedSeconds, reason: trace.reason, intervals };
+}
+
+// Use a shared elapsed-time scale for all sensors. Keep the first, last and
+// extreme observations in each display column. If several short signal
+// fragments land in a single pixel, draw only the longest contiguous one.
+export function reviewChannelTrace(samples, key, columns = 500) {
+  const time = samples?.t, values = samples?.[key];
+  const empty = { points: [], min: null, max: null };
+  if (!values || !time || time.length < 2 || time.length > MAX_SAMPLES || !positive(time[time.length - 1])) return empty;
+  const width = Number.isFinite(columns) ? Math.max(1, Math.min(2000, Math.floor(columns))) : 500;
+  const step = time[time.length - 1] / width;
+  const points = [];
+  let min = Infinity, max = -Infinity, priorTime = -Infinity, column = -1, run = 0;
+  let active = null, best = null, priorRun = -1, connected = false;
+  function finishRun() {
+    if (active && (!best || time[active.last] - time[active.first] > time[best.last] - time[best.first])) best = active;
+    active = null;
+  }
+  function finishColumn() {
+    finishRun();
+    if (!best) return;
+    if (points.length && priorRun !== best.run) points.push(null);
+    const indices = [best.first, best.min, best.max, best.last].sort((a, b) => a - b);
+    for (let i = 0; i < indices.length; i++) {
+      const index = indices[i];
+      if (!i || index !== indices[i - 1]) points.push([time[index], values[index]]);
+    }
+    priorRun = best.run;
+    best = null;
+  }
+  for (let i = 0; i < time.length; i++) {
+    const t = time[i], value = values[i];
+    if (!nonnegative(t) || t <= priorTime) return empty;
+    const bucket = Math.min(width - 1, Math.floor(t / step));
+    if (bucket !== column) finishColumn();
+    column = bucket;
+    if (t - priorTime > MAX_GAP || !validSensor(key, value)) {
+      finishRun();
+      connected = false;
+    }
+    priorTime = t;
+    if (!validSensor(key, value)) continue;
+    if (!connected) run++;
+    connected = true;
+    if (!active) active = { first: i, last: i, min: i, max: i, run };
+    active.last = i;
+    if (value < values[active.min]) active.min = i;
+    if (value > values[active.max]) active.max = i;
+    min = Math.min(min, value);
+    max = Math.max(max, value);
+  }
+  finishColumn();
+  return points.length ? { points, min, max } : empty;
+}
+
+function validSensor(key, value) {
+  return key === "hr" ? positive(value) : nonnegative(value);
+}
+
+export function reviewChannelAverage(samples, key, interval) {
+  const from = interval.start;
+  const to = interval.end ?? (interval.recordedSeconds != null ? from + interval.recordedSeconds : null);
+  const time = samples?.t, channel = samples?.[key];
+  if (!time || !channel || !Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
+    return { average: null, coverage: null };
+  }
+  let total = 0, observed = 0;
+  for (let i = Math.max(0, lowerBound(time, from) - 1); i + 1 < time.length && time[i] < to; i++) {
+    const value = channel[i];
+    if (!validSensor(key, value) || time[i + 1] - time[i] > MAX_GAP) continue;
+    const length = Math.min(to, time[i + 1]) - Math.max(from, time[i]);
+    if (length <= 0) continue;
+    observed += length;
+    total += value * length;
+  }
+  return { average: observed ? total / observed : null, coverage: Math.round(100 * observed / (to - from)) };
 }

@@ -1,3 +1,4 @@
+import { trainingCalendar, workoutProfile, dayAction } from "../today-layout.js";
 // Fitness's Today under the roof (One roof stage 2, §4.3, BI2, BI5): a port of fitness/today.js, its names kept, its
 // `from "./app.js"` now `from "./x.js"`; the plan's and Activities' sheets through ctx.open (§4.7's table: lazy files),
 // Rhythm's intro and the device line ported here (plan.js rhythmIntro, dlFor) so the first paint needs no lazy file.
@@ -6,7 +7,7 @@
 // The week grid's day drag (.gday[draggable], ≥ 980 px) is a move between days, never an upload (S2-D12: fitness.js's
 // drop takes Files only); the drag's class sits on the module's screen, not the page's body.
 import * as TC from "../todaycalc.js";
-import { A, BT, C, DAY, isSet, resum, setNumber, wellByDay, nightsFrom, nightsSeries, sheetW, E, G, M, P, R, S, SPORTS, Sheet, TODAY, U, actsOn, addDays, canMorph, card, cardW,
+import { A, BT, C, DAY, isSet, resum, setNumber, wellByDay, nightsFrom, nightsSeries, sheetW, E, G, M, P, R, S, SPORTS, Sheet, TODAY, U, actsOn, addDays, card, cardW,
   closeSheet, dayLong, dayName, dayShort, dist, dur, fitnessSeries, formSaid, h, icon, keep, lightNow, load, mapCredit, measure, mondayOf, morph, myPlan, openSheet, paceFor, perSecond, plan, planStart, plannedOn, plural, redraw, rh, rhDay, rhythmOn, routeOf, row, section, sheetEl, signed,
   sportIcon, startOfDay, sumOf, svgOf, toast, weeks, wkById, zoneOf, store, mapsAlways, wide, signedOutHere,
   dayChanges, dayStamp, progActs, rollAvg, sessionOf, effortsOf, effortFigs, setAsk } from "./x.js";
@@ -35,25 +36,19 @@ function todayView() {
   const id = plannedOn(TODAY), done = actsOn(TODAY), w = id && id !== "event" ? wkById(id) : null;
   const out = [];
   const planned = rhythmOn() || myPlan();
-  const left = [isToday ? sessionCard(w, id, done) : dayCard(sel)], right = [];
-  left[0]?.setAttribute?.("data-k", "daycard");
-  if (S.dayFx && left[0]) { left[0].classList.add("day-in", S.dayFx); S.dayFx = null; }
-  // (plans made in Chat, waiting to be added: above the day's card, soonest first: invites.js)
-  if (isToday) left.unshift(...offerCards(ctx));
-  // (on a computer: the two weeks as one grid across the top, the day under it, and beside it only what decides the
-  // day: the morning's check-in and what Rhythm says; the week and where it's heading are the grid's and Progress's)
-  if (wide()) {
-    if (planned) out.push(weekGrid(sel));
-    if (isToday && done.length) { left.push(tomorrowCard()); right.push(didCard(done[0])); }
-    right.push(planned && weekCard(), isToday && morningCard(w), rhythmSays(), isToday && reviewCard(), planRows());
-    out.push(h("div.cols", {}, h("div", {}, left.filter(Boolean)), h("div", {}, right.filter(Boolean))));
-    return out;
-  }
-  if (planned) out.push(dayStrip(sel));
-  if (planned && S.agenda) { const ag = agenda(sel); if (S.agendaFx) { ag.classList.add("open-in"); S.agendaFx = false; } out.push(ag); }
-  if (isToday && done.length) { left.push(tomorrowCard()); right.push(didCard(done[0])); }
-  left.push(planned && weekCard(), rhythmSays(), isToday && morningCard(w), isToday && reviewCard());
-  right.push(headingCard(), planRows());
+  const showCalendar = planned || S.acts.length > 0;
+  const extras = [];
+  const selectedCard = isToday ? sessionCard(w, id, done, sel, extras) : dayCard(sel, extras);
+  selectedCard.setAttribute("data-k", "daycard");
+  selectedCard.setAttribute("data-session-day", dayStamp(sel));
+  if (S.dayFx) { selectedCard.classList.add("day-in", S.dayFx); S.dayFx = null; }
+  out.push(h("div.training-day" + (wide() && showCalendar ? ".two-up" : ""), {},
+    h("div.training-selection", {}, selectedCard),
+    showCalendar && weekGrid(sel)));
+  const left = [extras, isToday && offerCards(ctx), isToday && done.length ? tomorrowCard() : null,
+    planned && weekCard(), rhythmSays()];
+  const right = [isToday && done.length ? didCard(done[0]) : null, isToday && morningCard(w),
+    isToday && reviewCard(), headingCard(), planRows()];
   out.push(h("div.cols", {}, h("div", {}, left.filter(Boolean)), h("div", {}, right.filter(Boolean))));
   return out;
 }
@@ -70,38 +65,13 @@ const lookAt = (d) => {
 // ← and →: the day before or after, within the weeks Today shows (last week to the end of next)
 function stepDay(k) {
   const lo = addDays(mondayOf(TODAY), -7), hi = addDays(mondayOf(TODAY), 13), d = addDays(S.dayAt ?? TODAY, k);
-  if (d >= lo && d <= hi && (rhythmOn() || myPlan())) lookAt(d);
+  if (d >= lo && d <= hi && (rhythmOn() || myPlan() || S.acts.length)) lookAt(d);
 }
 // when Rhythm (or the plan) began: a day before it wasn't planned, so it's neither a session nor missed (todaycalc.js
 // dayKindOf), though Rhythm works its week out from the Monday
 const beganOn = () => (rhythmOn() ? startOfDay(S.rhythm.at ?? S.rhythm.start ?? 0) : myPlan() ? planStart() : Infinity);
 // what's on a day: Rhythm's (or the plan's) session, as changed; null for rest, or a day before it began
 const idOn = (d) => { const id = d >= beganOn() ? plannedOn(d) : null; return id ?? null; };
-// a ride's colour by how hard it is (todaycalc.js), a run's or swim's the tint
-const toneOfW = (w) => (!w || w.sport !== "ride" ? "tint" : TC.toneOfIF(measure(w, paceFor(w.sport)).iF));
-// The day strip: the week, a day each (its date, and a ring: ridden, to come in its colour, missed, or rest); a tap
-// looks at it. The weeks either side, and both weeks as a list, a tap away.
-function dayStrip(sel) {
-  const mon = mondayOf(sel), began = beganOn();
-  const thisMon = mondayOf(TODAY), which = mon === thisMon ? "This week" : mon > thisMon ? "Next week" : "Last week";
-  const days = Array.from({ length: 7 }, (_, i) => addDays(mon, i));
-  const step = (k) => { const to = addDays(sel, 7 * k); lookAt(mondayOf(to) === thisMon ? TODAY : mondayOf(to) > thisMon ? (to < TODAY ? TODAY : to) : to); };
-  const ring = (d) => {
-    const id = idOn(d), did = actsOn(d).length, kind = TC.dayKindOf({ day: d, today: TODAY, began, id, did }), w = id && id !== "event" ? wkById(id) : null;
-    if (unplanned(d)) return { kind: "later", svg: `<circle cx="11" cy="11" r="8.5" class="r-later"/>`, name: "planned nearer the time" };
-    return { kind, svg: { did: `<circle cx="11" cy="11" r="8.5" class="r-did"/><path d="M7 11.5l2.6 2.6L15.5 8" class="r-tick"/>`, missed: `<circle cx="11" cy="11" r="8.5" class="r-missed"/><path d="M7.5 11h7" class="r-dash"/>`,
-      plan: `<circle cx="11" cy="11" r="8.5" class="r-plan ${toneOfW(w)}"/>`, rest: `<circle cx="11" cy="11" r="2.4" class="r-rest"/>` }[kind], name: id === "event" ? "event" : w ? w.name : "rest" };
-  };
-  return h("nav.strip.glass", { "aria-label": "Days" },
-    h("div.strip-top", {},
-      h("button.strip-step", { type: "button", "aria-label": "The week before", disabled: mon <= addDays(thisMon, -7), onclick: () => step(-1) }, icon("back", 15, 2.6)),
-      h("b", { text: which }),
-      h("button.strip-step", { type: "button", "aria-label": "The week after", disabled: mon >= addDays(thisMon, 7), onclick: () => step(1) }, icon("chev", 15, 2.6)),
-      h("button.strip-all" + (S.agenda ? ".on" : ""), { type: "button", "aria-expanded": String(!!S.agenda), onclick: () => morph("agenda", () => { S.agenda = !S.agenda; S.agendaFx = S.agenda && !canMorph(); redraw(); }) }, icon("list", 14, 2.4), S.agenda ? "Fold" : "Two weeks")),
-    h("div.strip-days", {}, days.map((d) => { const r = ring(d);
-      return h("button.sday" + (d === sel ? ".on" : "") + (d === TODAY ? ".today" : ""), { type: "button", "data-k": "day", "data-day": dayStamp(d), "aria-pressed": String(d === sel), "aria-label": `${dayLong(d)}: ${r.name}${r.kind === "did" ? ", ridden" : r.kind === "missed" ? ", missed" : ""}`, onclick: () => lookAt(d) },
-        h("small", { text: dayName(d).slice(0, 3).toUpperCase() }), h("b", { text: new Date(d).getDate() }), svgOf(`<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">${r.svg}</svg>`)); })));
-}
 // On a computer, both weeks as one grid (this week and next, or last and this when looking back): each day what's on it,
 // its shape and how it went, a click to look at it, and a session dragged to another day to move it there (Rhythm's
 // days ahead, the week as it'd then be shown before it's kept: plan.js moveView)
@@ -109,18 +79,20 @@ let dragFrom = null;
 const dragDone = () => { scr()?.classList.remove("day-drag"); if (redraw.later) { redraw.later = false; redraw(); } };
 // (and should a drag end without saying so, the next click or key ends it)
 function weekGrid(sel) {
-  const thisMon = mondayOf(TODAY), first = mondayOf(sel) < thisMon ? addDays(thisMon, -7) : thisMon, began = beganOn();
-  const ahead = new Set((rh()?.days || []).map((x) => x.date).filter((d) => d > TODAY));
-  const movable = (d) => rhythmOn() && d >= TODAY && !actsOn(d).length && !!idOn(d) && idOn(d) !== "event";
-  const cell = (d) => {
-    const id = idOn(d), w = id && id !== "event" ? wkById(id) : null, did = actsOn(d), m = w ? measure(w, paceFor(w.sport)) : null;
-    const kind = TC.dayKindOf({ day: d, today: TODAY, began, id, did: did.length }), later = unplanned(d) && !did.length;
-    const title = later ? "Not planned yet" : did.length ? did[0].name : w ? w.name : id === "event" ? "Event" : "Rest";
-    const sub = later ? "Planned nearer the time" : did.length ? `${did.length > 1 ? `${did.length} activities · ` : ""}${hmOf(did.reduce((a, x) => a + (sumOf(x)?.moving || 0), 0))}`
-      : w ? `${hmOf(m.secs)}${kind === "missed" ? " · missed" : ""}` : id === "event" ? plan()?.name || "Your event" : d < TODAY ? "Rested" : d === TODAY ? "Let it sink in" : "";
-    const drag = movable(d) && {
+  const ahead = new Set((rh()?.days || []).map(x => x.date).filter(d => d > TODAY));
+  const describe = d => {
+    const id = idOn(d), w = id && id !== "event" ? wkById(id) : null, rides = actsOn(d);
+    const done = rides.length > 0, missed = !done && !!id && d < TODAY;
+    const title = done ? rides[0].name : w ? w.name : id === "event" ? "Event" : unplanned(d) || d < beganOn() ? "Not scheduled" : "Rest";
+    const duration = done ? rides.reduce((n,a) => n + (sumOf(a)?.moving || 0), 0) : w ? measure(w, paceFor(w.sport)).secs : 0;
+    return { id, title, done, missed, duration:duration ? dur(duration) : "",
+      shape:w && !done ? h("span.mini", {}, C.profile(w, {mini:true, pace:paceFor(w.sport)})) : null };
+  };
+  const dragProps = (d, info) => {
+    const movable = wide() && rhythmOn() && d >= TODAY && !info.done && info.id && info.id !== "event";
+    const drag = movable && {
       draggable: "true",
-      ondragstart: (e) => { dragFrom = d; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", w ? w.name : "Session"); e.currentTarget.classList.add("dragging"); scr()?.classList.add("day-drag"); },
+      ondragstart: (e) => { dragFrom = d; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", info.title); e.currentTarget.classList.add("dragging"); scr()?.classList.add("day-drag"); },
       ondragend: (e) => { dragFrom = null; e.currentTarget.classList.remove("dragging"); scr()?.querySelectorAll(".gday.drop-on").forEach((x) => x.classList.remove("drop-on")); dragDone(); },
     };
     const target = {
@@ -128,64 +100,41 @@ function weekGrid(sel) {
       ondragleave: (e) => e.currentTarget.classList.remove("drop-on"),
       ondrop: (e) => { if (dragFrom == null || !ahead.has(d)) return; e.preventDefault(); const from = dragFrom; dragFrom = null; dragDone(); ctx.open.move(from, d); },
     };
-    return h("button.gday" + (d === sel ? ".on" : "") + (d === TODAY ? ".today" : "") + (did.length ? ".did" : "") + (!w && !did.length && id !== "event" ? ".rest" : "") + (kind === "missed" ? ".missed" : "") + (d < TODAY ? ".past" : ""),
-      { type: "button", "data-k": "day", "data-day": dayStamp(d), "aria-pressed": String(d === sel), "aria-label": `${dayLong(d)}: ${title}${sub ? `, ${sub}` : ""}`, onclick: () => lookAt(d), ...drag, ...target },
-      h("small", { text: `${dayName(d).slice(0, 3)} ${new Date(d).getDate()}${d === TODAY ? " · today" : ""}` }), h("b", { text: title }), sub && h("em", { text: sub }),
-      w && !did.length && !later && h("span.mini", {}, C.profile(w, { mini: true, ftp: w.sport === "ride" ? P().ftp : null, pace: paceFor(w.sport) })),
-      did.length ? h("span.g-ok", {}, icon("check", 12, 3)) : null);
+    return {...target, ...drag};
   };
-  const week = (mon) => {
-    const ds = Array.from({ length: 7 }, (_, i) => addDays(mon, i)), name = mon === thisMon ? "This week" : mon > thisMon ? "Next week" : "Last week";
-    const planned = ds.reduce((a, d) => { const id = idOn(d), w = id && id !== "event" ? wkById(id) : null; return a + (w ? measure(w, paceFor(w.sport)).secs : 0); }, 0);
-    const done = ds.reduce((a, d) => a + actsOn(d).reduce((b, x) => b + (sumOf(x)?.moving || 0), 0), 0);
-    const said = mon > thisMon ? (planned ? `${dur(planned)} planned` : "") : done || planned ? `${dur(done)} done${planned && mon === thisMon ? ` of ${dur(planned)}` : ""}` : "";
-    return h("div.wg-week", {}, h("h2", {}, name, said && h("span.aside", { text: said })), h("div.wg-days", {}, ds.map(cell)));
-  };
-  return h("nav.wgrid.glass", { "aria-label": "Two weeks" }, week(first), week(addDays(first, 7)));
+  const time = rideTimeOn(sel);
+  return trainingCalendar({ selected:sel, today:TODAY, compact:!wide(), state:S, select:lookAt, describe, dragProps,
+    minutes:rhythmOn() ? (S.rhythm.days || R.DEFAULTS.days)[(new Date(sel).getDay()+6)%7] : null,
+    time:time && hhmm(time.start) + "–" + hhmm(time.stop) });
 }
-// Both weeks as a list: each day, what's on it, its shape, and how it went
-function agenda(sel) {
-  const mon = mondayOf(TODAY), weeks2 = [0, 1].map((k) => Array.from({ length: 7 }, (_, i) => addDays(mon, 7 * k + i)));
-  const rowOf = (d) => {
-    const id = idOn(d), w = id && id !== "event" ? wkById(id) : null, did = actsOn(d), past = d < TODAY, m = w ? measure(w, paceFor(w.sport)) : null;
-    if (unplanned(d) && !did.length) return h("button.row.ag-row.later", { type: "button", onclick: () => { S.agenda = false; lookAt(d); } },
-      h("span.when", {}, h("small", { text: dayName(d).slice(0, 3).toUpperCase() }), h("b", { text: new Date(d).getDate() })),
-      h("span.tx", {}, h("b", { text: "Not planned yet" }), h("small", { text: "Rhythm plans each day a week ahead" })));
-    const sub = did.length ? `Ridden · ${hmOf(did.reduce((a, x) => a + (sumOf(x)?.moving || 0), 0))}` : w ? `${hmOf(m.secs)}${w.sport !== "strength" ? ` · stress ${Math.round(m.tss)}` : ""}${past ? " · missed" : ""}` : id === "event" ? "Your event" : "Rest";
-    return h("button.row.ag-row" + (d === TODAY ? ".today" : "") + (d === sel ? ".sel" : ""), { type: "button", onclick: () => { S.agenda = false; lookAt(d); } },
-      h("span.when", {}, h("small", { text: dayName(d).slice(0, 3).toUpperCase() }), h("b", { text: new Date(d).getDate() })),
-      h("span.tx", {}, h("b", { text: did.length ? did[0].name : w ? w.name : id === "event" ? "Event" : "Rest" }), h("small", { text: sub })),
-      w && !did.length && h("span.mini", {}, C.profile(w, { mini: true, ftp: w.sport === "ride" ? P().ftp : null, pace: paceFor(w.sport) })),
-      did.length ? h("span.ag-ok", {}, icon("check", 14, 3)) : null);
-  };
-  return h("div.agenda", {}, weeks2.map((ds, k) => todaySection(k ? "Next week" : "This week", weekSum(ds), h("div.group.glass", {}, ds.map(rowOf)))));
-}
-const weekSum = (ds) => { const p = ds.reduce((a, d) => { const id = idOn(d), w = id && id !== "event" ? wkById(id) : null; return a + (w ? measure(w, paceFor(w.sport)).secs : 0); }, 0); return p ? `${dur(p)} planned` : null; };
 // A day that isn't today: ridden (as Today has it), missed, rest, or what's planned, with its shape, why, and ways to
 // change it
-function dayCard(day) {
+function dayCard(day, extras) {
   const id = idOn(day), w = id && id !== "event" ? wkById(id) : null, did = actsOn(day), past = day < TODAY, rd = rhythmOn() && day >= beganOn() ? rhDay(day) : null;
-  if (did.length) return sessionCard(w, id, did, day);
+  if (did.length) return sessionCard(w, id, did, day, extras);
+  if (day < beganOn() && !id) return h("div.card.hero.glass.session.rest", {}, heroTop(null, "No workout scheduled", null),
+    h("p.about", {text:day < TODAY ? "No activity recorded on this day." : "No session planned for this day."}));
   if (unplanned(day)) return h("div.card.hero.glass.session.rest", {}, heroTop(h("span.sport", {}, h("i.s-ride", {}, icon("calendar", 14, 2.2)), "Not planned yet"), "Planned nearer the time", null),
     h("p.about", { text: "Rhythm plans each day a week ahead, from what you’ve ridden and how you feel by then. Look again nearer the day." }));
   if (!w && id !== "event") return h("div.card.hero.glass.session.rest", {}, heroTop(null, past ? "A rest day" : "Rest day", null),
     h("p.about", { text: rd?.why || (past ? "Nothing recorded this day." : "Fitness is built while you recover.") }));
-  if (id === "event") return h("div.card.hero.glass.session", {}, heroTop(h("span.sport", {}, h("i.s-ride", {}, sportIcon("ride", 14)), "Event day"), plan().name, null));
+  if (id === "event") return h("div.card.hero.glass.session", {}, heroTop(h("span.sport", {}, h("i.s-ride", {}, sportIcon("ride", 14)), "Event day"), plan()?.name || rh()?.event?.name || "Your event", null));
   const m = measure(w, paceFor(w.sport)), fig = (k, v) => h("div", {}, h("small", { text: k }), h("b", { text: v }));
   if (past) return h("div.card.hero.glass.session.missed", {}, heroTop(h("span.sport.miss", {}, h("i.s-" + w.sport, {}, sportIcon(w.sport, 14)), "Missed"), w.name, null),
     h("p.about", { text: rhythmOn() ? "Not ridden: Rhythm has taken it in, and the days after follow what you did." : "Not ridden." }));
   const changes = dayChanges(day, ctx.open);
-  return h("div.card.hero.glass.session.ahead", {},
-    heroTop(h("span.sport", {}, h("i.s-" + w.sport, {}, sportIcon(w.sport, 14)), `${SPORTS[w.sport].name} · ${w.kind}${mateOn(day) ? withChip(mateOn(day)) : S.swaps[day] !== undefined ? " · changed" : ""}`), w.name, null),
-    mateOn(day) && h("p.with-mate", { text: withLine(mateOn(day)) }),
-    h("div.hero-figs", {}, fig("Time", hmOf(m.secs)), w.sport !== "strength" && fig("Stress", String(Math.round(m.tss))), w.sport === "ride" && fig("Intensity", m.iF.toFixed(2))),
-    h("div.profile", {}, C.profile(w, { ftp: w.sport === "ride" ? P().ftp : null, pace: paceFor(w.sport), label: `${w.name}, step by step`, W: cardW(true) })),
+  extras.push(h("section.card.glass.training-details", { "aria-label":"Workout details" },
     rd && h("p.why", {}, h("b", { text: "Why: " }), S.swaps[day] !== undefined ? "you changed this day." : rd.why),
     changes.length > 0 && h("div.day-change", {}, h("small", { text: "Not the day for it?" }),
       h("div.chips", {}, changes.map((c) => h("button.chip-btn" + (c.key === "undo" ? ".undo" : ""), { type: "button", title: c.sub, onclick: c.run }, c.label)))),
-    h("div.acts", {},
-      w.sport !== "strength" && h("button.pill", { type: "button", onclick: () => ctx.open.sendDevice(w.id, day) }, icon("download", 17, 2.2), "Download"),
-      h("button.pill", { type: "button", onclick: () => (rd ? ctx.open.session(day) : ctx.open.workout(w.id, day)) }, "Step by step")));
+    w.sport !== "strength" && h("div.acts", {}, h("button.pill", { type:"button", onclick:()=>ctx.open.sendDevice(w.id, day) }, icon("download", 17, 2.2), "Download"))));
+  return h("div.card.hero.glass.session.ahead", {},
+    heroTop(h("span.sport", {}, h("i.s-" + w.sport, {}, sportIcon(w.sport, 14)), `Planned ${SPORTS[w.sport].name.toLowerCase()} · ${w.kind}${mateOn(day) ? withChip(mateOn(day)) : S.swaps[day] !== undefined ? " · changed" : ""}`), w.name, null),
+    mateOn(day) && h("p.with-mate", { text: withLine(mateOn(day)) }),
+    w.sport === "ride" && h("div.training-route-slot", {}),
+    h("div.hero-figs.training-metrics", {}, fig("Duration", dur(m.secs)), w.sport !== "strength" && fig("Stress", String(Math.round(m.tss))), w.sport === "ride" && fig("Intensity", m.iF.toFixed(2))),
+    workoutProfile(w, m, w.sport === "ride" && isSet("ftp") ? P().ftp : null, C.profile(w, { ftp: w.sport === "ride" ? P().ftp : null, pace: paceFor(w.sport), label: `${w.name}, step by step`, W: cardW(true) })),
+    dayAction("View workout", day, () => rd ? ctx.open.session(day) : ctx.open.workout(w.id, day)));
 }
 // Rhythm says: what it's noticed, and what it's done about it (up to three)
 function rhythmSays() {
@@ -282,28 +231,30 @@ const nextUp = (date, w) => h("button.next-up", { type: "button", onclick: () =>
   h("span.tx", {}, h("small", { text: `Next · ${dayName(date)}` }), h("b", { text: w.name }), h("small", { text: metaOf(w) })),
   h("span.mini", {}, C.profile(w, { mini: true, ftp: w.sport === "ride" ? P().ftp : null, pace: paceFor(w.sport), label: `${w.name}, its shape` })), h("span.chev", {}, icon("chev", 15, 2.6)));
 
-function sessionCard(w, id, done, day = TODAY) {
+function sessionCard(w, id, done, day, extras) {
   // done: on its map, against what was planned (where it was the same sport); another day's, said as that day's
   if (done.length) {
     const a = done[0], s = sumOf(a), pl = w && w.sport === a.sport ? w : null, pt = pl ? Math.round(measure(pl, paceFor(pl.sport)).tss) : null;
     const fig = (k, v, u) => h("div", {}, h("small", { text: k }), h("b", {}, v, u && h("u", { text: u })));
-    const third = s?.np ? fig("Norm. power", String(Math.round(s.np)), " W") : fig("Stress", s?.tss != null ? String(s.tss) : "–");
+    const third = Number.isFinite(s?.ascent) ? fig("Ascent", ...height(s.ascent)) : s?.np ? fig("Norm. power", String(Math.round(s.np)), " W") : fig("Stress", s?.tss != null ? String(s.tss) : "–");
     const on = pl && s?.tss != null && pt ? (s.tss > pt * 1.1 ? "A bit more than planned" : s.tss < pt * 0.9 ? "A bit less: no matter" : "Right on target") : null;
     const bar = (k, v, max, cls) => h("div.vs-row", {}, h("small", { text: k }), h("span.vs-bar", {}, h("i." + cls, { vars: { width: Math.min(100, (v / max) * 100) + "%" } })), h("b", { text: String(v) }));
     const rec = newBest(a), ef = pl ? effortsNow(a) : null;
-    return h("div.card.hero.glass.session.done", {},
-      doneMap(a, day),
-      heroTop(h("span.sport.ok", {}, h("i.s-" + a.sport, {}, icon("check", 14, 3)), pl ? "Done · as planned" : day === TODAY ? "Done today" : "Done"), pl ? pl.name : a.name, null),
-      s && h("div.hero-figs", {}, fig("Time", hmOf(s.moving)), s.dist ? fig("Distance", dist(s.dist)) : fig("Stress", s.tss != null ? String(s.tss) : "–"), third),
+    extras.push(h("section.card.glass.training-details", {"aria-label":"Activity details"}, doneMap(a, day),
       on && h("div.vs", {}, h("div.vs-head", {}, h("small", { text: "Training stress" }), h("small.ok", { text: on })),
         bar("Planned", pt, Math.max(pt, s.tss) * 1.08, "plan"), bar("Ridden", s.tss, Math.max(pt, s.tss) * 1.08, "done")),
       (rec || ef) && h("div.hero-chips", {}, rec && h("span.rec", {}, icon("medal", 14, 2.2), rec),
         ef && h("span.held" + (ef.held === ef.n ? ".ok" : ""), {}, icon(ef.held === ef.n ? "check" : "info", 14, 2.6), E.effortsSaid(ef))),
       h("div.acts", {}, h("button.pill", { type: "button", onclick: () => ctx.open.act(a.id) }, "See the ride", icon("chev", 15, 2.4)),
-        day === TODAY && h("button.pill", { type: "button", "data-act": "send", onclick: () => sendToFriend(pl, a) }, sendIcon(), "Send to a friend")));
+        day === TODAY && h("button.pill", { type: "button", "data-act": "send", onclick: () => sendToFriend(pl, a) }, sendIcon(), "Send to a friend"))));
+    return h("div.card.hero.glass.session.done", {},
+      heroTop(h("span.sport.ok", {}, h("i.s-" + a.sport, {}, icon("check", 14, 3)), "Completed " + (SPORTS[a.sport]?.name || "activity").toLowerCase()), a.name || pl?.name || "Activity", null),
+      s && h("div.hero-figs.training-metrics", {}, fig("Duration", dur(s.moving ?? s.secs ?? 0)), Number.isFinite(s.dist) ? fig("Distance", dist(s.dist)) : null, third),
+      dayAction("Review workout", day, e => ctx.open.review(a, e.currentTarget, a.workout)));
+
   }
   if (id === "event") {
-    return h("div.card.hero.glass.session", {}, heroTop(h("span.sport", {}, h("i.s-ride", {}, sportIcon("ride", 14)), "Event day"), plan().name),
+    return h("div.card.hero.glass.session", {}, heroTop(h("span.sport", {}, h("i.s-ride", {}, sportIcon("ride", 14)), "Event day"), plan()?.name || rh()?.event?.name || "Your event"),
       h("p.about", { text: "This is what the weeks were for. Start steady, eat early, and enjoy it." }));
   }
   // (a plan made in Chat and added here: who it's with, from the account's agreed plans: invites.js)
@@ -328,11 +279,7 @@ function sessionCard(w, id, done, day = TODAY) {
   }
   const m = measure(w, paceFor(w.sport)), swapped = S.swaps[TODAY] !== undefined;
   const fig = (k, v) => h("div", {}, h("small", { text: k }), h("b", { text: v }));
-  return h("div.card.hero.glass.session.go", {},
-    heroTop(h("span.sport", {}, h("i.s-" + w.sport, {}, sportIcon(w.sport, 14)), `${SPORTS[w.sport].name} · ${w.kind}${mate ? withChip(mate) : swapped ? " · swapped" : ""}`), w.name),
-    mate && h("p.with-mate", { text: withLine(mate) }),
-    h("div.hero-figs", {}, fig("Time", hmOf(m.secs)), w.sport !== "strength" && fig("Stress", String(Math.round(m.tss))), w.sport === "ride" && fig("Intensity", m.iF.toFixed(2))),
-    h("div.profile", {}, C.profile(w, { ftp: w.sport === "ride" ? P().ftp : null, pace: paceFor(w.sport), label: `${w.name}, step by step`, W: cardW(true) })),
+  extras.push(h("section.card.glass.training-details", { "aria-label":"Workout details" },
     rd ? h("p.why", {}, h("b", { text: "Why today: " }), whyToday(rd.why, w)) : h("p.about", { text: w.about }),
     rd && (rd.fuel || rd.strength) && h("div.extras", {},
       rd.fuel && h("span", {}, icon("bolt", 14, 2.2), `Fuel: ${rd.fuel}`),
@@ -342,13 +289,19 @@ function sessionCard(w, id, done, day = TODAY) {
     // (Ride At: the time of day you'll ride, for InFlite Today)
     rideAtRow(w),
     h("div.acts", {},
-      w.sport !== "strength" && h("button.pill.primary", { type: "button", onclick: () => ctx.open.sendDevice(w.id, TODAY) }, icon("download", 17, 2.2), "Download"),
-      h("button.pill", { type: "button", onclick: () => (rd ? ctx.open.session(TODAY) : ctx.open.workout(w.id, TODAY)) }, "Details"),
+      w.sport !== "strength" && h("button.pill", { type: "button", onclick: () => ctx.open.sendDevice(w.id, TODAY) }, icon("download", 17, 2.2), "Download"),
       // (a ride Today added: undone, so it isn't put back; any other swap: back to the plan's)
       swapped && (mate?.role === "today" ? h("button.pill", { type: "button", onclick: () => undoToday(ctx, mate) }, "Undo")
         : h("button.pill", { type: "button", onclick: () => { delete S.swaps[TODAY]; keep("swaps"); redraw(); } }, "Undo swap")),
       h("button.pill", { type: "button", "data-act": "send", onclick: () => sendToFriend(w, null) }, sendIcon(), "Send to a friend")),
-    w.sport !== "strength" && dlFor(w, TODAY));
+    w.sport !== "strength" && dlFor(w, TODAY)));
+  return h("div.card.hero.glass.session.go", {},
+    heroTop(h("span.sport", {}, h("i.s-" + w.sport, {}, sportIcon(w.sport, 14)), `Planned ${SPORTS[w.sport].name.toLowerCase()} · ${w.kind}${mate ? withChip(mate) : swapped ? " · swapped" : ""}`), w.name),
+    mate && h("p.with-mate", { text: withLine(mate) }),
+    w.sport === "ride" && h("div.training-route-slot", {}),
+    h("div.hero-figs.training-metrics", {}, fig("Duration", dur(m.secs)), w.sport !== "strength" && fig("Stress", String(Math.round(m.tss))), w.sport === "ride" && fig("Intensity", m.iF.toFixed(2))),
+    workoutProfile(w, m, w.sport === "ride" && isSet("ftp") ? P().ftp : null, C.profile(w, { ftp: w.sport === "ride" ? P().ftp : null, pace: paceFor(w.sport), label: `${w.name}, step by step`, W: cardW(true) })),
+    dayAction("View workout", day, () => rd ? ctx.open.session(day) : ctx.open.workout(w.id, day)));
 }
 // a day's plan made in Chat, added (invites.js)
 const mateOn = (day) => withOffer(day, S.swaps, S.offers);
@@ -604,7 +557,7 @@ function morningCard(w) {
   const ln = lastNight();
   if (!ln) return feelCard(w);
   const { n, day } = ln, ser = nightsSeries(14), v = nightVerdict(n), rd = rhythmOn() ? rhDay(TODAY) : null, many = ser.filter((x) => x.hrv != null || x.sleep != null).length >= 2;
-  const open = () => openSheet(nightsView, { sheet: "nights", tall: true });
+  const open = e => openNights(e.currentTarget);
   const tile = (cls, ic, label, val, unit, sub, tone, spark) => h("div.nt." + cls + (tone ? "." + tone : ""), {}, h("small", {}, icon(ic, 13, 2.4), label), h("b", {}, val, unit && h("u", { text: unit })), h("span.nt-sub", { text: sub }), many && spark);
   const hv = n.hrv != null, rr = n.rhr != null, sl = n.sleep != null;
   const effect = rd?.night ? "Today’s session eased for it" : rd?.green ? "Today’s hard session stands for it" : null;
@@ -661,27 +614,15 @@ function reviewCard() {
 }
 const dayShortName = (d) => new Date(d).toLocaleDateString("en-GB", { weekday: "short" });
 const dayList = (ds) => { const n = ds.map((d) => new Date(d).toLocaleDateString("en-GB", { weekday: "long" })); return n.length > 1 ? `${n.slice(0, -1).join(", ")} and ${n.at(-1)}` : n[0] || ""; };
-// Your nights, in full: the last two months, what Rhythm does with them (today's in colour), and where they come from
-function nightsView() {
-  const src = nightsFrom(), ser = nightsSeries(60), n = lastNight()?.n, had = ser.filter((x) => x.hrv != null || x.rhr != null || x.sleep != null).length;
-  const both = (S.health?.well?.length || 0) > 0 && (S.garmin?.well?.length || 0) > 0;
-  const rule = (on, tint, ic, t, sub) => h("div.row.plain.n-rule" + (on ? ".on" : ""), {}, h("span.ic." + (on ? tint : "grey"), {}, icon(ic, 16, 2.2)), h("span.tx", {}, h("b", { text: t }), h("small", { text: sub })), on && h("span.val.n-today", { text: "Today" }));
-  const opts = [["auto", "Automatic"], ["apple", "Apple Watch"], ["garmin", "Garmin"]], cur = S.nightsFrom || "auto", at = opts.findIndex(([k]) => k === cur);
-  return { title: "Your nights", body: [
-    h("div.sheet-top", {}, h("h1", { text: "Your nights" }), h("div.sub", { text: src ? `${FROM[src]} · ${plural(had, "night")} in the last two months` : "None yet" })),
-    had > 1 ? card("nights-big", null, C.nightsChart(ser, { W: sheetW() }), h("div.n-key", {}, h("span", {}, h("i.k-band"), "Your usual range"), h("span", {}, h("i.k-trend"), "The week’s average"), h("span", {}, h("i.k-short"), "Under six hours")))
-      : card(null, null, h("p.line-said", { text: "Your nights draw here as they come in." })),
-    section("What Rhythm does with them", h("div.group", {},
-      rule(n?.hrvLow, "amber", "pulse", "HRV under its usual range", "Eases the day: the ride stays, the intensity goes."),
-      rule(n?.trendLow, "amber", "trend", "HRV under its usual most of the week", "No hard days till it’s back; with a low night too, a rest day."),
-      rule(n?.rhrUp, "amber", "heart", "Resting heart rate up 5 or more", "Eases the day, as heavy legs do."),
-      rule(n?.short || n?.debt, "amber", "moon", "Under six hours, or three short nights", "Eases the day, unless your check-in says you slept well."),
-      rule(n?.green, "green", "check", "A good night", "Usual HRV and resting heart rate, with seven hours’ sleep: hard training may continue further into fatigue."))),
-    both && section("Nights from", h("div.seg.wide", { vars: { "--n": 3, "--at": at }, role: "group", "aria-label": "Nights from" }, opts.map(([k, l]) =>
-      h("button", { type: "button", "aria-pressed": String(cur === k), onclick: () => { S.nightsFrom = k; keep("prefs"); Sheet.redraw(); redraw(); } }, l))),
-      h("p.foot", { text: "Watch and Garmin HRV stay separate. Automatic uses the source with more nights this month." })),
-    section(null, h("p.foot", { text: "Your baseline uses the past month, or Garmin’s HRV range when provided. Nights are read the next morning." })),
-  ] };
+export async function openNights(trigger) {
+  const fw = ctx?.fw, owner = S.me?.id;
+  if (!fw || !owner) return;
+  try {
+    const { nightsView } = await fw.lazy((q) => import("./today-details.js" + (q || "")));
+    if (trigger.isConnected && owner === S.me?.id && fw === ctx?.fw && !fw.signal?.aborted) {
+      openSheet(() => nightsView(lastNight, FROM), {sheet:"nights", tall:true});
+    }
+  } catch { if (trigger.isConnected) toast("Your nights couldn’t be opened. Try again."); }
 }
 // How you feel: sleep, legs and motivation, a tap each, there on the page; what Rhythm (or the plan) makes of it under
 // them. Once said, folded to a line, opened again to change it.
@@ -740,35 +681,20 @@ function watchSleep() {
   const hm = n.sleep != null ? hmN(n.sleep) : `scored ${n.score}`;
   return { v, watch, hm, said: `${hm}, from your ${watch}` };
 }
-// The day's check-in: sleep, legs and motivation, a tap each; with Rhythm, today and the days after follow it
-function openCheckIn() {
-  const ws = watchSleep(), f = { ...(ws && !S.feel[TODAY] ? { sleep: ws.v } : {}), ...(S.feel[TODAY] || {}) };
-  try { localStorage.setItem("fitness:asked", String(TODAY)); } catch (_) {}
-  const before = rhythmOn() ? JSON.stringify([rhDay(TODAY)?.id, rhDay(addDays(TODAY, 1))?.id]) : null;
-  const view = () => {
-    const seg = (k, opts) => { const at = opts.findIndex(([v]) => v === f[k]);
-      return h("div.seg" + (at < 0 ? ".none" : ""), { vars: { "--n": opts.length, "--at": Math.max(0, at) }, role: "group", "aria-label": k },
-        opts.map(([v, label]) => h("button", { type: "button", "aria-pressed": String(f[k] === v), onclick: () => { f[k] = v; Sheet.redraw(); } }, label))); };
-    const all = ["sleep", "legs", "mood"].every((k) => f[k] != null);
-    const save = () => {
-      S.feel[TODAY] = { ...f }; keep("feel"); closeSheet(); redraw();
-      const after = rhythmOn() ? JSON.stringify([rhDay(TODAY)?.id, rhDay(addDays(TODAY, 1))?.id]) : null;
-      toast(before && after !== before ? "Rhythm has changed your plan to suit" : "Thanks: today stands");
-    };
-    return { title: dayLong(TODAY), right: h("button.link.r", { type: "button", onclick: closeSheet }, "Not now"), body: [
-      h("div.sheet-top", {}, h("h1", { text: "How are you today?" }), h("div.sub", { text: rhythmOn() ? "Today’s session, and the next days, follow what you say." : "So today’s riding suits how you are." })),
-      h("div.checkin-q", {}, h("b", {}, "How did you sleep?", ws && h("span.from-watch", { text: ws.said })), seg("sleep", [[0, "Poorly"], [1, "OK"], [2, "Well"]])),
-      h("div.checkin-q", {}, h("b", { text: "How are your legs?" }), seg("legs", [[0, "Heavy"], [1, "Normal"], [2, "Fresh"]])),
-      h("div.checkin-q", {}, h("b", { text: "How motivated are you?" }), seg("mood", [[0, "Low"], [1, "OK"], [2, "High"]])),
-      h("button.btn", { type: "button", disabled: !all, onclick: save }, "Done")] };
-  };
-  openSheet(view, { sheet: "checkin" });
-}
 // (asked once a day, as the app opens or comes back, while you're on Rhythm and haven't said)
 function askToday() {
   if (!rhythmOn() || S.ask === false || S.feel[TODAY] || sheetEl.open) return;
   try { if (localStorage.getItem("fitness:asked") === String(TODAY)) return; } catch (_) {}
-  setTimeout(() => { if (!sheetEl.open && !S.feel[TODAY]) openCheckIn(); }, 700);
+  const fw = ctx?.fw, owner = S.me?.id;
+  if (!fw || !owner) return;
+  const current = () => fw === ctx?.fw && S.me?.id === owner && !fw.signal?.aborted && !sheetEl.open && !S.feel[TODAY];
+  setTimeout(async () => {
+    if (!current()) return;
+    try {
+      const detail = await fw.lazy((q) => import("./today-details.js" + (q || "")));
+      if (current()) detail.openCheckIn(watchSleep());
+    } catch { /* The inline check-in remains available while offline. */ }
+  }, 700);
 }
 
 // Rhythm, before it's set up (plan.js rhythmIntro): an example week, what it does, and Set up
@@ -846,4 +772,4 @@ export function view(el, ctx) {
   };
 }
 
-export { askToday, effortsCard, effortsSeen, lookAt, nightsView, stepDay, todayView, rhythmIntro, dlFor };
+export { askToday, effortsCard, effortsSeen, lookAt, stepDay, todayView, rhythmIntro, dlFor };

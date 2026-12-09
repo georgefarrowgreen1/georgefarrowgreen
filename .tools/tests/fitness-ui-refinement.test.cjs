@@ -17,7 +17,12 @@ for(const width of [320,390,1440])test(`Fitness controls, weekly availability an
  try{
   await p.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');await p.waitForFunction(()=>window.kit?.ready);await p.evaluate(()=>kit.F.nav.go('/fitness/'));
   await p.locator('.week-overview').waitFor();
-  if(width<980){await p.waitForFunction(()=>document.querySelector('.m-fitness .strip-all')?.getBoundingClientRect().height>=43.99);const two=p.locator('.m-fitness .strip-all');await two.click({trial:true});assert.ok(await two.evaluate(e=>e.getBoundingClientRect().height>=43.99));
+  if(width<980){
+   const calendar = p.getByRole('button',{name:/Training calendar/});
+   assert.equal(await calendar.getAttribute('aria-expanded'),'false');
+   await calendar.click();
+   assert.equal(await p.locator('.training-date-grid button').count(),14);
+   await p.waitForFunction(()=>document.querySelector('.m-fitness .strip-all')?.getBoundingClientRect().height>=43.99);const two=p.locator('.m-fitness .strip-all');await two.click({trial:true});assert.ok(await two.evaluate(e=>e.getBoundingClientRect().height>=43.99));
    const selectedDay=p.locator('.strip-days .sday[aria-pressed="true"]');
    assert.equal(await selectedDay.evaluate(day=>getComputedStyle(day).viewTransitionName),'none','selected date is captured with its week during app transitions');
    const anotherDay=p.locator('.strip-days .sday[aria-pressed="false"]').first();

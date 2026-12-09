@@ -35,18 +35,29 @@ const shares = () => (shareP ??= X.fw.lazy((q) => import("../share.js" + (q || "
 // (a pushed page of the sheet: its name on its container, [data-page=<page>])
 const push = (view, page) => pushSheet(() => ({ ...view(), page }));
 
-async function openReview(activity, recording, trigger) {
+export function openRecordedReview(ctx, activity, trigger, workoutId) {
+  use(ctx);
+  return openReview(activity, null, trigger, true, workoutId);
+}
+
+async function openReview(activity, recording, trigger, directly = false, workoutId) {
   const ctx = X, owner = S.me?.id;
   const current = () => S.me?.id === owner && !ctx.fw.signal?.aborted && (ctx.fw.visible?.() ?? true);
   trigger.disabled = true;
   try {
-    const { openActivityWorkoutReview } = await ctx.fw.lazy((q) => import("../workout-review-entry.js" + (q || "")));
+    const [{ openActivityWorkoutReview }, data] = await Promise.all([
+      ctx.fw.lazy((q) => import("../workout-review-entry.js" + (q || ""))), recording || load(activity),
+    ]);
     if (!current() || !trigger.isConnected) return;
-    await openActivityWorkoutReview(activity, recording, {
+    await openActivityWorkoutReview(activity, data, {
+      workoutId,
       trigger, state: S, profile: P(), metric: U.metric, current, today: TODAY,
       plannedOn, workoutById: wkById, rhythm: rh, actsOn,
       openMove: (move) => ctx.open.move(move.from, move),
-      show: (view) => push(() => ({ title: "Workout review", body: [view] }), "workout-review"),
+      show: (view) => {
+        const page = () => ({ title: "Workout review", body: [view] });
+        return directly ? openSheet(page, { sheet: "workout-review", tall: true }) : push(page, "workout-review");
+      },
     });
   } catch (_) {
     if (current() && trigger.isConnected) toast("Couldn’t open the workout review. Try again.", true);

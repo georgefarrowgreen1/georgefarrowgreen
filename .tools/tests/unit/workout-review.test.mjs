@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reviewWorkout } from "../../../fitness/workout-review.js";
+import { reviewWorkout, reviewChannelAverage, reviewChannelTrace } from "../../../fitness/workout-review.js";
 
 const stepped = (kind, secs, from) => ({ name: kind, kind, secs, from });
 const record = (sport, t, channels) => ({ sport, s: { t, ...channels } });
@@ -122,4 +122,54 @@ test("comparison requires an explicit threshold and gracefully handles unsupport
   assert.equal(reviewWorkout({ ...workout, steps: [...workout.steps, { repeat: 100_000_000, steps: [] }] }, recording).reason, "invalid-plan");
   assert.equal(reviewWorkout(workout, record("ride", [0, 4, 2], {})).reason, "invalid-recording");
   assert.equal(reviewWorkout(workout, record("ride", new Float64Array(500_001), {})).reason, "recording-limit");
+});
+
+test("sensor traces preserve pauses, missing heart rate and genuine zero power", () => {
+  const samples = { t: [0, 1, 2, 3, 4, 25, 26], pwr: [200, 0, 203, 208, 209, 240, 241],
+    hr: [145, 146, null, 149, 150, 153, 154] };
+  const hr = reviewChannelTrace(samples, "hr");
+  const pwr = reviewChannelTrace(samples, "pwr");
+  const runs = (points) => points.reduce((result, point) => {
+    if (point) result.at(-1).push(point[0]);
+    else result.push([]);
+    return result;
+  }, [[]]).filter(run => run.length);
+  assert.deepEqual(runs(hr.points), [[0, 1], [3, 4], [25, 26]]);
+  assert.deepEqual(runs(pwr.points), [[0, 1, 2, 3, 4], [25, 26]]);
+  assert.equal(pwr.min, 0);
+  assert.equal(pwr.max, 241);
+  assert.deepEqual(reviewChannelTrace(samples, "cad")?.points ?? [], []);
+});
+
+test("sensor coverage clips irregularly spaced samples and excludes recording gaps", () => {
+  const samples = { t: [0, 2, 8, 9, 25, 30], hr: [140, 150, 0, 155, 160, 165] };
+  const span = { start: 1, end: 26 };
+  const measured = reviewChannelAverage(samples, "hr", span);
+  assert.equal(measured.coverage, 32);
+  assert.equal(measured.average, (140 + 150 * 6 + 160) / 8);
+  assert.deepEqual(reviewChannelAverage(samples, "cad", span), { average: null, coverage: null });
+});
+
+test("downsampled traces bound rendering work and preserve short peaks and coasting", () => {
+  const t = Array.from({ length: 8192 }, (_, i) => i);
+  const pwr = t.map(() => 205);
+  pwr[401] = 0;
+  pwr[402] = 780;
+  const result = reviewChannelTrace({ t, pwr }, "pwr", 64);
+  assert.ok(result.points.length <= 4 * 64);
+  assert.ok(result.points.some(point => point?.[1] === 780));
+  assert.ok(result.points.some(point => point?.[1] === 0));
+  assert.deepEqual([result.min, result.max], [0, 780]);
+});
+
+test("a late signal has its own recorded span and ramps score against the planned midpoint", () => {
+  const workout = { sport: "ride", steps: [
+    stepped("warmup", 10, 0.5), { kind: "work", secs: 50, from: 0.96, to: 1.02 },
+  ] };
+  const t = Array.from({ length: 51 }, (_, i) => 10 + i);
+  const result = reviewWorkout(workout, record("ride", t, { pwr: t.map(() => 238) }), { ftp: 250 });
+  assert.equal(result.recordedSeconds, 50);
+  assert.equal(result.intervals[1].end, 60);
+  assert.equal(result.intervals[1].target.average, 247.5);
+  assert.equal(result.intervals[1].status, "on-target");
 });

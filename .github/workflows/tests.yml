@@ -60,10 +60,10 @@ jobs:
           if (!fs.existsSync(legacy)) fs.symlinkSync(bundled, legacy);
           assert.equal(fs.realpathSync(legacy), fs.realpathSync(bundled));
           NODE
-      - name: Fitness workout review and time trial pacing
+      - name: Fitness calendar, route checkpoints, workout review and time trial pacing
         working-directory: georgefarrowgreen
         run: |
-          node --test .tools/tests/fitness-workout-review.test.cjs .tools/tests/fitness-time-trial.test.cjs
+          node --test --test-concurrency=1 .tools/tests/fitness-training-day.test.cjs .tools/tests/fitness-week.test.cjs .tools/tests/fitness-map-pins.test.cjs .tools/tests/fitness-workout-review.test.cjs .tools/tests/fitness-time-trial.test.cjs
           FITNESS_UI_BROWSER=webkit node --test .tools/tests/fitness-workout-review.test.cjs .tools/tests/fitness-time-trial.test.cjs
       - name: Unified app continuity, real schedules, downloads and lifetime
         working-directory: georgefarrowgreen

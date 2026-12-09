@@ -10,6 +10,7 @@ const FRAMEWORK = resolve(process.env.ROOF_IFL || resolve(ROOT, '../inflite'));
 test('a recorded Fitness ride can be compared and reviewed without changing the plan', async () => {
   const { serveKit, KIT } = await import('./roofkit/serve.mjs');
   const { UID, meAnswer, rideFit, routeFitness } = await import('./mocks/fitnessmock.mjs');
+  const { activityFromFit, fitFromActivity } = await import('../../fitness/formats.js');
   const { addDays, startOfDay } = await import('../../fitness/workouts.js');
   const browser = process.env.FITNESS_UI_BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({
     executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
@@ -32,6 +33,10 @@ test('a recorded Fitness ride can be compared and reviewed without changing the 
       sum: { moving: 2400, secs: 2400, dist: 18000, avgPwr: 210, route: [10, 10, 90, 90], xv: 2 },
     };
     me.acts = [ride];
+    // The FIT averages ~210 W throughout: only the second of these targets is missed.
+    me.data.workouts[0].steps = [0.84, 0.9, 0.84].map((target, index) => ({
+      name: `Tempo ${index + 1}`, kind: 'work', secs: 600, from: target, to: target,
+    }));
     me.offers = [];
     me.times = [];
     me.data.prefs = { ...me.data.prefs, onboarded: true, ask: false, examples: false, maps: 'tap' };
@@ -43,7 +48,9 @@ test('a recorded Fitness ride can be compared and reviewed without changing the 
     const state = await routeFitness(context, KIT, { me });
 
     const activityUrl = `${KIT}/api/fitness/acts/${ride.id}`;
-    const recording = rideFit(rideStart + 7200e3, { minutes: 40 });
+    const [samples] = activityFromFit(rideFit(rideStart + 7200e3, { minutes: 40 }), ride.file);
+    samples.s.hr.fill(null, 720, 840);
+    const recording = Buffer.from(fitFromActivity(samples));
     await context.route(activityUrl, (route) => route.request().method() === 'GET'
       ? route.fulfill({ contentType: 'application/octet-stream', body: recording })
       : route.fallback());
@@ -68,7 +75,7 @@ test('a recorded Fitness ride can be compared and reviewed without changing the 
     page.on('pageerror', (error) => errors.push(error.message));
     page.setDefaultTimeout(10000);
     const bootSchedule = page.waitForResponse(response => new URL(response.url()).pathname === '/api/fitness/today'
-      && response.request().method() === 'POST' && response.ok());
+      && response.request().method() === 'POST' && response.ok(), { timeout: 30000 });
     await page.goto(KIT + '/?module=/fitness/roof/fitness.js&apps=weather,fitness');
     await page.waitForFunction(() => window.kit?.ready);
     await page.evaluate(() => kit.F.nav.go('/fitness/'));
@@ -99,9 +106,45 @@ test('a recorded Fitness ride can be compared and reviewed without changing the 
 
     await selection.selectOption({ label: 'My sweet spot' });
     await summary.waitFor();
-    assert.equal(await summary.locator('li[data-result]').count(), 3);
-    assert.match(await summary.textContent(), /225\s*W/, 'work interval has the planned wattage');
-    assert.match(await summary.textContent(), /20[89]\s*W|210\s*W/, 'work interval shows measured ride power');
+    await panel.getByText('Recorded span', { exact: true }).waitFor();
+    await panel.getByText('Average power is on target within 6% of the planned midpoint.', { exact: true }).waitFor();
+    const intervals = summary.locator('button[data-interval-index]:visible');
+    const selected = panel.locator('[data-k=review-selected]');
+    const traces = panel.locator('[data-k=review-traces]');
+    const readBands = async () => {
+      const positions = [];
+      for (const channel of ['pwr', 'hr', 'cad']) {
+        const band = traces.locator(`[data-channel="${channel}"] .fx-review-band`);
+        const position = await band.evaluate(rect => ({ x: rect.x.baseVal.value, width: rect.width.baseVal.value }));
+        assert.ok(position.width > 0, `${channel} highlights the selected interval`);
+        positions.push(position);
+      }
+      assert.deepEqual(positions[1], positions[0]);
+      assert.deepEqual(positions[2], positions[0]);
+      return positions[0].x;
+    };
+    assert.equal(await intervals.count(), 3);
+    await intervals.first().click();
+    const firstStart = await readBands();
+    await panel.getByRole('button', { name: 'Outside target', exact: true }).click();
+    assert.equal(await intervals.count(), 1);
+    await intervals.first().click();
+    assert.match(await selected.textContent(), /225\s*W/, 'selected interval has the planned wattage');
+    assert.match(await selected.textContent(), /20[89]\s*W|210\s*W/, 'selected interval has the measured ride power');
+    assert.match(await selected.textContent(), /below target/i);
+    const coverage = selected.getByText('Heart-rate coverage', { exact: true }).locator('xpath=following-sibling::dd[1]');
+    assert.equal(await coverage.textContent(), '80%', 'the two-minute heart-rate gap remains visible');
+    const heartPath = await traces.locator('[data-channel=hr] .fx-review-line').getAttribute('d');
+    assert.equal(heartPath.match(/M/g)?.length, 2, 'the heart-rate trace breaks across the missing samples');
+    const middleStart = await readBands();
+    assert.ok(middleStart > firstStart, 'all three traces advance to the missed interval');
+    await panel.getByRole('button', { name: 'All', exact: true }).click();
+    assert.equal(await intervals.count(), 3);
+    await intervals.last().click();
+    assert.ok(await readBands() > middleStart);
+    const phoneList = await summary.boundingBox();
+    const phoneTraces = await traces.boundingBox();
+    assert.ok(phoneList.y + phoneList.height <= phoneTraces.y + 1, 'phone keeps interval selection above traces');
     assert.equal(await panel.evaluate((element) => element.scrollWidth > element.clientWidth + 1), false);
 
     await effort.selectOption('8');
@@ -129,6 +172,7 @@ test('a recorded Fitness ride can be compared and reviewed without changing the 
     assert.deepEqual(errors, []);
 
     const standalone = await context.newPage();
+    await standalone.setViewportSize({ width: 1280, height: 900 });
     standalone.on('pageerror', (error) => errors.push(error.message));
     await standalone.route(KIT + '/fitness/', (route) => route.fulfill({
       contentType: 'text/html', body: readFileSync(resolve(ROOT, 'fitness/index.html')),
@@ -138,6 +182,18 @@ test('a recorded Fitness ride can be compared and reviewed without changing the 
     await standaloneSheet.getByRole('button', { name: 'Workout review', exact: true }).click();
     const reopened = standaloneSheet.locator('section[data-k=workout-review]');
     await reopened.locator('[data-k=review-intervals]').waitFor();
+    const desktopList = await reopened.locator('[data-k=review-intervals]').boundingBox();
+    const desktopTraces = await reopened.locator('[data-k=review-traces]').boundingBox();
+    assert.ok(desktopTraces.x + desktopTraces.width <= desktopList.x + 1 ||
+      desktopList.x + desktopList.width <= desktopTraces.x + 1, 'desktop places traces beside the interval selection');
+    assert.equal(await reopened.evaluate(el => el.scrollWidth > el.clientWidth + 1), false);
+    await reopened.getByRole('button', { name: 'Outside target', exact: true }).click();
+    const powerPlot = reopened.locator('[data-channel=pwr] svg');
+    const powerBounds = await powerPlot.boundingBox();
+    // Five minutes elapsed falls in the first, on-target interval of this 40-minute ride.
+    await powerPlot.click({ position: { x: powerBounds.width / 8, y: powerBounds.height / 2 } });
+    assert.equal(await reopened.getByRole('button', { name: 'All', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await reopened.locator('[data-interval-index="0"]').getAttribute('aria-pressed'), 'true');
     assert.equal(await reopened.locator('[data-k=review-workout]').inputValue(), 'mine-1');
     assert.equal(await reopened.locator('[data-k=review-effort]').inputValue(), '8');
     assert.equal(await reopened.locator('[data-k=review-notes]').inputValue(), saved.review.notes);

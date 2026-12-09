@@ -22,17 +22,17 @@ export const connector = {
     "/fitness/roof/offers.js",
     "/fitness/ui.js", "/fitness/workouts.js", "/fitness/load.js", "/fitness/account.js", "/fitness/rhythm.js",
     "/fitness/progress.js", "/fitness/besttime.js", "/fitness/efforts.js", "/fitness/charts.js", "/fitness/invites.js",
-    "/fitness/todaycalc.js", "/fitness/send.js",
+    "/fitness/todaycalc.js", "/fitness/today-layout.js", "/fitness/send.js",
     "/fitness/roof/fitness.css", "/fitness/roof/fxviews.css"
   ],
   lazy: [
     "/fitness/rhythm2-client.js", "/fitness/roof/rhythm2bridge.js", "/fitness/rhythm2.js", "/fitness/rhythm2-view.js",
-    "/fitness/roof/actsview.js", "/fitness/roof/progview.js", "/fitness/roof/planview.js", "/fitness/roof/fxsettings.js",
+    "/fitness/roof/today-details.js", "/fitness/roof/actsview.js", "/fitness/roof/progview.js", "/fitness/roof/planview.js", "/fitness/roof/fxsettings.js",
     "/fitness/roof/routesview.js", "/fitness/roof/route-files.js", "/fitness/roof/workspace.js", "/fitness/roof/workspace.css",
     "/fitness/routes-live.js", "/fitness/routes-pins.js", "/fitness/routes-pin-map.js", "/fitness/routes-training.js", "/fitness/routes.css", "/fitness/route-plan.js", "/fitness/routes-account.js", "/fitness/routes-geometry.js",
     "/fitness/tt-pacing-view.js", "/fitness/tt-pacing.css",
     "/fitness/workout-review-entry.js", "/fitness/workout-review.js", "/fitness/workout-review-view.js",
-    "/fitness/workout-review-schedule.js", "/fitness/workout-review.css"
+    "/fitness/workout-review-schedule.js", "/fitness/workout-review-traces.js", "/fitness/workout-review.css"
   ],
   // mini(answer) → { kind: "num", num, label: "Fitness" } from answer.cards.fitness.ctl, else null
   mini(a) { const c = a?.cards?.fitness; return c && Number.isFinite(Number(c.ctl)) ? { kind: "num", num: String(Math.round(Number(c.ctl))), label: "Fitness" } : null; },

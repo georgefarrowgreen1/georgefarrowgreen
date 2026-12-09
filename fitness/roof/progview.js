@@ -11,7 +11,7 @@
 // The range (6 wk · 3 mo · 6 mo · Year) is this phone's, as Fitness keeps it (fitness:prange). Fitness and form opens
 // actsview.js's sheet ([data-sheet=form]); your nights, Today's (todayview.js nightsView).
 import { C, G, DAY, P, S, TODAY, U, addDays, card, cardW, dayName, dayShort, dist, distNum, dur, fitnessSeries, formSaid, h, height, hm, icon, isSet, mondayOf, nightsFrom, nightsSeries, openSheet, plural, progActs, pushSheet, redraw, rh, rhythmOn, row, section, sheetW, signed, startOfDay, stat, store, svgOf, wide, Sheet } from "./x.js";
-import { nightsView } from "./todayview.js";
+import { openNights } from "./todayview.js";
 import { drawWithSegment, formView, openAct, shareView, uploadFilesView } from "./actsview.js";
 
 // ---- the module's handle: the ctx the entry gave the last view or opener ----
@@ -71,7 +71,7 @@ function progressView() {
   // your nights, the last two months, against your training (from your Apple Watch or Garmin, where they come in)
   const src = nightsFrom(), ns = src ? nightsSeries(60) : null, had = ns ? ns.filter((x) => x.hrv != null || x.rhr != null || x.sleep != null).length : 0;
   if (had >= 3) out.push(half(section(["Recovery", h("span.aside", { text: src === "apple" ? "Apple Watch" : "Garmin" })],
-    h("button.card.glass.p-nights", { type: "button", onclick: () => openSheet(nightsView, { sheet: "nights", tall: true }), "aria-label": "Your nights, in full" }, C.nightsChart(ns, { W: cardW(false, 0.5) })))));
+    h("button.card.glass.p-nights", { type: "button", onclick: e => openNights(e.currentTarget), "aria-label": "Your nights, in full" }, C.nightsChart(ns, { W: cardW(false, 0.5) })))));
   // your history, where there's most of a year of it: this year against last, the bests of all time, each year's peak
   if (Math.min(...acts.map((a) => a.start)) < addDays(TODAY, -300)) out.push(...historySection(acts, f));
   // what stands out
