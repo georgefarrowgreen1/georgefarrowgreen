@@ -1,6 +1,6 @@
 import { clock, h, pace } from "./ui.js";
 import { effortTraces } from "./workout-review-traces.js";
-import { TARGET_TOLERANCE } from "./workout-review.js";
+import { recordingTimeline, TARGET_TOLERANCE } from "./workout-review.js";
 
 const PAGE = 12;
 const NOTES_LIMIT = 600;
@@ -22,13 +22,12 @@ const alignmentNames = {
   mixed: "Estimated intervals by elapsed time and recorded distance.",
 };
 const reasons = {
-  "missing-workout": "Choose a workout to compare.",
   "invalid-plan": "Interval details are unavailable for this workout.",
   "unsupported-sport": "Interval comparisons are available for rides, runs and swims.",
   "sport-mismatch": "Choose a workout for the same sport as this activity.",
   "missing-recording": "There are no detailed recording samples for this activity.",
-  "invalid-recording": "The recording has no usable timestamps for a comparison.",
-  "recording-limit": "This recording is too long for an interval comparison.",
+  "invalid-recording": "The recorded samples have invalid timestamps.",
+  "recording-limit": "This recording is too long to analyse in workout review.",
 };
 
 function metricValue(metric, value, sport, useMetric) {
@@ -81,10 +80,12 @@ function pair(label, value) {
   return h("div", {}, h("dt", { text: label }), h("dd", { text: value }));
 }
 
-function comparisonPanel(comparison, { activity, recording, traceCache, useMetric, basis }) {
+function comparisonPanel(comparison, { activity, recording, timeline, traceCache, useMetric, basis }) {
   const { sport } = activity;
-  const card = h("section.fx-review-comparison-content", { "aria-label": "Workout comparison" });
-  const { intervals = [], metric, alignment, plannedSeconds, recordedSeconds, reason } = comparison;
+  const { intervals = [], metric, alignment, plannedSeconds, reason } = comparison || {};
+  const card = h("section.fx-review-comparison-content", { "aria-label": intervals.length ? "Workout comparison" : "Recorded activity" });
+  const recordedSeconds = intervals.length ? comparison.recordedSeconds
+    : timeline.reason ? null : timeline.last - timeline.first;
   const work = intervals.filter((step) => step.kind === "work" && step.target != null);
   const measured = work.filter((step) => step.status === "on-target" || outside(step));
   const matched = measured.filter((step) => step.status === "on-target").length;
@@ -96,9 +97,16 @@ function comparisonPanel(comparison, { activity, recording, traceCache, useMetri
   if (firstSample > 0 && Number.isFinite(recordedSeconds)) {
     card.append(h("p.fx-review-hint", { text: `Samples run from ${clock(firstSample)} to ${clock(firstSample + recordedSeconds)} elapsed.` }));
   }
+  if (!intervals.length) {
+    if (timeline.reason) {
+      card.append(h("p.fx-review-hint", { text: reasons[timeline.reason] }));
+    } else {
+      card.append(effortTraces(recording, sport, traceCache, null).el);
+    }
+    return card;
+  }
   if (reason) card.append(h("p.fx-review-hint", { text: reasons[reason] || "Interval comparisons are unavailable." }));
   const planned = Number.isFinite(plannedSeconds) ? `Planned time${alignment === "distance" || alignment === "mixed" ? " (estimated)" : ""} · ${clock(plannedSeconds)}.` : "";
-  if (!intervals.length) return card;
 
   const layout = h("div.fx-review-layout");
   const chooser = h("section.fx-review-picker.fx-review-pane", { "aria-label": "Intervals" });
@@ -227,7 +235,7 @@ export function workoutReviewView({
   let version = 0;
   let saved = blank();
   let conflict = null;
-  let comparison = null;
+  let comparison = null, displayedChoice, timeline;
   let missingOption;
   const active = () => el.isConnected && current();
   const pick = h("select.field", { "data-k": "review-workout", "aria-label": "Planned workout", onchange: selectionChanged },
@@ -251,10 +259,12 @@ export function workoutReviewView({
     h("label.fx-review-control", {}, h("span", { text: "How hard did it feel?" }), rating),
     h("label.fx-review-control", {}, h("span", { text: "Session notes" }), notes),
     save, status, retry, decisions);
-  el.append(h("div.fx-review-card.card.glass", {},
+  const planHint = h("p.fx-review-hint", { hidden: true });
+  const planPicker = h("div.fx-review-card.card.glass", {},
     h("h3", { text: "Planned vs. actual" }),
-    h("label.fx-review-control", {}, h("span", { text: "Planned workout" }), pick)),
-  compared, editable && reflection, proposed);
+    h("label.fx-review-control", {}, h("span", { text: "Planned workout" }), pick), planHint);
+  const body = h("div.fx-review-body", {}, planPicker, compared, editable && reflection, proposed);
+  el.append(body);
   setFields({ ...saved, workoutId: defaultWorkout?.id || null });
   drawComparison();
   drawButtons();
@@ -294,12 +304,25 @@ export function workoutReviewView({
 
   function drawComparison() {
     const selected = candidates.get(pick.value);
+    // A review read or save can finish while the rider is inspecting a sensor or interval.
+    const choice = selected || pick.value;
+    if (choice === displayedChoice) return;
+    displayedChoice = choice;
     comparison = selected ? compare(selected) : null;
     const basis = selected && typeof targetBasis === "function" ? targetBasis(selected) : targetBasis;
-    compared.replaceChildren(comparison ? comparisonPanel(comparison, { activity, recording, traceCache, useMetric, basis })
-      : h("p.fx-review-hint", { text: pick.value ? "The saved workout is unavailable. Choose a workout to compare."
-        : candidates.size ? "Choose the workout you intended to do to compare it with this recording."
-          : "No workouts for this activity’s sport are available." }));
+    const recordingOnly = !comparison?.intervals?.length;
+    if (recordingOnly) {
+      timeline ??= recordingTimeline(recording);
+      planHint.textContent = selected ? reasons[comparison?.reason] || "Interval comparisons are unavailable for this workout."
+        : pick.value ? "The saved workout is unavailable. Choose a workout to compare."
+          : candidates.size ? "Choose a workout to compare its targets with this recording."
+            : "No workouts for this activity’s sport are available.";
+      planPicker.before(compared);
+    } else {
+      planPicker.after(compared);
+    }
+    planHint.hidden = !recordingOnly;
+    compared.replaceChildren(comparisonPanel(comparison, { activity, recording, timeline, traceCache, useMetric, basis }));
   }
 
   function drawSuggestion() {

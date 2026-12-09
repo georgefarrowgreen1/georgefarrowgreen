@@ -7,6 +7,7 @@
   --review-heart:light-dark(#7348a7,#c7a7fa);
   --review-cadence:light-dark(#176f65,#79d7c4);
 }
+.fx-review-body {display:grid;gap:12px;min-width:0}
 .fx-review .fx-review-card, .fx-review .fx-review-pane {
   display:grid; gap:10px; min-width:0; padding:16px; margin:0;
   color:var(--review-ink); background:var(--glass,var(--ifl-surface));
@@ -64,6 +65,13 @@
 .fx-review-lane-head {font-size:13px}
 .fx-review-lane-head strong::before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px;background:var(--sensor)}
 .fx-review-lane-value {font-variant-numeric:tabular-nums;color:var(--sensor);font-weight:600}
+.fx-review-lane-head:has(.fx-review-coverage) .fx-review-lane-value {margin-inline-start:auto}
+.fx-review-coverage {color:var(--review-muted);font-size:12px;font-variant-numeric:tabular-nums}
+.fx-review-cursor {stroke:var(--review-ink);stroke-width:1.25;vector-effect:non-scaling-stroke}
+.fx-review-scrubber {padding-top:9px;border-top:1px solid var(--review-line);color:var(--review-muted)}
+.fx-review-scrubber [data-k=review-inspect-time] {font-variant-numeric:tabular-nums}
+.fx-review-scrubber input {display:block;width:100%;height:44px;margin:0;accent-color:var(--review-coral)}
+.fx-review-scrubber input:focus-visible {outline:2px solid var(--review-coral);outline-offset:2px;border-radius:6px}
 .fx-review-wave {display:block;width:100%;height:54px;margin-top:5px;touch-action:pan-y;cursor:pointer}
 .fx-review-wave path {vector-effect:non-scaling-stroke;fill:none}
 .fx-review-gridlines {stroke:var(--review-line);stroke-dasharray:2 4}
@@ -71,8 +79,15 @@
 .fx-review-line {stroke:var(--sensor);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .fx-review-axis {display:flex;justify-content:space-between;font-size:11px;color:var(--review-muted);font-variant-numeric:tabular-nums}
 @container (min-width:660px) {
+  .fx-review-body:has(.fx-review-scrubber) {
+    grid-template-columns:minmax(0,1.65fr) minmax(235px,1fr);
+    grid-template-rows:auto auto 1fr;
+    align-items:start;
+  }
+  .fx-review-body:has(.fx-review-scrubber) > .fx-review-comparison {grid-column:1;grid-row:1 / span 3}
+  .fx-review-body:has(.fx-review-scrubber) > :is(.fx-review-card,.fx-review-suggestion) {grid-column:2}
   .fx-review-layout {grid-template-columns:minmax(0,1.6fr) minmax(240px,1fr);grid-template-rows:auto 1fr}
-  .fx-review-plots {grid-row:1 / span 2;grid-column:1}
+  .fx-review-layout > .fx-review-plots {grid-row:1 / span 2;grid-column:1}
   .fx-review-picker,.fx-review-readout {grid-column:2}
   .fx-review-picker {grid-row:1}
   .fx-review .fx-review-intervals {grid-template-columns:1fr}
@@ -89,8 +104,8 @@
 }
 @container (max-width:659px) {
   .fx-review .fx-review-summary {grid-template-columns:repeat(auto-fit,minmax(min(100%,75px),1fr))}
-  .fx-review:has(.fx-review-layout) > .fx-review-card:first-child {gap:6px;padding-block:11px}
-  .fx-review:has(.fx-review-layout) > .fx-review-card:first-child .fx-review-control > span {
+  .fx-review-body:has(.fx-review-layout) > .fx-review-card:first-child {gap:6px;padding-block:11px}
+  .fx-review-body:has(.fx-review-layout) > .fx-review-card:first-child .fx-review-control > span {
     position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
   }
 }

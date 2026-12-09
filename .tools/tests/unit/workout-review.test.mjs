@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reviewWorkout, reviewChannelAverage, reviewChannelTrace } from "../../../fitness/workout-review.js";
+import { adjacentReviewTime, reviewWorkout, reviewChannelAverage, reviewChannelTrace, reviewSampleAt } from "../../../fitness/workout-review.js";
 
 const stepped = (kind, secs, from) => ({ name: kind, kind, secs, from });
 const record = (sport, t, channels) => ({ sport, s: { t, ...channels } });
@@ -148,6 +148,33 @@ test("sensor coverage clips irregularly spaced samples and excludes recording ga
   assert.equal(measured.coverage, 32);
   assert.equal(measured.average, (140 + 150 * 6 + 160) / 8);
   assert.deepEqual(reviewChannelAverage(samples, "cad", span), { average: null, coverage: null });
+});
+
+test("inspection returns the nearest original observation for all sensors and keeps real zeros", () => {
+  const s = { t: new Float64Array([10, 12.5, 18]), pwr: [0, 447, 230], hr: [0, 155, null], cad: [0, 99, 91] };
+  assert.deepEqual(reviewSampleAt(s, 10), { time: 10, pwr: 0, hr: null, cad: 0 });
+  assert.deepEqual(reviewSampleAt(s, 13), { time: 12.5, pwr: 447, hr: 155, cad: 99 });
+  assert.deepEqual(reviewSampleAt(s, 18), { time: 18, pwr: 230, hr: null, cad: 91 });
+  assert.equal(reviewSampleAt(s, 11.25).time, 10);
+});
+
+test("inspection does not extrapolate or bridge a recording gap, and its endpoints remain selectable", () => {
+  const s = { t: [10, 11, 40, 41], pwr: [201, 202, 203, 204] };
+  for (const time of [0, 9.99, 11.01, 24, 39.99, 41.01, Infinity, NaN]) assert.equal(reviewSampleAt(s, time), null);
+  assert.deepEqual(reviewSampleAt(s, 11), { time: 11, pwr: 202, hr: null, cad: null });
+  assert.equal(reviewSampleAt(s, 40).time, 40);
+  assert.equal(reviewSampleAt({ t: new Float64Array(500_001) }, 0), null);
+});
+
+test("inspection steps through original fractional timestamps in either direction, including around gaps", () => {
+  const time = new Float64Array([10, 10.25, 10.75, 40.25]);
+  assert.equal(adjacentReviewTime(time, 10, true), 10.25);
+  assert.equal(adjacentReviewTime(time, 10.25, true), 10.75);
+  assert.equal(adjacentReviewTime(time, 10.75, false), 10.25);
+  assert.equal(adjacentReviewTime(time, 20, true), 40.25);
+  assert.equal(adjacentReviewTime(time, 20, false), 10.75);
+  assert.equal(adjacentReviewTime(time, 40.25, true), 40.25);
+  assert.equal(adjacentReviewTime(time, 10, false), 10);
 });
 
 test("downsampled traces bound rendering work and preserve short peaks and coasting", () => {

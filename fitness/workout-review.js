@@ -30,7 +30,7 @@ function planSteps(workout) {
     || (!positive(step.secs) && positive(step.metres) && step.metres <= 1e6)) ? steps : null;
 }
 
-function traceOf(recording) {
+export function recordingTimeline(recording) {
   const samples = recording?.s;
   const time = samples?.t;
   if ((!Array.isArray(time) && !ArrayBuffer.isView(time)) || !Number.isSafeInteger(time.length) || time.length < 2) {
@@ -148,7 +148,7 @@ function intervalStatus({ actual, measuredSeconds, recordedSeconds, target, part
 // Pace targets and observations are returned as speeds for the UI formatter.
 export function reviewWorkout(workout, recording, { ftp, thresholdSpeed } = {}) {
   const metric = workout?.sport === "ride" ? "power" : ["run", "swim"].includes(workout?.sport) ? "pace" : null;
-  const trace = traceOf(recording);
+  const trace = recordingTimeline(recording);
   const recordedSeconds = trace.reason ? null : trace.last - trace.first;
   const empty = (reason) => ({ metric, alignment: null, plannedSeconds: null, recordedSeconds, reason, intervals: [] });
   if (workout?.sport && recording?.sport && recording.sport !== workout.sport) return empty("sport-mismatch");
@@ -252,6 +252,33 @@ export function reviewChannelTrace(samples, key, columns = 500) {
 
 function validSensor(key, value) {
   return key === "hr" ? positive(value) : nonnegative(value);
+}
+
+// The trace builder validates the timeline once. Scrubbing then needs only a
+// binary search in the original samples, even when the chart is downsampled.
+export function reviewSampleAt(samples, elapsed) {
+  const time = samples?.t;
+  if (!Number.isFinite(elapsed) || !time || time.length < 2 || time.length > MAX_SAMPLES
+      || elapsed < time[0] || elapsed > time[time.length - 1]) return null;
+  let i = lowerBound(time, elapsed);
+  if (time[i] !== elapsed) {
+    if (i === 0 || i >= time.length || time[i] - time[i - 1] > MAX_GAP) return null;
+    if (elapsed - time[i - 1] <= time[i] - elapsed) i--;
+  }
+  const sample = { time: time[i] };
+  for (const key of ["pwr", "hr", "cad"]) {
+    const value = samples[key]?.[i];
+    sample[key] = validSensor(key, value) ? value : null;
+  }
+  return sample;
+}
+
+// Use strictly earlier/later timestamps so a keyboard user can reach every
+// observation, including multiple samples in the same second.
+export function adjacentReviewTime(time, elapsed, forward) {
+  const i = lowerBound(time, elapsed);
+  const next = forward ? i + Number(time[i] === elapsed) : i - 1;
+  return time[Math.min(time.length - 1, Math.max(0, next))];
 }
 
 export function reviewChannelAverage(samples, key, interval) {
