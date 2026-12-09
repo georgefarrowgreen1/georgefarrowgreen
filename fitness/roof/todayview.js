@@ -1,4 +1,4 @@
-import { trainingCalendar, workoutProfile, dayAction } from "../today-layout.js";
+import { trainingCalendar, workoutProfile, dayAction, cancelDayReview } from "../today-layout.js";
 // Fitness's Today under the roof (One roof stage 2, §4.3, BI2, BI5): a port of fitness/today.js, its names kept, its
 // `from "./app.js"` now `from "./x.js"`; the plan's and Activities' sheets through ctx.open (§4.7's table: lazy files),
 // Rhythm's intro and the device line ported here (plan.js rhythmIntro, dlFor) so the first paint needs no lazy file.
@@ -7,9 +7,9 @@ import { trainingCalendar, workoutProfile, dayAction } from "../today-layout.js"
 // The week grid's day drag (.gday[draggable], ≥ 980 px) is a move between days, never an upload (S2-D12: fitness.js's
 // drop takes Files only); the drag's class sits on the module's screen, not the page's body.
 import * as TC from "../todaycalc.js";
-import { A, BT, C, DAY, isSet, resum, setNumber, wellByDay, nightsFrom, nightsSeries, sheetW, E, G, M, P, R, S, SPORTS, Sheet, TODAY, U, actsOn, addDays, card, cardW,
-  closeSheet, dayLong, dayName, dayShort, dist, dur, fitnessSeries, formSaid, h, icon, keep, lightNow, load, mapCredit, measure, mondayOf, morph, myPlan, openSheet, paceFor, perSecond, plan, planStart, plannedOn, plural, redraw, rh, rhDay, rhythmOn, routeOf, row, section, sheetEl, signed,
-  sportIcon, startOfDay, sumOf, svgOf, toast, weeks, wkById, zoneOf, store, mapsAlways, wide, signedOutHere,
+import { A, BT, C, DAY, isSet, resum, setNumber, wellByDay, nightsFrom, nightsSeries, E, G, M, P, R, S, SPORTS, TODAY, U, actsOn, addDays, card, cardW,
+  closeSheet, dayName, dayShort, dist, dur, fitnessSeries, formSaid, h, icon, keep, lightNow, load, mapCredit, measure, mondayOf, morph, myPlan, openSheet, paceFor, perSecond, plan, planStart, plannedOn, plural, redraw, rh, rhDay, rhythmOn, routeOf, row, section, sheetEl, signed,
+  sportIcon, startOfDay, sumOf, svgOf, timeOf, toast, weeks, wkById, zoneOf, store, mapsAlways, wide, signedOutHere,
   dayChanges, dayStamp, progActs, rollAvg, sessionOf, effortsOf, effortFigs, setAsk } from "./x.js";
 import { offerCards, undoToday } from "./offers.js";
 import { withOffer, withLine, withChip } from "../invites.js";
@@ -85,7 +85,7 @@ function weekGrid(sel) {
     const done = rides.length > 0, missed = !done && !!id && d < TODAY;
     const title = done ? rides[0].name : w ? w.name : id === "event" ? "Event" : unplanned(d) || d < beganOn() ? "Not scheduled" : "Rest";
     const duration = done ? rides.reduce((n,a) => n + (sumOf(a)?.moving || 0), 0) : w ? measure(w, paceFor(w.sport)).secs : 0;
-    return { id, title, done, missed, duration:duration ? dur(duration) : "",
+    return { key:dayStamp(d), id, title, done, missed, duration:duration ? dur(duration) : "",
       shape:w && !done ? h("span.mini", {}, C.profile(w, {mini:true, pace:paceFor(w.sport)})) : null };
   };
   const dragProps = (d, info) => {
@@ -105,7 +105,7 @@ function weekGrid(sel) {
   const time = rideTimeOn(sel);
   return trainingCalendar({ selected:sel, today:TODAY, compact:!wide(), state:S, select:lookAt, describe, dragProps,
     minutes:rhythmOn() ? (S.rhythm.days || R.DEFAULTS.days)[(new Date(sel).getDay()+6)%7] : null,
-    time:time && hhmm(time.start) + "–" + hhmm(time.stop) });
+    time:time && timeOf(time.start) + "–" + timeOf(time.stop) });
 }
 // A day that isn't today: ridden (as Today has it), missed, rest, or what's planned, with its shape, why, and ways to
 // change it
@@ -204,8 +204,6 @@ function planRows() {
     prefs && row({ icon: "medal", tint: "green", title: "Riding towards", sub: prefs.event?.date >= TODAY ? `${prefs.event.name || R.EVENTS[prefs.event.kind].name}, ${new Date(prefs.event.date).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}` : "Nothing in particular: a sportive, a race or a time trial?", onclick: () => ctx.open.rhythmSetup("event") }),
     row({ icon: "list", tint: "indigo", title: "Workouts", sub: S.mine.length ? `The library, and ${plural(S.mine.length, "of your own", "of your own")}` : "The library, to ride any day", onclick: () => ctx.open.workouts() })));
 }
-// a length of time as a clock has it: 1:30
-const hmOf = (s) => { const m = Math.round((s || 0) / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`; };
 // a section of Today: its title over it, as a heading, and what's said beside it
 const todaySection = (title, aside, ...kids) => h("section.section.t-sec", {}, h("h3", {}, title, aside && h("span.aside", { text: aside })), ...kids);
 
@@ -250,7 +248,7 @@ function sessionCard(w, id, done, day, extras) {
     return h("div.card.hero.glass.session.done", {},
       heroTop(h("span.sport.ok", {}, h("i.s-" + a.sport, {}, icon("check", 14, 3)), "Completed " + (SPORTS[a.sport]?.name || "activity").toLowerCase()), a.name || pl?.name || "Activity", null),
       s && h("div.hero-figs.training-metrics", {}, fig("Duration", dur(s.moving ?? s.secs ?? 0)), Number.isFinite(s.dist) ? fig("Distance", dist(s.dist)) : null, third),
-      dayAction("Review workout", day, e => ctx.open.review(a, e.currentTarget, a.workout)));
+      dayAction("Review workout", day, button => ctx.open.review(a, button, a.workout), ctx, JSON.stringify([S.me?.id, day, a.id, a.workout])));
 
   }
   if (id === "event") {
@@ -332,8 +330,6 @@ export function sendableToday() {
 // ---- Ride At: the time of day you'll ride today, kept with your account (functions/_fittimes.js: PUT and DELETE
 // /api/fitness/time), so InFlite Today plans the day around it (the weather you'll ride in, your calls, messages held
 // while you ride). One Today set (Ride Then, or moved clear of a call) says so; one set here replaces it ----
-const pad2 = (n) => String(n).padStart(2, "0");
-const hhmm = (t) => { const d = new Date(t); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 const phoneTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (_) { return "UTC"; } };
 // (a day's ride time, as the account has it: GET me's times, by this phone's day key), or null
 const rideTimeOn = (day) => (S.times || []).find((x) => x.day === dayStamp(day)) || null;
@@ -343,8 +339,8 @@ function rideAtRow(w) {
   const t = rideTimeOn(TODAY);
   if (!t && w?.sport !== "ride") return null;
   return h("div.ride-at", {}, h("span.ic.blue", {}, icon("today", 16, 2.2)),
-    h("span.tx", {}, h("b", { text: t ? `Ride at ${hhmm(t.start)}${t.source !== "set" ? " · from Today" : ""}` : "Ride at a time" }),
-      h("small", { text: t ? `Till ${hhmm(t.stop)}. Today plans your day around it.` : "Set one, and Today plans your day around it." })),
+    h("span.tx", {}, h("b", { text: t ? `Ride at ${timeOf(t.start)}${t.source !== "set" ? " · from Today" : ""}` : "Ride at a time" }),
+      h("small", { text: t ? `Till ${timeOf(t.stop)}. Today plans your day around it.` : "Set one, and Today plans your day around it." })),
     h("button.pill.small", { type: "button", onclick: () => openSheet(() => rideAtView(w), { sheet: "ride-at" }) }, t ? "Change" : "Ride At"));
 }
 // Workspace scheduling uses this same confirmation sheet and validated time transport.
@@ -359,7 +355,7 @@ const nextFive = (t) => Math.ceil(t / 300e3) * 300e3;
 function rideAtView(w) {
   const t = rideTimeOn(TODAY), secs = w ? measure(w, paceFor(w.sport)).secs : t ? (t.stop - t.start) / 1000 : 3600;
   const best = !t && w ? bestOf(w) : null, first = t ? t.start : best && best.start > Date.now() ? best.start : nextFive(Date.now() + 3600e3);
-  const input = h("input.field.ride-at-time", { type: "time", step: 300, value: hhmm(first), "aria-label": "Starting at" });
+  const input = h("input.field.ride-at-time", { type: "time", step: 300, value: timeOf(first), "aria-label": "Starting at" });
   const set = async (btn) => {
     const [hh, mm] = String(input.value).split(":").map(Number);
     if (!Number.isFinite(hh) || !Number.isFinite(mm)) return toast("Choose a time.", true);
@@ -369,7 +365,7 @@ function rideAtView(w) {
     try {
       const r = await A.setTime({ day: dayStamp(TODAY), start, stop: start + len, tz: phoneTz() });
       S.times = [...(S.times || []).filter((x) => x.day !== r.time.day), r.time];
-      closeSheet(); toast(`Ride at ${hhmm(start)}`); redraw();
+      closeSheet(); toast(`Ride at ${timeOf(start)}`); redraw();
     } catch (e) { btn.disabled = false; if (e.status === 401) return signedOutHere(); toast(e.message, true); }
   };
   const clear = async (btn) => {
@@ -385,7 +381,7 @@ function rideAtView(w) {
   return { title: "Ride At", body: [
     h("div.sheet-top", {}, h("h1", { text: "Ride At" }), h("div.sub", { text: w ? `${w.name} · ${dur(secs)}` : "Today’s ride" })),
     section(null, h("div.group", {}, h("label.row.plain", {}, h("span.tx", {}, h("b", { text: "Starting at" }), t && t.source !== "set" ? h("small", { text: "Set by Today" }) : null), input))),
-    best && h("p.foot", { text: `Best time today: ${hhmm(best.start)} to ${hhmm(best.end)}.` }),
+    best && h("p.foot", { text: `Best time today: ${timeOf(best.start)} to ${timeOf(best.end)}.` }),
     h("p.foot", { text: "InFlite Today plans your day around it: the weather you’ll ride in, your calls, and messages held while you ride." }),
     setBtn, clearBtn] };
 }
@@ -764,9 +760,9 @@ export function view(el, ctx) {
     },
     // (on screen again with nothing new: listening again, the day left as it was drawn)
     resume() { if (todayMap?.failed) { todayMap = null; on = true; listen(); this.draw(); return; } on = true; listen(); },
-    hide() { on = false; unlisten(); dragDone(); },
+    hide() { on = false; cancelDayReview(ctx); unlisten(); dragDone(); },
     destroy() {
-      unlisten();
+      cancelDayReview(ctx); unlisten();
       setAsk(null); todayMap?.g?.remove?.(); todayMap = null; effortsSeen.clear(); el.replaceChildren(); use(null); on = false;
     },
   };

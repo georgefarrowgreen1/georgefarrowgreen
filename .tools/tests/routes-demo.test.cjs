@@ -89,7 +89,10 @@ test('Fitness’s actual module opens live Routes and shows an account route ben
   await page.getByRole('button',{name:'Save planned route',exact:true}).click();await page.getByText('Route saved to your account.',{exact:true}).waitFor();await page.getByRole('button',{name:'Open Fitness Today',exact:true}).click();
   await page.locator('[data-sec="today"] [data-k="route-plan"]').waitFor();
   assert.match(await page.locator('[data-sec="today"] [data-k="route-plan"]').innerText(),/Recommended loop/);
-  assert.equal(await page.locator('[data-sec="today"] [data-k="daycard"] + [data-k="route-plan"]').count(),1,'the route belongs beneath the planned workout');
+  const today = page.locator('[data-sec="today"]');
+  const workout = await today.locator('[data-k="daycard"]').boundingBox();
+  const route = await today.locator('[data-k="route-plan"]').boundingBox();
+  assert.ok(workout && route && route.y >= workout.y + workout.height - 1, 'the saved route is visible beneath the selected workout');
   assert.deepEqual(await page.evaluate(()=>({dirty:__routeCore.S.dirty.size,activities:__routeCore.S.acts.length})),{dirty:0,activities:0});
   await save(page,'integrated-fitness-today');await page.evaluate(()=>__fitnessModule.unmount());assert.deepEqual(errors,[]);
  }finally{await context.close();}

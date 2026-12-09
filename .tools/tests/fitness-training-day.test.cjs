@@ -5,7 +5,7 @@ const { resolve } = require('node:path');
 const { chromium } = require('playwright');
 
 const root = resolve(__dirname, '../..');
-for (const width of [390, 1280]) test(`Training day links the plan, rest days and recorded workout review at ${width}px`, async () => {
+for (const [width, change] of [[390,'redraw'], [1280,'redraw'], [390,'day'], [1280,'account']]) test(`Training day opens the matching workout after a slow load or cancels after navigation (${change}, ${width}px)`, async () => {
   const { serveKit, KIT } = await import('./roofkit/serve.mjs');
   const { meAnswer, rideFit, routeFitness } = await import('./mocks/fitnessmock.mjs');
   const { addDays, startOfDay, mondayOf } = await import('../../fitness/workouts.js');
@@ -53,8 +53,35 @@ for (const width of [390, 1280]) test(`Training day links the plan, rest days an
     if (ridden < mondayOf(today)) await calendar.getByRole('button',{name:'The week before'}).click();
     await calendar.locator('[data-day="'+dayKey(ridden)+'"]').click();
     await hero.getByRole('heading',{name:'Quayside ride'}).waitFor();
-    await hero.getByRole('button',{name:'Review workout'}).click();
-    await page.locator('dialog[open][data-sheet=workout-review]').waitFor();
+    // Pause the review module while Fitness refreshes the screen, just as a FIT
+    // completing its background interval analysis can do on a slow connection.
+    let requested, release;
+    const started = new Promise(resolve => { requested = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    await context.route('**/fitness/workout-review-entry.js*', async route => {
+      requested(); await gate; await route.fallback();
+    });
+    const action = hero.getByRole('button',{name:'Review workout'});
+    const originalButton = await action.elementHandle();
+    const originalCard = await hero.elementHandle();
+    await action.click();
+    await started;
+    if (change === 'day') {
+      await calendar.locator('[data-day="'+dayKey(today)+'"]').click();
+    } else {
+      await page.evaluate(async change => {
+        const {S,emit} = await import('/fitness/roof/core.js');
+        if (change === 'account') S.me = {...S.me, id:'other-athlete'};
+        emit('acts');
+      }, change);
+    }
+    await page.waitForFunction(card => !card.isConnected,originalCard);
+    assert.equal(await originalButton.evaluate(button => button.isConnected),change === 'redraw');
+    release();
+    await page.waitForFunction(button => !button.disabled,originalButton);
+    const review = page.locator('dialog[open][data-sheet=workout-review]');
+    if (change === 'redraw') await review.waitFor();
+    else assert.equal(await review.count(),0,'a stale request must not open a different day or account');
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 });
