@@ -233,3 +233,65 @@ for (const standalone of [false, true]) {
     assert.equal(access.modelLoads, 3);
   });
 }
+
+for (const standalone of [false, true]) {
+  test(`course wind changes the power plan in ${standalone ? 'desktop standalone' : 'phone embedded'} Fitness`, async t => {
+    const { page, errors } = await openFitness(t, standalone);
+    if (standalone) await page.setViewportSize({width:1280, height:900});
+    const requests = [];
+    let unavailable = false;
+    await page.route('**/api/fitness/time-trial/wind', async route => {
+      const req = route.request();
+      assert.equal(req.method(), 'POST');
+      const { points, start, ...extra } = req.postDataJSON();
+      assert.deepEqual(extra, {});
+      assert.deepEqual(points, [[1.22, 52.8], [1.22, 52.87], [1.22, 52.8]]);
+      const t = Math.floor(start / 3600000) * 3600000;
+      const rows = Array.from({length:4}, (_, i) => ({t:t+i*3600000, speed:18, from:0}));
+      requests.push(start);
+      await route.fulfill(unavailable ? {status:503,json:{error:'The wind forecast is unavailable. Retry or choose still air.'}} :
+        {json:{start, stations:[rows,rows,rows]}});
+    });
+    await page.getByRole('button', {name:'Time trial',exact:true}).click();
+    await page.getByLabel('Upload GPX route').setInputFiles(courseFile());
+    const finish = page.locator('.tt-time'), calm = await finish.innerText();
+    const mode = page.getByRole('combobox',{name:'Wind conditions'});
+    const generate = page.getByRole('button',{name:'Generate power plan',exact:true});
+    assert.equal(requests.length, 0);
+    await mode.selectOption('forecast');
+    assert.equal(await finish.count(), 0);
+    await page.getByLabel('Race start', {exact:true}).waitFor();
+    await generate.click();
+    const forecast = page.locator('.tt-wind-summary');
+    await forecast.waitFor();
+    assert.ok((await forecast.innerText()).includes('Still-air finish ' + calm));
+    assert.notEqual(await finish.innerText(), calm);
+    const remaining = page.getByRole('button',{name:/Show remaining splits/});
+    if (await remaining.isVisible()) await remaining.click();
+    const splits = page.getByRole('table',{name:'Race splits'});
+    assert.match(await splits.innerText(), /Headwind/);
+    assert.match(await splits.innerText(), /Tailwind/);
+    assert.match(await splits.innerText(), standalone ? /mph/ : /km\/h/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+    if (process.env.FITNESS_WIND_SHOTS) {
+      await page.locator('.tt-finish .k').evaluate(el => el.scrollIntoView({block:'start'}));
+      await page.screenshot({path:resolve(process.env.FITNESS_WIND_SHOTS, standalone ? 'desktop.png' : 'phone.png')});
+    }
+    const downloading = page.waitForEvent('download');
+    await page.getByRole('button',{name:'Download splits'}).click();
+    const csv = readFileSync(await (await downloading).path(), 'utf8');
+    assert.match(csv.split('\r\n')[0], /headwind_kmh,crosswind_kmh$/);
+    assert.ok(csv.includes(',-18.0,0.0'));
+    unavailable = true;
+    await generate.click();
+    await page.getByRole('alert').filter({visible:true}).waitFor();
+    assert.equal(await finish.count(), 0);
+    assert.equal(requests.length, 2);
+    await mode.selectOption('still');
+    await generate.click();
+    assert.equal(await finish.innerText(), calm);
+    assert.equal(await forecast.count(), 0);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(errors, []);
+  });
+}

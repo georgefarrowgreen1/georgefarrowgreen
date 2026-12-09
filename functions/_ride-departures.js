@@ -1,3 +1,4 @@
+import { routePoint } from "../fitness/route-sampling.js";
 import { estimate, geometry } from "../fitness/routes-geometry.js";
 import { hoursAt } from "./_fitwx.js";
 import { warningsAt } from "./_wxwarn.js";
@@ -7,18 +8,6 @@ const maxOf = values => {
   const known = values.filter(Number.isFinite);
   return known.length ? Math.max(...known) : null;
 };
-
-function routePoint(track, fraction) {
-  const { coords, distances, metres } = track;
-  if (fraction === 0) return coords[0];
-  if (fraction === 1) return coords.at(-1);
-  const target = metres * fraction;
-  const index = distances.findIndex(distance => distance >= target);
-  const [fromLon, fromLat] = coords[index - 1], [toLon, toLat] = coords[index];
-  const step = (target - distances[index - 1]) / (distances[index] - distances[index - 1]);
-  const deltaLon = (toLon - fromLon + 540) % 360 - 180;
-  return [(fromLon + deltaLon * step + 540) % 360 - 180, fromLat + (toLat - fromLat) * step];
-}
 
 // Today offers four nearby starts. Hive searches the full route day against
 // a Calendar and a return deadline, reusing the same hourly weather samples.

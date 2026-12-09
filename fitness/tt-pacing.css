@@ -88,3 +88,10 @@
 @media (max-width: 340px) {
   .tt-planner .tt-fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+.tt-planner .tt-wind-setup { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.tt-planner .tt-wind-setup .tt-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); margin-bottom: 0; }
+.tt-planner .tt-wind-setup .tt-sub { margin-top: 8px; }
+.tt-planner .tt-wind-summary { margin-top: 14px; border-inline-start: 2px solid var(--tint); padding-inline-start: 10px; }
+.tt-planner .tt-wind-summary p { margin: 3px 0; font-size: 14px; }
+.tt-planner .tt-wind-summary small { color: var(--text-2); }

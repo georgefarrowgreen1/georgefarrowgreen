@@ -151,3 +151,52 @@ test('a prediction requires a usable course and valid rider inputs', () => {
     assert.throws(() => planTimeTrial(valid, options));
   }
 });
+
+const start = Date.UTC(2026, 11, 10, 9);
+const straight = [point(0, 0), point(8000, 0)];
+const outBack = [...straight, straight[0]];
+const hours = (speed, from) => Array.from({ length: 4 }, (_, i) => ({ t: start + i * 3600000, speed, from }));
+function forecastPlan(route, weather, at = start) {
+  return planTimeTrial(route, { ...rider, wind: { start: at, stations: weather } });
+}
+
+test('wind from the east raises outbound power and reverses on the return under the same effort limits', () => {
+  const east = hours(20, 90);
+  const plan = forecastPlan(outBack, [east, east, east]);
+  checkSplits(plan);
+  const first = plan.segments[0], last = plan.segments.at(-1);
+  close(first.headKph, 20, 0.1, 'outbound headwind');
+  close(last.headKph, -20, 0.1, 'return tailwind');
+  assert.ok(first.targetWatts > last.targetWatts && first.speedKph < last.speedKph);
+  assert.ok(plan.wind.lowS < plan.timeS && plan.wind.highS > plan.timeS);
+  assert.equal(plan.wind.stillTimeS, planTimeTrial(outBack, rider).timeS);
+});
+
+test('pure crosswind adds drag and zero wind needs no direction', () => {
+  const north = hours(25, 0), calm = hours(0, null);
+  const baseline = planTimeTrial(straight, rider);
+  const a = forecastPlan(straight, [calm, calm, calm]), b = forecastPlan(straight, [north, north, north]);
+  close(a.timeS, baseline.timeS, 0.01, 'calm forecast');
+  assert.equal(a.wind.lowS, a.wind.highS);
+  assert.ok(b.timeS > baseline.timeS);
+  assert.ok(b.segments.every(s => Math.abs(s.headKph) < 0.1 && s.crossKph > 24));
+});
+
+test('wind is interpolated by travelled distance and arrival hour using compass vectors', () => {
+  const west = hours(18, 270), east = hours(18, 90);
+  const varied = forecastPlan(straight, [east, west, west]);
+  assert.ok(varied.segments[0].headKph > 0 && varied.segments.at(-1).headKph < 0);
+  const turning = hours(24, 350);
+  turning[1].from = 10;
+  const northCourse = [[0, 0], [0, 0.08]];
+  const hourly = forecastPlan(northCourse, [turning, turning, turning], start + 30 * 60000);
+  assert.ok(hourly.segments.every(s => s.headKph > 23 && s.crossKph < 3));
+  const early = [east[0], ...west.slice(1)], later = forecastPlan(straight, [early, early, early], start + 3600000);
+  assert.ok(later.segments.every(s => s.headKph < -17));
+});
+
+test('missing wind direction, missing hours and ends outside coverage never turn into a still-air estimate', () => {
+  const unknown = hours(16, null), one = hours(12, 0).slice(0, 1);
+  assert.throws(() => forecastPlan(straight, [unknown, unknown, unknown]), /missing/i);
+  assert.throws(() => forecastPlan(straight, [one, one, one], start + 59 * 60000), /missing/i);
+});

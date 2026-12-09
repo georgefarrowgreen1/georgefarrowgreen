@@ -1,3 +1,5 @@
+import { geometry } from "./routes-geometry.js";
+import { routePoint } from "./route-sampling.js";
 import { clock, h, icon } from "./ui.js";
 
 const LB_PER_KG = 2.20462262185;
@@ -64,6 +66,14 @@ function powerProfile(plan, metric) {
     svg, h("div.tt-axis", {}, h("span", { text: "Start" }), h("span", { text: courseDistance(plan.distanceM, metric) })));
 }
 
+function splitWind(split, metric) {
+  if (split.headKph == null) return "";
+  const factor = metric ? 1 : 1 / 1.609344, unit = metric ? "km/h" : "mph";
+  const head = Math.round(Math.abs(split.headKph) * factor), cross = Math.round(split.crossKph * factor);
+  return [head && `${split.headKph > 0 ? "Headwind" : "Tailwind"} ${head} ${unit}`,
+    cross && `Crosswind ${cross} ${unit}`].filter(Boolean).join(" · ") || "Calm";
+}
+
 function splitTable(splits, metric, current) {
   const unit = metric ? "km" : "mi";
   const column = name => h("th", { scope: "col", text: name });
@@ -77,9 +87,11 @@ function splitTable(splits, metric, current) {
     if (!current() || !download.isConnected) return;
     const divisor = metric ? 1000 : M_PER_MILE;
     const rows = [[`start_${unit}`, `end_${unit}`, "target_watts", "elapsed_seconds"]];
+    const wind = splits[0]?.headKph != null;
+    if (wind) rows[0].push("headwind_kmh", "crosswind_kmh");
     for (const split of splits) rows.push([
       (split.startM / divisor).toFixed(3), (split.endM / divisor).toFixed(3),
-      split.targetWatts, Math.round(split.elapsedS)
+      split.targetWatts, Math.round(split.elapsedS), ...(wind ? [split.headKph.toFixed(1), split.crossKph.toFixed(1)] : [])
     ]);
     const csv = rows.map(row => row.join(",")).join("\r\n") + "\r\n";
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -96,7 +108,8 @@ function splitTable(splits, metric, current) {
       const grade = split.gradePct.toFixed(1);
       body.append(h("tr", {},
         h("th", { scope: "row" }, h("span", { text: `${mark(split.startM)}–${mark(split.endM)}` }),
-          h("small", { text: `${Number(grade) > 0 ? "+" : ""}${Number(grade) || 0}% grade` })),
+          h("small", { text: `${Number(grade) > 0 ? "+" : ""}${Number(grade) || 0}% grade` }),
+          split.headKph != null && h("small", { text: splitWind(split, metric) })),
         h("td.tt-watts", { text: `${split.targetWatts} W` }), h("td", { text: clock(split.elapsedS) })));
     }
     shown = Math.min(shown + count, splits.length);
@@ -122,18 +135,23 @@ function renderPlan(plan, route, metric, cda, current) {
   const gainCopy = gain > 0 ? `Estimated gain of ${gain < 60 ? `${gain} s` : clock(gain)} over steady pacing at ${plan.evenWatts} W (${clock(plan.evenTimeS)}).`
     : `Steady pacing at ${plan.evenWatts} W gives the same estimated time.`;
   const elevation = {
-    flat: "Too few elevation points. This estimate assumes a flat course and gives a level-road power target.",
+    flat: "Too few elevation points. This estimate assumes a flat course.",
     partial: "Some elevations are missing. The model interpolates between known heights and assumes level ground beyond them."
   }[plan.elevationMode];
   const summary = h("section.card.glass.tt-finish", {}, heading, h("strong.tt-time", { text: clock(plan.timeS) }),
     h("p.tt-sub", { text: `${route.name} · ${courseDistance(plan.distanceM, metric, 2)}` }),
     h("dl.tt-stats", {}, stat("Average power", `${Math.round(plan.averageWatts)} W`),
       stat("Average speed", `${avgSpeed.toFixed(1)} ${metric ? "km/h" : "mph"}`)),
+    plan.wind && h("div.tt-wind-summary", {},
+      h("p", {}, h("strong", { text: "Forecast wind" }), " · ", new Date(plan.wind.start).toLocaleString(undefined,
+        { weekday: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })),
+      h("p", { text: `Still-air finish ${clock(plan.wind.stillTimeS)} · Wind range ${clock(plan.wind.lowS)}–${clock(plan.wind.highS)}` }),
+      h("small", { text: "Range uses 20% lighter and stronger wind at the same power targets." })),
     powerProfile(plan, metric), h("p.tt-comparison", { text: gainCopy }),
     elevation && h("p.tt-note", {}, icon("info", 16), elevation),
     h("details.tt-assumptions", {}, h("summary", { text: "How the estimate works" }),
       h("p", { text: "The planner estimates sustainable power from your FTP and race duration. It compares terrain-based targets with riding at constant power under the same effort limits." }),
-      h("p", { text: `It assumes still air at sea level, a drag area of ${cda.toFixed(3)} m², paved-road rolling resistance (0.004) and 97.5% drivetrain efficiency. Modelled speed tops out at ${metric ? "72 km/h" : "45 mph"}. Wind, turns, starts and stops can change your finish time.` })));
+      h("p", { text: `It assumes ${plan.wind ? "the hourly 10 m wind forecast on exposed roads" : "still air"} at sea level, a drag area of ${cda.toFixed(3)} m², paved-road rolling resistance (0.004) and 97.5% drivetrain efficiency. Modelled speed tops out at ${metric ? "72 km/h" : "45 mph"}. Shelter, gusts, turns and stops can change your finish time.` })));
   return { heading, panels: [summary, splitTable(plan.segments, metric, current)] };
 }
 
@@ -191,12 +209,27 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
   increase.addEventListener("click", () => adjustDragArea(0.005));
   reset.addEventListener("click", useBenchmark);
   useBenchmark();
+  const windMode = h("select.field", { name: "windMode", "aria-label": "Wind conditions" },
+    h("option", { value: "still", text: "Still air" }), h("option", { value: "forecast", text: "Forecast wind" }));
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const defaultStart = new Date(Math.ceil((Date.now() + 30 * 60000) / (15 * 60000)) * 15 * 60000);
+  const localValue = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const departure = h("input", { type: "datetime-local", name: "departure", value: localValue(defaultStart) });
+  const departureField = h("label.tt-field", { hidden: true }, h("span", { text: "Race start" }),
+    h("span.tt-input", {}, departure));
+  const windHint = h("p.tt-sub", { hidden: true, text: `Start time in ${zone}. Uses hourly Open-Meteo wind near the start, halfway point and finish. Only those rounded locations are shared for the forecast.` });
+  const windSetup = h("div.tt-wind-setup", {}, h("div.tt-fields", {},
+    h("label.tt-field", {}, h("span", { text: "Wind conditions" }), windMode), departureField), windHint);
+  windMode.addEventListener("change", () => {
+    departureField.hidden = windHint.hidden = windMode.value !== "forecast";
+    resetResult();
+  });
   const setup = h("section.card.glass.tt-setup", {}, sectionHeading("Race setup", "sliders"),
     h("div.tt-fields", {}, power.row, rider.row, bike.row, h("label.tt-field", {},
       h("span", { text: "Riding position" }), position)),
     h("p.tt-sub", { text: "Use a recent FTP. Include bottles, clothing and equipment in bike and kit weight." }),
     h("div.tt-drag-area", {}, dragArea.row,
-      h("div.stepper", { role: "group", "aria-label": "Adjust CdA" }, decrease, increase), reset), benchmark);
+      h("div.stepper", { role: "group", "aria-label": "Adjust CdA" }, decrease, increase), reset), benchmark, windSetup);
   const upload = h("input.tt-file", { type: "file", accept: ".gpx,application/gpx+xml", "aria-label": "Upload GPX route" });
   const courseName = h("b.tt-route-name"), courseMeta = h("p.tt-sub"), uploadLabel = h("span");
   function showRoute() {
@@ -220,18 +253,19 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
   const panel = h("div.tt-planner", {}, form, result);
   host.replaceChildren(panel);
 
-  let activeWorker = null, responseTimer = null;
+  let activeWorker = null, responseTimer = null, forecastRequest = null;
 
   function stopCalculation() {
-    if (!activeWorker) return;
+    forecastRequest?.abort();
+    forecastRequest = null;
     clearTimeout(responseTimer);
-    activeWorker.terminate();
+    activeWorker?.terminate();
     activeWorker = null;
     submit.disabled = false;
   }
 
   function resetResult() {
-    if (result.firstChild || activeWorker) {
+    if (result.firstChild || activeWorker || forecastRequest) {
       stopCalculation();
       result.replaceChildren();
       status.textContent = "Inputs changed. Generate a new power plan.";
@@ -244,7 +278,7 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
     event.target.removeAttribute("aria-describedby");
   });
 
-  function generate(manual, reveal = manual) {
+  async function generate(manual, reveal = manual) {
     if (!current()) return;
     feedback.textContent = "";
     if (!selected) {
@@ -267,6 +301,20 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
       }
       return;
     }
+    const useForecast = windMode.value === "forecast";
+    if (useForecast && !manual) {
+      status.textContent = "Check the race start, then generate your forecast power plan.";
+      return;
+    }
+    const start = new Date(departure.value);
+    if (useForecast && (!Number.isFinite(start.getTime()) || localValue(start) !== departure.value ||
+        start.getTime() < Date.now() - 60000 || start.getTime() >= Date.now() + 7 * 86400000)) {
+      departure.setAttribute("aria-invalid", "true");
+      departure.setAttribute("aria-describedby", feedbackId);
+      feedback.textContent = "Choose a valid local start within the next seven days.";
+      departure.focus();
+      return;
+    }
     stopCalculation();
     result.replaceChildren();
     const factor = metric ? 1 : LB_PER_KG;
@@ -282,7 +330,33 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
       feedback.textContent = message;
     };
     try {
-      // Only the worker script is fetched. The route and rider inputs stay on this device.
+      let wind;
+      if (useForecast) {
+        const request = new AbortController();
+        forecastRequest = request;
+        submit.disabled = true;
+        status.textContent = "Getting course wind…";
+        responseTimer = setTimeout(() => request.abort(), 14000);
+        try {
+          const track = geometry(course);
+          const points = [0, 0.5, 1].map(fraction =>
+            routePoint(track, fraction).slice(0, 2).map(value => Number(value.toFixed(2))));
+          const response = await fetch("/api/fitness/time-trial/wind", {
+            method: "POST", credentials: "same-origin", cache: "no-store", signal: request.signal,
+            headers: { "Content-Type": "application/json" }, body: JSON.stringify({ points, start: start.getTime() })
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Wind forecast unavailable. Retry or choose still air.");
+          if (data.start !== start.getTime() || !Array.isArray(data.stations)) throw new Error("The wind forecast could not be read. Try again.");
+          wind = data;
+        } catch (error) {
+          if (forecastRequest === request) fail(error.name === "Error" ? error.message : "Wind forecast unavailable. Retry or choose still air.");
+          return;
+        }
+        if (!current() || forecastRequest !== request) return;
+        clearTimeout(responseTimer);
+        forecastRequest = null;
+      }
       worker = new Worker("/api/fitness/time-trial/model", { type: "module" });
       activeWorker = worker;
       submit.disabled = true;
@@ -311,7 +385,7 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
       responseTimer = setTimeout(() => fail("The power plan timed out. Try again."), 20000);
       worker.postMessage({ coords: course.coords, options: {
         ftpWatts: power.input.valueAsNumber, riderKg: rider.input.valueAsNumber / factor,
-        bikeKg: bike.input.valueAsNumber / factor, cda
+        bikeKg: bike.input.valueAsNumber / factor, cda, wind
       } });
     } catch {
       fail(accessError);
@@ -344,7 +418,7 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
       status.textContent = selected ? `Still using ${selected.name}.` : "";
       feedback.textContent = error.message || "The GPX could not be read. Choose another route.";
     } finally {
-      if (current() && ticket === readTicket) submit.disabled = !!activeWorker;
+      if (current() && ticket === readTicket) submit.disabled = !!(activeWorker || forecastRequest);
     }
   });
   if (selected) generate(false);
