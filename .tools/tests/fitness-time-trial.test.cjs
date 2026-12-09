@@ -295,3 +295,36 @@ for (const standalone of [false, true]) {
     assert.deepEqual(errors, []);
   });
 }
+
+test('editing the start cancels the pending forecast and a late response cannot replace a still-air plan', async t => {
+  const { page } = await openFitness(t, false);
+  const mode = page.getByRole('combobox', {name:'Wind conditions'});
+  const generate = page.getByRole('button', {name:'Generate power plan',exact:true});
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/fitness/time-trial/wind', async route => {
+    await gate;
+    await route.fulfill({status:503,json:{error:'Late forecast error'}}).catch(() => {});
+  });
+  await page.getByRole('button',{name:'Time trial',exact:true}).click();
+  await page.getByLabel('Upload GPX route').setInputFiles(courseFile());
+  const finish = page.locator('.tt-time'), original = await finish.innerText();
+  await mode.selectOption('forecast');
+  const raceStart = page.getByLabel('Race start',{exact:true});
+  const valid = await raceStart.inputValue();
+  await raceStart.fill('2020-01-01T10:00');
+  await generate.click();
+  assert.match(await page.getByRole('alert').filter({visible:true}).innerText(), /valid local start/);
+  await raceStart.fill(valid);
+  const requested = page.waitForRequest(r => r.url().endsWith('/time-trial/wind'));
+  await generate.click();
+  await requested;
+  await mode.selectOption('still');
+  await generate.click();
+  assert.equal(await finish.innerText(), original);
+  release();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.locator('.tt-wind-summary').count(), 0);
+  assert.equal(await page.getByRole('alert').filter({visible:true}).count(), 0);
+  assert.equal(await finish.innerText(), original);
+});
