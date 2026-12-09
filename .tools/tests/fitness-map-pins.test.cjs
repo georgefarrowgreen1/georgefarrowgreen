@@ -47,6 +47,7 @@ async function open(t, { standalone = false, noWebGL = false } = {}) {
     window.__locationRequests = 0;
     Object.defineProperty(navigator, 'geolocation', { value: { getCurrentPosition(accept) {
       window.__locationRequests++;
+      if (window.__delayLocation) { window.__acceptLocation = accept; return; }
       accept({ coords: { longitude: start[0], latitude: start[1], accuracy: 5 }, timestamp: Date.now() });
     } } });
     if (noWebGL) {
@@ -129,6 +130,7 @@ test('Fitness map taps, marker dragging and ordering carry through road routing,
 
   const afterDrag = (await moved).request().postDataJSON().pins;
   assert.deepEqual(afterDrag[1], beforeDrag[1], 'dragging the first marker leaves the second pin in place');
+  await button('Show all stops').click();
   await page.getByLabel('Edit Pin 2', { exact: true }).click();
   await button('Move Pin 2 earlier').click();
   await button('Review route').click();
@@ -164,7 +166,12 @@ test('standalone Fitness retains editable points after a routing error and can s
   const first = [-0.301, 51.453], destination = [-0.303, 51.457];
   await add(first);
   await add(destination);
+  await button('Show all stops').click();
+  await button('Move pin').click();
+  await button('Move point').waitFor();
   await page.getByLabel('Edit Pin 1', { exact: true }).click();
+  await button('Add point').waitFor();
+  assert.equal(await button('Cancel move').isVisible(), false);
   await button('Remove Pin 1').click();
   await page.locator('.fr-pin-summary').waitFor(); // a successful outward route exists
   state.fail = true;
@@ -177,6 +184,12 @@ test('standalone Fitness retains editable points after a routing error and can s
   assert.equal(await page.locator('.fr-pin-list [data-pin-row="1"]').getAttribute('data-invalid'), 'true');
   state.fail = false;
   await button('Retry route').click();
+  const profile = page.getByRole('slider', { name: 'Select a checkpoint on the elevation profile' });
+  await profile.focus();
+  await page.keyboard.press('End');
+  assert.match(await profile.getAttribute('aria-valuetext'), /^Finish · /);
+  assert.ok(await page.locator('.fr-pin-fallback-outline .fr-route-outline').isVisible());
+  assert.equal(await page.locator('.fr-pin-finish').getAttribute('aria-current'), 'step');
   await button('Review route').click();
   await button('Save planned route').click();
   await page.getByText('Route saved to your account.', { exact: true }).waitFor();
@@ -186,5 +199,56 @@ test('standalone Fitness retains editable points after a routing error and can s
   assert.deepEqual(saved.coords.at(-1), saved.coords[0]);
   assert.deepEqual(saved.coords[saved.pinIndices[0]].slice(0, 2), destination);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+  assert.deepEqual(errors, []);
+});
+
+test('checkpoint selection links the map, stop list and elevation across layouts and a completed move can be undone', async t => {
+  const { page, button, state, errors } = await open(t);
+  await button('Use current location').click();
+  const marker = index => page.locator('.fr-pin-marker[data-pin-index="' + index + '"]');
+  const row = index => page.locator('.fr-pin-list li[data-pin-row="' + index + '"]');
+  const chart = page.getByRole('slider', { name: 'Select a checkpoint on the elevation profile' });
+  await marker(0).waitFor();
+  await page.locator('.fr-pin-map-state').waitFor({ state: 'hidden' });
+  const canvas = page.locator('.fr-pin-map canvas.maplibregl-canvas');
+  await canvas.click({ position: { x: 84, y: 90 } });
+  await marker(1).waitFor();
+  await canvas.click({ position: { x: 210, y: 130 } });
+  await chart.waitFor();
+  const original = state.queries.at(-1).pins;
+  assert.equal(await chart.getAttribute('aria-valuenow'), '2');
+  assert.equal(await row(1).isVisible(), false);
+  await marker(1).click();
+  assert.equal(await chart.getAttribute('aria-valuenow'), '1');
+  assert.equal(await row(1).isVisible(), true);
+  await chart.focus();
+  await page.keyboard.press('End');
+  assert.equal(await marker(2).getAttribute('aria-pressed'), 'true');
+  const initialCount = state.queries.length;
+  await button('Move pin').click();
+  await canvas.click({ position: { x: 189, y: 126 } });
+  await chart.waitFor();
+  assert.ok(state.queries.length > initialCount);
+  assert.notDeepEqual(state.queries.at(-1).pins, original);
+  await page.evaluate(() => { window.__delayLocation = true; });
+  await button('Use current location').click();
+  await button('Undo move').click();
+  await page.evaluate(() => window.__acceptLocation({ coords: { longitude: -.301, latitude: 51.452, accuracy: 3 } }));
+  await chart.waitFor();
+  assert.equal(await button('Undo move').isVisible(), false);
+  await page.setViewportSize({ width: 1280, height: 860 });
+  assert.equal(await row(0).isVisible(), true);
+  // The shell and map renderer respond to resize on separate frames. Measure
+  // the layout containers after the transition rather than the WebGL canvas.
+  await page.waitForFunction(() => {
+    const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+    const map = bounds('.fr-pin-frame'), stops = bounds('.fr-pin-stops'), profile = bounds('.fr-pin-profile');
+    return stops.left > map.right && profile.top > map.bottom && profile.left < stops.left;
+  });
+  await button('Review route').click();
+  await button('Save planned route').click();
+  await page.getByText('Route saved to your account.', { exact: true }).waitFor();
+  assert.deepEqual(state.plan.route.pins, original);
+  assert.deepEqual(state.plan.route.start, start, 'a GPS result requested before Undo cannot overwrite the restored start');
   assert.deepEqual(errors, []);
 });

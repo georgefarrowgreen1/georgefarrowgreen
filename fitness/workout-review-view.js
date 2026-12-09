@@ -1,4 +1,6 @@
 import { clock, h, pace } from "./ui.js";
+import { effortTraces } from "./workout-review-traces.js";
+import { TARGET_TOLERANCE } from "./workout-review.js";
 
 const PAGE = 12;
 const NOTES_LIMIT = 600;
@@ -56,70 +58,145 @@ function plannedTarget(interval, metric, sport, useMetric) {
   return low === high ? metricValue(metric, average, sport, useMetric) : `${low} → ${high}`;
 }
 
-function intervalRow(interval, { metric, sport, useMetric }) {
-  const status = metric === "pace" && interval.status === "below-target" ? "Slower than target"
-    : metric === "pace" && interval.status === "above-target" ? "Faster than target"
-    : interval.status === "on-target" && interval.target?.from !== interval.target?.to ? "Average on target"
-    : labels[interval.status] || "No recorded data";
-  const title = interval.name || stepNames[interval.kind] || "Interval";
-  const length = Number.isFinite(interval.plannedMetres) ? distanceValue(interval.plannedMetres, useMetric)
-    : Number.isFinite(interval.plannedSeconds) ? clock(interval.plannedSeconds) : "";
-  const coverage = interval.status === "partial" && interval.recordedSeconds > 0
-    ? `${clock(interval.recordedSeconds)} recorded`
-    : interval.status === "no-data" && interval.measuredSeconds > 0 ? `${clock(interval.measuredSeconds)} measured` : null;
-  return h("li.fx-review-interval", { "data-result": interval.status },
-    h("div.fx-review-interval-head", {},
-      h("b", { text: `${interval.index + 1}. ${title}` }),
-      h("span.fx-review-result", { text: status })),
-    h("dl.fx-review-pair", {},
-      h("div", {}, h("dt", { text: length ? `Planned · ${length}` : "Planned" }),
-        h("dd", { text: plannedTarget(interval, metric, sport, useMetric) })),
-      h("div", {}, h("dt", { text: "Recorded average" }), h("dd", { text: metricValue(metric, interval.actual, sport, useMetric) }))),
-    coverage && h("p.fx-review-hint", { text: coverage }));
+function statusText(interval, metric) {
+  if (metric === "pace" && interval.status === "below-target") return "Slower than target";
+  if (metric === "pace" && interval.status === "above-target") return "Faster than target";
+  if (interval.status === "on-target" && interval.target?.from !== interval.target?.to) return "Average on target";
+  return labels[interval.status] || "No recorded data";
+}
+
+function intervalLength(interval, useMetric) {
+  if (Number.isFinite(interval.plannedMetres)) return distanceValue(interval.plannedMetres, useMetric);
+  return Number.isFinite(interval.plannedSeconds) ? clock(interval.plannedSeconds) : "";
 }
 
 function summaryCell(label, value) {
   return h("div.stat", {}, h("small", { text: label }), h("b", { text: value }));
 }
 
-function comparisonPanel(comparison, { sport, useMetric, basis }) {
-  const card = h("section.fx-review-card.card.glass", { "aria-label": "Workout comparison" });
+const outside = (interval) => ["below-target", "above-target"].includes(interval.status);
+const intervalLabel = (interval) => interval.rep && interval.kind === "work"
+  ? `Rep ${interval.rep[0]} of ${interval.rep[1]}` : `Interval ${interval.index + 1}`;
+function pair(label, value) {
+  return h("div", {}, h("dt", { text: label }), h("dd", { text: value }));
+}
+
+function comparisonPanel(comparison, { activity, recording, traceCache, useMetric, basis }) {
+  const { sport } = activity;
+  const card = h("section.fx-review-comparison-content", { "aria-label": "Workout comparison" });
   const { intervals = [], metric, alignment, plannedSeconds, recordedSeconds, reason } = comparison;
-  const work = intervals.filter((s) => s.kind === "work" && s.target != null);
-  const measured = work.filter((s) => ["on-target", "above-target", "below-target"].includes(s.status));
-  const matched = measured.filter((s) => s.status === "on-target").length;
-  card.append(h("div.fx-review-summary.stats", {},
-    summaryCell(alignment === "distance" || alignment === "mixed" ? "Planned time (estimated)" : "Planned time",
-      Number.isFinite(plannedSeconds) ? clock(plannedSeconds) : "—"),
-    summaryCell("Recorded elapsed", Number.isFinite(recordedSeconds) ? clock(recordedSeconds) : "—"),
-    measured.length ? summaryCell("Measured work intervals on target", `${matched} of ${measured.length}`) : null));
+  const work = intervals.filter((step) => step.kind === "work" && step.target != null);
+  const measured = work.filter((step) => step.status === "on-target" || outside(step));
+  const matched = measured.filter((step) => step.status === "on-target").length;
+  card.append(h("div.fx-review-summary.fx-review-pane", {},
+    Number.isFinite(activity.sum?.dist) ? summaryCell("Distance", distanceValue(activity.sum.dist, useMetric)) : null,
+    summaryCell("Recorded span", Number.isFinite(recordedSeconds) ? clock(recordedSeconds) : "—"),
+    measured.length ? summaryCell("On target", `${matched} of ${measured.length}`) : null));
+  const firstSample = recording?.s?.t?.[0];
+  if (firstSample > 0 && Number.isFinite(recordedSeconds)) {
+    card.append(h("p.fx-review-hint", { text: `Samples run from ${clock(firstSample)} to ${clock(firstSample + recordedSeconds)} elapsed.` }));
+  }
   if (reason) card.append(h("p.fx-review-hint", { text: reasons[reason] || "Interval comparisons are unavailable." }));
+  const planned = Number.isFinite(plannedSeconds) ? `Planned time${alignment === "distance" || alignment === "mixed" ? " (estimated)" : ""} · ${clock(plannedSeconds)}.` : "";
   if (!intervals.length) return card;
-  const caption = [alignmentNames[alignment], metric && (basis || "Targets use your current Fitness profile.")].filter(Boolean).join(" ");
+
+  const layout = h("div.fx-review-layout");
+  const chooser = h("section.fx-review-picker.fx-review-pane", { "aria-label": "Intervals" });
+  const list = h("ol.fx-review-intervals", { "aria-label": "Planned and recorded intervals", "data-k": "review-intervals" });
+  const detail = h("section.fx-review-readout.fx-review-pane", { "aria-live": "polite", "data-k": "review-selected" });
+  const empty = h("p.fx-review-hint", { text: "No measured intervals outside target.", hidden: true });
+  const more = h("button.fx-review-more.pill", { type: "button" });
+  const earlier = h("button.fx-review-more.pill", { type: "button", text: "Show earlier intervals", hidden: true,
+    onclick: () => { drawPage(Math.max(0, firstShown - PAGE)); list.firstElementChild?.firstElementChild?.focus(); } });
+  let filtered = intervals, selected = null, firstShown = 0, shown = 0;
+  const chooseTime = (seconds) => {
+    const interval = intervals.find((row) => Number.isFinite(row.start) && seconds >= row.start &&
+      seconds < (row.end ?? row.start + row.recordedSeconds));
+    if (!interval) return;
+    if (!filtered.includes(interval)) setFilter(false);
+    const at = filtered.indexOf(interval);
+    if (at < firstShown || at >= shown) drawPage(Math.floor(at / PAGE) * PAGE);
+    select(interval);
+  };
+  const traces = effortTraces(reason ? null : recording, sport, traceCache, chooseTime);
+  const all = h("button", { type: "button", text: "All", onclick: () => setFilter(false) });
+  const out = h("button", { type: "button", text: "Outside target", onclick: () => setFilter(true) });
+  chooser.append(h("div.fx-review-pane-head", {}, h("h3", { text: "Intervals" }),
+    h("div.fx-review-filter", { role: "group", "aria-label": "Filter intervals" }, all, out)), earlier, list, empty, more);
+  if (intervals.some(interval => interval.target)) {
+    const metricName = metric === "power" ? "power" : "speed";
+    chooser.append(h("p.fx-review-hint", { text: `Average ${metricName} is on target within ${Math.round(TARGET_TOLERANCE * 100)}% of the planned midpoint.` }));
+  }
+  layout.append(chooser, traces.el, detail);
+  card.append(layout);
+  const caption = [planned, alignmentNames[alignment], metric && (basis || "Targets use your current Fitness profile.")].filter(Boolean).join(" ");
   if (caption) card.append(h("p.fx-review-hint", { text: caption }));
   const unmeasured = work.length - measured.length;
   if (unmeasured) card.append(h("p.fx-review-hint", { text: unmeasured === 1
     ? "One work interval had too little recorded data to score."
     : `${unmeasured} work intervals had too little recorded data to score.` }));
-  const list = h("ol.fx-review-intervals", { "aria-label": "Planned and recorded intervals", "data-k": "review-intervals" });
-  let shown = 0;
-  const more = h("button.fx-review-more.pill", { type: "button", onclick: addPage });
-  function addPage() {
-    const next = Math.min(shown + PAGE, intervals.length);
-    const rows = intervals.slice(shown, next).map((interval) => intervalRow(interval, { metric, sport, useMetric }));
-    list.append(...rows);
-    if (shown && rows[0]) {
-      rows[0].tabIndex = -1;
-      rows[0].focus();
-    }
-    shown = next;
-    const remaining = intervals.length - shown;
-    more.textContent = `Show ${Math.min(PAGE, remaining)} more intervals`;
-    more.hidden = !remaining;
-  }
-  addPage();
-  card.append(list, more);
+  more.addEventListener("click", () => { const next = shown; addPage(); list.children[next - firstShown]?.firstElementChild?.focus(); });
+  setFilter(false);
   return card;
+
+  function setFilter(onlyOutside) {
+    all.setAttribute("aria-pressed", String(!onlyOutside));
+    out.setAttribute("aria-pressed", String(onlyOutside));
+    filtered = onlyOutside ? intervals.filter(outside) : intervals;
+    drawPage(0);
+    empty.hidden = filtered.length > 0;
+    const first = filtered.slice(0, shown);
+    select(first.includes(selected) ? selected : first.find((step) => step.kind === "work" && outside(step))
+      || first.find((step) => step.kind === "work") || first[0]);
+  }
+
+  function drawPage(start) {
+    firstShown = shown = start;
+    list.replaceChildren();
+    earlier.hidden = start === 0;
+    addPage();
+  }
+
+  function addPage() {
+    const end = Math.min(shown + PAGE, filtered.length);
+    for (const interval of filtered.slice(shown, end)) {
+      const title = interval.name || stepNames[interval.kind] || "Interval";
+      const actual = metricValue(metric, interval.actual, sport, useMetric);
+      const button = h("button.fx-review-pick", { type: "button", "data-interval-index": interval.index,
+        "aria-pressed": String(selected?.index === interval.index), onclick: () => select(interval),
+        "aria-label": `${intervalLabel(interval)}, ${title}, ${actual}, ${statusText(interval, metric)}` },
+        h("span.fx-review-index", { text: interval.rep && interval.kind === "work" ? `Rep ${interval.rep[0]}` : String(interval.index + 1) }),
+        h("span.fx-review-pick-title", { text: title }), h("b", { text: actual }));
+      list.append(h("li", { "data-result": interval.status }, button));
+    }
+    shown = end;
+    more.textContent = `Show ${Math.min(PAGE, filtered.length - shown)} more intervals`;
+    more.hidden = shown >= filtered.length;
+  }
+
+  function select(interval) {
+    selected = interval;
+    for (const button of list.querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(interval?.index === Number(button.dataset.intervalIndex)));
+    }
+    const label = interval ? intervalLabel(interval) : "";
+    const readings = traces.select(interval, label);
+    detail.hidden = !interval;
+    if (!interval) { detail.replaceChildren(); return; }
+    const target = plannedTarget(interval, metric, sport, useMetric);
+    const hr = readings?.hr?.coverage;
+    const span = Number.isFinite(interval.start) && Number.isFinite(interval.end)
+      ? `${clock(interval.start)} – ${clock(interval.end)} elapsed` : intervalLength(interval, useMetric);
+    detail.dataset.result = interval.status;
+    detail.replaceChildren(h("div.fx-review-pane-head", {}, h("h3", { text: label }),
+      h("span.fx-review-result", { text: statusText(interval, metric) })),
+      h("p.fx-review-hint", { text: [interval.name || stepNames[interval.kind], span].filter(Boolean).join(" · ") }),
+      h("dl.fx-review-pair", {}, pair(metric === "power" ? "Target power" : "Target pace", target),
+        pair("Recorded average", metricValue(metric, interval.actual, sport, useMetric)),
+        (interval.status === "no-data" || interval.status === "partial") && interval.recordedSeconds > 0
+          ? pair("Measured time", `${clock(interval.measuredSeconds)} of ${clock(interval.recordedSeconds)} recorded`) : null,
+        hr != null ? pair("Heart-rate coverage", `${hr}%`) : null));
+  }
 }
 
 function reviewRecord(result) {
@@ -136,12 +213,14 @@ function reviewRecord(result) {
 }
 
 export function workoutReviewView({
-  activity, suggestedWorkout, recordedWorkout, workouts = [], compare, loadReview, saveReview,
+  activity, recording, suggestedWorkout, recordedWorkout, requestedWorkout, workouts = [], compare, loadReview, saveReview,
   scheduleSuggestion, resolveWorkout, targetBasis, metric: useMetric = true, current = () => true,
 }) {
   const el = h("section.fx-review", { "aria-label": "Workout review", "data-k": "workout-review" });
   const candidates = new Map();
-  for (const workout of [recordedWorkout, suggestedWorkout, ...workouts]) addCandidate(workout);
+  for (const workout of [recordedWorkout, requestedWorkout, suggestedWorkout, ...workouts]) addCandidate(workout);
+  const defaultWorkout = [recordedWorkout, requestedWorkout].find((item) => candidates.has(item?.id));
+  const traceCache = new Map();
   const editable = Boolean(loadReview && saveReview);
   let ready = !editable;
   let busy = false;
@@ -176,7 +255,7 @@ export function workoutReviewView({
     h("h3", { text: "Planned vs. actual" }),
     h("label.fx-review-control", {}, h("span", { text: "Planned workout" }), pick)),
   compared, editable && reflection, proposed);
-  setFields({ ...saved, workoutId: candidates.has(recordedWorkout?.id) ? recordedWorkout.id : null });
+  setFields({ ...saved, workoutId: defaultWorkout?.id || null });
   drawComparison();
   drawButtons();
   if (editable) queueMicrotask(read);
@@ -217,7 +296,7 @@ export function workoutReviewView({
     const selected = candidates.get(pick.value);
     comparison = selected ? compare(selected) : null;
     const basis = selected && typeof targetBasis === "function" ? targetBasis(selected) : targetBasis;
-    compared.replaceChildren(comparison ? comparisonPanel(comparison, { sport: activity.sport, useMetric, basis })
+    compared.replaceChildren(comparison ? comparisonPanel(comparison, { activity, recording, traceCache, useMetric, basis })
       : h("p.fx-review-hint", { text: pick.value ? "The saved workout is unavailable. Choose a workout to compare."
         : candidates.size ? "Choose the workout you intended to do to compare it with this recording."
           : "No workouts for this activity’s sport are available." }));
@@ -227,11 +306,12 @@ export function workoutReviewView({
     const workout = candidates.get(pick.value);
     const suggestion = editable && ready && !busy && !conflict && same(saved, values()) && saved.effort != null
       ? scheduleSuggestion?.({ activity, workout, review: saved, comparison }) : null;
-    proposed.replaceChildren(suggestion ? h("section.fx-review-card.card.glass", { "aria-label": "Schedule suggestion" },
+    if (!suggestion) { proposed.replaceChildren(); return; }
+    proposed.replaceChildren(h("section.fx-review-card.card.glass", { "aria-label": "Schedule suggestion" },
       h("h3", { text: "Schedule suggestion" }), h("p", { text: suggestion.title }),
       suggestion.detail && h("p.fx-review-hint", { text: suggestion.detail }),
       h("button.btn.quiet", { type: "button", "data-k": "review-schedule", text: "Review schedule change",
-        onclick: () => { if (active()) suggestion.open(); } })) : null);
+        onclick: () => { if (active()) suggestion.open(); } })));
   }
 
   function drawButtons() {
@@ -269,7 +349,7 @@ export function workoutReviewView({
       const result = await loadReview();
       if (!active()) return;
       const stored = apply(result);
-      const original = candidates.has(recordedWorkout?.id) && !version ? recordedWorkout.id : null;
+      const original = !version ? defaultWorkout?.id : null;
       setFields({ ...stored, workoutId: stored.workoutId ?? original });
       ready = true;
       status.textContent = "";

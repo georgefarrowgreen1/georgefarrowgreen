@@ -8,14 +8,21 @@ import { stayingOf } from "./load.js";
 import { shareView, mapsAlways, wide, mainW, stravaView, stopped } from "./app.js";
 import * as SH from "./share.js";
 
-async function openReview(activity, recording, trigger, showSheet) {
+export function openRecordedReview(activity, trigger, workoutId) {
+  return openReview(activity, null, trigger, openSheet, workoutId);
+}
+
+async function openReview(activity, recording, trigger, showSheet, workoutId) {
   const owner = S.me?.id;
   const current = () => S.me?.id === owner;
   trigger.disabled = true;
   try {
-    const { openActivityWorkoutReview } = await import("./workout-review-entry.js");
+    const [{ openActivityWorkoutReview }, data] = await Promise.all([
+      import("./workout-review-entry.js"), recording || load(activity),
+    ]);
     if (!current() || !trigger.isConnected) return;
-    await openActivityWorkoutReview(activity, recording, {
+    await openActivityWorkoutReview(activity, data, {
+      workoutId,
       trigger, state: S, profile: P(), metric: U.metric, current, today: TODAY,
       plannedOn, workoutById: wkById, rhythm: rh, actsOn, openMove: openWorkoutReviewMove,
       show: (view) => showSheet(() => ({ title: "Workout review", body: [view] })),

@@ -14,10 +14,14 @@ async function renderRoutePlan(host, { owner, metric = true, current, onOpen, on
   const old = host.querySelector('[data-k="route-plan"]');
   if (!plan) {
     old?.remove();
+    clearWorkoutRoute(host);
     return;
   }
   const stamp = JSON.stringify([plan.version, plan.route.id, plan.day, plan.time, metric]);
-  if (old?.dataset.stamp === stamp) return old;
+  const workout = host.querySelector('[data-k="daycard"]');
+  const slot = workout?.querySelector(".training-route-slot");
+  if (old?.dataset.stamp === stamp && (!slot || workout.dataset.sessionDay !== plan.day || slot.firstChild)) return old;
+  clearWorkoutRoute(host);
   old?.remove();
   const e = (t, c, text) => {
     const n = host.ownerDocument.createElement(t);
@@ -50,7 +54,7 @@ async function renderRoutePlan(host, { owner, metric = true, current, onOpen, on
       const remaining = await removeRoutePlan(owner, plan);
       if (live()) {
         if (remaining) renderRoutePlan(host, { owner, metric, current, onOpen, onBusy, plan: remaining });
-        else card.remove();
+        else { card.remove(); clearWorkoutRoute(host); }
       }
     } catch (e2) {
       if (live()) {
@@ -63,11 +67,37 @@ async function renderRoutePlan(host, { owner, metric = true, current, onOpen, on
   });
   acts.append(open, remove);
   card.append(heading, row, acts, status);
-  const workout = host.querySelector('[data-k="daycard"]');
-  if (workout) workout.after(card);
+  if (slot && workout.dataset.sessionDay === plan.day) {
+    const link = e("button", "training-route-link", plan.route.name);
+    link.type = "button";
+    link.append(icon("chev", 12));
+    link.addEventListener("click", () => { if (live()) onOpen?.(plan); });
+    slot.append(link);
+    const metrics = workout.querySelector(".training-metrics");
+    const addMetric = (label, value, original) => {
+      const metricNode = e("div", "training-route-metric");
+      metricNode.append(e("small", "", label), e("b", "", value));
+      if (original) original.hidden = true;
+      metrics.append(metricNode);
+    };
+    if (metrics) {
+      const [, stress, intensity] = metrics.children;
+      addMetric("Distance", (plan.route.metres / (metric ? 1000 : 1609.344)).toFixed(1) + (metric ? " km" : " mi"), stress);
+      if (Number.isFinite(plan.route.ascent)) addMetric("Ascent", Math.round(plan.route.ascent * (metric ? 1 : 3.28084)) + (metric ? " m" : " ft"), intensity);
+    }
+  }
+  if (workout) (workout.closest(".training-day") || workout).after(card);
   else host.prepend(card);
   return card;
 }
+function clearWorkoutRoute(host) {
+  host.querySelector(".training-route-slot")?.replaceChildren();
+  const metrics = host.querySelector(".training-metrics");
+  if (!metrics) return;
+  metrics.querySelectorAll(".training-route-metric").forEach(node => node.remove());
+  for (const metric of metrics.children) metric.hidden = false;
+}
+
 export {
   renderRoutePlan
 };

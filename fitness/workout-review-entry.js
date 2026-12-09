@@ -44,11 +44,11 @@ function workoutTargets(activity, profile) {
 }
 
 export async function openActivityWorkoutReview(activity, recording, {
-  trigger, state, profile, metric, current, today, plannedOn, workoutById, rhythm, actsOn, openMove, show,
+  trigger, state, profile, metric, current, today, plannedOn, workoutById, rhythm, actsOn, openMove, show, workoutId,
 }) {
   const owner = state.me?.id;
   await loadStyles(trigger.ownerDocument);
-  if (!current() || !trigger.isConnected || state.me?.id !== owner) return;
+  if (!current() || !trigger.isConnected || trigger.closest("[hidden], [inert]") || state.me?.id !== owner) return;
   const recordedWorkout = activity.workout ? workoutById(activity.workout) : null;
   const scheduledId = plannedOn(startOfDay(activity.start));
   const suggestedWorkout = scheduledId && scheduledId !== "event" ? workoutById(scheduledId) : null;
@@ -58,7 +58,8 @@ export async function openActivityWorkoutReview(activity, recording, {
   let view;
   const active = () => current() && state.me?.id === owner && (!view || view.isConnected);
   view = workoutReviewView({
-    activity, recordedWorkout, suggestedWorkout, workouts, resolveWorkout: workoutById,
+    activity, recording, recordedWorkout, suggestedWorkout, workouts, resolveWorkout: workoutById,
+    requestedWorkout: workoutId && workoutById(workoutId),
     compare: (workout) => reviewWorkout(workout, recording, options),
     targetBasis: basis, metric, current: active,
     loadReview: writable ? () => account.loadReview(activity.id, owner) : null,

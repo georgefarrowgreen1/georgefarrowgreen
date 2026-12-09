@@ -1685,6 +1685,10 @@ function renderStandaloneRoutes() {
     view.planner = await mount(view.host, { owner: view.lease.owner, current, core: X, state: S,
       onBusy: on => { view.busy = on; } });
     view.planner?.draw();
+    if (view.requested && current() && view.screen.isConnected) {
+      view.planner?.open(view.requested.route, view.requested);
+      view.requested = null;
+    }
   }).catch(() => {
     if (!current() || !view.screen.isConnected) return;
     view.planner?.destroy();
@@ -1704,6 +1708,19 @@ function render(fresh = false) {
   const views = { today: todayView, plan: planView, activities: activitiesView, progress: progressView };
   const screen = h("div.screen.t-" + S.tab + (fresh ? ".in" : ""), {}, views[S.tab]());
   main.replaceChildren(screen);
+  if (S.tab === "today" && S.me?.id) {
+    const lease = privateLease(), current = () => privateLive(lease) && screen.isConnected;
+    import("./route-plan.js").then(({renderRoutePlan}) => {
+      if (!current()) return;
+      return renderRoutePlan(screen, { owner:lease.owner, metric:U.metric !== false, current,
+        onOpen(plan) {
+          if (!current()) return;
+          go("routes");
+          if (routeView?.planner) routeView.planner.open(plan.route, plan);
+          else if (routeView) routeView.requested = plan;
+        } });
+    }).catch(() => { /* The workout is available offline without its route. */ });
+  }
   main.removeAttribute("aria-busy");
   requestAnimationFrame(() => IFL.settle(window));
   document.title = { activities: "Activities · Fitness", progress: "Progress · Fitness" }[S.tab] || "Fitness";
@@ -1749,8 +1766,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "2.52.1";
-const NEWS = "Refined the race setup controls in route planning.";
+const BUILD = "2.53.0";
+const NEWS = "Edit route checkpoints, see your next two weeks of training and compare each interval with its target.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

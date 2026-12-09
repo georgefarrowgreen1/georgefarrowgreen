@@ -37,7 +37,7 @@ function createLiveRoutes(root, opts = {}) {
   let trialPanel = null, trialCourse = null, setTrialCourse = null, disposeTrial = null, trialBack = null;
   let trialAccess = null, planRead = null, paintTrialAction = null;
   const pins = createPinPlanner({
-    e, owner, alive, generate: opts.generate || generateRoutes, pinMap: opts.pinMap,
+    e, svg, outline, owner, alive, generate: opts.generate || generateRoutes, pinMap: opts.pinMap,
     light: opts.light, km, up, duration, speed, onReview: route => open(route),
   });
   const events = new AbortController();

@@ -37,11 +37,11 @@ self.addEventListener("notificationclick", (e) => {
 // changed, the whole set's fetched again together (never a mix of two versions), and the app's told: it opens afresh
 // (app.js). Only the app's files: never the API, nothing of yours (your record and files are the app's own copies,
 // gone as you sign out).
-const SHELL = "fitness-app-2.52.1";
+const SHELL = "fitness-app-2.53.0";
 const FILES = ["rhythm2-client.js", "rhythm2-view.js", "rhythm2-standalone.js", "rhythm2.js", "routes-live.js", "routes-pins.js", "routes-pin-map.js", "routes-training.js", "routes-standalone.js", "routes-account.js", "routes-geometry.js", "route-plan.js", "routes-data.js", "routes-catalog.js", "routes-store.js", "routes-model.js", "routes-demo.js", "routes-plan.js", "routes-preview.js", "routes.css", "routes-preview.css", "routes-demo", "./", "theme.js", "styles.css", "app.js", "ui.js", "charts.js", "workouts.js", "load.js", "sample.js", "formats.js", "fit.js", "account.js", "rhythm.js",
-  "progress.js", "map.js", "mapstyle.js", "besttime.js", "efforts.js", "today.js", "plan.js", "progressview.js", "activities.js", "todaycalc.js", "reader.js", "share.js", "send.js", "invites.js",
+  "progress.js", "map.js", "mapstyle.js", "besttime.js", "efforts.js", "today.js", "today-layout.js", "plan.js", "progressview.js", "activities.js", "todaycalc.js", "reader.js", "share.js", "send.js", "invites.js",
   "roof/route-files.js", "tt-pacing-view.js", "tt-pacing.css",
-  "workout-review-entry.js", "workout-review.js", "workout-review-view.js", "workout-review-schedule.js", "workout-review.css",
+  "workout-review-entry.js", "workout-review.js", "workout-review-view.js", "workout-review-schedule.js", "workout-review-traces.js", "workout-review.css",
   "manifest.webmanifest", "icon.svg", "icon-180.png", "icon-192.png"];
 const at = (f) => new URL(f, self.registration.scope).href;
 // (a file of the app's, by its address: its code, styles, manifest and pictures, each directly in its folder; not the

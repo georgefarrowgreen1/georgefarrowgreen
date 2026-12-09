@@ -5,6 +5,7 @@ import { routeStyle } from './mapstyle.js';
 
 const COURSE = 'fitness-pin-course';
 const SNAPS = 'fitness-pin-snaps';
+const LEG = 'fitness-pin-leg';
 const UK = [[-8.5, 49.6], [2.1, 61.1]];
 const unavailable = 'Street map unavailable. You can still enter coordinates.';
 
@@ -13,6 +14,10 @@ function routeData(coords) {
   return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords.map(([lng, lat]) => [lng, lat]) } };
 }
 
+function activeLeg(state) {
+  const { coords, legStart, legEnd } = state;
+  return routeData(legEnd > legStart ? coords.slice(legStart, legEnd + 1) : []);
+}
 function validPoint(p) {
   return Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]);
 }
@@ -35,13 +40,14 @@ function snapData({ start, pins, snaps }) {
 const position = ({ lng, lat }) => [Number(lng.toFixed(6)), Number(lat.toFixed(6))];
 
 export async function mountPinMap(el, options) {
-  const { light = true, onTap, onMove, onReady, onError, signal } = options;
+  const { light = true, onTap, onMove, onSelect, onReady, onError, signal } = options;
   signal?.throwIfAborted();
   if (!able()) throw new Error(unavailable);
   const lib = await loadMapLibre();
   signal?.throwIfAborted();
   const style = routeStyle(light);
   style.sources[COURSE] = { type: 'geojson', data: routeData(options.coords) };
+  style.sources[LEG] = { type: 'geojson', data: activeLeg(options) };
   style.sources[SNAPS] = { type: 'geojson', data: snapData(options) };
   style.layers.push({
     id: SNAPS + '-offset', type: 'line', source: SNAPS, filter: ['==', ['geometry-type'], 'LineString'],
@@ -54,6 +60,10 @@ export async function mountPinMap(el, options) {
       paint: { 'line-color': color, 'line-width': width }
     });
   }
+  style.layers.push({
+    id: LEG, type: 'line', source: LEG, layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': light ? '#a63319' : '#ffb394', 'line-width': 5.5 }
+  });
   style.layers.push({
     id: SNAPS + '-arrival', type: 'circle', source: SNAPS, filter: ['==', ['geometry-type'], 'Point'],
     paint: { 'circle-radius': 4, 'circle-color': '#ffffff', 'circle-stroke-width': 2, 'circle-stroke-color': '#9c3f22' }
@@ -69,6 +79,7 @@ export async function mountPinMap(el, options) {
   map.addControl(new lib.NavigationControl({ showCompass: false }), 'top-right');
 
   let state = options, line = options.coords, destroyed = false, ready = false;
+  let paintedLeg = options;
   const markers = [];
   const abort = new AbortController();
   const canvas = map.getCanvas();
@@ -95,11 +106,16 @@ export async function mountPinMap(el, options) {
         return;
       }
       if (!markers[index]) {
-        const badge = el.ownerDocument.createElement('div');
+        const badge = el.ownerDocument.createElement('button');
+        badge.type = 'button';
         badge.className = 'fr-pin-marker';
         badge.dataset.pinIndex = String(index);
         badge.textContent = index ? String(index) : 'S';
-        badge.setAttribute('role', 'img');
+        badge.setAttribute('role', 'button');
+        badge.addEventListener('click', event => {
+          event.stopPropagation();
+          if (!destroyed && ready) onSelect?.(index);
+        });
         badge.setAttribute('aria-label', index ? 'Pin ' + index : 'Starting point');
         const marker = new lib.Marker({ element: badge, draggable: true, anchor: 'center' }).setLngLat(point).addTo(map);
         marker.on('dragend', () => {
@@ -113,7 +129,14 @@ export async function mountPinMap(el, options) {
       } else {
         markers[index].setLngLat(point);
       }
+      const badge = markers[index].getElement();
+      badge.setAttribute('aria-pressed', String(next.selected === index));
     });
+    const leg = map.getSource(LEG);
+    if (leg && (paintedLeg.coords !== next.coords || paintedLeg.legStart !== next.legStart || paintedLeg.legEnd !== next.legEnd)) {
+      leg.setData(activeLeg(next));
+      paintedLeg = next;
+    }
     if (map.getSource(COURSE) && line !== next.coords) {
       map.getSource(COURSE).setData(routeData(next.coords));
       line = next.coords;
@@ -123,6 +146,9 @@ export async function mountPinMap(el, options) {
 
   function center(point) {
     if (!destroyed && point) map.jumpTo({ center: point, zoom: Math.max(map.getZoom(), 13) });
+  }
+  function reveal(point) {
+    if (!destroyed && point && !map.getBounds().contains(point)) map.jumpTo({ center: point });
   }
   function fit() {
     if (destroyed) return;
@@ -153,7 +179,7 @@ export async function mountPinMap(el, options) {
   map.on('error', event => {
     // A failed glyph or individual tile can recover as the map is moved.
     // A rejected TileJSON request leaves a blank background at every zoom.
-    if (event.error?.url === style.sources.map.url) failed();
+    if (event.error?.url && event.error.url === style.sources.map?.url) failed();
   });
   map.once('load', () => {
     if (destroyed) return;
@@ -164,5 +190,5 @@ export async function mountPinMap(el, options) {
   });
   update(options);
   fit();
-  return { update, fit, center, destroy };
+  return { update, fit, center, reveal, destroy };
 }

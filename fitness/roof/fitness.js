@@ -27,8 +27,8 @@ import { dur, dist } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.52.1";
-export const NEWS = "Refined the race setup controls in route planning.";
+export const BUILD = "2.53.0";
+export const NEWS = "Edit route checkpoints, see your next two weeks of training and compare each interval with its target.";
 export const SECTIONS = [["today", "Today"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
@@ -89,7 +89,7 @@ export async function mount(root, fw) {
       .catch((e) => { if (here(mine)) { console.error(e); fw.toast("That didn’t open. Try again in a moment."); } return null; });
   };
   Object.assign(ctx.open, {
-    act: via("acts", "openAct"), actMap: via("acts", "openActMap"), actShare: via("acts", "openActShare"), rename: via("acts", "openRename"),
+    act: via("acts", "openAct"), review: via("acts", "openRecordedReview"), actMap: via("acts", "openActMap"), actShare: via("acts", "openActShare"), rename: via("acts", "openRename"),
     form: via("acts", "openForm"), upload: via("acts", "openUpload"),
     session: via("plan", "openSession"), workout: via("plan", "openWorkout"), day: via("plan", "openDay"), move: via("plan", "openMove"),
     workouts: via("plan", "openWorkouts"), rhythmSetup: via("plan", "openRhythmSetup"), sendDevice: via("plan", "openSendDevice"),

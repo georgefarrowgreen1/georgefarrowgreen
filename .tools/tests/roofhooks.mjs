@@ -156,7 +156,7 @@ export const FX_GRID_DAY = '.m-fitness .gday[draggable]'; // FXA: a week grid's 
 export const FX_DAYCARD = '.m-fitness [data-k=daycard]';  // FXA: Today's day card
 export const FX_FILES = '.m-fitness input[type=file][data-k=files]'; // FXA: Add Files' picker
 export const fxOffer = (id, act) => `.m-fitness [data-offer="${id}"] [data-k="${act}"]`; // FXA: act keep | undo
-export const FX_SESSION_SEND = '.m-fitness [data-k=daycard] [data-act=send]'; // FXA
+export const FX_SESSION_SEND = '.m-fitness .training-details [data-act=send]'; // FXA
 // ---- Fitness (FXB: the sheets) ----
 export const fxAct = (id) => `.m-fitness [data-k=act][data-id="${id}"]`; // FXB: an activity's row
 export const fxSettingsPage = (id) => `dialog.ifl-sheet[data-sheet=fxsettings] [data-page="${id}"]`; // FXB
