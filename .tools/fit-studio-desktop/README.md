@@ -6,7 +6,7 @@ Sign in with your Fit Studio name and password when you first open the app. The 
 
 In **Fits**, find a rider by name, bike, or email and select a saved fit to see its details and actions. Filter to follow-ups, web copies, or Windows fits. **Manage this PC** opens sync, backups, startup, updates, and account controls.
 
-**Staff fitting notes** are available below each step heading. They save with the fit for the studio team and stay out of rider reports, PDFs, and email. A follow-up starts with fresh staff notes.
+**Staff fitting notes** are shared across every step of a fit. Open them below any step heading. Older notes saved on individual steps appear together. They save with the fit for the studio team and stay out of rider reports, PDFs, and email. A follow-up starts with fresh staff notes.
 
 ## Automatic updates
 

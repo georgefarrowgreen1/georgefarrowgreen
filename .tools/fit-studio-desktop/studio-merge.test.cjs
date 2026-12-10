@@ -118,11 +118,11 @@ test('retains an earlier complete web copy when peers only hold attachment metad
 test('keeps competing values and authors, resolves addressed conflicts, and ignores stale IDs', () => {
   const initial = raw();
   const base = revision(initial, 'Kate');
-  const local = revision(change(initial,{sadH_post:716,staffNote_session:'Kate’s note'}), 'Kate');
-  const remote = revision(change(initial,{sadH_post:717,staffNote_session:'Matt’s note',stemL_post:100}), 'Matt');
+  const local = revision(change(initial,{sadH_post:716,staffNote:'Kate’s note'}), 'Kate');
+  const remote = revision(change(initial,{sadH_post:717,staffNote:'Matt’s note',stemL_post:100}), 'Matt');
   const merged = mergeStudioRevisions({base, local, remote, author:'Kate'});
   const measurement = merged.conflicts.find(review => review.field === '/v/sadH_post');
-  const note = merged.conflicts.find(review => review.field === '/v/staffNote_session');
+  const note = merged.conflicts.find(review => review.field === '/v/staffNote');
   assert.deepEqual([measurement.local, measurement.remote, measurement.localAuthor, measurement.remoteAuthor], [716, 717, 'Kate', 'Matt']);
   assert.equal(merged.fit.v.sadH_post, 716);
   assert.equal(merged.fit.v.stemL_post, 100);
@@ -135,6 +135,17 @@ test('keeps competing values and authors, resolves addressed conflicts, and igno
   const repeated = mergeStudioRevisions({base:resolved, local:{...resolved,author:'Kate'}, remote:resolved, author:'Kate'});
   assert.deepEqual(repeated.fit, resolved.fit);
   assert.deepEqual(repeated.conflicts, resolved.conflicts);
+});
+
+test('keeps a legacy workstation note that changed during consolidation', () => {
+  const initial = change(raw(),{staffNote_session:'Original note'});
+  const base = revision(initial, 'Kate');
+  const consolidated = raw({v:{...raw().v,staffNote:'Original note\nAdded at this visit'}});
+  const local = revision(consolidated, 'Kate');
+  const remote = revision(change(initial,{staffNote_session:'Changed from an older PC'}), 'Matt');
+  const merged = mergeStudioRevisions({base, local, remote, author:'Kate'});
+  assert.equal(merged.fit.v.staffNote, consolidated.v.staffNote);
+  assert.equal(merged.fit.v.staffNote_session, remote.fit.v.staffNote_session);
 });
 
 test('a newer edit updates its review candidate and an old choice cannot overwrite it', () => {

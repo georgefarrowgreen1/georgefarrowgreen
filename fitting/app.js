@@ -109,7 +109,8 @@ const STEPS = [
   {id:'photos', f:'FT', title:'Photos', lede:'Take photos on the iPad or add them from the library. Mark angles on them; they go into the PDF.'},
   {id:'report', title:'Report & send', lede:'Check the summary and send the client their report.'},
 ];
-const staffNoteKey = step => `staffNote_${step}`;
+const STAFF_NOTE = 'staffNote';
+const LEGACY_STAFF_NOTES = STEPS.map(({id, title}) => ({key:`staffNote_${id}`, title}));
 
 function sectionsFor(step){
   switch(step){
@@ -668,7 +669,8 @@ async function newFit(){
 /* a follow-up: a new fit for the same rider and bike, starting where the last one finished. Everything the rider
    told us and every body measurement comes across to update; the bike's and the angles' After values become this
    visit's Before; the After photos become its Before photos; the plan carries on. Its own date, notes and summary. */
-const FRESH = new Set(['date', 'sessionEdits', 'summary', 'fitNotes', 'since', 'sinceNote', ...STEPS.map(s => staffNoteKey(s.id))]);
+const FRESH = new Set(['date', 'sessionEdits', 'summary', 'fitNotes', 'since', 'sinceNote',
+  STAFF_NOTE, ...LEGACY_STAFF_NOTES.map(({key}) => key)]);
 async function startFollowUp(prev){
   await flushFitSave();
   await hydrate(prev);
@@ -1817,13 +1819,23 @@ function secHTML(sec, i){
     ${sec.angles ? `<div class="angles">${sec.angles.map(angleHTML).join('')}</div>${sec.fields ? '<div style="height:18px"></div>' : ''}` : ''}
     ${sec.fields && !sec.ownFields ? `<div class="grid">${sec.fields.map(fieldHTML).join('')}</div>` : ''}</section>`;
 }
-function staffNotesHTML(step){
-  const key = staffNoteKey(step);
+function staffNotesText(){
+  const shared = String(val(STAFF_NOTE) ?? '');
+  // Older fits and Windows copies can still carry notes keyed by step.
+  const legacy = LEGACY_STAFF_NOTES.flatMap(({key, title}) => {
+    const text = val(key);
+    return typeof text === 'string' && text.trim() && text !== shared ? [{title, text}] : [];
+  });
+  if (!legacy.length) return shared;
+  if (!shared.trim() && legacy.length === 1) return legacy[0].text;
+  return [shared, ...legacy.map(({title, text}) => `${title}\n${text}`)].filter(text => text.trim()).join('\n\n');
+}
+function staffNotesHTML(){
   return `<details class="staff-notes">
     <summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg><span id="staff-notes-title">Staff fitting notes</span></summary>
     <div class="staff-notes-body">
-      <p class="hint" id="staff-notes-hint">Saved with this fit for staff use only.</p>
-      <textarea data-staff-note="${key}" aria-labelledby="staff-notes-title" aria-describedby="staff-notes-hint" placeholder="Add an observation or reminder…">\n${esc(val(key))}</textarea>
+      <p class="hint" id="staff-notes-hint">Shared across every step of this fit. For staff use only.</p>
+      <textarea data-staff-note aria-labelledby="staff-notes-title" aria-describedby="staff-notes-hint" placeholder="Add an observation or reminder…">\n${esc(staffNotesText())}</textarea>
     </div>
   </details>`;
 }
@@ -1832,7 +1844,7 @@ function renderMain(){
   const st = STEPS[S.step];
   $('#main').innerHTML = `<div class="step-head"><div class="eyebrow">Step ${stepNo(S.step)} · ${S.follow ? 'Follow-up · ' : ''}${FITS[S.fit].name}</div><h1>${st.title}</h1><p class="lede">${st.lede}</p></div>
     ${S.follow ? `<div class="fu-note"><b>Follow-up to the fit on ${esc(dayTxt(S.follow.date, {day:'numeric', month:'long', year:'numeric'}) || 'an earlier date')}.</b> Before values are where that fit left the bike and the rider; record today’s as After.</div>` : ''}
-    ${staffNotesHTML(st.id)}${jumpHTML(st.id)}${sectionsFor(st.id).map(secHTML).join('')}
+    ${staffNotesHTML()}${jumpHTML(st.id)}${sectionsFor(st.id).map(secHTML).join('')}
 `;
   refresh(); renderRail(); renderHeader();
   const rail = $('#rail'), cur = $('#rail [aria-current]');
@@ -2028,7 +2040,11 @@ document.addEventListener('click', e => {
 function selectMail(){ const r = document.createRange(); r.selectNodeContents($('#mail')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
 function editForm(e){
   const t = e.target, d = t.dataset;
-  if (d.staffNote){ enterField(d.staffNote, t.value); save(); return; }
+  if (d.staffNote !== undefined){
+    enterField(STAFF_NOTE, t.value);
+    for (const {key} of LEGACY_STAFF_NOTES) delete S.v[key];
+    save(); return;
+  }
   if (d.k){
     let v = t.value;
     if (d.num !== undefined){ const n = parseFloat(v.replace(',', '.').replace('−', '-')); v = v.trim() === '' || isNaN(n) ? '' : n; delete S.v[d.k + '_c']; }
