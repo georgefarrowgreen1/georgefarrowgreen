@@ -383,6 +383,10 @@ for (const standalone of [false, true]) {
     await picker.selectOption(value);
     await page.getByRole("heading", { name: "Race debrief" }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+    if(process.env.FITNESS_RACE_SHOTS) {
+      await page.getByRole("heading", {name:"Race debrief"}).evaluate(el=>el.scrollIntoView({block:"center"}));
+      await page.screenshot({path:resolve(process.env.FITNESS_RACE_SHOTS, standalone?"desktop.png":"phone.png")});
+    }
     assert.deepEqual(errors, []);
   });
 }

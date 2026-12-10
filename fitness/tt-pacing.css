@@ -105,3 +105,6 @@
 .tt-planner .tt-results > .tt-fields { margin-bottom:0; }
 .tt-planner .tt-table-scroll .tt-table { min-width:28rem; }
 .tt-planner :is(.tt-assumptions,.tt-disclosure) > div, .tt-planner :is(.tt-assumptions,.tt-disclosure) > .pill { margin-block:8px; }
+.tt-planner, .tt-planner .tt-form, .tt-planner .tt-results { grid-template-columns:minmax(0,1fr); }
+.tt-planner .tt-disclosure { min-width:0; max-width:100%; }
+.tt-planner .tt-disclosure > select { width:100%; }
