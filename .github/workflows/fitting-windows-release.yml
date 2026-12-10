@@ -2,10 +2,14 @@ name: Publish the Fit Studio Windows installer
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Verify the published Windows installer and feed without changing storage
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
-      - .github/workflows/fitting-windows-release.yml
       - .tools/fit-studio-desktop/package.json
 
 permissions:
@@ -28,20 +32,31 @@ jobs:
         with:
           node-version: 24
       - name: Install the locked desktop dependencies
+        if: ${{ !inputs.verify_only }}
         run: npm ci --prefix .tools/fit-studio-desktop --ignore-scripts --no-audit --no-fund
       - name: Test the desktop library
+        if: ${{ !inputs.verify_only }}
         run: npm test --prefix .tools/fit-studio-desktop
       - name: Build the Windows x64 setup
+        if: ${{ !inputs.verify_only }}
         run: npm run build:windows --prefix .tools/fit-studio-desktop
       - name: Install the locked Cloudflare tools
         run: npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
       - name: Verify private installer storage
+        if: ${{ !inputs.verify_only }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node .tools/workers/prepare-files-storage.mjs
       - name: Publish and verify the installer and automatic update
+        if: ${{ !inputs.verify_only }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node .tools/fit-studio-desktop/release-windows.mjs publish
+      - name: Verify the published Windows update without changing storage
+        if: ${{ inputs.verify_only }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node .tools/fit-studio-desktop/release-windows.mjs verify
