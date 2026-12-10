@@ -40,22 +40,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node .tools/workers/prepare-files-storage.mjs
-      - name: Upload the installer and verify the stored file
+      - name: Publish and verify the installer and automatic update
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          $name = node --input-type=module -e "import { FITTING_WINDOWS_INSTALLER } from './functions/_fitstudio.js'; console.log(FITTING_WINDOWS_INSTALLER)"
-          if ($LASTEXITCODE -ne 0 -or !$name) { throw 'Could not identify the installer expected by Fit Studio.' }
-          $local = Join-Path .tools/fit-studio-desktop/dist $name
-          $copy = Join-Path $env:RUNNER_TEMP $name
-          $object = "inflite-private-files/fit-studio/windows/$name"
-          $cli = '.tools/tests/node_modules/wrangler/bin/wrangler.js'
-          $expected = (Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash
-          node $cli r2 object put $object --remote --file $local --content-type application/octet-stream
-          if ($LASTEXITCODE -ne 0) { throw 'The installer upload failed.' }
-          node $cli r2 object get $object --remote --file $copy
-          if ($LASTEXITCODE -ne 0) { throw 'Could not read back the stored installer.' }
-          $actual = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash
-          if ($actual -ne $expected) { throw 'The stored installer did not match the Windows build.' }
-          Write-Output "Verified $name with SHA-256 $actual"
+        run: node .tools/fit-studio-desktop/release-windows.mjs publish

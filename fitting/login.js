@@ -3,6 +3,7 @@
 'use strict';
 const form = document.getElementById('si-form'), msg = document.getElementById('si-msg'), go = document.getElementById('si-go');
 const pass = document.getElementById('si-pass'), show = document.getElementById('si-show'), name = document.getElementById('si-name');
+const desktop = window.fitStudioDesktop;
 const say = (t) => { msg.textContent = t; msg.hidden = !t; };
 show.addEventListener('click', () => {
   const on = pass.type === 'password'; pass.type = on ? 'text' : 'password';
@@ -13,13 +14,20 @@ form.addEventListener('submit', async (e) => {
   if (!name.value.trim() || !pass.value){ say('Enter your name and password.'); (name.value.trim() ? pass : name).focus(); return; }
   say(''); go.disabled = true; go.textContent = 'Signing in…';
   try {
-    const r = await fetch('api/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:name.value.trim(), password:pass.value}), credentials:'same-origin'});
-    if (r.ok){
-      location.replace('./' + (location.hash.startsWith('#connect-windows=') ? location.hash : ''));
-      return;
+    let error;
+    if (desktop){
+      const result = await desktop.signIn(name.value.trim(), pass.value);
+      if (result?.name){ pass.value = ''; location.replace('fitstudio://local/index.html'); return; }
+      error = result?.error;
+    } else {
+      const r = await fetch('api/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:name.value.trim(), password:pass.value}), credentials:'same-origin'});
+      if (r.ok){
+        location.replace('./' + (location.hash.startsWith('#connect-windows=') ? location.hash : ''));
+        return;
+      }
+      try { error = (await r.json()).error; } catch (_) {}
     }
-    let err = 'That didn’t work. Try again.'; try { err = (await r.json()).error || err; } catch (_){}
-    say(err); pass.select();
+    say(error || 'That didn’t work. Try again.'); pass.select();
   } catch (_){
     say('No connection. Check the Wi-Fi and try again.');
   }

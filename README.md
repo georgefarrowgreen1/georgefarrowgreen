@@ -2332,10 +2332,12 @@ by `functions/_fitstudio.js` (and at `/fitting/` on preview addresses; `georgefa
 - **Storage:** every fit is kept in the browser that recorded it (IndexedDB), listed under Fits. A service worker
   keeps it working without a connection. A small index of the fits
   (localStorage) is kept with every save, so the list never reads every fit's photos. **Export backup** under Fits
-  downloads the fits and photos currently on the device.
+  downloads the fits and photos currently on the device. A blank form enters the library after data is entered.
 - **Windows:** Download the installer under Fits on the signed-in site. A one-time pairing sets up automatic
   encrypted transfers from the browsers that hold fits. Open Fit Studio in each browser profile so it can send
   its saved fits and photos. The Windows app receives them in the system tray and keeps them available offline.
+  Sign in on Windows with the same studio account as on the web.
+  Version 1.2 and later downloads app updates in the background and installs them after saving your work on quit.
   [Windows installation, data transfer, and build instructions](.tools/fit-studio-desktop/README.md)
 - **The shop's Google Drive:** Fits → **Connect Google Drive**, signed in once on each device with the shop's Google
   account. Each fit is then kept in that Drive too, sent straight from the device to Google: a folder "Pedal

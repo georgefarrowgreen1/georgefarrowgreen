@@ -1,12 +1,15 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, safeStorage, shell, Tray } = require('electron');
+const { app, autoUpdater, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, safeStorage, shell, Tray } = require('electron');
 const { readFile, rename, rm, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { scanLibrary, readLibraryFit, validateBackupFit } = require('./library.cjs');
 const { createNativeSync } = require('./native-sync.cjs');
+const { createWindowsSession } = require('./windows-session.cjs');
+const { openWindowsUpdates } = require('./windows-updates.cjs');
 
 const NAME = 'Precision Fit Studio';
 const APP_ID = 'com.pedalrevolution.precisionfit';
 const START = 'fitstudio://local/index.html';
+const LOGIN = 'fitstudio://signin/login.html';
 const WEB = 'https://fitting.georgefarrowgreen.com/';
 const isWindows = process.platform === 'win32';
 const studio = app.isPackaged ? path.join(process.resourcesPath, 'studio') : path.resolve(__dirname, '../../fitting');
@@ -18,6 +21,7 @@ const contentTypes = {
   '.woff2': 'font/woff2'
 };
 const assets = /^\/(?:index\.html|app\.js|styles\.css|logo\.png|icon-512\.png|fonts\/[a-z0-9-]+\.woff2|vendor\/(?:html2canvas\.min|jspdf\.umd\.min)\.js)$/;
+const signInAssets = /^\/(?:login\.html|login\.js|styles\.css|logo\.png|icon-512\.png|fonts\/[a-z0-9-]+\.woff2)$/;
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 app.setName(NAME);
@@ -28,6 +32,9 @@ protocol.registerSchemesAsPrivileged([
 
 let window;
 let tray;
+let updates;
+let session;
+let locking;
 let libraryFolder = null;
 let settingsWrite = Promise.resolve();
 let flushReady = false;
@@ -40,27 +47,34 @@ let showOnReady = !process.argv.includes('--background');
 function localUrl(address) {
   if (!URL.canParse(address)) return null;
   const url = new URL(address);
-  return url.protocol === 'fitstudio:' && url.host === 'local' && !url.username && !url.password ? url : null;
+  return url.protocol === 'fitstudio:' && ['local', 'signin'].includes(url.host) && !url.username && !url.password ? url : null;
 }
 
 async function serve(request) {
   const url = localUrl(request.url);
   if (!url || request.method !== 'GET') return new Response(null, {status: 404});
   const route = url.pathname;
-  const file = route === '/windows.js' ? path.join(__dirname, 'windows.js') :
-    assets.test(route) ? path.join(studio, route.slice(1)) : null;
+  const signIn = url.host === 'signin';
+  if (signIn && (!isWindows || !signInAssets.test(route))) return new Response(null, {status: 404});
+  if (!signIn && isWindows && !session?.name()) {
+    return route === '/index.html' ? Response.redirect(LOGIN, 302) : new Response(null, {status: 401});
+  }
+  const file = !signIn && route === '/windows.js' ? path.join(__dirname, 'windows.js') :
+    (signIn ? signInAssets : assets).test(route) ? path.join(studio, route.slice(1)) : null;
   if (!file) return new Response(null, {status: 404});
   try {
     let content = await readFile(file);
-    if (route === '/index.html') {
+    if (route === '/index.html' || route === '/login.html') {
       content = content.toString('utf8')
         .replace(/<link rel="(?:manifest|apple-touch-icon|icon)"[^>]*>\s*/g, '')
-        .replace('</head>', '<link rel="icon" href="icon-512.png">\n<script src="windows.js" defer></script>\n</head>');
+        .replace('</head>', () => '<link rel="icon" href="icon-512.png">\n' +
+          (signIn ? '' : '<script src="windows.js" defer></script>\n') + '</head>');
     }
     return new Response(content, {
       headers: {
         'Content-Type': contentTypes[path.extname(file)],
         'Content-Security-Policy': csp,
+        'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff'
       }
     });
@@ -111,30 +125,47 @@ function libraryInfo() {
   };
 }
 
-function fromStudio(event) {
+function fromPage(event, host, route) {
   const frame = event.senderFrame;
   if (!window || window.webContents !== event.sender || !frame || frame !== event.sender.mainFrame) return false;
-  return localUrl(frame.url)?.pathname === '/index.html';
+  const url = localUrl(frame.url);
+  return url?.host === host && url.pathname === route;
 }
 
 function handle(name, listener) {
   ipcMain.handle('studio:' + name, async (event, ...args) => {
-    if (!fromStudio(event)) throw new Error('This action is available in Precision Fit Studio.');
+    if (!fromPage(event, 'local', '/index.html') || (isWindows && !session?.name())) {
+      throw new Error('Sign in to use Precision Fit Studio.');
+    }
     return listener(...args);
   });
 }
 
 function registerActions() {
+  const userData = app.getPath('userData');
+  const secureStorage = {
+    isAvailable: () => safeStorage.isEncryptionAvailable() &&
+      (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
+    encrypt: value => safeStorage.encryptString(value),
+    decrypt: value => safeStorage.decryptString(value)
+  };
+  const request = (url, options) => net.fetch(url, options);
+  if (isWindows) {
+    session = createWindowsSession({file: path.join(userData, 'windows-session.key'), secureStorage, fetch: request});
+  }
   const sync = createNativeSync({
-    file: path.join(app.getPath('userData'), 'windows-sync.key'),
-    secureStorage: {
-      isAvailable: () => safeStorage.isEncryptionAvailable() &&
-        (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
-      encrypt: value => safeStorage.encryptString(value),
-      decrypt: value => safeStorage.decryptString(value)
-    },
-    openExternal: url => shell.openExternal(url),
-    fetch: (url, options) => net.fetch(url, options)
+    file: path.join(userData, 'windows-sync.key'), secureStorage, fetch: request, openExternal: url => shell.openExternal(url)
+  });
+  ipcMain.handle('studio:sign-in', (event, name, password) => {
+    if (!session || !fromPage(event, 'signin', '/login.html')) throw new Error('Open the Fit Studio sign-in form.');
+    return session.signIn(name, password);
+  });
+  handle('session-info', () => ({name: session?.name() || ''}));
+  handle('sign-out', async () => {
+    if (!session || !await flush()) return {error: 'Save your changes before signing out.'};
+    await session.signOut();
+    setImmediate(() => { void lockWindow(); });
+    return {};
   });
   handle('sync-info', sync.syncInfo);
   handle('connect-sync', sync.connectSync);
@@ -142,6 +173,9 @@ function registerActions() {
   handle('receive-synced-fit', sync.receiveSyncedFit);
   handle('acknowledge-synced-fit', sync.acknowledgeSyncedFit);
   handle('disconnect-sync', sync.disconnectSync);
+  handle('update-info', () => updates?.info() ?? null);
+  handle('check-update', () => updates?.check() ?? null);
+  handle('restart-for-update', () => finishQuit(true));
   handle('info', libraryInfo);
   handle('choose-library', async () => {
     const picked = await dialog.showOpenDialog(window, {
@@ -178,9 +212,9 @@ function registerActions() {
     return libraryInfo();
   });
   handle('open-web', () => shell.openExternal(WEB));
-  ipcMain.on('studio:flush-ready', event => { if (fromStudio(event)) flushReady = true; });
+  ipcMain.on('studio:flush-ready', event => { if (fromPage(event, 'local', '/index.html')) flushReady = true; });
   ipcMain.on('studio:flushed', (event, id, saved) => {
-    if (fromStudio(event)) pendingFlushes.get(id)?.(saved === true);
+    if (fromPage(event, 'local', '/index.html')) pendingFlushes.get(id)?.(saved === true);
   });
 }
 
@@ -201,10 +235,44 @@ function flush() {
 
 function showWindow() {
   showOnReady = true;
+  if (session && !session.name() && formOpen()) {
+    void lockWindow().then(() => { if (!formOpen() || session.name()) revealWindow(); });
+    return;
+  }
+  revealWindow();
+}
+
+function revealWindow() {
   if (!window) return;
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
+}
+
+function formOpen() {
+  return localUrl(window?.webContents.getURL())?.host === 'local';
+}
+
+function lockWindow() {
+  if (locking) return locking;
+  if (quitting || !formOpen()) return Promise.resolve();
+  locking = (async () => {
+    const saved = await flush();
+    if (!window || quitting || session?.name()) return;
+    flushReady = false;
+    await window.loadURL(LOGIN);
+    window?.webContents.navigationHistory.clear();
+    if (!saved && window?.isVisible()) {
+      await dialog.showMessageBox(window, {type: 'warning', title: NAME, message: 'Some recent changes could not be saved before sign-in.'});
+    }
+  })().catch(() => { if (!session?.name()) window?.hide(); }).finally(() => { locking = undefined; });
+  return locking;
+}
+
+async function revalidateSession() {
+  if (!session) return;
+  await session.revalidate().catch(() => {});
+  if (!session.name()) await lockWindow();
 }
 
 function makeWindow(icon) {
@@ -222,6 +290,7 @@ function makeWindow(icon) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: !app.isPackaged,
       // The same local window continues to save and sync while hidden.
       backgroundThrottling: false
     }
@@ -233,7 +302,9 @@ function makeWindow(icon) {
   contents.on('will-frame-navigate', event => {
     if (!event.isMainFrame && event.url === 'about:blank') return;
     const destination = localUrl(event.url);
-    if (event.isMainFrame && destination?.pathname === '/index.html') return;
+    if (event.isMainFrame &&
+        ((destination?.host === 'local' && destination.pathname === '/index.html') ||
+         (destination?.host === 'signin' && destination.pathname === '/login.html' && isWindows))) return;
     event.preventDefault();
     if (event.isMainFrame && event.url.startsWith('mailto:')) void shell.openExternal(event.url).catch(() => {});
   });
@@ -243,25 +314,89 @@ function makeWindow(icon) {
   });
   window.once('ready-to-show', () => { if (showOnReady || !tray) showWindow(); });
   window.on('close', event => {
-    if (quitting || !tray) return;
+    if (quitting) return;
     event.preventDefault();
+    if (!tray) {
+      void finishQuit();
+      return;
+    }
     window.hide();
     void flush();
   });
   window.on('query-session-end', () => { void flush(); });
   window.on('closed', () => { window = undefined; flushReady = false; });
-  return window.loadURL(START);
+  return window.loadURL(isWindows && !session?.name() ? LOGIN : START);
 }
 
 function makeTray(icon) {
   tray = new Tray(icon.resize({width: 32, quality: 'best'}));
-  tray.setToolTip(NAME);
-  tray.setContextMenu(Menu.buildFromTemplate([
-    {label: 'Open Precision Fit Studio', click: showWindow},
-    {type: 'separator'},
-    {label: 'Quit', click: () => app.quit()}
-  ]));
+  refreshTray();
   tray.on('click', showWindow);
+}
+
+function refreshTray(state = updates?.info()) {
+  if (!tray) return;
+  const ready = state?.status === 'ready';
+  const items = [{label: 'Open Precision Fit Studio', click: showWindow}];
+  if (state) {
+    const waiting = {
+      checking: 'Checking for updates…',
+      downloading: 'Downloading update…',
+      installing: 'Installing update…'
+    }[state.status];
+    items.push({type: 'separator'}, {
+      label: ready ? 'Restart to update' : waiting || 'Check for updates…',
+      enabled: !waiting,
+      click: () => { void (ready ? finishQuit(true) : checkFromTray()); }
+    });
+  }
+  items.push({type: 'separator'}, {label: 'Quit', click: () => app.quit()});
+  tray.setToolTip(ready ? NAME + ' · Update ready' : NAME);
+  tray.setContextMenu(Menu.buildFromTemplate(items));
+}
+
+async function checkFromTray() {
+  const state = await updates.check();
+  const message = state.status === 'current' ? `Precision Fit Studio ${state.version} is up to date.` :
+    state.status === 'unavailable' ? 'Fit Studio couldn’t check for updates. It will try again automatically.' :
+    state.status === 'ready' ? 'The update is ready. Choose Restart to update from the tray or quit Fit Studio to install it.' : '';
+  if (message) await dialog.showMessageBox({title: NAME, message, type: 'info'}).catch(() => {});
+}
+
+function updateChanged(state) {
+  refreshTray(state);
+  const contents = window?.webContents;
+  if (contents && !contents.isDestroyed()) contents.send('studio:update-changed', state);
+}
+
+async function finishQuit(restartForUpdate = false) {
+  if (quitPending || quitting || (restartForUpdate && updates?.info().status !== 'ready')) return;
+  quitPending = true;
+  try {
+    const saved = await flush();
+    if (!saved) {
+      showWindow();
+      const answer = await dialog.showMessageBox(window, {
+        type: 'warning',
+        title: NAME,
+        message: 'Some changes are still waiting to save.',
+        buttons: restartForUpdate ? ['Keep open'] : ['Keep open', 'Quit'],
+        defaultId: 0,
+        cancelId: 0
+      });
+      if (answer.response !== 1) return;
+      updates?.skipInstallOnQuit();
+    }
+    window?.webContents.session.flushStorageData();
+    if (restartForUpdate) {
+      updates.restart();
+      return;
+    }
+    quitting = true;
+    app.quit();
+  } finally {
+    quitPending = false;
+  }
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -272,35 +407,25 @@ else {
   app.on('before-quit', event => {
     if (quitting || !window) return;
     event.preventDefault();
-    if (quitPending) return;
-    quitPending = true;
-    void (async () => {
-      try {
-        if (!await flush()) {
-          showWindow();
-          const answer = await dialog.showMessageBox(window, {
-            type: 'warning',
-            title: NAME,
-            message: 'Some changes are still waiting to save.',
-            buttons: ['Keep open', 'Quit'],
-            defaultId: 0,
-            cancelId: 0
-          });
-          if (answer.response !== 1) return;
-        }
-        window.webContents.session.flushStorageData();
-        quitting = true;
-        app.quit();
-      } finally {
-        quitPending = false;
-      }
-    })();
+    void finishQuit();
   });
   app.on('window-all-closed', () => { if (!tray) app.quit(); });
   app.whenReady().then(async () => {
     await loadSettings();
+    if (isWindows && app.isPackaged) {
+      updates = await openWindowsUpdates(process.resourcesPath, app.getVersion(), updateChanged).catch(() => null);
+      if (updates) {
+        autoUpdater.on('before-quit-for-update', () => { quitting = true; });
+        powerMonitor.on('resume', () => { void updates.check(); });
+      }
+    }
     protocol.handle('fitstudio', serve);
     registerActions();
+    if (session) {
+      await session.restore();
+      setInterval(() => { void revalidateSession(); }, 5 * 60_000).unref();
+      powerMonitor.on('resume', () => { void revalidateSession(); });
+    }
     Menu.setApplicationMenu(null);
     const icon = nativeImage.createFromPath(path.join(studio, 'icon-512.png'));
     try { makeTray(icon); } catch { tray = undefined; }

@@ -88,6 +88,84 @@ test('the bike form keeps Ideal separate, moves the plan, and opens older fits',
  } finally { await ctx.close(); }
 });
 
+for (const desktop of [false, true]) test(`Fit Studio leaves an empty ${desktop ? 'Windows' : 'web'} form unsaved`, async () => {
+ const context = await browser.newContext({viewport:{width:1260,height:900},serviceWorkers:'block'});
+ try {
+  if (desktop) await context.addInitScript(() => {
+   window.fitStudioDesktop = {
+    libraryInfo:async () => ({name:null,isWindows:true,launchAtSignIn:false}),
+    onFlush:handler => { window.flushWindowsFit = handler; }
+   };
+  });
+  await context.route('https://draft-studio.test/**', async route => {
+   const pathname = new URL(route.request().url()).pathname;
+   if (pathname === '/api/me') return route.fulfill({json:{name:'Kate'}});
+   if (pathname === '/api/windows-sync/devices') return route.fulfill({json:{devices:[]}});
+   if (desktop && pathname === '/windows.js') return route.fulfill({path:resolve(ROOT,'../.tools/fit-studio-desktop/windows.js')});
+   if (desktop && pathname === '/') return route.fulfill({
+    contentType:'text/html', body:readFileSync(resolve(ROOT,'index.html'),'utf8')
+     .replace('</head>','<script src="windows.js" defer></script></head>')
+   });
+   const file = resolve(ROOT, '.' + (pathname === '/' ? '/index.html' : pathname));
+   if (!file.startsWith(ROOT + '/') || !existsSync(file)) return route.fulfill({status:404,body:''});
+   return route.fulfill({path:file});
+  });
+  const p = await context.newPage();
+  const stored = () => p.evaluate(() => tx('readonly', store => store.getAll()));
+  await p.goto('https://draft-studio.test/');
+  await p.getByRole('heading',{name:'Session',exact:true}).first().waitFor();
+  assert.deepEqual(await stored(), []);
+  assert.equal(await p.evaluate(() => lsGet(CUR)), null);
+  await p.locator('[data-fit="full"]').click();
+  await p.locator('#rail [data-go="6"]').click();
+  await p.getByRole('button',{name:'Write it for me'}).click();
+  assert.match(await p.locator('#summary-msg').innerText(), /Add before and after measurements/);
+  assert.equal(await p.locator('#i-summary').inputValue(), '');
+  await p.getByRole('button',{name:'+ Add product',exact:true}).click();
+  if (desktop) assert.equal(await p.evaluate(() => window.flushWindowsFit()), true);
+  await p.locator('#btn-fits').click();
+  const library = p.locator('#fitlist');
+  await library.getByText('No fits on this device yet.').waitFor();
+  assert.deepEqual(await stored(), []);
+  await p.getByRole('button',{name:'+ New fit',exact:true}).click();
+  await p.locator('#i-phone').waitFor();
+  assert.deepEqual(await stored(), []);
+  const field = desktop ? 'date' : 'fitter';
+  if (desktop) await p.locator('#i-date').fill('2026-08-21');
+  else await p.locator('[data-seg="fitter"][data-val="Matt"]').click();
+  if (desktop) assert.equal(await p.evaluate(() => window.flushWindowsFit()), true);
+  await p.locator('#btn-fits').click();
+  await library.getByText('Rider not named yet').waitFor();
+  const [session] = await stored();
+  assert.equal(session.v[field], desktop ? '2026-08-21' : 'Matt');
+  assert.deepEqual(session.v.sessionEdits, [field]);
+  await p.keyboard.press('Escape');
+  await p.locator('#i-phone').fill('07123456789');
+  if (desktop) assert.equal(await p.evaluate(() => window.flushWindowsFit()), true);
+  await p.locator('#btn-fits').click();
+  await library.getByText('Rider not named yet').waitFor();
+  const [fit] = await stored();
+  assert.equal(fit.v.phone, '07123456789');
+  assert.equal(await p.evaluate(() => lsGet(CUR)), fit.id);
+  await p.reload();
+  assert.equal(await p.locator('#i-phone').inputValue(), '07123456789');
+  await p.locator('#btn-fits').click();
+  // A write that had already started when Delete was tapped must finish before removal.
+  await p.evaluate(() => {
+   const blocker = new Promise(resolve => { window.finishQueuedFitSave = resolve; });
+   saving = saving.then(() => blocker);
+   void writeNow();
+  });
+  await library.getByRole('button',{name:'Delete',exact:true}).click();
+  await library.getByRole('button',{name:'Tap to delete',exact:true}).click();
+  await p.waitForFunction(id => S.id !== id, fit.id);
+  await p.evaluate(() => window.finishQueuedFitSave(true));
+  await library.getByText('No fits on this device yet.').waitFor();
+  assert.deepEqual(await stored(), []);
+  assert.equal(await p.evaluate(() => lsGet(CUR)), null);
+ } finally { await context.close(); }
+});
+
 test('Fit Studio offers the installer and automatically sends existing fits from independent browser profiles', async () => {
  const host = 'https://synced-studio.test';
  const {publicKey, privateKey} = generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'der'}});
@@ -101,7 +179,14 @@ test('Fit Studio offers the installer and automatically sends existing fits from
     opening.onupgradeneeded = () => opening.result.createObjectStore('fits',{keyPath:'id'});
     opening.onsuccess = () => {
      const db=opening.result, tx=db.transaction('fits','readwrite');
-     tx.objectStore('fits').add({id:'browser-'+n, fit:'full', updated:n, v:{first:'Rider '+n}, photos:[]});
+     const rider = n === 1 ? {first:'Rider 1'} : {phone:'07123456789'};
+     tx.objectStore('fits').add({id:'browser-'+n, fit:'full', updated:n, v:rider, photos:[]});
+     tx.objectStore('fits').add({id:'old-empty',fit:'full',step:2,updated:n,v:{date:'2026-12-10',fitter:'Kate'},photos:[]});
+     localStorage.setItem('pr-fitting-open','old-empty');
+     localStorage.setItem('pr-fitting-index', JSON.stringify({n:4,fits:[
+      {id:'browser-'+n,fit:'full',updated:n,b:n !== 1,v:{first:rider.first || ''}},
+      {id:'old-empty',fit:'full',updated:n,b:true,v:{date:'2026-12-10',fitter:'Kate'}}
+     ]}));
      tx.oncomplete=()=>db.close();
     };
    },number);
@@ -144,6 +229,7 @@ test('Fit Studio offers the installer and automatically sends existing fits from
    const p = await ctx.newPage();
    await p.goto(host + '/');
    await p.locator('#main .step-head').waitFor();
+   assert.equal(await p.evaluate(() => lsGet(CUR)), null);
    if (number===1) {
     await p.evaluate(value => { location.hash = value; },'connect-windows='+device.id+'.'+device.publicKey);
     const dialog = p.getByRole('dialog',{name:'Connect the Windows app'});
@@ -152,11 +238,13 @@ test('Fit Studio offers the installer and automatically sends existing fits from
     await dialog.waitFor({state:'hidden'});
    }
    await p.locator('#btn-fits').click();
+   assert.equal(await p.locator('#fitlist .fit-row').count(), 1);
+   assert.equal(await p.evaluate(async () => (await dbGet('old-empty')).v.fitter), 'Kate');
    const link = p.getByRole('link',{name:'Download for Windows (x64)'});
    assert.equal(await link.getAttribute('href'),'api/windows-installer');
    assert.ok(await link.isVisible());
    await p.getByText('Automatic Windows sync is on.').waitFor();
   }
-  assert.deepEqual(imported.map(fit => [fit.id,fit.v.first]),[['browser-1','Rider 1'],['browser-2','Rider 2']]);
+  assert.deepEqual(imported.map(fit => [fit.id,fit.v.first || fit.v.phone]),[['browser-1','Rider 1'],['browser-2','07123456789']]);
  } finally { await Promise.all(contexts.map(context => context.close())); }
 });

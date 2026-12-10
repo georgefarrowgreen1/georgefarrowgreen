@@ -88,7 +88,7 @@
         const recipients = devices.map(device => ({device, slot:`${device.id}/${id}`}));
         if (recent && current === recent.current && recipients.every(({slot}) => sent.get(slot) === recent.stamp)) continue;
         const fit = await dbGet(id);
-        if (!fit?.v) continue;
+        if (!fit?.v || blankFit(fit)) continue;
         const revision = fit.updated || fit.created || 0;
         const stamp = `${revision}:${(fit.photos || []).filter(photo => photo.src).length}`;
         inspected.set(id, {current, stamp});
