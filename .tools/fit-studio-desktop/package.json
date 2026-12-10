@@ -1,0 +1,43 @@
+{
+  "name": "pedal-revolution-fit-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Precision Fit Studio for Windows",
+  "author": "Pedal Revolution",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test *.test.cjs",
+    "build:windows": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.pedalrevolution.precisionfit",
+    "productName": "Precision Fit Studio",
+    "directories": { "output": "dist" },
+    "publish": null,
+    "files": ["main.cjs", "preload.cjs", "library.cjs", "windows.js"],
+    "extraResources": [
+      {
+        "from": "../../fitting",
+        "to": "studio",
+        "filter": ["index.html", "app.js", "styles.css", "logo.png", "icon-512.png", "fonts/**", "vendor/**"]
+      }
+    ],
+    "win": {
+      "icon": "icon.ico",
+      "target": "nsis",
+      "signExecutable": false,
+      "artifactName": "Precision-Fit-Studio-Setup-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "differentialPackage": false,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}
