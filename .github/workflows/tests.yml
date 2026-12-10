@@ -65,6 +65,7 @@ jobs:
         run: |
           node --test --test-concurrency=1 .tools/tests/fitness-training-day.test.cjs .tools/tests/fitness-week.test.cjs .tools/tests/fitness-map-pins.test.cjs .tools/tests/fitness-workout-review.test.cjs .tools/tests/fitness-time-trial.test.cjs
           FITNESS_UI_BROWSER=webkit node --test .tools/tests/fitness-workout-review.test.cjs .tools/tests/fitness-time-trial.test.cjs
+          WEB_UI_BROWSER=webkit node --test --test-name-pattern='time trial reuses a planned course' .tools/tests/routes-live.test.cjs
       - name: Unified app continuity, real schedules, downloads and lifetime
         working-directory: georgefarrowgreen
         run: node --test --test-concurrency=1 .tools/tests/appearance-apps-ui.test.cjs .tools/tests/unified-shell-integration.test.cjs .tools/tests/weather-workspace-ui.test.cjs .tools/tests/fitnessworkspace-pane.test.cjs .tools/tests/chatsworkspace-pane.test.cjs .tools/tests/marketsworkspace-pane.test.cjs
