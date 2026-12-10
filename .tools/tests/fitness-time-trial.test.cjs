@@ -60,6 +60,10 @@ async function openFitness(t, standalone, admin = true) {
     if (!access.admin) return route.fulfill({ status: 403, json: { error: 'Admin access required.' } });
     return route.fulfill({ contentType: 'text/javascript', body: readFileSync(resolve(root, 'private-assets/fitness/time-trial/model.js')) });
   });
+  await context.route(url => url.origin === KIT && ['/api/fitness/time-trial/simulation.js','/api/fitness/time-trial/comparison.js'].includes(url.pathname), route => {
+    if (!access.admin) return route.fulfill({status:403});
+    return route.fulfill({contentType:'text/javascript',body:readFileSync(resolve(root,'private-assets/fitness/time-trial',new URL(route.request().url()).pathname.split('/').pop()))});
+  });
   await context.route(KIT + '/api/fitness/routes/plan', route => {
     assert.equal(route.request().method(), 'GET');
     return route.fulfill({ json: { plan, canTimeTrial: access.admin } });
@@ -328,3 +332,46 @@ test('editing the start cancels the pending forecast and a late response cannot 
   assert.equal(await page.getByRole('alert').filter({visible:true}).count(), 0);
   assert.equal(await finish.innerText(), original);
 });
+
+for (const standalone of [false,true]) {
+  test(`save, reopen and replay a pre-race prediction on ${standalone?'desktop':'phone'}`, async t=>{
+    const {page,errors}=await openFitness(t,standalone);
+    if(standalone) await page.setViewportSize({width:1280,height:900});
+    const {fitFromActivity}=await import('../../fitness/formats.js');
+    const points=Array.from({length:1601},(_,i)=>Math.min(i,1600-i)/800);
+    const s={t:points.map((_,i)=>i),lat:points.map(p=>52.797+p*0.07235),lon:points.map(()=>1.222),
+      pwr:points.map((p,i)=>i<800?265:240),ele:points.map(p=>22+50*Math.sin(p*Math.PI)**4)};
+    const file={name:'race.fit',mimeType:'application/octet-stream',buffer:Buffer.from(fitFromActivity({sport:'ride',start:Date.now()+3600000,laps:[],s},{}))};
+    await page.getByRole('button',{name:'Time trial',exact:true}).click();
+    await page.getByLabel('Upload GPX route').setInputFiles(courseFile());
+    await page.locator('.tt-time').waitFor();
+    await page.getByText('Rider, bike and course',{exact:true}).click();
+    await page.getByLabel('Bike setup name',{exact:true}).fill('Race wheels');
+    await page.getByLabel('Rolling resistance (Crr)',{exact:true}).fill('0.0032');
+    await page.getByRole('button',{name:'Save bike setup',exact:true}).click();
+    await page.getByText('Bike setup saved on this device.',{exact:true}).waitFor();
+    await page.getByLabel('Course turns',{exact:true}).selectOption('edit');
+    const turn=page.getByRole('spinbutton',{name:/Turn distance/}).first();
+    assert.ok(Number(await turn.inputValue())>0);
+    await page.getByLabel('Start type').selectOption('25');
+    await page.getByRole('button',{name:'Generate power plan',exact:true}).click();
+    await page.getByLabel('Pacing view').selectOption('detail');
+    await page.getByLabel('Detail interval').selectOption('0');
+    await page.getByRole('table',{name:'Detailed splits'}).waitFor();
+    await page.getByRole('button',{name:/More detail/}).click();
+    await page.getByRole('button',{name:'Save pre-race prediction',exact:true}).click();
+    await page.getByText(/Saved on this device. Open Saved predictions/).waitFor();
+    await page.getByRole('button',{name:'Open saved predictions'}).click();
+    await page.getByLabel('Compare race FIT').setInputFiles(file);
+    await page.getByRole('heading',{name:'Race debrief'}).waitFor();
+    await page.getByText(/At your recorded power the model predicts/).waitFor();
+    await page.getByText('Comparison saved on this device.',{exact:true}).waitFor();
+    const checkpoints=page.getByRole('table',{name:'Checkpoint comparison'});
+    assert.ok(await checkpoints.locator('tbody tr').count()>1);
+    const picker=page.getByLabel('Saved race predictions'), value=await picker.inputValue();
+    await picker.selectOption('');await picker.selectOption(value);
+    await page.getByRole('heading',{name:'Race debrief'}).waitFor();
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+    assert.deepEqual(errors,[]);
+  });
+}

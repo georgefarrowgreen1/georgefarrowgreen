@@ -314,7 +314,7 @@ function createLiveRoutes(root, opts = {}) {
       ]);
       if (!current()) return;
       disposeTrial = mountTimeTrialPlanner(panel, {
-        route: trialCourse, metric, ...opts.pacingProfile?.(), importRoute: readPacingCourse,
+        route: trialCourse, owner, metric, ...opts.pacingProfile?.(), importRoute: readPacingCourse,
         isCurrent: current, onReady: select => { setTrialCourse = select; }
       });
     } catch {

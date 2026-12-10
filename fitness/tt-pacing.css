@@ -11,7 +11,7 @@
 .tt-planner .tt-course-name { flex: 1 1 165px; min-width: 0; }
 .tt-planner .tt-route-name { font: 600 20px/1.25 var(--font-d, var(--font)); overflow-wrap: anywhere; }
 .tt-planner .tt-sub, .tt-planner .tt-feedback, .tt-planner .tt-comparison,
-.tt-planner .tt-assumptions p, .tt-planner .tt-note {
+.tt-planner :is(.tt-assumptions,.tt-disclosure) p, .tt-planner .tt-note {
   color: var(--text-2); font: 400 14px/1.5 var(--font); margin: 0;
 }
 .tt-planner .tt-course-name .tt-sub { margin-top: 3px; }
@@ -67,9 +67,9 @@
 .tt-planner .tt-axis { border-top: 1px solid var(--line); padding-top: 4px; font-size: 12px; }
 .tt-planner .tt-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; }
 .tt-planner .tt-note svg { flex: none; margin-top: 2px; }
-.tt-planner .tt-assumptions { border-top: 1px solid var(--line); margin-top: 12px; }
-.tt-planner .tt-assumptions summary { cursor: pointer; padding: 12px 0; font-weight: 550; font-size: 14px; }
-.tt-planner .tt-assumptions p + p { margin-top: 6px; }
+.tt-planner :is(.tt-assumptions,.tt-disclosure) { border-top: 1px solid var(--line); margin-top: 12px; }
+.tt-planner :is(.tt-assumptions,.tt-disclosure) summary { cursor: pointer; padding: 12px 0; font-weight: 550; font-size: 14px; }
+.tt-planner :is(.tt-assumptions,.tt-disclosure) p + p { margin-top: 6px; }
 .tt-planner .tt-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .tt-planner .tt-table caption { color: var(--text); font: 600 20px/1.25 var(--font-d, var(--font)); text-align: start; padding: 0 0 12px; }
 .tt-planner .tt-table th, .tt-planner .tt-table td { text-align: end; padding: 9px 0 9px 6px; }
@@ -95,3 +95,13 @@
 .tt-planner .tt-wind-summary { margin-top: 14px; border-inline-start: 2px solid var(--tint); padding-inline-start: 10px; }
 .tt-planner .tt-wind-summary p { margin: 3px 0; font-size: 14px; }
 .tt-planner .tt-wind-summary small { color: var(--text-2); }
+.tt-planner .tt-table-scroll { max-width:100%; overflow-x:auto; }
+.tt-planner .tt-turn { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-block:8px; }
+.tt-planner .tt-turn input { width:6rem; }
+.tt-planner .tt-field > input, .tt-planner details > select, .tt-planner .tt-turn :is(input,select) {
+  box-sizing:border-box; min-width:0; max-width:100%; min-height:44px; background:var(--field); color:var(--text);
+  border:1px solid var(--line); border-radius:12px; padding:6px 10px; font:inherit;
+}
+.tt-planner .tt-results > .tt-fields { margin-bottom:0; }
+.tt-planner .tt-table-scroll .tt-table { min-width:28rem; }
+.tt-planner :is(.tt-assumptions,.tt-disclosure) > div, .tt-planner :is(.tt-assumptions,.tt-disclosure) > .pill { margin-block:8px; }
