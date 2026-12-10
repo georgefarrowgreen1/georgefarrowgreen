@@ -257,7 +257,7 @@ function findAct(id) { return S.acts.find((x) => x.id === id) || null; }
 // its file read first, where it isn't here yet (from this device's copy, or the account's)
 async function openActNow(a) {
   if (full(a)) return sheetOf(() => actView(a), "act");
-  sheetOf(() => ({ title: a.name, body: [h("div.sheet-top", {}, h("div.sub", {}, sportTile(a.sport, true), `${dayLong(a.start)}, ${timeOf(a.start)}`), h("h1", { text: a.name }),
+  sheetOf(() => ({ title: a.name, body: [h("div.sheet-top", {}, h("div.sub", {}, sportTile(a.sport, true), `${dayLong(a.start)}, ${timeOf(a.start)}`),
     h("div.sub", { text: "Opening its file…" })), wait(220), wait(160)] }), "act");
   try {
     await load(a);
@@ -299,7 +299,7 @@ function actView(a) {
   const x = full(a), s = a.sample ? sumOf(a) || summarise(x, P()) : summarise(x, P()), ps = perSecond(x), plannedId = plannedOn(startOfDay(a.start));
   const planned = plannedId && plannedId !== "event" ? wkById(plannedId) : null;
   const SW = sheetW(), body = [];
-  body.push(h("div.sheet-top", {}, h("div.sub", {}, sportTile(a.sport, true), `${dayLong(a.start)}, ${timeOf(a.start)}`), h("h1", { text: a.name }),
+  body.push(h("div.sheet-top", {}, h("div.sub", {}, sportTile(a.sport, true), `${dayLong(a.start)}, ${timeOf(a.start)}`),
     h("div.sub.act-links", {}, h("button.pill.small", { type: "button", "data-k": "workout-review", onclick: (e) => openReview(a, x, e.currentTarget) }, "Workout review"),
       !a.sample && h("button.pill.small", { type: "button", "data-k": "rename", onclick: () => push(() => renameView(a), "rename") }, "Rename"),
       h("button.pill.small", { type: "button", "data-k": "share", onclick: () => push(rideShare(a, x, s), "share") }, icon("upload", 14, 2.4), "Share"),
