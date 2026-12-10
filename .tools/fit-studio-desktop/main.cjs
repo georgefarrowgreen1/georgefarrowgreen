@@ -74,6 +74,7 @@ async function serve(request) {
       headers: {
         'Content-Type': contentTypes[path.extname(file)],
         'Content-Security-Policy': csp,
+        'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff'
       }
     });
@@ -260,6 +261,7 @@ function lockWindow() {
     if (!window || quitting || session?.name()) return;
     flushReady = false;
     await window.loadURL(LOGIN);
+    window?.webContents.navigationHistory.clear();
     if (!saved && window?.isVisible()) {
       await dialog.showMessageBox(window, {type: 'warning', title: NAME, message: 'Some recent changes could not be saved before sign-in.'});
     }
