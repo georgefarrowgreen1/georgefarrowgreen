@@ -19,6 +19,7 @@
 import { notFound } from "./_app.js";
 import { body as readJson, hex, sha256 } from "./_pigeon.js";
 import { fitStudioSync } from "./_fitstudio-sync.js";
+import { fitStudioLibrarySync } from "./_fitstudio-studio-sync.js";
 export const FITTING_HOST = "fitting.georgefarrowgreen.com";
 export const FITTING_WINDOWS_FALLBACK = "Precision-Fit-Studio-Setup-1.1.0-x64.exe";
 const WINDOWS_RELEASES = "fit-studio/windows/";
@@ -233,6 +234,7 @@ async function api(ctx, url, what) {
   const req = ctx.request, env = ctx.env;
   if (what === "windows-installer") return downloadInstaller(req, env);
   if (what === "windows-session") return windowsSession(req, url, env);
+  if (what.startsWith("studio-sync/")) return fitStudioLibrarySync(req, env, what.slice("studio-sync/".length), windowsSessionOf);
   if (what.startsWith("windows-update/")) return windowsUpdate(req, env.FILES_R2, what.slice("windows-update/".length));
   if (what.startsWith("windows-sync/")) return fitStudioSync(req, env, what.slice("windows-sync/".length), signedIn);
   if (what === "me") {
@@ -265,10 +267,14 @@ async function api(ctx, url, what) {
   return passwordSignIn(req, env, WEB_SESSION);
 }
 
+function windowsSessionOf(req, env) {
+  const token = /^Bearer (\S+)$/i.exec(req.headers.get("Authorization") || "")?.[1];
+  return verifySession(token, env, WINDOWS_SESSION);
+}
+
 async function windowsSession(req, url, env) {
   if (req.method === "GET") {
-    const token = /^Bearer (\S+)$/i.exec(req.headers.get("Authorization") || "")?.[1];
-    const session = await verifySession(token, env, WINDOWS_SESSION);
+    const session = await windowsSessionOf(req, env);
     return session ? json(200, session) : json(401, { error: "Sign in to Fit Studio on Windows." });
   }
   if (req.method !== "POST") return plain(405, "GET or POST only.", { Allow: "GET, POST" });

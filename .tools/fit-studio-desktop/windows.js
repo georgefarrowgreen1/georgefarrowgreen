@@ -257,7 +257,7 @@
 
     // An older browser or folder can provide photos still missing from a newer
     // fit. Use its bytes for matching photo IDs and keep the latest measurements.
-    const useIncoming = !old?.desktopArchive || old.updated < fit.updated;
+    const useIncoming = !old?.desktopArchive || (old.desktopSourceUpdated ?? old.updated) < fit.updated;
     const primary = useIncoming ? fit : old;
     const spare = useIncoming ? old : fit;
     const cached = new Map((spare?.photos || []).filter(photo => photo.src).map(photo => [photo.id, photo.src]));
@@ -279,6 +279,7 @@
       histNo:useIncoming && fit.histNo ? webID(fit.histNo) : primary.histNo,
       histUsed:useIncoming && fit.histUsed ? webID(fit.histUsed) : primary.histUsed,
       desktopArchive:true,
+      desktopSourceUpdated:useIncoming ? fit.updated : old.desktopSourceUpdated ?? old.updated,
       desktopStamp:crypto.randomUUID(),
       desktopMissing:waiting,
       desktopReport:savedReport
@@ -606,6 +607,10 @@
   // commits independently, so closing only needs to flush the current draft.
   desktop.onFlush(flushFitSave);
   desktop.onUpdate?.(showUpdate);
+  document.addEventListener('fit-desktop-startup', event => {
+    info = {...info, launchAtSignIn:event.detail.launchAtSignIn};
+    updateControls();
+  });
   document.addEventListener('fit-desktop-library', () => {
     updateControls();
     void syncWeb();

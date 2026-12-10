@@ -5,6 +5,8 @@ const { scanLibrary, readLibraryFit, validateBackupFit } = require('./library.cj
 const { createNativeSync } = require('./native-sync.cjs');
 const { createWindowsSession } = require('./windows-session.cjs');
 const { openWindowsUpdates } = require('./windows-updates.cjs');
+const { createStudioRelay } = require('./studio-relay.cjs');
+const { createStudioWorkspace } = require('./studio-workspace.cjs');
 
 const NAME = 'Precision Fit Studio';
 const APP_ID = 'com.pedalrevolution.precisionfit';
@@ -22,7 +24,7 @@ const contentTypes = {
 };
 const assets = /^\/(?:index\.html|app\.js|styles\.css|logo\.png|icon-512\.png|fonts\/[a-z0-9-]+\.woff2|vendor\/(?:html2canvas\.min|jspdf\.umd\.min)\.js)$/;
 const signInAssets = /^\/(?:login\.html|login\.js|styles\.css|logo\.png|icon-512\.png|fonts\/[a-z0-9-]+\.woff2)$/;
-const desktopAssets = /^\/(?:windows\.js|windows-library\.(?:js|css))$/;
+const desktopAssets = /^\/(?:windows\.js|windows-library\.(?:js|css)|studio-sync(?:-ui)?\.js|studio-sync\.css)$/;
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 app.setName(NAME);
@@ -69,8 +71,9 @@ async function serve(request) {
       content = content.toString('utf8')
         .replace(/<link rel="(?:manifest|apple-touch-icon|icon)"[^>]*>\s*/g, '')
         .replace('</head>', () => '<link rel="icon" href="icon-512.png">\n' +
-          (signIn ? '' : '<link rel="stylesheet" href="windows-library.css">\n' +
-            '<script src="windows-library.js" defer></script>\n<script src="windows.js" defer></script>\n') + '</head>');
+          (signIn ? '' : '<link rel="stylesheet" href="windows-library.css">\n<link rel="stylesheet" href="studio-sync.css">\n' +
+            '<script src="windows-library.js" defer></script>\n<script src="windows.js" defer></script>\n' +
+            '<script src="studio-sync.js" defer></script>\n<script src="studio-sync-ui.js" defer></script>\n') + '</head>');
     }
     return new Response(content, {
       headers: {
@@ -143,6 +146,29 @@ function handle(name, listener) {
   });
 }
 
+function registerStudioRelay(relay) {
+  const workspace = createStudioWorkspace({relay, staffName: () => session?.name() || ''});
+  const actions = {
+    info: relay.info, enable: relay.enable, disconnect: relay.disconnect,
+    'recovery-key': async () => (await relay.info()).role === 'central' ? relay.recoveryKey() : null,
+    list: relay.list, pull: workspace.pull, publish: workspace.publish,
+    history: async (id, revision) => (await relay.history(id, revision)).map(({revision:version, parent, at}) => ({revision:version, parent, at})),
+    restore: workspace.restore, resolve: workspace.resolve
+  };
+  for (const [name, action] of Object.entries(actions)) {
+    handle(`workspace-${name}`, async (...args) => {
+      try {
+        return {value: await action(...args)};
+      } catch (error) {
+        // Pass only the transport's classified errors through IPC. Unexpected
+        // filesystem, crypto and request messages may contain private context.
+        const code = /^STUDIO_[A-Z]+$/.test(error?.code || '') ? error.code : '';
+        return {code, error: code ? error.message : 'Studio Sync could not complete that action. Try again.'};
+      }
+    });
+  }
+}
+
 function registerActions() {
   const userData = app.getPath('userData');
   const secureStorage = {
@@ -154,6 +180,9 @@ function registerActions() {
   const request = (url, options) => net.fetch(url, options);
   if (isWindows) {
     session = createWindowsSession({file: path.join(userData, 'windows-session.key'), secureStorage, fetch: request});
+    registerStudioRelay(createStudioRelay({
+      file: path.join(userData, 'studio-workspace.key'), secureStorage, fetch: request, sessionToken: () => session.token()
+    }));
   }
   const sync = createNativeSync({
     file: path.join(userData, 'windows-sync.key'), secureStorage, fetch: request, openExternal: url => shell.openExternal(url)

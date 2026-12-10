@@ -2,6 +2,7 @@
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict');
 const {chromium,webkit}=require('playwright'),{readFileSync,existsSync,mkdirSync}=require('node:fs'),{resolve,extname}=require('node:path');
 const {generateKeyPairSync,createDecipheriv,privateDecrypt,constants}=require('node:crypto');
+const {mkdtemp,rm}=require('node:fs/promises'),{tmpdir}=require('node:os');
 const ROOT=resolve(__dirname,'../../fitting');let browser;
 const DESKTOP_ROOT=resolve(ROOT,'../.tools/fit-studio-desktop');
 const DESKTOP_ASSETS=new Set(['/windows.js','/windows-library.js','/windows-library.css']);
@@ -88,6 +89,78 @@ test('the bike form keeps Ideal separate, moves the plan, and opens older fits',
   assert.equal(record.v.sadH_post,803);
   assert.equal(record.v.barReach_post,522);
   assert.match(record.v.stretchText,/hamstring/i);
+ } finally { await ctx.close(); }
+});
+
+test('staff notes save by fitting step and stay out of rider reports', async () => {
+ const ctx = await browser.newContext({viewport:{width:390,height:844},colorScheme:'dark',acceptDownloads:true,serviceWorkers:'block'});
+ const host = 'https://staff-notes.test';
+ const steps = ['session','interview','offbike','onbike','bike','photos','report'];
+ const notes = steps.map(step => `\nPrivate studio reminder for ${step}\nKeep < this line > as typed.`);
+ try {
+  await ctx.route(host+'/**', async route => {
+   const pathname = new URL(route.request().url()).pathname;
+   if (pathname === '/api/me') return route.fulfill({json:{name:'Kate'}});
+   if (pathname === '/api/windows-sync/devices') return route.fulfill({json:{devices:[]}});
+   const file = resolve(ROOT, '.' + (pathname === '/' ? '/index.html' : pathname));
+   return file.startsWith(ROOT+'/') && existsSync(file) ? route.fulfill({path:file}) : route.fulfill({status:404,body:''});
+  });
+  const page = await ctx.newPage();
+  const disclosure = page.locator('.staff-notes summary');
+  const input = page.getByRole('textbox',{name:'Staff fitting notes'});
+  const step = index => page.locator(`#rail [data-go="${index}"]`);
+  await page.goto(host+'/');
+  await disclosure.press('Enter');
+  await input.fill('  ');
+  assert.equal(await page.evaluate(() => flushFitSave()),true);
+  assert.deepEqual(await page.evaluate(() => tx('readonly', store => store.getAll())),[]);
+  await page.locator('[data-fit="full"]').click();
+  for (const [index, note] of notes.entries()) {
+   await step(index).click();
+   assert.equal(await input.count(),0,'private text starts collapsed on each step');
+   await disclosure.click();
+   assert.equal((await input.inputValue()).trim(),'','each step begins with its own note');
+   const progress = await step(index).innerText();
+   await input.fill(note);
+   assert.equal(await step(index).innerText(),progress);
+  }
+  await page.waitForFunction(() => saveT === null);
+  assert.equal(await page.evaluate(() => saving),true);
+  const original = await page.evaluate(() => S.id);
+  assert.deepEqual(await page.evaluate(async ids => {
+   const fit = await dbGet(S.id);
+   return ids.map(id => fit.v[`staffNote_${id}`]);
+  },steps),notes);
+  await page.reload();
+  await page.waitForFunction(id => S?.id === id,original);
+  for (const [index, note] of notes.entries()) {
+   await step(index).click();
+   await disclosure.click();
+   assert.equal(await input.inputValue(),note);
+   if (steps[index] === 'onbike') await page.getByLabel('Notes for the rider report').fill('Rider-facing fit comments');
+  }
+  await page.emulateMedia({media:'print'});
+  assert.equal(await disclosure.isVisible(),false);
+  await page.emulateMedia({media:'screen'});
+  assert.doesNotMatch(await page.locator('#mail').innerText(),/Private studio reminder/);
+  assert.doesNotMatch(decodeURIComponent(await page.locator('#mailto').getAttribute('href')),/Private studio reminder/);
+  await page.locator('#btn-preview').click();
+  const report = page.locator('#pages');
+  await report.getByText('Rider-facing fit comments').waitFor();
+  assert.doesNotMatch(await report.innerText(),/Private studio reminder|Staff fitting notes/);
+  await page.keyboard.press('Escape');
+
+  await page.locator('#btn-fits').click();
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button',{name:'Export backup'}).click();
+  const backup = JSON.parse(readFileSync(await (await downloading).path(),'utf8'));
+  const record = backup.fits.find(fit => fit.id === original);
+  assert.deepEqual(steps.map(id => record.v[`staffNote_${id}`]),notes);
+  await page.getByRole('button',{name:'Start follow-up',exact:true}).click();
+  await page.waitForFunction(id => S.follow?.of === id,original);
+  await disclosure.click();
+  assert.equal(await input.inputValue(),'');
+  assert.deepEqual(await page.evaluate(() => Object.keys(S.v).filter(key => key.startsWith('staffNote_'))),[]);
  } finally { await ctx.close(); }
 });
 
@@ -215,6 +288,7 @@ test('Windows Fits keeps selected records usable across search, sync and device 
     if (fit.copy) {
      record.desktopReport={name:'Alex-fit.pdf',bytes:new TextEncoder().encode('%PDF-1.4\n%%EOF\n')};
      record.v.goalNote='Reduce hand pressure on longer rides.';
+     record.v.staffNote_session='Private reminder from the web fit.';
     }
     await dbPut(record);
    }
@@ -274,9 +348,15 @@ test('Windows Fits keeps selected records usable across search, sync and device 
   await library.waitFor({state:'hidden'});
   await page.locator('#i-first').waitFor();
   assert.equal(await page.locator('#i-first').inputValue(),'Alex');
+  await page.locator('.staff-notes summary').click();
+  const staffNotes = page.getByRole('textbox',{name:'Staff fitting notes'});
+  assert.equal(await staffNotes.inputValue(),'Private reminder from the web fit.');
+  await staffNotes.fill('Updated staff reminder on Windows.');
   await page.locator('#i-first').fill('Alex edited locally');
   assert.equal(await page.evaluate(()=>window.flushWindowsFit()),true);
   assert.equal(await page.evaluate(async()=>(await dbGet('web-original')).v.first),'Alex');
+  assert.equal(await page.evaluate(async()=>(await dbGet('web-original')).v.staffNote_session),'Private reminder from the web fit.');
+  assert.equal(await page.evaluate(async()=>(await dbGet(S.id)).v.staffNote_session),'Updated staff reminder on Windows.');
   assert.equal(await page.evaluate(()=>!!S.desktopArchive),false);
   await page.locator('#btn-fits').click();
   await rows.getByRole('button',{name:/New Arrival/}).click();
@@ -305,7 +385,7 @@ test('Fit Studio offers the installer and automatically sends existing fits from
     opening.onupgradeneeded = () => opening.result.createObjectStore('fits',{keyPath:'id'});
     opening.onsuccess = () => {
      const db=opening.result, tx=db.transaction('fits','readwrite');
-     const rider = n === 1 ? {first:'Rider 1'} : {phone:'07123456789'};
+     const rider = n === 1 ? {first:'Rider 1',staffNote_interview:'Private staff note from browser 1'} : {phone:'07123456789'};
      tx.objectStore('fits').add({id:'browser-'+n, fit:'full', updated:n, v:rider, photos:[]});
      tx.objectStore('fits').add({id:'old-empty',fit:'full',step:2,updated:n,v:{date:'2026-12-10',fitter:'Kate'},photos:[]});
      localStorage.setItem('pr-fitting-open','old-empty');
@@ -333,6 +413,7 @@ test('Fit Studio offers the installer and automatically sends existing fits from
      if (part !== 'manifest') {
       const encrypted = route.request().postDataBuffer();
       assert.equal(encrypted.includes(Buffer.from('Rider ')),false);
+      assert.equal(encrypted.includes(Buffer.from('Private staff note')),false);
       parts.set(key+'/'+part, encrypted);
      } else {
       const {count,wrappedKey} = route.request().postDataJSON();
@@ -372,5 +453,161 @@ test('Fit Studio offers the installer and automatically sends existing fits from
    await p.getByText('Automatic Windows sync is on.').waitFor();
   }
   assert.deepEqual(imported.map(fit => [fit.id,fit.v.first || fit.v.phone]),[['browser-1','Rider 1'],['browser-2','07123456789']]);
+  assert.equal(imported.find(fit => fit.id === 'browser-1').v.staffNote_interview,'Private staff note from browser 1');
  } finally { await Promise.all(contexts.map(context => context.close())); }
+});
+
+test('Studio Sync resumes offline edits, resolves a conflict and restores the library on another PC', async () => {
+ const {Miniflare,convertV4MiniflareOptions}=require('miniflare'),{build}=require('esbuild');
+ const {createStudioRelay}=require(resolve(DESKTOP_ROOT,'studio-relay.cjs'));
+ const {createStudioWorkspace}=require(resolve(DESKTOP_ROOT,'studio-workspace.cjs'));
+ const profiles=await mkdtemp(resolve(tmpdir(),'studio-workstations-'));
+ const host='https://shared-studio.test', production='https://fitting.georgefarrowgreen.com';
+ const contexts=[], errors=[];
+ const password='synthetic-studio-password';
+ const shell=DESKTOP_SHELL.replace('</head>','<link rel="stylesheet" href="studio-sync.css">'+
+  '<script defer src="studio-sync.js"></script><script defer src="studio-sync-ui.js"></script></head>');
+ let mf;
+ try {
+  const bundled=await build({stdin:{resolveDir:resolve(ROOT,'..'),contents:`
+   import {fittingHost} from './functions/_fitstudio.js';
+   export default {fetch: (request,env) => fittingHost({request,env},new URL(request.url))};
+  `},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',logLevel:'silent'});
+  const options={modules:true,script:bundled.outputFiles[0].text,compatibilityDate:'2026-10-01',
+   bindings:{FITTING_USERS:`Matt:${password},Kate:${password}`},r2Buckets:{FILES_R2:'studio-workstations'}};
+  mf=new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+
+  async function workstation(name, profile){
+   const signed=await mf.dispatchFetch(production+'/api/windows-session',{method:'POST',
+    headers:{'Content-Type':'application/json','X-Fit-Studio-Client':'windows'},body:JSON.stringify({name,password})});
+   assert.equal(signed.status,200);
+   const {token}=await signed.json();
+   const network={offline:false};
+   const relay=createStudioRelay({file:resolve(profiles,profile+'.key'),sessionToken:()=>token,
+    secureStorage:{isAvailable:()=>true,encrypt:value=>Buffer.from(value),decrypt:value=>value.toString('utf8')},
+    fetch:(url,init)=>network.offline ? Promise.reject(new Error('Fixture offline')) : mf.dispatchFetch(url,init)});
+   const workspace=createStudioWorkspace({relay,staffName:()=>name});
+   const ctx=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block',reducedMotion:'reduce'});
+   contexts.push(ctx);
+   const actions={studioInfo:relay.info,studioEnable:relay.enable,studioDisconnect:relay.disconnect,studioRecoveryKey:relay.recoveryKey,
+    studioList:relay.list,studioHistory:relay.history,studioPull:workspace.pull,studioPublish:workspace.publish,
+    studioResolve:workspace.resolve,studioRestore:workspace.restore};
+   await ctx.exposeFunction('nativeStudioAction',(method,...args)=>actions[method](...args));
+   await ctx.addInitScript(({name,methods})=>{
+    window.fitStudioDesktop={sessionInfo:async()=>({name}),libraryInfo:async()=>({isWindows:true}),
+     setLaunchAtSignIn:async()=>({isWindows:true,launchAtSignIn:true}),onFlush:()=>{},
+     ...Object.fromEntries(methods.map(method=>[method,(...args)=>window.nativeStudioAction(method,...args)]))};
+   },{name,methods:Object.keys(actions)});
+   await ctx.route(host+'/**',async route=>{
+    const pathname=new URL(route.request().url()).pathname;
+    if (pathname === '/') return route.fulfill({contentType:'text/html',body:readFileSync(resolve(ROOT,'index.html'),'utf8')
+     .replace('</head>',shell)});
+    const desktop=DESKTOP_ASSETS.has(pathname)||/^\/studio-sync(?:-ui)?\.(?:js|css)$/.test(pathname);
+    const root=desktop?DESKTOP_ROOT:ROOT, file=resolve(root,'.'+pathname);
+    return file.startsWith(root+'/')&&existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});
+   });
+   const page=await ctx.newPage();
+   page.on('pageerror',error=>errors.push(error.message));
+   await page.goto(host+'/');
+   await page.locator('#main .step-head').waitFor();
+   return {page,relay,network};
+  }
+  const configure=(page,role,key)=>page.evaluate(({role,key})=>window.fitStudioWorkspace.configure(role,key),{role,key});
+  const sync=page=>page.evaluate(()=>window.fitStudioWorkspace.syncNow());
+  const review=page=>page.evaluate(()=>window.fitStudioWorkspace.review());
+  async function openRider(page){
+   await page.locator('#btn-fits').click();
+   const library=page.getByRole('dialog',{name:'Fits on this device',exact:true});
+   await library.locator('#fitlist').getByRole('button',{name:/Studio Sample/}).click();
+   await library.getByRole('button',{name:/^Open fit/}).click();
+   await library.waitFor({state:'hidden'});
+   assert.equal(await page.locator('#i-first').inputValue(),'Studio');
+  }
+  async function note(page,text){
+   const disclosure=page.locator('.staff-notes summary');
+   if (!await page.getByRole('textbox',{name:'Staff fitting notes'}).count()) await disclosure.click();
+   await page.getByRole('textbox',{name:'Staff fitting notes'}).fill(text);
+   await disclosure.focus();
+   assert.equal(await page.evaluate(()=>flushFitSave()),true);
+  }
+
+  const central=await workstation('Matt','central');
+  await central.page.locator('#btn-fits').click();
+  await central.page.getByRole('button',{name:'Manage this PC',exact:true}).click();
+  await central.page.getByRole('button',{name:'Set up central PC',exact:true}).click();
+  await central.page.getByText('Central PC connected. Keep a copy of your recovery key.').waitFor();
+  const key=await central.relay.recoveryKey();
+  assert.match(key,/^STUDIO1-/);
+  await central.page.keyboard.press('Escape');
+  await central.page.keyboard.press('Escape');
+  await central.page.locator('#i-first').fill('Studio');
+  await central.page.locator('#i-last').fill('Sample');
+  await note(central.page,'Initial private note');
+  const id=await central.page.evaluate(()=>S.id);
+  await sync(central.page);
+  const initial=await central.relay.head(id);
+  assert.ok(initial?.revision);
+  assert.ok((await central.page.evaluate(()=>window.fitStudioWorkspace.state())).lastBackup);
+
+  const other=await workstation('Kate','other');
+  await configure(other.page,'workstation',key);
+  await sync(other.page);
+  await openRider(other.page);
+  central.network.offline=other.network.offline=true;
+  await central.page.locator('#i-bike').fill('Studio road bike');
+  await note(central.page,'Matt’s offline reminder');
+  await other.page.locator('#i-frame').fill('56 cm');
+  await note(other.page,'Kate’s offline reminder');
+  await sync(other.page);
+  assert.equal(await other.page.evaluate(()=>window.fitStudioWorkspace.state().pending),1);
+  assert.equal(await other.page.evaluate(()=>window.fitStudioWorkspace.state().phase),'offline');
+  await other.page.evaluate(()=>lsSet(IDX, JSON.stringify({n:5,fits:[]})));
+  await other.page.reload();
+  assert.equal(await other.page.locator('#i-frame').inputValue(),'56 cm');
+  await other.page.waitForFunction(()=>window.fitStudioWorkspace.state().role==='workstation' && window.fitStudioWorkspace.state().pending===1);
+  assert.equal(await other.page.evaluate(()=>window.fitStudioWorkspace.state().pending),1);
+  assert.equal(await other.page.evaluate(async id=>(await index()).has(id),id),true);
+
+  central.network.offline=false;
+  await sync(central.page);
+  other.network.offline=false;
+  await sync(other.page);
+  const conflict=(await review(other.page)).find(fit=>fit.id===id).conflicts[0];
+  assert.equal(conflict.field,'/v/staffNote_session');
+  assert.deepEqual(new Set([conflict.local,conflict.remote]),new Set(['Matt’s offline reminder','Kate’s offline reminder']));
+  assert.deepEqual(new Set([conflict.localAuthor,conflict.remoteAuthor]),new Set(['Matt','Kate']));
+  await sync(central.page);
+  assert.equal(await central.page.locator('#i-frame').inputValue(),'56 cm');
+  assert.equal(await other.page.locator('#i-bike').inputValue(),'Studio road bike');
+  const picked=conflict.local==='Kate’s offline reminder'?'local':'remote';
+  await other.page.evaluate(({id,conflict,picked})=>window.fitStudioWorkspace.resolve(id,conflict,picked),{id,conflict:conflict.id,picked});
+  await sync(central.page);
+  assert.equal((await review(central.page)).find(fit=>fit.id===id).conflicts.length,0);
+
+  await other.page.locator('#btn-fits').click();
+  await other.page.getByRole('button',{name:'More fit actions',exact:true}).click();
+  await other.page.getByRole('button',{name:'Delete',exact:true}).click();
+  await other.page.getByRole('button',{name:'Tap to delete',exact:true}).click();
+  await other.page.getByText('No fits on this device yet.').waitFor();
+  await sync(other.page);
+  assert.equal((await review(other.page)).find(fit=>fit.id===id).deleted,true);
+  assert.equal((await other.relay.read(id,(await other.relay.head(id)).revision)).payload.deleted,true);
+
+  // The replacement central PC can restore the encrypted archive while the
+  // original machine is offline, using a different Windows app profile.
+  central.network.offline=true;
+  const replacement=await workstation('Matt','replacement');
+  await configure(replacement.page,'central',key);
+  await sync(replacement.page);
+  assert.equal((await review(replacement.page)).find(fit=>fit.id===id).deleted,true);
+  await replacement.page.evaluate(({id,revision})=>window.fitStudioWorkspace.restore(id,revision),{id,revision:initial.revision});
+  await openRider(replacement.page);
+  await replacement.page.locator('.staff-notes summary').click();
+  assert.equal(await replacement.page.getByRole('textbox',{name:'Staff fitting notes'}).inputValue(),'Initial private note');
+  assert.deepEqual(errors,[]);
+ } finally {
+  await Promise.all(contexts.map(context=>context.close()));
+  await mf?.dispose();
+  await rm(profiles,{recursive:true,force:true});
+ }
 });

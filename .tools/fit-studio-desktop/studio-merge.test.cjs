@@ -1,0 +1,200 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const {normalizeStudioFit, deserializeStudioFit, mergeStudioRevisions} = require('./studio-merge.cjs');
+
+const jpeg = value => 'data:image/jpeg;base64,' + Buffer.from([255, 216, 255, value]).toString('base64');
+const photo = (id, value, extra = {}) => ({id, src:jpeg(value), tag:'Before · right side', w:640, h:480, ...extra});
+const raw = (overrides = {}) => ({
+  id:'rider-a', fit:'full', created:100, updated:200, step:3,
+  v:{first:'Sample rider', sadH_pre:710, sadH_post:715, fitter:'Kate'},
+  pain:{knee_L:1}, photos:[photo('first-photo', 1)],
+  products:[{n:'Stem', p:'20'}], stretches:['glutes'],
+  follow:{of:'prior-fit', date:'2026-12-01', fitter:'Kate'},
+  ...overrides
+});
+const revision = (record, author, conflicts = []) =>
+  ({fit:record ? normalizeStudioFit(record) : null, deleted:false, conflicts, author});
+const tombstone = (record, author) =>
+  ({fit:record ? normalizeStudioFit(record) : null, deleted:true, conflicts:[], author});
+const change = (record, values) => ({...record, v:{...record.v, ...values}});
+
+test('round-trips the Studio fit with safe PDF bytes and source metadata', () => {
+  const pdf = Buffer.from('%PDF-1.4\nreport\n%%EOF');
+  const record = raw({
+    v:{staffNote_session:'Check the earlier angle.', sadH_post:716, sessionEdits:['date']},
+    desktopArchive:true, desktopSourceUpdated:150, desktopStamp:'local', desktopMissing:2,
+    histNo:'prior-fit', djson:'private-drive-id', desktopReport:{name:'Fit.pdf', bytes:pdf},
+    photos:[photo('first-photo', 1, {marks:[{p:[[0, 0], [1, 1]]}], _comp:'temporary', drive:'other-id'}),
+      {id:'incomplete', tag:'Other', cap:'Retain the caption', src:'data:image/svg+xml;base64,AAAA'}],
+    products:[{id:'product-1', n:'Stem', p:20}]
+  });
+  const fit = normalizeStudioFit(record);
+  assert.equal(fit.v.staffNote_session, record.v.staffNote_session);
+  assert.deepEqual(fit.v.sessionEdits, ['date']);
+  assert.equal(fit.desktopArchive, true);
+  assert.equal(fit.desktopSourceUpdated, 150);
+  assert.equal(fit.desktopReport.bytes, pdf.toString('base64'));
+  assert.equal(fit.photos[0].src, jpeg(1));
+  assert.deepEqual(fit.photos[0].marks, [{p:[[0, 0], [1, 1]]}]);
+  assert.equal(fit.photos[0]._comp, undefined);
+  assert.equal(fit.photos[0].drive, undefined);
+  assert.deepEqual(fit.photos[1], {id:'incomplete', tag:'Other', cap:'Retain the caption', inc:true, w:1, h:1, marks:[], src:''});
+  assert.deepEqual(fit.products, [{id:'product-1', n:'Stem', p:'20'}]);
+  assert.deepEqual(fit.follow, record.follow);
+  for (const localOnly of ['updated', 'step', 'desktopStamp', 'desktopMissing', 'histNo', 'djson']) {
+    assert.equal(fit[localOnly], undefined);
+  }
+  assert.equal(normalizeStudioFit(raw({desktopArchive:true})).desktopSourceUpdated, 200);
+  assert.deepEqual(JSON.parse(JSON.stringify(fit)), fit);
+  const restored = deserializeStudioFit(fit);
+  assert.deepEqual(restored.desktopReport.bytes, new Uint8Array(pdf));
+  assert.deepEqual(normalizeStudioFit(restored), fit);
+  assert.equal(deserializeStudioFit({...fit, desktopReport:{name:'Fit.pdf', bytes:'SGVsbG8='}}).desktopReport, undefined);
+  const longWebId = 'web-' + 'a'.repeat(96);
+  const webFollow = normalizeStudioFit(raw({id:'web-' + 'b'.repeat(96), follow:{of:longWebId, date:'2026-12-01'}}));
+  assert.equal(deserializeStudioFit(webFollow).follow.of,longWebId);
+});
+
+test('combines independent measurements, staff notes, photos, pain and exercise edits', () => {
+  const initial = raw();
+  const left = {
+    ...change(initial,{sadH_post:720,staffNote_session:'Local note'}),
+    pain:{knee_L:2}, photos:[photo('first-photo', 1, {cap:'Left side'}), photo('addition-left', 2)],
+    stretches:['glutes', 'catcow']
+  };
+  const right = {
+    ...change(initial,{stemL_post:100,staffNote_photos:'Remote note'}),
+    pain:{knee_L:1,neck:2}, photos:[photo('first-photo', 1, {inc:false}), photo('addition-right', 3)],
+    stretches:['glutes', 'calf']
+  };
+  const merged = mergeStudioRevisions({
+    base:revision(initial, 'Kate'), local:revision(left, 'Kate'), remote:revision(right, 'Matt'), author:'Kate'
+  });
+  assert.deepEqual(merged.conflicts, []);
+  assert.deepEqual(merged.fit.v, {...initial.v, sadH_post:720, stemL_post:100, staffNote_session:'Local note', staffNote_photos:'Remote note'});
+  assert.deepEqual(merged.fit.pain, {knee_L:2, neck:2});
+  assert.deepEqual(merged.fit.photos.map(p => p.id), ['first-photo', 'addition-left', 'addition-right']);
+  assert.equal(merged.fit.photos[0].cap, 'Left side');
+  assert.equal(merged.fit.photos[0].inc, false);
+  assert.deepEqual(merged.fit.stretches, ['glutes', 'calf', 'catcow']);
+});
+
+test('merges two imports without a common base and keeps acquired photo and report bytes', () => {
+  const pdf = Buffer.from('%PDF-1.4\nreport');
+  const left = raw({v:{first:'Sample rider'}, created:100, desktopArchive:true, desktopSourceUpdated:120,
+    photos:[{id:'first-photo', cap:'Caption without bytes', tag:'Before · right side'}]});
+  const right = raw({v:{sadH_post:700}, created:101, desktopArchive:true, desktopSourceUpdated:130,
+    photos:[photo('first-photo', 1, {cap:'Caption without bytes'})], desktopReport:{name:'Fit.pdf', bytes:pdf}});
+  const merged = mergeStudioRevisions({base:null, local:revision(left, 'Kate'), remote:revision(right, 'Matt'), author:'Matt'});
+  assert.deepEqual(merged.conflicts, []);
+  assert.deepEqual(merged.fit.v, {first:'Sample rider', sadH_post:700});
+  assert.equal(merged.fit.created, 100);
+  assert.equal(merged.fit.desktopSourceUpdated, 130);
+  assert.equal(merged.fit.photos[0].cap, 'Caption without bytes');
+  assert.equal(merged.fit.photos[0].src, jpeg(1));
+  assert.equal(merged.fit.desktopReport.bytes, pdf.toString('base64'));
+});
+
+test('retains an earlier complete web copy when peers only hold attachment metadata', () => {
+  const pdf = Buffer.from('%PDF-1.4\nreport');
+  const initial = raw({desktopArchive:true, desktopSourceUpdated:150, desktopReport:{name:'Fit.pdf', bytes:pdf}});
+  const older = raw({desktopArchive:true, desktopSourceUpdated:140,
+    photos:[{id:'first-photo', tag:'Before · right side'}]});
+  const base = revision(initial, 'Kate');
+  const peer = revision(older, 'Matt');
+  const merged = mergeStudioRevisions({base, local:peer, remote:peer, author:'Kate'});
+  assert.deepEqual(merged.fit, base.fit);
+  assert.deepEqual(merged.conflicts, []);
+
+  const revisedSource = revision({...initial, desktopSourceUpdated:160}, 'Matt');
+  const removed = mergeStudioRevisions({base, local:tombstone(initial, 'Kate'), remote:revisedSource, author:'Kate'});
+  assert.equal(removed.deleted, true);
+  assert.equal(removed.fit.desktopSourceUpdated, 160);
+  assert.deepEqual(removed.conflicts, []);
+});
+
+test('keeps competing values and authors, resolves addressed conflicts, and ignores stale IDs', () => {
+  const initial = raw();
+  const base = revision(initial, 'Kate');
+  const local = revision(change(initial,{sadH_post:716,staffNote_session:'Kate’s note'}), 'Kate');
+  const remote = revision(change(initial,{sadH_post:717,staffNote_session:'Matt’s note',stemL_post:100}), 'Matt');
+  const merged = mergeStudioRevisions({base, local, remote, author:'Kate'});
+  const measurement = merged.conflicts.find(review => review.field === '/v/sadH_post');
+  const note = merged.conflicts.find(review => review.field === '/v/staffNote_session');
+  assert.deepEqual([measurement.local, measurement.remote, measurement.localAuthor, measurement.remoteAuthor], [716, 717, 'Kate', 'Matt']);
+  assert.equal(merged.fit.v.sadH_post, 716);
+  assert.equal(merged.fit.v.stemL_post, 100);
+  const reverse = mergeStudioRevisions({base, local:remote, remote:local, author:'Matt'});
+  assert.equal(reverse.conflicts.find(review => review.field === measurement.field).id, measurement.id);
+  const resolved = mergeStudioRevisions({base:merged, local:merged, remote:merged, author:'Matt',
+    resolutions:[{id:'stale-id',choice:'remote'}, {id:measurement.id,choice:'remote'}]});
+  assert.equal(resolved.fit.v.sadH_post, 717);
+  assert.deepEqual(resolved.conflicts, [note]);
+  const repeated = mergeStudioRevisions({base:resolved, local:{...resolved,author:'Kate'}, remote:resolved, author:'Kate'});
+  assert.deepEqual(repeated.fit, resolved.fit);
+  assert.deepEqual(repeated.conflicts, resolved.conflicts);
+});
+
+test('a newer edit updates its review candidate and an old choice cannot overwrite it', () => {
+  const initial = raw();
+  const base = revision(initial, 'Kate');
+  const earlier = mergeStudioRevisions({base,
+    local:revision(change(initial,{sadH_post:716}), 'Kate'),
+    remote:revision(change(initial,{sadH_post:717}), 'Matt'), author:'Kate'});
+  const [oldReview] = earlier.conflicts;
+  const updated = mergeStudioRevisions({base:earlier,
+    local:revision(change(initial,{sadH_post:718}), 'George', earlier.conflicts), remote:earlier, author:'George',
+    resolutions:[{id:oldReview.id,choice:'remote'}]});
+  const [review] = updated.conflicts;
+  assert.equal(updated.fit.v.sadH_post, 718);
+  assert.equal(updated.conflicts.length, 1);
+  assert.notEqual(review.id, oldReview.id);
+  assert.deepEqual([review.local, review.remote, review.localAuthor, review.remoteAuthor], [718, 717, 'George', 'Matt']);
+  const selected = mergeStudioRevisions({base:updated, local:updated, remote:updated, author:'George',
+    resolutions:[{id:review.id,choice:'remote'}]});
+  assert.equal(selected.fit.v.sadH_post, 717);
+  assert.deepEqual(selected.conflicts, []);
+});
+
+test('a concurrent photo edit survives removal and can be removed explicitly during review', () => {
+  const base = revision(raw(), 'Kate');
+  const local = revision(raw({photos:[]}), 'Kate');
+  const remote = revision(raw({photos:[photo('first-photo', 1, {cap:'Matt’s caption'})]}), 'Matt');
+  const merged = mergeStudioRevisions({base, local, remote, author:'Kate'});
+  assert.equal(merged.fit.photos[0].cap, 'Matt’s caption');
+  const review = merged.conflicts[0];
+  assert.equal(review.field, '/photos/first-photo');
+  assert.equal(review.localMissing, true);
+  assert.equal(review.remote.cap, 'Matt’s caption');
+  const resolved = mergeStudioRevisions({base:merged, local:merged, remote:merged, author:'Kate',
+    resolutions:[{id:review.id,choice:'local'}]});
+  assert.deepEqual(resolved.fit.photos, []);
+  assert.deepEqual(resolved.conflicts, []);
+});
+
+test('preserves an unsynced deleted snapshot and flags remote edits concurrent with deletion', () => {
+  const initial = raw();
+  const base = revision(initial, 'Kate');
+  const local = tombstone(change(initial,{sadH_post:718}), 'Kate');
+  const first = mergeStudioRevisions({base:null, local, remote:null, author:'Kate'});
+  assert.equal(first.deleted, true);
+  assert.equal(first.fit.v.sadH_post, 718);
+  const uncontested = mergeStudioRevisions({base, local, remote:base, author:'Kate'});
+  assert.equal(uncontested.deleted, true);
+  assert.equal(uncontested.fit.v.sadH_post, 718);
+
+  const remote = revision(change(initial,{sadH_post:720}), 'Matt');
+  const merged = mergeStudioRevisions({base, local, remote, author:'Kate'});
+  assert.equal(merged.deleted, false);
+  assert.equal(merged.fit.v.sadH_post, 720);
+  const [review] = merged.conflicts;
+  assert.equal(review.field, '/$deleted');
+  assert.deepEqual([review.local, review.remote, review.localAuthor, review.remoteAuthor], [true, false, 'Kate', 'Matt']);
+  const deleted = mergeStudioRevisions({base:merged, local:merged, remote:merged, author:'Kate',
+    resolutions:[{id:review.id,choice:'local'}]});
+  assert.equal(deleted.deleted, true);
+  assert.equal(deleted.fit.v.sadH_post, 720);
+  assert.deepEqual(deleted.conflicts, []);
+});

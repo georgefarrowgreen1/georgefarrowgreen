@@ -79,7 +79,7 @@
         <div><dt>Fit type</dt><dd id="windows-fit-type"></dd></div>
         <div><dt>Fit date</dt><dd id="windows-fit-date"></dd></div>
         <div><dt>Fitter</dt><dd id="windows-fit-fitter"></dd></div>
-        <div id="windows-fit-report-status" hidden><dt>Report</dt><dd>Saved web PDF</dd></div>
+        <div id="windows-fit-report-status" hidden><dt>Report</dt><dd>Saved PDF</dd></div>
       </dl>
       <p id="windows-fit-due" class="windows-fit-due" hidden></p>
     </section>
@@ -245,6 +245,7 @@
     openFitButton.dataset.act = isCurrent(fit) ? 'fits-close' : 'fit-open';
     for (const button of [openFitButton, startFollowButton, reportButton]) button.dataset.id = fit.id;
     reportButton.hidden = !fit.desktopReport;
+    reportButton.textContent = fit.desktopArchive ? 'Save web PDF…' : 'Save PDF…';
     renderNotes(fit);
   }
 
