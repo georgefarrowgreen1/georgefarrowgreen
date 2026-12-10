@@ -53,7 +53,7 @@ function createStudioWorkspace({relay, staffName}) {
     const head = await relay.head(id);
     if (!head || head.revision !== expectedRevision) throw revisionChanged();
     const source = await relay.read(id, revision);
-    if (!source.payload.fit) throw new Error('This revision has no fitting data to restore.');
+    if (source.payload.fit?.id !== id) throw new Error('This revision has no fitting data to restore.');
     const restored = {...source.payload, deleted:false, author:staffName()};
     const saved = await relay.commit(id, head.revision, restored);
     if (!saved) throw revisionChanged();

@@ -10,6 +10,7 @@ const LIMIT_PHOTO = 12 * 1024 * 1024;
 const LIMIT_REPORT = 64 * 1024 * 1024;
 const LIMIT_FIT = 96 * 1024 * 1024;
 const ID = /^[a-z\d][a-z\d_-]{0,95}$/i;
+const FIT_ID = /^[a-z\d][a-z\d_-]{0,127}$/i;
 const IMAGE_NAME = /\.(jpe?g|png|webp)$/i;
 const PDF_NAME = /\.pdf$/i;
 
@@ -18,6 +19,7 @@ const asObject = value => value && typeof value === 'object' && !Array.isArray(v
 const asArray = value => Array.isArray(value) ? value : [];
 const asText = value => typeof value === 'string' ? value : '';
 const isId = value => typeof value === 'string' && ID.test(value);
+const isFitId = value => typeof value === 'string' && FIT_ID.test(value);
 const isScalar = value => value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value);
 const nameKey = name => name.normalize('NFC').toLowerCase();
 const fileName = name => typeof name === 'string' && name.length > 0 && !/[<>:"/\\|?*\x00-\x1f]|[. ]$/.test(name);
@@ -38,7 +40,7 @@ function inlineImage(value) {
 }
 
 function normalizeFit(raw, inlinePhotos) {
-  if (!asObject(raw) || !isId(raw.id) || !asObject(raw.v) || !['std', 'full', 'tt'].includes(raw.fit)) {
+  if (!asObject(raw) || !isFitId(raw.id) || !asObject(raw.v) || !['std', 'full', 'tt'].includes(raw.fit)) {
     throw new Error('The fit has an invalid format.');
   }
 
@@ -84,7 +86,7 @@ function normalizeFit(raw, inlinePhotos) {
     products: asArray(raw.products).filter(asObject).map(({n, p}) => ({n: asText(n), p: isScalar(p) && p != null ? String(p) : ''})),
     stretches: Array.isArray(raw.stretches) ? raw.stretches.filter(value => typeof value === 'string') : null
   };
-  if (isId(raw.follow?.of)) fit.follow = {of: raw.follow.of, date: asText(raw.follow.date), fitter: asText(raw.follow.fitter)};
+  if (isFitId(raw.follow?.of)) fit.follow = {of: raw.follow.of, date: asText(raw.follow.date), fitter: asText(raw.follow.fitter)};
   for (const key of ['histUsed', 'histNo']) if (isId(raw[key])) fit[key] = raw[key];
   return fit;
 }

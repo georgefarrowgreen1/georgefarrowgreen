@@ -52,6 +52,9 @@ test('round-trips the Studio fit with safe PDF bytes and source metadata', () =>
   assert.deepEqual(restored.desktopReport.bytes, new Uint8Array(pdf));
   assert.deepEqual(normalizeStudioFit(restored), fit);
   assert.equal(deserializeStudioFit({...fit, desktopReport:{name:'Fit.pdf', bytes:'SGVsbG8='}}).desktopReport, undefined);
+  const longWebId = 'web-' + 'a'.repeat(96);
+  const webFollow = normalizeStudioFit(raw({id:'web-' + 'b'.repeat(96), follow:{of:longWebId, date:'2026-12-01'}}));
+  assert.equal(deserializeStudioFit(webFollow).follow.of,longWebId);
 });
 
 test('combines independent measurements, staff notes, photos, pain and exercise edits', () => {
