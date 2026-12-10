@@ -130,7 +130,7 @@ function createWindowsSession({ file, secureStorage, fetch: send = globalThis.fe
     });
   }
 
-  return { name, restore: revalidate, revalidate, signIn, signOut };
+  return { name, token: () => name() ? stored.token : null, restore: revalidate, revalidate, signIn, signOut };
 }
 
 module.exports = { createWindowsSession };

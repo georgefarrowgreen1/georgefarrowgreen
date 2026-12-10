@@ -1,6 +1,6 @@
 {
   "name": "pedal-revolution-fit-studio",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "Precision Fit Studio for Windows",
   "author": "Pedal Revolution",
@@ -32,6 +32,12 @@
       "native-sync.cjs",
       "windows-session.cjs",
       "windows-updates.cjs",
+      "studio-relay.cjs",
+      "studio-merge.cjs",
+      "studio-workspace.cjs",
+      "studio-sync.js",
+      "studio-sync-ui.js",
+      "studio-sync.css",
       "windows-library.js",
       "windows-library.css",
       "windows.js"

@@ -1,5 +1,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+async function workspace(action, ...args) {
+  const result = await ipcRenderer.invoke(`studio:workspace-${action}`, ...args);
+  if (result.error) throw Object.assign(new Error(result.error), {code:result.code});
+  return result.value;
+}
+
 let saveChanges;
 ipcRenderer.on('studio:flush', async (_event, id) => {
   try {
@@ -19,6 +25,18 @@ contextBridge.exposeInMainWorld('fitStudioDesktop', {
   receiveSyncedFit: item => ipcRenderer.invoke('studio:receive-synced-fit', item),
   acknowledgeSyncedFit: item => ipcRenderer.invoke('studio:acknowledge-synced-fit', item),
   disconnectSync: () => ipcRenderer.invoke('studio:disconnect-sync'),
+  ...(process.platform === 'win32' ? {
+    studioInfo: () => workspace('info'),
+    studioEnable: (role, key) => workspace('enable', role, key),
+    studioDisconnect: () => workspace('disconnect'),
+    studioRecoveryKey: () => workspace('recovery-key'),
+    studioList: cursor => workspace('list', cursor),
+    studioHistory: (id, revision) => workspace('history', id, revision),
+    studioPull: (id, revision) => workspace('pull', id, revision),
+    studioPublish: (record, revision) => workspace('publish', record, revision),
+    studioRestore: (id, revision, expected) => workspace('restore', id, revision, expected),
+    studioResolve: (id, conflict, choice, expected) => workspace('resolve', id, conflict, choice, expected)
+  } : {}),
   updateInfo: () => ipcRenderer.invoke('studio:update-info'),
   checkForUpdate: () => ipcRenderer.invoke('studio:check-update'),
   restartForUpdate: () => ipcRenderer.invoke('studio:restart-for-update'),

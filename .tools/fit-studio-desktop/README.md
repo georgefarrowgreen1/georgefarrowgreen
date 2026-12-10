@@ -6,11 +6,23 @@ Sign in with your Fit Studio name and password when you first open the app. The 
 
 In **Fits**, find a rider by name, bike, or email and select a saved fit to see its details and actions. Filter to follow-ups, web copies, or Windows fits. **Manage this PC** opens sync, backups, startup, updates, and account controls.
 
+**Staff fitting notes** are available below each step heading. They save with the fit for the studio team and stay out of rider reports, PDFs, and email. A follow-up starts with fresh staff notes.
+
 ## Automatic updates
 
 Install version 1.2 or later once from **Fits → Download for Windows (x64)** in the signed-in web app. Fit Studio checks for updates while open or in the system tray and downloads them in the background. A ready update installs after the current fit saves when you quit. Choose **Restart to update** under **Manage this PC** or from the tray menu to install and reopen immediately.
 
-## Bring fits over automatically
+## Share fits between Windows PCs
+
+1. In version 1.4 or later, sign in on the always-on PC and choose **Fits → Manage this PC → Set up central PC**. The app enables startup at Windows sign-in and keeps the studio library on that PC.
+2. Save the recovery key somewhere secure away from the central PC. On each other signed-in Windows PC, choose **Join studio** and paste the same key. Existing fits on each PC join the shared library.
+3. Keep Fit Studio open or in the system tray. Each PC writes its own changes to disk and syncs them over the internet. When a connection drops, the pending fits remain on that PC and sync when it reconnects. **Saved on this PC**, **Synced to studio**, and **Backed up** show the three stages.
+
+Fit Studio merges changes to different fields. If two staff change the same field, **Review studio fits → Conflicts** keeps both versions and lets you choose the one to use. Each published revision has an encrypted copy stored off-site. Use **Saved versions** or **Deleted fits** to recover an earlier fit.
+
+If the central PC fails, sign in on another PC and use **Restore as central PC** with the recovery key. It will download the shared library, including photographs, saved PDFs, and staff notes. A UPS on the central PC and its network equipment can keep it available through short power cuts. Fits that were waiting to sync on an offline PC need that PC to come back online before they can be recovered from the shared library.
+
+## Bring web fits over automatically
 
 1. In the Windows app, open **Fits → Manage this PC → Connect web sync**.
 2. In the browser, sign in to Fit Studio if prompted. Check that the pairing codes match, then choose **Connect Windows app**.

@@ -10,7 +10,7 @@ const url = 'https://fitting.georgefarrowgreen.com';
 const api = '/api/windows-sync/';
 const fit = {
   id: 'rider-42', fit: 'full', updated: 1760000000000, step: 3,
-  v: {first: 'Mélanie 🚲', sadH_ideal: 712}, photos: [], products: []
+  v: {first: 'Mélanie 🚲', sadH_ideal: 712, staffNote_bike: 'Check with Kate before fitting the new saddle.'}, photos: [], products: []
 };
 
 async function nativeFixture(t) {

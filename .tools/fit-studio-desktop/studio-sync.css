@@ -1,0 +1,200 @@
+#fit-device-settings.windows-library-settings.studio-sync-reviewing {
+  width: min(640px, 100vw);
+}
+
+#fit-device-settings.studio-sync-reviewing > :not(.windows-library-settings-heading, #studio-sync-settings) {
+  display: none !important;
+}
+
+#studio-sync-settings #studio-sync-key-form .windows-settings-actions {
+  margin-block-start: 10px;
+}
+
+#studio-sync-settings #studio-sync-key {
+  min-height: 42px;
+  font-size: 15px;
+}
+
+#studio-sync-settings .studio-sync-role {
+  font-weight: 700;
+}
+
+#studio-sync-settings .studio-sync-status {
+  margin: 10px 0;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--field);
+  font-size: 13px;
+}
+
+#studio-sync-settings .studio-sync-status div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px 14px;
+  padding-block: 7px;
+}
+
+#studio-sync-settings .studio-sync-status div + div {
+  border-block-start: 1px solid var(--line);
+}
+
+#studio-sync-settings .studio-sync-status dt {
+  font-weight: 700;
+}
+
+#studio-sync-settings .studio-sync-status dd {
+  margin: 0;
+  text-align: end;
+  color: var(--ink-2);
+}
+
+#studio-sync-settings .studio-sync-recovery,
+#studio-sync-settings .studio-sync-disconnect {
+  margin-block-start: 13px;
+  padding-block-start: 11px;
+  border-block-start: 1px solid var(--line);
+}
+
+#studio-sync-settings :is(h4, h5, h6) {
+  margin: 0 0 7px;
+  font-size: 14px;
+}
+
+#studio-sync-settings .studio-sync-confirm {
+  margin-block-start: 8px;
+  padding: 0 10px 8px;
+  border-inline-start: 2px solid var(--line);
+}
+
+#studio-sync-settings .studio-sync-review-toolbar {
+  justify-content: space-between;
+  margin-block-end: 12px;
+}
+
+#studio-sync-settings #studio-sync-review-title {
+  margin-block-end: 8px;
+  font-size: 18px;
+}
+
+#studio-sync-settings .studio-sync-filters [aria-pressed="true"] {
+  font-weight: 700;
+  border-color: var(--focus);
+}
+
+#studio-sync-settings :is(.studio-sync-records, .studio-sync-history) {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+#studio-sync-settings .studio-sync-records {
+  max-height: 175px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+  scroll-padding: 2px;
+}
+
+#studio-sync-settings .studio-sync-fit {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  text-align: start;
+  font: inherit;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+#studio-sync-settings .studio-sync-fit[aria-pressed="true"] {
+  border-color: var(--focus);
+  background: var(--field);
+}
+
+#studio-sync-settings #studio-sync-record {
+  margin-block-start: 13px;
+  padding-block-start: 11px;
+  border-block-start: 1px solid var(--line);
+}
+
+#studio-sync-settings #studio-sync-record-title {
+  margin-block-end: 10px;
+  font-size: 16px;
+}
+
+#studio-sync-settings #studio-sync-conflicts:not(:empty) {
+  margin-block-end: 14px;
+}
+
+#studio-sync-settings .studio-sync-conflict,
+#studio-sync-settings .studio-sync-history-item {
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+#studio-sync-settings .studio-sync-conflict + .studio-sync-conflict {
+  margin-block-start: 8px;
+}
+
+#studio-sync-settings .studio-sync-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+#studio-sync-settings .studio-sync-value {
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--field);
+  font-size: 13px;
+}
+
+#studio-sync-settings .studio-sync-value p {
+  flex: 1;
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+#studio-sync-settings :is(.studio-sync-value, .studio-sync-history-item) .btn {
+  height: auto;
+  min-height: 36px;
+  white-space: normal;
+}
+
+#studio-sync-settings .studio-sync-value .btn {
+  align-self: start;
+}
+
+#studio-sync-settings .studio-sync-history-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  font-size: 13px;
+}
+
+#studio-sync-settings .studio-sync-history-item > div:first-child > span {
+  display: block;
+}
+
+#studio-sync-settings [data-studio-action="earlier"] {
+  margin-block-start: 8px;
+}
+
+@media (max-width: 450px) {
+  #studio-sync-settings .studio-sync-comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

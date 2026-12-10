@@ -2338,6 +2338,7 @@ by `functions/_fitstudio.js` (and at `/fitting/` on preview addresses; `georgefa
   its saved fits and photos. The Windows app receives them in the system tray and keeps them available offline.
   Sign in on Windows with the same studio account as on the web.
   Version 1.2 and later downloads app updates in the background and installs them after saving your work on quit.
+  Version 1.4 adds studio sync across Windows PCs, offline edits, conflict review, and encrypted revision backups.
   [Windows installation, data transfer, and build instructions](.tools/fit-studio-desktop/README.md)
 - **The shop's Google Drive:** Fits → **Connect Google Drive**, signed in once on each device with the shop's Google
   account. Each fit is then kept in that Drive too, sent straight from the device to Google: a folder "Pedal
