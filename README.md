@@ -2329,12 +2329,14 @@ by `functions/_fitstudio.js` (and at `/fitting/` on preview addresses; `georgefa
   assessment and included in the report.
 - **Report:** a branded A4 PDF made in the browser (html2canvas and jsPDF, our own copies in `fitting/vendor/`).
   On iPad, Share or email opens the share sheet, so Mail gets the PDF as an attachment; Download everywhere else.
-- **Storage:** every fit is kept in the browser that recorded it (IndexedDB), listed under Fits; nothing is sent to
-  this site's server. A service worker keeps it working without a connection. A small index of the fits
+- **Storage:** every fit is kept in the browser that recorded it (IndexedDB), listed under Fits. A service worker
+  keeps it working without a connection. A small index of the fits
   (localStorage) is kept with every save, so the list never reads every fit's photos. **Export backup** under Fits
   downloads the fits and photos currently on the device.
-- **Windows:** Precision Fit Studio runs offline, syncs copies from the studio’s Google Drive folder, and stays
-  active in the system tray. [Windows installation, data transfer, and build instructions](.tools/fit-studio-desktop/README.md)
+- **Windows:** Download the installer under Fits on the signed-in site. A one-time pairing sets up automatic
+  encrypted transfers from the browsers that hold fits. Open Fit Studio in each browser profile so it can send
+  its saved fits and photos. The Windows app receives them in the system tray and keeps them available offline.
+  [Windows installation, data transfer, and build instructions](.tools/fit-studio-desktop/README.md)
 - **The shop's Google Drive:** Fits → **Connect Google Drive**, signed in once on each device with the shop's Google
   account. Each fit is then kept in that Drive too, sent straight from the device to Google: a folder "Pedal
   Revolution – Fits", in it a folder for each fit (date · rider · fit) with `fit.json` (what the app reopens), a

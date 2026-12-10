@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 const ROOT = new URL('../../../', import.meta.url);
 const { onRequest } = await import('../../../functions/_middleware.js');
 const { onRequest: atPath } = await import('../../../functions/fitting/_middleware.js');
-const { hashPassword, parseUsers } = await import('../../../functions/_fitstudio.js');
+const { FITTING_WINDOWS_INSTALLER, hashPassword, parseUsers } = await import('../../../functions/_fitstudio.js');
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', webmanifest: 'application/manifest+json', png: 'image/png', woff2: 'font/woff2' };
 
 // the site's files, as the static asset store has them (a page at its name without .html; a file that isn't there: the 404 page)
@@ -26,13 +26,62 @@ const salt = new Uint8Array(16).fill(7), b64 = (u) => Buffer.from(u).toString('b
 const USERS = `Kate:pbkdf2$100000$${b64(salt)}$${b64(await hashPassword('kate-password-1', salt))}, Matt:matt-plain-99`;
 const HOST = 'https://fitting.georgefarrowgreen.com';
 const envOf = (o = {}) => ({ ASSETS: store, FITTING_USERS: USERS, BIO_KV: kv(), ...o });
-const ask = (url, { env = envOf(), fn = onRequest, method = 'GET', cookie, origin, body } = {}) => {
-  const headers = {}; if (cookie) headers.Cookie = cookie; if (origin) headers.Origin = origin; if (body) headers['Content-Type'] = 'application/json';
+const ask = (url, { env = envOf(), fn = onRequest, method = 'GET', cookie, origin, body, headers = {} } = {}) => {
+  headers = new Headers(headers);
+  if (cookie) headers.set('Cookie', cookie);
+  if (origin) headers.set('Origin', origin);
+  if (body) headers.set('Content-Type', 'application/json');
   const request = new Request(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
   return fn({ request, env, next: async () => store.fetch(request), waitUntil() {}, params: {}, data: {} });
 };
 const signIn = async (name, password, env = envOf(), base = HOST, fn = onRequest) => ask(base + '/api/login', { env, fn, method: 'POST', origin: new URL(base).origin, body: { name, password } });
 const cookieOf = (res) => (res.headers.get('set-cookie') || '').split(';')[0];
+
+test('Fit Studio downloads the private installer only for signed-in fitters and supports resuming', async () => {
+  const installer = Uint8Array.of(77, 90, 0, 0, 4, 5, 6, 7);
+  const info = { size: installer.length, etag: 'a1b2', httpEtag: '"a1b2"' };
+  let headReads = 0, downloads = 0;
+  const key = `fit-studio/windows/${FITTING_WINDOWS_INSTALLER}`;
+  const env = envOf({ FILES_R2: {
+    async head(path) { headReads++; assert.equal(path, key); return info; },
+    async get(path, { range, onlyIf }) {
+      downloads++;
+      assert.equal(path, key);
+      assert.deepEqual(onlyIf, { etagMatches: info.etag });
+      const body = range ? installer.slice(range.offset, range.offset + range.length) : installer;
+      return { body: new Response(body).body };
+    }
+  } });
+  const get = (options = {}) => ask(HOST + '/api/windows-installer', { env, ...options });
+  for (const method of ['GET', 'HEAD']) {
+    assert.equal((await get({ method })).status, 401);
+  }
+  assert.equal((await ask(HOST + '/api/me', {env})).status, 401);
+  assert.equal(headReads, 0);
+  const cookie = cookieOf(await signIn('Kate', 'kate-password-1', env));
+  assert.equal((await (await ask(HOST + '/api/me', {env, cookie})).json()).windowsInstaller, true);
+  const head = await get({method:'HEAD', cookie});
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('content-length'), String(installer.length));
+  assert.equal(head.headers.get('content-disposition'), `attachment; filename="${FITTING_WINDOWS_INSTALLER}"`);
+  assert.equal(head.headers.get('cache-control'), 'no-store');
+  assert.equal(head.headers.get('accept-ranges'), 'bytes');
+  assert.equal(head.body, null);
+  assert.equal(downloads, 0);
+  const part = await get({cookie, headers:{Range:'bytes=2-4', 'If-Range':info.httpEtag}});
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), 'bytes 2-4/8');
+  assert.deepEqual(new Uint8Array(await part.arrayBuffer()), installer.slice(2, 5));
+  const full = await get({cookie, headers:{Range:'bytes=5-', 'If-Range':'"old"'}});
+  assert.equal(full.status, 200);
+  assert.deepEqual(new Uint8Array(await full.arrayBuffer()), installer);
+  const outside = await get({cookie, headers:{Range:'bytes=100-'}});
+  assert.equal(outside.status, 416);
+  assert.equal(outside.headers.get('content-range'), 'bytes */8');
+  const missing = envOf({FILES_R2:{head:async () => null}});
+  assert.equal((await (await ask(HOST + '/api/me', {env:missing, cookie})).json()).windowsInstaller, undefined);
+  assert.equal((await get({env:missing, cookie})).status, 404);
+});
 
 test('FITTING_USERS: names and secrets, a comma or a new line between them', () => {
   assert.deepEqual(parseUsers('Kate:a b,Matt:pbkdf2$1$x$y\n Sam : z '), [{ name: 'Kate', secret: 'a b' }, { name: 'Matt', secret: 'pbkdf2$1$x$y' }, { name: 'Sam', secret: 'z' }]);

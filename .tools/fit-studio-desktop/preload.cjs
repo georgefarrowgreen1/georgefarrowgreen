@@ -10,6 +10,12 @@ ipcRenderer.on('studio:flush', async (_event, id) => {
 });
 
 contextBridge.exposeInMainWorld('fitStudioDesktop', {
+  syncInfo: () => ipcRenderer.invoke('studio:sync-info'),
+  connectSync: () => ipcRenderer.invoke('studio:connect-sync'),
+  syncInbox: cursor => ipcRenderer.invoke('studio:sync-inbox', cursor),
+  receiveSyncedFit: item => ipcRenderer.invoke('studio:receive-synced-fit', item),
+  acknowledgeSyncedFit: item => ipcRenderer.invoke('studio:acknowledge-synced-fit', item),
+  disconnectSync: () => ipcRenderer.invoke('studio:disconnect-sync'),
   libraryInfo: () => ipcRenderer.invoke('studio:info'),
   chooseLibrary: () => ipcRenderer.invoke('studio:choose-library'),
   disconnectLibrary: () => ipcRenderer.invoke('studio:disconnect-library'),

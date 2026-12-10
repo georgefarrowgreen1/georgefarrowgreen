@@ -1,0 +1,61 @@
+name: Publish the Fit Studio Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/fitting-windows-release.yml
+      - .tools/fit-studio-desktop/package.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fit-studio-windows-release
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Install the locked desktop dependencies
+        run: npm ci --prefix .tools/fit-studio-desktop --ignore-scripts --no-audit --no-fund
+      - name: Test the desktop library
+        run: npm test --prefix .tools/fit-studio-desktop
+      - name: Build the Windows x64 setup
+        run: npm run build:windows --prefix .tools/fit-studio-desktop
+      - name: Install the locked Cloudflare tools
+        run: npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
+      - name: Verify private installer storage
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node .tools/workers/prepare-files-storage.mjs
+      - name: Upload the installer and verify the stored file
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          $name = node --input-type=module -e "import { FITTING_WINDOWS_INSTALLER } from './functions/_fitstudio.js'; console.log(FITTING_WINDOWS_INSTALLER)"
+          if ($LASTEXITCODE -ne 0 -or !$name) { throw 'Could not identify the installer expected by Fit Studio.' }
+          $local = Join-Path .tools/fit-studio-desktop/dist $name
+          $copy = Join-Path $env:RUNNER_TEMP $name
+          $object = "inflite-private-files/fit-studio/windows/$name"
+          $cli = '.tools/tests/node_modules/wrangler/bin/wrangler.js'
+          $expected = (Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash
+          node $cli r2 object put $object --remote --file $local --content-type application/octet-stream
+          if ($LASTEXITCODE -ne 0) { throw 'The installer upload failed.' }
+          node $cli r2 object get $object --remote --file $copy
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read back the stored installer.' }
+          $actual = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw 'The stored installer did not match the Windows build.' }
+          Write-Output "Verified $name with SHA-256 $actual"
