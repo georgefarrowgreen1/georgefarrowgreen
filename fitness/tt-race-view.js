@@ -345,11 +345,12 @@ export function raceLibrary({ owner, current, metric }) {
     msg.textContent = "";
     if (!select.value) return;
     try {
-      const k = JSON.parse(select.value),
-        snapshot = await idb.get(k);
+      const k = JSON.parse(select.value);
+      const [snapshot, savedResult] = await Promise.all([idb.get(k), idb.get(key(owner, "result", k[3]))]);
       if (tick !== version || !current() || !snapshot) return;
       const input = h("input.tt-file", { type: "file", accept: ".fit", "aria-label": "Compare race FIT" });
       const remove = button("Delete prediction", async () => {
+        if (!confirm("Delete this saved prediction and its race comparison from this device?")) return;
         stop();
         try {
           await idb.del(key(owner, "result", snapshot.savedAt));
@@ -366,7 +367,7 @@ export function raceLibrary({ owner, current, metric }) {
         h("label.pill.tt-upload", {}, "Compare race FIT", input),
         remove,
       );
-      if (snapshot.review) renderReview(snapshot, snapshot.review);
+      if (savedResult?.review) renderReview(snapshot, savedResult.review);
       input.addEventListener("change", async () => {
         const file = input.files[0];
         input.value = "";
@@ -414,8 +415,7 @@ export function raceLibrary({ owner, current, metric }) {
             actual: review.actual,
             checkpointError: good.reduce((a, s) => a + Math.abs(s.delta), 0) / Math.max(1, good.length),
           };
-          await idb.put(k, { ...snapshot, review });
-          if (current() && my === version) await idb.put(key(owner, "result", snapshot.savedAt), summary);
+          await idb.put(key(owner, "result", snapshot.savedAt), { ...summary, review });
           if (current() && my === version)
             msg.textContent = eligible
               ? "Comparison saved on this device."

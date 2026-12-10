@@ -132,36 +132,75 @@ function splitTable(splits, metric, current, detail = false) {
 }
 
 function raceViews(plan, metric, current) {
-  const panel=h("div.tt-results"), content=h("div");
-  const mode=h("select.field",{"aria-label":"Pacing view"},
-    h("option",{value:"race",text:"Race cues"}),h("option",{value:"detail",text:"Detailed splits"}));
-  const size=h("select.field",{"aria-label":"Detail interval"},...[0,100,250,500].map(n=>
-    h("option",{value:String(n),text:n?`${n} m`:`Model steps · ${Math.round(plan.step)} m`})));
-  size.value="250";
-  const interval=h("label.tt-field",{hidden:true},h("span",{text:"Detail interval"}),size);
-  function draw(){
-    const detailed=mode.value==="detail"; interval.hidden=!detailed;
-    let splits=plan.cues;
-    if(detailed){
-      splits=[];let startM=0,begin=0,work=0,grade=0,head=0,cross=0,prevM=0,prevS=0;
-      const width=Number(size.value);
-      for(const [i,d] of plan.trace.entries()){
-        const metres=d.endM-prevM,dt=d.elapsedS-prevS;
-        work+=d.targetWatts*dt;grade+=d.gradePct*metres;head+=d.headKph*metres;cross+=d.crossKph*metres;
-        if(!width || d.endM-startM>=width-0.01 || i===plan.trace.length-1){
-          const length=d.endM-startM,timeS=d.elapsedS-begin;
-          splits.push({startM,endM:d.endM,elapsedS:d.elapsedS,targetWatts:Math.round(work/timeS),gradePct:grade/length,
-            speedKph:length*3.6/timeS,gainS:d.gainS,...(plan.wind?{headKph:head/length,crossKph:cross/length}:{})});
-          startM=d.endM;begin=d.elapsedS;work=grade=head=cross=0;
+  const panel = h("div.tt-results"),
+    content = h("div");
+  const mode = h(
+    "select.field",
+    { "aria-label": "Pacing view" },
+    h("option", { value: "race", text: "Race cues" }),
+    h("option", { value: "detail", text: "Detailed splits" }),
+  );
+  const size = h(
+    "select.field",
+    { "aria-label": "Detail interval" },
+    ...[0, 100, 250, 500].map((n) =>
+      h("option", { value: String(n), text: n ? `${n} m` : `Model steps · ${Math.round(plan.step)} m` }),
+    ),
+  );
+  size.value = "250";
+  const interval = h("label.tt-field", { hidden: true }, h("span", { text: "Detail interval" }), size);
+  function draw() {
+    const detailed = mode.value === "detail";
+    interval.hidden = !detailed;
+    let splits = plan.cues;
+    if (detailed) {
+      splits = [];
+      let startM = 0,
+        begin = 0,
+        work = 0,
+        grade = 0,
+        head = 0,
+        cross = 0,
+        prevM = 0,
+        prevS = 0;
+      const width = Number(size.value);
+      for (const [i, d] of plan.trace.entries()) {
+        const metres = d.endM - prevM,
+          dt = d.elapsedS - prevS;
+        work += d.targetWatts * dt;
+        grade += d.gradePct * metres;
+        head += d.headKph * metres;
+        cross += d.crossKph * metres;
+        if (!width || d.endM - startM >= width - 0.01 || i === plan.trace.length - 1) {
+          const length = d.endM - startM,
+            timeS = d.elapsedS - begin;
+          splits.push({
+            startM,
+            endM: d.endM,
+            elapsedS: d.elapsedS,
+            targetWatts: Math.round(work / timeS),
+            gradePct: grade / length,
+            speedKph: (length * 3.6) / timeS,
+            gainS: d.gainS,
+            ...(plan.wind ? { headKph: head / length, crossKph: cross / length } : {}),
+          });
+          startM = d.endM;
+          begin = d.elapsedS;
+          work = grade = head = cross = 0;
         }
-        prevM=d.endM;prevS=d.elapsedS;
+        prevM = d.endM;
+        prevS = d.elapsedS;
       }
     }
-    content.replaceChildren(splitTable(splits,metric,current,detailed));
+    content.replaceChildren(splitTable(splits, metric, current, detailed));
   }
-  mode.onchange=size.onchange=draw;
-  panel.append(h("div.tt-fields",{},h("label.tt-field",{},h("span",{text:"Pacing view"}),mode),interval),content);
-  draw();return panel;
+  mode.onchange = size.onchange = draw;
+  panel.append(
+    h("div.tt-fields", {}, h("label.tt-field", {}, h("span", { text: "Pacing view" }), mode), interval),
+    content,
+  );
+  draw();
+  return panel;
 }
 
 function renderPlan(plan, route, metric, options, current) {
