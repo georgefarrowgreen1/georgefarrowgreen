@@ -62,6 +62,7 @@ import { tickAuthOk } from "../../_notify.js";
 import { connect, disconnect, fetchNew, garminOf, waitingFile, done, garminTick, allHistory, bringingBack } from "../../_garmin.js";
 import { pushKey, setMorning, moveMorning, stopMorning, morningTick } from "../../_fitpush.js";
 import { newKey as healthKey, forget as healthOff, healthOf, takeNight, keyFirst, readBody as healthBody } from "../../_health.js";
+import { timeTrialWind } from "../../_fit-tt-wind.js";
 import { rideWeather } from "../../_fitwx.js";
 import { rideDepartures } from "../../_ride-departures.js";
 import { hasHivePasskey } from "../../_hive-service.js";
@@ -99,6 +100,13 @@ async function view(env, u, since = null, { today = false, tz = null, t = Date.n
     ...appearanceOf(u) };
 }
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
+
+async function timeTrialAdmin(request, env) {
+  const user = await signedIn(request, env);
+  const admin = await adminOf(env);
+  if (!admin || String(admin.id) !== String(user.id)) throw new HttpError(403, "Time trial pacing is available to the site admin.");
+  return user;
+}
 
 async function planResponse(env, owner, plan) {
   const admin = await adminOf(env).catch(() => null);
@@ -170,9 +178,7 @@ const ROUTES = {
   },
   // The worker runs on the rider's device. This request contains no course or rider data.
   "GET time-trial/model": async ({ request, env }) => {
-    const user = await signedIn(request, env);
-    const admin = await adminOf(env);
-    if (!admin || String(admin.id) !== String(user.id)) throw new HttpError(403, "Time trial pacing is available to the site admin.");
+    await timeTrialAdmin(request, env);
     const asset = await env.ASSETS.fetch(new Request(new URL("/private-assets/fitness/time-trial/model.js", request.url)));
     if (asset.status !== 200 || !/javascript/i.test(asset.headers.get("Content-Type") || "")) {
       throw new HttpError(503, "The time trial planner could not load.");
@@ -181,6 +187,15 @@ const ROUTES = {
       "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "private, no-store",
       "Cross-Origin-Resource-Policy": "same-origin", "X-Content-Type-Options": "nosniff"
     } });
+  },
+  "POST time-trial/wind": async ({ request, env }) => {
+    sameOrigin(request);
+    const user = await timeTrialAdmin(request, env);
+    const input = await body(request, 1024);
+    await pace(env, `fxttwind:${user.id}`, 60, 3600e3);
+    const response = json(await timeTrialWind(env, input));
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
   },
   "GET routes/plan": async ({ request, env }) => {
     const u = await signedIn(request, env);

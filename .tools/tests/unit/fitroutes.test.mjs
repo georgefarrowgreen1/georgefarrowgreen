@@ -340,3 +340,42 @@ test('the Hive entry is granted by the server only for a saved route belonging t
   if(original)sql.prepare("INSERT INTO pg_meta(k,v) VALUES ('admin_user',?)").run(original);
  }
 });
+
+test('wind forecasts require a same-origin admin session before reading course locations', async t => {
+  const old = sql.prepare("SELECT v FROM pg_meta WHERE k='admin_user'").get();
+  const set = sql.prepare("INSERT OR REPLACE INTO pg_meta(k,v) VALUES('admin_user',?)");
+  t.after(() => old ? set.run(old.v) : sql.prepare("DELETE FROM pg_meta WHERE k='admin_user'").run());
+  set.run('ann');
+  for (const [who, origin, status] of [[null, FIT, 401], ['bo', FIT, 403], ['ann', null, 403], ['ann', FIT, 400]]) {
+    assert.equal((await api('POST', 'time-trial/wind', {who, origin, data:{points:[]}})).status, status);
+  }
+  const start = Date.now() + 3600000, hour = Math.floor(start / 3600000) * 3600;
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(new URL(url));
+    return Response.json({hourly:{time:[hour], wind_speed_10m:[16], wind_direction_10m:[270]}});
+  });
+  const response = await api('POST', 'time-trial/wind', {
+    who:'ann', data:{start, points:[[1,52],[1.1,52.1],[1,52]]}
+  });
+  assert.equal(response.status, 200);
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(url => url.searchParams.get('wind_speed_unit') === 'kmh'));
+  assert.deepEqual(response.body.stations[1], [{t:hour*1000, speed:16, from:270}]);
+});
+
+test('course wind uses coarse cells, shares loop lookups and rejects an unavailable forecast', async () => {
+  const { timeTrialWind } = await import('../../../functions/_fit-tt-wind.js');
+  const start = Date.UTC(2026, 11, 10, 9), points = [[1.002, 52.003], [1.1, 52.2], [1.001, 52.003]];
+  const calls = [];
+  const forecast = async (_, lat, lon) => {
+    calls.push([lat, lon]);
+    return {hours:[{t:start, wind:14, dir:5, gust:27, temp:0}]};
+  };
+  const result = await timeTrialWind({}, {start, points}, forecast, start - 60000);
+  assert.deepEqual(calls, [[52, 1], [52.2, 1.1]]);
+  assert.deepEqual(result, {start,stations:Array(3).fill([{t:start,speed:14,from:5}])});
+  await assert.rejects(timeTrialWind({}, {start, points}, async () => ({hours:[]}), start), { status:422 });
+  await assert.rejects(timeTrialWind({}, {start, points}, async () => {throw Error();}, start), { status:503 });
+  await assert.rejects(timeTrialWind({}, {start, points}, forecast, start + 3600000), { status:400 });
+});
