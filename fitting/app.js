@@ -649,6 +649,10 @@ async function followFromHistory(id){
   if (draft) await deleteFit(draft);
 }
 function renderFits(){
+  if (DESKTOP && $('#fits').classList.contains('windows-library')){
+    document.dispatchEvent(new Event('fit-desktop-library-render'));
+    return;
+  }
   const q = $('#fits-q').value.trim().toLowerCase();
   const rows = FITLIST.filter(f => !q || [f.v.first, f.v.last, f.v.bike, f.v.email].join(' ').toLowerCase().includes(q));
   $('#fitlist').innerHTML = rows.length ? rows.map(f => {
@@ -1880,12 +1884,13 @@ document.addEventListener('click', e => {
   case 'fit-del': {
     if (t.dataset.arm !== '1'){ t.dataset.arm = '1'; t.textContent = 'Tap to delete'; t.classList.replace('ghost', 'primary'); setTimeout(() => { if (t.isConnected){ t.dataset.arm = ''; t.textContent = 'Delete'; t.classList.replace('primary', 'ghost'); } }, 3000); return; }
     const id = d.id;
-    t.closest('.fit-row').inert = true;
+    const actions = t.closest('.fit-row, .windows-fit-preview') || t;
+    actions.inert = true;
     if (S.id === id){ clearTimeout(saveT); saveT = null; S = blankDraft(); renderMain(); showSaved(); }
     saving.then(() => deleteFit(id)).then(() => {
       FITLIST = FITLIST.filter(x => x.id !== id);
       renderFits();
-    }); return; }
+    }).finally(() => { actions.inert = false; }); return; }
   case 'share-pdf': {
     if (!lastPDF) return;
     navigator.share({files:[lastPDF], title:lastPDF.name, text:mailText().replace(/^Subject: .*\n\n/, '')}).catch(e => { if (e && e.name !== 'AbortError'){ const m = t.closest('.msg'); if (m) m.insertAdjacentHTML('beforeend', '<div style="margin-top:8px">Sharing didn’t open. Use Download, then attach the file.</div>'); } });
@@ -1961,7 +1966,10 @@ function syncFitDialogs(){
     el.setAttribute('aria-modal', String(el === next));
   }
   const returning = was?.hidden && fitReturns.get(was);
-  if (next) (returning?.isConnected && next.contains(returning) && returning.getClientRects().length ? returning : fitControls(next)[0] || next).focus({preventScroll:true});
+  if (next){
+    const search = next.classList.contains('windows-library') ? next.querySelector('#fits-q') : null;
+    (returning?.isConnected && next.contains(returning) && returning.getClientRects().length ? returning : search || fitControls(next)[0] || next).focus({preventScroll:true});
+  }
   else if (was){
     const target = fitReturns.get(was); fitReturns.delete(was);
     if (target?.isConnected && target.getClientRects().length) target.focus({preventScroll:true});
@@ -1977,7 +1985,7 @@ for (const el of fitOverlays){
   fitDialogChanges.observe(el, {attributes:true, attributeFilter:['hidden']});
 }
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Tab' || !fitModal) return;
+  if (e.key !== 'Tab' || !fitModal || $('#fit-device-settings')?.open) return;
   const controls = fitControls(fitModal), first = controls[0], last = controls.at(-1);
   if (!first){ e.preventDefault(); fitModal.focus(); }
   else if (!fitModal.contains(document.activeElement) || (e.shiftKey && document.activeElement === first)){ e.preventDefault(); (e.shiftKey ? last : first).focus(); }
@@ -1985,7 +1993,13 @@ document.addEventListener('keydown', e => {
 });
 
 window.addEventListener('resize', () => { jumpEdge(); if (!$('#ov').hidden) fitPages(); if (MZ) layoutMZ(); if (CMP) layoutCmp(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape'){ if (!$('#fits').hidden) $('#fits').hidden = true; else if (CMP){ $('#cmp').hidden = true; CMP = null; } else if (MZ) closeMZ(); else if (!$('#ov').hidden) $('#ov').hidden = true; } });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented || $('#fit-device-settings')?.open) return;
+  if (!$('#fits').hidden) $('#fits').hidden = true;
+  else if (CMP){ $('#cmp').hidden = true; CMP = null; }
+  else if (MZ) closeMZ();
+  else if (!$('#ov').hidden) $('#ov').hidden = true;
+});
 
 document.addEventListener('input', e => { if (e.target.id === 'fits-q') renderFits(); });
 
