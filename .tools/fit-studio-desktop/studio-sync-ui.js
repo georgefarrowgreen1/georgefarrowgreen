@@ -383,6 +383,7 @@
     if (area === 'photos') return {label:{tag:'Photo type', cap:'Photo caption', inc:'Include photo in report', marks:'Photo angle marks'}[item] || 'Fit photo'};
     if (area === 'desktopReport' || area === 'report') return {label:'Fit report'};
     if (area === 'pain' && typeof PAIN !== 'undefined') return {label:PAIN[field] || 'Pain assessment'};
+    if (area === 'v' && part === 'staffNote') return {label:'Staff fitting notes'};
     if (part.startsWith('staffNote_')) {
       const step = typeof STEPS === 'undefined' ? null : STEPS.find(value => value.id === part.slice(10));
       return {label:step ? `Staff notes · ${step.title}` : 'Staff notes'};

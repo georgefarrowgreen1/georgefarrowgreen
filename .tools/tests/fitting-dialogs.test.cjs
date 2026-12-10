@@ -92,11 +92,12 @@ test('the bike form keeps Ideal separate, moves the plan, and opens older fits',
  } finally { await ctx.close(); }
 });
 
-test('staff notes save by fitting step and stay out of rider reports', async () => {
+test('one private staff note follows the fit through every step and stays out of rider reports', async () => {
  const ctx = await browser.newContext({viewport:{width:390,height:844},colorScheme:'dark',acceptDownloads:true,serviceWorkers:'block'});
  const host = 'https://staff-notes.test';
- const steps = ['session','interview','offbike','onbike','bike','photos','report'];
- const notes = steps.map(step => `\nPrivate studio reminder for ${step}\nKeep < this line > as typed.`);
+ const notes = new Map([[0,'\nPrivate studio reminder from Session.'],
+  [4,'\nPrivate studio reminder edited in Bike measurements.\nKeep < this line > as typed.']]);
+ let expected = '  ';
  try {
   await ctx.route(host+'/**', async route => {
    const pathname = new URL(route.request().url()).pathname;
@@ -115,29 +116,32 @@ test('staff notes save by fitting step and stay out of rider reports', async () 
   assert.equal(await page.evaluate(() => flushFitSave()),true);
   assert.deepEqual(await page.evaluate(() => tx('readonly', store => store.getAll())),[]);
   await page.locator('[data-fit="full"]').click();
-  for (const [index, note] of notes.entries()) {
+  for (let index = 0; index < 7; index++) {
    await step(index).click();
    assert.equal(await input.count(),0,'private text starts collapsed on each step');
    await disclosure.click();
-   assert.equal((await input.inputValue()).trim(),'','each step begins with its own note');
-   const progress = await step(index).innerText();
-   await input.fill(note);
-   assert.equal(await step(index).innerText(),progress);
+   assert.equal(await input.inputValue(),expected,'each step opens the same note');
+   if (notes.has(index)) {
+    expected = notes.get(index);
+    const progress = await step(index).innerText();
+    await input.fill(expected);
+    assert.equal(await step(index).innerText(),progress);
+   }
   }
   await page.waitForFunction(() => saveT === null);
   assert.equal(await page.evaluate(() => saving),true);
   const original = await page.evaluate(() => S.id);
-  assert.deepEqual(await page.evaluate(async ids => {
+  assert.deepEqual(await page.evaluate(async () => {
    const fit = await dbGet(S.id);
-   return ids.map(id => fit.v[`staffNote_${id}`]);
-  },steps),notes);
+   return Object.fromEntries(Object.entries(fit.v).filter(([key]) => key.startsWith('staffNote')));
+  }),{staffNote:expected});
   await page.reload();
   await page.waitForFunction(id => S?.id === id,original);
-  for (const [index, note] of notes.entries()) {
+  for (let index = 0; index < 7; index++) {
    await step(index).click();
    await disclosure.click();
-   assert.equal(await input.inputValue(),note);
-   if (steps[index] === 'onbike') await page.getByLabel('Notes for the rider report').fill('Rider-facing fit comments');
+   assert.equal(await input.inputValue(),expected);
+   if (index === 3) await page.getByLabel('Notes for the rider report').fill('Rider-facing fit comments');
   }
   await page.emulateMedia({media:'print'});
   assert.equal(await disclosure.isVisible(),false);
@@ -155,12 +159,12 @@ test('staff notes save by fitting step and stay out of rider reports', async () 
   await page.getByRole('button',{name:'Export backup'}).click();
   const backup = JSON.parse(readFileSync(await (await downloading).path(),'utf8'));
   const record = backup.fits.find(fit => fit.id === original);
-  assert.deepEqual(steps.map(id => record.v[`staffNote_${id}`]),notes);
+  assert.equal(record.v.staffNote,expected);
   await page.getByRole('button',{name:'Start follow-up',exact:true}).click();
   await page.waitForFunction(id => S.follow?.of === id,original);
   await disclosure.click();
   assert.equal(await input.inputValue(),'');
-  assert.deepEqual(await page.evaluate(() => Object.keys(S.v).filter(key => key.startsWith('staffNote_'))),[]);
+  assert.deepEqual(await page.evaluate(() => Object.keys(S.v).filter(key => key.startsWith('staffNote'))),[]);
  } finally { await ctx.close(); }
 });
 
@@ -289,6 +293,7 @@ test('Windows Fits keeps selected records usable across search, sync and device 
      record.desktopReport={name:'Alex-fit.pdf',bytes:new TextEncoder().encode('%PDF-1.4\n%%EOF\n')};
      record.v.goalNote='Reduce hand pressure on longer rides.';
      record.v.staffNote_session='Private reminder from the web fit.';
+     record.v.staffNote_offbike='Private observation from the assessment.';
     }
     await dbPut(record);
    }
@@ -350,13 +355,21 @@ test('Windows Fits keeps selected records usable across search, sync and device 
   assert.equal(await page.locator('#i-first').inputValue(),'Alex');
   await page.locator('.staff-notes summary').click();
   const staffNotes = page.getByRole('textbox',{name:'Staff fitting notes'});
-  assert.equal(await staffNotes.inputValue(),'Private reminder from the web fit.');
+  const carriedNotes='Session\nPrivate reminder from the web fit.\n\nOff-bike assessment\nPrivate observation from the assessment.';
+  assert.equal(await staffNotes.inputValue(),carriedNotes);
+  await page.locator('#rail [data-go="2"]').click();
+  await page.locator('.staff-notes summary').click();
+  assert.equal(await staffNotes.inputValue(),carriedNotes);
   await staffNotes.fill('Updated staff reminder on Windows.');
+  await page.locator('#rail [data-go="0"]').click();
+  await page.locator('.staff-notes summary').click();
+  assert.equal(await staffNotes.inputValue(),'Updated staff reminder on Windows.');
   await page.locator('#i-first').fill('Alex edited locally');
   assert.equal(await page.evaluate(()=>window.flushWindowsFit()),true);
   assert.equal(await page.evaluate(async()=>(await dbGet('web-original')).v.first),'Alex');
   assert.equal(await page.evaluate(async()=>(await dbGet('web-original')).v.staffNote_session),'Private reminder from the web fit.');
-  assert.equal(await page.evaluate(async()=>(await dbGet(S.id)).v.staffNote_session),'Updated staff reminder on Windows.');
+  assert.deepEqual(await page.evaluate(async()=>Object.fromEntries(Object.entries((await dbGet(S.id)).v)
+   .filter(([key])=>key.startsWith('staffNote')))),{staffNote:'Updated staff reminder on Windows.'});
   assert.equal(await page.evaluate(()=>!!S.desktopArchive),false);
   await page.locator('#btn-fits').click();
   await rows.getByRole('button',{name:/New Arrival/}).click();
@@ -557,7 +570,10 @@ test('Studio Sync resumes offline edits, resolves a conflict and restores the li
   await central.page.locator('#i-bike').fill('Studio road bike');
   await note(central.page,'Matt’s offline reminder');
   await other.page.locator('#i-frame').fill('56 cm');
+  await other.page.locator('#rail [data-go="4"]').click();
   await note(other.page,'Kate’s offline reminder');
+  await other.page.locator('#rail [data-go="0"]').click();
+  assert.equal(await other.page.evaluate(()=>flushFitSave()),true);
   await sync(other.page);
   assert.equal(await other.page.evaluate(()=>window.fitStudioWorkspace.state().pending),1);
   assert.equal(await other.page.evaluate(()=>window.fitStudioWorkspace.state().phase),'offline');
@@ -573,7 +589,7 @@ test('Studio Sync resumes offline edits, resolves a conflict and restores the li
   other.network.offline=false;
   await sync(other.page);
   const conflict=(await review(other.page)).find(fit=>fit.id===id).conflicts[0];
-  assert.equal(conflict.field,'/v/staffNote_session');
+  assert.equal(conflict.field,'/v/staffNote');
   assert.deepEqual(new Set([conflict.local,conflict.remote]),new Set(['Matt’s offline reminder','Kate’s offline reminder']));
   assert.deepEqual(new Set([conflict.localAuthor,conflict.remoteAuthor]),new Set(['Matt','Kate']));
   await sync(central.page);
