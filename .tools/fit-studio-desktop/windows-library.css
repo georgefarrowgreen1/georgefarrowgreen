@@ -682,7 +682,7 @@ body:has(#fits.windows-library:not([hidden])) {
 @media (max-width: 1050px) {
   #fits.windows-library .windows-library-layout {
     grid-template-columns: 152px minmax(0, 1fr);
-    grid-template-rows: auto minmax(min-content, 1fr);
+    grid-template-rows: max-content max-content;
     align-content: start;
     overflow-y: auto;
   }
@@ -697,7 +697,6 @@ body:has(#fits.windows-library:not([hidden])) {
   }
 
   #fits.windows-library .windows-library-details {
-    min-height: min-content;
     padding-block: 16px;
     border-block-start: 1px solid var(--line);
     border-inline-start: 0;
@@ -711,8 +710,7 @@ body:has(#fits.windows-library:not([hidden])) {
 
 @media (max-width: 760px) {
   #fits.windows-library .windows-library-layout {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(min-content, 1fr);
+    display: block;
   }
 
   #fits.windows-library :is(.windows-library-nav, .windows-library-main, .windows-library-details) {
