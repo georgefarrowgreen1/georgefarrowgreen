@@ -198,8 +198,20 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch(_){} };
 // (an index of the fits here, kept with every write: the fits list and the returning-rider check read it, never every
 // fit's photos. m: something measured after, a real fit rather than one only started)
 const IDX = 'pr-fitting-index';
-// (a fit with nothing in it yet: no rider, no bike, nothing measured, no photos. Not sent to the Drive)
-const blankFit = r => !['first','last','email','bike','stretchText'].some(k => filled(r.v[k])) && !Object.keys(r.v).some(k => /_(pre|post|ideal)$/.test(k) && filled(r.v[k])) && !(r.photos || []).length;
+const SUMMARY_GUIDANCE = 'Add before and after measurements first, then tap again.';
+const SESSION_DEFAULTS = new Set(['date', 'fitter']);
+const entered = value => typeof value === 'string' ? Boolean(value.trim()) : filled(value);
+const sessionEdits = values => Array.isArray(values.sessionEdits) ? values.sessionEdits : [];
+function enterField(key, value){
+  S.v[key] = value;
+  if (SESSION_DEFAULTS.has(key) && !sessionEdits(S.v).includes(key)) S.v.sessionEdits = [...sessionEdits(S.v), key];
+}
+// Session defaults and navigation can change before there is a fit to save.
+const blankFit = r => !r.follow && !r.dfolder && !r.djson && !r.desktopReport && !(r.photos || []).length &&
+  !(r.stretches || []).length && !Object.values(r.pain || {}).some(Boolean) &&
+  !(r.products || []).some(p => entered(p?.n) || entered(p?.p)) &&
+  !Object.entries(r.v).some(([key, value]) => key !== 'sessionEdits' && (!SESSION_DEFAULTS.has(key) || sessionEdits(r.v).includes(key)) &&
+    !(key === 'summary' && value === SUMMARY_GUIDANCE) && entered(value));
 const summary = r => ({id:r.id, updated:r.updated || 0, fit:r.fit, follow:r.follow || null,
   desktopArchive:!!r.desktopArchive, desktopReport:!!r.desktopReport, desktopStamp:r.desktopStamp,
   photoCopies:(r.photos || []).filter(p => p.src).length,
@@ -208,22 +220,37 @@ const summary = r => ({id:r.id, updated:r.updated || 0, fit:r.fit, follow:r.foll
 let INDEX = null;
 async function index(){
   if (INDEX) return INDEX;
-  try { const j = JSON.parse(lsGet(IDX) || 'null'); if (j && j.n === 4){ INDEX = new Map(j.fits.map(f => [f.id, f])); return INDEX; } } catch(_){}
+  try { const j = JSON.parse(lsGet(IDX) || 'null'); if (j && j.n === 5){ INDEX = new Map(j.fits.map(f => [f.id, f])); return INDEX; } } catch(_){}
   INDEX = new Map();
-  try { for (const r of await tx('readonly', st => st.getAll())) if (r && r.v) INDEX.set(r.id, summary(r)); } catch(_){}
+  try {
+    await tx('readonly', st => {
+      const request = st.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const r = cursor.value;
+        if (r?.v) INDEX.set(r.id, summary(r));
+        cursor.continue();
+      };
+    });
+  } catch(_){}
   keepIndex(); return INDEX;
 }
-const keepIndex = () => lsSet(IDX, JSON.stringify({n:4, fits:[...INDEX.values()]}));
+const keepIndex = () => lsSet(IDX, JSON.stringify({n:5, fits:[...INDEX.values()]}));
 const dbGet = id => tx('readonly', st => st.get(id));
 const dbPut = rec => tx('readwrite', st => st.put(rec)).then(r => { if (INDEX && rec.v){ INDEX.set(rec.id, summary(rec)); keepIndex(); } return r; });
 const dbDel = id => tx('readwrite', st => st.delete(id)).then(r => { if (INDEX && INDEX.delete(id)) keepIndex(); return r; });
-// (an open fit, else a new one: the first one a Standard Fit, as New fit makes. The example rider the app first came
-// with, Jordan Hale, saved as 'sample': deleted from every device that has him)
+function blankDraft(){
+  try { localStorage.removeItem(CUR); } catch(_){}
+  SAVED_AT = '';
+  return {...blank(), fit:'std'};
+}
+// The legacy example rider, saved as 'sample', is removed from this device.
 async function load(){
   try { await dbDel('sample'); } catch(_){}
   const id = lsGet(CUR);
-  if (id && id !== 'sample'){ try { const r = await dbGet(id); if (r && r.v) return Object.assign(blank(), upgrade(r)); } catch(_){} }
-  const s = blank(); s.fit = 'std'; return s;
+  if (id && id !== 'sample'){ try { const r = await dbGet(id); if (r?.v && !blankFit(r)) return Object.assign(blank(), upgrade(r)); } catch(_){} }
+  return blankDraft();
 }
 const record = () => ({...S, updated:Date.now(), photos:S.photos.map(p => { const {_comp, ...rest} = p; return rest; })});
 let saveT = null, saving = Promise.resolve(true);
@@ -232,6 +259,7 @@ function writeNow(){
   const fit = record();
   saving = saving.then(async () => {
     try {
+      if (blankFit(fit) && !INDEX?.has(fit.id)) return true;
       await dbPut(fit);
       if (S.id === fit.id){
         lsSet(CUR, fit.id);
@@ -288,7 +316,7 @@ async function exportFits(button){
   button.disabled = true;
   try {
     if (!await flushFitSave()) throw new Error('The latest fit is still unsaved.');
-    const fits = (await tx('readonly', st => st.getAll())).filter(f => f?.v && f.id !== 'sample');
+    const fits = (await tx('readonly', st => st.getAll())).filter(f => f?.v && f.id !== 'sample' && !blankFit(f));
     if (!fits.length){ status.textContent = 'There are no saved fits to export on this device.'; return; }
     const backup = JSON.stringify({format:'pedal-revolution-fits', version:1, fits});
     downloadFile(new Blob([backup], {type:'application/json'}), `Precision Fit Studio - ${new Date().toISOString().slice(0, 10)}.json`);
@@ -534,14 +562,14 @@ async function openFit(rec){
 }
 async function newFit(){
   await flushFitSave();
-  S = blank(); S.fit = 'std'; await writeNow();
-  $('#fits').hidden = true; renderMain(); window.scrollTo(0, 0);
+  S = blankDraft();
+  $('#fits').hidden = true; renderMain(); showSaved(); window.scrollTo(0, 0);
 }
 
 /* a follow-up: a new fit for the same rider and bike, starting where the last one finished. Everything the rider
    told us and every body measurement comes across to update; the bike's and the angles' After values become this
    visit's Before; the After photos become its Before photos; the plan carries on. Its own date, notes and summary. */
-const FRESH = new Set(['date', 'summary', 'fitNotes', 'since', 'sinceNote']);
+const FRESH = new Set(['date', 'sessionEdits', 'summary', 'fitNotes', 'since', 'sinceNote']);
 async function startFollowUp(prev){
   await flushFitSave();
   await hydrate(prev);
@@ -572,7 +600,7 @@ function followState(f, all){
 
 /* the fits on this device */
 let FITLIST = [];
-const listFits = async () => { FITLIST = [...(await index()).values()].sort((a, b) => (b.updated || 0) - (a.updated || 0)); };
+const listFits = async () => { FITLIST = [...(await index()).values()].filter(f => !f.b).sort((a, b) => (b.updated || 0) - (a.updated || 0)); };
 async function openFits(){
   await flushFitSave();
   await listFits(); $('#fits-q').value = ''; renderFits(); renderDriveCard(); $('#fits').hidden = false;
@@ -1138,7 +1166,8 @@ function reportStepHTML(){
     ${L.length ? `<ul class="list" style="margin-top:16px">${L.filter(x => x.c !== 'g').map(x => `<li><span class="pill ${x.c}">${CNAME[x.c]}</span><span>${esc(x.label)}: ${esc(x.v)}</span></li>`).join('')}</ul>` : ''}
   </div>
   <div class="sec"><div class="sec-h"><h2>Overview of set-up changes</h2><button type="button" class="btn sm" data-act="draft">Write it for me</button></div>
-    <div class="fld"><label class="lab" for="i-summary">What we changed and why · this opens the client report</label><textarea id="i-summary" data-k="summary" style="min-height:160px" placeholder="Tap “Write it for me” to draft this from your measurements, then edit.">${esc(val('summary') || '')}</textarea></div></div>
+    <div class="fld"><label class="lab" for="i-summary">What we changed and why · this opens the client report</label><textarea id="i-summary" data-k="summary" style="min-height:160px" placeholder="Tap “Write it for me” to draft this from your measurements, then edit.">${esc(val('summary') || '')}</textarea></div>
+    <div id="summary-msg" class="hint" role="status"></div></div>
   <div class="sec"><div class="sec-h"><h2>Recommended products</h2></div>
     <div id="prods">${S.products.map((p, i) => `<div class="prow"><input type="text" id="pn-${i}" data-prod="${i}" data-f="n" value="${esc(p.n)}" placeholder="Product" aria-label="Product"><div class="num"><input type="text" inputmode="decimal" id="pp-${i}" data-prod="${i}" data-f="p" value="${esc(p.p)}" aria-label="Price"><span class="u">£</span></div><button type="button" class="x" data-act="prod-del" data-i="${i}" aria-label="Remove product">×</button></div>`).join('')}</div>
     <button type="button" class="btn sm" data-act="prod-add">+ Add product</button></div>
@@ -1761,7 +1790,7 @@ document.addEventListener('click', e => {
   if (d.fit){ S.fit = d.fit; save(); renderMain(); return; }
   if (d.seg){ const k = d.seg;
     if (d.multi !== undefined){ const a = new Set(S.v[k] || []); a.has(d.val) ? a.delete(d.val) : a.add(d.val); S.v[k] = [...a]; t.setAttribute('aria-pressed', a.has(d.val)); }
-    else { S.v[k] = S.v[k] === d.val ? '' : d.val; $$(`[data-seg="${k}"]`).forEach(b => b.setAttribute('aria-pressed', b.dataset.val === S.v[k])); }
+    else { enterField(k, S.v[k] === d.val ? '' : d.val); $$(`[data-seg="${k}"]`).forEach(b => b.setAttribute('aria-pressed', b.dataset.val === S.v[k])); }
     save(); refresh(); renderRail(); return; }
   if (d.tlset){ const k = d.tlset; const cur = lightOf(k, ''+$(`[data-x="tl"][data-k="${k}"]`).dataset.cl);
     if (cur === d.c){ delete S.v[k + '_c']; S.v[k] = ''; } else { S.v[k + '_c'] = d.c; S.v[k] = ''; }
@@ -1790,7 +1819,12 @@ document.addEventListener('click', e => {
     S.v.stretchText = [have, ...add].filter(Boolean).join('\n'); ta.value = S.v.stretchText; save();
     if (m) m.innerHTML = add.length ? '' : '<div class="msg" style="margin-top:10px">Everything the assessment suggests is already in the plan.</div>';
     return; }
-  case 'draft': { const s = draftSummary(); S.v.summary = s || 'Add before and after measurements first, then tap again.'; $('#i-summary').value = S.v.summary; save(); renderRail(); return; }
+  case 'draft': {
+    const text = draftSummary();
+    $('#summary-msg').textContent = text ? '' : SUMMARY_GUIDANCE;
+    if (text){ S.v.summary = text; $('#i-summary').value = text; save(); renderRail(); }
+    return;
+  }
   case 'prod-add': S.products.push({n:'', p:''}); save(); renderMain(); setTimeout(() => { const i = $('#pn-' + (S.products.length - 1)); i && i.focus(); }); return;
   case 'prod-del': S.products.splice(+d.i, 1); save(); renderMain(); return;
   case 'copy-mail': { const txt = mailText(), msg = $('#send-msg');
@@ -1833,13 +1867,25 @@ document.addEventListener('click', e => {
   case 'fits-close': $('#fits').hidden = true; return;
   case 'signout': {
     t.disabled = true;
+    if (DESKTOP){
+      DESKTOP.signOut().then(result => {
+        if (result?.error){ $('#who-me').textContent = result.error; t.disabled = false; }
+      }).catch(() => { $('#who-me').textContent = 'Fit Studio couldn’t sign out. Please try again.'; t.disabled = false; });
+      return;
+    }
     (async () => { if (saveT) await writeNow(); try { await fetch('api/logout', {method:'POST', credentials:'same-origin'}); } catch(_){} location.replace('login'); })();
     return; }
   case 'fit-open': dbGet(d.id).then(f => { if (f) openFit(f); }); return;
   case 'fit-follow': dbGet(d.id).then(f => { if (f) startFollowUp(upgrade(f)); }); return;
   case 'fit-del': {
     if (t.dataset.arm !== '1'){ t.dataset.arm = '1'; t.textContent = 'Tap to delete'; t.classList.replace('ghost', 'primary'); setTimeout(() => { if (t.isConnected){ t.dataset.arm = ''; t.textContent = 'Delete'; t.classList.replace('primary', 'ghost'); } }, 3000); return; }
-    deleteFit(d.id).then(async () => { FITLIST = FITLIST.filter(x => x.id !== d.id); if (S.id === d.id){ S = blank(); S.fit = 'std'; await writeNow(); renderMain(); } renderFits(); }); return; }
+    const id = d.id;
+    t.closest('.fit-row').inert = true;
+    if (S.id === id){ clearTimeout(saveT); saveT = null; S = blankDraft(); renderMain(); showSaved(); }
+    saving.then(() => deleteFit(id)).then(() => {
+      FITLIST = FITLIST.filter(x => x.id !== id);
+      renderFits();
+    }); return; }
   case 'share-pdf': {
     if (!lastPDF) return;
     navigator.share({files:[lastPDF], title:lastPDF.name, text:mailText().replace(/^Subject: .*\n\n/, '')}).catch(e => { if (e && e.name !== 'AbortError'){ const m = t.closest('.msg'); if (m) m.insertAdjacentHTML('beforeend', '<div style="margin-top:8px">Sharing didn’t open. Use Download, then attach the file.</div>'); } });
@@ -1851,20 +1897,22 @@ document.addEventListener('click', e => {
   }
 });
 function selectMail(){ const r = document.createRange(); r.selectNodeContents($('#mail')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
-document.addEventListener('input', e => {
+function editForm(e){
   const t = e.target, d = t.dataset;
   if (d.k){
     let v = t.value;
     if (d.num !== undefined){ const n = parseFloat(v.replace(',', '.').replace('−', '-')); v = v.trim() === '' || isNaN(n) ? '' : n; delete S.v[d.k + '_c']; }
-    S.v[d.k] = v;
+    enterField(d.k, v);
     if (d.k === 'email'){ $$('[data-k="email"]').forEach(x => { if (x !== t) x.value = t.value; }); }
     save(); refresh(); renderRail(); renderHeader(); return;
   }
   if (d.pk){ const p = S.photos.find(x => x.id === d.pk); if (p){ p[d.f] = t.value; save(); } return; }
   if (d.prod !== undefined){ S.products[+d.prod][d.f] = t.value; save(); return; }
-});
+}
+document.addEventListener('input', editForm);
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.dataset.k === 'date' && t.value !== S.v.date) editForm(e);
   if (t.matches('input[type="file"]:is(#file, [data-slot])') && t.files.length){ addFiles([...t.files], t.dataset.slot); t.value = ''; }
 });
 function wireDrop(){
@@ -1946,7 +1994,9 @@ document.addEventListener('input', e => { if (e.target.id === 'fits-q') renderFi
   // (signed in? Not: the sign-in page. No answer at all, offline in the studio: carry on with what's on this device)
   if (DESKTOP){
     DRIVE = {};
-    $('[data-act="signout"]').hidden = true;
+    const session = await DESKTOP.sessionInfo?.().catch(() => null);
+    ME = session?.name || '';
+    $('[data-act="signout"]').hidden = !ME;
   } else try {
     const r = await fetch('api/me', {credentials:'same-origin', cache:'no-store'});
     if (r.status === 401){

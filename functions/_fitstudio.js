@@ -8,7 +8,7 @@
 // as .tools/fitting-user.mjs writes it (PBKDF2). Signed in, a cookie for this address alone (__Host-fit, 30 days)
 // holding the name and an end, signed with a key made from FITTING_USERS: so a changed password signs everyone out.
 // Without FITTING_USERS no one can sign in. Every file but the sign-in page and what it shows (its styles, typefaces,
-// logo and icons) is only for someone signed in.
+// logo and icons) is only for someone signed in. Installed Windows apps use a separate credential for setup updates.
 //
 // Every fit is kept in the browser that recorded it (IndexedDB). Connected to the shop's Google Drive (signed in there
 // with the shop's Google account, in Google's own window), each fit is kept in that Drive too, sent straight from the
@@ -17,11 +17,14 @@
 // api/me hands it to the app. Without one the app offers no Drive.
 
 import { notFound } from "./_app.js";
-import { body as readJson } from "./_pigeon.js";
+import { body as readJson, hex, sha256 } from "./_pigeon.js";
 import { fitStudioSync } from "./_fitstudio-sync.js";
 export const FITTING_HOST = "fitting.georgefarrowgreen.com";
-export const FITTING_WINDOWS_INSTALLER = "Precision-Fit-Studio-Setup-1.1.0-x64.exe";
-const INSTALLER_KEY = `fit-studio/windows/${FITTING_WINDOWS_INSTALLER}`;
+export const FITTING_WINDOWS_FALLBACK = "Precision-Fit-Studio-Setup-1.1.0-x64.exe";
+const WINDOWS_RELEASES = "fit-studio/windows/";
+const WINDOWS_VERSION = /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/;
+const WINDOWS_SETUP = /^Precision-Fit-Studio-Setup-([0-9.]+)-x64\.exe$/;
+const WINDOWS_SHA512 = /^[A-Za-z0-9+/]{85}[AQgw]==$/;
 // (FITTING_HOST in the environment: tests, which run the app's own address on local names, a comma between them)
 export const isFitting = (url, env) => (env.FITTING_HOST || FITTING_HOST).split(",").includes(url.hostname);
 
@@ -102,8 +105,9 @@ async function stamped(ctx, url, res) {
   return out;
 }
 
-// ---- the API: api/login, api/logout, api/me, api/google, api/windows-installer ----
+// ---- the API: sign-in, studio settings, and Windows distribution ----
 const COOKIE = "__Host-fit", DAYS = 30, TRIES = 8, TRIES_FOR = 900;
+const WEB_SESSION = "fit-session", WINDOWS_SESSION = "fit-windows-session";
 // the shop's Google client ID: the Worker's own setting, else the one a fitter pasted in
 const GKEY = "fitting:google-client", GID = /^\d{6,}-[a-z0-9]{8,}\.apps\.googleusercontent\.com$/;
 async function googleClient(env) {
@@ -113,9 +117,44 @@ async function googleClient(env) {
   return { google: kept, googleFixed: false };
 }
 
-async function installerInfo(env) {
-  const file = await env.FILES_R2?.head(INSTALLER_KEY);
-  return file?.size > 0 ? file : null;
+async function windowsRelease(bucket, pointer, expectedVersion) {
+  const object = await bucket?.get(`${WINDOWS_RELEASES}${pointer}`);
+  if (!object || object.size > 4096) return null;
+  const manifest = await object.json().catch(() => null);
+  const { version, files, path, sha512, releaseDate } = manifest || {};
+  if (typeof version !== "string" || !WINDOWS_VERSION.test(version) ||
+      (expectedVersion && version !== expectedVersion)) return null;
+  const name = `Precision-Fit-Studio-Setup-${version}-x64.exe`;
+  const file = Array.isArray(files) && files.length === 1 ? files[0] : null;
+  if (!file || path !== name || file.url !== name || typeof sha512 !== "string" ||
+      !WINDOWS_SHA512.test(sha512) || file.sha512 !== sha512 ||
+      !Number.isSafeInteger(file.size) || file.size <= 0 ||
+      typeof releaseDate !== "string" || !Number.isFinite(Date.parse(releaseDate))) return null;
+  return { version, files: [{ url: name, sha512, size: file.size }], path: name, sha512, releaseDate };
+}
+
+async function setupInfo(bucket, name, size) {
+  const key = `${WINDOWS_RELEASES}${name}`;
+  const info = await bucket?.head(key);
+  return info?.size > 0 && (size === undefined || info.size === size) ? { name, key, info } : null;
+}
+
+function releaseSetup(bucket, release) {
+  return release && setupInfo(bucket, release.path, release.files[0].size);
+}
+
+async function installerInfo(bucket) {
+  const latest = await windowsRelease(bucket, "latest.json");
+  return await releaseSetup(bucket, latest) || setupInfo(bucket, FITTING_WINDOWS_FALLBACK);
+}
+
+function versionAtMost(version, latest) {
+  const parts = version.split(".").map(Number);
+  const current = latest.split(".").map(Number);
+  for (const [index, part] of parts.entries()) {
+    if (part !== current[index]) return part < current[index];
+  }
+  return true;
 }
 
 function byteRange(header, size) {
@@ -128,50 +167,79 @@ function byteRange(header, size) {
   return { offset: start, length: end - start + 1 };
 }
 
-async function downloadInstaller(req, env) {
-  if (req.method !== "GET" && req.method !== "HEAD") {
-    return plain(405, "GET or HEAD only.", { Allow: "GET, HEAD" });
+async function streamInstaller(req, bucket, { name, key, info }) {
+  const headers = secure({
+    "Content-Type": "application/octet-stream",
+    "Content-Disposition": `attachment; filename="${name}"`,
+    "Content-Length": String(info.size),
+    "Accept-Ranges": "bytes",
+    ETag: info.httpEtag
+  });
+  if (req.method === "HEAD") return new Response(null, { headers });
+  const rangeHeader = req.headers.get("Range"), ifRange = req.headers.get("If-Range");
+  let range;
+  if (rangeHeader && (!ifRange || ifRange === info.httpEtag)) {
+    range = byteRange(rangeHeader, info.size);
+    if (!range) {
+      return plain(416, "That part of the installer is unavailable.", { "Content-Range": `bytes */${info.size}` });
+    }
+    headers["Content-Length"] = String(range.length);
+    headers["Content-Range"] = `bytes ${range.offset}-${range.offset + range.length - 1}/${info.size}`;
   }
+  const file = await bucket.get(key, { onlyIf: { etagMatches: info.etag }, ...(range ? { range } : {}) });
+  return file?.body ? new Response(file.body, { status: range ? 206 : 200, headers }) : installerUnavailable();
+}
+
+const installerUnavailable = () => plain(503, "The Windows installer could not be downloaded. Try again shortly.");
+const installerMissing = () => plain(404, "The Windows installer is not available yet.");
+const downloadMethod = (req) => req.method === "GET" || req.method === "HEAD";
+const onlyDownload = () => plain(405, "GET or HEAD only.", { Allow: "GET, HEAD" });
+
+async function downloadInstaller(req, env) {
+  if (!downloadMethod(req)) return onlyDownload();
   if (!await signedIn(req, env)) return plain(401, "Sign in to download the Windows app.");
   try {
-    const info = await installerInfo(env);
-    if (!info) return plain(404, "The Windows installer is not available yet.");
-    const headers = secure({
-      "Content-Type": "application/octet-stream",
-      "Content-Disposition": `attachment; filename="${FITTING_WINDOWS_INSTALLER}"`,
-      "Content-Length": String(info.size),
-      "Accept-Ranges": "bytes",
-      ETag: info.httpEtag
+    const installer = await installerInfo(env.FILES_R2);
+    return installer ? await streamInstaller(req, env.FILES_R2, installer) : installerMissing();
+  } catch (_) { return installerUnavailable(); }
+}
+
+async function windowsUpdate(req, bucket, name) {
+  const version = WINDOWS_SETUP.exec(name)?.[1];
+  if (name !== "latest.yml" && (!version || !WINDOWS_VERSION.test(version))) return installerMissing();
+  if (!downloadMethod(req)) return onlyDownload();
+  // The setup includes an artifact-only credential. It cannot authorize access to fits.
+  const token = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.get("Authorization") || "")?.[1];
+  const denied = () => plain(401, "Windows update access is required.");
+  if (!token) return denied();
+  try {
+    const access = `${WINDOWS_RELEASES}update-access/${hex(await sha256(token))}`;
+    if (!await bucket?.head(access)) return denied();
+    const latest = await windowsRelease(bucket, "latest.json");
+    if (!latest || (version && !versionAtMost(version, latest.version))) return installerMissing();
+    const release = version && version !== latest.version
+      ? await windowsRelease(bucket, `releases/${version}.json`, version) : latest;
+    const installer = await releaseSetup(bucket, release);
+    if (!installer) return installerMissing();
+    if (version) return await streamInstaller(req, bucket, installer);
+    // JSON is valid YAML, allowing Electron and the browser download to share one release pointer.
+    return new Response(req.method === "HEAD" ? null : JSON.stringify(release), {
+      headers: secure({ "Content-Type": "application/yaml; charset=utf-8" })
     });
-    if (req.method === "HEAD") return new Response(null, { headers });
-    const rangeHeader = req.headers.get("Range"), ifRange = req.headers.get("If-Range");
-    let range;
-    if (rangeHeader && (!ifRange || ifRange === info.httpEtag)) {
-      range = byteRange(rangeHeader, info.size);
-      if (!range) {
-        return plain(416, "That part of the installer is unavailable.", { "Content-Range": `bytes */${info.size}` });
-      }
-      headers["Content-Length"] = String(range.length);
-      headers["Content-Range"] = `bytes ${range.offset}-${range.offset + range.length - 1}/${info.size}`;
-    }
-    const file = await env.FILES_R2.get(INSTALLER_KEY, {
-      onlyIf: { etagMatches: info.etag },
-      ...(range ? { range } : {})
-    });
-    if (file?.body) return new Response(file.body, { status: range ? 206 : 200, headers });
-  } catch (_) {}
-  return plain(503, "The Windows installer could not be downloaded. Try again shortly.");
+  } catch (_) { return installerUnavailable(); }
 }
 
 async function api(ctx, url, what) {
   const req = ctx.request, env = ctx.env;
   if (what === "windows-installer") return downloadInstaller(req, env);
+  if (what === "windows-session") return windowsSession(req, url, env);
+  if (what.startsWith("windows-update/")) return windowsUpdate(req, env.FILES_R2, what.slice("windows-update/".length));
   if (what.startsWith("windows-sync/")) return fitStudioSync(req, env, what.slice("windows-sync/".length), signedIn);
   if (what === "me") {
     if (req.method !== "GET") return plain(405, "GET only.");
     const me = await signedIn(req, env);
     if (!me) return json(401, { error: "Not signed in." });
-    const [google, installer] = await Promise.all([googleClient(env), installerInfo(env).catch(() => null)]);
+    const [google, installer] = await Promise.all([googleClient(env), installerInfo(env.FILES_R2).catch(() => null)]);
     return json(200, { name: me, ...google, ...(installer ? { windowsInstaller: true } : {}) });
   }
   if (what === "google") {
@@ -194,6 +262,24 @@ async function api(ctx, url, what) {
   const origin = req.headers.get("Origin");
   if (origin !== url.origin) return json(403, { error: "Sign in from the Fit Studio’s own page." });
   if (what === "logout") return json(200, { ok: true }, { "Set-Cookie": `${COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict` });
+  return passwordSignIn(req, env, WEB_SESSION);
+}
+
+async function windowsSession(req, url, env) {
+  if (req.method === "GET") {
+    const token = /^Bearer (\S+)$/i.exec(req.headers.get("Authorization") || "")?.[1];
+    const session = await verifySession(token, env, WINDOWS_SESSION);
+    return session ? json(200, session) : json(401, { error: "Sign in to Fit Studio on Windows." });
+  }
+  if (req.method !== "POST") return plain(405, "GET or POST only.", { Allow: "GET, POST" });
+  const origin = req.headers.get("Origin");
+  if (req.headers.get("X-Fit-Studio-Client") !== "windows" || (origin !== null && origin !== url.origin)) {
+    return json(403, { error: "Sign in from the Fit Studio Windows app." });
+  }
+  return passwordSignIn(req, env, WINDOWS_SESSION);
+}
+
+async function passwordSignIn(req, env, audience) {
   const users = parseUsers(env.FITTING_USERS);
   if (!users.length) return json(503, { error: "Sign-in isn’t set up yet: FITTING_USERS needs adding in Cloudflare." });
   // (no more than TRIES wrong passwords from one address in TRIES_FOR seconds)
@@ -211,7 +297,9 @@ async function api(ctx, url, what) {
     if (kv) await kv.put(key, String(tries + 1), { expirationTtl: TRIES_FOR }).catch(() => {});
     return json(401, { error: "That name and password don’t match." });
   }
-  const token = await sign(user.name, Date.now() + DAYS * 864e5, env);
+  const expiresAt = Date.now() + DAYS * 864e5;
+  const token = await signSession(user.name, expiresAt, env, audience);
+  if (audience === WINDOWS_SESSION) return json(200, { name: user.name, token, expiresAt });
   return json(200, { name: user.name }, { "Set-Cookie": `${COOKIE}=${token}; Path=/; Max-Age=${DAYS * 86400}; Secure; HttpOnly; SameSite=Strict` });
 }
 
@@ -243,28 +331,34 @@ async function checkPassword(secret, password) {
   const [a, b] = await Promise.all([password, secret].map(async (x) => new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(x)))));
   return sameBytes(a, b);
 }
-// The cookie: name.end.signature, the key HMAC-SHA256 from FITTING_USERS itself
-async function hmacKey(env) {
-  const raw = await crypto.subtle.digest("SHA-256", enc.encode("fit-session|" + String(env.FITTING_USERS || "")));
+// Both sessions use name.end.signature and derive distinct HMAC keys from FITTING_USERS.
+async function hmacKey(env, audience) {
+  const raw = await crypto.subtle.digest("SHA-256", enc.encode(audience + "|" + String(env.FITTING_USERS || "")));
   return crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
-async function sign(name, until, env) {
+async function signSession(name, until, env, audience) {
   const body = `${b64url(enc.encode(name))}.${until}`;
-  return `${body}.${b64url(await crypto.subtle.sign("HMAC", await hmacKey(env), enc.encode(body)))}`;
+  return `${body}.${b64url(await crypto.subtle.sign("HMAC", await hmacKey(env, audience), enc.encode(body)))}`;
 }
-// who's signed in (their name), or null
-export async function signedIn(request, env) {
-  if (!parseUsers(env.FITTING_USERS).length) return null;
-  const c = (request.headers.get("Cookie") || "").split(/;\s*/).find((x) => x.startsWith(COOKIE + "="));
-  const m = c && /^([A-Za-z0-9_-]+)\.(\d+)\.([A-Za-z0-9_-]+)$/.exec(c.slice(COOKIE.length + 1));
-  if (!m || Number(m[2]) < Date.now()) return null;
+async function verifySession(token, env, audience) {
+  const m = /^([A-Za-z0-9_-]+)\.(\d{1,16})\.([A-Za-z0-9_-]{43})$/.exec(token || "");
+  const expiresAt = Number(m?.[2]);
+  if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return null;
+  const users = parseUsers(env.FITTING_USERS);
+  if (!users.length) return null;
   try {
     const sig = Uint8Array.from(atob(m[3].replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0));
-    if (!await crypto.subtle.verify("HMAC", await hmacKey(env), sig, enc.encode(`${m[1]}.${m[2]}`))) return null;
+    if (!await crypto.subtle.verify("HMAC", await hmacKey(env, audience), sig, enc.encode(`${m[1]}.${m[2]}`))) return null;
     const name = new TextDecoder().decode(Uint8Array.from(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0)));
     // (one whose name has since gone from FITTING_USERS is signed out)
-    return parseUsers(env.FITTING_USERS).some((u) => u.name === name) ? name : null;
+    return users.some((u) => u.name === name) ? { name, expiresAt } : null;
   } catch (_) { return null; }
+}
+
+// Browser access accepts only the signed cookie.
+export async function signedIn(request, env) {
+  const cookie = (request.headers.get("Cookie") || "").split(/;\s*/).find((x) => x.startsWith(COOKIE + "="));
+  return (await verifySession(cookie?.slice(COOKIE.length + 1), env, WEB_SESSION))?.name ?? null;
 }
 
 const secure = (h = {}) => ({ ...FIT_SECURITY, "Cache-Control": "no-store", ...h });

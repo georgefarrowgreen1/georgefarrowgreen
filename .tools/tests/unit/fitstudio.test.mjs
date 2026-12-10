@@ -6,11 +6,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { createHash, createHmac } from 'node:crypto';
 
 const ROOT = new URL('../../../', import.meta.url);
 const { onRequest } = await import('../../../functions/_middleware.js');
 const { onRequest: atPath } = await import('../../../functions/fitting/_middleware.js');
-const { FITTING_WINDOWS_INSTALLER, hashPassword, parseUsers } = await import('../../../functions/_fitstudio.js');
+const { FITTING_WINDOWS_FALLBACK, hashPassword, parseUsers } = await import('../../../functions/_fitstudio.js');
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', webmanifest: 'application/manifest+json', png: 'image/png', woff2: 'font/woff2' };
 
 // the site's files, as the static asset store has them (a page at its name without .html; a file that isn't there: the 404 page)
@@ -36,15 +37,21 @@ const ask = (url, { env = envOf(), fn = onRequest, method = 'GET', cookie, origi
 };
 const signIn = async (name, password, env = envOf(), base = HOST, fn = onRequest) => ask(base + '/api/login', { env, fn, method: 'POST', origin: new URL(base).origin, body: { name, password } });
 const cookieOf = (res) => (res.headers.get('set-cookie') || '').split(';')[0];
+const WINDOWS_SESSION = HOST + '/api/windows-session';
+const nativeSignIn = (name, password, options = {}) => ask(WINDOWS_SESSION, {
+  method: 'POST', headers: { 'X-Fit-Studio-Client': 'windows' }, body: { name, password }, ...options
+});
+const bearer = (token) => ({ Authorization: `Bearer ${token}` });
 
 test('Fit Studio downloads the private installer only for signed-in fitters and supports resuming', async () => {
   const installer = Uint8Array.of(77, 90, 0, 0, 4, 5, 6, 7);
   const info = { size: installer.length, etag: 'a1b2', httpEtag: '"a1b2"' };
   let headReads = 0, downloads = 0;
-  const key = `fit-studio/windows/${FITTING_WINDOWS_INSTALLER}`;
+  const key = `fit-studio/windows/${FITTING_WINDOWS_FALLBACK}`;
   const env = envOf({ FILES_R2: {
     async head(path) { headReads++; assert.equal(path, key); return info; },
-    async get(path, { range, onlyIf }) {
+    async get(path, { range, onlyIf } = {}) {
+      if (path === 'fit-studio/windows/latest.json') return null;
       downloads++;
       assert.equal(path, key);
       assert.deepEqual(onlyIf, { etagMatches: info.etag });
@@ -63,7 +70,7 @@ test('Fit Studio downloads the private installer only for signed-in fitters and 
   const head = await get({method:'HEAD', cookie});
   assert.equal(head.status, 200);
   assert.equal(head.headers.get('content-length'), String(installer.length));
-  assert.equal(head.headers.get('content-disposition'), `attachment; filename="${FITTING_WINDOWS_INSTALLER}"`);
+  assert.equal(head.headers.get('content-disposition'), `attachment; filename="${FITTING_WINDOWS_FALLBACK}"`);
   assert.equal(head.headers.get('cache-control'), 'no-store');
   assert.equal(head.headers.get('accept-ranges'), 'bytes');
   assert.equal(head.body, null);
@@ -78,9 +85,96 @@ test('Fit Studio downloads the private installer only for signed-in fitters and 
   const outside = await get({cookie, headers:{Range:'bytes=100-'}});
   assert.equal(outside.status, 416);
   assert.equal(outside.headers.get('content-range'), 'bytes */8');
-  const missing = envOf({FILES_R2:{head:async () => null}});
+  const missing = envOf({FILES_R2:{get:async () => null, head:async () => null}});
   assert.equal((await (await ask(HOST + '/api/me', {env:missing, cookie})).json()).windowsInstaller, undefined);
   assert.equal((await get({env:missing, cookie})).status, 404);
+});
+
+test('only privately distributed Windows clients can get the published update feed and resume a superseded download', async () => {
+  const prefix = 'fit-studio/windows/';
+  const token = 'ab'.repeat(32);
+  const access = 'update-access/' + createHash('sha256').update(token).digest('hex');
+  const setup = Buffer.from([77, 90, 0, 0, 10, 11, 12, 13]);
+  const sha512 = createHash('sha512').update(setup).digest('base64');
+  const contents = new Map();
+  const set = (key, value) => contents.set(prefix + key, Buffer.from(value));
+  const setManifest = (key, value) => set(key, JSON.stringify(value));
+  const release = (version) => {
+    const path = `Precision-Fit-Studio-Setup-${version}-x64.exe`;
+    return { version, files: [{ url: path, sha512, size: setup.length }], path, sha512, releaseDate: '2026-12-10T17:00:00.000Z' };
+  };
+  const current = release('1.10.0'), previous = release('1.2.0'), staged = release('1.11.0');
+  for (const build of [current, previous, staged]) {
+    set(build.path, setup);
+    setManifest(`releases/${build.version}.json`, build);
+  }
+  const neverPublished = release('1.3.0');
+  set(neverPublished.path, setup);
+  set(FITTING_WINDOWS_FALLBACK, Buffer.from('legacy'));
+  setManifest('latest.json', current);
+  set(access, Buffer.alloc(0));
+
+  let reads = 0;
+  const info = (value) => ({ size: value.length, etag: 'abc123', httpEtag: '"abc123"' });
+  const env = envOf({ FILES_R2: {
+    async head(key) {
+      reads++;
+      const value = contents.get(key);
+      return value ? info(value) : null;
+    },
+    async get(key, { range, onlyIf } = {}) {
+      reads++;
+      const value = contents.get(key);
+      if (!value) return null;
+      if (key.endsWith('.exe')) assert.deepEqual(onlyIf, { etagMatches: 'abc123' });
+      const bytes = range ? value.subarray(range.offset, range.offset + range.length) : value;
+      return { ...info(value), body: new Response(bytes).body, json: async () => JSON.parse(value.toString('utf8')) };
+    }
+  } });
+  const fetchUpdate = (path, options = {}) => ask(HOST + '/api/windows-update/' + path, { env, ...options });
+  const authorized = { Authorization: 'Bearer ' + token };
+
+  assert.equal((await fetchUpdate('latest.yml')).status, 401);
+  assert.equal((await fetchUpdate(current.path, { method: 'HEAD' })).status, 401);
+  assert.equal((await fetchUpdate('latest.yml', { headers: { Authorization: 'Bearer too-short' } })).status, 401);
+  assert.equal((await fetchUpdate('latest.yml', { method: 'POST', headers: authorized })).status, 405);
+  assert.equal((await fetchUpdate('Precision-Fit-Studio-Setup-1.02.0-x64.exe', { headers: authorized })).status, 404);
+  assert.equal((await fetchUpdate('releases/1.10.0.json', { headers: authorized })).status, 404);
+  assert.equal(reads, 0, 'invalid and anonymous requests do not touch the bucket');
+  assert.equal((await fetchUpdate('latest.yml', { headers: { Authorization: 'Bearer ' + 'cd'.repeat(32) } })).status, 401);
+
+  const feed = await fetchUpdate('latest.yml?noCache=example', { headers: authorized });
+  assert.equal(feed.status, 200);
+  assert.equal(feed.headers.get('cache-control'), 'no-store');
+  assert.equal(feed.headers.get('content-type'), 'application/yaml; charset=utf-8');
+  assert.deepEqual(await feed.json(), current);
+  const installer = await fetchUpdate(current.path, { method: 'HEAD', headers: authorized });
+  assert.equal(installer.status, 200);
+  assert.equal(installer.headers.get('content-disposition'), `attachment; filename="${current.path}"`);
+  assert.equal(installer.headers.get('content-length'), String(setup.length));
+  assert.equal(installer.body, null);
+  const previousPart = await fetchUpdate(previous.path, { headers: { ...authorized, Range: 'bytes=2-5', 'If-Range': '"abc123"' } });
+  assert.equal(previousPart.status, 206);
+  assert.equal(previousPart.headers.get('content-range'), 'bytes 2-5/8');
+  assert.deepEqual(Buffer.from(await previousPart.arrayBuffer()), setup.subarray(2, 6));
+  assert.equal((await fetchUpdate(staged.path, { headers: authorized })).status, 404);
+  assert.equal((await fetchUpdate(neverPublished.path, { headers: authorized })).status, 404);
+  assert.equal((await ask(HOST + '/api/windows-installer', { env, headers: authorized })).status, 401);
+  assert.equal((await ask(HOST + '/api/windows-sync/devices', { env, headers: authorized })).status, 401);
+
+  const cookie = cookieOf(await signIn('Kate', 'kate-password-1', env));
+  assert.equal((await fetchUpdate('latest.yml', { cookie })).status, 401);
+  const signedInDownload = () => ask(HOST + '/api/windows-installer', { env, method: 'HEAD', cookie });
+  assert.match((await signedInDownload()).headers.get('content-disposition'), /1\.10\.0-x64/);
+  set(current.path, Buffer.from('wrong size'));
+  assert.equal((await fetchUpdate('latest.yml', { headers: authorized })).status, 404);
+  assert.match((await signedInDownload()).headers.get('content-disposition'), /1\.1\.0-x64/);
+  setManifest('latest.json', { ...current, files: [{ ...current.files[0], url: 'https://other.example/setup.exe' }] });
+  set(current.path, setup);
+  assert.equal((await fetchUpdate('latest.yml', { headers: authorized })).status, 404);
+  assert.match((await signedInDownload()).headers.get('content-disposition'), /1\.1\.0-x64/);
+  contents.delete(prefix + access);
+  assert.equal((await fetchUpdate(previous.path, { headers: authorized })).status, 401);
 });
 
 test('FITTING_USERS: names and secrets, a comma or a new line between them', () => {
@@ -122,6 +216,77 @@ test('signing in: a wrong password, a wrong name, from elsewhere, then right (ha
   assert.match(set, /^__Host-fit=[\w-]+\.\d+\.[\w-]+; Path=\/; Max-Age=2592000; Secure; HttpOnly; SameSite=Strict$/);
   assert.equal(ok.headers.get('cache-control'), 'no-store');
   assert.equal((await signIn('Matt', 'matt-plain-99')).status, 200);
+});
+
+test('Windows sign-in requires the native client header, checks the origin, and uses the existing credentials', async () => {
+  const wrongMethod = await ask(WINDOWS_SESSION, { method: 'OPTIONS', origin: 'https://other.example' });
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.headers.get('allow'), 'GET, POST');
+  assert.equal(wrongMethod.headers.get('access-control-allow-origin'), null);
+  assert.equal((await nativeSignIn('Kate', 'kate-password-1', { headers: {} })).status, 403);
+  for (const origin of ['https://other.example', 'null']) {
+    assert.equal((await nativeSignIn('Kate', 'kate-password-1', { origin })).status, 403);
+  }
+  assert.equal((await nativeSignIn('Kate', '')).status, 400);
+  assert.equal((await nativeSignIn('Kate', 'wrong')).status, 401);
+  assert.equal((await nativeSignIn('Nobody', 'kate-password-1')).status, 401);
+  assert.equal((await nativeSignIn('Kate', 'kate-password-1', { env: envOf({ FITTING_USERS: '' }) })).status, 503);
+  assert.equal((await nativeSignIn('Matt', 'matt-plain-99', { origin: HOST })).status, 200);
+});
+
+test('Windows verification expires and rotates separately from the browser cookie', async () => {
+  const duration = 30 * 24 * 60 * 60 * 1000;
+  const env = envOf();
+  const start = Date.now();
+  const signed = await nativeSignIn(' kate ', 'kate-password-1', { env });
+  assert.equal(signed.status, 200);
+  assert.equal(signed.headers.get('cache-control'), 'no-store');
+  assert.equal(signed.headers.get('set-cookie'), null);
+  const { name, token, expiresAt } = await signed.json();
+  assert.equal(name, 'Kate');
+  assert.match(token, /^[\w-]+\.\d+\.[\w-]{43}$/);
+  assert.ok(expiresAt >= start + duration && expiresAt <= Date.now() + duration);
+
+  const verified = await ask(WINDOWS_SESSION, { env, headers: bearer(token) });
+  assert.equal(verified.status, 200);
+  assert.equal(verified.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await verified.json(), { name, expiresAt });
+  assert.equal((await ask(WINDOWS_SESSION, { env })).status, 401);
+  assert.equal((await ask(WINDOWS_SESSION, { env, headers: bearer(token + 'junk') })).status, 401);
+  assert.equal((await ask(WINDOWS_SESSION + '?token=' + token, { env })).status, 401);
+  const syntheticSession = (audience, expiration) => {
+    const payload = Buffer.from(name).toString('base64url') + '.' + expiration;
+    const key = createHash('sha256').update(audience + '|' + USERS).digest();
+    return payload + '.' + createHmac('sha256', key).update(payload).digest('base64url');
+  };
+  const expired = syntheticSession('fit-windows-session', start - 500);
+  assert.equal((await ask(WINDOWS_SESSION, { env, headers: bearer(expired) })).status, 401);
+  for (const secrets of [
+    USERS.replace('matt-plain-99', 'matt-new-password'),
+    'Matt:matt-plain-99',
+    ''
+  ]) {
+    const changed = envOf({ FITTING_USERS: secrets });
+    assert.equal((await ask(WINDOWS_SESSION, { env: changed, headers: bearer(token) })).status, 401);
+  }
+  const preUpdateWebToken = syntheticSession('fit-session', expiresAt);
+  const webCookie = '__Host-fit=' + preUpdateWebToken;
+  assert.equal((await ask(HOST + '/api/me', { env, cookie: webCookie })).status, 200);
+  assert.equal((await ask(WINDOWS_SESSION, { env, headers: bearer(preUpdateWebToken) })).status, 401);
+  assert.equal((await ask(WINDOWS_SESSION, { env, cookie: webCookie })).status, 401);
+  for (const path of ['me', 'windows-installer', 'windows-sync/devices', 'windows-update/latest.yml']) {
+    assert.equal((await ask(HOST + '/api/' + path, { env, headers: bearer(token), cookie: '__Host-fit=' + token })).status, 401);
+  }
+});
+
+test('Windows and browser sign-in use a shared limit for wrong passwords', async () => {
+  const env = envOf();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    assert.equal((await nativeSignIn('Kate', 'incorrect', { env })).status, 401);
+    assert.equal((await signIn('Kate', 'incorrect', env)).status, 401);
+  }
+  assert.equal((await nativeSignIn('Kate', 'kate-password-1', { env })).status, 429);
+  assert.equal((await signIn('Kate', 'kate-password-1', env)).status, 429);
 });
 
 test('signed in: the app, its files and who’s signed in; the sign-in page goes to the app', async () => {

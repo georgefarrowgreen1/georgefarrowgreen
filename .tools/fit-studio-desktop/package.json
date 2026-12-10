@@ -1,6 +1,6 @@
 {
   "name": "pedal-revolution-fit-studio",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Precision Fit Studio for Windows",
   "author": "Pedal Revolution",
@@ -8,7 +8,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test *.test.cjs",
-    "build:windows": "electron-builder --win nsis --x64 --publish never"
+    "build:windows": "node release-windows.mjs prepare && electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
     "electron": "45.7.0",
@@ -17,14 +17,42 @@
   "build": {
     "appId": "com.pedalrevolution.precisionfit",
     "productName": "Precision Fit Studio",
-    "directories": { "output": "dist" },
-    "publish": null,
-    "files": ["main.cjs", "preload.cjs", "library.cjs", "native-sync.cjs", "windows.js"],
+    "directories": {
+      "output": "dist"
+    },
+    "publish": {
+      "provider": "generic",
+      "url": "https://fitting.georgefarrowgreen.com/api/windows-update/",
+      "useMultipleRangeRequest": false
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "library.cjs",
+      "native-sync.cjs",
+      "windows-session.cjs",
+      "windows-updates.cjs",
+      "windows.js"
+    ],
     "extraResources": [
       {
         "from": "../../fitting",
         "to": "studio",
-        "filter": ["index.html", "app.js", "styles.css", "logo.png", "icon-512.png", "fonts/**", "vendor/**"]
+        "filter": [
+          "index.html",
+          "app.js",
+          "login.html",
+          "login.js",
+          "styles.css",
+          "logo.png",
+          "icon-512.png",
+          "fonts/**",
+          "vendor/**"
+        ]
+      },
+      {
+        "from": ".release/windows-update-key",
+        "to": "windows-update-key"
       }
     ],
     "win": {
@@ -39,5 +67,8 @@
       "differentialPackage": false,
       "deleteAppDataOnUninstall": false
     }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

@@ -2,6 +2,12 @@
 
 Install the x64 Windows build and open **Precision Fit Studio** from Start. The app uses the studio’s existing fit form, photo tools, and PDF report. Windows fits and web copies are saved under the signed-in Windows user's `%APPDATA%\Precision Fit Studio` profile. They can be opened offline.
 
+Sign in with your Fit Studio name and password when you first open the app. The first sign-in requires a connection. An active remembered sign-in works offline for up to 30 days. Use **Sign out** under Fits to lock the app on this PC. A blank fitting enters the library as soon as you add data to the form.
+
+## Automatic updates
+
+Install version 1.2 or later once from **Fits → Download for Windows (x64)** in the signed-in web app. Fit Studio checks for updates while open or in the system tray and downloads them in the background. A ready update installs after the current fit saves when you quit. Choose **Restart to update** in Fits or the tray menu to install and reopen immediately.
+
 ## Bring fits over automatically
 
 1. In the Windows app, open **Fits → Connect web sync**.
@@ -34,4 +40,4 @@ npm run build:windows
 
 The installer is generated in `dist/`. The app packages the maintained `fitting/` front end and its local assets from the repository root. The Windows installer is unsigned unless signed as part of release distribution.
 
-**Publish the Fit Studio Windows installer** builds the setup on GitHub’s Windows runner, verifies the private storage bucket, and reads the uploaded file back to verify its SHA-256. The current installer is offered under **Fits → Download for Windows (x64)** in the signed-in web app.
+**Publish the Fit Studio Windows installer** builds the setup on GitHub’s Windows runner. It verifies the installer’s SHA-512 in private storage before offering the release to the app and signed-in website. Bump the version in the desktop package and lockfile when shipping an update. The workflow packages and registers a separate download credential for each release.

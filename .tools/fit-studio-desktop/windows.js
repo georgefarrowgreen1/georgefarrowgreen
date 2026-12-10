@@ -59,8 +59,33 @@
         <button type="button" class="btn sm ghost" data-act="windows-unlink" hidden>Disconnect web sync</button>
       </div>
       <p id="windows-library-status" class="hint" style="flex:1 0 100%;margin:0" role="status" hidden></p>
+      <div id="windows-update" class="row-btns" style="flex:1 0 100%;align-items:center" hidden>
+        <button type="button" class="btn sm" data-act="windows-update">Check for updates</button>
+        <span class="hint" role="status"></span>
+      </div>
     </section>`;
     $('#fits-note').textContent = 'Fits and reports are stored on this PC. Editing a web fit creates a separate Windows fit.';
+  }
+
+  function showUpdate(update) {
+    mountCard();
+    const row = $('#windows-update', card);
+    row.hidden = !update;
+    if (!update) return;
+    const button = $('button', row);
+    const ready = update.status === 'ready';
+    button.textContent = ready ? 'Restart to update' : 'Check for updates';
+    button.setAttribute('aria-disabled', String(['checking', 'downloading', 'installing'].includes(update.status)));
+    const status = {
+      checking: 'Checking for updates…',
+      downloading: `Downloading version ${update.available}…`,
+      ready: `Version ${update.available} will install when you quit.`,
+      installing: 'Installing the update…',
+      current: `Version ${update.version} is up to date.`,
+      unavailable: 'Updates are temporarily unavailable. Fit Studio will retry.'
+    };
+    $('[role="status"]', row).textContent = status[update.status] || `Version ${update.version}`;
+    button.dataset.restart = ready ? '1' : '';
   }
 
   function updateControls() {
@@ -395,9 +420,7 @@
         (await index()).delete(id);
         keepIndex();
         if (S.id === id) {
-          S = blank();
-          S.fit = 'std';
-          lsSet(CUR, S.id);
+          S = blankDraft();
           renderMain();
           showSaved();
         }
@@ -435,6 +458,12 @@
     if (act === 'windows-import') $('#windows-backup', card).click();
     if (act === 'windows-web') desktop.openWeb().catch(() => status('The web app could not be opened.', true));
     if (act === 'windows-disconnect') void changeFolder(false);
+    if (act === 'windows-update') {
+      const action = button.dataset.restart ? desktop.restartForUpdate() : desktop.checkForUpdate().then(showUpdate);
+      action.catch(() => {
+        $('#windows-update [role="status"]', card).textContent = 'Fit Studio couldn’t start the update.';
+      });
+    }
     if (act === 'windows-report') void saveReport(id);
     if (act === 'windows-delete') {
       if (button.dataset.arm === '1') {
@@ -475,11 +504,13 @@
   // A disconnected cloud folder may take time to answer. Each archive import
   // commits independently, so closing only needs to flush the current draft.
   desktop.onFlush(flushFitSave);
+  desktop.onUpdate?.(showUpdate);
   document.addEventListener('fit-desktop-library', () => {
     updateControls();
     void syncWeb();
   });
   document.addEventListener('fit-desktop-ready', async () => {
+    desktop.updateInfo?.().then(showUpdate).catch(() => {});
     const [folder, link] = await Promise.allSettled([
       desktop.libraryInfo(),
       supportsWebSync ? desktop.syncInfo() : web
