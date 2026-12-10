@@ -1,7 +1,7 @@
 // Precision Fit Studio's service worker: the app keeps working with no connection (a studio's Wi-Fi drops). Every file
 // is asked for fresh first, so an update shows on the next opening; the copy kept is only for when there's no answer.
 // (Never the sign-in's answers, api/: those are always the server's.)
-const CACHE = 'pr-fitting-3';
+const CACHE = 'pr-fitting-4';
 const SHELL = ['./', 'styles.css', 'app.js', 'logo.png', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png',
   'fonts/barlow-400.woff2', 'fonts/barlow-500.woff2', 'fonts/barlow-600.woff2', 'fonts/barlow-700.woff2',
   'fonts/barlow-condensed-600.woff2', 'fonts/barlow-condensed-700.woff2', 'fonts/barlow-condensed-700i.woff2',

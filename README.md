@@ -2319,18 +2319,22 @@ only place on the site that allows location, the microphone and passkeys.
 
 ## Precision Fit Studio (fitting.georgefarrowgreen.com)
 
-Pedal Revolution's bike-fit form, for the fitter's iPad: one page in `fitting/`, served at the root of its own address
+Pedal Revolution's bike-fit form lives in `fitting/`, served at the root of its own address
 by `functions/_fitstudio.js` (and at `/fitting/` on preview addresses; `georgefarrowgreen.com/fitting/` sends you on).
 
 - **Steps:** session (Standard, Full Precision or TT & Triathlon fit), rider interview with a tap-to-mark body map,
   off-bike assessment (traffic lights from the studio's own thresholds, plank timer), on-bike angles before and after
-  against guide ranges, bike measurements before and after, a shot list of photos with angles marked on them, then
-  the client's report.
+  against guide ranges, bike measurements before and after with optional Ideal targets, a shot list of photos with
+  angles marked on them, then the client's report. The stretching and strengthening plan is entered in Off-bike
+  assessment and included in the report.
 - **Report:** a branded A4 PDF made in the browser (html2canvas and jsPDF, our own copies in `fitting/vendor/`).
   On iPad, Share or email opens the share sheet, so Mail gets the PDF as an attachment; Download everywhere else.
 - **Storage:** every fit is kept in the browser that recorded it (IndexedDB), listed under Fits; nothing is sent to
   this site's server. A service worker keeps it working without a connection. A small index of the fits
-  (localStorage) is kept with every save, so the list never reads every fit's photos.
+  (localStorage) is kept with every save, so the list never reads every fit's photos. **Export backup** under Fits
+  downloads the fits and photos currently on the device.
+- **Windows:** Precision Fit Studio runs offline, syncs copies from the studio’s Google Drive folder, and stays
+  active in the system tray. [Windows installation, data transfer, and build instructions](.tools/fit-studio-desktop/README.md)
 - **The shop's Google Drive:** Fits → **Connect Google Drive**, signed in once on each device with the shop's Google
   account. Each fit is then kept in that Drive too, sent straight from the device to Google: a folder "Pedal
   Revolution – Fits", in it a folder for each fit (date · rider · fit) with `fit.json` (what the app reopens), a

@@ -25,3 +25,64 @@ for(const width of [320,390,1440])for(const colorScheme of ['light','dark'])test
   assert.deepEqual(errors,[]);
  }finally{await ctx.close();}
 });
+
+test('the bike form keeps Ideal separate, moves the plan, and opens older fits', async () => {
+ const ctx = await browser.newContext({viewport:{width:1260,height:900},acceptDownloads:true,serviceWorkers:'block'});
+ try {
+  await ctx.route('https://studio.test/**', async route => {
+   const p = new URL(route.request().url()).pathname;
+   if (p === '/api/me') return route.fulfill({json:{name:'Test fitter'}});
+   const file = resolve(ROOT, '.' + (p === '/' ? '/index.html' : p));
+   if (!file.startsWith(ROOT + '/') || !existsSync(file)) return route.fulfill({status:404,body:''});
+   return route.fulfill({path:file});
+  });
+  const p = await ctx.newPage();
+  await p.goto('https://studio.test/');
+  await p.locator('#main .step-head').waitFor();
+  const fixture = await p.evaluate(async () => {
+   const r = blank();
+   Object.assign(r.v, {first:'Alex',last:'Rider',barReach_post:522,hoods_post:673,sadH_pre:809,sadH_post:803,
+    ham_L:35,footbed:'Stock',stretchText:'Calf stretch — 3 × 30 seconds'});
+   r.step = 4;
+   await dbPut(r);
+   lsSet(CUR,r.id);
+   return r.id;
+  });
+  await p.reload();
+  const fit = p.locator('#main');
+  await fit.getByRole('heading',{name:'Bike measurements',exact:true}).waitFor();
+  assert.equal(await fit.getByText(/^Saddle to (bar|hoods) reach$/).count(), 0);
+  assert.ok(await fit.getByText('Saddle tip to bar',{exact:true}).isVisible());
+  assert.ok(await fit.getByText('Saddle tip to shifter',{exact:true}).isVisible());
+  await fit.getByLabel('Saddle height, Ideal',{exact:true}).fill('800');
+  await fit.getByLabel('Saddle model, Ideal',{exact:true}).fill('Fixture saddle');
+  await p.locator('[data-act="copy-same"]').click();
+  assert.equal(await fit.getByLabel('Saddle height, Post-fit',{exact:true}).inputValue(), '803');
+  assert.match(await fit.locator('[data-x="delta"][data-k="sadH"]').innerText(), /6 mm/);
+  await p.locator('#rail [data-go="2"]').click();
+  const plan = fit.getByLabel(/The rider’s plan/);
+  assert.equal(await plan.inputValue(), 'Calf stretch — 3 × 30 seconds');
+  await fit.getByRole('button',{name:'Suggest from the assessment'}).click();
+  assert.match(await plan.inputValue(), /Calf stretch.*\n.*hamstring/is);
+  await p.locator('#rail [data-go="6"]').click();
+  assert.equal(await fit.getByLabel(/The rider’s plan/).count(), 0);
+  assert.ok(await fit.getByLabel(/What we changed and why/).isVisible());
+  await p.locator('#btn-preview').click();
+  const report = p.locator('#pages');
+  await report.getByText('Stretching & strengthening',{exact:true}).waitFor();
+  const height = report.locator('tr').filter({hasText:'Saddle height'}).first();
+  assert.match(await height.innerText(), /809\s*mm.*803\s*mm.*800\s*mm/s);
+  assert.equal(await report.getByText(/Saddle to (bar|hoods) reach/).count(), 0);
+  await p.keyboard.press('Escape');
+  await p.locator('#btn-fits').click();
+  const downloading = p.waitForEvent('download');
+  await p.getByRole('button',{name:'Export backup'}).click();
+  const backup = JSON.parse(readFileSync(await (await downloading).path(),'utf8'));
+  assert.equal(backup.format,'pedal-revolution-fits');
+  const record = backup.fits.find(item => item.id === fixture);
+  assert.equal(record.v.sadH_ideal,800);
+  assert.equal(record.v.sadH_post,803);
+  assert.equal(record.v.barReach_post,522);
+  assert.match(record.v.stretchText,/hamstring/i);
+ } finally { await ctx.close(); }
+});
