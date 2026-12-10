@@ -44,6 +44,7 @@ async function fixture(t) {
   };
   return {
     store, marker, objects, writes, rebuild,
+    builtCredential: () => readFile(join(packaged, 'windows-update-key'), 'utf8'),
     publish: (version = '1.2.0', verifyLive) => publishWindowsRelease({ store, version, buildDirectory, keyDirectory, verifyLive, log: () => {} })
   };
 }
@@ -122,7 +123,8 @@ test('checks the production update on the exact host and verifies the executable
       'Content-Range': `bytes 0-1/${download.length}`
     } });
   };
-  await verifyLiveWindowsRelease({ credential, manifest, send, wait: async ms => { waits.push(ms); } });
+  const origin = await verifyLiveWindowsRelease({ credential, manifest, send, wait: async ms => { waits.push(ms); } });
+  assert.equal(origin, 'https://fitting.georgefarrowgreen.com');
   const endpoint = 'https://fitting.georgefarrowgreen.com/api/windows-update/';
   assert.deepEqual(checks.map(([url]) => url), ['latest.yml', 'latest.yml', name, 'latest.yml', name].map(path => endpoint + path));
   assert.deepEqual(waits, [12000, 12000]);
@@ -131,4 +133,60 @@ test('checks the production update on the exact host and verifies the executable
     assert.equal(options.headers.Authorization, `Bearer ${credential}`);
     if (url.endsWith('.exe')) assert.equal(options.headers.Range, 'bytes=0-1');
   }
+});
+
+test('uses only the fixed Worker feed if GitHub is denied by the branded endpoint', async t => {
+  const { objects, builtCredential, publish } = await fixture(t);
+  await publish();
+  const { verifyLiveWindowsRelease } = await release;
+  const credential = await builtCredential();
+  const manifest = JSON.parse(objects.get(published));
+  const calls = [];
+  const send = async (url, options) => {
+    calls.push(url);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.Authorization, `Bearer ${credential}`);
+    if (calls.length === 1) return new Response('Rejected client', { status: 403 });
+    if (calls.length === 2) return Response.json(manifest);
+    assert.equal(options.headers.Range, 'bytes=0-1');
+    return new Response('MZ', { status: 206, headers: { 'Content-Range': `bytes 0-1/${download.length}` } });
+  };
+  const origin = await verifyLiveWindowsRelease({ credential, manifest, send, wait: async () => assert.fail('Fallback should be immediate') });
+  assert.equal(origin, 'https://gfg.georgefarrowgreen.workers.dev');
+  assert.deepEqual(calls, [
+    'https://fitting.georgefarrowgreen.com/api/windows-update/latest.yml',
+    `${origin}/fitting/api/windows-update/latest.yml`,
+    `${origin}/fitting/api/windows-update/${name}`
+  ]);
+});
+
+test('reads back the published installer and its marker without changing storage', async t => {
+  const { store, marker, objects, builtCredential, publish } = await fixture(t);
+  await publish();
+  const { verifyPublishedWindowsRelease } = await release;
+  const credential = await builtCredential();
+  const reads = [], logs = [];
+  const options = {
+    store: { async get(key, file) { reads.push(key); return store.get(key, file); } },
+    readCredential: async archive => {
+      assert.deepEqual(await readFile(archive), download);
+      return credential;
+    },
+    verifyLive: async input => {
+      assert.equal(input.credential, credential);
+      assert.deepEqual(input.manifest, JSON.parse(objects.get(published)));
+      return 'https://gfg.georgefarrowgreen.workers.dev';
+    },
+    log: message => logs.push(message)
+  };
+  await verifyPublishedWindowsRelease(options);
+  assert.deepEqual(reads, [published, name, marker]);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /Fit Studio 1\.2\.0.*gfg\.georgefarrowgreen\.workers\.dev/);
+  assert.equal(logs[0].includes(credential), false);
+
+  objects.delete(marker);
+  await assert.rejects(verifyPublishedWindowsRelease(options), /did not have a matching private access marker/);
+  objects.set(name, Buffer.from('tampered installer'));
+  await assert.rejects(verifyPublishedWindowsRelease(options), /did not match the expected bytes/);
 });
