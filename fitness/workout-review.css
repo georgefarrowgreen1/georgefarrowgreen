@@ -94,3 +94,13 @@
     position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
   }
 }
+
+.fx-review :is(.fx-review-card, .fx-review-pane) { padding: clamp(12px, 3cqi, 20px); background: var(--journal-paper, var(--glass)); }
+.fx-review .fx-review-summary { padding-block: 16px; background: var(--journal-wash, var(--glass)); }
+.fx-review .fx-review-control { gap: 6px; }
+.fx-review .fx-review-hint { max-width: 68ch; line-height: 1.5; }
+.fx-review .fx-review-pair { padding-block: 8px; border-block: 1px solid var(--review-line); }
+.fx-review .fx-review-pair dd { font-variant-numeric: tabular-nums; }
+.fx-review .fx-review-readout .fx-review-result { text-align: start; }
+.fx-review .fx-review-status:empty { display: none; }
+.fx-review .fx-review-buttons button { min-height: 44px; }

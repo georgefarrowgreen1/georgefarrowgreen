@@ -81,11 +81,11 @@
 .tt-planner .tt-table .tt-watts { font-weight: 650; }
 .tt-planner .tt-split-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .tt-planner .tt-split-actions .pill { min-height: 44px; }
-@media (min-width: 700px) {
+@container pacing (min-width: 700px) {
   .tt-planner .tt-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .tt-planner .tt-form > .btn { width: auto; justify-self: start; }
 }
-@media (max-width: 340px) {
+@container pacing (max-width: 320px) {
   .tt-planner .tt-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -108,3 +108,22 @@
 .tt-planner, .tt-planner .tt-form, .tt-planner .tt-results { grid-template-columns:minmax(0,1fr); }
 .tt-planner .tt-disclosure { min-width:0; max-width:100%; }
 .tt-planner .tt-disclosure > select { width:100%; }
+
+.tt-planner { container: pacing / inline-size; }
+.tt-planner .tt-setup fieldset { display: grid; min-inline-size: 0; margin: 0 0 16px; padding: 0; border: 0; }
+.tt-planner .tt-setup legend { margin-bottom: 9px; padding: 0; color: var(--text-2); font: 600 .875rem/1.4 var(--font); }
+.tt-planner .tt-setup .tt-aerodynamics { padding: 14px; border-radius: var(--ifl-radius-row, 16px); background: var(--field); }
+.tt-planner .tt-aerodynamics .tt-drag-area { margin: 0 0 8px; padding: 0; border: 0; }
+.tt-planner .tt-input:focus-within { background: var(--glass-strong); }
+.tt-planner .tt-course, .tt-planner .tt-finish { background: linear-gradient(118deg, var(--journal-wash, var(--glass)), var(--glass) 75%); }
+.tt-planner .tt-finish .tt-time { display: block; font: 680 clamp(2rem, 8cqi, 4rem)/1.05 var(--font-d); letter-spacing: -.05em; }
+.tt-planner .tt-stats { padding-block: 12px; border-block: 1px solid var(--line); }
+.tt-planner .tt-table tbody :is(th,td) { padding-block: 12px; }
+.tt-planner .tt-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--text) 3%, transparent); }
+.tt-planner .tt-table-scroll .tt-table tr > :first-child { position: sticky; inset-inline-start: 0; background: var(--journal-paper, var(--glass-strong)); padding-inline: 6px; }
+.tt-planner :is(.tt-assumptions,.tt-disclosure) summary { min-height: 44px; box-sizing: border-box; }
+@container pacing (min-width: 720px) {
+  .tt-planner .tt-equipment .tt-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .tt-planner .tt-stats { display: flex; flex-wrap: wrap; gap: 3rem; }
+  .tt-planner .tt-splits .tt-table :is(th,td) { padding-inline: 12px; }
+}

@@ -405,7 +405,7 @@
 .m-fitness .pk-row.now small:first-child{color: var(--text);}
 .m-fitness .month-bars .mb{fill: color-mix(in srgb, var(--tint) 45%, transparent);}
 .m-fitness .month-bars .mb.top{fill: var(--tint);}
-@media (min-width: 1400px){
+@media (min-width: 1150px){
   .m-fitness .fx-progress{display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 0 20px; align-items: start;}
   .m-fitness .fx-progress > *{grid-column: 1 / -1; min-width: 0;}
   .m-fitness .fx-progress > .p-since,.m-fitness .fx-progress > .p-hero{grid-column: 1 / span 8;}

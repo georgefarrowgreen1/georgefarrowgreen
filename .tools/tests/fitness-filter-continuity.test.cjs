@@ -20,8 +20,52 @@ for(const width of [320,1440])test(`Fitness filters retain keyboard focus and th
    await page.emulateMedia({reducedMotion:'reduce'});const first=seg.getByRole('button').first();await first.focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>__filter.style.getPropertyValue('--at')==='0');assert.equal(await page.evaluate(()=>document.activeElement===__filter.querySelector('button')),true);
    assert.equal(await page.evaluate(()=>__filter.getAnimations({subtree:true}).some(a=>a.transitionProperty==='translate'&&a.playState==='running')),false,'reduced motion changes selection immediately');await page.emulateMedia({reducedMotion:'no-preference'});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+   if (section === 'Activities') {
+     await seg.getByRole('button', { name: 'Other', exact: true }).click();
+     await page.getByRole('button', { name: 'Show all activities' }).click();
+     await page.waitForFunction(() => document.querySelector('.journal-history .row'));
+     assert.equal(await seg.getByRole('button', { name: 'All', exact: true }).getAttribute('aria-pressed'), 'true');
+   }
    if(process.env.FITNESS_UI_SHOTS)await page.screenshot({path:process.env.FITNESS_UI_SHOTS+`/after-roof-${section.toLowerCase()}-${width}.png`});
   }
   await page.getByRole('tab',{name:'Today',exact:true}).click();assert.equal(await page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.target?.closest?.('.fx-sec[hidden]')).length),0,'hidden Fitness sections perform no animation work');assert.equal(state.puts.length,0,'filtering does not change the saved training record');assert.deepEqual(errors,[]);
  }finally{await ctx.close();}
+});
+
+test('the journal compares four local weeks, excludes tomorrow, and keeps units and pending totals explicit', async () => {
+  const context = await browser.newContext({ timezoneId: 'Europe/London' });
+  try {
+    await serveKit(context, { main: ROOT + '/', ifl: IFL + '/' });
+    const page = await context.newPage();
+    await page.goto(KIT + '/?module=/fitness/roof/fitness.js&apps=weather,fitness');
+    const result = await page.evaluate(async () => {
+      const { activityOverview } = await import('/fitness/activity-overview.js');
+      const { addDays } = await import('/fitness/workouts.js');
+      const { U } = await import('/fitness/ui.js');
+      const today = new Date(2026, 3, 4).getTime();
+      const activity = offset => ({
+        start: addDays(today, offset), sum: { moving: 3600, dist: 1609.344, ascent: 10, tss: 20 },
+      });
+      const activities = [-28, -27, -20, -13, -6, 0, 1].map(activity);
+      U.metric = false;
+      const draw = (ready, items = activities) => activityOverview(items, today, ready, item => item.sum, true);
+      const overview = draw(true);
+      return {
+        times: Array.from(overview.querySelectorAll('.journal-trend li b'), node => node.textContent),
+        distance: overview.querySelectorAll('dd')[1].textContent,
+        prior: overview.querySelector('.journal-change').textContent,
+        pending: draw(false).querySelector('[role=status]').textContent,
+        pendingChart: !!draw(false).querySelector('figure'),
+        empty: draw(true, []).querySelector('dd').textContent,
+      };
+    });
+    assert.deepEqual(result.times, ['1 h', '1 h', '1 h', '2 h']);
+    assert.equal(result.distance, '5.0 mi');
+    assert.equal(result.prior, '+400% vs prior 4 weeks');
+    assert.match(result.pending, /Calculating/);
+    assert.equal(result.pendingChart, false);
+    assert.equal(result.empty, '0 min');
+  } finally {
+    await context.close();
+  }
 });

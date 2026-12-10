@@ -270,7 +270,7 @@ function reviewTable(review, metric) {
     {},
     h(
       "div.tt-table-scroll",
-      { tabindex: "0", "aria-label": "Checkpoint results" },
+      { role: "region", tabindex: "0", "aria-label": "Checkpoint results" },
       h(
         "table.tt-table",
         {},
