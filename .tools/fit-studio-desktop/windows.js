@@ -7,6 +7,11 @@
   const card = $('#drive-card');
   if (!desktop || !card) return;
 
+  const library = $('#fits').classList.contains('windows-library');
+  const sidebarTitle = $('#windows-library-sync-title');
+  const sidebarMessage = $('#windows-library-sync-message');
+  const sidebarSync = library ? $('#fits [data-act="windows-web-sync"]') : null;
+  const libraryNotice = $('#windows-library-notice');
   const supportsWebSync = typeof desktop.syncInfo === 'function';
   const scanKey = 'pr-fitting-windows-scan';
   const scanInterval = 30_000;
@@ -20,6 +25,7 @@
   let ready = false;
   let scanning = false;
   let syncingWeb = false;
+  let webOffline = false;
   let changingWeb = false;
   let webGeneration = 0;
   let inboxCursor;
@@ -37,40 +43,67 @@
 
   function mountCard() {
     if (card.firstChild) return;
-    card.innerHTML = `<section class="gd" aria-labelledby="windows-library-title">
-      <span class="ic">${ICON_CLOUD}</span>
-      <div class="tx"><b id="windows-library-title">Web fits on this PC</b><span id="windows-library-source"></span></div>
+    const sync = `
       <button type="button" class="btn sm dark" data-act="windows-connect" hidden>Connect web sync</button>
       <button type="button" class="btn sm dark" data-act="windows-web-sync" hidden>Sync now</button>
-      <p id="windows-web-status" class="hint" style="flex:1 0 100%;margin:0" role="status" hidden></p>
-      <label id="windows-start-label" hidden><input type="checkbox" id="windows-start"> Start at Windows sign-in</label>
-      <details class="gd-how" ${supportsWebSync ? '' : 'open'}><summary>Drive folder and backups</summary>
-        <p id="windows-drive-source" class="hint" style="margin:8px 0"></p>
-        <div class="row-btns">
-          <button type="button" class="btn sm" data-act="windows-folder">Choose Drive folder…</button>
-          <button type="button" class="btn sm" data-act="windows-sync" hidden>${supportsWebSync ? 'Refresh Drive folder' : 'Sync now'}</button>
-          <button type="button" class="btn sm" data-act="windows-import">Import backup…</button>
-          <button type="button" class="btn sm ghost" data-act="windows-disconnect" hidden>Disconnect folder</button>
-        </div>
-        <input type="file" id="windows-backup" accept=".json,application/json" hidden>
-      </details>
-      <div class="row-btns" style="flex:1 0 100%">
-        <button type="button" class="btn sm ghost" data-act="windows-web">Open web app</button>
-        <button type="button" class="btn sm ghost" data-act="windows-unlink" hidden>Disconnect web sync</button>
+    `;
+    const webActions = `
+      <button type="button" class="btn sm ghost" data-act="windows-web">Open web app</button>
+      <button type="button" class="btn sm ghost" data-act="windows-unlink" hidden>Disconnect web sync</button>
+    `;
+    const drive = `
+      <p id="windows-drive-source" class="hint"></p>
+      <div class="row-btns windows-settings-actions">
+        <button type="button" class="btn sm" data-act="windows-folder">Choose Drive folder…</button>
+        <button type="button" class="btn sm" data-act="windows-sync" hidden>${supportsWebSync ? 'Refresh Drive folder' : 'Sync now'}</button>
+        <button type="button" class="btn sm" data-act="windows-import">Import backup…</button>
+        <button type="button" class="btn sm ghost" data-act="windows-disconnect" hidden>Disconnect folder</button>
       </div>
-      <p id="windows-library-status" class="hint" style="flex:1 0 100%;margin:0" role="status" hidden></p>
-      <div id="windows-update" class="row-btns" style="flex:1 0 100%;align-items:center" hidden>
-        <button type="button" class="btn sm" data-act="windows-update">Check for updates</button>
+      <input type="file" id="windows-backup" accept=".json,application/json" hidden>
+    `;
+    const startup = '<label id="windows-start-label" hidden><input type="checkbox" id="windows-start"> Start at Windows sign-in</label>';
+    const updates = `
+      <div id="windows-update" class="row-btns windows-settings-actions" hidden>
         <span class="hint" role="status"></span>
+        <button type="button" class="btn sm" data-act="windows-update">Check for updates</button>
       </div>
+    `;
+    const webStatus = '<p id="windows-web-status" class="hint" role="status" hidden></p>';
+    const driveStatus = '<p id="windows-library-status" class="hint" role="status" hidden></p>';
+    card.innerHTML = library ? `
+      <section class="windows-settings-group" aria-labelledby="windows-library-title">
+        <h3 id="windows-library-title">Web sync</h3>
+        <p id="windows-device-web-connection" class="windows-settings-status"></p>
+        <p id="windows-library-source" class="hint" hidden></p>
+        ${webStatus}
+        <div class="windows-settings-actions">${sync}${webActions}</div>
+      </section>
+      <section class="windows-settings-group" aria-labelledby="windows-drive-title">
+        <h3 id="windows-drive-title">Backups and Drive</h3>
+        ${drive}${driveStatus}
+      </section>
+      <section id="windows-device-platform" class="windows-settings-group" aria-labelledby="windows-start-title" hidden>
+        <h3 id="windows-start-title">Windows</h3>
+        ${startup}${updates}
+      </section>
+    ` : `<section class="gd" aria-labelledby="windows-library-title">
+      <span class="ic">${ICON_CLOUD}</span>
+      <div class="tx"><b id="windows-library-title">Web fits on this PC</b><span id="windows-library-source"></span></div>
+      ${sync}${webStatus}${startup}
+      <details class="gd-how" ${supportsWebSync ? '' : 'open'}><summary>Drive folder and backups</summary>${drive}</details>
+      <div class="row-btns">${webActions}</div>
+      ${driveStatus}${updates}
     </section>`;
-    $('#fits-note').textContent = 'Fits and reports are stored on this PC. Editing a web fit creates a separate Windows fit.';
+    const note = $('#fits-note');
+    if (note) note.textContent = 'Fits and reports are stored on this PC. Editing a web fit creates a separate Windows fit.';
   }
 
   function showUpdate(update) {
     mountCard();
     const row = $('#windows-update', card);
     row.hidden = !update;
+    const platform = $('#windows-device-platform', card);
+    if (platform) platform.hidden = !info.isWindows && !update;
     if (!update) return;
     const button = $('button', row);
     const ready = update.status === 'ready';
@@ -88,6 +121,35 @@
     button.dataset.restart = ready ? '1' : '';
   }
 
+  function showWebConnection() {
+    if (!library) return;
+    const state = !supportsWebSync ? 'unavailable' : !ready ? 'checking' : webOffline ? 'offline' : web.status;
+    const statusWords = {
+      checking: ['Checking', 'Checking web sync'],
+      disconnected: ['Disconnected', 'Web sync disconnected'],
+      pending: ['Waiting for approval', 'Web sync pending'],
+      connected: ['Connected', 'Web sync connected'],
+      offline: ['Waiting for a connection', 'Web sync paused'],
+      unavailable: ['Unavailable', 'Web sync unavailable']
+    };
+    const [setting, sidebar] = statusWords[state] || statusWords.disconnected;
+    const detail = $('#windows-device-web-connection', card);
+    detail.dataset.status = state;
+    if (detail.textContent !== setting) detail.textContent = setting;
+    if (sidebarTitle) {
+      sidebarTitle.dataset.status = state;
+      if (sidebarTitle.textContent !== sidebar) sidebarTitle.textContent = sidebar;
+    }
+    if (sidebarMessage) {
+      const webMessage = $('#windows-web-status', card).textContent;
+      const message = state === 'offline' ? 'Waiting for Fit Studio.'
+        : state === 'pending' ? 'Finish connecting in your browser.'
+          : webMessage || (state === 'disconnected' && supportsWebSync ? 'Connect in Manage this PC.' : '');
+      if (sidebarMessage.textContent !== message) sidebarMessage.textContent = message;
+      sidebarMessage.hidden = !message;
+    }
+  }
+
   function updateControls() {
     mountCard();
     const linked = Boolean(info.name);
@@ -100,11 +162,13 @@
     const webSync = $('[data-act="windows-web-sync"]', card);
     const unlink = $('[data-act="windows-unlink"]', card);
     const code = pairing && web.code ? ` Check that the code matches ${web.code}.` : '';
-    $('#windows-library-source', card).textContent = supportsWebSync
+    const source = $('#windows-library-source', card);
+    source.textContent = supportsWebSync
       ? connected ? 'Fits sync from the signed-in web app, including while Fit Studio is in the system tray.'
         : pairing ? 'Finish connecting in your browser to start syncing fits.' + code
           : 'Connect this PC to receive fits automatically from the signed-in web app.'
       : 'Use a Drive folder or a backup to copy your web fits to this PC.';
+    source.hidden = library && (connected || !ready);
     $('#windows-drive-source', card).textContent = linked
       ? `Syncing from ${info.name}`
       : 'Choose the studio’s Pedal Revolution – Fits folder from Google Drive for desktop, or import a Fit Studio backup.';
@@ -114,7 +178,15 @@
     webSync.hidden = !supportsWebSync || !connected;
     unlink.hidden = !supportsWebSync || web.status === 'disconnected' || typeof desktop.disconnectSync !== 'function';
     connect.setAttribute('aria-disabled', String(!ready || changingWeb));
-    webSync.setAttribute('aria-disabled', String(syncingWeb || changingWeb || restoringBackup));
+    const webBusy = String(syncingWeb || changingWeb || restoringBackup);
+    webSync.setAttribute('aria-disabled', webBusy);
+    if (sidebarSync) {
+      sidebarSync.hidden = webSync.hidden;
+      sidebarSync.setAttribute('aria-disabled', webBusy);
+      if (active === sidebarSync && sidebarSync.hidden) {
+        ($('#windows-library-manage') || $('#fits-q')).focus({preventScroll:true});
+      }
+    }
     unlink.setAttribute('aria-disabled', String(changingWeb));
     if (active === connect && connected) webSync.focus({preventScroll:true});
     if ((active === webSync && !connected) || (active === unlink && unlink.hidden)) connect.focus({preventScroll:true});
@@ -129,20 +201,38 @@
     $('#windows-start-label', card).hidden = !info.isWindows;
     start.checked = info.launchAtSignIn;
     $('[data-act="windows-import"]', card).setAttribute('aria-disabled', String(restoringBackup));
+    const platform = $('#windows-device-platform', card);
+    if (platform) platform.hidden = !info.isWindows && $('#windows-update', card).hidden;
+    showWebConnection();
+  }
+
+  function statusText(element, message, error) {
+    if (element.textContent !== message) element.textContent = message;
+    element.classList.toggle('msg', error);
+    element.classList.toggle('err', error);
+    element.classList.toggle('hint', !error);
+    element.hidden = !message;
   }
 
   function status(message, error = false, source = 'library') {
     mountCard();
-    const el = $(`#windows-${source}-status`, card);
-    if (el.textContent !== message) el.textContent = message;
-    el.className = error ? 'msg err' : 'hint';
-    el.hidden = !message;
+    statusText($(`#windows-${source}-status`, card), message, error);
+    if (source === 'web') showWebConnection();
+  }
+
+  function notice(message, error = false) {
+    if (libraryNotice) statusText(libraryNotice, message, error);
+    else status(message, error);
   }
 
   async function redrawFits() {
     if ($('#fits').hidden) return;
     await listFits();
     if ($('#fits').hidden) return;
+    if (library) {
+      renderFits();
+      return;
+    }
     const previous = document.activeElement;
     const restore = $('#fitlist').contains(previous) && previous.dataset.id;
     renderFits();
@@ -265,6 +355,7 @@
       for (let page = 0; page < 4; page++) {
         const inbox = await desktop.syncInbox(inboxCursor);
         if (generation !== webGeneration) return;
+        webOffline = false;
         web = {status:inbox.status, code:inbox.status === 'pending' ? inbox.code || web.code : undefined};
         inboxCursor = inbox.cursor || undefined;
         if (web.status !== 'connected') {
@@ -310,6 +401,7 @@
     } catch (_) {
       if (generation === webGeneration) {
         inboxCursor = undefined;
+        webOffline = true;
         status('Waiting for a connection to Fit Studio. You can work with the fits saved on this PC.', true, 'web');
       }
     } finally {
@@ -327,6 +419,7 @@
     updateControls();
     try {
       web = await (connect ? desktop.connectSync() : desktop.disconnectSync());
+      webOffline = false;
       if (web.status === 'pending') quickPairCheckUntil = Date.now() + 60_000;
       status('', false, 'web');
     } catch (_) {
@@ -409,7 +502,7 @@
     try {
       await serializeWrite(async () => {
         if (!await flushFitSave()) {
-          status('Save the current fit before removing this web copy.', true);
+          notice('Save the current fit before removing this web copy.', true);
           return;
         }
         const fit = await dbGet(id);
@@ -429,20 +522,23 @@
         }
         lsSet(scanKey, JSON.stringify([...seen]));
         await redrawFits();
-        status('Web copy removed from this PC.');
+        notice('Web copy removed from this PC.');
       });
     } catch (_) {
-      status('The web copy could not be removed. Try again.', true);
+      notice('The web copy could not be removed. Try again.', true);
     }
   }
 
   async function saveReport(id) {
     try {
       const {desktopReport:report} = await dbGet(id) || {};
-      if (!report) return;
+      if (!report) {
+        notice('This saved report is no longer available.', true);
+        return;
+      }
       downloadFile(new Blob([report.bytes], {type:'application/pdf'}), report.name);
     } catch (_) {
-      status('The report could not be opened. Try again.', true);
+      notice('The report could not be opened. Try again.', true);
     }
   }
 
@@ -466,15 +562,20 @@
     }
     if (act === 'windows-report') void saveReport(id);
     if (act === 'windows-delete') {
-      if (button.dataset.arm === '1') {
+      if (!id) return;
+      if (button.dataset.arm === id) {
+        delete button.dataset.arm;
+        button.textContent = 'Delete copy';
         button.disabled = true;
         void deleteCopy(id).finally(() => { button.disabled = false; });
       } else {
-        button.dataset.arm = '1';
+        button.dataset.arm = id;
         button.textContent = 'Confirm removal';
         setTimeout(() => {
-          button.dataset.arm = '';
-          button.textContent = 'Delete copy';
+          if (button.dataset.arm === id) {
+            delete button.dataset.arm;
+            button.textContent = 'Delete copy';
+          }
         }, 4000);
       }
     }
@@ -518,7 +619,10 @@
     if (folder.status === 'fulfilled') info = folder.value;
     else status('The Drive folder settings could not be loaded.', true);
     if (link.status === 'fulfilled') web = link.value;
-    else status('The web connection status could not be loaded. Try connecting again.', true, 'web');
+    else {
+      webOffline = true;
+      status('The web connection status could not be loaded. Try connecting again.', true, 'web');
+    }
     ready = true;
     updateControls();
     void syncFolder();

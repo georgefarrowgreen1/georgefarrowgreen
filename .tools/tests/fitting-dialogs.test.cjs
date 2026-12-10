@@ -3,6 +3,9 @@ const {test,before,after}=require('node:test'),assert=require('node:assert/stric
 const {chromium,webkit}=require('playwright'),{readFileSync,existsSync,mkdirSync}=require('node:fs'),{resolve,extname}=require('node:path');
 const {generateKeyPairSync,createDecipheriv,privateDecrypt,constants}=require('node:crypto');
 const ROOT=resolve(__dirname,'../../fitting');let browser;
+const DESKTOP_ROOT=resolve(ROOT,'../.tools/fit-studio-desktop');
+const DESKTOP_ASSETS=new Set(['/windows.js','/windows-library.js','/windows-library.css']);
+const DESKTOP_SHELL='<link rel="stylesheet" href="windows-library.css"><script defer src="windows-library.js"></script><script defer src="windows.js"></script></head>';
 before(async()=>{browser=process.env.FITTING_BROWSER==='webkit'?await webkit.launch():await chromium.launch({executablePath:process.env.CHROMIUM||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),args:['--no-sandbox']});});
 after(async()=>browser?.close());
 for(const width of [320,390,1440])for(const colorScheme of ['light','dark'])test(`Fit Studio tool focus and layout at ${width}px ${colorScheme}`,async()=>{
@@ -101,10 +104,10 @@ for (const desktop of [false, true]) test(`Fit Studio leaves an empty ${desktop 
    const pathname = new URL(route.request().url()).pathname;
    if (pathname === '/api/me') return route.fulfill({json:{name:'Kate'}});
    if (pathname === '/api/windows-sync/devices') return route.fulfill({json:{devices:[]}});
-   if (desktop && pathname === '/windows.js') return route.fulfill({path:resolve(ROOT,'../.tools/fit-studio-desktop/windows.js')});
+   if (desktop && DESKTOP_ASSETS.has(pathname)) return route.fulfill({path:resolve(DESKTOP_ROOT,'.'+pathname)});
    if (desktop && pathname === '/') return route.fulfill({
     contentType:'text/html', body:readFileSync(resolve(ROOT,'index.html'),'utf8')
-     .replace('</head>','<script src="windows.js" defer></script></head>')
+     .replace('</head>',DESKTOP_SHELL)
    });
    const file = resolve(ROOT, '.' + (pathname === '/' ? '/index.html' : pathname));
    if (!file.startsWith(ROOT + '/') || !existsSync(file)) return route.fulfill({status:404,body:''});
@@ -156,14 +159,137 @@ for (const desktop of [false, true]) test(`Fit Studio leaves an empty ${desktop 
    saving = saving.then(() => blocker);
    void writeNow();
   });
-  await library.getByRole('button',{name:'Delete',exact:true}).click();
-  await library.getByRole('button',{name:'Tap to delete',exact:true}).click();
+  if (desktop) {
+   await p.getByRole('button',{name:'More fit actions',exact:true}).click();
+   await p.getByRole('button',{name:/^Delete (fit|record)$|^Delete$/}).click();
+   await p.getByRole('button',{name:'Tap to delete',exact:true}).click();
+  } else {
+   await library.getByRole('button',{name:'Delete',exact:true}).click();
+   await library.getByRole('button',{name:'Tap to delete',exact:true}).click();
+  }
   await p.waitForFunction(id => S.id !== id, fit.id);
   await p.evaluate(() => window.finishQueuedFitSave(true));
   await library.getByText('No fits on this device yet.').waitFor();
   assert.deepEqual(await stored(), []);
   assert.equal(await p.evaluate(() => lsGet(CUR)), null);
  } finally { await context.close(); }
+});
+
+test('Windows Fits keeps selected records usable across search, sync and device settings', async () => {
+ const ctx = await browser.newContext({viewport:{width:1640,height:930},acceptDownloads:true,reducedMotion:'reduce',serviceWorkers:'block'});
+ const host = 'https://desktop-library.test';
+ try {
+  await ctx.addInitScript(() => {
+   const state = window.libraryFixture = {incoming:null,acknowledged:[],checks:0};
+   window.fitStudioDesktop = {
+    sessionInfo:async () => ({name:'Studio fitter'}),
+    libraryInfo:async () => ({name:null,isWindows:true,launchAtSignIn:true}),
+    syncInfo:async () => ({status:'connected'}),
+    syncInbox:async () => ({status:'connected',items:state.incoming ? [{fitId:state.incoming.id}] : []}),
+    receiveSyncedFit:async () => state.incoming,
+    acknowledgeSyncedFit:async item => {state.acknowledged.push(item.fitId);state.incoming=null;},
+    updateInfo:async () => ({status:'current',version:'1.3.0'}),
+    checkForUpdate:async () => {state.checks++;return {status:'ready',version:'1.3.0',available:'1.3.1'};},
+    onFlush:handler => {window.flushWindowsFit=handler;}
+   };
+  });
+  await ctx.route(host+'/**', async route => {
+   const pathname = new URL(route.request().url()).pathname;
+   if (DESKTOP_ASSETS.has(pathname)) return route.fulfill({path:resolve(DESKTOP_ROOT,'.'+pathname)});
+   if (pathname === '/') return route.fulfill({contentType:'text/html',body:readFileSync(resolve(ROOT,'index.html'),'utf8').replace('</head>',DESKTOP_SHELL)});
+   const file = resolve(ROOT,'.'+pathname);
+   return file.startsWith(ROOT+'/') && existsSync(file) ? route.fulfill({path:file}) : route.fulfill({status:404,body:''});
+  });
+  const page = await ctx.newPage(), errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.goto(host+'/');
+  await page.locator('#main .step-head').waitFor();
+  await page.evaluate(async () => {
+   for (const fit of [
+    {id:'web-original',type:'full',name:'Alex Morgan',bike:'Trek Domane',date:'2026-12-02',copy:true},
+    {id:'local-original',type:'std',name:'Jamie Clarke',bike:'Giant Defy',date:'2026-12-01',copy:false}
+   ]) {
+    const record = blank();
+    Object.assign(record,{id:fit.id,fit:fit.type,updated:Date.parse(fit.date),desktopArchive:fit.copy});
+    Object.assign(record.v,{first:fit.name.split(' ')[0],last:fit.name.split(' ')[1],bike:fit.bike,date:fit.date,fitter:'Matt'});
+    if (fit.copy) {
+     record.desktopReport={name:'Alex-fit.pdf',bytes:new TextEncoder().encode('%PDF-1.4\n%%EOF\n')};
+     record.v.goalNote='Reduce hand pressure on longer rides.';
+    }
+    await dbPut(record);
+   }
+  });
+  await page.locator('#btn-fits').click();
+  const library = page.getByRole('dialog',{name:'Fits on this device',exact:true});
+  const rows = library.locator('#fitlist');
+  const detail = library.locator('.windows-fit-preview');
+  const search = library.getByRole('searchbox',{name:'Search by rider or bike'});
+  assert.equal(await search.evaluate(input=>input===document.activeElement),true);
+  await rows.getByText('Alex Morgan',{exact:true}).waitFor();
+  await rows.getByText('Jamie Clarke',{exact:true}).waitFor();
+  assert.ok(await rows.getByText('Web copy',{exact:true}).isVisible());
+  assert.ok(await rows.getByText('Windows fit',{exact:true}).isVisible());
+  await library.getByRole('button',{name:/^Follow-ups/}).click();
+  await rows.getByText('Alex Morgan',{exact:true}).waitFor();
+  assert.equal(await rows.getByText('Jamie Clarke',{exact:true}).count(),0);
+  await library.getByRole('button',{name:/^All fits/}).click();
+  await search.fill('Giant');
+  await rows.getByText('Jamie Clarke',{exact:true}).waitFor();
+  assert.equal(await rows.getByText('Alex Morgan',{exact:true}).count(),0);
+  await search.fill('');
+  await rows.getByRole('button',{name:/Alex Morgan/}).click();
+  await detail.getByText('Alex Morgan',{exact:true}).waitFor();
+  await library.getByText('Reduce hand pressure on longer rides.',{exact:true}).waitFor();
+
+  const manage = library.getByRole('button',{name:'Manage this PC',exact:true});
+  await manage.click();
+  const settings = page.getByRole('dialog',{name:'Manage this PC',exact:true});
+  await settings.waitFor();
+  await settings.getByText('Signed in as Studio fitter',{exact:true}).waitFor();
+  await settings.getByRole('button',{name:'Check for updates',exact:true}).click();
+  await settings.getByRole('button',{name:'Restart to update',exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await settings.waitFor({state:'hidden'});
+  assert.equal(await library.isVisible(),true);
+  assert.equal(await manage.evaluate(button=>button===document.activeElement),true);
+
+  await page.evaluate(() => {
+   const fit = blank();
+   Object.assign(fit,{id:'newly-synced',fit:'full',updated:Date.now()});
+   Object.assign(fit.v,{first:'New',last:'Arrival',bike:'Canyon Endurace',date:'2026-12-09'});
+   window.libraryFixture.incoming=fit;
+  });
+  await library.getByRole('button',{name:'Sync now',exact:true}).click();
+  await rows.getByText('New Arrival',{exact:true}).waitFor();
+  await page.waitForFunction(()=>window.libraryFixture.acknowledged.includes('newly-synced'));
+  assert.equal(await detail.getByText('Alex Morgan',{exact:true}).isVisible(),true);
+  await detail.getByRole('button',{name:'More fit actions',exact:true}).click();
+  const download = page.waitForEvent('download');
+  await detail.getByRole('button',{name:/Save (web )?(report|PDF)/i}).click();
+  assert.equal((await download).suggestedFilename(),'Alex-fit.pdf');
+  await page.setViewportSize({width:760,height:690});
+  assert.equal(await detail.getByRole('button',{name:/^Open fit/}).isVisible(),true);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await detail.getByRole('button',{name:/^Open fit/}).click();
+  await library.waitFor({state:'hidden'});
+  await page.locator('#i-first').waitFor();
+  assert.equal(await page.locator('#i-first').inputValue(),'Alex');
+  await page.locator('#i-first').fill('Alex edited locally');
+  assert.equal(await page.evaluate(()=>window.flushWindowsFit()),true);
+  assert.equal(await page.evaluate(async()=>(await dbGet('web-original')).v.first),'Alex');
+  assert.equal(await page.evaluate(()=>!!S.desktopArchive),false);
+  await page.locator('#btn-fits').click();
+  await rows.getByRole('button',{name:/New Arrival/}).click();
+  await detail.getByRole('button',{name:'More fit actions',exact:true}).click();
+  await detail.getByRole('button',{name:/^Delete copy/}).click();
+  await detail.getByRole('button',{name:'Confirm removal',exact:true}).click();
+  await rows.getByText('New Arrival',{exact:true}).waitFor({state:'detached'});
+  assert.equal(await page.evaluate(async()=>(await dbGet('web-newly-synced')).desktopRemoved),true);
+  await rows.getByRole('button',{name:'Alex Morgan',exact:false}).click();
+  await detail.getByRole('button',{name:'Start follow-up',exact:true}).click();
+  await page.waitForFunction(()=>S.follow?.of==='web-original');
+  assert.deepEqual(errors,[]);
+ } finally {await ctx.close();}
 });
 
 test('Fit Studio offers the installer and automatically sends existing fits from independent browser profiles', async () => {
