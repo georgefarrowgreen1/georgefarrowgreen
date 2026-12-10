@@ -14,7 +14,10 @@ form.addEventListener('submit', async (e) => {
   say(''); go.disabled = true; go.textContent = 'Signing in…';
   try {
     const r = await fetch('api/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:name.value.trim(), password:pass.value}), credentials:'same-origin'});
-    if (r.ok){ location.replace('./'); return; }
+    if (r.ok){
+      location.replace('./' + (location.hash.startsWith('#connect-windows=') ? location.hash : ''));
+      return;
+    }
     let err = 'That didn’t work. Try again.'; try { err = (await r.json()).error || err; } catch (_){}
     say(err); pass.select();
   } catch (_){

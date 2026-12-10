@@ -1,6 +1,7 @@
 // Real studio page, local synthetic account and browser storage; no messages or reports are sent.
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict');
 const {chromium,webkit}=require('playwright'),{readFileSync,existsSync,mkdirSync}=require('node:fs'),{resolve,extname}=require('node:path');
+const {generateKeyPairSync,createDecipheriv,privateDecrypt,constants}=require('node:crypto');
 const ROOT=resolve(__dirname,'../../fitting');let browser;
 before(async()=>{browser=process.env.FITTING_BROWSER==='webkit'?await webkit.launch():await chromium.launch({executablePath:process.env.CHROMIUM||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),args:['--no-sandbox']});});
 after(async()=>browser?.close());
@@ -85,4 +86,77 @@ test('the bike form keeps Ideal separate, moves the plan, and opens older fits',
   assert.equal(record.v.barReach_post,522);
   assert.match(record.v.stretchText,/hamstring/i);
  } finally { await ctx.close(); }
+});
+
+test('Fit Studio offers the installer and automatically sends existing fits from independent browser profiles', async () => {
+ const host = 'https://synced-studio.test';
+ const {publicKey, privateKey} = generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'der'}});
+ const device = {id:'12a4b6c8'+'d'.repeat(56), publicKey:publicKey.toString('base64url')};
+ const paired = [], parts = new Map(), imported = [], contexts = [];
+ try {
+  for (const number of [1,2]) {
+   const ctx = await browser.newContext({serviceWorkers:'block'});contexts.push(ctx);
+   await ctx.addInitScript(n => {
+    const opening = indexedDB.open('pr-fitting',1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('fits',{keyPath:'id'});
+    opening.onsuccess = () => {
+     const db=opening.result, tx=db.transaction('fits','readwrite');
+     tx.objectStore('fits').add({id:'browser-'+n, fit:'full', updated:n, v:{first:'Rider '+n}, photos:[]});
+     tx.oncomplete=()=>db.close();
+    };
+   },number);
+   await ctx.route(host+'/**', async route => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/api/me') return route.fulfill({json:{name:'Test fitter',windowsInstaller:true}});
+    if (pathname === '/api/windows-sync/devices') {
+     if (route.request().method() === 'POST') {
+      assert.deepEqual(route.request().postDataJSON(),device); paired.push(device);
+      return route.fulfill({json:{ok:true}});
+     }
+     return route.fulfill({json:{devices:paired}});
+    }
+    if (pathname.startsWith('/api/windows-sync/transfer/')) {
+     const [selected, fitId, revision, transferId, part] = pathname.split('/').slice(-5);
+     const key = [fitId,revision,transferId].join('/');
+     assert.equal(selected,device.id);
+     if (part !== 'manifest') {
+      const encrypted = route.request().postDataBuffer();
+      assert.equal(encrypted.includes(Buffer.from('Rider ')),false);
+      parts.set(key+'/'+part, encrypted);
+     } else {
+      const {count,wrappedKey} = route.request().postDataJSON();
+      const aes = privateDecrypt({key:privateKey,padding:constants.RSA_PKCS1_OAEP_PADDING,oaepHash:'sha256'},Buffer.from(wrappedKey,'base64url'));
+      const decoded = [];
+      for (let at=0;at<count;at++){
+       const aad = key+'/'+at, data = parts.get(aad);
+       const cipher = createDecipheriv('aes-256-gcm',aes,data.subarray(0,12));
+       cipher.setAAD(Buffer.from(aad)); cipher.setAuthTag(data.subarray(-16));
+       decoded.push(cipher.update(data.subarray(12,-16)),cipher.final());
+      }
+      imported.push(JSON.parse(Buffer.concat(decoded).toString('utf8')));
+     }
+     return route.fulfill({json:{ok:true}});
+    }
+    const file = resolve(ROOT,'.'+(pathname==='/'?'/index.html':pathname));
+    if (!file.startsWith(ROOT+'/') || !existsSync(file)) return route.fulfill({status:404,body:''});
+    return route.fulfill({path:file});
+   });
+   const p = await ctx.newPage();
+   await p.goto(host + '/');
+   await p.locator('#main .step-head').waitFor();
+   if (number===1) {
+    await p.evaluate(value => { location.hash = value; },'connect-windows='+device.id+'.'+device.publicKey);
+    const dialog = p.getByRole('dialog',{name:'Connect the Windows app'});
+    assert.equal(await dialog.locator('#win-pair-code').innerText(),'12A4B6C8');
+    await dialog.getByRole('button',{name:'Connect Windows app'}).click();
+    await dialog.waitFor({state:'hidden'});
+   }
+   await p.locator('#btn-fits').click();
+   const link = p.getByRole('link',{name:'Download for Windows (x64)'});
+   assert.equal(await link.getAttribute('href'),'api/windows-installer');
+   assert.ok(await link.isVisible());
+   await p.getByText('Automatic Windows sync is on.').waitFor();
+  }
+  assert.deepEqual(imported.map(fit => [fit.id,fit.v.first]),[['browser-1','Rider 1'],['browser-2','Rider 2']]);
+ } finally { await Promise.all(contexts.map(context => context.close())); }
 });

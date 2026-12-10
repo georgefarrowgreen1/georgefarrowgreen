@@ -7,6 +7,7 @@
   const card = $('#drive-card');
   if (!desktop || !card) return;
 
+  const supportsWebSync = typeof desktop.syncInfo === 'function';
   const scanKey = 'pr-fitting-windows-scan';
   const scanInterval = 30_000;
   let seen = new Map();
@@ -15,8 +16,14 @@
   } catch (_) {}
 
   let info = {name:null, isWindows:false, launchAtSignIn:false};
+  let web = {status:'disconnected'};
   let ready = false;
   let scanning = false;
+  let syncingWeb = false;
+  let changingWeb = false;
+  let webGeneration = 0;
+  let inboxCursor;
+  let quickPairCheckUntil = 0;
   let changingFolder = false;
   let restoringBackup = false;
   let folderGeneration = 0;
@@ -33,23 +40,25 @@
     card.innerHTML = `<section class="gd" aria-labelledby="windows-library-title">
       <span class="ic">${ICON_CLOUD}</span>
       <div class="tx"><b id="windows-library-title">Web fits on this PC</b><span id="windows-library-source"></span></div>
-      <button type="button" class="btn sm dark" data-act="windows-folder">Choose Drive folder…</button>
-      <button type="button" class="btn sm" data-act="windows-sync" hidden>Sync now</button>
-      <div class="row-btns" style="flex:1 0 100%">
-        <button type="button" class="btn sm" data-act="windows-import">Import backup…</button>
-        <button type="button" class="btn sm ghost" data-act="windows-web">Open web app</button>
-        <button type="button" class="btn sm ghost" data-act="windows-disconnect" hidden>Disconnect folder</button>
-      </div>
-      <input type="file" id="windows-backup" accept=".json,application/json" hidden>
+      <button type="button" class="btn sm dark" data-act="windows-connect" hidden>Connect web sync</button>
+      <button type="button" class="btn sm dark" data-act="windows-web-sync" hidden>Sync now</button>
+      <p id="windows-web-status" class="hint" style="flex:1 0 100%;margin:0" role="status" hidden></p>
       <label id="windows-start-label" hidden><input type="checkbox" id="windows-start"> Start at Windows sign-in</label>
-      <p id="windows-library-status" class="hint" style="flex:1 0 100%;margin:0" role="status" hidden></p>
-      <details class="gd-how"><summary>Set up automatic sync</summary>
-        <ol>
-          <li>In the web app, connect the studio’s Google Drive under Fits.</li>
-          <li>In Google Drive for desktop, make the studio’s <b>Pedal Revolution – Fits</b> folder available offline.</li>
-          <li>Choose that folder here. It syncs while the app is open or in the system tray.</li>
-        </ol>
+      <details class="gd-how" ${supportsWebSync ? '' : 'open'}><summary>Drive folder and backups</summary>
+        <p id="windows-drive-source" class="hint" style="margin:8px 0"></p>
+        <div class="row-btns">
+          <button type="button" class="btn sm" data-act="windows-folder">Choose Drive folder…</button>
+          <button type="button" class="btn sm" data-act="windows-sync" hidden>${supportsWebSync ? 'Refresh Drive folder' : 'Sync now'}</button>
+          <button type="button" class="btn sm" data-act="windows-import">Import backup…</button>
+          <button type="button" class="btn sm ghost" data-act="windows-disconnect" hidden>Disconnect folder</button>
+        </div>
+        <input type="file" id="windows-backup" accept=".json,application/json" hidden>
       </details>
+      <div class="row-btns" style="flex:1 0 100%">
+        <button type="button" class="btn sm ghost" data-act="windows-web">Open web app</button>
+        <button type="button" class="btn sm ghost" data-act="windows-unlink" hidden>Disconnect web sync</button>
+      </div>
+      <p id="windows-library-status" class="hint" style="flex:1 0 100%;margin:0" role="status" hidden></p>
     </section>`;
     $('#fits-note').textContent = 'Fits and reports are stored on this PC. Editing a web fit creates a separate Windows fit.';
   }
@@ -57,12 +66,33 @@
   function updateControls() {
     mountCard();
     const linked = Boolean(info.name);
+    const connected = web.status === 'connected';
+    const pairing = web.status === 'pending';
     const choose = $('[data-act="windows-folder"]', card);
     const sync = $('[data-act="windows-sync"]', card);
     const disconnect = $('[data-act="windows-disconnect"]', card);
-    $('#windows-library-source', card).textContent = linked
+    const connect = $('[data-act="windows-connect"]', card);
+    const webSync = $('[data-act="windows-web-sync"]', card);
+    const unlink = $('[data-act="windows-unlink"]', card);
+    const code = pairing && web.code ? ` Check that the code matches ${web.code}.` : '';
+    $('#windows-library-source', card).textContent = supportsWebSync
+      ? connected ? 'Fits sync from the signed-in web app, including while Fit Studio is in the system tray.'
+        : pairing ? 'Finish connecting in your browser to start syncing fits.' + code
+          : 'Connect this PC to receive fits automatically from the signed-in web app.'
+      : 'Use a Drive folder or a backup to copy your web fits to this PC.';
+    $('#windows-drive-source', card).textContent = linked
       ? `Syncing from ${info.name}`
-      : 'Connect a Drive folder or import a backup to work with your web fits offline.';
+      : 'Choose the studio’s Pedal Revolution – Fits folder from Google Drive for desktop, or import a Fit Studio backup.';
+    const active = document.activeElement;
+    connect.textContent = pairing ? 'Finish in browser…' : 'Connect web sync';
+    connect.hidden = !supportsWebSync || connected;
+    webSync.hidden = !supportsWebSync || !connected;
+    unlink.hidden = !supportsWebSync || web.status === 'disconnected' || typeof desktop.disconnectSync !== 'function';
+    connect.setAttribute('aria-disabled', String(!ready || changingWeb));
+    webSync.setAttribute('aria-disabled', String(syncingWeb || changingWeb || restoringBackup));
+    unlink.setAttribute('aria-disabled', String(changingWeb));
+    if (active === connect && connected) webSync.focus({preventScroll:true});
+    if ((active === webSync && !connected) || (active === unlink && unlink.hidden)) connect.focus({preventScroll:true});
     choose.textContent = linked ? 'Change folder…' : 'Choose Drive folder…';
     choose.disabled = !ready || changingFolder;
     if (!linked && (document.activeElement === sync || document.activeElement === disconnect)) choose.focus();
@@ -76,9 +106,9 @@
     $('[data-act="windows-import"]', card).setAttribute('aria-disabled', String(restoringBackup));
   }
 
-  function status(message, error = false) {
+  function status(message, error = false, source = 'library') {
     mountCard();
-    const el = $('#windows-library-status', card);
+    const el = $(`#windows-${source}-status`, card);
     if (el.textContent !== message) el.textContent = message;
     el.className = error ? 'msg err' : 'hint';
     el.hidden = !message;
@@ -100,38 +130,45 @@
 
   const webID = id => `web-${id}`;
 
-  async function keepFit(fit, {stamp, missing = 0, report = null, backup = false}) {
+  function reportIsNew(report, previous) {
+    return report && (!previous || report.name !== previous.name || report.bytes.length !== previous.bytes.length ||
+      report.bytes.some((byte, at) => byte !== previous.bytes[at]));
+  }
+
+  async function keepFit(fit, {missing, report = null, backup = false} = {}) {
     const id = webID(fit.id);
     const old = await dbGet(id);
     if (old?.desktopRemoved && !backup) return {id, removed:true};
-    if (old?.desktopArchive && old.updated > fit.updated) return {id};
 
-    // Google Drive can finish downloading a folder after its fit details arrive.
-    // Use copies we already have until the remaining attachments become available.
-    const cached = new Map((old?.photos || []).filter(photo => photo.src).map(photo => [photo.id, photo.src]));
+    // An older browser or folder can provide photos still missing from a newer
+    // fit. Use its bytes for matching photo IDs and keep the latest measurements.
+    const useIncoming = !old?.desktopArchive || old.updated < fit.updated;
+    const primary = useIncoming ? fit : old;
+    const spare = useIncoming ? old : fit;
+    const cached = new Map((spare?.photos || []).filter(photo => photo.src).map(photo => [photo.id, photo.src]));
     let recovered = 0;
-    const photos = fit.photos.map(photo => {
+    const photos = primary.photos.map(photo => {
       if (photo.src || !cached.has(photo.id)) return photo;
       recovered++;
       return {...photo, src:cached.get(photo.id)};
     });
-    if (backup) {
-      missing = photos.filter(photo => !photo.src).length;
-    } else {
-      missing = Math.max(0, missing - recovered);
-    }
-    if (!backup && old?.desktopStamp === stamp && !old.desktopMissing && !missing) return {id};
+    const newReport = reportIsNew(report, old?.desktopReport);
+    const savedReport = newReport ? report : old?.desktopReport || null;
+    const missingReport = !savedReport && (missing ?? 0) > fit.photos.filter(photo => !photo.src).length;
+    const waiting = photos.filter(photo => !photo.src).length + Number(missingReport);
+    if (!useIncoming && !recovered && !newReport) return {id, missing:waiting};
+    const follow = fit.follow ? {...fit.follow, of:webID(fit.follow.of)} : null;
     await dbPut({
-      ...fit, id, photos,
-      follow:fit.follow ? {...fit.follow, of:webID(fit.follow.of)} : null,
-      histNo:fit.histNo ? webID(fit.histNo) : undefined,
-      histUsed:fit.histUsed ? webID(fit.histUsed) : undefined,
+      ...primary, id, photos,
+      follow:useIncoming ? follow : old.follow,
+      histNo:useIncoming && fit.histNo ? webID(fit.histNo) : primary.histNo,
+      histUsed:useIncoming && fit.histUsed ? webID(fit.histUsed) : primary.histUsed,
       desktopArchive:true,
-      desktopStamp:stamp || old?.desktopStamp,
-      desktopMissing:missing,
-      desktopReport:report || old?.desktopReport || null
+      desktopStamp:crypto.randomUUID(),
+      desktopMissing:waiting,
+      desktopReport:savedReport
     });
-    return {id, changed:true, missing};
+    return {id, changed:true, missing:waiting};
   }
 
   async function pullFolder(generation, force) {
@@ -154,7 +191,8 @@
         try {
           const result = await desktop.readLibraryFit(key, stamp);
           if (generation !== folderGeneration) return;
-          const kept = await keepFit(result.fit, {...result, stamp});
+          const kept = await serializeWrite(() => generation === folderGeneration ? keepFit(result.fit, result) : null);
+          if (!kept) return;
           changed += Number(Boolean(kept.changed));
           pending += kept.missing || 0;
           next.set(key, {stamp, id:kept.id, removed:kept.removed, missing:kept.missing, checkedAt:Date.now()});
@@ -182,7 +220,7 @@
     if (force) status('Checking the Drive folder…');
     const generation = folderGeneration;
     try {
-      await serializeWrite(() => pullFolder(generation, force));
+      await pullFolder(generation, force);
     } catch (_) {
       if (generation === folderGeneration) status('Drive folder unavailable. Check Google Drive for desktop. Your local fits are still available.', true);
     } finally {
@@ -190,6 +228,90 @@
       updateControls();
       if (generation !== folderGeneration) void syncFolder(true);
     }
+  }
+
+  async function pullWeb(generation) {
+    let changed = 0;
+    let failed = 0;
+    let waiting = 0;
+    try {
+      // Continue past failed transfers so one incomplete fit cannot block later
+      // fits. Keep the next cursor for the following check when the inbox is large.
+      for (let page = 0; page < 4; page++) {
+        const inbox = await desktop.syncInbox(inboxCursor);
+        if (generation !== webGeneration) return;
+        web = {status:inbox.status, code:inbox.status === 'pending' ? inbox.code || web.code : undefined};
+        inboxCursor = inbox.cursor || undefined;
+        if (web.status !== 'connected') {
+          status('', false, 'web');
+          return;
+        }
+        updateControls();
+        for (const item of inbox.items) {
+          if (generation !== webGeneration) return;
+          try {
+            const fit = await desktop.receiveSyncedFit(item);
+            const kept = await serializeWrite(() => generation === webGeneration ? keepFit(fit) : null);
+            if (!kept) return;
+            changed += Number(Boolean(kept.changed));
+            waiting += kept.missing || 0;
+            if (generation !== webGeneration) return;
+            await desktop.acknowledgeSyncedFit(item);
+          } catch (_) {
+            failed++;
+          }
+        }
+        if (!inboxCursor) break;
+      }
+      if (generation !== webGeneration) return;
+      const parts = [`Last checked at ${hhmm(new Date())}`];
+      if (changed) parts.unshift(`${changed} web ${changed === 1 ? 'fit' : 'fits'} synced`);
+      if (waiting) parts.push(`${waiting} ${waiting === 1 ? 'photo is' : 'photos are'} still missing from the web copies`);
+      if (failed) parts.push(`Will retry ${failed} ${failed === 1 ? 'transfer' : 'transfers'}`);
+      status(parts.join(' · '), Boolean(failed), 'web');
+    } finally {
+      if (changed) await redrawFits();
+    }
+  }
+
+  async function syncWeb(force = false) {
+    if (!supportsWebSync || !ready || web.status === 'disconnected' || syncingWeb || changingWeb || restoringBackup) return;
+    const generation = webGeneration;
+    syncingWeb = true;
+    updateControls();
+    if (force) status('Checking for web fits…', false, 'web');
+    try {
+      await pullWeb(generation);
+    } catch (_) {
+      if (generation === webGeneration) {
+        inboxCursor = undefined;
+        status('Waiting for a connection to Fit Studio. You can work with the fits saved on this PC.', true, 'web');
+      }
+    } finally {
+      syncingWeb = false;
+      updateControls();
+      if (generation !== webGeneration) void syncWeb();
+    }
+  }
+
+  async function changeWeb(connect) {
+    if (!supportsWebSync || !ready || changingWeb) return;
+    changingWeb = true;
+    webGeneration++;
+    inboxCursor = undefined;
+    updateControls();
+    try {
+      web = await (connect ? desktop.connectSync() : desktop.disconnectSync());
+      if (web.status === 'pending') quickPairCheckUntil = Date.now() + 60_000;
+      status('', false, 'web');
+    } catch (_) {
+      status(connect ? 'The connection could not be started. Try again.' : 'The connection could not be removed. Try again.', true, 'web');
+      return;
+    } finally {
+      changingWeb = false;
+      updateControls();
+    }
+    if (connect) void syncWeb();
   }
 
   async function changeFolder(choose) {
@@ -305,6 +427,9 @@
     const button = event.target.closest('button[data-act^="windows-"]');
     if (!button || button.getAttribute('aria-disabled') === 'true') return;
     const {act, id} = button.dataset;
+    if (act === 'windows-connect') void changeWeb(true);
+    if (act === 'windows-web-sync') void syncWeb(true);
+    if (act === 'windows-unlink') void changeWeb(false);
     if (act === 'windows-folder') void changeFolder(true);
     if (act === 'windows-sync') void syncFolder(true);
     if (act === 'windows-import') $('#windows-backup', card).click();
@@ -350,16 +475,32 @@
   // A disconnected cloud folder may take time to answer. Each archive import
   // commits independently, so closing only needs to flush the current draft.
   desktop.onFlush(flushFitSave);
-  document.addEventListener('fit-desktop-library', updateControls);
+  document.addEventListener('fit-desktop-library', () => {
+    updateControls();
+    void syncWeb();
+  });
   document.addEventListener('fit-desktop-ready', async () => {
-    try {
-      info = await desktop.libraryInfo();
-    } catch (_) {
-      status('The Drive folder settings could not be loaded.', true);
-    }
+    const [folder, link] = await Promise.allSettled([
+      desktop.libraryInfo(),
+      supportsWebSync ? desktop.syncInfo() : web
+    ]);
+    if (folder.status === 'fulfilled') info = folder.value;
+    else status('The Drive folder settings could not be loaded.', true);
+    if (link.status === 'fulfilled') web = link.value;
+    else status('The web connection status could not be loaded. Try connecting again.', true, 'web');
     ready = true;
     updateControls();
     void syncFolder();
-    setInterval(syncFolder, scanInterval);
+    void syncWeb();
+    setInterval(() => {
+      void syncFolder();
+      void syncWeb();
+    }, scanInterval);
+    if (supportsWebSync) {
+      window.addEventListener('online', () => { void syncWeb(); });
+      setInterval(() => {
+        if (web.status === 'pending' && Date.now() < quickPairCheckUntil && !document.hidden) void syncWeb();
+      }, 5_000);
+    }
   }, {once:true});
 })();

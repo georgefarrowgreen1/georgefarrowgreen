@@ -18,7 +18,10 @@
 
 import { notFound } from "./_app.js";
 import { body as readJson } from "./_pigeon.js";
+import { fitStudioSync } from "./_fitstudio-sync.js";
 export const FITTING_HOST = "fitting.georgefarrowgreen.com";
+export const FITTING_WINDOWS_INSTALLER = "Precision-Fit-Studio-Setup-1.1.0-x64.exe";
+const INSTALLER_KEY = `fit-studio/windows/${FITTING_WINDOWS_INSTALLER}`;
 // (FITTING_HOST in the environment: tests, which run the app's own address on local names, a comma between them)
 export const isFitting = (url, env) => (env.FITTING_HOST || FITTING_HOST).split(",").includes(url.hostname);
 
@@ -99,7 +102,7 @@ async function stamped(ctx, url, res) {
   return out;
 }
 
-// ---- the API: api/login, api/logout, api/me, api/google ----
+// ---- the API: api/login, api/logout, api/me, api/google, api/windows-installer ----
 const COOKIE = "__Host-fit", DAYS = 30, TRIES = 8, TRIES_FOR = 900;
 // the shop's Google client ID: the Worker's own setting, else the one a fitter pasted in
 const GKEY = "fitting:google-client", GID = /^\d{6,}-[a-z0-9]{8,}\.apps\.googleusercontent\.com$/;
@@ -109,12 +112,67 @@ async function googleClient(env) {
   let kept = ""; try { kept = (env.BIO_KV && await env.BIO_KV.get(GKEY)) || ""; } catch (_) {}
   return { google: kept, googleFixed: false };
 }
+
+async function installerInfo(env) {
+  const file = await env.FILES_R2?.head(INSTALLER_KEY);
+  return file?.size > 0 ? file : null;
+}
+
+function byteRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header);
+  if (!match || !(match[1] || match[2])) return null;
+  const [, first, last] = match;
+  const start = first ? Number(first) : Math.max(0, size - Number(last));
+  const end = first && last ? Math.min(Number(last), size - 1) : size - 1;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || end < start) return null;
+  return { offset: start, length: end - start + 1 };
+}
+
+async function downloadInstaller(req, env) {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    return plain(405, "GET or HEAD only.", { Allow: "GET, HEAD" });
+  }
+  if (!await signedIn(req, env)) return plain(401, "Sign in to download the Windows app.");
+  try {
+    const info = await installerInfo(env);
+    if (!info) return plain(404, "The Windows installer is not available yet.");
+    const headers = secure({
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename="${FITTING_WINDOWS_INSTALLER}"`,
+      "Content-Length": String(info.size),
+      "Accept-Ranges": "bytes",
+      ETag: info.httpEtag
+    });
+    if (req.method === "HEAD") return new Response(null, { headers });
+    const rangeHeader = req.headers.get("Range"), ifRange = req.headers.get("If-Range");
+    let range;
+    if (rangeHeader && (!ifRange || ifRange === info.httpEtag)) {
+      range = byteRange(rangeHeader, info.size);
+      if (!range) {
+        return plain(416, "That part of the installer is unavailable.", { "Content-Range": `bytes */${info.size}` });
+      }
+      headers["Content-Length"] = String(range.length);
+      headers["Content-Range"] = `bytes ${range.offset}-${range.offset + range.length - 1}/${info.size}`;
+    }
+    const file = await env.FILES_R2.get(INSTALLER_KEY, {
+      onlyIf: { etagMatches: info.etag },
+      ...(range ? { range } : {})
+    });
+    if (file?.body) return new Response(file.body, { status: range ? 206 : 200, headers });
+  } catch (_) {}
+  return plain(503, "The Windows installer could not be downloaded. Try again shortly.");
+}
+
 async function api(ctx, url, what) {
   const req = ctx.request, env = ctx.env;
+  if (what === "windows-installer") return downloadInstaller(req, env);
+  if (what.startsWith("windows-sync/")) return fitStudioSync(req, env, what.slice("windows-sync/".length), signedIn);
   if (what === "me") {
     if (req.method !== "GET") return plain(405, "GET only.");
     const me = await signedIn(req, env);
-    return me ? json(200, { name: me, ...await googleClient(env) }) : json(401, { error: "Not signed in." });
+    if (!me) return json(401, { error: "Not signed in." });
+    const [google, installer] = await Promise.all([googleClient(env), installerInfo(env).catch(() => null)]);
+    return json(200, { name: me, ...google, ...(installer ? { windowsInstaller: true } : {}) });
   }
   if (what === "google") {
     if (req.method !== "PUT") return plain(405, "PUT only.");
@@ -211,5 +269,5 @@ export async function signedIn(request, env) {
 
 const secure = (h = {}) => ({ ...FIT_SECURITY, "Cache-Control": "no-store", ...h });
 const json = (status, body, h) => new Response(JSON.stringify(body), { status, headers: secure({ "Content-Type": "application/json; charset=utf-8", ...h }) });
-const plain = (status, text) => new Response(text, { status, headers: secure({ "Content-Type": "text/plain; charset=utf-8" }) });
+const plain = (status, text, h) => new Response(text, { status, headers: secure({ "Content-Type": "text/plain; charset=utf-8", ...h }) });
 const redirect = (to) => new Response(null, { status: 302, headers: secure({ Location: to }) });

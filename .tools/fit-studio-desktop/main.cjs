@@ -1,7 +1,8 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, shell, Tray } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, safeStorage, shell, Tray } = require('electron');
 const { readFile, rename, rm, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { scanLibrary, readLibraryFit, validateBackupFit } = require('./library.cjs');
+const { createNativeSync } = require('./native-sync.cjs');
 
 const NAME = 'Precision Fit Studio';
 const APP_ID = 'com.pedalrevolution.precisionfit';
@@ -124,6 +125,23 @@ function handle(name, listener) {
 }
 
 function registerActions() {
+  const sync = createNativeSync({
+    file: path.join(app.getPath('userData'), 'windows-sync.key'),
+    secureStorage: {
+      isAvailable: () => safeStorage.isEncryptionAvailable() &&
+        (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
+      encrypt: value => safeStorage.encryptString(value),
+      decrypt: value => safeStorage.decryptString(value)
+    },
+    openExternal: url => shell.openExternal(url),
+    fetch: (url, options) => net.fetch(url, options)
+  });
+  handle('sync-info', sync.syncInfo);
+  handle('connect-sync', sync.connectSync);
+  handle('sync-inbox', sync.syncInbox);
+  handle('receive-synced-fit', sync.receiveSyncedFit);
+  handle('acknowledge-synced-fit', sync.acknowledgeSyncedFit);
+  handle('disconnect-sync', sync.disconnectSync);
   handle('info', libraryInfo);
   handle('choose-library', async () => {
     const picked = await dialog.showOpenDialog(window, {

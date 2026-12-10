@@ -202,6 +202,7 @@ const IDX = 'pr-fitting-index';
 const blankFit = r => !['first','last','email','bike','stretchText'].some(k => filled(r.v[k])) && !Object.keys(r.v).some(k => /_(pre|post|ideal)$/.test(k) && filled(r.v[k])) && !(r.photos || []).length;
 const summary = r => ({id:r.id, updated:r.updated || 0, fit:r.fit, follow:r.follow || null,
   desktopArchive:!!r.desktopArchive, desktopReport:!!r.desktopReport, desktopStamp:r.desktopStamp,
+  photoCopies:(r.photos || []).filter(p => p.src).length,
   dfolder:r.dfolder || null, djson:r.djson || null, dsynced:r.dsynced || 0, pend:(r.photos || []).some(p => p.src && !p.drive), b:blankFit(r),
   m:Object.keys(r.v).some(k => k.endsWith('_post') && filled(r.v[k])), v:Object.fromEntries(['first','last','email','bike','date','fitter'].map(k => [k, r.v[k] || '']))});
 let INDEX = null;
@@ -235,6 +236,7 @@ function writeNow(){
       if (S.id === fit.id){
         lsSet(CUR, fit.id);
         SAVED_AT = hhmm(new Date()); driveSoon(); showSaved();
+        if (!DESKTOP) document.dispatchEvent(new Event('fit-studio-saved'));
       }
       return true;
     } catch(e){
@@ -1947,8 +1949,15 @@ document.addEventListener('input', e => { if (e.target.id === 'fits-q') renderFi
     $('[data-act="signout"]').hidden = true;
   } else try {
     const r = await fetch('api/me', {credentials:'same-origin', cache:'no-store'});
-    if (r.status === 401){ location.replace('login'); return; }
-    if (r.ok){ const j = await r.json(); ME = j.name || ''; GCLIENT = j.google || ''; GFIXED = !!j.googleFixed; }
+    if (r.status === 401){
+      location.replace('login' + (location.hash.startsWith('#connect-windows=') ? location.hash : ''));
+      return;
+    }
+    if (r.ok){
+      const j = await r.json();
+      ME = j.name || ''; GCLIENT = j.google || ''; GFIXED = !!j.googleFixed;
+      $('#fit-download-windows').hidden = j.windowsInstaller !== true;
+    }
   } catch(_){}
   $('#fit-export').hidden = !!DESKTOP;
   $('#who-me').textContent = ME ? `Signed in as ${ME}` : '';
@@ -1962,5 +1971,8 @@ document.addEventListener('input', e => { if (e.target.id === 'fits-q') renderFi
   if (GCLIENT && DRIVE.on){ loadGsi(); if (tokenOk()){ await driveSyncAll(); if (await hydrate(S)){ await markPhotos(); renderMain(); } refresh(); } }
   showSaved();
   if (DESKTOP) document.dispatchEvent(new Event('fit-desktop-ready'));
-  else addEventListener('online', () => driveSyncAll());
+  else {
+    addEventListener('online', () => driveSyncAll());
+    loadScript(new URL('windows-sync.js', location.href).href).catch(() => {});
+  }
 })();
