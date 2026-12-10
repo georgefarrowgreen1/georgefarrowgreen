@@ -12,7 +12,7 @@ A web fit with unsynced browser data can be transferred from **Fits → Export b
 
 Editing a web fit creates a Windows fit, while the web copy continues to receive updates. **Delete copy** removes the local web copy and stops automatic reimport of that fit. **Import backup** can restore it. Sync reads from the selected folder.
 
-Close the window to leave the app running in the system tray. Double-click its tray icon to return. Use **Quit Precision Fit Studio** from the tray to exit. Enable **Start at Windows sign-in** in Fits if the app should start in the tray when you sign in.
+Close the window to leave the app running in the system tray. Click its tray icon to return. Use **Quit** from the tray to exit. Enable **Start at Windows sign-in** in Fits if the app should start in the tray when you sign in.
 
 ## Build and test
 

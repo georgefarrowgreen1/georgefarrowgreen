@@ -898,7 +898,7 @@ function photosHTML(){
     return `<div class="slot-row"><h3 class="slot-g">${esc(name)}${note ? ` <small>${esc(note)}</small>` : ''}</h3><div class="slots pair">${ts.map(slot).join('')}</div></div>`; }).join('');
   const got = SLOTS[S.fit].filter(t => S.photos.some(p => p.src && p.tag === t)).length, all = SLOTS[S.fit].length;
   const extra = S.photos.filter(p => p.src && !used.has(p.id));
-  const away = DESKTOP ? S.desktopMissing || 0 : S.photos.filter(p => !p.src && p.drive).length;
+  const away = S.photos.filter(p => !p.src && (DESKTOP ? S.desktopArchive : p.drive)).length;
   const photoHelp = DESKTOP ? 'Check the synced Drive folder or import a backup that includes the photos.'
     : `<button type="button" class="linkbtn" data-act="drive-connect">${tokenOk() ? 'Bring them here' : 'Reconnect Google Drive'}</button>`;
   return `${away ? `<div class="msg" style="margin-bottom:14px">${away} photo${away > 1 ? 's are' : ' is'} still missing from this copy. ${photoHelp}</div>` : ''}<div class="sec"><div class="sec-h"><h2>Shot list</h2><div class="right">${canCompare() ? '<button type="button" class="btn sm dark" data-act="compare">Compare before &amp; after</button>' : ''}<span class="sec-count${got === all ? ' ok' : ''}">${got === all ? '✓ ' : ''}${got} of ${all}${S.fit === 'std' ? ' · optional' : ''}</span></div></div>
