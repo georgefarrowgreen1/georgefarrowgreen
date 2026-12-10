@@ -108,6 +108,18 @@ async function timeTrialAdmin(request, env) {
   return user;
 }
 
+async function trialModule({ request, env }, name) {
+  await timeTrialAdmin(request, env);
+  const asset = await env.ASSETS.fetch(new Request(new URL("/private-assets/fitness/time-trial/" + name, request.url)));
+  if (asset.status !== 200 || !/javascript/i.test(asset.headers.get("Content-Type") || "")) {
+    throw new HttpError(503, "The time trial planner could not load.");
+  }
+  return new Response(asset.body, { headers: {
+    "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "private, no-store",
+    "Cross-Origin-Resource-Policy": "same-origin", "X-Content-Type-Options": "nosniff"
+  } });
+}
+
 async function planResponse(env, owner, plan) {
   const admin = await adminOf(env).catch(() => null);
   const isAdmin = admin != null && String(admin.id) === String(owner);
@@ -177,17 +189,9 @@ const ROUTES = {
     }
   },
   // The worker runs on the rider's device. This request contains no course or rider data.
-  "GET time-trial/model": async ({ request, env }) => {
-    await timeTrialAdmin(request, env);
-    const asset = await env.ASSETS.fetch(new Request(new URL("/private-assets/fitness/time-trial/model.js", request.url)));
-    if (asset.status !== 200 || !/javascript/i.test(asset.headers.get("Content-Type") || "")) {
-      throw new HttpError(503, "The time trial planner could not load.");
-    }
-    return new Response(asset.body, { headers: {
-      "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "private, no-store",
-      "Cross-Origin-Resource-Policy": "same-origin", "X-Content-Type-Options": "nosniff"
-    } });
-  },
+  "GET time-trial/model": ctx => trialModule(ctx, "model.js"),
+  "GET time-trial/simulation.js": ctx => trialModule(ctx, "simulation.js"),
+  "GET time-trial/comparison.js": ctx => trialModule(ctx, "comparison.js"),
   "POST time-trial/wind": async ({ request, env }) => {
     sameOrigin(request);
     const user = await timeTrialAdmin(request, env);

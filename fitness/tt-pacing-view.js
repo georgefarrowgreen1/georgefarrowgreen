@@ -1,5 +1,6 @@
 import { geometry } from "./routes-geometry.js";
-import { routePoint } from "./route-sampling.js";
+import { raceSettings, raceLibrary } from "./tt-race-view.js";
+import { forecastLocations } from "./route-sampling.js";
 import { clock, h, icon } from "./ui.js";
 
 const LB_PER_KG = 2.20462262185;
@@ -74,12 +75,12 @@ function splitWind(split, metric) {
     cross && `Crosswind ${cross} ${unit}`].filter(Boolean).join(" · ") || "Calm";
 }
 
-function splitTable(splits, metric, current) {
+function splitTable(splits, metric, current, detail = false) {
   const unit = metric ? "km" : "mi";
   const column = name => h("th", { scope: "col", text: name });
   const mark = metres => (metres / (metric ? 1000 : M_PER_MILE)).toLocaleString("en-GB", { maximumFractionDigits: 2 });
   const body = h("tbody");
-  const table = h("table.tt-table", {}, h("caption", { text: "Race splits" }),
+  const table = h("table.tt-table", {}, h("caption", { text: detail ? "Detailed splits" : "Race splits" }),
     h("thead", {}, h("tr", {}, column(`Course (${unit})`), column("Target"), column("Elapsed"))), body);
   const more = h("button.pill.tt-more", { type: "button" });
   const download = h("button.pill", { type: "button" }, icon("download", 16), "Download splits");
@@ -89,9 +90,10 @@ function splitTable(splits, metric, current) {
     const rows = [[`start_${unit}`, `end_${unit}`, "target_watts", "elapsed_seconds"]];
     const wind = splits[0]?.headKph != null;
     if (wind) rows[0].push("headwind_kmh", "crosswind_kmh");
+    if (detail) rows[0].push("grade_percent","speed_kmh","seconds_gained_over_even");
     for (const split of splits) rows.push([
       (split.startM / divisor).toFixed(3), (split.endM / divisor).toFixed(3),
-      split.targetWatts, Math.round(split.elapsedS), ...(wind ? [split.headKph.toFixed(1), split.crossKph.toFixed(1)] : [])
+      split.targetWatts, Math.round(split.elapsedS), ...(wind ? [split.headKph.toFixed(1), split.crossKph.toFixed(1)] : []), ...(detail ? [split.gradePct.toFixed(2),split.speedKph.toFixed(2),split.gainS.toFixed(1)] : [])
     ]);
     const csv = rows.map(row => row.join(",")).join("\r\n") + "\r\n";
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -109,16 +111,18 @@ function splitTable(splits, metric, current) {
       body.append(h("tr", {},
         h("th", { scope: "row" }, h("span", { text: `${mark(split.startM)}–${mark(split.endM)}` }),
           h("small", { text: `${Number(grade) > 0 ? "+" : ""}${Number(grade) || 0}% grade` }),
-          split.headKph != null && h("small", { text: splitWind(split, metric) })),
-        h("td.tt-watts", { text: `${split.targetWatts} W` }), h("td", { text: clock(split.elapsedS) })));
+          split.headKph != null && h("small", { text: splitWind(split, metric) }),
+          split.kind && h("small", {text:split.kind==="turnaround"?"To the turnaround":"To the corner"}),
+          detail && h("small",{text:`${(split.speedKph*(metric?1:1/1.609344)).toFixed(1)} ${metric?"km/h":"mph"} · ${split.gainS.toFixed(1)} s gained vs even`})),
+        h("td.tt-watts", {}, `${split.targetWatts} W`, split.min!=null && h("small",{text:`${Math.max(0,split.min-5)}–${split.max+5} W`})), h("td", { text: clock(split.elapsedS) })));
     }
     shown = Math.min(shown + count, splits.length);
     more.hidden = shown === splits.length;
-    more.textContent = `Show remaining splits (${splits.length - shown})`;
+    more.textContent = detail ? `More detail (${splits.length-shown} remaining)` : `Show remaining splits (${splits.length - shown})`;
   }
   more.addEventListener("click", () => {
     const previous = body.lastElementChild;
-    appendSplits(splits.length - shown);
+    appendSplits(detail ? Math.min(32,splits.length-shown) : splits.length-shown);
     const next = previous.nextElementSibling.querySelector("th");
     next.tabIndex = -1;
     next.focus();
@@ -127,7 +131,79 @@ function splitTable(splits, metric, current) {
   return h("section.card.glass.tt-splits", {}, table, h("div.tt-split-actions", {}, more, download));
 }
 
-function renderPlan(plan, route, metric, cda, current) {
+function raceViews(plan, metric, current) {
+  const panel = h("div.tt-results"),
+    content = h("div");
+  const mode = h(
+    "select.field",
+    { "aria-label": "Pacing view" },
+    h("option", { value: "race", text: "Race cues" }),
+    h("option", { value: "detail", text: "Detailed splits" }),
+  );
+  const size = h(
+    "select.field",
+    { "aria-label": "Detail interval" },
+    ...[0, 100, 250, 500].map((n) =>
+      h("option", { value: String(n), text: n ? `${n} m` : `Model steps · ${Math.round(plan.step)} m` }),
+    ),
+  );
+  size.value = "250";
+  const interval = h("label.tt-field", { hidden: true }, h("span", { text: "Detail interval" }), size);
+  function draw() {
+    const detailed = mode.value === "detail";
+    interval.hidden = !detailed;
+    let splits = plan.cues;
+    if (detailed) {
+      splits = [];
+      let startM = 0,
+        begin = 0,
+        work = 0,
+        grade = 0,
+        head = 0,
+        cross = 0,
+        prevM = 0,
+        prevS = 0;
+      const width = Number(size.value);
+      for (const [i, d] of plan.trace.entries()) {
+        const metres = d.endM - prevM,
+          dt = d.elapsedS - prevS;
+        work += d.targetWatts * dt;
+        grade += d.gradePct * metres;
+        head += d.headKph * metres;
+        cross += d.crossKph * metres;
+        if (!width || d.endM - startM >= width - 0.01 || i === plan.trace.length - 1) {
+          const length = d.endM - startM,
+            timeS = d.elapsedS - begin;
+          splits.push({
+            startM,
+            endM: d.endM,
+            elapsedS: d.elapsedS,
+            targetWatts: Math.round(work / timeS),
+            gradePct: grade / length,
+            speedKph: (length * 3.6) / timeS,
+            gainS: d.gainS,
+            ...(plan.wind ? { headKph: head / length, crossKph: cross / length } : {}),
+          });
+          startM = d.endM;
+          begin = d.elapsedS;
+          work = grade = head = cross = 0;
+        }
+        prevM = d.endM;
+        prevS = d.elapsedS;
+      }
+    }
+    content.replaceChildren(splitTable(splits, metric, current, detailed));
+  }
+  mode.onchange = size.onchange = draw;
+  panel.append(
+    h("div.tt-fields", {}, h("label.tt-field", {}, h("span", { text: "Pacing view" }), mode), interval),
+    content,
+  );
+  draw();
+  return panel;
+}
+
+function renderPlan(plan, route, metric, options, current) {
   const avgSpeed = plan.distanceM / plan.timeS * (metric ? 3.6 : 3600 / M_PER_MILE);
   const gain = Math.max(0, Math.round(plan.evenTimeS) - Math.round(plan.timeS));
   const stat = (title, value) => h("div", {}, h("dt", { text: title }), h("dd", { text: value }));
@@ -145,17 +221,17 @@ function renderPlan(plan, route, metric, cda, current) {
     plan.wind && h("div.tt-wind-summary", {},
       h("p", {}, h("strong", { text: "Forecast wind" }), " · ", new Date(plan.wind.start).toLocaleString(undefined,
         { weekday: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })),
-      h("p", { text: `Still-air finish ${clock(plan.wind.stillTimeS)} · Wind range ${clock(plan.wind.lowS)}–${clock(plan.wind.highS)}` }),
-      h("small", { text: "Range uses 20% lighter and stronger wind at the same power targets." })),
+      h("p", { text: `Still-air finish ${clock(plan.wind.stillTimeS)} · Wind scenario ${clock(plan.wind.lowS)}–${clock(plan.wind.highS)}` }),
+      h("small", { text: "Scenario uses 20% lighter and stronger wind at the same power targets." })),
     powerProfile(plan, metric), h("p.tt-comparison", { text: gainCopy }),
     elevation && h("p.tt-note", {}, icon("info", 16), elevation),
     h("details.tt-assumptions", {}, h("summary", { text: "How the estimate works" }),
-      h("p", { text: "The planner estimates sustainable power from your FTP and race duration. It compares terrain-based targets with riding at constant power under the same effort limits." }),
-      h("p", { text: `It assumes ${plan.wind ? "the hourly 10 m wind forecast on exposed roads" : "still air"} at sea level, a drag area of ${cda.toFixed(3)} m², paved-road rolling resistance (0.004) and 97.5% drivetrain efficiency. Modelled speed tops out at ${metric ? "72 km/h" : "45 mph"}. Shelter, gusts, turns and stops can change your finish time.` })));
-  return { heading, panels: [summary, splitTable(plan.segments, metric, current)] };
+      h("p",{text:`Power uses ${options.capacity ? "critical power "+options.capacity.cp+" W and a "+(options.capacity.joules/1000).toFixed(1)+" kJ reserve" : "your FTP and a duration-based reserve estimate"}. Speed carries through each distance step, with a ${options.startKph?"rolling":"standing"} start and ${plan.turns.length} modelled turns.`}),
+      h("p",{text:`Drag area ${options.cda.toFixed(3)} m² · Crr ${options.crr.toFixed(4)} · drivetrain efficiency 97.5%. ${plan.wind ? "Wind uses "+plan.wind.locations+" course locations. "+(plan.wind.densitySections ? "Density uses available forecast surface pressure and temperature; missing samples use standard density." : "Air density uses the standard 1.225 kg/m³.") : "Still air at standard density."} Turn speeds assume dry roads. Surface, shelter and braking technique can change the result.` })));
+  return { heading, panels: [summary, raceViews(plan, metric, current)] };
 }
 
-export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp = null, massKg = null, importRoute, onReady, isCurrent = () => true }) {
+export function mountTimeTrialPlanner(host, { route = null, owner, capacity = null, metric = true, ftp = null, massKg = null, importRoute, onReady, isCurrent = () => true }) {
   loadStyles(host.ownerDocument);
   let disposed = false, readTicket = 0, selected = route;
   const current = () => !disposed && isCurrent();
@@ -178,7 +254,8 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
   const dragArea = numberField("cda", "Drag area (CdA)", "m²", {
     min: "0.120", max: "0.900", step: 0.001, value: ""
   });
-  const fields = [power, rider, bike, dragArea];
+  const resistance=numberField("crr","Rolling resistance","Crr",{min:0.001,max:0.05,step:0.0001,value:0.004});
+  const fields = [power, rider, bike, dragArea,resistance];
   const decrease = h("button", { type: "button", "aria-label": "Decrease CdA" }, icon("minus", 18));
   const increase = h("button", { type: "button", "aria-label": "Increase CdA" }, icon("plus", 18));
   const reset = h("button.link", { type: "button", text: "Reset to benchmark" });
@@ -217,19 +294,22 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
   const departure = h("input", { type: "datetime-local", name: "departure", value: localValue(defaultStart) });
   const departureField = h("label.tt-field", { hidden: true }, h("span", { text: "Race start" }),
     h("span.tt-input", {}, departure));
-  const windHint = h("p.tt-sub", { hidden: true, text: `Start time in ${zone}. Uses hourly Open-Meteo wind near the start, halfway point and finish. Only those rounded locations are shared for the forecast.` });
+  const windHint = h("p.tt-sub", { hidden: true, text: `Start time in ${zone}. Uses hourly Open-Meteo wind at 3–9 points along the course, including substantial changes of direction. Only rounded locations are shared.` });
   const windSetup = h("div.tt-wind-setup", {}, h("div.tt-fields", {},
     h("label.tt-field", {}, h("span", { text: "Wind conditions" }), windMode), departureField), windHint);
   windMode.addEventListener("change", () => {
     departureField.hidden = windHint.hidden = windMode.value !== "forecast";
     resetResult();
   });
+  const settings = raceSettings({owner,current,metric,capacity,position,cda:dragArea.input,crr:resistance.input});
+  power.input.addEventListener("input", settings.useFtp);
+  const library = raceLibrary({owner,current,metric});
   const setup = h("section.card.glass.tt-setup", {}, sectionHeading("Race setup", "sliders"),
     h("div.tt-fields", {}, power.row, rider.row, bike.row, h("label.tt-field", {},
       h("span", { text: "Riding position" }), position)),
     h("p.tt-sub", { text: "Use a recent FTP. Include bottles, clothing and equipment in bike and kit weight." }),
     h("div.tt-drag-area", {}, dragArea.row,
-      h("div.stepper", { role: "group", "aria-label": "Adjust CdA" }, decrease, increase), reset), benchmark, windSetup);
+      h("div.stepper", { role: "group", "aria-label": "Adjust CdA" }, decrease, increase), reset), benchmark, windSetup,settings.view);
   const upload = h("input.tt-file", { type: "file", accept: ".gpx,application/gpx+xml", "aria-label": "Upload GPX route" });
   const courseName = h("b.tt-route-name"), courseMeta = h("p.tt-sub"), uploadLabel = h("span");
   function showRoute() {
@@ -251,6 +331,7 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
   const form = h("form.tt-form", { novalidate: true }, course, setup, feedback, status, submit);
   const result = h("div.tt-results");
   const panel = h("div.tt-planner", {}, form, result);
+  panel.append(library.host);
   host.replaceChildren(panel);
 
   let activeWorker = null, responseTimer = null, forecastRequest = null;
@@ -297,6 +378,8 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
           && !invalid.input.validity.rangeUnderflow && !invalid.input.validity.rangeOverflow
           ? "Enter a CdA with up to three decimal places."
           : `Enter ${invalid.title.toLowerCase()} between ${invalid.input.min} and ${invalid.input.max} ${invalid.unit}.`;
+        const disclosure=invalid.input.closest("details");
+        if(disclosure)disclosure.open=true;
         invalid.input.focus();
       }
       return;
@@ -320,6 +403,10 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
     const factor = metric ? 1 : LB_PER_KG;
     const cda = dragArea.input.valueAsNumber;
     const course = selected;
+    const options = {ftpWatts:power.input.valueAsNumber,riderKg:rider.input.valueAsNumber/factor,bikeKg:bike.input.valueAsNumber/factor,cda,...settings.options()};
+    if (options.turns?.some(t=>!Number.isFinite(t.at) || t.at<=0 || t.at>=course.metres)){
+      feedback.textContent="Place each turn between the start and finish.";return;
+    }
     const accessError = "Time trial access could not be verified. Reopen Routes while signed in as an admin.";
     let worker = null;
     const fail = message => {
@@ -339,11 +426,10 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
         responseTimer = setTimeout(() => request.abort(), 14000);
         try {
           const track = geometry(course);
-          const points = [0, 0.5, 1].map(fraction =>
-            routePoint(track, fraction).slice(0, 2).map(value => Number(value.toFixed(2))));
+          const locations = forecastLocations(track);
           const response = await fetch("/api/fitness/time-trial/wind", {
             method: "POST", credentials: "same-origin", cache: "no-store", signal: request.signal,
-            headers: { "Content-Type": "application/json" }, body: JSON.stringify({ points, start: start.getTime() })
+            headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...locations, start: start.getTime() })
           });
           const data = await response.json();
           if (!response.ok) throw new Error(data.error || "Wind forecast unavailable. Retry or choose still air.");
@@ -370,8 +456,9 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
         if (!current()) return;
         try {
           const plan = data.plan;
-          const { heading, panels } = renderPlan(plan, course, metric, cda, current);
-          result.replaceChildren(...panels);
+          settings.setDetected(plan.detected);
+          const { heading, panels } = renderPlan(plan, course, metric, options, current);
+          result.replaceChildren(...panels,library.savePanel(course,plan,options,settings.bike()));
           status.textContent = manual ? "" : `Power plan ready. Estimated finish ${clock(plan.timeS)}.`;
           if (reveal && heading.getClientRects().length) {
             heading.focus({ preventScroll: true });
@@ -383,10 +470,8 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
         }
       };
       responseTimer = setTimeout(() => fail("The power plan timed out. Try again."), 20000);
-      worker.postMessage({ coords: course.coords, options: {
-        ftpWatts: power.input.valueAsNumber, riderKg: rider.input.valueAsNumber / factor,
-        bikeKg: bike.input.valueAsNumber / factor, cda, wind
-      } });
+      if(wind)options.wind=wind;
+      worker.postMessage({coords:course.coords,options});
     } catch {
       fail(accessError);
     }
@@ -408,6 +493,7 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
     try {
       const imported = await importRoute(file);
       if (!current() || ticket !== readTicket) return;
+      settings.resetTurns();
       selected = imported;
       result.replaceChildren();
       showRoute();
@@ -427,11 +513,12 @@ export function mountTimeTrialPlanner(host, { route = null, metric = true, ftp =
     readTicket++;
     stopCalculation();
     submit.disabled = false;
+    settings.resetTurns();
     selected = nextRoute;
     result.replaceChildren();
     showRoute();
     status.textContent = "";
     generate(false, true);
   });
-  return () => { disposed = true; stopCalculation(); panel.remove(); };
+  return () => { disposed = true; library.stop(); stopCalculation(); panel.remove(); };
 }

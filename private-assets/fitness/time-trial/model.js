@@ -1,6 +1,8 @@
 // Deterministic, local road time-trial model. Coordinates use the Fitness [lon, lat, metres] convention.
 import { MAX_POINTS, metresBetween, pointOK } from "../../../fitness/routes-geometry.js";
 
+import { courseTurns, raceTrack, simulate, raceCues } from "./simulation.js";
+
 const GRAVITY = 9.80665;
 const EFFICIENCY = 0.975;
 const MAX_SPEED = 20; // m/s. The estimate assumes braking above 72 km/h.
@@ -45,8 +47,8 @@ function readCourse(coords, useWind) {
 
 // Sample at equal distances so recording frequency does not affect smoothing. Hold the nearest
 // altitude outside the measured interval and interpolate internal gaps. Never treat missing as sea level.
-function sampleCourse({ distanceM, heights, elevationMode }) {
-  const count = Math.min(8192, Math.ceil(distanceM / 25));
+function sampleCourse({ distanceM, heights, elevationMode, legs }) {
+  const count = Math.min(24000, Math.ceil(distanceM / (distanceM / legs.length < 40 ? 10 : 25)));
   const step = distanceM / count, raw = new Float64Array(count + 1);
   let after = 0;
   if (elevationMode !== "flat") {
@@ -75,10 +77,11 @@ function sampleCourse({ distanceM, heights, elevationMode }) {
 
 // Give the rider one target through short rollers. Keep the underlying gradients for timing each
 // split, since a climb followed by a descent costs more time than the equivalent flat section.
-function makeSections({ step, grades }, distanceM, legs = []) {
+function makeSections({ step, grades }, distanceM, legs, marks) {
   const minimum = Math.max(250, distanceM / 119);
   const maximum = Math.max(2000, minimum * 2);
   const sections = [];
+  const breaks = new Set(marks.map(m => Math.round(m.at / step)));
   const turnLength = Math.max(2 * step, distanceM / 250);
   let start = 0, sum = 0, bins = new Map(), leg = 0, east = 0, north = 0;
   function finish(end) {
@@ -94,7 +97,7 @@ function makeSections({ step, grades }, distanceM, legs = []) {
     // Keep a turnaround from mixing opposing winds in one power target.
     const turn = direction && length >= turnLength && (grades.length - i) * step >= turnLength &&
       direction.east * east + direction.north * north < 0.75 * Math.hypot(east, north);
-    if (turn) finish(i);
+    if (i && (turn || breaks.has(i))) finish(i);
     else if (length >= minimum && (grades.length - i) * step >= minimum) {
       const ahead = (grades[i] + (grades[i + 1] ?? grades[i]) + (grades[i + 2] ?? grades[i])) / 3;
       if (length >= maximum || Math.abs(ahead - sum / (i - start)) >= 0.018) finish(i);
@@ -115,12 +118,14 @@ function makeSections({ step, grades }, distanceM, legs = []) {
 // Positive equilibrium of wheel power against aerodynamic, rolling and gravitational forces.
 // Using the positive-speed root also models freewheeling downhill with zero crank power.
 function roadModel({ mass, crr, cda, airDensity }, maxWatts, cacheWatts = true) {
-  const drag = 0.5 * airDensity * cda, cache = new Map();
-  return function terrain(bin, head = 0, cross = 0) {
+  const cache = new Map();
+  return function terrain(bin, head = 0, cross = 0, density = airDensity) {
     // Tenths of a metre per second keep similar splits on the same cached speed curve.
     head = Math.round(head * 10) / 10;
     cross = Math.round(Math.abs(cross) * 10) / 10;
-    const key = head || cross ? `${bin}/${head}/${cross}` : bin;
+    density = Math.round(density * 1000) / 1000;
+    const drag = 0.5*density*cda;
+    const key = head || cross || density !== airDensity ? `${bin}/${head}/${cross}/${density}` : bin;
     if (cache.has(key)) return cache.get(key);
     const grade = bin / GRADE_BINS, pathFactor = Math.hypot(1, grade);
     const force = mass * GRAVITY * (grade + crr) / pathFactor;
@@ -163,8 +168,7 @@ function sectionTime(section, watts) {
 // FTP is a one-hour reference. The duration curve and an 80 J/W above-FTP reserve are rider
 // approximations. The reserve rebuilds below FTP, more slowly near threshold. Charging the
 // time-weighted fourth power penalises surges even when average watts are equal.
-function evaluate(sections, wattsFor, ftp) {
-  const capacity = 80 * ftp;
+function evaluate(sections, wattsFor, ftp, capacity) {
   let timeS = 0, fourth = 0, work = 0, debt = 0, peakDebt = 0;
   for (const section of sections) {
     const watts = wattsFor(section), seconds = sectionTime(section, watts);
@@ -183,11 +187,11 @@ function sustainable(ftp, timeS) {
   return ftp * clamp(hours ** (hours < 1 ? -0.07 : -0.13), 0.5, 1.20);
 }
 
-function constantPower(sections, ftp) {
+function constantPower(sections, ftp, capacity, fitted) {
   let lo = 1, hi = Math.floor(ftp * 1.20);
   while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2), run = evaluate(sections, () => mid, ftp);
-    if (run.reserveOK && mid <= sustainable(ftp, run.timeS)) lo = mid;
+    const mid = Math.ceil((lo + hi) / 2), run = evaluate(sections, () => mid, ftp, capacity);
+    if (run.reserveOK && mid <= (fitted ? ftp * Math.min(1, (run.timeS / 3600) ** -0.1) + capacity / run.timeS : sustainable(ftp, run.timeS))) lo = mid;
     else hi = mid - 1;
   }
   return lo;
@@ -196,14 +200,14 @@ function constantPower(sections, ftp) {
 function prepareTerrain(sections, terrain, cap, scale = 1) {
   for (const section of sections) {
     section.terrain = Array.from(section.bins, ([bin, metres]) =>
-      [terrain(bin, (section.head || 0) * scale, (section.cross || 0) * scale), metres]);
+      [terrain(bin, (section.head || 0) * scale, (section.cross || 0) * scale, section.density || undefined), metres]);
     section.cap = Math.min(cap, Math.max(...section.terrain.map(([slope]) => slope.wattsAtCap)));
   }
 }
 
-function solve(sections, ftp, cap) {
-  const evenWatts = constantPower(sections, ftp);
-  const even = evaluate(sections, () => evenWatts, ftp);
+function solve(sections, ftp, cap, capacity, fitted) {
+  const evenWatts = constantPower(sections, ftp, capacity, fitted);
+  const even = evaluate(sections, () => evenWatts, ftp, capacity);
   let best = even, targets = sections.map(() => evenWatts);
   // Relative seconds saved per extra watt identify slow sections where an increase helps most.
   for (const section of sections) {
@@ -218,11 +222,11 @@ function solve(sections, ftp, cap) {
     const targetAt = (section, scale) => Math.min(section.cap, Math.max(1, Math.round(scale * section.weight)));
     while (lo < hi) {
       const mid = Math.ceil((lo + hi) / 2);
-      const run = evaluate(sections, section => targetAt(section, mid), ftp);
+      const run = evaluate(sections, section => targetAt(section, mid), ftp, capacity);
       if (run.reserveOK && run.effortWatts <= evenWatts + 1e-8) lo = mid;
       else hi = mid - 1;
     }
-    const target = section => targetAt(section, lo), run = evaluate(sections, target, ftp);
+    const target = section => targetAt(section, lo), run = evaluate(sections, target, ftp, capacity);
     if (run.timeS < best.timeS || (run.timeS === best.timeS && run.effortWatts < best.effortWatts)) {
       best = run;
       targets = sections.map(target);
@@ -246,11 +250,11 @@ const forecastGap = () => new Error("Wind data is missing for part of this ride.
 
 function windHours(rows) {
   const byHour = new Map();
-  for (const { t, speed, from } of rows) {
+  for (const { t, speed, from, density } of rows) {
     if (!Number.isSafeInteger(t) || !Number.isFinite(speed) || speed < 0 || speed > 300 ||
       (speed > 0 && (!Number.isFinite(from) || from < 0 || from > 360))) continue;
     const rad = (from || 0) * Math.PI / 180;
-    byHour.set(t, [speed / 3.6 * Math.sin(rad), speed / 3.6 * Math.cos(rad)]);
+    byHour.set(t, [speed / 3.6 * Math.sin(rad), speed / 3.6 * Math.cos(rad), Number.isFinite(density) && density >= 0.65 && density <= 1.55 ? density : null]);
   }
   return { first: rows[0]?.t, byHour };
 }
@@ -264,17 +268,23 @@ function windAt(station, time) {
 }
 
 function blend(a, b, f) {
-  return [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])];
+  return [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]),
+    a[2] != null && b[2] != null ? a[2] + f*(b[2]-a[2]) : (f === 0 ? a[2] : f === 1 ? b[2] : null)];
 }
 
-function setWind(sections, stations, courseM, start, previous) {
+function setWind(sections, stations, courseM, start, previous, fractions) {
   let elapsed = 0;
   for (const [i, section] of sections.entries()) {
-    const location = (section.startM + section.endM) / courseM;
-    const station = location < 1 ? 0 : 1;
+    const location = (section.startM + section.endM) / (2 * courseM);
+    const station = Math.max(0, fractions.findIndex((f) => f >= location) - 1);
     const middle = elapsed + previous.segments[i].timeS / 2;
     const time = start + middle * 1000;
-    const [east, north] = blend(windAt(stations[station], time), windAt(stations[station + 1], time), location - station);
+    const [east, north, density] = blend(
+      windAt(stations[station], time),
+      windAt(stations[station + 1], time),
+      (location - fractions[station]) / (fractions[station + 1] - fractions[station]),
+    );
+    section.density = density;
     const norm = Math.hypot(section.east, section.north) || 1;
     section.head = (east * section.east + north * section.north) / norm;
     section.cross = (east * section.north - north * section.east) / norm;
@@ -291,52 +301,186 @@ export function planTimeTrial(coords, options = {}) {
   const crr = bounded(options.crr ?? 0.004, 0.001, 0.05, "rolling resistance");
   const airDensity = bounded(options.airDensity ?? 1.225, 0.7, 1.5, "air density (kg/m³)");
   const wind = options.wind;
-  const course = readCourse(coords, !!wind), samples = sampleCourse(course);
-  const cap = Math.floor(ftp * 1.30);
+  const course = readCourse(coords, true),
+    samples = sampleCourse(course);
+  const detected = courseTurns(course.legs, course.distanceM);
+  const track = raceTrack(samples, course.distanceM, options.turns ?? detected);
+  const snapped = track.turns.map((t) => ({
+    ...t,
+    at: clamp(Math.round(t.at / samples.step), 1, samples.grades.length - 1) * samples.step,
+  }));
+  const sections = makeSections(samples, course.distanceM, course.legs, snapped);
+  const cp = options.capacity ? bounded(options.capacity.cp, 28, 780, "critical power") : ftp;
+  const reserve = options.capacity ? bounded(options.capacity.joules, 3000, 40000, "work reserve") : 80 * ftp;
+  const cap = Math.floor(cp * 1.3),
+    rolling = bounded(options.startKph ?? 0, 0, 60, "start speed") / 3.6;
   const road = { mass: rider + bike, cda, crr, airDensity };
   const terrain = roadModel(road, cap);
-  const sections = makeSections(samples, course.distanceM);
-  prepareTerrain(sections, terrain, cap);
-  const plan = solve(sections, ftp, cap);
-  const geometry = { distanceM: course.distanceM, ascentM: samples.ascentM, elevationMode: course.elevationMode };
-  if (!wind) return { ...geometry, ...plan };
-  if (!Number.isSafeInteger(wind.start) || wind.stations?.length !== 3 ||
-      !wind.stations.every(rows => Array.isArray(rows) && rows.length > 0 && rows.length <= 168)) throw forecastGap();
-  const stations = wind.stations.map(windHours);
-  const legs = makeSections(samples, course.distanceM, course.legs);
-  prepareTerrain(legs, terrain, cap);
-  let forecast = solve(legs, ftp, cap);
-  // First estimate arrival in still air; use the resulting wind-adjusted split times for a second pass.
-  for (let pass = 0; pass < 2; pass++) {
-    setWind(legs, stations, course.distanceM, wind.start, forecast);
-    prepareTerrain(legs, terrain, cap);
-    forecast = solve(legs, ftp, cap);
+  function optimise() {
+    prepareTerrain(sections, terrain, cap);
+    const candidate = solve(sections, cp, cap, reserve, !!options.capacity);
+    let even = candidate.evenWatts;
+    const run = (powers, extra) => simulate(track, sections, powers, road, { rolling, ...extra });
+    const feasible = (result, budget) => {
+      let debt = 0;
+      for (const s of result.segments) {
+        if (s.targetWatts > cp) debt += (s.targetWatts - cp) * s.timeS;
+        else debt *= Math.exp((-s.timeS * (1 - s.targetWatts / cp)) / 240);
+        if (debt > reserve + 0.01) return false;
+      }
+      return result.effortWatts <= budget + 1e-7;
+    };
+    let steady = run(sections.map(() => even));
+    const steadyOK = (r, w) =>
+      feasible(r, w) &&
+      w <=
+        (options.capacity ? cp * Math.min(1, (r.timeS / 3600) ** -0.1) + reserve / r.timeS : sustainable(cp, r.timeS));
+    if (!steadyOK(steady, even)) {
+      let lo = 1,
+        hi = even - 1;
+      while (lo < hi) {
+        const w = Math.ceil((lo + hi) / 2),
+          result = run(sections.map(() => w));
+        if (steadyOK(result, w)) lo = w;
+        else hi = w - 1;
+      }
+      even = lo;
+      steady = run(sections.map(() => even));
+    }
+    let targets = candidate.segments.map((s) => s.targetWatts);
+    let result = run(targets);
+    for (let cut = 0; !feasible(result, even) && cut < 8; cut++) {
+      targets = targets.map((w) => Math.max(0, w - 1));
+      result = run(targets);
+    }
+    if (!feasible(result, even) || result.timeS >= steady.timeS) targets = sections.map(() => even);
+    const paced = run(targets, { details: true });
+    const reference = run(
+      sections.map(() => even),
+      { details: true },
+    );
+    for (let i = 0; i < paced.trace.length; i++)
+      paced.trace[i].gainS = reference.trace[i].elapsedS - paced.trace[i].elapsedS;
+    return { ...paced, evenTimeS: steady.timeS, evenWatts: even, budgetWatts: even };
   }
-  windAt(stations[0], wind.start);
-  windAt(stations[2], wind.start + forecast.timeS * 1000);
-  if (legs.every(s => s.head === 0 && s.cross === 0)) {
-    // True calm must reproduce the original plan, including its original split boundaries.
-    return { ...geometry, ...plan, segments: plan.segments.map(s => ({ ...s, headKph: 0, crossKph: 0 })),
-      wind: { start: wind.start, stillTimeS: plan.timeS, lowS: plan.timeS, highS: plan.timeS } };
+  const calm = optimise();
+  let plan = calm,
+    weather = null;
+  if (wind) {
+    const n = wind.stations?.length;
+    if (
+      !Number.isSafeInteger(wind.start) ||
+      !Number.isInteger(n) ||
+      n < 3 ||
+      n > 9 ||
+      !wind.stations.every((rows) => Array.isArray(rows) && rows.length && rows.length <= 168)
+    )
+      throw forecastGap();
+    const fractions = wind.fractions ?? Array.from({ length: n }, (_, i) => i / (n - 1));
+    if (
+      fractions.length !== n ||
+      fractions[0] !== 0 ||
+      fractions.at(-1) !== 1 ||
+      !fractions.every((v, i) => Number.isFinite(v) && (!i || v > fractions[i - 1]))
+    )
+      throw forecastGap();
+    const stations = wind.stations.map(windHours);
+    for (let pass = 0; pass < 2; pass++) {
+      setWind(sections, stations, course.distanceM, wind.start, plan, fractions);
+      plan = optimise();
+    }
+    windAt(stations[0], wind.start);
+    windAt(stations.at(-1), wind.start + plan.timeS * 1000);
+    const times = [plan.timeS];
+    for (const windScale of [0.8, 1.2])
+      times.push(
+        simulate(
+          track,
+          sections,
+          plan.segments.map((s) => s.targetWatts),
+          road,
+          { rolling, windScale },
+        ).timeS,
+      );
+    weather = {
+      start: wind.start,
+      stillTimeS: calm.timeS,
+      lowS: Math.min(...times),
+      highS: Math.max(...times),
+      locations: n,
+      densitySections: sections.filter((s) => s.density).length,
+    };
+  } else {
+    for (const s of plan.segments) {
+      delete s.headKph;
+      delete s.crossKph;
+    }
   }
-  for (const [i, split] of forecast.segments.entries()) {
-    split.headKph = legs[i].head * 3.6;
-    split.crossKph = Math.abs(legs[i].cross) * 3.6;
+  const replay = options.recorded;
+  if (replay) {
+    if (
+      !Array.isArray(replay) ||
+      !replay.length ||
+      replay.length > 500000 ||
+      !replay.every(
+        (s, i) =>
+          Number.isFinite(s.endM) &&
+          (!i || s.endM >= replay[i - 1].endM) &&
+          Number.isFinite(s.watts) &&
+          s.watts >= 0 &&
+          s.watts <= 3000,
+      )
+    )
+      throw Error("Invalid recorded power.");
+    return simulate(
+      track,
+      sections,
+      plan.segments.map((s) => s.targetWatts),
+      road,
+      { rolling, recorded: replay },
+    );
   }
-  // Wind sensitivity at the nominal power targets. These are scenarios, not probability bounds.
-  const times = [forecast.timeS];
-  for (const scale of [0.8, 1.2]) {
-    prepareTerrain(legs, roadModel(road, cap, false), cap, scale);
-    times.push(legs.reduce((total, section, i) => total + sectionTime(section, forecast.segments[i].targetWatts), 0));
-  }
-  return { ...geometry, ...forecast, wind: { start: wind.start, stillTimeS: plan.timeS,
-    lowS: Math.min(...times), highS: Math.max(...times) } };
+  return {
+    ...plan,
+    distanceM: course.distanceM,
+    ascentM: samples.ascentM,
+    elevationMode: course.elevationMode,
+    turns: track.turns,
+    detected,
+    cues: raceCues(plan.segments, snapped),
+    step: samples.step,
+    ...(weather ? { wind: weather } : {}),
+  };
 }
 
 // The admin-only endpoint delivers a fresh worker for each calculation.
 if (typeof self !== "undefined" && typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
-  self.onmessage = ({ data }) => {
+  self.onmessage = async ({ data }) => {
     try {
+      if (data.action === "review") {
+        const [{ activityFromFit }, { compareRace }] = await Promise.all([
+          import("../../../fitness/formats.js"),
+          import("./comparison.js"),
+        ]);
+        const rides = activityFromFit(data.bytes, "race.fit").filter((a) => a.sport === "ride");
+        const matches = [];
+        for (const ride of rides) {
+          try {
+            matches.push(compareRace(data.snapshot, ride));
+          } catch (err) {
+            if (rides.length === 1) throw err;
+          }
+        }
+        if (matches.length !== 1) throw Error("Choose a FIT recording with one cycling session matching this course.");
+        const review = matches[0];
+        const replay = review.recorded
+          ? planTimeTrial(data.snapshot.coords, { ...data.snapshot.options, recorded: review.recorded })
+          : null;
+        if (replay) for (const [i, split] of review.splits.entries()) split.replay = replay.segments[i].elapsedS;
+        delete review.recorded;
+        self.postMessage({ review: { ...review, replayS: replay?.timeS ?? null } });
+        return;
+      }
       self.postMessage({ plan: planTimeTrial(data.coords, data.options) });
     } catch (error) {
       self.postMessage({ error: error.message || "This course could not be modelled." });

@@ -1,4 +1,5 @@
 // Use the rider's scheduled workout and recent outdoor pace in both Fitness layouts.
+import { bestsOf, criticalPower } from "./rhythm.js";
 import { measure } from "./workouts.js";
 
 export function routeTraining(core, state) {
@@ -17,7 +18,11 @@ export function routeTraining(core, state) {
   const pacingProfile = () => {
     const profile = state.profile;
     // Starter profile values are placeholders until the rider sets them or Fitness records an FTP estimate.
+    const now = Date.now();
+    const own = (state.own || []).filter(a => !a.sample && a.sport === "ride" && a.start >= now - 84 * 86400000 && a.start <= now);
+    const fit = criticalPower(bestsOf(own.map(a => ({ ...a, sum: core.sumOf(a) })), now - 84 * 86400000, now), profile?.ftp);
     return {
+      ...(fit?.sure ? { capacity: { cp: fit.cp, joules: fit.w } } : {}),
       ftp: profile?.set?.includes("ftp") || profile?.ftpLog?.length ? profile.ftp : null,
       massKg: profile?.set?.includes("weight") ? profile.weight : null
     };

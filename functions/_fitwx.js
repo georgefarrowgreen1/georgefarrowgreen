@@ -37,11 +37,11 @@ export async function rideWeather(env, userId, request) {
 
 // A place's week, hour by hour (to about a kilometre, kept a while for it): also Chat's plans for two (functions/_share.js
 // together), each person's place asked for on its own. → { offset, hours } as rideWeather has them
-export async function hoursAt(env, lat, lon) {
+export async function hoursAt(env, lat, lon, atmosphere = false) {
   const base = env.WXAPP_URL || "https://api.open-meteo.com";
-  const d = await cachedJSON(`${base}/v1/forecast?latitude=${Number(lat).toFixed(2)}&longitude=${Number(lon).toFixed(2)}&hourly=${HOURS}&forecast_days=7&timezone=auto&timeformat=unixtime&wind_speed_unit=kmh`);
+  const d = await cachedJSON(`${base}/v1/forecast?latitude=${Number(lat).toFixed(2)}&longitude=${Number(lon).toFixed(2)}&hourly=${HOURS}${atmosphere ? ",surface_pressure" : ""}&forecast_days=7&timezone=auto&timeformat=unixtime&wind_speed_unit=kmh`);
   const H = d?.hourly || {}, t = Array.isArray(H.time) ? H.time : [];
-  const hours = t.slice(0, 168).map((s, i) => ({ t: s * 1000, temp: r1(H.temperature_2m?.[i]), feels: r1(H.apparent_temperature?.[i]), pop: r1(H.precipitation_probability?.[i]),
+  const hours = t.slice(0, 168).map((s, i) => ({ t: s * 1000, ...(atmosphere ? { pressure: r1(H.surface_pressure?.[i]) } : {}), temp: r1(H.temperature_2m?.[i]), feels: r1(H.apparent_temperature?.[i]), pop: r1(H.precipitation_probability?.[i]),
     rain: r1(H.precipitation?.[i]), code: H.weather_code?.[i] ?? null, wind: r1(H.wind_speed_10m?.[i]), gust: r1(H.wind_gusts_10m?.[i]), dir: H.wind_direction_10m?.[i] ?? null, day: H.is_day?.[i] === 1 }));
   return { offset: Number(d?.utc_offset_seconds) || 0, hours };
 }

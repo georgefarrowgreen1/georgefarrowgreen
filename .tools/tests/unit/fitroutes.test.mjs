@@ -50,6 +50,10 @@ test('time trial capability and model access follow the current administrator ev
   assert.equal(available.body.plan, null);
   assert.equal(available.body.canTimeTrial, true);
 
+  for (const module of ['simulation.js','comparison.js']) {
+    assert.equal((await api('GET','time-trial/'+module,{who:null})).status,401);
+    assert.equal((await api('GET','time-trial/'+module,{who:'bo'})).status,403);
+  }
   assert.equal((await model(null)).status, 401);
   assert.equal((await model('bo')).status, 403);
   assert.deepEqual(assetReads, []);
