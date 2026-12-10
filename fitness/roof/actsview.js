@@ -20,8 +20,10 @@
 // Map) and [data-k=share].
 // Not carried (S2-D8): the two-pane Activities and its right-click menu (fitness/activities.js actsWide, actMenu): at
 // any width a ride opens as a sheet, which the framework centres on a wide screen.
+import { activityOverview, emptyActivityResults } from "../activity-overview.js";
 import { emit, A, C, F, HR_ZONES, M, P, S, SPORTS, Sheet, TODAY, U, XV, ZONES, actsOn, addDays, card, chooseFiles, clock, closeSheet, dateShort, dayLong, dayShort, dist, distNum, drawSheet, dropFile, dur, effortFigs, effortsOf, fileKey, fitnessSeries, formSaid, full, h, height, held, hm, icon, lightNow, load, mapCredit, mapsAlways, measure, mondayOf, needF, openSheet, pace, paceFor, pct, perSecond, plannedOn, plural, pushSheet, redraw, rh, rollAvg, routeOf, row, saveFile, section, setActs, sheetBack, sheetEl, sheetW, signed, speed, sportIcon, sportTile, startOfDay, stat, staying, stopped, store, sumOf, summarise, svgOf, timeOf, toast, upload as keepUploads, wait, wkById, zoneBars, zoneOf } from "./x.js";
-import { effortsCard, effortsSeen } from "./todayview.js";
+import { effortsSaid } from "../efforts.js";
+import { effortsSeen } from "./todayview.js";
 
 // ---- the module's handle: the ctx the entry gave the last view or opener (its fw, core and open) ----
 let X = null;
@@ -103,25 +105,40 @@ function activitiesView() {
   // (Garmin or Strava stopped: new rides aren't coming in, said where they'd show, a tap from putting it right)
   if (stopped()) out.push(stoppedRow());
   // the last four weeks, at a glance
-  const since = addDays(TODAY, -27), recent = S.acts.filter((a) => a.start >= since);
-  const tot = recent.reduce((t, a) => { const s = sumOf(a); if (s) { t.secs += s.moving || 0; t.dist += s.dist || 0; t.tss += s.tss || 0; t.asc += s.ascent || 0; } return t; }, { secs: 0, dist: 0, tss: 0, asc: 0 });
-  out.push(card(null, "The last four weeks", S.summed ? h("div.stats", {}, stat("Time", hm(tot.secs), tot.secs >= 3600 ? "h" : null), stat("Distance", ...distNum(tot.dist)), stat("Climbing", ...height(tot.asc))) : wait(48)));
+  out.push(activityOverview(list, TODAY, S.summed, sumOf));
   out.push(h("div.seg.wide", { vars: { "--n": 4, "--at": at }, role: "group", "aria-label": "Sport" }, sports.map(([k, label]) => h("button", { type: "button", "data-sport": k, "aria-pressed": String(sport === k), onclick: () => { S.actSport = k; S.actShow = 0; redraw("acts"); } }, label))));
   // by week, newest first: the first weeks drawn, more as you come to the end of them (a long history isn't drawn at once)
   const show = S.actShow || PAGE, shown = list.slice(0, show);
   const byWeek = new Map();
   for (const a of shown) { const k = mondayOf(a.start); if (!byWeek.has(k)) byWeek.set(k, []); byWeek.get(k).push(a); }
   const thisMon = mondayOf(TODAY);
-  if (!list.length) out.push(h("p.foot.none", { text: `No ${sports[at][1].toLowerCase()} yet.` }));
+  if (!list.length) out.push(emptyActivityResults(`No ${sports[at][1].toLowerCase()} yet.`, "Show all activities", e => {
+    const all = e.currentTarget.closest(".fx-sec").querySelector('[aria-label="Sport"] button');
+    all.focus();
+    all.click();
+  }));
+  const weeks = h("div.journal-history");
   for (const [mon, acts] of byWeek) {
     const name = mon === thisMon ? "This week" : mon === addDays(thisMon, -7) ? "Last week" : `${dateShort(mon)} – ${dateShort(addDays(mon, 6))}`;
     const secs = acts.reduce((t, a) => t + (sumOf(a)?.moving || 0), 0);
-    out.push(section([name, h("span.aside", { text: S.summed ? dur(secs) : "" })], h("div.group.glass", {}, acts.map(actRow))));
+    weeks.append(section([name, h("span.aside", { text: S.summed ? dur(secs) : "" })], h("div.group.glass", {}, acts.map(actRow))));
   }
+  if (byWeek.size) out.push(weeks);
   if (list.length > show) { const more = h("button.more-acts.pill", { type: "button", onclick: () => { S.actShow = show + PAGE * 2; redraw("acts"); } }, `Show more · ${(list.length - show).toLocaleString("en-GB")} older`); out.push(h("div.more-wrap", {}, more)); whenSeen(more); }
   if (list.length) out.push(h("p.foot.more-up", {}, h("button.link", { type: "button", onclick: () => chooseFiles() }, "Upload more activities")));
   return out;
 }
+// the efforts, one by one: each a bar against its target (the line), green where it held
+function effortsCard(e) {
+  const top = Math.max(1.15, ...e.each.map((x) => x.got / x.target)), few = e.each.length <= 10, targets = new Set(e.each.map((x) => x.target));
+  return card("eff-card", "The efforts",
+    h("div.eff-head", {}, h("b." + (e.held === e.n ? "ok" : "part"), { text: effortsSaid(e) }),
+      h("small", { text: `Target ${targets.size > 1 ? `${Math.min(...targets)}–${Math.max(...targets)}` : e.each[0].target} W · within 6% counts as held` })),
+    h("div.eff-strip" + (few ? ".few" : ""), { role: "img", "aria-label": e.each.map((x, i) => `Effort ${i + 1}: ${x.got} W of ${x.target}`).join("; "), vars: { "--line": (1 / top) * 100 + "%" } },
+      e.each.map((x) => h("span.eff" + (x.held ? ".ok" : ""), { title: `${x.got} W of ${x.target} W` }, few && h("small", { text: x.got }), h("i", { vars: { height: Math.min(100, (x.got / x.target / top) * 100) + "%" } })))),
+    h("p.line-said", { text: "Each effort’s average power, from a few seconds in (getting up to it isn’t counted), against the dashed line: its target." }));
+}
+
 async function removeAct(a) {
   try { await A.remove(a.id); } catch (err) { if (err.status === 401) return lost(); return toast(err.message, true); }
   S.own = S.own.filter((y) => y.id !== a.id); setActs(); S.sums.delete(a.id); held.delete(a.id); dropFile(fileKey(a));

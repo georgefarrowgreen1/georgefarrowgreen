@@ -30,6 +30,7 @@ export const connector = {
     "/fitness/roof/today-details.js", "/fitness/roof/actsview.js", "/fitness/roof/progview.js", "/fitness/roof/planview.js", "/fitness/roof/fxsettings.js",
     "/fitness/roof/routesview.js", "/fitness/roof/route-files.js", "/fitness/roof/workspace.js", "/fitness/roof/workspace.css",
     "/fitness/routes-live.js", "/fitness/routes-pins.js", "/fitness/routes-pin-map.js", "/fitness/routes-training.js", "/fitness/routes.css", "/fitness/route-plan.js", "/fitness/routes-account.js", "/fitness/routes-geometry.js",
+    "/fitness/interface.css", "/fitness/activity-overview.js",
     "/fitness/tt-pacing-view.js", "/fitness/tt-race-view.js", "/fitness/route-sampling.js", "/fitness/tt-pacing.css",
     "/fitness/workout-review-entry.js", "/fitness/workout-review.js", "/fitness/workout-review-view.js",
     "/fitness/workout-review-schedule.js", "/fitness/workout-review-traces.js", "/fitness/workout-review.css"

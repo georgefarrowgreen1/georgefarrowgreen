@@ -1,6 +1,7 @@
 // Fitness's Activities: every ride, run and swim, each with its route, figures, charts, zones, efforts and best
 // efforts; their figures filled in, in the background. Drawn by app.js render.
 
+import { activityOverview, emptyActivityResults } from "./activity-overview.js";
 import { A, C, F, HR_ZONES, M, P, S, Sheet, TODAY, U, ZONES, actsOn, addDays, bigMapView, card, chooseFiles, clock, closeSheet, dateShort, dayLong, dayShort, dist, distNum, drawSheet, dropFile, dur, fileKey, fitnessSeries, formSaid, full, garminView, h, head, height, held, hm, icon, lightNow, load, mapCredit, mondayOf, openSheet, pace, pct, perSecond, plannedOn, plural, pushSheet, redraw, rh, routeOf, row, saveFile, section, setActs, sheetBack, sheetEl, sheetW, signed, signedOutHere, speed, sportTile, startOfDay, stat, store, sumOf, summarise, svgOf, timeOf, toast, wait, wkById, zoneOf } from "./app.js";
 import { effortFigs, effortsCard, effortsOf, effortsSeen } from "./today.js";
 import { openWorkoutReviewMove, paceOfSpeed } from "./plan.js";
@@ -56,16 +57,18 @@ function activitiesView() {
   if (stopped()) out.push(stoppedRow());
   if (wide()) return [...out, ...actsWide(list, sports, at)];
   // the last four weeks, at a glance
-  const since = addDays(TODAY, -27), recent = S.acts.filter((a) => a.start >= since);
-  const tot = recent.reduce((t, a) => { const s = sumOf(a); if (s) { t.secs += s.moving || 0; t.dist += s.dist || 0; t.tss += s.tss || 0; t.asc += s.ascent || 0; } return t; }, { secs: 0, dist: 0, tss: 0, asc: 0 });
-  if (S.acts.length) out.push(card(null, "The last four weeks", S.summed ? h("div.stats", {}, stat("Time", hm(tot.secs), tot.secs >= 3600 ? "h" : null), stat("Distance", ...distNum(tot.dist)), stat("Climbing", ...height(tot.asc))) : wait(48)));
+  out.push(activityOverview(list, TODAY, S.summed, sumOf));
   out.push(h("div.seg.wide", { vars: { "--n": 4, "--at": at }, role: "group", "aria-label": "Sport" }, sports.map(([k, label]) => h("button", { type: "button", "aria-pressed": String(S.actSport === k), onclick: () => { S.actSport = k; redraw(); } }, label))));
   // by week, newest first: the first weeks drawn, more as you come to the end of them (a long history isn't drawn at once)
   const show = S.actShow || PAGE, shown = list.slice(0, show);
   const byWeek = new Map();
   for (const a of shown) { const k = mondayOf(a.start); if (!byWeek.has(k)) byWeek.set(k, []); byWeek.get(k).push(a); }
   const thisMon = mondayOf(TODAY);
-  if (!list.length) out.push(h("p.foot.none", { text: `No ${sports[at][1].toLowerCase()} yet.` }));
+  if (!list.length) out.push(emptyActivityResults(`No ${sports[at][1].toLowerCase()} yet.`, "Show all activities", e => {
+    const all = e.currentTarget.closest(".screen").querySelector('[aria-label="Sport"] button');
+    all.focus();
+    all.click();
+  }));
   for (const [mon, acts] of byWeek) {
     const name = mon === thisMon ? "This week" : mon === addDays(thisMon, -7) ? "Last week" : `${dateShort(mon)} – ${dateShort(addDays(mon, 6))}`;
     const secs = acts.reduce((t, a) => t + (sumOf(a)?.moving || 0), 0);
@@ -78,22 +81,27 @@ function activitiesView() {
 // On a computer: the four weeks' totals against the four before, then the list beside the one that's open (a click on
 // a row opens it there rather than in a sheet; ↑ and ↓ move through them, app.js), found by its name, device or day
 function actsWide(list, sports, at) {
-  const total = (from, to) => S.acts.filter((a) => a.start >= from && a.start < to).reduce((t, a) => { const s = sumOf(a); if (s) { t.secs += s.moving || 0; t.dist += s.dist || 0; t.tss += s.tss || 0; t.asc += s.ascent || 0; } return t; }, { secs: 0, dist: 0, tss: 0, asc: 0 });
-  const now = total(addDays(TODAY, -27), addDays(TODAY, 1)), then = total(addDays(TODAY, -55), addDays(TODAY, -27));
-  const vs = (k) => { if (!then[k] || !now[k]) return null; const p = Math.round((now[k] / then[k] - 1) * 100); return h("small.a-vs" + (p < 0 ? ".dn" : ""), { text: `${p > 0 ? "+" : p < 0 ? "−" : "±"}${Math.abs(p)}% on the 4 before` }); };
-  const tot = (label, v, unit, k) => h("div.card.glass.a-tot", {}, h("small", { text: label }), S.summed ? h("b", {}, v, unit && h("u", { text: unit })) : wait(30), S.summed && vs(k));
-  const [dv, du] = distNum(now.dist), [hv, hu] = height(now.asc);
-  const totals = h("div.a-tots", {}, tot("The last 4 weeks", hm(now.secs), now.secs >= 3600 ? "h" : null, "secs"), tot("Distance", dv, du, "dist"), tot("Climbing", hv, hu, "asc"), tot("Training stress", Math.round(now.tss).toLocaleString("en-GB"), "TSS", "tss"));
+  const totals = activityOverview(list, TODAY, S.summed, sumOf, true);
   const q = (S.actQ || "").trim().toLowerCase();
   const found = q ? list.filter((a) => `${a.name} ${a.device || ""} ${dayLong(a.start)} ${dayShort(a.start)}`.toLowerCase().includes(q)) : list;
   const show = S.actShow || PAGE, shown = found.slice(0, show), sel = found.find((a) => a.id === S.actSel) || shown[0] || null;
   S.actSel = sel?.id ?? null;
-  const find = h("input.field.a-find", { type: "search", id: "act-find", placeholder: "Find: a name, a device, a day", value: S.actQ || "", autocomplete: "off", "aria-label": "Find an activity", "aria-keyshortcuts": "Meta+K",
+  const find = h("input.field.a-find", { type: "search", id: "act-find", placeholder: "Search by name, device or date", value: S.actQ || "", autocomplete: "off", "aria-label": "Find an activity", "aria-keyshortcuts": "Meta+K",
     oninput: (e) => { const at = e.target.selectionStart; S.actQ = e.target.value; S.actShow = 0; redraw(); const f = document.getElementById("act-find"); if (f) { f.focus(); f.setSelectionRange(at, at); } } });
   const side = [h("div.a-tools", {}, find, h("div.seg", { vars: { "--n": 4, "--at": at }, role: "group", "aria-label": "Sport" }, sports.map(([k, label]) => h("button", { type: "button", "aria-pressed": String(S.actSport === k), onclick: () => { S.actSport = k; S.actShow = 0; redraw(); } }, label))))];
   const byWeek = new Map(), thisMon = mondayOf(TODAY);
   for (const a of shown) { const k = mondayOf(a.start); if (!byWeek.has(k)) byWeek.set(k, []); byWeek.get(k).push(a); }
-  if (!found.length) side.push(h("p.foot.none", { text: q ? `Nothing called “${S.actQ.trim()}”.` : `No ${sports[at][1].toLowerCase()} yet.` }));
+  if (!found.length) side.push(emptyActivityResults(q ? `No activities match “${S.actQ.trim()}”.` : `No ${sports[at][1].toLowerCase()} yet.`,
+    q ? "Clear search" : "Show all activities", () => {
+      if (q) {
+        find.value = "";
+        find.dispatchEvent(new Event("input", { bubbles: true }));
+      } else {
+        const all = find.closest(".a-tools").querySelector('[aria-label="Sport"] button');
+        all.focus();
+        all.click();
+      }
+    }));
   for (const [mon, acts] of byWeek) {
     const name = mon === thisMon ? "This week" : mon === addDays(thisMon, -7) ? "Last week" : `${dateShort(mon)} – ${dateShort(addDays(mon, 6))}`;
     side.push(section([name, h("span.aside", { text: S.summed ? dur(acts.reduce((t, a) => t + (sumOf(a)?.moving || 0), 0)) : "" })], h("div.group.glass", {}, acts.map((a) => actRow(a)))));
@@ -113,7 +121,8 @@ function paneOf(a) {
   if (paneHeld?.key === key && !M.lost(paneHeld.el)) return paneHeld.el;
   if (!full(a)) {
     const top = (said) => h("div.sheet-top", {}, h("div.sub", {}, sportTile(a.sport, true), `${dayLong(a.start)}, ${timeOf(a.start)}`), h("h1", { text: a.name }), h("div.sub", { text: said }));
-    if (unopened.has(a.id)) return h("div.a-pane-in", {}, top("Its file couldn’t be opened just now."));
+    if (unopened.has(a.id)) return h("div.a-pane-in", {}, top("Couldn’t open this activity file."),
+      h("button.pill", { type: "button", onclick: () => { unopened.delete(a.id); redraw(); } }, "Try again"));
     if (!opening.has(a.id)) {
       opening.add(a.id);
       load(a).then(() => { opening.delete(a.id); if (S.tab === "activities" && S.actSel === a.id) redraw(); },

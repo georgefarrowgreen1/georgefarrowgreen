@@ -37,6 +37,7 @@ function todayView() {
   const showCalendar = planned || S.acts.length > 0;
   const extras = [];
   const selectedCard = isToday ? sessionCard(w, id, done, sel, extras) : dayCard(sel, extras);
+  selectedCard.prepend(h("time.training-date", { datetime: dayStamp(sel), text: new Date(sel).toLocaleDateString("en-GB", {weekday:"long", day:"numeric", month:"long"}) }));
   selectedCard.setAttribute("data-k", "daycard");
   selectedCard.setAttribute("data-session-day", dayStamp(sel));
   if (S.dayFx) { selectedCard.classList.add("day-in", S.dayFx); S.dayFx = null; }

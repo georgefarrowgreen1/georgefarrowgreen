@@ -305,11 +305,12 @@ export function mountTimeTrialPlanner(host, { route = null, owner, capacity = nu
   power.input.addEventListener("input", settings.useFtp);
   const library = raceLibrary({owner,current,metric});
   const setup = h("section.card.glass.tt-setup", {}, sectionHeading("Race setup", "sliders"),
-    h("div.tt-fields", {}, power.row, rider.row, bike.row, h("label.tt-field", {},
+    h("fieldset.tt-equipment", {}, h("legend", {text:"Rider and bike"}),
+      h("div.tt-fields", {}, power.row, rider.row, bike.row, h("label.tt-field", {},
       h("span", { text: "Riding position" }), position)),
-    h("p.tt-sub", { text: "Use a recent FTP. Include bottles, clothing and equipment in bike and kit weight." }),
-    h("div.tt-drag-area", {}, dragArea.row,
-      h("div.stepper", { role: "group", "aria-label": "Adjust CdA" }, decrease, increase), reset), benchmark, windSetup,settings.view);
+      h("p.tt-sub", { text: "Use a recent FTP. Include bottles, clothing and equipment in bike and kit weight." })),
+    h("fieldset.tt-aerodynamics", {}, h("legend", {text:"Aerodynamics"}), h("div.tt-drag-area", {}, dragArea.row,
+      h("div.stepper", { role: "group", "aria-label": "Adjust CdA" }, decrease, increase), reset), benchmark), windSetup, settings.view);
   const upload = h("input.tt-file", { type: "file", accept: ".gpx,application/gpx+xml", "aria-label": "Upload GPX route" });
   const courseName = h("b.tt-route-name"), courseMeta = h("p.tt-sub"), uploadLabel = h("span");
   function showRoute() {

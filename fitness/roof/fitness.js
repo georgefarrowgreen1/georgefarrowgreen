@@ -27,8 +27,8 @@ import { dur, dist } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.56.0";
-export const NEWS = "Race pacing and FIT comparisons.";
+export const BUILD = "2.57.0";
+export const NEWS = "A redesigned training journal, route planner and workout review.";
 export const SECTIONS = [["today", "Today"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
@@ -38,6 +38,14 @@ const clockOf = (t) => { const d = new Date(t); return `${String(d.getHours()).p
 
 export async function mount(root, fw) {
   const S = core.S, doc = root.ownerDocument;
+  if (!doc.querySelector('link[data-fitness-interface]')) {
+    const link = doc.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/fitness/interface.css";
+    link.dataset.fitnessInterface = "";
+    link.addEventListener("error", () => link.remove(), { once: true });
+    doc.head.append(link);
+  }
   const ctx = { S, core, fw, open: {} };
   let mounted = true, onScreen = false, episode = 0;
   const live = () => mounted && !fw.signal?.aborted;

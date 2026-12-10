@@ -290,13 +290,14 @@ function createLiveRoutes(root, opts = {}) {
   function modeControl() {
     const group = e("div", "fr-mode glass");
     group.setAttribute("role", "group"); group.setAttribute("aria-label", "Route planning mode");
-    for (const [mode, label] of [["pins", "Map pins"], ["loops", "Find a loop"], ["trial", "Time trial"]]) {
+    for (const [mode, label, glyph] of [["pins", "Map pins", "pin"], ["loops", "Find a loop", "loop"], ["trial", "Time trial", "gauge"]]) {
       if (mode === "trial" && !trialAccess) continue;
       const choice = btn(label, () => {
         if (plannerMode === mode || (mode === "trial" && !trialAccess)) return;
         cancel(); notice = ""; plannerMode = mode; showList();
         root.querySelector(".fr-mode [aria-pressed=true]")?.focus({preventScroll:true});
       }, "fr-mode-button");
+      choice.prepend(icon(glyph, 16));
       choice.setAttribute("aria-pressed", String(mode === plannerMode)); group.append(choice);
     }
     return group;

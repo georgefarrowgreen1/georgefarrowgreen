@@ -3,7 +3,7 @@ import { trainingCalendar, workoutProfile, dayAction, cancelDayReview } from "..
 // `from "./app.js"` now `from "./x.js"`; the plan's and Activities' sheets through ctx.open (§4.7's table: lazy files),
 // Rhythm's intro and the device line ported here (plan.js rhythmIntro, dlFor) so the first paint needs no lazy file.
 // view(el, ctx) → { draw(), hide(), destroy() }; ctx = { S, core, fw, open } (fitness.js). Exports beside it, as
-// today.js's: askToday effortFigs effortsCard effortsOf effortsSeen lookAt nightsView stepDay todayView.
+// today.js's: askToday effortFigs effortsOf effortsSeen lookAt nightsView stepDay todayView.
 // The week grid's day drag (.gday[draggable], ≥ 980 px) is a move between days, never an upload (S2-D12: fitness.js's
 // drop takes Files only); the drag's class sits on the module's screen, not the page's body.
 import * as TC from "../todaycalc.js";
@@ -39,6 +39,7 @@ function todayView() {
   const showCalendar = planned || S.acts.length > 0;
   const extras = [];
   const selectedCard = isToday ? sessionCard(w, id, done, sel, extras) : dayCard(sel, extras);
+  selectedCard.prepend(h("time.training-date", { datetime: dayStamp(sel), text: new Date(sel).toLocaleDateString("en-GB", {weekday:"long", day:"numeric", month:"long"}) }));
   selectedCard.setAttribute("data-k", "daycard");
   selectedCard.setAttribute("data-session-day", dayStamp(sel));
   if (S.dayFx) { selectedCard.classList.add("day-in", S.dayFx); S.dayFx = null; }
@@ -468,16 +469,7 @@ function effortsNow(a) {
   if (sessionOf(a)) load(a).then((x) => { const e = effortsOf(a, x); effortsSeen.set(a.id, e); if (e) { keepEfforts(a, effortFigs(a, x)); redraw(); } }).catch(() => {});
   return null;
 }
-// the efforts, one by one: each a bar against its target (the line), green where it held
-function effortsCard(e) {
-  const top = Math.max(1.15, ...e.each.map((x) => x.got / x.target)), few = e.each.length <= 10, targets = new Set(e.each.map((x) => x.target));
-  return card("eff-card", "The efforts",
-    h("div.eff-head", {}, h("b." + (e.held === e.n ? "ok" : "part"), { text: E.effortsSaid(e) }),
-      h("small", { text: `Target ${targets.size > 1 ? `${Math.min(...targets)}–${Math.max(...targets)}` : e.each[0].target} W · within 6% counts as held` })),
-    h("div.eff-strip" + (few ? ".few" : ""), { role: "img", "aria-label": e.each.map((x, i) => `Effort ${i + 1}: ${x.got} W of ${x.target}`).join("; "), vars: { "--line": (1 / top) * 100 + "%" } },
-      e.each.map((x) => h("span.eff" + (x.held ? ".ok" : ""), { title: `${x.got} W of ${x.target} W` }, few && h("small", { text: x.got }), h("i", { vars: { height: Math.min(100, (x.got / x.target / top) * 100) + "%" } })))),
-    h("p.line-said", { text: "Each effort’s average power, from a few seconds in (getting up to it isn’t counted), against the dashed line: its target." }));
-}
+
 // a new best, from today's ride: the longest length it beat your best before at
 function newBest(a) {
   const s = sumOf(a);
@@ -768,4 +760,4 @@ export function view(el, ctx) {
   };
 }
 
-export { askToday, effortsCard, effortsSeen, lookAt, stepDay, todayView, rhythmIntro, dlFor };
+export { askToday, effortsSeen, lookAt, stepDay, todayView, rhythmIntro, dlFor };

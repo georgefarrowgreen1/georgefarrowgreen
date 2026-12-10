@@ -306,3 +306,19 @@
 
 .m-fitness .fr-outline-pin { fill:#a93e1a; stroke:white; stroke-width:1.5px; }
 .m-fitness .fr-outline-pin-label { fill:white; dominant-baseline:central; text-anchor:middle; font:700 10px system-ui; }
+
+/* Mode selection, itinerary and map controls share the same geometry as the training journal. */
+.m-fitness .fr-mode { box-sizing: border-box; width: min(100%, 28rem); }
+.m-fitness .fr-mode-button { display: flex; justify-content: center; align-items: center; gap: 6px; }
+.m-fitness .fr-mode-button > svg { flex: none; }
+.m-fitness .fr-pin-main .fr-pin-frame { border-radius: var(--ifl-radius-row, 16px); }
+.m-fitness .fr-pin-head h2, .m-fitness .fr-route-hero .fr-detail-title h2 { font-size: clamp(1.4rem, 3vw, 2rem); line-height: 1.15; letter-spacing: -.04em; }
+.m-fitness .fr-pin-map-state { background: var(--field); }
+.m-fitness .fr-pin-map-state span[role=status] { max-width: 34ch; line-height: 1.5; }
+.m-fitness .fr-pin-list li { min-width: 0; }
+.m-fitness .fr-pin-list details[open] { border-radius: var(--ifl-radius-row, 16px); background: var(--field); }
+.m-fitness .fr-pin-list details[open] > summary { padding-inline: 8px; }
+.m-fitness .fr-pin-list details[open] .fr-pin-row-actions { padding: 0 8px 8px; }
+.m-fitness .fr-pin-summary { padding-block: 12px; }
+.m-fitness .fr-route-name b, .m-fitness .fr-pin-stop-copy { overflow-wrap: anywhere; }
+@media(max-width: 365px) { .m-fitness .fr-mode-button > svg { display: none; } }

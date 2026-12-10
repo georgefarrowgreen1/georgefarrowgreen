@@ -25,12 +25,16 @@ function ftpOn(day) {
 }
 function progressView() {
   const days = pRange(), from = addDays(TODAY, -days), acts = progActs(), inRange = acts.filter((a) => a.start >= from), at = RANGES.findIndex(([v]) => v === days);
-  const out = [head("Progress", acts.length ? `Since ${monthOf(from)} · ${plural(inRange.length, "activity", "activities")}` : "Nothing yet")];
+  const out = [head("Progress", acts.length ? `Since ${monthOf(from)} · ${plural(inRange.length, "activity", "activities")}` : S.own.length && !S.summed ? "Reading your activities…" : "No training totals yet")];
   out.push(h("div.seg.wide.p-range", { vars: { "--n": 4, "--at": at }, role: "group", "aria-label": "Range" }, RANGES.map(([v, l]) =>
     h("button", { type: "button", "aria-pressed": String(v === days), onclick: () => { store.set("prange", v); redraw(); } }, l))));
-  if (!acts.length || !S.summed) {
-    out.push(h("div.card.glass.p-empty", {}, h("span.big.ic.blue", {}, icon("trend", 26, 2.2)), h("h2", { text: "Your progress, as your rides come in" }),
-      h("p", { text: "Fitness, records, how you’re riding and what’s changing: it all fills in from your activities." }),
+  if (!S.summed && S.own.length) {
+    out.push(h("div.card.glass.progress-pending", { role: "status" }, h("h2", { text: "Calculating progress" }), h("p", { text: "Reading the training totals from your activities…" })));
+    return out;
+  }
+  if (!acts.length) {
+    out.push(h("div.card.glass.p-empty", {}, h("span.big.ic.blue", {}, icon("trend", 26, 2.2)), h("h2", { text: "Your first training trend" }),
+      h("p", { text: "Import a recorded activity to see training load, power records and weekly volume." }),
       h("button.btn", { type: "button", onclick: () => openSheet(S.garmin?.on ? uploadFilesView : garminView) }, "Bring your rides in")));
     return out;
   }
