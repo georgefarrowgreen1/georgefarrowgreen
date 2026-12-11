@@ -97,3 +97,52 @@ test('fit attachments migrate atomically, stay available to shared records, and 
     await browser.close();
   }
 });
+
+test('live history retains removed attachments, while unsent draft bytes stay on their PC', async () => {
+  const chromiumPath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
+  const browser = process.env.FITTING_BROWSER === 'webkit' ? await webkit.launch()
+    : await chromium.launch({executablePath:chromiumPath, args:['--no-sandbox']});
+  try {
+    const page = await browser.newPage();
+    await page.route('https://fit-storage.test/**', route => route.request().url().endsWith('/fit-storage.js')
+      ? route.fulfill({contentType:'text/javascript', body:storageScript})
+      : route.fulfill({contentType:'text/html', body:'<!doctype html><script src="/fit-storage.js"></script>'}));
+    await page.goto('https://fit-storage.test/');
+    const result = await page.evaluate(async () => {
+      const store = createFitStore({strict:true});
+      const image = label => `data:image/jpeg;base64,${btoa(label)}`;
+      const originalSrc = image('original photo'), pendingSrc = image('pending photo');
+      const original = await store.prepare({id:'shared-fit', photos:[{id:'original', src:originalSrc}],
+        desktopReport:{name:'Fit.pdf', bytes:new TextEncoder().encode('%PDF-history')}});
+      const pending = await store.prepare({photos:[{id:'pending', src:pendingSrc}]});
+      const photoID = original.record.photos[0].assetId, reportID = original.record.desktopReport.assetId;
+      const pendingID = pending.record.photos[0].assetId;
+      await store.update(original.record.id, () => original.record, original.assets);
+      await store.update(original.record.id, stored => ({
+        ...stored, photos:[], desktopReport:null,
+        liveFit:{revision:1,last:{},history:[],proposals:[],assets:[photoID,reportID]},
+        livePending:{assets:[pendingID]}
+      }), pending.assets);
+      const exported = await store.read(original.record.id);
+      const localOnly = await store.hasAsset(pendingID) && !Object.hasOwn(exported.liveAssets, pendingID);
+      const restored = await store.prepare({...exported,id:'restored',livePending:null});
+      let corruptRejected = false;
+      try {
+        await store.prepare({...exported,liveAssets:{...exported.liveAssets,[photoID]:pendingSrc}});
+      } catch (error){ corruptRejected = /invalid history attachment/.test(error.message); }
+
+      await store.remove(original.record.id);
+      await store.update(restored.record.id, () => restored.record, restored.assets);
+      const backup = await store.read(restored.record.id);
+      const reclaimed = !await store.hasAsset(pendingID);
+      return {
+        localOnly, corruptRejected, reclaimed,
+        retained:backup.liveAssets[photoID] === originalSrc && atob(backup.liveAssets[reportID].split(',')[1]) === '%PDF-history',
+        confirmed:!restored.record.liveAssets && !restored.record.livePending
+      };
+    });
+    assert.deepEqual(result, {localOnly:true, corruptRejected:true, reclaimed:true, retained:true, confirmed:true});
+  } finally {
+    await browser.close();
+  }
+});

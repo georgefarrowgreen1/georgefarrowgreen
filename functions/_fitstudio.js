@@ -19,6 +19,7 @@
 import { notFound } from "./_app.js";
 import { body as readJson, hex, sha256 } from "./_pigeon.js";
 import { fitStudioSync } from "./_fitstudio-sync.js";
+import { fitLiveId, fitStudioLive } from "./_fitstudio-live.js";
 import { fitStudioLibrarySync } from "./_fitstudio-studio-sync.js";
 export const FITTING_HOST = "fitting.georgefarrowgreen.com";
 export const FITTING_WINDOWS_FALLBACK = "Precision-Fit-Studio-Setup-1.1.0-x64.exe";
@@ -79,12 +80,14 @@ export async function fitting(ctx, url, base) {
   const sub = url.pathname.slice(base.length) || "/";
   if (sub.startsWith("/api/")) return api(ctx, url, sub.slice(5));
   const me = await signedIn(ctx.request, ctx.env);
+  const fit = url.searchParams.get("fit");
+  const invite = fitLiveId(fit) ? "?fit=" + fit : "";
   if (!me && !OPEN.test(sub)) {
     // (a page asked for: the sign-in; anything else: not without signing in)
-    if (sub === "/" || sub === "/index.html") return redirect(`${url.origin}${base}/login`);
+    if (sub === "/" || sub === "/index.html") return redirect(`${url.origin}${base}/login${invite}`);
     return plain(401, "Sign in first.");
   }
-  if (me && sub === "/login") return redirect(`${url.origin}${base}/`);
+  if (me && sub === "/login") return redirect(`${url.origin}${base}/${invite}`);
   const path = "/fitting" + (sub === "/index.html" ? "/" : sub);
   // (a page asked for whole every time, never "is mine still the same?", so it's always stamped: below)
   const res = await ctx.env.ASSETS.fetch(PAGE.test(path) ? new Request(new URL(path, url)) : new Request(new URL(path + url.search, url), ctx.request));
@@ -95,7 +98,7 @@ export async function fitting(ctx, url, base) {
 // of one can't use it with a newer page, the way a desktop's did with the sign-in page's styles
 async function stamped(ctx, url, res) {
   let html = await res.text();
-  for (const f of new Set([...html.matchAll(/(?:href|src)="(styles\.css|fit-storage\.js|fit-main-sync\.js|app\.js|login\.js)"/g)].map((m) => m[1]))) {
+  for (const f of new Set([...html.matchAll(/(?:href|src)="(styles\.css|fit-storage\.js|fit-main-sync\.js|fit-live(?:-core|-ui)?\.js|fit-live\.css|app\.js|login\.js)"/g)].map((m) => m[1]))) {
     const r = await ctx.env.ASSETS.fetch(new Request(new URL("/fitting/" + f, url)));
     if (!r.ok) continue;
     const v = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await r.arrayBuffer()))].slice(0, 6).map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -234,6 +237,9 @@ async function api(ctx, url, what) {
   const req = ctx.request, env = ctx.env;
   if (what === "windows-installer") return downloadInstaller(req, env);
   if (what === "windows-session") return windowsSession(req, url, env);
+  if (what.startsWith("fit-live/")) return fitStudioLive(req, env, what.slice("fit-live/".length), {
+    signedIn, windowsSessionOf, staffNames: clinic => [...new Set(parseUsers(clinic).map(user => user.name))]
+  });
   if (what.startsWith("studio-sync/")) return fitStudioLibrarySync(req, env, what.slice("studio-sync/".length), windowsSessionOf);
   if (what.startsWith("windows-update/")) return windowsUpdate(req, env.FILES_R2, what.slice("windows-update/".length));
   if (what.startsWith("windows-sync/")) return fitStudioSync(req, env, what.slice("windows-sync/".length), signedIn);

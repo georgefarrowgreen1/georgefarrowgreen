@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createHash, randomBytes, webcrypto} from 'node:crypto';
 import {fitStudioSync} from '../../../functions/_fitstudio-sync.js';
+import {fitStudioLive} from '../../../functions/_fitstudio-live.js';
 
 const host = new URL('https://fitting.georgefarrowgreen.com');
 const format = {name: 'RSA-OAEP', modulusLength: 2048, publicExponent: Uint8Array.of(1, 0, 1), hash: 'SHA-256'};
@@ -44,20 +45,40 @@ function inMemoryR2(limit = Infinity) {
   };
 }
 
-const authentication = async req => req.headers.get('Cookie') === '__Host-fit=authorized' ? 'Kate' : null;
+const authentication = async req => {
+  const cookie = req.headers.get('Cookie');
+  return cookie === '__Host-fit=authorized' ? 'Kate' : /^__Host-fit=authorized-(Matt|Jo|Lou)$/.exec(cookie || '')?.[1] ?? null;
+};
 const envOf = options => ({FITTING_USERS: 'Kate:local-test-password', FILES_R2: inMemoryR2(), ...options});
-function ask(env, subpath, {method = 'GET', signed = false, origin, secret, raw, bytes, noOrigin = false, attempt} = {}) {
+function requestHeaders({method, signed, origin, secret, raw, bytes, noOrigin, attempt, revision, epoch}) {
   const headers = new Headers();
-  if (signed) headers.set('Cookie', '__Host-fit=authorized');
+  if (signed) headers.set('Cookie', '__Host-fit=authorized' + (typeof signed === 'string' ? '-' + signed : ''));
   if (secret) headers.set('Authorization', 'Bearer ' + secret);
   if (origin || (signed && method !== 'GET' && !noOrigin)) headers.set('Origin', origin || host.origin);
   if (raw !== undefined) headers.set('Content-Type', 'application/json');
   if (bytes !== undefined) headers.set('Content-Type', 'application/octet-stream');
   if (attempt) headers.set('X-Fit-Result-Attempt', attempt);
+  if (revision) headers.set('X-Fit-Live-Revision', revision);
+  if (epoch) headers.set('X-Fit-Live-Epoch', epoch);
+  return headers;
+}
+function ask(env, subpath, {method = 'GET', raw, bytes, ...options} = {}) {
+  const headers = requestHeaders({method, raw, bytes, ...options});
   const request = new Request(new URL('/api/windows-sync/' + subpath, host), {
     method, headers, body: raw === undefined ? bytes : JSON.stringify(raw)
   });
   return fitStudioSync(request, env, subpath.split('?')[0], authentication);
+}
+
+function live(env, subpath, {method = 'GET', raw, ...options} = {}) {
+  const headers = requestHeaders({method, raw, ...options});
+  return fitStudioLive(new Request(new URL('/api/fit-live/' + subpath, host), {
+    method, headers, body: raw === undefined ? undefined : JSON.stringify(raw)
+  }), env, subpath, {
+    signedIn: authentication,
+    windowsSessionOf: async req => req.headers.get('Authorization') === 'Bearer windows-fixture' ? {name:'Kate'} : null,
+    staffNames: () => ['Kate','Matt','Jo','Lou']
+  });
 }
 
 const pair = (env, dev, publicKey = aliceKey) => ask(env, 'devices', {method:'POST', signed:true, raw:{id:dev.id, publicKey}});
@@ -313,4 +334,131 @@ test('selects one winner during concurrent main PC changes and preserves the old
   assert.equal((await ask(env, 'head/'+winner.id+'/fit-old', {method:'PUT',secret:winner.secret,raw:{version:'rev-old',backup:true}})).status, 409);
   assert.equal((await ask(env, route+'/status', {method:'DELETE',signed:true})).status, 200);
   assert.deepEqual((await (await ask(env, route+'/status',{signed:true})).json()).result, result);
+});
+
+test('requires a current shared-fit capable main PC and limits access changes and presence to staff', async t => {
+  const env = envOf({FILES_R2: inMemoryR2(1)}), main = device(), id = 'fit_share';
+  const epochHead = `head/${main.id}/${id}`, headList = `heads/${main.id}`, roomPath = `room/${id}`;
+  const members = [{name:'Matt',role:'editor'},{name:'Jo',role:'viewer'},{name:'Lou',role:'suggest'}];
+  const saveRoom = (revision = null, update = members, signed = true) => live(env,roomPath,{method:'PUT',signed,raw:{revision,members:update}});
+  const promote = secret => ask(env,'main',{method:'PUT',secret});
+  const publish = raw => ask(env,epochHead,{method:'PUT',secret:main.secret,raw});
+
+  assert.equal((await live(env,'staff')).status,401);
+  assert.equal((await live(env,'rooms',{signed:true,secret:'invalid-windows-fixture'})).status,401);
+  assert.equal((await saveRoom()).status,409);
+  assert.equal((await pair(env,main)).status,200);
+  assert.equal((await promote(main.secret)).status,200);
+  assert.equal((await publish({version:'baseline',backup:false})).status,200);
+  assert.equal((await saveRoom()).status,409);
+  assert.equal((await publish({version:'baseline',backup:false,live:'true'})).status,400);
+  assert.equal((await publish({version:'baseline',backup:false,live:true})).status,200);
+  assert.equal((await live(env,roomPath,{method:'PUT',signed:true,origin:'https://example.com',raw:{revision:null,members}})).status,403);
+  const available = await (await live(env,roomPath,{secret:'windows-fixture'})).json();
+  assert.deepEqual(available,{room:null,staff:['Kate','Matt','Jo','Lou'],presence:[],head:{version:'baseline',backup:false,live:true}});
+
+  assert.equal((await saveRoom(null,[{name:'Kate',role:'viewer'}])).status,400);
+  assert.equal((await saveRoom(null,[{name:'Unknown',role:'editor'}])).status,400);
+  assert.equal((await saveRoom(null,[{name:'Matt',role:'owner'}])).status,400);
+  const {room} = await (await saveRoom()).json();
+  assert.equal(room.owner,'Kate');
+  assert.equal(room.role,'owner');
+  assert.equal((await live(env,roomPath,{signed:'Matt'})).status,200);
+  assert.equal((await saveRoom(room.revision,[],'Matt')).status,403);
+  assert.equal((await saveRoom(null,[])).status,409);
+  assert.equal((await saveRoom(room.revision)).status,200);
+  const received = await (await live(env,'rooms',{signed:'Jo'})).json();
+  assert.deepEqual(received.items,[{...room,role:'viewer'}]);
+
+  const time = Date.now();
+  const clock = t.mock.method(Date,'now',() => time);
+  const presence = (signed,step,deviceId='fixture-device') => live(env,`presence/${id}`,{method:'PUT',signed,raw:{step,deviceId}});
+  assert.equal((await presence('Matt',undefined)).status,400);
+  assert.equal((await presence('Matt',3)).status,200);
+  assert.equal((await presence('Lou',6)).status,200);
+  assert.equal((await presence('Lou',1,'bad/path')).status,400);
+  assert.deepEqual((await (await live(env,roomPath,{signed:true})).json()).presence,[{name:'Lou',step:6,at:time},{name:'Matt',step:3,at:time}]);
+  const {room: updated} = await (await saveRoom(room.revision,members.filter(member => member.name !== 'Lou'))).json();
+  assert.notEqual(updated.revision,room.revision);
+  assert.equal((await live(env,roomPath,{signed:'Lou'})).status,403);
+  assert.equal((await presence('Lou',2)).status,403);
+  assert.deepEqual((await (await live(env,'rooms',{signed:'Lou'})).json()).items,[]);
+  assert.deepEqual((await (await ask(env,headList,{signed:'Lou'})).json()).items,[]);
+  assert.deepEqual((await (await ask(env,headList,{signed:'Matt'})).json()).items,[{fitId:id,version:'baseline',backup:false,live:true}]);
+  assert.deepEqual((await (await live(env,roomPath,{signed:true})).json()).presence,[{name:'Matt',step:3,at:time}]);
+  clock.mock.mockImplementation(() => time + 25_001);
+  assert.deepEqual((await (await live(env,roomPath,{signed:true})).json()).presence,[]);
+
+  assert.equal((await ask(env,'main',{method:'DELETE',secret:main.secret})).status,200);
+  assert.equal((await promote(main.secret)).status,200);
+  assert.deepEqual((await (await ask(env,headList,{signed:true})).json()).items,[{fitId:id,version:'baseline',backup:false}]);
+});
+
+test('binds shared transfers to the current grant and primary epoch without exposing other actors’ receipts', async () => {
+  const env = envOf(), main = device(), id = 'fit_guarded';
+  const bytes = new Uint8Array(32).fill(15), attempt = 'c'.repeat(32);
+  const packet = {count:1,wrappedKey:Buffer.alloc(256,7).toString('base64url')};
+  const route = idempotency => pathFor(main,id,'1',idempotency);
+  const reply = idempotency => route(idempotency).replace(/^transfer\//,'result/');
+  const members = [{name:'Matt',role:'editor'},{name:'Jo',role:'viewer'}];
+  const setRoom = (revision, members) => live(env,`room/${id}`,{method:'PUT',signed:true,raw:{revision,members}});
+  const inbox = async () => (await ask(env,'inbox?live=1',{secret:main.secret})).json();
+  const submit = (name, key, pull = false) => upload(env, route(key)+'/manifest', {signed:name,raw:{...packet,...(pull ? {pull} : {})}});
+  const stage = (name, key) => upload(env, route(key)+'/0', {signed:name,bytes});
+  const finish = (key, access, raw) => ask(env,reply(key)+'/manifest?live=1', {
+    method:'PUT',secret:main.secret,attempt,revision:access.room.revision,epoch:access.epoch,raw
+  });
+
+  assert.equal((await pair(env,main)).status,200);
+  assert.equal((await ask(env,'main',{method:'PUT',secret:main.secret})).status,200);
+  assert.equal((await ask(env,`head/${main.id}/${id}`,{method:'PUT',secret:main.secret,raw:{version:'current',backup:true,live:true}})).status,200);
+  assert.equal((await stage('Lou','sent-before-share')).status,200);
+  // Even when the client supplies an author field, the manifest uses its authenticated name.
+  assert.equal((await upload(env,route('sent-before-share')+'/manifest',{signed:'Lou',raw:{...packet,author:'Kate'}})).status,200);
+  const {room} = await (await setRoom(null,members)).json();
+
+  assert.equal((await stage('Lou','uninvited-upload')).status,403);
+  const prior = (await inbox()).items.find(item => item.transferId === 'sent-before-share').access;
+  assert.equal(prior.author,'Lou');
+  assert.equal(prior.role,null);
+  assert.equal(prior.room.role,null);
+  assert.deepEqual((await (await ask(env,'inbox',{secret:main.secret})).json()).items,[]);
+  assert.equal((await ask(env,route('sent-before-share')+'/0',{secret:main.secret})).status,409);
+  const sealed = await ask(env,route('sent-before-share')+'/0?live=1',{secret:main.secret});
+  assert.equal(sealed.status,200);
+  assert.equal(sealed.headers.get('X-Fit-Live-Revision'),room.revision);
+  assert.equal(sealed.headers.get('X-Fit-Live-Epoch'),prior.epoch);
+  assert.equal((await finish('sent-before-share',prior,{outcome:'stored',count:0,version:'current'})).status,403);
+  assert.equal((await finish('sent-before-share',prior,{outcome:'blocked',count:0,version:null})).status,200);
+  assert.equal((await ask(env,route('sent-before-share')+'/status',{signed:'Lou'})).status,403);
+  assert.equal((await ask(env,route('sent-before-share')+'/status',{signed:true})).status,403);
+
+  assert.equal((await stage('Jo','read-only')).status,200);
+  assert.equal((await submit('Jo','read-only')).status,403);
+  assert.equal((await submit('Jo','read-only',true)).status,200);
+  const reader = (await inbox()).items.find(item => item.transferId === 'read-only').access;
+  assert.equal(reader.role,'viewer');
+  assert.equal((await ask(env,reply('read-only')+'/0?live=1',{
+    method:'PUT',secret:main.secret,attempt,revision:room.revision,epoch:reader.epoch,bytes
+  })).status,200);
+  assert.equal((await finish('read-only',{...reader,epoch:'stale-epoch'},{outcome:'stored',count:1,version:'current'})).status,409);
+  assert.equal((await finish('read-only',reader,{outcome:'stored',count:1,version:'current'})).status,200);
+  assert.equal((await ask(env,reply('read-only')+'/0',{signed:'Matt'})).status,403);
+  assert.equal((await ask(env,reply('read-only')+'/manifest',{method:'DELETE',signed:'Matt'})).status,403);
+  assert.deepEqual(new Uint8Array(await (await ask(env,reply('read-only')+'/0',{signed:'Jo'})).arrayBuffer()),bytes);
+
+  assert.equal((await stage('Matt','revoke-during-delivery')).status,200);
+  assert.equal((await stage('Jo','revoke-during-delivery')).status,409);
+  assert.equal((await submit('Matt','revoke-during-delivery')).status,200);
+  const oldGrant = (await inbox()).items.find(item => item.transferId === 'revoke-during-delivery').access;
+  assert.equal(oldGrant.author,'Matt');
+  assert.equal(oldGrant.role,'editor');
+  assert.equal((await setRoom(room.revision,members.filter(member => member.name !== 'Matt'))).status,200);
+  assert.equal((await finish('revoke-during-delivery',oldGrant,{outcome:'stored',count:0,version:'current'})).status,409);
+  const revoked = (await inbox()).items.find(item => item.transferId === 'revoke-during-delivery').access;
+  assert.equal(revoked.role,null);
+  assert.notEqual(revoked.room.revision,oldGrant.room.revision);
+  assert.equal((await finish('revoke-during-delivery',revoked,{outcome:'blocked',count:0,version:'current'})).status,400);
+  assert.equal((await finish('revoke-during-delivery',revoked,{outcome:'blocked',count:0,version:null})).status,200);
+  assert.equal((await ask(env,route('revoke-during-delivery')+'/status',{signed:'Matt'})).status,403);
 });

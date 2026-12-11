@@ -6,8 +6,11 @@ const {validateBackupFit} = require('./library.cjs');
 
 const ID = /^[a-z\d][a-z\d_-]{0,95}$/i;
 const FIELD = /^[a-z][a-z\d_]*$/i;
+const MAX_PHOTO = 12 * 1024 * 1024;
 const MAX_REPORT = 64 * 1024 * 1024;
 const DELETE_FIELD = '/$deleted';
+const LIVE_ASSET = /^(image\/(?:jpeg|png|webp)|application\/pdf):[a-f0-9]{64}$/;
+const LIVE_KINDS = new Set(['proposed', 'edit', 'accepted', 'dismissed', 'restored', 'checkpoint']);
 const array = value => Array.isArray(value) ? value : [];
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const stamp = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
@@ -16,6 +19,99 @@ const fieldAt = (parent, key) => parent + '/' + piece(key);
 const own = (value, key) => value && Object.hasOwn(value, key) ? value[key] : undefined;
 const keys = (...values) => [...new Set(values.flatMap(value => Object.keys(value || {})))].sort();
 const copy = value => value === undefined ? undefined : structuredClone(value);
+const nonnegative = value => Number.isSafeInteger(value) && value >= 0;
+const safeKey = key => !Object.hasOwn(Object.prototype, key) && key !== 'prototype';
+
+function livePath(path) {
+  if (!Array.isArray(path) || path.some(key => typeof key !== 'string' || !safeKey(key))) return false;
+  const [root, id] = path;
+  if (path.length === 1) return ['fit', 'products', 'stretches', 'follow', 'desktopReport'].includes(root);
+  if (path.length !== 2) return false;
+  return root === 'photos' ? /^[a-z\d_-]{1,96}$/i.test(id) : ['v', 'pain'].includes(root) && FIELD.test(id);
+}
+
+function liveJSON(value, depth = 0) {
+  if (value == null || ['string', 'boolean'].includes(typeof value) || Number.isFinite(value)) return true;
+  if (depth >= 12) return false;
+  if (Array.isArray(value)) return value.every(item => liveJSON(item, depth + 1));
+  return object(value) && [null, Object.prototype].includes(Object.getPrototypeOf(value)) &&
+    Object.entries(value).every(([key, item]) => safeKey(key) && liveJSON(item, depth + 1));
+}
+
+function checkedJournal(raw) {
+  try {
+    if (!object(raw) || !nonnegative(raw.revision) || !object(raw.last) ||
+        !Array.isArray(raw.history) || !Array.isArray(raw.proposals) || !Array.isArray(raw.assets) ||
+        raw.assets.some(id => typeof id !== 'string' || !LIVE_ASSET.test(id)) ||
+        !Object.entries(raw.last).every(([path, at]) => livePath(JSON.parse(path)) && nonnegative(at) && at <= raw.revision) ||
+        !raw.history.every(entry => object(entry) && typeof entry.id === 'string' && typeof entry.by === 'string' &&
+          LIVE_KINDS.has(entry.kind) && nonnegative(entry.at) && nonnegative(entry.revision) && entry.revision <= raw.revision &&
+          Array.isArray(entry.changes) && entry.changes.every(change => livePath(change?.path))) ||
+        !raw.proposals.every(entry => object(entry) && typeof entry.id === 'string' && typeof entry.author === 'string' &&
+          nonnegative(entry.at) && Array.isArray(entry.changes) && entry.changes.every(change => livePath(change?.path))) ||
+        !liveJSON(raw)) throw new Error('invalid');
+    return JSON.parse(JSON.stringify(raw));
+  } catch {
+    throw new Error('The Studio Sync fit has an invalid live history.');
+  }
+}
+
+function liveAssetId(type, bytes) {
+  return `${type}:${createHash('sha256').update(bytes).digest('hex')}`;
+}
+
+function assetType(bytes) {
+  if (bytes.toString('ascii', 0, 5) === '%PDF-') return 'application/pdf';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
+  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+function liveAssetSource(id, source) {
+  const type = id.split(':')[0];
+  const prefix = `data:${type};base64,`;
+  const limit = type === 'application/pdf' ? MAX_REPORT : MAX_PHOTO;
+  if (typeof source !== 'string' || !source.startsWith(prefix) || source.length > prefix.length + Math.ceil(limit / 3) * 4) {
+    return false;
+  }
+  const encoded = source.slice(prefix.length);
+  const bytes = Buffer.from(encoded, 'base64');
+  return bytes.length <= limit && bytes.toString('base64') === encoded && assetType(bytes) === type && liveAssetId(type, bytes) === id;
+}
+
+function retainLiveJournal(raw, snapshot) {
+  const journal = checkedJournal(raw.liveFit);
+  const missing = new Set(journal.assets);
+  const sources = raw.liveAssets ?? {};
+  if (!object(sources)) throw new Error('The Studio Sync fit has an invalid history attachment.');
+
+  // Current photo and PDF bytes already travel with the revision. Preserve
+  // separate copies only for assets retained solely by the history or a proposal.
+  const current = new Set();
+  if (missing.size) {
+    for (const photo of snapshot.photos) {
+      if (!photo.src) continue;
+      const separator = photo.src.indexOf(';');
+      current.add(liveAssetId(photo.src.slice(5, separator), Buffer.from(photo.src.slice(separator + 8), 'base64')));
+    }
+    const report = snapshot.desktopReport;
+    if (report) {
+      const bytes = typeof report.bytes === 'string' ? Buffer.from(report.bytes, 'base64') : Buffer.from(report.bytes);
+      current.add(liveAssetId('application/pdf', bytes));
+    }
+  }
+  const retained = {};
+  for (const [id, source] of Object.entries(sources)) {
+    if (!missing.has(id) || !liveAssetSource(id, source)) throw new Error('The Studio Sync fit has an invalid history attachment.');
+    if (!current.has(id)) retained[id] = source;
+    missing.delete(id);
+  }
+  for (const id of current) missing.delete(id);
+  if (missing.size) throw new Error('The Studio Sync fit is missing a history attachment.');
+  snapshot.liveFit = journal;
+  if (Object.keys(retained).length) snapshot.liveAssets = retained;
+}
 
 function reportFor(report, binary) {
   const {name, bytes} = report || {};
@@ -66,6 +162,7 @@ function convertFit(raw, binary) {
   }
   const report = reportFor(raw.desktopReport, binary);
   if (report) snapshot.desktopReport = report;
+  if (raw.liveFit != null) retainLiveJournal(raw, snapshot);
   return snapshot;
 }
 
@@ -289,12 +386,64 @@ function applyChoice(fit, field, value) {
   return false;
 }
 
+function fieldsOf(fit) {
+  if (!fit) return [];
+  return [
+    '/fit', '/products', '/stretches', '/follow', '/desktopReport',
+    ...Object.keys(fit.v || {}).map(key => fieldAt('/v', key)),
+    ...Object.keys(fit.pain || {}).map(key => fieldAt('/pain', key)),
+    ...array(fit.photos).map(photo => fieldAt('/photos', photo.id))
+  ];
+}
+
+function mergeBackedLiveFit(base, here, there, id, author, resolutions) {
+  // At the same revision the common backup, or the published head if this PC
+  // has no base, is the known snapshot. A legacy save can carry the same
+  // journal without having actually committed a live edit.
+  const candidates = [base, there, here].filter(entry => entry?.fit?.liveFit)
+    .map(entry => ({entry, journal:checkedJournal(entry.fit.liveFit)}));
+  if (!candidates.length) return null;
+  if (resolutions.length) throw new Error('Open the live fit on the main PC to review changes.');
+
+  const {entry:authority, journal} = candidates.reduce((current, candidate) =>
+    candidate.journal.revision > current.journal.revision ? candidate : current);
+  if (candidates.some(({journal:other}) => !same(other.history, journal.history.slice(0, other.history.length)))){
+    throw new Error('Studio Sync found two live histories. The versions are still saved for review.');
+  }
+
+  const conflicts = existingConflicts(base, here, there);
+  const fit = copy(authority.fit);
+  const flag = (field, approved, alternative, entry) => {
+    const review = conflictFor(id, field, approved, alternative, authority.author || 'Main PC', entry.author || 'Another PC');
+    conflicts.set(review.id, review);
+  };
+  for (const entry of new Set([here, there])){
+    if (entry === authority) continue;
+    const deleted = Boolean(entry.deleted);
+    if (deleted !== Boolean(authority.deleted) && deleted !== Boolean(base?.deleted)){
+      flag(DELETE_FIELD, Boolean(authority.deleted), deleted, entry);
+    }
+    if (!entry.fit) continue;
+    for (const field of new Set([...fieldsOf(entry.fit), ...fieldsOf(base?.fit)])){
+      const alternative = reviewValue(entry.fit, field);
+      const approved = reviewValue(fit, field);
+      if (!same(approved, alternative) && (!base?.fit || !same(reviewValue(base.fit, field), alternative))){
+        flag(field, approved, alternative, entry);
+      }
+    }
+  }
+  const reviews = [...conflicts.values()].sort((a, b) => a.field.localeCompare(b.field) || a.id.localeCompare(b.id));
+  return {fit, deleted:Boolean(authority.deleted), conflicts:copy(reviews), author};
+}
+
 function mergeStudioRevisions({base, local, remote, author, resolutions = []}) {
   const here = local || base || remote, there = remote || base || local;
   if (!here || !there) return {fit:null, deleted:false, conflicts:[], author};
   const ids = new Set([base?.fit?.id, here.fit?.id, there.fit?.id].filter(Boolean));
   if (ids.size > 1) throw new Error('These Studio Sync revisions refer to different fits.');
   const id = [...ids][0] || '';
+  const live = mergeBackedLiveFit(base, here, there, id, author, array(resolutions));
+  if (live) return live;
   const localAuthor = here.author || author || 'This PC';
   const remoteAuthor = there.author || 'Another PC';
   const conflicts = existingConflicts(base, here, there);

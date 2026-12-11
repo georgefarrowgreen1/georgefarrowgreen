@@ -51,9 +51,19 @@ function createFitStore({strict = false, onBlocked} = {}){
   }
 
   const photoFields = ({_comp, _preview, _thumb, ...photo}) => photo;
+  const liveAssetID = /^(image\/(?:jpeg|png|webp)|application\/pdf):[a-f0-9]{64}$/;
+
+  function verifiedReferences(refs = []){
+    if (!Array.isArray(refs) || refs.some(id => typeof id !== 'string' || !liveAssetID.test(id))){
+      throw new Error('The fit contains an invalid history attachment.');
+    }
+    return refs;
+  }
+  const liveReferences = fit => verifiedReferences(fit?.liveFit?.assets);
 
   async function prepare(fit){
     const record = {...fit};
+    delete record.liveAssets;
     const assets = new Map();
     async function remember(blob){
       const bytes = await blob.arrayBuffer(), type = blob.type;
@@ -84,14 +94,29 @@ function createFitStore({strict = false, onBlocked} = {}){
       }
       record.desktopReport = report;
     }
+    if (record.liveFit && fit.liveAssets != null){
+      const refs = new Set(liveReferences(record));
+      if (typeof fit.liveAssets !== 'object' || Array.isArray(fit.liveAssets)){
+        throw new Error('The fit contains an invalid history attachment.');
+      }
+      for (const [id, src] of Object.entries(fit.liveAssets)){
+        const blob = photoBlob(src);
+        if (!refs.has(id) || !blob || await remember(blob) !== id){
+          throw new Error('The fit contains an invalid history attachment.');
+        }
+      }
+    }
     return {record, assets};
   }
 
-  function references(fit, unresolved = false){
+  function references(fit, {unresolved = false, drafts = false} = {}){
     const ids = new Set();
     for (const photo of fit?.photos || []) if (photo?.assetId && (!unresolved || !photo.src)) ids.add(photo.assetId);
     const report = fit?.desktopReport;
     if (report?.assetId && (!unresolved || !report.bytes)) ids.add(report.assetId);
+    for (const id of liveReferences(fit)) if (!unresolved || !fit.liveAssets?.[id]) ids.add(id);
+    // Only the active main PC needs the unsent proposal's attachment bytes.
+    if (drafts) for (const id of verifiedReferences(fit?.livePending?.assets)) ids.add(id);
     return ids;
   }
 
@@ -131,7 +156,7 @@ function createFitStore({strict = false, onBlocked} = {}){
       request.onsuccess = () => {
         try {
           const current = request.result;
-          const before = references(current);
+          const before = references(current,{drafts:true});
           result = removing ? null : change(current);
           if (removing){ if (current) fits.delete(id); }
           else {
@@ -139,7 +164,7 @@ function createFitStore({strict = false, onBlocked} = {}){
             if (result.id !== id) throw new Error('The fit has a different identifier.');
             fits.put(result);
           }
-          const after = references(result);
+          const after = references(result,{drafts:true});
           for (const assetId of before) if (!after.has(assetId)) adjust(assetId, -1);
           for (const assetId of after) if (!before.has(assetId)) adjust(assetId, 1);
         } catch (error){ abort(error); }
@@ -186,12 +211,18 @@ function createFitStore({strict = false, onBlocked} = {}){
   async function expand(fit, blobs){
     if (!fit) return fit;
     const full = {...fit};
+    delete full.liveAssets;
+    const urls = new Map();
+    const embedded = id => {
+      if (!urls.has(id)) urls.set(id, dataURL(blobs.get(id)));
+      return urls.get(id);
+    };
     if (Array.isArray(fit.photos)){
       full.photos = [];
       for (const photo of fit.photos){
         const {assetId, ...original} = photoFields(photo);
         if (original.src instanceof Blob) original.src = await dataURL(original.src);
-        else if (assetId && !original.src) original.src = await dataURL(blobs.get(assetId));
+        else if (assetId && !original.src) original.src = await embedded(assetId);
         full.photos.push(original);
       }
     }
@@ -201,11 +232,16 @@ function createFitStore({strict = false, onBlocked} = {}){
       if (blob) report.bytes = new Uint8Array(await blob.arrayBuffer());
       full.desktopReport = report;
     }
+    const refs = liveReferences(fit);
+    if (refs.length){
+      full.liveAssets = Object.fromEntries(await Promise.all(refs.map(async id =>
+        [id, fit.liveAssets?.[id] || await embedded(id)])));
+    }
     return full;
   }
 
   async function materialize(fit){
-    const ids = references(fit, true);
+    const ids = references(fit,{unresolved:true});
     if (!ids.size) return expand(fit, new Map());
     const media = (await db()).transaction(attachments).objectStore(attachments);
     return expand(fit, await readBlobs(media, ids));
@@ -220,7 +256,7 @@ function createFitStore({strict = false, onBlocked} = {}){
       request.onerror = () => reject(request.error);
       request.onsuccess = () => {
         const fit = request.result;
-        readBlobs(transaction.objectStore(attachments), references(fit, true))
+        readBlobs(transaction.objectStore(attachments), references(fit,{unresolved:true}))
           .then(blobs => resolve({fit, blobs}), reject);
       };
     });

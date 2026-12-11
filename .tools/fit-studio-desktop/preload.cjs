@@ -17,6 +17,7 @@ ipcRenderer.on('studio:flush', async (_event, id) => {
 
 contextBridge.exposeInMainWorld('fitStudioDesktop', {
   sessionInfo: () => ipcRenderer.invoke('studio:session-info'),
+  liveFitRequest: (path, options) => ipcRenderer.invoke('studio:live-fit-request', path, options),
   signIn: (name, password) => ipcRenderer.invoke('studio:sign-in', name, password),
   signOut: () => ipcRenderer.invoke('studio:sign-out'),
   syncInfo: () => ipcRenderer.invoke('studio:sync-info'),
@@ -51,7 +52,7 @@ contextBridge.exposeInMainWorld('fitStudioDesktop', {
   readLibraryFit: (key, stamp) => ipcRenderer.invoke('studio:read-library-fit', key, stamp),
   validateBackupFit: fit => ipcRenderer.invoke('studio:validate-backup-fit', fit),
   setLaunchAtSignIn: enabled => ipcRenderer.invoke('studio:launch-at-sign-in', enabled),
-  openWeb: () => ipcRenderer.invoke('studio:open-web'),
+  openWeb: fitId => ipcRenderer.invoke('studio:open-web', fitId),
   onFlush: handler => {
     saveChanges = handler;
     ipcRenderer.send('studio:flush-ready');

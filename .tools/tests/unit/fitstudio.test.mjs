@@ -192,6 +192,30 @@ test('signed out: the page goes to the sign-in, nothing else of the app is given
   const me = await ask(HOST + '/api/me'); assert.equal(me.status, 401);
 });
 
+test('a shared fitting link keeps its fit ID through sign-in at both app entry points', async () => {
+  for (const [base, fn] of [[HOST,onRequest],['https://preview.example/fitting',atPath]]) {
+    const env = envOf(), fit = '?fit=pc_fixture-12';
+    const invitation = await ask(base + '/' + fit,{env,fn});
+    assert.equal(invitation.status,302);
+    assert.equal(invitation.headers.get('location'),base + '/login' + fit);
+    const invalid = await ask(base + '/?fit=%2F%2Fother.example',{env,fn});
+    assert.equal(invalid.headers.get('location'),base + '/login');
+    const cookie = cookieOf(await signIn('Matt','matt-plain-99',env,base,fn));
+    assert.equal((await ask(base + '/login' + fit,{env,fn,cookie})).headers.get('location'),base + '/' + fit);
+    assert.equal((await ask(base + '/' + fit,{env,fn,cookie})).status,200);
+  }
+});
+
+test('Fit sharing resolves staff through the browser session or the separate Windows sign-in', async () => {
+  const env = envOf({FILES_R2:{}}), staff = HOST + '/api/fit-live/staff';
+  assert.equal((await ask(staff,{env})).status,401);
+  const cookie = cookieOf(await signIn('Matt','matt-plain-99',env));
+  assert.deepEqual(await (await ask(staff,{env,cookie})).json(),{staff:['Kate','Matt']});
+  assert.equal((await ask(staff,{env,cookie,headers:bearer('invalid')})).status,401);
+  const {token} = await (await nativeSignIn('Kate','kate-password-1',{env})).json();
+  assert.deepEqual(await (await ask(staff,{env,headers:bearer(token)})).json(),{staff:['Kate','Matt']});
+});
+
 test('the sign-in page and what it shows are open, under the app’s rules', async () => {
   const res = await ask(HOST + '/login');
   assert.equal(res.status, 200); assert.match(res.headers.get('content-type'), /text\/html/);

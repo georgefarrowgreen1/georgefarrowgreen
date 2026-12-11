@@ -93,6 +93,8 @@ async function bridgeDigest(fit){
   return bridgeHash(new TextEncoder().encode(JSON.stringify(sorted(content))),16);
 }
 
+const bridgeHeadVersion = (fit, journal) => bridgeDigest(journal?.revision ? {...fit,liveRevision:journal.revision} : fit);
+
 async function bridgeMedia(fit, exclude = new Set(), prepared){
   const media = {};
   for (const id of bridgeAttachmentIDs(fit)){
@@ -105,8 +107,8 @@ async function bridgeMedia(fit, exclude = new Set(), prepared){
   return media;
 }
 
-async function bridgeReceiveMedia(fit, media, prepared = new Map()){
-  for (const id of bridgeAttachmentIDs(fit)){
+async function bridgeReceiveMedia(fit, media, prepared = new Map(), extra = []){
+  for (const id of new Set([...bridgeAttachmentIDs(fit),...extra])){
     if (!bridgeAssetID.test(id)) throw new Error('The fit has an invalid attachment reference.');
     if (prepared.has(id) || await fitStore.hasAsset(id)) continue;
     const type = id.slice(0,id.lastIndexOf(':')), source = media?.[id];
@@ -171,7 +173,15 @@ async function captureBridgeFit(id, baseline, {full = false} = {}){
   for (const assetId of new Set([...bridgeAttachmentIDs(fit),...bridgeAttachmentIDs(baseline)])){
     if (prepared.assets.has(assetId) || await fitStore.hasAsset(assetId)) known.push(assetId);
   }
-  const packet = {bridge:2,fit,base:baseline || null,known,
+  const share = window.fitLive?.about(id);
+  const live = share?.room || local.liveView ? {
+    baseRevision:Object.hasOwn(local,'liveBaseRevision') ? local.liveBaseRevision : local.liveView?.revision ?? null,
+    suggest:!!(local.liveSuggest || share?.suggesting),
+    // A decision or checkpoint follows any local draft edits. Its receipt
+    // must never make an unsubmitted edit look like an acknowledged one.
+    ...(baseline && !liveChanges(baseline,fit).length ? local.liveIntent : {})
+  } : undefined;
+  const packet = {bridge:2,fit,base:baseline || null,known,...(live ? {live} : {}),
     media:await bridgeMedia(fit,full ? new Set() : bridgeAttachmentIDs(baseline),prepared.assets)};
   const wire = baseline && !full ? {...packet,...bridgeDelta(baseline,fit),delta:true} : undefined;
   return {...packet,wire,stamp:local._localRevision};
@@ -195,19 +205,56 @@ function bridgeStoredFit(current, merged, id, {followOf = merged.follow?.of, ori
 
 function bridgeRefresh(stored){
   if (S?.id === stored.id && !studioFitBusy(stored.id)){
-    activateFit(Object.assign(blank(),upgrade(stored)),true);
+    activateFit(Object.assign(blank(),upgrade(window.fitLive?.effective(stored) ?? stored)),true);
     renderMain(); showSaved();
   }
   if (!$('#fits').hidden) void listFits().then(renderFits);
 }
 
+async function receiveLiveBridge(item, request, id, current){
+  const {access} = item;
+  if (!access) return {outcome:'blocked',version:null};
+  if (!current?.v || blankFit(current)) return {outcome:'removed',version:await bridgeDigest({id:item.fitId,removed:true})};
+  if (!request.pull && studioFitBusy(id)) return null;
+  const prepared = await prepareBridgeRecord(current);
+  const snapshot = await bridgeWindowsSnapshot(prepared.record,item.fitId);
+  const initial = current.liveFit || emptyLiveJournal();
+  const result = request.pull ? {fit:snapshot,journal:initial} : liveTransition(snapshot,initial,request,access,item.transferId);
+  if (result.blocked) return {outcome:'blocked',version:null};
+  const {fit,journal} = result;
+  const assets = await bridgeReceiveMedia(fit,request.media,prepared.assets,journal.assets);
+  if (!assets) return {outcome:'retry-full',version:null};
+  const changed = journal !== current.liveFit;
+  let stored = current;
+  if (changed){
+    const followOf = fit.follow && (await bridgeWindowsID(fit.follow.of) || fit.follow.of);
+    stored = await changeStoredFit(id,latest => {
+      if (latest?._localRevision !== current._localRevision || !request.pull && studioFitBusy(id)) return null;
+      const next = bridgeStoredFit(latest,fit,id,{followOf,originalImages:prepared.originalImages});
+      return markStudioPending({...next,desktopArchive:false,liveFit:journal,
+        webBridge:{...latest.webBridge,id:item.fitId},updated:Math.max(Date.now(),next.updated)},latest);
+    },assets,{live:true});
+    if (!stored) return null;
+    bridgeRefresh(stored);
+  } else if ((await dbGetMeta(id))?._localRevision !== current._localRevision) return null;
+  const saved = bridgeSnapshot({...stored,photos:fit.photos},item.fitId,fit.follow?.of);
+  const media = await bridgeMedia(saved,new Set(request.known || []),assets);
+  const live = liveJournalView(journal,saved);
+  return {outcome:'stored',version:await bridgeHeadVersion(saved,live),changed,
+    payload:{bridge:2,fit:saved,media,conflicts:[],live,room:access.room,...(result.stale ? {reviewStale:true} : {})}};
+}
+
 async function receiveBridgeFit(item, request){
   const source = item.fitId;
   if (!bridgeFitID.test(source) || !request.pull && request.fit?.id !== source) throw new Error('This transfer belongs to another fit.');
+  if (item.access && (!item.access.author || !item.access.role || request.legacy || !request.pull && item.access.role === 'viewer')){
+    return {outcome:'blocked',version:null};
+  }
   const id = await bridgeWindowsID(source), current = id && await dbGetMeta(id);
   if (!id || current?.studioDeleted || current?.desktopRemoved || request.pull && (!current?.v || blankFit(current))){
     return {outcome:'removed',version:await bridgeDigest({id:source,removed:true})};
   }
+  if (item.access || current?.liveFit) return receiveLiveBridge(item,request,id,current);
   if (!request.pull && studioFitBusy(id)) return null;
   if (request.delta && (!current?.v || !request.base)) return {outcome:'retry-full',version:null};
   const prepared = current?.v ? await prepareBridgeRecord(current) : null;
@@ -264,7 +311,7 @@ async function applyBridgeResult(id,request,payload,version,transfer,continuedFr
   if (studioFitBusy(id)) return false;
   if (transfer && local?.webBridge?.applied === transfer){
     const prepared = await prepareBridgeRecord(local);
-    const unchanged = !payload?.removed && await bridgeDigest(bridgeSnapshot(prepared.record)) === version;
+    const unchanged = !payload?.removed && await bridgeHeadVersion(bridgeSnapshot(prepared.record),local.liveView) === version;
     return {applied:true,stamp:unchanged || payload?.removed ? local._localRevision : null};
   }
   if (payload?.removed){
@@ -274,29 +321,46 @@ async function applyBridgeResult(id,request,payload,version,transfer,continuedFr
     return stored ? {applied:true,stamp:stored._localRevision} : false;
   }
   if (payload?.bridge !== 2 || payload.fit?.id !== id) throw new Error('The main PC reply belongs to another fit.');
-  const {fit:remote,media,conflicts = []} = payload;
-  if (request.pull && await bridgeDigest(remote) !== version) throw new Error('The fit did not match the main PC receipt.');
+  const {fit:remote,media,conflicts = [],live,room} = payload;
+  if (request.pull && await bridgeHeadVersion(remote,live) !== version) throw new Error('The fit did not match the main PC receipt.');
   const decision = local?.bridgeDecision && [transfer,continuedFrom].includes(local.bridgeDecision.transfer) ? local.bridgeDecision.choice : null;
   if (conflicts.length && !decision){ rememberBridgeReview(id,transfer,conflicts); return false; }
   const prepared = local?.v ? await prepareBridgeRecord(local) : null;
-  const {fit,conflicts:later} = prepared
-    ? bridgeMerge(decision || request.pull ? request.base : request.fit,bridgeSnapshot(prepared.record),remote,decision === 'browser')
+  const mine = prepared && bridgeSnapshot(prepared.record);
+  const unresolvedDraft = live && request.pull && mine && !request.base;
+  const {fit,conflicts:later} = mine
+    ? unresolvedDraft ? {fit:mine,conflicts:[]}
+      : bridgeMerge(decision || request.pull ? request.base : request.fit,mine,remote,live || decision === 'browser')
     : {fit:remote,conflicts:[]};
   if (later.length && !decision){ rememberBridgeReview(id,transfer,later); return false; }
   const assets = await bridgeReceiveMedia(fit,media,prepared?.assets);
   if (!assets) return {retryFull:true};
-  const synced = await bridgeDigest(fit) === version;
+  const synced = await bridgeHeadVersion(fit,live) === version;
   const stored = await changeStoredFit(id,current => {
     if (current?.browserRemoved || Boolean(current) !== Boolean(local) ||
         current?._localRevision !== local?._localRevision || studioFitBusy(id)) return null;
     const next = bridgeStoredFit(current,fit,id,{originalImages:prepared?.originalImages});
     delete next.bridgeDecision;
     next.webBridge = {applied:transfer,synced};
+    if (live){
+      next.liveView = live;
+      next.liveRoom = room;
+      if (synced){
+        delete next.liveBaseRevision;
+        delete next.liveSuggest;
+      } else next.liveBaseRevision = current && Object.hasOwn(current,'liveBaseRevision')
+        ? current.liveBaseRevision : current?.liveView?.revision ?? null;
+      if (request.live?.decision && sameFitValue(request.live.decision,current?.liveIntent?.decision) ||
+          request.live?.checkpoint && request.live.checkpoint === current?.liveIntent?.checkpoint){
+        delete next.liveIntent;
+      }
+    }
     return next;
-  },assets);
+  },assets,{live:true});
   if (!stored) return false;
   bridgeReview.delete(id);
   bridgeRefresh(stored);
+  if (payload.reviewStale) document.dispatchEvent(new CustomEvent('fit-live-review-stale',{detail:{id}}));
   return {applied:true,stamp:synced ? stored._localRevision : null};
 }
 
@@ -306,6 +370,7 @@ function bridgeReceiptText(id){
   if (receipt?.state === 'waiting' && main?.online === false) return 'Waiting for the main PC to come online';
   return ({'saved-locally':'Saved in this browser',uploading:'Sending to main PC',waiting:'Waiting for main PC',
     stored:'Stored on main PC','from-main-pc':'Received from main PC','backup-verified':'Backup verified',conflict:'Sync changes need review',
+    blocked:'Changes kept here · live access required',
     removed:'Removed on main PC · browser copy kept'})[receipt?.state] || '';
 }
 function refreshBridgeStatus(){

@@ -459,6 +459,10 @@ body:has(#fits.windows-library:not([hidden])) {
   margin-block-start: 12px;
 }
 
+#fits.windows-library .windows-fit-share svg {
+  flex: none;
+}
+
 #fits.windows-library .windows-fit-secondary {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

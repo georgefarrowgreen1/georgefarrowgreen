@@ -19,9 +19,11 @@ test('main PC shares missing fits with fresh browsers, exchanges edits and revie
  const miniflare = new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("fixture")}}',r2Buckets:['FILES_R2']}));
  try {
   const {fitStudioSync} = await import('../../functions/_fitstudio-sync.js');
+  const {fitStudioLive} = await import('../../functions/_fitstudio-live.js');
   const env = {FITTING_USERS:'Kate:fixture password',FILES_R2:await miniflare.getR2Bucket('FILES_R2')};
+  const signedIn = async req => req.headers.get('Cookie') === '__Host-fit=fixture' ? 'Kate' : null;
   const handle = request => fitStudioSync(request,env,new URL(request.url).pathname.slice('/api/windows-sync/'.length),
-   async req => req.headers.get('Cookie') === '__Host-fit=fixture' ? 'Kate' : null);
+   signedIn);
   const safeStorage = {isAvailable:()=>true,encrypt:text=>Buffer.from(text),decrypt:bytes=>bytes.toString('utf8')};
   let pairing;
   const native = createNativeSync({file:resolve(dir,'pairing'),secureStorage:safeStorage,openExternal:url=>{pairing=url;},
@@ -61,6 +63,12 @@ test('main PC shares missing fits with fresh browsers, exchanges edits and revie
      const headers = {...request.headers(),origin:host,cookie:'__Host-fit=fixture'};
      const method = request.method();
      const response = await handle(new Request(url,{method,headers,body:request.postDataBuffer() || undefined}));
+     return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
+    }
+    if (url.pathname.startsWith('/api/fit-live/')) {
+     const headers = {...request.headers(),origin:host,cookie:'__Host-fit=fixture'};
+     const response = await fitStudioLive(new Request(url,{method:request.method(),headers,body:request.postDataBuffer() || undefined}),
+      env,url.pathname.slice('/api/fit-live/'.length),{signedIn,windowsSessionOf:async()=>null,staffNames:()=>['Kate']});
      return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
     }
     if (url.pathname === '/api/me') return route.fulfill({json:{name:'Kate'}});

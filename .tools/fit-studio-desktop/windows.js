@@ -13,6 +13,7 @@
   const sidebarSync = library ? $('#fits [data-act="windows-web-sync"]') : null;
   const libraryNotice = $('#windows-library-notice');
   const supportsWebSync = typeof desktop.syncInfo === 'function';
+  const supportsLiveFits = typeof desktop.liveFitRequest === 'function';
   const scanKey = 'pr-fitting-windows-scan';
   const scanInterval = 30_000;
   let seen = new Map();
@@ -451,7 +452,7 @@
         bridgeHeads.delete(id); bridgeHeads.add(id);
         continue;
       }
-      const head = {version:await bridgeDigest(snapshot),deleted,
+      const head = {version:await bridgeHeadVersion(snapshot,fit.liveFit),deleted,...(supportsLiveFits ? {live:true} : {}),
         backup:!!(fit.studioSync?.revision && !fit.studioSync.pending && fit.studioSync.workspace === STUDIO_WORKSPACE)};
       const stamp = `${head.version}:${head.backup}`;
       if (generation !== webGeneration) return failed;
@@ -498,6 +499,7 @@
     } finally {
       syncingWeb = false;
       updateControls();
+      window.fitLive?.desktopStatus(web.main === true,web.status === 'connected' && !webOffline);
       if (generation !== webGeneration) void syncWeb();
     }
   }
@@ -729,6 +731,7 @@
       status('The web connection status could not be loaded. Try connecting again.', true, 'web');
     }
     if (web.main) lsSet(bridgeMainCatalog,'1');
+    window.fitLive?.desktopStatus(web.main === true,false);
     ready = true;
     updateControls();
     void syncFolder();
@@ -739,6 +742,9 @@
     }, scanInterval);
     if (supportsWebSync) {
       window.addEventListener('online', () => { void syncWeb(); });
+      if (supportsLiveFits) setInterval(() => {
+        if (web.main && navigator.onLine) void syncWeb();
+      },2500);
       setInterval(() => {
         if (web.status === 'pending' && Date.now() < quickPairCheckUntil && !document.hidden) void syncWeb();
       }, 5_000);

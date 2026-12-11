@@ -220,6 +220,7 @@ const blankFit = r => !r.follow && !r.dfolder && !r.djson && !r.desktopReport &&
 const hasPhoto = p => Boolean(p.src || p.assetId);
 const summary = r => ({id:r.id, updated:r.updated || 0, fit:r.fit, follow:r.follow || null,
   _localRevision:r._localRevision, webBridge:!!r.webBridge,
+  live:!!(r.liveFit || r.liveView), livePending:!!r.livePending, liveIntent:!!r.liveIntent,
   desktopArchive:!!r.desktopArchive, desktopReport:!!r.desktopReport, desktopStamp:r.desktopStamp,
   photoCopies:(r.photos || []).filter(hasPhoto).length,
   dfolder:r.dfolder || null, djson:r.djson || null, dsynced:r.dsynced || 0, pend:(r.photos || []).some(p => hasPhoto(p) && !p.drive), b:blankFit(r),
@@ -264,12 +265,21 @@ function cacheFit(rec){
   if (INDEX) indexRecord(INDEX,rec);
   indexChanged();
   if (DESKTOP) document.dispatchEvent(new CustomEvent('fit-studio-workspace-write', {detail:studioFitSummary(rec)}));
+  window.fitLive?.receipt(rec);
   return rec;
 }
 // Assign the fit, its attachments and its sync revision in one transaction.
-async function changeStoredFit(id, change, assets){
+async function changeStoredFit(id, change, assets, options = {}){
   const result = await fitStore.update(id, current => {
-    const next = change(current);
+    let next = change(current);
+    if (next && !options.live && current?.v){
+      if (DESKTOP && current.liveFit) next = window.fitLive.nativeChange(current,next,options);
+      if (!DESKTOP && window.fitLive?.isShared(id,current) && next.v &&
+          liveChanges(bridgeSnapshot(current),bridgeSnapshot(next)).length){
+        if (!window.fitLive.couldEdit(id)) throw new Error('This fitting is shared with view access.');
+        if (window.fitLive.about(id).suggesting) next.liveSuggest = true;
+      }
+    }
     return next ? {...next, _localRevision:crypto.randomUUID()} : null;
   }, assets);
   return result ? cacheFit(result) : null;
@@ -321,15 +331,17 @@ async function applyStudioFit(result, expected, workspace){
         Boolean(current) !== Boolean(expected)) return null;
     if (current?.studioSync?.workspace && current.studioSync.workspace !== workspace) return null;
     const fit = record.v ? record : current || record;
+    if (current?.liveFit && (!fit.liveFit || fit.liveFit.revision < current.liveFit.revision)) return null;
     const webBridge = (fit.webBridge?.id || current?.webBridge?.id) && {...current?.webBridge,...fit.webBridge};
-    return {...fit, ...(webBridge ? {webBridge,desktopArchive:false} : {}), updated:Math.max(current?.updated || 0, result.at), step:current?.step ?? 0,
+    return {...fit, ...(current?.livePending ? {livePending:current.livePending} : {}), ...(webBridge ? {webBridge,desktopArchive:false} : {}),
+      updated:Math.max(current?.updated || 0, result.at), step:current?.step ?? 0,
       ...(fit.desktopArchive && !webBridge ? {desktopStamp:crypto.randomUUID()} : {}),
       studioDeleted:result.deleted, studioSync:{workspace, revision:result.revision, pending:false,
         at:result.at, conflicts:result.conflicts, stamp:crypto.randomUUID()}};
-  }, assets);
+  }, assets,{live:true});
   if (stored && S?.id === id && !studioFitBusy(id)){
     const step = S.step;
-    activateFit(stored.studioDeleted ? blankDraft() : Object.assign(blank(), upgrade(stored), {step}), !stored.studioDeleted);
+    activateFit(stored.studioDeleted ? blankDraft() : Object.assign(blank(), upgrade(window.fitLive?.effective(stored) ?? stored), {step}), !stored.studioDeleted);
     if (!stored.studioDeleted) lsSet(CUR, id);
     renderMain(); showSaved();
   }
@@ -347,7 +359,10 @@ async function load(){
   if (id && id !== 'sample'){
     try {
       const r = await dbGetMeta(id);
-      if (r?.v && !r.studioDeleted && !r.desktopRemoved && !blankFit(r)) return Object.assign(blank(),upgrade(r));
+      if (r?.v && !r.studioDeleted && !r.desktopRemoved && !blankFit(r)){
+        await window.fitLive?.linkSource(id);
+        if (!window.fitLive?.about(id).restricted) return Object.assign(blank(),upgrade(window.fitLive?.effective(r) ?? r));
+      }
     } catch(_){}
   }
   return blankDraft();
@@ -356,6 +371,7 @@ const photoRecord = ({_comp, _preview, _thumb, ...photo}) => photo;
 const fitSnapshot = fit => structuredClone({...fit, photos:(fit.photos || []).map(photoRecord)});
 const fitFieldsManagedByStorage = new Set(['id','created','updated','step','_localRevision','studioSync',
   'desktopArchive','desktopReport','desktopStamp','desktopMissing','desktopSourceUpdated','desktopRemoved','studioDeleted','webBridge','bridgeDecision',
+  'liveFit','liveView','liveIntent','liveBaseRevision','liveRoom','livePending','liveAssets','liveSuggest',
   'dfolder','dname','dphotos','dfiles','djson','dpdf','dsynced','v','pain','photos']);
 const sessionMetadata = new Set(['sessionEdits']);
 function sameFitValue(a,b){
@@ -448,14 +464,15 @@ function writeNow(useOwnEdits = false){
       const {record:base} = await fitStore.prepare(edit.base);
       const stored = await changeStoredFit(local.id, current => {
         if (current?.studioDeleted || current?.desktopRemoved || current?.browserRemoved || !current && edit.persisted) throw new FitEditConflict(true);
-        const next = current && current._localRevision !== base._localRevision
+        const next = current && !(DESKTOP && current.liveFit) && current._localRevision !== base._localRevision
           ? mergeFitEdits(base,record,current,useOwnEdits) : record;
         return markStudioPending({...next, updated:Math.max(Date.now(),(current?.updated || 0) + 1)},current);
-      },assets);
-      const latest = fitSnapshot(edit.fit), rebased = mergeFitEdits(local,latest,stored,true);
+      },assets,{base});
+      const working = window.fitLive?.effective(stored) ?? stored;
+      const latest = fitSnapshot(edit.fit), rebased = mergeFitEdits(local,latest,working,true);
       Object.assign(edit.fit,rebased);
       for (const key of Object.keys(edit.fit)) if (!(key in rebased)) delete edit.fit[key];
-      edit.base = fitSnapshot(stored);
+      edit.base = fitSnapshot(working);
       edit.persisted = true; edit.saved = version; edit.failure = null;
       if (fitEdit === edit){
         if (MZ) MZ.p = S.photos.find(photo => photo.id === MZ.p.id) || MZ.p;
@@ -464,6 +481,7 @@ function writeNow(useOwnEdits = false){
         if (visibleEditsChanged(latest,rebased)) refreshMergedFit();
         driveSoon(local.id);
         if (!DESKTOP) document.dispatchEvent(new Event('fit-studio-saved'));
+        window.fitLiveUI?.refresh();
       }
       return true;
     } catch(error){
@@ -548,7 +566,20 @@ async function deleteFit(id){
   const rec = await dbGetMeta(id);
   const shared = !DESKTOP && !!rec?.webBridge;
   const main = !DESKTOP && window.fitMainSync?.status();
-  if (DESKTOP && rec?.v && (STUDIO_WORKSPACE || rec.studioSync || rec.webBridge?.id || lsGet(bridgeMainCatalog))){
+  if (DESKTOP && rec?.liveFit){
+    const access = await window.fitLive.getRoom(id);
+    const state = window.fitLive.state(id);
+    if (rec.livePending || !state.main || !state.connected || access?.role !== 'owner'){
+      throw new Error('The fit owner can remove this fit on the connected main PC after its changes sync.');
+    }
+    const removed = await changeStoredFit(id,current => {
+      if (current?._localRevision !== rec._localRevision) return null;
+      const {journal} = liveTransition(bridgeSnapshot(current),current.liveFit,{live:{checkpoint:'Fit archived'}},
+        {author:ME,role:access.role},crypto.randomUUID());
+      return markStudioPending({...current,liveFit:journal,studioDeleted:true},current);
+    },undefined,{live:true});
+    if (!removed) throw new Error('The fitting changed. Review it before removing it.');
+  } else if (DESKTOP && rec?.v && (STUDIO_WORKSPACE || rec.studioSync || rec.webBridge?.id || lsGet(bridgeMainCatalog))){
     await changeStoredFit(id,current => current?.v ? markStudioPending({...current,studioDeleted:true},current) : null);
   } else if (!DESKTOP && id !== 'sample' && (shared || rec?.browserRemoved || main?.id || main?.needsMain)){
     await changeStoredFit(id,() => ({id,browserRemoved:true}));
@@ -702,7 +733,7 @@ const dataToBlob = src => { const i = src.indexOf(','), type = (/^data:([^;,]+)/
 const blobToData = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
 // what goes in fit.json: the fit, its photos without their pictures (those are files of their own)
 const cloudCopy = rec => {
-  const {dsynced, _localRevision, ...copy} = rec;
+  const {dsynced,_localRevision,liveFit,liveView,liveIntent,liveBaseRevision,liveRoom,liveAssets,livePending,...copy} = rec;
   copy.photos = (rec.photos || []).map(({src, assetId, ...photo}) => photoRecord(photo));
   return copy;
 };
@@ -724,6 +755,7 @@ async function keepDriveIds(rec, synced){
 }
 // one fit to the Drive: its folder (named again if the rider's name changed), each photo it hasn't got, then fit.json
 async function drivePush(rec, again){
+  if (window.fitLive?.isShared(rec.id,rec)) return;
   try {
     const root = await ensureRoot(), name = fitFolderName(rec);
     if (!rec.dfolder){ rec.dfolder = (await gjson('drive/v3/files?fields=id', 'POST', {name, mimeType:FOLDER, parents:[root], appProperties:{pfKind:'fitdir', pfFit:rec.id}})).id; rec.dname = name; }
@@ -752,11 +784,13 @@ async function drivePush(rec, again){
 // one fit from the Drive: kept here, with any of its photos already here
 async function drivePull(fileId,id){
   const expected = await dbGetMeta(id);
+  if (window.fitLive?.isShared(id,expected)) return null;
   const fit = await (await gd(`drive/v3/files/${fileId}?alt=media`)).json();
   if (fit?.id !== id || !fit.v) return null;
   return changeStoredFit(id,current => {
     if (busyHere(id) || current?._localRevision !== expected?._localRevision || Boolean(current) !== Boolean(expected) ||
-        current?.studioDeleted || current?.desktopRemoved || current?.browserRemoved || current?.updated >= fit.updated) return null;
+        current?.studioDeleted || current?.desktopRemoved || current?.browserRemoved || current?.updated >= fit.updated ||
+        window.fitLive?.isShared(id,current)) return null;
     const had = new Map((current?.photos || []).map(photo => [photo.id,photo]));
     const photos = (fit.photos || []).map(({src,assetId,...photo}) => {
       const cached = had.get(photo.id);
@@ -859,6 +893,7 @@ const driveSyncAll = () => (!DRIVE.on || !tokenOk()) ? (showSaved(), renderDrive
     }
   }
   for (const l of [...IX.values()]){
+    if (l.live || window.fitLive?.isShared(l.id)) continue;
     const x = remote.get(l.id), changed = !(l.dsynced >= l.updated);
     if (!x && l.dfolder){
       // in the Drive before, not now: deleted on another device (or in the Drive). Changed here since: kept, and sent again
@@ -941,12 +976,13 @@ async function canLeaveFit(){
 }
 async function openFit(rec){
   const request = ++fitNavigation;
-  if (!rec?.v || rec.studioDeleted || rec.desktopRemoved || !await canLeaveFit()) return;
+  if (!rec?.v || rec.studioDeleted || rec.desktopRemoved || window.fitLive?.about(rec.id).restricted || !await canLeaveFit()) return;
   const latest = await dbGetMeta(rec.id);
   if (!latest?.v || latest.studioDeleted || latest.desktopRemoved || request !== fitNavigation) return;
   if (fitHasUnsavedEdits() && !await canLeaveFit()) return;
   if (request !== fitNavigation) return;
-  activateFit(Object.assign(blank(),upgrade(latest)),true);
+  activateFit(Object.assign(blank(),upgrade(window.fitLive?.effective(latest) ?? latest)),true);
+  void window.fitLive?.linkSource(latest.id).then(() => window.fitLiveUI?.refresh()).catch(() => {});
   lsSet(CUR, S.id); $('#fits').hidden = true; renderMain(); window.scrollTo(0, 0); showSaved();
 }
 async function newFit(){
@@ -963,7 +999,7 @@ const FRESH = new Set(['date', 'sessionEdits', 'summary', 'fitNotes', 'since', '
   STAFF_NOTE, ...LEGACY_STAFF_NOTES.map(({key}) => key)]);
 async function startFollowUp(prev){
   const request = ++fitNavigation;
-  if (!prev || !await canLeaveFit()) return;
+  if (!prev || window.fitLive && !window.fitLive.couldEdit(prev.id) || !await canLeaveFit()) return;
   prev = await dbGetMeta(prev.id);
   if (!prev?.v || prev.studioDeleted || prev.desktopRemoved) return;
   await hydrate(prev);
@@ -1102,7 +1138,7 @@ async function followFromHistory(id){
   await startFollowUp(prev);
   if (draft) await deleteFit(draft);
 }
-let webFitsPage = 0, webFitsQuery, updateWebFitsPager;
+let webFitsPage = 0, webFitsQuery, updateWebFitsPager, webSharedFits = false;
 function renderFits(){
   if (DESKTOP && $('#fits').classList.contains('windows-library')){
     document.dispatchEvent(new Event('fit-desktop-library-render'));
@@ -1113,7 +1149,10 @@ function renderFits(){
   const query = search.value.trim().toLowerCase();
   if (query !== webFitsQuery) webFitsPage = 0;
   webFitsQuery = query;
-  const entries = fitListEntries();
+  const entries = fitListEntries().filter(({fit}) => !window.fitLive?.about(fit.id).restricted &&
+    (!webSharedFits || window.fitLive?.sharedWithMe(fit.id)));
+  const filters = $('#fit-live-library-filters');
+  if (filters) filters.hidden = !window.fitLive?.state().supported;
   const rows = query ? entries.filter(entry => entry.search.includes(query)) : entries;
   const focusedRow = active ? rows.findIndex(({fit}) => fit.id === active.dataset.id) : -1;
   webFitsPage = focusedRow >= 0 ? Math.floor(focusedRow / FITS_PER_PAGE) : Math.min(webFitsPage, lastFitsPage(rows.length));
@@ -1132,12 +1171,13 @@ function renderFits(){
       ${!DESKTOP ? `<span class="hint" data-fit-main-id="${esc(f.id)}" hidden></span>` : ''}
       ${state || (DRIVE.on && !f.b) ? `<span class="fr-state">${state ? `<span class="pill ${state.cls}">${esc(state.txt)}</span>` : ''}${DRIVE.on && !f.b ? (f.dsynced >= f.updated && !f.pend ? '<span class="pill g">In Drive</span>' : '<span class="pill n">Not in Drive yet</span>') : ''}</span>` : ''}</div>
       <button type="button" class="btn sm" data-act="fit-follow" data-id="${esc(f.id)}">Start follow-up</button>
+      ${!DESKTOP && window.fitLive?.state(f.id).main ? `<button type="button" class="btn sm" data-act="fit-live-share" data-id="${esc(f.id)}">Share fit</button>` : ''}
       ${open ? '<span class="pill g">Open</span>' : `<button type="button" class="btn sm dark" data-act="fit-open" data-id="${esc(f.id)}">Open</button>`}
       ${DESKTOP && f.desktopArchive
         ? `<div class="fit-copy-actions">${f.desktopReport ? `<button type="button" class="btn sm" data-act="windows-report" data-id="${esc(f.id)}">Save web PDF…</button>` : ''}
           <button type="button" class="btn sm ghost" data-act="windows-delete" data-id="${esc(f.id)}">Delete copy</button></div>`
         : `<button type="button" class="btn sm ghost" data-act="fit-del" data-id="${esc(f.id)}"${localCopy ? ' data-local-copy title="Remove from this browser"' : ''}>${localCopy ? 'Remove' : 'Delete'}</button>`}</div>`;
-  }).join('') : `<p class="hint">${entries.length ? `No fits match “${esc(query)}”.` : 'No fits on this device yet.'}</p>`;
+  }).join('') : `<p class="hint">${entries.length ? `No fits match “${esc(query)}”.` : webSharedFits ? 'No fits have been shared with you yet.' : 'No fits on this device yet.'}</p>`;
   refreshBridgeStatus();
   if (active){
     const replacement = $$('button', list).find(button => button.dataset.id === active.dataset.id && button.dataset.act === active.dataset.act);
@@ -2431,11 +2471,41 @@ function renderMain(){
   showFitThumbnails();
   if (st.id === 'photos') loadFitPhotos();
   refresh(); renderRail(); renderHeader();
+  refreshLiveForm();
+  window.fitLiveUI?.refresh();
   const rail = $('#rail'), cur = $('#rail [aria-current]');
   if (cur && getComputedStyle(rail).flexDirection === 'row') rail.scrollLeft += cur.getBoundingClientRect().left - rail.getBoundingClientRect().left - rail.clientWidth / 2 + cur.clientWidth / 2;
   if (st.id === 'photos') wireDrop();
   JUMPED = null; const jb = $('.jump'); if (jb){ jb.addEventListener('scroll', jumpEdge, {passive:true}); requestAnimationFrame(spy); }
 }
+
+function refreshLiveForm(){
+  if (!S || !window.fitLive) return;
+  const editable = window.fitLive.couldEdit(S.id);
+  const main = $('#main');
+  if (editable){
+    for (const control of $$('[data-live-locked]',main)){
+      control.disabled = false;
+      control.removeAttribute('data-live-locked');
+    }
+  } else for (const control of $$('input, select, textarea, button:not([data-jump])',main)){
+    if (!control.disabled){
+      control.disabled = true;
+      control.setAttribute('data-live-locked','');
+    }
+  }
+}
+
+document.addEventListener('fit-live-status',refreshLiveForm);
+document.addEventListener('fit-live-library',() => { if (!$('#fits').hidden) void listFits().then(renderFits); });
+document.addEventListener('click',event => {
+  const filter = event.target.closest('[data-fit-live-filter]');
+  if (!filter) return;
+  webSharedFits = filter.dataset.fitLiveFilter === 'shared';
+  webFitsPage = 0;
+  for (const button of $$('[data-fit-live-filter]')) button.setAttribute('aria-pressed',String(button === filter));
+  renderFits();
+});
 // the section bar: the chip for the section in view is marked (and kept in view); a fade shows more chips off the edge
 function jumpEdge(){ const jb = $('.jump'); if (!jb) return;
   jb.classList.toggle('more-r', jb.scrollLeft + jb.clientWidth < jb.scrollWidth - 4); jb.classList.toggle('more-l', jb.scrollLeft > 4); }
@@ -2737,7 +2807,7 @@ for (const el of fitOverlays){
   fitDialogChanges.observe(el, {attributes:true, attributeFilter:['hidden']});
 }
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Tab' || !fitModal || $('#fit-device-settings')?.open || $('#fit-main-review').open) return;
+  if (e.key !== 'Tab' || !fitModal || $('dialog[open]')) return;
   const controls = fitControls(fitModal), first = controls[0], last = controls.at(-1);
   if (!first){ e.preventDefault(); fitModal.focus(); }
   else if (!fitModal.contains(document.activeElement) || (e.shiftKey && document.activeElement === first)){ e.preventDefault(); (e.shiftKey ? last : first).focus(); }
@@ -2746,7 +2816,7 @@ document.addEventListener('keydown', e => {
 
 window.addEventListener('resize', () => { jumpEdge(); if (!$('#ov').hidden) fitPages(); if (MZ) layoutMZ(); if (CMP) layoutCmp(); });
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || e.defaultPrevented || $('#fit-device-settings')?.open || $('#fit-main-review').open) return;
+  if (e.key !== 'Escape' || e.defaultPrevented || $('dialog[open]')) return;
   if (!$('#fits').hidden) $('#fits').hidden = true;
   else if (CMP){ $('#cmp').hidden = true; CMP = null; }
   else if (MZ) closeMZ();
@@ -2766,7 +2836,9 @@ document.addEventListener('input', e => { if (e.target.id === 'fits-q') renderFi
   } else try {
     const r = await fetch('api/me', {credentials:'same-origin', cache:'no-store'});
     if (r.status === 401){
-      location.replace('login' + (location.hash.startsWith('#connect-windows=') ? location.hash : ''));
+      const invite = new URL(location.href).searchParams.get('fit');
+      location.replace('login' + (invite && bridgeFitID.test(invite) ? '?fit=' + invite : '') +
+        (location.hash.startsWith('#connect-windows=') ? location.hash : ''));
       return;
     }
     if (r.ok){
@@ -2777,11 +2849,13 @@ document.addEventListener('input', e => { if (e.target.id === 'fits-q') renderFi
   } catch(_){}
   $('#fit-export').hidden = !!DESKTOP;
   $('#who-me').textContent = ME ? `Signed in as ${ME}` : '';
+  window.fitLive?.loadAccess();
   const initial = await load();
   activateFit(initial,lsGet(CUR) === initial.id);
   $('#storage-waiting').hidden = true;
   renderMain();
   void index();
+  window.fitLive?.boot();
   if (!DESKTOP && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   showSaved();
   if (DESKTOP) document.dispatchEvent(new Event('fit-desktop-ready'));
