@@ -16,6 +16,7 @@
   const inspected = new Map();
   const receipts = new Map();
   const skippedPulls = new Set();
+  const requestedPulls = new Set();
   let heads = new Map();
   let headsCheckedAt = 0;
   const retryFits = new Set();
@@ -177,6 +178,7 @@
     if (!main) return mainRequired ? {state:'saved-locally'} : null;
     if (!row || row.target !== main.id) return {state:'saved-locally'};
     const {job,at,version} = row;
+    if (row.noAccess || window.fitLive?.denied(id)) return {state:'blocked',version,at};
     if (row.removed) return {state:'removed',version,at};
     if (job?.request.pull && !summary) return {state:'receiving'};
     const stamp = summary && knownStamp(summary);
@@ -223,6 +225,13 @@
       if (id) retryFits.add(id);
       else retryAll = true;
       schedule();
+    },
+    receive(id){
+      if (!fitID.test(id)) return;
+      skippedPulls.delete(id);
+      requestedPulls.add(id);
+      retryFits.add(id);
+      schedule();
     }
   };
 
@@ -244,7 +253,7 @@
       if (!Array.isArray(page.items)) throw new Error('The main PC sync list was unreadable.');
       for (const item of page.items){
         if (!fitID.test(item.fitId || '') || !headVersion.test(item.version || '')) continue;
-        seen.set(item.fitId,{version:item.version,backup:item.backup === true,deleted:item.deleted === true});
+        seen.set(item.fitId,{version:item.version,backup:item.backup === true,deleted:item.deleted === true,live:item.live === true});
       }
       cursor = page.cursor;
       if (cursor && cursors.has(cursor)) throw new Error('The main PC repeated a sync page.');
@@ -288,20 +297,29 @@
       throw new Error('The fit could not be queued for the main PC.');
     }
     const head = heads.get(row.id);
-    if (!options.full && row.version && row.stamp && row.base && (!head || head.version === row.version) &&
-        !Object.keys(payload.media).length && comparableFit(payload.fit) === comparableFit(row.base)){
+    const same = row.base && comparableFit(payload.fit) === comparableFit(row.base);
+    const command = payload.live?.decision || payload.live?.checkpoint;
+    const room = window.fitLive?.roomFor(row.id);
+    if (room && !command && (same || room.role === 'viewer' && !row.base)){
+      if (head && (!row.live || head.version !== row.version)) return preparePull(row,head,device,true);
+      if (same) return saveReceipt(row,{...row,stamp:stamp || knownStamp(fitSummary)});
+    }
+    if (room?.role === 'viewer') return saveReceipt(row,{...row,noAccess:room.revision});
+    if (!command && !options.full && row.version && row.stamp && same && (!head || head.version === row.version) &&
+        !Object.keys(payload.media).length){
       // Moving between steps or replacing the local save stamp changes no
       // data the main PC needs. Retain the receipt for that same content.
       return saveReceipt(row,{...row,stamp:stamp || knownStamp(fitSummary)});
     }
-    const {fit,base,known} = payload;
-    return queueJob(row,device,wire || payload,{bridge:2,fit,base,known},fit.updated,
+    const {fit,base,known,live} = payload;
+    return queueJob(row,device,wire || payload,{bridge:2,fit,base,known,...(live ? {live} : {})},fit.updated,
       {stamp:stamp || knownStamp(fitSummary),full:options.full});
   }
 
   function canDiscover(id, head, indexed) {
     const row = receipts.get(id);
-    return !head.deleted && !indexed?.has(id) && !skippedPulls.has(id) && (!row?.removed || restoredHead(row,head));
+    return !head.deleted && !window.fitLive?.denied(id) && !indexed?.has(id) && !skippedPulls.has(id) &&
+      (!row?.removed || restoredHead(row,head));
   }
 
   function restoredHead(row, head) {
@@ -311,18 +329,23 @@
   async function preparePull(row, head, device, restoring = false) {
     // A cached summary can disappear while another tab is applying a receipt.
     // Consult the real fit store only for a new pull, including tombstones.
-    const local = await dbGetMeta(row.id);
-    if (local && (!restoring || local.browserRemoved)){
+    let local = await dbGetMeta(row.id);
+    if (requestedPulls.has(row.id) && local?.browserRemoved){
+      local = await changeStoredFit(row.id,current => current?.browserRemoved ? {id:row.id} : null);
+    }
+    if (local?.browserRemoved || local?.v && !restoring){
       skippedPulls.add(row.id);
       return row;
     }
     const payload = {bridge:2,pull:true,known:[]};
-    return queueJob(row,device,payload,{...payload,base:row.base || null},Math.max(1,Date.now()),{stamp:head.version,full:true});
+    const next = await queueJob(row,device,payload,{...payload,base:row.base || null},Math.max(1,Date.now()),{stamp:head.version,full:true});
+    if (next.job) requestedPulls.delete(row.id);
+    return next;
   }
 
   async function acknowledgeResult(job) {
     try { await request(`result/${routeFor(job)}manifest`,{method:'DELETE'}); }
-    catch(error){ if (error.status !== 404) throw error; }
+    catch(error){ if (![403,404].includes(error.status)) throw error; }
   }
 
   async function cleanResults(row) {
@@ -378,6 +401,12 @@
       throw new Error('The main PC returned an invalid receipt.');
     }
     const cleanup = {target:job.target,fitId:job.fitId,revision:job.revision,transferId:job.transferId};
+    if (result.outcome === 'blocked' && result.version === null && result.count === 0){
+      const noAccess = window.fitLive?.roomFor(row.id)?.revision || true;
+      const next = await saveReceipt(row,{...row,job:null,noAccess,cleanup:[cleanup]});
+      if (next?.cleanup) await cleanResults(next);
+      return;
+    }
     if (result.outcome === 'retry-full'){
       await saveReceipt(row,{...row,job:null,cleanup:[cleanup],stamp:null,forceFull:true,blocked:job.full ? job.stamp : null});
       if (!job.full) again = true;
@@ -412,7 +441,7 @@
     if (!(applied === true || applied?.applied)) return;
     const next = await saveReceipt(latest,{...latest,job:null,cleanup:[...(latest.retired || []),cleanup],retired:null,base:payload.fit || row.base,
       stamp:applied === true ? job.stamp : applied.stamp,
-      version:result.version,at:Date.now(),forceFull:false,blocked:null,continuedFrom:null,removed,
+      version:result.version,at:Date.now(),forceFull:false,blocked:null,noAccess:null,continuedFrom:null,removed,live:!!payload.live,
       receivedFromMain:!removed && (job.request.pull || row.receivedFromMain)});
     if (replyCache?.id === job.transferId) replyCache = null;
     if (next?.cleanup?.at(-1)?.transferId === job.transferId) await cleanResults(next);
@@ -434,7 +463,7 @@
         if (!bytes) return;
         await putPart(path+part,new Uint8Array(bytes));
       }
-      await putJSON(path+'manifest',{count:job.count,wrappedKey:job.wrappedKey});
+      await putJSON(path+'manifest',{count:job.count,wrappedKey:job.wrappedKey,...(job.request.pull ? {pull:true} : {})});
       again = true;
     }
     if (job.phase !== 'waiting') await saveReceipt(row,{...row,job:{...job,phase:'waiting'}});
@@ -463,18 +492,29 @@
             row = await retargetReceipt(row,device);
           }
           if (row.cleanup) row = await cleanResults(row);
-          const head = heads.get(row.id);
+          const {room,head:stateHead,restricted} = window.fitLive?.about(row.id) || {};
+          const head = room && stateHead?.version ? stateHead : heads.get(row.id);
+          if (restricted) continue;
+          if (row.noAccess){
+            if (!retried && (!room || row.noAccess === room.revision)) continue;
+            row = await saveReceipt(row,{...row,noAccess:null});
+          }
           if (row.removed){
             if (!row.job && slots > 0 && restoredHead(row,head)){
               row = await preparePull(row,head,device,true);
               if (row.job) slots--;
             }
-          } else if (!row.job && (row.stamp !== knownStamp(fit) || head?.version && head.version !== row.version) &&
+          } else if (!row.job && (fit.liveIntent || room && !row.live || row.stamp !== knownStamp(fit) ||
+              head?.version && head.version !== row.version) &&
               (retried || row.blocked !== knownStamp(fit))){
             row = await prepareJob(row,fit,device);
           }
           if (row.job?.target === device.id) await advanceJob(row);
         } catch(error){
+          if (error.status === 403 && window.fitLive?.isShared(fit.id,fit)){
+            await saveReceipt(row,{...row,job:null,noAccess:window.fitLive.roomFor(row.id)?.revision || true});
+            continue;
+          }
           failed = true;
           if (error.connectionLost || error.status >= 500 || error.status === 401){ disconnected = true; break; }
         }
@@ -646,6 +686,9 @@
     } catch(_){}
   });
   setInterval(() => { if (!document.hidden) schedule(); }, 30000);
+  setInterval(() => {
+    if (!running && !document.hidden && S && window.fitLive?.about(S.id).room) schedule();
+  }, 1800);
   try {
     const saved = JSON.parse(lsGet(mainKey) || 'null');
     main = saved?.main || null;

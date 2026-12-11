@@ -69,6 +69,11 @@
       <p id="windows-fit-bike" class="hint"></p>
       <div class="windows-fit-actions">
         <button class="btn sm primary" type="button" data-act="fit-open">Resume fit <span aria-hidden="true">→</span></button>
+        <button class="btn sm windows-fit-share" type="button" data-act="fit-live-share" aria-haspopup="dialog" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <circle cx="9" cy="8" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-14a3 3 0 0 1 0 6m4 8v-2a4 4 0 0 0-3-4"/>
+          </svg> Share fit
+        </button>
         <div class="windows-fit-secondary">
           <button class="btn sm" type="button" data-act="fit-follow">Start follow-up</button>
           <button class="btn sm windows-fit-more" type="button" aria-label="More fit actions" aria-controls="windows-fit-more-actions" aria-expanded="false">···</button>
@@ -135,6 +140,7 @@
 
   const filterOptions = [
     ['all', 'All fits'],
+    ['shared', 'Shared with me'],
     ['follow', 'Follow-ups'],
     ['web', 'Web copies'],
     ['local', 'Windows fits']
@@ -144,10 +150,13 @@
     `<button type="button" class="windows-library-filter" data-filter="${key}" aria-pressed="${key === 'all'}">${label}<span class="windows-library-filter-count" aria-hidden="true"></span></button>`
   ).join('');
   const filters = $$('button', filterList);
+  const sharedFilter = $('.windows-library-filter[data-filter="shared"]', filterList);
+  sharedFilter.hidden = true;
   const sort = $('#windows-fit-sort');
   const details = $('.windows-library-details', body);
   const preview = $('.windows-fit-preview', details);
   const openFitButton = $('[data-act="fit-open"]', preview);
+  const shareButton = $('[data-act="fit-live-share"]', preview);
   const startFollowButton = $('[data-act="fit-follow"]', preview);
   const more = $('.windows-fit-more', preview);
   const actions = $('#windows-fit-more-actions');
@@ -169,9 +178,11 @@
   let detailStep;
   let detailTimer;
   let detailRequest = 0;
+  const shareSources = new Map();
+  let linkingSources;
 
   const nameOrder = new Intl.Collator('en-GB', {sensitivity:'base'});
-  const source = f => f.webBridge ? 'Shared fit' : f.desktopArchive ? 'Web copy' : 'Windows fit';
+  const source = f => libraryIndex?.access.has(f.id) || f.webBridge ? 'Shared fit' : f.desktopArchive ? 'Web copy' : 'Windows fit';
   const badge = state => state ? `<span class="pill ${state.cls}">${esc(state.txt)}</span>` : '<span class="hint">—</span>';
   const isCurrent = f => S?.id === f.id && (!f.desktopArchive || f.desktopStamp === S.desktopStamp);
   const isToday = date => date.toDateString() === new Date().toDateString();
@@ -194,24 +205,74 @@
     lastSaved.textContent = isToday(date) ? `Today at ${hhmm(date)}` : dateTime.format(date);
   }
 
-  function matchesFilter(entry, key) {
+  function matchesFilter(entry, key, access = libraryIndex?.access) {
+    if (key === 'shared') return access?.get(entry.fit.id) === 'invited';
     if (key === 'web') return Boolean(entry.fit.desktopArchive);
     if (key === 'local') return !entry.fit.desktopArchive;
     if (key === 'follow') return Boolean(entry.fit.follow || entry.state?.cls === 'y' || entry.state?.cls === 'r');
     return true;
   }
 
+  const sharingAvailable = () => Boolean(window.fitLive?.state(null).supported);
+
+  function linkSharingSources(all) {
+    const live = window.fitLive;
+    if (!sharingAvailable() || linkingSources || typeof live?.linkSource !== 'function') return;
+    const missing = all.filter(({fit}) => !shareSources.has(fit.id));
+    if (!missing.length) return;
+    linkingSources = Promise.all(missing.map(async ({fit}) => {
+      shareSources.set(fit.id, await live.linkSource(fit.id).catch(() => null));
+    })).finally(() => {
+      linkingSources = null;
+      refreshLiveLibrary();
+    });
+  }
+
+  function refreshIndex(all, force = false) {
+    if (!force && libraryIndex?.source === all) return false;
+    linkSharingSources(all);
+    const live = window.fitLive;
+    const access = new Map();
+    for (const {fit} of all) {
+      const id = shareSources.get(fit.id);
+      if (!id) continue;
+      if (live?.denied(id)) access.set(fit.id, 'restricted');
+      else if (live?.sharedWithMe(fit.id)) access.set(fit.id, 'invited');
+      else if (live?.roomFor?.(id)) access.set(fit.id, 'owner');
+    }
+    if (libraryIndex?.source === all && access.size === libraryIndex.access.size &&
+        [...access].every(([id, value]) => libraryIndex.access.get(id) === value)) return false;
+    const visible = all.filter(({fit}) => access.get(fit.id) !== 'restricted');
+    const counts = Object.fromEntries(filterOptions.map(([key]) => [key, visible.filter(row => matchesFilter(row, key, access)).length]));
+    libraryIndex = {source:all, visible, counts, access};
+    return true;
+  }
+
   function sortedEntries() {
-    const all = fitListEntries();
-    if (libraryIndex?.source !== all) {
-      const counts = Object.fromEntries(filterOptions.map(([key]) => [key, all.filter(row => matchesFilter(row, key)).length]));
-      libraryIndex = {source:all, counts};
-    }
+    refreshIndex(fitListEntries());
+    const {visible} = libraryIndex;
     if (sort.value === 'name') {
-      return libraryIndex.byName ||= [...all].sort((a, b) => nameOrder.compare(a.name, b.name));
+      return libraryIndex.byName ||= [...visible].sort((a, b) => nameOrder.compare(a.name, b.name));
     }
-    return libraryIndex.byDate ||= [...all].sort((a, b) =>
+    return libraryIndex.byDate ||= [...visible].sort((a, b) =>
       (b.timestamp || b.fit.updated || 0) - (a.timestamp || a.fit.updated || 0) || (b.fit.updated || 0) - (a.fit.updated || 0));
+  }
+
+  function refreshSharingControls(fit) {
+    const available = sharingAvailable();
+    sharedFilter.hidden = !available && filter !== 'shared';
+    shareButton.hidden = !available || !fit || fit.desktopArchive && !libraryIndex?.access.has(fit.id);
+    if (fit) shareButton.dataset.id = fit.id;
+    else delete shareButton.dataset.id;
+  }
+
+  function refreshLiveLibrary() {
+    if (library.hidden) {
+      libraryIndex = undefined;
+      return;
+    }
+    if (refreshIndex(fitListEntries(), true)) renderLibrary();
+    else refreshSharingControls(entries.find(({fit}) => fit.id === selectedID)?.fit);
   }
 
   function setMore(open) {
@@ -266,6 +327,7 @@
 
   function renderDetails(entry) {
     if (!entry) {
+      refreshSharingControls();
       details.hidden = true;
       previewID = null;
       detailFit = undefined;
@@ -276,6 +338,7 @@
     }
     const {fit, name, type, date, state} = entry;
     details.hidden = false;
+    refreshSharingControls(fit);
     if (previewID !== fit.id) {
       previewID = fit.id;
       const deleteButton = document.createElement('button');
@@ -312,7 +375,7 @@
   function rowsHTML() {
     if (!entries.length) {
       const message = search.value.trim() ? 'No fits match your search.' :
-        filter === 'all' ? 'No fits on this device yet.' : 'No fits in this view yet.';
+        filter === 'all' ? 'No fits on this device yet.' : filter === 'shared' ? 'No fits have been shared with you yet.' : 'No fits in this view yet.';
       return `<p class="hint windows-library-empty">${message}</p>`;
     }
     const start = page * FITS_PER_PAGE;
@@ -440,6 +503,7 @@
     more.focus({preventScroll:true});
   });
   document.addEventListener('fit-desktop-library-render', renderLibrary);
+  document.addEventListener('fit-live-status', refreshLiveLibrary);
 
   const studioStatus = $('#windows-library-studio', body);
   const studioTitle = $('#windows-library-studio-title', studioStatus);

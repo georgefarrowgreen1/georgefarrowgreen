@@ -63,8 +63,8 @@ jobs:
       - name: Fit Studio storage and main PC sync in Chromium and WebKit
         working-directory: georgefarrowgreen
         run: |
-          node --test --test-concurrency=1 .tools/tests/fitting-storage.test.cjs .tools/tests/fitting-main-outbox.test.cjs .tools/tests/fitting-main-sync.test.cjs
-          FITTING_BROWSER=webkit node --test --test-concurrency=1 .tools/tests/fitting-storage.test.cjs .tools/tests/fitting-main-outbox.test.cjs .tools/tests/fitting-main-sync.test.cjs
+          node --test --test-concurrency=1 .tools/tests/fitting-storage.test.cjs .tools/tests/fitting-main-outbox.test.cjs .tools/tests/fitting-main-sync.test.cjs .tools/tests/fitting-live-collaboration.test.cjs
+          FITTING_BROWSER=webkit node --test --test-concurrency=1 .tools/tests/fitting-storage.test.cjs .tools/tests/fitting-main-outbox.test.cjs .tools/tests/fitting-main-sync.test.cjs .tools/tests/fitting-live-collaboration.test.cjs
       - name: Fitness calendar, route checkpoints, workout review and time trial pacing
         working-directory: georgefarrowgreen
         run: |

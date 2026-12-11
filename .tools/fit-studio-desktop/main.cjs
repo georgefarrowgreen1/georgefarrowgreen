@@ -2,7 +2,7 @@ const { app, autoUpdater, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net
 const { readFile, rename, rm, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { scanLibrary, readLibraryFit, validateBackupFit } = require('./library.cjs');
-const { createNativeSync } = require('./native-sync.cjs');
+const { createNativeSync, createNativeLiveRequest } = require('./native-sync.cjs');
 const { createWindowsSession } = require('./windows-session.cjs');
 const { openWindowsUpdates } = require('./windows-updates.cjs');
 const { createStudioRelay } = require('./studio-relay.cjs');
@@ -22,7 +22,7 @@ const contentTypes = {
   '.png': 'image/png',
   '.woff2': 'font/woff2'
 };
-const assets = /^\/(?:index\.html|fit-storage\.js|fit-main-sync\.js|app\.js|styles\.css|logo\.png|icon-512\.png|fonts\/[a-z0-9-]+\.woff2|vendor\/(?:html2canvas\.min|jspdf\.umd\.min)\.js)$/;
+const assets = /^\/(?:index\.html|fit-storage\.js|fit-main-sync\.js|fit-live(?:-core|-ui)?\.js|fit-live\.css|app\.js|styles\.css|logo\.png|icon-512\.png|fonts\/[a-z0-9-]+\.woff2|vendor\/(?:html2canvas\.min|jspdf\.umd\.min)\.js)$/;
 const signInAssets = /^\/(?:login\.html|login\.js|styles\.css|logo\.png|icon-512\.png|fonts\/[a-z0-9-]+\.woff2)$/;
 const desktopAssets = /^\/(?:windows\.js|windows-(?:library|workspace)\.(?:js|css)|studio-sync(?:-ui)?\.js|studio-sync\.css)$/;
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
@@ -192,6 +192,7 @@ function registerActions() {
     return session.signIn(name, password);
   });
   handle('session-info', () => ({name: session?.name() || ''}));
+  handle('live-fit-request', createNativeLiveRequest({sessionToken: () => session?.token(), fetch: request}));
   handle('sign-out', async () => {
     if (!session || !await flush()) return {error: 'Save your changes before signing out.'};
     await session.signOut();
@@ -245,7 +246,11 @@ function registerActions() {
     if (isWindows) app.setLoginItemSettings({openAtLogin: enabled, ...loginOptions()});
     return libraryInfo();
   });
-  handle('open-web', () => shell.openExternal(WEB));
+  handle('open-web', fitId => {
+    const url = new URL(WEB);
+    if (typeof fitId === 'string' && /^[a-zA-Z0-9_-]{1,92}$/.test(fitId)) url.searchParams.set('fit', fitId);
+    return shell.openExternal(url.href);
+  });
   ipcMain.on('studio:flush-ready', event => { if (fromPage(event, 'local', '/index.html')) flushReady = true; });
   ipcMain.on('studio:flushed', (event, id, saved) => {
     if (fromPage(event, 'local', '/index.html')) pendingFlushes.get(id)?.(saved === true);

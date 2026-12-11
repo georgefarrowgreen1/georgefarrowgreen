@@ -22,7 +22,10 @@ form.addEventListener('submit', async (e) => {
     } else {
       const r = await fetch('api/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:name.value.trim(), password:pass.value}), credentials:'same-origin'});
       if (r.ok){
-        location.replace('./' + (location.hash.startsWith('#connect-windows=') ? location.hash : ''));
+        const target = new URL('./', location.href), fit = new URL(location.href).searchParams.get('fit');
+        if (fit && /^[A-Za-z0-9_-]{1,96}$/.test(fit)) target.searchParams.set('fit', fit);
+        if (location.hash.startsWith('#connect-windows=')) target.hash = location.hash;
+        location.replace(target.href);
         return;
       }
       try { error = (await r.json()).error; } catch (_) {}

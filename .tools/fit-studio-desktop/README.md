@@ -33,6 +33,15 @@ The browser shows **Saved in this browser**, **Waiting for main PC**, **Stored o
 
 Each transfer is encrypted for the receiving PC. The relay holds completed uploads while the PC is offline and clears their bytes after saving. To replace the main PC, restore Studio Sync, pair the replacement, and select it as the main PC. Open each browser again to send any changes that were still waiting. Changing the studio sign-in configuration requires pairing the app again.
 
+## Work on a fit together
+
+1. Update the designated main PC to Fit Studio 1.7.0 and leave the app running or in the system tray. Open a saved fit, or select it in **Fits**, then choose **Share fit**.
+2. Invite a fitter by their studio sign-in name. **Can edit** can save values and review suggestions. **Can suggest** saves proposals for an editor to review. **Can view** gives read access. Share the fit link or have the fitter open **Fits → Shared with me** in their signed-in browser.
+3. Each device can work on a different step. The live bar shows who is present and where changes are saved. Edits are checked against each field’s revision when they reach the main PC. Changes to different fields can merge. A competing change stays available under **Review change** alongside the current value.
+4. Open **History** to name a checkpoint, restore that version, or restore values from an earlier change. A restore creates a new revision. Studio Sync backs up confirmed values, review decisions and history, including retained attachments. Pending edits stay on the device where they were written and sync when the main PC is available again.
+
+Live editing runs on the main PC and in signed-in browsers. On another Windows PC, use **Open in browser** from a shared fit to edit it.
+
 ## Drive and backups
 
 1. In the web app, open **Fits** and connect the studio’s Google Drive account.

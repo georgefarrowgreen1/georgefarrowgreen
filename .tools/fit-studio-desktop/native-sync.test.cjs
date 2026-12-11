@@ -4,7 +4,7 @@ const {mkdtemp, readFile, rm} = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
-const {createNativeSync} = require('./native-sync.cjs');
+const {createNativeSync, createNativeLiveRequest} = require('./native-sync.cjs');
 
 const url = 'https://fitting.georgefarrowgreen.com';
 const api = '/api/windows-sync/';
@@ -40,6 +40,8 @@ async function nativeFixture(t) {
   let main = false;
   let interrupted = false;
   let result = null;
+  let liveRevision;
+  let liveEpoch;
   const receipts = [];
   const heads = [];
   const attempts = new Map();
@@ -54,6 +56,7 @@ async function nativeFixture(t) {
       if (offline) throw new Error('Socket unavailable');
       if (target.pathname === api + 'inbox') {
         if (target.searchParams.has('cursor')) assert.equal(target.searchParams.get('cursor'), 'continuation+opaque=');
+        assert.equal(target.searchParams.get('live'), '1');
         return inbox ? Response.json({...inbox, ...(main ? {main: true} : {})}) : new Response(null, {status: 404});
       }
       if (target.pathname === api + 'devices') {
@@ -77,6 +80,9 @@ async function nativeFixture(t) {
       if (target.pathname.startsWith(resultPath)) {
         assert.equal(main, true);
         assert.equal(options.method, 'PUT');
+        assert.equal(target.searchParams.get('live'), '1');
+        assert.equal(options.headers['X-Fit-Live-Revision'], inbox.items[0].access?.room.revision);
+        assert.equal(options.headers['X-Fit-Live-Epoch'], inbox.items[0].access?.epoch);
         const attempt = options.headers['X-Fit-Result-Attempt'];
         assert.match(attempt, /^[a-f\d]{32}$/);
         const parts = attempts.get(attempt) || [];
@@ -99,6 +105,7 @@ async function nativeFixture(t) {
       }
       const base = api + `transfer/${id}/${fit.id}/${fit.updated}/direct-upload/`;
       assert.ok(target.pathname.startsWith(base));
+      assert.equal(target.searchParams.get('live'), '1');
       const part = target.pathname.slice(base.length);
       if (part === 'manifest') {
         assert.equal(options.method, 'DELETE');
@@ -108,10 +115,13 @@ async function nativeFixture(t) {
       assert.equal(options.method, 'GET');
       assert.match(part, /^(0|[1-9]\d*)$/);
       assert.ok(relayParts[Number(part)]);
-      return new Response(relayParts[Number(part)]);
+      return new Response(relayParts[Number(part)], {
+        headers: {...(liveRevision ? {'X-Fit-Live-Revision':liveRevision} : {}),
+          ...(liveEpoch ? {'X-Fit-Live-Epoch':liveEpoch} : {})}
+      });
     }
   });
-  function offer(payload, {tamper = false} = {}) {
+  function offer(payload, {tamper = false, access, headerRevision = access?.room.revision, headerEpoch = access?.epoch} = {}) {
     const publicBytes = Buffer.from(new URL(openURL).hash.split('.')[1], 'base64url');
     const publicKey = createPublicKey({key: publicBytes, type: 'spki', format: 'der'});
     aes = randomBytes(32);
@@ -123,7 +133,10 @@ async function nativeFixture(t) {
     const partBytes = 4 * 1024 * 1024;
     const chunks = seam ? [data.subarray(0, seam)] : [];
     for (let start = seam; start < data.length; start += partBytes) chunks.push(data.subarray(start, start + partBytes));
-    const item = {fitId: fit.id, revision: String(fit.updated), transferId: 'direct-upload', wrappedKey, count: chunks.length};
+    const item = {fitId: fit.id, revision: String(fit.updated), transferId: 'direct-upload', wrappedKey, count: chunks.length,
+      ...(access ? {access} : {})};
+    liveRevision = headerRevision;
+    liveEpoch = headerEpoch;
     relayParts = chunks.map((part, index) => {
       const iv = randomBytes(12);
       const cipher = createCipheriv('aes-256-gcm', aes, iv);
@@ -275,9 +288,10 @@ test('main PC accepts a read-only discovery request and can publish a deletion',
   await app.finishSyncedFit(item, {outcome: 'stored', version, payload});
   assert.deepEqual(JSON.parse(f.resultOf(item)), payload);
   await app.publishSyncHead(fit.id, {version, backup: false, deleted: false});
-  await app.publishSyncHead(fit.id, {version, backup: true, deleted: true});
-  assert.deepEqual(f.heads, [{version, backup: false}, {version, backup: true, deleted: true}]);
+  await app.publishSyncHead(fit.id, {version, backup: true, deleted: true, live: true});
+  assert.deepEqual(f.heads, [{version, backup: false}, {version, backup: true, deleted: true, live: true}]);
   assert.throws(() => app.publishSyncHead(fit.id, {version, backup: true, deleted: 'true'}), /could not be verified/);
+  assert.throws(() => app.publishSyncHead(fit.id, {version, backup: true, live: 'true'}), /could not be verified/);
 });
 
 test('discovery packets reject mutable fields and oversized or invalid asset inventories', async t => {
@@ -293,4 +307,139 @@ test('discovery packets reject mutable fields and oversized or invalid asset inv
     await assert.rejects(app.receiveSyncedFit(item), /could not be verified/);
   }
   assert.equal(f.attempts.size, 0);
+});
+
+const memberAccess = {
+  author: 'Kate', role: 'suggest', epoch:'298263b4-8772-445b-878e-c46d1bdc43e7', room: {
+    id: fit.id, owner: 'Matt', revision: 'ed4b8213-c942-4cfa-bfd4-1551cc27d466', role: 'suggest',
+    members: [{name:'Kate', role:'suggest'}]
+  }
+};
+
+test('shared fit access stays bound to the verified inbox and current relay revision', async t => {
+  const f = await nativeFixture(t);
+  const desktop = f.makeApp();
+  await desktop.connectSync();
+  const payload = {bridge: 2, fit, base: fit, media: {}, known: [],
+    live:{baseRevision:12, suggest:true, decision:{id:'entry-42', choice:'restore', revision:11}, checkpoint:'After the second ride'}};
+  let item = f.offer(payload, {access:memberAccess});
+  const forged = {...item, access:{author:'Matt', role:'owner', room:{...memberAccess.room, role:'owner'}}};
+  await desktop.syncInbox();
+  await assert.rejects(desktop.receiveSyncedFit(item), /could not be verified/);
+  await desktop.setMainSync(true);
+  assert.deepEqual((await desktop.syncInbox()).items[0].access, memberAccess);
+  await assert.rejects(desktop.receiveSyncedFit(forged), /could not be verified/);
+  const {access: omitted, ...unscoped} = item;
+  assert.equal(omitted.author, 'Kate');
+  await assert.rejects(desktop.receiveSyncedFit(unscoped), /could not be verified/);
+  assert.deepEqual((await desktop.receiveSyncedFit(item)).live, payload.live);
+
+  item = f.offer(payload, {access:memberAccess, headerRevision:'c8fc4510-c942-4cfa-bfd4-1551cc27d466'});
+  await desktop.syncInbox();
+  await assert.rejects(desktop.receiveSyncedFit(item), /could not be verified/);
+  item = f.offer(payload, {access:memberAccess, headerEpoch:'df4b8213-c942-4cfa-bfd4-1551cc27d466'});
+  await desktop.syncInbox();
+  await assert.rejects(desktop.receiveSyncedFit(item), /could not be verified/);
+
+  f.offer(payload, {access:{...memberAccess, role:'editor', room:{...memberAccess.room, role:'editor'}}});
+  await assert.rejects(desktop.syncInbox(), /could not be verified/);
+});
+
+test('invalid collaboration edits and legacy shared snapshots cannot reach normal fit merging', async t => {
+  const f = await nativeFixture(t);
+  const desktop = f.makeApp();
+  await desktop.connectSync();
+  f.offer(fit);
+  await desktop.syncInbox();
+  await desktop.setMainSync(true);
+  const request = {bridge: 2, fit, base: fit, media: {}, known: []};
+  const badEdits = [
+    {}, {baseRevision: -1}, {baseRevision: 2, author: 'Matt'}, {baseRevision: null, suggest: 'yes'},
+    {baseRevision: 1, decision: {id:'entry-42', choice:'replace', revision:0}},
+    {baseRevision: 1, decision: {id:'entry-42', choice:'restore', revision:-1}},
+    {baseRevision: 1, checkpoint: 'x'.repeat(97)}
+  ];
+  for (const live of badEdits) {
+    const item = f.offer({...request, live}, {access: memberAccess});
+    await desktop.syncInbox();
+    await assert.rejects(desktop.receiveSyncedFit(item), /could not be verified/);
+  }
+  const noAccess = {...memberAccess, author:null, role:null, room:{...memberAccess.room, role:null}};
+  const item = f.offer(fit, {access:noAccess});
+  await desktop.syncInbox();
+  const legacy = await desktop.receiveSyncedFit(item);
+  assert.equal(legacy.bridge, 2);
+  assert.equal(legacy.legacy, true);
+  assert.equal(legacy.fit.id, fit.id);
+  await assert.rejects(desktop.acknowledgeSyncedFit(item), /Receive the fit/);
+  await assert.rejects(desktop.finishSyncedFit(item, {outcome:'stored', version:'7'.repeat(32),
+    payload:{bridge:2, fit, media:{}, conflicts:[]}}), /could not be verified/);
+  await desktop.finishSyncedFit(item, {outcome:'blocked', version:null});
+  assert.deepEqual(f.result().receipt, {outcome:'blocked', count:0, version:null});
+  assert.equal(f.receipts.length, 0);
+});
+
+test('a viewer’s decrypted write can be blocked while a read-only pull returns the fit', async t => {
+  const f = await nativeFixture(t);
+  const desktop = f.makeApp();
+  await desktop.connectSync();
+  const viewer = {...memberAccess, role:'viewer',
+    room:{...memberAccess.room, role:'viewer', members:[{name:'Kate', role:'viewer'}]}};
+  const version = '6'.repeat(32);
+  const stored = {outcome:'stored', version, payload:{bridge:2, fit, media:{}, conflicts:[]}};
+  let item = f.offer({bridge:2, fit, base:fit, media:{}, known:[], live:{baseRevision:1}}, {access:viewer});
+  await desktop.syncInbox();
+  await desktop.setMainSync(true);
+  await desktop.receiveSyncedFit(item);
+  await assert.rejects(desktop.finishSyncedFit(item, stored), /could not be verified/);
+  await desktop.finishSyncedFit(item, {outcome:'blocked', version:null});
+
+  const pull = {bridge:2, pull:true, known:[]};
+  item = f.offer(pull, {access:viewer});
+  await desktop.syncInbox();
+  assert.deepEqual(await desktop.receiveSyncedFit(item), pull);
+  await desktop.finishSyncedFit(item, stored);
+  assert.deepEqual(JSON.parse(f.resultOf(item)), stored.payload);
+});
+
+test('desktop live requests use the native session and fixed Fit Studio routes', async () => {
+  let active = 'signed.windows.session';
+  const sent = [];
+  const request = createNativeLiveRequest({
+    sessionToken: () => active,
+    fetch: async (address, options) => {
+      sent.push({address, options});
+      if (address.endsWith('/presence/rider-42')) {
+        active = 'new.windows.session';
+        return Response.json({ok:true});
+      }
+      return Response.json({error:'The room changed.'}, {status:409});
+    }
+  });
+  for (const [path, options] of [
+    ['rooms', {method:'POST', body:{}}],
+    ['presence/rider-42'],
+    ['room/rider-42', {headers:{}}],
+    ['room/rider-42?raw=true'],
+    ['/room/rider-42'],
+    ['room/../../windows-session'],
+    ['room/rider-42', {method:'PUT', body:'{}'}]
+  ]) {
+    assert.equal((await request(path, options)).status, 400);
+  }
+  assert.equal((await request('room/rider-42', {method:'PUT', body:{member:'x'.repeat(17000)}})).status, 413);
+  assert.equal(sent.length, 0);
+  const body = {revision:null, members:[{name:'Kate', role:'suggest'}]};
+  assert.deepEqual(await request('room/rider-42', {method:'PUT', body}), {status:409, body:{error:'The room changed.'}});
+  assert.equal(sent[0].address, url + '/api/fit-live/room/rider-42');
+  const {options} = sent[0];
+  assert.equal(options.credentials, 'omit');
+  assert.equal(options.redirect, 'error');
+  assert.deepEqual(options.headers, {Authorization:'Bearer signed.windows.session', 'Content-Type':'application/json'});
+  assert.deepEqual(JSON.parse(options.body), body);
+  const presence = await request('presence/rider-42', {method:'PUT', body:{step:1, deviceId:'desk-42'}});
+  assert.equal(presence.status, 401);
+  active = null;
+  assert.equal((await request('staff')).status, 401);
+  assert.equal(sent.length, 2);
 });

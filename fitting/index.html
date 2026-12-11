@@ -19,8 +19,12 @@
 <link rel="preload" href="fonts/barlow-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/barlow-condensed-800i.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="fit-live.css">
 <script src="fit-storage.js" defer></script>
 <script src="fit-main-sync.js" defer></script>
+<script src="fit-live-core.js" defer></script>
+<script src="fit-live.js" defer></script>
+<script src="fit-live-ui.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -29,6 +33,7 @@
     <img src="logo.png" alt="Pedal Revolution Precision Fit" width="358" height="122">
     <div class="who"><b id="hd-name">New fit</b><span id="hd-sub"></span></div>
     <span class="saved" id="saved"></span>
+    <div data-fit-live-tools hidden></div>
     <button class="btn" type="button" id="btn-fits" data-act="fits" aria-label="Fits on this device">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
       <span>Fits</span></button>
@@ -36,6 +41,8 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>
       <span>Report</span></button>
   </div>
+  <div data-fit-live-status hidden></div>
+  <p class="fit-storage-notice" id="fit-live-join" role="status" hidden></p>
   <div id="fit-main-receipt" class="fit-main-receipt" hidden>
     <span data-fit-main-status role="status"></span>
     <button type="button" class="linkbtn" data-act="review-main-sync" hidden>Review sync changes</button>
@@ -119,6 +126,10 @@
       <span class="hint" id="fit-export-status" role="status"></span>
     </div>
     <p id="fit-windows-sync-status" class="hint" role="status" hidden></p>
+    <nav id="fit-live-library-filters" class="fit-live-library-filters" aria-label="Fit library filters" hidden>
+      <button class="btn sm" type="button" data-fit-live-filter="all" aria-pressed="true">All fits</button>
+      <button class="btn sm" type="button" data-fit-live-filter="shared" aria-pressed="false">Shared with me</button>
+    </nav>
     <input type="search" id="fits-q" placeholder="Find a rider" aria-label="Find a rider" autocomplete="off">
     <div id="fitlist"></div>
     <p class="hint" id="fits-note">Fits are saved in this browser.</p>

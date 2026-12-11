@@ -1,6 +1,6 @@
 {
   "name": "pedal-revolution-fit-studio",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "description": "Precision Fit Studio for Windows",
   "author": "Pedal Revolution",
@@ -52,6 +52,10 @@
           "index.html",
           "fit-storage.js",
           "fit-main-sync.js",
+          "fit-live-core.js",
+          "fit-live.js",
+          "fit-live-ui.js",
+          "fit-live.css",
           "app.js",
           "login.html",
           "login.js",

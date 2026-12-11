@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {createHash} = require('node:crypto');
 const {normalizeStudioFit, deserializeStudioFit, mergeStudioRevisions} = require('./studio-merge.cjs');
+const {createStudioWorkspace} = require('./studio-workspace.cjs');
 
 const jpeg = value => 'data:image/jpeg;base64,' + Buffer.from([255, 216, 255, value]).toString('base64');
 const photo = (id, value, extra = {}) => ({id, src:jpeg(value), tag:'Before · right side', w:640, h:480, ...extra});
@@ -20,6 +21,107 @@ const revision = (record, author, conflicts = []) =>
 const tombstone = (record, author) =>
   ({fit:record ? normalizeStudioFit(record) : null, deleted:true, conflicts:[], author});
 const change = (record, values) => ({...record, v:{...record.v, ...values}});
+
+const dataUrlId = source => {
+  const [header, encoded] = source.split(',');
+  const type = header.slice(5, -7);
+  return `${type}:${createHash('sha256').update(Buffer.from(encoded, 'base64')).digest('hex')}`;
+};
+
+function sharedFit(height, previous = null, editor = 'Matt') {
+  const journal = previous?.liveFit || {revision:0, last:{}, history:[], proposals:[], assets:[]};
+  const revision = journal.revision + 1;
+  const path = ['v', 'sadH_post'];
+  const event = {id:`change-${revision}`, kind:'edit', by:editor, at:revision, revision,
+    changes:[{path, before:previous?.v.sadH_post ?? 715, after:height}]};
+  return change(raw({liveFit:{...journal, revision,last:{[JSON.stringify(path)]:revision},
+    history:[...journal.history, event]}}), {sadH_post:height});
+}
+
+test('backs up the live journal and validates history attachments without duplicating current photos', () => {
+  const record = sharedFit(803);
+  const historical = jpeg(7), current = record.photos[0].src;
+  const pdf = 'data:application/pdf;base64,' + Buffer.from('%PDF-history').toString('base64');
+  record.liveFit.assets = [historical, current, pdf].map(dataUrlId);
+  record.liveAssets = Object.fromEntries([historical, current, pdf].map(source => [dataUrlId(source), source]));
+  const normalized = normalizeStudioFit(record);
+  assert.deepEqual(normalized.liveFit, record.liveFit);
+  assert.deepEqual(normalized.liveAssets, {[dataUrlId(historical)]:historical, [dataUrlId(pdf)]:pdf});
+  assert.deepEqual(normalizeStudioFit(deserializeStudioFit(normalized)), normalized);
+
+  assert.throws(() => normalizeStudioFit({...record, liveAssets:{...record.liveAssets, [dataUrlId(historical)]:jpeg(8)}}),
+    /invalid history attachment/);
+  assert.throws(() => normalizeStudioFit({...record, liveAssets:{[dataUrlId(pdf)]:pdf}}), /missing a history attachment/);
+  const invalid = {...record.liveFit, last:{'["v","__proto__"]':1}};
+  assert.throws(() => normalizeStudioFit({...record, liveFit:invalid}), /invalid live history/);
+});
+
+test('preserves authoritative live revisions and keeps competing desktop edits for review', () => {
+  const agreed = sharedFit(803);
+  const primary = sharedFit(805, agreed);
+  const legacy = change(agreed,{sadH_post:806, staffNote:'Try a higher saddle'});
+  const base = revision(agreed, 'Matt');
+  const local = revision(legacy, 'Kate');
+  const remote = revision(primary, 'Matt');
+  const merged = mergeStudioRevisions({base, local, remote, author:'Kate'});
+  assert.equal(merged.fit.v.sadH_post, 805);
+  assert.equal(merged.fit.v.staffNote, undefined);
+  assert.deepEqual(merged.fit.liveFit, primary.liveFit);
+  assert.deepEqual(merged.conflicts.map(item => [item.field, item.local, item.remote]), [
+    ['/v/sadH_post', 805, 806],
+    ['/v/staffNote', null, 'Try a higher saddle']
+  ]);
+  const reverse = mergeStudioRevisions({base, local:remote, remote:local, author:'Matt'});
+  assert.deepEqual(reverse.fit, merged.fit);
+  assert.deepEqual(reverse.conflicts, merged.conflicts);
+  assert.throws(() => mergeStudioRevisions({base:merged, local:merged, remote:merged, author:'Kate',
+    resolutions:[{id:merged.conflicts[0].id,choice:'remote'}]}), /Open the live fit/);
+});
+
+test('rejects backing up a diverged live journal and preserves protected tombstones', () => {
+  const initial = sharedFit(803);
+  const primary = sharedFit(805, initial);
+  const divergent = sharedFit(804, initial, 'Kate');
+  const base = revision(initial, 'Matt');
+  const local = revision(primary, 'Matt');
+  const remote = revision(divergent, 'Kate');
+  assert.throws(() => mergeStudioRevisions({base, local, remote, author:'Matt'}), /two live histories/);
+
+  const deleted = tombstone(primary, 'Matt');
+  const old = revision(raw(), 'Kate');
+  const merged = mergeStudioRevisions({base, local:deleted, remote:old, author:'Kate'});
+  assert.equal(merged.deleted, true);
+  assert.deepEqual(merged.fit.liveFit, primary.liveFit);
+  assert.equal(merged.fit.v.sadH_post, 805);
+});
+
+test('Studio recovery can read or revive the current live snapshot and protects newer history', async () => {
+  const initial = sharedFit(803);
+  const primary = sharedFit(805, initial);
+  let payload = revision(primary, 'Matt');
+  const previous = revision(initial, 'Matt');
+  let commits = 0;
+  const relay = {
+    head: async () => ({revision:'head'}),
+    read: async (_id, name) => ({payload:name === 'head' ? payload : previous,revision:name,at:3}),
+    commit: async (_id, parent, restored) => {
+      assert.equal(parent, 'head');
+      commits++;
+      return {payload:restored,revision:'next',at:4};
+    }
+  };
+  const workspace = createStudioWorkspace({relay,staffName:() => 'Matt'});
+  assert.deepEqual((await workspace.pull(primary.id, 'head')).fit.liveFit, primary.liveFit);
+  await assert.rejects(workspace.restore(primary.id, 'older', 'head'), /Open the live fit/);
+  await assert.rejects(workspace.resolve(primary.id, 'review', 'remote', 'head'), /Open the live fit/);
+  assert.equal(commits, 0);
+  payload = {...payload, deleted:true};
+  const revived = await workspace.restore(primary.id, 'head', 'head');
+  assert.equal(revived.deleted, false);
+  assert.equal(revived.fit.v.sadH_post, 805);
+  assert.deepEqual(revived.fit.liveFit, primary.liveFit);
+  assert.equal(commits, 1);
+});
 
 test('round-trips the Studio fit with safe PDF bytes and source metadata', () => {
   const pdf = Buffer.from('%PDF-1.4\nreport\n%%EOF');
