@@ -54,8 +54,10 @@ function convertFit(raw, binary) {
     const productId = productRecords[index]?.id;
     if (typeof productId === 'string' && ID.test(productId)) product.id = productId;
   });
-  if (typeof raw.webBridge?.id === 'string' && ID.test(raw.webBridge.id) && id === `web-${raw.webBridge.id}`) {
-    snapshot.webBridge = {id:raw.webBridge.id};
+  const source = raw.webBridge?.id;
+  if (typeof source === 'string' && ID.test(source) && (id === `web-${source}` ||
+      source.startsWith('pc_') && source === `pc_${createHash('sha256').update(id).digest('hex')}`)) {
+    snapshot.webBridge = {id:source};
   } else if (raw.desktopArchive === true) {
     snapshot.desktopArchive = true;
     // Older archive rows used `updated` for the web source revision. A Studio

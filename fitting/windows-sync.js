@@ -1,5 +1,5 @@
-// Publish saved browser fits to a paired Windows app through the private Fit Studio API.
-// A new one-use key encrypts each fit before the browser uploads it.
+// Exchange saved fits with Windows through the private Fit Studio API.
+// Each transfer and its reply use a fresh key and distinct authenticated paths.
 'use strict';
 
 (() => {
@@ -9,9 +9,13 @@
   const mainKey = 'pr-fitting-main-pc';
   const queueNotice = 'pr-fitting-main-receipt';
   const chunkSize = 4 * 1024 * 1024;
+  const maxPulls = 8;
+  const fitID = /^[A-Za-z0-9_-]{1,92}$/;
+  const headVersion = /^[a-f0-9]{32}$/;
   const encode = new TextEncoder();
   const inspected = new Map();
   const receipts = new Map();
+  const skippedPulls = new Set();
   let heads = new Map();
   let headsCheckedAt = 0;
   const retryFits = new Set();
@@ -174,6 +178,7 @@
     if (!row || row.target !== main.id) return {state:'saved-locally'};
     const {job,at,version} = row;
     if (row.removed) return {state:'removed',version,at};
+    if (job?.request.pull && !summary) return {state:'receiving'};
     const stamp = summary && knownStamp(summary);
     if (job?.phase === 'conflict') return {state:'conflict',version,at};
     if (stamp && stamp !== (job ? job.stamp : row.stamp)) return {state:'saved-locally'};
@@ -182,7 +187,9 @@
     const receivedVersion = job?.receivedVersion || version;
     if (!receivedVersion) return {state:'saved-locally'};
     const backup = Boolean(head?.version === receivedVersion && head.backup);
-    return {state:backup ? 'backup-verified' : 'stored',version:receivedVersion,at:job?.receivedAt || at,backup};
+    const fromMain = row.receivedFromMain === true;
+    const state = backup ? 'backup-verified' : fromMain ? 'from-main-pc' : 'stored';
+    return {state,version:receivedVersion,at:job?.receivedAt || at,backup,fromMain};
   }
 
   function refreshMainStatus() {
@@ -192,7 +199,11 @@
         const state = receipt(id)?.state;
         return state === 'saved-locally' || state === 'waiting' || state === 'uploading';
       }).length;
-      mainStatus = {id:main?.id || null,lastSeen:main?.lastSeen || null,waiting,
+      let receiving = 0;
+      for (const [id,head] of heads){
+        if (canDiscover(id,head,INDEX)) receiving++;
+      }
+      mainStatus = {id:main?.id || null,lastSeen:main?.lastSeen || null,waiting,receiving,
         online:main?.lastSeen ? Date.now() - main.lastSeen < 120000 : null,needsMain:!main};
     } else mainStatus = null;
   }
@@ -231,7 +242,10 @@
       const query = cursor ? '?'+new URLSearchParams({cursor}) : '';
       const page = await (await request(`heads/${device.id}${query}`)).json();
       if (!Array.isArray(page.items)) throw new Error('The main PC sync list was unreadable.');
-      for (const item of page.items) seen.set(item.fitId,{version:item.version,backup:item.backup === true});
+      for (const item of page.items){
+        if (!fitID.test(item.fitId || '') || !headVersion.test(item.version || '')) continue;
+        seen.set(item.fitId,{version:item.version,backup:item.backup === true,deleted:item.deleted === true});
+      }
       cursor = page.cursor;
       if (cursor && cursors.has(cursor)) throw new Error('The main PC repeated a sync page.');
       if (cursor) cursors.add(cursor);
@@ -244,6 +258,25 @@
   function comparableFit({updated,step,_localRevision,...fit}) {
     return JSON.stringify(fit,(_key,value) => value && typeof value === 'object' && !Array.isArray(value) ?
       Object.fromEntries(Object.keys(value).sort().map(key => [key,value[key]])) : value);
+  }
+
+  async function queueJob(row, device, payload, request, revision, options) {
+    const snapshot = new Blob([JSON.stringify(payload)]);
+    const count = Math.ceil(snapshot.size / chunkSize);
+    if (count > 256) throw new Error('The fit is too large to sync.');
+    const transferId = crypto.randomUUID().replace(/-/g,'');
+    const {key,wrappedKey} = await newTransferKey(device);
+    const job = {target:device.id,fitId:row.id,revision,transferId,count,wrappedKey,
+      key:await crypto.subtle.exportKey('raw',key),request,phase:'uploading',continuedFrom:row.continuedFrom,...options};
+    const chunks = [];
+    for (let part = 0; part < count; part++){
+      const path = `${job.fitId}/${revision}/${transferId}/${part}`;
+      const bytes = await snapshot.slice(part * chunkSize,(part + 1) * chunkSize).arrayBuffer();
+      chunks.push((await sealPart(key,path,bytes)).buffer);
+    }
+    const current = await saveReceipt(row,{...row,target:device.id,job},chunks);
+    if (!current?.job || current.job.target !== device.id) return row;
+    return current;
   }
 
   async function prepareJob(row, fitSummary, device) {
@@ -261,24 +294,30 @@
       // data the main PC needs. Retain the receipt for that same content.
       return saveReceipt(row,{...row,stamp:stamp || knownStamp(fitSummary)});
     }
-    const snapshot = new Blob([JSON.stringify(wire || payload)]);
-    const count = Math.ceil(snapshot.size / chunkSize);
-    if (count > 256) throw new Error('The fit is too large to sync.');
-    const transferId = crypto.randomUUID().replace(/-/g,'');
-    const {key,wrappedKey} = await newTransferKey(device);
     const {fit,base,known} = payload;
-    const job = {target:device.id,fitId:fit.id,revision:fit.updated,transferId,count,wrappedKey,
-      key:await crypto.subtle.exportKey('raw',key), request:{bridge:2,fit,base,known},
-      stamp:stamp || knownStamp(fitSummary),phase:'uploading',full:options.full,continuedFrom:row.continuedFrom};
-    const chunks = [];
-    for (let part = 0; part < count; part++){
-      const path = `${job.fitId}/${job.revision}/${transferId}/${part}`;
-      const bytes = await snapshot.slice(part * chunkSize,(part + 1) * chunkSize).arrayBuffer();
-      chunks.push((await sealPart(key,path,bytes)).buffer);
+    return queueJob(row,device,wire || payload,{bridge:2,fit,base,known},fit.updated,
+      {stamp:stamp || knownStamp(fitSummary),full:options.full});
+  }
+
+  function canDiscover(id, head, indexed) {
+    const row = receipts.get(id);
+    return !head.deleted && !indexed?.has(id) && !skippedPulls.has(id) && (!row?.removed || restoredHead(row,head));
+  }
+
+  function restoredHead(row, head) {
+    return head && !head.deleted && head.version !== row.version;
+  }
+
+  async function preparePull(row, head, device, restoring = false) {
+    // A cached summary can disappear while another tab is applying a receipt.
+    // Consult the real fit store only for a new pull, including tombstones.
+    const local = await dbGetMeta(row.id);
+    if (local && (!restoring || local.browserRemoved)){
+      skippedPulls.add(row.id);
+      return row;
     }
-    const current = await saveReceipt(row,{...row,target:device.id,job},chunks);
-    if (!current?.job || current.job.target !== device.id) return row;
-    return current;
+    const payload = {bridge:2,pull:true,known:[]};
+    return queueJob(row,device,payload,{...payload,base:row.base || null},Math.max(1,Date.now()),{stamp:head.version,full:true});
   }
 
   async function acknowledgeResult(job) {
@@ -295,6 +334,18 @@
     try {
       await request(`transfer/${routeFor(job)}status`,{method:'DELETE',signal:AbortSignal.timeout?.(5000)});
     } catch(_){}
+  }
+
+  async function retargetReceipt(row, device) {
+    if (row.cleanup) row = await cleanResults(row);
+    if (row.target === device.id) return row;
+    const retired = [...(row.retired || [])];
+    if (row.job){
+      const {target,fitId,revision,transferId} = row.job;
+      retired.push({target,fitId,revision,transferId});
+      void cancelOldTransfer(row.job);
+    }
+    return saveReceipt(row,{...row,target:device.id,job:null,version:null,stamp:null,forceFull:true,blocked:null,retired});
   }
 
   async function readResult(job, {count,version}) {
@@ -361,7 +412,8 @@
     if (!(applied === true || applied?.applied)) return;
     const next = await saveReceipt(latest,{...latest,job:null,cleanup:[...(latest.retired || []),cleanup],retired:null,base:payload.fit || row.base,
       stamp:applied === true ? job.stamp : applied.stamp,
-      version:result.version,at:Date.now(),forceFull:false,blocked:null,continuedFrom:null,removed});
+      version:result.version,at:Date.now(),forceFull:false,blocked:null,continuedFrom:null,removed,
+      receivedFromMain:!removed && (job.request.pull || row.receivedFromMain)});
     if (replyCache?.id === job.transferId) replyCache = null;
     if (next?.cleanup?.at(-1)?.transferId === job.transferId) await cleanResults(next);
   }
@@ -369,7 +421,7 @@
   async function advanceJob(row) {
     const {job} = row, path = `transfer/${routeFor(job)}`;
     const remote = await (await request(path+'status')).json();
-    if (remote.head?.version) heads.set(row.id,remote.head);
+    if (remote.head?.version) heads.set(row.id,{...remote.head,deleted:remote.head.deleted === true});
     if (remote.result) return finishJob(row,remote.result);
     if (!remote.queued){
       if (!Array.isArray(remote.parts) || remote.parts.some(part => !Number.isInteger(part) || part < 0 || part >= job.count)){
@@ -400,37 +452,65 @@
       retryAll = false;
       const fits = [...indexed.values()].filter(fit => !fit.b && fit.id !== 'sample').sort((a,b) =>
         Number(b.id === S?.id) - Number(a.id === S?.id) || b.updated - a.updated);
+      let slots = maxPulls - [...receipts.values()].filter(row => row.job?.request.pull && row.target === device.id).length;
       let failed = false;
+      let disconnected = false;
       for (const fit of fits){
         let row = receipts.get(fit.id) || {id:fit.id};
         const retried = retryFits.delete(fit.id) || retryEverything;
         try {
           if (row.target && row.target !== device.id){
-            if (row.job) void cancelOldTransfer(row.job);
-            row = await saveReceipt(row,{...row,target:device.id,job:null,cleanup:null,version:null,
-              stamp:null,forceFull:true,blocked:null});
+            row = await retargetReceipt(row,device);
           }
           if (row.cleanup) row = await cleanResults(row);
-          if (row.removed) continue;
           const head = heads.get(row.id);
-          if (!row.job && (row.stamp !== knownStamp(fit) || head?.version && head.version !== row.version) &&
+          if (row.removed){
+            if (!row.job && slots > 0 && restoredHead(row,head)){
+              row = await preparePull(row,head,device,true);
+              if (row.job) slots--;
+            }
+          } else if (!row.job && (row.stamp !== knownStamp(fit) || head?.version && head.version !== row.version) &&
               (retried || row.blocked !== knownStamp(fit))){
             row = await prepareJob(row,fit,device);
           }
           if (row.job?.target === device.id) await advanceJob(row);
         } catch(error){
           failed = true;
-          if (error.connectionLost || error.status >= 500 || error.status === 401) break;
+          if (error.connectionLost || error.status >= 500 || error.status === 401){ disconnected = true; break; }
         }
       }
       // A fit removed from this browser can still have an earlier durable
       // delivery waiting for acknowledgement. Finish it without importing
       // anything back into the browser or starting a second delivery.
       for (const row of receipts.values()){
-        if (indexed.has(row.id) || row.target !== device.id || !(row.job || row.cleanup)) continue;
+        if (disconnected) break;
+        if (indexed.has(row.id) || !(row.job || row.cleanup)) continue;
         try {
+          if (row.target !== device.id){
+            await retargetReceipt(row,device);
+            continue;
+          }
           if (row.job) await advanceJob(row);
           if (row.cleanup) await cleanResults(row);
+        } catch(error){
+          failed = true;
+          if (error.connectionLost || error.status >= 500 || error.status === 401){ disconnected = true; break; }
+        }
+      }
+      slots = maxPulls - [...receipts.values()].filter(row => row.job?.request.pull && row.target === device.id).length;
+      let inspectedHeads = 0;
+      if (!disconnected) for (const [id,head] of heads){
+        if (slots <= 0) break;
+        if (!canDiscover(id,head,indexed)) continue;
+        const row = receipts.get(id) || {id};
+        const retried = retryFits.delete(id) || retryEverything;
+        if (row.job || row.cleanup || !retried && row.blocked === head.version) continue;
+        if (++inspectedHeads > maxPulls * 3){ again = true; break; }
+        try {
+          const next = await preparePull(row,head,device);
+          if (!next.job) continue;
+          slots--;
+          await advanceJob(next);
         } catch(error){
           failed = true;
           if (error.connectionLost || error.status >= 500 || error.status === 401) break;
@@ -439,8 +519,12 @@
       announceMain();
       refreshMainStatus();
       const waiting = mainStatus?.waiting || 0;
-      say(failed ? 'Some fits are waiting to reach the main PC. Fit Studio will retry automatically.' :
-        waiting ? `${waiting} ${waiting === 1 ? 'fit is' : 'fits are'} waiting for the main PC.` : 'Automatic sync to the main PC is on.');
+      const receiving = mainStatus?.receiving || 0;
+      const incoming = receiving === 1 ? '1 fit' : `${receiving} fits`;
+      say(failed ? 'Some fits are waiting to sync with the main PC. Fit Studio will retry automatically.' :
+        waiting ? `${waiting} ${waiting === 1 ? 'fit is' : 'fits are'} waiting for the main PC.` :
+        receiving ? mainStatus.online === false ? `Waiting for the main PC to send ${incoming}.` : `Receiving ${incoming} from the main PC…` :
+        'Automatic sync with the main PC is on.');
     };
     if (navigator.locks?.request){
       await navigator.locks.request('pr-fitting-main-outbox',{ifAvailable:true},async lock => {

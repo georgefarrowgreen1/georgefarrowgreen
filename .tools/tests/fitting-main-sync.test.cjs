@@ -1,5 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
 const {mkdtemp, readFile, rm} = require('node:fs/promises');
 const {tmpdir} = require('node:os');
 const {resolve} = require('node:path');
@@ -12,7 +13,7 @@ const desktop = resolve(__dirname,'../fit-studio-desktop');
 const host = 'https://fitting.georgefarrowgreen.com';
 const assets = ['windows-workspace.js','windows-workspace.css','windows-library.js','windows-library.css','windows.js'];
 
-test('main PC imports one fit, exchanges edits and reviews a competing measurement', {timeout:55000}, async () => {
+test('main PC shares missing fits with fresh browsers, exchanges edits and reviews competing changes', {timeout:70000}, async () => {
  const browser = process.env.FITTING_BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
  const dir = await mkdtemp(resolve(tmpdir(),'fit-main-sync-'));
  const miniflare = new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("fixture")}}',r2Buckets:['FILES_R2']}));
@@ -33,18 +34,22 @@ test('main PC imports one fit, exchanges edits and reviews a competing measureme
   await native.syncInbox();
 
   let webOffline = false;
+  let driveMirror, driveReads = 0;
   const received = [];
   const open = async isDesktop => {
    const context = await browser.newContext({viewport:{width:1440,height:900},serviceWorkers:'block'});
    if (isDesktop) {
     await context.exposeFunction('syncCall',async (method,args) => {
+     if (method === 'listLibrary') return {entries:driveMirror ? [{key:'mirror',stamp:'one'}] : [],skipped:0};
+     if (method === 'readLibraryFit'){ driveReads++; return {fit:driveMirror}; }
      const value = await native[method](...args);
      if (method === 'receiveSyncedFit' && value.bridge === 2) received.push(value);
      return value;
     });
     await context.addInitScript(() => {
-     const methods = ['syncInfo','setMainSync','syncInbox','receiveSyncedFit','finishSyncedFit','publishSyncHead','acknowledgeSyncedFit'];
-     window.fitStudioDesktop = {sessionInfo:async()=>({name:'Kate'}),libraryInfo:async()=>({isWindows:true}),onFlush:()=>{},
+     const methods = ['syncInfo','setMainSync','syncInbox','receiveSyncedFit','finishSyncedFit','publishSyncHead',
+      'acknowledgeSyncedFit','listLibrary','readLibraryFit'];
+     window.fitStudioDesktop = {sessionInfo:async()=>({name:'Kate'}),libraryInfo:async()=>({isWindows:true,name:'Test Drive'}),onFlush:()=>{},
       ...Object.fromEntries(methods.map(method => [method,(...args)=>syncCall(method,args)]))};
     });
    }
@@ -85,6 +90,7 @@ test('main PC imports one fit, exchanges edits and reviews a competing measureme
   await pc.page.keyboard.press('Escape');
   await pc.page.keyboard.press('Escape');
   const web = await open(false);
+  const browsers = [web];
   await web.page.waitForFunction(() => !!window.fitMainSync);
   await web.page.evaluate(async () => {
    const canvas = document.createElement('canvas');
@@ -101,12 +107,14 @@ test('main PC imports one fit, exchanges edits and reviews a competing measureme
    for (let step=0;step<65;step++) {
     if (await predicate()) return;
     await pc.page.evaluate(() => document.dispatchEvent(new Event('fit-desktop-library')));
-    await web.page.evaluate(() => fitMainSync.retry());
+    await Promise.all(browsers.map(({page}) => page.evaluate(() => fitMainSync.retry())));
     await new Promise(resolve => setTimeout(resolve,200));
    }
-   const receipt = await web.page.evaluate(() => fitMainSync.receipt('shared-rider'));
+   const receipts = await Promise.all(browsers.map(({page}) => page.evaluate(async () => ({
+    main:fitMainSync.status(),saved:[...(await index()).keys()].map(id => [id,fitMainSync.receipt(id)])
+   }))));
    const detail = await pc.page.locator('#windows-web-status').textContent();
-   assert.fail(`The two Fit Studio copies did not finish syncing. Browser receipt ${JSON.stringify(receipt)}. Windows status ${detail}.`);
+   assert.fail(`Fit Studio copies did not finish syncing. Browser receipts ${JSON.stringify(receipts)}. Windows status ${detail}.`);
   };
   const webValue = key => web.page.evaluate(async key => (await dbGetMeta('shared-rider'))?.v[key],key);
   const pcValue = key => pc.page.evaluate(async key => (await dbGetMeta('web-shared-rider'))?.v[key],key);
@@ -140,11 +148,77 @@ test('main PC imports one fit, exchanges edits and reviews a competing measureme
   await pump(() => pc.page.evaluate(async () => (await dbGetMeta('web-shared-rider'))?.desktopReport?.name === 'Example.pdf'));
   assert.equal(await pc.page.evaluate(async () => new TextDecoder().decode((await dbGet('web-shared-rider')).desktopReport.bytes)),'%PDF-1.4\n%%EOF');
   assert.equal(await pc.page.evaluate(async () => (await tx('readonly',store=>store.getAllKeys())).length),1);
+
+  const windowsId = 'windows-origin';
+  const browserId = `pc_${createHash('sha256').update(windowsId).digest('hex')}`;
+  await pc.page.evaluate(async id => {
+   const image = document.createElement('canvas');
+   image.width=32; image.height=20;
+   await dbPut({...blank(),id,fit:'full',updated:Date.now(),v:{first:'Riley',staffNote:'Check riding position'},
+    photos:[{id:'native-photo',tag:'After · right side',src:image.toDataURL('image/png'),w:32,h:20,inc:true,marks:[]}],
+    follow:{of:'web-shared-rider',date:'2026-12-11',fitter:'Kate'},
+    desktopReport:{name:'Windows report.pdf',bytes:new TextEncoder().encode('%PDF-1.4\nWindows report\n%%EOF')}});
+   await dbPut({...blank(),id:'withdrew-before-sync',v:{first:'Withdrawn rider'},updated:Date.now()});
+  },windowsId);
+  const heads = async () => {
+   const response = await handle(new Request(`${host}/api/windows-sync/heads/${device}`,{headers:{Cookie:'__Host-fit=fixture'}}));
+   assert.equal(response.status,200);
+   return (await response.json()).items;
+  };
+  const withdrawn = `pc_${createHash('sha256').update('withdrew-before-sync').digest('hex')}`;
+  await pump(async () => (await heads()).some(head => head.fitId === withdrawn && !head.deleted));
+  await pc.page.evaluate(() => deleteFit('withdrew-before-sync'));
+  await pump(async () => (await heads()).some(head => head.fitId === withdrawn && head.deleted));
+
+  const fresh = await open(false);
+  browsers.push(fresh);
+  await fresh.page.waitForFunction(() => !!window.fitMainSync);
+  await fresh.page.locator('#btn-fits').click();
+  await pump(() => fresh.page.evaluate(id =>
+   [id,'shared-rider'].every(fit => fitMainSync.receipt(fit)?.state === 'from-main-pc'),browserId));
+  await fresh.page.locator('#fitlist .fit-row').filter({hasText:'Riley'}).getByText('Received from main PC',{exact:true}).waitFor({timeout:5000});
+  assert.deepEqual(await fresh.page.evaluate(async id => {
+   const incoming = await dbGet(id), other = await dbGet('shared-rider');
+   return {ids:await tx('readonly',store=>store.getAllKeys()),draft:blankFit(S),
+    note:incoming.v.staffNote,follow:incoming.follow.of,photo:incoming.photos[0].src.split(';')[0],
+    report:new TextDecoder().decode(incoming.desktopReport.bytes),
+    otherName:other.v.first,otherReport:other.desktopReport.name,otherPhotos:other.photos.length};
+  },browserId),{ids:[browserId,'shared-rider'],draft:true,note:'Check riding position',follow:'shared-rider',
+   photo:'data:image/png',report:'%PDF-1.4\nWindows report\n%%EOF',otherName:'Sam',otherReport:'Example.pdf',otherPhotos:2});
+  assert.ok(received.some(packet => packet.pull && packet.known.length === 0));
+
+  await fresh.page.locator(`[data-act="fit-open"][data-id="${browserId}"]`).click();
+  await fresh.page.waitForFunction(id => S.id === id,browserId);
+  await fresh.page.evaluate(async () => {S.v.sadH_ideal=790; save(); await flushFitSave();});
+  await pump(() => pc.page.evaluate(async id => (await dbGetMeta(id))?.v.sadH_ideal === 790,windowsId));
+  driveMirror = await fresh.page.evaluate(id => dbGet(id),browserId);
+  await pc.page.evaluate(() => document.querySelector('[data-act="windows-sync"]').click());
+  await pump(async () => driveReads > 0 && await pc.page.locator('[data-act="windows-sync"]').getAttribute('aria-disabled') === 'false');
+  assert.deepEqual(await pc.page.evaluate(() => tx('readonly',store=>store.getAllKeys())),
+   ['web-shared-rider','windows-origin','withdrew-before-sync']);
+  assert.equal(await pc.page.evaluate(async id => (await dbGetMeta(id)).follow.of,windowsId),'web-shared-rider');
+
+  await fresh.page.locator('#btn-fits').click();
+  const remove = fresh.page.locator(`[data-act="fit-del"][data-id="${browserId}"]`);
+  await remove.click();
+  await remove.click();
+  await remove.waitFor({state:'detached'});
+  await fresh.page.reload();
+  await fresh.page.waitForFunction(() => !!window.fitMainSync);
+  await fresh.page.getByText('Automatic sync with the main PC is on.',{exact:true}).waitFor({state:'attached'});
+  assert.equal(await fresh.page.evaluate(async id => (await dbGetMeta(id))?.browserRemoved,browserId),true);
+  assert.equal(await pc.page.evaluate(async id => (await dbGetMeta(id)).v.sadH_ideal,windowsId),790);
+
   await pc.page.evaluate(() => deleteFit('web-shared-rider'));
   await pump(async () => await status() === 'removed');
   assert.equal(await webValue('sadH_post'),785);
   assert.equal(await pc.page.evaluate(async () => (await dbGetMeta('web-shared-rider')).studioDeleted),true);
-  assert.deepEqual([...pc.errors,...web.errors],[]);
+  await pc.page.evaluate(async () => {
+   const fit = await dbGetMeta('web-shared-rider');
+   await dbPut({...fit,studioDeleted:false,v:{...fit.v,sadH_post:786}});
+  });
+  await pump(async () => await webValue('sadH_post') === 786 && await status() === 'from-main-pc');
+  assert.deepEqual([...pc.errors,...web.errors,...fresh.errors],[]);
  } finally {
   await browser.close();
   await miniflare.dispose();

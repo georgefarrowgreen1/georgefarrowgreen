@@ -121,7 +121,7 @@ async function nativeFixture(t) {
     const data = Buffer.from(JSON.stringify(payload));
     const seam = data.indexOf(Buffer.from('🚲')) + 1; // Divide within a UTF-8 character.
     const partBytes = 4 * 1024 * 1024;
-    const chunks = [data.subarray(0, seam)];
+    const chunks = seam ? [data.subarray(0, seam)] : [];
     for (let start = seam; start < data.length; start += partBytes) chunks.push(data.subarray(start, start + partBytes));
     const item = {fitId: fit.id, revision: String(fit.updated), transferId: 'direct-upload', wrappedKey, count: chunks.length};
     relayParts = chunks.map((part, index) => {
@@ -256,5 +256,41 @@ test('main PC rejects a shared transfer with an incompatible attachment referenc
     base: null, media: {}, known: []});
   await app.syncInbox();
   await assert.rejects(app.receiveSyncedFit(item), /could not be verified/);
+  assert.equal(f.attempts.size, 0);
+});
+
+test('main PC accepts a read-only discovery request and can publish a deletion', async t => {
+  const f = await nativeFixture(t);
+  const app = f.makeApp();
+  await app.connectSync();
+  const assetId = 'image/jpeg:' + 'a'.repeat(64);
+  const pull = {bridge: 2, pull: true, known: [assetId]};
+  const item = f.offer(pull);
+  await app.syncInbox();
+  await app.setMainSync(true);
+  assert.deepEqual(await app.receiveSyncedFit(item), pull);
+
+  const version = 'a'.repeat(32);
+  const payload = {bridge: 2, fit, media: {}, conflicts: []};
+  await app.finishSyncedFit(item, {outcome: 'stored', version, payload});
+  assert.deepEqual(JSON.parse(f.resultOf(item)), payload);
+  await app.publishSyncHead(fit.id, {version, backup: false, deleted: false});
+  await app.publishSyncHead(fit.id, {version, backup: true, deleted: true});
+  assert.deepEqual(f.heads, [{version, backup: false}, {version, backup: true, deleted: true}]);
+  assert.throws(() => app.publishSyncHead(fit.id, {version, backup: true, deleted: 'true'}), /could not be verified/);
+});
+
+test('discovery packets reject mutable fields and oversized or invalid asset inventories', async t => {
+  const f = await nativeFixture(t);
+  const app = f.makeApp();
+  await app.connectSync();
+  const asset = 'application/pdf:' + 'a'.repeat(64);
+  const pull = {bridge: 2, pull: true, known: []};
+  for (const packet of [{...pull, delta: true}, {...pull, fit}, {...pull, base: null}, {...pull, media: {}},
+    {...pull, known: ['text/html:' + 'a'.repeat(64)]}, {...pull, known: Array(4097).fill(asset)}]) {
+    const item = f.offer(packet);
+    await app.syncInbox();
+    await assert.rejects(app.receiveSyncedFit(item), /could not be verified/);
+  }
   assert.equal(f.attempts.size, 0);
 });

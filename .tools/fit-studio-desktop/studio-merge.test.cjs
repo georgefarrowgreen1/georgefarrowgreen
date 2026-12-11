@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const {createHash} = require('node:crypto');
 const {normalizeStudioFit, deserializeStudioFit, mergeStudioRevisions} = require('./studio-merge.cjs');
 
 const jpeg = value => 'data:image/jpeg;base64,' + Buffer.from([255, 216, 255, value]).toString('base64');
@@ -69,6 +70,16 @@ test('a shared web fit stays editable when a Windows peer still has its legacy a
   assert.equal(restored.desktopArchive,undefined);
   assert.equal(restored.v.sadH_post,718);
   assert.equal(restored.v.staffNote,'Check hand position');
+});
+
+test('a Windows fit keeps its verified browser alias after a Studio Sync restore', () => {
+  const record = raw({id:'windows-origin'});
+  const id = `pc_${createHash('sha256').update(record.id).digest('hex')}`;
+  const fit = normalizeStudioFit({...record,webBridge:{id,received:[{transfer:'local-only'}]}});
+  const restored = deserializeStudioFit(fit);
+  assert.equal(restored.id,record.id);
+  assert.deepEqual(restored.webBridge,{id});
+  assert.equal(normalizeStudioFit({...record,id:'different-fit',webBridge:{id}}).webBridge,undefined);
 });
 
 test('combines independent measurements, staff notes, photos, pain and exercise edits', () => {

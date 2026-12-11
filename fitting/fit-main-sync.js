@@ -1,27 +1,70 @@
 'use strict';
 
 const bridgeAssetID = /^(?:image\/(?:jpeg|png|webp)|application\/pdf):[a-f0-9]{64}$/;
-const bridgeFitID = /^[A-Za-z0-9_-]{1,96}$/;
+const bridgeFitID = /^[A-Za-z0-9_-]{1,92}$/;
+const bridgePCID = /^pc_[a-f0-9]{64}$/;
+const bridgeNativeID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const bridgeReview = new Map();
 const bridgeID = id => `web-${id}`;
-const bridgeSourceID = id => id?.startsWith('web-') ? id.slice(4) : id;
+const bridgeSourceIDs = new Map(), bridgeWindowsIDs = new Map();
+let bridgeWindowsScan, bridgeWindowsScannedAt;
+const bridgeMainCatalog = 'pr-fitting-main-catalog';
 
-function bridgeSnapshot(record, id = record.id, windows = false){
+async function bridgeHash(bytes, size = 32){
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  return Array.from(digest.subarray(0,size),byte => byte.toString(16).padStart(2,'0')).join('');
+}
+
+async function bridgeSourceID(id, {register = false} = {}){
+  if (typeof id !== 'string' || !bridgeNativeID.test(id)) return null;
+  const source = id.startsWith('web-') && id.slice(4);
+  if (source && bridgeFitID.test(source)) return source;
+  if (!bridgeSourceIDs.has(id)) bridgeSourceIDs.set(id,bridgeHash(new TextEncoder().encode(id)));
+  const alias = `pc_${await bridgeSourceIDs.get(id)}`;
+  if (register) bridgeWindowsIDs.set(alias,id);
+  return alias;
+}
+
+async function bridgeWindowsID(source){
+  if (!bridgePCID.test(source)) return bridgeID(source);
+  if (!bridgeWindowsIDs.has(source) && bridgeWindowsScannedAt !== indexVersion){
+    // A queued request can arrive after a restart, before the catalog is republished.
+    const version = indexVersion;
+    bridgeWindowsScan ||= tx('readonly',store => store.getAllKeys()).then(async ids => {
+      await Promise.all(ids.map(id => bridgeSourceID(id,{register:true})));
+      bridgeWindowsScannedAt = version;
+    }).finally(() => { bridgeWindowsScan = null; });
+    await bridgeWindowsScan;
+  }
+  const original = bridgeWindowsIDs.get(source);
+  if (original) return original;
+  // An explicit browser backup may be the only surviving copy of a Windows fit.
+  const restored = bridgeID(source);
+  return await dbGetMeta(restored) ? restored : null;
+}
+
+function bridgeSnapshot(record, id = record.id, followOf = record.follow?.of){
   const photos = (record.photos || []).map(({id,tag,cap,inc,w,h,marks,assetId}) => ({id,tag,cap,inc,w,h,marks,
     ...(bridgeAssetID.test(assetId || '') && assetId.startsWith('image/') ? {assetId} : {})}));
   const result = {id, fit:record.fit, created:record.created || 0, updated:record.updated || 0, step:record.step || 0,
     v:record.v, pain:record.pain || {}, photos, products:record.products || [], stretches:record.stretches || null};
-  if (record.follow) result.follow = {...record.follow,of:windows ? bridgeSourceID(record.follow.of) : record.follow.of};
+  if (record.follow) result.follow = {...record.follow,of:followOf};
   if (record.desktopReport?.assetId?.startsWith('application/pdf:') && bridgeAssetID.test(record.desktopReport.assetId)){
     result.desktopReport = {name:record.desktopReport.name,assetId:record.desktopReport.assetId};
   }
   return result;
 }
 
+async function bridgeWindowsSnapshot(record, id){
+  const previous = record.follow?.of;
+  const followOf = bridgePCID.test(previous) ? previous : await bridgeSourceID(previous);
+  return bridgeSnapshot(record,id,followOf || previous);
+}
+
 async function prepareBridgeRecord(fit){
   const prepared = await fitStore.prepare(fit);
   const originalImages = new Map();
-  for (const photo of prepared.record.photos){
+  for (const photo of prepared.record.photos || []){
     if (!hasPhoto(photo) || bridgeAssetID.test(photo.assetId || '')) continue;
     const body = prepared.assets.get(photo.assetId);
     const source = body ? new Blob([body.bytes],{type:body.type}) : await photoBody(photo);
@@ -47,8 +90,7 @@ async function bridgeDigest(fit){
     return value;
   };
   const {updated,step,...content} = fit;
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(sorted(content)))));
-  return Array.from(digest.slice(0,16),byte => byte.toString(16).padStart(2,'0')).join('');
+  return bridgeHash(new TextEncoder().encode(JSON.stringify(sorted(content))),16);
 }
 
 async function bridgeMedia(fit, exclude = new Set(), prepared){
@@ -70,7 +112,7 @@ async function bridgeReceiveMedia(fit, media, prepared = new Map()){
     const type = id.slice(0,id.lastIndexOf(':')), source = media?.[id];
     if (typeof source !== 'string' || !source.startsWith(`data:${type};base64,`)) return null;
     const bytes = await dataToBlob(source).arrayBuffer();
-    const proof = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte => byte.toString(16).padStart(2,'0')).join('');
+    const proof = await bridgeHash(bytes);
     if (`${type}:${proof}` !== id) throw new Error('An attachment did not match the fit.');
     prepared.set(id,{bytes,type});
   }
@@ -135,16 +177,18 @@ async function captureBridgeFit(id, baseline, {full = false} = {}){
   return {...packet,wire,stamp:local._localRevision};
 }
 
-function bridgeStoredFit(current, merged, id, windows = false){
+function bridgeStoredFit(current, merged, id, {followOf = merged.follow?.of, originalImages} = {}){
   const updated = Math.max(current?.updated || 0, merged.updated || 0);
   const next = {...current,...merged,id,updated,step:current?.step ?? merged.step};
   const oldPhotos = new Map((current?.photos || []).map(photo => [photo.id,photo]));
   next.photos = merged.photos.map(photo => {
+    const original = originalImages?.get(photo.id);
+    if (original && original.converted === photo.assetId) return {...photo,...original.source};
     const previous = oldPhotos.get(photo.id);
     return previous?.drive && previous.assetId === photo.assetId ? {...photo,drive:previous.drive} : photo;
   });
-  if (merged.follow && windows) next.follow = {...merged.follow,of:bridgeID(merged.follow.of)};
-  if (!merged.follow) delete next.follow;
+  if (merged.follow) next.follow = {...merged.follow,of:followOf};
+  else delete next.follow;
   if (!merged.desktopReport) delete next.desktopReport;
   return next;
 }
@@ -158,15 +202,24 @@ function bridgeRefresh(stored){
 }
 
 async function receiveBridgeFit(item, request){
-  const source = request.fit.id, id = bridgeID(source);
-  if (!bridgeFitID.test(source) || source !== item.fitId) throw new Error('This transfer belongs to another fit.');
-  if (studioFitBusy(id)) return null;
-  const current = await dbGetMeta(id);
-  if (current?.studioDeleted || current?.desktopRemoved) return {outcome:'removed',version:await bridgeDigest({id:source,removed:true})};
-  if (request.delta && (!current?.webBridge?.id || !request.base)) return {outcome:'retry-full',version:null};
-  const prepared = current ? await prepareBridgeRecord(current) : null;
-  const pc = prepared && bridgeSnapshot(prepared.record,source,true);
-  const newerArchive = current?.desktopArchive && (current.desktopSourceUpdated ?? current.updated) > request.fit.updated;
+  const source = item.fitId;
+  if (!bridgeFitID.test(source) || !request.pull && request.fit?.id !== source) throw new Error('This transfer belongs to another fit.');
+  const id = await bridgeWindowsID(source), current = id && await dbGetMeta(id);
+  if (!id || current?.studioDeleted || current?.desktopRemoved || request.pull && (!current?.v || blankFit(current))){
+    return {outcome:'removed',version:await bridgeDigest({id:source,removed:true})};
+  }
+  if (!request.pull && studioFitBusy(id)) return null;
+  if (request.delta && (!current?.v || !request.base)) return {outcome:'retry-full',version:null};
+  const prepared = current?.v ? await prepareBridgeRecord(current) : null;
+  const pc = prepared && await bridgeWindowsSnapshot(prepared.record,source);
+  if (request.pull){
+    const media = await bridgeMedia(pc,new Set(request.known),prepared.assets);
+    const version = await bridgeDigest(pc);
+    const latest = await dbGetMeta(id);
+    if (!latest?.v || latest._localRevision !== current._localRevision) return null;
+    return {outcome:'stored',version,payload:{bridge:2,fit:pc,media,conflicts:[]}};
+  }
+  const newerArchive = !request.base && current?.desktopArchive && (current.desktopSourceUpdated ?? current.updated) > request.fit.updated;
   const recent = current?.webBridge?.received || [];
   const replay = recent.find(entry => entry.transfer === item.transferId);
   let merged = request.fit, conflicts = replay?.conflicts || [];
@@ -181,11 +234,12 @@ async function receiveBridgeFit(item, request){
   if (!assets) return {outcome:'retry-full',version:null};
   const version = await bridgeDigest(merged);
   const changed = !pc || version !== await bridgeDigest(pc) || !!current.desktopArchive || !current.webBridge;
+  const followOf = merged.follow && (await bridgeWindowsID(merged.follow.of) || merged.follow.of);
   let stored = current;
   if (!replay){
     stored = await changeStoredFit(id, latest => {
       if (latest?._localRevision !== current?._localRevision || Boolean(latest) !== Boolean(current) || studioFitBusy(id)) return null;
-      const next = bridgeStoredFit(latest,merged,id,true);
+      const next = bridgeStoredFit(latest,merged,id,{followOf,originalImages:prepared?.originalImages});
       const received = [...recent.slice(-15),{transfer:item.transferId,conflicts}];
       next.webBridge = {id:source,received,sourceUpdated:Math.max(latest?.webBridge?.sourceUpdated || 0,request.fit.updated)};
       for (const key of ['desktopArchive','desktopStamp','desktopSourceUpdated','desktopMissing']) delete next[key];
@@ -194,8 +248,8 @@ async function receiveBridgeFit(item, request){
     if (!stored) return null;
     if (changed) bridgeRefresh(stored);
   }
-  const saved = bridgeSnapshot(stored,source,true);
-  const media = await bridgeMedia(saved,new Set(request.known || []));
+  const saved = bridgeSnapshot({...stored,photos:merged.photos},source,merged.follow?.of);
+  const media = await bridgeMedia(saved,new Set(request.known || []),assets);
   return {outcome:conflicts.length ? 'conflict' : 'stored',version:await bridgeDigest(saved),payload:{bridge:2,fit:saved,media,conflicts},changed};
 }
 
@@ -206,9 +260,9 @@ function rememberBridgeReview(id,transfer, conflicts){
 
 async function applyBridgeResult(id,request,payload,version,transfer,continuedFrom){
   const local = await dbGetMeta(id);
-  if (!local?.v) return true;
+  if (local?.browserRemoved || !local?.v && (!request.pull || payload?.removed)) return true;
   if (studioFitBusy(id)) return false;
-  if (transfer && local.webBridge?.applied === transfer){
+  if (transfer && local?.webBridge?.applied === transfer){
     const prepared = await prepareBridgeRecord(local);
     const unchanged = !payload?.removed && await bridgeDigest(bridgeSnapshot(prepared.record)) === version;
     return {applied:true,stamp:unchanged || payload?.removed ? local._localRevision : null};
@@ -221,22 +275,21 @@ async function applyBridgeResult(id,request,payload,version,transfer,continuedFr
   }
   if (payload?.bridge !== 2 || payload.fit?.id !== id) throw new Error('The main PC reply belongs to another fit.');
   const {fit:remote,media,conflicts = []} = payload;
-  const decision = local.bridgeDecision && [transfer,continuedFrom].includes(local.bridgeDecision.transfer) ? local.bridgeDecision.choice : null;
+  if (request.pull && await bridgeDigest(remote) !== version) throw new Error('The fit did not match the main PC receipt.');
+  const decision = local?.bridgeDecision && [transfer,continuedFrom].includes(local.bridgeDecision.transfer) ? local.bridgeDecision.choice : null;
   if (conflicts.length && !decision){ rememberBridgeReview(id,transfer,conflicts); return false; }
-  const prepared = await prepareBridgeRecord(local);
-  const mine = bridgeSnapshot(prepared.record);
-  const {fit,conflicts:later} = bridgeMerge(decision ? request.base : request.fit,mine,remote,decision === 'browser');
+  const prepared = local?.v ? await prepareBridgeRecord(local) : null;
+  const {fit,conflicts:later} = prepared
+    ? bridgeMerge(decision || request.pull ? request.base : request.fit,bridgeSnapshot(prepared.record),remote,decision === 'browser')
+    : {fit:remote,conflicts:[]};
   if (later.length && !decision){ rememberBridgeReview(id,transfer,later); return false; }
-  const assets = await bridgeReceiveMedia(fit,media,prepared.assets);
+  const assets = await bridgeReceiveMedia(fit,media,prepared?.assets);
   if (!assets) return {retryFull:true};
   const synced = await bridgeDigest(fit) === version;
   const stored = await changeStoredFit(id,current => {
-    if (current?._localRevision !== local._localRevision || studioFitBusy(id)) return null;
-    const next = bridgeStoredFit(current,fit,id);
-    next.photos = next.photos.map(photo => {
-      const original = prepared.originalImages.get(photo.id);
-      return original && original.converted === photo.assetId ? {...photo,...original.source} : photo;
-    });
+    if (current?.browserRemoved || Boolean(current) !== Boolean(local) ||
+        current?._localRevision !== local?._localRevision || studioFitBusy(id)) return null;
+    const next = bridgeStoredFit(current,fit,id,{originalImages:prepared?.originalImages});
     delete next.bridgeDecision;
     next.webBridge = {applied:transfer,synced};
     return next;
@@ -252,11 +305,12 @@ function bridgeReceiptText(id){
   const receipt = window.fitMainSync?.receipt(id), main = window.fitMainSync?.status();
   if (receipt?.state === 'waiting' && main?.online === false) return 'Waiting for the main PC to come online';
   return ({'saved-locally':'Saved in this browser',uploading:'Sending to main PC',waiting:'Waiting for main PC',
-    stored:'Stored on main PC','backup-verified':'Backup verified',conflict:'Sync changes need review',
+    stored:'Stored on main PC','from-main-pc':'Received from main PC','backup-verified':'Backup verified',conflict:'Sync changes need review',
     removed:'Removed on main PC · browser copy kept'})[receipt?.state] || '';
 }
 function refreshBridgeStatus(){
   if (DESKTOP || !S) return;
+  refreshFitStorageNote();
   for (const element of $$('[data-fit-main-id]')){
     const label = bridgeReceiptText(element.dataset.fitMainId);
     if (element.textContent !== label) element.textContent = label;

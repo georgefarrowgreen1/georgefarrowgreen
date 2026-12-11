@@ -242,7 +242,7 @@ const resultInfo = meta => ({
   count: Number(meta.count),
   version: meta.version || null
 });
-const headInfo = meta => ({ version: meta.version, backup: meta.backup === "1" });
+const headInfo = meta => ({ version: meta.version, backup: meta.backup === "1", ...(meta.deleted === "1" ? { deleted: true } : {}) });
 
 async function status(bucket, scope, transfer) {
   const { id, fitId } = transfer, name = suffix(transfer);
@@ -351,17 +351,20 @@ async function writeResult(request, bucket, scope, transfer) {
 
 async function writeHead(request, bucket, scope, id, fitId) {
   const value = await body(request, 2048);
-  if (typeof value?.version !== "string" || !REF.test(value.version) || typeof value.backup !== "boolean") {
+  if (typeof value?.version !== "string" || !REF.test(value.version) || typeof value.backup !== "boolean" ||
+      (Object.hasOwn(value, "deleted") && typeof value.deleted !== "boolean")) {
     return error(400, "This fit revision is invalid.");
   }
   const key = headsPrefix(scope, id) + fitId;
   const previous = await bucket.head(key);
+  const deleted = value.deleted === true;
+  const sameVersion = previous?.customMetadata?.version === value.version && (previous.customMetadata.deleted === "1") === deleted;
   // Backup verification is monotonic for an unchanged revision.
-  const backup = value.backup || (previous?.customMetadata?.version === value.version && previous.customMetadata.backup === "1") ? "1" : "0";
-  if (previous?.customMetadata?.version === value.version && previous.customMetadata.backup === backup) return done();
-  const written = await bucket.put(key, JSON.stringify([value.version, backup]), {
+  const backup = value.backup || (sameVersion && previous.customMetadata.backup === "1") ? "1" : "0";
+  if (sameVersion && previous.customMetadata.backup === backup) return done();
+  const written = await bucket.put(key, JSON.stringify([value.version, backup, deleted]), {
     onlyIf: previous ? { etagMatches: previous.etag } : CREATE,
-    customMetadata: { version: value.version, backup }
+    customMetadata: { version: value.version, backup, ...(deleted ? { deleted: "1" } : {}) }
   });
   return written ? done() : error(409, "The fit revision changed. Check the current fit and try again.");
 }

@@ -22,6 +22,7 @@ const RELAY_ID = /^[a-z\d_-]{1,96}$/i;
 const REVISION = /^(?:0|[1-9]\d{0,15})$/;
 const HEAD_VERSION = /^[a-f\d]{32}$/;
 const ASSET_ID = /^(image\/(?:jpeg|png|webp)|application\/pdf):[a-f\d]{64}$/;
+const PULL_ASSET_LIMIT = 4096;
 const RESULT_OUTCOMES = new Set(['stored', 'retry-full', 'conflict', 'removed']);
 const SYNC_OFFLINE = 'The web sync service is unavailable. Try again when this PC is online.';
 const INVALID_TRANSFER = 'The synced fit could not be verified.';
@@ -115,6 +116,11 @@ function mediaHeaderOK(id, body) {
 }
 
 function bridgeTransfer(packet, item) {
+  if (Object.hasOwn(packet, 'pull')) {
+    if (packet.pull !== true || Object.keys(packet).length !== 3 || !Array.isArray(packet.known) ||
+        packet.known.length > PULL_ASSET_LIMIT || !packet.known.every(isAsset)) throw new Error(INVALID_TRANSFER);
+    return {bridge: 2, pull: true, known: [...new Set(packet.known)]};
+  }
   if (!isObject(packet.media) || !Array.isArray(packet.known) || !packet.known.every(isAsset)) throw new Error(INVALID_TRANSFER);
   const fit = bridgeFit(packet.fit, item.fitId);
   if (String(fit.updated) !== item.revision) throw new Error(INVALID_TRANSFER);
@@ -400,13 +406,14 @@ function createNativeSync({file, secureStorage, openExternal, fetch: send = glob
 
   function publishSyncHead(fitId, head) {
     if (typeof fitId !== 'string' || !RELAY_ID.test(fitId) || typeof head?.version !== 'string' ||
-        !HEAD_VERSION.test(head.version) || typeof head.backup !== 'boolean') throw new Error(INVALID_TRANSFER);
-    const {version, backup} = head;
+        !HEAD_VERSION.test(head.version) || typeof head.backup !== 'boolean' ||
+        (head.deleted !== undefined && typeof head.deleted !== 'boolean')) throw new Error(INVALID_TRANSFER);
+    const {version, backup, deleted} = head;
     const target = current().catch(() => null);
     const next = (headWrites.get(fitId) || Promise.resolve()).catch(() => {}).then(async () => {
       const device = await target;
       if (!device?.connected || device !== stored) throw new Error('The Windows sync connection has changed.');
-      const response = await request(device, `head/${device.id}/${fitId}`, 'PUT', jsonBody({version, backup}));
+      const response = await request(device, `head/${device.id}/${fitId}`, 'PUT', jsonBody({version, backup, ...(deleted ? {deleted: true} : {})}));
       await abort(response);
       if (!response.ok) throw new Error(SYNC_OFFLINE);
     });

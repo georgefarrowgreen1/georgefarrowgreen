@@ -447,7 +447,7 @@ function writeNow(useOwnEdits = false){
       const {record, assets} = await fitStore.prepare(local);
       const {record:base} = await fitStore.prepare(edit.base);
       const stored = await changeStoredFit(local.id, current => {
-        if (current?.studioDeleted || current?.desktopRemoved || !current && edit.persisted) throw new FitEditConflict(true);
+        if (current?.studioDeleted || current?.desktopRemoved || current?.browserRemoved || !current && edit.persisted) throw new FitEditConflict(true);
         const next = current && current._localRevision !== base._localRevision
           ? mergeFitEdits(base,record,current,useOwnEdits) : record;
         return markStudioPending({...next, updated:Math.max(Date.now(),(current?.updated || 0) + 1)},current);
@@ -545,11 +545,16 @@ function showSaved(){
   const fb = $('#btn-fits'); if (fb) fb.classList.toggle('warn', !!(DRIVE.on && !tokenOk()));
 }
 async function deleteFit(id){
-  let rec = null; try { rec = await dbGet(id); } catch(_){}
-  if (DESKTOP && rec?.v && (STUDIO_WORKSPACE || rec.studioSync || rec.webBridge?.id)) await dbPut({...rec, studioDeleted:true});
-  else await dbDel(id);
+  const rec = await dbGetMeta(id);
+  const shared = !DESKTOP && !!rec?.webBridge;
+  const main = !DESKTOP && window.fitMainSync?.status();
+  if (DESKTOP && rec?.v && (STUDIO_WORKSPACE || rec.studioSync || rec.webBridge?.id || lsGet(bridgeMainCatalog))){
+    await changeStoredFit(id,current => current?.v ? markStudioPending({...current,studioDeleted:true},current) : null);
+  } else if (!DESKTOP && id !== 'sample' && (shared || rec?.browserRemoved || main?.id || main?.needsMain)){
+    await changeStoredFit(id,() => ({id,browserRemoved:true}));
+  } else await dbDel(id);
   // (in the Drive: its folder to the Drive's bin, now or once there's a connection)
-  if (!DESKTOP && rec && rec.dfolder){ dDelsSet([...new Set([...dDelsGet(), rec.dfolder])]); driveSyncAll(); }
+  if (!DESKTOP && !shared && rec?.dfolder){ dDelsSet([...new Set([...dDelsGet(), rec.dfolder])]); driveSyncAll(); }
 }
 
 function downloadFile(file, name){
@@ -751,7 +756,7 @@ async function drivePull(fileId,id){
   if (fit?.id !== id || !fit.v) return null;
   return changeStoredFit(id,current => {
     if (busyHere(id) || current?._localRevision !== expected?._localRevision || Boolean(current) !== Boolean(expected) ||
-        current?.studioDeleted || current?.desktopRemoved || current?.updated >= fit.updated) return null;
+        current?.studioDeleted || current?.desktopRemoved || current?.browserRemoved || current?.updated >= fit.updated) return null;
     const had = new Map((current?.photos || []).map(photo => [photo.id,photo]));
     const photos = (fit.photos || []).map(({src,assetId,...photo}) => {
       const cached = had.get(photo.id);
@@ -912,12 +917,20 @@ function driveCardHTML(){
     live ? `${where}${DSYNC ? ' · saving…' : DNET === 'off' ? ' · waiting for a connection' : DLAST ? ' · up to date ' + DLAST : ''}` : `${where} · Google’s sign-in lasts an hour: reconnect to carry on saving there.`,
     `${live && DRIVE.root ? `<a class="btn" href="https://drive.google.com/drive/folders/${encodeURIComponent(DRIVE.root)}" target="_blank" rel="noopener">Open folder</a>` : ''}${live ? '' : '<button type="button" class="btn dark" data-act="drive-connect">Reconnect</button>'}<button type="button" class="btn ghost" data-act="drive-off">Disconnect</button>`);
 }
+function refreshFitStorageNote(){
+  const main = window.fitMainSync?.status()?.id;
+  const title = DRIVE.on || main ? 'Fits' : 'Fits on this device';
+  const note = main ? 'Saved fits sync with the main PC. Remove a shared fit to hide it in this browser.'
+    : DRIVE.on ? 'Fits are saved here and in the shop’s Google Drive. Deleted Drive fits stay in the bin for 30 days.'
+      : 'Fits are saved in this browser.';
+  const heading = $('#fits .ttl'), storage = $('#fits-note');
+  if (heading.textContent !== title) heading.textContent = title;
+  if (storage.textContent !== note) storage.textContent = note;
+}
 function renderDriveCard(){
   if (DESKTOP) return document.dispatchEvent(new Event('fit-desktop-library'));
   const c = $('#drive-card'); if (c) c.innerHTML = driveCardHTML();
-  const tt = $('#fits .ttl'); if (tt) tt.textContent = DRIVE.on ? 'Fits' : 'Fits on this device';
-  const n = $('#fits-note'); if (n) n.textContent = DRIVE.on ? 'Each fit is kept on this device and in the shop’s Google Drive, so every device signed in to it has them all. A fit deleted goes to the Drive’s bin, where it stays for 30 days.'
-    : 'Fits are kept in this browser on this device only. Nothing is sent anywhere until you share a report.';
+  refreshFitStorageNote();
 }
 let fitNavigation = 0;
 async function canLeaveFit(){
@@ -928,7 +941,7 @@ async function canLeaveFit(){
 }
 async function openFit(rec){
   const request = ++fitNavigation;
-  if (!rec || rec.studioDeleted || rec.desktopRemoved || !await canLeaveFit()) return;
+  if (!rec?.v || rec.studioDeleted || rec.desktopRemoved || !await canLeaveFit()) return;
   const latest = await dbGetMeta(rec.id);
   if (!latest?.v || latest.studioDeleted || latest.desktopRemoved || request !== fitNavigation) return;
   if (fitHasUnsavedEdits() && !await canLeaveFit()) return;
@@ -1113,6 +1126,7 @@ function renderFits(){
   updateWebFitsPager(webFitsPage, rows.length);
   list.innerHTML = rows.length ? rows.slice(start, start + FITS_PER_PAGE).map(({fit:f, name, type, date, state}) => {
     const open = S && f.id === S.id && (!f.desktopArchive || f.desktopStamp === S.desktopStamp);
+    const localCopy = !DESKTOP && f.webBridge;
     return `<div class="fit-row${open ? ' open' : ''}"><div class="fr-main"><b>${esc(name)}${f.follow ? ' <span class="pill n">Follow-up</span>' : ''}${DESKTOP && f.desktopArchive ? ' <span class="pill n">Web copy</span>' : ''}</b>
       <span>${esc([type, f.v.bike, date].filter(Boolean).join(' · '))}</span>
       ${!DESKTOP ? `<span class="hint" data-fit-main-id="${esc(f.id)}" hidden></span>` : ''}
@@ -1122,7 +1136,7 @@ function renderFits(){
       ${DESKTOP && f.desktopArchive
         ? `<div class="fit-copy-actions">${f.desktopReport ? `<button type="button" class="btn sm" data-act="windows-report" data-id="${esc(f.id)}">Save web PDF…</button>` : ''}
           <button type="button" class="btn sm ghost" data-act="windows-delete" data-id="${esc(f.id)}">Delete copy</button></div>`
-        : `<button type="button" class="btn sm ghost" data-act="fit-del" data-id="${esc(f.id)}">Delete</button>`}</div>`;
+        : `<button type="button" class="btn sm ghost" data-act="fit-del" data-id="${esc(f.id)}"${localCopy ? ' data-local-copy title="Remove from this browser"' : ''}>${localCopy ? 'Remove' : 'Delete'}</button>`}</div>`;
   }).join('') : `<p class="hint">${entries.length ? `No fits match “${esc(query)}”.` : 'No fits on this device yet.'}</p>`;
   refreshBridgeStatus();
   if (active){
@@ -1464,7 +1478,7 @@ async function storePhotoImport(job){
   const initial = await fitStore.prepare(seed);
   for (const [id,body] of initial.assets) assets.set(id,body);
   const stored = await changeStoredFit(seed.id,current => {
-    if (current?.studioDeleted || current?.desktopRemoved || !current && editor.persisted && origin === editor.fit){
+    if (current?.studioDeleted || current?.desktopRemoved || current?.browserRemoved || !current && editor.persisted && origin === editor.fit){
       throw new FitEditConflict(true);
     }
     const fit = current || initial.record;
@@ -2593,9 +2607,15 @@ document.addEventListener('click', e => {
     })();
     return; }
   case 'fit-open': dbGetMeta(d.id).then(f => { if (f) openFit(f); }); return;
-  case 'fit-follow': dbGetMeta(d.id).then(f => { if (f && !f.studioDeleted && !f.desktopRemoved) startFollowUp(upgrade(f)); }); return;
+  case 'fit-follow': dbGetMeta(d.id).then(f => { if (f?.v && !f.studioDeleted && !f.desktopRemoved) startFollowUp(upgrade(f)); }); return;
   case 'fit-del': {
-    if (t.dataset.arm !== '1'){ t.dataset.arm = '1'; t.textContent = 'Tap to delete'; t.classList.replace('ghost', 'primary'); setTimeout(() => { if (t.isConnected){ t.dataset.arm = ''; t.textContent = 'Delete'; t.classList.replace('primary', 'ghost'); } }, 3000); return; }
+    if (t.dataset.arm !== '1'){
+      const previous = t.textContent;
+      t.dataset.arm = '1'; t.textContent = t.hasAttribute('data-local-copy') ? 'Tap to remove' : 'Tap to delete';
+      t.classList.replace('ghost', 'primary');
+      setTimeout(() => { if (t.isConnected){ t.dataset.arm = ''; t.textContent = previous; t.classList.replace('primary', 'ghost'); } }, 3000);
+      return;
+    }
     const id = d.id;
     const actions = t.closest('.fit-row, .windows-fit-preview') || t;
     actions.inert = true;

@@ -250,7 +250,7 @@ test('recovers staged parts and publishes a resumable encrypted reply before cle
   assert.deepEqual(await getStatus(), {parts:[],queued:false,result,head:null});
 
   const head = 'head/'+main.id+'/fit_1';
-  const headPut = (version,backup) => ask(env, head, {method:'PUT',secret:main.secret,raw:{version,backup}});
+  const headPut = (version,backup,deleted) => ask(env, head, {method:'PUT',secret:main.secret,raw:{version,backup,deleted}});
   assert.equal((await headPut('rev-f4',false)).status, 200);
   assert.equal((await headPut('rev-f4',true)).status, 200);
   assert.equal((await headPut('rev-f4',false)).status, 200);
@@ -259,6 +259,19 @@ test('recovers staged parts and publishes a resumable encrypted reply before cle
   assert.deepEqual(await (await ask(env, 'heads/'+main.id, {signed:true})).json(), {
     items:[{fitId:'fit_1',version:'rev-f4',backup:true}]
   });
+  assert.equal((await headPut('rev-f5',false,'true')).status, 400);
+  assert.equal((await headPut('rev-f5',false,null)).status, 400);
+  assert.equal((await headPut('rev-f4',false,true)).status, 200);
+  assert.deepEqual((await getStatus()).head, {version:'rev-f4',backup:false,deleted:true});
+  assert.equal((await headPut('rev-f5',true,true)).status, 200);
+  assert.equal((await headPut('rev-f5',false,true)).status, 200);
+  assert.equal((await ask(env, 'heads/'+main.id)).status, 401);
+  assert.deepEqual((await getStatus()).head, {version:'rev-f5',backup:true,deleted:true});
+  assert.deepEqual(await (await ask(env, 'heads/'+main.id, {signed:true})).json(), {
+    items:[{fitId:'fit_1',version:'rev-f5',backup:true,deleted:true}]
+  });
+  assert.equal((await headPut('rev-f6',false,false)).status, 200);
+  assert.deepEqual((await getStatus()).head, {version:'rev-f6',backup:false});
 
   assert.equal((await ask(env, reply+'/manifest', {method:'DELETE',signed:true,origin:'https://example.com'})).status, 403);
   assert.equal((await ask(env, reply+'/manifest', {method:'DELETE',signed:true})).status, 200);

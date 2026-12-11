@@ -169,7 +169,7 @@
     const code = pairing && web.code ? ` Check that the code matches ${web.code}.` : '';
     const source = $('#windows-library-source', card);
     source.textContent = supportsWebSync
-      ? connected ? web.main ? 'This PC receives web fits and shares them through Studio Sync when connected.' :
+      ? connected ? web.main ? 'This PC exchanges saved fits with signed-in browsers and shares them through Studio Sync when connected.' :
         'This PC is paired. Choose the main PC to bring web and Windows edits into one fit.'
         : pairing ? 'Finish connecting in your browser to start syncing fits.' + code
           : 'Connect this PC to receive fits automatically from the signed-in web app.'
@@ -252,15 +252,18 @@
     }
   }
 
-  const webID = id => `web-${id}`;
-
   function reportIsNew(report, previous) {
     return report && (!previous || report.name !== previous.name || report.bytes.length !== previous.bytes.length ||
       report.bytes.some((byte, at) => byte !== previous.bytes[at]));
   }
 
   async function keepFit(fit, {missing, report = null, backup = false} = {}) {
-    const id = webID(fit.id);
+    const id = bridgeID(fit.id);
+    if (bridgePCID.test(fit.id)){
+      // Drive can mirror a browser's downloaded copy of a Windows fit.
+      const original = backup && await bridgeWindowsID(fit.id);
+      if (!backup || original && original !== id) return {id:original || id,removed:true};
+    }
     const old = await dbGet(id);
     if (old?.desktopRemoved && !backup) return {id, removed:true};
     if (old?.webBridge?.id) return {id, deferred:fit.updated > (old.webBridge.sourceUpdated || 0)};
@@ -282,12 +285,12 @@
     const missingReport = !savedReport && (missing ?? 0) > fit.photos.filter(photo => !photo.src).length;
     const waiting = photos.filter(photo => !photo.src).length + Number(missingReport);
     if (!useIncoming && !recovered && !newReport) return {id, missing:waiting};
-    const follow = fit.follow ? {...fit.follow, of:webID(fit.follow.of)} : null;
+    const follow = fit.follow ? {...fit.follow, of:await bridgeWindowsID(fit.follow.of) || fit.follow.of} : null;
     await dbPut({
       ...primary, id, photos,
       follow:useIncoming ? follow : old.follow,
-      histNo:useIncoming && fit.histNo ? webID(fit.histNo) : primary.histNo,
-      histUsed:useIncoming && fit.histUsed ? webID(fit.histUsed) : primary.histUsed,
+      histNo:useIncoming && fit.histNo ? bridgeID(fit.histNo) : primary.histNo,
+      histUsed:useIncoming && fit.histUsed ? bridgeID(fit.histUsed) : primary.histUsed,
       desktopArchive:true,
       desktopSourceUpdated:useIncoming ? fit.updated : old.desktopSourceUpdated ?? old.updated,
       desktopStamp:crypto.randomUUID(),
@@ -371,6 +374,7 @@
         const wasMain = web.main;
         web = {status:inbox.status, main:inbox.main === true, code:inbox.status === 'pending' ? inbox.code || web.code : undefined};
         if (wasMain !== web.main){ bridgeHeadsScanned = false; sentBridgeHeads.clear(); }
+        if (web.main && !lsGet(bridgeMainCatalog)) lsSet(bridgeMainCatalog,'1');
         inboxCursor = inbox.cursor || undefined;
         if (web.status !== 'connected') {
           status('', false, 'web');
@@ -404,7 +408,8 @@
         if (!inboxCursor) break;
       }
       if (generation !== webGeneration) return;
-      if (web.main) await sendBridgeHeads(generation);
+      if (web.main) failed += await sendBridgeHeads(generation);
+      if (generation !== webGeneration) return;
       const parts = [`Last checked at ${hhmm(new Date())}`];
       if (changed) parts.unshift(`${changed} web ${changed === 1 ? 'fit' : 'fits'} synced`);
       if (waiting) parts.push(`${waiting} ${waiting === 1 ? 'photo is' : 'photos are'} still missing from the web copies`);
@@ -417,21 +422,39 @@
     }
   }
 
+  function catalogFit(fit){
+    return fit && fit.id !== 'sample' && (fit.studioDeleted || fit.desktopRemoved || fit.v && !blankFit(fit));
+  }
+
   async function sendBridgeHeads(generation){
-    if (typeof desktop.publishSyncHead !== 'function') return;
+    if (typeof desktop.publishSyncHead !== 'function') return 0;
+    let failed = 0;
     if (!bridgeHeadsScanned){
-      await scanFits(fit => { if (fit.webBridge?.id) bridgeHeads.add(fit.id); });
+      await scanFits(fit => { if (catalogFit(fit)) bridgeHeads.add(fit.id); });
+      if (generation !== webGeneration) return 0;
       bridgeHeadsScanned = true;
     }
     for (const id of [...bridgeHeads].slice(0,50)){
-      if (generation !== webGeneration || !web.main) return;
+      if (generation !== webGeneration || !web.main) return failed;
       const fit = await dbGetMeta(id);
-      if (!fit?.webBridge?.id){ bridgeHeads.delete(id); continue; }
-      const source = fit.webBridge.id;
-      const head = {version:await bridgeDigest(fit.studioDeleted || fit.desktopRemoved
-        ? {id:source,removed:true} : bridgeSnapshot(fit,source,true)),
-      backup:!!(fit.studioSync?.revision && !fit.studioSync.pending && fit.studioSync.workspace === STUDIO_WORKSPACE)};
+      const source = catalogFit(fit) && await bridgeSourceID(id,{register:true});
+      if (!source){ bridgeHeads.delete(id); continue; }
+      if (bridgePCID.test(source) && id === bridgeID(source) && await bridgeWindowsID(source) !== id){
+        bridgeHeads.delete(id); continue;
+      }
+      const deleted = Boolean(fit.studioDeleted || fit.desktopRemoved);
+      let snapshot;
+      try {
+        snapshot = deleted ? {id:source,removed:true} : await bridgeWindowsSnapshot((await prepareBridgeRecord(fit)).record,source);
+      } catch (_) {
+        failed++;
+        bridgeHeads.delete(id); bridgeHeads.add(id);
+        continue;
+      }
+      const head = {version:await bridgeDigest(snapshot),deleted,
+        backup:!!(fit.studioSync?.revision && !fit.studioSync.pending && fit.studioSync.workspace === STUDIO_WORKSPACE)};
       const stamp = `${head.version}:${head.backup}`;
+      if (generation !== webGeneration) return failed;
       if (sentBridgeHeads.get(id) !== stamp){
         await desktop.publishSyncHead(source,head);
         sentBridgeHeads.set(id,stamp);
@@ -439,6 +462,7 @@
       const latest = await dbGetMeta(id);
       if (latest?._localRevision === fit._localRevision) bridgeHeads.delete(id);
     }
+    return failed;
   }
 
   async function changeMainPC(){
@@ -447,9 +471,10 @@
     webGeneration++; inboxCursor = undefined; updateControls();
     try {
       web = await desktop.setMainSync(!web.main);
+      if (web.main) lsSet(bridgeMainCatalog,'1');
       bridgeHeadsScanned = false;
       sentBridgeHeads.clear();
-      status(web.main ? 'This PC is the main destination for web fits.' : 'Choose a main PC to resume web uploads.',false,'web');
+      status(web.main ? 'This PC now syncs fits with signed-in browsers.' : 'Choose a main PC to resume web sync.',false,'web');
     } catch (_) {
       status('The main PC setting could not be changed. Try again.',true,'web');
     } finally { changingWeb = false; updateControls(); }
@@ -678,9 +703,9 @@
     void syncWeb();
   });
   document.addEventListener('fit-studio-workspace-write', event => {
-    if (!event.detail.webFit) return;
-    bridgeHeads.add(event.detail.id);
-    if (!web.main) return;
+    const {id,eligible,hidden} = event.detail;
+    if (!web.main || id === 'sample' || !(eligible || hidden)) return;
+    bridgeHeads.add(id);
     clearTimeout(bridgeHeadTimer);
     bridgeHeadTimer = setTimeout(() => void syncWeb(),1500);
   });
@@ -703,6 +728,7 @@
       webOffline = true;
       status('The web connection status could not be loaded. Try connecting again.', true, 'web');
     }
+    if (web.main) lsSet(bridgeMainCatalog,'1');
     ready = true;
     updateControls();
     void syncFolder();
