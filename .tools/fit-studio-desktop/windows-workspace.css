@@ -1,0 +1,643 @@
+/* Desktop form chrome. The shared web form keeps its own layout and tokens. */
+.windows-fit-studio {
+  --windows-fit-gutter: clamp(14px, 2vw, 28px);
+  --windows-fit-rail: clamp(170px, 14vw, 216px);
+  --windows-fit-aside: clamp(222px, 20vw, 296px);
+  --windows-fit-footer: 64px;
+  --windows-fit-panel: color-mix(in srgb, var(--card) 36%, var(--bg));
+  --windows-fit-active: color-mix(in srgb, var(--red-soft) 65%, var(--card));
+  --windows-fit-active-line: color-mix(in srgb, var(--red) 32%, var(--line));
+}
+
+.windows-fit-studio body {
+  padding-inline: 0;
+}
+
+.windows-fit-studio .top {
+  margin-inline: 0;
+  padding: 11px var(--windows-fit-gutter);
+}
+
+.windows-fit-studio .top-in,
+.windows-fit-studio .pager-in {
+  max-width: none;
+}
+
+.windows-fit-studio .top-in {
+  gap: 9px;
+}
+
+.windows-fit-studio .top img {
+  height: 36px;
+  margin-inline-end: 6px;
+}
+
+.windows-fit-studio .top .who b {
+  font-family: var(--f-body);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.windows-fit-studio .top .who span {
+  display: block;
+  padding-top: 2px;
+}
+
+.windows-fit-studio .top .saved {
+  display: block;
+  max-width: min(32vw, 280px);
+  line-height: 1.25;
+  text-align: end;
+  white-space: normal;
+}
+
+.windows-fit-studio .top .saved:empty {
+  display: none;
+}
+
+.windows-fit-studio :is(.top, .pager, .windows-fit-tools, .windows-fit-context) .btn {
+  min-height: 38px;
+  padding-inline: 12px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.windows-fit-studio .top #btn-preview {
+  color: var(--ink-2);
+  background: var(--card);
+  border-color: var(--line);
+}
+
+.windows-fit-studio .top :is(#btn-preview, #btn-fits):hover,
+.windows-fit-studio .windows-fit-tools .btn:hover {
+  background: var(--field);
+}
+
+.windows-fit-studio .shell {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  max-width: none;
+  min-height: calc(100dvh - var(--windows-fit-header, 61px));
+  padding: 0 0 var(--windows-fit-footer);
+  background: var(--card);
+}
+
+.windows-fit-studio #rail {
+  position: static;
+  flex-direction: row;
+  gap: 5px;
+  max-height: none;
+  margin: 0;
+  padding: 8px var(--windows-fit-gutter);
+  overflow: auto hidden;
+  background: var(--windows-fit-panel);
+  border-block-end: 1px solid var(--line);
+}
+
+.windows-fit-studio #rail .step-btn {
+  grid-template-columns: 23px minmax(0, 1fr);
+  gap: 2px 8px;
+  min-height: 44px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  line-height: 1.15;
+}
+
+.windows-fit-studio #rail .step-btn .n {
+  width: 23px;
+  height: 23px;
+  font-family: var(--f-body);
+  font-size: 13px;
+  background: transparent;
+}
+
+.windows-fit-studio #rail .step-btn .t {
+  font-size: 14px;
+}
+
+.windows-fit-studio #rail .step-btn .p {
+  font-size: 11.5px;
+}
+
+.windows-fit-studio #rail .step-btn.done .n {
+  color: var(--good);
+}
+
+.windows-fit-studio #rail .step-btn[aria-current="step"] {
+  color: var(--red-ink);
+  background: var(--windows-fit-active);
+  border-color: var(--windows-fit-active-line);
+  box-shadow: none;
+}
+
+.windows-fit-studio #rail .step-btn[aria-current="step"] .n {
+  color: var(--on-red);
+  background: var(--red-fill);
+}
+
+.windows-fit-studio #rail .rail-fit {
+  display: none;
+}
+
+.windows-fit-studio .windows-fit-workspace {
+  display: grid;
+  grid-template: "heading" auto "context" auto "content" 1fr / minmax(0, 1fr);
+  align-content: start;
+  padding: 0 var(--windows-fit-gutter) 18px;
+}
+
+.windows-fit-studio .windows-fit-workspace[data-context="closed"] {
+  grid-template: "heading" auto "content" 1fr / minmax(0, 1fr);
+}
+
+.windows-fit-studio .windows-fit-workspace > .step-head {
+  grid-area: heading;
+  display: grid;
+  grid-template: "eyebrow tools" auto "title tools" auto "lede lede" auto / minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: end;
+  margin: 0;
+  padding-block: 19px 15px;
+}
+
+.windows-fit-studio .windows-fit-workspace .step-head .eyebrow { grid-area: eyebrow; }
+.windows-fit-studio .windows-fit-workspace .step-head h1 {
+  grid-area: title;
+  margin: 3px 0 0;
+  font-size: clamp(32px, 3.6vw, 46px);
+}
+
+.windows-fit-studio .windows-fit-workspace .step-head .lede {
+  grid-area: lede;
+  margin-top: 6px;
+  font-size: 14px;
+}
+
+.windows-fit-studio .windows-fit-workspace[data-stage="bike"] .step-head .lede {
+  display: none;
+}
+
+.windows-fit-studio .windows-fit-tools {
+  grid-area: tools;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.windows-fit-studio .windows-context-toggle[aria-expanded="true"] {
+  background: var(--field);
+}
+
+.windows-fit-studio .windows-fit-content {
+  grid-area: content;
+  min-width: 0;
+}
+
+.windows-fit-studio .windows-fit-content .sec {
+  border-radius: 14px;
+  padding: clamp(12px, 1.8vw, 22px);
+  scroll-margin-top: calc(var(--windows-fit-header, 61px) + 58px);
+}
+
+.windows-fit-studio .windows-fit-content .jump-w {
+  top: var(--windows-fit-header, 61px);
+  margin-top: 0;
+  background: var(--card);
+}
+
+.windows-fit-studio .windows-fit-context {
+  grid-area: context;
+  min-width: 0;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--windows-fit-panel);
+}
+
+.windows-fit-studio .windows-fit-context .staff-notes {
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
+
+.windows-fit-studio .windows-fit-context summary {
+  min-height: 36px;
+  gap: 7px;
+  padding: 5px 2px;
+  border-radius: 6px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.windows-fit-studio .windows-fit-context summary::before {
+  order: 1;
+  width: 6px;
+  height: 6px;
+  margin-inline: auto 4px;
+  color: var(--mute);
+}
+
+.windows-fit-studio .windows-fit-context summary svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.windows-fit-studio .windows-fit-context .staff-notes-body {
+  padding: 0 0 4px;
+}
+
+.windows-fit-studio .windows-fit-context .staff-notes textarea {
+  display: block;
+  min-height: 99px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 15px;
+  background: var(--card);
+}
+
+.windows-fit-studio .windows-reference-photos {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.windows-fit-studio .windows-reference-body {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.windows-fit-studio .windows-reference-body figure,
+.windows-fit-studio .windows-reference-body p {
+  margin: 0;
+}
+
+.windows-fit-studio .windows-photo-options {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+}
+
+.windows-fit-studio .windows-photo-options .btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 33px;
+  padding-inline: 6px;
+  border-color: transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.windows-fit-studio .windows-photo-options .btn[aria-pressed="true"] {
+  border-color: var(--line);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.windows-fit-studio .windows-reference-image {
+  display: block;
+  width: 100%;
+  max-height: min(34vh, 250px);
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: 9px;
+  background: var(--field);
+}
+
+.windows-fit-studio .windows-reference-caption {
+  margin-top: 4px;
+  color: var(--mute);
+  font-size: 12.5px;
+}
+
+.windows-fit-studio .windows-reference-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.windows-fit-studio .pager {
+  padding: 8px var(--windows-fit-gutter);
+}
+
+.windows-fit-studio .pager .btn {
+  min-width: 0;
+}
+
+.windows-fit-studio .pager #pg-next {
+  color: var(--on-red);
+  background: var(--red-fill);
+  border-color: var(--red-fill);
+}
+
+/* Keep the column names and the same input grid as the rest of the table. */
+.windows-fit-studio .windows-fit-content .windows-measurement-section {
+  margin-bottom: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.windows-fit-studio .windows-measurement-section :is(.sec-h, .bike-target-hint) {
+  margin-block: 0 9px;
+}
+
+.windows-fit-studio .windows-measurement-section .btable {
+  container: studio-measurements / inline-size;
+  max-width: none;
+}
+
+.windows-fit-studio .windows-measurement-section .brow {
+  display: grid;
+  grid-template-columns: minmax(118px, 1.28fr) repeat(2, minmax(112px, 1fr)) minmax(75px, .7fr) minmax(61px, .44fr);
+  gap: 8px;
+  padding: 5px 7px;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+  scroll-margin-top: calc(var(--windows-fit-header, 61px) + 46px);
+}
+
+.windows-fit-studio .windows-measurement-section .brow.hd {
+  position: sticky;
+  top: var(--windows-fit-header, 61px);
+  z-index: 4;
+  padding-block: 9px;
+  border-top: 1px solid var(--line);
+  background: var(--windows-fit-panel);
+}
+
+.windows-fit-studio .windows-measurement-section .brow.hd span {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-align: end;
+  text-transform: none;
+}
+
+.windows-fit-studio .windows-measurement-section .brow.hd span:first-child {
+  text-align: start;
+}
+
+.windows-fit-studio .windows-measurement-section .brow.hd span:nth-child(2),
+.windows-fit-studio .windows-measurement-section .brow.hd span:nth-child(3) {
+  padding-inline-end: 24px;
+}
+
+.windows-fit-studio .windows-measurement-section .bgrp {
+  padding: 6px 7px;
+  border-bottom: 1px solid var(--line);
+  background: var(--windows-fit-panel);
+  color: var(--mute);
+  font-family: var(--f-body);
+  font-size: 11.5px;
+}
+
+.windows-fit-studio .windows-measurement-section .brow .nm {
+  grid-column: auto;
+  font-size: 14.5px;
+  line-height: 1.25;
+}
+
+.windows-fit-studio .windows-measurement-section .brow .cell::before,
+.windows-fit-studio .windows-measurement-section .brow .delta::before {
+  content: none;
+}
+
+.windows-fit-studio .windows-measurement-section :is(.windows-measurement-active, .brow:focus-within) {
+  background: var(--windows-fit-active);
+  box-shadow: inset 2px 0 var(--red-fill);
+}
+
+.windows-fit-studio .windows-measurement-section .brow input[type="text"] {
+  min-height: 35px;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+.windows-fit-studio .windows-measurement-section .brow .num input {
+  padding-inline: 4px 27px;
+  text-align: end;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.windows-fit-studio .windows-measurement-section .brow .num .u {
+  right: 5px;
+  font-size: 11.5px;
+}
+
+.windows-fit-studio .windows-measurement-section .brow input[type="text"]:focus {
+  border-color: var(--focus);
+}
+
+.windows-fit-studio .windows-measurement-section .brow :is(input, button) {
+  scroll-margin-block: calc(var(--windows-fit-header, 61px) + 44px) var(--windows-fit-footer);
+}
+
+.windows-fit-studio .windows-measurement-section .brow .step {
+  grid-template-columns: 22px minmax(0, 1fr) 22px;
+  gap: 2px;
+}
+
+.windows-fit-studio .windows-measurement-section .brow .step button {
+  height: 35px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 18px;
+}
+
+.windows-fit-studio .windows-measurement-section .brow .step button:hover {
+  background: var(--field);
+  border-color: var(--line);
+}
+
+.windows-fit-studio .windows-measurement-section .brow .delta {
+  display: block;
+  min-height: 0;
+  align-self: center;
+  text-align: end;
+  font-family: var(--f-body);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.windows-fit-studio .windows-measurement-section .delta.ch {
+  color: var(--ink);
+}
+
+@container studio-measurements (max-width: 36rem) {
+  .windows-fit-studio .windows-measurement-section .brow {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 5px;
+    padding-block: 7px;
+  }
+
+  .windows-fit-studio .windows-measurement-section .brow.hd {
+    display: none;
+  }
+
+  .windows-fit-studio .windows-measurement-section .brow .nm {
+    grid-column: 1 / -1;
+  }
+
+  .windows-fit-studio .windows-measurement-section .brow .cell::before {
+    content: attr(data-l);
+  }
+
+  .windows-fit-studio .windows-measurement-section .brow .delta {
+    grid-column: 1 / -1;
+    font-size: 13px;
+  }
+
+  .windows-fit-studio .windows-measurement-section .brow .delta::before {
+    content: "Change";
+    display: inline;
+    margin-inline-end: 6px;
+  }
+
+  .windows-fit-studio .windows-measurement-section .brow .step {
+    grid-template-columns: 18px minmax(0, 1fr) 18px;
+  }
+}
+
+@media (min-width: 1120px) {
+  .windows-fit-studio .shell {
+    grid-template-columns: var(--windows-fit-rail) minmax(0, 1fr);
+    background:
+      linear-gradient(to right, var(--windows-fit-panel) calc(100% - 1px), var(--line) 0) left / var(--windows-fit-rail) 100% no-repeat,
+      var(--card);
+  }
+
+  .windows-fit-studio #rail {
+    position: sticky;
+    top: var(--windows-fit-header, 61px);
+    flex-direction: column;
+    max-height: calc(100dvh - var(--windows-fit-header, 61px) - var(--windows-fit-footer));
+    padding: 14px 9px;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+    border-block-end: 0;
+    border-inline-end: 1px solid var(--line);
+  }
+
+  .windows-fit-studio #rail .step-btn .t,
+  .windows-fit-studio #rail .step-btn .p {
+    white-space: normal;
+  }
+
+  .windows-fit-studio #rail .rail-fit {
+    display: block;
+    margin-inline: 2px;
+    padding: 10px 8px !important;
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .windows-fit-studio #rail .snap {
+    gap: 3px;
+    margin-block: 9px;
+  }
+
+  .windows-fit-studio #rail .snap div { padding: 4px; }
+  .windows-fit-studio #rail .snap span { font-size: 11px; }
+
+  .windows-fit-studio .windows-fit-workspace {
+    grid-template: "heading context" auto "content context" 1fr / minmax(0, 1fr) var(--windows-fit-aside);
+    padding: 0 0 18px;
+    background:
+      linear-gradient(to left, var(--windows-fit-panel) calc(100% - 1px), var(--line) 0) right / var(--windows-fit-aside) 100% no-repeat,
+      var(--card);
+  }
+
+  .windows-fit-studio .windows-fit-workspace[data-context="closed"] {
+    background: var(--card);
+  }
+
+  .windows-fit-studio .windows-fit-workspace > :is(.step-head, .windows-fit-content) {
+    padding-inline: var(--windows-fit-gutter);
+  }
+
+  .windows-fit-studio .windows-fit-context {
+    position: sticky;
+    top: var(--windows-fit-header, 61px);
+    align-self: start;
+    max-height: calc(100dvh - var(--windows-fit-header, 61px) - var(--windows-fit-footer));
+    margin: 0;
+    padding: 15px 14px;
+    overflow: auto;
+    border: 0;
+    border-inline-start: 1px solid var(--line);
+    border-radius: 0;
+    scrollbar-width: thin;
+  }
+}
+
+@media (max-width: 640px) {
+  .windows-fit-studio .top-in {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 4px 7px;
+  }
+
+  .windows-fit-studio .top img {
+    height: 31px;
+    margin: 0;
+  }
+
+  .windows-fit-studio .top .who b { font-size: 16px; }
+  .windows-fit-studio .top .who span { font-size: 12px; }
+
+  .windows-fit-studio .top .saved {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    max-width: none;
+    text-align: start;
+  }
+
+  .windows-fit-studio .top #btn-fits { grid-column: 3; grid-row: 1; }
+  .windows-fit-studio .top #btn-preview { grid-column: 4; grid-row: 1; }
+
+  .windows-fit-studio .top :is(#btn-fits, #btn-preview) {
+    min-height: 36px;
+    gap: 5px;
+    padding-inline: 8px;
+  }
+
+  .windows-fit-studio .windows-fit-workspace > .step-head {
+    grid-template: "eyebrow" "title" "lede" "tools" / minmax(0, 1fr);
+  }
+
+  .windows-fit-studio .windows-fit-tools {
+    justify-content: flex-start;
+    margin-top: 9px;
+  }
+}
+
+@media (pointer: coarse) {
+  .windows-fit-studio :is(.top, .pager, .windows-fit-tools, .windows-fit-context) .btn,
+  .windows-fit-studio .windows-fit-context summary {
+    min-height: 44px;
+  }
+
+  .windows-fit-studio .windows-measurement-section .brow .step button {
+    height: 42px;
+  }
+}
+
+@media print {
+  .windows-fit-studio .windows-fit-context { display: none; }
+}

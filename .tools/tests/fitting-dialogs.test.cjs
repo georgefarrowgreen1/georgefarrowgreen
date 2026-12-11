@@ -5,8 +5,9 @@ const {generateKeyPairSync,createDecipheriv,privateDecrypt,constants}=require('n
 const {mkdtemp,rm}=require('node:fs/promises'),{tmpdir}=require('node:os');
 const ROOT=resolve(__dirname,'../../fitting');let browser;
 const DESKTOP_ROOT=resolve(ROOT,'../.tools/fit-studio-desktop');
-const DESKTOP_ASSETS=new Set(['/windows.js','/windows-library.js','/windows-library.css']);
-const DESKTOP_SHELL='<link rel="stylesheet" href="windows-library.css"><script defer src="windows-library.js"></script><script defer src="windows.js"></script></head>';
+const DESKTOP_ASSETS=new Set(['/windows.js','/windows-library.js','/windows-library.css','/windows-workspace.js','/windows-workspace.css']);
+const DESKTOP_SHELL='<link rel="stylesheet" href="windows-workspace.css"><link rel="stylesheet" href="windows-library.css">'+
+ '<script defer src="windows-workspace.js"></script><script defer src="windows-library.js"></script><script defer src="windows.js"></script></head>';
 before(async()=>{browser=process.env.FITTING_BROWSER==='webkit'?await webkit.launch():await chromium.launch({executablePath:process.env.CHROMIUM||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),args:['--no-sandbox']});});
 after(async()=>browser?.close());
 for(const width of [320,390,1440])for(const colorScheme of ['light','dark'])test(`Fit Studio tool focus and layout at ${width}px ${colorScheme}`,async()=>{
@@ -252,6 +253,101 @@ for (const desktop of [false, true]) test(`Fit Studio leaves an empty ${desktop 
  } finally { await context.close(); }
 });
 
+test('Windows fitting keeps the active measurement and context within reach', async () => {
+ const ctx = await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce',serviceWorkers:'block'});
+ const host = 'https://desktop-workspace.test';
+ try {
+  await ctx.addInitScript(() => {
+   window.fitStudioDesktop = {
+    sessionInfo:async () => ({name:'Kate'}),
+    libraryInfo:async () => ({name:null,isWindows:true,launchAtSignIn:false}),
+    onFlush:handler => {window.flushWindowsFit=handler;}
+   };
+  });
+  await ctx.route(host+'/**', async route => {
+   const pathname = new URL(route.request().url()).pathname;
+   if (DESKTOP_ASSETS.has(pathname)) return route.fulfill({path:resolve(DESKTOP_ROOT,'.'+pathname)});
+   if (pathname === '/') return route.fulfill({contentType:'text/html',body:readFileSync(resolve(ROOT,'index.html'),'utf8').replace('</head>',DESKTOP_SHELL)});
+   const file = resolve(ROOT,'.'+pathname);
+   return file.startsWith(ROOT+'/') && existsSync(file) ? route.fulfill({path:file}) : route.fulfill({status:404,body:''});
+  });
+  const page = await ctx.newPage(), errors = [];
+  page.on('pageerror',error => errors.push(error.message));
+  await page.goto(host+'/');
+  await page.locator('#main .step-head').waitFor();
+  const id = await page.evaluate(async () => {
+   const fit = blank();
+   Object.assign(fit,{fit:'full',step:4,updated:Date.parse('2026-12-11T14:02:00Z')});
+   Object.assign(fit.v,{first:'Jamie',last:'Taylor',bike:'Giant Defy Advanced',sadH_pre:809,sadH_post:803,sadH_ideal:800,
+    staffNote:'Check saddle height after the warm-up.'});
+   const canvas = document.createElement('canvas');
+   canvas.width=40; canvas.height=30;
+   for (const [phase, colour] of [['Before','#333'],['After','#777']]) {
+    const g = canvas.getContext('2d'); g.fillStyle=colour; g.fillRect(0,0,40,30);
+    fit.photos.push({id:phase.toLowerCase(),tag:phase+' · right side',src:canvas.toDataURL('image/jpeg'),w:40,h:30,marks:[],cap:'',inc:true});
+   }
+   await dbPut(fit); lsSet(CUR,fit.id);
+   return fit.id;
+  });
+  await page.reload();
+  await page.getByRole('heading',{name:'Bike measurements',exact:true}).waitFor();
+  assert.match(await page.locator('#saved').innerText(),/^Saved \d\d:\d\d$/);
+  const layout = await page.evaluate(() => {
+   const content = $('.windows-fit-content').getBoundingClientRect();
+   const panel = $('.windows-fit-context').getBoundingClientRect();
+   return {right:content.right,left:panel.left};
+  });
+  assert.ok(layout.left >= layout.right,'wide windows put the context beside the form');
+  const note = page.getByRole('textbox',{name:'Staff fitting notes'});
+  assert.equal(await note.inputValue(),'Check saddle height after the warm-up.');
+  const context = page.locator('#windows-fit-context');
+  const toggler = page.getByRole('button',{name:'Context',exact:true});
+  const photo = context.locator('.windows-reference-image');
+  assert.equal(await photo.getAttribute('alt'),'After · right side');
+  await context.getByRole('button',{name:'Before',exact:true}).click();
+  assert.equal(await photo.getAttribute('alt'),'Before · right side');
+  await context.getByRole('button',{name:'Compare photos'}).click();
+  await page.locator('#cmp').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#cmp').waitFor({state:'hidden'});
+
+  const height = page.getByLabel('Saddle height, Post-fit',{exact:true});
+  await height.fill('805');
+  assert.match(await page.locator('[data-x="delta"][data-k="sadH"]').innerText(),/4 mm/);
+  await height.press('Enter');
+  const model = page.getByLabel('Saddle model, Post-fit',{exact:true});
+  assert.equal(await model.evaluate(field => field === document.activeElement),true);
+  assert.match(await page.locator('.windows-measurement-active').innerText(),/Saddle model/);
+  await page.getByRole('button',{name:'Increase Saddle height, Post-fit',exact:true}).click();
+  assert.equal(await height.inputValue(),'806');
+  await page.evaluate(() => window.scrollTo(0,$('.btable').getBoundingClientRect().top + window.scrollY + 250));
+  await page.waitForFunction(() => {
+   const heading = $('.brow.hd').getBoundingClientRect(), toolbar = $('.top').getBoundingClientRect();
+   return window.scrollY > 100 && heading.top >= toolbar.bottom - 1 && heading.top <= toolbar.bottom + 14;
+  });
+  await note.fill('Private reminder for the next step.');
+  await toggler.click();
+  assert.equal(await context.isVisible(),false);
+  await page.locator('#pg-next').click();
+  await page.getByRole('heading',{name:'Photos',exact:true}).waitFor();
+  assert.equal(await context.isVisible(),false);
+  await toggler.click();
+  assert.equal(await note.inputValue(),'Private reminder for the next step.');
+  await page.locator('#btn-preview').click();
+  await page.locator('#ov').waitFor();
+  assert.doesNotMatch(await page.locator('#pages').innerText(),/Private reminder for the next step/);
+  await page.keyboard.press('Escape');
+  await page.locator('#rail [data-go="4"]').click();
+  assert.equal(await photo.getAttribute('alt'),'Before · right side');
+  assert.equal(await page.evaluate(() => flushFitSave()),true);
+  assert.equal(await page.evaluate(async id => (await dbGet(id)).v.sadH_post,id),806);
+  await page.setViewportSize({width:430,height:800});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),true);
+  assert.equal(await note.inputValue(),'Private reminder for the next step.');
+  assert.deepEqual(errors,[]);
+ } finally { await ctx.close(); }
+});
+
 test('Windows Fits keeps selected records usable across search, sync and device settings', async () => {
  const ctx = await browser.newContext({viewport:{width:1640,height:930},acceptDownloads:true,reducedMotion:'reduce',serviceWorkers:'block'});
  const host = 'https://desktop-library.test';
@@ -287,7 +383,7 @@ test('Windows Fits keeps selected records usable across search, sync and device 
     {id:'local-original',type:'std',name:'Jamie Clarke',bike:'Giant Defy',date:'2026-12-01',copy:false}
    ]) {
     const record = blank();
-    Object.assign(record,{id:fit.id,fit:fit.type,updated:Date.parse(fit.date),desktopArchive:fit.copy});
+    Object.assign(record,{id:fit.id,fit:fit.type,updated:Date.parse(fit.date),desktopArchive:fit.copy,step:fit.copy?99:4});
     Object.assign(record.v,{first:fit.name.split(' ')[0],last:fit.name.split(' ')[1],bike:fit.bike,date:fit.date,fitter:'Matt'});
     if (fit.copy) {
      record.desktopReport={name:'Alex-fit.pdf',bytes:new TextEncoder().encode('%PDF-1.4\n%%EOF\n')};
@@ -306,6 +402,9 @@ test('Windows Fits keeps selected records usable across search, sync and device 
   assert.equal(await search.evaluate(input=>input===document.activeElement),true);
   await rows.getByText('Alex Morgan',{exact:true}).waitFor();
   await rows.getByText('Jamie Clarke',{exact:true}).waitFor();
+  await rows.getByRole('button',{name:/Jamie Clarke/}).click();
+  await detail.getByText('Bike measurements',{exact:true}).waitFor();
+  assert.notEqual(await detail.locator('#windows-fit-last-saved').innerText(),'—');
   assert.ok(await rows.getByText('Web copy',{exact:true}).isVisible());
   assert.ok(await rows.getByText('Windows fit',{exact:true}).isVisible());
   await library.getByRole('button',{name:/^Follow-ups/}).click();
@@ -318,6 +417,7 @@ test('Windows Fits keeps selected records usable across search, sync and device 
   await search.fill('');
   await rows.getByRole('button',{name:/Alex Morgan/}).click();
   await detail.getByText('Alex Morgan',{exact:true}).waitFor();
+  await detail.getByText('Session',{exact:true}).waitFor();
   await library.getByText('Reduce hand pressure on longer rides.',{exact:true}).waitFor();
 
   const manage = library.getByRole('button',{name:'Manage this PC',exact:true});
@@ -347,22 +447,22 @@ test('Windows Fits keeps selected records usable across search, sync and device 
   await detail.getByRole('button',{name:/Save (web )?(report|PDF)/i}).click();
   assert.equal((await download).suggestedFilename(),'Alex-fit.pdf');
   await page.setViewportSize({width:760,height:690});
-  assert.equal(await detail.getByRole('button',{name:/^Open fit/}).isVisible(),true);
+  assert.equal(await detail.getByRole('button',{name:/^Resume fit/}).isVisible(),true);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  await detail.getByRole('button',{name:/^Open fit/}).click();
+  await detail.getByRole('button',{name:/^Resume fit/}).click();
   await library.waitFor({state:'hidden'});
   await page.locator('#i-first').waitFor();
   assert.equal(await page.locator('#i-first').inputValue(),'Alex');
-  await page.locator('.staff-notes summary').click();
   const staffNotes = page.getByRole('textbox',{name:'Staff fitting notes'});
+  if (!await staffNotes.isVisible()) await page.locator('.staff-notes summary').click();
   const carriedNotes='Session\nPrivate reminder from the web fit.\n\nOff-bike assessment\nPrivate observation from the assessment.';
   assert.equal(await staffNotes.inputValue(),carriedNotes);
   await page.locator('#rail [data-go="2"]').click();
-  await page.locator('.staff-notes summary').click();
+  if (!await staffNotes.isVisible()) await page.locator('.staff-notes summary').click();
   assert.equal(await staffNotes.inputValue(),carriedNotes);
   await staffNotes.fill('Updated staff reminder on Windows.');
   await page.locator('#rail [data-go="0"]').click();
-  await page.locator('.staff-notes summary').click();
+  if (!await staffNotes.isVisible()) await page.locator('.staff-notes summary').click();
   assert.equal(await staffNotes.inputValue(),'Updated staff reminder on Windows.');
   await page.locator('#i-first').fill('Alex edited locally');
   assert.equal(await page.evaluate(()=>window.flushWindowsFit()),true);
@@ -532,7 +632,7 @@ test('Studio Sync resumes offline edits, resolves a conflict and restores the li
    await page.locator('#btn-fits').click();
    const library=page.getByRole('dialog',{name:'Fits on this device',exact:true});
    await library.locator('#fitlist').getByRole('button',{name:/Studio Sample/}).click();
-   await library.getByRole('button',{name:/^Open fit/}).click();
+   await library.getByRole('button',{name:/^Resume fit/}).click();
    await library.waitFor({state:'hidden'});
    assert.equal(await page.locator('#i-first').inputValue(),'Studio');
   }
@@ -618,8 +718,9 @@ test('Studio Sync resumes offline edits, resolves a conflict and restores the li
   assert.equal((await review(replacement.page)).find(fit=>fit.id===id).deleted,true);
   await replacement.page.evaluate(({id,revision})=>window.fitStudioWorkspace.restore(id,revision),{id,revision:initial.revision});
   await openRider(replacement.page);
-  await replacement.page.locator('.staff-notes summary').click();
-  assert.equal(await replacement.page.getByRole('textbox',{name:'Staff fitting notes'}).inputValue(),'Initial private note');
+  const restoredNotes = replacement.page.getByRole('textbox',{name:'Staff fitting notes'});
+  if (!await restoredNotes.isVisible()) await replacement.page.locator('.staff-notes summary').click();
+  assert.equal(await restoredNotes.inputValue(),'Initial private note');
   assert.deepEqual(errors,[]);
  } finally {
   await Promise.all(contexts.map(context=>context.close()));

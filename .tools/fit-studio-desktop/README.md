@@ -4,9 +4,9 @@ Install the x64 Windows build and open **Precision Fit Studio** from Start. The 
 
 Sign in with your Fit Studio name and password when you first open the app. The first sign-in requires a connection. An active remembered sign-in works offline for up to 30 days. Use **Fits → Manage this PC → Sign out** to lock the app on this PC. A blank fitting enters the library as soon as you add data to the form.
 
-In **Fits**, find a rider by name, bike, or email and select a saved fit to see its details and actions. Filter to follow-ups, web copies, or Windows fits. **Manage this PC** opens sync, backups, startup, updates, and account controls.
+In **Fits**, find a rider by name, bike, or email and select a saved fit to see its last step, last save, and follow-up status. Choose **Resume fit** to pick it up. Filter to follow-ups, web copies, or Windows fits. **Manage this PC** opens sync, backups, startup, updates, and account controls.
 
-**Staff fitting notes** are shared across every step of a fit. Open them below any step heading. Older notes saved on individual steps appear together. They save with the fit for the studio team and stay out of rider reports, PDFs, and email. A follow-up starts with fresh staff notes.
+**Bike measurements** highlights the active row and keeps the measurement headings visible on wide screens. Press Enter while editing to move down the same column. Open **Context** for staff notes and before-and-after photos alongside the form. **Staff fitting notes** are shared across every step of a fit. Older notes from individual steps appear together, and a follow-up starts with fresh notes. Rider reports, PDFs, and email omit staff notes.
 
 ## Automatic updates
 

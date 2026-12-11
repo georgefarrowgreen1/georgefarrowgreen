@@ -39,6 +39,10 @@
     <div class="windows-library-nav-label">Library</div>
     <div class="windows-library-filters"></div>
     <div class="windows-library-sync">
+      <div id="windows-library-studio" class="windows-library-studio" aria-live="polite" hidden>
+        <strong id="windows-library-studio-title"></strong>
+        <p id="windows-library-backup" class="hint" hidden></p>
+      </div>
       <strong id="windows-library-sync-title">Checking web sync</strong>
       <p id="windows-library-sync-message" class="hint" role="status" hidden></p>
       <button class="btn sm" type="button" data-act="windows-web-sync" hidden>Sync now</button>
@@ -61,11 +65,10 @@
   <aside class="windows-library-details" aria-labelledby="windows-fit-details" hidden>
     <h2 class="windows-library-section-title" id="windows-fit-details">Fit details</h2>
     <section class="windows-fit-preview" aria-labelledby="windows-fit-rider">
-      <span class="windows-library-source" id="windows-fit-source"></span>
       <h3 id="windows-fit-rider"></h3>
       <p id="windows-fit-bike" class="hint"></p>
       <div class="windows-fit-actions">
-        <button class="btn sm primary" type="button" data-act="fit-open">Open fit</button>
+        <button class="btn sm primary" type="button" data-act="fit-open">Resume fit <span aria-hidden="true">→</span></button>
         <div class="windows-fit-secondary">
           <button class="btn sm" type="button" data-act="fit-follow">Start follow-up</button>
           <button class="btn sm windows-fit-more" type="button" aria-label="More fit actions" aria-controls="windows-fit-more-actions" aria-expanded="false">···</button>
@@ -76,12 +79,15 @@
         <button class="btn sm ghost" type="button" data-act="fit-del">Delete</button>
       </div>
       <dl class="windows-fit-meta">
+        <div><dt>Last step</dt><dd id="windows-fit-last-step">—</dd></div>
+        <div><dt>Last saved</dt><dd><time id="windows-fit-last-saved">—</time></dd></div>
+        <div id="windows-fit-follow-up" hidden><dt>Follow-up</dt><dd id="windows-fit-due" class="windows-fit-due"></dd></div>
         <div><dt>Fit type</dt><dd id="windows-fit-type"></dd></div>
         <div><dt>Fit date</dt><dd id="windows-fit-date"></dd></div>
         <div><dt>Fitter</dt><dd id="windows-fit-fitter"></dd></div>
+        <div><dt>Source</dt><dd><span class="windows-library-source" id="windows-fit-source"></span></dd></div>
         <div id="windows-fit-report-status" hidden><dt>Report</dt><dd>Saved PDF</dd></div>
       </dl>
-      <p id="windows-fit-due" class="windows-fit-due" hidden></p>
     </section>
     <section class="windows-fit-notes" hidden>
       <h3>Rider notes</h3>
@@ -146,14 +152,20 @@
   const more = $('.windows-fit-more', preview);
   const actions = $('#windows-fit-more-actions');
   const reportButton = $('[data-act="windows-report"]', actions);
+  const lastStep = $('#windows-fit-last-step', preview);
+  const lastSaved = $('#windows-fit-last-saved', preview);
+  const notesCard = $('.windows-fit-notes', details);
+  const noteText = $('#windows-fit-notes', notesCard);
   const narrow = matchMedia('(max-width: 1050px)');
   const dateStyle = {day:'numeric', month:'short', year:'numeric'};
+  const dateTime = new Intl.DateTimeFormat('en-GB', {...dateStyle, hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
   let selectedID = null;
   let previewID = null;
   let filter = 'all';
   let entries = [];
-  let notesKey;
-  let notesTimer;
+  let detailKey;
+  let detailTimer;
+  let detailRequest = 0;
 
   const displayName = f => [f.v.first, f.v.last].filter(Boolean).join(' ') || 'Rider not named yet';
   const fitType = f => FITS[f.fit]?.name || '—';
@@ -162,6 +174,24 @@
   const source = f => f.desktopArchive ? 'Web copy' : 'Windows fit';
   const badge = state => state ? `<span class="pill ${state.cls}">${esc(state.txt)}</span>` : '<span class="hint">—</span>';
   const isCurrent = f => S?.id === f.id && (!f.desktopArchive || f.desktopStamp === S.desktopStamp);
+  const isToday = date => date.toDateString() === new Date().toDateString();
+
+  function toDate(timestamp) {
+    if (!Number.isFinite(timestamp) || timestamp <= 0) return null;
+    const date = new Date(timestamp);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  function showLastSaved(timestamp) {
+    const date = toDate(timestamp);
+    if (!date) {
+      lastSaved.removeAttribute('datetime');
+      lastSaved.textContent = '—';
+      return;
+    }
+    lastSaved.dateTime = date.toISOString();
+    lastSaved.textContent = isToday(date) ? `Today at ${hhmm(date)}` : dateTime.format(date);
+  }
 
   function matchesFilter(entry, key) {
     if (key === 'web') return Boolean(entry.fit.desktopArchive);
@@ -186,23 +216,37 @@
     actions.hidden = !open;
   }
 
-  function renderNotes(fit) {
-    const card = $('.windows-fit-notes', details);
-    const text = $('#windows-fit-notes', card);
-    const key = JSON.stringify([fit.id, fit.updated, fit.desktopStamp]);
-    if (key === notesKey) return;
-    notesKey = key;
-    card.hidden = true;
-    text.textContent = '';
-    clearTimeout(notesTimer);
-    notesTimer = setTimeout(async () => {
-      if (notesKey !== key) return;
-      const fitRecord = await dbGet(fit.id).catch(() => null);
-      if (notesKey !== key) return;
-      const notes = [...new Set([fitRecord?.v?.goalNote, fitRecord?.v?.problems]
-        .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim()))].join('\n');
-      text.textContent = notes.length > 360 ? notes.slice(0, 357).trimEnd() + '…' : notes;
-      card.hidden = !notes;
+  function showRecordDetails(record) {
+    if (!record?.v || record.studioDeleted || record.desktopRemoved) return;
+    const step = Number.isInteger(record.step) && STEPS[record.step] ? record.step : 0;
+    const type = FITS[record.fit]?.code;
+    lastStep.textContent = STEPS.findLast((stage, index) => index <= step && (!stage.f || stage.f.includes(type))).title;
+    const notes = [...new Set([record.v.goalNote, record.v.problems]
+      .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim()))].join('\n');
+    noteText.textContent = notes.length > 360 ? notes.slice(0, 357).trimEnd() + '…' : notes;
+    notesCard.hidden = !notes;
+  }
+
+  function renderRecordDetails(fit) {
+    const current = isCurrent(fit);
+    const key = JSON.stringify([fit.id, fit.updated, fit.desktopStamp, current ? S.step : null]);
+    if (key === detailKey) return;
+    detailKey = key;
+    const request = ++detailRequest;
+    clearTimeout(detailTimer);
+    lastStep.textContent = '—';
+    notesCard.hidden = true;
+    noteText.textContent = '';
+    if (current) {
+      showRecordDetails(S);
+      return;
+    }
+    // Step and rider notes are stored with the full fit, including in older indexes.
+    // Wait until selection settles so holding an arrow key doesn't read every fit's photos.
+    detailTimer = setTimeout(async () => {
+      const record = await dbGet(fit.id).catch(() => null);
+      if (detailRequest !== request) return;
+      showRecordDetails(record);
     }, 90);
   }
 
@@ -210,8 +254,9 @@
     if (!entry) {
       details.hidden = true;
       previewID = null;
-      notesKey = undefined;
-      clearTimeout(notesTimer);
+      detailKey = undefined;
+      detailRequest++;
+      clearTimeout(detailTimer);
       setMore(false);
       return;
     }
@@ -239,14 +284,15 @@
     $('#windows-fit-date', preview).textContent = displayDate(fit);
     $('#windows-fit-fitter', preview).textContent = fit.v.fitter || '—';
     $('#windows-fit-report-status', preview).hidden = !fit.desktopReport;
+    showLastSaved(fit.updated);
     const due = $('#windows-fit-due', preview);
     due.innerHTML = state ? badge(state) : '';
-    due.hidden = !state;
+    $('#windows-fit-follow-up', preview).hidden = !state;
     openFitButton.dataset.act = isCurrent(fit) ? 'fits-close' : 'fit-open';
     for (const button of [openFitButton, startFollowButton, reportButton]) button.dataset.id = fit.id;
     reportButton.hidden = !fit.desktopReport;
     reportButton.textContent = fit.desktopArchive ? 'Save web PDF…' : 'Save PDF…';
-    renderNotes(fit);
+    renderRecordDetails(fit);
   }
 
   function rowsHTML() {
@@ -379,4 +425,25 @@
     more.focus({preventScroll:true});
   });
   document.addEventListener('fit-desktop-library-render', renderLibrary);
+
+  const studioStatus = $('#windows-library-studio', body);
+  const studioTitle = $('#windows-library-studio-title', studioStatus);
+  const backupLine = $('#windows-library-backup', studioStatus);
+  function showStudioStatus(state) {
+    studioStatus.hidden = !state?.role;
+    if (!state?.role) return;
+    const connected = state.phase === 'idle' && !state.pending && Boolean(toDate(state.lastSynced));
+    const message = state.phase === 'offline' || state.phase === 'error' ? 'Studio sync paused' :
+      state.phase === 'syncing' ? 'Syncing to studio' :
+      connected ? 'Synced to studio' : state.pending ? `${state.pending} waiting to sync` : 'Ready to sync';
+    studioTitle.dataset.status = connected ? 'connected' : '';
+    if (studioTitle.textContent !== message) studioTitle.textContent = message;
+    const date = toDate(state.lastBackup);
+    backupLine.hidden = !date;
+    if (date) {
+      const label = `Backup verified ${isToday(date) ? hhmm(date) : dateTime.format(date)}`;
+      if (backupLine.textContent !== label) backupLine.textContent = label;
+    }
+  }
+  document.addEventListener('fit-studio-workspace-status', event => showStudioStatus(event.detail));
 })();
