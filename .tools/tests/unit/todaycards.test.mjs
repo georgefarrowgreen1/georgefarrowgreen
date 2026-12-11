@@ -680,7 +680,7 @@ const V2FIX = ["morning", "midday", "preride", "riding", "after", "after-fit", "
 // (what version 2 adds to the cards themselves, and nothing else)
 function v1Of(cards) {
   const c = JSON.parse(JSON.stringify(cards));
-  if (c.weather) delete c.weather.rain;
+  if (c.weather) { delete c.weather.rain; delete c.weather.sunset; }
   if (c.markets) { delete c.markets.holdings; if (c.markets.market) delete c.markets.market.closesAt; for (const k of ["top", "low"]) if (c.markets[k]) delete c.markets[k].pct; }
   return c;
 }
@@ -707,7 +707,8 @@ test("v=2: the day with the cards, as the fixtures have it; without it (or with 
   assert.equal(two.v, 2);
   for (const [n, f] of V2FIX) {
     assert.deepEqual(Object.keys(two).filter((k) => k !== "planning").sort(), Object.keys(f).filter((k) => k !== "morning").sort(), `${n}: the answer's fields`);
-    for (const k of CARD_KEYS) sameShape(two.cards[k], f.cards[k], `${n}: ${k}`);
+    assert.ok(Number.isSafeInteger(two.cards.weather.sunset) && two.cards.weather.sunset > WEEKDAY);
+    for (const k of CARD_KEYS) sameShape(two.cards[k], k === "weather" ? {...f.cards[k],sunset:0} : f.cards[k], `${n}: ${k}`);
     for (const k of ["quiet", "apps", "timeline", "acts"]) sameShape(two[k], f[k], `${n}: ${k}`);
   }
   // (each row of Coming Up: what it is, when, where it opens; a card to send only with its line)

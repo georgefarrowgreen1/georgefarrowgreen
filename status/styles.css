@@ -771,3 +771,10 @@ body {
 .sheet .card, .sheet .three > div { background: var(--ifl-glass-inset, var(--ifl-glass-control)); }
 }
 }
+
+.status-row .num, .vstats, .history-panels { font-variant-numeric: tabular-nums; }
+.inc.report, .history-panels, .verdict { scroll-margin-top: 5rem; }
+.inc.report h3, .verdict h1 { text-wrap: balance; }
+.inc.report p { max-width: 72ch; overflow-wrap: anywhere; text-wrap: pretty; }
+.days button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; position: relative; z-index: 1; }
+@media (hover:hover) { .status-row:hover { background: var(--ifl-surface-2); } }

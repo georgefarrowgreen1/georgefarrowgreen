@@ -127,3 +127,10 @@
   .tt-planner .tt-stats { display: flex; flex-wrap: wrap; gap: 3rem; }
   .tt-planner .tt-splits .tt-table :is(th,td) { padding-inline: 12px; }
 }
+
+.tt-planner .tt-table-scroll { overscroll-behavior-inline: contain; scroll-padding-inline: 12px; scrollbar-width: thin; }
+.tt-planner .tt-table tr:nth-child(even) { background: color-mix(in srgb,var(--text) 4%,transparent); }
+.tt-planner :is(.tt-time,.tt-axis,.tt-stats) { font-variant-numeric: tabular-nums; }
+.tt-planner .tt-disclosure > summary { min-height: 44px; align-content: center; }
+.tt-planner .tt-field:focus-within { color: var(--text); }
+@media (hover:hover) { .tt-planner .tt-table tbody tr:hover { background: color-mix(in srgb,var(--tint) 12%,transparent); } }

@@ -91,10 +91,12 @@ for(const hosted of [false,true])for(const width of [320,1440])test(`Weather flo
    const nav=sheet.locator(':scope > .wx-day-step');assert.equal(await nav.count(),1,'one navigation pair lives in the sheet footer');
    const visible=()=>nav.evaluate(n=>{const d=n.closest('dialog').getBoundingClientRect();return[...n.querySelectorAll('button')].every(b=>{const r=b.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.top>=d.top&&r.bottom<=Math.min(d.bottom,innerHeight)+1&&b.contains(hit);});});
    await shot('day');assert.equal(await visible(),true,'navigation is visible when the day opens');
-   await sheet.evaluate(n=>n.scrollTop=(n.scrollHeight-n.clientHeight)/2);assert.equal(await visible(),true,'navigation stays visible midway through the charts');
-   await sheet.evaluate(n=>n.scrollTop=n.scrollHeight);assert.equal(await visible(),true,'navigation stays visible at the actual end of the dialog');
+   const scroller=sheet.locator(':scope > .ifs-body');
+   assert.ok(await scroller.evaluate(n=>n.scrollHeight>n.clientHeight),'the forecast is scrollable');
+   await scroller.evaluate(n=>n.scrollTop=(n.scrollHeight-n.clientHeight)/2);assert.equal(await visible(),true,'navigation stays visible midway through the charts');
+   await scroller.evaluate(n=>n.scrollTop=n.scrollHeight);assert.equal(await visible(),true,'navigation stays visible at the actual end of the dialog');
    await nav.locator('[data-act=next]').click();await page.waitForTimeout(100);
-   assert.equal(await sheet.evaluate(n=>n.scrollTop),0,'a new day resets the actual dialog scroller');
+   assert.equal(await scroller.evaluate(n=>n.scrollTop),0,'a new day resets the actual dialog scroller');
    assert.equal(await nav.locator('[data-act=next]').evaluate(n=>document.activeElement===n),true,'focus remains on the new visible next control');
    assert.equal(await visible(),true);assert.equal(await sheet.locator('.wx-day-top').evaluate(n=>n.getBoundingClientRect().top>=n.closest('dialog').getBoundingClientRect().top),true,'the new summary is in view');await shot('day-next');
    for(let i=0;i<2;i++)await nav.locator('[data-act=prev]').click();

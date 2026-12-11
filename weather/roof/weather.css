@@ -325,8 +325,8 @@
 .wx-sheet .wx-dt-sub { font-size: 15px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .wx-sheet .wx-day-desc { font-size: 15.5px; }
 .wx-sheet .wx-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px; }
-/* Let the dialog own the whole day's scroll range, including its sticky actions. */
-.ifl-sheet[data-app="weather"][data-sheet="day"] > .ifs-body { flex: none; }
+/* The forecast scrolls inside the shared sheet. Keep both day controls reachable. */
+.wx-day-step .ifl-btn.small { min-height: 44px; }
 .wx-sheet .part { display: grid; justify-items: center; gap: 2px; padding: 8px 4px; border-radius: var(--ifl-radius-row, 16px); background: var(--ifl-surface-2, var(--glass-ctl)); font-variant-numeric: tabular-nums; }
 .wx-sheet .p-name { font-size: 12.5px; color: var(--text-2); }
 .wx-sheet .p-temp { font-weight: 650; }
@@ -403,4 +403,14 @@
 @media (prefers-contrast: no-preference) and (forced-colors: none) {
 .wx-sheet{--text-2:var(--ifl-glass-muted,var(--ifl-muted));--text-3:var(--text-2)}
 }
+}
+
+.m-weather .wx-strip { overscroll-behavior-x: contain; scroll-padding-inline: 16px; }
+.m-weather .wx-strip .hour, .m-weather .wx-hero .wx-now { font-variant-numeric: tabular-nums; }
+.m-weather .wx-strip .hour:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: -2px; background: var(--ifl-surface-2); }
+.m-weather .wx-alert { text-wrap: pretty; overflow-wrap: anywhere; }
+@media (hover:hover) and (pointer:fine) {
+  .m-weather .wx-strip { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  .m-weather .wx-strip .hour:not(.now):hover { background: var(--ifl-surface-2); }
+  .m-weather .wx-strip .hour { width: 64px; }
 }

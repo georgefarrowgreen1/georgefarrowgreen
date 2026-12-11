@@ -45,7 +45,7 @@ for(const width of [390,1440])test(`real canonical auth/account UI: resources, p
   // This fixture serves identity only. Supply its same-origin host document so
   // real password, editor and download flows exercise the framed response.
   const seededUser = await seeded.clone().json();
-  for (const file of ['fade.js','settings-account.js','roof/sheet.js','roof/ui.js']) {
+  for (const file of ['fade.js','settings-account.js','roof/sheet.js','roof/ui.js','roof/router.js']) {
     await page.route('https://inflite.ai/'+file, route => route.fulfill({contentType:'text/javascript',body:readFileSync(resolve(__dirname,'../../../inflite/today/public',file))}));
   }
   await page.route('https://inflite.ai/', route => route.fulfill({contentType:'text/html',body:`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Settings</title><script src="/fade.js"></script><main id="you"><inflite-settings-account></inflite-settings-account></main>

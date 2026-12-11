@@ -190,3 +190,9 @@
 }
 :is(.fitness-app, .m-fitness) .journal-empty { display: grid; justify-items: start; gap: 10px; padding: var(--journal-inset); }
 :is(.fitness-app, .m-fitness) .journal-empty p { margin: 0; overflow-wrap: anywhere; }
+
+:is(.m-fitness,.fitness-app) :is(.journal-metrics,.training-calendar,.journal-trend,.journal-history .stat) { font-variant-numeric: tabular-nums; }
+:is(.m-fitness,.fitness-app) .journal-heading { text-wrap: balance; }
+:is(.m-fitness,.fitness-app) :is(.journal-history,.training-selection,.journal-overview) { scroll-margin-block: 16px; }
+:is(.m-fitness,.fitness-app) .training-calendar .gday:focus-visible { outline: 2px solid var(--journal-ink); outline-offset: -3px; }
+@media (hover:hover) { :is(.m-fitness,.fitness-app) .training-calendar .gday:not(.on):hover { background: var(--journal-raised); } }

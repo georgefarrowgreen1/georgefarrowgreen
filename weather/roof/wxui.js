@@ -155,7 +155,20 @@ export function strip(wx, now, f, hrs = I.hoursFrom(wx, now, 48)) {
       }
     }
   });
-  return h("div", { class: "wx-strip", role: "list", tabindex: "0", "aria-label": "Hour by hour" }, items);
+  const strip = h("div", { class: "wx-strip", role: "list", tabindex: "0", "aria-label": "Hour by hour" }, items);
+  strip.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (!["ArrowLeft","ArrowRight","Home","End"].includes(event.key) || !items.length) return;
+    const i=items.indexOf(event.target);
+    const to=event.key==="Home"?0:event.key==="End"?items.length-1:i+(event.key==="ArrowRight"?1:-1);
+    const next=items[Math.max(0,Math.min(to,items.length-1))];
+    event.preventDefault();
+    event.stopPropagation();
+    next.tabIndex=-1;
+    next.focus({preventScroll:true});
+    next.scrollIntoView({block:"nearest",inline:"nearest"});
+  });
+  return strip;
 }
 
 // ---------------------------------------------------------------- the range bar (16 Days, by mode)

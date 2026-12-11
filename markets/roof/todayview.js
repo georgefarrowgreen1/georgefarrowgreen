@@ -122,7 +122,7 @@ function portfolioBox() {
     const t = raw.s.T[k] * 1000, r = raw.r;
     const when = r === "1d" ? new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : r === "5d" ? new Date(t).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" }) : new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
     return { x: (raw.pts[k][0] / 390) * w, y: raw.pts[k][1], label: `${money(raw.s.vals[k], "GBP", 0)} · ${when}` };
-  });
+  }, () => chart.raw?.pts);
   seg.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-r]");
     if (!b || b.getAttribute("aria-pressed") === "true") return;

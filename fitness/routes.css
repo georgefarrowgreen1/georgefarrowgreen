@@ -322,3 +322,8 @@
 .m-fitness .fr-pin-summary { padding-block: 12px; }
 .m-fitness .fr-route-name b, .m-fitness .fr-pin-stop-copy { overflow-wrap: anywhere; }
 @media(max-width: 365px) { .m-fitness .fr-mode-button > svg { display: none; } }
+
+.fr-pin-list { scroll-padding-block: 12px; }
+.fr-pin-list :is(button,input):focus-visible, .fr-pin-marker:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.fr-pin-arrival, .fr-road-track, .fr-route-hero { font-variant-numeric: tabular-nums; }
+.fr-weather-copy, .fr-workout-copy { text-wrap: pretty; overflow-wrap: anywhere; }

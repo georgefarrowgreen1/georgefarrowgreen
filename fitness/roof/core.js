@@ -781,6 +781,12 @@ export function start(fw) {
   Q.fw = fw;
   I.reopen();
   TODAY = startOfDay(Date.now());
+  const changed = () => {
+    S.pulledAt = 0;
+    if (Q.shownOn) pull();
+  };
+  globalThis.addEventListener?.("inflite:ride-time", changed);
+  Q.offs.push(() => globalThis.removeEventListener?.("inflite:ride-time", changed));
   Q.offs.push(fw.on?.("visible", () => { if (Q.shownOn) opened(); }) || (() => {}));
 }
 // (the first show: the kept copy (the framework's user's only), then the account)

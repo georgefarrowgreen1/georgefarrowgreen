@@ -38,8 +38,8 @@ for (const id of ["ann", "bo"]) {
   const hash = hex(await sha256(await issueSession(env, id, new Request(`${FIT}/api/fitness/me`)))); cookies[id] = `f${id}`.padEnd(43, "x");
   sql.prepare("UPDATE pg_sessions SET site_hash = ? WHERE hash = ?").run(hex(await sha256(cookies[id])), hash);
 }
-const fit = (method, path, { who = "ann", origin = FIT, data, query = "" } = {}) => fitnessApi({ env, params: { path: path.split("/") }, waitUntil: () => {},
-  request: new Request(`${FIT}/api/fitness/${path}${query}`, { method, headers: { ...(who ? { Cookie: `account=${cookies[who]}` } : {}), ...(origin ? { Origin: origin } : {}), "Content-Type": "application/json" }, ...(data !== undefined ? { body: JSON.stringify(data) } : {}) }) })
+const fit = (method, path, { owner, who = "ann", origin = FIT, data, query = "" } = {}) => fitnessApi({ env, params: { path: path.split("/") }, waitUntil: () => {},
+  request: new Request(`${FIT}/api/fitness/${path}${query}`, { method, headers: { ...(owner ? {"X-Inflite-Route-Owner":owner} : {}), ...(who ? { Cookie: `account=${cookies[who]}` } : {}), ...(origin ? { Origin: origin } : {}), "Content-Type": "application/json" }, ...(data !== undefined ? { body: JSON.stringify(data) } : {}) }) })
   .then(async (r) => ({ status: r.status, body: await r.json() }));
 const rows = (who) => sql.prepare("SELECT day, start, stop, tz, sport, source FROM fx_times WHERE user_id = ? ORDER BY day").all(who).map((r) => ({ ...r }));
 
@@ -208,4 +208,19 @@ test("the account's export holds its rides' times (no one else's); an account go
   bare.exec("DROP TABLE IF EXISTS fx_times");
   assert.deepEqual(await timesExport(benv, "cy"), []);
   await dropTimes(benv, "cy");
+});
+
+test("reviewed-time binds the signed-in rider and protects both confirmation and undo from stale edits", async () => {
+  const base = {day:D1, tz:TZ, start:S1, stop:S1+H, source:"set"};
+  const edit = { ...base, start:S1+H, stop:S1+2*H, expect:base };
+  const send = (data,owner="ann") => fit("PUT","reviewed-time",{owner,data});
+  assert.equal((await fit("PUT","time",{data:base})).status,200);
+  assert.equal((await send(edit,"bo")).status,401);
+  assert.equal((await send({...edit,expect:null})).status,409);
+  assert.equal((await send({...edit,stop:edit.stop+H})).status,409);
+  assert.equal((await send(edit)).body.time.start,edit.start);
+  assert.equal((await send(edit)).status,409);
+  const undo={...base,expect:edit};
+  assert.equal((await send(undo)).body.time.start,base.start);
+  assert.equal((await send(undo)).status,409);
 });

@@ -104,3 +104,7 @@
 .fx-review .fx-review-readout .fx-review-result { text-align: start; }
 .fx-review .fx-review-status:empty { display: none; }
 .fx-review .fx-review-buttons button { min-height: 44px; }
+
+.fx-review :is(.fx-review-readout,.fx-review-pair,.fx-review-intervals) { font-variant-numeric: tabular-nums; }
+.fx-review .fx-review-pick:focus-visible { outline: 2px solid var(--review-ink); outline-offset: -3px; }
+.fx-review .fx-review-hint { text-wrap: pretty; }

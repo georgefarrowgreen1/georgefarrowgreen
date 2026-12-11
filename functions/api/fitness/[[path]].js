@@ -467,6 +467,25 @@ const ROUTES = {
   // (a ride's time of day, set here: Ride At on today's session, or any of the coming week's; one a day, in place of
   // any other that day, Today's included; and cleared. functions/_fittimes.js checks the time: five-minute steps, 15
   // minutes to 6 hours, on the day it says in the zone it says)
+  // Today can only move the exact solo ride that was reviewed. The reverse
+  // change uses the same conditional update, even after another tab has edited it.
+  "PUT reviewed-time": async ({ request, env }) => {
+    sameOrigin(request);
+    const u = await signedIn(request, env);
+    routeOwner(request, u, true);
+    await pace(env, "fxtime:" + u.id, 120, 3600e3);
+    const { day, tz, start, stop, expect } = (await body(request, 1024)) || {};
+    const t = Date.now();
+    if (![start, stop, expect?.start, expect?.stop].every(Number.isSafeInteger) ||
+        !zoneOk(tz) || expect.source !== "set" || stop-start !== expect.stop-expect.start ||
+        start === expect.start || Math.min(start,expect.start) <= t ||
+        ![start,stop-1,expect.start,expect.stop-1].every(at => at <= t+WEEK && dayIn(tz,at) === day)) {
+      throw new HttpError(409, "Review the latest ride time in Fitness.");
+    }
+    const time = await setTime(env, u.id, {day,tz,start,stop,sport:"ride",source:"set"}, {t,expect});
+    if (!time) throw new HttpError(409, "Your ride changed. Check Fitness for the latest time.");
+    return json({time});
+  },
   "PUT time": async ({ request, env }) => {
     sameOrigin(request);
     const u = await signedIn(request, env), b = await body(request, 1024), t = Date.now();
