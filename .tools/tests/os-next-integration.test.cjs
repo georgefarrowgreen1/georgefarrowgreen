@@ -20,12 +20,12 @@ before(async()=>{
   const {hub}=await import(pathToFileURL(resolve(__dirname,'../../../inflite/today/src/hub.js')));
   m.fitnessAPI=request=>hub(request,{HUB_KEY:'os-next-real-route-transport',FITNESS_ORIGIN:'https://fitness.inflite.ai',APPS:kit.backend().serviceBinding()},{});
   const seams=[
-   ["async function openFiles({width=1440,colorScheme}={})","async function openFiles({width=1440,colorScheme,workoutToday=false}={})"],
-   ["mode:{filesTheme:colorScheme}","mode:{filesTheme:colorScheme,workoutToday}"],
+   ["async function openFiles({width=1440,colorScheme}={})","async function openFiles({width=1440,colorScheme,workoutAt}={})"],
+   ["mode:{filesTheme:colorScheme}","mode:{filesTheme:colorScheme,now:workoutAt}"],
    ["req.url==='/api/workspaces'", "req.url==='/api/workspaces'||req.url==='/api/fitness/routes/plan'"],
    ["url.pathname==='/api/workspaces'?'workspaces'", "url.pathname==='/api/fitness/routes/plan'?'fitness-plan':url.pathname==='/api/workspaces'?'workspaces'"],
    ["url.pathname==='/api/workspaces'?workspacesAPI:filesAPI", "url.pathname==='/api/fitness/routes/plan'?module.fitnessAPI:url.pathname==='/api/workspaces'?workspacesAPI:filesAPI"],
-   ["m.rewriteHarness=source=>source.replace(", `m.rewriteHarness=source=>source.replace(${JSON.stringify("const page = await ctx.newPage(), errors = [];")}, ${JSON.stringify("await ctx.route(ORIGIN+'/api/fitness/routes/plan',route=>route.continue()); const page = await ctx.newPage(), errors = [];")}).replace(${JSON.stringify("state.fx = await routeFitness(ctx, ORIGIN, { me });")},${JSON.stringify("if(mode.workoutToday)me.data.swaps={...me.data.swaps,[Math.floor(NOW/864e5)*864e5]:'mine-1'};state.fx = await routeFitness(ctx, ORIGIN, { me });")}).replace(`],
+   ["m.rewriteHarness=source=>source.replace(", `m.rewriteHarness=source=>source.replace(${JSON.stringify("const page = await ctx.newPage(), errors = [];")}, ${JSON.stringify("await ctx.route(ORIGIN+'/api/fitness/routes/plan',route=>route.continue()); const page = await ctx.newPage(), errors = [];")}).replace(${JSON.stringify("state.fx = await routeFitness(ctx, ORIGIN, { me });")},${JSON.stringify("if(mode.now != null)me.data.swaps={...me.data.swaps,[Math.floor(NOW/864e5)*864e5]:'mine-1'};state.fx = await routeFitness(ctx, ORIGIN, { me });")}).replace(`],
   ];
   for(const[from,to]of seams){assert.ok(source.includes(from),'real Fitness transport seam exists: '+from);source=source.replace(from,to);}
 
@@ -142,14 +142,17 @@ test('real untimed GPX review saves an imported A-to-B route in D1 and exports r
  const points=Array.from({length:11},(_,i)=>[1,52+i*.001]);
  const gpx=`<?xml version="1.0"?><gpx version="1.1" creator="InFlite test"><rte><name>Untimed A to B proof</name>${points.map(([lon,lat])=>`<rtept lat="${lat}" lon="${lon}"/>`).join('')}</rte></gpx>`;
  const item=await kit.backend().uploaded(kit.accounts().a,'Untimed route proof.gpx',gpx);
- const t=await kit.openFiles({workoutToday:true});const{page}=t;try{
+ // The real route Worker validates a rolling 30-day window. Keep this browser
+ // on its date, with tomorrow safely inside that window across midnight.
+ const now=new Date().setUTCHours(10,0,0,0);
+ const t=await kit.openFiles({workoutAt:now});const{page}=t;try{
   await home(page);await command(page,'import route','Import a route or activity');await chooseFile(page,item.name);
   const review=sheet(page,'fitness-route-import');await review.waitFor();assert.equal(t.state.fileRequests.some(r=>r.action==='fitness-plan'&&r.method==='PUT'),false,'review has not saved');
   await review.getByRole('button').filter({hasText:'Untimed A to B proof'}).click();
   await page.getByText('Imported GPX',{exact:false}).first().waitFor();
-  const date=new Date().toISOString().slice(0,10);await page.getByLabel('Ride day',{exact:true}).fill(date);await page.getByLabel('Departure',{exact:true}).fill('18:00');
+  const date=new Date(now+864e5).toISOString().slice(0,10);await page.getByLabel('Ride day',{exact:true}).fill(date);await page.getByLabel('Departure',{exact:true}).fill('18:00');
   const saved=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/fitness/routes/plan'&&r.request().method()==='PUT'&&r.status()===200);
-  await page.getByRole('button',{name:'Save planned route',exact:true}).click();const plan=(await(await saved).json()).plan;assert.ok(plan);assert.equal(plan.route.source,'imported-gpx');assert.equal(plan.route.provider,'Imported GPX');assert.deepEqual(plan.route.coords.map(c=>c.slice(0,2)),points);
+  await page.getByRole('button',{name:'Save planned route',exact:true}).click();const plan=(await(await saved).json()).plan;assert.ok(plan);assert.equal(plan.day,date);assert.equal(plan.time,'18:00');assert.equal(plan.route.source,'imported-gpx');assert.equal(plan.route.provider,'Imported GPX');assert.deepEqual(plan.route.coords.map(c=>c.slice(0,2)),points);
   await command(page,'save route','Save route to InFlite Files');await saveAs(page,'Imported route export proof.gpx');
   let committed=t.state.fileRequests.filter(r=>r.action==='content'&&r.method==='PUT'&&r.status===200).at(-1).answer.item;
   let content=await kit.backend().fetch('https://account.inflite.ai/api/account/today/files/content?id='+committed.id,{headers:{Cookie:kit.accounts().a.cookie,Origin:ORIGIN,'Sec-Fetch-Site':'same-origin','X-Inflite-Files-Owner':kit.accounts().a.owner}}),text=await content.text();assert.match(text,/<gpx /);assert.equal((text.match(/<trkpt /g)||[]).length,points.length);assert.doesNotMatch(text,/BRouter/);

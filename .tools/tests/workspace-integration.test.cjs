@@ -8,7 +8,7 @@ const { resolve, extname } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium, webkit } = require('playwright');
 const ROOT = resolve(__dirname, '../..'), IFL = resolve(ROOT, '../inflite'), PUBLIC = resolve(IFL, 'today/public');
-const ORIGIN = 'http://os.test', NOW = Date.UTC(2026, 10, 10, 10), DAY = '2026-11-10';
+const ORIGIN = 'http://os.test';
 let browser, routeFitness, meAnswer, UID, WX, cleanRoute;
 before(async () => {
   ({ routeFitness, meAnswer, UID } = await import('./mocks/fitnessmock.mjs'));
@@ -24,6 +24,7 @@ const visiblePanes = page => page.locator('.ifl-workspace-pane:visible');
 const ride = page => page.locator('[data-ws-action="workspace:ride"]:visible').first();
 
 async function open({ width = 1440, mode = {}, initialPath = '/?os=1#workspace=ride', ready = 'workspace', mailOrigin } = {}) {
+  const NOW = mode.now ?? Date.UTC(2026, 10, 10, 10), DAY = new Date(NOW).toISOString().slice(0, 10);
   const ctx = await browser.newContext({ viewport: { width, height: 940 }, colorScheme: width === 390 ? 'light' : 'dark', reducedMotion: 'reduce', locale: 'en-GB', timezoneId: 'Europe/London', serviceWorkers: 'block', acceptDownloads: true });
   const places = [{ name: 'London', region: 'England', lat: 51.5072, lon: -.1276 }, { name: 'Leeds', region: 'England', lat: 53.8, lon: -1.55 }];
   await ctx.addInitScript(places => {
