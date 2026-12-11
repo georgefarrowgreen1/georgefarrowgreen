@@ -131,6 +131,7 @@ test('encrypts its recovery key, restores the workspace and verifies backups on 
   const page = await central.list();
   assert.deepEqual(page.items, [{ id: 'same-fit', revision: second.revision, at: second.at }]);
   assert.equal((await central.list(page.cursor)).items[0].id, 'second-fit');
+  assert.deepEqual(await central.list(undefined, 'empty'), page);
 
   const separate = client('separate');
   assert.notEqual((await separate.enable('central')).workspace, info.workspace);

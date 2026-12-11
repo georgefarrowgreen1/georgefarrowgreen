@@ -36,7 +36,7 @@
         <p id="studio-sync-role" class="studio-sync-role"></p>
         <dl class="studio-sync-status" aria-live="polite" aria-atomic="true">
           <div><dt>Saved on this PC</dt><dd>Available offline</dd></div>
-          <div><dt>Synced to studio</dt><dd id="studio-sync-synced">Waiting for first sync</dd></div>
+          <div><dt>Last synced to studio</dt><dd id="studio-sync-synced">Waiting for first sync</dd></div>
           <div><dt>Backed up</dt><dd id="studio-sync-backed-up">Waiting for first backup</dd></div>
         </dl>
         <p id="studio-sync-phase" role="status" hidden></p>
@@ -152,7 +152,7 @@
     keyForm.hidden = Boolean(role || !keyRole);
     find('#studio-sync-recovery').hidden = role !== 'central';
     if (role) {
-      const {pending, lastSynced, lastBackup, phase, message} = state;
+      const {pending, incoming, lastSynced, lastBackup, phase, message} = state;
       showText(find('#studio-sync-role'), role === 'central' ? 'Central PC' : 'Joined to studio');
       const synced = formatDate(lastSynced, absoluteTime);
       showText(find('#studio-sync-synced'), synced || 'Waiting for first sync');
@@ -162,7 +162,8 @@
         : phase === 'offline' ? 'Studio sync is offline.'
           : phase === 'error' ? 'Studio sync needs attention.' : '');
       const waiting = pending ? `${pending} ${pending === 1 ? 'fit' : 'fits'} waiting to sync.` : '';
-      showText(find('#studio-sync-phase'), [phaseText, waiting].filter(Boolean).join(' '));
+      const inbound = incoming ? `${incoming} studio ${incoming === 1 ? 'update' : 'updates'} waiting to load.` : '';
+      showText(find('#studio-sync-phase'), [phaseText, waiting, inbound].filter(Boolean).join(' '));
       action('sync').textContent = syncing ? 'Syncing…' : 'Sync now';
       action('review').textContent = state.conflicts
         ? `Review studio fits (${state.conflicts} ${state.conflicts === 1 ? 'conflict' : 'conflicts'})` : 'Review studio fits';

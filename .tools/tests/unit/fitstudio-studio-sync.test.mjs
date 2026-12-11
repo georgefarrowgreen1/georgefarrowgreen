@@ -167,6 +167,7 @@ test('Studio Sync advances the head once for competing updates and retains the p
     get: (...args) => bucket.get(...args),
     head: (...args) => bucket.head(...args),
     list: (...args) => bucket.list(...args),
+    delete: (...args) => bucket.delete(...args),
     async put(key, ...args) {
       if (key.endsWith('/heads/fit-10')) {
         if (++attempts === 2) ready.resolve();
@@ -212,5 +213,76 @@ test('Studio Sync paginates current heads without listing historical revisions',
   assert.equal(typeof first.cursor, 'string');
   const rest = await content(await open('fits?cursor=' + encodeURIComponent(first.cursor)));
   assert.deepEqual(rest, { items: fixtures.slice(100), cursor: null });
+  const versioned = await content(await open('fits?generation='));
+  assert.equal(versioned.startGeneration, 'empty');
+  assert.equal(versioned.endGeneration, undefined);
+  const finalPage = await content(await open('fits?' + new URLSearchParams({ cursor: versioned.cursor, generation: '' })));
+  assert.deepEqual(finalPage, { items: rest.items, cursor: null, endGeneration: 'empty' });
   assert.equal((await open('fits?cursor=%00')).status, 400);
+});
+
+test('Studio Sync validates stable listings without relisting heads and falls back after an interrupted commit', async () => {
+  const key = randomBytes(32).toString('hex'), open = client(key);
+  await content(await open('library', put({})));
+  const fit = 'fits/conditional-fit';
+  const initial = revision(31), next = revision(32);
+  const initialPart = encrypt('First fitting'), nextPart = encrypt('Amended fitting');
+  await content(await open(`${fit}/revisions/${initial}/0`, put(initialPart)));
+  await content(await open(`${fit}/revisions/${next}/0`, put(nextPart)));
+  const empty = await content(await open('fits?generation='));
+  assert.deepEqual(empty, { items: [], cursor: null, startGeneration: 'empty', endGeneration: 'empty' });
+
+  const arrived = Promise.withResolvers(), release = Promise.withResolvers();
+  let headLists = 0, failGenerationWrite = false;
+  const observed = {
+    get: (...args) => bucket.get(...args),
+    head: (...args) => bucket.head(...args),
+    delete: (...args) => bucket.delete(...args),
+    list(options) {
+      if (options.prefix.endsWith('/heads/')) headLists++;
+      return bucket.list(options);
+    },
+    async put(key, ...args) {
+      if (key.endsWith('/heads/conditional-fit')) {
+        arrived.resolve();
+        await release.promise;
+      }
+      if (key.endsWith('/head-generation') && failGenerationWrite) throw new Error('Fixture interrupted the generation write');
+      return bucket.put(key, ...args);
+    }
+  };
+  function traced(route, body) {
+    const request = new Request(BASE + route, {
+      method: body ? 'PUT' : 'GET',
+      headers: { Authorization: 'Bearer ' + first, 'X-Fit-Studio-Key': key, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    return fittingHost({ request, env: { FITTING_USERS: USERS, FILES_R2: observed } }, new URL(request.url));
+  }
+
+  assert.deepEqual(await content(await traced('fits?generation=empty')), { unchanged: true, generation: 'empty' });
+  assert.equal(headLists, 0);
+  const committing = traced(`${fit}/head`, record(initial, null, initialPart));
+  try {
+    await Promise.race([arrived.promise, committing.then(() => assert.fail('The commit never reached its head write'))]);
+    const writing = await content(await traced('fits?generation=empty'));
+    assert.deepEqual(writing, { items: [], cursor: null, startGeneration: null, endGeneration: null });
+  } finally { release.resolve(); }
+  const committed = await content(await committing);
+  const stable = await content(await traced('fits?generation=empty'));
+  assert.equal(stable.startGeneration, stable.endGeneration);
+  assert.match(stable.startGeneration, /^[0-9a-f]{32}$/);
+  assert.deepEqual(stable.items, [{ id: 'conditional-fit', revision: initial, at: committed.at }]);
+  assert.equal(headLists, 2);
+  assert.deepEqual(await content(await traced(`fits?generation=${stable.startGeneration}`)), {
+    unchanged: true, generation: stable.startGeneration
+  });
+  assert.equal(headLists, 2);
+
+  failGenerationWrite = true;
+  const amended = await content(await traced(`${fit}/head`, record(next, initial, nextPart)));
+  const afterFailure = await content(await traced(`fits?generation=${stable.startGeneration}`));
+  assert.deepEqual(afterFailure, { items: [{ id: 'conditional-fit', revision: next, at: amended.at }],
+    cursor: null, startGeneration: null, endGeneration: null });
+  assert.deepEqual(await content(await open('fits')), { items: afterFailure.items, cursor: null });
 });

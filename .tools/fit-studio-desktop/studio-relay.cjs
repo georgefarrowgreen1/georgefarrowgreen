@@ -34,6 +34,7 @@ const isRole = role => role === 'central' || role === 'workstation';
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const timestamp = value => Number.isSafeInteger(value) && value >= 0;
 const isCursor = value => typeof value === 'string' && value.length > 0 && value.length <= CURSOR_BYTES && !/[\u0000-\u0020\u007f]/.test(value);
+const isGeneration = value => typeof value === 'string' && (value === 'empty' || REVISION.test(value));
 const fitRoute = id => `fits/${id}`;
 const revisionRoute = (id, revision) => `${fitRoute(id)}/revisions/${revision}`;
 
@@ -277,19 +278,32 @@ function createStudioRelay({ file, secureStorage, fetch: send = globalThis.fetch
     return config.recoveryKey;
   }
 
-  async function list(cursor) {
+  async function list(cursor, generation) {
     if (cursor != null && !isCursor(cursor)) throw studioError('REJECTED', 'This Studio Sync page is unavailable.');
-    const query = cursor == null ? '' : '?' + new URLSearchParams({ cursor });
+    if (generation != null && !isGeneration(generation)) throw studioError('REJECTED', 'This Studio Sync check is unavailable.');
+    const query = new URLSearchParams();
+    if (cursor != null) query.set('cursor', cursor);
+    if (generation !== undefined) query.set('generation', generation ?? '');
     const config = await configured();
-    const value = await json(await request(config, 'fits' + query));
+    const value = await json(await request(config, query.size ? `fits?${query}` : 'fits'));
+    if (stored !== config) throw changed();
+    if (value?.unchanged === true) {
+      if (cursor != null || !isGeneration(generation) || value.generation !== generation) throw integrity();
+      return { unchanged:true, generation };
+    }
     if (!Array.isArray(value?.items) || value.items.length > PAGE_SIZE || (value.cursor != null && !isCursor(value.cursor))) throw integrity();
     const items = value.items.map(item => {
       if (typeof item?.id !== 'string' || !FIT_ID.test(item.id) || typeof item.revision !== 'string' ||
           !REVISION.test(item.revision) || !timestamp(item.at)) throw integrity();
       return { id: item.id, revision: item.revision, at: item.at };
     });
-    if (stored !== config) throw changed();
-    return { items, cursor: value.cursor ?? null };
+    const page = { items, cursor: value.cursor ?? null };
+    for (const field of ['startGeneration', 'endGeneration']) {
+      if (!Object.hasOwn(value, field)) continue;
+      if (value[field] !== null && !isGeneration(value[field])) throw integrity();
+      page[field] = value[field];
+    }
+    return page;
   }
 
   async function currentHead(config, id) {

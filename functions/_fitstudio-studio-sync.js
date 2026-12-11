@@ -10,6 +10,7 @@ const PART = /^(0|[1-9]\d?)$/;
 const MAX_PARTS = 64;
 const MAX_BYTES = 4 * 1024 * 1024 + 28;
 const CREATE_ONLY = { etagDoesNotMatch: "*" };
+const EMPTY_GENERATION = "empty";
 const PRIVATE = {
   "Cache-Control": "no-store",
   "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
@@ -37,6 +38,8 @@ function routeOf(path) {
 }
 
 const headKey = (scope, id) => `${scope}heads/${id}`;
+const headGenerationKey = (scope) => `${scope}head-generation`;
+const headWritesPrefix = (scope) => `${scope}head-writes/`;
 const revisionKey = (scope, id, revision) => `${scope}fits/${id}/revisions/${revision}/`;
 const manifestOf = (bucket, base) => readJson(bucket, base + "manifest");
 
@@ -58,9 +61,28 @@ async function library(request, bucket, key) {
   return existing ? answer(existing.value) : missing();
 }
 
+async function headGeneration(bucket, scope) {
+  // A commit announces itself before changing a head and clears its marker
+  // after moving the generation. Read in this order to observe either one.
+  try {
+    const writes = await bucket.list({ prefix: headWritesPrefix(scope), limit: 1 });
+    if (writes.objects.length || writes.truncated) return null;
+    const marker = await bucket.head(headGenerationKey(scope));
+    if (!marker) return EMPTY_GENERATION;
+    const generation = marker.customMetadata?.generation;
+    return REVISION.test(generation ?? "") ? generation : null;
+  } catch (_) { return null; }
+}
+
 async function listHeads(request, bucket, scope) {
-  const cursor = new URL(request.url).searchParams.get("cursor") || undefined;
+  const query = new URL(request.url).searchParams;
+  const cursor = query.get("cursor") || undefined;
   if (cursor && (cursor.length > 8192 || /[\x00-\x1f\x7f]/.test(cursor))) return error(400, "This Studio Sync page is invalid.");
+  const known = query.get("generation");
+  if (known && known !== EMPTY_GENERATION && !REVISION.test(known)) return error(400, "This Studio Sync generation is invalid.");
+  const startGeneration = known !== null && !cursor ? await headGeneration(bucket, scope) : null;
+  if (startGeneration && known === startGeneration) return answer({ unchanged: true, generation: startGeneration });
+
   const prefix = scope + "heads/";
   const page = await bucket.list({ prefix, cursor, limit: 100, include: ["customMetadata"] });
   const items = page.objects.map(({ key, customMetadata }) => ({
@@ -68,7 +90,12 @@ async function listHeads(request, bucket, scope) {
     revision: customMetadata.revision,
     at: Number(customMetadata.at)
   }));
-  return answer({ items, cursor: page.truncated ? page.cursor : null });
+  const result = { items, cursor: page.truncated ? page.cursor : null };
+  if (known !== null) {
+    if (!cursor) result.startGeneration = startGeneration;
+    if (!page.truncated) result.endGeneration = await headGeneration(bucket, scope);
+  }
+  return answer(result);
 }
 
 function validCommit(value) {
@@ -120,14 +147,26 @@ async function commit(request, bucket, scope, id) {
   }
   if (!sameCommit(stored?.value, value)) return conflict();
   const manifest = stored.value;
-  // The ETag changes because the head body contains the revision, not just its metadata.
-  const written = await bucket.put(key, JSON.stringify(manifest), {
-    onlyIf: current ? { etagMatches: current.etag } : CREATE_ONLY,
-    customMetadata: { revision, at: String(manifest.at) }
-  });
-  if (written) return answer(manifest);
-  const winner = await readJson(bucket, key);
-  return sameCommit(winner?.value, value) ? answer(winner.value) : conflict();
+  const generation = crypto.randomUUID().replaceAll("-", "");
+  const writing = headWritesPrefix(scope) + generation;
+  if (!await bucket.put(writing, "", { onlyIf: CREATE_ONLY })) throw new Error("Studio Sync could not mark the head write.");
+  try {
+    // The ETag changes because the head body contains the revision.
+    const written = await bucket.put(key, JSON.stringify(manifest), {
+      onlyIf: current ? { etagMatches: current.etag } : CREATE_ONLY,
+      customMetadata: { revision, at: String(manifest.at) }
+    });
+    if (written) return answer(manifest);
+    const winner = await readJson(bucket, key);
+    return sameCommit(winner?.value, value) ? answer(winner.value) : conflict();
+  } finally {
+    // A failed cleanup leaves the marker in place. Clients fall back to
+    // listing authoritative heads even after a lost commit acknowledgement.
+    try {
+      const updated = await bucket.put(headGenerationKey(scope), generation, { customMetadata: { generation } });
+      if (updated) await bucket.delete(writing);
+    } catch (_) {}
+  }
 }
 
 async function versionPart(request, bucket, base, index) {

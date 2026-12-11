@@ -5,20 +5,26 @@
 (() => {
   if (!DESKTOP?.studioInfo) return;
 
+  // Recheck legacy writes that can still arrive during a Worker rollout.
+  const reconcileInterval = 5 * 60_000;
   const records = new Map();
   let role = null;
   let phase = 'idle';
   let message = '';
   let lastSynced = null;
   let lastBackup = null;
+  let incoming = 0;
+  let headSnapshot = null;
   let running = null;
   let scheduled = null;
-  let changingConnection = false;
+  let checkAgain = false;
+  let changingWorkspace = false;
 
   const inWorkspace = entry => !entry.sync?.workspace || entry.sync.workspace === STUDIO_WORKSPACE;
-  const pending = entry => entry.eligible && !entry.hidden && inWorkspace(entry) && (!entry.sync || entry.sync.pending);
+  const pending = entry => entry?.eligible && !entry.hidden && inWorkspace(entry) && (!entry.sync || entry.sync.pending);
+  const needsPull = (entry, head) => head && (!entry || (!entry.hidden && inWorkspace(entry) && entry.sync?.revision !== head.revision));
   const stampKey = () => `pr-fit-studio-status-${STUDIO_WORKSPACE}`;
-  const state = () => ({role, phase, message, lastSynced, lastBackup,
+  const state = () => ({role, phase, message, lastSynced, lastBackup, incoming,
     pending:role ? [...records.values()].filter(pending).length : 0,
     conflicts:role ? [...records.values()].filter(inWorkspace).reduce((n, fit) => n + (fit.sync?.conflicts?.length || 0), 0) : 0});
 
@@ -41,9 +47,13 @@
   }
 
   function schedule(delay = 1400){
-    if (!role || changingConnection) return;
+    if (!role || changingWorkspace) return;
     clearTimeout(scheduled);
-    scheduled = setTimeout(() => void syncNow(), delay);
+    scheduled = setTimeout(() => {
+      scheduled = null;
+      if (running) checkAgain = true;
+      else void syncNow();
+    }, delay);
   }
 
   async function installConnection(info){
@@ -52,6 +62,8 @@
     phase = 'idle';
     message = '';
     lastSynced = lastBackup = null;
+    incoming = 0;
+    headSnapshot = null;
     if (!role) { announce(); return; }
     try {
       const saved = JSON.parse(lsGet(stampKey()) || '{}');
@@ -74,15 +86,48 @@
 
   async function exchange(id, head, workspace){
     const entry = records.get(id);
-    if (workspace !== STUDIO_WORKSPACE || entry?.hidden || entry && !inWorkspace(entry) || studioFitBusy(id)) return false;
-    if (entry && !pending(entry) && (!head || entry.sync?.revision === head.revision) || !entry && !head) return false;
-    const current = await dbGet(id);
-    if (workspace !== STUDIO_WORKSPACE || current?.desktopRemoved || studioFitBusy(id)) return false;
+    if (workspace !== STUDIO_WORKSPACE || studioFitBusy(id)) return null;
+    if (!pending(entry) && !needsPull(entry, head)) return null;
+    const current = await dbGetMeta(id);
+    if (workspace !== STUDIO_WORKSPACE || current?.desktopRemoved || studioFitBusy(id)) return null;
     const local = current ? studioFitSummary(current) : null;
-    if (local && !inWorkspace(local)) return false;
-    if (local && pending(local)) return accept(await DESKTOP.studioPublish(current, local.sync?.revision || null), current, workspace);
-    if (head && head.revision !== local?.sync?.revision) return accept(await DESKTOP.studioPull(id, head.revision), current, workspace);
-    return false;
+    if (pending(local)) {
+      const fit = await dbGet(id);
+      if (workspace !== STUDIO_WORKSPACE || studioFitBusy(id) || !fit || !pending(studioFitSummary(fit))) return null;
+      // A publish may have advanced the head even if its reply was lost.
+      headSnapshot = null;
+      const result = await DESKTOP.studioPublish(fit, fit.studioSync?.revision || null);
+      return {changed:await accept(result, fit, workspace), head:{id, revision:result.revision, at:result.at}};
+    }
+    if (needsPull(local, head)) return {changed:await accept(await DESKTOP.studioPull(id, head.revision), current, workspace)};
+    return null;
+  }
+
+  async function readHeads(workspace){
+    const snapshot = headSnapshot;
+    const known = snapshot && performance.now() - snapshot.checkedAt < reconcileInterval ? snapshot.generation : null;
+    const heads = new Map();
+    const seenCursors = new Set();
+    let startGeneration;
+    let endGeneration;
+    let cursor = null;
+    do {
+      const page = await DESKTOP.studioList(cursor || undefined, known);
+      if (STUDIO_WORKSPACE !== workspace) return null;
+      if (page.unchanged && !cursor && known && known === page.generation) return snapshot.heads;
+      if (!cursor) startGeneration = page.startGeneration;
+      for (const item of page.items) heads.set(item.id, item);
+      cursor = page.cursor;
+      endGeneration = page.endGeneration;
+      if (cursor && seenCursors.has(cursor)) throw new Error('Studio Sync could not finish listing the library.');
+      if (cursor) seenCursors.add(cursor);
+    } while (cursor);
+    // A stable generation must enclose the entire listing, including all
+    // pages. Older relays and uncertain listings are checked again in full.
+    headSnapshot = startGeneration && startGeneration === endGeneration
+      ? {heads, generation:startGeneration, checkedAt:performance.now()}
+      : null;
+    return heads;
   }
 
   async function checkLibrary(workspace){
@@ -92,29 +137,27 @@
     let changed = false;
     let issue = null;
     try {
-      const heads = new Map();
-      const seenCursors = new Set();
-      let cursor = null;
-      do {
-        const page = await DESKTOP.studioList(cursor || undefined);
-        if (STUDIO_WORKSPACE !== workspace) return;
-        for (const item of page.items) heads.set(item.id, item);
-        cursor = page.cursor;
-        if (cursor && seenCursors.has(cursor)) throw new Error('Studio Sync could not finish listing the library.');
-        if (cursor) seenCursors.add(cursor);
-      } while (cursor);
-
-      const ids = new Set([...records.keys(), ...heads.keys()]);
+      const heads = await readHeads(workspace);
+      if (!heads) return;
+      const ids = new Set();
+      for (const [id, entry] of records) if (pending(entry)) ids.add(id);
+      for (const [id, head] of heads) if (needsPull(records.get(id), head)) ids.add(id);
       for (const id of ids){
         if (STUDIO_WORKSPACE !== workspace) return;
-        try { changed = await exchange(id, heads.get(id), workspace) || changed; }
+        try {
+          const result = await exchange(id, heads.get(id), workspace);
+          if (result?.head) heads.set(id, result.head);
+          changed = result?.changed || changed;
+        }
         catch (error){
           issue ||= error;
           if (error?.code === 'STUDIO_AUTH' || error?.code === 'STUDIO_OFFLINE') break;
         }
       }
-      if (!issue && ![...records.values()].some(pending)) lastSynced = Date.now();
-    } catch (error) { issue = error; }
+      incoming = 0;
+      for (const [id, head] of heads) if (needsPull(records.get(id), head)) incoming++;
+      if (!issue && !incoming && ![...records.values()].some(pending)) lastSynced = Date.now();
+    } catch (error) { issue = error; headSnapshot = null; }
     finally {
       if (workspace === STUDIO_WORKSPACE){
         phase = 'idle';
@@ -127,15 +170,21 @@
   }
 
   function syncNow(){
+    if (!STUDIO_WORKSPACE || changingWorkspace) return Promise.resolve();
+    if (running) return running;
     clearTimeout(scheduled);
-    if (!STUDIO_WORKSPACE || changingConnection) return Promise.resolve();
-    running ||= checkLibrary(STUDIO_WORKSPACE).finally(() => { running = null; });
+    scheduled = null;
+    running = checkLibrary(STUDIO_WORKSPACE).finally(() => {
+      running = null;
+      if (checkAgain && scheduled === null) schedule(0);
+      checkAgain = false;
+    });
     return running;
   }
 
   async function configure(nextRole, key){
-    if (changingConnection) return;
-    changingConnection = true;
+    if (changingWorkspace) return;
+    changingWorkspace = true;
     try {
       if (!await flushFitSave()) throw new Error('Save the current fit before connecting to the studio.');
       await running;
@@ -147,33 +196,40 @@
         }
         catch (_) { message = 'Enable Start at Windows sign-in to keep the central library available.'; announce(); }
       }
-    } finally { changingConnection = false; }
+    } finally { changingWorkspace = false; }
     schedule(0);
   }
 
   async function disconnect(){
-    if (changingConnection) return;
-    changingConnection = true;
+    if (changingWorkspace) return;
+    changingWorkspace = true;
     try {
       if (!await flushFitSave()) throw new Error('Save the current fit before disconnecting.');
       await running;
       await DESKTOP.studioDisconnect();
       await installConnection({});
-    } finally { changingConnection = false; }
+    } finally { changingWorkspace = false; }
   }
 
   async function changeRevision(id, change){
-    await running;
-    if (!await flushFitSave()) throw new Error('Save the current fit before changing its revision.');
-    const workspace = STUDIO_WORKSPACE;
-    const current = await dbGet(id);
-    if (!workspace || current?.studioSync?.workspace !== workspace || current.studioSync.pending){
-      throw new Error('Sync this fit before changing its revision.');
+    if (changingWorkspace) throw new Error('Finish the current Studio Sync action first.');
+    changingWorkspace = true;
+    try {
+      await running;
+      if (!await flushFitSave()) throw new Error('Save the current fit before changing its revision.');
+      const workspace = STUDIO_WORKSPACE;
+      const current = await dbGetMeta(id);
+      if (!workspace || current?.studioSync?.workspace !== workspace || current.studioSync.pending){
+        throw new Error('Sync this fit before changing its revision.');
+      }
+      headSnapshot = null;
+      const result = await change(current.studioSync.revision);
+      if (!await accept(result, current, workspace)) throw new Error('The revision is saved. Sync to load it on this PC.');
+      await refreshLibrary();
+    } finally {
+      changingWorkspace = false;
+      schedule(0);
     }
-    const result = await change(current.studioSync.revision);
-    if (!await accept(result, current, workspace)) throw new Error('The revision is saved. Sync to load it on this PC.');
-    await refreshLibrary();
-    schedule(0);
   }
 
   window.fitStudioWorkspace = {
@@ -196,7 +252,7 @@
     }
   });
   document.addEventListener('focusout', event => {
-    if (event.target.matches('#main :is(input, textarea, select)')) schedule();
+    if ((incoming || pending(records.get(S?.id))) && event.target.matches('#main :is(input, textarea, select)')) schedule();
   });
   document.addEventListener('fit-desktop-ready', async () => {
     try { await installConnection(await DESKTOP.studioInfo()); void syncNow(); }

@@ -57,10 +57,14 @@
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const additionalData = encode.encode(`${fit.id}/${fit.updated}/${transferId}/${part}`);
       const content = await snapshot.slice(part * chunkSize, (part + 1) * chunkSize).arrayBuffer();
-      const encrypted = await crypto.subtle.encrypt({name:'AES-GCM', iv, additionalData}, key, content);
+      const encrypted = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM', iv, additionalData}, key, content));
+      const body = new Uint8Array(iv.length + encrypted.length);
+      body.set(iv);
+      body.set(encrypted,iv.length);
       await request(route + part, {
         method:'PUT',
-        body:new Blob([iv, encrypted], {type:'application/octet-stream'})
+        headers:{'Content-Type':'application/octet-stream'},
+        body
       });
     }
     await request(route + 'manifest', {
@@ -96,7 +100,7 @@
           if (sent.get(slot) === stamp) continue;
           try {
             say('Sending fits to Windows…');
-            await sendFit(device, {...fit, updated:revision});
+            await sendFit(device, {...portableFit(fit), updated:revision});
             sent.set(slot, stamp);
             lsSet(ledgerKey, JSON.stringify([...sent]));
           } catch (_) { failed = true; }

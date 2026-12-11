@@ -32,6 +32,113 @@ for(const width of [320,390,1440])for(const colorScheme of ['light','dark'])test
  }finally{await ctx.close();}
 });
 
+for (const desktop of [false, true]) test(`a delayed ${desktop ? 'Windows' : 'web'} PDF keeps its rider, share text and saved copy`, async () => {
+ const ctx = await browser.newContext({viewport:{width:1260,height:900},acceptDownloads:true,serviceWorkers:'block'});
+ const host = 'https://fit-pdf.test';
+ try {
+  if (desktop) await ctx.addInitScript(() => {
+   window.fitStudioDesktop = {
+    sessionInfo:async () => ({name:'Kate'}),
+    libraryInfo:async () => ({name:null,isWindows:true,launchAtSignIn:false}),
+    onFlush:() => {}
+   };
+  });
+  await ctx.route('**/*', async route => {
+   const url = new URL(route.request().url());
+   if (url.origin !== host) return route.abort();
+   if (url.pathname === '/api/me') return route.fulfill({json:{name:'Kate'}});
+   if (desktop && url.pathname === '/') return route.fulfill({contentType:'text/html',
+    body:readFileSync(resolve(ROOT,'index.html'),'utf8').replace('</head>',DESKTOP_SHELL)});
+   const folder = desktop && DESKTOP_ASSETS.has(url.pathname) ? DESKTOP_ROOT : ROOT;
+   const file = resolve(folder, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+   if (!file.startsWith(folder + '/') || !existsSync(file)) return route.fulfill({status:404,body:''});
+   return route.fulfill({path:file});
+  });
+  const page = await ctx.newPage();
+  await page.goto(host+'/');
+  await page.locator('#main .step-head').waitFor();
+  await page.evaluate(async desktop => {
+   const images = new Map();
+   const fit = (id, first, colour) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 40; canvas.height = 30;
+    const context = canvas.getContext('2d');
+    context.fillStyle = colour;
+    context.fillRect(0,0,40,30);
+    const src = canvas.toDataURL('image/jpeg');
+    images.set(`${first} Rider`,src);
+    return {...blank(), id, fit:'full', updated:1, v:{first,last:'Rider',date:'2026-12-09',fitter:'Kate'},
+     photos:[{id:'photo',tag:'Before · right side',src,w:40,h:30,marks:[],cap:'',inc:true}],
+     ...(desktop ? {} : {dfolder:`folder-${id}`,djson:`json-${id}`,dsynced:1})};
+   };
+   const alex = fit('report-alex', 'Alex','#a00'), jamie = fit('report-jamie', 'Jamie','#00a');
+   await dbPut(alex);
+   await dbPut(jamie);
+   await openFit(alex);
+   window.reportUploads = [];
+   if (!desktop){
+    DRIVE = {on:true, root:'drive-fixture'};
+    TOKEN = {t:'fixture', exp:Date.now()+60000};
+    gup = async (meta, file) => {
+     window.reportUploads.push({name:file.name, fitId:meta.appProperties.pfFit, parent:meta.parents[0]});
+     return {id:`pdf-${meta.appProperties.pfFit}`};
+    };
+   }
+   navigator.canShare = () => true;
+   navigator.share = async data => { window.testReportShare = {name:data.files[0].name, text:data.text}; };
+   await ensureLibs();
+   const capture = window.html2canvas;
+   window.reportCaptures = [];
+   window.html2canvas = async (element, options) => {
+    const rider = element.querySelector('.rp-t, .rp-r')?.textContent;
+    if (rider === 'Alex Rider' && !window.releaseReportCapture){
+     await new Promise(resolve => { window.releaseReportCapture = resolve; });
+    }
+    window.reportCaptures.push({rider, attached:element.isConnected,
+     photo:element.querySelector('.rp-ph .im').style.backgroundImage.includes(images.get(rider))});
+    return capture(element, options);
+   };
+  }, desktop);
+  await page.locator('#btn-preview').click();
+  await page.locator('#ov-pdf').click();
+  await page.waitForFunction(() => typeof window.releaseReportCapture === 'function');
+  await page.locator('#ov [data-act="close-ov"]').click();
+  await page.evaluate(async () => openFit(await dbGet('report-jamie')));
+  await page.locator('#btn-preview').click();
+  await page.locator('#ov-pdf').click();
+  const message = page.locator('#ov-msg');
+  await message.getByRole('button',{name:'Share or email…'}).click();
+  assert.deepEqual(await page.evaluate(() => ({name:window.testReportShare.name, startsForJamie:window.testReportShare.text.startsWith('Hi Jamie,')})),
+   {name:'Pedal Revolution Precision Fit - Jamie Rider - 2026-12-09.pdf', startsForJamie:true});
+  const download = page.waitForEvent('download');
+  await message.getByRole('button',{name:'Download',exact:true}).click();
+  const file = await download;
+  assert.equal(file.suggestedFilename(),'Pedal Revolution Precision Fit - Jamie Rider - 2026-12-09.pdf');
+  assert.equal(readFileSync(await file.path()).subarray(0,5).toString(),'%PDF-');
+  await page.evaluate(() => window.releaseReportCapture());
+  await page.waitForFunction(() => pdfJobs.size === 0);
+  if (desktop){
+   const saved = await page.evaluate(async () => (await Promise.all(['report-alex','report-jamie'].map(dbGet)))
+    .map(fit => ({name:fit.desktopReport?.name, prefix:new TextDecoder().decode(fit.desktopReport?.bytes.slice(0,5))})));
+   assert.deepEqual(saved, [
+    {name:'Pedal Revolution Precision Fit - Alex Rider - 2026-12-09.pdf',prefix:'%PDF-'},
+    {name:'Pedal Revolution Precision Fit - Jamie Rider - 2026-12-09.pdf',prefix:'%PDF-'}
+   ]);
+  } else {
+   await page.waitForFunction(() => window.reportUploads.length === 2);
+   assert.deepEqual(await page.evaluate(() => window.reportUploads.sort((a,b) => a.fitId.localeCompare(b.fitId))), [
+    {name:'Pedal Revolution Precision Fit - Alex Rider - 2026-12-09.pdf',fitId:'report-alex',parent:'folder-report-alex'},
+    {name:'Pedal Revolution Precision Fit - Jamie Rider - 2026-12-09.pdf',fitId:'report-jamie',parent:'folder-report-jamie'}
+   ]);
+  }
+  assert.match(await message.innerText(), /Jamie Rider/);
+  assert.doesNotMatch(await message.innerText(), /Alex Rider/);
+  assert.deepEqual(await page.evaluate(() => window.reportCaptures), [
+   {rider:'Jamie Rider',attached:true,photo:true}, {rider:'Alex Rider',attached:true,photo:true}
+  ]);
+ } finally { await ctx.close(); }
+});
+
 test('the bike form keeps Ideal separate, moves the plan, and opens older fits', async () => {
  const ctx = await browser.newContext({viewport:{width:1260,height:900},acceptDownloads:true,serviceWorkers:'block'});
  try {
@@ -250,6 +357,149 @@ for (const desktop of [false, true]) test(`Fit Studio leaves an empty ${desktop 
   await library.getByText('No fits on this device yet.').waitFor();
   assert.deepEqual(await stored(), []);
   assert.equal(await p.evaluate(() => lsGet(CUR)), null);
+ } finally { await context.close(); }
+});
+
+async function reliabilityPage(desktop){
+ const context = await browser.newContext({viewport:{width:1440,height:900},acceptDownloads:true,serviceWorkers:'block'});
+ const host = 'https://reliability.test';
+ if (desktop) await context.addInitScript(() => {
+  window.fitStudioDesktop = {
+   sessionInfo:async () => ({name:'Kate'}),
+   libraryInfo:async () => ({isWindows:true}),
+   onFlush:handler => {window.flushWindowsFit=handler;}
+  };
+ });
+ await context.route(host+'/**', async route => {
+  const pathname = new URL(route.request().url()).pathname;
+  if (pathname === '/api/me') return route.fulfill({json:{name:'Kate',google:''}});
+  if (desktop && DESKTOP_ASSETS.has(pathname)) return route.fulfill({path:resolve(DESKTOP_ROOT,'.'+pathname)});
+  if (pathname === '/') {
+   const html = readFileSync(resolve(ROOT,'index.html'),'utf8');
+   return route.fulfill({contentType:'text/html',body:desktop?html.replace('</head>',DESKTOP_SHELL):html});
+  }
+  const file = resolve(ROOT,'.'+pathname);
+  return file.startsWith(ROOT+'/') && existsSync(file) ? route.fulfill({path:file}) : route.fulfill({status:404,body:''});
+ });
+ const page = await context.newPage();
+ await page.goto(host);
+ await page.locator('#main .step-head').waitFor();
+ return {page,context,host};
+}
+
+async function seedReliabilityFits(page,step=0){
+ await page.evaluate(async step => {
+  const record = (id,first) => ({...blank(),id,fit:'full',step,updated:Date.now(),
+   v:{first,last:'Example',date:'2026-12-09',fitter:'Kate',bike:'Original bike'}});
+  const first = record('fit-alex','Alex');
+  await dbPut(first);
+  await dbPut(record('fit-jamie','Jamie'));
+  await openFit(first);
+ },step);
+}
+
+for(const desktop of [false,true]) test(`a failed ${desktop?'Windows':'web'} save keeps edits and allows recovery`, async () => {
+ const {page,context} = await reliabilityPage(desktop);
+ try {
+  await seedReliabilityFits(page);
+  await page.evaluate(() => {
+   window.interruptFitWrites = true;
+   const put = IDBObjectStore.prototype.put;
+   IDBObjectStore.prototype.put = function(value,...keys){
+    if (window.interruptFitWrites && this.name === 'fits' && value.id === 'fit-alex') return this.transaction.abort();
+    return put.call(this,value,...keys);
+   };
+  });
+  await page.locator('#i-bike').fill('Keep this edit');
+  await page.locator('#btn-fits').click();
+  await page.locator('#fit-save-notice').waitFor();
+  assert.equal(await page.locator('#fits').isVisible(),false);
+  assert.equal(await page.locator('#i-bike').inputValue(),'Keep this edit');
+  assert.equal(await page.evaluate(async () => (await dbGetMeta('fit-alex')).v.bike),'Original bike');
+
+  const backup = page.waitForEvent('download');
+  await page.getByRole('button',{name:'Export draft',exact:true}).click();
+  const download = await backup;
+  assert.equal(JSON.parse(readFileSync(await download.path(),'utf8')).fits[0].v.bike,'Keep this edit');
+
+  await page.evaluate(() => {window.interruptFitWrites = false;});
+  await page.getByRole('button',{name:'Retry save',exact:true}).click();
+  await page.locator('#fit-save-notice').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(async () => (await dbGetMeta('fit-alex')).v.bike),'Keep this edit');
+  await page.locator('#btn-fits').click();
+  await page.locator('#fits [data-act="new"]').click();
+  await page.waitForFunction(() => S.id !== 'fit-alex');
+  assert.equal(await page.locator('#i-bike').inputValue(),'');
+ } finally { await context.close(); }
+});
+
+for(const desktop of [false,true]) test(`a delayed photo stays with the originating ${desktop?'Windows':'web'} fit`, async () => {
+ const {page,context} = await reliabilityPage(desktop);
+ try {
+  await seedReliabilityFits(page,5);
+  await page.evaluate(async () => {
+   const canvas = document.createElement('canvas');
+   canvas.width=24; canvas.height=18;
+   const decoded = await downscale(dataToBlob(canvas.toDataURL('image/jpeg')),1600);
+   downscale = async () => {
+    await new Promise(resolve => { window.finishPhotoDecode=resolve; });
+    return decoded;
+   };
+   const importFiles=addFiles;
+   addFiles = (...args) => {
+    window.photoImport = importFiles(...args);
+    return window.photoImport;
+   };
+  });
+  await page.locator('#file').setInputFiles({name:'photo.jpg',mimeType:'image/jpeg',buffer:Buffer.from('test photo')});
+  await page.waitForFunction(() => typeof window.finishPhotoDecode === 'function');
+  await page.locator('#btn-fits').click();
+  if (desktop) await page.locator('button.windows-fit-select[data-id="fit-jamie"]').click();
+  await page.locator('#fits [data-act="fit-open"][data-id="fit-jamie"]').click();
+  await page.waitForFunction(() => S.id === 'fit-jamie');
+  await page.evaluate(async () => { window.finishPhotoDecode(); await window.photoImport; });
+
+  const result = await page.evaluate(async () => {
+   const first = await dbGetMeta('fit-alex');
+   const last = await dbGetMeta('fit-jamie');
+   const decoded = (await dbGet('fit-alex')).photos[0];
+   return {first:first.photos.length,last:last.photos.length,onScreen:S.id,
+    separated:Boolean(first.photos[0]?.assetId && !first.photos[0].src), full:decoded?.src.startsWith('data:image/jpeg;base64,')};
+  });
+  assert.deepEqual(result,{first:1,last:0,onScreen:'fit-jamie',separated:true,full:true});
+ } finally { await context.close(); }
+});
+
+test('browser tabs merge separate fields and retain same-field conflicts for review', async () => {
+ const {page,context,host} = await reliabilityPage(false);
+ try {
+  await seedReliabilityFits(page);
+  const other = await context.newPage();
+  await other.goto(host);
+  await other.locator('#i-first').waitFor();
+  await page.locator('#i-last').fill('First tab');
+  assert.equal(await page.evaluate(() => flushFitSave()),true);
+  await other.locator('#i-bike').fill('Second tab');
+  assert.equal(await other.evaluate(() => flushFitSave()),true);
+  assert.deepEqual(await page.evaluate(async () => {
+   const {last,bike}=(await dbGetMeta('fit-alex')).v;
+   return {last,bike};
+  }),{last:'First tab',bike:'Second tab'});
+
+  await page.evaluate(async () => openFit(await dbGetMeta('fit-alex')));
+  await page.locator('#i-bike').fill('First tab bike');
+  assert.equal(await page.evaluate(() => flushFitSave()),true);
+  await other.locator('#i-bike').fill('Second tab bike');
+  assert.equal(await other.evaluate(() => flushFitSave()),false);
+  await other.locator('#fit-save-notice').waitFor();
+  assert.equal(await other.locator('#i-bike').inputValue(),'Second tab bike');
+  assert.equal(await page.evaluate(async () => (await dbGetMeta('fit-alex')).v.bike),'First tab bike');
+  await other.getByRole('button',{name:'Use my edits',exact:true}).click();
+  await other.locator('#fit-save-notice').waitFor({state:'hidden'});
+  assert.deepEqual(await page.evaluate(async () => {
+   const {last,bike}=(await dbGetMeta('fit-alex')).v;
+   return {last,bike};
+  }),{last:'First tab',bike:'Second tab bike'});
  } finally { await context.close(); }
 });
 
@@ -666,6 +916,19 @@ test('Studio Sync resumes offline edits, resolves a conflict and restores the li
   await configure(other.page,'workstation',key);
   await sync(other.page);
   await openRider(other.page);
+  const previousSync = await other.page.evaluate(()=>window.fitStudioWorkspace.state().lastSynced);
+  await other.page.locator('#i-frame').focus();
+  await central.page.locator('#i-bike').fill('Shared road bike');
+  await note(central.page,'Initial private note');
+  await sync(central.page);
+  await sync(other.page);
+  const deferred = await other.page.evaluate(()=>window.fitStudioWorkspace.state());
+  assert.equal(deferred.pending,0);
+  assert.equal(deferred.incoming,1);
+  assert.equal(deferred.lastSynced,previousSync);
+  assert.equal(await other.page.locator('#windows-library-studio-title').textContent(),'1 studio update waiting to load');
+  await other.page.locator('#i-frame').blur();
+  await other.page.waitForFunction(()=>window.fitStudioWorkspace.state().incoming===0 && S.v.bike==='Shared road bike');
   central.network.offline=other.network.offline=true;
   await central.page.locator('#i-bike').fill('Studio road bike');
   await note(central.page,'Matt’s offline reminder');
@@ -728,3 +991,90 @@ test('Studio Sync resumes offline edits, resolves a conflict and restores the li
   await rm(profiles,{recursive:true,force:true});
  }
 });
+
+for (const desktop of [false,true]) {
+ test(`${desktop ? 'Windows' : 'Web'} Fits searches all 1,000 fits and renders bounded pages`, async () => {
+  const ctx = await browser.newContext({viewport:{width:desktop ? 1440 : 390,height:860},serviceWorkers:'block',reducedMotion:'reduce'});
+  const host = 'https://large-fit-library.test';
+  try {
+   if (desktop) await ctx.addInitScript(() => {
+    window.fitStudioDesktop = {
+     sessionInfo:async () => ({name:'Kate'}), libraryInfo:async () => ({name:null,isWindows:true}), onFlush:() => {}
+    };
+   });
+   await ctx.route(`${host}/**`, async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/me') return route.fulfill({json:{name:'Kate',google:''}});
+    if (desktop && DESKTOP_ASSETS.has(path)) return route.fulfill({path:resolve(DESKTOP_ROOT,`.${path}`)});
+    if (desktop && path === '/') return route.fulfill({contentType:'text/html',body:readFileSync(resolve(ROOT,'index.html'),'utf8').replace('</head>',DESKTOP_SHELL)});
+    const file = resolve(ROOT,`.${path === '/' ? '/index.html' : path}`);
+    return file.startsWith(`${ROOT}/`) && existsSync(file) ? route.fulfill({path:file}) : route.fulfill({status:404,body:''});
+   });
+   const page = await ctx.newPage(), errors = [];
+   page.on('pageerror', error => errors.push(error.message));
+   await page.goto(host);
+   await page.locator('#main .step-head').waitFor();
+   await page.evaluate(async () => {
+    const fits = Array.from({length:1000},(_,i) => {
+     const rider = String(i).padStart(3,'0');
+     return {...blank(),id:`library-${rider}`,step:2,updated:Date.UTC(2026,10,10)-i*1000,
+      v:{first:'Rider',last:rider,bike:'Road bike',email:`rider${rider}@example.test`,date:'2026-11-10',fitter:'Kate'}};
+    });
+    await tx('readwrite', store => { for (const fit of fits) store.put(fit); });
+    const entries = await index();
+    for (const fit of fits) entries.set(fit.id,summary(fit));
+   });
+   await page.locator('#btn-fits').click();
+   const library = page.getByRole('dialog',{name:'Fits on this device',exact:true});
+   const rows = library.locator('#fitlist');
+   const pageRows = rows.locator(desktop ? 'tbody tr' : '.fit-row');
+   const pager = library.getByRole('navigation',{name:'Fits pages'});
+   const search = library.getByRole('searchbox');
+   await pager.getByText('1–24 of 1000',{exact:true}).waitFor();
+   assert.equal(await pageRows.count(),24);
+   assert.equal(await rows.getByText('Rider 999',{exact:true}).count(),0);
+   if (desktop) {
+    await rows.getByRole('button',{name:/^Rider 023/}).press('ArrowDown');
+    await pager.getByText('25–48 of 1000',{exact:true}).waitFor();
+    const focused = rows.getByRole('button',{name:/^Rider 024/,pressed:true});
+    assert.equal(await focused.evaluate(e => e === document.activeElement),true);
+    await focused.press('End');
+    await pager.getByText('985–1000 of 1000',{exact:true}).waitFor();
+    assert.equal(await pageRows.count(),16);
+    await rows.getByRole('button',{name:/^Rider 999/,pressed:true}).press('Home');
+    await pager.getByText('1–24 of 1000',{exact:true}).waitFor();
+    assert.equal(await rows.getByRole('button',{name:/^Rider 000/,pressed:true}).evaluate(e => e === document.activeElement),true);
+    await page.setViewportSize({width:390,height:860});
+   } else {
+    await pager.getByRole('button',{name:'Next',exact:true}).click();
+    await pager.getByText('25–48 of 1000',{exact:true}).waitFor();
+    await rows.getByText('Rider 024',{exact:true}).waitFor();
+    await pager.getByRole('button',{name:'Previous',exact:true}).click();
+    await pager.getByText('1–24 of 1000',{exact:true}).waitFor();
+   }
+   await search.fill('RIDER999@EXAMPLE.TEST');
+   await rows.getByText('Rider 999',{exact:true}).waitFor();
+   await pager.waitFor({state:'hidden'});
+   assert.equal(await pageRows.count(),1);
+   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+
+   await page.evaluate(async () => {
+    const fit = await dbGet('library-999');
+    fit.v.last = 'Updated';
+    await dbPut(fit);
+    await dbPut({...blank(),id:'library-follow-up',follow:{of:fit.id},v:{first:'Return visit',date:'2026-12-02'}});
+    await listFits();
+    renderFits();
+   });
+   await rows.getByText('Rider Updated',{exact:true}).waitFor();
+   await rows.getByText('Followed up 2 Dec',{exact:true}).waitFor();
+   if (desktop) {
+    await library.locator('#windows-fit-last-step').getByText('Off-bike assessment',{exact:true}).waitFor();
+    await library.getByRole('button',{name:/^Resume fit/}).click();
+   } else await rows.getByRole('button',{name:'Open',exact:true}).click();
+   await library.waitFor({state:'hidden'});
+   assert.equal(await page.evaluate(() => S.id),'library-999');
+   assert.deepEqual(errors,[]);
+  } finally { await ctx.close(); }
+ });
+}

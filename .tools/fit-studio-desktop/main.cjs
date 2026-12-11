@@ -22,7 +22,7 @@ const contentTypes = {
   '.png': 'image/png',
   '.woff2': 'font/woff2'
 };
-const assets = /^\/(?:index\.html|app\.js|styles\.css|logo\.png|icon-512\.png|fonts\/[a-z0-9-]+\.woff2|vendor\/(?:html2canvas\.min|jspdf\.umd\.min)\.js)$/;
+const assets = /^\/(?:index\.html|fit-storage\.js|app\.js|styles\.css|logo\.png|icon-512\.png|fonts\/[a-z0-9-]+\.woff2|vendor\/(?:html2canvas\.min|jspdf\.umd\.min)\.js)$/;
 const signInAssets = /^\/(?:login\.html|login\.js|styles\.css|logo\.png|icon-512\.png|fonts\/[a-z0-9-]+\.woff2)$/;
 const desktopAssets = /^\/(?:windows\.js|windows-(?:library|workspace)\.(?:js|css)|studio-sync(?:-ui)?\.js|studio-sync\.css)$/;
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";

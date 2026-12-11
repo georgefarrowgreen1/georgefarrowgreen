@@ -183,15 +183,11 @@ const blank = () => ({id:newId(), created:Date.now(), fit:'full', step:0, v:{dat
 
 /* storage: every fit kept in this browser (IndexedDB, one record a fit, photos and all); the one that's open remembered
    (localStorage). Where the browser won't keep anything (some private windows), the fit lives only as long as the page. */
-const DBN = 'pr-fitting', CUR = 'pr-fitting-open';
-let dbp = null;
-function db(){
-  if (!dbp) dbp = new Promise((res, rej) => {
-    try { const r = indexedDB.open(DBN, 1); r.onupgradeneeded = () => r.result.createObjectStore('fits', {keyPath:'id'}); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }
-    catch(e){ rej(e); }
-  });
-  return dbp;
-}
+const CUR = 'pr-fitting-open';
+const fitStore = createFitStore({strict:!!DESKTOP, onBlocked:() => {
+  $('#storage-waiting').hidden = false;
+}});
+const db = fitStore.db;
 async function tx(mode, fn){
   const d = await db();
   // On Windows, wait for the disk write before showing Saved or acknowledging a web transfer.
@@ -205,8 +201,7 @@ async function tx(mode, fn){
 }
 const lsGet = k => { try { return localStorage.getItem(k); } catch(_){ return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch(_){} };
-// (an index of the fits here, kept with every write: the fits list and the returning-rider check read it, never every
-// fit's photos. m: something measured after, a real fit rather than one only started)
+// Keep an in-memory index of fitting metadata. The storage event invalidates it across browser tabs.
 const IDX = 'pr-fitting-index';
 const SUMMARY_GUIDANCE = 'Add before and after measurements first, then tap again.';
 const SESSION_DEFAULTS = new Set(['date', 'fitter']);
@@ -222,68 +217,75 @@ const blankFit = r => !r.follow && !r.dfolder && !r.djson && !r.desktopReport &&
   !(r.products || []).some(p => entered(p?.n) || entered(p?.p)) &&
   !Object.entries(r.v).some(([key, value]) => key !== 'sessionEdits' && (!SESSION_DEFAULTS.has(key) || sessionEdits(r.v).includes(key)) &&
     !(key === 'summary' && value === SUMMARY_GUIDANCE) && entered(value));
+const hasPhoto = p => Boolean(p.src || p.assetId);
 const summary = r => ({id:r.id, updated:r.updated || 0, fit:r.fit, follow:r.follow || null,
   desktopArchive:!!r.desktopArchive, desktopReport:!!r.desktopReport, desktopStamp:r.desktopStamp,
-  photoCopies:(r.photos || []).filter(p => p.src).length,
-  dfolder:r.dfolder || null, djson:r.djson || null, dsynced:r.dsynced || 0, pend:(r.photos || []).some(p => p.src && !p.drive), b:blankFit(r),
+  photoCopies:(r.photos || []).filter(hasPhoto).length,
+  dfolder:r.dfolder || null, djson:r.djson || null, dsynced:r.dsynced || 0, pend:(r.photos || []).some(p => hasPhoto(p) && !p.drive), b:blankFit(r),
   m:Object.keys(r.v).some(k => k.endsWith('_post') && filled(r.v[k])), v:Object.fromEntries(['first','last','email','bike','date','fitter'].map(k => [k, r.v[k] || '']))});
 let INDEX = null;
+let indexLoad = null, indexVersion = 0;
+async function scanFits(visit){
+  await tx('readonly', st => {
+    const request = st.openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      visit(cursor.value);
+      cursor.continue();
+    };
+  });
+}
+function indexRecord(index, rec){
+  if (rec.v && !rec.studioDeleted && !rec.desktopRemoved) index.set(rec.id, summary(rec));
+  else index.delete(rec.id);
+}
 async function index(){
   if (INDEX) return INDEX;
-  try { const j = JSON.parse(lsGet(IDX) || 'null'); if (j && j.n === 5){ INDEX = new Map(j.fits.map(f => [f.id, f])); return INDEX; } } catch(_){}
-  INDEX = new Map();
-  try {
-    await tx('readonly', st => {
-      const request = st.openCursor();
-      request.onsuccess = () => {
-        const cursor = request.result;
-        if (!cursor) return;
-        const r = cursor.value;
-        if (r?.v && !r.studioDeleted && !r.desktopRemoved) INDEX.set(r.id, summary(r));
-        cursor.continue();
-      };
-    });
-  } catch(_){}
-  keepIndex(); return INDEX;
-}
-const keepIndex = () => lsSet(IDX, JSON.stringify({n:5, fits:[...INDEX.values()]}));
-const dbGet = id => tx('readonly', st => st.get(id));
-function cacheFit(rec){
-  if (INDEX){
-    if (rec.v && !rec.studioDeleted && !rec.desktopRemoved) INDEX.set(rec.id, summary(rec));
-    else INDEX.delete(rec.id);
-    keepIndex();
+  if (!indexLoad){
+    const version = indexVersion, entries = new Map();
+    const pending = scanFits(rec => indexRecord(entries,rec)).then(() => {
+      if (version === indexVersion) INDEX = entries;
+      return entries;
+    }, () => entries).finally(() => { indexLoad = null; });
+    indexLoad = {version,pending};
   }
+  const {version,pending} = indexLoad, entries = await pending;
+  return INDEX || (version === indexVersion ? entries : index());
+}
+const dbGetMeta = id => tx('readonly', st => st.get(id));
+const dbGet = id => fitStore.read(id);
+function indexChanged(){
+  indexVersion++;
+  if (!DESKTOP) lsSet(IDX, crypto.randomUUID());
+}
+function cacheFit(rec){
+  if (INDEX) indexRecord(INDEX,rec);
+  indexChanged();
   if (DESKTOP) document.dispatchEvent(new CustomEvent('fit-studio-workspace-write', {detail:studioFitSummary(rec)}));
   return rec;
 }
-// Assign the fit and its sync state in the same durable Windows transaction.
-async function changeStoredFit(id, change){
-  let result = null;
-  await tx('readwrite', st => {
-    const get = st.get(id);
-    get.onsuccess = () => {
-      result = change(get.result);
-      if (result) st.put(result);
-    };
-  });
+// Assign the fit, its attachments and its sync revision in one transaction.
+async function changeStoredFit(id, change, assets){
+  const result = await fitStore.update(id, current => {
+    const next = change(current);
+    return next ? {...next, _localRevision:crypto.randomUUID()} : null;
+  }, assets);
   return result ? cacheFit(result) : null;
 }
-async function dbPut(rec, {form = false} = {}){
-  if (!DESKTOP){ await tx('readwrite', st => st.put(rec)); return cacheFit(rec); }
-  return changeStoredFit(rec.id, current => {
-    const previous = current?.studioSync || rec.studioSync;
-    const workspace = previous?.workspace || STUDIO_WORKSPACE;
-    if (!workspace || rec.id === 'sample') return rec;
-    if (rec.desktopRemoved) return {...rec, studioSync:previous};
-    // A form may have started from a revision older than the current store.
-    // Its edits must be merged against the revision the fitter actually saw.
-    const base = form ? rec.studioSync : previous;
-    return {...rec, studioSync:{...previous, workspace, revision:base?.revision || null, pending:true, stamp:crypto.randomUUID()}};
-  });
+function markStudioPending(record, current){
+  const previous = current?.studioSync || record.studioSync;
+  const workspace = previous?.workspace || STUDIO_WORKSPACE;
+  if (!DESKTOP || !workspace || record.id === 'sample') return record;
+  if (record.desktopRemoved) return {...record, studioSync:previous};
+  return {...record, studioSync:{...previous, workspace, revision:previous?.revision || null, pending:true, stamp:crypto.randomUUID()}};
 }
-const dbDel = id => tx('readwrite', st => st.delete(id)).then(r => {
-  if (INDEX && INDEX.delete(id)) keepIndex();
+async function dbPut(rec){
+  const {record, assets} = await fitStore.prepare(rec);
+  return changeStoredFit(record.id, current => markStudioPending(record,current), assets);
+}
+const dbDel = id => fitStore.remove(id).then(r => {
+  INDEX?.delete(id); indexChanged();
   if (DESKTOP) document.dispatchEvent(new CustomEvent('fit-studio-workspace-write', {detail:{id, removed:true}}));
   return r;
 });
@@ -295,44 +297,37 @@ function studioFitSummary(rec){
     name:[v.first, v.last].filter(Boolean).join(' ') || 'Rider not named yet', date:v.date || ''};
 }
 async function studioFitEntries(){
-  const entries = [];
-  const summaries = new Map();
-  await tx('readonly', st => {
-    const scan = st.openCursor();
-    scan.onsuccess = () => {
-      const row = scan.result;
-      if (!row) return;
-      const fit = row.value;
-      entries.push(studioFitSummary(fit));
-      if (fit.v && !fit.studioDeleted && !fit.desktopRemoved) summaries.set(fit.id, summary(fit));
-      row.continue();
-    };
+  const entries = [], summaries = new Map(), version = indexVersion;
+  await scanFits(fit => {
+    entries.push(studioFitSummary(fit));
+    indexRecord(summaries,fit);
   });
-  // The fitting write may survive a power cut before its localStorage index.
-  INDEX = summaries; keepIndex();
+  if (version === indexVersion) INDEX = summaries;
   return entries;
 }
 function studioFitBusy(id){
-  return S?.id === id && (saveT !== null || timer !== null || !$('#mz').hidden || !$('#ov').hidden ||
-    document.activeElement?.matches('#main :is(input, textarea, select)'));
+  return [...photoImports].some(job => (job.editor.fork || job.editor).fit.id === id) ||
+    S?.id === id && (fitHasUnsavedEdits() || timer !== null || !$('#mz').hidden || !$('#ov').hidden ||
+      document.activeElement?.matches('#main :is(input, textarea, select)'));
 }
 async function applyStudioFit(result, expected, workspace){
   const id = result.fit.id;
+  const {record, assets} = await fitStore.prepare(result.fit);
   const stored = await changeStoredFit(id, current => {
     if (workspace !== STUDIO_WORKSPACE || studioFitBusy(id) || current?.desktopRemoved ||
+        current?._localRevision !== expected?._localRevision ||
         current?.studioSync?.stamp !== expected?.studioSync?.stamp || current?.updated !== expected?.updated ||
         Boolean(current) !== Boolean(expected)) return null;
     if (current?.studioSync?.workspace && current.studioSync.workspace !== workspace) return null;
-    const fit = result.fit.v ? result.fit : current || result.fit;
+    const fit = record.v ? record : current || record;
     return {...fit, updated:Math.max(current?.updated || 0, result.at), step:current?.step ?? 0,
       ...(fit.desktopArchive ? {desktopStamp:crypto.randomUUID()} : {}),
       studioDeleted:result.deleted, studioSync:{workspace, revision:result.revision, pending:false,
         at:result.at, conflicts:result.conflicts, stamp:crypto.randomUUID()}};
-  });
+  }, assets);
   if (stored && S?.id === id && !studioFitBusy(id)){
     const step = S.step;
-    S = stored.studioDeleted ? blankDraft() : Object.assign(blank(), upgrade(stored), {step});
-    SAVED_AT = '';
+    activateFit(stored.studioDeleted ? blankDraft() : Object.assign(blank(), upgrade(stored), {step}), !stored.studioDeleted);
     if (!stored.studioDeleted) lsSet(CUR, id);
     renderMain(); showSaved();
   }
@@ -345,48 +340,190 @@ function blankDraft(){
 }
 // The legacy example rider, saved as 'sample', is removed from this device.
 async function load(){
-  try { await dbDel('sample'); } catch(_){}
+  try { if (await dbGetMeta('sample')) await dbDel('sample'); } catch(_){}
   const id = lsGet(CUR);
-  if (id && id !== 'sample'){ try { const r = await dbGet(id); if (r?.v && !r.studioDeleted && !blankFit(r)) return Object.assign(blank(), upgrade(r)); } catch(_){} }
+  if (id && id !== 'sample'){
+    try {
+      const r = await dbGetMeta(id);
+      if (r?.v && !r.studioDeleted && !r.desktopRemoved && !blankFit(r)) return Object.assign(blank(),upgrade(r));
+    } catch(_){}
+  }
   return blankDraft();
 }
-const record = () => ({...S, updated:Date.now(), photos:S.photos.map(p => { const {_comp, ...rest} = p; return rest; })});
+const photoRecord = ({_comp, _preview, _thumb, ...photo}) => photo;
+const fitSnapshot = fit => structuredClone({...fit, photos:(fit.photos || []).map(photoRecord)});
+const fitFieldsManagedByStorage = new Set(['id','created','updated','step','_localRevision','studioSync',
+  'desktopArchive','desktopReport','desktopStamp','desktopMissing','desktopSourceUpdated','desktopRemoved','studioDeleted',
+  'dfolder','dname','dphotos','dfiles','djson','dpdf','dsynced','v','pain','photos']);
+const sessionMetadata = new Set(['sessionEdits']);
+function sameFitValue(a,b){
+  return Object.is(a,b) || (a && b && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
+}
+class FitEditConflict extends Error {
+  constructor(deleted = false){
+    super(deleted ? 'This fit was removed on another device or tab. Export your draft to keep these changes.' :
+      'Some of these fields changed in another copy of this fit. Review your edits before saving them.');
+    this.deleted = deleted;
+  }
+}
+// Apply only what changed in this editor. An overlapping change requires an explicit choice.
+function mergeFitEdits(base, local, stored, useOwnEdits){
+  function value(old, edited, latest){
+    if (sameFitValue(old,edited)) return latest;
+    if (!useOwnEdits && !sameFitValue(old,latest) && !sameFitValue(edited,latest)) throw new FitEditConflict();
+    return edited;
+  }
+  function fields(old, edited, latest, excluded){
+    const next = {...latest};
+    for (const key of new Set([...Object.keys(old), ...Object.keys(edited)])){
+      if (excluded?.has(key)) continue;
+      const part = value(old[key],edited[key],latest?.[key]);
+      if (part === undefined) delete next[key];
+      else next[key] = part;
+    }
+    return next;
+  }
+  const toPhotoMap = photos => new Map((photos || []).map(photo => [photo.id,photo]));
+  const beforePhotos = toPhotoMap(base.photos), editedPhotos = toPhotoMap(local.photos), latestPhotos = toPhotoMap(stored.photos);
+  for (const id of new Set([...beforePhotos.keys(), ...editedPhotos.keys()])){
+    const old = beforePhotos.get(id), edited = editedPhotos.get(id), latest = latestPhotos.get(id);
+    const next = old && edited && latest ? fields(old,edited,latest) : value(old,edited,latest);
+    if (next) latestPhotos.set(id,next);
+    else latestPhotos.delete(id);
+  }
+  const v = fields(base.v,local.v,stored.v,sessionMetadata);
+  const touched = [...new Set([...sessionEdits(stored.v),...sessionEdits(local.v)])];
+  if (touched.length) v.sessionEdits = touched;
+  return {...fields(base,local,stored,fitFieldsManagedByStorage), step:local.step,
+    v, pain:fields(base.pain || {},local.pain || {},stored.pain || {}),
+    photos:[...latestPhotos.values()]};
+}
+
 let saveT = null, saving = Promise.resolve(true);
-function writeNow(){
+let fitEdit = null;
+const fitHasUnsavedEdits = () => fitEdit && fitEdit.version !== fitEdit.saved;
+function activateFit(fit, persisted){
   clearTimeout(saveT); saveT = null;
-  const fit = record();
+  S = fit;
+  fitEdit = {fit, base:fitSnapshot(fit), persisted, version:0, saved:0, failure:null};
+  SAVED_AT = persisted && fit.updated ? hhmm(new Date(fit.updated)) : '';
+  syncUnloadGuard();
+}
+function visibleEditsChanged(before, after){
+  return before.fit !== after.fit || !sameFitValue(before.v,after.v) || !sameFitValue(before.pain,after.pain) ||
+    !sameFitValue(before.products,after.products) || !sameFitValue(before.stretches,after.stretches) ||
+    !sameFitValue(before.photos.map(({assetId,src,...photo}) => photo),after.photos.map(({assetId,src,...photo}) => photo));
+}
+function refreshMergedFit(){
+  const focused = document.activeElement;
+  const selector = focused?.matches('[data-staff-note]') ? '[data-staff-note]' : focused?.id ? `#${CSS.escape(focused.id)}` : '';
+  const selection = focused?.selectionStart != null ? [focused.selectionStart,focused.selectionEnd] : null;
+  renderMain();
+  const replacement = selector && $(selector,$('#main'));
+  if (replacement){
+    replacement.focus({preventScroll:true});
+    if (selection && replacement.selectionStart != null) replacement.setSelectionRange(...selection);
+  }
+}
+function writeNow(useOwnEdits = false){
+  clearTimeout(saveT); saveT = null;
+  const edit = fitEdit;
+  if (!edit) return Promise.resolve(true);
   saving = saving.then(async () => {
+    const local = fitSnapshot(edit.fit), version = edit.version;
+    if (edit.saved === version && !edit.failure) return true;
     try {
-      if (blankFit(fit) && !INDEX?.has(fit.id)) return true;
-      const stored = await dbPut(fit, {form:true});
-      if (S.id === fit.id){
-        if (stored.studioSync) S.studioSync = stored.studioSync;
-        lsSet(CUR, fit.id);
-        SAVED_AT = hhmm(new Date()); driveSoon(); showSaved();
+      if (blankFit(local) && !edit.persisted){
+        edit.saved = version; edit.failure = null;
+        return true;
+      }
+      const {record, assets} = await fitStore.prepare(local);
+      const {record:base} = await fitStore.prepare(edit.base);
+      const stored = await changeStoredFit(local.id, current => {
+        if (current?.studioDeleted || current?.desktopRemoved || !current && edit.persisted) throw new FitEditConflict(true);
+        const next = current && current._localRevision !== base._localRevision
+          ? mergeFitEdits(base,record,current,useOwnEdits) : record;
+        return markStudioPending({...next, updated:Math.max(Date.now(),(current?.updated || 0) + 1)},current);
+      },assets);
+      const latest = fitSnapshot(edit.fit), rebased = mergeFitEdits(local,latest,stored,true);
+      Object.assign(edit.fit,rebased);
+      for (const key of Object.keys(edit.fit)) if (!(key in rebased)) delete edit.fit[key];
+      edit.base = fitSnapshot(stored);
+      edit.persisted = true; edit.saved = version; edit.failure = null;
+      if (fitEdit === edit){
+        if (MZ) MZ.p = S.photos.find(photo => photo.id === MZ.p.id) || MZ.p;
+        lsSet(CUR, local.id);
+        SAVED_AT = hhmm(new Date(stored.updated));
+        if (visibleEditsChanged(latest,rebased)) refreshMergedFit();
+        driveSoon(local.id);
         if (!DESKTOP) document.dispatchEvent(new Event('fit-studio-saved'));
       }
       return true;
-    } catch(e){
-      $('#saved').textContent = e?.name === 'QuotaExceededError' ? 'Storage is full. The fit hasn’t saved.' : 'The fit couldn’t be saved to this device.';
+    } catch(error){
+      edit.failure = error;
       return false;
+    } finally {
+      if (fitEdit === edit) showSaved();
+      syncUnloadGuard();
     }
   });
   return saving;
 }
-const flushFitSave = () => saveT !== null ? writeNow() : saving;
-
+async function flushFitSave(useOwnEdits = false){
+  const edit = fitEdit;
+  while (fitEdit === edit && fitHasUnsavedEdits()){
+    if (!await writeNow(useOwnEdits)) return false;
+    useOwnEdits = false;
+  }
+  return !fitEdit?.failure;
+}
+async function flushWorkspaceSave(){
+  do {
+    await Promise.all([...photoImports].map(job => job.running));
+    if (!await flushFitSave() || failedPhotoImport()) return false;
+  } while (photoImports.size);
+  return true;
+}
+function forkWebCopy(fit){
+  const {desktopArchive, desktopReport, desktopStamp, desktopMissing, desktopSourceUpdated, studioSync, _localRevision, ...copy} = fit;
+  return {...copy,id:newId()};
+}
 function save(){
   if (DESKTOP && S.desktopArchive){
-    const {desktopArchive, desktopReport, desktopStamp, desktopMissing, desktopSourceUpdated, studioSync, ...copy} = S;
-    S = {...copy, id:newId()};
+    const origin = fitEdit;
+    activateFit(forkWebCopy(S),false);
+    origin.fork = fitEdit;
   }
+  fitEdit.version++;
   clearTimeout(saveT); saveT = setTimeout(writeNow, 350);
+  syncUnloadGuard();
 }
+function preventUnsavedClose(event){ event.preventDefault(); event.returnValue = ''; }
+function syncUnloadGuard(){
+  if (DESKTOP) return;
+  if (fitHasUnsavedEdits() || photoImports.size) window.addEventListener('beforeunload',preventUnsavedClose);
+  else window.removeEventListener('beforeunload',preventUnsavedClose);
+}
+document.addEventListener('visibilitychange',() => {
+  if (!DESKTOP && document.hidden && fitHasUnsavedEdits()) void flushFitSave();
+});
 const hhmm = t => `${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}`;
 let SAVED_AT = '';
 // the line in the header: saved here, and where it stands with the shop's Drive (signed out there: a tap to sign in again)
 function showSaved(){
   const el = $('#saved'); if (!el || !S) return;
+  const upload = failedPhotoImport(), error = fitEdit?.failure, notice = $('#fit-save-notice');
+  const conflict = error instanceof FitEditConflict;
+  const message = conflict ? error.message : error?.name === 'QuotaExceededError' ?
+    'Storage is full. Your changes are still on this screen.' : 'The fit couldn’t be saved to this device.';
+  notice.hidden = !error && !upload;
+  if (error || upload){
+    const rider = upload?.editor.fit.v;
+    $('#fit-save-message').textContent = error ? message : `Photos for ${[rider?.first,rider?.last].filter(Boolean).join(' ') || 'a previous fit'} are waiting to save.`;
+    $('[data-act="keep-fit-edits"]',notice).hidden = !conflict || error.deleted;
+    el.textContent = message;
+    return;
+  }
   let st = '';
   if (DRIVE.on){
     if (!tokenOk()) st = ' · <button type="button" class="linkbtn" data-act="drive-connect">Reconnect Google Drive</button>';
@@ -417,7 +554,12 @@ async function exportFits(button){
   button.disabled = true;
   try {
     if (!await flushFitSave()) throw new Error('The latest fit is still unsaved.');
-    const fits = (await tx('readonly', st => st.getAll())).filter(f => f?.v && f.id !== 'sample' && !f.studioDeleted && !blankFit(f));
+    const fits = [];
+    for (const id of await tx('readonly', st => st.getAllKeys())){
+      if (id === 'sample') continue;
+      const fit = await dbGet(id);
+      if (fit?.v && !fit.studioDeleted && !fit.desktopRemoved && !blankFit(fit)) fits.push(portableFit(fit));
+    }
     if (!fits.length){ status.textContent = 'There are no saved fits to export on this device.'; return; }
     const backup = JSON.stringify({format:'pedal-revolution-fits', version:1, fits});
     downloadFile(new Blob([backup], {type:'application/json'}), `Precision Fit Studio - ${new Date().toISOString().slice(0, 10)}.json`);
@@ -425,6 +567,33 @@ async function exportFits(button){
   } catch(e){
     status.textContent = e.message || 'The backup couldn’t be prepared.';
   } finally { button.disabled = false; }
+}
+const portableFit = ({_localRevision, ...fit}) => fit;
+async function exportFitDraft(button){
+  const upload = fitEdit.failure ? null : failedPhotoImport();
+  const snapshot = fitSnapshot(upload ? (upload.editor.fork || upload.editor).fit : S);
+  if (upload) snapshot.photos = taggedPhotos(snapshot,upload.photos,upload.slotTag);
+  button.disabled = true;
+  try {
+    const fit = portableFit(await fitStore.materialize(snapshot));
+    fit.updated = Date.now();
+    const json = JSON.stringify({format:'pedal-revolution-fits',version:1,fits:[fit]});
+    downloadFile(new Blob([json],{type:'application/json'}),`Precision Fit Studio - draft ${snapshot.id}.json`);
+  } catch(error){
+    $('#fit-save-message').textContent = error.message || 'The draft could not be exported.';
+  } finally { button.disabled = false; }
+}
+
+async function saveReportToFit(id, report, expectedUpdated){
+  const {record, assets} = await fitStore.prepare({desktopReport:report});
+  const stored = await changeStoredFit(id,current => {
+    if (!current?.v || current.studioDeleted || current.desktopRemoved || current.desktopArchive ||
+        expectedUpdated !== undefined && (current.updated || 0) !== expectedUpdated) return null;
+    return markStudioPending({...current, desktopReport:record.desktopReport},current);
+  },assets);
+  if (!stored) return false;
+  if (S?.id === id){ S.desktopReport = stored.desktopReport; fitEdit.base.desktopReport = stored.desktopReport; }
+  return true;
 }
 
 /* ---------------- the shop's Google Drive ----------------
@@ -469,7 +638,7 @@ async function onToken(r){
   } catch(_){ DRIVE.on = true; keepDrive(); }
   renderDriveCard(); showSaved();
   await driveSyncAll(); if (!$('#fits').hidden){ await listFits(); renderFits(); }
-  if (S && await hydrate(S)){ await markPhotos(); renderMain(); }
+  if (S && STEPS[S.step].id === 'photos') loadFitPhotos();
 }
 function driveOff(){
   try { if (TOKEN && gsiReady()) google.accounts.oauth2.revoke(TOKEN.t, () => {}); } catch(_){}
@@ -512,15 +681,26 @@ const dataToBlob = src => { const i = src.indexOf(','), type = (/^data:([^;,]+)/
   for (let j = 0; j < bin.length; j++) u[j] = bin.charCodeAt(j); return new Blob([u], {type}); };
 const blobToData = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
 // what goes in fit.json: the fit, its photos without their pictures (those are files of their own)
-const cloudCopy = rec => { const {dsynced, ...c} = rec; c.photos = (rec.photos || []).map(({src, _comp, ...p}) => p); return c; };
+const cloudCopy = rec => {
+  const {dsynced, _localRevision, ...copy} = rec;
+  copy.photos = (rec.photos || []).map(({src, assetId, ...photo}) => photoRecord(photo));
+  return copy;
+};
 const DIDS = ['dfolder', 'dname', 'dphotos', 'djson', 'dfiles', 'dpdf'];
 const unDrive = r => { for (const k of DIDS) r[k] = null; r.dfiles = {}; r.dsynced = 0; for (const p of r.photos || []) p.drive = null; };
 // (the Drive's file ids, noted on the copy here and on the open fit, so nothing is sent twice; `synced`: sent as it stood then)
 async function keepDriveIds(rec, synced){
   const ids = Object.fromEntries(DIDS.map(k => [k, rec[k]])), pd = new Map((rec.photos || []).map(p => [p.id, p.drive]));
-  const mark = r => { Object.assign(r, ids); for (const p of r.photos || []) if (pd.get(p.id)) p.drive = pd.get(p.id); if (synced && r.updated === synced) r.dsynced = synced; };
-  try { const l = await dbGet(rec.id); if (l){ mark(l); await dbPut(l); } } catch(_){}
-  if (S && S.id === rec.id) mark(S);
+  const mark = r => {
+    Object.assign(r,ids);
+    for (const p of r.photos || []) if (pd.has(p.id)) p.drive = pd.get(p.id);
+    if (synced && r.updated === synced) r.dsynced = synced;
+    return r;
+  };
+  try {
+    const saved = await changeStoredFit(rec.id,current => current?.v && !current.studioDeleted && !current.desktopRemoved ? mark(current) : null);
+    if (saved && S?.id === rec.id){ mark(S); mark(fitEdit.base); }
+  } catch(_){}
 }
 // one fit to the Drive: its folder (named again if the rider's name changed), each photo it hasn't got, then fit.json
 async function drivePush(rec, again){
@@ -529,9 +709,12 @@ async function drivePush(rec, again){
     if (!rec.dfolder){ rec.dfolder = (await gjson('drive/v3/files?fields=id', 'POST', {name, mimeType:FOLDER, parents:[root], appProperties:{pfKind:'fitdir', pfFit:rec.id}})).id; rec.dname = name; }
     else if (rec.dname !== name){ await gjson(`drive/v3/files/${rec.dfolder}?fields=id`, 'PATCH', {name}); rec.dname = name; }
     rec.dfiles = rec.dfiles || {};
-    for (const p of rec.photos || []) if (p.src && !p.drive){
+    for (const p of rec.photos || []) if (hasPhoto(p) && !p.drive){
+      const source = await photoBody(p);
+      if (!source) throw new Error('The photo could not be read from this device.');
       if (!rec.dphotos) rec.dphotos = (await gjson('drive/v3/files?fields=id', 'POST', {name:'photos', mimeType:FOLDER, parents:[rec.dfolder], appProperties:{pfKind:'photodir', pfFit:rec.id}})).id;
-      p.drive = (await gup({name:`${p.tag} [${p.id}].jpg`, parents:[rec.dphotos], appProperties:{pfKind:'photo', pfFit:rec.id, pfPhoto:p.id}}, dataToBlob(p.src))).id;
+      p.drive = (await gup({name:`${p.tag} [${p.id}].jpg`, parents:[rec.dphotos], appProperties:{pfKind:'photo', pfFit:rec.id, pfPhoto:p.id}},
+        source instanceof Blob ? source : dataToBlob(source))).id;
       rec.dfiles[p.id] = p.drive;
     }
     // (a photo taken out of the fit: its file to the bin)
@@ -547,36 +730,89 @@ async function drivePush(rec, again){
   await keepDriveIds(rec, rec.updated);
 }
 // one fit from the Drive: kept here, with any of its photos already here
-async function drivePull(fileId){
+async function drivePull(fileId,id){
+  const expected = await dbGetMeta(id);
   const fit = await (await gd(`drive/v3/files/${fileId}?alt=media`)).json();
-  if (!fit || !fit.id || !fit.v) return null;
-  const mine = await dbGet(fit.id).catch(() => null), had = new Map(((mine && mine.photos) || []).map(p => [p.id, p.src]));
-  fit.photos = (fit.photos || []).map(p => ({...p, src:had.get(p.id) || ''}));
-  fit.djson = fileId; fit.dsynced = fit.updated; await dbPut(fit); return fit;
+  if (fit?.id !== id || !fit.v) return null;
+  return changeStoredFit(id,current => {
+    if (busyHere(id) || current?._localRevision !== expected?._localRevision || Boolean(current) !== Boolean(expected) ||
+        current?.studioDeleted || current?.desktopRemoved || current?.updated >= fit.updated) return null;
+    const had = new Map((current?.photos || []).map(photo => [photo.id,photo]));
+    const photos = (fit.photos || []).map(({src,assetId,...photo}) => {
+      const cached = had.get(photo.id);
+      return cached?.assetId ? {...photo,assetId:cached.assetId} : {...photo,src:cached?.src || ''};
+    });
+    return {...fit, photos, djson:fileId, dsynced:fit.updated};
+  });
 }
 // a fit's photos that are in the Drive but not on this device yet, brought down (and kept here)
 async function hydrate(rec){
-  const want = (rec.photos || []).filter(p => !p.src && p.drive); if (!want.length || !DRIVE.on || !tokenOk()) return 0;
-  let n = 0;
-  for (const p of want){ try { p.src = await blobToData(await (await gd(`drive/v3/files/${p.drive}?alt=media`)).blob()); n++; } catch(_){ break; } }
-  if (n){ try { const l = await dbGet(rec.id); if (l){ for (const q of l.photos || []){ const h = rec.photos.find(x => x.id === q.id); if (h && h.src && !q.src) q.src = h.src; } await dbPut(l); } } catch(_){} }
-  return n;
+  const want = (rec.photos || []).filter(p => !hasPhoto(p) && p.drive);
+  if (!want.length || !DRIVE.on || !tokenOk()) return 0;
+  const photos = [];
+  for (const p of want){
+    try { photos.push({...p,src:await (await gd(`drive/v3/files/${p.drive}?alt=media`)).blob()}); }
+    catch(_) { break; }
+  }
+  if (!photos.length) return 0;
+  const {record, assets} = await fitStore.prepare({photos});
+  const downloaded = new Map(record.photos.map(p => [p.id,p]));
+  try {
+    const stored = await changeStoredFit(rec.id,current => {
+      if (!current?.v || current.studioDeleted || current.desktopRemoved) return null;
+      const photos = (current.photos || []).map(photo => {
+        const local = downloaded.get(photo.id);
+        return local && local.drive === photo.drive && !hasPhoto(photo) ? {...photo,assetId:local.assetId} : photo;
+      });
+      return {...current,photos};
+    },assets);
+    if (!stored) return 0;
+    const saved = new Map(stored.photos.map(photo => [photo.id,photo]));
+    const fill = fit => {
+      for (const p of fit.photos || []){
+        const existing = saved.get(p.id);
+        if (!hasPhoto(p) && existing?.assetId && p.drive === existing.drive) p.assetId = existing.assetId;
+      }
+    };
+    fill(rec);
+    if (S?.id === rec.id){ fill(S); fill(fitEdit.base); }
+    return photos.length;
+  } catch(_) { return 0; }
+}
+const loadingPhotos = new WeakSet();
+function loadFitPhotos(){
+  const fit = S;
+  if (!fit || loadingPhotos.has(fit) || !DRIVE.on || !tokenOk() || !fit.photos.some(p => p.drive && !hasPhoto(p))) return;
+  loadingPhotos.add(fit);
+  void hydrate(fit).then(count => {
+    if (count && S === fit && STEPS[S.step].id === 'photos') renderMain();
+  }).catch(() => {}).finally(() => loadingPhotos.delete(fit));
 }
 // (gone from the Drive: its fit.json in the bin, or not there at all)
 async function goneFromDrive(l){
   if (!l.djson) return false;
   try { return !!(await (await gd(`drive/v3/files/${l.djson}?fields=trashed`)).json()).trashed; } catch(e){ return !!e.gone; }
 }
-const busyHere = id => S && S.id === id && (saveT || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)));
-function driveSoon(){ if (!DRIVE.on || !S) return; const id = S.id; clearTimeout(dSyncT); dSyncT = setTimeout(() => { dSyncT = null; driveSyncOne(id); }, 2500); }
+const busyHere = id => studioFitBusy(id);
+const drivePending = new Set();
+function driveSoon(id = S?.id){
+  if (!DRIVE.on || !id) return;
+  drivePending.add(id);
+  clearTimeout(dSyncT);
+  dSyncT = setTimeout(async () => {
+    dSyncT = null;
+    const ids = [...drivePending]; drivePending.clear();
+    for (const fitId of ids) await driveSyncOne(fitId);
+  },2500);
+}
 async function driveRun(fn){
-  if (DSYNC) await DSYNC.catch(() => {});
+  while (DSYNC) await DSYNC.catch(() => {});
   DSYNC = fn(); showSaved();
   try { return await DSYNC; } catch(_){ return 0; } finally { DSYNC = null; showSaved(); renderDriveCard(); }
 }
 const driveSyncOne = id => (!DRIVE.on || !tokenOk()) ? showSaved() : driveRun(async () => {
-  const rec = await dbGet(id);
-  if (rec && rec.v && !blankFit(rec) && (!(rec.dsynced >= rec.updated) || (rec.photos || []).some(p => p.src && !p.drive))) await drivePush(rec);
+  const rec = await dbGetMeta(id);
+  if (rec && rec.v && !blankFit(rec) && (!(rec.dsynced >= rec.updated) || (rec.photos || []).some(p => hasPhoto(p) && !p.drive))) await drivePush(rec);
   DLAST = hhmm(new Date());
 });
 // everything: fits deleted here to the bin, each fit the Drive has newer brought here, each one here it hasn't got sent
@@ -596,34 +832,47 @@ const driveSyncAll = () => (!DRIVE.on || !tokenOk()) ? (showSaved(), renderDrive
   for (const [id, x] of remote){
     const l = IX.get(id);
     if ((l && l.updated >= x.upd) || busyHere(id)) continue;
-    const fit = await drivePull(x.file); if (!fit) continue; got++;
-    if (S && S.id === id){ S = Object.assign(blank(), upgrade(fit)); renderMain(); hydrate(S).then(n => { if (n) markPhotos().then(renderMain); }); }
+    const fit = await drivePull(x.file,id); if (!fit) continue; got++;
+    if (S?.id === id && !busyHere(id)){
+      activateFit(Object.assign(blank(),upgrade(fit),{step:S.step}),true);
+      renderMain(); showSaved();
+    }
   }
   for (const l of [...IX.values()]){
     const x = remote.get(l.id), changed = !(l.dsynced >= l.updated);
     if (!x && l.dfolder){
       // in the Drive before, not now: deleted on another device (or in the Drive). Changed here since: kept, and sent again
-      if (!await goneFromDrive(l)) { if (changed || l.pend){ const rec = await dbGet(l.id); if (rec && rec.v) await drivePush(rec); } continue; }
-      if (changed){ const rec = await dbGet(l.id); if (rec && rec.v){ unDrive(rec); await dbPut(rec); await drivePush(rec); } }
+      if (!await goneFromDrive(l)) { if (changed || l.pend){ const rec = await dbGetMeta(l.id); if (rec && rec.v) await drivePush(rec); } continue; }
+      if (changed){ const rec = await dbGetMeta(l.id); if (rec && rec.v){ unDrive(rec); await drivePush(rec); } }
       else if (!(S && S.id === l.id)){ await dbDel(l.id).catch(() => {}); got++; }
       continue;
     }
-    if ((changed || l.pend) && !l.b){ const rec = await dbGet(l.id); if (rec && rec.v && !blankFit(rec)) await drivePush(rec); }
+    if ((changed || l.pend) && !l.b){ const rec = await dbGetMeta(l.id); if (rec && rec.v && !blankFit(rec)) await drivePush(rec); }
   }
   DLAST = hhmm(new Date());
   return got;
 });
 // the client's report, kept in the fit's folder (the same file again each time it's made)
-async function drivePDF(file){
-  if (!DRIVE.on || !tokenOk()) return false;
-  if (saveT) await writeNow();
+async function drivePDF(file, fitId, expectedUpdated){
+  const account = DRIVE;
+  if (!account.on || !tokenOk()) return false;
   return driveRun(async () => {
-    let rec = await dbGet(S.id); if (!rec) return false;
-    if (!rec.dfolder || !(rec.dsynced >= rec.updated)) { await drivePush(rec); rec = await dbGet(S.id); }
+    if (account !== DRIVE || !tokenOk()) return false;
+    let rec = await dbGetMeta(fitId);
+    if (!rec?.v || rec.studioDeleted || rec.desktopRemoved || (rec.updated || 0) !== expectedUpdated) return false;
+    if (!rec.dfolder || !(rec.dsynced >= rec.updated)) { await drivePush(rec); rec = await dbGetMeta(fitId); }
+    if (account !== DRIVE || !rec?.dfolder || rec.studioDeleted || rec.desktopRemoved || (rec.updated || 0) !== expectedUpdated) return false;
     const meta = {name:file.name, appProperties:{pfKind:'report', pfFit:rec.id}};
     try { rec.dpdf = (await gup(rec.dpdf ? meta : {...meta, parents:[rec.dfolder]}, file, rec.dpdf)).id; }
     catch(e){ if (!e.gone) throw e; rec.dpdf = (await gup({...meta, parents:[rec.dfolder]}, file)).id; }
-    await keepDriveIds(rec); DLAST = hhmm(new Date()); return true;
+    const saved = await changeStoredFit(fitId, current => {
+      if (account !== DRIVE || !current || current.dfolder !== rec.dfolder || current.studioDeleted || current.desktopRemoved ||
+          (current.updated || 0) !== expectedUpdated) return null;
+      return {...current, dpdf:rec.dpdf};
+    });
+    if (saved && S?.id === fitId && S.dfolder === rec.dfolder) S.dpdf = rec.dpdf;
+    DLAST = hhmm(new Date());
+    return Boolean(saved);
   });
 }
 const ICON_CLOUD = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8a4 4 0 0 1 0 8"/><path d="M12 12v8"/><path d="m9 15 3-3 3 3"/></svg>';
@@ -655,17 +904,27 @@ function renderDriveCard(){
   const n = $('#fits-note'); if (n) n.textContent = DRIVE.on ? 'Each fit is kept on this device and in the shop’s Google Drive, so every device signed in to it has them all. A fit deleted goes to the Drive’s bin, where it stays for 30 days.'
     : 'Fits are kept in this browser on this device only. Nothing is sent anywhere until you share a report.';
 }
+let fitNavigation = 0;
+async function canLeaveFit(){
+  if (await flushFitSave()) return true;
+  $('#fits').hidden = true;
+  requestAnimationFrame(() => $('[data-act="retry-fit-save"]')?.focus({preventScroll:true}));
+  return false;
+}
 async function openFit(rec){
-  if (rec.studioDeleted || rec.desktopRemoved) return;
-  await flushFitSave();
-  S = Object.assign(blank(), upgrade(rec));
-  if (DESKTOP) SAVED_AT = '';
+  const request = ++fitNavigation;
+  if (!rec || rec.studioDeleted || rec.desktopRemoved || !await canLeaveFit()) return;
+  const latest = await dbGetMeta(rec.id);
+  if (!latest?.v || latest.studioDeleted || latest.desktopRemoved || request !== fitNavigation) return;
+  if (fitHasUnsavedEdits() && !await canLeaveFit()) return;
+  if (request !== fitNavigation) return;
+  activateFit(Object.assign(blank(),upgrade(latest)),true);
   lsSet(CUR, S.id); $('#fits').hidden = true; renderMain(); window.scrollTo(0, 0); showSaved();
-  await hydrate(S); await markPhotos(); renderMain();
 }
 async function newFit(){
-  await flushFitSave();
-  S = blankDraft();
+  const request = ++fitNavigation;
+  if (!await canLeaveFit() || request !== fitNavigation) return;
+  activateFit(blankDraft(),false);
   $('#fits').hidden = true; renderMain(); showSaved(); window.scrollTo(0, 0);
 }
 
@@ -675,8 +934,12 @@ async function newFit(){
 const FRESH = new Set(['date', 'sessionEdits', 'summary', 'fitNotes', 'since', 'sinceNote',
   STAFF_NOTE, ...LEGACY_STAFF_NOTES.map(({key}) => key)]);
 async function startFollowUp(prev){
-  await flushFitSave();
+  const request = ++fitNavigation;
+  if (!prev || !await canLeaveFit()) return;
+  prev = await dbGetMeta(prev.id);
+  if (!prev?.v || prev.studioDeleted || prev.desktopRemoved) return;
   await hydrate(prev);
+  if (request !== fitNavigation || !await canLeaveFit()) return;
   const S2 = blank(), v = {};
   for (const [k, x] of Object.entries(prev.v || {})){
     if (FRESH.has(k) || k.endsWith('_pre') || k === 'fitter') continue;
@@ -686,27 +949,86 @@ async function startFollowUp(prev){
   for (const [k, x] of Object.entries(prev.v || {})) if (k.endsWith('_pre') && !filled(v[k])) v[k] = x;   // (where nothing was changed)
   S2.fit = prev.fit; S2.v = Object.assign(S2.v, v); S2.pain = {...(prev.pain || {})}; S2.step = 1;
   S2.follow = {of:prev.id, date:prev.v.date || '', fitter:prev.v.fitter || ''};
-  S2.photos = (prev.photos || []).filter(p => p.src && /^After · (right side|left side|front)$/.test(p.tag))
+  S2.photos = (upgrade(prev).photos || []).filter(p => hasPhoto(p) && /^After · (right side|left side|front)$/.test(p.tag))
     .map(p => ({...p, id:uid(), tag:p.tag.replace('After', 'Before'), cap:p.cap ? `At the last fit: ${p.cap}` : 'At the last fit', _comp:undefined, drive:null}));
-  S = S2; await writeNow();
-  $('#fits').hidden = true; renderMain(); window.scrollTo(0, 0); await markPhotos();
+  activateFit(S2,false); save();
+  $('#fits').hidden = true; renderMain(); window.scrollTo(0, 0);
+  await flushFitSave();
 }
 const dayTxt = (d, o = {day:'numeric', month:'short'}) => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-GB', o) : '';
-// a fit's follow-up, by the fits list: done (the follow-up's date), else when it's due (Full and TT fits, eight weeks on)
-function followState(f, all){
-  const done = all.filter(x => x.follow && x.follow.of === f.id).sort((a, b) => (b.v.date || '').localeCompare(a.v.date || ''))[0];
-  if (done) return {cls:'g', txt:`Followed up ${dayTxt(done.v.date)}`};
-  if (f.follow || f.fit === 'std' || !f.v.date) return null;
-  const due = new Date(f.v.date + 'T12:00:00'); due.setDate(due.getDate() + 56);
-  const over = due < new Date();
-  return {cls:over ? 'r' : 'y', txt:`${over ? 'Follow-up overdue since' : 'Follow-up due'} ${due.toLocaleDateString('en-GB', {day:'numeric', month:'short'})}`};
-}
-
 /* the fits on this device */
 let FITLIST = [];
 const listFits = async () => { FITLIST = [...(await index()).values()].filter(f => !f.b).sort((a, b) => (b.updated || 0) - (a.updated || 0)); };
+const FITS_PER_PAGE = 24;
+const lastFitsPage = count => Math.max(0, Math.ceil(count / FITS_PER_PAGE) - 1);
+const fitListDate = new Intl.DateTimeFormat('en-GB', {day:'numeric', month:'short', year:'numeric'});
+const followUpDate = new Intl.DateTimeFormat('en-GB', {day:'numeric', month:'short'});
+let fitLibraryIndex;
+function fitListEntries(){
+  const now = Date.now();
+  if (fitLibraryIndex?.source === FITLIST && now < fitLibraryIndex.nextDue) return fitLibraryIndex.entries;
+  const followed = new Map();
+  for (const fit of FITLIST){
+    if (!fit.follow) continue;
+    const {of} = fit.follow, date = fit.v.date || '';
+    if (!followed.has(of) || date > followed.get(of)) followed.set(of, date);
+  }
+  let nextDue = Infinity;
+  const entries = FITLIST.map(fit => {
+    const {v} = fit;
+    const name = [v.first, v.last].filter(Boolean).join(' ') || 'Rider not named yet';
+    const type = FITS[fit.fit]?.name || '';
+    const timestamp = Date.parse(`${v.date}T12:00:00`);
+    const date = Number.isFinite(timestamp) ? fitListDate.format(timestamp) : '';
+    const search = (DESKTOP ? [name, v.bike, v.email, type] : [v.first, v.last, v.bike, v.email]).join(' ').toLowerCase();
+    let state = null;
+    if (followed.has(fit.id)){
+      const done = Date.parse(`${followed.get(fit.id)}T12:00:00`);
+      state = {cls:'g', txt:Number.isFinite(done) ? `Followed up ${followUpDate.format(done)}` : 'Followed up'};
+    } else if (!fit.follow && fit.fit !== 'std' && Number.isFinite(timestamp)){
+      // Full and TT fits are due eight weeks after the visit, including across DST.
+      const due = new Date(timestamp);
+      due.setDate(due.getDate() + 56);
+      const over = due.getTime() <= now;
+      if (!over) nextDue = Math.min(nextDue, due.getTime());
+      state = {cls:over ? 'r' : 'y', txt:`${over ? 'Follow-up overdue since' : 'Follow-up due'} ${followUpDate.format(due)}`};
+    }
+    return {fit, name, type, date, timestamp, search, state};
+  });
+  fitLibraryIndex = {source:FITLIST, nextDue, entries};
+  return entries;
+}
+function makeFitsPager(list, move){
+  const pager = document.createElement('nav');
+  pager.className = 'fits-pages';
+  pager.setAttribute('aria-label', 'Fits pages');
+  pager.innerHTML = `<button class="btn sm" type="button" data-page-step="-1" aria-controls="fitlist">Previous</button>
+    <span role="status"></span>
+    <button class="btn sm" type="button" data-page-step="1" aria-controls="fitlist">Next</button>`;
+  list.after(pager);
+  const [previous, next] = $$('button', pager), range = $('[role="status"]', pager);
+  pager.addEventListener('click', e => {
+    const button = e.target.closest('[data-page-step]');
+    if (!button || button.disabled) return;
+    move(Number(button.dataset.pageStep));
+  });
+  return (page, count) => {
+    const active = document.activeElement;
+    const lastPage = lastFitsPage(count);
+    if (!lastPage && pager.contains(active)) $('#fits-q').focus({preventScroll:true});
+    pager.hidden = lastPage === 0;
+    if (pager.hidden) return;
+    previous.disabled = page === 0;
+    next.disabled = page === lastPage;
+    if (active === previous && previous.disabled) next.focus({preventScroll:true});
+    if (active === next && next.disabled) previous.focus({preventScroll:true});
+    const start = page * FITS_PER_PAGE;
+    const label = `${start + 1}–${Math.min(count, start + FITS_PER_PAGE)} of ${count}`;
+    if (range.textContent !== label) range.textContent = label;
+  };
+}
 async function openFits(){
-  await flushFitSave();
+  if (!await canLeaveFit()) return;
   await listFits(); $('#fits-q').value = ''; renderFits(); renderDriveCard(); $('#fits').hidden = false;
   loadGsi().then(renderDriveCard);
   if (DRIVE.on && tokenOk()){ await driveSyncAll(); await listFits(); if (!$('#fits').hidden) renderFits(); }
@@ -742,38 +1064,54 @@ function riderKeys(){
   return ks;
 }
 async function useDetails(id){
-  const prev = await dbGet(id); if (!prev) return;
+  const prev = await dbGetMeta(id); if (!prev) return;
   for (const k of riderKeys()) if (!filled(S.v[k]) && filled(prev.v[k])) S.v[k] = Array.isArray(prev.v[k]) ? [...prev.v[k]] : prev.v[k];
   S.histUsed = id; save(); const y = scrollY; renderMain(); scrollTo(0, y);
 }
 async function followFromHistory(id){
-  const prev = upgrade(await dbGet(id)); if (!prev) return;
+  const prev = upgrade(await dbGetMeta(id)); if (!prev) return;
   const draft = S.desktopArchive ? null : S.id;
   await startFollowUp(prev);
   if (draft) await deleteFit(draft);
 }
+let webFitsPage = 0, webFitsQuery, updateWebFitsPager;
 function renderFits(){
   if (DESKTOP && $('#fits').classList.contains('windows-library')){
     document.dispatchEvent(new Event('fit-desktop-library-render'));
     return;
   }
-  const q = $('#fits-q').value.trim().toLowerCase();
-  const rows = FITLIST.filter(f => !q || [f.v.first, f.v.last, f.v.bike, f.v.email].join(' ').toLowerCase().includes(q));
-  $('#fitlist').innerHTML = rows.length ? rows.map(f => {
-    const name = [f.v.first, f.v.last].filter(Boolean).join(' ') || 'Rider not named yet';
-    const when = f.v.date ? new Date(f.v.date + 'T12:00:00').toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric'}) : '';
+  const search = $('#fits-q'), list = $('#fitlist');
+  const active = list.contains(document.activeElement) ? document.activeElement : null;
+  const query = search.value.trim().toLowerCase();
+  if (query !== webFitsQuery) webFitsPage = 0;
+  webFitsQuery = query;
+  const entries = fitListEntries();
+  const rows = query ? entries.filter(entry => entry.search.includes(query)) : entries;
+  const focusedRow = active ? rows.findIndex(({fit}) => fit.id === active.dataset.id) : -1;
+  webFitsPage = focusedRow >= 0 ? Math.floor(focusedRow / FITS_PER_PAGE) : Math.min(webFitsPage, lastFitsPage(rows.length));
+  const start = webFitsPage * FITS_PER_PAGE;
+  updateWebFitsPager ||= makeFitsPager(list, direction => {
+    webFitsPage += direction;
+    renderFits();
+    list.scrollIntoView({block:'start'});
+  });
+  updateWebFitsPager(webFitsPage, rows.length);
+  list.innerHTML = rows.length ? rows.slice(start, start + FITS_PER_PAGE).map(({fit:f, name, type, date, state}) => {
     const open = S && f.id === S.id && (!f.desktopArchive || f.desktopStamp === S.desktopStamp);
-    const st = followState(f, FITLIST);
     return `<div class="fit-row${open ? ' open' : ''}"><div class="fr-main"><b>${esc(name)}${f.follow ? ' <span class="pill n">Follow-up</span>' : ''}${DESKTOP && f.desktopArchive ? ' <span class="pill n">Web copy</span>' : ''}</b>
-      <span>${esc([FITS[f.fit] ? FITS[f.fit].name : '', f.v.bike, when].filter(Boolean).join(' · '))}</span>
-      ${st || (DRIVE.on && !f.b) ? `<span class="fr-state">${st ? `<span class="pill ${st.cls}">${esc(st.txt)}</span>` : ''}${DRIVE.on && !f.b ? (f.dsynced >= f.updated && !f.pend ? '<span class="pill g">In Drive</span>' : '<span class="pill n">Not in Drive yet</span>') : ''}</span>` : ''}</div>
+      <span>${esc([type, f.v.bike, date].filter(Boolean).join(' · '))}</span>
+      ${state || (DRIVE.on && !f.b) ? `<span class="fr-state">${state ? `<span class="pill ${state.cls}">${esc(state.txt)}</span>` : ''}${DRIVE.on && !f.b ? (f.dsynced >= f.updated && !f.pend ? '<span class="pill g">In Drive</span>' : '<span class="pill n">Not in Drive yet</span>') : ''}</span>` : ''}</div>
       <button type="button" class="btn sm" data-act="fit-follow" data-id="${esc(f.id)}">Start follow-up</button>
       ${open ? '<span class="pill g">Open</span>' : `<button type="button" class="btn sm dark" data-act="fit-open" data-id="${esc(f.id)}">Open</button>`}
       ${DESKTOP && f.desktopArchive
         ? `<div class="fit-copy-actions">${f.desktopReport ? `<button type="button" class="btn sm" data-act="windows-report" data-id="${esc(f.id)}">Save web PDF…</button>` : ''}
           <button type="button" class="btn sm ghost" data-act="windows-delete" data-id="${esc(f.id)}">Delete copy</button></div>`
         : `<button type="button" class="btn sm ghost" data-act="fit-del" data-id="${esc(f.id)}">Delete</button>`}</div>`;
-  }).join('') : `<p class="hint">${FITLIST.length ? `No fits match “${esc(q)}”.` : 'No fits on this device yet.'}</p>`;
+  }).join('') : `<p class="hint">${entries.length ? `No fits match “${esc(query)}”.` : 'No fits on this device yet.'}</p>`;
+  if (active){
+    const replacement = $$('button', list).find(button => button.dataset.id === active.dataset.id && button.dataset.act === active.dataset.act);
+    (replacement || search).focus({preventScroll:true});
+  }
 }
 
 const fitCode = () => FITS[S.fit].code;
@@ -1008,14 +1346,14 @@ const SLOT_HINT = {'Before · right side':'Drive side, cranks level, before any 
 const OLDTAG = {'Before · side':'Before · right side', 'After · side':'After · right side'};
 const upgrade = r => { for (const p of (r && r.photos) || []) if (OLDTAG[p.tag]) p.tag = OLDTAG[p.tag]; return r; };
 // the before and after side photos to compare: the drive side's, else the other side's
-const sidePair = (ph = S.photos.filter(p => p.src)) => [['Before · right side','After · right side'], ['Before · left side','After · left side']]
+const sidePair = (ph = S.photos.filter(hasPhoto)) => [['Before · right side','After · right side'], ['Before · left side','After · left side']]
   .map(([a, b]) => [ph.find(p => p.tag === a), ph.find(p => p.tag === b)]).filter(([a, b]) => a && b);
 const ICON_CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 const canCompare = () => S.fit !== 'std' && sidePair().length > 0;
 function photoCard(p){
   const done = p.marks.filter(m => m.p.length === 3);
   return `<div class="ph"><button type="button" class="img" data-ph="${p.id}" data-act="measure" aria-label="Measure angles on this photo">
-      ${p.src ? `<img src="${p._comp || p.src}" alt="${esc(p.tag)}">` : ''}<span class="badge">${done.length ? done.map(m => fmt(angleOf(p, m), 0) + '°').join(' · ') : 'Tap to measure'}</span></button>
+      ${hasPhoto(p) ? `<img data-fit-photo="${esc(p.id)}" alt="${esc(p.tag)}" decoding="async">` : ''}<span class="badge">${done.length ? done.map(m => fmt(angleOf(p, m), 0) + '°').join(' · ') : 'Tap to measure'}</span></button>
     <div class="body">
       <select id="pt-${p.id}" data-pk="${p.id}" data-f="tag" aria-label="Photo type">${TAGS.map(t => `<option${t === p.tag ? ' selected' : ''}>${t}</option>`).join('')}</select>
       <input type="text" id="pc-${p.id}" data-pk="${p.id}" data-f="cap" value="${esc(p.cap)}" placeholder="Caption for the client" aria-label="Caption">
@@ -1027,16 +1365,16 @@ function photoCard(p){
 function photosHTML(){
   const used = new Set();
   const slot = tag => {
-    const i = SLOTS[S.fit].indexOf(tag), p = S.photos.find(x => x.src && x.tag === tag && !used.has(x.id));
+    const i = SLOTS[S.fit].indexOf(tag), p = S.photos.find(x => hasPhoto(x) && x.tag === tag && !used.has(x.id));
     if (p){ used.add(p.id); return photoCard(p); }
     return `<label class="slot" for="slot-${i}">${ICON_CAM}<b>${esc(tag)}</b><span>${esc(SLOT_HINT[tag] || '')}</span><span class="go">Tap to take or choose</span>
       <input type="file" id="slot-${i}" accept="image/*" data-slot="${esc(tag)}"></label>`;
   };
   const slots = SLOT_ROWS.map(([name, note, tags]) => { const ts = tags.filter(t => SLOTS[S.fit].includes(t)); if (!ts.length) return '';
     return `<div class="slot-row"><h3 class="slot-g">${esc(name)}${note ? ` <small>${esc(note)}</small>` : ''}</h3><div class="slots pair">${ts.map(slot).join('')}</div></div>`; }).join('');
-  const got = SLOTS[S.fit].filter(t => S.photos.some(p => p.src && p.tag === t)).length, all = SLOTS[S.fit].length;
-  const extra = S.photos.filter(p => p.src && !used.has(p.id));
-  const away = S.photos.filter(p => !p.src && (DESKTOP ? S.desktopArchive : p.drive)).length;
+  const got = SLOTS[S.fit].filter(t => S.photos.some(p => hasPhoto(p) && p.tag === t)).length, all = SLOTS[S.fit].length;
+  const extra = S.photos.filter(p => hasPhoto(p) && !used.has(p.id));
+  const away = S.photos.filter(p => !hasPhoto(p) && (DESKTOP ? S.desktopArchive : p.drive)).length;
   const photoHelp = DESKTOP ? 'Check the synced Drive folder or import a backup that includes the photos.'
     : `<button type="button" class="linkbtn" data-act="drive-connect">${tokenOk() ? 'Bring them here' : 'Reconnect Google Drive'}</button>`;
   return `${away ? `<div class="msg" style="margin-bottom:14px">${away} photo${away > 1 ? 's are' : ' is'} still missing from this copy. ${photoHelp}</div>` : ''}<div class="sec"><div class="sec-h"><h2>Shot list</h2><div class="right">${canCompare() ? '<button type="button" class="btn sm dark" data-act="compare">Compare before &amp; after</button>' : ''}<span class="sec-count${got === all ? ' ok' : ''}">${got === all ? '✓ ' : ''}${got} of ${all}${S.fit === 'std' ? ' · optional' : ''}</span></div></div>
@@ -1047,32 +1385,112 @@ function photosHTML(){
     <div id="ph-msg"></div>
     ${extra.length ? `<div class="photos">${extra.map(photoCard).join('')}</div>` : ''}</div>`;
 }
-function downscale(file, max){
-  return new Promise((res, rej) => {
-    const url = URL.createObjectURL(file), img = new Image();
-    img.onload = () => {
-      const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
-      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
-      res({src:c.toDataURL('image/jpeg', 0.85), w:c.width, h:c.height});
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error(`${file.name} could not be opened. Use a JPEG or PNG photo.`)); };
-    img.src = url;
+async function openedImage(source){
+  const objectURL = source instanceof Blob ? URL.createObjectURL(source) : null;
+  try {
+    return await new Promise((resolve,reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('The photo could not be opened.'));
+      image.src = objectURL || source;
+    });
+  } finally { if (objectURL) URL.revokeObjectURL(objectURL); }
+}
+function photoCanvas(img,max){
+  const scale = Math.min(1,max / Math.max(img.naturalWidth,img.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1,Math.round(img.naturalWidth * scale));
+  canvas.height = Math.max(1,Math.round(img.naturalHeight * scale));
+  canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+  return canvas;
+}
+async function downscale(file,max){
+  try {
+    const image = await openedImage(file), canvas = photoCanvas(image,max);
+    const src = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.85));
+    if (src) return {src,w:canvas.width,h:canvas.height};
+  } catch(_){}
+  throw new Error(`${file.name} could not be opened. Use a JPEG or PNG photo.`);
+}
+function photoBody(photo){
+  if (photo.src) return Promise.resolve(photo.src);
+  return photo.assetId ? fitStore.asset(photo.assetId) : Promise.resolve(null);
+}
+async function resolvePhotoSource(photo){
+  let source = await photoBody(photo);
+  if (!source && photo.drive && DRIVE.on && tokenOk()){
+    source = await (await gd(`drive/v3/files/${photo.drive}?alt=media`)).blob();
+  }
+  return source instanceof Blob ? blobToData(source) : source;
+}
+
+const photoImports = new Set();
+const failedPhotoImport = () => [...photoImports].find(job => job.failure);
+function taggedPhotos(fit, additions, slotTag){
+  const used = new Set(fit.photos.filter(hasPhoto).map(photo => photo.tag));
+  return additions.map((photo,i) => {
+    const tag = i === 0 && slotTag && !used.has(slotTag) ? slotTag : SLOTS[fit.fit].find(name => !used.has(name)) || 'Other';
+    used.add(tag);
+    return {...photo,tag};
   });
 }
-async function addFiles(files, slotTag){
-  const errs = []; let first = true;
-  for (const f of files){
-    if (!f.type.startsWith('image/')){ errs.push(`${f.name} is not an image.`); continue; }
-    try {
-      const r = await downscale(f, 1600);
-      const used = new Set(S.photos.filter(p => p.src).map(p => p.tag));
-      const tag = (first && slotTag) || SLOTS[S.fit].find(t => !used.has(t)) || 'Other'; first = false;
-      S.photos.push({id:uid(), ...r, tag, cap:'', marks:[], inc:true});
-    } catch(e){ errs.push(e.message); }
+async function storePhotoImport(job){
+  job.failure = null;
+  const editor = job.editor.fork || job.editor;
+  if (S.id === editor.fit.id){
+    S.photos.push(...taggedPhotos(S,job.photos,job.slotTag));
+    save(); renderMain();
+    return;
   }
-  save(); renderMain();
-  if (errs.length) { const m = $('#ph-msg'); if (m) m.innerHTML = `<div class="msg err" style="margin-top:12px">${errs.map(esc).join('<br>')}</div>`; }
+  const origin = editor.fit.desktopArchive ? (editor.photoCopy ||= forkWebCopy(editor.fit)) : editor.fit;
+  const seed = fitSnapshot(origin), {record,assets} = await fitStore.prepare({photos:job.photos});
+  const initial = await fitStore.prepare(seed);
+  for (const [id,body] of initial.assets) assets.set(id,body);
+  const stored = await changeStoredFit(seed.id,current => {
+    if (current?.studioDeleted || current?.desktopRemoved || !current && editor.persisted && origin === editor.fit){
+      throw new FitEditConflict(true);
+    }
+    const fit = current || initial.record;
+    return markStudioPending({...fit, updated:Math.max(Date.now(),(fit.updated || 0) + 1),
+      photos:[...fit.photos,...taggedPhotos(fit,record.photos,job.slotTag)]},current);
+  },assets);
+  if (S.id === stored.id){
+    // The fitter returned to this rider while the attachment transaction was running.
+    const known = new Set(S.photos.map(photo => photo.id));
+    const added = stored.photos.filter(photo => job.photos.some(p => p.id === photo.id) && !known.has(photo.id));
+    S.photos.push(...added);
+    fitEdit.base.photos.push(...added);
+    renderMain();
+  }
+  if (!$('#fits').hidden){ await listFits(); renderFits(); }
+  driveSoon(stored.id);
+  if (!DESKTOP) document.dispatchEvent(new Event('fit-studio-saved'));
+}
+function runPhotoImport(job, operation){
+  if (job.running) return job.running;
+  job.running = (async () => {
+    try {
+      await operation();
+      photoImports.delete(job);
+    } catch(error){ job.failure = error; }
+    finally { job.running = null; showSaved(); syncUnloadGuard(); }
+  })();
+  return job.running;
+}
+function addFiles(files, slotTag){
+  const job = {editor:fitEdit, slotTag, photos:[]};
+  photoImports.add(job); syncUnloadGuard();
+  return runPhotoImport(job,async () => {
+    const errors = [];
+    for (const file of files){
+      if (!file.type.startsWith('image/')){ errors.push(`${file.name} is not an image.`); continue; }
+      try { job.photos.push({id:uid(),...await downscale(file,1600),cap:'',marks:[],inc:true}); }
+      catch(error){ errors.push(error.message); }
+    }
+    if (job.photos.length) await storePhotoImport(job);
+    const message = S.id === (job.editor.fork || job.editor).fit.id && $('#ph-msg');
+    if (message && errors.length) message.innerHTML = `<div class="msg err" style="margin-top:12px">${errors.map(esc).join('<br>')}</div>`;
+  });
 }
 function angleOf(p, m){
   const [a, b, c] = m.p.map(([x, y]) => [x * p.w, y * p.h]);
@@ -1104,39 +1522,69 @@ function drawMarks(g, p, W, H, unit){
   });
 }
 function roundRect(g, x, y, w, h, r){ g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
-function composite(p){
-  if (!p.src) return Promise.resolve(null);
-  if (!p.marks.some(m => m.p.length)) { p._comp = null; return Promise.resolve(p.src); }
-  return new Promise(res => {
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
-      const c = document.createElement('canvas');
-      c.width = p.w = Math.max(1, Math.round(img.naturalWidth * scale));
-      c.height = p.h = Math.max(1, Math.round(img.naturalHeight * scale));
-      const g = c.getContext('2d');
-      g.drawImage(img, 0, 0, p.w, p.h);
-      drawMarks(g, p, p.w, p.h, Math.max(p.w, p.h) / 400);
-      p._comp = c.toDataURL('image/jpeg', 0.88);
-      res(p._comp);
-    };
-    img.onerror = () => res(null);
-    img.src = p.src;
+async function composite(photo){
+  const source = await resolvePhotoSource(photo);
+  if (!source || !photo.marks.some(mark => mark.p.length)) return source;
+  const image = await openedImage(source), canvas = photoCanvas(image,1600);
+  drawMarks(canvas.getContext('2d'),photo,canvas.width,canvas.height,Math.max(canvas.width,canvas.height) / 400);
+  photo._comp = canvas.toDataURL('image/jpeg',.88);
+  return photo._comp;
+}
+const thumbnails = new Map(), inlineThumbnails = new WeakMap();
+function photoThumbnail(photo){
+  const marks = JSON.stringify(photo.marks), key = photo.assetId && `${photo.assetId}/${marks}`;
+  const cached = key ? thumbnails.get(key) : inlineThumbnails.get(photo)?.marks === marks ? inlineThumbnails.get(photo).image : null;
+  if (cached) return cached;
+  const image = (async () => {
+    const source = await photoBody(photo);
+    if (!source) return null;
+    const canvas = photoCanvas(await openedImage(source),480);
+    drawMarks(canvas.getContext('2d'),photo,canvas.width,canvas.height,Math.max(canvas.width,canvas.height) / 400);
+    return canvas.toDataURL('image/jpeg',.8);
+  })().catch(() => null);
+  if (key){
+    thumbnails.set(key,image);
+    if (thumbnails.size > 30) thumbnails.delete(thumbnails.keys().next().value);
+  } else inlineThumbnails.set(photo,{marks,image});
+  return image;
+}
+function showPhotoThumbnail(element){
+  const photo = S.photos.find(p => p.id === element.dataset.fitPhoto);
+  if (!photo) return;
+  void photoThumbnail(photo).then(src => {
+    if (src && element.isConnected && element.dataset.fitPhoto === photo.id) element.src = src;
   });
+}
+const photoVisibility = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+  for (const entry of entries) if (entry.isIntersecting){
+    photoVisibility.unobserve(entry.target);
+    showPhotoThumbnail(entry.target);
+  }
+}, {rootMargin:'140px'}) : null;
+function observePhotoThumbnail(image){
+  if (photoVisibility){ photoVisibility.unobserve(image); photoVisibility.observe(image); }
+  else showPhotoThumbnail(image);
+}
+function showFitThumbnails(){
+  photoVisibility?.disconnect();
+  for (const image of $$('img[data-fit-photo]',$('#main'))) observePhotoThumbnail(image);
 }
 
 /* measuring overlay */
 let MZ = null;
-function openMeasure(id){
-  const p = S.photos.find(x => x.id === id); if (!p || !p.src) return;
-  const measure = MZ = {p, img:new Image(), drag:null, cur:null};
-  measure.img.onload = () => {
-    if (MZ !== measure) return;
-    p.w = measure.img.naturalWidth; p.h = measure.img.naturalHeight;
+async function openMeasure(id){
+  const origin = S, p = S.photos.find(x => x.id === id);
+  if (!p || !hasPhoto(p)) return;
+  try {
+    const image = await openedImage(await photoBody(p));
+    if (S !== origin) return;
+    // A save may have replaced the photo metadata while the bytes were loading.
+    const active = S.photos.find(photo => photo.id === id);
+    if (!active) return;
+    active.w = image.naturalWidth; active.h = image.naturalHeight;
+    MZ = {p:active,img:image,drag:null,cur:null};
     $('#mz').hidden = false; layoutMZ();
-  };
-  measure.img.onerror = () => { if (MZ === measure) MZ = null; };
-  measure.img.src = p.src;
+  } catch(_){}
 }
 function layoutMZ(){
   if (!MZ) return;
@@ -1167,19 +1615,21 @@ function mzDown(e){
   if (!last || last.p.length === 3){ last = {p:[]}; p.marks.push(last); }
   last.p.push([x, y]); MZ.drag = [p.marks.length - 1, last.p.length - 1]; $('#mz-c').setPointerCapture(e.pointerId); drawMZ();
 }
-function mzMove(e){ if (!MZ || !MZ.drag) return; const [x, y] = mzPos(e); MZ.p.marks[MZ.drag[0]].p[MZ.drag[1]] = [Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))]; drawMZ(); }
-function mzUp(){ if (MZ) MZ.drag = null; }
-async function closeMZ(){
-  if (!MZ) return; const p = MZ.p;
-  p.marks = p.marks.filter(m => m.p.length === 3);
-  await composite(p); MZ = null; $('#mz').hidden = true; save(); renderMain();
+function mzMove(e){
+  if (!MZ || !MZ.drag) return;
+  const measure = MZ, [x,y] = mzPos(e);
+  measure.p.marks[measure.drag[0]].p[measure.drag[1]] = [Math.max(0,Math.min(1,x)),Math.max(0,Math.min(1,y))];
+  if (!measure.frame) measure.frame = requestAnimationFrame(() => {
+    measure.frame = 0;
+    if (MZ === measure) drawMZ();
+  });
 }
-
-// (each photo's angles drawn onto it, for the cards and the report: made again when a fit is opened)
-async function markPhotos(){
-  let changed = false;
-  for (const p of S.photos) if (p.src && p.marks.length && !p._comp){ await composite(p); changed = true; }
-  if (changed && STEPS[S.step].id === 'photos') renderMain();
+function mzUp(){ if (MZ) MZ.drag = null; }
+function closeMZ(){
+  if (!MZ) return; const p = MZ.p;
+  cancelAnimationFrame(MZ.frame || 0);
+  p.marks = p.marks.filter(m => m.p.length === 3);
+  MZ = null; $('#mz').hidden = true; save(); renderMain();
 }
 
 /* ---------------- insights ---------------- */
@@ -1282,7 +1732,7 @@ function reportStepHTML(){
   <div class="sec"><div class="sec-h"><h2>Send to ${esc(val('first') || 'the client')}</h2><span class="sec-note">${esc(fu.title)}${fu.date ? ' · ' + fu.date.toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric'}) : ''}</span></div>
     <div class="send"><div style="display:flex;flex-direction:column;gap:12px">
       <div class="fld"><label class="lab" for="i-email2">Client email</label><input type="email" id="i-email2" data-k="email" value="${esc(val('email') || '')}"></div>
-      <div class="row-btns"><button type="button" class="btn primary" data-act="pdf">Make PDF</button><button type="button" class="btn" data-act="preview">Preview report</button></div>
+      <div class="row-btns"><button type="button" class="btn primary" data-act="pdf"${pdfJobs.has(S.id) ? ' disabled' : ''}>Make PDF</button><button type="button" class="btn" data-act="preview">Preview report</button></div>
       <div class="row-btns"><a class="btn" id="mailto" href="${esc(mailtoHref())}">Open in Mail</a><button type="button" class="btn" data-act="copy-mail">Copy email</button></div>
       <div id="send-msg"></div>
       <div class="hint">On iPad, Make PDF then Share or email opens the share sheet: choose Mail and the report goes as an attachment.</div></div>
@@ -1541,8 +1991,7 @@ document.addEventListener('pointermove', e => {
    block is measured as it'll be drawn (in #cap, at the page's width), so the preview and the PDF are the same pages. */
 const PAGE_H = 1123, FOOT_H = 70, TOP_PAD = 26, SAFE = 4;
 function reportBlocks(){
-  const v = S.v, fit = FITS[S.fit], name = fullName() || 'Client';
-  const dateTxt = v.date ? new Date(v.date + 'T12:00:00').toLocaleDateString('en-GB', {day:'numeric', month:'long', year:'numeric'}) : '';
+  const v = S.v;
   const ch = changes(), A = anglesList(), Ls = lights(), u = x => x === '°' ? '°' : ' ' + x;
   const sec = (title, body) => `<div class="rp-sec">${title ? `<h3 class="rp-h">${title}</h3>` : ''}${body}</div>`;
   const B = [];
@@ -1598,15 +2047,7 @@ function reportBlocks(){
     INJ.some(([k]) => filled(v[k])) ? `<p class="rp-p rp-sub">Injuries & special notes</p><dl class="rp-dl">${INJ.filter(([k]) => filled(v[k])).map(([k, l]) => `<dt>${esc(l)}</dt><dd>${esc(v[k])}</dd>`).join('')}</dl>` : ''].join('');
   if (told) B.push({html:sec('What you told us', told)});
   if (v.fitNotes) B.push({html:sec('Fitter’s notes', `<p class="rp-p">${esc(v.fitNotes)}</p>`)});
-  const ph = S.fit === 'std' ? [] : S.photos.filter(p => p.inc && p.src);
-  if (ph.length){
-    const card = (p, big) => `<div class="rp-ph${big ? ' big' : ''}"><div class="im" style="background-image:url('${p._comp || p.src}')"></div><b>${esc(p.tag)}</b>${p.cap ? `<span>${esc(p.cap)}</span>` : ''}</div>`;
-    const pairs = [['Before & after · right side', ['Before · right side', 'After · right side']], ['Before & after · left side', ['Before · left side', 'After · left side']]]
-      .map(([t, tags]) => [t, tags.map(x => ph.find(p => p.tag === x)).filter(Boolean)]).filter(([, a]) => a.length);
-    const side = pairs.flatMap(([, a]) => a), rest = ph.filter(p => !side.includes(p));
-    for (const [t, a] of pairs) B.push({html:sec(t, `<div class="rp-photos">${a.map(p => card(p, true)).join('')}</div>`)});
-    for (let i = 0; i < rest.length; i += 2) B.push({html:sec(i === 0 ? 'Fit photos' : '', `<div class="rp-photos">${rest.slice(i, i + 2).map(p => card(p)).join('')}</div>`)});
-  }
+  const photoStart = B.length;
   // (each line of the plan a card: what's before a dash or colon its name, what's after how much)
   const st = planLines();
   const fu = followUp(), prods = S.products.filter(p => p.n);
@@ -1614,11 +2055,24 @@ function reportBlocks(){
   if (prods.length) B.push({html:sec('Recommended for you', `<ul class="rp-lst">${prods.map(p => `<li><span>${esc(p.n)}</span><b>${p.p ? '£' + esc(p.p) : ''}</b></li>`).join('')}</ul>`)});
   // (settling in and the follow-up kept together: the report never ends on the follow-up alone)
   B.push({html:sec('Settling in', '<p class="rp-p">Give your body two to three weeks to adapt. Build ride length gradually and note anything that feels different, good or bad. Small aches usually settle; sharp or lasting pain means we should look again.</p>') + `<div class="rp-cta">${fu.date ? `<div class="rp-cal"><span>${fu.date.toLocaleDateString('en-GB', {month:'short'})}</span><b>${fu.date.getDate()}</b></div>` : ''}<div style="flex:1"><b>${esc(fu.title)}</b><span>${esc(fu.body)}</span></div><div class="rp-ct">01603 614400<br>precisionfit@pedalrevolution.co.uk</div></div>`});
-  return B;
+  return {blocks:B, photoStart};
+}
+function reportPhotoBlocks(photos){
+  const available = photos.filter(photo => photo.src);
+  const card = (photo, big) => `<div class="rp-ph${big ? ' big' : ''}"><div class="im" style="background-image:url(${esc(JSON.stringify(photo._comp || photo.src))})"></div><b>${esc(photo.tag)}</b>${photo.cap ? `<span>${esc(photo.cap)}</span>` : ''}</div>`;
+  const pairs = [['Before & after · right side', ['Before · right side', 'After · right side']], ['Before & after · left side', ['Before · left side', 'After · left side']]]
+    .map(([title, tags]) => [title, tags.map(tag => available.find(photo => photo.tag === tag)).filter(Boolean)]).filter(([, pair]) => pair.length);
+  const side = pairs.flatMap(([, pair]) => pair), rest = available.filter(photo => !side.includes(photo));
+  const group = (title, items, big = false) => ({html:`<div class="rp-sec">${title ? `<h3 class="rp-h">${title}</h3>` : ''}<div class="rp-photos">${items.map(photo => card(photo, big)).join('')}</div></div>`});
+  const blocks = pairs.map(([title, pair]) => group(title, pair, true));
+  for (let i = 0; i < rest.length; i += 2) blocks.push(group(i === 0 ? 'Fit photos' : '', rest.slice(i, i + 2)));
+  return blocks;
 }
 const rowsBlock = (b, i, j, cont) => `<div class="rp-sec"><h3 class="rp-h">${b.title}${cont ? '<span class="rp-cont">continued</span>' : ''}</h3>${b.head.startsWith('<table') ? b.head : cont ? '' : b.head}${b.rows.slice(i, j).join('')}${b.foot}${j === b.rows.length ? b.tail || '' : ''}</div>`;
-function reportPages(){
-  const fit = FITS[S.fit], name = fullName() || 'Client', cap = $('#cap');
+// Collect every value derived from the active fit before loading images, fonts or PDF tools.
+function captureReport(){
+  const fit = FITS[S.fit], name = fullName() || 'Client';
+  const source = fitSnapshot(S);
   const v = S.v, dateTxt = v.date ? new Date(v.date + 'T12:00:00').toLocaleDateString('en-GB', {day:'numeric', month:'long', year:'numeric'}) : '';
   const kind = S.follow ? 'Follow-up report' : fit.name + ' report';
   const sub = [S.follow ? `Follow-up to your ${fit.name}${S.follow.date ? ' of ' + dayTxt(S.follow.date, {day:'numeric', month:'long', year:'numeric'}) : ''}` : '', dateTxt, v.fitter ? 'Fitted by ' + v.fitter : ''].filter(Boolean);
@@ -1627,7 +2081,19 @@ function reportPages(){
   const band = big => big
     ? `<div class="rp-band"><img src="${LOGO}" alt=""><div class="rp-bt"><div class="rp-k">${esc(kind)}</div><div class="rp-t${name.length > 16 ? ' long' : ''}">${esc(name)}</div>${sub.length ? `<div class="rp-s">${sub.map(x => `<span>${esc(x)}</span>`).join(' · ')}</div>` : ''}</div>${contact.length ? `<div class="rp-bc">${contact.map((x, i) => i === 0 && x.includes('@') ? `<b>${esc(x)}</b>` : `<span>${esc(x)}</span>`).join('')}</div>` : ''}</div>`
     : `<div class="rp-band sm"><img src="${LOGO}" alt=""><div class="rp-k">${esc(kind)}</div><div class="rp-r">${esc(name)}${dateTxt ? ' · ' + esc(dateTxt) : ''}</div></div>`;
-  const blocks = reportBlocks();
+  const {blocks, photoStart} = reportBlocks();
+  const [left, right] = cardCols();
+  return {
+    fitId:S.id, name, band, blocks, photoStart, source, edit:fitEdit, editVersion:fitEdit?.version,
+    card:left.length || right.length ? cardPages() : null,
+    photos:S.fit === 'std' ? [] : source.photos.map((photo, i) => ({...photo, _comp:S.photos[i]._comp})).filter(photo => photo.inc),
+    filename:`Pedal Revolution Precision Fit - ${name}${v.date ? ' - ' + v.date : ''}.pdf`.replace(/[\\/:*?"<>|]+/g, ' '),
+    mail:mailText().replace(/^Subject: .*\n\n/, '')
+  };
+}
+function reportPages(report, cap){
+  const {band, card, photos, photoStart} = report;
+  const blocks = [...report.blocks.slice(0, photoStart), ...reportPhotoBlocks(photos), ...report.blocks.slice(photoStart)];
   // measure: each band, each whole block, and for a carried-on block its heading and each row
   const blk = h => `<div class="rp-blk">${h}</div>`;
   cap.innerHTML = `<div class="rp-page" style="min-height:0">${band(true)}${band(false)}<div class="rp-in">${blocks.map(b => b.rows ? blk(rowsBlock({...b, rows:[]}, 0, 0, false)) + blk(rowsBlock(b, 0, b.rows.length, false)) : blk(b.html)).join('')}</div></div>`;
@@ -1658,20 +2124,51 @@ function reportPages(){
       if (i < b.rows.length) turn();
     }
   }
-  const [cL, cR] = cardCols(), card = cL.length || cR.length, n = pages.length + (card ? 1 : 0);
+  const n = pages.length + (card ? 1 : 0);
   const out = pages.map((items, i) => `<div class="rp-page">${band(i === 0)}<div class="rp-in">${items.join('')}</div><div class="rp-foot"><span><b>Pedal Revolution</b> · Precision Fit Studio · 63–67 Bethel Street, Norwich NR2 1NR · 01603 614400</span><span>Page ${i + 1} of ${n}</span></div></div>`);
-  if (card){ const [front, back] = cardPages(); out.push(`<div class="rp-page rp-card">${front}<div class="sc-cut"><span>Cut along the line to keep the card with your bike</span></div>${back}</div>`); }
+  if (card){ const [front, back] = card; out.push(`<div class="rp-page rp-card">${front}<div class="sc-cut"><span>Cut along the line to keep the card with your bike</span></div>${back}</div>`); }
   return out;
 }
 function gaugeOnly(k){ const h = gaugeHTML(k, ''); const i = h.indexOf('<div class="gauge">'); return i >= 0 ? h.slice(i) : ''; }
 
+async function prepareReport(report){
+  for (const photo of report.photos){
+    photo.src = await resolvePhotoSource(photo);
+    if (!photo.src && photo.assetId) throw new Error('A fit photo could not be loaded. Open the fit and try again.');
+    if (photo.src && photo.marks?.length && !photo._comp) await composite(photo);
+  }
+  if (document.fonts?.ready) await document.fonts.ready;
+  const cap = $('#cap').appendChild(document.createElement('div'));
+  try { return reportPages(report, cap); } finally { cap.remove(); }
+}
+function ensureReportPages(report){
+  return report.pages ||= prepareReport(report).catch(error => { report.pages = null; throw error; });
+}
+let previewReport = null;
 async function openReport(){
-  for (const p of S.photos) if (p.src && p.marks.length && !p._comp) await composite(p);
-  $('#ov-ttl').textContent = `Client report · ${fullName() || 'Client'}`;
-  $('#ov-msg').innerHTML = '';
-  if (document.fonts && document.fonts.ready) await document.fonts.ready;
-  $('#pages').innerHTML = reportPages().map(h => `<div class="pg-wrap">${h}</div>`).join('');
-  $('#ov').hidden = false; fitPages();
+  const report = previewReport = captureReport();
+  const pages = $('#pages'), message = $('#ov-msg');
+  $('#ov-ttl').textContent = `Client report · ${report.name}`;
+  message.replaceChildren();
+  pages.innerHTML = '<p class="msg" role="status">Preparing the report…</p>';
+  $('#ov').hidden = false;
+  updatePDFButtons();
+  try {
+    const markup = await ensureReportPages(report);
+    if (previewReport !== report || report.fitId !== S.id || $('#ov').hidden) return;
+    pages.innerHTML = markup.map(html => `<div class="pg-wrap">${html}</div>`).join('');
+    report.previewReady = true;
+    fitPages();
+  } catch(error){
+    if (previewReport !== report || report.fitId !== S.id || $('#ov').hidden) return;
+    pages.innerHTML = `<p class="msg err" role="status">${esc(error?.message || 'The preview could not be opened.')}</p>`;
+  } finally { updatePDFButtons(); }
+}
+function closeReport(){
+  previewReport = null;
+  $('#ov').hidden = true;
+  $('#ov-msg').replaceChildren();
+  $('#pages').replaceChildren();
 }
 function fitPages(){
   const avail = $('#pages').clientWidth;
@@ -1680,56 +2177,104 @@ function fitPages(){
 }
 
 /* ---------------- PDF ---------------- */
-function loadScript(src){ return new Promise((res, rej) => { if ([...document.scripts].some(s => s.src === src)) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('The PDF tools did not load. Check the connection and try again.')); document.head.appendChild(s); }); }
+const pendingScripts = new Map();
+function loadScript(src){
+  if (pendingScripts.has(src)) return pendingScripts.get(src);
+  if ([...document.scripts].some(script => script.src === src)) return Promise.resolve();
+  const loading = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.onload = () => { pendingScripts.delete(src); resolve(); };
+    script.onerror = () => {
+      pendingScripts.delete(src);
+      script.remove();
+      reject(new Error('The PDF tools did not load. Check the connection and try again.'));
+    };
+    document.head.appendChild(script);
+  });
+  pendingScripts.set(src, loading);
+  return loading;
+}
 async function ensureLibs(){
   await loadScript(new URL('vendor/html2canvas.min.js', document.baseURI).href);
   await loadScript(new URL('vendor/jspdf.umd.min.js?v=4.2.1', document.baseURI).href);
 }
-async function buildPDF(onStep){
-  await ensureLibs();
-  for (const p of S.photos) if (p.src && p.marks.length && !p._comp) await composite(p);
-  if (document.fonts && document.fonts.ready) await document.fonts.ready;
-  const pages = reportPages(), cap = $('#cap'), pdf = new window.jspdf.jsPDF({unit:'pt', format:'a4', compress:true});
+async function buildPDF(onStep, report = captureReport()){
+  const [pages] = await Promise.all([ensureReportPages(report), ensureLibs()]);
+  const pdf = new window.jspdf.jsPDF({unit:'pt', format:'a4', compress:true});
   const PW = pdf.internal.pageSize.getWidth(), PH = pdf.internal.pageSize.getHeight();
+  const cap = $('#cap').appendChild(document.createElement('div'));
   let first = true;
-  for (let i = 0; i < pages.length; i++){
-    onStep && onStep(i + 1, pages.length);
-    cap.innerHTML = pages[i];
-    const el = cap.firstElementChild;
-    const canvas = await window.html2canvas(el, {scale:2, backgroundColor:'#ffffff', useCORS:true, logging:false, windowWidth:900});
-    const sliceH = Math.floor(canvas.width * PH / PW);
-    for (let y = 0; y < canvas.height - 4; y += sliceH){
-      const h = Math.min(sliceH, canvas.height - y), part = document.createElement('canvas'); part.width = canvas.width; part.height = h;
-      const pg = part.getContext('2d'); pg.fillStyle = '#fff'; pg.fillRect(0, 0, part.width, h); pg.drawImage(canvas, 0, -y);
-      if (!first) pdf.addPage(); first = false;
-      pdf.addImage(part.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, PW, h * PW / canvas.width);
+  try {
+    for (let i = 0; i < pages.length; i++){
+      onStep?.(i + 1, pages.length);
+      cap.innerHTML = pages[i];
+      const canvas = await window.html2canvas(cap.firstElementChild, {scale:2, backgroundColor:'#ffffff', useCORS:true, logging:false, windowWidth:900});
+      if (!canvas.width || !canvas.height) throw new Error('A report page could not be captured.');
+      const sliceH = Math.max(1, Math.floor(canvas.width * PH / PW));
+      for (let y = 0; y < canvas.height - 4; y += sliceH){
+        const h = Math.min(sliceH, canvas.height - y), part = document.createElement('canvas'); part.width = canvas.width; part.height = h;
+        const pg = part.getContext('2d'); pg.fillStyle = '#fff'; pg.fillRect(0, 0, part.width, h); pg.drawImage(canvas, 0, -y);
+        if (!first) pdf.addPage(); first = false;
+        pdf.addImage(part.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, PW, h * PW / canvas.width);
+      }
     }
-  }
-  cap.innerHTML = '';
-  return pdf.output('blob');
+    return pdf.output('blob');
+  } finally { cap.remove(); }
 }
-let lastPDF = null;
+const pdfJobs = new Set();
+const pdfActions = new WeakMap();
+function updatePDFButtons(){
+  const busy = pdfJobs.has(S?.id);
+  for (const button of $$('[data-act="pdf"]')) button.disabled = busy || (button.id === 'ov-pdf' && !previewReport?.previewReady);
+}
+async function reportSaveStamp(report){
+  const edit = fitEdit;
+  if (!edit || edit !== report.edit || edit.version !== report.editVersion) return null;
+  if (!await flushFitSave() || !edit.persisted || edit.saved !== report.editVersion ||
+      visibleEditsChanged(report.source, edit.base) || !sameFitValue(report.source.follow, edit.base.follow)) return null;
+  return edit.base.updated || 0;
+}
 async function savePDF(msgEl){
-  const fitId = S.id;
-  const say = (t, cls = '') => { if (msgEl) msgEl.innerHTML = `<div class="msg ${cls}" style="margin-top:8px">${t}</div>`; };
-  const btns = $$('[data-act="pdf"]'); btns.forEach(b => b.disabled = true);
+  const inPreview = msgEl === $('#ov-msg');
+  const report = inPreview ? previewReport : captureReport();
+  if (!report || report.fitId !== S.id || pdfJobs.has(report.fitId)) return;
+  const canStore = !blankFit(report.source), saved = reportSaveStamp(report), drive = DRIVE.on ? DRIVE : null;
+  const isCurrent = () => msgEl?.isConnected && S?.id === report.fitId && (!inPreview || (previewReport === report && !$('#ov').hidden));
+  const say = (text, cls = '') => { if (isCurrent()) msgEl.innerHTML = `<div class="msg ${cls}" style="margin-top:8px" role="status">${text}</div>`; };
+  pdfJobs.add(report.fitId);
+  updatePDFButtons();
   try {
     say('Building the PDF…');
-    const blob = await buildPDF((i, n) => say(`Building page ${i} of ${n}…`));
-    const fname = `Pedal Revolution Precision Fit - ${fullName() || 'Client'}${val('date') ? ' - ' + val('date') : ''}.pdf`.replace(/[\\/:*?"<>|]+/g, ' ');
-    lastPDF = new File([blob], fname, {type:'application/pdf'});
-    if (DESKTOP && S.id === fitId && !blankFit(S)){
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      if (S.id === fitId){ S.desktopReport = {name:fname, bytes}; await writeNow(); }
+    const blob = await buildPDF((i, n) => say(`Building page ${i} of ${n}…`), report);
+    const file = new File([blob], report.filename, {type:'application/pdf'});
+    const expectedUpdated = await saved;
+    const readyToStore = canStore && expectedUpdated !== null;
+    let copySaved = false;
+    if (DESKTOP && readyToStore){
+      try { copySaved = await saveReportToFit(report.fitId, {name:file.name, bytes:new Uint8Array(await blob.arrayBuffer())}, expectedUpdated); } catch(_){}
     }
-    let share = false; try { share = !!(navigator.canShare && navigator.canShare({files:[lastPDF]})); } catch(_){}
-    say(`<b>${esc(fname)}</b> is ready (${Math.round(blob.size / 1024)} KB).${share ? ' Share it to Mail and it goes as an attachment, with the message already written.' : ''}
+    const upload = readyToStore && drive === DRIVE && drive?.on && tokenOk();
+    let share = false; try { share = !!navigator.canShare?.({files:[file]}); } catch(_){}
+    say(`<b>${esc(file.name)}</b> is ready (${Math.round(blob.size / 1024)} KB).${share ? ' Share it to Mail and it goes as an attachment, with the message already written.' : ''}
       <div class="row-btns" style="margin-top:10px">${share ? '<button type="button" class="btn primary" data-act="share-pdf">Share or email…</button>' : ''}<button type="button" class="btn${share ? '' : ' primary'}" data-act="dl-pdf">Download</button></div>
-      ${DRIVE.on ? `<div class="hint" id="pdf-drive" style="margin-top:8px">${tokenOk() ? 'Keeping a copy in Google Drive…' : 'Reconnect Google Drive (Fits) to keep a copy there.'}</div>` : ''}`);
-    if (DRIVE.on && tokenOk()) drivePDF(lastPDF).then(ok => { const d = $('#pdf-drive'); if (d) d.textContent = ok ? 'A copy is in the fit’s folder in Google Drive.' : 'The copy for Google Drive didn’t go: it goes when the report is made again.'; });
+      ${DESKTOP && canStore && !copySaved ? '<div class="hint" style="margin-top:8px">Download the PDF to keep a copy on this PC.</div>' : ''}
+      ${drive?.on && drive === DRIVE ? `<div class="hint" data-pdf-drive style="margin-top:8px">${upload ? 'Keeping a copy in Google Drive…' : readyToStore ? 'Reconnect Google Drive (Fits) to keep a copy there.' : 'Save the fit before making a copy in Google Drive.'}</div>` : ''}`);
+    if (isCurrent()){
+      for (const button of $$('[data-act="share-pdf"], [data-act="dl-pdf"]', msgEl)) pdfActions.set(button, {file, fitId:report.fitId, mail:report.mail});
+    }
+    if (upload){
+      const status = isCurrent() ? $('[data-pdf-drive]', msgEl) : null;
+      void drivePDF(file, report.fitId, expectedUpdated).then(ok => {
+        if (status?.isConnected) status.textContent = ok ? 'A copy is in the fit’s folder in Google Drive.' : 'The copy for Google Drive didn’t go: it goes when the report is made again.';
+      });
+    }
   } catch(e){
     say(esc((e && e.message) || 'The PDF could not be made.'), 'err');
-  } finally { btns.forEach(b => b.disabled = false); }
+  } finally {
+    pdfJobs.delete(report.fitId);
+    updatePDFButtons();
+  }
 }
 
 /* ---------------- render ---------------- */
@@ -1753,7 +2298,7 @@ function secProgress(sec){
 }
 function progress(i){
   const id = STEPS[i].id;
-  if (id === 'photos'){ const sl = SLOTS[S.fit]; return {tot:sl.length, got:sl.filter(t => S.photos.some(p => p.src && p.tag === t)).length}; }
+  if (id === 'photos'){ const sl = SLOTS[S.fit]; return {tot:sl.length, got:sl.filter(t => S.photos.some(p => hasPhoto(p) && p.tag === t)).length}; }
   if (id === 'report'){ const r = readyItems(); return {tot:r.length, got:r.filter(x => x.ok).length}; }
   if (id === 'bike'){ let tot = 0, got = 0; ALLROWS.filter(r => applies(r) && (S.fit === 'tt' || !TTROWS.includes(r))).forEach(r => [r.k + '_pre', r.k + '_post'].forEach(k => { tot++; if (filled(S.v[k])) got++; })); return {tot, got}; }
   return sectionsFor(id).map(secProgress).reduce((a, b) => ({tot:a.tot + b.tot, got:a.got + b.got}), {tot:0, got:0});
@@ -1761,7 +2306,7 @@ function progress(i){
 function readyItems(){
   const A = anglesList().filter(a => a.post != null).length;
   const bikePost = ALLROWS.filter(r => applies(r) && (S.fit === 'tt' || !TTROWS.includes(r))).filter(r => filled(S.v[r.k + '_post'])).length;
-  const sides = SIDES.filter(t => S.photos.some(p => p.src && p.tag === t)).length;
+  const sides = SIDES.filter(t => S.photos.some(p => hasPhoto(p) && p.tag === t)).length;
   const email = (val('email') || '').trim();
   return [
     {ok:!!fullName(), t:'Rider’s name', d:fullName() || 'Add it in Session', step:0},
@@ -1851,6 +2396,8 @@ function renderMain(){
     ${staffNotesHTML()}${jumpHTML(st.id)}${sectionsFor(st.id).map(secHTML).join('')}
 `;
   if (DESKTOP) document.dispatchEvent(new Event('fit-desktop-form-rendered'));
+  showFitThumbnails();
+  if (st.id === 'photos') loadFitPhotos();
   refresh(); renderRail(); renderHeader();
   const rail = $('#rail'), cur = $('#rail [aria-current]');
   if (cur && getComputedStyle(rail).flexDirection === 'row') rail.scrollLeft += cur.getBoundingClientRect().left - rail.getBoundingClientRect().left - rail.clientWidth / 2 + cur.clientWidth / 2;
@@ -1943,7 +2490,7 @@ document.addEventListener('click', e => {
   case 'next': return go(S.step + 1);
   case 'back': return go(S.step - 1);
   case 'preview': return openReport();
-  case 'close-ov': $('#ov').hidden = true; return;
+  case 'close-ov': return closeReport();
   case 'pdf': return savePDF(t.closest('#ov') ? $('#ov-msg') : $('#send-msg'));
   case 'timer': return toggleTimer();
   case 'stretch-draft': {
@@ -1980,7 +2527,7 @@ document.addEventListener('click', e => {
     save(); renderMain(); const m = $('#copy-msg');
     if (m) m.innerHTML = `<div class="msg${n ? ' ok' : ''}" style="margin-bottom:12px">${n ? `Copied ${n} unchanged value${n > 1 ? 's' : ''} to After. Edit any that did change.` : 'Every After value with a Before value is already filled in.'}</div>`; return; }
   case 'new': return newFit();
-  case 'drive-connect': if (DRIVE.on && tokenOk() && S){ hydrate(S).then(n => { if (n) markPhotos().then(renderMain); }); return; } return driveConnect();
+  case 'drive-connect': if (DRIVE.on && tokenOk() && S){ loadFitPhotos(); return; } return driveConnect();
   case 'gd-id-edit': GEDIT = true; renderDriveCard(); return;
   case 'gd-id-cancel': GEDIT = false; renderDriveCard(); return;
   case 'gd-id-save': {
@@ -1998,20 +2545,33 @@ document.addEventListener('click', e => {
   case 'hist-follow': t.disabled = true; return followFromHistory(d.id);
   case 'hist-no': S.histNo = d.id; save(); refresh(); return;
   case 'fits': return openFits();
+  case 'retry-fit-save': {
+    const upload = failedPhotoImport();
+    return !fitEdit.failure && upload ? runPhotoImport(upload,() => storePhotoImport(upload)) : flushFitSave();
+  }
+  case 'keep-fit-edits': return flushFitSave(true);
+  case 'export-fit-draft': return exportFitDraft(t);
   case 'export-fits': return exportFits(t);
   case 'fits-close': $('#fits').hidden = true; return;
   case 'signout': {
     t.disabled = true;
     if (DESKTOP){
       DESKTOP.signOut().then(result => {
-        if (result?.error){ $('#who-me').textContent = result.error; t.disabled = false; }
+        if (result?.error){
+          $('#who-me').textContent = result.error; t.disabled = false;
+          if (fitEdit.failure) $('#fits').hidden = true;
+        }
       }).catch(() => { $('#who-me').textContent = 'Fit Studio couldn’t sign out. Please try again.'; t.disabled = false; });
       return;
     }
-    (async () => { if (saveT) await writeNow(); try { await fetch('api/logout', {method:'POST', credentials:'same-origin'}); } catch(_){} location.replace('login'); })();
+    (async () => {
+      if (!await flushWorkspaceSave()){ t.disabled = false; $('#fits').hidden = true; return; }
+      try { await fetch('api/logout', {method:'POST', credentials:'same-origin'}); } catch(_){}
+      location.replace('login');
+    })();
     return; }
-  case 'fit-open': dbGet(d.id).then(f => { if (f) openFit(f); }); return;
-  case 'fit-follow': dbGet(d.id).then(f => { if (f && !f.studioDeleted && !f.desktopRemoved) startFollowUp(upgrade(f)); }); return;
+  case 'fit-open': dbGetMeta(d.id).then(f => { if (f) openFit(f); }); return;
+  case 'fit-follow': dbGetMeta(d.id).then(f => { if (f && !f.studioDeleted && !f.desktopRemoved) startFollowUp(upgrade(f)); }); return;
   case 'fit-del': {
     if (t.dataset.arm !== '1'){ t.dataset.arm = '1'; t.textContent = 'Tap to delete'; t.classList.replace('ghost', 'primary'); setTimeout(() => { if (t.isConnected){ t.dataset.arm = ''; t.textContent = 'Delete'; t.classList.replace('primary', 'ghost'); } }, 3000); return; }
     const id = d.id;
@@ -2022,23 +2582,24 @@ document.addEventListener('click', e => {
         if (S.id === id && (STUDIO_WORKSPACE || S.studioSync)){
           if (!await flushFitSave()) return;
         } else if (S.id === id){
-          clearTimeout(saveT); saveT = null; S = blankDraft(); renderMain(); showSaved();
+          activateFit(blankDraft(),false); renderMain(); showSaved();
         }
         await saving;
         await deleteFit(id);
-        if (S.id === id){ S = blankDraft(); renderMain(); showSaved(); }
+        if (S.id === id){ activateFit(blankDraft(),false); renderMain(); showSaved(); }
         FITLIST = FITLIST.filter(x => x.id !== id);
         renderFits();
       } catch (_) { $('#saved').textContent = 'The fit could not be removed. Try again.'; }
       finally { actions.inert = false; }
     })(); return; }
   case 'share-pdf': {
-    if (!lastPDF) return;
-    navigator.share({files:[lastPDF], title:lastPDF.name, text:mailText().replace(/^Subject: .*\n\n/, '')}).catch(e => { if (e && e.name !== 'AbortError'){ const m = t.closest('.msg'); if (m) m.insertAdjacentHTML('beforeend', '<div style="margin-top:8px">Sharing didn’t open. Use Download, then attach the file.</div>'); } });
+    const report = pdfActions.get(t);
+    if (!report || report.fitId !== S.id) return;
+    navigator.share({files:[report.file], title:report.file.name, text:report.mail}).catch(e => { if (e && e.name !== 'AbortError'){ const m = t.closest('.msg'); if (m) m.insertAdjacentHTML('beforeend', '<div style="margin-top:8px">Sharing didn’t open. Use Download, then attach the file.</div>'); } });
     return; }
   case 'dl-pdf': {
-    if (!lastPDF) return;
-    downloadFile(lastPDF, lastPDF.name);
+    const report = pdfActions.get(t);
+    if (report && report.fitId === S.id) downloadFile(report.file, report.file.name);
     return; }
   }
 });
@@ -2074,11 +2635,14 @@ function wireDrop(){
 }
 const mzc = $('#mz-c');
 mzc.addEventListener('pointerdown', mzDown); mzc.addEventListener('pointermove', mzMove); mzc.addEventListener('pointerup', mzUp); mzc.addEventListener('pointercancel', mzUp);
-let CMP = null;
-function openCompare(){
+let CMP = null, compareRequest = 0;
+async function openCompare(){
   const [a, b] = sidePair()[0] || [];
   if (!a || !b) return;
-  $('#cmp-a').src = a._comp || a.src; $('#cmp-b').src = b._comp || b.src;
+  const fit = S, request = ++compareRequest;
+  const sources = await Promise.all([a,b].map(photo => composite(photoRecord(photo)))).catch(() => []);
+  if (S !== fit || request !== compareRequest || !sources.every(Boolean) || sources.length !== 2) return;
+  $('#cmp-a').src = sources[0]; $('#cmp-b').src = sources[1];
   $('#cmp-ttl').textContent = `Before & after · ${fullName() || 'Rider'}`;
   CMP = {w:a.w || b.w || 3, h:a.h || b.h || 2, x:0.5, drag:false};
   $('#cmp').hidden = false; layoutCmp();
@@ -2144,7 +2708,7 @@ document.addEventListener('keydown', e => {
   if (!$('#fits').hidden) $('#fits').hidden = true;
   else if (CMP){ $('#cmp').hidden = true; CMP = null; }
   else if (MZ) closeMZ();
-  else if (!$('#ov').hidden) $('#ov').hidden = true;
+  else if (!$('#ov').hidden) closeReport();
 });
 
 document.addEventListener('input', e => { if (e.target.id === 'fits-q') renderFits(); });
@@ -2171,18 +2735,22 @@ document.addEventListener('input', e => { if (e.target.id === 'fits-q') renderFi
   } catch(_){}
   $('#fit-export').hidden = !!DESKTOP;
   $('#who-me').textContent = ME ? `Signed in as ${ME}` : '';
-  await index();
-  S = await load();
+  const initial = await load();
+  activateFit(initial,lsGet(CUR) === initial.id);
+  $('#storage-waiting').hidden = true;
   renderMain();
+  void index();
   if (!DESKTOP && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  try { if (document.fonts) await Promise.race([document.fonts.load("italic 800 46px 'Barlow Condensed'"), new Promise(r => setTimeout(r, 2500))]); } catch(_){}
-  await markPhotos();
-  // (the shop's Drive: Google's sign-in readied for a tap; signed in still, brought up to date)
-  if (GCLIENT && DRIVE.on){ loadGsi(); if (tokenOk()){ await driveSyncAll(); if (await hydrate(S)){ await markPhotos(); renderMain(); } refresh(); } }
   showSaved();
   if (DESKTOP) document.dispatchEvent(new Event('fit-desktop-ready'));
   else {
     addEventListener('online', () => driveSyncAll());
+    addEventListener('storage',event => {
+      if (event.key !== IDX) return;
+      INDEX = null; indexVersion++;
+      if (!$('#fits').hidden) void listFits().then(renderFits);
+    });
+    if (GCLIENT && DRIVE.on){ void loadGsi(); if (tokenOk()) void driveSyncAll(); }
     loadScript(new URL('windows-sync.js', location.href).href).catch(() => {});
   }
 })();
