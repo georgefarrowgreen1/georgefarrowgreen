@@ -30,7 +30,7 @@ contextBridge.exposeInMainWorld('fitStudioDesktop', {
     studioEnable: (role, key) => workspace('enable', role, key),
     studioDisconnect: () => workspace('disconnect'),
     studioRecoveryKey: () => workspace('recovery-key'),
-    studioList: cursor => workspace('list', cursor),
+    studioList: (cursor, generation) => workspace('list', cursor, generation),
     studioHistory: (id, revision) => workspace('history', id, revision),
     studioPull: (id, revision) => workspace('pull', id, revision),
     studioPublish: (record, revision) => workspace('publish', record, revision),

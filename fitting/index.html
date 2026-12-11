@@ -19,6 +19,7 @@
 <link rel="preload" href="fonts/barlow-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/barlow-condensed-800i.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
+<script src="fit-storage.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -33,6 +34,15 @@
     <button class="btn primary" type="button" id="btn-preview" data-act="preview" aria-label="Preview client report">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>
       <span>Report</span></button>
+  </div>
+  <p class="fit-storage-notice" id="storage-waiting" role="status" hidden>Close the other Fit Studio tabs to finish opening the saved fits in this tab.</p>
+  <div class="fit-storage-notice" id="fit-save-notice" hidden>
+    <p id="fit-save-message" role="status"></p>
+    <div class="fit-storage-actions">
+      <button class="btn sm" type="button" data-act="retry-fit-save">Retry save</button>
+      <button class="btn sm" type="button" data-act="keep-fit-edits" hidden>Use my edits</button>
+      <button class="btn sm ghost" type="button" data-act="export-fit-draft">Export draft</button>
+    </div>
   </div>
 </header>
 

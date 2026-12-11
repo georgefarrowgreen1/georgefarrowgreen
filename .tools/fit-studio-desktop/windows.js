@@ -506,15 +506,13 @@
           notice('Save the current fit before removing this web copy.', true);
           return;
         }
-        const fit = await dbGet(id);
+        const fit = await dbGetMeta(id);
         if (!fit?.desktopArchive) return;
         // A tombstone lives in the same store so a subsequent scan cannot restore
         // the deleted copy. An explicit import can restore it from a backup.
         await dbPut({id, desktopRemoved:true});
-        (await index()).delete(id);
-        keepIndex();
         if (S.id === id) {
-          S = blankDraft();
+          activateFit(blankDraft(), false);
           renderMain();
           showSaved();
         }
@@ -603,9 +601,7 @@
     }
   });
 
-  // A disconnected cloud folder may take time to answer. Each archive import
-  // commits independently, so closing only needs to flush the current draft.
-  desktop.onFlush(flushFitSave);
+  desktop.onFlush(flushWorkspaceSave);
   desktop.onUpdate?.(showUpdate);
   document.addEventListener('fit-desktop-startup', event => {
     info = {...info, launchAtSignIn:event.detail.launchAtSignIn};

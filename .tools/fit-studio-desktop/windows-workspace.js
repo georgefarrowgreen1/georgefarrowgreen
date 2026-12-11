@@ -28,7 +28,7 @@
   }
 
   function referenceShots(){
-    const available = S.photos.filter(photo => photo.src);
+    const available = S.photos.filter(hasPhoto);
     const views = SLOT_ROWS.slice(0, 3).map(([label, , tags]) => ({
       label, shots: tags.map(tag => available.find(photo => photo.tag === tag))
     }));
@@ -49,10 +49,13 @@
     });
     image.hidden = caption.hidden = !photo;
     if (photo){
-      image.src = photo._comp || photo.src;
+      if (image.dataset.fitPhoto !== photo.id){
+        image.removeAttribute('src'); image.dataset.fitPhoto = photo.id;
+        observePhotoThumbnail(image);
+      }
       image.alt = photo.tag || 'Fitting photo';
       caption.textContent = label;
-    }
+    } else { image.removeAttribute('src'); delete image.dataset.fitPhoto; }
     $('.windows-reference-empty', reference).hidden = !!photo;
     $('[data-act="compare"]', reference).hidden = !canCompare();
     $('[data-go]', reference).hidden = !!photo || !applies(STEPS[5]);
@@ -115,7 +118,7 @@
     notes.open = notesOpen ?? wide.matches;
     notes.addEventListener('toggle', () => { if (notes.isConnected) notesOpen = notes.open; });
     panel.append(notes);
-    if (stage !== 'photos' && (applies(STEPS[5]) || S.photos.some(photo => photo.src))) panel.append(buildReference());
+    if (stage !== 'photos' && (applies(STEPS[5]) || S.photos.some(hasPhoto))) panel.append(buildReference());
 
     const actions = document.createElement('div');
     actions.className = 'windows-fit-tools';

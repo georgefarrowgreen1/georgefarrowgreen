@@ -163,18 +163,19 @@
   let previewID = null;
   let filter = 'all';
   let entries = [];
-  let detailKey;
+  let page = 0;
+  let libraryIndex;
+  let detailFit;
+  let detailStep;
   let detailTimer;
   let detailRequest = 0;
 
-  const displayName = f => [f.v.first, f.v.last].filter(Boolean).join(' ') || 'Rider not named yet';
-  const fitType = f => FITS[f.fit]?.name || '—';
-  const fitDate = f => Date.parse(`${f.v.date}T12:00:00`);
-  const displayDate = f => Number.isFinite(fitDate(f)) ? dayTxt(f.v.date, dateStyle) : '—';
+  const nameOrder = new Intl.Collator('en-GB', {sensitivity:'base'});
   const source = f => f.desktopArchive ? 'Web copy' : 'Windows fit';
   const badge = state => state ? `<span class="pill ${state.cls}">${esc(state.txt)}</span>` : '<span class="hint">—</span>';
   const isCurrent = f => S?.id === f.id && (!f.desktopArchive || f.desktopStamp === S.desktopStamp);
   const isToday = date => date.toDateString() === new Date().toDateString();
+  const updatePager = makeFitsPager(list, direction => { selectAt((page + direction) * FITS_PER_PAGE); });
 
   function toDate(timestamp) {
     if (!Number.isFinite(timestamp) || timestamp <= 0) return null;
@@ -198,6 +199,19 @@
     if (key === 'local') return !entry.fit.desktopArchive;
     if (key === 'follow') return Boolean(entry.fit.follow || entry.state?.cls === 'y' || entry.state?.cls === 'r');
     return true;
+  }
+
+  function sortedEntries() {
+    const all = fitListEntries();
+    if (libraryIndex?.source !== all) {
+      const counts = Object.fromEntries(filterOptions.map(([key]) => [key, all.filter(row => matchesFilter(row, key)).length]));
+      libraryIndex = {source:all, counts};
+    }
+    if (sort.value === 'name') {
+      return libraryIndex.byName ||= [...all].sort((a, b) => nameOrder.compare(a.name, b.name));
+    }
+    return libraryIndex.byDate ||= [...all].sort((a, b) =>
+      (b.timestamp || b.fit.updated || 0) - (a.timestamp || a.fit.updated || 0) || (b.fit.updated || 0) - (a.fit.updated || 0));
   }
 
   function setMore(open) {
@@ -229,9 +243,10 @@
 
   function renderRecordDetails(fit) {
     const current = isCurrent(fit);
-    const key = JSON.stringify([fit.id, fit.updated, fit.desktopStamp, current ? S.step : null]);
-    if (key === detailKey) return;
-    detailKey = key;
+    const step = current ? S.step : null;
+    if (detailFit === fit && detailStep === step) return;
+    detailFit = fit;
+    detailStep = step;
     const request = ++detailRequest;
     clearTimeout(detailTimer);
     lastStep.textContent = '—';
@@ -241,10 +256,9 @@
       showRecordDetails(S);
       return;
     }
-    // Step and rider notes are stored with the full fit, including in older indexes.
-    // Wait until selection settles so holding an arrow key doesn't read every fit's photos.
+    // Wait for selection to settle so holding an arrow key doesn't read every fit.
     detailTimer = setTimeout(async () => {
-      const record = await dbGet(fit.id).catch(() => null);
+      const record = await dbGetMeta(fit.id).catch(() => null);
       if (detailRequest !== request) return;
       showRecordDetails(record);
     }, 90);
@@ -254,13 +268,13 @@
     if (!entry) {
       details.hidden = true;
       previewID = null;
-      detailKey = undefined;
+      detailFit = undefined;
       detailRequest++;
       clearTimeout(detailTimer);
       setMore(false);
       return;
     }
-    const {fit, state} = entry;
+    const {fit, name, type, date, state} = entry;
     details.hidden = false;
     if (previewID !== fit.id) {
       previewID = fit.id;
@@ -276,12 +290,12 @@
     const sourcePill = $('#windows-fit-source', preview);
     sourcePill.textContent = source(fit);
     sourcePill.classList.toggle('local', !fit.desktopArchive);
-    $('#windows-fit-rider', preview).textContent = displayName(fit);
+    $('#windows-fit-rider', preview).textContent = name;
     const bike = $('#windows-fit-bike', preview);
     bike.textContent = fit.v.bike || '';
     bike.hidden = !fit.v.bike;
-    $('#windows-fit-type', preview).textContent = fitType(fit);
-    $('#windows-fit-date', preview).textContent = displayDate(fit);
+    $('#windows-fit-type', preview).textContent = type || '—';
+    $('#windows-fit-date', preview).textContent = date || '—';
     $('#windows-fit-fitter', preview).textContent = fit.v.fitter || '—';
     $('#windows-fit-report-status', preview).hidden = !fit.desktopReport;
     showLastSaved(fit.updated);
@@ -301,18 +315,19 @@
         filter === 'all' ? 'No fits on this device yet.' : 'No fits in this view yet.';
       return `<p class="hint windows-library-empty">${message}</p>`;
     }
+    const start = page * FITS_PER_PAGE;
     return `<table class="windows-library-table" aria-label="Saved fits">
       <colgroup><col class="windows-library-rider-col"><col class="windows-library-type-col"><col class="windows-library-date-col"><col class="windows-library-source-col"><col class="windows-library-follow-col"></colgroup>
       <thead><tr><th scope="col">Rider and bike</th><th scope="col">Fit type</th><th scope="col">Fit date</th><th scope="col">Source</th><th scope="col">Follow-up</th></tr></thead>
-      <tbody>${entries.map(({fit, state}) => {
+      <tbody>${entries.slice(start, start + FITS_PER_PAGE).map(({fit, name, type, date, state}) => {
         const selected = fit.id === selectedID;
         return `<tr data-selected="${selected}">
           <th scope="row"><button class="windows-fit-select" type="button" data-id="${esc(fit.id)}" aria-pressed="${selected}" tabindex="${selected ? 0 : -1}">
-            <strong>${esc(displayName(fit))}</strong>
+            <strong>${esc(name)}</strong>
             ${fit.v.bike ? `<small>${esc(fit.v.bike)}</small>` : ''}
             ${isCurrent(fit) ? '<small>Current fit</small>' : ''}
           </button></th>
-          <td>${esc(fitType(fit))}</td><td>${esc(displayDate(fit))}</td>
+          <td>${esc(type || '—')}</td><td>${esc(date || '—')}</td>
           <td><span class="windows-library-source${fit.desktopArchive ? '' : ' local'}">${source(fit)}</span></td>
           <td>${state ? badge(state) : fit.follow ? '<span class="pill n">Follow-up visit</span>' : badge(null)}</td>
         </tr>`;
@@ -320,41 +335,34 @@
     </table>`;
   }
 
+  function renderRows(entry, resetScroll) {
+    list.innerHTML = rowsHTML();
+    if (resetScroll) list.scrollTop = 0;
+    updatePager(page, entries.length);
+    renderDetails(entry);
+  }
+
   function renderLibrary() {
     const active = document.activeElement;
     const rowFocus = list.contains(active) ? active.dataset.id : null;
     const detailFocus = details.contains(active);
     const previousID = selectedID;
+    const previousPage = page;
     const query = search.value.trim().toLowerCase();
-    const followUps = new Map();
-    for (const fit of FITLIST) {
-      if (!fit.follow) continue;
-      const linked = followUps.get(fit.follow.of) || [];
-      linked.push(fit);
-      followUps.set(fit.follow.of, linked);
-    }
-    const allEntries = FITLIST.map(fit => ({fit, state:followState(fit, followUps.get(fit.id) || [])}));
-    entries = allEntries.filter(entry => {
-      const {fit} = entry;
-      return matchesFilter(entry, filter) && [displayName(fit), fit.v.bike, fit.v.email, fitType(fit)]
-        .join(' ').toLowerCase().includes(query);
-    });
-    entries.sort(({fit:a}, {fit:b}) => sort.value === 'name'
-      ? displayName(a).localeCompare(displayName(b), 'en-GB', {sensitivity:'base'})
-      : (fitDate(b) || b.updated || 0) - (fitDate(a) || a.updated || 0) || (b.updated || 0) - (a.updated || 0));
-
-    const entry = entries.find(({fit}) => fit.id === selectedID) || entries[0];
+    entries = sortedEntries().filter(entry => matchesFilter(entry, filter) && entry.search.includes(query));
+    const index = Math.max(0, entries.findIndex(({fit}) => fit.id === selectedID));
+    const entry = entries[index];
     selectedID = entry?.fit.id || null;
+    page = Math.floor(index / FITS_PER_PAGE);
     for (const button of filters) {
       const key = button.dataset.filter;
       button.setAttribute('aria-pressed', String(key === filter));
-      $('.windows-library-filter-count', button).textContent = allEntries.filter(row => matchesFilter(row, key)).length;
+      $('.windows-library-filter-count', button).textContent = libraryIndex.counts[key];
     }
     const count = $('#windows-fit-count', body);
     const label = `${entries.length} saved ${entries.length === 1 ? 'fit' : 'fits'}`;
     if (count.textContent !== label) count.textContent = label;
-    list.innerHTML = rowsHTML();
-    renderDetails(entry);
+    renderRows(entry, previousPage !== page || previousID !== selectedID);
 
     if (library.hidden) return;
     if (rowFocus || (detailFocus && previousID !== selectedID)) {
@@ -365,11 +373,19 @@
     }
   }
 
-  function selectRow(button, scrollDetails = false) {
-    const entry = entries.find(({fit}) => fit.id === button.dataset.id);
+  function selectAt(index) {
+    const entry = entries[index];
     if (!entry) return;
-    if (selectedID !== entry.fit.id) {
-      selectedID = entry.fit.id;
+    const changed = selectedID !== entry.fit.id;
+    selectedID = entry.fit.id;
+    const targetPage = Math.floor(index / FITS_PER_PAGE);
+    if (page !== targetPage) {
+      page = targetPage;
+      renderRows(entry, true);
+      return $('.windows-fit-select[aria-pressed="true"]', list);
+    }
+    const button = $$('.windows-fit-select', list)[index % FITS_PER_PAGE];
+    if (changed) {
       const old = $('.windows-fit-select[aria-pressed="true"]', list);
       if (old) {
         old.setAttribute('aria-pressed', 'false');
@@ -381,7 +397,7 @@
       button.closest('tr').dataset.selected = 'true';
       renderDetails(entry);
     }
-    if (scrollDetails && narrow.matches) details.scrollIntoView({block:'nearest'});
+    return button;
   }
 
   filterList.addEventListener('click', e => {
@@ -396,22 +412,21 @@
     const target = row?.querySelector('.windows-fit-select');
     if (!target) return;
     if (!target.contains(e.target)) target.focus({preventScroll:true});
-    selectRow(target, e.detail > 0);
+    selectAt(entries.findIndex(({fit}) => fit.id === target.dataset.id));
+    if (e.detail > 0 && narrow.matches) details.scrollIntoView({block:'nearest'});
   });
   list.addEventListener('keydown', e => {
     const button = e.target.closest('.windows-fit-select');
     if (!button || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-    const rows = $$('.windows-fit-select', list);
-    const index = rows.indexOf(button);
+    const index = entries.findIndex(({fit}) => fit.id === button.dataset.id);
     const next = {
-      ArrowDown: Math.min(index + 1, rows.length - 1),
+      ArrowDown: Math.min(index + 1, entries.length - 1),
       ArrowUp: Math.max(index - 1, 0),
       Home: 0,
-      End: rows.length - 1
+      End: entries.length - 1
     }[e.key];
     e.preventDefault();
-    rows[next].focus();
-    selectRow(rows[next]);
+    selectAt(next)?.focus();
   });
   more.addEventListener('click', () => setMore(actions.hidden));
   library.addEventListener('click', e => {
@@ -432,9 +447,10 @@
   function showStudioStatus(state) {
     studioStatus.hidden = !state?.role;
     if (!state?.role) return;
-    const connected = state.phase === 'idle' && !state.pending && Boolean(toDate(state.lastSynced));
+    const connected = state.phase === 'idle' && !state.pending && !state.incoming && Boolean(toDate(state.lastSynced));
     const message = state.phase === 'offline' || state.phase === 'error' ? 'Studio sync paused' :
       state.phase === 'syncing' ? 'Syncing to studio' :
+      state.incoming ? `${state.incoming} studio ${state.incoming === 1 ? 'update' : 'updates'} waiting to load` :
       connected ? 'Synced to studio' : state.pending ? `${state.pending} waiting to sync` : 'Ready to sync';
     studioTitle.dataset.status = connected ? 'connected' : '';
     if (studioTitle.textContent !== message) studioTitle.textContent = message;

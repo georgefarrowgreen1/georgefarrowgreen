@@ -63,6 +63,9 @@ details[open]>summary::before{transform:rotate(45deg)}
 .who b{font-family:var(--f-disp);font-weight:700;font-size:21px;letter-spacing:.01em;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .who span{font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .saved{font-size:12.5px;color:var(--mute);white-space:nowrap}
+.fit-storage-notice{max-width:1280px;margin:8px auto 0;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--field);font-size:14px}
+.fit-storage-notice p{margin:0}
+.fit-storage-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 18px;border-radius:var(--ifl-radius-pill,999px);border:1px solid var(--line);background:var(--card);font-weight:600;font-size:16px;text-decoration:none;color:var(--ink);max-width:100%;overflow-wrap:anywhere;transition:transform var(--ifl-motion-release,.38s) var(--ifl-motion-spring,ease)}
 .btn:not(:disabled):active{transform:scale(.98);transition-duration:var(--ifl-motion-press,.1s)}
 .btn.primary{background:var(--red-fill);border-color:var(--red-fill);color:var(--on-red)}
@@ -499,6 +502,26 @@ input:focus,textarea:focus,select:focus{border-color:var(--focus);background:var
 input[type=search]{width:100%;min-height:50px;border-radius:var(--ifl-radius-row,16px);border:1px solid var(--line);background:var(--card);padding:11px 14px;font-size:17px;outline:none;-webkit-appearance:none;appearance:none}
 input[type=search]:focus{border-color:var(--focus)}
 #fitlist{display:flex;flex-direction:column;gap:8px}
+.fits-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 8px;
+  border-block-start: 1px solid var(--line);
+}
+.fits-pages [role=status] {
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+#fits:not(.windows-library) .fits-pages {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  background: var(--bg);
+}
 .fit-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:12px 14px;border-radius:var(--ifl-radius-group,22px);background:var(--card);border:1px solid var(--line);min-height:64px}
 .fit-row.open{border-color:var(--ink)}
 .fit-row .fr-main{min-width:0;display:flex;flex-direction:column;gap:2px}
