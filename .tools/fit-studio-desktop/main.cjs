@@ -24,7 +24,7 @@ const contentTypes = {
 };
 const assets = /^\/(?:index\.html|app\.js|styles\.css|logo\.png|icon-512\.png|fonts\/[a-z0-9-]+\.woff2|vendor\/(?:html2canvas\.min|jspdf\.umd\.min)\.js)$/;
 const signInAssets = /^\/(?:login\.html|login\.js|styles\.css|logo\.png|icon-512\.png|fonts\/[a-z0-9-]+\.woff2)$/;
-const desktopAssets = /^\/(?:windows\.js|windows-library\.(?:js|css)|studio-sync(?:-ui)?\.js|studio-sync\.css)$/;
+const desktopAssets = /^\/(?:windows\.js|windows-(?:library|workspace)\.(?:js|css)|studio-sync(?:-ui)?\.js|studio-sync\.css)$/;
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 app.setName(NAME);
@@ -71,8 +71,8 @@ async function serve(request) {
       content = content.toString('utf8')
         .replace(/<link rel="(?:manifest|apple-touch-icon|icon)"[^>]*>\s*/g, '')
         .replace('</head>', () => '<link rel="icon" href="icon-512.png">\n' +
-          (signIn ? '' : '<link rel="stylesheet" href="windows-library.css">\n<link rel="stylesheet" href="studio-sync.css">\n' +
-            '<script src="windows-library.js" defer></script>\n<script src="windows.js" defer></script>\n' +
+          (signIn ? '' : '<link rel="stylesheet" href="windows-workspace.css">\n<link rel="stylesheet" href="windows-library.css">\n<link rel="stylesheet" href="studio-sync.css">\n' +
+            '<script src="windows-workspace.js" defer></script>\n<script src="windows-library.js" defer></script>\n<script src="windows.js" defer></script>\n' +
             '<script src="studio-sync.js" defer></script>\n<script src="studio-sync-ui.js" defer></script>\n') + '</head>');
     }
     return new Response(content, {

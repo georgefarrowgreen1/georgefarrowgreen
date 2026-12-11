@@ -332,6 +332,7 @@ async function applyStudioFit(result, expected, workspace){
   if (stored && S?.id === id && !studioFitBusy(id)){
     const step = S.step;
     S = stored.studioDeleted ? blankDraft() : Object.assign(blank(), upgrade(stored), {step});
+    SAVED_AT = '';
     if (!stored.studioDeleted) lsSet(CUR, id);
     renderMain(); showSaved();
   }
@@ -394,7 +395,8 @@ function showSaved(){
     else if (DNET === 'ok') st = ' · in Drive';
     else if (DNET === 'err') st = ' · not in Drive yet';
   }
-  el.innerHTML = DESKTOP && S.desktopArchive ? 'Web copy' : SAVED_AT ? `Saved ${SAVED_AT}${st}` : st.replace(/^ · /, '');
+  const savedAt = SAVED_AT || (DESKTOP && Number.isFinite(S.updated) && S.updated > 0 ? hhmm(new Date(S.updated)) : '');
+  el.innerHTML = DESKTOP && S.desktopArchive ? 'Web copy' : savedAt ? `Saved ${savedAt}${st}` : st.replace(/^ · /, '');
   const fb = $('#btn-fits'); if (fb) fb.classList.toggle('warn', !!(DRIVE.on && !tokenOk()));
 }
 async function deleteFit(id){
@@ -657,6 +659,7 @@ async function openFit(rec){
   if (rec.studioDeleted || rec.desktopRemoved) return;
   await flushFitSave();
   S = Object.assign(blank(), upgrade(rec));
+  if (DESKTOP) SAVED_AT = '';
   lsSet(CUR, S.id); $('#fits').hidden = true; renderMain(); window.scrollTo(0, 0); showSaved();
   await hydrate(S); await markPhotos(); renderMain();
 }
@@ -1840,12 +1843,14 @@ function staffNotesHTML(){
   </details>`;
 }
 function renderMain(){
+  if (!Number.isInteger(S.step) || !STEPS[S.step]) S.step = 0;
   if (!applies(STEPS[S.step])) S.step = visSteps().filter(i => i < S.step).pop() ?? 0;
   const st = STEPS[S.step];
   $('#main').innerHTML = `<div class="step-head"><div class="eyebrow">Step ${stepNo(S.step)} · ${S.follow ? 'Follow-up · ' : ''}${FITS[S.fit].name}</div><h1>${st.title}</h1><p class="lede">${st.lede}</p></div>
     ${S.follow ? `<div class="fu-note"><b>Follow-up to the fit on ${esc(dayTxt(S.follow.date, {day:'numeric', month:'long', year:'numeric'}) || 'an earlier date')}.</b> Before values are where that fit left the bike and the rider; record today’s as After.</div>` : ''}
     ${staffNotesHTML()}${jumpHTML(st.id)}${sectionsFor(st.id).map(secHTML).join('')}
 `;
+  if (DESKTOP) document.dispatchEvent(new Event('fit-desktop-form-rendered'));
   refresh(); renderRail(); renderHeader();
   const rail = $('#rail'), cur = $('#rail [aria-current]');
   if (cur && getComputedStyle(rail).flexDirection === 'row') rail.scrollLeft += cur.getBoundingClientRect().left - rail.getBoundingClientRect().left - rail.clientWidth / 2 + cur.clientWidth / 2;
