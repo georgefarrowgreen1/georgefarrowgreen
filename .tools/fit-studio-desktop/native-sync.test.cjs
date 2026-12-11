@@ -36,7 +36,13 @@ async function nativeFixture(t) {
   let inbox = null;
   let relayParts = [];
   let offline = false;
+  let aes;
+  let main = false;
+  let interrupted = false;
+  let result = null;
   const receipts = [];
+  const heads = [];
+  const attempts = new Map();
   const makeApp = () => createNativeSync({
     file, secureStorage, openExternal: async address => { openURL = address; },
     fetch: async (address, options) => {
@@ -48,7 +54,7 @@ async function nativeFixture(t) {
       if (offline) throw new Error('Socket unavailable');
       if (target.pathname === api + 'inbox') {
         if (target.searchParams.has('cursor')) assert.equal(target.searchParams.get('cursor'), 'continuation+opaque=');
-        return inbox ? Response.json(inbox) : new Response(null, {status: 404});
+        return inbox ? Response.json({...inbox, ...(main ? {main: true} : {})}) : new Response(null, {status: 404});
       }
       if (target.pathname === api + 'devices') {
         assert.equal(options.method, 'DELETE');
@@ -56,6 +62,41 @@ async function nativeFixture(t) {
       }
       const secret = options.headers.Authorization.slice(7);
       const id = createHash('sha256').update(secret, 'ascii').digest('hex');
+      if (target.pathname === api + 'main') {
+        assert.ok(inbox);
+        assert.match(options.method, /^(PUT|DELETE)$/);
+        main = options.method === 'PUT';
+        return Response.json({ok: true});
+      }
+      if (target.pathname === api + `head/${id}/${fit.id}`) {
+        assert.equal(options.method, 'PUT');
+        heads.push(JSON.parse(options.body));
+        return Response.json({ok: true});
+      }
+      const resultPath = api + `result/${id}/${fit.id}/${fit.updated}/direct-upload/`;
+      if (target.pathname.startsWith(resultPath)) {
+        assert.equal(main, true);
+        assert.equal(options.method, 'PUT');
+        const attempt = options.headers['X-Fit-Result-Attempt'];
+        assert.match(attempt, /^[a-f\d]{32}$/);
+        const parts = attempts.get(attempt) || [];
+        attempts.set(attempt, parts);
+        const part = target.pathname.slice(resultPath.length);
+        if (part === 'manifest') {
+          assert.equal(options.headers['Content-Type'], 'application/json');
+          const receipt = JSON.parse(options.body);
+          assert.equal(parts.filter(Boolean).length, receipt.count);
+          result = {receipt, attempt};
+          return Response.json({ok: true});
+        }
+        if (part === '1' && interrupted) {
+          interrupted = false;
+          return new Response(null, {status: 503});
+        }
+        assert.equal(options.headers['Content-Type'], 'application/octet-stream');
+        parts[Number(part)] = Buffer.from(options.body);
+        return Response.json({ok: true});
+      }
       const base = api + `transfer/${id}/${fit.id}/${fit.updated}/direct-upload/`;
       assert.ok(target.pathname.startsWith(base));
       const part = target.pathname.slice(base.length);
@@ -65,21 +106,25 @@ async function nativeFixture(t) {
         return new Response(null, {status: 204});
       }
       assert.equal(options.method, 'GET');
-      assert.match(part, /^[01]$/);
+      assert.match(part, /^(0|[1-9]\d*)$/);
+      assert.ok(relayParts[Number(part)]);
       return new Response(relayParts[Number(part)]);
     }
   });
   function offer(payload, {tamper = false} = {}) {
     const publicBytes = Buffer.from(new URL(openURL).hash.split('.')[1], 'base64url');
     const publicKey = createPublicKey({key: publicBytes, type: 'spki', format: 'der'});
-    const aes = randomBytes(32);
+    aes = randomBytes(32);
     const wrappedKey = publicEncrypt({
       key: publicKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256'
     }, aes).toString('base64url');
     const data = Buffer.from(JSON.stringify(payload));
     const seam = data.indexOf(Buffer.from('🚲')) + 1; // Divide within a UTF-8 character.
-    const item = {fitId: fit.id, revision: String(fit.updated), transferId: 'direct-upload', wrappedKey, count: 2};
-    relayParts = [data.subarray(0, seam), data.subarray(seam)].map((part, index) => {
+    const partBytes = 4 * 1024 * 1024;
+    const chunks = [data.subarray(0, seam)];
+    for (let start = seam; start < data.length; start += partBytes) chunks.push(data.subarray(start, start + partBytes));
+    const item = {fitId: fit.id, revision: String(fit.updated), transferId: 'direct-upload', wrappedKey, count: chunks.length};
+    relayParts = chunks.map((part, index) => {
       const iv = randomBytes(12);
       const cipher = createCipheriv('aes-256-gcm', aes, iv);
       cipher.setAAD(Buffer.from(`${item.fitId}/${item.revision}/${item.transferId}/${index}`));
@@ -89,7 +134,18 @@ async function nativeFixture(t) {
     inbox = {items: [item], cursor: 'continuation+opaque='};
     return item;
   }
-  return {file, secureStorage, makeApp, openURL: () => openURL, offer, receipts, offline: value => { offline = value; }};
+  function resultOf(item) {
+    return Buffer.concat(attempts.get(result.attempt).map((data, index) => {
+      const decipher = createDecipheriv('aes-256-gcm', aes, data.subarray(0, 12));
+      decipher.setAAD(Buffer.from(`result/${item.fitId}/${item.revision}/${item.transferId}/${index}`));
+      decipher.setAuthTag(data.subarray(-16));
+      return Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()]);
+    })).toString('utf8');
+  }
+  return {
+    file, secureStorage, makeApp, openURL: () => openURL, offer, receipts, heads, attempts, result: () => result, resultOf,
+    interruptResult: () => { interrupted = true; }, offline: value => { offline = value; }
+  };
 }
 
 test('Windows keeps its pairing key encrypted across restart and acknowledges a verified fit', async t => {
@@ -144,4 +200,61 @@ test('Windows rejects an altered chunk and a verified payload with a different i
   await assert.rejects(app.receiveSyncedFit(differentFit), /could not be verified/);
   await assert.rejects(app.acknowledgeSyncedFit(differentFit), /Receive the fit/);
   assert.equal(f.receipts.length, 0);
+});
+
+test('main PC receives attachment references and returns an encrypted receipt after an interrupted reply', async t => {
+  const f = await nativeFixture(t);
+  let app = f.makeApp();
+  await app.connectSync();
+  const photo = Buffer.concat([Buffer.from([255, 216, 255]), Buffer.alloc(3 * 1024 * 1024 + 4096)]);
+  const assetId = 'image/jpeg:' + createHash('sha256').update(photo).digest('hex');
+  const body = 'data:image/jpeg;base64,' + photo.toString('base64');
+  const request = {bridge: 2, fit: {...fit, photos: [{id: 'before', tag: 'Before', assetId, marks: []}]},
+    base: null, media: {[assetId]: body}, known: []};
+  const item = f.offer(request);
+  await app.syncInbox();
+  assert.equal((await app.setMainSync(true)).main, true);
+  assert.equal((await app.syncInbox()).main, true);
+  const version = '7'.repeat(32);
+  const response = {bridge: 2, fit: request.fit, media: request.media, conflicts: []};
+  await assert.rejects(app.finishSyncedFit(item, {outcome: 'stored', version, payload: response}), /Receive the fit/);
+  const transfer = await app.receiveSyncedFit(item);
+  assert.equal(transfer.fit.photos[0].assetId, assetId);
+  assert.equal(transfer.fit.step, fit.step);
+  assert.deepEqual(transfer.fit.v, fit.v);
+  assert.equal(transfer.media[assetId].length, body.length);
+  await assert.rejects(app.acknowledgeSyncedFit(item), /Receive the fit/);
+  f.interruptResult();
+  await assert.rejects(app.finishSyncedFit(item, {outcome: 'stored', version, payload: response}), /unavailable/);
+  assert.equal(f.result(), null);
+  assert.equal(f.attempts.size, 1);
+  assert.equal([...f.attempts.values()][0].filter(Boolean).length, 1);
+
+  app = f.makeApp();
+  assert.equal((await app.syncInbox()).main, true);
+  await app.receiveSyncedFit(item);
+  await app.finishSyncedFit(item, {outcome: 'stored', version, payload: response});
+  assert.equal(f.attempts.size, 2);
+  assert.deepEqual(f.result().receipt, {outcome: 'stored', count: 2, version});
+  const [first, second] = [...f.attempts.values()];
+  assert.notDeepEqual(first[0].subarray(0, 12), second[0].subarray(0, 12));
+  assert.ok(!second[0].includes(Buffer.from(fit.v.first)));
+  const decoded = JSON.parse(f.resultOf(item));
+  assert.deepEqual(decoded.fit, response.fit);
+  assert.equal(createHash('sha256').update(decoded.media[assetId]).digest('hex'),
+    createHash('sha256').update(body).digest('hex'));
+  await Promise.all([app.publishSyncHead(fit.id, {version, backup: false}), app.publishSyncHead(fit.id, {version, backup: true})]);
+  assert.deepEqual(f.heads, [{version, backup: false}, {version, backup: true}]);
+  assert.equal((await app.setMainSync(false)).main, undefined);
+});
+
+test('main PC rejects a shared transfer with an incompatible attachment reference', async t => {
+  const f = await nativeFixture(t);
+  const app = f.makeApp();
+  await app.connectSync();
+  const item = f.offer({bridge: 2, fit: {...fit, photos: [{id: 'bad', assetId: 'application/pdf:' + 'a'.repeat(64)}]},
+    base: null, media: {}, known: []});
+  await app.syncInbox();
+  await assert.rejects(app.receiveSyncedFit(item), /could not be verified/);
+  assert.equal(f.attempts.size, 0);
 });

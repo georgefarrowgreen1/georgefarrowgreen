@@ -219,6 +219,7 @@ const blankFit = r => !r.follow && !r.dfolder && !r.djson && !r.desktopReport &&
     !(key === 'summary' && value === SUMMARY_GUIDANCE) && entered(value));
 const hasPhoto = p => Boolean(p.src || p.assetId);
 const summary = r => ({id:r.id, updated:r.updated || 0, fit:r.fit, follow:r.follow || null,
+  _localRevision:r._localRevision, webBridge:!!r.webBridge,
   desktopArchive:!!r.desktopArchive, desktopReport:!!r.desktopReport, desktopStamp:r.desktopStamp,
   photoCopies:(r.photos || []).filter(hasPhoto).length,
   dfolder:r.dfolder || null, djson:r.djson || null, dsynced:r.dsynced || 0, pend:(r.photos || []).some(p => hasPhoto(p) && !p.drive), b:blankFit(r),
@@ -292,7 +293,7 @@ const dbDel = id => fitStore.remove(id).then(r => {
 
 function studioFitSummary(rec){
   const v = rec.v || {};
-  return {id:rec.id, sync:rec.studioSync, hidden:!!rec.desktopRemoved, deleted:!!rec.studioDeleted,
+  return {id:rec.id, sync:rec.studioSync, webFit:rec.webBridge?.id, hidden:!!rec.desktopRemoved, deleted:!!rec.studioDeleted,
     eligible:rec.id !== 'sample' && !!(rec.studioDeleted || rec.studioSync?.revision || rec.v && !blankFit(rec)),
     name:[v.first, v.last].filter(Boolean).join(' ') || 'Rider not named yet', date:v.date || ''};
 }
@@ -320,8 +321,9 @@ async function applyStudioFit(result, expected, workspace){
         Boolean(current) !== Boolean(expected)) return null;
     if (current?.studioSync?.workspace && current.studioSync.workspace !== workspace) return null;
     const fit = record.v ? record : current || record;
-    return {...fit, updated:Math.max(current?.updated || 0, result.at), step:current?.step ?? 0,
-      ...(fit.desktopArchive ? {desktopStamp:crypto.randomUUID()} : {}),
+    const webBridge = (fit.webBridge?.id || current?.webBridge?.id) && {...current?.webBridge,...fit.webBridge};
+    return {...fit, ...(webBridge ? {webBridge,desktopArchive:false} : {}), updated:Math.max(current?.updated || 0, result.at), step:current?.step ?? 0,
+      ...(fit.desktopArchive && !webBridge ? {desktopStamp:crypto.randomUUID()} : {}),
       studioDeleted:result.deleted, studioSync:{workspace, revision:result.revision, pending:false,
         at:result.at, conflicts:result.conflicts, stamp:crypto.randomUUID()}};
   }, assets);
@@ -353,7 +355,7 @@ async function load(){
 const photoRecord = ({_comp, _preview, _thumb, ...photo}) => photo;
 const fitSnapshot = fit => structuredClone({...fit, photos:(fit.photos || []).map(photoRecord)});
 const fitFieldsManagedByStorage = new Set(['id','created','updated','step','_localRevision','studioSync',
-  'desktopArchive','desktopReport','desktopStamp','desktopMissing','desktopSourceUpdated','desktopRemoved','studioDeleted',
+  'desktopArchive','desktopReport','desktopStamp','desktopMissing','desktopSourceUpdated','desktopRemoved','studioDeleted','webBridge','bridgeDecision',
   'dfolder','dname','dphotos','dfiles','djson','dpdf','dsynced','v','pain','photos']);
 const sessionMetadata = new Set(['sessionEdits']);
 function sameFitValue(a,b){
@@ -367,17 +369,21 @@ class FitEditConflict extends Error {
   }
 }
 // Apply only what changed in this editor. An overlapping change requires an explicit choice.
-function mergeFitEdits(base, local, stored, useOwnEdits){
-  function value(old, edited, latest){
+function mergeFitEdits(base, local, stored, useOwnEdits, onConflict){
+  function value(old, edited, latest, path){
     if (sameFitValue(old,edited)) return latest;
-    if (!useOwnEdits && !sameFitValue(old,latest) && !sameFitValue(edited,latest)) throw new FitEditConflict();
+    if (!useOwnEdits && !sameFitValue(old,latest) && !sameFitValue(edited,latest)){
+      if (!onConflict) throw new FitEditConflict();
+      onConflict(path,edited,latest);
+      return latest;
+    }
     return edited;
   }
-  function fields(old, edited, latest, excluded){
+  function fields(old, edited, latest, excluded, path = []){
     const next = {...latest};
     for (const key of new Set([...Object.keys(old), ...Object.keys(edited)])){
       if (excluded?.has(key)) continue;
-      const part = value(old[key],edited[key],latest?.[key]);
+      const part = value(old[key],edited[key],latest?.[key],[...path,key]);
       if (part === undefined) delete next[key];
       else next[key] = part;
     }
@@ -387,15 +393,16 @@ function mergeFitEdits(base, local, stored, useOwnEdits){
   const beforePhotos = toPhotoMap(base.photos), editedPhotos = toPhotoMap(local.photos), latestPhotos = toPhotoMap(stored.photos);
   for (const id of new Set([...beforePhotos.keys(), ...editedPhotos.keys()])){
     const old = beforePhotos.get(id), edited = editedPhotos.get(id), latest = latestPhotos.get(id);
-    const next = old && edited && latest ? fields(old,edited,latest) : value(old,edited,latest);
+    const path = ['photos',id];
+    const next = old && edited && latest ? fields(old,edited,latest,null,path) : value(old,edited,latest,path);
     if (next) latestPhotos.set(id,next);
     else latestPhotos.delete(id);
   }
-  const v = fields(base.v,local.v,stored.v,sessionMetadata);
+  const v = fields(base.v,local.v,stored.v,sessionMetadata,['v']);
   const touched = [...new Set([...sessionEdits(stored.v),...sessionEdits(local.v)])];
   if (touched.length) v.sessionEdits = touched;
   return {...fields(base,local,stored,fitFieldsManagedByStorage), step:local.step,
-    v, pain:fields(base.pain || {},local.pain || {},stored.pain || {}),
+    v, pain:fields(base.pain || {},local.pain || {},stored.pain || {},null,['pain']),
     photos:[...latestPhotos.values()]};
 }
 
@@ -512,6 +519,7 @@ let SAVED_AT = '';
 // the line in the header: saved here, and where it stands with the shop's Drive (signed out there: a tap to sign in again)
 function showSaved(){
   const el = $('#saved'); if (!el || !S) return;
+  refreshBridgeStatus();
   const upload = failedPhotoImport(), error = fitEdit?.failure, notice = $('#fit-save-notice');
   const conflict = error instanceof FitEditConflict;
   const message = conflict ? error.message : error?.name === 'QuotaExceededError' ?
@@ -538,7 +546,7 @@ function showSaved(){
 }
 async function deleteFit(id){
   let rec = null; try { rec = await dbGet(id); } catch(_){}
-  if (DESKTOP && rec?.v && (STUDIO_WORKSPACE || rec.studioSync)) await dbPut({...rec, studioDeleted:true});
+  if (DESKTOP && rec?.v && (STUDIO_WORKSPACE || rec.studioSync || rec.webBridge?.id)) await dbPut({...rec, studioDeleted:true});
   else await dbDel(id);
   // (in the Drive: its folder to the Drive's bin, now or once there's a connection)
   if (!DESKTOP && rec && rec.dfolder){ dDelsSet([...new Set([...dDelsGet(), rec.dfolder])]); driveSyncAll(); }
@@ -593,7 +601,14 @@ async function saveReportToFit(id, report, expectedUpdated){
   },assets);
   if (!stored) return false;
   if (S?.id === id){ S.desktopReport = stored.desktopReport; fitEdit.base.desktopReport = stored.desktopReport; }
+  if (!DESKTOP) document.dispatchEvent(new Event('fit-studio-saved'));
   return true;
+}
+async function downloadFitReport(){
+  const report = S.desktopReport;
+  if (!report) return;
+  const file = report.assetId ? await fitStore.asset(report.assetId) : report.bytes && new Blob([report.bytes],{type:'application/pdf'});
+  if (file) downloadFile(file,report.name);
 }
 
 /* ---------------- the shop's Google Drive ----------------
@@ -1100,6 +1115,7 @@ function renderFits(){
     const open = S && f.id === S.id && (!f.desktopArchive || f.desktopStamp === S.desktopStamp);
     return `<div class="fit-row${open ? ' open' : ''}"><div class="fr-main"><b>${esc(name)}${f.follow ? ' <span class="pill n">Follow-up</span>' : ''}${DESKTOP && f.desktopArchive ? ' <span class="pill n">Web copy</span>' : ''}</b>
       <span>${esc([type, f.v.bike, date].filter(Boolean).join(' · '))}</span>
+      ${!DESKTOP ? `<span class="hint" data-fit-main-id="${esc(f.id)}" hidden></span>` : ''}
       ${state || (DRIVE.on && !f.b) ? `<span class="fr-state">${state ? `<span class="pill ${state.cls}">${esc(state.txt)}</span>` : ''}${DRIVE.on && !f.b ? (f.dsynced >= f.updated && !f.pend ? '<span class="pill g">In Drive</span>' : '<span class="pill n">Not in Drive yet</span>') : ''}</span>` : ''}</div>
       <button type="button" class="btn sm" data-act="fit-follow" data-id="${esc(f.id)}">Start follow-up</button>
       ${open ? '<span class="pill g">Open</span>' : `<button type="button" class="btn sm dark" data-act="fit-open" data-id="${esc(f.id)}">Open</button>`}
@@ -1108,6 +1124,7 @@ function renderFits(){
           <button type="button" class="btn sm ghost" data-act="windows-delete" data-id="${esc(f.id)}">Delete copy</button></div>`
         : `<button type="button" class="btn sm ghost" data-act="fit-del" data-id="${esc(f.id)}">Delete</button>`}</div>`;
   }).join('') : `<p class="hint">${entries.length ? `No fits match “${esc(query)}”.` : 'No fits on this device yet.'}</p>`;
+  refreshBridgeStatus();
   if (active){
     const replacement = $$('button', list).find(button => button.dataset.id === active.dataset.id && button.dataset.act === active.dataset.act);
     (replacement || search).focus({preventScroll:true});
@@ -1732,7 +1749,8 @@ function reportStepHTML(){
   <div class="sec"><div class="sec-h"><h2>Send to ${esc(val('first') || 'the client')}</h2><span class="sec-note">${esc(fu.title)}${fu.date ? ' · ' + fu.date.toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric'}) : ''}</span></div>
     <div class="send"><div style="display:flex;flex-direction:column;gap:12px">
       <div class="fld"><label class="lab" for="i-email2">Client email</label><input type="email" id="i-email2" data-k="email" value="${esc(val('email') || '')}"></div>
-      <div class="row-btns"><button type="button" class="btn primary" data-act="pdf"${pdfJobs.has(S.id) ? ' disabled' : ''}>Make PDF</button><button type="button" class="btn" data-act="preview">Preview report</button></div>
+      <div class="row-btns"><button type="button" class="btn primary" data-act="pdf"${pdfJobs.has(S.id) ? ' disabled' : ''}>Make PDF</button><button type="button" class="btn" data-act="preview">Preview report</button>
+      ${!DESKTOP && S.desktopReport ? '<button type="button" class="btn" data-act="download-fit-report">Download saved PDF</button>' : ''}</div>
       <div class="row-btns"><a class="btn" id="mailto" href="${esc(mailtoHref())}">Open in Mail</a><button type="button" class="btn" data-act="copy-mail">Copy email</button></div>
       <div id="send-msg"></div>
       <div class="hint">On iPad, Make PDF then Share or email opens the share sheet: choose Mail and the report goes as an attachment.</div></div>
@@ -2251,7 +2269,7 @@ async function savePDF(msgEl){
     const expectedUpdated = await saved;
     const readyToStore = canStore && expectedUpdated !== null;
     let copySaved = false;
-    if (DESKTOP && readyToStore){
+    if ((DESKTOP || window.fitMainSync?.status()) && readyToStore){
       try { copySaved = await saveReportToFit(report.fitId, {name:file.name, bytes:new Uint8Array(await blob.arrayBuffer())}, expectedUpdated); } catch(_){}
     }
     const upload = readyToStore && drive === DRIVE && drive?.on && tokenOk();
@@ -2492,6 +2510,7 @@ document.addEventListener('click', e => {
   case 'preview': return openReport();
   case 'close-ov': return closeReport();
   case 'pdf': return savePDF(t.closest('#ov') ? $('#ov-msg') : $('#send-msg'));
+  case 'download-fit-report': return downloadFitReport();
   case 'timer': return toggleTimer();
   case 'stretch-draft': {
     const ta = $('#i-stretchText'), m = $('#stretch-msg'), txt = draftStretches();
@@ -2545,6 +2564,9 @@ document.addEventListener('click', e => {
   case 'hist-follow': t.disabled = true; return followFromHistory(d.id);
   case 'hist-no': S.histNo = d.id; save(); refresh(); return;
   case 'fits': return openFits();
+  case 'review-main-sync': return openBridgeReview();
+  case 'resolve-main-sync': return resolveBridgeReview(d.choice);
+  case 'close-main-review': $('#fit-main-review').close(); return;
   case 'retry-fit-save': {
     const upload = failedPhotoImport();
     return !fitEdit.failure && upload ? runPhotoImport(upload,() => storePhotoImport(upload)) : flushFitSave();
@@ -2695,7 +2717,7 @@ for (const el of fitOverlays){
   fitDialogChanges.observe(el, {attributes:true, attributeFilter:['hidden']});
 }
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Tab' || !fitModal || $('#fit-device-settings')?.open) return;
+  if (e.key !== 'Tab' || !fitModal || $('#fit-device-settings')?.open || $('#fit-main-review').open) return;
   const controls = fitControls(fitModal), first = controls[0], last = controls.at(-1);
   if (!first){ e.preventDefault(); fitModal.focus(); }
   else if (!fitModal.contains(document.activeElement) || (e.shiftKey && document.activeElement === first)){ e.preventDefault(); (e.shiftKey ? last : first).focus(); }
@@ -2704,7 +2726,7 @@ document.addEventListener('keydown', e => {
 
 window.addEventListener('resize', () => { jumpEdge(); if (!$('#ov').hidden) fitPages(); if (MZ) layoutMZ(); if (CMP) layoutCmp(); });
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || e.defaultPrevented || $('#fit-device-settings')?.open) return;
+  if (e.key !== 'Escape' || e.defaultPrevented || $('#fit-device-settings')?.open || $('#fit-main-review').open) return;
   if (!$('#fits').hidden) $('#fits').hidden = true;
   else if (CMP){ $('#cmp').hidden = true; CMP = null; }
   else if (MZ) closeMZ();

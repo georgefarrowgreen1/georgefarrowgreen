@@ -57,6 +57,20 @@ test('round-trips the Studio fit with safe PDF bytes and source metadata', () =>
   assert.equal(deserializeStudioFit(webFollow).follow.of,longWebId);
 });
 
+test('a shared web fit stays editable when a Windows peer still has its legacy archive', () => {
+  const archived = raw({id:'web-rider-a',desktopArchive:true,desktopSourceUpdated:200});
+  const shared = {...archived,desktopArchive:false,webBridge:{id:'rider-a',received:[{transfer:'local-only'}]}};
+  const own = change(shared,{sadH_post:718});
+  const other = change(archived,{staffNote:'Check hand position'});
+  const merged = mergeStudioRevisions({base:revision(archived,'Kate'),local:revision(own,'Kate'),remote:revision(other,'Matt'),author:'Kate'});
+  const restored = deserializeStudioFit(merged.fit);
+  assert.equal(restored.id,archived.id);
+  assert.deepEqual(restored.webBridge,{id:'rider-a'});
+  assert.equal(restored.desktopArchive,undefined);
+  assert.equal(restored.v.sadH_post,718);
+  assert.equal(restored.v.staffNote,'Check hand position');
+});
+
 test('combines independent measurements, staff notes, photos, pain and exercise edits', () => {
   const initial = raw();
   const left = {

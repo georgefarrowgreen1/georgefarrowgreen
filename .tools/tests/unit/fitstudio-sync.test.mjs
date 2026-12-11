@@ -46,13 +46,14 @@ function inMemoryR2(limit = Infinity) {
 
 const authentication = async req => req.headers.get('Cookie') === '__Host-fit=authorized' ? 'Kate' : null;
 const envOf = options => ({FITTING_USERS: 'Kate:local-test-password', FILES_R2: inMemoryR2(), ...options});
-function ask(env, subpath, {method = 'GET', signed = false, origin, secret, raw, bytes, noOrigin = false} = {}) {
+function ask(env, subpath, {method = 'GET', signed = false, origin, secret, raw, bytes, noOrigin = false, attempt} = {}) {
   const headers = new Headers();
   if (signed) headers.set('Cookie', '__Host-fit=authorized');
   if (secret) headers.set('Authorization', 'Bearer ' + secret);
   if (origin || (signed && method !== 'GET' && !noOrigin)) headers.set('Origin', origin || host.origin);
   if (raw !== undefined) headers.set('Content-Type', 'application/json');
   if (bytes !== undefined) headers.set('Content-Type', 'application/octet-stream');
+  if (attempt) headers.set('X-Fit-Result-Attempt', attempt);
   const request = new Request(new URL('/api/windows-sync/' + subpath, host), {
     method, headers, body: raw === undefined ? bytes : JSON.stringify(raw)
   });
@@ -174,4 +175,129 @@ test('validates uploads, supports pagination and removes pending copies when a d
   assert.equal((await ask(env, 'inbox', {secret:dev.secret})).status, 404);
   assert.deepEqual(await (await ask(env, 'devices', {signed:true})).json(), {devices:[]});
   assert.equal(env.FILES_R2.objects.size, 1);
+});
+
+test('selects one authenticated main PC and holds new transfers while it is disconnected', async () => {
+  const env = envOf(), old = device(), main = device(), unregistered = device();
+  const credentials = secret => ({method:'PUT', secret});
+  const devices = async () => (await ask(env, 'devices', {signed:true})).json();
+  assert.equal((await ask(env, 'main', {method:'PUT', signed:true})).status, 401);
+  assert.equal((await ask(env, 'main', credentials(unregistered.secret))).status, 404);
+  assert.equal((await pair(env, old)).status, 200);
+  assert.equal((await pair(env, main, bobKey)).status, 200);
+  assert.equal((await devices()).devices.length, 2);
+
+  const bytes = new Uint8Array(32).fill(1);
+  const oldTransfer = pathFor(old, 'fit-early', '1', 'job');
+  assert.equal((await upload(env, oldTransfer + '/0', {bytes})).status, 200);
+  assert.equal((await ask(env, 'main', credentials(main.secret))).status, 200);
+  const mainList = await devices();
+  assert.deepEqual(mainList.devices, [{id:main.id, publicKey:bobKey}]);
+  assert.equal(mainList.main.id, main.id);
+  assert.ok(Number.isFinite(mainList.main.lastSeen));
+  assert.deepEqual(await (await ask(env, 'inbox', {secret:main.secret})).json(), {items:[],main:true});
+  assert.deepEqual(await (await ask(env, 'inbox', {secret:old.secret})).json(), {items:[]});
+  assert.ok((await devices()).main.lastSeen >= mainList.main.lastSeen);
+
+  assert.equal((await upload(env, pathFor(old, 'fit-new', '1', 'job')+'/0', {bytes})).status, 409);
+  assert.equal((await upload(env, oldTransfer + '/1', {bytes})).status, 200);
+  assert.equal((await ask(env, 'main', {method:'DELETE', secret:old.secret})).status, 200);
+  assert.equal((await devices()).main.id, main.id);
+  assert.equal((await ask(env, 'devices', {method:'DELETE', secret:main.secret})).status, 200);
+  assert.deepEqual(await devices(), {devices:[],main:null,mainRequired:true});
+  assert.equal((await upload(env, pathFor(old, 'fit-newer', '1', 'job')+'/0', {bytes})).status, 409);
+  assert.equal((await ask(env, 'main', credentials(old.secret))).status, 200);
+  assert.equal((await devices()).main.id, old.id);
+});
+
+test('recovers staged parts and publishes a resumable encrypted reply before clearing an upload', async () => {
+  const env = envOf({FILES_R2:inMemoryR2(1)}), main = device(), other = device();
+  const route = pathFor(main,'fit_1','42','job');
+  const reply = route.replace(/^transfer\//,'result/');
+  const getStatus = async () => (await ask(env, route+'/status', {signed:true})).json();
+  const publish = (path, attempt, fields) => ask(env, reply+path, {method:'PUT',secret:main.secret,attempt,...fields});
+  const attempt = 'a'.repeat(32), another = 'b'.repeat(32);
+  const bytes = new Uint8Array(32).fill(12), encrypted = new Uint8Array(33).fill(68);
+  const original = {count:2,wrappedKey:Buffer.alloc(256,7).toString('base64url')};
+  const result = {outcome:'stored',version:'rev-f4',count:1};
+  assert.equal((await pair(env, main)).status, 200);
+  assert.equal((await pair(env, other)).status, 200);
+  assert.equal((await ask(env, 'main', {method:'PUT',secret:main.secret})).status, 200);
+  assert.equal((await ask(env, route+'/status')).status, 401);
+  assert.equal((await publish('/0', attempt, {bytes:encrypted})).status, 404);
+  assert.equal((await upload(env, route+'/1', {bytes})).status, 200);
+  assert.deepEqual(await getStatus(), {parts:[1],queued:false,result:null,head:null});
+  assert.equal((await upload(env, route+'/0', {bytes})).status, 200);
+  assert.equal((await upload(env, route+'/manifest', {raw:original})).status, 200);
+  assert.deepEqual(await getStatus(), {parts:[0,1],queued:true,result:null,head:null});
+  assert.equal((await ask(env, route+'/status', {signed:true,method:'DELETE'})).status, 409);
+  assert.equal((await ask(env, reply+'/0', {method:'PUT',secret:other.secret,attempt,bytes:encrypted})).status, 404);
+  assert.equal((await publish('/0', 'invalid', {bytes:encrypted})).status, 400);
+  assert.equal((await publish('/manifest', attempt, {raw:result})).status, 409);
+  assert.equal((await publish('/0', another, {bytes})).status, 200);
+  assert.equal((await publish('/0', attempt, {bytes:encrypted})).status, 200);
+  assert.equal((await ask(env, reply+'/0', {signed:true})).status, 404);
+  assert.equal((await publish('/manifest', attempt, {raw:result})).status, 200);
+  assert.deepEqual(await getStatus(), {parts:[],queued:false,result,head:null});
+  assert.deepEqual(await (await ask(env, 'inbox',{secret:main.secret})).json(), {items:[],main:true});
+  assert.equal((await ask(env, route+'/0', {secret:main.secret})).status, 404);
+  assert.equal((await ask(env, reply+'/0')).status, 401);
+  assert.deepEqual(new Uint8Array(await (await ask(env, reply+'/0', {signed:true})).arrayBuffer()), encrypted);
+  assert.equal([...env.FILES_R2.objects.keys()].some(key => key.includes('/'+another+'/')), false);
+  const duplicate = await publish('/manifest', another, {raw:{outcome:'removed',count:0,version:null}});
+  assert.deepEqual((await duplicate.json()).result, result);
+  assert.equal((await upload(env, route+'/0', {bytes})).status, 200);
+  assert.deepEqual(await getStatus(), {parts:[],queued:false,result,head:null});
+
+  const head = 'head/'+main.id+'/fit_1';
+  const headPut = (version,backup) => ask(env, head, {method:'PUT',secret:main.secret,raw:{version,backup}});
+  assert.equal((await headPut('rev-f4',false)).status, 200);
+  assert.equal((await headPut('rev-f4',true)).status, 200);
+  assert.equal((await headPut('rev-f4',false)).status, 200);
+  assert.equal((await headPut('../bad',false)).status, 400);
+  assert.deepEqual((await getStatus()).head, {version:'rev-f4',backup:true});
+  assert.deepEqual(await (await ask(env, 'heads/'+main.id, {signed:true})).json(), {
+    items:[{fitId:'fit_1',version:'rev-f4',backup:true}]
+  });
+
+  assert.equal((await ask(env, reply+'/manifest', {method:'DELETE',signed:true,origin:'https://example.com'})).status, 403);
+  assert.equal((await ask(env, reply+'/manifest', {method:'DELETE',signed:true})).status, 200);
+  assert.equal((await ask(env, reply+'/0', {signed:true})).status, 404);
+  assert.deepEqual((await getStatus()).result, {...result,count:0});
+  assert.equal((await publish('/manifest', attempt, {raw:result})).status, 200);
+  assert.deepEqual((await getStatus()).result, {...result,count:0});
+  assert.equal([...env.FILES_R2.objects.keys()].some(key => /\/(inbox|chunks|results)\//.test(key)), false);
+});
+
+test('selects one winner during concurrent main PC changes and preserves the old destination’s receipts', async () => {
+  const env = envOf(), left = device(), right = device();
+  await Promise.all([pair(env,left),pair(env,right)]);
+  const promote = dev => ask(env,'main',{method:'PUT',secret:dev.secret});
+  const bucket = env.FILES_R2, head = bucket.head.bind(bucket);
+  let count = 0, release;
+  const simultaneous = new Promise(resolve => { release = resolve; });
+  bucket.head = async key => {
+    const before = await head(key);
+    if (key.endsWith('/main') && count < 2) {
+      if (++count === 2) release();
+      await simultaneous;
+    }
+    return before;
+  };
+  const race = await Promise.all([promote(left),promote(right)]);
+  assert.deepEqual(race.map(response => response.status).sort(), [200,409]);
+  const [winner,challenger] = race[0].ok ? [left,right] : [right,left];
+  const route = pathFor(winner,'fit-old','1','still-queued');
+  const reply = route.replace(/^transfer\//,'result/');
+  const bytes = new Uint8Array(32).fill(7), attempt = 'c'.repeat(32);
+  await upload(env,route+'/0',{bytes});
+  await upload(env,route+'/manifest',{raw:{count:1,wrappedKey:Buffer.alloc(256,7).toString('base64url')}});
+  const result = {outcome:'retry-full', count:0, version:null};
+  assert.equal((await ask(env, reply+'/manifest', {method:'PUT',secret:winner.secret,attempt,raw:result})).status, 200);
+  assert.equal((await promote(challenger)).status, 200);
+  assert.equal((await ask(env, 'heads/'+winner.id, {signed:true})).status, 404);
+  assert.equal((await ask(env, 'heads/'+challenger.id, {signed:true})).status, 200);
+  assert.equal((await ask(env, 'head/'+winner.id+'/fit-old', {method:'PUT',secret:winner.secret,raw:{version:'rev-old',backup:true}})).status, 409);
+  assert.equal((await ask(env, route+'/status', {method:'DELETE',signed:true})).status, 200);
+  assert.deepEqual((await (await ask(env, route+'/status',{signed:true})).json()).result, result);
 });

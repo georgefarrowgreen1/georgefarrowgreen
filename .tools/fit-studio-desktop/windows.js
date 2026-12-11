@@ -1,7 +1,7 @@
 'use strict';
 
-// Runs only in the installed app. The fit records live in the same IndexedDB
-// store as desktop edits, under a separate ID so a sync never replaces a draft.
+// Runs only in the installed app. A main PC merges web changes into shared fits.
+// Legacy transfers still maintain a local web copy.
 (() => {
   const desktop = window.fitStudioDesktop;
   const card = $('#drive-card');
@@ -29,6 +29,9 @@
   let changingWeb = false;
   let webGeneration = 0;
   let inboxCursor;
+  let bridgeHeadsScanned = false;
+  let bridgeHeadTimer;
+  const bridgeHeads = new Set(), sentBridgeHeads = new Map();
   let quickPairCheckUntil = 0;
   let changingFolder = false;
   let restoringBackup = false;
@@ -49,6 +52,7 @@
     `;
     const webActions = `
       <button type="button" class="btn sm ghost" data-act="windows-web">Open web app</button>
+      <button type="button" class="btn sm" data-act="windows-main-pc" hidden>Make this the main PC</button>
       <button type="button" class="btn sm ghost" data-act="windows-unlink" hidden>Disconnect web sync</button>
     `;
     const drive = `
@@ -95,7 +99,7 @@
       ${driveStatus}${updates}
     </section>`;
     const note = $('#fits-note');
-    if (note) note.textContent = 'Fits and reports are stored on this PC. Editing a web fit creates a separate Windows fit.';
+    if (note) note.textContent = 'Fits and reports are stored on this PC.';
   }
 
   function showUpdate(update) {
@@ -161,14 +165,16 @@
     const connect = $('[data-act="windows-connect"]', card);
     const webSync = $('[data-act="windows-web-sync"]', card);
     const unlink = $('[data-act="windows-unlink"]', card);
+    const main = $('[data-act="windows-main-pc"]', card);
     const code = pairing && web.code ? ` Check that the code matches ${web.code}.` : '';
     const source = $('#windows-library-source', card);
     source.textContent = supportsWebSync
-      ? connected ? 'Fits sync from the signed-in web app, including while Fit Studio is in the system tray.'
+      ? connected ? web.main ? 'This PC receives web fits and shares them through Studio Sync when connected.' :
+        'This PC is paired. Choose the main PC to bring web and Windows edits into one fit.'
         : pairing ? 'Finish connecting in your browser to start syncing fits.' + code
           : 'Connect this PC to receive fits automatically from the signed-in web app.'
       : 'Use a Drive folder or a backup to copy your web fits to this PC.';
-    source.hidden = library && (connected || !ready);
+    source.hidden = !ready;
     $('#windows-drive-source', card).textContent = linked
       ? `Syncing from ${info.name}`
       : 'Choose the studio’s Pedal Revolution – Fits folder from Google Drive for desktop, or import a Fit Studio backup.';
@@ -177,6 +183,9 @@
     connect.hidden = !supportsWebSync || connected;
     webSync.hidden = !supportsWebSync || !connected;
     unlink.hidden = !supportsWebSync || web.status === 'disconnected' || typeof desktop.disconnectSync !== 'function';
+    main.hidden = !connected || typeof desktop.setMainSync !== 'function';
+    main.disabled = changingWeb;
+    main.textContent = web.main ? 'Remove main PC role' : 'Make this the main PC';
     connect.setAttribute('aria-disabled', String(!ready || changingWeb));
     const webBusy = String(syncingWeb || changingWeb || restoringBackup);
     webSync.setAttribute('aria-disabled', webBusy);
@@ -254,6 +263,7 @@
     const id = webID(fit.id);
     const old = await dbGet(id);
     if (old?.desktopRemoved && !backup) return {id, removed:true};
+    if (old?.webBridge?.id) return {id, deferred:fit.updated > (old.webBridge.sourceUpdated || 0)};
 
     // An older browser or folder can provide photos still missing from a newer
     // fit. Use its bytes for matching photo IDs and keep the latest measurements.
@@ -350,6 +360,7 @@
     let changed = 0;
     let failed = 0;
     let waiting = 0;
+    let held = 0, reviews = 0;
     try {
       // Continue past failed transfers so one incomplete fit cannot block later
       // fits. Keep the next cursor for the following check when the inbox is large.
@@ -357,7 +368,9 @@
         const inbox = await desktop.syncInbox(inboxCursor);
         if (generation !== webGeneration) return;
         webOffline = false;
-        web = {status:inbox.status, code:inbox.status === 'pending' ? inbox.code || web.code : undefined};
+        const wasMain = web.main;
+        web = {status:inbox.status, main:inbox.main === true, code:inbox.status === 'pending' ? inbox.code || web.code : undefined};
+        if (wasMain !== web.main){ bridgeHeadsScanned = false; sentBridgeHeads.clear(); }
         inboxCursor = inbox.cursor || undefined;
         if (web.status !== 'connected') {
           status('', false, 'web');
@@ -368,8 +381,18 @@
           if (generation !== webGeneration) return;
           try {
             const fit = await desktop.receiveSyncedFit(item);
+            if (fit.bridge === 2){
+              const outcome = await serializeWrite(() => generation === webGeneration && web.main ? receiveBridgeFit(item,fit) : null);
+              if (!outcome){ held++; continue; }
+              if (generation !== webGeneration) return;
+              await desktop.finishSyncedFit(item,outcome);
+              changed += Number(Boolean(outcome.changed));
+              reviews += Number(outcome.outcome === 'conflict');
+              continue;
+            }
             const kept = await serializeWrite(() => generation === webGeneration ? keepFit(fit) : null);
             if (!kept) return;
+            if (kept.deferred){ held++; continue; }
             changed += Number(Boolean(kept.changed));
             waiting += kept.missing || 0;
             if (generation !== webGeneration) return;
@@ -381,14 +404,56 @@
         if (!inboxCursor) break;
       }
       if (generation !== webGeneration) return;
+      if (web.main) await sendBridgeHeads(generation);
       const parts = [`Last checked at ${hhmm(new Date())}`];
       if (changed) parts.unshift(`${changed} web ${changed === 1 ? 'fit' : 'fits'} synced`);
       if (waiting) parts.push(`${waiting} ${waiting === 1 ? 'photo is' : 'photos are'} still missing from the web copies`);
       if (failed) parts.push(`Will retry ${failed} ${failed === 1 ? 'transfer' : 'transfers'}`);
+      if (held) parts.push(`${held} ${held === 1 ? 'transfer is' : 'transfers are'} waiting for the fit to be available`);
+      if (reviews) parts.push(`${reviews} ${reviews === 1 ? 'fit needs' : 'fits need'} review in the browser`);
       status(parts.join(' · '), Boolean(failed), 'web');
     } finally {
       if (changed) await redrawFits();
     }
+  }
+
+  async function sendBridgeHeads(generation){
+    if (typeof desktop.publishSyncHead !== 'function') return;
+    if (!bridgeHeadsScanned){
+      await scanFits(fit => { if (fit.webBridge?.id) bridgeHeads.add(fit.id); });
+      bridgeHeadsScanned = true;
+    }
+    for (const id of [...bridgeHeads].slice(0,50)){
+      if (generation !== webGeneration || !web.main) return;
+      const fit = await dbGetMeta(id);
+      if (!fit?.webBridge?.id){ bridgeHeads.delete(id); continue; }
+      const source = fit.webBridge.id;
+      const head = {version:await bridgeDigest(fit.studioDeleted || fit.desktopRemoved
+        ? {id:source,removed:true} : bridgeSnapshot(fit,source,true)),
+      backup:!!(fit.studioSync?.revision && !fit.studioSync.pending && fit.studioSync.workspace === STUDIO_WORKSPACE)};
+      const stamp = `${head.version}:${head.backup}`;
+      if (sentBridgeHeads.get(id) !== stamp){
+        await desktop.publishSyncHead(source,head);
+        sentBridgeHeads.set(id,stamp);
+      }
+      const latest = await dbGetMeta(id);
+      if (latest?._localRevision === fit._localRevision) bridgeHeads.delete(id);
+    }
+  }
+
+  async function changeMainPC(){
+    if (!ready || changingWeb || web.status !== 'connected' || typeof desktop.setMainSync !== 'function') return;
+    changingWeb = true;
+    webGeneration++; inboxCursor = undefined; updateControls();
+    try {
+      web = await desktop.setMainSync(!web.main);
+      bridgeHeadsScanned = false;
+      sentBridgeHeads.clear();
+      status(web.main ? 'This PC is the main destination for web fits.' : 'Choose a main PC to resume web uploads.',false,'web');
+    } catch (_) {
+      status('The main PC setting could not be changed. Try again.',true,'web');
+    } finally { changingWeb = false; updateControls(); }
+    void syncWeb();
   }
 
   async function syncWeb(force = false) {
@@ -552,6 +617,7 @@
     if (act === 'windows-sync') void syncFolder(true);
     if (act === 'windows-import') $('#windows-backup', card).click();
     if (act === 'windows-web') desktop.openWeb().catch(() => status('The web app could not be opened.', true));
+    if (act === 'windows-main-pc') void changeMainPC();
     if (act === 'windows-disconnect') void changeFolder(false);
     if (act === 'windows-update') {
       const action = button.dataset.restart ? desktop.restartForUpdate() : desktop.checkForUpdate().then(showUpdate);
@@ -610,6 +676,19 @@
   document.addEventListener('fit-desktop-library', () => {
     updateControls();
     void syncWeb();
+  });
+  document.addEventListener('fit-studio-workspace-write', event => {
+    if (!event.detail.webFit) return;
+    bridgeHeads.add(event.detail.id);
+    if (!web.main) return;
+    clearTimeout(bridgeHeadTimer);
+    bridgeHeadTimer = setTimeout(() => void syncWeb(),1500);
+  });
+  document.addEventListener('focusout', event => {
+    if (web.main && event.target.matches('#main :is(input, textarea, select)')){
+      clearTimeout(bridgeHeadTimer);
+      bridgeHeadTimer = setTimeout(() => void syncWeb(),1500);
+    }
   });
   document.addEventListener('fit-desktop-ready', async () => {
     desktop.updateInfo?.().then(showUpdate).catch(() => {});
