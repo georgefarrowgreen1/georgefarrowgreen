@@ -255,3 +255,11 @@
 }
 
 .m-chats .ch-file-download{display:flex;align-items:center;gap:12px;min-height:52px;max-width:100%;padding:14px 18px;border-radius:20px;border:1px solid var(--ifl-line);background:var(--ifl-surface-2);color:inherit;font:inherit;text-align:start}.m-chats .ch-file-download .ifl-glyph{flex:none;width:24px;height:24px}.m-chats .ch-file-download span{overflow-wrap:anywhere;min-width:0}
+
+.m-chats .ch-b { overflow-wrap: anywhere; line-height: 1.43; }
+.m-chats .ch-b a { text-underline-offset: .18em; }
+.m-chats :is(.ch-stamp,.ch-meta,.ch-status) { font-variant-numeric: tabular-nums; font-size: 12px; }
+.m-chats .ch-composer .ch-input { scroll-padding-block: 8px; caret-color: var(--acc-ink); }
+.m-chats .ch-row:focus-visible, .m-chats .ch-composer button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+@media (min-width: 860px) { .m-chats .ch-m .ch-b { max-width: min(76%,68ch); } }
+@media (hover:hover) { .m-chats .ch-row:hover { background-color: var(--ifl-surface-2); } }

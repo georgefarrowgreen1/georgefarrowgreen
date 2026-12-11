@@ -1209,8 +1209,8 @@ const IFL = (() => {
 // ==== end of InFlite's menu ====
 
 // (Markets's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "2.46.10";
-const NEWS = "Markets keeps known cost basis and realised gains when some trade prices are missing.";
+const BUILD = "2.47.1";
+const NEWS = "Use the arrow keys to inspect portfolio values across a chart.";
 const INDICES = ["^FTSE", "^GSPC", "BTC-USD"];
 const INDEX_NAMES = { "^FTSE": "FTSE 100", "^GSPC": "S&P 500", "BTC-USD": "Bitcoin", "^IXIC": "Nasdaq" };
 // each exchange's market, to say how a holding did against it (the two the app has prices for anyway)
@@ -1790,7 +1790,7 @@ function portfolioBox() {
     const t = raw.s.T[k] * 1000, r = raw.r;
     const when = r === "1d" ? new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : r === "5d" ? new Date(t).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" }) : new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
     return { x: (raw.pts[k][0] / 390) * w, y: raw.pts[k][1], label: `${money(raw.s.vals[k], "GBP", 0)} · ${when}` };
-  });
+  }, () => chart.raw?.pts);
   seg.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-r]");
     if (!b || b.getAttribute("aria-pressed") === "true") return;

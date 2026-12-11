@@ -150,7 +150,7 @@ export function openDay(ctx, key) {
       handle.el.scrollTop = 0;
     }
     // One navigation pair in the sheet's sticky actions, visible beside every
-    // chart. The dialog itself scrolls; a new day starts at its summary.
+    // chart. The body scrolls and a new day starts at its summary.
     const oldStep = handle.el.querySelector(".wx-day-step");
     if (oldStep) oldStep.replaceWith(step); else handle.el.append(step);
     if (act) {

@@ -141,7 +141,9 @@ async function dayAt(env, place, href, settings, t, memo, purpose, userId = null
   const hours = { label: evening ? `Tomorrow in ${place.name}` : "Next four hours", wet: list.some((h) => h.pop >= 20), list };
   // (Today First's day, asked for with v=2: the rain on the card, with its heaviest hour; and, held apart for the day's
   // cards (functions/_todayday.js), tomorrow's 07:00 and the temperatures as Weather's settings say them)
-  const forV2 = v2 ? { rain: rainCard(wx, now, offset) } : {};
+  const forV2 = v2 ? { rain: rainCard(wx, now, offset),
+    ...(Number.isFinite(d?.sunset) && from.every(h => Number.isFinite(h.pop))
+      ? { sunset: realOf(d.sunset, tz, offset) } : {}) } : {};
   const card = withSend({
     state: "ok",
     place,

@@ -78,13 +78,15 @@ export function spark(vals, w, h, base = null) {
 
 // Read along a chart: the line under the finger, a dot on it and what it says there. at(x) → { x, y, label } for a place
 // across the box (in its own pixels), or null
-export function scrubber(box, at) {
+export function scrubber(box, at, samples) {
   const line = document.createElement("i"), dot = document.createElement("i"), tip = document.createElement("span");
   line.className = "scrub-line"; dot.className = "scrub-dot"; tip.className = "scrub-tip num";
   box.append(line, dot, tip);
   let on = false;
   const show = (e) => {
-    const r = box.getBoundingClientRect(), got = at(Math.max(0, Math.min(r.width, e.clientX - r.left)), r.width);
+    const r = box.getBoundingClientRect();
+    if (!r.width) return;
+    const got = at(Math.max(0, Math.min(r.width, e.clientX - r.left)), r.width);
     if (!got) return;
     if (!on) { on = true; box.classList.add("scrubbing"); }
     line.style.transform = `translateX(${got.x}px)`;
@@ -97,6 +99,27 @@ export function scrubber(box, at) {
   const end = () => { on = false; box.classList.remove("scrubbing"); };
   box.addEventListener("pointerdown", (e) => { show(e); if (e.pointerType !== "mouse") box.setPointerCapture?.(e.pointerId); });
   box.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" || on) show(e); });
+  if (samples) {
+    let cursor=-1;
+    box.tabIndex=0;
+    box.setAttribute("role","group");
+    box.setAttribute("aria-label","Portfolio history. Use left and right arrows to inspect values.");
+    tip.setAttribute("role","status");
+    box.addEventListener("blur",()=>{ cursor=-1; end(); });
+    box.addEventListener("keydown",e=>{
+      if(e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.target!==box) return;
+      const points=samples();
+      if(!points?.length || !["Home","End","ArrowLeft","ArrowRight"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const last=points.length-1;
+      if(e.key==="Home" || e.key==="End") cursor=e.key==="Home"?0:last;
+      else if(cursor<0) cursor=e.key==="ArrowLeft"?last:0;
+      else cursor=Math.min(last,Math.max(0,cursor+(e.key==="ArrowRight"?1:-1)));
+      const r=box.getBoundingClientRect();
+      show({clientX:r.left+points[cursor][0]*r.width/390});
+    });
+  }
   box.addEventListener("pointerleave", end);
   box.addEventListener("pointerup", (e) => { if (e.pointerType !== "mouse") end(); });
   box.addEventListener("pointercancel", end);

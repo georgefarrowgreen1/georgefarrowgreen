@@ -256,7 +256,7 @@ test('the sheet’s rows: by day (Today, Yesterday, Earlier), data as text only,
   assert.ok(!box.outerHTML.includes('<img src=x'), 'never markup');
   assert.equal(rows[0].querySelector('.ifl-nt-b'), null, 'no body: no line for it');
   assert.equal(rows[3].querySelector('.ifl-nt-b').textContent, 'Take a coat');
-  assert.equal(rows[0].querySelector('.ifl-nt-x').getAttribute('aria-label'), 'Clear');
+  assert.equal(rows[0].querySelector('.ifl-nt-x').getAttribute('aria-label'), 'Clear TSCO up 4%');
   assert.equal(rows[0].querySelector('img.ifl-appic').dataset.app, 'markets');
   // (the unseen: a dot, and said; a stack with one unseen among it has it too)
   assert.deepEqual(rows.map((r) => r.dataset.fresh || ''), ['1', '1', '', '', '', '']);
