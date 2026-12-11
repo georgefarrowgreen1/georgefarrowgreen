@@ -60,11 +60,11 @@ jobs:
           if (!fs.existsSync(legacy)) fs.symlinkSync(bundled, legacy);
           assert.equal(fs.realpathSync(legacy), fs.realpathSync(bundled));
           NODE
-      - name: Fit Studio attachment storage in Chromium and WebKit
+      - name: Fit Studio storage and main PC sync in Chromium and WebKit
         working-directory: georgefarrowgreen
         run: |
-          node --test .tools/tests/fitting-storage.test.cjs
-          FITTING_BROWSER=webkit node --test .tools/tests/fitting-storage.test.cjs
+          node --test --test-concurrency=1 .tools/tests/fitting-storage.test.cjs .tools/tests/fitting-main-outbox.test.cjs .tools/tests/fitting-main-sync.test.cjs
+          FITTING_BROWSER=webkit node --test --test-concurrency=1 .tools/tests/fitting-storage.test.cjs .tools/tests/fitting-main-outbox.test.cjs .tools/tests/fitting-main-sync.test.cjs
       - name: Fitness calendar, route checkpoints, workout review and time trial pacing
         working-directory: georgefarrowgreen
         run: |

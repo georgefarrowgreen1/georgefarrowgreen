@@ -2,7 +2,7 @@
 
 const {constants: bufferLimits} = require('node:buffer');
 const {
-  constants: cryptoConstants, createDecipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPair,
+  constants: cryptoConstants, createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPair,
   privateDecrypt, randomBytes
 } = require('node:crypto');
 const {readFile, rename, rm, writeFile} = require('node:fs/promises');
@@ -20,8 +20,14 @@ const CURSOR_LIMIT = 8192;
 const ACCOUNT_KEY = /^[a-f\d]{64}$/;
 const RELAY_ID = /^[a-z\d_-]{1,96}$/i;
 const REVISION = /^(?:0|[1-9]\d{0,15})$/;
+const HEAD_VERSION = /^[a-f\d]{32}$/;
+const ASSET_ID = /^(image\/(?:jpeg|png|webp)|application\/pdf):[a-f\d]{64}$/;
+const PULL_ASSET_LIMIT = 4096;
+const RESULT_OUTCOMES = new Set(['stored', 'retry-full', 'conflict', 'removed']);
 const SYNC_OFFLINE = 'The web sync service is unavailable. Try again when this PC is online.';
 const INVALID_TRANSFER = 'The synced fit could not be verified.';
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isAsset = value => typeof value === 'string' && ASSET_ID.test(value);
 
 function pairing(secret, privateKey, connected) {
   if (typeof secret !== 'string' || !ACCOUNT_KEY.test(secret) || typeof privateKey !== 'string') return null;
@@ -55,6 +61,100 @@ function manifest(value) {
 const suffix = item => `${item.fitId}/${item.revision}/${item.transferId}`;
 const abort = response => response.body?.cancel().catch(() => {});
 
+function transferKey(device, item) {
+  let key;
+  try {
+    key = privateDecrypt({
+      key: device.key, padding: cryptoConstants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256'
+    }, Buffer.from(item.wrappedKey, 'base64url'));
+    if (key.length !== 32) throw new Error(INVALID_TRANSFER);
+    return key;
+  } catch {
+    key?.fill(0);
+    throw new Error(INVALID_TRANSFER);
+  }
+}
+
+function bridgeFit(raw, expectedID) {
+  if (raw?.id !== expectedID || !Array.isArray(raw.photos)) throw new Error(INVALID_TRANSFER);
+  const fit = validateBackupFit(raw);
+  if (fit.photos.length !== raw.photos.length) throw new Error(INVALID_TRANSFER);
+  const photos = new Map(raw.photos.filter(isObject).map(photo => [photo.id, photo]));
+  for (const photo of fit.photos) {
+    const id = photos.get(photo.id)?.assetId;
+    if (id == null) continue;
+    if (!isAsset(id) || !id.startsWith('image/')) throw new Error(INVALID_TRANSFER);
+    delete photo.src;
+    photo.assetId = id;
+  }
+  const products = Array.isArray(raw.products) ? raw.products.filter(isObject) : [];
+  for (const [index, product] of fit.products.entries()) {
+    const id = products[index]?.id;
+    if (typeof id === 'string' && RELAY_ID.test(id)) product.id = id;
+  }
+  if (raw.desktopReport != null) {
+    const {name, assetId} = raw.desktopReport;
+    if (typeof name !== 'string' || name.length > 255 || !/\.pdf$/i.test(name) || /[<>:"/\\|?*\x00-\x1f]/.test(name) ||
+        !isAsset(assetId) || !assetId.startsWith('application/pdf:')) throw new Error(INVALID_TRANSFER);
+    fit.desktopReport = {name, assetId};
+  }
+  return fit;
+}
+
+function mediaHeaderOK(id, body) {
+  const type = id.slice(0, id.indexOf(':'));
+  const prefix = `data:${type};base64,`;
+  const limit = (type === 'application/pdf' ? 64 : 12) * 1024 * 1024;
+  if (typeof body !== 'string' || !body.startsWith(prefix) || body.length > prefix.length + Math.ceil(limit / 3) * 4) return false;
+  // The fit store verifies the full digest before a durable save.
+  const start = prefix.length;
+  const head = Buffer.from(body.slice(start, start + 16), 'base64');
+  if (type === 'application/pdf') return head.toString('ascii', 0, 5) === '%PDF-';
+  if (type === 'image/jpeg') return head.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
+  if (type === 'image/png') return head.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  return head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WEBP';
+}
+
+function bridgeTransfer(packet, item) {
+  if (Object.hasOwn(packet, 'pull')) {
+    if (packet.pull !== true || Object.keys(packet).length !== 3 || !Array.isArray(packet.known) ||
+        packet.known.length > PULL_ASSET_LIMIT || !packet.known.every(isAsset)) throw new Error(INVALID_TRANSFER);
+    return {bridge: 2, pull: true, known: [...new Set(packet.known)]};
+  }
+  if (!isObject(packet.media) || !Array.isArray(packet.known) || !packet.known.every(isAsset)) throw new Error(INVALID_TRANSFER);
+  const fit = bridgeFit(packet.fit, item.fitId);
+  if (String(fit.updated) !== item.revision) throw new Error(INVALID_TRANSFER);
+  const base = packet.base == null ? null : bridgeFit(packet.base, item.fitId);
+  const referenced = new Set([fit, base].filter(Boolean).flatMap(record => [
+    record.desktopReport?.assetId, ...record.photos.map(photo => photo.assetId)
+  ].filter(Boolean)));
+  const media = Object.fromEntries(Object.entries(packet.media).map(([id, body]) => {
+    if (!referenced.has(id) || !mediaHeaderOK(id, body)) throw new Error(INVALID_TRANSFER);
+    return [id, body];
+  }));
+  if (packet.delta === true && !base) throw new Error(INVALID_TRANSFER);
+  return {bridge: 2, fit, base, media, known: [...new Set(packet.known)], ...(packet.delta === true ? {delta:true} : {})};
+}
+
+function receiptData(value) {
+  const {outcome, version, payload} = value || {};
+  if (!RESULT_OUTCOMES.has(outcome) || (outcome === 'retry-full' ? version != null :
+    typeof version !== 'string' || !HEAD_VERSION.test(version))) throw new Error(INVALID_TRANSFER);
+  if (payload != null && (!isObject(payload) || payload.bridge !== 2)) throw new Error(INVALID_TRANSFER);
+  if (['stored', 'conflict'].includes(outcome) !== (payload != null)) throw new Error(INVALID_TRANSFER);
+  const data = Buffer.from(payload == null ? '' : JSON.stringify(payload), 'utf8');
+  const count = Math.ceil(data.length / PART_LIMIT);
+  if (count > 256) throw new Error('The updated fit is too large to send to the browser.');
+  return {data, count, outcome, version: version ?? null};
+}
+
+function encryptedPart(key, aad, data) {
+  const iv = randomBytes(IV_SIZE);
+  const cipher = createCipheriv('aes-256-gcm', key, iv, {authTagLength: TAG_SIZE});
+  cipher.setAAD(Buffer.from(aad, 'utf8'));
+  return Buffer.concat([iv, cipher.update(data), cipher.final(), cipher.getAuthTag()]);
+}
+
 async function bytes(response, limit) {
   if (!response.body || Number(response.headers.get('content-length')) > limit) {
     await abort(response);
@@ -77,6 +177,7 @@ function createNativeSync({file, secureStorage, openExternal, fetch: send = glob
   let loading;
   let actions = Promise.resolve();
   const received = new Map();
+  const headWrites = new Map();
 
   function queue(work) {
     const next = actions.then(work);
@@ -127,16 +228,19 @@ function createNativeSync({file, secureStorage, openExternal, fetch: send = glob
     }
   }
 
-  const info = device => device ? {status: device.connected ? 'connected' : 'pending', code: device.id.slice(0, 8).toUpperCase()} :
+  const info = device => device ? {status: device.connected ? 'connected' : 'pending', code: device.id.slice(0, 8).toUpperCase(),
+    ...(device.connected && device.main ? {main: true} : {})} :
     {status: 'disconnected'};
 
-  function request(device, route, method = 'GET') {
+  function request(device, route, method = 'GET', {body, headers} = {}) {
     const url = new URL(route, API);
     return send(url.href, {
-      method, headers: {Authorization: 'Bearer ' + device.secret},
+      method, body, headers: {...headers, Authorization: 'Bearer ' + device.secret},
       credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000)
     }).catch(() => { throw new Error(SYNC_OFFLINE); });
   }
+
+  const jsonBody = (value, headers) => ({body: JSON.stringify(value), headers: {...headers, 'Content-Type': 'application/json'}});
 
   async function setConnected(device, connected) {
     return queue(async () => {
@@ -144,7 +248,10 @@ function createNativeSync({file, secureStorage, openExternal, fetch: send = glob
       if (device.connected !== connected) {
         await save(device, connected);
         device.connected = connected;
-        if (!connected) received.clear();
+        if (!connected) {
+          device.main = false;
+          received.clear();
+        }
       }
       return true;
     });
@@ -158,6 +265,7 @@ function createNativeSync({file, secureStorage, openExternal, fetch: send = glob
       if (typeof cursor !== 'string' || !cursor.length || cursor.length > CURSOR_LIMIT) throw new Error(INVALID_TRANSFER);
       query.set('cursor', cursor);
     }
+    const mainChanges = device.mainChanges;
     const response = await request(device, query.size ? 'inbox?' + query : 'inbox');
     if (response.status === 404) {
       await abort(response);
@@ -175,10 +283,12 @@ function createNativeSync({file, secureStorage, openExternal, fetch: send = glob
       throw new Error(INVALID_TRANSFER);
     }
     if (!packet || !Array.isArray(packet.items) || packet.items.length > 256 ||
+        (packet.main !== undefined && typeof packet.main !== 'boolean') ||
         (packet.cursor != null && (typeof packet.cursor !== 'string' || !packet.cursor.length || packet.cursor.length > CURSOR_LIMIT))) {
       throw new Error(INVALID_TRANSFER);
     }
     if (!await setConnected(device, true)) return {...info(stored), items: []};
+    if (mainChanges === device.mainChanges) device.main = packet.main === true;
     const result = {...info(device), items: packet.items.map(manifest)};
     if (packet.cursor) result.cursor = packet.cursor;
     return result;
@@ -188,16 +298,7 @@ function createNativeSync({file, secureStorage, openExternal, fetch: send = glob
     const item = manifest(value);
     const device = await current();
     if (!device?.connected) throw new Error('Approve this PC in the web app to sync fits.');
-    let key;
-    try {
-      key = privateDecrypt({
-        key: device.key, padding: cryptoConstants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256'
-      }, Buffer.from(item.wrappedKey, 'base64url'));
-      if (key.length !== 32) throw new Error(INVALID_TRANSFER);
-    } catch {
-      key?.fill(0);
-      throw new Error(INVALID_TRANSFER);
-    }
+    const key = transferKey(device, item);
     const decoder = new TextDecoder('utf-8', {fatal: true});
     const fragments = [];
     let length = 0;
@@ -229,9 +330,11 @@ function createNativeSync({file, secureStorage, openExternal, fetch: send = glob
       if (stored !== device) throw new Error('The Windows sync connection has changed.');
       try {
         fragments.push(decoder.decode());
-        const fit = validateBackupFit(JSON.parse(fragments.join('')));
-        if (fit.id !== item.fitId || String(fit.updated) !== item.revision) throw new Error(INVALID_TRANSFER);
-        received.set(suffix(item), device);
+        const packet = JSON.parse(fragments.join(''));
+        const bridge = packet?.bridge === 2;
+        const fit = bridge ? bridgeTransfer(packet, item) : validateBackupFit(packet);
+        if (!bridge && (fit.id !== item.fitId || String(fit.updated) !== item.revision)) throw new Error(INVALID_TRANSFER);
+        received.set(suffix(item), {device, item, bridge});
         if (received.size > 512) received.delete(received.keys().next().value);
         return fit;
       } catch {
@@ -242,16 +345,80 @@ function createNativeSync({file, secureStorage, openExternal, fetch: send = glob
     }
   }
 
+  function verified(item, device, bridge) {
+    const transfer = received.get(suffix(item));
+    return transfer?.device === device && transfer.bridge === bridge && transfer.item.wrappedKey === item.wrappedKey &&
+      transfer.item.count === item.count;
+  }
+
   async function acknowledgeSyncedFit(value) {
     const item = manifest(value);
     const device = await current();
     if (!device?.connected) throw new Error('The Windows sync connection has changed.');
     const receipt = suffix(item);
-    if (received.get(receipt) !== device) throw new Error('Receive the fit before acknowledging it.');
+    if (!verified(item, device, false)) throw new Error('Receive the fit before acknowledging it.');
     const response = await request(device, 'transfer/' + device.id + '/' + receipt + '/manifest', 'DELETE');
     await abort(response);
     if (!response.ok && response.status !== 404) throw new Error(SYNC_OFFLINE);
     received.delete(receipt);
+  }
+
+  const setMainSync = enabled => queue(async () => {
+    if (typeof enabled !== 'boolean') throw new TypeError('Choose whether to use this computer as the main PC.');
+    const device = await current();
+    if (!device?.connected) throw new Error('Connect this PC to the web app first.');
+    const response = await request(device, 'main', enabled ? 'PUT' : 'DELETE', enabled ? jsonBody({}) : undefined);
+    await abort(response);
+    if (!response.ok) throw new Error(SYNC_OFFLINE);
+    device.mainChanges = (device.mainChanges || 0) + 1;
+    device.main = enabled;
+    return info(device);
+  });
+
+  async function finishSyncedFit(value, result) {
+    const item = manifest(value);
+    const device = await current();
+    if (!device?.connected || !verified(item, device, true)) throw new Error('Receive the fit before returning a receipt.');
+    if (result?.payload && result.payload.fit?.id !== item.fitId) throw new Error(INVALID_TRANSFER);
+    const {data, count, outcome, version} = receiptData(result);
+    const receipt = suffix(item);
+    const route = `result/${device.id}/${receipt}/`;
+    const headers = {'X-Fit-Result-Attempt': randomBytes(16).toString('hex')};
+    const key = count ? transferKey(device, item) : null;
+    try {
+      for (let index = 0; index < count; index++) {
+        if (stored !== device) throw new Error('The Windows sync connection has changed.');
+        const start = index * PART_LIMIT;
+        const body = encryptedPart(key, `result/${receipt}/${index}`, data.subarray(start, start + PART_LIMIT));
+        const response = await request(device, route + index, 'PUT', {body, headers: {...headers, 'Content-Type': 'application/octet-stream'}});
+        await abort(response);
+        if (!response.ok) throw new Error(SYNC_OFFLINE);
+      }
+      if (stored !== device) throw new Error('The Windows sync connection has changed.');
+      const response = await request(device, route + 'manifest', 'PUT', jsonBody({outcome, count, version}, headers));
+      await abort(response);
+      if (!response.ok) throw new Error(SYNC_OFFLINE);
+      received.delete(receipt);
+    } finally {
+      key?.fill(0);
+    }
+  }
+
+  function publishSyncHead(fitId, head) {
+    if (typeof fitId !== 'string' || !RELAY_ID.test(fitId) || typeof head?.version !== 'string' ||
+        !HEAD_VERSION.test(head.version) || typeof head.backup !== 'boolean' ||
+        (head.deleted !== undefined && typeof head.deleted !== 'boolean')) throw new Error(INVALID_TRANSFER);
+    const {version, backup, deleted} = head;
+    const target = current().catch(() => null);
+    const next = (headWrites.get(fitId) || Promise.resolve()).catch(() => {}).then(async () => {
+      const device = await target;
+      if (!device?.connected || device !== stored) throw new Error('The Windows sync connection has changed.');
+      const response = await request(device, `head/${device.id}/${fitId}`, 'PUT', jsonBody({version, backup, ...(deleted ? {deleted: true} : {})}));
+      await abort(response);
+      if (!response.ok) throw new Error(SYNC_OFFLINE);
+    });
+    headWrites.set(fitId, next);
+    return next.finally(() => { if (headWrites.get(fitId) === next) headWrites.delete(fitId); });
   }
 
   return {
@@ -281,6 +448,9 @@ function createNativeSync({file, secureStorage, openExternal, fetch: send = glob
     syncInbox,
     receiveSyncedFit,
     acknowledgeSyncedFit,
+    setMainSync,
+    finishSyncedFit,
+    publishSyncHead,
     disconnectSync: () => queue(async () => {
       const device = await current();
       if (device) {

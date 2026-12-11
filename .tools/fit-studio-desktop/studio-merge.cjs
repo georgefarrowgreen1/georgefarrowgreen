@@ -54,7 +54,11 @@ function convertFit(raw, binary) {
     const productId = productRecords[index]?.id;
     if (typeof productId === 'string' && ID.test(productId)) product.id = productId;
   });
-  if (raw.desktopArchive === true) {
+  const source = raw.webBridge?.id;
+  if (typeof source === 'string' && ID.test(source) && (id === `web-${source}` ||
+      source.startsWith('pc_') && source === `pc_${createHash('sha256').update(id).digest('hex')}`)) {
+    snapshot.webBridge = {id:source};
+  } else if (raw.desktopArchive === true) {
     snapshot.desktopArchive = true;
     // Older archive rows used `updated` for the web source revision. A Studio
     // download gets its own local save time and must keep that source separate.
@@ -317,7 +321,12 @@ function mergeStudioRevisions({base, local, remote, author, resolutions = []}) {
   } else {
     fit = mergeLiveFits(base?.fit, here.fit, there.fit, flag);
   }
-  if (fit && (base?.fit?.desktopArchive || here.fit?.desktopArchive || there.fit?.desktopArchive)) {
+  const webBridge = here.fit?.webBridge || there.fit?.webBridge || base?.fit?.webBridge;
+  if (fit && webBridge) {
+    fit.webBridge = copy(webBridge);
+    delete fit.desktopArchive;
+    delete fit.desktopSourceUpdated;
+  } else if (fit && (base?.fit?.desktopArchive || here.fit?.desktopArchive || there.fit?.desktopArchive)) {
     fit.desktopArchive = true;
     fit.desktopSourceUpdated = Math.max(stamp(base?.fit?.desktopSourceUpdated), stamp(here.fit?.desktopSourceUpdated), stamp(there.fit?.desktopSourceUpdated));
   }

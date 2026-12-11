@@ -24,6 +24,9 @@ contextBridge.exposeInMainWorld('fitStudioDesktop', {
   syncInbox: cursor => ipcRenderer.invoke('studio:sync-inbox', cursor),
   receiveSyncedFit: item => ipcRenderer.invoke('studio:receive-synced-fit', item),
   acknowledgeSyncedFit: item => ipcRenderer.invoke('studio:acknowledge-synced-fit', item),
+  setMainSync: enabled => ipcRenderer.invoke('studio:set-main-sync', enabled),
+  finishSyncedFit: (item, result) => ipcRenderer.invoke('studio:finish-synced-fit', item, result),
+  publishSyncHead: (fitId, head) => ipcRenderer.invoke('studio:publish-sync-head', fitId, head),
   disconnectSync: () => ipcRenderer.invoke('studio:disconnect-sync'),
   ...(process.platform === 'win32' ? {
     studioInfo: () => workspace('info'),

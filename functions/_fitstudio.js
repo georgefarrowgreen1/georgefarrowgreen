@@ -95,7 +95,7 @@ export async function fitting(ctx, url, base) {
 // of one can't use it with a newer page, the way a desktop's did with the sign-in page's styles
 async function stamped(ctx, url, res) {
   let html = await res.text();
-  for (const f of new Set([...html.matchAll(/(?:href|src)="(styles\.css|fit-storage\.js|app\.js|login\.js)"/g)].map((m) => m[1]))) {
+  for (const f of new Set([...html.matchAll(/(?:href|src)="(styles\.css|fit-storage\.js|fit-main-sync\.js|app\.js|login\.js)"/g)].map((m) => m[1]))) {
     const r = await ctx.env.ASSETS.fetch(new Request(new URL("/fitting/" + f, url)));
     if (!r.ok) continue;
     const v = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await r.arrayBuffer()))].slice(0, 6).map((b) => b.toString(16).padStart(2, "0")).join("");

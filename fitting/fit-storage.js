@@ -161,6 +161,11 @@ function createFitStore({strict = false, onBlocked} = {}){
     return asBlob(await requestValue(media.get(id)));
   }
 
+  async function hasAsset(id){
+    const media = (await db()).transaction(attachments).objectStore(attachments);
+    return (await requestValue(media.getKey(id))) !== undefined;
+  }
+
   function dataURL(blob){
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -222,5 +227,5 @@ function createFitStore({strict = false, onBlocked} = {}){
     return expand(fit, blobs);
   }
 
-  return {db, prepare, update, remove, asset, read, materialize};
+  return {db, prepare, update, remove, asset, hasAsset, read, materialize};
 }

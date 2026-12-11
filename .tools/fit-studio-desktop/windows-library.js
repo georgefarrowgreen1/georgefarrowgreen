@@ -171,7 +171,7 @@
   let detailRequest = 0;
 
   const nameOrder = new Intl.Collator('en-GB', {sensitivity:'base'});
-  const source = f => f.desktopArchive ? 'Web copy' : 'Windows fit';
+  const source = f => f.webBridge ? 'Shared fit' : f.desktopArchive ? 'Web copy' : 'Windows fit';
   const badge = state => state ? `<span class="pill ${state.cls}">${esc(state.txt)}</span>` : '<span class="hint">—</span>';
   const isCurrent = f => S?.id === f.id && (!f.desktopArchive || f.desktopStamp === S.desktopStamp);
   const isToday = date => date.toDateString() === new Date().toDateString();

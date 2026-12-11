@@ -22,13 +22,16 @@ Fit Studio merges changes to different fields. If two staff change the same fiel
 
 If the central PC fails, sign in on another PC and use **Restore as central PC** with the recovery key. It will download the shared library, including photographs, saved PDFs, and staff notes. A UPS on the central PC and its network equipment can keep it available through short power cuts. Fits that were waiting to sync on an offline PC need that PC to come back online before they can be recovered from the shared library.
 
-## Bring web fits over automatically
+## Sync fit libraries with signed-in browsers
 
-1. In the Windows app, open **Fits → Manage this PC → Connect web sync**.
+1. On the main Windows PC, open **Fits → Manage this PC → Connect web sync**.
 2. In the browser, sign in to Fit Studio if prompted. Check that the pairing codes match, then choose **Connect Windows app**.
-3. Open Fit Studio in every browser profile where fits have been saved. Existing and new fits and their saved photos are sent automatically while the page is open. The Windows app receives them while it is open or in the system tray.
+3. Back on that PC, choose **Make this the main PC** under **Web sync**. With Studio Sync connected, the main PC's web fits also appear on the other Windows PCs.
+4. Open Fit Studio in each browser profile. Saved fits upload automatically and missing fits from the main PC appear in **Fits**, including fits created in Windows or uploaded from another browser. Sync resumes when the page reopens. The main PC can exchange fits while the app is in the system tray.
 
-Each transfer is encrypted for the paired Windows app. The relay clears the queued copy after Windows saves it. Changing the studio sign-in configuration requires pairing the app again.
+The browser shows **Saved in this browser**, **Waiting for main PC**, **Stored on main PC**, **Received from main PC**, and **Backup verified**. Backup verification requires a matching Studio Sync backup. Photos and saved PDFs travel with the fit. Download saved PDFs from **Report & send**. Edits to separate fields merge automatically. Use **Review sync changes** in the browser to choose between competing values. **Remove** on a shared fit hides the copy in that browser profile. Deleting a fit on the main PC stops it from appearing in fresh browsers.
+
+Each transfer is encrypted for the receiving PC. The relay holds completed uploads while the PC is offline and clears their bytes after saving. To replace the main PC, restore Studio Sync, pair the replacement, and select it as the main PC. Open each browser again to send any changes that were still waiting. Changing the studio sign-in configuration requires pairing the app again.
 
 ## Drive and backups
 
@@ -38,7 +41,7 @@ Each transfer is encrypted for the paired Windows app. The relay clears the queu
 
 To use a backup file, choose **Fits → Export backup** in the web app and **Import backup** in Windows. Drive imports can also copy existing report PDFs. Older Drive files with duplicate photo names are kept under **More photos**. Automatic web sync or a browser backup preserves the original photo-to-angle matching.
 
-Editing a web fit creates a Windows fit, while the web copy continues to receive updates. **Delete copy** removes the local web copy and stops automatic reimport of that fit. **Import backup** can restore it.
+Fits synced via the main PC are labelled **Shared fit**. Older Drive and web archives are labelled **Web copy**. Editing an archive makes an editable Windows fit. **Delete copy** removes a local archive, and **Import backup** can restore it.
 
 Close the window to leave the app running in the system tray. Click its tray icon to return. Use **Quit** from the tray to exit. Enable **Start at Windows sign-in** under **Manage this PC** if the app should start in the tray when you sign in.
 
