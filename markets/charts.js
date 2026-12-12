@@ -78,7 +78,8 @@ export function spark(vals, w, h, base = null) {
 
 // Read along a chart: the line under the finger, a dot on it and what it says there. at(x) → { x, y, label } for a place
 // across the box (in its own pixels), or null
-export function scrubber(box, at, samples) {
+// Portfolio paths use a fixed 390-unit viewBox. Stock points are in CSS pixels.
+export function scrubber(box, at, samples, { label = "Portfolio history", viewWidth = 390 } = {}) {
   const line = document.createElement("i"), dot = document.createElement("i"), tip = document.createElement("span");
   line.className = "scrub-line"; dot.className = "scrub-dot"; tip.className = "scrub-tip num";
   box.append(line, dot, tip);
@@ -103,7 +104,7 @@ export function scrubber(box, at, samples) {
     let cursor=-1;
     box.tabIndex=0;
     box.setAttribute("role","group");
-    box.setAttribute("aria-label","Portfolio history. Use left and right arrows to inspect values.");
+    box.setAttribute("aria-label", label + ". Use left and right arrows to inspect values.");
     tip.setAttribute("role","status");
     box.addEventListener("blur",()=>{ cursor=-1; end(); });
     box.addEventListener("keydown",e=>{
@@ -117,7 +118,7 @@ export function scrubber(box, at, samples) {
       else if(cursor<0) cursor=e.key==="ArrowLeft"?last:0;
       else cursor=Math.min(last,Math.max(0,cursor+(e.key==="ArrowRight"?1:-1)));
       const r=box.getBoundingClientRect();
-      show({clientX:r.left+points[cursor][0]*r.width/390});
+      show({clientX:r.left+points[cursor][0]*(viewWidth ? r.width/viewWidth : 1)});
     });
   }
   box.addEventListener("pointerleave", end);

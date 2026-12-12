@@ -105,17 +105,19 @@ function newsView() {
   // (asked for when there's none, and again after a quarter of an hour; one that couldn't come, said, with Try Again)
   if (!S.newsErr && (S.news == null || Date.now() - (S.newsAt || 0) > 15 * 60e3)) loadNews();
   S.newsSince ??= newsSeen();
-  const parts = [h("div.digest", {}, h("span.eyebrow", { text: "Today, in brief" }), newsBrief().map((t, i) => h("p.rise", { vars: { i: String(i) } }, t)))];
+  const parts = [h("div.digest.glass", {}, h("span.eyebrow", { text: "Today, in brief" }), newsBrief().map((t, i) => h("p.rise", { vars: { i: String(i) } }, t)))];
   if (S.newsErr && S.news == null) return [...parts, h("p.foot", {}, globalThis.navigator?.onLine === false ? "News needs a connection. " : "Couldn't get the news just now. ", h("button.inline", { type: "button", onclick: () => { S.newsErr = null; loadNews(); render(); }, text: "Try Again" }))];
   if (S.news == null) return [...parts, h("div.list.nlist", {}, [0, 1, 2].map(() => h("div.story.ghost", {}, h("span.m", { text: " " }), h("b", { text: " " }))))];
   const hidden = newsHidden(), read = newsRead(), groups = newsGroups(S.news.filter((n) => !hidden.has(n.src)), storiesOf);
   const kinds = ["holdings", "following", "markets"].filter((k) => groups.some((g) => g.kind === k));
-  if (!kinds.includes(S.nfilter)) S.nfilter = "all";
-  const shown = groups.filter((g) => S.nfilter === "all" || g.kind === S.nfilter), fresh = newsNew().length;
-  if (kinds.length > 1) parts.push(h("div.nfilter", { role: "group", "aria-label": "Show" }, [["all", "All"], ["holdings", "Holdings"], ["following", "Following"], ["markets", "Markets"]].filter(([k]) => k === "all" || kinds.includes(k))
+  if (S.nfilter !== "unread" && !kinds.includes(S.nfilter)) S.nfilter = "all";
+  const shown = S.nfilter === "unread"
+    ? groups.map((g) => ({ ...g, items: g.items.filter(({ lead }) => !read.has(newsKey(lead))) })).filter((g) => g.items.length)
+    : groups.filter((g) => S.nfilter === "all" || g.kind === S.nfilter), fresh = newsNew().length;
+  if (kinds.length) parts.push(h("div.nfilter", { role: "group", "aria-label": "Show" }, [["all", "All"], ["unread", "Unread"], ["holdings", "Holdings"], ["following", "Following"], ["markets", "Markets"]].filter(([k]) => k === "all" || k === "unread" || (kinds.length > 1 && kinds.includes(k)))
     .map(([k, label]) => h("button", { type: "button", "data-k": `nf:${k}`, "aria-pressed": String(S.nfilter === k), text: label, onclick: () => { if (S.nfilter !== k) { S.nfilter = k; render(); } } }))));
-  if (fresh) parts.push(h("p.nnew", { text: `${plural(fresh, "new story", "new stories")} since you last looked` }));
-  if (!shown.length) parts.push(h("p.foot.mk-pt12", { text: "No stories about your list just now." }));
+  if (fresh && S.nfilter === "all") parts.push(h("p.nnew", { text: `${plural(fresh, "new story", "new stories")} since you last looked` }));
+  if (!shown.length) parts.push(h("p.foot.mk-pt12", { role: "status", text: S.nfilter === "unread" ? "You’re up to date. No unread stories." : "No stories about your list just now." }));
   shown.forEach((g, gi) => {
     const q = g.x ? S.q[g.x.symbol] : null;
     const sub = g.kind === "markets" ? [["^FTSE", "FTSE 100"], ["^GSPC", "S&P 500"]].filter(([s]) => S.q[s]?.chgPct != null).map(([s, nm]) => `${nm} ${pct(S.q[s].chgPct, 1)}`).join(" · ")
@@ -126,7 +128,7 @@ function newsView() {
       h("div.list.nlist", {}, g.items.map(({ lead: n, more }) => storyRow(n, g.x?.symbol, n.at > S.newsSince, read.has(newsKey(n)), more.length)))));
   });
   if (hidden.size) parts.push(h("p.foot", {}, `Not showing stories from ${and2([...hidden])}. `, h("button.inline", { type: "button", onclick: () => { store.del("newsHide"); core.emit("news"); }, text: "Show Them", "data-k": "news-unhide" })));
-  return parts;
+  return [parts[0], h("div.mk-rail", {}, parts.slice(1))];
 }
 // a story's own few things: sent in Chat, its link copied, or its source not shown again (a small menu over the
 // section, its keys its own: no listener on the page)

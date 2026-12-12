@@ -65,6 +65,9 @@ start(process.execPath, [`${HERE}mocks/hostpass.mjs`, `${S}/hostpass.jsonl`, ...
 {
   const { readFileSync, writeFileSync, mkdirSync } = await import('node:fs');
   const t = readFileSync(`${IFL}/wrangler.toml`, 'utf8')
+    // Let the local Worker see the test site's own host and origin. Wrangler otherwise
+    // rewrites requests to the first production route and Today's session never loads.
+    .replace(/^(?:routes|TODAY_AS) = .*$/gm, '')
     .replace(/^\[\[(?:env\.next\.)?services\]\]\nbinding = "MAIL"\nservice = "inflite-email"\n/gm, '')
     .replace(/^main = "today\//m, 'main = "../today/').replace(/^directory = "\.\/today\//m, 'directory = "../today/');
   mkdirSync(`${IFL}/.wrangler`, { recursive: true });

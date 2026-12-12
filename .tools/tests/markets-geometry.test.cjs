@@ -3,23 +3,23 @@ const {chromium,webkit}=require('playwright'),{resolve,extname}=require('node:pa
 const ROOT=resolve(__dirname,'../..'),IFL=resolve(ROOT,'../inflite'),MIME={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'};let browser,serveKit,KIT,fixtures;
 before(async()=>{({serveKit,KIT}=await import('./roofkit/serve.mjs'));fixtures=await import(pathToFileURL(ROOT+'/.tools/tests/unit/fixtures/mk.mjs'));browser=process.env.GEOMETRY_BROWSER==='webkit'?await webkit.launch():await chromium.launch({executablePath:process.env.CHROMIUM||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),args:['--no-sandbox']});});
 after(async()=>browser?.close());
-async function world(spec){const ctx=await browser.newContext({viewport:{width:spec.width,height:1000},colorScheme:spec.theme,reducedMotion:spec.welcome?'no-preference':'reduce',serviceWorkers:'block'});
+async function world(spec){const ctx=await browser.newContext({viewport:{width:spec.width,height:1000},colorScheme:spec.theme,hasTouch:!!spec.touch,reducedMotion:spec.welcome?'no-preference':'reduce',serviceWorkers:'block'});
  if(spec.hosted)await serveKit(ctx,{main:ROOT+'/',ifl:IFL+'/'});
  else await ctx.route('http://finance.kit.test/**',async r=>{const u=new URL(r.request().url());if(u.pathname.startsWith('/api/'))return r.fallback();const file=resolve(ROOT+'/markets','.'+(u.pathname==='/'?'/index.html':u.pathname));return file.startsWith(ROOT+'/markets/')&&existsSync(file)?r.fulfill({body:spec.welcome&&file.endsWith('/app.js')?readFileSync(file,'utf8')+'\nexport { welcome as welcomeProbe };':readFileSync(file),contentType:MIME[extname(file)]||'application/octet-stream'}):r.fulfill({status:404,body:'not found'});});
  const acc=fixtures.kitAccount();acc.cash=[{id:'a0e00701-b227-4f16-b14d-59c16f10873f',name:'Everyday savings',amount:10000,rate:3.96,tier:{limit:5000,rate:.7},payout:{date:'2030-01-31',repeat:'monthly',monthEnd:true}}];const api=fixtures.marketsApi({acc:spec.welcome?null:acc});
  await ctx.route('**/api/markets/**',async r=>{const req=r.request();if(new URL(req.url()).pathname.endsWith('/chart')){const t=Math.floor(Date.now()/1000);return r.fulfill({json:{t:[t-86400*30,t-86400*15,t],c:[2.9,3,3.12],base:3,cur:'GBP',tz:'Europe/London'}});}const v=await api.fetch(req.url(),{method:req.method(),body:req.postData()});return r.fulfill({status:v.ok?200:404,json:await v.json()});});
- const p=await ctx.newPage(),errors=[];p.setDefaultTimeout(10000);p.on('pageerror',e=>errors.push(e.message));await p.goto(spec.hosted?KIT+'/?module=/markets/roof/markets.js&apps=weather,markets':'http://finance.kit.test/');if(spec.hosted){await p.waitForFunction(()=>window.kit?.ready);await p.evaluate(()=>kit.F.nav.go('/markets/'));await p.locator('.pseg').waitFor();}else await p.locator(spec.welcome?'.welcome .ifl-tagline':spec.width>1000?'.desk':'.pseg').waitFor();return {p,ctx,errors};
+ const p=await ctx.newPage(),errors=[];p.setDefaultTimeout(10000);p.on('pageerror',e=>errors.push(e.message));await p.goto(spec.hosted?KIT+'/?module=/markets/roof/markets.js&apps=weather,markets':'http://finance.kit.test/');if(spec.hosted){await p.waitForFunction(()=>window.kit?.ready);await p.evaluate(()=>kit.F.nav.go('/markets/'));await p.locator('.pseg').waitFor();}else await p.locator(spec.welcome?'.welcome .ifl-tagline':spec.width>=1100?'.desk':'.pseg').waitFor();return {p,ctx,errors};
 }
 const visible=(p,s)=>p.locator(s).filter({visible:true});
 async function geometry(p,root){const result=await p.locator(root).filter({visible:true}).first().evaluate(e=>({square:[...e.querySelectorAll('button')].filter(b=>!b.closest('[hidden]')&&b.getClientRects().length&&parseFloat(getComputedStyle(b).borderRadius)===0).map(b=>b.className+':'+b.textContent.slice(0,30)),overflow:document.documentElement.scrollWidth>innerWidth+1}));assert.deepEqual(result.square,[],'action controls have rounded focus/touch geometry');assert.equal(result.overflow,false,'geometry stays inside the viewport');}
 async function shot(p,name){if(process.env.GEOMETRY_SCREENSHOTS){mkdirSync(process.env.GEOMETRY_SCREENSHOTS,{recursive:true});await p.screenshot({path:process.env.GEOMETRY_SCREENSHOTS+'/'+name+'.png'});}}
 const cases=[{width:320,theme:'light',hosted:false},{width:390,theme:'dark',hosted:false},{width:320,theme:'dark',hosted:true},{width:390,theme:'light',hosted:true},{width:1440,theme:'light',hosted:false},{width:1440,theme:'dark',hosted:true}];
 for(const spec of cases)test(`Markets rounded controls and field focus ${spec.hosted?'Today':'native'} ${spec.width}px ${spec.theme}`,async()=>{const {p,ctx,errors}=await world(spec),name=(spec.hosted?'today':'native')+'-'+spec.width+'-'+spec.theme;
- try{await geometry(p,spec.hosted?'.m-markets':spec.width>1000?'.desk':'section.view');
-  if(spec.hosted)await p.evaluate(()=>kit.F.nav.go('/markets/#holdings'));else if(spec.width<1000)await p.locator('[data-tab=holdings]').click();await visible(p,'.cash-row').first().waitFor();await geometry(p,spec.hosted?'.m-markets':spec.width>1000?'.desk':'section.view');
+ try{await geometry(p,spec.hosted?'.m-markets':spec.width>=1100?'.desk':'section.view');
+  if(spec.hosted)await p.evaluate(()=>kit.F.nav.go('/markets/#holdings'));else if(spec.width<1100)await p.locator('[data-tab=holdings]').click();await visible(p,'.cash-row').first().waitFor();await geometry(p,spec.hosted?'.m-markets':spec.width>=1100?'.desk':'section.view');
   await visible(p,'.cash-row').first().click();const select=p.locator('#mk-cash-payout-repeat');await select.waitFor();if(!spec.hosted)await p.waitForFunction(()=>{const d=document.querySelector('#sheet');return document.body.classList.contains('sheet-up')&&getComputedStyle(d).transform==='none'&&(d.getAnimations?.({subtree:true})||[]).every(a=>a.effect?.getTiming().iterations===Infinity||a.playState==='finished');});await select.focus();await p.waitForFunction(()=>{const e=document.querySelector('#mk-cash-payout-repeat'),field=e.closest('.field');return document.activeElement===e&&field.matches(':focus-within')&&(field.getAnimations?.()||[]).every(a=>a.playState==='finished');});assert.equal(await p.evaluate(()=>document.activeElement.id),'mk-cash-payout-repeat');const focus=await select.evaluate(e=>({outline:getComputedStyle(e).outlineStyle,appearance:getComputedStyle(e).appearance,radius:getComputedStyle(e.closest('.field')).borderRadius,shadow:getComputedStyle(e.closest('.field')).boxShadow,inside:getComputedStyle(e.closest('.field')).paddingInlineStart}));assert.equal(focus.outline,'none','the field owns focus without a second inner select box');assert.equal(focus.appearance,'none','WebKit does not paint an inner square select bezel');assert.equal(parseFloat(focus.radius),16);assert.ok(parseFloat(focus.inside)>=16);assert.notEqual(focus.shadow,'none','keyboard focus remains visible on the field');
   const primary=await p.locator('#mk-cash-save').evaluate(e=>({radius:parseFloat(getComputedStyle(e).borderRadius),height:e.getBoundingClientRect().height,align:getComputedStyle(e).textAlign}));assert.ok(primary.radius>=primary.height/2);assert.equal(primary.align,'center');await geometry(p,spec.hosted?'.ifl-sheet[data-app=markets]':'#sbody');await shot(p,name+'-cash-focus');
-  if(spec.width>1000&&!spec.hosted){const sheet=await p.locator('#sheet').evaluate(e=>({r:[getComputedStyle(e).borderTopLeftRadius,getComputedStyle(e).borderTopRightRadius,getComputedStyle(e).borderBottomLeftRadius,getComputedStyle(e).borderBottomRightRadius].map(parseFloat),bottom:e.getBoundingClientRect().bottom}));assert.ok(sheet.r.every(n=>n>=30));assert.ok(sheet.bottom<1000);await p.locator('.cash-editor button[aria-label=Close]').click();await select.waitFor({state:'detached'});assert.ok(await p.locator('.port .dt th button').evaluateAll(bs=>bs.every(b=>parseFloat(getComputedStyle(b).borderRadius)>=b.getBoundingClientRect().height/2&&parseFloat(getComputedStyle(b).paddingLeft)>=4)));await p.locator('[data-k="m:studies"]').click();await p.locator('.dmenu').waitFor();const menu=await p.locator('.dmenu').evaluate(e=>({radius:parseFloat(getComputedStyle(e).borderRadius),row:parseFloat(getComputedStyle(e.querySelector('button')).borderRadius),padding:parseFloat(getComputedStyle(e.querySelector('button')).paddingInlineStart),dx:[...e.querySelectorAll('.chk')].map(c=>{const r=c.getBoundingClientRect(),b=c.parentElement.getBoundingClientRect();return Math.abs(r.x+r.width/2-b.x-parseFloat(getComputedStyle(c.parentElement).paddingLeft)-8);})}));assert.ok(menu.radius>=22&&menu.row>=16&&menu.padding>=12);assert.ok(menu.dx.every(n=>n<1));await shot(p,name+'-menu');await p.locator('#dcmd').fill('GP');await p.locator('#dsug:not([hidden])').waitFor();assert.ok(await p.locator('#dsug').evaluate(e=>parseFloat(getComputedStyle(e).borderRadius)>=22));await shot(p,name+'-search');}
+  if(spec.width>=1100&&!spec.hosted){const sheet=await p.locator('#sheet').evaluate(e=>({r:[getComputedStyle(e).borderTopLeftRadius,getComputedStyle(e).borderTopRightRadius,getComputedStyle(e).borderBottomLeftRadius,getComputedStyle(e).borderBottomRightRadius].map(parseFloat),bottom:e.getBoundingClientRect().bottom}));assert.ok(sheet.r.every(n=>n>=30));assert.ok(sheet.bottom<1000);await p.locator('.cash-editor button[aria-label=Close]').click();await select.waitFor({state:'detached'});assert.ok(await p.locator('.port .dt th button').evaluateAll(bs=>bs.every(b=>parseFloat(getComputedStyle(b).borderRadius)>=b.getBoundingClientRect().height/2&&parseFloat(getComputedStyle(b).paddingLeft)>=4)));await p.locator('[data-k="m:studies"]').click();await p.locator('.dmenu').waitFor();const menu=await p.locator('.dmenu').evaluate(e=>({radius:parseFloat(getComputedStyle(e).borderRadius),row:parseFloat(getComputedStyle(e.querySelector('button')).borderRadius),padding:parseFloat(getComputedStyle(e.querySelector('button')).paddingInlineStart),dx:[...e.querySelectorAll('.chk')].map(c=>{const r=c.getBoundingClientRect(),b=c.parentElement.getBoundingClientRect();return Math.abs(r.x+r.width/2-b.x-parseFloat(getComputedStyle(c.parentElement).paddingLeft)-8);})}));assert.ok(menu.radius>=22&&menu.row>=16&&menu.padding>=12);assert.ok(menu.dx.every(n=>n<1));await shot(p,name+'-menu');await p.locator('#dcmd').fill('GP');await p.locator('#dsug:not([hidden])').waitFor();assert.ok(await p.locator('#dsug').evaluate(e=>parseFloat(getComputedStyle(e).borderRadius)>=22));await shot(p,name+'-search');}
   if(spec.hosted){await p.evaluate(()=>kit.F.nav.go('/markets/#s=TSCO.L'));await p.locator('.ifl-sheet[data-app=markets] .tool').first().waitFor();await geometry(p,'.ifl-sheet[data-app=markets]');const tools=await p.locator('.ifl-sheet[data-app=markets] .tool').evaluateAll(bs=>bs.map(b=>{const r=b.getBoundingClientRect(),s=b.querySelector('svg').getBoundingClientRect(),label=b.querySelector('span:last-child');return {radius:parseFloat(getComputedStyle(b).borderRadius),inset:parseFloat(getComputedStyle(b).paddingLeft),center:Math.abs(r.x+r.width/2-s.x-s.width/2),clipped:label.scrollWidth>label.clientWidth+1};}));assert.ok(tools.every(t=>t.radius>=16&&t.inset>=8&&t.center<1&&!t.clipped),'stock action glyphs are centered and labels fit inside rounded controls');await shot(p,name+'-stock-actions');}
   assert.deepEqual(errors,[]);
  }finally{await ctx.close();}
@@ -73,4 +73,136 @@ for(const hosted of [false,true])test(`Markets cash select retains visible focus
   assert.equal(ring.focused,true);assert.equal(ring.within,true);assert.equal(ring.shadow,'none','forced colors removes the decorative shadow');assert.equal(ring.style,'solid','the field retains a visible focus outline');assert.equal(ring.width,'2px');assert.equal(ring.offset,'-2px','the system outline fits inside the rounded field');assert.equal(ring.color,ring.highlight);assert.equal(ring.radius,16);assert.equal(ring.inner,'none','focus has one rounded owner');
   await p.emulateMedia({forcedColors:'none'});const normal=await select.evaluate(e=>{const c=getComputedStyle(e.closest('.field'));return {outline:c.outlineStyle,shadow:c.boxShadow,focused:document.activeElement===e};});assert.equal(normal.focused,true);assert.equal(normal.outline,'none','the system outline is limited to forced-color mode');assert.notEqual(normal.shadow,'none','regular focus returns when forced colors is off');assert.deepEqual(errors,[]);
  }finally{await ctx.close();}
+});
+
+// The two apps share presentation helpers, but have different navigation,
+// chapter lifetimes and stock sheet hosts. Exercise each through its real UI.
+for (const hosted of [true, false]) test(`Markets portfolio, list and story controls ${hosted ? 'in InFlite' : 'standalone'}`, async () => {
+  const { p, ctx, errors } = await world({ hosted, width: 390, theme: 'dark' });
+  const goto = async (key) => {
+    if (!hosted) return p.locator('[data-tab=' + key + ']').click();
+    const tab = p.locator('#hd [role=tab][data-sec=' + key + ']');
+    await tab.click();
+    await p.waitForFunction((id) => document.querySelector('#hd [role=tab][data-sec=' + id + ']')?.getAttribute('aria-selected') === 'true', key, { timeout: 3000 });
+  };
+  try {
+    const axis = p.locator('.paxis');
+    assert.match(await axis.innerText(), /\d\d:\d\d/);
+    await p.locator('.pseg [data-r="1mo"]').click();
+    await p.waitForFunction(() => document.querySelector('.paxis')?.innerText.match(/\d+ [A-Z][a-z]+/));
+    await p.getByRole('button', { name: 'Next insight' }).click();
+    await p.waitForFunction(() => document.querySelector('.pager span')?.textContent.startsWith('2 of'));
+    await p.getByRole('button', { name: 'Previous insight' }).click();
+    await p.waitForFunction(() => document.querySelector('.pager span')?.textContent.startsWith('1 of'));
+    await goto('holdings');
+    const filter = p.getByRole('searchbox', { name: 'Filter holdings and following' });
+    const rows = visible(p, '.mk-hmain .item[data-sym]');
+    await filter.waitFor();
+    const before = await rows.evaluateAll((list) => list.map((r) => r.dataset.sym));
+    assert.ok(before.length > 3);
+    for (const [q, symbol] of [['NvDa', 'NVDA'], ['tesco', 'TSCO.L']]) {
+      await filter.fill(q);
+      assert.equal(await rows.count(), 1);
+      assert.equal(await rows.first().getAttribute('data-sym'), symbol);
+    }
+    await filter.fill('missing symbol');
+    assert.equal(await rows.count(), 0);
+    assert.equal(await p.locator('.mk-filter [role=status]').innerText(), 'No matching investments');
+    await filter.fill('');
+    assert.deepEqual(await rows.evaluateAll((list) => list.map((r) => r.dataset.sym)), before);
+    await filter.fill('tesco');
+    await goto('today');
+    await p.locator('.mk-portfolio').waitFor();
+    await goto('holdings');
+    await filter.waitFor();
+    assert.equal(await filter.inputValue(), '');
+    assert.equal(await rows.count(), before.length);
+    await p.locator('.mk-hmain .per [data-k=back]').click();
+    assert.equal(await p.locator('.mk-hmain .per [aria-pressed=true]').getAttribute('data-k'), 'back');
+    assert.deepEqual(errors, []);
+    await goto('news');
+    await p.locator('[data-k="nf:unread"]').click();
+    const stories = visible(p, '.ngroup a.story');
+    const count = await stories.count();
+    assert.ok(count > 1);
+    const read = await stories.first().getAttribute('href');
+    await stories.first().click();
+    await visible(p, '.rhead').first().waitFor();
+    await p.keyboard.press('Escape');
+    await p.waitForFunction((before) => [...document.querySelectorAll('.ngroup a.story')].filter((e) => e.getClientRects().length).length === before - 1, count, { timeout: 3000 });
+    assert.equal(await stories.count(), count - 1);
+    assert.ok(!(await stories.evaluateAll((els) => els.map((a) => a.getAttribute('href')))).includes(read));
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+});
+
+test('Markets desk keeps the current chart and supports keyboard navigation and unread news', async () => {
+  const { p, ctx, errors } = await world({ hosted: false, width: 1280, theme: 'light' });
+  try {
+    await p.keyboard.press('/');
+    const input = p.getByRole('combobox', { name: 'Command' });
+    assert.equal(await input.getAttribute('aria-expanded'), 'true');
+    await input.press('ArrowDown');
+    assert.equal(await input.getAttribute('aria-activedescendant'), await p.locator('#dsug [aria-selected=true]').getAttribute('id'));
+    await input.press('Escape');
+    await p.locator('#dhold tr[data-sym="TSCO.L"] .dname').press('Enter');
+    await p.keyboard.press('ArrowDown');
+    assert.equal(await p.locator('#dhold .dname:focus').getAttribute('data-k'), 'row:' + await p.locator('#dhold tr.on').getAttribute('data-sym'));
+    await p.keyboard.press('ArrowUp');
+    await p.locator('[data-k="r:1mo"]').click();
+    const expand = p.locator('[data-k="expand"]');
+    const width = await p.locator('.inst').evaluate((e) => e.clientWidth);
+    await expand.click();
+    assert.ok(await p.locator('.inst').evaluate((e) => e.clientWidth) > width);
+    assert.equal(await p.locator('.inst h2').innerText(), 'Tesco');
+    await p.keyboard.press('Escape');
+    assert.equal(await expand.getAttribute('aria-pressed'), 'false');
+    assert.equal(await p.locator('[data-k="r:1mo"]').getAttribute('aria-pressed'), 'true');
+    await p.locator('.ivtabs [aria-selected=true]').press('ArrowRight');
+    assert.equal(await p.locator('.ivtabs [aria-selected=true]').getAttribute('data-k'), 'v:hp');
+    await p.locator('.dtabs [aria-selected=true]').press('End');
+    await p.locator('.wgrid').waitFor();
+    await p.locator('.dtabs [aria-selected=true]').press('ArrowLeft');
+    await p.locator('.nrowd').first().waitFor();
+    const count = await p.locator('.nrowd').count();
+    await p.locator('.nrowd').first().click();
+    assert.equal(await p.locator('[data-k="stories:unread"] small').textContent(), (count - 1) + ' stories');
+    await p.locator('[data-k="stories:unread"]').click();
+    assert.equal(await p.locator('.nrowd').count(), count - 1);
+    await p.keyboard.press('w');
+    await p.locator('.wgrid').waitFor();
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+});
+
+for (const hosted of [true, false]) test(`Markets price history stays readable after scrolling ${hosted ? 'in InFlite' : 'standalone'}`, async () => {
+  const { p, ctx, errors } = await world({ hosted, width: 390, theme: 'dark', touch: true });
+  try {
+    if (hosted) await p.evaluate(() => kit.F.nav.go('/markets/#s=TSCO.L'));
+    else {
+      await p.locator('[data-tab=holdings]').click();
+      await p.locator('.item[data-sym="TSCO.L"]').click();
+    }
+    const chart = p.getByRole('group', { name: /Price history/ });
+    await chart.locator('path.line[d]').waitFor();
+    await chart.evaluate((box) => {
+      const sheet = box.closest('.sbody, .ifs-body');
+      sheet.scrollTop += box.getBoundingClientRect().top - sheet.getBoundingClientRect().top + 90;
+    });
+    await p.locator(':is(.ifl-sheet, #sheet) .range-controls [data-r="1y"]').click();
+    await p.waitForFunction(() => {
+      const chart = document.querySelector('.chartbox');
+      return chart.getBoundingClientRect().top >= chart.closest('.sbody, .ifs-body').getBoundingClientRect().top - 1;
+    }, null, { timeout: 2500 });
+    const tip = chart.locator('.scrub-tip');
+    await chart.tap();
+    assert.match(await tip.textContent(), /£3/);
+    await chart.hover();
+    assert.match(await tip.textContent(), /£3/);
+    await chart.press('Home');
+    assert.match(await tip.textContent(), /£2.90/);
+    await chart.press('End');
+    assert.match(await tip.textContent(), /£3.12/);
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
 });

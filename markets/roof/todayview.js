@@ -1,3 +1,4 @@
+import { firstSteps, insightPages, portfolioAxis } from "../overview.js";
 // Markets' Today section (One roof stage 2, spec §2.1, §4.2): your portfolio (what it's worth, its day in pounds and
 // percent, the day drawn, 1D/1W/1M/1Y), the day in words, what's worth knowing, what's moving, what's coming and the
 // markets; the portfolio's Send (S2-D6: percent only). Moved from markets/app.js (todayView :1260, daySaid :1303,
@@ -23,7 +24,7 @@ function todayView() {
     const [a, b] = fmt(T.value).split(".");
     const heading = h("div.hero", { "data-k": "portfolio" },
       h("div.mk-herohead", {}, h("span.eyebrow", { text: "Your portfolio" }), core.portfolioSend() ? sendBtn() : null),
-      h("span.big.num", { "data-el": "pv" }, `£${a}`, h("span.p", { text: "." + b })),
+      h("span.big.num", { "data-el": "pv", vars: { digits: Math.max(10, a.length + 3) } }, `£${a}`, h("span.p", { text: "." + b })),
       h("span.delta.num", {}, h("span", { "data-el": "pd", class: tone(T.day), text: signed(T.day) }), h("span", { "data-el": "pp", class: tone(T.day), text: pct(T.dayPct) }), h("span.muted", { "data-el": "ps", text: "today" })),
       leftOutSaid() ? h("span.leftout", { text: leftOutSaid() }) : null);
     const chart = T.value > 0 || T.o.length ? portfolioBox() : h("p.hint.cash-chart-note", { text: "Add an amount to see your portfolio chart." });
@@ -33,32 +34,32 @@ function todayView() {
     parts.push(h("div.hero", {}, h("span.eyebrow", { text: "Your list" }), h("span.big.small", {}, `${up} of ${S.list.length} up`), h("span.delta", {}, h("span.muted", { text: "today" }))));
     parts.push(detail);
   }
-  const cards = insights();
+  const portfolio = parts.length === 1 ? parts[0] : h("section.mk-portfolio.glass", { "aria-label": "Your list" }, parts);
+  const cards = insights(), rail = [];
+  const movers = [...S.list].filter((x) => S.q[x.symbol]).sort((a, b) => Math.abs(S.q[b.symbol].chgPct ?? 0) - Math.abs(S.q[a.symbol].chgPct ?? 0)).slice(0, 4);
+  if (S.list.length) {
+    rail.push(h("h3.label", {}, "Moving today", S.list.length > 4 ? h("button", { type: "button", onclick: () => go("holdings"), text: "See all" }) : null));
+    rail.push(h("div.list", { "data-el": "movers" }, movers.length ? movers.map((x, i) => itemRow(x, i, "day")) : h("p.hint.center", { text: "Waiting for prices" })));
+  }
   if (cards.length) {
-    parts.push(h("h3.label", {}, "Worth knowing", h("span", { "data-el": "cardn", text: cards.length > 1 ? `1 of ${cards.length}` : "" })));
     const box = h("div.cards", {}, cards.map((c, i) => h("button.card.glass.press.rise", { type: "button", vars: { c: c.c, i: String(i) }, onclick: () => openInsight(c) },
       h("span.kick", { text: c.kick }), h("h4", { text: c.h }), h("p", { text: c.p }), viz(c.viz))));
-    const dots = h("div.dots", { role: "group", "aria-label": "Cards" }, cards.map((_, i) => h("button", { type: "button", "aria-label": `Card ${i + 1} of ${cards.length}`,
-      onclick: () => box.scrollTo({ left: i * (box.firstElementChild.offsetWidth + 12), behavior: C.still() ? "auto" : "smooth" }) }, h("i", { class: i ? null : "on" }))));
-    box.addEventListener("scroll", () => { const w = box.firstElementChild.offsetWidth + 12, i = Math.round(box.scrollLeft / w); [...dots.children].forEach((d, k) => d.firstChild.classList.toggle("on", k === i)); const n = $el("cardn"); if (n) n.textContent = `${i + 1} of ${cards.length}`; }, { passive: true });
-    parts.push(box, cards.length > 1 ? dots : null);
+    rail.push(...insightPages(h, box, C.still));
   }
-  const movers = [...S.list].filter((x) => S.q[x.symbol]).sort((a, b) => Math.abs(S.q[b.symbol].chgPct ?? 0) - Math.abs(S.q[a.symbol].chgPct ?? 0)).slice(0, 4);
-  parts.push(h("h3.label", {}, "Moving today", S.list.length > 4 ? h("button", { type: "button", onclick: () => go("holdings"), text: "See all" }) : null));
-  parts.push(h("div.list", { "data-el": "movers" }, movers.map((x, i) => itemRow(x, i, "day"))));
   // (what's coming up: the dividends expected in the next two months)
   const soon = T.o.length ? income().events.filter((e) => e.at - Date.now() < 62 * 864e5).slice(0, 3) : [];
   if (soon.length) {
-    parts.push(h("h3.label", {}, "Coming up", h("button", { type: "button", onclick: () => M.open.income(), text: "Income" })));
-    parts.push(h("div.list", {}, soon.map((e, i) => { const d = Math.max(1, Math.round((e.at - Date.now()) / 864e5));
+    rail.push(h("h3.label", {}, "Coming up", h("button", { type: "button", onclick: () => M.open.income(), text: "Income" })));
+    rail.push(h("div.list", {}, soon.map((e, i) => { const d = Math.max(1, Math.round((e.at - Date.now()) / 864e5));
       return h("button.item.two.rise", { type: "button", vars: { i: String(i) }, onclick: () => openStock(e.x.symbol) },
         h("span", {}, h("b", { text: e.x.name }), h("small", { text: `Dividend, around ${e.at.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` })),
         h("span.r", {}, h("b.num", { text: `about ${money(e.v, "GBP", e.v >= 100 ? 0 : 2)}` }), h("small", { text: d < 14 ? plural(d, "day") : `${Math.round(d / 7)} weeks` }))); })));
   }
-  parts.push(h("h3.label", {}, "Markets"));
-  parts.push(h("div.markets", {}, INDICES.filter((s) => S.q[s]).map((s, i) => { const q = S.q[s];
-    return h("button.mk.rise.press", { type: "button", vars: { i: String(i + 4) }, onclick: () => openStock(s) }, h("small", { text: INDEX_NAMES[s] }), h("b.num", { "data-px": s, text: priceSaid(q) }), h("span", { class: `num ${tone(q.chgPct)}`, "data-pct": s, text: pct(q.chgPct) })); })));
-  return parts;
+  const indices = INDICES.filter((s) => S.q[s]);
+  const strip = indices.length ? h("div.markets.glass", { role: "group", "aria-label": "Markets" }, indices.map((s, i) => { const q = S.q[s];
+    return h("button.mk.rise.press", { type: "button", vars: { i: String(i + 4) }, onclick: () => openStock(s) }, h("small", { text: INDEX_NAMES[s] }), h("b.num", { "data-px": s, text: priceSaid(q) }), h("span", { class: `num ${tone(q.chgPct)}`, "data-pct": s, text: pct(q.chgPct) })); })) : null;
+  const primary = h("div.mk-primary", {}, portfolio, strip);
+  return rail.length ? [primary, h("div.mk-rail", {}, rail)] : [primary];
 }
 function daySaid(T) {
   if (!T.o.length && S.cash?.length) return [`Cash interest: about ${money(T.interest)} a year at your current rates.`];
@@ -106,7 +107,7 @@ function portfolioBox() {
     const paint = (p) => { if (version === chart.seq && box.isConnected) { line.setAttribute("d", C.smooth(p)); fill.setAttribute("d", C.area(p, 150)); } };
     // Commit the selected series together; a failed next request must not leave
     // its labels or scrubber pointing at the previous series mid-animation.
-    chart.pts = pts; chart.raw = { pts, s, r };
+    chart.pts = pts; chart.raw = { pts, s, r }; chart.labelRange();
     // (and what's said over it: the change over the range, and who did it)
     const ch = s.vals.at(-1) - s.base, chp = s.base ? (ch / s.base) * 100 : 0, pd = $el("pd"), pp = $el("pp"), ps = $el("ps"), say = $el("say");
     if (pd) { pd.textContent = signed(ch); pd.className = tone(ch); pp.textContent = pct(chp); pp.className = tone(ch); ps.textContent = PRANGES.find((x) => x[0] === r)[2]; }
@@ -129,7 +130,7 @@ function portfolioBox() {
     press(b.dataset.r);
     show(b.dataset.r);
   });
-  return [box, seg, S.cash?.length ? h("p.hint.cash-chart-note", { text: "Cash uses your current balance throughout this chart." }) : null];
+  return [box, portfolioAxis(h, chart), seg, S.cash?.length ? h("p.hint.cash-chart-note", { text: "Cash uses your current balance throughout this chart." }) : null];
 }
 function rangeSaid(s, r) {
   const by = [...s.by].sort((a, b) => b.v - a.v), top = by[0], low = by.at(-1), out = [];
@@ -156,7 +157,7 @@ function portfolioChart() {
 function itemRow(x, i, mode, open = (s) => openStock(s)) {
   const q = S.q[x.symbol];
   // (one with no price, still yours to open, move, change or remove: one that's stopped trading, as when it's been taken over)
-  if (!q) return h("button.item.rise", { type: "button", vars: { i: String(i) }, "data-k": "holding", "data-sym": x.symbol, onclick: () => open(x.symbol) },
+  if (!q) return h("button.item.rise.two", { type: "button", vars: { i: String(i) }, "data-k": "holding", "data-sym": x.symbol, onclick: () => open(x.symbol) },
     h("span", {}, h("b", { text: x.name }), h("small", { text: "Price not available just now" })));
   const own = x.qty > 0, sp = C.el("svg", { viewBox: "0 0 64 26", "aria-hidden": "true" });
   sp.append(C.el("path", { d: C.spark(q.spark, 64, 26, q.prev), fill: "none", stroke: (q.chgPct || 0) >= 0 ? "var(--up)" : "var(--down)", "stroke-width": 1.6, "stroke-linecap": "round", "data-draw": String(0.15 + i * 0.05) }));
@@ -164,9 +165,9 @@ function itemRow(x, i, mode, open = (s) => openStock(s)) {
   const out = own && valueOf(x) == null;
   const right = mode === "value" && own ? [h("b.num", { "data-val": x.symbol, text: out ? "–" : money(valueOf(x)) })] : own ? [h("b.num", { "data-dg": x.symbol, text: out ? "–" : signed(dayOf(x)) })] : [h("b.num", { "data-px": x.symbol, text: priceSaid(q) })];
   return h("button.item.rise", { type: "button", vars: { i: String(i) }, "data-k": "holding", "data-sym": x.symbol, onclick: () => open(x.symbol) },
-    h("span", {}, h("b", { text: x.name }), h("small", {}, mode === "value" ? (own ? `${fmt(x.qty, x.qty % 1 ? 2 : 0)} ${x.qty === 1 ? "share" : "shares"} · ` : "") : "",
-      mode === "day" && !own ? "Following" : mode === "value" && !own ? [plainSym(x.symbol), q.ex].filter(Boolean).join(" · ") : h("span.num", { "data-px": x.symbol, text: priceSaid(q) })),
-      h("small.mk-quote-status", { "data-quote-status": x.symbol, text: core.quoteFreshness(q).short })),
+    h("span", {}, h("b", { text: x.name }), h("small", {}, mode === "value" ? (own ? `${fmt(x.qty, x.qty % 1 ? 2 : 0)} ${x.qty === 1 ? "share" : "shares"} · ` : "") : own ? plainSym(x.symbol) + " · " : "",
+      mode === "day" && !own ? plainSym(x.symbol) + " · Following" : mode === "value" && !own ? [plainSym(x.symbol), q.ex].filter(Boolean).join(" · ") : h("span.num", { "data-px": x.symbol, text: priceSaid(q) })),
+      h("small.mk-quote-status", { "data-quote-status": x.symbol, text: core.quoteFreshness(q).short.replace(/^Quote$/, "") })),
     sp, h("span.r", {}, ...right, mode === "value" && own ? figOf(x) : h("small", { class: `num ${tone(q.chgPct)}`, "data-pct": x.symbol, text: pct(q.chgPct) })));
 }
 // under a holding's worth: today's change, or (switched) how it's done since you bought, with its dividends
@@ -176,7 +177,7 @@ function figOf(x) {
   if (S.fig !== "back") return h("small", { class: `num ${tone(q.chgPct)}`, "data-pct": x.symbol, text: pct(q.chgPct) });
   if (x.cost == null || !x.cost) return h("small", { class: "num flat-t", text: "–" });
   const paid = paidFor(x), g = valueOf(x) - paid + (divsOf(x) || 0);
-  return h("small", { class: `num ${tone(g)}`, text: pct((g / paid) * 100, 1) });
+  return h("small", { class: `num ${tone(g)}`, "data-gain-pct": x.symbol, text: pct((g / paid) * 100, 1) });
 }
 function notIn() {
   if (S.me) return null;
@@ -188,13 +189,9 @@ function notIn() {
     : { title: "Markets didn’t open", body: S.err.words || "Couldn’t get your list just now.", acts: again })];
 }
 function emptyView() {
-  const picks = [["RR.L", "Rolls-Royce"], ["AAPL", "Apple"], ["VUSA.L", "Vanguard S&P 500"], ["SMT.L", "Scottish Mortgage"], ["NVDA", "Nvidia"], ["TSCO.L", "Tesco"], ["BTC-USD", "Bitcoin"]];
-  return [h("div.empty", {}, h("h2.rise", { text: "Start with what you own" }),
-    h("p.rise", { vars: { i: "1" }, text: "Add your shares, funds and investment trusts, and Markets tells you each day what they're worth, what moved them and what's worth knowing. Or just follow a few." }),
-    h("div.rise", { vars: { i: "2" } }, h("button.btn.go.press", { type: "button", onclick: () => M.open.addStock() }, "Add a Stock"), h("button.btn.press", { type: "button", onclick: () => M.open.cash() }, "Add cash")),
-    h("div.chips.rise", { vars: { i: "3" } }, picks.map(([s, n]) => h("button.chip.glass.press", { type: "button", onclick: () => openStock(s, { name: n }), text: n })))),
+  return [firstSteps(h, { stock: openStock, add: () => M.open.addStock(), cash: () => M.open.cash(), label: "Add a Stock" }),
   h("h3.label", {}, "Markets"),
-  h("div.markets", {}, INDICES.filter((s) => S.q[s]).map((s, i) => { const q = S.q[s];
+  h("div.markets.glass", {}, INDICES.filter((s) => S.q[s]).map((s, i) => { const q = S.q[s];
     return h("button.mk.rise.press", { type: "button", vars: { i: String(i + 4) }, onclick: () => openStock(s) }, h("small", { text: INDEX_NAMES[s] }), h("b.num", { "data-px": s, text: priceSaid(q) }), h("span", { class: `num ${tone(q.chgPct)}`, "data-pct": s, text: pct(q.chgPct) })); }))];
 }
 
@@ -237,7 +234,7 @@ export function view(el, ctx) {
         const n = Math.max(pts.length, chart.pts.length), rs = (p) => C.resamplePoints(p, n);
         const paint = (p) => { if (seq === chart.seq && svg.isConnected && S.prange === "1d") { line.setAttribute("d", C.smooth(p)); fill?.setAttribute("d", C.area(p, 150)); } };
         if (chart.pts.length) C.tween(rs(chart.pts), rs(pts), 800, paint); else paint(pts);
-        chart.pts = pts; chart.raw = { pts, s, r: "1d" };
+        chart.pts = pts; chart.raw = { pts, s, r: "1d" }; chart.labelRange();
       }
     },
     hide() {},

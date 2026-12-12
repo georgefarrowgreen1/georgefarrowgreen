@@ -78,7 +78,9 @@ const marketsUp = async (p, sec = 'today', ms = 30000) => (await shown(p, H.M_MA
 const todayUp = async (p, ms = 30000) => (await shown(p, H.TODAY, ms)) && (await shown(p, H.HD_TITLE, ms));
 const weatherUp = async (p, ms = 30000) => (await shown(p, H.M_WEATHER, ms)) && (await shown(p, `${H.M_WEATHER} ${H.WX_HERO}`, ms));
 const cold = async (p, path) => { await p.goto(`${HUB}/robots.txt`); const d = loads(p); await p.goto(`${HUB}${path}`); return d; };
-const tapTile = (p, app = APP) => p.evaluate((s) => { const a = document.querySelector(s); if (!a) return false; a.click(); return true; }, EXCEPT.tileLink(app));
+// The current Apps list renders direct row links. Older hosts use tiles.
+const appLink = (app) => '#apps a[data-app-row="' + app + '"], ' + EXCEPT.tileLink(app);
+const tapTile = (p, app = APP) => p.evaluate((s) => { const a = document.querySelector(s); if (!a) return false; a.click(); return true; }, appLink(app));
 const tapEl = (p, sel) => p.evaluate((s) => { const a = document.querySelector(s); if (!a) return false; a.click(); return true; }, sel);
 const sheetOpen = (p, name, ms = 15000) => shown(p, `${H.sheet(name)}[open]`, ms);
 const closeSheets = async (p) => { for (let i = 0; i < 4 && (await count(p, H.SHEET_OPEN)); i++) { await p.click(H.SHEET_CLOSE).catch(() => p.keyboard.press('Escape')); await wait(450); } };
@@ -161,7 +163,7 @@ await part(1, 'Today’s card and Apps’ tile open Markets in the page; the hea
   await p.click(H.HD_BACK);
   ok((await todayUp(p)) && (await at(p, '/')), '1. Back: Today', here(p));
   await p.click(H.tab('apps'));
-  await shown(p, H.appTile(APP), 20000);
+  await shown(p, appLink(APP), 20000);
   const d2 = loads(p), h1 = (await history(p)).length;
   ok(await tapTile(p), '1. Apps’ Markets tile tapped (its link)');
   ok(await marketsUp(p), '1. Markets in the page from the tile (§2.4)');
@@ -298,7 +300,7 @@ await part(5, 'polling: nothing of /api/markets/* while Weather is shown or the 
 // ======================================================================================================================
   const T = await open('imogen-poll', { sw: 'block', clock: true });
   const q = T.p;
-  await q.goto(`${HUB}/#apps`); await shown(q, H.appTile(APP), 30000);
+  await q.goto(`${HUB}/#apps`); await shown(q, appLink(APP), 30000);
   await tapTile(q); await marketsUp(q); await wait(1500);
   const api = apiLog(q);
   await T.ctx.clock.fastForward('00:40');
@@ -326,7 +328,7 @@ await part(6, 'the budget: first open of Markets’ Today', '§4.6, S2-D5, BI1',
   const most = FILES.length + 2;
   const B = await open('imogen-budget', { sw: 'block', saveData: true });
   const m = meter(B.p, APP);
-  await B.p.goto(`${HUB}/#apps`); await shown(B.p, H.appTile(APP), 30000);
+  await B.p.goto(`${HUB}/#apps`); await shown(B.p, appLink(APP), 30000);
   await tapTile(B.p);
   const up = await marketsUp(B.p); await wait(2500);
   const r = await m.report();
@@ -345,14 +347,16 @@ await part(7, 'storage and privacy: no new key, no today:* change, no amount in 
 // ======================================================================================================================
   await p.goto(`${HUB}/`); await todayUp(p);
   const after = await storage(p), ch = changed(before, after);
-  const allowed = (k) => /^local:markets:/.test(k) || /^local:ifl-build:markets$/.test(k) || /^session:ifl-/.test(k) || /^local:(wx:|ifl-build:weather|ifl-here)/.test(k);
+  // wallpaper.js saves the shell's scene and app.js records the last app for this account.
+  const uid = await p.evaluate(() => fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((j) => j?.user?.id || j?.id || null, () => null));
+  const shellKeys = new Set(['session:inflite:bubbles:v1', 'session:ifl:last-app:' + uid]);
+  const allowed = (k) => shellKeys.has(k) || /^local:markets:/.test(k) || /^local:ifl-build:markets$/.test(k) || /^session:ifl-/.test(k) || /^local:(wx:|ifl-build:weather|ifl-here)/.test(k);
   const odd = [...ch.added, ...ch.changed].filter((k) => !allowed(k) && !HOST_KEYS.test(k));
   ok(!odd.length, '7. after Markets in use: only Markets’ own markets:* keys (and the framework’s ifl-*, Today’s own today:session / today:cards:*) added or changed (no new key, S2-D10)', js(ch));
   ok(![...ch.added, ...ch.changed].some((k) => /today:/.test(k) && !HOST_KEYS.test(k)) && !ch.removed.some((k) => /today:/.test(k)), '7. no today:* key added or changed beyond Today’s own, none removed (§5.1)', js(ch));
   const todayMoney = Object.entries(after.local).filter(([k, v]) => /^today:/.test(k) && MONEY.test(v || '')).map(([k]) => k);
   ok(!todayMoney.length, '7. no today:* value holds an amount (Today keeps no Markets figure, §5.1)', js(todayMoney));
   const last = (() => { try { return JSON.parse(after.local['markets:last'] || 'null'); } catch (_) { return null; } })();
-  const uid = await p.evaluate(() => fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((j) => j?.user?.id || j?.id || null, () => null));
   ok(!!last && last.id && (!uid || last.id === uid), '7. markets:last carries the account’s id (S2-D9)', js({ id: last?.id, uid }));
   const sess = Object.entries(after.session).filter(([, v]) => AMOUNTS.test(v || ''));
   ok(!sess.length, '7. no amount in sessionStorage', js(sess.map(([k]) => k)));
@@ -393,8 +397,13 @@ await part(8, 'a 401 with the session alive: no sign-out; a confirmed sign-out l
   refuse = 0;
   await E.ctx.clearCookies();
   await E.ctx.clock.fastForward('00:40');
-  const goneKeys = await until(async () => { const l = (await storage(q)).local; return !Object.keys(l).some((k) => k.startsWith('markets:')) ? 'gone' : null; }, 20000);
-  ok(!!goneKeys, '8b. signed out (confirmed): no markets:* key left on this phone (signedOutNow → forgetApps, RB1)', js(Object.keys((await storage(q)).local)));
+  // The shared theme is a device preference. Only its three known values may survive.
+  const goneKeys = await until(async () => {
+    const l = (await storage(q)).local;
+    const kept = Object.keys(l).filter((k) => k.startsWith('markets:'));
+    return kept.every((k) => k === 'markets:appearance' && ['auto', 'light', 'dark'].includes(l[k])) ? 'gone' : null;
+  }, 20000);
+  ok(!!goneKeys, '8b. signed out (confirmed): all Markets account data cleared from this phone (signedOutNow → forgetApps, RB1)', js(Object.keys((await storage(q)).local)));
   ok(await shown(q, EXCEPT.SIGNIN, 20000), '8b. …and the way in offered');
   await E.ctx.close();
 });
@@ -413,7 +422,7 @@ await part(9, 'a new Markets build mid-session: no reload in use; a lazy section
   });
   const q = R.p, docs = loads(q), versions = [];
   q.on('request', (r) => { if (/\/markets\/version/.test(r.url())) versions.push(Date.now()); });
-  await q.goto(`${HUB}/#apps`); await shown(q, H.appTile(APP), 30000);
+  await q.goto(`${HUB}/#apps`); await shown(q, appLink(APP), 30000);
   await tapTile(q); await marketsUp(q);
   const life = await alive(q);
   docs.reset();
@@ -446,7 +455,30 @@ await part(10, 'a price alert’s tap: the stock sheet, in the page', '§2.7, §
   const sw = await rootWorker(M.ctx, 30000);
   await p.waitForFunction(() => !!navigator.serviceWorker?.controller, null, { timeout: 30000 }).catch(() => {});
   const life = await alive(p), docs = loads(p);
-  const r = await tapNotification(M.ctx, { app: APP, url: './#s=TSCO.L' });
+  // Test a notification produced by the current Worker, including its account
+  // scope and normalised route. The local fixture never sends an external push.
+  const session = (await pageCall(p, 'GET', '/api/notification-session')).j;
+  const push = { owner: session.owner, epoch: session.epoch, app: APP, url: './#s=TSCO.L', title: 'Tesco price alert' };
+  const data = await sw.evaluate(async (payload) => {
+    let work, note;
+    const show = self.registration.showNotification;
+    self.registration.showNotification = async (_, options) => { note = options.data; };
+    try {
+      const event = new Event('push');
+      Object.assign(event, { data: { json: () => payload }, waitUntil: (job) => { work = job; } });
+      self.dispatchEvent(event);
+      await work;
+      return note;
+    } finally { self.registration.showNotification = show; }
+  }, push);
+  if (!data?.id) throw Error('Markets alert was not produced for the local account');
+  await p.waitForFunction(async owner => {
+    const channel = new MessageChannel();
+    const reply = new Promise(resolve => { channel.port1.onmessage = ({data}) => resolve(data?.list?.length > 0); });
+    navigator.serviceWorker.controller.postMessage({ ifl: 'notes', owner }, [channel.port2]);
+    return reply;
+  }, session.owner, { timeout: 5000 });
+  const r = await tapNotification(M.ctx, data);
   const went = (await marketsUp(p)) && (await sheetOpen(p, 'stock', 30000));
   const t = ((await textOf(p, `${H.sheet('stock')}[open]`)) || '').replace(/\s+/g, ' ');
   ok(!!sw && r === 'done' && went && /Tesco/.test(t), '10. a Tesco alert tapped (./#s=TSCO.L) with Today open: Markets, Tesco’s stock sheet (the worker’s { ifl: "route" })', js({ r, at: here(p), t }));
@@ -460,7 +492,7 @@ await part(11, 'You’s Evening Wrap switch → PATCH /api/notify { markets: { w
 // ======================================================================================================================
   const n0 = await pageCall(p, 'GET', '/api/notify');
   const was = n0.j?.markets?.wrap === true;
-  await p.goto(`${HUB}/#you`); await shown(p, H.YOU, 30000);
+  await p.goto(`${HUB}/#settings=notifications`); await shown(p, H.YOU, 30000);
   const sw = await shown(p, H.YOU_MK_WRAP, 20000);
   ok(sw, '11. You › From Each App, Markets: an Evening Wrap switch beside Markets Alerts (S2-D7)', await textOf(p, `${H.YOU_NOTIFY} [data-app=markets]`));
   const pat = [];
@@ -521,7 +553,7 @@ await part(12, 'a holding changed in Markets: Today’s cards asked for again on
 await part(13, 'Search from Markets: a Weather place still found; Markets’ entries without amounts; Find “…” in Markets', 'RI1, C6, §2.5, BI3, D16', async () => {
 // ======================================================================================================================
   // (Weather opened on this phone first, so its places are here: then Markets, whose provider is registered while mounted)
-  await p.goto(`${HUB}/#apps`); await shown(p, H.appTile('weather'), 30000);
+  await p.goto(`${HUB}/#apps`); await shown(p, appLink('weather'), 30000);
   await tapTile(p, 'weather'); await weatherUp(p); await wait(1500);
   await p.click(H.tab('apps')); await shown(p, H.APPS); await tapTile(p); await marketsUp(p);
   const api = apiLog(p, /\/api\/markets\/search/);
@@ -564,7 +596,9 @@ await part(14, 'axe, 320/390 light and dark, the 1280 layout', '§2.1, S2-D8, S2
   await p.goto(`${HUB}/markets/`); await marketsUp(p);
   for (const id of ['today', 'holdings', 'news']) {
     await p.click(H.hdSec(id)); await shown(p, SEC(id)); await wait(800);
-    const v = await axe(p, id);
+    // Use rendered styles. Re-parsing a copy of app.css in axe's temporary style
+    // element would itself violate the site's inline-style policy.
+    const v = await axe(p, id, { preload: false });
     ok(!v.length, `14. axe, 390 light, ${id}: no serious or critical issue`, js(v));
     ok((await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0, `14. 390 light, ${id}: no sideways scroll`);
     await shot(p, `14-390-light-${id}`);
@@ -581,7 +615,7 @@ await part(14, 'axe, 320/390 light and dark, the 1280 layout', '§2.1, S2-D8, S2
     await marketsUp(X.p); await wait(900);
     for (const id of ['today', 'holdings', 'news']) {
       await X.p.click(H.hdSec(id)); await shown(X.p, SEC(id)); await wait(800);
-      if (scheme === 'dark' && width === 390) { const v = await axe(X.p, id); ok(!v.length, `14. axe, 390 dark, ${id}: no serious or critical issue`, js(v)); }
+      if (scheme === 'dark' && width === 390) { const v = await axe(X.p, id, { preload: false }); ok(!v.length, `14. axe, 390 dark, ${id}: no serious or critical issue`, js(v)); }
       ok((await X.p.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0, `14. ${width} ${scheme}, ${id}: no sideways scroll`);
       await shot(X.p, `14-${width}-${scheme}-${id}`);
     }

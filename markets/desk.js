@@ -1,5 +1,5 @@
 // Markets on a big screen (an iPad held across, a Mac): the desk. Everything at once, and more of it than a phone has
-// room for, on two screens:
+// room for, on three screens:
 //   - Portfolio: your holdings in a table you sort by any column (↑ ↓ through them); the one chosen in the middle, its
 //     chart (line or candles, a log scale, 50- and 200-day averages, Bollinger bands, volume, RSI and MACD under it,
 //     against any market or holding, read exactly under the pointer), its price history (to download), its dividends
@@ -16,9 +16,9 @@
 // W world, P portfolio, N news (j k through it, o to open one, s to send it), ? help.
 import { S, h, A, $, icon, fmt, money, signed, pct, tone, priceSaid, chgSaid, plainSym, nameOf, valueOf, dayOf, totals, owned, unpriced, leftOutSaid, rate, divsOf, paidFor, income, kindOf, KIND_SAID,
   aroundDay, INDEX_NAMES, INDICES, RANGES, openSheet, pushSheet, stockView, searchView, editView, alertView, alertSet, toast, ago, dayKey, rangeSeries, lineSaid, pricesAtSaid, whyMoving, sendInChat, meFace, youMenu, daySeries,
-  shareStory, copyStory, TOPIC_NAME, TOPIC_INDEX, TOPIC_SAID, IFL, keepFocus, cashPart } from "./app.js";
+  shareStory, copyStory, TOPIC_NAME, TOPIC_INDEX, TOPIC_SAID, IFL, keepFocus, cashPart, markRead, newsRead, newsKey, newsHidden } from "./app.js";
 
-const D = { screen: "port", view: "chart", sel: null, range: "1y", sort: { k: "value", dir: -1 }, type: "line", log: false, ma: true, bb: false, vol: true, rsi: false, macd: false, vs: null, menu: null, news: null, risk: null , nlist: "all", nsel: null };
+const D = { expanded: false, screen: "port", view: "chart", sel: null, range: "1y", sort: { k: "value", dir: -1 }, type: "line", log: false, ma: true, bb: false, vol: true, rsi: false, macd: false, vs: null, menu: null, news: null, risk: null , nlist: "all", nsel: null };
 const VS = [["^FTSE", "FTSE 100"], ["^GSPC", "S&P 500"]];
 const NS = "http://www.w3.org/2000/svg";
 const el = (n, a = {}) => { const e = document.createElementNS(NS, n); for (const [k, v] of Object.entries(a)) if (v != null) e.setAttribute(k, v); return e; };
@@ -79,29 +79,46 @@ export function deskBack(o) { for (const k of KEPT) if (o?.[k] !== undefined && 
 
 export function deskView() {
   const own = owned();
-  if (!D.sel || !S.q[D.sel]) D.sel = ([...own].sort((a, b) => valueOf(b) - valueOf(a))[0] || S.list[0])?.symbol;
-  const body = D.screen === "world" ? worldGrid() : D.screen === "news" ? newsScreen() : h("div.dgrid", {}, portPane(), instPane(), h("div.dcol", {}, heatPane(), riskPane(), newsPane(), comingPane()));
+  if (D.screen !== "port") D.expanded = false;
+  if (!D.sel || !S.q[D.sel]) D.sel = ([...own].sort((a, b) => valueOf(b) - valueOf(a))[0] || S.list.find((x) => S.q[x.symbol]) || S.list[0])?.symbol;
+  if (!S.q[D.sel]) D.expanded = false;
+  const body = D.screen === "world" ? worldGrid() : D.screen === "news" ? newsScreen() : h(D.expanded ? "div.dgrid.expanded" : "div.dgrid", {}, portPane(), instPane(), h("div.dcol", {}, heatPane(), riskPane(), newsPane(), comingPane()));
   const root = h("section.desk", {}, topBar(), body, statusBar());
   keys.on();
   return root;
 }
 const redraw = () => { const d = $(".desk"); if (d) keepFocus(() => d.replaceWith(deskView())); };
 
-// ---- along the top: you, the two screens, the command line (suggesting as you type), the markets ----
+function tabKeys(label) {
+  return { role: "tablist", "aria-label": label, onkeydown(e) {
+    const tabs = [...e.currentTarget.children], i = tabs.indexOf(e.target);
+    if (i < 0 || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const next = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next].focus();
+    tabs[next].click();
+  } };
+}
+
+// ---- along the top: you, the three screens, the command line (suggesting as you type), the markets ----
 function topBar() {
-  const input = h("input", { id: "dcmd", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "A name, a symbol or a function: RR GP · NVDA HP · WEI · HELP", "aria-label": "Command", "aria-controls": "dsug", "aria-autocomplete": "list" });
+  const input = h("input", { id: "dcmd", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "Search investments or run a command", role: "combobox", "aria-expanded": "false", "aria-label": "Command", "aria-controls": "dsug", "aria-autocomplete": "list" });
   const sug = h("div.dsug", { id: "dsug", role: "listbox", hidden: true });
   let items = [], at = 0;
   const draw = () => {
     sug.hidden = !items.length;
-    sug.replaceChildren(...items.map((it, i) => h("button.sitem", { type: "button", role: "option", "aria-selected": String(i === at), onmousedown: (e) => { e.preventDefault(); pick(i); } },
+    input.setAttribute("aria-expanded", String(!sug.hidden));
+    if (sug.hidden) input.removeAttribute("aria-activedescendant");
+    else input.setAttribute("aria-activedescendant", "suggest-" + at);
+    sug.replaceChildren(...items.map((it, i) => h("button.sitem", { id: "suggest-" + i, type: "button", role: "option", tabindex: "-1", "aria-selected": String(i === at), onmousedown: (e) => e.preventDefault(), onclick: () => pick(i) },
       h("b", { class: it.fn ? "fn" : null, text: it.code }), h("span", { text: it.name }), h("small", { text: it.desc }))));
+    sug.children[at]?.scrollIntoView({ block: "nearest" });
   };
   const close = () => { items = []; draw(); };
   const pick = (i) => { const it = items[i]; if (!it) return; close(); input.value = ""; input.blur(); it.run(); };
   input.addEventListener("input", () => { items = suggest(input.value); at = 0; draw(); });
   input.addEventListener("focus", () => { items = suggest(input.value); at = 0; draw(); });
-  input.addEventListener("blur", () => setTimeout(close, 120));
+  input.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== input) close(); }, 120));
   // (a command done: the command line emptied and let go; the one there now, as one that redrew the desk has put what
   // was typed in the new one (keepFocus), and this one's gone)
   const done = (ok) => { if (!ok) return; const c = $("#dcmd") || input, s = $("#dsug"); c.value = ""; c.blur(); if (s) s.hidden = true; };
@@ -122,8 +139,8 @@ function topBar() {
   const tape = h("div.tape", {}, INDICES.filter((s) => S.q[s]).map((s) => { const q = S.q[s];
     return h("button.tick", { type: "button", onclick: () => go(s) }, h("span", { text: INDEX_NAMES[s] }), h("b.num", { "data-px": s, text: priceSaid(q) }), h("i", { class: `num ${tone(q.chgPct)}`, "data-pct": s, text: pct(q.chgPct) })); }));
   const me = h("button.dme", { type: "button", "aria-label": "You, your apps and settings", onclick: (e) => youMenu(e.currentTarget) }, meFace());
-  const tabs = h("div.dtabs", { role: "tablist" }, [["port", "Portfolio", "P"], ["news", "News", "N"], ["world", "World", "W"]].map(([k, label, key]) =>
-    h("button", { type: "button", role: "tab", "data-k": `scr:${k}`, "aria-selected": String(D.screen === k), title: `${label} (${key})`, onclick: () => { if (D.screen !== k) { D.screen = k; redraw(); } }, text: label })));
+  const tabs = h("div.dtabs", tabKeys("Markets"), [["port", "Portfolio", "P"], ["news", "News", "N"], ["world", "World", "W"]].map(([k, label, key]) =>
+    h("button", { type: "button", role: "tab", tabindex: D.screen === k ? "0" : "-1", "data-k": `scr:${k}`, "aria-selected": String(D.screen === k), title: `${label} (${key})`, onclick: () => { if (D.screen !== k) { D.screen = k; redraw(); } }, text: label })));
   return h("div.dtop", {}, me, h("b.dbrand", { text: "Markets" }), tabs, h("div.dcmdw", {}, h("label.dcmd", {}, h("span.prompt", { text: "›" }), input, h("kbd", { text: "/" })), sug), tape,
     h("button.dme.act", { type: "button", "aria-label": "Find and add", onclick: () => openSheet(searchView) }, icon("search", 17, 2.4)));
 }
@@ -225,13 +242,14 @@ function backOf(x) { if (!x.cost) return null; const paid = paidFor(x); return (
 function portPane() {
   const T = totals();
   const sum = h("div.dsum", {},
-    h("div.pv", {}, h("small", { text: "Your portfolio" }), h("b.num", { id: "dpv", text: money(T.value) }), (() => { const ds = daySeries(); return ds ? spark(ds.vals, 120, 24, ds.base) : null; })()),
+    h("div.pv", {}, h("small", { text: "Total value" }), h("b.num", { id: "dpv", text: money(T.value) }), (() => { const ds = daySeries(); return ds ? spark(ds.vals, 120, 24, ds.base) : null; })()),
     h("div", {}, h("small", { text: "Today" }), h("b", { class: `num ${tone(T.day)}`, id: "dpd", text: `${signed(T.day)}` }), h("i", { class: `num ${tone(T.day)}`, id: "dpp", text: pct(T.dayPct) })),
     T.back != null ? h("div", {}, h("small", { text: T.cash > 0 ? "Investment return" : "Since bought" }), h("b", { class: `num ${tone(T.back)}`, text: signed(T.back, "GBP", 0) }), h("i", { class: `num ${tone(T.back)}`, text: pct(T.backPct, 1) })) : null);
   // (and yours with no price just now, said apart, each still opened from here to change or remove)
   const own = owned(), fol = S.list.filter((x) => !(x.qty > 0)), none = unpriced();
   return h("div.dpane.port", {}, h("div.dhead", {}, h("h2", { text: "Portfolio" }), h("button.dbtn", { type: "button", onclick: () => openSheet(searchView) }, icon("plus", 14, 2.6), "Add")),
-    sum, cashPart({ compact: true }), own.length ? holdTable(own, T) : null,
+    sum, own.length ? holdTable(own, T) : null,
+    cashPart({ compact: true }),
     none.length ? [h("h3.dsub", { text: "Not in your total" }), followTable(none), h("p.dempty", { text: leftOutSaid(none) })] : null,
     fol.length ? [h("h3.dsub", { text: "Following" }), followTable(fol)] : null);
 }
@@ -243,7 +261,7 @@ function holdTable(own, T) {
   return h("table.dt", { id: "dhold" }, h("thead", {}, h("tr", {}, th)), h("tbody", {}, rows.map((x) => {
     const q = S.q[x.symbol], b = backOf(x), w = (valueOf(x) / T.value) * 100;
     return h("tr", { "data-sym": x.symbol, class: x.symbol === D.sel ? "on" : null, tabindex: "-1", onclick: () => choose(x.symbol) },
-      h("td", {}, h("b", { text: x.name }), h("small", {}, `${plainSym(x.symbol)} · `, h("span.num", { "data-px": x.symbol, text: priceSaid(q) }))),
+      h("td", {}, h("button.dname", { type: "button", "data-k": `row:${x.symbol}`, "aria-label": `View ${x.name}` }, h("b", { text: x.name })), h("small", {}, `${plainSym(x.symbol)} · `, h("span.num", { "data-px": x.symbol, text: priceSaid(q) }))),
       h("td.sp", {}, spark(q.spark, 52, 20, q.prev)),
       h("td", { class: `num ${tone(q.chgPct)}`, "data-pct": x.symbol, text: pct(q.chgPct) }),
       h("td.num", {}, h("b.num", { "data-val": x.symbol, text: money(valueOf(x), "GBP", 0) }), h("small", {}, h("span.wt", {}, h("i", { style: `width:${Math.min(100, w * 2.5)}%` })), `${fmt(w, 1)}%`)),
@@ -253,7 +271,7 @@ function holdTable(own, T) {
 function followTable(fol) {
   return h("table.dt.small", {}, h("tbody", {}, fol.map((x) => { const q = S.q[x.symbol];
     return h("tr", { "data-sym": x.symbol, class: x.symbol === D.sel ? "on" : null, onclick: () => (q ? choose(x.symbol) : openSheet(stockView, x.symbol)) },
-      h("td", {}, h("b", { text: x.name }), h("small", { text: [plainSym(x.symbol), q?.ex].filter(Boolean).join(" · ") })),
+      h("td", {}, h("button.dname", { type: "button", "data-k": `row:${x.symbol}`, "aria-label": `View ${x.name}` }, h("b", { text: x.name })), h("small", { text: [plainSym(x.symbol), q?.ex].filter(Boolean).join(" · ") })),
       h("td.sp", {}, q ? spark(q.spark, 52, 20, q.prev) : null), h("td.num", { "data-px": x.symbol, text: q ? priceSaid(q) : "–" }), h("td", { class: `num ${tone(q?.chgPct)}`, "data-pct": x.symbol, text: q ? pct(q.chgPct) : "" })); })));
 }
 function choose(sym) {
@@ -266,17 +284,31 @@ function choose(sym) {
 // ---- the one chosen: its chart (or prices, dividends, news), its figures, why it's moving ----
 function redrawInst() { keepFocus(() => $(".inst")?.replaceWith(instPane())); }
 const STUDIES = [["ma", "Averages", "50- and 200-day", "A"], ["bb", "Bollinger bands", "20-day, 2 deviations", "B"], ["vol", "Volume", "", "V"], ["rsi", "RSI", "14-day", "R"], ["macd", "MACD", "12, 26, 9", "M"], ["log", "Log scale", "", "L"]];
+// Retain the mounted chart, studies, scroll positions and comparison when
+// resizing it. Its existing ResizeObserver adjusts the plot to the new width.
+function toggleDetails() {
+  const grid = $(".dgrid"), button = $('.iacts [data-k="expand"]');
+  if (!grid || !button) return;
+  D.expanded = !D.expanded;
+  grid.classList.toggle("expanded", D.expanded);
+  button.textContent = D.expanded ? "Restore" : "Expand";
+  button.setAttribute("aria-pressed", String(D.expanded));
+  button.title = D.expanded ? "Show portfolio and market panels (Esc)" : "Expand investment details";
+}
 function instPane() {
   const sym = D.sel, q = S.q[sym], x = S.list.find((y) => y.symbol === sym);
   if (!q) return h("div.dpane.inst", {}, h("p.dempty", { text: "Choose one on the left." }));
   const name = x?.name || worldName(sym) || q.name;
-  const views = h("div.ivtabs", { role: "tablist" }, [["chart", "Chart", "GP"], ["hp", "Prices", "HP"], ["dvd", "Dividends", "DVD"], ["news", "News", "N"]].map(([k, label, code]) =>
-    h("button", { type: "button", role: "tab", "data-k": `v:${k}`, "aria-selected": String(D.view === k), onclick: () => { D.view = k; redrawInst(); } }, label, h("small", { text: code }))));
+  const views = h("div.ivtabs", tabKeys("Investment details"), [["chart", "Chart", "GP"], ["hp", "Prices", "HP"], ["dvd", "Dividends", "DVD"], ["news", "News", "N"]].map(([k, label, code]) =>
+    h("button", { type: "button", role: "tab", tabindex: D.view === k ? "0" : "-1", "data-k": `v:${k}`, "aria-selected": String(D.view === k), onclick: () => { D.view = k; redrawInst(); } }, label, h("small", { text: code }))));
   const acts = x ? [
     h("button.dbtn", { type: "button", onclick: () => pushSheet(alertView, sym) }, icon("bell", 14, 2.4), x.alert ? `±${fmt(x.alert, 0)}%` : "Alert"),
     h("button.dbtn", { type: "button", onclick: () => sendInChat(sym) }, icon("send", 14, 2.4), "Send"),
     h("button.dbtn", { type: "button", onclick: () => openSheet(editView, sym) }, icon("pen", 14, 2.4), "Edit")]
     : [h("button.dbtn.go", { type: "button", onclick: () => openSheet(editView, sym, { name }) }, icon("plus", 14, 2.6), "Add")];
+  acts.push(h("button.dbtn", { type: "button", "data-k": "expand", "aria-pressed": String(D.expanded),
+    title: D.expanded ? "Show portfolio and market panels (Esc)" : "Expand investment details",
+    text: D.expanded ? "Restore" : "Expand", onclick: toggleDetails }));
   const headr = h("div.ihead", {}, h("div", {}, h("small", { text: [plainSym(sym), q.ex, KIND_SAID[kindOf(q)]].filter(Boolean).join(" · ") }), h("h2", { text: name }),
     h("div.iprice", {}, h("b.num", { "data-px": sym, text: isRate(sym) ? `${fmt(yieldOf(q.price), 3)}%` : priceSaid(q) }), h("span", { class: `num ${tone(q.chgPct)}`, id: "dchg", text: `${q.chg != null && !isRate(sym) ? chgSaid(q) + " " : ""}(${pct(q.chgPct)})` }), h("span.muted", { id: "dchgsaid", text: "today" }))),
     h("div.iacts", {}, acts));
@@ -296,7 +328,7 @@ function chartView(sym, q, x) {
     D.vs ? h("button", { type: "button", onclick: (e) => { e.stopPropagation(); D.vs = null; D.menu = null; redrawInst(); } }, h("i"), h("span", { text: "Clear" })) : null, h("p", { text: "Or type: RR COMP SHEL" })));
   const subs = (D.vol ? 54 : 0) + (D.rsi ? 72 : 0) + (D.macd ? 72 : 0);
   const box = h("div.dchart", { id: "dchart" }), tip = h("div.dtip.num", { id: "dtip" }), legend = h("div.dlegend", { id: "dlegend" });
-  const wrap = h("div.dchartw", { style: `height:calc(max(300px, 100svh - 560px) + ${subs}px)` }, box, tip);
+  const wrap = h("div.dchartw", { style: `height:calc(max(300px, 100svh - var(--chart-space, 560px)) + ${subs}px)` }, box, tip);
   const why = h("p.dwhy", { id: "why" });
   requestAnimationFrame(() => { drawChart(box, sym); whyMoving(sym, why); });
   return [tools, legend, wrap, figures(sym, x, q), why];
@@ -352,8 +384,8 @@ function symNews(sym) {
   A.news([sym], false).then((r) => {
     if (!list.isConnected) return;
     const items = r.news || [];
-    list.replaceChildren(...(items.length ? items.slice(0, 20).map((n) => h("div.nrow", {}, h("a", { href: n.link, target: "_blank", rel: "noopener", text: n.title }), h("div.nm", {}, h("span", { text: `${n.src} · ${ago(n.at)}` })))) : [h("p.dempty", { text: "No news about it just now." })]));
-  }, () => { if (list.isConnected) list.replaceChildren(h("p.dempty", { text: "Couldn't get the news just now." })); });
+    list.replaceChildren(...(items.length ? items.slice(0, 20).map((n) => h("div.nrow", {}, h("a", { href: n.link, target: "_blank", rel: "noopener", onclick: () => markRead(n), text: n.title }), h("div.nm", {}, h("span", { text: `${n.src} · ${ago(n.at)}` })))) : [h("p.dempty", { text: "No news about it just now." })]));
+  }, () => { if (list.isConnected) list.replaceChildren(h("p.dempty", { text: "Couldn't get the news just now." }), h("button.dbtn", { type: "button", text: "Try again", onclick: redraw })); });
   return [list];
 }
 function figures(sym, x, q) {
@@ -530,7 +562,14 @@ async function drawChart(box, sym) {
   box.onpointermove = (e) => { if (e.pointerType === "mouse" || box.hasPointerCapture?.(e.pointerId)) at(e); };
   box.onpointerup = (e) => { if (e.pointerType !== "mouse") off(); };
   box.onpointerleave = off; box.onpointercancel = off;
-  const ro = new ResizeObserver(() => { if (!box.isConnected) return ro.disconnect(); if (Math.abs((box.clientWidth || 0) - W) > 4 || Math.abs((box.clientHeight || 0) - H) > 4) { ro.disconnect(); drawChart(box, sym); } });
+  // Redrawing synchronously can make WebKit report another resize while the
+  // observer is delivering this one. Coalesce through the next paint instead.
+  const ro = new ResizeObserver(() => {
+    if (!box.isConnected) return ro.disconnect();
+    if (Math.abs(box.clientWidth - W) <= 4 && Math.abs(box.clientHeight - H) <= 4) return;
+    ro.disconnect();
+    requestAnimationFrame(() => { if (box.isConnected) drawChart(box, sym); });
+  });
   ro.observe(box);
 }
 
@@ -551,7 +590,7 @@ function worldGrid() {
 // is the row's click)
 function wTable(list, o = {}) {
   const now = Date.now() / 1000;
-  return h("table.dt.wt", {}, h("thead", {}, h("tr", {}, ["", "Last", "Change", "%", "", ""].map((s, i) => h("th", { scope: "col", class: i === 0 ? "wn" : null }, s ? h("button", { type: "button", tabindex: "-1", text: s }) : null)))),
+  return h("table.dt.wt", {}, h("thead", {}, h("tr", {}, ["", "Last", "Change", "%", "", ""].map((s, i) => h("th", { scope: "col", class: i === 0 ? "wn" : null }, s)))),
     h("tbody", {}, list.map(([sym, name]) => { const q = S.q[sym];
       if (!q) return h("tr", {}, h("td", {}, h("b", { text: name })), h("td.num.flat-t", { colspan: 5, text: "–" }));
       const last = o.rate ? `${fmt(yieldOf(q.price), 3)}%` : o.fx ? fmt(q.price, q.price >= 100 ? 2 : 4) : priceSaid(q), ch = q.chg ?? 0;
@@ -663,9 +702,9 @@ async function drawRisk(body) {
     h("div.ryear", {}, h("div", {}, h("span", { text: "Your year" }), h("b", { class: `num ${tone(R.yr)}`, text: pct(R.yr, 1) })), spark(R.line, 150, 34)),
     h("div.rgrid", {},
       cell("Volatility", `${fmt(R.vol, 1)}%`, R.vol < 12 ? "calm" : R.vol < 22 ? "like the market" : "lively", "", "How much it swings, over a year"),
-      cell("Worst fall", pct(R.fall, 1), R.fallAt ? `to ${day(R.fallAt)}` : "", "down-t", "The most it fell from a high"),
+      cell("Worst fall", pct(R.fall, 1), R.fallAt ? `to ${day(R.fallAt)}` : "", tone(R.fall), "The most it fell from a high"),
       R.beta != null ? cell("vs FTSE 100", `${fmt(R.beta, 2)}×`, R.beta > 1.15 ? "moves more" : R.beta < 0.85 ? "moves less" : "moves with it", "", "How much it moves when the FTSE 100 does (its beta)") : null,
-      cell("Best · worst day", [h("span.up-t", { text: pct(R.best[0], 1) }), " ", h("span.down-t", { text: pct(R.worst[0], 1) })], `${day(R.best[1])} · ${day(R.worst[1])}`)));
+      cell("Best · worst day", [h("span", { class: tone(R.best[0]), text: pct(R.best[0], 1) }), " · ", h("span", { class: tone(R.worst[0]), text: pct(R.worst[0], 1) })], `${day(R.best[1])} · ${day(R.worst[1])}`)));
 }
 
 // ---- the news about what you hold ----
@@ -680,10 +719,11 @@ async function loadNews(force) {
 function newsPane() {
   const list = h("div.dnews", {}, h("p.dempty", { text: "Getting the news…" }));
   requestAnimationFrame(async () => {
-    try { await loadNews(); } catch (_) { if (list.isConnected) list.replaceChildren(h("p.dempty", { text: "Couldn't get the news just now." })); return; }
+    try { await loadNews(); } catch (_) { if (list.isConnected) list.replaceChildren(h("p.dempty", { text: "Couldn't get the news just now." }), h("button.dbtn", { type: "button", text: "Try again", onclick: redraw })); return; }
     if (!list.isConnected) return;
-    list.replaceChildren(...D.news.list.slice(0, 12).map((n) => { const tag = n.tickers.find((t) => S.list.some((x) => x.symbol === t)) || n.for;
-      return h("div.nrow", {}, h("a", { href: n.link, target: "_blank", rel: "noopener", text: n.title }),
+    const hidden = newsHidden();
+    list.replaceChildren(...D.news.list.filter((n) => !hidden.has(n.src)).slice(0, 12).map((n) => { const tag = n.tickers.find((t) => S.list.some((x) => x.symbol === t)) || n.for;
+      return h("div.nrow", {}, h("a", { href: n.link, target: "_blank", rel: "noopener", onclick: () => markRead(n), text: n.title }),
         h("div.nm", {}, tag ? h("button.ntag", { type: "button", onclick: () => choose(tag), text: plainSym(tag) }) : n.topic ? h("span.ntag.mk", { text: TOPIC_NAME[n.topic] }) : null, h("span", { text: `${n.src} · ${ago(n.at)}` }))); }));
   });
   return h("div.dpane.grow", { id: "dnews" }, h("div.dhead", { title: "The latest about what you hold" }, h("h2", { text: "News" }), h("button.dlink", { type: "button", onclick: () => { D.screen = "news"; redraw(); }, text: "All news (N)" })), list);
@@ -704,11 +744,12 @@ async function sinceOf(sym, at) {
 function newsScreen() {
   if (!D.news) {
     const wait = h("div.dpane.nwait", {}, h("p.dempty", { text: "Getting the news…" }));
-    loadNews().then(() => { if (wait.isConnected && D.screen === "news") redraw(); }, () => { if (wait.isConnected) wait.replaceChildren(h("p.dempty", { text: "Couldn't get the news just now." })); });
+    loadNews().then(() => { if (wait.isConnected && D.screen === "news") redraw(); }, () => { if (wait.isConnected) wait.replaceChildren(h("p.dempty", { text: "Couldn't get the news just now." }), h("button.dbtn", { type: "button", text: "Try again", onclick: redraw })); });
     return wait;
   }
-  const { list: all, topics } = D.news, own = [...owned()].sort((a, b) => valueOf(b) - valueOf(a)), fol = S.list.filter((x) => !(x.qty > 0));
-  const lists = [["all", "Everything", null, () => true], ...own.map((x) => [x.symbol, x.name, x, aboutOf(x.symbol, topics)]), ...fol.map((x) => [x.symbol, x.name, x, aboutOf(x.symbol, topics)]), ["markets", "Markets", null, (n) => !!n.topic]];
+  const hidden = newsHidden(), read = newsRead(), all = D.news.list.filter((n) => !hidden.has(n.src));
+  const { topics } = D.news, own = [...owned()].sort((a, b) => valueOf(b) - valueOf(a)), fol = S.list.filter((x) => !(x.qty > 0));
+  const lists = [["all", "Everything", null, () => true], ["unread", "Unread", null, (n) => !read.has(newsKey(n))], ...own.map((x) => [x.symbol, x.name, x, aboutOf(x.symbol, topics)]), ...fol.map((x) => [x.symbol, x.name, x, aboutOf(x.symbol, topics)]), ["markets", "Markets", null, (n) => !!n.topic]];
   const cur = lists.find((l) => l[0] === D.nlist) || lists[0];
   D.nlist = cur[0];
   const feed = all.filter(cur[3]);
@@ -733,7 +774,7 @@ function morningNote(all, topics) {
 function listCol(lists, all) {
   return h("div.dpane.nlistc", {}, h("div.dhead", {}, h("h2", { text: "Your list" })), h("div.nlists", { role: "listbox", "aria-label": "Stories about" }, lists.map(([id, name, x, pred]) => {
     const n = all.filter(pred).length, q = x && S.q[x.symbol];
-    return h("button", { type: "button", role: "option", "aria-selected": String(D.nlist === id), onclick: () => { if (D.nlist !== id) { D.nlist = id; redraw(); } } },
+    return h("button", { type: "button", role: "option", "aria-selected": String(D.nlist === id), "data-k": `stories:${id}`, onclick: () => { if (D.nlist !== id) { D.nlist = id; redraw(); } } },
       h("b", { text: name }), h("small", { text: n === 1 ? "1 story" : `${n} stories` }), q?.chgPct != null ? h("i", { class: `num ${tone(q.chgPct)}`, text: pct(q.chgPct, 1) }) : null); })));
 }
 function feedCol(feed) {
@@ -747,11 +788,20 @@ function feedCol(feed) {
       h("span", {}, h("b", { text: n.title }), h("small", { text: [n.src, agoSaid(n.at), n.topic ? TOPIC_NAME[n.topic] : n.for ? nameOf(n.for) : null].filter(Boolean).join(" · ") })), react);
   });
   return h("div.dpane.nfeed", {}, h("div.dhead", {}, h("h2", { text: "Stories" }), h("small", { text: "j k to move · o to open · s to send" })),
-    rows.length ? h("div.nrows", { role: "listbox", "aria-label": "Stories" }, rows) : h("p.dempty", { text: "No stories about these just now." }));
+    rows.length ? h("div.nrows", { role: "listbox", "aria-label": "Stories" }, rows) : h("p.dempty", { text: D.nlist === "unread" ? "You’re up to date. No unread stories." : "No stories about these just now." }));
 }
 // one story chosen: the list marks it, and the right column's it
 function pickStory(link) {
   D.nsel = link;
+  const story = D.news.list.find((n) => n.link === link);
+  if (story) {
+    markRead(story);
+    // Leave the open article in place while its reader catches up.
+    const hidden = newsHidden(), read = newsRead();
+    const count = D.news.list.filter((n) => !hidden.has(n.src) && !read.has(newsKey(n))).length;
+    const badge = $('.nlists [data-k="stories:unread"] small');
+    if (badge) badge.textContent = count === 1 ? "1 story" : count + " stories";
+  }
   document.querySelectorAll(".nrowd").forEach((r) => r.setAttribute("aria-selected", String(r.dataset.link === link)));
   $(".nrowd[aria-selected=\"true\"]")?.scrollIntoView({ block: "nearest" });
   $(".nstoryc")?.replaceWith(storyCol());
@@ -777,7 +827,7 @@ function preview(n) {
     if (!box.isConnected) return;
     box.replaceChildren(...(p?.summary ? [h("p.npsum", { text: p.summary }), h("small", { text: `From ${p.site || n.src}'s page` })] : [h("p.dempty", { text: `${n.src} doesn't say more than its headline here.` })]));
     if (!n.pic && p?.image) show(p.image);
-  }, () => { if (box.isConnected) box.replaceChildren(h("p.dempty", { text: "Couldn't get what it says just now." })); });
+  }, () => { if (box.isConnected) box.replaceChildren(h("p.dempty", { text: "Preview unavailable. Open the publisher’s article to read more." })); });
   return [pic, box];
 }
 // one the story names: its week, drawn, each story about it marked where it came out, and its move since this one
@@ -838,20 +888,31 @@ const keys = {
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase(), port = D.screen === "port";
       if (e.key === "?") { help(); return; }
-      if (k === "w") { if (port) { D.screen = "world"; redraw(); } return; }
+      if (e.key === "Escape" && D.menu) { const key = D.menu; D.menu = null; redrawInst(); $(`[data-k="m:${key}"]`)?.focus(); return; }
+      if (e.key === "Escape" && D.expanded) { toggleDetails(); return; }
+      if (k === "w") { if (D.screen !== "world") { D.screen = "world"; redraw(); } return; }
       if (k === "p") { if (!port) { D.screen = "port"; redraw(); } return; }
       if (k === "n" && D.screen !== "news") { D.screen = "news"; redraw(); return; }
       if (D.screen === "news") {
         const rows = [...document.querySelectorAll(".nrowd")], i = rows.findIndex((r) => r.dataset.link === D.nsel), sel = D.news?.list.find((n) => n.link === D.nsel);
-        if (k === "j" || e.key === "ArrowDown" || k === "k" || e.key === "ArrowUp") { const n = rows[Math.max(0, Math.min(rows.length - 1, i + (k === "j" || e.key === "ArrowDown" ? 1 : -1)))]; if (n) { e.preventDefault(); pickStory(n.dataset.link); } return; }
-        if (k === "o" && sel) { window.open(sel.link, "_blank", "noopener"); return; }
+        if (k === "j" || e.key === "ArrowDown" || k === "k" || e.key === "ArrowUp") { const n = rows[Math.max(0, Math.min(rows.length - 1, i + (k === "j" || e.key === "ArrowDown" ? 1 : -1)))]; if (n) {
+          e.preventDefault();
+          if (e.target.closest(".nrowd")) n.focus({ preventScroll: true });
+          pickStory(n.dataset.link);
+        } return; }
+        if (k === "o" && sel) { markRead(sel); window.open(sel.link, "_blank", "noopener"); return; }
         if (k === "s" && sel) { shareStory(sel); return; }
         return;
       }
       if (!port) return;
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         const rows = [...document.querySelectorAll(".port .dt tr[data-sym]")], i = rows.findIndex((r) => r.dataset.sym === D.sel), n = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
-        if (n) { e.preventDefault(); choose(n.dataset.sym); } return;
+        if (n) {
+          e.preventDefault();
+          if (e.target.closest(".dname")) n.querySelector(".dname")?.focus({ preventScroll: true });
+          choose(n.dataset.sym);
+        }
+        return;
       }
       if (/^[1-5]$/.test(e.key)) { D.range = RANGES[Number(e.key) - 1][0]; redrawInst(); return; }
       const flip = { a: "ma", b: "bb", v: "vol", r: "rsi", m: "macd", l: "log" }[k];
