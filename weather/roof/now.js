@@ -1,3 +1,4 @@
+import { connectHours, rainSummary, focusWindows } from "../outlook.js";
 // Weather's Now section (One roof, spec §7.1, WV): the hero (.wx-hero, Today's .tcard.wx markup, hint.sky until its own
 // forecast), its status line, the warnings slot (.wx-alerts), the cards in S.settings.layout order (not daily, not
 // radar), the "ask" card, the foot with the credits line (.wx-credits).
@@ -76,6 +77,11 @@ export function view(el, ctx) {
   const hero = h("article", { class: "tcard glass wx wx-hero", "aria-label": "Weather now" });
   const alerts = h("section", { class: "wx-alerts", "aria-label": "Warnings" });
   const cards = h("div", { class: "wx-cards" });
+  const wide = typeof matchMedia === "function" ? matchMedia("(min-width:980px)") : null;
+  const left = h("div",{class:"outlook-group"}), right = h("div",{class:"outlook-group"});
+  const reflow = () => { bigSig=null; draw(); };
+  wide?.addEventListener?.("change",reflow);
+  globalThis.addEventListener?.("inflite:day-ready",reflow);
   const updated = h("span", { class: "wx-updated" });
   const refresh = h("button", { class: "wx-link", type: "button", data: { act: "refresh" }, onclick: () => { asked = true; ctx.core.refresh(); } }, "Refresh");
   const dataLink = label => h("button", { class: "wx-link", type: "button", "aria-haspopup": "dialog",
@@ -105,7 +111,7 @@ export function view(el, ctx) {
     const st = statusOf(S, wx, f, asked, ctx.core.SYNC_ERROR), failed = st.failed;
     hero.className = `tcard glass wx wx-hero wx-sk-${sky}${isNight(sky) || sky === "storm" ? " night" : ""}`;
     heroApp.textContent = placeName() || "Weather";
-    if (wx) { heroClock.textContent = `· ${clockAt(now, f)}`; if (heroClock.parentNode !== heroHead) heroHead.append(heroClock); } else heroClock.remove();
+    if (wx) { heroClock.textContent = `Local time ${clockAt(now, f)}`; if (heroClock.parentNode !== heroHead) heroHead.append(heroClock); } else heroClock.remove();
     const sig = JSON.stringify([c ? [f.temp(c.temp), c.code, c.isDay, f.temp(c.feels)] : hint?.temp ?? null, d ? [f.temp(d.tmax), f.temp(d.tmin)] : null, said, c ? null : failed]);
     if (sig !== heroSig) {
       heroSig = sig;
@@ -121,6 +127,8 @@ export function view(el, ctx) {
             failed ? h("small", {}, busy ? "Try again in a few minutes." : "You may be offline, or the forecast service didn’t answer.") : null))];
       }
     }
+    const nc = wx && I.nowcast(wx, now, f);
+    if (heroBody[1]) heroBody[1].hidden = !!nc && (nc.now || nc.startsAt - now <= 2*HOUR) && !S.settings?.layout?.off?.includes("nowcast") && /rain|showers?|drizzle|snow|sleet/i.test(splitBrief(said)[0]);
     if (statusEl.textContent !== st.text) statusEl.textContent = st.text;
     statusEl.classList.toggle("warn", st.warn);
     arrange(acts, [st.retry ? retry : null]);
@@ -155,12 +163,15 @@ export function view(el, ctx) {
     if (!nc || (!nc.now && nc.startsAt - now > 2 * HOUR)) return null;
     const m = (wx.minutely || []).filter((x) => x.t + 15 * 60e3 > now), led = (x) => (x.radar ?? 0) >= 0.5;
     const host = chartHost("rain");
-    const card = wxCard(ctx, { id: "nowcast", title: "Next 4 hours", g: "rain", extra: led(m[0] || {}) ? h("span", { class: "wx-src" }, glyphEl("radar", 14), "Radar") : null },
-      h("p", { class: "wx-lede" }, nc.text), host);
+    const radar = ctx.S.settings?.layout?.off?.includes("radar") ? null : h("button", { type: "button", class: "wx-link outlook-radar",
+      onclick: () => fw.nav.section("radar") }, "Radar", glyphEl("chevron", 15));
+    const card = wxCard(ctx, { id: "nowcast", title: "Next 4 hours", g: "rain", extra: radar },
+      h("p", { class: "wx-lede" }, rainSummary(nc, f)), host,
+      led(m[0] || {}) ? h("span", { class: "wx-src" }, glyphEl("radar", 14), "Timed by radar") : null);
     const L = LIGHT_MMH, H = HEAVY_MMH;
     const band = (mmh) => (mmh <= 0 ? 0 : mmh < L ? Math.sqrt(mmh / L) : mmh < H ? 1 + Math.log(mmh / L) / Math.log(H / L) : Math.min(3, 2 + Math.log(mmh / H) / Math.log(4)));
     later(() => timeChart(host, {
-      kind: "columns", height: 120, color: COLOR.rain, key: `${cell(wx.place.lat, wx.place.lon)}:nc`,
+      kind: "columns", height: 94, color: COLOR.rain, key: `${cell(wx.place.lat, wx.place.lon)}:nc`,
       points: m.map((x) => ({ t: x.t, v: band(x.precip * 4), mm: x.precip, radar: led(x) })),
       y: { min: 0, max: 3, ticks: [1, 2, 3], fmt: (v) => ["", "Light", "Moderate", "Heavy"][v], inside: true },
       x: { step: 15 * 60e3, hour: (t) => f.time(t) },
@@ -215,10 +226,12 @@ export function view(el, ctx) {
   }
   function hourlyCard(wx, now, f) {
     if (!chosen) mode = viewFor(wx, now, f);
-    const hrs = I.hoursFrom(wx, now, 48), host = chartHost(mode);
-    const seg = ui.seg([["temp", "Temp"], ["rain", "Rain"], ["wind", "Wind"]], mode, (v) => { chosen = true; if (mode === v) return; mode = v; hourChart(host, wx, nowWall(wx.place.offset), hrs, mode, true, ctx.S.f || f); }, { label: "Chart" });
+    const hrs = I.hoursFrom(wx, now, 48), host = chartHost(mode), rail = strip(wx, now, f, hrs);
+    const seg = ui.seg([["temp", "Temp"], ["rain", "Rain"], ["wind", "Wind"]], mode, (v) => { chosen = true; if (mode === v) return; mode = v; connectHours(rail, hrs, wx.current, f, mode); hourChart(host, wx, nowWall(wx.place.offset), hrs, mode, true, ctx.S.f || f); }, { label: "Chart" });
     seg.dataset.key = "metric";
-    const card = wxCard(ctx, { id: "hourly", title: "Next 48 hours", g: "clock", extra: seg }, strip(wx, now, f, hrs), host);
+    const card = wxCard(ctx, { id: "hourly", title: "Hourly", g: "clock", extra: seg }, rail, host);
+    card.dataset.location = wx.place.lat+","+wx.place.lon;
+    connectHours(rail, hrs, wx.current, f, mode);
     later(() => hourChart(host, wx, now, hrs, mode, true, f), host);
     return card;
   }
@@ -249,6 +262,25 @@ export function view(el, ctx) {
     const more = rest.length > 3 ? ui.btn(allIns ? "Show Less" : `${rest.length - shown.length} More`, { small: true, run: () => { allIns = !allIns; bigSig = null; draw(); } }) : null;
     return wxCard(ctx, { id: "insights-card", title: "Highlights", g: "star" }, ui.list(rows), more);
   }
+  let plans;
+  function dayPlans(wx, now) {
+    if (!fw.weatherPlans) return null;
+    const place = wx.place, offset = place.offset * 1000;
+    // Wall time in the Weather model. Stop at any clock change rather than
+    // projecting a second occurrence of an hour onto the wrong calendar slot.
+    const clock = new Intl.DateTimeFormat("en-GB",{timeZone:place.tz,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+    const real = t => Number.isFinite(t) && clock.format(t-offset) === new Date(t).toISOString().slice(11,16) ? t-offset : null;
+    const hours=[];
+    for (const h of I.hoursFrom(wx,now,18)) {
+      const t=real(h.t);
+      if (t==null || (hours.length && hours.at(-1).t+HOUR!==t)) break;
+      hours.push({t, pop:Number.isFinite(h.pop)?Math.round(h.pop):null, wind:h.wind, gust:h.gust});
+    }
+    const current = () => alive && ctx.S.wx===wx && !inForce(wx.official).length;
+    return fw.weatherPlans({place, at:wx.fetchedAt, hours, current,
+      ride:!ctx.S.settings?.activities?.some(a=>a.id==="cycle" && a.on===false),
+      sunset:real(I.dayOf(wx, now)?.sunset)});
+  }
   function windowsCard(wx, now, f) {
     const list = I.windows(wx, now, f, { activities: ctx.S.settings?.activities, extras: ctx.S.settings?.extras });
     if (!list.length) return null;
@@ -261,7 +293,12 @@ export function view(el, ctx) {
     const grid = h("div", { class: "wx-win-grid" }, good.map(tile), allWins ? poor.map(tile) : []);
     const line = poor.length && !allWins ? h("button", { class: "wx-win-poor", type: "button", "aria-label": `Not looking good today or tomorrow: ${poor.map((w) => w.name).join(", ")}. Show them`, onclick: () => { allWins = true; bigSig = null; draw(); } },
       h("span", {}, h("b", {}, good.length ? "Not looking good: " : "Nothing looking good today or tomorrow: "), poor.map((w) => w.name).join(", ")), h("span", { class: "wx-chev", svg: glyph("chevron", 14) })) : null;
-    return wxCard(ctx, { id: "windows", title: "Best times", g: "star" }, grid, line);
+    const calendar = plans?.calendar ? h("button",{type:"button",class:"wx-link",onclick:()=>plans?.calendar?.()},"Check Calendar") : null;
+    const card = wxCard(ctx, { id: "windows", title: "Best times", g: "star", extra:calendar }, grid, line);
+    const previous = cards.querySelector?.('[data-card="windows"]');
+    focusWindows(grid,list,wx,f,{ expanded:allWins || previous?.querySelector?.(".outlook-toggle")?.getAttribute("aria-expanded")==="true",
+      open: previous?.querySelector?.(".outlook-window")?.open });
+    return card;
   }
   function climateCard(wx, now, f) {
     const t = f.units.temp === "f" ? (c) => c * 9 / 5 + 32 : (c) => c;
@@ -317,8 +354,16 @@ export function view(el, ctx) {
   function drawCardsNow(wx, now, f) {
     const S = ctx.S, list = [];
     const ask = askCard();
-    if (ask) list.push(ask);
-    for (const k of nowOrder(S.settings?.layout)) {
+
+    const order = nowOrder(S.settings?.layout);
+    const standard = order.join() === NOW_CARDS.filter(k=>order.includes(k)).join();
+    cards.classList.toggle("outlook-default",standard);
+    plans=null;
+    if(order.includes("windows") && !inForce(wx.official).length) {
+      try { plans=dayPlans(wx,now); } catch { /* account plans are optional */ }
+    }
+    const present = standard ? ["nowcast","hourly","windows","right-now","solar","insights-card","climate"].filter(k=>order.includes(k)) : order;
+    for (const k of present) {
       let c = null;
       try {
         c = k === "nowcast" ? nowcastCard(wx, now, f) : k === "solar" ? solarCard(wx, now, f) : k === "hourly" ? hourlyCard(wx, now, f) : k === "right-now" ? rightNowCard(wx, now, f)
@@ -326,20 +371,42 @@ export function view(el, ctx) {
       } catch (e) { console.error(e); }
       if (c) list.push(c);
     }
+    if (standard && !S.settings?.layout?.off?.includes("daily") && wx.daily?.length) {
+      const rows = wx.daily.filter(d=>d.date>=Math.floor(now/864e5)*864e5).slice(0,5);
+      const days=rows.map((d,i)=>h("button",{type:"button",class:"outlook-day",onclick:()=>ctx.open.day(d.key)},
+        h("b",{},i?f.dayShort(d.date):"Today"),icon(iconOf(d.code,true),29,label(d.code,true)),
+        h("small",{}, Number.isFinite(d.popMax)?Math.round(d.popMax)+"%":"–"),
+        h("span",{},f.temp(d.tmin)),h("b",{},f.temp(d.tmax))));
+      if(days.length) list.splice(Math.min(4,list.length),0,wxCard(ctx,{id:"preview",title:"Next five days",extra:h("button",{type:"button",class:"wx-link",onclick:()=>fw.nav.section("days")},"16 Days ›")},h("div",{},days)));
+    }
+    if (plans?.ride) {
+      const review=h("button",{type:"button",class:"wx-link",onclick:()=>plans?.ride?.review()},"Review time");
+      list.splice(Math.max(0,list.findIndex(c=>c.dataset.card==="hourly")+1),0,
+        wxCard(ctx,{id:"ride",title:plans.ride.title,g:"bike",extra:review},h("p",{class:"wx-text"},plans.ride.text)));
+    }
+    if (ask) list.splice(Math.min(3,list.length),0,ask);
     // only the cards whose words (or chart) changed are swapped in; the rest stay as they are, with their focus, the hour
     // strip where it was scrolled to and an open chart's tooltip (app.js cards())
-    const was = focusIn(), old = new Map([...cards.children].map((x) => [x.dataset?.card, x])), scrolls = new Map();
+    const was = focusIn(), old = new Map([...cards.children].flatMap(x=>x===left || x===right ? [...x.children]:[x]).map(x=>[x.dataset?.card,x])), scrolls = new Map();
     const out = list.map((c) => {
       c._sig = `${c.outerHTML ?? ""}|${JSON.stringify(chartKey(c.dataset.card, wx, now))}`;
       const o = old.get(c.dataset.card);
       if (o && o._sig === c._sig) return o;
       const before = o?.querySelector(".wx-more"), after = c.querySelector(".wx-more");
       if (before && after) after.open = before.open;
-      const sl = o?.querySelector?.(".wx-strip")?.scrollLeft;
+      const same = o && o.dataset.location === c.dataset.location;
+      const selected = same && o.querySelector?.(".outlook-reading[data-selected]")?.dataset?.selected;
+      if (selected) c.querySelector?.('[data-hour="'+selected+'"]')?.click?.();
+      const sl = same && o.querySelector?.(".wx-strip")?.scrollLeft;
       if (sl) scrolls.set(c, sl);
       return c;
     });
-    arrange(cards, out);
+    const second = x => ["windows","preview","insights-card","ask"].includes(x.dataset.card);
+    const two = standard && wide?.matches && out.some(second) && out.some(x=>!second(x));
+    cards.classList.toggle("outlook-columns",!!two);
+    if (two) {
+      arrange(left,out.filter(x=>!second(x))); arrange(right,out.filter(second)); arrange(cards,[left,right]);
+    } else arrange(cards,out);
     for (const [c, sl] of scrolls) { const st = c.querySelector(".wx-strip"); if (st) st.scrollLeft = sl; }
     if (was && !was.el.isConnected) {
       const card = out.find((x) => x.dataset.card === was.id);
@@ -372,7 +439,7 @@ export function view(el, ctx) {
   return {
     draw,
     hide() {},
-    destroy() { alive = false; bigSig = heroSig = null; el.replaceChildren(); made.clear(); },
+    destroy() { globalThis.removeEventListener?.("inflite:day-ready",reflow); wide?.removeEventListener?.("change",reflow); alive = false; bigSig = heroSig = null; el.replaceChildren(); made.clear(); },
   };
 }
 

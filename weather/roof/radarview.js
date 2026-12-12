@@ -79,6 +79,16 @@ export function view(el, ctx) {
     card?.remove(); card = null; sendSlot = null; off = null;
   }
   const opts = () => ({
+    savedRoute: fw.session?.user?.id ? async signal => {
+      const id=fw.session.user.id;
+      if (!id || dead || !onScreen || !fw.visible()) throw Error("Open Weather to load a route.");
+      const res=await fetch("/api/fitness/routes/plan",{signal,credentials:"same-origin",cache:"no-store",headers:{"X-Inflite-Route-Owner":id}});
+      if(!res.ok)throw Error("Couldn’t load the Fitness route.");
+      const data=await res.json();
+      if(fw.session.user.id!==id || dead || !onScreen || !fw.visible() || signal.aborted)throw Error("Open Weather to load a route.");
+      if(!data.plan?.route?.coords)throw Error("Save a planned route in Fitness first.");
+      return data.plan.route.coords;
+    } : null,
     time: (t) => S.f.time(t + (S.wx?.place.offset ?? 0) * 1000), day: (t) => S.f.dayName(t + (S.wx?.place.offset ?? 0) * 1000), miles: () => S.f.units.wind === "mph",
     credits: () => ctx.open.credits(), temp: (c) => S.f.temp(c), tempUnit: () => (S.f.units.temp === "f" ? "°F" : "°C"), windNum: (k) => Math.round(S.f.windNum(k)), windUnit: () => S.f.windUnit,
     // (rain expected here in the next two hours: worth the models' grid, where the radar has no track to follow)
@@ -178,6 +188,7 @@ export function view(el, ctx) {
     },
     hide() {
       onScreen = false;
+      r?.clearRoute?.();
       fw.fill(false);
       clearTimeout(awayT);
       if (r || starting) awayT = setTimeout(() => { if (!onScreen) release(); }, AWAY);

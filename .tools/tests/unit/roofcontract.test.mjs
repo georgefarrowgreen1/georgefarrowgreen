@@ -273,7 +273,7 @@ test('connector.files: every file there, the CSS in it, and the whole static imp
   }
   // (the 14 reused, as §7.1 agrees them)
   const reused = graph.filter((f) => !f.startsWith('/weather/roof/')).sort();
-  assert.deepEqual(reused, ['account', 'agree', 'charts', 'climate', 'codes', 'data', 'format', 'icons', 'insights', 'location', 'official', 'send', 'skill', 'sky', 'solar'].map((f) => `/weather/${f}.js`));
+  assert.deepEqual(reused, ['account', 'agree', 'charts', 'climate', 'codes', 'data', 'format', 'icons', 'insights', 'location', 'official', 'outlook', 'send', 'skill', 'sky', 'solar'].map((f) => `/weather/${f}.js`));
 });
 
 test('every dynamic import in the module sits inside fw.lazy( (D21)', () => {

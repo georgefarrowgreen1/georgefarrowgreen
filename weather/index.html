@@ -25,7 +25,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Weather" />
   <!-- (the version this page is: the service worker keeps it only with the files of the same: sw.js) -->
-  <meta name="app-version" content="wx-2.14.1" />
+  <meta name="app-version" content="wx-3.0.0" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="./icon-180.png" />
@@ -33,6 +33,7 @@
   <script type="module" src="./app.js"></script>
   <!-- everything app.js needs, asked for at once (rather than found one import at a time), and the forecast's
        server warmed up while they come (the radar card's own, radar.js, only as it comes near: app.js radarLater) -->
+  <link rel="modulepreload" href="./outlook.js" />
   <link rel="modulepreload" href="./location.js" /><link rel="modulepreload" href="./data.js" /><link rel="modulepreload" href="./format.js" /><link rel="modulepreload" href="./insights.js" />
   <link rel="modulepreload" href="./codes.js" /><link rel="modulepreload" href="./icons.js" /><link rel="modulepreload" href="./charts.js" />
   <link rel="modulepreload" href="./climate.js" /><link rel="modulepreload" href="./sky.js" /><link rel="modulepreload" href="./skill.js" />
@@ -63,6 +64,12 @@
     </div>
   </header>
 
+  <nav class="outlook-nav" aria-label="Weather sections" id="weather-sections" hidden>
+    <button type="button" data-jump="pager" aria-current="location">Now</button>
+    <button type="button" data-jump="daily">16 Days</button>
+    <button type="button" data-jump="radar">Radar</button>
+    <button type="button" data-jump="alerts">Warnings</button>
+  </nav>
   <main id="main" aria-busy="true" data-empty="loading">
     <!-- the weather now, with the saved places either side of it drawn beside it ready to swipe to: a sideways scroller
          that stops at each (app.js pager) -->
@@ -99,10 +106,11 @@
       <section class="card nowcast" id="nowcast" hidden aria-labelledby="nowcast-title">
         <div class="card-head">
           <h2 class="card-title" id="nowcast-title"><span class="ct-icon" data-g="rain"></span>Next 4 hours</h2>
-          <span class="nc-src" id="nowcast-src" title="Timed by the rain radar" hidden><span class="ct-icon" data-g="radar"></span>Radar</span>
+          <button class="outlook-radar link" id="forecast-map" type="button">Radar ›</button>
         </div>
         <p class="nowcast-text" id="nowcast-text"></p>
         <div id="nowcast-chart"></div>
+        <span class="nc-src" id="nowcast-src" title="Timed by the rain radar" hidden><span class="ct-icon" data-g="radar"></span>Timed by radar</span>
       </section>
 
       <section class="card solar" id="solar" hidden aria-labelledby="solar-title">
@@ -115,7 +123,7 @@
 
       <section class="card" id="hourly" aria-labelledby="hourly-title">
         <div class="card-head">
-          <h2 class="card-title" id="hourly-title"><span class="ct-icon" data-g="clock"></span>Next 48 hours</h2>
+          <h2 class="card-title" id="hourly-title"><span class="ct-icon" data-g="clock"></span>Hourly</h2>
           <div class="seg" role="tablist" aria-label="Chart" id="hourly-seg">
             <button role="tab" type="button" data-mode="temp" aria-selected="true">Temp</button>
             <button role="tab" type="button" data-mode="rain" aria-selected="false">Rain</button>

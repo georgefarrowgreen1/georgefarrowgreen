@@ -730,7 +730,7 @@ async function notify(env, D, s, j, t, out, rain = null, origin = SITE, until = 
   if (s.rain && !s.held) {
     const a = rainAlert(wx, now, f, s.last_rain ? t - s.last_rain : null);
     if (a && await claim(D, s, "last_rain", t, until)) {
-      const r = await pushToSub(env, s, { ...a, url, ttl: 1800, urgency: "high" });
+      const r = await pushToSub(env, s, { ...a, url, urgency: "high" });
       got.push(r); if (r === "sent") out.rain++; else await giveBack(D, s, "last_rain", t);
     }
   }

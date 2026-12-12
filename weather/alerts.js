@@ -23,7 +23,9 @@ export function rainAlert(wx, now, f, sinceLast = null) {
   const lead = Math.round((nc.startsAt - now) / 60e3);
   if (lead < 0 || lead > RAIN_LEAD || nc.peak < 0.4) return null;     // (a trace isn't worth a buzz)
   const what = nc.kind.replace(/^\w/, (c) => c.toUpperCase());
-  return { title: `${what} in ${lead <= 5 ? "a few minutes" : `about ${Math.max(5, Math.round(lead / 5) * 5)} min`}`, body: `${wx.place.name ? `${wx.place.name}: ` : ""}${nc.text}`, tag: "rain" };
+  const timing = "Around " + f.time(nc.startsAt) + (Number.isFinite(nc.endsAt) ? ", clearing around " + f.time(nc.endsAt) : "") + ".";
+  const ttl = Math.max(1, Math.min(1800, Math.floor((nc.startsAt - now) / 1000)));
+  return { ttl, title: `${what} in ${lead <= 5 ? "a few minutes" : `about ${Math.max(5, Math.round(lead / 5) * 5)} min`}`, body: `${wx.place.name ? `${wx.place.name}: ` : ""}${timing}`, tag: "rain" };
 }
 
 // Is the morning briefing due? at: "07:00"; lastKey: the date it was last sent ("YYYY-MM-DD")

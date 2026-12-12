@@ -39,8 +39,8 @@ import { nowWall } from "../format.js";
 import * as I from "../insights.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.14.1";
-export const NEWS = "Navigate hourly forecasts with the keyboard and scroll long forecast details.";
+export const BUILD = "3.0.0";
+export const NEWS = "A clearer forecast, interactive hours, activity windows and a larger radar map.";
 export const SECTIONS = [["now", "Now"], ["days", "16 Days"], ["radar", "Radar"], ["warnings", "Warnings"]];
 export const deferRadarStyles = true;
 
@@ -93,7 +93,21 @@ export async function mount(root, fw) {
     workspace: () => fw.lazy((q) => import("./workspace.js" + (q || ""))),
   };
   const mods = {}, asked = {};
-  const load = (f) => (asked[f] ||= LAZY[f]().then((m) => (mods[f] = m), (e) => { delete asked[f]; throw e; }));
+  // Fetch detail styles alongside the first day list or detail sheet, including deep links.
+  const detailStyle = () => {
+    const doc = root.ownerDocument;
+    if (!doc?.head || doc.querySelector('link[data-wx-detail]')) return;
+    const link = doc.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/weather/roof/forecast-detail.css";
+    link.dataset.wxDetail = "";
+    link.addEventListener("error", () => link.remove(), { once: true });
+    doc.head.append(link);
+  };
+  const load = (f) => {
+    if (f === "days" || f === "wxdetail") detailStyle();
+    return (asked[f] ||= LAZY[f]().then((m) => (mods[f] = m), (e) => { delete asked[f]; throw e; }));
+  };
   // (on screen: show() sets it, hide() clears it; seen: how many times Weather has been left, so a sheet asked for before
   // the person left never opens over what they went to, nor when they come back)
   let shown = null, onScreen = false, opening = 0, seen = 0, showing = 0, workspaceAsked = null;
