@@ -205,7 +205,8 @@ export async function saveState(env, userId, base, data) {
   const D = await fitdb(env), t = Date.now(), json = JSON.stringify(data);
   const r = base === 0
     ? await D.prepare("INSERT INTO fx_state (user_id, data, ver, updated) VALUES (?1, ?2, 1, ?3) ON CONFLICT(user_id) DO NOTHING").bind(userId, json, t).run()
-    : await D.prepare("UPDATE fx_state SET data = ?2, ver = ver + 1, updated = ?3 WHERE user_id = ?1 AND ver = ?4").bind(userId, json, t, base).run();
+    // Preserve server-owned inheritance when an older client saves a whole training record.
+    : await D.prepare("UPDATE fx_state SET data = CASE WHEN json_type(data,'$.iflDefaults')='object' THEN json_set(?2,'$.iflDefaults',json_extract(data,'$.iflDefaults')) ELSE ?2 END, ver = ver + 1, updated = ?3 WHERE user_id = ?1 AND ver = ?4").bind(userId, json, t, base).run();
   if (!r.meta?.changes) { const now = await kept(env, userId); return { conflict: true, ...now }; }
   return { ver: base + 1, data };
 }

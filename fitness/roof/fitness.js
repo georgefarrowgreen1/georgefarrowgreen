@@ -27,8 +27,8 @@ import { dur, dist } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.58.1";
-export const NEWS = "Review a drier ride time in Today and compare pacing splits more easily.";
+export const BUILD = "2.58.2";
+export const NEWS = "Change preferences in place and keep your place in the app.";
 export const SECTIONS = [["today", "Today"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
@@ -107,6 +107,7 @@ export async function mount(root, fw) {
   });
   attach(root, fw);
   core.start(fw);
+  fw.onPreferences?.(() => core.pull().catch(() => {}));
 
   // ---- Add Files: the picker, opened in the tap (S2-D12) ----
   const picker = doc.createElement("input");

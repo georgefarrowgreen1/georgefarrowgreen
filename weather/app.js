@@ -3772,8 +3772,8 @@ function signedOut() { store.del("wx:acct"); S.acct = null; SE()?.drawAccount();
 // ---- you, your apps and Weather's own few: InFlite's menu, the same in every app, from your photo at the top left
 // (signed in; signed out, Settings' gear, where you sign in) ----
 // (Weather's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "3.0.0";
-const NEWS = "A clearer forecast, interactive hours, activity windows and a larger radar map.";
+const BUILD = "3.0.1";
+const NEWS = "Change preferences in place and keep your place in the app.";
 const photoOf = (a) => a.photoAt ? h("img", { src: A.photoUrl(a.photoAt), alt: "", width: "44", height: "44", decoding: "async" }) : (String(a.name || "").trim()[0] || "?").toUpperCase();
 // (signed out: an outline in its place, that signs in; Settings' gear beside the location, in the same capsule)
 function drawMe() {
@@ -4499,8 +4499,7 @@ function askNotify() {
   });
 }
 function openPreferences() {
-    const url = IFL.hub.settings("weather");
-    return url ? location.assign(url) : openSettings();
+    return openSettings();
   }
 function openSettings(page) {
   // (signed in, what Weather tells you is set in your account: its Notifications page, at Weather)

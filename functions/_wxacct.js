@@ -71,6 +71,8 @@ export const ACCOUNT_ROUTES = {
     const data = cleanData(b.data), base = Number.isInteger(b.base) ? b.base : -1, D = await wxdb(env), t = Date.now();
     const was = await kept(env, u.id);
     if (base !== was.ver) return json({ conflict: true, ver: was.ver, data: was.data }, 409);
+    // Defaults belong to the account. Legacy clients only supply effective settings.
+    if (was.data?.iflDefaults) data.iflDefaults = was.data.iflDefaults;
     const r = base === 0
       ? await D.prepare("INSERT INTO wx_accts (user_id, data, ver, updated) VALUES (?1, ?2, 1, ?3) ON CONFLICT(user_id) DO NOTHING").bind(u.id, JSON.stringify(data), t).run()
       : await D.prepare("UPDATE wx_accts SET data = ?2, ver = ver + 1, updated = ?3 WHERE user_id = ?1 AND ver = ?4").bind(u.id, JSON.stringify(data), t, base).run();
@@ -124,6 +126,7 @@ export async function changeNotify(env, userId, fn) {
   for (let i = 0; i < 3; i++) {
     const was = await kept(env, userId), t = Date.now();
     const data = cleanData({ ...was.data, ...fn(was.data) });
+    if (was.data?.iflDefaults) data.iflDefaults = was.data.iflDefaults;
     const r = was.ver === 0
       ? await D.prepare("INSERT INTO wx_accts (user_id, data, ver, updated) VALUES (?1, ?2, 1, ?3) ON CONFLICT(user_id) DO NOTHING").bind(userId, JSON.stringify(data), t).run()
       : await D.prepare("UPDATE wx_accts SET data = ?2, ver = ver + 1, updated = ?3 WHERE user_id = ?1 AND ver = ?4").bind(userId, JSON.stringify(data), t, was.ver).run();
