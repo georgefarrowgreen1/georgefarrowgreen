@@ -57,6 +57,12 @@ The runtime applies validated cached preferences before first paint. Shared `--i
 The account API validates palette IDs and modes before updating `pg_users.appearance` / `theme_palette`. GET appearance is a small private/no-store response; signed-out requests return no preferences. Same-origin authenticated PUT prefs is unchanged as the write boundary. Appearance serializes rapid UI saves, rolls back failed final choices, and ignores old hydration responses after newer local changes. Storage events update same-account tabs without writing the received preference back (`accept(..., {persist:false})`); this prevents a slower window from echoing an older slider value over a newer local commit. visibility/focus refreshes the canonical account choice. App-specific appearance readers cannot replace the shared mode. Standalone app session responses also carry their account palette.
 
 
+### Day and night control
+
+The shared lens lives in `.tools/inflite/day-night.js` and `.tools/inflite/day-night.css`. With the two repositories side by side, run `node .tools/day-night.mjs` to update Account and InFlite Settings. Use `--check` to detect drift. Regenerate minified Account assets and the InFlite shell integrity manifest after an update.
+
+The switch keeps each host's original buttons, accessible names, keyboard behaviour and preference writes. The lens shows the effective light or dark mode even when System is selected. Dragging only previews the position. Releasing selects one button, and cancellation restores the previous position. The host handles save errors.
+
 ## Liquid Glass interaction and intensity
 
 Appearance offers an enabled switch and a native keyboard-accessible 0–100 intensity range. The default is 70. Account preferences use `glass` (boolean) and `glassStrength` (integer), persisted through nullable `pg_users.glass_enabled` / `glass_strength` columns. Older clients preserve omitted settings. Invalid types, bounds and unknown preference keys are rejected before writes; the authenticated same-origin boundary remains mandatory.
