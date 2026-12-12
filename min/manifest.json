@@ -200,7 +200,7 @@
  "weather/official.js": "301b8564d3a265ca4a2a40edc74c007573521d007d813b227ebce2866486c8f3",
  "weather/outlook.css": "7eb2a81827ce0ec57aa472caa0a012693f741646fc837ad15c7c531514154401",
  "weather/outlook.js": "b3c14bc8c06e7ffe409b2fe5769dc5549f4f15a57eddb16fcec6c501f5376d1f",
- "weather/radar.js": "c14edaa1b5e1e147119e46e6f1477f6ad8aa69b3dd3eb3248862c7e3575383b2",
+ "weather/radar.js": "b3a6785dc93da4e6d7b2b08059f62a1d6a4f900404b9207da5573d703e0f21dd",
  "weather/radarmix.js": "6427731f252a01803856136774153193eb5d3f67d528abc4365d46af55e65fe7",
  "weather/radarrain.js": "03b76b5c2f13daf21d262810a6f91e8d96c24999f86a1e7d674b387ff49fc840",
  "weather/radarwork.js": "c134abc2f21015e6952bed0984c2d834ccfaaa53a2bef7516b82bb09118ab63f",
@@ -211,7 +211,7 @@
  "weather/roof/forecast-detail.css": "80cc80dd64ab0f07a0d7df2f55e80493747bfd184e200873ea6c8ab4c79cae34",
  "weather/roof/now.js": "76de0e83421ba6dec3979234291512f6da8a87c055807da248105672b27007c4",
  "weather/roof/places.js": "a122dceab1cdd0bc229997671b31b36c4762aa499e170ccec4b9786eb1d66851",
- "weather/roof/radar.css": "6a98f40ef02bfa5d06728ec1ace3c7261d03cd2c44156938551fcb27b39b1f8e",
+ "weather/roof/radar.css": "9dfa3211e676b9c401d1c2296e6a6cb061d6c35e537cec180c2e93a54dcc9417",
  "weather/roof/radarview.js": "b453ad5a4f7cea4e5cbaf0f529a93f114a7577b2f2e44d152ae13f28b4c6e5c6",
  "weather/roof/sync.js": "e16cfc3ee14a63772961c9f9e20b463cf28986db0a9fc408552338f4b903d627",
  "weather/roof/warnings.js": "a202278a4cf3e9ef905282bc0ad10270b37fb6afd2d0d40ffdb6b1af879c2905",
@@ -230,6 +230,6 @@
  "weather/skill.js": "54b19ce34d579cf3596f96a990dfd0f8441760e71b8c31fd8a0aa0661fa1d354",
  "weather/sky.js": "128215c544ac0acf2f86120988c8b2317b006430747d7f43baea5711735bd44e",
  "weather/solar.js": "ae7af6fecaf6f75dda1e05efce5c07c71571f4f48a7fdac889840cf46e860cfb",
- "weather/styles.css": "2b33495fd56e7b5669b9663ca83e8e9c6d65e17b2aa46c69bb847079b919e2af",
+ "weather/styles.css": "ed8f5c8a21fa6152f5de09b8cf845ac5bed85a793349ab8496d6dc8a8217cb4a",
  "account/signin.js": "2c6ca88f17355b195ec7473928df1b742d1e1a3ffe285c5c94a0a7ac4d651ca2"
 }

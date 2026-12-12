@@ -131,7 +131,7 @@
 .m-weather .wx-radar :is(.rv-mix, .rv-field) { transition: opacity 0.26s var(--ease-out); }
 
 /* ---- the map's controls, in glass on it, under the line at the top ---- */
-.m-weather .wx-radar .map-ctl { position: absolute; top: 10px; right: max(10px, env(safe-area-inset-right)); z-index: 500; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.m-weather .wx-radar .map-ctl { position: absolute; top: 10px; right: max(10px, env(safe-area-inset-right)); z-index: 610; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .m-weather .wx-radar .map-zoom { display: flex; flex-direction: column; border-radius: 22px; background-color: var(--rd-glass-2); }
 .m-weather .wx-radar .map-zoom > button { border-radius: 50%; }
 .m-weather .wx-radar .map-zoom button { position: relative; z-index: 3; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--rd-ink); cursor: pointer;
@@ -144,7 +144,6 @@
 .m-weather .wx-radar :is(.radar-centre, .map-layers) svg { position: relative; z-index: 3; }
 .m-weather .wx-radar :is(.map-zoom button, .radar-centre, .map-layers, .radar-credit):focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 .m-weather .wx-radar.light-map :is(.map-zoom, .radar-centre, .map-layers, .radar-credit, .radar-dry) { box-shadow: 0 0 0 0.5px var(--rd-line), 0 6px 18px -6px rgba(0, 0, 0, 0.3); }
-.m-weather .wx-radar .layer-wrap { position: relative; }
 .m-weather .wx-radar .layer-menu { position: absolute; right: 52px; top: 0; z-index: 600; display: flex; flex-direction: column; min-width: 156px; padding: 5px; border-radius: 16px;
   background-color: var(--rd-glass-3); -webkit-backdrop-filter: var(--rd-blur); backdrop-filter: var(--rd-blur); box-shadow: 0 0 0 0.5px var(--rd-line), 0 10px 26px -8px rgba(0, 0, 0, 0.45);
   transform-origin: 100% 0; animation: wx-menu-in var(--ifl-motion-release, .42s) var(--ifl-motion-spring, ease); }

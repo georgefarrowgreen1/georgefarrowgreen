@@ -1350,6 +1350,9 @@ export function radar(card, { lat, lon, time, savedRoute, day = () => "", miles 
     const open = () => {
       if (closing) { const from = now(); closing.cancel(); closing = null; menu.animate([from, { opacity: 1, transform: "none" }], { duration: 200, easing: GLIDE }); }
       else menu.hidden = false;
+      // The menu is aligned with the top of the control stack. Keep all
+      // actions reachable in short windows, including the embedded radar.
+      menu.style.maxHeight = Math.max(96, Math.min(365, wrap.clientHeight - 24)) + "px";
       layersBtn.setAttribute("aria-expanded", "true");
       menu.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
     };

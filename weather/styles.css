@@ -1474,7 +1474,6 @@ body.no-scroll { overflow: hidden; }
 :is(.radar-centre, .map-layers) { width: 36px; height: 36px; display: grid; place-items: center; color: var(--map-ink); border-radius: 50%; cursor: pointer; padding: 0; background-color: var(--map-panel); }
 :is(.radar-centre, .map-layers) svg { position: relative; z-index: 3; }
 /* the map's layers, chosen from a little menu of glass by its button (radar.js setKind) */
-.layer-wrap { position: relative; }
 .layer-menu { position: absolute; right: 46px; top: 0; z-index: 600; display: flex; flex-direction: column; min-width: 156px; padding: 5px; border-radius: 16px;
   background-color: var(--map-panel); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: var(--ifl-shadow-card);
   transform-origin: 100% 0; animation: menu-in var(--dur-release) var(--spring); }

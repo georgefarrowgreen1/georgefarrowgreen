@@ -141,3 +141,23 @@ for(const hosted of [false,true])for(const width of [320,390,1440])test(`Weather
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);assert.deepEqual(errors,[]);
  }finally{await ctx.close();}
 });
+
+test("The Radar action opens a reachable layers menu above the legend",async()=>{
+ const {ctx,page,errors}=await open(true,390);
+ try{
+  await page.locator(".outlook-radar").click();
+  const menu=page.locator(".map-layers");
+  await menu.click();
+  const file=page.locator(".layer-menu input[type=file]");
+  await file.setInputFiles({name:"test.gpx",mimeType:"application/gpx+xml",buffer:Buffer.from(
+   '<gpx><trk><trkseg><trkpt lat="51.5" lon="-0.14"/><trkpt lat="51.6" lon="-0.1"/></trkseg></trk></gpx>'
+  )});
+  await page.locator(".layer-menu").waitFor({state:"hidden"});
+  await menu.click();
+  await page.getByRole("button",{name:"Remove route"}).click();
+  await page.locator(".layer-menu").waitFor({state:"hidden"});
+  await menu.click();
+  await page.getByRole("button",{name:"Show GPX route"}).waitFor();
+  assert.deepEqual(errors,[]);
+ }finally{await ctx.close();}
+});
