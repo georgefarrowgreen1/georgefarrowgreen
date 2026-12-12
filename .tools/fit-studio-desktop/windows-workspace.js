@@ -149,20 +149,6 @@
   }
 
   main.addEventListener('focusin', event => highlight(event.target.closest('.btable .brow:not(.hd)')));
-  main.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-        !event.target.matches('input[data-k]')) return;
-    const cell = event.target.closest('.btable .brow .cell');
-    if (!cell) return;
-    const row = cell.parentElement, column = $$('.cell', row).indexOf(cell);
-    let next = row.nextElementSibling;
-    if (next?.classList.contains('bgrp')) next = next.nextElementSibling;
-    const target = next && $$('.cell', next)[column]?.querySelector('input');
-    if (!target) return;
-    event.preventDefault();
-    target.focus();
-    target.select();
-  });
   document.addEventListener('fit-desktop-form-rendered', mount);
   document.addEventListener('fit-desktop-ready', () => {
     const reference = $('.windows-reference-photos', main);
