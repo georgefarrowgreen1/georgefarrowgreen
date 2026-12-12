@@ -32,7 +32,7 @@ import { stockSendCard, chatHash } from "../send.js";
 
 export const EVENTS = Object.freeze(["me", "quotes", "news", "list", "settings", "loading", "error", "sync"]);
 export const S = { me: null, list: [], cash: [], q: {}, fx: { GBP: 1 }, years: {}, news: null, charts: new Map(), alertsOff: false, isa: null, wrap: true, vs: null, paid: null, prange: "1d", mix: "holding", fig: "day",
-  inc: null, imode: "coming", goal: 100, add: 0, reinvest: true, buyAmt: 1000, newsTopics: {}, nfilter: "all", newsSince: null };
+  inc: null, imode: "coming", goal: 100, add: 0, reinvest: true, buyAmt: 1000, newsTopics: {}, filterText: "", nfilter: "all", newsSince: null };
 export const store = {
   get(k, d = null) { try { const v = localStorage.getItem("markets:" + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
   set(k, v) { try { localStorage.setItem("markets:" + k, JSON.stringify(v)); } catch (_) {} },
@@ -589,7 +589,7 @@ async function lost() {
 // every account field from scratch (RI7): nothing of the last account's survives a stop
 function fresh() {
   Object.assign(S, { me: null, list: [], cash: [], q: {}, fx: { GBP: 1 }, years: {}, news: null, alertsOff: false, isa: null, wrap: true, vs: null, paid: null, prange: "1d", mix: "holding", fig: "day",
-    inc: null, imode: "coming", goal: 100, add: 0, reinvest: true, buyAmt: 1000, newsTopics: {}, nfilter: "all", newsSince: null });
+    inc: null, imode: "coming", goal: 100, add: 0, reinvest: true, buyAmt: 1000, newsTopics: {}, filterText: "", nfilter: "all", newsSince: null });
   S.charts = new Map();
   for (const k of ["yearsAt", "newsAt", "newsErr", "pricesAt", "opening", "loading", "err"]) delete S[k];
   loadIncome.failed = 0; loadIncome.busy = false; loadNews.busy = false; quoteReading = null;

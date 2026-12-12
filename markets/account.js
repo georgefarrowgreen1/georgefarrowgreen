@@ -59,6 +59,14 @@ export const pushOff = (endpoint) => call("push", { method: "DELETE", body: { en
 
 // ---- the account's own page ----
 // (beside this app's own address: finance.<site> → account.<site>; nowhere else is there one to sign in on)
+// Open the full desktop chart in its own tab, preserving the current section.
+export function deskPage() {
+  const here = globalThis.location;
+  if (!here) return null;
+  const host = here.hostname.replace(/^os\./, "");
+  if (host === "inflite.ai") return "https://finance.inflite.ai/";
+  return host.endsWith(".test") || host === "localhost" ? here.protocol + "//finance." + here.host + "/" : null;
+}
 export const accountPage = () => /(^|\.)inflite\.ai$/.test(location.hostname) ? "https://inflite.ai/account/" : (location.hostname.startsWith("finance.") ? `${location.origin.replace("//finance.", "//account.")}/` : null);
 // At InFlite's hub (inflite.ai/markets/: IFL.hub.on, the marker the hub's server puts on the page, never the address)
 // there's no account page beside it: a signed-out Markets signs in through Chats there, and comes back to this page

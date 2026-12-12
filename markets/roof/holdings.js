@@ -1,8 +1,9 @@
+import { listFilter } from "../overview.js";
 // Markets' Holdings section and its two sheets (One roof stage 2, spec §2.1, §4.2, S2-D7, D8, D19): your holdings and
 // those you follow (in your order: Change Order moves one a step at a time, said through a live line, in place of
 // app.js's press and hold), the ring of your mix, how you've done, your accounts (each opens mk-account), your income and
 // your year against the market; the foot's "About These Prices" (mk-about: values in pounds, where the prices come from,
-// not advice) and, at 980 px and wider, the desk's row. Moved from markets/app.js (holdingsView :1444, mix :1471-1528,
+// not advice). Moved from markets/app.js (holdingsView :1444, mix :1471-1528,
 // statsPart :1529, orderView :1612, accountsPart :1635, incomePart :1648, vsQuick/vsPart :1830-1843, accountView :1924;
 // the About words from settingsView :2766-2769). Loaded through fw.lazy on Holdings' first show (connector.lazy).
 // view(el, ctx) → { draw(), hide(), destroy() }; openAccount(ctx, name) → mk-account; openAbout(ctx) → mk-about.
@@ -11,7 +12,7 @@
 // your holdings on the left and the rest on the right (markets.css .mk-hold).
 import * as core from "./core.js";
 import { cashEditor, cashSection } from "../cashview.js";
-import { cashContext, Sheet, h, C, el, M, toast, openSheet, pushSheet, closeBtn, incomeBars, allowBar, icon, keepFocus, afterDraw } from "./mkui.js";
+import { cashContext, Sheet, h, C, el, M, toast, openSheet, pushSheet, closeSheet, closeBtn, incomeBars, allowBar, icon, keepFocus, afterDraw } from "./mkui.js";
 import { itemRow, figOf, emptyView, notIn } from "./todayview.js";
 
 function cashView(id) { return [cashEditor(cashContext(), id)]; }
@@ -33,25 +34,31 @@ function holdingsView() {
   const T = totals(), top = [], parts = [], side = [];
   if (T.o.length || T.cash > 0) top.push(...mixPart(T));
   if (T.o.length || S.cash?.length) top.push(...statsPart(T));
-  parts.push(cashSection(cashContext()));
+  const groups = [];
   const own = S.list.filter((x) => x.qty > 0), fol = S.list.filter((x) => !(x.qty > 0));
-  const editBtn = S.list.length > 1 ? h("button.mk-edit", { type: "button", "data-k": "edit", "aria-pressed": String(E.on), onclick: () => { E.on = !E.on; E.said = ""; redraw(); }, text: E.on ? "Done" : "Change Order" }) : null;
+  const editBtn = S.list.length > 1 ? h("button.mk-edit", { type: "button", "data-k": "edit", "aria-pressed": String(E.on), onclick: () => { S.filterText = ""; E.on = !E.on; E.said = ""; redraw(); }, text: E.on ? "Done" : "Change Order" }) : null;
   if (own.length) {
     // (under each one's worth: today's change, or how it's done since you bought, switched here)
     const fig = T.costed.length && !E.on ? h("div.per", { role: "group", "aria-label": "Under each, show" }, [["day", "Today"], ["back", "Since bought"]].map(([k, label]) => h("button", { type: "button", "data-k": k, "aria-pressed": String(k === S.fig), text: label,
       onclick: (e) => { if (S.fig === k) return; S.fig = k; e.currentTarget.parentNode.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === k))); el("all")?.querySelectorAll(".item[data-sym]").forEach((r) => r.querySelector(".r small")?.replaceWith(figOf(S.list.find((x) => x.symbol === r.dataset.sym)))); } }))) : null;
     parts.push(h("h3.label", {}, "Your holdings", fig));
     parts.push(E.on ? orderList(own, own, fol) : h("div.list", { "data-el": "all" }, own.map((x, i) => itemRow(x, i, "value"))));
+    groups.push([parts.at(-2), parts.at(-1), own]);
   }
   if (fol.length) {
     parts.push(h("h3.label", {}, "Following", h("span", { text: "price today" })));
     parts.push(E.on ? orderList(fol, own, fol) : h("div.list", { "data-el": "following" }, fol.map((x, i) => itemRow(x, i, "value"))));
+    groups.push([parts.at(-2), parts.at(-1), fol]);
   }
   if (E.on) parts.push(h("p.vh", { "aria-live": "polite", "data-el": "order-say", tabindex: "-1", text: E.said }));
+  if (!E.on && S.list.length > 1) parts.unshift(listFilter(h, groups, S));
   parts.push(h("div.links", {}, h("button", { type: "button", onclick: () => M.open.addStock(), text: "Add a Stock" }), editBtn));
+  parts.push(cashSection(cashContext()));
   if (T.o.length || S.cash?.length) side.push(...accountsPart(T), ...incomePart(), ...vsPart());
-  const out = [top.length ? h("div.mk-htop", {}, top) : null, h("div.mk-hmain", {}, parts), side.length ? h("div.mk-hside", {}, side) : null,
-    h("p.foot.mk-foot", {}, h("button.inline", { type: "button", "data-k": "about", onclick: () => M.open.about(), text: "About These Prices" }))];
+  const desk = A.deskPage();
+  const out = [top.length ? h("div.mk-htop.glass", {}, top) : null, h("div.mk-hmain", {}, parts), side.length ? h("div.mk-hside", {}, side) : null,
+    h("p.foot.mk-foot", {}, h("button.inline", { type: "button", "data-k": "about", onclick: () => M.open.about(), text: "About these prices" }),
+      desk ? h("a.mk-desk", { href: desk, target: "_blank", rel: "noopener", "aria-label": "Open desk view in a new tab", text: "Open desk view ↗" }) : null)];
   out.hold = true;
   return out;
 }
@@ -220,17 +227,18 @@ accountView.sheet = "mk-account";
 function aboutView() {
   const sw = h("button.sw", { type: "button", role: "switch", "aria-label": "Live prices (experimental)", "aria-checked": String(core.liveEnabled()) });
   sw.onclick = () => { core.setLiveEnabled(!core.liveEnabled()); sw.setAttribute("aria-checked", String(core.liveEnabled())); };
-  return [h("div.shead", {}, h("small", { text: "About These Prices" }), closeBtn()),
+  return [h("div.shead", {}, h("small", { text: "About these prices" }), closeBtn()),
     h("div.facts", {},
       h("div.fact", {}, h("span", { text: "Values in" }), h("b", { text: "Pounds" }), h("i", { text: "Holdings in other currencies at today's rate" })),
       h("div.fact", {}, h("span", { text: "Prices" }), h("b", { text: "Yahoo Finance" }), h("i", { text: "Delays vary by exchange" }))),
-    h("div.srow", {}, h("span", {}, "Live prices (experimental)", h("small", { text: "US shares and crypto. Sends followed symbols directly to Yahoo on this device; London stays delayed." })), sw),
+    M.fw?.settings ? h("button.btn", { type: "button", text: "Markets settings", onclick: () => { closeSheet(); M.fw.settings(); } }) :
+      h("div.srow", {}, h("span", {}, "Live prices (experimental)", h("small", { text: "US shares and crypto. Sends followed symbols directly to Yahoo on this device; London stays delayed." })), sw),
     h("p.hint", { text: "Markets shows prices and news to help you follow your money. It isn't financial advice." })];
 }
 aboutView.sheet = "mk-about";
 
 export function openAccount(ctx, name) { return openSheet(accountView, name); }
-export function openAbout(ctx) { return ctx.fw.settings ? ctx.fw.settings() : openSheet(aboutView); }
+export function openAbout() { return openSheet(aboutView); }
 
 export function view(el, ctx) {
   const sec = el;
@@ -238,8 +246,16 @@ export function view(el, ctx) {
   return {
     draw(animate) { redraw = () => draw(false); core.loadPaid(); draw(animate); },
     // (Change Order left on only while a move is still on its way to your account)
-    // (→ whether it changed: leaving Edit, it has to be drawn again on its next show)
-    hide() { const was = E.on; if (E.on && !core.orderingNow()) E.on = false; return was; },
+    // A fresh visit (including See all from Today) must show the full list.
+    hide() {
+      const changed = E.on || !!S.filterText;
+      // WebKit can keep a hidden field focused. Avoid restoring its old
+      // text into a new, unfiltered list on the next draw.
+      sec.querySelector('[data-k="filter-list"]')?.blur?.();
+      S.filterText = "";
+      if (E.on && !core.orderingNow()) E.on = false;
+      return changed;
+    },
     destroy() { E.on = false; sec.replaceChildren(); redraw = () => {}; },
   };
 }

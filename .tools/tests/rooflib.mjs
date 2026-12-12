@@ -275,10 +275,10 @@ export function changed(a, b) {
   }
   return out;
 }
-export async function axe(p, label) {
+export async function axe(p, label, { preload } = {}) {
   await p.evaluate(AXE);
-  return p.evaluate(async () => (await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] }, rules: { 'meta-viewport': { enabled: false } }, resultTypes: ['violations'] })).violations
-    .filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id} ×${v.nodes.length}: ${v.nodes.slice(0, 2).map((n) => n.target.join(' ')).join(' | ').slice(0, 160)}`)).catch((e) => [`axe failed (${label}): ${e.message}`]);
+  return p.evaluate(async (preload) => (await window.axe.run(document, { ...(preload === false ? { preload } : {}), runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] }, rules: { 'meta-viewport': { enabled: false } }, resultTypes: ['violations'] })).violations
+    .filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id} ×${v.nodes.length}: ${v.nodes.slice(0, 2).map((n) => n.target.join(' ')).join(' | ').slice(0, 160)}`), preload).catch((e) => [`axe failed (${label}): ${e.message}`]);
 }
 
 // ---- the budget meter (§7.3): Weather's same-origin scripts and styles, as sent, their gzip sizes ----

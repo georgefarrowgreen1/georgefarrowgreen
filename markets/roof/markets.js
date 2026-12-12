@@ -22,8 +22,8 @@ import { h, init, release, openSheet, closeSheet, paint, icon, Sheet, topView, t
 import { view as todayView } from "./todayview.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.47.2";
-export const NEWS = "Change preferences in place and keep your place in the app.";
+export const BUILD = "2.48.1";
+export const NEWS = "Read your portfolio chart, filter holdings and catch up on unread stories.";
 export const SECTIONS = [["today", "Today"], ["holdings", "Holdings"], ["news", "News"]];
 
 const SYMBOL = /^[A-Z0-9^][A-Z0-9.=^-]{0,19}$/;
@@ -162,7 +162,7 @@ export async function mount(root, fw) {
       }
       for (const n of secs.get(shown)?.querySelectorAll("[data-quote-status]") || []) {
         if (d?.symbols && !d.symbols.has(n.dataset.quoteStatus)) continue;
-        const label = core.quoteFreshness(S.q[n.dataset.quoteStatus]).short;
+        const label = core.quoteFreshness(S.q[n.dataset.quoteStatus]).short.replace(/^Quote$/, "");
         if (n.textContent !== label) n.textContent = label;
       }
       if (!d?.was) return;

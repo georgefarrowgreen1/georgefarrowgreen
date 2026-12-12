@@ -18,7 +18,7 @@ const ask = (url, { method = 'GET', headers = {} } = {}) => new Promise((done) =
 
 const [,, S, out] = process.argv;
 const CHAT = 'http://chat.ifl.test:8788', MKT = 'http://finance.ifl.test:8788', FIT = 'http://fitness.ifl.test:8788';
-const sql0 = (q) => execSync(`${S}/wr/node_modules/.bin/wrangler d1 execute bio-db --local --persist-to ${S}/wrstate --command "${q}"`, { cwd: process.env.APP_ROOT, stdio: 'pipe' }).toString();
+const sql0 = (q) => execSync(`${S}/wr/node_modules/.bin/wrangler d1 execute bio-db --config wrangler.worker.jsonc --local --persist-to ${S}/wrstate --command "${q}"`, { cwd: process.env.APP_ROOT, stdio: 'pipe' }).toString();
 const rows = (q) => { const o = sql0(q), m = o.match(/"results": (\[[\s\S]*?\])\s*,\s*"success"/); return m ? JSON.parse(m[1]) : []; };
 let fails = 0; const errs = [], pages = [];
 const ok = (c, l, extra = '') => { console.log(`${c ? 'PASS' : 'FAIL'}  ${l}${extra ? '  — ' + extra : ''}`); if (!c) fails++; };
@@ -189,9 +189,12 @@ await p.locator('.label .per button[data-k="day"]').click(); await settle(p, 300
 ok(await put({ symbol: 'VUSA.L', qty: 0 }) === 200, 'one followed, not owned');
 await p.reload(); await p.waitForSelector('.tab[data-tab="holdings"]'); await p.click('.tab[data-tab="holdings"]'); await settle(p, 2500);
 ok(await p.locator('#following .item').count() === 1 && /VUSA · London/.test(await text(p, '#following .item')) && await p.locator('#all .item').count() === 6, "what you follow, apart from what you own", await text(p, '#following'));
-ok(await p.locator('#all .item').count() === 6 && /Since you bought\s+[+−]£[\d,]+\.\d\d\s+[+−][\d.]+% · £38 in dividends/.test(await text(p, '.stat:has-text("Since you bought")')) && /Today\s+[+−]£/.test(await text(p, '.stat:has-text("Today")')),
-  'everything you own, and under the ring how it\'s done: since you bought (with its dividends), and today', `${await text(p, '.stats')}`);
-ok(/from the 3 of your 6 holdings you've said what you paid for/.test(await text(p, '.stats-note')), 'and what since you bought is from', await text(p, '.stats-note'));
+const stats = await text(p, '.portfolio-overview');
+ok(await p.locator('#all .item').count() === 6 && /Portfolio\s+£[\d,]+\.\d\d\s+6 holdings/.test(stats)
+  && /Total return\s+[+−]£[\d,]+\.\d\d\s+[+−][\d.]+% · incl. known dividends/.test(stats)
+  && /Paid dividends\s+£38\.40/.test(stats),
+  'everything you own, its portfolio value, total return and known dividends', stats);
+ok(/Return covers 3 of 6 holdings with a purchase cost/.test(await text(p, '.stats-note')), 'partial return coverage is clear', await text(p, '.stats-note'));
 ok(/[+−]\d+\.\d%/.test(await text(p, '.item:has-text("Your year") .r')) && /points (ahead of|behind) FTSE 100/.test(await text(p, '.item:has-text("Your year")')), 'your year against the market, said in its row before it\'s opened', await text(p, '.item:has-text("Your year")'));
 await p.click('.tab[data-tab="news"]'); await p.waitForSelector('a.story', { timeout: 15000 }); await settle(p, 1000);
 await p.screenshot({ path: `${out}/7-news.png` });
@@ -334,7 +337,15 @@ const lc = await b.newContext({ viewport: { width: 390, height: 844 }, deviceSca
 await lc.addCookies(await ctx.cookies());
 const lp = await lc.newPage(); await lp.goto(MKT + '/'); await lp.waitForSelector('#pv', { timeout: 20000 }); await settle(lp, 3000);
 await lp.screenshot({ path: `${out}/8-light.png` });
-ok(await lp.evaluate(() => getComputedStyle(document.body).color) === 'rgb(12, 20, 32)', 'light, where the device is: dark words on the pale sky');
+const light = await lp.evaluate(() => {
+  const luminance = (rgb) => rgb.match(/\d+/g).slice(0, 3).reduce((y, v, i) => {
+    const c = Number(v) / 255;
+    return y + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  const body = getComputedStyle(document.body), bg = luminance(body.backgroundColor);
+  return { bg, contrast: (bg + 0.05) / (luminance(body.color) + 0.05) };
+});
+ok(light.bg > 0.8 && light.contrast >= 4.5, 'light theme follows the device with readable text on a pale background', JSON.stringify(light));
 await lc.close();
 
 // ---- 12b. Opened from another Home Screen app: iOS's own small browser, still "standalone" but under its bar, its

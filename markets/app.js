@@ -1,3 +1,4 @@
+import { firstSteps, insightPages, listFilter, portfolioAxis } from "./overview.js";
 import { cashSection, cashEditor } from "./cashview.js";
 import { cashTotals, cashSeries, cashRows } from "./cash.js";
 import { createCashStore } from "./cash-store.js";
@@ -1209,8 +1210,8 @@ const IFL = (() => {
 // ==== end of InFlite's menu ====
 
 // (Markets's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "2.47.2";
-const NEWS = "Change preferences in place and keep your place in the app.";
+const BUILD = "2.48.1";
+const NEWS = "Read your portfolio chart, filter holdings and catch up on unread stories.";
 const INDICES = ["^FTSE", "^GSPC", "BTC-USD"];
 const INDEX_NAMES = { "^FTSE": "FTSE 100", "^GSPC": "S&P 500", "BTC-USD": "Bitcoin", "^IXIC": "Nasdaq" };
 // each exchange's market, to say how a holding did against it (the two the app has prices for anyway)
@@ -1228,7 +1229,7 @@ const RANGES = [["1d", "1D", "today"], ["5d", "1W", "this week"], ["1mo", "1M", 
 const $ = (s, r = document) => r.querySelector(s);
 const main = $("#main"), sheetEl = $("#sheet"), sbody = $("#sbody"), tabsEl = $("#tabs"), toastEl = $("#toast");
 const S = { me: null, list: [], cash: [], q: {}, fx: { GBP: 1 }, years: {}, news: null, tab: "today", charts: new Map(), pushOn: false, alertsOff: false, isa: null, wrap: true, vs: null, paid: null, prange: "1d", mix: "holding", fig: "day",
-  inc: null, imode: "coming", goal: 100, add: 0, reinvest: true, buyAmt: 1000, newsTopics: {}, nfilter: "all", newsSince: null };
+  inc: null, imode: "coming", goal: 100, add: 0, reinvest: true, buyAmt: 1000, newsTopics: {}, filterText: "", nfilter: "all", newsSince: null };
 const store = {
   get(k, d = null) { try { const v = localStorage.getItem("markets:" + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
   set(k, v) { try { localStorage.setItem("markets:" + k, JSON.stringify(v)); } catch (_) {} },
@@ -1691,7 +1692,7 @@ function todayView() {
     const [a, b] = fmt(T.value).split(".");
     parts.push(h("div.hero", {},
       h("span.eyebrow", { text: "Your portfolio" }),
-      h("span.big.num", { id: "pv" }, `£${a}`, h("span.p", { text: "." + b })),
+      h("span.big.num", { id: "pv", vars: { digits: Math.max(10, a.length + 3) } }, `£${a}`, h("span.p", { text: "." + b })),
       h("span.delta.num", {}, h("span", { id: "pd", class: tone(T.day), text: signed(T.day) }), h("span", { id: "pp", class: tone(T.day), text: pct(T.dayPct) }), h("span.muted", { id: "ps", text: "today" })),
       leftOutSaid() ? h("span.leftout", { text: leftOutSaid() }) : null));
     parts.push(T.value > 0 || T.o.length ? portfolioBox() : h("p.hint.cash-chart-note", { text: "Add an amount to see your portfolio chart." }));
@@ -1700,32 +1701,32 @@ function todayView() {
     parts.push(h("div.hero", {}, h("span.eyebrow", { text: "Your list" }), h("span.big", { style: "font-size:40px" }, `${up} of ${S.list.length} up`), h("span.delta", {}, h("span.muted", { text: "today" }))));
   }
   parts.push(h("p.say", { id: "say" }, ...daySaid(T)));
-  const cards = insights();
+  const portfolio = h("section.mk-portfolio.glass", { "aria-label": T.o.length || S.cash?.length ? "Your portfolio" : "Your list" }, parts);
+  const cards = insights(), rail = [];
+  const movers = [...S.list].filter((x) => S.q[x.symbol]).sort((a, b) => Math.abs(S.q[b.symbol].chgPct ?? 0) - Math.abs(S.q[a.symbol].chgPct ?? 0)).slice(0, 4);
+  if (S.list.length) {
+    rail.push(h("h3.label", {}, "Moving today", S.list.length > 4 ? h("button", { type: "button", onclick: () => go("holdings"), text: "See all" }) : null));
+    rail.push(h("div.list", { id: "movers" }, movers.length ? movers.map((x, i) => itemRow(x, i, "day")) : h("p.hint.center", { text: "Waiting for prices" })));
+  }
   if (cards.length) {
-    parts.push(h("h3.label", {}, "Worth knowing", h("span", { id: "cardn", text: cards.length > 1 ? `1 of ${cards.length}` : "" })));
     const box = h("div.cards", {}, cards.map((c, i) => h("button.card.glass.press.rise", { type: "button", vars: { c: c.c, i: String(i) }, onclick: () => (c.open ? c.open() : c.sym && openStock(c.sym)) },
       h("span.kick", { text: c.kick }), h("h4", { text: c.h }), h("p", { text: c.p }), c.viz ? c.viz() : null)));
-    const dots = h("div.dots", { role: "group", "aria-label": "Cards" }, cards.map((_, i) => h("button", { type: "button", "aria-label": `Card ${i + 1} of ${cards.length}`,
-      onclick: () => box.scrollTo({ left: i * (box.firstElementChild.offsetWidth + 12), behavior: C.still() ? "auto" : "smooth" }) }, h("i", { class: i ? null : "on" }))));
-    box.addEventListener("scroll", () => { const w = box.firstElementChild.offsetWidth + 12, i = Math.round(box.scrollLeft / w); [...dots.children].forEach((d, k) => d.firstChild.classList.toggle("on", k === i)); const n = $("#cardn"); if (n) n.textContent = `${i + 1} of ${cards.length}`; }, { passive: true });
-    parts.push(box, cards.length > 1 ? dots : null);
+    rail.push(...insightPages(h, box, C.still));
   }
-  const movers = [...S.list].filter((x) => S.q[x.symbol]).sort((a, b) => Math.abs(S.q[b.symbol].chgPct ?? 0) - Math.abs(S.q[a.symbol].chgPct ?? 0)).slice(0, 4);
-  parts.push(h("h3.label", {}, "Moving today", S.list.length > 4 ? h("button", { type: "button", onclick: () => go("holdings"), text: "See all" }) : null));
-  parts.push(h("div.list", { id: "movers" }, movers.map((x, i) => itemRow(x, i, "day"))));
   // (what's coming up: the dividends expected in the next two months)
   const soon = T.o.length ? income().events.filter((e) => e.at - Date.now() < 62 * 864e5).slice(0, 3) : [];
   if (soon.length) {
-    parts.push(h("h3.label", {}, "Coming up", h("button", { type: "button", onclick: () => openSheet(incomeView), text: "Income" })));
-    parts.push(h("div.list", {}, soon.map((e, i) => { const d = Math.max(1, Math.round((e.at - Date.now()) / 864e5));
+    rail.push(h("h3.label", {}, "Coming up", h("button", { type: "button", onclick: () => openSheet(incomeView), text: "Income" })));
+    rail.push(h("div.list", {}, soon.map((e, i) => { const d = Math.max(1, Math.round((e.at - Date.now()) / 864e5));
       return h("button.item.two.rise", { type: "button", vars: { i: String(i) }, onclick: () => openStock(e.x.symbol) },
         h("span", {}, h("b", { text: e.x.name }), h("small", { text: `Dividend, around ${e.at.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` })),
         h("span.r", {}, h("b.num", { text: `about ${money(e.v, "GBP", e.v >= 100 ? 0 : 2)}` }), h("small", { text: d < 14 ? plural(d, "day") : `${Math.round(d / 7)} weeks` }))); })));
   }
-  parts.push(h("h3.label", {}, "Markets"));
-  parts.push(h("div.markets", {}, INDICES.filter((s) => S.q[s]).map((s, i) => { const q = S.q[s];
-    return h("button.mk.rise.press", { type: "button", vars: { i: String(i + 4) }, onclick: () => openStock(s) }, h("small", { text: INDEX_NAMES[s] }), h("b.num", { "data-px": s, text: priceSaid(q) }), h("span", { class: `num ${tone(q.chgPct)}`, "data-pct": s, text: pct(q.chgPct) })); })));
-  return parts;
+  const indices = INDICES.filter((s) => S.q[s]);
+  const strip = indices.length ? h("div.markets.glass", { role: "group", "aria-label": "Markets" }, indices.map((s, i) => { const q = S.q[s];
+    return h("button.mk.rise.press", { type: "button", vars: { i: String(i + 4) }, onclick: () => openStock(s) }, h("small", { text: INDEX_NAMES[s] }), h("b.num", { "data-px": s, text: priceSaid(q) }), h("span", { class: `num ${tone(q.chgPct)}`, "data-pct": s, text: pct(q.chgPct) })); })) : null;
+  const primary = h("div.mk-primary", {}, portfolio, strip);
+  return rail.length ? [primary, h("div.mk-rail", {}, rail)] : [primary];
 }
 function daySaid(T) {
   if (!T.o.length && S.cash?.length) return [`Cash interest: about ${money(T.interest)} a year at your current rates.`];
@@ -1774,7 +1775,7 @@ function portfolioBox() {
     const paint = (p) => { if (version === chart.seq && box.isConnected) { line.setAttribute("d", C.smooth(p)); fill.setAttribute("d", C.area(p, 150)); } };
     // Commit the selected series together; a failed next request must not leave
     // its labels or scrubber pointing at the previous series mid-animation.
-    chart.pts = pts; chart.raw = { pts, s, r };
+    chart.pts = pts; chart.raw = { pts, s, r }; chart.labelRange();
     // (and what's said over it: the change over the range, and who did it)
     const ch = s.vals.at(-1) - s.base, chp = s.base ? (ch / s.base) * 100 : 0, pd = $("#pd"), pp = $("#pp"), ps = $("#ps"), say = $("#say");
     if (pd) { pd.textContent = signed(ch); pd.className = tone(ch); pp.textContent = pct(chp); pp.className = tone(ch); ps.textContent = PRANGES.find((x) => x[0] === r)[2]; }
@@ -1797,7 +1798,7 @@ function portfolioBox() {
     press(b.dataset.r);
     show(b.dataset.r);
   });
-  return [box, seg, S.cash?.length ? h("p.hint.cash-chart-note", { text: "Cash uses your current balance throughout this chart." }) : null];
+  return [box, portfolioAxis(h, chart), seg, S.cash?.length ? h("p.hint.cash-chart-note", { text: "Cash uses your current balance throughout this chart." }) : null];
 }// what you own now, through a range: each holding's chart (kept ten minutes), its price carried over when its market's
 // shut, at today's exchange rates. { T, vals, base, by: each holding's change over it, in pounds }
 async function rangeSeries(r) {
@@ -1843,7 +1844,7 @@ function portfolioChart() {
 function itemRow(x, i, mode, open = (s) => openStock(s)) {
   const q = S.q[x.symbol];
   // (one with no price, still yours to open, move, change or remove: one that's stopped trading, as when it's been taken over)
-  if (!q) return h("button.item.rise", { type: "button", vars: { i: String(i) }, "data-sym": x.symbol, onclick: () => open(x.symbol) },
+  if (!q) return h("button.item.rise.two", { type: "button", vars: { i: String(i) }, "data-sym": x.symbol, onclick: () => open(x.symbol) },
     h("span", {}, h("b", { text: x.name }), h("small", { text: "Price not available just now" })));
   const own = x.qty > 0, sp = C.el("svg", { viewBox: "0 0 64 26", "aria-hidden": "true" });
   sp.append(C.el("path", { d: C.spark(q.spark, 64, 26, q.prev), fill: "none", stroke: (q.chgPct || 0) >= 0 ? "var(--up)" : "var(--down)", "stroke-width": 1.6, "stroke-linecap": "round", "data-draw": String(0.15 + i * 0.05) }));
@@ -1851,8 +1852,8 @@ function itemRow(x, i, mode, open = (s) => openStock(s)) {
   const out = own && valueOf(x) == null;
   const right = mode === "value" && own ? [h("b.num", { "data-val": x.symbol, text: out ? "–" : money(valueOf(x)) })] : own ? [h("b.num", { "data-dg": x.symbol, text: out ? "–" : signed(dayOf(x)) })] : [h("b.num", { "data-px": x.symbol, text: priceSaid(q) })];
   return h("button.item.rise", { type: "button", vars: { i: String(i) }, "data-sym": x.symbol, onclick: () => open(x.symbol) },
-    h("span", {}, h("b", { text: x.name }), h("small", {}, mode === "value" ? (own ? `${fmt(x.qty, x.qty % 1 ? 2 : 0)} ${x.qty === 1 ? "share" : "shares"} · ` : "") : "",
-      mode === "day" && !own ? "Following" : mode === "value" && !own ? [plainSym(x.symbol), q.ex].filter(Boolean).join(" · ") : h("span.num", { "data-px": x.symbol, text: priceSaid(q) }))),
+    h("span", {}, h("b", { text: x.name }), h("small", {}, mode === "value" ? (own ? `${fmt(x.qty, x.qty % 1 ? 2 : 0)} ${x.qty === 1 ? "share" : "shares"} · ` : "") : own ? plainSym(x.symbol) + " · " : "",
+      mode === "day" && !own ? plainSym(x.symbol) + " · Following" : mode === "value" && !own ? [plainSym(x.symbol), q.ex].filter(Boolean).join(" · ") : h("span.num", { "data-px": x.symbol, text: priceSaid(q) }))),
     sp, h("span.r", {}, ...right, mode === "value" && own ? figOf(x) : h("small", { class: `num ${tone(q.chgPct)}`, "data-pct": x.symbol, text: pct(q.chgPct) })));
 }
 // under a holding's worth: today's change, or (switched) how it's done since you bought, with its dividends
@@ -1862,16 +1863,12 @@ function figOf(x) {
   if (S.fig !== "back") return h("small", { class: `num ${tone(q.chgPct)}`, "data-pct": x.symbol, text: pct(q.chgPct) });
   if (x.cost == null || !x.cost) return h("small", { class: "num flat-t", text: "–" });
   const paid = paidFor(x), g = valueOf(x) - paid + (divsOf(x) || 0);
-  return h("small", { class: `num ${tone(g)}`, "data-gain-pct": sym, text: pct((g / paid) * 100, 1) });
+  return h("small", { class: `num ${tone(g)}`, "data-gain-pct": x.symbol, text: pct((g / paid) * 100, 1) });
 }
 function emptyView() {
-  const picks = [["RR.L", "Rolls-Royce"], ["AAPL", "Apple"], ["VUSA.L", "Vanguard S&P 500"], ["SMT.L", "Scottish Mortgage"], ["NVDA", "Nvidia"], ["TSCO.L", "Tesco"], ["BTC-USD", "Bitcoin"]];
-  return [h("div.empty", {}, h("h2.rise", { text: "Start with what you own" }),
-    h("p.rise", { vars: { i: "1" }, text: "Add your shares, funds and investment trusts, and Markets tells you each day what they're worth, what moved them and what's worth knowing. Or just follow a few." }),
-    h("div.rise", { vars: { i: "2" } }, h("button.btn.go.press", { type: "button", onclick: () => openSheet(searchView), style: "margin-top:10px" }, "Find and Add"), h("button.btn.press", { type: "button", onclick: () => openCash() }, "Add cash")),
-    h("div.chips.rise", { vars: { i: "3" } }, picks.map(([s, n]) => h("button.chip.glass.press", { type: "button", onclick: () => openStock(s, { name: n }), text: n })))),
+  return [firstSteps(h, { stock: openStock, add: () => openSheet(searchView), cash: () => openCash(), label: "Find and Add" }),
   h("h3.label", {}, "Markets"),
-  h("div.markets", {}, INDICES.filter((s) => S.q[s]).map((s, i) => { const q = S.q[s];
+  h("div.markets.glass", {}, INDICES.filter((s) => S.q[s]).map((s, i) => { const q = S.q[s];
     return h("button.mk.rise.press", { type: "button", vars: { i: String(i + 4) }, onclick: () => openStock(s) }, h("small", { text: INDEX_NAMES[s] }), h("b.num", { "data-px": s, text: priceSaid(q) }), h("span", { class: `num ${tone(q.chgPct)}`, "data-pct": s, text: pct(q.chgPct) })); }))];
 }
 
@@ -1887,10 +1884,10 @@ const openCash = (id) => (Sheet.stack.length ? pushSheet : openSheet)(cashView, 
 
 function holdingsView() {
   if (!S.list.length && !S.cash?.length) return emptyView();
-  const T = totals(), parts = [];
-  if (T.o.length || T.cash > 0) parts.push(...mixPart(T));
-  if (T.o.length || S.cash?.length) parts.push(...statsPart(T));
-  parts.push(cashPart());
+  const T = totals(), top = [], parts = [], side = [];
+  if (T.o.length || T.cash > 0) top.push(...mixPart(T));
+  if (T.o.length || S.cash?.length) top.push(...statsPart(T));
+  const groups = [];
   const own = S.list.filter((x) => x.qty > 0), fol = S.list.filter((x) => !(x.qty > 0));
   if (own.length) {
     // (under each one's worth: today's change, or how it's done since you bought, switched here)
@@ -1898,15 +1895,20 @@ function holdingsView() {
       onclick: (e) => { if (S.fig === k) return; S.fig = k; e.currentTarget.parentNode.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === k))); $("#all")?.querySelectorAll(".item[data-sym]").forEach((r) => r.querySelector(".r small")?.replaceWith(figOf(S.list.find((x) => x.symbol === r.dataset.sym)))); } }))) : null;
     parts.push(h("h3.label", {}, "Your holdings", fig));
     parts.push(movable(h("div.list.sortable", { id: "all" }, own.map((x, i) => itemRow(x, i, "value")))));
+    groups.push([parts.at(-2), parts.at(-1), own]);
   }
   if (fol.length) {
     parts.push(h("h3.label", {}, "Following", h("span", { text: "price today" })));
     parts.push(movable(h("div.list.sortable", { id: "following" }, fol.map((x, i) => itemRow(x, i, "value")))));
+    groups.push([parts.at(-2), parts.at(-1), fol]);
   }
+  if (S.list.length > 1) parts.unshift(listFilter(h, groups, S));
   parts.push(h("div.links", {}, h("button", { type: "button", onclick: () => openSheet(searchView), text: "Find and Add" })));
   if (S.list.length > 1) parts.push(h("p.hint.center", { style: "margin-top:4px" }, "Press and hold one to move it, or ", h("button.inline", { type: "button", onclick: () => openSheet(orderView), text: "move them a step at a time" }), "."));
-  if (T.o.length || S.cash?.length) parts.push(...accountsPart(T), ...incomePart(), ...vsPart());
-  return parts;
+  parts.push(cashPart());
+  if (T.o.length || S.cash?.length) side.push(...accountsPart(T), ...incomePart(), ...vsPart());
+  const out = [top.length ? h("div.mk-htop.glass", {}, top) : null, h("div.mk-hmain", {}, parts), side.length ? h("div.mk-hside", {}, side) : null];
+  return out;
 }
 
 // Your mix: a dial of it, by holding (the five largest, and the rest), by kind (shares, trusts, funds), or by account,
@@ -2006,7 +2008,7 @@ function movable(list) {
   };
   list.addEventListener("pointerdown", (e) => {
     const row = e.target.closest(".item[data-sym]");
-    if (!row || e.button > 0) return;
+    if (!row || e.button > 0 || list.classList.contains("filtering")) return;
     y0 = e.clientY; pid = e.pointerId;
     wait = setTimeout(() => {
       const rows = [...list.children].filter((r) => r.dataset.sym), from = rows.indexOf(row);
@@ -2564,17 +2566,19 @@ function newsView() {
   // (asked for when there's none, and again after a quarter of an hour; one that couldn't come, said, with Try Again)
   if (!S.newsErr && (S.news == null || Date.now() - (S.newsAt || 0) > 15 * 60e3)) loadNews();
   S.newsSince ??= newsSeen();
-  const parts = [h("div.digest", {}, h("span.eyebrow", { text: "Today, in brief" }), newsBrief().map((t, i) => h("p.rise", { vars: { i: String(i) } }, t)))];
+  const parts = [h("div.digest.glass", {}, h("span.eyebrow", { text: "Today, in brief" }), newsBrief().map((t, i) => h("p.rise", { vars: { i: String(i) } }, t)))];
   if (S.newsErr && S.news == null) return [...parts, h("p.foot", {}, "Couldn't get the news just now. ", h("button.inline", { type: "button", onclick: () => { S.newsErr = null; loadNews(); render(false); }, text: "Try Again" }))];
   if (S.news == null) return [...parts, h("div.list.nlist", {}, [0, 1, 2].map(() => h("div.story.ghost", {}, h("span.m", { text: " " }), h("b", { text: " " }))))];
   const hidden = newsHidden(), read = newsRead(), groups = newsGroups(S.news.filter((n) => !hidden.has(n.src)));
   const kinds = ["holdings", "following", "markets"].filter((k) => groups.some((g) => g.kind === k));
-  if (!kinds.includes(S.nfilter)) S.nfilter = "all";
-  const shown = groups.filter((g) => S.nfilter === "all" || g.kind === S.nfilter), fresh = newsNew().length;
-  if (kinds.length > 1) parts.push(h("div.nfilter", { role: "group", "aria-label": "Show" }, [["all", "All"], ["holdings", "Holdings"], ["following", "Following"], ["markets", "Markets"]].filter(([k]) => k === "all" || kinds.includes(k))
+  if (S.nfilter !== "unread" && !kinds.includes(S.nfilter)) S.nfilter = "all";
+  const shown = S.nfilter === "unread"
+    ? groups.map((g) => ({ ...g, items: g.items.filter(({ lead }) => !read.has(newsKey(lead))) })).filter((g) => g.items.length)
+    : groups.filter((g) => S.nfilter === "all" || g.kind === S.nfilter), fresh = newsNew().length;
+  if (kinds.length) parts.push(h("div.nfilter", { role: "group", "aria-label": "Show" }, [["all", "All"], ["unread", "Unread"], ["holdings", "Holdings"], ["following", "Following"], ["markets", "Markets"]].filter(([k]) => k === "all" || k === "unread" || (kinds.length > 1 && kinds.includes(k)))
     .map(([k, label]) => h("button", { type: "button", "data-k": `nf:${k}`, "aria-pressed": String(S.nfilter === k), text: label, onclick: () => { if (S.nfilter !== k) { S.nfilter = k; render(false); } } }))));
-  if (fresh) parts.push(h("p.nnew", { text: `${plural(fresh, "new story", "new stories")} since you last looked` }));
-  if (!shown.length) parts.push(h("p.foot", { style: "padding-top:12px", text: "No stories about your list just now." }));
+  if (fresh && S.nfilter === "all") parts.push(h("p.nnew", { text: `${plural(fresh, "new story", "new stories")} since you last looked` }));
+  if (!shown.length) parts.push(h("p.foot", { style: "padding-top:12px", role: "status", text: S.nfilter === "unread" ? "You’re up to date. No unread stories." : "No stories about your list just now." }));
   shown.forEach((g, gi) => {
     const q = g.x ? S.q[g.x.symbol] : null;
     const sub = g.kind === "markets" ? [["^FTSE", "FTSE 100"], ["^GSPC", "S&P 500"]].filter(([s]) => S.q[s]?.chgPct != null).map(([s, nm]) => `${nm} ${pct(S.q[s].chgPct, 1)}`).join(" · ")
@@ -2585,7 +2589,7 @@ function newsView() {
       h("div.list.nlist", {}, g.items.map(({ lead: n, more }) => storyRow(n, g.x?.symbol, n.at > S.newsSince, read.has(newsKey(n)), more.length)))));
   });
   if (hidden.size) parts.push(h("p.foot", {}, `Not showing stories from ${and2([...hidden])}. `, h("button.inline", { type: "button", onclick: () => { store.del("newsHide"); render(false); newsBadge(); }, text: "Show Them" })));
-  return parts;
+  return [parts[0], h("div.mk-rail", {}, parts.slice(1))];
 }
 async function loadNews() {
   if (loadNews.busy) return;
@@ -2604,6 +2608,7 @@ function go(tab) {
   if (S.tab === tab) { scrollTo({ top: 0, behavior: C.still() ? "auto" : "smooth" }); return; }
   // (News left: what was there, seen; News opened: what's new marked from when you last looked)
   if (S.tab === "news") store.set("newsSeen", Date.now());
+  if (S.tab === "holdings") S.filterText = "";
   if (tab === "news") S.newsSince = newsSeen();
   S.tab = tab; addressSays(); render(); scrollTo(0, 0); newsBadge();
   requestAnimationFrame(() => fitScreen.fit?.());
@@ -2625,16 +2630,21 @@ function openSheet(view, ...args) {
   $("#page").inert = true; tabsEl.inert = true;
   // (Back, or the edge swipe, closes it rather than leaving the app)
   if (fresh && !history.state?.mkSheet) history.pushState({ mkSheet: true }, "");
-  requestAnimationFrame(() => requestAnimationFrame(() => { document.body.classList.add("sheet-up"); focusSheet(); }));
+  const opening = Sheet.stack;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (Sheet.stack !== opening || !Sheet.stack.length) return;
+    document.body.classList.add("sheet-up");
+    focusSheet();
+  }));
 }
-const focusSheet = () => (sbody.querySelector("h2, .sname, input, button:not(.x)") || sheetEl).focus?.({ preventScroll: true });
+const focusSheet = () => (sbody.querySelector("h2, .sname, .rhead, input, button:not(.x)") || sheetEl).focus?.({ preventScroll: true });
 addEventListener("popstate", () => { if (Sheet.stack.length) closeSheet(true); });
 function pushSheet(view, ...args) { Sheet.stack.push([view, args]); drawSheet(); focusSheet(); }
-function backSheet() { Sheet.stack.pop(); if (!Sheet.stack.length) return closeSheet(); drawSheet(); }
+function backSheet() { if (Sheet.stack.length <= 1) return closeSheet(); Sheet.stack.pop(); drawSheet(); focusSheet(); }
 function drawSheet() {
   const [view, args] = Sheet.stack.at(-1);
   keepFocus(() => sbody.replaceChildren(...[view(...args)].flat(9).filter(Boolean)));
-  sbody.querySelectorAll("h2, .sname").forEach((e) => e.setAttribute("tabindex", "-1"));
+  sbody.querySelectorAll("h2, .sname, .rhead").forEach((e) => e.setAttribute("tabindex", "-1"));
   sbody.scrollTop = 0;
 }
 function closeSheet(fromBack = false) {
@@ -2642,13 +2652,17 @@ function closeSheet(fromBack = false) {
   document.body.classList.remove("sheet-up");
   Sheet.stack = [];
   $("#page").inert = false; tabsEl.inert = false;
-  if (was && !fromBack && history.state?.mkSheet) history.back();
+  if (was && fromBack !== true && history.state?.mkSheet) history.back();
+  if (was && S.tab === "news" && S.nfilter === "unread" && !DESK.matches) {
+    render(false);
+    Sheet.back = main.querySelector('[data-k="nf:unread"]');
+  }
   if (was && Sheet.back?.isConnected) Sheet.back.focus?.({ preventScroll: true });
   Sheet.back = null;
-  setTimeout(() => { if (!document.body.classList.contains("sheet-up")) { sheetEl.hidden = true; sbody.replaceChildren(); } }, 650);
+  setTimeout(() => { if (!Sheet.stack.length) { sheetEl.hidden = true; sbody.replaceChildren(); } }, 650);
 }
 $("#dim").addEventListener("click", closeSheet);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("sheet-up") && !IFL.isOpen()) closeSheet(); });
+document.addEventListener("keydown", (e) => { if (!e.defaultPrevented && e.key === "Escape" && Sheet.stack.length && !IFL.isOpen()) { e.preventDefault(); closeSheet(); } });
 // (dragged down by its handle: it follows, and goes once far enough)
 (() => {
   let y0 = null;
@@ -2687,8 +2701,9 @@ function stockView(sym, o = {}) {
     h("div.sprice.num", { "data-px": sym, text: priceSaid(q) }),
     h("div.sdelta.num", {}, h("span", { class: tone(q.chgPct), "data-pct": sym, id: "rpct", text: q.chg != null && !isIndex(q) ? `${chgSaid(q)} (${pct(q.chgPct)})` : pct(q.chgPct) }), h("span", { style: "color:var(--text-3)", id: "rsaid", text: "today" })),
     h("p.hint", { "data-session": sym, style: "white-space:pre-line", text: quoteSession(q, priceSaid, pct) }),
+    box, seg,
     held?.qty > 0 && valueOf(held) != null ? yoursPart(sym, held, q) : null,
-    box, seg, why, h("div", { id: "snews" }), facts(sym, held, q),
+    why, h("div", { id: "snews" }), facts(sym, held, q),
     held ? h("div", { id: "buys" }) : null,
   ];
   // what can be done with it
@@ -2927,10 +2942,15 @@ async function stockChart(sym, box, seg) {
       : range === "5y" ? new Date(t).toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: tz })
       : new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: range === "1y" ? "2-digit" : undefined, timeZone: tz });
     return { x: px, y: py, label: `${priceSaid(raw.cur, raw.vals[k])} · ${when}` };
-  });
+  }, () => raw?.pts, { label: "Price history", viewWidth: null });
   seg.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-r]");
     if (!b || b.dataset.r === range) return;
+    // The controls can still be visible after the plot has scrolled off the sheet.
+    const scroller = box.closest(".sbody, .ifs-body");
+    if (scroller && box.getBoundingClientRect().top < scroller.getBoundingClientRect().top) {
+      box.scrollIntoView({ block: "start", behavior: "instant" });
+    }
     press(b.dataset.r);
     show(b.dataset.r);
   });
@@ -3251,6 +3271,7 @@ async function openAccount(open) {
 // Try Again in place of Sign in, as you may well be signed in)
 function welcome(note = null, again = null) {
   S.me = null;
+  S.filterText = ""; S.nfilter = "all";
   document.body.classList.add("out");
   document.body.classList.remove("desk-on");
   const page = A.accountPage(), hub = IFL.hub.on, W = 1200, Hh = 520;
@@ -3434,7 +3455,7 @@ function applyPrices(r, force = false, fromStream = false) {
         const n = Math.max(pts.length, chart.pts.length), rs = (p) => C.resamplePoints(p, n);
         const paint = (p) => { if (seq === chart.seq && svg.isConnected && S.prange === "1d") { line.setAttribute("d", C.smooth(p)); fill?.setAttribute("d", C.area(p, 150)); } };
         if (chart.pts.length) C.tween(rs(chart.pts), rs(pts), 800, paint); else paint(pts);
-        chart.pts = pts; chart.raw = { pts, s, r: "1d" };
+        chart.pts = pts; chart.raw = { pts, s, r: "1d" }; chart.labelRange();
       }
     }
 }
@@ -3627,4 +3648,4 @@ start();
 DESK.addEventListener("change", () => render(false));
 export { S, h, A, C, $, icon, fmt, money, signed, pct, tone, priceSaid, chgSaid, plainSym, nameOf, valueOf, dayOf, totals, owned, unpriced, leftOutSaid, rate, divsOf, paidFor, income, kindOf, KIND_SAID,
   aroundDay, INDEX_NAMES, INDICES, RANGES, openSheet, pushSheet, stockView, searchView, editView, alertView, alertSet, toast, ago, dayKey, rangeSeries, marketSaid, lineSaid, pricesAtSaid, whyMoving, sendInChat, store, meFace, youMenu, daySeries,
-  shareStory, copyStory, TOPIC_NAME, TOPIC_INDEX, TOPIC_SAID, storyView, IFL, keepFocus, cashPart };
+  shareStory, copyStory, TOPIC_NAME, TOPIC_INDEX, TOPIC_SAID, storyView, IFL, keepFocus, cashPart, markRead, newsRead, newsKey, newsHidden };

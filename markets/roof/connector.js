@@ -24,7 +24,7 @@ export const connector = {
   aliases: { s: "today", income: "holdings", isa: "holdings", vs: "holdings", about: "holdings" },
   files: [
     "/markets/roof/markets.js", "/markets/roof/connector.js", "/markets/roof/core.js", "/markets/roof/mkui.js", "/markets/roof/todayview.js",
-    "/markets/cash.js", "/markets/cash-store.js", "/markets/account.js", "/markets/income.js", "/markets/send.js", "/markets/session.js", "/markets/live.js", "/markets/charts.js", "/markets/roof/markets.css",
+    "/markets/cash.js", "/markets/cash-store.js", "/markets/account.js", "/markets/income.js", "/markets/send.js", "/markets/session.js", "/markets/live.js", "/markets/charts.js", "/markets/overview.js", "/markets/roof/markets.css",
   ],
   lazy: ["/markets/cashview.js", "/markets/roof/holdings.js", "/markets/roof/news.js", "/markets/roof/stock.js", "/markets/roof/edit.js", "/markets/roof/money.js", "/markets/stories.js", "/markets/roof/workspace.js", "/markets/roof/workspace.css"],
   // mini(answer): the day's percent and its shape, never an amount (as roof/connectors.js's fallback)
@@ -32,8 +32,7 @@ export const connector = {
     const c = a?.cards?.markets, p = Number(c?.pct), v = (c?.spark?.vals || []).map(Number).filter(Number.isFinite), lo = Math.min(...v), d = Math.max(...v) - lo || 1;
     return c?.traded && Number.isFinite(p) ? { kind: "pct-spark", pct: p, spark: v.length > 1 ? v.map((x) => (x - lo) / d) : null } : null;
   },
-  // search(q, { userId }): nothing unless this phone's copy (markets:last) is userId's; then your holdings and follows by
-  // name or symbol (≤ 8, never a value), Markets' sheets, and Find "q" in Markets (q leaves the phone only when tapped)
+  // Only search this user's on-device list. No values, no remote queries until Find is tapped.
   search(q, { userId, kept } = {}) {
     const s = low(q).trim();
     let k = kept;

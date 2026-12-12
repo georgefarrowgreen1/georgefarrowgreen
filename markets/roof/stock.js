@@ -39,8 +39,9 @@ function stockView(sym, o = {}) {
     h("div.sprice.num", { "data-px": sym, text: priceSaid(q) }),
     h("div.sdelta.num", {}, h("span", { class: tone(q.chgPct), "data-pct": sym, "data-el": "rpct", text: q.chg != null && !isIndex(q) ? `${chgSaid(q)} (${pct(q.chgPct)})` : pct(q.chgPct) }), h("span.mk-t3", { "data-el": "rsaid", text: "today" })),
     h("p.hint.quote-session", { "data-session": sym, text: core.quoteSession(q, priceSaid, pct) }),
+    box, seg,
     held?.qty > 0 && valueOf(held) != null ? yoursPart(sym, held, q) : null,
-    box, seg, why, h("div", { "data-el": "snews" }), facts(sym, held, q),
+    why, h("div", { "data-el": "snews" }), facts(sym, held, q),
     held ? h("div", { "data-el": "buys" }) : null,
   ];
   // what can be done with it
@@ -251,10 +252,15 @@ async function stockChart(sym, box, seg) {
       : range === "5y" ? new Date(t).toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: tz })
       : new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: range === "1y" ? "2-digit" : undefined, timeZone: tz });
     return { x: px, y: py, label: `${priceSaid(raw.cur, raw.vals[k])} · ${when}` };
-  });
+  }, () => raw?.pts, { label: "Price history", viewWidth: null });
   seg.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-r]");
     if (!b || b.dataset.r === range) return;
+    // The controls can still be visible after the plot has scrolled off the sheet.
+    const scroller = box.closest(".sbody, .ifs-body");
+    if (scroller && box.getBoundingClientRect().top < scroller.getBoundingClientRect().top) {
+      box.scrollIntoView({ block: "start", behavior: "instant" });
+    }
     press(b.dataset.r);
     show(b.dataset.r);
   });
