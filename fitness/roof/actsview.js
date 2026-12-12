@@ -1,3 +1,4 @@
+import { analysisToggle } from "../performance-view.js";
 // Fitness's Activities under InFlite's roof (One roof stage 2, spec §2.2, §4.3 FXB, S2-D4, S2-D8, S2-D22): a port of
 // fitness/activities.js onto x.js (the names it took from app.js), lazy, loaded on Activities' first show or a ride's
 // first opening. Every ride, run and swim, by week; each opened as a sheet with its route, figures, charts, zones,
@@ -306,6 +307,8 @@ function actView(a) {
       /^s\d{1,20}$/.test(a.id) && h("a.pill.small.strava", { href: `https://www.strava.com/activities/${a.id.slice(1)}`, target: "_blank", rel: "noopener noreferrer" }, "View on Strava")),
     planned && planned.sport === a.sport && h("div.sub", {}, h("span.tick-badge", {}, icon("check", 14, 3)), `From your plan: ${planned.name}`)));
   // the route, coloured by the power there (30 seconds' average) or plain
+  const replay=analysisToggle(a,x,S.own,load,P().ftp,U.metric!==false);
+  if(replay)body.push(replay);
   let mapAt = null;
   if (x.s.lat) {
     const roll = ps.pwr ? rollAvg(ps.pwr, 30) : null;

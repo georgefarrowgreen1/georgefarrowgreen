@@ -72,6 +72,7 @@ import { connectUrl, connectBack, fetchStrava, stravaAll, stravaOf, sWaitingFile
 import { offersFor, answerOffer } from "../../_fitshare.js";
 import { timesOf, setTime, dropTime } from "../../_fittimes.js";
 import { zoneOk } from "../../../pigeon/cards.js";
+import { raceRecords } from "../../_fitness-races.js";
 import { kept, saveState, cleanState, cleanAct, activities, olderActs, dropFrom, addActivity, activityFile, renameActivity, deleteActivity, replaceFile, addFigures, activityReview, saveActivityReview, MAX_FILE } from "../../_fitness.js";
 
 // (a day's key, "YYYY-MM-DD", on a zone's clock; and the days a phone's today and next 7 are, in its zone, or wherever
@@ -189,6 +190,16 @@ const ROUTES = {
     }
   },
   // The worker runs on the rider's device. This request contains no course or rider data.
+  "POST time-trial/library": async ({request,env})=>{
+    sameOrigin(request);
+    const user=await timeTrialAdmin(request,env);
+    routeOwner(request,user,true);
+    await pace(env,"fxrace:"+user.id,480,3600e3);
+    const result=await raceRecords(env.DB,user.id,await body(request,1500000));
+    const response=json({owner:user.id,...result});
+    response.headers.set("Cache-Control","private, no-store");
+    return response;
+  },
   "GET time-trial/model": ctx => trialModule(ctx, "model.js"),
   "GET time-trial/simulation.js": ctx => trialModule(ctx, "simulation.js"),
   "GET time-trial/comparison.js": ctx => trialModule(ctx, "comparison.js"),

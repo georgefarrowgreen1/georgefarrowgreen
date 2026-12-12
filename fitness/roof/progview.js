@@ -1,3 +1,4 @@
+import { insights as cyclingInsights } from "../performance-view.js";
 // Fitness's Progress under InFlite's roof (One roof stage 2, spec §2.2, §4.3 FXB): a port of fitness/progressview.js
 // onto x.js (the names it took from app.js), lazy, loaded on Progress's first show or one of its sheets' first opening.
 // How you're coming on, the story first; power, training and engine, each a sheet (../progress.js has the figures).
@@ -50,6 +51,8 @@ function progressView() {
       h("button.btn", { type: "button", onclick: () => (S.garmin?.on ? openSheet(uploadFilesView, { sheet: "upload" }) : X.open.settings("devices")) }, "Bring Your Rides In")));
     return out;
   }
+  const performance=cyclingInsights(acts,P().ftp);
+  if(performance)out.unshift(performance);
   // the story: fitness over the range, and where it's heading
   const f = fitnessSeries(), pts = f.filter((x) => x.day >= from), last = f.at(-1);
   const fit = Math.round(last.ctl), gain = Math.round(last.ctl - (pts[0]?.ctl ?? last.ctl)), top = Math.max(...f.map((x) => x.ctl));

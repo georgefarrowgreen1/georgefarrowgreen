@@ -388,5 +388,7 @@ export async function dropFitness(env, userId) {
   await dropShares(env, userId);
   // (and the planned rides' times of day: Ride At, and Today's: functions/_fittimes.js)
   await dropTimes(env, userId);
+  if (await D.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='fx_races'").first())
+    await D.prepare("DELETE FROM fx_races WHERE user_id=?").bind(userId).run();
   await deleteRouteData(env, userId);
 }

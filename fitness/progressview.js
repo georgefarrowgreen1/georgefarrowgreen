@@ -1,3 +1,4 @@
+import { insights as cyclingInsights } from "./performance-view.js";
 // Fitness's Progress: how you're coming on, the story first; power, training and engine, each a sheet (progress.js
 // has the figures). Drawn by app.js render.
 
@@ -38,6 +39,8 @@ function progressView() {
       h("button.btn", { type: "button", onclick: () => openSheet(S.garmin?.on ? uploadFilesView : garminView) }, "Bring your rides in")));
     return out;
   }
+  const performance=cyclingInsights(acts,P().ftp);
+  if(performance)out.unshift(performance);
   // the story: fitness over the range, and where it's heading
   const f = fitnessSeries(), pts = f.filter((x) => x.day >= from), last = f.at(-1);
   const fit = Math.round(last.ctl), gain = Math.round(last.ctl - (pts[0]?.ctl ?? last.ctl)), top = Math.max(...f.map((x) => x.ctl));

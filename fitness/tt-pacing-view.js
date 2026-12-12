@@ -1,3 +1,4 @@
+import { raceCentre, scenarios, asSeconds } from "./race-centre.js";
 import { geometry } from "./routes-geometry.js";
 import { raceSettings, raceLibrary } from "./tt-race-view.js";
 import { forecastLocations } from "./route-sampling.js";
@@ -231,7 +232,7 @@ function renderPlan(plan, route, metric, options, current) {
   return { heading, panels: [summary, raceViews(plan, metric, current)] };
 }
 
-export function mountTimeTrialPlanner(host, { route = null, owner, capacity = null, metric = true, ftp = null, massKg = null, importRoute, onReady, isCurrent = () => true }) {
+export function mountTimeTrialPlanner(host, { route = null, owner, onRaceQuestion, recordings=()=>[], loadRecording, capacity = null, metric = true, ftp = null, massKg = null, importRoute, onReady, isCurrent = () => true }) {
   loadStyles(host.ownerDocument);
   let disposed = false, readTicket = 0, selected = route;
   const current = () => !disposed && isCurrent();
@@ -255,7 +256,8 @@ export function mountTimeTrialPlanner(host, { route = null, owner, capacity = nu
     min: "0.120", max: "0.900", step: 0.001, value: ""
   });
   const resistance=numberField("crr","Rolling resistance","Crr",{min:0.001,max:0.05,step:0.0001,value:0.004});
-  const fields = [power, rider, bike, dragArea,resistance];
+  const density=numberField("airDensity","Still-air density","kg/m³",{min:0.7,max:1.5,step:0.001,value:1.225});
+  const fields = [power, rider, bike, dragArea,resistance,density];
   const decrease = h("button", { type: "button", "aria-label": "Decrease CdA" }, icon("minus", 18));
   const increase = h("button", { type: "button", "aria-label": "Increase CdA" }, icon("plus", 18));
   const reset = h("button.link", { type: "button", text: "Reset to benchmark" });
@@ -304,6 +306,24 @@ export function mountTimeTrialPlanner(host, { route = null, owner, capacity = nu
   const settings = raceSettings({owner,current,metric,capacity,position,cda:dragArea.input,crr:resistance.input});
   power.input.addEventListener("input", settings.useFtp);
   const library = raceLibrary({owner,current,metric});
+  const surface=h("select.field",{"aria-label":"Road surface"},
+    ...[["","Custom"],["0.003","Smooth asphalt"],["0.004","Typical road"],["0.006","Rough asphalt"],["0.009","Hard gravel"]].map(([value,text])=>h("option",{value,text})));
+  const exposure=h("select.field",{"aria-label":"Wind exposure"},h("option",{value:"1",text:"Open course · 100%"}),
+    h("option",{value:"0.8",text:"Partly sheltered · 80%"}),h("option",{value:"0.55",text:"Sheltered · 55%"}));
+  surface.onchange=()=>{if(surface.value){resistance.input.value=surface.value;resetResult();}};
+  resistance.input.addEventListener("input",()=>surface.value="");
+  const profile=()=>{const factor=metric?1:LB_PER_KG;return {riderKg:rider.input.valueAsNumber/factor,bikeKg:bike.input.valueAsNumber/factor,crr:resistance.input.valueAsNumber};};
+  const centre=raceCentre({owner,current,metric,onRaceQuestion,recordings,loadRecording,profile,library,
+    onEstimate:setDragArea,onSync:async()=>{await settings.reloadBikes();await library.refresh();}});
+  const schedule=h("input",{type:"datetime-local","aria-label":"Optional race date"});
+  const goal=h("input.field",{type:"text",maxlength:10,placeholder:"mm:ss or h:mm:ss","aria-label":"Optional finish goal"});
+  const optional=h("label.tt-field",{},h("span",{text:"Race start · optional"}),h("span.tt-input",{},schedule));
+  const shield=h("label.tt-field",{hidden:true},h("span",{text:"Wind exposure"}),exposure);
+  windMode.addEventListener("change",()=>{
+    optional.hidden=density.row.hidden=density.input.disabled=windMode.value==="forecast";shield.hidden=!optional.hidden;
+    if(optional.hidden&&schedule.value)departure.value=schedule.value;
+  });
+  windSetup.append(h("div.tt-fields",{},optional,shield,density.row,h("label.tt-field",{},h("span",{text:"Finish goal · optional"}),goal),h("label.tt-field",{},h("span",{text:"Road surface · Crr preset"}),surface)));
   const setup = h("section.card.glass.tt-setup", {}, sectionHeading("Race setup", "sliders"),
     h("fieldset.tt-equipment", {}, h("legend", {text:"Rider and bike"}),
       h("div.tt-fields", {}, power.row, rider.row, bike.row, h("label.tt-field", {},
@@ -333,11 +353,14 @@ export function mountTimeTrialPlanner(host, { route = null, owner, capacity = nu
   const result = h("div.tt-results");
   const panel = h("div.tt-planner", {}, form, result);
   panel.append(library.host);
+  panel.prepend(...centre.nodes);
   host.replaceChildren(panel);
 
+  let calculations=new AbortController();
   let activeWorker = null, responseTimer = null, forecastRequest = null;
 
   function stopCalculation() {
+    calculations.abort();calculations=new AbortController();
     forecastRequest?.abort();
     forecastRequest = null;
     clearTimeout(responseTimer);
@@ -370,7 +393,7 @@ export function mountTimeTrialPlanner(host, { route = null, owner, capacity = nu
       }
       return;
     }
-    const invalid = fields.find(field => !field.input.validity.valid);
+    const invalid = fields.find(field => !field.input.disabled&&!field.input.validity.valid);
     if (invalid) {
       if (manual) {
         invalid.input.setAttribute("aria-invalid", "true");
@@ -390,7 +413,16 @@ export function mountTimeTrialPlanner(host, { route = null, owner, capacity = nu
       status.textContent = "Check the race start, then generate your forecast power plan.";
       return;
     }
+    const goalS=goal.value.trim()?asSeconds(goal.value):null;
+    if(goal.value.trim()&&(!goalS||goalS<30||goalS>86400)){
+      feedback.textContent="Enter a finish goal such as 22:00 or 1:02:30.";
+      goal.focus();return;
+    }
     const start = new Date(departure.value);
+    const eventAt=useForecast?start.getTime():schedule.value?new Date(schedule.value).getTime():null;
+    if(!useForecast&&schedule.value&&(!Number.isFinite(eventAt)||localValue(new Date(eventAt))!==schedule.value)){
+      feedback.textContent="Enter a valid local race start.";return;
+    }
     if (useForecast && (!Number.isFinite(start.getTime()) || localValue(start) !== departure.value ||
         start.getTime() < Date.now() - 60000 || start.getTime() >= Date.now() + 7 * 86400000)) {
       departure.setAttribute("aria-invalid", "true");
@@ -404,7 +436,7 @@ export function mountTimeTrialPlanner(host, { route = null, owner, capacity = nu
     const factor = metric ? 1 : LB_PER_KG;
     const cda = dragArea.input.valueAsNumber;
     const course = selected;
-    const options = {ftpWatts:power.input.valueAsNumber,riderKg:rider.input.valueAsNumber/factor,bikeKg:bike.input.valueAsNumber/factor,cda,...settings.options()};
+    const options = {ftpWatts:power.input.valueAsNumber,riderKg:rider.input.valueAsNumber/factor,bikeKg:bike.input.valueAsNumber/factor,cda,airDensity:useForecast?1.225:density.input.valueAsNumber,exposure:useForecast?Number(exposure.value):1,...settings.options()};
     if (options.turns?.some(t=>!Number.isFinite(t.at) || t.at<=0 || t.at>=course.metres)){
       feedback.textContent="Place each turn between the start and finish.";return;
     }
@@ -459,7 +491,8 @@ export function mountTimeTrialPlanner(host, { route = null, owner, capacity = nu
           const plan = data.plan;
           settings.setDetected(plan.detected);
           const { heading, panels } = renderPlan(plan, course, metric, options, current);
-          result.replaceChildren(...panels,library.savePanel(course,plan,options,settings.bike()));
+          const snapshot={...plan,coords:course.coords,options,eventAt,goalS};
+          result.replaceChildren(...panels,scenarios(snapshot,owner,current,calculations.signal),library.savePanel(course,plan,options,settings.bike(),eventAt,goalS));
           status.textContent = manual ? "" : `Power plan ready. Estimated finish ${clock(plan.timeS)}.`;
           if (reveal && heading.getClientRects().length) {
             heading.focus({ preventScroll: true });
@@ -521,5 +554,5 @@ export function mountTimeTrialPlanner(host, { route = null, owner, capacity = nu
     status.textContent = "";
     generate(false, true);
   });
-  return () => { disposed = true; library.stop(); stopCalculation(); panel.remove(); };
+  return () => { disposed = true; centre.dispose(); library.stop(); stopCalculation(); panel.remove(); };
 }

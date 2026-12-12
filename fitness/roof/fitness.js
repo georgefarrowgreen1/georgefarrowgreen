@@ -7,7 +7,7 @@
 //   show: the section; key act → Activities and the ride (one not here yet: looked for again once the older ones are in);
 //   day=YYYY-MM-DD → Today, looked at there inside the weeks Today shows, else its own sheet; offer=<id> → its sheet;
 //   settings[=page] → Fitness Settings; plan → Today (fitness/app.js openTo, 2718-2740).
-// What mount builds: one section.fx-sec[data-sec] per section; Today's view is static (todayview.js), Activities' and
+// What mount builds: one section.fx-sec[data-sec] per section; Today's view is static (todayview.js), Training, Activities and
 // Progress's load through fw.lazy on their first show (a skeleton meanwhile; Try Again on a failure). ctx = { S, core,
 // fw, open }, open = §4.7's openers, each loading its file through fw.lazy.
 // The header (while shown): title = the section's name; line = today's plan ("Endurance · 1 h 15 at 18:00", "Rest day",
@@ -27,9 +27,9 @@ import { dur, dist } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.58.2";
-export const NEWS = "Change preferences in place and keep your place in the app.";
-export const SECTIONS = [["today", "Today"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
+export const BUILD = "4.0.0";
+export const NEWS = "Compare rides and track power in Progress.";
+export const SECTIONS = [["today", "Today"], ["training", "Training"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
 const AWAY = 5 * 60e3;
@@ -220,7 +220,7 @@ export async function mount(root, fw) {
       destroy() { dead = true; generation++; loading = null; drawn = false; real?.destroy?.(); real = null; },
     };
   };
-  const VIEWS = { today: todayView, activities: lazyView("acts", "Activities"), routes: lazyView("routes", "Routes"), progress: lazyView("prog", "Progress") };
+  const VIEWS = { today: todayView, training: lazyView("plan", "Training"), activities: lazyView("acts", "Activities"), routes: lazyView("routes", "Routes"), progress: lazyView("prog", "Progress") };
   // Activities/Progress warm after Fitness shows; Routes keeps its geometry lazy until opened.
   let warmed = false, warmT = 0;
   const warm = () => { if (warmed || warmT) return; warmT = setTimeout(() => { warmT = 0; if (!onScreen || fw.stale?.() || globalThis.navigator?.connection?.saveData) return; warmed = true; for (const [section, v] of views) if (section !== "routes") v.warm?.(); }, 1200); };
@@ -275,6 +275,7 @@ export async function mount(root, fw) {
   // the header line: today's plan; Activities, this year's; Progress, fitness and form
   const lineOf = (id) => {
     if (!S.me) return S.loading ? "Loading…" : "";
+    if (id === "training") return "Plan and workouts";
     if (id === "routes") return ctx.routeTitle || "Plan a route";
     if (id === "activities") { const y = new Date().getFullYear(), n = S.acts.filter((a) => new Date(a.start).getFullYear() === y).length; return `${n} this year`; }
     if (id === "progress") { const f = S.acts.length ? core.fitnessSeries().at(-1) : null; return f ? `Fitness ${Math.round(f.ctl)} · Form ${core.signed(f.tsb)}` : "Your fitness, as your rides come in"; }

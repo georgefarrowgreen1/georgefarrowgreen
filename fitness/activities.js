@@ -1,3 +1,4 @@
+import { analysisToggle } from "./performance-view.js";
 // Fitness's Activities: every ride, run and swim, each with its route, figures, charts, zones, efforts and best
 // efforts; their figures filled in, in the background. Drawn by app.js render.
 
@@ -294,6 +295,8 @@ function actView(a) {
       /^s\d{1,20}$/.test(a.id) && h("a.pill.small.strava", { href: `https://www.strava.com/activities/${a.id.slice(1)}`, target: "_blank", rel: "noopener noreferrer" }, "View on Strava")),
     planned && planned.sport === a.sport && h("div.sub", {}, h("span.tick-badge", {}, icon("check", 14, 3)), `From your plan: ${planned.name}`)));
   // the route, coloured by the power there (30 seconds' average) or plain
+  const replay=analysisToggle(a,x,S.own,load,P().ftp,U.metric!==false);
+  if(replay)body.push(replay);
   let mapAt = null;
   if (x.s.lat) {
     const roll = ps.pwr ? rollAvg(ps.pwr, 30) : null;

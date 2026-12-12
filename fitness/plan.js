@@ -14,7 +14,7 @@ function planView() {
   const planWeekTss = ws.map((w) => ({ phase: w.phase, tss: w.days.reduce((a, d) => a + (d.id && d.id !== "event" ? measure(wkById(d.id), paceFor(wkById(d.id).sport)).tss : 0), 0) }));
   const doneWeek = ws.map((w) => w.days.reduce((a, d) => a + actsOn(d.date).reduce((x, act) => x + (sumOf(act)?.tss || 0), 0), 0));
   const phaseCls = { Base: "z2", Build: "z4", Peak: "z5", Taper: "z3" };
-  const out = [head("Plan", TODAY < planStart() ? `${p.name} · starts ${dayShort(planStart())}` : `${p.name} · week ${now + 1} of ${p.weeks}`)];
+  const out = [head("Training", TODAY < planStart() ? `${p.name} · starts ${dayShort(planStart())}` : `${p.name} · week ${now + 1} of ${p.weeks}`)];
   out.push(h("div.card.hero.glass", {},
     h("h3", {}, "Your goal"),
     h("div.countdown", {}, h("b", { text: left > 0 ? left : "Today" }), h("span", { text: left > 0 ? `days to ${p.name.toLowerCase().includes("sportive") ? "your sportive" : "the end"}, ${dayShort(ev)}` : "" })),
@@ -51,7 +51,7 @@ function noPlanView() {
   // (an example week, drawn: what Rhythm gives you, before the words)
   const wk = [[0, "z1"], [44, "z4"], [30, "z2"], [40, "z6"], [0, "z1"], [62, "z2"], [36, "z2"]];
   const feature = (ic, tint, b, t) => h("div.rh-feat", {}, h("span.ic." + tint, {}, icon(ic, 16, 2.2)), h("div", {}, h("b", { text: b }), h("span", { text: t })));
-  return [head("Plan", "Rhythm · not set up"), rhythmIntro(wk, feature)];
+  return [head("Training", "Rhythm · not set up"), rhythmIntro(wk, feature)];
 }
 // Rhythm, before it's set up: an example week, what it does, and Set up
 function rhythmIntro(wk = [[0, "z1"], [44, "z4"], [30, "z2"], [40, "z6"], [0, "z1"], [62, "z2"], [36, "z2"]], feature = (ic, tint, b, t) => h("div.rh-feat", {}, h("span.ic." + tint, {}, icon(ic, 16, 2.2)), h("div", {}, h("b", { text: b }), h("span", { text: t })))) {
@@ -78,7 +78,7 @@ const rhythmSaid = () => {
 };
 function rhythmView() {
   const r = rh(), b = r.block, prefs = { ...R.DEFAULTS, ...S.rhythm }, mon = mondayOf(TODAY), from = S.rhythm.at ?? S.rhythm.start ?? mon;
-  const out = [head("Plan", rhythmSaid())];
+  const out = [head("Training", rhythmSaid())];
   // this week at a glance: a circle a day (ridden, rested, today, missed, or what's planned), and how it's balanced
   const wk = r.days.filter((d) => mondayOf(d.date) === mon);
   const dot = (d) => {

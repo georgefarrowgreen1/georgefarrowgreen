@@ -15,8 +15,9 @@
 //   download(w, day?, dev?)      a workout as a .fit file named by its day: a blob through <a download> (saveFile),
 //                                then how to get it onto the device; a choice of device the first time
 // A day is the start of that day on this phone (startOfDay), as the rest of Fitness has it.
+import { weekCard, planRows, rhythmSays, headingCard, rhythmIntro, todayView } from "./todayview.js";
 import {coach} from "./core.js";
-import { C, DAY, P, R, S, SPORTS, TODAY, ZONES, actsOn, addDays, card, closeSheet, dayLetter, dayLong, dayName, dayStamp, dur, flatten, h, icon, isSet, keep, measure, mondayOf, openSheet, pace, paceFor, pct, plannedOn, plural, pushSheet, redraw, rh, rhDay, rhythmOn, row, runSpeed, saveFile, section, sheetBack, sheetW, sportTile, startOfDay, stepLen, stepper, store, sumOf, svgOf, swimSpeed, toast, weight, wkById, workoutById, zoneOf, dist, Sheet, sheetEl, WORKOUTS, zoneBars } from "./x.js";
+import { C, DAY, P, R, S, SPORTS, TODAY, ZONES, actsOn, addDays, card, closeSheet, dayLetter, dayShort, myPlan, dayLong, dayName, dayStamp, dur, flatten, h, icon, isSet, keep, measure, mondayOf, openSheet, pace, paceFor, pct, plannedOn, plural, pushSheet, redraw, rh, rhDay, rhythmOn, row, runSpeed, saveFile, section, sheetBack, sheetW, sportTile, startOfDay, stepLen, stepper, store, sumOf, svgOf, swimSpeed, toast, weight, wkById, workoutById, zoneOf, dist, Sheet, sheetEl, WORKOUTS, zoneBars } from "./x.js";
 import { actRow, paceOfSpeed } from "./actsview.js";
 import { currentWorkoutReviewMove } from "../workout-review-schedule.js";
 
@@ -479,3 +480,31 @@ export function openSendDevice(ctx, wid, day) {
   openSheet(() => sendView(w, day == null ? TODAY : dayArg(day)), { sheet: "send-device" });
 }
 export { dlFor, download, kindSaid, moveView, myDevice, rhDayView, sendView, sessionView, workoutRow, workoutView, workoutsView };
+
+// Keep the plan and the library in one place. Day edits still go through
+// the same sheet and validation as Today's sessions.
+export function view(el, context) {
+  let offset = 0;
+  function draw(){
+    if(S.rhythm?.engine===2&&!coach.ready()){
+      el.replaceChildren(h("div.screen.t-training",{},todayView()));
+      return;
+    }
+    const week=addDays(mondayOf(TODAY),7*offset), planned=rhythmOn()||myPlan();
+    const switchWeek=(label,dir)=>h("button.pill",{type:"button","aria-label":label,
+      disabled:Math.abs(offset+dir)>1,onclick:()=>{offset+=dir;draw();}},icon(dir===1?"chev":"back",16));
+    const schedule=h("section.card.glass.f4-week",{"aria-label":"Weekly schedule"},
+      h("div.f4-heading",{},switchWeek("Previous week",-1),
+      h("h3",{"aria-live":"polite",text:dayShort(week)+" – "+dayShort(addDays(week,6))}),switchWeek("Next week",1)));
+    for(let i=0;i<7;i++){
+      const day=addDays(week,i),id=plannedOn(day),work=id&&id!=="event"?wkById(id):null,done=actsOn(day);
+      const title=work?.name||(id==="event"?"Event":done[0]?.name||(planned?"Rest day":"Open day"));
+      schedule.append(h("button.f4-day",{type:"button","aria-current":day===TODAY?"date":null,onclick:()=>context.open.day(day)},
+        h("time",{datetime:dayStamp(day),text:new Date(day).toLocaleDateString("en-GB",{weekday:"short",day:"numeric"})}),
+        h("span",{},h("b",{text:title}),done.length>0&&h("small",{text:plural(done.length,"activity","activities")+" recorded"})),icon("chev",14)));
+    }
+    el.replaceChildren(h("div.screen.t-training",{},h("div.cols",{},
+      h("div",{},schedule,planned&&weekCard()),h("div",{},planRows(),!planned&&rhythmIntro(),rhythmSays(),headingCard()))));
+  }
+  return {draw,hide(){},destroy(){el.replaceChildren();}};
+}

@@ -1,10 +1,10 @@
 import {createExperimentalControl,experimentalLogo} from "./rhythm2-view.js";
-// Fitness: training for riding first, and running, swimming and strength alongside. Four screens on a tab bar:
+// Fitness: training for riding first, and running, swimming and strength alongside. Five screens on a tab bar:
 //
 // - Today: today's session (or rest), the best time for it from Weather, your fitness, fatigue and form, the week so
 //   far, and how you feel (which can swap a hard day for an easy one).
-// - Plan: the plan you're on, its phases and weeks, this week's days and next; another plan from the library.
-// - Workouts: the library by sport and kind, your own (built here, or imported), each to read, ride and send.
+// - Training: the plan you're on, its phases and weeks, this week's days and next; another plan from the library.
+//   Workouts: the library by sport and kind, your own (built here, or imported), each to read, ride and send.
 // - Activities: every ride, run and swim, from the files your devices record, each with its route, figures, charts,
 //   zones and best efforts, and out again as FIT, GPX or TCX.
 //
@@ -1595,7 +1595,7 @@ function fitnessSeriesNow() {
 }
 
 // ---- the page ----
-const TABS = [["today", "Today", "today"], ["activities", "Activities", "list"], ["routes", "Routes", "ride"], ["progress", "Progress", "trend"]];
+const TABS = [["today", "Today", "today"], ["training", "Training", "plan"], ["activities", "Activities", "list"], ["routes", "Routes", "ride"], ["progress", "Progress", "trend"]];
 // On a computer the tab bar is a sidebar down the left (styles.css): the tabs, Upload, and you at its foot, which a phone
 // keeps in the screens' own tops instead
 function drawTabs() {
@@ -1626,7 +1626,7 @@ addEventListener("keydown", (e) => {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if ((e.metaKey || e.ctrlKey) && k === "k") { e.preventDefault(); return findAct(); }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (/^[1-4]$/.test(k)) return go(TABS[Number(k) - 1][0]);
+  if (/^[1-5]$/.test(k)) return go(TABS[Number(k) - 1][0]);
   if (k === "u") return openSheet(uploadFilesView);
   if (k === "/") { e.preventDefault(); return findAct(); }
   if (S.tab === "today" && (k === "ArrowLeft" || k === "ArrowRight")) { e.preventDefault(); return stepDay(k === "ArrowLeft" ? -1 : 1); }
@@ -1705,7 +1705,7 @@ function render(fresh = false) {
     return;
   }
   if (routeView?.screen.isConnected) routeView.planner?.hide();
-  const views = { today: todayView, plan: planView, activities: activitiesView, progress: progressView };
+  const views = { today: todayView, training: planView, plan: planView, activities: activitiesView, progress: progressView };
   const screen = h("div.screen.t-" + S.tab + (fresh ? ".in" : ""), {}, views[S.tab]());
   main.replaceChildren(screen);
   if (S.tab === "today" && S.me?.id) {
@@ -1766,8 +1766,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "2.58.2";
-const NEWS = "Change preferences in place and keep your place in the app.";
+const BUILD = "4.0.0";
+const NEWS = "Compare rides and track power in Progress.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
@@ -3207,7 +3207,7 @@ function hubKeptIs(id) {
 // page told again: InFlite's links, or a notification tapped while it's open at the hub), then the address left saying
 // the tab you're on, so the way back to this page (Back, Chats' back=) comes back to it, and the same link again is told
 // again ----
-const SECTION = /^#(today|activities|routes|progress|plan|act=([A-Za-z0-9_-]{1,40})|day=(\d{4}-\d\d-\d\d)|offer=([0-9a-fA-F-]{36}))$/;
+const SECTION = /^#(today|training|activities|routes|progress|plan|act=([A-Za-z0-9_-]{1,40})|day=(\d{4}-\d\d-\d\d)|offer=([0-9a-fA-F-]{36}))$/;
 // (the tab a section's on: before anything's drawn, as Fitness opens)
 function tabOf(hash) {
   const m = SECTION.exec(hash || "");
