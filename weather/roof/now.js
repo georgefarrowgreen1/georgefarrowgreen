@@ -276,8 +276,9 @@ export function view(el, ctx) {
       if (t==null || (hours.length && hours.at(-1).t+HOUR!==t)) break;
       hours.push({t, pop:Number.isFinite(h.pop)?Math.round(h.pop):null, wind:h.wind, gust:h.gust});
     }
-    const current = () => alive && ctx.S.wx===wx && !inForce(wx.official).length;
-    return fw.weatherPlans({place, at:wx.fetchedAt, hours, current,
+    const warning = inForce(wx.official).length>0;
+    const current = () => alive && ctx.S.wx===wx && warning===(inForce(wx.official).length>0);
+    return fw.weatherPlans({place, at:wx.fetchedAt, hours, current, warning, windLabel:ctx.S.f?.wind,
       ride:!ctx.S.settings?.activities?.some(a=>a.id==="cycle" && a.on===false),
       sunset:real(I.dayOf(wx, now)?.sunset)});
   }
@@ -359,7 +360,7 @@ export function view(el, ctx) {
     const standard = order.join() === NOW_CARDS.filter(k=>order.includes(k)).join();
     cards.classList.toggle("outlook-default",standard);
     plans=null;
-    if(order.includes("windows") && !inForce(wx.official).length) {
+    if(order.includes("windows")) {
       try { plans=dayPlans(wx,now); } catch { /* account plans are optional */ }
     }
     const present = standard ? ["nowcast","hourly","windows","right-now","solar","insights-card","climate"].filter(k=>order.includes(k)) : order;
