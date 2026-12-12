@@ -44,7 +44,14 @@ export const hasFollowThrough = hiveMajor > 2 || hiveMajor === 2 && hiveFeature 
 export const hasUnifiedHive = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 9;
 const hasRepositoryDiscovery = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 10;
 export const HIVE_FILES = Object.freeze(['/hive/roof/connector.js', '/hive/roof/module.js', '/hive/roof/template.js', '/hive/roof/native.js', '/hive/assets/app.js', '/hive/assets/style.css', '/hive/roof/workspace.css', ...(hasUnifiedHive ? ['/hive/roof/intent.js'] : []), ...(hasRepositoryDiscovery ? ['/hive/roof/repository-context.js'] : [])]);
-export const HIVE_LAZY = Object.freeze(['/hive/roof/activity.js', '/hive/roof/handoffs.js', ...(hasRideWatch ? ['/hive/roof/ride-watch.js','/hive/roof/ride-watch-entries.js'] : []), ...(hasFollowThrough ? ['/hive/roof/follow-through.js'] : [])]);
+// Only the editor and its static dependencies belong in the app cache.
+// The two admin-only workers and optional model data stay outside it.
+export const HIVE_LAZY = Object.freeze([
+  '/hive/roof/activity.js', '/hive/roof/handoffs.js',
+  ...(hasRideWatch ? ['/hive/roof/ride-watch.js','/hive/roof/ride-watch-entries.js'] : []),
+  ...(hasFollowThrough ? ['/hive/roof/follow-through.js'] : []),
+  ...(hiveMajor >= 4 ? ['/hive/roof/local-tool.js', '/hive/roof/local-model.js', '/hive/roof/local-router.js', '/hive/roof/local-storage.js'] : []),
+]);
 export const HIVE_RIDE_PRIVATE = Object.freeze(['', '/preview','/confirm','/stop','/keep','/review'].map(suffix => '/hive/api/ride-watch' + suffix));
 
 // Stage 3 (Chats; roof/s3/spec.md §5, §10.1). CHATS_ROOF: MAIN's pigeon/roof/ (served at /chats/roof/ through the hub).
