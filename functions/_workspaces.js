@@ -5,7 +5,7 @@ import { tablesOnce } from "./_fitness.js";
 
 const fail = (status, words) => { throw new HttpError(status, words); };
 const object = v => v && typeof v === "object" && !Array.isArray(v);
-const apps = { fitness: ["today", "activities", "routes", "progress"], weather: ["now", "days", "radar", "warnings"], markets: ["today", "holdings", "news"], chats: ["chats", "friends"], mail: ["people", "updates", "later", "done"] };
+const apps = { fitness: ["today", "training", "activities", "routes", "progress"], weather: ["now", "days", "radar", "warnings"], markets: ["today", "holdings", "news"], chats: ["chats", "friends"], mail: ["people", "updates", "later", "done"] };
 const homes = { fitness: "/fitness/#today", weather: "/weather/#now", markets: "/markets/#today", chats: "/chats/", mail: "/mail/" };
 const id = v => typeof v === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(v);
 const label = v => typeof v === "string" ? [...v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim().replace(/\s+/g, " ")].slice(0, 60).join("") : "";

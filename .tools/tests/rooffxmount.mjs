@@ -84,7 +84,7 @@ const offerId = meAnswer().offers[0].id;
 {
   const { p, st, seen, ctx } = await phone();
   ok(await openFitness(p), 'the module mounts in #m-fitness and Today shows its day card');
-  ok(await p.locator(`${H.M_FITNESS} ${H.FX_SEC}`).count() === 4, 'four sections: Today, Activities, Routes, Progress');
+  ok(await p.locator(`${H.M_FITNESS} ${H.FX_SEC}`).count() === 5, 'five sections: Today, Training, Activities, Routes, Progress');
   ok(await visible(p, `${H.M_FITNESS} ${H.fxSec('today')}`), 'Today is the one showing');
   ok((await text(p, H.HD_TITLE)).trim() === 'Today', 'the header’s title: Today', await text(p, H.HD_TITLE));
   ok(await until(async () => (await text(p, H.HD_LINE)).trim().length > 0), 'the header’s line: today’s plan', await text(p, H.HD_LINE));

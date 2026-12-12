@@ -1,6 +1,134 @@
 import { h, clock } from "./ui.js";
 import { idb } from "./roof/idb.js";
 
+// Sync is opt-in per owner and browser. Metadata shares Fitness's private
+// store so sign-out and erasure use the existing data lifecycle.
+const idFor=(owner,k)=>["tt-race",owner,...k];
+const metaFor=(owner,k)=>["tt-sync",owner,...k];
+const supported=k=>["prediction","bike","result"].includes(k[0]);
+const changed=owner=>window.dispatchEvent(new CustomEvent("fx-race-change",{detail:{owner}}));
+// The value and its revision change in the same transaction. A pending
+// upload must never acknowledge a new edit made while the request ran.
+async function mutateRace(meta,edit) {
+  let applied=false;
+  await idb.write(store=>{
+    const request=store.get(meta);
+    request.onsuccess=()=>{
+      const next=edit(request.result,store);
+      if(next===undefined)return;
+      applied=true;
+      if(next===null)store.delete(meta);else store.put(next,meta);
+    };
+    return request;
+  });
+  return applied;
+}
+async function putRace(key,value) {
+  const owner=key[1],meta=metaFor(owner,key.slice(2));
+  const dirty=crypto.getRandomValues(new Uint32Array(4)).join("-");
+  await mutateRace(meta,(prev,store)=>{
+    if(value==null)store.delete(key);else store.put(value,key);
+    return {rev:prev?.rev||0,dirty,deleted:value==null};
+  });
+  changed(owner);
+}
+export async function raceItems(owner,kind) {
+  const keys=(await idb.keys()).filter(k=>Array.isArray(k)&&k[0]==="tt-race"&&k[1]===owner&&k[2]===kind);
+  return (await Promise.all(keys.map(async k=>({key:k,data:await idb.get(k)})))).filter(row=>row.data);
+}
+async function call(owner,body,signal){
+  const r=await fetch("/api/fitness/time-trial/library",{method:"POST",credentials:"same-origin",cache:"no-store",
+    signal:AbortSignal.any([signal,AbortSignal.timeout(18000)]),
+    headers:{"X-Inflite-Route-Owner":owner,"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const result=await r.json().catch(()=>null);
+  if(!r.ok||result?.owner!==owner)throw Error(result?.error||"Couldn’t reach the race library.");
+  return result;
+}
+export function syncPanel(owner,current,onChange){
+  const enabled=["tt-sync",owner,"enabled"], status=h("p.tt-sub",{role:"status"});
+  const toggle=h("input",{type:"checkbox",role:"switch","aria-label":"Sync race library"});
+  const retry=h("button.pill",{type:"button",text:"Sync now",onclick:()=>run()});
+  let active=false,running=false,again=false,controller=new AbortController();
+  const live=()=>current()&&active&&!controller.signal.aborted;
+  const conflicts=h("div");
+  async function sync(accountWins){
+    const signal=controller.signal;
+    const {entries}=await call(owner,{op:"list"},signal);
+    const remote=new Map(entries.map(r=>[JSON.stringify(r.key),r]));
+    const keys=new Set(remote.keys());
+    for(const k of await idb.keys())if(Array.isArray(k)&&["tt-race","tt-sync"].includes(k[0])&&k[1]===owner&&supported(k.slice(2)))keys.add(JSON.stringify(k.slice(2)));
+    let count=0,unresolved=0;
+    conflicts.replaceChildren();
+    for(const id of keys){
+      if(!live()||signal.aborted)return;
+      const key=JSON.parse(id),r=remote.get(id),local=idFor(owner,key),stamp=metaFor(owner,key);
+      const state=await idb.get(stamp),pending=state?.dirty||(!state&&await idb.get(local)!=null);
+      if(!live()||signal.aborted)return;
+      if(pending&&r&&r.revision!==(state?.rev||0)&&accountWins!==id){
+        unresolved++;
+        conflicts.append(h("button.pill",{type:"button",text:"Use account copy · "+(key[2]||key[0]+" "+(key[0]==="bike"?key[1]:new Date(key[1]).toLocaleDateString())),
+          onclick:()=>{if(confirm("Replace the local change with the account version?"))run(id);}}));
+        continue;
+      }
+      if(pending&&accountWins!==id){
+        if(!r&&state?.deleted){await mutateRace(stamp,latest=>latest?.dirty===state.dirty?null:undefined);continue;}
+        const value=state?.deleted?null:await idb.get(local);
+        if(!value&&!state?.deleted)continue;
+        const result=await call(owner,{op:value?"save":"delete",key,value,revision:state?.rev||0},signal);
+        if(!live()||signal.aborted)return;
+        await mutateRace(stamp,latest=>{
+          if((latest?.rev||0)>=result.revision)return;
+          return {...(latest?.dirty!==state?.dirty?latest:{}),rev:result.revision};
+        });
+      }else if(r&&r.revision!==state?.rev){
+        const record=r.deleted?{value:null,revision:r.revision}:await call(owner,{op:"read",key},signal);
+        if(!live()||signal.aborted) return;
+        if(await mutateRace(stamp,(latest,store)=>{
+          if(!live()||signal.aborted||latest?.dirty!==state?.dirty||latest?.rev!==state?.rev)return;
+          if(record.value==null)store.delete(local);else store.put(record.value,local);
+          return {rev:record.revision};
+        }))count++;
+      }
+    }
+    if(!live())return;
+    if(count)await onChange();
+    status.textContent=unresolved?"Changes on another device need review. Local records are still here.":"Synced · "+new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+  }
+  async function run(accountWins){
+    if(!live())return;
+    if(running){again=true;return;}
+    running=retry.disabled=true;
+    status.textContent="Syncing race records…";
+    try{await sync(accountWins);}catch(e){if(live())status.textContent=e.message+" Local records retained.";}
+    finally{
+      running=retry.disabled=false;
+      if(again){again=false;run();}
+    }
+  }
+  const lifetime=new AbortController();
+  function apply(on){
+    active=toggle.checked=!!on;
+    retry.hidden=!active;
+    if(active)run();
+    else{controller.abort();controller=new AbortController();status.textContent="Only on this device. Existing account copies are retained.";conflicts.replaceChildren();}
+  }
+  toggle.disabled=true;
+  idb.get(enabled).then(v=>{if(current()){apply(v===true);toggle.disabled=false;}}).catch(()=>{status.textContent="Storage unavailable.";});
+  toggle.onchange=async()=>{
+    toggle.disabled=true;
+    try{await idb.put(enabled,toggle.checked);if(current())apply(toggle.checked);}
+    catch{toggle.checked=active;status.textContent="Couldn’t save your sync preference.";}
+    finally{toggle.disabled=false;}
+  };
+  window.addEventListener("fx-race-change",e=>{if(e.detail?.owner===owner)run();},{signal:lifetime.signal});
+  window.addEventListener("online",()=>run(),{signal:lifetime.signal});
+  window.addEventListener("focus",()=>run(),{signal:lifetime.signal});
+  return {node:h("details.tt-disclosure",{},h("summary",{text:"Race library sync"}),
+    h("p.tt-sub",{text:"Sync bike setups, course coordinates, predictions and race comparisons with your InFlite account. Raw activity files stay separate."}),
+    h("label.f4-switch",{}, "Sync this device",toggle),status,retry,conflicts),
+    dispose(){active=false;lifetime.abort();controller.abort();}};
+}
+
 const MODEL = "2.56",
   key = (owner, type, ...parts) => ["tt-race", owner, type, ...parts];
 const fmt = (n, unit) => (Number.isFinite(n) ? Math.round(n) + " " + unit : "—");
@@ -136,7 +264,7 @@ export function raceSettings({ owner, current, metric, capacity, position, cda, 
       return;
     }
     try {
-      await idb.put(key(owner, "bike", name), {
+      await putRace(key(owner, "bike", name), {
         position: position.value,
         cda: cda.valueAsNumber,
         crr: crr.valueAsNumber,
@@ -175,7 +303,7 @@ export function raceSettings({ owner, current, metric, capacity, position, cda, 
   );
   return {
     view,
-    resetTurns,
+    resetTurns, reloadBikes,
     useFtp: () => {
       effort.value = "ftp";
     },
@@ -337,6 +465,25 @@ export function raceLibrary({ owner, current, metric }) {
       reviewTable(review, metric),
     );
   }
+  const announce=at=>window.dispatchEvent(new CustomEvent("fx-race-entry",{detail:{owner,at}}));
+  async function match(snapshot,review){
+    if(!current())return;
+    const good = review.splits.filter((s) => s.delta != null);
+    const summary = {
+      model: MODEL,
+      bike: snapshot.bike,
+      setup: setupSignature(snapshot.options),
+      forecast: !!snapshot.options.wind,
+      savedAt: snapshot.savedAt,
+      raceStart: review.raceStart,
+      activityStart: review.activityStart,
+      distanceM: snapshot.distanceM,
+      predicted: snapshot.timeS,
+      actual: review.actual,
+      checkpointError: good.reduce((a, s) => a + Math.abs(s.delta), 0) / Math.max(1, good.length),
+    };
+    await putRace(key(owner, "result", snapshot.savedAt), { ...summary, review });
+  }
   async function open() {
     stop();
     const tick = version;
@@ -350,14 +497,14 @@ export function raceLibrary({ owner, current, metric }) {
       if (tick !== version || !current() || !snapshot) return;
       const input = h("input.tt-file", { type: "file", accept: ".fit", "aria-label": "Compare race FIT" });
       const remove = button("Delete prediction", async () => {
-        if (!confirm("Delete this saved prediction and its race comparison from this device?")) return;
+        if (!confirm("Delete this prediction and its comparison? The deletion also applies to other devices when you sync.")) return;
         stop();
         try {
-          await idb.del(key(owner, "result", snapshot.savedAt));
-          await idb.del(k);
+          await putRace(key(owner, "result", snapshot.savedAt),null);
+          await putRace(k,null);
           select.value = "";
           await open();
-          await refresh();
+          await refresh();announce();
         } catch {
           msg.textContent = "The prediction could not be removed.";
         }
@@ -401,21 +548,8 @@ export function raceLibrary({ owner, current, metric }) {
           if (!current() || my !== version) return;
           renderReview(snapshot, review);
           const eligible = snapshot.savedAt < review.raceStart;
-          const good = review.splits.filter((s) => s.delta != null);
-          const summary = {
-            model: MODEL,
-            bike: snapshot.bike,
-            setup: setupSignature(snapshot.options),
-            forecast: !!snapshot.options.wind,
-            savedAt: snapshot.savedAt,
-            raceStart: review.raceStart,
-            activityStart: review.activityStart,
-            distanceM: snapshot.distanceM,
-            predicted: snapshot.timeS,
-            actual: review.actual,
-            checkpointError: good.reduce((a, s) => a + Math.abs(s.delta), 0) / Math.max(1, good.length),
-          };
-          await idb.put(key(owner, "result", snapshot.savedAt), { ...summary, review });
+          await match(snapshot,review);
+          announce(snapshot.savedAt);
           if (current() && my === version)
             msg.textContent = eligible
               ? "Comparison saved on this device."
@@ -436,7 +570,7 @@ export function raceLibrary({ owner, current, metric }) {
   refresh().catch(() => {
     msg.textContent = "Saved predictions are unavailable on this device.";
   });
-  function savePanel(course, plan, options, bike) {
+  function savePanel(course, plan, options, bike, eventAt, goalS) {
     const now = Date.now();
     const snapshot = {
       model: MODEL,
@@ -444,7 +578,7 @@ export function raceLibrary({ owner, current, metric }) {
       bike,
       coords: course.coords,
       options,
-      segments: plan.segments,
+      segments: plan.segments, cues:plan.cues, eventAt,goalS,
       timeS: plan.timeS,
       distanceM: plan.distanceM,
     };
@@ -454,9 +588,9 @@ export function raceLibrary({ owner, current, metric }) {
       try {
         snapshot.savedAt = Date.now();
         const k = key(owner, "prediction", snapshot.savedAt, course.name);
-        await idb.put(k, snapshot);
+        await putRace(k, snapshot);
         if (!current()) return;
-        await refresh(k);
+        await refresh(k);announce(snapshot.savedAt);
         await open();
         status.textContent = "Saved on this device. Open Saved predictions to compare a race FIT.";
       } catch {
@@ -483,5 +617,9 @@ export function raceLibrary({ owner, current, metric }) {
     });
     return h("section.card.glass", {}, h("div.tt-split-actions", {}, save, viewSaved), status, precision);
   }
-  return { host, savePanel, stop };
+  return { host, savePanel, stop, refresh, match, async openSaved(k){
+    await refresh(k);if(!current())return;
+    await open();if(!current())return;
+    host.open=true;host.scrollIntoView({block:"start"});select.focus({preventScroll:true});
+  } };
 }

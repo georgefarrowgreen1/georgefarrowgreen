@@ -2,7 +2,7 @@
 // ≤ 4096 bytes raw, no imports (roofcontract). files = fitness.js's static graph + REGISTRY css; lazy = the lazy views'
 // closure less files less NET (map, share, formats, fit, reader: never kept).
 export const CONNECTOR = 1;
-const SECTIONS = [["today", "Today"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
+const SECTIONS = [["today", "Today"], ["training", "Training"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
 const ENTRIES = [["Fitness Settings", "", "settings fitness"], ["Your Numbers", "=numbers", "your numbers ftp weight heart rate zones"], ["Garmin, Strava and Apple Health", "=devices", "garmin strava apple health devices"]];
 export const connector = {
   app: "fitness",
@@ -11,8 +11,8 @@ export const connector = {
     cards: "Today’s session or the ride you’ve done",
     search: "Your activities and sessions, on this phone",
     notifications: "Your session, in the morning notification",
-    actions: "Open Today, Activities, Routes or Progress; send a session",
-    screens: "Today · Activities · Routes · Progress",
+    actions: "Open Today, Training, Activities, Routes or Progress; send a session",
+    screens: "Today · Training · Activities · Routes · Progress",
   },
   sections: SECTIONS,
   aliases: { plan: "today", day: "today", offer: "today", settings: "today", act: "activities" },
@@ -31,7 +31,7 @@ export const connector = {
     "/fitness/roof/routesview.js", "/fitness/roof/route-files.js", "/fitness/roof/workspace.js", "/fitness/roof/workspace.css",
     "/fitness/routes-live.js", "/fitness/routes-pins.js", "/fitness/routes-pin-map.js", "/fitness/routes-training.js", "/fitness/routes.css", "/fitness/route-plan.js", "/fitness/routes-account.js", "/fitness/routes-geometry.js",
     "/fitness/interface.css", "/fitness/activity-overview.js",
-    "/fitness/tt-pacing-view.js", "/fitness/tt-race-view.js", "/fitness/route-sampling.js", "/fitness/tt-pacing.css",
+    "/fitness/performance-model.js", "/fitness/performance-view.js", "/fitness/race-centre.js", "/fitness/tt-pacing-view.js", "/fitness/tt-race-view.js", "/fitness/route-sampling.js", "/fitness/tt-pacing.css",
     "/fitness/workout-review-entry.js", "/fitness/workout-review.js", "/fitness/workout-review-view.js",
     "/fitness/workout-review-schedule.js", "/fitness/workout-review-traces.js", "/fitness/workout-review.css"
   ],

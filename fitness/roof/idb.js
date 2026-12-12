@@ -34,6 +34,7 @@ const run = async (mode, fn) => {
   return new Promise((res, rej) => { const t = db.transaction(STORE, mode), q = fn(t.objectStore(STORE)); t.oncomplete = () => res(q.result); t.onerror = () => rej(t.error); });
 };
 export const idb = {
+  write: fn => run("readwrite", fn),
   get: (k) => run("readonly", (s) => s.get(k)), put: (k, v) => run("readwrite", (s) => s.put(v, k)), del: (k) => run("readwrite", (s) => s.delete(k)),
   clear: () => run("readwrite", (s) => s.clear()), keys: () => run("readonly", (s) => s.getAllKeys()),
 };

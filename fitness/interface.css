@@ -196,3 +196,104 @@
 :is(.m-fitness,.fitness-app) :is(.journal-history,.training-selection,.journal-overview) { scroll-margin-block: 16px; }
 :is(.m-fitness,.fitness-app) .training-calendar .gday:focus-visible { outline: 2px solid var(--journal-ink); outline-offset: -3px; }
 @media (hover:hover) { :is(.m-fitness,.fitness-app) .training-calendar .gday:not(.on):hover { background: var(--journal-raised); } }
+
+/* Fitness 4 · training, cycling performance, ride analysis and Race Centre.
+   Container breakpoints also cover a narrow activity pane on a wide screen. */
+:is(.fitness-app,.m-fitness) :is(.f4-performance,.f4-week,.f4-races,.f4-replay,.f4-lab) {
+  min-width:0; max-width:100%; container-type:inline-size; font-variant-numeric:tabular-nums;
+  color:var(--journal-ink); overflow-wrap:anywhere;
+}
+:is(.fitness-app,.m-fitness) :is(.f4-performance,.f4-week,.f4-races,.f4-replay) {
+  padding:var(--journal-inset); margin-block:12px; border-radius:var(--journal-radius);
+}
+.f4-heading,.f4-actions,.f4-switch,.f4-volume,.f4-line,.f4-racehero { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.f4-heading,.f4-actions { flex-wrap:wrap; margin-block:8px 12px; }
+.f4-heading h2,.f4-heading h3,.f4-racehero h3 { margin:0; font-size:1.1rem; letter-spacing:-.025em; font-weight:660; }
+.f4-actions { justify-content:flex-start; }
+.f4-actions > * { max-width:100%; }
+.f4-day { border:0; border-radius:0; background:none; color:inherit; display:grid; width:100%; gap:10px; grid-template-columns:64px minmax(0,1fr) 16px; align-items:center; min-height:56px; text-align:start; padding:10px 3px; }
+.f4-day + .f4-day,.f4-line + .f4-line { border-block-start:1px solid var(--journal-rule); }
+.f4-day time,.f4-day small,.f4-line span,.f4-heading small,.f4-tile small,.f4-tile span,.f4-volume small,.f4-note,.f4-field span {
+  display:block; color:var(--journal-soft); font-size:.825rem; line-height:1.4;
+}
+.f4-day[aria-current=date] time,.f4-kicker { font-weight:680; color:var(--journal-accent); }
+.f4-day[aria-current=date] { background:linear-gradient(90deg,transparent,var(--journal-wash),transparent); }
+.f4-day b { font-size:.93rem; font-weight:600; }
+.f4-periods { display:flex; background:var(--journal-raised); border-radius:26px; padding:2px; }
+.f4-periods button { border:0; background:transparent; text-align:center; padding:0; font-size:.84rem; font-weight:560; min-width:46px; min-height:40px; border-radius:24px; color:var(--journal-soft); }
+.f4-periods button[aria-pressed=true] { background:var(--journal-paper); color:var(--journal-ink); box-shadow:inset 0 0 0 1px var(--journal-rule),0 1px 5px #0001; }
+.f4-volume { margin-block:18px; }
+.f4-volume strong,.f4-time { font-size:clamp(1.8rem,8cqw,2.8rem); font-weight:620; line-height:1.15; letter-spacing:-.035em; }
+.f4-volume svg { width:45%; flex-shrink:0; height:52px; color:var(--journal-accent); }
+.f4-grid,.f4-readings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.f4-tile,.f4-readings button,.f4-traces,.f4-track,.f4-course { border-radius:16px; background:var(--journal-raised); padding:12px; }
+.f4-tile strong { display:block; margin-block:5px; font-size:clamp(1.06rem,5cqw,1.45rem); font-weight:630; letter-spacing:-.025em; }
+.f4-tile span { font-size:.75rem; }
+.f4-line { padding-block:10px; font-size:.87rem; }
+.f4-line b { text-align:end; font-weight:590; }
+.f4-note { margin-block:12px; text-wrap:pretty; }
+.f4-note:empty { display:none; }
+.f4-method { border-block-start:1px solid var(--journal-rule); margin-top:12px; }
+.f4-method summary { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:46px; font-size:.94rem; font-weight:620; cursor:pointer; list-style:none; }
+.f4-method summary::-webkit-details-marker { display:none; }
+.f4-method summary::after { content:""; flex:none; width:7px; height:7px; margin-inline-end:5px; border:solid currentColor; border-width:0 1.7px 1.7px 0; transform:rotate(45deg); }
+.f4-method[open] > summary::after { transform:rotate(225deg); }
+:is(.fitness-app,.m-fitness) .f4-replay { background:var(--journal-paper); border:1px solid var(--journal-rule); padding-block:4px; }
+.f4-lab { padding-block:8px; }
+.f4-track,.f4-traces,.f4-course { padding:0; overflow:hidden; }
+.f4-track > *, .f4-track svg,.f4-traces svg,.f4-course svg { display:block; width:100%; max-width:100%; }
+.f4-track svg { max-height:250px; height:auto; }
+.f4-traces svg { height:clamp(128px,36cqw,210px); touch-action:pan-y; cursor:crosshair; }
+.f4-field { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; margin-top:15px; }
+.f4-field .field { width:100%; min-width:0; min-height:44px; font-size:1rem; text-overflow:ellipsis; }
+.f4-lab input[type=range] { width:100%; margin:0; height:44px; display:block; accent-color:var(--journal-accent); }
+.f4-readings { grid-template-columns:repeat(auto-fit,minmax(min(99px,100%),1fr)); gap:6px; }
+.f4-readings button { border:none; display:grid; gap:3px; padding:10px; text-align:start; font-size:.88rem; min-height:56px; }
+.f4-readings small { font-size:.75rem; }
+.f4-readings button[aria-pressed=true] { box-shadow:inset 0 0 0 1px currentColor; }
+.f4-readings button[aria-pressed=false] { color:var(--journal-soft); background:transparent; }
+.f4-pwr { color:light-dark(#90432a,#ffab85); }
+.f4-spd { color:light-dark(#007355,#5edcb1); }
+.f4-cad { color:light-dark(#75429e,#cca4ff); }
+.f4-hr { color:light-dark(#9f274a,#ff89ad); }
+.f4-wind { color:light-dark(#1a5ca6,#8ec1ff); }
+.f4-ele { color:var(--journal-ink); }
+.f4-races { scroll-margin-top:125px; }
+.f4-racehero { margin-block:14px; padding:16px; background:var(--journal-wash); border-radius:20px; }
+.f4-racehero > div { min-width:0; }
+.f4-racehero h3 { margin:6px 0; }
+.f4-racehero .f4-course { background:transparent; color:var(--journal-accent); }
+.f4-course svg { height:auto; max-height:130px; }
+.f4-course svg + svg { margin-top:6px; max-height:44px; }
+.f4-races > select { max-width:100%; width:100%; text-overflow:ellipsis; }
+.f4-races .tt-disclosure summary { min-height:44px; }
+.f4-week .f4-heading { flex-wrap:nowrap; }
+.f4-week .f4-heading .pill { min-width:44px; min-height:44px; padding:0; justify-content:center; }
+.f4-switch { min-height:44px; font-weight:550; }
+.f4-switch input { width:22px; height:22px; accent-color:var(--journal-accent); }
+@container (max-width:310px) {
+  .f4-tile { padding:9px; }
+  .f4-racehero .f4-course { max-width:160px; margin:auto; }
+  .f4-heading h3 { font-size:.95rem; }
+}
+@container (min-width:580px) {
+  .f4-performance .f4-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .f4-racehero { padding:20px 24px; }
+  .f4-volume svg { width:60%; }
+}
+
+
+.f4-caption { color:var(--journal-soft); font-size:.8rem; display:block; margin:8px 0 3px; }
+.f4-racehero { display:grid; grid-template-columns:minmax(0,1fr) 30%; gap:12px; }
+.f4-pace { grid-column:1/-1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.f4-pace .f4-line { display:block; border:0; padding:0; }
+.f4-pace .f4-line b { display:block; text-align:start; font-size:1rem; }
+.f4-races [hidden] { display:none !important; }
+@container (min-width:580px) {
+ .f4-racehero { grid-template-columns:minmax(0,1fr) 28% 26%; gap:18px; }
+ .f4-pace { grid-area:1/2; grid-template-columns:1fr; gap:18px; }
+ .f4-pace .f4-line b { font-size:1.4rem; letter-spacing:-.02em; }
+ .f4-races .tt-disclosure .tt-field + .tt-field { margin-top:12px; }
+ .f4-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 24px; }
+ .f4-stats .f4-line:nth-child(2) { border-top:0; }
+}

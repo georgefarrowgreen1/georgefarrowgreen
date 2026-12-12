@@ -30,11 +30,24 @@ function courseFile() {
   };
 }
 
+// An asymmetric closed loop with a different bearing in each sector.
+function rollingLoop(){
+  const points=Array.from({length:361},(_,i)=>{
+    const a=i*Math.PI/180;
+    const lat=52.8+.0174*Math.sin(a)+.0032*Math.cos(3*a)+.0016*Math.sin(5*a);
+    const lon=1.22+.039*Math.cos(a)+.005*Math.sin(4*a)+.002*Math.cos(7*a);
+    const ele=46+14*Math.sin(2*a)+8*Math.cos(3*a)+4*Math.sin(7*a);
+    return `<trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"><ele>${ele.toFixed(2)}</ele></trkpt>`;
+  });
+  return {name:"valley-loop.gpx",mimeType:"application/gpx+xml",
+    buffer:Buffer.from(`<gpx version="1.1" creator="Fitness"><trk><name>Valley loop</name><trkseg>${points.join("")}</trkseg></trk></gpx>`)};
+}
+
 function clockSeconds(clock) {
   return clock.split(':').reduce((total, part) => total * 60 + Number(part), 0);
 }
 
-async function openFitness(t, standalone, admin = true) {
+async function openFitness(t, standalone, admin = true, fixture = false) {
   const { KIT, serveKit } = await import('./roofkit/serve.mjs');
   const { meAnswer, routeFitness } = await import('./mocks/fitnessmock.mjs');
   const context = await browser.newContext({
@@ -47,7 +60,18 @@ async function openFitness(t, standalone, admin = true) {
   await serveKit(context, { main: root + '/', ifl: framework + '/' });
   const me = meAnswer(Date.now(), { ftp: 251, units: standalone ? 'imperial' : 'metric' });
   me.data.prefs = { ...me.data.prefs, onboarded: true, ask: false, maps: 'tap' };
+  if (fixture) {
+    me.acts = [1,4,11,16].map((d,i)=>({...me.acts[0],id:"a0000000-0000-4000-8000-80000000000"+i, sport:"ride", indoor:false,
+      name:["Harbour loop","Coast road","Tempo","Morning ride"][i],start:Date.now()-d*86400000,file:"ride.fit",gz:false,
+      sum:{moving:2400,secs:2400,dist:18000,avgPwr:193,avgHr:142,curve:{120:350,300:290,600:270,1200:260},route:[10,10,90,90],xv:2}}));
+  }
   const state = await routeFitness(context, KIT, { me });
+  if (fixture) {
+    const {rideFit} = await import('./mocks/fitnessmock.mjs');
+    for(const ride of me.acts)await context.route(KIT+'/api/fitness/acts/'+ride.id,route=>route.fulfill({
+      contentType:"application/octet-stream", body:rideFit(ride.start+7200e3)
+    }));
+  }
   const plan = admin ? null : {
     route: JSON.parse(readFileSync(resolve(__dirname, 'fixtures/cycling-loop.json'), 'utf8')),
     day: '2026-11-30', time: '09:00', version: 'race'
@@ -390,3 +414,165 @@ for (const standalone of [false, true]) {
     assert.deepEqual(errors, []);
   });
 }
+
+for(const standalone of [false,true]){
+  test("Fitness 4 training, periods and linked ride analysis "+(standalone?"standalone":"under InFlite"),async t=>{
+    const {page,errors,state}=await openFitness(t,standalone,true,true);
+    const tab=name=>standalone?page.locator('button.tab').getByText(name,{exact:true}):page.getByRole('tab',{name,exact:true});
+    const shot=async label=>{
+      if(process.env.FITNESS_4_SHOTS)await page.screenshot({path:resolve(process.env.FITNESS_4_SHOTS,label+(standalone?"-standalone":"-inflite")+".png")});
+    };
+    await tab('Training').click();
+    await page.locator('.t-training:visible').waitFor();
+    if(!standalone){
+      assert.equal(await page.locator('.f4-day').count(),7);
+      await page.getByLabel("Next week").first().click();
+      await page.getByLabel("Previous week").first().click();
+    }
+    await shot('training');
+    await tab('Progress').click();
+    const periods=page.locator('.f4-periods:visible');
+    await periods.getByText("60d").click();
+    assert.equal(await periods.getByText("60d").getAttribute("aria-pressed"),"true");
+    await shot("progress");
+    await tab('Activities').click();
+    await (standalone?page.locator('button.row:visible').filter({hasText:"Harbour loop"}):page.locator('[data-k=act][data-id="'+state.me.acts[0].id+'"]:visible')).first().click();
+    await page.locator('.f4-replay:visible summary').first().click();
+    const lab=page.locator('.f4-lab:visible');
+    await lab.waitFor();
+    await lab.getByLabel("Ride position").fill("880");
+    await lab.locator("summary").filter({hasText:"Model wind"}).click();
+    await lab.getByLabel("Wind speed").fill("17");
+    await lab.getByLabel("Wind from").fill("125");
+    await lab.locator(".f4-wind").last().waitFor();
+    await lab.getByLabel("Compare another ride").selectOption("0");
+    await lab.getByText(/Both rides follow/).waitFor();
+    await lab.getByLabel("Selection start").fill("480");
+    await lab.getByLabel("Selection end").fill("1400");
+    assert.match(await lab.innerText(),/Section difference/);
+    await lab.locator('.f4-track').scrollIntoViewIfNeeded();
+    await shot("analysis");
+    assert.ok(await lab.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.deepEqual(errors,[]);
+  });
+}
+test("Fitness 4 dated prediction, goal, race sync and export",async t=>{
+  const {page,errors}=await openFitness(t,false);
+  const {DatabaseSync}=require('node:sqlite');
+  const {raceRecords}=await import('../../functions/_fitness-races.js');
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const statement=(sql,args=[])=>({
+    bind:(...a)=>statement(sql,a),run:async()=>({meta:{changes:db.prepare(sql).run(...args).changes}}),
+    all:async()=>({results:db.prepare(sql).all(...args)}),first:async()=>db.prepare(sql).get(...args)
+  });
+  const writes=[];
+  await page.route('**/api/fitness/time-trial/library',async route=>{
+    const body=route.request().postDataJSON(),owner=route.request().headers()['x-inflite-route-owner'];
+    assert.ok(owner);
+    if(body.op==="save")writes.push(body);
+    const result=await raceRecords({prepare:statement},owner,body);
+    await route.fulfill({json:{owner,...result}});
+  });
+  await page.getByRole("button",{name:"Time trial",exact:true}).click();
+  await page.getByLabel("Upload GPX route").setInputFiles(rollingLoop());
+  await page.locator(".tt-time").waitFor();
+  await page.getByLabel("Optional finish goal").fill("25:00");
+  await page.getByLabel("Optional race date").fill(new Date(Date.now()+2*86400000).toISOString().slice(0,16));
+  await page.getByRole("button",{name:"Generate power plan",exact:true}).click();
+  await page.getByRole("button",{name:"Save pre-race prediction",exact:true}).click();
+  const hero=page.locator(".f4-races");
+  await hero.getByText("Warm-up and fuelling").click();
+  await hero.getByText("Roll to the start").waitFor();
+  await hero.evaluate(el=>el.scrollIntoView({block:"start"}));
+  if(process.env.FITNESS_4_SHOTS)await page.screenshot({path:resolve(process.env.FITNESS_4_SHOTS,"race.png")});
+  await hero.getByText("Targets and equipment").click();
+  await hero.getByLabel("Target finish time").fill("26:00");
+  await hero.getByText("Estimate FTP").click();
+  await hero.getByText(/FTP for/).waitFor();
+  await hero.getByText("Standard distances").click();
+  await hero.getByText("40 km",{exact:true}).waitFor();
+  await hero.getByText("Garmin and Wahoo").click();
+  const download=page.waitForEvent('download');
+  await hero.getByText("Download pacing FIT").click();
+  assert.equal((await download).suggestedFilename(),"InFlite-TT.fit");
+  assert.equal(writes.length,0);
+  await page.getByText("Race library sync").click();
+  await page.getByLabel("Sync race library").check();
+  await page.getByText(/^Synced ·/).first().waitFor();
+  assert.equal(writes[0].key[0],"prediction");
+  assert.ok(writes[0].value.eventAt>Date.now());
+  assert.equal(writes[0].value.goalS,1500);
+  const next=await openFitness(t,true);
+  await next.page.route("**/api/fitness/time-trial/library",async route=>{
+    const owner=route.request().headers()["x-inflite-route-owner"];
+    await route.fulfill({json:{owner,...await raceRecords({prepare:statement},owner,route.request().postDataJSON())}});
+  });
+  await next.page.getByRole("button",{name:"Time trial",exact:true}).click();
+  await next.page.getByText("Race library sync").click();
+  await next.page.getByLabel("Sync race library").check();
+  await next.page.locator(".f4-races").getByText("Goal",{exact:true}).waitFor();
+  assert.equal(await next.page.locator(".f4-time").innerText(),await hero.locator(".f4-time").innerText());
+  assert.deepEqual(next.errors,[]);
+  assert.deepEqual(errors,[]);
+});
+
+test("Fitness 4 recognises a matching recorded race and opens the debrief",async t=>{
+  const {page,errors,state}=await openFitness(t,false,true,true);
+  const {fitFromActivity}=await import("../../fitness/formats.js");
+  const [a]=state.me.acts;
+  const points=Array.from({length:1601},(_,i)=>Math.min(i,1600-i)/800);
+  const s={t:points.map((_,i)=>i),lat:points.map(f=>52.797+f*.07235),lon:points.map(()=>1.222),
+    pwr:points.map((_,i)=>i<800?265:240),ele:points.map(f=>22+50*Math.sin(f*Math.PI)**4)};
+  await page.route("**/api/fitness/acts/"+a.id,r=>r.fulfill({contentType:"application/octet-stream",
+    body:Buffer.from(fitFromActivity({sport:"ride",start:a.start,laps:[],s}))}));
+  await page.getByRole("button",{name:"Time trial",exact:true}).click();
+  await page.getByLabel("Upload GPX route").setInputFiles(courseFile());
+  await page.locator(".tt-time").waitFor();
+  await page.getByLabel("Optional race date").fill(new Date(a.start).toISOString().slice(0,16));
+  await page.getByRole("button",{name:"Generate power plan",exact:true}).click();
+  await page.getByRole("button",{name:"Save pre-race prediction",exact:true}).click();
+  const hero=page.locator(".f4-races");
+  await hero.getByText("Recorded",{exact:true}).waitFor();
+  await hero.getByText("Open prediction").click();
+  await page.getByText("Race debrief",{exact:true}).waitFor();
+  assert.deepEqual(errors,[]);
+});
+
+test("Fitness 4 refreshes saved race weather on desktop without changing the baseline",async t=>{
+  const {page,errors}=await openFitness(t,true);
+  await page.setViewportSize({width:1320,height:940});
+  let count=0;
+  await page.route("**/api/fitness/time-trial/wind",async route=>{
+    const {start,points}=route.request().postDataJSON();
+    const hour=Math.floor(start/3600000)*3600000;
+    const speed=++count===1?7:28;
+    const stations=points.map(()=>Array.from({length:4},(_,i)=>({t:hour+i*3600000,speed,from:0,density:1.22})));
+    await route.fulfill({json:{start,stations}});
+  });
+  await page.getByRole("button",{name:"Time trial",exact:true}).click();
+  await page.getByLabel("Upload GPX route").setInputFiles(rollingLoop());
+  await page.locator(".tt-time").waitFor();
+  await page.getByRole("combobox",{name:"Wind conditions"}).selectOption("forecast");
+  await page.getByRole("button",{name:"Generate power plan",exact:true}).click();
+  const initial=await page.locator(".tt-time").innerText();
+  await page.getByRole("button",{name:"Save pre-race prediction",exact:true}).click();
+  const hero=page.locator(".f4-races");
+  await hero.getByText(/Forecast at/).waitFor();
+  assert.equal(count,2);
+  assert.equal(clockSeconds(await hero.locator(".f4-stats b").first().innerText()),clockSeconds(initial));
+  assert.notEqual(clockSeconds(await hero.locator(".f4-time").innerText()),clockSeconds(initial));
+  await hero.getByText("Garmin and Wahoo").click();
+  const source=hero.getByLabel("Pacing workout source");
+  assert.equal(await source.inputValue(),"weather");
+  const download=page.waitForEvent("download");
+  await hero.getByText("Download pacing FIT").click();
+  assert.equal((await download).suggestedFilename(),"InFlite-TT-weather.fit");
+  await source.selectOption("saved");
+  assert.equal(await source.inputValue(),"saved");
+  await hero.getByText("Garmin and Wahoo").click();
+  await hero.getByText("Targets and equipment").click();
+  await hero.evaluate(el=>el.scrollIntoView({block:"start"}));
+  if(process.env.FITNESS_4_SHOTS)await page.screenshot({path:resolve(process.env.FITNESS_4_SHOTS,"desktop.png")});
+  assert.deepEqual(errors,[]);
+});

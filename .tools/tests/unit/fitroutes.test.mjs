@@ -383,3 +383,46 @@ test('course wind uses coarse cells, shares loop lookups and rejects an unavaila
   await assert.rejects(timeTrialWind({}, {start, points}, async () => {throw Error();}, start), { status:503 });
   await assert.rejects(timeTrialWind({}, {start, points}, forecast, start + 3600000), { status:400 });
 });
+
+test('Fitness 4 sync is admin-only, bound to the active account and revisioned; Hive only sees aggregates',async t=>{
+  const {cyclingSummary}=await import("../../../functions/_hive-fitness.js");
+  const set=sql.prepare("INSERT OR REPLACE INTO pg_meta(k,v) VALUES('admin_user',?)");
+  const old=sql.prepare("SELECT v FROM pg_meta WHERE k='admin_user'").get();
+  t.after(()=>{
+    if(old)set.run(old.v);else sql.prepare("DELETE FROM pg_meta WHERE k='admin_user'").run();
+    sql.exec("DELETE FROM fx_acts WHERE id='test-summary'");
+  });
+  set.run('ann');
+  const send=(data,who='ann',owner=who)=>api('POST','time-trial/library',{data,who,headers:{'X-Inflite-Route-Owner':owner}});
+  assert.equal((await send({op:'list'},'bo')).status,403);
+  assert.equal((await send({op:'list'},'ann','bo')).status,401);
+  assert.equal((await send({op:'save',key:['bike','invalid'],value:{cda:123},revision:0})).status,400);
+  const now=Date.now(),key=['prediction',now,'Private road name'];
+  const value={savedAt:now,eventAt:now+3600000,bike:"My private bike",coords:[[1,52],[1,52.1]],
+    distanceM:11119,timeS:1011,options:{cda:.245,ftpWatts:250,crr:.0038},segments:[{targetWatts:269,endM:11119,timeS:1011}]};
+  const result={savedAt:now,actual:1002,raceStart:now+3600000,review:{splits:[]}};
+  const save={op:'save',revision:0,key,value};
+  const first=await send(save);
+  assert.equal(first.status,200,JSON.stringify(first.body));assert.equal(first.body.revision,1);
+  assert.equal((await send(save)).status,409);
+  assert.equal((await send({op:'read',key})).body.value.bike,value.bike);
+  assert.equal((await send({op:'save',key:['result',now],value:result,revision:0})).body.revision,1);
+  set.run('bo');
+  assert.deepEqual((await send({op:'list'},'bo')).body.entries,[]);
+  assert.equal((await send({op:'read',key},'bo')).status,404);
+  assert.equal((await send({op:'list'})).status,403);
+  set.run('ann');
+  sql.prepare("INSERT INTO fx_acts(user_id,id,sport,type,start,size,name,sum,added) VALUES('ann','test-summary','ride','fit',?,999,'Test activity',?,?)")
+    .run(now-20000,JSON.stringify({moving:2400,avgPwr:202,curve:{1200:239}}),now);
+  const ordinary=await cyclingSummary(env,"ann",{now});
+  assert.equal(ordinary.syncedTimeTrials,undefined);
+  const evidence=await cyclingSummary(env,"ann",{race:true,now});
+  assert.equal(evidence.history[0].recent.best20minWatts,239);
+  assert.equal(evidence.syncedTimeTrials[0].actualSeconds,1002);
+  assert.doesNotMatch(JSON.stringify(evidence),/coords|private|test activity/i);
+  assert.deepEqual((await cyclingSummary(env,"bo",{race:true,now})).syncedTimeTrials,[]);
+  assert.equal((await send({op:'delete',key,revision:1})).body.revision,2);
+  assert.equal((await send({...save,revision:1})).status,409);
+  assert.equal((await send({op:'read',key})).body.value,null);
+  assert.equal((await send({op:'list'})).body.entries.find(r=>r.key[0]==='prediction').deleted,true);
+});

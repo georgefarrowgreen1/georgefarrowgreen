@@ -3,6 +3,7 @@ import { hiveOwner } from './_hive-service.js';
 import { hiveRideLimitKey } from './_hive-compat.js';
 import { hex, HttpError, pace, sha256 } from './_pigeon.js';
 import { privateResponse, securityOrigin } from './_security-core.js';
+import { cyclingSummary } from './_hive-fitness.js';
 import { rideOverview } from './_hive-ride-planner.js';
 import { reviewRecordedRide } from './_hive-ride-review.js';
 import { readRideWatch, readRideReceipt, commitRideWatch, stopRideWatch, keepRideWatch } from './_hive-ride-store.js';
@@ -81,6 +82,10 @@ function handle(action) {
     if (request.headers.get('X-Inflite-Ride-Owner') !== owner) throw new HttpError(409, 'Your account changed. Reopen Hive.');
     if (!await hiveOwner(env, owner)) throw new HttpError(403, 'Hive is available to InFlite administrators.');
     await pace(env, hiveRideLimitKey(owner), 120, 60000);
+    if (action === 'performance') {
+      const race = new URL(request.url).searchParams.get("race") === "1";
+      return privateResponse(json(await cyclingSummary(env,owner,{race})));
+    }
     if (action === 'read') return privateResponse(json({watch: await readRideWatch(env, owner)}));
     const input = await body(request, 4096);
     if (action === 'preview' || action === 'confirm') {
@@ -100,6 +105,7 @@ function handle(action) {
 }
 
 export const HIVE_RIDE_ROUTES = {
+  'GET today/hive-ride/performance': handle('performance'),
   'GET today/hive-ride': handle('read'),
   'POST today/hive-ride/preview': handle('preview'),
   'POST today/hive-ride/confirm': handle('confirm'),

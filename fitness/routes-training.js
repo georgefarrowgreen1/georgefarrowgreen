@@ -24,6 +24,8 @@ export function routeTraining(core, state) {
     return {
       ...(fit?.sure ? { capacity: { cp: fit.cp, joules: fit.w } } : {}),
       ftp: profile?.set?.includes("ftp") || profile?.ftpLog?.length ? profile.ftp : null,
+      recordings:()=>(state.own||[]).filter(a=>a.sport==="ride"&&!a.sample&&!a.indoor).map(a=>({...a,sum:core.sumOf(a)||a.sum})),
+      loadRecording:a=>core.load(a,false),
       massKg: profile?.set?.includes("weight") ? profile.weight : null
     };
   };

@@ -384,7 +384,8 @@ export function planTimeTrial(coords, options = {}) {
       !fractions.every((v, i) => Number.isFinite(v) && (!i || v > fractions[i - 1]))
     )
       throw forecastGap();
-    const stations = wind.stations.map(windHours);
+    const exposure=bounded(options.exposure??1,.3,1.4,"wind exposure");
+    const stations = wind.stations.map(rows=>windHours(rows.map(row=>({...row,speed:row.speed*exposure}))));
     for (let pass = 0; pass < 2; pass++) {
       setWind(sections, stations, course.distanceM, wind.start, plan, fractions);
       plan = optimise();
@@ -453,16 +454,39 @@ export function planTimeTrial(coords, options = {}) {
   };
 }
 
+// Solve against the same physical model as the saved prediction. A goal
+// varies FTP alone and therefore never leaves a measured CP fixed in place.
+export function targetPower(coords,options,goal){
+  if(!Number.isFinite(goal)||goal<30||goal>86400)throw Error("Enter a target time in minutes and seconds.");
+  const predict=ftpWatts=>planTimeTrial(coords,{...options,ftpWatts,capacity:undefined}).timeS;
+  let lo=40,hi=650;
+  if(predict(hi)>goal)return null;
+  while(hi>lo){
+    const mid=Math.floor((lo+hi)/2);
+    if(predict(mid)<=goal)hi=mid;else lo=mid+1;
+  }
+  return {ftpWatts:lo,timeS:predict(lo)};
+}
+export function flatTrials(options){
+  const base={...options,wind:undefined,turns:[],startKph:0,recorded:undefined};
+  return [16093.44,40233.6,40000,80467.2].map(distanceM=>{
+    const {timeS}=planTimeTrial([[0,0,0],[distanceM/6371000*180/Math.PI,0,0]],base);
+    return {distanceM,timeS};
+  });
+}
+
 // The admin-only endpoint delivers a fresh worker for each calculation.
 if (typeof self !== "undefined" && typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
   self.onmessage = async ({ data }) => {
     try {
+      if (data.action === "goal")return self.postMessage({goal:targetPower(data.coords,data.options,data.goal)});
+      if (data.action === "flats")return self.postMessage({flats:flatTrials(data.options)});
       if (data.action === "review") {
         const [{ activityFromFit }, { compareRace }] = await Promise.all([
           import("../../../fitness/formats.js"),
           import("./comparison.js"),
         ]);
-        const rides = activityFromFit(data.bytes, "race.fit").filter((a) => a.sport === "ride");
+        const rides = (data.activity?[data.activity]:activityFromFit(data.bytes, "race.fit")).filter((a) => a.sport === "ride");
         const matches = [];
         for (const ride of rides) {
           try {
