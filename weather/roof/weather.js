@@ -39,8 +39,8 @@ import { nowWall } from "../format.js";
 import * as I from "../insights.js";
 
 export const CONTRACT = 1;
-export const BUILD = "3.0.0";
-export const NEWS = "A clearer forecast, interactive hours, activity windows and a larger radar map.";
+export const BUILD = "3.0.1";
+export const NEWS = "Change preferences in place and keep your place in the app.";
 export const SECTIONS = [["now", "Now"], ["days", "16 Days"], ["radar", "Radar"], ["warnings", "Warnings"]];
 export const deferRadarStyles = true;
 
@@ -167,6 +167,7 @@ export async function mount(root, fw) {
   };
   const VIEWS = { now: nowView, days: lazyView(() => load("days")), radar: lazyView(loadRadar), warnings: lazyView(() => load("warnings")) };
   core.start(fw);
+  fw.onPreferences?.(() => core.refreshSettings().catch(() => {}));
   const doc = root.ownerDocument;
   const secs = new Map(), views = new Map();
   for (const [id, name] of SECTIONS) {

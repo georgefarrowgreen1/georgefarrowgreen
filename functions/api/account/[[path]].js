@@ -84,7 +84,7 @@ import { newKey as healthKey, forget as healthOff, healthOf } from "../../_healt
 import { ADMIN_ROUTES, adminOf, setPrivacy, setChatPrefs } from "../pigeon/[[path]].js";
 
 const STALE = 90 * DAY, GRACE = 7 * DAY, CONFIRM_TTL = 7 * DAY, CHANGE_TTL = 2 * DAY;
-const UNITS = { temp: ["c", "f"], wind: ["mph", "kmh", "ms", "kn"], precip: ["mm", "in"], pressure: ["hpa", "inhg", "mmhg"], clock: ["12", "24"] };
+import { settingsRoutes, WEATHER_UNITS as UNITS } from "../../_settings.js";
 
 // Weather's record for the account: { ver, data } (nothing yet: version 0)
 async function weatherOf(env, userId) {
@@ -466,6 +466,7 @@ async function sendConfirm(env, u, request) {
 }
 
 const ROUTES = {
+  ...settingsRoutes,
   // Mail's and InFlite Today's, asked by their servers (functions/_mailapp.js, functions/_todayapp.js)
   ...MAIL_ROUTES,
   ...TODAY_ROUTES,

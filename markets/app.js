@@ -1209,8 +1209,8 @@ const IFL = (() => {
 // ==== end of InFlite's menu ====
 
 // (Markets's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "2.47.1";
-const NEWS = "Use the arrow keys to inspect portfolio values across a chart.";
+const BUILD = "2.47.2";
+const NEWS = "Change preferences in place and keep your place in the app.";
 const INDICES = ["^FTSE", "^GSPC", "BTC-USD"];
 const INDEX_NAMES = { "^FTSE": "FTSE 100", "^GSPC": "S&P 500", "BTC-USD": "Bitcoin", "^IXIC": "Nasdaq" };
 // each exchange's market, to say how a holding did against it (the two the app has prices for anyway)
@@ -3203,8 +3203,7 @@ function youMenu(at) {
   });
 }
 function openPreferences() {
-    const url = IFL.hub.settings("markets");
-    return url ? location.assign(url) : openSheet(settingsView);
+    return openSheet(settingsView);
   }
 function settingsView() {
   return [h("div.shead", {}, h("span"), closeBtn()),
