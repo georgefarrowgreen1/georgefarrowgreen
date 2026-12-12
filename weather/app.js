@@ -1,3 +1,4 @@
+import { connectHours, rainSummary, focusWindows } from "./outlook.js";
 import { requestLocation } from "./location.js";
 // Weather: the page. data.js fetches, insights.js thinks, this draws.
 import { load, due, extrasDue, searchPlaces, nameOf, store, savedPlaces, fallbackPlace, keepSafe, peek, cell, keptWx, hasKept, fetchSolar } from "./data.js";
@@ -2209,9 +2210,12 @@ function render() {
     swap($("now-cond"), S.error ? (busy ? "The forecast service is busy" : "Couldn’t get the forecast") : "Loading the forecast…", !!before);
     // (said to be trying again only while it is: once it's stopped trying by itself, the button under it is the way)
     swap($("now-hl"), S.error ? (busy ? (S.again ? "Trying again in a moment…" : "Try again in a few minutes.") : "You may be offline, or the forecast service didn’t answer.") : "", !!before);
+    $("weather-sections").hidden = true; $("brief").hidden = false;
     $("brief").textContent = ""; delete $("brief").dataset.said;
     for (const id of ["alerts", "insights", "hourly-strip", "hourly-chart", "days", "win-grid", "tiles"]) $(id).replaceChildren();
     $("hourly-strip")._sig = $("insights")._sig = null;
+    $("hourly").querySelector(".outlook-reading")?.remove();
+    $("windows").querySelector(".outlook-toggle")?.remove();
     $("nowcast").hidden = $("solar").hidden = true;
     status(); layoutPager();
     // (Try again pressed, and back with nothing: the focus back on it, rather than lost to the page as it was hidden
@@ -2313,16 +2317,40 @@ function arrive(now = false) {
 // (wide: two columns, as styles.css has them; not a phone on its side, its columns one list beside the weather now)
 let levelled = "", keyed = "";
 const twoCols = matchMedia("(min-width: 980px)"), onSide = matchMedia("(orientation: landscape) and (max-height: 500px) and (min-width: 600px)");
+function jumpWeather(id) {
+  const target = $(id);
+  if (!target || !S.wx) return;
+  if (id === "alerts" && !target.querySelector("button,.ins,.warn-sum")) {
+    toast("No warnings to display. Check the forecast update time.");
+    return;
+  }
+  if (id !== "pager") target.tabIndex = -1;
+  target.focus({preventScroll:true});
+  target.scrollIntoView({behavior:moving()?"smooth":"instant",block:"start"});
+  for(const link of $("weather-sections").children) {
+    if(link.dataset.jump===id)link.setAttribute("aria-current","location");
+    else link.removeAttribute("aria-current");
+  }
+}
 function balance(key = keyed, again = false) {
   const main = $("main"), b = main.querySelector(".col-b"), L = S.settings.layout;
   const wide = twoCols.matches && !onSide.matches, want = `${key}|${wide}|${L.order}|${L.off}`;
   if ((want === levelled && !again) || $("radar").classList.contains("radar-big")) return;
+  if (!R) {
+    const nav=$("weather-sections");
+    nav.hidden=!S.wx;
+    for(const link of nav.children)link.hidden=L.off.includes(link.dataset.jump);
+    $("forecast-map").hidden=L.off.includes("radar");
+    $("main").classList.toggle("outlook-default",L.order.every((key,i)=>key===CARDS[i]?.[0]));
+  }
   const first = !levelled.startsWith(`${key.split("|")[0]}|`) || again;
   levelled = want; keyed = key;
   for (const [k] of CARDS) $(k).toggleAttribute("data-off", L.off.includes(k));
-  const list = L.order.filter((k) => !L.off.includes(k)).map($);
+  const standard = L.order.every((key,i)=>key===CARDS[i]?.[0]);
+  const order = standard ? ["nowcast","hourly","windows","right-now","daily","solar","radar","insights-card","climate"] : L.order;
+  const list = order.filter((k) => !L.off.includes(k)).map($);
   // (the word about the alerts after the next 48 hours; just the Home Screen step to say, after the 16 days: nudge)
-  const at = list.indexOf($($("nudge")._below ? "daily" : "hourly"));
+  const at = list.indexOf($($("nudge")._below ? "daily" : standard && list.includes($("windows")) ? "windows" : "hourly"));
   list.splice(at < 0 ? Math.min(1, list.length) : at + 1, 0, $("nudge"));
   // (each moved only if it isn't where it goes already: the radar's map, say, isn't taken out and put back for nothing)
   const put = (after, xs) => { for (const x of xs) { if (after.nextElementSibling !== x) after.after(x); after = x; } };
@@ -2331,7 +2359,7 @@ function balance(key = keyed, again = false) {
     // (what's shown, by its height as it is: one not shown, the accuracy before it's come say, takes no room)
     let ha = $("pager").offsetHeight + $("alerts").offsetHeight, hb = 0;
     const A = [], B = [];
-    for (const x of list) { const h = x.offsetHeight ? x.offsetHeight + 22 : 0; if (ha <= hb) { A.push(x); ha += h; } else { B.push(x); hb += h; } }
+    for (const x of list) { const h = x.offsetHeight ? x.offsetHeight + 22 : 0; if (standard ? ["nowcast","hourly","right-now","radar"].includes(x.id) : ha <= hb) { A.push(x); ha += h; } else { B.push(x); hb += h; } }
     // (moved once the place has been shown, as its climate and its accuracy come: each card on screen glides from where
     // it was to where it goes, in either column, rather than jumping there; not as the window's resized)
     const parts = [...main.querySelectorAll(":scope > .col > *")].filter((x) => !x.hidden && x.offsetHeight);
@@ -2538,11 +2566,12 @@ function nowcast(wx, now, { fresh = false, tick = false } = {}) {
   // (the radar's line only where the card above isn't saying it already: when it's hidden, or the radar's full screen)
   const shown = !(!nc || (!nc.now && nc.startsAt - now > 2 * HOUR));
   $("radar").classList.toggle("said-above", shown);
+  $("brief").hidden = shown && !S.settings.layout.off.includes("nowcast") && /rain|showers?|drizzle|snow|sleet/i.test($("brief").querySelector("b")?.textContent || "");
   // (rain no longer on its way: the card folds away, what's under it moving up; on its way again, it opens back up)
   if (!shown) { if (fresh) box.hidden = true; else fold(box); return; }
   const was = !box.hidden && !box._fold;
   if (fresh) box.hidden = false; else unfold(box);
-  swap($("nowcast-text"), nc.text, was);
+  swap($("nowcast-text"), rainSummary(nc, f), was);
   const m = wx.minutely.filter((x) => x.t + 15 * 60e3 > now), led = (x) => (x.radar ?? 0) >= 0.5;
   // (said where the radar's leading the timing for the first of it: rainmap.js blend)
   $("nowcast-src").hidden = !led(m[0] || {});
@@ -2555,7 +2584,7 @@ function nowcast(wx, now, { fresh = false, tick = false } = {}) {
   const L = LIGHT_MMH, H = HEAVY_MMH;
   const band = (mmh) => (mmh <= 0 ? 0 : mmh < L ? Math.sqrt(mmh / L) : mmh < H ? 1 + Math.log(mmh / L) / Math.log(H / L) : Math.min(3, 2 + Math.log(mmh / H) / Math.log(4)));
   timeChart(host, {
-    kind: "columns", height: 120, color: COLOR.rain, key: cell(wx.place.lat, wx.place.lon),
+    kind: "columns", height: 94, color: COLOR.rain, key: cell(wx.place.lat, wx.place.lon),
     points: m.map((x) => ({ t: x.t, v: band(x.precip * 4), mm: x.precip, radar: led(x) })),
     y: { min: 0, max: 3, ticks: [1, 2, 3], fmt: (v) => ["", "Light", "Moderate", "Heavy"][v], inside: true },
     x: { step: 15 * 60e3, hour: (t) => f.time(t) },
@@ -2674,6 +2703,11 @@ function cards(wx, now, fresh = false) {
   const elsewhere = (c) => ["uv", "air", "pressure", "wind"].includes(c.id) || (c.id === "umbrella" && /\b(rain|showers?|drizzle|snow|sleet)\b/i.test(brief)) || (c.id === "normal" && c.day === today);
   const rest = all.filter((c) => c.level !== "alert" && c.level !== "warn" && !elsewhere(c));
   const n = official.length + warn.length;
+  if (!R) {
+    const link=$("weather-sections").querySelector('[data-jump="alerts"]');
+    link.classList.toggle("has-alert",n>0);
+    link.setAttribute("aria-label", n ? "Warnings, "+n : "Warnings");
+  }
   // straight under the temperature: one warning as its card; more, one banner saying what they are (the most severe
   // first), that opens to all of them, rather than a stack of them pushing the forecast down the page (each drawn again
   // only when what it says has changed: drawAlerts)
@@ -2827,8 +2861,8 @@ function hourly(wx, now) {
   const f = S.f, hrs = I.hoursFrom(wx, now, 48), strip = $("hourly-strip"), here = cell(wx.place.lat, wx.place.lon);
   // (the strip again only if what it shows has changed: not for every other part of the forecast arriving, but for
   // any that changes it, the ensembles' odds or the radar's say on the next hours, say)
-  const sig = `${here}|${wx.current?.temp}|${wx.current?.code}|${JSON.stringify(f.units)}|${hrs.map((x) => `${x.t},${Math.round(x.temp * 10)},${x.code},${x.isDay ? 1 : 0},${Math.round(x.pop ?? 0)}`).join(";")}`;
-  if (strip._sig === sig) { drawHourChart(wx, now, hrs, $("hourly-chart"), S.mode, true); return; }
+  const sig = `${here}|${wx.current?.temp}|${wx.current?.code}|${JSON.stringify(f.units)}|${hrs.map((x) => `${x.t},${Math.round(x.temp * 10)},${x.code},${x.isDay ? 1 : 0},${Math.round(x.pop ?? 0)},${x.wind},${x.gust},${x.dir}`).join(";")}`;
+  if (strip._sig === sig) { if (strip.dataset.measure !== S.mode) connectHours(strip, hrs, wx.current, f, S.mode); drawHourChart(wx, now, hrs, $("hourly-chart"), S.mode, true); return; }
   // (the same place drawn again, on screen: each hour that's still there moves to its new place (along by one as the
   // hour turns, rather than every hour shifting under the eye), the one gone fading where it was, and what's changed of
   // each rising in; another place: back to Now)
@@ -2854,6 +2888,8 @@ function hourly(wx, now) {
   const gone = old ? [...old].filter(([t]) => !items.some((x) => x._t === t)).map(([, [c]]) => (c.getBoundingClientRect().right > r.left ? ghost(c, strip) : null)).filter(Boolean) : [];
   strip.setAttribute("role", "list");
   strip.replaceChildren(...items, ...gone);
+  if (!same) strip.parentElement.querySelector(".outlook-reading")?.remove();
+  connectHours(strip, hrs, wx.current, f, S.mode);
   if (!same && strip.scrollLeft) strip.scrollTo({ left: 0, behavior: moving() ? "smooth" : "auto" });
   if (old) {
     for (const g of gone) g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, easing: EASE_OUT, fill: "forwards" }).finished.then(() => g.remove(), () => g.remove());
@@ -2880,7 +2916,7 @@ function nightsOf(hrs) {
 function drawHourChart(wx, now, hrs, host, mode, showNow) {
   const f = S.f, t = T(), wn = W(), nights = nightsOf(hrs);
   const ens = new Map((wx.ensemble?.hourly || []).map((e) => [e.t, e]));
-  const common = { x: { hour: (v) => f.hour(v), day: (v) => f.dayShort(v) }, nights, now: showNow ? now : null, height: 170, key: `${cell(wx.place.lat, wx.place.lon)}:${mode}` };
+  const common = { x: { hour: (v) => f.hour(v), day: (v) => f.dayShort(v) }, nights, now: showNow ? now : null, height: showNow ? 138 : 170, key: `${cell(wx.place.lat, wx.place.lon)}:${mode}` };
   const when = (v) => `${f.day(v, now)} ${f.time(v)}`;
   if (mode === "temp") {
     // the ensemble's spread, around the forecast shown (its own middle can sit a little apart, on its coarser grid)
@@ -3034,8 +3070,11 @@ function windows(wx, now) {
   // (none chosen in Settings: no card at all)
   $("windows").hidden = !list.length;
   const good = list.filter((w) => w.rating !== "Poor"), poor = list.filter((w) => w.rating === "Poor");
-  const grid = $("win-grid");
+  const grid = $("win-grid"), oldToggle = $("windows").querySelector(".outlook-toggle");
+  const options = { expanded: S.allWins || oldToggle?.getAttribute("aria-expanded") === "true", open: grid.querySelector(".outlook-window")?.open };
+  oldToggle?.remove();
   grid.replaceChildren(...good.map(tile), ...(S.allWins ? poor.map(tile) : []));
+  focusWindows(grid, list, wx, f, options);
   $("win-poor")?.remove();
   if (poor.length && !S.allWins) grid.after(h("button", { class: "win-poor", id: "win-poor", type: "button", "aria-label": `Not looking good today or tomorrow: ${poor.map((w) => w.name).join(", ")}. Show them`,
     // (they come in where the line was; the first of them has its focus)
@@ -3733,8 +3772,8 @@ function signedOut() { store.del("wx:acct"); S.acct = null; SE()?.drawAccount();
 // ---- you, your apps and Weather's own few: InFlite's menu, the same in every app, from your photo at the top left
 // (signed in; signed out, Settings' gear, where you sign in) ----
 // (Weather's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "2.14.1";
-const NEWS = "Navigate hourly forecasts with the keyboard and scroll long forecast details.";
+const BUILD = "3.0.0";
+const NEWS = "A clearer forecast, interactive hours, activity windows and a larger radar map.";
 const photoOf = (a) => a.photoAt ? h("img", { src: A.photoUrl(a.photoAt), alt: "", width: "44", height: "44", decoding: "async" }) : (String(a.name || "").trim()[0] || "?").toUpperCase();
 // (signed out: an outline in its place, that signs in; Settings' gear beside the location, in the same capsule)
 function drawMe() {
@@ -4601,6 +4640,20 @@ function wire() {
   sideSwipe($("detail"), $("detail-body"), (d) => { const kinds = DE()?.detailKinds() || [], i = kinds.indexOf(S.detailKind); return (d > 0 && i <= 0) || (d < 0 && i >= kinds.length - 1); }, (n, quiet) => DE()?.stepDetail(n, quiet));
   pager();
   cardSwipe();
+  $("weather-sections").addEventListener("click", e => {
+    const button=e.target.closest("button[data-jump]");
+    if(button)jumpWeather(button.dataset.jump);
+  });
+  $("forecast-map").addEventListener("click",()=>jumpWeather("radar"));
+  $("hourly-strip").addEventListener("keydown", e => {
+    if(e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || !["ArrowRight","ArrowLeft","Home","End"].includes(e.key))return;
+    const all=[...$("hourly-strip").querySelectorAll(".hour[role=button]")];
+    if(!all.length)return;
+    const i=all.indexOf(e.target);
+    const next=e.key==="Home"?0:e.key==="End"?all.length-1:i+(e.key==="ArrowRight"?1:-1);
+    const node=all[Math.max(0,Math.min(next,all.length-1))];
+    e.preventDefault();e.stopPropagation();node.focus({preventScroll:true});node.scrollIntoView({block:"nearest",inline:"nearest"});
+  });
   wheelAlong($("hourly-strip")); wheelAlong($("day-strip"));
   pullToRefresh();
   $("place-btn").addEventListener("click", () => { drawSaved(); $("use-location").replaceChildren(h("span", { svg: glyph("locate", 18) }), " Use my location"); openSheet($("places")); });
@@ -4639,7 +4692,7 @@ function wire() {
   $("retry-btn").addEventListener("click", () => { retried = true; S.tries = 0; go(true); });
   // temperature, rain or wind: the 48 hours' chart and the days alike, from either switch (and once chosen, kept:
   // otherwise as the weather has it, viewFor)
-  const drawMode = () => { if (S.wx) { const now = nowWall(S.wx.place.offset); drawHourChart(S.wx, now, I.hoursFrom(S.wx, now, 48), $("hourly-chart"), S.mode, true); daily(S.wx, now); } };
+  const drawMode = () => { if (S.wx) { const now = nowWall(S.wx.place.offset); hourly(S.wx, now); daily(S.wx, now); } };
   for (const g of document.querySelectorAll("#days-seg button")) g.innerHTML = glyph({ temp: "heat", rain: "drop", wind: "wind" }[g.dataset.mode], 16);
   for (const seg of [$("hourly-seg"), $("days-seg")]) {
     seg.addEventListener("click", (e) => {

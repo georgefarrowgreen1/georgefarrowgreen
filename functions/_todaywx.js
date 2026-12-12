@@ -136,7 +136,8 @@ async function dayAt(env, place, href, settings, t, memo, purpose, userId = null
   from.forEach((h, i) => {
     const x = i || evening ? h : { ...h, temp: cur.temp, code: cur.code, isDay: cur.isDay };
     const real = i && h.t === from[i - 1].t ? list[i - 1].t + HOUR : realOf(h.t, tz, offset);
-    list.push({ t: real, time: i || evening ? (clock === "12" ? f.time(h.t) : f.hour(h.t)) : "Now", temp: f.temp(x.temp), icon: iconOf(x.code, x.isDay), label: label(x.code, x.isDay), pop: Math.round(x.pop ?? 0) });
+    list.push({ t: real, time: i || evening ? (clock === "12" ? f.time(h.t) : f.hour(h.t)) : "Now", temp: f.temp(x.temp), icon: iconOf(x.code, x.isDay), label: label(x.code, x.isDay), pop: Math.round(x.pop ?? 0),
+      ...(v2 && Number.isFinite(x.wind) && Number.isFinite(x.gust) ? { wind: x.wind, gust: x.gust } : {}) });
   });
   const hours = { label: evening ? `Tomorrow in ${place.name}` : "Next four hours", wet: list.some((h) => h.pop >= 20), list };
   // (Today First's day, asked for with v=2: the rain on the card, with its heaviest hour; and, held apart for the day's

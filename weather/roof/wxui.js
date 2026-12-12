@@ -103,7 +103,7 @@ export function hourChart(host, wx, now, hrs, mode, showNow, f) {
   host.dataset.metric = mode;
   const t = T(f), wn = f.windNum, nights = nightsOf(hrs);
   const ens = new Map((wx.ensemble?.hourly || []).map((e) => [e.t, e]));
-  const common = { x: { hour: (v) => f.hour(v), day: (v) => f.dayShort(v) }, nights, now: showNow ? now : null, height: 170, key: `${keyFor(wx)}:${mode}` };
+  const common = { x: { hour: (v) => f.hour(v), day: (v) => f.dayShort(v) }, nights, now: showNow ? now : null, height: showNow ? 138 : 170, key: `${keyFor(wx)}:${mode}` };
   const when = (v) => `${f.day(v, now)} ${f.time(v)}`;
   if (mode === "temp") {
     const pts = hrs.map((x) => { const e = ens.get(x.t); return { t: x.t, v: t(x.temp), lo: e ? t(x.temp + e.p10 - e.p50) : null, hi: e ? t(x.temp + e.p90 - e.p50) : null, x }; });

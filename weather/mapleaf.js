@@ -54,6 +54,7 @@ export async function leafMap(el, { lat, lon, zoom, min, max, touch, calm, pin =
   });
   let layers = [], box = null, on = -1, mix = null, mixAt = "", mixOf = null, was = null;
   const fields = new Map();
+  let routeLine = null;
   return {
     kind: "leaflet",
     credit: ["OpenStreetMap"],
@@ -99,6 +100,16 @@ export async function leafMap(el, { lat, lon, zoom, min, max, touch, calm, pin =
       else if (key !== f.at) { f.layer.setBounds(L.latLngBounds(bounds)); f.at = key; }
       if (slot === "fine") f.layer.bringToFront();
       f.layer.setOpacity(opacity);
+    },
+    route(lines) {
+      if (routeLine) map.removeLayer(routeLine);
+      routeLine=null;
+      if(!lines)return;
+      const points=lines.map(line=>line.map(([lon,lat])=>[lat,lon]));
+      const path=(color,weight)=>L.polyline(points,{color,weight,interactive:false});
+      const line=path("#7023be",3.5);
+      routeLine=L.layerGroup([path("#ffffff",6),line]).addTo(map);
+      map.fitBounds(line.getBounds(),{padding:[40,40],maxZoom:13,animate:false});
     },
     bounds() { const b = map.getBounds(); return [[b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]]; },
     box(bounds, opacity = 0) {

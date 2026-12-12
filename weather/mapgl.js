@@ -299,6 +299,26 @@ export async function glMap(el, { lat, lon, zoom, min, max, touch, calm, light =
     // (let go of: its frames' drawers, and MapLibre's map, its canvas and listeners)
     remove() { for (const id of layers) drawers.delete(id.slice(1)); layers = []; map.remove(); },
     // what's in sight: [[south, west], [north, east]]
+    route(lines) {
+      const id = "weather-route";
+      if (!lines) {
+        for (const key of [id, id+"-edge"]) if (map.getLayer(key)) map.removeLayer(key);
+        if (map.getSource(id)) map.removeSource(id);
+        return;
+      }
+      const data = {type:"Feature",properties:{},geometry:{type:"MultiLineString",coordinates:lines}};
+      if (map.getSource(id)) map.getSource(id).setData(data);
+      else {
+        map.addSource(id,{type:"geojson",data});
+        for (const [name,width,colour] of [[id+"-edge",6,"#ffffff"],[id,3.5,"#7023be"]])
+          map.addLayer({id:name,type:"line",source:id,layout:{"line-cap":"round","line-join":"round"},paint:{"line-color":colour,"line-width":width}});
+      }
+      const bounds=[[180,90],[-180,-90]];
+      for(const line of lines) for(const p of line) for(let j=0;j<2;j++){
+        bounds[0][j]=Math.min(bounds[0][j],p[j]); bounds[1][j]=Math.max(bounds[1][j],p[j]);
+      }
+      map.fitBounds(bounds,{padding:Math.min(60,Math.floor(Math.min(el.clientWidth,el.clientHeight)*.2)),maxZoom:12,duration:0});
+    },
     bounds() { const b = map.getBounds(); return [[b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]]; },
     // where it is: its zoom (as Leaflet counts), the range, and how many metres a pixel spans at its middle
     state() {

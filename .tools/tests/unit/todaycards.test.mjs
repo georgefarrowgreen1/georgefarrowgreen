@@ -680,7 +680,11 @@ const V2FIX = ["morning", "midday", "preride", "riding", "after", "after-fit", "
 // (what version 2 adds to the cards themselves, and nothing else)
 function v1Of(cards) {
   const c = JSON.parse(JSON.stringify(cards));
-  if (c.weather) { delete c.weather.rain; delete c.weather.sunset; }
+  if (c.weather) {
+    delete c.weather.rain;
+    delete c.weather.sunset;
+    for (const h of c.weather.hours?.list || []) { delete h.wind; delete h.gust; }
+  }
   if (c.markets) { delete c.markets.holdings; if (c.markets.market) delete c.markets.market.closesAt; for (const k of ["top", "low"]) if (c.markets[k]) delete c.markets[k].pct; }
   return c;
 }
@@ -705,10 +709,15 @@ test("v=2: the day with the cards, as the fixtures have it; without it (or with 
   assert.ok(!JSON.stringify(two).includes("SECRET"), "and never a word of a letter");
   // (the answer's own fields, as every fixture has them)
   assert.equal(two.v, 2);
+  assert.ok(two.cards.weather.hours.list.every(h=>Number.isFinite(h.wind) && Number.isFinite(h.gust)));
+  assert.ok(one.cards.weather.hours.list.every(h=>!("wind" in h) && !("gust" in h)));
   for (const [n, f] of V2FIX) {
     assert.deepEqual(Object.keys(two).filter((k) => k !== "planning").sort(), Object.keys(f).filter((k) => k !== "morning").sort(), `${n}: the answer's fields`);
     assert.ok(Number.isSafeInteger(two.cards.weather.sunset) && two.cards.weather.sunset > WEEKDAY);
-    for (const k of CARD_KEYS) sameShape(two.cards[k], k === "weather" ? {...f.cards[k],sunset:0} : f.cards[k], `${n}: ${k}`);
+    const weather = structuredClone(f.cards.weather);
+    weather.sunset=0;
+    for (const h of weather.hours?.list || []) Object.assign(h,{wind:0,gust:0});
+    for (const k of CARD_KEYS) sameShape(two.cards[k], k === "weather" ? weather : f.cards[k], `${n}: ${k}`);
     for (const k of ["quiet", "apps", "timeline", "acts"]) sameShape(two[k], f[k], `${n}: ${k}`);
   }
   // (each row of Coming Up: what it is, when, where it opens; a card to send only with its line)

@@ -79,13 +79,17 @@ export async function staticGz(app) {
   const js = await staticGraph(app);
   const each = {};
   let jsB = 0, cssB = 0;
-  for (const p of [...js, ...R.css]) {
+  // An imported stylesheet also ships on first open, even when it isn't
+  // registered as a separate link in the shell.
+  const files = new Set([...js, ...R.css]);
+  for (const p of files) {
     const f = fileOf(p);
     if (!f || !existsSync(f)) continue;
     const css = p.endsWith('.css');
+    if (css) for (const m of readFileSync(f,'utf8').matchAll(/@import\s+(?:url\()?["']([^"']+)["']/g)) files.add(resolve(m[1],p));
     const n = gzipSync(minified(readFileSync(f, 'utf8'), css), { level: 9 }).length;
     each[p] = n;
     if (css) cssB += n; else jsB += n;
   }
-  return { js: jsB / 1024, css: cssB / 1024, files: [...js, ...R.css], each };
+  return { js: jsB / 1024, css: cssB / 1024, files: [...files], each };
 }

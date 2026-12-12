@@ -327,7 +327,7 @@ test("windows: your list, each with its own hours and length", () => {
 test("rain alert: within the hour, not overnight, not twice in three hours", () => {
   const now = DAY0 + 10 * H, wx = makeWx(() => ({}), { minutely: quarters(now, (k) => (k >= 2 && k < 5 ? 0.5 : 0)) });
   const a = rainAlert(wx, now, f, null);
-  assert.equal(a.title, "Rain in about 30 min"); assert.match(a.body, /^Testville: Rain starting in about 30 min/); assert.equal(a.tag, "rain");
+  assert.equal(a.title, "Rain in about 30 min"); assert.ok(a.body.startsWith("Testville: Around "+f.time(now+30*60000))); assert.equal(a.ttl,1800); assert.equal(a.tag, "rain");
   assert.equal(rainAlert(wx, now, f, 2 * H), null, "two hours after the last one: no");
   assert.ok(rainAlert(wx, now, f, 4 * H), "four hours after: yes");
   const far = makeWx(() => ({}), { minutely: quarters(now, (k) => (k >= 6 ? 0.5 : 0)) });

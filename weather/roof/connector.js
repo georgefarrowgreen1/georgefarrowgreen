@@ -17,17 +17,17 @@ export const connector = {
   },
   sections: SECTIONS,
   aliases: { day: "days", settings: "now" },
-  // files: weather.js's static import graph (8 own, 14 reused) and its 4 CSS; never vendor/, the radar stack or the
+  // files: weather.js's static import graph and its stylesheets; never vendor/, the radar stack or the
   // rain files. lazy (C4): the fw.lazy(() => import()) closure less files and NET, kept only on the Home Screen.
   files: [
     "/weather/roof/weather.js", "/weather/roof/connector.js", "/weather/roof/core.js", "/weather/roof/sync.js",
     "/weather/roof/now.js", "/weather/roof/wxui.js", "/weather/roof/wxwarn.js",
-    "/weather/location.js", "/weather/data.js", "/weather/insights.js", "/weather/format.js", "/weather/codes.js", "/weather/climate.js",
+    "/weather/outlook.js", "/weather/outlook.css", "/weather/location.js", "/weather/data.js", "/weather/insights.js", "/weather/format.js", "/weather/codes.js", "/weather/climate.js",
     "/weather/sky.js", "/weather/skill.js", "/weather/solar.js", "/weather/official.js", "/weather/agree.js",
     "/weather/account.js", "/weather/send.js", "/weather/charts.js", "/weather/icons.js",
     "/weather/roof/weather.css", "/weather/roof/wxcore.css", "/weather/roof/wxsettings.css", "/weather/roof/radar.css",
   ],
-  lazy: ["/weather/roof/radarview.js", "/weather/roof/days.js", "/weather/roof/warnings.js", "/weather/roof/places.js", "/weather/roof/wxsettings.js", "/weather/roof/wxdetail.js", "/weather/roof/workspace.js", "/weather/roof/workspace.css"],
+  lazy: ["/weather/roof/radarview.js", "/weather/roof/days.js", "/weather/roof/warnings.js", "/weather/roof/places.js", "/weather/roof/wxsettings.js", "/weather/roof/wxdetail.js", "/weather/roof/workspace.js", "/weather/roof/workspace.css", "/weather/roof/forecast-detail.css"],
   // Five hourly rain probabilities and the time of the next rain.
   mini(answer) {
     const c = answer?.cards?.weather;

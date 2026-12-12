@@ -9,7 +9,7 @@ before(async()=>{
 after(async()=>browser?.close());
 const places=[{name:'London',region:'England',lat:51.5072,lon:-.1276},{name:'Leeds',region:'England',lat:53.8,lon:-1.55}];
 async function open(hosted,width,standaloneOrigin='https://weather.inflite.ai'){
- const ctx=await browser.newContext({viewport:{width,height:900},colorScheme:width===320?'light':'dark',isMobile:width===320,hasTouch:width===320,serviceWorkers:'block',locale:'en-GB'}),now=Date.now();
+ const ctx=await browser.newContext({viewport:{width,height:900},colorScheme:width===320?'light':'dark',isMobile:width<=430,hasTouch:width<=430,serviceWorkers:'block',locale:'en-GB'}),now=Date.now();
  await ctx.addInitScript(places=>{localStorage.setItem('wx:places',JSON.stringify(places));localStorage.setItem('wx:cur','0');localStorage.setItem('wx:settings',JSON.stringify({glass:'clear',temp:'c'}));Object.defineProperty(navigator,'connection',{configurable:true,value:{saveData:true}});},places);
  // No request can escape the fixture, including a newly introduced provider.
  await ctx.route('**/*',r=>r.fulfill({status:503,body:'Unmocked request'}));
@@ -32,7 +32,7 @@ async function open(hosted,width,standaloneOrigin='https://weather.inflite.ai'){
   if(p==='/api/session')return j(r,{signedIn:hosted,user:hosted?{id:'u-fixture',name:'Sam Taylor'}:null});
   if(p.endsWith('/where'))return j(r,{name:'London',region:'England',lat:51.5072,lon:-.1276});
   if(p.endsWith('/warnings'))return j(r,{warnings:[]});
-  if(p.endsWith('/me'))return j(r,{signedIn:false});
+  if(p.endsWith('/me'))return j(r,hosted?{signedIn:true,id:'u-kit-0001',name:'Sam Taylor',handle:'sam',ver:1,devices:[],data:{places,settings:{temp:'c'}}}:{signedIn:false});
   return j(r,{},404);
  });
  await ctx.route(/open-meteo\.com|bigdatacloud|nominatim/,r=>{
@@ -66,13 +66,23 @@ test('Weather settings opens the Weather section in unified Settings',async()=>{
   await page.waitForURL('https://inflite.ai/#settings=weather');
  }finally{await ctx.close();}
 });
-for(const hosted of [false,true])for(const width of [320,1440])test(`Weather flow continuity ${hosted?'hosted':'native'} ${width}px`,async()=>{
+for(const hosted of [false,true])for(const width of [320,390,1440])test(`Weather flow continuity ${hosted?'hosted':'native'} ${width}px`,async()=>{
  // Independent installations retain a local settings editor.
  const {ctx,page,errors}=await open(hosted,width,'https://weather.example.test'),name=`${hosted?'hosted':'native'}-${width}`;
  const shot=async what=>{if(OUT)await page.screenshot({path:`${OUT}/${name}-${what}.png`});};
  try{
   if(!hosted)assert.equal(await page.locator('#place-name').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true,'a short London title fits without clipping');
+  await page.waitForTimeout(450);
   await shot('now');
+  const heads = await page.locator(hosted ? ".wx-card-head" : "#main .card-head").evaluateAll(rows =>
+   rows.flatMap(row => {
+    const title = row.querySelector('h2'), action = row.querySelector(':scope > :is(.seg,[data-key=metric],button)');
+    if (!title || !action || !action.offsetWidth || !title.offsetWidth) return [];
+    const a = title.getBoundingClientRect(), b = action.getBoundingClientRect();
+    return [{name:title.textContent.trim(),dy:Math.abs(a.top+a.height/2-b.top-b.height/2),gap:b.left-a.right}];
+   }));
+  assert.ok(heads.some(h=>h.name.includes("Next 4 hours")) && heads.some(h=>h.name.includes("Hourly")), JSON.stringify(heads));
+  assert.ok(heads.every(h=>h.dy<=1 && h.gap>=0), "Headings and actions share one row "+JSON.stringify(heads));
   const chart=page.locator(hosted?'[data-card=hourly] .chart':'#hourly-chart'),active=page.locator(hosted?'[data-key=metric] [aria-checked=true]':'#hourly-seg [aria-selected=true]');await active.focus();
   await page.waitForFunction(sel=>{const n=document.querySelector(sel),s=n?.querySelector('svg:not(.c-old)'),ready=n?._w>0&&Math.abs(n._w-n.clientWidth)<1&&Math.abs((s?.viewBox.baseVal.width||0)-Math.max(260,n.clientWidth))<1;const old=window.__flowReady;window.__flowReady={node:s,width:n?.clientWidth,frames:ready&&old?.node===s&&old.width===n.clientWidth?old.frames+1:0};return window.__flowReady.frames>=2;},hosted?'[data-card=hourly] .chart':'#hourly-chart');
   await chart.evaluate(n=>{window.__flowChart=n;window.__flowSvg=n.querySelector('svg:not(.c-old)');});
@@ -81,6 +91,26 @@ for(const hosted of [false,true])for(const width of [320,1440])test(`Weather flo
   // weather-driven switch. Only the ephemeral fixture's weather is changed.
   await page.evaluate(async hosted=>{const m=await import(hosted?'/weather/roof/core.js':'/app.js');if(hosted){m.S.wx.current.gust=90;m.emit('wx',m.S.wx);}else{if(!m.S.modeChosen)throw new Error('A manual choice must remain opted in');m.S.base.current.gust=90;m.redraw();}},hosted);
   await page.waitForTimeout(200);assert.equal(await active.getAttribute(hosted?'data-value':'data-mode'),'temp','the manual choice survives changed weather');
+  const hours=page.locator(hosted?".wx-strip[data-measure]":"#hourly-strip");
+  const first=hours.locator(".hour[role=button]").first();
+  await first.click();
+  assert.equal(await first.getAttribute("aria-pressed"),"true");
+  const wind=page.locator(hosted?'[data-key=metric] [data-value=wind]':'#hourly-seg [data-mode=wind]');
+  await wind.click();
+  await page.locator(hosted?'.wx-strip[data-measure=wind]':'#hourly-strip[data-measure=wind]').waitFor();
+  assert.equal(await hours.getAttribute("data-measure"),"wind");
+  assert.equal(await first.getAttribute("aria-pressed"),"true","selection survives metric change");
+  await first.focus();await first.press("Enter");
+  assert.equal(await first.getAttribute("aria-pressed"),"false");
+  if(width===390){
+   const test=await page.evaluate(async hosted=>{
+    const {gpxLines}=await import(hosted?"/weather/radar.js":"/radar.js");
+    const data='<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="51.5" lon="-0.14"/><trkpt lat="51.6" lon="-0.1"/></trkseg></trk></gpx>';
+    const lines=gpxLines(data);
+    try {gpxLines(data.replace('lat="51.5"','lat=""'));return false;} catch {return lines;}
+   },hosted);
+   assert.deepEqual(test,[[[-.14,51.5],[-.1,51.6]]]);
+  }
   if(hosted)await page.locator('#hd [data-sec=days]').click();
   const dayMode=page.locator(hosted?'[data-key=daysby] [aria-checked=true]':'#days-seg [aria-selected=true]');await dayMode.focus();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0))));
   const days=page.locator(hosted?'.wx-days':'#days');await days.evaluate(n=>{window.__flowDays=n;window.__flowRow=n.querySelector('button');});
@@ -109,5 +139,25 @@ for(const hosted of [false,true])for(const width of [320,1440])test(`Weather flo
   const sizes=await settings.locator(hosted?'.wxs-opt [role=radio]':'.set-page:not([hidden]) .choice label').evaluateAll(ns=>ns.map(n=>({w:n.getBoundingClientRect().width,h:n.getBoundingClientRect().height})));
   assert.ok(sizes.length>=10&&sizes.every(s=>s.w>=44&&s.h>=44),'unit choices have 44px targets');await shot('units');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);assert.deepEqual(errors,[]);
+ }finally{await ctx.close();}
+});
+
+test("The Radar action opens a reachable layers menu above the legend",async()=>{
+ const {ctx,page,errors}=await open(true,390);
+ try{
+  await page.locator(".outlook-radar").click();
+  const menu=page.locator(".map-layers");
+  await menu.click();
+  const file=page.locator(".layer-menu input[type=file]");
+  await file.setInputFiles({name:"test.gpx",mimeType:"application/gpx+xml",buffer:Buffer.from(
+   '<gpx><trk><trkseg><trkpt lat="51.5" lon="-0.14"/><trkpt lat="51.6" lon="-0.1"/></trkseg></trk></gpx>'
+  )});
+  await page.locator(".layer-menu").waitFor({state:"hidden"});
+  await menu.click();
+  await page.getByRole("button",{name:"Remove route"}).click();
+  await page.locator(".layer-menu").waitFor({state:"hidden"});
+  await menu.click();
+  await page.getByRole("button",{name:"Show GPX route"}).waitFor();
+  assert.deepEqual(errors,[]);
  }finally{await ctx.close();}
 });

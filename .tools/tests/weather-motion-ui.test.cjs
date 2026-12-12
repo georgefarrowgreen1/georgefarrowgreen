@@ -43,7 +43,12 @@ for(const hosted of [false,true])for(const reducedMotion of ['no-preference','re
   assert.ok(column.duration<=.46&&column.delay<=.12,'48th-column stagger is capped');
   await page.locator('.chart svg').evaluate(n=>{for(const a of n.getAnimations({subtree:true}))a.finish();});
   if(!hosted){await press('.seg button:nth-child(2)');await press('.ds-day:nth-child(2)','.ds-day:nth-child(2) b');await press('.tile.opens');await press('.day-row');
-   const toggle=page.locator('#rain-alerts');await toggle.hover();await page.mouse.down();await page.waitForTimeout(180);
+   const toggle=page.locator('#rain-alerts');await toggle.hover();await page.mouse.down();
+   if(reducedMotion!=='reduce')await page.waitForFunction(()=>{
+    const input=document.querySelector('#rain-alerts');
+    return getComputedStyle(input,'::before').width==='34px' &&
+      !input.getAnimations({subtree:true}).some(a=>a.transitionProperty==='width' && a.playState==='running');
+   },null,{timeout:1500});
    const knob=await toggle.evaluate(n=>({width:getComputedStyle(n,'::before').width,transition:getComputedStyle(n,'::before').transitionDuration}));
    assert.equal(knob.width,reducedMotion==='reduce'?'28px':'34px','switch press follows the motion preference');
    if(reducedMotion==='reduce')assert.equal(knob.transition,'0s');await page.mouse.up();assert.equal(await toggle.isChecked(),true,'switch state updates normally');

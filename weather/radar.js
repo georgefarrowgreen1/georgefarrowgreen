@@ -342,7 +342,7 @@ const round = (n) => { const p = 10 ** Math.floor(Math.log10(n)), d = n / p; ret
  * style; left out, the phone's). And destroy(), in what it returns: every listener, observer, timer, worker and the
  * map itself let go.
  */
-export function radar(card, { lat, lon, time, day = () => "", miles = () => false, credits = null, rainSoon = () => true, temp = (c) => `${Math.round(c)}°`, tempUnit = () => "°C", windNum = (k) => Math.round(k), windUnit = () => "km/h",
+export function radar(card, { lat, lon, time, savedRoute, day = () => "", miles = () => false, credits = null, rainSoon = () => true, temp = (c) => `${Math.round(c)}°`, tempUnit = () => "°C", windNum = (k) => Math.round(k), windUnit = () => "km/h",
   full: fullScreen = true, explore = false, light: lightAs }) {
   const q = (s) => card.querySelector(s);
   const el = q(".radar-map"), said = q("#radar-said"), wrap = q(".radar-wrap"), play = q(".radar-play"), slider = q(".radar-slider"), label = q(".radar-time"), full = q(".radar-full");
@@ -351,6 +351,7 @@ export function radar(card, { lat, lon, time, day = () => "", miles = () => fals
   // (what destroy() lets go of: listeners, observers, timers; dead once it has)
   const undo = [];
   let dead = false;
+  let clearRoute = () => {};
   const grows = fullScreen !== false && !!full;
   // (exploring: always, as a screen of its own; else only while it fills the screen)
   const exploring = () => explore === true || card.classList.contains("radar-big");
@@ -1332,7 +1333,7 @@ export function radar(card, { lat, lon, time, day = () => "", miles = () => fals
       menu.append(b);
     }
     layerWrap.append(layersBtn, menu);
-    menuSync = () => { for (const b of menu.children) b.setAttribute("aria-pressed", String(b.dataset.kind === want)); };
+    menuSync = () => { for (const b of menu.children) if(b.dataset.kind) b.setAttribute("aria-pressed", String(b.dataset.kind === want)); };
     menuSync();
     // (it closes the way it opened, a little quicker, from wherever it had got to, and is hidden once it has; opened again
     // meanwhile, it comes back from there)
@@ -1349,10 +1350,25 @@ export function radar(card, { lat, lon, time, day = () => "", miles = () => fals
     const open = () => {
       if (closing) { const from = now(); closing.cancel(); closing = null; menu.animate([from, { opacity: 1, transform: "none" }], { duration: 200, easing: GLIDE }); }
       else menu.hidden = false;
+      // The menu is aligned with the top of the control stack. Keep all
+      // actions reachable in short windows, including the embedded radar.
+      menu.style.maxHeight = Math.max(96, Math.min(365, wrap.clientHeight - 24)) + "px";
       layersBtn.setAttribute("aria-expanded", "true");
       menu.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
     };
     layersBtn.addEventListener("click", (e) => { e.stopPropagation(); if (menu.hidden || closing) open(); else shut(); });
+    if (map.route) {
+      clearRoute = routePicker(menu, map, savedRoute, () => {shut(); layersBtn.focus({preventScroll:true});});
+      undo.push(clearRoute);
+    }
+    let quietTimer;
+    const quiet = () => {
+      wrap.classList.add("exploring-route");
+      clearTimeout(quietTimer);
+      quietTimer = setTimeout(()=>wrap.classList.remove("exploring-route"),650);
+    };
+    map.on("move",quiet);
+    undo.push(()=>clearTimeout(quietTimer));
     const menuAway = (e) => { if (!menu.hidden && !closing && !menu.contains(e.target)) shut(); };
     document.addEventListener("click", menuAway);
     undo.push(() => document.removeEventListener("click", menuAway));
@@ -1570,6 +1586,7 @@ export function radar(card, { lat, lon, time, day = () => "", miles = () => fals
   return {
     // everything let go: listeners on the window and the document, observers, timers, playing, the wind's flow, the
     // workers (the last radar on the page), the tiles kept, and the map itself
+    clearRoute() { clearRoute(); },
     destroy() {
       if (dead) return;
       dead = true;
@@ -1640,4 +1657,76 @@ export function radar(card, { lat, lon, time, day = () => "", miles = () => fals
       fitRoom();
     },
   };
+}
+
+// Only the line is drawn. No waypoints, metadata or file contents leave the page.
+export function routeLines(lines) {
+  if (!Array.isArray(lines) || !lines.length) throw Error("No route found.");
+  let count=0;
+  return lines.map(line=>{
+    if (!Array.isArray(line) || line.length < 2 || (count+=line.length)>50000) throw Error("Choose a route with 2 to 50,000 points.");
+    let prev;
+    return line.map(([lon,lat])=>{
+      if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lat)>85 || Math.abs(lon)>180
+        || (prev!=null && Math.abs(prev-lon)>180)) throw Error("This route is outside the map.");
+      prev=lon;
+      return [lon,lat];
+    });
+  });
+}
+export function gpxLines(text) {
+  if (text.length > 5*1024*1024 || /<!DOCTYPE|<!ENTITY/i.test(text)) throw Error("Choose a GPX file up to 5 MB.");
+  const doc=new DOMParser().parseFromString(text,"application/xml");
+  if(doc.documentElement.localName!=="gpx" || doc.getElementsByTagName("parsererror").length) throw Error("Choose a valid GPX file.");
+  const points=(node,kind)=>Array.from(node.children).filter(n=>n.localName===kind).map(n=>
+    ["lon","lat"].map(k=>{const v=n.getAttribute(k)?.trim();return v && /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(v)?Number(v):NaN;}));
+  const segments=Array.from(doc.getElementsByTagNameNS("*","trkseg"));
+  return routeLines(segments.length?segments.map(node=>points(node,"trkpt")):
+    Array.from(doc.getElementsByTagNameNS("*","rte"),node=>points(node,"rtept")));
+}
+
+function routePicker(menu, map, saved, done) {
+  let generation=0, active=false, controller;
+  const make=(tag,txt="")=>{
+    const n=document.createElement(tag);n.textContent=txt;
+    if(tag==="button")n.type="button";
+    menu.append(n);return n;
+  };
+  const file=make("input");file.type="file";file.accept=".gpx,application/gpx+xml";file.hidden=true;
+  const pick=make("button","Show GPX route"), plan=saved?make("button","Fitness route"):null;
+  const message=make("span");message.className="outlook-route-message";message.setAttribute("role","status");
+  const clear=()=>{
+    generation++; controller?.abort();controller=null;
+    if(active)map.route(null);
+    active=false;message.textContent="";pick.textContent="Show GPX route";
+    if(plan)plan.hidden=false;
+  };
+  const draw=async read=>{
+    clear();
+    const current=generation;
+    controller=new AbortController();
+    message.textContent="Loading route…";
+    try{
+      const lines=await read(controller.signal);
+      if(current!==generation)return;
+      active=true;
+      map.route(lines);
+      pick.textContent="Remove route";
+      if(plan)plan.hidden=true;
+      message.textContent="";done();
+    }catch(error){
+      if(current!==generation)return;
+      clear();message.textContent=error.message || "Couldn’t show this route.";
+    }
+  };
+  pick.onclick=()=>{if(active){clear();done();}else file.click();};
+  file.onchange=()=>{
+    const selected=file.files?.[0];file.value="";
+    if(selected)draw(async()=>{
+      if(selected.size>5*1024*1024)throw Error("Choose a GPX file up to 5 MB.");
+      return gpxLines(await selected.text());
+    });
+  };
+  if(plan)plan.onclick=()=>draw(async signal=>routeLines([await saved(signal)]));
+  return clear;
 }

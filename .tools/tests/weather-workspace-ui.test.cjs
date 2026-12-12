@@ -82,7 +82,7 @@ test('an already shown cold full-app instance attaches late workspace capability
   await p.page.evaluate(async()=>{probe.bus.update({location:{name:'Explicit ride start',lat:53.8,lon:-1.55}},{source:'fitness:weather-for-ride'});await probe.enableWorkspace();window.firstProvider=probe.provider;await probe.enableWorkspace();await probe.instance.workspace();});
   await p.page.waitForFunction(()=>probe.core.place().name==='Explicit ride start'&&!probe.core.S.loading);
   assert.equal(await p.page.evaluate(()=>probe.provider===firstProvider&&probe.provided===1&&probe.shows===1),true,'one provider is attached without a duplicate full-app show');
-  assert.equal(await p.page.locator('.wx-cards').evaluate(n=>getComputedStyle(n).display),'block','OS capability alone preserves full-app desktop layout');
+  assert.equal(await p.page.locator('.wx-cards').evaluate(n=>getComputedStyle(n).gridTemplateColumns.split(' ').length),2,'OS capability alone preserves the two full-app desktop columns');
   assert.equal(p.requests.filter(x=>x==='/weather/roof/workspace.js').length,1);assert.equal(await p.page.locator('.wx-workspace-context').count(),1);
   assert.equal(await p.page.evaluate(()=>probe.updates.length),0,'attaching never publishes the existing place');
   await p.page.evaluate(()=>probe.dispose());assert.equal(await p.page.evaluate(()=>probe.provider),null);
