@@ -785,7 +785,8 @@ const MAX_FAILS = 5;
 async function tell(env, D, userId, note) {
   const { results: phones } = await D.prepare("SELECT endpoint, p256dh, auth, user_id, session, fails FROM mk_push WHERE user_id = ? AND (session IS NULL OR session IN (SELECT hash FROM pg_sessions))").bind(userId).all();
   // (each says it's Markets', sealed inside it, so a phone getting every app's through InFlite opens Markets for it)
-  const outs = await Promise.all(phones.map((p) => pushToSub(env, p, { ...note, app: "markets" }).catch(() => "error")));
+  const noticeKey = crypto.randomUUID().replaceAll("-", "");
+  const outs = await Promise.all(phones.map((p) => pushToSub(env, p, { ...note, app: "markets", noticeKey }).catch(() => "error")));
   const later = [];
   outs.forEach((out, i) => {
     const p = phones[i];

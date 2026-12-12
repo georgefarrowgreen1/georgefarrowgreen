@@ -44,6 +44,12 @@ export async function tddb(env) {
 async function setup(env) {
   await env.DB.batch([
     env.DB.prepare("CREATE TABLE IF NOT EXISTS td_meta (k TEXT PRIMARY KEY, v TEXT)"),
+    // Shared delivery state only. The push content stays on each receiving device.
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS td_notice (
+      user_id TEXT NOT NULL, event TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL,
+      wake INTEGER, device TEXT, changed INTEGER NOT NULL, PRIMARY KEY(user_id,event))`),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS td_notice_age ON td_notice(changed)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS td_notice_due ON td_notice(wake) WHERE device IS NOT NULL"),
     // (cards: { order, hidden }, Edit's; m_at: minutes after local midnight; m_tz: the browser's zone, sent with each
     // change from Today's page; m_lines: { chat: false, … }, false turning a line off, one not there on; m_sent: the
     // local day ("YYYY-MM-DD") it was last sent, its claim; m_last: what that said, { title, lines, out, at })
@@ -302,7 +308,7 @@ export async function morningUsers(env) {
 // the days its plan ran, its rules' levels and records, and the times it agreed in Chat (functions/_times.js)
 export async function dropToday(env, userId) {
   if (!env.DB) return;
-  for (const t of ["td_push", "td_prefs", "td_acts", "td_plans", "td_rules"]) await env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(userId).run().catch(() => {});
+  for (const t of ["td_notice", "td_push", "td_prefs", "td_acts", "td_plans", "td_rules"]) await env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(userId).run().catch(() => {});
   await dropTimes(env, userId);
 }
 // (each act as the account can read it: what it was and did, never another account's id; was and now, as kept)

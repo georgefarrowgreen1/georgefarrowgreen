@@ -51,7 +51,12 @@ import { busyMap, holdsFor } from "./_busy.js";
 
 // Every one of Weather's notifications says it's Weather's (sealed inside it, functions/_notify.js pushToSub: app), so a
 // phone getting every app's through InFlite opens Weather for it
-const pushToSub = (env, sub, note) => pushOne(env, sub, { ...note, app: "weather" });
+const pushToSub = (env, sub, note) => pushOne(env, sub, {
+  ...note, app: "weather",
+  // Forecast jobs run once per subscription, including on different ticks.
+  occurrence: note.occurrence || [sub.lat, sub.lon, Math.floor(Date.now() / 864e5), note.title, note.body],
+  ...(note.tag === "sun" ? { validUntil: Date.now() + 1800e3 } : {}),
+});
 
 // (MAX_SUBS: devices not signed in, at most, and NET_DAY of them a day from one network; MAX_ALL: every device, the
 // account's included: accounts are by invite, so theirs aren't held back by anyone else's; MAX_DEVS: one account's, at
@@ -662,7 +667,10 @@ async function warnNotify(env, D, s, t, out, cache, origin, until = Infinity) {
   if (!alert) { if (json !== s.told) await D.prepare("UPDATE wx_subs SET told = ?2 WHERE id = ?1").bind(s.id, json).run(); return; }
   if (!(await claim(D, s, "told", json, until))) return;
   const r = isMail(s) ? await mailOut(env, D, s, t, origin, { kind: "warn", ...warningMail(fresh, now, f, off, s.name) })
-    : await pushToSub(env, s, { ...alert, tag: `${alert.tag}:${s.lat},${s.lon}`, url: linkTo(s.lat, s.lon, s.name), ttl: 6 * 3600, urgency: "high" });
+    : await pushToSub(env, s, { ...alert, tag: `${alert.tag}:${s.lat},${s.lon}`, url: linkTo(s.lat, s.lon, s.name),
+      occurrence: fresh.map(({ w }) => [w.id,w.level,w.expires]),
+      validUntil: fresh.every(({ w }) => !w.open) ? Math.max(...fresh.map(({ w })=>Date.parse(w.expires))) : null,
+      ttl: 6 * 3600, urgency: "high" });
   if (r === "sent") { out.warn++; await D.prepare("UPDATE wx_subs SET fails = 0, last_ok = ?2 WHERE id = ?1").bind(s.id, t).run(); return; }
   if (r === "skip") return;
   await giveBack(D, s, "told", json);
@@ -730,7 +738,7 @@ async function notify(env, D, s, j, t, out, rain = null, origin = SITE, until = 
   if (s.rain && !s.held) {
     const a = rainAlert(wx, now, f, s.last_rain ? t - s.last_rain : null);
     if (a && await claim(D, s, "last_rain", t, until)) {
-      const r = await pushToSub(env, s, { ...a, url, urgency: "high" });
+      const r = await pushToSub(env, s, { ...a, url, validUntil: t + 3600e3, urgency: "high" });
       got.push(r); if (r === "sent") out.rain++; else await giveBack(D, s, "last_rain", t);
     }
   }
@@ -751,7 +759,7 @@ async function notify(env, D, s, j, t, out, rain = null, origin = SITE, until = 
       if (m && sunny) m.rows.splice(m.rows.findIndex((x) => x[0] === "Sun") + 1 || m.rows.length, 0, ["Solar", `Sunny about ${sunny}`, "sunrise"]);
       const b = !isMail(s) && briefing(wx, now, f);
       if (b && sunny) b.body = `${b.body} Sun on your panels about ${sunny}.`.slice(0, 280);
-      const r = !isMail(s) ? await pushToSub(env, s, { ...b, url, ttl: 3 * 3600 })
+      const r = !isMail(s) ? await pushToSub(env, s, { ...b, url, occurrence: [s.lat,s.lon,key], validUntil: t + 6 * 3600e3, ttl: 3 * 3600 })
         : m ? await mailOut(env, D, s, t, origin, { kind: "brief", ...m, footer: `Your morning briefing for ${s.name || "your place"}, at ${atOf(f, s.brief_at)}.` }) : "held";
       got.push(r); if (r !== "sent" && r !== "skip") await giveBack(D, s, "last_brief", key);
       // (and how long after its time it went, the latest a tick sent: kept with the tick's own record, tick_last)

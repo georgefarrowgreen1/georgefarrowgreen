@@ -94,7 +94,10 @@ test("pushTo: Chat's own devices told it's Chat's, where the caller didn't say; 
   await pushTo(env, "mira", { ...note, app: "today" });
   await pushToSub(env, ph, { title: "Old", body: "An old payload", tag: "old", url: "./" });
   assert.deepEqual((await told(ph)).map((x) => x.app ?? null), ["chat", "chat", "today", null]);
-  assert.deepEqual(await told(ph).then((l) => l[1]), { title: "Leo", body: "Sent you a message.", tag: "msg-leo", url: "/pigeon/#open=leo", app: "chat", owner: "mira", epoch: await notificationEpoch("s-mira") }, "the old URL kept, so an older worker still opens Chat");
+  const deliveries = await told(ph);
+  assert.equal(new Set(deliveries.slice(0,3).map(n=>n.event)).size, 3);
+  assert.match(deliveries[1].event, /^[a-f0-9]{32}$/);
+  assert.deepEqual(deliveries[1], { event:deliveries[1].event, title: "Leo", body: "Sent you a message.", tag: "msg-leo", url: "/pigeon/#open=leo", app: "chat", owner: "mira", epoch: await notificationEpoch("s-mira") }, "the old URL kept, so an older worker still opens Chat");
 });
 
 test("Fitness's morning says it's Fitness's", async () => {

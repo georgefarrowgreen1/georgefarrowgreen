@@ -1,3 +1,4 @@
+import { notificationState } from "./_notice-state.js";
 import { appearanceOf } from "./_appearance.js";
 // InFlite Today (inflite.ai): its API, at the account's address. Today is a Worker of its own (the inflite repo's
 // today/), not part of this project, so it asks here, passing on what its page sent it: the browser's cookie for the
@@ -194,6 +195,15 @@ const firstTime = (row) => row.updated == null || (!row.m_on && row.m_at === 420
 
 // The routes, spread into the account's API beside Mail's: "GET today/me", "POST today/handback", and so on
 export const TODAY_ROUTES = {
+  "POST today/notification-state": async ({ request, env }) => {
+    changeFromToday(request, env);
+    const user = await signedIn(request, env);
+    const data = await body(request, 24000);
+    if (data.owner !== user.id || data.epoch !== await notificationEpoch(user.sessionHash))
+      throw new HttpError(409, "Refresh notifications for your current sign-in.");
+    await pace(env, "notice:" + user.id, 120, 60000);
+    return json(await notificationState(env, user, data));
+  },
   "GET today/notification-session": async ({ request, env }) => {
     fromToday(request, env);
     const u = await cookieUser(request, env);

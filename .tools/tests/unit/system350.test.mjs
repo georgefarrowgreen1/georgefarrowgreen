@@ -66,7 +66,13 @@ test('encrypted copies are opaque, CAS protected, and forgetting a device preven
  await remember(a,d.id);assert.equal((await api(a,'PUT','draft',{...data,operationId:op()})).status,200);
 });
 test('reminder push claims are concurrent-safe, private by default, and held by quiet hours',async()=>{
- const a=await owner(),now=Date.now();await create(a,{dueAt:now-1,notify:true,title:'Private reminder title'});const result=await internal('tick',{now,parallel:true});assert.equal(result.status,200,JSON.stringify(result.value));assert.equal(result.value.sent.length,1);assert.equal(result.value.sent[0].title,'Reminder due');assert.doesNotMatch(JSON.stringify(result.value.sent),/Private reminder title/);
+ const a=await owner(),now=Date.now();const due=await create(a,{dueAt:now-1,notify:true,title:'Private reminder title'});const result=await internal('tick',{now,parallel:true});assert.equal(result.status,200,JSON.stringify(result.value));assert.equal(result.value.sent.length,1);assert.equal(result.value.sent[0].title,'Reminder due');assert.doesNotMatch(JSON.stringify(result.value.sent),/Private reminder title/);
+ const key=result.value.sent[0].noticeKey;
+ assert.match(key,/^[a-f0-9]{32}$/);
+ const done=await edit(a,due,{status:'done'});
+ assert.equal(done.status,200,JSON.stringify(done.value));
+ const resolved=await internal('sql',{sql:'SELECT state FROM td_notice WHERE user_id=? AND event=?',args:[a.id,key]});
+ assert.equal(resolved.value.results[0].state,'resolved');
  const b=await owner();await create(b,{dueAt:now-1,notify:true});await internal('sql',{sql:'UPDATE pg_users SET notify_prefs=? WHERE id=?',args:[JSON.stringify({quiet:true,quietFrom:0,quietTo:23,tz:'UTC'}),b.id]});const noon=Date.parse(new Date(now).toISOString().slice(0,10)+'T12:00:00Z');await internal('sql',{sql:'UPDATE ifl_actions SET due_at=? WHERE user_id=?',args:[noon-1,b.id]});assert.equal((await internal('tick',{now:noon})).value.sent.length,0);
 });
 test('account deletion clears actions, draft copies and revocation records and fences late writes',async()=>{
