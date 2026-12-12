@@ -1,3 +1,5 @@
+import { noticeHash } from "./_notify.js";
+import { tddb as noticeDB } from "./_today.js";
 // InFlite 3.50: account-owned actions and encrypted draft backup envelopes.
 // App content is never copied automatically. Sources are opaque, curated links.
 import {HttpError,randomToken,sha256,hex,DAY} from './_pigeon.js';
@@ -80,6 +82,14 @@ export async function updateAction(env,owner,input){
  const files=input.files===undefined?JSON.parse(before.files):await attachments(env,owner,input.files),now=Date.now();
  const writes=[D.prepare(`UPDATE ifl_actions SET title=?3,notes=?4,due_at=?5,notify=?6,status=?7,files=?8,modified=?9,version=version+1,completed=?10,notified=CASE WHEN due_at IS NOT ?5 OR notify IS NOT ?6 THEN NULL ELSE notified END WHERE user_id=?1 AND id=?2 AND version=?11 AND (status!='deleted' OR ?7='open') AND (?7!='open' OR status='open' OR (SELECT COUNT(*) FROM ifl_actions WHERE user_id=?1 AND status='open')<500) AND ${owned}`).bind(owner,id,title,notes,at,notify?1:0,status,JSON.stringify(files),now,status==='done'?(before.completed||now):null,expected),D.prepare('INSERT INTO ifl_action_operations(user_id,operation_id,action_id,signature,created) SELECT ?,?,?,?,? WHERE changes()>0').bind(owner,op,id,signature,now)];
  if(recurrence)writes.push(D.prepare(`INSERT INTO ifl_action_repeats(user_id,action_id,rule,completed,last_completed) SELECT ?1,?2,?3,?4,?5 WHERE ${owned} AND EXISTS(SELECT 1 FROM ifl_actions WHERE user_id=?1 AND id=?2 AND version=?6) AND EXISTS(SELECT 1 FROM ifl_action_operations WHERE user_id=?1 AND operation_id=?7 AND action_id=?2) ON CONFLICT(user_id,action_id) DO UPDATE SET rule=excluded.rule,completed=completed+?4,last_completed=CASE WHEN ?4=1 THEN ?5 ELSE last_completed END`).bind(owner,id,JSON.stringify(recurrence),advancing?1:0,advancing?now:null,expected+1,op));else writes.push(D.prepare('DELETE FROM ifl_action_repeats WHERE user_id=? AND action_id=? AND EXISTS(SELECT 1 FROM ifl_actions WHERE user_id=? AND id=? AND version=?) AND EXISTS(SELECT 1 FROM ifl_action_operations WHERE user_id=? AND operation_id=? AND action_id=?)').bind(owner,id,owner,id,expected+1,owner,op,id));
+ if (before.notified && (status !== 'open' || !notify || at !== before.due_at)) {
+   await noticeDB(env);
+   const key = await noticeHash([owner, id, before.notified]);
+   writes.push(D.prepare(`INSERT INTO td_notice(user_id,event,state,revision,changed)
+     SELECT ?1,?2,'resolved',1,?3 WHERE EXISTS(SELECT 1 FROM ifl_action_operations WHERE user_id=?1 AND operation_id=?4)
+     ON CONFLICT(user_id,event) DO UPDATE SET state='resolved',revision=revision+1,changed=excluded.changed,wake=NULL,device=NULL`)
+     .bind(owner,key,now,op));
+ }
  const changed=await D.batch(writes);
  if(!changed[0].meta?.changes)fail(409,'This reminder changed while saving. Refresh to review it.');return {action:action(await row(D,owner,id))};
 }

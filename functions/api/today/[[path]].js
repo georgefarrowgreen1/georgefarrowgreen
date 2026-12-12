@@ -9,6 +9,7 @@ import { json } from "../../_accountapi.js";
 import { tickAuthOk } from "../../_notify.js";
 import { HttpError, logError } from "../../_pigeon.js";
 import { reminderTick } from "../../_actiontick.js";
+import { wakeNotices } from "../../_notice-state.js";
 import { morningTick } from "../../_todaymorning.js";
 import { rideWatchTick } from "../../_hive-ride-watchdog.js";
 
@@ -25,6 +26,7 @@ export async function onRequest(context) {
     const [morning,reminders,rides]=await Promise.all([
       morningTick(use,t),reminderTick(use,t).catch(e=>{console.error("reminder tick",e?.message);return {error:true}}),
       rideWatchTick(use,t).catch(()=>({errors:1})),
+      wakeNotices(use,t).catch(()=>console.error("Notification reminder check failed.")),
     ]);
     if (rides.errors) console.error("Hive ride watch could not complete a check.");
     return json({...morning,reminders,rides});

@@ -498,3 +498,37 @@ test("X-Today-At sets the moment only where TODAY_TEST_AT is \"1\" and it's 13 d
   assert.equal(await at("cards?only=weather", String(AT), "1"), AT, "and for only=");
   assert.ok(near(await at("cards?only=weather", String(AT))), "only= ignores it without TODAY_TEST_AT");
 });
+
+test("notification state follows matching deliveries across sessions without copying their words", async () => {
+  const { wakeNotices } = await import("../../../functions/_notice-state.js");
+  const id="noticeuser", key="a".repeat(32), key2="b".repeat(32);
+  await account(id);
+  const cookie=await signIn(id,"notice-first"), other=await signIn(id,"notice-second");
+  async function scope(c) { return (await call("GET","notification-session",{cookie:c})).j; }
+  const first=await scope(cookie), second=await scope(other);
+  const send=(c,s,changes,device=null)=>call("POST","notification-state",{cookie:c,body:{...s,keys:[key,key2],changes,device}});
+  assert.equal((await send(other,first,[])).s,409);
+  assert.equal((await send(cookie,first,[{key:"bad",mode:"clear",rev:0}])).s,400);
+  const seen=await send(cookie,first,[{key,mode:"seen",rev:0},{key:key2,mode:"clear",rev:0}]);
+  assert.equal(seen.s,200,JSON.stringify(seen.j));
+  const state=(await send(other,second,[])).j;
+  assert.equal(state.states.find(x=>x.key===key).mode,"seen");
+  assert.equal(state.states.find(x=>x.key===key2).mode,"clear");
+  assert.deepEqual((await send(boC,await scope(boC),[])).j.states,[]);
+  const stale=await send(other,second,[{key,mode:"clear",rev:0}]);
+  assert.equal(stale.j.states.find(x=>x.key===key).mode,"seen");
+  const sub=await device(56), hash=await T.deviceHash(sub.endpoint);
+  await T.addDevice(env,{id,sessionHash:"notice-first"},sub);
+  const until=Date.now()+600000;
+  const later=await send(cookie,first,[{key,mode:"later",rev:1,until}],hash);
+  assert.equal(later.j.scheduled,true);
+  assert.equal(later.j.states.find(x=>x.key===key).until,until);
+  const pushes=[];
+  const deliver=async (_,dest,note)=>pushes.push([dest.user_id,note.wake]);
+  await wakeNotices(env,until-1,deliver);
+  assert.deepEqual(pushes,[]);
+  await Promise.all([wakeNotices(env,until,deliver),wakeNotices(env,until+1,deliver)]);
+  assert.deepEqual(pushes,[[id,key]]);
+  await T.dropToday(env,id);
+  assert.equal(one("SELECT COUNT(*) AS n FROM td_notice WHERE user_id=?",id).n,0);
+});

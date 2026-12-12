@@ -164,11 +164,27 @@ export async function pushTo(env, userId, note) {
 // unsubscribed: forget it) or "error". Weather's notifications go this way too (functions/_wxpush.js). note.app, where
 // it's given, goes inside, sealed with the rest: which app it's from ("chat", "weather", "markets", "fitness", "today"),
 // for the one service worker that shows every app's (an older one ignores it)
+// One opaque id per delivery, shared by the devices receiving the same notification.
+// A tag names a thread, so using it alone could silence subsequent messages.
+const deliveryIds = new WeakMap();
+export const noticeHash = async parts => hex(await sha256(JSON.stringify(parts))).slice(0, 32);
+async function noticeFields(owner, note) {
+  if (note.wake) return { wake: note.wake };
+  let key = note.noticeKey || deliveryIds.get(note);
+  if (!key) {
+    key = note.occurrence ? await noticeHash([owner, note.app, note.tag, note.occurrence])
+      : crypto.randomUUID().replaceAll("-", "");
+    deliveryIds.set(note, key);
+  }
+  // Only an explicit validity window expires an alert. A transport TTL alone
+  // says nothing about how long a message remains relevant.
+  return { event: key, ...(note.validUntil ? { expires: note.validUntil } : {}) };
+}
 export async function pushToSub(env, sub, note) {
   const { user_id: owner, session } = sub;
   try {
     const recipient = typeof owner === "string" && owner && typeof session === "string" && session
-      ? { owner, epoch: await notificationEpoch(session) } : {};
+      ? { owner, epoch: await notificationEpoch(session), ...await noticeFields(owner, note) } : {};
     const r = await fetch(env.PIGEON_PUSH_URL || sub.endpoint, {     // PIGEON_PUSH_URL: tests only
       method: "POST", redirect: "manual", signal: AbortSignal.timeout(8000),
       headers: { Authorization: await vapidAuth(env, sub.endpoint), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",

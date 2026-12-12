@@ -97,6 +97,7 @@ async function call(method, path, { auth, cookie, origin, body, raw } = {}) {
 }
 const notice = (body, o = {}) => call("POST", "mail/notice", { auth: `Bearer ${KEY}`, body, ...o });
 const settle = async () => { while (waited.length) await waited.shift(); };
+let ph1;
 const setPref = (on) => run("UPDATE pg_users SET notify_prefs = json_patch(COALESCE(notify_prefs, '{}'), ?) WHERE id = 'gf'", JSON.stringify({ mail: { inflite: on } }));
 
 test("Today notification proof is tied to the session and discloses only its recipient and epoch", async () => {
@@ -133,7 +134,7 @@ test("mail/notice: Mail's key first, in constant time, before the body or the da
 });
 
 test("mail/notice with Through InFlite off (as every account starts): { on: false }, and no one told", async () => {
-  await phone(1);
+  ph1 = await phone(1);
   pushes = [];
   const r = await notice({ kind: "new", thread: "0b5e2c1a-6f7d-4e3b-9a8c-1d2e3f4a5b6c" });
   assert.equal(r.s, 200);
@@ -144,7 +145,7 @@ test("mail/notice with Through InFlite off (as every account starts): { on: fals
 
 test("mail/notice with it on: answered at once with how many devices, then each told Mail's fixed words, only the id from Mail", async () => {
   setPref(true);
-  const ph2 = await phone(2), ph1 = { endpoint: "https://fcm.googleapis.com/fcm/send/mail-test-1" };
+  const ph2 = await phone(2);
   pushes = [];
   const THREAD = "0b5e2c1a-6f7d-4e3b-9a8c-1d2e3f4a5b6c";
   const r = await notice({ kind: "new", thread: THREAD, subject: "SECRET subject", from: "SECRET <x@y>" });
@@ -154,7 +155,9 @@ test("mail/notice with it on: answered at once with how many devices, then each 
   await settle();
   assert.deepEqual(pushes.map((p) => p.endpoint).sort(), [ph1.endpoint, ph2.endpoint].sort());
   const got = await opened(ph2, pushes.find((p) => p.endpoint === ph2.endpoint).body);
-  assert.deepEqual(got, { title: "Mail", body: "New mail from people", tag: THREAD, url: `/mail/#thread=${THREAD}`, app: "mail", owner: "gf", epoch: await notificationEpoch("s-ph-2") });
+  assert.match(got.event, /^[a-f0-9]{32}$/);
+  assert.equal((await opened(ph1, pushes.find(p=>p.endpoint===ph1.endpoint).body)).event, got.event);
+  assert.deepEqual(got, { event: got.event, title: "Mail", body: "New mail from people", tag: THREAD, url: `/mail/#thread=${THREAD}`, app: "mail", owner: "gf", epoch: await notificationEpoch("s-ph-2") });
   assert.doesNotMatch(JSON.stringify(got), /SECRET/);
   // (back from Later: its own fixed words)
   pushes = [];

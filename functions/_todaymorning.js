@@ -384,7 +384,8 @@ async function tick(env, t, used) {
     let went = false;
     try {
       const devs = await todayDevices(env, u.id);
-      const got = await Promise.all(devs.map((d) => pushToSub(env, d, note).catch(() => "error")));
+      const delivery = { ...note, validUntil: t + 6 * 3600e3 };
+      const got = await Promise.all(devs.map((d) => pushToSub(env, d, delivery).catch(() => "error")));
       for (let i = 0; i < devs.length; i++) await health(env, devs[i].endpoint, got[i], out).catch((e) => console.error("today tick: device", e && e.message));
       went = got.includes("sent");
     } finally {
