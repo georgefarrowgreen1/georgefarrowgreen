@@ -19,7 +19,13 @@ for(const width of [320,390,1440])for(const colorScheme of ['light','dark'])test
   await dialog.evaluate(async e=>{await Promise.all(e.getAnimations().map(a=>a.finished.catch(()=>{})));});
   const geometry=await dialog.evaluate(e=>{const r=e.getBoundingClientRect(),title=e.querySelector('.ttl').getBoundingClientRect(),input=e.querySelector('input[type=search]'),c=getComputedStyle(input);return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,radius:parseFloat(getComputedStyle(e).borderRadius),textInset:title.left-r.left,fieldRadius:parseFloat(c.borderRadius),fieldInset:parseFloat(c.paddingLeft)};});
   assert.ok(geometry.radius>=30&&geometry.x>=9.5&&geometry.y>=9.5&&geometry.right<=width-9.5&&geometry.bottom<=890.5,'tool window keeps rounded corners and an outer inset');assert.ok(geometry.textInset>=16&&geometry.fieldRadius>=16&&geometry.fieldInset>=14,'title and field text have breathing room inside their borders');
-  assert.ok(await dialog.locator('summary').evaluate(e=>{const c=getComputedStyle(e),a=getComputedStyle(e,'::before');return c.display==='flex'&&c.alignItems==='center'&&c.listStyleType==='none'&&parseFloat(c.paddingLeft)>=12&&a.width==='7px';}),'disclosure uses an aligned CSS chevron instead of a platform emoji marker');
+  const setup = dialog.locator('.drive-setup > summary');
+  assert.equal(await dialog.locator('#gd-id').isVisible(), false);
+  await setup.click();
+  await dialog.locator('#gd-id').waitFor();
+  for (const disclosure of [setup,dialog.locator('.gd-how > summary')])
+   assert.ok(await disclosure.evaluate(e=>{const c=getComputedStyle(e),a=getComputedStyle(e,'::before');return c.display==='flex'&&c.alignItems==='center'&&c.listStyleType==='none'&&parseFloat(c.paddingLeft)>=12&&a.width==='7px';}),'disclosure uses an aligned CSS chevron instead of a platform emoji marker');
+  await setup.click();
   assert.equal(await p.locator('.shell').evaluate(e=>e.inert),true);assert.equal(await p.locator('.top').evaluate(e=>e.inert),true);
   assert.equal(await dialog.evaluate(e=>e.contains(document.activeElement)),true,'opening moves focus into the tool');
   await p.locator('#fits-q').focus();await p.keyboard.press('Tab');assert.equal(await p.locator('[data-act="signout"]').evaluate(e=>e===document.activeElement),true,'Tab from the last field wraps to the first control');
@@ -137,6 +143,71 @@ for (const desktop of [false, true]) test(`a delayed ${desktop ? 'Windows' : 'we
    {rider:'Jamie Rider',attached:true,photo:true}, {rider:'Alex Rider',attached:true,photo:true}
   ]);
  } finally { await ctx.close(); }
+});
+
+test('mobile fitting shortcuts and multi-page rider report keep their context', async () => {
+ const ctx = await browser.newContext({viewport:{width:390,height:844},colorScheme:'dark',reducedMotion:'reduce',serviceWorkers:'block'});
+ try {
+  await ctx.route('https://studio.test/**', async route => {
+   const path = new URL(route.request().url()).pathname;
+   if (path === '/api/me') return route.fulfill({json:{name:'Test fitter'}});
+   const file = resolve(ROOT, '.' + (path === '/' ? '/index.html' : path));
+   if (!file.startsWith(ROOT + '/') || !existsSync(file)) return route.fulfill({status:404,body:''});
+   return route.fulfill({path:file});
+  });
+  const page = await ctx.newPage();
+  await page.goto('https://studio.test/');
+  const compare = page.locator('.compare-fits');
+  await compare.click();
+  assert.equal(await page.locator('.fitc .fl:visible').count(),3);
+  await compare.click();
+  assert.equal(await page.locator('.fitc .fl:visible').count(),0);
+  await page.locator('[data-fit="full"]').click();
+  await page.locator('#rail [data-go="4"]').click();
+  await page.locator('#i-sadH_ideal').press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.id),'i-sadModel_ideal');
+  await page.keyboard.press('Shift+Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.id),'i-sadH_ideal');
+  await page.locator('.bike-groups').getByText('Cockpit').click();
+  assert.equal(await page.evaluate(() => document.activeElement.textContent),'Cockpit');
+  await page.locator('#rail [data-go="6"]').click();
+  await page.locator('[data-target="email"]').click();
+  assert.equal(await page.evaluate(() => document.activeElement.id),'i-email');
+  await page.evaluate(async () => {
+   const fit = blank();
+   fit.fit = 'tt';
+   Object.assign(fit.v,{first:'Alex',last:'Rider',staffNote:'PRIVATE',legExt_pre:151,legExt_post:144,
+    summary:'Assess at the next visit. '.repeat(640),stretchText:'Strength routine — Every week\n'.repeat(44)});
+   for (const row of BIKE){
+    fit.v[row.k + '_pre'] = row.t === 'text' ? 'Example component' : 100;
+    fit.v[row.k + '_post'] = row.t === 'text' ? 'Longer example component model' : 105;
+    fit.v[row.k + '_ideal'] = row.t === 'text' ? 'Example' : 110;
+   }
+   await dbPut(fit);
+   await openFit(fit);
+  });
+  await page.locator('#btn-preview').click();
+  await page.locator('#report-tools').waitFor();
+  const pages = page.locator('#pages');
+  const count = await pages.locator('.rp-page').count();
+  assert.ok(count >= 6);
+  assert.equal(await pages.locator('.rp-plan em').count(),44);
+  assert.equal(await pages.locator('.rp-p').evaluateAll(nodes => nodes.map(n => n.textContent).join('').split('next visit.').length - 1),640);
+  assert.doesNotMatch(await pages.innerText(),/PRIVATE/);
+  assert.equal(await pages.locator('.rp-ang .gd').count(),0);
+  assert.equal(await pages.locator('.rp-ct a[href^="mailto:"]').count(),1);
+  assert.deepEqual(await pages.locator('.rp-page').evaluateAll(nodes => nodes.map(n => [n.offsetHeight, n.scrollWidth, n.innerText.slice(0,80)]).filter(([height,width]) => height !== 1123 || width > 794)),[]);
+  await page.locator('[data-page="1"]').click();
+  await page.locator('#report-position').filter({hasText:'Page 2 of ' + count}).waitFor();
+  const width = await pages.locator('.pg-wrap').first().evaluate(w => w.offsetWidth);
+  await page.locator('#report-zoom').click();
+  assert.ok(await pages.locator('.pg-wrap').first().evaluate(w => w.offsetWidth) > width);
+  await page.keyboard.press('Escape');
+  await page.locator('#btn-preview').click();
+  await page.locator('#report-tools').waitFor();
+  assert.equal(await page.locator('#report-position').innerText(),'Page 1 of ' + count);
+  assert.equal(await page.locator('#report-zoom').getAttribute('aria-pressed'),'false');
+ }finally{await ctx.close();}
 });
 
 test('the bike form keeps Ideal separate, moves the plan, and opens older fits', async () => {

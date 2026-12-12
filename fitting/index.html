@@ -88,9 +88,15 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg>
       Make PDF</button>
     <button class="btn" type="button" data-act="close-ov">Close</button>
-    <div id="ov-msg"></div>
+    <div id="report-tools" role="group" aria-label="Report preview" hidden>
+      <button type="button" data-page="-1" aria-label="Previous page"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
+      <span id="report-position" aria-live="polite"></span>
+      <button type="button" data-page="1" aria-label="Next page"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></button>
+      <button type="button" id="report-zoom" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m12 12 5 5M5.5 8h5M8 5.5v5"/></svg><span>Zoom in</span></button>
+    </div>
+    <div id="ov-msg" role="status"></div>
   </div>
-  <div class="ov-body"><div class="pages" id="pages"></div></div>
+  <div class="ov-body" tabindex="0" role="region" aria-label="Report pages"><div class="pages" id="pages"></div></div>
 </div>
 
 <div class="overlay" id="mz" hidden>
@@ -128,9 +134,10 @@
     <p id="fit-windows-sync-status" class="hint" role="status" hidden></p>
     <nav id="fit-live-library-filters" class="fit-live-library-filters" aria-label="Fit library filters" hidden>
       <button class="btn sm" type="button" data-fit-live-filter="all" aria-pressed="true">All fits</button>
+      <button class="btn sm" type="button" data-fit-live-filter="follow" aria-pressed="false">Follow-ups</button>
       <button class="btn sm" type="button" data-fit-live-filter="shared" aria-pressed="false">Shared with me</button>
     </nav>
-    <input type="search" id="fits-q" placeholder="Find a rider" aria-label="Find a rider" autocomplete="off">
+    <input type="search" id="fits-q" placeholder="Find a rider, bike or fitter" aria-label="Find a rider" autocomplete="off">
     <div id="fitlist"></div>
     <p class="hint" id="fits-note">Fits are saved in this browser.</p>
   </div></div>

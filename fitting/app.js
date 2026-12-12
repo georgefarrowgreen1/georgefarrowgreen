@@ -101,11 +101,11 @@ const STRETCH = [
 ];
 
 const STEPS = [
-  {id:'session', title:'Session', lede:'Choose the fit, then the rider and bike. Each fit type shows only the checks it includes.'},
+  {id:'session', title:'Session', lede:'Choose a fit to tailor the assessment, then add the rider and bike.'},
   {id:'interview', title:'Rider interview', lede:'How they ride, what they want from the fit, and where it hurts.'},
   {id:'offbike', title:'Off-bike assessment', lede:'Measure and observe standing. Results drop straight into traffic lights for the report.'},
   {id:'onbike', title:'On-bike assessment', lede:'Record angles before and after. Each one is checked against the studio guide range as you type.'},
-  {id:'bike', title:'Bike measurements', lede:'Before and after, in millimetres. Changes are worked out for you and lead the client report.'},
+  {id:'bike', title:'Bike measurements', lede:'Record the starting position and final set-up. Changes appear in the rider’s report.'},
   {id:'photos', f:'FT', title:'Photos', lede:'Take photos on the iPad or add them from the library. Mark angles on them; they go into the PDF.'},
   {id:'report', title:'Report & send', lede:'Check the summary and send the client their report.'},
 ];
@@ -933,8 +933,9 @@ async function drivePDF(file, fitId, expectedUpdated){
 const ICON_CLOUD = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8a4 4 0 0 1 0 8"/><path d="M12 12v8"/><path d="m9 15 3-3 3 3"/></svg>';
 function driveCardHTML(){
   const card = (cls, title, sub, btns, foot = '') => `<div class="gd${cls}"><span class="ic">${ICON_CLOUD}</span><span class="tx"><b>${title}</b><span>${sub}</span></span>${btns}${foot}</div>`;
-  if (!GCLIENT || GEDIT) return `<div class="gd"><span class="ic">${ICON_CLOUD}</span><span class="tx"><b>${GCLIENT ? 'Change the Google Client ID' : 'Google Drive isn’t set up yet'}</b>
-      <span>Paste the shop’s Google Client ID here once, from any device: every device then offers Connect Google Drive.</span></span>
+  if (!GCLIENT || GEDIT) return `<details class="drive-setup"${GEDIT ? ' open' : ''}>
+      <summary>${ICON_CLOUD}${GCLIENT ? 'Change the Google Client ID' : 'Set up Google Drive'}</summary>
+      <div class="gd"><span class="tx"><span>Enter the shop’s Google Client ID once to enable Google Drive on all devices.</span></span>
       <div class="gd-id"><input type="text" id="gd-id" value="${esc(GCLIENT)}" placeholder="123456789012-abc….apps.googleusercontent.com" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Google Client ID">
         <button type="button" class="btn dark" data-act="gd-id-save">Save</button>${GEDIT ? '<button type="button" class="btn ghost" data-act="gd-id-cancel">Cancel</button>' : ''}</div>
       <div id="gd-id-msg"></div>
@@ -942,7 +943,7 @@ function driveCardHTML(){
         <li>Signed in as the shop’s Google account, go to console.cloud.google.com and create a project, e.g. “Pedal Revolution Fit Studio”.</li>
         <li>APIs &amp; Services → Library → Google Drive API → Enable.</li>
         <li>Google Auth Platform (OAuth consent screen) → Get started: app name, the shop’s email, audience External. Then Audience → Test users → add the shop’s Google address.</li>
-        <li>Clients → Create client → Web application. Authorised JavaScript origins: <b>${esc(location.origin)}</b>. Create, and copy the Client ID.</li></ol></details></div>`;
+        <li>Clients → Create client → Web application. Authorised JavaScript origins: <b>${esc(location.origin)}</b>. Create, and copy the Client ID.</li></ol></details></div></details>`;
   if (!DRIVE.on) return card('', 'Google Drive: not connected',
     DNET === 'scope' ? 'Google wasn’t given leave to keep the app’s files. Connect again and allow it.' : 'Keep every fit in the shop’s Google Drive, photos and reports too, on every iPad and the Mac. Sign in once with the shop’s Google account.',
     `<button type="button" class="btn dark" data-act="drive-connect"${DNET === 'loading' ? ' disabled' : ''}>${DNET === 'loading' ? 'One moment…' : 'Connect Google Drive'}</button>`,
@@ -1044,7 +1045,7 @@ function fitListEntries(){
     const type = FITS[fit.fit]?.name || '';
     const timestamp = Date.parse(`${v.date}T12:00:00`);
     const date = Number.isFinite(timestamp) ? fitListDate.format(timestamp) : '';
-    const search = (DESKTOP ? [name, v.bike, v.email, type] : [v.first, v.last, v.bike, v.email]).join(' ').toLowerCase();
+    const search = [name, v.bike, v.email, type, v.fitter, date].filter(Boolean).join(' ').toLowerCase();
     let state = null;
     if (followed.has(fit.id)){
       const done = Date.parse(`${followed.get(fit.id)}T12:00:00`);
@@ -1138,7 +1139,7 @@ async function followFromHistory(id){
   await startFollowUp(prev);
   if (draft) await deleteFit(draft);
 }
-let webFitsPage = 0, webFitsQuery, updateWebFitsPager, webSharedFits = false;
+let webFitsPage = 0, webFitsQuery, updateWebFitsPager, webFitFilter = 'all';
 function renderFits(){
   if (DESKTOP && $('#fits').classList.contains('windows-library')){
     document.dispatchEvent(new Event('fit-desktop-library-render'));
@@ -1149,10 +1150,15 @@ function renderFits(){
   const query = search.value.trim().toLowerCase();
   if (query !== webFitsQuery) webFitsPage = 0;
   webFitsQuery = query;
-  const entries = fitListEntries().filter(({fit}) => !window.fitLive?.about(fit.id).restricted &&
-    (!webSharedFits || window.fitLive?.sharedWithMe(fit.id)));
+  const visible = fitListEntries().filter(({fit}) => !window.fitLive?.about(fit.id).restricted);
+  const entries = visible.filter(({fit, state}) => {
+    if (webFitFilter === 'shared') return window.fitLive?.sharedWithMe(fit.id);
+    if (webFitFilter === 'follow') return fit.follow || state?.cls === 'y' || state?.cls === 'r';
+    return true;
+  });
   const filters = $('#fit-live-library-filters');
-  if (filters) filters.hidden = !window.fitLive?.state().supported;
+  filters.hidden = !visible.length && webFitFilter === 'all' && !window.fitLive?.state().supported;
+  $('[data-fit-live-filter="shared"]', filters).hidden = webFitFilter !== 'shared' && !window.fitLive?.state().supported;
   const rows = query ? entries.filter(entry => entry.search.includes(query)) : entries;
   const focusedRow = active ? rows.findIndex(({fit}) => fit.id === active.dataset.id) : -1;
   webFitsPage = focusedRow >= 0 ? Math.floor(focusedRow / FITS_PER_PAGE) : Math.min(webFitsPage, lastFitsPage(rows.length));
@@ -1170,14 +1176,14 @@ function renderFits(){
       <span>${esc([type, f.v.bike, date].filter(Boolean).join(' · '))}</span>
       ${!DESKTOP ? `<span class="hint" data-fit-main-id="${esc(f.id)}" hidden></span>` : ''}
       ${state || (DRIVE.on && !f.b) ? `<span class="fr-state">${state ? `<span class="pill ${state.cls}">${esc(state.txt)}</span>` : ''}${DRIVE.on && !f.b ? (f.dsynced >= f.updated && !f.pend ? '<span class="pill g">In Drive</span>' : '<span class="pill n">Not in Drive yet</span>') : ''}</span>` : ''}</div>
-      <button type="button" class="btn sm" data-act="fit-follow" data-id="${esc(f.id)}">Start follow-up</button>
+      <div class="fit-actions"><button type="button" class="btn sm" data-act="fit-follow" data-id="${esc(f.id)}">Start follow-up</button>
       ${!DESKTOP && window.fitLive?.state(f.id).main ? `<button type="button" class="btn sm" data-act="fit-live-share" data-id="${esc(f.id)}">Share fit</button>` : ''}
       ${open ? '<span class="pill g">Open</span>' : `<button type="button" class="btn sm dark" data-act="fit-open" data-id="${esc(f.id)}">Open</button>`}
       ${DESKTOP && f.desktopArchive
         ? `<div class="fit-copy-actions">${f.desktopReport ? `<button type="button" class="btn sm" data-act="windows-report" data-id="${esc(f.id)}">Save web PDF…</button>` : ''}
           <button type="button" class="btn sm ghost" data-act="windows-delete" data-id="${esc(f.id)}">Delete copy</button></div>`
-        : `<button type="button" class="btn sm ghost" data-act="fit-del" data-id="${esc(f.id)}"${localCopy ? ' data-local-copy title="Remove from this browser"' : ''}>${localCopy ? 'Remove' : 'Delete'}</button>`}</div>`;
-  }).join('') : `<p class="hint">${entries.length ? `No fits match “${esc(query)}”.` : webSharedFits ? 'No fits have been shared with you yet.' : 'No fits on this device yet.'}</p>`;
+        : `<button type="button" class="btn sm ghost" data-act="fit-del" data-id="${esc(f.id)}"${localCopy ? ' data-local-copy title="Remove from this browser"' : ''}>${localCopy ? 'Remove' : 'Delete'}</button>`}</div></div>`;
+  }).join('') : `<p class="hint">${entries.length ? `No fits match “${esc(query)}”.` : webFitFilter === 'shared' ? 'No fits have been shared with you yet.' : webFitFilter === 'follow' ? 'No follow-ups yet.' : 'No fits on this device yet.'}</p>`;
   refreshBridgeStatus();
   if (active){
     const replacement = $$('button', list).find(button => button.dataset.id === active.dataset.id && button.dataset.act === active.dataset.act);
@@ -1292,7 +1298,7 @@ function fieldInner(f){
 function angleHTML(f){
   if (!applies(f)) return '';
   const r = range(f.k);
-  return `<div class="ang"><div><div class="nm">${esc(f.label)}</div><div class="gd">${r ? guideTxt(r, f.unit) : 'Recorded only'}</div></div>
+  return `<div class="ang"><div><div class="nm">${esc(f.label)}</div><div class="angle-guide">${r ? guideTxt(r, f.unit) : 'Recorded only'}</div></div>
     <div class="pp">
       <div class="fld"><label class="lab" for="i-${f.k}_pre">Before</label><div class="num"><input type="text" inputmode="decimal" id="i-${f.k}_pre" data-k="${f.k}_pre" data-num value="${esc(S.v[f.k + '_pre'] ?? '')}"><span class="u">${f.unit}</span></div></div>
       <div class="fld"><label class="lab" for="i-${f.k}_post">After</label><div class="num"><input type="text" inputmode="decimal" id="i-${f.k}_post" data-k="${f.k}_post" data-num value="${esc(S.v[f.k + '_post'] ?? '')}"><span class="u">${f.unit}</span></div></div>
@@ -1327,9 +1333,9 @@ function gaugeHTML(k, unit){
 
 /* ---------------- custom blocks ---------------- */
 function fitsHTML(){
-  return `<div class="sec" id="sec-0"><div class="sec-h"><h2>Fit type</h2><span class="sec-note">Changes which checks appear in every step</span></div><div class="fits">${Object.entries(FITS).map(([id, f]) => `
+  return `<div class="sec" id="sec-0"><div class="sec-h"><h2>Fit type</h2><span class="sec-note">Select a package for this session</span><button type="button" class="compare-fits btn sm" aria-expanded="false" aria-controls="fit-options">Compare details</button></div><div class="fits" id="fit-options">${Object.entries(FITS).map(([id, f]) => `
     <button type="button" class="fitc" id="fit-${id}" data-fit="${id}" aria-pressed="${S.fit === id}"><span class="tick">${ICON_TICK}</span>
-      <span class="fname">${f.name}</span><span class="fmeta"><b>${f.price}</b> ${f.time}</span><span class="fwho">${f.who}</span>
+      <span class="fname">${f.name}</span><span class="fmeta"><b>${f.price}</b><span>${f.time}</span></span><span class="fwho">${f.who}</span>
       <span class="fl">${f.incl.map(i => `<span class="fi">${i}</span>`).join('')}</span></button>`).join('')}</div></div>`;
 }
 function bodyHTML(){
@@ -1374,9 +1380,9 @@ function rowsHTML(rows){
   let g = null;
   const phases = [['pre','Pre-fit'], ['post','Post-fit'], ['ideal','Ideal']];
   return `<div class="btable"><div class="brow hd" aria-hidden="true"><span>Measurement</span>${phases.map(([, label]) => `<span>${label}</span>`).join('')}<span style="text-align:right">Change</span></div>
-    ${rows.filter(applies).map(r => { const head = r.g && r.g !== g ? `<div class="bgrp">${esc(r.g)}</div>` : ''; g = r.g;
+    ${rows.filter(applies).map(r => { const head = r.g && r.g !== g ? `<div class="bgrp" id="group-${r.k}" tabindex="-1">${esc(r.g)}</div>` : ''; g = r.g;
       return head + `<div class="brow"><div class="nm">${esc(r.label)}${r.hint ? `<small>${esc(r.hint)}</small>` : ''}</div>
-      ${phases.map(([key, label]) => `<div class="cell" data-l="${label}">${stepper(r.k + '_' + key, r, label)}</div>`).join('')}
+      ${phases.map(([key, label]) => `<div class="cell" data-phase="${key}" data-l="${label}">${stepper(r.k + '_' + key, r, label)}</div>`).join('')}
       <div class="delta" data-x="delta" data-k="${r.k}"></div></div>`; }).join('')}</div>`;
 }
 function deltaOf(r){
@@ -1387,7 +1393,9 @@ function deltaOf(r){
   return {txt:d === 0 ? 'Same' : signed(d, r.u), ch:d !== 0, d};
 }
 function bikeHTML(){
-  let h = `<div class="sec"><div class="sec-h"><h2>Bike set-up</h2><button type="button" class="btn sm" data-act="copy-same">Copy unchanged to Post-fit</button></div><p class="hint bike-target-hint">Use Ideal for the position you’re working towards as the rider adapts.</p><div id="copy-msg"></div>${rowsHTML(BIKE)}</div>
+  const groups = BIKE.filter(applies).filter((r, i, rows) => r.g && r.g !== rows[i - 1]?.g);
+  const shortcuts = `<nav class="bike-groups" aria-label="Jump to a measurement group">${groups.map(r => `<button type="button" data-group="${r.k}">${esc(r.g)}</button>`).join('')}</nav>`;
+  let h = `<div class="sec"><div class="sec-h"><h2>Bike set-up</h2><button type="button" class="btn sm" data-act="copy-same">Copy unchanged to Post-fit</button></div><p class="hint bike-target-hint">Ideal is the longer-term target as the rider adapts.<span class="bike-keys">Enter moves down a column. Shift + Enter moves up.</span></p><div id="copy-msg" role="status"></div>${shortcuts}${rowsHTML(BIKE)}</div>
   <div class="sec"><div class="sec-h"><h2>Cleats</h2></div><div class="grid">
     ${fieldHTML(T('cleatL','Left cleat',{ph:'e.g. 1.2 cm behind M1, neutral', span2:true}))}${fieldHTML(T('cleatR','Right cleat',{span2:true}))}</div></div>`;
   if (S.fit === 'tt') h += `<div class="sec"><div class="sec-h"><h2>UCI position check</h2><span class="tag-fit">TT &amp; Tri</span></div><div class="uci" data-x="uci"></div></div>`;
@@ -1869,7 +1877,7 @@ function cardCols(){
     ? [has('padStack') && row('Arm pad stack', mm('padStack')), has('padReach') && row('Arm pad reach', mm('padReach')), has('padDrop') && row('Saddle to arm pad drop', mm('padDrop')),
        has('padW') && row('Arm pad width', mm('padW'), 'Centre to centre'), has('extLen') && row('Extension', [mm('extLen'), has('extA') ? `${fmt(P('extA'))}°` : ''].filter(Boolean).join(' · ')),
        stem && row('Stem', stem), v.cleatR && row('Cleat, right', v.cleatR)]
-    : [has('tipBar') && row('Saddle tip to bar', mm('tipBar')),
+    : [has('tipBar') && row('Saddle tip to bar', mm('tipBar')), has('tipShifter') && row('Saddle tip to shifter', mm('tipShifter')),
        has('drop') && row('Saddle to bar drop', mm('drop')), has('frontH') && row('Front end height', mm('frontH'), 'Front axle to centre of bar'),
        stem && row('Stem', stem), has('spacers') && row('Headset spacers', mm('spacers')),
        has('barW') && row('Handlebar width', mm('barW')), v.cleatR && row('Cleat, right', v.cleatR)];
@@ -1980,9 +1988,9 @@ function cardPages(){
   const [L, Rr] = cardCols(), rows = list => list.map(r => `<div class="sc-row${String(r.value).length > 20 ? ' long' : ''}"><span>${esc(r.label)}${r.sub ? `<small>${esc(r.sub)}</small>` : ''}</span><b>${esc(r.value)}</b></div>`).join('');
   const front = `<div class="sc-page"><div class="sc-band"><img src="${LOGO}" alt=""><div><div class="k">Keep this with your bike</div><div class="t">Bike set-up card</div></div></div>
     <div class="sc-who"><div>Rider<b>${esc(name)}</b></div><div>Bike<b>${esc([v.bike, v.frame].filter(Boolean).join(' · ') || '–')}</b></div><div>Fitted<b>${esc([when, v.fitter].filter(Boolean).join(' · '))}</b></div></div>
-    <div class="sc-grid"><div>${rows(L)}</div><div>${rows(Rr)}</div></div>
+    <div class="sc-grid"><div>${L.length ? '<h4>Saddle &amp; pedals</h4>' : ''}${rows(L)}</div><div>${Rr.length ? '<h4>Cockpit &amp; reach</h4>' : ''}${rows(Rr)}</div></div>
     ${!L.length && !Rr.length ? '<p class="sc-empty">Add the bike’s After measurements to fill this card.</p>' : ''}
-    <div class="sc-foot">Being serviced, rebuilt or packed for travel? Give this card to the mechanic: these numbers put your position back exactly. Questions: Pedal Revolution, 63–67 Bethel Street, Norwich · 01603 614400</div></div>`;
+    <div class="sc-foot"><b>After a service or travel</b> · Use these fitted values to restore your position. Check the full report for any longer-term targets.<br>Pedal Revolution · 63–67 Bethel Street, Norwich · 01603 614400</div></div>`;
   // the back: where each is measured from, with this rider's numbers on it
   const svg = bikeSVG();
   const reference = S.fit !== 'tt' && filled(P('frontH'))
@@ -2069,24 +2077,26 @@ function reportBlocks(){
   const B = [];
   const FU = !!S.follow, was = FU ? 'At your fit' : 'Pre-fit', now = FU ? 'Today' : 'Post-fit';
   const metaI = [['Bike', v.bike, 'w'], ['Frame size', v.frame], ['Pedals', v.pedals], ['Shoes', v.shoes]].filter(x => filled(x[1]));
-  const mrow = (h, items) => items.length ? `<div class="rp-mrow"><div class="rp-mh">${h}</div><div class="rp-meta">${items.map(([l, x, w]) => `<div${w ? ' class="w"' : ''}><span>${l}</span><b>${esc(x)}</b></div>`).join('')}</div></div>` : '';
+  const equipment = metaI.map(([label, value, wide]) => `<div${wide ? ' class="w"' : ''}><span>${label}</span><b>${esc(value)}</b></div>`).join('');
   const ranged = A.filter(a => a.r && a.post != null), inR = ranged.filter(a => a.post >= a.r[0] && a.post <= a.r[1]).length;
-  const nCh = ch.length, fu0 = followUp();   // (the same count as the app's own summary)
-  const glance = [ranged.length ? [`${inR}<small>/${ranged.length}</small>`, 'angles in the guide range'] : null,
-    [String(nCh), nCh === 1 ? 'set-up change' : 'set-up changes'],
+  const nCh = ch.length, fu0 = followUp();
+  const measured = BIKE.filter(r => applies(r) && r.t !== 'text' && isNum(v[r.k + '_post'])).length;
+  const glance = [ranged.length ? [`${inR}<small>/${ranged.length}</small>`, 'angles in range after the fit'] : null,
+    nCh ? [String(nCh), nCh === 1 ? 'measurement changed' : 'measurements changed'] :
+      measured ? [String(measured), measured === 1 ? 'measurement recorded' : 'measurements recorded'] : null,
     fu0.date ? [fu0.date.toLocaleDateString('en-GB', {day:'numeric', month:'short'}), 'free follow-up due'] : null].filter(Boolean);
-  B.push({html:`${glance.length > 1 ? `<div class="rp-glance" style="grid-template-columns:repeat(${glance.length},1fr)">${glance.map(([n, l]) => `<div><b>${n}</b><span>${esc(l)}</span></div>`).join('')}</div>` : ''}
-    ${metaI.length ? `<div class="rp-panel">${mrow('Bike', metaI)}</div>` : ''}`});
+  B.push({html:`${glance.length > 1 ? `<div class="rp-glance" style="grid-template-columns:repeat(${glance.length},minmax(0,1fr))">${glance.map(([n, l]) => `<div><b>${n}</b><span>${esc(l)}</span></div>`).join('')}</div>` : ''}
+    ${equipment ? `<div class="rp-panel"><div class="rp-meta">${equipment}</div></div>` : ''}`});
   if (FU && (v.since || v.sinceNote)) B.push({html:sec('Since your fit', `${v.since ? `<p class="rp-p"><b>How it’s felt:</b> ${esc(v.since)}</p>` : ''}${v.sinceNote ? `<p class="rp-p">${esc(v.sinceNote)}</p>` : ''}`)});
   if (FU && !ch.length) B.push({html:sec('Changes today', '<p class="rp-p">Your position is as your fit left it: no changes were needed.</p>')});
-  if (ch.length) B.push({html:sec(FU ? 'Changes today' : 'Key changes', `<div class="rp-kcs">${ch.slice(0, 4).map(x => `<div class="rp-kc"><span>${esc(x.r.label)}</span><b>${fmt(v[x.r.k + '_pre'])}<em>→</em>${fmt(v[x.r.k + '_post'])}</b><i>${x.d > 0 ? '▲' : '▼'} ${x.txt.replace(/^[+−-]/, '')}</i></div>`).join('')}</div>`)});
-  if (v.summary) B.push({html:sec('What we changed and why', `<p class="rp-p">${esc(v.summary)}</p>`)});
+  if (ch.length) B.push({html:sec(FU ? 'Changes today' : 'Key changes', `<div class="rp-kcs" style="grid-template-columns:repeat(${Math.min(4,ch.length)},minmax(0,1fr))">${ch.slice(0, 4).map(x => `<div class="rp-kc"><span>${esc(x.r.label)}</span><b><small>${fmt(v[x.r.k + '_pre'])}</small><em>→</em>${fmt(v[x.r.k + '_post'])}${u(x.r.u)}</b><i>${x.txt}</i></div>`).join('')}</div>`)});
+  if (v.summary) B.push({title:'What we changed and why', text:v.summary});
   if (A.length) B.push({title:'Your position on the bike', head:`<div class="rp-key"><span><i class="k-pre"></i>${FU ? 'Where your fit left you' : 'Before the fit'}</span><span><i class="k-post"></i>${FU ? 'Today' : 'After'}</span><span><i class="k-band"></i>The range we aim for</span></div>`, foot:'',
     rows:A.map(a => { const ok = a.r && a.post != null ? a.post >= a.r[0] && a.post <= a.r[1] : null;
-      return `<div class="rp-ang"><div><div class="nm">${esc(a.label)}</div><div class="gd">${a.r ? guideTxt(a.r, a.u) : 'Recorded'}</div></div>
+      return `<div class="rp-ang"><div><div class="nm">${esc(a.label)}</div><div class="angle-guide">${a.r ? guideTxt(a.r, a.u) : 'Recorded'}</div></div>
         <div class="val"><span>${a.pre != null ? fmt(a.pre) + u(a.u) : '–'}</span> → <b>${a.post != null ? fmt(a.post) + u(a.u) : '–'}</b></div>
         <div>${gaugeOnly(a.k)}</div><div>${ok == null ? '' : `<span class="rp-pill ${ok ? 'g' : 'r'}">${ok ? 'In range' : 'Outside'}</span>`}</div></div>`; })});
-  const cell = (r, k) => esc(r.t === 'text' ? v[k] ?? '' : v[k] != null && v[k] !== '' ? fmt(v[k]) + u(r.u) : '');
+  const cell = (r, k) => esc(r.t === 'text' ? v[k] ?? '' : v[k] != null && v[k] !== '' ? fmt(v[k]) + u(r.u) : '') || '–';
   const rows = BIKE.filter(applies).filter(r => ['pre','post','ideal'].some(phase => filled(v[r.k + '_' + phase])));
   const showIdeal = rows.some(r => filled(v[r.k + '_ideal']));
   let group = '';
@@ -2096,10 +2106,10 @@ function reportBlocks(){
     group = r.g || group;
     return `${heading}<tr><td>${esc(r.label)}</td><td>${cell(r, r.k + '_pre')}</td><td class="c">${cell(r, r.k + '_post')}</td>${showIdeal ? `<td>${cell(r, r.k + '_ideal')}</td>` : ''}<td class="${d.ch ? 'ch' : 'same'}">${d.txt === '–' ? '' : d.txt}</td></tr>`;
   });
-  const TH = `<table class="rp-tbl"><thead><tr><th style="width:${showIdeal ? 32 : 36}%">Measurement</th><th>${was}</th><th>${now}</th>${showIdeal ? '<th>Ideal</th>' : ''}<th>Change</th></tr></thead><tbody>`;
+  const TH = `<table class="rp-tbl"><thead><tr><th style="width:${showIdeal ? 27 : 32}%">Measurement</th><th>${was}</th><th>${now}</th>${showIdeal ? '<th>Ideal</th>' : ''}<th style="width:13%">Change</th></tr></thead><tbody>`;
   const heightNote = S.fit !== 'tt' && (filled(v.frontH_pre) || filled(v.frontH_post)) ? ' Front end height is measured from the front axle to the centre of the bar.' : '';
-  if (bike.length) B.push({title:'Bike measurements', head:TH, foot:'</tbody></table>', rows:bike,
-    tail:`<p class="rp-note">All measurements in millimetres unless shown.${heightNote}${showIdeal ? ' Ideal values are targets to work towards as you adapt to the fit.' : ''} Keep this report with your bike: it lets any mechanic put your position back exactly.</p>`});
+  if (bike.length) B.push({title:'Bike measurements', groups:rows.map(r => r.g), columns:showIdeal ? 5 : 4, head:TH, foot:'</tbody></table>', rows:bike,
+    tail:`<p class="rp-note">All measurements in millimetres unless shown.${heightNote}${showIdeal ? ' Ideal values are targets to work towards as you adapt to the fit.' : ''} Use ${FU ? 'today’s' : 'the post-fit'} values to restore your position after a service.</p>`});
   if (v.cleatL || v.cleatR) B.push({html:sec('Cleats', `<dl class="rp-dl"><dt>Left</dt><dd>${esc(v.cleatL || '–')}</dd><dt>Right</dt><dd>${esc(v.cleatR || '–')}</dd></dl>`)});
   if (S.fit === 'tt'){ const t = ttScore(); if (t.complete) B.push({html:sec('Triathlon starting point', `<p class="rp-p">Score ${t.total} of 10 (${esc(TT_START.cols[t.band])}): ${TT_START.rows.map(r => `${esc(r[0].toLowerCase())} ${esc(r[t.band + 1])}`).join(', ')}.</p>`)}); }
   const pains = Object.entries(S.pain).filter(([, x]) => x);
@@ -2118,15 +2128,17 @@ function reportBlocks(){
     v.problems ? `<p class="rp-p">${esc(v.problems)}</p>` : '', v.activities ? `<p class="rp-p"><b>Current weekly activities:</b> ${esc(v.activities)}</p>` : '',
     INJ.some(([k]) => filled(v[k])) ? `<p class="rp-p rp-sub">Injuries & special notes</p><dl class="rp-dl">${INJ.filter(([k]) => filled(v[k])).map(([k, l]) => `<dt>${esc(l)}</dt><dd>${esc(v[k])}</dd>`).join('')}</dl>` : ''].join('');
   if (told) B.push({html:sec('What you told us', told)});
-  if (v.fitNotes) B.push({html:sec('Fitter’s notes', `<p class="rp-p">${esc(v.fitNotes)}</p>`)});
+  if (v.fitNotes) B.push({title:'Fitter’s notes', text:v.fitNotes});
   const photoStart = B.length;
   // (each line of the plan a card: what's before a dash or colon its name, what's after how much)
   const st = planLines();
   const fu = followUp(), prods = S.products.filter(p => p.n);
-  if (st.length) B.push({html:sec('Stretching & strengthening', `<div class="rp-plan">${st.map((x, i) => `<div><em>${i + 1}</em><b>${esc(x.name)}</b>${x.dose ? `<span>${esc(x.dose)}</span>` : ''}</div>`).join('')}</div>`)});
-  if (prods.length) B.push({html:sec('Recommended for you', `<ul class="rp-lst">${prods.map(p => `<li><span>${esc(p.n)}</span><b>${p.p ? '£' + esc(p.p) : ''}</b></li>`).join('')}</ul>`)});
+  if (st.length) B.push({title:'Stretching & strengthening', head:'<div class="rp-plan">', foot:'</div>',
+    rows:st.map((x, i) => `<div><em>${i + 1}</em><b>${esc(x.name)}</b>${x.dose ? `<span>${esc(x.dose)}</span>` : ''}</div>`)});
+  if (prods.length) B.push({title:'Recommended for you', head:'<ul class="rp-lst">', foot:'</ul>',
+    rows:prods.map(p => `<li><span>${esc(p.n)}</span><b>${p.p ? '£' + esc(p.p) : ''}</b></li>`)});
   // (settling in and the follow-up kept together: the report never ends on the follow-up alone)
-  B.push({html:sec('Settling in', '<p class="rp-p">Give your body two to three weeks to adapt. Build ride length gradually and note anything that feels different, good or bad. Small aches usually settle; sharp or lasting pain means we should look again.</p>') + `<div class="rp-cta">${fu.date ? `<div class="rp-cal"><span>${fu.date.toLocaleDateString('en-GB', {month:'short'})}</span><b>${fu.date.getDate()}</b></div>` : ''}<div style="flex:1"><b>${esc(fu.title)}</b><span>${esc(fu.body)}</span></div><div class="rp-ct">01603 614400<br>precisionfit@pedalrevolution.co.uk</div></div>`});
+  B.push({html:sec('Settling in', '<p class="rp-p">Allow two to three weeks to get used to your new position. Start with shorter rides and build up gradually. Note how you feel as you ride. If you notice sharp or lasting pain, stop and get in touch.</p>') + `<div class="rp-cta">${fu.date ? `<div class="rp-cal"><span>${fu.date.toLocaleDateString('en-GB', {month:'short'})}</span><b>${fu.date.getDate()}</b></div>` : ''}<div style="flex:1"><b>${esc(fu.title)}</b><span>${esc(fu.body)}</span></div><div class="rp-ct"><a href="tel:+441603614400">01603 614400</a><a href="mailto:precisionfit@pedalrevolution.co.uk">precisionfit@pedalrevolution.co.uk</a></div></div>`});
   return {blocks:B, photoStart};
 }
 function reportPhotoBlocks(photos){
@@ -2136,11 +2148,19 @@ function reportPhotoBlocks(photos){
     .map(([title, tags]) => [title, tags.map(tag => available.find(photo => photo.tag === tag)).filter(Boolean)]).filter(([, pair]) => pair.length);
   const side = pairs.flatMap(([, pair]) => pair), rest = available.filter(photo => !side.includes(photo));
   const group = (title, items, big = false) => ({html:`<div class="rp-sec">${title ? `<h3 class="rp-h">${title}</h3>` : ''}<div class="rp-photos">${items.map(photo => card(photo, big)).join('')}</div></div>`});
-  const blocks = pairs.map(([title, pair]) => group(title, pair, true));
+  const blocks = pairs.map(([title, pair]) => group(pair.length === 2 ? title : 'Fit photo', pair, true));
   for (let i = 0; i < rest.length; i += 2) blocks.push(group(i === 0 ? 'Fit photos' : '', rest.slice(i, i + 2)));
   return blocks;
 }
-const rowsBlock = (b, i, j, cont) => `<div class="rp-sec"><h3 class="rp-h">${b.title}${cont ? '<span class="rp-cont">continued</span>' : ''}</h3>${b.head.startsWith('<table') ? b.head : cont ? '' : b.head}${b.rows.slice(i, j).join('')}${b.foot}${j === b.rows.length ? b.tail || '' : ''}</div>`;
+function rowsBlock(b, start, end){
+  const title = `<h3 class="rp-h">${esc(b.title)}${start ? '<span class="rp-cont">continued</span>' : ''}</h3>`;
+  const group = b.groups?.[start];
+  const carry = start && group && group === b.groups[start - 1]
+    ? `<tr class="g"><td colspan="${b.columns}">${esc(group)}</td></tr>` : '';
+  const body = b.text ? `<p class="rp-p">${esc(b.text.slice(start, end))}</p>`
+    : b.head + carry + b.rows.slice(start, end).join('') + b.foot + (end === b.rows.length ? b.tail || '' : '');
+  return `<div class="rp-sec">${title}${body}</div>`;
+}
 // Collect every value derived from the active fit before loading images, fonts or PDF tools.
 function captureReport(){
   const fit = FITS[S.fit], name = fullName() || 'Client';
@@ -2166,39 +2186,90 @@ function captureReport(){
 function reportPages(report, cap){
   const {band, card, photos, photoStart} = report;
   const blocks = [...report.blocks.slice(0, photoStart), ...reportPhotoBlocks(photos), ...report.blocks.slice(photoStart)];
-  // measure: each band, each whole block, and for a carried-on block its heading and each row
-  const blk = h => `<div class="rp-blk">${h}</div>`;
-  cap.innerHTML = `<div class="rp-page" style="min-height:0">${band(true)}${band(false)}<div class="rp-in">${blocks.map(b => b.rows ? blk(rowsBlock({...b, rows:[]}, 0, 0, false)) + blk(rowsBlock(b, 0, b.rows.length, false)) : blk(b.html)).join('')}</div></div>`;
-  const bands = $$('.rp-band', cap).map(e => e.offsetHeight), els = $$('.rp-blk', cap);
-  let k = 0;
-  blocks.forEach(b => {
-    // (a block's own space below it, its last part's bottom margin, can fall past the page's end: it's only white)
-    if (!b.rows){ const e = els[k++], last = e.lastElementChild; b.h = e.offsetHeight; b.tail = last ? parseFloat(getComputedStyle(last).marginBottom) || 0 : 0; return; }
-    b.headH = els[k++].offsetHeight; const whole = els[k++];
-    // (a table row can carry its group's heading row with it: the two are measured, and kept, together)
-    const els2 = $$(b.foot ? 'tbody > tr' : '.rp-ang', whole);
-    b.rowH = b.rows.map(r => els2.splice(0, b.foot ? (r.match(/<tr/g) || []).length : 1).reduce((t, e) => t + e.offsetHeight, 0));
-  });
-  cap.innerHTML = '';
-  // pack
+  // Measure the same markup used for export, including repeated legends, wrapped cells and table notes.
+  cap.innerHTML = `<div class="rp-page">${band(true)}${band(false)}<div class="rp-in"><div class="rp-blk"></div></div></div>`;
+  const bands = $$('.rp-band', cap).map(e => e.getBoundingClientRect().height);
+  const probe = $('.rp-blk', cap);
+  const measure = html => {
+    probe.innerHTML = html;
+    return {html, height:probe.getBoundingClientRect().height};
+  };
   const room = first => PAGE_H - (first ? bands[0] : bands[1]) - TOP_PAD - FOOT_H - SAFE;
-  const pages = [[]]; let left = room(true);
-  const turn = () => { pages.push([]); left = room(false); };
+  const pages = [[]];
+  let left = room(true);
   const here = () => pages[pages.length - 1];
-  for (const b of blocks){
-    if (!b.rows){ if (b.h - b.tail > left && here().length) turn(); here().push(b.html); left -= b.h; continue; }
-    let i = 0, cont = false;
-    while (i < b.rows.length){
-      if (left < b.headH + b.rowH[i] && here().length) turn();
-      let used = b.headH, j = i;
-      while (j < b.rows.length && (used + b.rowH[j] <= left || j === i)){ used += b.rowH[j]; j++; }
-      here().push(rowsBlock(b, i, j, cont)); left -= used; i = j; cont = true;
-      if (i < b.rows.length) turn();
+  const turn = () => { pages.push([]); left = room(false); };
+  const place = part => {
+    if (part.height) here().push(`<div class="rp-blk">${part.html}</div>`);
+    left -= part.height;
+  };
+  for (let block of blocks){
+    if (block.html != null){
+      const part = measure(block.html);
+      // Interview and cleat notes normally stay together. Very long entries need a flowing text layout.
+      const section = $('.rp-sec:only-child', probe);
+      if (part.height > room(false) && section?.querySelector('.rp-p, .rp-dl')){
+        const title = section.querySelector('h3');
+        title.remove();
+        block = {title:title.textContent, text:section.innerText};
+      } else {
+        if (part.height > left && here().length) turn();
+        place(part);
+        continue;
+      }
     }
+    const length = (block.text || block.rows).length;
+    let start = 0;
+    while (start < length){
+      const piece = end => measure(rowsBlock(block, start, end));
+      const all = piece(length);
+      if (all.height <= left){ place(all); break; }
+      // Prefer a fresh page over a lone row or a short paragraph fragment.
+      const avoidSplit = block.text ? all.height <= room(false) || left < 180 :
+        length - start <= 3 || piece(start + 2).height > left;
+      if (here().length && avoidSplit){
+        turn();
+        continue;
+      }
+      let low = start, high = length;
+      while (high - low > 1){
+        const mid = Math.floor((low + high) / 2);
+        if (piece(mid).height <= left) low = mid;
+        else high = mid;
+      }
+      let end = Math.max(start + 1, low);
+      if (block.text){
+        // Break at a word and reserve a few lines for the continuation.
+        const limit = Math.min(end, Math.max(start + 1, length - 120));
+        const boundary = block.text.slice(start, limit).search(/\s\S*$/);
+        if (boundary > 0) end = start + boundary + 1;
+        else if (limit > start + 1) end = limit;
+        if (end > start + 1 && /[\uD800-\uDBFF]/.test(block.text[end - 1])) end--;
+      } else if (length - end === 1 && end - start > 2) end--;
+      place(piece(end));
+      start = end;
+      if (start < length) turn();
+    }
+  }
+  // Use spare space on the advice page for a paper ride log without adding a sheet.
+  if (card && left > 160){
+    const log = measure(`<div class="rp-log"><h3 class="rp-h">Your next rides</h3>
+      <div><b>Date</b><b>Ride time</b><b>How did the position feel? What would you like to review?</b></div>
+      <div></div><div></div><div></div></div>`);
+    if (log.height <= left) place(log);
   }
   const n = pages.length + (card ? 1 : 0);
   const out = pages.map((items, i) => `<div class="rp-page">${band(i === 0)}<div class="rp-in">${items.join('')}</div><div class="rp-foot"><span><b>Pedal Revolution</b> · Precision Fit Studio · 63–67 Bethel Street, Norwich NR2 1NR · 01603 614400</span><span>Page ${i + 1} of ${n}</span></div></div>`);
-  if (card){ const [front, back] = card; out.push(`<div class="rp-page rp-card">${front}<div class="sc-cut"><span>Cut along the line to keep the card with your bike</span></div>${back}</div>`); }
+  if (card){
+    const [front, back] = card;
+    cap.innerHTML = `<div class="rp-page rp-card">${front}<div class="sc-cut"><span>Cut along the line to keep the card with your bike</span></div>${back}</div>`;
+    const face = $('.sc-page', cap);
+    if (face.scrollHeight > face.clientHeight) face.classList.add('compact');
+    if (face.scrollHeight > face.clientHeight){
+      for (const val of $$('.sc-row.long b', face)) val.textContent = 'See full report';
+    }
+    out.push(cap.innerHTML);
+  }
   return out;
 }
 function gaugeOnly(k){ const h = gaugeHTML(k, ''); const i = h.indexOf('<div class="gauge">'); return i >= 0 ? h.slice(i) : ''; }
@@ -2209,7 +2280,12 @@ async function prepareReport(report){
     if (!photo.src && photo.assetId) throw new Error('A fit photo could not be loaded. Open the fit and try again.');
     if (photo.src && photo.marks?.length && !photo._comp) await composite(photo);
   }
-  if (document.fonts?.ready) await document.fonts.ready;
+  // Load the paper weights before measuring, even when opened straight from sign-in.
+  if (document.fonts){
+    await Promise.allSettled(['400 14px Barlow','500 14px Barlow','600 14px Barlow','700 14px Barlow',
+      '700 20px "Barlow Condensed"', 'italic 800 46px "Barlow Condensed"'].map(face => document.fonts.load(face)));
+    await document.fonts.ready;
+  }
   const cap = $('#cap').appendChild(document.createElement('div'));
   try { return reportPages(report, cap); } finally { cap.remove(); }
 }
@@ -2222,6 +2298,7 @@ async function openReport(){
   const pages = $('#pages'), message = $('#ov-msg');
   $('#ov-ttl').textContent = `Client report · ${report.name}`;
   message.replaceChildren();
+  $('#report-tools').hidden = true;
   pages.innerHTML = '<p class="msg" role="status">Preparing the report…</p>';
   $('#ov').hidden = false;
   updatePDFButtons();
@@ -2230,7 +2307,11 @@ async function openReport(){
     if (previewReport !== report || report.fitId !== S.id || $('#ov').hidden) return;
     pages.innerHTML = markup.map(html => `<div class="pg-wrap">${html}</div>`).join('');
     report.previewReady = true;
+    report.page = 0;
+    $('#report-tools').hidden = false;
     fitPages();
+    previewBody.scrollTo(0, 0);
+    updatePageNumber(0);
   } catch(error){
     if (previewReport !== report || report.fitId !== S.id || $('#ov').hidden) return;
     pages.innerHTML = `<p class="msg err" role="status">${esc(error?.message || 'The preview could not be opened.')}</p>`;
@@ -2242,10 +2323,52 @@ function closeReport(){
   $('#ov-msg').replaceChildren();
   $('#pages').replaceChildren();
 }
+const previewBody = $('#ov .ov-body');
+function updatePageNumber(index){
+  const count = $('#pages').children.length;
+  previewReport.page = index;
+  $('#report-position').textContent = `Page ${index + 1} of ${count}`;
+  for (const button of $$('#report-tools [data-page]')){
+    const dest = index + Number(button.dataset.page);
+    button.disabled = dest < 0 || dest >= count;
+  }
+}
+previewBody.addEventListener('scroll', () => {
+  if (!previewReport?.previewReady) return;
+  const line = previewBody.getBoundingClientRect().top + Math.min(previewBody.clientHeight / 2, $('#pages').firstElementChild.offsetHeight / 2);
+  const atEnd = previewBody.scrollTop > 0 && previewBody.scrollTop + previewBody.clientHeight >= previewBody.scrollHeight - 1;
+  const index = atEnd ? $('#pages').children.length - 1 :
+    $$('#pages .pg-wrap').findIndex(w => w.getBoundingClientRect().bottom >= line);
+  if (index >= 0 && index !== previewReport.page) updatePageNumber(index);
+}, {passive:true});
+function showPreviewPage(index){
+  const page = $('#pages').children[index];
+  if (!page) return;
+  const top = page.getBoundingClientRect().top - $('#pages').getBoundingClientRect().top;
+  previewBody.scrollTo({top, left:0, behavior:motionBehavior()});
+}
+$('#report-tools').addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button || !previewReport?.previewReady) return;
+  if (button.dataset.page) return showPreviewPage(previewReport.page + Number(button.dataset.page));
+  previewReport.zoom = !previewReport.zoom;
+  fitPages();
+});
 function fitPages(){
-  const avail = $('#pages').clientWidth;
-  $$('#pages .pg-wrap').forEach(w => { const pg = w.firstElementChild, s = Math.min(1, avail / 794);
-    pg.style.transform = `scale(${s})`; w.style.width = 794 * s + 'px'; w.style.height = pg.offsetHeight * s + 'px'; });
+  if (!previewReport?.previewReady) return;
+  const pages = $('#pages'), zoom = !!previewReport.zoom;
+  const oldHeight = pages.offsetHeight, center = previewBody.clientHeight / 2;
+  const fraction = oldHeight && previewBody.scrollTop > 0 ? (previewBody.scrollTop + center) / oldHeight : 0;
+  const scale = Math.min(1, pages.clientWidth / 794) * (zoom ? 1.75 : 1);
+  const wrappers = [...pages.children], heights = wrappers.map(w => w.firstElementChild.offsetHeight);
+  wrappers.forEach((w, i) => {
+    w.firstElementChild.style.transform = `scale(${scale})`;
+    w.style.width = 794 * scale + 'px';
+    w.style.height = heights[i] * scale + 'px';
+  });
+  $('#report-zoom').setAttribute('aria-pressed', String(zoom));
+  $('#report-zoom span').textContent = zoom ? 'Fit width' : 'Zoom in';
+  previewBody.scrollTo(0, fraction * pages.offsetHeight - center);
 }
 
 /* ---------------- PDF ---------------- */
@@ -2274,6 +2397,7 @@ async function ensureLibs(){
 async function buildPDF(onStep, report = captureReport()){
   const [pages] = await Promise.all([ensureReportPages(report), ensureLibs()]);
   const pdf = new window.jspdf.jsPDF({unit:'pt', format:'a4', compress:true});
+  pdf.setProperties({title:report.filename.slice(0, -4), author:'Pedal Revolution', subject:'Precision Fit Studio rider report'});
   const PW = pdf.internal.pageSize.getWidth(), PH = pdf.internal.pageSize.getHeight();
   const cap = $('#cap').appendChild(document.createElement('div'));
   let first = true;
@@ -2288,7 +2412,12 @@ async function buildPDF(onStep, report = captureReport()){
         const h = Math.min(sliceH, canvas.height - y), part = document.createElement('canvas'); part.width = canvas.width; part.height = h;
         const pg = part.getContext('2d'); pg.fillStyle = '#fff'; pg.fillRect(0, 0, part.width, h); pg.drawImage(canvas, 0, -y);
         if (!first) pdf.addPage(); first = false;
-        pdf.addImage(part.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, PW, h * PW / canvas.width);
+        pdf.addImage(part.toDataURL('image/jpeg', 0.94), 'JPEG', 0, 0, PW, h * PW / canvas.width);
+        const bounds = cap.firstElementChild.getBoundingClientRect(), scale = PW / bounds.width;
+        for (const link of $$('.rp-ct a', cap)){
+          const rect = link.getBoundingClientRect(), top = (rect.top - bounds.top) * scale - y * PW / canvas.width;
+          if (top >= 0 && top < PH) pdf.link((rect.left - bounds.left) * scale, top, rect.width * scale, rect.height * scale, {url:link.href});
+        }
       }
     }
     return pdf.output('blob');
@@ -2380,31 +2509,40 @@ function readyItems(){
   const bikePost = ALLROWS.filter(r => applies(r) && (S.fit === 'tt' || !TTROWS.includes(r))).filter(r => filled(S.v[r.k + '_post'])).length;
   const sides = SIDES.filter(t => S.photos.some(p => hasPhoto(p) && p.tag === t)).length;
   const email = (val('email') || '').trim();
+  const missing = keys => keys.find(k => !filled(val(k)));
   return [
-    {ok:!!fullName(), t:'Rider’s name', d:fullName() || 'Add it in Session', step:0},
-    {ok:/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), t:'Email address', d:email ? (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : `“${email}” doesn’t look like an email address`) : 'Needed to send the report', step:0},
-    {ok:A >= 3, t:'Angles after the fit', d:`${A} recorded${A < 3 ? ', at least 3 needed' : ''}`, step:3},
-    {ok:bikePost >= 5, t:'Bike measurements after the fit', d:`${bikePost} recorded${bikePost < 5 ? ', at least 5 needed' : ''}`, step:4},
+    {target:'first', ok:!!fullName(), t:'Rider’s name', d:fullName() || 'Add it in Session', step:0},
+    {target:'email', ok:/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), t:'Email address', d:email ? (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : `“${email}” doesn’t look like an email address`) : 'Needed to send the report', step:0},
+    {target:missing(Object.keys(TARGETS).map(k => k + '_post')), ok:A >= 3, t:'Angles after the fit', d:`${A} recorded${A < 3 ? ', at least 3 needed' : ''}`, step:3},
+    {target:missing(BIKE.filter(applies).map(r => r.k + '_post')), ok:bikePost >= 5, t:'Bike measurements after the fit', d:`${bikePost} recorded${bikePost < 5 ? ', at least 5 needed' : ''}`, step:4},
     ...(S.fit === 'std' || S.follow ? [] : [{ok:sides === 4, t:'Before & after side photos, both sides', d:`${sides} of 4 taken`, step:5}]),
-    {ok:filled(val('summary')), t:'Overview of changes', d:filled(val('summary')) ? 'Written' : 'Tap “Write it for me” below to draft it', step:6},
+    {target:'summary', ok:filled(val('summary')), t:'Overview of changes', d:filled(val('summary')) ? 'Written' : 'Tap “Write it for me” below to draft it', step:6},
   ];
 }
 function readyHTML(){
-  return readyItems().map(x => `<div class="ready-i${x.ok ? ' ok' : ''}"><span class="ic">${x.ok ? ICON_TICK : ''}</span><span class="tx">${esc(x.t)}<small>${esc(x.d)}</small></span>${x.ok || x.step === S.step ? '' : `<button type="button" class="btn sm" data-go="${x.step}">${esc(STEPS[x.step].title)} →</button>`}</div>`).join('');
+  return readyItems().map(x => `<div class="ready-i${x.ok ? ' ok' : ''}"><span class="ic">${x.ok ? ICON_TICK : ''}</span><span class="tx">${esc(x.t)}<small>${esc(x.d)}</small></span>${x.ok ? '' : `<button type="button" class="btn sm" data-go="${x.step}" data-target="${x.target || ''}" aria-label="Go to ${esc(x.t)}">${x.step === S.step ? 'Write overview' : esc(STEPS[x.step].title)} →</button>`}</div>`).join('');
 }
 // the steps this fit has (a Standard Fit has no photos), as indexes into STEPS
 const visSteps = () => STEPS.map((_, i) => i).filter(i => applies(STEPS[i]));
 const stepNo = i => visSteps().indexOf(i) + 1;
+let lastRail;
 function renderRail(){
   let T = 0, G = 0;
   const items = visSteps().map(i => { const s = STEPS[i], p = progress(i); T += p.tot; G += p.got; const done = p.tot && p.got === p.tot;
     const sfx = s.id === 'photos' ? ' photos' : s.id === 'report' ? ' ready' : '';
-    return `<button type="button" class="step-btn${done ? ' done' : ''}" data-go="${i}"${i === S.step ? ' aria-current="step"' : ''}><span class="n">${done && i !== S.step ? '✓' : stepNo(i)}</span><span class="t">${s.title}</span><span class="p">${p.got} of ${p.tot}${sfx}</span></button>`; }).join('');
+    return `<button type="button" class="step-btn${done ? ' done' : ''}" data-go="${i}"${i === S.step ? ' aria-current="step"' : ''}><span class="n" style="--recorded:${p.tot ? 100 * p.got / p.tot : 0}%">${done && i !== S.step ? '✓' : stepNo(i)}</span><span class="t">${s.title}</span><span class="p">${p.got} of ${p.tot}${sfx}</span></button>`; }).join('');
   const pct = T ? Math.round(G / T * 100) : 0;
   const A = anglesList().filter(a => a.r && a.post != null), inR = A.filter(a => a.post >= a.r[0] && a.post <= a.r[1]).length, L = lights(), reds = L.filter(x => x.c === 'r').length;
-  $('#rail').innerHTML = items + `<div class="rail-fit"><b>${FITS[S.fit].name}</b>${FITS[S.fit].price} · ${FITS[S.fit].time}${val('fitter') ? ' · ' + esc(val('fitter')) : ''}
+  const rail = $('#rail');
+  const markup = items + `<div class="rail-fit"><b>${FITS[S.fit].name}</b>${FITS[S.fit].price} · ${FITS[S.fit].time}${val('fitter') ? ' · ' + esc(val('fitter')) : ''}
     <div class="snap"><div><b>${A.length ? inR + '/' + A.length : '–'}</b><span>angles in range</span></div><div><b>${changes().length}</b><span>set-up changes</span></div><div><b class="${reds ? 'r' : ''}">${reds}</b><span>red flags</span></div></div>
     <div class="pbar"><i style="width:${pct}%"></i></div><div style="margin-top:6px;font-size:12.5px;color:var(--mute)">${pct}% of the fit recorded</div></div>`;
+  // Typing in a field rarely changes progress. Keep the current rail scroll and focus intact.
+  if (markup !== lastRail){
+    const active = rail.contains(document.activeElement) && document.activeElement.dataset.go;
+    rail.innerHTML = lastRail = markup;
+    if (active) rail.querySelector(`[data-go="${active}"]`)?.focus({preventScroll:true});
+  }
   const pg = $('#pg-prog'); if (pg) pg.style.width = pct + '%';
 }
 function renderHeader(){
@@ -2501,12 +2639,13 @@ document.addEventListener('fit-live-library',() => { if (!$('#fits').hidden) voi
 document.addEventListener('click',event => {
   const filter = event.target.closest('[data-fit-live-filter]');
   if (!filter) return;
-  webSharedFits = filter.dataset.fitLiveFilter === 'shared';
+  webFitFilter = filter.dataset.fitLiveFilter;
   webFitsPage = 0;
   for (const button of $$('[data-fit-live-filter]')) button.setAttribute('aria-pressed',String(button === filter));
   renderFits();
 });
 // the section bar: the chip for the section in view is marked (and kept in view); a fade shows more chips off the edge
+const motionBehavior = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 function jumpEdge(){ const jb = $('.jump'); if (!jb) return;
   jb.classList.toggle('more-r', jb.scrollLeft + jb.clientWidth < jb.scrollWidth - 4); jb.classList.toggle('more-l', jb.scrollLeft > 4); }
 let SPYQ = 0, JUMPED = null;   // JUMPED: the chip just tapped stays marked (a section near the end can't scroll to the top) until the user scrolls themselves
@@ -2516,9 +2655,10 @@ function spy(){ SPYQ = 0; const jb = $('.jump'); if (!jb) return;
   if (!on) for (const b of jb.querySelectorAll('[data-jump]')){ const sec = document.getElementById('sec-' + b.dataset.jump); if (sec && sec.getBoundingClientRect().top <= line) on = b; }
   on = on || jb.querySelector('[data-jump]');
   if (!on.classList.contains('on')){
-    jb.querySelectorAll('.on').forEach(b => b.classList.remove('on')); on.classList.add('on');
+    jb.querySelectorAll('.on').forEach(b => { b.classList.remove('on'); b.removeAttribute('aria-current'); });
+    on.classList.add('on'); on.setAttribute('aria-current', 'location');
     const l = on.offsetLeft - jb.offsetLeft, r = l + on.offsetWidth;
-    if (l < jb.scrollLeft + 16 || r > jb.scrollLeft + jb.clientWidth - 16) jb.scrollTo({left: Math.max(0, l - 24), behavior: 'smooth'});
+    if (l < jb.scrollLeft + 16 || r > jb.scrollLeft + jb.clientWidth - 16) jb.scrollTo({left: Math.max(0, l - 24), behavior: motionBehavior()});
   }
   jumpEdge();
 }
@@ -2558,6 +2698,18 @@ function go(i){
 }
 
 /* ---------------- events ---------------- */
+// A fitter usually records a whole column at a time. Keep Tab in its natural order.
+$('#main').addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+  const cell = event.target.closest('.btable [data-phase]');
+  if (!cell || !event.target.matches('input[data-k]')) return;
+  const column = $$(`[data-phase="${cell.dataset.phase}"] input`, cell.closest('.btable'));
+  const target = column[column.indexOf(event.target) + (event.shiftKey ? -1 : 1)];
+  if (!target || target.disabled) return;
+  event.preventDefault();
+  target.focus();
+  target.select();
+});
 let timer = null;
 function fmtClock(ms){ const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 function toggleTimer(){
@@ -2569,9 +2721,35 @@ function toggleTimer(){
 document.addEventListener('click', e => {
   const t = e.target.closest('button, [data-bm]'); if (!t) return;
   const d = t.dataset;
-  if (d.go !== undefined) return go(+d.go);
-  if (d.jump !== undefined){ JUMPED = d.jump; spy(); const el = document.getElementById('sec-' + d.jump); if (el) el.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block:'start'}); return; }
-  if (d.fit){ S.fit = d.fit; save(); renderMain(); return; }
+  if (d.group){
+    const group = document.getElementById('group-' + d.group);
+    group?.focus({preventScroll:true});
+    group?.scrollIntoView({block:'start', behavior:motionBehavior()});
+    return;
+  }
+  if (d.go !== undefined){
+    if (+d.go !== S.step || !d.target) go(+d.go);
+    if (d.target){
+      const field = document.getElementById('i-' + d.target);
+      field?.focus({preventScroll:true});
+      field?.scrollIntoView({block:'center', behavior:motionBehavior()});
+    }
+    return;
+  }
+  if (d.jump !== undefined){ JUMPED = d.jump; spy(); const el = document.getElementById('sec-' + d.jump); if (el) el.scrollIntoView({behavior:motionBehavior(), block:'start'}); return; }
+  if (t.matches('.compare-fits')){
+    const expand = t.getAttribute('aria-expanded') !== 'true';
+    t.setAttribute('aria-expanded', String(expand));
+    t.textContent = expand ? 'Hide details' : 'Compare details';
+    return;
+  }
+  if (d.fit){
+    if (S.fit !== d.fit){
+      S.fit = d.fit; save(); renderMain();
+      $('#fit-' + S.fit).focus({preventScroll:true});
+    }
+    return;
+  }
   if (d.seg){ const k = d.seg;
     if (d.multi !== undefined){ const a = new Set(S.v[k] || []); a.has(d.val) ? a.delete(d.val) : a.add(d.val); S.v[k] = [...a]; t.setAttribute('aria-pressed', a.has(d.val)); }
     else { enterField(k, S.v[k] === d.val ? '' : d.val); $$(`[data-seg="${k}"]`).forEach(b => b.setAttribute('aria-pressed', b.dataset.val === S.v[k])); }
@@ -2814,6 +2992,12 @@ document.addEventListener('keydown', e => {
   else if (!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
 });
 
+// Keep sticky navigation clear of the status and collaboration rows when they wrap.
+if (!DESKTOP && window.ResizeObserver){
+  new ResizeObserver(([entry]) => {
+    document.documentElement.style.setProperty('--studio-top', entry.target.offsetHeight + 'px');
+  }).observe($('.top'));
+}
 window.addEventListener('resize', () => { jumpEdge(); if (!$('#ov').hidden) fitPages(); if (MZ) layoutMZ(); if (CMP) layoutCmp(); });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || e.defaultPrevented || $('dialog[open]')) return;
