@@ -44,6 +44,7 @@ export const hasFollowThrough = hiveMajor > 2 || hiveMajor === 2 && hiveFeature 
 export const hasUnifiedHive = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 9;
 const hasRepositoryDiscovery = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 10;
 const hasLocalAppReads = hiveMajor > 4 || hiveMajor === 4 && hiveFeature >= 2;
+export const hasDayInsights = hiveMajor > 4 || hiveMajor === 4 && hiveFeature >= 3;
 const localDependencies = ['/hive/roof/local-model.js', '/hive/roof/local-router.js', '/hive/roof/local-storage.js'];
 export const HIVE_FILES = Object.freeze(['/hive/roof/connector.js', '/hive/roof/module.js', '/hive/roof/template.js', '/hive/roof/native.js', '/hive/assets/app.js', '/hive/assets/style.css', '/hive/roof/workspace.css', ...(hasUnifiedHive ? ['/hive/roof/intent.js'] : []), ...(hasLocalAppReads ? ['/hive/roof/weather-intent.js', '/hive/roof/local-data.js', ...localDependencies] : []), ...(hasRepositoryDiscovery ? ['/hive/roof/repository-context.js'] : [])]);
 // Only the editor and its static dependencies belong in the app cache.
@@ -54,7 +55,7 @@ export const HIVE_LAZY = Object.freeze([
   ...(hasFollowThrough ? ['/hive/roof/follow-through.js'] : []),
   ...(hasLocalAppReads ? ['/hive/roof/local-answers.js', '/hive/roof/local-tool.js']
     : hiveMajor >= 4 ? ['/hive/roof/local-tool.js', ...localDependencies] : []),
-  ...(hiveMajor > 4 || hiveMajor === 4 && hiveFeature >= 3 ? ['/hive/roof/day-insights.js'] : []),
+  ...(hasDayInsights ? ['/hive/roof/day-insights.js'] : []),
 ]);
 export const HIVE_RIDE_PRIVATE = Object.freeze(['', '/preview','/confirm','/stop','/keep','/review'].map(suffix => '/hive/api/ride-watch' + suffix));
 
