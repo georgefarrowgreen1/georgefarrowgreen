@@ -26,8 +26,8 @@ import { view as lockView, watch as lockWatch } from "./lock.js";
 import { readShareHash } from "../cards.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.17.2";
-export const NEWS = "Change preferences in place and keep your place in the app.";
+export const BUILD = "2.18.1";
+export const NEWS = "Filter conversations by unread, direct messages or groups.";
 export const PROTOCOL = 1;
 export const SECTIONS = [["chats", "Chats"], ["friends", "Friends"]];
 

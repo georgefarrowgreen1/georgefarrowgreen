@@ -17,6 +17,18 @@ for(const width of [320,390,1280])test(`chat list and history controls remain re
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
   assert.equal(await p.locator('.ch-airp').first().evaluate(n=>{const r=n.getBoundingClientRect();return r.width<=231&&r.height<=120;}),true,'long in-flight names stay within a compact card');
   if(process.env.CHAT_UI_SCREENSHOTS){mkdirSync(process.env.CHAT_UI_SCREENSHOTS,{recursive:true});await p.screenshot({path:process.env.CHAT_UI_SCREENSHOTS+`/list-${width}.png`,scale:'css',animations:'disabled',timeout:30000});}
+  const filter=key=>p.locator('.ch-filters [data-filter="'+key+'"]').click();
+  const count=await p.locator('.ch-row').count();
+  await filter('group');
+  assert.ok(await p.locator('.ch-row.group').count()>0);
+  assert.equal(await p.locator('.ch-row:not(.group)').count(),0);
+  await filter('friend');
+  assert.ok(await p.locator('.ch-row').count()>0);
+  assert.equal(await p.locator('.ch-row.group').count(),0);
+  await filter('unread');
+  assert.equal(await p.locator('.ch-row:not(.unread)').count(),0);
+  await filter('all');
+  assert.equal(await p.locator('.ch-row').count(),count);
   await p.evaluate(id=>kit.F.nav.go('/chats/#open='+id),IDS.pat);await p.locator('.ch-input').waitFor();await p.waitForFunction(()=>document.querySelectorAll('.ch-b').length>60);
   const jump=p.getByRole('button',{name:'Jump to latest messages'});assert.equal(await jump.isVisible(),false);
   await p.locator('.ch-scroller').evaluate(n=>{n.scrollTop=0;n.dispatchEvent(new Event('scroll'));});await jump.waitFor({state:'visible'});

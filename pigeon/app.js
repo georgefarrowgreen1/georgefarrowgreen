@@ -1253,8 +1253,8 @@ const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const SPEED_KMH = 80, SWIFT_MAX = 9, TURBO_MAX = 3, ROCKET_MAX = 1;
 // Pigeon kinds: [id, name, speed, loft size]. Standard is free on your turn;
 // swift, turbo and rocket fly any time and come from lofts that refill through the day.
-const APP_VERSION = "2.17.2";            // shown in InFlite's menu
-const APP_NEWS = "Change preferences in place and keep your place in the app.";       // (said once it's in)
+const APP_VERSION = "2.18.1";            // shown in InFlite's menu
+const APP_NEWS = "Filter conversations by unread, direct messages or groups.";       // (said once it's in)
 const KINDS = [["standard", "Standard", 1, 0], ["swift", "Swift", 2, SWIFT_MAX], ["turbo", "Turbo", 3, TURBO_MAX], ["rocket", "Rocket", 9, ROCKET_MAX]];
 const KIND = Object.fromEntries(KINDS.map(([id, name, speed, max]) => [id, { name, speed, max }]));
 // Rare pigeons: a look for your pigeons, unlocked by an achievement (the colour still says the kind)
@@ -1334,7 +1334,7 @@ const S = {
   msgs: new Map(), turns: new Map(), plain: new Map(), notes: new Map(), photos: new Map(), photoGone: new Set(),
   pairs: new Map(), pins: {}, attach: null, busy: false, stick: true,
   chatRaw: new Map(), outbox: [], viewedOnce: new Set(), pctx: new Map(), pendingAdd: null, offline: false, seenLanded: new Set(), fresh: new Map(), rise: new Map(), nav: null,
-  avatars: new Map(), q: "", fq: "", addMsg: null,
+  avatars: new Map(), q: "", fq: "", chatFilter: "all", addMsg: null,
   reacts: new Map(), fly: new Map(), wxPlan: new Map(), gevents: new Map(), drafts: new Map(), draftChanges: new Map(), replyTo: null,
   birds: [], hall: [], birdPick: null,       // your named pigeons, your Hall of Fame, and the one picked to carry the next message ("none": unnamed)
   cardNow: new Map(), cardWait: null, laterOpen: null,   // cards' live "Now" (memory only), a card waiting above a chat's message box, an invite's other times shown
@@ -1484,10 +1484,16 @@ function fmtDur(ms) {
   return "under a minute";
 }
 const fmtTime = (ts) => { const d = new Date(ts); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+const previousChatDay = () => {
+  const d = new Date(now());
+  d.setHours(12,0,0,0);
+  d.setDate(d.getDate()-1);
+  return d;
+};
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 function dayLabel(ts) {
   if (sameDay(ts, now())) return "Today";
-  if (sameDay(ts, now() - DAY)) return "Yesterday";
+  if (sameDay(ts, previousChatDay())) return "Yesterday";
   const d = new Date(ts); return `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`;
 }
 const fmtShort = (ts) => (sameDay(ts, now()) ? fmtTime(ts) : `${DOW[new Date(ts).getDay()]} ${fmtTime(ts)}`);
@@ -1534,7 +1540,7 @@ const isOnline = (p) => !!p?.seenAt && now() - p.seenAt < ONLINE_MS;
 // 5m ago, then Today 21:38, Yesterday 21:38, Mon 21:38, 3 Oct 2026
 function fmtSeen(at) {
   if (now() - at < HOUR) return `${Math.max(1, Math.floor((now() - at) / MIN))}m ago`;
-  if (sameDay(at, now()) || sameDay(at, now() - DAY)) return `${dayLabel(at)} ${fmtTime(at)}`;
+  if (sameDay(at, now()) || sameDay(at, previousChatDay())) return `${dayLabel(at)} ${fmtTime(at)}`;
   return now() - at < 6 * DAY ? fmtShort(at) : fmtDate(at);
 }
 let avatarRender = 0;
@@ -1803,7 +1809,7 @@ async function forget(ended) {
   S.raw = null; S.chatRaw = new Map(); S.skies = null; S.skiesAt = 0; S.fromCache = false; S.started = false; S.synced = false; S.locked = false;
   Object.assign(S, { token: null, me: null, priv: null, secretJwk: null, myPub: null, keyWarned: false, keyBad: false, fp: "", sessN: null, friends: [], groups: [], incoming: [], outgoing: [], blocked: [], passkeys: [],
     msgs: new Map(), plain: new Map(), notes: new Map(), photos: new Map(), photoGone: new Set(), pairs: new Map(), chat: null, sheet: null, drafts: new Map(), draftChanges: new Map(), gevents: new Map(),
-    avatars: new Map(), viewedOnce: new Set(), q: "", fq: "", news: null, newsAt: 0, replyTo: null, sched: null, via: null, pick: null, birdPick: null, player: null,
+    avatars: new Map(), viewedOnce: new Set(), q: "", fq: "", chatFilter: "all", news: null, newsAt: 0, replyTo: null, sched: null, via: null, pick: null, birdPick: null, player: null,
     syncSig: "", chatSigs: new Map(), syncFails: 0, birds: [], hall: [], feathers: 0, resumable: null, pinsWait: null });
   clearAttach();
   await idb.del("session");
@@ -4172,7 +4178,7 @@ function gpreview(g) {
   const body = p.bad ? "Couldn’t open this message" : p.v ? `${picWord(p, l)} (${fmtClip(p.v.d)})` : p.p ? picWord(p, l) + (p.t ? ": " + p.t : "") : p.t;
   return { html: `${who}: ${esc(body)}`, at: l.from === S.me.id ? l.sentAt : l.deliverAt };
 }
-const fmtListTime = (ts) => { if (!ts) return ""; if (sameDay(ts, now())) return fmtTime(ts); if (sameDay(ts, now() - DAY)) return "Yesterday"; const d = new Date(ts); return now() - ts < 6 * DAY ? DOW[d.getDay()] : `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${String(d.getFullYear()).slice(2)}`; };
+const fmtListTime = (ts) => { if (!ts) return ""; if (sameDay(ts, now())) return fmtTime(ts); if (sameDay(ts, previousChatDay())) return "Yesterday"; const d = new Date(ts); return now() - ts < 6 * DAY ? DOW[d.getDay()] : `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${String(d.getFullYear()).slice(2)}`; };
 
 /* ---------- flight streaks: days in a row with a pigeon between you ---------- */
 const STREAK_MIN = 3;
@@ -4238,22 +4244,30 @@ function heldRow() {
   const words = h.why === "ride" ? "Riding · messages held" : `Quiet hours until ${fmtTime(h.until)} · Warnings still get through`;
   return `<div class="heldrow" role="status" data-key="held">${h.why === "ride" ? I.bird : I.moon}<span>${esc(words)}</span></div>`;
 }
+const chatFilters = [["all","All"],["unread","Unread"],["friend","Direct"],["group","Groups"]];
+const includeChat = (group, unread) => S.chatFilter==="unread" ? unread : S.chatFilter==="group" ? group : S.chatFilter==="friend" ? !group : true;
 function vMessages() {
   const on = pigeonsOn(), right = birdBtn() + (on ? nbtn("skies", I.globe, "The Skies: every pigeon in the air") : "") + (HUB ? peopleBtn() : "") + nbtn("newmsg", I.compose, "New message");
   const fr = [
     ...S.friends.map((f) => ({ f, ...preview(f) })).filter((x) => x.f.last || S.outbox.some((o) => o.to === x.f.id)),
     ...S.groups.map((g) => ({ f: g, g, ...gpreview(g) })),
   ].sort((a, b) => b.at - a.at);
+  const names=new Set(), shared=new Set();
+  for (const {f,g} of fr) if (!g) {
+    const label=first(f.name).toLocaleLowerCase();
+    if(names.has(label))shared.add(label);
+    names.add(label);
+  }
   const rows = fr.map(({ f, g, html, at }) => {
     // typing (one to one only); under the time: the unread count, else the ticks on your last message, else (pigeons on) the streak
     const ty = !g && typingOf(f.id).length > 0, l = f.last;
     const rt = f.unread ? `<span class="badge-n" aria-hidden="true">${f.unread}</span>` : l && l.from === S.me.id && l.instant && !l.waiting && !S.outbox.some((o) => o.to === f.id) ? tickHtml(tickState(l)) : g ? "" : streakBadge(f);
     const place = on && !g && f.place ? `<small class="mplace one">· ${esc(f.place.replace(/, (the Moon|Mars)$/, ""))}</small>` : "";
-    return `<button class="mrow${g ? " grow" : ""}" data-key="r:${esc(f.id)}" data-act="open" data-id="${esc(f.id)}" data-find="${esc((g ? g.name + " " + g.members.map((p) => p.name).join(" ") : f.name + " " + f.handle).toLowerCase())}">
+    return `<button data-unread="${!!f.unread}" class="mrow${g ? " grow" : ""}" data-key="r:${esc(f.id)}" data-act="open" data-id="${esc(f.id)}" data-find="${esc((g ? g.name + " " + g.members.map((p) => p.name).join(" ") : f.name + " " + f.handle).toLowerCase())}">
       ${f.unread ? `<span class="dot" data-key="d:${esc(f.id)}" data-in="pop" aria-hidden="true"></span><span class="sr">Unread</span>` : ""}
       ${g ? gavatar(g, "m") : avatar(f, "m", true)}
       <span class="mtext" data-key="t:${esc(f.id)}" data-sig="${kSig(`${at}|${html}|${S.drafts.get(f.id) || ""}|${ty}|${rt}`)}">
-        <span class="mtop"><span class="mname one">${esc(g ? g.name : first(f.name))}</span>${place}<time>${fmtListTime(at)}</time>${chevSm}</span>
+        <span class="mtop"><span class="mname one">${esc(g ? g.name : shared.has(first(f.name).toLocaleLowerCase()) ? f.name : first(f.name))}</span>${place}<time>${fmtListTime(at)}</time>${chevSm}</span>
         <span class="mprev"><span class="mpt">${ty ? `<span class="typingnow">typing…</span>` : S.drafts.get(f.id)?.trim() ? `<span class="draft">Draft:</span> ${esc(S.drafts.get(f.id).trim().replace(/\s+/g, " "))}` : html}</span>${rt ? `<span class="mrt">${rt}</span>` : ""}</span>
       </span>
     </button>`;
@@ -4278,7 +4292,9 @@ function vMessages() {
   return `${navbar("Messages", { root: true, titleHtml: brandMark(), right })}
     ${myKeyWarn()}${heldRow()}${rows ? `<label class="search" data-key="search">${I.search}<input type="search" id="msearch" placeholder="Search" value="${esc(S.q)}" autocomplete="off" aria-label="Search messages"></label>` : ""}
     ${seasonCard()}${noteCard()}${on ? `<div class="airslot"></div>` : ""}
+    ${fr.length>1||S.chatFilter!=="all" ? `<div class="ch-filters" role="group" aria-label="Filter chats" data-key="chat-filters">${chatFilters.map(([key,label])=>`<button type="button" data-act="chatfilter" data-id="${key}" aria-pressed="${S.chatFilter===key}">${label}</button>`).join("")}</div>` : ""}
     <div class="sres" aria-live="polite"></div>
+    <p class="ch-filter-empty" role="status" hidden></p>
     <div class="mlist" data-list="m">${rows}</div>${rows ? "" : kTag(empty, "empty")}`;
 }
 
@@ -4294,7 +4310,7 @@ const NEWS_ICON = { country: () => I.globe, postmark: (x) => `<svg viewBox="0 0 
   item: (x) => `<span class="nemo">${x.emoji || ""}</span>`, season: (x) => `<span class="nemo">${SEASONS.find((s) => s[0] === x.skin)?.[2] || ""}</span>` };
 const NEWS_TINT = { country: "blue", postmark: "red", rank: "orange", named: "orange", streak: "orange", item: "yellow", season: "pink" };
 // news comes to the day (its noon, so it's the right day wherever you are)
-const newsDay = (at) => { const d = at + DAY / 2; return sameDay(d, now()) ? "Today" : sameDay(d, now() - DAY) ? "Yesterday" : now() - d < 6 * DAY ? DOW_LONG[new Date(d).getDay()] : fmtDate(d); };
+const newsDay = (at) => { const d = at + DAY / 2; return sameDay(d, now()) ? "Today" : sameDay(d, previousChatDay()) ? "Yesterday" : now() - d < 6 * DAY ? DOW_LONG[new Date(d).getDay()] : fmtDate(d); };
 const DOW_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 function newsRow(x) {
   const f = friend(x.who.id) || x.who;
@@ -5372,7 +5388,24 @@ function renderTabs() {
   document.title = unread ? `(${unread}) Chat` : "Chat";
 }
 function filterLists() {
-  const run = (list, q) => { const el = $(`[data-list="${list}"]`); if (!el) return; q = q.trim().toLowerCase(); el.querySelectorAll("[data-find]").forEach((r) => { r.hidden = !!q && !r.dataset.find.includes(q); }); };
+  const run = (list, q) => {
+    const el = $(`[data-list="${list}"]`); if (!el) return;
+    q = q.trim().toLowerCase();
+    let count = 0;
+    for (const row of el.querySelectorAll("[data-find]")) {
+      row.hidden = (!!q && !row.dataset.find.includes(q)) ||
+        (list==="m" && !includeChat(row.classList.contains("grow"),row.dataset.unread==="true"));
+      if (!row.hidden) count++;
+    }
+    if (list!=="m") return;
+    for (const button of $view.querySelectorAll('[data-act=chatfilter]'))
+      button.setAttribute('aria-pressed',String(button.dataset.id===S.chatFilter));
+    const empty=$(".ch-filter-empty",$view);
+    if (empty) {
+      empty.hidden=!!(count || q || S.chatFilter==='all' || !el.children.length);
+      empty.textContent=empty.hidden?'':S.chatFilter==='unread'?'All caught up':S.chatFilter==='group'?'No group chats yet':'No direct chats yet';
+    }
+  };
   run("m", S.q); run("f", S.fq);
   if (airEl) airEl.classList.toggle("q", !!S.q.trim());
   if (S.view === "messages") searchMessages(S.q);
@@ -5392,7 +5425,10 @@ async function searchMessages(q) {
   if (seq !== searchSeq) return;
   const hits = [], seen = new Set();
   const look = (chat, m) => {
-    if (!m || seen.has(m.id)) return; seen.add(m.id);
+    if (!m || seen.has(m.id)) return;
+    const g = group(chat);
+    if (!includeChat(!!g,!!(g||friend(chat))?.unread)) return;
+    seen.add(m.id);
     const p = S.plain.get(m.id); if (!p || p.bad || typeof p.t !== "string" || !p.t) return;
     const at = fold(p.t).indexOf(term); if (at < 0) return;
     hits.push({ chat, m, p, at, when: m.from === S.me.id ? m.sentAt : m.deliverAt });
@@ -5954,6 +5990,10 @@ async function onClick1(e, t) {
     case "hubyou": return location.assign("/#you");
     case "signinnotnow": { const to = S.notNow; S.notNow = null; return to && location.replace(to); }
     // Search, beside the tabs: Friends' search where you're on Friends, else Messages' (within the tap, so the keyboard comes)
+    case "chatfilter": {
+      if (chatFilters.some(([key])=>key===id)) { S.chatFilter=id; filterLists(); }
+      return;
+    }
     case "tabsearch": {
       if (S.view !== "friends" && S.view !== "messages") go("messages");
       const f = $(S.view === "friends" ? "#fsearch" : "#msearch", $view);
