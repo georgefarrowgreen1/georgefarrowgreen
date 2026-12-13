@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { IFL, roofSkip } from './fixtures/roof.mjs';
+import { IFL, roofSkip, hasDayInsights } from './fixtures/roof.mjs';
 
 // (the inflite repo beside, or where ROOF_IFL points: fixtures/roof.mjs)
 const PUB = IFL ? new URL('today/public/', IFL) : new URL('file:///nonexistent/');
@@ -73,7 +73,7 @@ test('under the roof, its page is the framework’s: the marker, the frame’s h
   // Up, the rest. Weather's screen is made in #views by the frame on first open)
   const inner = html.slice(html.indexOf('<div class="today-in"'), html.indexOf('<!-- The page'));
   const ids = [...inner.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(ids, ['in', 'hd', 'views', 'today', 'kept', 'top', 'side', 'trip', 'waiting', 'coming', 'rest', 'apps', 'you']);
+  assert.deepEqual(ids, ['in', 'hd', 'views', 'today', 'kept', ...(hasDayInsights ? ['insights'] : []), 'top', 'side', 'trip', 'waiting', 'coming', 'rest', 'apps', 'you']);
   assert.match(inner, /<div id="hd"><\/div>/, 'the header’s host, empty: the frame builds the header in it');
   assert.doesNotMatch(inner, /id="tabs"|class="ifl-tabs"/, 'the live shell has no retired tab bar host');
   assert.match(inner, /<main id="today" class="view ifl-screen" aria-label="Today">/);
@@ -216,7 +216,9 @@ test('stages 2–4, app.js sign-out (C10): await module flush and warn about wor
 
 test('stages 2–4, app.js: fw.changed() marks Today’s cards, which are asked again as Today is next shown; preload per module where used here', { skip: s24 }, () => {
   const js = own();
-  assert.match(js, /changed: \(\) => \{ cardsStale = true; \}/);
+  assert.match(js, hasDayInsights
+    ? /changed: \(\) => \{ cardsStale = true; dayStore\?\.clear\(\); \}/
+    : /changed: \(\) => \{ cardsStale = true; \}/);
   assert.match(js, /onShow\(\) \{ drawLine\(true\); if \(cardsStale\) \{ cardsStale = false; refresh\(\); \} \}/);
   assert.match(js, /const USED = \{ weather: "wx:places", markets: "markets:last", fitness: "fitness:meAt"(?:, chats: "ifl-build:chat")? \};/, "(stage 3 adds Chats, used here once Chat said its build here)");
   assert.doesNotMatch(js, /preloadWeather/);

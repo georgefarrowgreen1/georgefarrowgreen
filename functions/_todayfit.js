@@ -241,3 +241,64 @@ export async function planChange(env, u, b, { t = Date.now() } = {}) {
   }
   throw new HttpError(409, "Fitness changed just then. Try again.");
 }
+
+// A dated read for Hive and Today. Preserve "next" on the ordinary Today
+// card: that field describes the next session, not a specific calendar day.
+export function trainingTrend(activities, now) {
+  const daily = {};
+  for (const a of activities) {
+    if (!Number.isFinite(a.start) || a.start > now || !Number.isFinite(a.tss) || a.tss <= 0) continue;
+    const d = startOfDay(a.start);
+    daily[d] = (daily[d] || 0) + a.tss;
+  }
+  if (Object.keys(daily).length < 3) return null;
+  const series = fitness(daily, now - 120 * DAY_MS, now);
+  const current = series.at(-1), prior = series.at(-2);
+  if (!prior || !current) return null;
+  return { high: current.ctl - current.atl <= -30, rising: current.atl > prior.atl };
+}
+
+export function trainingWindows(wx, session, day, now) {
+  const seconds = session?.secs;
+  if (!['ride','run'].includes(session?.sport) || !(seconds > 0 && seconds <= 21600) || !wx?.hours?.length) return [];
+  const earliest = Math.max(day.start, now);
+  const hours = wx.hours.filter(h => h.t >= earliest && h.t < day.end);
+  if (!hours.length) return [];
+  const result = [], length = Math.ceil(seconds / 3600);
+  for (let i = 0; i + length <= hours.length; i++) {
+    const spanHours = hours.slice(i,i+length);
+    if (!spanHours.every(h => [h.wind,h.pop,h.temp].every(Number.isFinite))) continue;
+    const span = bestWindow({...wx,hours:spanHours}, {secs:seconds,now:hours[i].t,sport:session.sport});
+    if (!span || span.rating === "Poor") continue;
+    const end = span.start + seconds * 1000;
+    if (end <= day.end && end <= span.end)
+      result.push({start:span.start,end,pop:span.pop,wind:span.wind,score:span.score});
+  }
+  return result.sort((a,b) => b.score - a.score || a.start - b.start);
+}
+
+export async function fitnessForDate(env, u, {date, t, request, weather = true}) {
+  const snap = await snapshotOf(env, u.id);
+  if (!snap?.days || !Number.isFinite(snap.at) || snap.at < t - FRESH || snap.at > t + 60000) return {state:"empty"};
+  const current = localDay(snap.tz, t);
+  const day = [current,localDay(snap.tz,current.end),localDay(snap.tz,current.start-1)].find(d => d.day === date);
+  if (!day || !snap.days[date]) return {state:"empty"};
+  const [item, completed, trend] = await Promise.all([
+    swapped(env,u,snap,day,snap.days[date]),
+    day.start <= t ? donesIn(env,u.id,day.start,day.end) : [],
+    date === current.day ? loadOf(env,u.id,t).then(list => trainingTrend(list,t)).catch(()=>null) : null,
+  ]);
+  const done = completed[0], kind = done ? "done" : item.state;
+  const result = {state:"ok",day:date,kind,snapshotAt:snap.at,trend,units:snap.units};
+  if (done) result.done = {name:done.name,secs:done.secs,dist:done.dist};
+  if (kind === "event") result.event = {name:item.name};
+  if (kind === "session") {
+    result.session = {name:item.name,secs:item.secs,sport:item.sport};
+    if (weather && ["ride","run"].includes(item.sport)) {
+      const wx = await rideWeather(env,u.id,request || {cf:{}}).catch(()=>null);
+      result.place = wx?.place?.name;
+      result.windows = trainingWindows(wx,item,day,t);
+    }
+  }
+  return result;
+}

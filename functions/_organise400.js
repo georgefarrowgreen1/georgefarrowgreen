@@ -74,7 +74,7 @@ export async function getRecord(env,o,{kind:k,id:i}){const D=await organisedb(en
 export async function listRecords(env,o,input={}){
  keys(input,['kind','cursor','q','limit','fromDate','toDate','from','to','related','projection']);const k=kind(input.kind),D=await organisedb(env),q=str(input.q??'',160,'the search'),args=[o,k],where=['user_id=?1','kind=?2','deleted=0',owned],limit=input.limit===undefined?60:input.limit;
  const references=input.projection==='reference';
- if(input.projection!==undefined && (!references || k!=='notes'))fail(400,'Choose a valid list projection.');
+ if(input.projection!==undefined && (!references || !['notes','people'].includes(k)))fail(400,'Choose a valid list projection.');
  if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail(400,'Check the page size.');
  if(input.related!==undefined){
   keys(input.related,['app','id']);
