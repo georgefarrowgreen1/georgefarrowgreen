@@ -140,23 +140,36 @@ test('cold account search opens native Mail and unlocked Chat results without re
 for (const width of [390,1440]) test(`Settings opens native app preferences and returns to the same category at ${width}px`, async () => {
   const t = await env.open({width, initialPath:'/?os=1', ready:'home'});
   const {page} = t;
+  await page.route('**/account/api/account/settings/*', route => {
+    const request=route.request(), app=new URL(request.url()).pathname.split('/').pop();
+    assert.equal(request.method(),'GET');
+    assert.equal(request.headers()['x-inflite-owner'],String(t.state.view.user.id));
+    const defaults={weather:{wind:'mph',temp:'c',precip:'mm',clock:'24',pressure:'hpa'},fitness:{distance:'metric'}}[app];
+    assert.ok(defaults);
+    return route.fulfill({json:{id:t.state.view.user.id,app,contract:2,revision:1,defaults,values:defaults,overrides:{},
+      options:app==='weather'?{tune:true}:{ask:true,maps:'tap'}}});
+  });
   try {
     await app(page,'Chats');
     await page.locator('#m-chats .ch-row').first().waitFor();
     await page.getByRole('button',{name:'Chat Settings',exact:true}).click();
-    const chat = page.locator('dialog[open][data-sheet="chatsettings"]');
-    await chat.waitFor();
+    const category = key => page.locator('#you [data-category="'+key+'"]');
+    const detail = key => page.locator('#you [data-panel="'+key+'"]');
+    const overview = async () => {
+      if (width<900) await page.locator('#you .settings-back').click();
+      await category('weather').waitFor();
+    };
+    await detail('chats').waitFor();
     assert.equal(new URL(page.url()).hash,'#settings=chats');
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => location.hash === '#settings=apps');
-    await page.locator('[data-setting=weather]').waitFor();
     assert.equal(await page.locator('.ws-sidebar-button[data-ws-action=settings]').getAttribute('aria-current'),'page');
     if (process.env.SETTINGS_SCREENSHOTS) {
       await page.waitForFunction(() => !document.documentElement.dataset.vt && !document.querySelector('.ifl-screen[class*="ifl-enter-"]'));
       await page.screenshot({path:resolve(process.env.SETTINGS_SCREENSHOTS,`apps-${width}.png`),caret:'initial'});
     }
     for (const [key,sheet] of [['weather','wxsettings'],['fitness','fxsettings'],['markets','market-preferences'],['chats','chatsettings'],['mail','mail-settings']]) {
-      await page.locator('[data-setting="'+key+'"]').click();
+      await overview();
+      await category(key).click();
+      await detail(key).locator('[data-editor="'+key+'"][data-page="'+(key==='weather'?'forecast':'')+'"]').click();
       const panel = page.locator('dialog[open][data-sheet="'+sheet+'"]');
       await panel.waitFor({timeout:6500});
       if (key === 'markets') {
@@ -165,18 +178,21 @@ for (const width of [390,1440]) test(`Settings opens native app preferences and 
         await live.click();
         assert.notEqual(await live.isChecked(),was);
       }
-      await page.keyboard.press('Escape');
+      await panel.getByRole("button",{name:"Close",exact:true}).click();
       await panel.waitFor({state:'hidden'});
-      assert.equal(new URL(page.url()).hash,'#settings=apps');
+      assert.equal(new URL(page.url()).hash,'#settings='+key);
+      await detail(key).waitFor();
     }
+    await overview();
     const search = page.getByRole('searchbox',{name:'Search settings'});
     await search.fill('solar panels');
-    await page.getByRole('button',{name:'Solar panels Weather'}).click();
+    await page.getByRole('button',{name:/^Solar panels Weather/}).click();
     const solar = page.locator('dialog[open][data-sheet=wxsettings]');
     await solar.getByRole('heading',{name:'Solar',exact:true}).waitFor();
     await solar.getByRole('button',{name:'Close',exact:true}).click();
     await search.fill('');
     await page.evaluate(() => { location.hash = 'settings=markets'; });
+    await detail('markets').locator('[data-editor=markets]').click();
     const markets = page.locator('dialog[open][data-sheet=market-preferences]');
     await markets.getByRole('link',{name:'Price alerts and evening wrap'}).click();
     await page.locator('[data-group=notifications]').waitFor();
@@ -235,7 +251,7 @@ for (const width of [390,1440]) test(`Account stays inside Settings at ${width}p
       await page.locator('.settings-back').click();
       await page.locator('#hd .ifh').waitFor();
     }
-    else await page.locator('#you [data-category=apps]').click();
+    else await page.locator('#you [data-category=personalise]').click();
     await page.locator('inflite-settings-account').waitFor({state:'detached'});
     await page.locator('#you [data-category=account]').click();
     await pane.getByRole('button',{name:'Edit profile'}).click();
