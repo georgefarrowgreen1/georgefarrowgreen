@@ -263,3 +263,9 @@
 .m-chats .ch-row:focus-visible, .m-chats .ch-composer button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 @media (min-width: 860px) { .m-chats .ch-m .ch-b { max-width: min(76%,68ch); } }
 @media (hover:hover) { .m-chats .ch-row:hover { background-color: var(--ifl-surface-2); } }
+
+.m-chats .ch-filters:not([hidden]) { display:grid; grid-template-columns:.72fr 1.24fr 1fr 1fr; gap:2px; margin:0 0 14px; padding:3px; border-radius:26px; background:var(--ifl-glass-control,var(--fill)); box-shadow:inset 0 0 0 1px var(--ifl-glass-line,var(--sep)); }
+.m-chats .ch-filters button { text-align:center; min-width:0; min-height:44px; font:inherit; font-size:13px; font-weight:560; background:none; color:inherit; border:0; border-radius:23px; padding:4px 2px; cursor:pointer; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.m-chats .ch-filters button[aria-pressed=true] { background:var(--ifl-surface,var(--bg)); box-shadow:inset 0 0 0 1px var(--ifl-glass-line,var(--sep)),0 2px 5px #0001; font-weight:680; }
+.m-chats .ch-filters button:focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
+.m-chats .ch-filter-empty { text-align:center; padding:22px 10px; color:var(--ifl-muted,var(--text-2)); }

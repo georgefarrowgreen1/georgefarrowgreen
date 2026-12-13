@@ -14,20 +14,26 @@ export const DAY = 864e5;
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad2 = (n) => String(n).padStart(2, "0");
+function previousDay(now) {
+  const d = new Date(now);
+  d.setHours(12,0,0,0);
+  d.setDate(d.getDate()-1);
+  return d;
+}
 export const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 export const fmtTime = (ts) => { const d = new Date(ts); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 // (the list's time: "14:20", "Yesterday", "Mon", "03/11/26", as Chat's fmtListTime)
 export function listTime(ts, now = Date.now()) {
   if (!ts) return "";
   if (sameDay(ts, now)) return fmtTime(ts);
-  if (sameDay(ts, now - DAY)) return "Yesterday";
+  if (sameDay(ts, previousDay(now))) return "Yesterday";
   const d = new Date(ts);
   return now - ts < 6 * DAY ? DOW[d.getDay()] : `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${String(d.getFullYear()).slice(2)}`;
 }
 // (a stretch header in a chat: "Today 17:24", "Yesterday 10:19", "Mon 13 Oct 09:02")
 export function dayLabel(ts, now = Date.now()) {
   const d = new Date(ts);
-  return sameDay(ts, now) ? "Today" : sameDay(ts, now - DAY) ? "Yesterday" : `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`;
+  return sameDay(ts, now) ? "Today" : sameDay(ts, previousDay(now)) ? "Yesterday" : `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`;
 }
 // (a countdown: "12m", "2h 05m", "1d 4h", "now")
 export function untilWords(ts, now = Date.now()) {
@@ -111,18 +117,24 @@ function build(sec, ctx) {
   const air = el("div", { class: "ch-air", data: { k: "air" }, hidden: true, aria: { label: "In the air" }, role: "region" });
   const box = el("ul", { class: "ch-list", role: "list", aria: { label: "Chats" } });
   const empty = el("div", { class: "ch-empty" });
-  sec.append(warn, air, box, empty);
+  let filter = 'all';
+  const bar = el('div',{class:'ch-filters', role:'group',aria:{label:'Filter chats'},hidden:true});
+  const kinds = [['all','All'],['unread','Unread'],['friend','Direct'],['group','Groups']];
+  const include = r => filter==='all' || (filter==='unread' ? r.unread>0 : r.kind===filter);
+  const choose = key => { filter=key; drawRows(); };
+  for (const [key,label] of kinds) bar.append(el('button',{type:'button',data:{filter:key},text:label,on:{click:()=>choose(key)}}));
+  sec.append(warn, air, bar, box, empty);
   let offs = [], asked = "";
   const t = ticker(fw, () => tick(sec));
 
-  function rowEl(r) {
+  function rowEl(r, showFull) {
     const name = r.name || "", line = r.line == null ? "" : String(r.line);
     const n = listLink(ui, { class: `ch-row${r.unread ? " unread" : ""}${r.kind === "group" ? " group" : ""}`, href: fw.nav.href("open", r.id),
-      data: { k: "row", act: "open", id: r.id, sig: [r.name, r.avatar, r.unread, r.flying, r.pinned, r.at, r.keyChanged, line].join("|") } },
+      data: { k: "row", act: "open", id: r.id, sig: [showFull, r.kind, r.name, r.avatar, r.unread, r.flying, r.pinned, r.at, r.keyChanged, line].join("|") } },
       ui.avatar(name, {}),
       el("span", { class: "ch-rtext" },
         el("span", { class: "ch-rtop" },
-          el("span", { class: "ch-rname", text: r.kind === "group" ? name : first(name) }),
+          el("span", { class: "ch-rname", text: r.kind === "group" || showFull ? name : first(name) }),
           r.pinned ? el("span", { class: "ch-pin", text: "Pinned" }) : null,
           el("time", { class: "ch-rtime", data: { tick: `list:${r.at || 0}` }, text: listTime(r.at) })),
         el("span", { class: "ch-rbot" },
@@ -154,11 +166,36 @@ function build(sec, ctx) {
     patchList(air.querySelector(".ch-airs"), [...a].sort((x, y) => x.landsAt - y.landsAt), (x) => `a:${x.id}`, airEl);
   };
   const drawRows = () => {
-    const rows = [...(store.get("rows") || [])].sort(byPinAt);
-    patchList(box, rows, (r) => `r:${r.id}`, rowEl);
+    const all = [...(store.get("rows") || [])].sort(byPinAt);
+    const rows = all.filter(include);
+    const short = new Set(), duplicates = new Set();
+    for (const r of all) if (r.kind!=="group") {
+      const label=first(r.name).toLocaleLowerCase();
+      if (short.has(label)) duplicates.add(label);
+      short.add(label);
+    }
+    bar.hidden=all.length<2 && filter==='all';
+    for (const [i,[key,label]] of kinds.entries()) {
+      const b=bar.children[i], count=key==='unread' ? all.filter(r=>r.unread>0).length : 0;
+      const text=label+(count?' '+(count>99?'99+':count):'');
+      if (b.textContent!==text) b.textContent=text;
+      b.setAttribute('aria-pressed',String(key===filter));
+    }
+    const focus = box.contains(box.ownerDocument.activeElement) ? box.ownerDocument.activeElement.dataset.id : null;
+    patchList(box, rows, r=>'r:'+r.id, r=>rowEl(r,duplicates.has(first(r.name).toLocaleLowerCase())));
+    if (focus && !box.contains(box.ownerDocument.activeElement)) {
+      const match = [...box.querySelectorAll('.ch-row')].find(n=>n.dataset.id===focus);
+      (match || bar.querySelector('[aria-pressed=true]'))?.focus({preventScroll:true});
+    }
     const me = store.get("me"), friends = store.get("friends");
     empty.replaceChildren();
     if (rows.length) return;
+    if (filter!=='all') {
+      const title = { unread:'All caught up', group:'No group chats yet', friend:'No direct chats yet' }[filter];
+      empty.append(el('div',{class:'ch-filter-empty'},el('p',{role:'status',text:title}),
+        ui.btn('Show all chats',{run:()=>{choose('all');(bar.hidden?box.querySelector('a'):bar.firstElementChild)?.focus()}})));
+      return;
+    }
     if (!friends || !friends.length) {
       empty.append(el("div", { class: "ch-first" },
         el("h2", { text: "Add a friend to start" }),
