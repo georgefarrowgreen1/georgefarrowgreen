@@ -950,7 +950,12 @@ function rowList() {
   const [from, to] = S.rowWin;
   return rows.map((r, i) => {
     const { _last, _g, ...row } = r;
-    if (!S.locked && i >= from && i < to) row.line = lineOf(_last, _g);
+    if (!S.locked && i >= from && i < to) {
+      row.line = lineOf(_last, _g);
+      if (r.unread && !r.keyChanged && _last && _last.from!==S.me?.id && !_last.once &&
+          !_last.recalled && !_last.vanish && !_last.flying && !_last.lost && !_last.waiting &&
+          !readable(_last.id)?.p && !readable(_last.id)?.v && !partsOf(readable(_last.id),!!_g)?.card && row.line) row.reviewId=_last.id;
+    }
     return row;
   });
 }
@@ -989,6 +994,7 @@ function msgView(chatId, m, g) {
   } else if (S.plain.get(m.id)?.bad && !hidden) v.kind = "system";
   // (a view-once photo: how many have opened it, yours (a group's, each one who has), or whether you have, theirs)
   if (v.kind === "viewonce") v.opened = mine ? (g ? (m.flock || []).filter((x) => x.viewedAt).length : m.viewedAt ? 1 : 0) : m.viewedAt ? 1 : 0;
+  if (m.vanish || m.once) v.temporary=true;
   if (m.vanish && Number.isFinite(m.readAt)) v.expires = m.readAt + m.vanish;
   if (typeof m.postmark === "string") v.postmark = m.postmark;
   return v;

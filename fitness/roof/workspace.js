@@ -47,13 +47,22 @@ export function createWorkspace(root, ctx, { current = () => true } = {}) {
     const matching = values.filter((f) => words.every((word) => `${f.name} ${f.source}`.toLowerCase().includes(word)));
     return { status: failed ? "error" : "ready", files: matching.slice(0, 100), more: matching.length > 100 };
   }
+  const describeRoute = plan => plan ? { id: plan.route.id, name: plan.route.name, metres: plan.route.metres, ascent: plan.route.ascent, provider: plan.route.provider, schedule: { day: plan.day, time: plan.time, tz: plan.tz } } : null;
+  // The account route endpoint verifies the owner even before the first
+  // visible Fitness session. Never share coordinates with the review sheet.
+  async function savedRoute() {
+    const current = () => live() && (!S.me || owned());
+    if (!current()) return null;
+    const plan = await route();
+    return current() ? describeRoute(plan) : null;
+  }
   async function snapshot() {
     if (!owned()) return unavailable();
     let plan = null, routeError = null;
     try { plan = await route(); } catch (error) { routeError = error.message; }
     if (!owned()) return unavailable();
     const { workout: w, activity: a, measured: m, sum: s } = session(), day = dayStamp(c.TODAY), scheduled = timeOn(day);
-    const routeInfo = plan ? { id: plan.route.id, name: plan.route.name, metres: plan.route.metres, ascent: plan.route.ascent, provider: plan.route.provider, schedule: { day: plan.day, time: plan.time, tz: plan.tz } } : null;
+    const routeInfo = describeRoute(plan);
     const files = plan ? [fileRef(plan.route)] : [], wx = S.wx?.d;
     const best = w && ["ride", "run"].includes(w.sport) && wx?.hours?.length ? c.BT.bestWindow(wx, { secs: m.secs, sport: w.sport === "run" ? "run" : "ride" }) : null;
     const ride = w || a || scheduled ? { id: `fitness:ride:${day}`, day, title: a?.name || w?.name || "Scheduled ride", sport: a?.sport || w?.sport || scheduled?.sport || "ride", workoutId: w?.id || null, activityId: a?.id || null,
@@ -197,7 +206,7 @@ export function createWorkspace(root, ctx, { current = () => true } = {}) {
     for(const a of(S.acts||[]).filter(a=>String(a.name||'').toLowerCase().includes(q)).slice(0,4))if(/^[\w-]{1,40}$/.test(a.id||''))entries.push({title:a.name,sub:'Activity',path:'/fitness/#act='+a.id});
     const plan=await route();if(!live()||!asking())return {status:'error',entries:[]};if(plan?.route&&String(plan.route.name).toLowerCase().includes(q))entries.unshift({title:plan.route.name,sub:'Saved route',intent:'view-route',objectId:plan.route.id});return {status:'ready',entries};
   }
-  const off = api.provide({ snapshot, run, files,search }), stops = c.EVENTS.map((event) => c.on(event, changed));
+  const off = api.provide({ snapshot, run, files, search, savedRoute }), stops = c.EVENTS.map((event) => c.on(event, changed));
   function destroy() {
     if (dead) return;
     dead = true; linked = null; fileGate?.close(); fileGate = null; off(); for (const stop of stops) stop();

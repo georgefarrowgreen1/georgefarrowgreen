@@ -27,8 +27,8 @@ import { dur, dist } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "4.0.0";
-export const NEWS = "Compare rides and track power in Progress.";
+export const BUILD = "4.1.1";
+export const NEWS = "Plan rides in Hive.";
 export const SECTIONS = [["today", "Today"], ["training", "Training"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
@@ -146,7 +146,7 @@ export async function mount(root, fw) {
     files = [...(files || [])];
     if (!files.length) return;
     // (picked or dropped before the account's in: said, not lost without a word)
-    if (!S.me) { fw.toast(S.error && !S.loading ? "Fitness didn’t open, so those files weren’t read. Try again, then add them." : "Fitness is still opening. Add your files in a moment."); return; }
+    if (!S.me) { fw.toast(S.error && !S.loading ? "Reopen Fitness to add your files." : "Add files once Fitness opens."); return; }
     const owner = S.me.id;
     batches++;
     fw.toast(`Reading ${files.length === 1 ? "1 file" : `${files.length} files`}…`);

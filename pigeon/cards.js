@@ -263,7 +263,8 @@ export function readShareHash(hash) {
 const ING = { ride: "Riding", run: "Running", swim: "Swimming", walk: "Walking", row: "Rowing", strength: "Training" };
 export function cardWords(card) {
   try {
-    const s = card?.snap || {};
+    const s = card?.snap;
+    if (!s || (card.kind === "weather" && !s.place)) return "";
     const mates = Array.isArray(s.with) && s.with.length ? andList(s.with) : "";
     let w = "";
     if (card?.kind === "weather") {

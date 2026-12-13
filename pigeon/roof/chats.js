@@ -26,8 +26,8 @@ import { view as lockView, watch as lockWatch } from "./lock.js";
 import { readShareHash } from "../cards.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.18.1";
-export const NEWS = "Filter conversations by unread, direct messages or groups.";
+export const BUILD = "2.19.1";
+export const NEWS = "Review selected messages and unread previews with Hive Local.";
 export const PROTOCOL = 1;
 export const SECTIONS = [["chats", "Chats"], ["friends", "Friends"]];
 

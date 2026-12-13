@@ -452,6 +452,16 @@ export function holdItems(ctx, target = {}) {
   const x = msgId ? k.msgOf(msgId) : null, m = x?.m;
   if (kind === "msg") {
     const items = [{ label: "Reply", act: "reply", run: on("reply", msgId) }];
+    const eligible=value=>value?.kind==='text' && value.text && !value.temporary && !value.recalled && !value.expires &&
+      !value.flight?.flying && !value.flight?.lost && k.get('state')?.state==='ready';
+    const local=k.fw.workspace?.local;
+    if (local?.enabled() && eligible(m) && x.chat.id===chatId) items.push({
+      label:'Review with Hive Local',act:'local-review',run:()=>local.review({
+        single:true,insert:target.insert,
+        rows:[{id:chatId,item:msgId,title:m.from==='me'?'You':k.person(m.from==='them'?chatId:m.from)?.name||'Message',text:m.text}],
+        current:()=>{const next=k.msgOf(msgId);return next?.chat.id===chatId && eligible(next.m) && next.m.text===m.text}
+      })
+    });
     if(k.fw.workspace?.actions?.capture&&m&&!m.recalled&&!m.expires&&m.kind!=="viewonce"&&!m.flight?.flying&&!m.flight?.lost)items.push({label:"Remind me",act:"remind",run:()=>k.fw.workspace.actions.capture({id:chatId,item:msgId})});
     if (m?.text && !m.recalled) items.push({ label: "Copy", act: "copy", run: () => navigator.clipboard?.writeText(m.text).then(() => k.fw.toast("Copied."), () => {}) });
     if (m?.card) items.push({ label: "Send to a Friend", act: "cardfwd", run: () => k.fw.lazy((q) => import("./send.js" + q)).then((S) => S.openSend(k.fw, k.svc, { card: m.card, words: m.card.say || "" })) });

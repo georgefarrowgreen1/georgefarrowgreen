@@ -183,6 +183,7 @@ test('the header’s row 1 is the shared block’s own skeleton (IFL.headerHtml,
 // optional scripts have their own served-size budget in roofworkspace.test.mjs.
 const OPTIONAL_WORKSPACE = new Set([...OS_CORE_JS, ...OS_RETIRED_JS]);
 const DEFERRED_SHELL = new Map([
+  ['search-intent.js', 1.25 * 1024], // Only fetched with the first typed search
   ['search-render.js', 2 * 1024],
   ['connectors.js', 2.5 * 1024],
   ['modules.js', 3 * 1024],

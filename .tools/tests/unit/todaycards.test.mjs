@@ -325,6 +325,9 @@ test("Dated Fitness reads tomorrow independently of today's workout and honours 
   assert.equal(tomorrow.windows,undefined);
   assert.equal((await lookup("2026-11-03","wrong-user")).state,"empty");
   assert.equal((await lookup("2026-11-04")).state,"empty");
+  snapRow("dated-week",week("2026-11-02",Array(8).fill(TEMPO)));
+  assert.equal((await lookup("2026-11-08","dated-week")).session.name,TEMPO.name);
+  assert.equal((await lookup("2026-11-09","dated-week")).state,"empty");
   snapRow("dated-old",week("2026-11-02",[TEMPO]),{at:MON-9*DAY});
   assert.equal((await lookup("2026-11-02","dated-old")).state,"empty");
 });
