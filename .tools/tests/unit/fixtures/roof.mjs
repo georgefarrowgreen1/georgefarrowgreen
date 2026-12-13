@@ -54,6 +54,7 @@ export const HIVE_LAZY = Object.freeze([
   ...(hasFollowThrough ? ['/hive/roof/follow-through.js'] : []),
   ...(hasLocalAppReads ? ['/hive/roof/local-answers.js', '/hive/roof/local-tool.js']
     : hiveMajor >= 4 ? ['/hive/roof/local-tool.js', ...localDependencies] : []),
+  ...(hiveMajor > 4 || hiveMajor === 4 && hiveFeature >= 3 ? ['/hive/roof/day-insights.js'] : []),
 ]);
 export const HIVE_RIDE_PRIVATE = Object.freeze(['', '/preview','/confirm','/stop','/keep','/review'].map(suffix => '/hive/api/ride-watch' + suffix));
 

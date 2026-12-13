@@ -82,3 +82,13 @@ test('note picker references search titles and return only owner-scoped metadata
  assert.deepEqual((await list('Remember this')).value.records,[]);
  assert.deepEqual((await list('tyres')).value.records,[]);
 });
+
+test('People references return only the signed-in owner’s display titles and identifiers',async()=>{
+ const a=await owner(),b=await owner();
+ await save(a,'people',{...person(),title:'Local contact'});
+ await save(b,'people',{...person(),title:'Other contact'});
+ const result=await api(a,'POST','list',{kind:'people',projection:'reference',limit:6});
+ assert.equal(result.status,200);
+ assert.deepEqual(result.value.records.map(row=>row.title),['Local contact']);
+ assert.deepEqual(Object.keys(result.value.records[0]).sort(),['id','kind','title','updatedAt']);
+});

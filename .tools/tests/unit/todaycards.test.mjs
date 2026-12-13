@@ -19,7 +19,7 @@ import { timesReady } from "../../../functions/_fittimes.js";
 import { timesFor } from "../../../functions/_times.js";
 import { cardsFor, localDay, shareCut, couldnt, withDeadline, Quiet, CARD_KEYS, DAY_LIMIT_MS } from "../../../functions/_todaycards.js";
 import { weatherCard, skyFor, heaviestOf } from "../../../functions/_todaywx.js";
-import { fitnessCard, REST_SHARE } from "../../../functions/_todayfit.js";
+import { fitnessCard, REST_SHARE, fitnessForDate, trainingWindows, trainingTrend } from "../../../functions/_todayfit.js";
 import { marketsCard } from "../../../functions/_todaymkt.js";
 import { forecast as omForecast } from "../mocks/wxappdata.mjs";
 import { unpackCard, normCard } from "../../../pigeon/cards.js";
@@ -314,6 +314,36 @@ const snapRow = (id, days, { at = MON - 12 * H, tz = "Europe/London", units = "m
 const TEMPO = { state: "session", id: "rh:tempo:60", sport: "ride", name: "Tempo 2 × 15", kind: "Tempo", secs: 3600, tss: 62, hard: true, why: "Fresh after Sunday’s rest: a good day for some tempo.",
   steps: [[600, 0.5, 0.75], [900, 0.88, 0.88], [300, 0.55, 0.55], [900, 0.88, 0.88], [900, 0.6, 0.45]] };
 const week = (from, list) => Object.fromEntries(list.map((d, i) => [new Date(Date.parse(from) + i * DAY).toISOString().slice(0, 10), d]));
+
+test("Dated Fitness reads tomorrow independently of today's workout and honours the weather switch", async () => {
+  snapRow("dated",week("2026-11-02",[TEMPO,{...TEMPO,name:"Long ride",secs:7200}]));
+  const lookup = (date,id="dated")=>fitnessForDate(env,{id},{date,t:MON,weather:false});
+  const today=await lookup("2026-11-02"), tomorrow=await lookup("2026-11-03");
+  assert.equal(today.session.name,TEMPO.name);
+  assert.equal(tomorrow.session.name,"Long ride");
+  assert.equal(tomorrow.session.secs,7200);
+  assert.equal(tomorrow.windows,undefined);
+  assert.equal((await lookup("2026-11-03","wrong-user")).state,"empty");
+  assert.equal((await lookup("2026-11-04")).state,"empty");
+  snapRow("dated-old",week("2026-11-02",[TEMPO]),{at:MON-9*DAY});
+  assert.equal((await lookup("2026-11-02","dated-old")).state,"empty");
+});
+
+test("Training uses contiguous daylight, the real duration and a bounded load trend", () => {
+  const start=Date.UTC(2026,10,2,8), day={start,end:start+5*H};
+  const hours=Array.from({length:5},(_,i)=>({day:true,t:start+i*H,wind:8,pop:5,temp:18}));
+  const picks = () => trainingWindows({hours},{sport:"ride",secs:5400},day,start);
+  const slots = picks();
+  assert.equal(slots.length,4);
+  assert.ok(slots.every(s=>s.end-s.start===90*60*1000 && s.end<=day.end));
+  hours[1].day=false;
+  assert.deepEqual(picks().map(s=>s.start),[start+2*H,start+3*H]);
+  hours[3].wind=null;
+  assert.deepEqual(picks(),[]);
+  assert.equal(trainingTrend([],MON),null);
+  const acts=[0,1,2,3].map(i=>({start:MON-i*DAY,tss:170}));
+  assert.deepEqual(trainingTrend(acts,MON),{high:true,rising:true});
+});
 
 test("Fitness: no snapshot, or one over 8 days old, is the card saying to open Fitness", async () => {
   assert.deepEqual(await fitnessCard(env, { id: "fx0" }, ctxAt(MON)), EMPTY.cards.fitness);

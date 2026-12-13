@@ -50,7 +50,7 @@ import { devicesOf as weatherDevices } from "./_wxpush.js";
 import { morningOf } from "./_fitpush.js";
 import { adminOf } from "./api/pigeon/[[path]].js";
 import { actTake, actUndo, rulesGet, rulesPut } from "./_todayacts.js";
-import { planChange } from "./_todayfit.js";
+import { planChange, fitnessForDate } from "./_todayfit.js";
 import { notifyGet, notifyPatch } from "./_todaynotify.js";
 import { deviceAdd, deviceDrop, devicesList, devicesStop, dropEverywhere } from "./_devices.js";
 import { mailHide, mailUnhide } from "./_todaymail.js";
@@ -269,6 +269,13 @@ export const TODAY_ROUTES = {
     await pace(env, "today:" + u.id, 600, 3600e3);
     const asked = String(q.get("only") || "").split(",").filter((k) => CARD_KEYS.includes(k)), only = asked.length ? [...new Set(asked)] : null;
     const row = await todayPrefs(env, u.id), envW = withWait(env, waitUntil), t = momentOf(request, env), v = q.get("v") === "2" ? 2 : 1;
+    if (q.get("only") === "fitness" && q.has("date")) {
+      const date = q.get("date");
+      if (!/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) || Math.abs(Date.parse(date)-t)>2*864e5)
+        throw new HttpError(400,"Choose today or tomorrow.");
+      const fitness = await fitnessForDate(envW,u,{date,t,request,weather:q.get("weather") !== "off"});
+      return json({at:t,cards:{fitness}});
+    }
     if (only) return json(await cardsFor(envW, u, { only, t, request, tz: morningTz(u, row), links: todayLinks(env, request) }));
     const answer = (v === 2 && await takeCards(u, row, request, t)) || await freshCards(envW, u, row, request, t, { v });
     const cardRev = q.get("cardRev");
