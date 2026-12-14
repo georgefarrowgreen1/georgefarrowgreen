@@ -118,3 +118,17 @@ export const dateShort = (t) => { const d = new Date(t); return `${d.getDate()} 
 export const timeOf = (t) => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 export const plural = (n, one, many = one + "s") => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
 export const pct = (x) => `${Math.round(x * 100)}%`;
+
+// Personal views stay addressable, even though they share a single main destination.
+export const YOU_PAGES = [["progress", "Progress"], ["activities", "Activities"], ["today", "Today"], ["training", "Training"]];
+export const inYou = id => YOU_PAGES.some(([key]) => key === id);
+export function youTabs(active, open) {
+  return h("nav.fx-personal", { "aria-label": "You" }, YOU_PAGES.map(([id, label]) =>
+    h("button", { type: "button", "data-personal": id, "aria-current": active === id ? "page" : null, text: label,
+      onclick: (event) => {
+        const host = event.currentTarget.closest(".screen")?.parentElement || event.currentTarget.parentElement.parentElement;
+        if (id === active) return;
+        open(id);
+        requestAnimationFrame(() => host.querySelector('.fx-personal [data-personal="' + id + '"]')?.focus({ preventScroll:true }));
+      } })));
+}

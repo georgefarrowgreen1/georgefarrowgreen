@@ -2,7 +2,7 @@
 // ≤ 4096 bytes raw, no imports (roofcontract). files = fitness.js's static graph + REGISTRY css; lazy = the lazy views'
 // closure less files less NET (map, share, formats, fit, reader: never kept).
 export const CONNECTOR = 1;
-const SECTIONS = [["today", "Today"], ["training", "Training"], ["activities", "Activities"], ["social", "Social"], ["routes", "Routes"], ["progress", "Progress"]];
+const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 const ENTRIES = [["Fitness Settings", "", "settings fitness"], ["Your Numbers", "=numbers", "your numbers ftp weight heart rate zones"], ["Garmin, Strava and Apple Health", "=devices", "garmin strava apple health devices"]];
 export const connector = {
   app: "fitness",
@@ -11,21 +11,21 @@ export const connector = {
     cards: "Today’s session or the ride you’ve done",
     search: "Your activities and sessions, on this phone",
     notifications: "Your session, in the morning notification",
-    actions: "Open Today, Training, Activities, Social, Routes or Progress; send a session",
-    screens: "Today · Training · Activities · Social · Routes · Progress",
+    actions: "Open Feed, Routes or You and send a session",
+    screens: "Feed · Routes · You",
   },
   sections: SECTIONS,
-  aliases: { plan: "today", day: "today", offer: "today", settings: "today", act: "activities" },
+  aliases: { social: "feed", today: "you", training: "you", activities: "you", progress: "you", plan: "you", day: "you", offer: "you", settings: "you", act: "you" },
   files: [
     "/fitness/roof/fitness.js", "/fitness/roof/core.js", "/fitness/roof/idb.js", "/fitness/roof/fxcalc.js",
-    "/fitness/roof/connector.js", "/fitness/roof/fxui.js", "/fitness/roof/todayview.js", "/fitness/roof/x.js",
+    "/fitness/roof/connector.js", "/fitness/roof/fxui.js", "/fitness/roof/x.js",
     "/fitness/roof/offers.js",
     "/fitness/ui.js", "/fitness/workouts.js", "/fitness/load.js", "/fitness/account.js", "/fitness/rhythm.js",
     "/fitness/progress.js", "/fitness/besttime.js", "/fitness/efforts.js", "/fitness/charts.js", "/fitness/invites.js",
-    "/fitness/todaycalc.js", "/fitness/today-layout.js", "/fitness/send.js",
     "/fitness/roof/fitness.css", "/fitness/roof/fxviews.css"
   ],
   lazy: [
+    "/fitness/roof/todayview.js", "/fitness/todaycalc.js", "/fitness/today-layout.js", "/fitness/send.js",
     "/fitness/rhythm2-client.js", "/fitness/roof/rhythm2bridge.js", "/fitness/rhythm2.js", "/fitness/rhythm2-view.js",
     "/fitness/roof/today-details.js", "/fitness/roof/actsview.js", "/fitness/roof/progview.js", "/fitness/roof/planview.js", "/fitness/roof/fxsettings.js",
     "/fitness/roof/routesview.js", "/fitness/roof/route-files.js", "/fitness/roof/workspace.js", "/fitness/roof/workspace.css",

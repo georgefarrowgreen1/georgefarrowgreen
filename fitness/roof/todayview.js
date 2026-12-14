@@ -8,7 +8,7 @@ import { trainingCalendar, workoutProfile, dayAction, cancelDayReview } from "..
 // drop takes Files only); the drag's class sits on the module's screen, not the page's body.
 import * as TC from "../todaycalc.js";
 import { A, BT, C, DAY, isSet, resum, setNumber, wellByDay, nightsFrom, nightsSeries, E, G, M, P, R, S, SPORTS, TODAY, U, actsOn, addDays, card, cardW,
-  closeSheet, dayName, dayShort, dist, dur, fitnessSeries, formSaid, h, icon, keep, lightNow, load, mapCredit, measure, mondayOf, morph, myPlan, openSheet, paceFor, perSecond, plan, planStart, plannedOn, plural, redraw, rh, rhDay, rhythmOn, routeOf, row, section, sheetEl, signed,
+  closeSheet, dayName, dayShort, dist, dur, fitnessSeries, formSaid, h, height, icon, keep, lightNow, load, mapCredit, measure, mondayOf, morph, myPlan, openSheet, paceFor, perSecond, plan, planStart, plannedOn, plural, redraw, rh, rhDay, rhythmOn, routeOf, row, section, sheetEl, signed,
   sportIcon, startOfDay, sumOf, svgOf, timeOf, toast, weeks, wkById, zoneOf, store, mapsAlways, wide, signedOutHere,
   dayChanges, dayStamp, progActs, rollAvg, sessionOf, effortsOf, effortFigs, setAsk } from "./x.js";
 import { offerCards, undoToday } from "./offers.js";
@@ -20,6 +20,7 @@ export { effortsOf, effortFigs };
 // (the view's context, for the functions below as today.js had app.js's: set by view())
 let ctx = null;
 const use = (c) => { ctx = c; };
+export { use as bindToday };
 const scr = () => ctx?.fw?.screenEl || null;
 
 // ---- Today ----
@@ -99,7 +100,7 @@ function weekGrid(sel) {
     const target = {
       ondragover: (e) => { if (dragFrom == null || dragFrom === d || !ahead.has(d)) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; e.currentTarget.classList.add("drop-on"); },
       ondragleave: (e) => e.currentTarget.classList.remove("drop-on"),
-      ondrop: (e) => { if (dragFrom == null || !ahead.has(d)) return; e.preventDefault(); const from = dragFrom; dragFrom = null; dragDone(); ctx.open.move(from, d); },
+      ondrop: (e) => { if (dragFrom == null || !ahead.has(d)) return; e.preventDefault(); const from = dragFrom; dragFrom = null; dragDone(); ctx.open.move(from, null, d); },
     };
     return {...target, ...drag};
   };

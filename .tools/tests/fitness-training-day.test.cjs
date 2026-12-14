@@ -30,7 +30,7 @@ for (const [width, change] of [[390,'redraw'], [1280,'redraw'], [390,'day'], [12
     page.on('pageerror',error=>errors.push(error.message));
     await page.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');
     await page.waitForFunction(()=>window.kit?.ready);
-    await page.evaluate(()=>kit.F.nav.go('/fitness/'));
+    await page.evaluate(()=>kit.F.nav.go('/fitness/#today'));
     const hero = page.locator('[data-k=daycard]');
     await hero.getByRole('heading',{name:'Tempo 3 × 15'}).waitFor();
     const calendar = page.getByRole('navigation',{name:'Training calendar'});

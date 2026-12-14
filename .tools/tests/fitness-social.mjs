@@ -1,4 +1,4 @@
-// Run with Node 24 and Playwright. Both Fitness clients, real Social handlers,
+// Run with Node 24 and Playwright. Both Fitness clients, real Fitness + handlers,
 // a disposable SQLite account store and a second member acting independently.
 import { chromium, webkit } from "playwright";
 import { existsSync } from "node:fs";
@@ -15,6 +15,7 @@ async function exercise(engine, hub, width, theme) {
   const name = [engine.name(), hub ? "hub" : "standalone", width, theme].join("-");
   const { env, run, sql } = await fixture(b);
   await run(a, "enable");
+  sql.prepare("UPDATE fx_acts SET start=? WHERE user_id=?").run(Date.now() - 86400000, a);
   const maya = (await run(a)).me.id;
   const { id: club } = await run(a, "createClub", {
     name: "Norfolk Velo",
@@ -70,7 +71,20 @@ async function exercise(engine, hub, width, theme) {
         ? r.fulfill({ path })
         : r.fulfill({ status: 404, body: "missing" });
     });
-  await routeFitness(ctx, base, { me: { ...meAnswer(), name: "Alex Jones", id: b, handle: "alex" } });
+  if (process.env.SOCIAL_MINIFIED) {
+    const prefix = base + (hub ? "/fitness/" : "/");
+    await ctx.route(prefix + "**", r => {
+      const path = new URL(r.request().url()).pathname;
+      const file = hub ? path.slice("/fitness/".length) : path.slice(1);
+      const built = new URL("../../min/fitness/" + file, import.meta.url).pathname;
+      if (!/^[a-z0-9/-]+\.(?:js|css)$/i.test(file) || !existsSync(built)) return r.fallback();
+      return r.fulfill({ path: built });
+    });
+  }
+  const account = meAnswer();
+  const recording = sql.prepare("SELECT id, start, sport, name, sum FROM fx_acts WHERE user_id=?").get(b);
+  account.acts.unshift({ ...recording, sum: JSON.parse(recording.sum), type:"fit", file:"morning.fit", device:"Garmin Edge 840" });
+  await routeFitness(ctx, base, { me: { ...account, name: "Alex Jones", id: b, handle: "alex" } });
   await ctx.route(base + "/api/session", (r) =>
     r.fulfill({ json: { signedIn: true, user: { id: b, name: "Alex Jones" } } }),
   );
@@ -99,9 +113,11 @@ async function exercise(engine, hub, width, theme) {
       errors.push(m.text().slice(0, 130));
   });
   const shot = async (key) => {
-    if (OUT) {
-      await p.waitForTimeout(260);
-      await p.screenshot({ path: OUT + "/" + name + "-" + key + ".png" });
+    // Playwright injects an inline animation-sync stylesheet for WebKit screenshots.
+    // Capture the strict InFlite shell with Chromium so WebKit can run it without that injection.
+    if (OUT && !(engine === webkit && hub)) {
+      await p.waitForTimeout(key === "feed" ? 3500 : 260);
+      await p.screenshot({ caret:"initial", path: OUT + "/" + name + "-" + key + ".png" });
     }
   };
   const done = async () => {
@@ -130,13 +146,43 @@ async function exercise(engine, hub, width, theme) {
     if (hub) {
       await p.goto(KIT + "/?module=/fitness/roof/fitness.js&apps=weather,fitness");
       await p.waitForFunction(() => !!window.kit?.ready);
-      await p.evaluate(() => window.kit.F.nav.go("/fitness/#social"));
-    } else await p.goto(base + "/#social");
-    await p.locator('[data-do="enable"]').waitFor();
+      await p.evaluate(() => window.kit.F.nav.go("/fitness/"));
+    } else await p.goto(base + "/");
+    const feed = p.getByRole("region", { name: "Activity feed" });
+    const tabs = p.locator(hub ? '#hd [role="tab"]' : '.tabbar button.tab:not(.side-only)');
+    const primary = (i) => tabs.nth(i).click();
+    await feed.locator('[data-recording="alex-act"]').waitFor();
+    assert.deepEqual(await tabs.evaluateAll(nodes => nodes.map(n => n.title || n.textContent.trim())), ["Feed","Routes","You"]);
+    assert.equal((await run(b)).me, null);
+    await noOverflow();
+    await shot("private");
+    await primary(2);
+    await p.locator('.fx-personal [data-personal=progress][aria-current]').waitFor();
+    const screen = id => p.locator(hub ? ".fx-sec[data-sec=" + id + "]:not([hidden]) > *" : ".t-" + id + ":visible");
+    await screen("progress").first().waitFor();
+    await shot("you");
+    for (const section of ["activities","training","today"]) {
+      await p.locator('.fx-personal [data-personal="' + section + '"]').click();
+      await p.locator('.fx-personal [data-personal="' + section + '"][aria-current]').waitFor();
+      await screen(section).first().waitFor();
+      assert.equal(new URL(p.url()).hash, "#" + section);
+      await noOverflow();
+      if (section === "activities") {
+        await p.locator(hub ? '[data-k=act][data-id=alex-act]' : '.t-activities').getByText(/Morning lanes/).first().waitFor();
+        await shot("activities");
+      }
+      if (section === "today") {
+        const metrics = p.locator(".session.done .training-metrics:visible").first();
+        await metrics.waitFor();
+        assert.match(await metrics.textContent(), /Ascent268/);
+      }
+    }
+    await primary(0);
+    await click("joinPlus");
     await noOverflow();
     await shot("welcome");
+    assert.equal(await p.locator('[data-do="enable"]').innerText(), "Join Fitness +");
     await click("enable");
-    await click("search");
     await click("profile " + maya);
     await click("follow " + maya);
     const alex = (await run(b)).me.id;
@@ -170,7 +216,9 @@ async function exercise(engine, hub, width, theme) {
     await click("undo");
     assert.equal((await run(a, "thread", { id: event, event: true })).messages.length, 1);
     await click("close");
-    await click("tab following");
+    await click("tab feed");
+    await feed.locator('[data-post="' + post + '"]').waitFor();
+    assert.equal(await feed.locator(".postSource").first().innerText(), "Norfolk Velo");
     await click("heart " + post);
     await click("save " + post);
     assert.equal((await run(b, "saved")).posts[0].id, post);
@@ -188,6 +236,7 @@ async function exercise(engine, hub, width, theme) {
     await click("preview");
     await shot("preview");
     await click("post");
+    assert.equal(await feed.locator('[data-recording="alex-act"]').count(), 0);
     const own = (await run(b)).posts.find((x) => x.author.id === alex);
     assert(own.photo && own.shape);
     assert.equal(own.scope, "friends");
@@ -198,9 +247,29 @@ async function exercise(engine, hub, width, theme) {
     );
     await noOverflow();
     await shot("feed");
+    if (OUT && hub && engine === chromium) {
+      await p.setViewportSize({ width, height: 1370 });
+      await shot("timeline");
+      await p.setViewportSize({ width, height: 844 });
+    }
+    assert.deepEqual(await feed.locator("article[data-post]").evaluateAll(els => els.map(el => el.dataset.post)), [own.id, post]);
+    await click("filter");
+    await p.getByRole("radio", { name: "Friends", exact:true }).check();
+    await p.getByRole("radio", { name: "Rides" }).check();
+    await noOverflow();
+    await shot("filters");
+    await click("applyFeed");
+    await feed.locator('[data-do="clearFeed"].applied').waitFor();
+    assert.deepEqual(await feed.locator("article[data-post]").evaluateAll(els => els.map(el => el.dataset.post)), [post]);
+    await click("reloadFeed");
+    await p.locator("[data-context].refreshing").waitFor({state:"detached"});
+    await click("clearFeed");
+    await feed.locator('[data-post="' + own.id + '"]').waitFor();
     await click("more " + own.id);
     await click("onlyMe " + own.id);
-    assert.equal((await run(b)).posts.find((x) => x.id === own.id).scope, "private");
+    assert.equal(await feed.locator('[data-post="' + own.id + '"]').count(), 0);
+    assert.equal(await feed.locator('[data-recording="alex-act"]').count(), 1);
+    assert.equal((await run(b, "feed", { person: alex })).posts.find((x) => x.id === own.id).scope, "private");
     await click("tab clubs");
     await click("newClub");
     await p.locator("#clubForm [name=name]").fill("City Striders");
@@ -223,18 +292,43 @@ async function exercise(engine, hub, width, theme) {
     await click("cancel " + planned.id);
     await click("doCancel " + planned.id);
     assert.equal((await run(a)).events.length, 1);
-    if (hub) await p.evaluate(() => window.kit.F.nav.go("/fitness/#routes"));
-    else
-      await p
-        .getByRole("button", { name: /^Routes/ })
-        .first()
-        .click();
-    await p.getByRole("button", { name: "Saved social routes" }).click();
+    await primary(1);
+    const saved = p.getByRole("button", { name: "Saved Fitness + routes" });
+    await saved.waitFor();
+    await p.getByRole("button", { name: "Find a loop", exact: true }).click();
+    await noOverflow();
+    await shot("routes");
+    await saved.click();
     await p.locator("dialog#sheet").getByText("Back on the lanes", { exact: true }).waitFor();
     await click("close");
-    await click("tab following");
+    if (await p.locator('[data-do="tab feed"]').count()) await click("tab feed");
     await click("filter");
-    await click("filter run");
+    await p.getByRole("radio", { name: "Runs" }).check();
+    await click("applyFeed");
+    await feed.getByText("No matching activities").waitFor();
+    await feed.getByRole("button", { name: "Show feed" }).click();
+    await feed.locator('[data-post="' + post + '"]').waitFor();
+    if (engine === chromium && hub) {
+      // Later starts push the original ride onto the second page.
+      for (let i = 0; i < 40; i++) {
+        const id = i.toString(16).padStart(32, "0");
+        sql.prepare("INSERT INTO fx_acts(user_id,id,start,sport,name,type,size,sum,added) VALUES(?,?,?,?,?,?,?,?,?)")
+          .run(a, id, Date.now()-3600000, "ride", "Later ride", "fit", 10, "{}", 2);
+        sql.prepare("INSERT INTO fs_posts(owner,id,activity,title,caption,scope,plot,made,version) VALUES(?,?,?,?,?,'friends',0,?,1)")
+          .run(a, id, id, "Later ride " + i, "", Date.now());
+      }
+      await click("reloadFeed");
+      await click("morePosts");
+      const action = feed.locator('[data-do="heart ' + post + '"]');
+      await action.evaluate(btn => btn.scrollIntoView({block:"center",behavior:"instant"}));
+      await p.waitForTimeout(220);
+      assert.equal(await action.getAttribute("aria-pressed"), "true");
+      const before = (await action.boundingBox()).y;
+      await click("heart " + post);
+      assert.equal(await feed.locator("article[data-post]").count(), 41);
+      assert.equal(await action.getAttribute("aria-pressed"), "false");
+      assert(Math.abs((await action.boundingBox()).y - before) < 2);
+    }
     await noOverflow();
     assert.deepEqual(errors, []);
     console.log("PASS", name);
@@ -261,4 +355,7 @@ async function exercise(engine, hub, width, theme) {
 }
 await exercise(chromium, true, 390, "dark");
 await exercise(chromium, false, 1280, "light");
-if (!process.env.CHROMIUM_ONLY) await exercise(webkit, false, 320, "dark");
+if (!process.env.CHROMIUM_ONLY) {
+  await exercise(webkit, false, 320, "dark");
+  await exercise(webkit, true, 430, "light");
+}

@@ -6,7 +6,7 @@
 //   openSession(ctx, day)        dialog.ifl-sheet[data-sheet=session]: a day's session in full (no session: the day)
 //   openWorkout(ctx, id, day?)   [data-sheet=workout]: a workout (yours or the library's), to read, ride and send
 //   openDay(ctx, day)            [data-sheet=fx-day]: a day of Rhythm's (or a plan's): what's planned, what's done
-//   openMove(ctx, day, review?)  [data-sheet=move]: that day's session moved to another, the week shown before it's kept
+//   openMove(ctx, day, review?, target?)  [data-sheet=move]: that day's session moved to another, the week shown before it's kept
 //   openWorkouts(ctx)            [data-sheet=workouts]: yours, then the library's, by sport
 //   openRhythmSetup(ctx, step)   [data-sheet=rhythm-setup]: setting Rhythm up, or your week changed; step 0 (or none)
 //                                its first page, else a page by name (days, level, numbers, style, goal, event, preview);
@@ -15,7 +15,7 @@
 //   download(w, day?, dev?)      a workout as a .fit file named by its day: a blob through <a download> (saveFile),
 //                                then how to get it onto the device; a choice of device the first time
 // A day is the start of that day on this phone (startOfDay), as the rest of Fitness has it.
-import { weekCard, planRows, rhythmSays, headingCard, rhythmIntro, todayView } from "./todayview.js";
+import { bindToday, weekCard, planRows, rhythmSays, headingCard, rhythmIntro, todayView } from "./todayview.js";
 import {coach} from "./core.js";
 import { C, DAY, P, R, S, SPORTS, TODAY, ZONES, actsOn, addDays, card, closeSheet, dayLetter, dayShort, myPlan, dayLong, dayName, dayStamp, dur, flatten, h, icon, isSet, keep, measure, mondayOf, openSheet, pace, paceFor, pct, plannedOn, plural, pushSheet, redraw, rh, rhDay, rhythmOn, row, runSpeed, saveFile, section, sheetBack, sheetW, sportTile, startOfDay, stepLen, stepper, store, sumOf, svgOf, swimSpeed, toast, weight, wkById, workoutById, zoneOf, dist, Sheet, sheetEl, WORKOUTS, zoneBars } from "./x.js";
 import { actRow, paceOfSpeed } from "./actsview.js";
@@ -23,7 +23,7 @@ import { currentWorkoutReviewMove } from "../workout-review-schedule.js";
 
 // ---- the module's handle: the ctx the entry gave the last opener ----
 let X = null;
-const use = (ctx) => { if (ctx) X = ctx; return X; };
+const use = (ctx) => { if (ctx) { X = ctx; bindToday(ctx); } return X; };
 let fmtP = null;
 const formats = () => (fmtP ??= X.fw.lazy((q) => import("../formats.js" + (q || ""))).catch((e) => { fmtP = null; throw e; }));
 // (a pushed page of the sheet: its name on its container, [data-page=<page>])
@@ -306,7 +306,7 @@ function rhythmSetup({ first = false, at = null } = {}) {
     const start = () => {
       S.rhythm = { ...draft, start: S.rhythm?.start ?? mondayOf(TODAY), at: S.rhythm?.at ?? TODAY };
       if (S.chosen) { S.chosen = null; S.swaps = {}; keep("plan", "swaps"); }
-      keep("rhythm"); closeSheet(); toast(editing ? "Your week is saved" : "Rhythm has started"); X.fw.nav?.section?.("today"); redraw("plan");
+      keep("rhythm"); closeSheet(); toast(editing ? "Your week is saved" : "Rhythm has started"); X.fw.nav?.section?.("you", {arg:"today"}); redraw("plan");
     };
     return { title: editing ? "Your week" : "Rhythm", body: [...top("preview", editing ? "Your next seven days" : "Your first week", r.beta ? `${dur(r.weekly.minutes * 60)} weekly target. ${r.weekly.why}.` : `${R.THEMES[r.block.theme]} block${r.block.absorb ? ", a lighter week" : ""}. Each day firms up that morning, from what you’ve done and how you feel.`),
       h("div.group", {}, ds.map(rowOf)),
@@ -459,9 +459,10 @@ export { openWorkoutBy as openWorkout };
 function openDayOf(ctx, day, o) { use(ctx); openDay(dayArg(day), o); }
 export { openDayOf as openDay };
 const checkReviewMove = (move) => currentWorkoutReviewMove(move, { state: S, today: TODAY, days: rh()?.days, plannedOn, workoutById: wkById, actsOn });
-export function openMove(ctx, day, review = null) {
+export function openMove(ctx, day, review = null, target = null) {
   use(ctx); moveTo = null;
   const d = dayArg(day), owner = S.me?.id;
+  if (!review && target != null && target !== d && target > TODAY && rhDay(target)) moveTo = target;
   if (review && (d !== review.from || !checkReviewMove(review))) return toast("Your plan changed. Reopen the workout review for an updated suggestion.", true);
   if (review && sheetUp()) return push(() => moveView(d, review, owner), "move");
   return openSheet(() => moveView(d, review, owner), { sheet: "move" });

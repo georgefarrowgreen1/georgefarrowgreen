@@ -419,9 +419,8 @@ function shareView(make, { name, title, activity }) {
       await closeSheet();
       if (!owner || owner !== S.me?.id) return;
       if (ctx !== X || ctx.fw.signal?.aborted) return;
-      ctx.socialRequest = { activity: activity.id };
-      ctx.fw.nav.section("social");
-    } }, icon("person", 18), "Share in Social"),
+      ctx.openFeed({ activity: activity.id });
+    } }, icon("person", 18), "Share in Fitness +"),
     h("p.foot.social-audience", { text: "Preview your activity and choose who can see it. The picture stays separate." })
   ] : [];
   const can = (() => { try { return !!navigator.canShare?.({ files: [new File([""], "x.png", { type: "image/png" })] }); } catch (_) { return false; } })();
@@ -512,7 +511,7 @@ function upload(got, btn) {
   return keepUploads(got, btn, ({ done, failed }) => {
     if (failed.length) return;
     closeSheet();
-    if (done.length) { S.actSport = "all"; X.fw.nav?.section?.("activities"); }
+    if (done.length) { S.actSport = "all"; X.fw.nav?.section?.("you", {arg:"activities"}); }
     try { X.fw.changed?.(); } catch (_) {}
     if (done.length === 1 && !got.workouts?.length) setTimeout(() => openActNow(done[0]), 400);
   });

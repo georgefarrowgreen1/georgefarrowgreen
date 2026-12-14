@@ -104,7 +104,7 @@ img,.ico{display:block;flex-shrink:0}.symbols{position:absolute}.iconBtn,.round,
 
 
 .scroll .media{width:100%;aspect-ratio:auto}.map{object-fit:cover}.scroll{padding-bottom:max(20px,env(safe-area-inset-bottom))}.action{min-width:44px}.empty .soft{margin:6px}.rsvp .primary{min-height:40px}.clubcard .soft{font-size:13px}.clubcard .eventcontent h3{font-size:20px}.scroll .media>.map{object-fit:cover}.scroll .eventCard .eventMap{aspect-ratio:2.1;height:auto}.post .by small{flex-wrap:wrap;row-gap:1px}.scroll .eventCard .eventcontent{padding:14px}.scroll .eventCard .rsvp{flex-wrap:wrap}
-/* Fitness Social. Keep dense controls large enough to tap. */
+/* Fitness +. Keep dense controls large enough to tap. */
 :host{--tap:44px;--frost:rgb(14 15 16/.91);--panelEdge:#ffffff17;--quiet:#ffffff0a;--softshadow:0 8px 20px #080a0b21}
 :host([data-mode=light]){--frost:rgba(244,245,242,.92);--shadow:0 3px 13px rgba(40,56,23,.04),0 1px 3px #302e2005;--quiet:#283f1708;--softshadow:0 6px 16px #19230b0a;--hair:#24342123;--warn:#af2626;--dim:#5d675c}
 :host([data-mode=light]) .best,:host([data-mode=light]) .trophy{color:#884700;background:#fff1d5}
@@ -377,7 +377,6 @@ button, .checklabel{touch-action:manipulation}
 :host([data-context=app]){padding:14px 0 30px}
 :host #app{width:100%}
 :host .top{display:flex;gap:11px;margin:0 1px 13px}
-:host .top h1{font-size:clamp(25px,4vw,32px)}
 :host .headSelf{display:flex;flex:none;border-radius:50%}
 .profileName{font-weight:635;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:16px}
 .portrait{--sz:40px;color:white;font-size:14px;letter-spacing:.01em;font-weight:700}
@@ -469,4 +468,63 @@ form .checklabel{margin-top:9px;border-top:1px solid var(--hair)}
  :host .segment button{font-size:13px;gap:3px}
  :host .segment .ico{display:none}
  :host .actions{gap:7px;padding-inline:10px}
+}
+
+/* Fitness + feed */
+:host .top h1{font-size:clamp(19px,6.6cqi,32px);white-space:nowrap}
+.feedTools{display:flex;align-items:center;margin-left:auto;color:var(--sub);flex:none}
+.feedTools .on{background:var(--tint);color:var(--accent)}
+.feed .applied{align-self:flex-start;max-width:100%;color:var(--accent);background:var(--tint)}
+.postSource{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.feedTools .round{margin:0;min-width:44px}
+.posttop .by{flex:1}
+.postName{display:flex;align-items:baseline;flex-wrap:wrap;gap:1px 7px}
+.postName b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.postName time{flex:none;white-space:nowrap;font-size:12px;color:var(--sub);font-weight:470}
+.posttop .by small{flex-wrap:nowrap}
+.posttop .author{min-width:0}
+:host(.refreshing) [data-do=reloadFeed]{color:var(--accent)}
+@media (prefers-reduced-motion:no-preference){
+ :host(.refreshing) [data-do=reloadFeed] svg{animation:refreshFeed .85s linear infinite}
+ @keyframes refreshFeed{to{transform:rotate(1turn)}}
+}
+#feedForm fieldset{border:0;margin:0;padding:0}
+#feedForm fieldset+fieldset{margin-top:22px}
+#feedForm legend{padding:0;margin-bottom:10px;font-weight:640;font-size:15px}
+#feedForm fieldset>div{display:grid;gap:7px;grid-template-columns:repeat(3,minmax(0,1fr))}
+#feedForm fieldset>.sourceGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#feedForm label{position:relative;cursor:pointer}
+#feedForm input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+#feedForm span{display:grid;place-items:center;min-height:46px;background:var(--quiet);border:1px solid var(--hair);border-radius:15px;font-size:14px;font-weight:560}
+#feedForm input:checked+span{border-color:var(--accent);background:var(--tint);color:var(--accent);font-weight:680}
+#feedForm input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+#view[data-screen=filter] .textbtn{padding-inline:10px}
+@container(max-width:332px){
+ :host .top{gap:6px}
+ :host .tabs{gap:9px;padding-inline:1px}
+ .by small{gap:3px}
+}
+@media(forced-colors:active){
+ #feedForm input:checked+span{outline:2px solid Highlight}
+ #feedForm input:focus-visible+span{outline:2px dashed ButtonText}
+}
+
+.personalFeed{max-width:670px;margin-inline:auto}
+:host .personalFeed .top{margin-bottom:18px;gap:8px}
+.friends{min-height:44px;font-size:14px;padding-inline:14px}
+.privateLabel,.activityTime{display:inline-flex;align-items:center;gap:4px;color:var(--sub);font-size:12px;white-space:nowrap;font-weight:490}
+.privateLabel{flex:none}
+.personalRide .by small{flex-wrap:wrap}
+.personalRide .by b{overflow-wrap:anywhere}
+.feedChoice{color:var(--fg);font-weight:675;gap:4px}
+.feedChoice .ico{color:var(--sub)}
+#view[data-screen=joinPlus] .welcomePhoto{overflow:hidden;border-radius:18px;height:165px}
+#view[data-screen=joinPlus] .intro{margin-top:15px}
+#view[data-screen=joinPlus] .intro p{margin-top:6px;color:var(--sub);font-size:14px}
+@container(max-width:380px){
+ :host .tabs{gap:clamp(8px,3.8cqi,14px)}
+ :host .feedChoice{font-size:13px}
+ .privateLabel,.activityTime{font-size:11px}
+ .friends{padding-inline:9px;font-size:13px}
+ .personalFeed .profileName{font-size:14px}
 }

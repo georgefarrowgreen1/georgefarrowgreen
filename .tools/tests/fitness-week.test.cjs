@@ -9,7 +9,7 @@ for(const width of [320,390,1440])test(`one weekly overview shows availability, 
  await serveKit(ctx,{main:ROOT+'/',ifl:IFL+'/'});
  await ctx.route('**/api/fitness/**',r=>r.fulfill({json:{signedIn:true,id:'u-kit-0001',name:'Alex',ver:1,data:{profile:{ftp:250,weight:75,lthr:160,maxHr:185,set:['ftp']},rhythm:{...defaults,days:[270,0,0,0,0,60,270],at:Date.now()-14*86400e3},plan:null,swaps:{},workouts:[],prefs:{onboarded:true,ask:false,maps:'tap'}},acts:[],garmin:{on:false},health:{on:false},strava:{on:false},offers:[],times:[]}}));
  const p=await ctx.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));
- try{await p.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');await p.waitForFunction(()=>window.kit?.ready);await p.evaluate(()=>kit.F.nav.go('/fitness/'));
+ try{await p.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');await p.waitForFunction(()=>window.kit?.ready);await p.evaluate(()=>kit.F.nav.go('/fitness/#today'));
   const summary=p.locator('.week-overview');await summary.waitFor();assert.equal(await summary.count(),1);assert.deepEqual(await summary.locator('dt').allTextContents(),['Available','Planned','Completed']);
   assert.match((await summary.locator('dd').allTextContents())[0],/^10\s*h/);assert.match((await summary.locator('dd').allTextContents())[2],/^0/);
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);

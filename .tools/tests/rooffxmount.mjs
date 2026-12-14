@@ -1,7 +1,7 @@
 // Fitness's real module on InFlite's framework, at the kit page (One roof stage 2, §9.2 FXA): roofkit/serve.mjs at
 // http://kit.test with ?module=/fitness/roof/fitness.js&apps=weather,fitness, MAIN's fitness/ and the inflite repo's
 // today/public/ from disk, Fitness's API stood in by mocks/fitnessmock.mjs. Selectors only from roofhooks.mjs. Checked:
-//   1 the module mounts in #m-fitness, its three sections, Today first with its day card; the header: Today, a line,
+//   1 the module mounts in #m-fitness, its three sections, Today deep link with its day card; the header: You, a line,
 //     Add Files and Fitness Settings; Today's own rides waiting (the offers) on the first paint, Keep answers the
 //     account; Today's snapshot sent (POST /api/fitness/today); IndexedDB: only "fitness";
 //   2 a ride as a FIT file through Add Files: read by the reader Worker, which is gone after the batch; the read
@@ -46,7 +46,14 @@ async function phone({ width = 390, height = 844, colorScheme = 'dark', mobile =
       const add = target.addEventListener.bind(target), remove = target.removeEventListener.bind(target);
       target.addEventListener = function (type, fn, o) {
         const from = (new Error().stack || '').split('\n').slice(2).map((l) => (/(\/fitness\/[\w/.-]+\.js)/.exec(l) || [])[1]).filter(Boolean);
-        if (from.length && !(o && o.once)) live.push({ who, type, fn, cap: !!(o === true || o?.capture), from: from[0] });
+        if (from.length && !(o && o.once) && !o?.signal?.aborted) {
+          const record = { who, type, fn, cap: !!(o === true || o?.capture), from: from[0] };
+          live.push(record);
+          o?.signal?.addEventListener('abort', () => {
+            const i = live.indexOf(record);
+            if (i >= 0) live.splice(i, 1);
+          }, { once: true });
+        }
         return add(type, fn, o);
       };
       target.removeEventListener = function (type, fn, o) { const cap = !!(o === true || o?.capture), i = live.findIndex((x) => x.who === who && x.type === type && x.fn === fn && x.cap === cap); if (i >= 0) live.splice(i, 1); return remove(type, fn, o); };
@@ -72,7 +79,7 @@ const visible = (p, sel) => p.locator(sel).first().isVisible().catch(() => false
 const text = (p, sel) => p.locator(sel).first().textContent({ timeout: 3000 }).catch(() => '');
 const shot = (p, name) => p.screenshot({ path: `${OUT}/${name}.png` }).catch(() => {});
 const toasts = (p) => p.evaluate(() => [...document.querySelectorAll('.ifl-toast')].map((t) => t.textContent).join(' | ')).catch(() => '');
-async function openFitness(p, path = '/fitness/') {
+async function openFitness(p, path = '/fitness/#today') {
   await p.goto(`${KIT}/?module=${MODULE}&apps=weather,fitness`);
   await until(() => p.evaluate(() => !!window.kit?.ready), 10000);
   await p.evaluate((path) => window.kit.F.nav.go(path), path);
@@ -84,9 +91,10 @@ const offerId = meAnswer().offers[0].id;
 {
   const { p, st, seen, ctx } = await phone();
   ok(await openFitness(p), 'the module mounts in #m-fitness and Today shows its day card');
-  ok(await p.locator(`${H.M_FITNESS} ${H.FX_SEC}`).count() === 6, 'six sections: Today, Training, Activities, Social, Routes, Progress');
+  ok(await p.locator(`${H.M_FITNESS} .m-fitness > ${H.FX_SEC}`).count() === 3, 'three sections: Feed, Routes, You');
+  ok(await p.locator('.fx-personal [data-personal]').count() === 4, 'You has Progress, Activities, Today and Training');
   ok(await visible(p, `${H.M_FITNESS} ${H.fxSec('today')}`), 'Today is the one showing');
-  ok((await text(p, H.HD_TITLE)).trim() === 'Today', 'the header’s title: Today', await text(p, H.HD_TITLE));
+  ok((await text(p, H.HD_TITLE)).trim() === 'You', 'the header’s title: You', await text(p, H.HD_TITLE));
   ok(await until(async () => (await text(p, H.HD_LINE)).trim().length > 0), 'the header’s line: today’s plan', await text(p, H.HD_LINE));
   ok(await visible(p, H.hdAct('upload')) && await visible(p, H.hdAct('settings')), 'the header’s acts: Add Files and Fitness Settings');
   // (Today's own ride for tomorrow, agreed: Keep and Undo on the first paint, no lazy file asked for)
@@ -104,12 +112,12 @@ const offerId = meAnswer().offers[0].id;
   ok(!(await p.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('today:') && !/^today:(session|appearance)$/.test(k)))), 'nothing of Fitness’s under today:*');
   // sections: Activities and Progress load their own files on first show
   for (const id of ['activities', 'progress', 'today']) {
-    await p.locator(H.hdSec(id)).click();
+    await p.locator('.fx-personal [data-personal=' + id + ']').click();
     ok(await until(() => visible(p, H.fxSec(id))), `section ${id} shows`);
     // Returning to the saved scroll position uses the compact workout summary.
     // Move to the top to verify the section title in the expanded header.
     await p.evaluate(() => window.scrollTo({top:0,behavior:"instant"}));
-    ok(await until(async () => (await text(p, H.HD_TITLE)).trim() === { today: 'Today', activities: 'Activities', progress: 'Progress' }[id]), `the title follows: ${id}`);
+    ok(await until(async () => (await text(p, H.HD_TITLE)).trim() === 'You' && await p.locator('.fx-personal [aria-current]').getAttribute('data-personal') === id), `You highlights: ${id}`);
   }
   await shot(p, '1-today-390-dark');
   ok(seen.errors.length === 0, 'no page errors', seen.errors.slice(0, 3).join(' | '));
@@ -186,6 +194,7 @@ const offerId = meAnswer().offers[0].id;
   ok(await until(() => seen.workers > before, 5000), 'a file dropped on Fitness’s screen is read (the Worker made)');
   ok(await until(() => p.workers().length === 0, 6000), 'and gone again after');
   // (hidden: the page's guard goes with it; the batch's sheet (FXB's Upload, once it's in) closed first)
+  await until(() => visible(p, H.SHEET_OPEN), 3000);
   for (let i = 0; i < 3 && await visible(p, H.SHEET_OPEN); i++) {
     if (await visible(p, H.SHEET_CLOSE)) await p.locator(H.SHEET_CLOSE).first().click().catch(() => {}); else await p.keyboard.press('Escape');
     await p.waitForTimeout(500);
@@ -212,7 +221,13 @@ const offerId = meAnswer().offers[0].id;
     const w0 = seen.workers;
     await p.dragAndDrop(`${H.M_FITNESS} .gday[data-day="${from.day}"]`, `${H.M_FITNESS} .gday[data-day="${to.day}"]`).catch(() => {});
     await p.waitForTimeout(600);
-    const moved = await visible(p, H.sheet('move'));
+    const moved = await until(() => visible(p, H.sheet('move')), 5000);
+    if (moved) {
+      const preview = p.locator(H.sheet('move'));
+      ok(await preview.locator('[role=radio][aria-checked=true] b').innerText() === String(Number(to.day.slice(-2))),
+        'Move previews the drop date before confirming');
+      ok(await preview.locator('[data-k=move]').isEnabled(), 'Move awaits explicit confirmation');
+    }
     if (!stubbed('planview.js')) ok(moved, 'the drag opens Move (FXB’s planview.js)'); else note('Move isn’t here yet (FXB’s planview.js still j0’s stub): the drop went to open.move');
     ok(seen.workers === w0 && st.uploads.length === 0 && !/Reading/.test(await toasts(p)), 'never taken as an upload: no file read, nothing sent');
     ok(!(await p.locator(H.M_FITNESS).first().evaluate((el) => el.querySelector('.m-fitness')?.classList.contains('fx-drop-on') || el.querySelector('.fx-drop-on') != null)), 'and no drop highlight');
@@ -225,11 +240,11 @@ const offerId = meAnswer().offers[0].id;
   const { p, ctx, seen } = await phone({ version: '9.99' });
   await openFitness(p);
   // (a lazy file asked for: the version asked beside it, a different build: stale)
-  await p.locator(H.hdSec('activities')).click();
+  await p.locator('.fx-personal [data-personal=activities]').click();
   await until(() => visible(p, H.fxSec('activities')));
   // (F.stale is the frame's boolean (frame.js), set by fw.lazy's version ask, C7)
   ok(await until(() => p.evaluate(() => window.kit?.F?.stale === true), 6000), 'a lazy file asked for: /fitness/version says 9.99, so the page is stale');
-  await p.locator(H.hdSec('today')).click();
+  await p.locator('.fx-personal [data-personal=today]').click();
   await until(() => visible(p, H.FX_DAYCARD));
   const loads = await p.evaluate(() => sessionStorage.getItem('fx-loads'));
   const w0 = seen.workers;
@@ -244,20 +259,23 @@ const offerId = meAnswer().offers[0].id;
 {
   const { p, ctx } = await phone();
   await openFitness(p);
-  await p.locator(H.hdSec('activities')).click(); await p.waitForTimeout(400);
-  await p.locator(H.hdSec('today')).click(); await p.waitForTimeout(400);
+  await p.locator('.fx-personal [data-personal=activities]').click(); await p.waitForTimeout(400);
+  await p.locator('.fx-personal [data-personal=today]').click(); await p.waitForTimeout(400);
   const during = await p.evaluate(() => window.__fxListeners.map((x) => `${x.who}:${x.type} from ${x.from}`));
   note(`window/document listeners from /fitness/ while Today shows: ${during.length} (${[...new Set(during)].join(' | ')})`);
-  // (§4.1, S2-D4: while shown, only the drop guard (S2-D12) and Today's own while Today is drawn; none once hidden)
-  await p.locator(H.hdSec('activities')).click(); await p.waitForTimeout(400);
+  // Input handlers belong to visible screens. Ride-time and preference changes invalidate the
+  // account even while hidden, until the framework releases the module.
+  await p.locator('.fx-personal [data-personal=activities]').click(); await p.waitForTimeout(400);
   const onActs = await p.evaluate(() => window.__fxListeners.filter((x) => /\/fitness\/roof\/todayview\.js/.test(x.from)).map((x) => `${x.who}:${x.type}`));
   ok(onActs.length === 0, 'on Activities, none of Today’s window listeners is left', onActs.join(' '));
   await p.locator(H.tab ? H.tab('today') : 'nav#tabs .ifl-tab[data-tab=today]').click().catch(() => {});
   await until(() => visible(p, 'main#today'), 4000);
   await p.waitForTimeout(300);
   const hidden = await p.evaluate(() => window.__fxListeners.filter((x) => /\/fitness\/roof\//.test(x.from)).map((x) => `${x.who}:${x.type} from ${x.from}`));
-  ok(hidden.length === 0, 'with Fitness hidden (InFlite’s Today shown), no window or document listener of the module’s is left', hidden.join(' | '));
-  await p.evaluate(() => window.kit.F.nav.go('/fitness/'));
+  ok(hidden.length === 2 && hidden.some(x => x.startsWith("window:inflite:ride-time ")) &&
+    hidden.some(x => x.startsWith("window:inflite:settings-change ")),
+    'hidden Fitness keeps only its two account subscriptions and no input listeners', hidden.join(' | '));
+  await p.evaluate(() => window.kit.F.nav.go('/fitness/#today'));
   await until(() => visible(p, `${H.M_FITNESS} ${H.FX_DAYCARD}`), 8000);
   const back = await p.evaluate(() => window.__fxListeners.filter((x) => /\/fitness\/roof\/todayview\.js/.test(x.from)).length);
   ok(back > 0, 'shown again, Today listens again (a drag that ends without saying so still ends)');
