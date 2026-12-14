@@ -27,7 +27,7 @@ import { dur, dist, timeOf } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "4.2.1";
+export const BUILD = "4.2.2";
 export const NEWS = "Share activities, join clubs and plan outings in Social.";
 export const SECTIONS = [["today", "Today"], ["training", "Training"], ["activities", "Activities"], ["social", "Social"], ["routes", "Routes"], ["progress", "Progress"]];
 

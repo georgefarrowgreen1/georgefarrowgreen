@@ -1548,6 +1548,7 @@ dialog.sheet.fresh .month-bars .mbars { transform-box: fill-box; transform-origi
 .share-frame .share-img { grid-area: 1 / 1; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .share-said { text-align: center; margin-top: 10px; }
+.social-audience { text-align: center; margin: 9px auto 16px; max-width: 42ch; }
 .btn svg { vertical-align: -3px; margin-right: 8px; }
 .act-links { display: flex; gap: 18px; align-items: center; } .act-links .link svg { vertical-align: -2px; margin-right: 4px; }
 .share-year { margin-top: 18px; }
