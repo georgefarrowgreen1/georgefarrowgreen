@@ -84,7 +84,8 @@ function handle(action) {
     await pace(env, hiveRideLimitKey(owner), 120, 60000);
     if (action === 'performance') {
       const race = new URL(request.url).searchParams.get("race") === "1";
-      return privateResponse(json(await cyclingSummary(env,owner,{race})));
+      const week = new URL(request.url).searchParams.get("week") === "1";
+      return privateResponse(json(await cyclingSummary(env,owner,{race,week})));
     }
     if (action === 'read') return privateResponse(json({watch: await readRideWatch(env, owner)}));
     const input = await body(request, 4096);
