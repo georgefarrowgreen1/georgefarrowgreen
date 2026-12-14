@@ -896,3 +896,18 @@ test("a Today read returns only cards whose content changed, with an opt-in revi
   assert.equal(next.at, 6);
   assert.notEqual(next.cardRevision, first.cardRevision);
 });
+
+test("Markets only projects allocation for an explicit review with complete prices", async () => {
+  market(WEEKDAY);
+  const user={id:"mkReview"};
+  hold(user.id,"TSCO.L","Tesco",1000);
+  hold(user.id,"RR.L","Rolls-Royce",100,null,1);
+  const ctx={...ctxAt(WEEKDAY),only:["markets"]};
+  assert.equal((await marketsCard(env,user,ctx)).largest,undefined);
+  ctx.request=new Request("https://account.inflite.ai/api/today/cards?only=markets&analysis=allocation");
+  const card=await marketsCard(env,user,ctx);
+  assert.deepEqual(card.largest,{name:"Tesco",percent:82.1});
+  hold(user.id,"GONE.L","Gone Ltd",5,null,2);
+  assert.equal((await marketsCard(env,user,ctx)).largest,undefined);
+  await settle();
+});

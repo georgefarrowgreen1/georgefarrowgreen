@@ -78,7 +78,18 @@ export async function marketsCard(env, u, ctx) {
   // held apart for the day's cards, each market's hours and the holdings past their alerts)
   const shut = shutToday(held, t), hours = v2 ? hoursOf(q, held, t, shut) : [];
   const rows = v2 ? held.map((r) => ({ sym: r.symbol, name: r.name, pct: pctOf(r, t), alert: Number.isFinite(r.alert) ? r.alert : null, day: dayIn(r.x.tz || "Europe/London", t), where: whereOf(r) })) : [];
+  // Only an explicit, single-app portfolio review requests this projection.
+  // Combine lots of the same instrument. Cash remains in the denominator.
+  let largest;
+  if (!morning && ctx.only?.length===1 && ctx.request && new URL(ctx.request.url).searchParams.get("analysis")==="allocation"
+      && F.value>0 && held.length===mine.length && !held.some(r=>r.x.stale)) {
+    const weights=new Map();
+    for (const r of held) weights.set(r.symbol,(weights.get(r.symbol)||0)+r.x.price*r.qty*fx[r.x.cur]);
+    const first=[...weights].sort((a,b)=>b[1]-a[1])[0];
+    if (first) largest={name:held.find(r=>r.symbol===first[0]).name,percent:Math.round(1000*first[1]/F.value)/10};
+  }
   const card = withSend({
+    ...(largest && {largest}),
     state: "ok",
     href,
     owned: mine.length + cash.length,
