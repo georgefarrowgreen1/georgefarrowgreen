@@ -95,7 +95,12 @@ async function createAll(page, state) {
     for (const app of APPS) {
       await launchApp(page,app[0].toUpperCase()+app.slice(1));
       const root=page.locator('#m-'+app);await root.waitFor({state:'visible'});
-      if(app==='fitness')await root.locator('.week-overview').waitFor();
+      if(app==='fitness'){
+        await root.locator('.fx-sec[data-sec=feed]:not([hidden])').waitFor();
+        await page.getByRole('tab',{name:'You',exact:true}).click();
+        await page.locator('#m-fitness [data-personal=today]').click();
+        await root.locator('.week-overview').waitFor();
+      }
       if(app==='weather')await root.locator('[data-card=hourly] .chart svg').first().waitFor();
       if(app==='markets')await root.locator('.pchart path[data-draw]').waitFor();
       if(app==='chats')await root.locator('.ch-row').first().waitFor();

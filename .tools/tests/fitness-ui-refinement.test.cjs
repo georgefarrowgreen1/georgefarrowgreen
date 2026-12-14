@@ -15,7 +15,7 @@ for(const width of [320,390,1440])test(`Fitness controls, weekly availability an
  const writes = () => state.asked.filter(request => !request.startsWith('GET ')).length;
  const p=await ctx.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(15000);
  try{
-  await p.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');await p.waitForFunction(()=>window.kit?.ready);await p.evaluate(()=>kit.F.nav.go('/fitness/'));
+  await p.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');await p.waitForFunction(()=>window.kit?.ready);await p.evaluate(()=>kit.F.nav.go('/fitness/#today'));
   await p.locator('.week-overview').waitFor();
   if(width<980){
    const calendar = p.getByRole('button',{name:/Training calendar/});
