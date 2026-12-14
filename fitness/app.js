@@ -1806,8 +1806,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "4.3.0";
-const NEWS = "Fitness + opens on Feed. Activities, progress and training are in You.";
+const BUILD = "4.4.0";
+const NEWS = "Clearer route controls and updated planning tools.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

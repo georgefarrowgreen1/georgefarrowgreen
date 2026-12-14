@@ -52,7 +52,10 @@
   display: block; color: var(--text); font: 600 clamp(38px, 6vw, 54px)/1.05 var(--font-d, var(--font));
   font-variant-numeric: tabular-nums; letter-spacing: -.045em;
 }
-.tt-planner .tt-finish > .tt-sub { margin: 5px 0 16px; overflow-wrap: anywhere; }
+.tt-planner .tt-finish-course { display:grid; grid-template-columns:minmax(0,1fr) clamp(64px,18cqi,130px); gap:8px; align-items:center; margin:6px 0 12px; }
+.tt-planner .tt-finish-course .f4-course { color:var(--journal-accent); background:transparent; }
+.tt-planner .tt-finish-course .tt-sub { margin:5px 0 0; overflow-wrap:anywhere; }
+.tt-planner .tt-course .tt-feedback { margin-top:12px; }
 .tt-planner .tt-stats { display: flex; flex-wrap: wrap; gap: 12px 30px; margin: 0; }
 .tt-planner .tt-stats dt, .tt-planner .tt-axis { color: var(--text-2); font-size: 13px; }
 .tt-planner .tt-stats dd { margin: 2px 0 0; color: var(--text); font: 600 20px/1.2 var(--font-d, var(--font)); }
@@ -134,3 +137,123 @@
 .tt-planner .tt-disclosure > summary { min-height: 44px; align-content: center; }
 .tt-planner .tt-field:focus-within { color: var(--text); }
 @media (hover:hover) { .tt-planner .tt-table tbody tr:hover { background: color-mix(in srgb,var(--tint) 12%,transparent); } }
+
+/* Race Centre */
+.tt-planner .tt-course {
+  position:relative;
+  overflow:hidden;
+  background:linear-gradient(115deg,var(--journal-paper) 20%,var(--journal-wash));
+}
+.tt-planner .tt-course-row { flex-wrap:nowrap; gap:6px; }
+.tt-planner .tt-eyebrow {
+  display:flex; align-items:center; gap:7px; color:var(--journal-accent);
+  font:680 14px/1.35 var(--font); margin-bottom:10px;
+}
+.tt-planner .tt-route-name {
+  margin:0; font:680 clamp(22px,6cqi,32px)/1.12 var(--font-d,var(--font));
+  letter-spacing:-.035em;
+}
+.tt-planner .tt-course-name .tt-sub { margin-top:8px; max-width:35ch; }
+.tt-planner .tt-course:not(.tt-selected) .tt-course-name { z-index:1; flex:0 1 65%; }
+.tt-planner .tt-art { width:28%; max-width:140px; color:var(--journal-accent); }
+.tt-planner .tt-art .f4-course { background:transparent; }
+.tt-planner .tt-course:not(.tt-selected) .tt-art {
+  position:absolute; right:-7%; top:0; height:100%; width:52%; max-width:380px;
+  mask-image:linear-gradient(to right,transparent 14%,#000 65%); pointer-events:none;
+}
+.tt-planner .tt-art > svg { width:100%; height:100%; }
+.tt-planner .tt-course-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:18px; position:relative; }
+.tt-planner .tt-course-actions .pill, .tt-planner .tt-finish-heading button { min-height:44px; margin:0; font-size:14px; }
+.tt-planner .tt-course-actions .tt-upload { background:var(--tint); color:var(--on-tint,light-dark(white,#141414)); border:0; font-weight:650; }
+.tt-planner .tt-course-actions .tt-upload svg { color:inherit; }
+.tt-planner .tt-tools > .k { margin:0; }
+.tt-planner .tt-tools > details { margin:0; }
+.tt-planner .tt-tools > details:first-of-type { border:0; margin-top:5px; }
+.tt-planner .tt-disclosure > summary {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  padding:14px 0; cursor:pointer; list-style:none; font-size:15px;
+}
+.tt-planner .tt-disclosure > summary::-webkit-details-marker { display:none; }
+.tt-planner .tt-disclosure > summary::after {
+  content:""; width:7px; height:7px; flex:none; margin-right:6px;
+  border-right:2px solid var(--text-2); border-bottom:2px solid var(--text-2); transform:rotate(45deg);
+}
+.tt-planner .tt-disclosure[open] > summary::after { transform:rotate(225deg); }
+.tt-planner .tt-setup :is(.tt-aerodynamics,.tt-wind-setup) { padding:12px 0 0; border:0; border-top:1px solid var(--line); background:none; border-radius:0; }
+.tt-planner .tt-setup :is(.tt-aerodynamics,.tt-wind-setup) legend { float:left; margin-bottom:9px; }
+.tt-planner .tt-drag-area { gap:4px 10px; }
+.tt-planner .tt-setup .tt-wind-setup { display:grid; margin-top:0; }
+.tt-planner .tt-wind-setup .tt-field:has([type=datetime-local]) { grid-column:1/-1; }
+.tt-planner .tt-field .tt-input { min-width:0; }
+.tt-planner .tt-field > input.field { width:100%; min-width:0; min-height:46px; padding:0 10px; font-size:16px; }
+.tt-planner .tt-wind-setup .tt-fields { grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); }
+.tt-planner .tt-form > .btn { min-height:48px; }
+.tt-planner .tt-finish-heading, .tt-planner .tt-location, .tt-planner .tt-delta { margin:12px 0 0; font-size:14px; color:var(--text-2); }
+.tt-planner .tt-delta strong { color:var(--text); }
+.tt-planner .tt-goal {
+  display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;
+}
+.tt-planner .tt-finish-heading .k { margin:0; }
+.tt-planner :is(.tt-finish-heading,.tt-route-name,.tt-tools details,.f4-races) {
+  scroll-margin-block-start:calc(var(--hd-h,108px) + 20px);
+}
+.tt-planner .tt-goal { margin-top:14px; font-size:14px; }
+.tt-planner .tt-goal span,.tt-planner .tt-location span,.tt-planner .tt-values span { color:var(--text-2); }
+.tt-planner .tt-track { position:relative; margin:10px 0 0; padding:0 10px 12px; }
+.tt-planner .tt-track svg { margin:0; height:clamp(58px,13cqi,96px); }
+.tt-planner .tt-scrub {
+  display:block; position:absolute; inset:0; width:100%; height:100%; padding:0; margin:0;
+  background:transparent; appearance:none; -webkit-appearance:none; cursor:ew-resize; touch-action:pan-y;
+  border:0; box-shadow:none; border-radius:5px;
+}
+.tt-planner .tt-scrub::-webkit-slider-runnable-track { height:100%; background:none; }
+.tt-planner .tt-scrub::-moz-range-track { height:100%; background:none; }
+.tt-planner .tt-scrub::-webkit-slider-thumb {
+  appearance:none; width:20px; height:100%;
+  background:radial-gradient(circle at 50% calc(100% - 9px),var(--tint) 6px,var(--journal-paper) 6px 8px,transparent 8px),
+    linear-gradient(var(--text),var(--text)) center / 2px 100% no-repeat;
+}
+.tt-planner .tt-scrub::-moz-range-thumb {
+  width:20px; height:100%; border:0; border-radius:0;
+  background:radial-gradient(circle at 50% calc(100% - 9px),var(--tint) 6px,var(--journal-paper) 6px 8px,transparent 8px),
+    linear-gradient(var(--text),var(--text)) center / 2px 100% no-repeat;
+}
+.tt-planner .tt-axis { gap:4px; padding:0; border-color:var(--journal-rule); }
+.tt-planner .tt-axis button {
+  color:var(--journal-accent); background:none; border:0; font:600 13px/1.2 var(--font); padding:0 2px; min-height:44px; border-radius:10px;
+}
+.tt-planner .tt-spot {
+  padding:12px; font-variant-numeric:tabular-nums; font-size:14px; background:var(--journal-raised); border-radius:16px;
+}
+.tt-planner .tt-values { display:grid; grid-template-columns:1fr 1.4fr 1fr; margin-top:10px; gap:6px; }
+.tt-planner .tt-values b { display:block; font-size:clamp(14px,4cqi,19px); }
+.tt-planner .tt-values span,.tt-planner .tt-spot small { font-size:13px; }
+.tt-planner .tt-spot small:not(:empty) { display:block; margin-top:10px; }
+.tt-planner .tt-values > div:last-child { text-align:right; }
+.tt-planner .f4-races > h2 { margin:0; font-size:20px; letter-spacing:-.03em; }
+.tt-planner .f4-races > select { margin-top:12px; }
+.tt-planner .f4-actions > :empty { display:none; }
+.tt-planner .f4-races .f4-actions { justify-content:flex-start; }
+.tt-planner .f4-racehero h3 { overflow-wrap:anywhere; }
+.tt-planner .tt-disclosure,.tt-planner .tt-tools { overflow-wrap:anywhere; }
+@container pacing (max-width:360px) {
+  .tt-planner .tt-course-actions .pill { font-size:13px; padding-inline:10px; gap:4px; }
+  .tt-planner .tt-course:not(.tt-selected) .tt-course-name { flex-basis:68%; }
+  .tt-planner .tt-fields { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .tt-planner .tt-wind-setup .tt-fields { grid-template-columns:minmax(0,1fr); }
+  .tt-planner .tt-axis button { font-size:12px; }
+  .tt-planner .tt-finish-heading button { font-size:13px; padding-inline:10px; }
+  .tt-planner .tt-finish-heading .k { font-size:12px; gap:5px; }
+}
+@container pacing (min-width:760px) {
+  .tt-planner .tt-course { padding:26px; }
+  .tt-planner .tt-selected { display:flex; align-items:center; gap:16px; }
+  .tt-planner .tt-selected .tt-course-row { flex:1; min-width:0; }
+  .tt-planner .tt-selected .tt-course-actions { margin:0; }
+  .tt-planner .tt-setup { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:30px; align-items:start; }
+  .tt-planner .tt-setup > :is(.k,details) { grid-column:1/-1; }
+  .tt-planner .tt-setup .tt-equipment .tt-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .tt-planner .tt-setup .tt-wind-setup { grid-area:2/2/4; margin:0; padding:0; border:0; }
+  .tt-planner .tt-equipment,.tt-planner .tt-aerodynamics { grid-column:1; }
+  .tt-planner .tt-wind-setup .tt-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}

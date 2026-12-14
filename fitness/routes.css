@@ -321,7 +321,10 @@
 .m-fitness .fr-pin-list details[open] .fr-pin-row-actions { padding: 0 8px 8px; }
 .m-fitness .fr-pin-summary { padding-block: 12px; }
 .m-fitness .fr-route-name b, .m-fitness .fr-pin-stop-copy { overflow-wrap: anywhere; }
-@media(max-width: 365px) { .m-fitness .fr-mode-button > svg { display: none; } }
+@media(max-width: 440px) {
+  .m-fitness .fr-mode-button { padding-inline:3px; font-size:14px; gap:4px; }
+}
+@media(max-width: 375px) { .m-fitness .fr-mode-button > svg { display: none; } }
 
 .fr-pin-list { scroll-padding-block: 12px; }
 .fr-pin-list :is(button,input):focus-visible, .fr-pin-marker:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }

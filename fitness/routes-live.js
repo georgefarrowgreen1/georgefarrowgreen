@@ -316,7 +316,11 @@ function createLiveRoutes(root, opts = {}) {
       if (!current()) return;
       disposeTrial = mountTimeTrialPlanner(panel, {
         route: trialCourse, owner, metric, onRaceQuestion:opts.onRaceQuestion, ...opts.pacingProfile?.(), importRoute: readPacingCourse,
-        isCurrent: current, onReady: select => { setTrialCourse = select; }
+        isCurrent: current, onReady: select => { setTrialCourse = select; },
+        onPlanCourse: () => {
+          if (!current()) return;
+          cancel(); notice = ""; plannerMode = "pins"; showList(true);
+        }
       });
     } catch {
       if (current()) panel.replaceChildren(e("p", "about", "The time trial planner couldn’t load."),

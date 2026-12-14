@@ -250,6 +250,7 @@ export function raceSettings({ owner, current, metric, capacity, position, cda, 
       position.dispatchEvent(new Event("change", { bubbles: true }));
       cda.value = bike.cda;
       crr.value = bike.crr;
+      crr.dispatchEvent(new Event("input", { bubbles:true }));
       bikeName.value = name;
       loadedBike = name;
       cda.dispatchEvent(new Event("input", { bubbles: true }));

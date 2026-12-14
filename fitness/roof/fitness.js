@@ -26,8 +26,8 @@ import { YOU_PAGES, inYou, youTabs, dur, dist, timeOf } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "4.3.0";
-export const NEWS = "Fitness + opens on Feed. Activities, progress and training are in You.";
+export const BUILD = "4.4.0";
+export const NEWS = "Clearer route controls and updated planning tools.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
