@@ -45,7 +45,9 @@ export const hasUnifiedHive = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >=
 const hasRepositoryDiscovery = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 10;
 const hasLocalAppReads = hiveMajor > 4 || hiveMajor === 4 && hiveFeature >= 2;
 export const hasDayInsights = hiveMajor > 4 || hiveMajor === 4 && hiveFeature >= 3;
-const localDependencies = ['/hive/roof/local-model.js', '/hive/roof/local-router.js', '/hive/roof/local-storage.js'];
+const hasLocalRecovery = hiveMajor > 4 || hiveMajor === 4 && (hiveFeature > 4 || hiveFeature === 4 && hivePatch >= 1);
+const localDependencies = ['/hive/roof/local-model.js', '/hive/roof/local-router.js',
+  ...(hasLocalRecovery ? ['/hive/roof/local-recovery.js'] : []), '/hive/roof/local-storage.js'];
 export const HIVE_FILES = Object.freeze(['/hive/roof/connector.js', '/hive/roof/module.js', '/hive/roof/template.js', '/hive/roof/native.js', '/hive/assets/app.js', '/hive/assets/style.css', '/hive/roof/workspace.css', ...(hasUnifiedHive ? ['/hive/roof/intent.js'] : []), ...(hasLocalAppReads ? ['/hive/roof/weather-intent.js', '/hive/roof/local-data.js', ...localDependencies] : []), ...(hasRepositoryDiscovery ? ['/hive/roof/repository-context.js'] : [])]);
 // Only the editor and its static dependencies belong in the app cache.
 // The two admin-only workers and optional model data stay outside it.
