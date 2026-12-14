@@ -66,3 +66,25 @@ test('the shared PNG includes a map underlay and cleans up its WebGL renderer',a
 test('a failed basemap still produces a route image and releases the renderer',async()=>{
  const {context,page,sheet,errors}=await open(390,'light',true);try{await sheet.locator('[data-k=share]').click();const result=await image(page);assert.equal(result.width,1080);assert.ok(result.blue>100,'route remains visible without a basemap');assert.equal(result.park+result.water,0);assert.equal(await page.locator('[data-share-map]').count(),0);assert.equal(await page.locator('.maplibregl-map').count(),0);assert.deepEqual(errors,[]);}finally{await context.close();}
 });
+
+test("Share offers a separate Social preview for the selected ride without posting", async () => {
+ const {context,page,sheet,errors}=await open(320,"dark");
+ try {
+  const calls=[];
+  await page.route(KIT+"/api/fitness/social", r=>{
+    const input=r.request().postDataJSON();
+    calls.push(input.op);
+    return r.fulfill({json:{
+      me:{id:"test-member",name:"Alex",handle:"alex"},clubs:[],people:[],notices:[],events:[],posts:[],
+      activities:[{id:ACT.id,title:ACT.name,sport:ACT.sport,distance:23000,seconds:3600,start:ACT.start}]
+    }});
+  });
+  await sheet.locator('[data-k="share"]').click();
+  await sheet.getByRole("button",{name:"Share in Social"}).click();
+  const edit=page.locator('dialog#sheet[open] #editForm');
+  assert.equal(await edit.locator('[name="title"]').inputValue({timeout:6000}),ACT.name);
+  assert.equal(await edit.locator('[name="audience"]').inputValue(),"private");
+  assert.deepEqual(calls,["read"]);
+  assert.deepEqual(errors,[]);
+ } finally { await context.close(); }
+});

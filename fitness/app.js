@@ -1702,7 +1702,7 @@ function renderStandaloneRoutes() {
   }).finally(() => { view.loading = false; });
 }
 let socialView = null;
-export function openSocial(request) {
+function openSocial(request) {
   S.socialRequest = request;
   go("social");
 }
@@ -1800,7 +1800,7 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "4.2.1";
+const BUILD = "4.2.2";
 const NEWS = "Share activities, join clubs and plan outings in Social.";
 function youMenu(at) {
   IFL.menu(at, {
@@ -1976,7 +1976,16 @@ const inViewer = () => typeof window.claude?.use === "function";
 // A picture to share (share.js): drawn, shown, then handed to the phone's share sheet (Messages, Instagram, Photos),
 // or saved where there's none. Drawn first and shared on its own tap, as a phone shares only on a tap.
 // → a sheet's view (pushSheet, openSheet)
-function shareView(make, { name, title }) {
+function shareView(make, { name, title, activity }) {
+  const owner = S.me?.id;
+  const social = activity && !activity.sample && ["ride", "run"].includes(activity.sport) ? [
+    h("button.btn.quiet", { type: "button", "data-k": "share-social", onclick: async () => {
+      await closeSheet();
+      if (!owner || owner !== S.me?.id) return;
+      openSocial({ activity: activity.id });
+    } }, icon("person", 18), "Share in Social"),
+    h("p.foot.social-audience", { text: "Preview your activity and choose who can see it. The picture stays separate." })
+  ] : [];
   const can = (() => { try { return !!navigator.canShare?.({ files: [new File([""], "x.png", { type: "image/png" })] }); } catch (_) { return false; } })();
   let blob = null;
   const img = h("img.share-img", { alt: title }), said = h("p.foot.share-said", { text: "Drawing it…" });
@@ -1988,7 +1997,7 @@ function shareView(make, { name, title }) {
   } }, icon("upload", 18, 2.2), can ? "Share" : "Save the picture");
   make().then((b) => { blob = b; img.src = URL.createObjectURL(b); img.classList.add("in"); go.disabled = false; said.textContent = can ? "To Messages, Instagram, Photos or anywhere else." : "Saved as a picture, to share from there."; })
     .catch((e) => { said.textContent = e.message || "The picture couldn’t be made."; });
-  return () => ({ title: "Share", body: [h("div.share-frame", {}, img), go, said] });
+  return () => ({ title: "Share", body: [...social, h("div.share-frame", {}, img), go, said] });
 }
 async function saveFile(name, data) {
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;

@@ -290,7 +290,7 @@ const shareName = (a) => `${new Date(a.start).toISOString().slice(0, 10)} ${a.na
 const rideShare = (a, x, s) => shareView(async () => {
   const [SH] = await Promise.all([shares(), needF()]);
   return SH.rideImage(rideCard(a, x, s));
-}, { name: shareName(a), title: a.name });
+}, { name: shareName(a), title: a.name, activity: a });
 // the route, coloured by the power there (30 seconds' average), on a real map: in its box, or the whole sheet
 function realMap(holder, route, explore = false) {
   return M.routeMap(holder, { ...route, light: lightNow(), explore }).then((g) => { openMaps.push(g); return g; });
@@ -304,9 +304,6 @@ function actView(a) {
     h("div.sub.act-links", {}, h("button.pill.small", { type: "button", "data-k": "workout-review", onclick: (e) => openReview(a, x, e.currentTarget) }, "Workout review"),
       !a.sample && h("button.pill.small", { type: "button", "data-k": "rename", onclick: () => push(() => renameView(a), "rename") }, "Rename"),
       h("button.pill.small", { type: "button", "data-k": "share", onclick: () => push(rideShare(a, x, s), "share") }, icon("upload", 14, 2.4), "Share"),
-      !a.sample && ["ride","run"].includes(a.sport) && h("button.pill.small", { type:"button", onclick: async () => {
-        const ctx = X; await closeSheet(); if (ctx === X && !ctx.fw.signal?.aborted) { ctx.socialRequest = {activity:a.id}; ctx.fw.nav.section("social"); }
-      } }, "Share in Social"),
       /^s\d{1,20}$/.test(a.id) && h("a.pill.small.strava", { href: `https://www.strava.com/activities/${a.id.slice(1)}`, target: "_blank", rel: "noopener noreferrer" }, "View on Strava")),
     planned && planned.sport === a.sport && h("div.sub", {}, h("span.tick-badge", {}, icon("check", 14, 3)), `From your plan: ${planned.name}`)));
   // the route, coloured by the power there (30 seconds' average) or plain
@@ -414,7 +411,19 @@ function bigMapView(name, route) {
 }
 // A picture to share (share.js): drawn, shown, then handed to the phone's share sheet (Messages, Instagram, Photos), or
 // saved where there's none; shared on its own tap, as a phone shares only on a tap. → a sheet's view
-function shareView(make, { name, title }) {
+function shareView(make, { name, title, activity }) {
+  const owner = S.me?.id;
+  const ctx = X;
+  const social = activity && !activity.sample && ["ride", "run"].includes(activity.sport) ? [
+    h("button.btn.quiet", { type: "button", "data-k": "share-social", onclick: async () => {
+      await closeSheet();
+      if (!owner || owner !== S.me?.id) return;
+      if (ctx !== X || ctx.fw.signal?.aborted) return;
+      ctx.socialRequest = { activity: activity.id };
+      ctx.fw.nav.section("social");
+    } }, icon("person", 18), "Share in Social"),
+    h("p.foot.social-audience", { text: "Preview your activity and choose who can see it. The picture stays separate." })
+  ] : [];
   const can = (() => { try { return !!navigator.canShare?.({ files: [new File([""], "x.png", { type: "image/png" })] }); } catch (_) { return false; } })();
   let blob = null, url = null;
   const img = h("img.share-img", { alt: title }), said = h("p.foot.share-said", { text: "Drawing it…" });
@@ -429,7 +438,7 @@ function shareView(make, { name, title }) {
     // (drawn once, however often the page is drawn again)
     made ??= Promise.resolve().then(make).then((b) => { blob = b; if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(b); img.src = url; img.classList.add("in"); go.disabled = false; said.textContent = can ? "To Messages, Instagram, Photos or anywhere else." : "Saved as a picture, to share from there."; })
       .catch((e) => { said.textContent = e?.message || "The picture couldn’t be made."; });
-    return { title: "Share", body: [h("div.share-frame", {}, img), go, said] };
+    return { title: "Share", body: [...social, h("div.share-frame", {}, img), go, said] };
   };
 }
 

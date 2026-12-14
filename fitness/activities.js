@@ -7,7 +7,7 @@ import { A, C, F, HR_ZONES, M, P, S, Sheet, TODAY, U, ZONES, actsOn, addDays, bi
 import { effortFigs, effortsCard, effortsOf, effortsSeen } from "./today.js";
 import { openWorkoutReviewMove, paceOfSpeed } from "./plan.js";
 import { stayingOf } from "./load.js";
-import { openSocial, shareView, mapsAlways, wide, mainW, stravaView, stopped } from "./app.js";
+import { shareView, mapsAlways, wide, mainW, stravaView, stopped } from "./app.js";
 import * as SH from "./share.js";
 
 export function openRecordedReview(activity, trigger, workoutId) {
@@ -291,10 +291,7 @@ function actView(a) {
   body.push(h("div.sheet-top", {}, h("div.sub", {}, sportTile(a.sport, true), `${dayLong(a.start)}, ${timeOf(a.start)}`), h("h1", { text: a.name }),
     h("div.sub.act-links", {}, h("button.pill.small", { type: "button", "data-k": "workout-review", onclick: (e) => openReview(a, x, e.currentTarget, sub) }, "Workout review"),
       !a.sample && h("button.pill.small", { type: "button", onclick: () => sub(() => renameView(a)) }, "Rename"),
-      h("button.pill.small", { type: "button", onclick: () => sub(shareView(() => SH.rideImage(rideCard(a, x, s)), { name: `${new Date(a.start).toISOString().slice(0, 10)} ${a.name}.png`.replace(/[\\/:*?"<>|]/g, ""), title: a.name })) }, icon("upload", 14, 2.4), "Share"),
-      !a.sample && ["ride","run"].includes(a.sport) && h("button.pill.small", { type:"button", onclick: async () => {
-        const owner = S.me?.id; await closeSheet(); if (owner && owner === S.me?.id) openSocial({activity:a.id});
-      } }, "Share in Social"),
+      h("button.pill.small", { type: "button", onclick: () => sub(shareView(() => SH.rideImage(rideCard(a, x, s)), { name: `${new Date(a.start).toISOString().slice(0, 10)} ${a.name}.png`.replace(/[\\/:*?"<>|]/g, ""), title: a.name, activity: a })) }, icon("upload", 14, 2.4), "Share"),
       /^s\d{1,20}$/.test(a.id) && h("a.pill.small.strava", { href: `https://www.strava.com/activities/${a.id.slice(1)}`, target: "_blank", rel: "noopener noreferrer" }, "View on Strava")),
     planned && planned.sport === a.sport && h("div.sub", {}, h("span.tick-badge", {}, icon("check", 14, 3)), `From your plan: ${planned.name}`)));
   // the route, coloured by the power there (30 seconds' average) or plain

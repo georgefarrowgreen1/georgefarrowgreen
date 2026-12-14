@@ -336,6 +336,7 @@
 .m-fitness .share-frame .share-img { grid-area: 1 / 1; }
 @keyframes fx-spin { to { transform: rotate(360deg); } }
 .m-fitness .share-said { text-align: center; margin-top: 10px; }
+.m-fitness .social-audience { text-align: center; margin: 9px auto 16px; max-width: 42ch; }
 .m-fitness .btn svg { vertical-align: -3px; margin-right: 8px; }
 .m-fitness .act-links { display: flex; gap: 18px; align-items: center; } .m-fitness .act-links .link svg { vertical-align: -2px; margin-right: 4px; }
 .m-fitness .share-year { margin-top: 18px; }
