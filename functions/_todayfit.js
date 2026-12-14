@@ -281,7 +281,10 @@ export async function fitnessForDate(env, u, {date, t, request, weather = true})
   const snap = await snapshotOf(env, u.id);
   if (!snap?.days || !Number.isFinite(snap.at) || snap.at < t - FRESH || snap.at > t + 60000) return {state:"empty"};
   const current = localDay(snap.tz, t);
-  const day = [current,localDay(snap.tz,current.end),localDay(snap.tz,current.start-1)].find(d => d.day === date);
+  // Advance by local midnights, including the short and long days around DST.
+  let day = date < current.day ? localDay(snap.tz,current.start-1) : current;
+  for (let i=0; i<6 && day.day<date; i++) day=localDay(snap.tz,day.end);
+  if (day.day!==date) return {state:"empty"};
   if (!day || !snap.days[date]) return {state:"empty"};
   const [item, completed, trend] = await Promise.all([
     swapped(env,u,snap,day,snap.days[date]),
@@ -294,6 +297,7 @@ export async function fitnessForDate(env, u, {date, t, request, weather = true})
   if (kind === "event") result.event = {name:item.name};
   if (kind === "session") {
     result.session = {name:item.name,secs:item.secs,sport:item.sport};
+    if (typeof item.hard==='boolean') result.hard=item.hard;
     if (weather && ["ride","run"].includes(item.sport)) {
       const wx = await rideWeather(env,u.id,request || {cf:{}}).catch(()=>null);
       result.place = wx?.place?.name;

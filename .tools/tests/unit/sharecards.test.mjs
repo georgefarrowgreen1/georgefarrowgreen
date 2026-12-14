@@ -485,3 +485,9 @@ test("fuzz: 2000 seeded objects through the checks, and every survivor through e
   }
   assert.ok(cards > 300 && plans > 100 && answers > 100 && whens > 100, `survivors: ${cards} cards, ${plans} plans, ${answers} answers, ${whens} times`);
 });
+
+test('a legacy weather card with no snapshot lets Chats use its original sentence',()=>{
+  const card={kind:'weather',say:'Light rain in London'};
+  assert.equal(C.cardWords(card),'');
+  assert.equal(C.cardWords({...card,snap:{temp:8}}),'');
+});

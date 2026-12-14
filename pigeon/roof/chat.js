@@ -387,6 +387,10 @@ function build(host, ctx) {
         let focusReply = false;
         const current = () => id === cid && episode === at && !box.hidden;
         ctx.open.hold({ kind: "msg", chatId: cid, msgId: mid,
+          insert(text) {
+            if (!current() || input.readOnly || input.value || text.length>MAX_TEXT) return false;
+            selectReply(mid);input.value=text;onInput();return true;
+          },
           on: (act) => { if (act === "reply" && current()) { selectReply(mid); focusReply = replyTo === mid; } },
           onClose: () => { if (focusReply && current() && replyTo === mid) input.focus({ preventScroll: true }); } });
         break;

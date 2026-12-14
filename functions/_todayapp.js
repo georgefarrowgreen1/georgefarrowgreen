@@ -271,8 +271,8 @@ export const TODAY_ROUTES = {
     const row = await todayPrefs(env, u.id), envW = withWait(env, waitUntil), t = momentOf(request, env), v = q.get("v") === "2" ? 2 : 1;
     if (q.get("only") === "fitness" && q.has("date")) {
       const date = q.get("date");
-      if (!/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) || Math.abs(Date.parse(date)-t)>2*864e5)
-        throw new HttpError(400,"Choose today or tomorrow.");
+      if (!/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) || Date.parse(date)<t-2*864e5 || Date.parse(date)>t+7*864e5)
+        throw new HttpError(400,"Choose a day in the next week.");
       const fitness = await fitnessForDate(envW,u,{date,t,request,weather:q.get("weather") !== "off"});
       return json({at:t,cards:{fitness}});
     }

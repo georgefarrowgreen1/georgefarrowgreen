@@ -26,6 +26,7 @@ for(const width of [390,1440])test(`five native apps retain their singleton view
   await app(page,'Fitness');await page.getByRole('tab',{name:'Progress',exact:true}).click();
   await page.locator('#m-fitness .fx-sec[data-sec=progress]:not([hidden])').waitFor();
   await app(page,'Mail');await page.locator('#m-mail .ml-row').first().waitFor();
+  if(width>900)assert.ok((await page.locator('#m-mail .m-mail').boundingBox()).height>100,'the Bills bar height never applies to split Mail');
   await app(page,'Fitness');await page.locator('#m-fitness .fx-sec[data-sec=progress]:not([hidden])').waitFor();
   assert.equal(await env.sameRoots(page),true);assert.equal(await page.locator('.ws-ride:visible').count(),0);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
@@ -140,23 +141,36 @@ test('cold account search opens native Mail and unlocked Chat results without re
 for (const width of [390,1440]) test(`Settings opens native app preferences and returns to the same category at ${width}px`, async () => {
   const t = await env.open({width, initialPath:'/?os=1', ready:'home'});
   const {page} = t;
+  await page.route('**/account/api/account/settings/*', route => {
+    const request=route.request(), app=new URL(request.url()).pathname.split('/').pop();
+    assert.equal(request.method(),'GET');
+    assert.equal(request.headers()['x-inflite-owner'],String(t.state.view.user.id));
+    const defaults={weather:{wind:'mph',temp:'c',precip:'mm',clock:'24',pressure:'hpa'},fitness:{distance:'metric'}}[app];
+    assert.ok(defaults);
+    return route.fulfill({json:{id:t.state.view.user.id,app,contract:2,revision:1,defaults,values:defaults,overrides:{},
+      options:app==='weather'?{tune:true}:{ask:true,maps:'tap'}}});
+  });
   try {
     await app(page,'Chats');
     await page.locator('#m-chats .ch-row').first().waitFor();
     await page.getByRole('button',{name:'Chat Settings',exact:true}).click();
-    const chat = page.locator('dialog[open][data-sheet="chatsettings"]');
-    await chat.waitFor();
+    const category = key => page.locator('#you [data-category="'+key+'"]');
+    const detail = key => page.locator('#you [data-panel="'+key+'"]');
+    const overview = async () => {
+      if (width<900) await page.locator('#you .settings-back').click();
+      await category('weather').waitFor();
+    };
+    await detail('chats').waitFor();
     assert.equal(new URL(page.url()).hash,'#settings=chats');
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => location.hash === '#settings=apps');
-    await page.locator('[data-setting=weather]').waitFor();
     assert.equal(await page.locator('.ws-sidebar-button[data-ws-action=settings]').getAttribute('aria-current'),'page');
     if (process.env.SETTINGS_SCREENSHOTS) {
       await page.waitForFunction(() => !document.documentElement.dataset.vt && !document.querySelector('.ifl-screen[class*="ifl-enter-"]'));
       await page.screenshot({path:resolve(process.env.SETTINGS_SCREENSHOTS,`apps-${width}.png`),caret:'initial'});
     }
     for (const [key,sheet] of [['weather','wxsettings'],['fitness','fxsettings'],['markets','market-preferences'],['chats','chatsettings'],['mail','mail-settings']]) {
-      await page.locator('[data-setting="'+key+'"]').click();
+      await overview();
+      await category(key).click();
+      await detail(key).locator('[data-editor="'+key+'"][data-page="'+(key==='weather'?'forecast':'')+'"]').click();
       const panel = page.locator('dialog[open][data-sheet="'+sheet+'"]');
       await panel.waitFor({timeout:6500});
       if (key === 'markets') {
@@ -165,18 +179,21 @@ for (const width of [390,1440]) test(`Settings opens native app preferences and 
         await live.click();
         assert.notEqual(await live.isChecked(),was);
       }
-      await page.keyboard.press('Escape');
+      await panel.getByRole("button",{name:"Close",exact:true}).click();
       await panel.waitFor({state:'hidden'});
-      assert.equal(new URL(page.url()).hash,'#settings=apps');
+      assert.equal(new URL(page.url()).hash,'#settings='+key);
+      await detail(key).waitFor();
     }
+    await overview();
     const search = page.getByRole('searchbox',{name:'Search settings'});
     await search.fill('solar panels');
-    await page.getByRole('button',{name:'Solar panels Weather'}).click();
+    await page.getByRole('button',{name:/^Solar panels Weather/}).click();
     const solar = page.locator('dialog[open][data-sheet=wxsettings]');
     await solar.getByRole('heading',{name:'Solar',exact:true}).waitFor();
     await solar.getByRole('button',{name:'Close',exact:true}).click();
     await search.fill('');
     await page.evaluate(() => { location.hash = 'settings=markets'; });
+    await detail('markets').locator('[data-editor=markets]').click();
     const markets = page.locator('dialog[open][data-sheet=market-preferences]');
     await markets.getByRole('link',{name:'Price alerts and evening wrap'}).click();
     await page.locator('[data-group=notifications]').waitFor();
@@ -235,7 +252,7 @@ for (const width of [390,1440]) test(`Account stays inside Settings at ${width}p
       await page.locator('.settings-back').click();
       await page.locator('#hd .ifh').waitFor();
     }
-    else await page.locator('#you [data-category=apps]').click();
+    else await page.locator('#you [data-category=personalise]').click();
     await page.locator('inflite-settings-account').waitFor({state:'detached'});
     await page.locator('#you [data-category=account]').click();
     await pane.getByRole('button',{name:'Edit profile'}).click();
@@ -250,4 +267,172 @@ for (const width of [390,1440]) test(`Account stays inside Settings at ${width}p
     assert.equal(await page.evaluate(()=>document === window.shellBeforeAccount && document.documentElement.scrollWidth <= innerWidth + 1),true);
     await t.clean();
   } finally { await t.ctx.close(); }
+});
+
+const connected = require('node:fs').existsSync(resolve(__dirname,'../../../inflite/today/public/roof/connected.js'));
+for(const width of [390,1440])test('Hive Local reviews stay in the source, use bounded lookups and cannot send at '+width+'px',{skip:!connected},async()=>{
+ const t=await env.open({width,mode:{connected:true},initialPath:'/?os=1',ready:'home'}),{page}=t;
+ const reads=[];
+ page.setDefaultTimeout(6500);
+ try{
+  const respond=(r,json)=>r.fulfill({json,headers:{'X-Hive-Owner':'local-owner'}});
+  await page.route('**/hive/api/**',route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path.endsWith('/ride-watch'))return respond(route,{plans:[]});
+   if(path.endsWith('/session'))return respond(route,{owner:'local-owner',signedIn:true,available:true});
+   if(!path.endsWith('/local/data'))return route.fallback();
+   const body=route.request().postDataJSON();reads.push(body);
+   const data={weather:{place:'London',timezone:'Europe/London',fetchedAt:'2026-11-10T10:00:00Z',days:[{date:'2026-11-14',condition:'Clear',highC:14,lowC:5}]},
+    fitness:body.date==='2026-11-15'?{day:body.date,kind:'rest'}:
+      {day:body.date,kind:'session',sport:'ride',session:{name:'Aerobic base',secs:3600},windows:[]},
+    calendar:{events:[{title:'Breakfast',start:body.from+8*3600000,end:body.from+9*3600000}]}};
+   return respond(route,{state:'ready',...data[body.app]});
+  });
+  await app(page,'Mail');
+  const review=page.locator('dialog[open][data-sheet=local-review]');
+  await page.getByRole('button',{name:'Summarise unread'}).click();
+  await review.getByText('Key points',{exact:true}).waitFor();
+  await review.locator('.ci-source').first().waitFor({state:'attached'});
+  assert.deepEqual(reads,[]);
+  await page.keyboard.press('Escape');
+  await page.locator('#m-mail .ml-row').first().click();
+  await page.getByRole('button',{name:'Review locally'}).click();
+  await review.getByRole('button',{name:'Plan a ride'}).waitFor();
+  await page.keyboard.press('Escape');
+  await app(page,'Chats');
+  await page.locator('#m-chats .ch-row[data-id="'+IDs.pat+'"]').click();
+  await page.locator('.ch-b[role=button]').filter({hasText:'Ride on Saturday?'}).click();
+  await page.locator('dialog[data-sheet=hold] [data-act=local-review]').click();
+  await review.getByText('Follow-up',{exact:false}).first().waitFor();
+  await review.getByRole('button',{name:'Plan an event'}).click();
+  assert.equal(await review.getByLabel('Date',{exact:true}).inputValue(),'2026-11-14');
+  assert.equal(await review.getByLabel('Start time').inputValue(),'','no invented appointment time');
+  await review.getByRole('button',{name:'Plan an event'}).click();
+  assert.deepEqual(reads,[],'no forecast or calendar lookup until the ride review');
+  await review.getByRole('button',{name:'Plan a ride'}).click();
+  await review.getByText(/Aerobic base/).waitFor();
+  assert.equal(await review.locator('select').inputValue(),'2026-11-14');
+  assert.match(await review.innerText(),/QA <route> & London loop/);
+  assert.match(await review.innerText(),/09:00–10:00/);
+  assert.ok(reads.some(v=>v.app==='calendar'&&v.date==='2026-11-14'));
+  assert.doesNotMatch(JSON.stringify(reads),/Pat|Saturday|ride on|chatId|messageId/i);
+  assert.equal(await review.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
+  await review.getByRole('button',{name:'11:00–12:00'}).click();
+  assert.match(await review.getByLabel('Proposed reply').inputValue(),/11:00/);
+  await review.getByLabel('Ride date').selectOption('2026-11-15');
+  await review.getByText(/Prioritise recovery/).waitFor();
+  assert.equal(await review.getByRole('button',{name:'Review calendar draft'}).count(),0);
+  assert.match(await review.getByLabel('Proposed reply').inputValue(),/another time/);
+  await review.getByLabel('Ride date').selectOption('2026-11-14');
+  await review.getByRole('button',{name:'09:00–10:00'}).click();
+  await review.getByRole('button',{name:'Use in reply'}).click();
+  assert.match(await page.locator('#m-chats .ch-input').inputValue(),/Saturday.*09:00/);
+  assert.equal(t.state.mail.sends.length,0);assert.deepEqual(t.state.routeWrites,[]);await env.assertNoChatSends(page);
+  await t.clean();
+ }catch(error){console.log('REVIEW',width,t.errors,t.state.unknown,await page.locator('body').innerText().then(v=>v.slice(-800)));throw error}
+ finally{await t.ctx.close()}
+});
+
+test('spoken search opens a private preview and keeps the calendar range scoped to Calendar',{skip:!connected},async()=>{
+ const t=await env.open({width:390,mode:{connected:true},initialPath:'/?os=1',ready:'home'}),{page}=t;
+ page.setDefaultTimeout(7000);
+ const queries=[];
+ try{
+  await page.route('**/api/organise/list',route=>{
+    const params=route.request().postDataJSON();
+    queries.push(params);
+    return route.fulfill({json:{records:[{kind:'calendar',title:'Club breakfast',id:'b'.repeat(32),start:params.from+9*3600000,end:params.from+10*3600000}]}});
+  });
+  const field=page.getByRole('combobox',{name:'Search everything',exact:true});
+  await page.keyboard.press('Control+k');
+  await field.fill('Meetings tomorrow');
+  await page.getByRole('option').filter({hasText:'Club breakfast'}).first().click();
+  assert.equal(queries.length,1);
+  assert.equal(queries[0].kind,'calendar');
+  assert.equal(queries[0].fromDate,'2026-11-11');
+  assert.equal(queries[0].toDate,'2026-11-12');
+  assert.equal(queries[0].q,'');
+  await page.getByRole('button',{name:'Remind me',exact:true}).click();
+  await page.locator('dialog[open][data-sheet=reminder-edit]').waitFor();
+  assert.equal(t.state.mail.log.some(row=>row.path==='/api/threads/search'),false);
+  assert.deepEqual(t.state.routeWrites,[]);
+  await t.clean();
+ }catch(error){console.log('SCOPED',t.errors,t.state.unknown,queries,await page.locator('body').innerText().then(v=>v.slice(-450)));throw error}
+ finally{await t.ctx.close()}
+});
+
+test('grouping leaves notes untouched and People lists shared records before looking up a contact in Mail',{skip:!connected},async()=>{
+ const t=await env.open({width:390,mode:{connected:true},initialPath:'/?os=1',ready:'home'}),{page}=t;
+ page.setDefaultTimeout(7000);
+ const reads=[],writes=[];
+ const contact={kind:'people',id:'a'.repeat(32),title:'Maya Chen',version:1,email:'maya@example.test',phone:'',details:'',organisation:'',links:[]};
+ const notes={kind:'notes',id:'b'.repeat(32),title:'Club ride',version:1,text:'Not an invoice',checklist:[],links:[],updatedAt:Date.UTC(2026,10,9)};
+ const event={kind:'calendar',id:'c'.repeat(32),title:'Club breakfast',version:1,allDay:false,start:Date.UTC(2026,10,14,9),end:Date.UTC(2026,10,14,10),links:[]};
+ const records={people:contact,notes,calendar:event};
+ try{
+  await page.route('**/api/organise/**',route=>{
+    const req=route.request(),url=new URL(req.url()),body=req.postDataJSON()||{};
+    if(['PUT','DELETE','PATCH'].includes(req.method()))writes.push(url.pathname);
+    if(url.pathname.endsWith('/list'))return route.fulfill({json:{records:[records[body.kind]],cursor:null}});
+    if(url.pathname.endsWith('/record'))return route.fulfill({json:{record:records[url.searchParams.get('kind')]}});
+    return route.fallback();
+  });
+  await page.route('**/api/threads/search',route=>{
+    const q=route.request().postDataJSON();reads.push(q);
+    return route.fulfill({headers:{'Access-Control-Allow-Origin':'http://os.ifl.test:8788','Access-Control-Allow-Credentials':'true'},json:{threads:[
+      {id:'one',subject:'Club kit',from:{email:contact.email},snippet:'private preview'},
+      {id:'two',subject:'Other Maya',from:{email:'different@example.test',name:contact.title}},
+    ]}});
+  });
+  await app(page,'Notes');
+  await page.getByRole('button',{name:'Topics',exact:true}).click();
+  const topics=page.locator('dialog[open][data-sheet=local-review]');
+  await topics.getByText('Fitness · 1').click();
+  await topics.getByRole('button',{name:'Club ride',exact:true}).waitFor();
+  assert.doesNotMatch(await topics.innerText(),/invoice/);
+  await page.keyboard.press('Escape');
+  await app(page,'People');
+  await page.locator('#m-people .org-browser').getByText(contact.title,{exact:true}).first().click();
+  const timeline=page.locator('#m-people .org-timeline');
+  await timeline.getByText(event.title,{exact:true}).waitFor();
+  await timeline.getByText(notes.title,{exact:true}).waitFor();
+  assert.deepEqual(reads,[]);
+  await timeline.getByRole('button',{name:'Recent mail'}).click();
+  const mail=page.locator('dialog[open][data-sheet=contact-mail]');
+  await mail.getByText('Club kit',{exact:true}).waitFor();
+  assert.doesNotMatch(await mail.innerText(),/Other Maya|private preview/);
+  assert.deepEqual(reads,[{q:contact.email,view:'all'}]);
+  assert.deepEqual(writes,[]);
+  await t.clean();
+ }catch(error){console.log('CONTACT',t.errors,t.state.unknown,reads,await page.locator('body').innerText().then(v=>v.slice(-640)));throw error}
+ finally{await t.ctx.close()}
+});
+
+test('Files groups names without reading file contents or moving anything',{skip:!connected},async()=>{
+ const t=await env.open({width:390,mode:{connected:true},initialPath:'/?os=1',ready:'home'}),{page}=t;
+ page.setDefaultTimeout(6500);
+ const unexpected=[];
+ try{
+  await page.route('**/api/files/**',route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
+    if(path!=='/api/files/list'||req.method()!=='GET'){unexpected.push(path);return route.fallback()}
+    const items=['Morning ride.gpx','Bank statement.pdf'].map((name,i)=>({
+      name,id:String(i).repeat(32),parentId:null,status:'ready',version:1,kind:'file',
+      mime:i?'application/pdf':'application/gpx+xml',size:3200,modifiedAt:1000,createdAt:1000
+    }));
+    return route.fulfill({headers:{'X-Inflite-Files-Owner':t.state.view.user.id},
+      json:{items,folder:null,ancestors:[],cursor:null,revision:1,usage:{used:6400,reserved:0,limit:1073741824,nodes:2,nodeLimit:10000,fileLimit:104857600}}});
+  });
+  await app(page,'Files');
+  await page.getByRole('button',{name:'Topics',exact:true}).click();
+  const topics=page.locator('dialog[open][data-sheet=local-review]');
+  await topics.getByText('Fitness · 1').click();
+  await topics.getByRole('button',{name:'Morning ride.gpx'}).waitFor();
+  await topics.getByText('Money · 1').click();
+  await topics.getByRole('button',{name:'Bank statement.pdf'}).waitFor();
+  assert.deepEqual(unexpected,[]);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await t.clean();
+ }catch(error){console.log('FILES',t.errors,t.state.unknown,unexpected,await page.locator('body').innerText().then(v=>v.slice(-480)));throw error}
+ finally{await t.ctx.close()}
 });

@@ -34,6 +34,7 @@ before(async () => {
 after(async () => env?.stop());
 
 async function augment(ctx, state, json) {
+  if(state.mode.connected)Object.assign(state.view.apps,{hive:true,people:true,notes:true,calendar:true});
   if(state.mode.legacy) await ctx.addInitScript(userId=>{
     localStorage.setItem('ifl:workspace:v1:'+userId,JSON.stringify({version:1,userId,activeId:'legacy',body:'private legacy domain payload',workspaces:[{id:'legacy',name:'Legacy <img src=x>',activePane:'weather',panes:[{app:'fitness',route:'/fitness/#today',body:'not layout data'},{app:'weather',route:'/weather/#now'}],coordinates:[51.5,-.1],updatedAt:1}]}));
     localStorage.setItem('ifl:workspace:v2:other-owner',JSON.stringify({version:2,userId:'other-owner',activeId:'foreign',workspaces:[{id:'foreign',name:'Other account private workspace',panes:[{app:'mail',route:'/mail/'}],activePane:'mail'}]}));
@@ -79,9 +80,9 @@ async function augment(ctx, state, json) {
     sw.register = async () => null; sw.ready = new Promise(() => {});
     sw.getRegistration = async () => ({ active: { postMessage(msg, ports) {
       __noteRequests.push(msg);
-      if (msg.ifl === 'notes-seen') for (const n of notes) n.seen = true;
+      if (msg.ifl === 'notes-seen') for (const n of notes) if (!msg.ids || msg.ids.includes(n.id)) n.seen = true;
       if (msg.ifl === 'notes-clear') for (let i=notes.length-1;i>=0;i--) if (msg.all || msg.ids?.includes(notes[i].id)) notes.splice(i,1);
-      queueMicrotask(() => ports?.[0]?.postMessage({ ifl: 'notes', list: notes.slice(), unread: notes.filter(n=>!n.seen).length }));
+      queueMicrotask(() => ports?.[0]?.postMessage({ ifl: 'notes', kept:true, owner:msg.owner, epoch:'e'.repeat(64), list: notes.slice(), unread: notes.filter(n=>!n.seen).length }));
     } } });
     Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: sw });
   }, IDS.pat);
@@ -129,55 +130,35 @@ async function assertNoChatSends(page) {
   const calls=await workers[0].evaluate(()=>self.kitCalls);
   for(const method of ['sendText','sendBlob','sendRun']) assert.equal(calls[method]||0,0,method+' requires an explicit send action');
 }
-async function windowMenu(page, app, item) {
-  await page.getByRole('button', { name: 'Open windows', exact: true }).click();
-  await page.getByRole('menuitem', { name: `Switch to ${app[0].toUpperCase()+app.slice(1)}`, exact: true }).click();
-  await pane(page, app).getByRole('button', { name: `${app[0].toUpperCase()+app.slice(1)} window options`, exact: true }).click();
-  await page.getByRole('menuitem', { name: item, exact: true }).click();
-}
-
-test('five real apps share one saved workspace and survive floating, snap, minimise, native expansion and reload', async () => {
-  const t = await env.open(); const { page } = t;
+// Grouped windows have been retired. Test the same live app roots, viewport
+// changes and refresh through the launcher that ships with the current shell.
+const home=async()=>{const t=await env.open({initialPath:'/?os=1',ready:'home'});t.page.setDefaultTimeout(6500);return t};
+test('five native apps preserve Markets across switching and resizing, then restore after reload', async () => {
+  const t=await home(), {page}=t;
   try {
-    await createAll(page, t.state); assert.equal(await sameRoots(page), true);
-    assert.equal(await page.locator('.ifl-workspace-pane:visible').count(), 5);
-    await page.getByRole('button', { name: 'Float windows', exact: true }).click();
-    await windowMenu(page, 'markets', 'Snap right');
-    const bounds = await pane(page, 'markets').boundingBox(); assert.ok(bounds.width > 350);
-    await windowMenu(page, 'markets', 'Minimise');
-    assert.equal(await pane(page, 'markets').isHidden(), true);
-    await page.getByRole('button', { name: 'Open windows', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Restore Markets', exact: true }).click();
-    await pane(page, 'markets').waitFor({ state: 'visible' }); assert.equal(await sameRoots(page), true);
-    await windowMenu(page,'markets','Restore size');
-    const title=await pane(page,'markets').locator('.ws-pane-title').boundingBox(),beforeMove=await pane(page,'markets').boundingBox();
-    await page.mouse.move(title.x+12,title.y+10);await page.mouse.down();await page.mouse.move(title.x+42,title.y+30,{steps:4});await page.mouse.up();await settled(page);
-    const moved=await pane(page,'markets').boundingBox();assert.ok(moved.x>beforeMove.x+20&&moved.y>beforeMove.y+10,'real populated window follows its title drag');
-    const corner=await pane(page,'markets').locator('.ws-resize-handle').boundingBox();
-    await page.mouse.move(corner.x+corner.width/2,corner.y+corner.height/2);await page.mouse.down();await page.mouse.move(corner.x+corner.width/2-32,corner.y+corner.height/2-24,{steps:4});await page.mouse.up();await settled(page);
-    const resized=await pane(page,'markets').boundingBox();assert.ok(resized.width<moved.width-20&&resized.height<moved.height-12,'native content survives actual pointer resize');
-    await pane(page,'markets').locator('.pseg button[data-r="1mo"]').click();
+    await createAll(page,t.state);
+    assert.equal(await sameRoots(page),true);
+    await launchApp(page,'Markets');
+    const month=page.locator('#m-markets .pseg button[data-r="1mo"]');
+    await month.click();
     await page.waitForFunction(()=>document.querySelector('#m-markets .pseg [aria-pressed=true]')?.dataset.r==='1mo');
-    const chart = pane(page, 'markets').locator('.pchart path[data-draw]'); assert.doesNotMatch(await chart.getAttribute('d'), /NaN|Infinity/);
-    await pane(page, 'markets').getByRole('button', { name: 'Open Markets', exact: true }).click();
-    await page.locator('#views > #m-markets').waitFor();
-    assert.equal(await page.evaluate(() => __allRoots.markets === document.getElementById('m-markets')), true, 'native app reuses its existing root; other hidden views may detach');
-    await page.goBack();
-    await pane(page, 'markets').locator('#m-markets').waitFor(); assert.equal(await sameRoots(page), true);
-    await page.waitForFunction(()=>document.querySelector('#m-markets .pseg [aria-pressed=true]')?.dataset.r==='1mo');
-    assert.equal(await pane(page,'markets').locator('.pseg [aria-pressed=true]').getAttribute('data-r'),'1mo');
-    const saved = await page.evaluate(() => Object.keys(localStorage).filter(k=>k.startsWith('ifl:workspace:v2:')).map(k=>JSON.parse(localStorage.getItem(k))));
-    assert.equal(saved.length, 1); assert.equal(saved[0].workspaces.find(w=>w.name==='All five apps').panes.length, 5);
-    assert.equal(saved[0].workspaces.find(w=>w.name==='All five apps').layout.mode, 'float');
-    assert.doesNotMatch(JSON.stringify(saved), /maya@|Private sample|51\.5072|QA <route>|2\.9/);
-    await page.reload(); await pane(page, 'mail').locator('.ml-row').first().waitFor();
-    for (const app of APPS) assert.equal(await page.locator('#m-'+app).count(), 1);
-    assert.equal(await page.getByRole('button', { name: 'Tile windows', exact: true }).isVisible(), true);
-    await page.getByRole('button',{name:'Tile windows',exact:true}).click();await pane(page,'mail').scrollIntoViewIfNeeded();
-    await page.waitForFunction(()=>{const root=document.querySelector('#m-mail .m-mail');return root&&root.getBoundingClientRect().height>100;});
-    assert.ok((await pane(page,'mail').locator('.m-mail').boundingBox()).height>100,'wide Mail retains usable content height when changing from floating to tiled panes');
-    assert.deepEqual(t.state.marketWrites, []); assert.equal(t.state.mail.sends.length, 0); await t.clean();
-  } finally { await t.ctx.close(); }
+    await launchApp(page,'Mail');
+    await page.setViewportSize({width:390,height:844});
+    await launchApp(page,'Markets');
+    assert.equal(await month.getAttribute('aria-pressed'),'true');
+    assert.doesNotMatch(await page.locator('#m-markets .pchart path[data-draw]').first().getAttribute('d'),/NaN|Infinity/);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+    await page.setViewportSize({width:1440,height:900});
+    await launchApp(page,'Mail');
+    await page.locator('#m-mail .ml-row').first().waitFor();
+    assert.equal(await sameRoots(page),true);
+    // The test origin opts into the app shell with a query flag.
+    await page.goto(ORIGIN+'/?os=1',{waitUntil:'domcontentloaded'});
+    await page.locator('#m-mail .ml-row').first().waitFor();
+    assert.equal(await page.locator('#m-mail').count(),1);
+    assert.ok((await page.locator('#m-mail .m-mail').boundingBox()).height>100);
+    assert.deepEqual(t.state.marketWrites,[]);assert.equal(t.state.mail.sends.length,0);await t.clean();
+  }finally{await t.ctx.close()}
 });
 
 test('OS search reaches the actual native Fitness chooser from a cold Today screen without an account write', async () => {
@@ -241,7 +222,7 @@ async function collection(page,app) {
 }
 
 test('real keyboard commands, native unsent Mail editor and Files exports work across all-app desktop/mobile transitions', async () => {
-  const t = await env.open(); const { page } = t;
+  const t = await home(); const { page } = t;
   try {
     await emptyDrive(t);
     await createAll(page, t.state);
@@ -257,16 +238,18 @@ test('real keyboard commands, native unsent Mail editor and Files exports work a
     await page.locator('dialog[data-sheet="mail-compose"] [data-close]').click();
     await page.getByRole('button',{name:'All apps',exact:true}).click();
     const launcher=page.locator('dialog[data-sheet=workspace-apps][open]');
-    assert.equal(await launcher.getByRole('button',{name:'Notifications',exact:true}).isVisible(),true);
+    await launcher.getByRole('button',{name:'Actions',exact:true}).waitFor();
     await launcher.getByRole('button',{name:'Files',exact:true}).click();
     await page.locator('.ifl-files-explorer:visible').waitFor();
-    await page.goBack();await page.locator('.ifl-workspace-pane:visible').first().waitFor();
-    await page.getByRole('button', { name: 'Open windows', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Switch to Chats', exact: true }).click();
-    assert.equal(await pane(page, 'chats').isVisible(), true); assert.equal(await pane(page, 'mail').isHidden(), true);
-    assert.equal(await sameRoots(page), true);
+    await page.goBack();await page.locator('#m-mail').waitFor();
+    await launchApp(page,'Chats');
+    assert.equal(await page.locator('#m-chats').isVisible(),true);
+    assert.equal(await page.locator('#m-mail').isHidden(),true);
+    // On phone, hidden views may detach. Check the two active roots now
+    // and re-open each remaining app before checking its identity below.
+    assert.equal(await page.evaluate(()=>['chats','mail'].every(k=>__allRoots[k]===document.getElementById('m-'+k))),true);
     await page.setViewportSize({ width: 1440, height: 940 }); await settled(page);
-    await page.getByRole('button', { name: 'Files', exact: true }).click();
+    await launchApp(page,'Files');
     let library=await collection(page,'Fitness');
     await library.getByRole('button',{name:'Select inflite-r-workspace-fixture.gpx',exact:true}).waitFor();
     library=await collection(page,'Mail');
@@ -280,51 +263,65 @@ test('real keyboard commands, native unsent Mail editor and Files exports work a
     assert.equal(new URL(await mailLink.getAttribute('href')).origin,MAIL);
     assert.equal(t.state.mail.log.some(r=>/^\/api\/attachments\//.test(r.path)&&!r.navigate),false,'PDF opens a native Mail navigation choice without CORS fetching content');
     await page.locator('dialog[open] [data-close]').click();
-    await page.getByRole('button', { name: 'Files', exact: true }).click();
+    await launchApp(page,'Files');
     library=await collection(page,'Fitness');
     await library.getByRole('button',{name:'Select inflite-r-workspace-fixture.gpx',exact:true}).click();
     const download=page.waitForEvent('download');await library.locator('.ifx-inspector').getByRole('button',{name:'Download',exact:true}).click();
     const file = await download; const gpx = readFileSync(await file.path(), 'utf8'); assert.match(gpx, /<gpx /); assert.equal((gpx.match(/<trkpt /g)||[]).length, t.state.plan.route.coords.length);
-    await pane(page,'fitness').waitFor({state:'visible'});
+    await launchApp(page,'Fitness');
     assert.equal(await page.evaluate(()=>__allRoots.fitness===document.getElementById('m-fitness')),true,'the native export reuses the saved Fitness root');
-    await page.waitForFunction(()=>Object.entries(__allRoots).every(([app,root])=>root===document.getElementById('m-'+app)));
+    for(const name of ['Weather','Markets','Chats','Mail']){
+      await launchApp(page,name);
+      assert.equal(await page.evaluate(k=>__allRoots[k]===document.getElementById('m-'+k),name.toLowerCase()),true);
+    }
     assert.equal(await sameRoots(page),true);assert.equal(t.state.mail.sends.length,0);
     await assertNoChatSends(page);
     assert.deepEqual(t.state.routeWrites, []); await t.clean();
   } finally { await t.ctx.close(); }
 });
 
+async function openNotifications(page){
+  await page.getByRole('button',{name:'All apps',exact:true}).click();
+  const menu=page.locator('dialog[data-sheet=workspace-apps][open]');
+  await menu.getByRole('button',{name:'Actions',exact:true}).click();
+  await menu.getByRole('button',{name:'Notifications',exact:true}).click();
+}
 test('actual notification Reply and Change ride time open owned native editors without sending or rescheduling', async () => {
-  const t = await env.open(); const {page} = t;
+  const t = await home(); const {page} = t;
   try {
     await createAll(page,t.state);
-    await page.locator('[data-ws-action=notifications]').click();
+    await openNotifications(page);
     await page.getByRole('button',{name:'Reply · Message from Pat',exact:true}).click();
-    await pane(page,'chats').locator('.ch-input').waitFor();
+    await page.locator('#m-chats .ch-input').waitFor();
     await page.waitForFunction(()=>document.activeElement?.classList.contains('ch-input'));
     assert.equal(await page.locator('dialog[data-sheet=notifications][open]').count(),0);
-    await pane(page,'chats').locator('.ch-input').fill('An unsent notification reply');
-    await page.locator('[data-ws-action=notifications]').click();
+    await page.locator('#m-chats .ch-input').fill('An unsent notification reply');
+    await page.getByRole('button',{name:'Back to Chats',exact:true}).click();
+    await openNotifications(page);
     await page.getByRole('button',{name:'Change ride time · Your ride',exact:true}).click();
     const editor=page.locator('dialog[data-sheet=ride-at][open]'); await editor.getByLabel('Starting at',{exact:true}).fill('20:00');
     assert.deepEqual(t.state.fx.times,[]); await editor.locator('[data-close]').click();
-    await page.getByRole('button',{name:'Open windows',exact:true}).click();await page.getByRole('menuitem',{name:'Switch to Chats',exact:true}).click();
-    await pane(page,'chats').locator('.ch-input').waitFor();assert.equal(await pane(page,'chats').locator('.ch-input').inputValue(),'An unsent notification reply');
+    await launchApp(page,'Chats');
+    await page.locator('#m-chats .ch-row[data-id="'+IDS.pat+'"]').click();
+    await page.waitForFunction(()=>document.querySelector('#m-chats .ch-input')?.value==='An unsent notification reply');
     await assertNoChatSends(page);
     assert.equal(t.state.mail.sends.length,0); assert.deepEqual(t.state.routeWrites,[]); await t.clean();
   }finally{await t.ctx.close();}
 });
 
-test('actual Root boot migrates only its owner v1 layout and strips copied domain fields from the v2 save',async()=>{
-  const t=await env.open({mode:{legacy:true},initialPath:'/?os=1#workspace=legacy'});
+test('an old layout link opens Today without rendering, copying or rewriting either account’s retired data',async()=>{
+  const t=await env.open({mode:{legacy:true},initialPath:'/?os=1#workspace=legacy',ready:'home'});
   try{
-    await t.page.getByRole('button',{name:'Legacy <img src=x>',exact:true}).first().waitFor();
-    assert.equal(await t.page.locator('img[src=x]').count(),0,'saved workspace labels render as text');
-    assert.equal(await t.page.getByText('Other account private workspace',{exact:true}).count(),0);
-    await t.page.getByRole('button',{name:'Float windows',exact:true}).click();
-    const value=await t.page.evaluate(userId=>JSON.parse(localStorage.getItem('ifl:workspace:v2:'+userId)),t.state.view.user.id);
-    assert.equal(value.version,2);assert.equal(value.activeId,'legacy');assert.equal(value.workspaces[0].activePane,'weather');
-    assert.doesNotMatch(JSON.stringify(value),/private legacy|not layout data|coordinates|Other account/);
+    const {page}=t;
+    assert.equal(await page.locator('img[src=x]').count(),0);
+    assert.doesNotMatch(await page.locator('body').innerText(),/Legacy <img|Other account private workspace|private legacy/);
+    const stored=await page.evaluate(id=>({
+      old:JSON.parse(localStorage.getItem('ifl:workspace:v1:'+id)),
+      current:localStorage.getItem('ifl:workspace:v2:'+id),
+      foreign:JSON.parse(localStorage.getItem('ifl:workspace:v2:other-owner'))
+    }),t.state.view.user.id);
+    assert.equal(stored.old.activeId,'legacy');assert.equal(stored.current,null);
+    assert.equal(stored.foreign.activeId,'foreign');
     assert.deepEqual(t.state.routeWrites,[]);assert.equal(t.state.mail.sends.length,0);await t.clean();
   }finally{await t.ctx.close();}
 });

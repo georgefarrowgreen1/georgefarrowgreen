@@ -123,7 +123,16 @@ function build(sec, ctx) {
   const include = r => filter==='all' || (filter==='unread' ? r.unread>0 : r.kind===filter);
   const choose = key => { filter=key; drawRows(); };
   for (const [key,label] of kinds) bar.append(el('button',{type:'button',data:{filter:key},text:label,on:{click:()=>choose(key)}}));
-  sec.append(warn, air, bar, box, empty);
+  const local=fw.workspace?.local;
+  const previews=()=> (store.get('rows')||[]).filter(r=>r.unread && r.line && r.reviewId && !r.keyChanged && !r.flying)
+    .map(r=>({id:r.id,item:r.reviewId,title:r.name,text:r.line})).slice(0,8);
+  const review=ui.btn('Summarise unread',{small:true,run:()=>{
+    const rows=previews();
+    local.review({rows,current:()=>store.get('state')?.state==='ready' && JSON.stringify(rows)===JSON.stringify(previews())});
+  }});
+  review.classList.add('ci-unread');
+  review.hidden=true;
+  sec.append(warn, air, bar, review, box, empty);
   let offs = [], asked = "";
   const t = ticker(fw, () => tick(sec));
 
@@ -175,6 +184,7 @@ function build(sec, ctx) {
       short.add(label);
     }
     bar.hidden=all.length<2 && filter==='all';
+    review.hidden=(!bar.hidden && filter!=='unread')||!local?.enabled()||!previews().length;
     for (const [i,[key,label]] of kinds.entries()) {
       const b=bar.children[i], count=key==='unread' ? all.filter(r=>r.unread>0).length : 0;
       const text=label+(count?' '+(count>99?'99+':count):'');
