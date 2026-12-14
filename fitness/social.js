@@ -1,0 +1,1909 @@
+// Shared online view. Static icons are local. Every dynamic value is escaped by html().
+const glyphs = {
+  today: '<circle cx="12" cy="12" r="9"/><path d="M12 6.5v6l4 2"/>',
+  training:
+    '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5 2.5 2.5L16 13"/>',
+  calendar:
+    '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h.5m3.5 0h.5m3.5 0h.5"/>',
+  activities: '<path d="M2 12h5l3-9 4 18 3-9h5"/>',
+  social:
+    '<circle cx="9" cy="7.5" r="3.5"/><path d="M2 20v-1.5C2 15.7 5 14 9 14s7 1.7 7 4.5V20M16 4a3.5 3.5 0 0 1 0 7m2 3c2.5.6 4 2.5 4 5v1"/>',
+  routes:
+    '<circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h8a3 3 0 0 1 0 6H6a3 3 0 0 0 0 6h9"/>',
+  progress: '<path d="M3 19 10 12l4 3 7-9m-6 0h6v6"/>',
+  plus: '<path d="M12 4v16M4 12h16"/>',
+  minus: '<path d="M4 12h16"/>',
+  search: '<circle cx="10.7" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',
+  bell: '<path d="M9.5 20c.5 2 4.5 2 5 0M5.3 10a6.7 6.7 0 1 1 13.4 0c0 4.8 2 5.2 2 6.8 0 .7-.5 1-1.6 1H4.9c-1.1 0-1.6-.3-1.6-1 0-1.6 2-2 2-6.8Z"/>',
+  heart:
+    '<path d="M20.9 5.4c-2.5-2.5-6.3-2.3-8.9.7-2.6-3-6.4-3.2-8.9-.7C.5 8.1 1.8 12 4 14.3l8 7 8-7c2.2-2.3 3.5-6.2.9-8.9Z"/>',
+  comment:
+    '<path d="M21.4 11.6c0 4.8-4.2 8.6-9.4 8.6-1.6 0-3.3-.3-4.5-1l-5.2 1.7 1.6-4.8a8 8 0 0 1-1.3-4.5C2.6 6.7 6.8 3 12 3s9.4 3.7 9.4 8.6Z"/>',
+  save: '<path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4.5L5 21Z"/>',
+  more: '<g fill="currentColor" stroke="none"><circle cx="5.5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18.5" cy="12" r="1.8"/></g>',
+  ride: '<circle cx="5.3" cy="16.5" r="4"/><circle cx="18.7" cy="16.5" r="4"/><path d="m5.3 16.5 4-8 3.2 8H5.3m7.2 0L16 9H9.5M19 16.5 15 5h3m-11 1h3"/>',
+  run: '<circle cx="15.9" cy="3.6" r="1.6"/><path d="m4 10 4-3 4.8.3L16 11l4-1m-7-2.5-3 5.8 5 2.1 1.5 5.6M11 12l-4 6H2"/>',
+  chev: '<path d="m9 5 7 7-7 7"/>',
+  back: '<path d="m15 5-7 7 7 7"/>',
+  down: '<path d="m5 9 7 7 7-7"/>',
+  right: '<path d="M4 12h16m-7-7 7 7-7 7"/>',
+  close: '<path d="M6 6l12 12m0-12L6 18"/>',
+  check: '<path d="m4 12 5 5L20 6"/>',
+  map: '<path d="m2.5 5.5 6-2.5 7 2.5 6-2.5v15.5l-6 2.5-7-2.5-6 2.5zM8.5 3v15.5m7-13V21"/>',
+  photo:
+    '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.6"/><path d="m21 15-4-4a1.6 1.6 0 0 0-2.3 0L6 20"/>',
+  pin: '<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/>',
+  send: '<path d="M12 19V5m-7 7 7-7 7 7"/>',
+  lock: '<rect x="5" y="10" width="14" height="11" rx="2.3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/>',
+  globe: '<circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.3" ry="9.5"/><path d="M3 12h18"/>',
+  trophy:
+    '<path d="M6.5 4h11v4c0 6-2.4 8-5.5 8s-5.5-2-5.5-8ZM6 6H2.5c0 4 1.5 6 4.4 6M18 6h3.5c0 4-1.5 6-4.4 6M12 16v4m-4 1h8"/>',
+  gear: '<path d="m9.5 4 .6-2h3.8l.6 2 2 .9 2-.8 2.4 2.5-.8 2 .9 2 1.5.5v3l-2 .8-.7 1.9.8 1.7-2.4 2.3-2-.8-2 .8-.6 1.5h-3.5l-.6-1.8-2.1-.8-1.9.8-2.3-2.4.8-1.9-.9-2L1.5 14v-3.2l2-.9.8-2-.7-1.7L6 4l1.8.8Z"/><circle cx="12" cy="12" r="3.5"/>',
+  filter:
+    '<path d="M3 7h9m5 0h4M3 17h4m5 0h9"/><circle cx="14.5" cy="7" r="2.5"/><circle cx="9.5" cy="17" r="2.5"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 1.8v2.4m0 15.6v2.4M1.8 12h2.4m15.6 0h2.4M5 5l1.7 1.7m10.6 10.6L19 19M5 19l1.7-1.7M17.3 6.7 19 5"/>',
+  moon: '<path d="M20.7 15.1A9.2 9.2 0 0 1 9 3.3C.2 6.4 1.4 20.8 12.3 21a9.3 9.3 0 0 0 8.4-5.9Z"/>',
+  mountain: '<path d="m2 19 8-14 4.2 7 2.6-4 5.4 11H2Zm5-9 3 1.8 2.6-2"/>',
+  eye: '<path d="M1.8 12s3.3-7 10.2-7 10.2 7 10.2 7-3.3 7-10.2 7S1.8 12 1.8 12Z"/><circle cx="12" cy="12" r="3"/>',
+  flag: '<path d="M5 21V4c5-5 8 4 15 0v10c-7 4-10-5-15 0"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1c0-7 16-7 16 0v1"/>',
+  shield:
+    '<path d="M12 2c3 2.2 6 3 8 3v7c0 4-3 7.5-8 10-5-2.5-8-6-8-10V5q4 0 8-3Z"/><path d="m8.5 12 2.5 2.5 5-5"/>',
+  repeat: '<path d="M21 12a9 9 0 1 1-3-6l2.5 2M21 3v5.5h-5.5"/>',
+  share: '<path d="M5 10v9q0 2 2 2h10q2 0 2-2v-9M12 15V2M7 7l5-5 5 5"/>',
+  cloud: '<path d="M6 19a4.5 4.5 0 1 1 .3-9A6.5 6.5 0 0 1 19 11a4 4 0 1 1 0 8Z"/>',
+};
+
+class Fragment {
+  constructor(value) {
+    this.value = value;
+  }
+}
+const escape = (value) =>
+  value instanceof Fragment
+    ? value.value
+    : Array.isArray(value)
+      ? value.map(escape).join("")
+      : value == null || value === false
+        ? ""
+        : String(value).replace(
+            /[&<>"']/g,
+            (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+          );
+const html = (parts, ...args) =>
+  new Fragment(parts.reduce((s, part, i) => s + part + (i < args.length ? escape(args[i]) : ""), ""));
+const paint = (el, content) => {
+  el.innerHTML = escape(content);
+};
+const icon = (name, size = 20) =>
+  html`<svg class="ico" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${new Fragment(glyphs[name] || glyphs.social)}</svg>`;
+const button = (action, label, cls = "soft", title = "", extra = null) =>
+  html`<button type="button" data-do="${action}" class="${cls}" ${title && html`aria-label="${title}" title="${title}"`} ${extra}>${label}</button>`;
+const round = (act, key, label, cls = "") => button(act, icon(key), "round " + cls, label);
+const primary = (act, label, ic) => button(act, [ic && icon(ic, 18), label], "primary wide");
+const simple = (act, label) => button(act, label, "textbtn");
+const row = (act, ic, title, desc = "", end = icon("chev", 17)) =>
+  button(
+    act,
+    [
+      typeof ic === "string" ? icon(ic) : ic,
+      html`<span class="grow"><strong>${title}</strong>${desc && html`<small>${desc}</small>`}</span>`,
+      end,
+    ],
+    "row",
+  );
+const hint = (s, ic = "lock") => html`<p class="hint">${icon(ic, 17)}<span>${s}</span></p>`;
+const block = (...children) => html`<section class="block">${children}</section>`;
+const heading = (t) => html`<h3 class="section-title">${t}</h3>`;
+const line = (a, b) => html`<div class="line"><div class="grow">${a}</div>${b}</div>`;
+const field = (title, control) => html`<label class="field"><strong>${title}</strong>${control}</label>`;
+const input = (name, label, value = "", max = 70, placeholder = "") =>
+  field(
+    label,
+    html`<input name="${name}" maxlength="${max}" value="${value}" placeholder="${placeholder}" autocomplete="off">`,
+  );
+const notes = (name, label, value = "", max = 360) =>
+  field(label, html`<textarea name="${name}" rows="2" maxlength="${max}">${value}</textarea>`);
+const select = (name, label, choices, selected) =>
+  field(
+    label,
+    html`<select name="${name}">${choices.map(([k, v]) => html`<option value="${k}" ${k === selected ? "selected" : ""}>${v}</option>`)}</select>`,
+  );
+const toggle = (name, title, help, on) =>
+  html`<label class="row checklabel"><span class="grow"><b>${title}</b><small>${help}</small></span><input type="checkbox" name="${name}" ${on ? "checked" : ""}></label>`;
+const sports = [
+  ["ride", "Ride"],
+  ["run", "Run"],
+];
+const byId = (list, id) => list?.find((x) => x.id === id);
+const day = (t, long = false) =>
+  new Date(t).toLocaleDateString("en-GB", {
+    weekday: long ? "long" : "short",
+    day: "numeric",
+    month: long ? "long" : "short",
+  });
+const time = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const when = (t) => day(t) + " · " + time(t);
+const duration = (s) =>
+  s
+    ? s >= 3600
+      ? Math.floor(s / 3600) + "h " + Math.round((s % 3600) / 60) + "m"
+      : Math.floor(s / 60) + "m " + Math.round(s % 60) + "s"
+    : "—";
+const token = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, "0")).join("");
+const person = (p, big = false) =>
+  html`<span aria-hidden="true" class="portrait tone${p.id.charCodeAt(0) % 5} ${big ? "large" : ""}">${p.name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => Array.from(w)[0])
+    .join("")
+    .toUpperCase()}</span>`;
+const crest = (sport) => html`<span class="crest ${sport === "ride" ? "nv" : "rr"}">${icon(sport, 18)}</span>`;
+const art = (sport) =>
+  html`<img class="cover" alt="" loading="lazy" src="${new URL(sport === "ride" ? "./social-ride.jpg" : sport === "run" ? "./social-run.jpg" : "./social-hills.jpg", import.meta.url).href}">`;
+function trace(points, small = false) {
+  if (!points?.length) return null;
+  const xs = points.map((p) => p[0]),
+    ys = points.map((p) => p[1]);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2,
+    cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const k = Math.min(
+    205 / (Math.max(...xs) - Math.min(...xs) || 1),
+    128 / (Math.max(...ys) - Math.min(...ys) || 1),
+  );
+  const path = points
+    .map(([x, y]) => (180 + (x - cx) * k).toFixed(1) + "," + (90 + (y - cy) * k).toFixed(1))
+    .join(" ");
+  return html`<svg class="${small ? "trace" : "map course"}" role="img" aria-label="Route outline" viewBox="0 0 360 180" fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <polyline points="${path}" stroke="#0c181ae0" stroke-width="${small ? 12 : 7}"/><polyline points="${path}" stroke="${small ? "white" : "#ff805c"}" stroke-width="${small ? 8 : 4}"/></svg>`;
+}
+async function encodePhoto(file) {
+  if (file.size > 16000000) throw Error("Choose a photo smaller than 16 MB.");
+  const img = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 900;
+    canvas.height = 540;
+    const ctx = canvas.getContext("2d", { alpha: false }),
+      k = Math.max(900 / img.width, 540 / img.height);
+    ctx.drawImage(img, (900 - img.width * k) / 2, (540 - img.height * k) / 2, img.width * k, img.height * k);
+    for (const q of [0.83, 0.65, 0.48]) {
+      const url = canvas.toDataURL("image/jpeg", q);
+      if (url.startsWith("data:image/jpeg;base64,") && url.length <= 240000) return url.split(",")[1];
+    }
+    throw Error("This browser couldn’t prepare the photo. Try a smaller image or share without it.");
+  } finally {
+    img.close();
+  }
+}
+const views = new WeakMap();
+export function back(el) {
+  return views.get(el)?.back() || false;
+}
+export function view(el, ctx) {
+  const owner = ctx.fw.session.user.id,
+    hold = Symbol("social");
+  return mountSocial(el, {
+    owner,
+    state: ctx,
+    current: () => ctx.fw.session.user?.id === owner && ctx.S.me?.id === owner && !ctx.fw.signal?.aborted,
+    metric: ctx.core.U.metric !== false,
+    theme: () => ctx.fw.theme(),
+    busy: (on) => ctx.core.hold(hold, on),
+    go: (id) => ctx.fw.nav.section(id),
+    integrated: true,
+  });
+}
+export function mountSocial(el, opts) {
+  const doc = el.ownerDocument,
+    host = doc.createElement("div"),
+    root = host.attachShadow({ mode: "open" });
+  const sheetURL = new URL("./social.css", import.meta.url);
+  const link = doc.createElement("link");
+  link.rel = "stylesheet";
+  link.href = sheetURL.href;
+  const shell = doc.createElement("div"),
+    sheet = doc.createElement("dialog"),
+    notice = doc.createElement("div");
+  shell.id = "app";
+  sheet.id = "sheet";
+  sheet.setAttribute("aria-labelledby", "sheet-title");
+  notice.id = "notice";
+  notice.setAttribute("role", "status");
+  const panel = doc.createElement("div");
+  panel.id = "view";
+  sheet.append(panel);
+  root.append(link, shell, sheet, notice);
+  host.setAttribute("data-context", opts.integrated ? "hub" : "app");
+  el.replaceChildren(host);
+  const $ = (s) => root.querySelector(s),
+    mode = matchMedia("(prefers-color-scheme: dark)"),
+    stop = new AbortController();
+  const listen = (target, type, fn) => target?.addEventListener(type, fn, { signal: stop.signal });
+  const theme = () => {
+    const chosen = opts.theme?.() || doc.documentElement.dataset.theme;
+    host.dataset.mode = ["dark", "light"].includes(chosen) ? chosen : mode.matches ? "dark" : "light";
+  };
+  const watcher = new MutationObserver(theme);
+  watcher.observe(doc.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme", "class", "data-appearance"],
+  });
+  listen(mode, "change", theme);
+  theme();
+  const metric = opts.metric,
+    unit = metric ? "km" : "mi",
+    metres = metric ? 1000 : 1609.344;
+  const distance = (m) => (m == null ? "—" : Number((m / metres).toFixed(2)) + " " + unit);
+  const climb = (m) =>
+    m == null ? "—" : Math.round(metric ? m : m * 3.28084).toLocaleString("en-GB") + (metric ? " m" : " ft");
+  const pace = (p) =>
+    p.distance && p.seconds
+      ? new Date(Math.round((p.seconds * metres) / p.distance) * 1000)
+          .toISOString()
+          .slice(14, 19)
+          .replace(/^0/, "") +
+        "/" +
+        unit
+      : "—";
+  const drafts = new Map(),
+    replies = new Map(),
+    forms = new Map(),
+    swapped = new Set(),
+    pages = [],
+    positions = {};
+  let pending = null,
+    data = null,
+    tab = "following",
+    filter = "all",
+    kind = "ride",
+    shown = false,
+    loading = false,
+    working = false,
+    dead = false;
+  let timer,
+    undo,
+    poll,
+    searchTimer,
+    opener,
+    requestId = 0,
+    fetchId = 0,
+    threadId = 0,
+    ready = false,
+    error = "";
+  const top = () => pages.at(-1);
+  const live = () => !dead && opts.current() && el.isConnected;
+  const active = () => shown && live();
+  const self = () => data?.me;
+  const club = (id) => byId(data.clubs, id);
+  const focus = (key, base = root) =>
+    [...base.querySelectorAll("[data-do]")]
+      .find((b) => b.dataset.do === key && b.getClientRects().length)
+      ?.focus({ preventScroll: true });
+  const scroll = () => {
+    for (let p = el.parentElement; p; p = p.parentElement)
+      if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.clientHeight) return p;
+    return doc.scrollingElement;
+  };
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  async function api(op, values = {}) {
+    if (!live()) throw Error("Reopen Fitness to refresh your account.");
+    const ctrl = new AbortController(),
+      timeout = setTimeout(() => ctrl.abort(), 15000),
+      abort = () => ctrl.abort();
+    stop.signal.addEventListener("abort", abort, { once: true });
+    try {
+      const res = await fetch("/api/fitness/social", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: ctrl.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...values, op, owner: opts.owner }),
+      });
+      const json = await res.json().catch(() => null);
+      if (
+        !live() ||
+        res.status === 401 ||
+        (res.status === 409 && json?.error?.includes("account has changed"))
+      ) {
+        destroy();
+        throw Error("Reopen Fitness to refresh your account.");
+      }
+      if (!res.ok || !json) throw Error(json?.error || "Social couldn’t load. Try again.");
+      for (const group of [json.clubs, json.events]) {
+        for (const item of group || []) {
+          item.mine = !!item.mine;
+          item.joined = !!item.joined;
+        }
+      }
+      if (json.me) json.me.notices = !!json.me.notices;
+      return json;
+    } catch (e) {
+      if (e.name === "AbortError" || e instanceof TypeError)
+        throw Error("Check your connection and refresh to see the latest changes.");
+      throw e;
+    } finally {
+      clearTimeout(timeout);
+      stop.signal.removeEventListener("abort", abort);
+    }
+  }
+  function clearToast() {
+    clearTimeout(timer);
+    undo = null;
+    for (const item of [notice, $(".pop")]) {
+      item?.classList.remove("visibleNotice");
+      item?.replaceChildren();
+    }
+  }
+  function toast(text, action) {
+    if (!active()) return;
+    clearToast();
+    const target = sheet.open ? $(".pop") : notice;
+    target.textContent = text;
+    if (action) {
+      undo = action;
+      const btn = doc.createElement("button");
+      btn.textContent = "Undo";
+      btn.dataset.do = "undo";
+      target.append(btn);
+    }
+    target.classList.add("visibleNotice");
+    timer = setTimeout(clearToast, action ? 6500 : 3200);
+  }
+  const scope = (p) =>
+    p.scope === "friends"
+      ? "Approved followers"
+      : p.scope === "club"
+        ? club(p.club)?.name || "Club members"
+        : "Only me";
+  const sharing = (p) =>
+    p.scope === "friends"
+      ? "Everyone you approve, including future followers, can see this post."
+      : p.scope === "club"
+        ? "All current and future members of " + scope(p) + " can see this post."
+        : "Only you can see this on your profile.";
+  const stat = (k, v) => html`<div><small>${k}</small><b>${v}</b></div>`;
+  const stats = (p) =>
+    html`<div class="stats">${stat("Distance", distance(p.distance))}${stat("Moving time", duration(p.seconds))}${p.sport === "run" ? stat("Avg pace", pace(p)) : stat("Elevation", climb(p.ascent))}</div>`;
+  const eventTime = (e) => when(e.start) + "–" + time(e.end);
+  function postCard(p, preview = false) {
+    const own = p.author.id === self().id,
+      photo = p.photoData
+        ? "data:image/jpeg;base64," + p.photoData
+        : p.photo
+          ? "/api/fitness/social/photo?id=" + p.id + "&v=" + p.version
+          : null;
+    const asMap = !!p.shape && (!photo || (!preview && swapped.has(p.id)));
+    const by = [
+      person(p.author),
+      html`<span class="by"><b>${p.author.name}</b><small>${icon(p.sport, 16)}${p.sport === "run" ? "Run" : "Ride"} <i></i> ${own ? scope(p) : when(p.made)}</small></span>`,
+    ];
+    const media = asMap
+      ? trace(p.shape)
+      : photo &&
+        html`<img class="cover" loading="lazy" alt="Activity photo" src="${photo}">${trace(p.shape, true)}`;
+    return html`<article class="post card" data-post="${p.id}">
+      <div class="posttop">${preview ? html`<div class="author">${by}</div>` : [button("profile " + p.author.id, by, "author"), round("more " + p.id, "more", "Options for " + p.title, "dots")]}</div>
+      <div class="postintro"><h2>${p.title}</h2></div>${p.caption && html`<p class="captionText">${p.caption}</p>`}
+      ${stats(p)}
+      ${
+        media &&
+        html`<div class="media ${asMap ? "showmap" : ""}">${preview ? media : button("detail " + p.id, media, "visual", "View " + p.title)}
+        ${!preview && p.shape && photo && round("swap " + p.id, asMap ? "photo" : "map", asMap ? "Show photo" : "Show route", "swap")}</div>`
+      }
+      ${
+        !preview &&
+        html`<div class="actions">
+        ${button("heart " + p.id, [icon("heart", 21), p.likes], "action cheer " + (p.liked ? "on" : ""), (p.liked ? "Remove cheer" : "Cheer") + " · " + p.likes, html`aria-pressed="${String(p.liked)}"`)}
+        ${button("comments " + p.id, [icon("comment"), p.comments], "action", p.comments + " comments on " + p.title)}<span class="grow"></span>
+        ${p.shape && !own ? saveButton(p) : button("detail " + p.id, [icon("eye", 18), "Details"], "action")}</div>`
+      }
+    </article>`;
+  }
+  const saveButton = (p) =>
+    button(
+      "save " + p.id,
+      [icon("save"), p.saved ? "Saved" : "Save route"],
+      "action save " + (p.saved ? "on" : ""),
+      p.saved ? "Remove saved route" : "Save route",
+      html`aria-pressed="${String(!!p.saved)}"`,
+    );
+  const empty = (title, desc, actions) =>
+    html`<section class="card emptyState"><h3>${title}</h3><p>${desc}</p><div class="options">${actions}</div></section>`;
+  function outingCard(e, compact = false) {
+    const date = new Date(e.start);
+    return html`<article class="card eventCard ${compact ? "compact" : ""}">
+      ${button("event " + e.id, [e.shape ? trace(e.shape) : art(e.sport), html`<span class="eventDate"><b>${date.getDate()}</b>${date.toLocaleDateString("en-GB", { weekday: "short" })}</span>`], "eventMap", "View " + e.title)}
+      <div class="eventcontent">${button("club " + e.club, [crest(e.sport), e.clubName], "host")}
+        ${button("event " + e.id, html`<h3>${e.title}</h3>`, "postlink")}
+        <p class="eventmeta">${when(e.start)} · ${e.place}</p>
+        <p class="pace">${distance(e.distance)} · ${e.pace}</p>
+        <div class="rsvp">${icon("social", 19)} <span>${e.count} going</span>${button("event " + e.id, e.joined ? [icon("check", 16), "Going"] : e.sport === "ride" ? "Join ride" : "Join run", e.joined ? "soft yes" : "primary")}</div>
+      </div></article>`;
+  }
+  function clubCard(c) {
+    return html`<article class="card clubcard">
+      ${button("club " + c.id, [art(c.sport), crest(c.sport)], "clubCover", "View " + c.name)}
+      <div class="eventcontent">${line(button("club " + c.id, html`<h3>${c.name}</h3>`, "postlink"), button((c.joined ? "club " : "joinClub ") + c.id, c.joined ? [icon("check", 16), "Joined"] : "Join club", c.joined ? "soft" : "primary"))}
+      <small>${c.sport === "ride" ? "Cycling" : "Running"} · ${c.place} · ${c.members} ${c.members === 1 ? "member" : "members"}</small>
+      <p>${c.about}</p>${c.joined && challengeCard(c)}</div></article>`;
+  }
+  const challengeCard = (c) =>
+    button(
+      "board " + c.id,
+      [
+        html`<span class="trophy">${icon("trophy")}</span><span class="grow"><b>${new Date().toLocaleString("en-GB", { month: "long" })} · ${distance(c.goal * 1000)}</b><small>${c.name} · ${c.month === data.month ? "Joined" : "Monthly challenge"}</small></span>`,
+        icon("chev", 16),
+      ],
+      "challenge card",
+    );
+  const profileRow = (p) =>
+    row(
+      "profile " + p.id,
+      person(p),
+      p.name,
+      "@" + p.handle,
+      p.following === 1 ? icon("check") : p.following === 0 ? "Requested" : icon("chev", 16),
+    );
+  function tabs() {
+    return html`<nav class="tabs" aria-label="Social sections">${[
+      ["following", "Following"],
+      ["clubs", "Clubs"],
+      ["events", "Events"],
+    ].map(([id, label]) =>
+      button(
+        "tab " + id,
+        label,
+        "tab " + (tab === id ? "active" : ""),
+        "",
+        tab === id && html`aria-current="page"`,
+      ),
+    )}
+      ${tab === "following" ? round("filter", "filter", "Filter activities", "filter " + (filter !== "all" ? "on" : "")) : tab === "clubs" ? round("newClub", "plus", "Create a club", "filter") : round("going", "calendar", "My outings", "filter")}</nav>`;
+  }
+  function dashboard() {
+    const requests = data.people.filter((p) => p.follower === 0),
+      unread = requests.length || (self().notices && data.notices.some((x) => x.made > self().seen));
+    const tools = html`<div class="top">${button("profile " + self().id, person(self()), "headSelf", "Your profile")}<div class="grow">${opts.integrated ? html`<b class="profileName">${self().name}</b>` : html`<h1>Social</h1>`}</div>
+      <div class="tools">${round("search", "search", "Find people and clubs")}
+      ${button("notifications", [icon("bell", 21), unread && html`<i class="dot"></i>`], "round", unread ? "Notifications, unread" : "Notifications")}
+      ${button("compose", [icon("plus", 21), html`<span>Share activity</span>`], "primary share", "Share activity")}</div></div>`;
+    let content;
+    const upcoming = data.events.filter((e) => e.end > Date.now()).sort((a, b) => a.start - b.start);
+    const next = upcoming.find((e) => e.joined) || upcoming[0],
+      joined = data.clubs.find((c) => c.joined);
+    const upNext =
+      next &&
+      html`<div class="upcoming mobile"><div class="inlineTitle"><h3>${next.joined ? "Your next outing" : "Up next"}</h3>${simple("tab events", "All events")}</div>${outingCard(next)}</div>`;
+    if (tab === "following") {
+      const posts = data.posts.filter((p) => p.scope !== "private" && (filter === "all" || p.sport === filter));
+      content = [
+        filter !== "all" &&
+          button("filter all", [filter === "ride" ? "Rides" : "Runs", icon("close", 16)], "soft applied"),
+        posts.length
+          ? posts.map((p, i) => [postCard(p), i === 0 && upNext])
+          : filter !== "all"
+            ? empty(
+                filter === "run" ? "No runs here yet" : "No rides here yet",
+                "See everything from your clubs and the people you follow.",
+                button("filter all", "Show all activities", "primary"),
+              )
+            : [
+                empty("Your feed starts here", "Find friends and join a club to see shared activities.", [
+                  button("search", "Find people", "primary"),
+                  button("tab clubs", "Explore clubs"),
+                ]),
+                upNext,
+              ],
+        data.more && button("morePosts", "Load earlier posts"),
+        simple("saved", "Saved routes"),
+      ];
+    } else if (tab === "clubs") {
+      content = [
+        line(html`<h3>Clubs</h3>`, simple("newClub", "Create club")),
+        data.clubs.length
+          ? data.clubs.map(clubCard)
+          : empty(
+              "Start a local club",
+              "Bring people together for group outings and a monthly distance challenge.",
+              button("newClub", "Create a club", "primary"),
+            ),
+      ];
+    } else {
+      const events = upcoming.filter((e) => (kind === "going" ? e.joined : e.sport === kind));
+      content = [
+        html`<div class="segment" role="group" aria-label="Show events">${[
+          ["ride", "Rides"],
+          ["run", "Runs"],
+          ["going", "Going"],
+        ].map(([k, v]) =>
+          button(
+            "kind " + k,
+            [icon(k === "going" ? "check" : k, 18), v],
+            "",
+            "",
+            html`aria-pressed="${String(k === kind)}"`,
+          ),
+        )}</div>`,
+        data.clubs.some((c) => c.mine) && simple("newEvent", "Create event"),
+        events.length
+          ? events.map((e) => outingCard(e))
+          : empty(
+              kind === "going" ? "No plans yet" : "No upcoming " + (kind === "ride" ? "rides" : "runs"),
+              kind === "going"
+                ? "Join an outing to see it here."
+                : "Club organisers can publish group outings here.",
+              button(
+                kind === "going" ? "kind ride" : "tab clubs",
+                kind === "going" ? "Find rides" : "Explore clubs",
+                "primary",
+              ),
+            ),
+      ];
+    }
+    const suggestion = data.people.filter((p) => p.following == null && !p.muted).slice(0, 3);
+    const rail = html`<aside class="rail">
+      ${tab !== "events" && next && html`<div class="railHead"><h3>${next.joined ? "Your next outing" : "Up next"}</h3>${simple("tab events", "All events")}</div>${outingCard(next, true)}`}
+      ${joined && tab !== "clubs" && challengeCard(joined)}
+      ${suggestion.length > 0 && html`<section class="card suggestions">${line(html`<h3>People to follow</h3>`, simple("search", "See all"))}${suggestion.map(profileRow)}</section>`}
+      <section class="card suggestions">${row("saved", "save", "Saved routes")}${row("profile " + self().id, "user", "Your profile")}</section></aside>`;
+    return html`${tools}<div class="columns"><section class="timeline">${tabs()}<div class="feed">${content}</div></section>${rail}</div>`;
+  }
+
+  const book = new Map(),
+    rides = new Map(),
+    people = new Map(),
+    community = new Map();
+  function index(result) {
+    for (const c of result.clubs || []) community.set(c.id, c);
+    for (const p of result.people || []) people.set(p.id, p);
+    for (const p of result.posts || []) {
+      book.set(p.id, p);
+      if (!people.has(p.author.id)) people.set(p.author.id, p.author);
+    }
+    for (const e of result.events || []) rides.set(e.id, e);
+  }
+  function clearData() {
+    book.clear();
+    rides.clear();
+    people.clear();
+    community.clear();
+    drafts.clear();
+    forms.clear();
+    replies.clear();
+    swapped.clear();
+  }
+  function draw() {
+    if (!active()) return;
+    if (!data) {
+      paint(
+        shell,
+        error
+          ? empty("Social couldn’t load", error, button("refresh", "Try again", "primary"))
+          : html`<p role="status" class="loading">Loading Social…</p>`,
+      );
+      return;
+    }
+    if (!data.me) {
+      paint(
+        shell,
+        html`<section class="card welcome">
+        <div class="welcomePhoto">${art("hills")}<span>${icon("social", 32)}</span></div>
+        <div class="intro"><h2>Fitness Social</h2><p>Find training partners, join group rides and runs, or bring your own club together.</p>
+        ${block(row("privacy", "lock", "Your activities stay private", "Choose what to share and who can see it."))}
+        <p class="bodyText">Joining makes your name and @handle searchable in Fitness Social. You approve each follower. You can turn Social off from your profile.</p>
+        ${primary("enable", "Join Fitness Social", "social")}</div></section>`,
+      );
+      return;
+    }
+    const key = root.activeElement?.dataset?.do;
+    paint(shell, dashboard());
+    if (!sheet.open && key) focus(key, shell);
+  }
+  async function refresh(force = false) {
+    if (!active() || (loading && !force)) return;
+    const id = ++fetchId;
+    loading = true;
+    error = "";
+    try {
+      const result = await api("read");
+      if (!active() || fetchId !== id) return;
+      if (!result.me) {
+        close();
+        clearData();
+      } else if (!sheet.open) {
+        book.clear();
+        rides.clear();
+        people.clear();
+        community.clear();
+      }
+      data = result;
+      data.more = result.posts?.length === 40;
+      if (result.me) {
+        index(data);
+        people.set(self().id, self());
+      }
+      draw();
+      ready = true;
+      if (pending && data.me && !sheet.open) {
+        const request = pending;
+        pending = null;
+        if (request.saved) visit("saved");
+        else if (request.activity) choose(request.activity).catch((e) => problem(e.message));
+      }
+      return true;
+    } catch (e) {
+      if (!active() || fetchId !== id) return;
+      error = e.message;
+      if (!data) draw();
+      else toast("Refresh failed. Try again.");
+      return false;
+    } finally {
+      if (fetchId === id) loading = false;
+    }
+  }
+  function profileScreen(id, v) {
+    const own = id === self().id,
+      p = own ? self() : people.get(id);
+    if (!p) return lost();
+    const items = (v.items || data.posts).map((x) => book.get(x.id)).filter((x) => x?.author.id === id);
+    const requests = data.people.filter((x) => x.follower != null);
+    return [
+      own ? "Your profile" : "Profile",
+      html`<div class="profile">${person(p, true)}<h2>${p.name}</h2><small>@${p.handle}</small></div>
+      ${
+        own
+          ? block(
+              row(
+                "followers",
+                "social",
+                "Followers and requests",
+                requests.length + (requests.length === 1 ? " person" : " people"),
+              ),
+              row("saved", "save", "Saved routes"),
+              row("settings", "gear", "Social settings", "Privacy and notifications"),
+            )
+          : block(
+              row(
+                (p.following != null ? "withdraw " : "follow ") + id,
+                "user",
+                p.following === 1
+                  ? "Unfollow"
+                  : p.following === 0
+                    ? "Cancel follow request"
+                    : "Request to follow",
+              ),
+              row("mute " + id, "eye", p.muted ? "Unmute" : "Mute", "Control what appears in Following"),
+            )
+      }
+      ${heading(own ? "Your posts" : "Shared activities")}
+      ${items.length ? items.map((q) => row("detail " + q.id, q.sport, q.title, scope(q) + " · " + distance(q.distance))) : hint("No visible activities yet.")}
+      ${v.more && simple("older", "Load earlier posts")}`,
+      own && primary("compose", "Share activity", "plus"),
+    ];
+  }
+  function follower(p) {
+    return html`<div class="personRow">${profileRow(p)}<div class="options">${p.follower === 0 ? button("approve " + p.id, "Approve", "primary") : null}
+      ${button("decline " + p.id, p.follower === 0 ? "Decline" : "Remove")}</div></div>`;
+  }
+  function clubScreen(c, v) {
+    if (!c) return lost();
+    const events = data.events.filter((e) => e.club === c.id),
+      posts = (v.items || data.posts)
+        .map((x) => book.get(x.id))
+        .filter((x) => x?.club === c.id && x.scope === "club");
+    return [
+      "Club",
+      html`<div class="landClub">${art(c.sport)}${crest(c.sport)}</div><div class="intro"><h2>${c.name}</h2><small>${c.place} · ${c.members} ${c.members === 1 ? "member" : "members"}</small></div>
+      <p class="bodyText">${c.about}</p>
+      ${c.joined && challengeCard(c)}${heading("Upcoming outings")}
+      ${events.length ? events.map((e) => row("event " + e.id, e.sport, e.title, eventTime(e))) : hint("No outings planned yet.", "calendar")}
+      ${c.mine && simple("newEvent " + c.id, "Create event")}
+      ${
+        c.joined
+          ? [
+              heading("Club activities"),
+              posts.length
+                ? posts.map((p) =>
+                    row("detail " + p.id, p.sport, p.title, p.author.name + " · " + distance(p.distance)),
+                  )
+                : hint("No activities shared here yet."),
+              v.more && simple("older", "Load earlier posts"),
+            ]
+          : hint("Members can see club posts. Joining won’t share your activity history.")
+      }
+      ${c.mine && simple("closeClub " + c.id, "Close club")}`,
+      c.joined
+        ? [button("compose", "Share activity", "primary"), !c.mine && button("leaveClub " + c.id, "Leave club")]
+        : primary("joinClub " + c.id, "Join club", "plus"),
+    ];
+  }
+  function board(c, v) {
+    if (!c?.joined) return lost();
+    const joined = c.month === data.month;
+    return [
+      "Club challenge",
+      html`<div class="profile"><span class="trophy big">${icon("trophy", 30)}</span>
+      <h2>${new Date().toLocaleString("en-GB", { month: "long" })} · ${distance(c.goal * 1000)}</h2><small>${c.name} · ${c.sport === "ride" ? "Cycling" : "Running"}</small></div>
+      ${heading("Standings")}
+      ${!v.results ? hint("Checking distances…", "trophy") : v.results.length ? block(v.results.map((p, i) => html`<div class="rank"><span>${i + 1}</span>${person(p)}<strong class="grow">${p.id === self().id ? "You" : p.name}</strong><b>${distance(p.metres)}</b></div>`)) : hint("Be the first to join this month.", "trophy")}
+      ${hint("Joining shares this month’s total distance for this sport with club members, including earlier sessions. It resets each month at midnight UTC. Your activities remain private.")}`,
+      primary("compete " + c.id, joined ? "Leave challenge" : "Join challenge", joined ? "close" : "trophy"),
+    ];
+  }
+  const planDetails = (p) =>
+    html`<div class="miniFull">${trace(p.shape)}</div>${hint("The full planned route, including both endpoints, can be downloaded by everyone on Fitness Social. Never include a home address.", "pin")}`;
+  const planControl = (p, f) =>
+    p
+      ? [
+          toggle(
+            "shareTrack",
+            "Include " + p.name,
+            distance(p.distance) + " · Uses the planned distance.",
+            !!f.shareTrack && f.routeVersion === p.version,
+          ),
+          planDetails(p),
+        ]
+      : hint(
+          p === undefined ? "Checking planned route…" : "To add a course, save a route in Fitness first.",
+          "routes",
+        );
+  function composeEvent(v) {
+    const f = forms.get("event") || {},
+      p = v.plan,
+      own = data.clubs.filter((c) => c.mine);
+    if (!own.length) return lost();
+    return [
+      "New event",
+      html`<form id="eventForm">
+      ${select(
+        "club",
+        "Club",
+        own.map((c) => [c.id, c.name]),
+        f.club || v.id,
+      )}
+      ${select("sport", "Activity", sports, f.sport || club(v.id)?.sport)}
+      ${input("title", "Title", f.title, 70, "Sunday coast loop")}
+      ${input("place", "Meeting place", f.place, 120, "A public landmark")}
+      ${field("Start · " + tz, html`<input name="start" type="datetime-local" value="${f.start || ""}">`)}
+      ${field("Duration in minutes", html`<input type="number" name="minutes" inputmode="numeric" min="1" max="1440" value="${f.minutes ?? 90}">`)}
+      ${field("Distance in " + unit, html`<input type="number" name="distance" min="0.1" step="any" inputmode="decimal" value="${f.distance || ""}">`)}
+      ${input("pace", "Pace and regrouping", f.pace, 42, "24–26 km/h · No drop")}
+      ${notes("description", "Details", f.description, 400)}
+      <div id="eventPlan">${planControl(p, f)}</div>
+      ${hint("The event and meeting place will be visible to everyone on Fitness Social. You’ll be added as the organiser.", "social")}</form>`,
+      primary("createEvent", "Publish event", "calendar"),
+    ];
+  }
+  function eventScreen(e, v) {
+    if (!e) return lost();
+    const type = e.sport === "ride" ? "ride" : "run",
+      past = e.end <= Date.now(),
+      joined = !!e.joined,
+      wx = v.forecast;
+    const weather =
+      wx && Number.isFinite(wx.temp)
+        ? html`<div class="row weather">${icon("cloud", 24)}<div class="grow"><b>${Math.round(wx.temp)}°C · Route start</b><small>${wx.pop != null ? wx.pop + "% rain · " : ""}${wx.wind != null ? Math.round(metric ? wx.wind : wx.wind * 0.62137) + (metric ? " km/h" : " mph") + " wind" : ""}</small></div></div>`
+        : e.shape &&
+          hint(
+            v.forecast === undefined ? "Checking the route forecast…" : "No forecast for this start time yet.",
+            "cloud",
+          );
+    return [
+      "Group " + type,
+      html`<div class="eventSummary">
+      <div class="fullmap">${e.shape ? trace(e.shape) : art(e.sport)}${button("club " + e.club, [crest(e.sport), e.clubName], "host mapHost")}</div>
+      <div class="eventHeading"><h2>${e.title}</h2>${e.shape && saveButton(e)}</div>
+      <div class="summaryRow">${icon("calendar", 17)}${eventTime(e)}</div><div class="summaryRow">${icon("pin", 17)}${e.place}</div>
+      <div class="tripNumbers">${stat("Distance", distance(e.distance))}${stat(type === "ride" ? "Speed" : "Pace", e.pace)}${e.ascent != null && stat("Elevation", climb(e.ascent))}</div>
+      <div class="line attendees"><div>${icon("social", 18)}<b>${e.count} going</b></div>${joined && html`<strong class="yes">${icon("check", 16)}You’re going</strong>`}</div>
+      <p>${e.description}</p>${e.shape && simple("track " + e.id, "Download GPX")}</div>
+      ${
+        !past &&
+        html`<div class="eventExtras">${weather}${
+          joined
+            ? row(
+                "calendar " + e.id,
+                "calendar",
+                e.inCalendar ? "In Calendar" : "Add to Calendar",
+                e.inCalendar ? "Personal edits will be kept." : "Your training plan won’t change.",
+                e.inCalendar ? "Remove" : "Add",
+              )
+            : toggle("calendar", "Add to Calendar", "Your training plan won’t change.", !!v.calendar)
+        }</div>`
+      }
+      ${joined && !past && button((e.mine ? "cancel " : "leave ") + e.id, e.mine ? "Cancel event" : "Leave " + type, "textbtn danger leaveLink")}`,
+      past
+        ? null
+        : joined
+          ? primary("chat " + e.id, "Open " + type + " chat", "comment")
+          : html`<div class="confirmArea">${primary("join " + e.id, "Confirm place", "check")}<small>${icon("social", 14)}Attendees can see your name in the group chat.</small></div>`,
+    ];
+  }
+  function editor(v) {
+    const d = drafts.get(v.id),
+      a = byId(data.activities, d?.activity);
+    if (!a || !d) return lost();
+    const choices = [
+      ["private", "Only me"],
+      ["friends", "Approved followers"],
+      ...data.clubs.filter((c) => c.joined).map((c) => [c.id, c.name]),
+    ];
+    if (d.scope === "club" && !club(d.club)?.joined) {
+      d.scope = "private";
+      d.club = null;
+    }
+    const image = d.photoData
+      ? "data:image/jpeg;base64," + d.photoData
+      : d.photo
+        ? "/api/fitness/social/photo?id=" + d.id + "&v=" + d.version
+        : null;
+    return [
+      d.id ? "Edit post" : "Share activity",
+      html`<div class="workoutSource"><span>${icon(a.sport, 23)}</span><div class="grow"><b>${a.title}</b><small>${distance(a.distance)} · ${duration(a.seconds)} · ${day(a.start)}</small></div>${round("discard", "repeat", "Discard changes")}</div>
+      <form id="editForm">${input("title", "Title", d.title)}${notes("caption", "Caption", d.caption)}
+      ${select("audience", "Who can see this?", choices, d.club || d.scope)}
+      <small id="audienceNote">${sharing(d)}</small>
+      <div class="picture">${image ? html`<img alt="Photo preview" src="${image}">${simple("removePhoto", "Remove photo")}` : html`<label>${icon("photo", 18)} Add a photo<input type="file" name="picture" accept="image/jpeg,image/png,image/webp,image/avif"></label>`}</div>
+      ${a.shape ? [toggle("plot", "Show trimmed map", "Both ends of the route stay hidden.", d.plot), html`<div id="mapPreview" ${!d.plot && "hidden"}><div class="miniFull">${trace(a.shape)}</div>${hint("A partial route may still reveal familiar roads.", "pin")}</div>`] : hint("No suitable route outline for this activity.", "map")}
+      ${hint("Heart rate, power, activity start time and the original file stay private. Check your title, caption and photo for location clues.")}</form>`,
+      primary("preview", "Preview post", "eye"),
+    ];
+  }
+  function preview(v) {
+    const d = drafts.get(v.id),
+      a = byId(data.activities, d?.activity);
+    if (!a || !d) return lost();
+    const p = { ...a, ...d, author: self(), shape: d.plot ? a.shape : null };
+    return [
+      "Preview post",
+      html`${postCard(p, true)}
+      <div class="previewScope"><div>${icon(d.scope === "private" ? "lock" : "social", 19)}<b>${scope(p)}</b>${simple("back", "Edit")}</div>
+        <small>${sharing(p)} ${d.plot ? "Only a trimmed route outline is included." : "The route is hidden."}</small></div>`,
+      primary(
+        "post",
+        d.id ? "Save changes" : d.scope === "private" ? "Save privately" : "Share post",
+        d.scope === "private" ? "lock" : "share",
+      ),
+    ];
+  }
+  function conversation(v) {
+    const chat = v.name === "chat",
+      item = chat ? rides.get(v.id) : book.get(v.id);
+    if (!item || (chat && !item.joined)) return lost();
+    const saved = replies.get(v.id) || "";
+    return [
+      chat ? "Group chat" : "Comments",
+      html`<div class="topic"><b>${item.title}</b><small>${chat ? item.count + " going · " + when(item.start) : item.author.name}</small></div>
+      ${chat && hint("Only attendees can read this event chat, including anyone joining later.", "social")}
+      <div class="thread" aria-live="polite">${threadBody(v)}</div>`,
+      html`<form class="reply" id="reply">${person(self())}<textarea name="reply" id="replyBox" maxlength="360" rows="1" aria-label="${chat ? "Group message" : "Comment"}" placeholder="${chat ? "Message the group…" : "Add a comment…"}">${saved}</textarea>
+       <button type="submit" class="primary" aria-label="Send" ${!saved.trim() && "disabled"}>${icon("send", 19)}</button></form>`,
+    ];
+  }
+  function threadBody(v) {
+    if (!v.messages) return hint("Loading messages…", "comment");
+    if (!v.messages.length) return hint("Start the conversation.", "comment");
+    return v.messages.map(
+      (
+        m,
+      ) => html`<div class="message">${person(m.author)}<div class="grow"><b>${m.author.id === self().id ? "You" : m.author.name}</b>
+      <small>${when(m.made)}</small><p>${m.body}</p></div>${m.author.id === self().id && round("removeMessage " + m.id, "close", "Remove message", "dim")}</div>`,
+    );
+  }
+  const resultList = (v) => [
+    v.hits?.clubs.length
+      ? [heading("Clubs"), v.hits.clubs.map((c) => row("club " + c.id, crest(c.sport), c.name, c.place))]
+      : null,
+    v.hits?.people.length ? [heading("People"), v.hits.people.map(profileRow)] : null,
+    !v.hits
+      ? hint("Searching…", "search")
+      : !v.hits.people.length &&
+        !v.hits.clubs.length &&
+        hint("No matches yet. Only people who join Social appear here.", "search"),
+  ];
+  const lost = () => [
+    "Unavailable",
+    hint("This item is no longer available. Close and refresh Social."),
+    primary("close", "Close"),
+  ];
+  const confirmAction = (title, note, act, label) => [
+    title,
+    hint(note, "shield"),
+    [button("back", "Cancel"), button(act, label, "primary")],
+  ];
+
+  function screen(v) {
+    const { name, id } = v;
+    const p = book.get(id),
+      c = community.get(id);
+    const requests = data.people?.filter((u) => u.follower === 0) || [];
+    switch (name) {
+      case "privacy":
+        return [
+          "Your privacy",
+          [
+            block(
+              row(
+                "close",
+                "user",
+                "Followers need your approval",
+                "Your name and handle appear in searches once you join.",
+              ),
+            ),
+            hint(
+              "Activities start private. Your audience can include approved followers or everyone in a club, including future members.",
+            ),
+            hint(
+              "Public events and any planned course you choose to include are visible to everyone in Fitness Social.",
+              "calendar",
+            ),
+            hint(
+              "Event chat is stored by InFlite for attendees. Keep sensitive details out of chat.",
+              "comment",
+            ),
+          ],
+          primary("close", "Done"),
+        ];
+      case "profile":
+        return profileScreen(id, v);
+      case "followers":
+        return [
+          "Followers",
+          [
+            requests.length ? [heading("Requests"), requests.map(follower)] : null,
+            heading("Approved followers"),
+            data.people.some((u) => u.follower === 1)
+              ? data.people.filter((u) => u.follower === 1).map(follower)
+              : hint("Nobody approved yet."),
+            heading("Following"),
+            data.people.filter((u) => u.following != null).map(profileRow),
+          ],
+          primary("search", "Find people", "search"),
+        ];
+      case "settings":
+        return [
+          "Social settings",
+          [
+            block(
+              row("privacy", "lock", "Sharing and privacy"),
+              row("notices", "bell", "Activity notification dot", self().notices ? "On" : "Off"),
+            ),
+            hint(
+              "Follower requests always appear in Notifications. Your theme and units follow Fitness.",
+              "gear",
+            ),
+            heading("Muted people"),
+            data.people.filter((u) => u.muted).map(profileRow),
+            simple("disable", "Turn off Social"),
+          ],
+        ];
+      case "disable":
+        return confirmAction(
+          "Turn off Social?",
+          "This permanently removes your Social profile, posts, clubs you manage, memberships, messages and reactions. Your original activities and personal Calendar entries stay in place. Cancel upcoming events you organise first.",
+          "doDisable",
+          "Turn off",
+        );
+      case "search":
+        return [
+          "Find people & clubs",
+          html`<label class="searchBar">${icon("search")}<input type="search" name="search" aria-label="Search" maxlength="64" placeholder="Name, @handle, club or town" value="${v.query || ""}"></label><div id="results">${resultList(v)}</div>`,
+        ];
+      case "notifications":
+        return [
+          "Notifications",
+          [
+            requests.length ? [heading("Follower requests"), requests.map(follower)] : null,
+            data.notices.length
+              ? [
+                  heading("Recent messages"),
+                  data.notices.map((n) =>
+                    row(
+                      n.post ? "comments " + n.post : "chat " + n.outing,
+                      "comment",
+                      n.name + " · " + n.title,
+                      when(n.made),
+                    ),
+                  ),
+                ]
+              : null,
+            !data.notices.length && !requests.length && hint("You’re all caught up.", "bell"),
+          ],
+          simple("settings", "Social settings"),
+        ];
+      case "filter":
+        return [
+          "Show activities",
+          [
+            ["all", "All activities"],
+            ["ride", "Rides"],
+            ["run", "Runs"],
+          ].map(([k, t]) =>
+            row("filter " + k, k === "all" ? "activities" : k, t, "", filter === k ? icon("check") : null),
+          ),
+          simple("refresh", "Refresh feed"),
+        ];
+      case "newClub": {
+        const f = forms.get("club") || {};
+        return [
+          "New club",
+          html`<form id="clubForm">${input("name", "Club name", f.name, 54)}${input("place", "Town or region", f.place, 70)}
+          ${select(
+            "sport",
+            "Main activity",
+            [
+              ["ride", "Cycling"],
+              ["run", "Running"],
+            ],
+            f.sport,
+          )}
+          ${field("Monthly challenge · " + unit, html`<input type="number" min="1" step="any" inputmode="decimal" name="goal" value="${f.goal ?? 100}">`)}
+          ${notes("about", "About the club", f.about, 280)}${hint("Anyone on Fitness Social can find and join this club. You’ll manage its events. Use a public place, not a home address.", "social")}</form>`,
+          primary("createClub", "Create club", "plus"),
+        ];
+      }
+      case "club":
+        return clubScreen(c, v);
+      case "leaveClub":
+        return confirmAction(
+          "Leave " + c?.name + "?",
+          "Your posts for this club will become private. Your event bookings will stay in place.",
+          "doLeaveClub " + id,
+          "Leave club",
+        );
+      case "closeClub":
+        return confirmAction(
+          "Close club?",
+          "Cancel any upcoming events first. Closing removes this club, its members, events and standings. Club posts become private.",
+          "doCloseClub " + id,
+          "Close club",
+        );
+      case "board":
+        return board(c, v);
+      case "newEvent":
+        return composeEvent(v);
+      case "event":
+        return eventScreen(rides.get(id), v);
+      case "leave":
+        return confirmAction(
+          "Leave this outing?",
+          "Group chat access ends and your unedited Calendar entry will be removed. Messages you already sent remain visible.",
+          "doLeave " + id,
+          "Leave",
+        );
+      case "cancel":
+        return confirmAction(
+          "Cancel this event?",
+          "This removes the event, group chat, and unedited Calendar entries for all attendees.",
+          "doCancel " + id,
+          "Cancel event",
+        );
+      case "compose":
+        return [
+          "Share activity",
+          [
+            hint("Recent completed rides and runs from your account. You choose the audience before sharing."),
+            data.activities.length
+              ? block(
+                  data.activities.map((a) =>
+                    row(
+                      "choose " + a.id,
+                      a.sport,
+                      a.title,
+                      day(a.start) + " · " + distance(a.distance),
+                      drafts.has(a.id)
+                        ? html`<span class="draftBadge">Draft</span>`
+                        : a.post
+                          ? "Edit"
+                          : icon("chev", 17),
+                    ),
+                  ),
+                )
+              : empty(
+                  "No rides or runs yet",
+                  "Import a completed activity in Fitness to get started.",
+                  button("activities", "Activities", "primary"),
+                ),
+            hint("Drafts stay in this tab until you reload, sign out or close Fitness.", "today"),
+          ],
+        ];
+      case "edit":
+        return editor(v);
+      case "preview":
+        return preview(v);
+      case "discard":
+        return confirmAction(
+          "Discard changes?",
+          "This clears your draft. Your original activity and any published post won’t change.",
+          "resetDraft",
+          "Discard",
+        );
+      case "detail":
+        return p
+          ? [
+              "Activity",
+              [
+                postCard(p, true),
+                hint(
+                  p.shape
+                    ? "Only a trimmed outline is available. It contains no GPS coordinates."
+                    : "Route hidden.",
+                  "map",
+                ),
+                self().id === p.author.id && hint(sharing(p)),
+                p.shape && self().id !== p.author.id && saveButton(p),
+              ],
+              [
+                button("more " + id, self().id === p.author.id ? "Manage post" : "Options"),
+                button("comments " + id, "Comments", "primary"),
+              ],
+            ]
+          : lost();
+      case "more":
+        return !p
+          ? lost()
+          : p.author.id === self().id
+            ? [
+                "Post options",
+                [
+                  row("choose " + p.activity, "eye", "Edit post or audience", scope(p)),
+                  p.scope !== "private" &&
+                    row("onlyMe " + id, "lock", "Make private", "Keep it on your profile only"),
+                  row("delete " + id, "close", "Remove post", "Keep the original activity"),
+                ],
+              ]
+            : [
+                "Post options",
+                [
+                  row("profile " + p.author.id, person(p.author), p.author.name, "View profile"),
+                  row("mute " + p.author.id, "eye", "Mute " + p.author.name, "Hide their posts from Following"),
+                  row("report " + id, "flag", "Report and hide post"),
+                ],
+              ];
+      case "delete":
+        return confirmAction(
+          "Remove this post?",
+          "Comments and cheers will be deleted. The original activity will stay in Fitness.",
+          "removePost " + id,
+          "Remove",
+        );
+      case "report":
+        return [
+          "Report post",
+          [
+            notes("reason", "Tell us what’s wrong", "", 180),
+            hint("This will hide the post and record a report for review.", "flag"),
+          ],
+          primary("doReport " + id, "Report and hide", "flag"),
+        ];
+      case "comments":
+      case "chat":
+        return conversation(v);
+      case "saved":
+        return [
+          "Saved routes",
+          !v.saved
+            ? hint("Loading routes…", "routes")
+            : [
+                heading("Event courses"),
+                v.saved.events.map((e) => row("event " + e.id, e.sport, e.title, distance(e.distance))),
+                heading("Shared outlines"),
+                v.saved.posts.map((p) =>
+                  row("detail " + p.id, p.sport, p.title, p.author.name + " · " + distance(p.distance)),
+                ),
+                hint(
+                  "Saved outlines follow the author’s sharing choices. Only event courses can be downloaded.",
+                  "routes",
+                ),
+              ],
+        ];
+      default:
+        return lost();
+    }
+  }
+  const align = () => {
+    if (!sheet.open) return;
+    const vp = globalThis.visualViewport;
+    const keyboard =
+      vp &&
+      vp.scale < 1.06 &&
+      (innerHeight - vp.height > 105 || (innerHeight < 500 && root.activeElement?.matches("input,textarea")));
+    host.classList.toggle("typing", !!keyboard);
+    sheet.style.setProperty("--usable", vp?.scale === 1 ? vp.height + "px" : "100dvh");
+    sheet.style.setProperty(
+      "--lift",
+      keyboard ? Math.max(0, innerHeight - vp.height - vp.offsetTop) + "px" : "0px",
+    );
+    if (keyboard && root.activeElement?.closest(".scroll"))
+      root.activeElement.scrollIntoView({ block: "nearest" });
+  };
+  function sizeReply() {
+    const input = $("#replyBox");
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = Math.min(108, input.scrollHeight + 2) + "px";
+    $("#reply button").disabled = working || !input.value.trim();
+  }
+  function show(keep = false) {
+    if (!active() || !top()) return;
+    const v = top(),
+      visible = sheet.open;
+    const y = keep ? $(".scroll")?.scrollTop || 0 : v.scroll || 0,
+      key = keep ? root.activeElement?.dataset?.do : v.focus;
+    const [title, body, foot] = screen(v);
+    panel.dataset.screen = v.name;
+    paint(
+      panel,
+      html`<div class="sheetHead"><span class="grip"></span>${pages.length > 1 && round("back", "back", "Back")}
+      <h2 id="sheet-title" tabindex="-1">${title}</h2><div class="pop" role="status"></div>${round("close", "close", "Close")}</div>
+      <div class="scroll">${body}</div><div class="problem" role="alert" hidden></div>${foot && html`<div class="sheetFoot">${foot}</div>`}`,
+    );
+    if (!visible) sheet.showModal();
+    $(".scroll").scrollTop = y;
+    sizeReply();
+    align();
+    if (key) focus(key, panel);
+    else $("#sheet-title").focus({ preventScroll: true });
+  }
+  function problem(message) {
+    if (!active()) return;
+    if (!sheet.open) return toast(message);
+    const box = $(".problem");
+    box.hidden = false;
+    box.textContent = message;
+  }
+  function visit(name, id = "", extra = {}) {
+    if (!active()) return;
+    if (!sheet.open) opener = root.activeElement?.dataset?.do;
+    if (top()) {
+      top().scroll = $(".scroll").scrollTop;
+      top().focus = root.activeElement?.dataset?.do;
+    }
+    clearToast();
+    clearInterval(poll);
+    const v = { name, id, ...extra };
+    pages.push(v);
+    show();
+    hydrate(v);
+  }
+  function close() {
+    if (!sheet.open) return;
+    clearInterval(poll);
+    clearTimeout(searchTimer);
+    clearToast();
+    pages.length = 0;
+    sheet.close();
+    panel.replaceChildren();
+    host.classList.remove("typing");
+    focus(opener, shell);
+  }
+  function pop() {
+    if (!sheet.open) return false;
+    if (pages.length === 1) close();
+    else {
+      clearInterval(poll);
+      clearToast();
+      pages.pop();
+      show();
+      hydrate(top());
+    }
+    return true;
+  }
+  async function loadMessages(v, move = false) {
+    if (doc.hidden || !active() || top() !== v) return;
+    const seq = ++threadId;
+    try {
+      const { messages } = await api("thread", { id: v.id, event: v.name === "chat" });
+      if (seq !== threadId || !active() || top() !== v || !$(".thread")) return;
+      const list = $(".scroll"),
+        pinned = list.scrollHeight - list.scrollTop <= list.clientHeight + 40;
+      if (v.messages?.length !== messages.length || messages.some((x, i) => x.id !== v.messages?.[i]?.id)) {
+        v.messages = messages;
+        paint($(".thread"), threadBody(v));
+      }
+      if (move || pinned) list.scrollTop = list.scrollHeight;
+    } catch (e) {
+      if (top() === v && active()) {
+        clearInterval(poll);
+        if ($(".thread")) $(".thread").replaceChildren();
+        problem(e.message);
+      }
+    }
+  }
+  async function search(v) {
+    const seq = ++requestId;
+    try {
+      const r = await api("search", { q: v.query || "" });
+      if (!active() || top() !== v || seq !== requestId) return;
+      index(r);
+      v.hits = r;
+      paint($("#results"), resultList(v));
+    } catch (e) {
+      if (top() === v && seq === requestId) problem(e.message);
+    }
+  }
+  async function hydrate(v, more = false) {
+    const current = () => active() && top() === v;
+    try {
+      if (v.name === "search") {
+        await search(v);
+        return;
+      }
+      if (v.name === "chat" || v.name === "comments") {
+        clearInterval(poll);
+        poll = setInterval(() => loadMessages(v), 12000);
+        await loadMessages(v, true);
+        return;
+      }
+      if (v.name === "newEvent") {
+        const { plan } = await api("plan");
+        if (!current()) return;
+        v.plan = plan;
+        paint($("#eventPlan"), planControl(plan, forms.get("event") || {}));
+        return;
+      }
+      if (v.name === "event" && rides.get(v.id)?.shape) {
+        const { forecast } = await api("forecast", { id: v.id }).catch(() => ({ forecast: null }));
+        if (current()) {
+          v.forecast = forecast;
+          show(true);
+        }
+        return;
+      }
+      if (v.name === "board") {
+        const result = await api("board", { id: v.id });
+        if (current()) {
+          v.results = result.standings;
+          show(true);
+        }
+      }
+      if (v.name === "saved") {
+        const saved = await api("saved");
+        if (current()) {
+          index(saved);
+          v.saved = saved;
+          show(true);
+        }
+      }
+      if (v.name === "profile" || v.name === "club") {
+        const result = await api("feed", {
+          [v.name === "profile" ? "person" : "club"]: v.id,
+          before: more ? v.items?.at(-1)?.made : undefined,
+        });
+        if (current()) {
+          index(result);
+          v.items = [...(more ? v.items || [] : []), ...result.posts];
+          v.more = result.posts.length === 40;
+          show(true);
+        }
+      }
+    } catch (e) {
+      if (current()) problem(e.message);
+    }
+  }
+
+  async function change(op, body = {}, done) {
+    if (working) return;
+    working = true;
+    opts.busy(true);
+    host.toggleAttribute("aria-busy", true);
+    clearToast();
+    const v = top();
+    try {
+      const result = await api(op, body);
+      if (!active()) return;
+      if (op === "send" || op === "removeMessage") {
+        if (v !== top()) return;
+        if (op === "send") {
+          const field = $("#replyBox");
+          v.message = null;
+          if (field.value.trim() === body.body) {
+            field.value = "";
+            replies.delete(v.id);
+          }
+          sizeReply();
+          field.focus({ preventScroll: true });
+        }
+        const removed = op === "removeMessage" && byId(v.messages, body.id);
+        await loadMessages(v, op === "send");
+        if (!active() || top() !== v) return;
+        if (v.name === "comments") {
+          const post = book.get(v.id);
+          if (post) {
+            post.comments = Math.max(0, post.comments + (op === "removeMessage" ? -1 : 1));
+            draw();
+          }
+        }
+        if (removed)
+          toast("Message removed", () =>
+            change("send", { id: v.id, event: v.name === "chat", message: body.id, body: removed.body }),
+          );
+        return;
+      }
+      const ok = await refresh(true);
+      if (!active()) return;
+      if (!ok) {
+        close();
+        data = null;
+        draw();
+        return;
+      }
+      if (v === top() || op === "disable") await done?.(result);
+    } catch (e) {
+      if (active() && v === top()) problem(e.message);
+    } finally {
+      working = false;
+      opts.busy(false);
+      host.removeAttribute("aria-busy");
+      sizeReply();
+    }
+  }
+  function switchTab(next) {
+    close();
+    const scroller = scroll();
+    positions[tab] = scroller.scrollTop;
+    const same = next === tab;
+    tab = next;
+    draw();
+    scroller.scrollTop = same ? 0 : positions[tab] || 0;
+    focus("tab " + tab, shell);
+    if (same && !working) refresh();
+  }
+  async function choose(id) {
+    const v = top();
+    let a = byId(data.activities, id),
+      p = book.get(a?.post);
+    if (!a || (a.post && !p)) {
+      const result = await api("source", { activity: id });
+      if (top() !== v || !active()) return;
+      a = result.activity;
+      data.activities = [a, ...data.activities.filter((x) => x.id !== a.id)];
+      p = result.post;
+      if (p) book.set(p.id, p);
+    }
+    if (!drafts.has(id))
+      drafts.set(id, {
+        activity: id,
+        id: p?.id,
+        version: p?.version,
+        title: p?.title || a.title.slice(0, 70),
+        caption: p?.caption || "",
+        scope: p?.scope || (v?.club ? "club" : "private"),
+        club: p ? p.club : v?.club || null,
+        plot: !!p?.shape,
+        photo: !!p?.photo,
+      });
+    visit("edit", id);
+  }
+  function formValues(name) {
+    const form = $("#" + name + "Form"),
+      values = Object.fromEntries(new FormData(form));
+    if (name === "event" && values.shareTrack) values.routeVersion = top().plan?.version;
+    forms.set(name, values);
+    return values;
+  }
+  function act(action) {
+    const [op, id] = action.split(" "),
+      v = top(),
+      p = book.get(id),
+      e = rides.get(id),
+      c = community.get(id),
+      user = people.get(id);
+    const again = () => {
+      if (top()) {
+        show(true);
+        hydrate(top());
+      }
+    };
+    const exit = (notice) => {
+      close();
+      toast(notice);
+    };
+    const move = (target) => {
+      close();
+      opts.go(target);
+    };
+    if (op === "close") {
+      close();
+      return;
+    }
+    if (op === "back") {
+      pop();
+      return;
+    }
+    if (working) return;
+    if (op === "refresh") {
+      close();
+      draw();
+      return refresh(true);
+    }
+    if (op === "enable") return change("enable", {}, () => toast("Welcome to Fitness Social"));
+    if (op === "doDisable") return change("disable", {}, () => exit("Social turned off"));
+    if (op === "tab") return switchTab(id);
+    if (op === "kind" || op === "going") {
+      kind = id || "going";
+      return switchTab("events");
+    }
+    if (op === "filter" && id) {
+      filter = id;
+      return switchTab("following");
+    }
+    if (op === "activities") return move("activities");
+    if (op === "undo") {
+      const f = undo;
+      clearToast();
+      return f?.();
+    }
+    if (op === "older") return hydrate(v, true);
+    if (op === "morePosts")
+      return api("feed", { before: data.posts.at(-1)?.made }).then((result) => {
+        if (!active()) return;
+        index(result);
+        data.posts.push(...result.posts.filter((x) => !byId(data.posts, x.id)));
+        data.more = result.posts.length === 40;
+        draw();
+      });
+    if (op === "notifications") {
+      visit(op);
+      self().seen = Date.now();
+      draw();
+      return api("seen");
+    }
+    if (op === "notices") return change(op, { on: !self().notices }, again);
+    if (op === "swap") {
+      if (swapped.has(id)) swapped.delete(id);
+      else swapped.add(id);
+      return draw();
+    }
+    if (op === "follow" || op === "withdraw")
+      return change(op, { id }, () => {
+        again();
+        toast(op === "follow" ? "Request sent" : "Updated");
+      });
+    if (op === "approve" || op === "decline") return change(op, { id }, again);
+    if (op === "mute") {
+      const muted = !!user?.muted;
+      return change(muted ? "unmute" : "mute", { id }, () => {
+        close();
+        toast(muted ? "Unmuted" : "Muted", () => change(muted ? "mute" : "unmute", { id }));
+      });
+    }
+    if (op === "heart") return change("heart", { id, on: !p.liked });
+    if (op === "save") {
+      const item = p || e,
+        on = !item.saved;
+      return change("save", { id, on, event: !!e }, () => {
+        item.saved = on;
+        again();
+        toast(
+          on ? "Saved to Routes" : "Route removed",
+          on ? null : () => change("save", { id, on: true, event: !!e }, again),
+        );
+      });
+    }
+    if (op === "compose") return visit(op, id, { club: v?.name === "club" ? v.id : null });
+    if (op === "choose") return choose(id);
+    if (op === "removePhoto") {
+      Object.assign(drafts.get(v.id), { photo: false, photoData: null });
+      return show(true);
+    }
+    if (op === "preview") {
+      const d = drafts.get(v.id);
+      if (!d.title.trim()) return problem("Enter a title.");
+      return visit("preview", v.id);
+    }
+    if (op === "resetDraft") {
+      const source = pages.at(-2).id;
+      drafts.delete(source);
+      pop();
+      return pop();
+    }
+    if (op === "post") {
+      const d = drafts.get(v.id);
+      return change(
+        "post",
+        {
+          activity: d.activity,
+          id: d.id,
+          version: d.version,
+          title: d.title,
+          caption: d.caption,
+          scope: d.scope,
+          club: d.club,
+          plot: d.plot,
+          photo: d.photoData,
+        },
+        () => {
+          drafts.delete(v.id);
+          filter = "all";
+          switchTab("following");
+          if (d.scope === "private") visit("profile", self().id);
+          toast(
+            d.scope === "private"
+              ? "Saved privately"
+              : d.id
+                ? "Post updated"
+                : d.scope === "friends"
+                  ? "Shared with approved followers"
+                  : "Shared with " + scope(d),
+          );
+        },
+      );
+    }
+    if (["removePost", "onlyMe", "doReport"].includes(op)) {
+      return change(
+        op === "doReport" ? "report" : op,
+        { id, reason: panel.querySelector('[name="reason"]')?.value },
+        () => {
+          if (p?.activity) drafts.delete(p.activity);
+          if (op !== "onlyMe") book.delete(id);
+          exit(
+            op === "removePost"
+              ? "Post removed"
+              : op === "doReport"
+                ? "Reported and hidden"
+                : "Only you can see this post",
+          );
+        },
+      );
+    }
+    if (op === "createClub") {
+      const f = formValues("club");
+      return change(op, { ...f, goal: Math.round((Number(f.goal) * metres) / 1000) }, (r) => {
+        forms.delete("club");
+        switchTab("clubs");
+        visit("club", r.id);
+      });
+    }
+    if (op === "joinClub")
+      return change(op, { id }, () => {
+        again();
+        toast("Joined " + c.name);
+      });
+    if (op === "doLeaveClub" || op === "doCloseClub") {
+      return change(op === "doLeaveClub" ? "leaveClub" : "closeClub", { id }, () => {
+        for (const d of drafts.values())
+          if (d.club === id) {
+            d.club = null;
+            d.scope = "private";
+          }
+        exit(op === "doLeaveClub" ? "Left club" : "Club closed");
+      });
+    }
+    if (op === "compete") {
+      const on = c.month !== data.month;
+      return change(op, { id, on }, () => {
+        again();
+        toast(on ? "Challenge joined" : "Challenge left", () => change(op, { id, on: !on }, again));
+      });
+    }
+    if (op === "createEvent") {
+      const f = formValues("event"),
+        start = new Date(f.start).getTime();
+      const route = f.shareTrack && v.plan;
+      return change(
+        op,
+        {
+          ...f,
+          start,
+          end: start + Number(f.minutes) * 60000,
+          distance: Math.round(Number(f.distance) * metres),
+          route: route?.id,
+          shareTrack: !!route,
+          routeVersion: route?.version,
+        },
+        (r) => {
+          forms.delete("event");
+          kind = "going";
+          switchTab("events");
+          visit("event", r.id);
+        },
+      );
+    }
+    if (op === "join" || op === "calendar") {
+      const calendar = op === "join" ? !!v.calendar : !e.inCalendar;
+      return change(op, { id, calendar, timezone: tz }, (result) => {
+        show(true);
+        if (result.calendarFull)
+          return problem("You’re going, but Calendar is full. Free up space and add it again.");
+        if (op === "calendar")
+          toast(calendar ? "Added to Calendar" : "Removed from Calendar", () =>
+            change("calendar", { id, calendar: !calendar, timezone: tz }, again),
+          );
+      });
+    }
+    if (op === "doLeave" || op === "doCancel")
+      return change(op === "doLeave" ? "leave" : "cancel", { id }, () => {
+        replies.delete(id);
+        exit(op === "doLeave" ? "You’ve left the outing" : "Event cancelled");
+      });
+    if (op === "track")
+      return api("track", { id }).then(({ coords }) => {
+        if (!active() || v !== top()) return;
+        const gpx =
+          '<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="InFlite Fitness" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>' +
+          escape(e.title) +
+          "</name><trkseg>" +
+          coords.map(([lon, lat]) => '<trkpt lat="' + Number(lat) + '" lon="' + Number(lon) + '"/>').join("") +
+          "</trkseg></trk></gpx>";
+        const url = URL.createObjectURL(new Blob([gpx], { type: "application/gpx+xml" }));
+        const a = doc.createElement("a");
+        a.href = url;
+        a.download = "fitness-event.gpx";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      });
+    if (op === "removeMessage") return change(op, { id });
+    visit(op, id);
+  }
+  function dispatch(action) {
+    Promise.resolve()
+      .then(() => act(action))
+      .catch((e) => problem(e.message));
+  }
+  listen(root, "click", (event) => {
+    const btn = event.target.closest("[data-do]");
+    if (btn) {
+      event.preventDefault();
+      dispatch(btn.dataset.do);
+    } else if (event.target === sheet) close();
+  });
+  listen(sheet, "cancel", (event) => {
+    event.preventDefault();
+    pop();
+  });
+  listen(root, "submit", (event) => {
+    event.preventDefault();
+    const v = top();
+    if (event.target.id !== "reply" || !v) return;
+    const body = $("#replyBox").value.trim();
+    if (!body || working) return;
+    if (v.waiting !== body) {
+      v.message = token();
+      v.waiting = body;
+    }
+    change("send", { id: v.id, body, event: v.name === "chat", message: v.message || token() });
+  });
+  listen(root, "keydown", (event) => {
+    if (!sheet.open) return;
+    event.stopPropagation();
+    if (
+      event.target.id === "replyBox" &&
+      event.key === "Enter" &&
+      !event.isComposing &&
+      !event.shiftKey &&
+      (!navigator.maxTouchPoints || event.ctrlKey || event.metaKey)
+    ) {
+      event.preventDefault();
+      $("#reply").requestSubmit();
+    }
+  });
+  function editInput(t) {
+    const v = top();
+    if (!v) return;
+    if (t.name === "reply") {
+      replies.set(v.id, t.value);
+      sizeReply();
+    }
+    if (t.name === "search") {
+      v.query = t.value;
+      requestId++;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => search(v), 190);
+    }
+    if (t.name === "calendar") v.calendar = t.checked;
+    if (t.form?.id === "clubForm") formValues("club");
+    if (t.form?.id === "eventForm") formValues("event");
+    if (t.form?.id !== "editForm") return;
+    const d = drafts.get(v.id);
+    if (t.name === "caption" || t.name === "title") d[t.name] = t.value;
+    if (t.name === "audience") {
+      d.club = ["private", "friends"].includes(t.value) ? null : t.value;
+      d.scope = d.club ? "club" : t.value;
+      $("#audienceNote").textContent = sharing(d);
+    }
+    if (t.name === "plot") {
+      d.plot = t.checked;
+      $("#mapPreview").hidden = !t.checked;
+      if (t.checked) $("#mapPreview").scrollIntoView({ block: "nearest" });
+    }
+  }
+  listen(root, "input", (e) => editInput(e.target));
+  listen(root, "change", async (e) => {
+    const t = e.target,
+      v = top();
+    editInput(t);
+    if (t.name !== "picture" || !t.files?.[0]) return;
+    const d = drafts.get(v.id);
+    working = true;
+    opts.busy(true);
+    try {
+      d.photoData = await encodePhoto(t.files[0]);
+      if (active() && top() === v) show(true);
+    } catch (err) {
+      if (active() && top() === v) {
+        problem(err.message);
+        t.value = "";
+      }
+    } finally {
+      working = false;
+      opts.busy(false);
+    }
+  });
+  listen(globalThis.visualViewport, "resize", align);
+  listen(globalThis.visualViewport, "scroll", align);
+  listen(globalThis, "resize", align);
+  listen(root, "focusin", () => requestAnimationFrame(align));
+  listen(root, "focusout", () => requestAnimationFrame(align));
+  let drag = null;
+  listen(panel, "pointerdown", (e) => {
+    if (
+      innerWidth > 700 ||
+      e.pointerType === "mouse" ||
+      e.target.closest("button") ||
+      !e.target.closest(".sheetHead")
+    )
+      return;
+    drag = { y: e.clientY, t: performance.now() };
+    panel.setPointerCapture(e.pointerId);
+  });
+  listen(panel, "pointermove", (e) => {
+    if (drag) sheet.style.translate = "0 " + Math.max(0, e.clientY - drag.y) + "px";
+  });
+  for (const type of ["pointerup", "pointercancel"])
+    listen(panel, type, (e) => {
+      if (!drag) return;
+      const d = e.clientY - drag.y,
+        elapsed = performance.now() - drag.t;
+      drag = null;
+      sheet.style.translate = "";
+      if (type === "pointerup" && (d > 95 || (d > 38 && elapsed < 240))) close();
+    });
+  listen(doc, "visibilitychange", () => {
+    if (active() && !doc.hidden && !working) {
+      if (!sheet.open) refresh();
+      else if ($(".thread")) loadMessages(top());
+    }
+  });
+  listen(globalThis, "online", () => {
+    if (active() && !working && !sheet.open) refresh();
+  });
+  function resume() {
+    if (!live()) return;
+    if (opts.state?.socialRequest) {
+      pending = opts.state.socialRequest;
+      opts.state.socialRequest = null;
+    }
+    const first = !shown;
+    shown = true;
+    theme();
+    if (!ready) draw();
+    if (first || !ready || pending) refresh();
+  }
+  function hide() {
+    shown = false;
+    close();
+    clearToast();
+    fetchId++;
+    loading = false;
+  }
+  function destroy() {
+    if (dead) return;
+    hide();
+    dead = true;
+    watcher.disconnect();
+    stop.abort();
+    clearData();
+    data = null;
+    host.remove();
+    opts.busy(false);
+    views.delete(el);
+  }
+  const controller = { draw: resume, resume, hide, destroy, back: pop, inSheet: () => sheet.open };
+  views.set(el, controller);
+  return controller;
+}

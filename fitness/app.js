@@ -1,5 +1,5 @@
 import {createExperimentalControl,experimentalLogo} from "./rhythm2-view.js";
-// Fitness: training for riding first, and running, swimming and strength alongside. Five screens on a tab bar:
+// Fitness: training for riding first, and running, swimming and strength alongside. Six screens on a tab bar:
 //
 // - Today: today's session (or rest), the best time for it from Weather, your fitness, fatigue and form, the week so
 //   far, and how you feel (which can swap a hard day for an easy one).
@@ -1325,6 +1325,9 @@ function privateCheck(lease) {
 }
 function endPrivateWork() {
   privateEpoch++;
+  socialView?.controller?.destroy();
+  socialView = null;
+  S.socialRequest = null;
   routeView?.planner?.destroy();
   routeView?.forget?.();
   routeView = null;
@@ -1595,13 +1598,14 @@ function fitnessSeriesNow() {
 }
 
 // ---- the page ----
-const TABS = [["today", "Today", "today"], ["training", "Training", "plan"], ["activities", "Activities", "list"], ["routes", "Routes", "ride"], ["progress", "Progress", "trend"]];
+const TABS = [["today", "Today", "today"], ["training", "Training", "plan"], ["activities", "Activities", "list"], ["social", "Social", "social"], ["routes", "Routes", "ride"], ["progress", "Progress", "trend"]];
 // On a computer the tab bar is a sidebar down the left (styles.css): the tabs, Upload, and you at its foot, which a phone
 // keeps in the screens' own tops instead
+const socialTabIcon = () => svgOf('<svg width="24" height="24" viewBox="0 0 24 24" stroke-width="1.9" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7.5" r="3.5"/><path d="M2 20v-1.5C2 15.7 5 14 9 14s7 1.7 7 4.5V20M16 4a3.5 3.5 0 0 1 0 7m2 3c2.5.6 4 2.5 4 5v1"/></svg>');
 function drawTabs() {
   tabsEl.replaceChildren(
     h("div.side-brand.side-only", {}, h("img", { src: "icon.svg", alt: "", width: 30, height: 30 }), h("span.tl", { text: "Fitness" })),
-    ...TABS.map(([id, name, ic], i) => h("button.tab", { type: "button", title: name, "aria-keyshortcuts": String(i + 1), "aria-current": S.tab === id ? "page" : null, onclick: () => go(id) }, icon(ic, 24, 1.9), h("span.tl", { text: name }), h("kbd", { text: String(i + 1) }))),
+    ...TABS.map(([id, name, ic], i) => h("button.tab", { type: "button", title: name, "aria-keyshortcuts": String(i + 1), "aria-current": S.tab === id ? "page" : null, onclick: () => go(id) }, ic === "social" ? socialTabIcon() : icon(ic, 24, 1.9), h("span.tl", { text: name }), h("kbd", { text: String(i + 1) }))),
     h("button.tab.side-only", { type: "button", title: "Upload files", "aria-keyshortcuts": "U", onclick: () => openSheet(uploadFilesView) }, icon("upload", 22, 1.9), h("span.tl", { text: "Upload files" }), h("kbd", { text: "U" })),
     h("button.side-me.side-only", { type: "button", title: "You and your apps", onclick: (e) => youMenu(e.currentTarget) }, h("span.round.me", {}, face()), h("span.tl", {}, h("b", { text: S.me?.name?.split(" ")[0] || "You" }), h("small", { text: "You and your apps" }))));
   tabsEl.style.setProperty("--tab", TABS.findIndex(([id]) => id === S.tab));
@@ -1621,12 +1625,12 @@ addEventListener("resize", () => { clearTimeout(sizeT); sizeT = setTimeout(() =>
 // Keys, as a computer's apps have them: 1 to 4 for the tabs, U to upload, ← and → through the days on Today, ↑ and
 // ↓ (or J and K) through the activities beside the one that's open, and ⌘K or / to find one
 addEventListener("keydown", (e) => {
-  if (e.defaultPrevented || sheetEl.open || !S.me || document.body.classList.contains("out")) return;
+  if (e.defaultPrevented || sheetEl.open || socialView?.controller?.inSheet() || !S.me || document.body.classList.contains("out")) return;
   if (e.target.closest?.("input, textarea, select, [contenteditable]")) { if (e.key === "Escape") e.target.blur(); return; }
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if ((e.metaKey || e.ctrlKey) && k === "k") { e.preventDefault(); return findAct(); }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (/^[1-5]$/.test(k)) return go(TABS[Number(k) - 1][0]);
+  if (/^[1-6]$/.test(k)) return go(TABS[Number(k) - 1][0]);
   if (k === "u") return openSheet(uploadFilesView);
   if (k === "/") { e.preventDefault(); return findAct(); }
   if (S.tab === "today" && (k === "ArrowLeft" || k === "ArrowRight")) { e.preventDefault(); return stepDay(k === "ArrowLeft" ? -1 : 1); }
@@ -1663,7 +1667,7 @@ function go(tab) {
 }
 let routeView = null;
 // Routes has disabled controls while the rider is choosing pins. Its save reports busy explicitly.
-const busyControl = () => !!routeView?.busy || !!document.querySelector(".btn[disabled]:not(.fr-routes *)");
+const busyControl = () => !!socialView?.busy || !!routeView?.busy || !!document.querySelector(".btn[disabled]:not(.fr-routes *)");
 function renderStandaloneRoutes() {
   if (!routeView) {
     const lease = privateLease(), host = h("section", { "aria-label": "Cycling routes" });
@@ -1683,7 +1687,7 @@ function renderStandaloneRoutes() {
     if (!current() || !view.screen.isConnected) return;
     view.forget = forgetRoutePlans;
     view.planner = await mount(view.host, { owner: view.lease.owner, current, core: X, state: S,
-      onBusy: on => { view.busy = on; } });
+      onBusy: on => { view.busy = on; }, onSocial: () => openSocial({ saved:true }) });
     view.planner?.draw();
     if (view.requested && current() && view.screen.isConnected) {
       view.planner?.open(view.requested.route, view.requested);
@@ -1697,7 +1701,36 @@ function renderStandaloneRoutes() {
       h("button.pill", { type: "button", text: "Try again", onclick: renderStandaloneRoutes }));
   }).finally(() => { view.loading = false; });
 }
+let socialView = null;
+export function openSocial(request) {
+  S.socialRequest = request;
+  go("social");
+}
+function renderSocial() {
+  if (!socialView) {
+    const lease = privateLease(), screen = h("div.screen.t-social");
+    socialView = { lease, screen };
+  }
+  const v = socialView;
+  const current = () => v === socialView && privateLive(v.lease);
+  if (!v.screen.isConnected) {
+    main.replaceChildren(v.screen);
+    v.controller?.resume();
+  }
+  if (v.controller || v.loading) return;
+  v.loading = true;
+  v.screen.replaceChildren(h("p.foot", { role:"status",text:"Loading Social…" }));
+  import("./social.js").then(({mountSocial}) => {
+    if (!current() || !v.screen.isConnected) return;
+    v.controller = mountSocial(v.screen, { owner:v.lease.owner, current,
+      busy:on=>{ v.busy=on; }, metric:U.metric!==false, go, state:S });
+    v.controller.draw();
+  }).catch(() => {
+    if(current()) v.screen.replaceChildren(h("button.pill", { type:"button",text:"Retry loading Social",onclick:renderSocial }));
+  }).finally(() => {v.loading=false;});
+}
 function render(fresh = false) {
+  if(S.tab!=="social" && socialView?.screen.isConnected) socialView.controller?.hide();
   if (S.tab === "routes") {
     renderStandaloneRoutes();
     document.title = "Routes · Fitness";
@@ -1705,6 +1738,7 @@ function render(fresh = false) {
     return;
   }
   if (routeView?.screen.isConnected) routeView.planner?.hide();
+  if (S.tab === "social") { renderSocial(); document.title = "Social · Fitness"; main.removeAttribute("aria-busy"); return; }
   const views = { today: todayView, training: planView, plan: planView, activities: activitiesView, progress: progressView };
   const screen = h("div.screen.t-" + S.tab + (fresh ? ".in" : ""), {}, views[S.tab]());
   main.replaceChildren(screen);
@@ -1766,8 +1800,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "4.1.1";
-const NEWS = "Plan rides in Hive.";
+const BUILD = "4.2.1";
+const NEWS = "Share activities, join clubs and plan outings in Social.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
@@ -3207,7 +3241,7 @@ function hubKeptIs(id) {
 // page told again: InFlite's links, or a notification tapped while it's open at the hub), then the address left saying
 // the tab you're on, so the way back to this page (Back, Chats' back=) comes back to it, and the same link again is told
 // again ----
-const SECTION = /^#(today|training|activities|routes|progress|plan|act=([A-Za-z0-9_-]{1,40})|day=(\d{4}-\d\d-\d\d)|offer=([0-9a-fA-F-]{36}))$/;
+const SECTION = /^#(today|training|activities|social|routes|progress|plan|act=([A-Za-z0-9_-]{1,40})|day=(\d{4}-\d\d-\d\d)|offer=([0-9a-fA-F-]{36}))$/;
 // (the tab a section's on: before anything's drawn, as Fitness opens)
 function tabOf(hash) {
   const m = SECTION.exec(hash || "");

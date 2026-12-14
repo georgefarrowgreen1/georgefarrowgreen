@@ -84,14 +84,14 @@ const offerId = meAnswer().offers[0].id;
 {
   const { p, st, seen, ctx } = await phone();
   ok(await openFitness(p), 'the module mounts in #m-fitness and Today shows its day card');
-  ok(await p.locator(`${H.M_FITNESS} ${H.FX_SEC}`).count() === 5, 'five sections: Today, Training, Activities, Routes, Progress');
+  ok(await p.locator(`${H.M_FITNESS} ${H.FX_SEC}`).count() === 6, 'six sections: Today, Training, Activities, Social, Routes, Progress');
   ok(await visible(p, `${H.M_FITNESS} ${H.fxSec('today')}`), 'Today is the one showing');
   ok((await text(p, H.HD_TITLE)).trim() === 'Today', 'the header’s title: Today', await text(p, H.HD_TITLE));
   ok(await until(async () => (await text(p, H.HD_LINE)).trim().length > 0), 'the header’s line: today’s plan', await text(p, H.HD_LINE));
   ok(await visible(p, H.hdAct('upload')) && await visible(p, H.hdAct('settings')), 'the header’s acts: Add Files and Fitness Settings');
   // (Today's own ride for tomorrow, agreed: Keep and Undo on the first paint, no lazy file asked for)
   ok(await visible(p, H.fxOffer(offerId, 'keep')) && await visible(p, H.fxOffer(offerId, 'undo')), 'Today’s ride waiting: Keep and Undo, on the first paint');
-  const lazyAsked = await p.evaluate(() => performance.getEntriesByType('resource').map((r) => new URL(r.name).pathname).filter((x) => /\/fitness\/roof\/(actsview|progview|planview|fxsettings)\.js|\/fitness\/(formats|fit|map|share|reader)\.js/.test(x)));
+  const lazyAsked = await p.evaluate(() => performance.getEntriesByType('resource').map((r) => new URL(r.name).pathname).filter((x) => /\/fitness\/roof\/(actsview|progview|planview|fxsettings)\.js|\/fitness\/(social|formats|fit|map|share|reader)\.js/.test(x)));
   ok(lazyAsked.length === 0, 'Today’s first paint asked for no lazy or network-only file', lazyAsked.join(' '));
   ok(await until(() => p.locator(H.FX_DAYCARD).first().evaluate((el) => !!el.closest('.m-fitness'))), 'the day card is the module’s ([data-k=daycard])');
   await p.locator(H.fxOffer(offerId, 'keep')).click();
@@ -106,6 +106,9 @@ const offerId = meAnswer().offers[0].id;
   for (const id of ['activities', 'progress', 'today']) {
     await p.locator(H.hdSec(id)).click();
     ok(await until(() => visible(p, H.fxSec(id))), `section ${id} shows`);
+    // Returning to the saved scroll position uses the compact workout summary.
+    // Move to the top to verify the section title in the expanded header.
+    await p.evaluate(() => window.scrollTo({top:0,behavior:"instant"}));
     ok(await until(async () => (await text(p, H.HD_TITLE)).trim() === { today: 'Today', activities: 'Activities', progress: 'Progress' }[id]), `the title follows: ${id}`);
   }
   await shot(p, '1-today-390-dark');

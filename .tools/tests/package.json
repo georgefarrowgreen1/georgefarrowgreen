@@ -6,6 +6,7 @@
   "scripts": {
     "unit": "node --test unit/*.test.mjs",
     "e2e": "./run.sh",
+    "test:fitness-social": "node fitness-social.mjs",
     "test:files-integration": "node --test --test-concurrency=1 files-integration.test.cjs system350-integration.test.cjs"
   },
   "devDependencies": {

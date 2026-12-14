@@ -13,6 +13,7 @@ export function view(el, ctx) {
       onTitle: title => { if (ctx.routeTitle !== title) { ctx.routeTitle = title; ctx.header(); } },
       openMapData: (body,onClose) => ctx.fw.sheet.open({sheet:"credits",title:"Map and Data",app:"fitness",body,onClose}),
       map: (host,o) => { if(!c.M.able())return Promise.reject(new Error('WebGL unavailable'));return c.M.routeMap(host,{...o,light:ctx.fw.theme()==='light'}); },
+      onSocial:()=>{ ctx.socialRequest={saved:true};ctx.fw.nav.section('social'); },
       onBusy:on=>c.hold(hold,on), onSaved:()=>ctx.refreshRoute?.(), onToday:()=>ctx.fw.nav.section('today'),
       onRaceQuestion:ctx.fw.workspace?.handoffs?.can("hive","race-question") ? ()=>
         ctx.fw.workspace.handoffs.send("hive","race-question",{}) : null,
