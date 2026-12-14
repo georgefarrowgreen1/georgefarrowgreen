@@ -23,18 +23,17 @@ import { attach, detach, setPicker, closeSheet, sheetEl } from "./fxui.js";
 import { view as todayView, lookAt, sendableToday } from "./todayview.js";
 import { openOffer } from "./offers.js";
 import { dayStamp, rhythmSaid } from "./fxcalc.js";
-import { dur, dist } from "../ui.js";
+import { dur, dist, timeOf } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "4.1.1";
-export const NEWS = "Plan rides in Hive.";
-export const SECTIONS = [["today", "Today"], ["training", "Training"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
+export const BUILD = "4.2.1";
+export const NEWS = "Share activities, join clubs and plan outings in Social.";
+export const SECTIONS = [["today", "Today"], ["training", "Training"], ["activities", "Activities"], ["social", "Social"], ["routes", "Routes"], ["progress", "Progress"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
 const AWAY = 5 * 60e3;
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
-const clockOf = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 export async function mount(root, fw) {
   const S = core.S, doc = root.ownerDocument;
@@ -83,6 +82,7 @@ export async function mount(root, fw) {
   }).catch((error) => { routeCSS = null; throw error; });
   // (each lazy file, through fw.lazy; its literal for roofcontract and C4's lazy list)
   const L = {
+    social: () => fw.lazy((q) => import("../social.js" + (q || ""))),
     acts: () => fw.lazy((q) => import("./actsview.js" + (q || ""))),
     routes: () => Promise.all([routeStyles(), fw.lazy((q) => import("./routesview.js" + (q || "")))]).then(([, module]) => module),
     prog: () => fw.lazy((q) => import("./progview.js" + (q || ""))),
@@ -181,7 +181,8 @@ export async function mount(root, fw) {
     try { const files = await fw.workspace.files.fromDrop(e.dataTransfer, { accept: ACCEPT, current }); if (current() && files?.length) await take(files); }
     catch (error) { if (current() && error?.name !== "AbortError") fw.toast(error?.message || "Those files couldn’t be opened."); }
   };
-  for (const [t, f] of [["dragenter", enter], ["dragover", over], ["dragleave", leave], ["drop", drop]]) screen.addEventListener(t, f);
+  const dragHandlers = [["dragenter", enter], ["dragover", over], ["dragleave", leave], ["drop", drop]];
+  for (const [t, f] of dragHandlers) screen.addEventListener(t, f);
   const refuse = (e) => { if (acceptsDrop(e)) e.preventDefault(); };
   let guarded = false;
   const guard = (v) => {
@@ -220,17 +221,18 @@ export async function mount(root, fw) {
       destroy() { dead = true; generation++; loading = null; drawn = false; real?.destroy?.(); real = null; },
     };
   };
-  const VIEWS = { today: todayView, training: lazyView("plan", "Training"), activities: lazyView("acts", "Activities"), routes: lazyView("routes", "Routes"), progress: lazyView("prog", "Progress") };
+  const viewsBySection = { training: "plan", activities: "acts", progress: "prog" };
   // Activities/Progress warm after Fitness shows; Routes keeps its geometry lazy until opened.
   let warmed = false, warmT = 0;
-  const warm = () => { if (warmed || warmT) return; warmT = setTimeout(() => { warmT = 0; if (!onScreen || fw.stale?.() || globalThis.navigator?.connection?.saveData) return; warmed = true; for (const [section, v] of views) if (section !== "routes") v.warm?.(); }, 1200); };
+  const warm = () => { if (warmed || warmT) return; warmT = setTimeout(() => { warmT = 0; if (!onScreen || fw.stale?.() || globalThis.navigator?.connection?.saveData) return; warmed = true; for (const [section, v] of views) if (section !== "routes" && section !== "social") v.warm?.(); }, 1200); };
   const secs = new Map(), views = new Map();
   for (const [id, name] of SECTIONS) {
     const el = doc.createElement("section");
     el.className = "fx-sec"; el.dataset.sec = id; el.setAttribute("aria-label", "Fitness " + name); el.hidden = true;
     root.append(el);
     secs.set(id, el);
-    views.set(id, VIEWS[id](el, ctx));
+    const view = id === "today" ? todayView : lazyView(viewsBySection[id] || id, name);
+    views.set(id, view(el, ctx));
   }
   let shown = null, zoomed = false, opening = 0;
   const away = new Map();
@@ -277,12 +279,13 @@ export async function mount(root, fw) {
     if (!S.me) return S.loading ? "Loading…" : "";
     if (id === "training") return "Plan and workouts";
     if (id === "routes") return ctx.routeTitle || "Plan a route";
+    if (id === "social") return "Social";
     if (id === "activities") { const y = new Date().getFullYear(), n = S.acts.filter((a) => new Date(a.start).getFullYear() === y).length; return `${n} this year`; }
     if (id === "progress") { const f = S.acts.length ? core.fitnessSeries().at(-1) : null; return f ? `Fitness ${Math.round(f.ctl)} · Form ${core.signed(f.tsb)}` : "Your fitness, as your rides come in"; }
     const T = core.TODAY, done = core.actsOn(T), pid = core.plannedOn(T), w = pid && pid !== "event" ? core.wkById(pid) : null;
     if (done.length) { const s = core.sumOf(done[0]); return s?.dist > 100 ? `Done: ${dist(s.dist)}` : `Done: ${done[0].name}`; }
     if (pid === "event") return "Event day";
-    if (w) { const t = (S.times || []).find((x) => x.day === dayStamp(T)); return `${w.kind || "Ride"} · ${dur(measure(w, core.paceFor(w.sport)).secs)}${t ? ` at ${clockOf(t.start)}` : ""}`; }
+    if (w) { const t = (S.times || []).find((x) => x.day === dayStamp(T)); return `${w.kind || "Ride"} · ${dur(measure(w, core.paceFor(w.sport)).secs)}${t ? ` at ${timeOf(t.start)}` : ""}`; }
     if (pid === null) return "Rest day";
     return core.rhythmOn() ? rhythmSaid() : "";
   };
@@ -333,7 +336,7 @@ export async function mount(root, fw) {
     const t0 = Date.now(), look = () => (my !== opening || !live() || !onScreen ? done(false) : S.me ? done(true) : Date.now() - t0 > 20e3 ? done(false) : setTimeout(look, 150));
     look();
   });
-  const dayOfKey = (k) => { const [y, mo, d] = String(k).split("-").map(Number), t = new Date(y, mo - 1, d).getTime(); return Number.isFinite(t) && dayStamp(t) === k ? startOfDay(t) : null; };
+  const dayOfKey = (k) => { const t = Date.parse(k + "T12:00:00"); return Number.isFinite(t) && dayStamp(t) === k ? startOfDay(t) : null; };
   async function openTo(route) {
     const my = ++opening, key = route?.key, arg = route?.arg;
     if (!key || key === "plan") return;
@@ -389,7 +392,7 @@ export async function mount(root, fw) {
       if (shown) { try { views.get(shown).hide(); } catch (e) { console.error(e); } away.set(shown, Date.now()); }
       for (const k of secs.keys()) if (k !== shown) away.set(k, away.get(k) || Date.now());
     },
-    back: () => false,
+    back: () => shown === "social" && !!loaded.social?.back?.(secs.get("social")),
     busy: () => core.busy() || batches > 0 || !!loaded.acts?.busy?.(),
     // (the save in flight waited for, then what's still unsaved sent; whatever's left after that is what Sign Out loses:
     // F.flush gives this 2 s)
@@ -402,7 +405,7 @@ export async function mount(root, fw) {
       mounted = false; onScreen = false; uploads = []; opening++; episode++; clearTimeout(warmT);
       workspace?.destroy();
       guard(false);
-      for (const [t, f] of [["dragenter", enter], ["dragover", over], ["dragleave", leave], ["drop", drop]]) screen.removeEventListener(t, f);
+      for (const [t, f] of dragHandlers) screen.removeEventListener(t, f);
       for (const off of offs) off();
       root.removeEventListener("ifl-peek", peek);
       unprovide();

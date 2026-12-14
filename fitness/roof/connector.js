@@ -2,7 +2,7 @@
 // ≤ 4096 bytes raw, no imports (roofcontract). files = fitness.js's static graph + REGISTRY css; lazy = the lazy views'
 // closure less files less NET (map, share, formats, fit, reader: never kept).
 export const CONNECTOR = 1;
-const SECTIONS = [["today", "Today"], ["training", "Training"], ["activities", "Activities"], ["routes", "Routes"], ["progress", "Progress"]];
+const SECTIONS = [["today", "Today"], ["training", "Training"], ["activities", "Activities"], ["social", "Social"], ["routes", "Routes"], ["progress", "Progress"]];
 const ENTRIES = [["Fitness Settings", "", "settings fitness"], ["Your Numbers", "=numbers", "your numbers ftp weight heart rate zones"], ["Garmin, Strava and Apple Health", "=devices", "garmin strava apple health devices"]];
 export const connector = {
   app: "fitness",
@@ -11,8 +11,8 @@ export const connector = {
     cards: "Today’s session or the ride you’ve done",
     search: "Your activities and sessions, on this phone",
     notifications: "Your session, in the morning notification",
-    actions: "Open Today, Training, Activities, Routes or Progress; send a session",
-    screens: "Today · Training · Activities · Routes · Progress",
+    actions: "Open Today, Training, Activities, Social, Routes or Progress; send a session",
+    screens: "Today · Training · Activities · Social · Routes · Progress",
   },
   sections: SECTIONS,
   aliases: { plan: "today", day: "today", offer: "today", settings: "today", act: "activities" },

@@ -304,6 +304,9 @@ function actView(a) {
     h("div.sub.act-links", {}, h("button.pill.small", { type: "button", "data-k": "workout-review", onclick: (e) => openReview(a, x, e.currentTarget) }, "Workout review"),
       !a.sample && h("button.pill.small", { type: "button", "data-k": "rename", onclick: () => push(() => renameView(a), "rename") }, "Rename"),
       h("button.pill.small", { type: "button", "data-k": "share", onclick: () => push(rideShare(a, x, s), "share") }, icon("upload", 14, 2.4), "Share"),
+      !a.sample && ["ride","run"].includes(a.sport) && h("button.pill.small", { type:"button", onclick: async () => {
+        const ctx = X; await closeSheet(); if (ctx === X && !ctx.fw.signal?.aborted) { ctx.socialRequest = {activity:a.id}; ctx.fw.nav.section("social"); }
+      } }, "Share in Social"),
       /^s\d{1,20}$/.test(a.id) && h("a.pill.small.strava", { href: `https://www.strava.com/activities/${a.id.slice(1)}`, target: "_blank", rel: "noopener noreferrer" }, "View on Strava")),
     planned && planned.sport === a.sport && h("div.sub", {}, h("span.tick-badge", {}, icon("check", 14, 3)), `From your plan: ${planned.name}`)));
   // the route, coloured by the power there (30 seconds' average) or plain

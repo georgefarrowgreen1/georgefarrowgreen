@@ -22,7 +22,7 @@ function fit({get=async()=>null,file=async()=>new Uint8Array([7]),read=async()=>
  const store={get:(k,d)=>values.get(k)??d,set:(k,v)=>values.set(k,v)};
  const releases=[];
  const routeView={planner:{destroy:()=>releases.push('planner')},forget:()=>releases.push('plans')};
- const deps={S,held,routeView,store,FILES:50,filesUsed:()=>values.get('files')||[],idb:{get,put:async(k,v)=>files.set(k,v),del:async k=>files.delete(k),clear:async()=>files.clear()},
+ const deps={S,held,socialView:{controller:{destroy:()=>releases.push("social")}},routeView,store,FILES:50,filesUsed:()=>values.get('files')||[],idb:{get,put:async(k,v)=>files.set(k,v),del:async k=>files.delete(k),clear:async()=>files.clear()},
  A:{fileOf:async id=>{requests.push(id);return file(id);},healthKey:health},full:a=>held.get(a.id),fileKey:a=>`${S.me?.id}:${a.id}`,readOff:read,remember:(id,v)=>{held.set(id,v);return v;},
  healthView:()=>{},heldKey:()=>null,h:(tag,attrs,...children)=>{const node={tag,...attrs,children};nodes.push(node);return node;},section:(...a)=>a,Sheet:{redraw(){}},toast(){}};
  const api=run(fitness,['privateLease','privateLive','privateCheck','endPrivateWork','keepFile','load','forgetCopies','healthView'],deps,'let privateEpoch=0, meBase=null;');
@@ -36,7 +36,7 @@ test('Fitness late file responses cannot be written under a different account',a
 });
 test('Fitness logout purges copies and rejects pending work even after the same account returns',async()=>{
  const job=deferred(),f=fit({file:()=>job.promise});f.files.set('ann:older',new Uint8Array([9]));
- const loading=f.load(activity);await tick();await f.forgetCopies();assert.deepEqual(f.releases,['planner','plans']);f.S.me={id:'ann'};
+ const loading=f.load(activity);await tick();await f.forgetCopies();assert.deepEqual(f.releases,['social','planner','plans']);f.S.me={id:'ann'};
  job.resolve(new Uint8Array([2]));await assert.rejects(loading,{name:'AbortError'});assert.equal(f.files.size,0);assert.equal(f.held.size,0);assert.equal(f.values.get('hk'),null);
 });
 test('Fitness does not fetch old private files after an account changes during IndexedDB read',async()=>{

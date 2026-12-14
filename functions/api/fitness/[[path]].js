@@ -1,3 +1,4 @@
+import { social, socialImage } from "../../_fit-social.js";
 import { schemaContext } from "../../_schema.js";
 import { appearanceOf } from "../../_appearance.js";
 // Fitness's own API, at fitness.inflite.ai only, and only signed in with the site's account (the site's
@@ -141,6 +142,20 @@ let sweepAt = 0, searchOrder = 0;
 const duplicateSearch = () => new HttpError(409, "This route search is already running.");
 const supersededSearch = () => new HttpError(409, "A newer route search has started.");
 const ROUTES = {
+  "POST social": async ({ request, env }) => {
+    sameOrigin(request);
+    const u = await signedIn(request, env), b = await body(request, 256 * 1024);
+    if (!b || typeof b.op !== "string") throw new HttpError(400, "Choose a Social action.");
+    const read = ["read", "thread", "feed", "source", "saved", "search", "plan", "board", "forecast", "track"].includes(b.op);
+    await pace(env, "fitness-social:" + (read ? "read:" : "write:") + u.id, read ? 1800 : 300, 3600e3);
+    if (["createClub", "createEvent", "follow", "forecast"].includes(b.op))
+      await pace(env, "fitness-social:" + b.op + ":" + u.id, b.op === "createClub" ? 5 : 60, 3600e3);
+    return json(await social(env, u, b));
+  },
+  "GET social/photo": async ({ request, env }) => {
+    const u = await signedIn(request, env);
+    return socialImage(env, u.id, new URL(request.url).searchParams.get("id"));
+  },
   "GET rhythm2": async ({request,env}) => {const u=await signedIn(request,env);return json({records:await trainingRecords(env,u.id)});},
   "POST rhythm2/prescriptions": async ({request,env}) => {sameOrigin(request);const u=await signedIn(request,env);return json({record:await prescribe(env,u.id,await body(request,24000))});},
   "POST rhythm2/feedback": async ({request,env}) => {sameOrigin(request);const u=await signedIn(request,env);return json({record:await sessionFeedback(env,u.id,await body(request,4000))});},

@@ -1,0 +1,795 @@
+// Fitness Social is opt-in. Only the account and its owner see source activity IDs.
+// The public projection never includes a file, coordinates, heart rate, power or start time.
+import { HttpError, hex } from "./_pigeon.js";
+import { tablesOnce, cleanRoute } from "./_fitness.js";
+import { organisedb } from "./_organise400.js";
+import { routePlan } from "./_fitroutes.js";
+import { hoursAt } from "./_fitwx.js";
+
+const fail = (status, text) => {
+  throw new HttpError(status, text);
+};
+const missing = () => fail(404, "That item is no longer available.");
+const uid = () => hex(crypto.getRandomValues(new Uint8Array(16)));
+const key = (value) =>
+  typeof value === "string" && /^[0-9a-f]{32}$/.test(value) ? value : fail(400, "Choose an item.");
+const text = (v, n, label, optional = false) => {
+  if (
+    typeof v !== "string" ||
+    v.length > n ||
+    (!optional && !v.trim()) ||
+    /[\0-\x08\x0b-\x1f\u202a-\u202e\u2066-\u2069]/.test(v)
+  )
+    fail(400, "Check " + label + ".");
+  return v.trim();
+};
+const sport = (s) => (["ride", "run"].includes(s) ? s : fail(400, "Choose a ride or a run."));
+const bool = (b) => (typeof b === "boolean" ? Number(b) : fail(400, "Choose an option."));
+const dateMonth = (now) => new Date(now).toISOString().slice(0, 7);
+const changed = (outcome) => {
+  if (!outcome.meta.changes) missing();
+};
+const DAY = 86400000;
+
+// D1 enforces these cascades on removal of a profile, source activity or account.
+// Keep photos separate so scrolling a feed never materialises image data in a query.
+async function create(D) {
+  const user = "TEXT NOT NULL REFERENCES fs_people(user_id) ON DELETE CASCADE";
+  const club = "TEXT NOT NULL REFERENCES fs_clubs(id) ON DELETE CASCADE";
+  const post = "TEXT REFERENCES fs_posts(id) ON DELETE CASCADE";
+  const outing = "TEXT REFERENCES fs_outings(id) ON DELETE CASCADE";
+  await D.batch(
+    [
+      "TABLE fs_people (user_id TEXT PRIMARY KEY REFERENCES pg_users(id) ON DELETE CASCADE, id TEXT UNIQUE NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0, notices INTEGER NOT NULL DEFAULT 1)",
+      `TABLE fs_follows (src ${user}, dst ${user}, approved INTEGER NOT NULL DEFAULT 0, made INTEGER NOT NULL, PRIMARY KEY(src,dst), CHECK(src<>dst))`,
+      "INDEX fs_incoming ON fs_follows(dst,approved,made)",
+      `TABLE fs_mutes (src ${user}, dst ${user}, PRIMARY KEY(src,dst))`,
+      `TABLE fs_clubs (id TEXT PRIMARY KEY, owner ${user}, name TEXT NOT NULL COLLATE NOCASE UNIQUE, place TEXT NOT NULL, sport TEXT NOT NULL, about TEXT NOT NULL, goal INTEGER NOT NULL, made INTEGER NOT NULL)`,
+      `TABLE fs_members (club ${club}, member ${user}, month TEXT, joined INTEGER NOT NULL, PRIMARY KEY(club,member))`,
+      "INDEX fs_member ON fs_members(member,club)",
+      `TABLE fs_posts (id TEXT PRIMARY KEY, owner ${user}, activity TEXT NOT NULL, title TEXT NOT NULL, caption TEXT NOT NULL, scope TEXT NOT NULL, club TEXT REFERENCES fs_clubs(id) ON DELETE SET NULL, plot INTEGER NOT NULL, made INTEGER NOT NULL, version INTEGER NOT NULL, UNIQUE(owner,activity), FOREIGN KEY(owner,activity) REFERENCES fx_acts(user_id,id) ON DELETE CASCADE)`,
+      "INDEX fs_recent ON fs_posts(made DESC,id)",
+      "INDEX fs_club_posts ON fs_posts(club,made DESC)",
+      `TABLE fs_photos (post ${post} PRIMARY KEY, data BLOB NOT NULL)`,
+      `TABLE fs_outings (id TEXT PRIMARY KEY, owner ${user}, club ${club}, title TEXT NOT NULL, place TEXT NOT NULL, description TEXT NOT NULL, sport TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, distance INTEGER NOT NULL, pace TEXT NOT NULL, ascent INTEGER, shape TEXT, made INTEGER NOT NULL)`,
+      "INDEX fs_soon ON fs_outings(start)",
+      `TABLE fs_tracks (outing ${outing} PRIMARY KEY, coords TEXT NOT NULL)`,
+      `TABLE fs_rsvp (outing ${outing} NOT NULL, member ${user}, cal TEXT, made INTEGER NOT NULL, PRIMARY KEY(outing,member))`,
+      "INDEX fs_going ON fs_rsvp(member,outing)",
+      `TABLE fs_marks (member ${user}, kind TEXT NOT NULL, post ${post}, outing ${outing}, made INTEGER NOT NULL, CHECK((post IS NULL)<>(outing IS NULL)), UNIQUE(member,kind,post), UNIQUE(member,kind,outing))`,
+      "INDEX fs_post_marks ON fs_marks(post,kind)",
+      `TABLE fs_messages (id TEXT PRIMARY KEY, author ${user}, post ${post}, outing ${outing}, body TEXT NOT NULL, made INTEGER NOT NULL, CHECK((post IS NULL)<>(outing IS NULL)))`,
+      "INDEX fs_by_post ON fs_messages(post,made)",
+      "INDEX fs_by_outing ON fs_messages(outing,made)",
+      `TABLE fs_reports (member ${user}, post ${post} NOT NULL, made INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(member,post))`,
+    ].map((sql) => D.prepare("CREATE " + sql.replace(" ", " IF NOT EXISTS "))),
+  );
+}
+async function database(env) {
+  const D = await tablesOnce(env, "social-v1", create);
+  return D.withSession ? D.withSession("first-primary") : D;
+}
+
+// The actor is always parameter 1. Apply the same visibility check to detail,
+// photos, saved references, replies and reactions as to the feed itself.
+const PEOPLE = `WITH people AS (
+  SELECT p.id,p.user_id,u.name,u.handle FROM fs_people p JOIN pg_users u ON u.id=p.user_id
+  WHERE u.delete_at IS NULL AND NOT EXISTS (SELECT 1 FROM pg_links l WHERE l.status='blocked' AND
+   ((l.a=?1 AND l.b=p.user_id) OR (l.b=?1 AND l.a=p.user_id)))
+), clubs AS (SELECT c.* FROM fs_clubs c JOIN people v ON v.user_id=c.owner)`;
+const ACCESS =
+  PEOPLE +
+  `, posts AS (
+  SELECT p.*,v.id AS person,v.name,v.handle FROM fs_posts p JOIN people v ON v.user_id=p.owner
+  WHERE NOT EXISTS(SELECT 1 FROM fs_reports f WHERE f.member=?1 AND f.post=p.id) AND
+  (p.owner=?1 OR (p.scope='friends' AND EXISTS(SELECT 1 FROM fs_follows f WHERE f.src=?1 AND f.dst=p.owner AND f.approved=1))
+   OR (p.scope='club' AND EXISTS(SELECT 1 FROM fs_members a JOIN fs_members b ON a.club=b.club JOIN clubs c ON c.id=a.club
+      WHERE a.club=p.club AND a.member=?1 AND b.member=p.owner)))
+), outings AS (
+  SELECT e.*,v.id AS person,v.name,v.handle,c.name AS clubName FROM fs_outings e
+  JOIN clubs c ON c.id=e.club JOIN people v ON v.user_id=e.owner
+) `;
+const person = (row) => ({ id: row.person, name: row.name, handle: row.handle });
+function stats(r) {
+  const s = JSON.parse(r.sum || "{}");
+  const num = (v) => (Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
+  const trace = !r.indoor && cleanRoute(s.route);
+  // Normalised activity thumbnail, never a GPS track. Remove both ends
+  // and any intermediate samples near either endpoint (out-and-back rides).
+  const points = [];
+  if (trace && trace.length >= 16) {
+    const far = (i) =>
+      Math.hypot(trace[i] - trace[0], trace[i + 1] - trace[1]) >= 12 &&
+      Math.hypot(trace[i] - trace.at(-2), trace[i + 1] - trace.at(-1)) >= 12;
+    const cut = 2 * Math.ceil(trace.length / 16);
+    for (let i = cut; i < trace.length - cut; i += 2) if (far(i)) points.push([trace[i], trace[i + 1]]);
+  }
+  return {
+    sport: r.sport,
+    distance: num(s.dist),
+    seconds: num(s.moving) || num(s.secs),
+    ascent: num(s.ascent),
+    shape: points.length >= 3 ? points : null,
+  };
+}
+function present(r) {
+  const data = stats(r);
+  if (!r.plot) data.shape = null;
+  return {
+    id: r.id,
+    author: person(r),
+    title: r.title,
+    caption: r.caption,
+    scope: r.scope === "club" && !r.club ? "private" : r.scope,
+    club: r.club,
+    made: r.made,
+    version: r.version,
+    photo: !!r.photo,
+    likes: r.likes,
+    comments: r.comments,
+    liked: !!r.liked,
+    saved: !!r.saved,
+    ...data,
+    ...(r.mine ? { activity: r.activity } : {}),
+  };
+}
+const SELECT_POSTS = `SELECT p.*,p.owner=?1 AS mine,a.sum,a.sport,a.indoor,
+  EXISTS(SELECT 1 FROM fs_photos x WHERE x.post=p.id) AS photo,
+  (SELECT COUNT(*) FROM fs_marks m JOIN people v ON v.user_id=m.member WHERE m.post=p.id AND m.kind='heart') AS likes,
+  (SELECT COUNT(*) FROM fs_messages m JOIN people v ON v.user_id=m.author WHERE m.post=p.id) AS comments,
+  EXISTS(SELECT 1 FROM fs_marks m WHERE m.member=?1 AND m.post=p.id AND m.kind='heart') AS liked,
+  EXISTS(SELECT 1 FROM fs_marks m WHERE m.member=?1 AND m.post=p.id AND m.kind='save') AS saved
+  FROM posts p JOIN fx_acts a ON a.id=p.activity AND a.user_id=p.owner `;
+const SELECT_PEOPLE = `SELECT p.id,p.name,p.handle,f.approved AS following,g.approved AS follower,
+  EXISTS(SELECT 1 FROM fs_mutes m WHERE m.src=?1 AND m.dst=p.user_id) AS muted
+  FROM people p LEFT JOIN fs_follows f ON f.src=?1 AND f.dst=p.user_id LEFT JOIN fs_follows g ON g.src=p.user_id AND g.dst=?1
+  WHERE p.user_id<>?1 `;
+const SELECT_CLUBS = `SELECT c.id,c.name,c.place,c.sport,c.about,c.goal,c.owner=?1 AS mine,m.month,m.member IS NOT NULL AS joined,
+  (SELECT COUNT(*) FROM fs_members a JOIN people v ON v.user_id=a.member WHERE a.club=c.id) AS members
+  FROM clubs c LEFT JOIN fs_members m ON m.club=c.id AND m.member=?1 `;
+const SELECT_EVENTS = `SELECT e.id,e.title,e.place,e.start,e.end,e.sport,e.club,e.clubName,e.pace,e.distance,e.ascent,e.shape,e.description,
+  e.owner=?1 AS mine,r.member IS NOT NULL AS joined,c.id IS NOT NULL AS inCalendar,
+  EXISTS(SELECT 1 FROM fs_marks m WHERE m.member=?1 AND m.outing=e.id AND m.kind='save') AS saved,
+  (SELECT COUNT(*) FROM fs_rsvp m JOIN people v ON v.user_id=m.member WHERE m.outing=e.id) AS count
+  FROM outings e LEFT JOIN fs_rsvp r ON r.outing=e.id AND r.member=?1
+  LEFT JOIN ifl_records c ON c.id=r.cal AND c.user_id=?1 AND c.kind='calendar' AND c.deleted=0 `;
+const eventData = (r) => ({ ...r, shape: r.shape ? JSON.parse(r.shape) : null });
+async function snapshot(D, me, self, now) {
+  const [people, clubs, events, posts, activities, notices] = await D.batch([
+    D.prepare(
+      PEOPLE + SELECT_PEOPLE + "ORDER BY g.approved=0 DESC,g.approved DESC,f.approved DESC,p.name LIMIT 150",
+    ).bind(me),
+    D.prepare(PEOPLE + SELECT_CLUBS + "ORDER BY joined DESC,c.made DESC LIMIT 100").bind(me),
+    D.prepare(ACCESS + SELECT_EVENTS + "WHERE e.end>?2 ORDER BY joined DESC,e.start LIMIT 80").bind(me, now),
+    D.prepare(
+      ACCESS +
+        SELECT_POSTS +
+        "WHERE NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE m.src=?1 AND m.dst=p.owner) ORDER BY p.made DESC,p.id DESC LIMIT 40",
+    ).bind(me),
+    D.prepare(
+      `SELECT a.id,a.name,a.sport,a.indoor,a.start,a.sum,p.id AS post FROM fx_acts a
+      LEFT JOIN fs_posts p ON p.activity=a.id AND p.owner=a.user_id
+      WHERE a.user_id=? AND a.sport IN ('ride','run') AND a.start<=? ORDER BY a.start DESC LIMIT 80`,
+    ).bind(me, now),
+    D.prepare(
+      ACCESS +
+        `SELECT m.id,m.made,m.post,m.outing,v.name,v.handle,coalesce(p.title,e.title) AS title
+      FROM fs_messages m JOIN people v ON v.user_id=m.author LEFT JOIN posts p ON p.id=m.post LEFT JOIN outings e ON e.id=m.outing
+      WHERE m.author<>?1 AND (p.owner=?1 OR EXISTS(SELECT 1 FROM fs_rsvp r WHERE r.outing=e.id AND r.member=?1))
+      ORDER BY m.made DESC LIMIT 20`,
+    ).bind(me),
+  ]);
+  return {
+    me: self,
+    month: dateMonth(now),
+    people: people.results,
+    clubs: clubs.results,
+    events: events.results.map(eventData),
+    posts: posts.results.map(present),
+    activities: activities.results.map((a) => ({
+      id: a.id,
+      title: a.name,
+      start: a.start,
+      post: a.post,
+      ...stats(a),
+    })),
+    notices: notices.results,
+  };
+}
+
+// Canvas produces a baseline JPEG on Safari and Chromium. Keep only the
+// frame, quantisation, coding tables and scan, discarding EXIF/GPS, colour
+// profiles, comments, thumbnails and anything trailing the end marker.
+function imageBytes(s) {
+  if (typeof s !== "string" || s.length > 240000) fail(400, "Choose a smaller photo.");
+  const invalid = () => fail(400, "Choose another photo.");
+  let raw;
+  try {
+    raw = atob(s);
+  } catch {
+    invalid();
+  }
+  const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0)),
+    v = new DataView(bytes.buffer);
+  if (bytes.length < 30 || v.getUint16(0) !== 0xffd8) invalid();
+  let write = 2,
+    frame = false;
+  for (let i = 2; i + 4 < bytes.length; ) {
+    if (bytes[i] !== 255) invalid();
+    const marker = bytes[i + 1],
+      length = v.getUint16(i + 2),
+      next = i + 2 + length;
+    if (length < 2 || next > bytes.length) invalid();
+    if (marker === 0xc0) {
+      if (frame || length < 8 || v.getUint16(i + 5) !== 540 || v.getUint16(i + 7) !== 900) invalid();
+      frame = true;
+    }
+    if (marker === 0xda) {
+      if (!frame) invalid();
+      for (let j = next; j < bytes.length - 1; j++) {
+        if (bytes[j] !== 255) continue;
+        const kind = bytes[++j];
+        if (kind === 0xd9) {
+          bytes.copyWithin(write, i, j + 1);
+          return bytes.buffer.slice(0, write + j + 1 - i);
+        }
+        if (kind !== 0 && (kind < 0xd0 || kind > 0xd7)) invalid();
+      }
+      invalid();
+    }
+    if ([0xc0, 0xc4, 0xdb, 0xdd].includes(marker)) {
+      bytes.copyWithin(write, i, next);
+      write += next - i;
+    } else if (!((marker >= 0xe0 && marker <= 0xef) || marker === 0xfe)) invalid();
+    i = next;
+  }
+  invalid();
+}
+export async function socialImage(env, me, id) {
+  const D = await database(env);
+  const r = await D.prepare(ACCESS + "SELECT i.data FROM fs_photos i JOIN posts p ON p.id=i.post WHERE p.id=?2")
+    .bind(me, key(id))
+    .first();
+  if (!r) missing();
+  return new Response(Array.isArray(r.data) ? new Uint8Array(r.data) : r.data, {
+    headers: {
+      "Content-Type": "image/jpeg",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Cross-Origin-Resource-Policy": "same-origin",
+    },
+  });
+}
+async function publish(D, me, b, now) {
+  const title = text(b.title, 70, "the title"),
+    caption = text(b.caption, 360, "the caption", true),
+    plot = bool(b.plot);
+  if (!["private", "friends", "club"].includes(b.scope)) fail(400, "Choose an audience.");
+  const club = b.scope === "club" ? key(b.club) : null;
+  const a = await D.prepare(
+    "SELECT id,sum,sport,indoor FROM fx_acts WHERE user_id=? AND id=? AND sport IN ('ride','run') AND start<=?",
+  )
+    .bind(me, text(b.activity, 40, "your activity"), now)
+    .first();
+  if (!a) missing();
+  if (plot && !stats(a).shape) fail(400, "This activity has no route to trim.");
+  const editing = !!b.id,
+    id = editing ? key(b.id) : uid(),
+    version = editing ? b.version : 0;
+  if (!Number.isSafeInteger(version) || version < 0) fail(400, "Check the post version.");
+  const canShare = "(?7 IS NULL OR EXISTS(SELECT 1 FROM fs_members WHERE member=?1 AND club=?7))";
+  const write = editing
+    ? D.prepare(`UPDATE fs_posts SET title=?4,caption=?5,scope=?6,club=?7,plot=?8,version=version+1
+      WHERE owner=?1 AND id=?2 AND activity=?3 AND version=?9 AND ${canShare}`)
+    : D.prepare(`INSERT INTO fs_posts(owner,id,activity,title,caption,scope,club,plot,made,version)
+      SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,1 WHERE ${canShare} ON CONFLICT(owner,activity) DO NOTHING`);
+  const batch = [write.bind(me, id, a.id, title, caption, b.scope, club, plot, editing ? version : now)];
+  if (b.photo === null) batch.push(D.prepare("DELETE FROM fs_photos WHERE post=? AND changes()>0").bind(id));
+  else if (b.photo !== undefined)
+    batch.push(
+      D.prepare("INSERT OR REPLACE INTO fs_photos(post,data) SELECT ?,? WHERE changes()>0").bind(
+        id,
+        imageBytes(b.photo),
+      ),
+    );
+  const [result] = await D.batch(batch);
+  if (!result.meta.changes) fail(409, "The post or your membership changed. Refresh before sharing again.");
+  return { id };
+}
+function publicTrack(route) {
+  const coords = route.coords;
+  if (coords.length > 12000) fail(400, "Choose a shorter route for this event.");
+  const xs = coords.map((c) => c[0]),
+    ys = coords.map((c) => c[1]),
+    west = Math.min(...xs),
+    north = Math.max(...ys);
+  const w = Math.max(...xs) - west,
+    h = north - Math.min(...ys),
+    scale = 100 / (Math.max(w, h) || 1);
+  const shape = Array.from({ length: Math.min(100, coords.length) }, (_, i) => {
+    const [x, y] = coords[Math.round((i * (coords.length - 1)) / Math.min(99, coords.length - 1))];
+    return [Math.round((x - west) * scale), Math.round((north - y) * scale)];
+  });
+  return { shape, coords: coords.map(([x, y]) => [+x.toFixed(5), +y.toFixed(5)]) };
+}
+async function newOuting(env, D, me, b, now) {
+  const id = uid(),
+    club = key(b.club),
+    s = sport(b.sport),
+    title = text(b.title, 70, "the title"),
+    place = text(b.place, 120, "the meeting place"),
+    pace = text(b.pace, 42, "the pace"),
+    description = text(b.description, 400, "the details", true);
+  if (
+    !Number.isSafeInteger(b.start) ||
+    !Number.isSafeInteger(b.end) ||
+    b.start < now ||
+    b.start > now + 366 * DAY ||
+    b.end <= b.start ||
+    b.end - b.start > DAY
+  )
+    fail(400, "Choose a future start and an end within 24 hours.");
+  let distance = b.distance,
+    ascent = null,
+    shape = null,
+    coords = null;
+  if (b.route) {
+    const plan = await routePlan(env, me);
+    if (!plan || plan.route.id !== b.route || b.shareTrack !== true || plan.version !== b.routeVersion)
+      fail(409, "Review the planned route before sharing it.");
+    ({ shape, coords } = publicTrack(plan.route));
+    distance = plan.route.metres;
+    ascent = plan.route.ascent ?? null;
+  }
+  if (!Number.isSafeInteger(distance) || distance < 100 || distance > 1000000) fail(400, "Check the distance.");
+  const statements = [
+    D.prepare(
+      `INSERT INTO fs_outings(id,owner,club,title,place,description,sport,start,end,distance,pace,ascent,shape,made)
+      SELECT ?2,?1,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14 WHERE EXISTS(SELECT 1 FROM fs_clubs WHERE id=?3 AND owner=?1)`,
+    ).bind(
+      me,
+      id,
+      club,
+      title,
+      place,
+      description,
+      s,
+      b.start,
+      b.end,
+      distance,
+      pace,
+      ascent,
+      shape ? JSON.stringify(shape) : null,
+      now,
+    ),
+    D.prepare("INSERT INTO fs_rsvp(outing,member,made) SELECT ?,?,? WHERE changes()>0").bind(id, me, now),
+  ];
+  if (coords)
+    statements.push(
+      D.prepare("INSERT INTO fs_tracks(outing,coords) SELECT ?,? WHERE changes()>0").bind(
+        id,
+        JSON.stringify(coords),
+      ),
+    );
+  changed((await D.batch(statements))[0]);
+  return { id };
+}
+// The option is independent of the training plan. A Calendar entry created
+// here can only be taken back while unedited. Never erase a personal edit.
+const dropCalendar = (D, me, id, now) =>
+  D.prepare(
+    `UPDATE ifl_records SET deleted=1,version=version+1,title='',payload='{"links":[]}',modified=?3
+  WHERE user_id=?1 AND kind='calendar' AND version=1 AND id=(SELECT cal FROM fs_rsvp WHERE member=?1 AND outing=?2)`,
+  ).bind(me, id, now);
+async function rsvp(D, me, id, b, now) {
+  const e = await D.prepare(ACCESS + "SELECT * FROM outings WHERE id=?2 AND end>?3")
+    .bind(me, id, now)
+    .first();
+  if (!e) missing();
+  if (b.op === "leave") {
+    if (e.owner === me) fail(400, "Cancel your event to leave it.");
+    await D.batch([
+      dropCalendar(D, me, id, now),
+      D.prepare("DELETE FROM fs_rsvp WHERE member=? AND outing=?").bind(me, id),
+    ]);
+    return {};
+  }
+  const calendar = bool(b.calendar),
+    cal = uid(),
+    tz = text(b.timezone, 80, "the time zone");
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz });
+  } catch {
+    fail(400, "Check the time zone.");
+  }
+  const join = b.op === "join",
+    list = [];
+  if (join)
+    list.push(
+      D.prepare(
+        ACCESS +
+          `INSERT OR IGNORE INTO fs_rsvp(outing,member,made)
+    SELECT id,?1,?3 FROM outings WHERE id=?2 AND end>?3`,
+      ).bind(me, id, now),
+    );
+  if (calendar) {
+    const payload = JSON.stringify({
+      description: [e.place, e.description, "Fitness · " + e.clubName].filter(Boolean).join("\n"),
+      allDay: false,
+      start: e.start,
+      end: e.end,
+      timezone: tz,
+      links: [],
+    });
+    list.push(
+      D.prepare(
+        `INSERT INTO ifl_records(user_id,kind,id,title,payload,version,created,modified)
+      SELECT ?1,'calendar',?3,?4,?5,1,?6,?6 FROM fs_rsvp r WHERE r.member=?1 AND r.outing=?2
+      AND NOT EXISTS(SELECT 1 FROM ifl_records WHERE user_id=?1 AND id=r.cal AND kind='calendar' AND deleted=0)
+      AND (SELECT COUNT(*) FROM ifl_records WHERE user_id=?1 AND kind='calendar' AND deleted=0)<2000`,
+      ).bind(me, id, cal, e.title, payload, now),
+      D.prepare("UPDATE fs_rsvp SET cal=? WHERE member=? AND outing=? AND changes()>0").bind(cal, me, id),
+    );
+  } else if (!join)
+    list.push(
+      dropCalendar(D, me, id, now),
+      D.prepare("UPDATE fs_rsvp SET cal=NULL WHERE member=? AND outing=?").bind(me, id),
+    );
+  list.push(
+    D.prepare(
+      `SELECT c.id IS NOT NULL AS inCalendar FROM fs_rsvp r LEFT JOIN ifl_records c
+    ON c.user_id=r.member AND c.id=r.cal AND c.kind='calendar' AND c.deleted=0 WHERE r.member=? AND r.outing=?`,
+    ).bind(me, id),
+  );
+  const row = (await D.batch(list)).at(-1).results[0];
+  if (!row) missing();
+  return { calendarFull: !!calendar && !row.inCalendar };
+}
+async function thread(D, me, field, id) {
+  const chat = field === "outing";
+  const gate = chat
+    ? "SELECT e.id FROM outings e JOIN fs_rsvp r ON r.outing=e.id AND r.member=?1 WHERE e.id=?2"
+    : "SELECT id FROM posts WHERE id=?2";
+  if (
+    !(await D.prepare(ACCESS + gate)
+      .bind(me, id)
+      .first())
+  )
+    missing();
+  const { results } = await D.prepare(
+    ACCESS +
+      `SELECT m.id,m.body,m.made,p.id AS person,p.handle,p.name FROM fs_messages m
+    JOIN people p ON p.user_id=m.author WHERE m.${field}=?2 AND EXISTS(${gate})
+    ORDER BY m.made DESC,m.id DESC LIMIT 100`,
+  )
+    .bind(me, id)
+    .all();
+  return {
+    messages: results.reverse().map((r) => ({ id: r.id, body: r.body, made: r.made, author: person(r) })),
+  };
+}
+async function challenge(D, me, id, now) {
+  const month = dateMonth(now),
+    start = Date.parse(month + "-01T00:00:00Z");
+  const result = await D.prepare(
+    PEOPLE +
+      ` SELECT v.name,v.handle,v.id,coalesce(round(sum(max(0,json_extract(a.sum,'$.dist')))),0) AS metres
+    FROM fs_members m JOIN people v ON v.user_id=m.member JOIN clubs c ON c.id=m.club
+    LEFT JOIN fx_acts a ON a.user_id=m.member AND a.sport=c.sport AND a.start>=?4 AND a.start<=?5
+    WHERE m.club=?2 AND m.month=?3 AND EXISTS(SELECT 1 FROM fs_members WHERE member=?1 AND club=m.club)
+    GROUP BY m.member ORDER BY metres DESC,v.name LIMIT 100`,
+  )
+    .bind(me, id, month, start, now)
+    .all();
+  return { month, standings: result.results };
+}
+
+async function cancelOuting(D, me, id, now) {
+  const result = await D.batch([
+    D.prepare(
+      `UPDATE ifl_records SET deleted=1,version=version+1,title='',payload='{"links":[]}',modified=?3
+      WHERE kind='calendar' AND version=1 AND (user_id,id) IN (SELECT r.member,r.cal FROM fs_rsvp r JOIN fs_outings e ON e.id=r.outing WHERE e.owner=?1 AND e.id=?2)`,
+    ).bind(me, id, now),
+    D.prepare("DELETE FROM fs_outings WHERE id=? AND owner=?").bind(id, me),
+  ]);
+  changed(result[1]);
+}
+async function write(D, me, b, now) {
+  const { op } = b,
+    id = key(b.id),
+    actor = (sql, ...values) => D.prepare(sql).bind(me, id, ...values);
+  if (["follow", "withdraw", "approve", "decline", "mute", "unmute"].includes(op)) {
+    const target = await actor(PEOPLE + " SELECT user_id FROM people WHERE id=?2 AND user_id<>?1").first();
+    if (!target) missing();
+    const pair = (sql, ...args) => D.prepare(sql).bind(me, target.user_id, ...args);
+    if (op === "follow") await pair("INSERT OR IGNORE INTO fs_follows(src,dst,made) VALUES(?,?,?)", now).run();
+    if (op === "withdraw") await pair("DELETE FROM fs_follows WHERE src=?1 AND dst=?2").run();
+    if (op === "approve") changed(await pair("UPDATE fs_follows SET approved=1 WHERE dst=?1 AND src=?2").run());
+    if (op === "decline") await pair("DELETE FROM fs_follows WHERE dst=?1 AND src=?2").run();
+    if (op === "mute") await pair("INSERT OR IGNORE INTO fs_mutes(src,dst) VALUES(?,?)").run();
+    if (op === "unmute") await pair("DELETE FROM fs_mutes WHERE src=? AND dst=?").run();
+    return {};
+  }
+  if (op === "joinClub") {
+    await actor(
+      PEOPLE + " INSERT OR IGNORE INTO fs_members(club,member,joined) SELECT id,?1,?3 FROM clubs WHERE id=?2",
+      now,
+    ).run();
+  } else if (op === "leaveClub") {
+    if (await actor("SELECT id FROM fs_clubs WHERE owner=?1 AND id=?2").first())
+      fail(409, "You manage this club.");
+    await D.batch([
+      actor("UPDATE fs_posts SET club=NULL,scope='private',version=version+1 WHERE owner=?1 AND club=?2"),
+      actor("DELETE FROM fs_members WHERE member=?1 AND club=?2"),
+    ]);
+  } else if (op === "closeClub") {
+    changed(
+      await actor(
+        "DELETE FROM fs_clubs WHERE owner=?1 AND id=?2 AND NOT EXISTS(SELECT 1 FROM fs_outings WHERE club=?2 AND end>?3)",
+        now,
+      ).run(),
+    );
+  } else if (op === "compete") {
+    changed(
+      await actor(
+        "UPDATE fs_members SET month=?3 WHERE member=?1 AND club=?2",
+        bool(b.on) ? dateMonth(now) : null,
+      ).run(),
+    );
+  } else if (op === "report") {
+    changed(
+      await actor(
+        ACCESS +
+          "INSERT OR IGNORE INTO fs_reports(member,post,made,reason) SELECT ?1,id,?3,?4 FROM posts WHERE id=?2 AND owner<>?1",
+        now,
+        text(b.reason, 180, "a reason"),
+      ).run(),
+    );
+  } else if (op === "onlyMe") {
+    changed(
+      await actor(
+        "UPDATE fs_posts SET scope='private',club=NULL,version=version+1 WHERE owner=?1 AND id=?2",
+      ).run(),
+    );
+  } else if (op === "removePost") {
+    changed(await actor("DELETE FROM fs_posts WHERE owner=?1 AND id=?2").run());
+  } else if (op === "removeMessage") {
+    changed(await actor("DELETE FROM fs_messages WHERE author=?1 AND id=?2").run());
+  } else if (op === "send" || op === "heart" || op === "save") {
+    const event = b.event === true,
+      field = event ? "outing" : "post",
+      table = event ? "outings" : "posts";
+    if (op === "send") {
+      const guard = event ? " AND EXISTS(SELECT 1 FROM fs_rsvp WHERE outing=?2 AND member=?1) AND end>?5" : "";
+      const result = await actor(
+        ACCESS +
+          `INSERT OR IGNORE INTO fs_messages(id,author,${field},body,made)
+        SELECT ?3,?1,id,?4,?5 FROM ${table} WHERE id=?2${guard}`,
+        key(b.message),
+        text(b.body, 360, "your message"),
+        now,
+      ).run();
+      if (
+        !result.meta.changes &&
+        !(await D.prepare(`SELECT id FROM fs_messages WHERE author=? AND ${field}=? AND id=?`)
+          .bind(me, id, b.message)
+          .first())
+      )
+        missing();
+    } else if (!bool(b.on)) {
+      await actor(`DELETE FROM fs_marks WHERE member=?1 AND ${field}=?2 AND kind=?3`, op).run();
+    } else {
+      if (event && op === "heart") fail(400, "Choose an activity.");
+      const guard = op !== "save" ? "" : event ? " AND shape IS NOT NULL" : " AND plot=1";
+      changed(
+        await actor(
+          ACCESS +
+            `INSERT INTO fs_marks(member,kind,${field},made) SELECT ?1,?3,id,?4 FROM ${table}
+        WHERE id=?2${guard} ON CONFLICT DO UPDATE SET made=excluded.made`,
+          op,
+          now,
+        ).run(),
+      );
+    }
+  } else fail(400, "Unknown Fitness action.");
+  return {};
+}
+
+export async function social(env, user, b) {
+  const me = user.id,
+    now = Date.now();
+  if (b.owner !== me) fail(409, "Your signed-in account has changed. Reopen Fitness.");
+  const D = await database(env);
+  const self = await D.prepare(
+    `SELECT p.id,p.seen,p.notices,u.handle,u.name FROM fs_people p JOIN pg_users u ON u.id=p.user_id
+    WHERE p.user_id=? AND u.delete_at IS NULL`,
+  )
+    .bind(me)
+    .first();
+  if (b.op === "enable") {
+    await D.prepare(
+      "INSERT OR IGNORE INTO fs_people(user_id,id,created,seen) SELECT id,?,?,? FROM pg_users WHERE id=? AND delete_at IS NULL",
+    )
+      .bind(uid(), now, now, me)
+      .run();
+    return {};
+  }
+  if (!self) {
+    if (b.op === "read") return { me: null };
+    fail(403, "Join Fitness Social first.");
+  }
+  const select = (q, ...args) => D.prepare(ACCESS + q).bind(me, ...args);
+  if (
+    b.op === "read" ||
+    b.op === "saved" ||
+    b.op === "calendar" ||
+    b.op === "join" ||
+    b.op === "leave" ||
+    b.op === "cancel"
+  )
+    await organisedb(env);
+  switch (b.op) {
+    case "read":
+      return snapshot(D, me, self, now);
+    case "disable": {
+      if (await D.prepare("SELECT id FROM fs_outings WHERE owner=? AND end>?").bind(me, now).first())
+        fail(409, "Cancel your upcoming events first.");
+      await D.prepare("DELETE FROM fs_people WHERE user_id=?").bind(me).run();
+      return {};
+    }
+    case "seen":
+      await D.prepare("UPDATE fs_people SET seen=? WHERE user_id=?").bind(now, me).run();
+      return {};
+    case "notices":
+      await D.prepare("UPDATE fs_people SET notices=? WHERE user_id=?").bind(bool(b.on), me).run();
+      return {};
+    case "search": {
+      const term = text(b.q, 64, "your search", true).toLowerCase();
+      const [people, clubs] = await D.batch([
+        select(
+          SELECT_PEOPLE + " AND instr(lower(p.handle||' '||p.name),?2)>0 ORDER BY p.name LIMIT 50",
+          term.replace(/^@/, ""),
+        ),
+        select(SELECT_CLUBS + " WHERE instr(lower(c.name||' '||c.place),?2)>0 ORDER BY c.name LIMIT 50", term),
+      ]);
+      return { people: people.results, clubs: clubs.results };
+    }
+    case "source": {
+      const id = text(b.activity, 40, "your activity");
+      const a = await D.prepare(
+        "SELECT id,name,sum,start,sport,indoor FROM fx_acts WHERE user_id=? AND id=? AND sport IN ('ride','run') AND start<=?",
+      )
+        .bind(me, id, now)
+        .first();
+      if (!a) missing();
+      const row = await select(SELECT_POSTS + "WHERE p.owner=?1 AND p.activity=?2", id).first();
+      return {
+        activity: { id, title: a.name, start: a.start, post: row?.id, ...stats(a) },
+        post: row ? present(row) : null,
+      };
+    }
+    case "feed": {
+      const id = b.person ? key(b.person) : null,
+        club = b.club ? key(b.club) : null;
+      const cutoff = Number.isSafeInteger(b.before) ? b.before : now + 1;
+      const rows = await select(
+        SELECT_POSTS +
+          `WHERE (?2 IS NULL OR p.person=?2) AND (?3 IS NULL OR p.club=?3)
+        AND p.made<?4 AND NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE m.src=?1 AND m.dst=p.owner)
+        ORDER BY p.made DESC,p.id DESC LIMIT 40`,
+        id,
+        club,
+        cutoff,
+      ).all();
+      return { posts: rows.results.map(present) };
+    }
+    case "saved": {
+      const [posts, events] = await D.batch([
+        select(
+          SELECT_POSTS +
+            "JOIN fs_marks s ON s.member=?1 AND s.kind='save' AND s.post=p.id WHERE p.plot=1 ORDER BY s.made DESC LIMIT 100",
+        ),
+        select(
+          SELECT_EVENTS +
+            "JOIN fs_marks s ON s.member=?1 AND s.kind='save' AND s.outing=e.id ORDER BY s.made DESC LIMIT 100",
+        ),
+      ]);
+      return { posts: posts.results.map(present), events: events.results.map(eventData) };
+    }
+    case "thread":
+      return thread(D, me, b.event === true ? "outing" : "post", key(b.id));
+    case "board":
+      return challenge(D, me, key(b.id), now);
+    case "plan": {
+      const p = await routePlan(env, me);
+      return {
+        plan: p
+          ? {
+              name: p.route.name,
+              id: p.route.id,
+              version: p.version,
+              distance: p.route.metres,
+              shape: publicTrack(p.route).shape,
+            }
+          : null,
+      };
+    }
+    case "forecast":
+    case "track": {
+      const r = await select(
+        "SELECT t.coords,e.start FROM fs_tracks t JOIN outings e ON e.id=t.outing WHERE e.id=?2",
+        key(b.id),
+      ).first();
+      if (!r) missing();
+      const coords = JSON.parse(r.coords);
+      if (b.op === "track") return { coords };
+      if (r.start > now + 7 * DAY) return { forecast: null };
+      const [lon, lat] = coords[0],
+        { hours } = await hoursAt(env, lat, lon);
+      return { forecast: hours.find((h) => h.t <= r.start && h.t + 3600000 > r.start) || null };
+    }
+    case "post":
+      return publish(D, me, b, now);
+    case "createClub": {
+      const id = uid(),
+        name = text(b.name, 54, "the club name"),
+        place = text(b.place, 70, "the town"),
+        about = text(b.about, 280, "the introduction", true);
+      if (!Number.isInteger(b.goal) || b.goal < 1 || b.goal > 5000)
+        fail(400, "Choose a monthly distance from 1 to 5,000 km.");
+      const [club] = await D.batch([
+        D.prepare(
+          "INSERT OR IGNORE INTO fs_clubs(id,owner,name,place,about,sport,goal,made) VALUES(?,?,?,?,?,?,?,?)",
+        ).bind(id, me, name, place, about, sport(b.sport), b.goal, now),
+        D.prepare("INSERT INTO fs_members(club,member,joined) SELECT ?,?,? WHERE changes()>0").bind(
+          id,
+          me,
+          now,
+        ),
+      ]);
+      if (!club.meta.changes) fail(409, "A club with that name already exists.");
+      return { id };
+    }
+    case "createEvent":
+      return newOuting(env, D, me, b, now);
+    case "calendar":
+    case "join":
+    case "leave":
+      return rsvp(D, me, key(b.id), b, now);
+    case "cancel":
+      await cancelOuting(D, me, key(b.id), now);
+      return {};
+    default:
+      return write(D, me, b, now);
+  }
+}
+
+// The account export includes the member's own text and choices. References
+// use Social IDs only, without copying other members' content or GPS tracks.
+export async function exportSocialData(env, me) {
+  const D = env.DB;
+  if (!(await D.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='fs_people'").first()))
+    return null;
+  const profile = await D.prepare("SELECT id,created,seen,notices FROM fs_people WHERE user_id=?")
+    .bind(me)
+    .first();
+  if (!profile) return null;
+  const entries = {
+    posts: "SELECT id,activity,title,caption,scope,club,plot,made FROM fs_posts WHERE owner=?",
+    commentsAndChat: "SELECT id,post,outing,body,made FROM fs_messages WHERE author=?",
+    reactionsAndSaves: "SELECT kind,post,outing,made FROM fs_marks WHERE member=?",
+    clubs: "SELECT id,name,place,about,sport,goal,made FROM fs_clubs WHERE owner=?",
+    memberships: "SELECT club,month,joined FROM fs_members WHERE member=?",
+    events:
+      "SELECT id,club,title,place,description,sport,start,end,distance,pace FROM fs_outings WHERE owner=?",
+    going: "SELECT outing,made FROM fs_rsvp WHERE member=?",
+    following:
+      "SELECT p.id,f.approved,f.made FROM fs_follows f JOIN fs_people p ON p.user_id=f.dst WHERE f.src=?",
+    followers:
+      "SELECT p.id,f.approved,f.made FROM fs_follows f JOIN fs_people p ON p.user_id=f.src WHERE f.dst=?",
+    muted: "SELECT p.id FROM fs_mutes m JOIN fs_people p ON p.user_id=m.dst WHERE m.src=?",
+    reports: "SELECT post,reason,made FROM fs_reports WHERE member=?",
+  };
+  const results = await D.batch(Object.values(entries).map((q) => D.prepare(q).bind(me)));
+  return { profile, ...Object.fromEntries(Object.keys(entries).map((key, i) => [key, results[i].results])) };
+}

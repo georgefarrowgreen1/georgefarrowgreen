@@ -23,11 +23,11 @@ function loadStyles(doc) {
   return styles;
 }
 
-export async function mount(host, { owner, current, core, state, onBusy }) {
+export async function mount(host, { owner, current, core, state, onBusy, onSocial }) {
   await loadStyles(host.ownerDocument);
   if (!current() || !host.isConnected) return null;
   return createLiveRoutes(host, {
-    owner, current, onBusy, metric: core.U.metric !== false, light: core.lightNow,
+    owner, current, onBusy, onSocial, metric: core.U.metric !== false, light: core.lightNow,
     ...routeTraining(core, state),
     onWatch: () => { if (current()) location.assign("https://inflite.ai/hive/#ride-watch"); },
     map: (element, options) => core.M.routeMap(element, { ...options, light: core.lightNow() })

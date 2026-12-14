@@ -134,3 +134,11 @@ using the real source and minified homepage assets.
 
 `CHROMIUM=/usr/bin/chromium node --test .tools/tests/homebacktotop.test.cjs` checks the floating name link on mobile
 and desktop: pointer and keyboard return, hidden-link tab order, reduced motion and the native no-JavaScript fallback.
+
+### Fitness Social
+
+Run `node --test .tools/tests/unit/fitness-social.test.mjs` with Node 24 for consent, audience changes, routes, calendar edits, account export and opt-out coverage. The SQLite fixture exists only for the tests.
+
+With the paired InFlite checkout next to this repo and Playwright Chromium and WebKit installed, run `npm --prefix .tools/tests run test:fitness-social`. Set `CHROMIUM` to use a system browser and `SOCIAL_SHOTS` to a directory to capture the flow. Both clients use the production Social handlers with disposable local accounts. The test creates no production activity.
+
+The three illustrative covers are stored with Fitness. The [hills](https://images.pexels.com/photos/258045/pexels-photo-258045.jpeg), [cycling](https://images.unsplash.com/photo-1517649763962-0c623066013b) and [running](https://images.unsplash.com/photo-1473448912268-2022ce9509d8) images never represent actual member posts.
