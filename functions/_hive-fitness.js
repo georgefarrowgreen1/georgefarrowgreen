@@ -4,7 +4,7 @@ import { period } from "../fitness/performance-model.js";
 import { fitdb, kept } from "./_fitness.js";
 
 const positive = (n) => (Number.isFinite(n) && n > 0 ? Math.round(n) : null);
-export async function cyclingSummary(env, owner, { race = false, now = Date.now() } = {}) {
+export async function cyclingSummary(env, owner, { race = false, week = false, now = Date.now() } = {}) {
   const db = await fitdb(env);
   const { data } = await kept(env, owner);
   const ftp = positive(data?.profile?.ftp);
@@ -54,6 +54,7 @@ export async function cyclingSummary(env, owner, { race = false, now = Date.now(
       previous: window(now - days * 86400000, days),
     })),
   };
+  if (week) summary.week = {recent:window(now,7),previous:window(now-7*86400000,7)};
   if (!race) return summary;
   summary.syncedTimeTrials = [];
   if (!(await db.prepare("SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name='fx_races'").first()))
