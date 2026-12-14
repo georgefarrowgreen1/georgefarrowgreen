@@ -297,3 +297,17 @@
  .f4-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 24px; }
  .f4-stats .f4-line:nth-child(2) { border-top:0; }
 }
+
+/* Personal screens share a compact switcher on both Fitness clients. */
+:is(.fitness-app,.m-fitness) .fx-personal {
+  display:flex;align-items:center;gap:clamp(12px,4vw,26px);max-width:100%;
+  margin:4px 0 19px;border-bottom:1px solid var(--journal-rule);overflow-x:auto;scrollbar-width:none;
+}
+:is(.fitness-app,.m-fitness) .fx-personal button {
+  background:none;border:none;min-height:46px;flex:none;position:relative;padding:0 2px;
+  color:var(--journal-soft);font:580 clamp(13px,3.5vw,16px)/1.2 var(--font,system-ui);
+  cursor:pointer;letter-spacing:-.02em;border-radius:0;outline-offset:-3px;
+}
+:is(.fitness-app,.m-fitness) .fx-personal [aria-current] {color:var(--journal-ink);font-weight:720}
+.fx-personal [aria-current]::after {content:"";position:absolute;inset:auto 0 0;height:3px;border-radius:3px;background:var(--fit,var(--ifl-accent,currentColor))}
+@media(max-width:360px){:is(.fitness-app,.m-fitness) .fx-personal{gap:8px;justify-content:space-between}}

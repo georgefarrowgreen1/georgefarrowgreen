@@ -111,7 +111,7 @@ export const canMorph = () => false;
 export const morph = (kind, fn) => fn();
 
 // ---- the toast, the tabs ----
-export const go = (tab) => Q.fw?.nav?.section?.(tab);
+export const go = (tab) => ["today","progress","training","activities"].includes(tab) ? Q.fw?.nav?.section?.("you", { arg:tab }) : Q.fw?.nav?.section?.(tab);
 export const chooseFiles = () => Q.pick?.();
 
 // ---- sheets (app.js 2214-2293), on the framework's ----

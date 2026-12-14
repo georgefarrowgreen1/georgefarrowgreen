@@ -18,7 +18,7 @@ async function open(width=390,theme='light',failMap=false){
  await context.route(KIT+'/fitness/mapstyle.js',r=>r.fulfill({contentType:'text/javascript',body:'export const routeStyle=()=>('+JSON.stringify(fixtureStyle())+');'}));
  await context.route(KIT+'/basemap.geojson',r=>failMap?r.abort():r.fulfill({json:basemap}));
  await context.route(/\/api\/fitness\//,async r=>{const path=new URL(r.request().url()).pathname.split('/api/fitness/')[1];if(path==='acts/'+ACT.id)return r.fulfill({body:GPX,contentType:'application/octet-stream'});return r.fulfill({json:path.startsWith('me')?{signedIn:true,id:'u-kit-0001',name:'Alex',ver:1,data:{profile:{ftp:250,weight:75,lthr:160,maxHr:185,set:['ftp']},rhythm:null,plan:null,swaps:{},workouts:[],prefs:{onboarded:true,ask:false,maps:'tap'}},acts:[ACT],garmin:{on:false},health:{on:false},strava:{on:false},offers:[],times:[]}:{}});});
- const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');await page.waitForFunction(()=>window.kit?.ready);await page.evaluate(()=>kit.F.nav.go('/fitness/'));await page.getByRole('tab',{name:'Activities',exact:true}).click();const row=page.locator('[data-k=act][data-id="'+ACT.id+'"]');await row.waitFor();await row.click();const sheet=page.locator('dialog[data-sheet=act]');await sheet.locator('.stats').waitFor();return {context,page,sheet,errors};
+ const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');await page.waitForFunction(()=>window.kit?.ready);await page.evaluate(()=>kit.F.nav.go('/fitness/'));await page.getByRole('tab',{name:'You',exact:true}).click();await page.locator('.fx-personal [data-personal=activities]').click();const row=page.locator('[data-k=act][data-id="'+ACT.id+'"]');await row.waitFor();await row.click();const sheet=page.locator('dialog[data-sheet=act]');await sheet.locator('.stats').waitFor();return {context,page,sheet,errors};
 }
 async function image(page){const img=page.locator('dialog .share-img');await page.waitForFunction(()=>{const i=document.querySelector('dialog .share-img');if(i?.complete&&i.naturalWidth===1080)return true;const said=document.querySelector('dialog .share-said')?.textContent;if(said&&said!=='Drawing it…'&&!i?.getAttribute('src'))throw Error(said);return false;}).catch(async error=>{await save('share-failed',page);throw Error(error.message+'; '+JSON.stringify(await page.locator('dialog .share-said').allTextContents()));});return img.evaluate(i=>{const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext('2d');g.drawImage(i,0,0);const data=g.getImageData(0,0,c.width,c.height).data;let park=0,water=0,blue=0;for(let k=0;k<data.length;k+=4){if(data[k]===213&&data[k+1]===236&&data[k+2]===198)park++;if(data[k]===159&&data[k+1]===205&&data[k+2]===244)water++;if(data[k]===22&&data[k+1]===119&&data[k+2]===237)blue++;}return {width:c.width,height:c.height,park,water,blue,png:c.toDataURL()};});}
 async function save(name,page,png){if(!process.env.RIDE_SCREENSHOTS)return;await mkdir(process.env.RIDE_SCREENSHOTS,{recursive:true});await page.screenshot({path:process.env.RIDE_SCREENSHOTS+'/'+name+'.png'});if(png)await writeFile(process.env.RIDE_SCREENSHOTS+'/'+name+'-export.png',Buffer.from(png.split(',')[1],'base64'));}
@@ -67,7 +67,7 @@ test('a failed basemap still produces a route image and releases the renderer',a
  const {context,page,sheet,errors}=await open(390,'light',true);try{await sheet.locator('[data-k=share]').click();const result=await image(page);assert.equal(result.width,1080);assert.ok(result.blue>100,'route remains visible without a basemap');assert.equal(result.park+result.water,0);assert.equal(await page.locator('[data-share-map]').count(),0);assert.equal(await page.locator('.maplibregl-map').count(),0);assert.deepEqual(errors,[]);}finally{await context.close();}
 });
 
-test("Share offers a separate Social preview for the selected ride without posting", async () => {
+test("Share offers a separate Fitness + preview for the selected ride without posting", async () => {
  const {context,page,sheet,errors}=await open(320,"dark");
  try {
   const calls=[];
@@ -75,16 +75,22 @@ test("Share offers a separate Social preview for the selected ride without posti
     const input=r.request().postDataJSON();
     calls.push(input.op);
     return r.fulfill({json:{
-      me:{id:"test-member",name:"Alex",handle:"alex"},clubs:[],people:[],notices:[],events:[],posts:[],
+      me:{id:"test-member",name:"Alex",handle:"alex"},clubs:[],people:[],notices:[],events:[],posts:[{id:"own-"+ACT.id, personal:true, activity:ACT.id, title:ACT.name, recorded:ACT.start, sport:ACT.sport}],
       activities:[{id:ACT.id,title:ACT.name,sport:ACT.sport,distance:23000,seconds:3600,start:ACT.start}]
     }});
   });
   await sheet.locator('[data-k="share"]').click();
-  await sheet.getByRole("button",{name:"Share in Social"}).click();
+  await sheet.getByRole("button",{name:"Share in Fitness +"}).click();
   const edit=page.locator('dialog#sheet[open] #editForm');
   assert.equal(await edit.locator('[name="title"]').inputValue({timeout:6000}),ACT.name);
   assert.equal(await edit.locator('[name="audience"]').inputValue(),"private");
   assert.deepEqual(calls,["read"]);
+  await page.locator('dialog#sheet[open] [data-do="close"]').first().click();
+  await page.locator('[data-do="recording '+ACT.id+'"]').last().click();
+  await sheet.locator('[data-k="share"]').click();
+  await sheet.getByRole("button",{name:"Share in Fitness +"}).click();
+  assert.equal(await edit.locator('[name="title"]').inputValue({timeout:6000}),ACT.name);
+  assert.deepEqual(calls,["read","read"]);
   assert.deepEqual(errors,[]);
  } finally { await context.close(); }
 });

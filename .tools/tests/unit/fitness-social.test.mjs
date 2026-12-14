@@ -21,7 +21,7 @@ const setup = async () => {
   }
   return { ...x, A: (await x.run(a)).me.id, B: (await x.run(b)).me.id };
 };
-test("Social requires consent, approval, a visible activity and the same owner on each read", async () => {
+test("Fitness + requires consent, approval, a visible activity and the same owner on each read", async () => {
   const { run, A, B, sql } = await setup();
   await assert.rejects(run(a, "read", { owner: b }), { status: 409 });
   await assert.rejects(run(b, "post", post), { status: 404 });
@@ -186,7 +186,7 @@ test("Reporting hides a post only for that member and account exports isolate au
   assert.equal(await exportSocialData(env, b), null);
 });
 
-test("The production Social route checks sign-in, origin and owner before activation", async () => {
+test("The production Fitness + route checks sign-in, origin and owner before activation", async () => {
   const { env, sql } = await fixture();
   const site = "http://fitness.localhost",
     url = site + "/api/fitness/social";
@@ -216,4 +216,124 @@ test("The production Social route checks sign-in, origin and owner before activa
   assert.deepEqual(await (await api("read")).json(), { me: null });
   assert.equal((await api("enable")).status, 200);
   assert.equal((await (await api("read")).json()).me.handle, "maya");
+});
+
+test("Feed combines my shared activities, approved follows and joined clubs, with independent filters", async () => {
+  const { run, A, B, sql } = await setup();
+  const { id: group } = await run(c, "createClub", club);
+  await run(b, "joinClub", { id: group });
+  const { id: ride } = await run(a, "post", post);
+  sql.prepare("UPDATE fx_acts SET sport='run' WHERE user_id=?").run(c);
+  const { id: race } = await run(c, "post", {
+    ...post, activity: "leo-act", title: "First 10K", scope: "club", club: group,
+  });
+  const { id: mine } = await run(b, "post", { ...post, activity: "alex-act" });
+  const ids = async (values = {}, op = "read") => (await run(b, op, values)).posts.map((p) => p.id);
+  sql.prepare("UPDATE fs_posts SET made=CASE id WHEN ? THEN 1 WHEN ? THEN 2 ELSE 3 END").run(ride, race);
+  await run(b, "follow", { id: A });
+  assert.deepEqual(await ids(), [mine, race]);
+  assert.deepEqual(await ids({ source: "following" }), []);
+  await run(a, "approve", { id: B });
+  assert.deepEqual(await ids(), [mine, race, ride]);
+  assert.deepEqual(await ids({ source: "following" }), [ride]);
+  assert.deepEqual(await ids({ source: "clubs", sport: "run" }), [race]);
+  assert.deepEqual(await ids({ source: "clubs", sport: "ride" }), []);
+  assert.deepEqual(await ids({ source: "mine" }), [mine]);
+  assert.deepEqual(await ids({ sport: "ride" }, "feed"), [mine, ride]);
+  await run(b, "onlyMe", { id: mine });
+  assert.deepEqual(await ids(), [race, ride]);
+  assert.deepEqual(await ids({ source: "mine" }, "feed"), []);
+  assert.deepEqual(await ids({ person: B }, "feed"), [mine]);
+  assert.deepEqual((await run(c, "feed", { person: B })).posts, []);
+  await run(b, "mute", { id: A });
+  await run(b, "leaveClub", { id: group });
+  assert.deepEqual(await ids(), []);
+  assert.deepEqual(await ids({}, "feed"), []);
+  await assert.rejects(run(b, "read", { source: "unknown" }), { status: 400 });
+  await assert.rejects(run(b, "feed", { sport: "unknown" }), { status: 400 });
+});
+
+test("Feed filters cover all pages and tied timestamps never skip an activity", async () => {
+  const { run, A, B, sql } = await setup();
+  await run(b, "follow", { id: A });
+  await run(a, "approve", { id: B });
+  const addActivity = sql.prepare("INSERT INTO fx_acts(user_id,id,start,sport,name,type,size,sum,added) VALUES(?,?,?,?,?,?,?,?,?)");
+  const addPost = sql.prepare("INSERT INTO fs_posts(owner,id,activity,title,caption,scope,plot,made,version) VALUES(?,?,?,?,?,'friends',0,?,1)");
+  const id = (i) => i.toString(16).padStart(32, "0");
+  for (let i = 1; i <= 83; i++) {
+    addActivity.run(a, id(i), 1, i <= 41 ? "run" : "ride", "Activity", "fit", 10, "{}", 2);
+    addPost.run(a, id(i), id(i), "Outing", "", 3);
+  }
+  const query = { source: "following", sport: "run" };
+  const { posts, more } = await run(b, "read", query);
+  assert.equal(more, true);
+  assert.equal(posts.length, 40);
+  assert.equal(posts[0].id, id(41));
+  assert.equal(posts.at(-1).id, id(2));
+  const last = posts.at(-1);
+  const cursor = { before: last.made, beforeId: last.id };
+  const next = await run(b, "feed", { ...query, ...cursor });
+  assert.deepEqual(next.posts.map((p) => p.id), [id(1)]);
+  assert.equal(next.more, false);
+  const main = await run(b, "read", { home: true, ...query });
+  assert.equal(main.more, true);
+  assert.deepEqual(main.posts.map(p => p.id), posts.map(p => p.id));
+  const older = { home: true, ...query, after: main.posts.at(-1).slot };
+  const afterTie = await run(b, "feed", older);
+  assert.deepEqual(afterTie.posts.map(p => p.id), [id(1)]);
+  assert.equal(afterTie.more, false);
+  await run(b, "withdraw", { id: A });
+  assert.deepEqual((await run(b, "feed", older)).posts, []);
+  assert.deepEqual((await run(b, "feed", { ...query, ...cursor })).posts, []);
+});
+
+test("Feed starts with personal recordings without joining or publishing", async () => {
+  const { run, sql } = await fixture();
+  const home = await run(b, "read", { home: true });
+  assert.equal(home.me, null);
+  assert.equal(home.more, false);
+  assert.deepEqual(home.posts.map(p => [p.personal, p.activity, p.scope]), [[true, "alex-act", "private"]]);
+  assert.equal(home.posts[0].distance, 42600);
+  assert.ok(home.posts[0].recorded);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM fs_people").get().n, 0);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM fs_posts").get().n, 0);
+  await run(b, "enable");
+  await run(b, "disable");
+  assert.deepEqual((await run(b, "read", { home: true, source: "following" })).posts, home.posts);
+});
+
+test("Feed orders my workouts and friends’ workouts by start, independently of upload time and sharing", async () => {
+  const { run, A, B, sql } = await setup();
+  const home = async (options = {}) => (await run(b, "read", { home: true, ...options })).posts;
+  const day = Date.UTC(2025, 3, 4);
+  const update = sql.prepare("UPDATE fx_acts SET start=? WHERE user_id=?");
+  update.run(day + 120000, b);
+  update.run(day + 60000, a);
+  const { id: group } = await run(c, "createClub", club);
+  await run(b, "joinClub", { id: group });
+  const { id: other } = await run(c, "post", { ...post, activity: "leo-act", scope: "club", club: group });
+  const { id: own } = await run(b, "post", { ...post, activity: "alex-act" });
+  const { id: friend } = await run(a, "post", post);
+  sql.prepare("UPDATE fs_posts SET made=CASE id WHEN ? THEN 1 ELSE 2 END").run(own);
+  await run(b, "follow", { id: A });
+  assert.deepEqual((await home()).map(p => p.id), [own]);
+  assert.deepEqual((await home({ source: "clubs" })).map(p => p.id), [other]);
+  await run(a, "approve", { id: B });
+  const both = await home();
+  assert.deepEqual(both.map(p => p.id), [own, friend]);
+  assert.equal(both[0].recorded, day + 120000);
+  assert.equal(both[1].date, "2025-04-04");
+  assert.doesNotMatch(JSON.stringify(both[1]), /internal|maya-act|avgHr|avgPwr|recorded|start|@example/);
+  assert.equal(both[1].slot, friend);
+  update.run(day + 180000, a);
+  assert.deepEqual((await home()).map(p => p.id), [friend, own]);
+  await run(b, "onlyMe", { id: own });
+  const privateAgain = await home();
+  assert.deepEqual(privateAgain.map(p => p.slot), [friend, both[0].slot]);
+  assert.equal(privateAgain[1].personal, true);
+  assert.equal(privateAgain[1].activity, "alex-act");
+  await run(b, "mute", { id: A });
+  assert.deepEqual((await home()).map(p => p.activity), ["alex-act"]);
+  sql.prepare("DELETE FROM fx_acts WHERE user_id=?").run(b);
+  assert.deepEqual(await home(), []);
 });

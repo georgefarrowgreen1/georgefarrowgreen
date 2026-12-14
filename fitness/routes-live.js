@@ -350,7 +350,7 @@ function createLiveRoutes(root, opts = {}) {
     drawn = true;
     root.classList.add("fr-routes");
     root.replaceChildren(modeControl());
-    if (opts.onSocial && plannerMode !== "trial") root.append(btn("Saved social routes", opts.onSocial, "link fr-back"));
+    if (opts.onSocial && plannerMode !== "trial") root.append(btn("Saved Fitness + routes", opts.onSocial, "link fr-back"));
     if (plannerMode === "trial") {
       if (!trialAccess) return;
       showTrial();

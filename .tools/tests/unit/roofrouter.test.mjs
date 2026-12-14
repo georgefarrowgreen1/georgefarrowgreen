@@ -183,8 +183,8 @@ test('stages 2–4: REGISTRY’s Markets, Fitness and Mail exactly; link, stay a
     aliases: { s: 'today', income: 'holdings', isa: 'holdings', vs: 'holdings', about: 'holdings' } });
   assert.deepEqual(JSON.parse(JSON.stringify(R.REGISTRY.fitness)), { app: 'fitness', name: 'Fitness', path: '/fitness/', idb: 'fitness',
     entry: '/fitness/roof/fitness.js', connector: '/fitness/roof/connector.js', css: ['/fitness/roof/fitness.css', '/fitness/roof/fxviews.css'],
-    sections: [['today', 'Today'], ['training', 'Training'], ['activities', 'Activities'], ['social', 'Social'], ['routes', 'Routes'], ['progress', 'Progress']],
-    aliases: { plan: 'today', day: 'today', offer: 'today', settings: 'today', act: 'activities' } });
+    sections: [['feed', 'Feed'], ['routes', 'Routes'], ['you', 'You']],
+    aliases: { social: 'feed', today: 'you', training: 'you', activities: 'you', progress: 'you', plan: 'you', day: 'you', offer: 'you', settings: 'you', act: 'you' }, stay: ['you', 'today', 'training', 'activities', 'progress'] });
   assert.deepEqual(JSON.parse(JSON.stringify(R.REGISTRY.mail)), { app: 'mail', name: 'Mail', path: '/mail/', link: 'email',
     entry: '/mail/roof/mail.js', connector: '/mail/roof/connector.js', css: ['/mail/roof/mail.css', '/mail/roof/reader.css', '/mail/roof/mailsheets.css'],
     sections: [['people', 'People'], ['updates', 'Updates'], ['later', 'Later'], ['done', 'Done']],
@@ -278,8 +278,8 @@ test('stages 2–4: the wider arg, after one decodeURIComponent: TSCO.L, ^GSPC, 
     ['/markets/#s=' + 'A'.repeat(41), mk('s', null), '/markets/#s'],
     ['/markets/#income', mk('income', null, 'holdings'), '/markets/#income'],
     ['/markets/', mk('today', null), '/markets/'],
-    ['/fitness/#act=12345', { kind: 'app', app: 'fitness', section: 'activities', key: 'act', arg: '12345', query: '' }, '/fitness/#act=12345'],
-    ['/fitness/#settings=numbers', { kind: 'app', app: 'fitness', section: 'today', key: 'settings', arg: 'numbers', query: '' }, '/fitness/#settings=numbers'],
+    ['/fitness/#act=12345', { kind: 'app', app: 'fitness', section: 'you', key: 'act', arg: '12345', query: '' }, '/fitness/#act=12345'],
+    ['/fitness/#settings=numbers', { kind: 'app', app: 'fitness', section: 'you', key: 'settings', arg: 'numbers', query: '' }, '/fitness/#settings=numbers'],
     ['/mail/#thread=0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b', { kind: 'app', app: 'mail', section: 'people', key: 'thread', arg: '0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b', query: '' }, '/mail/#thread=0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b'],
     ['/mail/#people', { kind: 'app', app: 'mail', section: 'people', key: 'people', arg: null, query: '' }, '/mail/'],
   ];
@@ -372,3 +372,17 @@ test('stage 3: Chats’ addresses are ours only with its flag; /chats/in/… and
   assert.equal(R.parse('/weather/?engine=1#radar', on)?.app, 'weather', 'skip is Chats’ own');
 });
 
+
+test('Fitness opens Feed, keeps old links and bookmarks each personal page under You', { skip: s24 }, () => {
+  for (const path of ['/fitness/', '/fitness/#feed', '/fitness/#social']) {
+    assert.equal(R.parse(path, on).section, 'feed');
+  }
+  assert.equal(R.parse('/fitness/#routes', on).section, 'routes');
+  assert.equal(R.parse('/fitness/#you', on).section, 'you');
+  for (const key of ['progress', 'activities', 'today', 'training']) {
+    const path = R.format({ app: 'fitness', section: 'you', arg: key });
+    assert.equal(path, '/fitness/#' + key);
+    assert.equal(R.parse(path, on).section, 'you');
+    assert.equal(R.parse(path, on).key, key);
+  }
+});

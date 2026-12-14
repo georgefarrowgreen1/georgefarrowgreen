@@ -1,4 +1,4 @@
-// Fitness Social is opt-in. Only the account and its owner see source activity IDs.
+// Fitness + is opt-in. Only the account and its owner see source activity IDs.
 // The public projection never includes a file, coordinates, heart rate, power or start time.
 import { HttpError, hex } from "./_pigeon.js";
 import { tablesOnce, cleanRoute } from "./_fitness.js";
@@ -133,13 +133,88 @@ function present(r) {
     ...(r.mine ? { activity: r.activity } : {}),
   };
 }
-const SELECT_POSTS = `SELECT p.*,p.owner=?1 AS mine,a.sum,a.sport,a.indoor,
+const POST_COLUMNS = `p.*,p.owner=?1 AS mine,a.sum,a.sport,a.indoor,
   EXISTS(SELECT 1 FROM fs_photos x WHERE x.post=p.id) AS photo,
   (SELECT COUNT(*) FROM fs_marks m JOIN people v ON v.user_id=m.member WHERE m.post=p.id AND m.kind='heart') AS likes,
   (SELECT COUNT(*) FROM fs_messages m JOIN people v ON v.user_id=m.author WHERE m.post=p.id) AS comments,
   EXISTS(SELECT 1 FROM fs_marks m WHERE m.member=?1 AND m.post=p.id AND m.kind='heart') AS liked,
-  EXISTS(SELECT 1 FROM fs_marks m WHERE m.member=?1 AND m.post=p.id AND m.kind='save') AS saved
+  EXISTS(SELECT 1 FROM fs_marks m WHERE m.member=?1 AND m.post=p.id AND m.kind='save') AS saved`;
+const SELECT_POSTS = `SELECT ${POST_COLUMNS}
   FROM posts p JOIN fx_acts a ON a.id=p.activity AND a.user_id=p.owner `;
+// The first page and older pages use the same visibility, filters and tie-breaker.
+// Private entries belong on the owner's profile, never in the activity feed.
+const PAGE_SIZE = 40;
+function postPage(D, me, { person, club, source = "all", sport: activity = "all", before, beforeId }) {
+  const values = [me];
+  const bind = (value) => "?" + values.push(value);
+  const conditions = ["NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE m.src=?1 AND m.dst=p.owner)"];
+  if (person) conditions.push("p.person=" + bind(key(person)));
+  if (club) conditions.push("p.club=" + bind(key(club)));
+  if (!person) conditions.push("(p.scope='friends' OR (p.scope='club' AND p.club IS NOT NULL))");
+  if (activity !== "all") conditions.push("a.sport=" + bind(sport(activity)));
+  if (source === "following")
+    conditions.push("EXISTS(SELECT 1 FROM fs_follows f WHERE f.src=?1 AND f.dst=p.owner AND f.approved=1)");
+  else if (source === "clubs") conditions.push("p.scope='club'");
+  else if (source === "mine") conditions.push("p.owner=?1");
+  else if (source !== "all") fail(400, "Choose a feed.");
+  if (before != null) {
+    if (!Number.isSafeInteger(before)) fail(400, "Refresh your feed.");
+    conditions.push(beforeId
+      ? "(p.made,p.id)<(" + bind(before) + "," + bind(key(beforeId)) + ")"
+      : "p.made<" + bind(before));
+  }
+  return D.prepare(
+    ACCESS + SELECT_POSTS + "WHERE " + conditions.join(" AND ") +
+      " ORDER BY p.made DESC,p.id DESC LIMIT " + (PAGE_SIZE + 1),
+  ).bind(...values);
+}
+const pageData = ({ results }) => ({
+  posts: results.slice(0, PAGE_SIZE).map(present),
+  more: results.length > PAGE_SIZE,
+});
+// A personal recording and its shared version occupy one place. The cursor
+// refers to a visible row, so a friend's exact start never leaves the database.
+function timeline(D, me, now, { source = "all", sport: activity = "all", after }, member) {
+  if (!["all", "following", "clubs", "mine"].includes(source)) fail(400, "Choose a feed.");
+  const values = [me, now];
+  const condition = activity === "all" ? "" : " AND a.sport=?" + values.push(sport(activity));
+  const parts = [];
+  if (source === "all" || source === "mine") {
+    parts.push(`SELECT a.user_id, a.id, a.start, 'own-'||a.id AS slot,
+        CASE WHEN p.scope='friends' OR (p.scope='club' AND p.club IS NOT NULL) THEN p.id END AS shared
+      FROM fx_acts a LEFT JOIN posts p ON p.owner=a.user_id AND p.activity=a.id
+      WHERE a.user_id=?1 AND a.start<=?2` + condition);
+  }
+  if (member && source !== "mine") {
+    // A club membership alone does not put a stranger in Friends.
+    const relationship = source === "clubs" ? "p.scope='club'" :
+      "EXISTS(SELECT 1 FROM fs_follows f WHERE f.src=?1 AND f.dst=p.owner AND f.approved=1)";
+    parts.push(`SELECT a.user_id,a.id,a.start,p.id AS slot,p.id AS shared
+      FROM posts p JOIN fx_acts a ON a.user_id=p.owner AND a.id=p.activity
+      WHERE a.start<=?2 AND ${relationship}
+        AND NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE m.src=?1 AND m.dst=p.owner)` + condition);
+  }
+  if (!parts.length) fail(403, "Join Fitness + first.");
+  const older = after == null ? "" :
+    "WHERE (start,slot)<(SELECT start,slot FROM candidates WHERE slot=?" +
+      values.push(text(after, 80, "the last activity")) + ")";
+  return D.prepare(ACCESS + `, candidates AS (${parts.join(" UNION ALL ")}),
+    page AS (SELECT * FROM candidates ${older} ORDER BY start DESC,slot DESC LIMIT ${PAGE_SIZE + 1})
+    SELECT ${POST_COLUMNS},h.slot,h.start AS recorded,a.id AS recording,a.name AS original
+    FROM page h JOIN fx_acts a ON a.id=h.id AND a.user_id=h.user_id
+    LEFT JOIN posts p ON p.id=h.shared ORDER BY h.start DESC,h.slot DESC`).bind(...values);
+}
+function timelineData({ results }) {
+  const posts = results.slice(0, PAGE_SIZE).map((r) => {
+    if (!r.id) return {
+      id: r.slot, slot: r.slot, personal: true, activity: r.recording, title: r.original,
+      recorded: r.recorded, scope: "private", ...stats(r),
+    };
+    const date = new Date(r.recorded).toISOString().slice(0, 10);
+    return { ...present(r), slot: r.slot, date, ...(r.mine ? { recorded: r.recorded } : {}) };
+  });
+  return { posts, more: results.length > PAGE_SIZE };
+}
 const SELECT_PEOPLE = `SELECT p.id,p.name,p.handle,f.approved AS following,g.approved AS follower,
   EXISTS(SELECT 1 FROM fs_mutes m WHERE m.src=?1 AND m.dst=p.user_id) AS muted
   FROM people p LEFT JOIN fs_follows f ON f.src=?1 AND f.dst=p.user_id LEFT JOIN fs_follows g ON g.src=p.user_id AND g.dst=?1
@@ -154,18 +229,14 @@ const SELECT_EVENTS = `SELECT e.id,e.title,e.place,e.start,e.end,e.sport,e.club,
   FROM outings e LEFT JOIN fs_rsvp r ON r.outing=e.id AND r.member=?1
   LEFT JOIN ifl_records c ON c.id=r.cal AND c.user_id=?1 AND c.kind='calendar' AND c.deleted=0 `;
 const eventData = (r) => ({ ...r, shape: r.shape ? JSON.parse(r.shape) : null });
-async function snapshot(D, me, self, now) {
+async function snapshot(D, me, self, now, { source, sport, home }) {
   const [people, clubs, events, posts, activities, notices] = await D.batch([
     D.prepare(
       PEOPLE + SELECT_PEOPLE + "ORDER BY g.approved=0 DESC,g.approved DESC,f.approved DESC,p.name LIMIT 150",
     ).bind(me),
     D.prepare(PEOPLE + SELECT_CLUBS + "ORDER BY joined DESC,c.made DESC LIMIT 100").bind(me),
     D.prepare(ACCESS + SELECT_EVENTS + "WHERE e.end>?2 ORDER BY joined DESC,e.start LIMIT 80").bind(me, now),
-    D.prepare(
-      ACCESS +
-        SELECT_POSTS +
-        "WHERE NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE m.src=?1 AND m.dst=p.owner) ORDER BY p.made DESC,p.id DESC LIMIT 40",
-    ).bind(me),
+    home === true ? timeline(D, me, now, { source, sport }, true) : postPage(D, me, { source, sport }),
     D.prepare(
       `SELECT a.id,a.name,a.sport,a.indoor,a.start,a.sum,p.id AS post FROM fx_acts a
       LEFT JOIN fs_posts p ON p.activity=a.id AND p.owner=a.user_id
@@ -185,7 +256,7 @@ async function snapshot(D, me, self, now) {
     people: people.results,
     clubs: clubs.results,
     events: events.results.map(eventData),
-    posts: posts.results.map(present),
+    ...(home === true ? timelineData(posts) : pageData(posts)),
     activities: activities.results.map((a) => ({
       id: a.id,
       title: a.name,
@@ -614,9 +685,14 @@ export async function social(env, user, b) {
       .run();
     return {};
   }
+  if (b.home === true && (b.op === "feed" || (!self && b.op === "read"))) {
+    const query = !self && b.op === "read" ? {} : b;
+    const page = await timeline(D, me, now, query, !!self).all();
+    return { ...timelineData(page), ...(b.op === "read" ? { me: null } : {}) };
+  }
   if (!self) {
     if (b.op === "read") return { me: null };
-    fail(403, "Join Fitness Social first.");
+    fail(403, "Join Fitness + first.");
   }
   const select = (q, ...args) => D.prepare(ACCESS + q).bind(me, ...args);
   if (
@@ -630,7 +706,7 @@ export async function social(env, user, b) {
     await organisedb(env);
   switch (b.op) {
     case "read":
-      return snapshot(D, me, self, now);
+      return snapshot(D, me, self, now, b);
     case "disable": {
       if (await D.prepare("SELECT id FROM fs_outings WHERE owner=? AND end>?").bind(me, now).first())
         fail(409, "Cancel your upcoming events first.");
@@ -668,21 +744,8 @@ export async function social(env, user, b) {
         post: row ? present(row) : null,
       };
     }
-    case "feed": {
-      const id = b.person ? key(b.person) : null,
-        club = b.club ? key(b.club) : null;
-      const cutoff = Number.isSafeInteger(b.before) ? b.before : now + 1;
-      const rows = await select(
-        SELECT_POSTS +
-          `WHERE (?2 IS NULL OR p.person=?2) AND (?3 IS NULL OR p.club=?3)
-        AND p.made<?4 AND NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE m.src=?1 AND m.dst=p.owner)
-        ORDER BY p.made DESC,p.id DESC LIMIT 40`,
-        id,
-        club,
-        cutoff,
-      ).all();
-      return { posts: rows.results.map(present) };
-    }
+    case "feed":
+      return pageData(await postPage(D, me, b).all());
     case "saved": {
       const [posts, events] = await D.batch([
         select(
@@ -765,7 +828,7 @@ export async function social(env, user, b) {
 }
 
 // The account export includes the member's own text and choices. References
-// use Social IDs only, without copying other members' content or GPS tracks.
+// use Fitness + IDs only, without copying other members' content or GPS tracks.
 export async function exportSocialData(env, me) {
   const D = env.DB;
   if (!(await D.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='fs_people'").first()))

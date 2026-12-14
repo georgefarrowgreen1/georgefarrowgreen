@@ -44,7 +44,8 @@ function load(file, deps, exports = 'mount') {
 function fitness(e, extra = {}) {
   const core = { S: { me: { id: 'u' }, acts: [], mine: [], times: [], dirty: new Set() }, U: {}, TODAY: Date.now(), EVENTS: [], start: noop, stop: noop, shown: noop, actsOn: () => [], plannedOn: () => null, rhythmOn: () => false };
   Object.assign(core, extra);
-  const deps = { core, connector: { search: () => [] }, attach: noop, detach: noop, setPicker: noop, closeSheet: noop, sheetEl: {}, todayView: view, lookAt: noop, sendableToday: noop, openOffer: noop, dayStamp: () => '', rhythmSaid: () => '', dur: String, dist: String, measure: noop, startOfDay: (d) => d, addDays: (d) => d, mondayOf: (d) => d, WORKOUTS: [] };
+  const YOU_PAGES = ["progress","activities","today","training"].map(id => [id, id]);
+  const deps = { YOU_PAGES, inYou:id=>YOU_PAGES.some(([k])=>k===id), youTabs:()=>({ replaceWith:noop }), core, connector: { search: () => [] }, attach: noop, detach: noop, setPicker: noop, closeSheet: noop, sheetEl: {}, todayView: view, lookAt: noop, sendableToday: noop, openOffer: noop, dayStamp: () => '', rhythmSaid: () => '', dur: String, dist: String, measure: noop, startOfDay: (d) => d, addDays: (d) => d, mondayOf: (d) => d, WORKOUTS: [] };
   return load('fitness/roof/fitness.js', deps).mount(e.root, e.fw);
 }
 function markets(e) {

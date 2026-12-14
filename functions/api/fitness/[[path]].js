@@ -145,7 +145,7 @@ const ROUTES = {
   "POST social": async ({ request, env }) => {
     sameOrigin(request);
     const u = await signedIn(request, env), b = await body(request, 256 * 1024);
-    if (!b || typeof b.op !== "string") throw new HttpError(400, "Choose a Social action.");
+    if (!b || typeof b.op !== "string") throw new HttpError(400, "Choose a Fitness + action.");
     const read = ["read", "thread", "feed", "source", "saved", "search", "plan", "board", "forecast", "track"].includes(b.op);
     await pace(env, "fitness-social:" + (read ? "read:" : "write:") + u.id, read ? 1800 : 300, 3600e3);
     if (["createClub", "createEvent", "follow", "forecast"].includes(b.op))

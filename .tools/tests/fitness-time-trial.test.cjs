@@ -422,7 +422,9 @@ for(const standalone of [false,true]){
     const shot=async label=>{
       if(process.env.FITNESS_4_SHOTS)await page.screenshot({path:resolve(process.env.FITNESS_4_SHOTS,label+(standalone?"-standalone":"-inflite")+".png")});
     };
-    await tab('Training').click();
+    await tab('You').click();
+    const personal = name => page.locator('.fx-personal').getByRole('button',{ name, exact:true });
+    await personal('Training').click();
     await page.locator('.t-training:visible').waitFor();
     if(!standalone){
       assert.equal(await page.locator('.f4-day').count(),7);
@@ -430,12 +432,12 @@ for(const standalone of [false,true]){
       await page.getByLabel("Previous week").first().click();
     }
     await shot('training');
-    await tab('Progress').click();
+    await personal('Progress').click();
     const periods=page.locator('.f4-periods:visible');
     await periods.getByText("60d").click();
     assert.equal(await periods.getByText("60d").getAttribute("aria-pressed"),"true");
     await shot("progress");
-    await tab('Activities').click();
+    await personal('Activities').click();
     await (standalone?page.locator('button.row:visible').filter({hasText:"Harbour loop"}):page.locator('[data-k=act][data-id="'+state.me.acts[0].id+'"]:visible')).first().click();
     await page.locator('.f4-replay:visible summary').first().click();
     const lab=page.locator('.f4-lab:visible');

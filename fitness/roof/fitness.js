@@ -7,7 +7,7 @@
 //   show: the section; key act → Activities and the ride (one not here yet: looked for again once the older ones are in);
 //   day=YYYY-MM-DD → Today, looked at there inside the weeks Today shows, else its own sheet; offer=<id> → its sheet;
 //   settings[=page] → Fitness Settings; plan → Today (fitness/app.js openTo, 2718-2740).
-// What mount builds: one section.fx-sec[data-sec] per section; Today's view is static (todayview.js), Training, Activities and
+// What mount builds: one section.fx-sec[data-sec] per section; Feed, Today, Training, Activities and
 // Progress's load through fw.lazy on their first show (a skeleton meanwhile; Try Again on a failure). ctx = { S, core,
 // fw, open }, open = §4.7's openers, each loading its file through fw.lazy.
 // The header (while shown): title = the section's name; line = today's plan ("Endurance · 1 h 15 at 18:00", "Rest day",
@@ -20,16 +20,15 @@
 import * as core from "./core.js";
 import { connector } from "./connector.js";
 import { attach, detach, setPicker, closeSheet, sheetEl } from "./fxui.js";
-import { view as todayView, lookAt, sendableToday } from "./todayview.js";
 import { openOffer } from "./offers.js";
 import { dayStamp, rhythmSaid } from "./fxcalc.js";
-import { dur, dist, timeOf } from "../ui.js";
+import { YOU_PAGES, inYou, youTabs, dur, dist, timeOf } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "4.2.2";
-export const NEWS = "Share activities, join clubs and plan outings in Social.";
-export const SECTIONS = [["today", "Today"], ["training", "Training"], ["activities", "Activities"], ["social", "Social"], ["routes", "Routes"], ["progress", "Progress"]];
+export const BUILD = "4.3.0";
+export const NEWS = "Fitness + opens on Feed. Activities, progress and training are in You.";
+export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
 const AWAY = 5 * 60e3;
@@ -82,7 +81,8 @@ export async function mount(root, fw) {
   }).catch((error) => { routeCSS = null; throw error; });
   // (each lazy file, through fw.lazy; its literal for roofcontract and C4's lazy list)
   const L = {
-    social: () => fw.lazy((q) => import("../social.js" + (q || ""))),
+    today: () => fw.lazy((q) => import("./todayview.js" + (q || ""))),
+    feed: () => fw.lazy((q) => import("../social.js" + (q || ""))),
     acts: () => fw.lazy((q) => import("./actsview.js" + (q || ""))),
     routes: () => Promise.all([routeStyles(), fw.lazy((q) => import("./routesview.js" + (q || "")))]).then(([, module]) => module),
     prog: () => fw.lazy((q) => import("./progview.js" + (q || ""))),
@@ -163,6 +163,7 @@ export async function mount(root, fw) {
   picker.addEventListener("change", () => { const f = [...picker.files]; picker.value = ""; take(f); });
   const choose = () => { picker.value = ""; picker.click(); };
   setPicker(choose);
+  ctx.upload = choose;
 
   // ---- a drop on Fitness's screen (Files only), and none anywhere else while it shows ----
   const screen = fw.screenEl || root;
@@ -195,24 +196,36 @@ export async function mount(root, fw) {
   // ---- the sections ----
   const lazyView = (k, label) => (el, c) => {
     let real = null, loading = null, failed = false, drawn = false, dead = false, generation = 0;
+    const paint = () => {
+      real.draw();
+      if (k === "today") {
+        if (ctx.pendingDay != null) {
+          const day = ctx.pendingDay;
+          ctx.pendingDay = null;
+          loaded.today.lookAt(day);
+        }
+        routePlan();
+      }
+    };
     const go = () => {
       if (dead || !live()) return;
       // (its file in already (fetched ahead, or before a drop): the view made and drawn at once, never a skeleton between)
       if (!real && loaded[k]) real = loaded[k].view(el, c);
-      if (real) { if (drawn) real.draw(); return; }
+      if (real) { if (drawn) paint(); return; }
       if (loading) return;
       failed = false;
       el.replaceChildren(fw.ui.skeleton("card", 3));
       const mine = generation;
-      loading = L[k]().then((m) => { if (dead || !live() || generation !== mine) return; loaded[k] = m; real = m.view(el, c); loading = null; if (drawn) real.draw(); }).catch((e) => {
+      loading = L[k]().then((m) => { if (dead || !live() || generation !== mine) return; loaded[k] = m; real = m.view(el, c); loading = null; if (drawn) paint(); }).catch((e) => {
         if (dead || !live() || generation !== mine) return;
         console.error(e); loading = null; failed = true; real = null;
-        el.replaceChildren(fw.ui.error({ title: `${label} didn’t load`, body: "Check your connection, then try again.", acts: [{ label: "Try Again", act: "retry", run: () => go() }] }));
+        el.replaceChildren(fw.ui.error({ title: `${label} didn’t load`, body: "Check your connection, then try again.", acts: [
+          { label: "Try Again", act: "retry", run: go },
+          ...(k === "feed" ? [{ label: "Your activities", act: "activities", run: () => choosePage("activities") }] : []),
+        ] }));
       });
     };
     return {
-      // (its file fetched ahead, at a quiet moment once Fitness shows)
-      warm() { const mine = generation; if (!dead && live() && !real && !loading && !loaded[k]) L[k]().then((m) => { if (!dead && live() && generation === mine) loaded[k] = m; }, () => {}); },
       draw() { drawn = true; if (!failed) go(); },
       // (shown again with nothing new to draw: told it's on screen, its DOM left as it is)
       resume() { drawn = true; if (real) real.resume?.(); else if (!loading && !failed) go(); },
@@ -222,21 +235,44 @@ export async function mount(root, fw) {
     };
   };
   const viewsBySection = { training: "plan", activities: "acts", progress: "prog" };
-  // Activities/Progress warm after Fitness shows; Routes keeps its geometry lazy until opened.
-  let warmed = false, warmT = 0;
-  const warm = () => { if (warmed || warmT) return; warmT = setTimeout(() => { warmT = 0; if (!onScreen || fw.stale?.() || globalThis.navigator?.connection?.saveData) return; warmed = true; for (const [section, v] of views) if (section !== "routes" && section !== "social") v.warm?.(); }, 1200); };
   const secs = new Map(), views = new Map();
-  for (const [id, name] of SECTIONS) {
+  const section = (container, id, name) => {
     const el = doc.createElement("section");
     el.className = "fx-sec"; el.dataset.sec = id; el.setAttribute("aria-label", "Fitness " + name); el.hidden = true;
-    root.append(el);
-    secs.set(id, el);
-    const view = id === "today" ? todayView : lazyView(viewsBySection[id] || id, name);
-    views.set(id, view(el, ctx));
+    container.append(el);
+    if (id !== "you") {
+      secs.set(id, el);
+      views.set(id, lazyView(viewsBySection[id] || id, name)(el, ctx));
+    }
+    return el;
+  };
+  const [, , personal] = SECTIONS.map(([id, name]) => section(root, id, name));
+  let personalNav = null;
+  const choosePage = (id) => fw.nav.section("you", { arg:id });
+  const personalMenu = (id) => {
+    const menu = youTabs(id, choosePage);
+    if (personalNav) personalNav.replaceWith(menu);
+    else personal.append(menu);
+    personalNav = menu;
+  };
+  personalMenu("progress");
+  for (const [id, name] of YOU_PAGES) section(personal, id, name);
+  function pageOf(route) {
+    const key = route?.key || route?.section;
+    if (key === "act") return "activities";
+    if (["plan","day","offer","settings"].includes(key)) return "today";
+    if (inYou(key)) return key;
+    if (route?.section === "you") return inYou(route.arg) ? route.arg : "progress";
+    return route?.section === "routes" ? "routes" : "feed";
   }
   let shown = null, zoomed = false, opening = 0;
+  ctx.openFeed = request => {
+    ctx.socialRequest = request;
+    if (shown === "feed") views.get("feed").resume();
+    else fw.nav.section("feed");
+  };
   const away = new Map();
-  // (Today before the account's in: a skeleton; and what went wrong, with Try Again)
+  // Keep the selected screen visible as the account loads or retries.
   const state = (el) => {
     if (S.me) return false;
     if (S.error && !S.loading) {
@@ -269,9 +305,8 @@ export async function mount(root, fw) {
     try {
       if (state(el)) return;
       views.get(id)?.draw();
-      if (id === "today") routePlan();
       drawnAt.set(id, ver);
-      if (id === "today" && !zoomed) { const hero = el.querySelector("[data-k=daycard]"); if (hero) { zoomed = true; fw.zoomTarget?.(hero); } }
+      if (!zoomed) { zoomed = true; fw.zoomTarget?.(el); }
     } catch (e) { console.error(e); }
   };
   // the header line: today's plan; Activities, this year's; Progress, fitness and form
@@ -279,7 +314,7 @@ export async function mount(root, fw) {
     if (!S.me) return S.loading ? "Loading…" : "";
     if (id === "training") return "Plan and workouts";
     if (id === "routes") return ctx.routeTitle || "Plan a route";
-    if (id === "social") return "Social";
+    if (id === "feed") return "Fitness +";
     if (id === "activities") { const y = new Date().getFullYear(), n = S.acts.filter((a) => new Date(a.start).getFullYear() === y).length; return `${n} this year`; }
     if (id === "progress") { const f = S.acts.length ? core.fitnessSeries().at(-1) : null; return f ? `Fitness ${Math.round(f.ctl)} · Form ${core.signed(f.tsb)}` : "Your fitness, as your rides come in"; }
     const T = core.TODAY, done = core.actsOn(T), pid = core.plannedOn(T), w = pid && pid !== "event" ? core.wkById(pid) : null;
@@ -291,9 +326,9 @@ export async function mount(root, fw) {
   };
   const header = ctx.header = () => {
     if (!onScreen) return;
-    const name = SECTIONS.find(([k]) => k === shown)?.[1] || "Fitness", line = lineOf(shown);
+    const name = shown === "feed" ? "Fitness +" : shown === "routes" ? "Routes" : "You", line = shown === "feed" ? "" : lineOf(shown);
     fw.header.set({
-      title: name, compactTitle: shown === "routes" ? ctx.routeTitle || name : line ? (/^Fitness\b/.test(line) ? line : `Fitness · ${line}`) : "Fitness", pick: null, line,
+      title: name, compactTitle: shown === "feed" ? name : shown === "routes" ? ctx.routeTitle || name : line ? (/^Fitness\b/.test(line) ? line : `Fitness · ${line}`) : "Fitness", pick: null, line,
       acts: [{ icon: "upload", label: "Add Files", run: () => {
         if (!fw.workspace?.files?.open) return choose();
         const mine = episode;
@@ -307,7 +342,7 @@ export async function mount(root, fw) {
   const all = () => { ver++; if (queued) return; queued = requestAnimationFrame(() => { queued = 0; header(); draw(); }); };
   const ACTS_EVENTS = new Set(["me", "acts", "settings", "loading", "error"]);
   // (a section about to be swiped to and never drawn: drawn now, out of sight, then told it's hidden: Today's swipe.js)
-  const peek = (e) => { const id = e.detail, v = views.get(id); if (!onScreen || !v || secs.get(id)?.childElementCount) return; try { v.draw(); drawnAt.set(id, ver); v.hide?.(); } catch (x) { console.error(x); } };
+  const peek = (e) => { const id = e.detail === "you" ? "progress" : e.detail, v = views.get(id); if (!onScreen || !S.me || !v || secs.get(id)?.childElementCount) return; try { v.draw(); drawnAt.set(id, ver); v.hide?.(); } catch (x) { console.error(x); } };
   root.addEventListener("ifl-peek", peek);
   const offs = core.EVENTS.filter(e => e !== "sync").map((e) => core.on(e, (d) => { if (S.me && (e === "loading" || e === "error")) { header(); return; } if (d?.patched && shown === "activities") { const fresh = drawnAt.get("activities") === ver; ver++; if (fresh) drawnAt.set("activities", ver); header(); return; } if (shown === "activities" && !ACTS_EVENTS.has(e)) { const fresh = drawnAt.get("activities") === ver; ver++; if (fresh) drawnAt.set("activities", ver); header(); } else all(); }));
 
@@ -350,7 +385,7 @@ export async function mount(root, fw) {
     } else if (key === "day" && arg) {
       const d = dayOfKey(arg), lo = addDays(mondayOf(core.TODAY), -7), hi = addDays(mondayOf(core.TODAY), 13);
       if (d == null) return;
-      if (d >= lo && d <= hi) { if (sheetEl.open) closeSheet(); lookAt(d); } else ctx.open.day(d, { asDay: true });
+      if (d >= lo && d <= hi) { if (sheetEl.open) closeSheet(); if (loaded.today) loaded.today.lookAt(d); else ctx.pendingDay = d; } else ctx.open.day(d, { asDay: true });
     } else if (key === "offer" && arg) {
       if (!openOffer(ctx, arg)) fw.toast("That plan isn’t there any more.");
     }
@@ -366,7 +401,10 @@ export async function mount(root, fw) {
       if (!live()) return;
       startWorkspace();
       episode++;
-      const id = SECTIONS.some(([k]) => k === route?.section) ? route.section : "today";
+      const id = pageOf(route);
+      ctx.pendingDay = null;
+      personal.hidden = !inYou(id);
+      if (!personal.hidden && id !== shown) personalMenu(id);
       if (shown && shown !== id) { try { views.get(shown).hide(); } catch (e) { console.error(e); } away.set(shown, Date.now()); }
       for (const [k, el] of secs) el.hidden = k !== id;
       const coming = !onScreen;
@@ -381,7 +419,7 @@ export async function mount(root, fw) {
       draw(id);
       openTo(route);
       presentUploads();
-      warm();
+
     },
     hide() {
       episode++; opening++;
@@ -392,7 +430,7 @@ export async function mount(root, fw) {
       if (shown) { try { views.get(shown).hide(); } catch (e) { console.error(e); } away.set(shown, Date.now()); }
       for (const k of secs.keys()) if (k !== shown) away.set(k, away.get(k) || Date.now());
     },
-    back: () => shown === "social" && !!loaded.social?.back?.(secs.get("social")),
+    back: () => shown === "feed" && !!loaded.feed?.back?.(secs.get("feed")),
     busy: () => core.busy() || batches > 0 || !!loaded.acts?.busy?.(),
     // (the save in flight waited for, then what's still unsaved sent; whatever's left after that is what Sign Out loses:
     // F.flush gives this 2 s)
@@ -400,9 +438,9 @@ export async function mount(root, fw) {
       for (let i = 0; i < 2 && (core.S.dirty.size || core.inStep.p); i++) await core.inStep().catch(() => {});
       return { lost: core.S.dirty.size ? 1 : 0 };
     },
-    sendable() { try { return shown === "today" || !shown ? sendableToday() : null; } catch (e) { console.error(e); return null; } },
+    sendable() { try { return shown === "today" || !shown ? loaded.today?.sendableToday?.() || null : null; } catch (e) { console.error(e); return null; } },
     unmount() {
-      mounted = false; onScreen = false; uploads = []; opening++; episode++; clearTimeout(warmT);
+      mounted = false; onScreen = false; uploads = []; opening++; episode++;
       workspace?.destroy();
       guard(false);
       for (const [t, f] of dragHandlers) screen.removeEventListener(t, f);
@@ -411,6 +449,7 @@ export async function mount(root, fw) {
       unprovide();
       for (const v of views.values()) { try { v.destroy(); } catch (e) { console.error(e); } }
       for (const el of secs.values()) el.remove();
+      personal.remove();
       secs.clear(); views.clear();
       picker.remove();
       detach();

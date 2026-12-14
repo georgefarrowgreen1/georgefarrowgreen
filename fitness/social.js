@@ -39,6 +39,7 @@ const glyphs = {
   trophy:
     '<path d="M6.5 4h11v4c0 6-2.4 8-5.5 8s-5.5-2-5.5-8ZM6 6H2.5c0 4 1.5 6 4.4 6M18 6h3.5c0 4-1.5 6-4.4 6M12 16v4m-4 1h8"/>',
   gear: '<path d="m9.5 4 .6-2h3.8l.6 2 2 .9 2-.8 2.4 2.5-.8 2 .9 2 1.5.5v3l-2 .8-.7 1.9.8 1.7-2.4 2.3-2-.8-2 .8-.6 1.5h-3.5l-.6-1.8-2.1-.8-1.9.8-2.3-2.4.8-1.9-.9-2L1.5 14v-3.2l2-.9.8-2-.7-1.7L6 4l1.8.8Z"/><circle cx="12" cy="12" r="3.5"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>',
   filter:
     '<path d="M3 7h9m5 0h4M3 17h4m5 0h9"/><circle cx="14.5" cy="7" r="2.5"/><circle cx="9.5" cy="17" r="2.5"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 1.8v2.4m0 15.6v2.4M1.8 12h2.4m15.6 0h2.4M5 5l1.7 1.7m10.6 10.6L19 19M5 19l1.7-1.7M17.3 6.7 19 5"/>',
@@ -115,6 +116,10 @@ const sports = [
   ["ride", "Ride"],
   ["run", "Run"],
 ];
+const allPosts = { source: "all", sport: "all" };
+const sources = { all: "Friends & me", following: "Friends", clubs: "My clubs", mine: "Only me" };
+const activities = { all: "All", ride: "Rides", run: "Runs" };
+const cursor = (post) => post ? { before: post.made, beforeId: post.id } : {};
 const byId = (list, id) => list?.find((x) => x.id === id);
 const day = (t, long = false) =>
   new Date(t).toLocaleDateString("en-GB", {
@@ -124,6 +129,18 @@ const day = (t, long = false) =>
   });
 const time = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 const when = (t) => day(t) + " · " + time(t);
+const postTime = (made) => {
+  const mins = Math.floor((Date.now() - made) / 60000);
+  const label = mins < 1 ? "Just now" : mins < 60 ? mins + "m" : mins < 1440
+    ? Math.floor(mins / 60) + "h"
+    : new Date(made).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return html`<time datetime="${new Date(made).toISOString()}" title="${when(made)}" aria-label="Posted ${when(made)}">${label}</time>`;
+};
+const activityTime = (p) => {
+  if (p.recorded) return when(p.recorded);
+  if (p.date) return day(new Date(p.date + "T12:00:00").getTime());
+  return postTime(p.made);
+};
 const duration = (s) =>
   s
     ? s >= 3600
@@ -188,11 +205,14 @@ export function view(el, ctx) {
   return mountSocial(el, {
     owner,
     state: ctx,
+    account: ctx.S,
+    openActivity: (id) => ctx.open.act(id),
+    upload: ctx.upload,
     current: () => ctx.fw.session.user?.id === owner && ctx.S.me?.id === owner && !ctx.fw.signal?.aborted,
     metric: ctx.core.U.metric !== false,
     theme: () => ctx.fw.theme(),
     busy: (on) => ctx.core.hold(hold, on),
-    go: (id) => ctx.fw.nav.section(id),
+    go: (id) => ctx.fw.nav.section("you", { arg:id }),
     integrated: true,
   });
 }
@@ -256,8 +276,9 @@ export function mountSocial(el, opts) {
     positions = {};
   let pending = null,
     data = null,
-    tab = "following",
-    filter = "all",
+    tab = "feed",
+    feed = allPosts,
+    paging = false,
     kind = "ride",
     shown = false,
     loading = false,
@@ -272,8 +293,15 @@ export function mountSocial(el, opts) {
     fetchId = 0,
     threadId = 0,
     ready = false,
+    lastActivity = "",
     error = "";
+  function activityStamp() {
+    const records = opts.account?.acts || [];
+    const latest = records[0];
+    return [records.length, latest?.id, latest?.start, latest?.name].join("|");
+  }
   const top = () => pages.at(-1);
+  const filtered = () => feed.source !== "all" || feed.sport !== "all";
   const live = () => !dead && opts.current() && el.isConnected;
   const active = () => shown && live();
   const self = () => data?.me;
@@ -312,7 +340,7 @@ export function mountSocial(el, opts) {
         destroy();
         throw Error("Reopen Fitness to refresh your account.");
       }
-      if (!res.ok || !json) throw Error(json?.error || "Social couldn’t load. Try again.");
+      if (!res.ok || !json) throw Error(json?.error || "Fitness + couldn’t load. Try again.");
       for (const group of [json.clubs, json.events]) {
         for (const item of group || []) {
           item.mine = !!item.mine;
@@ -367,8 +395,26 @@ export function mountSocial(el, opts) {
         : "Only you can see this on your profile.";
   const stat = (k, v) => html`<div><small>${k}</small><b>${v}</b></div>`;
   const stats = (p) =>
+    p.sport === "strength" ? html`<div class="stats">${stat("Duration", duration(p.seconds))}</div>` :
     html`<div class="stats">${stat("Distance", distance(p.distance))}${stat("Moving time", duration(p.seconds))}${p.sport === "run" ? stat("Avg pace", pace(p)) : stat("Elevation", climb(p.ascent))}</div>`;
   const eventTime = (e) => when(e.start) + "–" + time(e.end);
+  function personalCard(p) {
+    const author = self() || { id:"local", name:opts.account?.me?.name || "You" };
+    const label = { ride:"Ride", run:"Run", swim:"Swim", walk:"Walk", row:"Row", strength:"Strength" }[p.sport] || "Activity";
+    const canPost = p.sport === "ride" || p.sport === "run";
+    const action = "recording " + p.activity;
+    return html`<article class="post card personalRide" data-recording="${p.activity}">
+      <div class="posttop"><div class="author">${person(author)}
+        <span class="by"><span class="postName"><b>${author.name}</b><span class="activityTime">${when(p.recorded)}</span></span>
+          <small>${icon(canPost ? p.sport : "activities", 16)}${label}${!data.offline && html`<i></i><span class="privateLabel">${icon("lock", 13)}Only you</span>`}</small>
+        </span></div></div>
+      <div class="postintro"><h2>${p.title}</h2></div>
+      ${stats(p)}
+      ${p.shape && html`<div class="media showmap">${button(action, trace(p.shape), "visual", "Open " + p.title)}</div>`}
+      <div class="actions">${button(action, [icon("activities", 19), "View activity"], "action")}
+      <span class="grow"></span>${!data.offline && canPost && button("shareRecording " + p.activity, [icon("share",18),"Share"], "action")}</div>
+    </article>`;
+  }
   function postCard(p, preview = false) {
     const own = p.author.id === self().id,
       photo = p.photoData
@@ -377,9 +423,10 @@ export function mountSocial(el, opts) {
           ? "/api/fitness/social/photo?id=" + p.id + "&v=" + p.version
           : null;
     const asMap = !!p.shape && (!photo || (!preview && swapped.has(p.id)));
+    const audience = own || p.scope === "club" ? scope(p) : "";
     const by = [
       person(p.author),
-      html`<span class="by"><b>${p.author.name}</b><small>${icon(p.sport, 16)}${p.sport === "run" ? "Run" : "Ride"} <i></i> ${own ? scope(p) : when(p.made)}</small></span>`,
+      html`<span class="by"><span class="postName"><b>${p.author.name}</b>${!preview && html`<span class="activityTime">${activityTime(p)}</span>`}</span><small>${icon(p.sport, 16)}${p.sport === "run" ? "Run" : "Ride"}${audience && html`<i></i><span class="postSource">${audience}</span>`}</small></span>`,
     ];
     const media = asMap
       ? trace(p.shape)
@@ -394,14 +441,25 @@ export function mountSocial(el, opts) {
         html`<div class="media ${asMap ? "showmap" : ""}">${preview ? media : button("detail " + p.id, media, "visual", "View " + p.title)}
         ${!preview && p.shape && photo && round("swap " + p.id, asMap ? "photo" : "map", asMap ? "Show photo" : "Show route", "swap")}</div>`
       }
-      ${
-        !preview &&
-        html`<div class="actions">
-        ${button("heart " + p.id, [icon("heart", 21), p.likes], "action cheer " + (p.liked ? "on" : ""), (p.liked ? "Remove cheer" : "Cheer") + " · " + p.likes, html`aria-pressed="${String(p.liked)}"`)}
-        ${button("comments " + p.id, [icon("comment"), p.comments], "action", p.comments + " comments on " + p.title)}<span class="grow"></span>
-        ${p.shape && !own ? saveButton(p) : button("detail " + p.id, [icon("eye", 18), "Details"], "action")}</div>`
-      }
+      ${!preview && html`<div class="actions">${postActions(p)}</div>`}
     </article>`;
+  }
+  const postActions = (p) => html`
+    ${button("heart " + p.id, [icon("heart", 21), p.likes], "action cheer " + (p.liked ? "on" : ""), (p.liked ? "Remove cheer" : "Cheer") + " · " + p.likes, html`aria-pressed="${String(p.liked)}"`)}
+    ${button("comments " + p.id, [icon("comment"), p.comments], "action", p.comments + " comments on " + p.title)}<span class="grow"></span>
+    ${p.activity && p.author.id === self().id
+      ? button("recording " + p.activity, [icon("activities", 19), "View activity"], "action")
+      : p.shape ? saveButton(p) : button("detail " + p.id, [icon("eye", 18), "Details"], "action")}`;
+  // Keep older pages, keyboard focus and the current scroll position when reacting.
+  function updatePost(id, update) {
+    const cached = book.get(id), item = byId(data.posts, id);
+    for (const post of new Set([cached, item])) if (post) update(post);
+    if (!item) return;
+    const actions = shell.querySelector(`[data-post="${id}"] .actions`);
+    if (!actions) return;
+    const key = actions.contains(root.activeElement) && root.activeElement.dataset.do;
+    paint(actions, postActions(item));
+    if (key) focus(key, actions);
   }
   const saveButton = (p) =>
     button(
@@ -449,12 +507,14 @@ export function mountSocial(el, opts) {
       p.following === 1 ? icon("check") : p.following === 0 ? "Requested" : icon("chev", 16),
     );
   function tabs() {
-    return html`<nav class="tabs" aria-label="Social sections">${[
-      ["following", "Following"],
+    return html`<nav class="tabs" aria-label="Fitness + sections">${[
+      ["feed", "Feed"],
       ["clubs", "Clubs"],
       ["events", "Events"],
     ].map(([id, label]) =>
-      button(
+      id === "feed" && tab === "feed"
+        ? button("filter", [sources[feed.source], icon("down", 15)], "tab feedChoice", "Filter feed · " + sources[feed.source])
+        : button(
         "tab " + id,
         label,
         "tab " + (tab === id ? "active" : ""),
@@ -462,12 +522,12 @@ export function mountSocial(el, opts) {
         tab === id && html`aria-current="page"`,
       ),
     )}
-      ${tab === "following" ? round("filter", "filter", "Filter activities", "filter " + (filter !== "all" ? "on" : "")) : tab === "clubs" ? round("newClub", "plus", "Create a club", "filter") : round("going", "calendar", "My outings", "filter")}</nav>`;
+      ${tab === "feed" ? html`<div class="feedTools">${round("reloadFeed", "refresh", "Refresh feed")}</div>` : tab === "clubs" ? round("newClub", "plus", "Create a club", "filter") : round("going", "calendar", "My outings", "filter")}</nav>`;
   }
   function dashboard() {
     const requests = data.people.filter((p) => p.follower === 0),
       unread = requests.length || (self().notices && data.notices.some((x) => x.made > self().seen));
-    const tools = html`<div class="top">${button("profile " + self().id, person(self()), "headSelf", "Your profile")}<div class="grow">${opts.integrated ? html`<b class="profileName">${self().name}</b>` : html`<h1>Social</h1>`}</div>
+    const tools = html`<div class="top">${button("profile " + self().id, person(self()), "headSelf", "Your profile")}<div class="grow">${opts.integrated ? html`<b class="profileName">${self().name}</b>` : html`<h1>Fitness +</h1>`}</div>
       <div class="tools">${round("search", "search", "Find people and clubs")}
       ${button("notifications", [icon("bell", 21), unread && html`<i class="dot"></i>`], "round", unread ? "Notifications, unread" : "Notifications")}
       ${button("compose", [icon("plus", 21), html`<span>Share activity</span>`], "primary share", "Share activity")}</div></div>`;
@@ -478,27 +538,24 @@ export function mountSocial(el, opts) {
     const upNext =
       next &&
       html`<div class="upcoming mobile"><div class="inlineTitle"><h3>${next.joined ? "Your next outing" : "Up next"}</h3>${simple("tab events", "All events")}</div>${outingCard(next)}</div>`;
-    if (tab === "following") {
-      const posts = data.posts.filter((p) => p.scope !== "private" && (filter === "all" || p.sport === filter));
+    if (tab === "feed") {
+      const posts = data.posts;
+      const summary = feed.sport !== "all" && activities[feed.sport];
       content = [
-        filter !== "all" &&
-          button("filter all", [filter === "ride" ? "Rides" : "Runs", icon("close", 16)], "soft applied"),
+        summary && button("clearFeed", [summary, icon("close", 16)], "soft applied", "Clear filters · " + summary),
         posts.length
-          ? posts.map((p, i) => [postCard(p), i === 0 && upNext])
-          : filter !== "all"
-            ? empty(
-                filter === "run" ? "No runs here yet" : "No rides here yet",
-                "See everything from your clubs and the people you follow.",
-                button("filter all", "Show all activities", "primary"),
-              )
+          ? posts.map((p) => p.personal ? personalCard(p) : postCard(p))
+          : filtered()
+            ? empty("No matching activities", "Try another filter or return to your feed.",
+                button("clearFeed", "Show feed", "primary"))
             : [
-                empty("Your feed starts here", "Find friends and join a club to see shared activities.", [
-                  button("search", "Find people", "primary"),
-                  button("tab clubs", "Explore clubs"),
+                empty("Your feed starts here", "Add an activity or follow friends to see what they’ve shared.", [
+                  button("search", "Find friends", "primary"),
+                  button("upload", "Add activity"),
                 ]),
                 upNext,
               ],
-        data.more && button("morePosts", "Load earlier posts"),
+        data.more && button("morePosts", "Load earlier activities"),
         simple("saved", "Saved routes"),
       ];
     } else if (tab === "clubs") {
@@ -550,7 +607,7 @@ export function mountSocial(el, opts) {
       ${joined && tab !== "clubs" && challengeCard(joined)}
       ${suggestion.length > 0 && html`<section class="card suggestions">${line(html`<h3>People to follow</h3>`, simple("search", "See all"))}${suggestion.map(profileRow)}</section>`}
       <section class="card suggestions">${row("saved", "save", "Saved routes")}${row("profile " + self().id, "user", "Your profile")}</section></aside>`;
-    return html`${tools}<div class="columns"><section class="timeline">${tabs()}<div class="feed">${content}</div></section>${rail}</div>`;
+    return html`${tools}<div class="columns"><section class="timeline">${tabs()}<div class="feed" ${tab === "feed" && html`role="region" aria-label="Activity feed"`}>${content}</div></section>${rail}</div>`;
   }
 
   const book = new Map(),
@@ -561,6 +618,7 @@ export function mountSocial(el, opts) {
     for (const c of result.clubs || []) community.set(c.id, c);
     for (const p of result.people || []) people.set(p.id, p);
     for (const p of result.posts || []) {
+      if (p.personal) continue;
       book.set(p.id, p);
       if (!people.has(p.author.id)) people.set(p.author.id, p.author);
     }
@@ -576,73 +634,124 @@ export function mountSocial(el, opts) {
     replies.clear();
     swapped.clear();
   }
+  function privateFeed() {
+    const posts = data.posts || [];
+    return html`<div class="personalFeed">
+      <div class="top"><div class="grow">${opts.integrated ? html`<b class="profileName">Your activities</b>` : html`<h1>Fitness +</h1>`}</div>
+        <div class="tools">${button("joinPlus", [icon("social",18),"Find friends"],"soft friends")}${round("upload","plus","Add activity")}</div></div>
+      <div class="feed" role="region" aria-label="Activity feed">
+        ${data.offline && line(html`<small>Showing activities on this device. Reconnect to see friends and sharing status.</small>`, simple("refresh", "Retry"))}
+        ${posts.length ? posts.map(personalCard) : empty("Your first activity", "Import a workout or connect a device. Your activities start private.", [
+          button("upload", "Add activity", "primary"), button("activities", "Activities")])}
+        ${data.more && button("morePosts", "Load earlier activities")}
+      </div></div>`;
+  }
+  function localFeed() {
+    const posts = (opts.account?.acts || []).filter(a => !a.sample && a.start <= Date.now())
+      .sort((a,b) => b.start - a.start).slice(0, 40).map(a => ({
+        personal:true, activity:a.id, recorded:a.start, title:a.name, sport:a.sport,
+        distance:a.sum?.dist, seconds:a.sum?.moving || a.sum?.secs, ascent:a.sum?.ascent,
+      }));
+    return { me:null, posts, offline:true };
+  }
   function draw() {
     if (!active()) return;
     if (!data) {
       paint(
         shell,
         error
-          ? empty("Social couldn’t load", error, button("refresh", "Try again", "primary"))
-          : html`<p role="status" class="loading">Loading Social…</p>`,
-      );
-      return;
-    }
-    if (!data.me) {
-      paint(
-        shell,
-        html`<section class="card welcome">
-        <div class="welcomePhoto">${art("hills")}<span>${icon("social", 32)}</span></div>
-        <div class="intro"><h2>Fitness Social</h2><p>Find training partners, join group rides and runs, or bring your own club together.</p>
-        ${block(row("privacy", "lock", "Your activities stay private", "Choose what to share and who can see it."))}
-        <p class="bodyText">Joining makes your name and @handle searchable in Fitness Social. You approve each follower. You can turn Social off from your profile.</p>
-        ${primary("enable", "Join Fitness Social", "social")}</div></section>`,
+          ? empty("Fitness + couldn’t load", error, button("refresh", "Try again", "primary"))
+          : html`<p role="status" class="loading">Loading Fitness +…</p>`,
       );
       return;
     }
     const key = root.activeElement?.dataset?.do;
-    paint(shell, dashboard());
+    paint(shell, data.me ? dashboard() : privateFeed());
     if (!sheet.open && key) focus(key, shell);
   }
-  async function refresh(force = false) {
+  async function refresh(force = false, query = feed) {
     if (!active() || (loading && !force)) return;
     const id = ++fetchId;
+    lastActivity = activityStamp();
     loading = true;
+    host.classList.add("refreshing");
     error = "";
     try {
-      const result = await api("read");
+      const result = await api("read", { ...query, home:true });
       if (!active() || fetchId !== id) return;
       if (!result.me) {
         close();
         clearData();
+        tab = "feed";
+        feed = allPosts;
       } else if (!sheet.open) {
         book.clear();
         rides.clear();
         people.clear();
         community.clear();
       }
-      data = result;
-      data.more = result.posts?.length === 40;
+      data = result.posts ? result : localFeed();
       if (result.me) {
+        feed = query;
         index(data);
         people.set(self().id, self());
       }
       draw();
       ready = true;
-      if (pending && data.me && !sheet.open) {
+      if (pending && !sheet.open) {
         const request = pending;
         pending = null;
-        if (request.saved) visit("saved");
-        else if (request.activity) choose(request.activity).catch((e) => problem(e.message));
+        if (data.me) followRequest(request);
+        else visit("joinPlus", "", { request });
       }
       return true;
     } catch (e) {
       if (!active() || fetchId !== id) return;
       error = e.message;
-      if (!data) draw();
-      else toast("Refresh failed. Try again.");
+      if (!data || data.offline) {
+        data = localFeed();
+        draw();
+      } else toast("Refresh failed. Try again.");
       return false;
     } finally {
-      if (fetchId === id) loading = false;
+      if (fetchId === id) {
+        loading = false;
+        host.classList.remove("refreshing");
+      }
+    }
+  }
+  function followRequest(request) {
+    if (request?.saved) visit("saved");
+    else if (request?.activity) choose(request.activity).catch((e) => problem(e.message));
+  }
+  async function updateFeed(query) {
+    close();
+    if (await refresh(true, query)) {
+      positions.feed = 0;
+      if (tab === "feed" && !sheet.open) {
+        scroll().scrollTop = 0;
+        focus("filter", shell);
+      }
+    }
+  }
+  async function loadEarlier() {
+    if (loading || paging || !data.more) return;
+    const current = data;
+    const id = fetchId;
+    const btn = $('[data-do="morePosts"]');
+    paging = true;
+    if (btn) btn.textContent = "Loading…";
+    try {
+      const result = await api("feed", { ...feed, home:true, after:data.posts.at(-1)?.slot });
+      if (!active() || id !== fetchId || current !== data) return;
+      index(result);
+      const known = new Set(data.posts.map((p) => p.slot));
+      data.posts.push(...result.posts.filter((x) => !known.has(x.slot)));
+      data.more = result.more;
+      draw();
+    } finally {
+      paging = false;
+      if (btn) btn.textContent = "Load earlier activities";
     }
   }
   function profileScreen(id, v) {
@@ -664,7 +773,7 @@ export function mountSocial(el, opts) {
                 requests.length + (requests.length === 1 ? " person" : " people"),
               ),
               row("saved", "save", "Saved routes"),
-              row("settings", "gear", "Social settings", "Privacy and notifications"),
+              row("settings", "gear", "Fitness + settings", "Privacy and notifications"),
             )
           : block(
               row(
@@ -676,7 +785,7 @@ export function mountSocial(el, opts) {
                     ? "Cancel follow request"
                     : "Request to follow",
               ),
-              row("mute " + id, "eye", p.muted ? "Unmute" : "Mute", "Control what appears in Following"),
+              row("mute " + id, "eye", p.muted ? "Unmute" : "Mute", "Control what appears in your feed"),
             )
       }
       ${heading(own ? "Your posts" : "Shared activities")}
@@ -735,7 +844,7 @@ export function mountSocial(el, opts) {
     ];
   }
   const planDetails = (p) =>
-    html`<div class="miniFull">${trace(p.shape)}</div>${hint("The full planned route, including both endpoints, can be downloaded by everyone on Fitness Social. Never include a home address.", "pin")}`;
+    html`<div class="miniFull">${trace(p.shape)}</div>${hint("The full planned route, including both endpoints, can be downloaded by everyone on Fitness +. Never include a home address.", "pin")}`;
   const planControl = (p, f) =>
     p
       ? [
@@ -774,7 +883,7 @@ export function mountSocial(el, opts) {
       ${input("pace", "Pace and regrouping", f.pace, 42, "24–26 km/h · No drop")}
       ${notes("description", "Details", f.description, 400)}
       <div id="eventPlan">${planControl(p, f)}</div>
-      ${hint("The event and meeting place will be visible to everyone on Fitness Social. You’ll be added as the organiser.", "social")}</form>`,
+      ${hint("The event and meeting place will be visible to everyone on Fitness +. You’ll be added as the organiser.", "social")}</form>`,
       primary("createEvent", "Publish event", "calendar"),
     ];
   }
@@ -849,7 +958,7 @@ export function mountSocial(el, opts) {
       <small id="audienceNote">${sharing(d)}</small>
       <div class="picture">${image ? html`<img alt="Photo preview" src="${image}">${simple("removePhoto", "Remove photo")}` : html`<label>${icon("photo", 18)} Add a photo<input type="file" name="picture" accept="image/jpeg,image/png,image/webp,image/avif"></label>`}</div>
       ${a.shape ? [toggle("plot", "Show trimmed map", "Both ends of the route stay hidden.", d.plot), html`<div id="mapPreview" ${!d.plot && "hidden"}><div class="miniFull">${trace(a.shape)}</div>${hint("A partial route may still reveal familiar roads.", "pin")}</div>`] : hint("No suitable route outline for this activity.", "map")}
-      ${hint("Heart rate, power, activity start time and the original file stay private. Check your title, caption and photo for location clues.")}</form>`,
+      ${hint("Shared activities show the date. Your exact start time, heart rate, power and original file stay private. Check your title, caption and photo for location clues.")}</form>`,
       primary("preview", "Preview post", "eye"),
     ];
   }
@@ -903,11 +1012,11 @@ export function mountSocial(el, opts) {
       ? hint("Searching…", "search")
       : !v.hits.people.length &&
         !v.hits.clubs.length &&
-        hint("No matches yet. Only people who join Social appear here.", "search"),
+        hint("No matches yet. Only people who join Fitness + appear here.", "search"),
   ];
   const lost = () => [
     "Unavailable",
-    hint("This item is no longer available. Close and refresh Social."),
+    hint("This item is no longer available. Close and refresh Fitness +."),
     primary("close", "Close"),
   ];
   const confirmAction = (title, note, act, label) => [
@@ -922,6 +1031,15 @@ export function mountSocial(el, opts) {
       c = community.get(id);
     const requests = data.people?.filter((u) => u.follower === 0) || [];
     switch (name) {
+      case "joinPlus":
+        return [
+          "Join Fitness +",
+          html`<div class="welcomePhoto">${art("hills")}<span>${icon("social",32)}</span></div>
+            <div class="intro"><h3>Train with friends</h3><p>See activities friends share, join clubs and plan group rides and runs.</p></div>
+            ${block(row("privacy", "lock", "You choose what to share", "Your activities stay private until you share them."))}
+            ${hint("Joining makes your name and @handle searchable. You approve each follower. You can leave from your profile.", "user")}`,
+          primary("enable", "Join Fitness +", "social"),
+        ];
       case "privacy":
         return [
           "Your privacy",
@@ -938,7 +1056,7 @@ export function mountSocial(el, opts) {
               "Activities start private. Your audience can include approved followers or everyone in a club, including future members.",
             ),
             hint(
-              "Public events and any planned course you choose to include are visible to everyone in Fitness Social.",
+              "Public events and any planned course you choose to include are visible to everyone in Fitness +.",
               "calendar",
             ),
             hint(
@@ -966,7 +1084,7 @@ export function mountSocial(el, opts) {
         ];
       case "settings":
         return [
-          "Social settings",
+          "Fitness + settings",
           [
             block(
               row("privacy", "lock", "Sharing and privacy"),
@@ -978,13 +1096,13 @@ export function mountSocial(el, opts) {
             ),
             heading("Muted people"),
             data.people.filter((u) => u.muted).map(profileRow),
-            simple("disable", "Turn off Social"),
+            simple("disable", "Turn off Fitness +"),
           ],
         ];
       case "disable":
         return confirmAction(
-          "Turn off Social?",
-          "This permanently removes your Social profile, posts, clubs you manage, memberships, messages and reactions. Your original activities and personal Calendar entries stay in place. Cancel upcoming events you organise first.",
+          "Turn off Fitness +?",
+          "This permanently removes your Fitness + profile, posts, clubs you manage, memberships, messages and reactions. Your original activities and personal Calendar entries stay in place. Cancel upcoming events you organise first.",
           "doDisable",
           "Turn off",
         );
@@ -1013,20 +1131,21 @@ export function mountSocial(el, opts) {
               : null,
             !data.notices.length && !requests.length && hint("You’re all caught up.", "bell"),
           ],
-          simple("settings", "Social settings"),
+          simple("settings", "Fitness + settings"),
         ];
-      case "filter":
+      case "filter": {
+        const options = (name, choices) => Object.entries(choices).map(([id, label]) =>
+          html`<label><input type="radio" name="${name}" value="${id}" ${feed[name] === id && "checked"}><span>${label}</span></label>`,
+        );
         return [
-          "Show activities",
-          [
-            ["all", "All activities"],
-            ["ride", "Rides"],
-            ["run", "Runs"],
-          ].map(([k, t]) =>
-            row("filter " + k, k === "all" ? "activities" : k, t, "", filter === k ? icon("check") : null),
-          ),
-          simple("refresh", "Refresh feed"),
+          "Filter feed",
+          html`<form id="feedForm">
+            <fieldset><legend>Posts from</legend><div class="sourceGrid">${options("source", sources)}</div></fieldset>
+            <fieldset><legend>Activity</legend><div>${options("sport", activities)}</div></fieldset>
+          </form>`,
+          [simple("clearFeed", "Reset"), primary("applyFeed", "Show activities")],
         ];
+      }
       case "newClub": {
         const f = forms.get("club") || {};
         return [
@@ -1042,7 +1161,7 @@ export function mountSocial(el, opts) {
             f.sport,
           )}
           ${field("Monthly challenge · " + unit, html`<input type="number" min="1" step="any" inputmode="decimal" name="goal" value="${f.goal ?? 100}">`)}
-          ${notes("about", "About the club", f.about, 280)}${hint("Anyone on Fitness Social can find and join this club. You’ll manage its events. Use a public place, not a home address.", "social")}</form>`,
+          ${notes("about", "About the club", f.about, 280)}${hint("Anyone on Fitness + can find and join this club. You’ll manage its events. Use a public place, not a home address.", "social")}</form>`,
           primary("createClub", "Create club", "plus"),
         ];
       }
@@ -1150,9 +1269,10 @@ export function mountSocial(el, opts) {
             ? [
                 "Post options",
                 [
-                  row("choose " + p.activity, "eye", "Edit post or audience", scope(p)),
+                  row("detail " + id, "eye", "View shared post", scope(p)),
+                  row("choose " + p.activity, "share", "Edit post or audience"),
                   p.scope !== "private" &&
-                    row("onlyMe " + id, "lock", "Make private", "Keep it on your profile only"),
+                    row("onlyMe " + id, "lock", "Make private", "Only you will see this activity"),
                   row("delete " + id, "close", "Remove post", "Keep the original activity"),
                 ],
               ]
@@ -1160,7 +1280,7 @@ export function mountSocial(el, opts) {
                 "Post options",
                 [
                   row("profile " + p.author.id, person(p.author), p.author.name, "View profile"),
-                  row("mute " + p.author.id, "eye", "Mute " + p.author.name, "Hide their posts from Following"),
+                  row("mute " + p.author.id, "eye", "Mute " + p.author.name, "Hide their posts from your feed"),
                   row("report " + id, "flag", "Report and hide post"),
                 ],
               ];
@@ -1372,12 +1492,12 @@ export function mountSocial(el, opts) {
       if (v.name === "profile" || v.name === "club") {
         const result = await api("feed", {
           [v.name === "profile" ? "person" : "club"]: v.id,
-          before: more ? v.items?.at(-1)?.made : undefined,
+          ...(more ? cursor(v.items?.at(-1)) : {}),
         });
         if (current()) {
           index(result);
           v.items = [...(more ? v.items || [] : []), ...result.posts];
-          v.more = result.posts.length === 40;
+          v.more = result.more;
           show(true);
         }
       }
@@ -1396,6 +1516,17 @@ export function mountSocial(el, opts) {
     try {
       const result = await api(op, body);
       if (!active()) return;
+      if (op === "heart" || (op === "save" && !body.event)) {
+        updatePost(body.id, (post) => {
+          if (op === "save") post.saved = body.on;
+          else if (post.liked !== body.on) {
+            post.liked = body.on;
+            post.likes = Math.max(0, post.likes + (body.on ? 1 : -1));
+          }
+        });
+        if (v === top()) done?.(result);
+        return;
+      }
       if (op === "send" || op === "removeMessage") {
         if (v !== top()) return;
         if (op === "send") {
@@ -1412,11 +1543,9 @@ export function mountSocial(el, opts) {
         await loadMessages(v, op === "send");
         if (!active() || top() !== v) return;
         if (v.name === "comments") {
-          const post = book.get(v.id);
-          if (post) {
+          updatePost(v.id, (post) => {
             post.comments = Math.max(0, post.comments + (op === "removeMessage" ? -1 : 1));
-            draw();
-          }
+          });
         }
         if (removed)
           toast("Message removed", () =>
@@ -1424,7 +1553,7 @@ export function mountSocial(el, opts) {
           );
         return;
       }
-      const ok = await refresh(true);
+      const ok = await refresh(true, op === "post" || op === "disable" ? allPosts : feed);
       if (!active()) return;
       if (!ok) {
         close();
@@ -1450,7 +1579,7 @@ export function mountSocial(el, opts) {
     tab = next;
     draw();
     scroller.scrollTop = same ? 0 : positions[tab] || 0;
-    focus("tab " + tab, shell);
+    focus(tab === "feed" ? "filter" : "tab " + tab, shell);
     if (same && !working) refresh();
   }
   async function choose(id) {
@@ -1521,17 +1650,23 @@ export function mountSocial(el, opts) {
       draw();
       return refresh(true);
     }
-    if (op === "enable") return change("enable", {}, () => toast("Welcome to Fitness Social"));
-    if (op === "doDisable") return change("disable", {}, () => exit("Social turned off"));
+    if (op === "enable") return change("enable", {}, () => {
+      close();
+      if (v?.request) followRequest(v.request);
+      else visit("search");
+    });
+    if (op === "upload") return opts.upload();
+    if (op === "recording") return opts.openActivity(id);
+    if (op === "shareRecording") return self() ? choose(id) : visit("joinPlus", "", { request:{activity:id} });
+    if (op === "doDisable") return change("disable", {}, () => exit("Fitness + turned off"));
     if (op === "tab") return switchTab(id);
     if (op === "kind" || op === "going") {
       kind = id || "going";
       return switchTab("events");
     }
-    if (op === "filter" && id) {
-      filter = id;
-      return switchTab("following");
-    }
+    if (op === "reloadFeed") return loading ? undefined : updateFeed(feed);
+    if (op === "clearFeed") return updateFeed(allPosts);
+    if (op === "applyFeed") return updateFeed(Object.fromEntries(new FormData($("#feedForm"))));
     if (op === "activities") return move("activities");
     if (op === "undo") {
       const f = undo;
@@ -1539,14 +1674,7 @@ export function mountSocial(el, opts) {
       return f?.();
     }
     if (op === "older") return hydrate(v, true);
-    if (op === "morePosts")
-      return api("feed", { before: data.posts.at(-1)?.made }).then((result) => {
-        if (!active()) return;
-        index(result);
-        data.posts.push(...result.posts.filter((x) => !byId(data.posts, x.id)));
-        data.more = result.posts.length === 40;
-        draw();
-      });
+    if (op === "morePosts") return loadEarlier();
     if (op === "notifications") {
       visit(op);
       self().seen = Date.now();
@@ -1572,7 +1700,7 @@ export function mountSocial(el, opts) {
         toast(muted ? "Unmuted" : "Muted", () => change(muted ? "mute" : "unmute", { id }));
       });
     }
-    if (op === "heart") return change("heart", { id, on: !p.liked });
+    if (op === "heart") return change("heart", { id, on: !p.liked }, again);
     if (op === "save") {
       const item = p || e,
         on = !item.saved;
@@ -1619,8 +1747,8 @@ export function mountSocial(el, opts) {
         },
         () => {
           drafts.delete(v.id);
-          filter = "all";
-          switchTab("following");
+          positions.feed = 0;
+          switchTab("feed");
           if (d.scope === "private") visit("profile", self().id);
           toast(
             d.scope === "private"
@@ -1882,13 +2010,16 @@ export function mountSocial(el, opts) {
     shown = true;
     theme();
     if (!ready) draw();
-    if (first || !ready || pending) refresh();
+    if (pending) refresh(true);
+    else if (first || !ready || (!working && !sheet.open && lastActivity !== activityStamp())) refresh();
   }
   function hide() {
     shown = false;
     close();
+    tab = "feed";
     clearToast();
     fetchId++;
+    host.classList.remove("refreshing");
     loading = false;
   }
   function destroy() {

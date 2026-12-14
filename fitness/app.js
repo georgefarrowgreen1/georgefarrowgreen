@@ -17,7 +17,7 @@ import {createExperimentalControl,experimentalLogo} from "./rhythm2-view.js";
 // and your workouts are kept with the account, so they're the same on every phone and computer you sign in on; a change
 // here goes to it a moment later, put together with any another device made meanwhile (account.js merge).
 
-import { h, svg as svgOf, icon, sportIcon, U, dur, hm, clock, stepLen, dist, distNum, height, speed, pace, paceOf, weight, dayLong, dayShort, dayName, dayLetter, dateShort, timeOf, plural, pct } from "./ui.js";
+import { h, inYou, youTabs, svg as svgOf, icon, sportIcon, U, dur, hm, clock, stepLen, dist, distNum, height, speed, pace, paceOf, weight, dayLong, dayShort, dayName, dayLetter, dateShort, timeOf, plural, pct } from "./ui.js";
 import { WORKOUTS, PLANS, SPORTS, ZONES, HR_ZONES, zoneOf, flatten, measure, layOut, workoutById, DAY, startOfDay, addDays, mondayOf } from "./workouts.js";
 import { summarise, fitness, formSaid, perSecond, rescale, tssOf } from "./load.js";
 import { demo, samples, rng } from "./sample.js";
@@ -1306,7 +1306,7 @@ class Watched extends Map { set(k, v) { dataV++; return super.set(k, v); } delet
 // (a declaration, so the screens' modules can make theirs as they load, before this one has run)
 function once(f) { let at = null, v; return () => { const k = `${dataV}@${TODAY}`; if (k !== at) { v = f(); at = k; } return v; }; }
 const S = {
-  tab: "today", me: null, ver: 0, dirty: new Set(), inStepWorkouts: [], pulledAt: 0,
+  tab: "feed", me: null, ver: 0, dirty: new Set(), inStepWorkouts: [], pulledAt: 0,
   profile: { ...START, set: [] }, examples: false, chosen: null, rhythm: null, swaps: {}, feel: {}, mine: [],
   sport: "ride", actSport: "all", formDays: 42,
   own: [], acts: [], garmin: { on: false },
@@ -1598,17 +1598,15 @@ function fitnessSeriesNow() {
 }
 
 // ---- the page ----
-const TABS = [["today", "Today", "today"], ["training", "Training", "plan"], ["activities", "Activities", "list"], ["social", "Social", "social"], ["routes", "Routes", "ride"], ["progress", "Progress", "trend"]];
-// On a computer the tab bar is a sidebar down the left (styles.css): the tabs, Upload, and you at its foot, which a phone
-// keeps in the screens' own tops instead
-const socialTabIcon = () => svgOf('<svg width="24" height="24" viewBox="0 0 24 24" stroke-width="1.9" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7.5" r="3.5"/><path d="M2 20v-1.5C2 15.7 5 14 9 14s7 1.7 7 4.5V20M16 4a3.5 3.5 0 0 1 0 7m2 3c2.5.6 4 2.5 4 5v1"/></svg>');
+const TABS = [["feed", "Feed", "list"], ["routes", "Routes", "ride"], ["you", "You", "person"]];
+const primaryTab = () => inYou(S.tab) ? "you" : S.tab;
 function drawTabs() {
   tabsEl.replaceChildren(
     h("div.side-brand.side-only", {}, h("img", { src: "icon.svg", alt: "", width: 30, height: 30 }), h("span.tl", { text: "Fitness" })),
-    ...TABS.map(([id, name, ic], i) => h("button.tab", { type: "button", title: name, "aria-keyshortcuts": String(i + 1), "aria-current": S.tab === id ? "page" : null, onclick: () => go(id) }, ic === "social" ? socialTabIcon() : icon(ic, 24, 1.9), h("span.tl", { text: name }), h("kbd", { text: String(i + 1) }))),
+    ...TABS.map(([id, name, ic], i) => h("button.tab", { type: "button", title: name, "aria-keyshortcuts": String(i + 1), "aria-current": primaryTab() === id ? "page" : null, onclick: () => go(id) }, icon(ic, 24, 1.9), h("span.tl", { text: name }), h("kbd", { text: String(i + 1) }))),
     h("button.tab.side-only", { type: "button", title: "Upload files", "aria-keyshortcuts": "U", onclick: () => openSheet(uploadFilesView) }, icon("upload", 22, 1.9), h("span.tl", { text: "Upload files" }), h("kbd", { text: "U" })),
     h("button.side-me.side-only", { type: "button", title: "You and your apps", onclick: (e) => youMenu(e.currentTarget) }, h("span.round.me", {}, face()), h("span.tl", {}, h("b", { text: S.me?.name?.split(" ")[0] || "You" }), h("small", { text: "You and your apps" }))));
-  tabsEl.style.setProperty("--tab", TABS.findIndex(([id]) => id === S.tab));
+  tabsEl.style.setProperty("--tab", TABS.findIndex(([id]) => id === primaryTab()));
 }
 // ---- on a computer: wider than a phone, the sidebar; wider still (1100px), each screen laid out across it ----
 const wideQ = matchMedia("(min-width: 1100px)"), sideQ = matchMedia("(min-width: 760px)");
@@ -1622,7 +1620,7 @@ for (const q of [wideQ, sideQ]) q.addEventListener("change", () => { if (S.me) {
 // (the charts drawn to the width they're shown at: drawn again once the window's done changing size)
 let sizeT = null;
 addEventListener("resize", () => { clearTimeout(sizeT); sizeT = setTimeout(() => { if (S.me && wide()) redraw(); }, 250); });
-// Keys, as a computer's apps have them: 1 to 4 for the tabs, U to upload, ← and → through the days on Today, ↑ and
+// Keys, as a computer's apps have them: 1 to 3 for the tabs, U to upload, ← and → through the days on Today, ↑ and
 // ↓ (or J and K) through the activities beside the one that's open, and ⌘K or / to find one
 addEventListener("keydown", (e) => {
   if (e.defaultPrevented || sheetEl.open || socialView?.controller?.inSheet() || !S.me || document.body.classList.contains("out")) return;
@@ -1630,7 +1628,7 @@ addEventListener("keydown", (e) => {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if ((e.metaKey || e.ctrlKey) && k === "k") { e.preventDefault(); return findAct(); }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (/^[1-6]$/.test(k)) return go(TABS[Number(k) - 1][0]);
+  if (/^[1-3]$/.test(k)) return go(TABS[Number(k) - 1][0]);
   if (k === "u") return openSheet(uploadFilesView);
   if (k === "/") { e.preventDefault(); return findAct(); }
   if (S.tab === "today" && (k === "ArrowLeft" || k === "ArrowRight")) { e.preventDefault(); return stepDay(k === "ArrowLeft" ? -1 : 1); }
@@ -1653,6 +1651,7 @@ function morph(kind, fn) {
   t.finished.catch(() => {}).finally(() => { if (document.documentElement.dataset.vt === kind) delete document.documentElement.dataset.vt; });
 }
 function go(tab) {
+  if (tab === "you") tab = "progress";
   if (tab === S.tab) {
     // (Today, tapped again while looking at another day: back to today)
     if (tab === "today" && (S.dayAt != null || S.agenda)) { S.dayAt = null; S.agenda = false; render(true); }
@@ -1704,7 +1703,8 @@ function renderStandaloneRoutes() {
 let socialView = null;
 function openSocial(request) {
   S.socialRequest = request;
-  go("social");
+  if (S.tab === "feed") socialView?.controller?.resume();
+  else go("feed");
 }
 function renderSocial() {
   if (!socialView) {
@@ -1713,24 +1713,27 @@ function renderSocial() {
   }
   const v = socialView;
   const current = () => v === socialView && privateLive(v.lease);
-  if (!v.screen.isConnected) {
-    main.replaceChildren(v.screen);
-    v.controller?.resume();
-  }
-  if (v.controller || v.loading) return;
+  if (!v.screen.isConnected) main.replaceChildren(v.screen);
+  if (v.controller) return v.controller.resume();
+  if (v.loading) return;
   v.loading = true;
-  v.screen.replaceChildren(h("p.foot", { role:"status",text:"Loading Social…" }));
+  v.screen.replaceChildren(h("p.foot", { role:"status",text:"Loading Fitness +…" }));
   import("./social.js").then(({mountSocial}) => {
     if (!current() || !v.screen.isConnected) return;
     v.controller = mountSocial(v.screen, { owner:v.lease.owner, current,
-      busy:on=>{ v.busy=on; }, metric:U.metric!==false, go, state:S });
+      busy:on=>{ v.busy=on; }, metric:U.metric!==false, go, state:S, account:S,
+      openActivity:id=>{
+        const activity = S.acts.find(a => a.id === id);
+        if (activity) openAct(activity);
+        else openTo("#act=" + id);
+      }, upload:()=>openSheet(uploadFilesView) });
     v.controller.draw();
   }).catch(() => {
-    if(current()) v.screen.replaceChildren(h("button.pill", { type:"button",text:"Retry loading Social",onclick:renderSocial }));
+    if(current()) v.screen.replaceChildren(h("button.pill", { type:"button",text:"Retry loading Fitness +",onclick:renderSocial }));
   }).finally(() => {v.loading=false;});
 }
 function render(fresh = false) {
-  if(S.tab!=="social" && socialView?.screen.isConnected) socialView.controller?.hide();
+  if(S.tab!=="feed" && socialView?.screen.isConnected) socialView.controller?.hide();
   if (S.tab === "routes") {
     renderStandaloneRoutes();
     document.title = "Routes · Fitness";
@@ -1738,9 +1741,12 @@ function render(fresh = false) {
     return;
   }
   if (routeView?.screen.isConnected) routeView.planner?.hide();
-  if (S.tab === "social") { renderSocial(); document.title = "Social · Fitness"; main.removeAttribute("aria-busy"); return; }
+  if (S.tab === "feed") { renderSocial(); document.title = "Feed · Fitness +"; main.removeAttribute("aria-busy"); return; }
   const views = { today: todayView, training: planView, plan: planView, activities: activitiesView, progress: progressView };
   const screen = h("div.screen.t-" + S.tab + (fresh ? ".in" : ""), {}, views[S.tab]());
+  const personal = youTabs(S.tab, go), title = screen.querySelector(".fhead");
+  if (title) title.after(personal);
+  else screen.prepend(personal);
   main.replaceChildren(screen);
   if (S.tab === "today" && S.me?.id) {
     const lease = privateLease(), current = () => privateLive(lease) && screen.isConnected;
@@ -1800,8 +1806,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "4.2.2";
-const NEWS = "Share activities, join clubs and plan outings in Social.";
+const BUILD = "4.3.0";
+const NEWS = "Fitness + opens on Feed. Activities, progress and training are in You.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
@@ -1983,7 +1989,7 @@ function shareView(make, { name, title, activity }) {
       await closeSheet();
       if (!owner || owner !== S.me?.id) return;
       openSocial({ activity: activity.id });
-    } }, icon("person", 18), "Share in Social"),
+    } }, icon("person", 18), "Share in Fitness +"),
     h("p.foot.social-audience", { text: "Preview your activity and choose who can see it. The picture stays separate." })
   ] : [];
   const can = (() => { try { return !!navigator.canShare?.({ files: [new File([""], "x.png", { type: "image/png" })] }); } catch (_) { return false; } })();
@@ -3245,16 +3251,20 @@ function hubKeptIs(id) {
   try { const k = JSON.parse(localStorage.getItem("today:session") || "null"); return id != null && k?.id === id; } catch (_) { return false; }
 }
 
-// ---- sections, by the address: #today, #activities, #progress (the tabs), #act=<id> (one ride), #day=YYYY-MM-DD (a day)
+// ---- sections, by the address: #feed, #routes, #you and its pages, #act=<id> (one ride), #day=YYYY-MM-DD (a day)
 // and #offer=<id> (a plan waiting, or one of Today's rides). Read as Fitness opens and whenever the hash changes (an open
 // page told again: InFlite's links, or a notification tapped while it's open at the hub), then the address left saying
 // the tab you're on, so the way back to this page (Back, Chats' back=) comes back to it, and the same link again is told
 // again ----
-const SECTION = /^#(today|training|activities|social|routes|progress|plan|act=([A-Za-z0-9_-]{1,40})|day=(\d{4}-\d\d-\d\d)|offer=([0-9a-fA-F-]{36}))$/;
+const SECTION = /^#(feed|you|you=(?:today|training|activities|progress)|today|training|activities|social|routes|progress|plan|act=([A-Za-z0-9_-]{1,40})|day=(\d{4}-\d\d-\d\d)|offer=([0-9a-fA-F-]{36}))$/;
 // (the tab a section's on: before anything's drawn, as Fitness opens)
 function tabOf(hash) {
   const m = SECTION.exec(hash || "");
-  return !m ? null : m[2] ? "activities" : m[3] || m[4] || m[1] === "plan" ? "today" : m[1];
+  if (!m) return null;
+  if (m[1] === "you") return "progress";
+  if (m[1].startsWith("you=")) return m[1].slice(4);
+  if (m[1] === "social") return "feed";
+  return m[2] ? "activities" : m[3] || m[4] || m[1] === "plan" ? "today" : m[1];
 }
 // (a day's key as a day here: its start on this phone's calendar)
 const dayOfKey = (k) => { const [y, mo, d] = k.split("-").map(Number), t = new Date(y, mo - 1, d).getTime(); return Number.isFinite(t) && dayStamp(t) === k ? startOfDay(t) : null; };
@@ -3300,7 +3310,7 @@ addEventListener("hashchange", () => { if (S.me) openTo(location.hash); });
   const want = location.hash, wantTab = tabOf(want), was = IFL.here("fitness");
   if (wantTab) S.tab = wantTab;
   // (just updated: the tab you were on, and how far down)
-  else if (was && TABS.some(([id]) => id === was.tab)) { S.tab = was.tab; if (was.y) setTimeout(() => scrollTo(0, was.y), 700); }
+  else if (was && tabOf("#" + was.tab)) { S.tab = tabOf("#" + was.tab); if (was.y) setTimeout(() => scrollTo(0, was.y), 700); }
   let m = null, early = null, kept = null;
   try {
     if (code) { m = await signedBack(code); if (m) lastMe.put(m); }

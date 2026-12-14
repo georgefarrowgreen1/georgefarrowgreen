@@ -92,6 +92,7 @@ const UPLOADED = `${H.M_FITNESS} [data-k=act][data-id^="i"]`;
 const titleIs = (p, want, ms = 20000) => p.waitForFunction(([s, w]) => document.querySelector(s)?.textContent.trim() === w, [H.HD_TITLE, want], { timeout: ms }).then(() => true, () => false);
 const at = (p, path, ms = 10000) => p.waitForFunction((u) => location.pathname + location.search + location.hash === u, path, { timeout: ms }).then(() => true, () => false);
 const fitnessUp = async (p, sec = 'today', ms = 30000) => (await shown(p, H.M_FITNESS, ms)) && (await shown(p, SEC(sec), ms)) && (sec !== 'today' || (await shown(p, `${H.M_FITNESS} ${H.FX_DAYCARD}`, ms)));
+const personal = id => '.fx-personal [data-personal="' + id + '"]';
 const todayUp = async (p, ms = 30000) => (await shown(p, H.TODAY, ms)) && (await shown(p, H.HD_TITLE, ms));
 const cold = async (p, path) => { await p.goto(`${HUB}/robots.txt`); const d = loads(p); await p.goto(`${HUB}${path}`); return d; };
 const tapTile = (p, app = APP) => p.evaluate((s) => { const a = document.querySelector(s); if (!a) return false; a.click(); return true; }, EXCEPT.tileLink(app));
@@ -157,14 +158,14 @@ await part(1, 'Today’s card and Apps’ tile open Fitness in the page; the hea
   ok(z.tapped && z.shown && z.frames <= 4, '1. the card’s head tapped: Fitness’s screen within a few frames (zoom from .tcard, S2-D17)', js(z));
   ok(await fitnessUp(p), '1. …then Fitness’s Today: the day card (FX_DAYCARD, fw.zoomTarget)');
   ok(await p.waitForFunction((c) => !document.querySelector(c), `${H.M_FITNESS} .ifl-zoom-slot`, { timeout: 15000 }).then(() => true, () => false), '1. …the card’s clone taken away once the day card is in (S2-D17)');
-  ok(await at(p, '/fitness/'), '1. the address tidied to /fitness/ once shown (D6)', here(p));
+  ok(await at(p, '/fitness/#today'), '1. the card keeps a direct link to Today in You', here(p));
   const hs = (await history(p)).slice(h0);
-  ok(hs[0]?.kind === 'push' && hs.some((x) => x.kind === 'replace' && new URL(x.url).pathname === '/fitness/' && !new URL(x.url).hash), '1. pushed with the card’s address (/fitness/#today), then replaced by /fitness/', js(hs.map((x) => `${x.kind} ${x.url}`)));
+  ok(hs[0]?.kind === 'push' && new URL(hs[0].url).hash === '#today', '1. Today pushes its direct link once', js(hs));
   ok((await life.same()) && docs.n() === 0, '1. one page: the same document, no document fetched (D2)', js(docs.list));
   await shot(p, '1-today-from-card');
 
   ok(/Fitness/.test((await textOf(p, H.HD_CRUMB)) || ''), '1. header crumb: Fitness (S2-D18)', await textOf(p, H.HD_CRUMB));
-  ok(await titleIs(p, 'Today'), '1. header title: Today (S2-D18)', await textOf(p, H.HD_TITLE));
+  ok(await titleIs(p, 'You'), '1. header title: You (S2-D18)', await textOf(p, H.HD_TITLE));
   ok(((await textOf(p, H.HD_LINE)) || '').length > 0, '1. the line: today’s plan (“Endurance · 1 h 30”, “Rest day”, S2-D18)', await textOf(p, H.HD_LINE));
   ok((await count(p, H.HD_PICK)) === 0, '1. no ▾ pick for Fitness (S2-D18)');
   const lab = async (icon) => (await attrOf(p, H.hdAct(icon), 'aria-label')) || (await textOf(p, H.hdAct(icon))) || '';
@@ -172,8 +173,8 @@ await part(1, 'Today’s card and Apps’ tile open Fitness in the page; the hea
     '1. two acts beside Search: Add Files (upload) and Fitness Settings (settings), S2-D18', js({ up: await lab('upload'), set: await lab('settings') }));
   ok((await attrOf(p, H.HD_BACK, 'aria-label')) === 'Back to Today', '1. Back: “Back to Today” (S2-D18)', await attrOf(p, H.HD_BACK, 'aria-label'));
   const secs = await sections(p);
-  ok(js(secs.map((s) => s.id)) === js(['today', 'training', 'activities', 'social', 'routes', 'progress']) && /Today/.test(secs[0]?.label) && /Training/.test(secs[1]?.label) && /Activities/.test(secs[2]?.label) && /Social/.test(secs[3]?.label) && /Routes/.test(secs[4]?.label) && /Progress/.test(secs[5]?.label) && secs[0]?.on === 'true',
-    '1. the switcher: Today · Training · Activities · Social · Routes · Progress, Today selected (§2.2, C2)', js(secs));
+  ok(js(secs.map(s => s.id)) === js(['feed', 'routes', 'you']) && js(secs.map(s => s.label)) === js(['Feed', 'Routes', 'You']) && secs[2]?.on === 'true',
+    '1. the switcher shows Feed, Routes and You, with You selected for Today', js(secs));
   ok((await count(p, H.htmlApp(APP))) === 1 && (await attrOf(p, H.tab('apps'), 'aria-current')) === 'true', '1. html[data-app=fitness]; the tab bar’s Apps current');
   await p.evaluate(() => scrollTo(0, 600));
   ok(await p.waitForFunction((s) => /^Fitness · ./.test(document.querySelector(s)?.textContent.trim() || ''), H.HD_TITLE, { timeout: 5000 }).then(() => true, () => false), '1. scrolled, the compact title “Fitness · <line>” (S2-D18)', await textOf(p, H.HD_TITLE));
@@ -183,7 +184,7 @@ await part(1, 'Today’s card and Apps’ tile open Fitness in the page; the hea
   await p.click(H.tab('apps')); await shown(p, H.appTile(APP), 20000);
   const d2 = loads(p);
   await tapTile(p);
-  ok((await fitnessUp(p)) && d2.n() === 0 && (await attrOf(p, H.HD_BACK, 'aria-label')) === 'Back to Apps', '1. from Apps’ tile: in the page, Back says “Back to Apps” (§2.4)', js(d2.list));
+  ok((await fitnessUp(p, 'feed')) && d2.n() === 0 && (await attrOf(p, H.HD_BACK, 'aria-label')) === 'Back to Apps', '1. from Apps’ tile: Feed in the page, Back says “Back to Apps” (§2.4)', js(d2.list));
   d2.stop(); docs.stop();
 });
 
@@ -191,13 +192,15 @@ await part(1, 'Today’s card and Apps’ tile open Fitness in the page; the hea
 await part(2, 'sections by replaceState; Back with the scroll kept', '§2.2, D6, D20', async () => {
 // ======================================================================================================================
   const life = await alive(p), h0 = (await history(p)).length;
-  await p.click(H.hdSec('activities'));
-  ok((await fitnessUp(p, 'activities')) && (await at(p, '/fitness/#activities')) && (await titleIs(p, 'Activities')), '2. Activities (lazy): /fitness/#activities, titled Activities', here(p));
+  await p.click(H.hdSec('you'));
+  ok(await fitnessUp(p, 'progress'), '2. You opens on Progress');
+  await p.click(personal('activities'));
+  ok((await fitnessUp(p, 'activities')) && (await at(p, '/fitness/#activities')) && (await titleIs(p, 'You')), '2. Activities (lazy): /fitness/#activities, titled Activities', here(p));
   ok(await shown(p, `${H.M_FITNESS} ${H.fxAct('old1')}`, 20000), '2. …your rides listed (the newest of the older ones, “Old ride 1”)');
-  await p.click(H.hdSec('progress'));
+  await p.click(personal('progress'));
   ok((await fitnessUp(p, 'progress')) && (await at(p, '/fitness/#progress')), '2. Progress: /fitness/#progress', here(p));
-  await p.click(H.hdSec('today'));
-  ok((await fitnessUp(p)) && (await at(p, '/fitness/')), '2. Today: /fitness/', here(p));
+  await p.click(personal('today'));
+  ok((await fitnessUp(p)) && (await at(p, '/fitness/#today')), '2. Today: /fitness/#today', here(p));
   const hs = (await history(p)).slice(h0);
   ok(hs.length >= 3 && hs.every((x) => x.kind === 'replace') && (await life.same()), '2. each section by replaceState, one page (D6)', js(hs.map((x) => `${x.kind} ${x.url}`)));
   await p.click(H.HD_BACK); await shown(p, H.APPS);
@@ -227,7 +230,7 @@ await part(3, 'cold links: #act= (older fetched first), #day= near and far, #off
   const near = keyOf(1), far = keyOf(20);
   d = await cold(p, `/fitness/#day=${near}`);
   ok((await fitnessUp(p)) && (await shown(p, `${H.M_FITNESS} ${H.fxDay(near)}`, 20000)) && !(await count(p, H.SHEET_OPEN)), `3. #day=${near} (near): Today, on that day, no sheet (lookAt)`, here(p));
-  ok(await until(() => (here(p) === '/fitness/' ? 'y' : null), 10000), '3. …tidied to /fitness/', here(p));
+  ok(await until(() => (here(p) === '/fitness/#today' ? 'y' : null), 10000), '3. …tidied to /fitness/#today', here(p));
   d.stop();
   d = await cold(p, `/fitness/#day=${far}`);
   ok((await fitnessUp(p)) && (await sheetOpen(p, 'fx-day', 20000)), `3. #day=${far} (far): Today and that day’s sheet (openDay)`, here(p));
@@ -246,7 +249,7 @@ await part(3, 'cold links: #act= (older fetched first), #day= near and far, #off
   await closeSheets(p); d.stop();
 
   d = await cold(p, '/fitness/#plan');
-  ok((await fitnessUp(p)) && (await until(() => (here(p) === '/fitness/' ? 'y' : null), 10000)), '3. #plan (the old Plan tab): Today, tidied to /fitness/ (alias)', here(p));
+  ok((await fitnessUp(p)) && (await until(() => (here(p) === '/fitness/#today' ? 'y' : null), 10000)), '3. #plan (the old Plan tab): Today, tidied to /fitness/#today (alias)', here(p));
   d.stop();
 });
 
@@ -281,29 +284,31 @@ await part(5, 'Keep an offer: Today’s cards asked for again on return, the rid
 });
 
 // ======================================================================================================================
-await part(6, 'the budget: first open of Fitness’s Today', '§4.6, S2-D5, RI12', async () => {
+await part(6, 'the budget: first open of Feed', '§4.6, S2-D5, RI12', async () => {
 // ======================================================================================================================
   const most = FILES.length + 2;
   const B = await open('tamsin-budget', { sw: 'block', saveData: true });
   const m = meter(B.p, APP);
   await B.p.goto(`${HUB}/#apps`); await shown(B.p, H.appTile(APP), 30000);
   await tapTile(B.p);
-  const up = await fitnessUp(B.p); await wait(3000);
+  const up = await fitnessUp(B.p, 'feed'); await wait(3000);
   const r = await m.report();
   const sizes = (kind) => r.rows.filter((x) => x.kind === kind).sort((a, b) => b.gz - a.gz).map((x) => `${x.path.replace(/^\/fitness\//, '')} ${x.gz}`);
   console.log('first open:', js({ requests: r.requests, js: r.js, css: r.css, unminified: (r.unminified || []).length }, 600));
   ok(up && r.requests > 0 && r.requests <= most, `6. first open: ${r.requests} same-origin /fitness/ script and style requests (≤ ${most}: connector.files + 2)`, js(r.rows.map((x) => x.path), 1500));
   ok(r.js <= 85 * 1024, `6. first open: JS ${Math.round(r.js / 1024)} KB gzip (≤ 85, §4.6)`, js(sizes('js'), 1500));
   ok(r.css <= 22 * 1024, `6. first open: CSS ${Math.round(r.css / 1024)} KB gzip (≤ 22, §4.6)`, js(sizes('css')));
-  const lazyIn = r.rows.filter((x) => LAZY.includes(x.path) || /\/fitness\/(map|mapstyle|share|formats|fit|reader|sample)\.js$/.test(x.path)).map((x) => x.path);
-  ok(!lazyIn.length, '6. …none of connector.lazy nor the NET files on Today’s first open (C4)', js(lazyIn));
+  const lazyIn = r.rows.filter((x) => (LAZY.includes(x.path) && x.path !== "/fitness/interface.css") || /\/fitness\/(map|mapstyle|share|formats|fit|reader|sample)\.js$/.test(x.path)).map((x) => x.path);
+  ok(!lazyIn.length, '6. …Feed opens without loading the map, parser or personal views (C4)', js(lazyIn));
   await B.ctx.close();
-  // (without Save Data: Activities' and Progress's files fetched a moment after Fitness shows, so a first switch is instant)
+  // Visiting a personal screen loads its module on demand.
   const Wm = await open('tamsin-warm', { sw: 'block' }), wm = meter(Wm.p, APP);
   await Wm.p.goto(`${HUB}/#apps`); await shown(Wm.p, H.appTile(APP), 30000);
-  await tapTile(Wm.p); await fitnessUp(Wm.p); await wait(4000);
+  await tapTile(Wm.p); await fitnessUp(Wm.p, 'feed');
+  await Wm.p.click(H.hdSec('you')); await fitnessUp(Wm.p, 'progress');
+  await Wm.p.click(personal('activities')); await fitnessUp(Wm.p, 'activities'); await wait(1000);
   const warmed = (await wm.report()).rows.map((x) => x.path).filter((x) => /\/fitness\/roof\/(actsview|progview)\.js$/.test(x));
-  ok(warmed.length === 2, '6. …and without Save Data, Activities’ and Progress’s files fetched ahead, a moment after it shows', js(warmed));
+  ok(warmed.length === 2, '6. …Activities and Progress load through You', js(warmed));
   await Wm.ctx.close();
 });
 
@@ -328,7 +333,7 @@ await part(8, 'a 401 with the session alive: no sign-out; a confirmed sign-out l
   let refuse = 0;
   await route(E.ctx, /\/api\/fitness\/me(\?|$)/, (r) => (refuse > 0 && r.request().method() === 'GET' ? (refuse--, r.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"Sign in"}' })) : r.continue()));
   const sessAsks = []; q.on('request', (r) => { if (/\/api\/session(\?|$)/.test(r.url())) sessAsks.push(Date.now()); });
-  await q.goto(`${HUB}/fitness/`); await fitnessUp(q); await wait(1500);
+  await q.goto(`${HUB}/fitness/`); await fitnessUp(q, 'feed'); await wait(1500);
   const s0 = sessAsks.length;
   refuse = 2;
   await hide(q); await E.ctx.clock.fastForward('01:30'); await show(q);
@@ -362,7 +367,7 @@ await part(9, 'a new Fitness build mid-session: no reload in use; a lazy section
   const q = R.p, docs = loads(q), versions = [];
   q.on('request', (r) => { if (/\/fitness\/version/.test(r.url())) versions.push(Date.now()); });
   await q.goto(`${HUB}/#apps`); await shown(q, H.appTile(APP), 30000);
-  await tapTile(q); await fitnessUp(q); await wait(1500);
+  await tapTile(q); await fitnessUp(q, 'feed'); await q.click(H.hdSec('you')); await fitnessUp(q, 'progress'); await wait(1500);
   const life = await alive(q);
   docs.reset();
   await R.ctx.clock.fastForward('11:00');
@@ -377,7 +382,7 @@ await part(9, 'a new Fitness build mid-session: no reload in use; a lazy section
   const order = [];
   const onR = (r) => { if (r.isNavigationRequest() && r.frame() === q.mainFrame()) order.push('document'); else if (/\/fitness\/roof\/actsview\.js/.test(r.url())) order.push('actsview.js'); };
   q.on('request', onR);
-  await q.click(H.hdSec('activities'));
+  await q.click(personal('activities'));
   const reloaded = await until(() => docs.n() >= 1, 15000);
   ok(reloaded && order[0] === 'document', '9. Activities tapped (its file not loaded yet, nothing unsaved): the page reloads first, no lazy file joins the old module (C7)', js(order));
   ok((await at(q, '/fitness/#activities', 15000)) && (await fitnessUp(q, 'activities')), '9. …at /fitness/#activities, Activities shown in the new page', here(q));
@@ -390,7 +395,7 @@ await part(9, 'a new Fitness build mid-session: no reload in use; a lazy section
 // ======================================================================================================================
 await part(10, 'files: through Add Files, and dropped onto Fitness’s screen', 'S2-D12, RI10, RI11', async () => {
 // ======================================================================================================================
-  await p.goto(`${HUB}/fitness/`); await fitnessUp(p); await wait(1000);
+  await p.goto(`${HUB}/fitness/`); await fitnessUp(p, 'feed'); await wait(1000);
   const api = apiLog(p, /\/api\/fitness\/acts$/);
   const tapUpload = async (q) => (await sheetOpen(q, 'upload', 30000)) && (await q.click(UPLOAD_GO, { timeout: 10000 }).then(() => true, () => false));
   const n0 = actsN();
@@ -463,9 +468,9 @@ await part(12, 'Weather’s 16 Days within 700 ms of a Fitness edit: the edit sa
 // ======================================================================================================================
 await part(14, 'axe, 320/390 light and dark, the 1280 layout', '§2.2, S2-D8, S2-D18, BI15', async () => {
 // ======================================================================================================================
-  await p.goto(`${HUB}/fitness/`); await fitnessUp(p);
+  await p.goto(`${HUB}/fitness/#today`); await fitnessUp(p);
   for (const id of ['today', 'activities', 'progress']) {
-    await p.click(H.hdSec(id)); await shown(p, SEC(id)); await wait(900);
+    await p.click(personal(id)); await shown(p, SEC(id)); await wait(900);
     const v = await axe(p, id);
     ok(!v.length, `14. axe, 390 light, ${id}: no serious or critical issue`, js(v));
     ok((await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0, `14. 390 light, ${id}: no sideways scroll`);
@@ -477,20 +482,20 @@ await part(14, 'axe, 320/390 light and dark, the 1280 layout', '§2.2, S2-D8, S2
     await shown(X.p, H.TODAY_FX_OPEN, 30000); await tapEl(X.p, H.TODAY_FX_OPEN);
     await fitnessUp(X.p); await wait(900);
     for (const id of ['today', 'activities', 'progress']) {
-      await X.p.click(H.hdSec(id)); await shown(X.p, SEC(id)); await wait(900);
+      await X.p.click(personal(id)); await shown(X.p, SEC(id)); await wait(900);
       if (scheme === 'dark' && width === 390) { const v = await axe(X.p, id); ok(!v.length, `14. axe, 390 dark, ${id}: no serious or critical issue`, js(v)); }
       ok((await X.p.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0, `14. ${width} ${scheme}, ${id}: no sideways scroll`);
       await shot(X.p, `14-${width}-${scheme}-${id}`);
     }
     if (width === 320) {
-      await X.p.click(H.hdSec('today')); await wait(500);
+      await X.p.click(personal('today')); await wait(500);
       const fit = await X.p.evaluate(([t, b]) => { const h = document.querySelector(t), r = document.createRange(); r.selectNodeContents(h); const x = r.getBoundingClientRect(), bk = document.querySelector(b)?.getBoundingClientRect(); return { title: h.textContent.trim(), right: Math.round(x.right), left: Math.round(x.left), backRight: Math.round(bk?.right ?? 0), w: innerWidth }; }, [H.HD_TITLE, H.HD_BACK]);
-      ok((await attrOf(X.p, H.HD_BACK, 'aria-label')) === 'Back to Today' && fit.title === 'Today' && fit.left >= fit.backRight && fit.right <= fit.w, `14. 320 ${scheme}: “Back to Today” over Today, the title whole (BI15)`, js(fit));
+      ok((await attrOf(X.p, H.HD_BACK, 'aria-label')) === 'Back to Today' && fit.title === 'You' && fit.left >= fit.backRight && fit.right <= fit.w, `14. 320 ${scheme}: “Back to Today” over Today, the title whole (BI15)`, js(fit));
     }
     await X.ctx.close();
   }
   const W = await open('tamsin-wide', { width: 1280, height: 900 });
-  await W.p.goto(`${HUB}/fitness/`); await fitnessUp(W.p); await wait(1200);
+  await W.p.goto(`${HUB}/fitness/#today`); await fitnessUp(W.p); await wait(1200);
   // (two columns: two blocks of cards side by side, one wholly left of the other and level with it; looked for down to
   // three levels in, as Today's view sits in its own wrapper (div.screen > div.cols > a div per column))
   const cols = await W.p.evaluate(([s, hero]) => {
@@ -500,7 +505,7 @@ await part(14, 'axe, 320/390 light and dark, the 1280 layout', '§2.2, S2-D8, S2
   }, [SEC('today'), H.FX_DAYCARD]);
   ok(!!cols.side && (await W.p.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0, '14. 1280 wide: Today in two columns of cards, no sideways scroll (S2-D8)', js(cols));
   await shot(W.p, '14-1280-today');
-  await W.p.click(H.hdSec('activities')); await shown(W.p, UPLOADED, 20000);
+  await W.p.click(personal('activities')); await shown(W.p, UPLOADED, 20000);
   await W.p.locator(UPLOADED).first().click();
   await sheetOpen(W.p, 'act', 20000); await wait(800);
   const box = await W.p.evaluate((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? { l: Math.round(r.left), r: Math.round(innerWidth - r.right), w: Math.round(r.width) } : null; }, `${H.sheet('act')}[open]`);

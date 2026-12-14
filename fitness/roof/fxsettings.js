@@ -261,7 +261,7 @@ export function openSettings(ctx, page = null) {
   }
   const stat = (title, value) => ui.row({ title, value });
   // (after connecting or asking for everything: to Activities, where they come in)
-  const toActs = () => { h?.close(); fw.nav.section?.("activities"); };
+  const toActs = () => { h?.close(); fw.nav.section?.("you", {arg:"activities"}); };
   const bring = (o) => { if (core.bringIn) core.bringIn(o).catch?.(() => {}); else core.pull?.(); };
 
   function garminPage() {

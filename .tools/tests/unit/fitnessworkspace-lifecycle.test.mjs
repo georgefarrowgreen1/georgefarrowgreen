@@ -21,7 +21,8 @@ function setup({enabled=false,delayed=false}={}){
   ui:{skeleton:()=>doc.createElement(),error:()=>doc.createElement()},
   lazy(fn){const file=/import\("[^\"]*\/([^/\"]+)"/.exec(String(fn))?.[1];loads.push(file);if(file==='workspace.js')return delayed?job.promise:Promise.resolve(adapter);return Promise.resolve({view,renderRoutePlan:noop,forgetRoutePlans:noop});}};
  if(enabled)fw.workspace={enabled:true};
- const deps={core,connector:{search:()=>[]},attach:noop,detach:noop,setPicker:noop,closeSheet:noop,sheetEl:{},todayView:view,lookAt:noop,sendableToday:noop,openOffer:noop,dayStamp:()=>'',rhythmSaid:()=>'',dur:String,dist:String,measure:noop,startOfDay:d=>d,addDays:d=>d,mondayOf:d=>d,WORKOUTS:[]};
+ const YOU_PAGES = ['progress','activities','today','training'].map(id => [id, id]);
+ const deps={YOU_PAGES,inYou:id=>YOU_PAGES.some(([k])=>id===k),youTabs:()=>({replaceWith:noop}),core,connector:{search:()=>[]},attach:noop,detach:noop,setPicker:noop,closeSheet:noop,sheetEl:{},todayView:view,lookAt:noop,sendableToday:noop,openOffer:noop,dayStamp:()=>'',rhythmSaid:()=>'',dur:String,dist:String,measure:noop,startOfDay:d=>d,addDays:d=>d,mondayOf:d=>d,WORKOUTS:[]};
  const source=readFileSync(new URL('../../../fitness/roof/fitness.js',import.meta.url),'utf8').replace(/^import .*?;\s*$/gm,'').replace(/^export /gm,'');
  const mount=new Function(...Object.keys(deps),`${source}\nreturn mount;`)(...Object.values(deps));
  return{root,fw,controller,job,adapter,loads,made,destroyed,mount:()=>mount(root,fw)};
