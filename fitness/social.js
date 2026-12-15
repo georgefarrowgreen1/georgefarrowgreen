@@ -288,6 +288,7 @@ export function mountSocial(el, opts) {
     fetchId = 0,
     threadId = 0,
     ready = false,
+    lastFeedRead = 0,
     lastActivity = "",
     error = "";
   function activityStamp() {
@@ -753,6 +754,7 @@ export function mountSocial(el, opts) {
     updateBadge();
     if (!sheet.open && key && !focused.isConnected) focus(key, shell);
   }
+  const feedInterval = () => data?.posts?.length > 160 ? 60000 : 20000;
   const friendProfile = v => v?.name === "profile" && v.id !== self()?.id;
   const friends = watchFriends(opts.owner, stop.signal, () => {
     if (!active()) return;
@@ -787,6 +789,7 @@ export function mountSocial(el, opts) {
         revision:sync && stamp === lastActivity && !pending ? data.revision : undefined,
       });
       if (!current()) return;
+      lastFeedRead = Date.now();
       if (result.unchanged) return true;
       // Re-check the loaded window, including its tail if new posts displaced
       // the last visible activities. Never append unverified cached posts.
@@ -854,7 +857,7 @@ export function mountSocial(el, opts) {
       if (fetchId === id) {
         loading = background = false;
         host.classList.remove("refreshing");
-        if (active() && (failed || self())) friends.next(!failed, data?.posts?.length > 160 ? 60000 : 20000);
+        if (active() && (failed || self())) friends.next(!failed, feedInterval());
       }
     }
   }
@@ -1546,12 +1549,19 @@ export function mountSocial(el, opts) {
     cancelBackground();
     clearTimeout(searchTimer);
     clearToast();
+    const sharing = ["compose", "edit", "preview"].includes(top()?.name);
     pages.length = 0;
     sheet.close();
     panel.replaceChildren();
     host.classList.remove("typing");
     focus(opener, shell);
-    if (active() && self()) friends.wake();
+    if (active() && self()) {
+      // Closing a share preview leaves the feed unchanged. Keep the original
+      // refresh deadline, including an immediate catch-up after a long edit.
+      const remaining = lastFeedRead + feedInterval() - Date.now();
+      if (sharing && remaining > 0) friends.next(true, remaining);
+      else friends.wake();
+    }
   }
   function pop() {
     if (!sheet.open) return false;
