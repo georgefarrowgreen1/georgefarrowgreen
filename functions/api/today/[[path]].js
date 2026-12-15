@@ -1,3 +1,4 @@
+import { routineTick } from "../../_hive-routines.js";
 // InFlite Today's turn for the site's scheduler (workers/ticker, every 5 minutes, with its secret): the morning
 // notifications that are due (functions/_todaymorning.js morningTick). At the site's own address only, as the other
 // apps' scheduled turns are (not under /api/account, whose API answers only at the account's own); and at localhost for
@@ -27,6 +28,7 @@ export async function onRequest(context) {
       morningTick(use,t),reminderTick(use,t).catch(e=>{console.error("reminder tick",e?.message);return {error:true}}),
       rideWatchTick(use,t).catch(()=>({errors:1})),
       wakeNotices(use,t).catch(()=>console.error("Notification reminder check failed.")),
+      routineTick(use,t).catch(()=>console.error("Hive routine check failed.")),
     ]);
     if (rides.errors) console.error("Hive ride watch could not complete a check.");
     return json({...morning,reminders,rides});

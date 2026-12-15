@@ -54,7 +54,7 @@ function alternative(watch, preview, now) {
   return candidates.find(option => option.automatic) || candidates[0] || null;
 }
 
-async function recipients(env, owner, now) {
+export async function recipients(env, owner, now) {
   const db = await tddb(env), D = db.withSession ? db.withSession("first-primary") : db;
   const user = await D.prepare(`SELECT u.notify_prefs FROM pg_users u JOIN td_prefs p ON p.user_id=u.id
     WHERE u.id=? AND u.delete_at IS NULL AND p.push_on=1 AND p.push_every=1`).bind(owner).first();

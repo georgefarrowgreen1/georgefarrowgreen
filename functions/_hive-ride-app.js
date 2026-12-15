@@ -1,3 +1,4 @@
+import { routines } from "./_hive-routines.js";
 import { body, json, signedIn } from './_accountapi.js';
 import { hiveOwner } from './_hive-service.js';
 import { hiveRideLimitKey } from './_hive-compat.js';
@@ -89,6 +90,7 @@ function handle(action) {
     }
     if (action === 'read') return privateResponse(json({watch: await readRideWatch(env, owner)}));
     const input = await body(request, 4096);
+    if (action === "routines") return privateResponse(json(await routines(env, owner, input)));
     if (action === 'preview' || action === 'confirm') {
       await pace(env, hiveRideLimitKey(owner, 'forecast'), 40, 3600000);
       return privateResponse(json(await (action === 'preview' ? previewRide : confirmRide)(env, owner, input)));
@@ -106,6 +108,7 @@ function handle(action) {
 }
 
 export const HIVE_RIDE_ROUTES = {
+  "POST today/hive-routines": handle("routines"),
   'GET today/hive-ride/performance': handle('performance'),
   'GET today/hive-ride': handle('read'),
   'POST today/hive-ride/preview': handle('preview'),
