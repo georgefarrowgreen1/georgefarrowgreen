@@ -1,5 +1,5 @@
 // A single 28-day summary for the journal on phones, desktops and workspace panes.
-import { U, distNum, dur, h, height, hm, dayShort, timeOf, icon, svg, trainingWeeks, youTabs, dist, sportIcon, dateShort } from "./ui.js";
+import { U, distNum, dur, h, height, hm, dayShort, timeOf, icon, svg, trainingWeeks, watchFriends, youTabs, dist, sportIcon, dateShort } from "./ui.js";
 import { addDays } from "./workouts.js";
 
 const dateLabel = day => new Date(day).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
@@ -215,18 +215,47 @@ export function athletePanel(page,o) {
   if(page==="gallery")panel.append(photos,end);
   const scope=new AbortController();
   const live=()=>!scope.signal.aborted&&panel.isConnected&&o.state.me?.id===owner;
-  const load=async after=>{
+  let counts, busy=false, request=0;
+  const friends=watchFriends(owner,scope.signal,()=>{
+    if(!live())return;
+    if(busy)return friends.wake();
+    load(undefined,true);
+  });
+  const load=async (after,quiet=false)=>{
+    const id=++request;
+    busy=true;
+    friends.pause();
     try {
       const res=await fetch("/api/fitness/social",{method:"POST",credentials:"same-origin",cache:"no-store",
-        headers:{"Content-Type":"application/json"},body:JSON.stringify({op:"athlete",owner,after,gallery:page==="gallery"}),
+        headers:{"Content-Type":"application/json"},body:JSON.stringify({op:"athlete",owner,after,gallery:!quiet&&page==="gallery"}),
         signal:AbortSignal.any([scope.signal,AbortSignal.timeout(12000)])});
+      if((res.status===401||res.status===409)&&live()&&id===request) {
+        profileUrl=null;
+        panel.querySelector("dialog")?.close();
+        photos.replaceChildren();
+        follows.replaceChildren();
+        end.textContent="Reopen Fitness to refresh your account.";
+        scope.abort();
+        return;
+      }
       if(!res.ok)throw Error();
       const data=await res.json();
-      if(!live())return;
-      if (data.member && /^[a-f0-9]{32}$/.test(data.profile)) profileUrl = new URL("#feed=profile-"+data.profile,location.origin+location.pathname).href;
-      if(data.member)follows.replaceChildren(button(data.followers+(data.followers===1?" follower":" followers"),()=>o.social({people:true})),button(data.following+" following",()=>o.social({people:true})));
-      else follows.replaceChildren(button("Find friends",()=>o.social({search:true})));
-      if(page!=="gallery")return;
+      if(!live()||id!==request)return;
+      const key=[data.profile,data.followers,data.following].join("|");
+      if(key!==counts) {
+        counts=key;
+        profileUrl=data.member&&/^[a-f0-9]{32}$/.test(data.profile)?new URL("#feed=profile-"+data.profile,location.origin+location.pathname).href:null;
+        const i=[...follows.children].indexOf(document.activeElement);
+        if(data.member)follows.replaceChildren(button(data.followers+(data.followers===1?" follower":" followers"),()=>o.social({people:true})),button(data.following+" following",()=>o.social({people:true})));
+        else follows.replaceChildren(button("Find friends",()=>o.social({search:true})));
+        follows.children[i]?.focus({preventScroll:true});
+      }
+      if(data.member)friends.next(true,30000);
+      else {
+        panel.querySelector("dialog")?.close();
+        photos.replaceChildren();
+      }
+      if((quiet&&data.member)||page!=="gallery")return;
       for(const item of data.photos||[]) {
         const src="/api/fitness/social/photo?id="+encodeURIComponent(item.id)+"&v="+item.version;
         const tile=button(h("img",{alt:item.title,src,loading:"lazy",decoding:"async"}),()=>{
@@ -243,10 +272,12 @@ export function athletePanel(page,o) {
       if(!photos.childElementCount)end.append(icon("gallery",34),h("h2",{text:"Your activity photos"}),button("Add a photo to an activity",()=>o.social({compose:true}),".fa-pill"));
       else if(data.more)end.append(button("Load more photos",()=>{end.textContent="Loading…";load(data.photos.at(-1).id);},".fa-pill"));
     }catch{
-      if (!live()) return;
+      if (!live()||id!==request) return;
+      friends.next(false,30000);
+      if(quiet)return;
       if (page==="gallery") end.replaceChildren("Gallery unavailable. ",button("Retry",()=>load(after),".fa-pill"));
       else follows.replaceChildren(button("Retry loading friends",()=>load()));
-    }
+    } finally { if(id===request)busy=false; }
   };
   load();
   return {

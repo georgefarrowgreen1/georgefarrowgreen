@@ -1182,6 +1182,16 @@ is on the account's own page, as every app on the site signs in (`#signin=fitnes
 `functions/_handback.js`, `POST /api/fitness/handback`); signed in anywhere on the site in that browser, it's signed in
 already. Fitness never holds the sign-in itself: the site's cookie goes with each of its requests to its own API.
 
+**Fitness +** is optional. Activities start private. The standalone app and InFlite use the same feed,
+ordered by activity start. While the feed is visible it normally checks for changes every 20 seconds and
+when you come back online. If you're reading further down, the new activities button takes you back to the
+top. Open comments check every 12 seconds and keep your draft through a connection drop. Checks pause in
+hidden tabs and slow down on data saver or after a failed request.
+
+Each check uses the signed-in account’s current permissions. `functions/_fit-social.js` returns a revision
+for the visible data so unchanged checks can return a short acknowledgement. Tabs for the same account
+can signal a change to each other without broadcasting any activities or messages.
+
 **Kept with your account** (`functions/_fitness.js`, `functions/api/fitness/[[path]].js`, answered only at Fitness's
 own address and only signed in), so it's the same on every phone and computer you sign in on:
 

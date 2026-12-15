@@ -88,6 +88,7 @@ async function exercise(engine, hub, width, theme) {
   await ctx.route(base + "/api/session", (r) =>
     r.fulfill({ json: { signedIn: true, user: { id: b, name: "Alex Jones" } } }),
   );
+  let interruptThread = false;
   await ctx.route(base + "/api/fitness/social**", async (r) => {
     try {
       if (r.request().method() === "GET") {
@@ -99,6 +100,10 @@ async function exercise(engine, hub, width, theme) {
       }
       const { op, ...body } = r.request().postDataJSON();
       assert.equal(body.owner, b);
+      if (interruptThread && op==="thread") {
+        interruptThread=false;
+        return await r.fulfill({status:408,json:{error:"Timeout"}});
+      }
       await r.fulfill({ json: await run(b, op, body) });
     } catch (err) {
       errors.push(String(err));
@@ -111,6 +116,9 @@ async function exercise(engine, hub, width, theme) {
     await r.fulfill({ json:{places:[{label:"Norwich, Norfolk",point:[1.29,52.63]}]} });
   });
   const p = await ctx.newPage();
+  const wake = () => p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const nextRead = () => p.waitForResponse(res =>
+    res.url() === base + "/api/fitness/social" && res.request().postDataJSON()?.op === "read");
   p.setDefaultTimeout(12000);
   await p.addInitScript(()=>Object.defineProperty(navigator,"share",{value:async data=>{window.shared=data;}}));
   p.on("pageerror", (err) => errors.push(err.stack || err.message));
@@ -216,6 +224,8 @@ async function exercise(engine, hub, width, theme) {
     await click("follow " + maya);
     const alex = (await run(b)).me.id;
     await run(a, "approve", { id: alex });
+    await wake();
+    await p.locator("dialog#sheet").getByText("Unfollow",{exact:true}).waitFor();
     await click("close");
     await primary(3);
     await shot("clubs");
@@ -280,6 +290,11 @@ async function exercise(engine, hub, width, theme) {
     const photo = p.locator(".fa-pictures img").first();
     await photo.waitFor();
     await photo.evaluate(e => e.decode());
+    await run(a,"follow",{id:alex});
+    await run(b,"approve",{id:maya});
+    await wake();
+    await p.locator(".fa-follow").getByText("1 follower",{exact:true}).waitFor();
+    assert.equal(await p.locator(".fa-pictures img").count(),1);
     await noOverflow();
     await shot("gallery");
     await p.getByRole("button",{name:"Share profile"}).first().click();
@@ -312,6 +327,33 @@ async function exercise(engine, hub, width, theme) {
     await p.locator("[data-context].refreshing").waitFor({state:"detached"});
     await click("clearFeed");
     await feed.locator('[data-post="' + own.id + '"]').waitFor();
+    // The second account changes the feed. No click on Refresh, no
+    // replacement of unchanged media or loss of a partially written reply.
+    const card = feed.locator('[data-post="' + post + '"]');
+    await card.evaluate(node=>window.oldCard=node);
+    await run(a,"heart",{id:post,on:true});
+    if (engine !== chromium || !hub) await wake();
+    await card.locator('[aria-label="Remove cheer · 2"]').waitFor({timeout:26000});
+    assert.equal(await card.evaluate(node=>window.oldCard===node),true);
+    const same=nextRead();
+    await wake();
+    assert.deepEqual(await (await same).json(),{unchanged:true});
+    await click("comments " + post);
+    await p.locator("#replyBox").fill("Still writing");
+    await run(a,"send",{id:post,message:"c".repeat(32),body:"Great ride today!"});
+    await wake();
+    await p.locator(".thread").getByText("Great ride today!").waitFor();
+    if (engine===chromium && hub) {
+      interruptThread=true;
+      await wake();
+      await p.getByText("Reconnecting…",{exact:true}).waitFor();
+      assert.equal(await p.locator(".thread").getByText("Great ride today!").count(),1);
+      await p.evaluate(()=>window.dispatchEvent(new Event("online")));
+      await p.getByText("Reconnecting…",{exact:true}).waitFor({state:"hidden"});
+    }
+    assert.equal(await p.locator("#replyBox").inputValue(),"Still writing");
+    await click("close");
+    await card.locator('[aria-label^="1 comment on"]').waitFor();
     await click("more " + own.id);
     await click("onlyMe " + own.id);
     assert.equal(await feed.locator('[data-post="' + own.id + '"]').count(), 0);
@@ -382,6 +424,23 @@ async function exercise(engine, hub, width, theme) {
       assert.equal(await feed.locator("article[data-post]").count(), 41);
       assert.equal(await action.getAttribute("aria-pressed"), "false");
       assert(Math.abs((await action.boundingBox()).y - before) < 2);
+      const fresh = "d".repeat(32);
+      sql.prepare("INSERT INTO fx_acts(user_id,id,start,sport,name,type,size,sum,added) VALUES(?,?,?,?,?,?,?,?,?)")
+        .run(a,fresh,Date.now()-1000,"ride","Sunset", "fit",10,"{}",2);
+      await run(a,"post",{activity:fresh,title:"Sunset",scope:"friends",caption:"",plot:false});
+      await wake();
+      const badge=p.locator('[data-do="newPosts"]');
+      await badge.waitFor();
+      assert.match(await badge.innerText(),/1 new activity/);
+      assert.equal(await feed.locator("article[data-post]").count(),42);
+      assert(Math.abs((await action.boundingBox()).y - before) < 2, "Keep the older ride in place");
+      await badge.click();
+      await badge.waitFor({state:"detached"});
+      const shared = (await run(a,"read",{home:true})).posts.find(x=>x.activity===fresh);
+      await run(a,"onlyMe",{id:shared.id});
+      await wake();
+      await feed.locator('[data-post="'+shared.id+'"]').waitFor({state:"detached"});
+      assert.equal(await feed.locator("article[data-post]").count(),41);
     }
     await noOverflow();
     assert.deepEqual(errors, []);

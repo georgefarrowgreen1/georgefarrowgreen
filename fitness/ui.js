@@ -179,3 +179,37 @@ export function trainingWeeks(activities, now=new Date(), count=12) {
   while(active.has(recent-streak))streak++;
   return {weeks,days,streak};
 }
+
+// A wake-up carries no account data. Each visible view still reads its own
+// authorised snapshot. Only arm the next check after the previous one settles.
+export function watchFriends(owner, signal, check) {
+  let timer, channel, urgent=false, failures=0;
+  const pause=()=>{clearTimeout(timer);urgent=false;};
+  const schedule=(ms,waking=false)=>{
+    // A foreground event can arrive during a read. Its short follow-up must
+    // survive the older response scheduling its normal periodic check.
+    if(urgent&&!waking)return;
+    pause();
+    if(signal.aborted||document.hidden||navigator.onLine===false)return;
+    urgent=waking;
+    timer=setTimeout(()=>{urgent=false;check();},ms);
+  };
+  const wake=()=>schedule(250,true);
+  for(const type of ["online","pageshow","focus"]) globalThis.addEventListener(type,wake,{signal});
+  for(const type of ["offline","pagehide"]) globalThis.addEventListener(type,pause,{signal});
+  document.addEventListener("visibilitychange",wake,{signal});
+  try {
+    channel=new BroadcastChannel("fitness-friends-"+owner);
+    channel.onmessage=wake;
+  } catch { /* Unavailable in some private browsers. */ }
+  signal.addEventListener("abort",()=>{pause();channel?.close();},{once:true});
+  return {
+    pause,wake,
+    announce(){ if(!signal.aborted) channel?.postMessage(null); },
+    next(ok,interval=20000) {
+      failures=ok?0:Math.min(4,failures+1);
+      const normal=navigator.connection?.saveData?Math.max(interval,60000):interval;
+      schedule(Math.min(120000,normal*2**failures));
+    }
+  };
+}

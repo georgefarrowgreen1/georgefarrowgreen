@@ -1,5 +1,5 @@
 // Shared online view. Static icons are local. Every dynamic value is escaped by html().
-import { trainingWeeks } from "./ui.js";
+import { trainingWeeks, watchFriends } from "./ui.js";
 
 const glyphs = {
   flame:'<path fill="currentColor" d="M12 22a8 8 0 0 1-8-8c0-3.4 2-5 3-7 0 2.2 1 3.6 2.5 4 2-2.7 3.2-5 2-9 5 2.6 8.5 7.8 8.5 12a8 8 0 0 1-8 8Z"/>',
@@ -277,11 +277,11 @@ export function mountSocial(el, opts) {
     kind = "ride",
     shown = false,
     loading = false,
+    background = false,
     working = false,
     dead = false;
   let timer,
     undo,
-    poll,
     searchTimer,
     opener,
     requestId = 0,
@@ -319,7 +319,7 @@ export function mountSocial(el, opts) {
       ?.focus({ preventScroll: true });
   const scroll = () => {
     for (let p = el.parentElement; p; p = p.parentElement)
-      if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.clientHeight) return p;
+      if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.clientHeight && p.scrollHeight > p.clientHeight) return p;
     return doc.scrollingElement;
   };
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -347,7 +347,7 @@ export function mountSocial(el, opts) {
         destroy();
         throw Error("Reopen Fitness to refresh your account.");
       }
-      if (!res.ok || !json) throw Error(json?.error || "Fitness + couldn’t load. Try again.");
+      if (!res.ok || !json) throw Object.assign(Error(json?.error || "Fitness + couldn’t load. Try again."), { status: res.status });
       for (const group of [json.clubs, json.events]) {
         for (const item of group || []) {
           item.mine = !!item.mine;
@@ -410,7 +410,7 @@ export function mountSocial(el, opts) {
     const label = { ride:"Ride", run:"Run", swim:"Swim", walk:"Walk", row:"Row", strength:"Strength" }[p.sport] || "Activity";
     const canPost = p.sport === "ride" || p.sport === "run";
     const action = "recording " + p.activity;
-    return html`<article class="post card personalRide" data-recording="${p.activity}">
+    return html`<article class="post card personalRide" data-slot="${p.slot}" data-recording="${p.activity}">
       <div class="posttop"><div class="author">${person(author)}
         <span class="by"><span class="postName"><b>${author.name}</b><span class="activityTime">${when(p.recorded)}</span></span>
           <small>${icon(canPost ? p.sport : "activities", 16)}${label}${!data.offline && html`<i></i><span class="privateLabel">${icon("lock", 13)}Only you</span>`}</small>
@@ -439,7 +439,7 @@ export function mountSocial(el, opts) {
       ? trace(p.shape)
       : photo &&
         html`<img class="cover" loading="lazy" alt="Activity photo" src="${photo}">${trace(p.shape, true)}`;
-    return html`<article class="post card" data-post="${p.id}">
+    return html`<article class="post card" data-slot="${p.slot}" data-post="${p.id}">
       <div class="posttop">${preview ? html`<div class="author">${by}</div>` : [button("profile " + p.author.id, by, "author"), round("more " + p.id, "more", "Options for " + p.title, "dots")]}</div>
       <div class="postintro"><h2>${p.title}</h2></div>${p.caption && html`<p class="captionText">${p.caption}</p>`}
       ${stats(p)}
@@ -453,7 +453,7 @@ export function mountSocial(el, opts) {
   }
   const postActions = (p) => html`
     ${button("heart " + p.id, [icon("heart", 21), p.likes], "action cheer " + (p.liked ? "on" : ""), (p.liked ? "Remove cheer" : "Cheer") + " · " + p.likes, html`aria-pressed="${String(p.liked)}"`)}
-    ${button("comments " + p.id, [icon("comment"), p.comments], "action", p.comments + " comments on " + p.title)}<span class="grow"></span>
+    ${button("comments " + p.id, [icon("comment"), p.comments], "action", p.comments + (p.comments === 1 ? " comment on " : " comments on ") + p.title)}<span class="grow"></span>
     ${p.activity && p.author.id === self().id
       ? button("recording " + p.activity, [icon("activities", 19), "View activity"], "action")
       : p.shape ? saveButton(p) : button("detail " + p.id, [icon("eye", 18), "Details"], "action")}`;
@@ -616,7 +616,7 @@ export function mountSocial(el, opts) {
       ${joined && tab !== "clubs" && challengeCard(joined)}
       ${suggestion.length > 0 && html`<section class="card suggestions">${line(html`<h3>People to follow</h3>`, simple("search", "See all"))}${suggestion.map(profileRow)}</section>`}
       <section class="card suggestions">${row("saved", "save", "Saved routes")}${row("profile " + self().id, "user", "Your profile")}</section></aside>`;
-    return html`${tools}<div class="columns"><section class="timeline">${tabs()}<div class="feed" ${tab === "feed" && html`role="region" aria-label="Activity feed"`}>${content}</div></section>${rail}</div>`;
+    return html`${tools}<div class="columns"><section class="timeline">${tabs()}${tab === "feed" && html`<div id="updates" role="status"></div>`}<div class="feed" ${tab === "feed" && html`role="region" aria-label="Activity feed"`}>${content}</div></section>${rail}</div>`;
   }
 
   const book = new Map(),
@@ -665,7 +665,77 @@ export function mountSocial(el, opts) {
       }));
     return { me:null, posts, offline:true };
   }
-  function draw() {
+  const unseen = new Set();
+  function updateBadge() {
+    const bar = $("#updates");
+    if (!bar) return;
+    const n = unseen.size;
+    if (n && scroll().scrollTop < 80) unseen.clear();
+    const label = unseen.size ? "↑ " + n + (n === 1 ? " new activity" : " new activities") : "";
+    if (bar.textContent !== label) paint(bar, label && button("newPosts", label, "primary"));
+  }
+  doc.addEventListener("scroll", () => {
+    if (unseen.size && active() && tab === "feed") updateBadge();
+  }, { capture:true, passive:true, signal:stop.signal });
+
+  // Reconcile in place. Inserting an activity must not reload photos, reset
+  // the route/photo switch or move the card someone is currently reading.
+  function reconcile(content) {
+    const template = doc.createElement("template");
+    paint(template, content);
+    const list = shell.querySelector(".feed"), scroller = scroll();
+    const old = new Map([...list.querySelectorAll("[data-slot]")].map(node => [node.dataset.slot, node]));
+    const anchors = [];
+    if (scroller.scrollTop >= 80) {
+      const edge = (scroller === doc.scrollingElement ? 0 : scroller.getBoundingClientRect().top)
+        + (parseFloat(getComputedStyle($("#updates")).top) || 0);
+      for (const node of old.values()) {
+        const rect = node.getBoundingClientRect();
+        if (rect.bottom > edge) anchors.push([node.dataset.slot,rect.top]);
+        if (rect.top > innerHeight) break;
+      }
+    }
+    for (const selector of [".top", ".streak", ".rail"]) {
+      const node = shell.querySelector(selector), next = template.content.querySelector(selector);
+      if (!node.isEqualNode(next)) node.replaceWith(next);
+    }
+    for (const node of [...list.children]) if (!old.has(node.dataset.slot)) node.remove();
+    const fresh = new Map();
+    let cursor = list.firstElementChild, leading = anchors.length > 0;
+    for (const next of [...template.content.querySelector(".feed").children]) {
+      const slot = next.dataset.slot;
+      let node = old.get(slot);
+      if (node) {
+        if (anchors.some(([id]) => id === slot)) leading = false;
+        const actions = node.querySelector(".actions"), changed = next.querySelector(".actions");
+        if (actions && changed && !actions.isEqualNode(changed)) actions.replaceWith(changed.cloneNode(true));
+        if (!node.isEqualNode(next)) {
+          node.replaceWith(next);
+          if (cursor === node) cursor = next;
+          node = next;
+        }
+      } else {
+        if (leading && slot) unseen.add(slot);
+        node = next;
+      }
+      if (slot) fresh.set(slot,node);
+      if (node !== cursor) list.insertBefore(node,cursor);
+      cursor = node.nextElementSibling;
+    }
+    while (cursor) {
+      const next = cursor.nextElementSibling;
+      cursor.remove();
+      cursor = next;
+    }
+    for (const slot of unseen) if (!fresh.has(slot)) unseen.delete(slot);
+    for (const [slot,y] of anchors) {
+      const node = fresh.get(slot);
+      if (!node) continue;
+      scroller.scrollTop += node.getBoundingClientRect().top - y;
+      break;
+    }
+  }
+  function draw(sync = false) {
     if (!active()) return;
     if (!data) {
       paint(
@@ -676,20 +746,73 @@ export function mountSocial(el, opts) {
       );
       return;
     }
-    const key = root.activeElement?.dataset?.do;
-    paint(shell, data.me ? dashboard() : privateFeed());
-    if (!sheet.open && key) focus(key, shell);
+    const focused = root.activeElement, key = focused?.dataset?.do;
+    const content = data.me ? dashboard() : privateFeed();
+    if (sync && data.me && tab === "feed" && $("#updates")) reconcile(content);
+    else paint(shell, content);
+    updateBadge();
+    if (!sheet.open && key && !focused.isConnected) focus(key, shell);
   }
-  async function refresh(force = false, query = feed) {
+  const friendProfile = v => v?.name === "profile" && v.id !== self()?.id;
+  const friends = watchFriends(opts.owner, stop.signal, () => {
+    if (!active()) return;
+    if (loading || working || paging || top()?.reading) return friends.wake();
+    if (friendProfile(top())) return hydrate(top(), false, true);
+    if (sheet.open && !["followers","notifications","profile"].includes(top()?.name)) {
+      if ($(".thread")) loadMessages(top());
+      return;
+    }
+    refresh(false, feed, true);
+  });
+  function cancelBackground() {
+    if (!background) return;
+    fetchId++;
+    background = loading = false;
+  }
+  async function refresh(force = false, query = feed, quiet = false) {
     if (!active() || (loading && !force)) return;
-    const id = ++fetchId;
-    lastActivity = activityStamp();
+    const id = ++fetchId, view = top(), stamp = activityStamp();
+    const sync = query === feed && !!data?.me;
+    const size = sync ? data.posts.length : 0;
+    const current = () => active() && fetchId === id && (!quiet || (view === top() && !doc.hidden));
+    let failed = false;
+    friends.pause();
     loading = true;
-    host.classList.add("refreshing");
+    background = quiet;
+    if (!quiet) host.classList.add("refreshing");
     error = "";
     try {
-      const result = await api("read", { ...query, home:true });
-      if (!active() || fetchId !== id) return;
+      const result = await api("read", {
+        ...query, home:true, watch:true, loaded:size,
+        revision:sync && stamp === lastActivity && !pending ? data.revision : undefined,
+      });
+      if (!current()) return;
+      if (result.unchanged) return true;
+      // Re-check the loaded window, including its tail if new posts displaced
+      // the last visible activities. Never append unverified cached posts.
+      if (result.me && size && result.more) {
+        const tail = data.posts.at(-1).slot;
+        const known = new Set(result.posts.map(p => p.slot));
+        const reading = tab === "feed" && scroll().scrollTop >= 80;
+        while (result.more && (result.posts.length < size ||
+            (reading && result.posts.length === size && !known.has(tail)))) {
+          const page = await api("feed", { ...query, home:true, after:result.posts.at(-1).slot });
+          if (!current()) return;
+          const extra = page.posts.filter(p => !known.has(p.slot));
+          if (!extra.length) break;
+          // Keep through the previous last card, without growing the feed
+          // by an entire page each time a single friend posts.
+          const end = extra.findIndex(p => p.slot === tail);
+          const count = end < 0 ? Math.max(0, size - result.posts.length) : end + 1;
+          const added = extra.slice(0,count);
+          for (const p of added) known.add(p.slot);
+          result.posts.push(...added);
+          result.more = page.more || added.length < extra.length;
+          delete result.revision;
+          if (added.length < extra.length || end >= 0) break;
+        }
+      }
+      lastActivity = stamp;
       if (!result.me) {
         close();
         clearData();
@@ -701,13 +824,15 @@ export function mountSocial(el, opts) {
         people.clear();
         community.clear();
       }
+      if (!sync || !result.me) unseen.clear();
       data = result.posts ? result : localFeed();
       if (result.me) {
         feed = query;
         index(data);
         people.set(self().id, self());
       }
-      draw();
+      draw(sync);
+      if (quiet && view && view === top()) show(true);
       ready = true;
       if (pending && !sheet.open) {
         const request = pending;
@@ -718,16 +843,18 @@ export function mountSocial(el, opts) {
       return true;
     } catch (e) {
       if (!active() || fetchId !== id) return;
+      failed = true;
       error = e.message;
       if (!data || data.offline) {
         data = localFeed();
         draw();
-      } else toast("Refresh failed. Try again.");
+      } else if (!quiet) toast("Refresh failed. Try again.");
       return false;
     } finally {
       if (fetchId === id) {
-        loading = false;
+        loading = background = false;
         host.classList.remove("refreshing");
+        if (active() && (failed || self())) friends.next(!failed, data?.posts?.length > 160 ? 60000 : 20000);
       }
     }
   }
@@ -753,7 +880,9 @@ export function mountSocial(el, opts) {
     }
   }
   async function loadEarlier() {
-    if (loading || paging || !data.more) return;
+    if (paging || !data.more) return;
+    cancelBackground();
+    if (loading) return;
     const current = data;
     const id = fetchId;
     const btn = $('[data-do="morePosts"]');
@@ -766,9 +895,11 @@ export function mountSocial(el, opts) {
       const known = new Set(data.posts.map((p) => p.slot));
       data.posts.push(...result.posts.filter((x) => !known.has(x.slot)));
       data.more = result.more;
-      draw();
+      delete data.revision;
+      draw(!!self());
     } finally {
       paging = false;
+      if (active() && self()) friends.next(true);
       if (btn) btn.textContent = "Load earlier activities";
     }
   }
@@ -1396,21 +1527,23 @@ export function mountSocial(el, opts) {
   }
   function visit(name, id = "", extra = {}) {
     if (!active()) return;
+    cancelBackground();
     if (!sheet.open) opener = root.activeElement?.dataset?.do;
     if (top()) {
       top().scroll = $(".scroll").scrollTop;
       top().focus = root.activeElement?.dataset?.do;
     }
     clearToast();
-    clearInterval(poll);
+    friends.pause();
     const v = { name, id, ...extra };
     pages.push(v);
     show();
     hydrate(v);
+    if (["followers","notifications","profile"].includes(name) && !friendProfile(v)) friends.wake();
   }
   function close() {
     if (!sheet.open) return;
-    clearInterval(poll);
+    cancelBackground();
     clearTimeout(searchTimer);
     clearToast();
     pages.length = 0;
@@ -1418,38 +1551,54 @@ export function mountSocial(el, opts) {
     panel.replaceChildren();
     host.classList.remove("typing");
     focus(opener, shell);
+    if (active() && self()) friends.wake();
   }
   function pop() {
     if (!sheet.open) return false;
     if (pages.length === 1) close();
     else {
-      clearInterval(poll);
+      cancelBackground();
       clearToast();
       pages.pop();
       show();
       hydrate(top());
+      if (!$(".thread") && !friendProfile(top())) friends.wake();
     }
     return true;
   }
   async function loadMessages(v, move = false) {
     if (doc.hidden || !active() || top() !== v) return;
+    if (v.reading && !move && !working) return;
     const seq = ++threadId;
+    v.reading = true;
+    friends.pause();
     try {
       const { messages } = await api("thread", { id: v.id, event: v.name === "chat" });
       if (seq !== threadId || !active() || top() !== v || !$(".thread")) return;
       const list = $(".scroll"),
         pinned = list.scrollHeight - list.scrollTop <= list.clientHeight + 40;
-      if (v.messages?.length !== messages.length || messages.some((x, i) => x.id !== v.messages?.[i]?.id)) {
+      if (v.readError && $(".problem").textContent === v.readError) $(".problem").hidden = true;
+      v.readError = null;
+      if (JSON.stringify(v.messages) !== JSON.stringify(messages)) {
         v.messages = messages;
         paint($(".thread"), threadBody(v));
       }
       if (move || pinned) list.scrollTop = list.scrollHeight;
+      friends.next(true,12000);
     } catch (e) {
-      if (top() === v && active()) {
-        clearInterval(poll);
-        if ($(".thread")) $(".thread").replaceChildren();
-        problem(e.message);
+      if (seq !== threadId || top() !== v || !active()) return;
+      if (e.status === 403 || e.status === 404) {
+        v.messages = null;
+        close();
+        toast(e.message);
+        return;
       }
+      // Leave the last conversation and unsent reply intact during a dropout.
+      v.readError = "Reconnecting…";
+      problem(v.readError);
+      friends.next(false,12000);
+    } finally {
+      if (seq === threadId) v.reading = false;
     }
   }
   async function search(v) {
@@ -1473,16 +1622,21 @@ export function mountSocial(el, opts) {
       if (top() === v && seq === requestId) problem(e.message);
     }
   }
-  async function hydrate(v, more = false) {
-    const current = () => active() && top() === v;
+  async function hydrate(v, more = false, quiet = false) {
+    const profile = friendProfile(v);
+    const request = ++requestId;
+    const current = () => active() && top() === v && request === requestId;
+    if (profile) {
+      v.reading = request;
+      friends.pause();
+    }
+    let failed = false;
     try {
       if (v.name === "search") {
         await search(v);
         return;
       }
       if (v.name === "chat" || v.name === "comments") {
-        clearInterval(poll);
-        poll = setInterval(() => loadMessages(v), 12000);
         await loadMessages(v, true);
         return;
       }
@@ -1517,11 +1671,23 @@ export function mountSocial(el, opts) {
         }
       }
       if (v.name === "profile" || v.name === "club") {
+        const loaded = quiet ? v.items?.length || 0 : 0;
         const result = await api("feed", {
           [v.name === "profile" ? "person" : "club"]: v.id,
+          ...(profile && !more ? {watch:true, loaded, revision:quiet ? v.revision : undefined} : {}),
           ...(more ? cursor(v.items?.at(-1)) : {}),
         });
+        if (!current() || result.unchanged) return;
+        while (result.more && result.posts.length < loaded) {
+          const page = await api("feed", {person:v.id,...cursor(result.posts.at(-1))});
+          if (!current()) return;
+          result.posts.push(...page.posts);
+          result.more = page.more;
+          delete result.revision;
+        }
         if (current()) {
+          if (profile && result.people?.length === 0) people.delete(v.id);
+          v.revision = result.revision;
           index(result);
           v.items = [...(more ? v.items || [] : []), ...result.posts];
           v.more = result.more;
@@ -1529,12 +1695,21 @@ export function mountSocial(el, opts) {
         }
       }
     } catch (e) {
-      if (current()) problem(e.message);
+      failed = true;
+      if (profile && current() && e.status === 403) close();
+      else if (current() && !quiet) problem(e.message);
+    } finally {
+      if (profile && v.reading === request) {
+        v.reading = null;
+        if (current()) friends.next(!failed);
+      }
     }
   }
 
   async function change(op, body = {}, done) {
     if (working) return;
+    cancelBackground();
+    if (friendProfile(top())) requestId++;
     working = true;
     opts.busy(true);
     host.toggleAttribute("aria-busy", true);
@@ -1542,6 +1717,8 @@ export function mountSocial(el, opts) {
     const v = top();
     try {
       const result = await api(op, body);
+      friends.announce();
+      if (data) delete data.revision;
       if (!active()) return;
       if (op === "heart" || (op === "save" && !body.event)) {
         updatePost(body.id, (post) => {
@@ -1593,6 +1770,7 @@ export function mountSocial(el, opts) {
       if (active() && v === top()) problem(e.message);
     } finally {
       working = false;
+      if (active() && self() && (!sheet.open || friendProfile(top()))) friends.next(true);
       opts.busy(false);
       host.removeAttribute("aria-busy");
       sizeReply();
@@ -1695,7 +1873,13 @@ export function mountSocial(el, opts) {
       kind = id || "going";
       return switchTab("events");
     }
-    if (op === "reloadFeed") return loading ? undefined : updateFeed(feed);
+    if (op === "reloadFeed") return !paging && (!loading || background) && refresh(true);
+    if (op === "newPosts") {
+      unseen.clear();
+      updateBadge();
+      scroll().scrollTop = 0;
+      return focus("filter", shell);
+    }
     if (op === "clearFeed") return updateFeed(allPosts);
     if (op === "applyFeed") return updateFeed(Object.fromEntries(new FormData($("#feedForm"))));
     if (op === "progress") return move("progress");
@@ -1711,7 +1895,7 @@ export function mountSocial(el, opts) {
       visit(op);
       self().seen = Date.now();
       draw();
-      return api("seen");
+      return api("seen").then(() => friends.announce());
     }
     if (op === "notices") return change(op, { on: !self().notices }, again);
     if (op === "swap") {
@@ -2024,15 +2208,6 @@ export function mountSocial(el, opts) {
       sheet.style.translate = "";
       if (type === "pointerup" && (d > 95 || (d > 38 && elapsed < 240))) close();
     });
-  listen(doc, "visibilitychange", () => {
-    if (active() && !doc.hidden && !working) {
-      if (!sheet.open) refresh();
-      else if ($(".thread")) loadMessages(top());
-    }
-  });
-  listen(globalThis, "online", () => {
-    if (active() && !working && !sheet.open) refresh();
-  });
   function resume() {
     if (!live()) return;
     if (opts.state?.socialRequest) {
@@ -2048,16 +2223,19 @@ export function mountSocial(el, opts) {
     theme();
     if (!ready || changed || first) draw();
     if (pending) refresh(true);
-    else if (first || !ready || (!working && !sheet.open && lastActivity !== activityStamp())) refresh();
+    else if (first || !ready || (!working && !sheet.open && lastActivity !== activityStamp())) refresh(false,feed,ready);
+    else if (changed) friends.wake();
   }
   function hide() {
     shown = false;
+    friends.pause();
+    unseen.clear();
     close();
     tab = "feed";
     clearToast();
     fetchId++;
     host.classList.remove("refreshing");
-    loading = false;
+    loading = background = false;
   }
   function destroy() {
     if (dead) return;
