@@ -39,6 +39,7 @@ export const fileOf = (path) => { const m = /^\/(\w+)\/(.+)$/.exec(path || ''); 
 const hiveEntry = fileOf('/hive/roof/module.js');
 const hiveBuild = hiveEntry && existsSync(hiveEntry) && /export const BUILD\s*=\s*"(\d+\.\d+\.\d+)"/.exec(readFileSync(hiveEntry,'utf8'));
 const [hiveMajor,hiveFeature,hivePatch] = hiveBuild ? hiveBuild[1].split('.').map(Number) : [0,0,0];
+export const hasRoutines = hiveMajor >= 7;
 export const hasRideWatch = hiveMajor > 2 || hiveMajor === 2 && (hiveFeature > 7 || hiveFeature === 7 && hivePatch >= 1);
 export const hasFollowThrough = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 8;
 export const hasUnifiedHive = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 9;

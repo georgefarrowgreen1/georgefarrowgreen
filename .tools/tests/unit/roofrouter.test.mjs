@@ -9,7 +9,7 @@
 // roof map, and skip (/chats/in/…, any /chats/ address with ?engine): with the IFL beside from before stage 3, skipped.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ROOF, roofSkip, hasRideWatch, hasFollowThrough, hasUnifiedHive, LEGACY_HIVE_APP } from './fixtures/roof.mjs';
+import { ROOF, roofSkip, hasRoutines, hasRideWatch, hasFollowThrough, hasUnifiedHive, LEGACY_HIVE_APP } from './fixtures/roof.mjs';
 
 const R = roofSkip ? null : await import(new URL('router.js', ROOF));
 const skip = roofSkip;
@@ -203,6 +203,7 @@ test('native Hive: the complete descriptor, sections and retained object routes 
     app: 'hive', name: 'Hive', icon: '/hive.svg', path: '/hive/', entry: '/hive/roof/module.js', connector: '/hive/roof/connector.js',
     css: ['/hive/assets/style.css'], sections: [['conversations', 'Conversations'], ...(hasUnifiedHive ? [] : [['tasks', 'Tasks'], ['environments', 'Environments'], ['briefs', 'Briefs'], ['settings', 'Settings']])],
     aliases: { new: 'conversations', ...(hasRunLinks ? { runs: 'conversations' } : {}), ...(hasRideWatch ? { 'ride-watch': 'conversations' } : {}), ...(hasFollowThrough ? { 'follow-through': hasUnifiedHive ? 'conversations' : 'briefs' } : {}),
+      ...(hasRoutines ? Object.fromEntries(['morning','inbox','training','markets','race'].map(name=>['routine-'+name,'conversations'])) : {}),
       ...(hasUnifiedHive ? { tasks: 'conversations', environments: 'conversations', briefs: 'conversations', settings: 'conversations' } : {}) },
     stay: ['conversations', 'tasks', 'briefs', ...(hasRunLinks ? ['runs'] : []), ...(hasUnifiedHive ? ['environments','settings'] : [])],
   });
