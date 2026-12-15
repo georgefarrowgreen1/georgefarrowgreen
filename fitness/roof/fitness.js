@@ -435,6 +435,8 @@ export async function mount(root, fw) {
       if (current()) return panel.openPreferences({...ctx,fw:host},current,page);
     },
     workspace: startWorkspace,
+    // The shell remembers top-level sections. Progress is the landing view of You.
+    resumeRoute: () => shown === "progress" ? "/fitness/#you" : null,
     async show(route) {
       if (!live()) return;
       startWorkspace();

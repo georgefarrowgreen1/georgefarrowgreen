@@ -1,5 +1,4 @@
 {
- "fitness/alpine-desktop.js": "b6d82beff4d84ffb0a0b410de85d527681f778f6fac30c9385f4268bd88f2875",
  "404.js": "4c1880d5f7a695c5efbc36c0134fb1ff8faff9fc10212c6bef6806a12433f4b2",
  "account/admin.js": "92ff8e8e445cb01b67bcb24371b2746ac4cceb6f1a17e908dd4574d1c2969155",
  "account/app.js": "4ed4a369b153698f527cb4e8caf7c975b63f4f6bbf861fd80cb00f2311a3b54f",
@@ -21,6 +20,7 @@
  "fitness/activities.js": "6102ac3d9f18dc90cd65a8fbb3ba61e1eee800ddd891600c85a575b9267e706a",
  "fitness/activity-overview.js": "000271788357aeea8dab7ee11689edf2e963040d3cfdb8a52b83533ccc6dfeb6",
  "fitness/alpine-course.js": "271dee68191bbc2d8632d0fcff86f86dae17b2c99f8bb3a8c59bf863c6581497",
+ "fitness/alpine-desktop.js": "b6d82beff4d84ffb0a0b410de85d527681f778f6fac30c9385f4268bd88f2875",
  "fitness/alpine-land.js": "317291bf5f96a9c94779b294500c96b4c43556480910890904fbec2793a22eb3",
  "fitness/alpine-light.js": "a32a1630c3851e8669a3679171a9cbbec917d5c5f460076f7444cd45c0e9a926",
  "fitness/alpine-scene.js": "dc2cbc53de63dae3b0f2bd01e7972f56a8420d4ee76dc7200ddc8b03e868f5c2",
@@ -55,7 +55,7 @@
  "fitness/roof/connector.js": "8675cb6e1b0aa4f538863ea4959e9649e56067e86ed20383e54b322b4ae1387a",
  "fitness/roof/core.js": "f294bd824267db128385ca82cc24e45cea914c4fc0f75e938cf719172e0415a5",
  "fitness/roof/fitness.css": "131a46b8449ddf1ec912d63be9b6e013520f7a7a6dc92a560f6cab60ff745b59",
- "fitness/roof/fitness.js": "e97c393f5e610142d1b12633e891a813a1d049f9c0a75405f245df7af1f435b2",
+ "fitness/roof/fitness.js": "05dffdb32687814c4b56900d7549431a6a535fb0eee34896c890cf7663b708dd",
  "fitness/roof/fxcalc.js": "7bc88008317132259c56ac55199f7b91c30a460e188d780e3052c8cf6a13f98a",
  "fitness/roof/fxsettings.js": "b68b475655d889c7f605994808d77a4a04f8bfe6d3ccf921bda0e6f6f9da5d6a",
  "fitness/roof/fxui.js": "bf6712278045e4c9f5461f7d15410b0a33424245040e378c36fc83f168be2e0c",
