@@ -46,7 +46,7 @@ else
   xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O -module-name Astra \
     -target arm64-apple-macosx14.0 Sources/Astra/*.swift -o "$contents/MacOS/Astra"
 fi
-plutil -replace CFBundleVersion -string "${ASTRA_BUILD:-60001}" "$contents/Info.plist"
+plutil -replace CFBundleVersion -string "${ASTRA_BUILD:-61001}" "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
 sign=(codesign --force --sign "$identity")
 if [[ "$identity" != "-" ]]; then sign+=(--timestamp --options runtime); fi
@@ -61,7 +61,7 @@ fi
 "${sign[@]}" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 ln -s /Applications "$stage/Applications"
-disk="$PWD/dist/Astra-6.0.0-arm64.dmg"
+disk="$PWD/dist/Astra-6.1.0-arm64.dmg"
 hdiutil create -ov -volname Astra -srcfolder "$stage" -format UDZO "$disk"
 if [[ "$identity" != "-" ]]; then "${sign[@]}" "$disk"; fi
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then

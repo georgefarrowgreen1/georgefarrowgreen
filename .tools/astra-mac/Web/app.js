@@ -3,6 +3,7 @@ import * as world from "../../../fitness/alpine.js";
 import {fitFromActivity,readAny} from "../../../fitness/formats.js";
 import {summarise} from "../../../fitness/load.js";
 import {gzip,fileOf,upload} from "../../../fitness/account.js";
+import {rideQueue} from "./outbox.js";
 import {attachBluetooth} from "./bluetooth.js";
 const $=id=>document.getElementById(id),toast=text=>$("status").textContent=text;
 const native=(action,args={})=>window.webkit.messageHandlers.astra.postMessage({action,...args});
@@ -31,6 +32,19 @@ window.fetch=async(path,opts={})=>{
   return new Response(data,{status:result.status});
 };
 const writeFile=async(name,bytes)=>native("export",{name,base64:await encode(bytes)});
+const sync=rideQueue({storage,account:()=>account,read:fileOf,
+  send:async(meta,bytes)=>upload(meta,meta.file,await gzip(bytes),account.id),
+  report:(n,conflict,first)=>{
+    $("sync").textContent=n?n+" waiting to sync · "+(conflict?"Check conflicting activity in Fitness":"Retries when signed in"):"";
+    $("copy").hidden=!n;
+    const id=account.id;
+    $("copy").onclick=()=>{if(first&&account?.id===id)native("export",{name:first.meta.file,base64:first.body}).catch(e=>toast(e.message));};
+  }});
+function flush(){
+  if(account&&!active)sync(account.id).catch(()=>toast("Couldn’t read unsynced rides."));
+}
+window.addEventListener("online",flush);
+setInterval(flush,60000);
 document.addEventListener("click",e=>{
   const link=e.target.closest("a[download]");
   if(!link||!/^(blob:|data:)/.test(link.href))return;
@@ -62,14 +76,12 @@ async function enter(tv=false){
       save:async a=>{
         const sum=summary(a),file=a.raw.name,bytes=fitFromActivity(a,sum);
         const meta={id:"i"+a.start,start:a.start,sport:"ride",indoor:true,name:a.name,device:"Astra for Mac",file,type:"fit",sum};
-        if(offline){
-          await writeFile(file,bytes);return {done:[meta]};
-        }
-        const result=await upload(meta,file,await gzip(bytes),owner);
-        if(!result.kept)throw Error(result.already?"Already saved. Check Activities or export FIT.":"Couldn’t save the ride.");
+        if(offline)await writeFile(file,bytes);
+        if(!offline||$("auto").checked)meta.pending=await sync(owner,{meta:{...meta},body:await encode(bytes)});
+        if(!offline&&!meta.pending)meta.synced=true;
         return {done:[meta]};
       },
-      done:()=>{active=false;},open:()=>toast(offline?"FIT saved on this Mac.":"Ride saved to Fitness.")
+      done:()=>{active=false;},open:entry=>toast(entry.pending?"Saved on this Mac · Waiting to sync.":entry.synced?"Ride saved to Fitness.":"FIT saved on this Mac.")
     });
     if(!handle)active=false;
     if(tv)document.querySelector(".al-watch")?.click();
@@ -80,7 +92,11 @@ function show(me){
   const valid=!!account;
   for(const key of ["ride","watch","out"])$(key).hidden=!valid;
   $("watch").hidden=!valid||!!account?.offline;
-  $("sign").hidden=valid&&!me.offline;
+  $("sign").hidden=valid&&!me?.offline;
+  $("sync").textContent="";$("copy").hidden=true;$("copy").onclick=null;
+  $("autosync").hidden=!account?.offline;
+  $("auto").checked=true;
+  if(valid)flush();
   $("offline").hidden=valid||!me?.available;
   $("account").textContent=account?.name||"";
   toast(valid?(me.offline?"Offline solo rides · Save exports a FIT file.":"Choose a climb, join a group or race your best time."):"Sign in with InFlite to start.");

@@ -5,7 +5,10 @@ import SwiftUI
 
 struct RideWindow: NSViewRepresentable {
   let host: Host
-  func makeNSView(context: Context) -> NSView { host.view }
+  func makeNSView(context: Context) -> NSView {
+    DispatchQueue.main.async { host.view.window?.setFrameAutosaveName("AstraRideWindow") }
+    return host.view
+  }
   func updateNSView(_ view: NSView, context: Context) {}
 }
 
@@ -32,6 +35,18 @@ struct RideWindow: NSViewRepresentable {
 
 @main struct AstraApp: App {
   @NSApplicationDelegateAdaptor(Life.self) private var app
+  @MainActor private func move(to screen: NSScreen) {
+    guard let window = app.host.view.window else { return }
+    let frame = screen.visibleFrame
+    let wasFull = window.styleMask.contains(.fullScreen)
+    if wasFull { window.toggleFullScreen(nil) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + (wasFull ? 0.75 : 0)) {
+      guard !window.styleMask.contains(.fullScreen) else { return }
+      window.setFrame(frame, display: true, animate: false)
+      window.saveFrame(usingName: "AstraRideWindow")
+      if wasFull { window.toggleFullScreen(nil) }
+    }
+  }
   var body: some Scene {
     Window("Astra", id: "astra") {
       RideWindow(host: app.host).frame(minWidth: 900, minHeight: 610).ignoresSafeArea()
@@ -50,13 +65,11 @@ struct RideWindow: NSViewRepresentable {
         Button("Close sign-in") { app.host.cancelSignIn() }.keyboardShortcut(
           "w", modifiers: [.command, .shift])
         Divider()
-        Button("Move to next display") {
-          guard let window = NSApp.keyWindow, let screen = window.screen,
-            let i = NSScreen.screens.firstIndex(of: screen)
-          else { return }
-          let next = NSScreen.screens[(i + 1) % NSScreen.screens.count]
-          window.setFrame(next.visibleFrame, display: true, animate: true)
-        }.disabled(NSScreen.screens.count < 2)
+        Button("Toggle full screen") { app.host.view.window?.toggleFullScreen(nil) }
+          .keyboardShortcut("f", modifiers: [.command, .shift])
+        ForEach(NSScreen.screens, id: \.self) { screen in
+          Button("Ride on " + screen.localizedName) { move(to: screen) }
+        }
       }
     }
   }

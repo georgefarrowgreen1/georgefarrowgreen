@@ -12,6 +12,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private var request: (service: CBUUID, reply: Reply)?
   private var pending: [String: Reply] = [:]
   private var generation: [String: UUID] = [:]
+  private var remembered: UUID?
   private var connecting: CBPeripheral?
   private var timer: Timer?
   var emit: (([String: Any]) -> Void)?
@@ -26,8 +27,13 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       return reply(nil, "Invalid cycling service.")
     }
     let service = number(code)
-    if op == "pair" {
+    if op == "pair" || op == "reconnect" {
       guard request == nil else { return reply(nil, "Finish the current pairing first.") }
+      if op == "reconnect" {
+        guard let id = q["id"] as? String, let key = UUID(uuidString: id), selected[id] == nil
+        else { return reply(nil, "No remembered sensor.") }
+        remembered = key
+      }
       request = (service, reply)
       offered.removeAll()
       if radio.state != .unknown { centralManagerDidUpdateState(radio) }
@@ -65,7 +71,8 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     case "notify", "unsubscribe": p.setNotifyValue(op == "notify", for: c)
     case "write":
       guard u == 0x2AD9, let bytes = q["bytes"] as? [Int], let opcode = bytes.first,
-        [0: 1, 4: 3, 5: 3, 7: 1, 8: 2, 17: 7][opcode] == bytes.count,
+        [0: 1, 4: 3, 5: 3, 7: 1, 8: 2, 17: 7, 19: 2][opcode] == bytes.count,
+        opcode != 19 || [1, 2].contains(bytes[1]),
         bytes.allSatisfy({ (0...255).contains($0) })
       else {
         pending.removeValue(forKey: k)?(nil, "Invalid trainer command.")
@@ -79,6 +86,13 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard let current = request else { return }
     guard central.state == .poweredOn else {
       return finish(nil, "Enable Bluetooth in System Settings.")
+    }
+    if let id = remembered {
+      guard let p = radio.retrievePeripherals(withIdentifiers: [id]).first else {
+        return finish(nil, "Pair the sensor again.")
+      }
+      if connecting == nil { connect(p) }
+      return
     }
     radio.scanForPeripherals(withServices: [current.service])
     timer?.invalidate()
@@ -111,11 +125,14 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard panel.runModal() == .alertFirstButtonReturn else {
       return finish(nil, "Pairing cancelled.")
     }
-    let p = list[items.indexOfSelectedItem]
+    connect(list[items.indexOfSelectedItem])
+  }
+  private func connect(_ p: CBPeripheral) {
+    timer?.invalidate()
     p.delegate = self
     connecting = p
     radio.connect(p)
-    timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
+    timer = Timer.scheduledTimer(withTimeInterval: remembered == nil ? 15 : 5, repeats: false) { [weak self] _ in
       self?.radio.cancelPeripheralConnection(p)
       self?.finish(nil, "Pairing timed out.")
     }
@@ -124,6 +141,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     timer?.invalidate()
     timer = nil
     connecting = nil
+    remembered = nil
     let cb = request?.reply
     request = nil
     offered.removeAll()
@@ -177,8 +195,9 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   func centralManager(
     _ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?
   ) {
+    if connecting === p { return finish(nil, "Sensor disconnected.") }
     let id = p.identifier.uuidString
-    selected.removeValue(forKey: id)
+    guard selected.removeValue(forKey: id) != nil else { return }
     for k in pending.keys.filter({ $0.hasPrefix(id + "/") }) {
       pending.removeValue(forKey: k)?(nil, "Sensor disconnected.")
     }

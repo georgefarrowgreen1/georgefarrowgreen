@@ -27,8 +27,8 @@ export function attachBluetooth(native){
     c.value=new DataView(new Uint8Array(bytes).buffer);
     c.dispatchEvent(new Event("characteristicvaluechanged"));
   };
-  Object.defineProperty(navigator,"bluetooth",{value:{requestDevice:async({filters})=>{
-    const service=filters[0].services[0],info=await native({action:"pair",service});
+  Object.defineProperty(navigator,"bluetooth",{value:{requestDevice:async({filters,remembered})=>{
+    const service=filters[0].services[0],info=await native(remembered?{action:"reconnect",service,id:remembered}:{action:"pair",service});
     const device=new Device(info,service);active.set(info.id,device);return device;
   }}});
 }

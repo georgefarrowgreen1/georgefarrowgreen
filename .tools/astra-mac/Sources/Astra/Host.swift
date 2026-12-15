@@ -271,7 +271,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
     case "get", "put", "del":
       guard owner == q["owner"] as? String, let key = q["key"] as? String,
-        ["ride-in-progress", "astra", "alpine-kit", "rider"].contains(key)
+        ["ride-in-progress", "astra", "alpine-kit", "rider", "pending", "sensors"].contains(key)
       else { return reply(nil, "Check account.") }
       do {
         let hash = SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
