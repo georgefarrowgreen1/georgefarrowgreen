@@ -636,6 +636,12 @@ async function startRecorder(opts) {
   function tick() {
     if (!live()) return destroy();
     if(phase==="paused"||phase==="setup")diagnostics();
+    // Keep the native trainer deadline tied to the recorder itself. A
+    // stalled recorder must release resistance even if the HUD still draws.
+    const t=trainer();
+    if(t?.calibrating||t?.owned||t?.pending){
+      sensors.devices.get("trainer")?.device.heartbeat?.().catch(()=>{});
+    }
     if (phase==="recording") {
       const now=performance.now(), gap=(now-lastTick)/1000;
       const lastData=sensors.devices.get("trainer")?.received;

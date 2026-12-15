@@ -93,7 +93,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       defer { checking = false }
       let idle = (try? await game.evaluateJavaScript("window.astraIdle?.()")) as? Bool
       guard idle == true else { NSSound.beep(); return }
-      func alert(_ title: String, _ note: String, _ primary: String? = nil) -> Bool {
+      @MainActor func alert(_ title: String, _ note: String, _ primary: String? = nil) -> Bool {
         let panel = NSAlert()
         panel.messageText = title
         panel.informativeText = note
@@ -130,6 +130,24 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         _ = alert("Couldn’t update Astra", error.localizedDescription)
       }
     }
+  }
+  func webViewWebContentProcessDidTerminate(_ browser: WKWebView) {
+    if browser === login {
+      if signing { cancelSignIn() }
+      // A discarded login process must not interrupt the ride or erase
+      // its draft. Re-establish the account page for subsequent sync.
+      if online { login.load(URLRequest(url: site)) }
+      return
+    }
+    devices.stop()
+    displays.stop()
+    if !engineReady && world.canRestore { world.fallback() }
+    // Start again at the account selector. Never silently resume a trainer
+    // target or transfer the interrupted ride to another account.
+    engineReady = false
+    online = false
+    owner = nil
+    game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
   }
   @objc func sleep() {
     displays.stop()
@@ -296,7 +314,9 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       FileHandle.standardError.write(Data("Astra ride engine ready\n".utf8))
       engineReady = true
       world.ready()
-      return reply(["available": available, "engine": world.version], nil)
+      var status: [String: Any] = ["available": available, "engine": world.version]
+      if let screen = game.window?.screen { status["display"] = displays.describe(screen) }
+      return reply(status, nil)
     case "screens":
       return reply(displays.screens.map { displays.describe($0) }, nil)
     case "updates":

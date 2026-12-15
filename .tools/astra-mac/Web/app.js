@@ -127,6 +127,7 @@ window.astraUpdateStatus=label=>{
 };
 $("updates").onclick=()=>native("updates").catch(e=>toast(e.message));
 native("ready").then(me=>{
+  if(me.display)window.astraDisplayChanged(me.display);
   if(me.engine)$("engine").textContent=me.engine+"   /   MAC BETA";
   return window.astraSignedIn(me);
 }).catch(e=>toast(e.message));

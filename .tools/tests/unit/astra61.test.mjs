@@ -5,7 +5,9 @@ import {astra,rideWorld} from "../../../functions/_fit-social.js";
 import {packetRiders,forecast,riderMotion,spawn,travel,roadGap,roads,installCourse,paceGroup} from "../../../fitness/alpine-course.js";
 import {beginAttempt,field,raceStep,trackAttempt,finishField,scoreRide,summitCourse,standings,stages,splits} from "../../../fitness/astra-expeditions.js";
 import {rideScreen} from "../../../fitness/astra-club.js";
-import {Trainer} from "../../../fitness/ride-recorder.js";
+import {Sensors,Trainer,zeroOffset} from "../../../fitness/ride-recorder.js";
+import {attachBluetooth} from "../../astra-mac/Web/bluetooth.js";
+import {framePacer} from "../../../fitness/alpine-scene.js";
 import {rideQueue} from "../../astra-mac/Web/outbox.js";
 
 test("Delayed duplicate packets, stale targets and lane corrections are smooth at 60 and 120 Hz",()=>{
@@ -148,4 +150,71 @@ test("Calibration requires FTMS responses and a final device success indication"
   notify(spin,20,2);await trainer.queue;
   assert.match(messages.at(-1),/confirmed/);assert.deepEqual(commands.at(-1),[8,1]);
   trainer.disconnect();
+});
+
+test("Fractional refresh intervals retain the selected frame rate without catch-up bursts",()=>{
+  for(const hz of [60,90,120,144,165,240]){
+    for(const target of [0,60,90,120,144,165,240]){
+      const present=framePacer(target);
+      let count=0;
+      for(let i=0;i<10*hz;i++)if(present(i*1000/hz))count++;
+      assert(Math.abs(count-10*Math.min(hz,target||hz))<=1,hz+" to "+target+" got "+count);
+      assert(present(30000));
+      if(target)assert(!present(30001));
+    }
+  }
+});
+test("A combo trainer can share the Mac connection across FTMS and cycling power roles",async t=>{
+  const calls=[],id="combo-trainer";
+  const original=globalThis.window;
+  globalThis.window={};
+  const before=Object.getOwnPropertyDescriptor(globalThis,"navigator");
+  Object.defineProperty(globalThis,"navigator",{configurable:true,value:{}});
+  t.after(()=>{
+    if(before)Object.defineProperty(globalThis,"navigator",before);else delete globalThis.navigator;
+    if(original===undefined)delete globalThis.window;else globalThis.window=original;
+  });
+  attachBluetooth(async q=>{
+    calls.push(q);
+    if(["pair","reconnect"].includes(q.action))return {id,name:"Trainer"};
+    if(q.action==="read")return Array(8).fill(0);
+    if(q.action==="profiles")return [{uuid:0x1826,characteristics:[{uuid:0x2ad2,notify:true}]}];
+    return true;
+  });
+  const sensors=new Sensors();
+  await sensors.pair("power",assert.fail,assert.fail);
+  await sensors.pair("trainer",assert.fail,assert.fail,id);
+  const {device,ch}=sensors.devices.get("trainer");
+  assert.equal(sensors.devices.get("power").device,device);
+  const [service]=await device.gatt.getPrimaryServices();
+  const [data]=await service.getCharacteristics();
+  assert.equal(ch,data);
+  assert(data.properties.notify);
+  await device.heartbeat();
+  assert.equal(calls.at(-1).service,0x1826);
+  window.astraPeripheral({id,uuid:0x2ad2,bytes:[0,0,16,14]});
+  window.astraPeripheral({id,uuid:0x2a63,bytes:[0,0,211,0]});
+  const values=sensors.metrics(performance.now(),2105);
+  assert.equal(values.pwr,211);assert.equal(values.spd,10);
+  sensors.remove("trainer");
+  assert.equal(calls.at(-1).action,"unsubscribe");assert(device.gatt.connected);
+  sensors.close();
+  assert.equal(calls.filter(q=>q.action==="disconnect").length,1);
+});
+test("Power meter zeroing requires a matching indication and reports the signed offset",async()=>{
+  const point=new EventTarget();
+  let stopped=0;
+  point.startNotifications=async()=>point;
+  point.stopNotifications=async()=>{stopped++;};
+  const notify=bytes=>{
+    point.value=new DataView(Uint8Array.from(bytes).buffer);
+    point.dispatchEvent(new Event("characteristicvaluechanged"));
+  };
+  point.writeValueWithResponse=async bytes=>{
+    assert.deepEqual([...bytes],[12]);notify([32,1,1,10,0]);notify([32,12,1,247,255]);
+  };
+  assert.equal(await zeroOffset(point),-9);
+  point.writeValueWithResponse=async()=>notify([32,12,4]);
+  await assert.rejects(zeroOffset(point),/did not confirm/);
+  assert.equal(stopped,2);
 });

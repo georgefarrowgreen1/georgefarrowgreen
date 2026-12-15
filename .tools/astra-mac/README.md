@@ -15,7 +15,7 @@ Sign in with InFlite in the app. The first-party sign-in window uses the Fitness
 
 Choose **Ride**, set your weight and height, select a course and pair sensors. Choose a smart trainer explicitly to control resistance. ANT+ requires a separate Bluetooth bridge. The macOS window supports full screen. Use **Ride → Move ride to** for an external monitor and **Show live ride data on** for a separate dashboard. The app follows changes to the attached displays and offers interface sizes from 85 to 125 percent. Command–Shift–F toggles full screen. Command–Period pauses and releases the trainer. The display stays awake while telemetry is arriving.
 
-The ride engine can render at adaptive resolution or target 1080p, 1440p, 4K or 5K. Display refresh and GPU load affect the achievable rate. Use Adaptive on integrated Intel graphics.
+The ride engine can render at adaptive resolution or target 1080p, 1440p, 4K, 5K, 6K or 8K, subject to the GPU’s buffer limits. Display refresh and GPU load affect the achievable rate. Use Adaptive on integrated Intel graphics.
 
 The ride engine uses WebGL 2 through WKWebView. **World & display → Generate in Metal** uses a native Metal compute kernel to generate an optional 2K surface atlas. **Open 2K surface pack** loads a 2048 × 2048 RGBA8 file with the .astraworld extension. In a checkout, `node .tools/astra-mac/surfaces.mjs Astra-Ultra.astraworld` creates one. Frame settings are targets, subject to the hardware and display.
 
@@ -25,7 +25,7 @@ Turn on **Companion** in the online ride setup. On the phone, open **Fitness →
 
 ### Sensors and racing
 
-Choose **Remember and reconnect sensors on this Mac** to reconnect by device identifier. Disable it to clear remembered devices. A controlled trainer loss pauses the ride and releases control. Pair again and explicitly select control before resuming. Trainers advertising FTMS spin-down and machine status can calibrate in setup. The trainer must confirm success.
+Choose **Remember and reconnect sensors on this Mac** to reconnect by device identifier. Disable it to clear remembered devices. A trainer that provides separate power and control profiles can fill both roles on one connection. Choose it again from the devices marked **Connected**. A controlled trainer loss pauses the ride and releases control. If the recorder stops responding for eight seconds during control, the native app requests a stop and disconnects. This cannot guarantee a physical stop if the Mac or Bluetooth radio fails. Pair again and explicitly select control before resuming. Trainers advertising FTMS spin-down and machine status can calibrate in setup. The trainer must confirm success.
 
 **Grand Tour** runs five stages against six other virtual teams. Each stage counts after completing the full course and saving the ride. Team times use each team's two fastest riders. The individual time trial disables drafting. Jerseys, team colours, race rating, unlocked parts and lifetime totals are local to the signed-in rider on this device.
 

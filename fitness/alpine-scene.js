@@ -626,6 +626,21 @@ function athlete(m,angle,stand){
   }
 }
 
+// Keep the fractional remainder when refresh and target are not multiples.
+// Otherwise asking for 60 on a 144 Hz panel permanently waits for every third
+// callback and tops out at 48. Never replay missed frames after a long stall.
+export function framePacer(fps){
+  const interval=fps>0?1000/fps:0;
+  let next;
+  return now=>{
+    if(!interval)return true;
+    if(next===undefined||now>=next+interval)next=now;
+    if(now+.5<next)return false;
+    next+=interval;
+    return true;
+  };
+}
+
 // Use the display interval to detect sustained misses. A lower pixel count
 // also cuts the distance at which we draw individual spokes and rider shadows.
 export function frameQuality(economy=false){
@@ -751,6 +766,8 @@ function renderer(canvas,atlasBytes){
   const gl=canvas.getContext("webgl2",{antialias:true,alpha:false,stencil:true,powerPreference:"high-performance"});
   if(!gl)throw Error("3D needs WebGL 2.");
   indexRoads();
+  const [maxWidth,maxHeight]=gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+  const maxBuffer=gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
   // A software rasteriser can block compositing even in a worker. Keep the
   // terrain and physics identical, with a coarser mesh and smaller buffer.
   const info=gl.getExtension("WEBGL_debug_renderer_info");
@@ -871,7 +888,7 @@ function renderer(canvas,atlasBytes){
     // earn resolution up to QHD in small steps after sustained on-time frames.
     const setting=st.quality||"auto",pixels=w*h;
     const level=setting==="performance"?0:setting==="balanced"?1:setting==="ultra"?3:2;
-    const requested=[1080,1440,2160,2880].includes(st.pixels)?st.pixels:0;
+    const requested=[1080,1440,2160,2880,3384,4320].includes(st.pixels)?st.pixels:0;
     const target=requested?requested*requested*16/9:[720000,1120000,1680000,3686400][level]*(budget<10&&setting==="auto"?.78:1);
     const base=min(dpi*(level===3&&!requested?1.33:1),2,sqrt((economy?level===0?100000:141000:target)/pixels));
     const cap=!requested&&!economy && w>=880 && h>520 && w>h && setting==="auto" ? min(dpi,1.7,sqrt(3686400/pixels)) : base;
@@ -881,7 +898,8 @@ function renderer(canvas,atlasBytes){
     gl.uniform1f(controls.front,st.conditions?.front||0);
     const scale=quality.sample(elapsed,budget,cap/base);
     const detail=economy||level===0?5:level===1?6:scale<.69?5.5:scale<.88?6.8:9.5;
-    const ratio=base*scale;
+    // Respect the actual GPU limits even on wide, high-DPI and tiled displays.
+    const ratio=min(base*scale,min(maxWidth,maxBuffer)/w,min(maxHeight,maxBuffer)/h);
     if(canvas.width!==floor(w*ratio)||canvas.height!==floor(h*ratio)){
       canvas.width=floor(w*ratio);canvas.height=floor(h*ratio);
     }

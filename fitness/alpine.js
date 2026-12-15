@@ -10,7 +10,7 @@ import {drawMap} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools} from "./alpine-desktop.js";
 import {packetRiders,forecast,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,pedalStroke,paceGroup} from "./alpine-course.js";
-import {createScene,kitColour} from "./alpine-scene.js";
+import {createScene,framePacer,kitColour} from "./alpine-scene.js";
 import {lighting,weatherLayer} from "./alpine-light.js";
 
 // A surface pack contains RGBA pixels only. No scripts, account data or tracks.
@@ -616,7 +616,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(mac){
       const s=window.astraCurrentDisplay;
       graphics.append(h("small",{},s?s.name+" · "+s.width+" × "+s.height+" · "+s.hz+" Hz":"Use the Ride menu to select a display or show live data."));
-      graphics.append(label("Render resolution",select([["0","Adaptive"],["1080","Up to 1080p"],["1440","Up to 1440p"],["2160","Up to 4K"],["2880","Up to 5K"]],String(state.pixels||0),v=>state.pixels=Number(v))));
+      graphics.append(label("Render resolution",select([["0","Adaptive"],["1080","Up to 1080p"],["1440","Up to 1440p"],["2160","Up to 4K"],["2880","Up to 5K"],["3384","Up to 6K"],["4320","Up to 8K"]],String(state.pixels||0),v=>state.pixels=Number(v))));
     }
     block.append(weatherPicker(),graphics);
     if(mode==="race")block.append(h("small",{},"Virtual field · "+category(book.rating)+" · "+(book.rating||1000)+" rating"));
@@ -1230,6 +1230,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       refresh();
     }
     let last=0,budget=1000/60;
+    const present=framePacer(rate);
     const intervals=[];
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     const follow=riderMotion();
@@ -1244,7 +1245,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(!active||!current()||tag!==instance)return;
       // Present on every animation callback, including 90, 120 and 144 Hz.
       const elapsed=last?now-last:0;
-      if(rate&&last&&elapsed<1000/rate-.65){frame=requestAnimationFrame(animate);return;}
+      if(!present(now)){frame=requestAnimationFrame(animate);return;}
       last=now;
       // A short interval after a dropped frame is not a new refresh rate.
       if(elapsed>=3 && elapsed<40){

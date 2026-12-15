@@ -13,6 +13,8 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private var pending: [String: Reply] = [:]
   private var generation: [String: UUID] = [:]
   private var remembered: UUID?
+  private var deadlines: [UUID: DispatchWorkItem] = [:]
+  private var releasing = Set<UUID>()
   private var connecting: CBPeripheral?
   private var timer: Timer?
   var emit: (([String: Any]) -> Void)?
@@ -38,6 +40,40 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private func key(_ p: CBPeripheral, _ c: CBCharacteristic, _ op: String) -> String {
     p.identifier.uuidString + "/" + c.uuid.uuidString + "/" + op
   }
+  // Control has an independent native deadline. WebKit can hang while a
+  // trainer keeps its last target. Only a live recorder tick renews it.
+  private func disarm(_ p: CBPeripheral) {
+    deadlines.removeValue(forKey: p.identifier)?.cancel()
+  }
+  private func arm(_ p: CBPeripheral) {
+    disarm(p)
+    let expiry = DispatchWorkItem { [weak self, weak p] in
+      guard let self, let p, self.selected[p.identifier.uuidString] === p else { return }
+      self.release(p)
+    }
+    deadlines[p.identifier] = expiry
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: expiry)
+  }
+  private func matches(_ p: CBPeripheral, _ service: CBUUID) -> Bool {
+    !releasing.contains(p.identifier) && p.state == .connected &&
+      p.services?.contains(where: { $0.uuid == service }) == true
+  }
+  private func identity(_ p: CBPeripheral) -> [String: String] {
+    ["id": p.identifier.uuidString, "name": p.name ?? "Sensor"]
+  }
+  private func profiles(_ p: CBPeripheral) -> [[String: Any]] {
+    (p.services ?? []).compactMap { s -> [String: Any]? in
+      guard let service = Int(s.uuid.uuidString, radix: 16), supported.contains(service) else { return nil }
+      let traits = (s.characteristics ?? []).compactMap { c -> [String: Any]? in
+        guard let uuid = Int(c.uuid.uuidString, radix: 16) else { return nil }
+        return ["uuid": uuid, "read": c.properties.contains(.read), "notify": c.properties.contains(.notify),
+                "indicate": c.properties.contains(.indicate),
+                "write": c.properties.contains(.write) && ((service == 0x1826 && uuid == 0x2AD9) ||
+                  (service == 0x1818 && uuid == 0x2A66))]
+      }
+      return ["uuid": service, "characteristics": traits]
+    }
+  }
   func perform(_ q: [String: Any], _ reply: @escaping Reply) {
     guard let op = q["action"] as? String, let code = q["service"] as? Int, (supported + auxiliary).contains(code)
     else {
@@ -48,19 +84,28 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       guard supported.contains(code) else { return reply(nil, "Select a fitness sensor.") }
       guard request == nil else { return reply(nil, "Finish the current pairing first.") }
       if op == "reconnect" {
-        guard let id = q["id"] as? String, let key = UUID(uuidString: id), selected[id] == nil
+        guard let id = q["id"] as? String, let key = UUID(uuidString: id)
         else { return reply(nil, "No remembered sensor.") }
+        if let p = selected[key.uuidString] {
+          guard matches(p, service) else { return reply(nil, "Sensor service unavailable.") }
+          return reply(identity(p), nil)
+        }
         remembered = key
       }
       request = (service, reply)
       offered.removeAll()
-      signal.removeAll(keepingCapacity: true)
+      signal = signal.filter { selected[$0.key.uuidString] != nil }
       if radio.state != .unknown { centralManagerDidUpdateState(radio) }
       return
     }
-    guard let id = q["id"] as? String, let p = selected[id] else {
+    guard let id = q["id"] as? String, let p = selected[id], !releasing.contains(p.identifier) else {
       return reply(nil, "Sensor disconnected.")
     }
+    if op == "heartbeat", code == 0x1826 {
+      if deadlines[p.identifier] != nil { arm(p) }
+      return reply(true, nil)
+    }
+    if op == "profiles" { return reply(profiles(p), nil) }
     if op == "diagnostics" {
       if Date().timeIntervalSince(lastRead[p.identifier] ?? .distantPast) > 5 {
         p.readRSSI()
@@ -114,6 +159,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         pending.removeValue(forKey: k)?(nil, "Invalid trainer command.")
         return
       }
+      if u == 0x2AD9 && bytes[0] != 8 { arm(p) }
       p.writeValue(Data(bytes.map { UInt8($0) }), for: c, type: .withResponse)
     default: pending.removeValue(forKey: k)?(nil, "Unsupported sensor request.")
     }
@@ -150,7 +196,9 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   }
   private func choose() {
     radio.stopScan()
-    guard request != nil else { return }
+    guard let query = request else { return }
+    // A combination device may offer a power meter and FTMS on one link.
+    for p in selected.values where matches(p, query.service) { offered[p.identifier] = p }
     let list = offered.values.sorted { (signal[$0.identifier] ?? -127) > (signal[$1.identifier] ?? -127) }
     guard !list.isEmpty else {
       return finish(nil, "No nearby sensors. Wake the device and try again.")
@@ -161,7 +209,8 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     for p in list {
       let strength = signal[p.identifier].map { " · " + String($0) + " dBm" } ?? ""
       let suffix = String(p.identifier.uuidString.suffix(4))
-      items.addItem(withTitle: (p.name ?? "Sensor") + " · " + suffix + strength)
+      let connected = selected[p.identifier.uuidString] == nil ? "" : " · Connected"
+      items.addItem(withTitle: (p.name ?? "Sensor") + " · " + suffix + strength + connected)
     }
     panel.accessoryView = items
     panel.addButton(withTitle: "Connect")
@@ -169,7 +218,10 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard panel.runModal() == .alertFirstButtonReturn else {
       return finish(nil, "Pairing cancelled.")
     }
-    connect(list[items.indexOfSelectedItem])
+    guard request != nil, list.indices.contains(items.indexOfSelectedItem) else { return }
+    let p = list[items.indexOfSelectedItem]
+    if matches(p, query.service), selected[p.identifier.uuidString] === p { return finish(p, nil) }
+    connect(p)
   }
   private func connect(_ p: CBPeripheral) {
     timer?.invalidate()
@@ -194,7 +246,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       return
     }
     selected[p.identifier.uuidString] = p
-    cb?(["id": p.identifier.uuidString, "name": p.name ?? "Sensor"], nil)
+    cb?(identity(p), nil)
   }
   func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
     guard connecting === p, request != nil else { return radio.cancelPeripheralConnection(p) }
@@ -238,6 +290,10 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   }
   func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
     let bytes = Array(c.value ?? Data())
+    if error == nil, c.uuid == number(0x2AD9), bytes.count >= 3, bytes[0] == 0x80,
+      (bytes[1] == 8 && bytes[2] == 1) || (bytes[1] == 0 && bytes[2] != 1) {
+      disarm(p)
+    }
     if error == nil, let code = Int(c.uuid.uuidString, radix: 16), let name = metadata[code] {
       if name == "battery" {
         if let n = bytes.first, n <= 100 { details[p.identifier, default: [:]][name] = Int(n) }
@@ -263,6 +319,8 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     _ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?
   ) { disconnected(p) }
   private func disconnected(_ p: CBPeripheral) {
+    disarm(p)
+    releasing.remove(p.identifier)
     details.removeValue(forKey: p.identifier)
     lastRead.removeValue(forKey: p.identifier)
     lastBattery.removeValue(forKey: p.identifier)
@@ -276,14 +334,18 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     emit?(["id": id])
   }
   private func release(_ p: CBPeripheral) {
-    if let ftms = p.services?.first(where: { $0.uuid == number(0x1826) }),
+    guard releasing.insert(p.identifier).inserted else { return }
+    let controlling = deadlines[p.identifier] != nil
+    disarm(p)
+    if controlling, let ftms = p.services?.first(where: { $0.uuid == number(0x1826) }),
       let control = ftms.characteristics?.first(where: {
         $0.uuid == number(0x2AD9) && $0.isNotifying
       })
     {
       p.writeValue(Data([8, 1]), for: control, type: .withResponse)
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-        self?.radio.cancelPeripheralConnection(p)
+        guard let self, self.releasing.contains(p.identifier) else { return }
+        self.radio.cancelPeripheralConnection(p)
       }
     } else {
       radio.cancelPeripheralConnection(p)
