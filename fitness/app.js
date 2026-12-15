@@ -1333,7 +1333,8 @@ export async function recordRide() {
   try {
     const { recordWithLibrary } = await import("./ride-recorder.js");
     recorder = await recordWithLibrary({
-      app: { S, P, coach, isSet, idb, U, plannedOn, wkById, TODAY, summarise, saveFile, needF: () => F, upload, toast },
+      loadWorld: () => import("./alpine.js"),
+      app: { S, P, coach, isSet, setNumber, idb, U, plannedOn, wkById, TODAY, summarise, saveFile, needF: () => F, upload, toast },
       owner: lease.owner, current, open: openAct, done: () => { recorder = null; }
     });
   } catch (e) {
@@ -1359,7 +1360,7 @@ function adopt(d) {
   const ok = (o) => o && typeof o === "object" && !Array.isArray(o), was = numbers();
   // (a record from before numbers were marked set or worked out: all of them taken to be yours)
   const kept = ok(d?.profile) ? d.profile : null;
-  S.profile = { ...START, ...(kept || {}), set: kept ? (Array.isArray(kept.set) ? kept.set : Object.keys(START).filter((k) => k in kept)) : [] };
+  S.profile = { ...START, ...(kept || {}), set: kept ? (Array.isArray(kept.set) ? kept.set : Object.keys(START).concat("heightCm").filter((k) => k in kept)) : [] };
   S.chosen = ok(d?.plan) && PLANS.some((p) => p.id === d.plan.id) && Number.isFinite(d.plan.start) ? d.plan : null;
   S.rhythm = ok(d?.rhythm) && Array.isArray(d.rhythm.days) ? d.rhythm : null;
   if(S.rhythm?.engine===2&&S.me)coach.load().catch(()=>{});
@@ -1844,8 +1845,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "5.2.0";
-const NEWS = "Record outdoor and indoor rides in Workout. Pair Bluetooth sensors and follow intervals on a compatible trainer.";
+const BUILD = "5.3.0";
+const NEWS = "Ride Lago Alba solo or with friends. Choose a flat circuit, climb eight peaks or take your own turns.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
@@ -1972,12 +1973,13 @@ function numberSaid(k) {
 }
 // a number, a step at a time: set by you from then on
 function stepper(label, key, show, by, lo, hi, after) {
-  const change = (d) => { setNumber(key, Math.max(lo, Math.min(hi, Math.round((P()[key] + d) * 10) / 10))); Sheet.redraw(); clearTimeout(stepper.t); stepper.t = setTimeout(() => { resum(); redraw(); after?.(); }, 600); };
+  const value = () => key === "heightCm" ? P()[key] ?? 175 : P()[key];
+  const change = (d) => { setNumber(key, Math.max(lo, Math.min(hi, Math.round((value() + d) * 10) / 10))); Sheet.redraw(); clearTimeout(stepper.t); stepper.t = setTimeout(() => { resum(); redraw(); after?.(); }, 600); };
   const said = numberSaid(key);
   return h("div.row.plain", {}, h("span.tx", {}, h("b", { text: label }), said && h("small.est", { text: said })),
     h("span.stepper", { role: "group", "aria-label": label },
       h("button", { type: "button", "aria-label": `Less ${label}`, onclick: () => change(-by) }, icon("minus", 16, 2.4)),
-      h("output", { text: show(P()[key]) }),
+      h("output", { text: show(value()) }),
       h("button", { type: "button", "aria-label": `More ${label}`, onclick: () => change(by) }, icon("plus", 16, 2.4))));
 }
 function numbersView() {
@@ -1987,7 +1989,8 @@ function numbersView() {
   return {
     title: "Your numbers",
     body: [
-      h("div.group", {}, field("FTP", "ftp", (v) => `${v} W`, 5, 80, 500), field("Weight", "weight", (v) => weight(v), 0.5, 35, 150),
+      h("div.group", {}, field("FTP", "ftp", (v) => `${v} W`, 5, 80, 500), field("Weight", "weight", (v) => weight(v), 0.5, 25, 250),
+        field("Height", "heightCm", v => U.metric ? v+" cm" : (v/2.54).toFixed(1)+" in", 1, 100, 235),
         field("Threshold heart rate", "lthr", (v) => `${v} bpm`, 1, 100, 210), field("Max heart rate", "maxHr", (v) => `${v} bpm`, 1, 120, 230),
         field("Threshold pace", "runPace", (v) => pace(paceOf(v)), 5, 150, 600), field("CSS", "css", (v) => pace(v, "/100 m"), 1, 50, 240)),
       isSet("ftp") && est >= p.ftp + 5 && card(null, "From your rides", h("p.line-said", { text: `Your best 20 minutes in the last six weeks: ${best20} W, an FTP of about ${est} W.` }),

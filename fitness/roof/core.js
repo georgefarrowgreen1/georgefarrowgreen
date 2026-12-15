@@ -84,7 +84,7 @@ export function adopt(d) {
   const ok = (o) => o && typeof o === "object" && !Array.isArray(o), was = numbers();
   raw = ok(d) ? d : null;
   const kept = ok(d?.profile) ? d.profile : null;
-  S.profile = { ...START, ...(kept || {}), set: kept ? (Array.isArray(kept.set) ? kept.set : Object.keys(START).filter((k) => k in kept)) : [] };
+  S.profile = { ...START, ...(kept || {}), set: kept ? (Array.isArray(kept.set) ? kept.set : Object.keys(START).concat("heightCm").filter((k) => k in kept)) : [] };
   S.chosen = ok(d?.plan) && PLANS.some((p) => p.id === d.plan.id) && Number.isFinite(d.plan.start) ? d.plan : null;
   S.rhythm = ok(d?.rhythm) && Array.isArray(d.rhythm.days) ? d.rhythm : null;
   S.swaps = ok(d?.swaps) ? d.swaps : {}; S.feel = ok(d?.feel) ? d.feel : {};
@@ -137,7 +137,7 @@ export function saveSettings(patch = {}) {
   const base = saved(), keys = [];
   const prefs = patch.prefs && typeof patch.prefs === "object" ? patch.prefs : null, prof = patch.profile && typeof patch.profile === "object" ? patch.profile : null;
   const next = { ...base, prefs: { ...base.prefs, ...(prefs || {}) } };
-  if (prof) next.profile = { ...base.profile, ...prof, set: [...new Set([...(base.profile?.set || []), ...Object.keys(prof).filter((k) => k in START)])] };
+  if (prof) next.profile = { ...base.profile, ...prof, set: [...new Set([...(base.profile?.set || []), ...Object.keys(prof).filter((k) => k in START || k === "heightCm")])] };
   for (const [k, v] of Object.entries(patch)) if (k !== "prefs" && k !== "profile") next[k] = v;
   const ver = S.ver;
   adopt(next);

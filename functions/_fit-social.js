@@ -43,6 +43,8 @@ async function create(D) {
       "TABLE fs_people (user_id TEXT PRIMARY KEY REFERENCES pg_users(id) ON DELETE CASCADE, id TEXT UNIQUE NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0, notices INTEGER NOT NULL DEFAULT 1)",
       `TABLE fs_follows (src ${user}, dst ${user}, approved INTEGER NOT NULL DEFAULT 0, made INTEGER NOT NULL, PRIMARY KEY(src,dst), CHECK(src<>dst))`,
       "INDEX fs_incoming ON fs_follows(dst,approved,made)",
+      `TABLE fs_world (rider ${user} PRIMARY KEY, session TEXT NOT NULL, updated INTEGER NOT NULL, edge INTEGER NOT NULL, metres REAL NOT NULL, direction INTEGER NOT NULL, speed REAL NOT NULL, fork INTEGER NOT NULL)`,
+      "INDEX fs_world_seen ON fs_world(updated)",
       `TABLE fs_mutes (src ${user}, dst ${user}, PRIMARY KEY(src,dst))`,
       `TABLE fs_clubs (id TEXT PRIMARY KEY, owner ${user}, name TEXT NOT NULL COLLATE NOCASE UNIQUE, place TEXT NOT NULL, sport TEXT NOT NULL, about TEXT NOT NULL, goal INTEGER NOT NULL, made INTEGER NOT NULL)`,
       `TABLE fs_members (club ${club}, member ${user}, month TEXT, joined INTEGER NOT NULL, PRIMARY KEY(club,member))`,
@@ -899,4 +901,44 @@ export async function exportSocialData(env, me) {
   };
   const results = await D.batch(Object.values(entries).map((q) => D.prepare(q).bind(me)));
   return { profile, ...Object.fromEntries(Object.keys(entries).map((key, i) => [key, results[i].results])) };
+}
+
+// A live ride has one short-lived position per rider. No activity record,
+// device data or real coordinates are accepted. Recheck both friendships,
+// blocks, mutes and opt-in on every snapshot, including the setup list.
+export async function rideWorld(env, me, b) {
+  const D=await database(env), now=Date.now(), cutoff=now-12000;
+  if (b?.op==="leave") {
+    await D.prepare("DELETE FROM fs_world WHERE rider=? AND session=?").bind(me,key(b.session)).run();
+    return {};
+  }
+  const join=b?.op==="join", pulse=b?.op==="move";
+  if (!join && !pulse && b?.op!=="list") fail(400,"Choose a ride action.");
+  const member=await D.prepare(PEOPLE+" SELECT id FROM people WHERE user_id=?1").bind(me).first();
+  if (!member) fail(403,"Join Fitness + in Groups to ride with friends.");
+  const queries=[D.prepare("DELETE FROM fs_world WHERE updated<?").bind(cutoff)];
+  let session;
+  if (join || pulse) {
+    const {edge,s,dir,speed,pick}=b;
+    if (!Number.isInteger(edge) || edge<0 || edge>15 || !Number.isFinite(s) || s<0 || s>20000 ||
+        !Number.isFinite(speed) || speed<0 || speed>35 || ![-1,1].includes(dir) || ![0,1].includes(pick))
+      fail(400,"Check the virtual position.");
+    // Only an explicit join can create a session. A late pulse cannot undo leave.
+    session=join?uid():key(b.session);
+    queries.push(D.prepare(join ?
+      "INSERT OR REPLACE INTO fs_world(rider,session,updated,edge,metres,direction,speed,fork) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)" :
+      "UPDATE fs_world SET updated=?3,edge=?4,metres=?5,direction=?6,speed=?7,fork=?8 WHERE rider=?1 AND session=?2")
+      .bind(me,session,now,edge,s,dir,speed,pick));
+  }
+  queries.push(D.prepare(PEOPLE+`
+    SELECT p.id,p.name,p.handle,w.updated,w.edge,w.metres AS s,w.direction AS dir,w.speed,w.fork AS pick
+    FROM fs_follows f JOIN fs_follows g ON g.src=f.dst AND g.dst=f.src
+    JOIN fs_world w ON w.rider=f.dst JOIN people p ON p.user_id=w.rider
+    WHERE f.src=?1 AND f.approved=1 AND g.approved=1 AND w.updated>=?2
+    AND NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE
+      (m.src=?1 AND m.dst=f.dst) OR (m.src=f.dst AND m.dst=?1))
+    ORDER BY w.updated DESC LIMIT 32`).bind(me,cutoff));
+  const result=await D.batch(queries);
+  if (pulse && !result[1].meta.changes) fail(409,"Live ride expired. Reconnect from the pause screen.");
+  return {session,now,riders:result.at(-1).results};
 }

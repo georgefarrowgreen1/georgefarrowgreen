@@ -116,20 +116,23 @@ test('Fitness Settings’ patches: each carries only its keys, and a value Fitne
   assert.deepEqual(SET.PATCH.nights('apple'), { prefs: { nights: 'apple' } });
   for (const bad of [SET.PATCH.units('furlongs'), SET.PATCH.maps('never'), SET.PATCH.nights('fitbit'), SET.PATCH.number(RECORD.profile, 'height', 180)]) assert.equal(bad, null);
   for (const k of Object.keys(SET.LIMITS)) {
-    const p = SET.PATCH.number(RECORD.profile, k, RECORD.profile[k] + SET.LIMITS[k][0]);
+    const p = SET.PATCH.number(RECORD.profile, k, (RECORD.profile[k] ?? 175) + SET.LIMITS[k][0]);
     assert.deepEqual(Object.keys(p), ['profile'], `${k}: profile only`);
     const want = ['set', k, ...(k === 'ftp' ? ['ftpLog'] : []), ...(k === 'maxHr' ? ['lthr'] : [])].sort();
     assert.deepEqual(Object.keys(p.profile).sort(), want, `${k}: only ${want.join(', ')}`);
   }
   // (held to Fitness's own limits: the steppers' ranges of fitness/app.js numbersView)
   assert.equal(SET.PATCH.number(RECORD.profile, 'ftp', 9999).profile.ftp, 500);
-  assert.equal(SET.PATCH.number(RECORD.profile, 'weight', 1).profile.weight, 35);
+  assert.equal(SET.PATCH.number(RECORD.profile, 'weight', 1).profile.weight, 25);
+  assert.equal(SET.PATCH.number(RECORD.profile, 'weight', 260).profile.weight, 250);
+  assert.equal(SET.PATCH.number(RECORD.profile, 'heightCm', 20).profile.heightCm, 100);
+  assert.equal(SET.PATCH.number(RECORD.profile, 'heightCm', 251).profile.heightCm, 235);
   assert.deepEqual(SET.PAGES, ['numbers', 'units', 'nights', 'devices']);
 });
 
 test('a number set in Fitness Settings is what fitness/app.js setNumber makes of it (set by you, FTP logged, threshold following max)', { skip }, () => {
   const TODAY = Date.UTC(2026, 10, 3);
-  for (const [k, v] of [['ftp', 255], ['weight', 71.5], ['lthr', 162], ['maxHr', 190], ['runPace', 290], ['css', 105]]) {
+  for (const [k, v] of [['ftp', 255], ['weight', 71.5], ['heightCm', 181], ['lthr', 162], ['maxHr', 190], ['runPace', 290], ['css', 105]]) {
     const theirs = appSetNumber(RECORD.profile, k, v, TODAY);
     const mine = { ...RECORD.profile, ...SET.numberPatch(RECORD.profile, k, v, TODAY) };
     assert.deepEqual(mine, theirs, `${k} = ${v}`);

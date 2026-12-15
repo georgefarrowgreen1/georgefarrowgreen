@@ -19,7 +19,7 @@ const round = (v, d = 0) => (v == null ? null : Math.round(v * 10 ** d) / 10 ** 
 
 // ---- activities ----
 // a new activity, from samples taken at times `t` (seconds from `start`, which is ms since 1970)
-function activity({ sport = null, indoor = false, start, name, device, file, t, lat, lon, ele, hr, cad, pwr, spd, dist, laps = [] }) {
+function activity({ sport = null, indoor = false, virtual = false, start, name, device, file, t, lat, lon, ele, hr, cad, pwr, spd, dist, laps = [] }) {
   // (samples without a time, or out of order, are left out; and the rest of a file from a jump of more than a day on, as
   // a device that lost power mid-write leaves a last sample dated years away: a night's stop on a ride of a few days,
   // recorded as one, is kept. What's left out is said, by how many samples: cut)
@@ -58,7 +58,7 @@ function activity({ sport = null, indoor = false, start, name, device, file, t, 
   // (a file that doesn't say what it was: worked out from how it went, and said to be a guess)
   const guessed = !sport;
   if (guessed) sport = guessSport(s);
-  return { id: `a${start}`, sport, guessed, indoor: indoor || !s.lat, start, name: name || defaultName(sport, start, indoor || !s.lat), device: device || null, file: file || null, s, laps, ...(cut ? { cut } : {}) };
+  return { id: `a${start}`, sport, guessed, indoor: indoor || !s.lat, ...(virtual ? { virtual } : {}), start, name: name || defaultName(sport, start, indoor || !s.lat), device: device || null, file: file || null, s, laps, ...(cut ? { cut } : {}) };
 }
 // What an activity was, from its samples alone: power or a cyclist's cadence is a ride; otherwise by its moving speed
 // (a run from about 7 km/h to 20, a walk under it, a ride over it); nothing to go by, a ride
@@ -113,7 +113,7 @@ export function activityFromFit(bytes, file) {
     const t0 = ses.startTime || rs[0].timestamp, pick = (key, alt) => rs.map((r) => r[key] ?? (alt ? r[alt] : null) ?? null);
     return activity({
       sport: SPORT_OF[ses.sport] || (ses.sport == null || ses.sport === 0 ? null : "other"), indoor: ses.subSport === SUB.indoorCycling || ses.subSport === SUB.virtual || ses.subSport === SUB.treadmill || ses.subSport === SUB.lapSwimming,
-      start: t0 * 1000, device, file: parts.length > 1 ? `${file} (${k + 1} of ${parts.length})` : file,
+      virtual: ses.subSport === SUB.virtual, start: t0 * 1000, device, file: parts.length > 1 ? `${file} (${k + 1} of ${parts.length})` : file,
       t: rs.map((r) => r.timestamp - t0), lat: pick("lat"), lon: pick("lon"), ele: pick("enhancedAltitude", "altitude").map((v) => round(v, 1)),
       hr: pick("heartRate"), cad: pick("cadence"), pwr: pick("power"), spd: pick("enhancedSpeed", "speed"), dist: pick("distance"),
       laps: (M.lap || []).filter((l) => (l.startTime ?? t0) >= t0 && (l.startTime ?? t0) <= t0 + (ses.elapsed ?? Infinity)).map((l) => ({ start: (l.startTime || t0) - t0, secs: l.timer ?? l.elapsed ?? 0, dist: l.distance ?? null })),
@@ -137,7 +137,7 @@ export function fitFromActivity(a, sum) {
   const laps = a.laps.length ? a.laps : [{ start: 0, secs: s.t[s.t.length - 1] || 0, dist: s.dist?.[s.dist.length - 1] }];
   laps.forEach((l, i) => out.push(["lap", { timestamp: t0 + Math.round(l.start + l.secs), messageIndex: i, event: 9, eventType: 1, startTime: t0 + Math.round(l.start), elapsed: l.secs, timer: l.secs, distance: l.dist, sport: FIT_SPORT[a.sport], trigger: i === laps.length - 1 ? 7 : 0 }]));
   out.push(["session", {
-    timestamp: end, messageIndex: 0, event: 8, eventType: 1, startTime: t0, sport: FIT_SPORT[a.sport] ?? 0, subSport: a.indoor && a.sport === "ride" ? SUB.indoorCycling : 0,
+    timestamp: end, messageIndex: 0, event: 8, eventType: 1, startTime: t0, sport: FIT_SPORT[a.sport] ?? 0, subSport: a.virtual ? SUB.virtual : a.indoor && a.sport === "ride" ? SUB.indoorCycling : 0,
     elapsed: end - t0, timer: sum?.moving ?? end - t0, distance: sum?.dist, avgHeartRate: sum?.avgHr, maxHeartRate: sum?.maxHr, avgCadence: sum?.avgCad,
     avgPower: sum?.avgPwr, maxPower: sum?.maxPwr, ascent: sum?.ascent, normalizedPower: sum?.np, tss: sum?.tss, intensityFactor: sum?.iF, thresholdPower: sum?.ftp,
     firstLap: 0, laps: laps.length, trigger: 0,

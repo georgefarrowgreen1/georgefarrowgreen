@@ -1,9 +1,9 @@
 // Fitness's connector (One roof stage 2, §4.3, C4, C6): what Fitness shares with InFlite, read without the module.
 // ≤ 4096 bytes raw, no imports (roofcontract). files = fitness.js's static graph + REGISTRY css; lazy = the lazy views'
-// closure less files less NET (map, share, formats, fit, reader: never kept).
+// closure less files less NET (maps, social, 3D world, share, formats, fit, reader: never kept).
 export const CONNECTOR = 1;
 const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
-const ENTRIES = [["Fitness Settings", "", "settings fitness"], ["Your Numbers", "=numbers", "your numbers ftp weight heart rate zones"], ["Garmin, Strava and Apple Health", "=devices", "garmin strava apple health devices"]];
+const ENTRIES = [["Fitness Settings", "", "settings fitness"], ["Your Numbers", "=numbers", "your numbers ftp weight height heart rate zones"], ["Garmin, Strava and Apple Health", "=devices", "garmin strava apple health devices"]];
 export const connector = {
   app: "fitness",
   name: "Fitness",

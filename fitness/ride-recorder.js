@@ -64,6 +64,12 @@ export function revRate(before, after, wheel=false) {
 
 export function trainerCommand(mode, value, range) {
   if (!range || !Number.isFinite(value)) throw Error("Choose a valid trainer target.");
+  // FTMS Set Indoor Bike Simulation Parameters. Signed hundredths of a percent,
+  // still air, Crr .0045 and wind resistance .34. Never combined with ERG.
+  if (mode==="terrain") {
+    const grade=Math.round(clamp(value,-8,10)*10)*10;
+    return {target:grade/100,bytes:new Uint8Array([0x11,0,0,grade&255,(grade>>8)&255,45,34])};
+  }
   const {min,max,step}=range;
   if (!["level","erg"].includes(mode) || ![min,max,step].every(Number.isFinite) || step<=0 || min>=max)
     throw Error("Invalid trainer settings.");
@@ -175,6 +181,7 @@ async function controlFor(service,lost) {
       if (min<max && step && step<=max-min && (mode!=="erg" || (min>=0 && min<2000))) ranges[mode]={min,max,step};
     } catch { /* Measurement-only trainers can omit either target range. */ }
   }
+  if (flags & (1<<13)) ranges.terrain=true;
   if (!Object.keys(ranges).length) return null;
   const point=await service.getCharacteristic(0x2ad9);
   await point.startNotifications();
@@ -319,7 +326,7 @@ export function asActivity(ride,name) {
   for(const k of columns) if (!s[k].some(Number.isFinite)) s[k]=null;
   const a={...ride,laps:ride.laps.slice()};
   markLap(a);
-  return {sport:"ride",indoor:ride.indoor,start:ride.start,name:name.trim()||"Ride",device:"InFlite Fitness",
+  return {sport:"ride",indoor:ride.indoor,start:ride.start,name:name.trim()||"Ride",virtual:!!ride.world,device:ride.world?"InFlite · Lago Alba":"InFlite Fitness",
     raw:{type:"recording",name:"Ride-"+ride.start+".fit"},laps:a.laps,s};
 }
 
@@ -436,6 +443,34 @@ async function startRecorder(opts) {
   let lastTick=0, nextBackup=0, gps, lastFix, fixes, gpsError, wake, closing=false, savePending=false;
   let timer, trace, intervalIndex=-1, metrics, liveTitle, liveDetail, leftLabel, progress, meter, mapLine;
   let lastBackup=Promise.resolve();
+  let world=null,loadingWorld=false,updateWorld=null,terrainScale=50;
+  const motionDevice=()=>["power","trainer","cadence"].some(kind=>sensors.devices.has(kind));
+  async function enableWorld(){
+    loadingWorld=true;
+    try {
+      const {createWorld}=await opts.loadWorld();
+      if (live() && indoor && (!ride || ride.world))
+        world=createWorld({owner,metric,profile:opts.profile,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored});
+    } catch (e) {
+      if (live()) warn("Couldn’t load Lago Alba. Reconnect to the internet and try again.");
+    } finally { loadingWorld=false; }
+  }
+  function worldToggle(){
+    const button3d=button([icon("ride",22),h("span",{},h("b",{},"Lago Alba"),h("small",{},"3D world · Solo or with friends")),
+      h("strong",{},loadingWorld?"Loading…":world?"On":"Ride in 3D")],async()=>{
+      if(loadingWorld)return;
+      if(world) {
+        world.stop();world=null;
+        if(control==="terrain")control="free";
+      } else {
+        const task=enableWorld();draw();await task;
+      }
+      if(live() && phase==="setup")draw();
+    },".rr-alpine");
+    button3d.disabled=loadingWorld;
+    button3d.setAttribute("aria-pressed",String(!!world));
+    return button3d;
+  }
   const live=()=>!signal.aborted && current();
   const trainer=()=>sensors.devices.get("trainer")?.control;
   const selected=()=>intervalAt(steps,elapsed,ftp,scale);
@@ -515,7 +550,8 @@ async function startRecorder(opts) {
       draw();
       return;
     }
-    if (control==="erg") t.set("erg",target?.watts??manualWatts);
+    if (control==="terrain") t.set("terrain",world.grade()*terrainScale);
+    else if (control==="erg") t.set("erg",target?.watts??manualWatts);
     else t.set("level",level*(target?.fraction??1));
   }
   function tick() {
@@ -528,15 +564,16 @@ async function startRecorder(opts) {
         warn("Trainer data stopped. Check the connection before resuming.");
         return;
       }
-      if (gap>10 && control!=="free") {
+      if ((gap>10 && control!=="free") || (world && gap>5)) {
         pause(true);
-        warn("Recording paused after an interruption. Check your trainer.");
+        warn("Recording paused after an interruption. Check your setup before resuming.");
         return;
       }
       elapsed=base+(now-since)/1000;
       const sec=Math.floor(elapsed), values=snapshot(now);
       // A wheel sensor can also provide distance where location permission is unavailable.
-      if ((indoor || gpsError==="Location blocked" || gpsError==="GPS unavailable") && gap<=4 && values.spd!=null)
+      if (world) ride.distance+=world.step(gap,values);
+      else if ((indoor || gpsError==="Location blocked" || gpsError==="GPS unavailable") && gap<=4 && values.spd!=null)
         ride.distance+=values.spd*gap;
       lastTick=now;
       const sampleDue=ride.s.t.at(-1)!==sec;
@@ -556,7 +593,9 @@ async function startRecorder(opts) {
   }
   function start() {
     if (!live() || savePending || (phase!=="setup" && phase!=="paused")) return;
-    if (document.hidden && control!=="free") return warn("Keep Fitness on screen for trainer control.");
+    if (loadingWorld || (world && !world.valid())) return;
+    if (ride?.world && !world) return warn("Reopen this ride online to resume in 3D, or finish it here.");
+    if (document.hidden && (world || control!=="free")) return warn("Keep Fitness on screen for trainer control.");
     if (sensors.pending.size) return;
     if (steps.reduce((n,s)=>n+s.secs,0)>86400) return warn("Choose a workout under 24 hours.");
     if (steps.length && control==="erg" && !ftp) return warn("Set your FTP to use workout targets.");
@@ -566,6 +605,11 @@ async function startRecorder(opts) {
     if (!ride) {
       ride=newRide(indoor,Date.now());
       name=workout===":intervals"?"Intervals":workout?choices.find(w=>w.id===workout)?.name||"Workout":indoor?"Indoor ride":"Outdoor ride";
+    }
+    if(world) {
+      const fresh=!ride.world;
+      world.start(ride,motionDevice());
+      if(fresh)name="Lago Alba · "+world.name+(workout?" · "+name:"");
     }
     phase="recording";
     base=elapsed;
@@ -584,6 +628,7 @@ async function startRecorder(opts) {
     if (!interrupted) tick();
     if (phase!=="recording") return;
     phase="paused";
+    world?.stop();updateWorld=null;
     // Keep the final distance consistent with the review and the file between one-second ticks.
     if (ride.s.t.length>1) ride.s.dist[ride.s.t.length-1]=ride.distance;
     if (control!=="free") trainer()?.stop(true);
@@ -595,6 +640,7 @@ async function startRecorder(opts) {
 
   function changePlan(id) {
     workout=id;
+    if (id && control==="terrain") control="free";
     const w=choices.find(w=>w.id===id);
     steps=id===":intervals"?quickIntervals(quick):w?flatten(w).filter(s=>Number.isFinite(s.secs) && s.secs>0 && Number.isFinite(s.from) && Number.isFinite(s.to)):[];
     if (w?.targetFtp) ftp=w.targetFtp;
@@ -713,8 +759,14 @@ async function startRecorder(opts) {
     if (!indoor || !t) return null;
     const modes=[["free","Ride only"]];
     if (t.ranges.erg) modes.push(["erg","ERG · watts"]);
+    if (world && !steps.length && t.ranges.terrain) modes.push(["terrain","Follow terrain"]);
     if (t.ranges.level) modes.push(["level","Resistance"]);
     const settings=h("section.rr-panel.rr-control",{},label("Trainer control",select(modes,control,k=>{if(k==="free" && control!=="free")t.stop();control=k;draw();})));
+    if (control==="terrain") {
+      settings.append(label("Gradient strength",select([["25","25%"],["50","50%"],["75","75%"],["100","100%"]],String(terrainScale),v=>terrainScale=Number(v))),
+        h("small",{},"The trainer follows the road when you start. Slopes are limited to −8% and +10%."));
+      return settings;
+    }
     if (control==="erg" && !steps.length) {
       const {min,max}=t.ranges.erg;
       const lower=Math.max(0,min), upper=Math.min(max,2000);
@@ -744,7 +796,7 @@ async function startRecorder(opts) {
       const b=button([icon(k?"ride":"pin",18),title],()=>{
         if (indoor===k || sensors.pending.size) return;
         indoor=k;
-        if (!k) {control="free";sensors.remove("trainer");}
+        if (!k) {world?.stop();world=null;control="free";sensors.remove("trainer");}
         warn("");
         draw();
       });
@@ -755,10 +807,11 @@ async function startRecorder(opts) {
     const plan=h("section.rr-panel",{},label("Workout",select(list,workout,changePlan)));
     if (workout===":intervals") plan.append(quickSettings());
     if (steps.length) plan.append(h("div.rr-preview"));
-    main.replaceChildren(modes,h("p.rr-hint",{text:indoor?"GPS off · pair a trainer for interval control":"GPS starts with your ride · keep Fitness on screen"}),plan,...config().filter(Boolean));
+    main.replaceChildren(modes,h("p.rr-hint",{text:indoor?"GPS off · pair a trainer for interval control":"GPS starts with your ride · keep Fitness on screen"}),...(indoor?[worldToggle()]:[]),
+      ...(world?[world.setup(false,motionDevice())]:[]),plan,...config().filter(Boolean));
     updatePreview(false);
     const startButton=button("Start ride",start,".rr-main");
-    startButton.disabled=!!sensors.pending.size;
+    startButton.disabled=loadingWorld || !!sensors.pending.size;
     foot.replaceChildren(startButton);
   }
   function changeValue(sign) {
@@ -774,6 +827,17 @@ async function startRecorder(opts) {
     renderLive();
   }
   function rideScreen() {
+    if (world && phase==="recording"){
+      foot.replaceChildren();
+      updateWorld=world.mount(main,{
+        control,hasPlan:!!steps.length,pause:()=>pause(),adjust:changeValue,
+        lap:()=>{tick();markLap(ride);backup();warn("Lap "+ride.laps.length+" saved");
+          setTimeout(()=>{if(live()&&status.textContent.endsWith(" saved"))warn("");},1800);},
+        release:()=>{control="free";trainer()?.stop();draw();}
+      });
+      renderLive();
+      return;
+    }
     metrics={};
     const grid=h("dl.rr-grid");
     for (const [key,title,units] of [["time","Ride time",""],["distance","Distance",unit],["speed","Speed",unit+"/h"],["power","Power","W"],["hr","Heart rate","bpm"],["cad","Cadence","rpm"]]) {
@@ -801,9 +865,10 @@ async function startRecorder(opts) {
     main.replaceChildren(grid,panel,mapLine);
     if (!indoor) main.append(trace);
     if (phase==="paused") {
+      if(world) main.append(world.setup(true,motionDevice()));
       main.append(...config().filter(Boolean));
       const resume=button("Resume",start,".rr-main");
-      resume.disabled=!!sensors.pending.size;
+      resume.disabled=!!sensors.pending.size || (!!ride.world && !world);
       foot.replaceChildren(button("Finish",finish),resume);
     } else {
       foot.replaceChildren(button("Lap",()=>{tick();markLap(ride);backup();renderLive();}),button("Pause",()=>pause(),".rr-main"));
@@ -812,6 +877,12 @@ async function startRecorder(opts) {
   }
   function renderLive() {
     const now=performance.now(), values=snapshot(now), interval=selected(), t=trainer();
+    if (updateWorld && phase==="recording") {
+      const light=control==="terrain"?"Slope "+(t?.target??"…")+"%":control==="free"?"":control==="erg"?"ERG "+(t?.target??"…")+" W":"Level "+(t?.target??"…");
+      const goal=interval ? [interval.name,secondsText(interval.left),interval.watts?interval.watts+" W":Math.round(interval.fraction*100)+"%",scale+"%"].join(" · "):"";
+      updateWorld({values,elapsed:secondsText(elapsed),distance:ride.distance,goal,light});
+      return;
+    }
     if (!indoor) {
       const frame=String(Math.floor(elapsed/3));
       if (frame!==trace.dataset.frame) {
@@ -849,7 +920,7 @@ async function startRecorder(opts) {
   async function finish() {
     if (phase!=="paused" || closing || savePending || sensors.pending.size) return;
     if (ride.s.t.length<2) {phase="discard";draw();return;}
-    control="free";
+    control="free";world?.stop();
     phase="review";
     backup();
     draw();
@@ -899,8 +970,9 @@ async function startRecorder(opts) {
       summary.append(h("div",{},h("dt",{text:k}),h("dd",{},h("b",{text:v}))));
     }
     const route=indoor?null:routeTrace(ride.s);
+    if (ride.world) summary.append(h("div",{},h("dt",{},"Virtual ascent"),h("dd",{},h("b",{},Math.round(ride.world.ascent*(metric?1:3.28084))+(metric?" m":" ft")))));
     main.replaceChildren(label("Ride name",title),summary,...(route?[h("div.rr-trace",{},route)]:[]),
-      h("p.rr-hint",{text:"Private · "+(indoor?"Indoor ride":a.s.lat?"Includes GPS route":"No GPS route recorded")}),
+      h("p.rr-hint",{text:"Private · "+(ride.world?"Virtual distance and elevation":indoor?"Indoor ride":a.s.lat?"Includes GPS route":"No GPS route recorded")}),
       button("Download FIT",()=>save(true),".rr-release"),
       button("Discard ride",()=>{phase="discard";draw();},".rr-danger"));
     foot.replaceChildren(button("Back",()=>{phase="paused";warn("");draw();}),button("Save ride",()=>save(),".rr-main"));
@@ -922,6 +994,7 @@ async function startRecorder(opts) {
   }
   function draw() {
     if (!live()) return;
+    modal.classList.toggle("rr-world",!!world && phase==="recording");
     if (main.dataset.phase!==phase) {
       main.dataset.phase=phase;
       main.scrollTop=0;
@@ -947,6 +1020,7 @@ async function startRecorder(opts) {
     if (closing) return;
     closing=true;
     clearInterval(timer);
+    world?.stop();
     signal.aborted || scope.abort();
     release();
     const t=trainer();
@@ -962,9 +1036,9 @@ async function startRecorder(opts) {
   on(document,"visibilitychange",()=>{
     if (!live()) return;
     if (document.hidden) {
-      if (control!=="free" && phase==="recording") {
+      if ((world || control!=="free") && phase==="recording") {
         pause();
-        warn("Paused because Fitness left the screen. Check trainer resistance before resuming.");
+        warn("Paused because Fitness left the screen. Check your setup before resuming.");
       }
       if (!savePending) backup();
     } else { tick();lockScreen(); }
@@ -977,7 +1051,11 @@ async function startRecorder(opts) {
   on(window,"beforeunload",e=>{
     if (phase==="recording" || savePending) {e.preventDefault(); e.returnValue=true;}
   });
-  if (ride) warn("Recovered on this device. Reconnect sensors before resuming.");
+  if (ride?.world){
+    await enableWorld();
+    if (!live()) {destroy();return;}
+  }
+  if (ride && (!ride.world || world)) warn("Recovered on this device. Reconnect sensors before resuming.");
   else if (!storeOK) warn("Ride recovery unavailable. Keep Fitness open until saved.");
   draw();
   modal.showModal();
@@ -993,13 +1071,18 @@ async function startRecorder(opts) {
 }
 
 // Both shells use their existing private activity importer, including its duplicate check.
-export async function recordWithLibrary({app,owner,current,open,done,toast=app.toast}) {
+export async function recordWithLibrary({app,owner,current,open,done,loadWorld,toast=app.toast}) {
   if (!current()) return;
   const {S,P,isSet,idb,U,plannedOn,wkById,TODAY,summarise,saveFile,needF,upload}=app;
   const id=S.rhythm?.engine===2 && !app.coach?.ready() ? null : plannedOn(S.dayAt??TODAY);
   const summary=a=>summarise(a,P());
   return openRecorder({
-    owner,current,open,done,toast,storage:idb,metric:U.metric!==false,summary,
+    owner,current,open,done,toast,loadWorld,storage:idb,metric:U.metric!==false,summary,
+    profile:{weight:isSet("weight")?P().weight:null,heightCm:isSet("heightCm")?P().heightCm:null},
+    saveNumbers(changes) {
+      if(!current())return;
+      for(const [key,value] of Object.entries(changes)) app.setNumber(key,value);
+    },
     mine:S.mine,planned:id && id!=="event" ? wkById(id) : null,ftp:isSet("ftp")?P().ftp:null,
     async download(a) {
       const fit=await needF();

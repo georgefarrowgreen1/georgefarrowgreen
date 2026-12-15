@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "5.2.0";
-export const NEWS = "Record outdoor and indoor rides in Workout. Pair Bluetooth sensors and follow intervals on a compatible trainer.";
+export const BUILD = "5.3.0";
+export const NEWS = "Ride Lago Alba solo or with friends. Choose a flat circuit, climb eight peaks or take your own turns.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
@@ -170,7 +170,7 @@ export async function mount(root, fw) {
     const done = () => { recorder = null; core.hold("recorder", false); };
     try {
       const { recordWithLibrary } = await fw.lazy((q) => import("../ride-recorder.js" + (q || "")));
-      recorder = await recordWithLibrary({ app: core, toast: text => fw.toast(text), owner, current, open: entry => ctx.open.act(entry.id), done });
+      recorder = await recordWithLibrary({ app: core, loadWorld: () => fw.lazy((q) => import("../alpine.js" + (q || ""))), toast: text => fw.toast(text), owner, current, open: entry => ctx.open.act(entry.id), done });
     } catch (e) {
       if (current()) { console.error(e); fw.toast("Couldn’t open the recorder. Try again."); }
     } finally {

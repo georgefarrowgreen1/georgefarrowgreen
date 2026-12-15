@@ -571,3 +571,10 @@ dialog.rr::backdrop { background: #06081199; backdrop-filter: blur(6px); }
   .rr .rr-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .rr .rr-grid div { padding-block: 4px; border: none; }
 }
+
+.rr button.rr-alpine {
+  display:flex;align-items:center;gap:12px;width:100%;min-height:64px;text-align:start;
+  color:white;background:linear-gradient(118deg,#0b3a44,#226458 72%,#306b5c);padding:13px 15px;
+}
+.rr .rr-alpine small { color:#d3ebe8;font-weight:450;font-size:12px; }
+.rr .rr-alpine strong { color:#ffdfa0;margin-inline-start:auto;font-size:14px;white-space:nowrap; }

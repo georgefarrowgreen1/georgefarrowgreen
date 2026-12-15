@@ -85,7 +85,7 @@ const num = (v, lo, hi) => (typeof v === "number" && Number.isFinite(v) && v >= 
 const obj = (v) => v && typeof v === "object" && !Array.isArray(v);
 const DAYKEY = /^\d{10,14}$/;
 // your numbers, each within what a person could be (else left as it was: the app's own defaults)
-const PROFILE = { ftp: [50, 600], weight: [25, 250], lthr: [80, 230], maxHr: [90, 240], restHr: [25, 120], runPace: [120, 900], css: [40, 300] };
+const PROFILE = { ftp: [50, 600], weight: [25, 250], heightCm: [100, 235], lthr: [80, 230], maxHr: [90, 240], restHr: [25, 120], runPace: [120, 900], css: [40, 300] };
 // a workout's steps: each a length (time or distance) at an intensity (a share of threshold), held or ramped, or a repeat
 function steps(list, depth = 0) {
   if (!Array.isArray(list) || list.length > 300) throw new HttpError(400, "That workout is too long to keep.");

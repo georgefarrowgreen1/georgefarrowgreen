@@ -9,7 +9,8 @@ import { serveKit, KIT } from "./roofkit/serve.mjs";
 async function exercise(engine, hub, width, theme) {
   const name = [engine.name(), hub ? "hub" : "standalone", width, theme].join("-");
   const b = "u-kit-0001";
-  const browser = await engine.launch(engine === chromium ? { executablePath: process.env.CHROMIUM } : {}),
+  const terrain = engine === chromium && !!process.env.RECORDER_TERRAIN;
+  const browser = await engine.launch(engine === chromium ? { executablePath: process.env.CHROMIUM, args:terrain?["--disable-webgl"]:[] } : {}),
     errors = [];
   const base = hub ? KIT : "https://fitness.localhost";
   const ctx = await browser.newContext({
@@ -58,7 +59,7 @@ async function exercise(engine, hub, width, theme) {
     class Characteristic extends EventTarget {
       constructor(id) { super(); this.id=id; }
       async readValue() {
-        if(this.id===0x2acc)return view([0,0,0,0,12,0,0,0]);
+        if(this.id===0x2acc)return view([0,0,0,0,12,32,0,0]);
         return this.id===0x2ad8?view([30,0,232,3,1,0]):view([0,0,100,0,1,0]);
       }
       send(bytes) {
@@ -139,6 +140,26 @@ async function exercise(engine, hub, width, theme) {
         const sensor=modal.locator('[data-sensor="'+kind+'"]');
         await sensor.click();
         await sensor.getByText("Disconnect").waitFor();
+      }
+      if(terrain){
+        await modal.locator(".rr-alpine").click();
+        await modal.locator(".al-options").waitFor();
+        const mode=modal.getByRole("combobox",{name:"Trainer control"});
+        assert.equal(await mode.locator('option[value="terrain"]').count(),0,"Intervals keep their targets");
+        await modal.getByRole("combobox",{name:"Workout",exact:true}).selectOption("");
+        await modal.getByRole("combobox",{name:"Route",exact:true}).selectOption("bianca");
+        await mode.selectOption("terrain");
+        assert.deepEqual(await p.evaluate(()=>window.commands),[]);
+        await click("Start ride");
+        await p.waitForFunction(()=>window.commands.some(c=>c[0]===17));
+        await modal.getByText("231",{exact:true}).waitFor();
+        await modal.getByText("142",{exact:true}).waitFor();
+        assert(!await p.evaluate(()=>window.watch));
+        await click("Pause");
+        await p.waitForFunction(()=>window.commands.some(c=>c[0]===8&&c[1]===2));
+        assert.deepEqual(errors,[]);
+        console.log("PASS",name,"FTMS simulation and pauses");
+        return;
       }
       await modal.getByRole("combobox",{name:"Trainer control"}).selectOption("erg");
       assert.deepEqual(await p.evaluate(()=>window.commands),[]);
