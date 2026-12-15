@@ -1,8 +1,9 @@
 // Indoor ride surface shared by Fitness and InFlite. Only loaded on request.
 import {drawMap} from "./alpine-land.js";
 import {h} from "./ui.js";
-import {roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,pedalStroke} from "./alpine-course.js";
-import {createScene} from "./alpine-scene.js";
+import {roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,pedalStroke,paceGroup} from "./alpine-course.js";
+import {createScene,kitColour} from "./alpine-scene.js";
+import {lighting} from "./alpine-light.js";
 
 const btn=(title,action,cls="")=>h("button"+cls,{type:"button",onclick:action},title);
 const label=(name,node)=>h("label.rr-field",{},h("span",{text:name}),node);
@@ -137,8 +138,22 @@ function mapControls(state,others=()=>[]) {
 function profile(canvas,st) {
   const c=canvas.getContext("2d"),w=canvas.width,h=canvas.height,s={...st};
   const rows=Array.from({length:101},(_,i)=>at(i?travel(s,10):s));
-  const low=Math.min(...rows.map(p=>p.y)),range=Math.max(15,Math.max(...rows.map(p=>p.y))-low);
+  const low=Math.min(...rows.map(p=>p.y)),rise=Math.max(...rows.map(p=>p.y))-low;
+  const range=Math.max(15,rise);
+  const flat=rise<.4;
+  if(flat!==canvas.classList.contains("al-flat")){
+    canvas.classList.toggle("al-flat",flat);
+    canvas.setAttribute("aria-label",flat?"Progress to the next fork":"Elevation over the next kilometre");
+  }
   c.clearRect(0,0,w,h);
+  if(flat){
+    const progress=clamp(1-left(st)/roads[st.edge].length);
+    c.fillStyle="#ffffff30";c.fillRect(0,0,w,h);
+    c.fillStyle="#58dfc4";c.fillRect(0,0,w*progress,h);
+    return;
+  }
+  c.fillStyle="#ffffff30";
+  for(let i=1;i<4;i++)c.fillRect(w*i*.25,0,2,h);
   const line=[];
   for(let i=0;i<rows.length;i++){
     const {y,grade}=rows[i],top=h-9-(h-17)*(y-low)/range,x=i*w/100;
@@ -158,9 +173,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   const high=alt=>Math.round(metric?alt:alt*3.28084)+(metric?" m":" ft");
   const far=m=>display(m/scale,1)+" "+unit;
   const near=m=>Math.round(metric?m:m*1.09361)+(metric?" m":" yd");
-  let state=restored?.ride?.world||spawn("free"), mode="solo", view=0,selected="";
+  let state=restored?.ride?.world||spawn("free"), mode="solo", selected="";
+  const savedLight=restored?.ride?.lighting;
+  let lightingMode=Object.hasOwn(lighting,savedLight)?savedLight:"day";
   let group=null,active=false,scene,frame=0,manual=false,watts=140,pace=27;
-  let peers=[],input={},rollout=0,clock=0,tag=0,stopDraw=()=>{},refresh=()=>{};
+  let peers=[],pack,input={},rollout=0,clock=0,tag=0,stopDraw=()=>{},refresh=()=>{};
   // Measurements remain local unless the rider asks to update their private profile.
   const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:"hoods",bike:9};
   let remember=false,fields=[],rider,explore=false,showFPS=false;
@@ -236,6 +253,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         state=spawn(state.name,Number(dir));redraw();
       })));
     }
+    block.append(label("Lighting",select(Object.entries(lighting).map(([k,v])=>[k,v.name]),lightingMode,k=>{lightingMode=k;})));
     const frames=h("input",{type:"checkbox",checked:showFPS,onchange:()=>showFPS=frames.checked});
     block.append(h("label.al-remember",{},frames,"Show frame rate"),measurements());
     block.append(label("Ride with",select(groupSelect(),mode,k=>{mode=k;selected="";redraw();})));
@@ -273,15 +291,15 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       saveNumbers(changed);
     }
     ride.physics={...settings};
+    ride.lighting=lightingMode;
     ride.world=state;active=true;clock=performance.now();
     if(mode==="friends"){
       group=liveGroup(owner,()=>current() && active && !document.hidden,()=>state,()=>refresh());
     }
     if(mode==="pace"){
       rollout=0;
-      peers=[3.7,5.2,7.4,8.2,11.2,13.7,17].map((m,i)=>({
-        ...travel({...state},m),speed:0,kit:i%5+1,lane:[2.77,.67,1.81,2.85,.76,2.35,1.08][i],angle:i
-      }));
+      pack={...state};
+      peers=paceGroup(pack,0);
     }
   }
   function step(dt,values){
@@ -289,13 +307,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     input={pwr:values.pwr,spd:values.spd,cad:values.cad};
     const metres=advance(state,dt,input,rider,manual?watts:0);
     rollout+=dt;
-    if(mode==="pace")for (const r of peers){
-      const road=at(r),desired=Math.min(road.limit,pace/3.6*clamp(1-4*road.grade,.42,1.61));
+    if(mode==="pace"){
+      const road=at(pack),desired=Math.min(road.limit,pace/3.6*clamp(1-4*road.grade,.42,1.61));
       const start=Math.min(desired,state.speed+.1);
       const target=start+(desired-start)*clamp((rollout-12)/10);
-      const old=r.speed;
-      r.speed+=clamp(target-r.speed,-2*dt,2.7*dt);
-      if(dt<=5)travel(r,(old+r.speed)*.5*dt);
+      const old=pack.speed;
+      pack.speed+=clamp(target-pack.speed,-2*dt,2.7*dt);
+      if(dt<=5)travel(pack,(old+pack.speed)*.5*dt);
+      peers=paceGroup(pack,rollout);
     }
     values.spd=state.speed;
     values.ele=at(state).y;
@@ -308,7 +327,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const canvas=h("canvas.al-road",{"aria-label":"3D ride through Lago Alba"});
     const panel=h("div.al-hud");
     const map=h("canvas",{width:382,height:254,role:"img","aria-label":"Your position"});
-    const art=h("canvas.al-profile",{width:660,height:82,role:"img","aria-label":"Next kilometre"});
+    const art=h("canvas.al-profile",{width:660,height:82,role:"img","aria-label":"Elevation over the next kilometre"});
     const gradient=h("b.al-grade");
     const {zoom,tools,cart,mapView,reset}=mapControls(state,()=>nearby(performance.now()));
     const toggleMap=()=>{
@@ -337,13 +356,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const turnInfo=h("b"),options=h("div");
     forkBox.append(turnInfo,options);
     const target=h("div.al-target",{hidden:true});
-    const camera=btn("Camera",()=>{if(!zoom.hidden)toggleMap();view=(view+1)%3;camera.textContent=["Camera","Rider","Vista"][view];});
     const reverse=btn("U-turn",()=>{
       state.dir*=-1;state.pick=null;state.name="free";state.speed=0;
       turnKey="";refresh();
     });
     const action=btn("Pause",pause,".al-pause");
-    const controls=h("div.al-buttons",{},camera,reverse,btn("Lap",lap),action);
+    const controls=h("div.al-buttons",{},reverse,btn("Lap",lap),action);
     const tune=h("div.al-tune");
     const dial=(title,callback)=>{
       const down=btn("−",()=>callback(-1)),up=btn("+",()=>callback(1));
@@ -363,8 +381,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const show=msg=>{tip.textContent=msg;tip.hidden=!msg;};
     const choose=n=>{
       state.pick=n;state.name="free";
-      if(mode==="pace")for(const r of peers){
-        if(r.edge===state.edge && r.dir===state.dir){r.pick=n;r.name="free";}
+      if(mode==="pace" && pack.edge===state.edge && pack.dir===state.dir){
+        pack.pick=n;pack.name="free";
       }
       refresh();
     };
@@ -408,7 +426,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const r=roads[state.edge],p=at(state),g=p.grade*100;
       road.textContent=r.name;
       const peak=state.dir>0?r.climb-state.s:state.s-r.climb;
-      ascent.textContent=r.gain && peak>0 ? far(peak)+" to summit":far(left(state))+" to fork";
+      const remain=left(state);
+      if(remain<=220){
+        const next=fork(state);
+        ascent.textContent="Next · "+(next.choice?next.high:next.flat).name;
+      }else if(r.gain && peak>0)ascent.textContent=(peak<1000?near(peak):far(peak))+" to summit";
+      else ascent.textContent=(remain<1000?near(remain):far(remain))+" to fork";
       gradient.textContent=(g>.04?"+":"")+display(g,1)+"%";
       gradient.dataset.climb=g>6?"steep":g>2?"up":g< -1?"down":"flat";
       const others=nearby(performance.now());
@@ -422,17 +445,20 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(mode!=="solo"){
         const list=others.map((q,i)=>{
           const a=at(q),d=Math.hypot(p.x-a.x,p.z-a.z,p.y-a.y);
-          return {who:q.label||"Pacer "+(i+1),d,speed:q.speed};
+          return {who:q.label||"Pacer "+(i+1),d,speed:q.speed,kit:q.kit};
         }).sort((a,b)=>a.d-b.d).slice(0,8);
-        crowd.replaceChildren(h("strong",{},mode==="friends"?"Friends · live":"Virtual pacers"),
-          ...(group?.message?[h("div",{},group.message)]:[]),...list.map(({who,d,speed})=>
-            h("div",{},h("span",{},who),h("b",{},d>999?far(d):near(d)),h("small",{},display(speed*3600/scale,1)+" "+unit+"/h"))));
+        crowd.replaceChildren(h("strong",{},mode==="friends"?"Friends · live":"Pace group",h("b",{},String(others.length))),
+          ...(group?.message?[h("div",{},group.message)]:[]),...list.map(({who,d,speed,kit})=>{
+            const dot=h("i",{"aria-hidden":"true"});
+            dot.style.backgroundColor=kitColour(kit);
+            return h("div",{},dot,h("span",{},who),h("b",{},d>999?far(d):near(d)),h("small",{},display(speed*3600/scale,1)+" "+unit+"/h"));
+          }));
       }
 
     };
     function fallback(){
       scene?.destroy();scene=null;
-      lost=true;loading.remove();canvas.hidden=true;zoom.hidden=tools.hidden=false;camera.hidden=true;
+      lost=true;loading.remove();canvas.hidden=true;zoom.hidden=tools.hidden=false;
       mapBtn.setAttribute("aria-expanded","true");names.hidden=true;
       cart.level=3;
       show("3D unavailable · riding on the course map");
@@ -443,7 +469,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const intervals=[];
     const motion=new Map(),reduced=matchMedia("(prefers-reduced-motion: reduce)");
     function cyclist(r,key,dt,cad,pedalling){
-      if(!motion.has(key))motion.set(key,{rpm:0,angle:r.angle||r.kit||0,spin:0,stand:0,tuck:0});
+      if(!motion.has(key))motion.set(key,{rpm:0,angle:r.angle??r.kit??0,spin:0,stand:0,tuck:0});
       r.pose=pedalStroke(motion.get(key),dt,r.speed,at(r).grade,cad,pedalling);
       return r;
     }
@@ -471,9 +497,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           cyclist(st,"self",dt,input.cad,(manual?watts:input.pwr??input.spd??0)>0);
           const people=nearby(now).map((r,i)=>{
             const other=mode==="friends"?r:travel({...r},r.speed*held);
-            return cyclist(other,r.id||i,dt,null,at(other).grade>-.045);
+            const cad=mode==="pace" && other.speed>.25 && at(other).grade>-.045 ?
+              clamp(40+other.speed*4.8+i%4*3,49,105):null;
+            return cyclist(other,r.id||i,dt,cad,at(other).grade>-.045);
           });
-          const labels=scene.render(st,people,view,now,settings.position,budget,reduced.matches);
+          const labels=scene.render(st,people,lightingMode,now,settings.position,budget,reduced.matches);
           if(!labels){frame=requestAnimationFrame(animate);return;}
           loading.remove();
           if(labels.length||names.childElementCount){

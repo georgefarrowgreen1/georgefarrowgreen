@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { boardwalk, verge, waterfront } from "../../../fitness/alpine-scenery.js";
+import { lighting } from "../../../fitness/alpine-light.js";
 import { frameQuality, cameraPose } from "../../../fitness/alpine-scene.js";
 import { cover, terrain } from "../../../fitness/alpine-land.js";
 import { fixture } from "./fixtures/fitness-social.mjs";
 import { rideWorld } from "../../../functions/_fit-social.js";
 import { cleanState } from "../../../functions/_fitness.js";
-import { roads, circuits, at, travel, spawn, plan, left, fork, riderPhysics, advance, pedalStroke } from "../../../fitness/alpine-course.js";
+import { roads, circuits, at, travel, spawn, plan, left, fork, riderPhysics, advance, pedalStroke, paceGroup } from "../../../fitness/alpine-course.js";
 import { appendSample, asActivity, newRide, trainerCommand } from "../../../fitness/ride-recorder.js";
 import { readFit, SUB } from "../../../fitness/fit.js";
 import { fitFromActivity, activityFromFit } from "../../../fitness/formats.js";
@@ -199,19 +201,92 @@ test("Frame rate does not change travel or crank speed. Freewheeling levels the 
   assert.notEqual(a.pose.spin,spin);
 });
 
-test("Camera roll, lookahead and changes of view are continuous on tight bends",()=>{
-  const st=spawn("serra");
-  const bend=roads[st.edge].points.find(p=>p.bend>.05);
-  st.s=bend.s;st.speed=7;
-  const p=at(st),chase=cameraPose(st,p,null,0,0,false,false);
-  const next=cameraPose(st,p,chase.rig,1,1/120,false,false);
-  assert(chase.rig.bank>0);
-  assert(next.rig.rear<chase.rig.rear && next.rig.rear>3.8);
-  const cockpit=cameraPose(st,p,chase.rig,1,1/120,false,true);
-  assert(cockpit.cockpit && cockpit.rig.bank===0);
-  for(const v of [chase,next,cockpit]){
-    assert(Math.abs(Math.hypot(...v.up)-1)<1e-6);
-    assert(Math.abs(Math.hypot(...v.right)-1)<1e-6);
-    assert(v.eye.every(Number.isFinite));
+test("The chase camera stays behind the complete bike on climbs, hairpins and reversals",()=>{
+  const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+  for(const portrait of [true,false])for(const reduced of [false,true]){
+    let was;
+    for(const dir of [1,-1])for(const edge of [7,9,12,14]){
+      const st={...spawn("free",dir),edge,speed:7};
+      for(const sample of roads[edge].points.filter((p,i)=>i%34===0 || Math.abs(p.bend)>.05)){
+        st.s=sample.s;
+        const p=at(st),v=cameraPose(st,p,was,1/120,portrait,reduced);
+        const axis=[p.fx,0,p.fz];
+        const offset=[p.x-v.eye[0],p.y-v.eye[1],p.z-v.eye[2]];
+        assert(dot(offset,axis)>4);
+        assert(v.eye[1]>p.y+1);
+        assert(Math.abs(Math.hypot(...v.up)-1)<1e-6);
+        assert(Math.abs(Math.hypot(...v.right)-1)<1e-6);
+        if(reduced)assert.equal(v.rig.bank,0);
+        if(was && was.dir===dir && !reduced && Math.hypot(p.x-was.x,p.z-was.z)<=10)
+          assert(Math.abs(was.bank-v.rig.bank)<.012);
+        // Project the back tyre and helmet after the actual chase adjustment.
+        const frame=v;
+        if(was && Math.hypot(p.x-was.x,p.z-was.z)>10)
+          assert.deepEqual(v.rig,cameraPose(st,p,null,0,portrait,reduced).rig);
+        for(const [z,y] of [[-.77,.1],[.35,1.77]]){
+          const a=[offset[0]+p.fx*z-1.41*p.fz,offset[1]+y+z*p.grade,offset[2]+p.fz*z+1.41*p.fx];
+          const depth=dot(a,frame.forward);
+          assert(depth>2.9);
+          assert(Math.abs(dot(a,frame.up)*frame.fy/depth)<.93);
+          assert(Math.abs(dot(a,frame.right)*frame.fy/depth)<(portrait?.4:1));
+        }
+        was=v.rig;
+      }
+    }
   }
+});
+
+test("Every light preset has a usable sun direction and a distinct sky",()=>{
+  const presets=Object.values(lighting);
+  assert.deepEqual(presets.map(l=>l.name),["Alpine day","Golden hour","Blue hour"]);
+  assert.equal(new Set(presets.map(l=>l.sky.join())).size,presets.length);
+  for(const {sun,twilight,fill,beam} of presets){
+    assert(sun[1]>0 && Math.hypot(sun[0],sun[2])>.05);
+    assert(twilight>=0 && twilight<=1);
+    assert([...fill,...beam].every(v=>Number.isFinite(v) && v>0));
+  }
+});
+
+test("The virtual group holds staggered lines and follows a chosen fork both ways",()=>{
+  for(const dir of [1,-1]){
+    const st=travel(spawn("free",dir),117);
+    st.pick=1;st.speed=8;
+    const snapshot={...st};
+    for(const seconds of [0,5,12,57]){
+      const group=paceGroup(st,seconds);
+      assert.equal(group.length,15);
+      assert(group.every(r=>Math.abs(r.lane-1.41)>.54 && Math.abs(r.lane)<3.45));
+      assert.equal(group[0].edge,st.edge);
+      assert.equal(group.at(-1).edge,fork(st).high.id);
+      for(const r of group){
+        assert.equal(r.speed,st.speed);
+        assert.equal(r.dir,st.dir);
+        assert(Number.isFinite(at(r).x));
+      }
+    }
+    assert.deepEqual(st,snapshot);
+  }
+});
+test("Roadside meshes remain finite and arch over the rider lane",()=>{
+  const check=v=>{assert.equal(v.length,3);assert(v.every(Number.isFinite));};
+  let arches=0,boats=0;
+  const mesh={
+    quad(a,b,c,d,col,n,k){
+      for(const p of [a,b,c,d,col])check(p);
+      if(k===11){
+        const floor=Math.min(a[1],b[1],c[1],d[1]);
+        assert(floor>start.y+2);
+        arches++;
+      }
+      if(a[1]<2)boats++;
+    },
+    tube(a,b){check(a);check(b);},
+    vertex(p,n){check(p);check(n);}
+  };
+  const start=roads[12].points.find(p=>p.s>=5820),i=roads[12].points.indexOf(start);
+  verge(mesh,mesh,{a:start,b:roads[12].points[i+1],i,edge:12},()=>({dist:8,y:start.y}),()=>start.y,()=>.45,false);
+  assert(arches>=6);
+  assert(boardwalk(0,530) && !boardwalk(0,303) && !boardwalk(12,530));
+  waterfront(mesh,terrain);
+  assert(boats>20);
 });

@@ -96,6 +96,8 @@ async function open(id,hub,width,theme){
 try{
   if(gpu) {
     const a=await open(alex,false,process.env.ALPINE_PHONE?390:894,"dark");
+    assert.equal(await a.dialog.getByRole("combobox",{name:"Lighting"}).inputValue(),"day");
+    if(process.env.ALPINE_LIGHT)await a.choose("Lighting",process.env.ALPINE_LIGHT);
     await a.choose("Ride with","pace");
     await a.dialog.getByLabel("Show frame rate").check();
     await a.shot("options");
@@ -103,6 +105,7 @@ try{
     await a.dialog.locator(".al-load").waitFor({state:"hidden"});
     const road=a.dialog.locator("canvas.al-road");
     assert(await road.isVisible(),(await a.dialog.innerText()).slice(-350));
+    assert.equal(await a.dialog.getByRole("button",{name:/^(Camera|Vista|Rider)$/}).count(),0);
     await a.shot("road");
     assert.match(await a.dialog.locator(".al-source").innerText(),/fps/);
     assert(await road.isVisible(),(await a.dialog.innerText()).slice(-260));
@@ -122,6 +125,7 @@ try{
     await a.choose("Riding position","drops");
     await a.dialog.getByLabel("Save height and weight to Fitness").check();
     await a.choose("Route","serra");
+    await a.choose("Lighting","gold");
     assert.equal(await height.inputValue(),"181");
     await a.dialog.getByText(/83.5 kg total/).waitFor();
     await a.shot("pass");
@@ -153,6 +157,7 @@ try{
     const flat=a.dialog.locator(".al-turn button").first();
     await a.p.keyboard.press("ArrowLeft");assert.equal(await flat.getAttribute("aria-pressed"),"true");
     await a.p.keyboard.press("ArrowRight");assert.equal(await flat.getAttribute("aria-pressed"),"false");
+    assert.match(await a.dialog.locator(".al-heading").innerText(),/Next · Orchard hills/);
     await a.shot("phone");
     await b.choose("Ride with","friends");
     await b.dialog.getByText("Ride together").click();
@@ -176,6 +181,7 @@ try{
     await a.dialog.getByText(/Recovered on this device/).waitFor();
     assert.equal(await height.inputValue(),"181");
     assert.equal(await a.dialog.getByLabel("Ride with").inputValue(),"solo");
+    assert.equal(await a.dialog.getByRole("combobox",{name:"Lighting"}).inputValue(),"gold");
     await a.click("Resume");
     await a.dialog.locator(".al-map-tools").waitFor();
     assert.equal(await a.dialog.locator(".al-turn").isVisible(),false,"U-turn survived recovery");

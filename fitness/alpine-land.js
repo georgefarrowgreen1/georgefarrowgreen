@@ -25,13 +25,17 @@ export function terrain(x,z){
   const setback=mix(districts[i][2],districts[adj][2],blend);
   const high=smooth((d-setback-280)/2750);
   const ridge=max(high,edge*smooth(d/2300)*.55,smooth((d-6900)/3300),clamp(island*1.37));
+  // Warp the mountain ridges away from the noise grid. Leave the road
+  // corridor and beach relief continuous with the original map.
+  const wx=x+ridge*(noise(x*.00082+3,z*.00082)*692-346);
+  const wz=z+ridge*(noise(x*.00082,z*.00082+6)*692-346);
   let rough=0;
   for(let k=0,f=.00061,w=1;k<8;k++,f*=2.03,w*=.51){
-    const n=noise(x*f+79,z*f-98);
+    const n=noise(wx*f+79,wz*f-98);
     rough+=w*(1-abs(n*2-1));
   }
-  const base=16+mix(rise(i,d),rise(adj,d),blend)-32*smooth((-waterline-7)/36);
-  return base+ridge*max(0,rough-.5)*1290 + smooth((d-7200)/4500)*490+
+  const base=16+mix(rise(i,d),rise(adj,d),blend)-32*smooth((-waterline-4)/33);
+  return base+ridge*max(0,rough-.5)*1100 + smooth((d-7200)/4500)*460+
     (rough-1.08)*(7+min(27,max(0,d*.01)))+noise(x*.026,z*.026)*1.6;
 }
 

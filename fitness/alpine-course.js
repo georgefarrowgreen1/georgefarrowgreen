@@ -207,3 +207,18 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true) {
   pose.tuck=mix(pose.tuck,smooth((speed-9)/6)*smooth(-grade/.046),1-Math.exp(-dt*2));
   return pose;
 }
+
+// Metres ahead of the group's anchor and lateral position in the lane.
+// A shared route distance keeps riders ordered over a crest. Staggering
+// leaves a channel at 1.41 m for the user's bike to pass through.
+const formation=[
+  [.31,.09],[.83,2.72],[1.97,-1.18],[2.76,.53],[3.32,2.24],
+  [4.26,-.44],[4.92,3.14],[5.57,.49],[6.35,2.08],[7.21,-.31],
+  [8.49,2.99],[9.42,.58],[10.38,2.21],[12.25,.3],[14.41,2.16]
+];
+export function paceGroup(anchor,seconds){
+  return formation.map(([gap,lane],i)=>{
+    const wave=Math.sin(seconds*.39+i*2.4);
+    return {...travel({...anchor},gap+.16*wave),lane:lane+.09*wave,kit:1+i%9,angle:i*2.399};
+  });
+}
