@@ -79,7 +79,7 @@ test('Fitness’s actual module opens live Routes and shows an account route ben
   await page.evaluate(async()=>{
    const ui=await import('/test-fw/ui.js'),entry=await import('/fitness/roof/fitness.js');
    document.querySelector('.fr-preview-main').replaceChildren();const root=document.createElement('div');root.className='m-fitness';document.querySelector('.fr-preview-main').append(root);
-   let instance;const fw={ui,screenEl:root,session:{user:{id:'module-demo'},lost:async()=>false},theme:()=> 'light',motion:()=> 'reduced',visible:()=>true,on:()=>()=>{},header:{set(){}},lazy:fn=>fn(''),toast(){},changed(){},zoomTarget(){},nav:{section:section=>instance.show({kind:'app',app:'fitness',section}),depth:()=>1}};
+   let instance;const fw={ui,screenEl:root,session:{user:{id:'module-demo'},lost:async()=>false},theme:()=> 'light',motion:()=> 'reduced',visible:()=>true,on:()=>()=>{},header:{set(){}},lazy:fn=>fn(''),toast(){},changed(){},zoomTarget(){},nav:{section:(section,{arg}={})=>instance.show({kind:'app',app:'fitness',section,arg}),depth:()=>1}};
    instance=await entry.mount(root,fw);window.__fitnessModule=instance;window.__routeCore=await import('/fitness/roof/core.js');await instance.show({kind:'app',app:'fitness',section:'routes'});
   });
   await page.getByRole('button',{name:'Find a loop',exact:true}).click();
