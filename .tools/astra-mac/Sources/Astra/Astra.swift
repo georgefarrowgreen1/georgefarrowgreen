@@ -1,4 +1,6 @@
+#if canImport(Sparkle)
 import Sparkle
+#endif
 import SwiftUI
 
 struct RideWindow: NSViewRepresentable {
@@ -9,6 +11,7 @@ struct RideWindow: NSViewRepresentable {
 
 @MainActor final class Life: NSObject, NSApplicationDelegate {
   let host = Host()
+  #if canImport(Sparkle)
   var updater: SPUStandardUpdaterController?
   func applicationDidFinishLaunching(_ notification: Notification) {
     if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil {
@@ -16,6 +19,7 @@ struct RideWindow: NSViewRepresentable {
         startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
     }
   }
+  #endif
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     host.sleep()
@@ -34,10 +38,12 @@ struct RideWindow: NSViewRepresentable {
     }
     .defaultSize(width: 1420, height: 890)
     .commands {
+      #if canImport(Sparkle)
       CommandGroup(after: .appInfo) {
         Button("Check for Updates…") { app.updater?.checkForUpdates(nil) }
           .disabled(Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") == nil)
       }
+      #endif
       CommandMenu("Ride") {
         Button("Pause and release trainer") { app.host.sleep() }.keyboardShortcut(
           ".", modifiers: .command)

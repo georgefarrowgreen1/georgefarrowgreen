@@ -1,21 +1,46 @@
 name: Astra Mac beta
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/astra-600]
+    paths:
+      - .github/workflows/astra-mac.yml
+      - .tools/astra-mac/**
+      - fitness/**
 permissions:
   contents: read
 jobs:
   beta:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: npm ci --prefix .tools/tests
-      - run: .tools/astra-mac/build.sh
-      - uses: actions/upload-artifact@v4
+      - run: npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
+      - name: Build Apple silicon disk image without a Developer ID
+        run: .tools/astra-mac/build.sh
+      - name: Verify installed app and bundled ride engine
+        run: |
+          set -eu
+          disk=.tools/astra-mac/dist/Astra-6.0.0-arm64.dmg
+          mount="$RUNNER_TEMP/astra-check"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$disk"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/Astra.app"
+          codesign --verify --strict --deep "$app"
+          codesign -dv "$app" 2>&1 | grep 'Signature=adhoc'
+          lipo -verify_arch arm64 "$app/Contents/MacOS/Astra"
+          test -s "$app/Contents/Resources/World/index.html"
+          node --check "$app/Contents/Resources/World/astra.js"
+          test -L "$mount/Applications"
+          cd .tools/astra-mac/dist
+          shasum -a 256 *.dmg > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Astra-6.0.0-Mac-arm64-development
-          path: .tools/astra-mac/dist/*.dmg
+          path: .tools/astra-mac/dist/
           if-no-files-found: error

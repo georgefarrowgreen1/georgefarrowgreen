@@ -11,15 +11,12 @@ if [[ -n "${NOTARY_PROFILE:-}" && "$identity" == "-" ]]; then
   echo "Notarisation needs a Developer ID Application identity." >&2
   exit 1
 fi
-swift build -c release --arch arm64
-bin=$(swift build -c release --arch arm64 --show-bin-path)
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Astra.app"
 contents="$app/Contents"
 mkdir -p "$contents"/{MacOS,Resources,Frameworks}
-cp "$bin/Astra" "$contents/MacOS/Astra"
 cp Info.plist "$contents/"
 cp Astra.icns "$contents/Resources/"
 if [[ -d World && -f World/astra.js ]]; then
@@ -27,31 +24,40 @@ if [[ -d World && -f World/astra.js ]]; then
 else
   node bundle.mjs "$contents/Resources/World"
 fi
-framework="$bin/Sparkle.framework"
-if [[ ! -d "$framework" ]]; then
-  framework=$(find .build/artifacts -type d -name Sparkle.framework -path '*/macos-*/*' -print -quit)
-fi
-dest="$contents/Frameworks/Sparkle.framework"
-ditto "$framework" "$dest"
-install_name_tool -add_rpath '@executable_path/../Frameworks' "$contents/MacOS/Astra"
 if [[ -n "${ASTRA_UPDATE_FEED:-}${ASTRA_UPDATE_PUBLIC_KEY:-}" ]]; then
-  [[ "${ASTRA_UPDATE_FEED:-}" = https://* && -n "${ASTRA_UPDATE_PUBLIC_KEY:-}" ]] || {
-    echo "Set both the HTTPS update feed and its EdDSA public key." >&2
+  [[ "$identity" != "-" && "${ASTRA_UPDATE_FEED:-}" = https://* && -n "${ASTRA_UPDATE_PUBLIC_KEY:-}" ]] || {
+    echo "Updates require a Developer ID, HTTPS update feed and EdDSA public key." >&2
     exit 1
   }
+  swift build -c release --arch arm64
+  bin=$(swift build -c release --arch arm64 --show-bin-path)
+  cp "$bin/Astra" "$contents/MacOS/Astra"
+  framework="$bin/Sparkle.framework"
+  if [[ ! -d "$framework" ]]; then
+    framework=$(find .build/artifacts -type d -name Sparkle.framework -path '*/macos-*/*' -print -quit)
+  fi
+  dest="$contents/Frameworks/Sparkle.framework"
+  ditto "$framework" "$dest"
+  install_name_tool -add_rpath '@executable_path/../Frameworks' "$contents/MacOS/Astra"
   plutil -insert SUFeedURL -string "$ASTRA_UPDATE_FEED" "$contents/Info.plist"
   plutil -insert SUPublicEDKey -string "$ASTRA_UPDATE_PUBLIC_KEY" "$contents/Info.plist"
+else
+  # Keep the unsigned beta self-contained, without a third-party updater.
+  xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O -module-name Astra \
+    -target arm64-apple-macosx14.0 Sources/Astra/*.swift -o "$contents/MacOS/Astra"
 fi
 plutil -replace CFBundleVersion -string "${ASTRA_BUILD:-60001}" "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
-sign=(codesign --force --options runtime --sign "$identity")
-if [[ "$identity" != "-" ]]; then sign+=(--timestamp); fi
-for part in XPCServices/Installer.xpc XPCServices/Downloader.xpc Autoupdate Updater.app; do
-  if [[ -e "$dest/Versions/Current/$part" ]]; then
-    "${sign[@]}" "$dest/Versions/Current/$part"
-  fi
-done
-"${sign[@]}" "$dest"
+sign=(codesign --force --sign "$identity")
+if [[ "$identity" != "-" ]]; then sign+=(--timestamp --options runtime); fi
+if [[ -n "${dest:-}" ]]; then
+  for part in XPCServices/Installer.xpc XPCServices/Downloader.xpc Autoupdate Updater.app; do
+    if [[ -e "$dest/Versions/Current/$part" ]]; then
+      "${sign[@]}" "$dest/Versions/Current/$part"
+    fi
+  done
+  "${sign[@]}" "$dest"
+fi
 "${sign[@]}" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 ln -s /Applications "$stage/Applications"
@@ -64,4 +70,5 @@ if [[ -n "${NOTARY_PROFILE:-}" ]]; then
   xcrun stapler validate "$disk"
 fi
 hdiutil verify "$disk"
+shasum -a 256 "$disk"
 echo "$disk"
