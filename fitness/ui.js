@@ -19,7 +19,7 @@ export function h(spec, props, ...kids) {
 // The same installer, requirements and first-launch guidance in both Fitness settings sheets.
 const macImage = "Astra-6.0.0-arm64.dmg";
 const macRelease = "https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v6.0.0-beta.1/";
-export function astraForMac() {
+export function astraForMac(companion) {
   return h("div.m-fitness.fx-mac", {},
     h("div.fx-mac-hero", {},
       h("img", {src:new URL("astra.svg", import.meta.url).href, width:76, height:76, alt:""}),
@@ -27,6 +27,7 @@ export function astraForMac() {
     h("div.fx-mac-spec", {}, "Apple silicon · macOS 14 or later"),
     h("a.fx-mac-download", {href:macRelease+macImage, download:macImage, rel:"noreferrer noopener"},
       icon("download",20,2.2), "Download for Mac"),
+    companion&&h("button.fx-open-companion",{type:"button",onclick:companion},"Open Companion"),
     h("p", {}, "Open the disk image, drag Astra to Applications, then sign in with InFlite."),
     h("p", {}, "Apple hasn’t verified this beta. If macOS blocks it, review the warning in System Settings → Privacy & Security."));
 }

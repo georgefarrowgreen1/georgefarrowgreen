@@ -1845,8 +1845,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "6.0.0";
-const NEWS = "Ride Astra’s mountain passes and coastal bays, race friends or watch live. The Mac beta is in Fitness settings.";
+const BUILD = "6.1.0";
+const NEWS = "Race the Astra Grand Tour, ride with smoother groups and follow turns on your phone with Companion.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
@@ -1922,7 +1922,13 @@ function openPreferences() {
     return openSheet(settingsView);
   }
 function astraSettings() {
-  return { title: "Astra", body: [astraForMac()] };
+  return { title: "Astra", body: [astraForMac(async()=>{
+    const id=S.me?.id;
+    try{
+      const mod=await import("./astra-club.js");
+      if(id&&id===S.me?.id)mod.openCompanion(id,()=>S.me?.id===id,U.metric);
+    }catch{toast("Couldn’t load Companion. Reconnect and try again.");}
+  })] };
 }
 function settingsView() {
   const experimental=createExperimentalControl({coach,state:()=>({rhythm:S.rhythm,swaps:S.swaps}),owner:()=>S.me?.id,today:()=>TODAY,save:patch=>{if(patch.rhythm)S.rhythm=patch.rhythm;if(patch.swaps)S.swaps=patch.swaps;keep(...Object.keys(patch));changed();redraw();todayRefresh();},refresh:()=>Sheet.redraw?.(),notify:toast});

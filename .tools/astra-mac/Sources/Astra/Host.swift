@@ -41,8 +41,12 @@ private enum Offline {
 @MainActor
 final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate {
   private let site = URL(string: "https://fitness.inflite.ai/")!
-  private let index = Bundle.main.resourceURL!.appendingPathComponent("World/index.html")
+  private let world = WorldStore()
+  private var index: URL { world.index }
+  private var engineReady = false
+  private var checking = false
   private let devices = Devices()
+  let displays = RideDisplays()
   let view = NSView()
   let game = WKWebView()
   private let login = WKWebView()
@@ -67,14 +71,68 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       ])
     }
     login.isHidden = true
+    displays.game = game
+    game.pageZoom = displays.zoom
+    displays.changed = { [weak self] descriptor in self?.send("astraDisplayChanged", descriptor) }
     game.configuration.userContentController.addScriptMessageHandler(
       self, contentWorld: .page, name: "astra")
     devices.emit = { [weak self] packet in self?.send("astraPeripheral", packet) }
     game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+      guard let self, !self.engineReady, self.world.canRestore else { return }
+      self.world.fallback()
+      self.game.loadFileURL(self.index, allowingReadAccessTo: self.index.deletingLastPathComponent())
+    }
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(sleep), name: NSWorkspace.willSleepNotification, object: nil)
   }
+  func updates(restore: Bool = false) {
+    guard !checking, !signing, engineReady else { return }
+    checking = true
+    Task { @MainActor in
+      defer { checking = false }
+      let idle = (try? await game.evaluateJavaScript("window.astraIdle?.()")) as? Bool
+      guard idle == true else { NSSound.beep(); return }
+      func alert(_ title: String, _ note: String, _ primary: String? = nil) -> Bool {
+        let panel = NSAlert()
+        panel.messageText = title
+        panel.informativeText = note
+        panel.addButton(withTitle: primary ?? "OK")
+        if primary != nil { panel.addButton(withTitle: "Cancel") }
+        return panel.runModal() == .alertFirstButtonReturn
+      }
+      send("astraUpdateStatus", "Checking…")
+      defer { send("astraUpdateStatus", world.waiting ? "Ready on relaunch" : "Ride updates") }
+      do {
+        if restore {
+          if world.canRestore && alert("Restore the bundled ride engine?", "Your rides, sensors and progress stay on this Mac.", "Restore") {
+            try world.restore()
+            _ = alert("Bundled engine selected", "Quit and reopen Astra to use it.")
+          }
+          return
+        }
+        if world.waiting {
+          _ = alert("Your patch is ready", "Quit and reopen Astra to use it.")
+          return
+        }
+        let raw = try await WorldFeed.fetch("world.json", 32768)
+        let update = raw.isEmpty ? nil : try world.candidate(raw)
+        guard let update else {
+          _ = alert("Astra " + world.version, "No newer ride patch is available.")
+          return
+        }
+        let amount = ByteCountFormatter.string(fromByteCount: Int64(update.downloadSize), countStyle: .file)
+        guard alert("Update the ride engine to " + update.manifest.version + "?", update.manifest.notes + "\n\n" + amount + " to download.", "Download patch") else { return }
+        send("astraUpdateStatus", "Downloading…")
+        try await world.stage(update, fetch: WorldFeed.fetch)
+        _ = alert("Patch verified", "Quit and reopen Astra to load the new ride engine.")
+      } catch {
+        _ = alert("Couldn’t update Astra", error.localizedDescription)
+      }
+    }
+  }
   @objc func sleep() {
+    displays.stop()
     game.evaluateJavaScript("window.astraSleep?.()")
     devices.stop()
   }
@@ -163,6 +221,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   private func signOut(_ reply: @escaping Reply) {
     owner = nil
     online = false
+    displays.stop()
     devices.stop()
     Offline.revoke()
     cancelSignIn()
@@ -208,10 +267,17 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         let r = raw as? [String: Any]
       else { return reply(nil, "Check the InFlite connection.") }
       if r["status"] as? Int == 401 {
-        self.owner = nil
         online = false
         Offline.revoke()
         devices.stop()
+        // Allow only the local recovery write to complete before the
+        // signed-in page reloads. No further network calls are accepted.
+        game.callAsyncJavaScript("await window.astraSleep?.()", arguments: [:], in: nil, in: .page) {
+          [weak self] _ in
+          if self?.owner == owner && self?.online == false { self?.owner = nil }
+          reply(r, nil)
+        }
+        return
       }
       reply(r, nil)
     }
@@ -228,7 +294,14 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     case "ready":
       let available = Offline.read() != nil
       FileHandle.standardError.write(Data("Astra ride engine ready\n".utf8))
-      return reply(["available": available], nil)
+      engineReady = true
+      world.ready()
+      return reply(["available": available, "engine": world.version], nil)
+    case "screens":
+      return reply(displays.screens.map { displays.describe($0) }, nil)
+    case "updates":
+      updates()
+      return reply(true, nil)
     case "sign":
       begin()
       return reply(true, nil)
@@ -244,6 +317,11 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     guard let owner else { return reply(nil, "Sign in to Astra.") }
     switch action {
+    case "telemetry":
+      if let fields = q["values"] as? [String: String], !fields.isEmpty, fields.count <= 16 {
+        displays.feed(fields)
+      } else { displays.stop() }
+      return reply(true, nil)
     case "surface":
       DispatchQueue.global(qos: .userInitiated).async {
         let result = Result { try Surface.make().base64EncodedString() }

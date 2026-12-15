@@ -615,3 +615,35 @@ dialog.rr::backdrop { background: #06081199; backdrop-filter: blur(6px); }
 .fx-mac a.fx-mac-download:focus-visible {outline:3px solid var(--journal-ink);outline-offset:3px}
 .fx-mac a.fx-mac-download:hover {filter:brightness(1.08)}
 .fx-mac p {margin:0 3px;color:var(--journal-soft);font:400 14px/1.5 system-ui}
+
+/* Companion prioritises one-handed navigation on a handlebar mount. */
+.fx-mac .fx-open-companion {border:1px solid #61988e8c;background:#4acaad1c;color:inherit;font:650 16px system-ui;border-radius:16px;min-height:50px}
+dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;background:radial-gradient(ellipse at 0 0,#133e48,transparent 58%),#081524;border:1px solid #89dce228;border-radius:22px;padding:14px;width:min(100vw,490px);max-width:100vw;height:min(100dvh,900px);max-height:100dvh;overflow:auto;overscroll-behavior:contain;font:500 14px/1.24 system-ui;font-variant-numeric:tabular-nums;margin:auto}
+.ac-screen::backdrop {background:#010715d9;backdrop-filter:blur(12px)}
+.ac-screen [hidden]{display:none!important}
+.ac-screen header,.ac-actions {display:flex;align-items:center;gap:6px}
+.ac-screen header b {font-size:18px;letter-spacing:-.6px;margin-right:auto}
+.ac-screen header span {color:#ffc686;font-size:12px;margin-right:4px}
+.ac-screen .online,.ac-screen .ac-guidance span,.ac-screen .ac-profile {color:#82ffdb}
+.ac-screen button {min-height:46px;min-width:0;border-radius:14px;border:1px solid #b1e6fb2a;background:#d1f1ff10;color:inherit;padding:6px 9px;font:650 14px/1.2 system-ui;cursor:pointer;touch-action:manipulation}
+.ac-screen button:active,.ac-screen [aria-pressed=true] {background:#8df6d1;color:#0a292b}
+.ac-screen section {display:grid;gap:10px;margin:14px 0}
+.ac-guidance strong,.ac-wait strong {display:block;font-size:clamp(23px,6.8vw,31px);line-height:1.1;letter-spacing:-.9px}
+.ac-guidance span {display:block;margin:6px 0;font-size:17px;font-weight:650}
+.ac-map {position:relative;overflow:hidden;border-radius:20px;background:#13364a}
+.ac-screen canvas {width:100%;display:block}
+.ac-map button {position:absolute;bottom:8px;right:8px;background:#081524ed}
+.ac-metrics,.ac-turns {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.ac-turns button,.ac-actions button {flex:1;font-size:13px;padding:6px 3px;min-height:50px;overflow-wrap:anywhere}
+.ac-metrics div {border-radius:14px;background:#172b3a;padding:10px 8px}
+.ac-metrics small {display:block;color:#aed0dd;font-size:13px;margin-bottom:3px}
+.ac-metrics b {font-size:clamp(15px,4.65vw,22px);letter-spacing:-.6px}
+.ac-profile {margin:5px 0;text-align:center}
+.ac-screen p {margin:0;text-align:center;color:#c7dbe2}
+.ac-wait {text-align:center;margin:24vh auto 0;max-width:310px}
+.ac-wait p {margin-top:12px;font-size:16px;line-height:1.5}
+@media(max-width:500px){dialog.ac-screen {border-radius:0;padding:max(env(safe-area-inset-top),10px) 12px max(env(safe-area-inset-bottom),12px)}}
+@media(max-height:700px){.ac-map canvas{height:145px;object-fit:cover}.ac-screen section{gap:6px}.ac-profile canvas{height:34px}.ac-metrics div{padding:6px}}
+.ac-guidance span {display:flex;align-items:center;gap:6px}
+.ac-guidance svg {flex:none}
+.ac-turns button {display:flex;align-items:center;justify-content:center;flex-direction:column;gap:3px;min-height:68px}

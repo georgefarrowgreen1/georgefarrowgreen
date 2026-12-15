@@ -1,0 +1,78 @@
+import {HttpError,hex} from "./_pigeon.js";
+
+// Only the rider's own signed-in screens can exchange data. This is deliberately
+// separate from Fitness + membership, live spectators and shared activity data.
+const invalid=()=>{throw new HttpError(400,"Check the Companion request.");};
+function number(n,lo,hi,integer=false){
+  if(!Number.isFinite(n)||n<lo||n>hi||integer&&!Number.isInteger(n))invalid();
+  return n;
+}
+function frame(f){
+  if(!f||![1,-1].includes(f.dir)||!Array.isArray(f.ahead)||f.ahead.length!==41)invalid();
+  const result={
+    dir:f.dir,edge:number(f.edge,0,24,true),pick:number(f.pick,0,2,true),
+    seconds:number(f.seconds,0,86410),metres:number(f.metres,0,3600000),
+    speed:number(f.speed,0,50),climb:number(f.climb,0,500000),
+    remaining:number(f.remaining,0,560000),grade:number(f.grade,-40,40),
+    turns:f.turns===true&&f.edge!==24,social:f.social===true,sim:f.sim===true,
+    ahead:f.ahead.map(a=>Array.isArray(a)&&a.length===3?
+      [number(a[0],-1100,1100),number(a[1],-1100,1100),number(a[2],-500,500)]:invalid())
+  };
+  for(const [key,max] of [["pwr",5000],["hr",260],["cad",300]])if(f[key]!=null)result[key]=number(f[key],0,max);
+  if(result.edge!==24)result.s=number(f.s,0,61000);
+  return JSON.stringify(result);
+}
+export async function companion(D,owner,b,now=Date.now()){
+  const query=(sql,...params)=>D.prepare(sql).bind(owner,...params);
+  const cutoff=now-12000;
+  if(b.action==="read"){
+    const row=await query("SELECT id,updated,payload,seq,command FROM fs_astra_display WHERE owner=?").first();
+    if(!row)return {};
+    if(row.updated<=cutoff){
+      if(row.payload!=="{}")await query("UPDATE fs_astra_display SET payload='{}',command=NULL WHERE owner=? AND updated<=?",cutoff).run();
+      return {};
+    }
+    return {id:row.id,age:now-row.updated,ack:row.seq-Number(row.command!=null),data:JSON.parse(row.payload)};
+  }
+  if(b.action==="open"){
+    const id=hex(crypto.getRandomValues(new Uint8Array(16)));
+    await D.batch([
+      D.prepare("DELETE FROM fs_astra_display WHERE updated<?").bind(now-60000),
+      query("INSERT OR REPLACE INTO fs_astra_display(owner,id,updated,payload) VALUES(?,?,?,?)",id,now,frame(b.data))
+    ]);
+    return {id};
+  }
+  if(typeof b.id!=="string"||!/^[a-f0-9]{32}$/.test(b.id))invalid();
+  if(b.action==="close"){
+    await query("DELETE FROM fs_astra_display WHERE owner=? AND id=?",b.id).run();
+    return {};
+  }
+  if(b.action==="update"){
+    const seq=number(b.ack??0,0,1e8,true);
+    const row=await query(`UPDATE fs_astra_display SET updated=?3,payload=?4,
+      command=CASE WHEN seq<=?5 OR sent<?6 THEN NULL ELSE command END
+      WHERE owner=?1 AND id=?2 RETURNING command,seq`,
+      b.id,now,frame(b.data),seq,now-5000).first();
+    if(!row)return {closed:true};
+    return {seq:row.seq,command:row.command&&JSON.parse(row.command)};
+  }
+  if(b.action==="command"){
+    const {kind}=b;
+    if(!["turn","lap","pause","wave","wait","nice","regroup"].includes(kind))invalid();
+    const cmd={kind};
+    if(kind==="turn"){
+      cmd.edge=number(b.edge,0,23,true);
+      if(![1,-1].includes(b.dir))invalid();
+      cmd.dir=b.dir;
+      cmd.pick=number(b.pick,0,2,true);
+    }
+    const row=await query(`UPDATE fs_astra_display SET command=?3,seq=seq+1,sent=?4
+      WHERE owner=?1 AND id=?2 AND updated>?5 AND (command IS NULL OR sent<?5 OR ?6='pause')
+      AND (?6<>'turn' OR (json_extract(payload,'$.turns')=1 AND json_extract(payload,'$.edge')=?7 AND json_extract(payload,'$.dir')=?8))
+      AND (?6 IN ('turn','lap','pause') OR json_extract(payload,'$.social')=1) RETURNING seq`,
+      b.id,JSON.stringify(cmd),now,now-5000,kind,cmd.edge??null,cmd.dir??null).first();
+    if(!row)throw new HttpError(409,"Ride changed or command pending. Try again.");
+    return {seq:row.seq};
+  }
+  invalid();
+}

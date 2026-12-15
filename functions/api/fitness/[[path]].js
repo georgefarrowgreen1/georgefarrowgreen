@@ -158,6 +158,10 @@ const ROUTES = {
     const u=await signedIn(request,env);
     routeOwner(request,u,true);
     const b=await body(request,65536);
+    if(b?.op==="companion"){
+      await pace(env,"astra:companion:"+u.id,7800,3600e3);
+      return json(await astra(env,u.id,b));
+    }
     const limit=b?.op==="create"?12:b?.op==="voice"?2400:b?.op==="signal"?300:600;
     await pace(env,"astra:"+(["create","voice","signal"].includes(b?.op)?b.op:"access")+":"+u.id,limit,3600e3);
     return json(await astra(env,u.id,b));

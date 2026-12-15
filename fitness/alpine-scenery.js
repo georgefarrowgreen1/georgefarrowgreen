@@ -66,6 +66,10 @@ function gallery(m,a,b,i){
   }
   for(const d of [-1,1]){
     const foot=(p,h)=>pointAt(p,h,d*5.23);
+    // Recessed warm strip lights and cool edge beacons.
+    const rail=(p,h)=>pointAt(p,h,d*4.75);
+    m.quad(rail(a,4.17),rail(a,4.3),rail(b,4.3),rail(b,4.17),[1,.79,.52],UP,23);
+    if(i%3===0)m.quad(rail(a,.18),rail(a,.29),rail(b,.29),rail(b,.18),[.09,.78,.92],UP,23);
     m.quad(foot(a,2.3),foot(b,2.3),foot(b,2.62),foot(a,2.62),metal,UP);
     if(i%2===1){
       m.tube(foot(a,-1.2),foot(a,2.61),.41,.36,pale,6);
@@ -77,7 +81,8 @@ function gallery(m,a,b,i){
 export function verge(m,grass,seg,ground,surface,rng,economy){
   const {edge,a,b,i}=seg;
   const dock=boardwalk(edge,a.s);
-  const inside=a.s>galleries[edge] && a.s<galleries[edge]+162;
+  const start=roads[edge].source?.key?1920:galleries[edge];
+  const inside=a.s>start && a.s<start+162;
   if(inside)gallery(m,a,b,i);
   if(b.s-a.s<2.45)return;
   if(a.y>1150)return;
@@ -99,7 +104,10 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
       }
       continue;
     }
-    if(!inside && !dock && ((field>.53 && d>0) || (port && d<0)))fence(m,a,b,d);
+    if(!atFork&&!inside&&!dock&&((field>.53&&d>0)||(port&&d<0))){
+      const [x,,z]=pointAt(a,0,d*5.62);
+      if(ground(x,z).dist>5.38)fence(m,a,b,d);
+    }
     if(!dock && !inside){
       const clumps=economy?2:5;
       for(let j=0;j<clumps;j++){
@@ -278,12 +286,45 @@ export function landmarks(m,{edge,a,b,i},ground,rng,economy){
   const road=roads[edge],bay=edge===16||edge===21;
   const station=bay&&a.s>630&&a.s<900;
   const special=!!road.source?.key;
+  const zone=road.source?.key;
+  // Jointed limestone spires, glacier séracs and stepped sandstone buttes.
+  const limestone=(edge===23||zone==="summit5")&&a.y>550,ice=(edge===22||zone==="summit7")&&a.y>1040;
+  const desert=edge===20||zone==="summit8";
+  if((limestone||ice||desert)&&i%(economy?32:19)===1){
+    const side=i%2?-1:1;
+    const d=side*(ice?15+rng()*15:39+rng()*35);
+    const [x,,z]=pointAt(a,0,d),g=ground(x,z);
+    const top=(ice?10:limestone?52:28)*(.58+rng());
+    const width=ice?4:limestone?8:12;
+    if(g.dist>width*1.6){
+      for(let j=0;j<3;j++){
+        const base=[x+a.fx*j*width*.68,g.y-5,z+a.fz*j*width*.68];
+        const high=top*(.6+rng()*.6);
+        const stone=ice?[.55,.79,.89]:desert?[.68,.33,.19]:[.645,.602,.557];
+        const peak=ice?[.91,.98,1]:desert?[.9,.59,.36]:[.86,.777,.696];
+        let lower=base;
+        const layers=desert?7:3;
+        for(let k=0;k<layers;k++){
+          const t=(k+1)/layers;
+          const upper=[lower[0]+(rng()-.5)*width*.24,base[1]+t*high,lower[2]+(rng()-.5)*width*.24];
+          const radius=width*(1-(t-1/layers)*(ice?.8:.58));
+          m.tube(lower,upper,radius,radius*(ice?.48:desert?.97:.76),k===layers-1||desert&&k%3===1?peak:stone,6);
+          if(limestone)for(const sign of [-1,1]){
+            const spur=[lower[0]+sign*radius*.74,lower[1]-3,lower[2]+radius*.35];
+            m.tube(spur,[spur[0]+rng()*2,upper[1]+rng()*5,spur[2]-rng()*3],radius*.7,.48,stone,5);
+          }
+          lower=upper;
+        }
+        m.ball(lower,[width*.31,.14*width,width*.31],peak,6);
+      }
+    }
+  }
   const crosses=metres=>a.s<=metres&&b.s>metres;
   if(bay&&b.s>944&&a.s<1094)suspension(m,a,b,i,944);
   if((edge===1||edge===7||edge===21)&&crosses(310))crossing(m,a,false);
   if(special||edge>=17&&edge<IMPORTED&&!bay){
     if(crosses(155)||crosses(road.climb-240)||crosses(road.climb-1870))crossing(m,a,true);
-    if(crosses(740)||crosses(road.climb-2770))cascade(m,a,rng);
+    if(!desert&&(crosses(740)||crosses(road.climb-2770)))cascade(m,a,rng);
   }
   if(special){
     const turn=Math.floor(a.s*road.source.turns/road.length+.5);

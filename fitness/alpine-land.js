@@ -52,7 +52,11 @@ function valley(x,z,road){
       const rise=abs(i*180-last.x*t);
       const reach=hypot(rise,max(0,j*180-first.z,last.z-j*180));
       const crags=abs(noise(i*.22,j*.22)-.5)*2;
-      const ridge=baseline+(noise(i*.1,j*.1)*1120+crags*570-160)*smooth((reach-300)/2100);
+      const relief=noise(i*.1,j*.1);
+      const crest=summit==="summit8"?Math.floor(relief*6)*68+crags*83:
+        summit==="summit5"?relief*950+crags**2*1110:summit==="summit6"?relief*662+crags*175:
+        relief*1120+crags*570;
+      const ridge=baseline+(crest-160)*smooth((reach-300)/2100);
       return g?mix(g.sum/g.n+g.d*(7+15*rough),ridge,smooth((g.d-2)/7)):ridge;
     }
     const ridge=altitude+370+rough*720+noise(i*.08,j*.08)*720;
@@ -125,6 +129,10 @@ export function terrain(x,z){
 export function cover(x,z,y) {
   const local=noise(x*.0061,z*.0061),regional=noise(x*.0017+5,z*.0017+19);
   if(roads[IMPORTED]){
+    const zone=roads[IMPORTED].source?.key;
+    if(zone==="summit8")return [.045*local,0,.79+regional*.2];
+    if(zone==="summit6")return [local*.33,regional*.54,0];
+    if(zone==="summit7"&&y>1580)return [0,0,0];
     const wood=smooth((regional*.56+local*.44-.33)*4.1)*(1-smooth((y-1700)/610));
     return [wood,(1-wood)*smooth((regional-.32)*5),0];
   }

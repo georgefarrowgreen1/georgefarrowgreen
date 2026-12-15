@@ -35,24 +35,16 @@ struct RideWindow: NSViewRepresentable {
 
 @main struct AstraApp: App {
   @NSApplicationDelegateAdaptor(Life.self) private var app
-  @MainActor private func move(to screen: NSScreen) {
-    guard let window = app.host.view.window else { return }
-    let frame = screen.visibleFrame
-    let wasFull = window.styleMask.contains(.fullScreen)
-    if wasFull { window.toggleFullScreen(nil) }
-    DispatchQueue.main.asyncAfter(deadline: .now() + (wasFull ? 0.75 : 0)) {
-      guard !window.styleMask.contains(.fullScreen) else { return }
-      window.setFrame(frame, display: true, animate: false)
-      window.saveFrame(usingName: "AstraRideWindow")
-      if wasFull { window.toggleFullScreen(nil) }
-    }
-  }
   var body: some Scene {
     Window("Astra", id: "astra") {
       RideWindow(host: app.host).frame(minWidth: 900, minHeight: 610).ignoresSafeArea()
     }
     .defaultSize(width: 1420, height: 890)
     .commands {
+      CommandGroup(after: .appInfo) {
+        Button("Check for Ride Updates…") { app.host.updates() }
+        Button("Restore Bundled Ride Engine…") { app.host.updates(restore: true) }
+      }
       #if canImport(Sparkle)
       CommandGroup(after: .appInfo) {
         Button("Check for Updates…") { app.updater?.checkForUpdates(nil) }
@@ -67,9 +59,7 @@ struct RideWindow: NSViewRepresentable {
         Divider()
         Button("Toggle full screen") { app.host.view.window?.toggleFullScreen(nil) }
           .keyboardShortcut("f", modifiers: [.command, .shift])
-        ForEach(NSScreen.screens, id: \.self) { screen in
-          Button("Ride on " + screen.localizedName) { move(to: screen) }
-        }
+        DisplayMenu(displays: app.host.displays)
       }
     }
   }

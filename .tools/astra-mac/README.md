@@ -13,14 +13,24 @@ This developer kit targets Apple silicon and macOS 14 or later. It contains a Sw
 
 Sign in with InFlite in the app. The first-party sign-in window uses the Fitness site and its existing account session. The bundled game uses a separate WebKit view. Its host forwards only the permitted ride operations. To leave sign-in use Shift–Command–W.
 
-Choose **Ride**, set your weight and height, select a course and pair sensors. Choose a smart trainer explicitly to control resistance. ANT+ requires a separate Bluetooth bridge. The macOS window supports full screen. Use **Ride → Move to next display** for an external monitor or Command–Period to pause and release the trainer.
+Choose **Ride**, set your weight and height, select a course and pair sensors. Choose a smart trainer explicitly to control resistance. ANT+ requires a separate Bluetooth bridge. The macOS window supports full screen. Use **Ride → Ride on …** for an external monitor or Command–Period to pause and release the trainer.
 
 The ride engine uses WebGL 2 through WKWebView. **World & display → Generate in Metal** uses a native Metal compute kernel to generate an optional 2K surface atlas. **Open 2K surface pack** loads a 2048 × 2048 RGBA8 file with the .astraworld extension. In a checkout, `node .tools/astra-mac/surfaces.mjs Astra-Ultra.astraworld` creates one. Frame settings are targets, subject to the hardware and display.
 
+### Companion
+
+Turn on **Companion** in the online ride setup. On the phone, open **Fitness → Settings → Astra → Open Companion** with the same InFlite account. The next turn, route profile, speed and sensor readings appear once the ride starts. Tap a road to change a free ride at the next junction. Lap, pause and reactions return to the Mac. Private route previews use relative offsets. The Mac keeps Bluetooth and FTMS control.
+
+### Sensors and racing
+
+Choose **Remember and reconnect sensors on this Mac** to reconnect by device identifier. Disable it to clear remembered devices. A controlled trainer loss pauses the ride and releases control. Pair again and explicitly select control before resuming. Trainers advertising FTMS spin-down and machine status can calibrate in setup. The trainer must confirm success.
+
+**Grand Tour** runs five stages against six other virtual teams. Each stage counts after completing the full course and saving the ride. Team times use each team's two fastest riders. The individual time trial disables drafting. Jerseys, team colours, race rating, unlocked parts and lifetime totals are local to the signed-in rider on this device.
+
 ## Privacy and recovery
 
-- After a successful sign-in, Keychain holds a seven-day offline grant for that account. Choose **Ride offline** to start a solo ride. Save exports a FIT file on the Mac. Import that file in Fitness later if desired. There is no automatic upload queue.
-- On a shared Mac, use **Sign out** before handing over the Mac. This removes the grant and clears this app’s WebKit website data. Each account has a separate folder for local drafts, rider measurements, kit and passport in Application Support/Astra. Sign-out retains these files so the same rider can recover them.
+- After a successful sign-in, Keychain holds a seven-day offline grant for that account. Choose **Ride offline** to start a solo ride. Save exports a FIT file on the Mac. **Sync saved rides when I sign back in** also queues a copy for Fitness. Untick it before starting to keep the ride on the Mac. The queue retries when signed into the same account and retains conflicting files for export.
+- On a shared Mac, use **Sign out** before handing over the Mac. This removes the grant and clears this app’s WebKit website data. Each account has a separate folder for local drafts, rider measurements, kit, remembered sensor identifiers, unsynced rides and passport in Application Support/Astra. Sign-out retains these files so the same rider can recover them.
 - A ride saved online goes to the rider’s Fitness account. Event entries, live position, audio, broadcasting and shared ghost splits have separate controls. Live services require a connection and the corresponding InFlite server release. Direct voice is limited to consenting nearby mutual friends and can fail across networks that require a relay.
 - The trainer controls use standard Core Bluetooth services and FTMS. Pairing and the operating system’s permission prompts require the real hardware. Use the trainer’s own stop control if the connection drops.
 

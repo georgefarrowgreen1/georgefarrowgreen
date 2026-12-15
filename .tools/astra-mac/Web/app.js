@@ -12,7 +12,7 @@ const encode=bytes=>new Promise((resolve,reject)=>{
   reader.onerror=reject;reader.readAsDataURL(new Blob([bytes]));
 });
 const plain=window.fetch.bind(window);
-let account,active=false;
+let account,active=false,recorder;
 attachBluetooth(params=>native("bluetooth",{params}));
 const storage={
   get:async([key,owner])=>JSON.parse(await native("get",{owner,key})||"null"),
@@ -81,8 +81,9 @@ async function enter(tv=false){
         if(!offline&&!meta.pending)meta.synced=true;
         return {done:[meta]};
       },
-      done:()=>{active=false;},open:entry=>toast(entry.pending?"Saved on this Mac · Waiting to sync.":entry.synced?"Ride saved to Fitness.":"FIT saved on this Mac.")
+      done:()=>{active=false;recorder=null;},open:entry=>toast(entry.pending?"Saved on this Mac · Waiting to sync.":entry.synced?"Ride saved to Fitness.":"FIT saved on this Mac.")
     });
+    recorder=handle;
     if(!handle)active=false;
     if(tv)document.querySelector(".al-watch")?.click();
   }catch(e){active=false;toast(e.message);}
@@ -114,5 +115,18 @@ $("offline").onclick=()=>native("offline").then(window.astraSignedIn).catch(e=>t
 $("ride").onclick=()=>enter();
 $("watch").onclick=()=>enter(true);
 $("out").onclick=async()=>{if(!active){await native("out");show(null);}};
-window.astraSleep=()=>document.querySelector(".al-pause")?.click();
-native("ready").then(window.astraSignedIn).catch(e=>toast(e.message));
+window.astraSleep=()=>recorder?.suspend();
+window.astraIdle=()=>!active;
+window.astraTelemetry=values=>native("telemetry",{values}).catch(()=>{});
+window.astraDisplayChanged=descriptor=>{window.astraCurrentDisplay=descriptor;};
+window.astraScreens=()=>native("screens");
+window.astraUpdateStatus=label=>{
+  $("updates").textContent=label;
+  const busy=label==="Checking…"||label==="Downloading…";
+  for(const n of ["sign","ride","watch","offline","out","updates"])$(n).disabled=busy;
+};
+$("updates").onclick=()=>native("updates").catch(e=>toast(e.message));
+native("ready").then(me=>{
+  if(me.engine)$("engine").textContent=me.engine+"   /   MAC BETA";
+  return window.astraSignedIn(me);
+}).catch(e=>toast(e.message));

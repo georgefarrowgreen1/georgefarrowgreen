@@ -1,4 +1,4 @@
-export const lighting={day:{name:"Alpine day",sun:[.48,.84,-.91],sky:[.105,.427,.789],horizon:[.724,.848,.949],fill:[.496,.595,.748],beam:[.855,.756,.57],glow:[1,.915,.781],twilight:0},gold:{name:"Golden hour",sun:[1,.297,-.233],sky:[.166,.419,.676],horizon:[.956,.673,.485],fill:[.492,.489,.614],beam:[1.19,.79,.393],glow:[1,.727,.338],twilight:.34},dusk:{name:"Blue hour",sun:[.96,.182,-.47],sky:[.087,.137,.366],horizon:[.669,.508,.679],fill:[.339,.412,.626],beam:[.74,.387,.291],glow:[1,.536,.401],twilight:1}};const night={sun:[-.55,.43,-.76],sky:[.012,.029,.104],horizon:[.126,.208,.356],fill:[.24,.32,.51],beam:[.38,.45,.59],glow:[.69,.81,1],twilight:1},phases=[lighting.day,lighting.gold,lighting.dusk,night,lighting.dusk,lighting.gold,lighting.day];export function dayCycle(now=Date.now()){const f=now/48e4%6,a=phases[Math.floor(f)],b=phases[Math.floor(f)+1],t=.5-.5*Math.cos(Math.PI*(f%1)),blend=(a2,b2)=>a2+(b2-a2)*t,result={twilight:blend(a.twilight,b.twilight)};for(const k of["sun","sky","horizon","fill","beam","glow"])result[k]=a[k].map((x,i)=>blend(x,b[k][i]));return result}export function makeProgram(gl,vs,fs){const program=gl.createProgram();for(const[src,type]of[[vs,gl.VERTEX_SHADER],[fs,gl.FRAGMENT_SHADER]]){const shader=gl.createShader(type);if(gl.shaderSource(shader,src),gl.compileShader(shader),!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));gl.attachShader(program,shader),gl.deleteShader(shader)}if(gl.linkProgram(program),!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));return program}const depthVertex=`#version 300 es
+export const lighting={day:{name:"Alpine day",sun:[.48,.84,-.91],sky:[.105,.427,.789],horizon:[.724,.848,.949],fill:[.496,.595,.748],beam:[.855,.756,.57],glow:[1,.915,.781],twilight:0},gold:{name:"Golden hour",sun:[1,.297,-.233],sky:[.166,.419,.676],horizon:[.956,.673,.485],fill:[.492,.489,.614],beam:[1.19,.79,.393],glow:[1,.727,.338],twilight:.34},dusk:{name:"Blue hour",sun:[.96,.182,-.47],sky:[.087,.137,.366],horizon:[.669,.508,.679],fill:[.339,.412,.626],beam:[.74,.387,.291],glow:[1,.536,.401],twilight:1}};const night={sun:[-.55,.43,-.76],sky:[.012,.029,.104],horizon:[.126,.208,.356],fill:[.24,.32,.51],beam:[.38,.45,.59],glow:[.69,.81,1],twilight:1};lighting.night={...night,name:"Moonlight"},lighting.dawn={name:"First light",sun:[-.91,.205,.3],sky:[.19,.344,.655],horizon:[1,.75,.653],fill:[.47,.505,.73],beam:[1.05,.646,.403],glow:[1,.665,.46],twilight:.55};const phases=[lighting.day,lighting.gold,lighting.dusk,night,lighting.dawn,lighting.gold,lighting.day];export function dayCycle(now=Date.now()){const f=now/48e4%6,a=phases[Math.floor(f)],b=phases[Math.floor(f)+1],t=.5-.5*Math.cos(Math.PI*(f%1)),blend=(a2,b2)=>a2+(b2-a2)*t,result={twilight:blend(a.twilight,b.twilight)};for(const k of["sun","sky","horizon","fill","beam","glow"])result[k]=a[k].map((x,i)=>blend(x,b[k][i]));return result}export function makeProgram(gl,vs,fs){const program=gl.createProgram();for(const[src,type]of[[vs,gl.VERTEX_SHADER],[fs,gl.FRAGMENT_SHADER]]){const shader=gl.createShader(type);if(gl.shaderSource(shader,src),gl.compileShader(shader),!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));gl.attachShader(program,shader),gl.deleteShader(shader)}if(gl.linkProgram(program),!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));return program}const depthVertex=`#version 300 es
 precision highp float;
 layout(location=0) in vec3 p;
 layout(location=1) in vec3 n;
@@ -134,7 +134,7 @@ uniform mat3 sunView;
 uniform sampler2D grain,forest,ridge;
 uniform highp sampler2DShadow occlusion;
 uniform bool shadows;
-uniform float time,twilight,kitIndex,season,front,detailLevel;
+uniform float time,twilight,kitIndex,season,front,detailLevel,opacity;
 uniform vec4 weather;
 out vec4 pixel;
 
@@ -164,18 +164,21 @@ vec3 skyColour(vec3 v,float sun,vec3 haze){
   vec3 c=mix(haze,sky,1.-exp(-4.6*h));
   c*=1.-.43*smoothstep(.32,1.,h);
   // Sunlit cloud tops and a lower, soft layer moving at a separate speed.
-  vec2 k=v.xz/(h+.081)*vec2(.128,.194)+vec2(time*.00034,0.);
+  vec2 k=v.xz/(h+.081)*vec2(.128,.194)+vec2(time*.00034,0.)+eye.xz*.000036;
   float broad=noise2(k);
   float clouds=broad*.65+.24*noise2(k*2.97)+.11*noise2(k*7.7+time*.00041);
   // Sample cloud density along the view through a shallow cloud layer.
   if(detailLevel>1.5 && h>.03){
-    float density=0.;
+    float density=0.,scatter=0.;
     for(int j=0;j<5;j++){
       float u=float(j)*.25;
       float shell=clamp((noise2(k*(1.+u*.055)+.015*u*light.xz)+.38*noise2(4.*k+u*.035)-.61)*3.,0.,1.);
-      density+=(1.-density)*shell*.48;
+      float trans=(1.-density)*shell*.48;
+      scatter+=trans*(1.-.63*noise2(k+.046*light.xz+u*.024));
+      density+=trans;
     }
     clouds=mix(clouds,.39+.29*density,.49);
+    c+=glow*scatter*(.07+.21*pow(sun,8.));
   }
   float wall=front*smoothstep(-.37,.85,dot(v.xz,vec2(-.85,.52)))*(1.-smoothstep(.11,.56,h));
   float mask=smoothstep(.501,.63,clouds+.13*weather.x+.15*wall)*smoothstep(.0,.16,h);
@@ -408,12 +411,23 @@ void main(){
       vec3 r=reflect(v,n);
       vec3 reflection=mix(haze,sky,smoothstep(.0,.44,r.y));
       c=mix(c*(1.-wet*.37),reflection,wet*(.04+.61*fresnel));
-      c+=glow*lit*wet*pow(spec,84.);
+      // GGX water film. Shallow pools smooth out the asphalt aggregate.
+      float alpha=mix(.225,.047,filmWater);
+      float nh=clamp(dot(n,normalize(light-v)),0.,1.);
+      float nv=max(.06,abs(dot(n,v)));
+      float ggx=sq(alpha)/(3.14159*sq(1.-(1.-sq(alpha))*sq(nh)));
+      float smith=nv/(alpha+(1.-alpha)*nv)*facing/(alpha+(1.-alpha)*facing);
+      c+=glow*lit*wet*min(.94,(.019+.16*fresnel)*ggx*smith/(4.*nv));
     }
     if(weather.z>.01&&(kind==3||kind==4||kind==5||kind==20)){
       float layer=weather.z*smoothstep(.36,.92,n.y);
       if(kind==5||kind==20)layer*=smoothstep(2.4,4.6,abs(uv.x));
       c=mix(c,vec3(.82,.88,.95)*(.49+fill*.6),layer);
+    }
+    if(kind==5||kind==16||kind==20){
+      float night=1.-smoothstep(.09,.44,sky.r+sky.g);
+      float cone=(1.-smoothstep(.02,.24,abs(uv.x-1.4)/max(d,1.)))*smoothstep(3.,8.,d)*(1.-smoothstep(12.,36.,d));
+      c+=vec3(.39,.43,.47)*cone*night;
     }
     if(kind==11&&twilight>.35)
       c+=glow*(.16+.21*cos(point.y*1.63))*twilight;
@@ -452,8 +466,17 @@ void main(){
   float valleyMist=clamp(.65-.0011*(point.y-eye.y),0.,1.);
   float fog=1.-exp(-d*(air+.00023*front*valleyMist));
   c=mix(c,haze,clamp(fog,0.,.946));
+  // Trace the lower cloud bank only for distant valley pixels below a high pass.
+  if(eye.y>1190. && point.y<1250. && d>210. && detailLevel>.5){
+    float h=clamp((eye.y-1110.)/max(1.,eye.y-point.y),0.,1.);
+    vec2 q=mix(eye.xz,point.xz,h)*.00036+time*vec2(.00019,.0001);
+    float top=noise2(q)*.65+.23*noise2(q*3.1)+.12*noise2(q*9.2);
+    float density=smoothstep(.28,.62,top+.17*front)*smoothstep(1190.,1510.,eye.y);
+    vec3 cap=mix(haze,fill*.88+glow*.44,top);
+    c=mix(c,cap,density*(1.-smoothstep(890.,1250.,point.y))*smoothstep(210.,510.,d));
+  }
   c+=glow*(.093*pow(sun,15.)+.308*pow(sun,180.))*smoothstep(2.,140.,d);
-  pixel=vec4(film(c),1.);
+  pixel=vec4(film(c),opacity);
 }`;const precipitationShader=`
 @group(0) @binding(0) var<uniform> storm: vec4f;
 struct Particle {
