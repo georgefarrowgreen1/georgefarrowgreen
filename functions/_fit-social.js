@@ -1,6 +1,6 @@
 // Fitness + is opt-in. Only the account and its owner see source activity IDs.
 // The public projection never includes a file, coordinates, heart rate, power or start time.
-import { HttpError, hex } from "./_pigeon.js";
+import { HttpError, hex, sha256 } from "./_pigeon.js";
 import { tablesOnce, cleanRoute } from "./_fitness.js";
 import { organisedb } from "./_organise400.js";
 import { routePlan } from "./_fitroutes.js";
@@ -144,7 +144,7 @@ const SELECT_POSTS = `SELECT ${POST_COLUMNS}
 // The first page and older pages use the same visibility, filters and tie-breaker.
 // Private entries belong on the owner's profile, never in the activity feed.
 const PAGE_SIZE = 40;
-function postPage(D, me, { person, club, source = "all", sport: activity = "all", before, beforeId }) {
+function postPage(D, me, { person, club, source = "all", sport: activity = "all", before, beforeId }, limit = PAGE_SIZE) {
   const values = [me];
   const bind = (value) => "?" + values.push(value);
   const conditions = ["NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE m.src=?1 AND m.dst=p.owner)"];
@@ -165,16 +165,24 @@ function postPage(D, me, { person, club, source = "all", sport: activity = "all"
   }
   return D.prepare(
     ACCESS + SELECT_POSTS + "WHERE " + conditions.join(" AND ") +
-      " ORDER BY p.made DESC,p.id DESC LIMIT " + (PAGE_SIZE + 1),
+      " ORDER BY p.made DESC,p.id DESC LIMIT " + (limit + 1),
   ).bind(...values);
 }
-const pageData = ({ results }) => ({
-  posts: results.slice(0, PAGE_SIZE).map(present),
-  more: results.length > PAGE_SIZE,
+const pageData = ({ results }, limit = PAGE_SIZE) => ({
+  posts: results.slice(0, limit).map(present),
+  more: results.length > limit,
 });
+// Revalidate what has already been loaded, bounded independently of client input.
+const readLimit = loaded => Number.isInteger(loaded) ? Math.min(4 * PAGE_SIZE, Math.max(PAGE_SIZE, loaded)) : PAGE_SIZE;
+async function watched(result, revision) {
+  // Compare the authorised projection, never a global counter. Revocation,
+  // deleted activities, edited posts and removed reactions must invalidate it.
+  const digest = hex(await sha256(JSON.stringify(result)));
+  return revision === digest ? { unchanged:true } : { ...result, revision:digest };
+}
 // A personal recording and its shared version occupy one place. The cursor
 // refers to a visible row, so a friend's exact start never leaves the database.
-function timeline(D, me, now, { source = "all", sport: activity = "all", after }, member) {
+function timeline(D, me, now, { source = "all", sport: activity = "all", after }, member, limit = PAGE_SIZE) {
   if (!["all", "following", "clubs", "mine"].includes(source)) fail(400, "Choose a feed.");
   const values = [me, now];
   const condition = activity === "all" ? "" : " AND a.sport=?" + values.push(sport(activity));
@@ -199,13 +207,13 @@ function timeline(D, me, now, { source = "all", sport: activity = "all", after }
     "WHERE (start,slot)<(SELECT start,slot FROM candidates WHERE slot=?" +
       values.push(text(after, 80, "the last activity")) + ")";
   return D.prepare(ACCESS + `, candidates AS (${parts.join(" UNION ALL ")}),
-    page AS (SELECT * FROM candidates ${older} ORDER BY start DESC,slot DESC LIMIT ${PAGE_SIZE + 1})
+    page AS (SELECT * FROM candidates ${older} ORDER BY start DESC,slot DESC LIMIT ${limit + 1})
     SELECT ${POST_COLUMNS},h.slot,h.start AS recorded,a.id AS recording,a.name AS original
     FROM page h JOIN fx_acts a ON a.id=h.id AND a.user_id=h.user_id
     LEFT JOIN posts p ON p.id=h.shared ORDER BY h.start DESC,h.slot DESC`).bind(...values);
 }
-function timelineData({ results }) {
-  const posts = results.slice(0, PAGE_SIZE).map((r) => {
+function timelineData({ results }, limit = PAGE_SIZE) {
+  const posts = results.slice(0, limit).map((r) => {
     if (!r.id) return {
       id: r.slot, slot: r.slot, personal: true, activity: r.recording, title: r.original,
       recorded: r.recorded, scope: "private", ...stats(r),
@@ -213,7 +221,7 @@ function timelineData({ results }) {
     const date = new Date(r.recorded).toISOString().slice(0, 10);
     return { ...present(r), slot: r.slot, date, ...(r.mine ? { recorded: r.recorded } : {}) };
   });
-  return { posts, more: results.length > PAGE_SIZE };
+  return { posts, more: results.length > limit };
 }
 const SELECT_PEOPLE = `SELECT p.id,p.name,p.handle,f.approved AS following,g.approved AS follower,
   EXISTS(SELECT 1 FROM fs_mutes m WHERE m.src=?1 AND m.dst=p.user_id) AS muted
@@ -229,14 +237,16 @@ const SELECT_EVENTS = `SELECT e.id,e.title,e.place,e.start,e.end,e.sport,e.club,
   FROM outings e LEFT JOIN fs_rsvp r ON r.outing=e.id AND r.member=?1
   LEFT JOIN ifl_records c ON c.id=r.cal AND c.user_id=?1 AND c.kind='calendar' AND c.deleted=0 `;
 const eventData = (r) => ({ ...r, shape: r.shape ? JSON.parse(r.shape) : null });
-async function snapshot(D, me, self, now, { source, sport, home }) {
+async function snapshot(D, me, self, now, { source, sport, home, watch, revision, loaded }) {
+  const watching = home === true && watch === true;
+  const limit = watching ? readLimit(loaded) : PAGE_SIZE;
   const [people, clubs, events, posts, activities, notices] = await D.batch([
     D.prepare(
       PEOPLE + SELECT_PEOPLE + "ORDER BY g.approved=0 DESC,g.approved DESC,f.approved DESC,p.name LIMIT 150",
     ).bind(me),
     D.prepare(PEOPLE + SELECT_CLUBS + "ORDER BY joined DESC,c.made DESC LIMIT 100").bind(me),
     D.prepare(ACCESS + SELECT_EVENTS + "WHERE e.end>?2 ORDER BY joined DESC,e.start LIMIT 80").bind(me, now),
-    home === true ? timeline(D, me, now, { source, sport }, true) : postPage(D, me, { source, sport }),
+    home === true ? timeline(D, me, now, { source, sport }, true, limit) : postPage(D, me, { source, sport }),
     D.prepare(
       `SELECT a.id,a.name,a.sport,a.indoor,a.start,a.sum,p.id AS post FROM fx_acts a
       LEFT JOIN fs_posts p ON p.activity=a.id AND p.owner=a.user_id
@@ -250,13 +260,13 @@ async function snapshot(D, me, self, now, { source, sport, home }) {
       ORDER BY m.made DESC LIMIT 20`,
     ).bind(me),
   ]);
-  return {
+  const result = {
     me: self,
     month: dateMonth(now),
     people: people.results,
     clubs: clubs.results,
     events: events.results.map(eventData),
-    ...(home === true ? timelineData(posts) : pageData(posts)),
+    ...(home === true ? timelineData(posts, limit) : pageData(posts)),
     activities: activities.results.map((a) => ({
       id: a.id,
       title: a.name,
@@ -266,6 +276,7 @@ async function snapshot(D, me, self, now, { source, sport, home }) {
     })),
     notices: notices.results,
   };
+  return watching ? watched(result,revision) : result;
 }
 
 // Canvas produces a baseline JPEG on Safari and Chromium. Keep only the
@@ -768,6 +779,16 @@ export async function social(env, user, b) {
       };
     }
     case "feed":
+      if (b.watch === true && b.person && b.person !== self.id && b.before == null) {
+        // A friend's profile can include activities outside the selected feed.
+        // Refresh their relationship and posts together, even with a filter on.
+        const limit = readLimit(b.loaded);
+        const [person, rows] = await D.batch([
+          select(SELECT_PEOPLE+" AND p.id=?2",key(b.person)),
+          postPage(D,me,b,limit),
+        ]);
+        return watched({people:person.results,...pageData(rows,limit)},b.revision);
+      }
       return pageData(await postPage(D, me, b).all());
     case "saved": {
       const [posts, events] = await D.batch([

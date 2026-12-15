@@ -576,3 +576,8 @@ form .checklabel{margin-top:9px;border-top:1px solid var(--hair)}
   :host .stats b {font-size:17px}
   :host .top .feedChoice {font-size:13px}
 }
+
+#updates{position:sticky;top:calc(12px + env(safe-area-inset-top));z-index:6;height:0;display:flex;justify-content:center;pointer-events:none}
+#updates button{pointer-events:auto;min-height:44px;padding:0 18px;white-space:nowrap;box-shadow:0 3px 18px #0003}
+:host([data-context=hub]) #updates{top:calc(var(--hd-h,70px) + 12px)}
+@media(min-height:650px){:host([data-context=hub]) #updates{top:calc(var(--hd-h,70px) + 70px)}}
