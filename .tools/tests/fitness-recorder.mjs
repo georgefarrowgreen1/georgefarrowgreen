@@ -1,6 +1,7 @@
 // Node 24 + Playwright. Feed simulated GATT notifications through the actual recorder in both shells.
 import { chromium, webkit } from "playwright";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { activityFromFit } from "../../fitness/formats.js";
 import assert from "node:assert/strict";
 import { routeFitness, meAnswer } from "./mocks/fitnessmock.mjs";
 import { serveKit, KIT } from "./roofkit/serve.mjs";
@@ -173,8 +174,15 @@ async function exercise(engine, hub, width, theme) {
       await click("Pause");
       assert.equal(await p.evaluate(()=>window.watch),false);
     }
-    await click("Keep for later");
-    await modal.waitFor({state:"hidden"});
+    if (!hub && engine===chromium) {
+      // Simulate a reload mid-ride following the trainer disconnect.
+      await click("Resume");
+      await p.waitForTimeout(1200);
+      await click("Lap");
+    } else {
+      await click("Keep for later");
+      await modal.waitFor({state:"hidden"});
+    }
     if(!hub) await p.reload();
     await launch();
     await modal.getByText(/Recovered on this device/).waitFor();
@@ -186,6 +194,13 @@ async function exercise(engine, hub, width, theme) {
       await p.route(base+"/api/fitness/acts",r=>r.fulfill({status:503,json:{error:"Try again."}}),{times:1});
       await click("Save ride");
       await modal.getByText(/You can retry or download/).waitFor();
+      assert.equal(state.uploads.length,0);
+      const download=p.waitForEvent("download");
+      await click("Download FIT");
+      const saved=await download;
+      const [copy]=activityFromFit(new Uint8Array(readFileSync(await saved.path())),saved.suggestedFilename());
+      assert(copy.indoor && copy.s.pwr.includes(231) && copy.s.hr.includes(142));
+      assert(copy.laps.length>=2);
       assert.equal(state.uploads.length,0);
     }
     await click("Save ride");
