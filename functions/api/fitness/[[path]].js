@@ -1,4 +1,4 @@
-import { social, socialImage, rideWorld } from "../../_fit-social.js";
+import { social, socialImage, rideWorld, astra } from "../../_fit-social.js";
 import { schemaContext } from "../../_schema.js";
 import { appearanceOf } from "../../_appearance.js";
 // Fitness's own API, at fitness.inflite.ai only, and only signed in with the site's account (the site's
@@ -64,7 +64,7 @@ import { connect, disconnect, fetchNew, garminOf, waitingFile, done, garminTick,
 import { pushKey, setMorning, moveMorning, stopMorning, morningTick } from "../../_fitpush.js";
 import { newKey as healthKey, forget as healthOff, healthOf, takeNight, keyFirst, readBody as healthBody } from "../../_health.js";
 import { timeTrialWind } from "../../_fit-tt-wind.js";
-import { rideWeather } from "../../_fitwx.js";
+import { rideWeather, hoursAt } from "../../_fitwx.js";
 import { rideDepartures } from "../../_ride-departures.js";
 import { hasHivePasskey } from "../../_hive-service.js";
 import { adminOf } from "../pigeon/[[path]].js";
@@ -142,6 +142,26 @@ let sweepAt = 0, searchOrder = 0;
 const duplicateSearch = () => new HttpError(409, "This route search is already running.");
 const supersededSearch = () => new HttpError(409, "A newer route search has started.");
 const ROUTES = {
+  "POST ride-weather": async ({ request, env }) => {
+    sameOrigin(request);
+    const user=await signedIn(request,env);
+    routeOwner(request,user,true);
+    await pace(env,"fitness:ride-weather:"+user.id,60,3600e3);
+    const b=await body(request,256);
+    if(!Number.isFinite(b?.lat)||!Number.isFinite(b.lon)||Math.abs(b.lat)>90||Math.abs(b.lon)>180)
+      throw new HttpError(400,"Choose a valid route start.");
+    const {hours}=await hoursAt(env,b.lat,b.lon);
+    return json({hours:hours.filter(h=>h.t<=Date.now()+36e5 && h.t>Date.now()-36e5)});
+  },
+  "POST astra": async ({ request, env }) => {
+    sameOrigin(request);
+    const u=await signedIn(request,env);
+    routeOwner(request,u,true);
+    const b=await body(request,65536);
+    const limit=b?.op==="create"?12:b?.op==="voice"?2400:b?.op==="signal"?300:600;
+    await pace(env,"astra:"+(["create","voice","signal"].includes(b?.op)?b.op:"access")+":"+u.id,limit,3600e3);
+    return json(await astra(env,u.id,b));
+  },
   "POST ride-world": async ({ request, env }) => {
     sameOrigin(request);
     const user = await signedIn(request, env);

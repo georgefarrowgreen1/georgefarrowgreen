@@ -482,6 +482,16 @@
   border: 1px solid var(--journal-rule); border-radius: var(--journal-radius);
   padding: 12px 16px; color: var(--journal-ink); font: inherit; cursor: pointer;
 }
+.rr-entry {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;}
+:is(.fitness-app,.m-fitness) button.rr-astra {
+  background:radial-gradient(ellipse at 105% 110%,#4ed6a4,transparent 55%),linear-gradient(120deg,#0c283a,#0e585a);
+  color:#f1fffb;border:1px solid #a0f9dc50;display:flex;align-items:center;justify-content:center;
+  border-radius:var(--journal-radius);gap:8px;padding:12px 18px;font:inherit;cursor:pointer;
+}
+.rr-astra svg {color:#99ffdb;}
+.rr-astra:focus-visible {outline:2px solid #ff8851;outline-offset:2px;}
+@media(max-width:650px){.rr-entry .rr-launch small {display:none;}}
+@media(max-width:380px){:is(.fitness-app,.m-fitness) button.rr-astra {padding-inline:11px;}}
 .rr-launch > svg:first-child { color: light-dark(#ce4215,#ff845d); }
 .rr-launch > b { margin-inline-end: auto; }
 .rr-launch > small { color: var(--journal-soft); font-size: 13px; }
@@ -578,3 +588,30 @@ dialog.rr::backdrop { background: #06081199; backdrop-filter: blur(6px); }
 }
 .rr .rr-alpine small { color:#d3ebe8;font-weight:450;font-size:12px; }
 .rr .rr-alpine strong { color:#ffdfa0;margin-inline-start:auto;font-size:14px;white-space:nowrap; }
+
+/* Astra in the Fitness settings sheet */
+[data-sheet="fxsettings"]:has(.m-fitness.fx-mac) > .ifs-hero {display:none}
+.fx-mac { display:grid; gap:14px; min-width:0 }
+.fx-mac .fx-mac-hero {
+  display:flex;align-items:center;gap:10px;isolation:isolate;position:relative;overflow:hidden;
+  padding:28px 14px;color:#fff;border-radius:20px;
+  background:radial-gradient(ellipse at 100% 10%,#ffc68a 0%,transparent 42%),linear-gradient(120deg,#0b2138,#176273);
+}
+.fx-mac-hero::before,.fx-mac-hero::after {
+  content:"";position:absolute;inset:0;z-index:-1;
+  background:linear-gradient(128deg,#10283d 70%,#518998 70% 82%,#215566 82%);
+  clip-path:polygon(0 42%,37% 74%,60% 57%,71% 68%,90% 21%,100% 65%,100% 100%,0 100%);
+}
+.fx-mac-hero::after {background:#081f31;clip-path:polygon(0 80%,35% 87%,69% 77%,86% 85%,100% 59%,100% 100%,0 100%)}
+.fx-mac-hero img {flex:none; width:clamp(54px,16vw,76px);height:auto}
+.fx-mac-hero strong {display:block;font:700 clamp(22px,5.5vw,30px)/1.17 system-ui;letter-spacing:-.045em;text-shadow:0 2px 8px #06152887}
+.fx-mac-hero span {display:block;margin-top:4px;color:#a7ffe3;font:600 14px/1.4 system-ui}
+.fx-mac .fx-mac-spec {text-align:center;font:600 14px/1.4 system-ui}
+.fx-mac a.fx-mac-download {
+  display:flex;align-items:center;justify-content:center;gap:8px;min-height:50px;box-sizing:border-box;
+  padding:10px 14px;border-radius:28px;background:light-dark(#006353,#8af6d3);color:light-dark(white,#092834);
+  text-decoration:none;font:650 16px/1.35 system-ui;
+}
+.fx-mac a.fx-mac-download:focus-visible {outline:3px solid var(--journal-ink);outline-offset:3px}
+.fx-mac a.fx-mac-download:hover {filter:brightness(1.08)}
+.fx-mac p {margin:0 3px;color:var(--journal-soft);font:400 14px/1.5 system-ui}

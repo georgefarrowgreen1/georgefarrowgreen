@@ -14,7 +14,7 @@ import { readFit, SUB } from "../../../fitness/fit.js";
 import { fitFromActivity, activityFromFit } from "../../../fitness/formats.js";
 
 test("All tours join continuously in both directions, with flat roads, long climbs and hairpins",()=>{
-  assert.equal(roads.length,16);
+  assert.equal(roads.length,24);
   assert(roads.slice(0,8).every(r=>r.points.every(p=>p.grade===0 && p.y===16)));
   assert(plan("traverse").gain>2200 && plan("lake").length>21000);
   assert(plan("bianca").climb>7000 && plan("lungo").climb>6500);
@@ -350,4 +350,135 @@ test("Desktop resolution increases only on stable frames and drops on overload o
   assert.equal(quality.sample(0,budget),1);
   for(let i=0;i<20;i++)quality.sample(3*budget,budget,1.3);
   assert(quality.sample(0,budget,1.3)<1);
+});
+
+import {projectCourse,installCourse,IMPORTED,airflow,roadSurface,outfit} from "../../../fitness/alpine-course.js";
+import {dayCycle} from "../../../fitness/alpine-light.js";
+import {conditions} from "../../../fitness/alpine.js";
+test("Astra links six extra mountain roads and both bay arenas in either direction",()=>{
+  assert(roads.reduce((n,r)=>n+r.length,0)>340000);
+  assert(roads.filter(r=>r.peak>1500).length>=3);
+  assert(roads[22].climb>20000);
+  for(let i=16;i<24;i++){
+    assert(roads[i].up<.18&&roads[i].down<.18);
+    assert(roads[i].length<61000);
+    const route=plan("pass"+(i-16));
+    assert.equal(route.list[0].id,i);
+    for(const dir of [-1,1]){
+      const s=spawn("free",dir);
+      s.edge=(i-dir+8)%8;s.s=dir===1?roads[s.edge].length-1:1;
+      s.pick=2;
+      const before=at(s),after=at(travel(s,2));
+      assert.equal(s.edge,i);
+      assert(Math.hypot(before.x-after.x,before.z-after.z)<2.01);
+    }
+  }
+});
+test("Alpine relief stays within the road cut on each high pass",()=>{
+  for(const id of [17,18,19,20,22,23]){
+    const {points,name}=roads[id];
+    // The local road mesh meets the distant relief 36 metres out. A
+    // misaligned pass creates vertical walls or a floating horizon here.
+    for(let j=0;j<points.length;j+=7){
+      const p=points[j];
+      if(p.y<600)continue;
+      assert(Math.abs(terrain(p.x,p.z)-p.y)<20,name+" at "+Math.round(p.s)+" m");
+      for(const side of [-36,36]){
+        const y=terrain(p.x-p.fz*side,p.z+p.fx*side);
+        assert(Math.abs(y-p.y)<40,name+" verge at "+Math.round(p.s)+" m");
+      }
+    }
+  }
+});
+test("Imported courses handle dateline, climbs, missing heights and automatic turnarounds",async t=>{
+  t.after(()=>installCourse(null));
+  const input=[[179.998,0,10],[-179.999,0,null],[-179.997,0,44]];
+  const course=await projectCourse(input,"Hills");
+  const copy=await projectCourse(input,"A different name");
+  assert.equal(copy.code,course.code);
+  assert.equal(course.flat,false);
+  assert.equal(course.code.length,32);
+  const r=installCourse(course);
+  assert(r.length>550 && r.length<560);
+  assert.equal(plan("imported").gain,34);
+  assert(Math.abs(plan("imported",-1).gain)<.001);
+  const s=spawn("imported");
+  assert.equal(s.edge,IMPORTED);
+  assert(Math.abs(at(s).grade-.061)<.005);
+  travel(s,r.length+14);
+  assert.equal(s.dir,-1);
+  assert(Math.abs(left(s)-(r.length-14))<.001);
+  assert(Number.isFinite(terrain(at(s).x,at(s).z)));
+  assert.equal((await projectCourse(input.map(v=>v.slice(0,2)),"Flat")).flat,true);
+  await assert.rejects(projectCourse([[0,0],[0,.1]],""),/gap/);
+  await assert.rejects(projectCourse([[0,1],[0,1]],""),/100 m/);
+  await assert.rejects(projectCourse([[2,1],[NaN,2]],""),/Invalid/);
+});
+test("Draft, wind and line choice affect drag, braking and reserve preserve real efforts",()=>{
+  const st={...spawn("lake"),speed:10,lane:1};
+  const p=at(st),leader=travel({...st},2);
+  const wake=airflow(st,p,{},[leader]).draft;
+  assert(wake>.3&&wake<=.46);
+  assert(airflow(st,p,{},[{...leader,lane:-2}]).draft<.005);
+  assert.equal(airflow(st,p,{},[{...leader,dir:-1}]).draft,0);
+  const athlete=riderPhysics(70,174,"drops",8,{ftp:210});
+  const result=(weather,others=[])=>{
+    const copy={...st};
+    advance(copy,2,{pwr:210},athlete,0,weather,others);
+    return copy.speed;
+  };
+  assert(result({},[leader])>result({}));
+  assert(result({wind:22,dir:90})<result({wind:22,dir:270}));
+  const stop={...st,brake:true};advance(stop,1,{},athlete,200);
+  assert(stop.speed<6);
+  const sim={...st,reserve:0},real={...sim};
+  advance(sim,3,{},athlete,450);advance(real,3,{pwr:450},athlete);
+  assert(real.speed>sim.speed&&real.reserve===0);
+  assert.equal(roadSurface({edge:4,s:999}),"Gravel");
+  assert.equal(roadSurface({edge:0,s:408}),"Timber");
+  const neutral=riderPhysics(77,180,"hoods",9,{equal:true});
+  assert.deepEqual(neutral,riderPhysics(77,180,"hoods",7,{equal:true,frame:3,wheel:2}));
+  assert.deepEqual(outfit([9,2,99,1,-1]),[9,2,0,1,0,0,0,0]);
+});
+test("Conditions use the forecast hour when available, with a shared cycle and simulated fallback",()=>{
+  assert.deepEqual(dayCycle(0),dayCycle(2880000));
+  assert(dayCycle(0).sky[2]>dayCycle(1440000).sky[2]);
+  const hour={wind:17,dir:309,t:13000,temp:-2,code:75,rain:1};
+  const weather=conditions("forecast",[hour],220,14000);
+  assert(weather.snow&&weather.wet>0&&weather.wind===17&&weather.dir===309);
+  assert.match(conditions("forecast",[hour],220,5200000).label,/Simulated/);
+  assert.equal(conditions("clear",null,320).wind,0);
+});
+test("Watching requires mutual approval, explicit broadcast, matching course and an active session",async t=>{
+  const {env,sql,run}=await fixture();
+  t.after(()=>sql.close());
+  const a="maya-internal",b="alex-internal";
+  await run(a,"enable");await run(b,"enable");
+  const A=(await run(a)).me.id,B=(await run(b)).me.id;
+  const course="a".repeat(32);
+  const watch=async (code=course)=>(await rideWorld(env,b,{op:"watch",course:code})).riders;
+  const pos={edge:IMPORTED,s:45,dir:1,speed:7,pick:0,course,kit:[4,1,3,2,0,0,1,2],lane:.64};
+  const broadcast={metres:92,seconds:13};
+  const scene={light:"gold",weather:"rain"};
+  const {session}=await rideWorld(env,a,{op:"join",...pos,broadcast,scene:{...scene,lat:53}});
+  assert.deepEqual(await watch(),[]);
+  await run(a,"follow",{id:B});await run(b,"approve",{id:A});
+  await run(b,"follow",{id:A});await run(a,"approve",{id:B});
+  assert.deepEqual(await watch("b".repeat(32)),[]);
+  const [r]=await watch();
+  assert.deepEqual(r.broadcast,broadcast);assert.deepEqual(r.scene,scene);
+  assert.deepEqual(r.outfit,pos.kit);assert.equal(r.lane,pos.lane);
+  assert(!("course" in r||"session" in r||"place" in r));
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,1);
+  await rideWorld(env,a,{op:"move",session,...pos});
+  assert.deepEqual(await watch(),[]);
+  for(const bad of [{kit:[0]},{kit:[10,0,0,0,0,0,0,0]},{broadcast:{seconds:7}},{broadcast,scene:{light:"night",weather:"rain"}},{course:"foo"},{lane:5},{edge:17}])
+    await assert.rejects(rideWorld(env,a,{op:"move",session,...pos,...bad}),{status:400});
+  await rideWorld(env,a,{op:"move",session,...pos,broadcast});
+  await run(b,"mute",{id:A});assert.deepEqual(await watch(),[]);
+  sql.exec("DELETE FROM fs_mutes");
+  sql.exec("UPDATE fs_world SET updated=0");
+  assert.deepEqual(await watch(),[]);
+  await assert.rejects(rideWorld(env,a,{op:"move",session,...pos,broadcast}),{status:409});
+  assert.deepEqual(await watch(),[]);
 });

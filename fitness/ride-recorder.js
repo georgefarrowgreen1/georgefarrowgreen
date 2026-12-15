@@ -326,7 +326,7 @@ export function asActivity(ride,name) {
   for(const k of columns) if (!s[k].some(Number.isFinite)) s[k]=null;
   const a={...ride,laps:ride.laps.slice()};
   markLap(a);
-  return {sport:"ride",indoor:ride.indoor,start:ride.start,name:name.trim()||"Ride",virtual:!!ride.world,device:ride.world?"InFlite · Lago Alba":"InFlite Fitness",
+  return {sport:"ride",indoor:ride.indoor,start:ride.start,name:name.trim()||"Ride",virtual:!!ride.world,device:ride.world?"InFlite · Astra":"InFlite Fitness",
     raw:{type:"recording",name:"Ride-"+ride.start+".fit"},laps:a.laps,s};
 }
 
@@ -435,7 +435,7 @@ async function startRecorder(opts) {
   modal.append(bar,main,status,foot);
   document.body.append(modal);
   const unit=metric?"km":"mi", unitSize=metric?1000:1609.344;
-  let ride=restored?.ride||null, indoor=ride?.indoor??false, phase=ride?"paused":"setup";
+  let ride=restored?.ride||null, indoor=ride?.indoor??!!opts.astra, phase=ride?"paused":"setup";
   let workout=restored?.workout||"", steps=restored?.steps||[], ftp=restored?.ftp??opts.ftp;
   const quick={count:5,work:60,recovery:120,intensity:105,easy:50};
   let control="free", manualWatts=120, level=1, scale=restored?.scale||100, wheelMM=restored?.wheelMM||2105;
@@ -448,19 +448,19 @@ async function startRecorder(opts) {
   async function enableWorld(){
     loadingWorld=true;
     try {
-      const {createWorld}=await opts.loadWorld();
+      const [ {createWorld},preferences,passport ]=await Promise.all([opts.loadWorld(),storage.get(["alpine-kit",owner]).catch(()=>null),storage.get(["astra",owner]).catch(()=>null)]);
       if (live() && indoor && (!ride || ride.world))
-        world=createWorld({owner,metric,profile:opts.profile,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored});
+        world=createWorld({owner,metric,profile:opts.profile,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,passport,storage,ftp,mac:opts.mac,offline:opts.offline,activities:opts.activities,loadActivity:opts.loadActivity});
     } catch (e) {
-      if (live()) warn("Couldn’t load Lago Alba. Reconnect to the internet and try again.");
+      if (live()) warn("Couldn’t load Astra. Reconnect to the internet and try again.");
     } finally { loadingWorld=false; }
   }
   function worldToggle(){
-    const button3d=button([icon("ride",22),h("span",{},h("b",{},"Lago Alba"),h("small",{},"3D world · Solo or with friends")),
+    const button3d=button([icon("ride",22),h("span",{},h("b",{},"Astra"),h("small",{},"3D world · Ride or watch live")),
       h("strong",{},loadingWorld?"Loading…":world?"On":"Ride in 3D")],async()=>{
       if(loadingWorld)return;
       if(world) {
-        world.stop();world=null;
+        world.destroy();world=null;
         if(control==="terrain")control="free";
       } else {
         const task=enableWorld();draw();await task;
@@ -609,7 +609,7 @@ async function startRecorder(opts) {
     if(world) {
       const fresh=!ride.world;
       world.start(ride,motionDevice());
-      if(fresh)name="Lago Alba · "+world.name+(workout?" · "+name:"");
+      if(fresh)name="Astra · "+world.name+(workout?" · "+name:"");
     }
     phase="recording";
     base=elapsed;
@@ -792,11 +792,11 @@ async function startRecorder(opts) {
   }
   function setup() {
     const modes=h("div.rr-modes",{"aria-label":"Ride type",role:"group"});
-    for (const [k,title] of [[false,"Outdoor"],[true,"Indoor"]]) {
+    for (const [k,title] of (opts.mac?[]:[[false,"Outdoor"],[true,"Indoor"]])) {
       const b=button([icon(k?"ride":"pin",18),title],()=>{
         if (indoor===k || sensors.pending.size) return;
         indoor=k;
-        if (!k) {world?.stop();world=null;control="free";sensors.remove("trainer");}
+        if (!k) {world?.destroy();world=null;control="free";sensors.remove("trainer");}
         warn("");
         draw();
       });
@@ -810,7 +810,7 @@ async function startRecorder(opts) {
     const hint=h("p.rr-hint",{text:indoor?"GPS off · pair a trainer for interval control":"GPS starts with your ride · keep Fitness on screen"});
     const gear=[plan,...config().filter(Boolean)];
     if(world){
-      main.replaceChildren(h("div.al-switches",{},modes,hint,worldToggle()),world.setup(false,motionDevice(),gear));
+      main.replaceChildren(...(opts.mac?[]:[h("div.al-switches",{},modes,hint,worldToggle())]),world.setup(false,motionDevice(),gear));
     }else main.replaceChildren(modes,hint,...(indoor?[worldToggle()]:[]),...gear);
     updatePreview(false);
     const startButton=button("Start ride",start,".rr-main");
@@ -954,6 +954,7 @@ async function startRecorder(opts) {
         if (result?.failed?.length) throw Error(result.failed[0].said);
         const entry=result?.done?.[0];
         if (!entry) throw Error("A ride already starts at this time. Keep a FIT copy or check Activities.");
+        if(world)await world.saved?.().catch(()=>opts.toast("Ride saved. Couldn’t update the Astra passport on this device."));
         await clearDraft();
         if (!live()) return;
         destroy();
@@ -985,9 +986,10 @@ async function startRecorder(opts) {
     if (ride.world) summary.append(h("div",{},h("dt",{},"Virtual ascent"),h("dd",{},h("b",{},Math.round(ride.world.ascent*(metric?1:3.28084))+(metric?" m":" ft")))));
     main.replaceChildren(label("Ride name",title),summary,...(route?[h("div.rr-trace",{},route)]:[]),
       h("p.rr-hint",{text:"Private · "+(ride.world?"Virtual distance and elevation":indoor?"Indoor ride":a.s.lat?"Includes GPS route":"No GPS route recorded")}),
+      ...(world?[world.review(ride)]:[]),
       button("Download FIT",()=>save(true),".rr-release"),
       button("Discard ride",()=>{phase="discard";draw();},".rr-danger"));
-    foot.replaceChildren(button("Back",()=>{phase="paused";warn("");draw();}),button("Save ride",()=>save(),".rr-main"));
+    foot.replaceChildren(button("Back",()=>{phase="paused";warn("");draw();}),button(opts.offline?"Save FIT on Mac":"Save ride",()=>save(),".rr-main"));
   }
   function close() {
     if (savePending || closing) return;
@@ -1011,7 +1013,7 @@ async function startRecorder(opts) {
       main.dataset.phase=phase;
       main.scrollTop=0;
     }
-    const title={setup:"Record ride",paused:"Ride paused",recording:indoor?"Indoor ride":"Outdoor ride",review:"Finish ride",discard:"Discard ride?"}[phase];
+    const title={setup:world?"Astra":"Record ride",paused:"Ride paused",recording:indoor?"Indoor ride":"Outdoor ride",review:"Finish ride",discard:"Discard ride?"}[phase];
     const closeButton=button(icon("x",19),close,".rr-close");
     closeButton.setAttribute("aria-label",ride?"Keep for later":"Close");
     bar.replaceChildren(h("div",{},h("span.rr-eyebrow",{},icon("ride",18),"Fitness"),h("h2",{id:"rr-title",text:title})));
@@ -1032,7 +1034,7 @@ async function startRecorder(opts) {
     if (closing) return;
     closing=true;
     clearInterval(timer);
-    world?.stop();
+    world?.destroy();
     signal.aborted || scope.abort();
     release();
     const t=trainer();
@@ -1063,7 +1065,7 @@ async function startRecorder(opts) {
   on(window,"beforeunload",e=>{
     if (phase==="recording" || savePending) {e.preventDefault(); e.returnValue=true;}
   });
-  if (ride?.world){
+  if (ride?.world||!ride&&opts.astra){
     await enableWorld();
     if (!live()) {destroy();return;}
   }
@@ -1083,13 +1085,14 @@ async function startRecorder(opts) {
 }
 
 // Both shells use their existing private activity importer, including its duplicate check.
-export async function recordWithLibrary({app,owner,current,open,done,loadWorld,toast=app.toast}) {
+export async function recordWithLibrary({app,astra,owner,current,open,done,loadWorld,toast=app.toast}) {
   if (!current()) return;
   const {S,P,isSet,idb,U,plannedOn,wkById,TODAY,summarise,saveFile,needF,upload}=app;
   const id=S.rhythm?.engine===2 && !app.coach?.ready() ? null : plannedOn(S.dayAt??TODAY);
   const summary=a=>summarise(a,P());
   return openRecorder({
-    owner,current,open,done,toast,loadWorld,storage:idb,metric:U.metric!==false,summary,
+    owner,current,open,done,toast,astra,loadWorld,storage:idb,metric:U.metric!==false,summary,
+    activities:(S.own||[]).filter(a=>a.sport==="ride"&&!a.indoor&&!a.sample),loadActivity:a=>app.load(a,false),
     profile:{weight:isSet("weight")?P().weight:null,heightCm:isSet("heightCm")?P().heightCm:null},
     saveNumbers(changes) {
       if(!current())return;

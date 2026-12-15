@@ -420,3 +420,143 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
   .rr .al-tune:has(>div+div) div button {min-width:37px;}
   .rr .al-tune:has(>div+div) span {font-size:12px;}
 }
+
+/* Astra · routes, garage and broadcast. Keep controls in the recorder's
+   existing focus order and leave the main ride actions accessible. */
+.rr .al-anywhere,.rr .al-rack {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:10px;}
+.rr .al-anywhere {border-top:1px solid var(--rr-line);padding-top:12px;}
+.rr .al-anywhere :is(small,select,label),.rr .al-anywhere>input {grid-column:1/-1;}
+.rr .al-anywhere input[hidden] {display:none;}
+.rr .al-course :is(h3,span),.al-summary b,.al-survey b {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0;}
+.al-tour>div,.al-summary,.al-rack label,.al-config,.al-picker .rr-field,.al-rack .rr-field {min-width:0;}
+.rr .al-garage canvas {width:100%;max-height:164px;object-fit:contain;background:radial-gradient(ellipse at 30% 40%,#305f72,#102c3b 74%);border-radius:15px;}
+.rr .al-watch,.rr .al-anywhere button,.rr .al-garage button,.rr .al-review button {background:light-dark(#d6f6ef,#164039);color:light-dark(#09584f,#96f5d7);border-radius:14px;font-weight:690;}
+.rr .al-watch,.rr .al-garage button,.rr .al-review button {width:100%;}
+.al-weather small {display:block;line-height:1.4;padding-top:5px;}
+.al-weather [role=alert] {color:light-dark(#a33124,#ffb09d);}
+.al-anywhere b,.al-garage summary {font-weight:720;}
+.al-anywhere b {grid-column:1/-1;}
+.rr .al-anywhere button {height:100%;padding:10px 6px;font-size:14px;}
+.al-heading b {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0;}
+.al-heading span {flex:none;}
+.al-turn .al-straight {display:none;}
+.al-turn .al-straight:after {content:none;}
+.rr .al-turn button {min-width:0;overflow-wrap:anywhere;}
+.al-racing {position:absolute;z-index:4;bottom:calc(var(--base) + 70px);right:var(--right);display:grid;gap:8px;border:1px solid #ffffff40;padding:14px;color:#fff;border-radius:20px;background:#0a2435f5;max-width:min(370px,94vw);font-size:13px;}
+.al-racing>div {display:flex;gap:7px;}
+.al-racing b {font-size:15px;color:#91fbd8;}
+.rr .al-racing button {flex:1;padding:6px 8px;font-size:13px;line-height:1.2;color:white;background:#ffffff20;}
+.rr .al-racing button[aria-pressed=true] {background:#ff8851;color:#172934;}
+.al-first button:last-child {grid-column:1/-1;}
+@media(min-width:880px) {
+  .rr .al-anywhere {padding:12px 15px 15px;}
+  .al-first {grid-template-columns:repeat(3,minmax(0,1fr));}
+  .al-first b {grid-column:1/3;}
+  .al-first button:last-child {grid-column:auto;}
+  .rr .al-first button {padding-inline:5px;font-size:13px;}
+  .al-first small {display:block;}
+  .rr .al-tour>div {grid-template-columns:minmax(0,1fr) auto;}
+  .rr .al-turn {width:clamp(316px,32vw,476px);}
+  .rr .al-actions .al-buttons button {padding-inline:12px;}
+}
+@media(max-width:879px) {
+  .al-racing {bottom:calc(var(--base) + 119px);left:50%;right:auto;width:94vw;transform:translateX(-50%);}
+  .rr .al-actions .al-buttons button {padding-inline:9px;}
+}
+@media(max-height:520px) {
+  .al-racing {bottom:calc(var(--base) + 62px);width:min(365px,94vw);}
+  .rr .al-turn button {font-size:10px;}
+}
+dialog.al-theatre {position:fixed;isolation:isolate;box-sizing:border-box;overflow:hidden;background:linear-gradient(133deg,#071b2d,#0b4245);color:white;width:100vw;height:100dvh;max-width:none;max-height:none;inset:0;padding:0;border:0;margin:0;--card:#0e2539ed;--top:max(14px,env(safe-area-inset-top));--base:max(14px,env(safe-area-inset-bottom));}
+.al-theatre::backdrop {background:#091621;}
+.al-theatre [hidden] {display:none!important;}
+.al-theatre .al-video,.al-theatre .al-overview,.al-theatre .al-wait {position:absolute;inset:0;width:100%;height:100%;z-index:-1;}
+.al-theatre .al-wait {display:grid;place-items:center;font:600 17px system-ui;text-align:center;box-sizing:border-box;padding:24px;}
+.al-theatre :is(header,footer),.al-standings:not(:empty) {position:absolute;display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:18px;background:#0a2334ed;box-shadow:0 3px 30px #06192938;color:white;font:600 14px system-ui;max-width:calc(100% - 28px);box-sizing:border-box;flex-wrap:wrap;}
+.al-theatre header {top:var(--top);left:14px;right:14px;}
+.al-theatre header b {letter-spacing:.1em;color:#78f2ce;margin-right:auto;}
+.al-theatre header label {display:flex;gap:6px;align-items:center;}
+.al-theatre :is(button,select) {min-height:42px;min-width:40px;border-radius:11px;background:#244052;color:white;border:0;font:inherit;cursor:pointer;padding:7px 12px;}
+.al-theatre button[aria-pressed=true] {background:#86f1d0;color:#142732;}
+.al-theatre footer {bottom:var(--base);left:14px;font-variant-numeric:tabular-nums;}
+.al-theatre footer:has(strong:empty) {display:none;}
+.al-theatre footer span {color:#91ffeb;}
+.al-theatre footer strong {max-width:46vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.al-theatre footer input {flex:1;min-width:125px;accent-color:#85f0d4;}
+.al-standings:not(:empty) {right:14px;top:calc(var(--top) + 78px);width:min(282px,45vw);display:grid;grid-template-columns:minmax(0,1fr);max-height:52dvh;overflow:auto;}
+.al-standings button {display:flex;gap:10px;justify-content:space-between;white-space:nowrap;align-items:center;}
+.al-standings span {overflow:hidden;text-overflow:ellipsis;}
+.al-theatre .al-map-tools {top:auto;bottom:calc(var(--base) + 90px);z-index:1;}
+@media(max-width:600px) {
+  .al-theatre header label {order:2;font-size:12px;}
+  .al-theatre :is(header,footer) {gap:6px;font-size:12px;}
+  .al-theatre :is(button,select) {padding:5px 8px;}
+  .al-standings:not(:empty) {width:52vw;font-size:12px;max-height:29dvh;top:calc(var(--top) + 111px);}
+  .al-theatre .al-map-tools {bottom:calc(var(--base) + 135px);}
+}
+.al-precipitation {position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;}
+
+/* Local ride library and the opt-in club calendar. */
+.rr .ax-deck,.ax-board {
+  font:500 14px/1.38 system-ui,sans-serif;--foam:#85f4ce;--ax:#112537;--muted:#bad1da;
+  background:linear-gradient(130deg,#142c41,#103f42);color:#f4ffff;min-width:0;
+  border-radius:18px;box-shadow:inset 0 0 0 1px #7bf6e329;overflow:hidden;
+}
+.ax-links,.ax-split,.ax-award,.ax-mountain,.ax-board button {display:flex;gap:6px;align-items:center;justify-content:space-between;min-width:0}
+.ax-deck>.ax-links {padding:5px;gap:1px}
+.rr .ax-deck button,.rr .ax-board button {font:inherit;font-weight:630;color:inherit;background:#ffffff12;border:0;min-height:42px;padding:8px 10px;cursor:pointer;flex:1;border-radius:12px}
+.rr .ax-deck>.ax-links button {background:none;font-size:clamp(12px,3.25vw,14px);padding:8px 3px}
+.rr .ax-deck>.ax-links button[aria-expanded=true],.rr .ax-deck button:hover,.rr .ax-board button:hover {background:var(--foam);color:var(--ax)}
+.rr .ax-body:not(:empty) {padding:0 12px 14px}
+.rr .ax-body :is(small,time),.rr .ax-board small {display:block;color:var(--muted);font-size:12px;line-height:1.5}
+.rr .ax-deck :is(p,h4),.rr .ax-board h4 {margin:12px 3px;color:inherit}
+.rr .ax-row {display:grid;gap:1px 5px;grid-template-columns:1fr auto;text-align:left;width:100%;margin:6px 0}
+.ax-row strong {white-space:normal;letter-spacing:-.015em}
+.ax-row b {grid-area:1/2/3/3;align-self:center;color:var(--foam);font-size:12px}
+.rr .ax-row:hover :is(b,small){color:inherit}
+.ax-mountain button:not(.ax-row) {max-width:61px}
+.rr .ax-mountain .ax-row {min-width:0;grid-template-columns:minmax(0,1fr) auto}
+.rr .ax-mountain .ax-row small {overflow-wrap:anywhere}
+.rr .ax-meet button {color:#c4fff0;background:#205462;border-radius:11px}
+.rr .ax-meet button:hover {background:#34717f}
+.rr .ax-meet strong {color:white}
+@media(max-width:450px){
+  .rr .ax-mountain .ax-row {grid-template-columns:1fr}
+  .rr .ax-mountain .ax-row b {grid-area:auto}
+  .rr .ax-mountain button:not(.ax-row) {max-width:56px;padding-inline:4px}
+}
+.ax-tour {border-block-start:1px solid #ffffff2b}
+.rr .ax-tour summary,.rr .ax-graphics summary {cursor:pointer;font:650 14px/1.45 system-ui;padding:12px 2px}
+.ax-tour summary span {float:right;color:var(--foam)}
+.rr :is(.ax-tour,.ax-body,.ax-board,.ax-graphics) .rr-field {margin:7px 0;min-width:0}
+.rr :is(.ax-deck,.ax-board) .rr-field span {color:var(--muted)}
+.rr :is(.ax-deck,.ax-board) :is(select,input){width:100%;max-width:100%;min-width:0;background:#0a2132;color:white;border-radius:10px;padding:9px;min-height:40px;border:1px solid #ffffff30;font:inherit}
+.ax-poster {position:relative;isolation:isolate;overflow:hidden;margin:6px 0 14px;padding:14px;background:linear-gradient(155deg,#0c3844,#197f85 55%,#efad7e);border-radius:12px}
+.ax-poster::after,.ax-poster::before {content:"";position:absolute;inset:0;background:linear-gradient(137deg,#a9ebe9 59%,#419492 60%);clip-path:polygon(0 100%,42% 45%,54% 59%,82% 18%,100% 43%,100% 100%);z-index:-1}
+.ax-poster::after {background:linear-gradient(100deg,#091f31,#18515b);clip-path:polygon(0 45%,20% 59%,45% 44%,60% 65%,100% 40%,100% 100%,0 100%)}
+.ax-poster strong {display:block;font-size:23px;color:white;letter-spacing:-.045em}
+.ax-poster span {display:block;font-size:13px;margin:2px 0 16px;text-shadow:0 1px 3px #0009}
+.rr .ax-poster button {font-size:13px;margin:3px}
+.rr .ax-poster button:first-of-type {background:var(--foam);color:var(--ax)}
+.ax-stats {display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-top:10px}
+.ax-stats>div {padding:10px;border-radius:12px;background:#0002}
+.ax-stats b {font-size:19px;letter-spacing:-.04em}
+.ax-award,.ax-split {border-top:1px solid #ffffff25;padding:10px 0;font-size:13px}
+.ax-split {font-variant-numeric:tabular-nums}
+.ax-award b {margin-right:auto}
+.ax-award[data-earned=yes] {color:#fdc354}
+.rr dialog.ax-board {position:fixed;width:min(440px,90vw);max-height:80dvh;top:0;bottom:0;overflow:auto;padding:18px;margin:auto;border:none;color:white}
+.ax-board::backdrop {background:#0009}
+.rr .ax-board button {width:100%;margin-top:8px}
+.rr .ax-board .ax-links button {max-width:72px}
+.ax-meet,.ax-event {display:grid;gap:8px;padding:12px;border-radius:12px;border:1px solid #90ede544;overflow-wrap:anywhere;margin:10px 0}
+.ax-meet {background:#0d3442;color:white}
+.rr .ax-meet small {color:#c4dde3}
+.ax-event .ax-links {flex-wrap:wrap}
+.ax-results {max-height:230px;overflow:auto}
+.ax-ghost {padding:10px}
+.rr .al-racing>div>span {align-self:center;white-space:normal;font-size:12px;max-width:14em}
+.al-theatre .ax-stage {position:absolute;bottom:calc(var(--base) + 84px);left:15px;max-width:calc(100% - 30px);border-radius:12px;background:#092135e8;color:#7bf6d7;font:650 14px system-ui;padding:10px 14px;}
+.al-theatre .ax-stage:empty {display:none}
+.al-theatre header a {color:#a4ffdf}
+@media(max-width:600px){.al-theatre .ax-stage{bottom:calc(var(--base) + 135px)}.rr .ax-deck button{font-size:13px}.ax-award {flex-wrap:wrap}}

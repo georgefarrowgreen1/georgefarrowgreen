@@ -4,7 +4,7 @@
 // and Check-in, which standalone Fitness keeps in its record's prefs and the account page edits).
 //
 // Frozen: openSettings(ctx, page = null) → sheet Handle | null: dialog.ifl-sheet[data-sheet=fxsettings]; page: null (the
-//   list of pages) or one of "numbers" | "units" | "nights" | "devices", opened straight at it (a pushed page whose
+//   list of pages) or one of "numbers" | "units" | "nights" | "devices" | "astra", opened straight at it (a pushed page whose
 //   container is [data-page=<page>]); on the list, a row per page [data-go=<page>] and a Notifications row
 //   a[href="/#you=notify"]; Devices' own pages [data-page=garmin|strava|health]. Preferences save
 //   through ctx.core.saveSettings(patch) with only the keys edited (PATCH below: { prefs: {…} }, the part of the record
@@ -18,13 +18,13 @@
 //   account is asked again (core.pull) and the page redrawn from it.
 // Not here (S2-D7): the account hand-off (openAccount) and Appearance: You has them; notifications are You's.
 import { A, P, S, TODAY, U, ZONES, addDays, isSet, pace, plural, setActs, dropFile, fileKey, sumOf, weight, dayShort, estimate } from "./x.js";
-import { paceOf } from "../ui.js";
+import { astraForMac, paceOf } from "../ui.js";
 import { createExperimentalControl, experimentalLogo } from "../rhythm2-view.js";
 
-export const PAGES = Object.freeze(["numbers", "units", "nights", "devices"]);
-const TITLES = { numbers: "Your Numbers", units: "Units and Maps", nights: "Nights and Check-in", devices: "Devices", garmin: "Garmin Connect", strava: "Strava", health: "Apple Health" };
+export const PAGES = Object.freeze(["numbers", "units", "nights", "devices", "astra"]);
+const TITLES = { astra: "Astra", numbers: "Your Numbers", units: "Units and Maps", nights: "Nights and Check-in", devices: "Devices", garmin: "Garmin Connect", strava: "Strava", health: "Apple Health" };
 // (each row's icon, in Fitness's colour, as You's rows have)
-const ICONS = { numbers: "data", units: "ruler", nights: "moon", devices: "watch", garmin: "link", strava: "link", health: "shield" };
+const ICONS = { astra: "download", numbers: "data", units: "ruler", nights: "moon", devices: "watch", garmin: "link", strava: "link", health: "shield" };
 
 /* ---------- the patch each page saves (only the keys it edits; pure: never mutates what it's given) ---------- */
 // (one of your numbers set by you: kept as it is from then on, as fitness/app.js setNumber; FTP logged by the day for
@@ -61,6 +61,7 @@ export function summary(page, u = U) {
     case "numbers": return `FTP ${p.ftp} W · ${weight(p.weight)}`;
     case "units": return `${u.metric ? "Kilometres" : "Miles"} · Maps ${S.maps === "always" ? "always" : "on tap"}`;
     case "nights": return `${S.ask !== false ? "Asked each morning" : "Not asked"} · ${{ apple: "Apple Watch", garmin: "Garmin" }[S.nightsFrom] || "Nights from either"}`;
+    case "astra": return "Mac beta";
     case "devices": { if (stopped()) return `${stopped()}: reconnect`; const on = [S.garmin?.on && "Garmin", S.strava?.on && "Strava", S.health?.on && "Apple Health"].filter(Boolean); return on.length ? on.join(", ") : "None connected"; }
   }
   return "";
@@ -140,7 +141,7 @@ export function openSettings(ctx, page = null) {
   const root = el("div", { class: "m-fitness fxs fxs-root" },
     ui.list(["numbers"].map(goRow), { label: "Training" }),
     ui.list([...["units", "nights"].map(goRow),experimentalRow], { label: "Preferences" }),
-    ui.list(["devices"].map(goRow), { label: "Your rides" }),
+    ui.list(["devices", "astra"].map(goRow), { label: "Your rides" }),
     ui.list([notifyRow], { label: "Notifications" }),
     foot("Notifications for Fitness are in You, with every app’s."));
   track(root, () => { for (const [p, r] of rows) { const v = r.querySelector(".ifl-val"); if (v) v.textContent = summary(p) || " "; } });
@@ -430,7 +431,7 @@ export function openSettings(ctx, page = null) {
     return box;
   }
 
-  const BUILD = { numbers: numbersPage, units: unitsPage, nights: nightsPage, devices: devicesPage, garmin: garminPage, strava: stravaPage, health: healthPage };
+  const BUILD = { astra: astraForMac, numbers: numbersPage, units: unitsPage, nights: nightsPage, devices: devicesPage, garmin: garminPage, strava: stravaPage, health: healthPage };
   function go(p) { prune(); h.push({ page: p, title: TITLES[p], body: BUILD[p]() }); }
   function push(p) { if (p === "strava" && !S.strava?.on) askStrava(); go(p); }
 

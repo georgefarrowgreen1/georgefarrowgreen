@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {routeFitness,meAnswer} from "./mocks/fitnessmock.mjs";
 import {serveKit,KIT} from "./roofkit/serve.mjs";
 import {fixture} from "./unit/fixtures/fitness-social.mjs";
-import {rideWorld} from "../../functions/_fit-social.js";
+import {rideWorld,astra as eventAction} from "../../functions/_fit-social.js";
 const desktop=!!process.env.ALPINE_DESKTOP;
 const gpu=!!process.env.ALPINE_GPU, alex="u-kit-0001",maya="maya-internal";
 const {env,sql,run}=await fixture(alex);
@@ -17,7 +17,7 @@ for(const [a,b] of [[alex,maya],[maya,alex]]){
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM,args:gpu?["--enable-unsafe-swiftshader","--use-angle=swiftshader"]:["--disable-webgl"]});
 const errors=[];
-async function open(id,hub,width,theme){
+async function open(id,hub,width,theme,astra=false){
   const base = hub ? KIT : "https://fitness.localhost";
   const ctx = await browser.newContext({
     serviceWorkers: "block",
@@ -65,9 +65,15 @@ async function open(id,hub,width,theme){
     try{
       assert.equal(r.request().headers()["x-inflite-route-owner"],id);
       const payload=r.request().postDataJSON();
-      for(const key of Object.keys(payload))assert(["op","s","edge","dir","speed","session","pick"].includes(key));
+      for(const key of Object.keys(payload))assert(["op","s","edge","dir","speed","session","pick","course","kit","lane","broadcast","scene","room","progress"].includes(key));
       await r.fulfill({json:await rideWorld(env,id,payload)});
     }catch(e){errors.push(e.message);await r.fulfill({status:400,json:{error:e.message}});}
+  });
+  await ctx.route(base+"/api/fitness/astra",async r=>{
+    try{
+      assert.equal(r.request().headers()["x-inflite-route-owner"],id);
+      await r.fulfill({json:await eventAction(env,id,r.request().postDataJSON())});
+    }catch(e){errors.push(e.message);console.error(e.message);await r.fulfill({status:400,json:{error:e.message}});}
   });
   const p=await ctx.newPage();
   p.on("pageerror",e=>{errors.push(e.message);console.log(e.stack);});
@@ -83,9 +89,12 @@ async function open(id,hub,width,theme){
   const click=name=>dialog.getByRole("button",{name,exact:true}).click();
   const choose=(name,value)=>dialog.getByRole("combobox",{name,exact:true}).selectOption(value);
   await p.locator(hub?".fx-main-nav button":".tabbar button.tab:not(.side-only)").nth(2).click();
+  if(astra)await p.getByRole("button",{name:"Open Astra"}).click();
+  else {
   await p.locator(".rr-launch").click().catch(async e=>{console.log(hub,(await p.locator("body").innerText()).slice(-360));throw e});
   await click("Indoor");
   await dialog.locator(".rr-alpine").click();
+  }
   await dialog.locator(".al-options").waitFor();
   const shot=async title=>{
     if(process.env.ALPINE_SHOTS)await p.screenshot({path:process.env.ALPINE_SHOTS+"/"+title+".png",caret:"initial"});
@@ -162,12 +171,156 @@ async function desktopRide({p,dialog,shot,click}){
   assert(await dialog.getByRole("button",{name:"Resume"}).isVisible());
 }
 try{
-  if(gpu || desktop) {
+  if(process.env.ASTRA_EVENT){
+    const [a,b]=await Promise.all([open(alex,true,1250,"dark",true),open(maya,false,390,"light",true)]);
+    await a.click("Events");
+    await a.dialog.getByText("Schedule a ride").click();
+    const form=a.dialog.locator(".ax-tour[open]");
+    await form.getByPlaceholder("Sunday spin").fill("Bay circuit");
+    const opt=name=>form.getByRole("combobox",{name,exact:true});
+    await opt("Format").selectOption("race");
+    await opt("Course").selectOption("lake");
+    await opt("Audience").selectOption("public");
+    await a.click("Create event");
+    await a.dialog.getByText("Bay circuit",{exact:true}).waitFor();
+    await b.click("Events");await b.click("Join event");
+    for(const x of [b,a]){
+      await x.click("Select ride");
+      await x.dialog.getByText("Ready · Bay circuit").waitFor();
+    }
+    for(const x of [a,b]){
+      await x.dialog.locator(".ax-meet").scrollIntoViewIfNeeded();
+      assert(await x.dialog.locator(".ax-meet button").first().evaluate(el=>{
+        const {backgroundColor,color}=getComputedStyle(el);
+        return backgroundColor!==color;
+      }));
+    }
+    await a.shot("clubhouse");await b.shot("event-phone");
+    for(const x of [a,b])await x.click("Start ride");
+    await a.dialog.getByText(/Maya Ellis/).first().waitFor();
+    await b.dialog.getByText(/Alex Jones/).first().waitFor();
+    assert.equal((await rideWorld(env,alex,{op:"list"})).riders.length,0);
+    await a.shot("event");
+    for(const x of [b,a])await x.click("Pause");
+    await a.p.waitForTimeout(850);
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_astra_here").get().n,0);
+    assert.deepEqual(errors,[]);
+    console.log("PASS scheduled event, phone and desktop peloton, privacy and cleanup");
+  }else if(process.env.ASTRA_WATCH){
+    const a=await open(alex,true,1280,"dark",true);
+    const {session}=await rideWorld(env,maya,{op:"join",s:712,speed:6,dir:1,edge:16,pick:0,
+      kit:[1,3,2,1,4,2,1,1],broadcast:{seconds:35,metres:155}});
+    const timer=setInterval(()=>rideWorld(env,maya,{op:"move",session,s:724,speed:6,dir:1,edge:16,pick:0,
+      kit:[1,3,2,1,4,2,1,1],broadcast:{seconds:37,metres:167}}).catch(()=>{}),2000);
+    try{
+      await a.click("Watch live");
+      const theatre=a.p.locator("dialog.al-theatre"),camera=theatre.getByLabel("Spectator camera");
+      await theatre.getByText("Maya Ellis · Opal Bay").waitFor();
+      await camera.selectOption("aerial");
+      await theatre.locator("canvas.al-video[data-ready]").waitFor();
+      await a.shot("aerial");
+      await camera.selectOption("wide");await a.p.waitForTimeout(1120);
+      await a.shot("wide");
+      await camera.selectOption("map");await theatre.locator(".al-overview[data-ready]").waitFor();
+      await theatre.getByRole("button",{name:"Zoom in"}).click();
+      await camera.selectOption("chase");await theatre.locator(".al-video").waitFor();
+      assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,1);
+      clearInterval(timer);await rideWorld(env,maya,{op:"leave",session});
+      await theatre.getByText("No mutual friends broadcasting in Astra").waitFor();
+      assert(await theatre.locator(".al-video").isHidden());
+      await a.p.keyboard.press("Escape");
+      await theatre.waitFor({state:"detached"});
+      assert.deepEqual(errors,[]);
+      console.log("PASS Astra spectate camera changes, map, live revocation and cleanup");
+    }finally{clearInterval(timer);}
+  }else if(process.env.ASTRA_LIVE){
+    const a=await open(maya,false,390,"dark",true);
+    // Imported course matching uses Web Crypto, so both browsers need a secure origin.
+    const b=await open(alex,false,1120,"light",true);
+    const gpx={name:"Seabreeze.gpx",mimeType:"application/gpx+xml",buffer:Buffer.from(
+      '<gpx version="1.1"><trk><name>Seabreeze</name><trkseg><trkpt lat="52.601" lon="1.30"><ele>14</ele></trkpt><trkpt lat="52.602" lon="1.31"><ele>28</ele></trkpt><trkpt lat="52.610" lon="1.32"><ele>87</ele></trkpt></trkseg></trk></gpx>')};
+    const course=async x=>{
+      await x.dialog.getByLabel("GPX course").setInputFiles(gpx);
+      await x.dialog.locator(".al-tour").getByText("Seabreeze").waitFor();
+    };
+    let weather=0;
+    await a.p.route("**/api/fitness/routes/plan",r=>r.fulfill({json:{plan:{route:{
+      name:"Hill plan",surface:"gravel",coords:[[1.324,52.601,12],[1.332,52.612,75]]
+    }}}}));
+    await a.p.route("**/api/fitness/ride-weather",r=>{
+      weather++;
+      const {lat,lon}=r.request().postDataJSON();
+      assert.equal(lat,52.6);assert.equal(lon,1.32);
+      return r.fulfill({json:{hours:[{t:Date.now()-1000,temp:15,code:2,wind:13,dir:250}]}});
+    });
+    await a.click("Use planned route");
+    await a.dialog.locator(".al-tour").getByText("Hill plan").waitFor();
+    assert.equal(await a.dialog.getByLabel("Road surface").inputValue(),"Gravel");
+    assert.equal(weather,0);
+    await a.choose("Conditions","forecast");
+    await a.dialog.getByText(/Forecast · 13 km/).waitFor();
+    assert.equal(weather,1);
+    await course(a);
+    await a.choose("Road surface","Gravel");
+    await a.dialog.locator(".al-garage summary").click();
+    await a.choose("Jersey","3");await a.choose("Bike","1");await a.choose("Wheels","2");
+    await a.click("Save kit on device");await a.dialog.getByText("Kit saved").waitFor();
+    await a.choose("Ride with","friends");
+    const live=a.dialog.getByLabel("Broadcast to mutual friends");
+    assert(!await live.isChecked());await live.check();
+    await a.click("Start ride");
+    await a.dialog.locator(".al-load").waitFor({state:"hidden"});
+    await a.click("Race controls");await a.click("Move left");await a.click("Brake");
+    await a.click("Release brake");await a.shot("race");
+    assert.match(await a.dialog.locator(".al-racing").innerText(),/Gravel/);
+    assert(await a.dialog.locator(".al-turn").isHidden());
+    await b.click("Watch live");
+    const theatre=b.p.locator("dialog.al-theatre");
+    await theatre.getByText("No mutual friends broadcasting in Astra").waitFor();
+    await theatre.getByRole("button",{name:"Close",exact:true}).click();
+    await course(b);await b.click("Watch live");
+    await theatre.getByText("Maya Ellis · Seabreeze").waitFor();
+    await theatre.locator(".al-overview[data-ready]").waitFor();
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,1);
+    await b.shot("spectator");
+    await a.click("Pause");
+    await theatre.getByText("No friends broadcasting on this course").waitFor();
+    await theatre.getByRole("button",{name:"Close",exact:true}).click();
+    await a.click("Finish");
+    await a.click("Replay ride");
+    await a.p.getByText("You · Seabreeze").waitFor();
+    await a.p.getByLabel("Replay time").fill("1");
+    await a.p.locator(".al-theatre").getByRole("button",{name:"Close",exact:true}).click();
+    const [download]=await Promise.all([a.p.waitForEvent("download"),a.click("Download ride card")]);
+    assert.equal(download.suggestedFilename(),"Astra-ride.png");
+    await a.click("Save ride");await a.dialog.waitFor({state:"hidden"});
+    await a.p.locator("dialog#sheet[open]").waitFor();await a.p.keyboard.press("Escape");
+    await a.p.getByRole("button",{name:"Open Astra"}).click();
+    await a.dialog.locator(".al-garage summary").click();
+    assert.equal(await a.dialog.getByLabel("Jersey").inputValue(),"3");
+    assert.equal(await a.dialog.getByLabel("Wheels").inputValue(),"2");
+    assert.equal(await a.dialog.getByRole("combobox",{name:"Route",exact:true}).inputValue(),"free");
+    assert.deepEqual(errors,[]);
+    console.log("PASS Astra launch, import, garage, broadcast privacy, spectating, replay and ride card");
+  }else if(gpu || desktop) {
     const a=await open(alex,desktop,desktop?1440:process.env.ALPINE_PHONE?390:894,"dark");
     if(desktop)await desktopSetup(a);
     assert.equal(await a.dialog.getByRole("combobox",{name:"Lighting"}).inputValue(),"day");
+    if(process.env.ASTRA_ROUTE==="gpx"){
+      await a.dialog.getByLabel("GPX course").setInputFiles({name:"Highlands.gpx",mimeType:"application/gpx+xml",buffer:Buffer.from(
+        '<gpx><rte><rtept lat="56.45" lon="-4.34"><ele>105</ele></rtept><rtept lat="56.46" lon="-4.34"><ele>139</ele></rtept><rtept lat="56.46" lon="-4.33"><ele>178</ele></rtept></rte></gpx>')});
+      await a.dialog.locator(".al-tour").getByText("Highlands").waitFor();
+      await a.choose("Road surface","Gravel");
+    }else if(process.env.ASTRA_ROUTE)await a.choose("Route",process.env.ASTRA_ROUTE);
+    if(process.env.ASTRA_GATE)await a.choose("Start point",process.env.ASTRA_GATE);
+    if(process.env.ASTRA_WEATHER)await a.choose("Conditions",process.env.ASTRA_WEATHER);
     if(process.env.ALPINE_LIGHT)await a.choose("Lighting",process.env.ALPINE_LIGHT);
-    await a.choose("Ride with","pace");
+    await a.choose("Ride with",process.env.ASTRA_PELOTON?"race":"pace");
+    if(process.env.ASTRA_SURFACE){
+      await a.dialog.getByText("World & display",{exact:true}).click();
+      await a.dialog.getByLabel("Surface pack").setInputFiles(process.env.ASTRA_SURFACE);
+      await a.dialog.getByText("2K surfaces ready · Ultra").waitFor();
+    }
     await a.dialog.getByLabel("Show frame rate").check();
     await a.shot("options");
     await a.click("Start ride");
@@ -175,7 +328,7 @@ try{
     const road=a.dialog.locator("canvas.al-road");
     assert.equal(await road.isVisible(),gpu,(await a.dialog.innerText()).slice(-350));
     assert.equal(await a.dialog.getByRole("button",{name:/^(Camera|Vista|Rider)$/}).count(),0);
-    await a.shot("road");
+    await a.shot(process.env.ASTRA_ROUTE||"road");
     if(gpu)assert.match(await a.dialog.locator(".al-source").innerText(),/fps/);
     assert.equal(await road.isVisible(),gpu,(await a.dialog.innerText()).slice(-260));
     if(desktop)await desktopRide(a);
@@ -227,6 +380,12 @@ try{
     const flat=a.dialog.locator(".al-turn button").first();
     await a.p.keyboard.press("ArrowLeft");assert.equal(await flat.getAttribute("aria-pressed"),"true");
     await a.p.keyboard.press("ArrowRight");assert.equal(await flat.getAttribute("aria-pressed"),"false");
+    assert.match(await a.dialog.locator(".al-heading").innerText(),/Next · Orchard hills/);
+    await a.p.keyboard.press("ArrowLeft");
+    assert.match(await a.dialog.locator(".al-heading").innerText(),/Next · Opal Bay/);
+    await a.p.keyboard.press("ArrowUp");
+    assert.match(await a.dialog.locator(".al-heading").innerText(),/Next · Alba Marina/);
+    await a.p.keyboard.press("ArrowRight");
     assert.match(await a.dialog.locator(".al-heading").innerText(),/Next · Orchard hills/);
     await a.shot("phone");
     await b.choose("Ride with","friends");

@@ -1,11 +1,18 @@
 // Indoor ride surface shared by Fitness and InFlite. Only loaded on request.
+import {summits,summitCourse,beginAttempt,trackAttempt,scoreRide,emptyBook,courseKey,field,raceStep,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
+import {director,highlights,clipWriter} from "./astra-tv.js";
+import {astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
+import {deck,duration,titleOf,distanceOf} from "./astra-deck.js";
+import {readPacingCourse} from "./roof/route-files.js";
 import {drawMap} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools} from "./alpine-desktop.js";
-import {roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,pedalStroke,paceGroup} from "./alpine-course.js";
+import {projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,pedalStroke,paceGroup} from "./alpine-course.js";
 import {createScene,kitColour} from "./alpine-scene.js";
-import {lighting} from "./alpine-light.js";
+import {lighting,weatherLayer} from "./alpine-light.js";
 
+// A surface pack contains RGBA pixels only. No scripts, account data or tracks.
+let ultraTexture;
 const btn=(title,action,cls="")=>h("button"+cls,{type:"button",onclick:action},title);
 const label=(name,node)=>h("label.rr-field",{},h("span",{text:name}),node);
 const display=(n,d=0)=>Number.isFinite(n)?n.toFixed(d):"—";
@@ -35,21 +42,30 @@ function styles(){
 // Interpolate between updates and stop predicting through stale data.
 function forecast(r,now) {
   const dt=clamp((now-r.received)/1000,0,4);
-  return travel({...r,name:"free"},r.speed*dt);
+  return travel({...r,name:r.edge===IMPORTED?"imported":"free"},r.speed*dt);
 }
-export function liveGroup(owner,active,position,change) {
-  let session="",closed=false,timer,backoff=2000;
+export function liveGroup(owner,active,position,change,{course,watch=false,room}={}) {
+  let session="",closed=false,timer,backoff=2000,lastAck=-Infinity;
   let riders=[],message="Connecting…";
   async function send(op,data) {
     const res=await fetch("/api/fitness/ride-world",{method:"POST",credentials:"same-origin",
       headers:{"Content-Type":"application/json","X-Inflite-Route-Owner":owner},
-      signal:AbortSignal.timeout(6000),keepalive:op==="leave",body:JSON.stringify({op,...data})});
+      signal:AbortSignal.timeout(6000),keepalive:op==="leave",body:JSON.stringify({op,...(room?{room,...(position?{progress:position().progress}: {})}:{}),...data})});
     if(op==="leave")return;
     const result=await res.json();
     if(!res.ok)throw Object.assign(Error(result.error||"Live ride unavailable."),{status:res.status});
     return result;
   }
-  const leave=id=>{if(id)send("leave",{session:id}).catch(()=>{});};
+  const leave=async id=>{
+    if(!id)return;
+    // Flush the last metres before presence is removed, even if the rider
+    // pauses immediately after crossing the line between two live updates.
+    if(room&&position){
+      const st=position();
+      await send("move",{session:id,edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,course}).catch(()=>{});
+    }
+    send("leave",{session:id}).catch(()=>{});
+  };
   function close(){
     if(closed)return;
     closed=true;clearTimeout(timer);leave(session);session="";riders=[];
@@ -61,11 +77,13 @@ export function liveGroup(owner,active,position,change) {
     }
     const st=position?.(), now=performance.now();
     try{
-      const packet=await send(st?session?"move":"join":"list",st?
-        {edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,session}:undefined);
+      const packet=await send(st?session?"move":"join":watch?"watch":"list",st?
+        {edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,session,course,
+          kit:st.outfit,lane:st.lane,
+          broadcast:st.broadcast||undefined,scene:st.broadcast?st.scene:undefined}:{course});
       if(closed || !active()){leave(packet.session);return close();}
       session=packet.session||"";
-      const clock=performance.now();
+      const clock=performance.now();lastAck=clock;
       riders=packet.riders.filter(r=>roads[r.edge] && r.s<=roads[r.edge].length).map(r=>{
         const received=clock-clamp(packet.now-r.updated,0,12000)-(clock-now)*.5;
         // Blend small corrections over the next second without sliding across a fork.
@@ -74,10 +92,10 @@ export function liveGroup(owner,active,position,change) {
           forecast(was,clock).s-(r.s+(clock-received)*.001*r.dir*r.speed):0;
         const slot=parseInt(r.id.slice(-5),16);
         return {...r,label:r.name||r.handle,received,correction:Math.abs(delta)<9?delta:0,
-          synced:clock,kit:1+slot%5,lane:slot%2?.66:2.45};
+          synced:clock,kit:r.outfit?.[0]??(1+slot%5),lane:r.lane??(slot%2?.66:2.45)};
       });
-      message=riders.length?"":"No friends riding yet";
-      backoff=st?2000:5500;
+      message=riders.length?"":room?"No other event riders nearby":"No friends riding yet";
+      backoff=st||watch?2000:5500;
     }catch(e){
       if(closed)return;
       if([401,403,409].includes(e.status)) {
@@ -91,7 +109,7 @@ export function liveGroup(owner,active,position,change) {
     timer=setTimeout(sync,backoff);
   }
   sync();
-  return {close,get message(){return message;},all(now=performance.now()){
+  return {close,get session(){return session;},get publishing(){return !!session&&performance.now()-lastAck<12000;},get message(){return message;},all(now=performance.now()){
     return riders.filter(r=>now-r.received<12000).map(r=>{
       const q=forecast(r,now);
       q.s=clamp(q.s+r.correction*clamp(1-(now-r.synced)/950),0,roads[q.edge].length);
@@ -103,7 +121,7 @@ export function liveGroup(owner,active,position,change) {
 // The setup map and the ride map use the same pan and zoom behaviour.
 function mapControls(state,others=()=>[]) {
   const zoom=h("canvas.al-overview",{width:900,height:720,hidden:true});
-  const cart={level:0};
+  const cart={level:0},bound=state.edge===IMPORTED?501000:24500;
   let drag;
   const mapView=()=>{
     if(zoom.hidden||!zoom.isConnected||!zoom.clientWidth)return;
@@ -119,8 +137,8 @@ function mapControls(state,others=()=>[]) {
       // Keep the terrain under the cursor fixed when zooming with a mouse.
       const rect=zoom.getBoundingClientRect(),centre=at(state);
       const shift=cart.units*(1-2**(cart.level-level));
-      cart.x=clamp((cart.x??centre.x*(cart.level?1:0))+(pointer.clientX-rect.left-rect.width/2)*shift,-10600,10600);
-      cart.z=clamp((cart.z??centre.z*(cart.level?1:0))+(pointer.clientY-rect.top-rect.height/2)*shift,-10600,10600);
+      cart.x=clamp((cart.x??(cart.level?centre.x:cart.originX||0))+(pointer.clientX-rect.left-rect.width/2)*shift,-bound,bound);
+      cart.z=clamp((cart.z??(cart.level?centre.z:cart.originZ||0))+(pointer.clientY-rect.top-rect.height/2)*shift,-bound,bound);
     }
     cart.level=level;
     if(!cart.level)cart.x=cart.z=null;
@@ -133,7 +151,7 @@ function mapControls(state,others=()=>[]) {
     cart.x=cart.z=null;mapView();
   });
   const tools=h("div.al-map-tools",{hidden:true},minus,reset,plus);
-  zoom.setAttribute("aria-label","Lago Alba terrain and roads. Drag to explore.");
+  zoom.setAttribute("aria-label","Route terrain and roads. Drag to explore.");
   let wheelAt=-Infinity;
   zoom.addEventListener("wheel",e=>{
     if(e.ctrlKey||e.metaKey||e.altKey||!e.deltaY)return;
@@ -152,8 +170,8 @@ function mapControls(state,others=()=>[]) {
   zoom.onlostpointercapture=()=>drag=null;
   zoom.onpointermove=e=>{
     if(drag?.id!==e.pointerId)return;
-    cart.x=clamp(drag.cx+(drag.x-e.clientX)*cart.units,-10600,10600);
-    cart.z=clamp(drag.cz+(drag.y-e.clientY)*cart.units,-10600,10600);
+    cart.x=clamp(drag.cx+(drag.x-e.clientX)*cart.units,-bound,bound);
+    cart.z=clamp(drag.cz+(drag.y-e.clientY)*cart.units,-bound,bound);
     if(!drag.pending)drag.pending=requestAnimationFrame(()=>{
       if(drag)drag.pending=0;
       if(zoom.isConnected)mapView();
@@ -192,21 +210,94 @@ function profile(canvas,st) {
   c.stroke();
 }
 function groupSelect() {
-  return [["solo","Solo"],["friends","Friends · live"],["pace","Virtual pace group"]];
+  return [["solo","Solo"],["friends","Friends · live"],["pace","Virtual pace group"],["race","Race the peloton"],["partner","Adaptive partner"]];
 }
-export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored}){
+// The shared UTC cycle lets people entering the same world see the same
+// fronts. A chosen forecast supplies the real wind in km/h instead.
+export function conditions(sky,hours,height,now=Date.now()){
+  const t=now/1000;
+  const local=sky==="forecast"&&hours?.find(h=>h.t<=now&&now<h.t+36e5);
+  const cold=height>810;
+  if(local){
+    const wet=clamp((local.rain||0)*.6+(local.code>=51?.28:0));
+    const snow=local.code>=71&&local.code<=77||[85,86].includes(local.code);
+    return {wet,snow,mist:local.code===45||local.code===48?.95:wet*.62,
+      wind:local.wind||0,dir:local.dir||0,temp:local.temp??15,label:snow?"Snow":wet?"Rain":"Forecast"};
+  }
+  const dynamic=sky==="live"||sky==="forecast";
+  const storm=clamp((Math.sin(t/128)+.53*Math.sin(t/51)-.42)*1.2);
+  const wet=dynamic?storm:sky==="rain"||sky==="snow"?.86:0;
+  const snow=sky==="snow"||dynamic&&cold&&wet>0;
+  const wind=dynamic?9+4*Math.cos(t/47)+14*storm:sky==="clear"?0:19;
+  const label=snow?"Snow":wet?"Rain":wind?"Breeze":"Clear";
+  return {wet,front:dynamic?clamp((Math.sin((t+86)/128)+.53*Math.sin((t+86)/51)+.32)*.8):wet,mist:wet*.7,snow,wind,dir:dynamic?210+80*Math.sin(t/201):245,temp:snow?-3:18-height*.006,
+    label:sky==="forecast"?"Simulated · "+label:label};
+}
+export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,mac,offline,activities=[],loadActivity}){
   styles();
   const unit=metric?"km":"mi", scale=metric?1000:1609.344;
   const high=alt=>Math.round(metric?alt:alt*3.28084)+(metric?" m":" ft");
   const far=m=>display(m/scale,1)+" "+unit;
   const near=m=>Math.round(metric?m:m*1.09361)+(metric?" m":" yd");
+  let track=restored?.ride?.track||null, serial=0, busy=false, problem="", broadcast=false;
+  installCourse(track);
   let state=restored?.ride?.world||spawn("free"), mode="solo", selected="";
+  const book=passport||emptyBook(),earned=unlocks(book);
+  let ghost=null,ghostBase=null,event=null,cohesion=false,season=state.season||"summer",quality=state.quality||"auto",rate=state.rate||0;
+  function chooseCourse(key,entry=null,opponent=null){
+    ghost=null;event=null;selected="";mode="solo";
+    const i=summits.findIndex(s=>s.key===key);
+    setTrack(i<0?null:summitCourse(i));
+    if(i<0)state=spawn(key);
+    if(entry){
+      event=entry;mode="friends";broadcast=false;cohesion=false;lightingMode="cycle";sky="live";
+      if(event.kind!=="group")settings.equal=true;
+    }
+    if(opponent)ghost=opponent;
+    explore=false;redraw();
+  }
+  const api=astraAPI(owner);
+  let eventReady=false,refreshEvent=()=>{},stopEvent=()=>{};
+  function eventsPanel(){
+    return eventBrowser(api,current,e=>chooseCourse(e.course,e));
+  }
+  function leaderboard(key){
+    timesBoard(document.querySelector("dialog.rr[open]"),api,key,book.records[key],g=>chooseCourse(key,null,g));
+  }
+  function meet(){
+    const e=event,info=h("div.ax-meet"),clock=h("strong"),result=h("div");
+    let paused=false,timer;
+    eventReady=false;
+    const poll=async()=>{
+      clearTimeout(timer);
+      try{
+        const {rows,now}=await api("results",{id:e.id});
+        if(paused||!current())return;
+        const list=rows.filter(r=>r.team===e.team),leg=list.findIndex(r=>r.mine);
+        const time=e.start-now;
+        let text=time>0?"Starts "+new Date(e.start).toLocaleString():!rows.some(r=>r.mine)?"Join the event again":
+          e.kind==="relay"&&(leg>1||leg===1&&!list[0].finish)?leg>1?"Both legs are filled":"Waiting for the first leg":"";
+        eventReady=!text;
+        clock.textContent=text||"Ready · "+e.title;
+        if(e.kind==="relay")e.leg=leg;
+        result.replaceChildren(standings(e,rows));
+      }catch(err){if(!paused){eventReady=false;clock.textContent=err.message;}}
+      if(!paused)timer=setTimeout(poll,6000);
+    };
+    refreshEvent=poll;stopEvent=()=>{paused=true;clearTimeout(timer);};
+    info.append(clock,h("small",{},e.scope+" · "+titleOf(e.course)+" · live position shared with participants"),
+      result,btn("Refresh",poll),btn("Exit setup",()=>{event=null;mode="solo";broadcast=false;redraw();}));
+    poll();return info;
+  }
+  let kit=outfit(state.outfit||preferences),sky=restored?.ride?.sky||"live",forecastHours=null;
+  let garageOpen=false,closeWatch=()=>{},replay;
+  if(sky==="forecast")sky="live";
   const savedLight=restored?.ride?.lighting;
-  let lightingMode=Object.hasOwn(lighting,savedLight)?savedLight:"day";
+  let lightingMode=savedLight==="cycle"||Object.hasOwn(lighting,savedLight)?savedLight:"day";
   let group=null,active=false,scene,frame=0,manual=false,watts=140,pace=27;
   let peers=[],pack,input={},rollout=0,clock=0,tag=0,stopDraw=()=>{},refresh=()=>{};
   // Measurements remain local unless the rider asks to update their private profile.
-  const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:"hoods",bike:9};
+  const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:"hoods",bike:bikes[kit[3]].mass};
   let remember=false,fields=[],rider,explore=false,showFPS=false;
   let endPreview=()=>{};
   const screen=rideDisplay();
@@ -216,7 +307,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     fields=[];
     const output=h("small"),row=h("div.al-measures");
     const text=()=>{
-      rider=riderPhysics(settings.weight||75,settings.heightCm||175,settings.position,settings.bike||9);
+      rider=riderPhysics(settings.weight||75,settings.heightCm||175,settings.position,settings.bike||9,{frame:kit[3],wheel:kit[5],equal:settings.equal,ftp:ftp||220});
       output.textContent=`Estimated CdA ${rider.cda.toFixed(3)} m² · ${metric?rider.mass.toFixed(1)+" kg":(rider.mass*2.20462).toFixed(1)+" lb"} total`;
     };
     for(const [key,name,lo,hi,fallback] of [["weight","Weight",25,250,75],["heightCm","Height",100,235,175],["bike","Bike + kit",4,35,9]]){
@@ -234,7 +325,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const save=h("input",{type:"checkbox",checked:remember,onchange:()=>remember=save.checked});
     const box=h("div.al-fit",{},h("b",{},"Rider setup"),row,
       label("Riding position",select([["hoods","Hoods"],["tops","Upright"],["drops","Drops"]],settings.position,k=>{settings.position=k;text();})),
-      output,h("label.al-remember",{},save,"Save height and weight to Fitness"));
+      output,h("label.al-remember",{},save,mac?"Remember height and weight on this Mac":"Save height and weight to Fitness"));
     if(!settings.weight || !settings.heightCm) box.append(h("small",{},"Blank fields use the estimates shown."));
     text();return box;
   }
@@ -242,24 +333,171 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     group?.close();group=null;
   }
   function stop(){
-    active=false;endPreview();screen.leave();
+    active=false;stopEvent();endPreview();screen.leave();closeWatch();
     leave();cancelAnimationFrame(frame);stopDraw();stopDraw=refresh=()=>{};
     scene?.destroy();scene=null;
   }
+  function setTrack(source){
+    serial++;busy=false;problem="";selected="";event=null;ghost=null;track=source;
+    installCourse(track);
+    forecastHours=null;
+    if(sky==="forecast")sky="live";
+    if(track){state=spawn("imported");explore=true;}
+  }
+  async function prepare(work){
+    const turn=++serial;
+    busy=true;problem="";redraw();
+    try{
+      const apply=await work();
+      if(turn!==serial||!current())return;
+      apply();
+    }catch(e){
+      if(turn!==serial||!current())return;
+      problem=e.message||"Couldn’t load this course.";
+    }
+    busy=false;redraw();
+  }
+  function anywhere(){
+    const file=h("input",{type:"file",accept:".gpx,application/gpx+xml",hidden:true,"aria-label":"GPX course"});
+    file.onchange=()=>{
+      const f=file.files[0];
+      if(f)prepare(async()=>{
+        const route=await readPacingCourse(f);
+        const course=await projectCourse(route.coords,route.name);
+        return ()=>setTrack(course);
+      });
+    };
+    const planned=()=>prepare(async()=>{
+      const response=await fetch("/api/fitness/routes/plan",{headers:{"X-Inflite-Route-Owner":owner},
+        cache:"no-store",signal:AbortSignal.timeout(9000)});
+      if(!response.ok)throw Error("Couldn’t open your route plan. Try again when connected.");
+      const route=(await response.json()).plan?.route;
+      if(!route)throw Error("Save a plan in Fitness Routes to ride it here.");
+      const course=await projectCourse(route.coords,route.name,"Fitness Routes");
+      course.surface=["gravel","mtb"].includes(route.surface)?"Gravel":"Asphalt";
+      return ()=>setTrack(course);
+    });
+    const box=h("div.al-anywhere",{},h("b",{},"Ride anywhere"),file,
+      btn("Import GPX",()=>file.click()),!offline&&btn("Use planned route",planned));
+    if(activities.length){
+      const options=[...activities].sort((a,b)=>b.start-a.start);
+      const past=select([["","Choose a past ride"],...options.map((a,i)=>[String(i),new Date(a.start).toLocaleDateString()+" · "+a.name])],"",index=>{
+        if(!index)return;
+        prepare(async()=>{
+          const a=options[index],{s}=await loadActivity(a);
+          const points=Array.from(s.lon||[],(x,i)=>[x,s.lat?.[i],s.ele?.[i]]).filter(([x,y])=>Number.isFinite(x)&&Number.isFinite(y));
+          const course=await projectCourse(points,a.name,"Past ride");
+          return ()=>setTrack(course);
+        });
+      });
+      past.setAttribute("aria-label","Past ride");box.append(past);
+    }
+    if(track&&!track.key)box.append(h("small",{},"Generated scenery · automatic U-turns at each end"),
+      label("Road surface",select([["Asphalt","Asphalt"],["Gravel","Gravel"]],track.surface||"Asphalt",v=>{state.surface=track.surface=v;})));
+    return box;
+  }
+  function weatherPicker(){
+    const place=track?.place;
+    const choices=[["live","Changing weather"],["clear","Clear & calm"],["rain","Rain"],["snow","Snow"],["forecast",place?"Weather at route start":"InFlite Weather"]];
+    const picker=select(choices.filter(([k])=>!offline||k!=="forecast"),sky,key=>{
+      if(key!=="forecast"){serial++;busy=false;sky=key;problem="";redraw();return;}
+      prepare(async()=>{
+        const res=await fetch(place?"/api/fitness/ride-weather":"/api/fitness/weather",{
+          method:place?"POST":"GET",headers:{"Content-Type":"application/json","X-Inflite-Route-Owner":owner},
+          signal:AbortSignal.timeout(9000),body:place?JSON.stringify({lon:track.place[0],lat:track.place[1]}):undefined});
+        const data=await res.json();
+        if(!res.ok||!data.hours?.some(h=>h.t<=Date.now()&&Date.now()<h.t+36e5))
+          throw Error("No current forecast. Choose simulated weather or try again.");
+        return ()=>{forecastHours=data.hours;sky=key;};
+      });
+    });
+    return h("div.al-weather",{},label("Conditions",picker),
+      place&&h("small",{},"Route weather sends the approximate start to InFlite Weather."),
+      busy&&h("small",{role:"status"},"Loading…"),problem&&h("small",{role:"alert"},problem),
+      sky==="forecast"&&h("small",{},conditions(sky,forecastHours,0).label+" · "+Math.round(conditions(sky,forecastHours,0).wind)+" km/h wind"));
+  }
+  function garage(){
+    const names=["Ember","Lagoon","Iris","Gold","Sky","Rose","Carbon","Lime","Frost","Glacier"];
+    const list=[names,["Warm","Umber","Peach","Bronze","Deep","Amber"],["Classic","Band","Split","Club stripes","Summit"],
+      bikes.map(b=>b.name),names,["Shallow","Deep section","Aero disc","Gold aero"],["White","Carbon","Matching"],["White","Carbon","Matching"]];
+    const paint=h("canvas",{width:300,height:170,"aria-hidden":"true"});
+    const rack=h("div.al-rack");
+    const panel=h("details.rr-panel.al-garage",{open:garageOpen,ontoggle:()=>{if(panel.isConnected)garageOpen=panel.open;}},
+      h("summary",{},"Rider garage"),paint,rack);
+    const note=h("small",{role:"status"});
+    const update=()=>{
+      const c=paint.getContext("2d");
+      c.clearRect(0,0,300,170);c.lineJoin="round";c.lineCap="round";
+      c.fillStyle=kitColour(kit[0]);
+      const top=new Path2D("M16 35L58 16Q77 36 96 16L137 35L123 74L113 68L113 150H41V68L30 74Z");
+      c.fill(top);c.save();c.clip(top);
+      c.fillStyle="#15263c";
+      if(kit[2]===1)c.fillRect(0,67,140,25);
+      if(kit[2]===2)c.fillRect(77,0,70,170);
+      if(kit[2]===3){c.rotate(-.45);for(let i=0;i<240;i+=22)c.fillRect(-80,i,200,8);}
+      if(kit[2]===4){c.fill(new Path2D("M25 108L77 62L129 108V151H25Z"));c.fillStyle="#ffd576";c.fill(new Path2D("M25 92L77 46L129 92V102L77 56L25 102Z"));}
+      c.fillStyle="#102a4266";c.fillRect(0,134,135,16);c.fillRect(76,20,2,130);c.restore();
+      for(const x of [172,264]){
+        c.strokeStyle="#d4e5eb";c.lineWidth=kit[5]?7:3;c.beginPath();c.arc(x,105,30,0,Math.PI*2);c.stroke();
+        if(kit[5]===2&&x===172){c.fillStyle="#47576a";c.fill();}
+      }
+      c.strokeStyle=kitColour(kit[4]);c.lineWidth=[4,6,3,7,5,4][kit[3]];
+      c.stroke(new Path2D("M172 105L194 60L246 55L264 105M172 105H210L246 55M210 105L188 43H179M246 55L243 44H258V54"));
+    };
+    update();
+    ["Jersey","Skin tone","Design","Bike","Frame colour","Wheels","Helmet","Shoes"].forEach((name,i)=>{
+      const choice=select(list[i].map((v,j)=>[String(j),v]),String(kit[i]),v=>{
+        kit[i]=Number(v);note.textContent="";update();
+        if(i===3){settings.bike=bikes[kit[3]].mass;garageOpen=true;redraw();}
+        if(i===5){garageOpen=true;redraw();}
+      });
+      if(i===0&&activities.length<5&&kit[0]!==9){
+        choice.lastChild.disabled=true;choice.lastChild.textContent="Glacier · 5 outdoor rides";
+      }
+      if(i===2&&!earned.jersey&&kit[2]!==4){choice.lastChild.disabled=true;choice.lastChild.textContent+=" · first summit";}
+      if(i===3&&!earned.bike&&kit[3]!==5||i===5&&!earned.wheels&&kit[5]!==3){
+        choice.lastChild.disabled=true;choice.lastChild.textContent+=i===3?" · 3 summits":" · 50 km";
+      }
+      rack.append(label(name,choice));
+    });
+    const fair=h("input",{type:"checkbox",checked:settings.equal,onchange:()=>{settings.equal=fair.checked;garageOpen=true;redraw();}});
+    panel.append(h("label.al-remember",{},fair,"Equal equipment · standard road bike physics"),
+      btn("Save kit on device",async()=>{
+        try{await storage.put(["alpine-kit",owner],kit.slice());note.textContent="Kit saved";}
+        catch{note.textContent="Couldn’t save this kit. It’s ready for this ride.";}
+      }),note);
+    if(earned.jersey||earned.wheels||earned.bike){
+      const reward=select([["","Choose reward"],...(earned.jersey?[["kit","Summit jersey"]]:[]),
+        ...(earned.wheels?[["wheel","Gold aero wheels"]]:[]),...(earned.bike?[["bike","Aurora bike"]]:[])],"",key=>{
+        if(key==="kit"){kit[0]=8;kit[2]=4;}
+        if(key==="wheel")kit[5]=3;
+        if(key==="bike"){kit[3]=5;kit[4]=7;settings.bike=bikes[5].mass;}
+        garageOpen=true;redraw();
+      });
+      panel.append(label("Trophy room",reward));
+    }
+    return panel;
+  }
+  // The arena branch is on the lake side. The long passes are beyond
+  // the shorter climbs. Keep touch and keyboard in physical road order.
+  function turnOrder(index){
+    const order=index===0||index===5?[2,0,1]:[0,1,2];
+    return state.dir>0?order:order.reverse();
+  }
   function setup(paused,hasSensor,gear=[]) {
-    leave();endPreview();
+    leave();endPreview();closeWatch();stopEvent();
     const course=h("section.rr-panel.al-course");
     const block=h("section.rr-panel.al-config");
     const route=plan(state.name,state.dir);
     const tour=circuits[state.name];
-    const map=h("canvas",{width:262,height:232,"aria-label":"Lago Alba road network",role:"img"});
+    const map=h("canvas",{width:262,height:232,"aria-label":track?"Imported course":"Lago Alba road network",role:"img"});
     drawMap(map,state,[],"preview");
     const preview=btn([map,h("span",{},"Map")],()=>{
       explore=!explore;expand();
       if(explore)details.scrollIntoView({block:"nearest"});
     },".al-preview");
     preview.setAttribute("aria-label","Explore route map");
-    const trip=h("div.al-tour",{},h("div",{},h("small",{},"LAGO ALBA"),h("h3",{},tour.name),
+    const trip=h("div.al-tour",{},h("div",{},h("small",{},track?.key?"ASTRA  /  SUMMITS":track?"RIDE ANYWHERE":"ASTRA  /  LAGO ALBA"),h("h3",{},tour.name),
       h("span",{},state.name==="free"?far(roads.reduce((s,r)=>s+r.length,0))+" of roads":far(route.length)+" · "+high(route.gain)+" ↑"),
       h("small",{},state.name==="free"?"Turn at any fork":tour.kind+" · "+display(route.steepest*100,1)+"% max")),preview);
     const details=h("div.al-explore");
@@ -268,12 +506,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const wide=matchMedia("(min-width:880px)");
     const atlas=h("div.al-atlas",{},zoom,tools);
     details.append(atlas,h("div.al-key",{},
-      ["Forest","Fields","Sand","Rock","Water"].map(label=>h("span",{},label))));
+      (track?["Forest","Fields","Rock"]:["Forest","Fields","Sand","Rock","Water"]).map(label=>h("span",{},label))));
     if(!paused && state.name!=="free")details.append(elevation(state,route,controls,far,high));
     if(!paused && state.name==="free"){
       const forkInfo=fork(state);
       const first=h("div.al-first",{},h("b",{},"First junction"),h("span",{},near(left(state))));
-      const buttons=[forkInfo.flat,forkInfo.high].map((r,k)=>{
+      const buttons=forkInfo.options.map((r,k)=>{
         const button=btn([r.name,h("small",{},far(r.length)+(r.gain?" · "+high(r.gain)+" ↑":" · Flat"))],()=>{
           state.pick=k;selectTurn();mapView();
         });
@@ -281,7 +519,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       });
       const selectTurn=()=>buttons.forEach((b,k)=>b.setAttribute("aria-pressed",String(k===fork(state).choice)));
       selectTurn();
-      first.append(...(state.dir>0?buttons:buttons.slice().reverse()));
+      first.append(...turnOrder(forkInfo.i).map(i=>buttons[i]));
       details.append(first);
     }
     const expand=()=>{
@@ -296,22 +534,93 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     course.append(trip,details);expand();
     if(!paused) {
       const routeFields=h("div.al-picker",{},
-        label("Route",select(Object.entries(circuits).map(([k,r])=>[k,r.name+" · "+r.kind]),state.name,k=>{
-          state=spawn(k,state.dir);selected="";redraw();
+        label("Route",select([...Object.entries(circuits).filter(([k])=>!track?.key||k!=="imported").map(([k,r])=>[k,r.name+" · "+r.kind]),...summits.map(s=>[s.key,s.name+" · "+s.peak+" m"])],track?.key||state.name,k=>{
+          if(k.startsWith("summit"))return chooseCourse(k);
+          ghost=null;event=null;
+          if(k!=="imported")setTrack(null);state=spawn(k,state.dir);selected="";redraw();
         })),
-        label("Direction",select([["1","Anticlockwise"],["-1","Clockwise"]],String(state.dir),dir=>{
-          state=spawn(state.name,Number(dir));redraw();
+        label("Direction",select(track?[["1","Forward"],["-1","Reverse"]]:[["1","Anticlockwise"],["-1","Clockwise"]],String(state.dir),dir=>{
+          state=spawn(state.name,Number(dir));ghost=null;event=null;redraw();
         })));
-      course.append(routeFields);
-      if(route.climb && tour.mask && state.name!=="traverse")
+      const first=route.list[0];
+      if(first.id===16||first.id===21){
+        routeFields.append(label("Start point",select([["port","Harbour"],["arena","Arena approach"]],state.gate||"port",gate=>{
+          ghost=null;event=null;state=spawn(state.name,state.dir);state.gate=gate;
+          if(gate==="arena")state.s=state.dir===1?550:980;
+          redraw();
+        })));
+      }
+      if((!track||track.key)&&state.name!=="free"&&(route.climb>0||track?.key&&state.gate==="top")&&first.gain>100){
+        const climb=track?.key?first.length:route.climb;
+        const split=Math.max(0,climb-2000);
+        routeFields.append(label("Start point",select([["base","Valley start"],["final","Final 2 km to summit"],["top","Summit descent"]],state.gate||"base",gate=>{
+          ghost=null;event=null;state=spawn(state.name,track?.key?1:state.dir);state.gate=gate;
+          travel(state,gate==="top"?climb:gate==="final"?split:0);
+          if(track?.key&&gate==="top")state.dir=-1;
+          redraw();
+        })));
+      }
+      course.append(routeFields,anywhere());
+      const record=book.records[courseKey(state)];
+      if(record&&state.dir===1&&state.s<1&&!event&&(!ghost||ghost.label==="Personal best")){
+        const vs=h("input",{type:"checkbox",checked:!!ghost,onchange:()=>{ghost=vs.checked?{...record,label:"Personal best"}:null;}});
+        course.append(h("label.al-remember.ax-ghost",{},vs,ghost?.label||"Race personal best"," · "+duration(ghost?.seconds||record.seconds)));
+      }else if(ghost)course.append(btn("Racing "+ghost.label+" · Remove",()=>{ghost=null;redraw();}));
+      if(!state.gate&&route.climb && tour.mask && state.name!=="traverse")
         course.append(h("small",{},far(route.climb)+" to the first summit · "+display(100*route.list[0].gain/route.climb,1)+"% average"));
     }
+    if(event){
+      const schedule=meet();block.append(schedule);
+      requestAnimationFrame(()=>{if(schedule.isConnected)schedule.scrollIntoView({block:"nearest"});});
+    }
     block.append(h("div.al-picker",{},
-      label("Lighting",select(Object.entries(lighting).map(([k,v])=>[k,v.name]),lightingMode,k=>{lightingMode=k;})),
-      label("Ride with",select(groupSelect(),mode,k=>{mode=k;selected="";redraw();}))));
+      label("Lighting",select([["cycle","Day to night"],...Object.entries(lighting).map(([k,v])=>[k,v.name])],lightingMode,k=>{lightingMode=k;})),
+      label("Ride with",select(event?[["friends","Event riders"]]:groupSelect().filter(([k])=>!offline||k!=="friends"),mode,k=>{mode=k;selected="";event=null;broadcast=false;redraw();}))));
+    const graphics=h("details.ax-graphics",{},h("summary",{},"World & display"),
+      label("Season",select([["summer","Summer"],["autumn","Autumn"],["winter","Winter"],["spring","Spring"]],season,k=>{season=k;})),
+      label("Graphics",select([["auto","Adaptive"],["ultra","Ultra"],["high","High"],["balanced","Balanced"],["performance","Performance"]],quality,k=>{quality=k;})),
+      label("Frame target",select([["0","Display refresh"],["60","60 fps"],["90","90 fps"],["120","120 fps"]],String(rate),k=>rate=Number(k))));
+    const texture=h("input",{type:"file",hidden:true,accept:".astraworld","aria-label":"Surface pack"});
+    const ready=h("small",{role:"status"},ultraTexture?"2K surfaces ready":"");
+    const metal=globalThis.webkit?.messageHandlers?.astra;
+    async function install(load){
+      ready.textContent="Preparing textures…";
+      try{
+        const bytes=await load();
+        if(bytes.length!==2048*2048*4)throw Error();
+        ultraTexture=bytes;quality="ultra";
+        graphics.querySelectorAll("select")[1].value=quality;
+        ready.textContent="2K surfaces ready · Ultra";
+      }catch{ready.textContent="Couldn’t open the Astra surface pack.";}
+    }
+    texture.onchange=()=>{const file=texture.files[0];if(file)install(async()=>{
+      if(file.size!==16777216)throw Error();
+      return new Uint8Array(await file.arrayBuffer());
+    });};
+    graphics.append(texture,btn("Open 2K surface pack",()=>texture.click()),metal&&btn("Generate in Metal",()=>install(async()=>{
+      const data=atob(await metal.postMessage({action:"surface"})),rgba=new Uint8Array(data.length);
+      for(let i=0;i<rgba.length;i++)rgba[i]=data.charCodeAt(i);
+      return rgba;
+    })),ready);
+    block.append(weatherPicker(),graphics);
+    if(mode==="race"||mode==="partner"){
+      pace=pace||27;
+      block.append(label("Field strength",select([["0","From saved efforts"],["135","Sport · 135 W"],["205","Club · 205 W"],["285","Elite · 285 W"]],
+        String(settings.rivals||0),v=>settings.rivals=Number(v))));
+    }
     const frames=h("input",{type:"checkbox",checked:showFPS,onchange:()=>showFPS=frames.checked});
     if(mode==="pace")block.append(label("Group speed",select([18,22,27,32,38].map(v=>[String(v),display(v*1000/scale)+" "+unit+"/h"]),String(pace),v=>{pace=Number(v);})));
-    if(mode==="friends" && !paused){
+    if(mode==="friends"){
+      const stay=h("input",{type:"checkbox",checked:cohesion,onchange:()=>cohesion=stay.checked});
+      if(!event||event.kind==="group")block.append(h("label.al-remember",{},stay,"Keep nearby riders together"));
+      const live=h("input",{type:"checkbox",checked:broadcast,onchange:()=>broadcast=live.checked});
+      block.append(h("label.al-remember",{},live,event?"Broadcast to event viewers":"Broadcast to mutual friends"),
+        h("small",{},"Spectators see your virtual rider, speed, time and distance."+(track&&!track.key?" Everyone needs the same GPX.":"")));
+    }
+    if(event){
+      for(const el of course.querySelectorAll(".al-picker select,.al-anywhere button"))el.disabled=true;
+    }
+    if(mode==="friends" && !paused&&!event){
       const box=h("div.al-list",{role:"status"},"Checking friends…");
       block.append(h("small",{},"Mutual Fitness + followers riding live see your virtual position and speed while you ride."),box);
       const update=()=>{
@@ -325,42 +634,284 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         }):[h("small",{},group.message)]));
         if(selected)box.append(h("small",{},"Start beside your friend in free ride."));
       };
-      group=liveGroup(owner,current,null,update);
+      group=liveGroup(owner,current,null,update,{course:track?.code});
     }
+    if(!offline)block.append(btn("Watch live",()=>watch(),".al-watch"));
     block.append(h("label.al-remember",{},frames,"Show frame rate"));
     if(!hasSensor)block.append(h("small",{},"Use − and + for simulated power. Only sensor readings are saved."));
-    return h("div.al-options",{},course,h("div.al-equipment",{},block,h("section.rr-panel",{},measurements()),...gear));
+    return h("div.al-options",{},course,h("div.al-equipment",{},!paused&&deck({book,offline,launch:chooseCourse,btn,far,current,events:eventsPanel,board:leaderboard}),block,garage(),h("section.rr-panel",{},measurements()),...gear));
+  }
+  function sample(force=false){
+    if(!force&&replay.length&&state.seconds-replay.at(-1)[0]<2)return;
+    replay.push([state.seconds,state.edge,state.s,state.dir,state.speed,state.metres,state.lane,state.pick]);
+  }
+  function review(ride){
+    replay=ride.replay||[];
+    if(replay.length&&state.seconds>replay.at(-1)[0])sample(true);
+    const peak=replay.reduce((a,p)=>!a||p[4]>a[4]?p:a,null);
+    const card=()=>{
+      const picture=h("canvas",{width:1200,height:700});
+      const c=picture.getContext("2d"),g=c.createLinearGradient(0,0,1200,700);
+      g.addColorStop(0,"#09293d");g.addColorStop(1,"#1b635e");c.fillStyle=g;c.fillRect(0,0,1200,700);
+      c.fillStyle="#95ffd4";c.font="bold 36px system-ui";c.fillText("ASTRA   /   FITNESS +",72,88);
+      c.fillStyle="white";c.font="bold 104px system-ui";c.fillText(far(ride.distance),72,250);
+      c.font="bold 40px system-ui";
+      c.fillText(high(state.ascent)+" ascent  ·  "+Math.round(state.seconds/60)+" min  ·  Virtual ride",72,335);
+      const heights=replay.map(([,edge,s,dir])=>at({edge,s,dir}).y);
+      let low=Infinity,highPoint=-Infinity;
+      for(const y of heights){low=Math.min(low,y);highPoint=Math.max(highPoint,y);}
+      c.beginPath();c.moveTo(0,700);
+      heights.forEach((y,i)=>c.lineTo(1200*i/Math.max(1,heights.length-1),630-190*(y-low)/Math.max(10,highPoint-low)));
+      c.lineTo(1200,700);c.fillStyle=kitColour(kit[0]);c.fill();
+      const link=h("a",{href:picture.toDataURL(),download:"Astra-ride.png"});link.click();
+    };
+    return h("section.rr-panel.al-review",{},h("b",{},"Astra highlights"),
+      state.attempt?.finish&&h("strong",{},"Course medal · "+duration(state.attempt.finish)),
+      state.attempt?.peaks?.length>0&&h("small",{},"Summit · "+state.attempt.peaks.map(k=>titleOf(k)||k).join(" · ")),
+      peak&&h("small",{},"Peak speed · "+display(peak[4]*3600/scale,1)+" "+unit+"/h"),
+      replay.length>1&&btn("Replay ride",()=>watch(replay)),
+      replay.length>1&&btn("Highlight reel",()=>watch(replay,0,true)),
+      replay.length>1&&btn("Watch fastest section",()=>watch(replay,Math.max(0,peak[0]-10))),
+      peak&&btn("Download ride card",card));
+  }
+  function watch(recording,from=0,reel=false){
+    closeWatch();
+    const hadGroup=!!group;
+    leave();
+    // Read-only feed. No recorder, trainer, microphone or local presence.
+    const dialog=h("dialog.al-theatre",{"aria-label":recording?"Astra replay":"Astra live"});
+    let on=true,feed,raf,view,selectedId="",angle=reel?"auto":"chase",prior=0,lastUi=-Infinity,lastVoice=-Infinity;
+    let cursor=from,playing=true,index=0,focus,others=[],oldList="",wasLive=false;
+    const cuts=reel?highlights(recording):[];
+    const stage=h("div.ax-stage"),motion=new Map();
+    let writer,url,shot,cut=0;
+    const save=h("a",{hidden:true},"Download video");
+    const record=btn("Export clip",()=>{
+      if(writer){endClip();return;}
+      if(url)URL.revokeObjectURL(url);save.hidden=true;
+      try{
+        writer=clipWriter();record.textContent="End clip";
+        if(!playing||reel){cursor=0;cut=0;}
+        angle=camera.value="auto";playing=true;play.textContent="Pause replay";
+        for(const o of camera.options)if(o.value==="map")o.disabled=true;
+      }catch{record.textContent="Video unavailable";record.disabled=true;}
+    });
+    function endClip(){
+      if(!writer)return;
+      record.disabled=true;record.textContent="Preparing…";
+      for(const o of camera.options)if(o.value==="map")o.disabled=false;
+      writer.finish(blob=>{
+        if(!on)return;
+        record.textContent="Export clip";record.disabled=false;
+        if(!blob){record.textContent="Try again";return;}
+        url=URL.createObjectURL(blob);save.href=url;save.download="Astra-"+(reel?"highlights":"ride")+(blob.type.includes("mp4")?".mp4":".webm");save.hidden=false;
+      });
+      writer=null;
+    }
+    let video=h("canvas.al-video"),rain=weatherLayer(video);
+    const board=h("div.al-standings"),caption=h("strong"),info=h("span");
+    const empty=h("div.al-wait",{role:"status"},recording?"Loading replay…":"Looking for live rides…");
+    const mapState={...state};
+    const {zoom,tools,mapView,cart}=mapControls(mapState,()=>others);cart.theatre=true;
+    const camera=select([["chase","Chase"],["auto","Director"],["wide","Wide"],["aerial","Aerial"],["heli","Helicopter"],["roadside","Roadside"],["map","Map"]],angle,v=>{
+      angle=v;lastUi=-Infinity;
+    });
+    camera.setAttribute("aria-label","Spectator camera");
+    const voice=h("input",{type:"checkbox"}),synth=window.speechSynthesis;
+    const close=()=>{
+      if(!on)return;
+      on=false;writer?.finish();if(url)URL.revokeObjectURL(url);feed?.close();cancelAnimationFrame(raf);view?.destroy();rain.destroy();
+      if(voice.checked)synth?.cancel();
+      dialog.close();dialog.remove();document.removeEventListener("visibilitychange",hidden);
+      closeWatch=()=>{};
+    };
+    const done=()=>{close();if(hadGroup&&current())redraw();};
+    const hidden=()=>{if(document.hidden)done();};
+    closeWatch=close;
+    dialog.oncancel=e=>{e.preventDefault();done();};
+    document.addEventListener("visibilitychange",hidden);
+    const top=h("header",{},h("b",{},recording?"ASTRA  /  REPLAY":"ASTRA  /  LIVE"),camera,
+      synth&&h("label",{},voice,"Commentary"),btn("Close",done));
+    if(recording&&globalThis.MediaRecorder&&video.captureStream)top.append(record,save);
+    dialog.append(video,zoom,tools,empty,top,stage,board,h("footer",{},caption,info));
+    document.body.append(dialog);dialog.showModal();
+    let seek,play;
+    if(recording){
+      seek=h("input",{type:"range",min:0,max:recording.at(-1)[0],step:.1,value:from,"aria-label":"Replay time"});
+      seek.oninput=()=>{cursor=seek.valueAsNumber;cut=Math.max(0,cuts.findIndex(w=>w[1]>=cursor));lastUi=-Infinity;};
+      play=btn("Pause replay",()=>{
+        if(cursor>=Number(seek.max)){cursor=0;cut=0;}
+        playing=!playing;play.textContent=playing?"Pause replay":"Play replay";
+      });
+      dialog.lastChild.append(play,seek);
+    }else feed=liveGroup(owner,()=>on&&current(),null,()=>{lastUi=-Infinity;},{course:track?.code,watch:true,room:event?.id});
+    function playback(dt){
+      cursor=Math.min(Number(seek.max),cursor+(playing?dt:0));
+      if(reel&&playing&&cut<cuts.length-1&&cursor>=cuts[cut][1])cursor=cuts[++cut][0];
+      if(cursor===Number(seek.max)){endClip();playing=false;play.textContent="Play replay";}
+      while(index>0&&recording[index][0]>cursor)index--;
+      while(index<recording.length-1&&recording[index+1][0]<=cursor)index++;
+      const a=recording[index],b=recording[index+1]||a;
+      const [t,edge,s,dir,speed,distance,lane,pick]=a;
+      const portion=clamp((cursor-t)/Math.max(.001,b[0]-t));
+      const ds=(b[5]-distance)*portion;
+      return travel({...state,id:"replay",edge,s,dir,pick,lane:lane+(b[6]-lane)*portion,speed:speed+(b[4]-speed)*portion,
+        label:"You",name:track?"imported":"free",broadcast:{metres:distance+ds,seconds:cursor}},ds);
+    }
+    function update(riders,now){
+      const sorted=riders.slice().sort((a,b)=>b.broadcast.metres-a.broadcast.metres);
+      const signature=sorted.map(r=>r.id+":"+r.label).join("|");
+      if(signature!==oldList){
+        oldList=signature;
+        board.replaceChildren();
+        if(!recording&&sorted.length){
+          board.append(h("b",{},"Distance · est. gap"));
+          for(const r of sorted){
+            board.append(btn([h("span",{},r.label),h("b")],()=>{selectedId=r.id;lastUi=-Infinity;}));
+          }
+        }
+      }
+      if(!recording)sorted.forEach((r,i)=>{
+        const row=board.children[i+1],gap=sorted[0].broadcast.metres-r.broadcast.metres;
+        row.setAttribute("aria-pressed",String(focus.id===r.id));
+        row.lastChild.textContent=i&&r.speed>1?"~+"+Math.round(gap/r.speed)+" s":far(r.broadcast.metres);
+      });
+      if(!focus){stage.textContent="";return;}
+      stage.textContent=shot?.caption||"";
+      if(seek)seek.value=cursor;
+      const speed=display(focus.speed*3600/scale,1);
+      caption.textContent=focus.label+" · "+roads[focus.edge].name;
+      const seconds=Math.floor(focus.broadcast.seconds);
+      info.textContent=far(focus.broadcast.metres)+" · "+speed+" "+unit+"/h · "+Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+      if(voice.checked&&now-lastVoice>20000&&!synth.speaking){
+        lastVoice=now;
+        const grade=Math.round(100*at(focus).grade);
+        synth.speak(new SpeechSynthesisUtterance((shot?.leader?shot.caption+". ":"")+focus.label+" on "+roads[focus.edge].name+". "+
+          (grade>1?"Climbing at "+grade+" percent. ":grade< -1?"Descending. ":"")+
+          speed+(metric?" kilometres":" miles")+" per hour."));
+      }
+    }
+    const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+    function animate(now){
+      if(!current()||!on)return close();
+      const dt=prior?clamp((now-prior)/1000,0,.5):0;
+      prior=now;
+      const riders=recording?[playback(dt)]:feed.all(now);
+      focus=riders.find(r=>r.id===selectedId)||riders[0];
+      others=riders.filter(q=>q!==focus);
+      if(!focus){
+        if(wasLive){
+          view?.destroy();view=null;motion.clear();wasLive=false;
+          const fresh=video.cloneNode(false);video.replaceWith(fresh);rain.destroy();
+          video=fresh;video.hidden=true;rain=weatherLayer(video);
+        }
+        empty.hidden=false;zoom.hidden=tools.hidden=true;rain.draw(now,{},true);
+        caption.textContent=info.textContent="";
+        empty.textContent=feed.message&&feed.message!=="No friends riding yet"?feed.message:
+          track?"No friends broadcasting on this course":"No mutual friends broadcasting in Astra";
+      }else{
+        shot=director(focus,others,recording?cursor:now/1000);
+        if(angle==="auto"&&shot.leader&&Math.floor(now/8000)%2===1){
+          focus=shot.leader;others=riders.filter(q=>q!==focus);
+        }
+        selectedId=focus.id;wasLive=true;empty.hidden=angle==="map"||!!video.dataset.ready;
+        empty.textContent="Rendering Astra…";
+        video.hidden=angle==="map";zoom.hidden=tools.hidden=!video.hidden;
+        if(angle==="map"){
+          rain.draw(now,{},true);record.disabled=true;
+          if(now-lastUi>240||!zoom.dataset.ready){Object.assign(mapState,focus);mapView();zoom.dataset.ready="true";}
+        }else{
+          try{
+            if(!view)view=createScene(video,quality==="ultra"?ultraTexture:null);
+            if(!writer&&record.textContent==="Export clip")record.disabled=false;
+            for(const r of riders){
+              if(!motion.has(r.id))motion.set(r.id,{angle:0,rpm:0,spin:0,tuck:0,stand:0});
+              r.pose=pedalStroke(motion.get(r.id),playing?dt:0,r.speed,at(r).grade,null);
+            }
+            focus.camera=angle==="auto"?shot.camera:angle;focus.quality=quality;focus.season=season;focus.conditions??=conditions(focus.scene?.weather||"live",null,at(focus).y);
+            rain.draw(now,focus,reduced.matches);
+            if(view.render(focus,others,recording?lightingMode:focus.scene?.light||"cycle",now,"hoods",1000/60,reduced.matches)&&!video.dataset.ready)
+              video.dataset.ready="true";
+            if(writer)try{writer.draw(video,now,roads[focus.edge].name+"    ·    "+info.textContent,cursor/Number(seek.max));}catch{endClip();}
+          }catch{
+            endClip();record.hidden=true;
+            view?.destroy();view=null;angle=camera.value="map";lastUi=-Infinity;
+            for(const opt of camera.options)opt.disabled=opt.value!=="map";
+          }
+        }
+      }
+      if(now-lastUi>240){update(riders,now);lastUi=now;}
+      raf=requestAnimationFrame(animate);
+    }
+    raf=requestAnimationFrame(animate);
+  }
+  function broadcastState(){
+    if(!broadcast||mode!=="friends"){state.broadcast=null;state.scene=null;return;}
+    const {wet,snow}=state.conditions;
+    // Never broadcast a forecast, precise wind or location. Send only
+    // visual presets so the spectator sees the same light and precipitation.
+    state.scene={light:lightingMode,weather:sky==="forecast"?snow?"snow":wet?"rain":"clear":sky};
+    state.broadcast={metres:Math.round(state.metres),seconds:Math.floor(state.seconds)};
   }
   function start(ride,hasSensor) {
-    endPreview();
+    endPreview();stopEvent();
+    if(event&&event.kind!=="group"){settings.equal=true;measurements();cohesion=false;}
+    if(event?.kind==="relay"&&event.leg===1&&!ride.world)travel(state,distanceOf(event.course)/2);
     const other=selected && group?.all().find(r=>r.id===selected);
     if(other && !ride.world){
-      state={...spawn("free",other.dir),edge:other.edge,s:other.s,pick:other.pick};
+      state={...spawn(track?"imported":"free",other.dir),edge:other.edge,s:other.s,pick:other.pick,lane:(other.lane??1.41)>1.6?.68:2.52};
     }
     selected="";
     leave();
+    state.surface=track?.surface;state.outfit=kit.slice();state.lane??=1.41;state.brake=false;
+    state.metres??=ride.distance||0;state.seconds??=ride.s?.t?.at(-1)||0;
     state.speed=0;manual=!hasSensor;
     if(remember){
       const changed={};
       for(const k of ["weight","heightCm"])if(settings[k] && settings[k]!==known[k])changed[k]=known[k]=settings[k];
       saveNumbers(changed);
     }
+    ride.track=track;ride.sky=sky;replay=ride.replay??=[];
+    state.conditions=conditions(sky,forecastHours,at(state).y);
+    state.season=season;state.quality=quality;state.rate=rate;
+    state.attempt??=beginAttempt(state);
+    if(event)state.progress??=0;
+    if(event?.kind==="relay"){state.attempt.valid=false;state.attempt.roadStart=false;}
+    if(ghost&&state.attempt.valid)ghostBase=ghostOrigin(state);
+    else ghostBase=null;
+    if(cohesion&&mode==="friends")state.attempt.assisted=true;
+    broadcastState();
+    sample();
     ride.physics={...settings};
     ride.lighting=lightingMode;
     ride.world=state;active=true;clock=performance.now();
     if(mode==="friends"){
-      group=liveGroup(owner,()=>current() && active && !document.hidden,()=>state,()=>refresh());
+      group=liveGroup(owner,()=>current() && active && !document.hidden,()=>state,()=>refresh(),{course:track?.code,room:event?.id});
+    }
+    peers=[];
+    if(mode==="race"||mode==="partner"){
+      peers=field(state,settings.rivals||book.effort||ftp||175,mode==="race"?20:1);
     }
     if(mode==="pace"){
       rollout=0;
-      pack={...state};
+      pack={...state,outfit:null};
       peers=paceGroup(pack,0);
     }
   }
   function step(dt,values){
     clock=performance.now();
     input={pwr:values.pwr,spd:values.spd,cad:values.cad};
-    const metres=advance(state,dt,input,rider,manual?watts:0);
+    state.conditions=conditions(sky,forecastHours,at(state).y);
+    const oldS=state.s,oldDir=state.dir;
+    const close=mode==="friends"?group?.all()||[]:peers;
+    const metres=advance(state,dt,input,rider,manual?watts:0,state.conditions,close);
+    if(cohesion&&mode==="friends"&&(!event||event.kind==="group"))regroup(state,close,dt);
+    state.seconds+=dt;state.metres+=metres;
+    if(event)state.progress=Math.round(Math.min(distanceOf(event.course),state.metres));
+    if(!state.attempt.assisted)trackAttempt(state.attempt,state,oldS,oldDir,dt,metres);
+    if(mode==="race"||mode==="partner")raceStep(peers,state,dt,state.conditions,state.attempt.length);
+    if(state.broadcast)broadcastState();
+    sample();
     rollout+=dt;
     if(mode==="pace"){
       const road=at(pack),desired=Math.min(road.limit,pace/3.6*clamp(1-4*road.grade,.42,1.61));
@@ -379,8 +930,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   function mount(host,{pause,lap,adjust,release,hasPlan,control}){
     stopDraw(); cancelAnimationFrame(frame);
     scene?.destroy();scene=null;
-    const canvas=h("canvas.al-road",{"aria-label":"3D ride through Lago Alba"});
-    const panel=h("div.al-hud");
+    const canvas=h("canvas.al-road",{"aria-label":"Third-person ride through Astra"});
+    const panel=h("div.al-hud"),rain=weatherLayer(canvas);
     const map=h("canvas",{width:382,height:254,role:"img","aria-label":"Your position"});
     const art=h("canvas.al-profile",{width:660,height:82,role:"img","aria-label":"Elevation over the next kilometre"});
     const gradient=h("b.al-grade");
@@ -414,12 +965,31 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     forkBox.append(turnInfo,options);
     const target=h("div.al-target",{hidden:true});
     const reverse=btn("U-turn",()=>{
-      state.dir*=-1;state.pick=null;state.name="free";state.speed=0;
+      state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
+      state.dir*=-1;state.pick=null;state.name=track?"imported":"free";state.speed=0;
       turnKey="";refresh();
     });
+    const steer=dir=>{state.targetLane=clamp((state.targetLane??state.lane)+dir*.45,-3.2,3.2);refresh();};
+    const braking=btn("Brake",()=>{
+      state.brake=!state.brake;braking.setAttribute("aria-pressed",String(state.brake));
+      braking.textContent=state.brake?"Release brake":"Brake";refresh();
+    });
+    braking.setAttribute("aria-pressed","false");
+    const motion=new Map();
+    const line=h("b"),forces=h("span"),reserve=h("span");
+    const racing=h("div.al-racing",{hidden:true},line,forces,reserve,
+      h("div",{},btn("Move left",()=>steer(-1)),braking,btn("Move right",()=>steer(1))));
+    const mic=mode==="friends"&&!event&&navigator.mediaDevices?.getUserMedia&&globalThis.RTCPeerConnection?
+      spatialVoice(api,()=>group,()=>state,msg=>notice(msg)):null;
+    if(mic)racing.append(h("div",{},mic.toggle,h("span",{},"Direct audio with nearby mutual friends")));
+    if(event){reverse.disabled=true;racing.append(h("b",{},event.title));}
+    const race=btn("Race",()=>{
+      racing.hidden=!racing.hidden;race.setAttribute("aria-expanded",String(!racing.hidden));
+    });
+    race.setAttribute("aria-expanded","false");
     const action=btn([h("i",{"aria-hidden":"true"}),"Pause"],pause,".al-pause");
     const mark=btn([icon("today",18),"Lap"],lap);
-    const controls=h("div.al-buttons",{},reverse,mark,action);
+    const controls=h("div.al-buttons",{},reverse,race,mark,action);
     const tune=h("div.al-tune");
     const dial=(title,callback)=>{
       const down=btn("−",()=>callback(-1)),up=btn("+",()=>callback(1));
@@ -432,12 +1002,20 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(hasPlan || (control!=="free" && control!=="terrain"))dial(hasPlan?"Intensity":"Target",adjust);
     if(control!=="free")tune.append(btn("Release",release));
     const foot=h("div.al-actions",{},tune,controls);
-    const loading=h("div.al-load",{role:"status"},"Building Lago Alba…");
+    const loading=h("div.al-load",{role:"status"},"Building Astra…");
     let status={},turnKey="",choices=[],lost=false;
-    const nearby=now=>mode==="friends"?group?.all(now)||[]:mode==="pace"?peers:[];
+    const nearby=now=>{
+      const list=mode==="friends"?group?.all(now)||[]:peers;
+      const rival=ghostBase&&ghostAt(ghost.trace,state.attempt.seconds,ghostBase,ghost.label);
+      return rival?[...list,rival]:list;
+    };
+    race.setAttribute("aria-label","Race controls");
     const show=msg=>{tip.textContent=msg;tip.hidden=!msg;};
     const choose=n=>{
+      if(event||track)return;
+      if(n!==fork(state).choice){state.attempt.valid=false;ghostBase=null;}
       state.pick=n;state.name="free";
+      for(const q of peers)if(q.edge===state.edge){q.pick=n;q.name="free";}
       if(mode==="pace" && pack.edge===state.edge && pack.dir===state.dir){
         pack.pick=n;pack.name="free";
       }
@@ -448,29 +1026,30 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       clearTimeout(tipTimer);show(msg);
       tipTimer=setTimeout(()=>show(""),3600);
     };
-    const desktop=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,
+    const desktop=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,steer,braking,race,
       turn:right=>{
         if(forkBox.hidden)return false;
-        choose(Number(right===(state.dir>0)));
+        choose(turnOrder(fork(state).i)[right===null?1:right?2:0]);
         return true;
       }});
     const navigation=h("div.al-navigation",{},top,target);
-    panel.append(canvas,zoom,tools,names,sensors,navigation,mapBtn,crowd,forkBox,tip,foot,desktop.strip,desktop.help,loading);
+    panel.append(canvas,zoom,tools,names,sensors,navigation,mapBtn,crowd,forkBox,tip,foot,racing,desktop.strip,desktop.help,loading);
     host.replaceChildren(panel);
     const resize=new ResizeObserver(()=>{if(active&&panel.isConnected)refresh();});
     resize.observe(panel);
-    stopDraw=()=>{resize.disconnect();desktop.stop();clearTimeout(tipTimer);};
+    stopDraw=()=>{mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);};
     const riding=()=>zoom.hidden||desktop.wide.matches&&!lost;
     function turns(){
       const n=fork(state),remain=left(state);
-      if(remain>220){forkBox.hidden=true;return;}
+      if(track||event||remain>220){forkBox.hidden=true;return;}
       forkBox.hidden=false;
       const key=n.i+":"+state.dir;
       if(key!==turnKey){
         turnKey=key;
-        choices=[n.flat,n.high].map((r,k)=>btn([h("strong",{},h("i",{class:k===Number(state.dir===1)?"al-right":"al-left","aria-hidden":"true"}),r.name),
+        const order=turnOrder(n.i);
+        choices=n.options.map((r,k)=>btn([h("strong",{},h("i",{class:["al-left","al-straight","al-right"][order.indexOf(k)],"aria-hidden":"true"}),r.name),
           h("span",{},far(r.length)+(r.gain?" · "+high(r.gain)+" ↑":" · Flat"))],()=>choose(k)));
-        options.replaceChildren(...(state.dir>0?choices:choices.slice().reverse()));
+        options.replaceChildren(...order.map(i=>choices[i]));
       }
       turnInfo.textContent="Junction in "+near(remain);
       choices.forEach((b,k)=>b.setAttribute("aria-pressed",String(k===n.choice)));
@@ -478,27 +1057,44 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     refresh=()=>{
       if(!active)return;
       const {values={},elapsed="00:00",distance=0,goal="",light=""}=status;
-      const wattsShown=manual?watts:values.pwr;
+      const wattsShown=manual&&state.reserve<1?Math.min(watts,rider.cp):manual?watts:values.pwr;
+      const air=state.conditions;
+      line.textContent=air.label+" · "+roadSurface(state)+" · "+display(air.wind*1000/scale)+" "+unit+"/h wind";
+      forces.textContent=display(Math.abs(state.headwind||0)*3600/scale)+" "+unit+"/h "+(state.headwind<0?"tail":"head")+"wind · "+
+        display(Math.abs(state.crosswind||0)*3600/scale)+" crosswind · "+display((state.draft||0)*100)+"% draft";
+      reserve.textContent="Reserve "+display((state.reserve??20000)/200)+"% · "+(ftp?"FTP ":"Est. FTP ")+rider.cp+" W · Line "+display(state.lane,1)+" m"+(motion.get("self")?.gear?" · Est. gear "+motion.get("self").gear:"");
+      race.textContent=state.brake?"Braking":state.draft>.005?display(state.draft*100)+"% draft":"Race";
       data.power.textContent=display(wattsShown);
       data.kg.textContent=display(wattsShown==null?null:wattsShown/rider.kg,1);
       data.cad.textContent=display(values.cad);
       data.hr.textContent=display(values.hr);
       gauges.update(status,wattsShown,desktop.wide.matches&&!panel.classList.contains("al-minimal"));
       const rate=showFPS && riding()?" · "+(scene?.fps||"…")+" fps":"";
-      source.textContent=(manual?"Simulated":light||"Live sensors")+rate;
+      source.textContent=(state.broadcast?(group?.publishing?"● Live · ":"Off air · "):"")+(manual?"Simulated":light||"Live sensors")+rate;
       data.speed.textContent=display(state.speed*3600/scale,1);
       data.distance.textContent=display(distance/scale,2);
       data.height.textContent=display(state.ascent*(metric?1:3.28084));
       data.time.textContent=elapsed;
       const r=roads[state.edge],p=at(state),g=p.grade*100;
-      road.textContent=r.name;
+      road.textContent=track?r.name:region(state.edge)+" · "+r.name;
       const peak=state.dir>0?r.climb-state.s:state.s-r.climb;
       const remain=left(state);
-      if(remain<=220){
+      if(track?.key){
+        const next=Math.min(track.turns,Math.floor(state.s/r.length*track.turns+.5)+1);
+        const turn=state.dir===1?next:track.turns-next+1;
+        road.textContent=track.name+" · Bend "+turn+"/"+track.turns;
+        ascent.textContent=(remain<1000?near(remain):far(remain))+(state.dir===1?" to summit":" to valley");
+      }else if(track)ascent.textContent=(remain<1000?near(remain):far(remain))+" to turnaround";
+      else if(remain<=220){
         const next=fork(state);
-        ascent.textContent="Next · "+(next.choice?next.high:next.flat).name;
-      }else if(r.gain && peak>0)ascent.textContent=(peak<1000?near(peak):far(peak))+" to summit";
+        ascent.textContent="Next · "+next.options[next.choice].name;
+      }else if(r.gain>60 && peak>0)ascent.textContent=(peak<1000?near(peak):far(peak))+" to summit";
       else ascent.textContent=(remain<1000?near(remain):far(remain))+" to fork";
+      if(event?.kind==="relay"){
+        const left=distanceOf(event.course)/2-state.metres;
+        ascent.textContent=left<=0?"Relay leg complete":(left>1000?far(left):near(left))+(event.leg?" to finish":" to handoff");
+      }else if(state.attempt?.finish)ascent.textContent="Finish · "+duration(state.attempt.finish);
+      else if(mode==="race")ascent.textContent="P"+(1+peers.filter(q=>q.metres>state.metres).length)+" / "+(peers.length+1)+" · "+ascent.textContent;
       gradient.textContent=(g>.04?"+":"")+display(g,1)+"%";
       gradient.dataset.climb=g>6?"steep":g>2?"up":g< -1?"down":"flat";
       const others=nearby(performance.now());
@@ -513,8 +1109,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       turns();
       target.hidden=!goal;
       target.textContent=goal;
-      crowd.hidden=mode==="solo";
-      if(mode!=="solo"){
+      crowd.hidden=mode==="solo"&&!ghostBase;
+      if(!crowd.hidden){
         const wide=desktop.wide.matches;
         const height=panel.clientHeight;
         const limit=!wide?8:height<605?3:height<=740?4:7;
@@ -524,10 +1120,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           return {who:q.label||"Pacer "+(i+1),d,speed:q.speed,kit:q.kit,gap,road:roads[q.edge].name};
         }).sort((a,b)=>a.d-b.d).slice(0,limit);
         if(wide && list.length){
-          list.push({who:"You",speed:state.speed,kit:0,gap:0});
+          list.push({who:"You",speed:state.speed,kit:kit[0],gap:0});
           list.sort((a,b)=>a.gap==null?Number(b.gap!=null):b.gap==null?-1:b.gap-a.gap);
         }
-        crowd.replaceChildren(h("strong",{},icon("team",17),mode==="friends"?"Friends · live":"Pace group",h("b",{},String(others.length))),
+        crowd.replaceChildren(h("strong",{},icon("team",17),event?"Event riders":mode==="friends"?"Friends · live":mode==="race"?"Peloton":mode==="partner"?"Partner":mode==="solo"?"Ghost":"Pace group",h("b",{},String(others.length))),
           ...(group?.message?[h("div",{},group.message)]:[]),...list.map(({who,d,speed,kit,gap,road})=>{
             const dot=h("i",{"aria-hidden":"true"});
             dot.style.backgroundColor=kitColour(kit);
@@ -544,7 +1140,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     };
     function fallback(){
       scene?.destroy();scene=null;
-      lost=true;loading.remove();canvas.hidden=true;zoom.hidden=tools.hidden=false;
+      rain.destroy();lost=true;loading.remove();canvas.hidden=true;zoom.hidden=tools.hidden=false;
       panel.classList.remove("al-reading");
       panel.classList.add("al-fallback");
       mapBtn.setAttribute("aria-expanded","true");names.hidden=true;
@@ -554,7 +1150,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     let last=0,budget=1000/60;
     const intervals=[];
-    const motion=new Map(),reduced=matchMedia("(prefers-reduced-motion: reduce)");
+    const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     function cyclist(r,key,dt,cad,pedalling){
       if(!motion.has(key))motion.set(key,{rpm:0,angle:r.angle??r.kit??0,spin:0,stand:0,tuck:0});
       r.pose=pedalStroke(motion.get(key),dt,r.speed,at(r).grade,cad,pedalling);
@@ -564,6 +1160,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(!active||!current()||tag!==instance)return;
       // Present on every animation callback, including 90, 120 and 144 Hz.
       const elapsed=last?now-last:0;
+      if(rate&&last&&elapsed<1000/rate-.65){frame=requestAnimationFrame(animate);return;}
       last=now;
       // A short interval after a dropped frame is not a new refresh rate.
       if(elapsed>=3 && elapsed<40){
@@ -575,12 +1172,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         }
       }
       const dt=clamp(elapsed*.001,0,.25);
+      if(rate)budget=1000/rate;
+      if(!riding())rain.draw(now,{},true);
       if(riding()){
         try{
-          if(!scene)scene=createScene(canvas);
+          if(!scene)scene=createScene(canvas,quality==="ultra"?ultraTexture:null);
           const held=clamp((now-clock)/1000,0,.6);
           const st={...state};
-          advance(st,held,input,rider,manual?watts:0);
+          advance(st,held,input,rider,manual?watts:0,state.conditions,nearby(now).filter(r=>!r.ghost));
           cyclist(st,"self",dt,input.cad,(manual?watts:input.pwr??input.spd??0)>0);
           const people=nearby(now).map((r,i)=>{
             const other=mode==="friends"?r:travel({...r},r.speed*held);
@@ -588,16 +1187,22 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
               clamp(40+other.speed*4.8+i%4*3,49,105):null;
             return cyclist(other,r.id||i,dt,cad,at(other).grade>-.045);
           });
+          rain.draw(now,st,reduced.matches);
           const labels=scene.render(st,people,lightingMode,now,settings.position,budget,reduced.matches);
           if(!labels){frame=requestAnimationFrame(animate);return;}
           loading.remove();
           if(labels.length||names.childElementCount){
             while(names.childElementCount>labels.length)names.lastChild.remove();
+            const w=panel.clientWidth,hgt=panel.clientHeight,occupied=[];
             labels.forEach(({x,y,text},i)=>{
               if(i>=names.childElementCount)names.append(h("span"));
               const el=names.children[i];
               if(el.textContent!==text)el.textContent=text;
-              el.style.transform=`translate(${x*panel.clientWidth}px, ${y*panel.clientHeight}px) translate(-50%,-100%)`;
+              const cx=x*w,cy=y*hgt;
+              el.hidden=cx<85||cx>w-85||cy<30||desktop.wide.matches&&(cx<390&&cy<340||cx>w-395&&cy<555)||occupied.some(p=>Math.abs(p.x-cx)<176&&Math.abs(p.y-cy)<27);
+              if(el.hidden)return;
+              occupied.push({x:cx,y:cy});
+              el.style.transform=`translate(${cx}px, ${cy}px) translate(-50%,-100%)`;
             });
           }
         } catch(e) {
@@ -613,7 +1218,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   }
   return {
     setup,summary,start,step,mount,stop,
-    valid:()=>fields.every(el=>el.reportValidity()),
+    saved:()=>storage.put(["astra",owner],scoreRide(book,state)),
+    review,destroy(){serial++;stop();installCourse(null);},
+    valid:()=>{
+      if(event&&!eventReady){refreshEvent();document.querySelector(".ax-meet")?.scrollIntoView({block:"nearest"});return false;}
+      return !busy&&fields.every(el=>el.reportValidity());
+    },
     grade:()=>at(state).grade,
     get name(){return circuits[state.name].name;}
   };

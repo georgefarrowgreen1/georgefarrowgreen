@@ -1,5 +1,5 @@
-// Lago Alba. Metres, m/s, radians and fractional gradients.
-// Eight linked districts, each with its own shore road and summit road.
+// Astra. Metres, m/s, radians and fractional gradients.
+// Eight linked districts, each with shore, hill and expedition roads.
 export const PI=Math.PI, TAU=2*PI, span=TAU/8, radius=3410;
 export const wrap=(x,m=8)=>((x%m)+m)%m;
 export const clamp=(n,lo=0,hi=1)=>Math.max(lo,Math.min(hi,n));
@@ -17,8 +17,24 @@ export const districts=[
   ["Silver cove","Forca Bianca",6700,.082,0],
   ["Old harbour","Falcon crest",2050,.126,4]
 ];
+// Outer roads: name, radial reach, summit, hairpins. Bays head into the
+// lake instead. Each pass crosses two ridges separated by a saddle.
+export const passes=[
+  ["Opal Bay",0,31,0],["Col du Soleil",12300,1284,8],["Ben Torran",10600,995,3],
+  ["Crown of Skye",13800,1536,9],["Copper Mesa",9400,834,4],["Sapphire Bay",0,40,0],
+  ["Cima Stellare",18500,2278,12],["Passo Aurora",16400,1954,7]
+];
 export const circuits={
   free:{name:"Free ride",kind:"Choose at junctions",mask:0,start:0},
+  ...Object.fromEntries(passes.map(([name,,peak,turns],i)=>["pass"+i,
+    {name,kind:turns?peak.toLocaleString("en-GB")+" m summit":"Bay arena",start:i,outer:1<<i,mask:0}])),
+  bays:{name:"Two bays",kind:"Coastal circuit",mask:0,outer:33,start:0},
+  divide:{name:"Great Divide",kind:"Four high passes",mask:0,outer:202,start:6},
+  riviera:{name:"Riviera coast",kind:"Harbours & orchards",mask:1,start:0},
+  skyline:{name:"Neon circuit",kind:"City waterfront",mask:0,start:1},
+  moor:{name:"Highland crossing",kind:"Moorland & pine",mask:12,start:2},
+  mesa:{name:"Red rock express",kind:"Desert & dunes",mask:32,start:4},
+  glacier:{name:"Glacier pass",kind:"Alpine double",mask:192,start:6},
   lake:{name:"Lake Alba",kind:"Flat",mask:0,start:0},
   orchard:{name:"Orchards & meadows",kind:"Rolling",mask:33,start:0},
   cervo:{name:"Passo del Cervo",kind:"Hairpins",mask:2,start:1},
@@ -57,6 +73,9 @@ function highPath(i) {
     add(.55+.36*t+.051*Math.sin(t*5*PI),h*(1-t));
   }
   add(.925,38);add(.965,9);add(1,0);
+  return roundBends(raw);
+}
+function roundBends(raw){
   const pts=[raw[0]], lerp=(a,b,t)=>a.map((v,k)=>mix(v,b[k],t));
   const dist=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
   function line(b) {
@@ -77,6 +96,45 @@ function highPath(i) {
   line(raw.at(-1));
   return pts;
 }
+function outerPath(i){
+  const [,radius,peak,bends]=passes[i],raw=[];
+  function add(u,d,alt){
+    const a=(i+u)*span,r=shore(a)+d;
+    raw.push([r*Math.sin(a),alt,r*Math.cos(a)]);
+  }
+  add(0,0,16);
+  if(!radius){
+    for(let j=1;j<36;j++){
+      const t=j/36,arc=Math.sin(t*PI)**2;
+      add(t,-arc*(600+150*Math.sin(t*PI*5)),16+arc*(peak-16));
+    }
+  }else{
+    // Stay outside the old switchbacks until clear of the inner summit.
+    const h=peak-16,turn=Math.max(.46,(districts[i][2]+540)/radius);
+    add(.013,39,17);
+    for(let j=1;j<=16;j++){
+      const fraction=j/16;
+      const d=turn*fraction;
+      add(.042+.025*Math.sin(fraction*7*PI),radius*d,16+h*d*.76);
+    }
+    for(let j=1;j<=bends;j++){
+      const f=j/bends;
+      add(.09+(j%2?.123:.008)+.07*f,radius*mix(turn,.945,f),16+h*mix(turn*.76,.84,f));
+    }
+    add(.33,radius*.965,16+h*.86);
+    add(.426,radius*.87,16+h*.775);
+    add(.545,radius,peak);add(.59,radius*.986,peak-2);
+    add(.683,radius*.924,16+h*.89);
+    for(let j=1;j<=18;j++){
+      const f=j/18,d=.92*(1-f*.985);
+      const x=mix(.72,.96,smooth(f/(1-turn)))+.027*Math.sin(f*9*PI);
+      add(x,radius*d,16+h*d*.96);
+    }
+    add(.987,39,17);
+  }
+  add(1,0,16);
+  return roundBends(raw);
+}
 function lakePath(i) {
   return Array.from({length:601},(_,k)=>{
     const t=k/600,a=(i+t)*span;
@@ -84,13 +142,17 @@ function lakePath(i) {
     return [r*Math.sin(a),16,r*Math.cos(a)];
   });
 }
-function road(id) {
-  const i=id%8, raw=id<8?lakePath(i):highPath(i);
-  let length=0,gain=0,peak=0,climb=0,up=0,down=0;
+export const regions=["Riviera","Metropolis","Highlands","Highlands","Red desert","Riviera","Alps","Alps"];
+export const region=edge=>edge===16||edge===21?"Bay arena":edge===17||edge>=22?"High Alps":regions[edge%8];
+function road(id,raw=id<8?lakePath(id):highPath(id%8),name=districts[id%8][Number(id>=8)]) {
+  let length=0,gain=0,peak=-Infinity,climb=0,up=0,down=0;
   const points=raw.map(([x,y,z],k)=>{
     const last=raw[k-1]||raw[k], next=raw[k+1]||raw[k];
-    const dy=y-last[1],dx=next[0]-last[0],dz=next[2]-last[2];
-    const l=Math.hypot(dx,dz), grade=(next[1]-last[1])/l;
+    const dy=y-last[1];
+    let dx=next[0]-last[0],dz=next[2]-last[2];
+    if(Math.hypot(dx,dz)<.001){dx=x-last[0];dz=z-last[2];}
+    const l=Math.hypot(dx,dz)||1;
+    const grade=clamp((next[1]-last[1])/l,-.35,.35);
     length+=Math.hypot(x-last[0],dy,z-last[2]);
     gain+=Math.max(0,dy);
     if(y>peak){peak=y;climb=length;}
@@ -110,13 +172,90 @@ function road(id) {
       p[key]=Math.min(p[key],Math.sqrt(q[key]**2+4.4*Math.abs(q.s-p.s)));
     }
   }
-  return {id,name:districts[i][Number(id>=8)],length,gain,peak,climb,up,down,points};
+  return {id,name,length,gain,peak,climb,up,down,points};
 }
 export const roads=Array.from({length:16},(_,i)=>road(i));
+passes.forEach(([name],i)=>roads.push(road(16+i,outerPath(i),name)));
+// Course geometry is loaded once in the recorder and each rendering worker.
+// A frame carries only an edge and chainage, never an entire track.
+export const IMPORTED=24;
+export function installCourse(source){
+  if(!source){roads.length=IMPORTED;delete circuits.imported;return;}
+  const r=road(IMPORTED,source.line,source.name);
+  r.source=source;
+  r.drop=r.gain+r.points[0].y-r.points.at(-1).y;
+  roads[IMPORTED]=r;
+  circuits.imported={name:source.name,kind:source.flat?"No elevation · flat":source.kind};
+  return r;
+}
+// Integrate local east/north displacements to handle the date line. Strip
+// timestamp, place, device and biometric data before building the course.
+export async function projectCourse(coords,name,kind="GPX"){
+  if(!Array.isArray(coords)||coords.length<2||coords.length>150000)
+    throw Error("Choose an outdoor ride with a continuous GPS track.");
+  const way=[];
+  let prev,dist=0,x=0,z=0;
+  for(const point of coords){
+    const [lon,lat,ele]=point;
+    if(!Number.isFinite(lon)||!Number.isFinite(lat)||Math.abs(lat)>90||Math.abs(lon)>180)
+      throw Error("Invalid GPS coordinates.");
+    if(prev){
+      const dx=wrap(lon-prev[0]+180,360)-180;
+      const east=dx*111195*Math.cos((lat+prev[1])*PI/360),south=(prev[1]-lat)*111195;
+      const d=Math.hypot(east,south);
+      if(d<1)continue;
+      if(d>2501)throw Error("This track has a gap over 2.5 km.");
+      x+=east;z+=south;dist+=d;
+    }
+    prev=point;
+    way.push([x,Number.isFinite(ele)&&ele>=-500&&ele<=10000?ele:null,z,dist]);
+  }
+  if(dist<99.5||dist>500500)throw Error("Choose a route between 100 m and 500 km.");
+  // Interpolate missing heights, then resample at about five metres. The
+  // symmetric smoothing kernel removes GPS jitter without moving endpoints.
+  let last=-1;
+  for(let j=0;j<way.length;j++)if(way[j][1]!=null){
+    for(let k=last+1;k<j;k++)way[k][1]=last<0?way[j][1]:
+      mix(way[last][1],way[j][1],(way[k][3]-way[last][3])/(way[j][3]-way[last][3]));
+    last=j;
+  }
+  for(let j=last+1;j<way.length;j++)way[j][1]=last<0?0:way[last][1];
+  const n=Math.ceil(dist/5),samples=[];
+  for(let j=0,k=1;j<=n;j++){
+    const d=dist*j/n;
+    while(k<way.length-1&&way[k][3]<d)k++;
+    const a=way[k-1],b=way[k],t=(d-a[3])/(b[3]-a[3]);
+    samples.push([0,1,2].map(axis=>mix(a[axis],b[axis],t)));
+  }
+  const line=[];
+  for(let i=0;i<=n;i++){
+    const p=samples[i].map((v,k)=>{
+      if(!i||i===n)return v;
+      const q=k===1?Math.min(i,n-i,2):1;
+      return Math.round((v*.5+.25*(samples[i-q][k]+samples[i+q][k]))*100)/100;
+    });
+    const prior=line.at(-1);
+    if(prior && Math.hypot(prior[0]-p[0],prior[2]-p[2])<.2)continue;
+    line.push(p);
+  }
+  if(line.length<2)throw Error("No usable road on this course.");
+  if(!globalThis.crypto?.subtle)throw Error("Open Fitness over HTTPS to ride a private course.");
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(line)));
+  const code=Array.from(new Uint8Array(digest).slice(0,16),v=>v.toString(16).padStart(2,"0")).join("");
+  return {name:(name||"My route").slice(0,72),kind,line,flat:last<0,code,
+    // Only used by the optional start forecast. Never part of presence.
+    place:coords[0].slice(0,2).map(v=>Math.round(v*100)/100)};
+}
+export const branch=(c,i)=>c.outer>>i&1?2:c.mask>>i&1;
 export function plan(name,dir=1) {
+  if(name==="imported"){
+    const r=roads[IMPORTED];
+    return {list:[r],length:r.length,gain:dir>0?r.gain:r.drop,steepest:dir>0?r.up:r.down,
+      climb:dir>0?r.climb:r.length-r.climb,turns:0};
+  }
   const c=circuits[name], list=districts.map((_,j)=>{
     const i=wrap(c.start+dir*j);
-    return roads[i+(c.mask>>i&1)*8];
+    return roads[i+branch(c,i)*8];
   });
   const summit=list[0];
   return {list,length:list.reduce((s,r)=>s+r.length,0),gain:list.reduce((s,r)=>s+r.gain,0),
@@ -130,9 +269,11 @@ export function spawn(name,dir=1) {
 }
 export const left=state=>state.dir>0?roads[state.edge].length-state.s:state.s;
 export function fork(state) {
+  if(state.edge===IMPORTED)return {i:IMPORTED,choice:0,flat:roads[IMPORTED],high:roads[IMPORTED]};
   const i=wrap(state.edge+state.dir);
-  const choice=state.pick??(circuits[state.name].mask>>i&1);
-  return {i,choice,flat:roads[i],high:roads[i+8]};
+  const choice=state.pick??branch(circuits[state.name],i);
+  const options=[roads[i],roads[i+8],roads[i+16]];
+  return {i,choice,flat:options[0],high:options[1],options};
 }
 // Signed metres along a shared road. Riders on separate switchbacks can
 // look close across a valley, so only bridge a fork when their paths agree.
@@ -151,6 +292,13 @@ export function roadGap(st,other){
 export function travel(st,metres) {
   st.s+=st.dir*metres;
   while(left(st)<0) {
+    if(st.edge===IMPORTED){
+      const overshoot=-left(st);
+      st.dir*=-1;
+      st.s=st.dir===1?overshoot:roads[IMPORTED].length-overshoot;
+      st.turns=(st.turns||0)+1;
+      continue;
+    }
     const extra=-left(st), {i,choice}=fork(st);
     st.edge=i+8*choice;
     st.s=st.dir>0?extra:roads[st.edge].length-extra;
@@ -165,39 +313,110 @@ export function at(st) {
   const p=pts[a],q=pts[b],t=clamp((st.s-p.s)/(q.s-p.s));
   const v=k=>mix(p[k],q[k],t);
   return {x:v("x"),y:v("y"),z:v("z"),fx:v("fx")*st.dir,fz:v("fz")*st.dir,grade:v("grade")*st.dir,
-    bend:v("bend")*st.dir,limit:v(st.dir>0?"forward":"reverse")};
+    bend:v("bend")*st.dir,limit:st.edge===IMPORTED?
+      Math.min(v(st.dir>0?"forward":"reverse"),Math.sqrt(2+4.4*left(st))):v(st.dir>0?"forward":"reverse")};
 }
 // Du Bois body surface area (cm, kg), scaled to approximate cycling drag area.
 // This is an estimate, not the rider's time-trial CdA calibration.
-export function riderPhysics(weight, heightCm, position="hoods", bike=9) {
+export const bikes=[
+  {name:"Road",mass:9,drag:0,roll:1},
+  {name:"Aero",mass:8.5,drag:-.009,roll:1},
+  {name:"Climbing",mass:7,drag:.003,roll:.99},
+  {name:"Time trial",mass:10,drag:-.019,roll:1},
+  {name:"Gravel",mass:11,drag:.008,roll:1.18},
+  {name:"Aurora",mass:7.4,drag:-.006,roll:1}
+];
+// Compact fixed palette IDs are the only appearance values sent to friends.
+export const kitSizes=[10,6,5,6,10,4,3,3];
+export function outfit(value){
+  return kitSizes.map((limit,i)=>Number.isInteger(value?.[i])&&value[i]>=0&&value[i]<limit?value[i]:0);
+}
+export function riderPhysics(weight, heightCm, position="hoods", bike=9, equipment={}) {
   const kg=clamp(weight,25,250), height=clamp(heightCm,100,235);
   const area=.007184*height**.725*kg**.425;
   const drag=position==="drops"?.148:position==="tops"?.204:.174;
-  return {kg,height,position,mass:kg+clamp(bike,4,35),cda:area*drag};
+  const frame=bikes[equipment.equal?0:equipment.frame]||bikes[0];
+  const wheel=equipment.equal?0:equipment.wheel||0;
+  return {kg,height,position,mass:kg+(equipment.equal?9:clamp(bike,4,35)),
+    cda:area*drag+frame.drag-.002*(wheel===3?1:wheel),wheel:wheel===3?1:wheel,roll:frame.roll,gravel:frame===bikes[4],cp:equipment.ftp||0};
+}
+export function boardwalk(edge,s) {
+  return (edge===0 && s>315 && s<710) || (edge===1 && s>1480 && s<1710);
+}
+export function roadSurface(st){
+  if(boardwalk(st.edge,st.s))return "Timber";
+  if(st.edge===IMPORTED)return st.surface||"Asphalt";
+  return st.edge===4 && st.s>820 && st.s<1780 || st.edge===10 && st.s>8000?"Gravel":"Asphalt";
+}
+// Wind is meteorological (degrees FROM north). Our x axis points east,
+// +z south. The wake moves sideways with the apparent crosswind.
+export function airflow(st,p,weather={},peers=[]){
+  const angle=(weather.dir||0)*PI/180,wind=(weather.wind||0)/3.6;
+  const east=Math.sin(angle)*wind,south=-Math.cos(angle)*wind;
+  const head=east*p.fx+south*p.fz,side=-east*p.fz+south*p.fx;
+  const apparent=st.speed+head,lane=st.lane??1.41;
+  let wake=0;
+  if(apparent>1)for(const other of peers){
+    const gap=roadGap(st,other);
+    if(gap==null||gap<.65||gap>17||other.speed<1)continue;
+    const lateral=lane-(other.lane??1.41)+side*gap/Math.max(3,apparent);
+    const width=.56+gap*.041;
+    const fraction=.4*Math.exp(-Math.max(0,gap-1.5)/5.7-(lateral/width)**2*.5);
+    wake+=fraction*(1-wake);
+  }
+  return {head,side,draft:Math.min(.46,wake)};
 }
 // Crank power takes precedence. Wheel-only input is converted to an equivalent
 // flat-road effort, so coasting and grade still work. None of the estimates
 // become sensor samples. SI units, with altitude in metres above sea level.
-export function advance(st,dt,values,rider,manual=0) {
+export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   if (!(dt>0 && dt<=5)) return 0;
   const {mass,cda}=rider;
   const vWheel=values.spd;
   const flat=vWheel!=null?vWheel*(mass*9.81*.0045+.5*1.16*cda*vWheel*vWheel)/.972:null;
-  const watts=values.pwr??flat??(values.cad!=null?1.75*values.cad:manual);
+  const measured=values.pwr??flat??(values.cad!=null?1.75*values.cad:null);
+  const requested=measured??manual;
+  const wet=clamp(conditions.wet||0);
+  const capacity=20000;
   let distance=0,p=at(st);
   while(dt>1e-6){
     const h=Math.min(.1,dt),v=st.speed;
-    const air=1.225*Math.exp(-(880+p.y)/8500);
-    const drag=.5*air*cda*v*v;
+    if(st.targetLane!=null)st.lane+=clamp(st.targetLane-st.lane,-1.35*h,1.35*h);
+    const altitude=st.edge===IMPORTED?p.y:880+p.y;
+    const air=1.225*Math.exp(-altitude/8500)*288.15/(273.15+clamp(conditions.temp??15,-40,52));
+    const {draft,head,side}=airflow(st,p,conditions,peers);
+    const rel=v+head;
+    const yaw=side*side/Math.max(1,rel*rel+side*side);
+    const drag=.5*air*cda*(1+yaw*(.12+.035*(rider.wheel||0)))*rel*Math.hypot(rel,side)*(1-draft);
+    const surface=roadSurface(st);
+    const loose=surface==="Gravel";
+    const rolling=(loose?(rider.gravel?.007:.011):surface==="Timber"?.006:.0045)*(rider.roll||1)*(1+.08*wet);
     const normal=mass*9.81/Math.sqrt(1+p.grade*p.grade);
-    const resistance=normal*(.0045+p.grade)+drag;
+    const resistance=normal*(rolling+p.grade)+drag;
+    // W' balance is advisory for real sensor data. Only simulated surges
+    // can be capped once the estimated anaerobic reserve is exhausted.
+    let watts=requested;
+    if(rider.cp){
+      const w=st.reserve??capacity;
+      if(measured==null)watts=Math.min(requested,rider.cp+w/h);
+      st.reserve=clamp(w+(watts>rider.cp?(rider.cp-watts)*h:
+        (capacity-w)*(1-Math.exp(-h*(1-watts/rider.cp)/280))),0,capacity);
+    }
+    st.draft=draft;st.headwind=head;st.crosswind=side;
+    const grip=(loose?.78:1)*(1-wet*(surface==="Timber"?.42:.23));
+    // Positive signed curvature turns towards a positive lane offset.
+    // Taking a wider line trades distance for a larger cornering radius.
+    const radius=clamp(1-p.bend*(st.lane??0),.82,1.18);
+    const vmax=p.limit*Math.sqrt(grip*radius);
+    st.joules=(st.joules||0)+h*watts;
+    const brake=st.brake?4.8*grip:0;
     const accel=(.972*watts/Math.max(v,.65)-resistance)/(mass+1.25);
-    const speed=clamp(v+h*clamp(accel,-3,2.7),0,Math.max(p.limit,v-3*h));
+    const speed=clamp(v+h*(brake?-brake:clamp(accel,-3,2.7)),0,Math.max(vmax,v-3*grip*h));
     const ds=(v+speed)*.5*h;
-    travel(st,ds);st.speed=speed;
+    travel(st,ds/radius);st.speed=speed;
     const next=at(st);
     st.ascent+=Math.max(0,next.y-p.y);
-    distance+=ds;p=next;dt-=h;
+    distance+=ds/radius;p=next;dt-=h;
   }
   return distance;
 }
@@ -208,6 +427,16 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true) {
   const target=rpm??(pedalling && speed>.25?clamp(44+speed*4.7,51,102):0);
   const response=1-Math.exp(-dt*7);
   pose.rpm=mix(pose.rpm,target,response);
+  // Visual gear estimate from wheel rollout per revolution. Hysteresis
+  // avoids a constant shuffle around the threshold between two sprockets.
+  pose.shift=(pose.shift||0)*Math.exp(-9*dt);
+  if(dt>0&&target>24&&speed>1){
+    const ratio=clamp((60*speed/(2.15*target)-.8)*2.7+1,1,12);
+    if(pose.gear==null)pose.gear=Math.round(ratio);
+    else if(Math.abs(ratio-pose.gear)>.7){
+      pose.gear=Math.round(ratio);pose.shift=1;
+    }
+  }
   if(target || pose.rpm>12)pose.angle+=TAU*pose.rpm*dt/60;
   else {
     // Finish the stroke with the cranks level for coasting.
