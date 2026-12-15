@@ -28,7 +28,7 @@ import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js
 
 export const CONTRACT = 1;
 export const BUILD = "6.0.0";
-export const NEWS = "Meet Astra. Ride high passes and coastal bays, bring your own route, customise your bike or watch friends ride live.";
+export const NEWS = "Ride Astra’s mountain passes and coastal bays, race friends or watch live. The Mac beta is in Fitness settings.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

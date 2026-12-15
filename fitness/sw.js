@@ -42,7 +42,7 @@ const FILES = ["ride-recorder.js", "alpine.js", "astra-club.js", "astra-tv.js", 
   "progress.js", "map.js", "mapstyle.js", "besttime.js", "efforts.js", "today.js", "today-layout.js", "plan.js", "progressview.js", "activities.js", "todaycalc.js", "reader.js", "share.js", "send.js", "invites.js",
   "interface.css", "activity-overview.js", "roof/route-files.js", "performance-model.js", "performance-view.js", "race-centre.js", "tt-pacing-view.js", "tt-race-view.js", "route-sampling.js", "tt-pacing.css",
   "workout-review-entry.js", "workout-review.js", "workout-review-view.js", "workout-review-schedule.js", "workout-review-traces.js", "workout-review.css",
-  "manifest.webmanifest", "icon.svg", "icon-180.png", "icon-192.png"];
+  "manifest.webmanifest", "icon.svg", "astra.svg", "icon-180.png", "icon-192.png"];
 const at = (f) => new URL(f, self.registration.scope).href;
 // (a file of the app's, by its address: its code, styles, manifest and pictures, each directly in its folder; not the
 // map's library, Weather's, which the browser keeps for a week itself, and is no use offline without its tiles)

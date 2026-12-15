@@ -18,7 +18,7 @@ import {createExperimentalControl,experimentalLogo} from "./rhythm2-view.js";
 // here goes to it a moment later, put together with any another device made meanwhile (account.js merge).
 
 import { athletePanel } from "./activity-overview.js";
-import { FITNESS_TABS, mainDestination, h, inYou, youTabs, svg as svgOf, icon, sportIcon, U, dur, hm, clock, stepLen, dist, distNum, height, speed, pace, paceOf, weight, dayLong, dayShort, dayName, dayLetter, dateShort, timeOf, plural, pct } from "./ui.js";
+import { astraForMac, FITNESS_TABS, mainDestination, h, inYou, youTabs, svg as svgOf, icon, sportIcon, U, dur, hm, clock, stepLen, dist, distNum, height, speed, pace, paceOf, weight, dayLong, dayShort, dayName, dayLetter, dateShort, timeOf, plural, pct } from "./ui.js";
 import { WORKOUTS, PLANS, SPORTS, ZONES, HR_ZONES, zoneOf, flatten, measure, layOut, workoutById, DAY, startOfDay, addDays, mondayOf } from "./workouts.js";
 import { summarise, fitness, formSaid, perSecond, rescale, tssOf } from "./load.js";
 import { demo, samples, rng } from "./sample.js";
@@ -1846,7 +1846,7 @@ const meFace = () => { const f = face(); return typeof f === "string" ? document
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
 const BUILD = "6.0.0";
-const NEWS = "Meet Astra. Ride high passes and coastal bays, bring your own route, customise your bike or watch friends ride live.";
+const NEWS = "Ride Astra’s mountain passes and coastal bays, race friends or watch live. The Mac beta is in Fitness settings.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
@@ -1921,6 +1921,9 @@ function bigMapView(name, route) {
 function openPreferences() {
     return openSheet(settingsView);
   }
+function astraSettings() {
+  return { title: "Astra", body: [astraForMac()] };
+}
 function settingsView() {
   const experimental=createExperimentalControl({coach,state:()=>({rhythm:S.rhythm,swaps:S.swaps}),owner:()=>S.me?.id,today:()=>TODAY,save:patch=>{if(patch.rhythm)S.rhythm=patch.rhythm;if(patch.swaps)S.swaps=patch.swaps;keep(...Object.keys(patch));changed();redraw();todayRefresh();},refresh:()=>Sheet.redraw?.(),notify:toast});
   const p = P(), wkg = (p.ftp / p.weight).toFixed(2);
@@ -1946,6 +1949,7 @@ function settingsView() {
         // (where your rides come from, the devices, maps, units, the morning check-in and exporting everything: your
         // account's, on its page, for every device; Fitness looks as that page does)
         row({ icon: "sliders", tint: "indigo", title: "Fitness settings", sub: `${U.metric ? "Kilometres" : "Miles"} · Garmin, Strava, Apple Health, devices and maps`, onclick: () => openAccount("fitness") }),
+        row({ icon:"mountain", tint:"teal", title:"Astra", sub:"Download for Mac", onclick:()=>pushSheet(astraSettings) }),
         row({tile:experimentalLogo(),title:"Experimental",chev:false,extra:experimental.control}))),
       section("Your data", h("div.group", {},
         row({ icon: "inbox", tint: "blue", title: "Upload files", sub: "FIT, GPX or TCX, or a zip of them", onclick: () => pushSheet(uploadFilesView) }))),

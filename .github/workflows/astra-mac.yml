@@ -33,10 +33,28 @@ jobs:
           app="$mount/Astra.app"
           codesign --verify --strict --deep "$app"
           codesign -dv "$app" 2>&1 | grep 'Signature=adhoc'
-          lipo -verify_arch arm64 "$app/Contents/MacOS/Astra"
+          lipo "$app/Contents/MacOS/Astra" -verify_arch arm64
           test -s "$app/Contents/Resources/World/index.html"
           node --check "$app/Contents/Resources/World/astra.js"
           test -L "$mount/Applications"
+          installed="$RUNNER_TEMP/Astra.app"
+          ditto "$app" "$installed"
+          log="$RUNNER_TEMP/astra-launch.log"
+          "$installed/Contents/MacOS/Astra" > "$log" 2>&1 &
+          pid=$!
+          for i in {1..30}; do
+            grep -q 'Astra ride engine ready' "$log" && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          if ! grep -q 'Astra ride engine ready' "$log"; then
+            tail -20 "$log"
+            kill "$pid" 2>/dev/null || true
+            exit 1
+          fi
+          echo "Astra launched and WebKit reached the native bridge"
+          kill "$pid"
+          wait "$pid" || true
           cd .tools/astra-mac/dist
           shasum -a 256 *.dmg > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -1,10 +1,10 @@
 # Astra for Mac · 6.0.0 beta
 
-This developer kit targets Apple silicon and macOS 14 or later. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta still needs a physical Mac and trainer trial before distribution.
+This developer kit targets Apple silicon and macOS 14 or later. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
 ## Build
 
-1. Install Xcode 15.3 or newer, select its command-line tools and allow Swift Package Manager to download Sparkle.
+1. Install Xcode 15.3 or newer and select its command-line tools. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
 4. The output is `dist/Astra-6.0.0-arm64.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
@@ -28,7 +28,7 @@ The ride engine uses WebGL 2 through WKWebView. **World & display → Generate i
 
 Set `DEVELOPER_ID` to a Developer ID Application identity installed on the build Mac. Set `NOTARY_PROFILE` to a configured Apple notarytool Keychain profile when intentionally submitting the disk image for notarisation. The script signs nested frameworks, verifies the app, creates the image and staples the ticket after Apple accepts the submission.
 
-For signed Sparkle updates, configure `ASTRA_UPDATE_FEED` with an HTTPS appcast and `ASTRA_UPDATE_PUBLIC_KEY` with the corresponding EdDSA public key. Both values are required to activate update checking. Increment `ASTRA_BUILD` for each release and publish signed entries using Sparkle’s generate_appcast tooling. No live update service is configured in this kit.
+For signed updates, allow Swift Package Manager to fetch Sparkle and configure `ASTRA_UPDATE_FEED` with an HTTPS appcast and `ASTRA_UPDATE_PUBLIC_KEY` with the corresponding EdDSA public key. Both values are required to activate update checking. Increment `ASTRA_BUILD` for each release and publish signed entries using Sparkle’s generate_appcast tooling. No live update service is configured in this kit.
 
 ## Mac validation before release
 

@@ -127,7 +127,7 @@ test('Fitness Settings’ patches: each carries only its keys, and a value Fitne
   assert.equal(SET.PATCH.number(RECORD.profile, 'weight', 260).profile.weight, 250);
   assert.equal(SET.PATCH.number(RECORD.profile, 'heightCm', 20).profile.heightCm, 100);
   assert.equal(SET.PATCH.number(RECORD.profile, 'heightCm', 251).profile.heightCm, 235);
-  assert.deepEqual(SET.PAGES, ['numbers', 'units', 'nights', 'devices']);
+  assert.deepEqual(SET.PAGES, ['numbers', 'units', 'nights', 'devices', 'astra']);
 });
 
 test('a number set in Fitness Settings is what fitness/app.js setNumber makes of it (set by you, FTP logged, threshold following max)', { skip }, () => {
@@ -204,6 +204,12 @@ test('Fitness Settings, driven: its pages open at [data-page], each control save
     assert.deepEqual(patches.at(-1), want);
     return core.saved();
   }
+  // The Mac installer is a direct link, with no settings mutation.
+  const installer = page('astra').querySelector('a[download]');
+  assert.equal(installer.getAttribute('download'), 'Astra-6.0.0-arm64.dmg');
+  assert.equal(installer.getAttribute('href'), 'https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v6.0.0-beta.1/Astra-6.0.0-arm64.dmg');
+  assert.equal(patches.length, 0);
+  h.pop();
   // Units and Maps
   const units = page('units');
   const radio = (key, v) => units.querySelector(`[data-key=${key}] button[data-value=${v}]`);

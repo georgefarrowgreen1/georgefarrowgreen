@@ -225,7 +225,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       let q = message.body as? [String: Any], let action = q["action"] as? String
     else { return reply(nil, "Open Astra first.") }
     switch action {
-    case "ready": return reply(["available": Offline.read() != nil], nil)
+    case "ready":
+      let available = Offline.read() != nil
+      FileHandle.standardError.write(Data("Astra ride engine ready\n".utf8))
+      return reply(["available": available], nil)
     case "sign":
       begin()
       return reply(true, nil)
