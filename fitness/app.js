@@ -1324,7 +1324,24 @@ const privateLive = (lease) => !!lease.owner && lease.epoch === privateEpoch && 
 function privateCheck(lease) {
   if (!privateLive(lease)) throw Object.assign(new Error("The signed-in account changed."), { name: "AbortError" });
 }
+let recorder = null, openingRecorder = false;
+export async function recordRide() {
+  if (recorder || openingRecorder) return;
+  const lease = privateLease(), current = () => privateLive(lease);
+  if (!current()) return;
+  openingRecorder = true;
+  try {
+    const { recordWithLibrary } = await import("./ride-recorder.js");
+    recorder = await recordWithLibrary({
+      app: { S, P, coach, isSet, idb, U, plannedOn, wkById, TODAY, summarise, saveFile, needF: () => F, upload, toast },
+      owner: lease.owner, current, open: openAct, done: () => { recorder = null; }
+    });
+  } catch (e) {
+    if (current()) { console.error(e); toast("Couldn’t open the recorder. Try again."); }
+  } finally { openingRecorder = false; }
+}
 function endPrivateWork() {
+  recorder?.destroy();
   privateEpoch++;
   athlete?.destroy(); athlete = null;
   socialView?.controller?.destroy();
@@ -1625,6 +1642,7 @@ addEventListener("resize", () => { clearTimeout(sizeT); sizeT = setTimeout(() =>
 // Keys, as a computer's apps have them: 1 to 5 for the tabs, U to upload, ← and → through the days on Today, ↑ and
 // ↓ (or J and K) through the activities beside the one that's open, and ⌘K or / to find one
 addEventListener("keydown", (e) => {
+  if (recorder) return;
   if (e.defaultPrevented || sheetEl.open || socialView?.controller?.inSheet() || !S.me || document.body.classList.contains("out")) return;
   if (e.target.closest?.("input, textarea, select, [contenteditable]")) { if (e.key === "Escape") e.target.blur(); return; }
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -1668,7 +1686,7 @@ function go(tab) {
 }
 let routeView = null;
 // Routes has disabled controls while the rider is choosing pins. Its save reports busy explicitly.
-const busyControl = () => !!socialView?.busy || !!routeView?.busy || !!document.querySelector(".btn[disabled]:not(.fr-routes *)");
+const busyControl = () => !!recorder || openingRecorder || !!socialView?.busy || !!routeView?.busy || !!document.querySelector(".btn[disabled]:not(.fr-routes *)");
 function renderStandaloneRoutes() {
   if (!routeView) {
     const lease = privateLease(), host = h("section", { "aria-label": "Cycling routes" });
@@ -1826,8 +1844,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "5.1.1";
-const NEWS = "Friends’ activities and reactions update while you read, without losing your place.";
+const BUILD = "5.2.0";
+const NEWS = "Record outdoor and indoor rides in Workout. Pair Bluetooth sensors and follow intervals on a compatible trainer.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
@@ -2186,7 +2204,7 @@ const upping = new Set();
 const near = (start) => S.own.some((x) => Math.abs(x.start - start) < 60e3) || [...upping].some((t) => Math.abs(t - start) < 60e3);
 // Each activity kept with your account (its file as it came, and its figures as worked out here), one at a time, the
 // sheet saying how far it's got
-async function upload(got, btn) {
+async function upload(got, btn, then = null) {
   const lease = privateLease();
   if (!privateLive(lease)) return;
   btn.disabled = true;
@@ -2203,9 +2221,10 @@ async function upload(got, btn) {
       meta = { id: `i${a.start}`, start: a.start, sport: a.sport, indoor: a.indoor, name: a.name, device: a.device, file: k.name, type: k.type, sum };
       const gz = await A.gzip(k.bytes);
       if (!privateLive(lease)) return;
-      const r = await A.upload(meta, k.name, gz);
+      const r = await A.upload(meta, k.name, gz, got.owner);
       if (!privateLive(lease)) return;
       if (r.already) continue;
+      if (got.owner && r.kept !== true) throw Error("Couldn’t confirm the ride was saved.");
     } catch (e) {
       if (!privateLive(lease)) return;
       if (e.status === 401) return signedOutHere();
@@ -2218,6 +2237,7 @@ async function upload(got, btn) {
   }
   if (got.workouts.length) { S.mine.unshift(...got.workouts); keep("workouts"); }
   setActs(); estimate();
+  if (then) { redraw(); then({ done, failed }); return; }
   // (Try again: only those that didn't go, themselves, not every one that shares a name with one)
   if (failed.length) { btn.disabled = false; btn.lastChild.textContent = "Try again"; got.acts = failed.map((f) => f.a); toast(failed[0].said, true, 6000); redraw(); return; }
   await closeSheet();

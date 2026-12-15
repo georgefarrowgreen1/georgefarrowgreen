@@ -19,7 +19,9 @@ export const CURVE = [5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600];
 // with no speed, a pool swim), whenever it's recording)
 function mover(a) {
   const s = a.s, fast = s.spd && s.spd.some((v) => v > 0.5), thr = a.sport === "ride" ? 1 : 0.5;
-  return (i, gap) => gap <= 10 && (!fast || a.sport === "swim" || (s.spd[i] ?? 0) > thr || (s.pwr?.[i] || 0) > 0 || (s.cad?.[i] || 0) > 0);
+  // The ride recorder includes a final endpoint. Its timestamp ends the last moving second.
+  const end = a.raw?.type === "recording" ? s.t.length - 1 : s.t.length;
+  return (i, gap) => i < end && gap <= 10 && (!fast || a.sport === "swim" || (s.spd[i] ?? 0) > thr || (s.pwr?.[i] || 0) > 0 || (s.cad?.[i] || 0) > 0);
 }
 // (as many seconds as about 24 MB holds, the more sensors the fewer: nearly six days with all six, so a ride of days is
 // held whole, and a file dated years on by a fault doesn't fill the phone)

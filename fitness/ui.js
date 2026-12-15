@@ -213,3 +213,8 @@ export function watchFriends(owner, signal, check) {
     }
   };
 }
+
+export function rideButton(open) {
+  return h("button.rr-launch",{type:"button",onclick:open},
+    icon("workout",26), h("b",{},"Record ride"), h("small",{},"Outdoor · Indoor"), icon("chev",16));
+}

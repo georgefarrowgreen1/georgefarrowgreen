@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "5.1.1";
-export const NEWS = "Friends’ activities and reactions update while you read, without losing your place.";
+export const BUILD = "5.2.0";
+export const NEWS = "Record outdoor and indoor rides in Workout. Pair Bluetooth sensors and follow intervals on a compatible trainer.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
@@ -159,6 +159,24 @@ export async function mount(root, fw) {
       uploads.push({ owner, got });
       await presentUploads();
     } finally { batches--; }
+  };
+  let recorder = null, openingRecorder = false;
+  ctx.recordRide = async () => {
+    if (recorder || openingRecorder) return;
+    const owner = S.me?.id, current = () => !!owner && owned(owner) && onScreen;
+    if (!current()) return;
+    openingRecorder = true;
+    core.hold("recorder", true);
+    const done = () => { recorder = null; core.hold("recorder", false); };
+    try {
+      const { recordWithLibrary } = await fw.lazy((q) => import("../ride-recorder.js" + (q || "")));
+      recorder = await recordWithLibrary({ app: core, toast: text => fw.toast(text), owner, current, open: entry => ctx.open.act(entry.id), done });
+    } catch (e) {
+      if (current()) { console.error(e); fw.toast("Couldn’t open the recorder. Try again."); }
+    } finally {
+      openingRecorder = false;
+      if (!recorder && live()) done();
+    }
   };
   ctx.importFiles = take;
   picker.addEventListener("change", () => { const f = [...picker.files]; picker.value = ""; take(f); });
@@ -449,6 +467,7 @@ export async function mount(root, fw) {
 
     },
     hide() {
+      recorder?.leave();
       episode++; opening++;
       onScreen = false;
       guard(false);
@@ -458,7 +477,7 @@ export async function mount(root, fw) {
       if (shown) { try { views.get(shown).hide(); } catch (e) { console.error(e); } away.set(shown, Date.now()); }
       for (const k of secs.keys()) if (k !== shown) away.set(k, away.get(k) || Date.now());
     },
-    back: () => shown === "feed" && !!loaded.feed?.back?.(secs.get("feed")),
+    back: () => recorder ? (recorder.close(), true) : shown === "feed" && !!loaded.feed?.back?.(secs.get("feed")),
     busy: () => core.busy() || batches > 0 || !!loaded.acts?.busy?.(),
     // (the save in flight waited for, then what's still unsaved sent; whatever's left after that is what Sign Out loses:
     // F.flush gives this 2 s)
@@ -468,6 +487,7 @@ export async function mount(root, fw) {
     },
     sendable() { try { return shown === "today" || !shown ? loaded.today?.sendableToday?.() || null : null; } catch (e) { console.error(e); return null; } },
     unmount() {
+      recorder?.destroy();
       mounted = false; onScreen = false; uploads = []; opening++; episode++;
       workspace?.destroy();
       guard(false);

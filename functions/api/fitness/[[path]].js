@@ -305,6 +305,7 @@ const ROUTES = {
   "POST acts": async ({ request, env }) => {
     sameOrigin(request);
     const u = await signedIn(request, env);
+    routeOwner(request, u);
     const said = Number(request.headers.get("Content-Length"));
     // (its size said up front, and no more than that: one that doesn't say isn't read)
     if (!(said > 0)) throw new HttpError(411, "Bad request.");

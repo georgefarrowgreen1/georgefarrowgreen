@@ -1,0 +1,210 @@
+// Node 24 + Playwright. Feed simulated GATT notifications through the actual recorder in both shells.
+import { chromium, webkit } from "playwright";
+import { existsSync } from "node:fs";
+import assert from "node:assert/strict";
+import { routeFitness, meAnswer } from "./mocks/fitnessmock.mjs";
+import { serveKit, KIT } from "./roofkit/serve.mjs";
+
+async function exercise(engine, hub, width, theme) {
+  const name = [engine.name(), hub ? "hub" : "standalone", width, theme].join("-");
+  const b = "u-kit-0001";
+  const browser = await engine.launch(engine === chromium ? { executablePath: process.env.CHROMIUM } : {}),
+    errors = [];
+  const base = hub ? KIT : "https://fitness.localhost";
+  const ctx = await browser.newContext({
+    serviceWorkers: "block",
+    viewport: { width, height: width < 700 ? 844 : 930 },
+    colorScheme: theme,
+    locale: "en-GB",
+    isMobile: width < 700,
+    hasTouch: width < 700,
+  });
+  await ctx.addInitScript(() => {
+    localStorage.setItem("fitness:welcomed", "true");
+    localStorage.setItem("fitness:asked", String(new Date().setHours(0, 0, 0, 0)));
+  });
+  if (hub) await serveKit(ctx);
+  else
+    await ctx.route("**/*", (r) => {
+      const { pathname, origin } = new URL(r.request().url());
+      const path = new URL(
+        "../../fitness/" + (pathname === "/" ? "index.html" : pathname.slice(1)),
+        import.meta.url,
+      ).pathname;
+      if (pathname === "/version") return r.fulfill({ json: { build: null } });
+      return origin === base && existsSync(path)
+        ? r.fulfill({ path })
+        : r.fulfill({ status: 404, body: "missing" });
+    });
+  if (process.env.RECORDER_MINIFIED) {
+    const prefix = base + (hub ? "/fitness/" : "/");
+    await ctx.route(prefix + "**", r => {
+      const path = new URL(r.request().url()).pathname;
+      const file = hub ? path.slice("/fitness/".length) : path.slice(1);
+      const built = new URL("../../min/fitness/" + file, import.meta.url).pathname;
+      if (!/^[a-z0-9/-]+\.(?:js|css)$/i.test(file) || !existsSync(built)) return r.fallback();
+      return r.fulfill({ path: built });
+    });
+  }
+  const account = meAnswer();
+  // Exercise the first ride on WebKit. Chromium uses a populated activity library.
+  if (engine===webkit) account.acts=[];
+  const state=await routeFitness(ctx,base,{me:{...account,name:"Alex Jones",id:b,handle:"alex"}});
+  await ctx.route(base + "/api/session", r=>r.fulfill({json:{signedIn:true,user:{id:b,name:"Alex Jones"}}}));
+  await ctx.addInitScript(simulate=>{
+    window.commands=[];
+    const view=values=>new DataView(Uint8Array.from(values).buffer);
+    class Characteristic extends EventTarget {
+      constructor(id) { super(); this.id=id; }
+      async readValue() {
+        if(this.id===0x2acc)return view([0,0,0,0,12,0,0,0]);
+        return this.id===0x2ad8?view([30,0,232,3,1,0]):view([0,0,100,0,1,0]);
+      }
+      send(bytes) {
+        this.value=view(bytes);
+        this.dispatchEvent(new Event("characteristicvaluechanged"));
+      }
+      async startNotifications() {
+        const measurements={0x2ad2:[68,0,16,14,180,0,215,0],0x2a37:[0,142],0x2a63:[0,0,231,0]};
+        if(measurements[this.id])this.timer=setInterval(()=>this.send(measurements[this.id]),100);
+      }
+      async writeValueWithResponse(bytes) {
+        window.commands.push([...bytes]);
+        setTimeout(()=>this.send([128,bytes[0],1]),10);
+      }
+    }
+    const requestDevice=async({filters})=>{
+      const device=new EventTarget();
+      device.name="Simulated sensor";
+      device.gatt={connected:true,async connect(){return this;},async getPrimaryService(){return this;},
+        async getCharacteristic(id){return new Characteristic(id);},
+        disconnect(){this.connected=false;device.dispatchEvent(new Event("gattserverdisconnected"));}};
+      if(filters[0].services[0]===0x1826)window.trainer=device;
+      return device;
+    };
+    Object.defineProperty(navigator,"bluetooth",{value:simulate?{requestDevice}:undefined});
+    let id=0;
+    Object.defineProperty(navigator,"geolocation",{value:{
+      watchPosition(update) {
+        window.watch=true;
+        let tick=0;
+        const at=Date.now();
+        const sample=()=>update({timestamp:at+tick*1000,coords:{accuracy:3,latitude:52+tick++*0.0001,longitude:1,speed:11,altitude:85}});
+        sample();id=setInterval(sample,500);return id;
+      },
+      clearWatch(n){clearInterval(n);window.watch=false;}
+    }});
+  },engine===chromium);
+  const p=await ctx.newPage();
+  let uploadOwner;
+  p.on("request",r=>{
+    if(r.url()===base+"/api/fitness/acts" && r.method()==="POST") uploadOwner=r.headers()["x-inflite-route-owner"];
+  });
+  p.on("pageerror",e=>{errors.push(e.message);console.log(e.stack);});
+  p.on("console",m=>{if (m.type()==="error" && !m.text().includes("Failed to load resource")) console.log(m.text().slice(0,200));});
+  p.setDefaultTimeout(9000);
+  const tabs=p.locator(hub?'.fx-main-nav button':'.tabbar button.tab:not(.side-only)');
+  const modal=p.locator("dialog.rr[open]");
+  const click=name=>modal.getByRole("button",{name,exact:true}).click();
+  const launch=async()=>{
+    await tabs.nth(2).click();
+    await p.locator(".rr-launch").click();
+    await modal.waitFor();
+  };
+  const shot=async part=>{
+    if (process.env.RECORDER_SHOTS) await p.screenshot({path:process.env.RECORDER_SHOTS+"/"+name+"-"+part+".png"});
+    assert(await modal.evaluate(el=>[el,...el.querySelectorAll(".rr-body,.rr-foot,.rr-panel,.rr-grid")].every(n=>n.scrollWidth<=n.clientWidth+1)));
+  };
+  try {
+    if(hub){
+      await p.goto(KIT+"/?module=/fitness/roof/fitness.js&apps=weather,fitness");
+      await p.waitForFunction(()=>!!window.kit?.ready);
+      await p.evaluate(()=>window.kit.F.nav.go("/fitness/"));
+    }else await p.goto(base+"/");
+    await launch();
+    await shot("setup");
+    if(engine===chromium) {
+      await click("Indoor");
+      await modal.getByRole("combobox",{name:"Workout"}).selectOption(hub?":intervals":"ss-3x12");
+      if(hub){
+        const duration=modal.getByLabel("Work (s)",{exact:true});
+        await duration.fill("5");
+        await duration.blur();
+        await modal.getByText("10:25 · 10 intervals").waitFor();
+      }
+      const ftp=modal.getByLabel("FTP (W)",{exact:true});
+      if(await ftp.count()){await ftp.fill("240");await ftp.blur();}
+      for (const kind of ["heart","power","trainer"]) {
+        const sensor=modal.locator('[data-sensor="'+kind+'"]');
+        await sensor.click();
+        await sensor.getByText("Disconnect").waitFor();
+      }
+      await modal.getByRole("combobox",{name:"Trainer control"}).selectOption("erg");
+      assert.deepEqual(await p.evaluate(()=>window.commands),[]);
+      await shot("control");
+      await click("Start ride");
+      await p.waitForFunction(()=>window.commands.some(c=>c[0]===5));
+      await modal.getByText("142",{exact:true}).waitFor();
+      await modal.getByText("231",{exact:true}).waitFor();
+      assert(!await p.evaluate(()=>window.watch));
+      await click("Increase target");
+      await shot("live");
+      if (hub) {
+        await modal.getByText("Recovery · 1/5").waitFor();
+        await p.waitForFunction(()=>{
+          const targets=window.commands.filter(c=>c[0]===5).map(c=>c[1]+256*c[2]);
+          return targets.length>=2 && targets.at(-1)<targets[0];
+        });
+      } else await p.waitForTimeout(1500);
+      await click("Lap");
+      await click("Pause");
+      await p.waitForFunction(()=>window.commands.some(c=>c[0]===8&&c[1]===2));
+      await modal.getByRole("combobox",{name:"Trainer control"}).selectOption("level");
+      await click("Resume");
+      await p.waitForFunction(()=>window.commands.some(c=>c[0]===4));
+      await p.evaluate(()=>window.trainer.gatt.disconnect());
+      await modal.getByText("Ride paused",{exact:true}).waitFor();
+    } else {
+      await modal.getByText(/Bluetooth pairing needs/).waitFor();
+      await click("Start ride");
+      await p.waitForFunction(()=>window.watch);
+      await p.waitForTimeout(2300);
+      await shot("live");
+      await click("Pause");
+      assert.equal(await p.evaluate(()=>window.watch),false);
+    }
+    await click("Keep for later");
+    await modal.waitFor({state:"hidden"});
+    if(!hub) await p.reload();
+    await launch();
+    await modal.getByText(/Recovered on this device/).waitFor();
+    await click("Finish");
+    await shot("review");
+    if (engine===webkit) await modal.getByRole("img",{name:"Recorded GPS path"}).waitFor();
+    await modal.getByLabel("Ride name").fill("Test morning ride");
+    if (!hub && engine===chromium) {
+      await p.route(base+"/api/fitness/acts",r=>r.fulfill({status:503,json:{error:"Try again."}}),{times:1});
+      await click("Save ride");
+      await modal.getByText(/You can retry or download/).waitFor();
+      assert.equal(state.uploads.length,0);
+    }
+    await click("Save ride");
+    await modal.waitFor({state:"hidden"});
+    assert.equal(state.uploads.length,1);
+    const [file]=state.uploads;
+    assert.equal(file.name,"Test morning ride");
+    assert.equal(file.type,"fit");
+    assert.equal(uploadOwner,b);
+    assert.equal(file.indoor,engine===chromium);
+    if(engine===chromium) {assert.equal(file.sum.avgHr,142);assert.equal(file.sum.avgPwr,231);}
+    else assert(file.sum.dist>0);
+    assert.deepEqual(errors,[]);
+    console.log("PASS",name);
+  } catch(e) {
+    console.log(name,(await p.locator("body").innerText()).slice(-410));
+    throw e;
+  } finally {await browser.close();}
+}
+for (const [engine,hub,w,mode] of [[chromium,false,390,"dark"],[chromium,true,1220,"light"],[webkit,false,375,"light"],[webkit,true,390,"dark"]]) {
+  if (!process.env.ONLY || process.env.ONLY===(engine.name()+Number(hub))) await exercise(engine,hub,w,mode);
+}

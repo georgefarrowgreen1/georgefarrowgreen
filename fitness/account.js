@@ -50,11 +50,11 @@ export const older = (start, id) => call(`me/older?start=${Math.round(start)}&id
 // moved on meanwhile
 export const save = (base, data) => call("me", { method: "PUT", body: { base, data } });
 // an activity: its figures (meta) and its file as it was imported → { kept } or { already }
-export function upload(meta, name, bytes) {
+export function upload(meta, name, bytes, owner) {
   const form = new FormData();
   form.append("meta", JSON.stringify(meta));
   form.append("file", new Blob([bytes]), name);
-  return call("acts", { method: "POST", form, wait: 120000 });
+  return call("acts", { method: "POST", form, owner, wait: 120000 });
 }
 // an activity's file, as it was before it was gzipped (one kept before that, as it is)
 export const fileOf = async (id) => gunzip(await call(`acts/${encodeURIComponent(id)}`, { raw: true, wait: 60000 }));

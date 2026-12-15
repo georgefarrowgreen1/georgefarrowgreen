@@ -207,7 +207,12 @@ export const wkById = (id) => coach.workout(id) || S.mine.find((w) => w.id === i
 // ---- Rhythm (app.js 991-1038) ----
 export const rhythmOn = () => !!S.rhythm && !S.chosen;
 const rhFrom = () => [S.wx, S.garmin, S.health];
-export const coach=A.createCoach({owner:()=>S.me?.id,create:()=>Q.fw.lazy((q)=>import("./rhythm2bridge.js"+(q||""))).then(m=>m.makeCoach())});
+export const coach=A.createCoach({owner:()=>S.me?.id,create:makeCoach});
+async function makeCoach(){
+ const fw=fwOf();
+ const {createCoach,trainingAPI}=await fw.lazy((q)=>import("../rhythm2-client.js"+(q||"")));
+ return createCoach({owner:()=>S.me?.id,api:trainingAPI(A.trainingCall),importEngine:()=>fw.lazy((q)=>import('../rhythm2.js'+(q||''))),change:()=>{changed();redraw('plan');todayRefresh();},hold:on=>hold('rhythm2',on),onRecorded:(day,was,id)=>{if(S.swaps[day]===was){S.swaps[day]=id;keep('swaps');}},inputs:()=>({prefs:S.rhythm||R.DEFAULTS,acts:S.own.map(a=>({...a,sum:sumOf(a)})),feel:S.feel,swaps:S.swaps,today:TODAY,ftp:P().ftp,well:wellByDay(),resolveWorkout:id=>S.mine.find(w=>w.id===id)||R.workoutOf(id),paces:{run:runSpeed(),swim:swimSpeed()}})});
+}
 
 let rhCache = null;
 export function rh() {
@@ -629,9 +634,10 @@ export async function upload(got, btn, then = null) {
         meta = { id: `i${a.start}`, start: a.start, sport: a.sport, indoor: a.indoor, name: a.name, device: a.device, file: k.name, type: k.type, sum };
         const gz = await A.gzip(k.bytes);
         if (!still(t)) return;
-        const r = await A.upload(meta, k.name, gz);
+        const r = await A.upload(meta, k.name, gz, got.owner);
         if (!still(t)) return;
         if (r.already) continue;
+        if (got.owner && r.kept !== true) throw Error("Couldn’t confirm the ride was saved.");
       } catch (e) {
         if (!still(t)) return;
         if (e.status === 401) return signedOutHere();

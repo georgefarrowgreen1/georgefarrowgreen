@@ -1,3 +1,4 @@
+import { rideButton } from "../ui.js";
 import { trainingCalendar, workoutProfile, dayAction, cancelDayReview } from "../today-layout.js";
 // Fitness's Today under the roof (One roof stage 2, §4.3, BI2, BI5): a port of fitness/today.js, its names kept, its
 // `from "./app.js"` now `from "./x.js"`; the plan's and Activities' sheets through ctx.open (§4.7's table: lazy files),
@@ -33,9 +34,9 @@ function todayView() {
   const sel = S.dayAt ?? TODAY, isToday = sel === TODAY;
   // (the week's weather, for Rhythm's wet days: asked for as the page is drawn, and the plan drawn again when it comes)
   if (rhythmOn()) rideWx();
-  if(S.rhythm?.engine===2&&!coach.ready())return [card(null,"Fitness",coach.state().error||"Loading…",h("button.pill",{onclick:()=>coach.load({refresh:true}).catch(e=>toast(e.message))},"Retry"))];
+  if(S.rhythm?.engine===2&&!coach.ready())return [rideButton(ctx.recordRide),card(null,"Fitness",coach.state().error||"Loading…",h("button.pill",{onclick:()=>coach.load({refresh:true}).catch(e=>toast(e.message))},"Retry"))];
   const id = plannedOn(TODAY), done = actsOn(TODAY), w = id && id !== "event" ? wkById(id) : null;
-  const out = [];
+  const out = [rideButton(ctx.recordRide)];
   const planned = rhythmOn() || myPlan();
   const showCalendar = planned || S.acts.length > 0;
   const extras = [];
