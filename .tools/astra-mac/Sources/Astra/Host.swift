@@ -136,7 +136,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     game.evaluateJavaScript("window.astraSleep?.()")
     devices.stop()
   }
-  private func send(_ fn: String, _ value: [String: Any]) {
+  private func send(_ fn: String, _ value: Any) {
     game.callAsyncJavaScript(
       "return window[fn]?.(value)", arguments: ["fn": fn, "value": value], in: nil, in: .page,
       completionHandler: nil)
