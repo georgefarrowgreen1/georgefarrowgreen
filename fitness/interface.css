@@ -469,5 +469,8 @@
 .fa-device small {display:block;margin-top:4px}
 @media (min-height:650px) {
   .m-fitness:not(.ifl-in-pane) > .fx-main-nav {position:sticky;top:var(--hd-h,70px);z-index:9;background-color:var(--journal-paper)}
-  .m-fitness:has(> .fx-main-nav) .fx-sec :is(button,input,select,summary) {scroll-margin-top:calc(var(--hd-h,70px) + 70px)}
+  /* Programmatic jumps to a plan or saved race also need to clear the sticky navigation. */
+  .m-fitness:not(.ifl-in-pane):has(> .fx-main-nav) .fx-sec :is(
+    button,input,select,summary,.tt-finish .k,.tt-table th,.tt-finish-heading,.tt-route-name,.tt-tools details,.f4-races
+  ) {scroll-margin-block-start:calc(var(--hd-h,70px) + 76px)}
 }
