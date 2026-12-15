@@ -24,6 +24,14 @@ export function svg(markup) {
 }
 
 const ICONS = {
+  home: '<path d="M3 10 12 2.8 21 10v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2z"/>',
+  explore: '<path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/>',
+  workout: '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>',
+  team: '<circle cx="9" cy="8" r="3.6"/><path d="M2 20c0-8 14-8 14 0m0-16a4 4 0 0 1 0 8m2 3q4 1 4 5"/>',
+  bookmark: '<path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z"/>',
+  gallery: '<rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>',
+  more: '<path d="M3 5h18M3 12h18M3 19h18"/>',
+  lookup: '<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>',
   chev: '<path d="M9.5 6l6 6-6 6"/>',
   back: '<path d="M14.5 6l-6 6 6 6"/>',
   x: '<path d="M7 7l10 10M17 7 7 17"/>',
@@ -119,16 +127,55 @@ export const timeOf = (t) => { const d = new Date(t); return `${pad(d.getHours()
 export const plural = (n, one, many = one + "s") => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
 export const pct = (x) => `${Math.round(x * 100)}%`;
 
-// Personal views stay addressable, even though they share a single main destination.
-export const YOU_PAGES = [["progress", "Progress"], ["activities", "Activities"], ["today", "Today"], ["training", "Training"]];
+// Keep existing links and the account's workout state when changing destinations.
+export const FITNESS_TABS = [["feed","Home","home"],["routes","Maps","explore"],["today","Workout","workout"],["groups","Groups","team"],["you","You","person"]];
+export const YOU_PAGES = [["progress","Progress","trend"],["activities","Activities","pulse"],["gallery","Gallery","gallery"],["more","More","more"]];
+export const WORKOUT_PAGES = [["today","Today","today"],["training","Training","plan"]];
 export const inYou = id => YOU_PAGES.some(([key]) => key === id);
+export const mainDestination = id => inYou(id) ? "you" : id === "training" ? "today" : id;
+export function fitnessNav(id, open) {
+  return h("nav.fx-main-nav", { "aria-label":"Fitness" }, FITNESS_TABS.map(([key, title, glyph]) =>
+    h("button", { type:"button", title, "data-destination":key, "aria-current":key===mainDestination(id)?"page":null,
+      onclick:()=>open(key) }, icon(glyph,22,1.9), h("span",{text:title}))));
+}
 export function youTabs(active, open) {
-  return h("nav.fx-personal", { "aria-label": "You" }, YOU_PAGES.map(([id, label]) =>
-    h("button", { type: "button", "data-personal": id, "aria-current": active === id ? "page" : null, text: label,
-      onclick: (event) => {
-        const host = event.currentTarget.closest(".screen")?.parentElement || event.currentTarget.parentElement.parentElement;
-        if (id === active) return;
+  const profile=inYou(active), items=profile?YOU_PAGES:WORKOUT_PAGES;
+  return h(profile?"nav.fx-personal":"nav.fx-personal.fx-workout-switch", { "aria-label":profile?"You":"Workout" }, items.map(([id,label,glyph]) =>
+    h("button", { type:"button", "data-personal":id, "aria-current":active===id?"page":null,
+      onclick:event=>{
+        if (id===active) return;
+        const host=event.currentTarget.closest(".m-fitness,.fitness-app");
         open(id);
-        requestAnimationFrame(() => host.querySelector('.fx-personal [data-personal="' + id + '"]')?.focus({ preventScroll:true }));
-      } })));
+        requestAnimationFrame(()=>host?.querySelector('.fx-personal [data-personal="'+id+'"]')?.focus({preventScroll:true}));
+      } },icon(glyph,22,1.8),h("span",{text:label}))));
+}
+
+// Calendar dates, not elapsed milliseconds, keep weeks aligned through DST.
+export function trainingWeeks(activities, now=new Date(), count=12) {
+  const monday=new Date(now);
+  monday.setHours(0,0,0,0);
+  monday.setDate(monday.getDate() - (monday.getDay()+6)%7);
+  const days=Array.from({length:7},(_,i)=>{
+    const date=new Date(monday);
+    date.setDate(date.getDate()+i);
+    return {date,done:false};
+  });
+  const day=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/86400000;
+  const start=day(monday), active=new Set();
+  const weeks=Array.from({length:count},(_,index)=>{
+    const date=new Date(monday);
+    date.setDate(date.getDate()-(count-1-index)*7);
+    return {date,items:[]};
+  });
+  for(const a of activities || []) {
+    if (a.sample || !Number.isFinite(a.start) || a.start>+now) continue;
+    const offset=day(new Date(a.start))-start, index=Math.floor(offset/7);
+    active.add(index);
+    weeks[index+count-1]?.items.push(a);
+    if(days[offset])days[offset].done=true;
+  }
+  let streak=0;
+  const recent=active.has(0)?0:-1;
+  while(active.has(recent-streak))streak++;
+  return {weeks,days,streak};
 }

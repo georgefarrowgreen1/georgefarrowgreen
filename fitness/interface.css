@@ -298,16 +298,176 @@
  .f4-stats .f4-line:nth-child(2) { border-top:0; }
 }
 
-/* Personal screens share a compact switcher on both Fitness clients. */
-:is(.fitness-app,.m-fitness) .fx-personal {
-  display:flex;align-items:center;gap:clamp(12px,4vw,26px);max-width:100%;
-  margin:4px 0 19px;border-bottom:1px solid var(--journal-rule);overflow-x:auto;scrollbar-width:none;
+/* Fitness destinations sit below the InFlite title. The standalone client
+   uses its own floating tab bar on phones and a sidebar on desktop. */
+.m-fitness .fx-main-nav,.fx-personal {
+  display:flex;align-items:stretch;max-width:100%;grid-column:1/-1;
 }
-:is(.fitness-app,.m-fitness) .fx-personal button {
-  background:none;border:none;min-height:46px;flex:none;position:relative;padding:0 2px;
-  color:var(--journal-soft);font:580 clamp(13px,3.5vw,16px)/1.2 var(--font,system-ui);
-  cursor:pointer;letter-spacing:-.02em;border-radius:10px;outline-offset:-3px;
+.m-fitness .fx-main-nav {
+  background:color-mix(in srgb,var(--journal-paper) 92%,transparent);
+  border:1px solid var(--journal-rule);border-radius:28px;
+  margin:0 auto 14px;padding:4px;backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
 }
+:is(.fitness-app,.m-fitness) :is(.fx-main-nav,.fx-personal) button {
+  min-width:0;flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;
+  padding:5px 0;min-height:48px;gap:4px;position:relative;border:none;background:none;
+  color:var(--journal-soft);font:600 clamp(11px,3vw,14px)/1.2 var(--font,system-ui);
+  letter-spacing:-.015em;border-radius:24px;cursor:pointer;
+}
+.m-fitness .fx-main-nav [aria-current] {
+  color:var(--journal-accent);background:color-mix(in srgb,var(--journal-accent) 13%,transparent);
+  font-weight:750;
+}
+.fx-personal {margin:0 0 14px;border-bottom:1px solid var(--journal-rule)}
+:is(.fitness-app,.m-fitness) .fx-personal button{min-height:58px;border-radius:12px 12px 0 0;padding-bottom:9px}
 :is(.fitness-app,.m-fitness) .fx-personal [aria-current] {color:var(--journal-ink);font-weight:720}
-.fx-personal [aria-current]::after {content:"";position:absolute;inset:auto 0 0;height:3px;border-radius:3px;background:var(--fit,var(--ifl-accent,currentColor))}
-@media(max-width:360px){:is(.fitness-app,.m-fitness) .fx-personal{gap:8px;justify-content:space-between}}
+.fx-personal [aria-current]::after {content:"";position:absolute;inset:auto 6% -1px;height:3px;border-radius:3px;background:#fa683b}
+:is(.fitness-app,.m-fitness) .fx-workout-switch button {flex-direction:row;gap:7px;min-height:44px;font-size:15px}
+.fa-athlete {
+  --fa-orange:light-dark(#cb4414,#ff8863);
+  grid-column:1/-1;margin:0 auto 18px;width:100%;min-width:0;
+  color:var(--journal-ink);font-family:var(--font,system-ui);line-height:1.35;
+}
+.fa-athlete * {box-sizing:border-box;min-width:0}
+.fa-athlete :is(h2,p,dl,dt,dd){margin:0}
+.fa-athlete h2 {font-size:clamp(19px,2.2vw,26px);line-height:1.2;font-weight:720;letter-spacing:-.04em;overflow-wrap:anywhere}
+.fa-athlete button {
+  border:none;background:transparent;cursor:pointer;color:inherit;font:inherit;
+  display:flex;align-items:center;justify-content:center;gap:8px;padding:0;
+}
+.fa-athlete :is(small,p,.fa-axis,.fa-caption){color:var(--journal-soft);font-size:13px}
+.fa-head {padding:5px 3px 14px}
+.fa-identity,.fa-follow,.fa-actions,.fa-chart header,.fa-find label,.fa-caption,.fa-axis {display:flex;align-items:center}
+.fa-identity {gap:13px}
+.fa-identity p {margin:4px 0 0;overflow-wrap:anywhere;font-size:14px}
+.fa-photo {
+  width:clamp(55px,14vw,76px);aspect-ratio:1;border-radius:50%;display:grid;place-items:center;
+  flex:none;font-size:21px;letter-spacing:-.045em;font-weight:720;color:white;
+  background:linear-gradient(130deg,#ff8650,#c33a24 62%,#962946);box-shadow:inset 0 0 0 1px #ffffff30;
+}
+.fa-photo img {width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.fa-follow {gap:20px;min-height:44px}
+.fa-follow button {min-height:44px;font-weight:580;font-size:14px}
+.fa-actions {gap:9px}
+.fa-athlete .fa-pill,.fa-chart select {
+  font:625 14px/1.2 var(--font,system-ui);letter-spacing:-.02em;min-height:44px;padding:8px 14px;
+  background:var(--journal-paper);border:1px solid var(--journal-rule);border-radius:30px;color:inherit;
+}
+.fa-actions .fa-pill {flex:1}
+.fa-chart,.fa-list,.fa-gallery-status:not(:empty),.fa-results:not(:empty) {
+  background:var(--journal-paper);border:1px solid var(--journal-rule);border-radius:var(--journal-radius);
+  padding:var(--journal-inset);overflow:hidden;
+}
+.fa-chart header,.fa-caption,.fa-axis {justify-content:space-between;gap:8px}
+.fa-chart select {max-width:50%;padding:6px 12px;appearance:auto;background:var(--journal-raised)}
+.fa-chart .fa-stats {display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:10px 0 20px}
+.fa-stats button {min-height:36px;font-size:13px;letter-spacing:-.01em;color:var(--journal-soft);font-weight:520}
+.fa-stats button[aria-pressed=true] {font-weight:690;color:var(--fa-orange)}
+.fa-stats dd {font-size:clamp(16px,4.9vw,27px);font-weight:690;letter-spacing:-.045em;overflow-wrap:anywhere}
+.fa-caption {font-weight:540}
+.fa-graph {position:relative;height:clamp(104px,30vw,192px);color:var(--fa-orange);margin:8px 0 12px}
+.fa-graph svg {display:block;width:100%;height:100%}
+.fa-graph button {position:absolute;top:0;bottom:0;left:var(--fa-x);width:8.33%;transform:translateX(-50%);border-radius:6px}
+.fa-graph button:after {
+  content:"";position:absolute;top:var(--fa-y);transform:translateY(-50%);width:6px;height:6px;
+  background:var(--journal-paper);border:2px solid currentColor;border-radius:50%;
+}
+.fa-graph button[aria-pressed=true]:after {background:currentColor;box-shadow:0 0 0 5px color-mix(in srgb,currentColor 21%,transparent)}
+.fa-axis {font-variant-numeric:tabular-nums}
+.fa-find label {background:var(--journal-raised);padding:0 14px;gap:10px;border-radius:18px;color:var(--journal-soft)}
+.fa-find input {border:0;background:none;font:inherit;color:var(--journal-ink);min-height:46px;width:100%}
+.fa-find [aria-live]:not(:empty){display:block;margin:14px 0;font-weight:650}
+.fa-searching > :not(.fhead,.fa-athlete) {display:none!important}
+.fa-pictures {display:grid;grid-template-columns:repeat(3,1fr);gap:3px;border-radius:16px;overflow:hidden}
+.fa-pictures button {background:var(--journal-raised);aspect-ratio:3/4;width:100%;overflow:hidden}
+.fa-pictures img {display:block;width:100%;height:100%;object-fit:cover}
+.fa-gallery-status:not(:empty) {display:grid;justify-items:center;gap:15px;margin-top:12px;text-align:center;padding-block:32px}
+.fa-lightbox {position:fixed;inset:0;margin:auto;background:#121212;color:white;padding:0;border:0;border-radius:20px;max-width:min(90vw,720px)}
+.fa-lightbox::backdrop {background:#050508cc}
+.fa-lightbox button:first-child {position:absolute;right:10px;top:10px;border-radius:50%;background:#131313b3;width:44px;height:44px}
+.fa-lightbox img {display:block;width:100%;max-height:74svh;object-fit:contain}
+.fa-lightbox button:last-child {min-height:50px;width:100%;padding:12px}
+.fa-more {display:grid;gap:14px;align-items:start}
+.fa-list,.fa-results:not(:empty) {padding-block:5px}
+.fa-list h2 {margin:14px 0 6px}
+.fa-athlete .fa-row {width:100%;text-align:left;gap:14px;min-height:54px;padding:13px 0}
+.fa-row+.fa-row {border-top:1px solid var(--journal-rule)}
+.fa-row span {flex:1;overflow-wrap:anywhere}
+.fa-row b {font-weight:620;font-size:16px}
+.fa-row small {display:block;margin-top:3px}
+.fa-row svg {flex:none;color:var(--journal-soft)}
+.fa-row svg:first-child {color:var(--fa-orange)}
+@media(hover:hover) {
+  .fa-athlete button:hover,.fx-personal button:hover {color:var(--journal-accent)}
+  .fa-graph button:hover {background:var(--journal-wash)}
+  .fa-pictures button:hover img {opacity:.87}
+}
+@media(min-width:740px) {
+  .m-fitness .fx-main-nav {max-width:790px;margin-bottom:22px}
+  :is(.m-fitness,.fitness-app) :is(.fx-main-nav,.fx-personal) button {flex-direction:row;font-size:15px;gap:8px}
+  .fa-head {display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,33%);column-gap:14px;align-items:center}
+  .fa-head .fa-follow {grid-row:2;grid-column:1}
+  .fa-head .fa-actions {grid-column:2;grid-row:1}
+  .fa-pictures {grid-template-columns:repeat(5,1fr)}
+  .fa-more {grid-template-columns:1fr 1fr}
+  .fa-more .fa-list:first-child {grid-row:span 2}
+  .fa-chart .fa-stats {max-width:770px}
+  .fa-chart {padding-inline:clamp(24px,3vw,44px)}
+}
+
+/* Athlete journal */
+.fa-athlete .fa-row {border-radius:0}
+.fa-athlete button.fa-photo {padding:0;font-weight:700;font-size:20px;overflow:hidden;background:linear-gradient(130deg,#ff8650,#c33a24 62%,#962946);color:white}
+.fa-tools {margin-left:auto;display:flex;gap:4px}
+.fa-tools button {min-width:44px;height:44px;border-radius:50%;background:var(--journal-paper)}
+.fa-summary {margin:0 0 9px;border-bottom:1px solid var(--journal-rule)}
+.fa-summary summary {display:flex;align-items:center;gap:7px;list-style:none;cursor:pointer;font-size:14px;font-weight:590;min-height:44px}
+.fa-summary summary::-webkit-details-marker {display:none}
+.fa-summary summary svg:last-child {margin-left:auto;color:var(--journal-soft)}
+.fa-summary[open] summary svg:last-child {transform:rotate(90deg)}
+.fa-records {display:grid;gap:12px}
+:is(.fitness-app,.m-fitness) .fa-records .fa-record {
+  border:1px solid var(--journal-rule);border-radius:var(--journal-radius);background:var(--journal-paper);
+  color:var(--journal-ink);display:grid;width:100%;text-align:left;overflow:hidden;
+  padding:16px;gap:12px;grid-template-columns:minmax(0,1fr) auto;align-items:center;cursor:pointer;
+}
+.fa-record .fa-meta {display:flex;align-items:center;gap:6px;font-size:13px;color:var(--journal-soft);min-width:0}
+.fa-meta svg {flex:none}
+.fa-meta span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fa-record>b {grid-column:1/-1;font-size:20px;font-weight:690;letter-spacing:-.04em;overflow-wrap:anywhere}
+.fa-record .fa-stress {grid-column:2;grid-row:1;border-radius:16px;background:var(--journal-wash);color:var(--journal-accent);padding:4px 8px;font-size:12px;font-weight:625}
+.fa-record .fa-record-stats {display:grid;grid-column:1/-1;grid-template-columns:1fr 1fr 1.1fr;align-items:start;gap:6px}
+.fa-record-stats small {display:block;font-size:12px;color:var(--journal-soft);margin-bottom:3px}
+.fa-record-stats b {display:block;font-size:clamp(16px,4.4vw,22px);letter-spacing:-.04em;font-weight:685;line-height:1.2}
+:is(.fitness-app,.m-fitness) .fa-record .tile.route {
+  grid-column:1/-1;width:auto;height:154px;margin:2px -16px -16px;border-radius:0;
+  background:repeating-linear-gradient(25deg,transparent 0 25px,#97dcca0c 25px 26px),linear-gradient(145deg,#284941,#112824);
+  color:#ff8d63;display:grid;place-items:center;
+}
+:is(.fitness-app,.m-fitness) .fa-record .tile.route svg {height:136px;width:136px;filter:drop-shadow(0 1px 1px #121814)}
+:is(.fitness-app,.m-fitness) .fa-record .tile.route path {stroke:currentColor;stroke-width:3;stroke-linejoin:round;stroke-linecap:round;fill:none}
+@media(min-width:960px) {
+  .fa-records {grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  .fa-records .fa-record:only-child {grid-column:1/-1}
+}
+.fa-meta .fa-sport {display:grid;place-items:center;flex:none;width:26px;height:26px;background:var(--journal-wash);color:var(--journal-accent);border-radius:50%}
+.fa-athlete :is(.fa-stats,.fa-graph,.fa-follow) button {border-radius:9px}
+
+.fa-recap {margin:0 0 14px;border-radius:17px;background:linear-gradient(108deg,var(--journal-wash),var(--journal-paper));border:1px solid color-mix(in srgb,var(--fa-orange) 28%,var(--journal-rule));padding:0 14px}
+.fa-recap summary,.fa-recap p {display:flex;gap:9px;align-items:center;min-height:48px}
+.fa-recap summary {cursor:pointer;list-style:none;font-size:14px}
+.fa-recap summary::-webkit-details-marker {display:none}
+.fa-recap summary svg:first-child {color:var(--fa-orange)}
+.fa-recap summary span {flex:1;text-align:right;font-size:13px;color:var(--journal-soft)}
+.fa-recap[open] summary svg:last-child {transform:rotate(90deg)}
+.fa-recap dl {display:grid;grid-template-columns:repeat(3,1fr);gap:5px;padding:14px 0}
+.fa-recap dd {font-size:clamp(16px,4.4vw,22px);font-weight:675;letter-spacing:-.035em}
+.fa-recap dt {font-size:13px;color:var(--journal-soft)}
+.fa-recap p,.fa-device+.fa-device {border-top:1px solid var(--journal-rule)}
+.fa-recap p span {text-transform:capitalize;flex:1}
+.fa-device {padding:13px 0;overflow-wrap:anywhere}
+.fa-device small {display:block;margin-top:4px}
+@media (min-height:650px) {
+  .m-fitness:not(.ifl-in-pane) > .fx-main-nav {position:sticky;top:var(--hd-h,70px);z-index:9;background-color:var(--journal-paper)}
+  .m-fitness:has(> .fx-main-nav) .fx-sec :is(button,input,select,summary) {scroll-margin-top:calc(var(--hd-h,70px) + 70px)}
+}

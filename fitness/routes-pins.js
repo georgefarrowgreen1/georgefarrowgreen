@@ -1,5 +1,6 @@
 // A draft belongs to this Routes instance and its signed-in owner. Only a
 // successful route matching the current draft can enter review or be saved.
+import { routePlaces } from "./routes-account.js";
 import { icon } from "./ui.js";
 import { MAX_ROUTE_PINS, RIDE_TYPES, estimate, geometry, metresBetween, pointOK, profile, routeLabel } from "./routes-geometry.js";
 
@@ -80,7 +81,7 @@ function checkpointProfile(e, svg, km, up, choose) {
   return { panel, draw };
 }
 
-export function createPinPlanner({ e, svg, outline, owner, alive, generate, pinMap = loadMap, light, km, up, duration, speed, onReview }) {
+export function createPinPlanner({ e, svg, outline, owner, alive, generate, pinMap = loadMap, light, km, up, duration, speed, onSocial, onReview }) {
   let draft = draftFrom(null), confirmed = null, confirmedDraft = null;
   let release = null, selected = 0, previous = null;
   const emptyCoordinates = [];
@@ -119,7 +120,56 @@ export function createPinPlanner({ e, svg, outline, owner, alive, generate, pinM
     }
     const layout = e("div", "fr-pin-layout"), mapCard = e("section", "card glass fr-pin-main");
     const mapHead = e("header", "fr-pin-head"), title = e("h2", "", "Plan a ride"), hint = e("p", "fr-pin-hint");
-    mapHead.append(title, hint);
+    const search = e("form","fr-place-search"), field = e("input"), placeResults = e("div","fr-place-results");
+    const lookup = e("button");
+    field.type = "search"; field.placeholder = "Search UK towns"; field.maxLength = 60;
+    field.required = true; field.minLength = 2;
+    field.setAttribute("aria-label","Search UK towns");
+    lookup.type = "submit"; lookup.setAttribute("aria-label","Search map"); lookup.append(icon("lookup",20));
+    search.append(lookup,field);
+    if (onSocial) {
+      const saved = button("Saved",onSocial,"fr-place-saved");
+      saved.setAttribute("aria-label","Saved Fitness + routes");
+      saved.prepend(icon("bookmark",18));
+      search.append(saved);
+    }
+    placeResults.setAttribute("aria-live","polite");
+    let placeRequest;
+    const clearPlaces = () => {
+      placeRequest?.abort(); placeResults.replaceChildren(); search.removeAttribute("aria-busy");
+    };
+    field.oninput = clearPlaces;
+    search.onsubmit = async event => {
+      event.preventDefault();
+      if (!current()) return;
+      clearPlaces();
+      const name = field.value.trim();
+      if (name.length < 2) return;
+      placeRequest = new AbortController();
+      const {signal} = placeRequest;
+      search.setAttribute("aria-busy","true");
+      placeResults.textContent="Searching…";
+      try {
+        const places = await routePlaces(name,owner,signal);
+        if (!current() || signal.aborted) return;
+        placeResults.replaceChildren(...places.filter(item=>pointOK(item.point)).map(({label,point})=>{
+          const pick=button(label,()=>{
+            if (!place(point,editing)) return;
+            center(point); field.value=""; clearPlaces(); field.focus({preventScroll:true});
+          },"fr-place");
+          pick.prepend(icon("pin",18));
+          return pick;
+        }));
+        if (!placeResults.children.length) placeResults.textContent="No match. Try another UK town.";
+        else placeResults.prepend(e("small","",editing!==null?"Move "+pointName(editing):draft.start?"Add a pin":"Set start"));
+        placeResults.append(e("small","","Places · Open-Meteo / GeoNames"));
+      } catch(err) {
+        if (current() && !signal.aborted) placeResults.textContent = err.message;
+      } finally {
+        if(!signal.aborted)search.removeAttribute("aria-busy");
+      }
+    };
+    mapHead.append(search, placeResults);
     const frame = e("div", "fr-pin-frame"), canvas = e("div", "fr-pin-map"), mapFallback = e("div", "fr-pin-map-state");
     canvas.setAttribute("aria-label", "Cycling route map");
     const outlineHost = e("div", "fr-pin-fallback-outline");
@@ -151,7 +201,9 @@ export function createPinPlanner({ e, svg, outline, owner, alive, generate, pinM
     const editCancel = button("Cancel move", () => {
       editing = null; inputMessage = ""; form.reset(); render();
     }, "link fr-pin-cancel");
-    mapCard.append(mapHead, frame, mapActions, editCancel);
+    const description = e("div","fr-pin-description");
+    description.append(title,hint);
+    mapCard.append(mapHead, frame, mapActions, description, editCancel);
     const tools = e("section", "card glass fr-pin-entry");
     tools.append(coordinateEntry);
 
@@ -472,7 +524,7 @@ export function createPinPlanner({ e, svg, outline, owner, alive, generate, pinM
       const r = resolved(), n = draft.pins.length;
       title.textContent = r?.name || "Plan a ride";
       hint.textContent = editing !== null ? "Tap a new position for " + pointName(editing).toLowerCase() + " or enter its coordinates." :
-        !draft.start ? "Choose a start on the UK map or use your current location." :
+        !draft.start ? "Tap the map to set your start, or search for a town." :
         !n ? "Tap the map to add your first destination." :
         n === MAX_ROUTE_PINS ? "All eight pins are placed. Drag a pin to adjust it." :
         "Tap to add another stop. Drag a pin to move it.";
@@ -505,7 +557,7 @@ export function createPinPlanner({ e, svg, outline, owner, alive, generate, pinM
       stops.hidden = !draft.start && !n && !inputMessage;
     }
     release = () => {
-      life.abort(); gpsTurn++; clearTimeout(timer); request?.abort(); mapLife?.abort(); map?.destroy();
+      placeRequest?.abort(); life.abort(); gpsTurn++; clearTimeout(timer); request?.abort(); mapLife?.abort(); map?.destroy();
       release = null;
     };
     schedule(); startMap();

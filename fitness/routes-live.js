@@ -38,7 +38,7 @@ function createLiveRoutes(root, opts = {}) {
   let trialAccess = null, planRead = null, paintTrialAction = null;
   const pins = createPinPlanner({
     e, svg, outline, owner, alive, generate: opts.generate || generateRoutes, pinMap: opts.pinMap,
-    light: opts.light, km, up, duration, speed, onReview: route => open(route),
+    light: opts.light, km, up, duration, speed, onSocial:opts.onSocial, onReview: route => open(route),
   });
   const events = new AbortController();
   let lastSeed = -1;
@@ -354,7 +354,7 @@ function createLiveRoutes(root, opts = {}) {
     drawn = true;
     root.classList.add("fr-routes");
     root.replaceChildren(modeControl());
-    if (opts.onSocial && plannerMode !== "trial") root.append(btn("Saved Fitness + routes", opts.onSocial, "link fr-back"));
+    if (opts.onSocial && plannerMode === "loops") root.append(btn("Saved Fitness + routes", opts.onSocial, "link fr-back"));
     if (plannerMode === "trial") {
       if (!trialAccess) return;
       showTrial();

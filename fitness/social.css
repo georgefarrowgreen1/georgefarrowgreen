@@ -381,6 +381,9 @@ button, .checklabel{touch-action:manipulation}
 .profileName{font-weight:635;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:16px}
 .portrait{--sz:40px;color:white;font-size:14px;letter-spacing:.01em;font-weight:700}
 .portrait.large{--sz:66px;font-size:23px}
+.portrait.ownPortrait{position:relative;background:linear-gradient(130deg,#ff8650,#c33a24 62%,#962946)}
+.ownPortrait img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+@media(min-width:921px){@container(min-width:781px){:host .feed .savedOnPhone{display:none}}}
 .tone0{background:linear-gradient(145deg,#6850b9,#49348d)}
 .tone1{background:linear-gradient(145deg,#4176ba,#28558e)}
 .tone2{background:linear-gradient(145deg,#dd597e,#a51c4e)}
@@ -390,6 +393,7 @@ button, .checklabel{touch-action:manipulation}
 .clubCover .crest .ico,.landClub .crest .ico{width:32px;height:32px}
 :host .tabs,:host .railHead{top:0;border-radius:15px 15px 0 0;padding-inline:10px}
 :host .tabs{gap:clamp(12px,5cqi,30px)}
+:host .tabs .textbtn{margin-left:auto;white-space:nowrap}
 :host .railHead{gap:6px}
 :host .railHead h3{font-size:17px}
 :host .rail .challenge,:host .clubcard .challenge,.scroll .challenge{width:100%;padding:12px;box-shadow:none}
@@ -527,4 +531,48 @@ form .checklabel{margin-top:9px;border-top:1px solid var(--hair)}
  .privateLabel,.activityTime{font-size:11px}
  .friends{padding-inline:9px;font-size:13px}
  .personalFeed .profileName{font-size:14px}
+}
+
+/* Home and Groups */
+:host {
+  --accent:#ff956e;--on:#281007;--tint:#ff85521c;
+  --heat:#ff8256;--rad:22px;
+}
+:host([data-mode=light]) {--accent:#b73d13;--on:white;--tint:#fff0e7;--heat:#e14a17}
+:host .top, :host .personalFeed .top {align-items:center;margin:0 1px 10px}
+:host .top .headSelf {width:auto;gap:9px;font-weight:640;border-radius:24px}
+:host .top .grow {display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+:host .top .feedChoice {min-height:44px;font-size:15px;letter-spacing:-.025em}
+:host .streak {padding:0 var(--pad) 17px;margin-bottom:14px;background:linear-gradient(125deg,var(--tint),transparent 64%),var(--surface)}
+.streak header {display:flex;align-items:center;justify-content:space-between;min-height:44px;margin:2px 0 6px}
+.streak header .round {margin-right:-9px;color:var(--sub);background:none;border:none}
+.streakLink {min-height:44px;font-size:16px;font-weight:675;gap:5px}
+.streakLink svg {color:var(--sub)}
+.week {display:grid;grid-template-columns:1.25fr repeat(7,1fr);align-items:center;text-align:center;font-variant-numeric:tabular-nums}
+.weekday,.week .count {display:grid;gap:7px;justify-items:center;position:relative}
+.week small {font-size:12px;line-height:1.1;font-weight:545}
+.weekday span {display:grid;place-items:center;border-radius:100%;width:clamp(28px,7.7vw,36px);aspect-ratio:1;border:1px solid var(--hair);font-size:14px;font-weight:540}
+.weekday[aria-current] span {outline:1.5px solid var(--fg);outline-offset:1px}
+.weekday .done {background:var(--accent);color:var(--on);font-weight:720;border-color:transparent}
+.week .count {gap:4px;justify-self:start}
+.week .count svg {color:var(--heat);grid-area:1/1}
+.week .count strong {grid-area:1/1;align-self:center;margin-top:9px;z-index:1;color:var(--on);font-size:14px;line-height:1;letter-spacing:-.03em}
+:host .postintro h2,:host .postintro h3 {font-size:clamp(20px,4vw,25px);letter-spacing:-.04em}
+:host .post .stats {padding-top:13px;padding-bottom:17px}
+:host .stats b {font-size:clamp(19px,4.8vw,25px);letter-spacing:-.045em}
+:host .stats>div+div {border:0;padding-left:6px}
+:host .postName time {font-size:12px}
+:host .postName {gap:2px 9px}
+:host .feed {gap:16px}
+@media (max-width:620px) {
+  :host .top .grow {gap:1px;flex-direction:column;align-items:start}
+  .top .grow h1 {font-size:23px}
+  :host .top .grow h1 + .feedChoice {margin-bottom:-6px;font-size:14px}
+  :host .streak {padding-inline:12px}
+}
+@media(max-width:360px) {
+  :host .streak {padding-inline:9px}
+  .weekday span {width:25px;font-size:12px}
+  :host .stats b {font-size:17px}
+  :host .top .feedChoice {font-size:13px}
 }

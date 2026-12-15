@@ -79,7 +79,7 @@ test('a recorded Fitness ride can be compared and reviewed without changing the 
     await page.goto(KIT + '/?module=/fitness/roof/fitness.js&apps=weather,fitness');
     await page.waitForFunction(() => window.kit?.ready);
     await page.evaluate(() => kit.F.nav.go('/fitness/'));
-    await page.getByRole('tab', { name: 'You', exact: true }).click();
+    await page.locator('[data-destination=you]').click();
     await page.locator('.fx-personal [data-personal=activities]').click();
     await page.locator(`[data-k=act][data-id="${ride.id}"]`).click();
     const sheet = page.locator('dialog[data-sheet=act][open]');

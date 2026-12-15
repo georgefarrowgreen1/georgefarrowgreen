@@ -22,12 +22,13 @@ import { connector } from "./connector.js";
 import { attach, detach, setPicker, closeSheet, sheetEl } from "./fxui.js";
 import { openOffer } from "./offers.js";
 import { dayStamp, rhythmSaid } from "./fxcalc.js";
-import { YOU_PAGES, inYou, youTabs, dur, dist, timeOf } from "../ui.js";
+import { athletePanel } from "../activity-overview.js";
+import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf } from "../ui.js";
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "4.4.0";
-export const NEWS = "Clearer route controls and updated planning tools.";
+export const BUILD = "5.0.0";
+export const NEWS = "A new home feed, maps, workouts, groups and your athlete profile.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
@@ -242,34 +243,56 @@ export async function mount(root, fw) {
     container.append(el);
     if (id !== "you") {
       secs.set(id, el);
-      views.set(id, lazyView(viewsBySection[id] || id, name)(el, ctx));
+      views.set(id, ["gallery","more"].includes(id)
+        ? { draw:()=>el.replaceChildren(), hide(){} }
+        : lazyView(viewsBySection[id] || id, name)(el, ctx));
     }
     return el;
   };
   const [, , personal] = SECTIONS.map(([id, name]) => section(root, id, name));
-  let personalNav = null;
-  const choosePage = (id) => fw.nav.section("you", { arg:id });
-  const personalMenu = (id) => {
-    const menu = youTabs(id, choosePage);
-    if (personalNav) personalNav.replaceWith(menu);
-    else personal.append(menu);
-    personalNav = menu;
+  // Keep the three stable shell routes, including old activity and plan links.
+  const pages = [...YOU_PAGES,...WORKOUT_PAGES];
+  const isPage = id => pages.some(([key]) => key === id);
+  const choosePage = ctx.goFitness = id => {
+    if (id === "groups") return fw.nav.section("feed", {arg:"groups"});
+    if (id === "feed") return fw.nav.section("feed", ctx.groups ? {arg:"home"} : {});
+    if (id === "routes") return fw.nav.section("routes");
+    fw.nav.section("you", {arg:id === "you" ? "progress" : id});
   };
-  personalMenu("progress");
-  for (const [id, name] of YOU_PAGES) section(personal, id, name);
+  let nav = fitnessNav("feed", choosePage), athlete, personalNav, workoutPage;
+  root.prepend(nav);
+  const clearProfile = () => {
+    athlete?.destroy();
+    personalNav?.remove();
+    athlete = personalNav = workoutPage = null;
+    personal.classList.remove("fa-searching");
+  };
+  const personalMenu = id => {
+    if (id === workoutPage || athlete?.matches(id,S)) return;
+    clearProfile();
+    if (inYou(id)) {
+      athlete = athletePanel(id, {state:S,read:core.sumOf,go:choosePage,social:ctx.openFeed,
+        activity:key=>ctx.open.act(key),photo:at=>"/api/fitness/me/photo?v="+encodeURIComponent(at),
+        settings:()=>fw.settings ? fw.settings() : ctx.open.settings(null),edit:()=>fw.nav.go("/#settings=account")});
+    }
+    personalNav = athlete?.panel || youTabs(id,choosePage);
+    personal.prepend(personalNav);
+    if (!athlete) workoutPage = id;
+  };
+  for (const [id, name] of pages) section(personal, id, name);
   function pageOf(route) {
     const key = route?.key || route?.section;
     if (key === "act") return "activities";
     if (["plan","day","offer","settings"].includes(key)) return "today";
-    if (inYou(key)) return key;
-    if (route?.section === "you") return inYou(route.arg) ? route.arg : "progress";
+    if (isPage(key)) return key;
+    if (route?.section === "you") return isPage(route.arg) ? route.arg : "progress";
     return route?.section === "routes" ? "routes" : "feed";
   }
   let shown = null, zoomed = false, opening = 0;
   ctx.openFeed = request => {
     ctx.socialRequest = request;
-    if (shown === "feed") views.get("feed").resume();
-    else fw.nav.section("feed");
+    if (shown === "feed" && !ctx.groups) views.get("feed").resume();
+    else choosePage("feed");
   };
   const away = new Map();
   // Keep the selected screen visible as the account loads or retries.
@@ -300,6 +323,8 @@ export async function mount(root, fw) {
   ctx.refreshRoute = () => { workspace?.changed(); return routePlan(); };
   const draw = (id = shown, force = false) => {
     if (!onScreen || !id) return;
+    if (!S.me) clearProfile();
+    else if (isPage(id)) personalMenu(id);
     if (!force && S.me && drawnAt.get(id) === ver) { try { views.get(id)?.resume?.(); if (id === "today") routePlan(); } catch (e) { console.error(e); } return; }
     const el = secs.get(id);
     try {
@@ -309,14 +334,9 @@ export async function mount(root, fw) {
       if (!zoomed) { zoomed = true; fw.zoomTarget?.(el); }
     } catch (e) { console.error(e); }
   };
-  // the header line: today's plan; Activities, this year's; Progress, fitness and form
-  const lineOf = (id) => {
+  const lineOf = id => {
     if (!S.me) return S.loading ? "Loading…" : "";
-    if (id === "training") return "Plan and workouts";
-    if (id === "routes") return ctx.routeTitle || "Plan a route";
-    if (id === "feed") return "Fitness +";
-    if (id === "activities") { const y = new Date().getFullYear(), n = S.acts.filter((a) => new Date(a.start).getFullYear() === y).length; return `${n} this year`; }
-    if (id === "progress") { const f = S.acts.length ? core.fitnessSeries().at(-1) : null; return f ? `Fitness ${Math.round(f.ctl)} · Form ${core.signed(f.tsb)}` : "Your fitness, as your rides come in"; }
+    if (id !== "today") return "";
     const T = core.TODAY, done = core.actsOn(T), pid = core.plannedOn(T), w = pid && pid !== "event" ? core.wkById(pid) : null;
     if (done.length) { const s = core.sumOf(done[0]); return s?.dist > 100 ? `Done: ${dist(s.dist)}` : `Done: ${done[0].name}`; }
     if (pid === "event") return "Event day";
@@ -326,9 +346,9 @@ export async function mount(root, fw) {
   };
   const header = ctx.header = () => {
     if (!onScreen) return;
-    const name = shown === "feed" ? "Fitness +" : shown === "routes" ? "Routes" : "You", line = shown === "feed" ? "" : lineOf(shown);
+    const name = shown === "feed" ? (ctx.groups ? "Groups" : "Fitness +") : shown === "routes" ? "Maps" : inYou(shown) ? "You" : "Workout";
     fw.header.set({
-      title: name, compactTitle: shown === "feed" ? name : shown === "routes" ? ctx.routeTitle || name : line ? (/^Fitness\b/.test(line) ? line : `Fitness · ${line}`) : "Fitness", pick: null, line,
+      sections:false, title:name, compactTitle:name, pick:null, line:lineOf(shown),
       acts: [{ icon: "upload", label: "Add Files", run: () => {
         if (!fw.workspace?.files?.open) return choose();
         const mine = episode;
@@ -403,8 +423,15 @@ export async function mount(root, fw) {
       episode++;
       const id = pageOf(route);
       ctx.pendingDay = null;
-      personal.hidden = !inYou(id);
-      if (!personal.hidden && id !== shown) personalMenu(id);
+      personal.hidden = !isPage(id);
+      if (personal.hidden) clearProfile();
+      if (id==="feed" && /^profile-[a-f0-9]{32}$/.test(route?.arg)) ctx.socialRequest = {profile:route.arg.slice(8)};
+      ctx.groups = id === "feed" && route?.arg === "groups";
+      const next = fitnessNav(ctx.groups ? "groups" : id, choosePage);
+      const focused = nav.contains(doc.activeElement);
+      nav.replaceWith(next);
+      nav = next;
+      if (focused) nav.querySelector("[aria-current]")?.focus({preventScroll:true});
       if (shown && shown !== id) { try { views.get(shown).hide(); } catch (e) { console.error(e); } away.set(shown, Date.now()); }
       for (const [k, el] of secs) el.hidden = k !== id;
       const coming = !onScreen;
@@ -426,6 +453,7 @@ export async function mount(root, fw) {
       onScreen = false;
       guard(false);
       depth = 0; lit(false);
+      clearProfile();
       core.shown(false);
       if (shown) { try { views.get(shown).hide(); } catch (e) { console.error(e); } away.set(shown, Date.now()); }
       for (const k of secs.keys()) if (k !== shown) away.set(k, away.get(k) || Date.now());
@@ -449,6 +477,8 @@ export async function mount(root, fw) {
       unprovide();
       for (const v of views.values()) { try { v.destroy(); } catch (e) { console.error(e); } }
       for (const el of secs.values()) el.remove();
+      clearProfile();
+      nav.remove();
       personal.remove();
       secs.clear(); views.clear();
       picker.remove();

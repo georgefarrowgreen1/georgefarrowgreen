@@ -1,7 +1,7 @@
 // Fitness's real module on InFlite's framework, at the kit page (One roof stage 2, §9.2 FXA): roofkit/serve.mjs at
 // http://kit.test with ?module=/fitness/roof/fitness.js&apps=weather,fitness, MAIN's fitness/ and the inflite repo's
 // today/public/ from disk, Fitness's API stood in by mocks/fitnessmock.mjs. Selectors only from roofhooks.mjs. Checked:
-//   1 the module mounts in #m-fitness, its three sections, Today deep link with its day card; the header: You, a line,
+//   1 the module mounts in #m-fitness, its three sections, Today deep link with its day card; the header: Workout, a line,
 //     Add Files and Fitness Settings; Today's own rides waiting (the offers) on the first paint, Keep answers the
 //     account; Today's snapshot sent (POST /api/fitness/today); IndexedDB: only "fitness";
 //   2 a ride as a FIT file through Add Files: read by the reader Worker, which is gone after the batch; the read
@@ -92,9 +92,9 @@ const offerId = meAnswer().offers[0].id;
   const { p, st, seen, ctx } = await phone();
   ok(await openFitness(p), 'the module mounts in #m-fitness and Today shows its day card');
   ok(await p.locator(`${H.M_FITNESS} .m-fitness > ${H.FX_SEC}`).count() === 3, 'three sections: Feed, Routes, You');
-  ok(await p.locator('.fx-personal [data-personal]').count() === 4, 'You has Progress, Activities, Today and Training');
+  ok(await p.locator('.fx-personal [data-personal]').count() === 2, 'Workout has Today and Training');
   ok(await visible(p, `${H.M_FITNESS} ${H.fxSec('today')}`), 'Today is the one showing');
-  ok((await text(p, H.HD_TITLE)).trim() === 'You', 'the header’s title: You', await text(p, H.HD_TITLE));
+  ok((await text(p, H.HD_TITLE)).trim() === 'Workout', 'the header’s title: Workout', await text(p, H.HD_TITLE));
   ok(await until(async () => (await text(p, H.HD_LINE)).trim().length > 0), 'the header’s line: today’s plan', await text(p, H.HD_LINE));
   ok(await visible(p, H.hdAct('upload')) && await visible(p, H.hdAct('settings')), 'the header’s acts: Add Files and Fitness Settings');
   // (Today's own ride for tomorrow, agreed: Keep and Undo on the first paint, no lazy file asked for)
@@ -112,12 +112,13 @@ const offerId = meAnswer().offers[0].id;
   ok(!(await p.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('today:') && !/^today:(session|appearance)$/.test(k)))), 'nothing of Fitness’s under today:*');
   // sections: Activities and Progress load their own files on first show
   for (const id of ['activities', 'progress', 'today']) {
-    await p.locator('.fx-personal [data-personal=' + id + ']').click();
+    if (id === 'activities') await p.locator('[data-destination=you]').click();
+    await p.locator(id === 'today' ? '[data-destination=today]' : '.fx-personal [data-personal=' + id + ']').click();
     ok(await until(() => visible(p, H.fxSec(id))), `section ${id} shows`);
     // Returning to the saved scroll position uses the compact workout summary.
     // Move to the top to verify the section title in the expanded header.
     await p.evaluate(() => window.scrollTo({top:0,behavior:"instant"}));
-    ok(await until(async () => (await text(p, H.HD_TITLE)).trim() === 'You' && await p.locator('.fx-personal [aria-current]').getAttribute('data-personal') === id), `You highlights: ${id}`);
+    ok(await until(async () => (await text(p, H.HD_TITLE)).trim() === (id==='today'?'Workout':'You') && await p.locator('.fx-personal [aria-current]').getAttribute('data-personal') === id), `You highlights: ${id}`);
   }
   await shot(p, '1-today-390-dark');
   ok(seen.errors.length === 0, 'no page errors', seen.errors.slice(0, 3).join(' | '));
@@ -240,11 +241,13 @@ const offerId = meAnswer().offers[0].id;
   const { p, ctx, seen } = await phone({ version: '9.99' });
   await openFitness(p);
   // (a lazy file asked for: the version asked beside it, a different build: stale)
-  await p.locator('.fx-personal [data-personal=activities]').click();
+  // Load the Activities deep link directly. Opening Progress first would
+  // deliberately trigger a second lazy import after the stale signal.
+  await p.evaluate(()=>window.kit.F.nav.section("fitness","you",{arg:"activities"}));
   await until(() => visible(p, H.fxSec('activities')));
   // (F.stale is the frame's boolean (frame.js), set by fw.lazy's version ask, C7)
   ok(await until(() => p.evaluate(() => window.kit?.F?.stale === true), 6000), 'a lazy file asked for: /fitness/version says 9.99, so the page is stale');
-  await p.locator('.fx-personal [data-personal=today]').click();
+  await p.locator('[data-destination=today]').click();
   await until(() => visible(p, H.FX_DAYCARD));
   const loads = await p.evaluate(() => sessionStorage.getItem('fx-loads'));
   const w0 = seen.workers;
@@ -259,13 +262,13 @@ const offerId = meAnswer().offers[0].id;
 {
   const { p, ctx } = await phone();
   await openFitness(p);
-  await p.locator('.fx-personal [data-personal=activities]').click(); await p.waitForTimeout(400);
-  await p.locator('.fx-personal [data-personal=today]').click(); await p.waitForTimeout(400);
+  await p.locator('[data-destination=you]').click(); await p.locator('.fx-personal [data-personal=activities]').click(); await p.waitForTimeout(400);
+  await p.locator('[data-destination=today]').click(); await p.waitForTimeout(400);
   const during = await p.evaluate(() => window.__fxListeners.map((x) => `${x.who}:${x.type} from ${x.from}`));
   note(`window/document listeners from /fitness/ while Today shows: ${during.length} (${[...new Set(during)].join(' | ')})`);
   // Input handlers belong to visible screens. Ride-time and preference changes invalidate the
   // account even while hidden, until the framework releases the module.
-  await p.locator('.fx-personal [data-personal=activities]').click(); await p.waitForTimeout(400);
+  await p.locator('[data-destination=you]').click(); await p.locator('.fx-personal [data-personal=activities]').click(); await p.waitForTimeout(400);
   const onActs = await p.evaluate(() => window.__fxListeners.filter((x) => /\/fitness\/roof\/todayview\.js/.test(x.from)).map((x) => `${x.who}:${x.type}`));
   ok(onActs.length === 0, 'on Activities, none of Today’s window listeners is left', onActs.join(' '));
   await p.locator(H.tab ? H.tab('today') : 'nav#tabs .ifl-tab[data-tab=today]').click().catch(() => {});

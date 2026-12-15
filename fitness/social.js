@@ -1,5 +1,8 @@
 // Shared online view. Static icons are local. Every dynamic value is escaped by html().
+import { trainingWeeks } from "./ui.js";
+
 const glyphs = {
+  flame:'<path fill="currentColor" d="M12 22a8 8 0 0 1-8-8c0-3.4 2-5 3-7 0 2.2 1 3.6 2.5 4 2-2.7 3.2-5 2-9 5 2.6 8.5 7.8 8.5 12a8 8 0 0 1-8 8Z"/>',
   today: '<circle cx="12" cy="12" r="9"/><path d="M12 6.5v6l4 2"/>',
   training:
     '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5 2.5 2.5L16 13"/>',
@@ -149,14 +152,6 @@ const duration = (s) =>
     : "—";
 const token = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, "0")).join("");
-const person = (p, big = false) =>
-  html`<span aria-hidden="true" class="portrait tone${p.id.charCodeAt(0) % 5} ${big ? "large" : ""}">${p.name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => Array.from(w)[0])
-    .join("")
-    .toUpperCase()}</span>`;
 const crest = (sport) => html`<span class="crest ${sport === "ride" ? "nv" : "rr"}">${icon(sport, 18)}</span>`;
 const art = (sport) =>
   html`<img class="cover" alt="" loading="lazy" src="${new URL(sport === "ride" ? "./social-ride.jpg" : sport === "run" ? "./social-run.jpg" : "./social-hills.jpg", import.meta.url).href}">`;
@@ -212,7 +207,7 @@ export function view(el, ctx) {
     metric: ctx.core.U.metric !== false,
     theme: () => ctx.fw.theme(),
     busy: (on) => ctx.core.hold(hold, on),
-    go: (id) => ctx.fw.nav.section("you", { arg:id }),
+    go: ctx.goFitness,
     integrated: true,
   });
 }
@@ -305,6 +300,18 @@ export function mountSocial(el, opts) {
   const live = () => !dead && opts.current() && el.isConnected;
   const active = () => shown && live();
   const self = () => data?.me;
+  // Only the current account uses its private photo. Other members retain
+  // their Fitness + initials, including in the post and comment previews.
+  function person(p,big=false) {
+    const mine = p.id === "local" || p.id === self()?.id;
+    const at = mine && opts.account?.me?.photoAt;
+    const tone = mine ? "ownPortrait" : "tone"+(p.id.charCodeAt(0)%5);
+    const initials = p.name.trim().split(/\s+/).slice(0,2).map(w=>Array.from(w)[0]).join("").toUpperCase();
+    return html`<span aria-hidden="true" class="portrait ${tone} ${big?"large":""}">${initials}${at && html`<img alt="" loading="lazy" src="/api/fitness/me/photo?v=${encodeURIComponent(at)}">`}</span>`;
+  }
+  root.addEventListener("error", event=>{
+    if(event.target.matches?.(".ownPortrait img"))event.target.remove();
+  },{capture:true,signal:stop.signal});
   const club = (id) => byId(data.clubs, id);
   const focus = (key, base = root) =>
     [...base.querySelectorAll("[data-do]")]
@@ -506,31 +513,35 @@ export function mountSocial(el, opts) {
       "@" + p.handle,
       p.following === 1 ? icon("check") : p.following === 0 ? "Requested" : icon("chev", 16),
     );
+  function week() {
+    const now = new Date(), { days, streak } = trainingWeeks(opts.account.acts, now, 1);
+    return html`<section class="streak card" aria-label="Weekly streak">
+      <header>${button("progress", ["Your streak",icon("chev",16)], "streakLink", "View your weekly progress")}
+        ${self() && round("reloadFeed","refresh","Refresh feed")}</header>
+      <div class="week">
+        <div class="count">${icon("flame",35)}<strong>${streak}</strong><small>${streak===1?"week":"weeks"}</small></div>
+        ${days.map(({date,done},i)=>html`<div class="weekday" ${date.toDateString()===now.toDateString() && html`aria-current="date"`}>
+          <small>${"MTWTFSS"[i]}</small><span class="${done?"done":""}" aria-label="${date.toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"})+(done?", active":"")}">${date.getDate()}</span>
+        </div>`)}
+      </div></section>`;
+  }
   function tabs() {
-    return html`<nav class="tabs" aria-label="Fitness + sections">${[
-      ["feed", "Feed"],
-      ["clubs", "Clubs"],
-      ["events", "Events"],
-    ].map(([id, label]) =>
-      id === "feed" && tab === "feed"
-        ? button("filter", [sources[feed.source], icon("down", 15)], "tab feedChoice", "Filter feed · " + sources[feed.source])
-        : button(
-        "tab " + id,
-        label,
-        "tab " + (tab === id ? "active" : ""),
-        "",
-        tab === id && html`aria-current="page"`,
-      ),
-    )}
-      ${tab === "feed" ? html`<div class="feedTools">${round("reloadFeed", "refresh", "Refresh feed")}</div>` : tab === "clubs" ? round("newClub", "plus", "Create a club", "filter") : round("going", "calendar", "My outings", "filter")}</nav>`;
+    if (tab === "feed") return week();
+    return html`<nav class="tabs" aria-label="Groups">${[["clubs","Clubs"],["events","Events"]].map(([id,label]) =>
+      button("tab " + id,label,"tab " + (tab === id ? "active" : ""),"",tab===id && html`aria-current="page"`))}
+      ${tab === "clubs" ? data.clubs.length > 0 && simple("newClub", "Create club")
+        : data.clubs.some((c) => c.mine) && simple("newEvent", "Create event")}</nav>`;
   }
   function dashboard() {
     const requests = data.people.filter((p) => p.follower === 0),
       unread = requests.length || (self().notices && data.notices.some((x) => x.made > self().seen));
-    const tools = html`<div class="top">${button("profile " + self().id, person(self()), "headSelf", "Your profile")}<div class="grow">${opts.integrated ? html`<b class="profileName">${self().name}</b>` : html`<h1>Fitness +</h1>`}</div>
+    const tools = html`<div class="top">
+      <div class="grow">${!opts.integrated && html`<h1>${tab==="feed"?"Fitness +":"Groups"}</h1>`}
+      ${tab==="feed" ? button("filter", [sources[feed.source], icon("down", 15)], "feedChoice", "Filter feed · " + sources[feed.source])
+        : button("profile "+self().id,[person(self()),"Profile"],"headSelf","Your profile")}</div>
       <div class="tools">${round("search", "search", "Find people and clubs")}
       ${button("notifications", [icon("bell", 21), unread && html`<i class="dot"></i>`], "round", unread ? "Notifications, unread" : "Notifications")}
-      ${button("compose", [icon("plus", 21), html`<span>Share activity</span>`], "primary share", "Share activity")}</div></div>`;
+      ${tab === "feed" && button("compose", [icon("plus", 21), html`<span>Share activity</span>`], "primary share", "Share activity")}</div></div>`;
     let content;
     const upcoming = data.events.filter((e) => e.end > Date.now()).sort((a, b) => a.start - b.start);
     const next = upcoming.find((e) => e.joined) || upcoming[0],
@@ -556,11 +567,10 @@ export function mountSocial(el, opts) {
                 upNext,
               ],
         data.more && button("morePosts", "Load earlier activities"),
-        simple("saved", "Saved routes"),
+        button("saved","Saved routes","textbtn savedOnPhone"),
       ];
     } else if (tab === "clubs") {
       content = [
-        line(html`<h3>Clubs</h3>`, simple("newClub", "Create club")),
         data.clubs.length
           ? data.clubs.map(clubCard)
           : empty(
@@ -585,7 +595,6 @@ export function mountSocial(el, opts) {
             html`aria-pressed="${String(k === kind)}"`,
           ),
         )}</div>`,
-        data.clubs.some((c) => c.mine) && simple("newEvent", "Create event"),
         events.length
           ? events.map((e) => outingCard(e))
           : empty(
@@ -635,10 +644,12 @@ export function mountSocial(el, opts) {
     swapped.clear();
   }
   function privateFeed() {
+    if (opts.state.groups) return empty("Train with friends", "Join Fitness + to follow friends, find clubs and plan group workouts.", button("joinPlus","Get started","primary"));
     const posts = data.posts || [];
     return html`<div class="personalFeed">
       <div class="top"><div class="grow">${opts.integrated ? html`<b class="profileName">Your activities</b>` : html`<h1>Fitness +</h1>`}</div>
         <div class="tools">${button("joinPlus", [icon("social",18),"Find friends"],"soft friends")}${round("upload","plus","Add activity")}</div></div>
+      ${week()}
       <div class="feed" role="region" aria-label="Activity feed">
         ${data.offline && line(html`<small>Showing activities on this device. Reconnect to see friends and sharing status.</small>`, simple("refresh", "Retry"))}
         ${posts.length ? posts.map(personalCard) : empty("Your first activity", "Import a workout or connect a device. Your activities start private.", [
@@ -682,7 +693,7 @@ export function mountSocial(el, opts) {
       if (!result.me) {
         close();
         clearData();
-        tab = "feed";
+        tab = opts.state.groups ? "clubs" : "feed";
         feed = allPosts;
       } else if (!sheet.open) {
         book.clear();
@@ -721,7 +732,14 @@ export function mountSocial(el, opts) {
     }
   }
   function followRequest(request) {
-    if (request?.saved) visit("saved");
+    if (request?.profile) {
+      if (request.profile === self().id) return visit("profile",request.profile);
+      visit("search","",{profile:request.profile});
+    }
+    else if (request?.saved) visit("saved");
+    else if (request?.people) visit("followers");
+    else if (request?.search) visit("search");
+    else if (request?.compose) visit("compose");
     else if (request?.activity) choose(request.activity).catch((e) => problem(e.message));
   }
   async function updateFeed(query) {
@@ -1437,9 +1455,18 @@ export function mountSocial(el, opts) {
   async function search(v) {
     const seq = ++requestId;
     try {
-      const r = await api("search", { q: v.query || "" });
+      const r = await api("search", v.profile ? {profile:v.profile} : {q:v.query || ""});
       if (!active() || top() !== v || seq !== requestId) return;
       index(r);
+      if (v.profile) {
+        const id = v.profile;
+        v.profile = null;
+        if (people.has(id) && r.people.some(p=>p.id===id)) {
+          close();
+          return visit("profile",id);
+        }
+        problem("This profile is unavailable.");
+      }
       v.hits = r;
       paint($("#results"), resultList(v));
     } catch (e) {
@@ -1575,6 +1602,10 @@ export function mountSocial(el, opts) {
     close();
     const scroller = scroll();
     positions[tab] = scroller.scrollTop;
+    if ((next !== "feed") !== !!opts.state.groups) {
+      opts.state.pendingGroup = next;
+      return opts.go(next === "feed" ? "feed" : "groups");
+    }
     const same = next === tab;
     tab = next;
     draw();
@@ -1667,6 +1698,7 @@ export function mountSocial(el, opts) {
     if (op === "reloadFeed") return loading ? undefined : updateFeed(feed);
     if (op === "clearFeed") return updateFeed(allPosts);
     if (op === "applyFeed") return updateFeed(Object.fromEntries(new FormData($("#feedForm"))));
+    if (op === "progress") return move("progress");
     if (op === "activities") return move("activities");
     if (op === "undo") {
       const f = undo;
@@ -1918,6 +1950,7 @@ export function mountSocial(el, opts) {
       sizeReply();
     }
     if (t.name === "search") {
+      v.profile = null;
       v.query = t.value;
       requestId++;
       clearTimeout(searchTimer);
@@ -2006,10 +2039,14 @@ export function mountSocial(el, opts) {
       pending = opts.state.socialRequest;
       opts.state.socialRequest = null;
     }
+    const next = opts.state.groups ? (opts.state.pendingGroup || (tab==="feed" ? "clubs" : tab)) : "feed";
+    opts.state.pendingGroup = null;
+    const changed = next !== tab;
+    if (changed) { close(); tab = next; }
     const first = !shown;
     shown = true;
     theme();
-    if (!ready) draw();
+    if (!ready || changed || first) draw();
     if (pending) refresh(true);
     else if (first || !ready || (!working && !sheet.open && lastActivity !== activityStamp())) refresh();
   }

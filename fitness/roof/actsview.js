@@ -21,7 +21,7 @@ import { analysisToggle } from "../performance-view.js";
 // Map) and [data-k=share].
 // Not carried (S2-D8): the two-pane Activities and its right-click menu (fitness/activities.js actsWide, actMenu): at
 // any width a ride opens as a sheet, which the framework centres on a wide screen.
-import { activityOverview, emptyActivityResults } from "../activity-overview.js";
+import { journalCard, journalSummary, emptyActivityResults } from "../activity-overview.js";
 import { emit, A, C, F, HR_ZONES, M, P, S, SPORTS, Sheet, TODAY, U, XV, ZONES, actsOn, addDays, card, chooseFiles, clock, closeSheet, dateShort, dayLong, dayShort, dist, distNum, drawSheet, dropFile, dur, effortFigs, effortsOf, fileKey, fitnessSeries, formSaid, full, h, height, held, hm, icon, lightNow, load, mapCredit, mapsAlways, measure, mondayOf, needF, openSheet, pace, paceFor, pct, perSecond, plannedOn, plural, pushSheet, redraw, rh, rollAvg, routeOf, row, saveFile, section, setActs, sheetBack, sheetEl, sheetW, signed, speed, sportIcon, sportTile, startOfDay, stat, staying, stopped, store, sumOf, summarise, svgOf, timeOf, toast, upload as keepUploads, wait, wkById, zoneBars, zoneOf } from "./x.js";
 import { effortsSaid } from "../efforts.js";
 import { effortsSeen } from "./todayview.js";
@@ -106,7 +106,7 @@ function activitiesView() {
   // (Garmin or Strava stopped: new rides aren't coming in, said where they'd show, a tap from putting it right)
   if (stopped()) out.push(stoppedRow());
   // the last four weeks, at a glance
-  out.push(activityOverview(list, TODAY, S.summed, sumOf));
+  out.push(journalSummary(list, TODAY, S.summed, sumOf));
   out.push(h("div.seg.wide", { vars: { "--n": 4, "--at": at }, role: "group", "aria-label": "Sport" }, sports.map(([k, label]) => h("button", { type: "button", "data-sport": k, "aria-pressed": String(sport === k), onclick: () => { S.actSport = k; S.actShow = 0; redraw("acts"); } }, label))));
   // by week, newest first: the first weeks drawn, more as you come to the end of them (a long history isn't drawn at once)
   const show = S.actShow || PAGE, shown = list.slice(0, show);
@@ -122,7 +122,7 @@ function activitiesView() {
   for (const [mon, acts] of byWeek) {
     const name = mon === thisMon ? "This week" : mon === addDays(thisMon, -7) ? "Last week" : `${dateShort(mon)} – ${dateShort(addDays(mon, 6))}`;
     const secs = acts.reduce((t, a) => t + (sumOf(a)?.moving || 0), 0);
-    weeks.append(section([name, h("span.aside", { text: S.summed ? dur(secs) : "" })], h("div.group.glass", {}, acts.map(actRow))));
+    weeks.append(section([name, h("span.aside", { text: S.summed ? dur(secs) : "" })], h("div.fa-records", {}, acts.map(actRow))));
   }
   if (byWeek.size) out.push(weeks);
   if (list.length > show) { const more = h("button.more-acts.pill", { type: "button", onclick: () => { S.actShow = show + PAGE * 2; redraw("acts"); } }, `Show more · ${(list.length - show).toLocaleString("en-GB")} older`); out.push(h("div.more-wrap", {}, more)); whenSeen(more); }
@@ -204,10 +204,9 @@ function routeTile(r, sport) {
 }
 function actRow(a) {
   const s = sumOf(a), r = s?.route, pid = a.sample ? null : plannedOn(startOfDay(a.start)), pw = pid && pid !== "event" ? wkById(pid) : null;
-  const named = s?.dist > 100 && !/\d\s?(km|mi)\b/i.test(a.name) ? `${a.name} · ${dist(s.dist)}` : a.name;
-  return h("button.row", { type: "button", "data-k": "act", "data-id": a.id, onclick: () => openAct(X, a.id) }, r ? routeTile(r, a.sport) : sportTile(a.sport),
-    h("span.tx", {}, h("b", { text: named }), h("small.one-line", { text: `${dayShort(a.start)} · ${pw && pw.sport === a.sport ? pw.name : a.device || (a.sample ? "Example" : "Uploaded")}` })),
-    h("span.val", {}, s ? hm(s.moving) : "", h("small", { text: s?.tss != null ? `TSS ${s.tss}` : "" })));
+  const source = pw && pw.sport === a.sport ? pw.name : a.device || (a.sample ? "Example" : "");
+  const media = r?.length ? routeTile(r,a.sport) : null;
+  return journalCard(a,s,source,media,{"data-k":"act","data-id":a.id,onclick:()=>openAct(X,a.id)});
 }
 // (a ride's staying power, and its figures as the reader or this phone worked them out: core's staying, figuresOf and
 // withFigures, marked with the version XV; its route's shape from formats.js, so needF() first)

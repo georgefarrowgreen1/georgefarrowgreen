@@ -109,12 +109,12 @@ async function openFitness(t, standalone, admin = true, fixture = false) {
       contentType: 'text/html', body: readFileSync(resolve(root, 'fitness/index.html')),
     }));
     await page.goto(KIT + '/fitness/');
-    await page.locator('button.tab').getByText('Routes', { exact: true }).click();
+    await page.locator('button.tab').getByText('Maps', { exact: true }).click();
   } else {
     await page.goto(KIT + '/?module=/fitness/roof/fitness.js&apps=weather,fitness');
     await page.waitForFunction(() => window.kit?.ready);
     await page.evaluate(() => kit.F.nav.go('/fitness/'));
-    await page.getByRole('tab', { name: 'Routes', exact: true }).click();
+    await page.locator('[data-destination=routes]').click();
   }
   await page.getByRole('group', { name: 'Route planning mode' }).waitFor();
   return { page, errors, state, access };
@@ -216,7 +216,7 @@ for (const standalone of [false, true]) {
     const estimate = page.getByRole('heading', { name: 'Estimated finish', exact: true });
     await estimate.waitFor();
     if (!standalone) {
-      const tabBounds = await page.getByRole('tab', { name: 'Routes', exact: true }).boundingBox();
+      const tabBounds = await page.locator('[data-destination=routes]').boundingBox();
       const estimateBounds = await estimate.boundingBox();
       assert.ok(estimateBounds.y >= tabBounds.y + tabBounds.height, 'the sticky Routes tabs must clear the estimated finish heading');
     }
@@ -250,7 +250,7 @@ for (const standalone of [false, true]) {
     assert.deepEqual(errors, []);
     if (!standalone && process.env.FITNESS_TT_SCREENSHOT) {
       await page.locator('.tt-finish').evaluate(card => {
-        const tabs = document.querySelector('[role=tab][aria-selected=true]');
+        const tabs = document.querySelector('.fx-main-nav [aria-current]');
         const headerBottom = tabs.getBoundingClientRect().bottom;
         card.scrollIntoView({ block: 'start' });
         for (let node = card.parentElement; node; node = node.parentElement) {
@@ -427,11 +427,11 @@ for (const standalone of [false, true]) {
 for(const standalone of [false,true]){
   test("Fitness 4 training, periods and linked ride analysis "+(standalone?"standalone":"under InFlite"),async t=>{
     const {page,errors,state}=await openFitness(t,standalone,true,true);
-    const tab=name=>standalone?page.locator('button.tab').getByText(name,{exact:true}):page.getByRole('tab',{name,exact:true});
+    const tab=name=>standalone?page.locator('button.tab').getByText(name,{exact:true}):page.locator('.fx-main-nav').getByRole('button',{name,exact:true});
     const shot=async label=>{
       if(process.env.FITNESS_4_SHOTS)await page.screenshot({path:resolve(process.env.FITNESS_4_SHOTS,label+(standalone?"-standalone":"-inflite")+".png")});
     };
-    await tab('You').click();
+    await tab('Workout').click();
     const personal = name => page.locator('.fx-personal').getByRole('button',{ name, exact:true });
     await personal('Training').click();
     await page.locator('.t-training:visible').waitFor();
@@ -441,6 +441,7 @@ for(const standalone of [false,true]){
       await page.getByLabel("Previous week").first().click();
     }
     await shot('training');
+    await tab('You').click();
     await personal('Progress').click();
     const periods=page.locator('.f4-periods:visible');
     await periods.getByText("60d").click();
