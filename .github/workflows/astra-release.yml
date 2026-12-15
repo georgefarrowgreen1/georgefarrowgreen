@@ -1,0 +1,32 @@
+name: Attach the tested Astra Mac beta
+on:
+  push:
+    branches: [ci/astra-release-600]
+    paths: [.github/workflows/astra-release.yml]
+permissions: {}
+jobs:
+  upload:
+    if: github.repository == 'georgefarrowgreen1/georgefarrowgreen' && github.ref == 'refs/heads/ci/astra-release-600'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Verify the Mac run and attach the two files to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: astra-mac-v6.0.0-beta.1
+          SOURCE: 56a258278156f87cf466c2cc4b90e61baee7d343
+          BUILD_RUN: '49662729505'
+        run: |
+          set -euo pipefail
+          test "$(gh run view "$BUILD_RUN" --json headSha,conclusion --jq '[.headSha,.conclusion] | join(" ")')" = "$SOURCE success"
+          test "$(gh release view "$TAG" --json targetCommitish,isDraft --jq 'select(.isDraft) | .targetCommitish')" = "$SOURCE"
+          gh run download "$BUILD_RUN" -n Astra-6.0.0-Mac-arm64-development
+          printf '%s  %s\n' '0d590155646f58733ebc02fb22e8a39e410d4ed15fdec0bd797f6612b5dec436' 'Astra-6.0.0-arm64.dmg' > expected
+          cmp expected SHA256SUMS
+          sha256sum -c expected
+          gh release upload "$TAG" Astra-6.0.0-arm64.dmg SHA256SUMS
+          gh release view "$TAG" --json assets --jq '.assets[] | [.name,.size,.state]'
