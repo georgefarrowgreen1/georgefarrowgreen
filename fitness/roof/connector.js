@@ -1,9 +1,9 @@
 // Fitness's connector (One roof stage 2, §4.3, C4, C6): what Fitness shares with InFlite, read without the module.
 // ≤ 4096 bytes raw, no imports (roofcontract). files = fitness.js's static graph + REGISTRY css; lazy = the lazy views'
-// closure less files less NET (map, share, formats, fit, reader: never kept).
+// closure less files less NET (maps, social, 3D world, share, formats, fit, reader: never kept).
 export const CONNECTOR = 1;
 const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
-const ENTRIES = [["Fitness Settings", "", "settings fitness"], ["Your Numbers", "=numbers", "your numbers ftp weight heart rate zones"], ["Garmin, Strava and Apple Health", "=devices", "garmin strava apple health devices"]];
+const ENTRIES = [["Fitness Settings", "", "settings fitness"], ["Your Numbers", "=numbers", "your numbers ftp weight height heart rate zones"], ["Garmin, Strava and Apple Health", "=devices", "garmin strava apple health devices"]];
 export const connector = {
   app: "fitness",
   name: "Fitness",
@@ -26,7 +26,7 @@ export const connector = {
   ],
   lazy: [
     "/fitness/roof/todayview.js", "/fitness/todaycalc.js", "/fitness/today-layout.js", "/fitness/send.js",
-    "/fitness/rhythm2-client.js", "/fitness/roof/rhythm2bridge.js", "/fitness/rhythm2.js", "/fitness/rhythm2-view.js",
+    "/fitness/rhythm2-client.js", "/fitness/ride-recorder.js", "/fitness/rhythm2.js", "/fitness/rhythm2-view.js",
     "/fitness/roof/today-details.js", "/fitness/roof/actsview.js", "/fitness/roof/progview.js", "/fitness/roof/planview.js", "/fitness/roof/fxsettings.js",
     "/fitness/roof/routesview.js", "/fitness/roof/route-files.js", "/fitness/roof/workspace.js", "/fitness/roof/workspace.css",
     "/fitness/routes-live.js", "/fitness/routes-pins.js", "/fitness/routes-pin-map.js", "/fitness/routes-training.js", "/fitness/routes.css", "/fitness/route-plan.js", "/fitness/routes-account.js", "/fitness/routes-geometry.js",

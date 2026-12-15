@@ -84,7 +84,7 @@ export function adopt(d) {
   const ok = (o) => o && typeof o === "object" && !Array.isArray(o), was = numbers();
   raw = ok(d) ? d : null;
   const kept = ok(d?.profile) ? d.profile : null;
-  S.profile = { ...START, ...(kept || {}), set: kept ? (Array.isArray(kept.set) ? kept.set : Object.keys(START).filter((k) => k in kept)) : [] };
+  S.profile = { ...START, ...(kept || {}), set: kept ? (Array.isArray(kept.set) ? kept.set : Object.keys(START).concat("heightCm").filter((k) => k in kept)) : [] };
   S.chosen = ok(d?.plan) && PLANS.some((p) => p.id === d.plan.id) && Number.isFinite(d.plan.start) ? d.plan : null;
   S.rhythm = ok(d?.rhythm) && Array.isArray(d.rhythm.days) ? d.rhythm : null;
   S.swaps = ok(d?.swaps) ? d.swaps : {}; S.feel = ok(d?.feel) ? d.feel : {};
@@ -137,7 +137,7 @@ export function saveSettings(patch = {}) {
   const base = saved(), keys = [];
   const prefs = patch.prefs && typeof patch.prefs === "object" ? patch.prefs : null, prof = patch.profile && typeof patch.profile === "object" ? patch.profile : null;
   const next = { ...base, prefs: { ...base.prefs, ...(prefs || {}) } };
-  if (prof) next.profile = { ...base.profile, ...prof, set: [...new Set([...(base.profile?.set || []), ...Object.keys(prof).filter((k) => k in START)])] };
+  if (prof) next.profile = { ...base.profile, ...prof, set: [...new Set([...(base.profile?.set || []), ...Object.keys(prof).filter((k) => k in START || k === "heightCm")])] };
   for (const [k, v] of Object.entries(patch)) if (k !== "prefs" && k !== "profile") next[k] = v;
   const ver = S.ver;
   adopt(next);
@@ -207,7 +207,12 @@ export const wkById = (id) => coach.workout(id) || S.mine.find((w) => w.id === i
 // ---- Rhythm (app.js 991-1038) ----
 export const rhythmOn = () => !!S.rhythm && !S.chosen;
 const rhFrom = () => [S.wx, S.garmin, S.health];
-export const coach=A.createCoach({owner:()=>S.me?.id,create:()=>Q.fw.lazy((q)=>import("./rhythm2bridge.js"+(q||""))).then(m=>m.makeCoach())});
+export const coach=A.createCoach({owner:()=>S.me?.id,create:makeCoach});
+async function makeCoach(){
+ const fw=fwOf();
+ const {createCoach,trainingAPI}=await fw.lazy((q)=>import("../rhythm2-client.js"+(q||"")));
+ return createCoach({owner:()=>S.me?.id,api:trainingAPI(A.trainingCall),importEngine:()=>fw.lazy((q)=>import('../rhythm2.js'+(q||''))),change:()=>{changed();redraw('plan');todayRefresh();},hold:on=>hold('rhythm2',on),onRecorded:(day,was,id)=>{if(S.swaps[day]===was){S.swaps[day]=id;keep('swaps');}},inputs:()=>({prefs:S.rhythm||R.DEFAULTS,acts:S.own.map(a=>({...a,sum:sumOf(a)})),feel:S.feel,swaps:S.swaps,today:TODAY,ftp:P().ftp,well:wellByDay(),resolveWorkout:id=>S.mine.find(w=>w.id===id)||R.workoutOf(id),paces:{run:runSpeed(),swim:swimSpeed()}})});
+}
 
 let rhCache = null;
 export function rh() {
@@ -629,9 +634,10 @@ export async function upload(got, btn, then = null) {
         meta = { id: `i${a.start}`, start: a.start, sport: a.sport, indoor: a.indoor, name: a.name, device: a.device, file: k.name, type: k.type, sum };
         const gz = await A.gzip(k.bytes);
         if (!still(t)) return;
-        const r = await A.upload(meta, k.name, gz);
+        const r = await A.upload(meta, k.name, gz, got.owner);
         if (!still(t)) return;
         if (r.already) continue;
+        if (got.owner && r.kept !== true) throw Error("Couldn’t confirm the ride was saved.");
       } catch (e) {
         if (!still(t)) return;
         if (e.status === 401) return signedOutHere();

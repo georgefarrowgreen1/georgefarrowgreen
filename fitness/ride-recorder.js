@@ -1,0 +1,1110 @@
+// Shared by the Workout page in Fitness and in InFlite. No device access on import.
+import { h, icon } from "./ui.js";
+import { flatten, WORKOUTS } from "./workouts.js";
+
+const clamp = (x,min,max) => Math.min(max,Math.max(min,x));
+const sensorNames = { heart:"Heart rate", power:"Power meter", cadence:"Speed & cadence", trainer:"Smart trainer" };
+const services = { heart:[0x180d,0x2a37], power:[0x1818,0x2a63], cadence:[0x1816,0x2a5b], trainer:[0x1826,0x2ad2] };
+
+// Bluetooth SIG Heart Rate, Cycling Power, Cycling Speed and Cadence, and
+// FTMS Indoor Bike Data. Fields are little-endian and the presence flags
+// determine the offsets. Ignore a truncated notification as a whole.
+export function decodeSensor(kind, v) {
+  if (!v?.byteLength) return null;
+  try {
+    if (kind === "heart") {
+      const flags=v.getUint8(0);
+      if ((flags & 6) === 4) return {};
+      return {hr:flags & 1 ? v.getUint16(1,true) : v.getUint8(1)};
+    }
+    const out={}, flags=kind==="cadence"?v.getUint8(0):v.getUint16(0,true);
+    if (kind==="trainer") {
+      let pos=2;
+      const read = signed => {
+        const n=signed?v.getInt16(pos,true):v.getUint16(pos,true);
+        pos+=2;
+        return n;
+      };
+      if (!(flags&1)) out.spd=read()/360;
+      if (flags&2) pos+=2;
+      if (flags&4) out.cad=read()/2;
+      if (flags&8) pos+=2;
+      if (flags&16) pos+=3;
+      if (flags&32) out.resistance=read(true)/10;
+      if (flags&64) out.pwr=Math.max(0,read(true));
+      if (flags&128) pos+=2;
+      if (flags&256) pos+=5;
+      if (flags&512) out.hr=v.getUint8(pos);
+      return out;
+    }
+    const power=kind==="power";
+    let pos=1;
+    if (power) {
+      out.pwr=Math.max(0,v.getInt16(2,true));
+      pos=4+(flags&1?1:0)+(flags&4?2:0);
+    }
+    if (flags & (power?16:1)) {
+      out.wheel=[v.getUint32(pos,true),v.getUint16(pos+4,true),power?2048:1024];
+      pos+=6;
+    }
+    if (flags & (power?32:2)) out.crank=[v.getUint16(pos,true),v.getUint16(pos+2,true),1024];
+    return out;
+  } catch (e) {
+    if (e instanceof RangeError) return null;
+    throw e;
+  }
+}
+
+export function revRate(before, after, wheel=false) {
+  if (!before || !after) return null;
+  const dt=(after[1]-before[1]) & 65535;
+  const turns=wheel?(after[0]-before[0])>>>0:(after[0]-before[0])&65535;
+  return dt && turns ? turns * after[2] / dt : null;
+}
+
+export function trainerCommand(mode, value, range) {
+  if (!range || !Number.isFinite(value)) throw Error("Choose a valid trainer target.");
+  // FTMS Set Indoor Bike Simulation Parameters. Signed hundredths of a percent,
+  // still air, Crr .0045 and wind resistance .34. Never combined with ERG.
+  if (mode==="terrain") {
+    const grade=Math.round(clamp(value,-8,10)*10)*10;
+    return {target:grade/100,bytes:new Uint8Array([0x11,0,0,grade&255,(grade>>8)&255,45,34])};
+  }
+  const {min,max,step}=range;
+  if (!["level","erg"].includes(mode) || ![min,max,step].every(Number.isFinite) || step<=0 || min>=max)
+    throw Error("Invalid trainer settings.");
+  const units=mode==="erg"?1:10;
+  const n=min+clamp(Math.round((value*units-min)/step),0,Math.floor((max-min)/step))*step;
+  return { target:n/units, bytes:new Uint8Array([mode==="erg"?5:4,n&255,(n>>8)&255]) };
+}
+
+// Only one control point procedure may be pending. A successful write is
+// not an acknowledgement. Wait for the matching Result Code indication.
+export class Trainer {
+  constructor(point, ranges, lost) {
+    this.point=point;
+    this.ranges=ranges;
+    this.lost=lost;
+    this.session=0;
+    this.queue=Promise.resolve();
+    this.response=e=>{
+      const v=e.target.value;
+      if (v.byteLength<3 || v.getUint8(0)!==0x80 || v.getUint8(1)!==this.pending?.op) return;
+      this.pending.finish(v.getUint8(2));
+    };
+    point.addEventListener("characteristicvaluechanged",this.response);
+  }
+  call(bytes) {
+    return new Promise((resolve,reject)=>{
+      const finish=code=>{
+        if (this.pending?.finish!==finish) return;
+        clearTimeout(timeout);
+        this.pending=null;
+        if (code===1) resolve();
+        else reject(Error(code===5?"Trainer control is held by another app.":code===0?"Trainer did not respond.":"The trainer refused the command."));
+      };
+      const timeout=setTimeout(()=>finish(0),4000);
+      this.pending={op:bytes[0],finish};
+      const write=this.point.writeValueWithResponse || this.point.writeValue;
+      try { Promise.resolve(write.call(this.point,new Uint8Array(bytes))).catch(()=>finish(0)); }
+      catch { finish(0); }
+    });
+  }
+  begin() {
+    const id=++this.session;
+    this.active=false;
+    this.target=null;
+    this.queue=this.queue.then(async()=>{
+      if (id!==this.session) return;
+      await this.call([0]); // Request control
+      if (id!==this.session) return;
+      this.owned=true;
+      await this.call([7]); // Start / Resume
+      if (id===this.session) this.active=true;
+    }).catch(e=>this.fail(id,e));
+    return this.queue;
+  }
+  set(mode,value) {
+    if (!this.active) return;
+    const id=this.session, cmd=trainerCommand(mode,value,this.ranges[mode]);
+    this.want=cmd;
+    if (this.updating) return;
+    this.updating=true;
+    this.queue=this.queue.then(async()=>{
+      while (this.want && id===this.session && this.active) {
+        const next=this.want;
+        this.want=null;
+        if (this.target===next.target && this.op===next.bytes[0]) continue;
+        await this.call(next.bytes);
+        if (id===this.session) {
+          this.target=next.target;
+          this.op=next.bytes[0];
+        }
+      }
+    }).catch(e=>this.fail(id,e)).finally(()=>{this.updating=false;});
+    return this.queue;
+  }
+  fail(id,e) {
+    if (id!==this.session) return;
+    this.stop();
+    this.lost(e.message);
+  }
+  stop(pause=false) {
+    ++this.session;
+    this.active=false;
+    this.want=null;
+    this.target=null;
+    this.queue=this.queue.then(async()=>{
+      if (!this.owned) return;
+      try { await this.call([8,pause?2:1]); }
+      catch { this.lost("Check the trainer. Stop it manually if needed."); }
+      if (!pause) this.owned=false;
+    });
+    return this.queue;
+  }
+  disconnect() {
+    ++this.session;
+    this.active=this.owned=false;
+    this.pending?.finish(0);
+    this.point.removeEventListener("characteristicvaluechanged",this.response);
+  }
+}
+
+async function controlFor(service,lost) {
+  const features=await (await service.getCharacteristic(0x2acc)).readValue();
+  const flags=features.getUint32(4,true), ranges={};
+  for(const [mode,flag,uuid] of [["erg",8,0x2ad8],["level",4,0x2ad6]]) {
+    if (!(flags&flag)) continue;
+    try {
+      const v=await (await service.getCharacteristic(uuid)).readValue();
+      const min=v.getInt16(0,true), max=v.getInt16(2,true), step=v.getUint16(4,true);
+      if (min<max && step && step<=max-min && (mode!=="erg" || (min>=0 && min<2000))) ranges[mode]={min,max,step};
+    } catch { /* Measurement-only trainers can omit either target range. */ }
+  }
+  if (flags & (1<<13)) ranges.terrain=true;
+  if (!Object.keys(ranges).length) return null;
+  const point=await service.getCharacteristic(0x2ad9);
+  await point.startNotifications();
+  return new Trainer(point,ranges,lost);
+}
+
+export class Sensors {
+  devices=new Map();
+  pending=new Set();
+  disposed=false;
+  async pair(kind,changed,lost) {
+    if (this.disposed || this.pending.has(kind) || this.devices.has(kind)) return;
+    this.pending.add(kind);
+    const [serviceID,measurement]=services[kind];
+    let device, item;
+    try {
+      device=await navigator.bluetooth.requestDevice({filters:[{services:[serviceID]}]});
+      if (this.disposed) return;
+      const server=await device.gatt.connect();
+      const service=await server.getPrimaryService(serviceID);
+      const ch=await service.getCharacteristic(measurement);
+      const control=kind==="trainer"?await controlFor(service,lost).catch(()=>null):null;
+      item={ch,device,control,values:{}};
+      item.read=e=>this.read(item,kind,e.target.value,performance.now());
+      item.gone=()=>{
+        if (this.devices.get(kind)!==item) return;
+        this.remove(kind);
+        if (kind==="trainer") lost("Trainer disconnected. Check resistance before resuming.");
+        else changed(kind+" disconnected");
+      };
+      if (this.disposed || !device.gatt.connected) throw Error("Device disconnected.");
+      this.devices.set(kind,item);
+      device.addEventListener("gattserverdisconnected",item.gone);
+      ch.addEventListener("characteristicvaluechanged",item.read);
+      await ch.startNotifications();
+    } catch (err) {
+      if (item) {
+        if (this.devices.get(kind)===item) this.remove(kind);
+        else item.control?.disconnect();
+      }
+      if (device && ![...this.devices.values()].some(i=>i.device===device)) device.gatt?.disconnect();
+      throw err;
+    } finally { this.pending.delete(kind); }
+  }
+  read(item,kind,value,now) {
+    const packet=decodeSensor(kind,value);
+    if (!packet) return;
+    item.received=now;
+    if (kind==="heart" && !packet.hr) delete item.values.hr;
+    for (const key of ["wheel","crank"]) {
+      const raw=packet[key];
+      if (!raw) continue;
+      const rpm=revRate(item[key],raw,key==="wheel");
+      if (rpm) {
+        if (key==="crank") packet.cad=60*rpm;
+        else packet.rps=rpm;
+      }
+      item[key]=raw;
+    }
+    for (const [key,max] of Object.entries({hr:250,cad:250,pwr:4000,spd:45,rps:24})) {
+      const n=packet[key];
+      if (Number.isFinite(n) && n>=0 && n<=max && (key!=="hr" || n>0)) item.values[key]={n,now};
+    }
+  }
+  metrics(now,wheelMM) {
+    const get=(key,...sources)=>{
+      for(const role of sources) {
+        const val=this.devices.get(role)?.values[key];
+        if (val && now-val.now<4000) return val.n;
+      }
+      return null;
+    };
+    const rps=get("rps","cadence","power");
+    return {
+      hr:get("hr","heart","trainer"),pwr:get("pwr","power","trainer"),
+      cad:get("cad","cadence","power","trainer"),
+      spd:rps==null?get("spd","trainer"):rps*wheelMM/1000
+    };
+  }
+  remove(kind) {
+    const item=this.devices.get(kind);
+    if (!item) return;
+    this.devices.delete(kind);
+    item.control?.disconnect();
+    item.ch.removeEventListener("characteristicvaluechanged",item.read);
+    if ([...this.devices.values()].some(i=>i.device===item.device)) item.ch.stopNotifications?.().catch(()=>{});
+    item.device.removeEventListener("gattserverdisconnected",item.gone);
+    if (![...this.devices.values()].some(i=>i.device===item.device)) item.device.gatt?.disconnect();
+  }
+  close() {
+    this.disposed=true;
+    for (const key of this.devices.keys()) this.remove(key);
+  }
+}
+
+
+// A short interval set can be built at the start without changing the training plan.
+export function quickIntervals({count,work,recovery,intensity,easy}) {
+  const steps=[];
+  for (let i=1;i<=count;i++) {
+    const step=(name,secs,pct)=>({name:`${name} · ${i}/${count}`,secs,from:pct/100,to:pct/100});
+    steps.push(step("Work",work,intensity),step("Recovery",recovery,easy));
+  }
+  return steps;
+}
+
+export function intervalAt(steps, seconds, ftp, scale=100) {
+  let t=0;
+  for (const [index,step] of steps.entries()) {
+    if (seconds<t+step.secs) {
+      const progress=(seconds-t)/step.secs;
+      const fraction=(step.from+(step.to-step.from)*progress)*scale/100;
+      return {index,name:step.name||"Interval "+(index+1),fraction,
+        watts:ftp?Math.round(ftp*fraction):null,left:Math.ceil(t+step.secs-seconds),progress};
+    }
+    t+=step.secs;
+  }
+  return null;
+}
+const columns=["t","dist","lat","lon","ele","spd","cad","pwr","hr"];
+export function newRide(indoor, start) {
+  return {indoor,start,s:Object.fromEntries(columns.map(k=>[k,[]])),laps:[],distance:0};
+}
+export function appendSample(ride,sec,values) {
+  const {s}=ride;
+  if (sec<=s.t.at(-1)) return;
+  for (const key of columns) {
+    const n=key==="t"?sec:key==="dist"?ride.distance:values[key];
+    s[key].push(Number.isFinite(n)?n:null);
+  }
+}
+export function markLap(ride) {
+  const end=ride.s.t.at(-1)||0, prev=ride.laps.at(-1);
+  const start=prev?prev.start+prev.secs:0;
+  if (end<=start) return;
+  const distance=ride.laps.reduce((n,l)=>n+l.dist,0);
+  ride.laps.push({start,secs:end-start,dist:Math.max(0,ride.distance-distance)});
+}
+export function asActivity(ride,name) {
+  const s={...ride.s};
+  if (s.t.length<2) throw Error("Record at least one second before saving.");
+  for(const k of columns) if (!s[k].some(Number.isFinite)) s[k]=null;
+  const a={...ride,laps:ride.laps.slice()};
+  markLap(a);
+  return {sport:"ride",indoor:ride.indoor,start:ride.start,name:name.trim()||"Ride",virtual:!!ride.world,device:ride.world?"InFlite · Lago Alba":"InFlite Fitness",
+    raw:{type:"recording",name:"Ride-"+ride.start+".fit"},laps:a.laps,s};
+}
+
+// Reject implausible jumps and stationary drift. Never join the ends of a
+// paused section or a long gap in reception when calculating distance.
+export function gpsStep(previous, position) {
+  const {latitude:lat,longitude:lon,accuracy,altitude,speed}=position.coords;
+  const time=position.timestamp;
+  if (![lat,lon,time,accuracy].every(Number.isFinite) || Math.abs(lat)>90 || Math.abs(lon)>180 ||
+      accuracy<0 || accuracy>40 || (previous && time<=previous.time)) return null;
+  const fix={lat,lon,time,accuracy,ele:Number.isFinite(altitude)?altitude:null};
+  const measured=speed>=0 && speed<45 && Number.isFinite(speed)?speed:null;
+  const dt=previous?(time-previous.time)/1000:0;
+  if (!previous || dt>12) return {fix,distance:0,spd:measured};
+  const rad=Math.PI/180;
+  const d=12742000*Math.asin(Math.min(1,Math.sqrt(Math.sin((lat-previous.lat)*rad/2)**2+
+    Math.cos(previous.lat*rad)*Math.cos(lat*rad)*Math.sin((lon-previous.lon)*rad/2)**2)));
+  if (d/dt>45) return null;
+  const noise=Math.min(10,Math.max(2,(accuracy+previous.accuracy)*0.4));
+  if (measured!=null && measured<0.6) return {fix,distance:0,spd:0};
+  if (d<noise && !measured) return {fix:previous,distance:0,spd:0};
+  return {fix,distance:d,spd:measured??d/dt};
+}
+
+const secondsText=sec=>{
+  const n=Math.floor(sec), h=Math.floor(n/3600);
+  return (h?h+":":"")+[Math.floor(n/60)%60,n%60].map(x=>String(x).padStart(2,"0")).join(":");
+};
+const label=(text,input)=>h("label.rr-field",{},h("span",{text}),input);
+const button=(text,click,cls="")=>h("button"+cls,{type:"button",onclick:click},text);
+const select=(choices,value,change)=>{
+  const el=h("select",{onchange:()=>change(el.value)},choices.map(([k,v])=>h("option",{value:k,text:v})));
+  el.value=value;
+  return el;
+};
+const message=e=>e?.message||"Try again.";
+const reading=(n,digits=0)=>Number.isFinite(n)?n.toFixed(digits):"—";
+
+// Hold the draft while its editor is open. Releasing the dialog also releases the lock.
+export async function openRecorder(opts) {
+  if (!navigator.locks?.request) return startRecorder(opts);
+  return new Promise((resolve,reject)=>{
+    navigator.locks.request("fitness:ride:"+opts.owner,{ifAvailable:true},async lock=>{
+      if (!lock) {
+        if (opts.current()) opts.toast("A ride is open in another tab.");
+        return resolve();
+      }
+      let release;
+      const closed=new Promise(done=>{release=done;});
+      const handle=await startRecorder({...opts,done:()=>{release();opts.done();}});
+      resolve(handle);
+      if (handle) await closed;
+    }).catch(reject);
+  });
+}
+
+// A local breadcrumb trace keeps GPS coordinates off third-party map services.
+function routeTrace(s) {
+  const points=[], stride=Math.max(1,Math.floor(s.t.length/500));
+  let last,segment=0;
+  for (let i=0;i<s.t.length;i+=stride) {
+    const x=s.lon[i],y=s.lat[i];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {last=null;segment++;continue;}
+    if (last && Math.abs(x-last.x)>180) segment++;
+    last={x,y,segment};
+    points.push(last);
+  }
+  if (points.length<2) return null;
+  const vertical=points.map(p=>p.y), horizontal=points.map(p=>p.x);
+  const left=Math.min(...horizontal),right=Math.max(...horizontal),bottom=Math.min(...vertical),top=Math.max(...vertical);
+  const cos=Math.cos((bottom+top)*Math.PI/360);
+  const scale=Math.min(292/((right-left)*cos),98/(top-bottom));
+  if (!Number.isFinite(scale)) return null;
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 320 120");
+  svg.setAttribute("role","img");
+  svg.setAttribute("aria-label","Recorded GPS path");
+  const line=document.createElementNS(svg.namespaceURI,"path");
+  let pos;
+  line.setAttribute("d",points.map(({x,y,segment},i)=>{
+    pos=[160+(x-(left+right)/2)*cos*scale,60-(y-(bottom+top)/2)*scale].map(n=>n.toFixed(1));
+    return (points[i-1]?.segment===segment?"L":"M")+pos.join(" ");
+  }).join(""));
+  line.setAttribute("fill","none");
+  line.setAttribute("stroke","currentColor");
+  line.setAttribute("stroke-linejoin","round");
+  line.setAttribute("stroke-width","2.5");
+  const dot=document.createElementNS(svg.namespaceURI,"circle");
+  dot.setAttribute("cx",pos[0]);dot.setAttribute("cy",pos[1]);
+  dot.setAttribute("r","4");dot.setAttribute("fill","currentColor");
+  svg.append(line,dot);
+  return svg;
+}
+
+async function startRecorder(opts) {
+  const {owner,current,storage,metric}=opts;
+  // Array keys are distinct from both account snapshots and the activity file LRU.
+  const key=["ride-in-progress",owner];
+  let restored,storeOK=true;
+  try { restored=await storage.get(key); } catch { storeOK=false; }
+  if (!current()) return;
+  const sensors=new Sensors(), scope=new AbortController(), signal=scope.signal;
+  const modal=h("dialog.rr",{ "aria-labelledby":"rr-title" });
+  const bar=h("header.rr-bar"), main=h("div.rr-body"), foot=h("footer.rr-foot");
+  const status=h("p.rr-note",{role:"status",hidden:true});
+  modal.append(bar,main,status,foot);
+  document.body.append(modal);
+  const unit=metric?"km":"mi", unitSize=metric?1000:1609.344;
+  let ride=restored?.ride||null, indoor=ride?.indoor??false, phase=ride?"paused":"setup";
+  let workout=restored?.workout||"", steps=restored?.steps||[], ftp=restored?.ftp??opts.ftp;
+  const quick={count:5,work:60,recovery:120,intensity:105,easy:50};
+  let control="free", manualWatts=120, level=1, scale=restored?.scale||100, wheelMM=restored?.wheelMM||2105;
+  let name=restored?.name||"", elapsed=ride?.s.t.at(-1)||0, base=0, since=0;
+  let lastTick=0, nextBackup=0, gps, lastFix, fixes, gpsError, wake, closing=false, savePending=false;
+  let timer, trace, intervalIndex=-1, metrics, liveTitle, liveDetail, leftLabel, progress, meter, mapLine;
+  let lastBackup=Promise.resolve();
+  let world=null,loadingWorld=false,updateWorld=null,terrainScale=50;
+  const motionDevice=()=>["power","trainer","cadence"].some(kind=>sensors.devices.has(kind));
+  async function enableWorld(){
+    loadingWorld=true;
+    try {
+      const {createWorld}=await opts.loadWorld();
+      if (live() && indoor && (!ride || ride.world))
+        world=createWorld({owner,metric,profile:opts.profile,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored});
+    } catch (e) {
+      if (live()) warn("Couldn’t load Lago Alba. Reconnect to the internet and try again.");
+    } finally { loadingWorld=false; }
+  }
+  function worldToggle(){
+    const button3d=button([icon("ride",22),h("span",{},h("b",{},"Lago Alba"),h("small",{},"3D world · Solo or with friends")),
+      h("strong",{},loadingWorld?"Loading…":world?"On":"Ride in 3D")],async()=>{
+      if(loadingWorld)return;
+      if(world) {
+        world.stop();world=null;
+        if(control==="terrain")control="free";
+      } else {
+        const task=enableWorld();draw();await task;
+      }
+      if(live() && phase==="setup")draw();
+    },".rr-alpine");
+    button3d.disabled=loadingWorld;
+    button3d.setAttribute("aria-pressed",String(!!world));
+    return button3d;
+  }
+  const live=()=>!signal.aborted && current();
+  const trainer=()=>sensors.devices.get("trainer")?.control;
+  const selected=()=>intervalAt(steps,elapsed,ftp,scale);
+  const distance=()=>ride.distance/unitSize;
+  const plans=[opts.planned,...(opts.mine||[]),...WORKOUTS].filter(w=>w?.sport==="ride" && w.steps?.length);
+  const choices=[...new Map(plans.slice().reverse().map(w=>[w.id,w])).values()].reverse();
+  const warn=text=>{
+    status.hidden=!text;
+    status.textContent=text||"";
+  };
+  function backup() {
+    if (!ride || !live()) return;
+    const snapshot={ride,workout,steps,scale,ftp,wheelMM,name};
+    lastBackup=storage.put(key,snapshot).catch(()=>{
+      storeOK=false;
+      if (live()) warn("Keep Fitness open. This browser couldn’t save a recovery copy.");
+    });
+  }
+  async function lockScreen() {
+    if (wake || !navigator.wakeLock || document.hidden || phase!=="recording") return;
+    try {
+      const lock=await navigator.wakeLock.request("screen");
+      if (!live() || phase!=="recording" || wake) return void lock.release().catch(()=>{});
+      wake=lock;
+      lock.addEventListener("release",()=>{if (wake===lock) wake=null;},{once:true});
+    } catch { /* Some devices restrict wake locks when the battery is low. */ }
+  }
+  function release() {
+    wake?.release().catch(()=>{});
+    wake=null;
+    if (gps!=null) navigator.geolocation.clearWatch(gps);
+    gps=lastFix=fixes=undefined;
+  }
+  function location() {
+    if (indoor || gps!=null) return;
+    if (!navigator.geolocation) { gpsError="GPS unavailable";return; }
+    gpsError="";
+    try {
+      gps=navigator.geolocation.watchPosition(pos=>{
+        if (!live() || phase!=="recording" || indoor || Date.now()-pos.timestamp>12000) return;
+        const point=gpsStep(lastFix,pos);
+        if (!point) return;
+        lastFix=point.fix;
+        fixes={...point.fix,spd:point.spd,now:performance.now()};
+        ride.distance+=point.distance;
+        gpsError="";
+      },e=>{
+        if(!live() || phase!=="recording")return;
+        lastFix=fixes=undefined;
+        gpsError=e.code===1?"Location blocked":"Searching for GPS";
+      },{enableHighAccuracy:true,maximumAge:0,timeout:12000});
+    } catch { gpsError="GPS unavailable"; }
+  }
+  function snapshot(now) {
+    const values=sensors.metrics(now,wheelMM);
+    if (!indoor && fixes && now-fixes.now<6000) {
+      for (const k of ["lat","lon","ele"]) values[k]=fixes[k];
+      values.spd??=fixes.spd;
+    }
+    return values;
+  }
+  function trainerLost(reason) {
+    if (!live()) return;
+    const wasControlled=control!=="free";
+    control="free";
+    if (phase==="recording" && wasControlled) pause();
+    warn(reason);
+    if (phase==="setup" || phase==="paused") draw();
+  }
+  function adjust() {
+    const target=selected(), t=trainer();
+    if (phase!=="recording" || !t?.active || control==="free") return;
+    if (steps.length && !target) {
+      control="free";
+      t.stop();
+      warn("Workout complete. Trainer control is off.");
+      draw();
+      return;
+    }
+    if (control==="terrain") t.set("terrain",world.grade()*terrainScale);
+    else if (control==="erg") t.set("erg",target?.watts??manualWatts);
+    else t.set("level",level*(target?.fraction??1));
+  }
+  function tick() {
+    if (!live()) return destroy();
+    if (phase==="recording") {
+      const now=performance.now(), gap=(now-lastTick)/1000;
+      const lastData=sensors.devices.get("trainer")?.received;
+      if (control!=="free" && now-Math.max(since,lastData??0)>10000) {
+        pause(true);
+        warn("Trainer data stopped. Check the connection before resuming.");
+        return;
+      }
+      if ((gap>10 && control!=="free") || (world && gap>5)) {
+        pause(true);
+        warn("Recording paused after an interruption. Check your setup before resuming.");
+        return;
+      }
+      elapsed=base+(now-since)/1000;
+      const sec=Math.floor(elapsed), values=snapshot(now);
+      // A wheel sensor can also provide distance where location permission is unavailable.
+      if (world) ride.distance+=world.step(gap,values);
+      else if ((indoor || gpsError==="Location blocked" || gpsError==="GPS unavailable") && gap<=4 && values.spd!=null)
+        ride.distance+=values.spd*gap;
+      lastTick=now;
+      const sampleDue=ride.s.t.at(-1)!==sec;
+      if (sampleDue) appendSample(ride,sec,values);
+      const index=selected()?.index??-1;
+      if (index!==intervalIndex) {
+        if (intervalIndex>=0) markLap(ride);
+        intervalIndex=index;
+      }
+      if (sampleDue) {
+        adjust();
+        if (sec>=nextBackup) {backup();nextBackup=sec+10;}
+      }
+      if (elapsed>=86400) { pause(true);warn("24 hours recorded. Finish and save this ride.");return; }
+    }
+    if (phase==="recording" || phase==="paused") renderLive();
+  }
+  function start() {
+    if (!live() || savePending || (phase!=="setup" && phase!=="paused")) return;
+    if (loadingWorld || (world && !world.valid())) return;
+    if (ride?.world && !world) return warn("Reopen this ride online to resume in 3D, or finish it here.");
+    if (document.hidden && (world || control!=="free")) return warn("Keep Fitness on screen for trainer control.");
+    if (sensors.pending.size) return;
+    if (steps.reduce((n,s)=>n+s.secs,0)>86400) return warn("Choose a workout under 24 hours.");
+    if (steps.length && control==="erg" && !ftp) return warn("Set your FTP to use workout targets.");
+    if (control!=="free" && (!trainer() || !trainer().ranges[control])) return warn("Pair a controllable trainer first.");
+    if (elapsed>=86400) return;
+    warn(storeOK?"":"Keep Fitness open. Ride recovery is unavailable.");
+    if (!ride) {
+      ride=newRide(indoor,Date.now());
+      name=workout===":intervals"?"Intervals":workout?choices.find(w=>w.id===workout)?.name||"Workout":indoor?"Indoor ride":"Outdoor ride";
+    }
+    if(world) {
+      const fresh=!ride.world;
+      world.start(ride,motionDevice());
+      if(fresh)name="Lago Alba · "+world.name+(workout?" · "+name:"");
+    }
+    phase="recording";
+    base=elapsed;
+    since=lastTick=performance.now();
+    location();
+    lockScreen();
+    draw();
+    tick();
+    if (control!=="free" && phase==="recording") {
+      const t=trainer();
+      t.begin().then(()=>{if(live() && phase==="recording" && trainer()===t)adjust();});
+    }
+  }
+  function pause(interrupted=false) {
+    if (phase!=="recording") return;
+    if (!interrupted) tick();
+    if (phase!=="recording") return;
+    phase="paused";
+    world?.stop();updateWorld=null;
+    // Keep the final distance consistent with the review and the file between one-second ticks.
+    if (ride.s.t.length>1) ride.s.dist[ride.s.t.length-1]=ride.distance;
+    if (control!=="free") trainer()?.stop(true);
+    release();
+    backup();
+    draw();
+  }
+
+
+  function changePlan(id) {
+    workout=id;
+    if (id && control==="terrain") control="free";
+    const w=choices.find(w=>w.id===id);
+    steps=id===":intervals"?quickIntervals(quick):w?flatten(w).filter(s=>Number.isFinite(s.secs) && s.secs>0 && Number.isFinite(s.from) && Number.isFinite(s.to)):[];
+    if (w?.targetFtp) ftp=w.targetFtp;
+    else ftp=opts.ftp;
+    scale=100;
+    draw();
+  }
+  function quickSettings() {
+    const settings=h("div.rr-quick");
+    for(const [k,title,min,max] of [["count","Repeats",1,40],["work","Work (s)",5,1800],
+      ["recovery","Recovery (s)",5,1800],["intensity","Work (% FTP)",20,200],["easy","Recovery (% FTP)",20,100]]) {
+      settings.append(numberField(title,quick[k],min,max,n=>{
+        quick[k]=n;
+        steps=quickIntervals(quick);
+        updatePreview();
+      }));
+    }
+    return settings;
+  }
+  function updatePreview(updateControl=true) {
+    const settings=main.querySelector(".rr-control");
+    if (settings && updateControl) settings.replaceWith(controlSettings());
+    const preview=main.querySelector(".rr-preview");
+    if (!preview) return;
+    const duration=secondsText(steps.reduce((n,s)=>n+s.secs,0));
+    preview.replaceChildren(graph(),h("small",{text:duration+" · "+steps.length+" intervals"}));
+  }
+  function graph(index=-1) {
+    if (!steps.length) return null;
+    const ceiling=Math.max(1.2,...steps.map(s=>Math.max(s.from,s.to)));
+    const total=steps.reduce((sum,s)=>sum+s.secs,0);
+    const chart=h("div.rr-profile",{"aria-label":"Workout profile · "+secondsText(total),role:"img"});
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 500 48");
+    svg.setAttribute("preserveAspectRatio","none");
+    let x=0;
+    steps.forEach((s,i)=>{
+      const right=x+500*s.secs/total;
+      const path=document.createElementNS(svg.namespaceURI,"path");
+      const y=v=>48-46*clamp(v/ceiling,0,1);
+      path.setAttribute("d",`M${x} 48V${y(s.from)}L${right} ${y(s.to)}V48Z`);
+      path.setAttribute("fill",i===index?"var(--rr-hot)":s.from>=0.9?"#ff8958":s.from>=0.72?"#40b6a8":"#6197dc");
+      if (index>i) path.setAttribute("opacity","0.4");
+      svg.append(path);
+      x=right;
+    });
+    chart.append(svg);
+    return chart;
+  }
+  async function pair(kind) {
+    if (!live() || savePending || sensors.pending.size) return;
+    warn("");
+    if (sensors.devices.has(kind)) {
+      if (kind==="trainer") {
+        control="free";
+        await trainer()?.stop();
+      }
+      sensors.remove(kind);
+    } else {
+      try {
+        const pairing=sensors.pair(kind,()=>{
+          if (!live()) return;
+          warn(sensorNames[kind]+" disconnected. Pair again when ready.");
+          if (phase!=="recording") draw();
+        },trainerLost);
+        draw();
+        await pairing;
+        if (!live()) return;
+        if (kind==="trainer") {
+          const t=trainer();
+          if (!t) warn("Connected for ride data only. This trainer didn’t offer FTMS control.");
+          if (t?.ranges.level) {
+            const {min,max}=t.ranges.level;
+            level=(min+Math.round((max-min)*0.2))/10;
+          }
+        }
+      } catch (e) {
+        if (!live()) return;
+        if (e.name!=="NotFoundError") warn("Couldn’t pair. Wake the sensor, close other training apps and try again.");
+      }
+    }
+    if (live()) draw();
+  }
+  function devices() {
+    const section=h("section.rr-panel",{},h("h3",{text:"Sensors"}));
+    if (!navigator.bluetooth?.requestDevice) {
+      section.append(h("p",{text:"Bluetooth pairing needs a compatible browser, such as Chrome on Android or desktop. You can still record here."}));
+      return section;
+    }
+    for (const kind of indoor?["trainer","power","heart","cadence"]:["power","heart","cadence"]) {
+      const item=sensors.devices.get(kind);
+      const btn=button([h("span",{},sensorNames[kind],item && h("small",{text:item.device.name||"Connected"})),
+        h("b",{text:item?"Disconnect":sensors.pending.has(kind)?"Pairing…":"Pair"})],()=>pair(kind),".rr-sensor");
+      btn.disabled=!!sensors.pending.size;
+      btn.dataset.sensor=kind;
+      section.append(btn);
+    }
+    if (sensors.devices.has("cadence") || sensors.devices.has("power")) {
+      section.append(h("details",{},h("summary",{},"Wheel size"),
+        numberField("Circumference (mm)",wheelMM,500,3000,n=>wheelMM=n)));
+    }
+    section.append(h("small",{text:"ANT+ sensors need a compatible Bluetooth bridge."}));
+    return section;
+  }
+  function numberField(title,value,min,max,change,step=1) {
+    const input=h("input",{type:"number",inputmode:step<1?"decimal":"numeric",value,min,max,step,
+      onchange:()=>{
+        if (!input.value || !input.checkValidity()) { input.value=value;warn("Choose a value from "+min+" to "+max+".");return; }
+        value=Number(input.value);
+        change(value);
+      }});
+    return label(title,input);
+  }
+  function controlSettings() {
+    const t=trainer();
+    if (!indoor || !t) return null;
+    const modes=[["free","Ride only"]];
+    if (t.ranges.erg) modes.push(["erg","ERG · watts"]);
+    if (world && !steps.length && t.ranges.terrain) modes.push(["terrain","Follow terrain"]);
+    if (t.ranges.level) modes.push(["level","Resistance"]);
+    const settings=h("section.rr-panel.rr-control",{},label("Trainer control",select(modes,control,k=>{if(k==="free" && control!=="free")t.stop();control=k;draw();})));
+    if (control==="terrain") {
+      settings.append(label("Gradient strength",select([["25","25%"],["50","50%"],["75","75%"],["100","100%"]],String(terrainScale),v=>terrainScale=Number(v))),
+        h("small",{},"The trainer follows the road when you start. Slopes are limited to −8% and +10%."));
+      return settings;
+    }
+    if (control==="erg" && !steps.length) {
+      const {min,max}=t.ranges.erg;
+      const lower=Math.max(0,min), upper=Math.min(max,2000);
+      manualWatts=clamp(manualWatts,lower,upper);
+      settings.append(numberField("Target (W)",manualWatts,lower,upper,n=>manualWatts=n));
+    }
+    if (control==="level") {
+      const {min,max}=t.ranges.level;
+      settings.append(numberField(steps.length?"Level at 100% effort":"Resistance level",level,min/10,max/10,n=>{level=n;updatePreview();},0.1));
+    }
+    if (control!=="free" && steps.length) {
+      const peak=Math.max(...steps.map(s=>Math.max(s.from,s.to)))*scale/100;
+      const target=control==="erg"?ftp && peak*ftp:peak*level;
+      if (target!=null) settings.append(h("b",{text:"Peak target · "+trainerCommand(control,target,t.ranges[control]).target+(control==="erg"?" W":" level")}));
+    }
+    if (control!=="free") settings.append(h("small",{text:steps.length?
+      "Starting lets Fitness adjust the trainer for each interval. Pause to change control.":"Trainer control starts with the ride."}));
+    return settings;
+  }
+  function config() {
+    return [steps.length && !opts.ftp && !choices.find(w=>w.id===workout)?.targetFtp ?
+      numberField("FTP (W)",ftp||"",40,800,n=>{ftp=n;draw();}) : null,controlSettings(),devices()];
+  }
+  function setup() {
+    const modes=h("div.rr-modes",{"aria-label":"Ride type",role:"group"});
+    for (const [k,title] of [[false,"Outdoor"],[true,"Indoor"]]) {
+      const b=button([icon(k?"ride":"pin",18),title],()=>{
+        if (indoor===k || sensors.pending.size) return;
+        indoor=k;
+        if (!k) {world?.stop();world=null;control="free";sensors.remove("trainer");}
+        warn("");
+        draw();
+      });
+      b.setAttribute("aria-pressed",String(indoor===k));
+      modes.append(b);
+    }
+    const list=[["","Free ride"],[":intervals","Custom intervals"],...choices.map(w=>[w.id,(w.id===opts.planned?.id?"Planned · ":"")+w.name])];
+    const plan=h("section.rr-panel",{},label("Workout",select(list,workout,changePlan)));
+    if (workout===":intervals") plan.append(quickSettings());
+    if (steps.length) plan.append(h("div.rr-preview"));
+    const hint=h("p.rr-hint",{text:indoor?"GPS off · pair a trainer for interval control":"GPS starts with your ride · keep Fitness on screen"});
+    const gear=[plan,...config().filter(Boolean)];
+    if(world){
+      main.replaceChildren(h("div.al-switches",{},modes,hint,worldToggle()),world.setup(false,motionDevice(),gear));
+    }else main.replaceChildren(modes,hint,...(indoor?[worldToggle()]:[]),...gear);
+    updatePreview(false);
+    const startButton=button("Start ride",start,".rr-main");
+    startButton.disabled=loadingWorld || !!sensors.pending.size;
+    foot.replaceChildren(...(world?[world.summary()]:[]),startButton);
+  }
+  function changeValue(sign) {
+    if (steps.length) scale=clamp(scale+sign*5,50,125);
+    else if (control==="erg") {
+      const {min,max,step}=trainer().ranges.erg;
+      manualWatts=clamp(manualWatts+sign*Math.max(5,step),min,Math.min(2000,max));
+    } else if (control==="level") {
+      const {min,max,step}=trainer().ranges.level;
+      level=clamp(level+sign*Math.max(1,step/10),min/10,max/10);
+    }
+    adjust();
+    renderLive();
+  }
+  function rideScreen() {
+    if (world && phase==="recording"){
+      foot.replaceChildren();
+      updateWorld=world.mount(main,{
+        control,hasPlan:!!steps.length,pause:()=>pause(),adjust:changeValue,
+        lap:()=>{
+          tick();
+          if(phase!=="recording")return;
+          const count=ride.laps.length;
+          markLap(ride);
+          if(ride.laps.length===count)return;
+          backup();renderLive();warn("Lap "+ride.laps.length+" saved");
+          setTimeout(()=>{if(live()&&status.textContent.endsWith(" saved"))warn("");},1800);},
+        release:()=>{control="free";trainer()?.stop();draw();}
+      });
+      renderLive();
+      return;
+    }
+    metrics={};
+    const grid=h("dl.rr-grid");
+    for (const [key,title,units] of [["time","Ride time",""],["distance","Distance",unit],["speed","Speed",unit+"/h"],["power","Power","W"],["hr","Heart rate","bpm"],["cad","Cadence","rpm"]]) {
+      metrics[key]=h("b",{text:"—"});
+      grid.append(h("div",{},h("dt",{text:title}),h("dd",{},metrics[key],h("small",{text:units}))));
+    }
+    liveTitle=h("strong");
+    liveDetail=h("small");
+    leftLabel=h("b");
+    progress=h("progress",{max:1,value:0});
+    meter=h("div.rr-graph");
+    mapLine=h("div.rr-laps");
+    const info=h("div.rr-data",{},h("div",{},liveTitle,liveDetail),leftLabel);
+    const panel=h("section.rr-panel",{},info,steps.length?progress:null,meter);
+    if (phase==="recording" && (control!=="free" || steps.length)) {
+      const less=button("−",()=>changeValue(-1)), more=button("+",()=>changeValue(1));
+      less.setAttribute("aria-label","Decrease target");
+      more.setAttribute("aria-label","Increase target");
+      panel.append(h("div.rr-adjust",{},less,h("span",{text:steps.length?"Workout intensity":control==="erg"?"Target power":"Resistance"}),more));
+      if(control!=="free")panel.append(button("Release trainer",()=>{
+        control="free";trainer()?.stop();draw();
+      },".rr-release"));
+    }
+    trace=h("div.rr-trace");
+    main.replaceChildren(grid,panel,mapLine);
+    if (!indoor) main.append(trace);
+    if (phase==="paused") {
+      const gear=config().filter(Boolean);
+      if(world) main.append(world.setup(true,motionDevice(),gear));
+      else main.append(...gear);
+      const resume=button("Resume",start,".rr-main");
+      resume.disabled=!!sensors.pending.size || (!!ride.world && !world);
+      foot.replaceChildren(button("Finish",finish),...(world?[world.summary()]:[]),resume);
+    } else {
+      foot.replaceChildren(button("Lap",()=>{tick();markLap(ride);backup();renderLive();}),button("Pause",()=>pause(),".rr-main"));
+    }
+    renderLive();
+  }
+  function renderLive() {
+    const now=performance.now(), values=snapshot(now), interval=selected(), t=trainer();
+    if (updateWorld && phase==="recording") {
+      const light=control==="terrain"?"Slope "+(t?.target??"…")+"%":control==="free"?"":control==="erg"?"ERG "+(t?.target??"…")+" W":"Level "+(t?.target??"…");
+      const goal=interval ? [interval.name,secondsText(interval.left),interval.watts?interval.watts+" W":Math.round(interval.fraction*100)+"%",scale+"%"].join(" · "):"";
+      const last=ride.laps.at(-1);
+      updateWorld({values,elapsed:secondsText(elapsed),seconds:Math.floor(elapsed),distance:ride.distance,goal,light,
+        lap:ride.laps.length+1,split:secondsText(Math.max(0,elapsed-(last?last.start+last.secs:0)))});
+      return;
+    }
+    if (!indoor) {
+      const frame=String(Math.floor(elapsed/3));
+      if (frame!==trace.dataset.frame) {
+        trace.dataset.frame=frame;
+        const svg=routeTrace(ride.s);
+        if (svg) trace.replaceChildren(svg);
+      }
+    }
+    metrics.time.textContent=secondsText(elapsed);
+    metrics.distance.textContent=reading(distance(),2);
+    metrics.speed.textContent=reading(values.spd==null?null:values.spd*3600/unitSize,1);
+    metrics.hr.textContent=reading(values.hr);
+    metrics.cad.textContent=reading(values.cad);
+    metrics.power.textContent=reading(values.pwr);
+    const fix=fixes && now-fixes.now<6000;
+    const gpsLabel=indoor?"Indoor":phase==="paused"?"Outdoor":gpsError||(fix?"GPS ±"+Math.round(fixes.accuracy)+" m":"Finding GPS…");
+    const mode=control==="free"?"":control==="erg"?"ERG":"Level";
+    const state=mode && phase==="recording" ? mode+" "+(t?.target==null?"…":t.target+(control==="erg"?" W":"")):"";
+    liveTitle.textContent=interval?.name||(steps.length?"Workout complete":"Free ride");
+    liveDetail.textContent=[gpsLabel,interval?state:null,steps.length?scale+"%":null].filter(Boolean).join(" · ");
+    const target=interval && control==="level" && t ? "Level "+trainerCommand("level",level*interval.fraction,t.ranges.level).target
+      : interval?.watts ? interval.watts+" W" : interval ? Math.round(interval.fraction*100)+"%" : "";
+    leftLabel.textContent=interval?secondsText(interval.left)+" · "+target:state;
+    if (steps.length) {
+      progress.value=interval?.progress??1;
+      const index=interval?.index??steps.length;
+      if (meter.dataset.index!==String(index)) {meter.dataset.index=index;meter.replaceChildren(graph(index));}
+    }
+    const last=ride.laps.at(-1);
+    mapLine.textContent="Lap "+(ride.laps.length+1)+" · "+secondsText(Math.max(0,elapsed-(last?last.start+last.secs:0)))+
+      (last?"   /   Last "+secondsText(last.secs):"");
+  }
+
+
+  async function finish() {
+    if (phase!=="paused" || closing || savePending || sensors.pending.size) return;
+    if (ride.s.t.length<2) {phase="discard";draw();return;}
+    control="free";world?.stop();
+    phase="review";
+    backup();
+    draw();
+    await trainer()?.stop();
+  }
+  async function save(exportOnly=false) {
+    if (savePending || !live()) return;
+    savePending=true;
+    for (const node of modal.querySelectorAll("input,button")) node.disabled=true;
+    warn(exportOnly?"Preparing file…":"Saving ride…");
+    try {
+      const a=asActivity(ride,name);
+      if (exportOnly) {
+        await opts.download(a);
+        if (live()) warn("FIT file created. The ride is still on this device.");
+      } else {
+        const result=await opts.save(a,foot.querySelector(".rr-main"));
+        if (!live()) return;
+        if (result?.failed?.length) throw Error(result.failed[0].said);
+        const entry=result?.done?.[0];
+        if (!entry) throw Error("A ride already starts at this time. Keep a FIT copy or check Activities.");
+        await clearDraft();
+        if (!live()) return;
+        destroy();
+        opts.open(entry);
+      }
+    } catch (e) {
+      if (live()) warn(message(e)+" You can retry or download the ride.");
+    } finally {
+      savePending=false;
+      if (live()) draw();
+    }
+  }
+  async function clearDraft() {
+    await lastBackup;
+    if (live()) {
+      try { await storage.del(key); }
+      catch { opts.toast("Couldn’t remove the recovery copy from this browser."); }
+    }
+  }
+  function review() {
+    const a=asActivity(ride,name), s=opts.summary(a);
+    const title=h("input",{value:name,maxlength:80,oninput:()=>{name=title.value;},onchange:backup});
+    const summary=h("dl.rr-grid");
+    for (const [k,v] of [["Ride time",secondsText(elapsed)],["Distance",reading(distance(),2)+" "+unit],
+      ["Avg power",s.avgPwr==null?"—":Math.round(s.avgPwr)+" W"],["Avg heart rate",s.avgHr==null?"—":Math.round(s.avgHr)+" bpm"]]) {
+      summary.append(h("div",{},h("dt",{text:k}),h("dd",{},h("b",{text:v}))));
+    }
+    const route=indoor?null:routeTrace(ride.s);
+    if (ride.world) summary.append(h("div",{},h("dt",{},"Virtual ascent"),h("dd",{},h("b",{},Math.round(ride.world.ascent*(metric?1:3.28084))+(metric?" m":" ft")))));
+    main.replaceChildren(label("Ride name",title),summary,...(route?[h("div.rr-trace",{},route)]:[]),
+      h("p.rr-hint",{text:"Private · "+(ride.world?"Virtual distance and elevation":indoor?"Indoor ride":a.s.lat?"Includes GPS route":"No GPS route recorded")}),
+      button("Download FIT",()=>save(true),".rr-release"),
+      button("Discard ride",()=>{phase="discard";draw();},".rr-danger"));
+    foot.replaceChildren(button("Back",()=>{phase="paused";warn("");draw();}),button("Save ride",()=>save(),".rr-main"));
+  }
+  function close() {
+    if (savePending || closing) return;
+    if (phase==="recording") return pause();
+    if (phase==="discard") {phase="paused";draw();return;}
+    if (ride && !storeOK) return warn("Recovery unavailable. Save or download your ride before leaving.");
+    if (!ride) return destroy();
+    savePending=true;
+    backup();
+    lastBackup.then(()=>{
+      savePending=false;
+      if (!live() || !storeOK) return;
+      opts.toast("Ride paused. Open Record ride to resume.");
+      destroy();
+    });
+  }
+  function draw() {
+    if (!live()) return;
+    modal.classList.toggle("rr-world",!!world && phase==="recording");
+    if (main.dataset.phase!==phase) {
+      main.dataset.phase=phase;
+      main.scrollTop=0;
+    }
+    const title={setup:"Record ride",paused:"Ride paused",recording:indoor?"Indoor ride":"Outdoor ride",review:"Finish ride",discard:"Discard ride?"}[phase];
+    const closeButton=button(icon("x",19),close,".rr-close");
+    closeButton.setAttribute("aria-label",ride?"Keep for later":"Close");
+    bar.replaceChildren(h("div",{},h("span.rr-eyebrow",{},icon("ride",18),"Fitness"),h("h2",{id:"rr-title",text:title})));
+    if (phase!=="recording" && phase!=="discard") bar.append(closeButton);
+    if (phase==="setup") setup();
+    else if (phase==="review") review();
+    else if (phase==="discard") {
+      main.replaceChildren(h("p",{text:"This permanently removes the recording from this device."}));
+      foot.replaceChildren(button("Keep ride",close),button("Discard",async()=>{
+        if (savePending) return;
+        savePending=true;
+        await clearDraft();
+        destroy();
+      },".rr-danger"));
+    } else rideScreen();
+  }
+  function destroy() {
+    if (closing) return;
+    closing=true;
+    clearInterval(timer);
+    world?.stop();
+    signal.aborted || scope.abort();
+    release();
+    const t=trainer();
+    if (t && (t.owned || t.active)) t.stop().finally(()=>sensors.close());
+    else sensors.close();
+    modal.close();
+    modal.remove();
+    opts.done();
+  }
+  const on=(target,event,fn)=>target.addEventListener(event,fn,{signal});
+  on(modal,"cancel",e=>{e.preventDefault();close();});
+  on(modal,"keydown",e=>e.stopPropagation());
+  on(document,"visibilitychange",()=>{
+    if (!live()) return;
+    if (document.hidden) {
+      if ((world || control!=="free") && phase==="recording") {
+        pause();
+        warn("Paused because Fitness left the screen. Check your setup before resuming.");
+      }
+      if (!savePending) backup();
+    } else { tick();lockScreen(); }
+  });
+  on(window,"pagehide",()=>{
+    if (phase==="recording") pause();
+    if (!savePending) backup();
+    destroy();
+  });
+  on(window,"beforeunload",e=>{
+    if (phase==="recording" || savePending) {e.preventDefault(); e.returnValue=true;}
+  });
+  if (ride?.world){
+    await enableWorld();
+    if (!live()) {destroy();return;}
+  }
+  if (ride && (!ride.world || world)) warn("Recovered on this device. Reconnect sensors before resuming.");
+  else if (!storeOK) warn("Ride recovery unavailable. Keep Fitness open until saved.");
+  draw();
+  modal.showModal();
+  timer=setInterval(tick,500);
+  return {
+    close, destroy,
+    leave() {
+      if (phase==="recording") pause();
+      if (live() && !savePending) backup();
+      destroy();
+    }
+  };
+}
+
+// Both shells use their existing private activity importer, including its duplicate check.
+export async function recordWithLibrary({app,owner,current,open,done,loadWorld,toast=app.toast}) {
+  if (!current()) return;
+  const {S,P,isSet,idb,U,plannedOn,wkById,TODAY,summarise,saveFile,needF,upload}=app;
+  const id=S.rhythm?.engine===2 && !app.coach?.ready() ? null : plannedOn(S.dayAt??TODAY);
+  const summary=a=>summarise(a,P());
+  return openRecorder({
+    owner,current,open,done,toast,loadWorld,storage:idb,metric:U.metric!==false,summary,
+    profile:{weight:isSet("weight")?P().weight:null,heightCm:isSet("heightCm")?P().heightCm:null},
+    saveNumbers(changes) {
+      if(!current())return;
+      for(const [key,value] of Object.entries(changes)) app.setNumber(key,value);
+    },
+    mine:S.mine,planned:id && id!=="event" ? wkById(id) : null,ftp:isSet("ftp")?P().ftp:null,
+    async download(a) {
+      const fit=await needF();
+      if (current()) await saveFile(a.raw.name,fit.fitFromActivity(a,summary(a)));
+    },
+    async save(a,btn) {
+      if (!current()) return;
+      let result;
+      await upload({owner,acts:[a],workouts:[]},btn,r=>{result=r;});
+      return result;
+    }
+  });
+}

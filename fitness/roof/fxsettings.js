@@ -36,7 +36,7 @@ export function numberPatch(profile, k, v, today = TODAY) {
   if (k === "maxHr" && !set.includes("lthr")) out.lthr = Math.round(v * 0.9);
   return out;
 }
-export const LIMITS = Object.freeze({ ftp: [5, 80, 500], weight: [0.5, 35, 150], lthr: [1, 100, 210], maxHr: [1, 120, 230], runPace: [5, 150, 600], css: [1, 50, 240] });
+export const LIMITS = Object.freeze({ ftp: [5, 80, 500], weight: [0.5, 25, 250], heightCm: [1, 100, 235], lthr: [1, 100, 210], maxHr: [1, 120, 230], runPace: [5, 150, 600], css: [1, 50, 240] });
 // (number: what setNumber leaves, for the tests' comparison and its clamping; the sheet saves it by core.setNumber, never
 // by saveSettings, which would mark the threshold that only followed max as yours)
 export const PATCH = {
@@ -155,7 +155,7 @@ export function openSettings(ctx, page = null) {
       if (k === "maxHr" || k === "lthr") return e.maxHr ? "From your rides" : "A starting guess";
       return "A starting guess";
     };
-    const NUMS = [["FTP", "ftp", (v) => `${v} W`], ["Weight", "weight", (v) => weight(v)], ["Threshold heart rate", "lthr", (v) => `${v} bpm`],
+    const NUMS = [["FTP", "ftp", (v) => `${v} W`], ["Weight", "weight", (v) => weight(v)], ["Height", "heightCm", v => U.metric ? v+" cm" : (v/2.54).toFixed(1)+" in"], ["Threshold heart rate", "lthr", (v) => `${v} bpm`],
       ["Max heart rate", "maxHr", (v) => `${v} bpm`], ["Threshold pace", "runPace", (v) => pace(paceOf(v))], ["CSS", "css", (v) => pace(v, "/100 m")]];
     const step = ([label, k, show]) => {
       const out = el("output", { class: "fxs-n" });
@@ -163,9 +163,10 @@ export function openSettings(ctx, page = null) {
       // (− and + in words: the shared glyphs have no minus)
       const less = ui.btn("−", { small: true, label: `Less ${label}`, act: "less", run: () => change(-LIMITS[k][0]) });
       const more = ui.btn("+", { small: true, label: `More ${label}`, act: "more", run: () => change(LIMITS[k][0]) });
-      const change = (d) => saveNumber(k, (P()[k] || 0) + d);
+      const value = () => P()[k] ?? (k === "heightCm" ? 175 : 0);
+      const change = (d) => saveNumber(k, value() + d);
       const line = el("div", { class: "fxs-line fxs-step", data: { key: k } }, el("span", { class: "fxs-k" }, el("b", { text: label }), est), el("span", { class: "fxs-stepper", role: "group", "aria-label": label }, less, out, more));
-      const draw = () => { out.textContent = show(P()[k]); const s = said(k); est.textContent = s || ""; est.hidden = !s; };
+      const draw = () => { out.textContent = show(value()); const s = said(k); est.textContent = s || ""; est.hidden = !s; };
       draw();
       track(line, draw);
       return line;

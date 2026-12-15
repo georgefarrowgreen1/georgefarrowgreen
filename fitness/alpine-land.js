@@ -1,0 +1,244 @@
+// The map and the WebGL landscape sample the same continuous, seeded world.
+import {at,fork,roads,circuits,span,shore,wrap,rise,districts,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
+const {floor,abs,hypot,sin,max,min}=Math;
+function hash(i,j) {
+  let k=Math.imul(i,733279)^Math.imul(j,836761);
+  k=Math.imul(k^(k>>>16),0x45d9f3b);
+  return ((k^(k>>>16))>>>0)/4294967296;
+}
+export function noise(x,z,period=0) {
+  const a=floor(x),b=floor(z),u=smooth(x-a),v=smooth(z-b),mask=period?period-1:-1;
+  return mix(mix(hash(a&mask,b&mask),hash((a+1)&mask,b&mask),u),
+    mix(hash(a&mask,(b+1)&mask),hash((a+1)&mask,(b+1)&mask),u),v);
+}
+export function terrain(x,z){
+  const a=wrap(Math.atan2(x,z),TAU), i=floor(a/span)%8;
+  const r=hypot(x,z),d=r-shore(a);
+  // Glaciated granite massifs beyond the cols and a rocky island in the lake.
+  const island=1-hypot((x+850)/1700,(z-330)/1800);
+  if(d < -100 && island<0) return -28;
+  const t=a/span%1;
+  const waterline=d+sin(t*PI)**2*(24+30*sin(5*PI*t)+10*sin(13*PI*t));
+  // Keep the gently contoured valleys distinct from the high granite skyline.
+  const edge=1-smooth((t-.015)/.075)*smooth((.985-t)/.075);
+  const adj=wrap(i+(t<.5?-1:1)),blend=.5*smooth(1-min(t,1-t)/.11);
+  const setback=mix(districts[i][2],districts[adj][2],blend);
+  const high=smooth((d-setback-280)/2750);
+  const ridge=max(high,edge*smooth(d/2300)*.55,smooth((d-6900)/3300),clamp(island*1.37));
+  // Warp the mountain ridges away from the noise grid. Leave the road
+  // corridor and beach relief continuous with the original map.
+  const wx=x+ridge*(noise(x*.00082+3,z*.00082)*692-346);
+  const wz=z+ridge*(noise(x*.00082,z*.00082+6)*692-346);
+  let rough=0;
+  for(let k=0,f=.00061,w=1;k<8;k++,f*=2.03,w*=.51){
+    const n=noise(wx*f+79,wz*f-98);
+    rough+=w*(1-abs(n*2-1));
+  }
+  const base=16+mix(rise(i,d),rise(adj,d),blend)-32*smooth((-waterline-4)/33);
+  return base+ridge*max(0,rough-.5)*1100 + smooth((d-7200)/4500)*460+
+    (rough-1.08)*(7+min(27,max(0,d*.01)))+noise(x*.026,z*.026)*1.6;
+}
+
+// Irregular treelines, a leeward sandy basin and rotated parcels of cropland.
+// Values are also the three material weights carried by terrain vertices.
+export function cover(x,z,y) {
+  const local=noise(x*.0061,z*.0061),regional=noise(x*.0017+5,z*.0017+19);
+  const sand=max(1-smooth((y-3)/9),smooth((.94-hypot((x+920)/2120,(z+3590)/1070)+.31*local)*5)*(1-smooth((y-45)/138)));
+  const farm=clamp(max(1-hypot((x-1380)/2450,(z-3640)/1430),
+    1-hypot((x+3110)/1700,(z-2180)/1200)) * 4 + regional*1.25-.47);
+  const field=(1-sand)*farm*(1-smooth((y-56)/135))*smooth((local-.1)/.29);
+  const wood=(1-sand-field)*smooth((regional*.46+local*.54-.39)*5.4)*(1-smooth((y-620)/390))*smooth((y-7)/12);
+  return [wood,field,sand];
+}
+export function parcel(x,z) {
+  const u=(x*.866+z*.5)/132,v=(z*.866-x*.5)/88;
+  const col=floor(u),row=floor(v);
+  return {tone:hash(col,row),line:min(u-col,v-row)};
+}
+
+
+// Cache relief tiles independently of the route and moving markers. Each
+// includes a gutter so that a rotating mini-map cannot expose seams.
+const relief=new Map(),size=80;
+function tile(col,row,m) {
+  const key=col+","+row+","+m;
+  if(relief.has(key)){
+    const tile=relief.get(key);
+    relief.delete(key);relief.set(key,tile);
+    return tile;
+  }
+  const n=size+2,stride=n+2;
+  const x0=(col*size-1)*m,z0=(row*size-1)*m;
+  const map=document.createElement("canvas");
+  map.width=map.height=n;
+  const c=map.getContext("2d"),image=c.createImageData(n,n),data=image.data;
+  const y=new Float32Array(stride*stride);
+  for(let j=-1;j<=n;j++)for(let i=-1;i<=n;i++)y[(j+1)*stride+i+1]=terrain(x0+i*m,z0+j*m);
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++) {
+    const k=(j+1)*stride+i+1,x=x0+i*m,z=z0+j*m,h=y[k];
+    const dx=(y[k+1]-y[k-1])/(2*m),dz=(y[k+stride]-y[k-stride])/(2*m);
+    const slope=hypot(dx,dz),fleck=hash(col*size+i,row*size+j);
+    let r,g,b;
+    if(h<0){
+      const shore=1-smooth(-h/26);
+      r=46+shore*58;g=130+shore*68;b=170+shore*32;
+    }else{
+      const [trees,fields,sand]=cover(x,z,h);
+      const rock=smooth((slope-.19)*2.45+(h-700)/2050);
+      const snow=smooth((h-1320-min(slope,1.1)*154)/342);
+      r=157;g=188;b=113;
+      const dye=(ar,ag,ab,t)=>{r+=t*(ar-r);g+=t*(ag-g);b+=t*(ab-b);};
+      if(fields>.01){
+        const {tone,line}=parcel(x,z);
+        dye(138+tone*104,175+tone*31,90+tone*30,fields);
+        if(m<16 && line<.038)dye(87,123,73,.64);
+      }
+      dye(45+fleck*27,113+fleck*26,82,trees);
+      const ripple=sin((x+z*.4)/9+noise(x/238,z/176)*14);
+      dye(231+ripple*8,201+ripple*8,143+ripple*8,sand);
+      dye(149,149,139,rock);
+      dye(206,221,228,snow);
+    }
+    const contour=h>65 && h%max(25,m*2)<min(9,slope*m*.85);
+    const light=clamp(.97+(dx*.31+dz*.24)/Math.sqrt(1+.88*slope*slope),.67,1.19)
+      +(fleck-.5)*.067-(contour?.115:0);
+    const q=4*(j*n+i);data[q]=r*light;data[q+1]=g*light;data[q+2]=b*light;data[q+3]=255;
+  }
+  c.putImageData(image,0,0);
+  if(relief.size>=100)relief.delete(relief.keys().next().value);
+  relief.set(key,map);
+  return map;
+}
+function reliefLayer(c,x,z,w,h,scale,rotated) {
+  const half=rotated?hypot(w,h)*.51:w/2, height=rotated?half:h/2;
+  const m=2**Math.ceil(Math.log2(max(1,2/scale,max(w,h)/scale/460))),side=size*m;
+  const l=floor((x-half/scale)/side),t=floor((z-height/scale)/side);
+  const right=floor((x+half/scale)/side),bottom=floor((z+height/scale)/side);
+  for(let j=t;j<=bottom;j++)for(let i=l;i<=right;i++){
+    c.drawImage(tile(i,j,m),i*side-m,j*side-m,side+2*m,side+2*m);
+  }
+}
+// Small cartographic symbols are drawn upright at every heading.
+function symbols(c,xy,scale,x,z,w,h) {
+  const step=2**Math.round(Math.log2(37/scale));
+  const radius=hypot(w,h)/scale*.61;
+  for(let i=floor((x-radius)/step);i<(x+radius)/step;i++)
+    for(let j=floor((z-radius)/step);j<(z+radius)/step;j++){
+      const a=(i+.12+.76*hash(i,j))*step,b=(j+.12+.76*hash(j,i))*step;
+      const [X,Y]=xy({x:a,z:b});
+      if(X<4||Y<4||X>w-4||Y>h-4)continue;
+      const alt=terrain(a,b);
+      if(alt<5 || alt>840)continue;
+      const [wood,fields,sand]=cover(a,b,alt);
+      if(wood>.47){
+        for(const [dx,d,r] of [[-6,2,4.6],[4,-2,6]]){
+          c.fillStyle="#164634ba";c.beginPath();
+          c.moveTo(X+dx,Y+d-1.7*r);c.lineTo(X+dx+r,Y+d+r);c.lineTo(X+dx-r,Y+d+r);c.fill();
+          c.fillStyle="#addbb95c";c.beginPath();c.moveTo(X+dx,Y+d-1.7*r);
+          c.lineTo(X+dx-r,Y+d+r);c.lineTo(X+dx,Y+d+.4*r);c.fill();
+        }
+      }else if(sand>.7 && hash(i,-j)<.55){
+        c.strokeStyle="#986f345c";c.lineWidth=1.6;
+        for(let k=0;k<=4;k+=4){
+          c.beginPath();c.moveTo(X-8,Y+k);c.quadraticCurveTo(X,Y-8+k,X+8,Y+k);c.stroke();
+        }
+      }else if(fields>.62 && hash(-i,j)<.45){
+        c.strokeStyle="#65803f63";c.lineWidth=1.8;
+        for(let d=-1;d<=1;d++){
+          c.beginPath();c.moveTo(X-3+d*5,Y+6);c.lineTo(X+3+d*5,Y-6);c.stroke();
+        }
+      }
+    }
+}
+function marker(c,x,y,angle,friend=false){
+  c.save();c.translate(x,y);c.rotate(angle);
+  c.beginPath();
+  if(friend)c.arc(0,0,7,0,TAU);
+  else{c.moveTo(0,-18);c.lineTo(13,12);c.lineTo(0,6);c.lineTo(-13,12);c.closePath();}
+  c.shadowColor="#152d3a";c.shadowBlur=6;
+  c.fillStyle=friend?"#6b41d3":"#f5491d";c.strokeStyle="white";c.lineWidth=3.5;
+  c.fill();c.stroke();c.restore();
+}
+export function drawMap(canvas,st,others,mode="mini",view={}) {
+  const mini=mode==="mini",preview=mode==="preview",full=!mini&&!preview;
+  const p=at(st),level=view.level||0;
+  if(full){
+    const dpi=min(2,1400/max(canvas.clientWidth,canvas.clientHeight));
+    const w=Math.round(canvas.clientWidth*dpi),h=Math.round(canvas.clientHeight*dpi);
+    if(w && h && (w!==canvas.width || h!==canvas.height)){canvas.width=w;canvas.height=h;}
+  }
+  const c=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
+  // The road network spans 18 km east-west but less than 12 km north-south.
+  const scale=mini?w/550:preview?min(w,h)/21000:min(w/22600,h/16300)*2**level;
+  const heading=Math.atan2(p.fx,-p.fz),rotation=mini?-heading:0;
+  const x=mini?p.x+p.fx*62:view.x??(level?p.x:0),z=mini?p.z+p.fz*62:view.z??(level?p.z:0);
+  const s=scale*sin(rotation),u=scale*Math.cos(rotation);
+  const xy=q=>[w/2+(q.x-x)*u-(q.z-z)*s,h/2+(q.z-z)*u+(q.x-x)*s];
+  if(full)view.units=canvas.width/canvas.clientWidth/scale;
+  c.save();c.translate(w/2,h/2);c.rotate(rotation);c.scale(scale,scale);c.translate(-x,-z);
+  reliefLayer(c,x,z,w,h,scale,mini);
+  c.restore();
+  if(!preview)symbols(c,xy,scale,x,z,w,h);
+  const next=fork(st),paths=[new Path2D(),new Path2D()];
+  const radius=hypot(w,h)/scale*.55+60;
+  for(const r of roads){
+    const picked=mini?r.id===st.edge||r.id===next.i+next.choice*8:
+      (st.name==="free"?r.id===st.edge||r.id===next.i+next.choice*8:(circuits[st.name].mask>>(r.id%8)&1)===Number(r.id>=8));
+    const path=paths[Number(picked)],stride=scale<.05?6:scale<.2?3:1;
+    let pen=false;
+    for(let i=0;i<r.points.length;i+=stride){
+      const q=r.points[i];
+      if(abs(q.x-x)>radius||abs(q.z-z)>radius){pen=false;continue;}
+      if(pen)path.lineTo(...xy(q));else path.moveTo(...xy(q));
+      pen=true;
+    }
+    if(pen)path.lineTo(...xy(r.points.at(-1)));
+  }
+  c.lineCap="round";c.lineJoin="round";
+  for(const k of [0,1]){
+    const width=mini?10:preview?1.7:clamp(4+level*1.6,4,14);
+    c.strokeStyle=k?"#91401c":"#354331cf";c.lineWidth=width+(preview?1.6:3);c.stroke(paths[k]);
+    c.strokeStyle=k?"#ff902e":"#fff8e8";c.lineWidth=width;c.stroke(paths[k]);
+  }
+  if(full){
+    const occupied=[[...xy(p),17]];
+    const font=clamp(max(w,h)*.017,21,26);
+    function label(text,q,priority=false){
+      const [X,Y]=xy(q);
+      c.font="bold "+font+"px system-ui";
+      const width=c.measureText(text).width*.5+8;
+      if(X<width||X>w-width||Y<font||Y>h-font||
+          occupied.some(([a,b,r])=>abs(X-a)<width+r && abs(Y-b)<font*1.65))return;
+      occupied.push([X,Y,width]);c.textAlign="center";c.textBaseline="middle";
+      c.strokeStyle="#142e32ce";c.lineWidth=5;c.strokeText(text,X,Y);
+      c.fillStyle=priority?"#fff2c0":"white";c.fillText(text,X,Y);
+    }
+    label("LAGO ALBA",{x:1020,z:-1570},true);
+    for(const r of roads.slice(8).sort((a,b)=>Number(b.id===st.edge)-Number(a.id===st.edge))){
+      const peak=r.points.find(p=>p.s===r.climb);
+      const [px,py]=xy(peak);
+      c.beginPath();c.moveTo(px,py-12);c.lineTo(px+10,py+6);c.lineTo(px-10,py+6);c.closePath();
+      c.fillStyle="#243f40";c.strokeStyle="#ffefbc";c.lineWidth=3;c.stroke();c.fill();
+      label(r.name,{x:peak.x,z:peak.z-31/scale},true);
+    }
+    if(level)for(const r of roads.slice(0,8))label(r.name,r.points[300]);
+    label("Dune flats",{x:-1280,z:-3290});
+    label("Alba fields",{x:1300,z:3910});
+    label("West woods",{x:-4200,z:-610});
+  }
+  for(const r of others)marker(c,...xy(at(r)),0,true);
+  marker(c,...xy(p),heading+rotation);
+  if(full && view.probe){
+    const [x,y]=xy(view.probe);
+    c.beginPath();c.arc(x,y,11,0,TAU);c.fillStyle="#112f46";c.fill();
+    c.strokeStyle="#fff";c.lineWidth=4;c.stroke();
+    c.beginPath();c.arc(x,y,5,0,TAU);c.fillStyle="#65ffce";c.fill();
+  }
+  if(mini){
+    c.save();c.translate(32,33);c.rotate(rotation);
+    c.beginPath();c.arc(0,0,22,0,TAU);c.fillStyle="#132f3ebf";c.fill();
+    c.beginPath();c.moveTo(0,-18);c.lineTo(9,4);c.lineTo(0,0);c.lineTo(-9,4);c.fillStyle="#fff6eb";c.fill();
+    c.beginPath();c.moveTo(0,15);c.lineTo(9,4);c.lineTo(0,0);c.lineTo(-9,4);c.fillStyle="#fa763e";c.fill();
+    c.restore();
+  }
+}

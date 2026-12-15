@@ -1324,7 +1324,25 @@ const privateLive = (lease) => !!lease.owner && lease.epoch === privateEpoch && 
 function privateCheck(lease) {
   if (!privateLive(lease)) throw Object.assign(new Error("The signed-in account changed."), { name: "AbortError" });
 }
+let recorder = null, openingRecorder = false;
+export async function recordRide() {
+  if (recorder || openingRecorder) return;
+  const lease = privateLease(), current = () => privateLive(lease);
+  if (!current()) return;
+  openingRecorder = true;
+  try {
+    const { recordWithLibrary } = await import("./ride-recorder.js");
+    recorder = await recordWithLibrary({
+      loadWorld: () => import("./alpine.js"),
+      app: { S, P, coach, isSet, setNumber, idb, U, plannedOn, wkById, TODAY, summarise, saveFile, needF: () => F, upload, toast },
+      owner: lease.owner, current, open: openAct, done: () => { recorder = null; }
+    });
+  } catch (e) {
+    if (current()) { console.error(e); toast("Couldn’t open the recorder. Try again."); }
+  } finally { openingRecorder = false; }
+}
 function endPrivateWork() {
+  recorder?.destroy();
   privateEpoch++;
   athlete?.destroy(); athlete = null;
   socialView?.controller?.destroy();
@@ -1342,7 +1360,7 @@ function adopt(d) {
   const ok = (o) => o && typeof o === "object" && !Array.isArray(o), was = numbers();
   // (a record from before numbers were marked set or worked out: all of them taken to be yours)
   const kept = ok(d?.profile) ? d.profile : null;
-  S.profile = { ...START, ...(kept || {}), set: kept ? (Array.isArray(kept.set) ? kept.set : Object.keys(START).filter((k) => k in kept)) : [] };
+  S.profile = { ...START, ...(kept || {}), set: kept ? (Array.isArray(kept.set) ? kept.set : Object.keys(START).concat("heightCm").filter((k) => k in kept)) : [] };
   S.chosen = ok(d?.plan) && PLANS.some((p) => p.id === d.plan.id) && Number.isFinite(d.plan.start) ? d.plan : null;
   S.rhythm = ok(d?.rhythm) && Array.isArray(d.rhythm.days) ? d.rhythm : null;
   if(S.rhythm?.engine===2&&S.me)coach.load().catch(()=>{});
@@ -1625,6 +1643,7 @@ addEventListener("resize", () => { clearTimeout(sizeT); sizeT = setTimeout(() =>
 // Keys, as a computer's apps have them: 1 to 5 for the tabs, U to upload, ← and → through the days on Today, ↑ and
 // ↓ (or J and K) through the activities beside the one that's open, and ⌘K or / to find one
 addEventListener("keydown", (e) => {
+  if (recorder) return;
   if (e.defaultPrevented || sheetEl.open || socialView?.controller?.inSheet() || !S.me || document.body.classList.contains("out")) return;
   if (e.target.closest?.("input, textarea, select, [contenteditable]")) { if (e.key === "Escape") e.target.blur(); return; }
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -1668,7 +1687,7 @@ function go(tab) {
 }
 let routeView = null;
 // Routes has disabled controls while the rider is choosing pins. Its save reports busy explicitly.
-const busyControl = () => !!socialView?.busy || !!routeView?.busy || !!document.querySelector(".btn[disabled]:not(.fr-routes *)");
+const busyControl = () => !!recorder || openingRecorder || !!socialView?.busy || !!routeView?.busy || !!document.querySelector(".btn[disabled]:not(.fr-routes *)");
 function renderStandaloneRoutes() {
   if (!routeView) {
     const lease = privateLease(), host = h("section", { "aria-label": "Cycling routes" });
@@ -1826,8 +1845,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "5.1.1";
-const NEWS = "Friends’ activities and reactions update while you read, without losing your place.";
+const BUILD = "5.3.2";
+const NEWS = "Ride Lago Alba solo or with friends. Choose a flat circuit, climb eight peaks or take your own turns.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
@@ -1954,12 +1973,13 @@ function numberSaid(k) {
 }
 // a number, a step at a time: set by you from then on
 function stepper(label, key, show, by, lo, hi, after) {
-  const change = (d) => { setNumber(key, Math.max(lo, Math.min(hi, Math.round((P()[key] + d) * 10) / 10))); Sheet.redraw(); clearTimeout(stepper.t); stepper.t = setTimeout(() => { resum(); redraw(); after?.(); }, 600); };
+  const value = () => key === "heightCm" ? P()[key] ?? 175 : P()[key];
+  const change = (d) => { setNumber(key, Math.max(lo, Math.min(hi, Math.round((value() + d) * 10) / 10))); Sheet.redraw(); clearTimeout(stepper.t); stepper.t = setTimeout(() => { resum(); redraw(); after?.(); }, 600); };
   const said = numberSaid(key);
   return h("div.row.plain", {}, h("span.tx", {}, h("b", { text: label }), said && h("small.est", { text: said })),
     h("span.stepper", { role: "group", "aria-label": label },
       h("button", { type: "button", "aria-label": `Less ${label}`, onclick: () => change(-by) }, icon("minus", 16, 2.4)),
-      h("output", { text: show(P()[key]) }),
+      h("output", { text: show(value()) }),
       h("button", { type: "button", "aria-label": `More ${label}`, onclick: () => change(by) }, icon("plus", 16, 2.4))));
 }
 function numbersView() {
@@ -1969,7 +1989,8 @@ function numbersView() {
   return {
     title: "Your numbers",
     body: [
-      h("div.group", {}, field("FTP", "ftp", (v) => `${v} W`, 5, 80, 500), field("Weight", "weight", (v) => weight(v), 0.5, 35, 150),
+      h("div.group", {}, field("FTP", "ftp", (v) => `${v} W`, 5, 80, 500), field("Weight", "weight", (v) => weight(v), 0.5, 25, 250),
+        field("Height", "heightCm", v => U.metric ? v+" cm" : (v/2.54).toFixed(1)+" in", 1, 100, 235),
         field("Threshold heart rate", "lthr", (v) => `${v} bpm`, 1, 100, 210), field("Max heart rate", "maxHr", (v) => `${v} bpm`, 1, 120, 230),
         field("Threshold pace", "runPace", (v) => pace(paceOf(v)), 5, 150, 600), field("CSS", "css", (v) => pace(v, "/100 m"), 1, 50, 240)),
       isSet("ftp") && est >= p.ftp + 5 && card(null, "From your rides", h("p.line-said", { text: `Your best 20 minutes in the last six weeks: ${best20} W, an FTP of about ${est} W.` }),
@@ -2186,7 +2207,7 @@ const upping = new Set();
 const near = (start) => S.own.some((x) => Math.abs(x.start - start) < 60e3) || [...upping].some((t) => Math.abs(t - start) < 60e3);
 // Each activity kept with your account (its file as it came, and its figures as worked out here), one at a time, the
 // sheet saying how far it's got
-async function upload(got, btn) {
+async function upload(got, btn, then = null) {
   const lease = privateLease();
   if (!privateLive(lease)) return;
   btn.disabled = true;
@@ -2203,9 +2224,10 @@ async function upload(got, btn) {
       meta = { id: `i${a.start}`, start: a.start, sport: a.sport, indoor: a.indoor, name: a.name, device: a.device, file: k.name, type: k.type, sum };
       const gz = await A.gzip(k.bytes);
       if (!privateLive(lease)) return;
-      const r = await A.upload(meta, k.name, gz);
+      const r = await A.upload(meta, k.name, gz, got.owner);
       if (!privateLive(lease)) return;
       if (r.already) continue;
+      if (got.owner && r.kept !== true) throw Error("Couldn’t confirm the ride was saved.");
     } catch (e) {
       if (!privateLive(lease)) return;
       if (e.status === 401) return signedOutHere();
@@ -2218,6 +2240,7 @@ async function upload(got, btn) {
   }
   if (got.workouts.length) { S.mine.unshift(...got.workouts); keep("workouts"); }
   setActs(); estimate();
+  if (then) { redraw(); then({ done, failed }); return; }
   // (Try again: only those that didn't go, themselves, not every one that shares a name with one)
   if (failed.length) { btn.disabled = false; btn.lastChild.textContent = "Try again"; got.acts = failed.map((f) => f.a); toast(failed[0].said, true, 6000); redraw(); return; }
   await closeSheet();

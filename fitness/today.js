@@ -1,3 +1,4 @@
+import { rideButton } from "./ui.js";
 import { trainingCalendar, workoutProfile, dayAction } from "./today-layout.js";
 import {coach} from "./app.js";
 // Fitness's Today: the day's card (the session, or rest, or the ride done: how ready you are, its shape, the best
@@ -17,7 +18,7 @@ import { sessionSendCard, sendWay } from "./send.js";
 // Today, and every day around it (the Plan's days too): the day strip, the day you're looking at, what Rhythm's
 // noticed, the check-in, the week, where it's heading, your fitness and form, and your week and workouts
 function todayView() {
- if(S.rhythm?.engine===2&&!coach.ready())return [h("div.card.glass",{},h("h2",{text:"Fitness"}),h("p",{text:coach.state().error||"Loading your recorded sessions…"}),h("button.pill",{type:"button",onclick:()=>coach.load({refresh:true}).catch(e=>toast(e.message,true))},"Retry"))];
+ if(S.rhythm?.engine===2&&!coach.ready())return [rideButton(X.recordRide),h("div.card.glass",{},h("h2",{text:"Fitness"}),h("p",{text:coach.state().error||"Loading your recorded sessions…"}),h("button.pill",{type:"button",onclick:()=>coach.load({refresh:true}).catch(e=>toast(e.message,true))},"Retry"))];
   // (the day looked at: today, unless another's been tapped, in this week or the next)
   const lo = addDays(mondayOf(TODAY), -7), hi = addDays(mondayOf(TODAY), 13);
   if (S.dayAt != null && (S.dayAt < lo || S.dayAt > hi || S.dayAt === TODAY)) S.dayAt = null;
@@ -27,7 +28,7 @@ function todayView() {
   const id = plannedOn(TODAY), done = actsOn(TODAY), w = id && id !== "event" ? wkById(id) : null;
   const title = isToday ? "Today" : sel === addDays(TODAY, 1) ? "Tomorrow" : sel === addDays(TODAY, -1) ? "Yesterday" : new Date(sel).toLocaleDateString("en-GB", { weekday: "long" });
   // (the date over the title, as Apple's own apps have Today; with Rhythm, where you are in its block)
-  const out = [head(title, rhythmOn() ? rhythmSaid() : dayLong(sel))];
+  const out = [head(title, rhythmOn() ? rhythmSaid() : dayLong(sel)), rideButton(X.recordRide)];
   if (S.examples) {
     out.push(h("div.note.glass", {}, h("span.ic", {}, icon("sparkle", 16, 2.2)), h("div", {},
       h("b", { text: "Example rides are on. " }), "They’re made up, for a rider five weeks into a sportive plan, so there’s something to see. Import your own from a Garmin or a Wahoo, then turn the examples off to see only yours.",

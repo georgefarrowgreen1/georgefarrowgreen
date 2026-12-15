@@ -1,4 +1,4 @@
-import { social, socialImage } from "../../_fit-social.js";
+import { social, socialImage, rideWorld } from "../../_fit-social.js";
 import { schemaContext } from "../../_schema.js";
 import { appearanceOf } from "../../_appearance.js";
 // Fitness's own API, at fitness.inflite.ai only, and only signed in with the site's account (the site's
@@ -142,6 +142,13 @@ let sweepAt = 0, searchOrder = 0;
 const duplicateSearch = () => new HttpError(409, "This route search is already running.");
 const supersededSearch = () => new HttpError(409, "A newer route search has started.");
 const ROUTES = {
+  "POST ride-world": async ({ request, env }) => {
+    sameOrigin(request);
+    const user = await signedIn(request, env);
+    routeOwner(request, user, true);
+    await pace(env, "fitness:ride-world:" + user.id, 2700, 3600e3);
+    return json(await rideWorld(env, user.id, await body(request, 1024)));
+  },
   "POST social": async ({ request, env }) => {
     sameOrigin(request);
     const u = await signedIn(request, env), b = await body(request, 256 * 1024);
@@ -305,6 +312,7 @@ const ROUTES = {
   "POST acts": async ({ request, env }) => {
     sameOrigin(request);
     const u = await signedIn(request, env);
+    routeOwner(request, u);
     const said = Number(request.headers.get("Content-Length"));
     // (its size said up front, and no more than that: one that doesn't say isn't read)
     if (!(said > 0)) throw new HttpError(411, "Bad request.");

@@ -108,3 +108,38 @@ test("workout reviews preserve uploaded activity data and stay private to the ca
   await dropFitness(env, "bo");
   assert.equal((await api("GET", { who: "bo" })).status, 404);
 });
+
+test("a recorded FIT upload checks the original rider before saving and deduplicates retries", async()=>{
+  const {db,issueSession,hex,sha256}=await import("../../../functions/_pigeon.js");
+  const {onRequest}=await import("../../../functions/api/fitness/[[path]].js");
+  const {newRide,appendSample,asActivity}=await import("../../../fitness/ride-recorder.js");
+  const {fitFromActivity,activityFromFit}=await import("../../../fitness/formats.js");
+  const {summarise}=await import("../../../fitness/load.js");
+  const files=new Map(), env={DB:d1([]),FITNESS_HOST:"fitness.localhost",BIO_R2:{async put(key,data){files.set(key,data);}}};
+  const origin="http://fitness.localhost",owner="rider",cookie="r".repeat(43);
+  await db(env);
+  await env.DB.prepare("INSERT INTO pg_users (id,handle,name,email,pub,salt,proof_hash,vault,swift,swift_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(owner,owner,owner,"rider@example.com","{}","s","p","v",9,0,0).run();
+  const hash=hex(await sha256(await issueSession(env,owner,new Request(origin+"/api/fitness/me"))));
+  await env.DB.prepare("UPDATE pg_sessions SET site_hash = ? WHERE hash = ?").bind(hex(await sha256(cookie)),hash).run();
+  const ride=newRide(true,Date.now()-90000);
+  for(let t=0;t<=90;t++)appendSample(ride,t,{hr:136,cad:70,pwr:195});
+  const a=asActivity(ride,"Lunch"),sum=summarise(a);
+  const form=new FormData();
+  form.append("meta",JSON.stringify({id:"i"+a.start,start:a.start,name:a.name,sport:a.sport,indoor:true,
+    file:a.raw.name,type:"fit",device:a.device,sum}));
+  form.append("file",new Blob([fitFromActivity(a,sum)]),a.raw.name);
+  const upload=async id=>{
+    const request=new Request(origin+"/api/fitness/acts",{method:"POST",body:form,
+      headers:{Origin:origin,Cookie:"account="+cookie,"X-Inflite-Route-Owner":id}});
+    request.headers.set("Content-Length",String((await request.clone().arrayBuffer()).byteLength));
+    return onRequest({env,request,params:{path:["acts"]},waitUntil(){}});
+  };
+  assert.equal((await upload("another")).status,401);
+  assert.equal(files.size,0);
+  assert.deepEqual(await (await upload(owner)).json(),{kept:true});
+  assert.equal(files.size,1);
+  assert.equal(activityFromFit([...files.values()][0],"ride.fit")[0].s.pwr[20],195);
+  assert.deepEqual(await (await upload(owner)).json(),{kept:false,already:true});
+  assert.equal(files.size,1);
+});
