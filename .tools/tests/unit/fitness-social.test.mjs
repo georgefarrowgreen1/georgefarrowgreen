@@ -337,3 +337,73 @@ test("Feed orders my workouts and friends’ workouts by start, independently of
   sql.prepare("DELETE FROM fx_acts WHERE user_id=?").run(b);
   assert.deepEqual(await home(), []);
 });
+
+test("Athlete profile counts approved connections and returns only the owner's photo references", async () => {
+  const { run, sql, A, B } = await setup();
+  await assert.rejects(run(a, "athlete", {owner:b}), {status:409});
+  await run(b, "follow", { id:A });
+  assert.equal((await run(a,"athlete")).followers,0);
+  await run(a, "approve", { id:B });
+  const {id} = await run(a,"post",post);
+  sql.prepare("INSERT INTO fs_photos(post,data) VALUES (?,?)").run(id,Buffer.from([1,2,3]));
+  assert.deepEqual((await run(a,"athlete")).photos,[]);
+  const profile = await run(a,"athlete",{gallery:true});
+  assert.equal(profile.profile,A);
+  const linked = (await run(b,"search",{profile:A})).people;
+  assert.equal(linked[0].id,A);
+  assert.equal(linked[0].following,1);
+  assert.equal(profile.followers,1);
+  assert.equal(profile.following,0);
+  assert.deepEqual(profile.photos.map(row=>({...row})),[{id,activity:post.activity,title:post.title,version:1}]);
+  assert.deepEqual((await run(a,"athlete",{after:id,gallery:true})).photos,[]);
+  const friend = await run(b,"athlete",{gallery:true});
+  assert.equal(friend.following,1);
+  assert.deepEqual(friend.photos,[]);
+  await run(a, "disable");
+  assert.deepEqual(await run(a,"athlete"),{member:false});
+  assert.equal((await run(b,"athlete")).following,0);
+  assert.deepEqual((await run(b,"search",{profile:A})).people,[]);
+});
+
+test("Streaks follow calendar weeks, include a grace week and ignore future and example activities", async () => {
+  const {trainingWeeks} = await import("../../../fitness/ui.js");
+  const now = new Date(2026,2,31,12);
+  const ride = (date,sample=false) => ({start:+new Date(2026,2,date,8),sample});
+  const acts = [ride(17),ride(23),ride(29),ride(31,true),ride(32)];
+  const last = trainingWeeks(acts,now);
+  assert.equal(last.streak,2);
+  assert.equal(last.weeks[10].items.length,2);
+  assert.equal(last.days.some(day=>day.done),false);
+  const current = trainingWeeks([...acts,ride(31)],now);
+  assert.equal(current.streak,3);
+  assert.equal(current.days[1].done,true);
+  assert.equal(trainingWeeks([ride(16)],now).streak,0);
+});
+
+test("A map search sends the submitted town only and excludes non-UK and invalid results", async t => {
+  const {env,sql}=await fixture(), site="http://fitness.localhost";
+  const session=await issueSession(env,a,new Request(site+"/api/fitness/me"));
+  const cookie="fitness-map".padEnd(43,"x");
+  sql.prepare("UPDATE pg_sessions SET site_hash=? WHERE hash=?").run(hex(await sha256(cookie)),hex(await sha256(session)));
+  const search = (name,owner=a) => onRequest({env,params:{path:["routes","places"]},waitUntil(){},
+    request:new Request(site+"/api/fitness/routes/places",{method:"POST",headers:{
+      Origin:site,Cookie:"account="+cookie,"X-Inflite-Route-Owner":owner,"Content-Type":"application/json"
+    },body:JSON.stringify({name})})});
+  let calls=0;
+  t.mock.method(globalThis,"fetch",async url=>{
+    calls++;
+    assert.equal(new URL(url).searchParams.get("name"),"Norwich");
+    assert.equal(new URL(url).searchParams.get("countryCode"),"GB");
+    assert.doesNotMatch(String(url),/internal/);
+    return Response.json({results:[
+      {name:"Norwich",admin2:"Norfolk",latitude:52.63,longitude:1.29,country_code:"GB"},
+      {name:"Norwich",latitude:41.52,longitude:-72.08,country_code:"US"},
+      {name:"Invalid",country_code:"GB",latitude:99,longitude:1},
+    ]});
+  });
+  assert.equal((await search("Norwich",b)).status,401);
+  assert.equal((await search(" ")).status,400);
+  assert.equal(calls,0);
+  assert.deepEqual(await (await search("Norwich")).json(),{places:[{label:"Norwich, Norfolk",point:[1.29,52.63]}]});
+  assert.equal(calls,1);
+});

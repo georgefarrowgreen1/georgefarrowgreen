@@ -12,6 +12,9 @@ const noop = () => {};
 const view = () => ({ draw: noop, resume: noop, hide: () => false, destroy: noop, show: noop, unmount: noop, busy: () => false, flush: async () => ({ lost: 0 }) });
 
 class Element extends EventTarget {
+  contains() { return false; }
+  prepend(...kids) { this.children.unshift(...kids); }
+  replaceWith() {}
   constructor(doc, tag = 'div') {
     super(); this.ownerDocument = doc; this.tagName = tag.toUpperCase(); this.children = []; this.dataset = {}; this.style = { setProperty: noop };
     this.classList = { add: noop, remove: noop, toggle: noop }; this.hidden = false; this.isConnected = true;
@@ -44,8 +47,11 @@ function load(file, deps, exports = 'mount') {
 function fitness(e, extra = {}) {
   const core = { S: { me: { id: 'u' }, acts: [], mine: [], times: [], dirty: new Set() }, U: {}, TODAY: Date.now(), EVENTS: [], start: noop, stop: noop, shown: noop, actsOn: () => [], plannedOn: () => null, rhythmOn: () => false };
   Object.assign(core, extra);
-  const YOU_PAGES = ["progress","activities","today","training"].map(id => [id, id]);
-  const deps = { YOU_PAGES, inYou:id=>YOU_PAGES.some(([k])=>k===id), youTabs:()=>({ replaceWith:noop }), core, connector: { search: () => [] }, attach: noop, detach: noop, setPicker: noop, closeSheet: noop, sheetEl: {}, todayView: view, lookAt: noop, sendableToday: noop, openOffer: noop, dayStamp: () => '', rhythmSaid: () => '', dur: String, dist: String, measure: noop, startOfDay: (d) => d, addDays: (d) => d, mondayOf: (d) => d, WORKOUTS: [] };
+  const YOU_PAGES = ['progress','activities','gallery','more'].map(id => [id,id]);
+  const WORKOUT_PAGES = ['today','training'].map(id => [id,id]);
+  const element = () => e.doc.createElement('nav');
+  const deps = { YOU_PAGES, WORKOUT_PAGES, fitnessNav:element, athletePanel:()=>({panel:element(),matches:()=>false,destroy:noop}),
+    inYou:id=>YOU_PAGES.some(([k])=>k===id),youTabs:element, core, connector: { search: () => [] }, attach: noop, detach: noop, setPicker: noop, closeSheet: noop, sheetEl: {}, todayView: view, lookAt: noop, sendableToday: noop, openOffer: noop, dayStamp: () => '', rhythmSaid: () => '', dur: String, dist: String, measure: noop, startOfDay: (d) => d, addDays: (d) => d, mondayOf: (d) => d, WORKOUTS: [] };
   return load('fitness/roof/fitness.js', deps).mount(e.root, e.fw);
 }
 function markets(e) {

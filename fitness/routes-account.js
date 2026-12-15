@@ -24,6 +24,10 @@ async function call(path, { method = "GET", body, signal, owner, wait = 3e4 } = 
     signal?.removeEventListener("abort", cancel);
   }
 }
+export async function routePlaces(name, owner, signal) {
+  const data = await call("places", {method:"POST",body:{name},owner,signal,wait:8500});
+  return data.places || [];
+}
 function check(plan) {
   const route = cleanRoute(plan?.route);
   return route ? { ...plan, route } : null;

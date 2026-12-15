@@ -146,7 +146,7 @@ const ROUTES = {
     sameOrigin(request);
     const u = await signedIn(request, env), b = await body(request, 256 * 1024);
     if (!b || typeof b.op !== "string") throw new HttpError(400, "Choose a Fitness + action.");
-    const read = ["read", "thread", "feed", "source", "saved", "search", "plan", "board", "forecast", "track"].includes(b.op);
+    const read = ["read", "athlete", "thread", "feed", "source", "saved", "search", "plan", "board", "forecast", "track"].includes(b.op);
     await pace(env, "fitness-social:" + (read ? "read:" : "write:") + u.id, read ? 1800 : 300, 3600e3);
     if (["createClub", "createEvent", "follow", "forecast"].includes(b.op))
       await pace(env, "fitness-social:" + b.op + ":" + u.id, b.op === "createClub" ? 5 : 60, 3600e3);
@@ -159,6 +159,29 @@ const ROUTES = {
   "GET rhythm2": async ({request,env}) => {const u=await signedIn(request,env);return json({records:await trainingRecords(env,u.id)});},
   "POST rhythm2/prescriptions": async ({request,env}) => {sameOrigin(request);const u=await signedIn(request,env);return json({record:await prescribe(env,u.id,await body(request,24000))});},
   "POST rhythm2/feedback": async ({request,env}) => {sameOrigin(request);const u=await signedIn(request,env);return json({record:await sessionFeedback(env,u.id,await body(request,4000))});},
+  "POST routes/places": async ({request,env}) => {
+    sameOrigin(request);
+    const user = await signedIn(request,env);
+    routeOwner(request,user,true);
+    const data = await body(request,512);
+    const name = typeof data?.name === "string" ? data.name.trim() : "";
+    if (name.length < 2 || name.length > 60) throw new HttpError(400,"Enter a UK town or city.");
+    await pace(env,"fxplaces:"+user.id,120,3600e3);
+    // Same place provider as Weather. Only a submitted place name goes upstream.
+    const params = new URLSearchParams({name,count:"6",language:"en",format:"json",countryCode:"GB"});
+    const response = await fetch((env.WXAPP_URL || "https://geocoding-api.open-meteo.com") + "/v1/search?" + params,
+      {signal:AbortSignal.timeout(5000)}).catch(()=>null);
+    const result = response?.ok && await response.json().catch(()=>null);
+    if (!result || result.error) throw new HttpError(503,"Place search is unavailable. Try a map pin.");
+    const places = (Array.isArray(result.results) ? result.results : []).filter(p =>
+      p?.country_code === "GB" && typeof p.name === "string" &&
+      Number.isFinite(p.longitude) && Math.abs(p.longitude)<=180 && Number.isFinite(p.latitude) && Math.abs(p.latitude)<=85
+    ).slice(0,6).map(p=>({
+      label:[...new Set([p.name,p.admin2,p.admin1].filter(Boolean))].join(", ").slice(0,120),
+      point:[p.longitude,p.latitude],
+    }));
+    return json({places});
+  },
   "POST routes/generate": async ({ request, env }) => {
     sameOrigin(request);
     const u = await signedIn(request, env);

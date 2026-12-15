@@ -58,6 +58,14 @@ async function openFitness(t, standalone, admin = true, fixture = false) {
   t.after(() => context.close());
   await context.route('**/*', route => new URL(route.request().url()).origin === KIT ? route.fallback() : route.abort());
   await serveKit(context, { main: root + '/', ifl: framework + '/' });
+  if (process.env.FITNESS_TT_MINIFIED) {
+    await context.route(KIT + '/fitness/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      const built = resolve(root, 'min', '.' + path);
+      if (!/^\/fitness\/[a-z0-9/-]+\.(?:js|css)$/i.test(path) || !existsSync(built)) return route.fallback();
+      return route.fulfill({path: built});
+    });
+  }
   const me = meAnswer(Date.now(), { ftp: 251, units: standalone ? 'imperial' : 'metric' });
   me.data.prefs = { ...me.data.prefs, onboarded: true, ask: false, maps: 'tap' };
   if (fixture) {
@@ -101,12 +109,12 @@ async function openFitness(t, standalone, admin = true, fixture = false) {
       contentType: 'text/html', body: readFileSync(resolve(root, 'fitness/index.html')),
     }));
     await page.goto(KIT + '/fitness/');
-    await page.locator('button.tab').getByText('Routes', { exact: true }).click();
+    await page.locator('button.tab').getByText('Maps', { exact: true }).click();
   } else {
     await page.goto(KIT + '/?module=/fitness/roof/fitness.js&apps=weather,fitness');
     await page.waitForFunction(() => window.kit?.ready);
     await page.evaluate(() => kit.F.nav.go('/fitness/'));
-    await page.getByRole('tab', { name: 'Routes', exact: true }).click();
+    await page.locator('[data-destination=routes]').click();
   }
   await page.getByRole('group', { name: 'Route planning mode' }).waitFor();
   return { page, errors, state, access };
@@ -208,10 +216,11 @@ for (const standalone of [false, true]) {
     const estimate = page.getByRole('heading', { name: 'Estimated finish', exact: true });
     await estimate.waitFor();
     if (!standalone) {
-      const tabBounds = await page.getByRole('tab', { name: 'Routes', exact: true }).boundingBox();
+      const tabBounds = await page.locator('[data-destination=routes]').boundingBox();
       const estimateBounds = await estimate.boundingBox();
       assert.ok(estimateBounds.y >= tabBounds.y + tabBounds.height, 'the sticky Routes tabs must clear the estimated finish heading');
     }
+    assert.match(await page.locator('.tt-delta').innerText(), /faster than the previous estimate/);
     assert.ok(await seconds() < firstEstimate, 'a higher sustainable power should lower the modelled finish time');
     // Download while some rows are still collapsed, then compare every exported target and split time.
     const downloaded = page.waitForEvent('download');
@@ -241,7 +250,7 @@ for (const standalone of [false, true]) {
     assert.deepEqual(errors, []);
     if (!standalone && process.env.FITNESS_TT_SCREENSHOT) {
       await page.locator('.tt-finish').evaluate(card => {
-        const tabs = document.querySelector('[role=tab][aria-selected=true]');
+        const tabs = document.querySelector('.fx-main-nav [aria-current]');
         const headerBottom = tabs.getBoundingClientRect().bottom;
         card.scrollIntoView({ block: 'start' });
         for (let node = card.parentElement; node; node = node.parentElement) {
@@ -418,11 +427,11 @@ for (const standalone of [false, true]) {
 for(const standalone of [false,true]){
   test("Fitness 4 training, periods and linked ride analysis "+(standalone?"standalone":"under InFlite"),async t=>{
     const {page,errors,state}=await openFitness(t,standalone,true,true);
-    const tab=name=>standalone?page.locator('button.tab').getByText(name,{exact:true}):page.getByRole('tab',{name,exact:true});
+    const tab=name=>standalone?page.locator('button.tab').getByText(name,{exact:true}):page.locator('.fx-main-nav').getByRole('button',{name,exact:true});
     const shot=async label=>{
       if(process.env.FITNESS_4_SHOTS)await page.screenshot({path:resolve(process.env.FITNESS_4_SHOTS,label+(standalone?"-standalone":"-inflite")+".png")});
     };
-    await tab('You').click();
+    await tab('Workout').click();
     const personal = name => page.locator('.fx-personal').getByRole('button',{ name, exact:true });
     await personal('Training').click();
     await page.locator('.t-training:visible').waitFor();
@@ -432,6 +441,7 @@ for(const standalone of [false,true]){
       await page.getByLabel("Previous week").first().click();
     }
     await shot('training');
+    await tab('You').click();
     await personal('Progress').click();
     const periods=page.locator('.f4-periods:visible');
     await periods.getByText("60d").click();
@@ -578,3 +588,57 @@ test("Fitness 4 refreshes saved race weather on desktop without changing the bas
   if(process.env.FITNESS_4_SHOTS)await page.screenshot({path:resolve(process.env.FITNESS_4_SHOTS,"desktop.png")});
   assert.deepEqual(errors,[]);
 });
+
+for (const [width, standalone] of [[390,false],[320,true],[1280,true]]) {
+  test(`Race Centre 2 course setup, goal, distance controls and reuse at ${width}px`, async t => {
+    const {page, errors, access, state} = await openFitness(t, standalone);
+    await page.setViewportSize({width, height:width>900 ? 960 : 844});
+    const shot = async label => {
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth+1), false);
+      if (process.env.RACE_CENTRE_SHOTS)
+        await page.screenshot({path:resolve(process.env.RACE_CENTRE_SHOTS, label+'-'+width+'.png')});
+    };
+    await page.getByRole('button',{name:'Time trial', exact:true}).click();
+    const planner = page.locator('.tt-planner');
+    await planner.getByText('Plan a time trial').waitFor();
+    await page.waitForFunction(()=>[...document.styleSheets].some(sheet=>sheet.href?.includes('tt-pacing.css')));
+    assert.equal(await planner.locator('.f4-races').isVisible(), false);
+    await shot('start');
+    await planner.getByRole('button',{name:'Map a course'}).click();
+    await page.locator('.fr-mode-button[aria-pressed=true]').getByText('Map pins').waitFor();
+    await page.getByRole('button',{name:'Time trial', exact:true}).click();
+    await page.getByLabel('Optional finish goal').fill('25:00');
+    await planner.getByLabel('Upload GPX route').setInputFiles(rollingLoop());
+    const position = planner.getByRole('slider',{name:'Course position'});
+    await position.waitFor();
+    await planner.locator('.tt-art svg').first().waitFor();
+    assert.match(await planner.locator('.tt-goal').innerText(), /Goal 25:00/);
+    assert.match(await position.getAttribute('aria-valuetext'), /Start, 00:00 elapsed/);
+    const marker = planner.locator('.tt-marker');
+    const start = await marker.getAttribute('cx');
+    await position.press('ArrowRight');
+    assert.equal(await position.inputValue(), '1');
+    await planner.getByRole('button',{name:'Steepest'}).click();
+    assert.ok(Number(await position.inputValue())>1);
+    assert.notEqual(await marker.getAttribute('cx'), start);
+    await shot('pace');
+    await planner.getByRole('button',{name:/^Finish ·/}).click();
+    assert.equal(await position.inputValue(), await position.getAttribute('max'));
+    assert.equal(clockSeconds((await planner.locator('.tt-location span').innerText()).split(' ')[0]),
+      clockSeconds(await planner.locator('.tt-time').innerText()));
+    assert.equal(access.modelLoads,1,'scrubbing uses the current prediction');
+    await planner.getByRole('button',{name:'Edit setup'}).click();
+    assert.equal(await page.evaluate(()=>document.activeElement.name),'ftpWatts');
+    await planner.getByRole('button',{name:'Save pre-race prediction'}).click();
+    await planner.getByRole('button',{name:'Reuse course'}).waitFor();
+    await planner.locator('[name=ftpWatts]').fill('260');
+    assert.equal(await position.count(),0);
+    await planner.getByRole('button',{name:'Reuse course'}).click();
+    await position.waitFor();
+    assert.equal(await planner.locator('[name=ftpWatts]').inputValue(),'260');
+    assert.match(await planner.locator('.tt-delta').innerText(), /faster than the saved estimate/);
+    assert.equal(access.modelLoads,2);
+    assert.deepEqual(state.uploads,[]);
+    assert.deepEqual(errors,[]);
+  });
+}

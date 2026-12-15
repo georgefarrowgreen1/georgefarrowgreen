@@ -105,8 +105,14 @@ async function exercise(engine, hub, width, theme) {
       await r.fulfill({ status: err.status || 500, json: { error: err.message } });
     }
   });
+  await ctx.route(base + "/api/fitness/routes/places", async r => {
+    assert.equal(r.request().headers()["x-inflite-route-owner"],b);
+    assert.equal(r.request().postDataJSON().name,"Norwich");
+    await r.fulfill({ json:{places:[{label:"Norwich, Norfolk",point:[1.29,52.63]}]} });
+  });
   const p = await ctx.newPage();
-  p.setDefaultTimeout(6500);
+  p.setDefaultTimeout(12000);
+  await p.addInitScript(()=>Object.defineProperty(navigator,"share",{value:async data=>{window.shared=data;}}));
   p.on("pageerror", (err) => errors.push(err.stack || err.message));
   p.on("console", (m) => {
     if (m.type() === "error" && !/Failed to load resource|status of 40/.test(m.text()))
@@ -149,19 +155,34 @@ async function exercise(engine, hub, width, theme) {
       await p.evaluate(() => window.kit.F.nav.go("/fitness/"));
     } else await p.goto(base + "/");
     const feed = p.getByRole("region", { name: "Activity feed" });
-    const tabs = p.locator(hub ? '#hd [role="tab"]' : '.tabbar button.tab:not(.side-only)');
+    const tabs = p.locator(hub ? '.fx-main-nav button' : '.tabbar button.tab:not(.side-only)');
     const primary = (i) => tabs.nth(i).click();
     await feed.locator('[data-recording="alex-act"]').waitFor();
-    assert.deepEqual(await tabs.evaluateAll(nodes => nodes.map(n => n.title || n.textContent.trim())), ["Feed","Routes","You"]);
+    assert.deepEqual(await tabs.evaluateAll(nodes => nodes.map(n => n.title || n.textContent.trim())), ["Home","Maps","Workout","Groups","You"]);
     assert.equal((await run(b)).me, null);
     await noOverflow();
+    await p.locator(".week .weekday").last().waitFor();
     await shot("private");
-    await primary(2);
+    await primary(4);
     await p.locator('.fx-personal [data-personal=progress][aria-current]').waitFor();
     const screen = id => p.locator(hub ? ".fx-sec[data-sec=" + id + "]:not([hidden]) > *" : ".t-" + id + ":visible");
     await screen("progress").first().waitFor();
     await shot("you");
+    await p.locator(".fa-recap summary").click();
+    await p.locator(".fa-recap dl").waitFor();
+    await noOverflow();
+    await p.locator(".fa-recap summary").click();
+    await p.locator(".fa-graph button").last().press("ArrowLeft");
+    await p.getByRole("heading", {name:"Last week",exact:true}).first().waitFor();
+    await p.locator('.fa-stats button').nth(1).click();
+    await p.locator('[data-personal=gallery]').click();
+    await p.locator(".fa-gallery-status button").waitFor();
+    await p.locator('[data-personal=more]').click();
+    await p.locator(".fa-more").waitFor();
+    await noOverflow();
+    await shot("more");
     for (const section of ["activities","training","today"]) {
+      if (section==="training") await primary(2);
       await p.locator('.fx-personal [data-personal="' + section + '"]').click();
       await p.locator('.fx-personal [data-personal="' + section + '"][aria-current]').waitFor();
       await screen(section).first().waitFor();
@@ -170,6 +191,14 @@ async function exercise(engine, hub, width, theme) {
       if (section === "activities") {
         await p.locator(hub ? '[data-k=act][data-id=alex-act]' : '.t-activities').getByText(/Morning lanes/).first().waitFor();
         await shot("activities");
+        if (hub || width < 1100) {
+          const query=p.getByRole("searchbox",{name:"Search your activities"});
+          await query.fill("Morning lanes");
+          await p.locator(".fa-results button").first().waitFor();
+          await query.fill("not-a-session");
+          await p.getByText("0 activities",{exact:true}).first().waitFor();
+          await query.fill("");
+        }
       }
       if (section === "today") {
         const metrics = p.locator(".session.done .training-metrics:visible").first();
@@ -188,7 +217,7 @@ async function exercise(engine, hub, width, theme) {
     const alex = (await run(b)).me.id;
     await run(a, "approve", { id: alex });
     await click("close");
-    await click("tab clubs");
+    await primary(3);
     await shot("clubs");
     await click("joinClub " + club);
     await click("club " + club);
@@ -216,7 +245,7 @@ async function exercise(engine, hub, width, theme) {
     await click("undo");
     assert.equal((await run(a, "thread", { id: event, event: true })).messages.length, 1);
     await click("close");
-    await click("tab feed");
+    await primary(0);
     await feed.locator('[data-post="' + post + '"]').waitFor();
     assert.equal(await feed.locator(".postSource").first().innerText(), "Norfolk Velo");
     await click("heart " + post);
@@ -246,7 +275,25 @@ async function exercise(engine, hub, width, theme) {
           ?.naturalWidth === 900,
     );
     await noOverflow();
+    await primary(4);
+    await p.locator('[data-personal=gallery]').click();
+    const photo = p.locator(".fa-pictures img").first();
+    await photo.waitFor();
+    await photo.evaluate(e => e.decode());
+    await noOverflow();
+    await shot("gallery");
+    await p.getByRole("button",{name:"Share profile"}).first().click();
+    const href = await p.evaluate(()=>window.shared.url);
+    assert.equal(new URL(href).hash,"#feed=profile-"+alex);
+    await photo.click();
+    await p.locator('.fa-lightbox[open] button').first().click();
+    await primary(0);
+    await feed.locator('[data-post="' + own.id + '"]').waitFor();
     await shot("feed");
+    if(hub) await p.evaluate(id=>window.kit.F.nav.section("fitness","feed",{arg:"profile-"+id}),maya);
+    else await p.evaluate(id=>{location.hash="#feed=profile-"+id;},maya);
+    await p.locator("dialog#sheet").getByText("Unfollow",{exact:true}).waitFor();
+    await click("close");
     if (OUT && hub && engine === chromium) {
       await p.setViewportSize({ width, height: 1370 });
       await shot("timeline");
@@ -270,7 +317,7 @@ async function exercise(engine, hub, width, theme) {
     assert.equal(await feed.locator('[data-post="' + own.id + '"]').count(), 0);
     assert.equal(await feed.locator('[data-recording="alex-act"]').count(), 1);
     assert.equal((await run(b, "feed", { person: alex })).posts.find((x) => x.id === own.id).scope, "private");
-    await click("tab clubs");
+    await primary(3);
     await click("newClub");
     await p.locator("#clubForm [name=name]").fill("City Striders");
     await p.locator("#clubForm [name=place]").fill("Norwich");
@@ -295,13 +342,20 @@ async function exercise(engine, hub, width, theme) {
     await primary(1);
     const saved = p.getByRole("button", { name: "Saved Fitness + routes" });
     await saved.waitFor();
+    await noOverflow();
+    await shot("maps");
+    await p.getByRole("searchbox",{name:"Search UK towns"}).fill("Norwich");
+    await p.getByRole("button",{name:"Search map",exact:true}).click();
+    await p.getByRole("button",{name:"Norwich, Norfolk"}).click();
+    await p.locator(".fr-pin-list li").first().waitFor();
+    await noOverflow();
     await p.getByRole("button", { name: "Find a loop", exact: true }).click();
     await noOverflow();
     await shot("routes");
     await saved.click();
     await p.locator("dialog#sheet").getByText("Back on the lanes", { exact: true }).waitFor();
     await click("close");
-    if (await p.locator('[data-do="tab feed"]').count()) await click("tab feed");
+    if (await p.locator('[data-do="tab feed"]').count()) await primary(0);
     await click("filter");
     await p.getByRole("radio", { name: "Runs" }).check();
     await click("applyFeed");

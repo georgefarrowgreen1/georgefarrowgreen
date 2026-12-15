@@ -677,6 +677,25 @@ export async function social(env, user, b) {
   )
     .bind(me)
     .first();
+  // Owner-only projection. Counts exclude pending requests and blocked accounts.
+  // The gallery returns references; the existing image handler checks access again.
+  if (b.op === "athlete") {
+    if (!self) return {member:false};
+    const after = b.after == null ? "" : key(b.after);
+    const queries = [
+      D.prepare(PEOPLE + ` SELECT
+        (SELECT COUNT(*) FROM fs_follows f JOIN people p ON p.user_id=f.src WHERE f.dst=?1 AND f.approved=1) AS followers,
+        (SELECT COUNT(*) FROM fs_follows f JOIN people p ON p.user_id=f.dst WHERE f.src=?1 AND f.approved=1) AS following`).bind(me)
+    ];
+    if (b.gallery === true) queries.push(
+      D.prepare(ACCESS + ` SELECT p.id,p.version,p.title,p.activity FROM posts p JOIN fs_photos i ON i.post=p.id
+        WHERE p.owner=?1 AND (?2='' OR (p.made,p.id)<(SELECT made,id FROM posts WHERE owner=?1 AND id=?2))
+        ORDER BY p.made DESC,p.id DESC LIMIT 31`).bind(me,after)
+    );
+    const [counts, pictures] = await D.batch(queries);
+    const photos = pictures?.results || [];
+    return {member:true,profile:self.id,...counts.results[0],photos:photos.slice(0,30),more:photos.length>30};
+  }
   if (b.op === "enable") {
     await D.prepare(
       "INSERT OR IGNORE INTO fs_people(user_id,id,created,seen) SELECT id,?,?,? FROM pg_users WHERE id=? AND delete_at IS NULL",
@@ -720,6 +739,10 @@ export async function social(env, user, b) {
       await D.prepare("UPDATE fs_people SET notices=? WHERE user_id=?").bind(bool(b.on), me).run();
       return {};
     case "search": {
+      if (b.profile != null) {
+        const person = await select(SELECT_PEOPLE+" AND p.id=?2",key(b.profile)).first();
+        return {people:person?[person]:[],clubs:[]};
+      }
       const term = text(b.q, 64, "your search", true).toLowerCase();
       const [people, clubs] = await D.batch([
         select(

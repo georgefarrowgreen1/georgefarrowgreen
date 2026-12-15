@@ -1,8 +1,8 @@
-import { raceCentre, scenarios, asSeconds } from "./race-centre.js";
+import { raceCentre, scenarios, asSeconds, courseImage, timeText } from "./race-centre.js";
 import { geometry } from "./routes-geometry.js";
 import { raceSettings, raceLibrary } from "./tt-race-view.js";
 import { forecastLocations } from "./route-sampling.js";
-import { clock, h, icon } from "./ui.js";
+import { clock, h, icon, svg } from "./ui.js";
 
 const LB_PER_KG = 2.20462262185;
 const M_PER_MILE = 1609.344;
@@ -41,8 +41,26 @@ function sectionHeading(name, glyph) {
   return h("h3.k", {}, icon(glyph, 16), name);
 }
 
+// Decorative terrain belongs only to the empty state. Loaded courses use the GPX geometry.
+function finishFlag() {
+  return svg(`<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="currentColor">
+    <path d="M2 2h2v16H2zM4 2h13v10H4z" opacity=".2"/>
+    <path d="M2 2h2v16H2zM4 2h3.25v3.33H4zm6.5 0h3.25v3.33H10.5zM7.25 5.33h3.25v3.34H7.25zm6.5 0H17v3.34h-3.25zM4 8.67h3.25V12H4zm6.5 0h3.25V12H10.5z"/>
+  </svg>`);
+}
+
+function raceArt() {
+  const contours = Array.from({length: 20}, (_,i) =>
+    `<path d="M-10 ${65+i*6} C52 ${94+i*3} 83 ${-36+i*6} 137 ${12+i*6} S218 ${54+i*4} 256 ${-20+i*5}"/>`).join("");
+  return svg(`<svg viewBox="0 0 236 150" aria-hidden="true" fill="none" stroke="currentColor">
+    <g opacity=".24" stroke-width="1.2">${contours}</g>
+    <path d="M8 129c29 0 71-11 82-24 15-17-38-6-25-22s90-8 103-27-54-4-26-31l9-8" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="151" cy="17" r="11" fill="currentColor" opacity=".25"/><circle cx="151" cy="17" r="5" fill="currentColor"/>
+  </svg>`);
+}
+
 // The step edges use course distance so a long climb occupies its actual share of the ride.
-function powerProfile(plan, metric) {
+function powerProfile(plan, metric, startKph, locate) {
   const targets = plan.segments.map(s => s.targetWatts);
   const low = Math.min(...targets);
   const high = Math.max(...targets);
@@ -62,10 +80,52 @@ function powerProfile(plan, metric) {
     path.setAttribute("d", d);
     svg.append(path);
   }
+  // The simulation samples at equal distances. The zeroth position is the start line.
+  const trace = plan.trace;
+  const slider = h("input.tt-scrub", { type:"range", min:0, max:trace.length, step:1, value:0,
+    "aria-label":"Course position" });
+  const elapsed = h("span");
+  const at = h("strong");
+  const target = h("b"), speed = h("b"), grade = h("b"), wind = h("small");
+  const readout = (label, value) => h("div", {}, h("span", { text:label }), value);
+  const field = h("div.tt-track", {}, svg, slider);
+  function display() {
+    const index = slider.valueAsNumber, step = trace[Math.max(0, index-1)];
+    locate?.(index ? Math.min(1, step.endM / plan.distanceM) : 0);
+    at.textContent = index ? courseDistance(step.endM, metric, 2) : "Start";
+    elapsed.textContent = timeText(index ? step.elapsedS : 0) + " elapsed";
+    target.textContent = Math.round(step.targetWatts) + " W";
+    speed.textContent = ((index ? step.speedKph : startKph) * (metric ? 1 : 1 / 1.609344)).toFixed(1) + (metric ? " km/h" : " mph");
+    grade.textContent = (step.gradePct >= .05 ? "+" : "") + Number(step.gradePct.toFixed(1)) + "%";
+    wind.textContent = plan.wind ? splitWind(step, metric) : "";
+    slider.setAttribute("aria-valuetext", [at.textContent, elapsed.textContent, target.textContent,
+      speed.textContent, grade.textContent + " grade", wind.textContent].filter(Boolean).join(", "));
+  }
+  slider.oninput = display;
+  display();
+  const peak = trace.reduce((best, step, i) => step.gradePct > trace[best].gradePct ? i : best, 0);
+  const seek = (name, index) => h("button", { type:"button", text:name, onclick:() => {
+    slider.value = index;
+    display();
+    slider.focus({ preventScroll:true });
+  } });
   return h("figure.tt-chart", {},
     h("figcaption", {}, h("span", { text: "Target power" }),
       h("strong", { text: high === low ? `${low} W` : `${low}–${high} W` })),
-    svg, h("div.tt-axis", {}, h("span", { text: "Start" }), h("span", { text: courseDistance(plan.distanceM, metric) })));
+    field,
+    h("div.tt-axis", {}, seek("Start", 0), trace[peak].gradePct >= 1 ? seek("Steepest", peak+1) : seek("Halfway", Math.round(trace.length/2)),
+      seek("Finish · " + courseDistance(plan.distanceM, metric), trace.length)),
+    h("div.tt-spot", {}, h("div.tt-location", {}, at, elapsed),
+      h("div.tt-values", {}, readout("Target", target), readout("Speed", speed), readout("Grade", grade)), wind));
+}
+
+function goalComparison(goal, plan, metric) {
+  if (!goal) return null;
+  const gap = Math.round(plan.timeS) - goal;
+  const speed = plan.distanceM / goal * (metric ? 3.6 : 3600 / M_PER_MILE);
+  const label = !gap ? "On target" : timeText(gap) + (gap > 0 ? " over goal" : " under goal");
+  return h("div.tt-goal", {}, h("strong", {text:label}),
+    h("span", {text:`Goal ${timeText(goal)} · ${speed.toFixed(1)} ${metric ? "km/h" : "mph"} required`}));
 }
 
 function splitWind(split, metric) {
@@ -204,7 +264,7 @@ function raceViews(plan, metric, current) {
   return panel;
 }
 
-function renderPlan(plan, route, metric, options, current) {
+function renderPlan(plan, route, metric, options, current, goalS, previous, edit) {
   const avgSpeed = plan.distanceM / plan.timeS * (metric ? 3.6 : 3600 / M_PER_MILE);
   const gain = Math.max(0, Math.round(plan.evenTimeS) - Math.round(plan.timeS));
   const stat = (title, value) => h("div", {}, h("dt", { text: title }), h("dd", { text: value }));
@@ -215,16 +275,27 @@ function renderPlan(plan, route, metric, options, current) {
     flat: "Too few elevation points. This estimate assumes a flat course.",
     partial: "Some elevations are missing. The model interpolates between known heights and assumes level ground beyond them."
   }[plan.elevationMode];
-  const summary = h("section.card.glass.tt-finish", {}, heading, h("strong.tt-time", { text: clock(plan.timeS) }),
-    h("p.tt-sub", { text: `${route.name} · ${courseDistance(plan.distanceM, metric, 2)}` }),
+  const change = previous ? Math.round(plan.timeS) - Math.round(previous.seconds) : 0;
+  const comparison = previous && (change === 0 ? "Same finish" :
+    timeText(change) + (change < 0 ? " faster" : " slower"));
+  let locate;
+  const map = courseImage(route.coords, update => { locate = update; });
+  const summary = h("section.card.glass.tt-finish", {},
+    h("div.tt-finish-heading", {}, heading, h("button.pill", {type:"button", text:"Edit setup", onclick:edit})),
+    h("div.tt-finish-course", {},
+      h("div", {}, h("strong.tt-time", { text: clock(plan.timeS) }),
+        h("p.tt-sub", { text: `${route.name} · ${courseDistance(plan.distanceM, metric, 2)}` })), map),
     h("dl.tt-stats", {}, stat("Average power", `${Math.round(plan.averageWatts)} W`),
       stat("Average speed", `${avgSpeed.toFixed(1)} ${metric ? "km/h" : "mph"}`)),
+    previous && h("p.tt-delta", {}, h("strong", {text:comparison}),
+      (change ? " than the " : " as the ") + previous.label + " estimate of " + timeText(previous.seconds) + "."),
+    goalComparison(goalS, plan, metric),
     plan.wind && h("div.tt-wind-summary", {},
       h("p", {}, h("strong", { text: "Forecast wind" }), " · ", new Date(plan.wind.start).toLocaleString(undefined,
         { weekday: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })),
       h("p", { text: `Still-air finish ${clock(plan.wind.stillTimeS)} · Wind scenario ${clock(plan.wind.lowS)}–${clock(plan.wind.highS)}` }),
       h("small", { text: "Scenario uses 20% lighter and stronger wind at the same power targets." })),
-    powerProfile(plan, metric), h("p.tt-comparison", { text: gainCopy }),
+    powerProfile(plan, metric, options.startKph || 0, locate), h("p.tt-comparison", { text: gainCopy }),
     elevation && h("p.tt-note", {}, icon("info", 16), elevation),
     h("details.tt-assumptions", {}, h("summary", { text: "How the estimate works" }),
       h("p",{text:`Power uses ${options.capacity ? "critical power "+options.capacity.cp+" W and a "+(options.capacity.joules/1000).toFixed(1)+" kJ reserve" : "your FTP and a duration-based reserve estimate"}. Speed carries through each distance step, with a ${options.startKph?"rolling":"standing"} start and ${plan.turns.length} modelled turns.`}),
@@ -232,7 +303,7 @@ function renderPlan(plan, route, metric, options, current) {
   return { heading, panels: [summary, raceViews(plan, metric, current)] };
 }
 
-export function mountTimeTrialPlanner(host, { route = null, owner, onRaceQuestion, recordings=()=>[], loadRecording, capacity = null, metric = true, ftp = null, massKg = null, importRoute, onReady, isCurrent = () => true }) {
+export function mountTimeTrialPlanner(host, { route = null, owner, onRaceQuestion, onPlanCourse, recordings=()=>[], loadRecording, capacity = null, metric = true, ftp = null, massKg = null, importRoute, onReady, isCurrent = () => true }) {
   loadStyles(host.ownerDocument);
   let disposed = false, readTicket = 0, selected = route;
   const current = () => !disposed && isCurrent();
@@ -297,12 +368,7 @@ export function mountTimeTrialPlanner(host, { route = null, owner, onRaceQuestio
   const departureField = h("label.tt-field", { hidden: true }, h("span", { text: "Race start" }),
     h("span.tt-input", {}, departure));
   const windHint = h("p.tt-sub", { hidden: true, text: `Start time in ${zone}. Uses hourly Open-Meteo wind at 3–9 points along the course, including substantial changes of direction. Only rounded locations are shared.` });
-  const windSetup = h("div.tt-wind-setup", {}, h("div.tt-fields", {},
-    h("label.tt-field", {}, h("span", { text: "Wind conditions" }), windMode), departureField), windHint);
-  windMode.addEventListener("change", () => {
-    departureField.hidden = windHint.hidden = windMode.value !== "forecast";
-    resetResult();
-  });
+  const windSetup = h("fieldset.tt-wind-setup", {}, h("legend", {text:"Race conditions"}));
   const settings = raceSettings({owner,current,metric,capacity,position,cda:dragArea.input,crr:resistance.input});
   power.input.addEventListener("input", settings.useFtp);
   const library = raceLibrary({owner,current,metric});
@@ -313,17 +379,28 @@ export function mountTimeTrialPlanner(host, { route = null, owner, onRaceQuestio
   surface.onchange=()=>{if(surface.value){resistance.input.value=surface.value;resetResult();}};
   resistance.input.addEventListener("input",()=>surface.value="");
   const profile=()=>{const factor=metric?1:LB_PER_KG;return {riderKg:rider.input.valueAsNumber/factor,bikeKg:bike.input.valueAsNumber/factor,crr:resistance.input.valueAsNumber};};
-  const centre=raceCentre({owner,current,metric,onRaceQuestion,recordings,loadRecording,profile,library,
+  const centre=raceCentre({owner,current,metric,onRaceQuestion,recordings,loadRecording,profile,library,reuse:useCourse,
     onEstimate:setDragArea,onSync:async()=>{await settings.reloadBikes();await library.refresh();}});
   const schedule=h("input",{type:"datetime-local","aria-label":"Optional race date"});
   const goal=h("input.field",{type:"text",maxlength:10,placeholder:"mm:ss or h:mm:ss","aria-label":"Optional finish goal"});
   const optional=h("label.tt-field",{},h("span",{text:"Race start · optional"}),h("span.tt-input",{},schedule));
   const shield=h("label.tt-field",{hidden:true},h("span",{text:"Wind exposure"}),exposure);
   windMode.addEventListener("change",()=>{
-    optional.hidden=density.row.hidden=density.input.disabled=windMode.value==="forecast";shield.hidden=!optional.hidden;
-    if(optional.hidden&&schedule.value)departure.value=schedule.value;
+    resetResult();
+    for (const input of [schedule, departure]) { input.removeAttribute("aria-invalid"); input.removeAttribute("aria-describedby"); }
+    optional.hidden = density.row.hidden = density.input.disabled = windMode.value === "forecast";
+    shield.hidden = departureField.hidden = windHint.hidden = !optional.hidden;
+    if (optional.hidden) {
+      departure.value = schedule.value || localValue(defaultStart);
+    } else if (departure.value !== localValue(defaultStart) || schedule.value) {
+      schedule.value = departure.value;
+    }
   });
-  windSetup.append(h("div.tt-fields",{},optional,shield,density.row,h("label.tt-field",{},h("span",{text:"Finish goal · optional"}),goal),h("label.tt-field",{},h("span",{text:"Road surface · Crr preset"}),surface)));
+  windSetup.append(h("div.tt-fields", {},
+    h("label.tt-field", {}, h("span", { text: "Wind conditions" }), windMode), shield, density.row,
+    optional, departureField,
+    h("label.tt-field", {}, h("span", { text:"Finish goal · optional" }), goal),
+    h("label.tt-field", {}, h("span", { text:"Road surface" }), surface)), windHint);
   const setup = h("section.card.glass.tt-setup", {}, sectionHeading("Race setup", "sliders"),
     h("fieldset.tt-equipment", {}, h("legend", {text:"Rider and bike"}),
       h("div.tt-fields", {}, power.row, rider.row, bike.row, h("label.tt-field", {},
@@ -332,30 +409,48 @@ export function mountTimeTrialPlanner(host, { route = null, owner, onRaceQuestio
     h("fieldset.tt-aerodynamics", {}, h("legend", {text:"Aerodynamics"}), h("div.tt-drag-area", {}, dragArea.row,
       h("div.stepper", { role: "group", "aria-label": "Adjust CdA" }, decrease, increase), reset), benchmark), windSetup, settings.view);
   const upload = h("input.tt-file", { type: "file", accept: ".gpx,application/gpx+xml", "aria-label": "Upload GPX route" });
-  const courseName = h("b.tt-route-name"), courseMeta = h("p.tt-sub"), uploadLabel = h("span");
+  const courseName = h("h2.tt-route-name", {tabindex:"-1"}), courseMeta = h("p.tt-sub"), uploadLabel = h("span");
+  const artwork = h("div.tt-art", { "aria-hidden": "true" });
+  const planCourse = onPlanCourse && h("button.pill", { type:"button", onclick:onPlanCourse }, icon("pin",16), "Map a course");
+  const course = h("section.card.glass.tt-course", {},
+    h("div.tt-course-row", {},
+      h("div.tt-course-name", {}, h("div.tt-eyebrow", {}, finishFlag(), "Race Centre"), courseName, courseMeta),
+      artwork),
+    h("div.tt-course-actions", {},
+      h("label.pill.tt-upload", {}, icon("upload", 16), uploadLabel, upload), planCourse));
   function showRoute() {
-    courseName.textContent = selected?.name || "Choose your course";
+    courseName.textContent = selected?.name || "Plan a time trial";
+    course.classList.toggle("tt-selected", !!selected);
+    artwork.replaceChildren(selected ? courseImage(selected.coords) : raceArt());
+    if (planCourse) planCourse.hidden = !!selected;
     const ascent = Number.isFinite(selected?.ascent)
       ? ` · ${Math.round(selected.ascent * (metric ? 1 : 3.28084))} ${metric ? "m" : "ft"} climbing` : "";
     courseMeta.textContent = selected ? courseDistance(selected.metres, metric, 2) + ascent
-      : "Upload a GPX with elevation for climb and descent targets.";
+      : "Predict your finish and see where to push.";
     uploadLabel.textContent = selected ? "Change GPX" : "Upload GPX";
   }
   showRoute();
-  const course = h("section.card.glass.tt-course", {}, sectionHeading("Time trial course", "ride"),
-    h("div.tt-course-row", {}, h("div.tt-course-name", {}, courseName, courseMeta),
-      h("label.pill.tt-upload", {}, icon("upload", 16), uploadLabel, upload)));
+
+  const courseError = h("p.tt-feedback", {role:"alert"});
   const feedbackId = `tt-pacing-error-${++plannerCount}`;
   const feedback = h("p.tt-feedback", { role: "alert", id: feedbackId });
   const status = h("p.tt-feedback", { role: "status" });
   const submit = h("button.btn", { type: "submit", text: "Generate power plan" });
-  const form = h("form.tt-form", { novalidate: true }, course, setup, feedback, status, submit);
+  const jump = (node) => {
+    node.focus({ preventScroll: true });
+    node.scrollIntoView({ block: "start" });
+  };
   const result = h("div.tt-results");
-  const panel = h("div.tt-planner", {}, form, result);
-  panel.append(library.host);
-  panel.prepend(...centre.nodes);
+  const viewPlan = h("button.pill", { type:"button", text:"View plan", hidden:true,
+    onclick:() => { const heading = result.querySelector(".tt-finish .k"); if (heading) jump(heading); } });
+  course.lastElementChild.append(viewPlan);
+  course.append(courseError);
+  const form = h("form.tt-form", { novalidate: true }, course, setup, feedback, status, submit);
+  const tools = h("section.card.glass.tt-tools", {}, sectionHeading("Race tools", "sliders"), library.host, ...centre.tools);
+  const panel = h("div.tt-planner", {}, centre.host, form, result, tools);
   host.replaceChildren(panel);
 
+  let previous = null;
   let calculations=new AbortController();
   let activeWorker = null, responseTimer = null, forecastRequest = null;
 
@@ -369,10 +464,15 @@ export function mountTimeTrialPlanner(host, { route = null, owner, onRaceQuestio
     submit.disabled = false;
   }
 
+  function clearPlan() {
+    result.replaceChildren();
+    viewPlan.hidden = true;
+  }
+
   function resetResult() {
     if (result.firstChild || activeWorker || forecastRequest) {
       stopCalculation();
-      result.replaceChildren();
+      clearPlan();
       status.textContent = "Inputs changed. Generate a new power plan.";
     }
     feedback.textContent = "";
@@ -386,16 +486,18 @@ export function mountTimeTrialPlanner(host, { route = null, owner, onRaceQuestio
   async function generate(manual, reveal = manual) {
     if (!current()) return;
     feedback.textContent = "";
+    courseError.textContent = "";
     if (!selected) {
       if (manual) {
-        feedback.textContent = "Choose a GPX course to generate a power plan.";
+        courseError.textContent = "Choose a GPX or map a course first.";
         upload.focus();
       }
       return;
     }
     const invalid = fields.find(field => !field.input.disabled&&!field.input.validity.valid);
     if (invalid) {
-      if (manual) {
+      status.textContent = "";
+      if (manual || reveal) {
         invalid.input.setAttribute("aria-invalid", "true");
         invalid.input.setAttribute("aria-describedby", feedbackId);
         feedback.textContent = invalid === dragArea && invalid.input.validity.stepMismatch
@@ -410,6 +512,7 @@ export function mountTimeTrialPlanner(host, { route = null, owner, onRaceQuestio
     }
     const useForecast = windMode.value === "forecast";
     if (useForecast && !manual) {
+      if (reveal) jump(departure);
       status.textContent = "Check the race start, then generate your forecast power plan.";
       return;
     }
@@ -432,7 +535,7 @@ export function mountTimeTrialPlanner(host, { route = null, owner, onRaceQuestio
       return;
     }
     stopCalculation();
-    result.replaceChildren();
+    clearPlan();
     const factor = metric ? 1 : LB_PER_KG;
     const cda = dragArea.input.valueAsNumber;
     const course = selected;
@@ -490,9 +593,12 @@ export function mountTimeTrialPlanner(host, { route = null, owner, onRaceQuestio
         try {
           const plan = data.plan;
           settings.setDetected(plan.detected);
-          const { heading, panels } = renderPlan(plan, course, metric, options, current);
+          const { heading, panels } = renderPlan(plan, course, metric, options, current, goalS, previous, () => jump(power.input));
           const snapshot={...plan,coords:course.coords,options,eventAt,goalS};
-          result.replaceChildren(...panels,scenarios(snapshot,owner,current,calculations.signal),library.savePanel(course,plan,options,settings.bike(),eventAt,goalS));
+          result.replaceChildren(panels[0], library.savePanel(course,plan,options,settings.bike(),eventAt,goalS),
+            panels[1], scenarios(snapshot,owner,current,calculations.signal));
+          previous = { seconds:plan.timeS, label:"previous" };
+          viewPlan.hidden = false;
           status.textContent = manual ? "" : `Power plan ready. Estimated finish ${clock(plan.timeS)}.`;
           if (reveal && heading.getClientRects().length) {
             heading.focus({ preventScroll: true });
@@ -519,40 +625,36 @@ export function mountTimeTrialPlanner(host, { route = null, owner, onRaceQuestio
     if (!file) return;
     const ticket = ++readTicket;
     stopCalculation();
-    result.replaceChildren();
+    clearPlan();
     upload.value = "";
     submit.disabled = true;
     feedback.textContent = "";
+    courseError.textContent = "";
     status.textContent = "Reading course…";
     try {
       const imported = await importRoute(file);
       if (!current() || ticket !== readTicket) return;
-      settings.resetTurns();
-      selected = imported;
-      result.replaceChildren();
-      showRoute();
-      status.textContent = "Course ready. Check your race setup.";
-      generate(false, true);
+      useCourse(imported);
     } catch (error) {
       if (!current() || ticket !== readTicket) return;
       status.textContent = selected ? `Still using ${selected.name}.` : "";
-      feedback.textContent = error.message || "The GPX could not be read. Choose another route.";
-    } finally {
-      if (current() && ticket === readTicket) submit.disabled = !!(activeWorker || forecastRequest);
+      courseError.textContent = error.message || "The GPX could not be read. Choose another route.";
+      submit.disabled = false;
     }
   });
   if (selected) generate(false);
-  onReady?.(nextRoute => {
+  function useCourse(nextRoute, savedTime) {
     if (!current()) return;
     readTicket++;
     stopCalculation();
-    submit.disabled = false;
     settings.resetTurns();
     selected = nextRoute;
-    result.replaceChildren();
+    previous = Number.isFinite(savedTime) ? { seconds:savedTime, label:"saved" } : null;
+    clearPlan();
     showRoute();
     status.textContent = "";
     generate(false, true);
-  });
+  }
+  onReady?.(route => useCourse(route));
   return () => { disposed = true; centre.dispose(); library.stop(); stopCalculation(); panel.remove(); };
 }

@@ -38,7 +38,7 @@ function createLiveRoutes(root, opts = {}) {
   let trialAccess = null, planRead = null, paintTrialAction = null;
   const pins = createPinPlanner({
     e, svg, outline, owner, alive, generate: opts.generate || generateRoutes, pinMap: opts.pinMap,
-    light: opts.light, km, up, duration, speed, onReview: route => open(route),
+    light: opts.light, km, up, duration, speed, onSocial:opts.onSocial, onReview: route => open(route),
   });
   const events = new AbortController();
   let lastSeed = -1;
@@ -316,7 +316,11 @@ function createLiveRoutes(root, opts = {}) {
       if (!current()) return;
       disposeTrial = mountTimeTrialPlanner(panel, {
         route: trialCourse, owner, metric, onRaceQuestion:opts.onRaceQuestion, ...opts.pacingProfile?.(), importRoute: readPacingCourse,
-        isCurrent: current, onReady: select => { setTrialCourse = select; }
+        isCurrent: current, onReady: select => { setTrialCourse = select; },
+        onPlanCourse: () => {
+          if (!current()) return;
+          cancel(); notice = ""; plannerMode = "pins"; showList(true);
+        }
       });
     } catch {
       if (current()) panel.replaceChildren(e("p", "about", "The time trial planner couldn’t load."),
@@ -350,7 +354,7 @@ function createLiveRoutes(root, opts = {}) {
     drawn = true;
     root.classList.add("fr-routes");
     root.replaceChildren(modeControl());
-    if (opts.onSocial && plannerMode !== "trial") root.append(btn("Saved Fitness + routes", opts.onSocial, "link fr-back"));
+    if (opts.onSocial && plannerMode === "loops") root.append(btn("Saved Fitness + routes", opts.onSocial, "link fr-back"));
     if (plannerMode === "trial") {
       if (!trialAccess) return;
       showTrial();

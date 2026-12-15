@@ -2,7 +2,7 @@ import { analysisToggle } from "./performance-view.js";
 // Fitness's Activities: every ride, run and swim, each with its route, figures, charts, zones, efforts and best
 // efforts; their figures filled in, in the background. Drawn by app.js render.
 
-import { activityOverview, emptyActivityResults } from "./activity-overview.js";
+import { journalCard, journalSummary, activityOverview, emptyActivityResults } from "./activity-overview.js";
 import { A, C, F, HR_ZONES, M, P, S, Sheet, TODAY, U, ZONES, actsOn, addDays, bigMapView, card, chooseFiles, clock, closeSheet, dateShort, dayLong, dayShort, dist, distNum, drawSheet, dropFile, dur, fileKey, fitnessSeries, formSaid, full, garminView, h, head, height, held, hm, icon, lightNow, load, mapCredit, mondayOf, openSheet, pace, pct, perSecond, plannedOn, plural, pushSheet, redraw, rh, routeOf, row, saveFile, section, setActs, sheetBack, sheetEl, sheetW, signed, signedOutHere, speed, sportTile, startOfDay, stat, store, sumOf, summarise, svgOf, timeOf, toast, wait, wkById, zoneOf } from "./app.js";
 import { effortFigs, effortsCard, effortsOf, effortsSeen } from "./today.js";
 import { openWorkoutReviewMove, paceOfSpeed } from "./plan.js";
@@ -58,7 +58,7 @@ function activitiesView() {
   if (stopped()) out.push(stoppedRow());
   if (wide()) return [...out, ...actsWide(list, sports, at)];
   // the last four weeks, at a glance
-  out.push(activityOverview(list, TODAY, S.summed, sumOf));
+  out.push(journalSummary(list, TODAY, S.summed, sumOf));
   out.push(h("div.seg.wide", { vars: { "--n": 4, "--at": at }, role: "group", "aria-label": "Sport" }, sports.map(([k, label]) => h("button", { type: "button", "aria-pressed": String(S.actSport === k), onclick: () => { S.actSport = k; redraw(); } }, label))));
   // by week, newest first: the first weeks drawn, more as you come to the end of them (a long history isn't drawn at once)
   const show = S.actShow || PAGE, shown = list.slice(0, show);
@@ -73,7 +73,7 @@ function activitiesView() {
   for (const [mon, acts] of byWeek) {
     const name = mon === thisMon ? "This week" : mon === addDays(thisMon, -7) ? "Last week" : `${dateShort(mon)} – ${dateShort(addDays(mon, 6))}`;
     const secs = acts.reduce((t, a) => t + (sumOf(a)?.moving || 0), 0);
-    out.push(section([name, h("span.aside", { text: S.summed ? dur(secs) : "" })], h("div.group.glass", {}, acts.map(actRow))));
+    out.push(section([name, h("span.aside", { text: S.summed ? dur(secs) : "" })], h("div.fa-records", {}, acts.map(actRow))));
   }
   if (list.length > show) { const more = h("button.more-acts.pill", { type: "button", onclick: () => { S.actShow = show + PAGE * 2; redraw(); } }, `Show more · ${(list.length - show).toLocaleString("en-GB")} older`); out.push(h("div.more-wrap", {}, more)); whenSeen(more); }
   if (list.length) out.push(h("p.foot", { vars: { "text-align": "center" } }, h("button.link", { type: "button", onclick: () => openSheet(uploadFilesView) }, "Upload more activities")));
@@ -232,6 +232,9 @@ function routeTile(r, sport) {
 }
 function actRow(a) {
   const s = sumOf(a), r = s?.route, pid = a.sample ? null : plannedOn(startOfDay(a.start)), pw = pid && pid !== "event" ? wkById(pid) : null;
+  const source = pw && pw.sport === a.sport ? pw.name : a.device || (a.sample ? "Example" : "");
+  const media = r?.length ? routeTile(r,a.sport) : null;
+  if (!wide()) return journalCard(a,s,source,media,{onclick:()=>openAct(a)});
   const named = s?.dist > 100 && !/\d\s?(km|mi)\b/i.test(a.name) ? `${a.name} · ${dist(s.dist)}` : a.name;
   const big = wide();
   return h("button.row" + (big && a.id === S.actSel ? ".on" : ""), { type: "button", "data-id": big ? a.id : null, "aria-current": big && a.id === S.actSel ? "true" : null, onclick: () => (wide() ? pick(a) : openAct(a)), oncontextmenu: big ? (e) => actMenu(e, a) : null }, r ? routeTile(r, a.sport) : sportTile(a.sport),

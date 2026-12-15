@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const noop=()=>{},tick=async()=>{for(let i=0;i<10;i++)await Promise.resolve();};
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{promise,resolve};};
-class Element extends EventTarget{
+class Element extends EventTarget {
+  contains() { return false; }
+  prepend(...kids) { this.children.unshift(...kids); }
+  replaceWith() {}
  constructor(doc){super();this.ownerDocument=doc;this.children=[];this.dataset={};this.classList={add:noop,remove:noop,toggle:noop};}
  append(...nodes){for(const n of nodes){this.children.push(n);if(n&&typeof n==='object')n.parentElement=this;}}
  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
@@ -21,8 +24,11 @@ function setup({enabled=false,delayed=false}={}){
   ui:{skeleton:()=>doc.createElement(),error:()=>doc.createElement()},
   lazy(fn){const file=/import\("[^\"]*\/([^/\"]+)"/.exec(String(fn))?.[1];loads.push(file);if(file==='workspace.js')return delayed?job.promise:Promise.resolve(adapter);return Promise.resolve({view,renderRoutePlan:noop,forgetRoutePlans:noop});}};
  if(enabled)fw.workspace={enabled:true};
- const YOU_PAGES = ['progress','activities','today','training'].map(id => [id, id]);
- const deps={YOU_PAGES,inYou:id=>YOU_PAGES.some(([k])=>id===k),youTabs:()=>({replaceWith:noop}),core,connector:{search:()=>[]},attach:noop,detach:noop,setPicker:noop,closeSheet:noop,sheetEl:{},todayView:view,lookAt:noop,sendableToday:noop,openOffer:noop,dayStamp:()=>'',rhythmSaid:()=>'',dur:String,dist:String,measure:noop,startOfDay:d=>d,addDays:d=>d,mondayOf:d=>d,WORKOUTS:[]};
+ const YOU_PAGES = ['progress','activities','gallery','more'].map(id => [id,id]);
+  const WORKOUT_PAGES = ['today','training'].map(id => [id,id]);
+  const element = () => doc.createElement('nav');
+  const deps = { YOU_PAGES, WORKOUT_PAGES, fitnessNav:element, athletePanel:()=>({panel:element(),matches:()=>false,destroy:noop}),
+    inYou:id=>YOU_PAGES.some(([k])=>k===id),youTabs:element, core,connector:{search:()=>[]},attach:noop,detach:noop,setPicker:noop,closeSheet:noop,sheetEl:{},todayView:view,lookAt:noop,sendableToday:noop,openOffer:noop,dayStamp:()=>'',rhythmSaid:()=>'',dur:String,dist:String,measure:noop,startOfDay:d=>d,addDays:d=>d,mondayOf:d=>d,WORKOUTS:[]};
  const source=readFileSync(new URL('../../../fitness/roof/fitness.js',import.meta.url),'utf8').replace(/^import .*?;\s*$/gm,'').replace(/^export /gm,'');
  const mount=new Function(...Object.keys(deps),`${source}\nreturn mount;`)(...Object.values(deps));
  return{root,fw,controller,job,adapter,loads,made,destroyed,mount:()=>mount(root,fw)};

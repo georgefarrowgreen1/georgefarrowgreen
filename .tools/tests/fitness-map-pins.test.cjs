@@ -89,12 +89,12 @@ async function open(t, { standalone = false, noWebGL = false } = {}) {
       contentType: 'text/html', body: readFileSync(resolve(ROOT, 'fitness/index.html')),
     }));
     await page.goto(KIT + '/fitness/');
-    await page.locator('button.tab').getByText('Routes', { exact: true }).click();
+    await page.locator('button.tab').getByText('Maps', { exact: true }).click();
   } else {
     await page.goto(KIT + '/?module=/fitness/roof/fitness.js&apps=weather,fitness');
     await page.waitForFunction(() => window.kit?.ready);
     await page.evaluate(() => kit.F.nav.go('/fitness/'));
-    await page.getByRole('tab', { name: 'Routes', exact: true }).click();
+    await page.locator('[data-destination=routes]').click();
   }
   const button = name => page.getByRole('button', { name, exact: true });
   await button('Map pins').waitFor();

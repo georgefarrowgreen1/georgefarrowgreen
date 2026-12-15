@@ -115,7 +115,7 @@ export function workerTask(data, signal) {
     }
   });
 }
-export function courseImage(coords) {
+export function courseImage(coords, bindPosition) {
   const box = h("div.f4-course");
   if (!coords?.length) return box;
   const track = geometry({ coords, start: coords[0] });
@@ -144,8 +144,25 @@ export function courseImage(coords) {
   ]) {
     svg.append(node("circle", { cx, cy, fill, r, stroke: "currentColor", "stroke-width": 4 }));
   }
+  if (bindPosition && track.metres > 0) {
+    const marker = node("circle", {class:"tt-marker", r:13, fill:"var(--tint)", stroke:"var(--journal-paper)", "stroke-width":5});
+    svg.append(marker);
+    bindPosition(fraction => {
+      const target = fraction * track.metres;
+      let lo = 0, hi = track.distances.length - 1;
+      while (hi - lo > 1) {
+        const mid = (hi + lo) >> 1;
+        if (track.distances[mid] <= target) lo = mid;
+        else hi = mid;
+      }
+      const part = (target-track.distances[lo]) / (track.distances[hi]-track.distances[lo] || 1);
+      const [x,y] = track.positions[lo], [endX,endY] = track.positions[hi];
+      marker.setAttribute("cx", x + part * (endX-x));
+      marker.setAttribute("cy", y + part * (endY-y));
+    });
+  }
   box.append(svg);
-  if (track.metres > 0 && coords.every((p) => Number.isFinite(p[2]))) {
+  if (!bindPosition && track.metres > 0 && coords.every((p) => Number.isFinite(p[2]))) {
     const heights = coords.map((p) => p[2]),
       lo = Math.min(...heights),
       hi = Math.max(...heights);
@@ -429,9 +446,9 @@ function aero({ recordings, loadRecording, profile, current, onEstimate }) {
 export function raceCentre(context) {
   const { owner, current, metric, recordings, loadRecording, library, onSync } = context;
   const hero = h("div"),
-    caption = h("h2", { text: "Race Centre" }),
+    caption = h("h2", { text: "Saved races" }),
     switcher = select("Race to review"),
-    host = h("section.card.glass.f4-races", {}, caption, switcher, hero);
+    host = h("section.card.glass.f4-races", { hidden: true }, caption, switcher, hero);
   let revision = 0,
     active,
     clockId,
@@ -460,15 +477,12 @@ export function raceCentre(context) {
           ? a.data.eventAt - b.data.eventAt
           : b.data.savedAt - a.data.savedAt,
     );
+    host.hidden = !races.length;
     switcher.hidden = races.length < 2;
     if (!races.length) {
       switcher.replaceChildren();
       active = null;
-      hero.replaceChildren(
-        note(
-          "Choose a course below, set a start time and save your first prediction. Your races and comparisons will appear here.",
-        ),
-      );
+      hero.replaceChildren();
       return;
     }
     const race = races.find((r) => r.data.savedAt === chosen) || races[0],
@@ -543,6 +557,9 @@ export function raceCentre(context) {
       "div.f4-actions",
       {},
       btn("Open prediction", () => library.openSaved(race.key)),
+      btn("Reuse course", () => {
+        if (live()) context.reuse({ name: race.key[4], coords: s.coords, start: s.coords[0], metres: s.distanceM }, s.timeS);
+      }),
     );
     if (context.onRaceQuestion) {
       const ask = btn("Ask Hive", async () => {
@@ -676,11 +693,13 @@ export function raceCentre(context) {
     hero.append(preparation(s) || "", scenarios(s, owner, live, signal), workout.node);
   }
   function fail() {
-    if (current())
-      hero.replaceChildren(
-        note("Couldn’t open the race library."),
-        btn("Try again", () => render().catch(fail)),
-      );
+    if (!current()) return;
+    host.hidden = false;
+    switcher.hidden = true;
+    hero.replaceChildren(
+      note("Couldn’t open the race library."),
+      btn("Try again", () => render().catch(fail)),
+    );
   }
   const reload = () => render(active).catch(fail);
   const sync = syncPanel(owner, current, async () => {
@@ -694,7 +713,7 @@ export function raceCentre(context) {
   window.addEventListener("fx-race-entry", onSave);
   reload();
   return {
-    nodes: [host, sync.node, aero(context)],
+    host, tools: [sync.node, aero(context)],
     dispose() {
       stop();
       sync.dispose();
