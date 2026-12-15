@@ -2,7 +2,7 @@ name: Astra Mac beta
 on:
   workflow_dispatch:
   push:
-    branches: [feat/astra-600]
+    branches: [ci/astra-tahoe-600]
     paths:
       - .github/workflows/astra-mac.yml
       - .tools/astra-mac/**
@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   beta:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
