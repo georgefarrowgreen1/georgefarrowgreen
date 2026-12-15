@@ -1,6 +1,7 @@
 // Static detail lives in the same streamed tiles as the road. All positions
 // are in metres, including the gallery clearance and the marina waterline.
-import {roads,TAU,PI} from "./alpine-course.js";
+import {roads,TAU,PI,boardwalk,IMPORTED} from "./alpine-course.js";
+export {boardwalk};
 import {cover} from "./alpine-land.js";
 const {sin,cos,abs,floor,hypot,min,max}=Math;
 const UP=[0,1,0],timber=[.429,.287,.171],pale=[.91,.85,.728],metal=[.146,.19,.223];
@@ -46,13 +47,10 @@ function fence(m,a,b,side){
   m.tube(at(a,-.4),at(a,1.02),.09,.081,[.321,.217,.127],5);
 }
 
-export function boardwalk(edge,s) {
-  return (edge===0 && s>315 && s<710) || (edge===1 && s>1480 && s<1710);
-}
 
 // Open-sided avalanche galleries high on the passes. Narrow skylights
 // alternate with curved stone vaults, with the valley visible on both sides.
-const galleries={10:2300,11:615,12:5810,14:3800};
+const galleries={10:2300,11:615,12:5810,14:3800,17:13700,19:13200,22:19050,23:15630};
 function gallery(m,a,b,i){
   const at=(p,j,r=5.33)=>pointAt(p,2.38+sin(j*PI/12)*r,cos(j*PI/12)*r);
   for(let j=0;j<12;j++){
@@ -82,12 +80,14 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
   const inside=a.s>galleries[edge] && a.s<galleries[edge]+162;
   if(inside)gallery(m,a,b,i);
   if(b.s-a.s<2.45)return;
+  if(a.y>1150)return;
   const [wood,field,sand]=cover(a.x,a.z,a.y);
   const atFork=a.s<184 || roads[edge].length-b.s<184;
   const beach=edge===4 || edge===3 && a.s>1800;
-  const port=edge===0 && a.s<880 || edge===1 && a.s>1280 && a.s<1810 || edge===7 && a.s>2310;
+  const port=edge===16||edge===21||edge===0 && a.s<880 || edge===1 && a.s>1280 && a.s<1810 || edge===7 && a.s>2310;
   for(const d of [-1,1]){
-    // The two branches share a shoulder for the first and last few metres.
+    if((edge===16||edge===21)&&a.s>609&&a.s<917&&d===1)continue;
+    // The branches share a shoulder for the first and last few metres.
     if(atFork && (edge<8?d>0:d<0)){
       const [x,,z]=pointAt(a,0,d*5.43);
       if(ground(x,z).dist>5.15){
@@ -220,5 +220,120 @@ export function boulder(m,x,y,z,r,sand,rng){
       m.quad(last[j],rim[j],w?rim[k]:last[k],last[k],color.map(c=>c*(.94+.21*h)),null,19);
     }
     last=rim;
+  }
+}
+
+// These figures are part of the batched tile. Only the waving arm or
+// grazing head receives an animation weight, so crowds cost no draw calls.
+function movingPart(m,kind,phase,make,amount){
+  const first=m.data.length;
+  make();
+  for(let k=first;k<m.data.length;k+=12){
+    m.data[k+9]=phase;m.data[k+10]=amount(m.data[k+1]);m.data[k+11]=kind;
+  }
+}
+function supporter(m,p,offset,phase,rng){
+  const top=[[1,.38,.09],[.11,.65,.67],[.9,.84,.56],[.52,.42,.95]][floor(4*rng())];
+  const skin=rng()>.64?[.41,.236,.164]:[.86,.6,.43],s=.87+rng()*.18;
+  const pt=(h,x=0)=>pointAt(p,h*s,offset+x);
+  for(const d of [-1,1]){
+    m.tube(pt(-.18,.17*d),pt(.84,.086*d),.067,.099,metal,4);
+    m.tube(pt(1.28,.145*d),pt(1.14,.28*d),.076,.062,top,4);
+  }
+  m.tube(pt(.78),pt(1.34),.155,.211,top,6);
+  m.ball(pt(1.53),[.117,.151,.123],skin,5);
+  m.ball(pt(1.61),[.13,.094,.142],metal,5);
+  const side=offset>0?-1:1;
+  m.tube(pt(1.14,-.28*side),pt(.88,-.26*side),.055,.04,skin,4);
+  movingPart(m,21,phase,()=>{
+    m.tube(pt(1.14,.28*side),pt(1.76,.43*side),.063,.042,skin,4);
+    m.ball(pt(1.79,.43*side),[.066,.083,.058],skin,4);
+  },y=>max(0,(y-p.y-1.14*s)*1.6));
+}
+function grazing(m,p,d,rng){
+  const wool=[.92,.89,.79],foot=[.19,.154,.13],pt=(h,w=0,x=0)=>pointAt({x:p.x+x*p.fx,y:p.y,z:p.z+x*p.fz},h,d+w);
+  for(const side of [-1,1])for(const leg of [-1,1])
+    m.tube(pt(.44,side*.21,leg*.13),pt(-.1,side*.23,leg*.15),.047,.025,foot,4);
+  m.ball(pt(.51),[.35,.303,.34],wool,6);
+  movingPart(m,22,rng()*8,()=>{
+    m.ball(pt(.51,.34),[.157,.17,.164],foot,6);
+    for(const side of [-1,1])m.ball(pt(.58,.31,side*.16),[.07,.05,.066],foot,4);
+  },()=>1);
+}
+function tower(m,a,d,height,width,base,glass){
+  const corners=[];
+  for(const [side,forward] of [[-1,-1],[-1,1],[1,1],[1,-1]]){
+    const [x,,z]=pointAt(a,0,d+side*width);
+    corners.push([x+forward*width*a.fx,base,z+forward*width*a.fz]);
+  }
+  const roof=corners.map(([x,y,z])=>[x,y+height,z]);
+  for(let k=0;k<4;k++){
+    const j=(k+1)%4;
+    m.quad(corners[k],corners[j],roof[j],roof[k],glass,null,24);
+    m.tube(roof[k],roof[j],.13,.13,[.36,.84,.85],4);
+  }
+  m.quad(...roof,metal,UP);
+}
+export function landmarks(m,{edge,a,b,i},ground,rng,economy){
+  const road=roads[edge],bay=edge===16||edge===21;
+  const station=bay&&a.s>630&&a.s<900;
+  const summit=road.gain>150&&Math.abs(a.s-road.climb)<55;
+  const fan=station||summit||a.s>75&&a.s<115||a.s>1420&&a.s<1460;
+  if(fan&&i%(economy?3:2)===0){
+    for(const side of [-1,1]){
+      const offset=side*5.11,[x,,z]=pointAt(a,0,offset);
+      if(ground(x,z).dist>4.76)supporter(m,a,offset,i+side,rng);
+    }
+  }
+  if(bay){
+    if(i%9===0){
+      for(const d of [-1,1]){
+        const base=pointAt(a,-1,d*4.48),top=pointAt(a,5.65,d*4.48);
+        m.tube(base,top,.066,.052,metal,5);
+        m.quad(top,pointAt(a,5.65,d*5.82),pointAt(a,3.38,d*5.82),pointAt(a,3.38,d*4.48),
+          i%2?[1,.291,.08]:[.082,.73,.72],UP,23);
+      }
+    }
+    if(i%12===0&&a.s>300&&a.s<road.length-300){
+      const [x,,z]=pointAt(a,0,-(48+rng()*40));
+      yacht(m,x,z,rng()*PI,16+rng()*10,true);
+    }
+    if(station){
+      // Reuse the road endpoints so adjoining terraces and canopies meet.
+      const strip=(h,s,y,t,col,n)=>m.quad(pointAt(a,h,s),pointAt(b,h,s),pointAt(b,y,t),pointAt(a,y,t),col,n);
+      for(let j=0;j<7;j++){
+        const start=7+j*1.1,h=.31+j*.61;
+        strip(h,start,h,start+1.1,j%2?pale:[.15,.47,.56],UP);
+        strip(h-.62,start,h,start,metal,[a.fz,0,-a.fx]);
+        if(j===i%6 && i%(economy?5:2)===1)supporter(m,{...a,y:a.y+h},start+.55,i,rng);
+      }
+      strip(7.5,6,8,16,pale,[0,-1,0]);
+      strip(7.14,6,7.5,6,[.07,.41,.46],[a.fz,0,-a.fx]);
+      if(i%4===1)m.tube(pointAt(a,-.5,13),pointAt(a,8,13),.16,.12,metal);
+    }
+    return;
+  }
+  if(edge===1 && i%7===2 && a.s>155&&a.s<road.length-155){
+    const d=19+rng()*11,[x,,z]=pointAt(a,0,d),g=ground(x,z);
+    if(g.dist>14)tower(m,a,d,24+rng()*56,6+rng()*4,g.y-6,[.25,.32,.415]);
+  }
+  if((edge===2||edge===3||edge===18||edge===19||edge===IMPORTED)&&a.y<670&&i%43===0){
+    const d=12+rng()*5,[x,,z]=pointAt(a,0,d),g=ground(x,z);
+    if(g.dist>10&&g.y>1)grazing(m,{...a,y:g.y},d,rng);
+  }
+  if((edge===4||edge===20)&&i%29===1){
+    const [x,,z]=pointAt(a,0,22),g=ground(x,z);
+    if(g.dist>12){
+      const h=9+24*rng();
+      for(let j=0;j<4;j++)m.tube([x,g.y-1+j*h*.25,z],[x,g.y+(j+1)*h*.25,z],
+        7.8-j*1.2,6.6-j*1.2,j%2?[.72,.362,.206]:[.86,.51,.31],7);
+    }
+  }
+  if(edge>=17&&edge<IMPORTED&&a.y>900&&i%35===2){
+    for(const side of [-1,1]){
+      const d=5.2*side;
+      m.tube(pointAt(a,-.45,d),pointAt(a,2.02,d),.061,.045,[.95,.42,.07],5);
+      m.tube(pointAt(a,1.61,d),pointAt(a,1.83,d),.052,.052,pale,5);
+    }
   }
 }

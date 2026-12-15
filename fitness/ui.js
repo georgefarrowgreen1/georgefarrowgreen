@@ -215,6 +215,9 @@ export function watchFriends(owner, signal, check) {
 }
 
 export function rideButton(open) {
-  return h("button.rr-launch",{type:"button",onclick:open},
-    icon("workout",26), h("b",{},"Record ride"), h("small",{},"Outdoor · Indoor"), icon("chev",16));
+  return h("div.rr-entry",{},
+    h("button.rr-launch",{type:"button",onclick:()=>open()},
+      icon("workout",26), h("b",{},"Record ride"), h("small",{},"Outdoor · Indoor"), icon("chev",16)),
+    h("button.rr-astra",{type:"button",onclick:()=>open("astra"),"aria-label":"Open Astra"},
+      icon("mountain",24),h("b",{},"Astra")));
 }

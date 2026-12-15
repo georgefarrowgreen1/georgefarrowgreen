@@ -1,11 +1,11 @@
-// Lago Alba renderer. WebGL 2, self-contained geometry and materials.
+// Astra renderer. WebGL 2, self-contained geometry and materials.
 // Terrain, lanes, buildings, wheels and animated cyclists share metre coordinates.
-import {at,travel,roads,shore,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
+import {installCourse,IMPORTED,roadSurface,at,travel,roads,shore,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
 
 import {terrain,cover,noise,parcel} from "./alpine-land.js";
 
 import {vertex,fragment,makeProgram,sunlight} from "./alpine-light.js";
-import {pointAt,plant,boardwalk,verge,waterfront,tuft,boulder} from "./alpine-scenery.js";
+import {pointAt,plant,boardwalk,verge,landmarks,waterfront,tuft,boulder} from "./alpine-scenery.js";
 
 const {sin,cos,sqrt,abs,floor,hypot,min,max,exp}=Math;
 function random(seed){
@@ -178,9 +178,11 @@ class Mesh {
 // only when a tile enters range. No distance-to-network scan in a frame.
 const tileSize=160, grid=40, cells=new Map();
 const id=(x,z)=>x*100000+z;
+let indexed;
 function indexRoads(){
-  if(cells.size)return;
-  for(const road of roads)for(let i=1;i<road.points.length;i++){
+  if(cells.size&&indexed===roads[IMPORTED])return;
+  cells.clear();indexed=roads[IMPORTED];
+  for(const road of indexed?[indexed]:roads)for(let i=1;i<road.points.length;i++){
     const a=road.points[i-1],b=road.points[i];
     const dx=b.x-a.x,dz=b.z-a.z,k=id(floor(a.x/grid),floor(a.z/grid));
     if (!cells.has(k)) cells.set(k,[]);
@@ -188,22 +190,22 @@ function indexRoads(){
   }
 }
 function nearest(x,z) {
-  let best=1600,y=0;
+  let best=1600,y=0,arena=false;
   const cx=floor(x/grid),cz=floor(z/grid);
   for(let i=cx-1;i<=cx+1;i++)for(let j=cz-1;j<=cz+1;j++){
     const segments=cells.get(id(i,j));
     if (!segments) continue;
-    for(const {a,b,dx,dz,inv} of segments){
+    for(const {a,b,dx,dz,inv,edge} of segments){
       const vx=x-a.x,vz=z-a.z,t=clamp((vx*dx+vz*dz)*inv);
       const d=(vx-t*dx)**2+(vz-t*dz)**2;
-      if(d<best){best=d;y=mix(a.y,b.y,t);}
+      if(d<best){best=d;y=mix(a.y,b.y,t);arena=(edge===16||edge===21)&&a.s>610&&a.s<920&&d<470;}
     }
   }
-  return {dist:sqrt(best),y};
+  return {dist:sqrt(best),y,arena};
 }
 function ground(x,z) {
   const near=nearest(x,z);
-  if(near.dist<7.4)return {dist:near.dist,y:near.y-.13};
+  if(near.dist<7.4)return {...near,y:near.y-.13};
   const v=smooth((near.dist-7.4)/29);
   const raw=terrain(x,z);
   const y=mix(near.y,clamp(raw,near.y-16,near.y+16),v);
@@ -278,6 +280,7 @@ function distant(x,z,economy) {
   };
   landscape(mesh,axis(x),axis(z),false);
   mesh.ridge=skyline(mesh,x,z);
+  if(roads[IMPORTED])return mesh;
   mesh.quad([-25000,0,-25000],[25000,0,-25000],[25000,0,25000],[-25000,0,25000],WHITE,UP,2);
   waterfront(mesh,terrain);
   return mesh;
@@ -285,10 +288,11 @@ function distant(x,z,economy) {
 function roadway(m,seg){
   const {a,b,edge,i}=seg;
   const lift=edge>=8?.085:.036, pier=boardwalk(edge,a.s);
+  const gravel=roadSurface({edge,s:a.s,surface:roads[edge].source?.surface})==="Gravel";
   const shade=p=>1.045-.085*noise(p.x*.049,p.z*.049);
   for(const [p,d] of [[a,-1],[b,-1],[b,1],[a,-1],[b,1],[a,1]]){
     const c=shade(p);
-    m.vertex(pointAt(p,lift,4.5*d),[-p.fx*p.grade,1,-p.fz*p.grade],[c,c,c],4.5*d,p.s,pier?16:5);
+    m.vertex(pointAt(p,lift,4.5*d),[-p.fx*p.grade,1,-p.fz*p.grade],[c,c,c],4.5*d,p.s,pier?16:gravel?20:5);
   }
   for(const d of [-1,1]){
     const edgeAt=(p,y)=>pointAt(p,y,d*4.5);
@@ -374,13 +378,14 @@ function terrainTile(tx,tz,economy) {
   for(let x=tx*4;x<tx*4+4;x++)for(let z=tz*4;z<tz*4+4;z++)
     for(const seg of cells.get(id(x,z))||[]){
       roadway(m,seg);
+      landmarks(m,seg,ground,random(Math.imul(seg.i,34171)^seg.edge),economy);
       verge(m,grass,seg,ground,surface,random(Math.imul(seg.i,11939)^seg.edge^0x28198),economy);
     }
   const rng=random(id(tx,tz)^0xba2ee);
   const homes=[];
   for(let i=0;i<62;i++){
     const x=x0+9+142*rng(),z=z0+9+142*rng(),g=ground(x,z);
-    if(g.dist<15||g.dist>24||cover(x,z,g.y)[2]>.38||g.y<12||g.y>43||hypot(x,z)<shore(Math.atan2(x,z))||noise(x*.003,z*.003)<.41||homes.some(p=>hypot(p[0]-x,p[1]-z)<21))continue;
+    if(g.arena||g.dist<15||g.dist>24||!indexed&&Math.atan2(x,z)>PI/4&&Math.atan2(x,z)<PI/2||cover(x,z,g.y)[2]>.38||!indexed&&(g.y<12||g.y>43||hypot(x,z)<shore(Math.atan2(x,z)))||noise(x*.003,z*.003)<.41||homes.some(p=>hypot(p[0]-x,p[1]-z)<21))continue;
     homes.push([x,z]);
     chalet(m,x,g.y,z,-Math.atan2(x,z),rng);
     shadow.shadow([x,g.y+.18,z],[11,0,0],[0,0,9],.67);
@@ -388,9 +393,13 @@ function terrainTile(tx,tz,economy) {
   for(let i=0;i<(economy?225:380);i++){
     const x=x0+rng()*tileSize,z=z0+rng()*tileSize;
     const g=ground(x,z);
-    if (g.dist<6 || g.y<2 || homes.some(p=>hypot(p[0]-x,p[1]-z)<9)) continue;
+    if (g.arena||g.dist<6 || !indexed&&g.y<2 || homes.some(p=>hypot(p[0]-x,p[1]-z)<9)) continue;
     const [density,field,sand]=cover(x,z,g.y);
     g.y=surface(x,z,g.y);
+    if(g.y>1150){
+      if(i<(economy?15:44)&&g.dist>11)boulder(m,x,g.y-.8,z,.7+rng()**2*min(8,g.dist*.41),false,rng);
+      continue;
+    }
     if(sand>.6 && g.dist>22 && i<(economy?7:21)){
       const r=1+rng()**2*min(12,g.dist*.42);
       boulder(m,x,g.y-.36,z,r,true,rng);
@@ -417,9 +426,9 @@ function terrainTile(tx,tz,economy) {
   for(let i=0;i<(economy?395:870);i++){
     const x=x0+rng()*tileSize,z=z0+rng()*tileSize;
     const g=nearest(x,z);
-    if(g.dist<5.8 || g.dist>29)continue;
+    if(g.arena||g.dist<5.8 || g.dist>29)continue;
     const y=surface(x,z,g.y);
-    if(y<2)continue;
+    if(y>1120||!indexed&&y<2)continue;
     const [,field,sand]=cover(x,z,y);
     const r=.18+.42*rng()+.17*field;
     tuft(grass,x,y,z,r,sand>.53,rng,true);
@@ -607,10 +616,10 @@ function athlete(m,angle,stand){
     m.tube(between(knee,ankle,.61),between(knee,ankle,.66),.049,.047,carbon);
     m.tube([d*.071,.277,0],[d*.071,pedal[1],pedal[2]],.016,.011,carbon);
     if(!m.low)m.ball(pedal,[.044,.012,.039],carbon,6);
-    m.ball(add(pedal,[0,.041,-.023]),[.049,.043,.128],WHITE,9);
+    m.ball(add(pedal,[0,.041,-.023]),[.049,.043,.128],[-1,0,2],9);
     if(m.low)continue;
-    m.tube(add(pedal,[0,.043,-.038]),ankle,.037,.034,WHITE,6);
-    m.ball(ankle,[.042,.038,.055],WHITE,7);
+    m.tube(add(pedal,[0,.043,-.038]),ankle,.037,.034,[-1,0,2],6);
+    m.ball(ankle,[.042,.038,.055],[-1,0,2],7);
     m.ball(add(pedal,[0,.012,-.023]),[.046,.018,.126],carbon,7);
     m.ball(add(pedal,[0,.067,-.013]),[.044,.012,.022],piping,6);
     m.ball(add(ankle,[0,-.023,-.049]),[.032,.017,.014],carbon,6);
@@ -655,6 +664,8 @@ export function cameraPose(st,p,was,dt,portrait,reduced) {
     dx:mix(p.fx,look.fx,.09),dz:mix(p.fz,look.fz,.09),
     dir:st.dir,x:p.x,z:p.z
   };
+  if(st.camera==="aerial")Object.assign(rig,{high:15,rear:12,tilt:-.91,fy:1.5,offset:0,bank:0});
+  if(st.camera==="wide")Object.assign(rig,{high:3.6,rear:8,tilt:p.grade-.28,fy:1.71,offset:2.1});
   const snap=!was || was.dir!==st.dir || reduced || dt>.5 || hypot(p.x-was.x,p.z-was.z)>10;
   if(!snap){
     for(const key of ["rear","high","offset","tilt","bank","fy","dx","dz"]){
@@ -668,7 +679,7 @@ export function cameraPose(st,p,was,dt,portrait,reduced) {
   rig.dx=clamp(rig.dx,p.fx-limit,p.fx+limit);
   rig.dz=clamp(rig.dz,p.fz-limit,p.fz+limit);
   const {rear,high,offset,tilt,fy,dx,dz}=rig;
-  const eye=add(pointAt(p,.1,1.41-offset),[-p.fx*rear,high-p.grade*rear+vibration,-p.fz*rear]);
+  const eye=add(pointAt(p,.1,(st.lane??1.41)-offset),[-p.fx*rear,high-p.grade*rear+vibration,-p.fz*rear]);
   const pan=offset/(rear+1.07);
   const forward=unit([dx-p.fz*pan,tilt,dz+p.fx*pan]);
   const level=unit(cross(forward,UP)),vertical=cross(level,forward);
@@ -687,6 +698,7 @@ function streaming(tiles,economy){
   try{
     worker=new Worker(new URL("./alpine-scene.js",import.meta.url),{type:"module",name:"alpine-landscape"});
     worker.onerror=close;
+    if(indexed)worker.postMessage({course:indexed.source});
     worker.onmessage=({data})=>{
       if(data.error){close();return;}
       const {key}=data;
@@ -759,7 +771,7 @@ function renderer(canvas){
   };
   // One bike and a small set of shared poses. The GPU interpolates the
   // joints and applies each rider's kit, steering, lean and road pitch.
-  const controls=Object.fromEntries(["origin","jersey","kitIndex","complexion","helmet","roadNormal","basis","phase","tuck","action","spin","steer","actor","castShadow"]
+  const controls=Object.fromEntries(["origin","jersey","shoe","paint","equipment","weather","kitIndex","complexion","helmet","roadNormal","basis","phase","tuck","action","spin","steer","actor","castShadow"]
     .map(name=>[name,uniform(name)]));
   const count=16;
   const models=[false,true].map(low=>{
@@ -793,9 +805,12 @@ function renderer(canvas){
     const steer=Math.atan(1.01*bend);
     gl.uniform3fv(controls.origin,foot);gl.uniform3fv(controls.roadNormal,normal);
     gl.uniformMatrix3fv(controls.basis,false,[...roll,...up,...along]);
-    gl.uniform3fv(controls.jersey,kits[kit]);gl.uniform1f(controls.kitIndex,kit);
-    gl.uniform3fv(controls.complexion,complexions[kit%complexions.length]);
-    gl.uniform3fv(controls.helmet,kit%4===0?WHITE:kit%3===0?carbon:kits[kit]);
+    const [,skin=kit%complexions.length,pattern=kit,frame=0,tint=kit,rim=0,helmet=kit%3,shoe=0]=r.outfit||[];
+    const gear=[WHITE,carbon,kits[kit]];
+    gl.uniform3fv(controls.jersey,kits[kit]);gl.uniform1f(controls.kitIndex,pattern);
+    gl.uniform3fv(controls.complexion,complexions[skin]);
+    gl.uniform3fv(controls.helmet,gear[helmet]);gl.uniform3fv(controls.shoe,gear[shoe]);
+    gl.uniform3fv(controls.paint,kits[tint]);gl.uniform2f(controls.equipment,frame,rim);
     gl.uniform2f(controls.spin,cos(wheel),sin(wheel));
     gl.uniform2f(controls.steer,cos(steer),sin(steer));
     const look=clamp(bend*r.speed*1.8,-.36,.36)+.031*sin(time*1.39+kit);
@@ -857,6 +872,8 @@ function renderer(canvas){
     const {eye,forward,right,up,fy}=frame,fx=fy*h/w;
     const time=reduced?0:now/1000;
     for(const [k,v] of [eye,forward,right,up].entries())gl.uniform3fv(camera[k],v);
+    const weather=st.conditions||{};
+    gl.uniform4f(controls.weather,weather.wet||0,weather.mist||0,weather.snow?weather.wet:0,weather.wind||0);
     gl.uniform2f(camera[4],fx,fy);gl.uniform1f(camera[5],time);
     const moved=origin?hypot(eye[0]-origin[0],eye[2]-origin[2]):0;
     if(!origin || moved>620){
@@ -898,7 +915,7 @@ function renderer(canvas){
     draw(backdrop);
     const people=[],labels=[];
     const tuck=position==="drops"?-.115:position==="tops"?.113:0;
-    people.push({r:st,p,lane:1.41,kit:0,tuck,depth:0});
+    people.push({r:st,p,lane:st.lane??1.41,kit:st.outfit?.[0]??st.kit??0,tuck,depth:0});
     for(const other of riders){
       const q=at(other), world=pointAt(q,2.12,other.lane),v=sub(world,eye);
       const dot=b=>v[0]*b[0]+v[1]*b[1]+v[2]*b[2],depth=dot(forward);
@@ -948,6 +965,7 @@ function renderer(canvas){
     if(hills)drop(hills);
     drop(backdrop);
     gl.deleteProgram(program);
+    if(indexed){cells.clear();indexed=null;}
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
   return {render,destroy,get fps(){return fps;}};
@@ -960,7 +978,7 @@ if(typeof WorkerGlobalScope!=="undefined" && self instanceof WorkerGlobalScope){
   self.onmessage=({data})=>{
     try{
       if(data.key!=null)buildLandscape(data);
-      else if(data.canvas)scene=renderer(data.canvas);
+      else if(data.canvas||data.course){installCourse(data.course);if(data.canvas)scene=renderer(data.canvas);}
       else self.postMessage({labels:scene.render(...data),fps:scene.fps});
     }catch(error){self.postMessage({error:error.message});}
   };
@@ -978,7 +996,7 @@ export function createScene(canvas){
       pending=false;
     };
     worker.onerror=()=>{failed=true;};
-    worker.postMessage({canvas:offscreen},[offscreen]);
+    worker.postMessage({canvas:offscreen,course:roads[IMPORTED]?.source},[offscreen]);
   }catch{
     worker?.terminate();failed=true;
   }

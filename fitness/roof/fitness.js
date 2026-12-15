@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "5.3.2";
-export const NEWS = "Ride Lago Alba solo or with friends. Choose a flat circuit, climb eight peaks or take your own turns.";
+export const BUILD = "6.0.0";
+export const NEWS = "Meet Astra. Ride high passes and coastal bays, bring your own route, customise your bike or watch friends ride live.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
@@ -161,7 +161,7 @@ export async function mount(root, fw) {
     } finally { batches--; }
   };
   let recorder = null, openingRecorder = false;
-  ctx.recordRide = async () => {
+  ctx.recordRide = async (entry) => {
     if (recorder || openingRecorder) return;
     const owner = S.me?.id, current = () => !!owner && owned(owner) && onScreen;
     if (!current()) return;
@@ -170,7 +170,7 @@ export async function mount(root, fw) {
     const done = () => { recorder = null; core.hold("recorder", false); };
     try {
       const { recordWithLibrary } = await fw.lazy((q) => import("../ride-recorder.js" + (q || "")));
-      recorder = await recordWithLibrary({ app: core, loadWorld: () => fw.lazy((q) => import("../alpine.js" + (q || ""))), toast: text => fw.toast(text), owner, current, open: entry => ctx.open.act(entry.id), done });
+      recorder = await recordWithLibrary({ astra: entry==="astra", app: core, loadWorld: () => fw.lazy((q) => import("../alpine.js" + (q || ""))), toast: text => fw.toast(text), owner, current, open: entry => ctx.open.act(entry.id), done });
     } catch (e) {
       if (current()) { console.error(e); fw.toast("Couldn’t open the recorder. Try again."); }
     } finally {

@@ -482,6 +482,16 @@
   border: 1px solid var(--journal-rule); border-radius: var(--journal-radius);
   padding: 12px 16px; color: var(--journal-ink); font: inherit; cursor: pointer;
 }
+.rr-entry {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;}
+:is(.fitness-app,.m-fitness) button.rr-astra {
+  background:radial-gradient(ellipse at 105% 110%,#4ed6a4,transparent 55%),linear-gradient(120deg,#0c283a,#0e585a);
+  color:#f1fffb;border:1px solid #a0f9dc50;display:flex;align-items:center;justify-content:center;
+  border-radius:var(--journal-radius);gap:8px;padding:12px 18px;font:inherit;cursor:pointer;
+}
+.rr-astra svg {color:#99ffdb;}
+.rr-astra:focus-visible {outline:2px solid #ff8851;outline-offset:2px;}
+@media(max-width:650px){.rr-entry .rr-launch small {display:none;}}
+@media(max-width:380px){:is(.fitness-app,.m-fitness) button.rr-astra {padding-inline:11px;}}
 .rr-launch > svg:first-child { color: light-dark(#ce4215,#ff845d); }
 .rr-launch > b { margin-inline-end: auto; }
 .rr-launch > small { color: var(--journal-soft); font-size: 13px; }

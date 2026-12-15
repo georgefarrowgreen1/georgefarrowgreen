@@ -1325,7 +1325,7 @@ function privateCheck(lease) {
   if (!privateLive(lease)) throw Object.assign(new Error("The signed-in account changed."), { name: "AbortError" });
 }
 let recorder = null, openingRecorder = false;
-export async function recordRide() {
+export async function recordRide(entry) {
   if (recorder || openingRecorder) return;
   const lease = privateLease(), current = () => privateLive(lease);
   if (!current()) return;
@@ -1334,7 +1334,7 @@ export async function recordRide() {
     const { recordWithLibrary } = await import("./ride-recorder.js");
     recorder = await recordWithLibrary({
       loadWorld: () => import("./alpine.js"),
-      app: { S, P, coach, isSet, setNumber, idb, U, plannedOn, wkById, TODAY, summarise, saveFile, needF: () => F, upload, toast },
+      astra: entry==="astra", app: { S, P, coach, load, isSet, setNumber, idb, U, plannedOn, wkById, TODAY, summarise, saveFile, needF: () => F, upload, toast },
       owner: lease.owner, current, open: openAct, done: () => { recorder = null; }
     });
   } catch (e) {
@@ -1845,8 +1845,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "5.3.2";
-const NEWS = "Ride Lago Alba solo or with friends. Choose a flat circuit, climb eight peaks or take your own turns.";
+const BUILD = "6.0.0";
+const NEWS = "Meet Astra. Ride high passes and coastal bays, bring your own route, customise your bike or watch friends ride live.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

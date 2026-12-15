@@ -45,6 +45,9 @@ async function create(D) {
       "INDEX fs_incoming ON fs_follows(dst,approved,made)",
       `TABLE fs_world (rider ${user} PRIMARY KEY, session TEXT NOT NULL, updated INTEGER NOT NULL, edge INTEGER NOT NULL, metres REAL NOT NULL, direction INTEGER NOT NULL, speed REAL NOT NULL, fork INTEGER NOT NULL)`,
       "INDEX fs_world_seen ON fs_world(updated)",
+      // One optional extension per active ride. Removing or replacing a
+      // presence also revokes the broadcast and discards its metrics.
+      "TABLE fs_world_view (rider TEXT PRIMARY KEY REFERENCES fs_world(rider) ON DELETE CASCADE, course TEXT NOT NULL, kit TEXT, lane REAL, metres INTEGER, seconds INTEGER, scene TEXT)",
       `TABLE fs_mutes (src ${user}, dst ${user}, PRIMARY KEY(src,dst))`,
       `TABLE fs_clubs (id TEXT PRIMARY KEY, owner ${user}, name TEXT NOT NULL COLLATE NOCASE UNIQUE, place TEXT NOT NULL, sport TEXT NOT NULL, about TEXT NOT NULL, goal INTEGER NOT NULL, made INTEGER NOT NULL)`,
       `TABLE fs_members (club ${club}, member ${user}, month TEXT, joined INTEGER NOT NULL, PRIMARY KEY(club,member))`,
@@ -913,15 +916,17 @@ export async function rideWorld(env, me, b) {
     return {};
   }
   const join=b?.op==="join", pulse=b?.op==="move";
-  if (!join && !pulse && b?.op!=="list") fail(400,"Choose a ride action.");
+  const watch=b?.op==="watch";
+  if (!join && !pulse && !watch && b?.op!=="list") fail(400,"Choose a ride action.");
+  const course=b.course==null?"":key(b.course);
   const member=await D.prepare(PEOPLE+" SELECT id FROM people WHERE user_id=?1").bind(me).first();
   if (!member) fail(403,"Join Fitness + in Groups to ride with friends.");
   const queries=[D.prepare("DELETE FROM fs_world WHERE updated<?").bind(cutoff)];
   let session;
   if (join || pulse) {
     const {edge,s,dir,speed,pick}=b;
-    if (!Number.isInteger(edge) || edge<0 || edge>15 || !Number.isFinite(s) || s<0 || s>20000 ||
-        !Number.isFinite(speed) || speed<0 || speed>35 || ![-1,1].includes(dir) || ![0,1].includes(pick))
+    if (!Number.isInteger(edge) || (course?edge!==24:edge<0||edge>23) || !Number.isFinite(s) || s<0 || s>(course?550000:61000) ||
+        !Number.isFinite(speed) || speed<0 || speed>35 || ![-1,1].includes(dir) || ![0,1,2].includes(pick))
       fail(400,"Check the virtual position.");
     // Only an explicit join can create a session. A late pulse cannot undo leave.
     session=join?uid():key(b.session);
@@ -929,16 +934,38 @@ export async function rideWorld(env, me, b) {
       "INSERT OR REPLACE INTO fs_world(rider,session,updated,edge,metres,direction,speed,fork) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)" :
       "UPDATE fs_world SET updated=?3,edge=?4,metres=?5,direction=?6,speed=?7,fork=?8 WHERE rider=?1 AND session=?2")
       .bind(me,session,now,edge,s,dir,speed,pick));
+    const sizes=[10,6,4,5,10,3,3,3];
+    if(b.kit!=null && (!Array.isArray(b.kit)||b.kit.length!==sizes.length ||
+        sizes.some((limit,i)=>!Number.isInteger(b.kit[i])||b.kit[i]<0||b.kit[i]>=limit)))
+      fail(400,"Choose a valid rider kit.");
+    const {metres,seconds}=b.broadcast??{};
+    if(b.broadcast!=null && (!Number.isInteger(metres)||metres<0||metres>3200000||
+        !Number.isInteger(seconds)||seconds<0||seconds>86401))fail(400,"Invalid live display.");
+    const {light,weather}=b.scene??{};
+    if(b.scene!=null&&(!b.broadcast||!["day","gold","dusk","cycle"].includes(light)||!["live","rain","snow","clear"].includes(weather)))
+      fail(400,"Invalid broadcast scene.");
+    if(b.lane!=null&&(!Number.isFinite(b.lane)||Math.abs(b.lane)>3.45))fail(400,"Invalid riding line.");
+    // The conditional SELECT keeps a late move from re-enabling an ended
+    // broadcast, even if the same account has already started another ride.
+    queries.push(D.prepare("INSERT OR REPLACE INTO fs_world_view (rider,course,kit,lane,metres,seconds,scene) SELECT rider,?,?,?,?,?,? FROM fs_world WHERE rider=? AND session=?")
+      .bind(course,b.kit?JSON.stringify(b.kit):null,b.lane??null,metres??null,seconds??null,b.scene?JSON.stringify({light,weather}):null,me,session));
   }
   queries.push(D.prepare(PEOPLE+`
-    SELECT p.id,p.name,p.handle,w.updated,w.edge,w.metres AS s,w.direction AS dir,w.speed,w.fork AS pick
+    SELECT p.id,p.name,p.handle,w.updated,w.edge,w.metres AS s,w.direction AS dir,w.speed,w.fork AS pick,
+      v.kit,v.lane,v.metres,v.seconds,v.scene
     FROM fs_follows f JOIN fs_follows g ON g.src=f.dst AND g.dst=f.src
     JOIN fs_world w ON w.rider=f.dst JOIN people p ON p.user_id=w.rider
+    LEFT JOIN fs_world_view v ON v.rider=w.rider
     WHERE f.src=?1 AND f.approved=1 AND g.approved=1 AND w.updated>=?2
+    AND COALESCE(v.course,'')=?3 AND (?4=0 OR v.metres IS NOT NULL)
     AND NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE
       (m.src=?1 AND m.dst=f.dst) OR (m.src=f.dst AND m.dst=?1))
-    ORDER BY w.updated DESC LIMIT 32`).bind(me,cutoff));
+    ORDER BY w.updated DESC LIMIT 32`).bind(me,cutoff,course,Number(watch)));
   const result=await D.batch(queries);
   if (pulse && !result[1].meta.changes) fail(409,"Live ride expired. Reconnect from the pause screen.");
-  return {session,now,riders:result.at(-1).results};
+  const riders=result.at(-1).results.map(({kit,lane,metres,seconds,scene,...row})=>({
+    ...row,...(kit?{outfit:JSON.parse(kit)}:{}),...(lane!=null?{lane}:{}),
+    ...(scene?{scene:JSON.parse(scene)}:{}),...(metres!=null?{broadcast:{metres,seconds}}:{})
+  }));
+  return {session,now,riders};
 }

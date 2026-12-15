@@ -1,4 +1,4 @@
-// Desktop instruments for Lago Alba. The preview follows the course on a
+// Desktop instruments for Astra. The preview follows the course on a
 // separate position so exploring a climb can never move a recorded ride.
 import {h,icon,svg} from "./ui.js";
 import {spawn,at,travel,roads} from "./alpine-course.js";
@@ -121,7 +121,7 @@ export function rideDisplay(){
   };
 }
 
-export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effort,notice}){
+export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effort,notice,steer,braking,race}){
   const wide=matchMedia("(min-width:880px) and (min-height:521px)");
   const events=new AbortController(),signal=events.signal;
   const glyph=path=>svg(`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`);
@@ -158,8 +158,8 @@ export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effor
   const dismiss=h("button",{type:"button","aria-label":"Close shortcuts",onclick:()=>{showHelp(false);shortcuts.focus();}},icon("x",16));
   help.append(h("header",{},h("b",{},"Ride shortcuts"),dismiss));
   const row=(name,...keys)=>h("div",{},h("span",{},name),keys.map(key=>h("kbd",{},key)));
-  help.append(row("Choose at a fork","←","→"),...(manual?[row("Simulated power","−","+")]:[]),
-    row("Map","M"),row("Focus mode","H"),...(screen.available?[row("Full screen","F")]:[]),
+  help.append(row("Choose at a fork","←","↑","→"),...(manual?[row("Simulated power","−","+")]:[]),
+    row("Riding line","A","D"),row("Brake","B"),row("Race data","R"),row("Map","M"),row("Focus mode","H"),...(screen.available?[row("Full screen","F")]:[]),
     row("U-turn","U"),row("Mark lap","L"),row("Pause","P"),row("Shortcuts","?"));
   const strip=h("div.al-tools",{role:"group","aria-label":"Ride display"},focus,fullscreen,shortcuts);
   const bind=(control,key)=>{
@@ -168,7 +168,7 @@ export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effor
     control.setAttribute("aria-keyshortcuts",key);
   };
   bind(mark,"L");bind(pause,"P");bind(map,"M");bind(reverse,"U");
-  const shortcutsByKey={p:pause,l:mark,u:reverse,m:map,h:focus,f:fullscreen,"?":shortcuts};
+  const shortcutsByKey={a:{click:()=>steer(-1)},d:{click:()=>steer(1)},r:race,b:braking,p:pause,l:mark,u:reverse,m:map,h:focus,f:fullscreen,"?":shortcuts};
   const keys=e=>{
     if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey||e.isComposing||
       e.target.closest?.("input,textarea,select,[contenteditable=true]"))return;
@@ -176,8 +176,8 @@ export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effor
     const expanded=map.getAttribute("aria-expanded")==="true" && !panel.classList.contains("al-fallback");
     if(key==="escape"&&!help.hidden){showHelp(false);shortcuts.focus();}
     else if(key==="escape"&&expanded)map.click();
-    else if(key==="arrowleft"||key==="arrowright"){
-      if(!turn(key==="arrowright"))return;
+    else if(key==="arrowleft"||key==="arrowright"||key==="arrowup"){
+      if(!turn(key==="arrowup"?null:key==="arrowright"))return;
     }
     else if(!wide.matches || e.shiftKey && key!=="?" && key!=="+")return;
     else if(manual&&(key==="+"||key==="="||key==="-"))effort(key==="-"?-1:1);
