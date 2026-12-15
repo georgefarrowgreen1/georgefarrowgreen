@@ -97,8 +97,7 @@ async function createAll(page, state) {
       const root=page.locator('#m-'+app);await root.waitFor({state:'visible'});
       if(app==='fitness'){
         await root.locator('.fx-sec[data-sec=feed]:not([hidden])').waitFor();
-        await page.getByRole('tab',{name:'You',exact:true}).click();
-        await page.locator('#m-fitness [data-personal=today]').click();
+        await root.locator('.fx-main-nav [data-destination=today]').click();
         await root.locator('.week-overview').waitFor();
       }
       if(app==='weather')await root.locator('[data-card=hourly] .chart svg').first().waitFor();

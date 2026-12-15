@@ -244,7 +244,7 @@ export async function mount(root, fw) {
     if (id !== "you") {
       secs.set(id, el);
       views.set(id, ["gallery","more"].includes(id)
-        ? { draw:()=>el.replaceChildren(), hide(){} }
+        ? { draw:()=>el.replaceChildren(), hide(){}, destroy:()=>el.replaceChildren() }
         : lazyView(viewsBySection[id] || id, name)(el, ctx));
     }
     return el;

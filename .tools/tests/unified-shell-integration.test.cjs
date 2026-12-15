@@ -23,7 +23,7 @@ for(const width of [390,1440])test(`five native apps retain their singleton view
   await app(page,'Weather');await page.locator('#m-weather [data-card=hourly]').waitFor();
   await app(page,'Chats');await page.locator('#m-chats .ch-row[data-id="'+IDs.pat+'"]').click();await input.waitFor();await page.waitForFunction(()=>document.querySelector('#m-chats .ch-input')?.value==='Private native draft');assert.equal(await input.inputValue(),'Private native draft');
   await page.getByRole('button',{name:'Back to Chats',exact:true}).click();
-  await app(page,'Fitness');await page.getByRole('tab',{name:'You',exact:true}).click();await page.locator('#m-fitness [data-personal=progress]').click();
+  await app(page,'Fitness');await page.locator('#m-fitness .fx-main-nav [data-destination=you]').click();
   await page.locator('#m-fitness .fx-sec[data-sec=progress]:not([hidden])').waitFor();
   await app(page,'Mail');await page.locator('#m-mail .ml-row').first().waitFor();
   if(width>900)assert.ok((await page.locator('#m-mail .m-mail').boundingBox()).height>100,'the Bills bar height never applies to split Mail');
@@ -52,7 +52,7 @@ test('a fresh document restores the verified owner’s last section, explicit li
  // diagnostics into a reused Page. Every new document still checks JS/CSP.
  async function reopen(path){const old=page;await old.evaluate(()=>dispatchEvent(new Event('pagehide')));page=await t.ctx.newPage();page.setDefaultTimeout(15000);page.on('pageerror',e=>{if(!page.isClosed())errors.push(e.message)});await old.close();await page.goto('http://os.ifl.test:8788'+path,{waitUntil:'domcontentloaded'});}
  try{
-  await app(page,'Fitness');await page.getByRole('tab',{name:'You',exact:true}).click();await page.locator('#m-fitness [data-personal=progress]').click();await page.locator('#m-fitness .fx-sec[data-sec=progress]:not([hidden])').waitFor();
+  await app(page,'Fitness');await page.locator('#m-fitness .fx-main-nav [data-destination=you]').click();await page.locator('#m-fitness .fx-sec[data-sec=progress]:not([hidden])').waitFor();
   await page.evaluate(()=>dispatchEvent(new Event('pagehide')));const saved=await page.evaluate(id=>JSON.parse(localStorage.getItem('ifl:resume:v1:'+id)),t.state.view.user.id);assert.equal(saved.target.path,'/fitness/#you');
   let release;const gate=new Promise(r=>release=r);await t.ctx.route('**/api/session',async r=>{await gate;await r.fallback()});
   await reopen('/?os=1');assert.equal(await page.locator('.ws-dock:visible').count(),0,'no restored app before verification');release();
@@ -66,7 +66,7 @@ test('a fresh document restores the verified owner’s last section, explicit li
 test('explicit saved ride opens Weather and a forecast opens a Mail draft without writes or sending',async()=>{
  const t=await env.open({width:390,initialPath:'/?os=1',ready:'home'}),{page}=t;
  try{
-  await app(page,'Fitness');await page.getByRole('tab',{name:'You',exact:true}).click();await page.locator('#m-fitness [data-personal=today]').click();await page.locator('#m-fitness .week-overview').waitFor();await command(page,'check saved route weather','Check saved route weather');
+  await app(page,'Fitness');await page.locator('#m-fitness .fx-main-nav [data-destination=today]').click();await page.locator('#m-fitness .week-overview').waitFor();await command(page,'check saved route weather','Check saved route weather');
   const banner=page.locator('#m-weather [aria-label="Ride forecast"]');await banner.waitFor();assert.match(await banner.innerText(),/Start of QA <route> & London loop/);
   await page.locator('#m-weather .wx-now .t').waitFor();await page.getByRole('button',{name:'Draft forecast in Mail',exact:true}).click();
   const compose=page.locator('dialog[data-sheet=mail-compose][open]');await compose.waitFor();const text=await compose.locator('textarea').inputValue();assert.match(text,/Forecast from InFlite Weather|Rain|London|Start of/);
