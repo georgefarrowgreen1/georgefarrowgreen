@@ -7,7 +7,8 @@ import { cover, terrain } from "../../../fitness/alpine-land.js";
 import { fixture } from "./fixtures/fitness-social.mjs";
 import { rideWorld } from "../../../functions/_fit-social.js";
 import { cleanState } from "../../../functions/_fitness.js";
-import { roads, circuits, at, travel, spawn, plan, left, fork, riderPhysics, advance, pedalStroke, paceGroup } from "../../../fitness/alpine-course.js";
+import { powerWindow, survey } from "../../../fitness/alpine-desktop.js";
+import { roads, circuits, at, travel, spawn, plan, left, fork, roadGap, riderPhysics, advance, pedalStroke, paceGroup } from "../../../fitness/alpine-course.js";
 import { appendSample, asActivity, newRide, trainerCommand } from "../../../fitness/ride-recorder.js";
 import { readFit, SUB } from "../../../fitness/fit.js";
 import { fitFromActivity, activityFromFit } from "../../../fitness/formats.js";
@@ -289,4 +290,64 @@ test("Roadside meshes remain finite and arch over the rider lane",()=>{
   assert(boardwalk(0,530) && !boardwalk(0,303) && !boardwalk(12,530));
   waterfront(mesh,terrain);
   assert(boats>20);
+});
+
+test("The desktop elevation chart follows the whole circuit in either direction",()=>{
+  for(const name of ["lake","serra","traverse"])for(const dir of [-1,1]){
+    const route=plan(name,dir);
+    const samples=survey(name,dir,route.length);
+    assert.equal(samples[0].distance,0);
+    assert.equal(samples.at(-1).distance,route.length);
+    for(const sample of samples){
+      const expected=at(travel(spawn(name,dir),sample.distance));
+      assert(Math.hypot(sample.x-expected.x,sample.y-expected.y,sample.z-expected.z)<.001);
+      assert(Math.abs(sample.grade-expected.grade)<.001);
+    }
+    assert.deepEqual(new Set(samples.map(p=>p.road)),new Set(route.list.map(r=>r.name)));
+  }
+});
+
+test("Rider gaps follow the road through hairpins and only bridge a shared fork",()=>{
+  for(const dir of [1,-1]){
+    // Ride the same hairpin section from both ends, avoiding the straight descent.
+    const a=spawn("serra",dir);
+    if(dir<0)a.s=3500;
+    const b=travel({...a},3500);
+    assert.equal(roadGap(a,b),3500);
+    assert.equal(roadGap(b,a),-3500);
+    assert(Math.hypot(at(a).x-at(b).x,at(a).z-at(b).z)<2000);
+    assert.equal(roadGap(a,{...b,dir:-dir}),null);
+    const before={...spawn("free",dir),pick:1},after=travel({...before},135);
+    assert.equal(roadGap(before,after),135);
+    assert.equal(roadGap(after,before),-135);
+    assert.equal(roadGap({...before,pick:0},after),null);
+    assert.equal(roadGap(before,travel({...before},135+roads[after.edge].length)),null);
+  }
+});
+
+test("The power chart samples ride seconds once, includes zeroes and ignores sensor gaps",()=>{
+  const sample=powerWindow();
+  assert.equal(sample(0,undefined).avg,null);
+  sample(2,150);
+  assert.equal(sample(2,180).avg,180);
+  assert.equal(sample(3,0).avg,90);
+  assert.equal(sample(4,null).avg,90);
+  assert.equal(sample(61,120).avg,100);
+  assert.equal(sample(62,undefined).avg,60);
+  assert.equal(sample(63,null).avg,120);
+  assert.equal(sample(150,null).readings.length,0);
+  for(let i=151;i<260;i++)sample(i,150);
+  assert.equal(sample(260,100).readings.length,60);
+});
+
+test("Desktop resolution increases only on stable frames and drops on overload or resize",()=>{
+  const quality=frameQuality(),budget=1000/60;
+  for(let i=0;i<119;i++)assert.equal(quality.sample(budget,budget,1.3),1);
+  const raised=quality.sample(budget,budget,1.3);
+  assert(raised>1 && raised<1.1);
+  for(let i=0;i<1200;i++)assert(quality.sample(budget,budget,1.3)<=1.3);
+  assert.equal(quality.sample(0,budget,1.3),1.3);
+  assert.equal(quality.sample(0,budget),1);
+  for(let i=0;i<20;i++)quality.sample(3*budget,budget,1.3);
+  assert(quality.sample(0,budget,1.3)<1);
 });

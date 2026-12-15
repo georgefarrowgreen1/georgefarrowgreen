@@ -807,12 +807,15 @@ async function startRecorder(opts) {
     const plan=h("section.rr-panel",{},label("Workout",select(list,workout,changePlan)));
     if (workout===":intervals") plan.append(quickSettings());
     if (steps.length) plan.append(h("div.rr-preview"));
-    main.replaceChildren(modes,h("p.rr-hint",{text:indoor?"GPS off · pair a trainer for interval control":"GPS starts with your ride · keep Fitness on screen"}),...(indoor?[worldToggle()]:[]),
-      ...(world?[world.setup(false,motionDevice())]:[]),plan,...config().filter(Boolean));
+    const hint=h("p.rr-hint",{text:indoor?"GPS off · pair a trainer for interval control":"GPS starts with your ride · keep Fitness on screen"});
+    const gear=[plan,...config().filter(Boolean)];
+    if(world){
+      main.replaceChildren(h("div.al-switches",{},modes,hint,worldToggle()),world.setup(false,motionDevice(),gear));
+    }else main.replaceChildren(modes,hint,...(indoor?[worldToggle()]:[]),...gear);
     updatePreview(false);
     const startButton=button("Start ride",start,".rr-main");
     startButton.disabled=loadingWorld || !!sensors.pending.size;
-    foot.replaceChildren(startButton);
+    foot.replaceChildren(...(world?[world.summary()]:[]),startButton);
   }
   function changeValue(sign) {
     if (steps.length) scale=clamp(scale+sign*5,50,125);
@@ -831,7 +834,13 @@ async function startRecorder(opts) {
       foot.replaceChildren();
       updateWorld=world.mount(main,{
         control,hasPlan:!!steps.length,pause:()=>pause(),adjust:changeValue,
-        lap:()=>{tick();markLap(ride);backup();warn("Lap "+ride.laps.length+" saved");
+        lap:()=>{
+          tick();
+          if(phase!=="recording")return;
+          const count=ride.laps.length;
+          markLap(ride);
+          if(ride.laps.length===count)return;
+          backup();renderLive();warn("Lap "+ride.laps.length+" saved");
           setTimeout(()=>{if(live()&&status.textContent.endsWith(" saved"))warn("");},1800);},
         release:()=>{control="free";trainer()?.stop();draw();}
       });
@@ -865,11 +874,12 @@ async function startRecorder(opts) {
     main.replaceChildren(grid,panel,mapLine);
     if (!indoor) main.append(trace);
     if (phase==="paused") {
-      if(world) main.append(world.setup(true,motionDevice()));
-      main.append(...config().filter(Boolean));
+      const gear=config().filter(Boolean);
+      if(world) main.append(world.setup(true,motionDevice(),gear));
+      else main.append(...gear);
       const resume=button("Resume",start,".rr-main");
       resume.disabled=!!sensors.pending.size || (!!ride.world && !world);
-      foot.replaceChildren(button("Finish",finish),resume);
+      foot.replaceChildren(button("Finish",finish),...(world?[world.summary()]:[]),resume);
     } else {
       foot.replaceChildren(button("Lap",()=>{tick();markLap(ride);backup();renderLive();}),button("Pause",()=>pause(),".rr-main"));
     }
@@ -880,7 +890,9 @@ async function startRecorder(opts) {
     if (updateWorld && phase==="recording") {
       const light=control==="terrain"?"Slope "+(t?.target??"…")+"%":control==="free"?"":control==="erg"?"ERG "+(t?.target??"…")+" W":"Level "+(t?.target??"…");
       const goal=interval ? [interval.name,secondsText(interval.left),interval.watts?interval.watts+" W":Math.round(interval.fraction*100)+"%",scale+"%"].join(" · "):"";
-      updateWorld({values,elapsed:secondsText(elapsed),distance:ride.distance,goal,light});
+      const last=ride.laps.at(-1);
+      updateWorld({values,elapsed:secondsText(elapsed),seconds:Math.floor(elapsed),distance:ride.distance,goal,light,
+        lap:ride.laps.length+1,split:secondsText(Math.max(0,elapsed-(last?last.start+last.secs:0)))});
       return;
     }
     if (!indoor) {

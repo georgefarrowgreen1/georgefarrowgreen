@@ -134,6 +134,20 @@ export function fork(state) {
   const choice=state.pick??(circuits[state.name].mask>>i&1);
   return {i,choice,flat:roads[i],high:roads[i+8]};
 }
+// Signed metres along a shared road. Riders on separate switchbacks can
+// look close across a valley, so only bridge a fork when their paths agree.
+export function roadGap(st,other){
+  if(st.dir!==other.dir)return null;
+  if(st.edge===other.edge)return (other.s-st.s)*st.dir;
+  const nextEdge=r=>{
+    const {i,choice}=fork(r);
+    return i+8*choice;
+  };
+  const travelled=r=>roads[r.edge].length-left(r);
+  if(nextEdge(st)===other.edge)return left(st)+travelled(other);
+  if(nextEdge(other)===st.edge)return -left(other)-travelled(st);
+  return null;
+}
 export function travel(st,metres) {
   st.s+=st.dir*metres;
   while(left(st)<0) {

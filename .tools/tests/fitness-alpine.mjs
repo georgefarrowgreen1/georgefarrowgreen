@@ -6,6 +6,7 @@ import {routeFitness,meAnswer} from "./mocks/fitnessmock.mjs";
 import {serveKit,KIT} from "./roofkit/serve.mjs";
 import {fixture} from "./unit/fixtures/fitness-social.mjs";
 import {rideWorld} from "../../functions/_fit-social.js";
+const desktop=!!process.env.ALPINE_DESKTOP;
 const gpu=!!process.env.ALPINE_GPU, alex="u-kit-0001",maya="maya-internal";
 const {env,sql,run}=await fixture(alex);
 const names={[alex]:"Alex Jones",[maya]:"Maya Ellis"};
@@ -20,7 +21,7 @@ async function open(id,hub,width,theme){
   const base = hub ? KIT : "https://fitness.localhost";
   const ctx = await browser.newContext({
     serviceWorkers: "block",
-    viewport: { width, height: width < 700 ? 844 : gpu ? 556 : 930 },
+    viewport: { width, height: width < 700 ? 844 : desktop ? 900 : gpu ? 556 : 930 },
     colorScheme: theme,
     locale: "en-GB",
     isMobile: width < 700,
@@ -93,9 +94,77 @@ async function open(id,hub,width,theme){
   return {p,dialog,click,choose,state,shot};
 }
 
+async function desktopSetup({p,dialog,choose,shot}){
+  const course=dialog.locator(".al-course"),gear=dialog.locator(".al-equipment");
+  assert((await course.boundingBox()).x<(await gear.boundingBox()).x);
+  await choose("Route","serra");
+  const slider=dialog.getByRole("slider",{name:"Explore elevation along the route"});
+  await slider.focus();
+  await slider.press("ArrowRight");
+  assert.match(await slider.getAttribute("aria-valuetext"),/Alta Serra · 0.1 km/);
+  await slider.fill("115");
+  await shot("climb");
+  const atlas=dialog.locator(".al-atlas canvas");
+  await atlas.hover();
+  await p.mouse.wheel(0,-90);
+  await p.waitForFunction(()=>document.querySelector(".al-map-tools button:not(:disabled)")?.getAttribute("aria-label")==="Zoom out");
+  await choose("Route","free");
+  await dialog.locator(".al-first button").last().click();
+  assert.equal(await dialog.locator(".al-first button").last().getAttribute("aria-pressed"),"true");
+}
+async function desktopRide({p,dialog,shot,click}){
+  const key=k=>p.keyboard.press(k);
+  const watts=dialog.locator(".al-power b");
+  await key("+");assert.equal(await watts.innerText(),"150");
+  await key("-");assert.equal(await watts.innerText(),"140");
+  await dialog.locator(".al-power-history").waitFor();
+  await key("?");
+  await dialog.locator(".al-help").waitFor();
+  await key("Escape");
+  assert(!await dialog.locator(".al-help").isVisible());
+  await key("h");assert(!await dialog.locator(".al-crowd").isVisible());
+  assert(await dialog.getByRole("button",{name:"Pause"}).isVisible());
+  await shot("focus");
+  await click("Focus mode");
+  await dialog.locator(".al-self").waitFor();
+  if(!gpu){
+    // Resize while the roster is full. The fallback map is also resized here.
+    for(const [width,height] of [[880,521],[2100,545],[1366,768],[1440,900]]){
+      await p.setViewportSize({width,height});
+      const list=await dialog.locator(".al-crowd").boundingBox();
+      const actions=await dialog.locator(".al-buttons").boundingBox();
+      assert(list.y+list.height<actions.y,"Nearby riders must leave Pause clear");
+    }
+  }
+  if(gpu){
+    await key("m");
+    const atlas=dialog.locator(".al-hud .al-overview");
+    await atlas.waitFor();
+    assert((await atlas.boundingBox()).x>p.viewportSize().width/2);
+    assert(await dialog.locator(".al-road").isVisible());
+    await shot("map");
+    await key("Escape");
+    assert(!await atlas.isVisible());
+  }
+  if(await p.evaluate(()=>document.fullscreenEnabled)){
+    await key("f");
+    await p.waitForFunction(()=>document.fullscreenElement===document.documentElement);
+    // The native state changes before the browser dispatches fullscreenchange.
+    await dialog.getByRole("button",{name:"Exit full screen"}).waitFor({state:"visible"});
+  }
+  await p.waitForTimeout(1050);
+  await key("l");
+  await dialog.locator(".al-split").getByText("Lap 2").waitFor();
+  await key("p");
+  await dialog.getByText("Ride paused",{exact:true}).waitFor();
+  await p.waitForFunction(()=>!document.fullscreenElement);
+  await key("h");
+  assert(await dialog.getByRole("button",{name:"Resume"}).isVisible());
+}
 try{
-  if(gpu) {
-    const a=await open(alex,false,process.env.ALPINE_PHONE?390:894,"dark");
+  if(gpu || desktop) {
+    const a=await open(alex,desktop,desktop?1440:process.env.ALPINE_PHONE?390:894,"dark");
+    if(desktop)await desktopSetup(a);
     assert.equal(await a.dialog.getByRole("combobox",{name:"Lighting"}).inputValue(),"day");
     if(process.env.ALPINE_LIGHT)await a.choose("Lighting",process.env.ALPINE_LIGHT);
     await a.choose("Ride with","pace");
@@ -104,14 +173,15 @@ try{
     await a.click("Start ride");
     await a.dialog.locator(".al-load").waitFor({state:"hidden"});
     const road=a.dialog.locator("canvas.al-road");
-    assert(await road.isVisible(),(await a.dialog.innerText()).slice(-350));
+    assert.equal(await road.isVisible(),gpu,(await a.dialog.innerText()).slice(-350));
     assert.equal(await a.dialog.getByRole("button",{name:/^(Camera|Vista|Rider)$/}).count(),0);
     await a.shot("road");
-    assert.match(await a.dialog.locator(".al-source").innerText(),/fps/);
-    assert(await road.isVisible(),(await a.dialog.innerText()).slice(-260));
-    await a.click("Pause");
+    if(gpu)assert.match(await a.dialog.locator(".al-source").innerText(),/fps/);
+    assert.equal(await road.isVisible(),gpu,(await a.dialog.innerText()).slice(-260));
+    if(desktop)await desktopRide(a);
+    else await a.click("Pause");
     assert.deepEqual(errors,[]);
-    console.log("PASS 3D view");
+    console.log("PASS",gpu?"3D view":"Course map",desktop?"desktop setup, display and keyboard controls":"");
   } else {
     const [a,b]=await Promise.all([open(maya,false,390,"dark"),open(alex,true,1120,"light")]);
     const weight=a.dialog.getByLabel("Weight (kg)"),height=a.dialog.getByLabel("Height (cm)");

@@ -168,7 +168,8 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
     if(w && h && (w!==canvas.width || h!==canvas.height)){canvas.width=w;canvas.height=h;}
   }
   const c=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
-  const scale=mini?w/550:Math.min(w,h)/(preview?21000:23400)*2**level;
+  // The road network spans 18 km east-west but less than 12 km north-south.
+  const scale=mini?w/550:preview?min(w,h)/21000:min(w/22600,h/16300)*2**level;
   const heading=Math.atan2(p.fx,-p.fz),rotation=mini?-heading:0;
   const x=mini?p.x+p.fx*62:view.x??(level?p.x:0),z=mini?p.z+p.fz*62:view.z??(level?p.z:0);
   const s=scale*sin(rotation),u=scale*Math.cos(rotation);
@@ -227,6 +228,12 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
   }
   for(const r of others)marker(c,...xy(at(r)),0,true);
   marker(c,...xy(p),heading+rotation);
+  if(full && view.probe){
+    const [x,y]=xy(view.probe);
+    c.beginPath();c.arc(x,y,11,0,TAU);c.fillStyle="#112f46";c.fill();
+    c.strokeStyle="#fff";c.lineWidth=4;c.stroke();
+    c.beginPath();c.arc(x,y,5,0,TAU);c.fillStyle="#65ffce";c.fill();
+  }
   if(mini){
     c.save();c.translate(32,33);c.rotate(rotation);
     c.beginPath();c.arc(0,0,22,0,TAU);c.fillStyle="#132f3ebf";c.fill();

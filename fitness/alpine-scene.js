@@ -621,7 +621,8 @@ function athlete(m,angle,stand){
 // also cuts the distance at which we draw individual spokes and rider shadows.
 export function frameQuality(economy=false){
   let size=1,samples=0,load=0,stable=0;
-  return {sample(ms,budget){
+  return {sample(ms,budget,ceiling=1){
+    size=min(ceiling,size);
     if(ms<=0)return size;
     load+=clamp(ms/budget,.5,4);
     if(++samples===20){
@@ -630,7 +631,7 @@ export function frameQuality(economy=false){
         size=max(economy?.74:.46,size*(pressure>1.65?.79:.91));
         stable=0;
       }else if(pressure<1.045 && ++stable>=6){
-        size=min(1,size+.045);stable=0;
+        size=min(ceiling,size+.045);stable=0;
       }
       load=samples=0;
     }
@@ -838,9 +839,13 @@ function renderer(canvas){
     }
     if(!w || !h)return [];
     const elapsed=previous?now-previous:0;
-    const scale=quality.sample(elapsed,budget);
+    // Start on the same conservative budget at every size. On a wide display
+    // earn resolution up to QHD in small steps after sustained on-time frames.
+    const pixels=w*h,base=min(dpi,1.7,sqrt((economy?141000:1680000)/pixels));
+    const cap=!economy && w>=880 && h>520 && w>h ? min(dpi,1.7,sqrt(3686400/pixels)) : base;
+    const scale=quality.sample(elapsed,budget,cap/base);
     const detail=economy?5:scale<.69?5.5:scale<.88?6.8:9.5;
-    const ratio=min(dpi,1.7,sqrt((economy?141000:1680000)/(w*h)))*scale;
+    const ratio=base*scale;
     if(canvas.width!==floor(w*ratio)||canvas.height!==floor(h*ratio)){
       canvas.width=floor(w*ratio);canvas.height=floor(h*ratio);
     }

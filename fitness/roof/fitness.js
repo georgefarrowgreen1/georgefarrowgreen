@@ -27,7 +27,7 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "5.3.1";
+export const BUILD = "5.3.2";
 export const NEWS = "Ride Lago Alba solo or with friends. Choose a flat circuit, climb eight peaks or take your own turns.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 

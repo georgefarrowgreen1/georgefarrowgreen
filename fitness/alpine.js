@@ -1,7 +1,8 @@
 // Indoor ride surface shared by Fitness and InFlite. Only loaded on request.
 import {drawMap} from "./alpine-land.js";
-import {h} from "./ui.js";
-import {roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,pedalStroke,paceGroup} from "./alpine-course.js";
+import {h,icon} from "./ui.js";
+import {elevation,instruments,rideDisplay,rideTools} from "./alpine-desktop.js";
+import {roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,pedalStroke,paceGroup} from "./alpine-course.js";
 import {createScene,kitColour} from "./alpine-scene.js";
 import {lighting} from "./alpine-light.js";
 
@@ -10,7 +11,15 @@ const label=(name,node)=>h("label.rr-field",{},h("span",{text:name}),node);
 const display=(n,d=0)=>Number.isFinite(n)?n.toFixed(d):"—";
 function select(options,key,change) {
   const sel=h("select",{},options.map(([value,text])=>h("option",{value,text})));
-  sel.value=key;sel.onchange=()=>change(sel.value);
+  sel.value=key;
+  sel.onchange=()=>{
+    // A keyboard selection can rebuild both columns. Keep tab order anchored
+    // to the same field instead of dropping focus to the document.
+    const dialog=sel.closest("dialog");
+    const index=dialog && sel===document.activeElement?[...dialog.querySelectorAll(".al-options select")].indexOf(sel):-1;
+    change(sel.value);
+    if(index>=0 && !sel.isConnected)dialog.querySelectorAll(".al-options select")[index]?.focus({preventScroll:true});
+  };
   return sel;
 }
 function styles(){
@@ -97,14 +106,23 @@ function mapControls(state,others=()=>[]) {
   const cart={level:0};
   let drag;
   const mapView=()=>{
-    if(zoom.hidden)return;
+    if(zoom.hidden||!zoom.isConnected||!zoom.clientWidth)return;
     drawMap(zoom,state,others(),"full",cart);
     plus.disabled=cart.level===5;
     minus.disabled=!cart.level;
     reset.textContent=cart.level && cart.x==null?"World":"Locate";
   };
-  const zoomBy=n=>{
-    cart.level=clamp(cart.level+n,0,5);
+  const zoomBy=(n,pointer)=>{
+    const level=clamp(cart.level+n,0,5);
+    if(level===cart.level)return;
+    if(pointer && level && cart.units){
+      // Keep the terrain under the cursor fixed when zooming with a mouse.
+      const rect=zoom.getBoundingClientRect(),centre=at(state);
+      const shift=cart.units*(1-2**(cart.level-level));
+      cart.x=clamp((cart.x??centre.x*(cart.level?1:0))+(pointer.clientX-rect.left-rect.width/2)*shift,-10600,10600);
+      cart.z=clamp((cart.z??centre.z*(cart.level?1:0))+(pointer.clientY-rect.top-rect.height/2)*shift,-10600,10600);
+    }
+    cart.level=level;
     if(!cart.level)cart.x=cart.z=null;
     mapView();
   };
@@ -116,6 +134,15 @@ function mapControls(state,others=()=>[]) {
   });
   const tools=h("div.al-map-tools",{hidden:true},minus,reset,plus);
   zoom.setAttribute("aria-label","Lago Alba terrain and roads. Drag to explore.");
+  let wheelAt=-Infinity;
+  zoom.addEventListener("wheel",e=>{
+    if(e.ctrlKey||e.metaKey||e.altKey||!e.deltaY)return;
+    const direction=Math.sign(-e.deltaY);
+    if(!cart.level && direction<0 || cart.level===5 && direction>0)return;
+    e.preventDefault();
+    if(e.timeStamp-wheelAt<110)return;
+    wheelAt=e.timeStamp;zoomBy(direction,e);
+  },{passive:false});
   zoom.onpointerdown=e=>{
     if(!cart.level)return;
     const p=at(state);
@@ -181,6 +208,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   // Measurements remain local unless the rider asks to update their private profile.
   const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:"hoods",bike:9};
   let remember=false,fields=[],rider,explore=false,showFPS=false;
+  let endPreview=()=>{};
+  const screen=rideDisplay();
+  const summary=()=>h("div.al-summary",{},icon("ride",20),h("b",{},circuits[state.name].name),
+    h("span",{},groupSelect().find(([id])=>id===mode)[1]));
   function measurements(){
     fields=[];
     const output=h("small"),row=h("div.al-measures");
@@ -211,13 +242,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     group?.close();group=null;
   }
   function stop(){
-    active=false;
-    leave();cancelAnimationFrame(frame);stopDraw();refresh=()=>{};
+    active=false;endPreview();screen.leave();
+    leave();cancelAnimationFrame(frame);stopDraw();stopDraw=refresh=()=>{};
     scene?.destroy();scene=null;
   }
-  function setup(paused,hasSensor) {
-    leave();
-    const block=h("section.rr-panel.al-options");
+  function setup(paused,hasSensor,gear=[]) {
+    leave();endPreview();
+    const course=h("section.rr-panel.al-course");
+    const block=h("section.rr-panel.al-config");
     const route=plan(state.name,state.dir);
     const tour=circuits[state.name];
     const map=h("canvas",{width:262,height:232,"aria-label":"Lago Alba road network",role:"img"});
@@ -230,34 +262,54 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const trip=h("div.al-tour",{},h("div",{},h("small",{},"LAGO ALBA"),h("h3",{},tour.name),
       h("span",{},state.name==="free"?far(roads.reduce((s,r)=>s+r.length,0))+" of roads":far(route.length)+" · "+high(route.gain)+" ↑"),
       h("small",{},state.name==="free"?"Turn at any fork":tour.kind+" · "+display(route.steepest*100,1)+"% max")),preview);
-    const details=h("div.al-explore",{hidden:true});
+    const details=h("div.al-explore");
+    const controls=mapControls(state);
+    const {zoom,tools,mapView}=controls;
+    const wide=matchMedia("(min-width:880px)");
+    const atlas=h("div.al-atlas",{},zoom,tools);
+    details.append(atlas,h("div.al-key",{},
+      ["Forest","Fields","Sand","Rock","Water"].map(label=>h("span",{},label))));
+    if(!paused && state.name!=="free")details.append(elevation(state,route,controls,far,high));
+    if(!paused && state.name==="free"){
+      const forkInfo=fork(state);
+      const first=h("div.al-first",{},h("b",{},"First junction"),h("span",{},near(left(state))));
+      const buttons=[forkInfo.flat,forkInfo.high].map((r,k)=>{
+        const button=btn([r.name,h("small",{},far(r.length)+(r.gain?" · "+high(r.gain)+" ↑":" · Flat"))],()=>{
+          state.pick=k;selectTurn();mapView();
+        });
+        return button;
+      });
+      const selectTurn=()=>buttons.forEach((b,k)=>b.setAttribute("aria-pressed",String(k===fork(state).choice)));
+      selectTurn();
+      first.append(...(state.dir>0?buttons:buttons.slice().reverse()));
+      details.append(first);
+    }
     const expand=()=>{
       preview.setAttribute("aria-expanded",String(explore));
       preview.lastChild.textContent=explore?"Hide map":"Map";
-      details.hidden=!explore;
-      if(!explore){details.replaceChildren();return;}
-      const {zoom,tools,mapView}=mapControls(state);
-      tools.hidden=zoom.hidden=false;
-      details.replaceChildren(h("div.al-atlas",{},zoom,tools),h("div.al-key",{},
-        ["Forest","Fields","Sand","Rock","Water"].map(label=>h("span",{},label))));
-      requestAnimationFrame(()=>{if(zoom.isConnected)mapView();});
+      tools.hidden=zoom.hidden=details.hidden=!wide.matches&&!explore;
     };
-    block.append(trip,details);expand();
+    const observer=new ResizeObserver(mapView);
+    observer.observe(zoom);
+    wide.addEventListener("change",expand);
+    endPreview=()=>{observer.disconnect();wide.removeEventListener("change",expand);};
+    course.append(trip,details);expand();
     if(!paused) {
-      block.append(label("Route",select(Object.entries(circuits).map(([k,r])=>[k,r.name+" · "+r.kind]),state.name,k=>{
-        state=spawn(k,state.dir);selected="";redraw();
-      })));
+      const routeFields=h("div.al-picker",{},
+        label("Route",select(Object.entries(circuits).map(([k,r])=>[k,r.name+" · "+r.kind]),state.name,k=>{
+          state=spawn(k,state.dir);selected="";redraw();
+        })),
+        label("Direction",select([["1","Anticlockwise"],["-1","Clockwise"]],String(state.dir),dir=>{
+          state=spawn(state.name,Number(dir));redraw();
+        })));
+      course.append(routeFields);
       if(route.climb && tour.mask && state.name!=="traverse")
-        block.append(h("small",{},far(route.climb)+" to the first summit · "+display(100*route.list[0].gain/route.climb,1)+"% average"));
-      block.append(label("Direction",select([["1","Anticlockwise"],["-1","Clockwise"]],String(state.dir),dir=>{
-        state=spawn(state.name,Number(dir));redraw();
-      })));
+        course.append(h("small",{},far(route.climb)+" to the first summit · "+display(100*route.list[0].gain/route.climb,1)+"% average"));
     }
-    block.append(label("Lighting",select(Object.entries(lighting).map(([k,v])=>[k,v.name]),lightingMode,k=>{lightingMode=k;})));
+    block.append(h("div.al-picker",{},
+      label("Lighting",select(Object.entries(lighting).map(([k,v])=>[k,v.name]),lightingMode,k=>{lightingMode=k;})),
+      label("Ride with",select(groupSelect(),mode,k=>{mode=k;selected="";redraw();}))));
     const frames=h("input",{type:"checkbox",checked:showFPS,onchange:()=>showFPS=frames.checked});
-    block.append(h("label.al-remember",{},frames,"Show frame rate"),measurements());
-    block.append(label("Ride with",select(groupSelect(),mode,k=>{mode=k;selected="";redraw();})));
-    if(!hasSensor)block.append(h("small",{},"Adjust simulated effort with − and +. Only connected sensors record power."));
     if(mode==="pace")block.append(label("Group speed",select([18,22,27,32,38].map(v=>[String(v),display(v*1000/scale)+" "+unit+"/h"]),String(pace),v=>{pace=Number(v);})));
     if(mode==="friends" && !paused){
       const box=h("div.al-list",{role:"status"},"Checking friends…");
@@ -275,9 +327,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       };
       group=liveGroup(owner,current,null,update);
     }
-    return block;
+    block.append(h("label.al-remember",{},frames,"Show frame rate"));
+    if(!hasSensor)block.append(h("small",{},"Use − and + for simulated power. Only sensor readings are saved."));
+    return h("div.al-options",{},course,h("div.al-equipment",{},block,h("section.rr-panel",{},measurements()),...gear));
   }
   function start(ride,hasSensor) {
+    endPreview();
     const other=selected && group?.all().find(r=>r.id===selected);
     if(other && !ride.world){
       state={...spawn("free",other.dir),edge:other.edge,s:other.s,pick:other.pick};
@@ -333,7 +388,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const toggleMap=()=>{
       if(lost){reset.click();return;}
       tools.hidden=zoom.hidden=!zoom.hidden;
-      names.hidden=!zoom.hidden;
+      panel.classList.toggle("al-reading",!zoom.hidden);
+      names.hidden=!zoom.hidden&&!desktop.wide.matches;
       mapBtn.setAttribute("aria-expanded",String(!zoom.hidden));
       mapView();
     };
@@ -345,11 +401,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const power=stat("power","W");
     power.className="al-power";
     const source=h("span.al-source");
-    const sensors=h("section.al-card.al-sensors",{},power,stat("kg","W/kg"),stat("cad","RPM"),stat("hr","BPM"),source);
+    const gauges=instruments();
+    const sensors=h("section.al-card.al-sensors",{},power,stat("kg","W/kg"),stat("cad","RPM"),stat("hr","BPM"),source,gauges.history,gauges.split);
     const road=h("b"),ascent=h("span");
     const top=h("section.al-card.al-top",{},
       h("div.al-totals",{},stat("speed",unit+"/h"),stat("distance",unit),stat("height",metric?"m ↑":"ft ↑"),stat("time","Time")),
-      h("div.al-heading",{},road,ascent),art);
+      h("div.al-heading",{},icon("mountain",18),road,ascent),art);
     const crowd=h("div.al-crowd");
     const names=h("div.al-names");
     const forkBox=h("div.al-turn",{hidden:true}),tip=h("div.al-tip",{hidden:true,role:"status"});
@@ -360,8 +417,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       state.dir*=-1;state.pick=null;state.name="free";state.speed=0;
       turnKey="";refresh();
     });
-    const action=btn("Pause",pause,".al-pause");
-    const controls=h("div.al-buttons",{},reverse,btn("Lap",lap),action);
+    const action=btn([h("i",{"aria-hidden":"true"}),"Pause"],pause,".al-pause");
+    const mark=btn([icon("today",18),"Lap"],lap);
+    const controls=h("div.al-buttons",{},reverse,mark,action);
     const tune=h("div.al-tune");
     const dial=(title,callback)=>{
       const down=btn("−",()=>callback(-1)),up=btn("+",()=>callback(1));
@@ -369,13 +427,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       up.setAttribute("aria-label","Increase "+title);
       tune.append(h("div",{},down,h("span",{},title),up));
     };
-    if(manual)dial("Sim watts",d=>{watts=clamp(watts+d*10,0,650);refresh();});
+    const effort=d=>{watts=clamp(watts+d*10,0,650);refresh();};
+    if(manual)dial("Sim watts",effort);
     if(hasPlan || (control!=="free" && control!=="terrain"))dial(hasPlan?"Intensity":"Target",adjust);
     if(control!=="free")tune.append(btn("Release",release));
     const foot=h("div.al-actions",{},tune,controls);
     const loading=h("div.al-load",{role:"status"},"Building Lago Alba…");
-    panel.append(canvas,zoom,tools,names,sensors,top,mapBtn,crowd,forkBox,target,tip,foot,loading);
-    host.replaceChildren(panel);
     let status={},turnKey="",choices=[],lost=false;
     const nearby=now=>mode==="friends"?group?.all(now)||[]:mode==="pace"?peers:[];
     const show=msg=>{tip.textContent=msg;tip.hidden=!msg;};
@@ -386,15 +443,24 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       }
       refresh();
     };
-    const keys=e=>{
-      if(active&&!zoom.hidden&&!lost&&e.key==="Escape"){e.preventDefault();toggleMap();return;}
-      if(!active || e.altKey || e.metaKey || e.ctrlKey || forkBox.hidden)return;
-      if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
-        e.preventDefault();choose(Number((e.key==="ArrowRight")===(state.dir>0)));
-      }
+    let tipTimer;
+    const notice=msg=>{
+      clearTimeout(tipTimer);show(msg);
+      tipTimer=setTimeout(()=>show(""),3600);
     };
-    document.addEventListener("keydown",keys,true);
-    stopDraw=()=>document.removeEventListener("keydown",keys,true);
+    const desktop=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,
+      turn:right=>{
+        if(forkBox.hidden)return false;
+        choose(Number(right===(state.dir>0)));
+        return true;
+      }});
+    const navigation=h("div.al-navigation",{},top,target);
+    panel.append(canvas,zoom,tools,names,sensors,navigation,mapBtn,crowd,forkBox,tip,foot,desktop.strip,desktop.help,loading);
+    host.replaceChildren(panel);
+    const resize=new ResizeObserver(()=>{if(active&&panel.isConnected)refresh();});
+    resize.observe(panel);
+    stopDraw=()=>{resize.disconnect();desktop.stop();clearTimeout(tipTimer);};
+    const riding=()=>zoom.hidden||desktop.wide.matches&&!lost;
     function turns(){
       const n=fork(state),remain=left(state);
       if(remain>220){forkBox.hidden=true;return;}
@@ -417,7 +483,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       data.kg.textContent=display(wattsShown==null?null:wattsShown/rider.kg,1);
       data.cad.textContent=display(values.cad);
       data.hr.textContent=display(values.hr);
-      const rate=showFPS && zoom.hidden?" · "+(scene?.fps||"…")+" fps":"";
+      gauges.update(status,wattsShown,desktop.wide.matches&&!panel.classList.contains("al-minimal"));
+      const rate=showFPS && riding()?" · "+(scene?.fps||"…")+" fps":"";
       source.textContent=(manual?"Simulated":light||"Live sensors")+rate;
       data.speed.textContent=display(state.speed*3600/scale,1);
       data.distance.textContent=display(distance/scale,2);
@@ -435,23 +502,42 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       gradient.textContent=(g>.04?"+":"")+display(g,1)+"%";
       gradient.dataset.climb=g>6?"steep":g>2?"up":g< -1?"down":"flat";
       const others=nearby(performance.now());
-      drawMap(map,state,others);
+      if(!desktop.wide.matches || zoom.hidden&&!panel.classList.contains("al-minimal") || lost){
+        const width=desktop.wide.matches?506:382;
+        if(map.width!==width){map.width=width;map.height=desktop.wide.matches?320:254;}
+        drawMap(map,state,others);
+      }
       mapView();
+      names.hidden=!riding();
       profile(art,state);
       turns();
       target.hidden=!goal;
       target.textContent=goal;
       crowd.hidden=mode==="solo";
       if(mode!=="solo"){
+        const wide=desktop.wide.matches;
+        const height=panel.clientHeight;
+        const limit=!wide?8:height<605?3:height<=740?4:7;
         const list=others.map((q,i)=>{
-          const a=at(q),d=Math.hypot(p.x-a.x,p.z-a.z,p.y-a.y);
-          return {who:q.label||"Pacer "+(i+1),d,speed:q.speed,kit:q.kit};
-        }).sort((a,b)=>a.d-b.d).slice(0,8);
-        crowd.replaceChildren(h("strong",{},mode==="friends"?"Friends · live":"Pace group",h("b",{},String(others.length))),
-          ...(group?.message?[h("div",{},group.message)]:[]),...list.map(({who,d,speed,kit})=>{
+          const a=at(q),gap=wide?roadGap(state,q):null;
+          const d=gap==null?Math.hypot(p.x-a.x,p.z-a.z,p.y-a.y):Math.abs(gap);
+          return {who:q.label||"Pacer "+(i+1),d,speed:q.speed,kit:q.kit,gap,road:roads[q.edge].name};
+        }).sort((a,b)=>a.d-b.d).slice(0,limit);
+        if(wide && list.length){
+          list.push({who:"You",speed:state.speed,kit:0,gap:0});
+          list.sort((a,b)=>a.gap==null?Number(b.gap!=null):b.gap==null?-1:b.gap-a.gap);
+        }
+        crowd.replaceChildren(h("strong",{},icon("team",17),mode==="friends"?"Friends · live":"Pace group",h("b",{},String(others.length))),
+          ...(group?.message?[h("div",{},group.message)]:[]),...list.map(({who,d,speed,kit,gap,road})=>{
             const dot=h("i",{"aria-hidden":"true"});
             dot.style.backgroundColor=kitColour(kit);
-            return h("div",{},dot,h("span",{},who),h("b",{},d>999?far(d):near(d)),h("small",{},display(speed*3600/scale,1)+" "+unit+"/h"));
+            const you=d==null;
+            const offset=you?"":d>999?far(d):near(d);
+            const direction=gap==null?"":gap>0?"↑ ":gap<0?"↓ ":"";
+            const title=you?"Your speed":gap==null?road+" · "+offset+" away":
+              gap===0?"Alongside":offset+(gap>0?" ahead":" behind");
+            return h(you?"div.al-self":"div",{title},dot,h("span",{},who),
+              h("b",{"aria-label":title},direction,offset),h("small",{},display(speed*3600/scale,1)+" "+unit+"/h"));
           }));
       }
 
@@ -459,11 +545,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     function fallback(){
       scene?.destroy();scene=null;
       lost=true;loading.remove();canvas.hidden=true;zoom.hidden=tools.hidden=false;
+      panel.classList.remove("al-reading");
+      panel.classList.add("al-fallback");
       mapBtn.setAttribute("aria-expanded","true");names.hidden=true;
       cart.level=3;
-      show("3D unavailable · riding on the course map");
+      notice("3D unavailable · riding on the course map");
       refresh();
-      setTimeout(()=>{if(tag===instance)show("");},4200);
     }
     let last=0,budget=1000/60;
     const intervals=[];
@@ -488,7 +575,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         }
       }
       const dt=clamp(elapsed*.001,0,.25);
-      if(zoom.hidden){
+      if(riding()){
         try{
           if(!scene)scene=createScene(canvas);
           const held=clamp((now-clock)/1000,0,.6);
@@ -525,7 +612,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     return details=>{status=details;refresh();};
   }
   return {
-    setup,start,step,mount,stop,
+    setup,summary,start,step,mount,stop,
     valid:()=>fields.every(el=>el.reportValidity()),
     grade:()=>at(state).grade,
     get name(){return circuits[state.name].name;}
