@@ -52,6 +52,13 @@ async function create(D) {
       `TABLE fs_clubs (id TEXT PRIMARY KEY, owner ${user}, name TEXT NOT NULL COLLATE NOCASE UNIQUE, place TEXT NOT NULL, sport TEXT NOT NULL, about TEXT NOT NULL, goal INTEGER NOT NULL, made INTEGER NOT NULL)`,
       `TABLE fs_members (club ${club}, member ${user}, month TEXT, joined INTEGER NOT NULL, PRIMARY KEY(club,member))`,
       "INDEX fs_member ON fs_members(member,club)",
+      `TABLE fs_astra_events (id TEXT PRIMARY KEY, host ${user}, club TEXT REFERENCES fs_clubs(id) ON DELETE CASCADE, scope TEXT NOT NULL, title TEXT NOT NULL, course TEXT NOT NULL, kind TEXT NOT NULL, start INTEGER NOT NULL)`,
+      "INDEX fs_astra_soon ON fs_astra_events(start)",
+      `TABLE fs_astra_entries (event TEXT NOT NULL REFERENCES fs_astra_events(id) ON DELETE CASCADE, rider ${user}, team INTEGER NOT NULL, joined INTEGER NOT NULL, metres INTEGER DEFAULT 0, finish INTEGER, PRIMARY KEY(event,rider))`,
+      "TABLE fs_astra_here (rider TEXT PRIMARY KEY REFERENCES fs_world(rider) ON DELETE CASCADE, event TEXT NOT NULL)",
+      `TABLE fs_astra_times (rider ${user}, course TEXT NOT NULL, seconds REAL NOT NULL, trace TEXT NOT NULL, scope TEXT NOT NULL, made INTEGER NOT NULL, PRIMARY KEY(rider,course))`,
+      "TABLE fs_astra_mic (rider TEXT PRIMARY KEY REFERENCES fs_world(rider) ON DELETE CASCADE, until_ms INTEGER NOT NULL)",
+      "TABLE fs_astra_signals (src TEXT NOT NULL REFERENCES fs_astra_mic(rider) ON DELETE CASCADE, dst TEXT NOT NULL REFERENCES fs_astra_mic(rider) ON DELETE CASCADE, made INTEGER NOT NULL, packet TEXT NOT NULL, PRIMARY KEY(src,dst))",
       `TABLE fs_posts (id TEXT PRIMARY KEY, owner ${user}, activity TEXT NOT NULL, title TEXT NOT NULL, caption TEXT NOT NULL, scope TEXT NOT NULL, club TEXT REFERENCES fs_clubs(id) ON DELETE SET NULL, plot INTEGER NOT NULL, made INTEGER NOT NULL, version INTEGER NOT NULL, UNIQUE(owner,activity), FOREIGN KEY(owner,activity) REFERENCES fx_acts(user_id,id) ON DELETE CASCADE)`,
       "INDEX fs_recent ON fs_posts(made DESC,id)",
       "INDEX fs_club_posts ON fs_posts(club,made DESC)",
@@ -901,6 +908,9 @@ export async function exportSocialData(env, me) {
       "SELECT p.id,f.approved,f.made FROM fs_follows f JOIN fs_people p ON p.user_id=f.src WHERE f.dst=?",
     muted: "SELECT p.id FROM fs_mutes m JOIN fs_people p ON p.user_id=m.dst WHERE m.src=?",
     reports: "SELECT post,reason,made FROM fs_reports WHERE member=?",
+    astraEvents: "SELECT id,club,scope,title,course,kind,start FROM fs_astra_events WHERE host=?",
+    astraEntries: "SELECT event,team,joined,metres,finish FROM fs_astra_entries WHERE rider=?",
+    astraTimes: "SELECT course,seconds,trace,scope,made FROM fs_astra_times WHERE rider=?",
   };
   const results = await D.batch(Object.values(entries).map((q) => D.prepare(q).bind(me)));
   return { profile, ...Object.fromEntries(Object.keys(entries).map((key, i) => [key, results[i].results])) };
@@ -921,6 +931,12 @@ export async function rideWorld(env, me, b) {
   const course=b.course==null?"":key(b.course);
   const member=await D.prepare(PEOPLE+" SELECT id FROM people WHERE user_id=?1").bind(me).first();
   if (!member) fail(403,"Join Fitness + in Groups to ride with friends.");
+  const race=b.room?await raceInfo(D,me,b.room,now):null;
+  if(race){
+    const expected=race.course.startsWith("summit")?"a57a600000000000000000000000000"+race.course.at(-1):"";
+    if(expected!==course||!race.team&&!watch)fail(403,"Join this event on the selected course.");
+    if((join||pulse)&&now<race.start)fail(409,"This event has not started yet.");
+  }
   const queries=[D.prepare("DELETE FROM fs_world WHERE updated<?").bind(cutoff)];
   let session;
   if (join || pulse) {
@@ -930,11 +946,12 @@ export async function rideWorld(env, me, b) {
       fail(400,"Check the virtual position.");
     // Only an explicit join can create a session. A late pulse cannot undo leave.
     session=join?uid():key(b.session);
-    queries.push(D.prepare(join ?
-      "INSERT OR REPLACE INTO fs_world(rider,session,updated,edge,metres,direction,speed,fork) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)" :
-      "UPDATE fs_world SET updated=?3,edge=?4,metres=?5,direction=?6,speed=?7,fork=?8 WHERE rider=?1 AND session=?2")
-      .bind(me,session,now,edge,s,dir,speed,pick));
-    const sizes=[10,6,4,5,10,3,3,3];
+    queries.push(join ?
+      D.prepare("INSERT OR REPLACE INTO fs_world(rider,session,updated,edge,metres,direction,speed,fork) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)")
+        .bind(me,session,now,edge,s,dir,speed,pick):
+      D.prepare(`UPDATE fs_world SET updated=?3,edge=?4,metres=?5,direction=?6,speed=?7,fork=?8 WHERE rider=?1 AND session=?2
+        AND COALESCE((SELECT event FROM fs_astra_here WHERE rider=?1),'')=?9`).bind(me,session,now,edge,s,dir,speed,pick,race?.id||""));
+    const sizes=[10,6,5,6,10,4,3,3];
     if(b.kit!=null && (!Array.isArray(b.kit)||b.kit.length!==sizes.length ||
         sizes.some((limit,i)=>!Number.isInteger(b.kit[i])||b.kit[i]<0||b.kit[i]>=limit)))
       fail(400,"Choose a valid rider kit.");
@@ -947,20 +964,38 @@ export async function rideWorld(env, me, b) {
     if(b.lane!=null&&(!Number.isFinite(b.lane)||Math.abs(b.lane)>3.45))fail(400,"Invalid riding line.");
     // The conditional SELECT keeps a late move from re-enabling an ended
     // broadcast, even if the same account has already started another ride.
-    queries.push(D.prepare("INSERT OR REPLACE INTO fs_world_view (rider,course,kit,lane,metres,seconds,scene) SELECT rider,?,?,?,?,?,? FROM fs_world WHERE rider=? AND session=?")
-      .bind(course,b.kit?JSON.stringify(b.kit):null,b.lane??null,metres??null,seconds??null,b.scene?JSON.stringify({light,weather}):null,me,session));
+    queries.push(D.prepare("INSERT OR REPLACE INTO fs_world_view (rider,course,kit,lane,metres,seconds,scene) SELECT rider,?,?,?,?,?,? FROM fs_world WHERE rider=? AND session=? AND updated=? AND changes()=1")
+      .bind(course,b.kit?JSON.stringify(b.kit):null,b.lane??null,metres??null,seconds??null,b.scene?JSON.stringify({light,weather}):null,me,session,now));
+    if(race){
+      if(join)queries.push(D.prepare("INSERT OR REPLACE INTO fs_astra_here VALUES(?,?)").bind(me,race.id));
+      const length=astraCourses[race.course], progress=b.progress??0;
+      if(!Number.isInteger(progress)||progress<0||progress>length+2)fail(400,"Invalid event distance.");
+      // Team races score on the second rider. A relay is two sequential
+      // half-course efforts per team. Only the current rider can score.
+      const relay=race.kind==="relay",goal=relay?Math.ceil(length/2):length;
+      const ready=relay?` AND (SELECT COUNT(*) FROM fs_astra_entries z WHERE z.event=?1 AND z.team=?6 AND z.joined<e.joined)<2
+       AND NOT EXISTS(SELECT 1 FROM fs_astra_entries z WHERE z.event=?1 AND z.team=?6 AND z.joined<e.joined AND z.finish IS NULL)`:"";
+      const args=[race.id,me,Math.min(goal,progress),now-race.start,session];
+      if(relay)args.push(race.team);
+      queries.push(D.prepare(`UPDATE fs_astra_entries AS e SET metres=MAX(metres,?3),finish=CASE WHEN ?3>=${goal} THEN ?4 ELSE NULL END
+        WHERE event=?1 AND rider=?2 AND finish IS NULL AND EXISTS(SELECT 1 FROM fs_world w JOIN fs_astra_here h ON h.rider=w.rider AND h.event=?1 WHERE w.rider=?2 AND w.session=?5)
+        AND ?3<=?4*.04+65${ready}`).bind(...args));
+    }
   }
+  const sources=race?`FROM fs_astra_here h JOIN fs_astra_entries e ON h.event=e.event AND h.rider=e.rider
+    JOIN fs_world w ON w.rider=h.rider JOIN people p ON p.user_id=w.rider`:
+    `FROM fs_follows f JOIN fs_follows g ON g.src=f.dst AND g.dst=f.src
+    JOIN fs_world w ON w.rider=f.dst JOIN people p ON p.user_id=w.rider`;
   queries.push(D.prepare(PEOPLE+`
     SELECT p.id,p.name,p.handle,w.updated,w.edge,w.metres AS s,w.direction AS dir,w.speed,w.fork AS pick,
       v.kit,v.lane,v.metres,v.seconds,v.scene
-    FROM fs_follows f JOIN fs_follows g ON g.src=f.dst AND g.dst=f.src
-    JOIN fs_world w ON w.rider=f.dst JOIN people p ON p.user_id=w.rider
+    ${sources}
     LEFT JOIN fs_world_view v ON v.rider=w.rider
-    WHERE f.src=?1 AND f.approved=1 AND g.approved=1 AND w.updated>=?2
+    WHERE ${race?"h.event=?5 AND w.rider<>?1":"f.src=?1 AND f.approved=1 AND g.approved=1 AND NOT EXISTS(SELECT 1 FROM fs_astra_here WHERE rider=w.rider)"} AND w.updated>=?2
     AND COALESCE(v.course,'')=?3 AND (?4=0 OR v.metres IS NOT NULL)
     AND NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE
-      (m.src=?1 AND m.dst=f.dst) OR (m.src=f.dst AND m.dst=?1))
-    ORDER BY w.updated DESC LIMIT 32`).bind(me,cutoff,course,Number(watch)));
+      (m.src=?1 AND m.dst=w.rider) OR (m.src=w.rider AND m.dst=?1))
+    ORDER BY w.updated DESC LIMIT 32`).bind(me,cutoff,course,Number(watch),...(race?[race.id]:[])));
   const result=await D.batch(queries);
   if (pulse && !result[1].meta.changes) fail(409,"Live ride expired. Reconnect from the pause screen.");
   const riders=result.at(-1).results.map(({kit,lane,metres,seconds,scene,...row})=>({
@@ -968,4 +1003,140 @@ export async function rideWorld(env, me, b) {
     ...(scene?{scene:JSON.parse(scene)}:{}),...(metres!=null?{broadcast:{metres,seconds}}:{})
   }));
   return {session,now,riders};
+}
+
+// Public, virtual courses only. Personal tracks and coordinates never enter
+// the event calendar, the challenge board or a shared ghost.
+export const astraCourses={
+  pass0:21914,pass1:55166,pass2:47305,pass3:58829,pass4:44981,pass5:22145,pass6:76335,pass7:63490,
+  bays:22259,divide:188420,riviera:22727,skyline:21800,moor:36743,mesa:22864,glacier:40795,lake:21800,
+  orchard:23791,cervo:31838,lungo:32994,pines:25549,serra:36542,bianca:34490,falcon:28105,traverse:82509,
+  summit0:28400,summit1:21600,summit2:24800,summit3:14200,summit4:11600
+};
+const mutual=other=>`EXISTS(SELECT 1 FROM fs_follows a JOIN fs_follows b ON b.dst=a.src AND b.src=a.dst
+  WHERE a.src=?1 AND a.dst=${other} AND a.approved=1 AND b.approved=1)`;
+const audible=other=>`NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE
+  (m.src=?1 AND m.dst=${other}) OR (m.dst=?1 AND m.src=${other}))`;
+const visibleRaces=PEOPLE+`, races AS (
+ SELECT e.*,p.name AS creator FROM fs_astra_events e JOIN people p ON p.user_id=e.host
+ WHERE ${audible("e.host")} AND (host=?1 OR scope='public' OR
+ (scope='friends' AND ${mutual("e.host")}) OR
+ (scope='club' AND EXISTS(SELECT 1 FROM fs_members m WHERE member=?1 AND m.club=e.club)))) `;
+async function raceInfo(D,me,id,now){
+  const race=await D.prepare(visibleRaces+`SELECT r.*,e.team FROM races r LEFT JOIN fs_astra_entries e ON e.event=r.id AND e.rider=?1
+    WHERE r.id=?2 AND r.start>?3`).bind(me,key(id),now-12*3600000).first();
+  if(!race)fail(404,"This event is closed or unavailable.");
+  return race;
+}
+const voicePeers=PEOPLE+`, peers AS (
+ SELECT p.user_id,p.id FROM people p JOIN fs_world w ON w.rider=p.user_id
+ JOIN fs_astra_mic v ON v.rider=w.rider JOIN fs_world_view a ON a.rider=w.rider
+ JOIN fs_world_view b ON b.rider=?1 AND b.course=a.course
+ WHERE v.until_ms>?2 AND w.updated>?2-12000 AND ${mutual("p.user_id")} AND ${audible("p.user_id")}
+ AND NOT EXISTS(SELECT 1 FROM fs_astra_here h WHERE h.rider=w.rider)) `;
+
+async function voiceExchange(D,me,b,now,member){
+  const stmt=(sql,...params)=>D.prepare(sql).bind(...params);
+  const session=key(b.session);
+  const own=await stmt("SELECT 1 FROM fs_world WHERE rider=? AND session=? AND updated>? AND NOT EXISTS(SELECT 1 FROM fs_astra_here WHERE rider=?)",me,session,now-12000,me).first();
+  if(!own)fail(403,"Ride with mutual friends first.");
+  if(b.op==="signal"){
+    const peer=await stmt(voicePeers+" SELECT user_id FROM peers WHERE id=?3",me,now,key(b.to)).first();
+    if(!peer||!["offer","answer"].includes(b.type)||typeof b.sdp!=="string"||b.sdp.length>18000||!b.sdp.startsWith("v=0"))fail(400,"Call unavailable.");
+    await stmt("INSERT OR REPLACE INTO fs_astra_signals SELECT rider,?,?,? FROM fs_astra_mic WHERE rider=? AND until_ms>?",
+      peer.user_id,now,JSON.stringify({type:b.type,sdp:b.sdp}),me,now).run();
+    return {};
+  }
+  if(!b.on){
+    await stmt("DELETE FROM fs_astra_mic WHERE rider=?",me).run();
+    return {};
+  }
+  const results=await D.batch([
+    stmt("DELETE FROM fs_astra_mic WHERE until_ms<=?",now),
+    stmt("DELETE FROM fs_astra_signals WHERE made<?",now-15000),
+    stmt("INSERT INTO fs_astra_mic VALUES(?,?) ON CONFLICT(rider) DO UPDATE SET until_ms=excluded.until_ms",me,now+9600),
+    stmt(voicePeers+" SELECT id FROM peers LIMIT 12",me,now),
+    stmt(voicePeers+" SELECT p.id,s.packet FROM fs_astra_signals s JOIN peers p ON p.user_id=s.src WHERE dst=?1",me,now),
+    stmt("DELETE FROM fs_astra_signals WHERE dst=?",me)
+  ]);
+  return {id:member.id,peers:results[3].results.map(p=>p.id),signals:results[4].results.map(r=>({id:r.id,...JSON.parse(r.packet)}))};
+}
+
+export async function astra(env,me,b){
+  const D=await database(env),now=Date.now();
+  const stmt=(sql,...params)=>D.prepare(sql).bind(...params);
+  const member=await stmt(PEOPLE+" SELECT id FROM people WHERE user_id=?1",me).first();
+  if(!member)fail(403,"Join Fitness + in Groups to use live events.");
+  if(b?.op==="voice"||b?.op==="signal")return voiceExchange(D,me,b,now,member);
+  const course=()=>typeof b.course==="string"&&Object.hasOwn(astraCourses,b.course)?b.course:fail(400,"Choose an Astra course.");
+  switch(b?.op){
+    case "share":{
+      const c=course(),trace=b.trace;
+      if(!["friends","public"].includes(b.scope)||!Array.isArray(trace)||trace.length<2||trace.length>2600)fail(400,"Choose an audience and a complete ride.");
+      let time=0,d=0;
+      for(const [i,v] of trace.entries()){
+        if(!Array.isArray(v)||v.length!==2||!v.every(Number.isInteger)||v[0]>864000||
+          (!i?(v[0]!==0||v[1]!==0):(v[0]<=time||v[1]<d||v[1]-d>(v[0]-time)*4+6)))fail(400,"Invalid ride split.");
+        [time,d]=v;
+      }
+      if(Math.abs(d-astraCourses[c])>2)fail(400,"Complete the course to share a time.");
+      await stmt("INSERT OR REPLACE INTO fs_astra_times VALUES(?,?,?,?,?,?)",me,c,time/10,JSON.stringify(trace),b.scope,now).run();
+      return {};
+    }
+    case "remove":
+      await stmt("DELETE FROM fs_astra_times WHERE rider=? AND course=?",me,course()).run();
+      return {};
+    case "board":case "ghost":{
+      const visible=PEOPLE+` SELECT p.id,p.name,s.seconds,s.made,s.scope,s.rider=?1 AS mine${b.op==="ghost"?",s.trace":""}
+        FROM fs_astra_times s JOIN people p ON s.rider=p.user_id WHERE s.course=?2 AND ${audible("s.rider")}
+        AND (s.rider=?1 OR s.scope='public' OR ${mutual("s.rider")})`;
+      if(b.op==="ghost"){
+        const r=await stmt(visible+" AND p.id=?3",me,course(),key(b.id)).first();
+        if(!r)missing();
+        return {label:r.name,trace:JSON.parse(r.trace),seconds:r.seconds};
+      }
+      return {times:(await stmt(visible+" AND made>=?3 ORDER BY seconds,made LIMIT 50",me,course(),
+        b.week?Math.floor((now+3*DAY)/(7*DAY))*7*DAY-3*DAY:0).all()).results};
+    }
+    case "create":{
+      if(!["group","race","team","relay"].includes(b.kind)||!["club","friends","public"].includes(b.scope)||
+        !Number.isInteger(b.start)||b.start<now-120000||b.start>now+DAY*60)fail(400,"Check your event details.");
+      const club=b.scope==="club"?key(b.club):null;
+      if(club&&!await stmt("SELECT 1 FROM fs_members WHERE member=? AND club=?",me,club).first())fail(403,"Join this club first.");
+      const id=uid();
+      await D.batch([
+        stmt("DELETE FROM fs_astra_events WHERE start<?",now-DAY*3),
+        stmt("INSERT INTO fs_astra_events VALUES(?,?,?,?,?,?,?,?)",id,me,club,b.scope,text(b.title,60,"event name"),course(),b.kind,b.start),
+        stmt("INSERT INTO fs_astra_entries(event,rider,team,joined) VALUES(?,?,?,?)",id,me,1,now)
+      ]);
+      return {id};
+    }
+    case "events":{
+      const [races,clubs]=await D.batch([
+        stmt(visibleRaces+` SELECT r.id,r.title,r.kind,r.scope,r.start,r.creator,r.course,r.host=?1 AS mine,r.club,e.team
+          FROM races r LEFT JOIN fs_astra_entries e ON e.event=r.id AND e.rider=?1 WHERE r.start>?2 ORDER BY r.start LIMIT 80`,me,now-12*3600000),
+        stmt(PEOPLE+" SELECT c.id,c.name FROM clubs c JOIN fs_members m ON m.club=c.id WHERE member=?1",me)
+      ]);
+      return {now,events:races.results,clubs:clubs.results};
+    }
+    case "enter":case "exit":case "cancel":case "results":{
+      const race=await raceInfo(D,me,b.id,now);
+      if(b.op==="enter"){
+        if(![1,2].includes(b.team))fail(400,"Choose a team.");
+        await stmt("INSERT OR IGNORE INTO fs_astra_entries(event,rider,team,joined) VALUES(?,?,?,?)",race.id,me,b.team,now).run();
+      }else if(b.op==="cancel"){
+        changed(await stmt("DELETE FROM fs_astra_events WHERE host=? AND id=?",me,race.id).run());
+      }else if(b.op==="exit"){
+        await D.batch([stmt("DELETE FROM fs_astra_entries WHERE rider=? AND event=?",me,race.id),
+          stmt("DELETE FROM fs_world WHERE rider=? AND EXISTS(SELECT 1 FROM fs_astra_here WHERE rider=? AND event=?)",me,me,race.id)]);
+      }else{
+        const rows=await stmt(PEOPLE+` SELECT p.id,p.name,e.team,e.metres,e.finish,e.joined,e.rider=?1 AS mine
+          FROM fs_astra_entries e JOIN people p ON p.user_id=e.rider WHERE event=?2 AND ${audible("e.rider")}
+          ORDER BY e.joined,p.id LIMIT 100`,me,race.id).all();
+        return {now,rows:rows.results};
+      }
+      return {};
+    }
+    default:fail(400,"Choose an Astra action.");
+  }
 }

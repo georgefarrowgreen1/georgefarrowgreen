@@ -1,0 +1,12 @@
+body{margin:0;background:#081d2e}.mac{display:flex;height:100dvh;box-sizing:border-box;padding:7vh 7vw;flex-direction:column;justify-content:space-between;position:relative;isolation:isolate;overflow:hidden;color:#f9fffc;font-family:system-ui;background:radial-gradient(ellipse at 89% 25%,#ffdc99 0,#f9b697 12%,transparent 44%),linear-gradient(#094866,#247d91 50%,#79cec3)}
+.mac:before,.mac:after{content:"";position:absolute;inset:0;background:linear-gradient(148deg,#dee7e6 49%,#30576d 49.1%,#0c4551 66%,#173441);clip-path:polygon(0 50%,18% 60%,53% 32%,62% 45%,81% 20%,94% 40%,100% 38%,100% 100%,0 100%);z-index:-2}
+.mac:after{clip-path:polygon(0 14%,26% 38%,47% 63%,62% 73%,85% 52%,100% 34%,100% 100%,0 100%);background:linear-gradient(142deg,#103c48,#0a2334 58%,#102b38);z-index:-1}
+.mac section::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#051929bd 0%,#061e31b0 34%,transparent 62%)}
+.mac header b{display:flex;align-items:center;gap:12px}
+.mac header img{width:52px;height:52px;margin:-12px 0 -12px -5px}
+.mac header,.mac footer{letter-spacing:2px;font-size:13px;display:flex;justify-content:space-between}
+.mac h1{font-size:clamp(72px,8vw,140px);line-height:1;letter-spacing:-.065em;margin:18px 0;font-weight:740}
+.mac small,.mac b{color:#99ffe1;letter-spacing:3px;font-weight:660}.mac p{font-size:16px;max-width:520px;min-height:28px}
+.mac button{background:#113446;color:white;padding:14px 27px;margin:8px 7px 0 0;border-radius:30px;border:1px solid #ffffff47;font:650 16px system-ui;cursor:pointer}
+.mac :is(#sign,#ride){color:#092e3a;background:#95ffda}
+.mac [hidden]{display:none!important}.mac button:hover{box-shadow:0 0 0 2px white}

@@ -147,6 +147,7 @@ uniform vec4 weather;
 uniform mat3 basis;
 uniform float phase,tuck,time;
 uniform vec3 action;
+uniform float shifting,flutter;
 uniform vec2 spin,steer;
 uniform int actor,castShadow;
 uniform vec2 lens;
@@ -170,6 +171,8 @@ void main(){
       N.xz=turn*N.xz;
       pos.y+=(tuck+action.z)*torso;
       pos.z-=.43*tuck*torso;
+      pos.x-=shifting*.017*smoothstep(.13,.20,pos.x)*smoothstep(.28,.52,pos.z);
+      if(kind==17)pos+=N*(flutter*.0027*sin(pos.x*87.+pos.y*51.+action.z*2140.));
     }else if(kind==8){
       // The wheel spins about its hub. The front wheel steers into the bend.
       vec2 axle=vec2(.342,st.x);
@@ -195,6 +198,8 @@ void main(){
       kind=17;uv=pos.xz;
     }
     if(rgb.r<0.) tint=-rgb.r*(rgb.g>0.?complexion:rgb.b>1.?shoe:rgb.b>0.?helmet:actor==1?paint:jersey);
+    if(actor==1&&equipment.y==3.&&st.x!=0.&&abs(length(p.yz-vec2(.342,st.x))-.294)<.008)
+      tint=vec3(.99,.68,.106);
     if(castShadow==1){
       vec3 ray=vec3(-light.x,-max(.222,light.y),-light.z);
       point+=ray*((dot(origin-point,roadNormal)+.009)/min(-.11,dot(ray,roadNormal)));
@@ -216,6 +221,11 @@ void main(){
     point.y+=.075*sin(10.*time+uv.x)*uv.y;
   }
   if(kind==22)point.y-=uv.y*.23*(.5+.5*sin(time*1.41+uv.x));
+  if(kind==25||kind==26){
+    float journey=kind==25?90.*sin(.083*time):mod(13.*time+132.,264.)-132.;
+    point.xz+=uv*journey;
+    if(kind==25)point.y+=.0015*journey*journey+.085*journey;
+  }
   if(kind==13){
     // A small flock glides in a slow circle above the valley.
     float a=time*.086+uv.y;
@@ -239,7 +249,7 @@ uniform mat3 sunView;
 uniform sampler2D grain,forest,ridge;
 uniform highp sampler2DShadow occlusion;
 uniform bool shadows;
-uniform float time,twilight,kitIndex;
+uniform float time,twilight,kitIndex,season,front,detailLevel;
 uniform vec4 weather;
 out vec4 pixel;
 
@@ -272,13 +282,27 @@ vec3 skyColour(vec3 v,float sun,vec3 haze){
   vec2 k=v.xz/(h+.081)*vec2(.128,.194)+vec2(time*.00034,0.);
   float broad=noise2(k);
   float clouds=broad*.65+.24*noise2(k*2.97)+.11*noise2(k*7.7+time*.00041);
-  float mask=smoothstep(.501,.63,clouds+.13*weather.x)*smoothstep(.0,.16,h);
+  // Sample cloud density along the view through a shallow cloud layer.
+  if(detailLevel>1.5 && h>.03){
+    float density=0.;
+    for(int j=0;j<5;j++){
+      float u=float(j)*.25;
+      float shell=clamp((noise2(k*(1.+u*.055)+.015*u*light.xz)+.38*noise2(4.*k+u*.035)-.61)*3.,0.,1.);
+      density+=(1.-density)*shell*.48;
+    }
+    clouds=mix(clouds,.39+.29*density,.49);
+  }
+  float wall=front*smoothstep(-.37,.85,dot(v.xz,vec2(-.85,.52)))*(1.-smoothstep(.11,.56,h));
+  float mask=smoothstep(.501,.63,clouds+.13*weather.x+.15*wall)*smoothstep(.0,.16,h);
   float rim=smoothstep(.028,.137,clouds-noise2(k+light.xz*.011));
   vec3 low=mix(vec3(.69,.77,.865),sky*.86+.077,twilight);
   vec3 high=mix(vec3(1.04,1.025,1.01),glow*.98,twilight);
   c=mix(c,mix(low,high,clamp(.46+(clouds-.6)*2.4+rim,0.,1.)),mask*.96);
   c+=glow*(.24*pow(sun,16.)+.56*pow(sun,240.)+2.4*smoothstep(.99965,.99992,sun))*(1.-.77*mask);
   float night=1.-smoothstep(.03,.19,sky.r+sky.g);
+  float moon=max(0.,dot(v,normalize(vec3(.36,.27,-.89))));
+  c+=vec3(.71,.84,1.)*(1.-mask)*night*(.32*pow(moon,190.)+1.83*smoothstep(.99956,.99966,moon));
+  c=mix(c,vec3(.205,.265,.362),wall*(.27+.39*mask));
   vec2 star=v.xy*480.+v.z*162.;
   float spark=texture(grain,(floor(star)+.5)/512.,-5.).g;
   c+=night*(1.-mask)*smoothstep(.996,1.,spark)*(.85-.82*length(fract(star)-.5));
@@ -413,6 +437,12 @@ void main(){
     if(leaf.a<.44)discard;
     float scatter=.74+.33*sun+.12*N.y;
     c=leaf.rgb*tint*(fill*.82+beam*scatter)/max(.51,leaf.a);
+    if(season==1.)c=mix(c,vec3(c.g*1.99,c.g*.84,c.b*.64),.55+.33*sin(point.x*.8));
+    if(season==2.)c=mix(c,vec3(.785,.857,.93)*(.27+fill),smoothstep(.23,.6,c.g)*.92);
+    if(season==3.)c*=vec3(1.17,1.13,.88);
+  }else if(kind==27){
+    float foam=texture(grain,vec2(.15*(point.x+point.z),.026*point.y+time*.17)).r;
+    c=mix(vec3(.17,.46,.6),vec3(.96,.99,1.),smoothstep(.28,.72,foam))*(fill+.37*beam);
   }else{
     vec3 n=normalize(N);
     float dotL=dot(n,light);
@@ -423,6 +453,9 @@ void main(){
     if(kind==3 || kind==4){
       if(kind==4 && d<299.)discard;
       c=land(n,d);
+      if(season==1.)c*=vec3(1.18,.915,.77);
+      if(season==2.)c=mix(c,vec3(.748,.829,.91),smoothstep(.68,.98,n.y)*.94);
+      if(season==3.)c*=vec3(.98,1.075,1.05);
 #ifndef SOFTWARE
       // Broken cloud shadows on the slopes and soft haze in distant valleys.
       float shade=noise2(point.xz*.00037+time*.00021);
@@ -456,13 +489,17 @@ void main(){
     }else if(kind==17){
       // Team panels follow the jersey in local coordinates, including out
       // of the saddle. Keep the wearer's orange and white chevrons distinct.
-      float style=mod(kitIndex,4.);
+      float style=kitIndex;
       float diagonal=uv.y+.55*uv.x;
       float chevron=uv.y+.68*abs(uv.x);
       vec3 ink=vec3(.049,.068,.133);
       if(style==1.)c=mix(c,ink,(1.-smoothstep(.04,.047,abs(uv.y-.065)))*.9);
       if(style==2.)c=mix(c,ink,smoothstep(-.003,.003,uv.x));
       if(style==3.)c=mix(c,ink,.76*smoothstep(.01,.02,sin(diagonal*51.)));
+      if(style==4.){
+        c=mix(ink,c,smoothstep(.092,.098,chevron));
+        c=mix(c,vec3(1.,.66,.17),1.-smoothstep(.009,.013,abs(chevron-.124)));
+      }
       if(style==0.)c*=.79+.27*smoothstep(-.14,.12,uv.y);
     }else if(kind==9){
       c*=.59+.55*uv.y;
@@ -493,6 +530,8 @@ void main(){
       if(kind==5||kind==20)layer*=smoothstep(2.4,4.6,abs(uv.x));
       c=mix(c,vec3(.82,.88,.95)*(.49+fill*.6),layer);
     }
+    if(kind==11&&twilight>.35)
+      c+=glow*(.16+.21*cos(point.y*1.63))*twilight;
     if(kind==23)c+=tint*(.46+twilight*1.8);
     if(kind==24){
       vec2 tile=vec2(dot(point.xz,vec2(n.z,-n.x))*.38,point.y*.32);
@@ -525,7 +564,8 @@ void main(){
   }
   // Lower contrast at the valley floor than above the inversion layer.
   float air=.000118+.000226*exp(-max(0.,point.y)/462.)+.000075*twilight+.0026*weather.y;
-  float fog=1.-exp(-d*air);
+  float valleyMist=clamp(.65-.0011*(point.y-eye.y),0.,1.);
+  float fog=1.-exp(-d*(air+.00023*front*valleyMist));
   c=mix(c,haze,clamp(fog,0.,.946));
   c+=glow*(.093*pow(sun,15.)+.308*pow(sun,180.))*smoothstep(2.,140.,d);
   pixel=vec4(film(c),1.);

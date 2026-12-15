@@ -11,7 +11,7 @@ const {sin,cos,sqrt,abs,floor,hypot,min,max,exp}=Math;
 function random(seed){
   return ()=>{seed=Math.imul(1664525,seed)+1013904223|0;return (seed>>>0)/4294967296;};
 }
-function textures(gl,economy){
+function textures(gl,economy,atlasBytes){
   function setup(index) {
     const t=gl.createTexture();
     gl.activeTexture(gl.TEXTURE0+index);gl.bindTexture(gl.TEXTURE_2D,t);
@@ -19,8 +19,8 @@ function textures(gl,economy){
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
     return t;
   }
-  const size=512, pixels=new Uint8Array(size*size*4), rng=random(95);
-  for(let k=0;k<size*size;k++){
+  const size=atlasBytes?2048:512,pixels=atlasBytes||new Uint8Array(size*size*4),rng=random(95);
+  if(!atlasBytes)for(let k=0;k<size*size;k++){
     const x=k%size/size,y=floor(k/size)/size;
     let value=0;
     for(let n=8,g=.49;n<=256;n*=2,g*=.53)value+=g*noise(x*n,y*n,n);
@@ -29,7 +29,7 @@ function textures(gl,economy){
   }
   // Two signed slopes from the same periodic height field. Mips average the
   // ripples naturally instead of sparkling on distant water and road grit.
-  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  if(!atlasBytes)for(let y=0;y<size;y++)for(let x=0;x<size;x++){
     const k=(y*size+x)*4;
     const h=(a,b)=>pixels[((b&511)*size+(a&511))*4];
     pixels[k+2]=clamp(128+(h(x+1,y)-h(x-1,y))*4,0,255);
@@ -666,6 +666,7 @@ export function cameraPose(st,p,was,dt,portrait,reduced) {
   };
   if(st.camera==="aerial")Object.assign(rig,{high:15,rear:12,tilt:-.91,fy:1.5,offset:0,bank:0});
   if(st.camera==="wide")Object.assign(rig,{high:3.6,rear:8,tilt:p.grade-.28,fy:1.71,offset:2.1});
+  if(st.camera==="heli")Object.assign(rig,{high:21,rear:17,offset:14,fy:1.68,tilt:-.89,bank:0});
   const snap=!was || was.dir!==st.dir || reduced || dt>.5 || hypot(p.x-was.x,p.z-was.z)>10;
   if(!snap){
     for(const key of ["rear","high","offset","tilt","bank","fy","dx","dz"]){
@@ -679,6 +680,12 @@ export function cameraPose(st,p,was,dt,portrait,reduced) {
   rig.dx=clamp(rig.dx,p.fx-limit,p.fx+limit);
   rig.dz=clamp(rig.dz,p.fz-limit,p.fz+limit);
   const {rear,high,offset,tilt,fy,dx,dz}=rig;
+  if(st.camera==="roadside"){
+    const until=22-((st.dir*st.s%19+19)%19);
+    const next=at(travel({...st},until)),eye=pointAt(next,1.3,4.1);
+    const target=pointAt(p,1.15,st.lane??1.41),forward=unit(sub(target,eye)),right=unit(cross(forward,UP));
+    return {eye,forward,right,up:cross(right,forward),fy:1.83,rig};
+  }
   const eye=add(pointAt(p,.1,(st.lane??1.41)-offset),[-p.fx*rear,high-p.grade*rear+vibration,-p.fz*rear]);
   const pan=offset/(rear+1.07);
   const forward=unit([dx-p.fz*pan,tilt,dz+p.fx*pan]);
@@ -740,7 +747,7 @@ function buildLandscape({key,x,z,economy}){
   self.postMessage({key,x,z,...meshes},buffers);
 }
 
-function renderer(canvas){
+function renderer(canvas,atlasBytes){
   const gl=canvas.getContext("webgl2",{antialias:true,alpha:false,stencil:true,powerPreference:"high-performance"});
   if(!gl)throw Error("3D needs WebGL 2.");
   indexRoads();
@@ -754,7 +761,7 @@ function renderer(canvas){
   const camera=["eye","forward","right","up","lens","time"].map(uniform);
   gl.uniform1i(uniform("grain"),0);gl.uniform1i(uniform("forest"),1);
   gl.uniform1i(uniform("ridge"),3);
-  const tex=textures(gl,economy);
+  const tex=textures(gl,economy,atlasBytes);
   const sun=sunlight(gl,program,economy);
   const put=mesh=>{
     const obj={buffer:gl.createBuffer()};
@@ -771,7 +778,7 @@ function renderer(canvas){
   };
   // One bike and a small set of shared poses. The GPU interpolates the
   // joints and applies each rider's kit, steering, lean and road pitch.
-  const controls=Object.fromEntries(["origin","jersey","shoe","paint","equipment","weather","kitIndex","complexion","helmet","roadNormal","basis","phase","tuck","action","spin","steer","actor","castShadow"]
+  const controls=Object.fromEntries(["season","front","detailLevel","origin","jersey","shoe","paint","equipment","weather","kitIndex","complexion","helmet","roadNormal","basis","phase","tuck","action","shifting","flutter","spin","steer","actor","castShadow"]
     .map(name=>[name,uniform(name)]));
   const count=16;
   const models=[false,true].map(low=>{
@@ -814,6 +821,8 @@ function renderer(canvas){
     gl.uniform2f(controls.spin,cos(wheel),sin(wheel));
     gl.uniform2f(controls.steer,cos(steer),sin(steer));
     const look=clamp(bend*r.speed*1.8,-.36,.36)+.031*sin(time*1.39+kit);
+    gl.uniform1f(controls.shifting,r.pose.shift||0);
+    gl.uniform1f(controls.flutter,Math.min(1,r.speed/12));
     gl.uniform3f(controls.action,stand,look,.005*sin(time*3.92+kit));
     gl.uniform1f(controls.tuck,tuck-.055*r.pose.tuck);
     gl.uniform1i(controls.actor,1);
@@ -856,10 +865,16 @@ function renderer(canvas){
     const elapsed=previous?now-previous:0;
     // Start on the same conservative budget at every size. On a wide display
     // earn resolution up to QHD in small steps after sustained on-time frames.
-    const pixels=w*h,base=min(dpi,1.7,sqrt((economy?141000:1680000)/pixels));
-    const cap=!economy && w>=880 && h>520 && w>h ? min(dpi,1.7,sqrt(3686400/pixels)) : base;
+    const setting=st.quality||"auto",pixels=w*h;
+    const level=setting==="performance"?0:setting==="balanced"?1:setting==="ultra"?3:2;
+    const target=[720000,1120000,1680000,3686400][level];
+    const base=min(dpi*(level===3?1.33:1),2,sqrt((economy?level===0?100000:141000:target)/pixels));
+    const cap=!economy && w>=880 && h>520 && w>h && setting==="auto" ? min(dpi,1.7,sqrt(3686400/pixels)) : base;
+    gl.uniform1f(controls.detailLevel,economy?0:level);
+    gl.uniform1f(controls.season,{autumn:1,winter:2,spring:3}[st.season]||0);
+    gl.uniform1f(controls.front,st.conditions?.front||0);
     const scale=quality.sample(elapsed,budget,cap/base);
-    const detail=economy?5:scale<.69?5.5:scale<.88?6.8:9.5;
+    const detail=economy||level===0?5:level===1?6:scale<.69?5.5:scale<.88?6.8:9.5;
     const ratio=base*scale;
     if(canvas.width!==floor(w*ratio)||canvas.height!==floor(h*ratio)){
       canvas.width=floor(w*ratio);canvas.height=floor(h*ratio);
@@ -978,14 +993,14 @@ if(typeof WorkerGlobalScope!=="undefined" && self instanceof WorkerGlobalScope){
   self.onmessage=({data})=>{
     try{
       if(data.key!=null)buildLandscape(data);
-      else if(data.canvas||data.course){installCourse(data.course);if(data.canvas)scene=renderer(data.canvas);}
+      else if(data.canvas||data.course){installCourse(data.course);if(data.canvas)scene=renderer(data.canvas,data.atlasBytes);}
       else self.postMessage({labels:scene.render(...data),fps:scene.fps});
     }catch(error){self.postMessage({error:error.message});}
   };
 }
 
-export function createScene(canvas){
-  if(!canvas.transferControlToOffscreen || typeof Worker==="undefined")return renderer(canvas);
+export function createScene(canvas,atlasBytes){
+  if(!canvas.transferControlToOffscreen || typeof Worker==="undefined")return renderer(canvas,atlasBytes);
   let worker,local,failed=false,pending=false,labels=null,fps=0;
   try{
     worker=new Worker(new URL("./alpine-scene.js",import.meta.url),{type:"module"});
@@ -996,7 +1011,7 @@ export function createScene(canvas){
       pending=false;
     };
     worker.onerror=()=>{failed=true;};
-    worker.postMessage({canvas:offscreen,course:roads[IMPORTED]?.source},[offscreen]);
+    worker.postMessage({canvas:offscreen,atlasBytes,course:roads[IMPORTED]?.source},[offscreen]);
   }catch{
     worker?.terminate();failed=true;
   }
@@ -1008,7 +1023,7 @@ export function createScene(canvas){
         // the main thread. A transferred canvas cannot be reclaimed.
         const fresh=canvas.cloneNode(false);
         canvas.replaceWith(fresh);
-        local=renderer(fresh);
+        local=renderer(fresh,atlasBytes);
       }
       if(local)return local.render(...args);
       if(!pending){

@@ -1,4 +1,4 @@
-import { social, socialImage, rideWorld } from "../../_fit-social.js";
+import { social, socialImage, rideWorld, astra } from "../../_fit-social.js";
 import { schemaContext } from "../../_schema.js";
 import { appearanceOf } from "../../_appearance.js";
 // Fitness's own API, at fitness.inflite.ai only, and only signed in with the site's account (the site's
@@ -152,6 +152,15 @@ const ROUTES = {
       throw new HttpError(400,"Choose a valid route start.");
     const {hours}=await hoursAt(env,b.lat,b.lon);
     return json({hours:hours.filter(h=>h.t<=Date.now()+36e5 && h.t>Date.now()-36e5)});
+  },
+  "POST astra": async ({ request, env }) => {
+    sameOrigin(request);
+    const u=await signedIn(request,env);
+    routeOwner(request,u,true);
+    const b=await body(request,65536);
+    const limit=b?.op==="create"?12:b?.op==="voice"?2400:b?.op==="signal"?300:600;
+    await pace(env,"astra:"+(["create","voice","signal"].includes(b?.op)?b.op:"access")+":"+u.id,limit,3600e3);
+    return json(await astra(env,u.id,b));
   },
   "POST ride-world": async ({ request, env }) => {
     sameOrigin(request);

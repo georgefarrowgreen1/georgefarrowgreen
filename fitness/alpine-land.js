@@ -39,10 +39,22 @@ function grid(road,spacing=180){
 }
 function valley(x,z,road){
   const {cells,altitude}=grid(road);
+  // Long passes climb thousands of metres. Anchor the far terrain to
+  // the local contour along the valley, including beyond both ends.
+  const summit=road.source?.key,first=road.points[0],last=road.points.at(-1);
   const u=x/180,v=z/180,a=floor(u),b=floor(v);
   const node=(i,j)=>{
     const g=cells.get(i*10000+j);
     const rough=abs(noise(i*.31,j*.31)-.5);
+    if(summit){
+      const t=clamp((j*180-first.z)/(last.z-first.z));
+      const baseline=mix(first.y,last.y,t);
+      const rise=abs(i*180-last.x*t);
+      const reach=hypot(rise,max(0,j*180-first.z,last.z-j*180));
+      const crags=abs(noise(i*.22,j*.22)-.5)*2;
+      const ridge=baseline+(noise(i*.1,j*.1)*1120+crags*570-160)*smooth((reach-300)/2100);
+      return g?mix(g.sum/g.n+g.d*(7+15*rough),ridge,smooth((g.d-2)/7)):ridge;
+    }
     const ridge=altitude+370+rough*720+noise(i*.08,j*.08)*720;
     return g?mix(g.sum/g.n+g.d*(7+15*rough),ridge,smooth((g.d-3)/6)):ridge;
   };

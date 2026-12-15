@@ -1,0 +1,21 @@
+name: Astra Mac beta
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  beta:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix .tools/tests
+      - run: .tools/astra-mac/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Astra-6.0.0-Mac-arm64-development
+          path: .tools/astra-mac/dist/*.dmg
+          if-no-files-found: error

@@ -1,6 +1,8 @@
 # Astra for Mac
 
-**Product proposal | Fitness 6.0.0**
+**Original product proposal | Fitness 6.0.0**
+
+For the implemented developer beta, see the [Mac build and validation guide](../.tools/astra-mac/README.md). The proposal below describes the longer-term target. The beta uses first-party WebKit sign-in, a seven-day offline grant, local FIT export and a bundled WebGL renderer with optional Metal texture generation.
 
 A downloadable cycling app for people with an InFlite account. Install Astra on the Mac by the turbo trainer, sign in once and go straight to a ride or a friend's broadcast. The first release would target Apple silicon on macOS 14 or later.
 
@@ -35,4 +37,4 @@ A downloadable cycling app for people with an InFlite account. Install Astra on 
 2. **Private beta** with two independent accounts. Test simultaneous rides, revoked viewing, a changed account, sleep and wake, dropped Bluetooth and a network outage during save. A recovered ride must upload once and only to its owner.
 3. **Public download** after the feature matrix matches Astra in Fitness, the signed installer opens on a clean Mac and upgrade and rollback pass. Publish tested device, operating system and display limits alongside the download.
 
-The Mac application is proposed. The current implementation runs inside Fitness. A distributable Mac build still requires Xcode, physical-device validation, InFlite native sign-in support and Apple signing and notarisation.
+The source beta and a manual macOS build workflow are now available. Distribution still requires a native build, testing on physical devices, signing and notarisation.

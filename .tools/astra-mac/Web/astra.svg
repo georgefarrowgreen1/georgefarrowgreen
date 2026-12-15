@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="sky" x2=".85" y2="1">
+      <stop stop-color="#091d34"/><stop offset=".52" stop-color="#0c536a"/><stop offset=".85" stop-color="#ffb381"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".7" y2="1">
+      <stop stop-color="#fff"/><stop offset=".78" stop-color="#96ffda"/>
+    </linearGradient>
+    <clipPath id="edge"><rect x="40" y="40" width="432" height="432" rx="99"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)">
+    <path d="M0 0H512V512H0Z" fill="url(#sky)"/>
+    <circle cx="369" cy="212" r="49" fill="#ffcc91"/>
+    <path d="M0 242L138 286L227 185L318 280L412 215L512 279V512H0Z" fill="#146074"/>
+    <path d="M0 372L109 280L163 321L255 206L377 329L471 263L512 287V512H0Z" fill="#09223a"/>
+    <path d="M83 359L247 115Q255 103 264 116L421 359H348L255 213L215 279L286 279L315 325L183 326L161 359Z" fill="url(#ice)"/>
+    <path d="M0 304L184 390L324 361L512 328V512H0Z" fill="#081928"/>
+    <path d="M179 474C203 428 421 429 260 404S279 365 325 354C229 388 283 384 329 395C425 419 266 443 246 474Z" fill="#ffb172"/>
+    <path d="M140 100L147 129L175 137L147 144L140 172L133 144L104 137L133 129Z" fill="#edfff8"/>
+    <rect x="40" y="40" width="432" height="432" rx="99" stroke="#fff" stroke-opacity=".24" stroke-width="6" fill="none"/>
+  </g>
+</svg>

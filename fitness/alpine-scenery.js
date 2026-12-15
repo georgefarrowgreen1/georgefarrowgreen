@@ -277,8 +277,40 @@ function tower(m,a,d,height,width,base,glass){
 export function landmarks(m,{edge,a,b,i},ground,rng,economy){
   const road=roads[edge],bay=edge===16||edge===21;
   const station=bay&&a.s>630&&a.s<900;
+  const special=!!road.source?.key;
+  const crosses=metres=>a.s<=metres&&b.s>metres;
+  if(bay&&b.s>944&&a.s<1094)suspension(m,a,b,i,944);
+  if((edge===1||edge===7||edge===21)&&crosses(310))crossing(m,a,false);
+  if(special||edge>=17&&edge<IMPORTED&&!bay){
+    if(crosses(155)||crosses(road.climb-240)||crosses(road.climb-1870))crossing(m,a,true);
+    if(crosses(740)||crosses(road.climb-2770))cascade(m,a,rng);
+  }
+  if(special){
+    const turn=Math.floor(a.s*road.source.turns/road.length+.5);
+    const corner=(turn+.5)*road.length/road.source.turns-26;
+    if(crosses(corner)){
+      // Chevron tips point into the bend. The marker on the outside
+      // shoulder carries a two-digit number on the approach face.
+      const side=turn%2?-1:1;
+      const post=(x,y,t=0)=>[a.x-a.fz*(side*5.1+x)+a.fx*(t-10),a.y+y,a.z+a.fx*(side*5.1+x)+a.fz*(t-10)];
+      m.tube(post(0,-2.2),post(0,1.4),.052,.052,metal,5);
+      m.quad(post(-.55,.75),post(.55,.75),post(.55,1.72),post(-.55,1.72),[.02,.12,.16],[-a.fx,0,-a.fz]);
+      const segments=[[0,2,1,2],[1,2,1,1],[1,1,1,0],[0,0,1,0],[0,1,0,0],[0,2,0,1],[0,1,1,1]];
+      for(const [digit,num] of Array.from(String(turn+1).padStart(2,"0")).entries()){
+        const mark=(x,y)=>post(-.36+digit*.43+x*.29,.95+y*.28,-.045);
+        const mask=[63,6,91,79,102,109,125,7,127,111][num];
+        for(const [k,[x,y,u,v]] of segments.entries())if(mask&(1<<k))m.tube(mark(x,y),mark(u,v),.033,.033,[.92,.99,.92],5);
+      }
+      for(let k=0;k<3;k++){
+        const at=(x,y)=>[a.x-a.fz*side*(5.1+k*1.54+x),a.y+y,a.z+a.fx*side*(5.1+k*1.54+x)];
+        m.tube(at(0,-.7),at(0,1.84),.058,.058,metal,4);
+        m.quad(at(-.65,.83),at(.65,.83),at(.65,1.94),at(-.65,1.94),[.98,.72,.1],UP);
+        for(const dy of [-.44,.44])m.tube(at(.25,1.4+dy),at(-.23,1.4),.147,.147,metal,4);
+      }
+    }
+  }
   const summit=road.gain>150&&Math.abs(a.s-road.climb)<55;
-  const fan=station||summit||a.s>75&&a.s<115||a.s>1420&&a.s<1460;
+  const fan=station||summit||special&&road.length-a.s<110||a.s>75&&a.s<115||a.s>1420&&a.s<1460;
   if(fan&&i%(economy?3:2)===0){
     for(const side of [-1,1]){
       const offset=side*5.11,[x,,z]=pointAt(a,0,offset);
@@ -335,5 +367,79 @@ export function landmarks(m,{edge,a,b,i},ground,rng,economy){
       m.tube(pointAt(a,-.45,d),pointAt(a,2.02,d),.061,.045,[.95,.42,.07],5);
       m.tube(pointAt(a,1.61,d),pointAt(a,1.83,d),.052,.052,pale,5);
     }
+  }
+}
+
+// Transport rides on local road axes. The vertex shader moves whole cabins
+// with a shared clock, so the streams never allocate a mesh per animation.
+function crossing(m,a,lift){
+  const pier=[.37,.41,.47],red=[.93,.17,.073],glass=[.075,.21,.31];
+  const pt=(s,y,z=0)=>[a.x-a.fz*s+a.fx*z,a.y+y,a.z+a.fx*s+a.fz*z];
+  const box=(l,r,b,t,w,c)=>{
+    for(const d of [-1,1]){
+      m.quad(pt(l,b,w*d),pt(r,b,w*d),pt(r,t,w*d),pt(l,t,w*d),c,[d*a.fx,0,d*a.fz]);
+      const end=d===1?r:l;
+      m.quad(pt(end,b,-w),pt(end,b,w),pt(end,t,w),pt(end,t,-w),c,[-a.fz*d,0,a.fx*d]);
+    }
+    for(const y of [b,t])m.quad(pt(l,y,-w),pt(r,y,-w),pt(r,y,w),pt(l,y,w),c,y===b?[0,-1,0]:UP);
+  };
+  if(lift){
+    const wire=s=>pt(s,13+.0015*s*s+.085*s);
+    for(let j=-96;j<96;j+=6)m.tube(wire(j),wire(j+6),.067,.067,metal,4);
+    for(const s of [-96,96]){
+      m.tube(pt(s,-39),wire(s),1.05,.52,pier,6);
+      m.tube(pt(s-1,wire(s)[1]-a.y),pt(s+1,wire(s)[1]-a.y),.44,.44,metal,6);
+    }
+    movingPart(m,25,-a.fz,()=>{
+      m.tube(pt(0,11.5),pt(0,13),.12,.12,metal,5);
+      box(-1.64,1.64,9,9.95,1.13,red);
+      box(-1.59,1.59,9.95,11.34,1.08,glass);
+      box(-1.68,1.68,11.34,11.6,1.15,pale);
+      for(const d of [-1,1])m.tube(pt(0,9.9,d*1.09),pt(0,11.4,d*1.09),.056,.056,pale,4);
+    },()=>a.fx);
+  }else{
+    box(-125,125,8.7,9.6,1.92,pier);
+    for(let i=-7;i<=7;i++)if(i)m.tube(pt(i*16,-32),pt(i*16,9),1.22,.85,pier,8);
+    for(const d of [-1,1])m.tube(pt(-125,9.8,d*.74),pt(125,9.8,d*.74),.115,.115,metal,4);
+    movingPart(m,26,-a.fz,()=>{
+      for(let i=-1;i<=1;i++){
+        const l=i*14;
+        box(l-6.82,l+6.82,9.84,10.5,1.3,metal);
+        box(l-6.83,l+6.83,10.5,11.55,1.49,red);
+        box(l-6.71,l+6.71,11.55,12.74,1.44,glass);
+        box(l-6.77,l+6.77,12.74,13.02,1.48,pale);
+        for(let k=-6;k<7;k+=2)for(const d of [-1,1])
+          m.tube(pt(l+k,11.52,1.46*d),pt(l+k,12.8,1.46*d),.066,.066,pale,4);
+      }
+    },()=>a.fx);
+  }
+}
+function cascade(m,a,rng){
+  const rock=[.425,.445,.446];
+  const at=(s,y,d)=>[a.x-a.fz*d+a.fx*s,a.y+y,a.z+a.fx*d+a.fz*s];
+  for(let i=0;i<10;i++){
+    const x=i*2.3-11;
+    m.tube(at(x,-8,21),at(x,13+6*rng(),21),6,3.6,rock,6);
+  }
+  for(let i=-6;i<6;i++){
+    const strip=(s,t)=>at(s*.44+.25*sin(s+t),15-t*t*16,17.6-5*t);
+    for(let k=0;k<7;k++){
+      const t=k/7,u=(k+1)/7;
+      m.quad(strip(i,t),strip(i+1,t),strip(i+1,u),strip(i,u),[.62,.84,.96],[a.fz,.33,-a.fx],27);
+    }
+    m.ball(at(i*.51,.25,12+rng()),[.57,.22+rng(),.83],pale,5);
+  }
+}
+function suspension(m,a,b,i,start){
+  for(const side of [-1,1]){
+    const pole=(p,y)=>pointAt(p,y,side*4.63);
+    const cable=p=>pole(p,3.6+14*((p.s-start-75)/75)**2);
+    m.tube(cable(a),cable(b),.111,.111,metal,5);
+    if(i%2===1)m.tube(pole(a,.3),cable(a),.044,.044,pale,4);
+    if(a.s<=start&&b.s>start||a.s<start+150&&b.s>=start+150){
+      m.tube(pole(a,-9),pole(a,19.5),.72,.41,[.07,.34,.42],7);
+      if(side===1)m.tube(pole(a,16),pointAt(a,16,-4.63),.43,.43,pale,7);
+    }
+    m.quad(pole(a,.28),pole(b,.28),pole(b,.63),pole(a,.63),metal,UP);
   }
 }

@@ -1,0 +1,123 @@
+// Exercise the actual self-contained Mac renderer without requiring a Mac
+// to simulate the JS side of the native API and Bluetooth message handlers.
+import {chromium,webkit} from "playwright";
+import {readFile} from "node:fs/promises";
+import {resolve} from "node:path";
+import assert from "node:assert/strict";
+import {cleanAct} from "../../functions/_fitness.js";
+import {gunzipSync} from "node:zlib";
+const gpu=!!process.env.ALPINE_GPU;
+const browser=await (process.env.WEBKIT?webkit:chromium).launch(process.env.WEBKIT?{}:{
+  executablePath:process.env.CHROMIUM,args:gpu?["--enable-unsafe-swiftshader","--use-angle=swiftshader"]:["--disable-webgl"]});
+try{
+  const errors=[],p=await browser.newPage({viewport:{width:1340,height:880},colorScheme:"dark"});
+  p.on("pageerror",e=>{errors.push(e.message);console.error(e.message)});
+  p.on("console",e=>{if(e.type()==="error"||e.type()==="warning")console.log(e.text().slice(0,155))});
+  p.setDefaultTimeout(18000);
+  await p.addInitScript(()=>{
+    const store={},write=[];let online=false;
+
+    window.observed={store,write};
+    const shim={postMessage:async q=>{
+      if(q.action==="ready")return {available:true};
+      if(q.action==="sign"){
+        online=true;
+        await window.astraSignedIn({id:"test",name:"Alex Jones",data:{profile:{weight:71,heightCm:181,ftp:260}}});
+        return true;
+      }
+      if(q.action==="out")online=false;
+      if(q.action==="offline")return {id:"test",offline:true};
+      if(q.action==="get")return store[q.key]||"null";
+      if(q.action==="put")store[q.key]=q.value;
+      if(q.action==="del")delete store[q.key];
+      if(q.action==="export")write.push(q);
+      if(q.action==="bluetooth"){
+        const params=q.params;
+        if(params.action==="pair")return {name:"Pulse",id:"strap"};
+        if(params.action==="notify")setInterval(()=>window.astraPeripheral({id:"strap",uuid:0x2a37,bytes:[0,155]}),400);
+      }
+      if(q.action==="api"){
+        if(!online||q.owner!=="test")throw Error("Offline rides must stay local");
+        if(q.path==="/api/fitness/acts"&&q.method==="POST"){
+          window.observed.upload=q.body;
+          return {status:200,body:JSON.stringify({kept:true})};
+        }
+        throw Error("Unexpected request");
+      }
+      return true;
+    }};
+    Object.defineProperty(window,"webkit",{value:{messageHandlers:{astra:shim}},configurable:true});
+  });
+  await p.route("https://astra.test/*",async r=>{
+    const filename=new URL(r.request().url()).pathname.slice(1);
+    if(!/^[a-z]+\.(html|js|css|svg)$/.test(filename))return r.abort();
+    await r.fulfill({body:await readFile(resolve(process.argv[2],filename)),contentType:filename.endsWith(".html")?"text/html":filename.endsWith(".js")?"text/javascript":filename.endsWith(".svg")?"image/svg+xml":"text/css"});
+  });
+  await p.goto("https://astra.test/index.html");
+  const shot=async key=>{if(process.env.ALPINE_SHOTS)await p.screenshot({path:process.env.ALPINE_SHOTS+"/mac-"+key+".png"})};
+  const button=name=>p.getByRole("button",{name,exact:true});
+  await button("Ride offline").waitFor();
+  await shot("start");assert(await button("Ride").isHidden());
+  await button("Ride offline").click();
+  await button("Ride").click();
+  await button("Climbs").click();
+  await shot("climbs");
+  assert((await p.locator("button.ax-row").first().boundingBox()).width>300);
+  await p.locator("button.ax-row").filter({hasText:"Glacier Ridge"}).click();
+  await p.locator(".al-tour").getByText("Glacier Ridge").waitFor();
+  await p.getByRole("combobox",{name:"Ride with",exact:true}).selectOption("race");
+  await p.getByText("World & display",{exact:true}).click();
+  await p.getByRole("combobox",{name:"Season",exact:true}).selectOption("winter");
+  await p.getByRole("combobox",{name:"Frame target",exact:true}).selectOption("90");
+  await p.getByRole("button",{name:/Heart rate/}).first().click();
+  await p.getByText("Pulse",{exact:false}).first().waitFor();
+  await button("Start ride").click();
+  await p.locator(".al-load").waitFor({state:"hidden"});
+  await p.getByText(/155/).first().waitFor();
+  assert.equal(await p.locator("canvas.al-road").isVisible(),gpu);
+  await shot("ride");
+  await p.waitForTimeout(2600);
+  await button("Pause").click();
+  await button("Keep for later").click();
+  await button("Ride").click();
+  await p.getByText(/Recovered on this device/).waitFor();
+  await button("Finish").click();
+  await button("Highlight reel").click();
+  const theatre=p.locator(".al-theatre");
+  await theatre.waitFor();
+  if(gpu){
+    await theatre.locator(".al-video[data-ready]").waitFor();
+    await shot("tv");
+    const record=button("Export clip");
+    if(await record.isVisible()){
+      await record.click();
+      await p.getByText("Download video",{exact:true}).waitFor({timeout:55000});
+      await p.getByText("Download video",{exact:true}).click();
+      await p.waitForFunction(()=>window.observed.write.some(r=>r.base64.length>1000));
+    }
+  }
+  await theatre.getByRole("button",{name:"Close",exact:true}).click();
+  await button("Save FIT on Mac").click();
+  await p.locator(".rr").waitFor({state:"detached"});
+  const result=await p.evaluate(()=>window.observed);
+  assert(result.write.some(r=>r.name.endsWith(".fit")&&r.base64.length>70));
+  assert(result.store.astra);assert(!result.store["ride-in-progress"]);
+  await button("Sign out").click();
+  assert(await button("Ride offline").isHidden());
+  await button("Sign in with InFlite").click();
+  await p.getByText("Alex Jones").waitFor();
+  await button("Ride").click();
+  await button("Start ride").click();
+  await p.locator(".al-load").waitFor({state:"hidden"});
+  await p.waitForTimeout(2300);
+  await button("Pause").click();
+  await button("Finish").click();
+  await button("Save ride").click();
+  await p.locator(".rr").waitFor({state:"detached"});
+  const upload=await p.evaluate(()=>window.observed.upload);
+  const meta=cleanAct(JSON.parse(upload.meta));
+  assert.equal(meta.type,"fit");assert.equal(meta.indoor,true);
+  assert.equal(gunzipSync(Buffer.from(upload.file,"base64")).subarray(8,12).toString(),".FIT");
+  assert.deepEqual(errors,[]);
+  console.log("PASS bundled Astra, offline access, simulated BLE, race, recovery, highlights, saved FIT and mock online upload");
+}finally{await browser.close()}

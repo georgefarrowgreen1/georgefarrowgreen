@@ -323,10 +323,11 @@ export const bikes=[
   {name:"Aero",mass:8.5,drag:-.009,roll:1},
   {name:"Climbing",mass:7,drag:.003,roll:.99},
   {name:"Time trial",mass:10,drag:-.019,roll:1},
-  {name:"Gravel",mass:11,drag:.008,roll:1.18}
+  {name:"Gravel",mass:11,drag:.008,roll:1.18},
+  {name:"Aurora",mass:7.4,drag:-.006,roll:1}
 ];
 // Compact fixed palette IDs are the only appearance values sent to friends.
-export const kitSizes=[10,6,4,5,10,3,3,3];
+export const kitSizes=[10,6,5,6,10,4,3,3];
 export function outfit(value){
   return kitSizes.map((limit,i)=>Number.isInteger(value?.[i])&&value[i]>=0&&value[i]<limit?value[i]:0);
 }
@@ -337,7 +338,7 @@ export function riderPhysics(weight, heightCm, position="hoods", bike=9, equipme
   const frame=bikes[equipment.equal?0:equipment.frame]||bikes[0];
   const wheel=equipment.equal?0:equipment.wheel||0;
   return {kg,height,position,mass:kg+(equipment.equal?9:clamp(bike,4,35)),
-    cda:area*drag+frame.drag-.002*wheel,roll:frame.roll,gravel:frame===bikes[4],cp:equipment.ftp||0};
+    cda:area*drag+frame.drag-.002*(wheel===3?1:wheel),wheel:wheel===3?1:wheel,roll:frame.roll,gravel:frame===bikes[4],cp:equipment.ftp||0};
 }
 export function boardwalk(edge,s) {
   return (edge===0 && s>315 && s<710) || (edge===1 && s>1480 && s<1710);
@@ -385,7 +386,8 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     const air=1.225*Math.exp(-altitude/8500)*288.15/(273.15+clamp(conditions.temp??15,-40,52));
     const {draft,head,side}=airflow(st,p,conditions,peers);
     const rel=v+head;
-    const drag=.5*air*cda*rel*Math.hypot(rel,side)*(1-draft);
+    const yaw=side*side/Math.max(1,rel*rel+side*side);
+    const drag=.5*air*cda*(1+yaw*(.12+.035*(rider.wheel||0)))*rel*Math.hypot(rel,side)*(1-draft);
     const surface=roadSurface(st);
     const loose=surface==="Gravel";
     const rolling=(loose?(rider.gravel?.007:.011):surface==="Timber"?.006:.0045)*(rider.roll||1)*(1+.08*wet);
@@ -402,15 +404,19 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     }
     st.draft=draft;st.headwind=head;st.crosswind=side;
     const grip=(loose?.78:1)*(1-wet*(surface==="Timber"?.42:.23));
-    const vmax=p.limit*Math.sqrt(grip);
+    // Positive signed curvature turns towards a positive lane offset.
+    // Taking a wider line trades distance for a larger cornering radius.
+    const radius=clamp(1-p.bend*(st.lane??0),.82,1.18);
+    const vmax=p.limit*Math.sqrt(grip*radius);
+    st.joules=(st.joules||0)+h*watts;
     const brake=st.brake?4.8*grip:0;
     const accel=(.972*watts/Math.max(v,.65)-resistance)/(mass+1.25);
     const speed=clamp(v+h*(brake?-brake:clamp(accel,-3,2.7)),0,Math.max(vmax,v-3*grip*h));
     const ds=(v+speed)*.5*h;
-    travel(st,ds);st.speed=speed;
+    travel(st,ds/radius);st.speed=speed;
     const next=at(st);
     st.ascent+=Math.max(0,next.y-p.y);
-    distance+=ds;p=next;dt-=h;
+    distance+=ds/radius;p=next;dt-=h;
   }
   return distance;
 }
@@ -421,6 +427,16 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true) {
   const target=rpm??(pedalling && speed>.25?clamp(44+speed*4.7,51,102):0);
   const response=1-Math.exp(-dt*7);
   pose.rpm=mix(pose.rpm,target,response);
+  // Visual gear estimate from wheel rollout per revolution. Hysteresis
+  // avoids a constant shuffle around the threshold between two sprockets.
+  pose.shift=(pose.shift||0)*Math.exp(-9*dt);
+  if(dt>0&&target>24&&speed>1){
+    const ratio=clamp((60*speed/(2.15*target)-.8)*2.7+1,1,12);
+    if(pose.gear==null)pose.gear=Math.round(ratio);
+    else if(Math.abs(ratio-pose.gear)>.7){
+      pose.gear=Math.round(ratio);pose.shift=1;
+    }
+  }
   if(target || pose.rpm>12)pose.angle+=TAU*pose.rpm*dt/60;
   else {
     // Finish the stroke with the cranks level for coasting.

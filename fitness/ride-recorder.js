@@ -448,9 +448,9 @@ async function startRecorder(opts) {
   async function enableWorld(){
     loadingWorld=true;
     try {
-      const [ {createWorld},preferences ]=await Promise.all([opts.loadWorld(),storage.get(["alpine-kit",owner]).catch(()=>null)]);
+      const [ {createWorld},preferences,passport ]=await Promise.all([opts.loadWorld(),storage.get(["alpine-kit",owner]).catch(()=>null),storage.get(["astra",owner]).catch(()=>null)]);
       if (live() && indoor && (!ride || ride.world))
-        world=createWorld({owner,metric,profile:opts.profile,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,storage,ftp,activities:opts.activities,loadActivity:opts.loadActivity});
+        world=createWorld({owner,metric,profile:opts.profile,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,passport,storage,ftp,mac:opts.mac,offline:opts.offline,activities:opts.activities,loadActivity:opts.loadActivity});
     } catch (e) {
       if (live()) warn("Couldn’t load Astra. Reconnect to the internet and try again.");
     } finally { loadingWorld=false; }
@@ -792,7 +792,7 @@ async function startRecorder(opts) {
   }
   function setup() {
     const modes=h("div.rr-modes",{"aria-label":"Ride type",role:"group"});
-    for (const [k,title] of [[false,"Outdoor"],[true,"Indoor"]]) {
+    for (const [k,title] of (opts.mac?[]:[[false,"Outdoor"],[true,"Indoor"]])) {
       const b=button([icon(k?"ride":"pin",18),title],()=>{
         if (indoor===k || sensors.pending.size) return;
         indoor=k;
@@ -810,7 +810,7 @@ async function startRecorder(opts) {
     const hint=h("p.rr-hint",{text:indoor?"GPS off · pair a trainer for interval control":"GPS starts with your ride · keep Fitness on screen"});
     const gear=[plan,...config().filter(Boolean)];
     if(world){
-      main.replaceChildren(h("div.al-switches",{},modes,hint,worldToggle()),world.setup(false,motionDevice(),gear));
+      main.replaceChildren(...(opts.mac?[]:[h("div.al-switches",{},modes,hint,worldToggle())]),world.setup(false,motionDevice(),gear));
     }else main.replaceChildren(modes,hint,...(indoor?[worldToggle()]:[]),...gear);
     updatePreview(false);
     const startButton=button("Start ride",start,".rr-main");
@@ -954,6 +954,7 @@ async function startRecorder(opts) {
         if (result?.failed?.length) throw Error(result.failed[0].said);
         const entry=result?.done?.[0];
         if (!entry) throw Error("A ride already starts at this time. Keep a FIT copy or check Activities.");
+        if(world)await world.saved?.().catch(()=>opts.toast("Ride saved. Couldn’t update the Astra passport on this device."));
         await clearDraft();
         if (!live()) return;
         destroy();
@@ -988,7 +989,7 @@ async function startRecorder(opts) {
       ...(world?[world.review(ride)]:[]),
       button("Download FIT",()=>save(true),".rr-release"),
       button("Discard ride",()=>{phase="discard";draw();},".rr-danger"));
-    foot.replaceChildren(button("Back",()=>{phase="paused";warn("");draw();}),button("Save ride",()=>save(),".rr-main"));
+    foot.replaceChildren(button("Back",()=>{phase="paused";warn("");draw();}),button(opts.offline?"Save FIT on Mac":"Save ride",()=>save(),".rr-main"));
   }
   function close() {
     if (savePending || closing) return;

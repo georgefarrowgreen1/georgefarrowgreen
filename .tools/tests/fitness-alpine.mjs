@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {routeFitness,meAnswer} from "./mocks/fitnessmock.mjs";
 import {serveKit,KIT} from "./roofkit/serve.mjs";
 import {fixture} from "./unit/fixtures/fitness-social.mjs";
-import {rideWorld} from "../../functions/_fit-social.js";
+import {rideWorld,astra as eventAction} from "../../functions/_fit-social.js";
 const desktop=!!process.env.ALPINE_DESKTOP;
 const gpu=!!process.env.ALPINE_GPU, alex="u-kit-0001",maya="maya-internal";
 const {env,sql,run}=await fixture(alex);
@@ -65,9 +65,15 @@ async function open(id,hub,width,theme,astra=false){
     try{
       assert.equal(r.request().headers()["x-inflite-route-owner"],id);
       const payload=r.request().postDataJSON();
-      for(const key of Object.keys(payload))assert(["op","s","edge","dir","speed","session","pick","course","kit","lane","broadcast","scene"].includes(key));
+      for(const key of Object.keys(payload))assert(["op","s","edge","dir","speed","session","pick","course","kit","lane","broadcast","scene","room","progress"].includes(key));
       await r.fulfill({json:await rideWorld(env,id,payload)});
     }catch(e){errors.push(e.message);await r.fulfill({status:400,json:{error:e.message}});}
+  });
+  await ctx.route(base+"/api/fitness/astra",async r=>{
+    try{
+      assert.equal(r.request().headers()["x-inflite-route-owner"],id);
+      await r.fulfill({json:await eventAction(env,id,r.request().postDataJSON())});
+    }catch(e){errors.push(e.message);console.error(e.message);await r.fulfill({status:400,json:{error:e.message}});}
   });
   const p=await ctx.newPage();
   p.on("pageerror",e=>{errors.push(e.message);console.log(e.stack);});
@@ -165,7 +171,42 @@ async function desktopRide({p,dialog,shot,click}){
   assert(await dialog.getByRole("button",{name:"Resume"}).isVisible());
 }
 try{
-  if(process.env.ASTRA_WATCH){
+  if(process.env.ASTRA_EVENT){
+    const [a,b]=await Promise.all([open(alex,true,1250,"dark",true),open(maya,false,390,"light",true)]);
+    await a.click("Events");
+    await a.dialog.getByText("Schedule a ride").click();
+    const form=a.dialog.locator(".ax-tour[open]");
+    await form.getByPlaceholder("Sunday spin").fill("Bay circuit");
+    const opt=name=>form.getByRole("combobox",{name,exact:true});
+    await opt("Format").selectOption("race");
+    await opt("Course").selectOption("lake");
+    await opt("Audience").selectOption("public");
+    await a.click("Create event");
+    await a.dialog.getByText("Bay circuit",{exact:true}).waitFor();
+    await b.click("Events");await b.click("Join event");
+    for(const x of [b,a]){
+      await x.click("Select ride");
+      await x.dialog.getByText("Ready · Bay circuit").waitFor();
+    }
+    for(const x of [a,b]){
+      await x.dialog.locator(".ax-meet").scrollIntoViewIfNeeded();
+      assert(await x.dialog.locator(".ax-meet button").first().evaluate(el=>{
+        const {backgroundColor,color}=getComputedStyle(el);
+        return backgroundColor!==color;
+      }));
+    }
+    await a.shot("clubhouse");await b.shot("event-phone");
+    for(const x of [a,b])await x.click("Start ride");
+    await a.dialog.getByText(/Maya Ellis/).first().waitFor();
+    await b.dialog.getByText(/Alex Jones/).first().waitFor();
+    assert.equal((await rideWorld(env,alex,{op:"list"})).riders.length,0);
+    await a.shot("event");
+    for(const x of [b,a])await x.click("Pause");
+    await a.p.waitForTimeout(850);
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_astra_here").get().n,0);
+    assert.deepEqual(errors,[]);
+    console.log("PASS scheduled event, phone and desktop peloton, privacy and cleanup");
+  }else if(process.env.ASTRA_WATCH){
     const a=await open(alex,true,1280,"dark",true);
     const {session}=await rideWorld(env,maya,{op:"join",s:712,speed:6,dir:1,edge:16,pick:0,
       kit:[1,3,2,1,4,2,1,1],broadcast:{seconds:35,metres:155}});
@@ -274,7 +315,12 @@ try{
     if(process.env.ASTRA_GATE)await a.choose("Start point",process.env.ASTRA_GATE);
     if(process.env.ASTRA_WEATHER)await a.choose("Conditions",process.env.ASTRA_WEATHER);
     if(process.env.ALPINE_LIGHT)await a.choose("Lighting",process.env.ALPINE_LIGHT);
-    await a.choose("Ride with","pace");
+    await a.choose("Ride with",process.env.ASTRA_PELOTON?"race":"pace");
+    if(process.env.ASTRA_SURFACE){
+      await a.dialog.getByText("World & display",{exact:true}).click();
+      await a.dialog.getByLabel("Surface pack").setInputFiles(process.env.ASTRA_SURFACE);
+      await a.dialog.getByText("2K surfaces ready · Ultra").waitFor();
+    }
     await a.dialog.getByLabel("Show frame rate").check();
     await a.shot("options");
     await a.click("Start ride");
