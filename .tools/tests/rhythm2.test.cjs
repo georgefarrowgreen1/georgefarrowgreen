@@ -16,7 +16,7 @@ async function open(width=390,theme='dark',options={}){
   else if(path==='routes/plan')out={plan:null};
   await r.fulfill({json:out});
  });
- const page=await context.newPage();page.on('pageerror',e=>state.errors.push(e.message));await page.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');await page.waitForFunction(()=>window.kit?.ready);await page.evaluate(()=>window.kit.F.nav.go('/fitness/'));await page.getByRole('button',{name:/Your week/}).waitFor();return {context,page,state,kit};
+ const page=await context.newPage();page.on('pageerror',e=>state.errors.push(e.message));await page.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');await page.waitForFunction(()=>window.kit?.ready);await page.evaluate(()=>window.kit.F.nav.go('/fitness/#today'));await page.getByRole('button',{name:/Your week/}).waitFor();return {context,page,state,kit};
 }
 async function settings(page){await page.getByRole('button',{name:'Fitness Settings',exact:true}).click();const dialog=page.locator('dialog[data-sheet="fxsettings"]');await dialog.waitFor();await page.waitForFunction(()=>document.querySelector('dialog[data-sheet="fxsettings"]')?.getAnimations().every(a=>a.playState==='finished'));return dialog;}
 async function toggle(page,on){
