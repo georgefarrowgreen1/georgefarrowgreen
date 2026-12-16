@@ -65,9 +65,8 @@ test('Weather details paint charts in the mounted sheet on first open and after 
   for(const kind of ['wind','humidity','rain']){
    await page.locator('[data-detail="'+kind+'"]').click();
    const sheet=page.locator('.wx-detail');
-   const svg=sheet.locator('.chart svg').first();
-   await svg.waitFor();
-   assert.ok((await svg.boundingBox()).width>100);
+   // ResizeObserver may replace the SVG as the sheet opens in WebKit.
+   await page.waitForFunction(()=>document.querySelector('.wx-detail .chart svg:not(.c-old)')?.getBoundingClientRect().width>100);
    await page.keyboard.press('Escape');
    await sheet.waitFor({state:'detached'});
   }
