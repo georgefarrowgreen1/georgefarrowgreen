@@ -1,6 +1,21 @@
 // The map and the WebGL landscape sample the same continuous, seeded world.
 import {publicRoads,branch,IMPORTED,at,fork,roads,circuits,span,shore,wrap,rise,districts,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
 const {floor,abs,hypot,sin,max,min}=Math;
+// Stable public positions. The free-ride selector, atlas and 3D terraces
+// use the exact same metre on the same edge, in either riding direction.
+export const cafes=[
+  {name:"Harbour Café",edge:7,s:2522,side:-1},
+  {name:"Cypress Café",edge:3,s:1350,side:1},
+  {name:"Marsh Café",edge:29,s:334,side:-1},
+  {name:"Vela Café",edge:25,s:1935,side:1},
+  {name:"Summit Café",edge:30,s:16200,side:-1},
+  {name:"Garda Café",edge:31,s:840,side:1}
+];
+const stops=new Map(cafes.map(c=>[c.edge,c]));
+export function cafeAt(edge,s,padding=16){
+  const c=stops.get(edge);
+  return c&&abs(c.s-s)<padding?c:null;
+}
 function hash(i,j) {
   let k=Math.imul(i,733279)^Math.imul(j,836761);
   k=Math.imul(k^(k>>>16),0x45d9f3b);
@@ -14,6 +29,60 @@ export function noise(x,z,period=0) {
 // A sparse elevation grid around an imported road. Weight the neighbouring
 // samples once per course, then interpolate in constant time for every tile.
 const grids=new WeakMap();
+// Slice each surveyed shoreline once at its vertices. The map, terrain cut
+// and reflective surface then use exactly the same piecewise linear spans,
+// including multiple reaches at the same latitude on a winding lake.
+function shorelines(earth,low){
+  const rows=new Map(),quads=[];
+  const polygons=earth?.lakes?.length?earth.lakes:earth?.water?[earth.water]:[];
+  const y=earth?.terrain==="coast"||earth?.id==="mallorca"?min(0,low-.6):low-2;
+  for(const points of polygons){
+    const edges=[],cuts=[...new Set(points.map(p=>p[1]))].sort((a,b)=>a-b);
+    let [x,z]=points.at(-1)||[];
+    for(const [u,v] of points){
+      if(z!==v)edges.push({start:min(z,v),end:max(z,v),x,z,slope:(u-x)/(v-z)});
+      x=u;z=v;
+    }
+    for(let i=1;i<cuts.length;i++){
+      const a=cuts[i-1],b=cuts[i];
+      const cross=edges.filter(e=>e.start<=a&&e.end>=b)
+        .map(e=>[e.x+(a-e.z)*e.slope,e.x+(b-e.z)*e.slope])
+        .sort((u,v)=>u[0]+u[1]-v[0]-v[1]);
+      for(let j=1;j<cross.length;j+=2){
+        const [l,L]=cross[j-1],[r,R]=cross[j];
+        quads.push([[l,y,a],[r,y,a],[R,y,b],[L,y,b]]);
+        const span={a,b,l,r,dl:(L-l)/(b-a),dr:(R-r)/(b-a)};
+        for(let k=floor(a/64);k<=floor(b/64);k++){
+          if(!rows.has(k))rows.set(k,[]);
+          rows.get(k).push(span);
+        }
+      }
+    }
+  }
+  return {y,quads,rows};
+}
+export function earthWater(){
+  const road=roads[IMPORTED];
+  return road?.source?.earth?grid(road).water:null;
+}
+export function inWater(x,z,water=earthWater()){
+  const row=water?.rows.get(floor(z/64));
+  if(row)for(const s of row)if(z>=s.a&&z<s.b&&x>=s.l+(z-s.a)*s.dl&&x<s.r+(z-s.a)*s.dr)return true;
+  return false;
+}
+export function earthTown(road,p){
+  const towns=road.source?.earth?.towns;
+  if(towns)for(const t of towns)if((p.x-t.x)**2+(p.z-t.z)**2<340**2)return true;
+  return false;
+}
+// Two chainages share this junction. Keep both carriageways clear of
+// barriers and roadside planting, even on a gradual divergence.
+export function earthCrossing(road,p){
+  const indices=road.source?.earth?.fork?.indices;
+  if(!indices)return false;
+  const f=road.points[indices[0]];
+  return (p.x-f.x)**2+(p.z-f.z)**2<35**2;
+}
 function grid(road,spacing=180){
   if(grids.has(road))return grids.get(road);
   const points=road.points,cells=new Map(),reach=540/spacing;
@@ -33,12 +102,13 @@ function grid(road,spacing=180){
     }
   }
   const data={x:(left+right)*.5,z:(top+bottom)*.5,w:right-left,h:bottom-top,
-    altitude:(high+low)*.5,cells,relief:new Map()};
+    altitude:(high+low)*.5,cells,relief:new Map(),water:shorelines(road.source?.earth,low)};
   grids.set(road,data);
   return data;
 }
 function valley(x,z,road){
-  const {cells,altitude}=grid(road);
+  const {cells,altitude,water}=grid(road),earth=road.source?.earth;
+  if(earth&&inWater(x,z,water))return water.y-4;
   // Long passes climb thousands of metres. Anchor the far terrain to
   // the local contour along the valley, including beyond both ends.
   const summit=road.source?.key,first=road.points[0],last=road.points.at(-1);
@@ -46,6 +116,15 @@ function valley(x,z,road){
   const node=(i,j)=>{
     const g=cells.get(i*10000+j);
     const rough=abs(noise(i*.31,j*.31)-.5);
+    if(earth){
+      // The road controls the near contour. The land between surveyed
+      // lines is illustrative, with different relief for each region.
+      const height=earth.id==="mallorca"?374:earth.terrain==="coast"?24:
+        earth.terrain==="hills"?55:earth.terrain==="lakes"?716:1530;
+      const ridge=altitude+height*(.88*noise(i*.125+8,j*.125)+rough-.28);
+      const local=g?mix(g.sum/g.n+g.d*(.3+rough)*min(17,height*.013),ridge,smooth((g.d-1)/8)):ridge;
+      return max(water.y+1,local);
+    }
     if(summit){
       const t=clamp((j*180-first.z)/(last.z-first.z));
       const baseline=mix(first.y,last.y,t);
@@ -64,7 +143,7 @@ function valley(x,z,road){
   };
   const k=smooth(u-a);
   return mix(mix(node(a,b),node(a+1,b),k),mix(node(a,b+1),node(a+1,b+1),k),smooth(v-b))
-    +12*(noise(x*.009,z*.009)-.5)+2*noise(x*.04,z*.04);
+    +(earth&&earth.terrain!=="alpine"?.23:1)*(12*(noise(x*.009,z*.009)-.5)+2*noise(x*.04,z*.04));
 }
 let highlands;
 // Where the approach roads are only a few fields apart, the 90 m relief
@@ -183,7 +262,19 @@ export function terrain(x,z){
 export function cover(x,z,y) {
   const local=noise(x*.0061,z*.0061),regional=noise(x*.0017+5,z*.0017+19);
   if(roads[IMPORTED]){
-    const zone=roads[IMPORTED].source?.key;
+    const {key:zone,earth}=roads[IMPORTED].source||{};
+    if(earth){
+      if(earth.id==="mallorca")return [local*.36,.18*regional,.3+.32*regional];
+      if(earth.terrain==="coast"||earth.terrain==="hills"){
+        const wood=smooth((regional*.67+local*.33-.53)*5);
+        const beach=earth.terrain==="coast"?1-smooth((y-1)/5):0;
+        return [wood*(1-beach),(1-beach)*(1-wood)*.92,beach];
+      }
+      if(earth.terrain==="lakes"){
+        const wood=smooth((regional*.7+local*.3-.44)*6)*(1-smooth((y-170)/190));
+        return [wood,(1-wood)*(1-smooth((y-150)/240)),0];
+      }
+    }
     if(zone==="summit8")return [.045*local,0,.79+regional*.2];
     if(zone==="summit6")return [local*.33,regional*.54,0];
     if(zone==="summit7"&&y>1580)return [0,0,0];
@@ -212,7 +303,7 @@ export function parcel(x,z) {
 // includes a gutter so that a rotating mini-map cannot expose seams.
 const nativeRelief=new Map(),size=80;
 function tile(col,row,m) {
-  const relief=roads[IMPORTED]?grid(roads[IMPORTED]).relief:nativeRelief;
+  const water=earthWater(),relief=roads[IMPORTED]?grid(roads[IMPORTED]).relief:nativeRelief;
   const key=col+","+row+","+m;
   if(relief.has(key)){
     const tile=relief.get(key);
@@ -231,8 +322,8 @@ function tile(col,row,m) {
     const dx=(y[k+1]-y[k-1])/(2*m),dz=(y[k+stride]-y[k-stride])/(2*m);
     const slope=hypot(dx,dz),fleck=hash(col*size+i,row*size+j);
     let r,g,b;
-    if(!roads[IMPORTED]&&h<0){
-      const shore=1-smooth(-h/26);
+    if(roads[IMPORTED]?water&&inWater(x,z,water):h<0){
+      const shore=1-smooth(((water?.y||0)-h)/26);
       r=46+shore*58;g=130+shore*68;b=170+shore*32;
     }else{
       const [trees,fields,sand]=cover(x,z,h);
@@ -380,7 +471,8 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
       c.beginPath();c.arc(...xy(p),9,0,TAU);c.fillStyle="#172135";c.fill();c.strokeStyle="white";c.lineWidth=3;c.stroke();
     }
   }
-  if(full&&!bounds){
+  const earth=bounds&&roads[IMPORTED].source.earth;
+  if(full&&(!bounds||earth)){
     const occupied=[[...xy(p),17]];
     const font=clamp(max(w,h)*.017,21,26);
     function label(text,q,priority=false){
@@ -392,6 +484,13 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
       occupied.push([X,Y,width]);c.textAlign="center";c.textBaseline="middle";
       c.strokeStyle="#142e32ce";c.lineWidth=5;c.strokeText(text,X,Y);
       c.fillStyle=priority?"#fff2c0":"white";c.fillText(text,X,Y);
+    }
+    if(earth){
+      for(const town of earth.towns)label(town.name,town,earth.fork.names.includes(town.name));
+    }else{
+    if(level>=2)for(const cafe of cafes){
+      const p=at({...cafe,dir:1});
+      label(cafe.name,{x:p.x,z:p.z-36/scale},true);
     }
     label("LAGO ALBA",{x:1020,z:-1570},true);
     for(const r of publicRoads.slice(8).sort((a,b)=>Number(b.id===st.edge)-Number(a.id===st.edge))){
@@ -406,6 +505,16 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
     label("Dune flats",{x:-1280,z:-3290});
     label("Alba fields",{x:1300,z:3910});
     label("West woods",{x:-4200,z:-610});
+    }
+  }
+  if(!bounds&&!preview&&(mini||level>=1))for(const cafe of cafes){
+    const [cx,cy]=xy(at({...cafe,dir:1}));
+    if(cx<0||cy<0||cx>w||cy>h)continue;
+    c.save();c.translate(cx,cy);
+    c.beginPath();c.arc(0,0,15,0,TAU);c.fillStyle="#15333c";c.fill();
+    c.lineWidth=2;c.strokeStyle="#90ffd9";c.stroke();
+    c.beginPath();c.arc(5,-1,4,-1.57,1.57);c.stroke();
+    c.fillStyle="#90ffd9";c.fillRect(-7,-5,12,9);c.fillRect(-8,6,16,1.75);c.restore();
   }
   for(const r of others)marker(c,...xy(at(r)),0,true);
   marker(c,...xy(p),heading+rotation);

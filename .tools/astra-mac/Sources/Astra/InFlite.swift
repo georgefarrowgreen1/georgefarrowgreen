@@ -138,10 +138,29 @@ final class InFlite {
     guard payload["signedIn"] as? Bool == true,
       let id = payload["id"] as? String, !id.isEmpty else { throw Failure.signedOut }
     let data = payload["data"] as? [String: Any] ?? [:]
-    let rides = (payload["acts"] as? [[String: Any]] ?? []).filter {
-      $0["sport"] as? String == "ride" && $0["indoor"] as? Bool != true
-    }.map { row in row.filter { ["id","file","start","name","sport"].contains($0.key) } }
-    return ["id": id, "name": payload["name"] as? String ?? "Rider",
+    let cycling = (payload["acts"] as? [[String: Any]] ?? []).filter {
+      $0["sport"] as? String == "ride" && $0["sample"] as? Bool != true
+    }
+    let rides = cycling.filter { $0["indoor"] as? Bool != true }
+      .map { row in row.filter { ["id","file","start","name","sport"].contains($0.key) } }
+    // Separate route metadata from the twin's numeric summaries. No file,
+    // GPS, heart rate or activity identifiers belong in the latter.
+    let history: [[String: Any]] = cycling.compactMap { row in
+      guard let start = row["start"] as? NSNumber, let sum = row["sum"] as? [String: Any]
+      else { return nil }
+      var metrics: [String: Any] = [:]
+      for key in ["avgPwr","avgCad","moving","late20"] {
+        if let value = sum[key] as? NSNumber { metrics[key] = value }
+      }
+      if let curve = sum["curve"] as? [String: Any] {
+        metrics["curve"] = curve.filter { key, value in
+          ["5","15","60","120","300","600","1200","3600"].contains(key) && value is NSNumber
+        }
+      }
+      guard metrics["avgPwr"] != nil || metrics["curve"] != nil else { return nil }
+      return ["sport":"ride", "start":start, "sum":metrics]
+    }
+    return ["id": id, "name": payload["name"] as? String ?? "Rider", "history":history,
       "data": data.filter { ["prefs","profile","workouts"].contains($0.key) }, "acts": rides]
   }
   func perform(_ q: [String: Any], owner: String) async throws -> [String: Any] {

@@ -775,3 +775,74 @@ dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;backgrou
   .ac-screen .ac-step {padding:7px;font-size:12px;gap:4px}
   .ac-screen .ac-profile {margin:0}
 }
+
+/* The phone's display choices and controls are available even when launched
+   directly from Fitness settings, before the main ride stylesheet loads. */
+.ac-screen .ac-tabs {display:flex;align-items:center;flex:1;gap:3px;min-width:0}
+.ac-screen .ac-tabs button {padding:4px 6px;flex:1;letter-spacing:-.02em}
+.ac-screen .ac-tabs button:last-child {display:grid;place-items:center;flex:none;width:44px}
+.ac-screen .ac-tabs button[aria-pressed=true] {background:#93f2d9;color:#082c32}
+.ac-screen .ac-tabs:not([hidden]) + span {margin:0}
+.ac-screen .ac-guidance.ac-near span {color:#ffc290}
+.ac-screen canvas.ac-pan {touch-action:none;cursor:grab}
+.ac-screen canvas.ac-pan:active {cursor:grabbing}
+.ac-screen .ac-turns:has(>button:nth-child(2):last-child) {grid-template-columns:repeat(2,minmax(0,1fr))}
+.ac-screen .ac-data p:empty {display:none}
+.ac-screen :is(.ac-climb,.ac-group,.ac-custom) {
+  display:grid;align-content:start;gap:12px;
+  border-radius:16px;background:linear-gradient(140deg,#173945,#102338);padding:14px;
+}
+.ac-screen .ac-score {display:flex;align-items:center;gap:4px;justify-content:space-between;flex-wrap:wrap;font-size:17px;letter-spacing:-.025em}
+.ac-screen .ac-score small,.ac-screen .ac-gate,.ac-screen .ac-wheels small {font-size:13px;color:#bddae6;letter-spacing:0}
+.ac-screen .ac-score b {color:#94fae0;white-space:pre-wrap}
+.ac-screen .ac-climb canvas {height:clamp(64px,13dvh,110px)}
+.ac-screen .ac-climb>span {font-size:14px;text-align:center}
+.ac-screen .ac-splits {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.ac-screen .ac-splits div {display:grid;gap:5px;min-width:0;font-size:13px;text-align:center}
+.ac-screen .ac-splits b {padding:7px 0;letter-spacing:-.02em;background:#77e8c6;color:#0c2532;border-radius:8px}
+.ac-screen .ac-splits [data-grade=rise] {background:#ffd17d}
+.ac-screen .ac-splits [data-grade=steep] {background:#ff9d72}
+.ac-screen .ac-splits [data-grade=down] {background:#91cdfd}
+.ac-screen .ac-splits small {font-size:12px;color:#bed7e0}
+.ac-screen .ac-wheels>div {display:grid;align-items:center;gap:6px;grid-template-columns:1fr 1.2fr auto;min-height:40px;border-top:1px solid #85a8bd38}
+.ac-screen .ac-wheels b {color:#97f3da;white-space:nowrap}
+.ac-screen .ac-wheels span {font-size:13px}
+.ac-screen .ac-wave {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.ac-screen .ac-wave button {background:#143740;color:#b9fceb}
+.ac-screen .ac-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ac-screen .ac-fields label {display:grid;gap:3px;font-size:13px;color:#bed7e0}
+.ac-screen .ac-fields select {min-width:0;min-height:44px;max-width:100%;padding:5px 7px;border:1px solid #89dce243;border-radius:12px;color:#f4fbfc;background:#0b2130;font:500 16px system-ui}
+.ac-screen .ac-haptic {display:flex;align-items:center;gap:10px;min-height:44px}
+.ac-screen .ac-haptic input {height:22px;width:22px;accent-color:#8ef3d3}
+.ac-screen section:not([data-page=Ride]) .ac-control {position:sticky;bottom:0;background:#081524;border-radius:15px}
+@media(max-width:639px),(orientation:portrait) {
+  .ac-screen section:not([data-page=Ride]) .ac-map,
+  .ac-screen [data-page=Customise] .ac-turns,
+  .ac-screen [data-page=Group] .ac-turns {display:none}
+  .ac-screen [data-page=Customise] .ac-step {display:none}
+  .ac-screen section[data-page=Ride] .ac-map canvas {height:var(--ac-map-height,min(45vw,206px))}
+}
+@media(max-width:400px) {
+  .ac-screen .ac-tabs:not([hidden]) + .online {font-size:0}
+  .ac-screen .ac-tabs:not([hidden]) + .online::before {margin:0;width:8px;height:8px}
+  .ac-screen .ac-tabs button {font-size:13px;padding-inline:4px}
+  .ac-screen .ac-wheels small {font-size:12px}
+}
+@media(max-height:700px) {
+  .ac-screen :is(.ac-climb,.ac-group,.ac-custom) {gap:6px;padding:8px}
+  .ac-screen .ac-wheels>div {min-height:28px}
+  .ac-screen .ac-score {font-size:15px}
+  .ac-screen .ac-climb canvas {height:50px}
+  .ac-screen .ac-climb>span {font-size:12px}
+  .ac-screen .ac-splits b {padding:4px 0}
+  .ac-screen .ac-fields {gap:4px 6px}
+}
+@media(min-width:640px) and (orientation:landscape) and (max-height:520px) {
+  .ac-screen .ac-fields {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ac-screen .ac-fields label {font-size:11px}
+  .ac-screen .ac-fields select {padding-inline:2px}
+  .ac-screen .ac-wave {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .ac-screen .ac-wave button {font-size:12px;min-height:44px}
+  .ac-screen .ac-wheels>div {min-height:23px}
+  .ac-screen [data-page=Group] .ac-step,.ac-screen [data-page=Customise] .ac-step {display:none}
+}

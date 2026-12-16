@@ -17,7 +17,7 @@ for(const [a,b] of [[alex,maya],[maya,alex]]){
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM,args:gpu?["--enable-unsafe-swiftshader","--use-angle=swiftshader"]:["--disable-webgl"]});
 const errors=[];
-async function open(id,hub,width,theme,astra=false){
+async function open(id,hub,width,theme,astra=false,acts=[]){
   const base = hub ? KIT : "https://fitness.localhost";
   const ctx = await browser.newContext({
     serviceWorkers: "block",
@@ -59,13 +59,13 @@ async function open(id,hub,width,theme,astra=false){
       return r.fulfill({ path: built });
     });
   }
-  const state=await routeFitness(ctx,base,{me:{...meAnswer(),acts:[],name:names[id],id}});
+  const state=await routeFitness(ctx,base,{me:{...meAnswer(),acts,name:names[id],id}});
   await ctx.route(base+"/api/session",r=>r.fulfill({json:{signedIn:true,user:{id,name:names[id]}}}));
   await ctx.route(base+"/api/fitness/ride-world",async r=>{
     try{
       assert.equal(r.request().headers()["x-inflite-route-owner"],id);
       const payload=r.request().postDataJSON();
-      for(const key of Object.keys(payload))assert(["op","paths","s","edge","dir","speed","session","pick","course","kit","lane","standing","broadcast","scene","room","progress","gesture"].includes(key));
+      for(const key of Object.keys(payload))assert(["op","paths","s","edge","dir","speed","session","pick","course","kit","lane","standing","broadcast","scene","room","progress","gesture","style","sensor"].includes(key));
       if(payload.standing!=null)assert.equal(typeof payload.standing,"boolean");
       await r.fulfill({json:await rideWorld(env,id,payload)});
     }catch(e){errors.push(e.message);await r.fulfill({status:400,json:{error:e.message}});}
@@ -380,6 +380,49 @@ async function studio(){
 try{
   if(process.env.ASTRA_STUDIO){
     await studio();
+  }else if(process.env.ASTRA_TWIN){
+    const rides=meAnswer().acts.slice(0,2);
+    rides[0].indoor=true;
+    Object.assign(rides[0].sum,{avgPwr:175,avgCad:78,curve:{5:870,120:390,300:300,600:270,1200:255}});
+    rides[1].start-=200*86400000;
+    Object.assign(rides[1].sum,{avgPwr:205,avgCad:95,curve:{5:1080,120:480,300:390,600:360,1200:345}});
+    const {dialog,click,choose,state,p,shot}=await open(alex,true,1280,"dark",true,rides);
+    await choose("Ride with","twin");
+    await choose("Twin form","latest");
+    await dialog.getByText(/240 W steady .* 78 rpm/).waitFor();
+    await choose("Twin form","best");
+    await dialog.getByText(/330 W steady .* 1080 W sprint/).waitFor();
+    await choose("Twin pace","ride");
+    await shot("twin-form");
+    await click("Garage");
+    await click("Rider setup");
+    await choose("Virtual tyre pressure","60");
+    await click("Ride");
+    await click("Start ride");
+    await dialog.locator(".al-load").waitFor({state:"hidden"});
+    await p.waitForTimeout(1600);
+    await dialog.locator(".al-crowd").getByText("Your twin").waitFor();
+    await shot("twin-riding");
+    await click("Pause");
+    await dialog.getByText(/330 W steady .* 1080 W sprint/).waitFor();
+    await click("Garage");
+    assert.equal(await dialog.getByLabel("Virtual tyre pressure").inputValue(),"60");
+    await click("Resume");
+    await dialog.locator(".al-crowd").getByText("Your twin").waitFor();
+    await click("Pause");
+    await click("Finish");
+    await click("Save ride");
+    await dialog.waitFor({state:"hidden"});
+    assert.equal(state.uploads.length,1);
+    assert.doesNotMatch(JSON.stringify(state.uploads[0]),/twinForm|twinPace|rideAlong|capacity/);
+    assert.equal(state.uploads[0].sum?.avgPwr??null,null);
+    const phone=await open(maya,false,390,"light",true);
+    await phone.choose("Ride with","twin");
+    await phone.dialog.getByText(/No power history available/).waitFor();
+    await phone.dialog.getByLabel("Twin pace").scrollIntoViewIfNeeded();
+    await phone.shot("twin-reference");
+    assert.deepEqual(errors,[]);
+    console.log("PASS private twin form selection, tyre setup, resume, sensor-free save and mobile fallback");
   }else if(process.env.ASTRA_COMPANION){
     const mac=await open(alex,true,1280,"dark",true),phone=await open(alex,false,390,"dark",true);
     await mac.click("Grand Tour");
@@ -551,6 +594,43 @@ try{
     await panel.getByText("Close",{exact:true}).click();
     assert.deepEqual(errors,[]);
     console.log("PASS Companion same-account turn, metrics, map and pause"+(intervals?", intervals and recovery":""));
+  }else if(process.env.ASTRA_GARAGE){
+    const mobile=!!process.env.ALPINE_PHONE;
+    const a=await open(alex,!mobile,mobile?375:1280,mobile?"dark":"light",true);
+    const field=n=>a.dialog.getByLabel(n,{exact:true});
+    await a.choose("Meet at","29");
+    await a.shot("cafes");
+    await a.click("Garage");
+    await a.choose("Jersey","2");
+    await a.choose("Design","3");
+    await a.dialog.getByText("Rider & custom colours").click();
+    await field("Race number").fill("172");
+    await a.choose("Face","2");await a.choose("Glasses","1");
+    await field("Jersey colour").fill("#22aa66");
+    await field("Accent colour").fill("#9933ee");
+    await a.dialog.getByText("Saved kits",{exact:true}).click();
+    await a.click("Save to slot 1");
+    await a.dialog.getByText("Kit 1 saved").waitFor();
+    await a.choose("Jersey","0");
+    await a.click("Wear kit 1");
+    assert.equal(await field("Race number").inputValue(),"172");
+    assert.equal(await field("Jersey colour").inputValue(),"#22aa66");
+    assert.equal(await a.dialog.getByRole("combobox",{name:"Jersey",exact:true}).inputValue(),"2");
+    if(gpu){
+      await field("Rotate rider").fill("152");await a.p.waitForTimeout(460);
+      assert(await a.dialog.locator(".ag-display canvas[role=img]").isVisible());
+    }
+    await a.shot("garage");
+    await a.click("Save kit on device");
+    await a.dialog.getByText("Kit saved",{exact:true}).waitFor();
+    await a.click("Ride");
+    await a.click("Start ride");
+    await a.dialog.locator(".al-heading").getByText(/Marsh Café/).waitFor();
+    await a.click("Pause");
+    await a.click("Garage");
+    assert.equal(await field("Race number").inputValue(),"172");
+    assert.deepEqual(errors,[]);
+    console.log("PASS custom rider, saved kit slots, bike preview and café starts");
   }else if(process.env.ASTRA_EVENT){
     const [a,b]=await Promise.all([open(alex,true,1250,"dark",true),open(maya,false,390,"light",true)]);
     await a.click("Events");

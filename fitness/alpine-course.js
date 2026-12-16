@@ -268,17 +268,75 @@ passes.forEach(([name],i)=>roads.push(road(16+i,outerPath(i),name)));
 export const IMPORTED=24;
 for(let i=1;i<extensions.length;i++)roads[24+i]=road(24+i,regionalPath(i),extensions[i][0]);
 export const publicRoads=roads.filter(Boolean);
+// Earth loops meet at one surveyed road junction. Keep both paths on the
+// same imported centreline so the renderer, recovery and replay use the
+// same edge and chainage. A branch changes position only at the shared node.
+function earthExits(r,source){
+  const {indices,id,names}=source.earth.fork;
+  const [a,b]=indices,pts=r.points;
+  if(!(a>0&&b>a&&b<pts.length-1)||pts[a].x!==pts[b].x||pts[a].z!==pts[b].z||pts[a].y!==pts[b].y)
+    throw Error("Reopen this region to load its road junction.");
+  const loop=(start,end,dir,name)=>{
+    let length=0,gain=0,grade=0;
+    for(let j=start;j!==end;){
+      const p=pts[j];
+      j+=dir;
+      if(j<0)j=pts.length-2;
+      if(j>=pts.length)j=1;
+      const q=pts[j];
+      length+=Math.hypot(q.x-p.x,q.y-p.y,q.z-p.z);
+      gain+=Math.max(0,q.y-p.y);
+      grade=Math.max(grade,dir*q.grade);
+    }
+    if(length<300)throw Error("Choose a longer Earth route.");
+    return {name,length,gain,grade,s:pts[start].s};
+  };
+  return [
+    {id,options:[loop(a,b,1,names[0]),loop(b,a,1,names[1])]},
+    {id:id+1,options:[loop(b,a,-1,names[0]),loop(a,b,-1,names[1])]}
+  ];
+}
+export function earthJunction(st){
+  const r=st.edge===IMPORTED&&roads[IMPORTED];
+  if(!r?.exits)return null;
+  const {id,options}=r.exits[st.dir===1?0:1];
+  const d=options.map(q=>wrap((q.s-st.s)*st.dir,r.length)||r.length);
+  const i=d[0]<d[1]?0:1;
+  return {id,options,distance:d[i],pick:st.pick===0||st.pick===1?st.pick:i};
+}
+export function applyEarthChoice(st,id,pick){
+  const next=earthJunction(st);
+  if(!next||next.id!==id||next.distance>250||(pick!==0&&pick!==1))return false;
+  st.pick=pick;
+  return true;
+}
 export function installCourse(source){
   if(!source){delete roads[IMPORTED];delete circuits.imported;return;}
   const r=road(IMPORTED,source.line,source.name);
   r.source=source;
   r.drop=r.gain+r.points[0].y-r.points.at(-1).y;
+  if(source.earth?.fork)r.exits=earthExits(r,source);
   roads[IMPORTED]=r;
   circuits.imported={name:source.name,kind:source.flat?"No elevation · flat":source.kind};
   return r;
 }
 // Integrate local east/north displacements to handle the date line. Strip
 // timestamp, place, device and biometric data before building the course.
+// Hold just the active track's geometry in memory for the optional extension.
+// The private join never enters a draft, offline save, presence or Companion.
+const courseCoords=new WeakMap();
+export const canExtendCourse=course=>courseCoords.has(course);
+export async function extendCourse(course,extra){
+  const first=courseCoords.get(course);
+  if(!first||!Array.isArray(extra)||extra.length<2)throw Error("Choose two connecting tracks.");
+  const [lon,lat]=first.at(-1);
+  const distance=([x,y])=>111195*Math.hypot((wrap(x-lon+180,360)-180)*Math.cos(lat*PI/180),y-lat);
+  const a=distance(extra[0]),b=distance(extra.at(-1));
+  if(!(Math.min(a,b)<=35))throw Error("Choose a GPX that meets this road within 35 m.");
+  const next=await projectCourse(first.concat(b<a?extra.slice().reverse():extra),course.name,"Extended ride");
+  if(course.surface)next.surface=course.surface;
+  return next;
+}
 export async function projectCourse(coords,name,kind="GPX"){
   if(!Array.isArray(coords)||coords.length<2||coords.length>150000)
     throw Error("Choose an outdoor ride with a continuous GPS track.");
@@ -331,9 +389,11 @@ export async function projectCourse(coords,name,kind="GPX"){
   if(!globalThis.crypto?.subtle)throw Error("Open Fitness over HTTPS to ride a private course.");
   const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(line)));
   const code=Array.from(new Uint8Array(digest).slice(0,16),v=>v.toString(16).padStart(2,"0")).join("");
-  return {name:(name||"My route").slice(0,72),kind,line,flat:last<0,code,
+  const result={name:(name||"My route").slice(0,72),kind,line,flat:last<0,code,
     // Only used by the optional start forecast. Never part of presence.
     place:coords[0].slice(0,2).map(v=>Math.round(v*100)/100)};
+  courseCoords.set(result,coords.map(point=>point.slice(0,3)));
+  return result;
 }
 export const branch=(c,i)=>c.regional>>i&1?3:c.outer>>i&1?2:c.mask>>i&1;
 export function plan(name,dir=1) {
@@ -358,7 +418,7 @@ export function spawn(name,dir=1) {
 }
 export const left=state=>state.dir>0?roads[state.edge].length-state.s:state.s;
 export function fork(state) {
-  if(state.edge===IMPORTED)return {i:IMPORTED,choice:0,flat:roads[IMPORTED],high:roads[IMPORTED]};
+  if(state.edge===IMPORTED)return {i:IMPORTED,choice:earthJunction(state)?.pick??0,flat:roads[IMPORTED],high:roads[IMPORTED]};
   const i=wrap(state.edge+state.dir);
   const options=[roads[i],roads[i+8],roads[i+16]];
   if(i)options.push(roads[24+i]);
@@ -369,6 +429,20 @@ export function fork(state) {
 // look close across a valley, so only bridge a fork when their paths agree.
 export function roadGap(st,other){
   if(st.dir!==other.dir)return null;
+  if(st.edge===IMPORTED&&other.edge===IMPORTED&&roads[IMPORTED]?.source.loop){
+    const length=roads[IMPORTED].length;
+    let gap=wrap((other.s-st.s)*st.dir+length/2,length)-length/2;
+    // Include the exit selected by the following rider across a junction.
+    // Once both riders have taken different branches, compare neither lane
+    // nor draft until they converge on the same road again.
+    for(const [behind,ahead,sign] of [[st,other,1],[other,st,-1]]){
+      const j=earthJunction(behind);
+      if(!j||j.distance>100)continue;
+      const after=wrap((ahead.s-j.options[j.pick].s)*st.dir,length);
+      if(j.distance+after<Math.abs(gap))gap=sign*(j.distance+after);
+    }
+    return gap;
+  }
   if(st.edge===other.edge)return (other.s-st.s)*st.dir;
   const nextEdge=r=>{
     const {i,choice}=fork(r);
@@ -380,6 +454,17 @@ export function roadGap(st,other){
   return null;
 }
 export function travel(st,metres) {
+  if(st.edge===IMPORTED&&roads[IMPORTED].source.loop){
+    const r=roads[IMPORTED],next=r.exits&&metres>0&&earthJunction(st);
+    if(next&&next.distance<=metres){
+      st.s=next.options[next.pick].s;
+      st.pick=null;
+      metres-=next.distance;
+    }
+    st.s+=st.dir*metres;
+    if(st.s<0||st.s>r.length)st.s=wrap(st.s,r.length);
+    return st;
+  }
   st.s+=st.dir*metres;
   while(left(st)<0) {
     if(st.edge===IMPORTED){
@@ -403,7 +488,7 @@ export function at(st) {
   const p=pts[a],q=pts[b],t=clamp((st.s-p.s)/(q.s-p.s));
   const v=k=>mix(p[k],q[k],t);
   return {x:v("x"),y:v("y"),z:v("z"),fx:v("fx")*st.dir,fz:v("fz")*st.dir,grade:v("grade")*st.dir,
-    bend:v("bend")*st.dir,limit:st.edge===IMPORTED?
+    bend:v("bend")*st.dir,limit:st.edge===IMPORTED&&!roads[IMPORTED].source.loop?
       Math.min(v(st.dir>0?"forward":"reverse"),Math.sqrt(2+4.4*left(st))):v(st.dir>0?"forward":"reverse")};
 }
 // A bounded local-only elevation strip for the Mac dashboard, including the
@@ -432,14 +517,34 @@ export const kitSizes=[10,6,5,6,10,4,3,3];
 export function outfit(value){
   return kitSizes.map((limit,i)=>Number.isInteger(value?.[i])&&value[i]>=0&&value[i]<limit?value[i]:0);
 }
+// Estimated moments of inertia (kg m²) for front and rear wheel assemblies.
+// Translating mass already includes both wheels. Add only I/r² when accelerating.
+const inertia=[[.068,.078],[.075,.086],[.075,.106]];
 export function riderPhysics(weight, heightCm, position="hoods", bike=9, equipment={}) {
   const kg=clamp(weight,25,250), height=clamp(heightCm,100,235);
   const area=.007184*height**.725*kg**.425;
   const drag=position==="drops"?.148:position==="tops"?.204:.174;
   const frame=bikes[equipment.equal?0:equipment.frame]||bikes[0];
-  const wheel=equipment.equal?0:equipment.wheel||0;
-  return {kg,height,position,mass:kg+(equipment.equal?9:clamp(bike,4,35)),
-    cda:area*drag+frame.drag-.002*(wheel===3?1:wheel),wheel:wheel===3?1:wheel,roll:frame.roll,gravel:frame===bikes[4],cp:equipment.ftp||0};
+  const wheel=equipment.equal?0:[0,1,2,1][equipment.wheel]??0;
+  const [frontInertia,rearInertia]=inertia[wheel];
+  const mass=kg+(equipment.equal?9:clamp(bike,4,35)),gravel=frame===bikes[4];
+  // A fixed cold pressure for the whole ride. A wider gravel casing supports
+  // the same load at lower pressure. All figures are virtual setup estimates.
+  const nominal=clamp((gravel?39:75)*(mass/84)**.7,25,120);
+  const psi=!equipment.equal&&Number.isFinite(equipment.psi)&&equipment.psi>0?clamp(equipment.psi,25,120):nominal;
+  return {kg,height,position,mass,frontInertia,rearInertia,nominal,psi,
+    cda:area*drag+frame.drag-.002*wheel,wheel,roll:frame.roll,gravel,cp:equipment.ftp||0};
+}
+// Casing flex at low pressure, vibration losses at high pressure. Rough roads
+// favour a more compliant tyre. Equal-equipment races ignore pressure overrides.
+export function tyreContact(rider,surface,wet=0){
+  const timber=surface==="Timber",cobbles=surface==="Cobbles",loose=cobbles||surface==="Gravel";
+  const softness=loose?(rider.gravel?.94:.72):timber?.88:1;
+  const ratio=clamp((rider.psi||75)/((rider.nominal||75)*softness),.4,2.4);
+  const loss=ratio<1?.55*(1/ratio-1)**2:(loose?.42:.18)*(ratio-1)**2;
+  const rolling=(loose?(rider.gravel?.007:.011):timber?.006:.0045)*(rider.roll||1)*(1+.08*wet)*(1+loss);
+  const grip=(loose?.78:1)*(1-wet*(timber||cobbles?.42:.23))*(1-Math.min(.24,loss*.55));
+  return {rolling,grip,buzz:clamp(ratio,.65,1.6)};
 }
 export function boardwalk(edge,s) {
   return (edge===0 && s>315 && s<710) || (edge===1 && s>1480 && s<1710);
@@ -494,16 +599,20 @@ export function windFlow(weather){
   const angle=(weather.dir||0)*PI/180;
   return {dx:-Math.sin(angle),dz:Math.cos(angle),speed:Math.max(0,weather.wind||0)/3.6};
 }
-// A virtual rider starts at the same instant as the rider being integrated.
-// Project along the road without cloning the whole field every 100 ms.
-// Only the rider crossing a fork or turnaround needs a new road position.
-function draftGap(st,other,elapsed){
-  const metres=other.speed*elapsed;
-  if(metres>0&&metres>left(other))return roadGap(st,travel({...other},metres));
-  const gap=roadGap(st,other);
-  return gap===null?null:gap+metres;
+// As at(), but without allocating a frame for each potential lead rider.
+function roadHeight(edge,s){
+  const points=roads[edge].points;
+  let lo=0,hi=points.length-1;
+  while(hi-lo>1){
+    const m=(lo+hi)>>1;
+    if(points[m].s<=s)lo=m;else hi=m;
+  }
+  const a=points[lo],b=points[hi];
+  return mix(a.y,b.y,clamp((s-a.s)/(b.s-a.s)));
 }
-// The wake moves sideways with the apparent crosswind.
+// The wake moves sideways with crosswind. It misses a rider vertically when
+// the leader crests a hill. Project onto the follower's local slope first so
+// riding up a constant incline doesn't by itself remove the slipstream.
 export function airflow(st,p,weather={},peers=[],elapsed=0){
   const {dx,dz,speed}=windFlow(weather);
   const east=-dx*speed,south=-dz*speed;
@@ -512,11 +621,25 @@ export function airflow(st,p,weather={},peers=[],elapsed=0){
   let wake=0;
   if(!st.tt&&apparent>1)for(const other of peers){
     if(!Number.isFinite(other.speed)||other.speed<1)continue;
-    const gap=draftGap(st,other,elapsed);
+    // Predict virtual leads from the same instant. Only clone a rider when
+    // crossing a road boundary or a selected exit during this substep.
+    let offset=other.speed*elapsed,lead=other;
+    if(offset>0&&(offset>left(other)||other.edge===IMPORTED&&roads[IMPORTED].exits&&other.pick!=null)){
+      lead=travel({...other},offset);
+      offset=0;
+    }
+    let gap=roadGap(st,lead);
+    if(gap!==null)gap+=offset;
     if(gap==null||gap<.65||gap>17)continue;
     const lateral=lane-(other.lane??1.41)+side*gap/Math.max(3,apparent);
     const width=.56+gap*.041;
-    const fraction=.4*Math.exp(-Math.max(0,gap-1.5)/5.7-(lateral/width)**2*.5);
+    if(Math.abs(lateral)>width*5)continue;
+    const roadY=roadHeight(lead.edge,lead.s+offset*lead.dir);
+    const projected=p.y+gap*p.grade/Math.sqrt(1+p.grade*p.grade);
+    const lifted=other.stand??(other.standing?1:0);
+    const vertical=(Number.isFinite(projected)?roadY-projected:0)+.19*(lifted-(st.stand||0));
+    const overlap=(lateral/width)**2+(vertical/(.65+.034*gap))**2;
+    const fraction=(.4+.025*lifted)*Math.exp(-Math.max(0,gap-1.5)/5.7-overlap*.5);
     wake+=fraction*(1-wake);
   }
   return {head,side,draft:Math.min(.46,wake)};
@@ -571,7 +694,8 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   const measured=values.pwr??flat??(values.cad!=null?1.75*values.cad:null);
   const requested=measured??manual;
   const wet=clamp(conditions.wet||0);
-  const capacity=20000;
+  const capacity=rider.capacity??20000;
+  const inertiaMass=((rider.frontInertia??.068)+(rider.rearInertia??.078))/.342**2;
   const duration=dt,live=typeof peers==="function";
   let distance=0,p=at(st);
   while(dt>1e-6){
@@ -592,8 +716,8 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     const exposedDrag=.5*air*area*(1+yaw*(.12+.035*(rider.wheel||0)))*rel*Math.hypot(rel,side);
     const drag=exposedDrag*(1-draft);
     const surface=roadSurface(st);
-    const loose=surface==="Gravel"||surface==="Cobbles";
-    const rolling=(loose?(rider.gravel?.007:.011):surface==="Timber"?.006:.0045)*(rider.roll||1)*(1+.08*wet);
+    const {rolling,grip,buzz}=tyreContact(rider,surface,wet);
+    st.tyreBuzz=buzz;
     const normal=mass*9.81/Math.sqrt(1+p.grade*p.grade);
     const resistance=normal*(rolling+p.grade)+drag;
     // W' balance is advisory for real sensor data. Only simulated surges
@@ -613,15 +737,20 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     // drag forces as the integrator, including wind, air density and stance.
     // Keep this display estimate separate from power samples and rider work.
     st.draftWatts=driving&&draft>0&&v>=.65?Math.round((exposedDrag-drag)*v/driveEfficiency):0;
-    const grip=(loose?.78:1)*(1-wet*(surface==="Timber"||surface==="Cobbles"?.42:.23));
     // Positive signed curvature turns towards a positive lane offset.
     // Taking a wider line trades distance for a larger cornering radius.
     const radius=clamp(1-p.bend*(st.lane??0),.82,1.18);
     const vmax=p.limit*Math.sqrt(grip*radius);
     st.joules=(st.joules||0)+h*watts;
-    const brake=st.brake?4.8*grip:0;
-    const accel=(driveEfficiency*watts/Math.max(v,.65)-resistance)/(mass+1.25);
-    const speed=clamp(v+h*(brake?-brake:clamp(accel,-3,2.7)),0,Math.max(vmax,v-3*grip*h));
+    // Braking and cornering share a contact patch. Keep the precomputed bend
+    // approach speed, but reduce available longitudinal force in the turn.
+    const lateral=v*v*Math.abs(p.bend)/radius;
+    const traction=grip*Math.sqrt(1-clamp(lateral/(6.8*grip),0,.985)**2);
+    const drive=st.brake?0:driveEfficiency*watts/Math.max(v,.65);
+    const accel=(drive-resistance)/(mass+inertiaMass);
+    const commanded=st.brake?Math.min(0,accel-4.8*traction):clamp(accel,-3,2.7*traction);
+    const speed=clamp(v+h*commanded,0,Math.max(vmax,v-3*traction*h));
+    st.autoBraking=!st.brake&&speed+1e-6<v+h*commanded;
     const ds=(v+speed)*.5*h;
     travel(st,ds/radius);st.speed=speed;
     const next=at(st);

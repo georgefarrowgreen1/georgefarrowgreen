@@ -78,7 +78,7 @@ export function deck({book,offline,launch,btn,far,current,events,board}){
       body.replaceChildren();
       if(selected>=0&&current())body.append(render());
     });
-    button.setAttribute("aria-expanded","false");links.append(button);
+    button.dataset.astraDeck=label;button.setAttribute("aria-expanded","false");links.append(button);
   });
   return deck;
 }
@@ -193,18 +193,19 @@ export function panorama(){
 
 
 // The studio preview shares the renderer’s kit colours and wheel choices.
-export function paintKit(canvas,kit,colour){
+export function paintKit(canvas,kit,colour,style={}){
   const c=canvas.getContext("2d");
   c.setTransform(2,0,0,2,0,0);
   c.clearRect(0,0,570,236);
   c.lineJoin=c.lineCap="round";
   const [jersey,,design,model,tint,rim,helmet,shoes]=kit;
-  const trim=i=>i===2?colour(jersey):i?"#172432":"#eef7ff";
+  const primary=style.primary||colour(jersey);
+  const trim=i=>i===2?primary:i?"#172432":"#eef7ff";
   const dark="#071220",steel="#aec5d4",frame=colour(tint);
   const line=(shape,colour,width)=>path(c,shape,colour,width);
   const kitShape=new Path2D("M83 28L89 18Q111 26 133 18L139 28L175 39Q186 44 191 62L202 96L166 111L159 89Q154 152 160 197Q111 211 62 197Q68 152 63 89L56 111L20 96L31 62Q36 44 47 39Z");
-  c.save();c.clip(kitShape);path(c,kitShape,colour(jersey));
-  const stripe=jersey===6?"#49e4d1":"#122136";
+  c.save();c.clip(kitShape);path(c,kitShape,primary);
+  const stripe=style.secondary||(jersey===6?"#49e4d1":"#122136");
   c.fillStyle=stripe;
   if(design===1)c.fillRect(0,76,222,29);
   if(design===2)c.fillRect(111,0,111,210);
@@ -222,6 +223,11 @@ export function paintKit(canvas,kit,colour){
   path(c,"M126 72L135 56L141 66L145 61L152 72H145L135 64L131 72Z","#fff");
   c.restore();
   line(kitShape,"#ffffff33",1.1);
+  if(style.number){
+    c.save();c.fillStyle="#f2f6ef";c.fillRect(81,116,60,36);
+    c.textAlign="center";c.fillStyle=dark;c.font="bold 27px system-ui";
+    c.fillText(String(style.number),111,143);c.restore();
+  }
   path(c,"M89 18Q110 13 133 18Q112 36 89 18",dark);
   // Hubs, spokes and rims sit behind the frame.
   const aero=rim===2,depth=[4,10,10,9][rim]||4;

@@ -42,7 +42,7 @@ private struct Skyline: View {
         ctx.closePath()
         ctx.fillPath()
       }
-      let glow = point(0.71,0.34)
+      let glow = point(0.585,0.19)
       ctx.drawRadialGradient(gradient([color(1,0.74,0.5),color(0.32,0.63,0.72),color(0.04,0.21,0.31)]),
         startCenter:glow,startRadius:0,endCenter:glow,endRadius:w*0.62,options:.drawsAfterEndLocation)
       ctx.setFillColor(color(1,0.91,0.73))
@@ -58,6 +58,16 @@ private struct Skyline: View {
         point(0.88,0.37),point(1,0.47),point(1,1),point(0,1)],color(0.12,0.34,0.43))
       ridge([point(0,0.32),point(0.22,0.59),point(0.45,0.68),point(0.66,0.75),
         point(1,0.5),point(1,1),point(0,1)],color(0.05,0.23,0.28))
+      // Evergreen clusters follow the foreground ridgeline.
+      for i in 0...200 {
+        let x = CGFloat(i) / 200
+        let y: CGFloat
+        if x < 0.38 { y = 0.82 - 0.09 * x / 0.38 }
+        else if x < 0.64 { y = 0.73 + 0.05 * (x - 0.38) / 0.26 }
+        else { y = 0.78 - 0.17 * (x - 0.64) / 0.36 }
+        let size = (0.014 + 0.047 * abs(sin(x * 824))) * (1 + abs(0.49 - x))
+        ridge([point(x - 0.009,y + 0.004), point(x,y - size), point(x + 0.009,y + 0.004)], color(0.016,0.10,0.15))
+      }
       ridge([point(0,0.82),point(0.38,0.73),point(0.64,0.78),point(1,0.61),point(1,1),point(0,1)],
         color(0.016,0.10,0.15))
       ctx.move(to:point(0.38,1))
@@ -79,21 +89,121 @@ private struct Skyline: View {
   }
 }
 
+enum RideDestination: String, CaseIterable {
+  case ride, explore, race, clubhouse, garage, progress
+  var label: String { rawValue.capitalized }
+  var symbol: String {
+    switch self {
+    case .ride: return "bicycle"
+    case .explore: return "globe.europe.africa"
+    case .race: return "flag.checkered"
+    case .clubhouse: return "person.3.fill"
+    case .garage: return "tshirt.fill"
+    case .progress: return "chart.xyaxis.line"
+    }
+  }
+  var detail: String {
+    switch self {
+    case .ride: return "Route & workout"
+    case .explore: return "Earth & GPX"
+    case .race: return "Grand Tour"
+    case .clubhouse: return "Events & groups"
+    case .garage: return "Bike, kit & fit"
+    case .progress: return "Passport & records"
+    }
+  }
+  func available(online: Bool) -> Bool { online || self != .clubhouse }
+}
+
+struct RidePassport {
+  let rides, distance, peaks: Int
+  let imperial: Bool
+  init?(_ q: [String: Any]) {
+    guard let rides = q["rides"] as? Int, let distance = q["distance"] as? Int,
+      let peaks = q["peaks"] as? Int, let imperial = q["imperial"] as? Bool,
+      [rides, distance, peaks].allSatisfy({ (0..<1_000_000_000).contains($0) }) else { return nil }
+    self.rides = rides
+    self.distance = distance
+    self.peaks = peaks
+    self.imperial = imperial
+  }
+}
+
+private let glacier = Color(red:0.57,green:1,blue:0.83)
+private let night = Color(red:0.02,green:0.09,blue:0.14)
+
+private struct LaunchButton: ButtonStyle {
+  var primary: Bool
+  @Environment(\.isEnabled) var enabled
+  func makeBody(configuration: Configuration) -> some View {
+    let plate = RoundedRectangle(cornerRadius:18,style:.continuous)
+    configuration.label
+      .foregroundStyle(primary ? night : Color.white)
+      .padding(.horizontal,16).padding(.vertical,12)
+      .frame(maxWidth:.infinity,minHeight:84,alignment:.leading)
+      .background(primary ? glacier : night.opacity(0.82),in:plate)
+      .overlay(plate.stroke(Color.white.opacity(0.18)))
+      .opacity(enabled ? configuration.isPressed ? 0.75 : 1 : 0.56)
+      .contentShape(plate)
+  }
+}
+
 struct AstraWindow: View {
   @ObservedObject var host: Host
-  private let mint = Color(red:0.57,green:1,blue:0.83)
+  private func launchpad(online: Bool) -> some View {
+    VStack(alignment:.leading,spacing:13) {
+      HStack {
+        Text("Choose a ride").font(.system(size:32,weight:.bold,design:.rounded))
+          .minimumScaleFactor(0.72).lineLimit(1)
+        Spacer()
+        if online {
+          Button { host.launch(watch:true) } label: { Label("Astra TV",systemImage:"play.rectangle") }
+            .controlSize(.large)
+        } else { Button("Sign in") { host.signIn() }.controlSize(.large) }
+      }
+      LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:10) {
+        ForEach(RideDestination.allCases,id:\.rawValue) { destination in
+          let available = destination.available(online:online)
+          Button { host.launch(destination) } label: {
+            HStack(spacing:11) {
+              Image(systemName:destination.symbol)
+                .font(.system(size:22,weight:.semibold)).frame(width:30)
+                .foregroundStyle(destination == .ride ? night : glacier)
+              VStack(alignment:.leading,spacing:4) {
+                Text(destination.label).font(.system(size:18,weight:.bold))
+                Text(available ? destination.detail : "Sign in to join").font(.system(size:13,weight:.medium))
+                  .opacity(0.88)
+              }.lineLimit(1).minimumScaleFactor(0.84)
+              Spacer(minLength:0)
+              Image(systemName:"chevron.right").font(.caption.bold()).opacity(0.72)
+            }
+          }.buttonStyle(LaunchButton(primary:destination == .ride))
+            .disabled(!available).accessibilityLabel(destination.label)
+            .accessibilityHint(available ? destination.detail : "Sign in to join")
+        }
+      }
+      if let p = host.passport, p.rides > 0 {
+        HStack(spacing:16) {
+          Label(p.distance.formatted() + (p.imperial ? " mi" : " km"), systemImage:"road.lanes")
+          Label(p.rides.formatted() + (p.rides == 1 ? " ride" : " rides"), systemImage:"bicycle")
+          Label(p.peaks.formatted() + (p.peaks == 1 ? " summit" : " summits"), systemImage:"mountain.2")
+        }.monospacedDigit().font(.callout.bold()).foregroundStyle(glacier)
+          .accessibilityElement(children:.combine)
+      }
+    }.disabled(!host.ready)
+  }
   private func devices(online: Bool) -> some View {
-    VStack(alignment: .leading,spacing: 13) {
+    VStack(alignment: .leading,spacing: 11) {
       HStack {
         Text("Devices").font(.title2.bold())
         Spacer()
         Label("Mac Bluetooth", systemImage:"antenna.radiowaves.left.and.right")
-          .font(.caption.weight(.medium)).foregroundStyle(mint)
+          .font(.caption.weight(.medium)).foregroundStyle(glacier)
       }
       ForEach(SensorRole.allCases, id:\.rawValue) { role in
         let link = host.paired[role]
         HStack(spacing:12) {
-          Image(systemName:role.symbol).font(.title2).foregroundStyle(mint).frame(width:24)
+          Image(systemName:role.symbol).font(.title2).foregroundStyle(glacier).frame(width:24)
           VStack(alignment:.leading,spacing:3) {
             Text(role.label).font(.headline)
             if let link { Text(link.name).font(.caption).lineLimit(1).foregroundStyle(.secondary) }
@@ -113,68 +223,77 @@ struct AstraWindow: View {
             .font(.headline).help("Share live directions and readings with Fitness on your phone.")
         }.toggleStyle(.switch).tint(.mint)
         if host.companion {
-          Text("Fitness → Settings → Astra → Open Companion").font(.caption).foregroundStyle(mint)
+          Text("Fitness → Settings → Astra → Open Companion").font(.caption).foregroundStyle(glacier)
         }
       } else {
         Toggle("Sync rides when I sign back in",isOn:$host.autoSync)
       }
     }
-    .padding(24).frame(width:354)
-    .background(Color(red:0.02,green:0.09,blue:0.14).opacity(0.92),in:RoundedRectangle(cornerRadius:25))
+    .padding(20).frame(width:318)
+    .background(night.opacity(0.92),in:RoundedRectangle(cornerRadius:25))
     .overlay(RoundedRectangle(cornerRadius:25).stroke(.white.opacity(0.19)))
   }
+  private func header(_ rider: String?, online: Bool) -> some View {
+    HStack(spacing:12) {
+      Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:44,height:44)
+      Text("ASTRA").font(.system(size:16,weight:.heavy)).tracking(5)
+      Spacer()
+      if let name = rider {
+        Label(name,systemImage:"person.crop.circle").font(.headline).lineLimit(1)
+        if !online { Text("Offline").foregroundStyle(glacier) }
+        Button("Sign out") { host.signOut() }.disabled(!host.ready)
+      }
+    }
+  }
+  private var actions: some View {
+    HStack(spacing:14) {
+      Text("ASTRA   /   " + host.version + "   BETA").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(glacier)
+      Spacer()
+      Toggle("Download world updates in background", isOn: $host.automaticWorld)
+        .help("Verified updates load next time you open Astra.")
+      Button(host.updateLabel) { host.updates() }.disabled(!host.ready || host.fetching)
+    }
+  }
+  private var signIn: some View {
+    VStack(alignment:.leading,spacing:16) {
+      Text("Ride Astra").font(.system(size:74,weight:.bold,design:.rounded)).tracking(-3)
+        .lineLimit(1).minimumScaleFactor(0.62)
+      if !host.engineReady {
+        ProgressView("Opening ride engine…")
+      } else {
+        Button("Sign in with InFlite") { host.signIn() }
+          .buttonStyle(.borderedProminent).controlSize(.extraLarge).tint(glacier).foregroundStyle(.black)
+          .keyboardShortcut(.defaultAction).disabled(!host.ready)
+        if host.available { Button("Ride offline") { host.rideOffline() }.disabled(!host.ready) }
+      }
+    }
+  }
   func welcome(rider: String?, online: Bool) -> some View {
-    VStack(alignment:.leading,spacing:0) {
-      HStack(spacing:12) {
-        Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:44,height:44)
-        Text("ASTRA").font(.system(size:16,weight:.heavy)).tracking(5)
-        Spacer()
-        if let name = rider {
-          Label(name,systemImage:"person.crop.circle").font(.headline).lineLimit(1)
-          if !online { Text("Offline").foregroundStyle(mint) }
-          Button("Sign out") { host.signOut() }.disabled(!host.ready)
+    GeometryReader { box in
+      ScrollView {
+        VStack(alignment:.leading,spacing:14) {
+          header(rider,online:online)
+          Spacer(minLength:0)
+          HStack(spacing:24) {
+            VStack(alignment:.leading,spacing:14) {
+              if rider == nil { signIn }
+              else { launchpad(online:online) }
+              if !host.status.isEmpty { Text(host.status).font(.headline).fixedSize(horizontal:false,vertical:true) }
+              if rider != nil && !host.pending.isEmpty {
+                Text(host.pending).font(.callout)
+                if host.canExport { Button("Export pending FIT") { host.exportPending() } }
+              }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+            if rider != nil { devices(online:online) }
+          }
+          Spacer(minLength:0)
+          actions
         }
+        .padding(.horizontal,box.size.width < 1000 ? 28 : 48).padding(.vertical,24)
+        .frame(maxWidth:1280,minHeight:box.size.height)
+        .frame(maxWidth:.infinity)
       }
-      Spacer(minLength:12)
-      HStack(spacing:26) {
-        VStack(alignment:.leading,spacing:20) {
-          Text("Ride Astra").font(.system(size:74,weight:.bold,design:.rounded)).tracking(-3)
-            .lineLimit(1).minimumScaleFactor(0.62)
-          if !host.engineReady {
-            ProgressView("Opening ride engine…")
-          } else if rider == nil {
-            Button("Sign in with InFlite") { host.signIn() }
-              .buttonStyle(.borderedProminent).controlSize(.extraLarge).tint(mint).foregroundStyle(.black)
-              .keyboardShortcut(.defaultAction).disabled(!host.ready)
-            if host.available { Button("Ride offline") { host.rideOffline() }.disabled(!host.ready) }
-          } else {
-            HStack(spacing:10) {
-              Button { host.launch() } label: { Label("Ride",systemImage:"bicycle") }
-                .buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black)
-                .keyboardShortcut(.defaultAction)
-              if online {
-                Button { host.launch(watch:true) } label: { Label("Astra TV",systemImage:"play.rectangle") }
-              } else { Button("Sign in") { host.signIn() } }
-            }.controlSize(.extraLarge).disabled(!host.ready)
-          }
-          if !host.status.isEmpty { Text(host.status).font(.headline).fixedSize(horizontal:false,vertical:true) }
-          if rider != nil && !host.pending.isEmpty {
-            Text(host.pending).font(.callout)
-            if host.canExport { Button("Export pending FIT") { host.exportPending() } }
-          }
-        }.frame(maxWidth:.infinity,alignment:.leading)
-        if rider != nil { devices(online:online) }
-      }
-      Spacer(minLength:12)
-      HStack {
-        Text("ASTRA   /   " + host.version + "   BETA").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(mint)
-        Spacer()
-        Toggle("Download world updates in background", isOn: $host.automaticWorld)
-          .help("Verified updates load next time you open Astra.")
-        Button(host.updateLabel) { host.updates() }.disabled(!host.ready || host.fetching)
-      }
-    }.padding(.horizontal,50).padding(.vertical,32)
-      .background(Skyline()).preferredColorScheme(.dark)
+    }.background(Skyline()).preferredColorScheme(.dark)
   }
   var body: some View {
     ZStack {

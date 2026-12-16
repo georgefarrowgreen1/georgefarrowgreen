@@ -1,9 +1,12 @@
 import {h,svg,icon} from "./ui.js";
 import {panorama,courseList,duration,titleOf} from "./astra-deck.js";
 import {drawMap} from "./alpine-land.js";
-import {roadGap,clamp,at,travel,roads,fork,left,IMPORTED} from "./alpine-course.js";
+import {roadGap,clamp,at,travel,roads,fork,left,IMPORTED,earthJunction} from "./alpine-course.js";
+import {earthLabels} from "./astra-earth-data.js";
 
-const formats={group:"Group ride",race:"Race",team:"Team time trial",relay:"Two-leg relay"};
+import {formats,formatName,venueOf,eligibleCourse,eventLength,raceCalls} from "./astra-race-rules.js";
+import {championshipView,finishReview} from "./astra-racing.js";
+export {standings,teamTimes} from "./astra-racing.js";
 export const astraAPI=owner=>async(op,params={})=>{
   const res=await fetch("/api/fitness/astra",{method:"POST",headers:{"Content-Type":"application/json",
     "X-Inflite-Route-Owner":owner},body:JSON.stringify({op,...params}),signal:AbortSignal.timeout(8500)});
@@ -16,24 +19,6 @@ const field=(name,node)=>h("label.rr-field",{},h("span",{},name),node);
 const options=items=>h("select",{},items.map(([value,label])=>h("option",{value},label)));
 const issue=(node,e)=>node.textContent=e.message||"Reconnect and try again.";
 const teamName=t=>t===1?"Jade":"Coral";
-export function teamTimes(kind,rows){
-  return [1,2].map(team=>{
-    const members=rows.filter(p=>p.team===team);
-    const finished=members.filter(m=>m.finish!=null).sort((a,b)=>a.finish-b.finish);
-    const time=finished[1]?.finish;
-    return {team,count:members.length,time,metres:kind==="relay"?members.reduce((n,p)=>n+p.metres,0):
-      members.map(m=>m.metres).sort((a,b)=>b-a)[1]||0};
-  }).sort((a,b)=>(a.time??Infinity)-(b.time??Infinity)||b.metres-a.metres);
-}
-export function standings(event,rows){
-  const teams=["relay","team"].includes(event.kind);
-  const row=(label,time,metres)=>h("div.ax-split",{},h("strong",{},label),
-    h("span",{},time!=null?duration(time/1000):(metres/1000).toFixed(2)+" km"));
-  return h("div.ax-results",{},
-    teams&&teamTimes(event.kind,rows).map(t=>row(teamName(t.team)+" · "+t.count,t.time,t.metres)),
-    rows.slice().sort((a,b)=>(a.finish??Infinity)-(b.finish??Infinity)||b.metres-a.metres)
-      .map(p=>row((teams?teamName(p.team)+" · ":"")+(p.mine?"You":p.name),p.finish,p.metres)));
-}
 export function eventBrowser(api,current,enter){
   const root=h("div"),status=h("small",{role:"status"}),list=h("div");
   root.append(status,list);
@@ -43,36 +28,69 @@ export function eventBrowser(api,current,enter){
     status.textContent="Loading…";
     try{
       if(op!=="events")await api(op,params);
-      const {events,clubs,now}=await api("events");
+      const {events,clubs,now,series=[]}=await api("events");
       if(!current()||tick!==serial)return;
       status.textContent="";
-      const course=options(courseList()),kind=options(Object.entries(formats)),title=h("input",{placeholder:"Sunday spin",maxLength:60});
+      const course=options(courseList()),courseField=field("Course",course),kind=options(Object.entries(formats)),title=h("input",{placeholder:"Sunday spin",maxLength:60});
       const start=h("input",{type:"datetime-local",value:new Date(now-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16)});
       const scope=options([["friends","Mutual friends"],...clubs.map(c=>[c.id,"Club · "+c.name]),["public","Public · Fitness +"]]);
       const description=h("small");
-      const explain=()=>description.textContent=({team:"Second rider across the line sets the team time.",relay:"Two riders per team. The second starts after the first reaches halfway.",
-        group:"Optional group assistance. No racing results.",race:"First over the line. Equal equipment."})[kind.value];
+      const explain=()=>{
+        const k=kind.value,venue=venueOf(k),picked=course.value;
+        courseField.hidden=!!venue||k==="series";
+        course.replaceChildren(...courseList().filter(([id])=>eligibleCourse(k,id)).map(([value,label])=>h("option",{value},label)));
+        if(Array.from(course.options).some(o=>o.value===picked))course.value=picked;
+        description.textContent=venue?venue.name+" · "+venue.laps+" laps × "+venue.lap+" m. Equal equipment.":({
+          team:"Second rider across the line sets the team time.",relay:"Two riders per team. The second starts after the first reaches halfway.",
+          group:"Optional group assistance. No racing results.",race:"First over the line. Equal equipment.",
+          tt:"Solo against the clock. Drafting off.",hill:"One ascent to the summit.",endurance:"Long courses · equal equipment.",
+          series:"Four daily rounds · qualifying, criterium, hill climb and road race. A power sensor is needed to score."
+        })[k];
+      };
       kind.onchange=explain;explain();
-      const create=h("details.ax-tour",{},h("summary",{},"Schedule a ride"),field("Title",title),field("Course",course),
+      const create=h("details.ax-tour",{},h("summary",{},"Schedule a ride"),field("Title",title),courseField,
         field("Start",start),field("Format",kind),description,field("Audience",scope),
-        button("Create event",()=>load("create",{title:title.value.trim()||formats[kind.value],course:course.value,
+        button("Create event",()=>load("create",{title:title.value.trim()||formats[kind.value],course:kind.value==="series"?"lake":course.value,
           start:Math.max(now,Date.parse(start.value)),kind:kind.value,scope:scope.value.length===32?"club":scope.value,club:scope.value})));
       const filter=options([["","All events"],["mine","Joined"],...clubs.map(c=>[c.id,"Club · "+c.name])]);
       const cards=h("div");
       filter.onchange=()=>cards.replaceChildren(...events.filter(e=>!filter.value||(filter.value==="mine"?e.team:e.club===filter.value)).map(render));
       filter.onchange();
-      list.replaceChildren(h("h4",{},"Clubhouse"),create,field("Calendar",filter),button("Refresh events",()=>load()),cards,
-        !events.length&&h("p",{},"No rides scheduled."));
+      const championships=series.map(s=>{
+        const node=h("details.ax-tour",{},h("summary",{},s.title,h("small",{},"Standings")));
+        node.ontoggle=()=>{
+          if(!node.open||node.childElementCount>1)return;
+          node.append(championshipView(api,s));
+          if(s.team)node.append(button("Leave championship",()=>{
+            if(confirm("Leave all rounds and remove your results?"))load("exit",{id:s.id});
+          }));
+          if(s.mine)node.append(button("Cancel championship",()=>{
+            if(confirm("Cancel all four rounds and remove their results?"))load("cancel",{id:s.id});
+          }));
+        };
+        return node;
+      });
+      list.replaceChildren(h("h4",{},"Clubhouse"),create,...(series.length?[h("h4",{},"Championships"),...championships]:[]),
+        field("Calendar",filter),button("Refresh events",()=>load()),cards);
+      if(!events.length)list.append(h("p",{},"No rides scheduled."));
       function render(e){
-        const rows=h("div"),teams=["team","relay"].includes(e.kind);
-        const enterTeam=team=>button(teams?"Join "+teamName(team):"Join event",()=>load("enter",{id:e.id,team}));
-        return h("section.ax-event",{},h("small",{},formats[e.kind]+" · "+e.scope+" · "+e.creator),
-          h("b",{},e.title),h("div",{},titleOf(e.course)),h("time",{},new Date(e.start).toLocaleString()),
+        const rows=h("div"),teamRace=!!e.series||["team","relay"].includes(e.kind);
+        const enterTeam=team=>button(teamRace?"Join "+teamName(team):"Join event",()=>load("enter",{id:e.id,team}));
+        const venue=venueOf(e.kind);
+        const label=venue?venue.name+" · "+venue.laps+" × "+venue.lap+" m":titleOf(e.course);
+        const scope=e.series?"Round "+(e.round+1)+" · "+formatName(e.kind):formatName(e.kind);
+        return h("section.ax-event",{},h("small",{},scope+" · "+e.scope+" · "+e.creator),
+          h("b",{},e.title),h("div",{},label),h("time",{},new Date(e.start).toLocaleString()),
+          e.series&&h("small",{},(e.team?teamName(e.team)+" · ":"")+"Join all four rounds. Only device-reported power sensor rides score. Open rides stay visible. Organisers can appoint team captains."),
           h("small",{},"Joining shares your name, team and result with this event. Riding shares your live position."),
-          h("div.ax-links",{},e.team?button("Select ride",()=>enter(e)):enterTeam(1),!e.team&&teams&&enterTeam(2),
-            button("Results",async()=>{try{const r=await api("results",{id:e.id});if(current())rows.replaceChildren(standings(e,r.rows));}
-              catch(err){issue(status,err);}}),e.team&&button("Leave",()=>load("exit",{id:e.id}))),
-          rows,e.mine&&button("Cancel event",()=>{if(confirm("Cancel this event for everyone?"))load("cancel",{id:e.id});}));
+          h("div.ax-links",{},e.team?button("Select ride",()=>enter({...e,venue:venue?.name})):enterTeam(1),!e.team&&teamRace&&enterTeam(2),
+            button("Results",()=>rows.replaceChildren(finishReview(api,e))),
+            e.team&&button(e.series?"Leave championship":"Leave",()=>{
+              if(!e.series||confirm("Leave all rounds and remove your results?"))load("exit",{id:e.id});
+            })),
+          rows,!!e.mine&&button(e.series?"Cancel championship":"Cancel event",()=>{
+            if(confirm(e.series?"Cancel all four rounds and remove their results?":"Cancel this event for everyone?"))load("cancel",{id:e.id});
+          }));
       }
     }catch(e){if(current()&&serial===tick)issue(status,e);}
   }
@@ -202,14 +220,50 @@ export function turnOrder(i,dir,paths=4){
   return dir>0?order:order.reverse();
 }
 const round=n=>Math.round(n*10)/10;
-export function rideScreen(st,values,{turns,social,sim,watts,cue}){
-  const p=at(st),ahead=[];
+// Keep the phone's group panel independent of identity, even for a race.
+// Gaps measure a shared road, never proximity across two different bends.
+export function packScreen(st,mode,others=[],eventKind){
+  const type=eventKind?(eventKind==="race"?"event":eventKind):st.tt?"tt":mode;
+  if(!["friends","race","event","team","relay","pace","partner","twin","group","tt","crit","track","hill","qualifier","endurance"].includes(type))return;
+  const riders=others.filter(q=>!q.ghost);
+  const wheels=[];
+  for(const r of riders){
+    const gap=roadGap(st,r);
+    if(gap==null||!Number.isFinite(gap)||Math.abs(gap)>5000)continue;
+    const entry={gap:Math.round(gap),speed:round(clamp(r.speed||0,0,50))};
+    if(Object.hasOwn(reactions,r.gesture)||eventKind&&Object.hasOwn(raceCalls,r.gesture))entry.signal=r.gesture;
+    wheels.push(entry);
+  }
+  wheels.sort((a,b)=>Math.abs(a.gap)-Math.abs(b.gap));
+  const pack={mode:type,count:riders.length,wheels:wheels.slice(0,4)};
+  // Live events do not share official placings. Never convert nearby riders
+  // into a race rank. Only the complete, locally simulated field can do so.
+  if(type==="race"&&riders.length)pack.place=1+riders.filter(q=>q.metres>st.metres).length;
+  const venue=venueOf(type);
+  const goal=eventKind&&st.raceGoal||((st.attempt?.valid||type==="relay"||venue)&&eventLength(eventKind,st.attempt?.length));
+  if(goal>0){
+    pack.left=Math.max(0,Math.ceil(goal-st.metres));
+    const gate=st.attempt?.gates?.find(g=>g.to>st.metres&&["KOM","Sprint"].includes(g.name));
+    if(gate&&type!=="relay"&&!venue){
+      const active=st.metres>=gate.from;
+      pack.gate={kind:gate.name,active,metres:Math.ceil((active?gate.to:gate.from)-st.metres)};
+    }
+  }
+  return pack;
+}
+export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eventKind}){
+  const p=at(st),ahead=[],probe={...st};
   for(let i=0;i<=40;i++){
-    const q=at(travel({...st},i*25)),dx=q.x-p.x,dz=q.z-p.z;
+    const q=i?at(travel(probe,25)):p,dx=q.x-p.x,dz=q.z-p.z;
     // Relative geometry only, even on a personal route.
     ahead.push([round(-dx*p.fz+dz*p.fx),round(dx*p.fx+dz*p.fz),round(q.y-p.y)]);
   }
+  const pack=packScreen(st,mode,others,eventKind);
+  const j=!eventKind&&st.stage==null&&earthJunction(st);
+  const earth=j&&{id:j.id,pick:j.pick,distance:Math.ceil(j.distance),options:j.options.map(o=>({
+    length:Math.round(o.length),gain:Math.round(o.gain),grade:round(o.grade*100)}))};
   return {paths:4,edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
+    ...(pack?{pack}:{}),...(earth?{earth}:{}),
     ...(cue?{cue}:{}),pwr:sim?watts:values.pwr,hr:values.hr,cad:values.cad,speed:round(st.speed),
     ...(st.draftWatts>0&&st.draftWatts<=32767?{draftWatts:st.draftWatts}:{}),
     grade:round(p.grade*100),seconds:Math.floor(st.seconds),metres:Math.round(st.metres),
@@ -244,7 +298,7 @@ export function shareScreen(api,current,read,receive,notify){
       if(next.command&&next.seq>ack&&receive(next.command)!==false){
         ack=next.seq;
         // Publish the chosen road before the next normal telemetry tick.
-        confirmTurn=next.command.kind==="turn";
+        confirmTurn=next.command.kind==="turn"||next.command.kind==="earth";
       }
       if(failed||next.id)notify("Companion ready");
       failed=false;
@@ -363,6 +417,11 @@ export function turnButtons(st,metric,choose,shortcuts=false){
 function profile(canvas,points,route){
   const ctx=canvas.getContext("2d"),w=canvas.width,H=canvas.height;
   ctx.clearRect(0,0,w,H);
+  if(!route){
+    // Quarter markers match the four gradient blocks on the Climb screen.
+    ctx.fillStyle="#bddae637";
+    for(let k=1;k<4;k++)ctx.fillRect(w*k/4-1,6,2,H-6);
+  }
   const values=points.map(q=>route?q[1]:q[2]);
   const min=Math.min(...values),max=Math.max(...values);
   const scale=route?Math.min((w-70)/Math.max(1,2*Math.max(...points.map(p=>Math.abs(p[0])))),(H-60)/Math.max(1,max-min)):(H-26)/Math.max(15,max-min);
@@ -383,6 +442,11 @@ function profile(canvas,points,route){
 // An older client may acknowledge a message after passing its junction.
 // Confirm the manoeuvre against the route the rider is actually following.
 export function turnFeedback(turn,ride){
+  if(turn.kind==="earth"){
+    if(ride.dir!==turn.dir)return "Direction changed.";
+    if(ride.earth?.id!==turn.junction||ride.earth.distance>250)return "Junction passed.";
+    return ride.earth.pick===turn.pick?"Turn set · "+exitName(ride.earth,turn.pick):"Turn changed.";
+  }
   const road=fork(turn).options[turn.pick];
   if(ride.dir!==turn.dir)return "Direction changed.";
   if(ride.edge===road.id)return "On "+road.name;
@@ -390,90 +454,263 @@ export function turnFeedback(turn,ride){
   return ride.turns&&ride.pick===turn.pick?"Turn set · "+road.name:"Turn changed.";
 }
 
+const exitName=(earth,i)=>earthLabels(earth.id)?.[i]||"Loop "+(i+1);
+function earthButtons(earth,distance,gain,choose){
+  const buttons=earth.options.map((opt,i)=>{
+    const b=key([h("strong",{},exitName(earth,i)),h("span.ac-length",{},distance(opt.length),
+      h("span",{},"↑"+gain(opt.gain))),h("span.ac-slope",{},opt.grade?opt.grade.toFixed(1)+"% max":"Flat")],()=>choose(i));
+    b.className="ac-road";
+    return b;
+  });
+  return {buttons,select(pick){buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===pick)));}};
+}
+
+// Sampled every 25 metres. Average over 100 m to keep single-sample noise
+// or a bridge joint from announcing a steep ramp.
+export function roadPreview(points){
+  let rise=0,loss=0,steepest=-Infinity,start=0;
+  const sections=[];
+  for(let i=1;i<points.length;i++){
+    const d=points[i][2]-points[i-1][2];
+    if(d>0)rise+=d;else loss-=d;
+    if(i>=4){
+      const grade=round(points[i][2]-points[i-4][2]);
+      if(grade>steepest){steepest=grade;start=(i-4)*25;}
+    }
+    if(i%10===0)sections.push(round((points[i][2]-points[i-10][2])*.4));
+  }
+  return {rise,loss,steepest,start,sections};
+}
+
+// Keep haptics opt-in and bound to a particular approach. A repaint, new
+// sample or updated choice at the same junction must not buzz again.
+export function turnAlerts(){
+  let junction,phase=0;
+  return (session,st)=>{
+    if(!st.earth&&st.edge===IMPORTED)return;
+    const key=[session,st.edge,st.dir,st.earth?.id].join("-");
+    const d=st.earth?.distance??st.remaining;
+    if(key!==junction||d>200){junction=key;phase=0;}
+    const next=d<=40?2:d<=150?1:0;
+    if(next<=phase)return;
+    phase=next;
+    return phase===1?70:[60,70,90];
+  };
+}
+
+// Data choices are the only state saved on the phone. Keep owner, routes,
+// messages, readings and the live session out of the preference.
+const defaultTiles=["Power","Speed","Grade","Cadence / distance","Heart / ascent","Time"];
+const tileTypes=[...defaultTiles,"Distance","Ascent","Cadence","Heart rate","Draft saving","Next turn"];
+function phonePreferences(){
+  const key="astra:companion-display";
+  let prefs;
+  try{prefs=JSON.parse(localStorage.getItem(key));}catch{}
+  const settings={buzz:prefs?.buzz===true,slots:defaultTiles.map((v,i)=>tileTypes.includes(prefs?.slots?.[i])?prefs.slots[i]:v)};
+  return {settings,save(){try{localStorage.setItem(key,JSON.stringify(settings));}catch{}}};
+}
+const asGrade=n=>(n>0?"+":"")+n.toFixed(1)+"%";
+function climbScreen(distance,gain,metric){
+  const summary=h("b"),ramp=h("span");
+  const grades=Array.from({length:4},(_,i)=>h("b"));
+  const line=h("canvas",{width:680,height:156,"aria-label":"Elevation over the next kilometre"});
+  const el=h("div.ac-climb",{},h("div.ac-score",{},h("small",{},"Next "+distance(1000)),summary),line,
+    h("div.ac-splits",{},grades.map((g,i)=>h("div",{},g,h("small",{},metric?
+      (i+1)*250+" m":((i+1)*250/1609.344).toFixed(2)+" mi")))),ramp);
+  function update(points){
+    const info=roadPreview(points);
+    summary.textContent="↑ "+gain(info.rise)+"   ↓ "+gain(info.loss);
+    info.sections.forEach((s,i)=>{
+      grades[i].textContent=asGrade(s);
+      grades[i].dataset.grade=s>=7?"steep":s>=3?"rise":s<=-1?"down":"flat";
+    });
+    const where=info.start?"in "+distance(info.start):"now";
+    ramp.textContent=info.steepest>=2?"Steepest "+distance(100)+" · "+asGrade(info.steepest)+" "+where:"No steep climbs ahead";
+    profile(line,points,false);
+  }
+  return {el,update};
+}
+function groupScreen(distance,unit,metre){
+  const label=h("small"),total=h("b"),sector=h("div.ac-gate"),rows=h("div.ac-wheels");
+  const el=h("div.ac-group",{},h("div.ac-score",{},label,total),sector,rows);
+  const modes={friends:"Friends",race:"Race",event:"Live race",relay:"Relay",team:"Team time trial",pace:"Pace group",
+    partner:"Training partner",twin:"Digital twin",group:"Group ride",tt:"Time trial"};
+  function update(pack){
+    label.textContent=pack?(modes[pack.mode]||formatName(pack.mode)):"Solo ride";
+    total.textContent=pack?.place?"P"+pack.place+" / "+(pack.count+1):pack?.count?pack.count+" riding":"";
+    const gate=pack?.gate;
+    sector.textContent=[gate&&gate.kind+(gate.active?" ends in ":" in ")+distance(gate.metres),
+       pack?.left!=null&&(pack.left?distance(pack.left)+" to finish":"Finished")].filter(Boolean).join(" · ");
+    sector.hidden=!sector.textContent;
+    const list=pack?.wheels||[];
+    if(!list.length){
+      rows.replaceChildren(h("p",{},pack?"No riders on your stretch of road":"Choose a group or race in Astra to see gaps."));
+      return;
+    }
+    rows.replaceChildren(...list.map(r=>{
+      const gap=r.gap?(r.gap>0?"↑ ":"↓ ")+distance(Math.abs(r.gap)):"Level";
+      const where=r.gap>0?"Ahead":r.gap<0?"Behind":"Alongside";
+      return h("div",{},h("b",{},gap),h("span",{},reactions[r.signal]||raceCalls[r.signal]||where),
+        h("small",{},(r.speed*3600/metre).toFixed(1)+" "+unit+"/h"));
+    }));
+  }
+  return {el,update};
+}
+
 export function openCompanion(owner,current,metric=true){
   const api=astraAPI(owner),unit=metric?"km":"mi",metre=metric?1000:1609.344;
   const distance=m=>m>metre*.3?(m/metre).toFixed(1)+" "+unit:Math.round(m*(metric?1:1.09361))+(metric?" m":" yd");
-  let data,id,stopped=false,zoom=0,timer,expiry,last=0,signature="",pending=false,reading=false,waitingFor,wake,clearAt=0;
+  const gain=m=>Math.round(m*(metric?1:3.28084))+(metric?" m":" ft");
+  let data,id,stopped=false,timer,expiry,last=0,signature="",pending=false,reading,waitingFor,wake,clearAt=0;
+  let page="Ride",zoom=0,view={level:0},drag;
   const status=h("span",{role:"status"},"Connecting"),close=key("Close",()=>dialog.close());
+  const title=h("b",{},"Astra Companion"),tabs=h("div.ac-tabs",{hidden:true,role:"group","aria-label":"Companion screens"});
+  const {settings,save}=phonePreferences(),alertPattern=turnAlerts();
+  for(const name of ["Ride","Climb","Group","Customise"]){
+    const btn=key(name==="Customise"?icon("sliders",19):name,()=>select(name));
+    btn.setAttribute("aria-label",name);
+    tabs.append(btn);
+  }
+  function select(name){
+    page=name;panel.dataset.page=page;
+    for(const btn of tabs.children)btn.setAttribute("aria-pressed",String(btn.getAttribute("aria-label")===page));
+    tiles.hidden=preview.hidden=page!=="Ride";
+    slopes.el.hidden=page!=="Climb";
+    group.el.hidden=page!=="Group";
+    settingsPanel.hidden=page!=="Customise";
+    dialog.scrollTop=0;
+    paint();
+  }
   const road=h("strong"),instruction=h("span"),turns=h("div.ac-turns",{role:"group","aria-label":"Choose the next road"}),climb=h("span");
   let choices;
   const chart=h("canvas",{width:680,height:92,"aria-label":"Elevation ahead"});
   const map=h("canvas",{width:680,height:334,"aria-label":"Ride map"});
-  const mapToggle=key("Overview",()=>{zoom=(zoom+1)%3;paint();});
-  const metrics={},tiles=h("div.ac-metrics",{},["Power","Speed","Grade","Cadence","Heart rate","Time"].map(k=>
-    h("div",{},h("small",{},k),metrics[k]=h("b",{},"—"))));
+  const mapToggle=key("Overview",()=>{zoom=(zoom+1)%3;view={level:zoom===2?4:0};drag=null;paint();});
+  const metrics=defaultTiles.map(()=>h("b",{},"—"));
+  const tiles=h("div.ac-metrics",{},metrics.map(value=>h("div",{},h("small"),value)));
+  const shortNames={"Cadence / distance":"RPM / "+unit,"Heart / ascent":"HR / "+(metric?"m":"ft"),
+    "Draft saving":"Draft","Next turn":"Turn"};
+  const fields=settings.slots.map((name,i)=>{
+    const pick=options(tileTypes.map(k=>[k,shortNames[k]||k]));
+    for(const opt of pick.options)opt.setAttribute("aria-label",opt.value);
+    pick.value=name;
+    pick.onchange=()=>{settings.slots[i]=pick.value;save();};
+    return h("label",{},"Field "+(i+1),pick);
+  });
+  const vibrate=pattern=>{try{navigator.vibrate?.(pattern);}catch{}};
+  const buzz=h("input",{type:"checkbox",checked:settings.buzz,onchange:()=>{
+    settings.buzz=buzz.checked;save();vibrate(settings.buzz?70:0);
+  }});
+  const settingsPanel=h("div.ac-custom",{},h("div.ac-score",{},h("b",{},"Ride display"),
+    key("Reset fields",()=>{
+      settings.slots=defaultTiles.slice();fields.forEach((f,i)=>f.lastChild.value=settings.slots[i]);save();
+    })),h("div.ac-fields",{},fields),
+    typeof navigator.vibrate==="function"?h("label.ac-haptic",{},buzz,"Vibrate before turns"):null);
   const feedback=h("p",{role:"status"}),actions=h("div.ac-actions.ac-control",{},key([icon("today",18),"Lap"],()=>command("lap")),key("Pause ride",()=>command("pause")));
-  const wave=h("div.ac-actions",{},Object.entries(reactions).map(([kind,label])=>key(label,()=>command(kind))));
+  const wave=h("div.ac-actions.ac-wave",{role:"group","aria-label":"Send to group"},Object.entries(reactions).map(([kind,label])=>key(label,()=>command(kind))));
   const workout=intervalPanel(),draft=draftReadout();
+  const slopes=climbScreen(distance,gain,metric),group=groupScreen(distance,unit,metre);
+  const preview=h("div.ac-profile",{},climb,chart),guidance=h("div.ac-guidance",{},road,instruction);
   const panel=h("section",{hidden:true},
-    h("div.ac-directions",{},h("div.ac-guidance",{},road,instruction),h("div.ac-map",{},map,draft.el,mapToggle),turns),
-    h("div.ac-data",{},workout.el,tiles,h("div.ac-profile",{},climb,chart),actions,wave,feedback));
+    h("div.ac-directions",{},guidance,h("div.ac-map",{},map,draft.el,mapToggle),turns),
+    h("div.ac-data",{},workout.el,tiles,preview,slopes.el,group.el,settingsPanel,wave,actions,feedback));
   const waiting=h("div.ac-wait",{},panorama(),h("strong",{},"Ready for your ride"),
     h("p",{},"In Astra, open Devices and turn on ",h("b",{},"Share directions and live readings"),"."),
     h("p",{},"Start a ride with the same InFlite account. Your turns and stats will appear here."));
-  const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("header",{},h("b",{},"Astra Companion"),status,close),waiting,panel);
+  const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("header",{},title,tabs,status,close),waiting,panel);
+  select(page);
   document.body.append(dialog);
   const seen=new Set();
   function offline(reason){
     clearTimeout(expiry);
     data=null;id=null;waitingFor=null;pending=false;signature="";panel.hidden=true;waiting.hidden=false;
+    title.hidden=false;tabs.hidden=true;drag=null;
     status.textContent=reason;status.classList.remove("online");
   }
+  // The mini map follows the rider. A deliberate zoom lets a mounted
+  // rider drag to explore other roads without changing the chosen turn.
+  map.onpointerdown=e=>{
+    if(!data||zoom!==2||data.edge===IMPORTED)return;
+    const p=at(data);
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,cx:view.x??p.x,cz:view.z??p.z};
+    map.setPointerCapture(e.pointerId);
+  };
+  map.onlostpointercapture=()=>drag=null;
+  let panFrame;
+  map.onpointermove=e=>{
+    if(drag?.id!==e.pointerId||!view.units)return;
+    view.x=clamp(drag.cx+(drag.x-e.clientX)*view.units,-24500,24500);
+    view.z=clamp(drag.cz+(drag.y-e.clientY)*view.units,-24500,24500);
+    if(!panFrame)panFrame=requestAnimationFrame(()=>{
+      panFrame=null;if(drag&&data&&map.clientWidth)drawMap(map,{...data,name:"free"},[],"full",view);
+    });
+  };
   function paint(){
     if(!data)return;
     const st={...data,paths:data.paths||3,name:"free"},imported=st.edge===IMPORTED;
     const junction=imported?null:fork(st);
     const order=imported?[]:turnOrder(junction.i,st.dir,st.paths);
     const turn=order.indexOf(st.pick);
-    road.textContent=imported?"Follow the route":roads[st.edge].name;
-    if(imported)instruction.textContent=distance(st.remaining)+" to turnaround";
+    const venue=venueOf(st.pack?.mode);
+    const remaining=st.earth?.distance??st.remaining;
+    guidance.classList.toggle("ac-near",remaining<=150&&!venue);
+    road.textContent=st.earth?"Astra Earth":imported?(venue?.name||"Follow the route"):roads[st.edge].name;
+    if(st.earth)instruction.textContent=distance(remaining)+" · "+exitName(st.earth,st.earth.pick);
+    else if(venue){
+      const lap=Math.min(venue.laps,1+Math.floor(st.metres/venue.lap));
+      instruction.textContent=st.pack.left===0?"Finished":"Lap "+lap+"/"+venue.laps+" · "+distance(st.pack.left)+" to go";
+    }else if(imported)instruction.textContent=distance(remaining)+" to turnaround";
     else instruction.replaceChildren(arrow(turn,order.length),distance(st.remaining)+" · "+junction.options[st.pick].name);
     mapToggle.hidden=imported;
-    if(imported)profile(map,data.ahead,true);
-    else {
-      mapToggle.textContent=["Overview","Zoom in","Follow"][zoom];
-      drawMap(map,st,[],zoom?"full":"mini",{level:zoom===1?0:4});
+    if(map.clientWidth){
+      if(!zoom&&map.width!==680){map.width=680;map.height=334;}
+      if(imported)profile(map,data.ahead,true);
+      else {
+        mapToggle.textContent=["Overview","Zoom in","Follow"][zoom];
+        map.classList.toggle("ac-pan",zoom===2);
+        drawMap(map,st,[],zoom?"full":"mini",view);
+      }
     }
-    const show=data.turns&&!imported;
-    const layout=show?st.edge+"/"+st.dir:"off";
+    const show=st.earth?remaining<=250:data.turns&&!imported;
+    const layout=show?[st.edge,st.dir,st.earth?.id,st.paths].join("/"):"off";
     if(signature!==layout){
       signature=layout;
-      choices=show?turnButtons(st,metric,n=>command("turn",n)):null;
+      choices=!show?null:st.earth?earthButtons(st.earth,distance,gain,n=>command("earth",n)):turnButtons(st,metric,n=>command("turn",n));
       turns.replaceChildren(...(choices?.buttons||[]));
     }
     turns.hidden=!show;
-    choices?.select(st.pick);
+    choices?.select(st.earth?.pick??st.pick);
     workout.update(st.cue,null,Date.now()-last);
     draft.update(st.draftWatts);
-    metrics.Power.textContent=num(st.pwr)+(st.sim?" W · sim":" W");
-    metrics.Speed.textContent=(st.speed*3600/metre).toFixed(1)+" "+unit+"/h";
-    metrics.Grade.textContent=(st.grade>0?"+":"")+st.grade+"%";
-    // Use empty tiles for distance and climb, without concealing a sensor
-    // that dropped out after the start of this session.
-    function sensor(key,n,unit,other,value){
-      if(Number.isFinite(n))seen.add(key);
-      const measured=seen.has(key);
-      metrics[key].previousElementSibling.textContent=measured?key:other;
-      metrics[key].textContent=measured?num(n)+" "+unit:value;
-    }
+    if(Number.isFinite(st.cad))seen.add("Cadence");
+    if(Number.isFinite(st.hr))seen.add("Heart rate");
     const travelled=(st.metres/metre).toFixed(2)+" "+unit;
-    const ascent=Math.round(st.climb*(metric?1:3.28084))+(metric?" m":" ft");
-    sensor("Cadence",st.cad,"rpm","Distance",travelled);
-    sensor("Heart rate",st.hr,"bpm","Ascent",ascent);
-    metrics.Time.textContent=elapsed(st.seconds);
-    climb.textContent=[seen.has("Cadence")&&travelled,seen.has("Heart rate")&&ascent+" ↑","Next "+distance(1000)].filter(Boolean).join(" · ");
-    profile(chart,data.ahead,false);
-    wave.hidden=!st.social;
+    const ascent=gain(st.climb);
+    const readings={Power:num(st.pwr)+(st.sim?" W · sim":" W"),Speed:(st.speed*3600/metre).toFixed(1)+" "+unit+"/h",
+      Grade:(st.grade>0?"+":"")+st.grade+"%",Time:elapsed(st.seconds),Distance:travelled,Ascent:ascent,
+      Cadence:num(st.cad)+" rpm","Heart rate":num(st.hr)+" bpm","Draft saving":"≈"+(st.draftWatts||0)+" W",
+      "Next turn":distance(remaining)};
+    const labels=settings.slots.map(k=>k==="Cadence / distance"?(seen.has("Cadence")||settings.slots.includes("Distance")?"Cadence":"Distance"):
+      k==="Heart / ascent"?(seen.has("Heart rate")||settings.slots.includes("Ascent")?"Heart rate":"Ascent"):k);
+    labels.forEach((name,i)=>{
+      metrics[i].previousElementSibling.textContent=name;
+      metrics[i].textContent=readings[name];
+    });
+    climb.textContent=[!labels.includes("Distance")&&travelled,!labels.includes("Ascent")&&ascent+" ↑","Next "+distance(1000)].filter(Boolean).join(" · ");
+    if(page==="Ride")profile(chart,data.ahead,false);
+    if(page==="Climb")slopes.update(data.ahead);
+    if(page==="Group")group.update(st.pack);
+    wave.hidden=!st.social||page!=="Group";
   }
   async function command(kind,pick){
     if(!data||stopped||!current()||Date.now()-last>5000)return;
     if(pending&&kind!=="pause")return;
-    const session=id,token=Symbol(),{edge,dir}=data;
+    const session=id,token=Symbol(),{edge,dir}=data,junction=data.earth?.id;
     pending=token;waitingFor=null;clearAt=0;feedback.textContent="Sending…";
     try{
-      const {seq}=await api("companion",{id,action:"command",kind,edge,dir,pick});
+      const {seq}=await api("companion",{id,action:"command",kind,edge,dir,pick,junction});
       if(!stopped&&current()&&id===session&&token===pending){
-        waitingFor={seq,kind,edge,dir,pick};feedback.textContent="Sent to Astra";
+        waitingFor={seq,kind,edge,dir,pick,junction};feedback.textContent="Sent to Astra";
       }
     }catch(e){if(!stopped&&current()&&id===session&&token===pending)feedback.textContent=e.message;}
     finally{if(pending===token)pending=false;}
@@ -482,20 +719,24 @@ export function openCompanion(owner,current,metric=true){
     clearTimeout(timer);
     if(!current()||!dialog.isConnected||!dialog.open)return end();
     if(document.hidden||reading)return;
-    reading=true;
+    const token=reading=Symbol();
     try{
       const started=performance.now();
       const r=await api("companion",{action:"read",paths:4});
-      if(stopped||!current()||document.hidden)return;
+      if(reading!==token||stopped||!current()||document.hidden)return;
       const age=r.age+performance.now()-started;
       if(!r.data||!Number.isFinite(age)||age>=5000)offline("Waiting");
       else{
-        if(id!==r.id){seen.clear();feedback.textContent="";waitingFor=null;pending=false;}
+        if(id!==r.id){
+          seen.clear();feedback.textContent="";waitingFor=null;pending=false;
+          signature="";zoom=0;view={level:0};drag=null;
+        }
+        const steer=waitingFor?.kind==="turn"||waitingFor?.kind==="earth";
         if(waitingFor&&r.ack===waitingFor.seq){
-          feedback.textContent=waitingFor.kind==="turn"?turnFeedback(waitingFor,r.data):"Received by Astra";
+          feedback.textContent=steer?turnFeedback(waitingFor,r.data):"Received by Astra";
           clearAt=Date.now()+4500;waitingFor=null;
         }else if(waitingFor&&(r.expired>=waitingFor.seq||r.ack>waitingFor.seq)){
-          feedback.textContent=waitingFor.kind==="turn"?"Turn expired. Check your route.":"Command expired. Try again.";
+          feedback.textContent=steer?"Turn expired. Check your route.":"Command expired. Try again.";
           waitingFor=null;
         }
         data=r.data;id=r.id;last=Date.now()-age;
@@ -503,10 +744,17 @@ export function openCompanion(owner,current,metric=true){
         if(!status.classList.contains("online")){
           status.textContent="Live";status.classList.add("online");
         }
-        waiting.hidden=true;panel.hidden=false;paint();
+        waiting.hidden=title.hidden=true;tabs.hidden=panel.hidden=false;paint();
+        const pattern=alertPattern(id,data);
+        if(pattern&&settings.buzz)vibrate(pattern);
       }
-    }catch{if(!stopped)offline("Reconnecting");}
-    finally{reading=false;if(!stopped&&!document.hidden)timer=setTimeout(read,data?1150:2500);}
+    }catch{if(!stopped&&reading===token)offline("Reconnecting");}
+    finally{
+      if(reading===token){
+        reading=null;
+        if(!stopped&&!document.hidden)timer=setTimeout(read,data?1150:2500);
+      }
+    }
   }
   async function keepAwake(){
     if(stopped||document.hidden||wake&&!wake.released)return;
@@ -517,8 +765,15 @@ export function openCompanion(owner,current,metric=true){
     }catch{}
   }
   function visible(){
+    // Ignore delayed replies from a previous network connection or from
+    // before the phone went to sleep. Never retry a control command.
+    reading=null;
     if(!document.hidden){keepAwake();read();}
     else {clearTimeout(timer);wake?.release().catch(()=>{});wake=null;offline("Waiting");}
+  }
+  function disconnected(){
+    reading=null;clearTimeout(timer);offline("Reconnecting");
+    if(!document.hidden)timer=setTimeout(read,2500);
   }
   const countdown=setInterval(()=>{
     if(clearAt&&Date.now()>=clearAt){feedback.textContent="";clearAt=0;}
@@ -526,11 +781,16 @@ export function openCompanion(owner,current,metric=true){
   },250);
   function end(){
     if(stopped)return;stopped=true;clearTimeout(timer);clearTimeout(expiry);clearInterval(countdown);
+    cancelAnimationFrame(panFrame);
     document.removeEventListener("visibilitychange",visible);
+    window.removeEventListener("online",visible);
+    window.removeEventListener("offline",disconnected);
     wake?.release().catch(()=>{});dialog.remove();
   }
   dialog.addEventListener("close",end,{once:true});
   document.addEventListener("visibilitychange",visible);
+  window.addEventListener("online",visible);
+  window.addEventListener("offline",disconnected);
   dialog.showModal();keepAwake();read();
   return end;
 }

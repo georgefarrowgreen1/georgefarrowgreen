@@ -1,3 +1,4 @@
+import SceneKit
 import Foundation
 import WebKit
 import MetalKit
@@ -5,6 +6,23 @@ import SwiftUI
 
 @main struct ClientTests {
   @MainActor static func main() async throws {
+    precondition(RideDestination.allCases.map { $0.rawValue } == ["ride","explore","race","clubhouse","garage","progress"])
+    precondition(RideDestination.allCases.filter { !$0.available(online:false) } == [.clubhouse])
+    precondition(RidePassport(["rides":5,"peaks":2,"distance":10,"imperial":true])?.distance == 10)
+    precondition(RidePassport(["rides":5,"peaks":2,"distance":-1,"imperial":true]) == nil)
+    let rider: [Double] = [1.4,0,0,0,0,1.4,2.3,0,0,0,0,2,3]
+    var samples: [Double] = []
+    for i in -2...64 { samples.append(contentsOf:[0,0,Double(-4*i),0]) }
+    var mock: [String:Any] = ["road":samples,"actors":[rider],"light":[0.7,0.9,1.0,1.0,0.91,0.76],"metres":6,"wet":0.32]
+    guard let chase = ChasePacket(mock) else { fatalError("Valid ride rejected") }
+    precondition(chase.road.count == 268)
+    mock["actors"] = Array(repeating:rider,count:13)
+    precondition(ChasePacket(mock) == nil)
+    mock["actors"] = [rider]
+    mock["road"] = Array(samples.dropLast())
+    precondition(ChasePacket(mock) == nil)
+    mock["road"] = Array(repeating:Double.nan,count:268)
+    precondition(ChasePacket(mock) == nil)
     precondition(RouteProfile.decode(String(repeating: "99", count: 33)) == Array(repeating: Float(1), count: 33))
     precondition(RouteProfile.decode(String(repeating: "0x", count: 33)) == nil)
     precondition(RouteProfile.decode("99") == nil)
@@ -64,18 +82,36 @@ import SwiftUI
         body:["file":fit.base64EncodedString(),"meta":String(repeating:"x",count:16385)])
       fatalError("Oversized metadata allowed")
     } catch InFlite.Failure.invalid {}
+    let summary: [String: Any] = ["avgPwr":185, "avgCad":87, "moving":6000, "avgHr":160,
+      "curve":["5":820, "120":415, "secret":"private"], "route":["private"]]
+    let sampleRides: [[String: Any]] = [
+      ["id":"a","sport":"ride","description":"private","start":1000,"sum":summary],
+      ["sport":"run","start":1500,"sum":summary],
+      ["sport":"ride","indoor":true,"start":2000,"sum":summary,"name":"private"],
+      ["sport":"ride","sample":true,"start":3000,"sum":summary]]
     let stripped = try InFlite.rider(["id":owner,"signedIn":true,"name":"Alex","email":"private",
       "data":["profile":["ftp":250],"hidden":"private"],
-      "acts":[["id":"a","sport":"ride","description":"private"],["sport":"run"],["sport":"ride","indoor":true]]])
+      "acts":sampleRides])
     let text = String(decoding:try JSONSerialization.data(withJSONObject:stripped),as:UTF8.self)
     precondition(!text.contains("private"))
     precondition((stripped["acts"] as? [[String:Any]])?.count == 1)
+    let history = stripped["history"] as? [[String:Any]]
+    precondition(history?.count == 2 && history?.first?["id"] == nil)
+    let historyForm = history?.last?["sum"] as? [String: Any]
+    precondition(historyForm?["avgHr"] == nil && historyForm?["avgPwr"] as? Int == 185)
+    precondition((historyForm?["curve"] as? [String:Int])?["5"] == 820)
     do { _ = try InFlite.rider(["signedIn":false,"id":owner]); fatalError("Unverified login") }
     catch InFlite.Failure.signedOut {}
     // Render the SwiftUI home with a fixture name, without signing in, connecting
     // to a peripheral or retrieving any user data.
     if CommandLine.arguments.count == 2 {
       _ = NSApplication.shared
+      // The geometry and projection are testable even on a virtual Mac
+      // without a Metal device. No real ride or sensor is involved.
+      let preview = ChaseScene()
+      preview.draw(chase)
+      precondition(preview.eye.simdPosition.z > 3)
+      precondition(preview.scene.rootNode.childNodes.count > 30)
       let host = Host()
       for _ in 0..<120 {
         if host.engineReady { break }

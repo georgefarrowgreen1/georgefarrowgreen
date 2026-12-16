@@ -25,6 +25,8 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
+      - name: Validate native entry points and Metal ride data
+        run: node --test .tools/astra-mac/Tests/Launch.test.mjs
       - name: Test signed World updates and rollback
         run: |
           cd .tools/astra-mac
@@ -39,7 +41,7 @@ jobs:
           cp Info.plist "$RUNNER_TEMP/Client.app/Contents/"
           cp Astra.icns "$RUNNER_TEMP/Client.app/Contents/Resources/"
           node bundle.mjs "$RUNNER_TEMP/Client.app/Contents/Resources/World"
-          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Devices,Displays,Home,Host,InFlite,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
+          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Devices,Displays,Home,Host,InFlite,MetalRide,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
           codesign --force --sign - "$RUNNER_TEMP/Client.app"
           "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra" "$RUNNER_TEMP/Astra-home.png"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -53,7 +55,7 @@ jobs:
       - name: Verify installed app and bundled ride engine
         run: |
           set -eu
-          disk=.tools/astra-mac/dist/Astra-6.5.1-universal.dmg
+          disk=.tools/astra-mac/dist/Astra-7.0.0-universal.dmg
           mount="$RUNNER_TEMP/astra-check"
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$disk"
           trap 'hdiutil detach "$mount"' EXIT
@@ -87,6 +89,6 @@ jobs:
           shasum -a 256 *.dmg > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Astra-6.5.1-universal-${{ matrix.os }}
+          name: Astra-7.0.0-universal-${{ matrix.os }}
           path: .tools/astra-mac/dist/
           if-no-files-found: error

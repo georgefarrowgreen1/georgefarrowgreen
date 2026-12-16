@@ -727,7 +727,7 @@ dialog.rr.as-studio {
 }
 @media (max-width:879px) {
   .al-options:not([data-area=Ride]) .al-course {display:none}
-  .as-studio .al-picker {grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:8px}
+  .as-studio .al-picker {grid-template-columns:minmax(0,1fr) minmax(148px,1fr);gap:8px}
   .as-studio .al-picker>*:nth-child(3) {grid-column:1/-1}
   .as-studio .al-picker select {padding-inline:6px}
   .as-studio .as-stats dd {font-size:clamp(20px,5.7vw,27px)}
@@ -945,3 +945,44 @@ dialog.rr.as-studio:has([data-phase=discard]) {height:auto;border-radius:22px;wi
   .as-studio .as-links button {font-size:13px}
   .as-studio .al-course .al-picker {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* The showroom uses one live canvas while the Garage is visible. */
+.as-studio .ag-display {overflow:hidden;border-radius:15px;background:radial-gradient(ellipse at 50% 53%,#345664,#0b2536)}
+.as-studio .ag-display canvas:not([hidden]) {display:block;max-height:264px;object-fit:contain;touch-action:pan-y;cursor:grab}
+.as-studio .ag-display canvas[hidden],.as-studio .ag-rotate[hidden],.ag-clubs:empty {display:none}
+.as-studio .ag-display canvas:active {cursor:grabbing}
+.ag-rotate {display:flex;align-items:center;gap:12px;color:var(--rr-soft);padding:0 5px}
+.ag-rotate input {min-width:0;height:44px;flex:1;accent-color:var(--rr-hot)}
+.ag-tailor {border-block-start:1px solid var(--rr-line);padding-top:6px;min-width:0}
+.ag-tailor summary {display:flex;align-items:center;gap:8px;font-weight:680;cursor:pointer;min-height:44px;overflow-wrap:anywhere}
+.ag-tailor small {display:block;margin-top:7px}
+.ax-team-plan {padding:10px 13px;border-inline-start:3px solid var(--rr-hot);background:var(--rr-card);overflow-wrap:anywhere}
+.ag-tailor[open] {display:grid;gap:10px}
+.as-studio .ag-tailor .rr-field input[type=color] {padding:5px;border-radius:10px;width:100%;cursor:pointer}
+.as-studio .ag-tailor .rr-field {min-width:0}
+.as-studio .ag-colours>button {grid-column:1/-1;font-size:14px}
+.ag-locker {display:grid;gap:9px}
+.ag-locker>div {display:flex;gap:8px;align-items:center;min-width:0}
+.ag-locker span,.ag-awards span {display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums;font-size:13px;color:var(--rr-soft)}
+.ag-locker i {width:13px;height:13px;border-radius:50%;box-shadow:0 0 0 1px var(--rr-line)}
+.as-studio .al-garage .ag-locker button {width:auto;flex:none;min-height:44px;font-size:14px;padding:0 10px}
+.ag-locker strong {margin-right:auto;overflow-wrap:anywhere;line-height:1.1}
+.ag-awards {display:flex;gap:7px;flex-wrap:wrap}
+.ag-awards span {border:1px solid var(--rr-line);padding:7px 10px;border-radius:12px}
+.ag-awards svg {color:var(--rr-hot)}
+.as-studio .as-explore-earth {background:linear-gradient(118deg,#0a273a,#104759 55%,#137365);color:#effffb;border:none;position:relative;isolation:isolate;overflow:hidden}
+.as-studio .as-explore-earth::before {content:"";position:absolute;right:-32px;top:-100px;width:185px;height:280px;border-radius:50%;background:repeating-radial-gradient(closest-side,#ffffff30 0px,transparent 1.5px 12px);transform:rotate(52deg);z-index:-1}
+.as-studio .as-explore-earth small {color:#c5eae5}
+.as-studio .as-explore-earth>svg:first-child {color:#94fbdb;background:#6eeac524}
+.as-studio .as-explore-earth svg:last-child {color:#fff}
+.as-studio .al-anywhere {scroll-margin-top:70px}
+.as-studio .al-picker:has(label:nth-child(3)) label:last-child {grid-column:1/-1}
+
+/* Astra Earth region selector and two-way road forks. */
+.rr .ae-region,.rr .ae-library:not(:empty) {display:grid;grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+.rr .ae-region {border-top:1px solid var(--rr-line);padding-top:10px;scroll-margin-top:76px}
+.rr .ae-region :is(label,small),.rr .ae-region>button,.rr .ae-library>button:last-child:nth-of-type(odd) {grid-column:1/-1}
+.rr .ae-region .ae-credit {font-size:12px;line-height:1.35}
+.rr .ae-region :is(.ae-library,small):empty {display:none}
+.rr .ae-turn>div {grid-template-columns:repeat(2,minmax(0,1fr))}
+.rr .ae-turn .ac-road {white-space:normal;overflow-wrap:anywhere}

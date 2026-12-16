@@ -10,6 +10,7 @@ import MetalKit
   @Published var values: [String: String] = [:]
   @Published var zoom = UserDefaults.standard.double(forKey: "AstraHUDScale")
   weak var game: WKWebView?
+  let metal = MetalRide()
   private var dashboards: [CGDirectDisplayID: NSWindow] = [:]
   private func number(_ screen: NSScreen) -> CGDirectDisplayID? {
     (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
@@ -34,6 +35,7 @@ import MetalKit
   @objc func refresh() {
     screens = NSScreen.screens
     let attached = Set(screens.compactMap(number))
+    if let screen = metal.screen, !screens.contains(screen) { metal.close() }
     for id in Array(dashboards.keys) where !attached.contains(id) {
       dashboards.removeValue(forKey: id)?.close()
     }
@@ -85,6 +87,7 @@ import MetalKit
     }
   }
   func closeData() {
+    metal.close()
     let windows = Array(dashboards.values)
     dashboards.removeAll()
     for window in windows { window.close() }
@@ -110,7 +113,7 @@ import MetalKit
   }
   func feed(_ fields: [String: String]) {
     let next = fields.mapValues { String($0.prefix(90)) }
-    if values != next { values = next }
+    if values != next { values = next; metal.updateData(next) }
     if awake == nil {
       awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Astra ride")
     }
@@ -121,6 +124,7 @@ import MetalKit
   }
   func stop() {
     expiry?.invalidate()
+    metal.stop()
     if !values.isEmpty { values = [:] }
     if let token = awake { ProcessInfo.processInfo.endActivity(token); awake = nil }
   }
@@ -172,6 +176,12 @@ struct DisplayMenu: View {
         Button(displays.title(s)) { displays.show(on: s) }
       }
     }
+    Menu("Show Metal 3D ride on") {
+      ForEach(displays.screens, id: \.self) { screen in
+        Button(displays.title(screen)) { displays.metal.show(on:screen, beside:displays.game?.window?.screen) }
+      }
+    }
+    Button("Close Metal 3D ride") { displays.metal.close() }
     Button("Close ride data windows") { displays.closeData() }
     Menu("Interface size") {
       ForEach([85, 100, 115, 125], id: \.self) { percent in

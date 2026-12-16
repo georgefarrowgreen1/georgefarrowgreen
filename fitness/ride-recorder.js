@@ -596,7 +596,7 @@ async function startRecorder(opts) {
     try {
       const [ {createWorld},preferences,passport ]=await Promise.all([opts.loadWorld(),storage.get(["alpine-kit",owner]).catch(()=>null),storage.get(["astra",owner]).catch(()=>null)]);
       if (live() && indoor && (!ride || ride.world))
-        world=createWorld({owner,metric,profile:opts.profile,shareCompanion:opts.companion,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,passport,storage,ftp,mac:opts.mac,offline:opts.offline,activities:opts.activities,loadActivity:opts.loadActivity});
+        world=createWorld({owner,metric,profile:opts.profile,shareCompanion:opts.companion,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,passport,storage,ftp,mac:opts.mac,offline:opts.offline,activities:opts.activities,history:opts.history,loadActivity:opts.loadActivity});
     } catch (e) {
       if (live()) warn("Couldn’t load Astra. Reconnect to the internet and try again.");
     } finally { loadingWorld=false; }
@@ -1434,7 +1434,7 @@ export async function recordWithLibrary({app,astra,owner,current,open,done,loadW
   const summary=a=>summarise(a,P());
   return openRecorder({
     owner,current,open,done,toast,astra,loadWorld,storage:idb,metric:U.metric!==false,summary,
-    activities:(S.own||[]).filter(a=>a.sport==="ride"&&!a.indoor&&!a.sample),loadActivity:a=>app.load(a,false),
+    history:S.own,activities:(S.own||[]).filter(a=>a.sport==="ride"&&!a.indoor&&!a.sample),loadActivity:a=>app.load(a,false),
     profile:{weight:isSet("weight")?P().weight:null,heightCm:isSet("heightCm")?P().heightCm:null},
     saveNumbers(changes) {
       if(!current())return;
