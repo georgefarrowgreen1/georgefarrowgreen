@@ -418,6 +418,11 @@ export function continentPicker({track,prepare,setTrack,metric=true,onExpedition
 
 // The map projects the same three alignments and town coordinates as the
 // ride. The native region selector is an equivalent keyboard/touch target.
+export function drawPassport(canvas,log,year){
+  const roads=new Set(log?.roads);
+  const sections=continentRoutes.filter(r=>roads.has(r.id)).flatMap(r=>r.sections);
+  drawAtlas(canvas,{sections,visited:new Set(log?.regions),year});
+}
 function drawAtlas(canvas,plan){
   const c=canvas.getContext("2d");
   if(!c)return;
@@ -458,7 +463,8 @@ function drawAtlas(canvas,plan){
     const shade=c.createRadialGradient(0,0,140,0,0,245);
     shade.addColorStop(0,"#0e302490");shade.addColorStop(.7,"#0a24397d");shade.addColorStop(1,"#061b3390");
     fill(shade);
-    if(i===selected){fill("#ffda783d");stroke("#ffdc90",2);}
+    if(plan.visited?.has(sector.id)){fill("#78ffdb6b");stroke("#90ffda",3);}
+    else if(i===selected){fill("#ffda783d");stroke("#ffdc90",2);}
     for(let k=0;k<3;k++){
       c.beginPath();
       for(let j=0;j<=128;j++){
@@ -471,17 +477,23 @@ function drawAtlas(canvas,plan){
     }
   }
   for(let i=0;i<16;i++){
-    const [x,y]=polar(i+.5,269),active=i===selected;
+    const [x,y]=polar(i+.5,269),active=i===selected||plan.visited?.has(continentRegions[i].id);
     c.beginPath();c.arc(...polar(i,radius*.00245),5,0,2*PI);
     fill("#eaf9ff");stroke("#0b2237",2);
     c.beginPath();c.arc(x,y,21,0,2*PI);
     fill(active?"#a6ffe4":"#0d2738");stroke(active?"#ecfffc":"#5996a7",2);
     label(String(i+1),x,y,26,active?"#042732":"#e6f8ff");
   }
-  const region=continentRegions[selected];
-  label("REGION "+String(selected+1).padStart(2,"0"),0,-49,22,"#a6ffe4");
-  label(region.name,0,-2,33,"#ffffff",252);
-  label(plan.kind,0,44,25,"#ffdc90",225);
+  if(plan.visited){
+    label(String(plan.year),0,-52,28,"#a6ffe4");
+    label(plan.visited.size+" / "+continentRegions.length,0,0,44,"#ffffff");
+    label("REGIONS",0,49,22,"#a6ffe4");
+  }else{
+    const region=continentRegions[selected];
+    label("REGION "+String(selected+1).padStart(2,"0"),0,-49,22,"#a6ffe4");
+    label(region.name,0,-2,33,"#ffffff",252);
+    label(plan.kind,0,44,25,"#ffdc90",225);
+  }
   label("↑ N",292,-243,26,"#9cbdcf");
   c.restore();
 }

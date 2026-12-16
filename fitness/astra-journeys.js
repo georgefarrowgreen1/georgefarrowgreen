@@ -1,7 +1,7 @@
 // Saved progress lives in this rider's local Astra passport. Only catalogue
 // identifiers can enter the atlas. Personal GPS roads contribute totals only.
 import {h,icon} from "./ui.js";
-import {continentRegions,continentRoutes,grandCrossing,summitsTour,continentCourse,continentPicker,verifyContinent} from "./astra-continent.js";
+import {drawPassport,continentRegions,continentRoutes,grandCrossing,summitsTour,continentCourse,continentPicker,verifyContinent} from "./astra-continent.js";
 
 const routes=new Map(continentRoutes.map(r=>[r.id,r]));
 export const publicJourney=source=>!!source?.continent&&verifyContinent(source);
@@ -36,7 +36,15 @@ export function itinerary(book,id){
 // Maintain the continuous stretch actually ridden from the start. Retreating,
 // a return leg, jumping to another wheel and going round a loop cannot add
 // shortcut distance. Read this before the next physics step, even at a U-turn.
-export function markJourney(st,from,dir,metres,length){
+export function markJourney(st,from,dir,metres,length,continent){
+  // Register places in either direction. Progress on a timed itinerary
+  // stays separate, so turning around cannot skip part of a stage.
+  if(continent&&metres>0){
+    const places=st.explored??={regions:[],peaks:[]};
+    const end=from+dir*metres,lo=Math.min(from,end),hi=Math.max(from,end);
+    for(const r of continent.sections)if(r.start<hi&&r.end>lo&&!places.regions.includes(r.region))places.regions.push(r.region);
+    for(const p of continent.climbs)if(p.s>=lo&&p.s<=hi&&!places.peaks.includes(p.id))places.peaks.push(p.id);
+  }
   const j=st.expedition;
   if(dir!==1||!(metres>0))return;
   if(j&&from<=j.progress+.01){
@@ -56,6 +64,8 @@ export function recordJourney(book,st,source,date=new Date()){
   add(log.days,date.getMonth()*32+date.getDate());
   if(!publicJourney(source))return;
   const c=source.continent,journey=st.expedition;
+  for(const key of st.explored?.regions||[])if(c.sections.some(r=>r.region===key))add(log.regions,key);
+  for(const key of st.explored?.peaks||[])if(c.climbs.some(p=>p.id===key))add(log.peaks,key);
   const trip=journey&&itinerary(book,journey.id);
   let start=0,covered=st.covered||0;
   if(trip?.route&&trip.route.id===c.id&&journey.route===c.id&&journey.progress>=trip.progress&&
@@ -97,6 +107,8 @@ function calendar(book,far,high){
   const year=h("select",{"aria-label":"Year",onchange:draw},yearsAvailable.map(y=>h("option",{value:y},y)));
   function draw(){
     const log=years[year.value],regions=new Set(log?.regions);
+    const atlas=h("canvas.aj-map",{width:840,height:600,role:"img","aria-label":"Visited regions and completed roads in "+year.value});
+    drawPassport(atlas,log,year.value);
     const grid=h("div.aj-days",{"aria-label":"Active days by month"});
     for(let m=0;m<12;m++){
       const month=new Date(+year.value,m,1).toLocaleString(undefined,{month:"short"});
@@ -106,9 +118,9 @@ function calendar(book,far,high){
     const cell=(name,value)=>h("div",{},h("b",{},String(value)),h("small",{},name));
     content.replaceChildren(h("div.aj-stamps",{},cell("Distance",far(log?.metres||0)),cell("Climbing",high(log?.ascent||0)),
       cell("Active days",log?.days.length||0),cell("Rides",log?.rides||0),cell("Longest",far(log?.longest||0)),cell("Hours",((log?.seconds||0)/3600).toFixed(1))),
-      grid,h("b",{},regions.size+" regions · "+(log?.roads.length||0)+" routes · "+(log?.peaks.length||0)+" summits"),
-      h("div.aj-places",{},continentRegions.map(r=>h(regions.has(r.id)?"strong":"span",{},regions.has(r.id)&&"✓ ",r.name))),
-      h("small",{},"Annual totals start with your first save in Astra 10. Region stamps follow continuous forward progress on the continent."));
+      grid,atlas,h("small",{},"Mint · visited regions     Gold · completed routes"),h("b",{},regions.size+" regions · "+(log?.roads.length||0)+" routes · "+(log?.peaks.length||0)+" summits"),
+      h("div.aj-places",{},continentRegions.map((r,i)=>h(regions.has(r.id)?"strong":"span",{},regions.has(r.id)&&"✓ ",(i+1)+" · "+r.name))),
+      h("small",{},"Annual totals start with your first save in Astra 10. Finish a continental route from its start to trace it in gold."));
   }
   draw();
   return h("section.aj-year",{},h("div.aj-row",{},h("b",{},"Your riding year"),year),content,

@@ -74,3 +74,13 @@ test("Public draft reload is deterministic and private drafts keep their own geo
   const personal={line:[[0,3,0],[120,5,1]],code:"private"};
   assert.equal(restoreCourse(recoveryCourse(personal)),personal);
 });
+test("Reverse visits add places to the map without advancing an expedition",()=>{
+  const book={},tour=itinerary(book,"grand"),road=continentCourse(tour.route.id),peak=road.continent.climbs[0];
+  const st={metres:50,expedition:{id:"grand",route:tour.route.id,progress:0}};
+  markJourney(st,peak.s+10,-1,50,tour.route.length,road.continent);
+  recordJourney(book,st,road,new Date(2028,0,1));
+  assert.equal(itinerary(book,"grand").covered,0);
+  assert.deepEqual(book.years[2028].peaks,[peak.id]);
+  assert.equal(book.years[2028].regions.length,1);
+  assert.equal(book.years[2028].roads.length,0);
+});

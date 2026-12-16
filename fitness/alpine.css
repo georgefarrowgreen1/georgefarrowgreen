@@ -2011,3 +2011,11 @@ dialog.aj-scout {padding:0;margin:auto;position:fixed;inset:0;width:100vw;height
   min-height:44px;padding:8px;flex:1;border-radius:24px;
   background:#d5f9ff18;color:#edfffc;font-size:14px;
 }
+/* Keep transient group cues clear of the open right-hand drawer. */
+@media (min-width:880px) {
+  .al-hud:has(.al-racing:not([hidden])) .al-tip {
+    left:min(50%,calc(100% - var(--right) - 574px));
+    width:max-content;max-width:min(380px,calc(100% - 420px));overflow-wrap:anywhere
+  }
+}
+.rr.as-studio .aj-log .aj-map {width:100%;display:block;border-radius:19px;background:#09263d}

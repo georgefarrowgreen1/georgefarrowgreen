@@ -1780,7 +1780,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const friends=mode==="friends"?group?.all(clock)||[]:null;
     if(cohesion&&friends&&!wheel?.active&&(!event||event.kind==="group"))regroup(state,friends,dt);
     state.seconds+=dt;state.metres+=metres;
-    if(track?.continent)markJourney(state,oldS,oldDir,metres,approach.length);
+    if(track?.continent)markJourney(state,oldS,oldDir,metres,approach.length,track.continent);
     if(event)raceProgress(state,event,manual,input,powerWindow?.age);
     if(!state.attempt.assisted)trackAttempt(state.attempt,state,oldS,oldDir,dt,metres);
     if(oldDir===1&&approach.gain>=100&&oldS<approach.climb&&oldS+metres>=approach.climb){

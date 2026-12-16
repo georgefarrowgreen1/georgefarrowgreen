@@ -486,9 +486,10 @@ async function studio(){
   console.log("PASS Astra studio, standby, sensor-free review, discard recovery and responsive controls");
 }
 async function roadRiders(){
-  for(const [width,density] of [[1280,"busy"],[390,"quiet"]]){
+  for(const [width,density] of [[1280,"busy"],[960,"regular"],[390,"quiet"]]){
     const {p,dialog,click,choose,shot}=await open(alex,width>=1200,width,"dark",true);
     if(width===1280&&!gpu)await p.setViewportSize({width,height:900});
+    if(width===960)await p.setViewportSize({width,height:640});
     const live=[];
     p.on("request",req=>{if(/\/api\/fitness\/ride-(world|stream)/.test(req.url()))live.push(req.url());});
     p.on("websocket",socket=>{if(socket.url().includes("/api/fitness/ride-stream"))live.push(socket.url());});
@@ -515,6 +516,11 @@ async function roadRiders(){
     if(await list.isVisible()){
       const box=await list.boundingBox(),drawer=await panel.boundingBox();
       assert(box.y+box.height<=drawer.y+1,"Roster clears the Riders drawer at "+width);
+    }
+    if(width===960){
+      const hint=await dialog.locator(".al-tip").boundingBox();
+      const drawer=await panel.boundingBox();
+      assert(hint&&hint.x+hint.width<=drawer.x,"The group hint must clear the open drawer");
     }
     await shot("road-together-"+width);
     await click("Leave rider");
