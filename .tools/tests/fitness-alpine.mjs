@@ -863,7 +863,7 @@ try{
     await a.p.locator("dialog#sheet[open]").waitFor();await a.p.keyboard.press("Escape");
     await a.p.getByRole("button",{name:"Open Astra"}).click();
     await a.click("Garage");
-    assert.equal(await a.dialog.getByLabel("Jersey").inputValue(),"3");
+    assert.equal(await a.dialog.getByRole("combobox",{name:"Jersey",exact:true}).inputValue(),"3");
     assert.equal(await a.dialog.getByLabel("Wheels").inputValue(),"2");
     await a.click("Ride");
     assert.equal(await a.dialog.getByRole("combobox",{name:"Route",exact:true}).inputValue(),"free");
