@@ -3,15 +3,6 @@ import Sparkle
 #endif
 import SwiftUI
 
-struct RideWindow: NSViewRepresentable {
-  let host: Host
-  func makeNSView(context: Context) -> NSView {
-    DispatchQueue.main.async { host.view.window?.setFrameAutosaveName("AstraRideWindow") }
-    return host.view
-  }
-  func updateNSView(_ view: NSView, context: Context) {}
-}
-
 @MainActor final class Life: NSObject, NSApplicationDelegate {
   let host = Host()
   #if canImport(Sparkle)
@@ -37,7 +28,7 @@ struct RideWindow: NSViewRepresentable {
   @NSApplicationDelegateAdaptor(Life.self) private var app
   var body: some Scene {
     Window("Astra", id: "astra") {
-      RideWindow(host: app.host).frame(minWidth: 900, minHeight: 610).ignoresSafeArea()
+      AstraWindow(host: app.host).frame(minWidth: 900, minHeight: 610).ignoresSafeArea()
     }
     .defaultSize(width: 1420, height: 890)
     .commands {
@@ -54,7 +45,7 @@ struct RideWindow: NSViewRepresentable {
       CommandMenu("Ride") {
         Button("Pause and release trainer") { app.host.sleep() }.keyboardShortcut(
           ".", modifiers: .command)
-        Button("Close sign-in") { app.host.cancelSignIn() }.keyboardShortcut(
+        Button("Close sign-in") { if app.host.showingLogin { app.host.cancelSignIn() } }.keyboardShortcut(
           "w", modifiers: [.command, .shift])
         Divider()
         Button("Toggle full screen") { app.host.view.window?.toggleFullScreen(nil) }

@@ -5,15 +5,15 @@ import {summarise} from "../../../fitness/load.js";
 import {gzip,fileOf,upload} from "../../../fitness/account.js";
 import {rideQueue} from "./outbox.js";
 import {attachBluetooth} from "./bluetooth.js";
-const $=id=>document.getElementById(id),toast=text=>$("status").textContent=text;
+const toast=text=>native("status",{text}).catch(()=>{});
 const native=(action,args={})=>window.webkit.messageHandlers.astra.postMessage({action,...args});
 const encode=bytes=>new Promise((resolve,reject)=>{
   const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]);
   reader.onerror=reject;reader.readAsDataURL(new Blob([bytes]));
 });
 const plain=window.fetch.bind(window);
-let account,active=false,recorder;
-attachBluetooth(params=>native("bluetooth",{params}));
+let account,active=false,recorder,copy;
+const bluetooth=attachBluetooth(params=>native("bluetooth",{params}));
 const storage={
   get:async([key,owner])=>JSON.parse(await native("get",{owner,key})||"null"),
   put:([key,owner],v)=>native("put",{owner,key,value:JSON.stringify(v)}),
@@ -35,10 +35,10 @@ const writeFile=async(name,bytes)=>native("export",{name,base64:await encode(byt
 const sync=rideQueue({storage,account:()=>account,read:fileOf,
   send:async(meta,bytes)=>upload(meta,meta.file,await gzip(bytes),account.id),
   report:(n,conflict,first)=>{
-    $("sync").textContent=n?n+" waiting to sync · "+(conflict?"Check conflicting activity in Fitness":"Retries when signed in"):"";
-    $("copy").hidden=!n;
+    const text=n?n+" waiting to sync · "+(conflict?"Check conflicting activity in Fitness":"Retries when signed in"):"";
     const id=account.id;
-    $("copy").onclick=()=>{if(first&&account?.id===id)native("export",{name:first.meta.file,base64:first.body}).catch(e=>toast(e.message));};
+    copy=first?()=>{if(account?.id===id)native("export",{name:first.meta.file,base64:first.body}).catch(e=>toast(e.message));}:null;
+    native("sync",{owner:id,text,canExport:!!copy}).catch(()=>{});
   }});
 function flush(){
   if(account&&!active)sync(account.id).catch(()=>toast("Couldn’t read unsynced rides."));
@@ -57,7 +57,7 @@ HTMLAnchorElement.prototype.click=function(){
   }
   normalClick.call(this);
 };
-async function enter(tv=false){
+window.astraLaunch=async({watch=false,companion=false,sensors={},autoSync=true}={})=>{
   if(!account||active)return;
   active=true;
   const {id:owner,data,offline}=account,profile=data?.profile||{};
@@ -65,7 +65,7 @@ async function enter(tv=false){
   try{
     const handle=await openRecorder({
       owner,current:()=>account?.id===owner,metric:data?.prefs?.units!=="imperial",profile,ftp:profile.ftp,storage,
-      loadWorld:async()=>world,astra:true,mac:true,offline,mine:data?.workouts||[],summary,toast,
+      loadWorld:async()=>world,astra:true,mac:true,offline,bluetooth,companion,connected:sensors,mine:data?.workouts||[],summary,toast,
       activities:(account.acts||[]).filter(a=>!a.indoor&&a.sport==="ride"),
       loadActivity:async a=>{
         const result=await readAny(a.file,await fileOf(a.id));
@@ -77,57 +77,34 @@ async function enter(tv=false){
         const sum=summary(a),file=a.raw.name,bytes=fitFromActivity(a,sum);
         const meta={id:"i"+a.start,start:a.start,sport:"ride",indoor:true,name:a.name,device:"Astra for Mac",file,type:"fit",sum};
         if(offline)await writeFile(file,bytes);
-        if(!offline||$("auto").checked)meta.pending=await sync(owner,{meta:{...meta},body:await encode(bytes)});
+        if(!offline||autoSync)meta.pending=await sync(owner,{meta:{...meta},body:await encode(bytes)});
         if(!offline&&!meta.pending)meta.synced=true;
         return {done:[meta]};
       },
-      done:()=>{active=false;recorder=null;},open:entry=>toast(entry.pending?"Saved on this Mac · Waiting to sync.":entry.synced?"Ride saved to Fitness.":"FIT saved on this Mac.")
+      done:()=>{active=false;recorder=null;native("home").catch(()=>{});},open:entry=>toast(entry.pending?"Saved on this Mac · Waiting to sync.":entry.synced?"Ride saved to Fitness.":"FIT saved on this Mac.")
     });
     recorder=handle;
     if(!handle)active=false;
-    if(tv)document.querySelector(".al-watch")?.click();
+    if(watch&&!offline)document.querySelector(".al-watch")?.click();
+    return active;
   }catch(e){active=false;toast(e.message);}
 }
-function show(me){
-  account=me?.id?me:null;
-  const valid=!!account;
-  for(const key of ["ride","watch","out"])$(key).hidden=!valid;
-  $("watch").hidden=!valid||!!account?.offline;
-  $("sign").hidden=valid&&!me?.offline;
-  $("sync").textContent="";$("copy").hidden=true;$("copy").onclick=null;
-  $("autosync").hidden=!account?.offline;
-  $("auto").checked=true;
-  if(valid)flush();
-  $("offline").hidden=valid||!me?.available;
-  $("account").textContent=account?.name||"";
-  toast(valid?(me.offline?"Offline solo rides · Save exports a FIT file.":"Choose a climb, join a group or race your best time."):"Sign in with InFlite to start.");
-}
+window.astraExportPending=()=>copy?.();
 window.astraSignedIn=async me=>{
-  if(!me.id)return show(me);
+  if(active)throw Error("Finish your ride first.");
+  copy=null;
+  if(!me.id){account=null;return;}
   const fit=await storage.get(["rider",me.id]).catch(()=>null);
   me.data??={};
   const profile=me.data.profile||{};
   if(profile.set)for(const key of ["heightCm","weight","ftp"])if(!profile.set.includes(key))delete profile[key];
-  me.data.profile={...profile,...fit};show(me);
+  me.data.profile={...profile,...fit};account=me;flush();
 };
-$("sign").onclick=()=>native("sign").catch(e=>toast(e.message));
-$("offline").onclick=()=>native("offline").then(window.astraSignedIn).catch(e=>toast(e.message));
-$("ride").onclick=()=>enter();
-$("watch").onclick=()=>enter(true);
-$("out").onclick=async()=>{if(!active){await native("out");show(null);}};
 window.astraSleep=()=>recorder?.suspend();
 window.astraIdle=()=>!active;
 window.astraTelemetry=values=>native("telemetry",{values}).catch(()=>{});
 window.astraDisplayChanged=descriptor=>{window.astraCurrentDisplay=descriptor;};
 window.astraScreens=()=>native("screens");
-window.astraUpdateStatus=label=>{
-  $("updates").textContent=label;
-  const busy=label==="Checking…"||label==="Downloading…";
-  for(const n of ["sign","ride","watch","offline","out","updates"])$(n).disabled=busy;
-};
-$("updates").onclick=()=>native("updates").catch(e=>toast(e.message));
 native("ready").then(me=>{
   if(me.display)window.astraDisplayChanged(me.display);
-  if(me.engine)$("engine").textContent=me.engine+"   /   MAC BETA";
-  return window.astraSignedIn(me);
 }).catch(e=>toast(e.message));

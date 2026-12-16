@@ -53,8 +53,8 @@ final class WorldStore {
     self.init(bundled: app.resourceURL!.appendingPathComponent("World"),
       root: URL.applicationSupportDirectory.appendingPathComponent("Astra/World-v1"),
       key: Data(base64Encoded: app.object(forInfoDictionaryKey: "AstraWorldKey") as? String ?? "") ?? Data(),
-      host: Int(app.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 61001,
-      version: app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.1.0")
+      host: Int(app.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 61002,
+      version: app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.1.1")
   }
   init(bundled: URL, root: URL, key: Data, host: Int, version: String) {
     self.root = root
