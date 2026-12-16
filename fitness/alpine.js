@@ -1119,7 +1119,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     resize.observe(panel);
     const unlink=companion&&!offline?shareScreen(api,()=>active&&current()&&panel.isConnected,
       ()=>rideScreen(state,input,{cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts}),cmd=>{
-        if(cmd.kind==="turn"&&cmd.edge===state.edge&&cmd.dir===state.dir)choose(cmd.pick);
+        if(cmd.kind==="turn"){
+          if(cmd.edge!==state.edge||cmd.dir!==state.dir||track||event||state.stage!=null)return false;
+          choose(cmd.pick);
+        }
         else if(cmd.kind==="pause")pause();
         else if(cmd.kind==="lap")lap();
         else if(mode==="friends"&&Object.hasOwn(reactions,cmd.kind))react(cmd.kind);

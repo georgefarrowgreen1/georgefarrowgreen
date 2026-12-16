@@ -219,19 +219,24 @@ export function shareScreen(api,current,read,receive,notify){
   const stop=()=>{if(id)request("close").catch(()=>{});};
   async function send(){
     if(closed||!current())return;
+    let confirmTurn=false;
     try{
       const next=await request(id?"update":"open",{data:read(),ack});
       if(next.id)id=next.id;
       if(closed||!current()){stop();return;}
       if(next.closed){notify("Companion session ended");return;}
-      if(next.command&&next.seq>ack){ack=next.seq;receive(next.command);}
+      if(next.command&&next.seq>ack&&receive(next.command)!==false){
+        ack=next.seq;
+        // Publish the chosen road before the next normal telemetry tick.
+        confirmTurn=next.command.kind==="turn";
+      }
       if(failed||next.id)notify("Companion ready");
       failed=false;
     }catch{
       if(!closed&&!failed)notify("Companion reconnecting…");
       failed=true;
     }
-    if(!closed)timer=setTimeout(send,failed?2400:1150);
+    if(!closed)timer=setTimeout(send,failed?2400:confirmTurn?0:1150);
   }
   send();
   return ()=>{closed=true;clearTimeout(timer);stop();};
@@ -301,10 +306,20 @@ function profile(canvas,points,route){
   }
 }
 
+// An older client may acknowledge a message after passing its junction.
+// Confirm the manoeuvre against the route the rider is actually following.
+export function turnFeedback(turn,ride){
+  const road=fork(turn).options[turn.pick];
+  if(ride.dir!==turn.dir)return "Direction changed.";
+  if(ride.edge===road.id)return "On "+road.name;
+  if(ride.edge!==turn.edge)return "Junction passed.";
+  return ride.turns&&ride.pick===turn.pick?"Turn set · "+road.name:"Turn changed.";
+}
+
 export function openCompanion(owner,current,metric=true){
   const api=astraAPI(owner),unit=metric?"km":"mi",metre=metric?1000:1609.344;
   const distance=m=>m>metre*.3?(m/metre).toFixed(1)+" "+unit:Math.round(m*(metric?1:1.09361))+(metric?" m":" yd");
-  let data,id,stopped=false,zoom=0,timer,expiry,last=0,signature="",pending=false,reading=false,waitingFor=0,wake;
+  let data,id,stopped=false,zoom=0,timer,expiry,last=0,signature="",pending=false,reading=false,waitingFor,wake,clearAt=0;
   const status=h("span",{role:"status"},"Connecting"),close=key("Close",()=>dialog.close());
   const road=h("strong"),instruction=h("span"),turns=h("div.ac-turns"),climb=h("span");
   const chart=h("canvas",{width:680,height:92,"aria-label":"Elevation ahead"});
@@ -323,7 +338,7 @@ export function openCompanion(owner,current,metric=true){
   document.body.append(dialog);
   function offline(reason){
     clearTimeout(expiry);
-    data=null;id=null;waitingFor=0;pending=false;signature="";panel.hidden=true;waiting.hidden=false;
+    data=null;id=null;waitingFor=null;pending=false;signature="";panel.hidden=true;waiting.hidden=false;
     status.textContent=reason;status.classList.remove("online");
   }
   function paint(){
@@ -368,11 +383,13 @@ export function openCompanion(owner,current,metric=true){
   async function command(kind,pick){
     if(!data||stopped||!current()||Date.now()-last>5000)return;
     if(pending&&kind!=="pause")return;
-    const session=id,token=Symbol();
-    pending=token;waitingFor=0;feedback.textContent="Sending…";
+    const session=id,token=Symbol(),{edge,dir}=data;
+    pending=token;waitingFor=null;clearAt=0;feedback.textContent="Sending…";
     try{
-      const {seq}=await api("companion",{id,action:"command",kind,edge:data.edge,dir:data.dir,pick});
-      if(!stopped&&current()&&id===session&&token===pending){waitingFor=seq;feedback.textContent="Sent to Astra";}
+      const {seq}=await api("companion",{id,action:"command",kind,edge,dir,pick});
+      if(!stopped&&current()&&id===session&&token===pending){
+        waitingFor={seq,kind,edge,dir,pick};feedback.textContent="Sent to Astra";
+      }
     }catch(e){if(!stopped&&current()&&id===session&&token===pending)feedback.textContent=e.message;}
     finally{if(pending===token)pending=false;}
   }
@@ -388,10 +405,13 @@ export function openCompanion(owner,current,metric=true){
       const age=r.age+performance.now()-started;
       if(!r.data||!Number.isFinite(age)||age>=5000)offline("Waiting");
       else{
-        if(id!==r.id){feedback.textContent="";waitingFor=0;pending=false;}
-        if(waitingFor&&r.ack===waitingFor){feedback.textContent="Received by Astra";waitingFor=0;}
-        else if(waitingFor&&(r.expired>=waitingFor||r.ack>waitingFor)){
-          feedback.textContent="Command expired. Try again.";waitingFor=0;
+        if(id!==r.id){feedback.textContent="";waitingFor=null;pending=false;}
+        if(waitingFor&&r.ack===waitingFor.seq){
+          feedback.textContent=waitingFor.kind==="turn"?turnFeedback(waitingFor,r.data):"Received by Astra";
+          clearAt=Date.now()+4500;waitingFor=null;
+        }else if(waitingFor&&(r.expired>=waitingFor.seq||r.ack>waitingFor.seq)){
+          feedback.textContent=waitingFor.kind==="turn"?"Turn expired. Check your route.":"Command expired. Try again.";
+          waitingFor=null;
         }
         data=r.data;id=r.id;last=Date.now()-age;
         clearTimeout(expiry);expiry=setTimeout(()=>offline("Reconnecting"),5000-age);
@@ -414,6 +434,7 @@ export function openCompanion(owner,current,metric=true){
     else {clearTimeout(timer);wake?.release().catch(()=>{});wake=null;offline("Waiting");}
   }
   const countdown=setInterval(()=>{
+    if(clearAt&&Date.now()>=clearAt){feedback.textContent="";clearAt=0;}
     if(data?.cue&&!document.hidden)workout.tick(data.cue,Date.now()-last);
   },250);
   function end(){

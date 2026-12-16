@@ -78,9 +78,15 @@ export async function companion(D,owner,b,now=Date.now()){
   }
   if(b.action==="update"){
     const seq=number(b.ack??0,0,1e8,true);
+    // A queued turn belongs to the junction shown on the phone. If the
+    // rider has already crossed or reversed, expire it without an ack.
     const row=await query(`UPDATE fs_astra_display SET updated=?3,payload=?4,
       sent=CASE WHEN seq=?5 AND command IS NOT NULL THEN NULL ELSE sent END,
-      command=CASE WHEN seq=?5 OR sent<?6 THEN NULL ELSE command END
+      command=CASE WHEN seq=?5 OR sent<?6 THEN NULL
+        WHEN json_extract(command,'$.kind')='turn' AND (
+          json_extract(?4,'$.turns')<>1 OR json_extract(?4,'$.edge')<>json_extract(command,'$.edge')
+          OR json_extract(?4,'$.dir')<>json_extract(command,'$.dir')) THEN NULL
+        ELSE command END
       WHERE owner=?1 AND id=?2 RETURNING command,seq`,
       b.id,now,frame(b.data),seq,now-5000).first();
     if(!row)return {closed:true};

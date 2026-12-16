@@ -194,6 +194,14 @@ try{
     await mac.click("Start ride");
     await panel.locator(".online").waitFor();
     assert.match(await panel.locator(".ac-metrics").innerText(),/140 W/);
+    async function chooseTurn(){
+      const pick=panel.locator(".ac-turns button").last();
+      const road=await pick.innerText();
+      assert.equal(await pick.getAttribute("aria-pressed"),"false");
+      await pick.click();
+      await panel.locator(".ac-turns button:last-child[aria-pressed=true]").waitFor();
+      await panel.getByText("Turn set · "+road,{exact:true}).waitFor();
+    }
     if(intervals){
       const phoneCue=panel.locator(".ac-step"),rideCue=mac.dialog.locator(".ac-step");
       await phoneCue.getByText("263 W",{exact:true}).waitFor();
@@ -224,13 +232,15 @@ try{
         return {seconds:copy.ride.laps[0]?.secs,intensity:copy.scale};
       },alex);
       assert.deepEqual(saved,{seconds:12,intensity:105});
+      // Pick during recovery, while the original junction is still ahead.
+      await chooseTurn();
       await phoneCue.waitFor({state:"hidden"});
       await rideCue.waitFor({state:"hidden"});
       assert.equal(await mac.dialog.getByRole("button",{name:"Increase Intensity"}).count(),0);
-    }else assert(await panel.locator(".ac-step").isHidden());
-    const pick=panel.locator(".ac-turns button").last();
-    await pick.click();
-    await panel.locator(".ac-turns button:last-child[aria-pressed=true]").waitFor();
+    }else{
+      assert(await panel.locator(".ac-step").isHidden());
+      await chooseTurn();
+    }
     assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     if(process.env.ALPINE_SHOTS)await phone.p.screenshot({path:process.env.ALPINE_SHOTS+"/companion.png"});
     await panel.getByText("Overview",{exact:true}).click();

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {fixture} from "./fixtures/fitness-social.mjs";
 import {astra} from "../../../functions/_fit-social.js";
 import {intervalAt,quickIntervals,workoutGuide} from "../../../fitness/ride-recorder.js";
-import {rideScreen,workoutLine} from "../../../fitness/astra-club.js";
+import {rideScreen,shareScreen,turnFeedback,workoutLine} from "../../../fitness/astra-club.js";
 import {pedalStroke,spawn} from "../../../fitness/alpine-course.js";
 import {displayBudget,framePacer,frameQuality} from "../../../fitness/alpine-scene.js";
 
@@ -124,5 +124,68 @@ test("Changes of cadence and the last half-turn into a descent are independent o
     }
     // The last few degrees take this rider just past the half-turn.
     assert(Math.cos(coasting.angle)>.999999);
+  }
+});
+
+test("Companion expires turns after a junction, U-turn or loss of free steering",async t=>{
+  const {env,sql}=await fixture();t.after(()=>sql.close());
+  const call=(action,extra={})=>astra(env,"alex-internal",{op:"companion",action,...extra});
+  const data=rideScreen({...spawn("free"),seconds:4,metres:6},{},{turns:true,social:false,sim:false});
+  const turn={kind:"turn",edge:data.edge,dir:data.dir,pick:1};
+  for(const change of [{edge:0},{dir:-1},{turns:false}]){
+    const {id}=await call("open",{data});
+    const {seq}=await call("command",{id,...turn});
+    assert.equal((await call("update",{id,data:{...data,...change}})).command,null);
+    const status=await call("read");
+    assert.equal(status.expired,seq);
+    assert.notEqual(status.ack,seq);
+    // Expiry must immediately free the slot for another command.
+    await call("command",{id,kind:"lap"});
+    await call("close",{id});
+  }
+  const {id}=await call("open",{data});
+  const {seq}=await call("command",{id,...turn});
+  assert.deepEqual((await call("update",{id,data})).command,turn);
+  await call("update",{id,data:{...data,edge:8},ack:seq});
+  assert.equal((await call("read")).ack,seq);
+});
+
+test("A late acknowledgement from a previous client never promises the wrong turn",()=>{
+  const turn={edge:7,dir:1,pick:1};
+  assert.equal(turnFeedback(turn,{...turn,turns:true}),"Turn set · Orchard hills");
+  assert.equal(turnFeedback(turn,{...turn,turns:true,pick:0}),"Turn changed.");
+  assert.equal(turnFeedback(turn,{...turn,edge:8}),"On Orchard hills");
+  assert.equal(turnFeedback(turn,{...turn,edge:0}),"Junction passed.");
+  assert.equal(turnFeedback(turn,{...turn,dir:-1}),"Direction changed.");
+});
+
+test("Astra confirms a turn immediately, but never confirms a turn the rider already passed",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  for(const allowed of [true,false]){
+    const frames=[];
+    let pick=0;
+    const stop=shareScreen(async (op,q)=>{
+      if(q.action==="open")return {id:"ride"};
+      if(q.action==="update"){
+        frames.push([q.data.pick,q.ack]);
+        if(frames.length===1)return {seq:1,command:{kind:"turn",pick:2}};
+      }
+      return {};
+    },()=>true,()=>({pick}),cmd=>{
+      if(!allowed)return false;
+      pick=cmd.pick;
+    },()=>{});
+    await Promise.resolve();
+    t.mock.timers.tick(1150);
+    await Promise.resolve();
+    t.mock.timers.tick(1);
+    await Promise.resolve();
+    assert.deepEqual(frames,allowed?[[0,0],[2,1]]:[[0,0]]);
+    if(!allowed){
+      t.mock.timers.tick(1150);
+      await Promise.resolve();
+      assert.deepEqual(frames,[[0,0],[0,0]]);
+    }
+    stop();
   }
 });
