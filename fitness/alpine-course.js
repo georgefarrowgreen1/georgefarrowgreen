@@ -1230,14 +1230,25 @@ export function forecast(row,now){
 // A packet can land between recorder ticks. Earlier substeps may use the
 // previous sample of a still-visible rider, never a measurement from the
 // future. Do not keep anyone who disappeared from the latest response.
-export function riderTimeline(riders,previous=[]){
+export function riderTimeline(riders,previous=[],poses){
   const byId=new Map(previous.map(r=>[r.id,r]));
   const before=riders.map(r=>byId.get(r.id));
   return now=>{
     const result=[];
     for(let i=0;i<riders.length;i++){
       const row=riders[i].received<=now?riders[i]:before[i];
-      if(row&&row.received<=now&&now-row.received<12000)result.push(forecast(row,now));
+      if(!row||row.received>now)continue;
+      // Compare the acquisition time of each pose. A slow poll may arrive
+      // after a faster frame. Keep the roster, outfit and gestures from HTTP.
+      const history=poses?.get(row.id);
+      let latest=row;
+      if(history)for(let k=history.length-1;k>=0;k--){
+        const pose=history[k];
+        if(pose.received>now)continue;
+        if(pose.updated-pose.sampleMs>=row.updated-(row.sampleMs||0))latest={...row,...pose};
+        break;
+      }
+      if(now-latest.received<12000)result.push(forecast(latest,now));
     }
     return result;
   };

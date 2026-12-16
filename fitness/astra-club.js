@@ -16,6 +16,92 @@ export const astraAPI=owner=>async(op,params={})=>{
   if(!res.ok)throw Error(data.error||"Astra is offline.");
   return data;
 };
+// Only active riders can get a one-use ticket. Browser and native transports
+// share the same lifecycle. Older hosts and spectators keep HTTP snapshots.
+function rideTransport(){
+  if(typeof globalThis.astraRelay==="function")return globalThis.astraRelay;
+  if(typeof WebSocket==="function"&&["https://fitness.inflite.ai","https://inflite.ai","https://os.inflite.ai"].includes(globalThis.location?.origin))
+    return (_,token)=>new WebSocket("wss://fitness.inflite.ai/api/fitness/ride-stream",["astra-v1","a"+token]);
+}
+
+export function rideStream(owner,active,connect=rideTransport()){
+  if(!connect)return;
+  const poses=new Map();
+  let socket,retryAt=0,backoff=1600,seq=0,pending=0,sent=0,heard=0,offset,uplink=0;
+  function stop(failed){
+    const old=socket;
+    socket=null;
+    if(failed){
+      retryAt=performance.now()+backoff;
+      backoff=Math.min(backoff*2,30000);
+    }
+    try{old?.close();}catch{}
+  }
+  function receive(data){
+    if(typeof data!=="string"||data.length>512||!active())return stop(true);
+    const p=JSON.parse(data),now=performance.now();
+    if(p.ack!==undefined){
+      if(!pending||p.ack!==pending||!Number.isFinite(p.now))return;
+      const half=clamp((now-sent)/2,0,850);
+      offset=p.now+half-now;
+      uplink=Math.min(150,half);
+      heard=now;pending=0;backoff=1600;
+      return;
+    }
+    const history=poses.get(p.id);
+    if(!history||!Number.isInteger(p.updated)||p.updated<=(history.at(-1)?.updated??0)||
+       !Number.isInteger(p.edge)||!roads[p.edge]||!Number.isFinite(p.s)||p.s<0||p.s>roads[p.edge].length||
+       ![-1,1].includes(p.dir)||!Number.isFinite(p.speed)||p.speed<0||p.speed>35||
+       ![0,1,2,3].includes(p.pick)||!Number.isFinite(p.lane)||Math.abs(p.lane)>3.45||
+       typeof p.standing!=="boolean"||!Number.isInteger(p.sampleMs)||p.sampleMs<0||p.sampleMs>750)return;
+    const age=now+offset-p.updated;
+    if(age>2000||age< -1000)return;
+    // Keep enough per-rider history for the previous physics interval. A
+    // second friend's packet must not erase the first friend's previous pose.
+    const {edge,s,dir,speed,pick,lane,standing,sampleMs,updated}=p;
+    history.push({edge,s,dir,speed,pick,lane,standing,sampleMs,updated,received:now-Math.max(0,age)});
+    if(history.length>6)history.shift();
+  }
+  function roster(rows,ticket,epoch,half){
+    for(const id of poses.keys())if(!rows.some(r=>r.id===id))poses.delete(id);
+    for(const {id} of rows)if(!poses.has(id))poses.set(id,[]);
+    const now=performance.now();
+    if(!rows.length)return stop(false);
+    if(socket&&now-heard>3000)return stop(true);
+    if(socket||now<retryAt||typeof ticket!=="string"||!/^[0-9a-f]{96}$/.test(ticket))return;
+    try{
+      const ws=socket=connect(owner,ticket);
+      heard=now;offset=epoch;uplink=half;pending=0;
+      ws.onopen=()=>{
+        if(socket===ws&&(!active()||ws.protocol!=="astra-v1"))stop(true);
+      };
+      ws.onmessage=event=>{
+        if(socket!==ws)return;
+        try{receive(event.data);}catch{stop(true);}
+      };
+      ws.onerror=ws.onclose=()=>{if(socket===ws)stop(true);};
+    }catch{stop(true);}
+  }
+  return {
+    poses,roster,
+    get request(){return socket?2:performance.now()>=retryAt?1:undefined;},
+    close(){stop(false);poses.clear();},
+    tick(st,time){
+      if(!socket)return;
+      const now=performance.now();
+      if(!active()||now-heard>3000)return stop(true);
+      // Drop intermediate updates under backpressure. Never queue ride data
+      // for replay after reconnect, or publish the between-frame preview.
+      if(socket.readyState!==1||pending||socket.bufferedAmount)return;
+      const sampleMs=Math.round(clamp(now-time,0,600)+uplink);
+      const {edge,s,dir,speed,lane}=st;
+      pending=++seq;sent=now;
+      try{socket.send(JSON.stringify({seq,edge,s,dir,speed,pick:fork(st).choice,lane,standing:st.stand>=.5,sampleMs}));}
+      catch{stop(true);}
+    }
+  };
+}
+
 const button=(label,onclick)=>h("button",{type:"button",onclick},label);
 const field=(name,node)=>h("label.rr-field",{},h("span",{},name),node);
 const options=items=>h("select",{},items.map(([value,label])=>h("option",{value},label)));

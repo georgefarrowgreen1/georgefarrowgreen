@@ -103,8 +103,10 @@ test('One roof: the CSP matches PAGE_HEADERS and allows only the apps’ explici
   if (mail.length && !usesLocalMailFixture) mail.push('http://email.ifl.test:8788');
   // The companion hub can precede this app's release: only the exact pricing-stream host, when present.
   const markets = dir('connect-src').includes('wss://streamer.finance.yahoo.com') ? ['wss://streamer.finance.yahoo.com'] : [];
-  assert.deepEqual(dir('connect-src'), ["'self'", ...markets, ...mail, ...list('CONNECT').filter((o) => !/cloudflareinsights/.test(o))]);
-  assert.equal((csp.match(/wss:/g) || []).length, markets.length, 'no other WebSocket origin');
+  const relay = 'wss://fitness.inflite.ai/api/fitness/ride-stream';
+  const astra = dir('connect-src').includes(relay) ? [relay] : [];
+  assert.deepEqual(dir('connect-src'), ["'self'", ...markets, ...astra, ...mail, ...list('CONNECT').filter((o) => !/cloudflareinsights/.test(o))]);
+  assert.equal((csp.match(/wss?:/g) || []).length, markets.length + astra.length, 'no other WebSocket endpoint');
   assert.deepEqual(dir('img-src'), ["'self'", 'data:', 'blob:', ...list('IMAGES')]);
   assert.deepEqual(dir('frame-src'), ["'self'", ...mail], 'frame-src: this site and Mail’s Worker alone');
   assert.equal((csp.match(/https:/g) || []).length, list('CONNECT').length - 1 + list('IMAGES').length + (mail.length ? 2 : 0), 'no other site');

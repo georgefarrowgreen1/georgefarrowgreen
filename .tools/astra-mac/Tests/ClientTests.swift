@@ -131,6 +131,20 @@ import simd
     let owner = "fixture", json = "{\"op\":\"companion\",\"action\":\"read\"}"
     let presence = try InFlite.request(path:"/api/fitness/ride-world",method:"POST",owner:owner,body:json)
     precondition(presence.timeoutInterval == 6)
+    let grant = String(repeating: "0123456789abcdef", count: 6)
+    precondition(RideRelay.endpoint.absoluteString == "wss://fitness.inflite.ai/api/fitness/ride-stream")
+    precondition(RideRelay.protocols(grant) == ["astra-v1", "a" + grant])
+    for invalid in ["", String(grant.dropFirst()), grant + "0", grant.uppercased(), grant + "\n"] {
+      precondition(RideRelay.protocols(invalid) == nil)
+    }
+    let relayConfig = RideRelay.configuration()
+    precondition(relayConfig.httpCookieStorage == nil && !relayConfig.httpShouldSetCookies)
+    precondition(relayConfig.urlCache == nil && relayConfig.urlCredentialStorage == nil)
+    precondition(relayConfig.httpAdditionalHeaders?["Origin"] as? String == "https://fitness.inflite.ai")
+    let relay = RideRelay()
+    precondition(!relay.start("bad", token: grant) { _ in false })
+    let disconnected = await relay.write(String(repeating: "a", count: 32), text:"{}")
+    precondition(!disconnected)
     let r = try InFlite.request(path:"/api/fitness/astra",method:"POST",owner:owner,body:json)
     precondition(r.timeoutInterval == 30)
     precondition(r.url?.absoluteString == "https://fitness.inflite.ai/api/fitness/astra")
@@ -138,7 +152,7 @@ import simd
     precondition(r.value(forHTTPHeaderField:"Origin") == "https://fitness.inflite.ai")
     precondition(r.httpBody == Data(json.utf8))
     precondition(InFlite.permitted("/api/fitness/acts/ride-1_5",method:"GET"))
-    for path in ["/api/fitness/me","/api/account/me","/api/fitness/acts/../me",
+    for path in ["/api/fitness/me","/api/account/me","/api/fitness/acts/../me","/api/fitness/ride-stream",
       "/api/fitness/astra?x","https://example.com/api/fitness/astra","/api/fitness/acts/a/extra"] {
       for method in ["GET","POST"] { precondition(!InFlite.permitted(path,method:method)) }
     }

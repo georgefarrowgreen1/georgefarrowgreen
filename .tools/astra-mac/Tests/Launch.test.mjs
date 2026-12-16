@@ -2,7 +2,85 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {openDestination,passport} from "../Web/launch.js";
 import {installMetal,metalPacket} from "../Web/metal.js";
+import {installRelay} from "../Web/relay.js";
 import {spawn,travel,installCourse,roads,IMPORTED} from "../../../fitness/alpine-course.js";
+
+test("The Mac ride stream is owner-bound and will not queue poses, pass oversized frames or revive a closed ride",async()=>{
+  const calls=[],events=[],host={},token="0123456789abcdef".repeat(6);
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  let owner="alex",release;
+  const stop=installRelay(async(action,args)=>{
+    assert.equal(action,"relay");
+    calls.push(args);
+    if(args.op==="send")return new Promise(resolve=>{release=resolve;});
+    return true;
+  },id=>id===owner,host);
+  assert.throws(()=>host.astraRelay("maya",token));
+  assert.throws(()=>host.astraRelay("alex",token.toUpperCase()));
+  assert.equal(calls.length,0);
+  const open=()=>{
+    const socket=host.astraRelay(owner,token),start=calls.at(-1);
+    assert.deepEqual(start,{op:"open",id:start.id,owner,token});
+    assert.match(start.id,/^[0-9a-f]{32}$/);
+    const emit=(type,data)=>host.astraRelayEvent({id:start.id,type,data});
+    socket.onopen=()=>events.push("open");
+    socket.onerror=()=>events.push("error");
+    socket.onclose=()=>events.push("close");
+    socket.onmessage=({data})=>events.push(data);
+    assert.equal(socket.readyState,0);
+    assert.throws(()=>socket.send("early"));
+    assert.equal(emit("open"),true);
+    assert.equal(socket.protocol,"astra-v1");
+    assert.equal(socket.readyState,1);
+    return {socket,emit};
+  };
+  const a=open();
+  assert.throws(()=>a.socket.send("é".repeat(129)));
+  a.socket.send("é".repeat(128));
+  a.socket.send("skip");
+  assert.equal(a.socket.bufferedAmount,256);
+  assert.equal(calls.length,2);
+  assert.equal("token" in calls[1],false);
+  release(true);await tick();
+  assert.equal(a.socket.bufferedAmount,0);
+  a.socket.send("next");
+  a.emit("message","pose");
+  a.socket.close();
+  assert.equal(a.socket.readyState,2);
+  const b=open();
+  release(false);await tick();
+  assert.equal(a.socket.readyState,3);
+  assert.equal(a.emit("message","late"),false);
+  assert.equal(b.emit("message","é".repeat(256)),true);
+  assert.equal(b.emit("message","é".repeat(257)),false);
+  await tick();
+  assert.deepEqual(events,["open","pose","open","close","é".repeat(256),"error","close"]);
+  const c=open();
+  owner="maya";
+  assert.equal(c.emit("message","previous rider"),false);
+  await tick();
+  const d=open();
+  stop();stop();await tick();
+  assert.equal(d.emit("message","asleep"),false);
+  assert.deepEqual(events.slice(-4),["open","close","open","close"]);
+});
+
+test("Mac stream reports rejected handshakes and ignores old grants resolving after sleep",async()=>{
+  const target={},grants=[],events=[];
+  const stop=installRelay(async(_,args)=>args.op==="open"?
+    new Promise(resolve=>grants.push(resolve)):true,()=>true,target);
+  const first=target.astraRelay("test","a".repeat(96));
+  first.onclose=()=>events.push("stopped");
+  stop();
+  const second=target.astraRelay("test","b".repeat(96));
+  second.onerror=()=>events.push("rejected");
+  second.onclose=()=>events.push("closed");
+  grants[0](true);
+  grants[1](false);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(events,["stopped","rejected","closed"]);
+  assert.equal(second.readyState,3);
+});
 
 test("Astra home opens only requested ride sections, preserving recovery and offline privacy",()=>{
   const called=[];

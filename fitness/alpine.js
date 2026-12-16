@@ -2,7 +2,7 @@
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,
   summits,summitCourse,climbPacing,climbLabel,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
 import {director,highlights,clipWriter} from "./astra-tv.js";
-import {wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,
+import {rideStream,wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,
   astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
 import {alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
@@ -51,8 +51,9 @@ function styles(){
 }
 
 // All presence data stays in memory. The server resolves identity from the session.
-export function liveGroup(owner,active,position,change,{course,watch=false,room,meet,sampledAt}={}) {
+export function liveGroup(owner,active,position,change,{course,watch=false,room,meet,sampledAt,connect}={}) {
   let session="",closed=false,timer,backoff=2000,lastAck=-Infinity,epoch,uplink=0;
+  const stream=position?rideStream(owner,()=>!closed&&active(),connect):null;
   let riders=[],timeline,message="Connecting…";
   async function send(op,data) {
     const res=await fetch("/api/fitness/ride-world",{method:"POST",credentials:"same-origin",
@@ -71,11 +72,11 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
       const st=position();
       await send("move",{session:id,edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,course}).catch(()=>{});
     }
-    send("leave",{session:id}).catch(()=>{});
+    send("leave",{session:id,course,relay:stream?2:undefined}).catch(()=>{});
   };
   function close(){
     if(closed)return;
-    closed=true;clearTimeout(timer);leave(session);session="";riders=[];timeline=null;
+    closed=true;stream?.close();clearTimeout(timer);leave(session);session="";riders=[];timeline=null;
   }
   async function sync(){
     if(closed || !active())return close();
@@ -89,7 +90,7 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
     const sampleMs=Number.isFinite(tick)?Math.round(clamp(now-tick,0,600)+uplink):undefined;
     try{
       const packet=await send(st?session?"move":"join":watch?"watch":"list",st?
-        {edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,session,course,sampleMs,
+        {edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,session,course,sampleMs,relay:stream?.request,
           kit:st.outfit,style:st.style,lane:st.lane,standing:st.stand>=.5,gesture,meet:meet?.(),
           broadcast:st.broadcast||undefined,scene:st.broadcast?st.scene:undefined}:{course});
       if(closed || !active()){leave(packet.session);return close();}
@@ -100,7 +101,8 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
       if(Number.isFinite(packet.now))epoch=packet.now-(now+clock)/2;
       const rows=packet.riders.filter(r=>roads[r.edge] && r.s<=roads[r.edge].length);
       const next=packetRiders(rows,riders,packet.now,clock,clock-now);
-      timeline=riderTimeline(next,riders);
+      stream?.roster(next,packet.relay,epoch,clamp((clock-now)/2,0,150));
+      timeline=riderTimeline(next,riders,stream?.poses);
       riders=next;
       message=riders.length?"":room?"No other event riders nearby":"No friends riding yet";
       // Space active requests by start time, with no overlap or backlog.
@@ -121,7 +123,7 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
     timer=setTimeout(sync,backoff);
   }
   sync();
-  return {close,utc:()=>epoch==null?Date.now():epoch+performance.now(),get session(){return session;},get publishing(){return !!session&&performance.now()-lastAck<12000;},get message(){return message;},all(now=performance.now()){
+  return {close,tick(){stream?.tick(position(),sampledAt?.()??performance.now());},utc:()=>epoch==null?Date.now():epoch+performance.now(),get session(){return session;},get publishing(){return !!session&&performance.now()-lastAck<12000;},get message(){return message;},all(now=performance.now()){
     return timeline?.(now)||[];
   }};
 }
@@ -1455,6 +1457,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(mode==="twin")stepTwin(peers[0],riderAtStart,dt,state.conditions,state.attempt.length);
     else if(riderAtStart)raceStep(peers,state,dt,state.conditions,state.attempt.length,riderAtStart);
     if(state.broadcast)broadcastState();
+    group?.tick();
     sample();
     rollout+=dt;
     if(mode==="pace"){

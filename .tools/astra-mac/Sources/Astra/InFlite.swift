@@ -38,6 +38,103 @@ private final class DirectOnly: NSObject, URLSessionTaskDelegate {
   }
 }
 
+// The signed presence request grants one connection to one fixed destination.
+// Never put the grant in a URL, attach account cookies, or follow redirects.
+@MainActor
+final class RideRelay: NSObject, URLSessionWebSocketDelegate {
+  static let endpoint = URL(string: "wss://fitness.inflite.ai/api/fitness/ride-stream")!
+  static func protocols(_ token: String) -> [String]? {
+    guard token.utf8.count == 96, token.wholeMatch(of: #/[0-9a-f]{96}/#) != nil else { return nil }
+    return ["astra-v1", "a" + token]
+  }
+  static func configuration() -> URLSessionConfiguration {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpAdditionalHeaders = ["Origin": InFlite.origin]
+    config.httpShouldSetCookies = false
+    config.httpCookieStorage = nil
+    config.urlCredentialStorage = nil
+    config.urlCache = nil
+    return config
+  }
+  private var session: URLSession?
+  private var socket: URLSessionWebSocketTask?
+  private var id: String?
+  private var deliver: (@MainActor ([String: String]) async -> Bool)?
+  private var opened = false
+  private var writing = false
+
+  func start(_ id: String, token: String, deliver: @escaping @MainActor ([String: String]) async -> Bool) -> Bool {
+    guard socket == nil, id.wholeMatch(of: #/[0-9a-f]{32}/#) != nil,
+      let protocols = Self.protocols(token) else { return false }
+    let connection = URLSession(configuration: Self.configuration(), delegate: self, delegateQueue: nil)
+    let task = connection.webSocketTask(with: Self.endpoint, protocols: protocols)
+    task.maximumMessageSize = 512
+    self.id = id
+    self.deliver = deliver
+    session = connection
+    socket = task
+    task.resume()
+    return true
+  }
+  func stop(_ requested: String? = nil) {
+    guard let id, requested == nil || requested == id else { return }
+    self.id = nil
+    opened = false
+    writing = false
+    socket?.cancel(with: .goingAway, reason: nil)
+    socket = nil
+    session?.invalidateAndCancel()
+    session = nil
+    if requested == nil, let deliver {
+      Task { _ = await deliver(["id":id, "type":"close"]) }
+    }
+    deliver = nil
+  }
+  func write(_ id: String, text: String) async -> Bool {
+    guard id == self.id, let task = socket, opened, !writing, (1...256).contains(text.utf8.count) else { return false }
+    writing = true
+    do {
+      try await task.send(.string(text))
+      guard task === socket else { return false }
+      writing = false
+      return true
+    } catch {
+      if task === socket { stop() }
+      return false
+    }
+  }
+  nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void) {
+    completionHandler(nil)
+  }
+  nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    Task { @MainActor in if task === self.socket { self.stop() } }
+  }
+  nonisolated func urlSession(_ session: URLSession, webSocketTask task: URLSessionWebSocketTask,
+    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+    Task { @MainActor in if task === self.socket { self.stop() } }
+  }
+  nonisolated func urlSession(_ session: URLSession, webSocketTask task: URLSessionWebSocketTask,
+    didOpenWithProtocol selected: String?) {
+    Task { @MainActor in await self.receive(task, selected: selected) }
+  }
+  private func receive(_ task: URLSessionWebSocketTask, selected: String?) async {
+    guard task === socket, let id, let deliver else { return }
+    defer { if task === socket { stop() } }
+    guard selected == "astra-v1" else { return }
+    opened = true
+    guard await deliver(["id":id, "type":"open"]) else { return }
+    // Await the WebKit consumer for each packet. Never enqueue a backlog
+    // behind a stalled render thread or forward data to a replacement ride.
+    while task === socket {
+      guard let message = try? await task.receive(), task === socket,
+        case .string(let text) = message, (1...512).contains(text.utf8.count),
+        await deliver(["id":id, "type":"message", "data":text]) else { return }
+    }
+  }
+}
+
 // Account, activity sync, multiplayer and Companion use the same native client.
 // Only the exact ride endpoints are accepted. Neither the world nor a patch
 // gets a session cookie, an arbitrary network proxy or an account browser.

@@ -1,5 +1,6 @@
 import {openDestination,passport} from "./launch.js";
 import {installMetal} from "./metal.js";
+import {installRelay} from "./relay.js";
 import {openRecorder} from "../../../fitness/ride-recorder.js";
 import * as world from "../../../fitness/alpine.js";
 import {fitFromActivity,readAny} from "../../../fitness/formats.js";
@@ -14,7 +15,7 @@ const encode=bytes=>new Promise((resolve,reject)=>{
   reader.onerror=reject;reader.readAsDataURL(new Blob([bytes]));
 });
 const plain=window.fetch.bind(window);
-let account,active=false,recorder,copy,fanBridge=false;
+let account,active=false,recorder,copy,stopRelay,fanBridge=false;
 installMetal(native,()=>active);
 const bluetooth=attachBluetooth(params=>native("bluetooth",{params}));
 const storage={
@@ -101,7 +102,7 @@ window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors
         if(!offline&&!meta.pending)meta.synced=true;
         return {done:[meta]};
       },
-      done:()=>{active=false;recorder=null;window.astraMetalStop?.();native("home").catch(()=>{});refreshPassport();},open:entry=>toast(entry.pending?"Saved on this Mac · Waiting to sync.":entry.synced?"Ride saved to Fitness.":"FIT saved on this Mac.")
+      done:()=>{stopRelay?.();active=false;recorder=null;window.astraMetalStop?.();native("home").catch(()=>{});refreshPassport();},open:entry=>toast(entry.pending?"Saved on this Mac · Waiting to sync.":entry.synced?"Ride saved to Fitness.":"FIT saved on this Mac.")
     });
     recorder=handle;
     if(!handle)active=false;
@@ -113,6 +114,7 @@ window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors
 window.astraExportPending=()=>copy?.();
 window.astraSignedIn=async me=>{
   if(active)throw Error("Finish your ride first.");
+  stopRelay?.();
   copy=null;
   if(!me.id){account=null;return;}
   const fit=await storage.get(["rider",me.id]).catch(()=>null);
@@ -121,12 +123,13 @@ window.astraSignedIn=async me=>{
   if(profile.set)for(const key of ["heightCm","weight","ftp"])if(!profile.set.includes(key))delete profile[key];
   me.data.profile={...profile,...fit};account=me;flush();refreshPassport();
 };
-window.astraSleep=()=>recorder?.suspend();
+window.astraSleep=()=>{stopRelay?.();return recorder?.suspend();};
 window.astraIdle=()=>!active;
 window.astraTelemetry=values=>native("telemetry",{values}).catch(()=>{});
 window.astraDisplayChanged=descriptor=>{window.astraCurrentDisplay=descriptor;};
 window.astraScreens=()=>native("screens");
 native("ready").then(me=>{
   fanBridge=me.fanBridge===true;
+  if(me.rideRelay===true)stopRelay=installRelay(native,owner=>active&&!!account&&account.id===owner&&!account.offline);
   if(me.display)window.astraDisplayChanged(me.display);
 }).catch(e=>toast(e.message));
