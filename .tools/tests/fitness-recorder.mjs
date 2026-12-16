@@ -117,8 +117,20 @@ async function exercise(engine, hub, width, theme) {
     await modal.waitFor();
   };
   const shot=async part=>{
+    if(terrain)await p.waitForFunction(()=>!document.getElementById("as-Devices")?.getAnimations().length);
     if (process.env.RECORDER_SHOTS) await p.screenshot({path:process.env.RECORDER_SHOTS+"/"+name+"-"+part+".png"});
     assert(await modal.evaluate(el=>[el,...el.querySelectorAll(".rr-body,.rr-foot,.rr-panel,.rr-grid")].every(n=>n.scrollWidth<=n.clientWidth+1)));
+  };
+  const checkDevices=async()=>{
+    const rows=modal.locator(".as-devices [data-sensor]");
+    assert(await rows.evaluateAll(list=>list.length===4&&list.every((row,i)=>{
+      const box=row.getBoundingClientRect(),title=row.querySelector("span").getBoundingClientRect();
+      const action=row.querySelector("button,b").getBoundingClientRect();
+      const button=(row.querySelector("button")||row).getBoundingClientRect();
+      return button.width>=44&&button.height>=44&&row.scrollWidth<=row.clientWidth+1&&
+        title.left-box.left>=10&&action.left-title.right>=6&&box.right-action.right>=10&&
+        (!i||box.top-list[i-1].getBoundingClientRect().bottom>=7);
+    })),"Inset device labels, separate controls and full-size touch targets at "+p.viewportSize().width);
   };
   try {
     if(hub){
@@ -148,6 +160,20 @@ async function exercise(engine, hub, width, theme) {
         await modal.locator(".rr-alpine").click();
         await modal.locator(".al-options").waitFor();
         await click("Devices");
+        const meter=modal.locator('[data-sensor="power"]');
+        await meter.locator("span").click();
+        await meter.getByRole("button",{name:"Disconnect Power meter"}).waitFor();
+        await checkDevices();
+        const original=p.viewportSize();
+        await p.setViewportSize(hub?{width:844,height:390}:{width:320,height:568});
+        await p.evaluate(()=>window.trainer.name="SmartTrainerWithAnUnbrokenBluetoothName123456789");
+        const trainerName=modal.locator('[data-sensor="trainer"]');
+        await trainerName.getByText(/SmartTrainerWith/).waitFor();
+        await checkDevices();
+        await p.evaluate(()=>window.trainer.name="Simulated sensor");
+        await trainerName.getByText(/Simulated sensor/).waitFor();
+        await p.setViewportSize(original);
+        await shot("devices");
         const mode=modal.getByRole("combobox",{name:"Trainer control"});
         assert.equal(await mode.locator('option[value="terrain"]').count(),0,"Intervals keep their targets");
         await click("Ride");
@@ -204,6 +230,7 @@ async function exercise(engine, hub, width, theme) {
         await click("Devices");
         const trainer=modal.locator('[data-sensor="trainer"]');
         await trainer.getByText(/s since data/).waitFor();
+        await checkDevices();
         await shot("trainer-stale");
         const stopped=await p.evaluate(()=>{
           window.setTrainerData([68,0,0,0,0,0,0,0]);
@@ -214,6 +241,9 @@ async function exercise(engine, hub, width, theme) {
         await modal.getByText("231",{exact:true}).waitFor();
         await click("Pause");
         assert.equal(await p.evaluate(()=>window.commands.length),stopped,"Resume leaves resistance off after data loss");
+        await click("Devices");
+        await trainer.getByRole("button",{name:"Disconnect Smart trainer"}).click();
+        await trainer.getByText("Pair",{exact:true}).waitFor();
         assert.deepEqual(errors,[]);
         console.log("PASS",name,"FTMS simulation and pauses, data loss to stop",Math.round(delay),"ms");
         return;

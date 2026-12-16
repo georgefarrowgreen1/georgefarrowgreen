@@ -41,6 +41,7 @@ try{
         if(params.service===0x1826){
           const id="trainer",notify=(uuid,bytes)=>window.astraPeripheral({id,uuid,bytes});
           if(params.action==="pair")return {id,name:"Test trainer"};
+          if(params.action==="diagnostics")return {rssi:-56,model:"Test bike",services:["1826"]};
           if(params.action==="read"&&params.uuid===0x2acc)return [0,0,0,0,8,32,0,0];
           if(params.action==="read"&&params.uuid===0x2ad8)return [30,0,232,3,1,0];
           if(params.action==="notify"&&params.uuid===0x2ada)window.machineStatus=bytes=>notify(0x2ada,bytes);
@@ -279,6 +280,11 @@ try{
   assert(await control.evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight));
   await button("Devices").click();
   await trainer.getByText("Disconnect").waitFor();
+  await trainer.getByText(/Test trainer · Live/).waitFor();
+  await trainer.getByText("Smart trainer details").click();
+  await trainer.getByText(/Test bike · BLE 1826/).waitFor();
+  assert(await trainer.getByRole("button",{name:"Disconnect Smart trainer"}).isVisible());
+  await trainer.getByText("Smart trainer details").click();
   await p.waitForFunction(()=>JSON.parse(window.observed.store["ride-in-progress"]||"null")?.ride?.s.t.length>1);
   const poses=await p.evaluate(()=>JSON.parse(window.observed.store["ride-in-progress"]).ride.replay.map(row=>row[9]));
   assert(poses.includes(true)&&poses.at(-1)===false);

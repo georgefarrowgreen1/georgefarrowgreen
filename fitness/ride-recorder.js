@@ -4,6 +4,7 @@ import { flatten, WORKOUTS } from "./workouts.js";
 
 const clamp = (x,min,max) => Math.min(max,Math.max(min,x));
 const sensorNames = { heart:"Heart rate", power:"Power meter", cadence:"Speed & cadence", trainer:"Smart trainer" };
+const sensorIcons = { heart:"heart", power:"bolt", cadence:"gauge", trainer:"ride" };
 const services = { heart:[0x180d,0x2a37], power:[0x1818,0x2a63], cadence:[0x1816,0x2a5b], trainer:[0x1826,0x2ad2] };
 
 // Bluetooth SIG Heart Rate, Cycling Power, Cycling Speed and Cadence, and
@@ -867,7 +868,10 @@ async function startRecorder(opts) {
         item.device.diagnostics().then(info=>item.info=info).catch(()=>{});
       }
       const info=item.info||{};
-      const data=[item.device.name||"Connected",item.received==null?"Awaiting data":age<3?"Live":age+" s since data"];
+      const signal=item.received==null?"waiting":age<3?"live":"stale";
+      const state=signal==="waiting"?"Awaiting data":signal==="live"?"Live":age+" s since data";
+      const name=item.device.name||"Connected";
+      const data=[world&&signal!=="live"?name+" ("+state+")":name+" · "+state];
       if(opts.mac){
         for(const [field,unit] of [["hr"," bpm"],["pwr"," W"],["cad"," rpm"],["spd"," km/h"]]){
           const v=item.values[field];
@@ -879,7 +883,9 @@ async function startRecorder(opts) {
         if(detail)detail.textContent=[info.manufacturer,info.model,info.firmware&&"Firmware "+info.firmware,
           info.services?.length&&"BLE "+info.services.join(" / ")].filter(Boolean).join(" · ")||"Reading device details…";
       }
-      line.textContent=data.join(" · ");
+      if(line.dataset.signal!==signal)line.dataset.signal=signal;
+      const text=data.join(" · ");
+      if(line.textContent!==text)line.textContent=text;
     }
   }
   function persistSensors(){
@@ -954,6 +960,7 @@ async function startRecorder(opts) {
   }
   function devices() {
     const section=h("section.rr-panel",{},h("h3",{},world&&icon("wave"),opts.mac?"Mac Bluetooth":"Sensors"));
+    if(world)section.classList.add("as-devices");
     if (!sensors.bluetooth?.requestDevice) {
       section.append(h("p",{text:opts.mac?"The Astra Bluetooth connection is unavailable. Reopen Astra and check Bluetooth access in System Settings.":world?
         "Pair sensors in Astra on Mac or Chrome on desktop or Android. You can ride here with simulated power.":"Bluetooth pairing needs a compatible browser, such as Chrome on Android or desktop. You can still record here."}));
@@ -961,13 +968,20 @@ async function startRecorder(opts) {
     }
     for (const kind of indoor?["trainer","power","heart","cadence"]:["power","heart","cadence"]) {
       const item=sensors.devices.get(kind);
-      const btn=button([h("span",{},sensorNames[kind],item && h("small",{text:item.device.name||"Connected"})),
-        h("b",{text:item?"Disconnect":sensors.pending.has(kind)?"Pairing…":"Pair"})],()=>pair(kind),".rr-sensor");
+      const label=h("span",{},sensorNames[kind],item && h("small",{text:item.device.name||"Connected"}));
+      const glyph=world&&icon(sensorIcons[kind],21);
+      const action=item?"Disconnect":sensors.pending.has(kind)?"Pairing…":"Pair";
+      // The whole empty slot can pair a device. Once connected, only the
+      // explicit button can disconnect it while checking the readings.
+      const separate=world&&item;
+      const btn=button(separate?action:[glyph,label,h("b",{},action)],()=>pair(kind),separate?".as-disconnect":".rr-sensor");
+      const row=separate?h("div.rr-sensor",{},glyph,label,btn):btn;
+      if(separate)btn.setAttribute("aria-label",action+" "+sensorNames[kind]);
       btn.disabled=!!sensors.pending.size;
-      btn.dataset.sensor=kind;
-      section.append(btn);
+      row.dataset.sensor=kind;
+      section.append(row);
       if(opts.mac&&item){
-        section.append(h("details",{},h("summary",{},sensorNames[kind]+" details"),
+        (separate?row:section).append(h("details",{},h("summary",{},sensorNames[kind]+" details"),
           h("small",{"data-radio":kind},"Reading device details…")));
         if(item.zero)section.append(button("Zero power meter",async()=>{
           if(sensors.pending.size||trainer()?.calibrating||!live()||!confirm("Take your feet off the pedals and follow your meter’s zeroing position. Start now?"))return;
@@ -1004,12 +1018,15 @@ async function startRecorder(opts) {
         draw();
       });
       section.append(calibrate);
-    }else if(t) section.append(h("small",{},"Spin-down unavailable. Use the trainer’s own app if needed."));
+    }
+    const spinHelp=t&&!t.spin&&h("small",{},"Spin-down unavailable. Use the trainer’s own app if needed.");
+    if(!world&&spinHelp)section.append(spinHelp);
     if (sensors.devices.has("cadence") || sensors.devices.has("power")) {
       section.append(h("details",{},h("summary",{},"Wheel size"),
         numberField("Circumference (mm)",wheelMM,500,3000,n=>wheelMM=n)));
     }
-    section.append(h("small",{text:"ANT+ sensors need a compatible Bluetooth bridge."}));
+    const bridgeHelp=h("small",{text:"ANT+ sensors need a compatible Bluetooth bridge."});
+    section.append(world?h("details",{},h("summary",{},"Sensor help"),spinHelp,bridgeHelp):bridgeHelp);
     return section;
   }
   function numberField(title,value,min,max,change,step=1) {

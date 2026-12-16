@@ -1011,6 +1011,10 @@ try{
     await a.dialog.getByText("Sand",{exact:true}).waitFor();
     const atlas=a.dialog.locator(".al-atlas canvas");
     await atlas.scrollIntoViewIfNeeded();
+    assert(await a.dialog.locator(".al-atlas .al-map-tools button").evaluateAll(keys=>keys.length===3&&keys.every(key=>{
+      const box=key.getBoundingClientRect();
+      return box.width>=44&&box.height>=44;
+    })),"Full-size map controls in setup");
     await a.shot("atlas");
     await a.click("Locate");
     await a.click("Zoom in");
@@ -1048,6 +1052,13 @@ try{
     assert.match(await a.dialog.locator(".al-heading").innerText(),/Next · Orchard hills/);
     await a.shot("phone");
     await b.choose("Ride with","friends");
+    const friend=b.dialog.locator(".al-list .rr-sensor").first();
+    await friend.waitFor();
+    assert(await friend.evaluate(row=>{
+      const box=row.getBoundingClientRect();
+      return row.querySelector("span").getBoundingClientRect().left-box.left>=10&&
+        box.right-row.querySelector("b").getBoundingClientRect().right>=10&&box.height>=44;
+    }),"Keep rider names and actions clear of the row corners");
     await b.dialog.getByText("Ride together").click();
     await b.click("Start ride");
     await b.dialog.locator(".al-crowd").getByText("Maya Ellis").waitFor();
