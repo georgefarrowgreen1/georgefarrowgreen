@@ -57,7 +57,7 @@ export function upload(meta, name, bytes, owner) {
   return call("acts", { method: "POST", form, owner, wait: 120000 });
 }
 // an activity's file, as it was before it was gzipped (one kept before that, as it is)
-export const fileOf = async (id) => gunzip(await call(`acts/${encodeURIComponent(id)}`, { raw: true, wait: 60000 }));
+export const fileOf = async (id, owner) => gunzip(await call(`acts/${encodeURIComponent(id)}`, { raw: true, wait: 60000, owner }));
 // its file again, made smaller here (written as FIT, gzipped) → { kept, size }
 export function replaceFile(id, meta, name, bytes) {
   const form = new FormData();

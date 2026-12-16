@@ -209,8 +209,8 @@ test('Fitness Settings, driven: its pages open at [data-page], each control save
   assert.match(astra.querySelector('.fx-mac-spec').textContent, /Intel and Apple silicon/);
   assert.equal(astra.querySelector('.fx-open-companion').textContent, 'Open Companion');
   const installer = astra.querySelector('a[download]');
-  assert.equal(installer.getAttribute('download'), 'Astra-6.1.1-universal.dmg');
-  assert.equal(installer.getAttribute('href'), 'https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v6.1.1-beta.1/Astra-6.1.1-universal.dmg');
+  assert.equal(installer.getAttribute('download'), 'Astra-6.1.2-universal.dmg');
+  assert.equal(installer.getAttribute('href'), 'https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v6.1.2-beta.1/Astra-6.1.2-universal.dmg');
   assert.equal(patches.length, 0);
   h.pop();
   // Units and Maps

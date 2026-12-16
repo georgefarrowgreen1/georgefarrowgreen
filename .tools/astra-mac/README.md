@@ -1,4 +1,4 @@
-# Astra for Mac · 6.1.1 beta
+# Astra for Mac · 6.1.2 beta
 
 This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,7 +7,7 @@ This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. Th
 1. Install Xcode 15.3 or newer and select its command-line tools. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-6.1.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
+4. The output is `dist/Astra-6.1.2-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
 
 ## First ride
 

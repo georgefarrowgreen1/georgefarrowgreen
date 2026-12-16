@@ -1256,9 +1256,13 @@ const idb = (() => {
   }));
   const run = async (mode, fn) => {
     const db = await open();
-    return new Promise((res, rej) => { const t = db.transaction("files", mode), q = fn(t.objectStore("files")); t.oncomplete = () => res(q.result); t.onerror = () => rej(t.error); });
+    return new Promise((res, rej) => { const t = db.transaction("files", mode), q = fn(t.objectStore("files")); t.oncomplete = () => res(q.result); t.onabort = t.onerror = () => rej(t.error || new Error("Fitness storage closed.")); });
   };
-  return { get: (k) => run("readonly", (s) => s.get(k)), put: (k, v) => run("readwrite", (s) => s.put(v, k)), del: (k) => run("readwrite", (s) => s.delete(k)), clear: () => run("readwrite", (s) => s.clear()),
+  return { get: (k) => run("readonly", (s) => s.get(k)), put: (k, v, {commit = false} = {}) => run("readwrite", (s) => {
+      const request=s.put(v,k);
+      if(commit)s.transaction.commit?.();
+      return request;
+    }), del: (k) => run("readwrite", (s) => s.delete(k)), clear: () => run("readwrite", (s) => s.clear()),
     keys: () => run("readonly", (s) => s.getAllKeys()) };
 })();
 // Only the 50 files last used are kept here, the one longest unused let go as another comes, so a long history brought
@@ -1573,7 +1577,7 @@ async function load(a, keep = true) {
   if (full(a)) return full(a);
   const here = await idb.get(key).catch(() => null);
   privateCheck(lease);
-  const bytes = here || await A.fileOf(a.id);
+  const bytes = here || await A.fileOf(a.id,lease.owner);
   privateCheck(lease);
   if (keep) keepFile(key, here ? null : bytes);
   const r = await readOff(a.file || `activity.${a.type}`, bytes);
@@ -1845,7 +1849,7 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "6.1.1";
+const BUILD = "6.1.2";
 const NEWS = "Astra for Mac now has native Bluetooth pairing and its own home screen. Sign in to ride or watch live.";
 function youMenu(at) {
   IFL.menu(at, {
@@ -2190,7 +2194,7 @@ async function squash() {
       try {
         const key = fileKey(a), here = await idb.get(key).catch(() => null);
         if (!privateLive(lease)) break;
-        const bytes = here || await A.fileOf(a.id);
+        const bytes = here || await A.fileOf(a.id,lease.owner);
         if (!privateLive(lease)) break;
         const r = await readOff(a.file || `activity.${a.type}`, bytes), parts = r.activities;
         if (!privateLive(lease)) break;
