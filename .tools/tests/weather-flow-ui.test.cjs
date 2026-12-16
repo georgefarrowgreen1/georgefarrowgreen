@@ -117,6 +117,14 @@ for(const hosted of [false,true])for(const width of [320,390,1440])test(`Weather
   await page.evaluate(async hosted=>{const m=await import(hosted?'/weather/roof/core.js':'/app.js');if(hosted){m.S.wx.current.gust=90;m.emit('wx',m.S.wx);}else{if(!m.S.modeChosen)throw new Error('A manual choice must remain opted in');m.S.base.current.gust=90;m.redraw();}},hosted);
   await page.waitForTimeout(200);assert.equal(await active.getAttribute(hosted?'data-value':'data-mode'),'temp','the manual choice survives changed weather');
   const hours=page.locator(hosted?".wx-strip[data-measure]":"#hourly-strip");
+  assert.equal(await hours.getAttribute("role"),"group");
+  assert.equal(await hours.locator('[role=listitem]').count(),0);
+  const marker=hours.locator(".hour.sunev").first();
+  await marker.waitFor({state:"attached"});
+  assert.equal(await marker.getAttribute("role"),"img");
+  const previous=marker.locator('xpath=preceding-sibling::*[@role="button"][1]');
+  await previous.press("ArrowRight");
+  assert.ok(await marker.evaluate(n=>n.nextElementSibling===document.activeElement));
   const first=hours.locator(".hour[role=button]").first();
   await first.click();
   assert.equal(await first.getAttribute("aria-pressed"),"true");

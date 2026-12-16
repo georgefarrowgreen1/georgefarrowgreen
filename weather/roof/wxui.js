@@ -159,9 +159,11 @@ export function strip(wx, now, f, hrs = I.hoursFrom(wx, now, 48)) {
   strip.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     if (!["ArrowLeft","ArrowRight","Home","End"].includes(event.key) || !items.length) return;
-    const i=items.indexOf(event.target);
-    const to=event.key==="Home"?0:event.key==="End"?items.length-1:i+(event.key==="ArrowRight"?1:-1);
-    const next=items[Math.max(0,Math.min(to,items.length-1))];
+    const hours=items.filter(item=>item.hasAttribute("data-hour"));
+    if (!hours.length) return;
+    const i=hours.indexOf(event.target);
+    const to=event.key==="Home"?0:event.key==="End"?hours.length-1:i+(event.key==="ArrowRight"?1:-1);
+    const next=hours[Math.max(0,Math.min(to,hours.length-1))];
     event.preventDefault();
     event.stopPropagation();
     next.tabIndex=-1;

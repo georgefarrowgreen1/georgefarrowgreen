@@ -43,6 +43,7 @@ for(const mode of ['standalone','module'])for(const width of [320,390,1280])test
   await field.fill('New');await pending.get('Old').fulfill({json:{results:[fixture('Old result')]}});await page.waitForTimeout(80);
   assert.equal(await results.count(),0,'the previous query cannot show results during the next debounce');
   await waitPending('New');await pending.get('New').fulfill({json:{results:[fixture(longName)]}});await results.waitFor();
+  if(mode==='module')assert.equal(await page.getByRole('group',{name:'Places found'}).getByRole('button').count(),1);
   assert.match(await results.textContent(),new RegExp(longName));assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
   assert.equal(await results.evaluate(n=>n.scrollWidth>n.clientWidth+1),false,'long result stays inside its row');
   if(OUT)await page.screenshot({path:OUT+`/places-result-${mode}-${width}.png`});

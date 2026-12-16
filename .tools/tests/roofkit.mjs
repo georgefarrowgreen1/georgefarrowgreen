@@ -92,7 +92,7 @@ try {
     ok(await p.$eval(H.HD_EDIT, (b) => b.getAttribute('aria-label').startsWith('Edit') && (!!b.querySelector('svg') || !!b.textContent.trim())), 'Edit has a visible glyph or word and an accessible name');
     await p.click(H.HD_EDIT); await p.click(H.HD_ME);
     same(await p.evaluate(() => [kit.state.edit, kit.state.me]), [1, 1], 'the act and your photo run what the screen gave');
-    same(await p.$$eval(H.TAB, (as) => as.map((a) => `${a.dataset.tab}:${a.getAttribute('aria-current')}:${a.getAttribute('href')}`)), ['today:page:/', 'chats:null:/chats/', 'apps:null:/#apps', 'you:null:/#you'], 'the tab bar: Today · Chats · Apps · You, Today current (aria-current=page)');
+    same(await p.$$eval(H.TAB, (as) => as.map((a) => `${a.dataset.tab}:${a.getAttribute('aria-current')}:${a.getAttribute('href')}`)), ['today:page:/', 'chats:null:/chats/', 'apps:null:/#apps', 'you:null:/#settings'], 'the tab bar: Today · Chats · Apps · Settings, Today current (aria-current=page)');
     ok(await p.$eval('#tabs', (n) => n.classList.contains('has-pill') && !!n.querySelector('.ifl-tab-pill[aria-hidden=true]')), 'the tab bar has the sliding pill (has-pill, aria-hidden)');
     same(await p.$eval(H.tab('today'), (a) => getComputedStyle(a).backgroundColor), 'rgba(0, 0, 0, 0)', 'menu.css’s static pill is off under it');
     const pill0 = await p.$eval('.ifl-tab-pill', (x) => x.style.getPropertyValue('--px'));
@@ -107,8 +107,8 @@ try {
     ok((await at(p)).y < 5 && (await at(p)).d === 1, 'Apps tapped again on Apps: to the top, no new entry');
     await p.evaluate(() => { window.vts = []; window.seen = []; kit.F.on('route', (r) => window.seen.push([r.tab, kit.F.route.tab, document.documentElement.dataset.route, !!document.documentElement.dataset.vt])); });
     await p.click(H.tab('you')); await settle(p);
-    same((await at(p)).route, '/#you', 'You: a push');
-    same(await p.evaluate(() => window.seen), [['you', 'you', '/#you', true]], 'during its View Transition, “route” fires with F.route and html[data-route] already the new screen’s');
+    same((await at(p)).route, '/#settings', 'Settings opens a new history entry');
+    same(await p.evaluate(() => window.seen), [['you', 'you', '/#settings', true]], 'during its View Transition, “route” fires with F.route and html[data-route] already the new screen’s');
     await p.evaluate(() => kit.F.nav.go('/#you=apps')); await settle(p);
     same(await p.evaluate(() => kit.state.shows.at(-1)), 'you=apps', 'a tab route with a target (/#you=apps) reaches the screen’s onShow');
     // the photo's place: the shared skeleton
@@ -140,12 +140,12 @@ try {
     // every member of §3.2’s F and §5.2’s fw, with its type, and the ones no other check here uses, exercised
     same(await p.evaluate(async () => {
       const F = kit.F, fw = kitMod.fw, ty = (o, ks) => ks.map((k) => `${k}:${typeof o[k]}`).join(' ');
-      const got = [], offF = F.on('theme', (t) => got.push(`F:${t}`)), offW = fw.on('theme', (t) => got.push(`fw:${t}`)), th0 = document.documentElement.dataset.theme;
-      document.documentElement.dataset.theme = 'dark';
+      const got = [], offF = F.on('theme', (t) => got.push(`F:${t}`)), offW = fw.on('theme', (t) => got.push(`fw:${t}`)), th0 = InFliteAppearance.snapshot();
+      InFliteAppearance.accept({ ...th0, appearance: 'dark' }, { persist: false });
       await new Promise((r) => setTimeout(r, 50));
       const theme = fw.theme();
       offF(); offW();
-      if (th0) document.documentElement.dataset.theme = th0; else delete document.documentElement.dataset.theme;
+      InFliteAppearance.accept(th0, { persist: false });
       const fill = [(F.fill(true), document.documentElement.classList.contains('ifl-fill')), (F.fill(false), document.documentElement.classList.contains('ifl-fill'))];
       const busy = [F.busy(), (kitMod.busy = true, F.busy()), (kitMod.busy = false, F.busy())];
       const sb = fw.sendButton({ words: 'London: light rain', what: 'the forecast' });
@@ -281,7 +281,7 @@ try {
     await p.click('[data-act=connector-weather]'); await settle(p, 600);
     ok(await p.isVisible(H.CONNECTOR_SHEET), 'You’s row opened the connector sheet');
     same(await p.$$eval(`${H.CONNECTOR_SHEET} .ifl-provides-row b`, (bs) => bs.map((x) => x.textContent)), ['Cards', 'Search', 'Notifications', 'Actions', 'Screens'], 'Weather’s connector: a row per word it fills');
-    same(await p.$eval(H.CONNECTOR_SHEET, (d) => [d.dataset.app, getComputedStyle(d).getPropertyValue('--acc-fill').trim(), document.documentElement.dataset.app]), ['weather', '#1f63d6', 'inflite'], 'the sheet takes Weather’s accent; the page keeps InFlite’s');
+    same(await p.$eval(H.CONNECTOR_SHEET, (d) => [d.dataset.app, getComputedStyle(d).getPropertyValue('--acc-fill').trim(), document.documentElement.dataset.app]), ['weather', '#afe52c', 'inflite'], 'the sheet identifies Weather and keeps the active InFlite palette');
     await p.goBack(); await settle(p, 700);
     same([await p.$$eval(H.SHEET_OPEN, (d) => d.length), (await at(p)).route, await p.evaluate(() => location.pathname + location.hash)], [0, '/', '/'], 'browser back with a sheet open: no dialog[open] left, the screen shown is the address');
     ok(!(await p.$('dialog[data-app=weather]')), 'the accent went with the sheet');
@@ -343,7 +343,7 @@ try {
     await p2.click(H.tab('apps')); await settle(p2);
     await p2.click(H.tab('today')); await settle(p2);
     await p2.click(H.TODAY_WX_OPEN); await settle(p2, 700);
-    ok(await p2.evaluate(() => window.vts.length >= 3 && window.vts.every((v) => v === 'fade')), 'reduced motion: every kind is the 150 ms cross-fade, no zoom', JSON.stringify(await p2.evaluate(() => window.vts)));
+    ok(await p2.evaluate(() => window.vts.length === 0 && location.pathname === '/weather/'), 'reduced motion: Weather opens without a document snapshot', JSON.stringify(await p2.evaluate(() => window.vts)));
     ok(!(await p2.$('.ifl-zoom-slot')), 'reduced motion: no card clone');
     await clean(k2, 'reduced motion');
     const k3 = await kit(), p3 = k3.p;
@@ -504,7 +504,7 @@ try {
     // (flushed, no reload while busy), the bounce once it isn't
     const k = await kit({ path: '/?apps=weather,markets' }), p = k.p;
     await fake(p, 'markets');
-    same(await p.evaluate(() => kit.F.session.apps), { weather: true, markets: true, fitness: false, mail: false, chats: false }, 'the session’s apps: each REGISTRY app’s flag, from ?apps=');
+    same(await p.evaluate(() => kit.F.session.apps), { hive: false, calendar: false, notes: false, people: false, weather: true, markets: true, fitness: false, mail: false, chats: false }, 'the session’s apps: each REGISTRY app’s flag, from ?apps=');
     await p.evaluate(() => kit.F.nav.go('/weather/')); await mounted(p, 'weather');
     await p.evaluate(() => kit.F.nav.go('/markets/')); await mounted(p, 'markets'); await settle(p);
     same(await p.evaluate(() => [document.documentElement.dataset.app, location.pathname, !!document.querySelector('#m-markets .kit-sec[data-sec=today]:not([hidden])')]), ['markets', '/markets/', true], 'a second app in the page: Markets’ stand-in at /markets/, its own sections');
@@ -611,9 +611,9 @@ try {
       return out;
     }, [app, apps]);
     const ON = { weather: true, markets: true, fitness: true, mail: false, chats: false }, OFF = { weather: true, markets: false, fitness: false, mail: false, chats: false };
-    same(await conn('markets', ON), { acts: [['open', 'Open Markets', '/markets/'], ['notify', 'Markets Notifications', '/#you=notify']], name: 'Markets', line: null }, 'Markets on: Open Markets, Markets Notifications (/#you=notify); app actions retained');
-    same(await conn('markets', OFF), { acts: [['open', 'Open Markets', '/markets/'], ['notify', 'Markets Notifications', '/#you=notify']], name: 'Markets', line: null }, 'Markets off: Markets Notifications still (You’s, which works with it off); public app actions retained');
-    same(await conn('fitness', ON), { acts: [['open', 'Open Fitness', '/fitness/'], ['settings', 'Fitness Settings', '/fitness/#settings']], name: 'Fitness', line: null }, 'Fitness on: Fitness Settings (/fitness/#settings); app actions retained');
+    same(await conn('markets', ON), { acts: [['open', 'Open Markets', '/markets/'], ['settings', 'Markets Settings', '/#settings=markets'], ['notify', 'Markets Notifications', '/#settings=notifications']], name: 'Markets', line: null }, 'Markets exposes app settings and notifications');
+    same(await conn('markets', OFF), { acts: [['open', 'Open Markets', '/markets/'], ['notify', 'Markets Notifications', '/#settings=notifications']], name: 'Markets', line: null }, 'Markets keeps notification settings available when its module is off');
+    same(await conn('fitness', ON), { acts: [['open', 'Open Fitness', '/fitness/'], ['settings', 'Fitness Settings', '/#settings=fitness']], name: 'Fitness', line: null }, 'Fitness opens its section in unified settings');
     same(await conn('fitness', OFF), { acts: [['open', 'Open Fitness', '/fitness/']], name: 'Fitness', line: null }, 'Fitness off: no Fitness Settings; public app actions retained');
     same((await conn('weather', OFF)).line, null, 'Weather omits the redundant implementation line');
     await clean(k5, 'a provider per app; the connector sheet');
