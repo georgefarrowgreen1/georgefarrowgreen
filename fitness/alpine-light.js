@@ -1,3 +1,4 @@
+import {portal} from "./alpine-course.js";
 // All colours and directions used by the sky, materials and cast shadows
 // come from one sun. Spectators follow the broadcasting rider's preset.
 export const lighting={
@@ -56,7 +57,7 @@ void main(){
   uv=st.xy;
   vec3 q=sunView*(p-anchor);
   if(leaf==1)q.x+=n.x/64.;
-  if(kind==5 || kind==9 || kind==13 || kind==16 || kind==20)q.z=2.;
+  if(kind==29 || kind==30 || kind==32 || kind==5 || kind==9 || kind==13 || kind==16 || kind==20)q.z=2.;
   gl_Position=vec4(q,1.);
 }`;
 const depthFragment=`#version 300 es
@@ -151,7 +152,8 @@ uniform mat3 basis;
 uniform float phase,tuck,time;
 uniform vec3 action;
 uniform float shifting,flutter;
-uniform vec2 spin,steer;
+uniform vec2 spin,steer,chassis;
+uniform float spraySpeed;
 uniform int actor,castShadow;
 uniform vec2 lens;
 out vec3 point,N,tint;
@@ -159,7 +161,16 @@ out vec2 uv;
 flat out int kind;
 void main(){
   tint=rgb; N=n; kind=int(st.z+.5); uv=st.xy; point=p;
-  if(actor>0){
+  if(actor==4){
+    // Fling droplets off both contact patches. Keep the fan in the bike
+    // frame on bends and let the crosswind catch it as it disperses.
+    float age=fract(time*(2.1+n.z)+n.x+origin.x*.0002);
+    float rise=4.*age*(1.-age)*(.13+.58*n.z)*spraySpeed;
+    vec3 spray=vec3((n.y-.5)*age*.67,rise,p.z-.15-age*(.31+1.32*spraySpeed));
+    point=origin+basis*spray+(right*uv.x+up*uv.y)*(.014+.018*age);
+    point.xz+=downwind*weather.w*age*age*.32;
+    tint.r=(1.-age)*spraySpeed;
+  }else if(actor>0){
     vec3 pos=p;
     if(actor==2){
       // Each pose contains the delta to a second IK solution with the
@@ -175,7 +186,14 @@ void main(){
       pos.y+=(tuck+action.z)*torso;
       pos.z-=.43*tuck*torso;
       pos.x-=shifting*.017*smoothstep(.13,.20,pos.x)*smoothstep(.28,.52,pos.z);
-      if(kind==17)pos+=N*(flutter*.0027*sin(pos.x*87.+pos.y*51.+action.z*2140.));
+      // Pose textures carry joint deltas in st. The original fabric is
+      // identified by its kit swatch before the material pass below.
+      float chest=torso*(1.-head);
+      pos.x+=chest*pos.x*action.z*2.7;
+      if(rgb.r<0.&&rgb.g==0.&&rgb.b==0.){
+        float wave=sin(pos.x*87.+pos.y*51.+time*17.)+.46*sin(pos.z*102.-time*24.);
+        pos+=N*(flutter*.0028*wave*chest);
+      }
     }else if(kind==8){
       // The wheel spins about its hub. The front wheel steers into the bend.
       vec2 axle=vec2(.342,st.x);
@@ -193,10 +211,14 @@ void main(){
       }
     }
     if(actor==1 && rgb.r<0.)pos.x*=equipment.x==3.?1.28:equipment.x==1.?1.16:equipment.x==2.?.92:1.;
+    if(actor==2||actor==1&&kind!=8){
+      float flex=mix(chassis.x,chassis.y,smoothstep(-.428,.582,pos.z));
+      pos.y+=flex*smoothstep(.34,.83,pos.y)*(actor==2?1.-.52*smoothstep(1.,1.4,pos.y):1.);
+    }
     point=origin+basis*pos;
     N=basis*N;
     // The clear-coated frame, technical fabric and exposed skin scatter light differently.
-    kind=actor==1 || rgb.b>0. && rgb.r<0. ? 8 : rgb.r<0. && rgb.g>0. ? 15 : 14;
+    kind=actor==1 || actor==3 || rgb.b>0. && rgb.r<0. ? 8 : rgb.r<0. && rgb.g>0. ? 15 : 14;
     if(actor==2 && rgb.r<0. && rgb.g==0. && rgb.b==0.){
       kind=17;uv=pos.xz;
     }
@@ -233,6 +255,13 @@ void main(){
     point+=side*.112*ripple*sin(wave);
     N=radial;
   }
+  if(kind==30){
+    float spinAngle=time*weather.w*.83;
+    vec2 blade=mat2(cos(spinAngle),-sin(spinAngle),sin(spinAngle),cos(spinAngle))*uv;
+    point.xz+=n.xz*blade.x;
+    point.y+=blade.y;
+    N=vec3(-n.z,0.,n.x);
+  }
   if(kind==21){
     point.xz+=vec2(sin(5.*time+uv.x),cos(5.*time+uv.x))*.21*uv.y;
     point.y+=.075*sin(10.*time+uv.x)*uv.y;
@@ -266,7 +295,8 @@ uniform mat3 sunView;
 uniform sampler2D grain,forest,ridge;
 uniform highp sampler2DShadow occlusion;
 uniform bool shadows;
-uniform float time,twilight,kitIndex,season,front,detailLevel,opacity;
+uniform float time,twilight,kitIndex,season,front,detailLevel,opacity,shelter,seaAir;
+uniform vec2 downwind;
 uniform vec4 weather;
 out vec4 pixel;
 
@@ -426,7 +456,12 @@ vec3 asphalt(vec3 v,vec3 normal){
   float center=1.-smoothstep(.047-w,.054+w,abs(x-.105));
   float paint=clamp(.59+.4*stone.g+.22*aggregate.g-.46*smoothstep(.72,.92,aggregate.r),0.,1.);
   c=mix(c,vec3(.925,.926,.87),stripe*paint);
-  c=mix(c,vec3(1.,.739,.139),center*paint);
+  if(kind==32){
+    float dash=abs(fract(uv.y/8.)-.5);
+    float aa=min(.17,.001+.6*fwidth(uv.y)/8.);
+    float marking=(1.-smoothstep(.048-w,.065+w,x))*(1.-smoothstep(.16-aa,.16+aa,dash));
+    c=mix(c,vec3(.925,.926,.87),marking*paint);
+  }else c=mix(c,vec3(1.,.739,.139),center*paint);
   float gravel=smoothstep(3.91,4.04,x+.23*(aggregate.r-.5));
   c=mix(c,vec3(.553,.509,.437)*(.64+.71*stone.g),gravel);
   return c*tint;
@@ -439,8 +474,15 @@ void main(){
   float sun=max(0.,dot(v,light));
   vec3 haze=mix(horizon,glow,pow(sun,5.)*.64);
   haze=mix(haze,vec3(.57,.63,.68)*(.43+fill),weather.y*.73);
-  if(kind==1){
+  // Use the actual sky, including its moving clouds, where the salt marsh
+  // recedes into marine haze. A second gradient leaves a mountain silhouette.
+  float marine=seaAir*smoothstep(175.,950.,d);
+  if(kind==1 || marine>=1.){
     pixel=vec4(film(skyColour(v,sun,haze)),1.);return;
+  }
+  if(kind==31){
+    float alpha=tint.r*weather.x*(1.-smoothstep(.04,1.,dot(uv,uv)));
+    pixel=vec4(film(.68*fill+.4*glow),alpha*.48*opacity);return;
   }
   if(kind==7){
     float alpha=1.-smoothstep(.04,1.,dot(uv,uv));
@@ -449,6 +491,15 @@ void main(){
     if(tint.g>.5)alpha*=.23+.77*visibility(d,.5);
     pixel=vec4(.026,.043,.082,alpha*tint.r*(1.-.32*twilight));return;
   }
+  // Project the moving cloud bank down the sun vector. One sample space
+  // crosses the road, surrounding slopes, trees and each moving rider.
+  vec2 skyUV=(point.xz-light.xz*point.y/max(.28,light.y)-downwind*(2.+weather.w*9.)*time)*.000084;
+  float blanket=noise2(skyUV);
+#ifndef SOFTWARE
+  blanket=.73*blanket+.27*noise2(skyUV*3.17);
+#endif
+  float sunlight=1.-(.29+.13*front)*smoothstep(.46,.72,blanket+.07*front);
+  sunlight*=1.-.8*shelter*(1.-smoothstep(4.,54.,d));
   vec3 c=tint;
   if(kind==2){
     c=lake(v,d,haze);
@@ -456,7 +507,7 @@ void main(){
     vec4 leaf=texture(forest,uv,-.53);
     if(leaf.a<.44)discard;
     float scatter=.74+.33*sun+.12*N.y;
-    c=leaf.rgb*tint*(fill*.82+beam*scatter)/max(.51,leaf.a);
+    c=leaf.rgb*tint*(fill*.82+beam*scatter*sunlight)/max(.51,leaf.a);
     if(season==1.)c=mix(c,vec3(c.g*1.99,c.g*.84,c.b*.64),.55+.33*sin(point.x*.8));
     if(season==2.)c=mix(c,vec3(.785,.857,.93)*(.27+fill),smoothstep(.23,.6,c.g)*.92);
     if(season==3.)c*=vec3(1.17,1.13,.88);
@@ -467,7 +518,7 @@ void main(){
     vec3 n=normalize(N);
     float dotL=dot(n,light);
     float facing=max(0.,dotL);
-    float lit=visibility(d,kind==0 || kind==11?.16:facing);
+    float lit=sunlight*visibility(d,kind==0 || kind==11?.16:facing);
     float fresnel=pow(1.-min(1.,abs(dot(v,n))),3.);
     float spec=max(dot(reflect(v,n),light),0.);
     if(kind==3 || kind==4){
@@ -476,13 +527,19 @@ void main(){
       if(season==1.)c*=vec3(1.18,.915,.77);
       if(season==2.)c=mix(c,vec3(.748,.829,.91),smoothstep(.68,.98,n.y)*.94);
       if(season==3.)c*=vec3(.98,1.075,1.05);
-#ifndef SOFTWARE
-      // Broken cloud shadows on the slopes and soft haze in distant valleys.
-      float shade=noise2(point.xz*.00037+time*.00021);
-      lit*=mix(1.,.61,smoothstep(.46,.736,shade)*smoothstep(45.,295.,d));
-#endif
-    }else if(kind==5){
+    }else if(kind==5||kind==32){
       c=asphalt(v,n);
+    }else if(kind==29){
+      // Staggered granite setts with rounded edges and damp mortar.
+      vec2 block=uv*vec2(4.7,6.8);
+      float blur=smoothstep(.3,1.,length(fwidth(block)));
+      block.x+=.5*mod(floor(block.y),2.);
+      vec2 edge=abs(fract(block)*2.-1.);
+      float joint=smoothstep(.74,1.02,length(edge*edge*edge));
+      float stone=noise2(floor(block)*.019);
+      vec3 paving=mix(vec3(.236,.223,.21),vec3(.525,.515,.472),stone);
+      c=mix(paving*(1.-.4*joint),vec3(.338,.331,.314),blur);
+      c*=.78+.38*noise2(point.xz*.28);
     }else if(kind==20){
       vec4 grit=texture(grain,point.xz*.17);
       c=mix(vec3(.288,.212,.159),vec3(.84,.73,.51),.6*grit.r+.4*grit.g);
@@ -536,13 +593,23 @@ void main(){
     if(kind==14 || kind==15 || kind==17)diffuse=max(0.,(dotL+.24)/1.24);
     lit*=1.-weather.x*.69;
     c*=indirect+lit*diffuse*beam;
-    if(weather.x>.001&&(kind==5||kind==16||kind==20)){
+    if(weather.x>.001&&(kind==5||kind==16||kind==20||kind==29||kind==32)){
       // Fresnel reflection in the damp wheel tracks and puddles.
+      vec2 poolUV=uv*vec2(.083,.021);
       float filmWater=smoothstep(.29,.68,noise2(point.xz*.018)+.15*weather.x);
-      float wet=weather.x*(.42+.58*filmWater);
+      float pool=smoothstep(.55,.63,noise2(poolUV)+.16*noise2(poolUV*3.8)+.1*weather.x);
+      pool*=1.-smoothstep(.15,1.8,abs(abs(uv.x)-2.25));
+      filmWater=max(pool,filmWater);
+      float wet=weather.x*(1.-shelter)*(.35+.45*filmWater+.2*pool);
       vec3 r=reflect(v,n);
       vec3 reflection=mix(haze,sky,smoothstep(.0,.44,r.y));
-      c=mix(c*(1.-wet*.37),reflection,wet*(.04+.61*fresnel));
+      if(pool>.02&&d<75.){
+        vec2 ripple=.008*(texture(grain,point.xz*.24+vec2(0.,time*.085)).ba-.5);
+        vec2 q=r.xz/(max(.0,r.y)+.081)*vec2(.128,.194)+vec2(time*.00034,0.)+eye.xz*.000036;
+        vec3 reflected=mix(sky,haze,smoothstep(.34,.58,noise2(q+ripple)+.12*front));
+        reflection=mix(reflection,reflected,pool);
+      }
+      c=mix(c*(1.-wet*.37),reflection,wet*(.04+.61*fresnel+.26*pool));
       // GGX water film. Shallow pools smooth out the asphalt aggregate.
       float alpha=mix(.225,.047,filmWater);
       float nh=clamp(dot(n,normalize(light-v)),0.,1.);
@@ -551,12 +618,12 @@ void main(){
       float smith=nv/(alpha+(1.-alpha)*nv)*facing/(alpha+(1.-alpha)*facing);
       c+=glow*lit*wet*min(.94,(.019+.16*fresnel)*ggx*smith/(4.*nv));
     }
-    if(weather.z>.01&&(kind==3||kind==4||kind==5||kind==20)){
+    if(weather.z>.01&&(kind==3||kind==4||kind==5||kind==20||kind==29||kind==32)){
       float layer=weather.z*smoothstep(.36,.92,n.y);
-      if(kind==5||kind==20)layer*=smoothstep(2.4,4.6,abs(uv.x));
+      if(kind==5||kind==20||kind==29||kind==32)layer*=smoothstep(2.4,4.6,abs(uv.x));
       c=mix(c,vec3(.82,.88,.95)*(.49+fill*.6),layer);
     }
-    if(kind==5||kind==16||kind==20){
+    if(kind==5||kind==16||kind==20||kind==29||kind==32){
       float night=1.-smoothstep(.09,.44,sky.r+sky.g);
       float cone=(1.-smoothstep(.02,.24,abs(uv.x-1.4)/max(d,1.)))*smoothstep(3.,8.,d)*(1.-smoothstep(12.,36.,d));
       c+=vec3(.39,.43,.47)*cone*night;
@@ -609,6 +676,7 @@ void main(){
     c=mix(c,cap,density*(1.-smoothstep(890.,1250.,point.y))*smoothstep(210.,510.,d));
   }
   c+=glow*(.093*pow(sun,15.)+.308*pow(sun,180.))*smoothstep(2.,140.,d);
+  if(marine>0.)c=mix(c,skyColour(v,sun,haze),marine);
   pixel=vec4(film(c),opacity);
 }`;
 
@@ -707,7 +775,7 @@ export function weatherLayer(surface){
   return {
     draw(now,st,reduced){
       const weather=st.conditions;
-      const enabled=!reduced&&weather?.wet>.02&&!surface.hidden;
+      const enabled=!reduced&&weather?.wet>.02&&!surface.hidden&&!portal(st.edge,st.s);
       if(sheet)sheet.hidden=!enabled;
       if(closed||!enabled||now-last<28)return;
       if(!pending){pending=true;init();}

@@ -12,9 +12,9 @@ test("Astra shows the road riders will actually take in each direction at all ei
   for(let i=0;i<8;i++){
     const forward=junctionChoices(approach(i,1));
     const reverse=junctionChoices(approach(i,-1));
-    assert.deepEqual(forward.map(r=>r.pick),i===0||i===5?[2,0,1]:[0,1,2]);
+    assert.deepEqual(forward.map(r=>r.pick),i===0?[2,0,1]:i===5?[2,0,1,3]:[1,4,7].includes(i)?[3,0,1,2]:[0,1,2,3]);
     for(const [index,r] of forward.entries()){
-      const back=reverse[2-index],road=roads[i+8*r.pick];
+      const back=reverse.at(-1-index),road=roads[i+8*r.pick];
       assert.equal(r.name,road.name);
       assert.equal(back.name,r.name);
       for(const dir of [1,-1]){
@@ -33,12 +33,13 @@ test("Astra shows the road riders will actually take in each direction at all ei
 
 test("Road profiles share a height scale, with distance and climbing in the rider's units",()=>{
   const state=approach(6,1);
-  const [flat,hill,pass]=junctionChoices(state);
+  const [flat,hill,pass,glacier]=junctionChoices(state);
   assert.equal(flat.name,"Silver cove");
   assert.equal(pass.name,"Cima Stellare");
   assert.equal(pass.distance,"57.3 km");
   assert.equal(pass.gain,"2441 m");
-  assert(Math.max(...pass.profile)>.98);
+  assert(Math.max(...glacier.profile)>.98);
+  assert(Math.max(...pass.profile)>.90&&Math.max(...pass.profile)<.95);
   assert(Math.max(...hill.profile)<.26);
   const imperial=junctionChoices(state,false)[2];
   assert.deepEqual(imperial.profile,pass.profile);

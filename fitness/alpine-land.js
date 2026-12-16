@@ -1,5 +1,5 @@
 // The map and the WebGL landscape sample the same continuous, seeded world.
-import {branch,IMPORTED,at,fork,roads,circuits,span,shore,wrap,rise,districts,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
+import {publicRoads,branch,IMPORTED,at,fork,roads,circuits,span,shore,wrap,rise,districts,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
 const {floor,abs,hypot,sin,max,min}=Math;
 function hash(i,j) {
   let k=Math.imul(i,733279)^Math.imul(j,836761);
@@ -67,13 +67,54 @@ function valley(x,z,road){
     +12*(noise(x*.009,z*.009)-.5)+2*noise(x*.04,z*.04);
 }
 let highlands;
+// Where the approach roads are only a few fields apart, the 90 m relief
+// grid can blend two different valleys. Pin the inner cut to the nearest
+// road and hand off to the broad relief before the next ridge.
+const cuts=new Map(),waterSide=new WeakMap();
+for(const r of publicRoads.slice(16)){
+  const lake=r.id===25||r.id===28||r.id===31;
+  if(lake||r.id===29){
+    // Project the shoreline from the road normal, not from the rider's
+    // heading. Both directions and all map zoom levels see the same inlets.
+    for(const p of r.points){
+      const reach=lake?min(p.s,r.length-p.s)-290:1780-abs(p.s-10210);
+      if(reach>0)waterSide.set(p,(lake?-1:1)*smooth(reach/380));
+    }
+  }
+  for(let k=0;k<r.points.length;k+=5){
+    const p=r.points[k],i=floor(p.x/72),j=floor(p.z/72);
+    for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
+      const key=(i+dx)*10000+j+dz;
+      if(!cuts.has(key))cuts.set(key,[]);
+      cuts.get(key).push(p);
+    }
+  }
+}
 function passHeight(base,x,z){
-  if(!highlands)highlands=grid({points:roads.slice(16,IMPORTED).flatMap(r=>r.points)},90);
+  const nearby=cuts.get(floor(x/72)*10000+floor(z/72));
+  let d2=72**2,closest;
+  if(nearby)for(const p of nearby){
+    const d=(p.x-x)**2+(p.z-z)**2;
+    if(d<d2){d2=d;closest=p;}
+  }
+  const broad=wideShelf(base,x,z);
+  if(!closest)return broad;
+  const p=closest,dx=x-p.x,dz=z-p.z;
+  const y=p.y+p.grade*(dx*p.fx+dz*p.fz);
+  const off=dz*p.fx-dx*p.fz,sea=waterSide.get(p)||0;
+  const shoulder=off*(.07+.21*smooth((y-510)/700));
+  const fade=smooth((Math.sqrt(d2)-39)/33);
+  const shelf=y+shoulder+(noise(x*.041,z*.041)-.5)*min(4,d2*.003);
+  const water=abs(sea)*smooth((off*Math.sign(sea)-12)/max(26,y*.82));
+  return mix(mix(shelf,-6,water),broad,fade);
+}
+function wideShelf(base,x,z){
+  if(!highlands)highlands=grid({points:publicRoads.slice(16).flatMap(r=>r.points)},90);
   const u=x/90,v=z/90,a=floor(u),b=floor(v);
   // Project onto the local road tangent at each grid corner. Weight the
   // closest projections more heavily so a hairpin on another contour
   // cannot pull a shelf up across the carriageway.
-  let sum=0,weight=0,offset=0,dist=0;
+  let sum=0,weight=0,offset=0,dist=0,water=0;
   const node=(i,j)=>{
     const g=highlands.cells.get(i*10000+j);
     if(!g)return;
@@ -82,6 +123,7 @@ function passHeight(base,x,z){
     const w=smooth(1-abs(u-i))*smooth(1-abs(v-j))*smooth((9-g.d)/3)/(1+(r/90)**2)**2;
     sum+=w*(p.y+p.grade*along);weight+=w;
     offset+=w*side;dist+=w*r;
+    water+=w*clamp(side*(waterSide.get(p)||0)/max(45,p.y*.72));
   };
   node(a,b);node(a+1,b);node(a,b+1);node(a+1,b+1);
   if(!weight)return base;
@@ -92,7 +134,7 @@ function passHeight(base,x,z){
   const relief=(.24-abs(n-.56))*310+(noise(x*.0101,z*.0101)-.5)*54;
   const shelf=y+side*(.07+high*(.1+.25*n))+relief*smooth(d/215)*high+
     (noise(x*.041,z*.041)-.5)*min(10,d*.12);
-  return mix(base,shelf,smooth(weight*420)*(1-smooth((d-180)/320)));
+  return mix(base,mix(shelf,-16,smooth(water/weight)),smooth(weight*420)*(1-smooth((d-180)/320)));
 }
 export function terrain(x,z){
   if(roads[IMPORTED])return valley(x,z,roads[IMPORTED]);
@@ -100,7 +142,7 @@ export function terrain(x,z){
   const r=hypot(x,z),d=r-shore(a);
   // Glaciated granite massifs beyond the cols and a rocky island in the lake.
   const island=1-hypot((x+850)/1700,(z-330)/1800);
-  if(d < -100 && island<0) return -28;
+  if(d < -100 && island<0) return i===1||i===4||i===7?passHeight(-28,x,z):-28;
   const t=a/span%1;
   const waterline=d+sin(t*PI)**2*(24+30*sin(5*PI*t)+10*sin(13*PI*t));
   // Keep the gently contoured valleys distinct from the high granite skyline.
@@ -121,7 +163,19 @@ export function terrain(x,z){
   const base=16+mix(rise(i,d),rise(adj,d),blend)-32*smooth((-waterline-4)/33);
   const natural=base+ridge*max(0,rough-.5)*(1100+smooth((d-11500)/6100)*205+smooth((d-18500)/1800)*750) + smooth((d-7200)/4500)*460+
     (rough-1.08)*(7+min(27,max(0,d*.01)))+noise(x*.026,z*.026)*1.6;
-  return d<350?natural:mix(natural,passHeight(natural,x,z),smooth((d-350)/620));
+  if(d<0 && (i===1||i===4||i===7)){
+    // Let the peninsulas taper into open water between successive coves.
+    return mix(natural,passHeight(natural,x,z),smooth(-d/39));
+  }
+  let basin=natural;
+  if(i===5 && d>190){
+    // North Sea, tidal flats, low dunes and drained fields. Fade back to the
+    // original ridgeline before either neighbouring mountain pass.
+    const marsh=5+noise(x*.001,z*.001)*11-31*smooth((d-8750)/280);
+    basin=mix(natural,marsh,smooth((d-190)/810)*smooth(min(t,1-t)/.023));
+  }
+  if(i===2 && d>10500)basin=mix(natural,60+rough*58,smooth((d-10500)/2250)*smooth(min(t,1-t)/.048));
+  return mix(basin,passHeight(basin,x,z),smooth(d/175));
 }
 
 // Irregular treelines, a leeward sandy basin and rotated parcels of cropland.
@@ -135,6 +189,10 @@ export function cover(x,z,y) {
     if(zone==="summit7"&&y>1580)return [0,0,0];
     const wood=smooth((regional*.56+local*.44-.33)*4.1)*(1-smooth((y-1700)/610));
     return [wood,(1-wood)*smooth((regional-.32)*5),0];
+  }
+  if(x<-2180&&z<0&&x<z&&y<50&&hypot(x+4200,z+610)>410){
+    const beach=1-smooth((y-3)/8);
+    return [0,(1-beach)*smooth((regional-.13)/.52),beach];
   }
   const sand=max(1-smooth((y-3)/9),smooth((.94-hypot((x+920)/2120,(z+3590)/1070)+.31*local)*5)*(1-smooth((y-45)/138)));
   const farm=clamp(max(1-hypot((x-1380)/2450,(z-3640)/1430),
@@ -253,6 +311,24 @@ function marker(c,x,y,angle,friend=false){
   c.fillStyle=friend?"#6b41d3":"#f5491d";c.strokeStyle="white";c.lineWidth=3.5;
   c.fill();c.stroke();c.restore();
 }
+// Mini maps move every telemetry tick. Reject whole sections before
+// projecting the individual samples. 96 is a multiple of every map stride.
+const mapBounds=new WeakMap();
+function sections(road){
+  if(mapBounds.has(road))return mapBounds.get(road);
+  const boxes=[];
+  for(let start=0;start<road.points.length;start+=96){
+    const end=min(start+96,road.points.length);
+    let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
+    for(let j=start;j<end;j++){
+      const {x,z}=road.points[j];
+      l=min(l,x);r=max(r,x);t=min(t,z);b=max(b,z);
+    }
+    boxes.push({start,end,l,r,t,b});
+  }
+  mapBounds.set(road,boxes);
+  return boxes;
+}
 export function drawMap(canvas,st,others,mode="mini",view={}) {
   const mini=mode==="mini",preview=mode==="preview",full=!mini&&!preview;
   const p=at(st),level=view.level||0;
@@ -264,7 +340,7 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
   const c=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
   // The high passes extend into the outermost ridge.
   const bounds=st.edge===IMPORTED?grid(roads[IMPORTED]):null;
-  const scale=mini?w/550:bounds?min(w/max(250,bounds.w+80),h/max(250,bounds.h+80))*(view.theatre?.64:.88)*2**level:preview?min(w,h)/41100:min(w/44400,h/39100)*2**level;
+  const scale=mini?w/550:bounds?min(w/max(250,bounds.w+80),h/max(250,bounds.h+80))*(view.theatre?.64:.88)*2**level:preview?min(w,h)/50500:min(w/50500,h/43000)*2**level;
   const heading=Math.atan2(p.fx,-p.fz),rotation=mini?-heading:0;
   const x=mini?p.x+p.fx*62:view.x??(level?p.x:bounds?.x||0),z=mini?p.z+p.fz*62:view.z??(level?p.z:bounds?.z||0);
   if(bounds){view.originX=bounds.x;view.originZ=bounds.z;}
@@ -277,16 +353,19 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
   if(!preview)symbols(c,xy,scale,x,z,w,h);
   const next=fork(st),paths=[new Path2D(),new Path2D()];
   const radius=hypot(w,h)/scale*.55+60;
-  for(const r of bounds?[roads[IMPORTED]]:roads){
+  for(const r of bounds?[roads[IMPORTED]]:publicRoads){
     const picked=bounds?true:mini?r.id===st.edge||r.id===next.i+next.choice*8:
       (st.name==="free"?r.id===st.edge||r.id===next.i+next.choice*8:branch(circuits[st.name],r.id%8)===floor(r.id/8));
     const path=paths[Number(picked)],stride=scale<.05?6:scale<.2?3:1;
     let pen=false;
-    for(let i=0;i<r.points.length;i+=stride){
-      const q=r.points[i];
-      if(abs(q.x-x)>radius||abs(q.z-z)>radius){pen=false;continue;}
-      if(pen)path.lineTo(...xy(q));else path.moveTo(...xy(q));
-      pen=true;
+    for(const box of sections(r)){
+      if(box.l>x+radius||box.r<x-radius||box.t>z+radius||box.b<z-radius){pen=false;continue;}
+      for(let i=box.start;i<box.end;i+=stride){
+        const q=r.points[i];
+        if(abs(q.x-x)>radius||abs(q.z-z)>radius){pen=false;continue;}
+        if(pen)path.lineTo(...xy(q));else path.moveTo(...xy(q));
+        pen=true;
+      }
     }
     if(pen)path.lineTo(...xy(r.points.at(-1)));
   }
@@ -315,9 +394,9 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
       c.fillStyle=priority?"#fff2c0":"white";c.fillText(text,X,Y);
     }
     label("LAGO ALBA",{x:1020,z:-1570},true);
-    for(const r of roads.slice(8).sort((a,b)=>Number(b.id===st.edge)-Number(a.id===st.edge))){
+    for(const r of publicRoads.slice(8).sort((a,b)=>Number(b.id===st.edge)-Number(a.id===st.edge))){
       const peak=r.points.find(p=>p.s===r.climb);
-      if(r.id===16||r.id===21){label(r.name,peak,true);continue;}
+      if(r.id===16||r.id===21||r.id>24&&r.peak<190){label(r.name,peak,true);continue;}
       const [px,py]=xy(peak);
       c.beginPath();c.moveTo(px,py-12);c.lineTo(px+10,py+6);c.lineTo(px-10,py+6);c.closePath();
       c.fillStyle="#243f40";c.strokeStyle="#ffefbc";c.lineWidth=3;c.stroke();c.fill();

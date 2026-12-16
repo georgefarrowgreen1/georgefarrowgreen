@@ -212,6 +212,13 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 .al-options>* {min-width:0;}
 .al-summary,.al-survey {display:none;}
 .al-first {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:10px;gap:6px;font-size:14px;background:#112837;color:white;}
+.al-turn>div:has(> .ac-road:nth-child(4)),.al-first:has(> .ac-road:nth-child(6)) {grid-template-columns:repeat(4,minmax(0,1fr))}
+.al-first:has(> .ac-road:nth-child(6))>b {grid-column:1/4}
+.rr .al-turn:has(.ac-road:nth-child(4)) {width:min(96%,590px)}
+@media(max-width:460px){
+  .rr .al-turn:has(.ac-road:nth-child(4)) button.ac-road {font-size:11px;padding:4px;gap:3px}
+  .al-turn:has(.ac-road:nth-child(4)) .ac-slope {flex-wrap:wrap}
+}
 .al-first>b {grid-column:1/3;}
 .al-first>span {color:#c3edee;text-align:right;}
 .al-explore[hidden] {display:none;}
