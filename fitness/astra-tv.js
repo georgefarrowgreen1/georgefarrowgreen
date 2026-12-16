@@ -43,15 +43,19 @@ export function clipWriter(){
   canvas.width=1280;canvas.height=720;
   const stream=canvas.captureStream(30);
   const mimeType=["video/webm;codecs=vp9","video/webm;codecs=vp8","video/mp4"].find(t=>MediaRecorder.isTypeSupported(t));
-  const recorder=new MediaRecorder(stream,mimeType?{mimeType,videoBitsPerSecond:5500000}:undefined);
+  const release=()=>stream.getTracks().forEach(t=>t.stop());
+  let recorder;
+  try{recorder=new MediaRecorder(stream,mimeType?{mimeType,videoBitsPerSecond:5500000}:undefined);}
+  catch(e){release();throw e;}
   const chunks=[];
   let prev=-Infinity,discard=false,output;
   recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
   recorder.onstop=()=>{
-    stream.getTracks().forEach(t=>t.stop());
-    if(!discard)output?.(chunks.length?new Blob(chunks,{type:recorder.mimeType}):null);
+    release();
+    const done=output;output=null;
+    if(!discard)done?.(chunks.length?new Blob(chunks,{type:recorder.mimeType}):null);
   };
-  recorder.start(1000);
+  try{recorder.start(1000);}catch(e){release();throw e;}
   return {
     draw(source,now,subtitle,progress){
       if(!source.dataset.ready||!source.width||!source.height||now-prev<30)return;

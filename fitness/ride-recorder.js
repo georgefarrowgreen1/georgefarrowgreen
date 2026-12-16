@@ -292,6 +292,7 @@ export class Sensors {
       device.addEventListener("gattserverdisconnected",item.gone);
       ch.addEventListener("characteristicvaluechanged",item.read);
       await ch.startNotifications();
+      if (this.disposed || this.devices.get(kind)!==item || !device.gatt.connected) throw Error("Device disconnected.");
     } catch (err) {
       if (item) {
         if (this.devices.get(kind)===item) this.remove(kind);
@@ -537,7 +538,7 @@ async function startRecorder(opts) {
   const sensors=new Sensors(opts.mac?(opts.bluetooth??null):undefined), scope=new AbortController(), signal=scope.signal;
   const modal=h("dialog.rr",{ "aria-labelledby":"rr-title" });
   const bar=h("header.rr-bar"), main=h("div.rr-body"), foot=h("footer.rr-foot");
-  const status=h("p.rr-note",{role:"status",hidden:true});
+  const status=h("p.rr-note",{role:"status",tabindex:0,hidden:true});
   modal.append(bar,main,status,foot);
   document.body.append(modal);
   const unit=metric?"km":"mi", unitSize=metric?1000:1609.344;
@@ -857,7 +858,7 @@ async function startRecorder(opts) {
         const pairing=sensors.pair(kind,()=>{
           if (!live()) return;
           retry(kind);
-          warn(sensorNames[kind]+(saved[kind]?" disconnected. Reconnecting…":" disconnected. Pair again when ready."));
+          warn(sensorNames[kind]+(remember&&saved[kind]?" disconnected. Reconnecting…":" disconnected. Pair again when ready."));
           if (phase!=="recording") draw();
         },reason=>{
           trainerLost(reason);
@@ -869,7 +870,7 @@ async function startRecorder(opts) {
         if(remember&&sensors.devices.get(kind)?.device.id){
           saved[kind]=sensors.devices.get(kind).device.id;persistSensors();
         }
-        if(remembered)warn(sensorNames[kind]+" reconnected.");
+        if(remembered&&sensors.devices.has(kind))warn(sensorNames[kind]+" reconnected.");
         if (kind==="trainer") {
           const t=trainer();
           if (!t) warn("Connected for ride data only. This trainer didn’t offer FTMS control.");
@@ -1278,7 +1279,7 @@ async function startRecorder(opts) {
     return null;
   }
   if (ride && (!ride.world || world)) warn("Recovered on this device. Reconnect sensors before resuming.");
-  else if (!storeOK) warn("Ride recovery unavailable. Keep Fitness open until saved.");
+  else if (!storeOK) warn("Ride recovery unavailable. Keep "+product+" open until saved.");
   draw();
   modal.showModal();
   timer=setInterval(tick,500);

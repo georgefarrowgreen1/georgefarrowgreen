@@ -1046,40 +1046,49 @@ if(typeof WorkerGlobalScope!=="undefined" && self instanceof WorkerGlobalScope){
   };
 }
 
-export function createScene(canvas,atlasBytes){
+export function createScene(canvas,atlasBytes,replace){
   if(!canvas.transferControlToOffscreen || typeof Worker==="undefined")return renderer(canvas,atlasBytes);
-  let worker,local,failed=false,pending=false,labels=null,fps=0;
+  let worker,local,failed=false,pending=false,labels=null,fps=0,sent=0,closed=false;
+  // Never build a queue of unpresented frames. A wedged worker must still
+  // hand control back to WebGL on the main thread or the course map.
+  const waiting=()=>pending&&!failed&&performance.now()-sent<12000;
   try{
     worker=new Worker(new URL("./alpine-scene.js",import.meta.url),{type:"module"});
     const offscreen=canvas.transferControlToOffscreen();
     worker.onmessage=({data})=>{
+      if(closed||local)return;
       if(data.error)failed=true;
       else {labels=data.labels;fps=data.fps;}
       pending=false;
     };
-    worker.onerror=()=>{failed=true;};
+    worker.onerror=()=>{if(!closed&&!local)failed=true;};
+    worker.onmessageerror=worker.onerror;
     worker.postMessage({canvas:offscreen,atlasBytes,course:roads[IMPORTED]?.source},[offscreen]);
   }catch{
     worker?.terminate();failed=true;
   }
   return {
+    get waiting(){return waiting();},
     render(...args){
-      if(failed){
+      if(closed)return null;
+      if(failed||pending&&!waiting()){
+        pending=false;
         worker?.terminate();worker=null;failed=false;
         // Some engines expose OffscreenCanvas but only support WebGL on
         // the main thread. A transferred canvas cannot be reclaimed.
         const fresh=canvas.cloneNode(false);
         canvas.replaceWith(fresh);
+        replace?.(fresh);
         local=renderer(fresh,atlasBytes);
       }
       if(local)return local.render(...args);
       if(!pending){
-        pending=true;
+        pending=true;sent=performance.now();
         worker.postMessage([...args,canvas.clientWidth,canvas.clientHeight,window.devicePixelRatio||1]);
       }
       return labels;
     },
     get fps(){return local?.fps||fps;},
-    destroy(){worker?.terminate();local?.destroy();}
+    destroy(){if(closed)return;closed=true;worker?.terminate();local?.destroy();}
   };
 }

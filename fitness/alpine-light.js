@@ -631,7 +631,7 @@ fn seed(n:f32)->f32{return fract(sin(n*73.123)*1471.85);}
   return vec4f(.85,.93,1.,1.)*alpha;
 }`;
 export function weatherLayer(surface){
-  let closed=false,device,render,last=-Infinity,pending=false;
+  let closed=false,device,render,last=-Infinity,pending=false,software=false;
   let sheet;
   const sheetFor=()=>{
     sheet?.remove();
@@ -640,8 +640,10 @@ export function weatherLayer(surface){
     sheet.setAttribute("aria-hidden","true");surface.after(sheet);return sheet;
   };
   function fallback(){
-    if(closed)return;
+    if(closed||software)return;
+    software=true;device?.destroy();device=null;render=null;
     const ctx=sheetFor().getContext("2d");
+    if(!ctx){sheet?.remove();return;}
     const seed=n=>Math.abs(Math.sin(n*74.198)*807.36)%1;
     render=(t,snow,wind,count)=>{
       const {width:w,height:h}=sheet;

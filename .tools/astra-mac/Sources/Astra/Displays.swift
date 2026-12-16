@@ -61,8 +61,8 @@ import WebKit
   @objc private func exited(_ note: Notification) {
     guard moving, let window = note.object as? NSWindow, window === game?.window else { return }
     moving = false
+    defer { requested = nil }
     guard let screen = requested, screens.contains(screen) else { return }
-    requested = nil
     window.setFrame(screen.visibleFrame, display: true)
     window.saveFrame(usingName: "AstraRideWindow")
     DispatchQueue.main.async { window.toggleFullScreen(nil) }
@@ -91,7 +91,8 @@ import WebKit
     dashboard?.makeKeyAndOrderFront(nil)
   }
   func feed(_ fields: [String: String]) {
-    values = fields.mapValues { String($0.prefix(90)) }
+    let next = fields.mapValues { String($0.prefix(90)) }
+    if values != next { values = next }
     if awake == nil {
       awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Astra ride")
     }
@@ -102,7 +103,7 @@ import WebKit
   }
   func stop() {
     expiry?.invalidate()
-    values = [:]
+    if !values.isEmpty { values = [:] }
     if let token = awake { ProcessInfo.processInfo.endActivity(token); awake = nil }
   }
 }
@@ -116,6 +117,7 @@ struct RideData: View {
       VStack(alignment: .leading, spacing: size * 0.45) {
         Text("ASTRA    /    " + (displays.values["road"] ?? "RIDE DATA"))
           .font(.system(size: size * 0.61, weight: .bold)).foregroundStyle(.mint)
+          .lineLimit(1).truncationMode(.tail)
         Text(displays.values["next"] ?? "Waiting for ride")
           .font(.system(size: size, weight: .bold)).lineLimit(1).minimumScaleFactor(0.55)
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: size * 0.35) {

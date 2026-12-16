@@ -51,13 +51,17 @@ export async function companion(D,owner,b,now=Date.now()){
   const query=(sql,...params)=>D.prepare(sql).bind(owner,...params);
   const cutoff=now-12000;
   if(b.action==="read"){
-    const row=await query("SELECT id,updated,payload,seq,command FROM fs_astra_display WHERE owner=?").first();
+    const row=await query("SELECT id,updated,payload,seq,command,sent FROM fs_astra_display WHERE owner=?").first();
     if(!row)return {};
     if(row.updated<=cutoff){
       if(row.payload!=="{}")await query("UPDATE fs_astra_display SET payload='{}',command=NULL WHERE owner=? AND updated<=?",cutoff).run();
       return {};
     }
-    return {id:row.id,age:now-row.updated,ack:row.seq-Number(row.command!=null),data:JSON.parse(row.payload)};
+    // Null command alone can mean a timeout. Only the rider's explicit
+    // acknowledgement clears the send time as well.
+    const expired=row.command==null&&row.sent!=null;
+    return {id:row.id,age:Math.max(0,now-row.updated),ack:row.seq-Number(row.command!=null||expired),
+      ...(expired?{expired:row.seq}:{}),data:JSON.parse(row.payload)};
   }
   if(b.action==="open"){
     const id=hex(crypto.getRandomValues(new Uint8Array(16)));
@@ -75,7 +79,8 @@ export async function companion(D,owner,b,now=Date.now()){
   if(b.action==="update"){
     const seq=number(b.ack??0,0,1e8,true);
     const row=await query(`UPDATE fs_astra_display SET updated=?3,payload=?4,
-      command=CASE WHEN seq<=?5 OR sent<?6 THEN NULL ELSE command END
+      sent=CASE WHEN seq=?5 AND command IS NOT NULL THEN NULL ELSE sent END,
+      command=CASE WHEN seq=?5 OR sent<?6 THEN NULL ELSE command END
       WHERE owner=?1 AND id=?2 RETURNING command,seq`,
       b.id,now,frame(b.data),seq,now-5000).first();
     if(!row)return {closed:true};

@@ -31,7 +31,7 @@ const run = async (mode, fn) => {
   if (shut) throw closed();
   const db = await open();
   if (shut) throw closed();
-  return new Promise((res, rej) => { const t = db.transaction(STORE, mode), q = fn(t.objectStore(STORE)); t.oncomplete = () => res(q.result); t.onerror = () => rej(t.error); });
+  return new Promise((res, rej) => { const t = db.transaction(STORE, mode), q = fn(t.objectStore(STORE)); t.oncomplete = () => res(q.result); t.onabort = t.onerror = () => rej(t.error || closed()); });
 };
 export const idb = {
   write: fn => run("readwrite", fn),

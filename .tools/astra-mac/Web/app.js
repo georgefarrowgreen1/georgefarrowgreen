@@ -19,21 +19,27 @@ const storage={
   put:([key,owner],v)=>native("put",{owner,key,value:JSON.stringify(v)}),
   del:([key,owner])=>native("del",{owner,key})
 };
-// Only calls from this bundled page cross to the signed-in InFlite window.
+// The native client performs only the permitted ride requests for this account.
 window.fetch=async(path,opts={})=>{
   if(typeof path!=="string"||!path.startsWith("/api/fitness/"))return plain(path,opts);
   const owner=account?.id;
   if(!owner||account.offline)throw Error("Reconnect to InFlite for this feature.");
   let body=opts.body||null;
   if(body instanceof FormData)body={meta:body.get("meta"),file:await encode(body.get("file"))};
+  if(account?.id!==owner)throw Error("Rider changed.");
   const result=await native("api",{owner,path,method:opts.method||"GET",body});
+  if(account?.id!==owner)throw Error("Rider changed.");
   if(result.status===401){account=null;location.reload();throw Error("Sign in again.");}
   const data=result.binary?Uint8Array.from(atob(result.body),c=>c.charCodeAt(0)):result.body;
-  return new Response(data,{status:result.status});
+  return new Response([204,205,304].includes(result.status)?null:data,{status:result.status});
 };
 const writeFile=async(name,bytes)=>native("export",{name,base64:await encode(bytes)});
 const sync=rideQueue({storage,account:()=>account,read:fileOf,
-  send:async(meta,bytes)=>upload(meta,meta.file,await gzip(bytes),account.id),
+  send:async(meta,bytes,owner)=>{
+    const file=await gzip(bytes);
+    if(account?.id!==owner||account.offline)throw Error("Rider changed.");
+    return upload(meta,meta.file,file,owner);
+  },
   report:(n,conflict,first)=>{
     const text=n?n+" waiting to sync · "+(conflict?"Check conflicting activity in Fitness":"Retries when signed in"):"";
     const id=account.id;
@@ -68,7 +74,7 @@ window.astraLaunch=async({watch=false,companion=false,sensors={},autoSync=true}=
       loadWorld:async()=>world,astra:true,mac:true,offline,bluetooth,companion,connected:sensors,mine:data?.workouts||[],summary,toast,
       activities:(account.acts||[]).filter(a=>!a.indoor&&a.sport==="ride"),
       loadActivity:async a=>{
-        const result=await readAny(a.file,await fileOf(a.id));
+        const result=await readAny(a.file,await fileOf(a.id,owner));
         return result.activities.find(x=>Math.abs(x.start-a.start)<2000)||result.activities[0];
       },
       saveNumbers:changes=>{Object.assign(profile,changes);storage.put(["rider",owner],{weight:profile.weight,heightCm:profile.heightCm}).catch(()=>toast("Unable to store rider fit."));},

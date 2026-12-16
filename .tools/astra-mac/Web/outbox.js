@@ -7,6 +7,7 @@ export function rideQueue({storage,account,send,read,report}){
     const work=async()=>{
       if(!current())throw Error("Sign in again.");
       const key=["pending",owner],rows=await storage.get(key)||[];
+      if(!current())throw Error("Rider changed.");
       if(add){
         const old=rows.find(r=>r.meta.id===add.meta.id);
         if(old&&old.body!==add.body)throw Error("A different ride is waiting at this start time.");
@@ -17,10 +18,10 @@ export function rideQueue({storage,account,send,read,report}){
         if(!current()||account().offline)break;
         const bytes=Uint8Array.from(atob(row.body),c=>c.charCodeAt(0));
         try{
-          const result=await send(row.meta,bytes);
+          const result=await send(row.meta,bytes,owner);
           if(!result.kept){
             if(!result.already||!current())break;
-            const remote=await read(row.meta.id);
+            const remote=await read(row.meta.id,owner);
             if(remote.length!==bytes.length||!bytes.every((v,i)=>v===remote[i])){conflict=true;continue;}
           }
           if(!current())break;
