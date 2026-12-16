@@ -1,0 +1,35 @@
+name: Attach the verified Astra 8.1.0 installer
+on:
+  push:
+    branches: [ci/astra-release-810]
+    paths: [.github/workflows/astra-release.yml]
+permissions: {}
+jobs:
+  upload:
+    if: github.repository == 'georgefarrowgreen1/georgefarrowgreen' && github.ref == 'refs/heads/ci/astra-release-810'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    env:
+      SOURCE: cd02c5005ccbd9b33aea7d03ab3281c1279b5711
+      BUILD_RUN: '49908927408'
+      TAG: astra-mac-v8.1.0-beta.1
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify the native artifact and attach it only to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" --jq .head_sha)" = "$SOURCE"
+          test "$(gh api "repos/$GH_REPO/actions/jobs/153816421825" --jq '[.run_id,.conclusion] | join(" ")')" = "$BUILD_RUN success"
+          test "$(gh api "repos/$GH_REPO/actions/jobs/153816421188" --jq '[.run_id,.conclusion] | join(" ")')" = "$BUILD_RUN success"
+          test "$(gh release view "$TAG" --json targetCommitish,isDraft --jq 'select(.isDraft) | .targetCommitish')" = "$SOURCE"
+          cd "$RUNNER_TEMP"
+          gh run download "$BUILD_RUN" -n 'Astra-8.1.0-universal-macos-15'
+          printf '%s  %s\n' '3b6ea57bfe7e5bb8d12105bc2990a441fd7ed764c4237e009187658f35c903ec' 'Astra-8.1.0-universal.dmg' > expected
+          cmp expected SHA256SUMS
+          sha256sum -c expected
+          gh release upload "$TAG" Astra-8.1.0-universal.dmg SHA256SUMS
