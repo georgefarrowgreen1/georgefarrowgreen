@@ -205,9 +205,12 @@ test('Fitness Settings, driven: its pages open at [data-page], each control save
     return core.saved();
   }
   // The Mac installer is a direct link, with no settings mutation.
-  const installer = page('astra').querySelector('a[download]');
-  assert.equal(installer.getAttribute('download'), 'Astra-6.0.0-arm64.dmg');
-  assert.equal(installer.getAttribute('href'), 'https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v6.0.0-beta.1/Astra-6.0.0-arm64.dmg');
+  const astra = page('astra');
+  assert.match(astra.querySelector('.fx-mac-spec').textContent, /Intel and Apple silicon/);
+  assert.equal(astra.querySelector('.fx-open-companion').textContent, 'Open Companion');
+  const installer = astra.querySelector('a[download]');
+  assert.equal(installer.getAttribute('download'), 'Astra-6.1.0-universal.dmg');
+  assert.equal(installer.getAttribute('href'), 'https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v6.1.0-beta.1/Astra-6.1.0-universal.dmg');
   assert.equal(patches.length, 0);
   h.pop();
   // Units and Maps

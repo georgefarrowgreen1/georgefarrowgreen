@@ -65,7 +65,7 @@ async function open(id,hub,width,theme,astra=false){
     try{
       assert.equal(r.request().headers()["x-inflite-route-owner"],id);
       const payload=r.request().postDataJSON();
-      for(const key of Object.keys(payload))assert(["op","s","edge","dir","speed","session","pick","course","kit","lane","broadcast","scene","room","progress"].includes(key));
+      for(const key of Object.keys(payload))assert(["op","s","edge","dir","speed","session","pick","course","kit","lane","broadcast","scene","room","progress","gesture"].includes(key));
       await r.fulfill({json:await rideWorld(env,id,payload)});
     }catch(e){errors.push(e.message);await r.fulfill({status:400,json:{error:e.message}});}
   });
@@ -171,7 +171,35 @@ async function desktopRide({p,dialog,shot,click}){
   assert(await dialog.getByRole("button",{name:"Resume"}).isVisible());
 }
 try{
-  if(process.env.ASTRA_EVENT){
+  if(process.env.ASTRA_COMPANION){
+    const mac=await open(alex,true,1280,"dark",true),phone=await open(alex,false,390,"dark",true);
+    await mac.click("Grand Tour");
+    await mac.click("Ride stage 1");
+    await mac.dialog.getByText("Harbour sprint · Equal equipment").waitFor();
+    await mac.shot("grand-stage");
+    await mac.click("Leave stage");
+    await mac.choose("Route","free");
+    await phone.click("Open Companion");
+    const panel=phone.p.locator("dialog.ac-screen");
+    await panel.locator(".ac-wait").waitFor();
+    await mac.dialog.getByLabel(/Companion · share directions/).check();
+    await mac.click("Start ride");
+    await panel.locator(".online").waitFor();
+    assert.match(await panel.locator(".ac-metrics").innerText(),/140 W/);
+    const pick=panel.locator(".ac-turns button").last();
+    await pick.click();
+    await panel.locator(".ac-turns button:last-child[aria-pressed=true]").waitFor();
+    assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if(process.env.ALPINE_SHOTS)await phone.p.screenshot({path:process.env.ALPINE_SHOTS+"/companion.png"});
+    await panel.getByText("Overview",{exact:true}).click();
+    await panel.getByText("Zoom in",{exact:true}).click();
+    await panel.getByText("Pause ride",{exact:true}).click();
+    await mac.dialog.getByRole("button",{name:"Resume",exact:true}).waitFor();
+    await panel.locator(".ac-wait").waitFor();
+    await panel.getByText("Close",{exact:true}).click();
+    assert.deepEqual(errors,[]);
+    console.log("PASS Companion same-account turn, metrics, map and pause");
+  }else if(process.env.ASTRA_EVENT){
     const [a,b]=await Promise.all([open(alex,true,1250,"dark",true),open(maya,false,390,"light",true)]);
     await a.click("Events");
     await a.dialog.getByText("Schedule a ride").click();
@@ -262,7 +290,7 @@ try{
     assert.equal(weather,1);
     await course(a);
     await a.choose("Road surface","Gravel");
-    await a.dialog.locator(".al-garage summary").click();
+    await a.dialog.locator(".al-garage > summary").click();
     await a.choose("Jersey","3");await a.choose("Bike","1");await a.choose("Wheels","2");
     await a.click("Save kit on device");await a.dialog.getByText("Kit saved").waitFor();
     await a.choose("Ride with","friends");
@@ -296,7 +324,7 @@ try{
     await a.click("Save ride");await a.dialog.waitFor({state:"hidden"});
     await a.p.locator("dialog#sheet[open]").waitFor();await a.p.keyboard.press("Escape");
     await a.p.getByRole("button",{name:"Open Astra"}).click();
-    await a.dialog.locator(".al-garage summary").click();
+    await a.dialog.locator(".al-garage > summary").click();
     assert.equal(await a.dialog.getByLabel("Jersey").inputValue(),"3");
     assert.equal(await a.dialog.getByLabel("Wheels").inputValue(),"2");
     assert.equal(await a.dialog.getByRole("combobox",{name:"Route",exact:true}).inputValue(),"free");

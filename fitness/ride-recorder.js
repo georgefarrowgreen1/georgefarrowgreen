@@ -90,17 +90,17 @@ export class Trainer {
     this.response=e=>{
       const v=e.target.value;
       if (v.byteLength<3 || v.getUint8(0)!==0x80 || v.getUint8(1)!==this.pending?.op) return;
-      this.pending.finish(v.getUint8(2));
+      this.pending.finish(v.getUint8(2),v);
     };
     point.addEventListener("characteristicvaluechanged",this.response);
   }
   call(bytes) {
     return new Promise((resolve,reject)=>{
-      const finish=code=>{
+      const finish=(code,reply)=>{
         if (this.pending?.finish!==finish) return;
         clearTimeout(timeout);
         this.pending=null;
-        if (code===1) resolve();
+        if (code===1) resolve(reply);
         else reject(Error(code===5?"Trainer control is held by another app.":code===0?"Trainer did not respond.":"The trainer refused the command."));
       };
       const timeout=setTimeout(()=>finish(0),4000);
@@ -109,6 +109,46 @@ export class Trainer {
       try { Promise.resolve(write.call(this.point,new Uint8Array(bytes))).catch(()=>finish(0)); }
       catch { finish(0); }
     });
+  }
+  calibrate(report){
+    if(!this.spin||this.calibrating||this.active)return;
+    const token=++this.session;
+    this.calibrating=true;
+    let waiting;
+    const done=(message,cancel=false)=>{
+      if(!this.calibrating||token!==this.session)return;
+      clearTimeout(waiting);
+      this.calibrating=false;
+      this.spin.removeEventListener("characteristicvaluechanged",status);
+      if(cancel)this.queue=this.queue.then(()=>this.call([19,2])).catch(()=>{});
+      this.stop();
+      report(message,true);
+    };
+    const status=e=>{
+      const v=e.target.value;
+      if(v.byteLength<2||v.getUint8(0)!==20)return;
+      switch(v.getUint8(1)){
+        case 2:done("Trainer confirmed calibration.");break;
+        case 3:done("Calibration failed. Check the trainer and try again.");break;
+        case 4:report("Stop pedalling and let the wheel coast.");break;
+      }
+    };
+    this.spin.addEventListener("characteristicvaluechanged",status);
+    this.cancelSpin=()=>done("Calibration cancelled.",true);
+    waiting=setTimeout(()=>done("Calibration timed out. Check the trainer.",true),120000);
+    report("Requesting spin-down…");
+    this.queue=this.queue.then(async()=>{
+      if(token!==this.session)return;
+      await this.call([0]);
+      if(token!==this.session)return;
+      this.owned=true;
+      const reply=await this.call([19,1]);
+      if(token!==this.session)return;
+      if(reply.byteLength<7)return done("Trainer didn’t provide a target speed.",true);
+      const lo=reply.getUint16(3,true)/100,hi=reply.getUint16(5,true)/100;
+      if(!lo||lo>hi||hi>100)return done("Check the trainer’s calibration instructions.",true);
+      report("Pedal to "+lo+"–"+hi+" km/h. Watch for the coast signal.");
+    }).catch(e=>done(e.message));
   }
   begin() {
     const id=++this.session;
@@ -163,6 +203,7 @@ export class Trainer {
     return this.queue;
   }
   disconnect() {
+    this.cancelSpin?.();
     ++this.session;
     this.active=this.owned=false;
     this.pending?.finish(0);
@@ -182,29 +223,62 @@ async function controlFor(service,lost) {
     } catch { /* Measurement-only trainers can omit either target range. */ }
   }
   if (flags & (1<<13)) ranges.terrain=true;
-  if (!Object.keys(ranges).length) return null;
+  if (!Object.keys(ranges).length&&!(flags&(1<<15))) return null;
   const point=await service.getCharacteristic(0x2ad9);
   await point.startNotifications();
-  return new Trainer(point,ranges,lost);
+  const t=new Trainer(point,ranges,lost);
+  if(flags&(1<<15)){
+    try{t.spin=await (await service.getCharacteristic(0x2ada)).startNotifications();}catch{}
+  }
+  return t;
 }
 
+// Cycling Power Control Point. Offset compensation is a separate procedure
+// from an FTMS spin-down and requires an explicit rider request.
+export async function zeroOffset(point) {
+  await point.startNotifications();
+  let listener,timeout;
+  try{
+    return await new Promise((resolve,reject)=>{
+      listener=e=>{
+        const v=e.target.value;
+        if(v.byteLength<3||v.getUint8(0)!==32||v.getUint8(1)!==12)return;
+        if(v.getUint8(2)===1&&v.byteLength>=5)resolve(v.getInt16(3,true));
+        else reject(Error("Power meter did not confirm the zero offset."));
+      };
+      point.addEventListener("characteristicvaluechanged",listener);
+      timeout=setTimeout(()=>reject(Error("Power meter didn’t respond.")),15000);
+      Promise.resolve(point.writeValueWithResponse(new Uint8Array([12]))).catch(reject);
+    });
+  }finally{
+    point.removeEventListener("characteristicvaluechanged",listener);
+    clearTimeout(timeout);
+    await point.stopNotifications().catch(()=>{});
+  }
+}
 export class Sensors {
   devices=new Map();
   pending=new Set();
   disposed=false;
-  async pair(kind,changed,lost) {
+  async pair(kind,changed,lost,remembered) {
     if (this.disposed || this.pending.has(kind) || this.devices.has(kind)) return;
     this.pending.add(kind);
     const [serviceID,measurement]=services[kind];
     let device, item;
     try {
-      device=await navigator.bluetooth.requestDevice({filters:[{services:[serviceID]}]});
-      if (this.disposed) return;
+      device=await navigator.bluetooth.requestDevice({filters:[{services:[serviceID]}],...(remembered?{remembered}:{})});
+      if (this.disposed) {device.gatt.disconnect();return;}
       const server=await device.gatt.connect();
       const service=await server.getPrimaryService(serviceID);
       const ch=await service.getCharacteristic(measurement);
       const control=kind==="trainer"?await controlFor(service,lost).catch(()=>null):null;
       item={ch,device,control,values:{}};
+      if(kind==="power"&&device.diagnostics){
+        try{
+          const features=await (await service.getCharacteristic(0x2a65)).readValue();
+          if(features.getUint32(0,true)&512)item.zero=await service.getCharacteristic(0x2a66);
+        }catch{}
+      }
       item.read=e=>this.read(item,kind,e.target.value,performance.now());
       item.gone=()=>{
         if (this.devices.get(kind)!==item) return;
@@ -427,6 +501,11 @@ async function startRecorder(opts) {
   const key=["ride-in-progress",owner];
   let restored,storeOK=true;
   try { restored=await storage.get(key); } catch { storeOK=false; }
+  const sensorKey=["sensors",owner];
+  let saved=opts.mac?await storage.get(sensorKey).catch(()=>null):null;
+  let remember=!!saved;
+  saved??={};
+  const reconnect=new Map();
   if (!current()) return;
   const sensors=new Sensors(), scope=new AbortController(), signal=scope.signal;
   const modal=h("dialog.rr",{ "aria-labelledby":"rr-title" });
@@ -556,6 +635,13 @@ async function startRecorder(opts) {
   }
   function tick() {
     if (!live()) return destroy();
+    if(phase==="paused"||phase==="setup")diagnostics();
+    // Keep the native trainer deadline tied to the recorder itself. A
+    // stalled recorder must release resistance even if the HUD still draws.
+    const t=trainer();
+    if(t?.calibrating||t?.owned||t?.pending){
+      sensors.devices.get("trainer")?.device.heartbeat?.().catch(()=>{});
+    }
     if (phase==="recording") {
       const now=performance.now(), gap=(now-lastTick)/1000;
       const lastData=sensors.devices.get("trainer")?.received;
@@ -593,6 +679,7 @@ async function startRecorder(opts) {
   }
   function start() {
     if (!live() || savePending || (phase!=="setup" && phase!=="paused")) return;
+    if (trainer()?.calibrating)return warn("Finish or cancel calibration before starting.");
     if (loadingWorld || (world && !world.valid())) return;
     if (ride?.world && !world) return warn("Reopen this ride online to resume in 3D, or finish it here.");
     if (document.hidden && (world || control!=="free")) return warn("Keep Fitness on screen for trainer control.");
@@ -690,8 +777,48 @@ async function startRecorder(opts) {
     chart.append(svg);
     return chart;
   }
-  async function pair(kind) {
-    if (!live() || savePending || sensors.pending.size) return;
+  function diagnostics(){
+    for(const [kind,item] of sensors.devices){
+      const line=main.querySelector('[data-sensor="'+kind+'"] small');
+      if(!line)continue;
+      const now=performance.now(),age=Math.floor((now-item.received)/1000);
+      if(item.device.diagnostics&&(!item.checked||now-item.checked>=6000)){
+        item.checked=now;
+        item.device.diagnostics().then(info=>item.info=info).catch(()=>{});
+      }
+      const info=item.info||{};
+      const data=[item.device.name||"Connected",!item.received?"Awaiting data":age<3?"Live":age+" s since data"];
+      if(opts.mac){
+        for(const [field,unit] of [["hr"," bpm"],["pwr"," W"],["cad"," rpm"],["spd"," km/h"]]){
+          const v=item.values[field];
+          if(v&&now-v.now<4000)data.push(Math.round(v.n*(field==="spd"?3.6:1))+unit);
+        }
+        if(info.battery!=null)data.push(info.battery+"% battery");
+        if(info.rssi!=null)data.push(info.rssi+" dBm");
+        const detail=main.querySelector('[data-radio="'+kind+'"]');
+        if(detail)detail.textContent=[info.manufacturer,info.model,info.firmware&&"Firmware "+info.firmware,
+          info.services?.length&&"BLE "+info.services.join(" / ")].filter(Boolean).join(" · ")||"Reading device details…";
+      }
+      line.textContent=data.join(" · ");
+    }
+  }
+  function persistSensors(){
+    if(!opts.mac)return;
+    (remember?storage.put(sensorKey,saved):storage.del(sensorKey)).catch(()=>warn("Couldn’t update remembered sensors."));
+  }
+  function retry(kind,n=0){
+    if(!live()||!remember||!saved[kind]||n>4)return;
+    clearTimeout(reconnect.get(kind));
+    reconnect.set(kind,setTimeout(async()=>{
+      reconnect.delete(kind);
+      if(!live()||!remember||!saved[kind]||sensors.devices.has(kind)||!["paused","setup","recording"].includes(phase))return;
+      if(sensors.pending.size||savePending||trainer()?.calibrating)return retry(kind,n);
+      await pair(kind,saved[kind]);
+      if(!sensors.devices.has(kind))retry(kind,n+1);
+    },Math.min(30000,1000*2**n)));
+  }
+  async function pair(kind,remembered) {
+    if (!live() || savePending || sensors.pending.size || trainer()?.calibrating) return;
     warn("");
     if (sensors.devices.has(kind)) {
       if (kind==="trainer") {
@@ -699,16 +826,25 @@ async function startRecorder(opts) {
         await trainer()?.stop();
       }
       sensors.remove(kind);
+      delete saved[kind];persistSensors();
     } else {
       try {
         const pairing=sensors.pair(kind,()=>{
           if (!live()) return;
-          warn(sensorNames[kind]+" disconnected. Pair again when ready.");
+          retry(kind);
+          warn(sensorNames[kind]+(saved[kind]?" disconnected. Reconnecting…":" disconnected. Pair again when ready."));
           if (phase!=="recording") draw();
-        },trainerLost);
-        draw();
+        },reason=>{
+          trainerLost(reason);
+          if(!sensors.devices.has(kind))retry(kind);
+        },remembered);
+        if(phase!=="recording")draw();
         await pairing;
         if (!live()) return;
+        if(remember&&sensors.devices.get(kind)?.device.id){
+          saved[kind]=sensors.devices.get(kind).device.id;persistSensors();
+        }
+        if(remembered)warn(sensorNames[kind]+" reconnected.");
         if (kind==="trainer") {
           const t=trainer();
           if (!t) warn("Connected for ride data only. This trainer didn’t offer FTMS control.");
@@ -719,10 +855,11 @@ async function startRecorder(opts) {
         }
       } catch (e) {
         if (!live()) return;
-        if (e.name!=="NotFoundError") warn("Couldn’t pair. Wake the sensor, close other training apps and try again.");
+        if(remembered)warn(sensorNames[kind]+" unavailable. Wake the sensor or pair again.");
+        else if (e.name!=="NotFoundError") warn("Couldn’t pair. Wake the sensor, close other training apps and try again.");
       }
     }
-    if (live()) draw();
+    if (live() && phase!=="recording") draw();
   }
   function devices() {
     const section=h("section.rr-panel",{},h("h3",{text:"Sensors"}));
@@ -737,7 +874,44 @@ async function startRecorder(opts) {
       btn.disabled=!!sensors.pending.size;
       btn.dataset.sensor=kind;
       section.append(btn);
+      if(opts.mac&&item){
+        section.append(h("details",{},h("summary",{},sensorNames[kind]+" details"),
+          h("small",{"data-radio":kind},"Reading device details…")));
+        if(item.zero)section.append(button("Zero power meter",async()=>{
+          if(sensors.pending.size||trainer()?.calibrating||!live()||!confirm("Take your feet off the pedals and follow your meter’s zeroing position. Start now?"))return;
+          sensors.pending.add("power");draw();warn("Zeroing power meter…");
+          try{
+            const value=await zeroOffset(item.zero);
+            if(live())warn("Power meter confirmed zero offset · "+value);
+          }catch(e){if(live())warn(e.message);}
+          finally{sensors.pending.delete("power");if(live())draw();}
+        }));
+      }
+      if(!item&&remember&&saved[kind])section.append(button("Forget "+sensorNames[kind].toLowerCase(),()=>{
+        clearTimeout(reconnect.get(kind));delete saved[kind];persistSensors();draw();
+      }));
     }
+    if(opts.mac){
+      const check=h("input",{type:"checkbox",checked:remember,onchange:()=>{
+        remember=check.checked;saved={};
+        if(remember)for(const [role,item] of sensors.devices)saved[role]=item.device.id;
+        persistSensors();draw();
+      }});
+      section.append(h("label.al-remember",{},check,"Remember and reconnect sensors on this Mac"));
+    }
+    const t=trainer();
+    if(t?.spin){
+      const calibrate=button(t.calibrating?"Cancel calibration":"Calibrate trainer",()=>{
+        if(t.calibrating){t.cancelSpin();return;}
+        if(sensors.pending.size)return;
+        t.calibrate((text,done)=>{
+          if(!live())return;
+          warn(text);if(done)draw();
+        });
+        draw();
+      });
+      section.append(calibrate);
+    }else if(t) section.append(h("small",{},"Spin-down unavailable. Use the trainer’s own app if needed."));
     if (sensors.devices.has("cadence") || sensors.devices.has("power")) {
       section.append(h("details",{},h("summary",{},"Wheel size"),
         numberField("Circumference (mm)",wheelMM,500,3000,n=>wheelMM=n)));
@@ -1037,7 +1211,9 @@ async function startRecorder(opts) {
     world?.destroy();
     signal.aborted || scope.abort();
     release();
+    for(const id of reconnect.values())clearTimeout(id);
     const t=trainer();
+    t?.cancelSpin?.();
     if (t && (t.owned || t.active)) t.stop().finally(()=>sensors.close());
     else sensors.close();
     modal.close();
@@ -1050,6 +1226,7 @@ async function startRecorder(opts) {
   on(document,"visibilitychange",()=>{
     if (!live()) return;
     if (document.hidden) {
+      trainer()?.cancelSpin?.();
       if ((world || control!=="free") && phase==="recording") {
         pause();
         warn("Paused because Fitness left the screen. Check your setup before resuming.");
@@ -1074,8 +1251,15 @@ async function startRecorder(opts) {
   draw();
   modal.showModal();
   timer=setInterval(tick,500);
+  if(remember)for(const kind of ["trainer","power","heart","cadence"])retry(kind);
   return {
     close, destroy,
+    suspend(){
+      if(!live())return;
+      trainer()?.cancelSpin?.();
+      if(phase==="recording")pause();
+      return lastBackup;
+    },
     leave() {
       if (phase==="recording") pause();
       if (live() && !savePending) backup();

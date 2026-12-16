@@ -1,6 +1,7 @@
-import {h} from "./ui.js";
+import {h,svg} from "./ui.js";
 import {courseList,duration,titleOf} from "./astra-deck.js";
-import {roadGap,clamp} from "./alpine-course.js";
+import {drawMap} from "./alpine-land.js";
+import {roadGap,clamp,at,travel,roads,fork,left,IMPORTED} from "./alpine-course.js";
 
 const formats={group:"Group ride",race:"Race",team:"Team time trial",relay:"Two-leg relay"};
 export const astraAPI=owner=>async(op,params={})=>{
@@ -190,4 +191,179 @@ export function spatialVoice(api,live,position,notice){
     }catch{leave();notice("Voice disconnected.");toggle.textContent="Voice off";}
   }
   return {toggle,close(){closed=true;leave();}};
+}
+
+
+export const reactions={wave:"Hello!",wait:"Ease up",nice:"Great effort!",regroup:"Regroup"};
+export function turnOrder(i,dir){
+  const order=i===0||i===5?[2,0,1]:[0,1,2];
+  return dir>0?order:order.reverse();
+}
+const round=n=>Math.round(n*10)/10;
+export function rideScreen(st,values,{turns,social,sim,watts}){
+  const p=at(st),ahead=[];
+  for(let i=0;i<=40;i++){
+    const q=at(travel({...st},i*25)),dx=q.x-p.x,dz=q.z-p.z;
+    // Relative geometry only, even on a personal route.
+    ahead.push([round(-dx*p.fz+dz*p.fx),round(dx*p.fx+dz*p.fz),round(q.y-p.y)]);
+  }
+  return {edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
+    pwr:sim?watts:values.pwr,hr:values.hr,cad:values.cad,speed:round(st.speed),
+    grade:round(p.grade*100),seconds:Math.floor(st.seconds),metres:Math.round(st.metres),
+    climb:Math.round(st.ascent),remaining:Math.round(left(st)),ahead};
+}
+
+export function shareScreen(api,current,read,receive,notify){
+  let closed=false,timer,id,ack=0,failed=false;
+  const request=(action,params={})=>api("companion",{id,action,...params});
+  const stop=()=>{if(id)request("close").catch(()=>{});};
+  async function send(){
+    if(closed||!current())return;
+    try{
+      const next=await request(id?"update":"open",{data:read(),ack});
+      if(next.id)id=next.id;
+      if(closed||!current()){stop();return;}
+      if(next.closed){notify("Companion session ended");return;}
+      if(next.command&&next.seq>ack){ack=next.seq;receive(next.command);}
+      if(failed||next.id)notify("Companion ready");
+      failed=false;
+    }catch{
+      if(!closed&&!failed)notify("Companion reconnecting…");
+      failed=true;
+    }
+    if(!closed)timer=setTimeout(send,failed?2400:1150);
+  }
+  send();
+  return ()=>{closed=true;clearTimeout(timer);stop();};
+}
+const num=v=>v==null?"—":Math.round(v);
+const elapsed=s=>[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,"0")).join(":");
+const key=(title,fn)=>h("button",{type:"button",onclick:fn},title);
+
+const arrow=i=>svg('<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path transform="rotate('+((i-1)*45)+' 12 12)" d="M12 21V3m-7 7 7-7 7 7"/></svg>');
+const direction=i=>["Left","Straight","Right"][i];
+function profile(canvas,points,route){
+  const ctx=canvas.getContext("2d"),w=canvas.width,H=canvas.height;
+  ctx.clearRect(0,0,w,H);
+  const values=points.map(q=>route?q[1]:q[2]);
+  const min=Math.min(...values),max=Math.max(...values);
+  const scale=route?Math.min((w-70)/Math.max(1,2*Math.max(...points.map(p=>Math.abs(p[0])))),(H-60)/Math.max(1,max-min)):(H-26)/Math.max(15,max-min);
+  const x=(i,p)=>route?w/2+p[0]*scale:w*i/(points.length-1);
+  const y=v=>H-(route?30:12)-(v-min)*scale;
+  ctx.beginPath();
+  points.forEach((p,i)=>ctx.lineTo(x(i,p),y(values[i])));
+  ctx.lineJoin="round";ctx.lineWidth=route?10:5;ctx.strokeStyle="#86ffda";ctx.stroke();
+  if(!route){
+    ctx.lineTo(w,H);ctx.lineTo(0,H);ctx.closePath();
+    const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,"#66f2cca1");g.addColorStop(1,"#2e897322");
+    ctx.fillStyle=g;ctx.fill();
+  }else{
+    ctx.beginPath();ctx.arc(w/2,y(0),15,0,Math.PI*2);ctx.fillStyle="#ff854c";ctx.fill();
+  }
+}
+
+export function openCompanion(owner,current,metric=true){
+  const api=astraAPI(owner),unit=metric?"km":"mi",metre=metric?1000:1609.344;
+  const distance=m=>m>metre*.3?(m/metre).toFixed(1)+" "+unit:Math.round(m*(metric?1:1.09361))+(metric?" m":" yd");
+  let data,id,stopped=false,zoom=0,timer,expiry,last=0,signature="",pending=false,reading=false,waitingFor=0,wake;
+  const status=h("span",{},"Connecting"),close=key("Close",()=>dialog.close());
+  const road=h("strong"),instruction=h("span"),turns=h("div.ac-turns"),climb=h("span");
+  const chart=h("canvas",{width:680,height:92,"aria-label":"Elevation ahead"});
+  const map=h("canvas",{width:680,height:334,"aria-label":"Ride map"});
+  const mapToggle=key("Overview",()=>{zoom=(zoom+1)%3;paint();});
+  const metrics={},tiles=h("div.ac-metrics",{},["Power","Speed","Grade","Cadence","Heart rate","Time"].map(k=>
+    h("div",{},h("small",{},k),metrics[k]=h("b",{},"—"))));
+  const feedback=h("p",{role:"status"}),actions=h("div.ac-actions",{},key("Lap",()=>command("lap")),key("Pause ride",()=>command("pause")));
+  const wave=h("div.ac-actions",{},Object.entries(reactions).map(([kind,label])=>key(label,()=>command(kind))));
+  const panel=h("section",{hidden:true},h("div.ac-guidance",{},road,instruction),
+    h("div.ac-map",{},map,mapToggle),turns,tiles,h("div.ac-profile",{},climb,chart),actions,wave,feedback);
+  const waiting=h("div.ac-wait",{},h("strong",{},"Ready for your ride"),
+    h("p",{},"On your Mac, turn on Companion in Astra and start riding with the same InFlite account."));
+  const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("header",{},h("b",{},"Astra Companion"),status,close),waiting,panel);
+  document.body.append(dialog);
+  function offline(reason){
+    data=null;id=null;waitingFor=0;signature="";panel.hidden=true;waiting.hidden=false;
+    status.textContent=reason;status.classList.remove("online");
+  }
+  function paint(){
+    if(!data)return;
+    const st={...data,name:"free"},imported=st.edge===IMPORTED;
+    const junction=imported?null:fork(st);
+    const order=imported?[]:turnOrder(junction.i,st.dir);
+    const turn=order.indexOf(st.pick);
+    road.textContent=imported?"Follow the route":roads[st.edge].name;
+    if(imported)instruction.textContent=distance(st.remaining)+" to turnaround";
+    else instruction.replaceChildren(arrow(turn),distance(st.remaining)+" · "+junction.options[st.pick].name);
+    mapToggle.hidden=imported;
+    if(imported)profile(map,data.ahead,true);
+    else {
+      mapToggle.textContent=["Overview","Zoom in","Follow"][zoom];
+      drawMap(map,st,[],zoom?"full":"mini",{level:zoom===1?0:4});
+    }
+    const show=data.turns&&!imported;
+    const layout=show?st.edge+"/"+st.dir:"off";
+    if(signature!==layout){
+      signature=layout;
+      turns.replaceChildren(...(show?order.map((n,i)=>{
+        const name=junction.options[n].name;
+        const btn=key([arrow(i),name],()=>command("turn",n));
+        btn.setAttribute("aria-label",direction(i)+" · "+name);
+        return btn;
+      }):[]));
+    }
+    turns.hidden=!show;
+    Array.from(turns.children).forEach((b,i)=>b.setAttribute("aria-pressed",String(order[i]===st.pick)));
+    metrics.Power.textContent=num(st.pwr)+(st.sim?" W · sim":" W");
+    metrics.Speed.textContent=(st.speed*3600/metre).toFixed(1)+" "+unit+"/h";
+    metrics.Grade.textContent=(st.grade>0?"+":"")+st.grade+"%";
+    metrics.Cadence.textContent=num(st.cad)+" rpm";
+    metrics["Heart rate"].textContent=num(st.hr)+" bpm";
+    metrics.Time.textContent=elapsed(st.seconds);
+    climb.textContent=(st.metres/metre).toFixed(2)+" "+unit+"   ·   "+Math.round(st.climb*(metric?1:3.28084))+(metric?" m":" ft")+" ↑   ·   Next "+distance(1000);
+    profile(chart,data.ahead,false);
+    wave.hidden=!st.social;
+  }
+  async function command(kind,pick){
+    if(!data||pending||!current()||Date.now()-last>5000)return;
+    pending=true;feedback.textContent="Sending…";
+    try{
+      const session=id;
+      const {seq}=await api("companion",{id,action:"command",kind,edge:data.edge,dir:data.dir,pick});
+      if(id===session){waitingFor=seq;feedback.textContent="Sent to Astra";}
+    }catch(e){feedback.textContent=e.message;}
+    finally{pending=false;}
+  }
+  async function read(){
+    clearTimeout(timer);
+    if(!current()||!dialog.isConnected||!dialog.open)return end();
+    if(document.hidden||reading)return;
+    reading=true;
+    try{
+      const r=await api("companion",{action:"read"});
+      if(stopped||!current()||document.hidden)return;
+      if(!r.data||r.age>=5000)offline("Waiting");
+      else{
+        if(id!==r.id){feedback.textContent="";waitingFor=0;}
+        if(waitingFor&&r.ack>=waitingFor){feedback.textContent="Received by Astra";waitingFor=0;}
+        data=r.data;id=r.id;last=Date.now()-r.age;
+        clearTimeout(expiry);expiry=setTimeout(()=>offline("Reconnecting"),5000-r.age);
+        status.textContent="Live";status.classList.add("online");
+        waiting.hidden=true;panel.hidden=false;paint();
+      }
+    }catch{offline("Reconnecting");}
+    finally{reading=false;if(!stopped)timer=setTimeout(read,data?1150:2500);}
+  }
+  async function keepAwake(){
+    try{wake=await navigator.wakeLock?.request("screen");if(stopped)wake?.release();}catch{}
+  }
+  function visible(){if(!document.hidden){keepAwake();read();}else offline("Waiting");}
+  function end(){
+    if(stopped)return;stopped=true;clearTimeout(timer);clearTimeout(expiry);
+    document.removeEventListener("visibilitychange",visible);
+    wake?.release().catch(()=>{});dialog.remove();
+  }
+  dialog.addEventListener("close",end,{once:true});
+  document.addEventListener("visibilitychange",visible);
+  dialog.showModal();keepAwake();read();
+  return end;
 }

@@ -10,3 +10,6 @@ body{margin:0;background:#081d2e}.mac{display:flex;height:100dvh;box-sizing:bord
 .mac button{background:#113446;color:white;padding:14px 27px;margin:8px 7px 0 0;border-radius:30px;border:1px solid #ffffff47;font:650 16px system-ui;cursor:pointer}
 .mac :is(#sign,#ride){color:#092e3a;background:#95ffda}
 .mac [hidden]{display:none!important}.mac button:hover{box-shadow:0 0 0 2px white}
+.mac footer {align-items:center}
+.mac footer button {padding:9px 16px;margin:0;font-size:14px;background:#113446da}
+.mac button:disabled {opacity:.55}

@@ -28,6 +28,11 @@ export const circuits={
   free:{name:"Free ride",kind:"Choose at junctions",mask:0,start:0},
   ...Object.fromEntries(passes.map(([name,,peak,turns],i)=>["pass"+i,
     {name,kind:turns?peak.toLocaleString("en-GB")+" m summit":"Bay arena",start:i,outer:1<<i,mask:0}])),
+  rivieraBay:{name:"Riviera Bay",kind:"Twin harbours · flat sprint",mask:0,outer:33,start:5},
+  north:{name:"Northern Highlands",kind:"Mist valleys · two climbs",mask:8,outer:4,start:2},
+  solara:{name:"Solara Canyon",kind:"Mesa time trial",mask:32,outer:16,start:4},
+  dolomites:{name:"Dolomites",kind:"Limestone towers · technical descent",mask:64,outer:128,start:7},
+  crystal:{name:"Crystal Pass",kind:"Glacier traverse",mask:128,outer:64,start:6},
   bays:{name:"Two bays",kind:"Coastal circuit",mask:0,outer:33,start:0},
   divide:{name:"Great Divide",kind:"Four high passes",mask:0,outer:202,start:6},
   riviera:{name:"Riviera coast",kind:"Harbours & orchards",mask:1,start:0},
@@ -143,7 +148,7 @@ function lakePath(i) {
   });
 }
 export const regions=["Riviera","Metropolis","Highlands","Highlands","Red desert","Riviera","Alps","Alps"];
-export const region=edge=>edge===16||edge===21?"Bay arena":edge===17||edge>=22?"High Alps":regions[edge%8];
+export const region=edge=>edge===16||edge===21?"Riviera Bay":edge===18||edge===19?"Northern Highlands":edge===20?"Solara":edge===22?"Crystal Pass":edge===23?"Dolomites":edge===17||edge===IMPORTED?"High Alps":regions[edge%8];
 function road(id,raw=id<8?lakePath(id):highPath(id%8),name=districts[id%8][Number(id>=8)]) {
   let length=0,gain=0,peak=-Infinity,climb=0,up=0,down=0;
   const points=raw.map(([x,y,z],k)=>{
@@ -423,7 +428,7 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
 
 // Visual motion is evaluated at display refresh, independently of the
 // recorder's half-second samples. No animation state enters the saved ride.
-export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true) {
+export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts=0) {
   const target=rpm??(pedalling && speed>.25?clamp(44+speed*4.7,51,102):0);
   const response=1-Math.exp(-dt*7);
   pose.rpm=mix(pose.rpm,target,response);
@@ -445,7 +450,7 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true) {
   }
   pose.angle=wrap(pose.angle,TAU);
   pose.spin=wrap(pose.spin+speed*dt/.342,TAU);
-  const effort=smooth((grade-.046)/.052)*smooth((pose.rpm-15)/32);
+  const effort=Math.max(smooth((grade-.046)/.052),smooth((watts-360)/260))*smooth((pose.rpm-15)/32);
   pose.stand=mix(pose.stand,effort,1-Math.exp(-dt*2.3));
   pose.tuck=mix(pose.tuck,smooth((speed-9)/6)*smooth(-grade/.046),1-Math.exp(-dt*2));
   return pose;
@@ -462,6 +467,88 @@ const formation=[
 export function paceGroup(anchor,seconds){
   return formation.map(([gap,lane],i)=>{
     const wave=Math.sin(seconds*.39+i*2.4);
-    return {...travel({...anchor},gap+.16*wave),lane:lane+.09*wave,kit:1+i%9,angle:i*2.399};
+    return {...travel({name:anchor.name,edge:anchor.edge,s:anchor.s,dir:anchor.dir,pick:anchor.pick,speed:anchor.speed},gap+.16*wave),id:"pace"+i,lane:lane+.09*wave,kit:1+i%9,angle:i*2.399};
   });
+}
+
+
+// Translate a shared clock once, when the server sample changes. A duplicate
+// response must not move the same measurement forwards in time.
+export function packetRiders(rows,previous,serverNow,now,roundTrip) {
+  const known=new Map(previous.map(p=>[p.id,p]));
+  return rows.map(row=>{
+    const old=known.get(row.id);
+    if(old && old.updated>row.updated)return old;
+    const slot=parseInt(row.id.slice(-5),16)||0;
+    const received=old?.updated===row.updated?old.received:
+      now-clamp(serverNow-row.updated,0,12000)-clamp(roundTrip/2,0,850);
+    return {...row,received,label:row.name||row.handle,
+      name:row.edge===IMPORTED?"imported":"free",kit:row.outfit?.[0]??(1+slot%5),lane:row.lane??(slot%2?.66:2.45)};
+  });
+}
+
+// Coast to rest when a packet is late, rather than freezing at full cadence.
+export function forecast(row,now){
+  const age=clamp((now-row.received)/1000,0,5);
+  const slow=clamp((age-3)/2);
+  return travel({...row,speed:row.speed*(1-slow)},row.speed*(age-slow*slow));
+}
+
+// Render-only pursuit in road metres. A new sample changes the target, never
+// the previous rendered pose. The recorder, race clock and trainer use raw data.
+export function riderMotion(){
+  const tracks=new Map();
+  return (targets,now,local)=>{
+    const first=!tracks.size,seen=new Set(),occupied=local?[local]:[];
+    // Resolve coincident wheels in a deterministic order, independent of
+    // which friend's network update arrived last. Only the drawing moves.
+    const order=targets.slice().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+    const result=order.map(t=>{
+      const id=t.id;
+      seen.add(id);
+      const prev=tracks.get(id);
+      const dt=prev?(now-prev.time)/1000:Infinity;
+      let pose={...t},continuous=false;
+      const close=[];
+      for(const r of occupied){
+        const d=roadGap(t,r);
+        if(d==null)continue;
+        const projected=d+(r.speed-t.speed)*.65;
+        if(Math.abs(d)<2.25||Math.abs(projected)<2.25||d*projected<0)close.push(r.lane);
+      }
+      let line=t.lane;
+      if(close.some(x=>Math.abs(line-x)<.77)){
+        const side=prev?.pose.lane<line?-1:1;
+        for(let n=1;n<=16;n++){
+          const x=line+(n%2?side:-side)*Math.ceil(n/2)*.84;
+          if(Math.abs(x)<=3.25&&close.every(v=>Math.abs(x-v)>=.77)){line=x;break;}
+        }
+      }
+      occupied.push({...t,lane:line});
+      pose.lane=line;
+      if(prev && dt>=0 && dt<1 && prev.pose.dir===t.dir){
+        const p=prev.pose;
+        // Honour late fork choices before extrapolating across the seam.
+        if(p.edge===t.edge){p.name=t.name;p.pick=t.pick;}
+        else if(p.edge!==IMPORTED&&t.edge!==IMPORTED&&fork(p).i===t.edge%8)p.pick=Math.floor(t.edge/8);
+        const gap=roadGap(p,t);
+        if(gap!==null&&Math.abs(gap)<95){
+          continuous=true;
+          const desired=clamp(t.speed+clamp((gap-t.speed*dt)*1.5,-7,7),0,40);
+          const speed=p.speed+clamp((desired-p.speed)*(-Math.expm1(-dt*6)),-9*dt,8*dt);
+          const step=(speed+p.speed)*.5*dt;
+          const pos=travel({...p},step);
+          const lane=p.lane+clamp((line-p.lane)*(-Math.expm1(-dt*9)),-1.65*dt,1.65*dt);
+          pose={...t,edge:pos.edge,s:pos.s,dir:pos.dir,pick:pos.edge===t.edge?t.pick:pos.pick,lane,speed};
+        }
+      }
+      // A genuine U-turn, a replaced ride or a long outage has no
+      // continuous path. Fade into its new position without crossing terrain.
+      pose.opacity=first||dt>=1&&prev?1:continuous?Math.min(1,prev.pose.opacity+dt*3.2):0;
+      tracks.set(id,{time:now,pose});
+      return {...pose};
+    });
+    for(const id of tracks.keys())if(!seen.has(id))tracks.delete(id);
+    return result;
+  };
 }

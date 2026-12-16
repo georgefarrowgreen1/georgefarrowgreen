@@ -560,3 +560,28 @@ dialog.al-theatre {position:fixed;isolation:isolate;box-sizing:border-box;overfl
 .al-theatre .ax-stage:empty {display:none}
 .al-theatre header a {color:#a4ffdf}
 @media(max-width:600px){.al-theatre .ax-stage{bottom:calc(var(--base) + 135px)}.rr .ax-deck button{font-size:13px}.ax-award {flex-wrap:wrap}}
+
+/* Grand Tour and race timing */
+.rr .ax-deck>.ax-links {flex-wrap:wrap}
+.rr .ax-deck>.ax-links button {flex:1 0 auto;padding-inline:6px}
+.rr .ax-deck>.ax-links button:first-child {font-weight:760;letter-spacing:-.3px}
+.ax-grand .ax-poster {background:linear-gradient(132deg,#0c2133cc 20%,#183d4a08),linear-gradient(157deg,#225268 54%,#317a80 54.2% 65%,#16495c 65.3% 76%,#123140 76.2%)}
+.rr :is(.ax-grand,.ax-club)>summary,.rr .ax-grand summary {padding-block:13px;cursor:pointer;font-weight:660}
+.rr .ax-leg {display:flex;gap:11px;align-items:center;padding:12px 2px;border-top:1px solid #83b4ba40}
+.rr .ax-leg[aria-current] {color:var(--foam,#80eace)}
+.rr .ax-leg>b {font-size:20px;letter-spacing:-1px;opacity:.78}
+.rr .ax-leg div {flex:1}
+.rr .ax-leg small {display:block;font-size:13px;opacity:.87}
+.rr .ax-leaders {display:grid;grid-template-columns:repeat(3,1fr);gap:5px;padding-top:9px}
+.rr .ax-leaders div {border-top:3px solid #ffcc58;border-radius:7px;background:#ffffff0e;padding:8px 6px;overflow-wrap:anywhere}
+.rr .ax-leaders [data-class="points"] {border-color:#bcef59}
+.rr .ax-leaders [data-class="mountain"] {border-color:#e9f7ff}
+.rr .ax-grand .ax-split,.rr .ax-finish .ax-split {padding:6px 0;font-size:13px;font-variant-numeric:tabular-nums}
+.rr .ax-finish {padding:14px;border-radius:16px;background:#101e30;color:#f2f8ff;border-left:3px solid #8ef6c7}
+.rr .ax-finish small {display:block;color:#bfd1e2;margin-top:8px}
+.rr .al-react {flex-wrap:wrap}
+.ax-photo {padding:10px;background:#ffffff09;border-radius:10px;font-variant-numeric:tabular-nums}
+.ax-photo div {display:grid;grid-template-columns:50px 1fr 70px;gap:9px;align-items:center;margin-top:6px;font-size:12px}
+.ax-photo div span:last-child {text-align:end}
+.ax-photo i {height:18px;background:repeating-linear-gradient(90deg,#99bccc55 0 1px,transparent 1px 10%);position:relative}
+.ax-photo i:after {content:"";position:absolute;background:#99f5e5;top:0;bottom:0;left:var(--gap);width:3px}

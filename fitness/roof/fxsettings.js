@@ -431,7 +431,12 @@ export function openSettings(ctx, page = null) {
     return box;
   }
 
-  const BUILD = { astra: astraForMac, numbers: numbersPage, units: unitsPage, nights: nightsPage, devices: devicesPage, garmin: garminPage, strava: stravaPage, health: healthPage };
+  const BUILD = { astra: ()=>astraForMac(async()=>{
+    try{
+      const mod=await owned(()=>fw.lazy((q) => import("../astra-club.js" + (q || ""))));
+      if(current())offs.push(mod.openCompanion(owner,current,U.metric));
+    }catch{if(current())toast("Couldn’t load Companion. Reconnect and try again.");}
+  }), numbers: numbersPage, units: unitsPage, nights: nightsPage, devices: devicesPage, garmin: garminPage, strava: stravaPage, health: healthPage };
   function go(p) { prune(); h.push({ page: p, title: TITLES[p], body: BUILD[p]() }); }
   function push(p) { if (p === "strava" && !S.strava?.on) askStrava(); go(p); }
 

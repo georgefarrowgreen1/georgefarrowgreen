@@ -1,5 +1,6 @@
 // Fitness + is opt-in. Only the account and its owner see source activity IDs.
 // The public projection never includes a file, coordinates, heart rate, power or start time.
+import {companion} from "./_astra-companion.js";
 import { HttpError, hex, sha256 } from "./_pigeon.js";
 import { tablesOnce, cleanRoute } from "./_fitness.js";
 import { organisedb } from "./_organise400.js";
@@ -44,6 +45,8 @@ async function create(D) {
       `TABLE fs_follows (src ${user}, dst ${user}, approved INTEGER NOT NULL DEFAULT 0, made INTEGER NOT NULL, PRIMARY KEY(src,dst), CHECK(src<>dst))`,
       "INDEX fs_incoming ON fs_follows(dst,approved,made)",
       `TABLE fs_world (rider ${user} PRIMARY KEY, session TEXT NOT NULL, updated INTEGER NOT NULL, edge INTEGER NOT NULL, metres REAL NOT NULL, direction INTEGER NOT NULL, speed REAL NOT NULL, fork INTEGER NOT NULL)`,
+      "TABLE fs_astra_display (owner TEXT PRIMARY KEY REFERENCES pg_users(id) ON DELETE CASCADE,id TEXT NOT NULL,updated INTEGER NOT NULL,payload TEXT NOT NULL,seq INTEGER DEFAULT 0,command TEXT,sent INTEGER)",
+      "TABLE fs_astra_wave (rider TEXT PRIMARY KEY REFERENCES fs_world(rider) ON DELETE CASCADE,gesture TEXT NOT NULL,sent INTEGER NOT NULL)",
       "INDEX fs_world_seen ON fs_world(updated)",
       // One optional extension per active ride. Removing or replacing a
       // presence also revokes the broadcast and discards its metrics.
@@ -959,13 +962,17 @@ export async function rideWorld(env, me, b) {
     if(b.broadcast!=null && (!Number.isInteger(metres)||metres<0||metres>3200000||
         !Number.isInteger(seconds)||seconds<0||seconds>86401))fail(400,"Invalid live display.");
     const {light,weather}=b.scene??{};
-    if(b.scene!=null&&(!b.broadcast||!["day","gold","dusk","cycle"].includes(light)||!["live","rain","snow","clear"].includes(weather)))
+    if(b.scene!=null&&(!b.broadcast||!["day","gold","dusk","night","dawn","cycle"].includes(light)||!["live","rain","snow","clear"].includes(weather)))
       fail(400,"Invalid broadcast scene.");
     if(b.lane!=null&&(!Number.isFinite(b.lane)||Math.abs(b.lane)>3.45))fail(400,"Invalid riding line.");
     // The conditional SELECT keeps a late move from re-enabling an ended
     // broadcast, even if the same account has already started another ride.
     queries.push(D.prepare("INSERT OR REPLACE INTO fs_world_view (rider,course,kit,lane,metres,seconds,scene) SELECT rider,?,?,?,?,?,? FROM fs_world WHERE rider=? AND session=? AND updated=? AND changes()=1")
       .bind(course,b.kit?JSON.stringify(b.kit):null,b.lane??null,metres??null,seconds??null,b.scene?JSON.stringify({light,weather}):null,me,session,now));
+    if(["wave","wait","nice","regroup"].includes(b.gesture)){
+      queries.push(D.prepare("INSERT OR REPLACE INTO fs_astra_wave SELECT rider,?,? FROM fs_world WHERE rider=? AND session=? AND updated=?")
+        .bind(b.gesture,now,me,session,now));
+    }
     if(race){
       if(join)queries.push(D.prepare("INSERT OR REPLACE INTO fs_astra_here VALUES(?,?)").bind(me,race.id));
       const length=astraCourses[race.course], progress=b.progress??0;
@@ -988,9 +995,10 @@ export async function rideWorld(env, me, b) {
     JOIN fs_world w ON w.rider=f.dst JOIN people p ON p.user_id=w.rider`;
   queries.push(D.prepare(PEOPLE+`
     SELECT p.id,p.name,p.handle,w.updated,w.edge,w.metres AS s,w.direction AS dir,w.speed,w.fork AS pick,
-      v.kit,v.lane,v.metres,v.seconds,v.scene
+      v.kit,v.lane,v.metres,v.seconds,v.scene,gst.gesture,gst.sent
     ${sources}
     LEFT JOIN fs_world_view v ON v.rider=w.rider
+    LEFT JOIN fs_astra_wave gst ON gst.rider=w.rider AND gst.sent>?2+5500
     WHERE ${race?"h.event=?5 AND w.rider<>?1":"f.src=?1 AND f.approved=1 AND g.approved=1 AND NOT EXISTS(SELECT 1 FROM fs_astra_here WHERE rider=w.rider)"} AND w.updated>=?2
     AND COALESCE(v.course,'')=?3 AND (?4=0 OR v.metres IS NOT NULL)
     AND NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE
@@ -998,8 +1006,8 @@ export async function rideWorld(env, me, b) {
     ORDER BY w.updated DESC LIMIT 32`).bind(me,cutoff,course,Number(watch),...(race?[race.id]:[])));
   const result=await D.batch(queries);
   if (pulse && !result[1].meta.changes) fail(409,"Live ride expired. Reconnect from the pause screen.");
-  const riders=result.at(-1).results.map(({kit,lane,metres,seconds,scene,...row})=>({
-    ...row,...(kit?{outfit:JSON.parse(kit)}:{}),...(lane!=null?{lane}:{}),
+  const riders=result.at(-1).results.map(({kit,lane,metres,seconds,scene,gesture,sent,...row})=>({
+    ...row,...(gesture?{gesture,sent}:{}),...(kit?{outfit:JSON.parse(kit)}:{}),...(lane!=null?{lane}:{}),
     ...(scene?{scene:JSON.parse(scene)}:{}),...(metres!=null?{broadcast:{metres,seconds}}:{})
   }));
   return {session,now,riders};
@@ -1011,7 +1019,8 @@ export const astraCourses={
   pass0:21914,pass1:55166,pass2:47305,pass3:58829,pass4:44981,pass5:22145,pass6:76335,pass7:63490,
   bays:22259,divide:188420,riviera:22727,skyline:21800,moor:36743,mesa:22864,glacier:40795,lake:21800,
   orchard:23791,cervo:31838,lungo:32994,pines:25549,serra:36542,bianca:34490,falcon:28105,traverse:82509,
-  summit0:28400,summit1:21600,summit2:24800,summit3:14200,summit4:11600
+  summit0:28400,summit1:21600,summit2:24800,summit3:14200,summit4:11600,summit5:16800,summit6:9500,summit7:26200,summit8:12400,
+  rivieraBay:22259,north:51054,solara:46046,dolomites:76180,crystal:82640
 };
 const mutual=other=>`EXISTS(SELECT 1 FROM fs_follows a JOIN fs_follows b ON b.dst=a.src AND b.src=a.dst
   WHERE a.src=?1 AND a.dst=${other} AND a.approved=1 AND b.approved=1)`;
@@ -1065,6 +1074,7 @@ async function voiceExchange(D,me,b,now,member){
 export async function astra(env,me,b){
   const D=await database(env),now=Date.now();
   const stmt=(sql,...params)=>D.prepare(sql).bind(...params);
+  if(b?.op==="companion")return companion(D,me,b,now);
   const member=await stmt(PEOPLE+" SELECT id FROM people WHERE user_id=?1",me).first();
   if(!member)fail(403,"Join Fitness + in Groups to use live events.");
   if(b?.op==="voice"||b?.op==="signal")return voiceExchange(D,me,b,now,member);

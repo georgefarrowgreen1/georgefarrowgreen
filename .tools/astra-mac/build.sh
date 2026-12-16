@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build on Apple silicon with Xcode 15.3+ from either this repo or the source kit.
+# Build a Universal 2 app on macOS with Xcode 15.3+ from either this repo or the source kit.
 set -euo pipefail
 cd "$(dirname "$0")"
 if [[ "$(uname -s)" != Darwin ]]; then
@@ -29,8 +29,8 @@ if [[ -n "${ASTRA_UPDATE_FEED:-}${ASTRA_UPDATE_PUBLIC_KEY:-}" ]]; then
     echo "Updates require a Developer ID, HTTPS update feed and EdDSA public key." >&2
     exit 1
   }
-  swift build -c release --arch arm64
-  bin=$(swift build -c release --arch arm64 --show-bin-path)
+  swift build -c release --arch arm64 --arch x86_64
+  bin=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)
   cp "$bin/Astra" "$contents/MacOS/Astra"
   framework="$bin/Sparkle.framework"
   if [[ ! -d "$framework" ]]; then
@@ -43,10 +43,15 @@ if [[ -n "${ASTRA_UPDATE_FEED:-}${ASTRA_UPDATE_PUBLIC_KEY:-}" ]]; then
   plutil -insert SUPublicEDKey -string "$ASTRA_UPDATE_PUBLIC_KEY" "$contents/Info.plist"
 else
   # Keep the unsigned beta self-contained, without a third-party updater.
-  xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O -module-name Astra \
-    -target arm64-apple-macosx14.0 Sources/Astra/*.swift -o "$contents/MacOS/Astra"
+  for arch in arm64 x86_64; do
+    xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O -module-name Astra \
+      -target "$arch-apple-macosx14.0" Sources/Astra/*.swift -o "$stage/$arch"
+  done
+  lipo -create "$stage/arm64" "$stage/x86_64" -output "$contents/MacOS/Astra"
+  rm "$stage/arm64" "$stage/x86_64"
 fi
-plutil -replace CFBundleVersion -string "${ASTRA_BUILD:-60001}" "$contents/Info.plist"
+lipo "$contents/MacOS/Astra" -verify_arch arm64 x86_64
+plutil -replace CFBundleVersion -string "${ASTRA_BUILD:-61001}" "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
 sign=(codesign --force --sign "$identity")
 if [[ "$identity" != "-" ]]; then sign+=(--timestamp --options runtime); fi
@@ -61,7 +66,7 @@ fi
 "${sign[@]}" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 ln -s /Applications "$stage/Applications"
-disk="$PWD/dist/Astra-6.0.0-arm64.dmg"
+disk="$PWD/dist/Astra-6.1.0-universal.dmg"
 hdiutil create -ov -volname Astra -srcfolder "$stage" -format UDZO "$disk"
 if [[ "$identity" != "-" ]]; then "${sign[@]}" "$disk"; fi
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then

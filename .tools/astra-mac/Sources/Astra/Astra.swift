@@ -5,7 +5,10 @@ import SwiftUI
 
 struct RideWindow: NSViewRepresentable {
   let host: Host
-  func makeNSView(context: Context) -> NSView { host.view }
+  func makeNSView(context: Context) -> NSView {
+    DispatchQueue.main.async { host.view.window?.setFrameAutosaveName("AstraRideWindow") }
+    return host.view
+  }
   func updateNSView(_ view: NSView, context: Context) {}
 }
 
@@ -38,6 +41,10 @@ struct RideWindow: NSViewRepresentable {
     }
     .defaultSize(width: 1420, height: 890)
     .commands {
+      CommandGroup(after: .appInfo) {
+        Button("Check for Ride Updates…") { app.host.updates() }
+        Button("Restore Bundled Ride Engine…") { app.host.updates(restore: true) }
+      }
       #if canImport(Sparkle)
       CommandGroup(after: .appInfo) {
         Button("Check for Updates…") { app.updater?.checkForUpdates(nil) }
@@ -50,13 +57,9 @@ struct RideWindow: NSViewRepresentable {
         Button("Close sign-in") { app.host.cancelSignIn() }.keyboardShortcut(
           "w", modifiers: [.command, .shift])
         Divider()
-        Button("Move to next display") {
-          guard let window = NSApp.keyWindow, let screen = window.screen,
-            let i = NSScreen.screens.firstIndex(of: screen)
-          else { return }
-          let next = NSScreen.screens[(i + 1) % NSScreen.screens.count]
-          window.setFrame(next.visibleFrame, display: true, animate: true)
-        }.disabled(NSScreen.screens.count < 2)
+        Button("Toggle full screen") { app.host.view.window?.toggleFullScreen(nil) }
+          .keyboardShortcut("f", modifiers: [.command, .shift])
+        DisplayMenu(displays: app.host.displays)
       }
     }
   }

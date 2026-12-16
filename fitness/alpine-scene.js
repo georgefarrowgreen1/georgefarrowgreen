@@ -626,6 +626,21 @@ function athlete(m,angle,stand){
   }
 }
 
+// Keep the fractional remainder when refresh and target are not multiples.
+// Otherwise asking for 60 on a 144 Hz panel permanently waits for every third
+// callback and tops out at 48. Never replay missed frames after a long stall.
+export function framePacer(fps){
+  const interval=fps>0?1000/fps:0;
+  let next;
+  return now=>{
+    if(!interval)return true;
+    if(next===undefined||now>=next+interval)next=now;
+    if(now+.5<next)return false;
+    next+=interval;
+    return true;
+  };
+}
+
 // Use the display interval to detect sustained misses. A lower pixel count
 // also cuts the distance at which we draw individual spokes and rider shadows.
 export function frameQuality(economy=false){
@@ -751,6 +766,8 @@ function renderer(canvas,atlasBytes){
   const gl=canvas.getContext("webgl2",{antialias:true,alpha:false,stencil:true,powerPreference:"high-performance"});
   if(!gl)throw Error("3D needs WebGL 2.");
   indexRoads();
+  const [maxWidth,maxHeight]=gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+  const maxBuffer=gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
   // A software rasteriser can block compositing even in a worker. Keep the
   // terrain and physics identical, with a coarser mesh and smaller buffer.
   const info=gl.getExtension("WEBGL_debug_renderer_info");
@@ -778,7 +795,7 @@ function renderer(canvas,atlasBytes){
   };
   // One bike and a small set of shared poses. The GPU interpolates the
   // joints and applies each rider's kit, steering, lean and road pitch.
-  const controls=Object.fromEntries(["season","front","detailLevel","origin","jersey","shoe","paint","equipment","weather","kitIndex","complexion","helmet","roadNormal","basis","phase","tuck","action","shifting","flutter","spin","steer","actor","castShadow"]
+  const controls=Object.fromEntries(["opacity","season","front","detailLevel","origin","jersey","shoe","paint","equipment","weather","kitIndex","complexion","helmet","roadNormal","basis","phase","tuck","action","shifting","flutter","spin","steer","actor","castShadow"]
     .map(name=>[name,uniform(name)]));
   const count=16;
   const models=[false,true].map(low=>{
@@ -797,12 +814,12 @@ function renderer(canvas,atlasBytes){
     }
     return {bike,poses,pose};
   });
-  function actor({r,p,lane,kit,tuck,depth},time,detail){
+  function actor({r,p,lane,kit,tuck,depth,fine},time,detail){
     const {fx,fz,grade,bend}=p;
-    const {bike,pose}=models[Number(depth>detail || depth>1 && economy)];
+    const {bike,pose}=models[Number(detail===0||depth>0&&!fine)];
     const {angle,stand,spin,rpm}=r.pose;
     const rock=(.012+.067*stand)*sin(angle)*smooth(rpm/40);
-    const tilt=clamp(Math.atan(bend*r.speed*r.speed/9.81),-.51,.51)+rock;
+    const tilt=clamp(r.pose.lean??Math.atan(bend*r.speed*r.speed/9.81),-.51,.51)+rock;
     const along=unit([fx,grade,fz]),side=unit([-fz,0,fx]),normal=cross(side,along);
     const roll=add(mul(side,cos(tilt)),mul(normal,-sin(tilt)));
     const up=add(mul(normal,cos(tilt)),mul(side,sin(tilt)));
@@ -850,6 +867,10 @@ function renderer(canvas,atlasBytes){
   const backdrop=put(sky),tiles=new Map();
   const drop=o=>{gl.deleteBuffer(o.buffer);if(o.index)gl.deleteBuffer(o.index);};
   const quality=frameQuality(economy);
+  // Give a visible rider priority over an almost-equidistant newcomer.
+  // Separate enter/leave thresholds avoid flipping meshes mid-stroke.
+  const retained=new Map();
+  let warm=0,pressure=0;
   let stream;
   let hills,origin,fence,markers=[],previous=0,rig;
   let frameStart=0,drawn=0,fps=0;
@@ -867,15 +888,18 @@ function renderer(canvas,atlasBytes){
     // earn resolution up to QHD in small steps after sustained on-time frames.
     const setting=st.quality||"auto",pixels=w*h;
     const level=setting==="performance"?0:setting==="balanced"?1:setting==="ultra"?3:2;
-    const target=[720000,1120000,1680000,3686400][level];
-    const base=min(dpi*(level===3?1.33:1),2,sqrt((economy?level===0?100000:141000:target)/pixels));
-    const cap=!economy && w>=880 && h>520 && w>h && setting==="auto" ? min(dpi,1.7,sqrt(3686400/pixels)) : base;
+    const requested=[1080,1440,2160,2880,3384,4320].includes(st.pixels)?st.pixels:0;
+    const target=requested?requested*requested*16/9:[720000,1120000,1680000,3686400][level]*(budget<10&&setting==="auto"?.78:1);
+    const base=min(dpi*(level===3&&!requested?1.33:1),2,sqrt((economy?level===0?100000:141000:target)/pixels));
+    const cap=!requested&&!economy && w>=880 && h>520 && w>h && setting==="auto" ? min(dpi,1.7,sqrt(3686400/pixels)) : base;
+    gl.uniform1f(controls.opacity,1);
     gl.uniform1f(controls.detailLevel,economy?0:level);
     gl.uniform1f(controls.season,{autumn:1,winter:2,spring:3}[st.season]||0);
     gl.uniform1f(controls.front,st.conditions?.front||0);
     const scale=quality.sample(elapsed,budget,cap/base);
     const detail=economy||level===0?5:level===1?6:scale<.69?5.5:scale<.88?6.8:9.5;
-    const ratio=base*scale;
+    // Respect the actual GPU limits even on wide, high-DPI and tiled displays.
+    const ratio=min(base*scale,min(maxWidth,maxBuffer)/w,min(maxHeight,maxBuffer)/h);
     if(canvas.width!==floor(w*ratio)||canvas.height!==floor(h*ratio)){
       canvas.width=floor(w*ratio);canvas.height=floor(h*ratio);
     }
@@ -936,20 +960,38 @@ function renderer(canvas,atlasBytes){
       const dot=b=>v[0]*b[0]+v[1]*b[1]+v[2]*b[2],depth=dot(forward);
       // A rider dropping behind must not pass through the chase lens.
       if(depth<frame.rig.rear-1.48 || depth>145 || abs(dot(right)*fx)>depth+2)continue;
-      const label=other.label && depth<62?{x:.5+.5*fx*dot(right)/depth,y:.5-.5*fy*dot(up)/depth,text:other.label}:null;
-      people.push({r:other,p:q,lane:other.lane,kit:other.kit,tuck:0,depth,label});
+      const opacity=(other.opacity??1)*smooth((depth-frame.rig.rear+1.48)/1.15)*smooth((145-depth)/18);
+      if(opacity<.01)continue;
+      const label=opacity>.5&&other.label && depth<62?{x:.5+.5*fx*dot(right)/depth,y:.5-.5*fy*dot(up)/depth,text:other.label}:null;
+      const known=retained.get(other.id);
+      const fine=!economy&&depth<(known?.fine?detail+1.8:detail-.6);
+      people.push({r:other,p:q,lane:other.lane,kit:other.kit,tuck:0,depth,label,opacity,fine,priority:depth-(known?2.8:0)});
     }
-    people.sort((a,b)=>a.depth-b.depth);people.length=min(people.length,economy?7:scale<.65?10:16);
-    for(const a of people)if(a.label)labels.push(a.label);
+    pressure=clamp(pressure+(scale<.62?1:scale>.76?-1:0),0,42);
+    const limit=economy?8:pressure>=36?13:level===0?16:22;
+    people.sort((a,b)=>(a.priority??-10)-(b.priority??-10));
+    people.length=min(people.length,limit);
+    retained.clear();
+    for(const a of people){
+      if(a.r.id)retained.set(a.r.id,{fine:a.fine});
+      if(a.label)labels.push(a.label);
+    }
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
     for(const t of visible)draw(t.shadow);
     gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,255);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);
     gl.uniform1i(controls.castShadow,1);
-    for(const a of people)if(a.depth<detail*2.6)actor(a,time,0);
+    for(const a of people)if(a.depth<detail*2.6&&(a.opacity??1)>.5)actor(a,time,0);
     gl.disable(gl.STENCIL_TEST);gl.depthMask(true);gl.disable(gl.BLEND);
     gl.uniform1i(controls.castShadow,0);
-    for(const a of people)actor(a,time,detail);
+    for(const a of people){
+      if(!(a.opacity<1)){actor(a,time,detail);continue;}
+      gl.enable(gl.BLEND);
+      gl.uniform1f(controls.opacity,a.opacity);
+      actor(a,time,detail);
+      gl.uniform1f(controls.opacity,1);
+      gl.disable(gl.BLEND);
+    }
     gl.uniform1i(controls.actor,0);
     fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
     gl.flush();
@@ -967,6 +1009,11 @@ function renderer(canvas,atlasBytes){
     if(elapsed){
       stream??=streaming(tiles,economy);
       stream.prime(st,now,moved,p);
+    }
+    // WKWebView uses this renderer directly. Spread spare pose uploads over
+    // quiet frames to keep the first cadence changes off the critical path.
+    if(!economy&&warm<count*2&&elapsed&&elapsed<budget*1.12){
+      models[warm%2].pose(floor(warm/2));warm++;
     }
     markers=labels;return labels;
   }

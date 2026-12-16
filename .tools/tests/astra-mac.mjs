@@ -19,7 +19,9 @@ try{
 
     window.observed={store,write};
     const shim={postMessage:async q=>{
-      if(q.action==="ready")return {available:true};
+      if(q.action==="ready")return {available:true,engine:"6.1.0"};
+      if(q.action==="updates"){window.observed.checked=true;return true;}
+      if(q.action==="telemetry"){window.observed.mirror=q.values;return true;}
       if(q.action==="sign"){
         online=true;
         await window.astraSignedIn({id:"test",name:"Alex Jones",data:{profile:{weight:71,heightCm:181,ftp:260}}});
@@ -33,6 +35,11 @@ try{
       if(q.action==="export")write.push(q);
       if(q.action==="bluetooth"){
         const params=q.params;
+        if(params.action==="reconnect"){
+          if(params.id!=="strap"||params.service!==0x180d)throw Error("Wrong sensor");
+          window.observed.reconnect=true;return {name:"Pulse",id:"strap"};
+        }
+        if(params.action==="diagnostics")return {rssi:-63,battery:79,model:"H10",firmware:"1.4",services:["180D","180F"]};
         if(params.action==="pair")return {name:"Pulse",id:"strap"};
         if(params.action==="notify")setInterval(()=>window.astraPeripheral({id:"strap",uuid:0x2a37,bytes:[0,155]}),400);
       }
@@ -57,6 +64,8 @@ try{
   const shot=async key=>{if(process.env.ALPINE_SHOTS)await p.screenshot({path:process.env.ALPINE_SHOTS+"/mac-"+key+".png"})};
   const button=name=>p.getByRole("button",{name,exact:true});
   await button("Ride offline").waitFor();
+  await button("Ride updates").click();
+  assert(await p.evaluate(()=>window.observed.checked));
   await shot("start");assert(await button("Ride").isHidden());
   await button("Ride offline").click();
   await button("Ride").click();
@@ -69,18 +78,26 @@ try{
   await p.getByText("World & display",{exact:true}).click();
   await p.getByRole("combobox",{name:"Season",exact:true}).selectOption("winter");
   await p.getByRole("combobox",{name:"Frame target",exact:true}).selectOption("90");
+  await p.getByLabel(/Remember and reconnect/).check();
   await p.getByRole("button",{name:/Heart rate/}).first().click();
   await p.getByText("Pulse",{exact:false}).first().waitFor();
+  await p.getByText(/79% battery · -63 dBm/).waitFor();
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
   await p.getByText(/155/).first().waitFor();
+  await p.waitForFunction(()=>window.observed.mirror?.["Heart rate"]==="155 bpm"&&window.observed.mirror.road.includes("Glacier"));
   assert.equal(await p.locator("canvas.al-road").isVisible(),gpu);
   await shot("ride");
   await p.waitForTimeout(2600);
-  await button("Pause").click();
+  await p.evaluate(()=>window.astraSleep());
   await button("Keep for later").click();
+  assert.deepEqual(await p.evaluate(()=>window.observed.mirror),{});
+  assert.equal(await p.evaluate(()=>JSON.parse(window.observed.store["ride-in-progress"]).ride.bunch.length),20);
   await button("Ride").click();
   await p.getByText(/Recovered on this device/).waitFor();
+  assert.equal(await p.getByRole("combobox",{name:"Ride with",exact:true}).inputValue(),"race");
+  await p.waitForFunction(()=>window.observed.reconnect);
+  await p.getByText(/Pulse · Live/).first().waitFor();
   await button("Finish").click();
   await button("Highlight reel").click();
   const theatre=p.locator(".al-theatre");
@@ -101,11 +118,15 @@ try{
   await p.locator(".rr").waitFor({state:"detached"});
   const result=await p.evaluate(()=>window.observed);
   assert(result.write.some(r=>r.name.endsWith(".fit")&&r.base64.length>70));
+  assert.equal(JSON.parse(result.store.pending).length,1);
   assert(result.store.astra);assert(!result.store["ride-in-progress"]);
   await button("Sign out").click();
   assert(await button("Ride offline").isHidden());
   await button("Sign in with InFlite").click();
   await p.getByText("Alex Jones").waitFor();
+  await p.waitForFunction(()=>window.observed.store.pending==="[]");
+  assert.equal(await p.evaluate(()=>JSON.parse(window.observed.upload.meta).id),JSON.parse(result.store.pending)[0].meta.id);
+  await p.evaluate(()=>{window.observed.upload=null;});
   await button("Ride").click();
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});

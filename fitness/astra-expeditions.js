@@ -7,7 +7,11 @@ export const summits=[
   ["Col de Lumière",21600,.074,2680,16],
   ["Stelara Pass",24800,.069,2450,28],
   ["Glacier Ridge",14200,.101,2890,12],
-  ["Azure Heights",11600,.058,1180,8]
+  ["Azure Heights",11600,.058,1180,8],
+  ["Dolomites · Sella Vento",16800,.085,2360,24],
+  ["Northern Highlands · Cairn Mòr",9500,.064,874,6],
+  ["Crystal Pass · Icefall",26200,.091,3590,18],
+  ["Solara · Ember Mesa",12400,.053,1060,10]
 ].map(([name,length,grade,peak,turns],i)=>({name,length,grade,peak,turns,key:"summit"+i,
   code:"a57a600000000000000000000000000"+i}));
 export function summitCourse(index){
@@ -19,7 +23,8 @@ export function summitCourse(index){
     const t=(i-.5)/count;
     // A smooth elevation profile and clothoid-like arcs with a distinct
     // rhythm for each pass. Integrate along the road, including height.
-    const phase=t*Math.PI*turns;
+    // Uneven switchback spacing and longer traverses on the new ascents.
+    const phase=(t+(index<5?0:.032*Math.sin(4*t*Math.PI)))*Math.PI*turns;
     const heading=(1.08+.08*(index%3))*Math.tanh(Math.cos(phase)*3.6)+.15*Math.sin(t*4*Math.PI);
     const dy=step*grade*(1+.33*Math.sin(phase*2)+.19*Math.cos(12*Math.PI*t));
     const run=Math.sqrt(step*step-dy*dy);
@@ -51,7 +56,7 @@ export function beginAttempt(state){
   const summit=key.startsWith("summit");
   const valid=key!=="personal"&&key!=="free"&&state.dir===1&&state.s<.1;
   return {key,valid,edge:state.edge,roadStart:state.s<1&&state.dir===1,roads:[],peaks:[],
-    length:valid?(summit?road.length:plan(key).length):0,seconds:0,trace:[[0,0]],target:road.climb};
+    gates:valid?raceGates(state):[],length:valid?(summit?road.length:plan(key).length):0,seconds:0,trace:[[0,0]],target:road.climb};
 }
 export function trackAttempt(run,st,oldS,oldDir,dt,ds){
   if(!run||dt<=0)return;
@@ -65,6 +70,7 @@ export function trackAttempt(run,st,oldS,oldDir,dt,ds){
     run.roadStart=oldDir===1;run.edge=st.edge;
   }
   if(!run.valid||run.finish)return;
+  splits(st,run.gates,ds,run.seconds+dt,dt);
   const before=st.metres-ds;
   if(st.metres>=run.length&&ds>0){
     run.finish=run.seconds+dt*clamp((run.length-before)/ds);
@@ -89,6 +95,7 @@ export function scoreRide(prior,st,now=Date.now()){
     if(c.key===a.key)book.weeks[c.week]=a.key;
   }
   // Smooth the rider's typical sustainable W/kg for the adaptive partner.
+  recordRace(book,st);
   if(st.seconds>180&&st.joules>0){
     const mean=clamp(st.joules/st.seconds,35,575);
     book.effort=book.effort?mix(book.effort,mean,.25):mean;
@@ -114,10 +121,12 @@ export function field(st,watts,count=15){
   return names.slice(0,count).map((name,i)=>{
     const role=i%5,kg=[57,84,77,71,66][role]+i%3;
     const cp=watts*(.87+.036*(i%7));
-    const b=travel({edge:st.edge,name:st.name,s:st.s,dir:st.dir,pick:st.pick,ascent:0,speed:st.speed},.6+i*.97);
+    // Separate wheels in the grid, then time a full course for every rider.
+    const team=Math.floor((i+1)/3),offset=st.tt?0:1+Math.floor(i/5)*2.25;
+    const b=travel({edge:st.edge,name:st.name,s:st.s,dir:st.dir,pick:st.pick,ascent:0,speed:st.speed},offset);
     return {...b,id:"ai"+i,label:count===1?"Training partner":name+" · "+roles[role],role,
-      kit:1+i%9,lane:[-.9,2.8,.18,-2.1,2.18][i%5],angle:i*2.4,
-      body:riderPhysics(kg,171+2*(i%8),"drops",8,{ftp:cp}),metres:st.metres+.6+i*.97};
+      team,kit:team?[0,2,1,8,5,4,7][team]??6:st.outfit?.[0]??0,lane:[-.9,2.8,.18,-2.1,2.18][i%5],angle:i*2.4,
+      body:riderPhysics(kg,171+2*(i%8),"drops",8,{ftp:cp}),metres:st.metres};
   });
 }
 export function raceStep(bunch,me,dt,conditions,length=0){
@@ -131,26 +140,53 @@ export function raceStep(bunch,me,dt,conditions,length=0){
     const wheel=ahead.find(o=>o.metres>r.metres+1.9);
     const turn=(Math.floor(t/27)+i)%8===0;
     const pulling=r.role===3&&remaining>450&&(turn||lead-r.metres<4);
-    const sprint=remaining>0&&remaining<(r.role===1?390:190);
+    const gate=me.attempt?.gates?.find(g=>g.name==="Sprint"&&r.metres<g.to&&g.from-r.metres<40);
+    const sprint=!!gate&&r.role===1||remaining>0&&remaining<(r.role===1?390:190);
     const attack=r.role===4&&(t+17*i)%165<16&&t>24||r.role===0&&p.grade>.057;
     const waiting=lead-r.metres>20&&r.role===3;
     const chase=clamp((lead-r.metres-12)/95,-.04,.13);
     let intensity=sprint?1.95:attack?1.26:pulling?1.11:waiting?.79:.91+chase+.04*Math.sin(.13*t+i);
+    const isolated=lead-r.metres<3&&snapshot.every(q=>q.id===r.id||r.metres-q.metres>12);
+    if(isolated&&!sprint)intensity=1.045;
+    if(me.tt)intensity=sprint?1.45:clamp(.96+p.grade*.85,.78,1.09);
     if(!sprint&&p.grade<-.05&&r.speed>13)intensity=.12;
-    if(bunch.length===1)intensity=clamp(1+(me.metres-r.metres)/25,.33,1.25);
+    if(bunch.length===1&&me.edge!==-1)intensity=clamp(1+(me.metres-r.metres)/25,.33,1.25);
     const echelon=side*2.2/Math.max(3,r.speed+head);
     let line=wheel&&!pulling&&!sprint?wheel.lane-echelon+.08*Math.sin(i):.68*(i%7-3);
     // Move out to pass, or ease off until a wheel is free.
     const blocked=x=>snapshot.some(o=>o.id!==r.id&&o.edge===r.edge&&Math.abs(o.s-r.s)<2.1&&Math.abs(o.lane-x)<.74);
-    if(blocked(line)){
+    if(me.tt)line=1.41;
+    else if(blocked(line)){
       const clear=[r.lane,r.lane-.86,r.lane+.86,r.lane-1.72,r.lane+1.72].find(x=>Math.abs(x)<=3.1&&!blocked(x));
       line=clear??r.lane;
       if(clear==null||ahead.some(o=>o.metres-r.metres<1.85&&Math.abs(o.lane-r.lane)<.68))intensity*=.34;
     }
     r.targetLane=clamp(line,-3.1,3.1);
-    r.metres+=advance(r,dt,{},r.body,r.body.cp*intensity,conditions,snapshot.filter(o=>o.id!==r.id));
-    if(r.metres>=length&&length&&!r.finish)r.finish=t;
+    r.effort=r.body.cp*intensity;
+    const ds=advance(r,dt,{},r.body,r.effort,conditions,me.tt?[]:snapshot.filter(o=>o.id!==r.id&&o.edge>=0));
+    r.metres+=ds;
+    if(!r.finish)splits(r,me.attempt?.gates,ds,t,dt);
+    if(r.metres>=length&&length&&!r.finish)r.finish=t-dt*clamp((r.metres-length)/Math.max(ds,.0001));
   }
+}
+// Finish the virtual field on the same terrain, in short batches. The
+// real rider is no longer in the bunch and can't offer a draft after saving.
+export async function finishField(st,peers,current){
+  if(!st.attempt?.finish||!st.attempt.valid||peers.length!==20)return;
+  const group=structuredClone(peers),timekeeper={...st,metres:-1e6,edge:-1};
+  const length=st.attempt.length;
+  let deadline=performance.now()+12;
+  for(let i=0;i<18000;i++){
+    const active=group.filter(r=>!r.finish);
+    if(!active.length)break;
+    if(!current())return;
+    timekeeper.seconds+=3;
+    raceStep(active,timekeeper,3,st.conditions,length);
+    if(performance.now()>deadline){
+      await new Promise(resolve=>setTimeout(resolve,0));deadline=performance.now()+12;
+    }
+  }
+  st.attempt.results=raceResult(st,group);
 }
 export function regroup(st,others,dt){
   const gaps=others.map(r=>roadGap(st,r)).filter(d=>d!=null&&Math.abs(d)<100);
@@ -160,4 +196,105 @@ export function regroup(st,others,dt){
 }
 export function ghostOrigin(st){
   return st.edge===IMPORTED?spawn("imported"):spawn(st.name);
+}
+
+
+// Stages use the same distance and road geometry as casual rides and events.
+export const stages=[
+  ["rivieraBay","Harbour sprint"],["north","Mountain stage"],["solara","Individual time trial"],
+  ["dolomites","Queen stage"],["summit7","Summit finish"]
+];
+export const teams=["Astra","Vento","Coast","Glacier","Ember","Orca","Mistral"];
+export const jerseys={gc:["Gold",3],points:["Lime",7],mountain:["Snow",8]};
+export function category(rating=1000){
+  return rating>=1350?"Elite":rating>=1150?"Racing":rating>=950?"Club":"Sport";
+}
+export function raceGates(st){
+  const route=plan(st.name),length=route.length;
+  const gates=[];
+  let x=0,best;
+  for(const r of route.list){
+    if(r.gain>=100&&r.climb>500&&(!best||r.gain>best.gain))
+      best={gain:r.gain,end:x+r.climb,length:Math.min(2000,r.climb)};
+    x+=r.length;
+  }
+  if(best)gates.push({name:"KOM",from:best.end-best.length,to:best.end});
+  if(!best||best.end<length-2200)gates.push({name:"Sprint",from:length-1500,to:length-1200});
+  return gates;
+}
+export function splits(r,gates,ds,time,dt){
+  if(!ds||!gates)return;
+  const start=r.metres-ds;
+  const crossing=m=>time-dt+dt*clamp((m-start)/ds);
+  for(const g of gates){
+    if(start>g.to||r.metres<g.from)continue;
+    const mark=((r.splits??={})[g.name]??={});
+    if(start<=g.from)mark.start=crossing(g.from);
+    if(r.metres>=g.to&&mark.start!=null&&mark.seconds==null)mark.seconds=crossing(g.to)-mark.start;
+  }
+}
+export function sector(r){
+  if(!r.attempt?.valid)return "";
+  const next=r.attempt.gates?.find(g=>g.to>r.metres);
+  if(!next)return "";
+  const d=next.from>r.metres?next.from-r.metres:next.to-r.metres;
+  return next.name+(next.from>r.metres?" in ":" · ")+(d>=1000?(d/1000).toFixed(1)+" km":Math.ceil(d)+" m");
+}
+
+export function raceResult(st,field){
+  const row=(r,id,name,seconds)=>({id,name,team:Math.floor(id/3),seconds,
+    sprint:r.splits?.Sprint?.seconds,kom:r.splits?.KOM?.seconds});
+  return [row(st,0,"You",st.attempt.finish),...field.map((r,i)=>row(r,i+1,r.label.split(" · ")[0],r.finish))]
+    .sort((a,b)=>(a.seconds??Infinity)-(b.seconds??Infinity)||a.id-b.id);
+}
+
+export function standings(results=[]){
+  const table=new Map();
+  for(const result of results){
+    for(const [i,r] of result.entries()){
+      if(!table.has(r.id))table.set(r.id,{...r,seconds:0,mountain:0,points:0,wins:0});
+      const rider=table.get(r.id);
+      rider.seconds+=r.seconds;rider.wins+=Number(!i);
+      rider.points+=[10,7,5,3,1][i]||0;
+    }
+    for(const [field,award] of [["sprint","points"],["kom","mountain"]]){
+      const order=result.filter(r=>r[field]>0).sort((a,b)=>a[field]-b[field]);
+      order.slice(0,5).forEach((r,i)=>table.get(r.id)[award]+=[10,7,5,3,1][i]);
+    }
+  }
+  const gc=[...table.values()].sort((a,b)=>a.seconds-b.seconds);
+  const best=key=>gc.slice().sort((a,b)=>b[key]-a[key])[0];
+  const clubs=teams.map((_,id)=>({id,seconds:results.reduce((total,rows)=>
+    total+rows.filter(r=>r.team===id).slice(0,2).reduce((s,r)=>s+r.seconds,0),0)})).sort((a,b)=>a.seconds-b.seconds);
+  return {gc,clubs,leaders:{gc:gc[0],points:best("points"),mountain:best("mountain")?.mountain?best("mountain"):null}};
+}
+export function recordRace(book,st){
+  const a=st.attempt,rows=a?.results;
+  if(!a?.finish||!a.valid||a.assisted||!rows?.length||rows.some(r=>!(r.seconds>0)))return;
+  const i=rows.findIndex(r=>r.id===0);
+  if(i<0)return;
+  const rating=book.rating||1000;
+  const expected=1/(1+10**((((st.strength||185)-185)*3+1000-rating)/400));
+  const delta=Math.round(50*(1-i/(rows.length-1)-expected));
+  book.rating=clamp(rating+delta,500,2500);
+  book.races=(book.races||0)+1;
+  book.wins=(book.wins||0)+Number(i===0);
+  book.honours??=[];
+  const award=title=>{if(!book.honours.includes(title))book.honours.push(title);};
+  if(!i)award("Race winner");
+  if(i===0&&rows[1].seconds-a.finish<.1)award("Photo finish");
+  for(const [key,name] of [["sprint","Sprint winner"],["kom","King of the mountain"]]){
+    if(rows.filter(r=>r[key]>0).sort((a,b)=>a[key]-b[key])[0]?.id===0)award(name);
+  }
+  if(st.stage==null||a.key!==stages[st.stage]?.[0])return;
+  const tour=book.tour??=[];
+  if(tour.length!==st.stage)return;
+  tour.push(rows);
+  const {leaders,clubs}=standings(tour);
+  for(const [key,r] of Object.entries(leaders))if(r?.id===0)award(jerseys[key][0]+" jersey");
+  if(tour.length===stages.length){
+    award("Grand Tour finisher");
+    if(leaders.gc.id===0)award("Grand Tour champion");
+    if(!clubs[0].id)award("Team trophy");
+  }
 }

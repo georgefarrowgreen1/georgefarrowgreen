@@ -239,7 +239,7 @@ test("The chase camera stays behind the complete bike on climbs, hairpins and re
 
 test("Every light preset has a usable sun direction and a distinct sky",()=>{
   const presets=Object.values(lighting);
-  assert.deepEqual(presets.map(l=>l.name),["Alpine day","Golden hour","Blue hour"]);
+  assert.deepEqual(presets.map(l=>l.name),["Alpine day","Golden hour","Blue hour","Moonlight","First light"]);
   assert.equal(new Set(presets.map(l=>l.sky.join())).size,presets.length);
   for(const {sun,twilight,fill,beam} of presets){
     assert(sun[1]>0 && Math.hypot(sun[0],sun[2])>.05);
@@ -472,7 +472,11 @@ test("Watching requires mutual approval, explicit broadcast, matching course and
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,1);
   await rideWorld(env,a,{op:"move",session,...pos});
   assert.deepEqual(await watch(),[]);
-  for(const bad of [{kit:[0]},{kit:[10,0,0,0,0,0,0,0]},{broadcast:{seconds:7}},{broadcast,scene:{light:"night",weather:"rain"}},{course:"foo"},{lane:5},{edge:17}])
+  for(const light of ["night","dawn"]){
+    await rideWorld(env,a,{op:"move",session,...pos,broadcast,scene:{light,weather:"rain"}});
+    assert.equal((await watch())[0].scene.light,light);
+  }
+  for(const bad of [{kit:[0]},{kit:[10,0,0,0,0,0,0,0]},{broadcast:{seconds:7}},{broadcast,scene:{light:"unknown",weather:"rain"}},{course:"foo"},{lane:5},{edge:17}])
     await assert.rejects(rideWorld(env,a,{op:"move",session,...pos,...bad}),{status:400});
   await rideWorld(env,a,{op:"move",session,...pos,broadcast});
   await run(b,"mute",{id:A});assert.deepEqual(await watch(),[]);
