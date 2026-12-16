@@ -1,4 +1,4 @@
-# Astra for Mac · 6.2.0 beta
+# Astra for Mac · 6.5.0 beta
 
 This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,7 +7,7 @@ This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. Th
 1. Install Xcode 15.3 or newer and select its command-line tools. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-6.2.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
+4. The output is `dist/Astra-6.5.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
 
 ## First ride
 
@@ -21,13 +21,17 @@ Each connected display can have its own dashboard. Its next 800 m of terrain fol
 
 The ride engine uses WebGL 2 through WKWebView. **World & display → Generate in Metal** uses a native Metal compute kernel to generate an optional 2K surface atlas. **Open 2K surface pack** loads a 2048 × 2048 RGBA8 file with the .astraworld extension. In a checkout, `node .tools/astra-mac/surfaces.mjs Astra-Ultra.astraworld` creates one. Frame settings are targets, subject to the hardware and display.
 
+### Regional rides
+
+Choose **Seven regions** for the 179.7 km circuit or start on one of the seven regional routes. In Free ride, use the number keys 1–4 to take a road in the order shown. The same choices appear on Companion.
+
 ### Companion
 
 Turn on **Companion** in the online ride setup. On the phone, open **Fitness → Settings → Astra → Open Companion** with the same InFlite account. The next turn, route profile, speed and sensor readings appear once the ride starts. Tap a road to change a free ride at the next junction. Lap, pause and reactions return to the Mac. Private route previews use relative offsets. The Mac keeps Bluetooth and FTMS control.
 
 ### Ride audio
 
-Adjust **Ride volume** in setup or during a ride. Press **S** or use the speaker button to mute and restore your previous volume. Wind, tyres, drivetrain, freehub, brakes and nearby riders respond to the ride. These sounds are generated on your device and need no microphone access.
+Adjust **Ride volume** in setup or during a ride. Press **S** or use the speaker button to mute and restore your previous volume. Wind, tyres, drivetrain, freehub, brakes and nearby riders respond to the ride. The route adds birds, surf, waterfalls, traffic, crowds, tunnel echoes and thunder. These sounds are generated on your device and need no microphone access.
 
 ### Intervals
 
@@ -64,7 +68,7 @@ To prepare a release from the repository, start with a fresh output directory an
 
 ```sh
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
-node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 62001 6.2.0 "Release notes"
+node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 65001 6.5.0 "Release notes"
 ```
 
 Publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.

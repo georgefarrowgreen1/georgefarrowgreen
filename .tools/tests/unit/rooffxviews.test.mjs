@@ -213,7 +213,7 @@ test('Fitness Settings, driven: its pages open at [data-page], each control save
   const version = info.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)[1];
   assert.equal(installer.getAttribute('download'), `Astra-${version}-universal.dmg`);
   assert.ok(astra.querySelector('.fx-mac-hero').textContent.includes(version));
-  assert.equal(installer.getAttribute('href'), 'https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v6.2.0-beta.1/Astra-6.2.0-universal.dmg');
+  assert.equal(installer.getAttribute('href'), `https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v${version}-beta.1/Astra-${version}-universal.dmg`);
   assert.equal(patches.length, 0);
   h.pop();
   // Units and Maps

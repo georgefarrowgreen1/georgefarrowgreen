@@ -53,7 +53,7 @@ jobs:
       - name: Verify installed app and bundled ride engine
         run: |
           set -eu
-          disk=.tools/astra-mac/dist/Astra-6.2.0-universal.dmg
+          disk=.tools/astra-mac/dist/Astra-6.5.0-universal.dmg
           mount="$RUNNER_TEMP/astra-check"
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$disk"
           trap 'hdiutil detach "$mount"' EXIT
@@ -87,6 +87,6 @@ jobs:
           shasum -a 256 *.dmg > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Astra-6.2.0-universal-${{ matrix.os }}
+          name: Astra-6.5.0-universal-${{ matrix.os }}
           path: .tools/astra-mac/dist/
           if-no-files-found: error
