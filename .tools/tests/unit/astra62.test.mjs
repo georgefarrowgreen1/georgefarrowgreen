@@ -4,7 +4,7 @@ import {fixture} from "./fixtures/fitness-social.mjs";
 import {astra} from "../../../functions/_fit-social.js";
 import {intervalAt,quickIntervals,workoutGuide} from "../../../fitness/ride-recorder.js";
 import {rideScreen,workoutLine} from "../../../fitness/astra-club.js";
-import {spawn} from "../../../fitness/alpine-course.js";
+import {pedalStroke,spawn} from "../../../fitness/alpine-course.js";
 import {displayBudget,framePacer,frameQuality} from "../../../fitness/alpine-scene.js";
 
 const steps=[
@@ -105,4 +105,24 @@ test("Display timing filters occasional misses and relearns refresh after a moni
   assert.equal(budget,1000/165);
   for(let i=0;i<16;i++)budget=measure(now+=16);
   assert.equal(budget,16);
+});
+
+test("Changes of cadence and the last half-turn into a descent are independent of frame rate",()=>{
+  const pose=()=>({rpm:0,spin:0,angle:0,tuck:0,stand:0});
+  const step=(p,dt,rpm)=>pedalStroke(p,dt,12,-.06,rpm,rpm>0);
+  const reference=pose(),angles=[105,65,0].map(rpm=>step(reference,1,rpm).angle);
+  const firstTurn=105/60*(1-(1-Math.exp(-7))/7);
+  assert(Math.abs(angles[0]-(firstTurn%1)*2*Math.PI)<1e-9);
+  for(const hz of [15,30,60,90,120,144,165,240]){
+    const p=pose(),coasting={...pose(),rpm:90,angle:116*Math.PI/180};
+    for(const [index,rpm] of [105,65,0].entries()){
+      for(let i=0;i<hz;i++){
+        step(p,1/hz,rpm);
+        step(coasting,1/hz,0);
+      }
+      assert(Math.abs(p.angle-angles[index])<1e-9);
+    }
+    // The last few degrees take this rider just past the half-turn.
+    assert(Math.cos(coasting.angle)>.999999);
+  }
 });

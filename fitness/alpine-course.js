@@ -430,8 +430,8 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
 // recorder's half-second samples. No animation state enters the saved ride.
 export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts=0) {
   const target=rpm??(pedalling && speed>.25?clamp(44+speed*4.7,51,102):0);
-  const response=1-Math.exp(-dt*7);
-  pose.rpm=mix(pose.rpm,target,response);
+  const initial=pose.rpm,decay=7,coast=12;
+  pose.rpm=mix(initial,target,-Math.expm1(-dt*decay));
   // Visual gear estimate from wheel rollout per revolution. Hysteresis
   // avoids a constant shuffle around the threshold between two sprockets.
   pose.shift=(pose.shift||0)*Math.exp(-9*dt);
@@ -442,11 +442,20 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts=0) {
       pose.gear=Math.round(ratio);pose.shift=1;
     }
   }
-  if(target || pose.rpm>12)pose.angle+=TAU*pose.rpm*dt/60;
-  else {
-    // Finish the stroke with the cranks level for coasting.
+  if(target || pose.rpm>coast){
+    // Integrate the exponential cadence response over the whole frame.
+    // Using only its final RPM makes acceleration depend on refresh rate.
+    pose.angle+=TAU/60*(target*dt+(initial-pose.rpm)/decay);
+  }else{
+    // Split the frame where cadence reaches the coasting threshold. Even
+    // a long frame must finish the same half-turn before levelling the feet.
+    let settle=dt;
+    if(initial>coast){
+      pose.angle+=TAU/60*(initial-coast)/decay;
+      settle=Math.max(0,dt-Math.log(initial/coast)/decay);
+    }
     const stop=Math.ceil((pose.angle-.001)/PI)*PI;
-    pose.angle=mix(pose.angle,stop,response);
+    pose.angle=mix(pose.angle,stop,-Math.expm1(-settle*decay));
   }
   pose.angle=wrap(pose.angle,TAU);
   pose.spin=wrap(pose.spin+speed*dt/.342,TAU);
