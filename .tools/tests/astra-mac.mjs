@@ -17,7 +17,7 @@ try{
   await p.addInitScript(()=>{
     const store={},write=[];let online=false;
 
-    window.observed={store,write,home:0};
+    window.observed={store,write,home:0,trainerWrites:[]};
     Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
       if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"6.1.1",nativeHome:true};}
@@ -31,6 +31,21 @@ try{
       if(q.action==="export")write.push(q);
       if(q.action==="bluetooth"){
         const params=q.params;
+        if(params.service===0x1826){
+          const id="trainer",notify=(uuid,bytes)=>window.astraPeripheral({id,uuid,bytes});
+          if(params.action==="pair")return {id,name:"Test trainer"};
+          if(params.action==="read"&&params.uuid===0x2acc)return [0,0,0,0,8,32,0,0];
+          if(params.action==="read"&&params.uuid===0x2ad8)return [30,0,232,3,1,0];
+          if(params.action==="notify"&&params.uuid===0x2ada)window.machineStatus=bytes=>notify(0x2ada,bytes);
+          if(params.action==="notify"&&params.uuid===0x2ad2)
+            window.bikeTimer=setInterval(()=>notify(0x2ad2,[68,0,16,14,180,0,215,0]),300);
+          if(params.action==="write"&&params.uuid===0x2ad9){
+            window.observed.trainerWrites.push(params.bytes);
+            notify(0x2ad9,[128,params.bytes[0],1]);
+          }
+          if(params.action==="disconnect")clearInterval(window.bikeTimer);
+          return true;
+        }
         if(params.action==="reconnect"){
           if(params.id!=="strap"||params.service!==0x180d)throw Error("Wrong sensor");
           window.observed.reconnect=(window.observed.reconnect||0)+1;return {name:"Pulse",id:"strap"};
@@ -150,6 +165,10 @@ try{
   assert(await p.evaluate(()=>window.observed.reconnect>=2));
   await p.getByText(/Pulse · Live/).first().waitFor();
   if(process.env.ASTRA_INTERVALS)await p.getByRole("combobox",{name:"Workout",exact:true}).selectOption(":intervals");
+  const trainer=p.locator('[data-sensor="trainer"]'),control=p.getByRole("combobox",{name:"Trainer control"});
+  await trainer.click();
+  await trainer.getByText("Disconnect").waitFor();
+  await control.selectOption("erg");
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
   if(process.env.ASTRA_INTERVALS){
@@ -157,8 +176,26 @@ try{
     await p.waitForFunction(()=>window.observed.mirror.next?.includes("273 W · Next 130 W"));
   }
   await p.waitForFunction(()=>window.observed.companion==="open"||window.observed.companion==="update");
+  await p.waitForFunction(()=>window.observed.trainerWrites.some(b=>b[0]===5));
   await p.waitForTimeout(2300);
+  const sent=await p.evaluate(()=>{
+    const n=window.observed.trainerWrites.length;
+    window.machineStatus([2,2]);
+    return n;
+  });
+  await p.getByText("Ride paused",{exact:true}).waitFor();
+  await p.getByText(/Paused at the trainer/).waitFor();
+  assert.equal(await control.inputValue(),"free");
+  assert.equal(await p.locator(".rr-body > .rr-control:first-child").count(),1);
+  assert(await control.evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight));
+  await trainer.getByText("Disconnect").waitFor();
+  await p.waitForFunction(()=>JSON.parse(window.observed.store["ride-in-progress"]||"null")?.ride?.s.t.length>1);
+  await shot("trainer-pause");
+  await button("Resume").click();
+  await p.locator(".al-load").waitFor({state:"hidden"});
+  await p.getByText("215",{exact:true}).first().waitFor();
   await button("Pause").click();
+  assert.equal(await p.evaluate(()=>window.observed.trainerWrites.length),sent);
   await button("Finish").click();
   await button("Save ride").click();
   await p.locator(".rr").waitFor({state:"detached"});

@@ -4,6 +4,18 @@ import SwiftUI
 
 @main struct ClientTests {
   @MainActor static func main() async throws {
+    for status: [UInt8] in [[1], [2, 1], [2, 2], [3], [255]] {
+      precondition(Devices.endsTrainerControl(0x2ADA, status))
+      precondition(!Devices.endsTrainerControl(0x2AD2, status))
+    }
+    for status: [UInt8] in [[], [4], [7, 5, 0], [20, 4]] {
+      precondition(!Devices.endsTrainerControl(0x2ADA, status))
+    }
+    precondition(Devices.endsTrainerControl(0x2AD9, [128, 5, 5]))
+    precondition(Devices.endsTrainerControl(0x2AD9, [128, 8, 1]))
+    precondition(Devices.endsTrainerControl(0x2AD9, [128, 0, 4]))
+    precondition(!Devices.endsTrainerControl(0x2AD9, [128, 5]))
+    precondition(!Devices.endsTrainerControl(0x2AD9, [128, 5, 1]))
     let entry = SignInRoute.start()
     precondition(SignInRoute.classify(entry) == .form)
     precondition(entry.fragment?.contains("jar=shared") == true)

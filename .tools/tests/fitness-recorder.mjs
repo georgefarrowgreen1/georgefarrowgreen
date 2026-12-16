@@ -69,6 +69,7 @@ async function exercise(engine, hub, width, theme) {
       async startNotifications() {
         const measurements={0x2ad2:[68,0,16,14,180,0,215,0],0x2a37:[0,142],0x2a63:[0,0,231,0]};
         if(measurements[this.id])this.timer=setInterval(()=>this.send(measurements[this.id]),100);
+        if(this.id===0x2ada)window.trainerStatus=bytes=>this.send(bytes);
       }
       async writeValueWithResponse(bytes) {
         window.commands.push([...bytes]);
@@ -155,6 +156,25 @@ async function exercise(engine, hub, width, theme) {
         await modal.getByText("231",{exact:true}).waitFor();
         await modal.getByText("142",{exact:true}).waitFor();
         assert(!await p.evaluate(()=>window.watch));
+        const before=await p.evaluate(()=>{
+          const count=window.commands.length;
+          window.trainerStatus([255]);
+          return count;
+        });
+        await modal.getByText("Ride paused",{exact:true}).waitFor();
+        await modal.getByText(/Trainer control lost/).waitFor();
+        assert.equal(await mode.inputValue(),"free");
+        assert.equal(await modal.locator(".rr-body > .rr-control:first-child").count(),1);
+        assert(await mode.evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight));
+        await shot("control-lost");
+        await click("Resume");
+        await modal.getByText("231",{exact:true}).waitFor();
+        await click("Pause");
+        assert.equal(await p.evaluate(()=>window.commands.length),before);
+        await mode.selectOption("terrain");
+        await click("Resume");
+        await p.waitForFunction(n=>window.commands.slice(n).some(c=>c[0]===17),before);
+        assert.deepEqual(await p.evaluate(n=>window.commands.slice(n,n+2),before),[[0],[7]]);
         await click("Pause");
         await p.waitForFunction(()=>window.commands.some(c=>c[0]===8&&c[1]===2));
         assert.deepEqual(errors,[]);

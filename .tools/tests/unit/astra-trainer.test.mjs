@@ -1,0 +1,142 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {Sensors} from "../../../fitness/ride-recorder.js";
+import {attachBluetooth} from "../../astra-mac/Web/bluetooth.js";
+
+// One FTMS peripheral, driven through the same characteristic events as Core Bluetooth.
+async function bike(t,{spin=false,status=true}={}){
+  const original=globalThis.window;
+  globalThis.window={};
+  const id="test-trainer",writes=[],notifications=[],alerts=[];
+  const emit=(uuid,...bytes)=>window.astraPeripheral({id,uuid,bytes});
+  const reply=(op,code=1)=>emit(0x2ad9,128,op,code,196,9,184,11);
+  const hold=new Set();
+  const sensors=new Sensors(attachBluetooth(async q=>{
+    if(q.action==="pair")return {name:"Test trainer",id};
+    if(q.action==="read"){
+      if(q.uuid===0x2acc)return [0,0,0,0,8,spin?160:32,0,0];
+      if(q.uuid===0x2ad8)return [30,0,232,3,1,0];
+    }
+    if(q.action==="notify"){
+      if(!status&&q.uuid===0x2ada)throw Error("Status unavailable");
+      notifications.push(q.uuid);
+    }
+    if(q.action==="write"){
+      writes.push(q.bytes);
+      if(!hold.has(q.bytes[0]))reply(q.bytes[0]);
+    }
+    return true;
+  }));
+  t.after(()=>{
+    sensors.close();
+    if(original===undefined)delete globalThis.window;else globalThis.window=original;
+  });
+  await sensors.pair("trainer",assert.fail,msg=>alerts.push(msg));
+  const trainer=sensors.devices.get("trainer").control;
+  assert(trainer);
+  return {sensors,trainer,hold,writes,notifications,alerts,reply,emit,status:(...bytes)=>emit(0x2ada,...bytes)};
+}
+
+test("A non-calibrating trainer reports physical stops without disconnecting its readings",async t=>{
+  const b=await bike(t);
+  assert(b.notifications.includes(0x2ada));
+  assert(!b.trainer.spin);
+  for(const signal of [[2,2],[2,1],[3],[1],[255]]){
+    b.status(...signal);
+    assert.equal(b.alerts.length,0,"no control during setup or ride-only mode");
+    await b.trainer.begin();
+    await b.trainer.set("terrain",4);
+    for(const other of [[],[4],[7,20,0],[20,2]])b.status(...other);
+    assert(b.trainer.active);
+    const count=b.writes.length;
+    b.status(...signal);b.status(...signal);
+    assert.equal(b.trainer.active,false);
+    assert.equal(b.trainer.owned,false);
+    assert.equal(b.trainer.target,null);
+    assert.equal(b.alerts.length,1);b.alerts.pop();
+    b.status(4); // the trainer restarting cannot start an Astra ride
+    b.trainer.set("erg",330);
+    await b.trainer.queue;
+    assert.equal(b.writes.length,count);
+    b.emit(0x2ad2,68,0,16,14,180,0,215,0);
+    assert.equal(b.sensors.metrics(performance.now(),2105).pwr,215);
+  }
+});
+
+test("Revocation during a power change cancels queued targets and ignores late success",async t=>{
+  const b=await bike(t);
+  await b.trainer.begin();
+  b.hold.add(5);
+  b.trainer.set("erg",200);await Promise.resolve();
+  b.trainer.set("erg",300);
+  b.status(255);
+  b.reply(5);
+  await b.trainer.queue;
+  assert.deepEqual(b.writes,[[0],[7],[5,200,0]]);
+  assert.match(b.alerts[0],/control/i);
+  assert.equal(b.trainer.target,null);
+  b.hold.clear();
+  await b.trainer.begin();await b.trainer.set("erg",150);
+  assert.deepEqual(b.writes.slice(-3),[[0],[7],[5,150,0]]);
+});
+
+test("A stop while requesting control prevents a late grant from starting the trainer",async t=>{
+  const b=await bike(t);
+  b.hold.add(0);
+  b.trainer.begin();await Promise.resolve();
+  b.status(2,1);
+  b.reply(0);
+  await b.trainer.queue;
+  assert.deepEqual(b.writes,[[0]]);
+  assert.equal(b.alerts.length,1);
+  assert(!b.trainer.active);
+});
+
+test("Control denied during a ride sends no further writes, even without status support",async t=>{
+  const b=await bike(t,{status:false});
+  await b.trainer.begin();
+  b.hold.add(5);
+  b.trainer.set("erg",130);await Promise.resolve();
+  b.reply(5,5);
+  await b.trainer.queue;await b.trainer.queue;
+  assert.deepEqual(b.writes,[[0],[7],[5,130,0]]);
+  assert.equal(b.alerts.length,1);
+  assert(!b.trainer.active);
+});
+
+test("A pause echo cannot clear a rider's trainer selection or interfere with resume",async t=>{
+  const b=await bike(t);
+  await b.trainer.begin();
+  b.hold.add(8);
+  b.trainer.stop(true);await Promise.resolve();
+  b.status(2,2);b.reply(8);await b.trainer.queue;
+  b.status(2,2);
+  await b.trainer.begin();
+  assert(b.trainer.active);
+  assert.deepEqual(b.alerts,[]);
+  assert.deepEqual(b.writes,[[0],[7],[8,2],[0],[7]]);
+});
+
+test("A revoked spin-down ends once and ignores delayed success",async t=>{
+  const b=await bike(t,{spin:true}),reports=[];
+  b.trainer.calibrate((text,done)=>{if(done)reports.push(text);});
+  await b.trainer.queue;
+  b.status(255);b.status(20,2);
+  await b.trainer.queue;
+  assert.equal(reports.length,1);
+  assert.match(reports[0],/control/i);
+  assert(!b.trainer.calibrating);
+  assert.deepEqual(b.writes,[[0],[19,1]]);
+});
+
+test("Control loss during a paused ride clears ownership without sending a second stop",async t=>{
+  const b=await bike(t);
+  await b.trainer.begin();
+  await b.trainer.stop(true);
+  assert(b.trainer.owned);
+  b.status(255);b.status(255);
+  await b.trainer.queue;
+  assert.equal(b.trainer.owned,false);
+  assert.equal(b.alerts.length,1);
+  assert.deepEqual(b.writes,[[0],[7],[8,2]]);
+});

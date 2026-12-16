@@ -45,6 +45,16 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private func disarm(_ p: CBPeripheral) {
     deadlines.removeValue(forKey: p.identifier)?.cancel()
   }
+  // A hardware stop or revoked permission can leave the BLE link alive.
+  // Retire the deadline before forwarding the notification to WebKit so
+  // expiry cannot stop another app's workout or drop a shared power meter.
+  static func endsTrainerControl(_ uuid: Int, _ bytes: [UInt8]) -> Bool {
+    if uuid == 0x2ADA, let status = bytes.first {
+      return [0x01, 0x02, 0x03, 0xFF].contains(status)
+    }
+    guard uuid == 0x2AD9, bytes.count >= 3, bytes[0] == 0x80 else { return false }
+    return bytes[2] == 5 || (bytes[1] == 8 && bytes[2] == 1) || (bytes[1] == 0 && bytes[2] != 1)
+  }
   private func arm(_ p: CBPeripheral) {
     disarm(p)
     let expiry = DispatchWorkItem { [weak self, weak p] in
@@ -177,7 +187,14 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         pending.removeValue(forKey: k)?(nil, "Invalid trainer command.")
         return
       }
-      if u == 0x2AD9 && bytes[0] != 8 { arm(p) }
+      if u == 0x2AD9 && bytes[0] != 8 {
+        // Only a fresh request for control may restart an interrupted session.
+        guard bytes[0] == 0 || deadlines[p.identifier] != nil else {
+          pending.removeValue(forKey: k)?(nil, "Request trainer control again before resuming.")
+          return
+        }
+        arm(p)
+      }
       p.writeValue(Data(bytes.map { UInt8($0) }), for: c, type: .withResponse)
     default: pending.removeValue(forKey: k)?(nil, "Unsupported sensor request.")
     }
@@ -325,8 +342,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   }
   func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
     let bytes = Array(c.value ?? Data())
-    if error == nil, c.uuid == number(0x2AD9), bytes.count >= 3, bytes[0] == 0x80,
-      (bytes[1] == 8 && bytes[2] == 1) || (bytes[1] == 0 && bytes[2] != 1) {
+    if error == nil, let uuid = Int(c.uuid.uuidString, radix: 16), Self.endsTrainerControl(uuid, bytes) {
       disarm(p)
     }
     if error == nil, let code = Int(c.uuid.uuidString, radix: 16), let name = metadata[code] {

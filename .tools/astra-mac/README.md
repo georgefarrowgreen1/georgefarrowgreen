@@ -31,7 +31,11 @@ Adjust **Intensity** on the Mac. The phone follows the recorder clock and waits 
 
 ### Sensors and racing
 
-Choose **Remember and reconnect sensors on this Mac** to reconnect by device identifier. Disable it to clear remembered devices. A trainer that provides separate power and control profiles can fill both roles on one connection. Choose it again from the devices marked **Connected**. A controlled trainer loss pauses the ride and releases control. If the recorder stops responding for eight seconds during control, the native app requests a stop and disconnects. This cannot guarantee a physical stop if the Mac or Bluetooth radio fails. Pair again and explicitly select control before resuming. Trainers advertising FTMS spin-down and machine status can calibrate in setup. The trainer must confirm success.
+Choose **Remember and reconnect sensors on this Mac** to reconnect by device identifier. Disable it to clear remembered devices. A trainer that provides separate power and control profiles can fill both roles on one connection. Choose it again from the devices marked **Connected**.
+
+If a controlled trainer reports a stop, reset or loss of control over Bluetooth, Astra pauses the ride and switches to **Ride only**. Connected sensors can keep reporting readings. Check the trainer, then use **Trainer control on resume** to choose a mode or leave it on **Ride only**. Press **Resume** when ready. If the trainer disconnected, pair it again first. Some trainers do not report physical stops.
+
+If the recorder stops responding for eight seconds during control, the native app requests a stop and disconnects. This cannot guarantee a physical stop if the Mac or Bluetooth radio fails. Trainers advertising FTMS spin-down and machine status can calibrate in setup. The trainer must confirm success.
 
 **Grand Tour** runs five stages against six other virtual teams. Each stage counts after completing the full course and saving the ride. Team times use each team's two fastest riders. The individual time trial disables drafting. Jerseys, team colours, race rating, unlocked parts and lifetime totals are local to the signed-in rider on this device.
 
