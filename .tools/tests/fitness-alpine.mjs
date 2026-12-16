@@ -670,6 +670,16 @@ try{
       assert.match(await dialog.locator(".al-totals").innerText(),/kJ/);
       await shot("crossing-ride-"+width);
       await click("Pause");
+      if(width===375){
+        await click("Keep for later");
+        await dialog.waitFor({state:"hidden"});
+        await p.locator(".rr-launch").click();
+        await dialog.getByText(/Recovered on this device/).waitFor();
+        await click("Resume");
+        await dialog.locator(".al-load").waitFor({state:"hidden"});
+        await dialog.locator(".al-heading").filter({hasText:"Costa Aurelia"}).waitFor();
+        await click("Pause");
+      }
       await click("Finish");
       await dialog.getByText(/Save to resume/).waitFor();
       await shot("crossing-finish-"+width);

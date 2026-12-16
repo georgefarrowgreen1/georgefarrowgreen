@@ -182,7 +182,14 @@ async function exercise(engine, hub, width, theme) {
         await modal.getByRole("combobox",{name:"Route",exact:true}).selectOption("bianca");
         await click("Devices");
         await mode.selectOption("terrain");
-        const shifting=modal.getByRole("checkbox",{name:"Virtual gears"});
+        const shifting=modal.getByRole("checkbox",{name:"Virtual gears",exact:true});
+        const phone=modal.getByRole("checkbox",{name:"Allow Companion to shift virtual gears",exact:true});
+        const sharing=modal.getByRole("checkbox",{name:"Share directions and live readings",exact:true});
+        assert(await phone.isDisabled()&&!await phone.isChecked());
+        await sharing.check();
+        await phone.check();
+        await sharing.uncheck();
+        assert(await phone.isDisabled()&&!await phone.isChecked(),"Stopping sharing withdraws shifting permission");
         assert(!await shifting.isChecked());
         await shifting.check();
         const texture=modal.getByRole("combobox",{name:"Road feel"});
