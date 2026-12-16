@@ -118,24 +118,43 @@ import SwiftUI
         try await Task.sleep(nanoseconds: 100_000_000)
       }
       precondition(host.engineReady)
-      let frame = AstraWindow(host: host).welcome(rider:"Alex Morgan", online:true)
-        .frame(width:1180,height:720).environment(\.colorScheme,.dark)
-      // Native buttons and switches require AppKit to draw them.
-      let window = NSWindow(contentRect:NSRect(x:0,y:0,width:1180,height:720),
-        styleMask:[.borderless],backing:.buffered,defer:false)
-      let view = NSHostingView(rootView:frame)
-      window.contentView = view
-      window.orderFrontRegardless()
-      try await Task.sleep(nanoseconds: 400_000_000)
-      view.layoutSubtreeIfNeeded()
-      view.displayIfNeeded()
-      guard let bitmap = view.bitmapImageRepForCachingDisplay(in:view.bounds) else { fatalError("No bitmap") }
-      view.cacheDisplay(in:view.bounds,to:bitmap)
-      window.orderOut(nil)
-      guard let png = bitmap.representation(using:.png, properties:[:])
-      else { fatalError("No SwiftUI preview") }
-      try png.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+      // Test the launch footprint on the smallest supported window as well
+      // as the connected dashboard. These previews only use synthetic values.
+      let output = URL(fileURLWithPath:CommandLine.arguments[1])
+      try await capture(AstraWindow(host:host).welcome(rider:"Alex Morgan",online:true),
+        width:1180,height:720,at:output)
+      let directory = output.deletingLastPathComponent()
+      try await capture(AstraWindow(host:host).welcome(rider:"Example offline rider with a long name",online:false),
+        width:900,height:610,at:directory.appendingPathComponent("Astra-home-offline.png"))
+      try await capture(AstraWindow(host:host).welcome(rider:nil,online:false),
+        width:1180,height:720,at:directory.appendingPathComponent("Astra-home-login.png"))
+      let secondary = RideDisplays()
+      secondary.values = ["road":"Glacier Ridge","next":"Next summit in 1.8 km",
+        "Power":"245 W","Speed":"18.1 km/h","Grade":"+7.5%","Heart rate":"144 bpm",
+        "Time":"24:13","Distance":"12.5 km","Climb":"314 m","Cadence":"87 rpm"]
+      try await capture(RideData(displays:secondary),width:840,height:530,
+        at:directory.appendingPathComponent("Astra-home-data.png"))
     }
     print("PASS Astra sign-in returns, network allowlist, Companion, upload and rider data")
+  }
+
+  @MainActor private static func capture<V:View>(_ frame:V,width:CGFloat,height:CGFloat,at output:URL) async throws {
+    // Native buttons and switches require AppKit to draw them.
+    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:width,height:height),
+      styleMask:[.borderless],backing:.buffered,defer:false)
+    let root = frame.frame(width:width,height:height).environment(\.colorScheme,.dark)
+    let view = NSHostingView(rootView:root)
+    window.contentView = view
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
+    try await Task.sleep(nanoseconds:400_000_000)
+    view.layoutSubtreeIfNeeded()
+    view.displayIfNeeded()
+    precondition(view.bounds.width == width && view.bounds.height == height)
+    guard let bitmap = view.bitmapImageRepForCachingDisplay(in:view.bounds) else { fatalError("No bitmap") }
+    view.cacheDisplay(in:view.bounds,to:bitmap)
+    guard let png = bitmap.representation(using:.png,properties:[:]) else { fatalError("No SwiftUI preview") }
+    precondition(png.count>8000,"Empty native screen")
+    try png.write(to:output)
   }
 }
