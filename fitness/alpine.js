@@ -223,13 +223,13 @@ export function conditions(sky,hours,height,now=Date.now(),position){
   return {wet,front:dynamic?clamp((Math.sin((t+86)/128)+.53*Math.sin((t+86)/51)+.32)*.8):wet,mist:dynamic?Math.max(mist,wet*.7):wet*.7,snow,wind,dir:dynamic?210+80*Math.sin(t/201):245,temp:snow?-3:18-height*.006,
     label:sky==="forecast"?"Simulated · "+label:label};
 }
-export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,mac,offline,activities=[],loadActivity}){
+export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,mac,offline,shareCompanion=false,activities=[],loadActivity}){
   styles();
   const unit=metric?"km":"mi", scale=metric?1000:1609.344;
   const high=alt=>Math.round(metric?alt:alt*3.28084)+(metric?" m":" ft");
   const far=m=>display(m/scale,1)+" "+unit;
   const near=m=>Math.round(metric?m:m*1.09361)+(metric?" m":" yd");
-  let track=restored?.ride?.track||null, serial=0, busy=false, problem="", broadcast=false,companion=false;
+  let track=restored?.ride?.track||null, serial=0, busy=false, problem="", broadcast=false,companion=!!shareCompanion&&!offline;
   installCourse(track);
   let state=restored?.ride?.world||spawn("free"), mode=restored?.ride?.mode||"solo", selected="";
   const book=passport||emptyBook(),earned=unlocks(book);

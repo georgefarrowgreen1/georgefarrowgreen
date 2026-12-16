@@ -17,18 +17,14 @@ try{
   await p.addInitScript(()=>{
     const store={},write=[];let online=false;
 
-    window.observed={store,write};
+    window.observed={store,write,home:0};
+    Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
-      if(q.action==="ready")return {available:true,engine:"6.1.0"};
-      if(q.action==="updates"){window.observed.checked=true;return true;}
+      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"6.1.1",nativeHome:true};}
       if(q.action==="telemetry"){window.observed.mirror=q.values;return true;}
-      if(q.action==="sign"){
-        online=true;
-        await window.astraSignedIn({id:"test",name:"Alex Jones",data:{profile:{weight:71,heightCm:181,ftp:260}}});
-        return true;
-      }
-      if(q.action==="out")online=false;
-      if(q.action==="offline")return {id:"test",offline:true};
+      if(q.action==="home"){window.observed.home++;return true;}
+      if(q.action==="sync"){window.observed.pending=q.text;return true;}
+      if(q.action==="status"){window.observed.status=q.text;return true;}
       if(q.action==="get")return store[q.key]||"null";
       if(q.action==="put")store[q.key]=q.value;
       if(q.action==="del")delete store[q.key];
@@ -37,7 +33,7 @@ try{
         const params=q.params;
         if(params.action==="reconnect"){
           if(params.id!=="strap"||params.service!==0x180d)throw Error("Wrong sensor");
-          window.observed.reconnect=true;return {name:"Pulse",id:"strap"};
+          window.observed.reconnect=(window.observed.reconnect||0)+1;return {name:"Pulse",id:"strap"};
         }
         if(params.action==="diagnostics")return {rssi:-63,battery:79,model:"H10",firmware:"1.4",services:["180D","180F"]};
         if(params.action==="pair")return {name:"Pulse",id:"strap"};
@@ -45,6 +41,10 @@ try{
       }
       if(q.action==="api"){
         if(!online||q.owner!=="test")throw Error("Offline rides must stay local");
+        if(q.path==="/api/fitness/astra"&&JSON.parse(q.body).op==="companion"){
+          window.observed.companion=JSON.parse(q.body).action;
+          return {status:200,body:JSON.stringify({id:"test-companion"})};
+        }
         if(q.path==="/api/fitness/acts"&&q.method==="POST"){
           window.observed.upload=q.body;
           return {status:200,body:JSON.stringify({kept:true})};
@@ -53,6 +53,10 @@ try{
       }
       return true;
     }};
+    window.goOnline=async()=>{
+      online=true;
+      await window.astraSignedIn({id:"test",name:"Alex Jones",data:{profile:{weight:71,heightCm:181,ftp:260}}});
+    };
     Object.defineProperty(window,"webkit",{value:{messageHandlers:{astra:shim}},configurable:true});
   });
   await p.route("https://astra.test/*",async r=>{
@@ -63,12 +67,15 @@ try{
   await p.goto("https://astra.test/index.html");
   const shot=async key=>{if(process.env.ALPINE_SHOTS)await p.screenshot({path:process.env.ALPINE_SHOTS+"/mac-"+key+".png"})};
   const button=name=>p.getByRole("button",{name,exact:true});
-  await button("Ride offline").waitFor();
-  await button("Ride updates").click();
-  assert(await p.evaluate(()=>window.observed.checked));
-  await shot("start");assert(await button("Ride").isHidden());
-  await button("Ride offline").click();
-  await button("Ride").click();
+  await p.waitForFunction(()=>window.observed.ready);
+  const launch=options=>p.evaluate(opts=>window.astraLaunch(opts),options);
+  assert(!await launch({}));
+  await p.evaluate(()=>window.astraSignedIn({id:"test",offline:true}));
+  assert(await launch({}));
+  assert.equal(await p.locator(".rr-modes,.rr-alpine").count(),0);
+  await p.getByText("Mac Bluetooth",{exact:true}).waitFor();
+  assert(!/compatible browser|Outdoor|Today · Weather/.test(await p.locator("body").innerText()));
+  await shot("setup");
   await button("Climbs").click();
   await shot("climbs");
   assert((await p.locator("button.ax-row").first().boundingBox()).width>300);
@@ -93,7 +100,7 @@ try{
   await button("Keep for later").click();
   assert.deepEqual(await p.evaluate(()=>window.observed.mirror),{});
   assert.equal(await p.evaluate(()=>JSON.parse(window.observed.store["ride-in-progress"]).ride.bunch.length),20);
-  await button("Ride").click();
+  assert(await launch({}));
   await p.getByText(/Recovered on this device/).waitFor();
   assert.equal(await p.getByRole("combobox",{name:"Ride with",exact:true}).inputValue(),"race");
   await p.waitForFunction(()=>window.observed.reconnect);
@@ -120,16 +127,20 @@ try{
   assert(result.write.some(r=>r.name.endsWith(".fit")&&r.base64.length>70));
   assert.equal(JSON.parse(result.store.pending).length,1);
   assert(result.store.astra);assert(!result.store["ride-in-progress"]);
-  await button("Sign out").click();
-  assert(await button("Ride offline").isHidden());
-  await button("Sign in with InFlite").click();
-  await p.getByText("Alex Jones").waitFor();
+  assert.equal(result.home,2);
+  await p.evaluate(()=>window.astraSignedIn({}));
+  assert(!await launch({}));
+  await p.evaluate(()=>window.goOnline());
   await p.waitForFunction(()=>window.observed.store.pending==="[]");
   assert.equal(await p.evaluate(()=>JSON.parse(window.observed.upload.meta).id),JSON.parse(result.store.pending)[0].meta.id);
   await p.evaluate(()=>{window.observed.upload=null;});
-  await button("Ride").click();
+  assert(await launch({companion:true,sensors:{heart:"strap"}}));
+  assert(await p.getByLabel(/Companion · share directions/).isChecked());
+  assert(await p.evaluate(()=>window.observed.reconnect>=2));
+  await p.getByText(/Pulse · Live/).first().waitFor();
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
+  await p.waitForFunction(()=>window.observed.companion==="open"||window.observed.companion==="update");
   await p.waitForTimeout(2300);
   await button("Pause").click();
   await button("Finish").click();

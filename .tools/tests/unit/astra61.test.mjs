@@ -174,14 +174,15 @@ test("A combo trainer can share the Mac connection across FTMS and cycling power
     if(before)Object.defineProperty(globalThis,"navigator",before);else delete globalThis.navigator;
     if(original===undefined)delete globalThis.window;else globalThis.window=original;
   });
-  attachBluetooth(async q=>{
+  const bluetooth=attachBluetooth(async q=>{
     calls.push(q);
     if(["pair","reconnect"].includes(q.action))return {id,name:"Trainer"};
     if(q.action==="read")return Array(8).fill(0);
     if(q.action==="profiles")return [{uuid:0x1826,characteristics:[{uuid:0x2ad2,notify:true}]}];
     return true;
   });
-  const sensors=new Sensors();
+  assert.equal(navigator.bluetooth,undefined);
+  const sensors=new Sensors(bluetooth);
   await sensors.pair("power",assert.fail,assert.fail);
   await sensors.pair("trainer",assert.fail,assert.fail,id);
   const {device,ch}=sensors.devices.get("trainer");

@@ -168,7 +168,14 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard central.state != .unknown else { return }
     guard central.state == .poweredOn else {
       for p in Array(selected.values) { disconnected(p) }
-      if request != nil { finish(nil, "Enable Bluetooth in System Settings.") }
+      if request != nil {
+        switch central.state {
+        case .unauthorized: finish(nil, "Allow Astra in System Settings → Privacy & Security → Bluetooth.")
+        case .unsupported: finish(nil, "Bluetooth Low Energy is unavailable on this Mac.")
+        case .poweredOff: finish(nil, "Turn on Bluetooth in System Settings, then pair again.")
+        default: finish(nil, "Bluetooth is restarting. Try again in a moment.")
+        }
+      }
       return
     }
     guard let current = request else { return }
