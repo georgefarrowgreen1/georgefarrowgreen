@@ -1849,8 +1849,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "6.5.0";
-const NEWS = "Ride seven new regions in Astra, hear the roads and choose your next turn on Companion.";
+const BUILD = "6.5.1";
+const NEWS = "Set up your Astra ride in four tabs, follow turns on Companion and replay your fastest section.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

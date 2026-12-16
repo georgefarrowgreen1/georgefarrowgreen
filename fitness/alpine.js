@@ -4,13 +4,13 @@ import {stages,sector,jerseys,raceResult,standings as tourTable,category,
 import {director,highlights,clipWriter} from "./astra-tv.js";
 import {rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,turnOrder,
   astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
-import {deck,duration,titleOf,distanceOf} from "./astra-deck.js";
+import {panorama,paintKit,studioNav,speedTrace,deck,duration,titleOf,distanceOf} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
 import {drawMap} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
 import {publicRoads,dashboardProfile,packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
-import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour} from "./alpine-scene.js";
+import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour,skinColour} from "./alpine-scene.js";
 import {lighting,weatherLayer} from "./alpine-light.js";
 
 // A surface pack contains RGBA pixels only. No scripts, account data or tracks.
@@ -25,9 +25,12 @@ function select(options,key,change) {
     // A keyboard selection can rebuild both columns. Keep tab order anchored
     // to the same field instead of dropping focus to the document.
     const dialog=sel.closest("dialog");
-    const index=dialog && sel===document.activeElement?[...dialog.querySelectorAll(".al-options select")].indexOf(sel):-1;
+    const field=dialog&&sel===document.activeElement&&sel.closest(".rr-field")?.firstChild.textContent;
     change(sel.value);
-    if(index>=0 && !sel.isConnected)dialog.querySelectorAll(".al-options select")[index]?.focus({preventScroll:true});
+    if(field&&!sel.isConnected){
+      const same=[...dialog.querySelectorAll(".al-options .rr-field")].find(label=>label.firstChild.textContent===field);
+      same?.querySelector("select")?.focus({preventScroll:true});
+    }
   };
   return sel;
 }
@@ -106,13 +109,32 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room}
   }};
 }
 
+export function initialView({list,position},w,h){
+  if(position)return {level:3,x:position.x,z:position.z};
+  let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity;
+  for(const road of list)for(const p of road.points){
+    l=Math.min(l,p.x);t=Math.min(t,p.z);
+    r=Math.max(r,p.x);b=Math.max(b,p.z);
+  }
+  const world=Math.min(w/50500,h/43000);
+  const fit=.86*Math.min(w/(r-l),h/(b-t));
+  const level=clamp(Math.floor(Math.log2(fit/world)),0,5);
+  return level?{level,x:(l+r)/2,z:(t+b)/2}:{level:0};
+}
+
 // The setup map and the ride map use the same pan and zoom behaviour.
-function mapControls(state,others=()=>[]) {
+function mapControls(state,others=()=>[],framing=null) {
   const zoom=h("canvas.al-overview",{width:900,height:720,hidden:true});
   const cart={level:0},bound=state.edge===IMPORTED?501000:24500;
   let drag;
   const mapView=()=>{
     if(zoom.hidden||!zoom.isConnected||!zoom.clientWidth)return;
+    if(framing){
+      // Start close to the next turn in free ride. Fit named routes to
+      // the actual map aspect ratio, then leave pan and zoom to the rider.
+      Object.assign(cart,initialView(framing,zoom.clientWidth,zoom.clientHeight));
+      framing=null;
+    }
     drawMap(zoom,state,others(),"full",cart);
     plus.disabled=cart.level===5;
     minus.disabled=!cart.level;
@@ -295,7 +317,13 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     poll();return info;
   }
   let kit=outfit(state.outfit||preferences),sky=restored?.ride?.sky||"live",forecastHours=null;
-  let garageOpen=false,closeWatch=()=>{},replay;
+  let area="Ride",selectArea=()=>{},closeWatch=()=>{},replay=restored?.ride?.replay||[],fitOpen=false;
+  const vista=panorama();
+  const banner=(place,title,detail,action)=>h("div.al-tour",{},vista,
+    h("div.as-place",{},h("small",{},icon("pin",14),place),h("h3",{title},title),detail&&h("span",{},detail)),action);
+  const roadName=()=>state.name==="free"?roads[state.edge].name:circuits[state.name].name;
+  const location=()=>track?.key?"Summits":track?"Ride anywhere":circuits[state.name].regional?
+    (state.name.startsWith("region")?region(24+circuits[state.name].start):"Regions"):"Lago Alba";
   if(sky==="forecast")sky="live";
   const savedLight=restored?.ride?.lighting;
   let lightingMode=savedLight==="cycle"||Object.hasOwn(lighting,savedLight)?savedLight:"day";
@@ -329,7 +357,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       fields.push(node);row.append(label(name+" ("+unit+")",node));
     }
     const save=h("input",{type:"checkbox",checked:remember,onchange:()=>remember=save.checked});
-    const box=h("div.al-fit",{},h("b",{},"Rider setup"),row,
+    const box=h("div.al-fit",{},row,
       label("Riding position",select([["hoods","Hoods"],["tops","Upright"],["drops","Drops"]],settings.position,k=>{settings.position=k;text();})),
       output,h("label.al-remember",{},save,mac?"Remember height and weight on this Mac":"Save height and weight to Fitness"));
     if(!settings.weight || !settings.heightCm) box.append(h("small",{},"Blank fields use the estimates shown."));
@@ -339,6 +367,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     group?.close();group=null;
   }
   function stop(){
+    if(active&&state.seconds>replay.at(-1)?.[0])sample(true);
     active=false;stopEvent();endPreview();screen.leave();closeWatch();
     leave();cancelAnimationFrame(frame);stopDraw();stopDraw=refresh=()=>{};
     scene?.destroy();scene=null;
@@ -426,36 +455,34 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const names=["Ember","Lagoon","Iris","Gold","Sky","Rose","Carbon","Lime","Frost","Glacier"];
     const list=[names,["Warm","Umber","Peach","Bronze","Deep","Amber"],["Classic","Band","Split","Club stripes","Summit"],
       bikes.map(b=>b.name),names,["Shallow","Deep section","Aero disc","Gold aero"],["White","Carbon","Matching"],["White","Carbon","Matching"]];
-    const paint=h("canvas",{width:300,height:170,"aria-hidden":"true"});
+    const paint=h("canvas",{width:1140,height:472,"aria-hidden":"true"});
     const rack=h("div.al-rack");
-    const panel=h("details.rr-panel.al-garage",{open:garageOpen,ontoggle:()=>{if(panel.isConnected)garageOpen=panel.open;}},
-      h("summary",{},"Rider garage"),paint,rack);
-    const note=h("small",{role:"status"});
-    const update=()=>{
-      const c=paint.getContext("2d");
-      c.clearRect(0,0,300,170);c.lineJoin="round";c.lineCap="round";
-      c.fillStyle=kitColour(kit[0]);
-      const top=new Path2D("M16 35L58 16Q77 36 96 16L137 35L123 74L113 68L113 150H41V68L30 74Z");
-      c.fill(top);c.save();c.clip(top);
-      c.fillStyle="#15263c";
-      if(kit[2]===1)c.fillRect(0,67,140,25);
-      if(kit[2]===2)c.fillRect(77,0,70,170);
-      if(kit[2]===3){c.rotate(-.45);for(let i=0;i<240;i+=22)c.fillRect(-80,i,200,8);}
-      if(kit[2]===4){c.fill(new Path2D("M25 108L77 62L129 108V151H25Z"));c.fillStyle="#ffd576";c.fill(new Path2D("M25 92L77 46L129 92V102L77 56L25 102Z"));}
-      c.fillStyle="#102a4266";c.fillRect(0,134,135,16);c.fillRect(76,20,2,130);c.restore();
-      for(const x of [172,264]){
-        c.strokeStyle="#d4e5eb";c.lineWidth=kit[5]?7:3;c.beginPath();c.arc(x,105,30,0,Math.PI*2);c.stroke();
-        if(kit[5]===2&&x===172){c.fillStyle="#47576a";c.fill();}
-      }
-      c.strokeStyle=kitColour(kit[4]);c.lineWidth=[4,6,3,7,5,4][kit[3]];
-      c.stroke(new Path2D("M172 105L194 60L246 55L264 105M172 105H210L246 55M210 105L188 43H179M246 55L243 44H258V54"));
+    const fit=measurements();
+    const title=h("h3");
+    const panel=h("section.rr-panel.al-garage");
+    const equipment=h("div.as-kit",{},rack);
+    const switcher=h("div.as-garage-tabs",{role:"group","aria-label":"Garage sections"});
+    const show=next=>{
+      fitOpen=next;
+      equipment.hidden=next;fit.hidden=!next;
+      switcher.firstChild.setAttribute("aria-pressed",String(!next));
+      switcher.lastChild.setAttribute("aria-pressed",String(next));
     };
-    update();
+    switcher.append(btn([icon("ride",18),"Kit & bike"],()=>show(false)),btn([icon("person",18),"Rider setup"],()=>show(true)));
+    panel.append(title,paint,switcher,fit,equipment);
+    show(fitOpen);
+    const note=h("small",{role:"status"});
+    const swatches=new Map();
+    const update=()=>{
+      title.replaceChildren(icon("ride",21),"Rider garage",h("small",{},bikes[kit[3]].name+" · "+names[kit[4]]));
+      paintKit(paint,kit,kitColour);
+      for(const [i,dot] of swatches)dot.style.backgroundColor=i===1?skinColour(kit[i]):kitColour(kit[i]);
+    };
     ["Jersey","Skin tone","Design","Bike","Frame colour","Wheels","Helmet","Shoes"].forEach((name,i)=>{
       const choice=select(list[i].map((v,j)=>[String(j),v]),String(kit[i]),v=>{
         kit[i]=Number(v);note.textContent="";update();
-        if(i===3){settings.bike=bikes[kit[3]].mass;garageOpen=true;redraw();}
-        if(i===5){garageOpen=true;redraw();}
+        if(i===3){settings.bike=bikes[kit[3]].mass;redraw();}
+        if(i===5){redraw();}
       });
       if(i===0&&activities.length<5&&kit[0]!==9){
         choice.lastChild.disabled=true;choice.lastChild.textContent="Glacier · 5 outdoor rides";
@@ -464,60 +491,74 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(i===3&&!earned.bike&&kit[3]!==5||i===5&&!earned.wheels&&kit[5]!==3){
         choice.lastChild.disabled=true;choice.lastChild.textContent+=i===3?" · 3 summits":" · 50 km";
       }
-      rack.append(label(name,choice));
+      const field=label(name,choice);
+      if(i===0||i===1||i===4){
+        const dot=h("i.as-swatch",{"aria-hidden":"true"});
+        field.firstChild.prepend(dot);swatches.set(i,dot);
+      }
+      rack.append(field);
     });
-    const fair=h("input",{type:"checkbox",checked:settings.equal,onchange:()=>{settings.equal=fair.checked;garageOpen=true;redraw();}});
+    update();
+    equipment.append(btn([icon("bookmark",17),"Save kit on device"],async()=>{
+      try{await storage.put(["alpine-kit",owner],kit.slice());note.textContent="Kit saved";}
+      catch{note.textContent="Couldn’t save this kit. It’s ready for this ride.";}
+    }),note);
+    const fair=h("input",{type:"checkbox",checked:settings.equal,onchange:()=>{settings.equal=fair.checked;redraw();}});
     fair.disabled=state.stage!=null;
     const club=h("input",{value:book.club?.name||"",placeholder:"Club name",maxlength:28});
-    panel.append(h("details.ax-club",{},h("summary",{},"Team kit"),label("Club",club),
+    equipment.append(h("details.ax-club",{},h("summary",{},"Team kit"),label("Club",club),
       btn("Save team colours",async()=>{
         const choice={name:club.value.trim()||"Astra",colours:[kit[0],kit[2],kit[4]]};
         try{
           await storage.put(["astra",owner],{...book,club:choice});
-          book.club=choice;garageOpen=true;redraw();
+          book.club=choice;redraw();
         }catch{note.textContent="Couldn’t save team kit.";}
       }),book.club&&btn("Wear "+book.club.name,()=>{
-        [kit[0],kit[2],kit[4]]=book.club.colours;garageOpen=true;redraw();
+        [kit[0],kit[2],kit[4]]=book.club.colours;redraw();
       })));
     for(const [name,colour] of Object.values(jerseys))if(book.honours?.includes(name+" jersey"))
-      panel.append(btn("Wear "+name+" jersey",()=>{kit[0]=colour;kit[2]=1;garageOpen=true;redraw();}));
-    panel.append(h("label.al-remember",{},fair,"Equal equipment · standard road bike physics"),
-      btn("Save kit on device",async()=>{
-        try{await storage.put(["alpine-kit",owner],kit.slice());note.textContent="Kit saved";}
-        catch{note.textContent="Couldn’t save this kit. It’s ready for this ride.";}
-      }),note);
+      equipment.append(btn("Wear "+name+" jersey",()=>{kit[0]=colour;kit[2]=1;redraw();}));
+    equipment.append(h("label.al-remember",{},fair,"Equal equipment · standard road bike physics"));
     if(earned.jersey||earned.wheels||earned.bike){
       const reward=select([["","Choose reward"],...(earned.jersey?[["kit","Summit jersey"]]:[]),
         ...(earned.wheels?[["wheel","Gold aero wheels"]]:[]),...(earned.bike?[["bike","Aurora bike"]]:[])],"",key=>{
         if(key==="kit"){kit[0]=8;kit[2]=4;}
         if(key==="wheel")kit[5]=3;
         if(key==="bike"){kit[3]=5;kit[4]=7;settings.bike=bikes[5].mass;}
-        garageOpen=true;redraw();
+        redraw();
       });
-      panel.append(label("Trophy room",reward));
+      equipment.append(label("Trophy room",reward));
     }
     return panel;
   }
-  function setup(paused,hasSensor,gear=[]) {
+  function paceSummary(){
+    if(replay.length<2||!state.seconds)return null;
+    const peak=replay.reduce((best,row)=>row[4]>best[4]?row:best);
+    const average=state.metres/state.seconds;
+    return h("section.as-speed.as-pace",{"aria-label":"Ride so far"},
+      h("div",{},h("b",{},"Avg "+display(average*3600/scale,1)+" "+unit+"/h"),
+        h("span",{},icon("bolt",16),"Peak "+display(peak[4]*3600/scale,1)+" "+unit+"/h")),
+      speedTrace(replay,peak));
+  }
+  function setup(paused,hasSensor,{workout=[],pairing=[],stats,training,connected=0}={}) {
     leave();endPreview();closeWatch();stopEvent();
     const course=h("section.rr-panel.al-course");
     const block=h("section.rr-panel.al-config");
     const route=plan(state.name,state.dir);
     const tour=circuits[state.name];
-    const map=h("canvas",{width:262,height:232,"aria-label":track?"Imported course":"Lago Alba road network",role:"img"});
-    drawMap(map,state,[],"preview");
-    const preview=btn([map,h("span",{},"Map")],()=>{
+    const preview=btn([icon("explore",18),h("span",{},"Map")],()=>{
       explore=!explore;expand();
       if(explore)details.scrollIntoView({block:"nearest"});
     },".al-preview");
     preview.setAttribute("aria-label","Explore route map");
-    const trip=h("div.al-tour",{},h("div",{},h("small",{},track?.key?"ASTRA  /  SUMMITS":track?"RIDE ANYWHERE":tour.regional?"ASTRA  /  "+(state.name.startsWith("region")?region(24+tour.start).toUpperCase():"REGIONS"):"ASTRA  /  LAGO ALBA"),h("h3",{},tour.name),
-      h("span",{},state.name==="free"?far(publicRoads.reduce((s,r)=>s+r.length,0))+" of roads":far(route.length)+" · "+high(route.gain)+" ↑"),
-      h("small",{},state.name==="free"?"Turn at any fork":tour.kind+" · "+display(route.steepest*100,1)+"% max")),preview);
+    const trip=banner(location(),paused?roadName():tour.name,
+      paused?null:state.name==="free"?far(publicRoads.reduce((s,r)=>s+r.length,0))+" of roads":
+        far(route.length)+" · "+high(route.gain)+" ascent · "+display(route.steepest*100,1)+"% max",preview);
     const details=h("div.al-explore");
-    const controls=mapControls(state);
+    const framing=track?null:paused||state.name==="free"?{position:at(state)}:route;
+    const controls=mapControls(state,undefined,framing);
     const {zoom,tools,mapView}=controls;
-    const wide=matchMedia("(min-width:880px)");
+    const wide=matchMedia("(min-width:880px), (min-width:740px) and (max-height:550px)");
     const atlas=h("div.al-atlas",{},zoom,tools);
     details.append(atlas,h("div.al-key",{},
       (track?["Forest","Fields","Rock"]:["Forest","Fields","Sand","Rock","Water"]).map(label=>h("span",{},label))));
@@ -540,14 +581,16 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     observer.observe(zoom);
     wide.addEventListener("change",expand);
     endPreview=()=>{observer.disconnect();wide.removeEventListener("change",expand);};
-    course.append(trip,details);expand();
+    course.append(trip);
+    if(paused&&stats)course.append(stats,training);
+    expand();
     if(state.stage!=null){
       course.append(h("div.ax-leg",{"aria-current":"step"},h("b",{},String(state.stage+1).padStart(2,"0")),
         h("div",{},h("strong",{},"Grand Tour"),h("small",{},stages[state.stage][1]+" · "+(state.tt?"No drafting":"Equal equipment"))),
         !paused&&btn("Leave stage",()=>chooseCourse(stages[state.stage][0]))));
     }else if(!paused) {
       const routeFields=h("div.al-picker",{},
-        label("Route",select([...Object.entries(circuits).filter(([k])=>!track?.key||k!=="imported").map(([k,r])=>[k,(k.startsWith("region")?region(24+r.start)+" · ":"")+r.name+" · "+r.kind]),...summits.map(s=>[s.key,s.name+" · "+s.peak+" m"])],track?.key||state.name,k=>{
+        label("Route",select([...Object.entries(circuits).filter(([k])=>!track?.key||k!=="imported").map(([k,r])=>[k,k===state.name?r.name:(k.startsWith("region")?region(24+r.start)+" · ":"")+r.name+" · "+r.kind]),...summits.map(s=>[s.key,s.name+" · "+s.peak+" m"])],track?.key||state.name,k=>{
           if(k.startsWith("summit"))return chooseCourse(k);
           ghost=null;event=null;
           if(k!=="imported")setTrack(null);state=spawn(k,state.dir);selected="";redraw();
@@ -573,7 +616,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           redraw();
         })));
       }
-      course.append(routeFields,anywhere());
+      course.append(routeFields);
       const record=book.records[courseKey(state)];
       if(record&&state.dir===1&&state.s<1&&!event&&(!ghost||ghost.label==="Personal best")){
         const vs=h("input",{type:"checkbox",checked:!!ghost,onchange:()=>{ghost=vs.checked?{...record,label:"Personal best"}:null;}});
@@ -582,14 +625,15 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(!state.gate&&route.climb && tour.mask && state.name!=="traverse")
         course.append(h("small",{},far(route.climb)+" to the first summit · "+display(100*route.list[0].gain/route.climb,1)+"% average"));
     }
+    course.append(details);
     if(event){
       const schedule=meet();block.append(schedule);
       requestAnimationFrame(()=>{if(schedule.isConnected)schedule.scrollIntoView({block:"nearest"});});
     }
-    block.append(h("div.al-picker",{},
-      label("Lighting",select([["cycle","Day to night"],...Object.entries(lighting).map(([k,v])=>[k,v.name])],lightingMode,k=>{lightingMode=k;})),
-      label("Ride with",select(state.stage!=null?[["race","Grand Tour"]]:event?[["friends","Event riders"]]:groupSelect().filter(([k])=>!offline||k!=="friends"),mode,k=>{mode=k;selected="";event=null;broadcast=false;redraw();}))));
-    const graphics=h("details.ax-graphics",{},h("summary",{},"World & display"),
+    const displayPanel=h("section.rr-panel.as-display",{},h("h3",{},icon("contrast"),"World & sound"),
+      label("Lighting",select([["cycle","Day to night"],...Object.entries(lighting).map(([k,v])=>[k,v.name])],lightingMode,k=>{lightingMode=k;})),weatherPicker(),sounds.setup());
+    block.append(label("Ride with",select(state.stage!=null?[["race","Grand Tour"]]:event?[["friends","Event riders"]]:groupSelect().filter(([k])=>!offline||k!=="friends"),mode,k=>{mode=k;selected="";event=null;broadcast=false;redraw();})));
+    const graphics=h("div.ax-graphics",{},h("h3",{},icon("sliders"),"Graphics & display"),
       label("Season",select([["summer","Summer"],["autumn","Autumn"],["winter","Winter"],["spring","Spring"]],season,k=>{season=k;})),
       label("Graphics",select([["auto","Adaptive"],["ultra","Ultra"],["high","High"],["balanced","Balanced"],["performance","Performance"]],quality,k=>{quality=k;})),
       label("Frame target",select([["0",mac?"Adaptive · 60–120 fps":"Display refresh"],["60","60 fps"],["90","90 fps"],["120","120 fps"],...(mac?[["144","144 fps"],["165","165 fps"],["240","240 fps"]]:[])],String(rate),k=>rate=Number(k))));
@@ -610,17 +654,19 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(file.size!==16777216)throw Error();
       return new Uint8Array(await file.arrayBuffer());
     });};
-    graphics.append(texture,btn("Open 2K surface pack",()=>texture.click()),metal&&btn("Generate in Metal",()=>install(async()=>{
+    graphics.append(texture,btn("Open 2K surface pack",()=>texture.click()));
+    if(metal)graphics.append(btn("Generate in Metal",()=>install(async()=>{
       const data=atob(await metal.postMessage({action:"surface"})),rgba=new Uint8Array(data.length);
       for(let i=0;i<rgba.length;i++)rgba[i]=data.charCodeAt(i);
       return rgba;
-    })),ready);
+    })));
+    graphics.append(ready);
     if(mac){
       const s=window.astraCurrentDisplay;
       graphics.append(h("small",{},s?s.name+" · "+s.width+" × "+s.height+" · "+s.hz+" Hz":"Use the Ride menu to select a display or show live data."));
       graphics.append(label("Render resolution",select([["0","Adaptive"],["1080","Up to 1080p"],["1440","Up to 1440p"],["2160","Up to 4K"],["2880","Up to 5K"],["3384","Up to 6K"],["4320","Up to 8K"]],String(state.pixels||0),v=>state.pixels=Number(v))));
     }
-    block.append(weatherPicker(),sounds.setup(),graphics);
+    displayPanel.append(graphics);
     if(mode==="race")block.append(h("small",{},"Virtual field · "+category(book.rating)+" · "+(book.rating||1000)+" rating"));
     if((mode==="race"||mode==="partner")&&!paused&&!(state.stage>0)){
       pace=pace||27;
@@ -637,7 +683,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         h("small",{},"Spectators see your virtual rider, speed, time and distance."+(track&&!track.key?" Everyone needs the same GPX.":"")));
     }
     if(event){
-      for(const el of course.querySelectorAll(".al-picker select,.al-anywhere button"))el.disabled=true;
+      for(const el of course.querySelectorAll(".al-picker select"))el.disabled=true;
     }
     if(mode==="friends" && !paused&&!event){
       const box=h("div.al-list",{role:"status"},"Checking friends…");
@@ -655,16 +701,36 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       };
       group=liveGroup(owner,current,null,update,{course:track?.code});
     }
+    const devices=h("div.as-group",{},...pairing);
+    const quick=h("div.as-links");
     if(!offline){
       const share=h("input",{type:"checkbox",checked:companion,onchange:()=>companion=share.checked});
-      block.append(h("label.al-remember",{},share,"Companion · share directions and live readings"),
-        h("small",{},"On your phone, open Fitness → Settings → Astra with the same account. Bluetooth stays here."));
-      if(!mac)block.append(btn("Open Companion",()=>openCompanion(owner,current,metric)));
-      block.append(btn("Watch live",()=>watch(),".al-watch"));
+      const receiver=()=>btn([icon("device"),"Open Companion"],()=>openCompanion(owner,current,metric));
+      devices.append(h("section.rr-panel.as-companion",{},h("h3",{},icon("device"),"Companion"),
+        h("label.al-remember",{},share,"Share directions and live readings"),
+        h("small",{},"On your phone, open Fitness → Settings → Astra with the same account. Bluetooth stays here."),
+        !mac&&h("div.as-links",{},receiver())));
+      quick.append(btn([icon("pulse"),"Watch live"],()=>watch(),".al-watch"));
+      if(!mac)quick.append(receiver());
     }
-    block.append(h("label.al-remember",{},frames,"Show frame rate"));
-    if(!hasSensor)block.append(h("small",{},"Use − and + for simulated power. Only sensor readings are saved."));
-    return h("div.al-options",{},course,h("div.al-equipment",{},!paused&&deck({book,offline,launch:chooseCourse,btn,far,current,events:eventsPanel,board:leaderboard}),block,garage(),h("section.rr-panel",{},measurements()),...gear));
+    displayPanel.append(h("label.al-remember",{},frames,"Show frame rate"));
+    const status=btn([icon(connected?"wave":"bolt"),h("span",{},connected?connected+" connected":mac?"Mac Bluetooth":"Devices",
+      h("small",{},hasSensor?"Sensor input":"Simulated watts won’t be saved")),icon("chev",17)],()=>selectArea("Devices"),".as-status");
+    status.setAttribute("aria-label","Manage devices");
+    const choices=h("div.as-plan",{},block,...workout);
+    const ride=h("div.as-group",{},!paused&&deck({book,offline,launch:chooseCourse,btn,far,current,events:eventsPanel,board:leaderboard}),
+      paused&&paceSummary(),choices,status,quick);
+    if(!paused&&state.stage==null){
+      const imports=anywhere();
+      if(event)for(const el of imports.querySelectorAll("button,select,input"))el.disabled=true;
+      ride.append(imports);
+    }
+    const garagePanel=garage();
+    const studio=studioNav(course,[
+      ["Ride","mountain",ride],["Garage","ride",garagePanel],["Devices","wave",devices],["Display","sliders",displayPanel]
+    ],area,key=>area=key);
+    selectArea=studio.select;
+    return studio.root;
   }
   function sample(force=false){
     const run=state.attempt;
@@ -679,24 +745,25 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       .map(r=>[r.id,r.edge,r.s,r.dir,r.lane,r.speed,r.metres,r.kit,r.label,r.stand>=.5]):null;
     replay.push([state.seconds,state.edge,state.s,state.dir,state.speed,state.metres,state.lane,state.pick,shot,standing]);
   }
-  function review(ride){
+  function review(ride,stats,averages,name,download,discard){
+    area="Ride";
     replay=ride.replay||[];
     if(replay.length&&state.seconds>replay.at(-1)[0])sample(true);
     const peak=replay.reduce((a,p)=>!a||p[4]>a[4]?p:a,null);
     const card=()=>{
       const picture=h("canvas",{width:1200,height:700});
-      const c=picture.getContext("2d"),g=c.createLinearGradient(0,0,1200,700);
-      g.addColorStop(0,"#09293d");g.addColorStop(1,"#1b635e");c.fillStyle=g;c.fillRect(0,0,1200,700);
-      c.fillStyle="#95ffd4";c.font="bold 36px system-ui";c.fillText("ASTRA   /   FITNESS +",72,88);
-      c.fillStyle="white";c.font="bold 104px system-ui";c.fillText(far(ride.distance),72,250);
-      c.font="bold 40px system-ui";
-      c.fillText(high(state.ascent)+" ascent  ·  "+Math.round(state.seconds/60)+" min  ·  Virtual ride",72,335);
-      const heights=replay.map(([,edge,s,dir])=>at({edge,s,dir}).y);
-      let low=Infinity,highPoint=-Infinity;
-      for(const y of heights){low=Math.min(low,y);highPoint=Math.max(highPoint,y);}
-      c.beginPath();c.moveTo(0,700);
-      heights.forEach((y,i)=>c.lineTo(1200*i/Math.max(1,heights.length-1),630-190*(y-low)/Math.max(10,highPoint-low)));
-      c.lineTo(1200,700);c.fillStyle=kitColour(kit[0]);c.fill();
+      const c=picture.getContext("2d");
+      c.drawImage(vista,0,0,1200,480);
+      c.fillStyle="#071e2b";c.fillRect(0,480,1200,220);
+      const shade=c.createLinearGradient(0,0,800,0);
+      shade.addColorStop(0,"#051728e6");shade.addColorStop(1,"#05172800");
+      c.fillStyle=shade;c.fillRect(0,0,800,480);
+      c.fillStyle="#95ffd4";c.font="bold 32px system-ui";c.fillText("ASTRA   /   VIRTUAL RIDE",60,86);
+      c.fillStyle="white";c.font="bold 100px system-ui";c.fillText(display(ride.distance/scale,2)+" "+unit,60,318);
+      c.font="bold 37px system-ui";c.fillText(high(state.ascent)+" ascent  ·  "+duration(Math.floor(state.seconds)),60,393);
+      c.fillStyle="#95ffd4";c.font="bold 30px system-ui";
+      c.fillText("PEAK SPEED   "+display(peak[4]*3600/scale,1)+" "+unit+"/h",60,495);
+      c.drawImage(speedTrace(replay,peak),60,517,1080,152);
       const link=h("a",{href:picture.toDataURL(),download:"Astra-ride.png"});link.click();
     };
     const run=state.attempt;
@@ -716,15 +783,26 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       strip,
       !state.tt&&replay.length>1&&btn("Finish replay",()=>watch(replay,Math.max(0,run.finish-12))),
       h("small",{},"Virtual race · standings saved with your ride")):null;
-    return h("section.rr-panel.al-review",{},h("b",{},"Astra highlights"),line,
+    const fastest=peak&&h("span",{},icon("bolt",16),"Peak "+display(peak[4]*3600/scale,1)+" "+unit+"/h");
+    const hasReplay=replay.length>1;
+    const detail=h("section.rr-panel.al-review",{},
+      h("h3",{},icon("sparkle"),"Highlights"),line,
       Object.entries(state.splits||{}).filter(([,s])=>s.seconds).map(([key,s])=>h("strong",{},key+" · "+s.seconds.toFixed(2)+" s")),
       state.attempt?.finish&&h("strong",{},"Course medal · "+duration(state.attempt.finish)),
       state.attempt?.peaks?.length>0&&h("small",{},"Summit · "+state.attempt.peaks.map(k=>titleOf(k)||k).join(" · ")),
-      peak&&h("small",{},"Peak speed · "+display(peak[4]*3600/scale,1)+" "+unit+"/h"),
-      replay.length>1&&btn("Replay ride",()=>watch(replay)),
-      replay.length>1&&btn("Highlight reel",()=>watch(replay,0,true)),
-      replay.length>1&&btn("Watch fastest section",()=>watch(replay,Math.max(0,peak[0]-10))),
-      peak&&btn("Download ride card",card));
+      peak&&h("div.as-speed",{},
+        h("div",{},h("b",{},"Speed"),fastest),
+        hasReplay&&speedTrace(replay,peak),
+        h("small",{},"Peak at "+(peak[0]<60?Math.floor(peak[0])+"s":duration(Math.floor(peak[0]))),hasReplay&&btn([icon("gauge",17),"Watch fastest section"],()=>watch(replay,Math.max(0,peak[0]-10))))),
+      hasReplay&&h("div.as-links",{},
+        btn([icon("loop",18),"Replay ride"],()=>watch(replay)),
+        btn([icon("sparkle",18),"Highlight reel"],()=>watch(replay,0,true))),
+      !peak&&h("small",{},"Replay unavailable for this ride."));
+    return h("div.as-finish",{},
+      h("section.rr-panel.as-report",{},banner(location(),roadName()),stats,averages,name,
+        h("small.as-private",{},icon("info",16),offline?"Local FIT file · Virtual distance and elevation":"Private · Virtual distance and elevation")),
+      h("div.as-group",{},detail,h("div.as-links.as-export",{},
+        peak&&btn([icon("download",18),"Download ride card"],card),download),discard));
   }
   function watch(recording,from=0,reel=false){
     closeWatch();
@@ -762,9 +840,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     let video=h("canvas.al-video"),rain=weatherLayer(video);
     const board=h("div.al-standings"),caption=h("strong"),info=h("span");
-    const empty=h("div.al-wait",{role:"status"},recording?"Loading replay…":"Looking for live rides…");
+    const empty=h("div.al-wait",{role:"status"},recording?"Loading replay…":"Rendering Astra…");
     const mapState={...state};
     const {zoom,tools,mapView,cart}=mapControls(mapState,()=>others);cart.theatre=true;
+    if(!track)cart.level=3;
     const camera=select([["chase","Chase"],["auto","Director"],["wide","Wide"],["aerial","Aerial"],["heli","Helicopter"],["roadside","Roadside"],["map","Map"]],angle,v=>{
       angle=v;lastUi=-Infinity;
     });
@@ -782,10 +861,33 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     closeWatch=close;
     dialog.oncancel=e=>{e.preventDefault();done();};
     document.addEventListener("visibilitychange",hidden);
-    const top=h("header",{},h("b",{},recording?"ASTRA  /  REPLAY":"ASTRA  /  LIVE"),camera,
-      synth&&h("label",{},voice,"Commentary"),btn("Close",done));
+    const exit=btn(icon("x",23),done,".as-exit");
+    exit.setAttribute("aria-label","Close");
+    const top=h("header",{},h("b",{},icon(recording?"loop":"pulse",20),recording?"Astra replay":"Astra live"),
+      camera,synth&&h("label",{},voice,"Commentary"));
     if(recording&&globalThis.MediaRecorder&&video.captureStream)top.append(record,save);
-    dialog.append(video,zoom,tools,empty,top,stage,board,h("footer",{},caption,info));
+    top.append(exit);
+    const message=h("h2",{role:"status"},"Looking for live rides…");
+    const hint=h("p");
+    function connect(){
+      feed?.close();
+      feed=liveGroup(owner,()=>on&&current(),null,()=>{
+        lastUi=-Infinity;
+        if(on&&!raf)raf=requestAnimationFrame(animate);
+      },{course:track?.code,watch:true,room:event?.id});
+    }
+    const retry=btn("Try again",()=>{retry.hidden=true;message.textContent="Connecting…";connect();});
+    const lobby=h("div.as-lobby",{hidden:!!recording},h("div",{},
+      h("div.as-signal",{},icon("pulse",34)),message,hint,
+      retry,btn([icon("back",17),"Back to ride"],done)));
+    if(!recording){
+      const backdrop=vista.cloneNode();
+      backdrop.getContext("2d").drawImage(vista,0,0);
+      lobby.prepend(backdrop);
+      dialog.classList.add("as-waiting");
+      retry.hidden=empty.hidden=true;
+    }
+    dialog.append(video,zoom,tools,empty,top,lobby,stage,board,h("footer",{},caption,info));
     document.body.append(dialog);dialog.showModal();
     let seek,play;
     if(recording){
@@ -796,7 +898,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         playing=!playing;play.textContent=playing?"Pause replay":"Play replay";
       });
       dialog.lastChild.append(play,seek);
-    }else feed=liveGroup(owner,()=>on&&current(),null,()=>{lastUi=-Infinity;},{course:track?.code,watch:true,room:event?.id});
+    }else connect();
     function playback(dt){
       cursor=Math.min(Number(seek.max),cursor+(playing?dt:0));
       if(reel&&playing&&cut<cuts.length-1&&cursor>=cuts[cut][1]){cursor=cuts[++cut][0];motion.clear();}
@@ -865,17 +967,31 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           const fresh=video.cloneNode(false);video.replaceWith(fresh);rain.destroy();
           video=fresh;delete video.dataset.ready;delete zoom.dataset.ready;video.hidden=true;rain=weatherLayer(video);
         }
-        empty.hidden=false;zoom.hidden=tools.hidden=true;rain.draw(now,{},true);
+        empty.hidden=zoom.hidden=tools.hidden=true;rain.draw(now,{},true);
         caption.textContent=info.textContent="";
-        empty.textContent=feed.message&&feed.message!=="No friends riding yet"?feed.message:
-          track?"No friends broadcasting on this course":"No mutual friends broadcasting in Astra";
+        const idle=feed.message==="No friends riding yet"||feed.message==="No other event riders nearby"||!feed.message;
+        const connecting=["Connecting…","Reconnecting…"].includes(feed.message);
+        lobby.hidden=false;dialog.classList.add("as-waiting");
+        retry.hidden=idle||connecting;
+        const next=idle?(event?"No event riders live yet":track?"No friends live on this course":"No live rides yet"):feed.message;
+        if(message.textContent!==next){
+          message.textContent=next;
+          hint.textContent=idle?(event?"The broadcast will open here when a rider goes live.":
+            "When a mutual friend broadcasts"+(track?" on this course":"")+", their ride will open here automatically."):
+            connecting?"Checking for broadcasts.":"Check your connection or return to your ride.";
+        }
+        update([],now);
+        // The presence callback wakes the renderer. An empty theatre has
+        // no camera, standings or animation to update between polls.
+        raf=0;prior=0;return;
       }else{
+        if(!lobby.hidden){dialog.classList.remove("as-waiting");lobby.hidden=true;}
         shot=director(focus,others,recording?cursor:now/1000);
         if(angle==="auto"&&shot.leader&&Math.floor(now/8000)%2===1){
           focus=shot.leader;others=riders.filter(q=>q!==focus);
         }
         selectedId=focus.id;wasLive=true;empty.hidden=angle==="map"||!!video.dataset.ready;
-        empty.textContent="Rendering Astra…";
+        if(!empty.hidden&&empty.textContent==="Loading replay…")empty.textContent="Rendering Astra…";
         video.hidden=angle==="map";zoom.hidden=tools.hidden=!video.hidden;
         if(angle==="map"){
           if(motion.size)motion.clear();
@@ -923,6 +1039,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     state.climbCycle=null;
   }
   function start(ride,hasSensor) {
+    area="Ride";explore=false;
     endPreview();stopEvent();
     if(state.stage!=null||event&&event.kind!=="group"){settings.equal=true;measurements();cohesion=false;}
     if(event?.kind==="relay"&&event.leg===1&&!ride.world)travel(state,distanceOf(event.course)/2);
@@ -1043,6 +1160,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const source=h("span.al-source");
     const gauges=instruments(),draft=draftReadout();
     const sensors=h("section.al-card.al-sensors",{},power,stat("kg","W/kg"),stat("cad","RPM"),stat("hr","BPM"),source,gauges.history,gauges.split,draft.el);
+    // A simulated ride may still have a heart strap. Once a reading has
+    // arrived, keep its slot visible so a dropout is never mistaken for zero.
+    if(manual)data.cad.parentElement.hidden=data.hr.parentElement.hidden=true;
     const road=h("b"),ascent=h("span");
     const top=h("section.al-card.al-top",{},
       h("div.al-totals",{},stat("speed",unit+"/h"),stat("distance",unit),stat("height",metric?"m ↑":"ft ↑"),stat("time","Time")),
@@ -1208,6 +1328,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       race.textContent=state.brake?"Braking":state.draft>.005?display(state.draft*100)+"% draft":"Race";
       data.power.textContent=display(wattsShown);
       data.kg.textContent=display(wattsShown==null?null:wattsShown/rider.kg,1);
+      if(data.cad.parentElement.hidden&&Number.isFinite(values.cad))data.cad.parentElement.hidden=false;
+      if(data.hr.parentElement.hidden&&Number.isFinite(values.hr))data.hr.parentElement.hidden=false;
       data.cad.textContent=display(values.cad);
       data.hr.textContent=display(values.hr);
       gauges.update(status,wattsShown,desktop.wide.matches&&!panel.classList.contains("al-minimal"));
@@ -1365,6 +1487,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   }
   return {
     setup,summary,start,step,mount,stop,
+    show:key=>selectArea(key),
     saved:async()=>{
       if(mode==="race")await finishField(state,peers,current);
       if(!current())return;
@@ -1374,8 +1497,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     },
     review,destroy(){serial++;stop();installCourse(null);},
     valid:()=>{
-      if(event&&!eventReady){refreshEvent();document.querySelector(".ax-meet")?.scrollIntoView({block:"nearest"});return false;}
-      return !busy&&fields.every(el=>el.reportValidity());
+      if(event&&!eventReady){selectArea("Ride");refreshEvent();document.querySelector(".ax-meet")?.scrollIntoView({block:"nearest"});return false;}
+      if(busy)return false;
+      const invalid=fields.find(el=>!el.validity.valid);
+      if(!invalid)return true;
+      selectArea("Garage");
+      if(!fitOpen)invalid.closest(".al-garage").querySelector(".as-garage-tabs").lastChild.click();
+      invalid.reportValidity();
+      return false;
     },
     grade:()=>at(state).grade,
     get name(){return circuits[state.name].name;}

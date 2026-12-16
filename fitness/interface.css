@@ -629,9 +629,10 @@ dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;backgrou
 .ac-screen button:active,.ac-screen [aria-pressed=true] {background:#8df6d1;color:#0a292b}
 .ac-screen section {display:grid;gap:10px;margin:14px 0}
 .ac-guidance strong,.ac-wait strong {display:block;font-size:clamp(23px,6.8vw,31px);line-height:1.1;letter-spacing:-.9px}
-.ac-guidance span {display:block;margin:6px 0;font-size:17px;font-weight:650}
+.ac-guidance span {display:flex;align-items:center;gap:6px;margin:6px 0;font-size:17px;font-weight:650}
 .ac-map {position:relative;overflow:hidden;border-radius:20px;background:#13364a}
 .ac-screen canvas {width:100%;display:block}
+.ac-map canvas {height:var(--ac-map-height,auto);object-fit:cover}
 .ac-map button {position:absolute;bottom:8px;right:8px;background:#081524ed}
 .ac-draft {display:flex;align-items:center;gap:6px;font-weight:650;color:#a1f9df;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ac-draft strong {margin-left:auto;color:#fff;font-weight:750}
@@ -645,14 +646,11 @@ dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;backgrou
 .ac-actions button {flex:1;font-size:13px;padding:6px 3px;min-height:50px;overflow-wrap:anywhere}
 .ac-metrics div {border-radius:14px;background:#172b3a;padding:10px 8px}
 .ac-metrics small {display:block;color:#aed0dd;font-size:13px;margin-bottom:3px}
-.ac-metrics b {font-size:clamp(15px,4.65vw,22px);letter-spacing:-.6px}
+.ac-metrics b {font-size:clamp(14px,4.4vw,21px);letter-spacing:-.6px;overflow-wrap:anywhere}
 .ac-profile {margin:5px 0;text-align:center}
 .ac-screen p {margin:0;text-align:center;color:#c7dbe2}
-.ac-wait {text-align:center;margin:24vh auto 0;max-width:310px}
-.ac-wait p {margin-top:12px;font-size:16px;line-height:1.5}
 @media(max-width:500px){dialog.ac-screen {border-radius:0;padding:max(env(safe-area-inset-top),10px) 12px max(env(safe-area-inset-bottom),12px)}}
-@media(max-height:700px){.ac-map canvas{height:145px;object-fit:cover}.ac-screen section{gap:6px}.ac-profile canvas{height:34px}.ac-metrics div{padding:6px}}
-.ac-guidance span {display:flex;align-items:center;gap:6px}
+@media(max-height:700px){.ac-screen section{gap:6px;--ac-map-height:145px}.ac-profile canvas{height:34px}.ac-metrics div{padding:6px}}
 .ac-guidance svg {flex:none}
 
 /* Keep route cards in geographical order on both screens. */
@@ -689,9 +687,8 @@ dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;backgrou
   .ac-screen button.ac-road {gap:2px;padding-block:5px}
   .ac-screen .ac-road .ac-ridge {height:1em}
   /* Fit four exits without taking space from Lap, Pause or the rider marker. */
-  .ac-screen section:has(.ac-road:nth-child(4)) {margin:5px 0;gap:5px}
+  .ac-screen section:has(.ac-road:nth-child(4)) {margin:5px 0;gap:5px;--ac-map-height:clamp(100px,100dvh - 548px,145px)}
   .ac-screen section:has(.ac-road:nth-child(4)) .ac-metrics div {padding-block:4px}
-  .ac-screen section:has(.ac-road:nth-child(4)) .ac-map canvas {height:clamp(100px,100dvh - 548px,145px)}
   .ac-turns:has(> .ac-road:nth-child(4)) button.ac-road {
     position:relative;grid-template-columns:1fr auto;grid-template-rows:1fr auto auto;gap:1px 5px
   }
@@ -727,8 +724,7 @@ dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;backgrou
   .ac-step .ac-now {gap:5px}
 }
 @media(max-height:800px) {
-  .ac-screen section:has(.ac-step:not([hidden])) {gap:7px;margin:8px 0}
-  .ac-screen section:has(.ac-step:not([hidden])) .ac-map canvas {height:clamp(102px,18dvh,160px);object-fit:cover}
+  .ac-screen section:has(.ac-step:not([hidden])) {gap:7px;margin:8px 0;--ac-map-height:clamp(102px,18dvh,160px)}
   .ac-screen section:has(.ac-step:not([hidden])) .ac-profile canvas {height:29px}
 }
 /* Keep Lap and Pause reachable before the longer elevation chart. */
@@ -742,5 +738,40 @@ dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;backgrou
   .ac-screen .ac-guidance strong {font-size:18px;letter-spacing:-.4px}
   .ac-screen .ac-guidance span {font-size:15px}
   .ac-screen .ac-guidance svg {width:21px;height:21px}
-  .ac-screen .ac-map canvas {height:100px}
+  .ac-screen section {--ac-map-height:100px}
+}
+
+/* Companion keeps controls in the thumb row and navigation in the map. */
+.ac-screen .ac-wait {text-align:center;margin:clamp(20px,9dvh,84px) auto 0;max-width:410px}
+.ac-screen .ac-wait .as-vista {position:static;width:100%;height:auto;max-height:32dvh;object-fit:cover;border-radius:18px;margin-bottom:28px}
+.ac-screen .ac-wait p {font-size:15px;line-height:1.5;margin:14px auto;max-width:36ch;text-wrap:pretty}
+.ac-screen .ac-wait b {color:#8ef3d3}
+.ac-screen .ac-control button {display:flex;align-items:center;justify-content:center;gap:7px;font-size:15px}
+.ac-screen .ac-control button:last-child {color:#271109;background:#ffac7f;border:0}
+.ac-screen .ac-control button:last-child::before {content:"";width:4px;height:12px;border-inline:3px solid;box-sizing:content-box}
+.ac-screen header span::before {content:"";display:inline-block;margin-right:6px;width:6px;height:6px;border-radius:100%;background:currentColor}
+.ac-screen :focus-visible {outline:2px solid #95f8d7;outline-offset:2px}
+.ac-directions,.ac-data {display:contents}
+.ac-screen .ac-metrics div:first-child b {color:#8df6d1}
+.ac-screen .ac-metrics div:first-child {background:#123637}
+@media (min-width:640px) and (orientation:landscape) {
+  dialog.ac-screen {width:min(960px,100vw);height:auto;padding:16px max(16px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+  .ac-screen section {grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px;margin-bottom:0}
+  .ac-directions,.ac-data {display:flex;flex-direction:column;min-width:0;gap:10px}
+  .ac-data p:empty {display:none}
+  .ac-screen .ac-map {flex:1;min-height:clamp(100px,100dvh - 270px,235px)}
+  .ac-map canvas {position:absolute;inset:0;height:100%}
+  .ac-screen .ac-metrics b {font-size:clamp(15px,2vw,19px)}
+  .ac-screen .ac-wait {margin-top:14px}
+}
+@media (min-width:640px) and (max-height:520px) and (orientation:landscape) {
+  dialog.ac-screen {padding-block:max(5px,env(safe-area-inset-top)) max(5px,env(safe-area-inset-bottom));border-radius:0}
+  .ac-screen section {margin:5px 0;min-height:calc(100dvh - 72px - env(safe-area-inset-top) - env(safe-area-inset-bottom));column-gap:10px}
+  .ac-data:has(.ac-step[hidden]) .ac-metrics div {min-height:56px;box-sizing:border-box;display:grid;align-content:center}
+  .ac-screen .ac-control button {min-height:50px}
+  .ac-directions,.ac-data {gap:5px}
+  .ac-screen .ac-guidance {display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px}
+  .ac-screen .ac-map {min-height:92px}
+  .ac-screen .ac-step {padding:7px;font-size:12px;gap:4px}
+  .ac-screen .ac-profile {margin:0}
 }

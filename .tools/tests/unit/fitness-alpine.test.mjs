@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { initialView } from "../../../fitness/alpine.js";
 import { boardwalk, verge, waterfront } from "../../../fitness/alpine-scenery.js";
 import { lighting } from "../../../fitness/alpine-light.js";
 import { frameQuality, cameraPose } from "../../../fitness/alpine-scene.js";
@@ -12,6 +13,23 @@ import { publicRoads,roads, circuits, at, travel, spawn, plan, left, fork, roadG
 import { appendSample, asActivity, newRide, trainerCommand } from "../../../fitness/ride-recorder.js";
 import { readFit, SUB } from "../../../fitness/fit.js";
 import { fitFromActivity, activityFromFit } from "../../../fitness/formats.js";
+
+test("Astra setup fits the chosen route to the map and starts free rides at the junction",()=>{
+  const position=at(spawn("free"));
+  assert.deepEqual(initialView({position},350,300),{level:3,x:position.x,z:position.z});
+  for(const name of ["lake","serra","grandTour","region5"]){
+    const route=plan(name);
+    for(const [w,h] of [[320,355],[533,190],[840,330]]){
+      const {level,x=0,z=0}=initialView(route,w,h);
+      const scale=Math.min(w/50500,h/43000)*2**level;
+      if(name==="grandTour")assert.equal(level,0,"Seven regions need the full world view");
+      else assert(level>0&&level<=5);
+      for(const road of route.list){
+        assert(road.points.every(p=>Math.abs(p.x-x)*scale<w/2&&Math.abs(p.z-z)*scale<h/2),name);
+      }
+    }
+  }
+});
 
 test("All tours join continuously in both directions, with flat roads, long climbs and hairpins",()=>{
   assert.equal(publicRoads.length,31);

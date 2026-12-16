@@ -1,4 +1,4 @@
-# Astra for Mac · 6.5.0 beta
+# Astra for Mac · 6.5.1 beta
 
 This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,19 +7,25 @@ This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. Th
 1. Install Xcode 15.3 or newer and select its command-line tools. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-6.5.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
+4. The output is `dist/Astra-6.5.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
 
 ## First ride
 
 Sign in with InFlite in the app. The SwiftUI home opens a dedicated InFlite sign-in sheet. The app closes it on return and checks the account over HTTPS. The native client handles syncing and Companion. WebKit renders the bundled ride engine separately. To leave sign-in use Shift–Command–W.
 
-Pair sensors under **Devices**, switch on **Phone Companion** if needed, then choose **Ride**. Set your weight and height and select a course. Choose a smart trainer explicitly to control resistance. ANT+ requires a separate Bluetooth bridge. The macOS window supports full screen. Use **Ride → Move ride to** for an external monitor and **Show live ride data on** for a separate dashboard. The app follows changes to the attached displays and offers interface sizes from 85 to 125 percent. Command–Shift–F toggles full screen. Command–Period pauses and releases the trainer. The display stays awake while telemetry is arriving.
+Pair sensors under **Devices**, switch on **Phone Companion** if needed, then choose **Ride**. Pick a course and workout in **Ride**. Set your weight and height in **Garage → Rider setup**. Choose a smart trainer explicitly to control resistance. ANT+ requires a separate Bluetooth bridge. The macOS window supports full screen. Use **Ride → Move ride to** for an external monitor and **Show live ride data on** for a separate dashboard. The app follows changes to the attached displays and offers interface sizes from 85 to 125 percent. Command–Shift–F toggles full screen. Command–Period pauses and releases the trainer. The display stays awake while telemetry is arriving.
 
 The ride engine can render at adaptive resolution or target 1080p, 1440p, 4K, 5K, 6K or 8K, subject to the GPU’s buffer limits. Display refresh and GPU load affect the achievable rate. Use Adaptive on integrated Intel graphics.
 
 Each connected display can have its own dashboard. Its next 800 m of terrain follows the selected exit, with a native Metal elevation strip and a SwiftUI fallback. **Adaptive** follows the active display up to 120 fps. After sustained misses it targets 60 fps and tries the higher rate again after 15 stable seconds.
 
-The ride engine uses WebGL 2 through WKWebView. **World & display → Generate in Metal** uses a native Metal compute kernel to generate an optional 2K surface atlas. **Open 2K surface pack** loads a 2048 × 2048 RGBA8 file with the .astraworld extension. In a checkout, `node .tools/astra-mac/surfaces.mjs Astra-Ultra.astraworld` creates one. Frame settings are targets, subject to the hardware and display.
+The ride engine uses WebGL 2 through WKWebView. **Display → Generate in Metal** uses a native Metal compute kernel to generate an optional 2K surface atlas. **Open 2K surface pack** loads a 2048 × 2048 RGBA8 file with the .astraworld extension. In a checkout, `node .tools/astra-mac/surfaces.mjs Astra-Ultra.astraworld` creates one. Frame settings are targets, subject to the hardware and display.
+
+### Pausing and finishing
+
+Pause to see the current lap, speed trace and route. **Keep for later** saves the ride on this device. Reopen Astra with the same account and reconnect your sensors before resuming.
+
+Choose **Finish** to review the ride, edit its name and replay highlights. Power and heart rate averages appear when recorded. **Download ride card** saves an image without your route or location. **Download FIT** exports the activity. Both leave the ride open for saving.
 
 ### Regional rides
 
@@ -27,11 +33,11 @@ Choose **Seven regions** for the 179.7 km circuit or start on one of the seven r
 
 ### Companion
 
-Turn on **Companion** in the online ride setup. On the phone, open **Fitness → Settings → Astra → Open Companion** with the same InFlite account. The next turn, route profile, speed and sensor readings appear once the ride starts. Tap a road to change a free ride at the next junction. Lap, pause and reactions return to the Mac. Private route previews use relative offsets. The Mac keeps Bluetooth and FTMS control.
+Turn on **Devices → Share directions and live readings** in the online ride setup. On the phone, open **Fitness → Settings → Astra → Open Companion** with the same InFlite account. The next turn, route profile, speed and sensor readings appear once the ride starts. Tap a road to change a free ride at the next junction. Lap, pause and reactions return to the Mac. Private route previews use relative offsets. The Mac keeps Bluetooth and FTMS control.
 
 ### Ride audio
 
-Adjust **Ride volume** in setup or during a ride. Press **S** or use the speaker button to mute and restore your previous volume. Wind, tyres, drivetrain, freehub, brakes and nearby riders respond to the ride. The route adds birds, surf, waterfalls, traffic, crowds, tunnel echoes and thunder. These sounds are generated on your device and need no microphone access.
+Adjust **Ride volume** in **Display** or during a ride. Press **S** or use the speaker button to mute and restore your previous volume. Wind, tyres, drivetrain, freehub, brakes and nearby riders respond to the ride. The route adds birds, surf, waterfalls, traffic, crowds, tunnel echoes and thunder. These sounds are generated on your device and need no microphone access.
 
 ### Intervals
 
@@ -68,7 +74,7 @@ To prepare a release from the repository, start with a fresh output directory an
 
 ```sh
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
-node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 65001 6.5.0 "Release notes"
+node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 65101 6.5.1 "Release notes"
 ```
 
 Publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.
