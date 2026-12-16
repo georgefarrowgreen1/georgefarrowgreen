@@ -454,7 +454,11 @@ try{
     await theatre.getByRole("button",{name:"Close",exact:true}).click();
     await course(b);await b.click("Watch live");
     await theatre.getByText("Maya Ellis · Seabreeze").waitFor();
-    await theatre.locator(".al-overview[data-ready]").waitFor();
+    const waitForView=async dialog=>{
+      await dialog.locator(gpu?"canvas.al-video[data-ready]":".al-overview[data-ready]").waitFor();
+      await dialog.locator(".al-wait").waitFor({state:"hidden"});
+    };
+    await waitForView(theatre);
     assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,1);
     await b.shot("spectator");
     await a.click("Pause");
@@ -464,6 +468,8 @@ try{
     await a.click("Replay ride");
     await a.p.getByText("You · Seabreeze").waitFor();
     await a.p.getByLabel("Replay time").fill("1");
+    await waitForView(a.p.locator("dialog.al-theatre"));
+    await a.shot("replay");
     await a.p.locator(".al-theatre").getByRole("button",{name:"Close",exact:true}).click();
     const [download]=await Promise.all([a.p.waitForEvent("download"),a.click("Download ride card")]);
     assert.equal(download.suggestedFilename(),"Astra-ride.png");

@@ -9,7 +9,7 @@ import {readPacingCourse} from "./roof/route-files.js";
 import {drawMap} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools} from "./alpine-desktop.js";
-import {packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,pedalStroke,paceGroup} from "./alpine-course.js";
+import {packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
 import {createScene,displayBudget,framePacer,kitColour} from "./alpine-scene.js";
 import {lighting,weatherLayer} from "./alpine-light.js";
 
@@ -224,6 +224,14 @@ export function conditions(sky,hours,height,now=Date.now(),position){
   const label=snow?"Snow":wet?"Rain":wind?"Breeze":"Clear";
   return {wet,front:dynamic?clamp((Math.sin((t+86)/128)+.53*Math.sin((t+86)/51)+.32)*.8):wet,mist:dynamic?Math.max(mist,wet*.7):wet*.7,snow,wind,dir:dynamic?210+80*Math.sin(t/201):245,temp:snow?-3:18-height*.006,
     label:sky==="forecast"?"Simulated · "+label:label};
+}
+// Drop old poses so a returning rider doesn't resume a turn from a
+// previous session. Allocate only when someone has left.
+function retainRiders(motion,riders,local=false){
+  if(motion.size<=riders.length+Number(local))return;
+  const present=new Set(riders.map(r=>r.id));
+  if(local)present.add("self");
+  for(const id of motion.keys())if(!present.has(id))motion.delete(id);
 }
 export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,mac,offline,shareCompanion=false,activities=[],loadActivity}){
   styles();
@@ -730,7 +738,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(url)URL.revokeObjectURL(url);save.hidden=true;
       try{
         writer=clipWriter();record.textContent="End clip";
-        if(!playing||reel){cursor=0;cut=0;}
+        if(!playing||reel){cursor=0;cut=0;motion.clear();}
         angle=camera.value="auto";playing=true;play.textContent="Pause replay";
         for(const o of camera.options)if(o.value==="map")o.disabled=true;
       }catch{record.textContent="Video unavailable";record.disabled=true;}
@@ -777,16 +785,16 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     let seek,play;
     if(recording){
       seek=h("input",{type:"range",min:0,max:recording.at(-1)[0],step:.1,value:from,"aria-label":"Replay time"});
-      seek.oninput=()=>{cursor=seek.valueAsNumber;cut=Math.max(0,cuts.findIndex(w=>w[1]>=cursor));lastUi=-Infinity;};
+      seek.oninput=()=>{cursor=seek.valueAsNumber;cut=Math.max(0,cuts.findIndex(w=>w[1]>=cursor));lastUi=-Infinity;motion.clear();};
       play=btn("Pause replay",()=>{
-        if(cursor>=Number(seek.max)){cursor=0;cut=0;}
+        if(cursor>=Number(seek.max)){cursor=0;cut=0;motion.clear();}
         playing=!playing;play.textContent=playing?"Pause replay":"Play replay";
       });
       dialog.lastChild.append(play,seek);
     }else feed=liveGroup(owner,()=>on&&current(),null,()=>{lastUi=-Infinity;},{course:track?.code,watch:true,room:event?.id});
     function playback(dt){
       cursor=Math.min(Number(seek.max),cursor+(playing?dt:0));
-      if(reel&&playing&&cut<cuts.length-1&&cursor>=cuts[cut][1])cursor=cuts[++cut][0];
+      if(reel&&playing&&cut<cuts.length-1&&cursor>=cuts[cut][1]){cursor=cuts[++cut][0];motion.clear();}
       if(cursor===Number(seek.max)){endClip();playing=false;play.textContent="Play replay";}
       while(index>0&&recording[index][0]>cursor)index--;
       while(index<recording.length-1&&recording[index+1][0]<=cursor)index++;
@@ -865,6 +873,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         empty.textContent="Rendering Astra…";
         video.hidden=angle==="map";zoom.hidden=tools.hidden=!video.hidden;
         if(angle==="map"){
+          if(motion.size)motion.clear();
           rain.draw(now,{},true);record.disabled=true;
           if(now-lastUi>240||!zoom.dataset.ready){Object.assign(mapState,focus);mapView();zoom.dataset.ready="true";}
         }else{
@@ -872,15 +881,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             if(!view)view=createScene(video,quality==="ultra"?ultraTexture:null,fresh=>{
               rain.destroy();video=fresh;rain=weatherLayer(video);
             });
-            if(motion.size>riders.length){
-              const present=new Set(riders.map(r=>r.id));
-              for(const id of motion.keys())if(!present.has(id))motion.delete(id);
-            }
             if(!writer&&record.textContent==="Export clip")record.disabled=false;
             for(const r of riders){
               if(!motion.has(r.id))motion.set(r.id,{angle:0,rpm:0,spin:0,tuck:0,stand:0});
-              r.pose=pedalStroke(motion.get(r.id),playing?dt:0,r.speed,at(r).grade,null);
+              r.pose=riderPose(motion.get(r.id),playing?dt:0,r,reduced.matches);
             }
+            retainRiders(motion,riders);
             focus.camera=angle==="auto"?shot.camera:angle;focus.quality=quality;focus.season=season;focus.conditions??=conditions(focus.scene?.weather||"live",null,at(focus).y,Date.now(),focus);
             rain.draw(now,focus,reduced.matches);
             if(view.render(focus,others,recording?lightingMode:focus.scene?.light||"cycle",now,"hoods",budget,reduced.matches)&&!video.dataset.ready)
@@ -1259,9 +1265,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const follow=riderMotion();
     function cyclist(r,key,dt,cad,pedalling){
       if(!motion.has(key))motion.set(key,{rpm:0,angle:r.angle??r.kit??0,spin:0,stand:0,tuck:0});
-      r.pose=pedalStroke(motion.get(key),dt,r.speed,at(r).grade,cad,pedalling,key==="self"?(manual?watts:input.pwr):r.effort);
-      const target=Math.atan(at(r).bend*r.speed*r.speed/9.81);
-      r.pose.lean=(r.pose.lean??target)+(target-(r.pose.lean??target))*(-Math.expm1(-dt*8));
+      r.pose=riderPose(motion.get(key),dt,r,reduced.matches,cad,pedalling,key==="self"?(manual?watts:input.pwr):r.effort);
       return r;
     }
     function animate(now){
@@ -1288,6 +1292,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
               clamp(40+other.speed*4.8+other.kit%4*3,49,105):null;
             return cyclist(other,other.id,dt,cad,at(other).grade>-.045);
           });
+          retainRiders(motion,people,true);
           rain.draw(now,st,reduced.matches);
           const labels=scene.render(st,people,lightingMode,now,settings.position,budget,reduced.matches);
           if(!labels){frame=requestAnimationFrame(animate);return;}

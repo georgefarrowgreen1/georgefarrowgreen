@@ -486,6 +486,42 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts=0) {
   return pose;
 }
 
+// A rider can move a whole line between recorder samples. Ease the drawn
+// path only, leaving the lane used by drafting and the replay file intact.
+export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
+  const {grade,bend}=at(r),{speed,lane=1.41,dir}=r;
+  pedalStroke(pose,dt,speed,grade,rpm,pedalling,watts);
+  const lean=Math.atan(bend*speed*speed/9.81),k=16;
+  if(pose.lineTarget==null||pose.dir!==dir||r.opacity===0||dt>=.25||Math.abs(lane-pose.lineTarget)>1.25){
+    pose.dir=dir;
+    pose.line=pose.lineTarget=lane;
+    pose.v1=pose.v2=pose.sideSpeed=pose.bodySpeed=0;
+    pose.lean=lean;
+  }else if(dt>0){
+    // Three cascaded velocity filters, solved over the entire frame.
+    // Their integrated displacement and acceleration give the frame,
+    // front wheel and rider one continuous path at any refresh rate.
+    const h=k*dt,decay=Math.exp(-h);
+    const rate=clamp((lane-pose.lineTarget)/dt,-1.8,1.8);
+    pose.lineTarget+=rate*dt;
+    const a=pose.v1-rate,b=pose.v2-rate,c=pose.sideSpeed-rate;
+    // One extra stage for the rider's weight transfer. A quick reversal
+    // at the bars shouldn't throw the torso from one side to the other.
+    pose.bodySpeed=rate+(pose.bodySpeed-rate+h*(c+h*(.5*b+h*a/6)))*decay;
+    pose.sideSpeed=rate+(c+h*(b+.5*h*a))*decay;
+    pose.v2=rate+(b+h*a)*decay;
+    pose.v1=rate+a*decay;
+    pose.line=pose.lineTarget-(pose.v1+pose.v2+pose.sideSpeed)/k;
+    pose.lean=mix(pose.lean,lean,-Math.expm1(-dt*8));
+  }
+  const lateral=k*(pose.v2-pose.sideSpeed),moving=smooth(speed/4);
+  const speed2=speed*speed+pose.sideSpeed**2;
+  pose.yaw=moving*clamp(Math.atan2(pose.sideSpeed,speed),-.24,.24);
+  pose.curvature=moving*clamp(lateral*speed/Math.max(1,speed2*Math.sqrt(speed2)),-.16,.16);
+  pose.bank=reduced?0:moving*.155*Math.tanh(k*(pose.sideSpeed-pose.bodySpeed)/7);
+  return pose;
+}
+
 // Metres ahead of the group's anchor and lateral position in the lane.
 // A shared route distance keeps riders ordered over a crest. Staggering
 // leaves a channel at 1.41 m for the user's bike to pass through.
