@@ -1,6 +1,7 @@
 // Summit runs use the same course slot as a personal road. Only the stable
 // public course ID is shared. All distances are road metres, times in seconds.
-import {at,advance,clamp,mix,travel,bikes,riderPhysics,airflow,roadGap,lineClear,roads,plan,spawn,IMPORTED} from "./alpine-course.js";
+import {at,advance,clamp,mix,travel,bikes,riderPhysics,airflow,roadGap,lineClear,roads,plan,spawn,IMPORTED,
+  fork,left,publicRoads,roadViewGap} from "./alpine-course.js";
 
 export const summits=[
   ["Monte Astra",28400,.082,3240,22],
@@ -735,4 +736,205 @@ export function recordRace(book,st){
     if(leaders.gc.id===0)award("Grand Tour champion");
     if(!clubs[0].id)award("Team trophy");
   }
+}
+
+// Local traffic on open roads. Only the cyclist explicitly chosen by the
+// rider can offer a draft. No identities, simulated watts or AI positions
+// belong in live presence, events, saved rides or the player's sensors.
+export const roadDensities={off:"Off",quiet:"Quiet",regular:"Regular",busy:"Busy"};
+// Typical cruising watts, body mass, height, frame and preferred cadence.
+// A lightweight climber can drop a stronger flat-road rider on a pass.
+const roadProfiles=[
+  ["Tourer",86,74,173,6,71],["Leisure",112,68,170,0,77],
+  ["Endurance",145,77,183,6,82],["Gravel",172,73,178,4,81],
+  ["Club",192,71,175,0,88],["Climber",220,56,165,2,92],
+  ["Sprinter",246,83,185,1,87],["Rouleur",295,79,181,1,95]
+];
+
+function roadEffort(r,p,time){
+  const phase=time+r.angle*20;
+  const climb=clamp(p.grade/.065);
+  const surge=r.kind==="Sprinter"&&Math.sin(phase*.058)>.965&&Math.abs(p.grade)<.025;
+  if(p.grade<-.035&&r.speed>10)return 0;
+  return r.cruise*(1+.045*Math.sin(phase*.13)+climb*(r.kind==="Climber"?.36:.12)+
+    (surge?1.35:0));
+}
+
+// Starting speed and distant map traffic use the steady speed at this grade.
+// Nearby bikes use the same 60 Hz tyre, braking, weather and gravity model as us.
+function cruiseSpeed(r,p,watts){
+  const drag=.59*r.body.cda,load=r.body.mass*9.81*(p.grade+.0045);
+  let lo=0,hi=Math.min(26,p.limit);
+  for(let i=0;i<8;i++){
+    const v=(lo+hi)*.5;
+    if((load+drag*v*v)*v>watts*.972)hi=v;
+    else lo=v;
+  }
+  return (lo+hi)*.5;
+}
+
+function rideAlong(r,me,gap,p,dt){
+  // Trade pulls on open straights. A stronger rider can still ride away.
+  // Set a speed target and move out before crossing the other wheel.
+  if(Math.abs(gap)>9){r.leading=gap>0;r.pull=0;}
+  const alongside=Math.abs(gap)<7;
+  if(alongside&&me.speed>3)r.pull+=dt;
+  if(r.pull>40+r.angle*3&&Math.abs(p.bend)<.007&&left(r)>80&&!r.autoBraking){
+    r.leading=!r.leading;r.pull=0;
+  }
+  const spacing=3.3+.1*me.speed;
+  const delta=((r.leading?spacing:-spacing)-gap)*.38;
+  const target=me.speed+clamp(delta,alongside?-1.45:-4,alongside?1.45:3);
+  const error=target-r.speed;
+  const {mass,cda}=r.body;
+  const wind=r.speed+(r.headwind||0);
+  const load=mass*9.81*(p.grade+.0045)+.59*cda*wind*Math.hypot(wind,r.crosswind||0)*(1-(r.draft||0));
+  const force=load+mass*clamp(error*.86,-2,1.4);
+  r.brake=target<=0&&r.speed<.2?1:force<0?clamp(-force/(mass*3)):false;
+  // No towing, teleporting or overriding trainer control. A rider you
+  // drop can only bridge back at their own sustainable pace and reserve.
+  return clamp(force*Math.max(.7,r.speed)/.972,0,r.cruise*1.6);
+}
+
+export function roadRiders(me,density,seed=Math.random()*4294967296){
+  if(!Object.hasOwn(roadDensities,density)||density==="off"||me.tt||me.closedRoad||me.stage!=null)return null;
+  const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  const pick=n=>Math.floor(random()*n);
+  const level={quiet:1,regular:2,busy:3}[density],imported=me.edge===IMPORTED;
+  let index=0,time=0,partner=null,near=[],nextFill=0;
+  const all=[],firstName=pick(names.length),firstProfile=2+pick(3);
+  const distance=r=>roadViewGap(me,r);
+  const candidates=()=>near.filter(r=>r.dir===me.dir&&Math.abs(roadGap(me,r)??Infinity)<=100)
+    .sort((a,b)=>Math.abs(distance(a))-Math.abs(distance(b)));
+  function leave(){
+    if(partner){partner.joined=false;partner.brake=false;partner=null;}
+  }
+  function join(id){
+    const r=candidates().find(r=>r.id===id);
+    if(!r)return false;
+    leave();partner=r;r.joined=true;r.leading=roadGap(me,r)>=0;r.pull=0;
+    return true;
+  }
+  function add(point,opposite,start=false,remote=false){
+    const i=index++,kit=1+(i*7+firstName)%9;
+    const [kind,base,kg,height,frame,rpm]=roadProfiles[(firstProfile+i*5)%roadProfiles.length];
+    const cruise=Math.round(base*(.95+.1*random())),wheel=frame===1?1:0;
+    const body=riderPhysics(kg+pick(5)-2,height,frame===1?"drops":"hoods",bikes[frame].mass,
+      {frame,wheel,ftp:Math.round(cruise*1.27)});
+    const r={...point,dir:opposite?-point.dir:point.dir,ambient:true,remote,id:"road"+i,
+      label:names[(i+firstName)%names.length],kind,cruise,rpm,body,angle:random()*6.28,
+      kit,outfit:[kit,pick(6),pick(5),frame,pick(10),wheel,pick(3),pick(3)],
+      style:{build:frame===2?1:frame===1?2:0,face:pick(3),glasses:pick(2)},
+      lane:opposite?2.3+.3*random():1.3+.65*random(),speed:0,ascent:0,metres:0};
+    // Keep some traffic on the main road. Other riders choose their own
+    // branches, especially climbers heading for the hills. Preserve any
+    // explicit turn required to reach us from the previous road.
+    if(!imported&&r.pick==null&&!start){
+      const options=fork(r).options;
+      if(kind==="Climber")r.pick=1;
+      else if(kind==="Tourer")r.pick=0;
+      else if(random()<.45)r.pick=pick(options.length);
+    }
+    r.line=r.lane;
+    const p=at(r);
+    r.speed=start?Math.min(2,p.limit):cruiseSpeed(r,p,cruise);
+    r.effort=roadEffort(r,p,time);r.cadence=r.effort?Math.min(rpm,r.speed*24):0;
+    all.push(r);
+  }
+  // Walking backward by flipping the heading keeps chainage in bounds
+  // even at the first metre of a route. An imported out-and-back has no
+  // imaginary road behind its start or beyond its turnaround.
+  function place(gap,opposite,start=false){
+    if(imported&&roads[IMPORTED].source.loop&&Math.abs(gap)>=roads[IMPORTED].length/2)return;
+    const sign=Math.sign(gap),point={edge:me.edge,name:me.name,s:me.s,dir:me.dir*sign,pick:sign>0?me.pick:null};
+    if(imported&&!roads[IMPORTED].source.loop&&left(point)<Math.abs(gap))return;
+    travel(point,Math.abs(gap));
+    point.dir=me.dir;
+    if(!imported&&point.edge!==me.edge&&(gap>0)===opposite)point.pick=Math.floor(me.edge/8);
+    else if(opposite)point.pick=null;
+    if(all.some(r=>r.edge===point.edge&&Math.abs(r.s-point.s)<7))return;
+    add(point,opposite,start);
+  }
+  place(10,false,true);
+  place(48+pick(14),true);
+  place(-36,false);
+  place(94,false);
+  if(level>=2){
+    place(130,true);place(-102,false);place(202,false);place(259,true);
+  }
+  if(level===3){
+    place(-16,false);place(32,false);place(79,true);place(156,false);place(170,true);place(-190,false);
+  }
+  // The expanded map includes independent cyclists beyond the current
+  // stretch of road. Approach one and they enter the same full simulation.
+  if(!imported)for(const road of publicRoads){
+    if(road.id===me.edge||level===1&&road.id%3)continue;
+    add({edge:road.id,name:"free",s:road.length*(.15+.7*random()),dir:1,pick:null},random()<.5,false,true);
+  }
+  function updateNear(){
+    const here=at(me);
+    near=all.filter(r=>{
+      const gap=distance(r);
+      if(gap!=null)return Math.abs(gap)<280;
+      // Keep the cyclist visible while their road peels away at a fork.
+      const p=at(r);
+      return Math.hypot(p.x-here.x,p.y-here.y,p.z-here.z)<180;
+    });
+  }
+  function refill(){
+    // Retire only distant local traffic. Keep independent routes on the
+    // atlas and feed new encounters in beyond the camera's draw distance.
+    let ahead=0,behind=0,incoming=0;
+    for(let i=all.length-1;i>=0;i--){
+      const r=all[i],gap=distance(r);
+      if(gap==null||Math.abs(gap)>580){
+        if(!r.remote&&!near.includes(r))all.splice(i,1);
+        continue;
+      }
+      if(r.dir!==me.dir){if(gap>0)incoming++;}
+      else if(gap<0)behind++;
+      else ahead++;
+    }
+    if(all.length>=(imported?20:publicRoads.length+24))return;
+    if(incoming<2*level)place(320+pick(165),true);
+    if(ahead<2*level)place(316+pick(183),false);
+    if(behind<level)place(-315-pick(155),false);
+  }
+  updateNear();
+  function step(dt,prior=me){
+    if(!(dt>0&&dt<=5))return;
+    time+=dt;
+    for(const r of all){
+      // The player has already advanced. Compare both wheels at the start
+      // of this interval to avoid a frame-rate-dependent gap.
+      const gap=r===partner?roadGap(prior,r):distance(r);
+      if(r===partner&&(gap==null||Math.abs(gap)>125))leave();
+      const p=at(r);
+      if(!near.includes(r)){
+        const target=cruiseSpeed(r,p,roadEffort(r,p,time)),old=r.speed;
+        r.speed+=clamp(target-old,-2.8*dt,1.4*dt);
+        travel(r,(old+r.speed)*.5*dt);
+        continue;
+      }
+      r.brake=false;
+      r.effort=r===partner?rideAlong(r,prior,gap,p,dt):roadEffort(r,p,time);
+      // Only a chosen partner adopts a pending fork. Everyone else keeps
+      // riding their own route even if we turn away.
+      if(r===partner&&prior.edge===r.edge){
+        r.pick=prior.pick;r.name=prior.name;
+      }
+      const passing=gap!=null&&r.dir===me.dir&&Math.abs(gap+(r.speed-me.speed)*.75)<3;
+      const exchanging=r===partner&&Math.abs(gap)<6&&r.leading!==(gap>0);
+      const lane=me.lane??1.41;
+      r.targetLane=(passing||exchanging)&&Math.abs(r.line-lane)<.85?(lane<2?lane+1:lane-1):r.line;
+      const before=r.joules||0;
+      r.metres+=advance(r,dt,{},r.body,r.effort,me.conditions,r===partner&&gap<0?[prior]:undefined);
+      if(dt>1e-6)r.effort=Math.min(r.effort,(r.joules-before)/dt);
+      r.cadence=r.effort>0&&!r.autoBraking?clamp(r.speed*24,0,r.rpm+4*Math.sin(time*.43+r.angle)):0;
+    }
+    if(partner&&Math.abs(roadGap(me,partner)??Infinity)>125)leave();
+    updateNear();
+    if(time>=nextFill){refill();nextFill=time+1;}
+  }
+  return {all,get nearby(){return near;},get partner(){return partner;},density,candidates,join,leave,step};
 }

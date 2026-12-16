@@ -1,13 +1,13 @@
 // Indoor ride surface shared by Fitness and InFlite. Only loaded on request.
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,
-  summits,summitCourse,climbPacing,climbLabel,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
+  summits,summitCourse,climbPacing,climbLabel,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,roadRiders,roadDensities,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
 import {director,highlights,clipWriter} from "./astra-tv.js";
 import {rideStream,wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,
   astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
 import {alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
 import {earthPicker,earthTurnPanel} from "./astra-earth.js";
-import {applyEarthChoice,showHandSignal} from "./alpine-course.js";
+import {applyEarthChoice,showHandSignal,roadViewGap} from "./alpine-course.js";
 import {garageData,fittingRoom,locker} from "./astra-garage.js";
 import {visibleStyle} from "./astra-identity.js";
 import {twinForms,twinSetup,spawnTwin,stepTwin,tyreSetup,twinGap} from "./astra-twin.js";
@@ -41,6 +41,61 @@ function select(options,key,change) {
   };
   return sel;
 }
+// Reuse the race drawer so the rider can reach these controls with R on
+// a keyboard or in the normal bottom row on a small phone.
+function roadPanel(st,traffic,notice,near,pace){
+  const menu=h("select",{"aria-label":"Nearby cyclist",onchange:()=>update()});
+  const info=h("small"),description=h("small");
+  const action=btn("Ride together",()=>{
+    if(traffic.partner){
+      traffic.leave();
+      notice("Riding solo");
+    }else{
+      const r=traffic.candidates().find(q=>q.id===menu.value);
+      if(r&&traffic.join(r.id))notice("Riding with "+r.label+" · Your power sets the pace");
+      else notice("Cyclist out of range");
+    }
+    update();
+  });
+  const marker=(cls,text)=>h("span",{},h("i."+cls,{"aria-hidden":"true"}),text);
+  const key=h("div.ar-key",{},marker("ar-ahead","Same way"),marker("ar-facing","Oncoming"),marker("ar-pair","Together"));
+  const el=h("div.aw-wheel.ar-riders",{},h("b",{},"Virtual riders"),key,menu,action,info,description);
+  let roster,buttonState;
+  function update(){
+    const partner=traffic.partner;
+    const choices=partner?[partner]:traffic.candidates();
+    // Preserve a deliberate choice across overtakes and avoid replacing
+    // options while a native picker is open just because distances changed.
+    const signature=choices.map(q=>q.id).sort().join(",");
+    if(roster!==signature){
+      roster=signature;
+      const preferred=partner?.id||menu.value;
+      menu.replaceChildren(...(choices.length?choices.map(r=>h("option",{value:r.id},r.label+" · "+r.kind)):
+        [h("option",{value:""},"No rider nearby")]));
+      if(choices.some(r=>r.id===preferred))menu.value=preferred;
+    }
+    const r=partner||choices.find(q=>q.id===menu.value);
+    const next=partner?"paired":r?"ready":"empty";
+    if(next!==buttonState){
+      buttonState=next;
+      menu.disabled=!!partner||!r;
+      action.disabled=!r;
+      action.textContent=partner?"Leave rider":"Ride together";
+      action.setAttribute("aria-pressed",String(!!partner));
+      description.textContent=partner?"Take turns leading. Leave at any time or make a U-turn.":
+        r?"They’ll adjust their pace. You control your effort.":"Make a U-turn to follow an oncoming rider.";
+      if(!r)info.textContent="Ride within "+near(100)+" of someone going your way.";
+    }
+    if(!r)return;
+    const gap=roadGap(st,r);
+    const position=Math.abs(gap)<1?"Alongside":near(Math.abs(gap))+(gap>0?" ahead":" behind");
+    const text=position+" · "+pace(r.speed)+" · "+(r.cruise/r.body.kg).toFixed(1)+" W/kg typical";
+    if(info.textContent!==text)info.textContent=text;
+  }
+  update();
+  return {el,update};
+}
+
 function styles(){
   if(document.querySelector('link[data-alpine]'))return;
   const link=document.createElement("link");
@@ -497,6 +552,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   let closeGarage=()=>{};
   let kit=outfit(state.outfit||wardrobe.kit),style=visibleStyle(state.style||wardrobe.style);
   const forms=twinForms(history,ftp);
+  let traffic=null,density="regular",splitNotice="";
+  try{
+    const value=localStorage.getItem("astra:road-riders");
+    if(Object.hasOwn(roadDensities,value))density=value;
+  }catch{}
   const chase={distance:0,height:0,comfort:false};
   try{
     const saved=JSON.parse(localStorage.getItem("astra:camera"));
@@ -944,6 +1004,16 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const displayPanel=h("section.rr-panel.as-display",{},h("h3",{},icon("contrast"),"World & sound"),
       label("Lighting",select([["cycle","Day to night"],...Object.entries(lighting).map(([k,v])=>[k,v.name])],lightingMode,k=>{lightingMode=k;})),weatherPicker(),sounds.setup());
     block.append(label("Ride with",select(state.stage!=null?[["race","Grand Tour"]]:event?[["friends","Event riders"]]:groupSelect().filter(([k])=>!offline||k!=="friends"),mode,k=>{mode=k;selected="";event=null;broadcast=false;redraw();})));
+    if(mode==="solo"&&!event&&state.stage==null&&!state.tt){
+      const hint=h("small");
+      const describe=()=>hint.textContent=density==="off"?"Ride on empty roads.":
+        "Virtual cyclists ride both ways. Open Riders during your ride to join one or pass them by.";
+      block.append(label("Road riders",select(Object.entries(roadDensities),density,k=>{
+        density=k;describe();
+        try{localStorage.setItem("astra:road-riders",k);}catch{}
+      })),hint);
+      describe();
+    }
     const graphics=h("div.ax-graphics",{},h("h3",{},icon("sliders"),"Graphics & display"),
       label("Season",select([["calendar","Seasonal snow line"],["summer","Summer"],["autumn","Autumn"],["winter","Winter"],["spring","Spring"]],season,k=>{season=k;})),
       label("Graphics",select([["auto","Adaptive"],["cinematic","Cinematic · up to 4K"],["ultra","Ultra"],["high","High"],["balanced","Balanced"],["performance","Performance"]],quality,k=>{quality=k;})),
@@ -1453,6 +1523,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       group=liveGroup(owner,()=>current() && active && !document.hidden,()=>state,()=>refresh(),{course:track?.code,room:event?.id,meet:()=>meetup?.point,sampledAt:()=>clock});
     }
     const same=ride.mode===mode;
+    // Freeze this local population over a pause. Keep it out of ride.bunch,
+    // which is checkpointed and used for race results and the digital twin.
+    traffic=mode!=="solo"?null:same&&traffic?.density===density?traffic:roadRiders(state,density);
     ride.mode=mode==="friends"?"solo":mode;
     peers=[];
     if(mode==="twin"){
@@ -1473,6 +1546,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   // Ghosts are visual only and time trials never provide a slipstream.
   function drafting(start){
     if(state.tt)return [];
+    if(traffic?.partner)return [traffic.partner];
     if(mode==="friends")return elapsed=>group?.all(start+1000*elapsed)||[];
     return peers;
   }
@@ -1495,7 +1569,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     // reading for the preview ahead. Never reuse the mean as the next input.
     const effortInput=powerWindow&&!manual?{...input,pwr:powerWindow.watts}:input;
     const startWork=state.joules||0;
+    const paired=traffic?.partner;
+    const prior=paired&&{edge:state.edge,s:state.s,dir:state.dir,pick:state.pick,name:state.name,
+      lane:state.lane,speed:state.speed,stand:state.stand,tuck:state.tuck};
     const metres=advance(state,dt,effortInput,rider,manual?watts:0,state.conditions,drafting(clock-dt*1000));
+    traffic?.step(dt,prior);
+    if(paired&&!traffic.partner)splitNotice=paired.label+" left your ride";
     const friends=mode==="friends"?group?.all(clock)||[]:null;
     if(cohesion&&friends&&!wheel?.active&&(!event||event.kind==="group"))regroup(state,friends,dt);
     state.seconds+=dt;state.metres+=metres;
@@ -1514,7 +1593,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     // Score only measured power or explicitly simulated efforts. Wheel and
     // cadence estimates can move the bike but never qualify as an attack.
     const power=manual&&dt>0?(state.joules-startWork)/dt:effortInput.pwr;
-    analyse(state,dt,power,friends??peers,group?.health(clock),trainer);
+    analyse(state,dt,power,traffic?.partner?[traffic.partner]:friends??peers,group?.health(clock),trainer);
     sample();
     rollout+=dt;
     if(mode==="pace"){
@@ -1541,7 +1620,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const map=h("canvas",{width:382,height:254,role:"img","aria-label":"Your position"});
     const art=h("canvas.al-profile",{width:660,height:82,role:"img","aria-label":"Elevation over the next kilometre"});
     const gradient=h("b.al-grade");
-    const {zoom,tools,cart,mapView,reset}=mapControls(state,()=>nearby(clock));
+    const {zoom,tools,cart,mapView,reset}=mapControls(state,()=>nearby(clock,true));
     const toggleMap=()=>{
       if(lost){reset.click();return;}
       tools.hidden=zoom.hidden=!zoom.hidden;
@@ -1583,6 +1662,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const reverse=btn("U-turn",()=>{
       if(state.stage!=null||event)return;
       wheel?.release();
+      if(traffic?.partner){traffic.leave();notice("Riding solo");}
       state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
       state.dir*=-1;state.pick=null;state.name=track?"imported":"free";
       resetMotion();
@@ -1608,8 +1688,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(mode==="friends")racing.append(h("div.al-react",{role:"group","aria-label":"Signal to group"},Object.entries(reactions).map(([kind,name])=>btn(name,()=>react(kind)))));
     if(mic)racing.append(h("div",{},mic.toggle,h("span",{},"Direct audio with nearby mutual friends")));
     if(event){reverse.disabled=true;racing.append(h("b",{},event.title));}
-    const race=btn("Race",()=>{
+    const race=btn(traffic?"Riders":"Race",()=>{
       racing.hidden=!racing.hidden;race.setAttribute("aria-expanded",String(!racing.hidden));
+      if(roadControls)refresh();
     });
     race.setAttribute("aria-expanded","false");
     const action=btn([h("i",{"aria-hidden":"true"}),"Pause"],pause,".al-pause");
@@ -1660,12 +1741,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       lastAudio=now;
       sound.update(bike,manual?{pwr:delivered()}:input,others,motion.get("self")?.gear);
     }
-    const nearby=now=>{
-      const list=mode==="friends"?group?.all(now)||[]:state.tt?[]:peers;
+    const nearby=(now,full=false)=>{
+      const list=traffic?(full?traffic.all:traffic.nearby):mode==="friends"?group?.all(now)||[]:state.tt?[]:peers;
       const rival=ghostBase&&ghostAt(ghost.trace,state.attempt.seconds,ghostBase,ghost.label);
       return rival?[...list,rival]:list;
     };
-    race.setAttribute("aria-label","Race controls");
+    race.setAttribute("aria-label",traffic?"Riders":"Race controls");
     const show=msg=>{tip.textContent=msg;tip.hidden=!msg;};
     const choose=n=>{
       // A tap, key press or Companion confirmation of the planned branch
@@ -1685,6 +1766,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       clearTimeout(tipTimer);show(msg);
       tipTimer=setTimeout(()=>show(""),3600);
     };
+    const roadControls=traffic&&roadPanel(state,traffic,notice,near,speed=>display(speed*3600/scale,1)+" "+unit+"/h");
+    if(roadControls)racing.prepend(roadControls.el);
     if(mode==="friends"&&!event&&!state.tt){
       wheel=wheelControl(state,()=>group?.all(clock)||[],notice,metric);
       reserve.after(wheel.el);
@@ -1793,7 +1876,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       draft.update(state.draftWatts);
       reserve.textContent="Reserve "+display((state.reserve??20000)/200)+"% · "+(ftp?"FTP ":"Est. FTP ")+rider.cp+" W · Line "+display(state.lane,1)+" m"+(values.gear?" · Gear "+values.gear:motion.get("self")?.gear?" · Est. gear "+motion.get("self").gear:"");
       wheel?.refresh();meetup?.refresh();
-      race.textContent=state.brake?"Braking":wheel?.suspended?"Wheel paused":wheel?.warning?"Gap opening":wheel?.active?"On wheel":state.autoBraking?"Cornering":state.draft>.005?display(state.draft*100)+"% draft":"Race";
+      if(splitNotice){notice(splitNotice);splitNotice="";}
+      if(!racing.hidden)roadControls?.update();
+      race.textContent=state.brake?"Braking":traffic?"Riders":wheel?.suspended?"Wheel paused":wheel?.warning?"Gap opening":wheel?.active?"On wheel":state.autoBraking?"Cornering":state.draft>.005?display(state.draft*100)+"% draft":"Race";
       data.power.textContent=display(wattsShown);
       const intensityPct=Number.isFinite(wattsShown)?Math.round(100*wattsShown/rider.cp):null;
       const load=intensityPct==null?"Power unavailable":intensityPct+"% of "+(ftp?"FTP":"estimated FTP");
@@ -1907,32 +1992,40 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(!target.hidden&&!cue)notice("Workout complete · Free ride");
       workout.update(cue,intervalName);
       if(intensity&&!cue&&status.seconds!=null)intensity.remove();
-      crowd.hidden=state.tt||mode==="solo"&&!ghostBase;
+      crowd.hidden=state.tt||mode==="solo"&&!ghostBase&&(!traffic||!others.length);
       if(!crowd.hidden){
         const wide=desktop.wide.matches;
         const height=panel.clientHeight;
         const limit=!wide?8:height<605?3:height<=740?4:7;
+        // Reserve the space above the open controls for the chosen rider.
+        // Allow for the extra rider-type line on tall displays.
+        const room=traffic&&wide&&!racing.hidden?racing.offsetTop-crowd.offsetTop:Infinity;
+        const rows=traffic?clamp(Math.floor((room-90)/60),1,4):limit;
+        crowd.classList.toggle("ar-compact",room<150);
         const list=others.map((q,i)=>{
-          const a=at(q),gap=wide?roadGap(state,q):null;
+          const a=at(q),gap=q.ambient?roadViewGap(state,q):wide?roadGap(state,q):null;
           const d=gap==null?Math.hypot(p.x-a.x,p.z-a.z,p.y-a.y):Math.abs(gap);
           const action=q.gesture?reactions[q.gesture]||raceCalls[q.gesture]:mode==="race"?q.tactic:null;
-          return {who:(q.label||"Pacer "+(i+1))+(action?" · "+action:""),d,speed:q.speed,kit:q.kit,gap,road:roads[q.edge].name};
-        }).sort((a,b)=>a.d-b.d).slice(0,limit);
+          return {who:(q.label||"Pacer "+(i+1))+(action?" · "+action:""),kind:q.ambient&&q.kind,
+            d,speed:q.speed,kit:q.kit,gap,road:roads[q.edge].name,facing:q.ambient&&q.dir!==state.dir,joined:q.joined};
+        }).sort((a,b)=>(b.joined?1:0)-(a.joined?1:0)||a.d-b.d).slice(0,Math.min(limit,rows));
         if(wide && list.length){
           list.push({who:"You",speed:state.speed,kit:kit[0],gap:0});
           list.sort((a,b)=>a.gap==null?Number(b.gap!=null):b.gap==null?-1:b.gap-a.gap);
         }
-        crowd.replaceChildren(h("strong",{},icon("team",17),event?"Event riders":mode==="friends"?"Friends · live":mode==="race"?"Peloton":mode==="twin"?"Digital twin":mode==="partner"?"Partner":mode==="solo"?"Ghost":"Pace group",h("b",{},String(others.length))),
-          ...(group?.message?[h("div",{},group.message)]:[]),...list.map(({who,d,speed,kit,gap,road})=>{
+        crowd.replaceChildren(h("strong",{},icon("team",17),traffic?"Virtual riders":event?"Event riders":mode==="friends"?"Friends · live":mode==="race"?"Peloton":mode==="twin"?"Digital twin":mode==="partner"?"Partner":mode==="solo"?"Ghost":"Pace group",h("b",{},String(others.length))),
+          ...(group?.message?[h("div",{},group.message)]:[]),...list.map(({who,d,speed,kit,gap,road,facing,joined,kind})=>{
             const dot=h("i",{"aria-hidden":"true"});
             dot.style.backgroundColor=kitColour(kit);
             const you=d==null;
             const offset=you?"":d>999?far(d):near(d);
-            const direction=gap==null?"":gap>0?"↑ ":gap<0?"↓ ":"";
+            const direction=gap==null?"":joined?"⇈ ":facing?"⇄ ":gap>0?"↑ ":gap<0?"↓ ":"";
             const title=you?"Your speed":gap==null?road+" · "+offset+" away":
               gap===0?"Alongside":offset+(gap>0?" ahead":" behind");
-            return h(you?"div.al-self":"div",{title},dot,h("span",{},who),
-              h("b",you?{"aria-hidden":"true"}:{role:"img","aria-label":title},direction,offset),h("small",{},display(speed*3600/scale,1)+" "+unit+"/h"));
+            const detail=(joined?"Riding together · ":facing?"Opposite direction · ":"")+title;
+            return h(you?"div.al-self":joined?"div.ar-together":"div",{title:detail},dot,h("span",{},who,
+                kind&&wide&&height>740&&h("em.ar-style",{},kind)),
+              h("b",you?{"aria-hidden":"true"}:{role:"img","aria-label":detail},direction,offset),h("small",{},display(speed*3600/scale,1)+" "+unit+"/h"));
           }));
       }
 
@@ -2007,10 +2100,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           if(labels.length||names.childElementCount){
             while(names.childElementCount>labels.length)names.lastChild.remove();
             const w=panel.clientWidth,hgt=panel.clientHeight,occupied=[];
-            labels.forEach(({x,y,text},i)=>{
+            labels.forEach(({x,y,text,joined},i)=>{
               if(i>=names.childElementCount)names.append(h("span"));
               const el=names.children[i];
               if(el.textContent!==text)el.textContent=text;
+              el.classList.toggle("ar-joined",!!joined);
               const cx=x*w,cy=y*hgt;
               el.hidden=cx<85||cx>w-85||cy<30||desktop.wide.matches&&(cx<390&&cy<340||cx>w-395&&cy<555)||occupied.some(p=>Math.abs(p.x-cx)<176&&Math.abs(p.y-cy)<27);
               if(el.hidden)return;

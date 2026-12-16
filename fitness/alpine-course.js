@@ -539,6 +539,16 @@ export function roadGap(st,other){
   if(nextEdge(other)===st.edge)return -left(other)-travelled(st);
   return null;
 }
+
+// For display and sound only. Project an approaching cyclist onto our
+// direction to measure along the chosen exit, including a loop seam.
+// Their own turn choice faces the other way. Never give this gap to drafting.
+export function roadViewGap(st,other){
+  if(!other.ambient||other.dir===st.dir)return roadGap(st,other);
+  if(other.dir!==-st.dir)return null;
+  return roadGap(st,{edge:other.edge,s:other.s,dir:st.dir,name:other.name});
+}
+
 export function travel(st,metres) {
   if(st.edge===IMPORTED&&roads[IMPORTED].source.loop){
     const r=roads[IMPORTED],next=r.exits&&metres>0&&earthJunction(st);
@@ -780,12 +790,18 @@ export function crowds(edge,s){
 }
 // Stagger oncoming vehicles on the opposite lane. Never put one on a
 // personal track, in a closed event, or on a gravel trail.
-export function traffic(st,seconds){
+export function traffic(st,seconds,riders=[]){
   if(![1,6,7,25,26,28,29,30,31].includes(st.edge)||st.tt||st.closedRoad)return null;
   const speed=st.edge===29?10:12,interval=740;
   const offset=wrap(st.s*st.dir+speed*seconds+st.edge*167+interval/2,interval)-interval/2;
   const s=st.s-st.dir*offset;
-  const fade=smooth((125-Math.abs(offset))/40)*smooth((Math.min(s,roads[st.edge].length-s)-80)/45);
+  let fade=smooth((125-Math.abs(offset))/40)*smooth((Math.min(s,roads[st.edge].length-s)-80)/45);
+  // A passing car shares the far lane. Leave clear space for cyclists
+  // coming towards us, using the same envelope for the car and its sound.
+  if(fade)for(const r of riders){
+    if(r.ambient&&r.edge===st.edge&&r.dir===-st.dir)
+      fade=Math.min(fade,smooth((Math.abs(r.s-s)-10)/30));
+  }
   return fade>0?{edge:st.edge,s,dir:-st.dir,speed,fade,gap:-offset}:null;
 }
 
@@ -1191,7 +1207,7 @@ export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
   }
   const safe=Math.abs(turn)<1&&!reduced&&speed>=2&&!r.brake&&!r.autoBraking&&!r.standing&&pose.stand<.2;
   const manual=safe&&pose.handKind;
-  const signal=safe&&!manual&&(r.role!=null||r.pacer);
+  const signal=safe&&!manual&&(r.role!=null||r.pacer||r.ambient);
   const hazard=manual==="hazard"||signal&&roughAhead(r);
   const slow=manual==="slow";
   const hand=hazard||slow?(lane<0?-1:1):manual==="left"?-1:manual==="right"?1:signal?turnSignal(r):0;
@@ -1399,9 +1415,9 @@ export function riderMotion(){
   return (targets,now,local)=>{
     const first=!started,seen=new Set(),occupied=local?[local]:[];
     if(targets.length)started=true;
-    // Resolve coincident wheels in a deterministic order, independent of
-    // which friend's network update arrived last. Only the drawing moves.
-    const order=targets.slice().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+    // Real riders keep their lines before local traffic moves aside. Resolve
+    // ties independently of network arrival order. Only the drawing moves.
+    const order=targets.slice().sort((a,b)=>Number(!!a.ambient)-Number(!!b.ambient)||(a.id<b.id?-1:a.id>b.id?1:0));
     const result=order.map(t=>{
       const id=t.id;
       seen.add(id);
@@ -1416,9 +1432,21 @@ export function riderMotion(){
       let pose={...t},continuous=false;
       const close=[];
       for(const r of occupied){
+        if(t.ambient&&t.dir!==r.dir){
+          // Both lanes are rider-relative. An approaching rider looks
+          // across briefly and leaves room if we cross the centre line.
+          if(r!==local&&r.lane>=0)continue;
+          const d=roadViewGap(r,t);
+          if(d==null)continue;
+          const closing=t.speed+r.speed;
+          if(r===local&&d>0&&d<closing*.9&&closing>2)
+            pose.glance=.36*Math.sign(-(r.lane??1.41)-t.lane)*smooth((.9-d/closing)/.4)*smooth(d/2);
+          if(d>=-2.25&&d<2.25+closing*.9)close.push(-r.lane);
+          continue;
+        }
         const d=roadGap(t,r);
         if(d==null)continue;
-        if(r===local&&(t.role!=null||t.pacer)&&Math.abs(d)<3&&Math.abs(t.lane-r.lane)>.65)
+        if(r===local&&(t.role!=null||t.pacer||t.ambient)&&Math.abs(d)<3&&Math.abs(t.lane-r.lane)>.65)
           pose.glance=Math.sign(r.lane-t.lane)*smooth((3-Math.abs(d))/2);
         const projected=d+(r.speed-t.speed)*.65;
         if(Math.abs(d)<2.25||Math.abs(projected)<2.25||d*projected<0)close.push(r.lane);
@@ -1428,7 +1456,7 @@ export function riderMotion(){
         const side=prev?.pose.lane<line?-1:1;
         for(let n=1;n<=16;n++){
           const x=line+(n%2?side:-side)*Math.ceil(n/2)*.84;
-          if(Math.abs(x)<=3.25&&close.every(v=>Math.abs(x-v)>=.77)){line=x;break;}
+          if(Math.abs(x)<=3.25&&(!t.ambient||x>=.5)&&close.every(v=>Math.abs(x-v)>=.77)){line=x;break;}
         }
       }
       if(visibility>0)occupied.push({...t,lane:line});
