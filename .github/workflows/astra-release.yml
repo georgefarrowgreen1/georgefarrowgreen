@@ -1,0 +1,83 @@
+name: Attach the verified Astra 6.1.2 installer
+on:
+  push:
+    branches: [ci/astra-release-612]
+    paths: [.github/workflows/astra-release.yml]
+permissions: {}
+jobs:
+  upload:
+    if: github.repository == 'georgefarrowgreen1/georgefarrowgreen' && github.ref == 'refs/heads/ci/astra-release-612'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    env:
+      SOURCE: a0d67d9cd1248319ec0ef4f29b1f48bc5dec821a
+      BUILD_RUN: '49685818398'
+      TAG: astra-mac-v6.1.2-beta.1
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Rebuild and check all seven ride resources against the signed manifest
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
+          node .tools/astra-mac/bundle.mjs "$RUNNER_TEMP/World"
+          mkdir "$RUNNER_TEMP/feed"
+          echo 'eyJwYXlsb2FkIjoiZXlKd2NtOWtkV04wSWpvaVlXa3VhVzVtYkdsMFpTNWhjM1J5WVM1M2IzSnNaQ0lzSW1KeWFXUm5aU0k2TVN3aWJXbHVhVzExYlVodmMzUWlPall4TURBeUxDSmlkV2xzWkNJNk5qRXdNRE1zSW5abGNuTnBiMjRpT2lJMkxqRXVNaUlzSW01dmRHVnpJam9pUW1WMGRHVnlJSEpwWkdVZ2NtVmpiM1psY25rc0lFTnZiWEJoYm1sdmJpQnpkR0YwZFhNZ1lXNWtJSEpsYm1SbGNtbHVaeTRnU1c1emRHRnNiQ0IwYUdVZ05pNHhMaklnVFdGaklHRndjQ0JtY205dElFWnBkRzVsYzNNZ2MyVjBkR2x1WjNNZ1ptOXlJRzVoZEdsMlpTQkNiSFZsZEc5dmRHZ2dZVzVrSUhOcFoyNHRhVzRnWm1sNFpYTXVJaXdpWm1sc1pYTWlPbnNpWVd4d2FXNWxMbU56Y3lJNmV5SnphR0V5TlRZaU9pSXpNRGc1TXpJeFpXTmpZVGMxTWpCaE1HVTRaR0ZqTTJJNVpHTTNPRFptWVRWbVpEUXdaVFExWW1RMVpqaGtPR0l6WXpJd00yRXlNVEpoWlRGak9XVm1JaXdpWW5sMFpYTWlPalF3Tnpnd2ZTd2lZWE4wY21FdWFuTWlPbnNpYzJoaE1qVTJJam9pTTJNek1UUmtZV00wWVRKbU5USTJPV05tTW1Nd1lXTTRPR013TXpSaE9UZzVaREJoWm1VM01qRXhOMlV3T1dVMk0yVTVPVGhoTnpJMU5UaG1NakJqT0NJc0ltSjVkR1Z6SWpveU56STROek45TENKaGMzUnlZUzV6ZG1jaU9uc2ljMmhoTWpVMklqb2laamc0T1RObFpqUTNZVGt6WkRVd1l6WmlPV0psWWpVM05qazBaakE1WkRoaE5XRmxNMlU1WkdNNE9URTBPRE0zTlRZMk1EWTROVGN5TldWa1lXVmpaaUlzSW1KNWRHVnpJam94TXpZMWZTd2lhVzVrWlhndWFIUnRiQ0k2ZXlKemFHRXlOVFlpT2lKaU5ETTJPREF3WVRBM05EUm1PREZrWm1NNFpUTTBNREU0TkdRNE9UTXdPVFJtTXpVMU5tTXlOems1WVRFMk1EbGpPREJsWTJabFlUTmtZbUUyTVdRNElpd2lZbmwwWlhNaU9qWXpPSDBzSW1sdWRHVnlabUZqWlM1amMzTWlPbnNpYzJoaE1qVTJJam9pWlRkbU56STVZall4TVRBeU5XUXhaalF6WW1JeU1XWTRNRGhtWXprMU1tSXhOemt4TW1WbFpUVmxNakl5TmpBM05UTmxaRFUyWXpneU1UVmtabVk0WXlJc0ltSjVkR1Z6SWpvME5qQXpOSDBzSW0xaFl5NWpjM01pT25zaWMyaGhNalUySWpvaU1EUXhNMlUzTjJJeU9XWXhZbVk1T1RjM09UUTFOekF6TjJNNE9UYzVOalF5TURRMllXRTFORGt4T1Rka1pUTTNZalUyTVdJNVpqTTJaRFl5TkdKak55SXNJbUo1ZEdWeklqb3pOSDBzSW5OMGVXeGxjeTVqYzNNaU9uc2ljMmhoTWpVMklqb2lPVEJqTWpabU5EWmhOMlF3WTJKak56Um1NelpqTWpFM1lqZzFaVEE1WkRneFpqQTBPV1k0TXprMVpUUXlOR1V3TkRFeU5XWTFNekUzWWpNNU5Ea3daQ0lzSW1KNWRHVnpJam95TlRNd05qaDlmWDA9Iiwic2lnbmF0dXJlIjoicjU1UWRldUNsWGNPOVdBL0dubFNNVTJQdE9zY1BnZndlZ21XYU5rU2ViN0c0MmJTMjZDUHZsbUQvMGxXdUVnZllac3Y1T2ZER2JqYUREMlZvbXEzQWc9PSJ9' | base64 -d > "$RUNNER_TEMP/feed/world.json"
+          echo "00de9088686660ac0f5d006b854856a9eac004fb11c01dd006b0c47d43c154ab  $RUNNER_TEMP/feed/world.json" | sha256sum -c
+          node --input-type=module <<'NODE'
+          import {readFileSync,writeFileSync} from "node:fs";
+          import {createHash,createPublicKey,verify} from "node:crypto";
+          import assert from "node:assert/strict";
+          const temp=process.env.RUNNER_TEMP;
+          const key=readFileSync(".tools/astra-mac/Info.plist","utf8").match(/<key>AstraWorldKey<\/key><string>([^<]+)<\/string>/)[1];
+          const pub=createPublicKey({key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from(key,'base64')]),format:"der",type:"spki"});
+          const {payload,signature}=JSON.parse(readFileSync(temp+"/feed/world.json"));
+          const raw=Buffer.from(payload,"base64");
+          assert(verify(null,raw,pub,Buffer.from(signature,"base64")));
+          const {files,build}=JSON.parse(raw);
+          assert.equal(build,61003);
+          assert.equal(Object.keys(files).length,7);
+          for(const [name,meta] of Object.entries(files)){
+            const data=readFileSync(temp+"/World/"+name);
+            assert.equal(data.length,meta.bytes);
+            assert.equal(createHash("sha256").update(data).digest("hex"),meta.sha256);
+            writeFileSync(temp+"/feed/"+meta.sha256+".bin",data);
+          }
+          NODE
+      - name: Verify native build and attach only verified files to the Mac draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view "$BUILD_RUN" --json headSha,conclusion --jq '[.headSha,.conclusion] | join(" ")')" = "$SOURCE success"
+          for tag in "$TAG"; do
+            test "$(gh release view "$tag" --json targetCommitish,isDraft --jq 'select(.isDraft) | .targetCommitish')" = "$SOURCE"
+          done
+          cd "$RUNNER_TEMP"
+          gh run download "$BUILD_RUN" -n Astra-6.1.2-universal-macos-15
+          printf '%s  %s\n' 'af6d1d5f96f660eb25b8dd9d3120fe213f165023eab2ae6f73d928c33170557b' 'Astra-6.1.2-universal.dmg' > expected
+          cmp expected SHA256SUMS
+          sha256sum -c expected
+          gh release upload "$TAG" Astra-6.1.2-universal.dmg SHA256SUMS
+
+          # Stage the signed pack under its versioned name. The public
+          # pointer stays unchanged until both clients are available.
+          tag=astra-world-v1
+          gh release view "$tag" --json assets --jq '.assets[].name' > before
+          for asset in feed/*.bin; do
+            if ! grep -Fxq "$(basename "$asset")" before; then
+              gh release upload "$tag" "$asset"
+            fi
+          done
+          cp feed/world.json world-61003.json
+          gh release upload "$tag" world-61003.json
