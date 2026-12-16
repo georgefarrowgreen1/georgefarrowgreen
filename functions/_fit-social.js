@@ -1020,7 +1020,8 @@ export async function rideWorld(env, me, b) {
     // broadcast, even if the same account has already started another ride.
     queries.push(D.prepare("INSERT OR REPLACE INTO fs_world_view (rider,course,kit,lane,metres,seconds,scene) SELECT rider,?,?,?,?,?,? FROM fs_world WHERE rider=? AND session=? AND updated=? AND changes()=1")
       .bind(course,b.kit?JSON.stringify(b.kit):null,b.lane??null,metres??null,seconds??null,appearance,me,session,now));
-    if(["wave","wait","nice","regroup"].includes(b.gesture)||race&&typeof b.gesture==="string"&&Object.hasOwn(raceCalls,b.gesture)){
+    if(["wave","wait","nice","regroup","left","right","hazard","slow"].includes(b.gesture)||
+      race&&typeof b.gesture==="string"&&Object.hasOwn(raceCalls,b.gesture)){
       queries.push(D.prepare("INSERT OR REPLACE INTO fs_astra_wave SELECT rider,?,? FROM fs_world WHERE rider=? AND session=? AND updated=?")
         .bind(b.gesture,now,me,session,now));
     }

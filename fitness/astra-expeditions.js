@@ -276,10 +276,11 @@ function wheels(r,snapshot,peers,near,pool){
 
 // Prefer a reachable slipstream over an equally close wheel across the
 // road. Penalise a wake that blows beyond the verge rather than chasing it.
-function shelteredWheel(near,lane,slope,following){
+function shelteredWheel(near,lane,slope,following,train){
   let wheel,best=Infinity;
   for(const w of near){
     if(w.peeling||w.gap<1.95||w.gap>12)continue;
+    if(w.slot===train)return w;
     const wake=w.lane-slope*w.gap;
     // Stay on a good wheel through small gusts rather than hunting from
     // side to side between nearly equivalent wakes.
@@ -317,6 +318,9 @@ function followPressure(r,near,caution,sprint,dt){
     const closing=w.closing,warning=.8*(w.brake||0);
     const extra=space-room;
     pedal=Math.min(pedal,clamp((sprint?1:.65)+.55*(extra-1.85*closing-warning)));
+    // A blocked sprint can otherwise alternate a full kick with a tiny
+    // brake tap. Ease off the pedals before the rear tyre is reached.
+    if(sprint)pedal=Math.min(pedal,clamp((space-.36*closing)/.18));
     if(closing+warning<=0)continue;
     // Use only measured closure for stopping distance. Squaring a
     // warning too would amplify every brake tap down the paceline.
@@ -328,12 +332,170 @@ function followPressure(r,near,caution,sprint,dt){
   return r.brake?0:pedal;
 }
 
+// Look for a sustained ramp on the chosen road, including the next exit.
+// Don't save energy for the return leg of an out-and-back or a hill beyond
+// the finish. A short spike in the elevation samples doesn't count.
+function climbAhead(r,length){
+  const {name,edge,s,dir,pick}=r,probe={name,edge,s,dir,pick};
+  let p=at(probe);
+  if(p.grade>.03)return false;
+  for(let d=220;d<=660&&(!length||d<length-r.metres);d+=220){
+    const y=p.y;
+    travel(probe,220);
+    if(probe.dir!==dir)return false;
+    p=at(probe);
+    if(p.y-y>10)return true;
+  }
+  return false;
+}
+
+// Form a train in actual road order. The longer-range helper takes the
+// wind first and the final helper comes through for the last 400 metres.
+function leadOut(rows,line){
+  for(const {r,bot,back,energy} of rows){
+    if(!bot||r.role!==1||energy<.2||r.tactic==="Breakaway"||r.sprintLine===line)continue;
+    const left=line-r.metres;
+    if(left<=190||left>800)continue;
+    let wheel=null,comingUp=null;
+    for(const mate of rows){
+      const gap=back-mate.back;
+      if(mate.r===r||!mate.bot||mate.r.team!==r.team||mate.energy<.15||
+         mate.r.tactic==="Breakaway"||gap< -14||gap>12||mate.r.relief>5)continue;
+      if(gap<1.95){
+        comingUp??=mate.r;
+        continue;
+      }
+      if(wheel&&left<400){
+        wheel.tactic="Saving legs";
+        wheel=null;
+      }
+      mate.r.tactic="Lead-out";
+      mate.r.trainWheel=wheel?.slot;
+      wheel=mate.r;
+    }
+    if(wheel){
+      r.tactic="On wheel";
+      r.trainWheel=wheel.slot;
+    }else if(comingUp&&left>390){
+      // Bring a teammate up the outside before the sprinter commits.
+      comingUp.tactic="Lead-out";comingUp.trainWheel=null;
+      r.tactic="Saving legs";
+    }
+  }
+}
+
+// Teams with a rider away don't chase. Prefer a rouleur or domestique
+// near the front, with a second rider ready to take over on their wheel.
+function chaseLine(rows,split,away){
+  let wheel=null,backup=null;
+  for(let i=split;i<rows.length;i++){
+    const {r,bot,energy,team,back}=rows[i];
+    if(back-rows[split].back>16)break;
+    if(!bot||(away&(1<<team))||energy<.18||r.relief>5)continue;
+    if(!backup&&!r.tactic&&r.role!==1)backup=r;
+    if(r.role!==2&&r.role!==3)continue;
+    r.tactic="Chase";r.trainWheel=wheel?.slot;
+    if(wheel)break;
+    wheel=r;
+  }
+  if(!wheel&&backup)backup.tactic="Chase";
+}
+
+// Reassess the race once per simulated second. Plans only choose a line
+// and a fraction of critical power. The regular wheel checks, brakes and
+// energy model still govern every rider at every tick.
+function raceTactics(order,player,time,length,gates){
+  const now=Math.floor(time+1e-7);
+  if(order[0].decision===now)return;
+  const previous=order[0].breakTeams||0,since=order[0].breakSince;
+  let front=null,last=-Infinity;
+  for(const r of order){
+    r.decision=now;r.trainWheel=null;
+    if(!(r.moveUntil>now))r.tactic="";
+    last=Math.max(last,r.launch??-Infinity);
+    if(!r.finish&&(!front||r.metres>front.metres))front=r;
+  }
+  if(!front)return;
+  const rows=[];
+  for(let i=0;i<=order.length;i++){
+    const r=order[i]??player,bot=r!==player;
+    if(r.edge<0||r.finish)continue;
+    const gap=roadGap(front,r);
+    if(gap==null)continue;
+    const capacity=bot?r.body.capacity||20000:1;
+    const energy=bot?(r.reserve??capacity)/capacity:0;
+    rows.push({r,bot,energy,back:-gap,team:bot?r.team:0});
+  }
+  if(rows.length<3){
+    for(const r of order)r.breakTeams=0;
+    return;
+  }
+  rows.sort((a,b)=>a.back-b.back);
+  const leader=rows[0].r;
+  const sprint=gates?.find(g=>g.name==="Sprint"&&g.to>leader.metres);
+  const line=sprint?.to??(length||Infinity);
+  const climb=climbAhead(leader,length);
+  // A few riders can get clear together. Require a convincing split to
+  // start a chase, then hold it until the bunch gets back on their wheels.
+  let split=0,teams=0;
+  for(let i=1;i<=3&&i<=rows.length/2;i++){
+    teams|=1<<rows[i-1].team;
+    const gap=rows[i].back-rows[i-1].back;
+    if(gap>=(teams===previous?4:clamp(leader.speed,9,15))){split=i;break;}
+  }
+  const caught=!split&&previous&&now-since>=3;
+  for(const r of order){
+    r.breakTeams=split?teams:0;
+    r.breakSince=split&&previous===teams?since:now;
+  }
+  let move=null,best=-Infinity;
+  const open=line-leader.metres>800&&leader.speed>4&&!climb&&at(leader).grade>-.04;
+  for(let i=0;i<rows.length;i++){
+    const {r,bot,back,energy,team}=rows[i];
+    if(!bot)continue;
+    if(i<split){
+      // A counter goes straight through the caught group. Don't end the
+      // jump merely because its first rider has bridged to the leaders.
+      if(r.tactic!=="Counterattack")r.tactic="Breakaway";
+      continue;
+    }
+    if(!split&&!caught&&open&&energy>.18&&(r.tactic==="Attack"||r.tactic==="Counterattack"))continue;
+    const behind=back-rows[0].back;
+    const conserve=(r.role===0||r.role===1)&&(behind<80?climb:climbAhead(r,length));
+    r.tactic=conserve?"Saving legs":"";
+    if(split||!open||r.relief>5||energy<.35||behind>15)continue;
+    if(caught&&(previous&(1<<team))||now-(r.launch??-Infinity)<90)continue;
+    if(r.role!==4&&!(caught&&(r.role===2||r.role===0)))continue;
+    // A fresh rider with a clear exit can jump immediately. A rider
+    // boxed in behind slower wheels has to wait for an opening.
+    const boxed=rows.some(o=>o.back<back&&back-o.back<6&&Math.abs((o.r.lane??1.41)-r.lane)<.78);
+    const score=energy*8-back+(r.role===4?9:0)-(boxed?12:0);
+    if(score>best){best=score;move=r;}
+  }
+  if(move&&(caught?now-last>=12:now>=32&&now-last>=65)){
+    move.launch=now;move.moveUntil=now+(caught?11:16);
+    move.tactic=caught?"Counterattack":"Attack";
+  }
+  if(split)chaseLine(rows,split,teams);
+  if(line-leader.metres<=800)leadOut(rows,line);
+}
+
+// The wheel and wake solvers need the starting pose. Avoid copying race
+// history, split clocks, cosmetics and tactical timers at recorder speed.
+function wheelPose(r){
+  return {id:r.id,slot:r.slot,name:r.name,edge:r.edge,s:r.s,dir:r.dir,pick:r.pick,
+    speed:r.speed,metres:r.metres,lane:r.lane,targetLane:r.lane,relief:r.relief,
+    brake:r.brake,autoBraking:r.autoBraking,body:r.body,stand:r.stand,tuck:r.tuck};
+}
+
 export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
   // Keep the finish and split clocks at tick end, but make all tactical
   // decisions and draft calculations from the same starting positions.
   if(!(dt>0&&dt<=5))return;
   const order=bunch.slice().sort((a,b)=>a.slot-b.slot);
-  const snapshot=order.map(r=>({...r,targetLane:r.lane}));
+  const racing=!me.tt&&order.length>=3;
+  if(racing)raceTactics(order,riderAtStart,me.seconds,length,me.attempt?.gates);
+  const snapshot=order.map(wheelPose);
   if(riderAtStart.edge>=0)snapshot.push(riderAtStart);
   const peers=[],near=[],pool=[];
   const caution=.05*clamp(Math.max(conditions?.wet||0,conditions?.damp||0))+.1*clamp(conditions?.ice||0);
@@ -348,7 +510,9 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
     const slope=clamp(side/Math.max(3,r.speed+head),-.6,.6)*clamp((r.speed-1)/4);
     // Turn the line gradually through gusts and changing road bearings.
     const lean=r.wakeSlope=mix(r.wakeSlope??slope,slope,-Math.expm1(-dt/1.6));
-    const wheel=shelteredWheel(near,r.lane,lean,r.following);
+    if(!racing&&r.tactic)r.tactic="";
+    const tactic=r.tactic;
+    const wheel=shelteredWheel(near,r.lane,lean,r.following,racing?r.trainWheel:null);
     r.following=wheel?.slot;
     const echelon=clamp(lean*(wheel?.gap||2),-1.65,1.65);
     const outside=Math.abs(lean)>.05?Math.sign(lean):i%2?1:-1;
@@ -358,7 +522,9 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
     const tired=clamp((r.fatigue||0)*.6+spent*.4);
     // Pull until a turn is done, move to windward and ease back into the
     // shelter. A detached rider doesn't take a turn for an imaginary group.
-    const group=near.length&&!partner&&remaining>450&&p.grade<.045&&p.grade>-.04;
+    const surge=tactic==="Attack"||tactic==="Counterattack";
+    const train=tactic==="On wheel"||tactic==="Lead-out";
+    const group=near.length&&!partner&&!surge&&!train&&tactic!=="Saving legs"&&remaining>450&&p.grade<.045&&p.grade>-.04;
     const pulling=group&&!wheel&&near[0].gap<0&&!(r.relief>0);
     r.pull=pulling?(r.pull||0)+dt:0;
     r.relief=Math.max(0,(r.relief||0)-dt);
@@ -373,25 +539,42 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
     }
     const rotating=group&&r.relief>5;
     const gate=me.attempt?.gates?.find(g=>g.name==="Sprint"&&r.metres<g.to&&g.from-r.metres<40);
-    const sprint=!!gate&&r.role===1||remaining>0&&remaining<(r.role===1?390:190);
-    const attack=reserve>.17&&(r.role===4&&(t+17*i)%165<16&&t>24||r.role===0&&p.grade>.057);
+    const sprint=!!gate&&r.role===1&&(!train||gate.to-r.metres<190)||
+      remaining>0&&remaining<(r.role===1&&!train?390:190);
+    const attack=surge||reserve>.17&&r.role===0&&p.grade>.057;
     const waiting=lead-r.metres>20&&r.role===3;
     const chase=clamp((lead-r.metres-12)/95,-.04,.13);
     const kick=remaining<135&&remaining>0||gate&&gate.to-r.metres<95;
     let intensity=sprint?(kick&&r.role===1?3.85:2.05):rotating?.52:
       attack?1.26:pulling?1.11:waiting?.79:.91+chase+.04*Math.sin(.13*t+i);
     if(!near.length&&!sprint&&!attack)intensity=lead-r.metres<3?1.045:1.06;
+    if(!sprint&&!rotating){
+      if(surge)intensity=t-r.launch<4?1.96:1.54;
+      // Settle after the jump. A coordinated pursuit ramps up with
+      // the deficit, while a rider on the second wheel saves a turn.
+      else if(tactic==="Breakaway")intensity=wheel ? .99 : 1.14-.14*clamp((t-r.breakSince-10)/40);
+      else if(tactic==="Chase")intensity=r.trainWheel==null?1.31+.16*clamp((lead-r.metres-8)/28):1.1;
+      else if(tactic==="Lead-out")intensity=r.trainWheel==null?1.55:1.22;
+      else if(tactic==="On wheel")intensity=1+clamp(((wheel?.gap??7)-2.6)*.07,0,.42);
+      else if(tactic==="Saving legs")intensity=Math.min(.82,intensity);
+    }
+    if(racing&&sprint){r.tactic="Sprint";r.sprintLine=gate?.to??length;}
     if(me.tt)intensity=sprint?1.45:clamp(.96+p.grade*.85,.78,1.09);
     intensity*=1-tired*(sprint?.34:.1);
-    const passing=wheel&&wheel.closing>.6&&wheel.gap<Math.max(4,wheel.closing*2);
+    const comingThrough=surge||(tactic==="Chase"||tactic==="Lead-out")&&r.trainWheel==null;
+    const passing=wheel&&(comingThrough&&wheel.gap<7||wheel.closing>.6&&wheel.gap<Math.max(4,wheel.closing*2));
     // Lead from the windward half to leave space for a diagonal line.
     const home=.68*(i%7-3);
     // Hold the through line during a hand-off instead of chasing the
     // departing rider's moving wake out towards the edge of the road.
     const handingOver=!wheel&&near.some(w=>w.peeling&&w.gap>=-2.1&&w.gap<9);
-    const leadLine=handingOver?r.lane:pulling?mix(home,1.85*outside,clamp(Math.abs(lean)*3)):home;
-    const line=rotating?r.peel:wheel&&passing?
+    const leadLine=handingOver||comingThrough?r.lane:pulling?mix(home,1.85*outside,clamp(Math.abs(lean)*3)):home;
+    let line=rotating?r.peel:wheel&&passing?
       wheel.lane+outside*1.04:wheel&&!attack&&!sprint?wheel.lane-echelon:leadLine;
+    if(comingThrough&&passing&&!rotating){
+      if(Math.abs(wheel.lane-r.lane)>.84)line=r.lane;
+      else if(Math.abs(line)>3.1||!lineClear(r.lane,line,near))line=wheel.lane-outside*1.04;
+    }
     const target=passLine(r,near,clamp(line,-3.1,3.1),outside);
     r.targetLane=me.tt?1.41:mix(r.lane,target,-Math.expm1(-dt/(passing?.25:.75)));
     // Resolve simultaneous lane requests in stable slot order. Only this

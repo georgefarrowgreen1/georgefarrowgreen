@@ -33,6 +33,22 @@ import simd
       precondition(ChasePacket(mock) == nil)
     }
     mock["gaze"] = nil
+    precondition(chase.hands == [SIMD2<Float>.zero])
+    mock["hands"] = [-1.0,1.0]
+    guard let warning = ChasePacket(mock) else { fatalError("Hand signal rejected") }
+    let shoulder = SIMD3<Float>(-0.17,1.3,-0.24)
+    let point = ChasePacket.handPosition(warning.hands[0],shoulder:shoulder,side:-1)
+    let extended = ChasePacket.handPosition(SIMD2<Float>(-1,0),shoulder:shoulder,side:-1)
+    precondition(point.x < -0.47 && extended.x < -0.7 && point.y < extended.y-0.34)
+    let opposite = ChasePacket.handPosition(warning.hands[0],shoulder:shoulder,side:1)
+    precondition(opposite == SIMD3<Float>(0.21,0.871,-0.486))
+    let badSignals: [[Any]] = [[],[1],[0,1,0],[Double.nan,0],[0,Double.infinity],
+                               [1.01,0],[0,-0.01],[0,1.01],[true,0],["private",0]]
+    for invalid in badSignals {
+      mock["hands"] = invalid
+      precondition(ChasePacket(mock) == nil)
+    }
+    mock["hands"] = nil
     precondition(chase.bike == .standard)
     mock["bike"] = [0x52e5df,1,1]
     guard let lagoon = ChasePacket(mock) else { fatalError("Custom bike rejected") }

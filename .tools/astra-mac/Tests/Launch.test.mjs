@@ -138,6 +138,19 @@ test("Metal gaze pairs follow visible riders in depth order, with bounded angles
   assert(!JSON.stringify(packet).includes("private"));
 });
 
+test("Metal receives only bounded hand targets in actor order and keeps both hands down in reduced motion",()=>{
+  const st={...spawn("lake"),pose:{signal:-1,handKind:"left"}};
+  const peer=(distance,pose)=>({...travel({...st},distance),pose,sent:1234});
+  const group=[peer(13,{signal:1.1,hazard:2}),peer(4,{signal:-.7,slow:.4}),
+    peer(18,{signal:NaN,hazard:"private"}),peer(160,{signal:-1})];
+  const frame=metalPacket(st,group,"day",100,false);
+  assert.deepEqual(frame.hands,[-1,0,-.7,.4,1,1,0,0]);
+  assert.equal(frame.hands.length,frame.actors.length*2);
+  assert(frame.actors.every(r=>r.length===13));
+  assert.deepEqual(metalPacket(st,group,"day",100,true).hands,Array(8).fill(0));
+  assert(!JSON.stringify(frame).includes("handKind"));
+});
+
 test("An imported GPX turn stays inside the native sample bounds and keeps its GPS private",()=>{
   installCourse({line:[[10,0,0],[10,0,180],[10,10,360]],name:"private",place:[15,21]});
   try{

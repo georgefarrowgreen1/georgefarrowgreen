@@ -40,7 +40,7 @@ function pack(g){
   if(g.wheels.length>count)invalid();
   const result={mode:g.mode,count,wheels:g.wheels.map(w=>{
     const rider={gap:number(w?.gap,-5000,5000,true),speed:number(w.speed,0,50)};
-    if(["wave","wait","nice","regroup","pull","peel","lead","wheel"].includes(w.signal))rider.signal=w.signal;
+    if(["wave","wait","nice","regroup","left","right","hazard","slow","pull","peel","lead","wheel"].includes(w.signal))rider.signal=w.signal;
     return rider;
   })};
   if(g.place!=null)result.place=number(g.place,1,count+1,true);
@@ -79,6 +79,7 @@ function frame(f){
   };
   for(const [key,max] of [["pwr",5000],["hr",260],["cad",300]])if(f[key]!=null)result[key]=number(f[key],0,max);
   if(f.draftWatts!=null)result.draftWatts=number(f.draftWatts,0,32767,true);
+  if(result.social&&f.wheelGap===true)result.wheelGap=true;
   if(f.temperature!=null)result.temperature=number(f.temperature,-80,70,true);
   if(f.headwind!=null)result.headwind=number(f.headwind,-70,70);
   if(f.gear!=null)result.gear=number(f.gear,1,12,true);
@@ -102,6 +103,12 @@ function frame(f){
 export async function companion(D,owner,b,now=Date.now()){
   const query=(sql,...params)=>D.prepare(sql).bind(owner,...params);
   const cutoff=now-12000;
+  // Pre-ride service check. A current publisher does not establish that a
+  // phone is listening. Never fetch its payload or touch pending commands.
+  if(b.action==="check"){
+    const active=await query("SELECT 1 FROM fs_astra_display WHERE owner=? AND updated>?",cutoff).first();
+    return {ready:true,sharing:!!active};
+  }
   if(b.action==="read"){
     const row=await query("SELECT id,updated,payload,seq,command,sent FROM fs_astra_display WHERE owner=?").first();
     if(!row)return {};
@@ -155,7 +162,7 @@ export async function companion(D,owner,b,now=Date.now()){
   }
   if(b.action==="command"){
     const {kind}=b;
-    if(!["turn","earth","lap","pause","wave","wait","nice","regroup"].includes(kind))invalid();
+    if(!["turn","earth","lap","pause","wave","wait","nice","regroup","left","right","hazard","slow"].includes(kind))invalid();
     const cmd={kind};
     if(kind==="turn"){
       cmd.edge=number(b.edge,0,31,true);

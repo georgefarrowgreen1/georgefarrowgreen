@@ -726,8 +726,8 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
         hand[0]+=.115*sin(PI*collect);
       }
     }
-    const wave=max(0,d*signal),hazard=pose.hazard||0;
-    if(wave)hand=between(hand,add(shoulder,[d*(.58-.26*hazard),-.131-.36*hazard,.035]),wave);
+    const wave=max(0,d*signal),lower=min(1,(pose.hazard||0)+(pose.slow||0));
+    if(wave)hand=between(hand,add(shoulder,[d*(.58-.26*lower),-.131-.36*lower,.035]),wave);
     // As a hand rises above the shoulder, bend that elbow out and down
     // instead of folding the forearm across the chest.
     const raised=d>0?max(adjust,drink):0;
@@ -1803,14 +1803,38 @@ export function displayBudget(fps=0){
   };
 }
 
-// Use the display interval to detect sustained misses. A lower pixel count
-// also cuts the distance at which we draw individual spokes and rider shadows.
+// The interval between submitted images includes missed callbacks when
+// the worker or GPU was still busy. Keep the fast pixel adjustment separate
+// from effects. Losing one frame should never clear the far end of a pack.
 export function frameQuality(economy=false){
-  let size=1,samples=0,load=0,stable=0;
-  return {sample(ms,budget,ceiling=1){
+  let size=1,samples=0,load=0,stable=0,lastBudget=0;
+  let actual=0,expected=0,slow=0,clear=0,target=0,stress=0;
+  return {get stress(){return stress;},sample(ms,budget,ceiling=1,reduced=false){
     size=min(ceiling,size);
-    if(ms<=0)return size;
-    load+=clamp(ms/budget,.5,4);
+    // Preserve the current image through a tab restore or monitor change.
+    // Neutralise samples already counted against the old frame cap.
+    const valid=ms>0&&ms<=900&&budget>0;
+    if(!valid||abs(budget-lastBudget)>lastBudget*.16){
+      actual=expected=slow=clear=stable=0;
+      lastBudget=budget;
+      if(!valid){load=samples=0;return size;}
+      load=samples;
+    }
+    const ratio=clamp(ms/budget,.5,4);
+    // Wall-clock windows rather than frame counts keep the same hysteresis
+    // at 60 and 240 Hz. Limit each stall's contribution and blend between
+    // stages. Restoring effects requires substantially more headroom.
+    actual+=min(ratio,3)*budget;expected+=budget;
+    if(actual>=250){
+      slow=actual>expected*1.12?slow+1:0;
+      clear=actual<expected*1.045?clear+1:0;
+      if(slow>=2){target=min(3,target+1);slow=0;}
+      if(clear>=10){target=max(0,target-1);clear=0;}
+      actual=expected=0;
+    }
+    const step=min(ms,60)/(reduced?960:480);
+    stress+=clamp(target-stress,-step*.5,step);
+    load+=ratio;
     if(++samples===20){
       const pressure=load/samples;
       if(pressure>1.10){
@@ -1823,6 +1847,34 @@ export function frameQuality(economy=false){
     }
     return size;
   }};
+}
+
+// Continuous budgets, independent of rider physics or the display pacer.
+// First simplify specular detail and far terrain, then shorten soft shadows.
+// Keep every nearby rider until the last stage, even in a crowded sprint.
+export function renderRanges(setting,stress,economy=false){
+  const low=economy||setting==="performance",balanced=setting==="balanced";
+  const reflections=smooth(stress),ground=smooth((stress-.25)/1.5);
+  const shadows=smooth(stress-1),pack=smooth(stress-2);
+  const grass=mix(economy?40:low?48:balanced?58:70,24,ground);
+  const near=low?5:balanced?6:setting==="cinematic"?14:9.5;
+  const detail=mix(near,min(near,5.5),ground);
+  const capacity=economy?8:low?16:22;
+  return {grass,ground,shadows,reflections,detail,capacity,
+    shade:mix(near*2.6,10,shadows),far:145-65*pack,limit:mix(capacity,min(11,capacity),pack)};
+}
+
+// Ease distant silhouettes away across several places in the sorted pack.
+// Always retain the wheels immediately around the rider. Network opacity
+// and the existing lead-in at the chase camera are applied separately.
+export function riderCoverage(range,depth,rank,prior,elapsed,reduced=false){
+  const tail=smooth((rank+1-range.limit)/3)*smooth((depth-16)/14);
+  const goal=(1-tail)*smooth((range.far-depth)/18);
+  if(prior==null||elapsed<=0||elapsed>900)return goal;
+  // Limit the change even when riders swap order at the cut or a busy
+  // GPU skips callbacks. Keep these silhouettes until their fade is done.
+  const delta=min(elapsed,48)/(reduced?560:320);
+  return prior+clamp(goal-prior,-delta,delta);
 }
 
 const riderLine=r=>r.pose?.line??r.lane??1.41;
@@ -2055,7 +2107,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
   };
   // Two shared, indexed meshes per detail level. The palette is evaluated
   // once per rider, then reused unmodified by the shadow and colour passes.
-  const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","shelter","opacity","season","front","stormBank","detailLevel","origin","jersey","shoe","paint","equipment","weather","roadFilm","downwind","windTravel","cloudTravel","kitIndex","complexion","helmet","roadNormal","basis","bones","cockpit","groom","hairColor","finish","sprocket","freehub","shifting","flutter","spin","steer","actor","castShadow"]
+  const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","shelter","opacity","season","front","stormBank","detailLevel","ranges","origin","jersey","shoe","paint","equipment","weather","roadFilm","downwind","windTravel","cloudTravel","kitIndex","complexion","helmet","roadNormal","basis","bones","cockpit","groom","hairColor","finish","sprocket","freehub","shifting","flutter","spin","steer","actor","castShadow"]
     .map(name=>[name,uniform(name)]));
   const models=[false,true].map(low=>{
     const frame=bikeGeometry(low),body=riderGeometry(low);
@@ -2195,7 +2247,6 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
   // Give a visible rider priority over an almost-equidistant newcomer.
   // Separate enter/leave thresholds avoid flipping meshes mid-stroke.
   const retained=new Map();
-  let pressure=0;
   let stream;
   function upload(tile,x,z){
     tiles.set(id(x,z),{x,z,cx:(x+.5)*tileSize,cz:(z+.5)*tileSize,
@@ -2233,8 +2284,10 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     gl.uniform1f(controls.seaAir,seaAir);
     // Do not downshift on tab restores. Drop high-cost distance detail
     // first on a busy display and allow the pixel budget to recover gradually.
-    const scale=quality.sample(!frameStart||elapsed>900?0:elapsed,budget,cap/base);
-    const detail=economy||level===0?5:level===1?6:scale<.69?5.5:scale<.88?6.8:setting==='cinematic'?14:9.5;
+    const scale=quality.sample(!frameStart?0:elapsed,budget,cap/base,reduced);
+    const range=renderRanges(setting,quality.stress,economy);
+    const {detail}=range;
+    gl.uniform4f(controls.ranges,range.grass,range.ground,range.shadows,range.reflections);
     // Respect the actual GPU limits even on wide, high-DPI and tiled displays.
     const ratio=min(base*scale,min(maxWidth,maxBuffer)/w,min(maxHeight,maxBuffer)/h);
     if(canvas.width!==floor(w*ratio)||canvas.height!==floor(h*ratio)){
@@ -2327,8 +2380,9 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     gl.depthFunc(gl.LEQUAL);
     for(const t of visible){
       draw(t.mesh);
-      const dx=max(0,abs(t.cx-p.x)-tileSize*.5),dz=max(0,abs(t.cz-p.z)-tileSize*.5);
-      if(dx*dx+dz*dz<(economy?1600:4900))draw(t.grass);
+      // Verge plants may extend beyond the tile owning their road segment.
+      const dx=max(0,abs(t.cx-eye[0])-tileSize*.5-10),dz=max(0,abs(t.cz-eye[2])-tileSize*.5-10);
+      if(dx*dx+dz*dz<range.grass**2)draw(t.grass);
     }
     draw(hills);
     draw(backdrop);
@@ -2341,22 +2395,28 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
       const dot=b=>v[0]*b[0]+v[1]*b[1]+v[2]*b[2],depth=dot(forward);
       // A rider dropping behind must not pass through the chase lens.
       if(depth<frame.rig.rear-1.48 || depth>145 || abs(dot(right)*fx)>depth+2)continue;
-      const opacity=(other.opacity??1)*smooth((depth-frame.rig.rear+1.48)/1.15)*smooth((145-depth)/18);
+      const opacity=(other.opacity??1)*smooth((depth-frame.rig.rear+1.48)/1.15);
       if(opacity<.01)continue;
       const label=opacity>.5&&other.label && depth<62?{x:.5+.5*fx*dot(right)/depth,y:.5-.5*fy*dot(up)/depth,text:other.label}:null;
       const known=retained.get(other.id);
+      if(!known&&depth>range.far)continue;
       const fine=!economy&&depth<(known?.fine?detail+1.8:detail-.6);
-      people.push({r:other,p:q,lane,kit:other.kit,tuck:0,depth,label,opacity,fine,priority:depth-(known?2.8:0)});
+      people.push({r:other,p:q,lane,kit:other.kit,tuck:0,depth,label,opacity,fine,prior:known?.coverage,priority:depth-(known?2.8:0)});
     }
-    pressure=clamp(pressure+(scale<.62?1:scale>.76?-1:0),0,42);
-    const limit=economy?8:pressure>=36?13:level===0?16:22;
     people.sort((a,b)=>(a.priority??-10)-(b.priority??-10));
-    people.length=min(people.length,limit);
+    people.length=min(people.length,range.capacity);
     retained.clear();
-    for(const a of people){
-      if(a.r.id)retained.set(a.r.id,{fine:a.fine});
-      if(a.label)labels.push(a.label);
+    let count=1;
+    for(let i=1;i<people.length;i++){
+      const a=people[i];
+      const coverage=riderCoverage(range,a.depth,i,a.prior,elapsed,reduced);
+      a.opacity*=coverage;
+      if(a.opacity<.01)continue;
+      people[count++]=a;
+      if(a.r.id!=null)retained.set(a.r.id,{fine:a.fine,coverage});
+      if(a.label&&a.opacity>.5)labels.push(a.label);
     }
+    people.length=count;
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
     for(const t of visible)draw(t.shadow);
@@ -2364,7 +2424,13 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     gl.uniform1i(controls.castShadow,1);
     const vehicleRow=reduced?null:traffic(st,epoch);
     if(vehicleRow&&vehicleRow.fade>.5)vehicle(vehicleRow,true);
-    for(const a of people)if(a.depth<detail*2.6&&(a.opacity??1)>.5)actor(a,time,0,reduced);
+    for(const a of people){
+      const shade=(a.opacity??1)*smooth((range.shade-a.depth)/5);
+      if(shade<.01)continue;
+      gl.uniform1f(controls.opacity,shade);
+      actor(a,time,0,reduced);
+    }
+    gl.uniform1f(controls.opacity,1);
     gl.disable(gl.STENCIL_TEST);gl.depthMask(true);gl.disable(gl.BLEND);
     gl.uniform1i(controls.castShadow,0);
     if(vehicleRow)vehicle(vehicleRow,false);

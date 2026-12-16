@@ -1106,6 +1106,14 @@ function turnSignal(r){
   return Math.abs(turn)>.17?Math.sign(turn):0;
 }
 
+// Render-only, independent of route choice and how quickly the server
+// acknowledges a signal. Repeated packets never restart an arm movement.
+export function showHandSignal(pose,kind){
+  if(!pose||!["left","right","hazard","slow"].includes(kind))return;
+  pose.handKind=kind;
+  pose.handTime=0;
+}
+
 // Look through the bend before the bicycle turns. Follow the chosen
 // fork, but never sample the return leg past a summit turnaround.
 function sightLine(pose,dt,r,p,reduced){
@@ -1173,10 +1181,20 @@ export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
      (r.brake||r.autoBraking||grade<-.045&&speed>9))pedalling=false;
   pedalStroke(pose,dt,speed,grade,rpm,pedalling,watts,r.stand??r.standing,turn,r.virtualGear,r.tuck);
   sightLine(pose,dt,r,p,reduced);
-  const signal=(r.role!=null||r.pacer)&&Math.abs(turn)<1&&!reduced&&speed>=2&&
-    !r.brake&&!r.autoBraking&&pose.stand<.2;
-  const hazard=signal&&roughAhead(r);
-  const hand=hazard?(lane<0?-1:1):signal?turnSignal(r):0;
+  if(r.gesture&&Number.isFinite(r.sent)&&r.sent>(pose.handSent??-1)){
+    pose.handSent=r.sent;
+    showHandSignal(pose,r.gesture);
+  }
+  if(pose.handKind){
+    pose.handTime+=dt;
+    if(pose.handTime>=3||reduced||pose.dir!=null&&pose.dir!==dir)pose.handKind=null;
+  }
+  const safe=Math.abs(turn)<1&&!reduced&&speed>=2&&!r.brake&&!r.autoBraking&&!r.standing&&pose.stand<.2;
+  const manual=safe&&pose.handKind;
+  const signal=safe&&!manual&&(r.role!=null||r.pacer);
+  const hazard=manual==="hazard"||signal&&roughAhead(r);
+  const slow=manual==="slow";
+  const hand=hazard||slow?(lane<0?-1:1):manual==="left"?-1:manual==="right"?1:signal?turnSignal(r):0;
   pose.fatigue=mix(pose.fatigue||0,r.fatigue||0,-Math.expm1(-dt*2));
   const load=pedalling!==false?clamp((watts??pose.rpm*2.3)/530):0;
   pose.load=mix(pose.load??load,load,-Math.expm1(-dt*2));
@@ -1189,8 +1207,11 @@ export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
   pose.breath=wrap((pose.breath||0)+dt*1.61+3.82*(demand*dt+(was-pose.ventilation)*tau),TAU);
   riderRoutine(pose,dt,r,reduced,grade,turn,hand,watts);
   pose.hazard=reduced?0:mix(pose.hazard||0,hazard?1:0,-Math.expm1(-dt*7));
+  // Two deliberate downward sweeps for slowing. A hazard stays pointed at
+  // the road, while a turn holds the arm extended and checks that shoulder.
+  pose.slow=reduced?0:mix(pose.slow||0,slow?.42-.34*Math.cos(TAU*pose.handTime/1.25):0,-Math.expm1(-dt*12));
   pose.signal=reduced?0:mix(pose.signal||0,pose.bottle||pose.ease?0:hand,-Math.expm1(-dt*7));
-  pose.glance=reduced?0:mix(pose.glance||0,hazard?0:hand||r.glance||0,-Math.expm1(-dt*4));
+  pose.glance=reduced?0:mix(pose.glance||0,hazard||slow?0:hand||r.glance||0,-Math.expm1(-dt*4));
   const lean=Math.atan(turn/9.81),k=16;
   if(pose.lineTarget==null||pose.dir!==dir||r.opacity===0||dt>=.25||Math.abs(lane-pose.lineTarget)>1.25){
     pose.dir=dir;
@@ -1374,8 +1395,10 @@ export function riderTimeline(riders,previous=[],poses){
 // the previous rendered pose. The recorder, race clock and trainer use raw data.
 export function riderMotion(){
   const tracks=new Map();
+  let started=false;
   return (targets,now,local)=>{
-    const first=!tracks.size,seen=new Set(),occupied=local?[local]:[];
+    const first=!started,seen=new Set(),occupied=local?[local]:[];
+    if(targets.length)started=true;
     // Resolve coincident wheels in a deterministic order, independent of
     // which friend's network update arrived last. Only the drawing moves.
     const order=targets.slice().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
@@ -1384,6 +1407,12 @@ export function riderMotion(){
       seen.add(id);
       const prev=tracks.get(id);
       const dt=prev?(now-prev.time)/1000:Infinity;
+      const live=Number.isFinite(t.received);
+      // A stale wheel coasts out of view over the final 1.5 s. The drawing
+      // can then reappear at its new location without a synthetic sprint.
+      // Never change membership, drafting, timing or a recorded position.
+      const visibility=live?1-smooth((now-t.received-3500)/1500):1;
+      const rejoining=live&&prev&&t.received>prev.pose.received&&now-prev.pose.received>=5000;
       let pose={...t},continuous=false;
       const close=[];
       for(const r of occupied){
@@ -1402,9 +1431,9 @@ export function riderMotion(){
           if(Math.abs(x)<=3.25&&close.every(v=>Math.abs(x-v)>=.77)){line=x;break;}
         }
       }
-      occupied.push({...t,lane:line});
+      if(visibility>0)occupied.push({...t,lane:line});
       pose.lane=line;
-      if(prev && dt>=0 && dt<1 && prev.pose.dir===t.dir){
+      if(prev && !rejoining && dt>=0 && dt<1 && prev.pose.dir===t.dir){
         const p={...prev.pose};
         // Honour late fork choices before extrapolating across the seam.
         if(p.edge===t.edge){
@@ -1420,7 +1449,6 @@ export function riderMotion(){
         }
         else if(p.edge!==IMPORTED&&t.edge!==IMPORTED&&fork(p).i===t.edge%8)p.pick=Math.floor(t.edge/8);
         const gap=roadGap(p,t);
-        const live=Number.isFinite(t.received);
         // A late hard stop can land behind an already stationary drawing.
         // Rejoin there under the same fade as a discontinuous route change
         // instead of rolling backwards or permanently parking ahead.
@@ -1441,9 +1469,16 @@ export function riderMotion(){
           pose={...pose,edge:pos.edge,s:pos.s,dir:pos.dir,pick:pos.edge===t.edge?pos.pick??t.pick:pos.pick,lane,speed};
         }
       }
+      // A long render stall invalidates interpolation, but a wheel that
+      // kept moving on the same road must still be visible. Repeated slow
+      // frames would otherwise keep restarting the fade at zero opacity.
+      if(prev&&dt>=1&&!rejoining&&prev.pose.dir===t.dir){
+        const gap=roadGap(prev.pose,t);
+        continuous=gap!=null&&gap>=-.08&&gap<=Math.min(95,40*dt+2);
+      }
       // A genuine U-turn, a replaced ride or a long outage has no
       // continuous path. Fade into its new position without crossing terrain.
-      pose.opacity=first?1:continuous?Math.min(1,prev.pose.opacity+dt*3.2):0;
+      pose.opacity=Math.min(visibility,first?1:continuous?prev.pose.opacity+dt*3.2:0);
       tracks.set(id,{time:now,pose,speed:t.speed,line});
       return {...pose};
     });

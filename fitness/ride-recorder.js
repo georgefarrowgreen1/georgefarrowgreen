@@ -172,28 +172,39 @@ function observeErg(control,samples) {
   }
 }
 
+// Use the same valid, gap-delimited sample window in setup and during a
+// ride. Don't copy the notification history into the live recorder loop.
+export function trainerReports(item,now) {
+  if(!item)return;
+  const power=item.powerSamples;
+  const lastPower=power?.at(-1)?.now??-Infinity;
+  const watts=now-lastPower<staleAfter;
+  const times=watts?power:item.motionTimes;
+  const fresh=Number.isFinite(item.received)&&now-item.received<staleAfter;
+  let count=0,gap=0,latest=watts?lastPower:times?.at(-1),first=latest;
+  if(fresh&&times)for(let i=times.length-2;i>=0;i--){
+    const at=watts?times[i].now:times[i];
+    if(first-at>=staleAfter||!watts&&at<=lastPower)break;
+    gap=Math.max(gap,first-at);first=at;count++;
+  }
+  const span=latest-first;
+  const rate=count>=4&&span>=2000?1000*count/span:undefined;
+  return {fresh,reply:item.control?.replies?.at(-1),rate,watts,irregular:!!rate&&gap>2*span/count};
+}
+
 // One connection only. No hardware profile, probe command or assumed
 // refresh rate. Use the actual usable, step-aligned FTMS target ranges.
 export function trainerDetails(item,now) {
   const t=item.control,r=t?.ranges||{},lines=[];
-  const power=item.powerSamples;
-  const lastPower=power?.at(-1)?.now??-Infinity;
-  const watts=now-lastPower<staleAfter;
-  const times=watts?power.map(v=>v.now):(item.motionTimes||[]).filter(at=>at>lastPower);
-  let first=times.length-1;
-  while(first>0&&times[first]-times[first-1]<staleAfter)first--;
-  const count=times.length-1-first,span=times.at(-1)-times[first];
+  const {fresh,rate,watts,irregular}=trainerReports(item,now);
   if(item.received==null)lines.push("Pedal to check the reporting rate.");
-  else if(now-item.received>=staleAfter)lines.push("Ride data stopped. Check the trainer connection.");
-  else if(count<4||span<2000)lines.push("Measuring the reporting rate…");
+  else if(!fresh)lines.push("Ride data stopped. Check the trainer connection.");
+  else if(!rate)lines.push("Measuring the reporting rate…");
   else {
-    const rate=1000*count/span;
-    let irregular=false;
-    for(let i=first+1;i<times.length;i++)if(times[i]-times[i-1]>2*span/count)irregular=true;
     lines.push((watts?"Trainer power":"Ride data")+" · ~"+rate.toFixed(1)+" Hz"+
       (irregular?" · Uneven updates. Check the signal if this persists.":rate<1.5?" · Short surges may be missed.":""));
   }
-  if(!watts&&power?.length&&now-item.received<staleAfter)
+  if(!watts&&item.powerSamples?.length&&fresh)
     lines.push("Trainer power stopped. Speed or cadence is still coming through.");
   if(r.erg)lines.push("ERG · "+r.erg.min+"–"+r.erg.max+" W in "+r.erg.step+" W steps");
   if(r.level)lines.push("Resistance · "+r.level.min/10+"–"+r.level.max/10+" in steps of "+r.level.step/10);
@@ -762,6 +773,170 @@ const secondsText=sec=>{
 };
 const label=(text,input)=>h("label.rr-field",{},h("span",{text}),input);
 const button=(text,click,cls="")=>h("button"+cls,{type:"button",onclick:click},text);
+
+// A short WebGL 2 throughput check, not a prediction of full-scene FPS.
+// Only one GPU submission at a time. Never block a Bluetooth callback
+// waiting for the GPU or create a renderer while the rider is setting up.
+export function graphicsCheck(signal){
+  return new Promise(resolve=>{
+    let gl,fence,frame,start,count=0;
+    function finish(result){
+      signal.removeEventListener("abort",abort);
+      if(frame)cancelAnimationFrame(frame);
+      if(fence)gl.deleteSync(fence);
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+      resolve(result);
+    }
+    const abort=()=>finish(null);
+    function sample(now){
+      try{draw(now);}catch{abort();}
+    }
+    function draw(now){
+      if(document.hidden||gl.isContextLost())return abort();
+      start??=now;
+      if(fence){
+        const state=gl.clientWaitSync(fence,0,0);
+        if(state===gl.WAIT_FAILED)return abort();
+        if(state!==gl.TIMEOUT_EXPIRED){gl.deleteSync(fence);fence=null;count++;}
+      }
+      if(now-start>=800)return finish(count?Math.round(1000*count/(now-start)):null);
+      if(!fence){
+        gl.clearColor(count%2,0,0,1);
+        gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+        fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+        if(!fence)return abort();
+        gl.flush();
+      }
+      frame=requestAnimationFrame(sample);
+    }
+    if(signal.aborted||document.hidden)return abort();
+    try{
+      gl=h("canvas",{width:640,height:360}).getContext("webgl2",{antialias:true,stencil:true});
+      if(!gl)return abort();
+      signal.addEventListener("abort",abort,{once:true});
+      frame=requestAnimationFrame(sample);
+    }catch{abort();}
+  });
+}
+
+export async function checkCompanion(owner,signal){
+  const start=performance.now();
+  const res=await fetch("/api/fitness/astra",{method:"POST",signal,cache:"no-store",
+    headers:{"Content-Type":"application/json","X-Inflite-Route-Owner":owner},
+    body:JSON.stringify({op:"companion",action:"check"})});
+  if(!res.ok)return null;
+  const data=await res.json();
+  if(signal.aborted||data?.ready!==true||typeof data.sharing!=="boolean")return null;
+  return {ms:Math.round(performance.now()-start),sharing:data.sharing};
+}
+
+// Keep radio readings and test results on this screen only. An HTTP reply
+// proves service reachability, never that a receiver is open on the phone.
+export function readinessRows(sensors,setup,check,now){
+  const rows=[];
+  const trainer=sensors.devices.get("trainer"),report=trainerReports(trainer,now);
+  const rate=report?.rate;
+  if(!trainer)rows.push(["Trainer","Optional",sensors.bluetooth?.requestDevice?"Pair a smart trainer for automatic resistance.":"Simulated rides work without a trainer."]);
+  else if(!report.fresh)rows.push(["Trainer","No data","Pedal to wake it. Reconnect if data stays blank.",true]);
+  else {
+    const slow=rate&&rate<1.5,age=now-trainer.received,late=age>Math.max(1300,2000/(rate||1));
+    const missing=trainer.powerSamples?.length&&!report.watts;
+    rows.push(["Trainer",late?(age/1000).toFixed(1)+" s ago":rate?rate.toFixed(1)+" Hz":"Receiving",
+      late?"Delayed readings. Keep pedalling and check the signal.":missing?"Power data stopped. Check the trainer or pair a meter.":
+      report.irregular?"Uneven updates. Check the signal if this persists.":slow?"Short surges may be missed.":
+      !trainer.control?"Ride data only. Set resistance manually.":"Control timing needs a ride with resistance enabled.",
+      !!(late||missing||slow||report.irregular)]);
+  }
+  let weakest,weakRole,stale;
+  for(const [role,item] of sensors.devices){
+    if(now-item.received>=staleAfter)stale=role;
+    const db=item.info?.rssi;
+    if(Number.isFinite(db)&&db<0&&db>=-127&&now-item.infoAt<12000&&db<(weakest??0)){
+      weakest=db;weakRole=role;
+    }
+  }
+  const weak=weakest<=-80;
+  if(!sensors.bluetooth?.requestDevice)rows.push(["Bluetooth","Unavailable","Pair on Mac or use simulated power."]);
+  else if(!sensors.devices.size)rows.push(["Bluetooth","No sensors","Pair a sensor below to check its signal."]);
+  else rows.push(["Bluetooth",weakest!=null?weakest+" dBm":stale?"Data gap":"Paired",
+    stale?sensorNames[stale]+" stopped reporting. Check its battery.":weak? "Weak signal. Move closer to your "+sensorNames[weakRole].toLowerCase()+".":
+    weakest!=null?sensorNames[weakRole]+" · last reported signal.":"Signal strength unavailable on this device.",!!(weak||stale)]);
+  const offline=setup.offline,run=check?.running,service=!offline&&check?.service;
+  const waiting=run?"Checking…":"Not tested";
+  const slow=service&&service.ms>250;
+  rows.push(["Internet",offline?"Offline":service?service.ms+" ms":!check||run?waiting:"No reply",
+    slow?"Slow Astra reply. Use a stable connection for group rides.":service?"One round trip to Astra, including server time.":
+    offline||check&&!run?"Reconnect before riding with friends.":"Test the connection for live riding.",!!(slow||offline||check&&!run&&!service)]);
+  const fps=check?.fps,limited=fps&&fps<(setup.rate||60)*.8;
+  const tip=setup.quality==="performance"?"Close other apps and try again.":"Try Performance in Display.";
+  rows.push(["Graphics",fps?fps+" fps":!check||run?waiting:"Unavailable",
+    limited?"Low test frame rate. "+tip:fps?"Light WebGL test. Ride frame rates vary.":
+    check&&!run?"Couldn’t measure WebGL 2. The course map is available.":"Test WebGL 2 at 640 × 360.",!!(limited||check&&!run&&!fps)]);
+  const busy=setup.companion&&service?.sharing;
+  rows.push(["Companion",offline?"Offline":!setup.companion?"Sharing off":busy?"In use":service?"Service online":!check||run?waiting:"No reply",
+    offline?"Reconnect to share directions.":!setup.companion?"Enable sharing below for directions on your phone.":
+    busy?"Starting this ride will replace the current feed.":service?"Open Companion on your phone. Linking starts with the ride.":
+    "Check the service before sharing directions.",!!busy]);
+  return rows;
+}
+
+function readinessPanel(owner,sensors,settings){
+  let check,timeout,scope;
+  const state=h("small",{role:"status"},"Optional");
+  const run=button("Test internet & graphics",start);
+  const rows=h("dl");
+  const details=h("details",{},h("summary",{},"Pre-ride check",state),run,rows);
+  const panel=h("section.rr-panel.as-ready",{},details);
+  const setup=()=>{
+    const value=settings();
+    return {...value,offline:value.offline||navigator.onLine===false};
+  };
+  function cancel(){
+    if(!scope)return;
+    clearTimeout(timeout);scope.abort();scope=null;
+    if(check.running)check=null;
+  }
+  function refresh(){
+    const now=performance.now();
+    if(check&&now-check.at>60000)check=null;
+    if(!panel.isConnected)return cancel();
+    if(!details.open||panel.closest("[hidden]"))cancel();
+    const summary=check?.running?"Testing…":check?"Just tested":"Optional";
+    if(state.textContent!==summary)state.textContent=summary;
+    if(!details.open)return;
+    const options=setup();
+    const title=check?.running?"Testing…":check?"Test again":options.offline?"Test graphics":"Test internet & graphics";
+    if(run.textContent!==title)run.textContent=title;
+    run.disabled=!!check?.running;
+    readinessRows(sensors,options,check,now).forEach(([name,value,hint,warn],i)=>{
+      if(!rows.children[i])rows.append(h("div",{},h("dt",{},name),h("dd"),h("dd")));
+      const row=rows.children[i];
+      row.toggleAttribute("data-attention",!!warn);
+      if(row.children[1].textContent!==value)row.children[1].textContent=value;
+      if(row.children[2].textContent!==hint)row.children[2].textContent=hint;
+    });
+  }
+  function start(){
+    if(scope||document.hidden)return;
+    scope=new AbortController();
+    const {signal}=scope,result=check={running:true};
+    refresh();
+    if(signal.aborted)return;
+    // Older native transports may finish after cancellation. Never let a
+    // late reply update a new check, a different rider or a started ride.
+    const done=()=>{
+      if(signal.aborted)return;
+      result.running=false;result.at=performance.now();
+      cancel();refresh();
+    };
+    timeout=setTimeout(done,4500);
+    const online=setup().offline?Promise.resolve(null):checkCompanion(owner,signal).catch(()=>null);
+    Promise.all([online.then(v=>result.service=v),graphicsCheck(signal).then(v=>result.fps=v)]).then(done,done);
+  }
+  details.addEventListener("toggle",refresh);
+  return {panel,refresh,cancel};
+}
+
 const select=(choices,value,change)=>{
   const el=h("select",{onchange:()=>change(el.value)},choices.map(([k,v])=>h("option",{value:k,text:v})));
   el.value=value;
@@ -855,7 +1030,7 @@ async function startRecorder(opts) {
   let lastTick=0, nextBackup=0, gps, lastFix, fixes, gpsError, wake, closing=false, savePending=false;
   let timer, trace, intervalIndex=-1, metrics, liveTitle, liveDetail, leftLabel, progress, meter, mapLine;
   let lastBackup=Promise.resolve();
-  let world=null,loadingWorld=false,updateWorld=null,terrainScale=50;
+  let world=null,loadingWorld=false,updateWorld=null,terrainScale=50,readiness;
   let gear=null,roadFeel=false,texture=.5,gamepad=false,fan=false;
   function setControl(mode){
     control=mode;
@@ -1012,7 +1187,11 @@ async function startRecorder(opts) {
       if(device&&age>=staleAfter){
         if(control!=="free")easeTrainer=true;
         if(status.hidden||status.classList.contains("rr-confirm")){
-          const when=lastData>=since?"last reading at "+secondsText(base+(lastData-since)/1000):"waiting for readings";
+          // A recent sample can be valid at resume even if the first
+          // notification afterwards is already missing its ride fields.
+          const when=lastData>=since?"last reading at "+secondsText(base+(lastData-since)/1000):
+            since-lastData<staleAfter?"last reading at most "+Math.ceil((since-lastData)/1000)+" s before "+(base?"resume":"start"):
+            "waiting for readings";
           warn("Trainer data stale · "+when,0,"trainer-stale");
         }
       }else if(disconnected==="trainer-stale"){
@@ -1033,7 +1212,7 @@ async function startRecorder(opts) {
       elapsed=base+(now-since)/1000;
       const sec=Math.floor(elapsed), values=snapshot(now);
       // A wheel sensor can also provide distance where location permission is unavailable.
-      if (world) ride.distance+=world.step(gap,values,now,sensors.powerWindow(lastTick,now));
+      if (world) ride.distance+=world.step(gap,values,now,sensors.powerWindow(lastTick,now),trainerReports(device,now));
       else if ((indoor || gpsError==="Location blocked" || gpsError==="GPS unavailable") && gap<=4 && values.spd!=null)
         ride.distance+=values.spd*gap;
       lastTick=now;
@@ -1174,13 +1353,14 @@ async function startRecorder(opts) {
     });
   }
   function diagnostics(){
+    readiness?.refresh();
     for(const [kind,item] of sensors.devices){
       const line=main.querySelector('[data-sensor="'+kind+'"] small');
       if(!line)continue;
       const now=performance.now(),age=Math.floor((now-item.received)/1000);
       if(item.device.diagnostics&&(!item.checked||now-item.checked>=6000)){
         item.checked=now;
-        item.device.diagnostics().then(info=>item.info=info).catch(()=>{});
+        item.device.diagnostics().then(info=>{item.info=info;item.infoAt=performance.now();}).catch(()=>{});
       }
       const info=item.info||{};
       const signal=item.received==null?"waiting":now-item.received<staleAfter?"live":"stale";
@@ -1448,8 +1628,9 @@ async function startRecorder(opts) {
     const hint=h("p.rr-hint",{text:indoor?"GPS off · pair a trainer for interval control":"GPS starts with your ride · keep Fitness on screen"});
     const [power,mode,pairing]=config();
     if(world){
+      readiness??=readinessPanel(owner,sensors,world.readiness);
       main.replaceChildren(world.setup(false,motionDevice(),{
-        workout:[plan,power].filter(Boolean),pairing:[mode,pairing].filter(Boolean),connected:sensors.devices.size
+        workout:[plan,power].filter(Boolean),pairing:[mode,readiness.panel,pairing].filter(Boolean),connected:sensors.devices.size
       }));
     }else main.replaceChildren(modes,hint,...(indoor?[worldToggle()]:[]),plan,...[power,mode,pairing].filter(Boolean));
     updatePreview(false);
@@ -1686,6 +1867,7 @@ async function startRecorder(opts) {
   }
   function draw() {
     if (!live()) return;
+    if(!world||phase!=="setup"){readiness?.cancel();readiness=null;}
     modal.classList.toggle("rr-world",!!world && phase==="recording");
     modal.classList.toggle("as-studio",!!world && phase!=="recording");
     world?.decorate?.(modal);
@@ -1733,6 +1915,7 @@ async function startRecorder(opts) {
   function destroy() {
     if (closing) return;
     closing=true;
+    readiness?.cancel();
     sendFan(0);
     clearInterval(timer);clearTimeout(noticeTimer);
     world?.destroy();
@@ -1753,6 +1936,7 @@ async function startRecorder(opts) {
   on(document,"visibilitychange",()=>{
     if (!live()) return;
     if (document.hidden) {
+      readiness?.cancel();
       trainer()?.cancelSpin?.();
       if ((world || control!=="free") && phase==="recording") {
         pause();

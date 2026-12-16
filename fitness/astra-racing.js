@@ -1,11 +1,120 @@
-import { h } from "./ui.js";
+import { h, icon } from "./ui.js";
 import { roadGap, clamp, lineClear } from "./alpine-course.js";
-import { distanceOf } from "./astra-deck.js";
+import { distanceOf, duration } from "./astra-deck.js";
 import { raceCalls, venueOf, formatName, eventLength, classify, reviews, plans } from "./astra-race-rules.js";
 
 export { raceCalls };
 const button=(title,onclick)=>h("button",{type:"button",onclick},title);
 const riderName=r=>r.mine?"You":r.name;
+
+// Only bounded, anonymous totals belong in a local recovery checkpoint.
+// Starting a new recorder segment clears the rolling power window and
+// dropout detectors so a pause can't create an attack or a lost connection.
+export function rideAnalysis(ride,cp,sim){
+  const totals=ride.analysis??={moving:0,shelter:0,saved:0,front:0,middle:0,back:0,attacks:[]};
+  const samples=[];
+  let span=0,joules=0,lastAttack,connected,trainerLive=false;
+  function effort(dt,seconds,power){
+    if(!Number.isFinite(power)||!(cp>0)||dt>.5){
+      samples.length=0;span=joules=0;lastAttack=null;
+      return;
+    }
+    samples.push({dt,power});span+=dt;joules+=dt*power;
+    while(span>5){
+      const first=samples[0],cut=Math.min(span-5,first.dt);
+      span-=cut;joules-=cut*first.power;first.dt-=cut;
+      if(first.dt<1e-8)samples.shift();
+    }
+    if(span<4.99999||joules+1e-6<5*cp*1.2)return;
+    const watts=Math.round(joules/5);
+    // Keep one best five-second window per surge, separated by a recovery.
+    if(!lastAttack||seconds-lastAttack.end>10)lastAttack={best:0};
+    lastAttack.end=seconds;
+    if(watts<=lastAttack.best)return;
+    const peak={watts,at:Math.max(0,seconds-5),sim};
+    totals.attacks=totals.attacks.filter(p=>p!==lastAttack.peak);
+    lastAttack.best=watts;lastAttack.peak=peak;
+    totals.attacks.push(peak);
+    totals.attacks.sort((a,b)=>b.watts-a.watts);
+    totals.attacks.length=Math.min(3,totals.attacks.length);
+  }
+  return (st,dt,power,peers,link,trainer)=>{
+    if(!(dt>0))return;
+    effort(dt,st.seconds,power);
+    if(dt>5)return;
+    if(st.speed>.5){
+      totals.moving+=dt;
+      if(!st.tt&&st.draft>.005){
+        totals.shelter+=dt;
+        totals.saved+=(st.draftWatts||0)*dt;
+      }
+      // Same road, same direction, within 25 m. A nearby switchback or
+      // personal ghost must never count as another rider in the group.
+      let ahead=false,behind=false;
+      if(!st.tt&&peers)for(const other of peers){
+        if(other.ghost||other.speed<=.5)continue;
+        const gap=roadGap(st,other);
+        if(gap==null||Math.abs(gap)>25)continue;
+        if(gap>0)ahead=true;
+        else behind=true;
+        if(ahead&&behind)break;
+      }
+      if(ahead||behind)totals[ahead?behind?"middle":"back":"front"]+=dt;
+    }
+    if(link){
+      const net=totals.link??={lost:0,offline:0,samples:0,rtt:0};
+      const up=link.transport==="live"||link.transport==="fallback";
+      if(up&&Number.isFinite(link.rtt)){net.rtt+=dt*link.rtt;net.samples+=dt;}
+      if(connected&&!up){net.lost++;connected=false;}
+      if(up)connected=true;
+      if(connected===false)net.offline+=dt;
+    }
+    if(trainer){
+      const radio=totals.trainer??={lost:0};
+      if(trainerLive&&!trainer.fresh)radio.lost++;
+      trainerLive=trainer.fresh;
+      if(Number.isFinite(trainer.reply))radio.reply=Math.round(trainer.reply);
+      if(Number.isFinite(trainer.rate))radio.rate=trainer.rate;
+    }
+  };
+}
+
+export function analysisPanel(stats,replay){
+  if(!stats)return;
+  const {link,trainer,attacks,front,middle,back,moving,shelter,saved}=stats;
+  const together=front+middle+back;
+  if(!together&&!shelter&&!attacks.length&&!link&&!trainer)return;
+  const time=t=>t<.5?"<1 s":t<59.5?Math.round(t)+" s":duration(t);
+  const value=(label,text)=>h("div",{},h("dt",{},label),h("dd",{},text));
+  const gaps=n=>n===1?"1 interruption":n+" interruptions";
+  return h("section.rr-panel.as-analysis",{},
+    h("h3",{},icon("trend",19),"Ride analysis"),
+    (together>0||shelter>0)&&h("div.as-draft-total",{},
+      h("dl",{},value("In the draft",shelter?time(shelter):"0 s"),
+        value("Est. work saved",saved&&saved<100?"<0.1 kJ":(saved/1000).toFixed(1)+" kJ")),
+      h("small",{},Math.round(100*shelter/moving)+"% of moving time · Estimated at your speed")),
+    together>0&&h("div",{},h("strong",{},"Group position"),
+      h("div.as-pack-bar",{"aria-hidden":"true"},[front,middle,back].map(t=>h("i",{vars:{"--share":String(t/together)}}))),
+      h("dl",{},[["Front",front],["Middle",middle],["Back",back]].map(([label,t])=>value(label,t?time(t):"0 s"))),
+      h("small",{},"Time with other riders within 25 m on the same road")),
+    attacks.length>0&&h("div.as-efforts",{},h("strong",{},"Strongest attacks"),
+      h("small",{},"Best 5 seconds at 120% of threshold or more"),
+      attacks.map(p=>{
+        const line=[h("span",{},duration(p.at),p.sim?" · Simulated":""),h("b",{},p.watts+" W")];
+        if(!replay)return h("div",{},line);
+        const play=button([...line,icon("chev",15)],()=>replay(p.at));
+        play.setAttribute("aria-label","Replay "+(p.sim?"simulated ":"")+"attack at "+duration(p.at)+" · "+p.watts+" watts");
+        return play;
+      })),
+    (link||trainer)&&h("details",{},h("summary",{},"Connections"),
+      link&&h("div",{},h("strong",{},"Group connection"),
+        h("small",{},link.samples?Math.round(link.rtt/link.samples)+" ms average round trip · "+gaps(link.lost)+
+          (link.offline?" · "+time(link.offline)+" offline":""):"No connection timing available")),
+      trainer&&h("div",{},h("strong",{},"Smart trainer"),
+        h("small",{},[Number.isFinite(trainer.rate)&&"Last rate "+trainer.rate.toFixed(1)+" Hz",
+          Number.isFinite(trainer.reply)&&"Last control reply "+trainer.reply+" ms",gaps(trainer.lost)].filter(Boolean).join(" · "))),
+      h("small",{},"Connection details stay on this device.")));
+}
 const ms=value=>[Math.floor(value/60000),String(Math.floor(value%60000/1000)).padStart(2,"0")+"."+String(value%1000).padStart(3,"0")].join(":");
 
 // Single closed course, repeated by the integrator. Use a rounded rectangle

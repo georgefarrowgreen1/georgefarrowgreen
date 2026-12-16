@@ -164,6 +164,8 @@ try{
     const packet=await p.evaluate(()=>window.observed.packet);
     assert.equal(packet.road.length,268);
     assert.equal(packet.gaze.length,packet.actors.length*2);
+    assert.equal(packet.hands.length,packet.actors.length*2);
+    assert(packet.hands.every((v,i)=>Number.isFinite(v)&&v>=(i%2?0:-1)&&v<=1));
     assert(packet.gaze.every((v,i)=>Number.isFinite(v)&&Math.abs(v)<=(i%2?.08:.82)));
     assert(packet.actors.length<=12&&packet.actors.every(r=>r.length===13&&r.every(Number.isFinite)));
   }

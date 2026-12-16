@@ -1,4 +1,4 @@
-# Astra for Mac · 7.5.0 beta
+# Astra for Mac · 8.0.0 beta
 
 This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,7 +7,7 @@ This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. Th
 1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-7.5.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
+4. The output is `dist/Astra-8.0.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
 
 ## First ride
 
@@ -25,11 +25,23 @@ Each connected display can have its own dashboard. Its next 800 m of terrain fol
 
 The ride engine uses WebGL 2 through WKWebView. **Display → Generate in Metal** uses a native Metal compute kernel to generate an optional 2K surface atlas. **Open 2K surface pack** loads a 2048 × 2048 RGBA8 file with the .astraworld extension. In a checkout, `node .tools/astra-mac/surfaces.mjs Astra-Ultra.astraworld` creates one. Frame settings are targets, subject to the hardware and display.
 
+### Riding together in 8.0
+
+Open **Devices → Pre-ride check** in ride setup. Pedal for a few seconds to check the trainer feed. The check reads existing sensor data without setting resistance. It times a small graphics workload and checks the Companion service. The phone receives data once sharing is enabled and the ride starts.
+
+For a ride with friends, open **Race controls** and choose **Auto · Best draft** or a friend ahead. **Hold a wheel** steers for shelter while you supply the power. Auto picks once and stays with that rider. A data gap suspends steering. Steering can resume when the same rider returns on your road. Brake, steer manually or use **Release wheel** to take over.
+
+Signal a turn, hazard or slowdown from the ride or Companion. On phones that support vibration, open Companion’s display settings to enable **Vibrate when a gap opens**. Turn alerts take priority. In a friends ride outside an event, two mutual friends can turn on voice on supported devices. Audio uses a direct connection, so some networks can prevent a call. It follows up to four nearby friends and fades with distance.
+
+When the main 3D view falls behind, it reduces detail in reflections, distant scenery, shadows and distant riders. It restores detail gradually once timing settles. In a simulated race, watch the riders nearby for attacks, chases, lead-outs and changes of pace before a climb.
+
 ### Pausing and finishing
 
 Pause to see the current lap, speed trace and route. **Keep for later** saves the ride on this device. Reopen Astra with the same account and reconnect your sensors before resuming.
 
 Choose **Finish** to review the ride, edit its name and replay highlights. Power and heart rate averages appear when recorded. **Download ride card** saves an image without your route or location. **Download FIT** exports the activity. Both leave the ride open for saving.
+
+**Ride analysis** shows available group positions, draft time, estimated mechanical work saved at your speed and up to three sustained attacks. Select an attack to replay it. Simulated efforts are labelled. Expand **Connections** for available group and trainer timing. These summaries stay in the local unfinished ride and are excluded from uploads and FIT files.
 
 ### Regional rides
 
@@ -90,7 +102,7 @@ The app writes only a 20–100% request to `~/Library/Application Support/Astra/
 
 ## World patches
 
-Install the full 7.5.0 app for the latest Metal view and optional fan output. World patches update the shared ride engine only.
+Build the 8.0.0 development app for visible hand signals on the Metal display. Older hosts show riders with hands on the bars. World patches update the shared ride engine only.
 
 Enable **Download world updates in background** to check while the home screen is idle. Starting a ride cancels an unfinished check. Only verified patches are staged, and they take effect at relaunch. The default is manual.
 
@@ -102,7 +114,7 @@ To prepare a release from the repository, start with a fresh output directory an
 
 ```sh
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
-node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 75001 7.5.0 "Release notes"
+node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 80001 8.0.0 "Release notes"
 ```
 
 Publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.
