@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "8.1.0";
-export const NEWS = "Meet virtual cyclists riding both ways in Astra 8.1. In Solo, open Riders to share the lead with a nearby cyclist. Choose Road riders in setup to change how busy the roads are or turn them off.";
+export const BUILD = "8.2.0";
+export const NEWS = "Meet roaming clubs on the open roads of Astra 8.2. Ride with familiar cyclists in Solo, find the same groups as your friends and plan where to meet them on Companion.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

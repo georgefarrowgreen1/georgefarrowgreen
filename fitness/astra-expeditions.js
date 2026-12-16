@@ -2,6 +2,8 @@
 // public course ID is shared. All distances are road metres, times in seconds.
 import {at,advance,clamp,mix,travel,bikes,riderPhysics,airflow,roadGap,lineClear,roads,plan,spawn,IMPORTED,
   fork,left,publicRoads,roadViewGap} from "./alpine-course.js";
+import {regular,reactionsOnRoad,scheduledGesture} from "./astra-regulars.js";
+import {createPeloton,createRegulars} from "./astra-peloton.js";
 
 export const summits=[
   ["Monte Astra",28400,.082,3240,22],
@@ -738,9 +740,8 @@ export function recordRace(book,st){
   }
 }
 
-// Local traffic on open roads. Only the cyclist explicitly chosen by the
-// rider can offer a draft. No identities, simulated watts or AI positions
-// belong in live presence, events, saved rides or the player's sensors.
+// A regular's build, power and kit follow them across rides. Simulation
+// values never enter live presence, results or the rider's sensor readings.
 export const roadDensities={off:"Off",quiet:"Quiet",regular:"Regular",busy:"Busy"};
 // Typical cruising watts, body mass, height, frame and preferred cadence.
 // A lightweight climber can drop a stronger flat-road rider on a pass.
@@ -750,6 +751,16 @@ const roadProfiles=[
   ["Club",192,71,175,0,88],["Climber",220,56,165,2,92],
   ["Sprinter",246,83,185,1,87],["Rouleur",295,79,181,1,95]
 ];
+
+function regularRider(index){
+  const profile=regular(index);
+  const [kind,base,kg,height,frame,rpm]=roadProfiles[profile.preference];
+  const weight=kg+index%5-2;
+  const cruise=Math.round(base*weight/kg*(1+.015*Math.sin(index*11)));
+  const body=riderPhysics(weight,height,frame===1?"drops":"hoods",bikes[frame].mass,
+    {frame,wheel:profile.outfit[5],ftp:Math.round(cruise*1.27)});
+  return {...profile,kind,cruise,rpm,body,ambient:true,id:"regular:"+index};
+}
 
 function roadEffort(r,p,time){
   const phase=time+r.angle*20;
@@ -779,7 +790,7 @@ function rideAlong(r,me,gap,p,dt){
   if(Math.abs(gap)>9){r.leading=gap>0;r.pull=0;}
   const alongside=Math.abs(gap)<7;
   if(alongside&&me.speed>3)r.pull+=dt;
-  if(r.pull>40+r.angle*3&&Math.abs(p.bend)<.007&&left(r)>80&&!r.autoBraking){
+  if(r.pull>40+r.angle*2&&Math.abs(p.bend)<.007&&left(r)>80&&!r.autoBraking){
     r.leading=!r.leading;r.pull=0;
   }
   const spacing=3.3+.1*me.speed;
@@ -802,7 +813,7 @@ export function roadRiders(me,density,seed=Math.random()*4294967296){
   const pick=n=>Math.floor(random()*n);
   const level={quiet:1,regular:2,busy:3}[density],imported=me.edge===IMPORTED;
   let index=0,time=0,partner=null,near=[],nextFill=0;
-  const all=[],firstName=pick(names.length),firstProfile=2+pick(3);
+  const all=[],retired=new Map(),visiting=pick(publicRoads.length),firstProfile=2+pick(3);
   const distance=r=>roadViewGap(me,r);
   const candidates=()=>near.filter(r=>r.dir===me.dir&&Math.abs(roadGap(me,r)??Infinity)<=100)
     .sort((a,b)=>Math.abs(distance(a))-Math.abs(distance(b)));
@@ -816,16 +827,26 @@ export function roadRiders(me,density,seed=Math.random()*4294967296){
     return true;
   }
   function add(point,opposite,start=false,remote=false){
-    const i=index++,kit=1+(i*7+firstName)%9;
-    const [kind,base,kg,height,frame,rpm]=roadProfiles[(firstProfile+i*5)%roadProfiles.length];
-    const cruise=Math.round(base*(.95+.1*random())),wheel=frame===1?1:0;
-    const body=riderPhysics(kg+pick(5)-2,height,frame===1?"drops":"hoods",bikes[frame].mass,
-      {frame,wheel,ftp:Math.round(cruise*1.27)});
-    const r={...point,dir:opposite?-point.dir:point.dir,ambient:true,remote,id:"road"+i,
-      label:names[(i+firstName)%names.length],kind,cruise,rpm,body,angle:random()*6.28,
-      kit,outfit:[kit,pick(6),pick(5),frame,pick(10),wheel,pick(3),pick(3)],
-      style:{build:frame===2?1:frame===1?2:0,face:pick(3),glasses:pick(2)},
+    const i=index++,preference=(firstProfile+i*5)%roadProfiles.length;
+    // Choose a local regular of the desired ability, then a visitor if
+    // their bike is already elsewhere on the map. Never clone a rider.
+    let home=imported?(visiting+i)%publicRoads.length:publicRoads.findIndex(road=>road.id===point.edge);
+    let identity,best=Infinity;
+    for(let n=0;n<publicRoads.length;n++){
+      const candidate=home+publicRoads.length*((home-preference)&7);
+      // There are 31 home roads and eight abilities, with consecutive
+      // districts rotating through those abilities on each roster pass.
+      const available=retired.get(candidate)??0;
+      if(available<best&&!all.some(r=>r.regularId===candidate)){
+        identity=candidate;best=available;
+        if(available<=time)break;
+      }
+      home=(home+1)%publicRoads.length;
+    }
+    if(identity==null)return;
+    const r={...regularRider(identity),...point,dir:opposite?-point.dir:point.dir,remote,id:"road"+i,
       lane:opposite?2.3+.3*random():1.3+.65*random(),speed:0,ascent:0,metres:0};
+    const {kind,cruise,rpm}=r;
     // Keep some traffic on the main road. Other riders choose their own
     // branches, especially climbers heading for the hills. Preserve any
     // explicit turn required to reach us from the previous road.
@@ -888,7 +909,10 @@ export function roadRiders(me,density,seed=Math.random()*4294967296){
     for(let i=all.length-1;i>=0;i--){
       const r=all[i],gap=distance(r);
       if(gap==null||Math.abs(gap)>580){
-        if(!r.remote&&!near.includes(r))all.splice(i,1);
+        if(!r.remote&&!near.includes(r)){
+          retired.set(r.regularId,time+300);
+          all.splice(i,1);
+        }
         continue;
       }
       if(r.dir!==me.dir){if(gap>0)incoming++;}
@@ -917,7 +941,8 @@ export function roadRiders(me,density,seed=Math.random()*4294967296){
         continue;
       }
       r.brake=false;
-      r.effort=r===partner?rideAlong(r,prior,gap,p,dt):roadEffort(r,p,time);
+      const response=reactionsOnRoad(r,prior||me,p,gap,dt,time);
+      r.effort=r===partner?rideAlong(r,prior,gap,p,dt):roadEffort(r,p,time)*response;
       // Only a chosen partner adopts a pending fork. Everyone else keeps
       // riding their own route even if we turn away.
       if(r===partner&&prior.edge===r.edge){
@@ -937,4 +962,127 @@ export function roadRiders(me,density,seed=Math.random()*4294967296){
     if(time>=nextFill){refill();nextFill=time+1;}
   }
   return {all,get nearby(){return near;},get partner(){return partner;},density,candidates,join,leave,step};
+}
+
+// Keep simulated traffic separate from the live roster. Friends sample the
+// same timetable against server time. Joining changes local shelter and
+// highlighting only, never what another device sees the club do.
+export function livingRoads(me,density,{now,history,seed}={}){
+  if(!Object.hasOwn(roadDensities,density)||density==="off"||me.tt||me.closedRoad||me.stage!=null)return null;
+  const shared=!!now,solo=shared?null:roadRiders(me,density,seed);
+  let peloton,singles=solo,time,near=[],visible=[],target=null,partner=null,pack=[];
+  const distance=r=>Math.abs(roadGap(me,r)??Infinity);
+  const closest=(a,b)=>distance(a)-distance(b);
+  const key=r=>r.club||r.id;
+  // The group may have taken its turn while we can still choose ours.
+  // Keep the invitation until we actually pass the junction. Airflow
+  // still uses roadGap, so no draft can cross a different branch.
+  function approach(r){
+    const gap=roadGap(me,r);
+    if(gap!=null||!r.club||r.dir!==me.dir||me.edge===IMPORTED||left(me)>125)return gap;
+    if(fork(me).i!==r.edge%8)return null;
+    return left(me)+roads[r.edge].length-left(r);
+  }
+  function exit(){
+    if(!partner?.club||me.edge===IMPORTED)return null;
+    const i=fork(me).i;
+    for(const r of pack){
+      if(r.edge===me.edge)return r.pick;
+      if(r.edge%8===i)return Math.floor(r.edge/8);
+    }
+    return null;
+  }
+  const candidates=()=>singles?.nearby.filter(r=>distance(r)<=100).sort(closest)||[];
+  function groups(){
+    const list=new Map();
+    for(const r of near){
+      if(!r.club)continue;
+      const other=list.get(r.club);
+      const gap=Math.abs(roadViewGap(me,r)??Infinity);
+      if(gap<=280&&(!other||gap<Math.abs(roadViewGap(me,other))))list.set(r.club,r);
+    }
+    return [...list.values()].sort((a,b)=>Math.abs(roadViewGap(me,a))-Math.abs(roadViewGap(me,b)));
+  }
+  function leave(){
+    solo?.leave();
+    for(const r of pack)r.joined=false;
+    if(target)for(const r of peloton?.leaders||[])if(key(r)===target)r.joined=false;
+    target=partner=null;pack=[];
+  }
+  function follow(){
+    if(!target)return;
+    const next=near.filter(r=>key(r)===target&&Math.abs(approach(r)??Infinity)<=125).sort(closest);
+    if(!next.length){leave();return;}
+    for(const r of pack)r.joined=false;
+    pack=next;
+    for(const r of pack)r.joined=true;
+    partner=pack[0];
+    for(const r of peloton?.leaders||[])if(key(r)===target)r.joined=true;
+  }
+  function join(id){
+    const rider=near.find(r=>key(r)===id&&distance(r)<=100);
+    if(!rider)return false;
+    leave();
+    if(!rider.club&&solo){
+      if(!solo.join(id))return false;
+      partner=solo.partner;pack=[partner];
+    }else{
+      target=id;follow();
+    }
+    history?.meet(partner);
+    return true;
+  }
+  function update(){
+    near=(singles?.nearby||[]).concat(peloton?.nearby||[]);
+    if(target)follow();
+    else if(solo&&!solo.partner&&partner)leave();
+    // Do this once per recorder tick, before pursuit, skeletal animation
+    // and WebGL worker copies. Keep extra approach distance beyond the
+    // 145 m draw limit and use spatial proximity on parallel roads.
+    const here=at(me),draw=[];
+    for(const r of near){
+      const p=at(r);
+      if(shared||r.club)scheduledGesture(r,p,time);
+      const d2=(p.x-here.x)**2+(p.y-here.y)**2+(p.z-here.z)**2;
+      if(d2<185**2)draw.push({r,d2});
+      // Count actual encounters rather than every pin on the world map.
+      if(Math.abs(roadViewGap(me,r)??Infinity)<=24)history?.meet(r);
+    }
+    if(draw.length>44){
+      draw.sort((a,b)=>a.d2-b.d2);
+      draw.length=44;
+    }
+    visible=draw.map(item=>item.r);
+  }
+  function start(t){
+    time=t;
+    peloton=createPeloton(me,density,{shared,time});
+    if(shared)singles=createRegulars(me,density,time,regularRider);
+    update();
+  }
+  function step(dt,prior){
+    if(!(dt>0&&dt<=5))return;
+    if(shared){
+      const server=now();
+      // Wait for the first server timestamp. Slew through jitter, and
+      // re-anchor after a suspended recorder instead of racing to catch up.
+      if(time==null){if(Number.isFinite(server))start(server);return;}
+      time+=dt;
+      if(Number.isFinite(server)){
+        const skew=server-time;
+        time=Math.abs(skew)>2?server:time+clamp(skew,-dt*.06,dt*.06);
+      }
+      singles?.step(time);
+    }else{
+      time+=dt;solo.step(dt,prior);
+    }
+    peloton?.step(time);
+    update();
+  }
+  const initial=shared?now():0;
+  if(Number.isFinite(initial))start(initial);
+  return {density,shared,step,join,leave,candidates,groups,approach,exit,
+    get partner(){return partner;},get shelter(){return pack;},
+    get nearby(){return near;},get visible(){return visible;},get leaders(){return peloton?.leaders||[];},
+    get all(){return (singles?.all||[]).concat(peloton?.all||[]);}};
 }

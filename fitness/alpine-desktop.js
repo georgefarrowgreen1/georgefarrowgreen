@@ -281,12 +281,27 @@ export function roadAcoustics(st){
 }
 
 const engagement=r=>[1,1.5,2,1.25][r.outfit?.[5]]??1;
+// Rim depth changes the resonance of the freewheel. Small differences in
+// the hub shell stay with the bicycle even when a voice slot is reassigned.
+function hubTone(r){
+  const id=String(r.id??"");
+  let key=0;
+  for(let i=0;i<id.length;i++)key=(key*31+id.charCodeAt(i))|0;
+  const variation=(Math.imul(key,2654435761)>>>0)/4294967296;
+  return ([4900,4050,3100,3600][r.outfit?.[5]]??4900)*(.83+.34*variation);
+}
 // Resolve the closest wheels separately. The rest of the field shares a
 // quiet rolling bed. Work and audio graph size stay bounded even in a bunch.
 export function wheelMix(st,others=[]){
   const speed=clamp(st.speed,0,45),rolling=clamp(speed/2);
   const wheels=[];
-  let pack=0,balance=0,approach=0,passing=0,passSide=0;
+  let pack=0,balance=0,rollRate=0,passing=0,passSide=0,passRate=0;
+  let free=0,freeSide=0,freeRate=0;
+  function distantHub(weight,pan,spin){
+    free+=weight;
+    freeSide+=weight*pan;
+    freeRate+=weight*spin;
+  }
   for(const r of others){
     if(r.ghost||!(r.speed>0))continue;
     // The next switchback can be just metres away across the hillside.
@@ -302,34 +317,47 @@ export function wheelMix(st,others=[]){
     const velocity=clamp(r.speed,0,45);
     const relative=speed-facing*velocity;
     const closing=clamp(relative*gap/distance,-32,32);
-    const weight=(r.opacity??1)*clamp(velocity/10)*smooth(1-distance/18)/(1+.23*(distance*distance-1));
-    const pass=weight*(facing<0?clamp(relative/16)*smooth(1-Math.abs(gap)/10):
-      clamp(-relative/6)*smooth(.5-gap/17));
-    approach+=weight*closing;
+    const weight=clamp(r.opacity??1)*clamp(velocity/10)*smooth(1-distance/18)/(1+.23*(distance*distance-1));
+    if(!rolling||!weight)continue;
+    const doppler=343/(343-closing);
+    const rate=Math.max(.05,velocity/10),spin=rate*doppler;
+    const tyreRate=(.62+.38*rate)*doppler;
+    // Both overtaking and being overtaken displace air. The rush follows
+    // relative speed and trails the passing wheel by a couple of metres.
+    const rush=clamp(Math.abs(relative)/(facing<0?16:6))*smooth(1-Math.abs(gap)/(closing<0?10:7));
+    const airRate=(.74+.034*Math.min(30,Math.abs(relative)))*doppler;
+    const pass=weight*rush*rush;
     passing+=pass;
     passSide+=pass*pan;
+    passRate+=pass*airRate;
     pack+=weight;
     balance+=weight*pan;
-    if(!rolling||!weight||wheels.length===4&&weight<=wheels[3].weight)continue;
+    rollRate+=weight*tyreRate;
     // Live peers share just a coasting bit. Use the same fallback as the
     // on-screen cranks for older clients and pacers without that signal.
     const coast=r.cadence!=null?r.cadence===0:r.coasting??
       (Number.isFinite(r.effort)?r.effort<=0:roads[r.edge]&&at(r).grade<=-.045);
-    const doppler=343/(343-closing);
-    const rate=Math.max(.05,velocity/10);
+    if(wheels.length===4&&weight<wheels[3].weight){
+      if(coast)distantHub(weight,pan,spin);
+      continue;
+    }
     const level=rolling*Math.sqrt(weight);
     // Behind the rider, shoulders shadow the brightest clicks. Preserve
     // a continuous frequency sweep through overlap and back into open air.
     const cutoff=(8700+3600*gap/distance)/(1+.062*distance);
-    wheels.push({id:r.id??r,weight,pan,cutoff,
-      tyre:[.17*level,(.62+.38*rate)*doppler],
-      hub:[coast?.21*level:0,rate*engagement(r)*doppler]});
-    wheels.sort((a,b)=>b.weight-a.weight);
-    if(wheels.length>4)wheels.pop();
+    wheels.push({id:r.id??r,weight,pan,cutoff,spin,tone:hubTone(r),
+      tyre:[.17*level,tyreRate],air:[.18*level*rush,airRate],
+      hub:[coast?.21*level:0,spin*engagement(r)]});
+    wheels.sort((a,b)=>b.weight-a.weight||(a.id<b.id?-1:a.id>b.id?1:0));
+    if(wheels.length>4){
+      const w=wheels.pop();
+      if(w.hub[0])distantHub(w.weight,w.pan,w.spin);
+    }
   }
   return {wheels,
-    pass:[rolling*.23*Math.min(1,passing),.9+.043*speed,passing?passSide/passing:0],
-    bunch:[rolling*.135*Math.sqrt(Math.min(2,pack)),(.83+.034*speed)*(pack?343/(343-approach/pack):1),pack?balance/pack:0]};
+    pass:[rolling*.095*Math.sqrt(Math.min(2,passing)),passing?passRate/passing:1,passing?passSide/passing:0],
+    freewheels:[rolling*.12*Math.sqrt(Math.min(2,free)),free?freeRate/free:1,free?freeSide/free:0],
+    bunch:[rolling*.135*Math.sqrt(Math.min(2,pack)),pack?rollRate/pack:1,pack?balance/pack:0]};
 }
 
 // Each layer has gain, playback rate and (for directional sounds) stereo pan.
@@ -382,7 +410,7 @@ export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000,
     hub:[rolling*(1-turning)*(.15+.15*roll),wheels*engagement(st)],
     rain:[open*rain*(.13+.09*rush),.9+.24*rush,clamp(side/12,-.65,.65)],
     breath:[rolling*effort*.28,.55+1.19*effort],
-    pass:field.pass,bunch:field.bunch
+    pass:field.pass,bunch:field.bunch,freewheels:field.freewheels
   };
 }
 
@@ -555,6 +583,15 @@ async function textures(){
         tap(x,time+.00063,1120,.0014,.26);
       }
     }),
+    // Beyond the four clear wheels, several unsynchronised ratchets coast
+    // together. Whole click counts keep the clatter seamless at the join.
+    freewheels:await loop(2.15,x=>{
+      for(const count of [345,361,378,517,552,715]){
+        const offset=random(),pitch=1450+random()*1560;
+        for(let i=0;i<count;i++)
+          tap(x,2.15*(i+offset)/count,pitch,.0009,.4+random()*.6);
+      }
+    }),
     shift:await loop(.14,x=>{
       tap(x,.001,2110,.003,.66);
       tap(x,.038,522,.007,1);
@@ -629,8 +666,8 @@ export function rideMixer(ctx,{shift,...loops},options={}){
   }
   for(const [key,buffer] of Object.entries(loops)){
     const {level,tune}=loop(buffer,key==="bunch"?1.37:0);
-    if(["tyre","chain","hub","bunch","pass","traffic","brake","cobbles","gravel","scrub","timber"].includes(key))level.connect(reflections);
-    const pan=["wind","bunch","pass","rain","birds","gulls","surf","traffic","fans","falls","scrub"].includes(key)&&panner();
+    if(["tyre","chain","hub","freewheels","bunch","pass","traffic","brake","cobbles","gravel","scrub","timber"].includes(key))level.connect(reflections);
+    const pan=["wind","freewheels","bunch","pass","rain","birds","gulls","surf","traffic","fans","falls","scrub"].includes(key)&&panner();
     if(pan){level.connect(pan);pan.connect(output);}
     else level.connect(output);
     layers[key]={tune,pan};
@@ -641,14 +678,17 @@ export function rideMixer(ctx,{shift,...loops},options={}){
   function addWheel(){
     const n=voices.length+1;
     const tyre=loop(loops.tyre,.57*n),hub=loop(loops.hub,.293*n);
+    const shell=ctx.createBiquadFilter();
+    shell.type="lowpass";shell.Q.value=4;
+    hub.level.connect(shell);
     const filter=ctx.createBiquadFilter(),pan=panner();
     filter.type="lowpass";
     filter.Q.value=-3;
-    tyre.level.connect(filter);hub.level.connect(filter);
+    tyre.level.connect(filter);shell.connect(filter);
     filter.connect(reflections);
     if(pan){filter.connect(pan);pan.connect(output);}
     else filter.connect(output);
-    const voice={tyre,hub,filter,pan};
+    const voice={tyre,hub,shell,filter,pan};
     voices.push(voice);
     return voice;
   }
@@ -659,15 +699,25 @@ export function rideMixer(ctx,{shift,...loops},options={}){
         voice.id=null;
         voice.tyre.tune(0,1,now);
         voice.hub.tune(0,1,now);
+        voice.air?.tune(0,1,now);
       }
     }
     for(const w of wheels){
       const voice=voices.find(v=>v.id===w.id)||voices.find(v=>v.id==null)||addWheel();
+      if(voice.tone!==w.tone){
+        voice.shell.frequency.setTargetAtTime(w.tone,now,.026);
+        voice.tone=w.tone;
+      }
       voice.id=w.id;
       voice.filter.frequency.setTargetAtTime(w.cutoff,now,.09);
       if(voice.pan)voice.pan.pan.setTargetAtTime(w.pan,now,.072);
       voice.tyre.tune(...w.tyre,now);
       voice.hub.tune(...w.hub,now);
+      if(w.air[0]&&!voice.air&&loops.pass){
+        voice.air=loop(loops.pass,.317*(voices.indexOf(voice)+1));
+        voice.air.level.connect(voice.filter);
+      }
+      voice.air?.tune(...w.air,now);
     }
   }
   let lastGear;

@@ -4,7 +4,7 @@ import {fork,earthJunction,left,portal,traffic,village,publicRoads,installCourse
 
 import {terrain,cover,noise,parcel,cafeAt,earthWater,inWater,earthTown,earthCrossing,roadLift,roadJunctions} from "./alpine-land.js";
 
-import {vertex,fragment,makeProgram,sunlight,driftClouds} from "./alpine-light.js";
+import {vertex,fragment,makeProgram,sunlight,driftClouds,contactLimit} from "./alpine-light.js";
 import {pointAt,plant,boardwalk,guardRail,verge,landmarks,waterfront,tuft,boulder,scree} from "./alpine-scenery.js";
 
 const {sin,cos,sqrt,abs,floor,hypot,min,max,exp}=Math;
@@ -644,8 +644,10 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
   const idle=reduced||frame===3?0:pose.ease!=null?smooth(pose.ease):
     Number(speed>=3&&speed<=11.5&&!signal&&!brace&&!stand&&load<.64&&abs(look)<.095);
   const adjust=idle*eventPhase(clock,37,.72,.44),stretch=idle*eventPhase(clock,130,1.3,1.2);
-  const shoulderCheck=idle*(eventPhase(clock,54,.62,.32)-eventPhase(clock,111,.58,.38));
-  const shift=idle*(1-smooth(abs(tuck)/.06))*(eventPhase(clock,24,.54,.9)-eventPhase(clock,27,.54,.9));
+  const greeting=reduced||frame===3?0:pose.greeting||0;
+  const turnBack=reduced?0:pose.checkShoulder||0;
+  const shoulderCheck=mix(idle*(eventPhase(clock,54,.62,.32)-eventPhase(clock,111,.58,.38)),Math.sign(turnBack),abs(turnBack));
+  const shift=(1-smooth(abs(tuck)/.06))*(reduced?0:clamp((pose.regrip||0)+idle*(eventPhase(clock,24,.54,.9)-eventPhase(clock,27,.54,.9)),-1,1));
   // Retrace exactly the same path on return. Fully grasp the grip recess
   // before lifting the bottle, including when a drink is cut short.
   const reachForBottle=reduced||frame===3?0:pose.bottle??idle*clamp(min(clock-79,84.8-clock)/2.1);
@@ -665,7 +667,7 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
   const lift=cos(angle*2)*drive*(.003+.007*stand)+.083*smooth(stand*1.14);
   const pelvis=[sway,1.016+seat+lift,-.164+.145*riseFromSeat-.012*brace];
   const tt=frame===3?(1-stand):0;
-  const pitch=.947-1.84*tuck+.095*(pose.tuck||0)*(1-stand)+.17*tt-.066*stretch+
+  const pitch=.947-1.84*tuck+.095*(pose.tuck||0)*(1-stand)+.17*tt-.066*stretch-.059*abs(shift)-.048*abs(greeting)+
     .115*stand-.05*(frame===6?1:0)+fatigue*.067-pulse+.009*sin(angle*2)*drive-.056*brace;
   const lean=mix(pitch,1.31,dip);
   // The shoulders counter the loaded hip. Rotate the entire rib cage
@@ -689,7 +691,8 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
   const post=(y,z)=>add(pelvis,add(mul(spine,y),mul(chest,z)));
   bone(out,0,pelvis,shoulderLine,spine,mul(chest,build+pulse*2));
   const face=add(post(.612,-.046),[.045*shoulderCheck,.074,.055-.027*abs(shoulderCheck)]);
-  const heading=reduced?0:clamp(look+.74*(pose.glance||0)+1.43*shoulderCheck,-1.48,1.48);
+  const glance=mix(.74*(pose.glance||0),Math.sign(greeting)*.5,abs(greeting));
+  const heading=reduced?0:clamp(look+glance*(1-abs(shoulderCheck))+1.43*shoulderCheck,-1.48,1.48);
   const nod=.085+check*.32+fatigue*(.125-pulse*2.5)-drink*.205-.08*abs(shoulderCheck)+(reduced?0:pose.sight||0);
   const right=[cos(heading),0,-sin(heading)],fwd=[-right[2],0,right[0]];
   const vertical=add(mul(UP,cos(nod)),mul(fwd,sin(nod))),front=cross(right,vertical);
@@ -728,17 +731,23 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
     }
     const wave=max(0,d*signal),lower=min(1,(pose.hazard||0)+(pose.slow||0));
     if(wave)hand=between(hand,add(shoulder,[d*(.58-.26*lower),-.131-.36*lower,.035]),wave);
+    // A friendly raised palm is deliberately distinct from a turn signal.
+    // Keep the elbow bent and face the approaching cyclist with the wrist.
+    const hello=max(0,d*greeting),beat=pose.salute||0;
+    if(hello)hand=between(hand,add(shoulder,[d*(.251+.05*beat),.118+.024*beat,.29]),hello);
     // As a hand rises above the shoulder, bend that elbow out and down
     // instead of folding the forearm across the chest.
-    const raised=d>0?max(adjust,drink):0;
+    const raised=max(hello,d>0?max(adjust,drink):0);
     const pole=[d*(.14+.23*stand+.28*wave+.5*raised),-.75,-.82+.83*raised];
     hinge(out,i,shoulder,hand,.315*size,.311*size,pole,build);
-    const twist=d*wave*1.46+tops*1.57*d+steer;
-    const gripAxis=[cos(twist),0,-sin(twist)];
+    const twist=d*wave*1.46+tops*1.57*d+steer+d*hello*(.3+.2*beat);
+    const wrist=hello*d*(1.48-.26*beat);
+    const gripAxis=[cos(twist)*cos(wrist),sin(wrist),-sin(twist)*cos(wrist)];
     let palm=UP;
-    if(d>0&&collect){
-      const pitch=collect*(.82-.48*(tip+.71));
-      palm=[sin(twist)*sin(pitch),cos(pitch),cos(twist)*sin(pitch)];
+    if(d>0&&collect||hello){
+      const pitch=hello?-hello*1.3:collect*(.82-.48*(tip+.71));
+      const lift=sin(wrist)*cos(pitch);
+      palm=[sin(twist)*sin(pitch)-cos(twist)*lift,cos(wrist)*cos(pitch),cos(twist)*sin(pitch)+sin(twist)*lift];
     }
     bone(out,i+2,hand,gripAxis,palm,cross(gripAxis,palm));
     const hip=add(pelvis,[d*.083*build,0,0]);
@@ -1076,9 +1085,9 @@ function bicycle(m) {
       m.ball([d*.02,.915,-.2],[.002,.004,.004],[.19,.204,.226],7);
       group(50);
     }
-    tube([0,.874,-.19],[0,.874,-.228],.011,carbon);
-    m.ball([0,.874,-.233],[.022,.012,.009],[1,.024,.006]);
   }
+  tube([0,.874,-.19],[0,.874,-.228],.011,carbon);
+  m.ball([0,.874,-.233],[.022,.012,.009],[1,.024,.006]);
   group(50);
   // One-piece stem and bar. Each station describes the leading and
   // trailing edges of the wing, flowing around the steerer in plan view.
@@ -1375,7 +1384,10 @@ export function riderGeometry(low=false){
   const shoe=[-1,0,2],visor=[-4,0,0],hair=[-5,0,0];
   let start=0;
   const attach=(joint,option=0)=>{
-    for(let i=start;i<m.data.length;i+=12){m.data[i+9]=joint;m.data[i+10]=option;}
+    for(let i=start;i<m.data.length;i+=12){
+      m.data[i+9]=joint;
+      if(option)m.data[i+10]=option;
+    }
     start=m.data.length;
   };
   const stitch=(a,b,r,col)=>m.tube(a,b,r,r,col,4);
@@ -1579,7 +1591,7 @@ export function riderGeometry(low=false){
     ]);
     if(!m.low){
       // Run a tapered, round section over the knuckles to the fingertip.
-      const digit=(rows,z,offset)=>{
+      const digit=(rows,z,offset,openLength=0)=>{
         const path=loft(rows,2),sides=7;
         for(let t=0;t<path.length;t++){
           const [x,y,r]=path[t],prev=path[max(0,t-1)],next=path[min(path.length-1,t+1)];
@@ -1589,7 +1601,12 @@ export function riderGeometry(low=false){
             const a=j*TAU/sides,n=mul(normal,cos(a));
             n[2]=sin(a);
             const colour=t<7?carbon:skin;
-            m.data.push(...add(centre,mul(n,r)),...n,...colour,0,0,0);
+            // An open glove shares the mesh and wrist bone with the curled
+            // grip. Store the extended finger profile in the spare UV pair.
+            const u=t/(path.length-1);
+            const openX=openLength?d*(.013+openLength*u):0;
+            const openY=openLength?.017-.011*u-cos(a)*r:0;
+            m.data.push(...add(centre,mul(n,r)),...n,...colour,0,openX,openY);
             if(t){
               const a=k+j,b=k+(j+1)%sides;
               m.index.push(a-sides,b-sides,b,a-sides,b,a);
@@ -1602,7 +1619,7 @@ export function riderGeometry(low=false){
         const y=-.04+.003*j;
         digit([[.013,.017,.011],[.029,.013,.011],[.036,-.003,.01],
           [.034,y+.011,.009],[.02,y,.008],[.008,y+.002,.007],[.006,y+.003,.003]],
-          .024-j*.018,.007-.003*j);
+          .024-j*.018,.007-.003*j,[.073,.08,.074,.062][j]);
       }
       digit([[-.018,.012,.015],[-.03,.003,.014],[-.036,-.013,.012],
         [-.029,-.027,.01],[-.018,-.03,.009],[-.014,-.028,.004]],-.023,.033);
@@ -1859,7 +1876,7 @@ export function renderRanges(setting,stress,economy=false){
   const grass=mix(economy?40:low?48:balanced?58:70,24,ground);
   const near=low?5:balanced?6:setting==="cinematic"?14:9.5;
   const detail=mix(near,min(near,5.5),ground);
-  const capacity=economy?8:low?16:22;
+  const capacity=economy?8:low?16:contactLimit;
   return {grass,ground,shadows,reflections,detail,capacity,
     shade:mix(near*2.6,10,shadows),far:145-65*pack,limit:mix(capacity,min(11,capacity),pack)};
 }
@@ -1891,6 +1908,39 @@ export function bikeFrame({fx,fz,grade,bend},pose,speed,reduced=false){
   const roll=add(mul(right,cos(tilt)),mul(normal,-sin(tilt)));
   const up=add(mul(normal,cos(tilt)),mul(right,sin(tilt)));
   return {basis:[...roll,...up,...along],normal,steer:Math.atan(1.01*(bend+curvature))};
+}
+
+// Share the final wheel placement across contact, projected shadow and
+// lit passes. Never use a predicted centreline after the bike has steered.
+function placeBike(person,reduced,studio){
+  const {r,p,lane}=person;
+  person.frame=bikeFrame(p,r.pose,r.speed,reduced);
+  person.foot=pointAt(p,roadLift(r.edge)+.006,lane);
+  if(!studio)fitJunction(person.foot);
+}
+
+export function packRoadContacts(out,people,range,weather,reduced){
+  let count=0;
+  const water=(weather.damp??weather.wet??0)*(1-range.reflections)*(1-(weather.ice||0));
+  for(const person of people){
+    const {r,depth,opacity=1}=person;
+    // The road material already accounts for the local rider. Ghosts
+    // don't make a second dark patch when their wheel lines up with ours.
+    if(!depth||r.ghost||depth>=range.shade)continue;
+    const strength=opacity*smooth((range.shade-depth)/5);
+    if(strength<.01||count>=contactLimit)continue;
+    placeBike(person,reduced,false);
+    const {basis:b,normal}=person.frame;
+    const offset=count++*12;
+    out.set(person.foot,offset);
+    out[offset+3]=strength;
+    out[offset+4]=b[6];out[offset+5]=b[7];out[offset+6]=b[8];
+    out[offset+7]=water>.01?water*smooth((15-depth)/6)*(1-portal(r.edge,r.s)):0;
+    out.set(normal,offset+8);
+    // Sine of the lean, signed by the rider's right vector.
+    out[offset+11]=-(b[0]*normal[0]+b[1]*normal[1]+b[2]*normal[2]);
+  }
+  return count;
 }
 
 // Third-person chase rig. Follow the rider's line without swinging the
@@ -2129,14 +2179,13 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     gl.uniform1f(controls.opacity,1);
   }
   function actor(person,time,detail,reduced){
-    const {r,p,lane,kit,tuck,depth,fine}=person;
+    const {r,kit,tuck,depth,fine}=person;
     const {bike,rider}=models[Number(detail===0||depth>0&&!fine)];
     const {angle,stand,spin}=r.pose;
-    const {basis,normal,steer}=bikeFrame(p,r.pose,r.speed,reduced);
-    const foot=pointAt(p,roadLift(r.edge)+.006,lane);
-    if(!studio)fitJunction(foot);
+    if(!person.frame)placeBike(person,reduced,studio);
+    const {basis,normal,steer}=person.frame;
     const wheel=spin;
-    gl.uniform3fv(controls.origin,foot);gl.uniform3fv(controls.roadNormal,normal);
+    gl.uniform3fv(controls.origin,person.foot);gl.uniform3fv(controls.roadNormal,normal);
     gl.uniformMatrix3fv(controls.basis,false,basis);
     const [,skin=kit%complexions.length,pattern=kit,frame=0,tint=kit,rim=0,helmet=kit%3,shoe=0]=r.outfit||[];
     const style=r.style||{},trim=pigment(style.secondary,null);
@@ -2170,7 +2219,8 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     gl.uniform2f(controls.freehub,cos(cassette),sin(cassette));
     gl.uniform1f(controls.shifting,r.pose.shift||0);
     gl.uniform2fv(controls.chassis,suspension(r,frame,reduced));
-    gl.uniform1f(controls.flutter,reduced?0:Math.min(1,r.speed/12));
+    const inhale=reduced?0:sin(r.pose.breath||0)*(.19+.81*(r.pose.ventilation||0));
+    gl.uniform3f(controls.flutter,reduced?0:Math.min(1,r.speed/12),reduced?0:r.pose.greeting||0,inhale);
     gl.uniform1i(controls.actor,1);
     draw(bike);
     if(studio&&r.bikeOnly)return;
@@ -2247,6 +2297,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
   // Give a visible rider priority over an almost-equidistant newcomer.
   // Separate enter/leave thresholds avoid flipping meshes mid-stroke.
   const retained=new Map();
+  const tyrePlane=uniform("tyrePlane[0]"),contacts=new Float32Array(contactLimit*12);
   let stream;
   function upload(tile,x,z){
     tiles.set(id(x,z),{x,z,cx:(x+.5)*tileSize,cz:(z+.5)*tileSize,
@@ -2425,6 +2476,16 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
     for(const t of visible)draw(t.shadow);
+    const instances=packRoadContacts(contacts,people,range,weather,reduced);
+    if(instances){
+      gl.uniform1i(controls.actor,6);
+      gl.uniform4fv(tyrePlane,contacts,0,instances*12);
+      // Procedural corners. Reuse a bound effect layout so WebGL has
+      // a divisor-zero attribute even though only gl_VertexID is needed.
+      gl.bindVertexArray(spray.layout);
+      const damp=(weather.damp??weather.wet??0)>.01&&range.reflections<1;
+      gl.drawArraysInstanced(gl.TRIANGLES,0,damp?12:6,instances);
+    }
     gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,255);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);
     gl.uniform1i(controls.castShadow,1);
     const vehicleRow=reduced?null:traffic(st,epoch,riders);
@@ -2450,10 +2511,10 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     if(!reduced&&(weather.damp??weather.wet)>.05&&!weather.snow){
       gl.enable(gl.BLEND);gl.depthMask(false);
       gl.uniform1i(controls.actor,4);
-      for(const {r,p,lane,depth,opacity=1} of people){
+      for(const {r,p,lane,depth,frame,opacity=1} of people){
         if(depth>(economy?7:17)||r.speed<2||portal(r.edge,r.s)>.5)continue;
         gl.uniform3fv(controls.origin,pointAt(p,.12,lane));
-        gl.uniformMatrix3fv(controls.basis,false,bikeFrame(p,r.pose,r.speed).basis);
+        gl.uniformMatrix3fv(controls.basis,false,frame.basis);
         gl.uniform1f(controls.spraySpeed,min(1,r.speed/17));
         gl.uniform1f(controls.opacity,opacity);
         draw(spray);
@@ -2467,10 +2528,10 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
       gl.enable(gl.BLEND);gl.depthMask(false);
       gl.uniform1i(controls.actor,5);
       gl.bindVertexArray(spray.layout);
-      for(const {r,p,lane,depth,palette,opacity=1} of people){
+      for(const {r,foot,frame,depth,palette,opacity=1} of people){
         if(depth>(economy?7:12)||!Number.isFinite(r.pose.breath))continue;
-        gl.uniform3fv(controls.origin,pointAt(p,roadLift(r.edge)+.006,lane));
-        gl.uniformMatrix3fv(controls.basis,false,bikeFrame(p,r.pose,r.speed).basis);
+        gl.uniform3fv(controls.origin,foot);
+        gl.uniformMatrix3fv(controls.basis,false,frame.basis);
         gl.uniformMatrix4fv(controls.bones,false,palette.bones);
         gl.uniform3f(breath,r.pose.breath,r.pose.ventilation??r.pose.load??0,min(r.speed,23));
         gl.uniform1f(controls.opacity,cold*opacity);

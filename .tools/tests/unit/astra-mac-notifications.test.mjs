@@ -53,6 +53,20 @@ test("Old Mac hosts, stop indications, control replies and disconnects remain co
   assert.equal(device.gatt.connected,false);
 });
 
+test("Mac meter takeover during a delayed frame preserves trainer work up to the captured zero",async t=>{
+  const {ble,device}=await fixture(t);
+  const sensors=new Sensors(ble);
+  t.after(()=>sensors.close());
+  await sensors.pair("trainer",assert.fail,assert.fail);
+  await sensors.pair("power",assert.fail,assert.fail);
+  // The meter callback arrives first. Its zero only covers the last 50 ms.
+  window.astraPeripheral({id:device.id,uuid:0x2a63,bytes:[0,0,0,0],capturedAtMs:epoch-50});
+  window.astraPeripheral({id:device.id,uuid:0x2ad2,bytes:[65,0,200,0],capturedAtMs:epoch-100});
+  window.astraPeripheral({id:device.id,uuid:0x2ad2,bytes:[65,0,240,0],capturedAtMs:epoch-20});
+  assert.deepEqual(sensors.powerWindow(9900,10000),{watts:100,age:.05});
+  assert.equal(sensors.metrics(10000).pwr,0);
+});
+
 test("A queued FTMS sprint contributes its actual work without extending trainer freshness",async t=>{
   const {ble,device}=await fixture(t);
   const sensors=new Sensors(ble);

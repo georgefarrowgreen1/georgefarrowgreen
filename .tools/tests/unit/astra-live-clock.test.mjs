@@ -94,7 +94,11 @@ test("time-weighted trainer work preserves short surges, source priority and rea
   sensors.read(meter,"power",view(0,0,0,0),1500);send(1500,900);
   assert.equal(sensors.powerWindow(1500,2000).watts,0);
   send(5000,300);
-  assert.equal(sensors.powerWindow(5000,5500).watts,300);
+  // The measured zero holds up to the expiry boundary. The trainer
+  // becomes the live reading there, without backdating its watts.
+  assert.deepEqual(sensors.powerWindow(5000,5500),{watts:0,age:.5});
+  assert.equal(sensors.metrics(5500,2100).pwr,300);
+  assert.equal(sensors.powerWindow(5500,6000).watts,300);
   assert.equal(sensors.powerWindow(8600,9100),null);
   for(let t=10000;t<11000;t++)send(t,240);
   assert.ok(trainer.powerSamples.length<=128);

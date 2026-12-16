@@ -3,6 +3,7 @@ import {alpineBackdrop,courseList,duration,titleOf} from "./astra-deck.js";
 import {drawMap,cafes} from "./alpine-land.js";
 import {summits} from "./astra-expeditions.js";
 import {climbLabel} from "./astra-expeditions.js";
+import {clubs as roadClubs} from "./astra-peloton.js";
 import {roadGap,lineClear,airflow,clamp,at,travel,roads,fork,left,IMPORTED,earthJunction,turnBearing,turnAngles,turnHint} from "./alpine-course.js";
 import {earthLabels} from "./astra-earth-data.js";
 
@@ -672,7 +673,7 @@ const round=n=>Math.round(n*10)/10;
 export function packScreen(st,mode,others=[],eventKind){
   const type=eventKind?(eventKind==="race"?"event":eventKind):st.tt?"tt":mode;
   if(!["friends","race","event","team","relay","pace","partner","twin","group","tt","crit","track","hill","qualifier","endurance"].includes(type))return;
-  const riders=others.filter(q=>!q.ghost);
+  const riders=others.filter(q=>!q.ghost&&!q.ambient);
   const wheels=[];
   for(const r of riders){
     const gap=roadGap(st,r);
@@ -698,7 +699,31 @@ export function packScreen(st,mode,others=[],eventKind){
   }
   return pack;
 }
-export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eventKind,climbInfo,wheelGap}){
+// One public marker per virtual group. Names and jerseys come from the
+// phone's own catalogue. Private courses keep their relative trace only.
+function clubFrame(st,leaders){
+  if(st.edge===IMPORTED||st.tt||st.closedRoad||st.stage!=null||!leaders?.length)return;
+  const rows=[];
+  for(const r of leaders){
+    if(!r.ambient||!r.captain||r.edge===IMPORTED||!roadClubs[r.clubIndex])continue;
+    rows.push([r.clubIndex,r.wave,r.edge,Math.round(r.s),r.dir,fork(r).choice,round(r.speed),Math.ceil(r.eta),r.joined?1:0]);
+  }
+  if(rows.length)return rows;
+}
+export function clubMarkers(frame){
+  const markers=[];
+  for(const [clubIndex,wave,edge,s,dir,pick,speed,eta,joined] of frame.clubs||[]){
+    const club=roadClubs[clubIndex];
+    if(!club||!roads[edge]||edge===IMPORTED)continue;
+    const r={clubIndex,wave,edge,s:Math.min(s,roads[edge].length),dir,pick,speed,eta,name:"free",
+      ambient:true,captain:true,joined:!!joined,club:clubIndex+"-"+wave,clubName:club.name,clubSize:club.size,kit:club.kit};
+    r.exit=fork(r).options[pick].name;
+    markers.push(r);
+  }
+  return markers;
+}
+
+export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eventKind,climbInfo,wheelGap,clubs}){
   const p=at(st),ahead=[],probe={...st};
   for(let i=0;i<=40;i++){
     const q=i?at(travel(probe,25)):p,dx=q.x-p.x,dz=q.z-p.z;
@@ -706,6 +731,7 @@ export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eve
     ahead.push([round(-dx*p.fz+dz*p.fx),round(dx*p.fx+dz*p.fz),round(q.y-p.y)]);
   }
   const pack=packScreen(st,mode,others,eventKind);
+  const markers=!eventKind&&["solo","friends"].includes(mode)&&clubFrame(st,clubs);
   // Only this instant's comparison reaches the phone, never the personal ghost.
   let pacing;
   if(climbInfo){
@@ -718,7 +744,7 @@ export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eve
   const earth=j&&{id:j.id,pick:j.pick,distance:Math.ceil(j.distance),angles:j.angles,options:j.options.map(o=>({
     length:Math.round(o.length),gain:Math.round(o.gain),grade:round(o.grade*100)}))};
   return {paths:4,edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
-    ...(pack?{pack}:{}),...(earth?{earth}:{}),...(pacing?{pacing}:{}),
+    ...(pack?{pack}:{}),...(markers?{clubs:markers}:{}),...(earth?{earth}:{}),...(pacing?{pacing}:{}),
     ...(Number.isFinite(st.conditions?.temp)?{temperature:Math.round(clamp(st.conditions.temp,-80,70)),
       grip:st.conditions.ice>.1?"Ice":st.conditions.snow?"Snow":st.conditions.damp>.24?"Wet":"Dry"}:{}),
     ...(Number.isFinite(st.headwind)?{headwind:round(clamp(st.headwind,-70,70))}:{}),
@@ -1071,6 +1097,83 @@ function groupScreen(distance,unit,metre){
   return {el,update};
 }
 
+// Estimate an intercept on the current road, at a common junction, or on
+// one immediately reachable exit. Never extrapolate through a second fork
+// or suggest cutting across switchbacks. A suggestion cannot set a turn.
+export function clubMeeting(st,leaders){
+  if(!leaders.length||st.edge===IMPORTED)return;
+  const {i,choice}=fork(st),toFork=left(st),arrival=st.speed>=1?toFork/st.speed:Infinity;
+  const canTake=pick=>pick===choice||st.turns&&arrival>5;
+  let best;
+  for(const rider of leaders){
+    const same=rider.dir===st.dir,here=rider.edge===st.edge;
+    const gap=same?roadGap(st,rider):null;
+    let score=Infinity,kind="elsewhere",seconds,via;
+    if(rider.joined){
+      kind="joined";score=-1;
+    }else if(gap!=null&&Math.abs(gap)<=100){
+      kind="near";score=Math.abs(gap);
+    }else if(same){
+      const delta=st.speed-rider.speed;
+      const pick=Math.floor(rider.edge/8),next=rider.edge%8===i&&canTake(pick);
+      const metres=here?gap:next?toFork+roads[rider.edge].length-left(rider):null;
+      const meet=metres!=null&&Math.abs(delta)>.2?metres/delta:Infinity;
+      if(st.speed>=1&&meet>0&&meet<=300&&meet<rider.eta&&(!here||meet<arrival)){
+        kind=metres>0?"catch":"overtake";score=100+meet;seconds=meet;
+        if(next)via=roads[rider.edge].name;
+      }else if(rider.edge%8===st.edge%8&&canTake(rider.pick)&&arrival<=300&&rider.eta<=300&&
+        Math.abs(arrival-rider.eta)*Math.max(st.speed,rider.speed,6)<=100){
+        kind="junction";score=100+Math.max(arrival,rider.eta);seconds=rider.eta;via=rider.exit;
+      }else if(gap!=null){
+        kind="gap";score=500+Math.abs(gap);
+      }
+    }else if(here){
+      kind="oncoming";score=100000+Math.abs(st.s-rider.s);
+    }
+    if(!best||score<best.score)best={rider,score,kind,seconds,via,gap};
+  }
+  return best;
+}
+
+function clubScreen(distance,unit,metre,locate){
+  const menu=options([]),name=h("b"),pace=h("small"),hint=h("strong"),next=h("span");
+  menu.setAttribute("aria-label","Virtual club to follow on the map");
+  const focus=key([icon("pin",16),"Locate"],locate);
+  const el=h("div.ac-group.ac-clubs",{},
+    h("div.ac-picker",{},h("label",{},menu,icon("chev",18)),focus),h("div.ac-score",{},name,pace),hint,next);
+  let selected,roster;
+  function update(st,markers){
+    const order=markers.map(r=>r.club).join(",");
+    if(order!==roster){
+      roster=order;
+      const value=menu.value;
+      menu.replaceChildren(h("option",{value:""},"Best match"),...markers.map(r=>h("option",{value:r.club})));
+      if(markers.some(r=>r.club===value))menu.value=value;
+    }
+    markers.forEach((r,i)=>{
+      const title=r.clubName+" "+(r.wave+1)+" · "+roads[r.edge].name;
+      if(menu.options[i+1].text!==title)menu.options[i+1].text=title;
+    });
+    const match=clubMeeting(st,menu.value?markers.filter(r=>r.club===menu.value):markers);
+    if(!match)return;
+    const {rider:r,kind,seconds,via,gap}=match;
+    selected=r;
+    const eta=t=>"≈"+(t<60?Math.max(1,Math.round(t))+" s":Math.round(t/60)+" min");
+    const where=gap===0?"Alongside":distance(Math.abs(gap))+(gap>0?" ahead":" behind");
+    name.textContent=r.clubName;
+    pace.textContent=r.clubSize+" virtual riders · "+(r.speed*3600/metre).toFixed(1)+" "+unit+"/h";
+    hint.textContent=kind==="joined"?"Riding together · "+roads[r.edge].name:
+      kind==="near"?where+" · Join via Riders → Clubs":
+      kind==="catch"?"Catch in "+eta(seconds)+(via?" via "+via:" · "+where):
+      kind==="overtake"?"They’ll reach you in "+eta(seconds):
+      kind==="junction"?"Meet at the turn for "+via:
+      kind==="gap"?where+" · Same direction":
+      (st.dir===r.dir?"Same direction":"Opposite direction")+" · "+roads[r.edge].name;
+    next.textContent="Their next turn · "+r.exit+" in "+eta(r.eta);
+  }
+  return {el,menu,update,get selected(){return selected;}};
+}
+
 const metricIcons={Power:"bolt",Speed:"gauge",Grade:"trend",Time:"today",Distance:"pin",Ascent:"mountain",
   Cadence:"loop","Heart rate":"heart","Draft saving":"wave","Next turn":"explore",Gear:"ride",Wind:"wave",Surface:"mountain",Temperature:"contrast"};
 function companionStandby(status){
@@ -1090,22 +1193,25 @@ export function openCompanion(owner,current,metric=true){
   const distance=m=>m>metre*.3?(m/metre).toFixed(1)+" "+unit:Math.round(m*(metric?1:1.09361))+(metric?" m":" yd");
   const gain=m=>Math.round(m*(metric?1:3.28084))+(metric?" m":" ft");
   let data,id,stopped=false,timer,expiry,last=0,signature="",pending=false,reading,waitingFor,wake,clearAt=0;
-  let page="Ride",zoom=0,view={level:0},drag;
+  let page="Ride",zoom=0,view={level:0,metric},drag,markers=[],clubsTab;
   const status=h("span.ac-connection",{role:"status"},"Connecting"),close=key([icon("x",24),"Close"],()=>dialog.close());
   close.className="ac-close";
   const title=h("b",{tabindex:-1,autofocus:true},icon("mountain",27),"Astra Companion"),tabs=h("div.ac-tabs",{hidden:true,role:"group","aria-label":"Companion screens"});
   const {settings,save}=phonePreferences(),alertPattern=turnAlerts(),gapPattern=wheelAlerts();
-  for(const [name,symbol] of Object.entries({Ride:"ride",Climb:"mountain",Group:"team",Customise:"sliders"})){
+  for(const [name,symbol] of Object.entries({Ride:"ride",Climb:"mountain",Group:"team",Clubs:"explore",Customise:"sliders"})){
     const btn=key([icon(symbol,name==="Customise"?20:17),name!=="Customise"&&name],()=>select(name));
     btn.setAttribute("aria-label",name);
+    if(name==="Clubs"){clubsTab=btn;btn.hidden=true;}
     tabs.append(btn);
   }
   function select(name){
+    if(page==="Clubs"&&name!==page){zoom=0;view={level:0,metric};drag=null;}
     page=name;panel.dataset.page=page;
     for(const btn of tabs.children)btn.setAttribute("aria-pressed",String(btn.getAttribute("aria-label")===page));
     tiles.hidden=preview.hidden=page!=="Ride";
     slopes.el.hidden=page!=="Climb";
     group.el.hidden=page!=="Group";
+    peloton.el.hidden=page!=="Clubs";
     settingsPanel.hidden=page!=="Customise";
     dialog.scrollTop=0;
     paint();
@@ -1114,7 +1220,7 @@ export function openCompanion(owner,current,metric=true){
   let choices;
   const chart=h("canvas",{width:680,height:92,"aria-label":"Elevation ahead"});
   const map=h("canvas",{width:680,height:334,"aria-label":"Ride map"});
-  const mapToggle=key("Overview",()=>{zoom=(zoom+1)%3;view={level:zoom===2?4:0};drag=null;paint();});
+  const mapToggle=key("Overview",()=>{zoom=(zoom+1)%3;view={level:zoom===2?4:0,metric};drag=null;paint();});
   const metrics=defaultTiles.map(()=>h("b",{},"—"));
   const tiles=h("div.ac-metrics",{},metrics.map(value=>h("div",{},h("small"),value)));
   const shortNames={"Cadence / distance":"RPM / "+unit,"Heart / ascent":"HR / "+(metric?"m":"ft"),
@@ -1145,10 +1251,14 @@ export function openCompanion(owner,current,metric=true){
   const wave=h("div.ac-actions.ac-wave",{role:"group","aria-label":"Send to group"},Object.entries(reactions).map(([kind,label])=>key([icon(symbols[kind],18),label],()=>command(kind))));
   const workout=intervalPanel(),draft=draftReadout();
   const slopes=climbScreen(distance,gain,metric),group=groupScreen(distance,unit,metre);
+  const peloton=clubScreen(distance,unit,metre,()=>{
+    zoom=2;view={level:4,locate:true,metric};drag=null;paint();
+  });
+  peloton.menu.onchange=paint;
   const preview=h("div.ac-profile",{},climb,chart),guidance=h("div.ac-guidance",{},road,instruction);
   const panel=h("section",{hidden:true},
     h("div.ac-directions",{},guidance,h("div.ac-map",{},map,draft.el,mapToggle),turns),
-    h("div.ac-data",{},workout.el,tiles,preview,slopes.el,group.el,settingsPanel,wave,actions,feedback));
+    h("div.ac-data",{},workout.el,tiles,preview,slopes.el,group.el,peloton.el,settingsPanel,wave,actions,feedback));
   const waiting=companionStandby(status);
   const day=getComputedStyle(document.documentElement).colorScheme==="light";
   const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("div.ac-sky",{},alpineBackdrop(day)),
@@ -1158,7 +1268,7 @@ export function openCompanion(owner,current,metric=true){
   const seen=new Set();
   function offline(reason){
     clearTimeout(expiry);
-    data=null;id=null;waitingFor=null;pending=false;signature="";panel.hidden=true;waiting.hidden=false;
+    data=null;id=null;waitingFor=null;pending=false;signature="";panel.hidden=true;waiting.hidden=false;markers=[];
     title.hidden=false;tabs.hidden=true;drag=null;
     if(status.classList.contains("online"))waiting.lastChild.prepend(status);
     if(status.textContent!==reason)status.textContent=reason;
@@ -1169,6 +1279,7 @@ export function openCompanion(owner,current,metric=true){
   map.onpointerdown=e=>{
     if(!data||zoom!==2||data.edge===IMPORTED)return;
     const p=at(data);
+    view.locate=false;
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,cx:view.x??p.x,cz:view.z??p.z};
     map.setPointerCapture(e.pointerId);
   };
@@ -1179,7 +1290,7 @@ export function openCompanion(owner,current,metric=true){
     view.x=clamp(drag.cx+(drag.x-e.clientX)*view.units,-24500,24500);
     view.z=clamp(drag.cz+(drag.y-e.clientY)*view.units,-24500,24500);
     if(!panFrame)panFrame=requestAnimationFrame(()=>{
-      panFrame=null;if(drag&&data&&map.clientWidth)drawMap(map,{...data,name:"free"},[],"full",view);
+      panFrame=null;if(drag&&data&&map.clientWidth)drawMap(map,{...data,name:"free"},markers,"full",view);
     });
   };
   function paintMap(){
@@ -1196,7 +1307,11 @@ export function openCompanion(owner,current,metric=true){
       mapToggle.replaceChildren(icon(["explore","lookup","pin"][zoom],17),["Overview","Zoom in","Follow"][zoom]);
     }
     map.classList.toggle("ac-pan",zoom===2);
-    drawMap(map,{...data,name:"free",paths:data.paths||3},[],zoom?"full":"mini",view);
+    if(view.locate&&peloton.selected){
+      const p=at(peloton.selected);
+      view.x=p.x;view.z=p.z;
+    }
+    drawMap(map,{...data,name:"free",paths:data.paths||3},markers,zoom?"full":"mini",view);
   }
   const resize=new ResizeObserver(paintMap);
   resize.observe(map);
@@ -1264,6 +1379,7 @@ export function openCompanion(owner,current,metric=true){
     if(page==="Ride")profile(chart,data.ahead);
     if(page==="Climb")slopes.update(data.ahead,data.pacing);
     if(page==="Group")group.update(st.pack);
+    if(page==="Clubs")peloton.update(st,markers);
     wave.hidden=!st.social||page!=="Group";
     paintMap();
   }
@@ -1294,7 +1410,7 @@ export function openCompanion(owner,current,metric=true){
       else{
         if(id!==r.id){
           seen.clear();feedback.textContent="";waitingFor=null;pending=false;
-          signature="";zoom=0;view={level:0};drag=null;
+          signature="";zoom=0;view={level:0,metric};drag=null;peloton.menu.value="";
         }
         const steer=waitingFor?.kind==="turn"||waitingFor?.kind==="earth";
         if(waitingFor&&r.ack===waitingFor.seq){
@@ -1305,6 +1421,8 @@ export function openCompanion(owner,current,metric=true){
           waitingFor=null;
         }
         data=r.data;id=r.id;last=Date.now()-age;
+        markers=clubMarkers(data);clubsTab.hidden=!markers.length;
+        if(page==="Clubs"&&clubsTab.hidden)select("Ride");
         clearTimeout(expiry);expiry=setTimeout(()=>offline("Reconnecting"),5000-age);
         if(!status.classList.contains("online")){
           guidance.append(status);status.classList.add("online");

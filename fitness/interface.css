@@ -1045,3 +1045,34 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
   .ac-screen .ac-climb:has(.ac-pacing:not([hidden])) canvas {height:32px}
   .ac-screen .ac-pacing b {font-size:13px}
 }
+
+/* Roaming clubs have their own screen so a suggestion never displaces
+   live friend gaps, turn alerts or player data. */
+.ac-screen .ac-clubs {grid-template-columns:minmax(0,1fr);gap:7px}
+.ac-screen .ac-clubs .ac-picker {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.ac-screen .ac-clubs .ac-picker label {position:relative;min-width:0}
+.ac-screen .ac-clubs .ac-picker label svg {position:absolute;right:8px;top:13px;transform:rotate(90deg);pointer-events:none}
+.ac-screen .ac-clubs select {appearance:none;width:100%;text-overflow:ellipsis;padding:5px 30px 5px 12px;min-height:44px;border:1px solid var(--ac-line);border-radius:18px;color:var(--ac-ink);background:var(--ac-frost);font:560 16px var(--font)}
+.ac-screen .ac-clubs .ac-picker button {padding-inline:14px;font-size:14px}
+.ac-screen .ac-clubs .ac-score {padding-top:4px}
+.ac-screen .ac-clubs strong {font-size:15px;line-height:1.2}
+.ac-screen .ac-clubs > span {font-size:13px;color:var(--ac-soft)}
+@media (max-width:454px){
+  .ac-screen .ac-tabs:has([aria-label=Clubs]:not([hidden])) button:not(:last-child) svg {display:none}
+  .ac-screen .ac-tabs:has([aria-label=Clubs]:not([hidden])) button {padding-inline:0;font-size:13px}
+}
+@media (max-height:720px){
+  .ac-screen .ac-clubs {padding:9px 11px;gap:4px}
+  .ac-screen .ac-clubs .ac-score {padding-top:0}
+}
+@media (max-height:780px) and (orientation:portrait){
+  .ac-screen [data-page=Clubs] .ac-step {display:none}
+}
+/* A fourth exit can wrap onto a second line on the smallest mounts. */
+@media (orientation:landscape) and (max-height:360px){
+  .ac-screen .ac-map {flex-basis:76px}
+  .ac-screen .ac-map button {font-size:0;gap:0;width:44px}
+}
+@media (orientation:portrait) and (min-height:821px) and (max-height:900px){
+  .ac-screen [data-page=Group]:has(.ac-road:nth-child(4)) .ac-wheels>div {min-height:30px}
+}

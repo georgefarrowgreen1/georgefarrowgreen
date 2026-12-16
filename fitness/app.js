@@ -1849,8 +1849,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "8.1.0";
-const NEWS = "Meet virtual cyclists riding both ways in Astra 8.1. In Solo, open Riders to share the lead with a nearby cyclist. Choose Road riders in setup to change how busy the roads are or turn them off.";
+const BUILD = "8.2.0";
+const NEWS = "Meet roaming clubs on the open roads of Astra 8.2. Ride with familiar cyclists in Solo, find the same groups as your friends and plan where to meet them on Companion.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

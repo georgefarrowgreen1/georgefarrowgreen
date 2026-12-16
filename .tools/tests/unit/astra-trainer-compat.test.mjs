@@ -6,6 +6,70 @@ import {advance,riderPhysics,spawn} from "../../../fitness/alpine-course.js";
 const view=(...bytes)=>new DataView(Uint8Array.from(bytes).buffer);
 const word=n=>[n&255,n>>8&255];
 
+test("Trainer and meter handoffs deliver the same work through short or delayed Astra ticks",()=>{
+  const packets=[
+    [0,"trainer",240],[80,"power",300],[3500,"trainer",200],
+    [4025,"trainer",240],[4190,"power",340]
+  ];
+  const ride=ticks=>{
+    const sensors=new Sensors(),state=spawn("lake"),body=riderPhysics(73,178,"hoods",8,{ftp:250});
+    for(const role of ["power","trainer"])sensors.devices.set(role,{values:{}});
+    let start=0,index=0;
+    for(const end of ticks){
+      while(index<packets.length&&packets[index][0]<=end){
+        const [at,role,watts]=packets[index++];
+        sensors.read(sensors.devices.get(role),role,view(role==="power"?0:65,0,...word(watts)),at);
+      }
+      const {watts,age}=sensors.powerWindow(start,end);
+      if(end===100)assert.equal(watts,252,"The trainer covers the first 80 ms");
+      if(end===4100){
+        assert.equal(watts,288,"The meter expires 80 ms into this tick");
+        assert.equal(age,.075,"Freshness follows the source live at the end");
+      }
+      if(start===4100&&end===4200)assert.equal(watts,250,"The meter returns with 10 ms to go");
+      advance(state,(end-start)/1000,{pwr:watts},body);
+      start=end;
+    }
+    return state.joules;
+  };
+  const expected=.08*240+4*300+.11*240+.01*340;
+  for(const ticks of [Array.from({length:42},(_,i)=>(i+1)*100),[80,4080,4190,4200],[4200]])
+    assert.ok(Math.abs(ride(ticks)-expected)<1e-8);
+});
+
+test("A long standstill cannot displace fresh trainer speed and cadence on the first turn back",()=>{
+  for(const role of ["cadence","power"]){
+    const sensors=new Sensors(),item={values:{}},trainer={values:{}};
+    sensors.devices.set(role,item);
+    sensors.devices.set("trainer",trainer);
+    const cps=role==="power";
+    const report=(t,turns,seconds)=>sensors.read(item,role,view(...(cps?[48,0,150,0]:[3]),
+      ...word(turns),0,0,...word(seconds*(cps?2048:1024)),...word(turns),...word(seconds*1024)),t);
+    report(0,5,0);
+    for(let t=1000;t<=31000;t+=1000)report(t,6,1);
+    sensors.read(trainer,"trainer",view(4,0,16,14,180,0),31990);
+    report(32000,7,32);
+    assert.deepEqual(sensors.metrics(32000,2100),{hr:null,spd:10,cad:90,pwr:cps?150:null});
+    report(32500,8,32.5);
+    assert.deepEqual(sensors.metrics(32500,2100),{hr:null,spd:4.2,cad:120,pwr:cps?150:null});
+  }
+});
+
+test("Two consistent slow turns establish a rate even when each takes a whole freshness window",()=>{
+  for(const period of [4,5]){
+    const sensors=new Sensors(),item={values:{}};
+    sensors.devices.set("cadence",item);
+    for(let s=0;s<=period*2;s++){
+      const turns=Math.floor(s/period),clock=word(turns*period*1024);
+      sensors.read(item,"cadence",view(3,...word(turns),0,0,...clock,...word(turns),...clock),s*1000);
+      if(s===period)assert.equal(sensors.metrics(s*1000,2100).cad,null,"An isolated turn needs confirmation");
+    }
+    const {cad,spd}=sensors.metrics(period*2000,2100);
+    assert.equal(cad,60/period);
+    assert.ok(Math.abs(spd-2.1/period)<1e-9);
+  }
+});
+
 test("A partial power-meter report cannot displace live FTMS power in Astra physics",()=>{
   const sensors=new Sensors(),meter={values:{}},trainer={values:{}};
   sensors.devices.set("trainer",trainer);

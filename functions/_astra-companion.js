@@ -53,6 +53,23 @@ function pack(g){
   return result;
 }
 
+// Virtual club captains are public simulation markers, separate from
+// friends' anonymous gaps. No strings, rider IDs, private tracks or commands.
+function captains(rows){
+  if(!Array.isArray(rows)||rows.length>42)invalid();
+  const seen=new Set();
+  return rows.map(row=>{
+    if(!Array.isArray(row)||row.length!==9)invalid();
+    const [index,wave,edge,s,dir,pick,speed,eta,joined]=row;
+    const id=number(index,0,4,true)*64+number(wave,0,63,true);
+    number(edge,0,31,true);
+    number(pick,0,3,true);
+    if(seen.has(id)||edge===24||![1,-1].includes(dir)||pick===3&&(edge+dir)%8===0)invalid();
+    seen.add(id);
+    return [index,wave,edge,number(s,0,61000,true),dir,pick,number(speed,0,50),number(eta,0,86400,true),number(joined,0,1,true)];
+  });
+}
+
 // Earth uses public, numbered branches. Resolve road names on the phone
 // from its own course catalogue. Private imports never have branches.
 function earth(e){
@@ -90,6 +107,8 @@ function frame(f){
   if(result.edge!==24)result.s=number(f.s,0,61000);
   else if(f.earth!=null)result.earth=earth(f.earth);
   if(f.pack!=null)result.pack=pack(f.pack);
+  if(f.clubs!=null&&result.edge!==24&&(!result.pack||result.pack.mode==="friends"))
+    result.clubs=captains(f.clubs);
   if(f.pacing!=null){
     const {remaining,gap,ramp}=f.pacing;
     const pacing={remaining:number(remaining,0,61000,true)};
@@ -121,6 +140,7 @@ export async function companion(D,owner,b,now=Date.now()){
     const expired=row.command==null&&row.sent!=null;
     const data=JSON.parse(row.payload);
     // Older Companions can still display the relative profile and telemetry.
+    if(b.paths!==4)delete data.clubs;
     if(b.paths!==4&&(data.edge>24||data.pick===3)){
       data.edge=24;data.pick=0;data.turns=false;delete data.s;
     }

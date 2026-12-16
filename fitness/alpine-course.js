@@ -805,6 +805,28 @@ export function traffic(st,seconds,riders=[]){
   return fade>0?{edge:st.edge,s,dir:-st.dir,speed,fade,gap:-offset}:null;
 }
 
+// The front travels ENE at 11 m/s. Warp its leading edge across the
+// direction of travel so opposite valleys can have different conditions.
+// The horizontal normal is also the direction of the distant rain curtain.
+export function frontAt(x,z,seconds){
+  const along=.8*x-.6*z,cross=.6*x+.8*z;
+  const warp=540*Math.sin(cross/1750)+168*Math.sin(cross/580);
+  const tilt=540/1750*Math.cos(cross/1750)+168/580*Math.cos(cross/580);
+  const t=seconds-(along+warp)/11;
+  const nx=.8+.6*tilt,nz=-.6+.8*tilt,size=Math.hypot(nx,nz);
+  return {t,west:-nx/size,south:-nz/size};
+}
+export const rainBand=t=>clamp((Math.sin(t/164)+.48*Math.sin(t/63)+.21*Math.cos(t/37)-.45)*1.19);
+
+// Sample the same gust at the front of a virtual group and on the
+// player's road. The local weather model then applies shelter and rain.
+export function worldWind(x,z,seconds){
+  const {t,west,south}=frontAt(x,z,seconds),storm=rainBand(t);
+  const dir=(Math.atan2(west,-south)*180/PI+360+13*Math.sin(t/154))%360;
+  const gust=1+.13*Math.sin(t/6.7)+.055*Math.cos(t/2.4);
+  return {t,west,south,storm,dir,wind:(10+3*Math.cos(t/54)+17*storm)*gust};
+}
+
 // Weather reports where wind comes FROM. Scenery and rider forces share
 // the downwind unit vector (+x east, +z south) and speed in m/s.
 export function windFlow(weather){
@@ -1153,7 +1175,7 @@ function sightLine(pose,dt,r,p,reduced){
 
 // Advance from riding time, never the display clock. Two riders in the
 // same team kit shouldn't reach for a bottle on the same pedal stroke.
-function riderRoutine(pose,dt,r,reduced,grade,turn,hand,watts){
+function riderRoutine(pose,dt,r,reduced,grade,turn,hand,watts,cue){
   if(pose.routine==null){
     const id=String(r.id??"");
     let seed=0;
@@ -1162,7 +1184,8 @@ function riderRoutine(pose,dt,r,reduced,grade,turn,hand,watts){
   }
   if(reduced||r.opacity===0||pose.dir!=null&&r.dir!==pose.dir){
     pose.ease=pose.bottle=0;
-    pose.drinking=false;
+    pose.greeting=pose.salute=pose.checkShoulder=pose.regrip=0;
+    pose.drinking=pose.roadSip=false;
     return;
   }
   const before=pose.routine;
@@ -1172,17 +1195,42 @@ function riderRoutine(pose,dt,r,reduced,grade,turn,hand,watts){
     pose.stand<.1&&pose.tuck<.15&&pose.load<.64&&!(watts>350)&&
     Math.abs(pose.gaze||0)<.095&&Math.abs(pose.sideSpeed||0)<.25&&
     left(r)>r.speed*3&&roadSurface(r)==="Asphalt";
-  pose.ease=clamp((pose.ease||0)+dt*(clear?1.2:-3));
+  // A road encounter owns the upper body until the wrist has returned.
+  // Use the rider's phase, not wall time, so a pause freezes the gesture.
+  if(r.ambient){
+    const phase=cue?r.gesturePhase:0;
+    const side=r.gestureSide===1||!r.gestureSide&&cue==="shift"&&r.angle>PI?1:-1;
+    const amount=smooth(Math.min(phase,1-phase)*3.3),ease=-Math.expm1(-dt*14);
+    const free=!hand&&!r.brake&&!r.autoBraking&&!pose.bottle&&Math.abs(pose.signal||0)<.03;
+    const greet=free&&cue==="wave"&&Math.abs(pose.regrip||0)<.01;
+    const change=free&&clear&&cue==="shift"&&Math.abs(pose.greeting||0)<.01;
+    // The wave is a lifted bent elbow with a small two-beat wrist movement.
+    // A wheel check turns just the shoulders and head, both hands on the bars.
+    pose.greeting=mix(pose.greeting||0,greet?side*amount:0,ease);
+    pose.salute=mix(pose.salute||0,greet?amount*Math.sin(phase*2*TAU):0,ease);
+    pose.regrip=mix(pose.regrip||0,change?side*amount:0,ease);
+    const check=cue==="look"?side*amount:r.club&&!cue?clamp(r.glance||0,-1,1):0;
+    pose.checkShoulder=mix(pose.checkShoulder||0,free?check:0,ease);
+  }
+  // Timetabled cyclists have a shared routine. Do not run a second idle
+  // animation on a local clock when the same club passes two friends.
+  const scheduled=r.ambient&&Number.isFinite(r.gesturePhase);
+  pose.ease=clamp((pose.ease||0)+dt*(clear&&!scheduled?1.2:-3));
   // Probe the whole approach only once per drink. If interrupted, retrace
   // the reach and re-seat the bottle before signalling with either hand.
-  const t=pose.routine-79;
-  if(before<79&&t>=0&&clear&&pose.ease===1){
-    const d=r.speed*7;
+  const t=scheduled?(cue==="drink"?5.8*r.gesturePhase:-1):pose.routine-79;
+  const begin=scheduled?!pose.roadSip&&t>=0&&(t<.9||pose.dir==null)&&Math.abs(pose.signal||0)<.01:
+    before<79&&t>=0&&pose.ease===1;
+  if(clear&&begin){
+    const d=r.speed*(7-t);
     if(left(r)>d&&(earthJunction(r)?.distance??Infinity)>d&&
       roadSurface({edge:r.edge,s:r.s+r.dir*d})==="Asphalt"&&!nextBend(r,d))pose.drinking=true;
   }
+  pose.roadSip=scheduled&&t>=0;
   if(!clear||t<0||t>=5.8)pose.drinking=false;
-  pose.bottle=pose.drinking?clamp(Math.min(t,5.8-t)/2.1):Math.max(0,(pose.bottle||0)-dt);
+  const target=pose.drinking?clamp(Math.min(t,5.8-t)/2.1):0;
+  const prior=pose.bottle||0;
+  pose.bottle=pose.dir==null?target:prior+clamp(target-prior,-dt,dt);
 }
 
 // A rider can move a whole line between recorder samples. Ease the drawn
@@ -1206,11 +1254,13 @@ export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
     if(pose.handTime>=3||reduced||pose.dir!=null&&pose.dir!==dir)pose.handKind=null;
   }
   const safe=Math.abs(turn)<1&&!reduced&&speed>=2&&!r.brake&&!r.autoBraking&&!r.standing&&pose.stand<.2;
+  const cue=safe&&r.ambient&&r.gesturePhase>0&&r.gesturePhase<1?r.gesture:null;
   const manual=safe&&pose.handKind;
   const signal=safe&&!manual&&(r.role!=null||r.pacer||r.ambient);
-  const hazard=manual==="hazard"||signal&&roughAhead(r);
+  const hazard=manual==="hazard"||signal&&(cue==="hazard"||roughAhead(r));
   const slow=manual==="slow";
-  const hand=hazard||slow?(lane<0?-1:1):manual==="left"?-1:manual==="right"?1:signal?turnSignal(r):0;
+  const turnKind=manual||cue;
+  const hand=hazard||slow?(lane<0?-1:1):turnKind==="left"?-1:turnKind==="right"?1:signal?turnSignal(r):0;
   pose.fatigue=mix(pose.fatigue||0,r.fatigue||0,-Math.expm1(-dt*2));
   const load=pedalling!==false?clamp((watts??pose.rpm*2.3)/530):0;
   pose.load=mix(pose.load??load,load,-Math.expm1(-dt*2));
@@ -1220,13 +1270,15 @@ export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
   const demand=clamp((r.breath??load)+.17*pose.fatigue),was=pose.ventilation??0;
   const tau=r.breath!=null?.45:demand>was?4:13;
   pose.ventilation=mix(was,demand,-Math.expm1(-dt/tau));
-  pose.breath=wrap((pose.breath||0)+dt*1.61+3.82*(demand*dt+(was-pose.ventilation)*tau),TAU);
-  riderRoutine(pose,dt,r,reduced,grade,turn,hand,watts);
+  const initial=r.ambient&&Number.isFinite(r.angle)?r.angle:0;
+  pose.breath=wrap((pose.breath??initial)+dt*1.61+3.82*(demand*dt+(was-pose.ventilation)*tau),TAU);
+  riderRoutine(pose,dt,r,reduced,grade,turn,hand,watts,cue);
   pose.hazard=reduced?0:mix(pose.hazard||0,hazard?1:0,-Math.expm1(-dt*7));
   // Two deliberate downward sweeps for slowing. A hazard stays pointed at
   // the road, while a turn holds the arm extended and checks that shoulder.
   pose.slow=reduced?0:mix(pose.slow||0,slow?.42-.34*Math.cos(TAU*pose.handTime/1.25):0,-Math.expm1(-dt*12));
-  pose.signal=reduced?0:mix(pose.signal||0,pose.bottle||pose.ease?0:hand,-Math.expm1(-dt*7));
+  const handsBusy=pose.bottle||pose.ease||Math.abs(pose.greeting||0)>.03||Math.abs(pose.regrip||0)>.03;
+  pose.signal=reduced?0:mix(pose.signal||0,handsBusy?0:hand,-Math.expm1(-dt*7));
   pose.glance=reduced?0:mix(pose.glance||0,hazard||slow?0:hand||r.glance||0,-Math.expm1(-dt*4));
   const lean=Math.atan(turn/9.81),k=16;
   if(pose.lineTarget==null||pose.dir!==dir||r.opacity===0||dt>=.25||Math.abs(lane-pose.lineTarget)>1.25){
