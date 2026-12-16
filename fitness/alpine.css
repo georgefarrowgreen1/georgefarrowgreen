@@ -1826,15 +1826,15 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 
 /* Keep the line control under the wind reading, independent of the length
    of a friend's display name. */
-.rr .al-racing .aw-wheel {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;min-width:0}
-.rr .al-racing .aw-wheel[hidden] {display:none}
-.rr .al-racing .aw-wheel select {
+.rr .al-racing :is(.aw-wheel,.ar-riders) {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;min-width:0}
+.rr .al-racing :is(.aw-wheel,.ar-riders)[hidden] {display:none}
+.rr .al-racing :is(.aw-wheel,.ar-riders) select {
   width:100%;min-width:0;min-height:44px;font:inherit;font-size:16px;color:white;background:#ffffff14;
   border:1px solid #ffffff44;border-radius:16px;padding:0 8px;color-scheme:dark;text-overflow:ellipsis
 }
-.rr .al-racing .aw-wheel button {min-height:44px;font-weight:650}
-.rr .al-racing .aw-wheel small {grid-column:1/-1;color:#c9dfe8;font-size:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.rr .al-racing .aw-wheel .aw-warning {color:#ffcf90;font-weight:700}
+.rr .al-racing :is(.aw-wheel,.ar-riders) button {min-height:44px;font-weight:650}
+.rr .al-racing :is(.aw-wheel,.ar-riders) small {grid-column:1/-1;color:#c9dfe8;font-size:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.rr .al-racing :is(.aw-wheel,.ar-riders) .aw-warning {color:#ffcf90;font-weight:700}
 .al-hud .al-heading span:is([data-guide="climb"],[data-guide="bend"]) {
   color:#a9ffea;font-weight:670;font-variant-numeric:tabular-nums;max-width:85%;display:block
 }
@@ -1872,6 +1872,17 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
   .al-racing:has(.ar-riders) {width:356px}
 }
 .al-hud .al-crowd.ar-compact {visibility:hidden}
-@media (max-width:879px) and (max-height:815px), (max-height:520px) {
+@media (max-width:879px), (max-height:520px) {
   .al-hud:has(.al-racing:not([hidden]) .ar-riders) .al-crowd {visibility:hidden}
 }
+
+/* The compact Riders drawer shares space with live friend controls. */
+.ar-views {display:grid;grid-column:1/-1;grid-template-columns:1fr 1fr;gap:3px;padding:3px;background:#02152560;border:1px solid #ffffff24;border-radius:36px}
+.rr .al-hud .ar-riders .ar-views button {color:#dbeaf2;background:transparent;box-shadow:none;max-width:none;min-height:44px}
+.rr .al-hud .ar-riders .ar-views button[aria-pressed=true] {background:#e6fff820;box-shadow:inset 0 1px 0 #ffffff3a;color:#a7ffe7}
+.rr .al-hud .ar-riders .ar-pin {display:flex;align-items:center;justify-content:center;gap:6px;grid-column:1/-1;max-width:none;color:#b3f6ea;background:#a3ddff15}
+.rr .al-hud .ar-riders .ar-familiar {color:#b7fae8}
+.rr .al-hud .ar-riders [hidden] {display:none}
+.al-turn .ar-exit {display:inline-block;padding:1px 5px;background:#132c36;color:#a4ffea;border-radius:10px;font-size:11px;font-weight:700}
+.rr .al-hud .al-racing .ar-toggle {min-height:44px;color:#b4ffea}
+.rr .al-hud .al-racing .ar-riders[hidden] {display:none}

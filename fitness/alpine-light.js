@@ -147,6 +147,9 @@ float gust(vec2 pos){
   return .61*sin(dot(q,vec2(17.,8.)))+.39*sin(dot(q,vec2(-9.,29.)));
 }`;
 
+// Three vec4s per nearby rider. Even the largest bunch stays within the
+// WebGL 2 baseline of 256 vertex uniforms, including the skeleton palette.
+export const contactLimit=22;
 export const vertex=`#version 300 es
 precision highp float;
 layout(location=0) in vec3 p;
@@ -154,6 +157,7 @@ layout(location=1) in vec3 n;
 layout(location=2) in vec3 rgb;
 layout(location=3) in vec3 st;
 uniform mat4 bones[15];
+uniform vec4 tyrePlane[${3*contactLimit}];
 uniform vec4 cockpit;
 uniform vec3 hairColor;
 uniform vec2 groom;
@@ -167,7 +171,8 @@ uniform vec2 equipment,downwind;
 uniform vec4 weather;
 uniform mat3 basis;
 uniform float time,transport,season;
-uniform float shifting,flutter;
+uniform float shifting;
+uniform vec3 flutter; // air speed, signed greeting, inhalation
 uniform vec2 spin,steer,chassis,freehub;
 uniform float spraySpeed;
 uniform vec3 breath;
@@ -179,7 +184,34 @@ flat out int kind;
 ${breeze}
 void main(){
   tint=rgb; N=n; kind=int(st.z+.5); uv=st.xy; point=p;localPos=p;
-  if(actor==5){
+  if(actor==6){
+    // Draw two small patches per bike instead of iterating over the
+    // whole bunch for every visible road pixel. Local +z is forwards.
+    int j=3*gl_InstanceID,corner=gl_VertexID%6;
+    vec4 foot=tyrePlane[j],axis=tyrePlane[j+1],plane=tyrePlane[j+2];
+    vec3 side=cross(axis.xyz,plane.xyz);
+    uv=vec2(corner==1||corner==2||corner==4?1.:-1.,corner==0||corner==1||corner==3?-1.:1.);
+    tint.r=foot.w;
+    if(gl_VertexID<6){
+      kind=60;
+      uv*=vec2(.54,1.22);
+      point=foot.xyz+side*uv.x+axis.xyz*uv.y;
+    }else{
+      // Reflect the tilted taillight, then intersect its eye ray with
+      // the road plane. A rider approaching us has no visible red streak.
+      kind=61;
+      float h=.874*sqrt(max(0.,1.-plane.w*plane.w));
+      vec3 lamp=foot.xyz-axis.xyz*.233+side*(.874*plane.w)-plane.xyz*h;
+      vec3 ray=eye-lamp;
+      float rise=dot(ray,plane.xyz);
+      vec3 line=ray-plane.xyz*rise;
+      line*=inversesqrt(max(.0001,dot(line,line)));
+      float seen=axis.w*max(0.,-dot(axis.xyz,line));
+      if(seen<.01||rise<=h){gl_Position=vec4(0.,0.,2.,1.);return;}
+      point=lamp+ray*(h/rise)+line*uv.y*.97+cross(line,plane.xyz)*uv.x*.16;
+      tint.r*=seen;
+    }
+  }else if(actor==5){
     // Release small clouds at the mouth only while the chest is falling.
     // Advect the older droplets behind the moving rider, rising as they cool.
     float age=fract(time*(2.18+.32*n.y)+n.x);
@@ -209,7 +241,7 @@ void main(){
     uv=vec2(0.);
     if(actor==2){
       int joint=int(st.x+.5);
-      if((rgb.r==-2.&&bib==0)||(rgb.r==-3.&&fit.z==0.)||(st.y>0.&&st.y!=groom.x)){
+      if((rgb.r==-2.&&bib==0)||(rgb.r==-3.&&fit.z==0.)||(joint==1&&st.y>0.&&st.y!=groom.x)){
         gl_Position=vec4(0.,0.,2.,1.);return;
       }
       if(joint==1){
@@ -218,7 +250,7 @@ void main(){
           pos.x*=1.+fit.y*(1.-smoothstep(-.08,.014,p.y));
           pos.y*=groom.y==2.?.91:groom.y==1.?1.043:1.;
         }
-        if(st.y==2.)pos.x+=.012*flutter*sin(time*5.7)*smoothstep(.01,.13,-p.y);
+        if(st.y==2.)pos.x+=.012*flutter.x*sin(time*5.7)*smoothstep(.01,.13,-p.y);
       }
       bool leg=joint>=5&&joint<=6 || joint>=11&&joint<=12;
       if(leg){
@@ -226,9 +258,16 @@ void main(){
         pos.xz*=1.+.021*fit.x*power*sin(clamp(-p.y*10.,0.,3.14159));
       }
       if(joint==10)pos.x-=shifting*.009*smoothstep(.01,.035,p.z);
+      if((joint==4||joint==10)&&st.y!=0.){
+        float release=max(0.,joint==4?-flutter.y:flutter.y);
+        pos.xy=mix(pos.xy,st.yz,release);
+      }
       if(rgb.r==-1.&&rgb.g==0.&&rgb.b==0.){
-        float wave=sin(pos.x*87.+pos.y*51.+time*17.)+.46*sin(pos.z*102.-time*24.);
-        pos+=N*(flutter*.002*wave);
+        // Keep hems anchored. Wind ripples travel down the back, losing
+        // amplitude as the jersey stretches on the inhale and in rain.
+        float slack=joint==0?smoothstep(.17,.26,p.y)*(1.-smoothstep(.44,.54,p.y)):.37;
+        float ripple=sin(pos.x*87.+pos.y*51.+time*17.+drive.x)+.46*sin(pos.z*102.-time*24.);
+        pos+=N*(flutter.x*.002*slack*ripple*(1.-.41*flutter.z)*(1.-.62*weather.x));
       }
       mat4 b=bones[joint];
       pos=(b*vec4(pos,1.)).xyz;
@@ -531,7 +570,8 @@ uniform float time,twilight,kitIndex,season,front,detailLevel,opacity,shelter,se
 uniform vec3 roadFilm;
 uniform vec2 cloudTravel;
 uniform vec4 stormBank; // upwind normal, incoming range in metres, precipitation
-uniform float finish,flutter;
+uniform float finish;
+uniform vec3 flutter;
 uniform vec4 trim,headlamp;
 uniform highp int bib;
 uniform vec2 downwind;
@@ -1080,6 +1120,17 @@ void main(){
 #endif
     pixel=vec4(film(air),1.);return;
   }
+  if(kind==60){
+    float axle=min(abs(uv.y+.428),abs(uv.y-.582));
+    float tyre=1.-smoothstep(.0,1.,sq(uv.x*9.)+sq(axle*5.3));
+    float ambient=1.-smoothstep(.0,1.,sq(uv.x*1.85)+sq(uv.y*.83));
+    pixel=vec4(.026,.043,.082,tint.r*(.19*ambient+.49*tyre));return;
+  }
+  if(kind==61){
+    float streak=1.-smoothstep(.0,1.,abs(uv.x)+abs(uv.y));
+    float spread=smoothstep(.14,.86,noise2(point.xz*.19));
+    pixel=vec4(.95,.12,.031,tint.r*streak*spread*(.24+.44*twilight));return;
+  }
   if(kind==52){
     float density=1.-smoothstep(.0,1.,dot(uv,uv));
     pixel=vec4(film(.72*fill+.36*glow),.19*tint.r*density*opacity);return;
@@ -1367,7 +1418,7 @@ void main(){
         // Raised tread blends to its average when the tyre is moving
         // faster than the camera can resolve individual grooves.
         float tread=uv.y*141.+abs(localPos.x)*520.;
-        float motion=max(flutter,smoothstep(.8,3.14,fwidth(tread)));
+        float motion=max(flutter.x,smoothstep(.8,3.14,fwidth(tread)));
         c+=fill*(.052+.036*(1.-motion)*cos(tread)+.062*fresnel);
         c+=.21*roadFilm.x*glow*lit*pow(spec,22.);
       }else{
@@ -1375,7 +1426,7 @@ void main(){
         if(kind==43||kind==44){
           // Integrate the rim decals and direct spoke highlights over a
           // fraction of a revolution to avoid strobing on fast descents.
-          float moving=smoothstep(.03,.25,uv.x*flutter);
+          float moving=smoothstep(.03,.25,uv.x*flutter.x);
           c=mix(c,fill*(kind==43?.46:.29),moving*(kind==43?.94:.48));
         }
         if((kind==8||kind==44) && tint.r>.96 && tint.g<.04)c+=vec3(.75,.062,.01);
@@ -1395,10 +1446,10 @@ void main(){
           // under the shoulder blades and at the waist seam.
           float fibre=localPos.x*934.+localPos.z*141.;
           float weave=1.-smoothstep(.46,2.73,fwidth(fibre));
-          float crease=uv.y+abs(uv.x)*.31+.012*sin(29.*uv.x);
+          float crease=uv.y+abs(uv.x)*.31+.012*sin(29.*uv.x)+.0026*flutter.z;
           float tension=exp(-abs(uv.y-.045)*18.)+.68*exp(-abs(uv.y-.23)*24.);
           float fold=sin(crease*164.)+.46*sin(crease*297.+.82);
-          c*=.984+.041*weave*cos(fibre)+.071*fold*tension*(1.-smoothstep(.004,.014,fwidth(crease)));
+          c*=.984+.041*weave*cos(fibre)+.071*fold*tension*(1.-.32*flutter.z)*(1.-smoothstep(.004,.014,fwidth(crease)));
           c*=1.-weather.x*.092;
         }
       }

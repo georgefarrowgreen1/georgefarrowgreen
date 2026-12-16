@@ -538,8 +538,95 @@ async function roadRiders(){
   assert.deepEqual(errors,[]);
   console.log("PASS local road riders, optional pairing, U-turn release and empty roads on desktop and phone");
 }
+async function roamingClubs(){
+  for(const width of [1280,390]){
+    const {p,dialog,choose,click,shot}=await open(alex,width>900,width,"dark",true);
+    await choose("Route","free");
+    await choose("Road riders","regular");
+    await click("Start ride");
+    await dialog.locator(".al-load").waitFor({state:"hidden"});
+    assert.equal(await dialog.locator(".al-road").isVisible(),gpu);
+    await click("Riders");
+    await click("Clubs");
+    const picker=dialog.getByRole("combobox",{name:"Cycling club"});
+    const options=await picker.locator("option").allTextContents();
+    for(const name of ["Alba Café","Vela Tempo","Nova Academy","Summit CC","Dusk Chain"]){
+      assert(options.some(q=>q.includes(name)));
+    }
+    await click("Join group");
+    await dialog.getByRole("button",{name:"Leave group"}).waitFor();
+    assert(await picker.isDisabled());
+    await dialog.locator(".al-turn .ar-exit").waitFor();
+    const drawer=dialog.locator(".al-racing");
+    assert(await drawer.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await shot("club-joined-"+width);
+    await click("Show on map");
+    await drawer.waitFor({state:"hidden"});
+    await dialog.locator(".al-overview").waitFor();
+    await shot("club-map-"+width);
+    await click("Riders");
+    await click("Leave group");
+    await dialog.locator(".al-turn .ar-exit").waitFor({state:"detached"});
+    await picker.selectOption("4-0");
+    assert(await dialog.getByRole("button",{name:"Join group"}).isDisabled());
+    await click("Cyclists");
+    await dialog.getByRole("combobox",{name:"Nearby cyclist"}).waitFor();
+    await click("Pause");
+    await p.context().close();
+  }
+  assert.deepEqual(errors,[]);
+  console.log("PASS club selection, fork guidance, atlas, no remote joins, leave and switch to individuals");
+}
+async function sharedClubs(){
+  const a=await open(alex,true,1280,"dark",true);
+  const b=await open(maya,false,390,"light",true);
+  const phone=await open(alex,false,390,"dark",true);
+  await phone.click("Open Companion");
+  const screen=phone.p.locator("dialog.ac-screen");
+  await screen.locator(".ac-wait").waitFor();
+  for(const client of [a,b]){
+    await client.choose("Route","lake");
+    await client.choose("Ride with","friends");
+    await client.choose("Road riders","regular");
+  }
+  await a.click("Devices");
+  await a.dialog.getByLabel(/Share directions and live readings/).check();
+  await Promise.all([a.click("Start ride"),b.click("Start ride")]);
+  const read=async({dialog,click})=>{
+    await dialog.locator(".al-load").waitFor({state:"hidden"});
+    await click("Race controls");
+    await click("Virtual riders & clubs");
+    await click("Clubs");
+    const groups=dialog.getByRole("combobox",{name:"Cycling club"});
+    await groups.waitFor();
+    assert.equal(await groups.locator("option").count(),23);
+    return groups;
+  };
+  const [one,two]=await Promise.all([read(a),read(b)]);
+  await screen.getByRole("button",{name:"Clubs",exact:true}).click();
+  const companion=screen.getByRole("combobox",{name:"Virtual club to follow on the map"});
+  await companion.waitFor();
+  const ids=menu=>menu.locator("option").evaluateAll(rows=>rows.map(o=>o.value).filter(Boolean).sort());
+  assert.deepEqual(await ids(one),await ids(two));
+  assert.deepEqual(await ids(one),await ids(companion));
+  await Promise.all([one,two,companion].map(picker=>picker.selectOption("3-1")));
+  await screen.locator(".ac-clubs .ac-score").getByText("Summit CC").waitFor();
+  await screen.locator(".ac-clubs").getByRole("button",{name:"Locate"}).click();
+  await phone.shot("club-companion");
+  await a.shot("club-friends");
+  // Server presence must hold just the two real accounts.
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,2);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_astra_here").get().n,0);
+  await Promise.all([a.click("Pause"),b.click("Pause")]);
+  assert.deepEqual(errors,[]);
+  console.log("PASS two Friends riders and one Companion, matching departures and isolated presence");
+}
 try{
-  if(process.env.ASTRA_ROAD_RIDERS){
+  if(process.env.ASTRA_ROAMING_LIVE){
+    await sharedClubs();
+  }else if(process.env.ASTRA_ROAMING){
+    await roamingClubs();
+  }else if(process.env.ASTRA_ROAD_RIDERS){
     await roadRiders();
   }else if(process.env.ASTRA_STUDIO){
     await studio();

@@ -523,31 +523,131 @@ function marker(c,x,y,angle,friend=false){
 }
 // Place a chevron on the right of each rider's actual road tangent. At
 // passing distance widen that separation so the orange player stays clear.
-export function roadArrows(others,dir,xy,rotation,[px,py],w,h){
-  const arrows=[];
+export function roadArrows(others,dir,xy,rotation,[px,py],w,h,spacing=0){
+  const arrows=[],clubs=new Set();
   function place(r){
+    if(r.club&&clubs.has(r.club))return;
     const p=at(r),[mx,my]=xy(p);
     const angle=Math.atan2(p.fx,-p.fz)+rotation;
-    const lane=11+20*smooth(1-hypot(mx-px,my-py)/42);
+    const lane=(r.club?21:11)+20*smooth(1-hypot(mx-px,my-py)/42);
     const x=mx+Math.cos(angle)*lane,y=my+sin(angle)*lane;
     if(x< -14||x>w+14||y< -14||y>h+14)return;
-    if(arrows.some(a=>hypot(a.x-x,a.y-y)<21))return;
-    arrows.push({x,y,angle,joined:r.joined,oncoming:r.dir!==dir});
+    const radius=r.club?18:10.5;
+    if(r.club&&!r.joined&&hypot(x-px,y-py)<radius+18)return;
+    if(arrows.some(a=>hypot(a.x-x,a.y-y)<radius+(a.group?18:10.5)+spacing))return;
+    arrows.push({x,y,angle,joined:r.joined,oncoming:r.dir!==dir,group:r.club?r:null});
+    if(r.club)clubs.add(r.club);
   }
-  // Where many riders share a few pixels, always keep the chosen wheel.
-  for(const r of others)if(r.ambient&&r.joined)place(r);
-  for(const r of others)if(r.ambient&&!r.joined)place(r);
+  // Show each wave once, preferring its captain. A group can still be
+  // visible at the edge of the mini map after the captain has ridden off.
+  for(const joined of [true,false]){
+    for(const r of others)if(r.ambient&&!!r.joined===joined&&r.club&&r.captain)place(r);
+    for(const r of others)if(r.ambient&&!!r.joined===joined&&!r.captain&&(joined||r.club))place(r);
+  }
+  for(const r of others)if(r.ambient&&!r.club&&!r.joined)place(r);
   return arrows;
 }
-function roadArrow(c,{x,y,angle,joined,oncoming}){
+// Bright variants of the team colours remain distinct over the relief.
+const clubRing=r=>["","#53e4cd","#ba9aff","#ffd35a","#76b8ff","#ff7590"][r.kit]||"#fff";
+function roadArrow(c,{x,y,angle,joined,oncoming,group}){
   c.save();c.translate(x,y);c.rotate(angle);
+  if(group){
+    c.beginPath();c.arc(0,0,15,0,TAU);c.fillStyle="#082637";c.fill();
+    c.strokeStyle="#082637";c.lineWidth=6;c.stroke();
+    c.strokeStyle=clubRing(group);c.lineWidth=3.5;c.stroke();
+  }
   c.beginPath();
   const tip=dy=>{c.moveTo(-7,dy+4);c.lineTo(0,dy-4);c.lineTo(7,dy+4);};
   tip(joined?-5:0);
   if(joined)tip(5);
-  c.strokeStyle="#082637";c.lineWidth=10;c.stroke();
+  if(!group){c.strokeStyle="#082637";c.lineWidth=10;c.stroke();}
   c.strokeStyle=joined?"#72ffbb":oncoming?"white":"#55dbff";
   c.lineWidth=5;c.stroke();c.restore();
+}
+
+// Leader labels sit on the verge, never over another pin, the rider or
+// the HUD. Keep the chosen club first, then the closest visible groups.
+// Obstacles are centre x/y and half width/height, all in canvas pixels.
+export function clubLabels(arrows,player,obstacles,w,h,font,metric=true){
+  const labels=[],seen=new Set();
+  const distance=a=>hypot(a.x-player[0],a.y-player[1]);
+  const groups=arrows.filter(a=>a.group).sort((a,b)=>
+    Number(!!b.joined)-Number(!!a.joined)||distance(a)-distance(b));
+  const rw=font*5.65,rh=font*1.39;
+  const limit=clamp(floor(w*h/(rw*rh*40)),1,5);
+  for(const a of groups){
+    const {x,y,group:r}=a;
+    if(labels.length>=limit)break;
+    if(a.covered||seen.has(r.clubName)||x<0||y<0||x>w||y>h)continue;
+    const sx=x<w/2?-1:1,sy=y<h/2?-1:1;
+    const cx=clamp(x,rw+8,w-rw-8),cy=clamp(y,rh+8,h-rh-8);
+    // If all four verges are busy, the joined club's card can replace
+    // unselected arrows. Never displace a friend, control or the player.
+    let slot,cost=Infinity;
+    for(const gap of [26,54,88]){
+      const choices=[[x+sx*(rw+gap),cy],[cx,y+sy*(rh+gap)],
+        [x-sx*(rw+gap),cy],[cx,y-sy*(rh+gap)]];
+      for(const [u,v] of choices){
+        if(u<rw+8||u>w-rw-8||v<rh+8||v>h-rh-8)continue;
+        let penalty=0;
+        for(const [px,py,l,t,pin] of obstacles){
+          if(abs(u-px)>=rw+l+5||abs(v-py)>=rh+t+5)continue;
+          if(!a.joined||!pin||pin.joined){penalty=Infinity;break;}
+          penalty+=pin.group?4:1;
+        }
+        if(penalty<cost){slot=[u,v];cost=penalty;}
+        if(!cost)break;
+      }
+      if(!cost)break;
+    }
+    if(!slot)continue;
+    const speed=Math.round(r.speed*(metric?3.6:3.6/1.609344))+(metric?" km/h":" mph");
+    const eta=Number.isFinite(r.eta)&&r.eta>=0?r.eta<60?Math.ceil(r.eta)+" s":Math.round(r.eta/60)+" min":"";
+    const next=r.edge===IMPORTED?r.exit==="Next lap"?"Lap":"Turn":"Fork";
+    labels.push({pin:a,x:slot[0],y:slot[1],rw,rh,title:r.clubName+" · "+r.clubSize,
+      detail:speed+(eta?" · "+next+" in "+eta:"")});
+    if(cost)for(const [px,py,l,t,pin] of obstacles){
+      if(pin&&abs(slot[0]-px)<rw+l+5&&abs(slot[1]-py)<rh+t+5)pin.covered=true;
+    }
+    obstacles.push([...slot,rw,rh]);seen.add(r.clubName);
+  }
+  return labels;
+}
+
+function mapClubs(canvas,c,arrows,player,occupied,font,view){
+  const {width:w,height:h}=canvas;
+  const holder=canvas.parentElement;
+  if(holder?.matches(".al-hud,.ac-map")){
+    const map=canvas.getBoundingClientRect(),s=w/map.width,t=h/map.height;
+    for(const node of holder.querySelectorAll(".al-card,.al-map,.al-turn,.al-tools,.al-actions>div,.al-map-tools,.al-crowd,.al-racing,.al-target,.ac-map>button,.ac-map>.ac-draft")){
+      const q=node.getBoundingClientRect();
+      if(q.width&&q.height&&q.left<map.right&&q.right>map.left&&q.top<map.bottom&&q.bottom>map.top)
+        occupied.push([(q.left-map.left+q.width/2)*s,(q.top-map.top+q.height/2)*t,q.width*s/2,q.height*t/2]);
+    }
+  }
+  const labels=clubLabels(arrows,player,occupied,w,h,font,view.metric);
+  const description=labels.map(({pin,title,detail})=>{
+    const dir=["north","northeast","east","southeast","south","southwest","west","northwest"][wrap(Math.round(pin.angle*4/PI))];
+    return title+" riders, "+dir+", "+detail+(pin.group.exit&&pin.group.edge!==IMPORTED?" towards "+pin.group.exit:"");
+  }).join(". ");
+  if(description){
+    if(canvas.getAttribute("aria-description")!==description)canvas.setAttribute("aria-description",description);
+  }
+  else canvas.removeAttribute("aria-description");
+  c.save();c.textAlign="center";c.textBaseline="middle";
+  for(const {x,y,rw,rh,pin,title,detail} of labels){
+    const accent=clubRing(pin.group);
+    c.beginPath();c.moveTo(pin.x,pin.y);c.lineTo(x,y);
+    c.strokeStyle="#082637";c.lineWidth=6;c.stroke();
+    c.strokeStyle=accent;c.lineWidth=3;c.stroke();
+    c.beginPath();c.roundRect(x-rw,y-rh,2*rw,2*rh,font*.7);
+    c.fillStyle="#082637f5";c.fill();c.strokeStyle=accent;c.lineWidth=2.5;c.stroke();
+    c.font="bold "+font+"px system-ui";c.fillStyle="white";
+    c.fillText(title,x,y-font*.51,rw*2-12);
+    c.font="600 "+font*.9+"px system-ui";c.fillStyle="#d0e7ed";
+    c.fillText(detail,x,y+font*.55,rw*2-12);
+  }
+  c.restore();
 }
 // Mini maps move every telemetry tick. Reject whole sections before
 // projecting the individual samples. 96 is a multiple of every map stride.
@@ -692,23 +792,32 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
   }
   if(trail)return traceRide(c,xy,trail.paths,w,h);
   const player=xy(p);
-  const arrows=others.some(r=>r.ambient)?roadArrows(others,st.dir,xy,rotation,player,w,h):[];
+  // Spread out a busy field on the atlas. Zooming in reveals individual
+  // wheels, while the cycling mini map always has the full resolution.
+  const spacing=full&&level<2&&others.some(r=>r.club)?(2-level)*8:0;
+  const arrows=others.some(r=>r.ambient)?roadArrows(others,st.dir,xy,rotation,player,w,h,spacing):[];
   if(full&&bounds){
     for(const p of [roads[IMPORTED].points[0],roads[IMPORTED].points.at(-1)]){
       c.beginPath();c.arc(...xy(p),9,0,TAU);c.fillStyle="#172135";c.fill();c.strokeStyle="white";c.lineWidth=3;c.stroke();
     }
   }
   const earth=bounds&&roads[IMPORTED].source.earth;
+  const occupied=full?[[...player,21,21],...arrows.map(a=>[a.x,a.y,a.group?18:12,a.group?18:12,a])]:null;
+  const font=clamp(max(w,h)*.017,21,26);
+  if(full&&arrows.some(a=>a.group)){
+    for(const r of others)if(!r.ambient)occupied.push([...xy(at(r)),12,12]);
+    if(!bounds&&level)for(const stop of cafes)occupied.push([...xy(at({...stop,dir:1})),17,17]);
+    if(view.probe)occupied.push([...xy(view.probe),14,14]);
+    mapClubs(canvas,c,arrows,player,occupied,font,view);
+  }else if(canvas.hasAttribute?.("aria-description"))canvas.removeAttribute("aria-description");
   if(full&&(!bounds||earth)){
-    const occupied=[[...player,17],...arrows.map(a=>[a.x,a.y,12])];
-    const font=clamp(max(w,h)*.017,21,26);
     function label(text,q,priority=false){
       const [X,Y]=xy(q);
       c.font="bold "+font+"px system-ui";
       const width=c.measureText(text).width*.5+8;
       if(X<width||X>w-width||Y<font||Y>h-font||
-          occupied.some(([a,b,r])=>abs(X-a)<width+r && abs(Y-b)<font*1.65))return;
-      occupied.push([X,Y,width]);c.textAlign="center";c.textBaseline="middle";
+          occupied.some(([a,b,r,t])=>abs(X-a)<width+r && abs(Y-b)<font+t))return;
+      occupied.push([X,Y,width,font*.65]);c.textAlign="center";c.textBaseline="middle";
       c.strokeStyle="#142e32ce";c.lineWidth=5;c.strokeText(text,X,Y);
       c.fillStyle=priority?"#fff2c0":"white";c.fillText(text,X,Y);
     }
@@ -724,8 +833,10 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
       const peak=r.points.find(p=>p.s===r.climb);
       if(r.id===16||r.id===21||r.id>24&&r.peak<190){label(r.name,peak,true);continue;}
       const [px,py]=xy(peak);
-      c.beginPath();c.moveTo(px,py-12);c.lineTo(px+10,py+6);c.lineTo(px-10,py+6);c.closePath();
-      c.fillStyle="#243f40";c.strokeStyle="#ffefbc";c.lineWidth=3;c.stroke();c.fill();
+      if(!occupied.some(([a,b,r,t])=>abs(px-a)<r+12 && abs(py-b)<t+12)){
+        c.beginPath();c.moveTo(px,py-12);c.lineTo(px+10,py+6);c.lineTo(px-10,py+6);c.closePath();
+        c.fillStyle="#243f40";c.strokeStyle="#ffefbc";c.lineWidth=3;c.stroke();c.fill();
+      }
       label(r.name,{x:peak.x,z:peak.z-31/scale},true);
     }
     if(level)for(const r of roads.slice(0,8))label(r.name,r.points[300]);
@@ -754,7 +865,7 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
     c.beginPath();c.arc(5,-1,4,-1.57,1.57);c.stroke();
     c.fillStyle="#90ffd9";c.fillRect(-7,-5,12,9);c.fillRect(-8,6,16,1.75);c.restore();
   }
-  for(const arrow of arrows)roadArrow(c,arrow);
+  for(const arrow of arrows)if(!arrow.covered)roadArrow(c,arrow);
   for(const r of others)if(!r.ambient)marker(c,...xy(at(r)),0,true);
   marker(c,...player,heading+rotation);
   if(full && view.probe){
