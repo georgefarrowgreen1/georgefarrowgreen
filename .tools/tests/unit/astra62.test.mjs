@@ -5,6 +5,7 @@ import {astra} from "../../../functions/_fit-social.js";
 import {intervalAt,quickIntervals,workoutGuide} from "../../../fitness/ride-recorder.js";
 import {rideScreen,workoutLine} from "../../../fitness/astra-club.js";
 import {spawn} from "../../../fitness/alpine-course.js";
+import {displayBudget,framePacer,frameQuality} from "../../../fitness/alpine-scene.js";
 
 const steps=[
   {kind:"warmup",name:"Private warm up",note:"Private notes",from:.5,to:.9,secs:120,cad:[85,95]},
@@ -64,4 +65,44 @@ test("Companion keeps only one interval ahead and never accepts private text or 
   await call("update",{id,data:free});
   assert.deepEqual((await call("read")).data,free);
   await call("close",{id});
+});
+
+test("A target above the panel refresh rate never costs an on-time rider image quality",()=>{
+  for(const hz of [59.94,60,75,90,120,144,165,240]){
+    for(const target of [0,60,90,120,144,165,240]){
+      const measure=displayBudget(target),present=framePacer(target),quality=frameQuality();
+      let last=0;
+      for(let i=0;i<=hz*12;i++){
+        const now=i*1000/hz,budget=measure(now);
+        if(!present(now))continue;
+        assert.equal(quality.sample(now-last,budget),1,hz+" Hz at "+target+" fps");
+        last=now;
+      }
+    }
+  }
+});
+
+test("Worker backpressure still reduces resolution on fast displays and recovers",()=>{
+  const measure=displayBudget(),quality=frameQuality();
+  let last=0,scale=1;
+  for(let i=0;i<=1200;i++){
+    const now=i*1000/120,budget=measure(now);
+    if(i>=40&&i<120&&i%2)continue; // worker still busy on alternate callbacks
+    scale=quality.sample(now-last,budget);
+    if(i===120)assert(scale<.8);
+    last=now;
+  }
+  assert.equal(scale,1);
+});
+
+test("Display timing filters occasional misses and relearns refresh after a monitor change",()=>{
+  const measure=displayBudget(165);
+  let now=0,budget=measure(now);
+  for(let i=0;i<20;i++)budget=measure(now+=i===3?4:i%5===0?16:8);
+  assert.equal(budget,8);
+  assert.equal(measure(now+=5000),1000/60);
+  for(let i=0;i<16;i++)budget=measure(now+=5);
+  assert.equal(budget,1000/165);
+  for(let i=0;i<16;i++)budget=measure(now+=16);
+  assert.equal(budget,16);
 });

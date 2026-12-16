@@ -10,7 +10,7 @@ import {drawMap} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools} from "./alpine-desktop.js";
 import {packetRiders,forecast,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,pedalStroke,paceGroup} from "./alpine-course.js";
-import {createScene,framePacer,kitColour} from "./alpine-scene.js";
+import {createScene,displayBudget,framePacer,kitColour} from "./alpine-scene.js";
 import {lighting,weatherLayer} from "./alpine-light.js";
 
 // A surface pack contains RGBA pixels only. No scripts, account data or tracks.
@@ -845,9 +845,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       }
     }
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
-    const follow=riderMotion();
+    const follow=riderMotion(),measure=displayBudget();
     function animate(now){
       if(!current()||!on)return close();
+      const budget=measure(now);
       const dt=prior?clamp((now-prior)/1000,0,.5):0;
       prior=now;
       const riders=recording?playback(dt):follow(feed.all(now),now);
@@ -890,7 +891,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             }
             focus.camera=angle==="auto"?shot.camera:angle;focus.quality=quality;focus.season=season;focus.conditions??=conditions(focus.scene?.weather||"live",null,at(focus).y,Date.now(),focus);
             rain.draw(now,focus,reduced.matches);
-            if(view.render(focus,others,recording?lightingMode:focus.scene?.light||"cycle",now,"hoods",1000/60,reduced.matches)&&!video.dataset.ready)
+            if(view.render(focus,others,recording?lightingMode:focus.scene?.light||"cycle",now,"hoods",budget,reduced.matches)&&!video.dataset.ready)
               video.dataset.ready="true";
             if(writer)try{writer.draw(video,now,roads[focus.edge].name+"    ·    "+info.textContent,cursor/Number(seek.max));}catch{endClip();}
           }catch{
@@ -1242,9 +1243,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       notice("3D unavailable · riding on the course map");
       refresh();
     }
-    let last=0,budget=1000/60;
-    const present=framePacer(rate);
-    const intervals=[];
+    let last;
+    const present=framePacer(rate),measure=displayBudget(rate);
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     const follow=riderMotion();
     function cyclist(r,key,dt,cad,pedalling){
@@ -1256,21 +1256,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     function animate(now){
       if(!active||!current()||tag!==instance)return;
-      // Present on every animation callback, including 90, 120 and 144 Hz.
-      const elapsed=last?now-last:0;
+      const budget=measure(now);
       if(!present(now)||scene?.waiting){frame=requestAnimationFrame(animate);return;}
+      const elapsed=last===undefined?0:now-last;
       last=now;
-      // A short interval after a dropped frame is not a new refresh rate.
-      if(elapsed>=3 && elapsed<40){
-        intervals.push(elapsed);
-        if(intervals.length===24){
-          intervals.sort((a,b)=>a-b);
-          budget=Math.min(1000/60,intervals[5]);
-          intervals.length=0;
-        }
-      }
       const dt=clamp(elapsed*.001,0,.25);
-      if(rate)budget=1000/rate;
       if(!riding())rain.draw(now,{},true);
       if(riding()){
         try{

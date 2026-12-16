@@ -641,6 +641,29 @@ export function framePacer(fps){
   };
 }
 
+// Measure animation callbacks before either the frame cap or the render worker
+// can skip them. A cap above the refresh rate cannot create more frames.
+export function displayBudget(fps=0){
+  const limit=fps>0?1000/fps:0,intervals=new Float64Array(16);
+  let previous,count=0,display=1000/60;
+  return now=>{
+    const elapsed=now-previous;
+    previous=now;
+    if(elapsed>=250||elapsed<0){
+      count=0;display=1000/60;
+    }else if(elapsed>=3&&elapsed<40){
+      intervals[count++]=elapsed;
+      if(count===intervals.length){
+        // Ignore isolated short callbacks and occasional dropped frames.
+        // Keep the 60 Hz baseline when the main thread itself is overloaded.
+        display=clamp(intervals.sort()[3],1000/240,1000/60);
+        count=0;
+      }
+    }
+    return max(limit,display);
+  };
+}
+
 // Use the display interval to detect sustained misses. A lower pixel count
 // also cuts the distance at which we draw individual spokes and rider shadows.
 export function frameQuality(economy=false){
