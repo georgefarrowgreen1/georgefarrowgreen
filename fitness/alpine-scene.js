@@ -643,6 +643,34 @@ export function framePacer(fps){
   };
 }
 
+// Use native display information to re-arm the pacer on screen changes.
+// Let adaptive resolution work first. A persistently overloaded high-refresh
+// display can settle at half refresh, then try full rate after recovery.
+export function adaptiveDisplay(){
+  let hz,cap,present,measure,start,slow=0,stable=0;
+  function set(rate,now){
+    cap=rate;present=framePacer(rate);measure=displayBudget(rate);
+    start=now;slow=stable=0;
+  }
+  return (now,refresh,fps)=>{
+    const target=clamp(Number(refresh)||60,60,120);
+    if(hz!==target){hz=target;set(hz,now);}
+    if(now-start>=1000){
+      if(now-start>2000||!fps)slow=stable=0;
+      else if(cap>60){
+        slow=fps<cap*.78?slow+1:0;
+        if(slow>=3)set(60,now);
+      }else if(hz>60){
+        stable=fps>=58?stable+1:0;
+        if(stable>=15)set(hz,now);
+      }
+      start=now;
+    }
+    const budget=measure(now);
+    return present(now)?budget:0;
+  };
+}
+
 // Measure animation callbacks before either the frame cap or the render worker
 // can skip them. A cap above the refresh rate cannot create more frames.
 export function displayBudget(fps=0){

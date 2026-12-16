@@ -1,9 +1,14 @@
 import Foundation
 import WebKit
+import MetalKit
 import SwiftUI
 
 @main struct ClientTests {
   @MainActor static func main() async throws {
+    precondition(RouteProfile.decode(String(repeating: "99", count: 33)) == Array(repeating: Float(1), count: 33))
+    precondition(RouteProfile.decode(String(repeating: "0x", count: 33)) == nil)
+    precondition(RouteProfile.decode("99") == nil)
+    if MTLCreateSystemDefaultDevice() != nil { precondition(TerrainPass.shared != nil) }
     for status: [UInt8] in [[1], [2, 1], [2, 2], [3], [255]] {
       precondition(Devices.endsTrainerControl(0x2ADA, status))
       precondition(!Devices.endsTrainerControl(0x2AD2, status))

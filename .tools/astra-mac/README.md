@@ -17,6 +17,8 @@ Pair sensors under **Devices**, switch on **Phone Companion** if needed, then ch
 
 The ride engine can render at adaptive resolution or target 1080p, 1440p, 4K, 5K, 6K or 8K, subject to the GPU’s buffer limits. Display refresh and GPU load affect the achievable rate. Use Adaptive on integrated Intel graphics.
 
+Each connected display can have its own dashboard. Its next 800 m of terrain follows the selected exit, with a native Metal elevation strip and a SwiftUI fallback. **Adaptive** follows the active display up to 120 fps. After sustained misses it targets 60 fps and tries the higher rate again after 15 stable seconds.
+
 The ride engine uses WebGL 2 through WKWebView. **World & display → Generate in Metal** uses a native Metal compute kernel to generate an optional 2K surface atlas. **Open 2K surface pack** loads a 2048 × 2048 RGBA8 file with the .astraworld extension. In a checkout, `node .tools/astra-mac/surfaces.mjs Astra-Ultra.astraworld` creates one. Frame settings are targets, subject to the hardware and display.
 
 ### Companion
@@ -35,7 +37,7 @@ Adjust **Intensity** on the Mac. The phone follows the recorder clock and waits 
 
 ### Sensors and racing
 
-Choose **Remember and reconnect sensors on this Mac** to reconnect by device identifier. Disable it to clear remembered devices. A trainer that provides separate power and control profiles can fill both roles on one connection. Choose it again from the devices marked **Connected**.
+During a ride, disconnected sensors retry with a delay rising to 30 seconds. A lost controlled trainer pauses the ride. Review resistance before resuming. Use **Forget** to end retries. Choose **Remember and reconnect sensors on this Mac** to reconnect by device identifier. Disable it to clear remembered devices. A trainer that provides separate power and control profiles can fill both roles on one connection. Choose it again from the devices marked **Connected**.
 
 If a controlled trainer reports a stop, reset or loss of control over Bluetooth, Astra pauses the ride and switches to **Ride only**. Connected sensors can keep reporting readings. Check the trainer, then use **Trainer control on resume** to choose a mode or leave it on **Ride only**. Press **Resume** when ready. If the trainer disconnected, pair it again first. Some trainers do not report physical stops.
 
@@ -51,6 +53,8 @@ If the recorder stops responding for eight seconds during control, the native ap
 - The trainer controls use standard Core Bluetooth services and FTMS. Pairing and the operating system’s permission prompts require the real hardware. Use the trainer’s own stop control if the connection drops.
 
 ## World patches
+
+Enable **Download world updates in background** to check while the home screen is idle. Starting a ride cancels an unfinished check. Only verified patches are staged, and they take effect at relaunch. The default is manual.
 
 Use **Ride updates** on the home screen or **Astra → Check for Ride Updates** while idle. The app displays release notes and the size of changed files before downloading. A patch takes effect when you quit and reopen Astra. Offline riding continues with the last installed version. **Restore Bundled Ride Engine** selects the original version on the next launch. A missing release channel means there is no published patch yet.
 

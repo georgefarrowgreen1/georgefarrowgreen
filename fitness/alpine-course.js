@@ -321,6 +321,17 @@ export function at(st) {
     bend:v("bend")*st.dir,limit:st.edge===IMPORTED?
       Math.min(v(st.dir>0?"forward":"reverse"),Math.sqrt(2+4.4*left(st))):v(st.dir>0?"forward":"reverse")};
 }
+// A bounded local-only elevation strip for the Mac dashboard, including the
+// selected exit. Two digits per sample and a 25 m minimum range for flats.
+export function dashboardProfile(st) {
+  const probe={...st},ys=[];
+  for(let i=0;i<=32;i++){
+    ys.push(at(probe).y);
+    if(i<32)travel(probe,25);
+  }
+  const base=Math.min(...ys),range=Math.max(25,Math.max(...ys)-base);
+  return ys.map(y=>String(Math.round((y-base)*99/range)).padStart(2,"0")).join("");
+}
 // Du Bois body surface area (cm, kg), scaled to approximate cycling drag area.
 // This is an estimate, not the rider's time-trial CdA calibration.
 export const bikes=[

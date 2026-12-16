@@ -9,8 +9,8 @@ import {readPacingCourse} from "./roof/route-files.js";
 import {drawMap} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
-import {packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
-import {createScene,displayBudget,framePacer,kitColour} from "./alpine-scene.js";
+import {dashboardProfile,packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
+import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour} from "./alpine-scene.js";
 import {lighting,weatherLayer} from "./alpine-light.js";
 
 // A surface pack contains RGBA pixels only. No scripts, account data or tracks.
@@ -591,7 +591,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const graphics=h("details.ax-graphics",{},h("summary",{},"World & display"),
       label("Season",select([["summer","Summer"],["autumn","Autumn"],["winter","Winter"],["spring","Spring"]],season,k=>{season=k;})),
       label("Graphics",select([["auto","Adaptive"],["ultra","Ultra"],["high","High"],["balanced","Balanced"],["performance","Performance"]],quality,k=>{quality=k;})),
-      label("Frame target",select([["0","Display refresh"],["60","60 fps"],["90","90 fps"],["120","120 fps"],...(mac?[["144","144 fps"],["165","165 fps"],["240","240 fps"]]:[])],String(rate),k=>rate=Number(k))));
+      label("Frame target",select([["0",mac?"Adaptive · 60–120 fps":"Display refresh"],["60","60 fps"],["90","90 fps"],["120","120 fps"],...(mac?[["144","144 fps"],["165","165 fps"],["240","240 fps"]]:[])],String(rate),k=>rate=Number(k))));
     const texture=h("input",{type:"file",hidden:true,accept:".astraworld","aria-label":"Surface pack"});
     const ready=h("small",{role:"status"},ultraTexture?"2K surfaces ready":"");
     const metal=globalThis.webkit?.messageHandlers?.astra;
@@ -1233,7 +1233,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       else if(mode==="race")ascent.textContent="P"+(1+peers.filter(q=>q.metres>state.metres).length)+" / "+(peers.length+1)+" · "+(sector(state)||ascent.textContent);
       gradient.textContent=(g>.04?"+":"")+display(g,1)+"%";
       if(mac)window.astraTelemetry?.({
-        road:cue?road.textContent+" · "+ascent.textContent:road.textContent,
+        profile:dashboardProfile(state),road:cue?road.textContent+" · "+ascent.textContent:road.textContent,
         next:cue?workoutLine(cue):ascent.textContent,Time:String(elapsed),
         Power:data.power.textContent+(manual?" W · sim":" W"),Speed:data.speed.textContent+" "+unit+"/h",
         Grade:gradient.textContent,"Heart rate":data.hr.textContent+" bpm",Cadence:data.cad.textContent+" rpm",
@@ -1295,6 +1295,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     let last;
     const present=framePacer(rate),measure=displayBudget(rate);
+    const auto=mac&&!rate?adaptiveDisplay():null;
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     const follow=riderMotion();
     function cyclist(r,key,dt,cad,pedalling){
@@ -1304,8 +1305,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     function animate(now){
       if(!active||!current()||tag!==instance)return;
-      const budget=measure(now);
-      if(!present(now)||scene?.waiting){frame=requestAnimationFrame(animate);return;}
+      const budget=auto?auto(now,window.astraCurrentDisplay?.hz,scene?.fps):measure(now);
+      if(!budget||(!auto&&!present(now))||scene?.waiting){frame=requestAnimationFrame(animate);return;}
       const elapsed=last===undefined?0:now-last;
       last=now;
       const dt=clamp(elapsed*.001,0,.25);

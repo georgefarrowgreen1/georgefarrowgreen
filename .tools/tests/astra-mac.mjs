@@ -55,7 +55,9 @@ try{
         }
         if(params.action==="reconnect"){
           if(params.id!=="strap"||params.service!==0x180d)throw Error("Wrong sensor");
-          window.observed.reconnect=(window.observed.reconnect||0)+1;return {name:"Pulse",id:"strap"};
+          window.observed.reconnect=(window.observed.reconnect||0)+1;
+          if(window.observed.reconnect===1)throw Error("Fixture out of range");
+          return {name:"Pulse",id:"strap"};
         }
         if(params.action==="diagnostics")return {rssi:-63,battery:79,model:"H10",firmware:"1.4",services:["180D","180F"]};
         if(params.action==="pair")return {name:"Pulse",id:"strap"};
@@ -118,6 +120,9 @@ try{
   await p.locator(".al-load").waitFor({state:"hidden"});
   await p.getByText(/155/).first().waitFor();
   await p.waitForFunction(()=>window.observed.mirror?.["Heart rate"]==="155 bpm"&&window.observed.mirror.road.includes("Glacier"));
+  assert.match(await p.evaluate(()=>window.observed.mirror.profile),/^[0-9]{66}$/);
+  await p.evaluate(()=>window.astraPeripheral({id:"strap"}));
+  await p.waitForFunction(()=>window.observed.reconnect>=2&&window.observed.mirror["Heart rate"]==="155 bpm");
   assert.equal(await p.locator("canvas.al-road").isVisible(),gpu);
   assert.equal(await p.evaluate(()=>window.outputs.length),0);
   await button("Ride sounds").click();
@@ -146,7 +151,7 @@ try{
   await p.getByText(/Recovered on this device/).waitFor();
   if(process.env.ASTRA_INTERVALS)assert.match(await p.locator(".rr-data").innerText(),/110%/);
   assert.equal(await p.getByRole("combobox",{name:"Ride with",exact:true}).inputValue(),"race");
-  await p.waitForFunction(()=>window.observed.reconnect);
+  await p.waitForFunction(()=>window.observed.reconnect>=3);
   await p.getByText(/Pulse · Live/).first().waitFor();
   await button("Finish").click();
   await button("Highlight reel").click();

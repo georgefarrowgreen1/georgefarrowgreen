@@ -86,7 +86,15 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   private var attempt = UUID()
   private lazy var api = InFlite(store: login.configuration.websiteDataStore.httpCookieStore)
   var version: String { world.version }
-  var updateLabel: String { world.waiting ? "Ready on relaunch" : "Ride updates" }
+  @Published var automaticWorld = UserDefaults.standard.bool(forKey: "AstraBackgroundWorld") {
+    didSet {
+      UserDefaults.standard.set(automaticWorld, forKey: "AstraBackgroundWorld")
+      if automaticWorld { scheduleWorld() } else { download?.cancel() }
+    }
+  }
+  private var download: Task<Void, Never>?
+  @Published private(set) var fetching = false
+  var updateLabel: String { world.waiting ? "Ready on relaunch" : fetching ? "Checking world…" : "Ride updates" }
   var ready: Bool { engineReady && !checking && !busy && pairing == nil && !showingLogin }
   private let world = WorldStore()
   private var index: URL { world.index }
@@ -132,8 +140,28 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(sleep), name: NSWorkspace.willSleepNotification, object: nil)
   }
+  // Stage verified World assets while the home screen is idle. Never block a
+  // ride, start a second update or switch out the running engine.
+  private func scheduleWorld() {
+    guard automaticWorld, download == nil, !world.waiting, engineReady, !riding else { return }
+    download = Task(priority: .utility) {
+      defer { fetching = false; download = nil }
+      do {
+        try await Task.sleep(nanoseconds: 3_000_000_000)
+        guard ready, !riding, automaticWorld, !world.waiting else { return }
+        fetching = true
+        let raw = try await WorldFeed.fetch("world.json", 32768)
+        try Task.checkCancellation()
+        guard !raw.isEmpty, !riding, let update = try world.candidate(raw) else { return }
+        try await world.stage(update, fetch: WorldFeed.fetch)
+      } catch {
+        // Keep the installed world. Manual checks still surface the error.
+      }
+    }
+  }
   func updates(restore: Bool = false) {
-    guard ready, !riding else { return }
+    guard ready, !riding, !fetching else { return }
+    download?.cancel()
     if restore && !world.canRestore {
       status = "You’re already using the bundled ride engine."
       return
@@ -196,6 +224,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
   }
   @objc func sleep() {
+    download?.cancel()
     displays.stop()
     game.evaluateJavaScript("window.astraSleep?.()")
     devices.stop()
@@ -214,6 +243,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     paired = [:]
     pairing = nil
     riding = false
+    scheduleWorld()
   }
   func pair(_ role: SensorRole) {
     guard ready, owner != nil, !riding else { return }
@@ -238,6 +268,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   }
   func launch(watch: Bool = false) {
     guard ready, owner != nil, !riding, !watch || online else { return }
+    download?.cancel()
     let links = Dictionary(uniqueKeysWithValues: paired.map { ($0.key.rawValue, $0.value.id) })
     let options: [String: Any] = ["watch":watch, "companion":online && companion,
       "sensors":links, "autoSync":autoSync]
@@ -463,6 +494,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       FileHandle.standardError.write(Data("Astra ride engine ready\n".utf8))
       engineReady = true
       world.ready()
+      scheduleWorld()
       var status: [String: Any] = ["available": available, "engine": world.version, "nativeHome": true]
       if let screen = game.window?.screen { status["display"] = displays.describe(screen) }
       return reply(status, nil)

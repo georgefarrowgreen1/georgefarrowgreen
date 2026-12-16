@@ -873,20 +873,23 @@ async function startRecorder(opts) {
     if(!opts.mac)return;
     (remember?storage.put(sensorKey,saved):storage.del(sensorKey)).catch(()=>warn("Couldn’t update remembered sensors."));
   }
+  // The current Mac session may recover a dropped connection even without
+  // persisting a device ID. Only the Remember choice survives closing it.
   function retry(kind,n=0){
-    if(!live()||!remember||!saved[kind]||n>4)return;
+    const id=saved[kind];
+    if(!live()||!opts.mac||!id)return;
     clearTimeout(reconnect.get(kind));
     reconnect.set(kind,setTimeout(async()=>{
       reconnect.delete(kind);
-      if(!live()||!remember||!saved[kind]||sensors.devices.has(kind)||!["paused","setup","recording"].includes(phase))return;
+      if(!live()||saved[kind]!==id||sensors.devices.has(kind)||!["paused","setup","recording"].includes(phase))return;
       if(sensors.pending.size||savePending||trainer()?.calibrating)return retry(kind,n);
-      await pair(kind,saved[kind]);
-      if(!sensors.devices.has(kind))retry(kind,n+1);
-    },Math.min(30000,1000*2**n)));
+      await pair(kind,id,true);
+      if(saved[kind]===id&&!sensors.devices.has(kind))retry(kind,Math.min(n+1,5));
+    },1000*Math.min(30,2**n)));
   }
-  async function pair(kind,remembered) {
+  async function pair(kind,remembered,recovering=false) {
     if (!live() || savePending || sensors.pending.size || trainer()?.calibrating) return;
-    warn("");
+    if(!recovering)warn("");
     if (sensors.devices.has(kind)) {
       if (kind==="trainer") {
         control="free";
@@ -899,7 +902,7 @@ async function startRecorder(opts) {
         const pairing=sensors.pair(kind,()=>{
           if (!live()) return;
           retry(kind);
-          warn(sensorNames[kind]+(remember&&saved[kind]?" disconnected. Reconnecting…":" disconnected. Pair again when ready."));
+          warn(sensorNames[kind]+(opts.mac&&saved[kind]?" disconnected. Reconnecting…":" disconnected. Pair again when ready."));
           if (phase!=="recording") draw();
         },reason=>{
           trainerLost(reason);
@@ -908,10 +911,12 @@ async function startRecorder(opts) {
         if(phase!=="recording")draw();
         await pairing;
         if (!live()) return;
-        if(remember&&sensors.devices.get(kind)?.device.id){
-          saved[kind]=sensors.devices.get(kind).device.id;persistSensors();
+        if(recovering&&saved[kind]!==remembered){sensors.remove(kind);if(phase!=="recording")draw();return;}
+        if(opts.mac&&sensors.devices.get(kind)?.device.id){
+          saved[kind]=sensors.devices.get(kind).device.id;
+          if(remember)persistSensors();
         }
-        if(remembered&&sensors.devices.has(kind))warn(sensorNames[kind]+" reconnected.");
+        if(remembered&&sensors.devices.has(kind))warn(sensorNames[kind]+(kind==="trainer"?" reconnected. Check resistance before resuming.":" reconnected."));
         if (kind==="trainer") {
           const t=trainer();
           if (!t) warn("Connected for ride data only. This trainer didn’t offer FTMS control.");
@@ -922,6 +927,7 @@ async function startRecorder(opts) {
         }
       } catch (e) {
         if (!live()) return;
+        if(recovering){if(phase!=="recording")draw();return;}
         if(remembered)warn(sensorNames[kind]+" unavailable. Wake the sensor or pair again.");
         else if (opts.mac) warn(e?.message||"Check Bluetooth access for Astra in System Settings.");
         else if (e.name!=="NotFoundError") warn("Couldn’t pair. Wake the sensor, close other training apps and try again.");
@@ -955,13 +961,14 @@ async function startRecorder(opts) {
           finally{sensors.pending.delete("power");if(live())draw();}
         }));
       }
-      if(!item&&remember&&saved[kind])section.append(button("Forget "+sensorNames[kind].toLowerCase(),()=>{
+      if(!item&&opts.mac&&saved[kind])section.append(button("Forget "+sensorNames[kind].toLowerCase(),()=>{
         clearTimeout(reconnect.get(kind));delete saved[kind];persistSensors();draw();
       }));
     }
     if(opts.mac){
       const check=h("input",{type:"checkbox",checked:remember,onchange:()=>{
-        remember=check.checked;saved={};
+        for(const timer of reconnect.values())clearTimeout(timer);
+        reconnect.clear();remember=check.checked;saved={};
         if(remember)for(const [role,item] of sensors.devices)saved[role]=item.device.id;
         persistSensors();draw();
       }});
@@ -1332,7 +1339,11 @@ async function startRecorder(opts) {
   const roles=["trainer","power","heart","cadence"];
   if(opts.mac&&opts.connected)for(const kind of roles){
     if(!live()||phase==="recording")break;
-    if(opts.connected[kind])await pair(kind,opts.connected[kind]);
+    if(opts.connected[kind]){
+      saved[kind]=opts.connected[kind];
+      await pair(kind,saved[kind]);
+      if(!sensors.devices.has(kind))retry(kind);
+    }
   }
   if(remember)for(const kind of roles)if(!opts.connected?.[kind])retry(kind);
   return {

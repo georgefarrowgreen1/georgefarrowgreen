@@ -145,21 +145,24 @@ final class WorldStore {
     }
     return Candidate(envelope: raw, manifest: manifest, downloadSize: count)
   }
-  func stage(_ update: Candidate, fetch: (String, Int) async throws -> Data) async throws {
+  @MainActor func stage(_ update: Candidate, fetch: (String, Int) async throws -> Data) async throws {
     guard let release = try candidate(update.envelope) else { throw Fault.invalid }
     let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     defer { try? manager.removeItem(at: folder) }
     for (name, asset) in release.manifest.files {
+      try Task.checkCancellation()
       let content: Data
       if let data = local(directory(running), name, asset) {
         content = data
       } else {
         content = try await fetch(asset.sha256 + ".bin", asset.bytes)
       }
+      try Task.checkCancellation()
       guard valid(content, asset) else { throw Fault.invalid }
       try content.write(to: folder.appendingPathComponent(name), options: .atomic)
     }
+    try Task.checkCancellation()
     try release.envelope.write(to: folder.appendingPathComponent("world.json"), options: .atomic)
     let build = release.manifest.build
     let target = directory(build)
