@@ -234,16 +234,22 @@ private extension SensorRole {
 
 // The 26 SDK supplies native refraction. Older systems get the same silhouettes,
 // legible ink and bevel using materials. Reduced transparency skips both paths.
-private struct Lens: ViewModifier {
-  let radius: CGFloat
+private struct Lens<S: InsettableShape>: ViewModifier {
+  let plate: S
   let primary: Bool
   @Environment(\.accessibilityReduceTransparency) private var reduce
   @Environment(\.colorSchemeContrast) private var contrast
   private var solid: Bool { reduce || contrast == .increased }
-  private var plate: RoundedRectangle { RoundedRectangle(cornerRadius:radius,style:.continuous) }
+  private var enamel:LinearGradient {
+    let light = [Color(red:0.89,green:1,blue:1),pearl,Color(red:0.52,green:0.93,blue:0.88)]
+    let dark = [Color(red:0.16,green:0.27,blue:0.37),Color(red:0.07,green:0.15,blue:0.24),ink]
+    return LinearGradient(colors:primary ? light : dark,startPoint:.topLeading,endPoint:.bottomTrailing)
+  }
   @ViewBuilder private func surface(_ content:Content) -> some View {
-    if solid {
+    if contrast == .increased {
       content.background(primary ? pearl : ink,in:plate)
+    } else if reduce {
+      content.background(enamel,in:plate)
     } else {
       #if compiler(>=6.2)
       if #available(macOS 26.0, *) {
@@ -268,9 +274,9 @@ private struct Lens: ViewModifier {
       sky.opacity(0.045)],startPoint:.topLeading,endPoint:.bottomTrailing)
     surface(content)
       .overlay {
-        if solid { plate.strokeBorder(Color.white.opacity(0.75),lineWidth:1.5).allowsHitTesting(false) }
+        if contrast == .increased { plate.strokeBorder(Color.white.opacity(0.75),lineWidth:1.5).allowsHitTesting(false) }
         else {
-          plate.fill(sheen).allowsHitTesting(false)
+          if !solid { plate.fill(sheen).allowsHitTesting(false) }
           plate.strokeBorder(glint,lineWidth:1).allowsHitTesting(false)
         }
       }
@@ -280,8 +286,11 @@ private struct Lens: ViewModifier {
 }
 
 extension View {
-  func astraGlass(_ radius:CGFloat = 32,primary:Bool = false) -> some View {
-    modifier(Lens(radius:radius,primary:primary))
+  func astraGlass(_ radius:CGFloat) -> some View {
+    modifier(Lens(plate:RoundedRectangle(cornerRadius:radius,style:.continuous),primary:false))
+  }
+  func astraCapsule(primary:Bool = false) -> some View {
+    modifier(Lens(plate:Capsule(style:.circular),primary:primary))
   }
 }
 
@@ -341,7 +350,7 @@ private struct GlassPill: ButtonStyle {
       .foregroundStyle(primary ? ink : Color.white)
       .padding(.horizontal,compact ? 14 : 18)
       .frame(minHeight:compact ? 32 : 44)
-      .astraGlass(100,primary:primary)
+      .astraCapsule(primary:primary)
       .opacity(enabled ? configuration.isPressed ? 0.74 : 1 : 0.54)
   }
 }
@@ -351,8 +360,7 @@ struct AstraWindow: View {
   @State private var showAccount = false
   @State private var showUpdates = false
   @Environment(\.colorSchemeContrast) private var contrast
-  @Environment(\.accessibilityReduceTransparency) private var reduce
-  private var opaque:Bool { reduce || contrast == .increased }
+  private var opaque:Bool { contrast == .increased }
 
   private func feature(_ item:RideDestination) -> some View {
     let primary = item == .ride
@@ -369,7 +377,7 @@ struct AstraWindow: View {
       .foregroundStyle(primary ? ink : Color.white)
       .padding(.leading,16).padding(.trailing,21)
       .frame(maxWidth:.infinity,minHeight:88)
-      .astraGlass(42,primary:primary)
+      .astraCapsule(primary:primary)
     }.buttonStyle(SoftPress()).accessibilityLabel(item.label).accessibilityHint(item.detail)
   }
 
@@ -439,6 +447,15 @@ struct AstraWindow: View {
     }.frame(minHeight:46)
   }
 
+  private func switchRow(_ title:String,symbol:String,isOn:Binding<Bool>) -> some View {
+    HStack {
+      Label(title,systemImage:symbol).font(.system(size:14,weight:.semibold))
+        .accessibilityHidden(true).onTapGesture { isOn.wrappedValue.toggle() }
+      Spacer()
+      Toggle(title,isOn:isOn).labelsHidden().toggleStyle(.switch).tint(.mint)
+    }
+  }
+
   private func devices(online: Bool) -> some View {
     VStack(alignment:.leading,spacing:5) {
       HStack {
@@ -451,16 +468,13 @@ struct AstraWindow: View {
       ForEach(SensorRole.allCases,id:\.rawValue) { role in sensor(role) }
       Divider().padding(.vertical,6)
       if online {
-        Toggle(isOn:$host.companion) {
-          Label("Phone Companion",systemImage:"iphone")
-            .font(.system(size:14,weight:.semibold))
-            .help("Share live directions and readings with Fitness on your phone.")
-        }.toggleStyle(.switch).tint(.mint)
+        switchRow("Phone Companion",symbol:"iphone",isOn:$host.companion)
+          .help("Share live directions and readings with Fitness on your phone.")
         if host.companion {
           Text("Fitness → Settings → Astra → Open Companion").font(.caption).foregroundStyle(pearl)
         }
       } else {
-        Toggle("Sync rides when I sign back in",isOn:$host.autoSync).toggleStyle(.switch).tint(.mint)
+        switchRow("Sync rides on sign-in",symbol:"arrow.triangle.2.circlepath",isOn:$host.autoSync)
       }
     }.padding(23).astraGlass(40)
   }
@@ -469,10 +483,11 @@ struct AstraWindow: View {
     Button { showAccount.toggle() } label: {
       HStack(spacing:8) {
         Image(systemName:"person.crop.circle.fill").font(.title2).foregroundStyle(pearl)
-        Text(name).font(.system(size:14,weight:.semibold)).lineLimit(1).frame(maxWidth:203,alignment:.leading).fixedSize(horizontal:true,vertical:false)
-        if !online { Text("Offline").foregroundStyle(pearl).font(.caption) }
+        Text(name).font(.system(size:14,weight:.semibold)).lineLimit(1)
+          .frame(maxWidth:online ? 203 : 164,alignment:.leading).fixedSize(horizontal:true,vertical:false)
+        if !online { Text("Offline").foregroundStyle(pearl).font(.caption).fixedSize().layoutPriority(2) }
         Image(systemName:"chevron.down").font(.caption.bold())
-      }.padding(.horizontal,14).frame(height:44).astraGlass(100)
+      }.padding(.horizontal,14).frame(height:44).astraCapsule()
     }.buttonStyle(SoftPress()).accessibilityLabel("Account, " + name)
       .popover(isPresented:$showAccount,arrowEdge:.bottom) {
         VStack(alignment:.leading,spacing:13) {
@@ -488,7 +503,7 @@ struct AstraWindow: View {
   private var updates:some View {
     Button { showUpdates.toggle() } label: {
       Image(systemName:"gearshape").font(.system(size:19,weight:.medium))
-        .frame(width:44,height:44).astraGlass(100)
+        .frame(width:44,height:44).astraCapsule()
         .overlay(alignment:.topTrailing) {
           if host.fetching { ProgressView().controlSize(.mini) }
         }

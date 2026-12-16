@@ -185,6 +185,7 @@ async function plannedTurn(p){
       state.s+=5;
       update({});
       const quiet=initial.includes("Passo del Cervo")&&initial===message();
+      const range=host.querySelector(".al-turn .al-remaining").textContent;
       const pick=()=>host.querySelector('.al-turn button[aria-pressed="true"]');
       pick().click();
       const confirmed=[state.name,ride.pack.name,state.attempt.valid];
@@ -198,10 +199,27 @@ async function plannedTurn(p){
       const exits=host.querySelectorAll(".al-turn button").length;
       document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"4",bubbles:true}));
       const regional=state.pick===3&&ride.pack.pick===3&&pick().textContent.includes("Koppenberg");
-      return {confirmed,next,exits,regional,changed:[state.name,state.attempt.valid],quiet};
+      const named=host.querySelector(".al-exit").textContent===pick().querySelector("strong").textContent;
+      const changed=[state.name,state.attempt.valid];
+      // An upcoming stage junction gives directions without offering a way
+      // off the course. The prompt clears at the far side of the crossing.
+      travel(state,125);update({});
+      state.stage=0;
+      state.s=roads[state.edge].length-35;
+      update({});
+      const heading=host.querySelector(".al-heading"),badge=heading.querySelector(".al-automatic");
+      const path=fork(state);
+      const guided=!badge.hidden&&host.querySelector(".al-turn").hidden&&
+        heading.textContent.includes(path.options[path.choice].name)&&message().includes("35 m");
+      document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"4",bubbles:true}));
+      const locked=fork(state).choice===path.choice;
+      travel(state,36);update({});
+      const cleared=badge.hidden&&message()==="";
+      return {confirmed,next,exits,regional,changed,quiet,range,named,guided,locked,cleared};
     }finally{world.stop();}
   });
-  assert.deepEqual(result,{confirmed:["traverse","traverse",true],next:1,exits:4,regional:true,changed:["free",false],quiet:true});
+  assert.deepEqual(result,{confirmed:["traverse","traverse",true],next:1,exits:4,regional:true,changed:["free",false],
+    quiet:true,range:"115 m",named:true,guided:true,locked:true,cleared:true});
 }
 // Exercise the browser's PCM renderer, not just the target gains. Use the
 // loudest control setting and a full group on a fast, wet descent.
@@ -319,7 +337,18 @@ async function studio(){
   await theatre.getByText("No live rides yet").waitFor();
   assert(await theatre.getByLabel("Spectator camera").isHidden());
   assert(await theatre.getByLabel("Commentary").isHidden());
-  await shot("standby");
+  const back=theatre.getByRole("button",{name:"Back to ride"});
+  for(const [width,height] of [[1280,780],[844,390],[320,568],[390,844]]){
+    await p.setViewportSize({width,height});
+    assert(await back.evaluate(el=>{
+      const box=el.getBoundingClientRect();
+      const heading=el.parentElement.querySelector("h2").getBoundingClientRect();
+      const centre=rect=>rect.x+rect.width/2;
+      return Math.abs(centre(box)-centre(heading))<=1&&Math.abs(centre(box)-innerWidth/2)<=1&&
+        box.top>=heading.bottom&&box.bottom<=innerHeight&&box.height>=44;
+    }),"Centre Back to ride under the live message at "+width);
+    if(width===1280||width===390)await shot(width===390?"standby":"standby-desktop");
+  }
   // Wake an idle spectator without refreshing, without publishing the viewer.
   const {session}=await rideWorld(env,maya,{op:"join",s:712,speed:6,dir:1,edge:16,pick:0,
     kit:[1,3,2,1,4,2,1,1],broadcast:{seconds:35,metres:155}});
@@ -327,7 +356,7 @@ async function studio(){
   await theatre.getByText("Maya Ellis · Opal Bay").waitFor();
   await rideWorld(env,maya,{op:"leave",session});
   await theatre.getByText("No live rides yet").waitFor();
-  await theatre.getByRole("button",{name:"Back to ride"}).click();
+  await back.click();
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,0);
   await choose("Route","lake");
   await click("Manage devices");
@@ -345,8 +374,10 @@ async function studio(){
   await check();
   await click("Start ride");
   await dialog.locator(".al-load").waitFor({state:"hidden"});
+  assert.equal(await dialog.locator(":scope > canvas.as-backdrop").count(),0);
   await p.waitForTimeout(2400);
   await click("Pause");
+  await dialog.locator(":scope > canvas.as-backdrop").waitFor();
   const peak=await dialog.locator(".as-pace span").innerText();
   await shot("pause");await check();
   await click("Garage");
@@ -359,7 +390,7 @@ async function studio(){
   assert.doesNotMatch(await body.innerText(),/Avg power|Avg heart rate|—/);
   const name=dialog.getByLabel("Ride name");
   await name.fill("Bay spin");
-  for(const [width,height] of [[320,568],[844,390],[1280,780]]){
+  for(const [width,height] of [[320,568],[390,844],[844,390],[1280,780]]){
     await p.setViewportSize({width,height});
     await check();
     await click("Discard ride");
@@ -380,6 +411,35 @@ async function studio(){
 try{
   if(process.env.ASTRA_STUDIO){
     await studio();
+  }else if(process.env.ASTRA_GLASS){
+    for(const [width,height,theme] of [[390,844,"dark"],[320,568,"light"],[844,390,"dark"],[1320,874,"light"],[1440,900,"dark"]]){
+      const {p,dialog,click,shot}=await open(alex,width>=1200,width,theme,true);
+      await p.setViewportSize({width,height});
+      const nav=dialog.locator(".as-nav");
+      await dialog.locator(":scope > canvas.as-backdrop").waitFor();
+      await p.mouse.move(2,2);
+      await p.waitForTimeout(380);
+      await shot("studio-"+width);
+      assert(await nav.locator("button").evaluateAll(rows=>rows.length===4&&rows.every(n=>{
+        const b=n.getBoundingClientRect();
+        return b.height>=44&&b.width>=44&&b.left>=0&&b.right<=innerWidth+1;
+      })),"Reachable navigation at "+width);
+      const body=dialog.locator(".rr-body");
+      for(const tab of ["Devices","Display","Garage","Ride"]){
+        await click(tab);
+        assert.equal(await nav.locator("[aria-pressed=true]").innerText(),tab);
+        assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Fit "+tab+" at "+width);
+        if(width===390&&tab!=="Ride"){
+          await p.waitForTimeout(340);
+          await shot(tab);
+        }
+      }
+      await p.emulateMedia({contrast:"more",reducedMotion:"reduce"});
+      await p.waitForFunction(()=>getComputedStyle(document.querySelector(".as-nav")).backdropFilter==="none");
+      await p.context().close();
+    }
+    assert.deepEqual(errors,[]);
+    console.log("PASS Astra glass studio layouts, full-size controls and contrast preferences");
   }else if(process.env.ASTRA_TWIN){
     const rides=meAnswer().acts.slice(0,2);
     rides[0].indoor=true;
@@ -599,6 +659,7 @@ try{
     const a=await open(alex,!mobile,mobile?375:1280,mobile?"dark":"light",true);
     const field=n=>a.dialog.getByLabel(n,{exact:true});
     await a.choose("Meet at","29");
+    if(process.env.ALPINE_SHOTS)await a.p.waitForTimeout(350);
     await a.shot("cafes");
     await a.click("Garage");
     await a.click("Rider setup");await a.choose("Virtual tyre pressure","80");await a.click("Kit & bike");
@@ -662,12 +723,18 @@ try{
       await shot("chosen-"+width);
       await click("Start ride");
       const fork=dialog.locator(".ae-turn");
-      await fork.waitFor({timeout:16000});
+      await fork.waitFor({timeout:gpu?45000:16000});
+      if(gpu)await dialog.locator(".al-load").waitFor({state:"hidden"});
       await p.waitForTimeout(900);
       await shot("ride-"+width);
       const turn=fork.locator("button").last();
-      await turn.click({timeout:6500});
+      await turn.click({timeout:gpu?45000:6500});
       assert.equal(await turn.getAttribute("aria-pressed"),"true");
+      const exit=await turn.locator("strong").textContent();
+      assert.equal(await fork.locator(".al-exit").textContent(),exit);
+      assert((await dialog.locator(".al-heading").textContent()).includes("Next · "+exit));
+      assert((await dialog.locator(".al-turn-status").textContent()).includes(exit));
+      assert((await turn.getAttribute("aria-keyshortcuts")).includes("ArrowRight"));
       await shot("branch-"+width);
       if(width>1000){
         await p.keyboard.press("ArrowUp");

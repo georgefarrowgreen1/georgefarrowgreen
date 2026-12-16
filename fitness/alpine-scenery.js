@@ -1,6 +1,6 @@
 // Static detail lives in the same streamed tiles as the road. All positions
 // are in metres, including the gallery clearance and the marina waterline.
-import {at,portal,cascades,village,crowds,roads,TAU,PI,boardwalk,IMPORTED} from "./alpine-course.js";
+import {at,portal,cascades,village,crowds,roads,TAU,PI,boardwalk,IMPORTED,wrap,turnBearing,turnAngles} from "./alpine-course.js";
 export {boardwalk};
 import {cover,cafeAt,earthTown,earthCrossing,inWater} from "./alpine-land.js";
 const {sin,cos,abs,floor,hypot,min,max}=Math;
@@ -115,13 +115,78 @@ function windsock(m,{edge,a,b},ground,economy){
   }
 }
 
+// One board per approach, in the segment containing its exact chainage.
+// Both Earth loops visit the same point, but from different directions.
+// A private GPX, a track or a summit road has no exits to advertise.
+const boardSites=new WeakMap();
+const worldAdvance=145,earthAdvance=46;
+function approach(road,a,b,margin=0){
+  if(road.id===IMPORTED){
+    if(!road.exits)return;
+  }else if(a.s>worldAdvance+margin&&b.s<road.length-worldAdvance-margin)return;
+  let sites=boardSites.get(road);
+  if(!sites){
+    sites=[];
+    for(const dir of [1,-1]){
+      if(road.exits){
+        for(const exit of road.exits[0].options)
+          sites.push({edge:road.id,s:wrap(exit.s-earthAdvance*dir,road.length),dir});
+      }else sites.push({edge:road.id,s:dir===1?road.length-worldAdvance:worldAdvance,dir});
+    }
+    boardSites.set(road,sites);
+  }
+  for(const site of sites)if(a.s<=site.s+margin&&b.s>site.s-margin)return site;
+}
+
+function directionBoard(m,site,ground){
+  const p=at(site),norm=hypot(p.fx,p.fz);
+  if(!norm)return;
+  const x=p.fx/norm,z=p.fz/norm;
+  // All four corners and the pole fit within a metre of the anchor.
+  // Reject the entire assembly beside other roads or a steep drop.
+  const X=p.x-z*6.6,Z=p.z+x*6.6,g=ground(X,Z);
+  if(g.dist<6.4||abs(g.y-p.y)>.8||inWater(X,Z))return;
+  const v=(u,h,d=0)=>[X-z*u+x*d,p.y+h,Z+x*u+z*d];
+  const front=[-x,0,-z],back=[x,0,z],alloy=[.58,.65,.69];
+  const white=[.78,.89,.94],enamel=[.023,.135,.178],trim=[.42,.62,.64];
+  m.tube(v(0,-1.4,.11),v(0,2.86,.11),.075,.061,alloy,6);
+  m.tube(v(0,-.42,.11),v(0,.31,.11),.12,.12,metal,6);
+  m.tube(v(0,.65,.11),v(0,.81,.11),.081,.081,[.98,.54,.09],6);
+  // Folded rim and an opaque back. A rider passing the sign in reverse
+  // must never see the arrows mirrored through the plate.
+  const corner=[[-.83,-.92],[.83,-.92],[.94,-.81],[.94,.81],[.83,.92],[-.83,.92],[-.94,.81],[-.94,-.81]];
+  const plate=(i,d=0,k=1)=>v(k*corner[i][0],2.16+k*corner[i][1],d);
+  for(let i=0;i<8;i++){
+    const j=(i+1)%8;
+    m.quad(plate(i),plate(j),plate(j,0,.94),plate(i,0,.94),trim,front,23);
+    m.quad(plate(i),plate(i,.07),plate(j,.07),plate(j),alloy);
+  }
+  for(const [i,j,k,l] of [[0,1,2,7],[7,2,3,6],[6,3,4,5]]){
+    m.quad(plate(i,0,.94),plate(j,0,.94),plate(k,0,.94),plate(l,0,.94),enamel,front);
+    m.quad(plate(l,.07),plate(k,.07),plate(j,.07),plate(i,.07),metal,back);
+  }
+  // Match the bearings and minimum arrow separation on the rider's HUD.
+  // All exits are white. Only the HUD knows the rider's chosen route.
+  const angles=turnAngles([0,1,2,3].map(i=>turnBearing(site,i)).filter(Number.isFinite));
+  const centre=2.16;
+  m.quad(v(-.058,1.44,-.02),v(.058,1.44,-.02),v(.058,centre,-.02),v(-.058,centre,-.02),white,front,23);
+  for(const angle of angles){
+    const dx=sin(angle),dy=cos(angle);
+    const mark=(along,side)=>v(along*dx+side*dy,centre+along*dy-side*dx,-.02);
+    m.quad(mark(-.035,-.046),mark(-.035,.046),mark(.55,.046),mark(.55,-.046),white,front,23);
+    const tip=mark(.774,0);
+    m.quad(mark(.55,-.102),mark(.55,.102),tip,tip,white,front,23);
+  }
+}
+
 export function verge(m,grass,seg,ground,surface,rng,economy){
   const {edge,a,b,i}=seg;
   if(earthCrossing(roads[edge],a))return;
+  const board=approach(roads[edge],a,b,8);
   const dock=boardwalk(edge,a.s);
   const inside=portal(edge,a.s)>0;
   if(inside)gallery(m,a,b,i,edge>IMPORTED);
-  else if(!dock)windsock(m,seg,ground,economy);
+  else if(!dock&&!board)windsock(m,seg,ground,economy);
   if(b.s-a.s<2.45)return;
   if(a.y>1150)return;
   const [wood,field,sand]=cover(a.x,a.z,a.y);
@@ -129,7 +194,7 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
   const beach=edge===28||edge===4 || edge===3 && a.s>1800;
   const port=edge===16||edge===21||edge===0 && a.s<880 || edge===1 && a.s>1280 && a.s<1810 || edge===7 && a.s>2310;
   for(const d of [-1,1]){
-    if(cafeAt(edge,a.s)?.side===d)continue;
+    if(cafeAt(edge,a.s)?.side===d||board?.dir===d)continue;
     if((edge===16||edge===21)&&a.s>609&&a.s<917&&d===1)continue;
     // The branches share a shoulder for the first and last few metres.
     if(atFork && (edge<8?d>0:d<0)){
@@ -465,6 +530,8 @@ function coffeeHouse(m,stop,economy,rng){
 
 export function landmarks(m,{edge,a,b,i},ground,rng,economy){
   const road=roads[edge],bay=edge===16||edge===21;
+  const sign=approach(road,a,b);
+  if(sign)directionBoard(m,sign,ground);
   const stop=cafeAt(edge,a.s,24);
   if(stop){
     if(a.s<=stop.s&&stop.s<b.s)coffeeHouse(m,stop,economy,rng);
@@ -542,13 +609,15 @@ export function landmarks(m,{edge,a,b,i},ground,rng,economy){
   }
   const fan=crowds(edge,a.s);
   if(fan&&i%(economy?3:2)===0){
+    const board=approach(road,a,b,4);
     for(const side of [-1,1]){
+      if(board?.dir===side)continue;
       const offset=side*5.11,[x,,z]=pointAt(a,0,offset);
       if(ground(x,z).dist>4.76)supporter(m,a,offset,i+side,rng);
     }
   }
   if(bay){
-    if(i%9===0){
+    if(i%9===0&&!approach(road,a,b,3)){
       for(const d of [-1,1]){
         const base=pointAt(a,-1,d*4.48),top=pointAt(a,5.65,d*4.48);
         m.tube(base,top,.066,.052,metal,5);

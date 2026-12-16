@@ -79,3 +79,24 @@ test("Metal mirror is opt-in, single-flight and self-isolates from the WebGL rid
     if(previous===undefined)delete globalThis.window;else globalThis.window=previous;
   }
 });
+
+test("Metal keeps six lane styles fixed to the road and leaves junctions and rough sections clear",()=>{
+  const feed=(edge,s,dir=1)=>metalPacket({...spawn("free"),edge,s,dir},[],"day",0,false).paint;
+  for(const [edge,style] of [[0,1],[1,2],[14,3],[2,4],[29,5],[12,6]]){
+    const forward=feed(edge,202),backward=feed(edge,202,-1);
+    assert.equal(forward.length,66);
+    assert(forward.every(code=>Number.isInteger(code)&&code>=0&&code<14400));
+    assert.equal(forward[2]&7,style);
+    assert.equal(backward[2],forward[2]|8);
+    assert.equal(forward[3],feed(edge,206)[2]);
+    assert.equal(forward[2],feed(edge,198)[3]);
+  }
+  assert.equal(feed(0,202)[2]>>4,400,"9 m dash period");
+  assert.equal(feed(29,202)[2]>>4,200,"4 m shoulder period");
+  for(const [edge,s] of [[26,800],[27,800],[0,390],[4,925],[0,4],[2,roads[2].length-5]]){
+    assert.equal(feed(edge,s)[2],0);
+    assert.equal(feed(edge,s,-1)[2],0);
+  }
+  installCourse({line:[[1,0,0],[10,0,180],[10,10,360]],surface:"Gravel",name:"Private trail"});
+  try{assert(feed(IMPORTED,300).every(code=>code===0));}finally{installCourse(null);}
+});

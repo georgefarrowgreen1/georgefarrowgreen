@@ -1,4 +1,4 @@
-import{portal}from"./alpine-course.js";export const lighting={day:{name:"Alpine day",sun:[.48,.84,-.91],sky:[.105,.427,.789],horizon:[.724,.848,.949],fill:[.496,.595,.748],beam:[.855,.756,.57],glow:[1,.915,.781],twilight:0},gold:{name:"Golden hour",sun:[1,.297,-.233],sky:[.166,.419,.676],horizon:[.956,.673,.485],fill:[.492,.489,.614],beam:[1.19,.79,.393],glow:[1,.727,.338],twilight:.34},dusk:{name:"Blue hour",sun:[.96,.182,-.47],sky:[.087,.137,.366],horizon:[.669,.508,.679],fill:[.339,.412,.626],beam:[.74,.387,.291],glow:[1,.536,.401],twilight:1}};const night={sun:[-.55,.43,-.76],sky:[.012,.029,.104],horizon:[.126,.208,.356],fill:[.24,.32,.51],beam:[.38,.45,.59],glow:[.69,.81,1],twilight:1};lighting.night={...night,name:"Moonlight"},lighting.dawn={name:"First light",sun:[-.91,.205,.3],sky:[.19,.344,.655],horizon:[1,.75,.653],fill:[.47,.505,.73],beam:[1.05,.646,.403],glow:[1,.665,.46],twilight:.55};const phases=[lighting.day,lighting.gold,lighting.dusk,night,lighting.dawn,lighting.gold,lighting.day];export function dayCycle(now=Date.now()){const f=now/48e4%6,a=phases[Math.floor(f)],b=phases[Math.floor(f)+1],t=.5-.5*Math.cos(Math.PI*(f%1)),blend=(a2,b2)=>a2+(b2-a2)*t,result={twilight:blend(a.twilight,b.twilight)};for(const k of["sun","sky","horizon","fill","beam","glow"])result[k]=a[k].map((x,i)=>blend(x,b[k][i]));return result}export function makeProgram(gl,vs,fs){const program=gl.createProgram();for(const[src,type]of[[vs,gl.VERTEX_SHADER],[fs,gl.FRAGMENT_SHADER]]){const shader=gl.createShader(type);if(gl.shaderSource(shader,src),gl.compileShader(shader),!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));gl.attachShader(program,shader),gl.deleteShader(shader)}if(gl.linkProgram(program),!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));return program}const depthVertex=`#version 300 es
+import{markings,portal}from"./alpine-course.js";export const lighting={day:{name:"Alpine day",sun:[.48,.84,-.91],sky:[.105,.427,.789],horizon:[.724,.848,.949],fill:[.496,.595,.748],beam:[.855,.756,.57],glow:[1,.915,.781],twilight:0},gold:{name:"Golden hour",sun:[1,.297,-.233],sky:[.166,.419,.676],horizon:[.956,.673,.485],fill:[.492,.489,.614],beam:[1.19,.79,.393],glow:[1,.727,.338],twilight:.34},dusk:{name:"Blue hour",sun:[.96,.182,-.47],sky:[.087,.137,.366],horizon:[.669,.508,.679],fill:[.339,.412,.626],beam:[.74,.387,.291],glow:[1,.536,.401],twilight:1}};const night={sun:[-.55,.43,-.76],sky:[.012,.029,.104],horizon:[.126,.208,.356],fill:[.24,.32,.51],beam:[.38,.45,.59],glow:[.69,.81,1],twilight:1};lighting.night={...night,name:"Moonlight"},lighting.dawn={name:"First light",sun:[-.91,.205,.3],sky:[.19,.344,.655],horizon:[1,.75,.653],fill:[.47,.505,.73],beam:[1.05,.646,.403],glow:[1,.665,.46],twilight:.55};const phases=[lighting.day,lighting.gold,lighting.dusk,night,lighting.dawn,lighting.gold,lighting.day];export function dayCycle(now=Date.now()){const f=now/48e4%6,a=phases[Math.floor(f)],b=phases[Math.floor(f)+1],t=.5-.5*Math.cos(Math.PI*(f%1)),blend=(a2,b2)=>a2+(b2-a2)*t,result={twilight:blend(a.twilight,b.twilight)};for(const k of["sun","sky","horizon","fill","beam","glow"])result[k]=a[k].map((x,i)=>blend(x,b[k][i]));return result}export function makeProgram(gl,vs,fs){const program=gl.createProgram();for(const[src,type]of[[vs,gl.VERTEX_SHADER],[fs,gl.FRAGMENT_SHADER]]){const shader=gl.createShader(type);if(gl.shaderSource(shader,src),gl.compileShader(shader),!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));gl.attachShader(program,shader),gl.deleteShader(shader)}if(gl.linkProgram(program),!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));return program}const depthVertex=`#version 300 es
 precision highp float;
 layout(location=0) in vec3 p;
 layout(location=1) in vec3 n;
@@ -388,12 +388,34 @@ vec3 land(vec3 normal,float d){
 #endif
 }
 
+// Coverage rather than a hard step keeps paint and studs stable in motion.
+// Once the pixel footprint spans a repeat, show its average coverage.
+float band(float pos,float radius,float aa){
+  return (1.-smoothstep(radius-aa,radius+aa,abs(pos)))*min(1.,radius/aa);
+}
+float repeatPaint(float metres,float period,float duty,float aa){
+  float t=abs(fract(metres/period)-.5);
+  float blur=min(.5,aa/period);
+  return mix(1.-smoothstep(.5*duty-blur,.5*duty+blur,t),duty,smoothstep(.12,.48,blur));
+}
+
 vec3 asphalt(vec3 v,vec3 normal){
   // Overlapping fork surfaces share one continuous patch of aggregate.
-  // Both traversals see the same colour, without intersecting lane paint.
+  // Only the exposed verge and the seam between diverging lanes get paint.
   if(kind==39){
     vec4 g=texture(grain,point.xz*.051);
-    return mix(vec3(.132,.151,.184),vec3(.391,.399,.409),g.r*.47+g.g*.53);
+    vec3 sharedRoad=mix(vec3(.132,.151,.184),vec3(.391,.399,.409),g.r*.47+g.g*.53);
+    float x=abs(uv.x);
+    // Shared seams collapse to x=0. Only exposed shoulders get an edge.
+    float line=band(x-3.54,.079,max(.008,fwidth(uv.x)*.58));
+    float edge=smoothstep(1.,8.,abs(tint.b));
+    // A broken guide follows the common seam on longer, shallow forks.
+    // Close to the hub the lanes converge, leaving an open crossing.
+    float guide=band(tint.g,.072,max(.008,fwidth(tint.g)*.58));
+    guide*=repeatPaint(tint.b,5.5,.41,max(.008,fwidth(tint.b)*.55));
+    float ink=max(line*edge,guide*smoothstep(25.,32.,tint.b));
+    sharedRoad=mix(sharedRoad,vec3(.942,.94,.883),ink*(.61+.38*g.g));
+    return mix(sharedRoad,vec3(.55,.5,.44)*(.64+.71*g.g),edge*smoothstep(3.92,4.04,x+.17*(g.r-.5)));
   }
   float x=abs(uv.x);
   vec4 stone=texture(grain,uv*.051);
@@ -407,19 +429,49 @@ vec3 asphalt(vec3 v,vec3 normal){
   vec3 micro=normalize(normal+vec3(stone.b-.5,0.,stone.a-.5)*.29);
   c+=vec3(.88,.908,.984)*pow(max(0.,dot(reflect(v,micro),light)),23.)*(.056+.063*worn);
   float w=max(.008,fwidth(uv.x)*.58);
-  float stripe=1.-smoothstep(.062-w,.079+w,abs(x-3.54));
-  float center=1.-smoothstep(.047-w,.054+w,abs(x-.105));
-  float paint=clamp(.59+.4*stone.g+.22*aggregate.g-.46*smoothstep(.72,.92,aggregate.r),0.,1.);
-  c=mix(c,vec3(.925,.926,.87),stripe*paint);
-  if(kind==32){
-    float dash=abs(fract(uv.y/8.)-.5);
-    float aa=min(.17,.001+.6*fwidth(uv.y)/8.);
-    float marking=(1.-smoothstep(.048-w,.065+w,x))*(1.-smoothstep(.16-aa,.16+aa,dash));
-    c=mix(c,vec3(.925,.926,.87),marking*paint);
-  }else c=mix(c,vec3(1.,.739,.139),center*paint);
+  float along=max(.008,fwidth(uv.y)*.55);
+  int style=int(tint.g+.5);
+  float dist=abs(tint.b);
+  bool village=style==${markings.local};
+  bool yellow=style==${markings.doubleYellow};
+  bool paired=yellow||style==${markings.doubleWhite};
+  float paint=clamp(.61+.4*stone.g+.22*aggregate.g-.46*smoothstep(.72,.92,aggregate.r),0.,1.);
+  vec3 ivory=vec3(.942,.94,.883);
+  float shoulder=band(x-3.54,village?.056:.079,w);
+  if(village)shoulder*=repeatPaint(uv.y,4.,.57,along);
+  float centre=band(paired?x-.125:x,paired?.057:.069,w);
+  if(village)centre=0.;
+  else if(style==${markings.broken}||style==${markings.warning}){
+    // Lengthen the broken line on the approach, then go solid.
+    float duty=style==${markings.warning}?.66:.33;
+    centre*=mix(1.,repeatPaint(uv.y,9.,duty,along),smoothstep(22.,39.,dist));
+  }
+  // Opposing lanes share the same geometry. The distance sign selects
+  // the approaching rider's side even when the road is ridden backwards.
+  float warning=0.;
+  if(dist<38.){
+    float side=uv.x*sign(tint.b);
+    float aa=min(along,.35);
+    float d=dist-10.;
+    float outline=max(abs(side-1.8)-.63+.235*d,abs(d)-1.35);
+    float triangle=band(outline,.085,w+.24*aa);
+    float giveWay=band(dist-3.,.16,aa)*repeatPaint(side,.82,.65,w);
+    float lane=smoothstep(.16,.16+w,side)*(1.-smoothstep(3.4-w,3.4,side));
+    warning=max(triangle,giveWay)*lane;
+    // A neat break before the mouth keeps lines out of the shared apron.
+    centre*=smoothstep(2.4-aa,2.4+aa,dist);
+    shoulder*=smoothstep(.8-aa,.8+aa,dist);
+  }
+  c=mix(c,ivory,max(shoulder,warning)*paint);
+  c=mix(c,yellow?vec3(1.,.739,.139):ivory,centre*paint);
+#ifndef SOFTWARE
+  // Paired reflective road studs, inset from the white edge lines.
+  float stud=band(x-3.31,.058,w)*band(mod(uv.y,12.)-6.,.089,along);
+  c=mix(c,vec3(1.08,.984,.77),stud*smoothstep(3.,6.,dist)*(.64+.36*twilight));
+#endif
   float gravel=smoothstep(3.91,4.04,x+.23*(aggregate.r-.5));
   c=mix(c,vec3(.553,.509,.437)*(.64+.71*stone.g),gravel);
-  return c*tint;
+  return c*tint.r;
 }
 
 void main(){
@@ -495,10 +547,17 @@ void main(){
       vec3 paving=mix(vec3(.236,.223,.21),vec3(.525,.515,.472),stone);
       c=mix(paving*(1.-.4*joint),vec3(.338,.331,.314),blur);
       c*=.78+.38*noise2(point.xz*.28);
+      // Courses of pale border setts instead of painted lanes.
+      float border=abs(abs(uv.x)-3.72);
+      c=mix(c,c*1.44,band(border,.19,max(.018,fwidth(uv.x))));
     }else if(kind==20){
       vec4 grit=texture(grain,point.xz*.17);
       c=mix(vec3(.288,.212,.159),vec3(.84,.73,.51),.6*grit.r+.4*grit.g);
-      c*=.84+.16*smoothstep(.1,.58,abs(abs(uv.x)-1.42));
+      // Compact paired wheel ruts into the gravel, loose material at
+      // each shoulder. Keep the trail unpainted.
+      float track=abs(abs(uv.x)-1.73+.09*(grit.r-.5));
+      c*=.78+.22*smoothstep(.08,.45,abs(track-.64));
+      c*=1.+.26*smoothstep(3.04,4.37,abs(uv.x))*(grit.r-.26);
     }else if(kind==16){
       float y=uv.y*4.4;
       vec2 wood=vec2(uv.x*.022,y*.18);
@@ -507,6 +566,9 @@ void main(){
       c=mix(vec3(.349,.273,.231),vec3(.71,.59,.436),noise2(wood));
       c*=.58+.36*joint+.16*texture(grain,wood).g;
       c*=1.-.35*smoothstep(3.45,4.48,abs(uv.x));
+      // Recessed anti-slip strips, with a dark gap at each plank joint.
+      float strip=band(abs(uv.x)-3.66,.103,max(.01,fwidth(uv.x)));
+      c=mix(c,vec3(.852,.737,.451),strip*joint*.81);
     }else if(kind==10){
       vec2 tiles=vec2(dot(point.xz,vec2(n.z,-n.x))*4.3,point.y*6.);
       float lines=smoothstep(.27,1.7,fwidth(tiles.y));

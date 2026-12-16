@@ -1311,6 +1311,7 @@ async function startRecorder(opts) {
     if (!live()) return;
     modal.classList.toggle("rr-world",!!world && phase==="recording");
     modal.classList.toggle("as-studio",!!world && phase!=="recording");
+    world?.decorate?.(modal);
     const changed=main.dataset.phase!==phase;
     if (changed) {
       main.dataset.phase=phase;
@@ -1336,6 +1337,10 @@ async function startRecorder(opts) {
         destroy();
       },".rr-danger"));
     } else rideScreen();
+    if(world&&phase!=="recording"){
+      const go=foot.querySelector(".rr-main");
+      if(go)go.prepend(icon(phase==="review"?"check":"ride",21));
+    }
     if(world&&changed&&phase!=="recording"&&modal.open){
       heading.tabIndex=-1;
       heading.focus({preventScroll:true});

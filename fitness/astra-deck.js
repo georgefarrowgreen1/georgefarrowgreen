@@ -13,9 +13,35 @@ export function duration(t){
   const s=Math.round(t);
   return (s>=3600?Math.floor(s/3600)+"h ":"")+Math.floor(s%3600/60)+"m "+s%60+"s";
 }
+
+// The approach lives in the existing junction heading. Only the distance
+// changes on each tick. A separate live region announces route changes.
+export function junctionHeading(metric){
+  const arrow=icon("level",17,2.6),hint=h("span"),name=h("span.al-exit"),range=h("span.al-remaining");
+  const el=h("b.al-junction",{"aria-hidden":"true"},arrow,hint,name,range);
+  let previous;
+  function update(metres,choice){
+    if(previous!==choice){
+      previous=choice;
+      arrow.style.transform="rotate("+(choice.angle-Math.PI/2)+"rad)";
+      hint.textContent=choice.hint;
+      name.textContent=choice.name;
+    }
+    const distance=Math.max(0,metres);
+    const label=distance<1?"Now":Math.round(metric?distance:distance/.9144)+(metric?" m":" yd");
+    if(range.textContent!==label){
+      range.textContent=label;
+      range.classList.toggle("al-close",distance<=40);
+      range.style.setProperty("--covered",Math.round(100*Math.max(0,1-distance/220))+"%");
+    }
+    return label;
+  }
+  return {el,update};
+}
 export function deck({book,offline,launch,btn,far,current,events,board}){
   const week=challenge(),won=book.weeks[week.week],awards=unlocks(book);
-  const links=h("div.ax-links"),body=h("div.ax-body");
+  const links=h("div.ax-links",{role:"group","aria-label":"Ride challenges and events"});
+  const body=h("div.ax-body",{id:"ax-deck-panel"});
   const deck=h("section.ax-deck",{},links,body);
   const score=key=>book.records[key];
   const jump=(key,detail)=>btn([h("strong",{},titleOf(key)),h("small",{},detail||far(distanceOf(key))),
@@ -68,16 +94,17 @@ export function deck({book,offline,launch,btn,far,current,events,board}){
     book.peaks.length>0&&h("p",{},book.peaks.map(key=>titleOf(key)||key).join(" · ")),
     h("h4",{},"Course medals · "+Object.keys(book.records).length+" / "+courseList().length),
     courseList().sort(([a],[b])=>Number(!!score(b))-Number(!!score(a))).map(([k])=>h("div.ax-mountain",{},jump(k),!offline&&btn("Times",()=>board(k)))));
-  const tabs=[["Grand Tour",grand],["Climbs",peaks],["Tours",races],["Passport",passport],["Events",events]];
+  const tabs=[["Grand Tour",grand,"medal"],["Climbs",peaks,"mountain"],["Tours",races,"ride"],["Passport",passport,"bookmark"],["Events",events,"calendar"]];
   if(offline)tabs.pop();
   let selected=-1;
-  tabs.forEach(([label,render],i)=>{
-    const button=btn(label,()=>{
+  tabs.forEach(([label,render,glyph],i)=>{
+    const button=btn([icon(glyph,22,1.75),h("span",{},label)],()=>{
       selected=selected===i?-1:i;
       Array.from(links.children).forEach((b,j)=>b.setAttribute("aria-expanded",String(j===selected)));
       body.replaceChildren();
       if(selected>=0&&current())body.append(render());
     });
+    button.setAttribute("aria-controls",body.id);
     button.dataset.astraDeck=label;button.setAttribute("aria-expanded","false");links.append(button);
   });
   return deck;
@@ -102,95 +129,266 @@ function disc(c,x,y,r,colour,width=0){
   path(c,p,colour,width);
 }
 
-export function panorama(){
-  const panel=h("canvas.as-vista",{width:2000,height:800,"aria-hidden":"true"});
-  const c=panel.getContext("2d");
-  c.scale(2,2);
-  let seed=729;
-  const rand=()=>((seed=seed*16807%2147483647)/2147483647);
-  const wash=(a,b,...colours)=>gradient(c,0,a,0,b,...colours);
-  c.fillStyle=wash(0,214,"#3e7392","#86c3c6","#ffcb9b","#ff9b69");c.fillRect(0,0,1000,400);
-  const light=c.createRadialGradient(776,140,35,776,140,245);
-  light.addColorStop(0,"#ffdc8fee");light.addColorStop(1,"#ff976700");
-  disc(c,776,140,248,light);
-  disc(c,776,140,50,"#fff7d4");
-  for(let i=0;i<27;i++){
-    const x=rand()*960,y=rand()*133+22,w=30+rand()*142;
-    path(c,`M${x} ${y}l${w*.52} -3 12 -2 21 2 ${w*.4} 3Z`,"#fff5db38");
-  }
-  // Irregular ridgelines and sunlit scree. Keep the right peak in frame
-  // even when a portrait window crops both ends of the panorama.
-  const ridge=(points,base,jitter,sun)=>{
-    const p=new Path2D();p.moveTo(0,400);
-    let [x,y]=points[0];
-    p.lineTo(x,y);
-    const edge=(x,y,u,v,n)=>{
-      if(u-x<3){p.lineTo(u,v);return;}
-      const mid=(x+u)/2,alt=(y+v)/2+n*(rand()-.5);
-      edge(x,y,mid,alt,n*.6);edge(mid,alt,u,v,n*.6);
-    };
-    for(const [u,v] of points.slice(1)){edge(x,y,u,v,jitter);x=u;y=v;}
-    p.lineTo(1000,400);p.closePath();path(c,p,base);
-    if(sun){
-      c.save();c.clip(p);
-      for(const [u,v] of points){
-        const sign=u<776?1:-1;
-        for(let i=0;i<22;i++){
-          const a=rand()*55-14,b=rand()*72+15;
-          const tooth=new Path2D();tooth.moveTo(u+sign*a,v-20);
-          tooth.lineTo(u+sign*(a+rand()*32-10),v+b*.51);
-          tooth.lineTo(u+sign*(a+rand()*42+10),v+b);
-          tooth.lineTo(u+sign*(a+rand()*45+27),v+b*.35);
-          tooth.lineTo(u+sign*(a+24),v-17);
-          path(c,tooth,sun);
-        }
-      }
-      c.restore();
+// Use the slopes of a fractured height field to decide which faces catch
+// the sun and which retain snow. Calculate only the exposed mountain band.
+function paintSnowFace(temp,crest,rand,light){
+  const {abs,max,min,floor}=Math;
+  const sat=n=>min(1,max(0,n));
+  const texture=new Float32Array(65536);
+  const index=(x,y)=>(y&255)*256+(x&255);
+  for(let step=64;step;step>>=1){
+    const s=2*step;
+    for(let y=0;y<256;y+=step)for(let x=0;x<256;x+=step){
+      if(!(x%s||y%s))continue;
+      const dx=x%s,dz=y%s;
+      texture[index(x,y)]=.5*(texture[index(x-dx,y-dz)]+texture[index(x+dx,y+dz)])+(rand()-.5)*step;
     }
-  };
-  ridge([[0,95],[260,54],[413,155],[582,38],[693,156],[714,134],[805,185],[913,61],[1000,102]],
-    wash(37,210,"#80738b","#e59779"),15,"#ffe1ac55");
-  ridge([[0,192],[305,55],[462,126],[515,101],[625,183],[640,165],[718,208],[864,134],[950,76],[1000,110]],
-    wash(90,224,"#375271","#b3898a"),14,"#ffd8ae4a");
-  ridge([[0,123],[185,72],[319,161],[376,140],[503,198],[538,182],[658,218],[803,190],[872,162],[899,171],[1000,102]],
-    wash(110,240,"#18405a","#608599"),11);
-  ridge([[0,148],[182,126],[378,210],[450,195],[535,225],[700,241],[813,206],[887,203],[1000,158]],
-    wash(160,241,"#133c52","#337484"),6);
-  c.fillStyle=wash(232,393,"#ffbf91","#5aa3ac","#145268","#123143");c.fillRect(0,232,1000,168);
-  for(let i=0;i<510;i++){
-    const y=rand()**2*150,x=rand()*510+490;
-    c.fillStyle=Math.abs(x-764)<18+y*.55?"#ffe4a982":"#bcffff38";
-    c.fillRect(x,232+y,1+rand()*28,rand()+.35);
   }
-  const pine=(x,y,size,col)=>{
-    c.save();c.translate(x,y);c.scale(size/100,size/100);
-    path(c,"M-2 0V-15H-19L-12 -27L-17 -26L-10 -37L-15 -35L-8 -50L-12 -49L-6 -62H-9L-3 -78H-6L0 -100L6 -79H3L10 -61H6L13 -49L9 -50L16 -33L11 -37L19 -24L13 -26L21 -14L2 -16V0Z",col);
-    c.restore();
-  };
-  path(c,"M1000 146 Q895 203 773 231 L708 242H1000Z","#164355");
-  for(let i=0;i<165;i++){
-    const x=746+rand()*254;
-    pine(x,236-(x-746)*.22,(x-732)*rand()*.18,"#164355");
+  function rough(x,y){
+    const a=floor(x),b=floor(y),u=x-a,v=y-b;
+    return (1-v)*((1-u)*texture[index(a,b)]+u*texture[index(a+1,b)])+
+      v*((1-u)*texture[index(a,b+1)]+u*texture[index(a+1,b+1)]);
   }
-  path(c,"M0 85L351 162Q452 211 659 256L698 261H446L588 286L629 298H0Z","#123748");
-  for(let i=0;i<260;i++){
-    const x=rand()*655;
-    pine(x,259-(660-x)*.27,5+(668-x)*rand()*.22,"#123748");
+  temp.width=1600;temp.height=290;
+  const stone=temp.getContext("2d"),pixels=stone.createImageData(1600,290);
+  const above=new Float32Array(1600),slope=new Float32Array(1601);
+  for(let i=0;i<=1600;i++){
+    for(let j=-6;j<=6;j++)slope[i]+=crest[min(1600,max(i+j,0))]/13;
   }
-  path(c,"M0 247L515 281Q639 290 805 353L1000 381V400H0Z","#092332");
-  path(c,"M1000 226Q907 290 807 300Q772 298 731 312L882 323Q784 343 748 400H1000Z","#0a2935");
-  for(let i=0;i<125;i++){
-    const x=772+rand()*228;
-    pine(x,314-(x-772)*.16,6+rand()*(x-769)*.44,"#0a2935");
+  let grain=77179;
+  for(let j=0;j<290;j++){
+    const y=150+j,t=j/360,haze=sat((t-.26)*1.53);
+    const inv=1/(1+t*.72);
+    let left=0,horizon=-1e4;
+    for(let x=0;x<1600;x++){
+      if(y<crest[x]-1){horizon=-1e4;continue;}
+      const base=x<325?104:x<897?526:1290;
+      const u=base+(x-base)*inv-36*t;
+      const f=rough(u*.64+y*.1,y*.38),b=u+.38*f;
+      const rock=rough(b*1.18,y*.66+f*.17);
+      const ix=floor(u),off=u-ix;
+      const z=y-slope[ix]*(1-off)-slope[ix+1]*off+f*.76+rock*.58;
+      const dx=horizon< -9e3?1:z-left,dy=above[x]===0?1:z-above[x];
+      above[x]=left=z;
+      horizon=max(horizon-.36,z);
+      const sun=x<325?sat(.24-dx*.98+dy*.23):(.28+.72*sat((z-horizon+11)*.1))*sat(.24+dx*.98+dy*.23);
+      const snow=sat(1.29+dy*.62-abs(dx)*.54+f*.027-rock*.033-t*2.18);
+      grain=(Math.imul(grain,1664525)+1013904223)|0;
+      const shade=grain/429496730+min(18,max(-19,rock*.47));
+      const r=(light?55:31)+snow*(light?101:73)+sun*(135-26*snow)+shade;
+      const g=(light?79:42)+snow*(light?96:83)+sun*((light?49:36)+snow*25)+shade;
+      const b1=(light?126:79)+snow*(light?92:93)+sun*(-31+snow*22)+shade;
+      const m=(j*1600+x)*4;
+      pixels.data[m]=r*(1-haze)+(light?157:99)*haze;
+      pixels.data[m+1]=g*(1-haze)+(light?172:104)*haze;
+      pixels.data[m+2]=b1*(1-haze)+(light?190:147)*haze;
+      pixels.data[m+3]=255;
+    }
   }
-  for(const [x,y,size] of [[969,330,264],[920,330,174],[884,337,97],[443,340,139],[398,353,233],[532,313,83],[562,326,127],[604,333,62],[688,363,40],[995,406,200]])
-    pine(x,y,size,"#071e2b");
-  for(const [x,y] of [[669,84],[687,78],[706,97],[739,69],[715,64]]){
-    path(c,`M${x} ${y}q6 0 8 5q1 -5 8 -7`,"#183e54",1.6);
-  }
-  return panel;
+  stone.putImageData(pixels,0,0);
 }
 
+// A seeded still for the studio. One continuous composition crops to a
+// central pass on a phone, leaving quieter ridges behind desktop controls.
+let lastBackdrop;
+export function alpineBackdrop(light=false,width=innerWidth,height=innerHeight){
+  const scale=Math.min(1.6,Math.max(1.25,width/1600,height/800,devicePixelRatio*.81));
+  const size=Math.round(scale*200)*8;
+  const panel=h("canvas.as-backdrop",{width:size,height:size*5/8,"aria-hidden":"true"});
+  const c=panel.getContext("2d",{alpha:false});
+  if(!c)return panel;
+  const prior=lastBackdrop?.ref.deref();
+  if(prior?.width===size&&lastBackdrop.light===light){
+    c.drawImage(prior,0,0);
+    lastBackdrop.ref=new WeakRef(panel);
+    return panel;
+  }
+  const k=size/1600;
+  c.scale(k,k);
+  let seed=38103;
+  const rand=()=>((seed=seed*16807%2147483647)/2147483647);
+  const {sin}=Math;
+  const wash=(a,b,...stops)=>gradient(c,0,a,0,b,...stops);
+  const band=(a,b,colour)=>{c.fillStyle=colour;c.fillRect(0,a,1600,b-a);};
+  function bloom(x,y,w,h,...colours){
+    c.save();c.translate(x,y);c.scale(w,h);
+    const g=c.createRadialGradient(0,0,0,0,0,1);
+    colours.forEach((s,i)=>g.addColorStop(i/(colours.length-1),s));
+    c.fillStyle=g;c.fillRect(-1,-1,2,2);c.restore();
+  }
+  const X=364,Y=245,waterline=552;
+  band(0,waterline,light?wash(0,430,"#488bb5","#91c9db","#f9dbba","#ff9374","#ffd8ad"):
+    wash(0,416,"#102040","#2b4671","#96728b","#ff836c","#ffc492"));
+  bloom(X,Y,690,290,light?"#fff7d9":"#ffd298","#ff9a6966","#ff9e7200");
+  // Stretched cirrus and the last stars above the pass.
+  if(!light)for(let i=0;i<550;i++){
+    const x=rand()*1600,y=rand()**2*184;
+    c.globalAlpha=rand()*.75*(1-y/188);
+    disc(c,x,y,.23+.82*rand()**4,"#fff2db");
+  }
+  seed=38103; // The ridges stay put when the appearance changes.
+  c.globalAlpha=1;
+  for(let i=0;i<27;i++){
+    const x=rand()*1600,y=rand()*256+28,w=42+rand()*173;
+    for(let j=0;j<6;j++){
+      const offset=(rand()-.5)*w;
+      bloom(x+offset,y+offset*.056+rand()*9,w*rand()+31,rand()*9+2,light?"#fff9df31":"#ff9a8d24","#ffead700");
+    }
+  }
+  bloom(X,Y,290,196,"#ffb576","#ff936674","#ff8a6d00");
+  bloom(X,Y,105,97,"#fffac2","#ffe59070","#ffbc8000");
+  bloom(X,Y,194,6,"#fffbdc9e","#fff2cb00");
+  // Reusable serrated ridgelines, in the same reference frame as the water.
+  function ridge(keys,roughness,colour){
+    const line=new Float32Array(1601);
+    function divide(a,b,u,v,jitter){
+      if(u-a===1){line[a]=b;line[u]=v;return;}
+      const x=(a+u)>>1,y=b+(v-b)*(x-a)/(u-a)+jitter*(rand()-.5);
+      divide(a,b,x,y,jitter*.64);divide(x,y,u,v,jitter*.64);
+    }
+    for(let i=1;i<keys.length;i++)divide(...keys[i-1],...keys[i],roughness);
+    const p=new Path2D();p.moveTo(0,waterline);
+    for(let x=0;x<=1600;x++)p.lineTo(x,line[x]);
+    p.lineTo(1600,waterline);p.closePath();path(c,p,colour);
+    return line;
+  }
+  ridge([[0,235],[174,176],[226,243],[267,227],[375,299],[450,226],[575,212],[707,244],[835,191],[928,269],[1064,216],[1214,251],[1384,185],[1600,235]],
+    34,light?wash(182,360,"#b298a3","#dcb3a0","#ffcb95"):wash(182,360,"#956079","#d87972","#ffa57a"));
+  ridge([[0,237],[139,219],[230,294],[264,279],[334,338],[376,314],[448,276],[601,304],[818,228],[897,319],[1064,243],[1282,301],[1491,237],[1600,342]],
+    25,light?wash(202,376,"#747795","#aa8ca0","#efb193"):wash(202,376,"#644868","#955671","#ea876e"));
+  // Elevation controls for the snow massif. Fracture the rock with a
+  // seamless height tile, then light its normals and trace a low sun over
+  // each row. This needs no WebGL context whilst the garage is visible.
+  const crest=ridge([[0,184],[42,198],[119,278],[159,241],[187,249],[234,306],[278,321],[332,396],
+    [376,333],[409,313],[452,251],[470,263],[492,232],[506,215],[526,168],[541,180],[556,206],
+    [584,237],[605,211],[633,260],[669,276],[721,334],[793,293],[836,272],[913,361],[1000,319],
+    [1133,211],[1174,238],[1220,241],[1270,278],[1354,196],[1382,213],[1404,207],[1563,341],[1600,310]],17,"#667ba0");
+  const temp=document.createElement("canvas");
+  paintSnowFace(temp,crest,rand,light);
+  c.drawImage(temp,0,150);
+  band(422,445,light?wash(422,440,"#9dacbe00","#9dacbe"):wash(422,440,"#63689300","#636893"));
+  bloom(X,281,276,164,"#ffdfa890","#ff9e6544","#ffb27a00");
+  bloom(X,322,405,64,"#ffc69d70","#ffc69d00");
+  disc(c,X,Y,light?14:13,"#fffef4");
+  bloom(864,314,390,66,"#ffd3b265","#ffd3b200");
+  ridge([[0,272],[87,301],[148,362],[198,337],[308,410],[387,388],[455,414],[584,360],[653,389],[842,296],[960,392],[1100,363],[1292,328],[1506,363],[1600,304]],
+    16,light?wash(284,501,"#426387","#7184a2","#dfb39d"):wash(284,501,"#293557","#655581","#c77b7d"));
+  bloom(X,381,326,91,"#ffa47d81","#ff966700");
+  ridge([[0,327],[157,397],[250,406],[330,454],[418,433],[502,463],[660,387],[724,401],[873,344],[1012,431],[1154,379],[1265,413],[1456,326],[1600,299]],
+    15,light?wash(330,506,"#20496d","#52779a","#aba8b2"):wash(330,506,"#1b2548","#3e446a","#9180a0"));
+  function forest(keys,shade,height,step){
+    const top=ridge(keys,9,shade);
+    c.fillStyle=shade;
+    for(let i=0;i<1600;i+=step){
+      const s=height*(.41+rand()**2);
+      c.beginPath();c.moveTo(i-s*.21,top[i]+4);c.lineTo(i,top[i]-s);
+      c.lineTo(i+s*.21,top[i]+4);c.fill();
+    }
+  }
+  forest([[0,379],[125,419],[177,464],[355,502],[522,469],[651,418],[683,436],[928,374],[1014,456],[1278,398],[1447,423],[1600,365]],
+    light?wash(386,534,"#1b4060","#6392ae"):wash(386,534,"#151f3b","#505a86"),9,2);
+  forest([[0,403],[87,439],[166,490],[333,539],[461,520],[570,482],[680,461],[759,402],[957,447],[1062,471],[1275,428],[1431,393],[1600,322]],
+    light?wash(432,550,"#15354e","#387088"):wash(432,550,"#0f1830","#293e5e"),17,2);
+  bloom(X,506,424,52,light?"#fff3c495":"#ffc2b555","#ffcbb300");
+  // Reflection taken from the actual completed sky and mountains. Narrow
+  // horizontal strips carry the small ripples out from the leeward shore.
+  band(waterline,1000,light?wash(552,1000,"#9fcbd5","#367f92","#163a52"):wash(552,1000,"#647099","#244f6f","#101e34"));
+  temp.width=1200;temp.height=345;
+  temp.getContext("2d").drawImage(panel,0,(waterline-460)*k,size,460*k,0,0,1200,345);
+  c.save();c.translate(0,waterline);c.scale(1,-1);
+  c.drawImage(temp,0,-460,1600,460);
+  for(let j=0;j<452;j+=2.1+j*.042){
+    const d=rand()-.5,f=1+j*.032,strip=2.1+j*.042;
+    c.drawImage(temp,0,(456-j+d*f)*.75,1200,strip,d*f,-j-strip,1600,strip);
+  }
+  c.restore();
+  band(waterline,1000,light?wash(552,1000,"#497f9b4d","#2a778bc4","#12364af9"):wash(552,1000,"#1e426688","#182f55b8","#101931f9"));
+  bloom(X,597,174,40,light?"#ffd6b664":"#f892805e","#f7b98300");
+  for(let i=0;i<1060;i++){
+    const y=rand()**1.83*446,w=(1+rand()*24)*(1+y/295),x=rand()*1600;
+    c.fillStyle=rand()<.5?"#ffefff24":"#06162f18";
+    c.fillRect(x,waterline+y,w,.2+rand()*.52);
+  }
+  for(let i=0;i<185;i++){
+    const d=rand()**1.95*327;
+    c.globalAlpha=(1-d/327)*rand();
+    c.fillStyle="#ffe8ad";
+    c.fillRect(X+(rand()+rand()-1)*(d*.24+21),waterline+d,1+rand()*13,.33+rand()*.82);
+  }
+  c.globalAlpha=1;
+  // Irregular individual firs silhouetted against the open water.
+  const firs=Array.from({length:8},()=>{
+    const p=new Path2D();p.moveTo(-.009,0);p.lineTo(.009,0);p.lineTo(.006,-.88);p.lineTo(-.006,-.88);
+    for(const d of [-1,1]){
+      p.moveTo(0,-1);
+      for(let i=1;i<40;i++){
+        const y=i/47-1,w=(.013+i*.0051)*(.44+rand()*.7)*d;
+        p.lineTo(.11*w,y-.022);
+        p.lineTo(.73*w,y+.021);p.lineTo(.63*w,y+.003);
+        p.lineTo(w,y+.044);p.lineTo(.56*w,y+.037);
+        p.lineTo(.72*w,y+.069);p.lineTo(.4*w,y+.037);p.lineTo(0,y+.021);
+      }
+      p.closePath();
+    }
+    return p;
+  });
+  function bank(keys,colour,height,count){
+    const [a,b]=keys[0],[u,v]=keys[1];
+    const shape=new Path2D();shape.moveTo(a,b);
+    const curve=f=>b+(v-b)*f+sin(5*f)*7+sin(31*f)*3+sin(83*f)*1.9;
+    for(let i=1;i<=120;i++)shape.lineTo(a+(u-a)*i/120,curve(i/120));
+    const [x,y]=keys[2],[w,z]=keys[3];
+    const bottom=y>870;
+    if(bottom)shape.bezierCurveTo(u+(x-u)*.37,v+4,x,y,w,z);
+    else{
+      shape.lineTo(x,y);
+      for(let i=1;i<=80;i++)shape.lineTo(x+(w-x)*i/80,y+(z-y)*i/80+rand()*1.7);
+    }
+    shape.closePath();path(c,shape,colour);
+    if(!bottom){
+      const halo=wash(y,y+47,light?"#0619286a":"#05142c9f","#081e3000");
+      c.fillStyle=halo;
+      for(let i=0;i<46;i++){
+        const t=i/46,r=rand()*15;
+        c.fillRect(x+(w>x?1:-1)*(t*62-r),y+i,w-x,.65+rand());
+      }
+    }
+    c.fillStyle=colour;
+    for(let i=0;i<count;i++){
+      const f=rand(),x=a+(u-a)*f,s=(height*(1-f)+23)*(.31+rand()**2);
+      c.save();c.translate(x,curve(f)+6);c.scale(s,s);
+      c.fill(firs[i%8]);c.restore();
+    }
+  }
+  const dusk=light?"#123646":"#101c31",deep=light?"#082638":"#091426";
+  bank([[0,418],[289,593],[304,599],[0,622]],dusk,116,98);
+  bank([[1600,363],[571,618],[525,624],[1600,674]],dusk,154,365);
+  bank([[0,525],[181,652],[240,674],[0,702]],deep,194,86);
+  const bankSeed=seed;
+  if(!light)for(let i=0;i<47;i++){
+    const x=485+rand()**.88*215,y=551-rand()**1.2*16;
+    bloom(x,y,6,4,"#ff883530","#ff994400");
+    disc(c,x,y,.22+rand()*.85,"#ffd9a9d6");
+    c.fillStyle="#ffb27452";c.fillRect(x-1,1105-y,3,1);
+  }
+  seed=bankSeed;
+  bank([[1600,448],[668,697],[630,705],[1600,809]],deep,211,280);
+  bank([[0,687],[377,886],[640,977],[0,1090]],deep,283,126);
+  bank([[1600,623],[591,858],[62,1004],[1600,1060]],deep,318,295);
+  band(896,1000,deep);
+  for(const [x,y,s] of [[144,864,321],[220,875,255],[286,897,142],[293,893,113],[568,886,153],[614,887,206],[652,881,261]]){
+    c.save();c.translate(x,y);c.scale(s,s);
+    c.fillStyle=light?"#071f2a":"#08101f";c.fill(firs[x%8]);c.fillRect(-.008,-.91,.016,.91);c.restore();
+  }
+  band(784,1000,wash(784,987,light?"#05192500":"#07101f00",light?"#051925cc":"#07101fcc"));
+  for(const [x,y,s] of [[279,207,1],[292,191,.76],[314,201,.55],[324,178,.54],[351,188,.42]]){
+    c.save();c.translate(x,y);c.rotate(-.25+rand()*.46);c.scale(s,s);
+    path(c,"M-9 -3Q-3 -4 0 0Q4 -4 10 -3Q4 -3 0 2Q-4 -2 -9 -3","#292842ca");
+    c.restore();
+  }
+  if(typeof WeakRef==="function")lastBackdrop={light,ref:new WeakRef(panel)};
+  return panel;
+}
 
 // The studio preview shares the renderer’s kit colours and wheel choices.
 export function paintKit(canvas,kit,colour,style={}){

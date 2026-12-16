@@ -1,8 +1,8 @@
 // Astra renderer. WebGL 2, self-contained geometry and materials.
 // Terrain, lanes, buildings, wheels and animated cyclists share metre coordinates.
-import {portal,traffic,village,publicRoads,installCourse,IMPORTED,roadSurface,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
+import {portal,traffic,village,publicRoads,installCourse,IMPORTED,roadSurface,markingProfile,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
 
-import {terrain,cover,noise,parcel,cafeAt,earthWater,inWater,earthTown,earthCrossing} from "./alpine-land.js";
+import {terrain,cover,noise,parcel,cafeAt,earthWater,inWater,earthTown,earthCrossing,roadLift,roadJunctions} from "./alpine-land.js";
 
 import {vertex,fragment,makeProgram,sunlight} from "./alpine-light.js";
 import {pointAt,plant,boardwalk,verge,landmarks,waterfront,tuft,boulder} from "./alpine-scenery.js";
@@ -178,30 +178,77 @@ class Mesh {
 // only when a tile enters range. No distance-to-network scan in a frame.
 const tileSize=160, grid=40, cells=new Map();
 const id=(x,z)=>x*100000+z;
+const hubs=new Map(),contact=new Map();
+function indexJunctions({faces,skirts}){
+  hubs.clear();contact.clear();
+  function tile([x,,z]){
+    const key=id(floor(x/tileSize),floor(z/tileSize));
+    if(!hubs.has(key))hubs.set(key,{faces:[],skirts:[]});
+    return hubs.get(key);
+  }
+  for(const face of faces){
+    const [a,b,c]=face.map(v=>v.pos);
+    tile(a).faces.push(face);
+    // A sloping fork can put the two wheel tracks at different heights.
+    // Cache the triangle planes in small cells for the tyre contact point.
+    const x=b[0]-a[0],z=b[2]-a[2],u=c[0]-a[0],v=c[2]-a[2];
+    const det=x*v-z*u;
+    if(abs(det)<1e-6)continue;
+    const plane={a,x:x/det,z:z/det,u:u/det,v:v/det,h:b[1]-a[1],k:c[1]-a[1]};
+    for(let i=floor(min(a[0],b[0],c[0])/12);i<=floor(max(a[0],b[0],c[0])/12);i++)
+      for(let j=floor(min(a[2],b[2],c[2])/12);j<=floor(max(a[2],b[2],c[2])/12);j++){
+        const key=id(i,j);
+        if(!contact.has(key))contact.set(key,[]);
+        contact.get(key).push(plane);
+      }
+  }
+  // Average both incident verge normals before splitting faces by tile.
+  // Adjacent tiles then meet at exactly the same bevel, even on a bend.
+  for(const [a,b] of skirts){
+    const dx=b.pos[0]-a.pos[0],dz=b.pos[2]-a.pos[2],l=hypot(dx,dz)||1;
+    for(const p of [a,b]){
+      p.outX=(p.outX||0)+dz/l;
+      p.outZ=(p.outZ||0)-dx/l;
+    }
+    tile(a.pos).skirts.push([a,b]);
+  }
+}
+function fitJunction(foot){
+  const list=contact.get(id(floor(foot[0]/12),floor(foot[2]/12)));
+  if(list)for(const {a,x,z,u,v,h,k} of list){
+    const dx=foot[0]-a[0],dz=foot[2]-a[2],s=dx*v-dz*u,t=dz*x-dx*z;
+    if(s>=0&&t>=0&&s+t<=1){foot[1]=a[1]+s*h+t*k+.006;return;}
+  }
+}
 let indexed;
 function indexRoads(){
   if(cells.size&&indexed===roads[IMPORTED])return;
   cells.clear();indexed=roads[IMPORTED];
-  for(const road of indexed?[indexed]:publicRoads)for(let i=1;i<road.points.length;i++){
+  const network=indexed?[indexed]:publicRoads,joins=roadJunctions(network);
+  indexJunctions(joins);
+  for(const road of network)for(let i=1;i<road.points.length;i++){
     const a=road.points[i-1],b=road.points[i];
     const dx=b.x-a.x,dz=b.z-a.z,k=id(floor(a.x/grid),floor(a.z/grid));
     if (!cells.has(k)) cells.set(k,[]);
-    cells.get(k).push({a,b,dx,dz,inv:1/(dx*dx+dz*dz),edge:road.id,i});
+    cells.get(k).push({a,b,dx,dz,inv:1/(dx*dx+dz*dz),edge:road.id,i,joint:joins.spans.get(road.id)?.get(i)});
   }
 }
 function nearest(x,z) {
-  let best=1600,y=0,arena=false,settled=false;
+  let best=1600,y=0,arena=false,settled=false,cut=Infinity;
   const cx=floor(x/grid),cz=floor(z/grid);
   for(let i=cx-1;i<=cx+1;i++)for(let j=cz-1;j<=cz+1;j++){
     const segments=cells.get(id(i,j));
     if (!segments) continue;
-    for(const {a,b,dx,dz,inv,edge} of segments){
+    for(const {a,b,dx,dz,inv,edge,joint} of segments){
       const vx=x-a.x,vz=z-a.z,t=clamp((vx*dx+vz*dz)*inv);
       const d=(vx-t*dx)**2+(vz-t*dz)**2;
+      // Cut below both branches, including the coarser terrain grid.
+      // Picking only the higher arm here lets turf poke through the other.
+      if(joint?.shared&&d<169)cut=min(cut,mix(a.y,b.y,t)+d*.003-.02);
       if(d<best){settled=!!cafeAt(edge,a.s,24)||edge>24&&(village(edge,a.s)||edge===29||edge===27);best=d;y=mix(a.y,b.y,t);arena=(edge===16||edge===21)&&a.s>610&&a.s<920&&d<470;}
     }
   }
-  return {dist:sqrt(best),y,arena,settled};
+  return {dist:sqrt(best),y:min(y,cut),arena,settled};
 }
 function ground(x,z) {
   const near=nearest(x,z);
@@ -288,17 +335,37 @@ function distant(x,z,economy) {
   waterfront(mesh,terrain);
   return mesh;
 }
+function hubMesh(m,hub){
+  if(!hub)return;
+  for(const face of hub.faces)for(const p of face)
+    m.vertex(p.pos,p.normal,[1,p.seam,p.d],p.u,p.d,39);
+  function bank(p){
+    if(p.bank)return p.bank;
+    const [x,y,z]=p.pos,l=.98/max(1,hypot(p.outX,p.outZ));
+    const u=x+p.outX*l,v=z+p.outZ*l;
+    return p.bank=[u,min(y-.38,ground(u,v).y-.15),v];
+  }
+  for(const [a,b] of hub.skirts){
+    const p=bank(a),q=bank(b);
+    const drop=v=>[v[0],v[1]-2.2,v[2]];
+    m.quad(a.pos,b.pos,q,p,[.325,.284,.216],UP);
+    m.quad(p,q,drop(q),drop(p),[.244,.211,.166],UP);
+  }
+}
 function roadway(m,seg){
-  const {a,b,edge,i}=seg;
+  const {a,b,edge,i,joint}=seg;
   const road=roads[edge],earth=road.source?.earth;
   const crossing=earth&&(earthCrossing(road,a)||earthCrossing(road,b));
-  const lift=edge>=8?.085:.036, pier=boardwalk(edge,a.s);
+  const lift=roadLift(edge),pier=boardwalk(edge,a.s);
   const surface=roadSurface({edge,s:a.s,surface:roads[edge].source?.surface});
+  const kind=pier?16:surface==="Gravel"?20:surface==="Cobbles"?29:earth||edge>IMPORTED?32:5;
+  const profile=kind===5||kind===32?markingProfile(road,seg):null;
   const shade=p=>1.045-.085*noise(p.x*.049,p.z*.049);
   for(const [p,d] of [[a,-1],[b,-1],[b,1],[a,-1],[b,1],[a,1]]){
     const c=shade(p);
-    const kind=crossing?39:pier?16:surface==="Gravel"?20:surface==="Cobbles"?29:earth||edge>IMPORTED?32:5;
-    m.vertex(pointAt(p,lift,4.5*d),[-p.fx*p.grade,1,-p.fz*p.grade],[c,c,c],4.5*d,p.s,kind);
+    const distance=joint?(p===a?joint.start:joint.end):250;
+    m.vertex(pointAt(p,lift,4.5*d),[-p.fx*p.grade,1,-p.fz*p.grade],
+      profile==null?[c,c,c]:[c,profile,distance],4.5*d,p.s,kind);
   }
   for(const d of [-1,1]){
     const edgeAt=(p,y)=>pointAt(p,y,d*4.5);
@@ -374,6 +441,7 @@ function terrainTile(tx,tz,economy) {
   const count=economy?22:40;
   const seq=Array.from({length:count+1},(_,i)=>i*tileSize/count);
   landscape(m,seq.map(t=>t+x0),seq.map(t=>t+z0),true);
+  hubMesh(m,hubs.get(id(tx,tz)));
   function surface(x,z,fallback){
     const u=(x-x0)*count/tileSize,v=(z-z0)*count/tileSize;
     if(u<0 || v<0 || u>=count || v>=count)return fallback;
@@ -384,6 +452,7 @@ function terrainTile(tx,tz,economy) {
   }
   for(let x=tx*4;x<tx*4+4;x++)for(let z=tz*4;z<tz*4+4;z++)
     for(const seg of cells.get(id(x,z))||[]){
+      if(seg.joint?.shared)continue;
       roadway(m,seg);
       landmarks(m,seg,ground,random(Math.imul(seg.i,34171)^seg.edge),economy);
       verge(m,grass,seg,ground,surface,random(Math.imul(seg.i,11939)^seg.edge^0x28198),economy);
@@ -438,9 +507,11 @@ function terrainTile(tx,tz,economy) {
     if(g.arena||g.dist<5.8||g.dist>29||g.settled&&g.dist<19||water&&inWater(x,z,water))continue;
     const y=surface(x,z,g.y);
     if(y>1120||!indexed&&y<2)continue;
+    const root=min(y,surface(x-.23,z,y),surface(x+.23,z,y),surface(x,z-.23,y),surface(x,z+.23,y));
+    if(y-root>.12)continue;
     const [,field,sand]=cover(x,z,y);
     const r=.18+.42*rng()+.17*field;
-    tuft(grass,x,y,z,r,sand>.53,rng,true);
+    tuft(grass,x,root,z,r,sand>.53,rng,true);
   }
   return {m,shadow,grass};
 }
@@ -996,7 +1067,8 @@ function renderer(canvas,atlasBytes,studio=false){
     const {bike,pose}=models[Number(detail===0||depth>0&&!fine)];
     const {angle,stand,spin}=r.pose;
     const {basis,normal,steer}=bikeFrame(p,r.pose,r.speed);
-    const foot=pointAt(p,r.edge>=8?.091:.042,lane);
+    const foot=pointAt(p,roadLift(r.edge)+.006,lane);
+    if(!studio)fitJunction(foot);
     const wheel=spin;
     const phase=(angle/TAU%1+1)%1*count;
     gl.uniform3fv(controls.origin,foot);gl.uniform3fv(controls.roadNormal,normal);

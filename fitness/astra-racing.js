@@ -190,11 +190,13 @@ export function teamTimes(kind,rows){
 }
 export function standings(event,rows){
   const teams=["relay","team"].includes(event.kind);
-  const row=(label,value)=>h("div.ax-split",{},h("strong",{},label),h("span",{},value));
+  const row=(label,value,detail="",mine=false)=>h("div.ax-split",{"data-self":mine?"yes":null},
+    h("div",{},h("strong",{},label),detail&&h("small",{},detail)),h("span",{},value));
   return h("div.ax-results",{},
     teams&&teamTimes(event.kind,rows).map(t=>row(teamName(t.team)+" · "+t.count,
       t.time==null?(t.metres/1000).toFixed(2)+" km":ms(t.time))),
-    raceRows(event,rows).map(({r,label,value})=>row([label,(teams||event.series)&&teamName(r.team),riderName(r),r.captain?"Captain":""].filter(Boolean).join(" · "),value)));
+    raceRows(event,rows).map(({r,label,value})=>row([label,riderName(r)].filter(Boolean).join(" · "),value,
+      [(teams||event.series)&&teamName(r.team),r.captain?"Captain":""].filter(Boolean).join(" · "),r.mine)));
 }
 export function championshipView(api,entry){
   const target=h("div"),status=h("small",{role:"status"});
@@ -211,8 +213,8 @@ export function championshipView(api,entry){
         h("details.ax-tour",{},h("summary",{},"Points & divisions"),
           h("p",{},"After qualifying, stages score 20, 15, 12, 10, 8, 6, 4, 3, 2, then 1 point. Ties go to most wins, then qualifying time. Each team’s best two score per stage."),
           h("p",{},"Start in Club. With four or more finishers the top quarter move up and the bottom quarter move down between Sport, Club and Elite. Ties across a cut stay put.")),
-        ranking.length?h("div.ax-results",{},ranking.map(r=>h("div.ax-split",{},
-          h("div",{},h("b",{},r.rank+" · "+riderName(r)),h("div",{},teamName(r.team)+" · "+r.division+
+        ranking.length?h("div.ax-results",{},ranking.map(r=>h("div.ax-split",{"data-self":r.mine?"yes":null},
+          h("div",{},h("b",{},r.rank+" · "+riderName(r)),h("small",{},teamName(r.team)+" · "+r.division+
             (r.change>0?" ↑ Promoted":r.change<0?" ↓ Relegated":""))),
           h("strong",{},r.points+" pts")))):h("small",{},"Awaiting the first classified result."),
         rounds.map(r=>{

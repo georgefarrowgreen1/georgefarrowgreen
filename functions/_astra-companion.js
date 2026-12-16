@@ -57,7 +57,11 @@ function pack(g){
 // from its own course catalogue. Private imports never have branches.
 function earth(e){
   if(!Array.isArray(e.options)||e.options.length!==2)invalid();
+  // Older ride screens did not send bearings. Pass through just the two
+  // relative angles on bundled junctions, never a track or GPS heading.
+  if(e.angles!=null&&(!Array.isArray(e.angles)||e.angles.length!==2))invalid();
   return {id:number(e.id,1,99,true),pick:number(e.pick,0,1,true),distance:number(e.distance,0,560000,true),
+    ...(e.angles?{angles:e.angles.map(a=>number(a,-Math.PI,Math.PI))}:{}),
     options:e.options.map(o=>({length:number(o?.length,0,100000,true),gain:number(o.gain,0,6000,true),grade:number(o.grade,0,35)}))};
 }
 function frame(f){

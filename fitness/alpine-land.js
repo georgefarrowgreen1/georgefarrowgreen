@@ -83,6 +83,122 @@ export function earthCrossing(road,p){
   const f=road.points[indices[0]];
   return (p.x-f.x)**2+(p.z-f.z)**2<35**2;
 }
+// The same asphalt ribbon may be shared by three roads for nearly 100 m.
+// Build one mesh per physical junction, never one overlay per choice. Each
+// successive cross-section has two shoulders, and overlapping shoulders
+// share a vertex until there's room for two full-width roads.
+export const roadLift=edge=>edge>=8?.085:.036;
+export function roadJunctions(network){
+  const groups=new Map(),spans=new Map(),faces=[],skirts=[];
+  function arm(key,r,i,dir){
+    if(!groups.has(key))groups.set(key,[]);
+    const p=r.points[i],q=r.points[i+dir*min(12,dir===1?r.points.length-i-1:i)];
+    groups.get(key).push({r,i,dir,p,bearing:Math.atan2(q.z-p.z,q.x-p.x),rows:[],join:0});
+  }
+  for(const r of network){
+    if(r.id!==IMPORTED){
+      arm(r.id%8,r,0,1);
+      arm((r.id+1)%8,r,r.points.length-1,-1);
+    }else if(r.source?.earth?.fork){
+      for(const i of r.source.earth.fork.indices)for(const dir of [1,-1])arm("earth",r,i,dir);
+    }
+  }
+  const mark=(r,i,entry)=>{
+    if(!spans.has(r.id))spans.set(r.id,new Map());
+    spans.get(r.id).set(i,entry);
+  };
+  function vertex(x,y,z,d=0,u=0,normal=[0,1,0]){
+    return {pos:[x,y,z],normal,d,u,seam:4.5};
+  }
+  function row(arm,p,d){
+    const {dir,r}=arm;
+    const h=p.y+roadLift(r.id),normal=[-p.fx*p.grade,1,-p.fz*p.grade];
+    const edge=u=>vertex(p.x-p.fz*dir*u,h,p.z+p.fx*dir*u,d-9,u,normal);
+    return {l:edge(-4.5),c:edge(0),r:edge(4.5),d};
+  }
+  function sample(arm,d){
+    const {p,r,dir}=arm;
+    let i=arm.i;
+    while(r.points[i+dir]&&dir*(r.points[i+dir].s-p.s)<d)i+=dir;
+    const a=r.points[i],b=r.points[i+dir];
+    if(!b)return row(arm,a,d);
+    const t=(d-dir*(a.s-p.s))/(dir*(b.s-a.s));
+    const f=k=>mix(a[k],b[k],t);
+    const fx=f("fx"),fz=f("fz"),n=hypot(fx,fz)||1;
+    return row(arm,{x:f("x"),y:f("y"),z:f("z"),fx:fx/n,fz:fz/n,grade:f("grade")},d);
+  }
+  function connect(a,b){
+    // Join to the exact original road vertices at the outer edge. No cap,
+    // extrusion or vertical face is allowed across a shared edge.
+    for(const [l,r] of [["l","c"],["c","r"]]){
+      faces.push([a[l],b[l],b[r]],[a[l],b[r],a[r]]);
+    }
+    if(a.l.u||b.l.u)skirts.push([a.l,b.l]);
+    if(a.r.u||b.r.u)skirts.push([b.r,a.r]);
+  }
+  function finish(arm){
+    const {r,dir,p,rows}=arm,pts=r.points,last=pts.length-1;
+    let i=arm.i;
+    while(pts[i+dir]&&dir*(pts[i].s-p.s)<max(13,arm.join+6)){
+      mark(r,max(i,i+dir),{shared:true});
+      i+=dir;
+    }
+    const d=dir*(pts[i].s-p.s);
+    while(rows.length>1&&rows.at(-1).d>d-1.5)rows.pop();
+    rows.push(row(arm,pts[i],d));
+    for(let j=1;j<rows.length;j++)connect(rows[j-1],rows[j]);
+    // Keep the sign fixed within each individual triangle, including
+    // across an Earth course's arbitrary start/finish chainage.
+    for(let a=0;a<250;){
+      if(!pts[i+dir]){
+        if(!r.source?.loop)break;
+        i=dir>0?0:last;
+      }
+      const j=i+dir,b=a+abs(pts[j].s-pts[i].s);
+      mark(r,max(i,j),{start:dir===1?-a:min(250,b),end:dir===1?-min(250,b):a});
+      i=j;a=b;
+    }
+  }
+  for(const arms of groups.values()){
+    arms.sort((a,b)=>a.bearing-b.bearing);
+    const n=arms.length,p=arms[0].p,centre=vertex(p.x,p.y+.065,p.z);
+    for(let d=9;d<=133;d+=4){
+      const ring=arms.map(a=>sample(a,d));
+      let joined=false;
+      for(let i=0;i<n;i++){
+        const j=(i+1)%n,a=ring[i],b=ring[j],u=a.c.pos,v=b.c.pos;
+        if(hypot(u[0]-v[0],u[2]-v[2])>=9.5)continue;
+        a.r=b.l=vertex((u[0]+v[0])*.5,(u[1]+v[1])*.5,(u[2]+v[2])*.5,d-9);
+        a.r.seam=0;
+        arms[i].join=arms[j].join=d;
+        joined=true;
+      }
+      for(let i=0;i<n;i++){
+        const q=ring[i],a=q.l.pos,b=q.r.pos,c=q.c.pos;
+        // A nearly coincident pair can share a centreline for a few
+        // metres. Keep a finite strip and blend out its crossfall.
+        const x=b[0]-a[0],z=b[2]-a[2],width=hypot(x,z)||1;
+        const t=clamp(((c[0]-a[0])*x+(c[2]-a[2])*z)/(width*width),.17,.83);
+        c[0]=a[0]+x*t;c[2]=a[2]+z*t;
+        c[1]=mix(mix(a[1],b[1],t),c[1],smooth(width*min(t,1-t)/3));
+        q.c.seam=min(q.l.u?4.5:width*t,q.r.u?4.5:width*(1-t));
+        arms[i].rows.push(q);
+      }
+      if(!joined)break;
+    }
+    for(let i=0;i<n;i++){
+      const q=arms[i].rows[0],next=arms[(i+1)%n].rows[0];
+      faces.push([centre,q.l,q.c],[centre,q.c,q.r]);
+      if(q.r!==next.l){
+        faces.push([centre,q.r,next.l]);
+        skirts.push([q.r,next.l]);
+      }
+      finish(arms[i]);
+    }
+  }
+  return {spans,faces,skirts};
+}
+
 function grid(road,spacing=180){
   if(grids.has(road))return grids.get(road);
   const points=road.points,cells=new Map(),reach=540/spacing;
@@ -221,12 +337,15 @@ export function terrain(x,z){
   const r=hypot(x,z),d=r-shore(a);
   // Glaciated granite massifs beyond the cols and a rocky island in the lake.
   const island=1-hypot((x+850)/1700,(z-330)/1800);
-  if(d < -100 && island<0) return i===1||i===4||i===7?passHeight(-28,x,z):-28;
   const t=a/span%1;
+  // The bays continue around a junction. A hard sector boundary used to
+  // leave a vertical cut in the beach at the exact bearing of each fork.
+  const adj=wrap(i+(t<.5?-1:1)),blend=.5*smooth(1-min(t,1-t)/.11);
+  const bay=i===1||i===4||i===7?1:adj===1||adj===4||adj===7?1-smooth(min(t,1-t)*r*span/90):0;
+  if(d < -100 && island<0)return bay?mix(-28,passHeight(-28,x,z),bay):-28;
   const waterline=d+sin(t*PI)**2*(24+30*sin(5*PI*t)+10*sin(13*PI*t));
   // Keep the gently contoured valleys distinct from the high granite skyline.
   const edge=1-smooth((t-.015)/.075)*smooth((.985-t)/.075);
-  const adj=wrap(i+(t<.5?-1:1)),blend=.5*smooth(1-min(t,1-t)/.11);
   const setback=mix(districts[i][2],districts[adj][2],blend);
   const high=smooth((d-setback-280)/2750);
   const ridge=max(high,edge*smooth(d/2300)*.55,smooth((d-6900)/3300),clamp(island*1.37));
@@ -242,9 +361,9 @@ export function terrain(x,z){
   const base=16+mix(rise(i,d),rise(adj,d),blend)-32*smooth((-waterline-4)/33);
   const natural=base+ridge*max(0,rough-.5)*(1100+smooth((d-11500)/6100)*205+smooth((d-18500)/1800)*750) + smooth((d-7200)/4500)*460+
     (rough-1.08)*(7+min(27,max(0,d*.01)))+noise(x*.026,z*.026)*1.6;
-  if(d<0 && (i===1||i===4||i===7)){
+  if(d<0 && bay){
     // Let the peninsulas taper into open water between successive coves.
-    return mix(natural,passHeight(natural,x,z),smooth(-d/39));
+    return mix(natural,passHeight(natural,x,z),smooth(-d/39)*bay);
   }
   let basin=natural;
   if(i===5 && d>190){

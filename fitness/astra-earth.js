@@ -1,8 +1,9 @@
 // Offline real roads. Public region packs contain no account or ride data.
 import {regions} from "./astra-earth-data.js";
-import {applyEarthChoice,earthJunction,canExtendCourse,connectingLoop,extendCourse,clamp,mix} from "./alpine-course.js";
+import {applyEarthChoice,earthJunction,turnAngles,turnHint,canExtendCourse,connectingLoop,extendCourse,clamp,mix} from "./alpine-course.js";
 import {readPacingCourse} from "./roof/route-files.js";
-import {h} from "./ui.js";
+import {h,icon} from "./ui.js";
+import {junctionHeading} from "./astra-deck.js";
 
 const digest=async line=>{
   const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(line)));
@@ -179,39 +180,54 @@ export function earthPicker({track,prepare,setTrack,metric,storage,owner,current
   return box;
 }
 
-export function earthTurnPanel(panel,st,metric){
-  const heading=h("b"),buttons=h("div",{role:"group","aria-label":"Choose an Earth loop"});
-  const root=h("div.al-turn.ae-turn",{hidden:true},heading,buttons);
-  let approach,order,key;
+export function earthTurnPanel(panel,st,metric,announce,changed){
+  const heading=junctionHeading(metric),buttons=h("div",{role:"group","aria-label":"Choose an Earth loop"});
+  const root=h("div.al-turn.ae-turn",{hidden:true},heading.el,buttons);
+  let approach,order,key,exits,last,straight;
   panel.insertBefore(root,panel.querySelector(".al-tip"));
+  function choose(pick){
+    if(root.hidden||!applyEarthChoice(st,key,pick))return false;
+    if(changed)changed();else refresh();
+    return true;
+  }
   function refresh(){
     const next=earthJunction(st);
     root.hidden=!next||next.distance>220;
-    if(root.hidden)return;
-    heading.textContent="Junction in "+Math.round(next.distance*(metric?1:1.09361))+(metric?" m":" yd");
+    if(root.hidden){
+      if(last&&announce)announce.textContent="";
+      last=null;
+      return;
+    }
     if(next.angles!==approach){
       approach=next.angles;
       key=next.id;
       order=approach[0]<approach[1]?[0,1]:[1,0];
+      straight=Number(Math.abs(approach[0])>Math.abs(approach[1]));
+      const angles=turnAngles(approach);
+      exits=next.options.map(({name},i)=>({name,angle:angles[i],hint:turnHint(angles[i])}));
       buttons.replaceChildren(...order.map((i,index)=>{
-        const opt=next.options[i],angle=approach[i];
-        const arrow=Math.abs(angle)<.56?"↑":angle>0?"→":"←";
-        const el=button([h("strong",{},arrow+" "+opt.name),h("span",{},distance(opt.length,metric)+" · ↑ "+
-          Math.round(opt.gain*(metric?1:3.28084))+(metric?" m":" ft"))],()=>{
-          if(applyEarthChoice(st,next.id,i))refresh();
-        });
+        const opt=next.options[i],arrow=icon("level",18,2.6);
+        arrow.style.transform="rotate("+(angles[i]-Math.PI/2)+"rad)";
+        const length=distance(opt.length,metric),gain=Math.round(opt.gain*(metric?1:3.28084))+(metric?" m":" ft");
+        const el=button([h("strong",{},arrow,opt.name),h("span",{},length+" · ↑ "+gain)],()=>choose(i));
         el.className="ac-road";
-        el.setAttribute("aria-keyshortcuts",String(index+1));
+        el.setAttribute("aria-label",[exits[i].hint,opt.name,length,gain+" ascent"].join(", "));
+        el.setAttribute("aria-keyshortcuts",[index+1,index?"ArrowRight":"ArrowLeft",i===straight?"ArrowUp":""].join(" ").trim());
+        el.title="Press "+(index+1);
         return el;
       }));
     }
-    Array.from(buttons.children).forEach((b,i)=>b.setAttribute("aria-pressed",String(next.pick===order[i])));
+    const selected=exits[next.pick],range=heading.update(next.distance,selected);
+    if(last!==selected){
+      Array.from(buttons.children).forEach((b,i)=>b.setAttribute("aria-pressed",String(next.pick===order[i])));
+      if(announce)announce.textContent="Junction in "+range+". Selected "+selected.hint+", "+selected.name+".";
+      last=selected;
+    }
+    return selected;
   }
   refresh.choose=direction=>{
     if(root.hidden)return false;
-    const n=direction===null?Number(Math.abs(approach[0])>Math.abs(approach[1])):order[Number(direction)];
-    if(!applyEarthChoice(st,key,n))return false;
-    refresh();return true;
+    return choose(direction===null?straight:order[Number(direction)]);
   };
   return refresh;
 }

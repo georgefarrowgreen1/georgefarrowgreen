@@ -68,6 +68,13 @@ try{
     await page.goto(root+"/");
     await start();
     await panel.locator(".online").waitFor();
+    // Arriving from Passo Aurora, even the leftmost exit bends right.
+    // The straight-ahead key must follow the shallower branch.
+    assert.deepEqual(await page.evaluate(async()=>{
+      const {turnButtons}=await import("/astra-club.js");
+      const {buttons}=turnButtons({edge:23,dir:1,name:"free"},true,()=>{},true);
+      return buttons.map(b=>b.getAttribute("aria-keyshortcuts"));
+    }),["1 ArrowLeft ArrowUp","2","3 ArrowRight"]);
     await click("Customise");
     await panel.getByLabel("Field 1").selectOption("Distance");
     await panel.getByLabel("Vibrate before turns").check();
@@ -75,7 +82,7 @@ try{
     await panel.locator(".ac-metrics > div").first().getByText("3.20 km",{exact:true}).waitFor();
     travel(state,95);
     await page.waitForFunction(()=>window.alerts.length>=2);
-    for(const [width,height] of [[390,844],[320,568],[844,390],[667,375]]){
+    for(const [width,height] of [[390,844],[320,568],[844,390],[667,375],[568,320]]){
       await page.setViewportSize({width,height});
       for(const name of ["Ride","Climb","Group","Customise"]){
         await click(name);
@@ -96,11 +103,22 @@ try{
     await panel.waitFor({state:"detached"});
     installCourse(await earthCourse("alps"));
     const st={...spawn("imported"),seconds:20,metres:3200};
-    frame=()=>rideScreen(st,{pwr:180},{turns:false,sim:false,social:false});
+    let legacy=true;
+    frame=()=>{
+      const data=rideScreen(st,{pwr:180},{turns:false,sim:false,social:false});
+      if(legacy)delete data.earth.angles;
+      return data;
+    };
     ({id}=await request({action:"open",data:frame()}));ack=0;
     await start();
     await panel.locator(".ac-metrics > div").first().getByText("3.20 km",{exact:true}).waitFor();
     await panel.getByText("Veyrier-du-Lac",{exact:true}).waitFor();
+    assert.equal(await panel.locator(".ac-turns svg").count(),0);
+    legacy=false;
+    await panel.locator(".ac-turns button svg").nth(1).waitFor();
+    const {angles}=frame().earth;
+    const last=angles[1]>=angles[0]?1:0;
+    assert.equal(await panel.locator(".ac-turns button strong").last().innerText(),["Bluffy","Veyrier-du-Lac"][last]);
     await panel.locator(".ac-turns button").last().click();
     await panel.getByText("Sent to Astra").waitFor();
     await layout("earth");

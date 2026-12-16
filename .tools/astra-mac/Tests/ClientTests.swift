@@ -16,6 +16,19 @@ import SwiftUI
     var mock: [String:Any] = ["road":samples,"actors":[rider],"light":[0.7,0.9,1.0,1.0,0.91,0.76],"metres":6,"wet":0.32]
     guard let chase = ChasePacket(mock) else { fatalError("Valid ride rejected") }
     precondition(chase.road.count == 268)
+    precondition(chase.paint.count == 66 && chase.paint[0].style == .solid)
+    mock["paint"] = (0..<66).map { $0 % 7 }
+    guard let marked = ChasePacket(mock) else { fatalError("Lane packet rejected") }
+    precondition(marked.paint[6].style == .doubleWhite)
+    for bad in [Array(repeating:7,count:66),Array(repeating:14401,count:66),Array(repeating:1,count:67)] {
+      mock["paint"] = bad
+      precondition(ChasePacket(mock) == nil)
+    }
+    mock["paint"] = nil
+    var outward:Float = 0,backward:Float = 0
+    LaneSpan(1)?.dashes { a,b in outward += b-a }
+    LaneSpan(6409)?.dashes { a,b in backward += b-a }
+    precondition(outward>0 && abs(outward-backward)<0.001)
     mock["actors"] = Array(repeating:rider,count:13)
     precondition(ChasePacket(mock) == nil)
     mock["actors"] = [rider]
@@ -110,6 +123,7 @@ import SwiftUI
       // without a Metal device. No real ride or sensor is involved.
       let preview = ChaseScene()
       preview.draw(chase)
+      preview.draw(marked)
       precondition(preview.eye.simdPosition.z > 3)
       precondition(preview.scene.rootNode.childNodes.count > 30)
       let host = Host()

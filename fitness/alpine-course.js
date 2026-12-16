@@ -463,6 +463,54 @@ export function fork(state) {
   const choice=options[state.pick]?state.pick:branch(circuits[state.name],i);
   return {i,choice,flat:options[0],high:options[1],options};
 }
+
+// East and south are positive in world space. Sample chords on both sides
+// of the stop line, since some exits start on the very same tangent.
+// Public bearings are fixed for the lifetime of this road graph. Earth has
+// two possible approaches to a single junction, so use its current sample.
+const bearings=new Map();
+export function turnBearing(st,pick){
+  const {edge,dir}=st;
+  if(!Number.isInteger(pick)||pick<0||pick>3||(dir!==1&&dir!==-1))return null;
+  if(edge===IMPORTED)return earthJunction(st)?.angles[pick]??null;
+  const path=roads[edge],next=wrap(edge+dir)+8*pick;
+  if(!path||next===IMPORTED||!roads[next])return null;
+  const key=dir*(4*edge+pick+1);
+  if(bearings.has(key))return bearings.get(key);
+  const a=at({edge,dir,s:dir>0?path.length-35:35}),p=dir>0?path.points.at(-1):path.points[0];
+  const b=at({edge:next,dir,s:dir>0?55:roads[next].length-55});
+  const x=p.x-a.x,z=p.z-a.z,u=b.x-p.x,v=b.z-p.z;
+  const angle=Math.atan2(x*v-z*u,x*u+z*v);
+  bearings.set(key,angle);
+  return angle;
+}
+export function turnHint(angle){
+  if(!Number.isFinite(angle))return "";
+  const side=angle<0?"left":"right",a=Math.abs(angle);
+  if(a<.17)return "Straight";
+  if(a<.55)return "Bear "+side;
+  if(a>2.1)return "Sharp "+side;
+  return angle<0?"Left":"Right";
+}
+// Spread close arrowheads in a small icon without ever sending a rider
+// left for a right turn. Only the exit closest to the road axis can be
+// straight, and only within 6 degrees of the approach.
+export function turnAngles(bearings){
+  const result=bearings.slice();
+  const order=bearings.map((_,i)=>i).sort((i,j)=>Math.abs(bearings[i])-Math.abs(bearings[j]));
+  const left=order.filter(i=>bearings[i]<0),right=order.filter(i=>bearings[i]>=0);
+  const straight=Math.abs(bearings[order[0]])<=PI/30?order[0]:-1;
+  for(const side of [left,right]){
+    let prior=straight<0?0:.20;
+    side.forEach((i,k)=>{
+      if(i===straight){result[i]=0;return;}
+      const a=Math.abs(bearings[i]);
+      prior=Math.min(2.86-.39*(side.length-k-1),Math.max(a,prior+.39));
+      result[i]=side===left?-prior:prior;
+    });
+  }
+  return result;
+}
 // Signed metres along a shared road. Riders on separate switchbacks can
 // look close across a valley, so only bridge a fork when their paths agree.
 export function roadGap(st,other){
@@ -593,6 +641,23 @@ export function tyreContact(rider,surface,wet=0){
   const rolling=(loose?(rider.gravel?.007:.011):timber?.006:.0045)*(rider.roll||1)*(1+.08*wet)*(1+loss);
   const grip=(loose?.78:1)*(1-wet*(timber||cobbles?.42:.23))*(1-Math.min(.24,loss*.55));
   return {rolling,grip,buzz:clamp(ratio,.65,1.6)};
+}
+// Asphalt only. The mesh carries this ID once per span in tint.g. Lane
+// paint follows the road, even when it is ridden in the other direction.
+// These are regional styles, not surveyed markings on the imported roads.
+export const markings=Object.freeze({broken:0,doubleYellow:1,solid:2,warning:3,local:4,doubleWhite:5});
+export function markingProfile(road,{a,b}){
+  const {id,source}=road;
+  const district=source?.earth?.id;
+  if(id===20||source?.key==="summit8")return markings.doubleYellow;
+  if(id===26||id===27||id===29||district==="norfolk")return markings.local;
+  if(id===18||id===19||id===12||district==="lakes"||source?.key==="summit6")return markings.doubleWhite;
+  if(id===2||id===3||district==="suffolk")return markings.warning;
+  // Keep a continuous line through galleries and over the high passes.
+  if(portal(id,(a.s+b.s)*.5)>0||id===30||id===22||id===23||id===14||
+    source?.key||district==="alps"||district==="pyrenees")return markings.solid;
+  if(id===1||id===4||id===7||id===16||id===21)return markings.doubleYellow;
+  return markings.broken;
 }
 export function boardwalk(edge,s) {
   return (edge===0 && s>315 && s<710) || (edge===1 && s>1480 && s<1710);

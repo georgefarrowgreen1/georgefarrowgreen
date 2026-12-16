@@ -3,9 +3,49 @@ import Metal
 import SceneKit
 import simd
 
+// One bounded local road span. The bridge sends only the paint phase,
+// never a GPS point, road name or distance along a private course.
+struct LaneSpan {
+  enum Style:Int { case bare, broken, doubleYellow, solid, warning, local, doubleWhite }
+  let style:Style
+  let reverse:Bool
+  let phase:Float
+  init?(_ word:Float) {
+    guard word.isFinite,word >= 0,word < 14400,word.rounded() == word else { return nil }
+    let code = Int(word)
+    guard let kind = Style(rawValue:code & 7) else { return nil }
+    let offset = code >> 4
+    switch kind {
+    case .bare: guard code == 0 else { return nil }
+    case .local: guard offset < 400 else { return nil }
+    case .broken,.warning: break
+    default: guard offset == 0 else { return nil }
+    }
+    style = kind
+    reverse = code & 8 != 0
+    phase = Float(offset)/100
+  }
+
+  // Clip a continuous pattern to this mesh span. Reverse the phase with
+  // travel so paint stays fixed to the tarmac after a U-turn.
+  func dashes(_ emit:(Float,Float) -> Void) {
+    let period:Float = style == .local ? 4 : 9
+    let duty:Float = style == .local ? 0.57 : style == .warning ? 0.66 : 0.33
+    let radius = period*duty*0.5
+    for i in -1...1 {
+      let offset = period*(Float(i)+0.5)-phase
+      let mid = reverse ? -offset : offset
+      let start = max(0,mid-radius)
+      let end = min(4,mid+radius)
+      if end > start { emit(start/4,end/4) }
+    }
+  }
+}
+
 // This feed is a bounded, read-only local-space snapshot of the ride. It
 // cannot issue a trainer command, reveal a GPS track or advance the simulation.
 struct ChasePacket {
+  let paint: [LaneSpan]
   let road: [Float], actors: [[Float]], light: [Float]
   let metres: Float, wet: Float, snow: Bool, gravel: Bool
   init?(_ packet: [String: Any]) {
@@ -24,6 +64,17 @@ struct ChasePacket {
     for row in rows {
       guard let point = values(row, 13, 150) else { return nil }
       people.append(point)
+    }
+    if let raw = packet["paint"] {
+      guard let words = values(raw,66,14400) else { return nil }
+      let parsed = words.compactMap { LaneSpan($0) }
+      guard parsed.count == 66 else { return nil }
+      paint = parsed
+    } else {
+      // Earlier World bundles only described the current surface.
+      let fallback:Float = packet["gravel"] as? Bool == true ? 0 : 3
+      guard let span = LaneSpan(fallback) else { return nil }
+      paint = Array(repeating:span,count:66)
     }
     road = track
     actors = people
@@ -201,7 +252,7 @@ private final class CyclistRig {
   private let tarmac = material(0x474956), centre = material(0xffc13c)
   private var riders: [CyclistRig] = []
   private var trees: [SCNNode] = []
-  private let offsets: [Float] = [-65,-8,-4.93,-4.5,-4.11,-4.02,-0.05,0.05,4.02,4.11,4.5,4.93,8,65]
+  private let offsets: [Float] = [-65,-8,-4.93,-3.98,0,3.98,4.93,8,65]
   private var indices: [SCNGeometryElement] = []
   private var lastLight: [Float] = []
 
@@ -258,10 +309,10 @@ private final class CyclistRig {
       hill.castsShadow = false
       hill.simdOrientation = simd_quatf(angle:Float(i)*0.32,axis:up)
     }
-    // One element per material, including the two solid edge lines.
-    let bands = [0,0,1,2,3,2,4,2,3,2,1,0,0]
+    // The lane paint is separate from this reusable base mesh.
+    let bands = [0,0,1,2,2,1,0,0]
     let stride = offsets.count
-    for materialID in 0..<5 {
+    for materialID in 0..<3 {
       var triangles: [UInt16] = []
       for row in 0..<66 {
         for col in bands.indices where bands[col] == materialID {
@@ -291,8 +342,8 @@ private final class CyclistRig {
   }
   private func roadMesh(_ p: ChasePacket) {
     var verts: [SCNVector3] = [], normals: [SCNVector3] = []
-    verts.reserveCapacity(offsets.count*67)
-    normals.reserveCapacity(offsets.count*67)
+    verts.reserveCapacity((offsets.count+16)*67)
+    normals.reserveCapacity((offsets.count+16)*67)
     for i in 0..<67 {
       let k = i*4
       let x = p.road[k], y = p.road[k+1], z = p.road[k+2], angle = p.road[k+3]
@@ -306,8 +357,60 @@ private final class CyclistRig {
         normals.append(SCNVector3(CGFloat(normal.x),CGFloat(normal.y),CGFloat(normal.z)))
       }
     }
-    let mesh = SCNGeometry(sources:[SCNGeometrySource(vertices:verts),SCNGeometrySource(normals:normals)],elements:indices)
-    mesh.materials = [meadow,gravel,tarmac,paint,centre]
+    // Batch all markings into at most two additional draws. Interpolate
+    // each endpoint across the same cross-sections as the road below it.
+    var ivory:[UInt16] = [], gold:[UInt16] = []
+    for (row,line) in p.paint.enumerated() where line.style != .bare {
+      let k = row*4
+      let a = V3(p.road[k],p.road[k+1],p.road[k+2])
+      let b = V3(p.road[k+4],p.road[k+5],p.road[k+6])
+      let left = V3(cos(p.road[k+3]),0,-sin(p.road[k+3]))
+      let right = V3(cos(p.road[k+7]),0,-sin(p.road[k+7]))
+      func corner(_ d:Float,_ t:Float) {
+        let point:V3 = (a+left*d)*(1-t)+(b+right*d)*t
+        verts.append(SCNVector3(CGFloat(point.x),CGFloat(point.y)+0.011,CGFloat(point.z)))
+        normals.append(SCNVector3(CGFloat(0),CGFloat(1),CGFloat(0)))
+      }
+      func stripe(_ offset:Float,_ radius:Float,_ start:Float = 0,_ end:Float = 1,_ yellow:Bool = false) {
+        let index = UInt16(verts.count)
+        corner(offset-radius,start)
+        corner(offset+radius,start)
+        corner(offset-radius,end)
+        corner(offset+radius,end)
+        let face:[UInt16] = [index,index+1,index+2,index+2,index+1,index+3]
+        if yellow { gold.append(contentsOf:face) } else { ivory.append(contentsOf:face) }
+      }
+      if line.style == .local {
+        line.dashes { start,end in
+          stripe(-3.54,0.056,start,end)
+          stripe(3.54,0.056,start,end)
+        }
+        continue
+      }
+      stripe(-3.54,0.079)
+      stripe(3.54,0.079)
+      switch line.style {
+      case .broken,.warning:
+        line.dashes { start,end in stripe(0,0.069,start,end) }
+      case .doubleWhite,.doubleYellow:
+        stripe(-0.125,0.057,0,1,line.style == .doubleYellow)
+        stripe(0.125,0.057,0,1,line.style == .doubleYellow)
+      case .solid: stripe(0,0.069)
+      case .local,.bare: break
+      }
+    }
+    var layers = indices
+    var materials = [meadow,gravel,tarmac]
+    if !ivory.isEmpty {
+      layers.append(SCNGeometryElement(indices:ivory,primitiveType:.triangles))
+      materials.append(paint)
+    }
+    if !gold.isEmpty {
+      layers.append(SCNGeometryElement(indices:gold,primitiveType:.triangles))
+      materials.append(centre)
+    }
+    let mesh = SCNGeometry(sources:[SCNGeometrySource(vertices:verts),SCNGeometrySource(normals:normals)],elements:layers)
+    mesh.materials = materials
     ground.geometry = mesh
     let surface = p.metres.truncatingRemainder(dividingBy:16)
     for (i,tree) in trees.enumerated() {
