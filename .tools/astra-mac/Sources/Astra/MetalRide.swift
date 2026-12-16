@@ -6,7 +6,7 @@ import simd
 
 // One bounded local road span. The bridge sends only the paint phase,
 // never a GPS point, road name or distance along a private course.
-struct LaneSpan {
+struct LaneSpan: Equatable {
   enum Style:Int { case bare, broken, doubleYellow, solid, warning, local, doubleWhite }
   let style:Style
   let reverse:Bool
@@ -62,7 +62,12 @@ struct ChasePacket {
   let bike: Bike
   let paint: [LaneSpan]
   let road: [Float], actors: [[Float]], light: [Float]
-  let gaze, hands: [SIMD2<Float>]
+  let gaze, hands, flex: [SIMD2<Float>]
+  // Sky colour, local sun vector, mist, forest, fields and sand. The
+  // optional skyline is a 64-byte angular silhouette, never GPS data.
+  let air: [Float]
+  let turn: Float
+  let ridge: [UInt8]?
   let metres: Float, wet: Float, snow: Bool, gravel: Bool
   let view: [Float]
   static func headOrientation(_ gaze: SIMD2<Float>, torso: Float, lean: Float) -> simd_quatf {
@@ -90,6 +95,37 @@ struct ChasePacket {
       let rain = (packet["wet"] as? NSNumber)?.floatValue, (0...1).contains(rain),
       let rows = packet["actors"] as? [Any], (1...12).contains(rows.count)
     else { return nil }
+    if let raw = packet["air"] {
+      guard let words = raw as? [NSNumber], words.count == 10,
+            words.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() }),
+            let sky = values(words,10,2),
+            [0,1,2,4,6,7,8,9].allSatisfy({ (0...1).contains(sky[$0]) })
+      else { return nil }
+      air = sky
+    } else { air = [0.16,0.44,0.74,-0.6,1,0.5,0,0.55,0,0] }
+    if let raw = packet["turn"] {
+      guard let word = raw as? NSNumber, CFGetTypeID(word) != CFBooleanGetTypeID(),
+            abs(word.doubleValue) <= Double.pi else { return nil }
+      turn = word.floatValue
+    } else { turn = 0 }
+    if let raw = packet["ridge"] {
+      guard let words = raw as? [NSNumber], words.count == 64,
+            words.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() }) else { return nil }
+      let heights = words.compactMap { UInt8(exactly:$0.doubleValue) }
+      guard heights.count == 64 else { return nil }
+      ridge = heights
+    } else { ridge = nil }
+    if let raw = packet["flex"] {
+      guard let words = raw as? [NSNumber], words.count == 2 * rows.count,
+            words.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() }) else { return nil }
+      var pairs: [SIMD2<Float>] = []
+      for i in rows.indices {
+        let length = words[i*2].doubleValue, flick = words[i*2+1].doubleValue
+        guard (160...175).contains(length), abs(flick) <= 1 else { return nil }
+        pairs.append(SIMD2<Float>(Float(length/1000),Float(flick)))
+      }
+      flex = pairs
+    } else { flex = Array(repeating:SIMD2<Float>(0.17,0),count:rows.count) }
     if let raw = packet["bike"] {
       guard let words = raw as? [NSNumber], words.count == 3 else { return nil }
       let bounds = [-1...0xffffff, 0...6, 0...3]
@@ -600,7 +636,8 @@ private final class CyclistRig {
                 crank:crank,sleeve:sleeve,upper:upper,lower:lower,glove:glove)
   }
 
-  func update(_ v: [Float], gaze: SIMD2<Float>, signal: SIMD2<Float>, bike: ChasePacket.Bike, motion: Float) {
+  func update(_ v: [Float], gaze: SIMD2<Float>, signal: SIMD2<Float>, flex: SIMD2<Float>,
+              bike: ChasePacket.Bike, motion: Float) {
     root.simdPosition = V3(v[0],v[1]+0.02,v[2])
     let heading = simd_quatf(angle:v[3],axis:up)
     root.simdOrientation = heading * simd_quatf(angle:atan(v[4]),axis:across) *
@@ -638,7 +675,7 @@ private final class CyclistRig {
     for side in sides {
       let d = side.direction
       let hip = hips + V3(d*0.085,0,0)
-      let pedal = V3(d*0.104,0.285-d*0.17*sin(angle),-d*0.17*cos(angle))
+      let pedal = V3(d*0.104,0.285-d*flex.x*sin(angle),-d*flex.x*cos(angle))
       let toe: Float = -0.066-0.064*d*sin(angle)-0.23*stand
       let foot = simd_quatf(angle:toe,axis:across)
       let ankle = pedal+foot.act(V3(0,0.085,0.079))
@@ -650,7 +687,9 @@ private final class CyclistRig {
         glove.simdPosition = hand
         glove.simdOrientation = simd_quatf(angle:-d*1.46*reach,axis:up) * simd_quatf(angle:-0.32-0.6*signal.y*reach,axis:across)
       }
-      let elbow = hinge(shoulder,hand,V3(d*(0.31+0.17*stand),-0.57,0.83),0.303,0.287)
+      let flick = max(0,d*flex.y)
+      let pole = V3(d*(0.31+0.17*stand+0.64*flick),-0.57+0.14*flick,0.83)
+      let elbow = hinge(shoulder,hand,pole,0.303,0.287)
       let hem = hip+(knee-hip)*0.73
       segment(side.thigh,hip,hem)
       segment(side.knee,hem,knee)
@@ -674,15 +713,43 @@ private final class CyclistRig {
 @MainActor final class ChaseScene {
   let scene = SCNScene()
   let eye = SCNNode()
-  private let ground = SCNNode(), sun = SCNLight(), fill = SCNLight()
+  private let ground = SCNNode(), key = SCNNode(), sun = SCNLight(), fill = SCNLight()
   private let rim = SCNLight()
   private let meadow = material(0x82ae54), paint = material(0xf8f8d9), gravel = material(0xd5b58a)
   private let tarmac = material(0x474956), centre = material(0xffc13c)
+  private let skyline = SCNNode()
+  private let treeline = material(0x345b58), granite = material(0x526477), ice = material(0xdee7ed)
+  private var lastRidge: [UInt8] = []
+  private var lastSnow = false
+  private var lastRoad: [Float] = []
+  private var lastPaint: [LaneSpan] = []
+  private var lastMetres: Float = -1
+  private var lastCover: [Int] = []
+  private var lastFilm = -1
   private var riders: [CyclistRig] = []
   private var trees: [SCNNode] = []
   private let offsets: [Float] = [-65,-8,-4.93,-3.98,0,3.98,4.93,8,65]
   private var indices: [SCNGeometryElement] = []
-  private var lastLight: [Float] = []
+  private var lastLight: [Int] = []
+
+  // Reuse the same mipmapped, seamless aggregate across all road spans.
+  // Values stay close to white so the wet-film tint remains authoritative.
+  private static let aggregate: NSImage? = {
+    let side = 256
+    var state: UInt32 = 0x813c68
+    var bytes = [UInt8]()
+    bytes.reserveCapacity(side*side)
+    for _ in 0..<(side*side) {
+      state = state &* 1664525 &+ 1013904223
+      let fleck = UInt8(state >> 24)
+      bytes.append(fleck < 4 ? 138 : 204 + fleck/5)
+    }
+    guard let source = CGDataProvider(data:Data(bytes) as CFData),
+          let cg = CGImage(width:side,height:side,bitsPerComponent:8,bitsPerPixel:8,bytesPerRow:side,
+            space:CGColorSpaceCreateDeviceGray(),bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.none.rawValue),
+            provider:source,decode:nil,shouldInterpolate:true,intent:.defaultIntent) else { return nil }
+    return NSImage(cgImage:cg,size:NSSize(width:256,height:256))
+  }()
 
   init() {
     let camera = SCNCamera()
@@ -691,7 +758,6 @@ private final class CyclistRig {
     camera.zFar = 480
     eye.camera = camera
     scene.rootNode.addChildNode(eye)
-    let key = SCNNode()
     key.light = sun
     sun.type = .directional
     sun.castsShadow = true
@@ -720,6 +786,7 @@ private final class CyclistRig {
     edge.simdLook(at:V3(0,1,0))
     scene.rootNode.addChildNode(edge)
     scene.rootNode.addChildNode(ground)
+    ground.name = "Astra road"
     ground.castsShadow = false
     scene.fogStartDistance = 55
     scene.fogEndDistance = 218
@@ -737,16 +804,17 @@ private final class CyclistRig {
       scene.rootNode.addChildNode(instance)
       trees.append(instance)
     }
-    let ridges: [CGFloat] = [32,51,28,68,52,61,49,37,54]
-    for (i,height) in ridges.enumerated() {
-      let crag = SCNCone(topRadius:9,bottomRadius:85,height:height+48)
-      crag.radialSegmentCount = 7
-      let x = Float(i-4)*54
-      let position = V3(x,Float(height)*0.5-24,-154-Float(i%3)*10)
-      let hill = part(scene.rootNode,crag,material(i%2==0 ? 0x577486 : 0x536e76),position)
-      hill.castsShadow = false
-      hill.simdOrientation = simd_quatf(angle:Float(i)*0.32,axis:up)
+    // Draw the horizon before the road without cutting off a descending
+    // road, bridge or group beyond the backdrop radius.
+    skyline.name = "Astra skyline"
+    skyline.castsShadow = false
+    skyline.renderingOrder = -10
+    scene.rootNode.addChildNode(skyline)
+    for m in [treeline,granite,ice] {
+      m.isDoubleSided = true
+      m.writesToDepthBuffer = false
     }
+    resetSkyline()
     // The lane paint is separate from this reusable base mesh.
     let bands = [0,0,1,2,2,1,0,0]
     let stride = offsets.count
@@ -761,28 +829,146 @@ private final class CyclistRig {
       indices.append(SCNGeometryElement(indices:triangles,primitiveType:.triangles))
     }
     for m in [meadow,gravel,tarmac,paint,centre] { m.isDoubleSided = true }
+    if let aggregate = Self.aggregate {
+      for m in [tarmac,gravel] {
+        m.multiply.contents = aggregate
+        m.multiply.wrapS = .repeat
+        m.multiply.wrapT = .repeat
+        m.multiply.mipFilter = .linear
+        m.multiply.maxAnisotropy = 4
+      }
+    }
+  }
+
+  // Keep a fixed topology. Each surveyed direction gets six finer samples
+  // to break up the rock face and snowline. SceneKit can then interpolate
+  // between panoramas without rebuilding any vertices on the frame path.
+  private func mountains(_ samples: [UInt8], snow: Bool) -> SCNGeometry {
+    let count = samples.count * 6
+    var vertices: [SCNVector3] = [], normals: [SCNVector3] = []
+    var layers = [[UInt16](),[UInt16](),[UInt16]()]
+    func vector(_ p: V3) -> SCNVector3 {
+      SCNVector3(CGFloat(p.x),CGFloat(p.y),CGFloat(p.z))
+    }
+    let heights: [Float] = (0..<count).map { i in
+      let a = Float(samples[i/6]), b = Float(samples[(i/6+1)%samples.count])
+      let x = Float(i) * 2 * Float.pi / Float(count)
+      let detail: Float = 1 + 0.09*sin(39*x) + 0.052*cos(85*x) + 0.034*sin(131*x)
+      return 2.5 + (a+(b-a)*Float(i%6)/6)*0.131*detail
+    }
+    for i in 0..<count {
+      let theta = Float(i) * 2 * Float.pi / Float(count)
+      let radial = V3(sin(theta),0,-cos(theta)), tangent = V3(cos(theta),0,sin(theta))
+      let h = heights[i]
+      let slope = (heights[(i+1)%count]-heights[(i+count-1)%count])*0.24
+      let line = min(h,(snow ? 6 : 21)+1.4*sin(theta*19)+0.93*cos(theta*43))
+      let forest = min(line, 0.29*h+0.72*sin(theta*13))
+      let normal = simd_normalize(up*0.61-radial-tangent*slope)
+      for (row,level) in [Float(-70),forest,line,h].enumerated() {
+        let r:Float = row == 0 ? 98 : 121+level*0.82
+        vertices.append(vector(radial*r+up*level))
+        normals.append(vector(row < 2 ? simd_normalize(normal+up*0.54) : normal))
+        if row < 3 {
+          let a = UInt16(i*4+row), b = UInt16(((i+1)%count)*4+row)
+          layers[row].append(contentsOf:[a,b,a+1,b,b+1,a+1])
+        }
+      }
+    }
+    let elements = layers.map { SCNGeometryElement(indices:$0,primitiveType:.triangles) }
+    let mesh = SCNGeometry(sources:[SCNGeometrySource(vertices:vertices),SCNGeometrySource(normals:normals)],
+                           elements:elements)
+    mesh.materials = [treeline,granite,ice]
+    return mesh
+  }
+  func resetSkyline() {
+    guard skyline.geometry == nil || !lastRidge.isEmpty else { return }
+    lastRidge = []
+    skyline.morpher = nil
+    // Older patches have no panorama. Start with a low, neutral silhouette.
+    let foothills = (0..<64).map { UInt8(26+Int(14*cos(Float($0)*Float.pi/4))) }
+    skyline.geometry = mountains(foothills,snow:false)
+  }
+  private func updateHorizon(_ p: ChasePacket) {
+    skyline.simdOrientation = simd_quatf(angle:p.turn,axis:up)
+    let heights = p.ridge ?? lastRidge
+    guard !heights.isEmpty, heights != lastRidge || p.snow != lastSnow else { return }
+    lastRidge = heights
+    lastSnow = p.snow
+    let previous = skyline.morpher?.targets.first
+    skyline.morpher = nil
+    if let previous { skyline.geometry = previous }
+    let blend = SCNMorpher()
+    blend.targets = [mountains(heights,snow:p.snow)]
+    skyline.morpher = blend
+    SCNTransaction.begin()
+    SCNTransaction.disableActions = false
+    SCNTransaction.animationDuration = 0.48
+    blend.setWeight(1,forTargetAt:0)
+    SCNTransaction.commit()
+  }
+
+  private func skyImage(_ upper: NSColor, _ horizon: NSColor) -> NSImage? {
+    let space = CGColorSpaceCreateDeviceRGB()
+    guard let c = CGContext(data:nil,width:4,height:128,bitsPerComponent:8,bytesPerRow:0,
+      space:space,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue),
+      let fade = CGGradient(colorsSpace:space,colors:[horizon.cgColor,upper.cgColor] as CFArray,
+                            locations:nil) else { return nil }
+    c.drawLinearGradient(fade,start:CGPoint(x:0,y:81),end:CGPoint(x:0,y:128),
+                         options:.drawsBeforeStartLocation)
+    guard let image = c.makeImage() else { return nil }
+    return NSImage(cgImage:image,size:NSSize(width:4,height:128))
   }
   private func lighting(_ p: ChasePacket) {
-    if lastLight != p.light {
-      lastLight = p.light
-      func rgb(_ i: Int) -> NSColor {
-        NSColor(srgbRed:CGFloat(p.light[i]),green:CGFloat(p.light[i+1]),blue:CGFloat(p.light[i+2]),alpha:1)
+    let mist = CGFloat(p.air[6])
+    let signature = (p.light + Array(p.air.prefix(3)) + [p.air[6]]).map { Int($0*100) }
+    if lastLight != signature {
+      lastLight = signature
+      func rgb(_ values: [Float], _ i: Int) -> NSColor {
+        NSColor(srgbRed:CGFloat(values[i]),green:CGFloat(values[i+1]),blue:CGFloat(values[i+2]),alpha:1)
       }
-      scene.background.contents = rgb(0)
-      scene.fogColor = rgb(0)
-      sun.color = rgb(3)
+      let horizon = rgb(p.light,0)
+      let zenith = rgb(p.air,0).blended(withFraction:mist*0.8,of:horizon) ?? horizon
+      if let sky = skyImage(zenith,horizon) { scene.background.contents = sky }
+      scene.fogColor = horizon
+      scene.fogStartDistance = 58-38*mist
+      scene.fogEndDistance = 252-149*mist
+      sun.color = rgb(p.light,3)
+      sun.intensity = 1000-560*mist
       fill.intensity = 195+CGFloat(p.light[0])*355
       rim.intensity = 78+CGFloat(p.light[2])*148
     }
-    meadow.diffuse.contents = tint(p.snow ? 0xd0dedf : 0x82ae54)
-    tarmac.diffuse.contents = tint(p.gravel ? 0x9a876f : p.wet > 0.18 ? 0x303840 : 0x474956)
-    tarmac.lightingModel = p.wet > 0.18 ? .blinn : .lambert
-    tarmac.specular.contents = NSColor(white:CGFloat(p.wet)*0.55,alpha:1)
+    let focus = V3(0,0,-6)
+    key.simdPosition = focus+V3(p.air[3],max(0.17,p.air[4]),p.air[5])*20
+    key.simdLook(at:focus)
+    let cover = p.air.suffix(3).map { Int($0*32) } + [p.snow ? 1 : 0]
+    if lastCover != cover {
+      lastCover = cover
+      var turf = tint(0x82ae54)
+      for (i,colour) in [0x426f46,0xb8b54a,0xd4bb85].enumerated() {
+        turf = turf.blended(withFraction:CGFloat(p.air[7+i]),of:tint(colour)) ?? turf
+      }
+      meadow.diffuse.contents = p.snow ? tint(0xd0dedf) : turf
+    }
+    let film = Int(p.wet*64) + (p.gravel ? 100 : 0)
+    if lastFilm != film {
+      lastFilm = film
+      let base = tint(p.gravel ? 0x9a876f : 0x474956)
+      tarmac.diffuse.contents = base.blended(withFraction:CGFloat(p.wet)*0.71,of:tint(0x1c2734)) ?? base
+      tarmac.lightingModel = p.wet > 0.18 ? .blinn : .lambert
+      tarmac.specular.contents = NSColor(white:CGFloat(p.wet)*0.55,alpha:1)
+    }
   }
   private func roadMesh(_ p: ChasePacket) {
+    guard lastMetres != p.metres || lastRoad != p.road || lastPaint != p.paint else { return }
+    lastMetres = p.metres
+    lastRoad = p.road
+    lastPaint = p.paint
     var verts: [SCNVector3] = [], normals: [SCNVector3] = []
+    var uvs: [CGPoint] = []
     verts.reserveCapacity((offsets.count+16)*67)
     normals.reserveCapacity((offsets.count+16)*67)
+    uvs.reserveCapacity((offsets.count+16)*67)
+    let phase = p.metres.truncatingRemainder(dividingBy:4)/4
     for i in 0..<67 {
       let k = i*4
       let x = p.road[k], y = p.road[k+1], z = p.road[k+2], angle = p.road[k+3]
@@ -794,6 +980,7 @@ private final class CyclistRig {
         let bank = (side > 0 ? 3.5+3.4*sin((p.metres+Float(i)*4)/17) : 0)
         verts.append(SCNVector3(CGFloat(x+d*c),CGFloat(y+bank),CGFloat(z-d*s)))
         normals.append(SCNVector3(CGFloat(normal.x),CGFloat(normal.y),CGFloat(normal.z)))
+        uvs.append(CGPoint(x:CGFloat(d/4),y:CGFloat(phase)+CGFloat(i)))
       }
     }
     // Batch all markings into at most two additional draws. Interpolate
@@ -809,6 +996,7 @@ private final class CyclistRig {
         let point:V3 = (a+left*d)*(1-t)+(b+right*d)*t
         verts.append(SCNVector3(CGFloat(point.x),CGFloat(point.y)+0.011,CGFloat(point.z)))
         normals.append(SCNVector3(CGFloat(0),CGFloat(1),CGFloat(0)))
+        uvs.append(.zero)
       }
       func stripe(_ offset:Float,_ radius:Float,_ start:Float = 0,_ end:Float = 1,_ yellow:Bool = false) {
         let index = UInt16(verts.count)
@@ -848,7 +1036,8 @@ private final class CyclistRig {
       layers.append(SCNGeometryElement(indices:gold,primitiveType:.triangles))
       materials.append(centre)
     }
-    let mesh = SCNGeometry(sources:[SCNGeometrySource(vertices:verts),SCNGeometrySource(normals:normals)],elements:layers)
+    let mesh = SCNGeometry(sources:[SCNGeometrySource(vertices:verts),SCNGeometrySource(normals:normals),
+      SCNGeometrySource(textureCoordinates:uvs)],elements:layers)
     mesh.materials = materials
     ground.geometry = mesh
     let surface = p.metres.truncatingRemainder(dividingBy:16)
@@ -873,6 +1062,7 @@ private final class CyclistRig {
     SCNTransaction.begin()
     SCNTransaction.disableActions = true
     defer { SCNTransaction.commit() }
+    updateHorizon(packet)
     lighting(packet)
     roadMesh(packet)
     while riders.count < packet.actors.count {
@@ -883,7 +1073,7 @@ private final class CyclistRig {
     for (i,rider) in riders.enumerated() {
       rider.root.isHidden = i >= packet.actors.count
       if !rider.root.isHidden {
-        rider.update(packet.actors[i],gaze:packet.gaze[i],signal:packet.hands[i],
+        rider.update(packet.actors[i],gaze:packet.gaze[i],signal:packet.hands[i],flex:packet.flex[i],
                      bike:i == 0 ? packet.bike : .standard,motion:packet.view[2])
       }
     }
@@ -899,7 +1089,7 @@ private final class CyclistRig {
 }
 
 @MainActor final class MetalRide: NSObject, NSWindowDelegate {
-  var toggle: ((Bool) -> Void)?
+  var toggle: ((Int) -> Void)?
   private var window: NSWindow?
   private var surface: SCNView?
   private var renderer: ChaseScene?
@@ -909,6 +1099,25 @@ private final class CyclistRig {
   private(set) var screen: NSScreen?
   private var seen: TimeInterval = 0
   private var expiry: Timer?
+  private var requestedRate = 0
+
+  // Only the third-person mirror follows the display. No second ride clock
+  // or trainer loop. A covered or minimised window requests no packets.
+  static func refreshRate(_ maximum: Int, visible: Bool) -> Int {
+    visible ? (maximum > 0 ? min(maximum,120) : 60) : 0
+  }
+  func refreshDemand(force: Bool = false) {
+    guard let window, let display = window.screen ?? screen else { return }
+    screen = display
+    let hz = Self.refreshRate(display.maximumFramesPerSecond,
+                              visible:window.occlusionState.contains(.visible) && !window.isMiniaturized)
+    guard force || hz != requestedRate else { return }
+    requestedRate = hz
+    if hz > 0 { surface?.preferredFramesPerSecond = hz } else { stop() }
+    toggle?(hz)
+  }
+  func windowDidChangeScreen(_ notification: Notification) { refreshDemand() }
+  func windowDidChangeOcclusionState(_ notification: Notification) { refreshDemand() }
 
   func show(on target: NSScreen, beside main: NSScreen?) {
     if window == nil {
@@ -964,7 +1173,7 @@ private final class CyclistRig {
     let frame = target == main ? rect.insetBy(dx:rect.width*0.16,dy:rect.height*0.14) : rect
     if window?.styleMask.contains(.fullScreen) == false { window?.setFrame(frame,display:true) }
     window?.orderFront(nil)
-    toggle?(true)
+    refreshDemand(force:true)
   }
 
   private func unsupported() {
@@ -981,8 +1190,8 @@ private final class CyclistRig {
   }
   func accept(_ data: [String:Any]) -> Bool {
     guard let monitor = window, let renderer, let surface else { return false }
+    guard requestedRate > 0, monitor.occlusionState.contains(.visible) else { return true }
     guard let packet = ChasePacket(data) else { stop(); return false }
-    guard monitor.occlusionState.contains(.visible) else { return true }
     seen = ProcessInfo.processInfo.systemUptime
     if !live {
       live = true
@@ -1008,12 +1217,14 @@ private final class CyclistRig {
     strip?.stringValue = ""
     strip?.isHidden = true
     surface?.scene = nil
+    renderer?.resetSkyline()
     surface?.needsDisplay = true
   }
   func close() { window?.close() }
   func windowWillClose(_ notification: Notification) {
     stop()
-    toggle?(false)
+    requestedRate = 0
+    toggle?(0)
     screen = nil
     window = nil
     message = nil

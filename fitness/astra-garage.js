@@ -1,15 +1,24 @@
 import {h,icon} from "./ui.js";
-import {outfit,bikes,clamp} from "./alpine-course.js";
+import {outfit,bikes,clamp,bikeParts,partChoices,clearance,gearRollout,tyreContact} from "./alpine-course.js";
 import {visibleStyle,pressures} from "./astra-identity.js";
 import {garageView,kitColour} from "./alpine-scene.js";
 import {paintKit} from "./astra-deck.js";
 
-// Keep the palette array readable from older installations. Each slot stores
-// only the bike and outfit, never private fit data or race settings.
+// Keep unselected tyre widths automatic across frame changes. Older kits
+// omit parts entirely. Never copy rider measurements or race settings.
+function localParts(parts,frame){
+  if(!parts||typeof parts!=="object")return {};
+  const build=bikeParts(parts,frame);
+  if(parts.width!==build.width)delete build.width;
+  return {parts:build};
+}
+function slotData(value){
+  const kit=outfit(value?.kit??value);
+  return {kit,style:visibleStyle(value?.style),psi:pressures.includes(value?.psi)?value.psi:0,
+    ...localParts(value?.parts,kit[3])};
+}
 export function garageData(saved){
-  const read=value=>({kit:outfit(value?.kit??value),style:visibleStyle(value?.style),
-    psi:pressures.includes(value?.psi)?value.psi:0});
-  return {...read(saved),slots:Array.from({length:3},(_,i)=>saved?.slots?.[i]?read(saved.slots[i]):null)};
+  return {...slotData(saved),slots:Array.from({length:3},(_,i)=>saved?.slots?.[i]?slotData(saved.slots[i]):null)};
 }
 
 // Applied once, on request. Only two categorical visual presets can leave
@@ -25,7 +34,68 @@ export function suggestLook({heightCm,weight}){
 }
 
 const paint=value=>"#"+kitColour(value).match(/\d+/g).map(n=>Number(n).toString(16).padStart(2,"0")).join("");
+
+// Predict the result of a change using exactly the same build and contact
+// model as the ride. Compare surfaces at one speed on level ground.
+export function buildEstimate(rider,metric){
+  const speed=metric?30/3.6:19*.44704;
+  const pace=gear=>Math.round(gearRollout(gear,rider.parts)*90/60*(metric?3.6:1/.44704));
+  const loss=surface=>Math.round(rider.mass*9.81*speed*tyreContact(rider,surface).rolling);
+  return [pace(1)+"–"+pace(12)+(metric?" km/h":" mph"),loss("Asphalt")+" W",loss("Gravel")+" W"];
+}
+
+function components({chassis,kit,settings,label,select,btn,update,metric}){
+  const rack=h("div.al-rack"),pickers=[];
+  const read=()=>bikeParts(settings.parts,kit[3]);
+  const choose=(target,title,items,value,change)=>{
+    const menu=select(items,String(value(read())),v=>{
+      const next={...settings.parts,...change(Number(v))};
+      settings.parts=localParts(next,kit[3]).parts;
+      update();
+    });
+    pickers.push(parts=>{menu.value=String(value(parts));});
+    target.append(label(title,menu));
+  };
+  const numbers=(key,unit)=>partChoices[key].map(n=>[String(n),n+" "+unit]);
+  const field=(target,key,title,options)=>choose(target,title,options,p=>p[key],n=>({[key]:n}));
+  field(chassis,"size","Frame size",numbers("size","cm"));
+  field(chassis,"stem","Stem length",numbers("stem","mm"));
+  field(chassis,"crank","Crank length",numbers("crank","mm"));
+  field(chassis,"material","Frame surface",[["0","Paint"],["1","Metallic"],["2","Carbon weave"]]);
+  field(rack,"ring","Chainring",numbers("ring","T"));
+  const stacks=partChoices.cassettes;
+  choose(rack,"Cassette",stacks.map((row,i)=>[String(i),row[11]+"–"+row[0]+" T"]),
+    p=>stacks.findIndex(row=>row[0]===p.large&&row[11]===p.small),
+    i=>({large:stacks[i][0],small:stacks[i][11]}));
+  const stock=bikeParts(null,kit[3]);
+  const widths=numbers("width","mm").filter(([n])=>Number(n)<=clearance(kit[3]));
+  choose(rack,"Tyre width",[["0","Auto · "+stock.width+" mm"],...widths],
+    p=>settings.parts?.width===p.width?p.width:0,n=>({width:n}));
+  rack.append(btn("Reset parts",()=>{delete settings.parts;update();}));
+  const stats=h("dl.ag-data",{"aria-label":"Estimated gearing and rolling resistance","aria-live":"polite"});
+  const values=["At 90 rpm","Asphalt","Gravel"].map(name=>{
+    const dd=h("dd");stats.append(h("div",{},h("dt",{},name),dd));return dd;
+  });
+  const detail=h("small");
+  return {
+    controls:[rack,stats,detail],
+    update(){
+      const parts=read();
+      for(const sync of pickers)sync(parts);
+    },
+    estimate(rider){
+      const results=buildEstimate(rider,metric);
+      values.forEach((dd,i)=>dd.textContent=results[i]);
+      const speed=metric?"30 km/h":"19 mph";
+      detail.textContent=(settings.equal?"Equal equipment uses the standard road bike. ":"")+
+        "Speed range in gears 1–12. Rolling losses at "+speed+". "+
+        (settings.equal?"":("Auto pressure "+Math.round(rider.nominal)+" psi. Adjust in Rider setup."));
+    }
+  };
+}
+
 export function fittingRoom({kit,style,view,label,select,btn,update,book,settings,metric}){
+  const preview=()=>({...style,parts:bikeParts(settings.parts,kit[3])});
   const flat=h("canvas",{width:1140,height:472,"aria-hidden":"true"});
   const display=h("div.ag-display",{},flat);
   const slider=h("input",{type:"range",min:0,max:359,value:view.angle,step:1,"aria-label":"Rotate rider"});
@@ -47,7 +117,7 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book,setting
     slider.value=view.angle;
     angle.textContent=view.angle+"°";
     slider.setAttribute("aria-valuetext",view.angle+" degrees");
-    model?.update(kit,style,view.angle,view.focus);
+    model?.update(kit,preview(),view.angle,view.focus);
   };
   view.focus??="all";
   const inspect=(focus,degrees)=>{
@@ -69,7 +139,7 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book,setting
     if(disposed||model||!hero.isConnected)return;
     canvas=h("canvas",{width:920,height:510,role:"img","aria-label":"Your rider and bike"});
     display.append(canvas);
-    try{model=garageView(canvas,kit,style,view.angle,view.focus);}catch{model=null;}
+    try{model=garageView(canvas,kit,preview(),view.angle,view.focus);}catch{model=null;}
     if(!model){reset();return;}
     canvas.onpointerdown=e=>{
       if(!e.isPrimary)return;
@@ -118,6 +188,7 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book,setting
     ["finish","Finish",["Gloss","Satin","Matte"]],["geometry","Reach",["Balanced","Compact","Long"]],
     ["bars","Bar width",["40 cm","36 cm","44 cm"]],["saddle","Saddle height",["Neutral","−2 cm","+2 cm"]]
   ]);
+  const build=components({chassis,kit,settings,label,select,btn,update,metric});
   const fitNote=h("small",{role:"status"});
   const suggest=btn("Match rider setup",()=>{
     const look=suggestLook(settings);
@@ -143,6 +214,7 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book,setting
   const controls=[
     section("chassis","ride","Bike fit & paint",chassis,
       h("div.al-rack",{},swatch("framePaint","Frame paint"),btn("Reset paint",()=>{delete style.framePaint;update();}))),
+    section("drivetrain","ride","Drivetrain & tyres",...build.controls),
     section("custom","person","Rider & custom colours",palette,traits,
       h("small",{},"Riders see your appearance and race number. Measurements stay private."),suggest,fitNote)
   ];
@@ -158,8 +230,10 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book,setting
       values[1].textContent=Math.round(rider.psi)+" psi";
       // Still air at standard sea level. Rolling resistance is separate.
       values[2].textContent=Math.round(.5*1.225*rider.cda*speed**3)+" W";
+      build.estimate(rider);
     },
     update(){
+      build.update();
       paintKit(flat,kit,kitColour,style);
       inputs.primary.value=style.primary||paint(kit[0]);
       inputs.secondary.value=style.secondary||(kit[0]===6?"#49e4d1":"#122136");
@@ -176,14 +250,15 @@ export function locker({data,kit,style,settings,store,wear,btn,notice}){
   const render=()=>list.replaceChildren(...data.slots.map((slot,i)=>{
     const row=h("div",{},h("span",{},String(i+1).padStart(2,"0")),h("strong",{},slot?bikes[slot.kit[3]].name:"Empty"));
     if(slot){
-      if(slot.psi)row.lastChild.append(h("small",{},slot.psi+" psi"));
+      const specs=[slot.parts?.ring&&slot.parts.ring+" T",slot.parts?.width&&slot.parts.width+" mm",slot.psi&&slot.psi+" psi"];
+      if(specs.some(Boolean))row.lastChild.append(h("small",{},specs.filter(Boolean).join(" · ")));
       const chip=h("i",{"aria-hidden":"true"});
       chip.style.background=slot.style.primary||kitColour(slot.kit[0]);row.firstChild.prepend(chip);
       const load=btn("Wear",()=>wear(slot));load.setAttribute("aria-label","Wear kit "+(i+1));
       row.append(load);
     }
     const save=btn(slot?"Replace":"Save",async()=>{
-      const next=data.slots.slice();next[i]={kit:kit.slice(),style:visibleStyle(style),psi:settings.psi||0};
+      const next=data.slots.slice();next[i]=slotData({kit,style,psi:settings.psi,parts:settings.parts});
       if(await store(next)){
         data.slots=next;render();notice.textContent="Kit "+(i+1)+" saved";
       }
@@ -194,5 +269,5 @@ export function locker({data,kit,style,settings,store,wear,btn,notice}){
   }));
   render();
   return h("details.ag-tailor",{},h("summary",{},icon("bookmark",16),"Saved kits"),list,
-    h("small",{},"Saves your look, bike and virtual tyre pressure."));
+    h("small",{},"Saves your look, bike, components and virtual tyre pressure on this device."));
 }

@@ -2,7 +2,7 @@
 // separate position so exploring a climb can never move a recorded ride.
 import {h,icon,svg} from "./ui.js";
 import {spawn,at,travel,roads,TAU,clamp,smooth,crankRPM,roadViewGap,roadSurface,traffic,crowds,portal,cascades,village,IMPORTED} from "./alpine-course.js";
-import {cover} from "./alpine-land.js";
+import {cover,biomeAt,earthTown,railwayNear} from "./alpine-land.js";
 
 export function survey(name,dir,length,steps=360){
   const position=spawn(name,dir);
@@ -266,7 +266,12 @@ export function roadAcoustics(st){
   const {edge,s}=st,p=roads[edge]?at(st):null;
   const wood=p?cover(p.x,p.z,p.y)[0]:0;
   const shelter=clamp(Math.max(.46*wood,st.conditions?.shelter||0));
-  const bridge=(edge===1||edge===7||edge===21)?smooth((22-Math.abs(s-310))/18):0;
+  const rail=railwayNear(roads[edge],s);
+  const bridge=rail?smooth((22-Math.abs(s-rail))/18):0;
+  const area=p&&biomeAt(p.x,p.z,roads[edge]);
+  const town=p&&earthTown(roads[edge],p);
+  const storm=st.conditions;
+  const bank=p&&storm?.west!=null?clamp(p.fx*storm.south-p.fz*storm.west,-1,1):0;
   const tunnel=portal(edge,s),enclosed=edge>IMPORTED;
   // The weather already reduced the wind velocity. Dampen the noisy
   // rush in the lee of a ridge without changing its speed or pitch.
@@ -277,7 +282,7 @@ export function roadAcoustics(st){
   const early=Math.max(.22*rock,.46*bridge,(enclosed?.9:.71)*tunnel);
   const late=Math.max(.06*rock,.04*bridge,(enclosed?1:.28)*tunnel);
   const bias=clamp((st.lane||0)/3.2,-1,1)*tunnel;
-  return {altitude:p?.y??0,bend:p?.bend??0,tunnel,wind,early,late,bias};
+  return {altitude:p?.y??0,bend:p?.bend??0,tunnel,wind,early,late,bias,rail,bank,area,town};
 }
 
 const engagement=r=>[1,1.5,2,1.25][r.outfit?.[5]]??1;
@@ -362,9 +367,9 @@ export function wheelMix(st,others=[]){
 
 // Each layer has gain, playback rate and (for directional sounds) stereo pan.
 // Road recordings are synthesised at 10 m/s, the chain at 90 rpm.
-export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000,space=roadAcoustics(st),field=wheelMix(st,others)){
+export function rideMix(st,{cad,pwr,spd},others=[],clock=Date.now()/1000,space=roadAcoustics(st),field=wheelMix(st,others)){
   const speed=clamp(st.speed,0,45),rolling=clamp(speed/2);
-  const rpm=crankRPM(speed,cad,(pwr??spd??0)>0);
+  const rpm=crankRPM(speed,cad,(pwr??spd??0)>0,st.virtualGear,st.parts);
   const turning=clamp(rpm/25),load=clamp((pwr||0)/650);
   const road=roadSurface(st),wet=st.conditions?.snow?0:clamp(st.conditions?.damp??st.conditions?.wet??0);
   const side=st.crosswind||0;
@@ -381,12 +386,21 @@ export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000,
   const effort=clamp(st.breath??exertion);
   const {edge,s,dir}=st,{altitude,tunnel}=space;
   const car=traffic(st,clock,others),gap=car?.gap||0;
-  const coast=edge===29||edge===28||edge===16||edge===21;
-  const woods=edge===27||edge===11||edge===3||edge===18||edge===19;
-  const villageHere=village(edge,s);
+  const coast=edge===29||edge===28||edge===16||edge===21||space.area==="coast"&&altitude<45;
+  const woods=edge===27||edge===11||edge===3||edge===18||edge===19||space.area==="forest";
+  const villageHere=space.town||village(edge,s);
   const distance=coast&&edge===29?Math.abs(s-9840):0;
   const daylight=(st.light??st.scene?.light)==="night"?0:1;
   const open=rolling*(1-tunnel),quiet=open*(1-.86*wet)*daylight;
+  // Match the train in the vertex shader, including its 20 second circuit.
+  // Pan in the cyclist's frame, shift pitch by relative radial speed and
+  // fade inside the two covered portals before the train wraps around.
+  const along=(s-space.rail)*dir;
+  const across=((clock%20+30)%20-10)*13.2;
+  const range=space.rail?Math.hypot(along,across,11):Infinity;
+  const closing=space.rail?-(speed*along+13.2*across)/range:0;
+  const viaduct=smooth((112-Math.abs(across))/32)*smooth((135-range)/44);
+  const rollBy=open*.34*viaduct/(1+(range/30)**2);
   let falls=0;
   for(const site of cascades(edge))falls=Math.max(falls,smooth(1-Math.abs(site-s)/106));
   return {
@@ -396,7 +410,8 @@ export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000,
     falls:[open*.42*falls,.99,.68*dir],
     fans:[open*(crowds(edge,s)?.34:villageHere?.135:0),1,.12*dir],
     traffic:[car?rolling*.38*car.fade/(1+(gap/13)**2):0,1+Math.tanh(gap/6)*((speed+12)/343),-.68],
-    thunder:[st.conditions?.thunder&&!st.conditions.snow?open*.38:0,.94],
+    rail:[rollBy,343/(343-closing),.91*dir*across/range],
+    thunder:[st.conditions?.thunder&&!st.conditions.snow?open*.38:0,.94,.7*(space.bank||0)],
     cobbles:[road==="Cobbles"?contact*.39:0,wheels],
     wind:[rolling*space.wind*.72*rush**1.4,.73+.51*rush,.55*yaw],
     tyre:[contact*(road==="Asphalt"?.34:.21)*(1-.6*snow),.62+.38*wheels],
@@ -514,6 +529,15 @@ async function textures(){
     traffic:await loop(1.5,x=>{
       wash(x,81,1340,.086);
       for(let i=0;i<x.length;i++)x[i]+=.17*Math.sin(i*TAU*118/hz)+.071*Math.sin(i*TAU*236/hz);
+    }),
+    rail:await loop(2,x=>{
+      // Two bogies per car over a rail joint, low motor and flange tones.
+      wash(x,54,730,.08);
+      for(const t of [0,.18,.79,.97,1.06,1.24,1.76,1.94]){
+        tap(x,t,147,.044,.17);
+        tap(x,t+.016,850,.026,.058);
+      }
+      for(let i=0;i<x.length;i++)x[i]+=.082*Math.sin(i*TAU*82/hz)+.033*Math.sin(i*TAU*375/hz);
     }),
     thunder:await loop(13,x=>{
       wash(x,34,134,.84);
@@ -666,8 +690,8 @@ export function rideMixer(ctx,{shift,...loops},options={}){
   }
   for(const [key,buffer] of Object.entries(loops)){
     const {level,tune}=loop(buffer,key==="bunch"?1.37:0);
-    if(["tyre","chain","hub","freewheels","bunch","pass","traffic","brake","cobbles","gravel","scrub","timber"].includes(key))level.connect(reflections);
-    const pan=["wind","freewheels","bunch","pass","rain","birds","gulls","surf","traffic","fans","falls","scrub"].includes(key)&&panner();
+    if(["tyre","chain","hub","freewheels","bunch","pass","traffic","rail","brake","cobbles","gravel","scrub","timber"].includes(key))level.connect(reflections);
+    const pan=["wind","freewheels","bunch","pass","rain","rail","thunder","birds","gulls","surf","traffic","fans","falls","scrub"].includes(key)&&panner();
     if(pan){level.connect(pan);pan.connect(output);}
     else level.connect(output);
     layers[key]={tune,pan};

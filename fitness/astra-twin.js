@@ -70,7 +70,7 @@ function picker(label,options,value,choose){
   return h("label.rr-field",{},h("span",{text:label}),select);
 }
 export function tyreSetup(settings,update){
-  const field=picker("Virtual tyre pressure",[["0","Auto · rider & bike"],...pressures.map(n=>[String(n),n+" psi"])],
+  const field=picker("Virtual tyre pressure",[["0","Auto · load & width"],...pressures.map(n=>[String(n),n+" psi"])],
     String(settings.equal?0:settings.psi||0),value=>{settings.psi=Number(value);update()});
   field.lastChild.disabled=!!settings.equal;
   return field;
@@ -101,7 +101,7 @@ export function spawnTwin(state,rider,forms,settings){
   const {edge,name,s,dir,pick,speed,surface}=state;
   return {edge,name,s,dir,pick,speed,surface,id:"twin",kit,label:profile.count?"Your twin":profile.label,
     outfit:[kit,...(state.outfit||[]).slice(1)],angle:1.8,metres:state.metres||0,ascent:0,lane:(state.lane??1.41)<0?1:-1,
-    form:profile,body:{...rider,cp:profile.cp,capacity:profile.capacity},rideAlong:settings.twinPace==="ride",
+    form:profile,parts:rider.parts,body:{...rider,cp:profile.cp,capacity:profile.capacity},rideAlong:settings.twinPace==="ride",
     seconds:state.seconds||0,cadence:0,effort:0};
 }
 

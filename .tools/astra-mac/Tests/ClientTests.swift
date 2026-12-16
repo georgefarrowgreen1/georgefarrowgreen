@@ -7,16 +7,48 @@ import simd
 
 @main struct ClientTests {
   @MainActor static func main() async throws {
-    precondition(RideDestination.allCases.map { $0.rawValue } == ["ride","explore","race","clubhouse","garage","progress"])
+    precondition(RideDestination.allCases.map { $0.rawValue } == ["ride","explore","race","clubhouse","garage","progress","crossing"])
     precondition(RideDestination.allCases.filter { !$0.available(online:false) } == [.clubhouse])
+    precondition(MetalRide.refreshRate(144,visible:true) == 120)
+    precondition(MetalRide.refreshRate(50,visible:true) == 50)
+    precondition(MetalRide.refreshRate(0,visible:true) == 60)
+    precondition(MetalRide.refreshRate(120,visible:false) == 0)
+    precondition(Host.fitsEarthLibrary(6*1024*1024))
+    precondition(Host.fitsEarthLibrary(40*1024*1024))
+    precondition(!Host.fitsEarthLibrary(40*1024*1024+1))
     precondition(RidePassport(["rides":5,"peaks":2,"distance":10,"imperial":true])?.distance == 10)
     precondition(RidePassport(["rides":5,"peaks":2,"distance":-1,"imperial":true]) == nil)
+    precondition(RidePassport.Crossing([1,8,15])?.detail == "Stage 2 of 8 · 15% complete")
+    precondition(RidePassport.Crossing([8,8,100])?.complete == 8)
+    precondition(RidePassport.Crossing([9,8,65]) == nil)
+    precondition(RidePassport.Crossing([8,8,1]) == nil)
     let rider: [Double] = [1.4,0,0,0,0,1.4,2.3,0,0,0,0,2,3]
     var samples: [Double] = []
     for i in -2...64 { samples.append(contentsOf:[0,0,Double(-4*i),0]) }
     var mock: [String:Any] = ["road":samples,"actors":[rider],"light":[0.7,0.9,1.0,1.0,0.91,0.76],"metres":6,"wet":0.32]
     guard let chase = ChasePacket(mock) else { fatalError("Valid ride rejected") }
     precondition(chase.road.count == 268)
+    precondition(chase.ridge == nil && chase.turn == 0 && chase.air.count == 10)
+    precondition(chase.flex == [SIMD2<Float>(0.17,0)])
+    mock["air"] = [0.2,0.3,0.4,-0.2,0.5,1.22,0.1,0.7,0.2,0.1]
+    mock["flex"] = [172.5,-0.72]
+    mock["turn"] = Double.pi
+    mock["ridge"] = Array(0..<64)
+    guard let panorama = ChasePacket(mock) else { fatalError("New chase data rejected") }
+    precondition(panorama.ridge?.last == 63 && panorama.flex[0] == SIMD2<Float>(0.1725,-0.72))
+    let malformed: [(String, Any)] = [
+      ("air", [0,0,0,0,0,0,1,1,1,1.1]), ("air", [0,1,0]), ("air", Array(repeating:true,count:10)),
+      ("turn", 3.3), ("turn", true), ("turn", Double.nan),
+      ("flex", [180,1.01]), ("flex", [201,0]), ("flex", [160,0,172,0]),
+      ("ridge", Array(0..<65)), ("ridge", Array(repeating:0.5,count:64)),
+      ("ridge", Array(repeating:256,count:64)), ("ridge", Array(repeating:false,count:64))
+    ]
+    for (field, value) in malformed {
+      var bad = mock
+      bad[field] = value
+      precondition(ChasePacket(bad) == nil)
+    }
+    for field in ["air","flex","turn","ridge"] { mock[field] = nil }
     precondition(chase.gaze == [SIMD2<Float>.zero])
     mock["gaze"] = [0.33,0.075]
     guard let turning = ChasePacket(mock) else { fatalError("Head angles rejected") }
@@ -209,6 +241,17 @@ import simd
       // The geometry and projection are testable even on a virtual Mac
       // without a Metal device. No real ride or sensor is involved.
       let preview = ChaseScene()
+      preview.draw(panorama)
+      let root = preview.scene.rootNode
+      let sky = root.childNode(withName:"Astra skyline",recursively:false)
+      let road = root.childNode(withName:"Astra road",recursively:false)
+      guard let mesh = road?.geometry else { fatalError("Missing road") }
+      precondition(mesh.sources(for:.texcoord).first?.vectorCount == mesh.sources(for:.vertex).first?.vectorCount)
+      precondition(sky?.morpher?.targets.first?.materials.count == 3)
+      preview.draw(panorama)
+      precondition(road?.geometry === mesh)
+      preview.resetSkyline()
+      precondition(sky?.morpher == nil)
       preview.draw(chase)
       preview.draw(lagoon)
       let deep = preview.scene.rootNode.childNode(withName:"Astra deep rim",recursively:true)

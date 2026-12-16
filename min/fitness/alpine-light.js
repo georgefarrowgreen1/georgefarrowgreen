@@ -14,7 +14,7 @@ void main(){
   vec3 q=sunView*(p-anchor);
   if(leaf==1)q.x+=n.x/64.;
   if(kind==29 || kind==30 || kind==32 || kind==5 || kind==9 || kind==13 || kind==16 || kind==20 ||
-    kind==39 || kind==25 || kind==26 || (kind>=48 && kind<=51))q.z=2.;
+    kind==39 || kind==25 || kind==26 || kind==62 || kind==65 || (kind>=48 && kind<=51))q.z=2.;
   gl_Position=vec4(q,1.);
 }`,depthFragment=`#version 300 es
 precision highp float;
@@ -39,7 +39,10 @@ uniform vec4 tyrePlane[${3*contactLimit}];
 uniform vec4 cockpit;
 uniform vec3 hairColor;
 uniform vec2 groom;
-uniform float sprocket;
+uniform vec4 bikeSet; // crank & ring scales, tyre radius delta, frame size delta
+uniform vec4 chain[8]; // four signed pitch circles and their tangency arcs
+uniform float cogs[12];
+uniform vec2 brakes;
 uniform vec3 eye,forward,right,up,light;
 uniform vec3 origin,jersey,complexion,helmet,shoe,paint,roadNormal;
 uniform vec3 fit,shades,drive;
@@ -127,72 +130,141 @@ void main(){
         if(rgb.r==-1.&&rgb.g>0.||rgb.r==-3.){
           pos.x*=1.+fit.y*(1.-smoothstep(-.08,.014,p.y));
           pos.y*=groom.y==2.?.91:groom.y==1.?1.043:1.;
+          // Open the jaw on exertion. Both lip edges, chin and beard
+          // travel together, leaving the nose and eyewear undisturbed.
+          float jaw=fit.x*(.0036-.0014*flutter.z)*smoothstep(.02,.08,p.z);
+          pos.y-=jaw*(1.-smoothstep(-.061,-.054,p.y));
         }
         if(st.y==2.)pos.x+=.012*flutter.x*sin(time*5.7)*smoothstep(.01,.13,-p.y);
       }
       bool leg=joint>=5&&joint<=6 || joint>=11&&joint<=12;
       if(leg){
-        float power=joint<8?-drive.x:drive.x;
-        pos.xz*=1.+.021*fit.x*power*sin(clamp(-p.y*10.,0.,3.14159));
+        // Pressure moves from the quadriceps to plantar flexion as the
+        // crank passes horizontal. Leave the tendon and the cuffs still.
+        bool upper=joint==5||joint==11;
+        float side=joint<8?-1.:1.;
+        float power=max(0.,side*(upper?drive.x:.46*drive.x+.89*drive.y));
+        float recruitment=smoothstep(.02,.082,-p.y)*(1.-smoothstep(.125,upper?.209:.176,-p.y));
+        float strain=fit.x*power*recruitment;
+        pos.z+=strain*(upper?.0017:-.0013);
+        pos.x*=1.+.011*strain;
       }
       if(joint==10)pos.x-=shifting*.009*smoothstep(.01,.035,p.z);
       if((joint==4||joint==10)&&st.y!=0.){
         float release=max(0.,joint==4?-flutter.y:flutter.y);
         pos.xy=mix(pos.xy,st.yz,release);
+        // Uncurl the index and middle fingers to cover the blade. The
+        // thumb and remaining fingers stay curled around the bar.
+        if(brakes.x>0.&&p.z>-.003){
+          float reach=smoothstep(.014,.084,abs(st.y));
+          float cover=smoothstep(-.003,.006,p.z)*brakes.x*(1.-release);
+          pos.z+=cover*reach*(.033+.013*brakes.y);
+          pos.y+=cover*reach*(.043*brakes.y-.008);
+        }
       }
       if(rgb.r==-1.&&rgb.g==0.&&rgb.b==0.){
         // Keep hems anchored. Wind ripples travel down the back, losing
         // amplitude as the jersey stretches on the inhale and in rain.
-        float slack=joint==0?smoothstep(.17,.26,p.y)*(1.-smoothstep(.44,.54,p.y)):.37;
+        float slack=joint==0?smoothstep(.17,.26,p.y)*(1.-smoothstep(.44,.54,p.y)):
+          .37*smoothstep(-.16,-.095,p.y)*(1.-smoothstep(-.082,.03,p.y));
         float ripple=sin(pos.x*87.+pos.y*51.+time*17.+drive.x)+.46*sin(pos.z*102.-time*24.);
-        pos+=N*(flutter.x*.002*slack*ripple*(1.-.41*flutter.z)*(1.-.62*weather.x));
+        float cloth=slack*(1.-.41*flutter.z)*(1.-.62*weather.x);
+        pos+=N*(flutter.x*.00175*cloth*ripple);
+        if(joint==0){
+          // A shallow diagonal tension line on the weight-bearing side.
+          float fold=p.y-.255-.47*abs(p.x)+.008*drive.x*p.x;
+          float wrinkle=(1.-smoothstep(.0,.033,abs(fold)))*cloth*smoothstep(.04,.12,abs(p.x));
+          pos+=N*wrinkle*.0021;
+          N.y+=wrinkle*clamp(fold*123.,-.14,.14);
+        }
       }
       mat4 b=bones[joint];
       pos=(b*vec4(pos,1.)).xyz;
-      mat3 orientation=mat3(b);
-      vec3 squares=vec3(dot(b[0].xyz,b[0].xyz),dot(b[1].xyz,b[1].xyz),dot(b[2].xyz,b[2].xyz));
-      N=orientation*(N/max(squares,vec3(.001)));
-      // Both halves of a flexed joint use the same rounded lighting
-      // normal at their overlap. The bone pivots stay exact for IK.
-      bool arm=joint==2||joint==3||joint==8||joint==9;
-      if((leg||arm)&&rgb.r==-1.&&rgb.g>0.){
-        int lower=(joint<8?3:9)+(leg?3:0);
-        vec3 q=pos-bones[lower][3].xyz;
-        float dist=length(q);
-        if(dist<.114){
-          vec3 a=normalize(bones[lower-1][1].xyz),b=-normalize(bones[lower][1].xyz);
-          vec3 u=q-a*max(0.,dot(a,q)),v=q-b*max(0.,dot(b,q));
-          vec3 bend=mix(u,v,smoothstep(-.03,.03,length(u)-length(v)));
-          float blend=1.-smoothstep(leg?.062:.049,leg?.114:.09,dist);
-          N=mix(N,bend*inversesqrt(max(dot(bend,bend),.00001)),blend);
+      if(castShadow==0){
+        mat3 orientation=mat3(b);
+        vec3 squares=vec3(dot(b[0].xyz,b[0].xyz),dot(b[1].xyz,b[1].xyz),dot(b[2].xyz,b[2].xyz));
+        N=orientation*(N/max(squares,vec3(.001)));
+        // Both halves of a flexed joint use the same rounded lighting
+        // normal at their overlap. The bone pivots stay exact for IK.
+        bool arm=joint==2||joint==3||joint==8||joint==9;
+        if((joint==0||joint==2||joint==8)&&rgb.r==-1.&&rgb.g==0.&&rgb.b==0.){
+          // Blend sleeve and shoulder normals in the rider's moving
+          // clavicle frame. Do not blend across the hollow of the armpit.
+          vec3 pivot=bones[pos.x<0.?2:8][3].xyz;
+          vec3 q=pos-pivot;
+          float t=1.-smoothstep(.065,.128,length(q));
+          vec3 cap=q+bones[0][1].xyz*.036;
+          cap.x*=.79;
+          cap*=inversesqrt(max(.0001,dot(cap,cap)));
+          N=mix(N,cap,t*smoothstep(-.15,.68,dot(N,cap)));
+        }
+        if((leg||arm)&&rgb.r==-1.&&rgb.g>0.){
+          int lower=(joint<8?3:9)+(leg?3:0);
+          vec3 q=pos-bones[lower][3].xyz;
+          float dist=length(q);
+          if(dist<.114){
+            vec3 a=normalize(bones[lower-1][1].xyz),b=-normalize(bones[lower][1].xyz);
+            vec3 u=q-a*max(0.,dot(a,q)),v=q-b*max(0.,dot(b,q));
+            vec3 bend=mix(u,v,smoothstep(-.03,.03,length(u)-length(v)));
+            float blend=1.-smoothstep(leg?.062:.049,leg?.114:.09,dist);
+            N=mix(N,bend*inversesqrt(max(dot(bend,bend),.00001)),blend);
+          }
+        }
+        if((joint==0||joint==5||joint==11)&&rgb.b>.10&&rgb.r<.1&&rgb.r>0.){
+          // Smooth the junction only at the sit bones. Retain the flat
+          // panel above and each rotating leg's own normals below.
+          vec3 hip=pos-bones[0][3].xyz;
+          vec3 seat=hip-vec3(clamp(hip.x,-.051,.051),.015,.008);
+          vec3 seatNormal=seat*inversesqrt(max(.0001,dot(seat,seat)));
+          float blend=joint==0?1.-smoothstep(-.025,.07,p.y):smoothstep(-.118,-.028,p.y);
+          N=mix(N,seatNormal,blend*smoothstep(-.45,.14,dot(N,seatNormal)));
+        }
+        kind=14;
+        if(rgb.r==-1.){
+          if(rgb.g>0.){
+            kind=15;
+            tint=complexion*rgb.g*vec3(1.+rgb.b,.98-.31*rgb.b,.97-.21*rgb.b);
+            // Skin under a visor, collar, sleeve or bib hem remains in
+            // partial shade. Keep these bands in local anatomy coordinates.
+            if(joint==1){
+              tint*=.65+.35*(1.-smoothstep(-.049,-.013,p.y));
+              tint*=1.-.16*smoothstep(.042,.056,p.z)*(1.-smoothstep(-.101,-.08,p.y));
+            }else if(joint==0)tint*=.65+.24*smoothstep(.55,.595,p.y);
+            else if(joint==2||joint==8)tint*=.72+.28*smoothstep(.18,.213,-p.y);
+            else if(joint==5||joint==11)tint*=.74+.26*smoothstep(.219,.249,-p.y);
+            else if(joint==6||joint==12)tint*=1.-.18*smoothstep(.155,.18,-p.y);
+          }
+          else if(rgb.b>1.){kind=44;tint=shoe;}
+          else if(rgb.b>0.){kind=47;tint=helmet;}
+          else{kind=17;tint=jersey;uv=vec2(p.x,p.y+(joint==0?-.195:.26));}
+        }else if(rgb.r==-2.){kind=33;uv=rgb.gb;}
+        else if(rgb.r==-3.||rgb.r==-5.){
+          tint=mix(hairColor,complexion,rgb.r==-3.&&fit.z==1.?.45:.05);
+          uv=vec2(p.x+.39*p.z,p.y);
+          kind=64;
+        }
+        else if(rgb.r==-4.){kind=42;tint=shades;}
+        if(trim.a>0.&&rgb.r==1.&&rgb.b==1.&&joint!=1)tint=trim.rgb;
+        if((leg||arm)&&pos.x*N.x<0.){
+          float occluded=leg?1.-smoothstep(.025,.091,abs(pos.x)):smoothstep(.88,1.23,pos.y);
+          tint*=1.-.23*occluded;
+        }
+        if(kind==17){
+          vec3 pit=pos-(bones[0]*vec4(sign(pos.x)*.144,.41,.003,1.)).xyz;
+          float underarm=1.-smoothstep(.0006,.012,dot(pit,pit));
+          tint*=1.-.29*underarm;
         }
       }
-      if((joint==0||joint==5||joint==11)&&rgb.b>.10&&rgb.r<.1&&rgb.r>0.){
-        // Smooth the junction only at the sit bones. Retain the flat
-        // panel above and each rotating leg's own normals below.
-        vec3 hip=pos-bones[0][3].xyz;
-        vec3 seat=hip-vec3(clamp(hip.x,-.051,.051),.015,.008);
-        vec3 seatNormal=seat*inversesqrt(max(.0001,dot(seat,seat)));
-        float blend=joint==0?1.-smoothstep(-.025,.07,p.y):smoothstep(-.118,-.028,p.y);
-        N=mix(N,seatNormal,blend*smoothstep(-.45,.14,dot(N,seatNormal)));
-      }
-      kind=14;
-      if(rgb.r==-1.){
-        if(rgb.g>0.){kind=15;tint=complexion*rgb.g*vec3(1.+rgb.b,.98-.31*rgb.b,.97-.21*rgb.b);}
-        else if(rgb.b>1.){kind=44;tint=shoe;}
-        else if(rgb.b>0.){kind=47;tint=helmet;}
-        else{kind=17;tint=jersey;uv=vec2(p.x,p.y+(joint==0?-.195:.26));}
-      }else if(rgb.r==-2.){kind=33;uv=rgb.gb;}
-      else if(rgb.r==-3.||rgb.r==-5.)tint=mix(hairColor,complexion,rgb.r==-3.&&fit.z==1.?.45:.05);
-      else if(rgb.r==-4.){kind=42;tint=shades;}
-      if(trim.a>0.&&rgb.r==1.&&rgb.b==1.&&joint!=1)tint=trim.rgb;
     }else if(actor==1){
       int part=kind;
       kind=rgb.r<0.?46:rgb.r>.55&&rgb.r<.59?43:44;
       if(rgb.r<0.)tint=paint;
       if(part==35){
         mat2 crank=mat2(drive.x,drive.y,-drive.y,drive.x);
-        pos.yz=crank*(p.yz-vec2(.277,0.))+vec2(.277,0.);
+        vec2 section=p.yz-vec2(.277,0.);
+        if(st.x>0.)section.y*=bikeSet.x;
+        else section*=1.+(bikeSet.y-1.)*smoothstep(.019,.044,length(section));
+        pos.yz=crank*section+vec2(.277,0.);
         N.yz=crank*N.yz;
       }else if(part==8||part==55){
         // Place the transfers on deep carbon only. Share wheel spin,
@@ -203,15 +275,19 @@ void main(){
         if(st.y>0.&&equipment.y>0.)
           pos.yz=axle+(pos.yz-axle)*(1.-(equipment.y==2.&&st.x<0.?.94:.14)*st.y);
         if(st.y>0.&&equipment.y==3.)tint=vec3(.99,.68,.106);
-        if(equipment.x==4.&&radius>.329)pos.x*=1.+.38*smoothstep(.329,.34,radius);
+        // Grow only the inflated casing, keeping the bead on the rim.
+        if(radius>.327){
+          pos.x*=1.+bikeSet.z/.028*smoothstep(.327,.333,radius);
+          pos.yz+=(pos.yz-axle)*(bikeSet.z*smoothstep(.327,.345,radius)/radius);
+        }
         mat2 rolling=mat2(spin.x,spin.y,-spin.y,spin.x);
         pos.yz=axle+rolling*(pos.yz-axle);
         N.yz=rolling*N.yz;
         uv=vec2(radius,radius<.001?0.:atan(p.z-axle.y,p.y-axle.x));
         if(rgb.r<.03){
           kind=45;
-          pos.y=max(.0,pos.y);
-          pos.x*=1.+.12*(1.-smoothstep(.0,.016,pos.y));
+          pos.y=max(-bikeSet.z,pos.y);
+          pos.x*=1.+.12*(1.-smoothstep(.0,.016,pos.y+bikeSet.z));
         }
         if(st.x>0.){
           mat2 steering=mat2(steer.x,-steer.y,steer.y,steer.x);
@@ -221,29 +297,47 @@ void main(){
       }else if(part==36||part==37||part==38){
         if(part==37){
           kind=43;
+          int k=int(clamp(floor((p.x-.025)/.0033+.5),0.,11.));
           mat2 cassette=mat2(freehub.x,freehub.y,-freehub.y,freehub.x);
-          pos.yz=cassette*(pos.yz-vec2(.342,-.428))+vec2(.342,-.428);
+          pos.yz=cassette*(pos.yz-vec2(.342,-.428))*(cogs[k]/(34.-2.*float(k)))+vec2(.342,-.428);
           N.yz=cassette*N.yz;
+        }else if(part==36){
+          kind=36;
+          int k=int(st.x)%4;
+          vec4 arc=chain[4+k];
+          float angle=arc.x+arc.y*st.y;
+          vec2 normal=vec2(cos(angle),sin(angle));
+          pos=chain[k].xyz+vec3(p.x,normal*(chain[k].w+p.y));
+          N=vec3(n.x,n.y*normal);
+          float run=arc.z+arc.y*st.y*chain[k].w;
+          if(st.x==4.)run=chain[7].z+chain[7].y*chain[3].w+chain[7].w;
+          uv.x=run/.0127-drive.z;
         }else{
-          // The chain runs to exactly the same sprocket as the jockey wheel.
-          if(p.z<-.31){
-            pos.x+=sprocket*.0033*(1.-smoothstep(.038,.057,p.x));
-            pos.y+=sprocket*(p.y>.366?-.004:p.y<.318?.0019:0.);
-          }
-          if(part==36){
-            kind=36;
-            uv.x=sign(p.y-.277)*p.z*78.74-drive.z;
-          }
+          // Rigid cage rotation about the upper pulley, with a short
+          // articulated link to the fixed derailleur hanger.
+          vec2 axis=chain[1].yz-chain[2].yz;
+          vec2 rot=vec2(dot(axis,vec2(-.065,.066)),dot(axis,vec2(-.066,-.065)))/.008581;
+          mat2 swing=mat2(rot.x,rot.y,-rot.y,rot.x);
+          float weight=1.-smoothstep(.041,.056,p.x);
+          pos.x+=(chain[2].x-.025)*weight;
+          pos.yz=mix(p.yz,chain[2].yz+swing*(p.yz-vec2(.257,-.465)),weight);
+          N.yz=mix(N.yz,swing*N.yz,weight);
         }
       }else if(part==39){
         pos=(bones[14]*vec4(p,1.)).xyz;
         N=mat3(bones[14])*N;
       }else if(part==50||part==58){
         if(part==58){kind=58;uv=p.xz;}
-        pos.y+=cockpit.x*smoothstep(.78,.894,p.y);
+        pos.y+=mix(.006*bikeSet.w,cockpit.x,smoothstep(.78,.894,p.y));
       }else if(part==51||part==52||part==56||part==57||part==59){
         if(part==52&&equipment.x!=3.){gl_Position=vec4(0.,0.,2.,1.);return;}
         if(part!=52&&part!=59)pos.x*=cockpit.z;
+        if(part==51&&st.x<0.){
+          float angle=.17*brakes.x;
+          mat2 squeeze=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
+          pos.yz=squeeze*(p.yz-vec2(.884,.647))+vec2(.884,.647);
+          N.yz=squeeze*N.yz;
+        }
         if(part==56||part==57){
           kind=part;
           uv.x=part==57?p.z*246.+p.y*102.:st.x;
@@ -251,9 +345,10 @@ void main(){
         // The entire bar, including the drops, follows stem reach and
         // stack. Only the headset and cable ends stay on the head tube.
         if(part==59){
-          pos.y+=cockpit.w*clamp((p.y-.815)/.046,0.,1.);
+          pos.y+=mix(.006*bikeSet.w,cockpit.w,clamp((p.y-.815)/.046,0.,1.));
+          pos.z+=.003*bikeSet.w;
         }else{
-          pos.z+=cockpit.y*smoothstep(.416,.493,p.z);
+          pos.z+=mix(.003*bikeSet.w,cockpit.y,smoothstep(.416,.493,p.z));
           pos.y+=cockpit.w*max(smoothstep(.43,.49,p.z),smoothstep(.79,.86,p.y));
         }
         mat2 steering=mat2(steer.x,-steer.y,steer.y,steer.x);
@@ -262,14 +357,32 @@ void main(){
       }else if(part==53||part==54){
         if(part==54){
           if(castShadow==1){gl_Position=vec4(0.,0.,2.,1.);return;}
-          kind=46;
+          kind=46;uv.y=1.;
           tint=paint.g>.7&&paint.b>.62&&paint.r<.51?vec3(1.,.073,.52):
             dot(paint,vec3(.25,.65,.1))>.68?vec3(.035,.064,.097):vec3(.97,.99,1.);
         }
         float profile=equipment.x==3.?1.51:equipment.x==1.?1.35:equipment.x==2.?.72:equipment.x==6.?1.12:1.;
         pos.yz=st.xy+profile*(p.yz-st.xy);
       }
+      // Change stack and reach above the crown. Axles, fork and bottom
+      // bracket stay fixed. Carry the seat collar with the top tube.
+      if(part==53||part==54||part==0&&p.z<-.11){
+        float head=smoothstep(.10,.37,p.z);
+        float deck=p.y-.354*(p.z-.449);
+        float stack=mix(smoothstep(.51,.767,p.y),smoothstep(.708,.794,deck),head);
+        pos.yz+=bikeSet.w*stack*vec2(.006,.003*head);
+      }
+      if((part==53||part==60)&&bikeSet.z>0.){
+        // Widen the fork throat and the stays around bigger casings,
+        // carrying the crown and lower head tube together as one surface.
+        vec2 radial=pos.yz-vec2(.342,pos.z>0.?.582:-.428);
+        float radius=length(radial);
+        float arch=smoothstep(.26,.326,radius)*(1.-smoothstep(.351,.416,radius));
+        pos.x+=clamp(pos.x/.015,-1.,1.)*arch*bikeSet.z*.5;
+        pos.yz+=radial*(arch*bikeSet.z/max(.001,radius));
+      }
     }else kind=8;
+    if(actor==1||actor==2)pos.y+=bikeSet.z;
     if(actor==2||actor==1&&int(st.z+.5)!=8&&int(st.z+.5)!=55){
       float flex=mix(chassis.x,chassis.y,smoothstep(-.428,.582,pos.z));
       pos.y+=flex*smoothstep(.34,.83,pos.y)*(actor==2?1.-.52*smoothstep(1.,1.4,pos.y):1.);
@@ -340,6 +453,17 @@ void main(){
     // Grazing deer and sheep lift their heads near a passing rider.
     float alert=time>0.?1.-smoothstep(15.,37.,distance(eye,p)):0.;
     point.y-=uv.y*mix(.23*(.5+.5*sin(time*1.41+uv.x)),-.076,alert);
+  }
+  if(kind==62){
+    // Phase is in full turns of heading. Move 4.4 m each side of the
+    // anchor, matching the road's grade. The stride follows distance so
+    // the walker slows at each turn without marching on the spot.
+    float phase=floor((uv.x+3.14159)/6.2831853);
+    float walk=4.4*sin(.261799388*transport+phase*1.41);
+    float gait=walk*4.83;
+    float stroke=uv.y*.31*cos(gait);
+    point.xz+=vec2(cos(uv.x),sin(uv.x))*(walk+stroke);
+    point.y+=(st.z-62.)*(walk+stroke)+.023*sin(gait)*sin(gait)+.116*max(0.,uv.y*sin(gait));
   }
   if(kind==25||kind==26){
     // Exact 80 and 20 second periods divide the shared 2640 s clock.
@@ -420,7 +544,7 @@ void main(){
   vec3 d=point-eye;
   float z=dot(d,forward);
   gl_Position=vec4(dot(d,right)*lens.x,dot(d,up)*lens.y,z*1.000009-.26,z);
-}`;const cloudSpan=24576;export function driftClouds(offset,wind,seconds){const advance=(2+.85*Math.min(18,wind.speed))*seconds/cloudSpan;offset[0]=(offset[0]+wind.dx*advance)%1,offset[1]=(offset[1]+wind.dz*advance)%1}export const fragment=`#version 300 es
+}`;const cloudSpan=24576;export function driftClouds(offset,wind,seconds){const advance=(2+.85*Math.min(18,wind.speed))*seconds/cloudSpan;offset[0]=(offset[0]+wind.dx*advance)%1,offset[1]=(offset[1]+wind.dz*advance)%1}export function frontDrift(offset,utc){const sway=172*Math.sin(utc/143)+56*Math.cos(utc/71);offset[0]=(8.8*utc+.6*sway)/cloudSpan%1,offset[1]=(-6.6*utc+.8*sway)/cloudSpan%1}export const fragment=`#version 300 es
 precision highp float;
 in vec3 point,N,tint,localPos;
 in vec2 uv;
@@ -430,11 +554,11 @@ uniform mat3 sunView;
 uniform sampler2D grain,forest,ridge;
 uniform highp sampler2DShadow occlusion;
 uniform bool shadows;
-uniform float time,twilight,kitIndex,season,front,detailLevel,opacity,shelter,seaAir;
+uniform float time,twilight,kitIndex,season,front,detailLevel,opacity,shelter,seaAir,snowRise;
 uniform vec3 roadFilm;
 uniform vec2 cloudTravel;
 uniform vec4 stormBank; // upwind normal, incoming range in metres, precipitation
-uniform float finish;
+uniform vec2 finish;
 uniform vec3 flutter;
 uniform vec4 trim,headlamp;
 uniform highp int bib;
@@ -603,6 +727,17 @@ vec3 skyColour(vec3 v,float sun,vec3 haze){
     float drift=.62*noise2(vec2(col,time*.009))+.38*streak;
     float veil=(1.-smoothstep(.07,.26+.12*drift,h))*smoothstep(.05,.82,facing);
     c=mix(c,mix(haze,squall,.53),stormBank.w*veil*(.15+.58*drift));
+#ifndef SOFTWARE
+    // A sun shower can produce a primary bow only in the rain curtain
+    // opposite a low sun. The three cone angles bracket 40–42 degrees.
+    if(light.y>.025&&light.y<.67&&weather.z<.01){
+      float ca=-dot(v,light);
+      vec3 arc=vec3(.742,.754,.766)-ca;
+      vec3 bow=exp(-9000.*arc*arc);
+      float shine=(1.-twilight)*(1.-weather.x*.92)*stormBank.w*veil;
+      c+=bow*shine*(.057+.15*drift);
+    }
+#endif
   }
   vec2 star=v.xy*480.+v.z*162.;
   float spark=texture(grain,(floor(star)+.5)/512.,-5.).g;
@@ -681,7 +816,7 @@ vec3 land(inout vec3 normal,float d,out vec2 material){
   c=mix(c,vec3(.411,.396,.389),cliff);
   // Wind scours steep faces even above the snowline. Preserve blue
   // shadows and visible stone seams on the lower resolution path too.
-  float snow=smoothstep(1420.,1950.,min(point.y,2290.)+1020.*(n-.5)-3300.*(1.-normal.y));
+  float snow=smoothstep(1420.,1950.,min(point.y-snowRise,2290.)+1020.*(n-.5)-3300.*(1.-normal.y));
   c=mix(c,mix(vec3(.48,.593,.74),vec3(.835,.884,.936),smoothstep(.29,.67,n)),snow);
   return c*uv.y*(.46+.86*n+.25*b.g);
 #else
@@ -709,7 +844,11 @@ vec3 land(inout vec3 normal,float d,out vec2 material){
   grass=mix(grass,vec3(.526,.485,.274),smoothstep(535.,1220.,y));
   vec2 farm=vec2(dot(pos,vec2(.866,.5)),dot(pos,vec2(-.5,.866)));
   vec2 edge=fract(farm/vec2(132.,88.));
-  float row=(.5+.5*cos(farm.x*5.3))*(1.-smoothstep(32.,92.,d));
+  // Rotate furrows by parcel and leave a two-metre headland for turns.
+  // Suppress crop shimmer once a row projects to less than a pixel.
+  float furrow=mix(farm.x,farm.y,step(.5,cropTone))*5.3;
+  float head=min(min(edge.x,1.-edge.x)*132.,min(edge.y,1.-edge.y)*88.);
+  float row=(.5+.5*cos(furrow))*smoothstep(.7,2.6,head)*(1.-smoothstep(.9,3.,fwidth(furrow)));
   vec3 crop=mix(vec3(.196,.395,.103),vec3(.835,.657,.28),cropTone);
   crop*=.59+.4*mid.r+.14*row+.22*closeup.r;
   crop=mix(vec3(.181,.289,.099),crop,smoothstep(.011,.049,min(edge.x,edge.y)));
@@ -737,10 +876,14 @@ vec3 land(inout vec3 normal,float d,out vec2 material){
   float gully=smoothstep(.02,.32,1.-uv.y);
   vec3 stone=mix(vec3(.098,.121,.171),vec3(.658,.597,.534),smoothstep(.22,.76,fracture));
   stone*=.66+.36*smoothstep(.008,.082,crease)+.25*(closeup.r-.39);
-  stone*=1.-.31*seam;
+  // Iron-rich strata in sandy basins and dark mineral streaks below
+  // converging drainage channels. Reuse the existing geological samples.
+  stone=mix(stone,stone*vec3(1.37,.83,.59),tint.b);
+  float seep=gully*smoothstep(.18,.62,steep)*(1.-smoothstep(.31,.5,fracture));
+  stone*=1.-.31*seam-seep*(.12+.28*roadFilm.x);
   vec3 c=mix(grass,stone,cliff);
   c=mix(vec3(.71,.66,.47),c,smoothstep(1.,6.,y));
-  float line=min(y,2290.)-1490.+(broad.r-.5)*1080.+(fracture-.5)*785.-3340.*steep;
+  float line=min(y-snowRise,2290.)-1490.+(broad.r-.5)*1080.+(fracture-.5)*785.-3340.*steep;
   // Sheltered gullies and north faces keep snow below the main snowline.
   line+=310.*gully-225.*normal.z;
   float drift=smoothstep(.19,.67,.6*mid.r+.25*broad.r+.15*closeup.r);
@@ -755,7 +898,7 @@ vec3 land(inout vec3 normal,float d,out vec2 material){
     // Salt, grit and disturbed snow at the plough line. Let small aprons
     // of broken stone show through on the inside of a switchback.
     float edgeDist=uv.x+1.7*(closeup.r-.5)+.63*(turf.g-.5)+2.7*(mid.r-.5);
-    float thaw=(1.-smoothstep(4.2,7.35,edgeDist))*smoothstep(1360.,1510.,y);
+    float thaw=(1.-smoothstep(4.2,7.35,edgeDist))*smoothstep(1360.,1510.,y-snowRise);
     vec3 grit=vec3(.34,.309,.281)*(.26+.58*speckle+.91*turf.g+.25*closeup.r);
     ice=mix(ice,grit,thaw*(.28+.62*smoothstep(.29,.69,turf.g+.25*(speckle-.5))));
   }
@@ -896,7 +1039,10 @@ vec3 roadMoisture(vec3 normal,float exposure,float worn){
     float levelRoad=1.-smoothstep(.018,.062,length(normal.xz));
     float low=max(.79*worn,band(x-3.31,.23,.18));
     pool=levelRoad*low*smoothstep(.25,.72,water)*(1.-roadFilm.y)*smoothstep(.588,.71,depth);
-    film=max(film,pool);
+    // Thin rivulets run in the gutter on a gradient even where the road
+    // is too steep to hold a standing puddle.
+    float gutter=band(x-3.64,.084,.16)*(1.-levelRoad)*weather.x;
+    film=max(film,max(pool,gutter));
   }
   float wet=max(water,roadFilm.y)*(1.-shelter)*(.35+.45*film+.2*pool);
   return vec3(film*drainage,pool,wet*drainage);
@@ -942,12 +1088,14 @@ vec3 rockLight(vec3 base,vec3 n,vec3 v,float facing,float lit,vec2 material,vec3
 // and the edge of the helmet sparkling in motion.
 vec3 lacquer(vec3 base,vec3 n,vec3 v,float facing,float lit,vec3 haze){
   bool lens=kind==42,metal=kind==43 || kind==36,carbon=kind==44;
-  float rough=lens?.088:metal?.27:carbon?.33:kind==46?.14+.255*finish:.22;
+  bool frame=kind==46&&uv.y<.5;
+  bool flake=frame&&finish.y==1.,laminate=frame&&finish.y==2.;
+  float rough=lens?.088:metal?.27:carbon?.33:kind==46?(flake?.195:.14)+.255*finish.x:.22;
   float roughAA=clamp(length(fwidth(n))*.12,0.,.24);
   rough=min(.95,rough+roughAA);
   float nv=clamp(abs(dot(n,v)),.04,1.);
-  float coat=kind==46?1.-finish*.33:1.;
-  float f0=lens?.4:metal?.62:carbon?.052:.04;
+  float coat=kind==46?1.-finish.x*.33:1.;
+  float f0=lens?.4:metal?.62:carbon?.052:flake?.36:laminate?.065:.04;
   float edge=pow(1.-nv,5.);
   float fresnel=mix(f0,1.,edge);
   vec3 h=light-v;
@@ -959,7 +1107,21 @@ vec3 lacquer(vec3 base,vec3 n,vec3 v,float facing,float lit,vec3 haze){
   vec3 bounce=reflected*sqrt(fresnel)*polish;
   // Cool spectra at glancing angles on coloured mirrored lenses.
   if(lens)bounce*=mix(tint+.41,vec3(.32,1.16,1.4),edge);
-  if(carbon){
+  if(flake){
+    // Tint broad reflections, leaving the clearcoat glint neutral.
+    bounce*=mix(.24+1.04*tint,vec3(1.),edge);
+    base*=1.+.13*(1.-nv);
+  }else if(laminate){
+    // A diagonal twill with alternating tows under the lacquer. Filter
+    // before individual threads become finer than a screen sample.
+    vec2 q=localPos.yz+localPos.x*vec2(.77,-.64);
+    vec2 twill=vec2(q.x+q.y,q.x-q.y)*94.;
+    float resolve=1.-smoothstep(.14,.69,length(fwidth(twill)));
+    float warp=sin(twill.x*6.283)+sin(twill.y*6.283);
+    float fibres=mix(.73,1.27,smoothstep(-.28,.28,warp));
+    base=(vec3(.042,.051,.069)+base*.13)*mix(1.,fibres,resolve);
+    bounce*=.79+.21*resolve*warp;
+  }else if(carbon){
     vec2 tex=(localPos.xy+vec2(.53,-.71)*localPos.z)*590.;
     float detail=1.-smoothstep(.26,2.74,length(fwidth(tex)));
     base*=1.+.19*detail*sin(tex.x+tex.y)*sin(tex.x-tex.y);
@@ -1032,7 +1194,10 @@ void main(){
     c+=glow*sunlight*(.071+.13*weather.z)*pow(sun,5.)*smoothstep(.23,.85,leaf.a);
     c=mix(c,vec3(.79,.86,.92)*(.3+fill),weather.z*frost*.8);
     if(season==1.)c=mix(c,vec3(c.g*1.99,c.g*.84,c.b*.64),.55+.33*sin(point.x*.8));
-    if(season==2.)c=mix(c,vec3(.785,.857,.93)*(.27+fill),smoothstep(.23,.6,c.g)*.92);
+    if(season==2.){
+      float frostLine=smoothstep(235.,485.,point.y-snowRise);
+      c=mix(c,vec3(.785,.857,.93)*(.27+fill),frostLine*smoothstep(.23,.6,c.g)*.92);
+    }
     if(season==3.)c*=vec3(1.17,1.13,.88);
   }else if(kind==27){
     float foam=texture(grain,vec2(.15*(point.x+point.z),.026*point.y+time*.17)).r;
@@ -1053,7 +1218,10 @@ void main(){
       if(season==1.)c*=vec3(1.18,.915,.77);
       if(season==2.){
         float drift=noise2(point.xz*.014+point.y*.024);
-        float cover=smoothstep(.68,.99,n.y+.21*(drift-.5));
+        // Winter follows the simulated 360 m snow line and its regional
+        // anomaly. Do not blanket a dry harbour or desert in December.
+        float level=point.y-snowRise+124.*(drift-.5);
+        float cover=smoothstep(.68,.99,n.y+.21*(drift-.5))*smoothstep(235.,485.,level);
         c=mix(c,vec3(.748,.829,.91)*(.78+.39*drift),cover*.94);
         material=mix(material,vec2(.79,.018),cover);
       }
@@ -1100,6 +1268,17 @@ void main(){
       c*=mix(.59+.21*smoothstep(.0,.21,tile.x)+.21*smoothstep(.03,.31,tile.y),.94,lines);
     }else if(kind==11){
       c*=.92+.12*noise2(point.xz*.041+vec2(.26,.08)*point.y);
+    }else if(kind==63){
+      // Retaining blocks follow the road's grade. Filter the mortar at
+      // distance, and darken the bottom courses where runoff gathers.
+      vec2 block=uv*vec2(1.23,2.78);
+      float blur=smoothstep(.16,.94,length(fwidth(block)));
+      block.x+=.5*mod(floor(block.y),2.);
+      float chip=noise2(floor(block)*.074);
+      vec2 joint=abs(fract(block)-.5);
+      float seam=smoothstep(.437,.49,max(joint.x,joint.y));
+      c*=mix(.72+.54*chip-.29*seam,.94,blur)*(.76+.46*noise2(point.xz*.17));
+      c*=1.-(.22+.32*roadFilm.x)*(1.-smoothstep(.06,.52,uv.y));
     }else if(kind==19){
       // Project the mineral strata across the vertical faces as well as
       // the caps. Snow stays in the fractures and on the windward ledges.
@@ -1109,7 +1288,7 @@ void main(){
       float cleft=abs(fract(rock.y*.81+grainRock.r*1.71+.23*grit.r)-.5);
       c*=.41+.86*grainRock.g+.57*grit.r-.23*(1.-smoothstep(.01,.11,cleft));
       float adhesion=n.y+.76*(grainRock.r-.5)+.4*(grit.g-.5);
-      float cap=smoothstep(.46,.92,adhesion)*smoothstep(1310.,1910.,point.y+230.*(grainRock.g-.5));
+      float cap=smoothstep(.46,.92,adhesion)*smoothstep(1310.,1910.,point.y-snowRise+230.*(grainRock.g-.5));
       c=mix(c,vec3(.717,.797,.895)*(.77+.48*grit.r),cap);
       float damp=roadFilm.x*(1.-cap)*(.76-.38*grainRock.r);
       material=mineral(cap,damp,grit.r);
@@ -1296,6 +1475,12 @@ void main(){
         if((kind==8||kind==44) && tint.r>.96 && tint.g<.04)c+=vec3(.75,.062,.01);
       }
       c*=cavity();
+    }else if(kind==64){
+      float wisp=(uv.x+.14*uv.y+.003*sin(106.*uv.x+41.*uv.y))*1690.;
+      float detail=1.-smoothstep(.57,3.73,fwidth(wisp));
+      c*=.88+.19*detail*(sin(wisp)+.52*sin(.617*wisp));
+      c+=.037*glow*lit*pow(spec,11.)+.055*fill*fresnel;
+      c*=cavity();
     }else if(kind==14 || kind==15 || kind==17 || kind==33){
       float edge=lit*(.42+.76*sun);
       c+=fresnel*(.098*fill+.184*edge*glow);
@@ -1304,16 +1489,19 @@ void main(){
         c+=vec3(.153,.061,.033)*(1.-facing)*sun*lit;
         c+=glow*lit*(.029+.058*weather.x)*pow(spec,17.);
       }else{
-        c+=(kind==14?.032:.061)*glow*lit*pow(spec,9.);
+        c+=(kind==14?.028:.052)*glow*lit*pow(spec,9.);
         if(kind==17){
-          // Fine ribbing is filtered at distance, leaving broad folds
-          // under the shoulder blades and at the waist seam.
-          float fibre=localPos.x*934.+localPos.z*141.;
+          // Knit follows the pattern pieces as the rider moves. Fade
+          // yarn, then the larger folds, at their projected pixel sizes.
+          float fibre=uv.x*1160.+uv.y*94.;
           float weave=1.-smoothstep(.46,2.73,fwidth(fibre));
-          float crease=uv.y+abs(uv.x)*.31+.012*sin(29.*uv.x)+.0026*flutter.z;
-          float tension=exp(-abs(uv.y-.045)*18.)+.68*exp(-abs(uv.y-.23)*24.);
-          float fold=sin(crease*164.)+.46*sin(crease*297.+.82);
-          c*=.984+.041*weave*cos(fibre)+.071*fold*tension*(1.-.32*flutter.z)*(1.-smoothstep(.004,.014,fwidth(crease)));
+          float crease=uv.y-.32*abs(uv.x)+.013*sin(28.*uv.x+13.*uv.y)+.0026*flutter.z;
+          float tension=exp(-abs(uv.y-.042)*25.)+.76*exp(-abs(uv.y-.23)*26.);
+          tension*=.34+.66*smoothstep(.026,.11,abs(uv.x));
+          float fold=sin(crease*183.)+.63*sin(crease*339.+.82);
+          float filtered=1.-smoothstep(.003,.011,fwidth(crease));
+          c*=.987+.039*weave*cos(fibre)+.094*fold*tension*(1.-.32*flutter.z)*filtered;
+          c+=fill*.036*pow(fresnel,.62)*(.68+.32*weave*cos(fibre));
           c*=1.-weather.x*.092;
         }
       }

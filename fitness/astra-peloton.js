@@ -254,11 +254,15 @@ function moveGroup(group,seconds,weather,me,here,all,nearby){
     r.passing=a.side>0;
     const toTurn=(1-a.path%1)*club.line*.5*club.pull;
     const peel=PI*f.arc/f.half*club.line*.5*club.pull;
+    // Signal just before crossing over at the front of the through line.
+    r.elbow=a.side>0?clamp((peel+1.4-toTurn)/1.4):0;
     r.gestureSide=a.side;
     r.glance=a.side*smooth((peel+2-toTurn)/2)*smooth(toTurn/peel);
     r.fatigue=clamp(f.head.strain*(.4+.45*a.rank)+.12*(1+Math.sin(seconds*.022+r.angle)));
     r.chasing=a.rank>0&&a.lag-b.lag>.02&&next.split<f.split;
-    animate(r,seconds,at(r),rate+(a.lag-b.lag)/lookahead);
+    const pace=group.pace??1;
+    r.eta/=pace;
+    animate(r,seconds,at(r),pace*(rate+(a.lag-b.lag)/lookahead));
     if(!slot&&!close(me,here,r,400)){all.push(r);break;}
     if(close(me,here,r,265)){nearby.push(r);all.push(r);}
     else if(!slot)all.push(r);
@@ -296,12 +300,26 @@ export function createPeloton(me,density,{shared=false,time=0}={}){
       leaders.push(members[0]);
     }
   }
-  function step(seconds){
+  // Local groups can ease for a handover or respond to a real pull. Apply
+  // only the integrated pace difference so a change never moves a wheel
+  // instantaneously. A shared timetable remains entirely clock driven.
+  let last=time;
+  function step(seconds,club,pace=1){
     if(!Number.isFinite(seconds))return;
     const here=at(me);
     const weather=shared?null:me.conditions||{};
     all.length=nearby.length=0;
-    for(const group of groups)moveGroup(group,seconds,weather,me,here,all,nearby);
+    const dt=clamp(seconds-last,0,5);
+    last=seconds;
+    for(const group of groups){
+      if(!shared&&(group.pace!=null||club===group.members[0].club)){
+        const target=club===group.members[0].club?clamp(pace,.92,1.08):1;
+        const before=group.pace??1;
+        group.pace=mix(before,target,-Math.expm1(-dt/2.5));
+        group.bias=(group.bias||0)+(target-1)*dt+2.5*(before-group.pace);
+      }
+      moveGroup(group,seconds+(group.bias||0),weather,me,here,all,nearby);
+    }
   }
   step(time);
   return {all,nearby,leaders,step};
@@ -315,27 +333,41 @@ export function createRegulars(me,density,time,makeRider){
   const track=me.edge===IMPORTED?roads[IMPORTED]:null;
   const count={quiet:2,regular:5,busy:8}[density];
   const entries=[],all=[],nearby=[];
-  const limit=track?Math.min(36,Math.ceil(track.length/650)):publicRoads.length;
-  const size=track?Math.min(64,limit*count):limit*count;
+  // Continental itineraries span up to hundreds of kilometres. Keep all
+  // eight shifts available there as on the atlas. Short personal imports
+  // retain their smaller cap. Every density is a prefix of the same list.
+  const personal=track&&!track.source.continent;
+  const limit=personal?Math.min(36,Math.ceil(track.length/650)):publicRoads.length;
+  const size=personal?Math.min(64,limit*count):limit*count;
   for(let i=0;i<size;i++){
     const district=i%limit;
     const lake=!track&&district<8,wave=Math.floor(i/limit);
     // Stagger the eight shoreline routes by ability. Within a cohort
     // every rider has the same cruising profile and a distinct phase.
-    const r=makeRider(lake?district+limit*wrap(district-wave):i);
+    const slot=lake?district+limit*wrap(district-wave):i;
+    const r=makeRider(slot);
     const index=track?0:r.home<8?1:routes.findIndex(list=>list.includes(r.home));
     const dir=(track?i:wave)%2?-1:1;
     const table=timetable(index,dir,track);
     const rate=lake?[.74,.82,.89,.95,.99,1.03,1.07,1.13][wave]:clamp(Math.cbrt(r.cruise/clubs[index].watts),.7,1.28);
     const offset=wrap(lake?district/8+wave*.046:i*.61803399,1)*table.period;
     all.push(r);
-    entries.push({table,r,rate,offset});
+    entries.push({table,r,rate,offset,slot,i});
   }
   function step(seconds){
     if(!Number.isFinite(seconds))return;
     const here=at(me);
     nearby.length=0;
-    for(const {table,r,rate,offset} of entries){
+    for(const entry of entries){
+      const {table,rate,offset,slot,i}=entry;
+      // Change shifts only at the circuit depot. Derive the departure
+      // from the absolute lap so reconnects never depend on arrival time.
+      const lap=Math.floor((seconds*rate+offset)/table.period);
+      if(lap!==entry.lap){
+        entry.lap=lap;
+        entry.r=all[i]=makeRider(slot,(lap*table.period-offset)/rate);
+      }
+      const r=entry.r;
       const phase=seconds*.07+r.angle;
       const d=table.distance(seconds*rate+offset+.8*Math.sin(phase));
       const loc=table.sample(d);

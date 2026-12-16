@@ -162,8 +162,8 @@ struct Skyline: View {
 }
 
 enum RideDestination: String, CaseIterable {
-  case ride, explore, race, clubhouse, garage, progress
-  var label: String { rawValue.capitalized }
+  case ride, explore, race, clubhouse, garage, progress, crossing
+  var label: String { self == .crossing ? "Grand Crossing" : rawValue.capitalized }
   var symbol: String {
     switch self {
     case .ride: return "bicycle"
@@ -172,6 +172,7 @@ enum RideDestination: String, CaseIterable {
     case .clubhouse: return "person.3.fill"
     case .garage: return "tshirt.fill"
     case .progress: return "chart.xyaxis.line"
+    case .crossing: return "mountain.2.fill"
     }
   }
   var detail: String {
@@ -182,12 +183,29 @@ enum RideDestination: String, CaseIterable {
     case .clubhouse: return "Events & groups"
     case .garage: return "Bike, kit & fit"
     case .progress: return "Passport & records"
+    case .crossing: return "Open your next stage"
     }
   }
   func available(online: Bool) -> Bool { online || self != .clubhouse }
 }
 
 struct RidePassport {
+  struct Crossing {
+    let complete, total, percent: Int
+    var detail: String {
+      if complete == total { return "All \(total) stages complete" }
+      return "Stage \(complete + 1) of \(total) · \(percent)% complete"
+    }
+    init?(_ raw: Any?) {
+      guard let fields = raw as? [Int], fields.count == 3, (1...100).contains(fields[1]),
+            (0...fields[1]).contains(fields[0]), (0...100).contains(fields[2]),
+            (fields[0] == fields[1]) == (fields[2] == 100) else { return nil }
+      complete = fields[0]
+      total = fields[1]
+      percent = fields[2]
+    }
+  }
+  let crossing: Crossing?
   let rides, distance, peaks: Int
   let imperial: Bool
   init?(_ q: [String: Any]) {
@@ -198,6 +216,7 @@ struct RidePassport {
     self.distance = distance
     self.peaks = peaks
     self.imperial = imperial
+    crossing = Crossing(q["crossing"])
   }
 }
 
@@ -217,6 +236,7 @@ private extension RideDestination {
     case .clubhouse: return iris
     case .garage: return bloom
     case .progress: return pearl
+    case .crossing: return dawn
     }
   }
 }
@@ -394,6 +414,31 @@ struct AstraWindow: View {
       .accessibilityLabel(item.label).accessibilityHint(detail).help(detail)
   }
 
+  private var expedition: some View {
+    let item = RideDestination.crossing
+    let crossing = host.passport?.crossing
+    let detail = crossing?.detail ?? item.detail
+    return Button { host.launch(item) } label: {
+      HStack(spacing:12) {
+        SymbolWell(symbol:item.symbol,color:item.light,size:42)
+        VStack(alignment:.leading,spacing:2) {
+          Text(item.label).font(.system(size:19,weight:.bold,design:.rounded))
+          Text(detail).font(.system(size:14,weight:.medium)).opacity(0.9)
+        }.lineLimit(1).minimumScaleFactor(0.8)
+        Spacer(minLength:0)
+        if let crossing {
+          ProgressView(value:Double(crossing.percent),total:100)
+            .progressViewStyle(.linear).tint(pearl).frame(maxWidth:112).accessibilityHidden(true)
+        }
+        Image(systemName:"chevron.right").font(.system(size:15,weight:.bold))
+      }
+      .foregroundStyle(.white)
+      .padding(.leading,18).padding(.trailing,24)
+      .frame(maxWidth:.infinity,minHeight:66)
+      .astraGlass(33)
+    }.buttonStyle(SoftPress()).accessibilityLabel(item.label).accessibilityValue(detail)
+  }
+
   private func launchpad(online:Bool) -> some View {
     VStack(alignment:.leading,spacing:16) {
       VStack(alignment:.leading,spacing:10) {
@@ -415,6 +460,7 @@ struct AstraWindow: View {
         feature(.ride)
         feature(.explore)
       }
+      expedition
       HStack(spacing:0) {
         ForEach([RideDestination.race,.clubhouse,.garage,.progress],id:\.rawValue) { item in
           if item != .race { Rectangle().fill(.white.opacity(0.16)).frame(width:1,height:40) }

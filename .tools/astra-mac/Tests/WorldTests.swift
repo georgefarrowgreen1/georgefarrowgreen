@@ -13,10 +13,11 @@ import Foundation
     func store() -> WorldStore {
       WorldStore(bundled: bundled, root: cache, key: key.publicKey.rawRepresentation, host: 1, version: "1.0.0")
     }
-    func release(_ build: Int, _ signer: Curve25519.Signing.PrivateKey, _ bridge: Int = 1) throws -> Data {
+    func release(_ build: Int, _ signer: Curve25519.Signing.PrivateKey, _ bridge: Int = 1,
+                 changed: Set<String> = ["astra.js"]) throws -> Data {
       var files: [String: WorldStore.File] = [:]
       for name in WorldStore.names {
-        let bytes = name == "astra.js" ? updated : original
+        let bytes = changed.contains(name) ? updated : original
         let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         files[name] = WorldStore.File(sha256: hash, bytes: bytes.count)
       }
@@ -61,6 +62,35 @@ import Foundation
     precondition(store().running == 3)
     try original.write(to: healthy.index.deletingLastPathComponent().appendingPathComponent("astra.js"))
     precondition(store().running == 1)
-    print("PASS verified delta, wrong key, incompatible bridge, interruption, rollback and disk integrity")
+    let restart = store()
+    let envelope = try release(4, key, changed: ["astra.js","mac.css"])
+    let both = try restart.candidate(envelope)!
+    precondition(both.downloadSize == updated.count * 2)
+    var calls = 0
+    do {
+      try await restart.stage(both) { _, _ in
+        calls += 1
+        guard calls == 1 else { throw WorldStore.Fault.offline }
+        return updated
+      }
+      fatalError("Activated incomplete patch")
+    } catch WorldStore.Fault.offline {}
+    let resumed = store()
+    let remaining = try resumed.candidate(envelope)!
+    precondition(!resumed.waiting && resumed.running == 1 && remaining.downloadSize == updated.count)
+    let parts = cache.appendingPathComponent("verified-parts")
+    let cached = try FileManager.default.contentsOfDirectory(at: parts, includingPropertiesForKeys: nil)
+    precondition(cached.count == 1)
+    try Data(repeating: 0, count: updated.count).write(to: cached[0])
+    let tampered = try resumed.candidate(envelope)!
+    precondition(tampered.downloadSize == both.downloadSize)
+    try updated.write(to: cached[0])
+    try await resumed.stage(remaining) { _, _ in
+      calls += 1
+      return updated
+    }
+    precondition(calls == 3 && resumed.waiting && store().running == 4)
+    precondition(!FileManager.default.fileExists(atPath: cached[0].path))
+    print("PASS verified delta, wrong key, incompatible bridge, resumable interruption, rollback and disk integrity")
   }
 }
