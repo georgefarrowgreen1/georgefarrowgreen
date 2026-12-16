@@ -77,10 +77,21 @@
 :is(.fitness-app, .m-fitness) .t-today { container-type: inline-size; }
 @container (max-width:480px) {
   .t-today .training-selection .session.rest .training-date { margin-bottom: 8px; }
-  .t-today .training-selection .session.rest .why { margin-top: 8px; }
+  .t-today .training-selection .session.rest :is(.why,.about) { margin-top: 8px; }
   .t-today .training-selection .session.rest .next-up { margin-top: 12px; padding-block: 10px; }
+  .t-today .t-sec:has(> .week-card) > h3 { margin-block: 14px 8px; }
   .t-today .card.glass.week-card { padding-block: 14px; }
   .t-today .week-card .week-overview { padding-block: 0 6px; }
+}
+/* A short rest heading and the date share a row when there is room.
+   Longer titles, readiness rings and narrow screens keep the full width. */
+@container (min-width:340px) and (max-width:480px) {
+  .t-today .training-selection .session.rest:has(> .hero-top > .tx:only-child > h2:only-child) {
+    display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;
+    & > .hero-top {order:-1;flex:1 0 auto;max-width:100%}
+    & > .training-date {margin:0}
+    & > :is(.why,.about) {flex-basis:100%}
+  }
 }
 @container (max-width:330px) {
   .t-today .training-selection .next-up { gap: 8px; padding-inline: 12px; }
@@ -1015,8 +1026,8 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
 .fa-astra-map .fa-route-key {display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 16px 0;font-size:12px}
 .fa-route-key b {font-size:15px;margin-right:auto}
 .fa-route-key span {display:inline-flex;align-items:center;gap:5px}
-.fa-route-key span::before {content:"";width:9px;height:9px;background:#4be2b7;border-radius:50%;border:1px solid white}
-.fa-route-key span:last-child::before {background:#ff7549;border-radius:2px}
+.fa-route-key span::before {content:"";width:10px;height:10px;background:#61ffdb;border-radius:50%;border:2px solid #112e43;box-shadow:0 0 0 1px #ffffff40}
+.fa-route-key span:last-child::before {background:conic-gradient(#fff 25%,#102b3f 0 50%,#fff 0 75%,#102b3f 0)}
 .fa-astra-map svg {max-height:300px;filter:drop-shadow(0 1px 1px #121814)}
 :is(.fitness-app,.m-fitness) button.done-map.fa-astra-map {display:block;box-sizing:border-box;width:100%;margin:0 0 16px;border:none;padding:0;height:auto}
 :is(.fitness-app,.m-fitness) button.done-map.fa-astra-map svg {max-height:150px}

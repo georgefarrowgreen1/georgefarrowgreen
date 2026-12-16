@@ -327,9 +327,12 @@ export function astraActivityMap(r, open) {
   return h((open ? "button.done-map" : "div") + ".map.fa-astra-map", props,
     h("span.fa-route-key", {}, h("b", {}, "Astra route"), h("span", {}, "Start"), h("span", {}, "Finish")),
     svg(`<svg aria-hidden="true" viewBox="0 0 360 176">
-      <polyline points="${points.join(" ")}" fill="none" stroke="#ff986d" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
-      <circle cx="${x}" cy="${y}" r="${loop ? 11 : 7}" fill="#4be2b7" stroke="white" stroke-width="2"/>
-      <rect x="${endX-5}" y="${endY-5}" width="10" height="10" rx="2" fill="#ff7549" stroke="white" stroke-width="2"/>
+      <polyline points="${points.join(" ")}" fill="none" stroke="#61ffdb" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${x}" cy="${y}" r="${loop ? 12 : 7}" fill="#61ffdb" stroke="#112e43" stroke-width="2"/>
+      <g transform="translate(${endX} ${endY})">
+        <circle r="7" fill="white" stroke="#112e43" stroke-width="2"/>
+        <path fill="#102b3f" d="M0 0h6a6 6 0 0 1-6 6zM0 0h-6a6 6 0 0 1 6-6z"/>
+      </g>
     </svg>`));
 }
 

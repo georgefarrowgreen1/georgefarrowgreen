@@ -605,10 +605,14 @@ function traceRide(c,xy,paths,w,h){
     c.beginPath();c.arc(x,y,r,0,TAU);c.fillStyle=colour;c.fill();
     c.lineWidth=4;c.strokeStyle="#112e43";c.stroke();
   };
-  dot(start,"#6effdd",16);
-  dot(end,"white",14);
+  // On a closed loop the start stays visible as a ring around the finish.
+  const loop=hypot(start[0]-end[0],start[1]-end[1])<32;
+  dot(start,"#61ffdb",loop?26:16);
+  dot(end,"white",16);
   c.fillStyle="#102b3f";
-  for(const d of [-8,0])c.fillRect(end[0]+d,end[1]+d,8,8);
+  for(const a of [0,PI]){
+    c.beginPath();c.moveTo(...end);c.arc(...end,14,a,a+PI/2);c.fill();
+  }
 }
 
 export function drawMap(canvas,st,others,mode="mini",view={}) {

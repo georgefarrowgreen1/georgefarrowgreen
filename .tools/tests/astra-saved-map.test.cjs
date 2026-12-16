@@ -63,6 +63,22 @@ test("Astra outlines survive a private library reload and display without GPS or
     if(process.env.ALPINE_SHOTS) await map.screenshot({path:resolve(process.env.ALPINE_SHOTS,"saved-astra.png")});
     assert.equal(await map.locator("polyline").evaluate(node=>node.points.numberOfItems),route.length/2);
     assert.equal(await sheet.locator(".map-gl,.map-credit,.map-show").count(),0);
+    // A loop must retain its start underneath the chequered finish in both views.
+    const markers = await page.evaluate(async () => {
+      const { astraActivityMap } = await import("/fitness/activity-overview.js");
+      const { drawMap } = await import("/fitness/alpine-land.js");
+      const { spawn } = await import("/fitness/alpine-course.js");
+      const loop = astraActivityMap([5,50,95,50,5,50]);
+      const [start,finish] = loop.querySelectorAll("circle");
+      const canvas = document.createElement("canvas");
+      canvas.width = 960;
+      canvas.height = 424;
+      const paths = [[{x:0,z:0},{x:50,z:0},{x:0,z:0}]];
+      drawMap(canvas,spawn("free"),[],"review",{trail:{paths,x:0,z:0,width:100,height:1}});
+      const pixel = (x,y) => Array.from(canvas.getContext("2d").getImageData(480+x,212+y,1,1).data);
+      return [start.r.baseVal.value > finish.r.baseVal.value + 2, pixel(0,-21), pixel(4,-4), pixel(4,4)];
+    });
+    assert.deepEqual(markers,[true,[97,255,219,255],[255,255,255,255],[16,43,63,255]]);
     assert.deepEqual(errors,[]);
   } finally {
     await browser.close();
