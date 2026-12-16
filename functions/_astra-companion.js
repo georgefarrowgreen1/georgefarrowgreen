@@ -7,6 +7,30 @@ function number(n,lo,hi,integer=false){
   if(!Number.isFinite(n)||n<lo||n>hi||integer&&!Number.isInteger(n))invalid();
   return n;
 }
+// Only the current interval and a single preview, scoped to this rider.
+// Ignore unknown fields so workout names, notes and device data stay local.
+function workout(f){
+  if(!f||!["W","%"].includes(f.unit))invalid();
+  const target=n=>number(n,0,f.unit==="W"?32767:1000,true);
+  function block(s){
+    if(!s||!["warmup","work","rest","cooldown","steady","free"].includes(s.kind))invalid();
+    const b={kind:s.kind,secs:number(s.secs,1,86400,true),target:target(s.target)};
+    if(s.end!=null)b.end=target(s.end);
+    return b;
+  }
+  const cue=block(f);
+  cue.total=number(f.total,1,86400,true);
+  cue.step=number(f.step,1,cue.total,true);
+  cue.unit=f.unit;
+  cue.scale=number(f.scale,50,125,true);
+  cue.left=number(f.left,1,cue.secs,true);
+  if(f.cad!=null){
+    if(!Array.isArray(f.cad)||f.cad.length!==2)invalid();
+    cue.cad=[number(f.cad[0],1,300,true),number(f.cad[1],f.cad[0],300,true)];
+  }
+  if(cue.step<cue.total)cue.next=block(f.next);
+  return cue;
+}
 function frame(f){
   if(!f||![1,-1].includes(f.dir)||!Array.isArray(f.ahead)||f.ahead.length!==41)invalid();
   const result={
@@ -20,6 +44,7 @@ function frame(f){
   };
   for(const [key,max] of [["pwr",5000],["hr",260],["cad",300]])if(f[key]!=null)result[key]=number(f[key],0,max);
   if(result.edge!==24)result.s=number(f.s,0,61000);
+  if(f.cue!=null)result.cue=workout(f.cue);
   return JSON.stringify(result);
 }
 export async function companion(D,owner,b,now=Date.now()){
@@ -53,9 +78,15 @@ export async function companion(D,owner,b,now=Date.now()){
   }
   if(b.action==="update"){
     const seq=number(b.ack??0,0,1e8,true);
+    // A queued turn belongs to the junction shown on the phone. If the
+    // rider has already crossed or reversed, expire it without an ack.
     const row=await query(`UPDATE fs_astra_display SET updated=?3,payload=?4,
       sent=CASE WHEN seq=?5 AND command IS NOT NULL THEN NULL ELSE sent END,
-      command=CASE WHEN seq=?5 OR sent<?6 THEN NULL ELSE command END
+      command=CASE WHEN seq=?5 OR sent<?6 THEN NULL
+        WHEN json_extract(command,'$.kind')='turn' AND (
+          json_extract(?4,'$.turns')<>1 OR json_extract(?4,'$.edge')<>json_extract(command,'$.edge')
+          OR json_extract(?4,'$.dir')<>json_extract(command,'$.dir')) THEN NULL
+        ELSE command END
       WHERE owner=?1 AND id=?2 RETURNING command,seq`,
       b.id,now,frame(b.data),seq,now-5000).first();
     if(!row)return {closed:true};

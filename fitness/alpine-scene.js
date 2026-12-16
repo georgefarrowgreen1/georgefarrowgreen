@@ -1,6 +1,6 @@
 // Astra renderer. WebGL 2, self-contained geometry and materials.
 // Terrain, lanes, buildings, wheels and animated cyclists share metre coordinates.
-import {installCourse,IMPORTED,roadSurface,at,travel,roads,shore,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
+import {installCourse,IMPORTED,roadSurface,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
 
 import {terrain,cover,noise,parcel} from "./alpine-land.js";
 
@@ -532,8 +532,10 @@ function bicycle(m) {
 function athlete(m,angle,stand){
   m.pose=true;
   const sway=sin(angle)*(.018-.058*stand);
-  const bob=.006*cos(angle*2)+stand*(.052+.013*cos(angle*2));
-  const reach=stand*.099;
+  // Raise the pelvis above the saddle nose, forward over the cranks.
+  // The heel lifts on the downstroke to leave some bend in the knee.
+  const bob=.006*cos(angle*2)+stand*(.084+.009*cos(angle*2));
+  const reach=stand*.142;
   const shorts=[.065,.076,.117],piping=[.142,.155,.192];
   // Cross sections follow the spine, tapering at the waist and neck.
   function body(v,r,t) {
@@ -598,7 +600,7 @@ function athlete(m,angle,stand){
     const hip=[sway+d*.089,1.011+bob,-.164+reach];
     const pedal=[d*.103,.277-.172*d*sin(angle),.172*d*cos(angle)];
     const down=d*sin(angle);
-    const ankle=add(pedal,[0,.08-.008*down+.027*stand*max(0,down),-.078]);
+    const ankle=add(pedal,[0,.08-.008*down+.04*stand*max(0,down),-.078]);
     // Two equal-length links from hip to ankle, bent in the sagittal plane.
     const [,dy,dz]=sub(ankle,hip),l=hypot(dy,dz);
     const out=sqrt(max(0,.444**2-.25*l*l))/l;
@@ -641,6 +643,29 @@ export function framePacer(fps){
   };
 }
 
+// Measure animation callbacks before either the frame cap or the render worker
+// can skip them. A cap above the refresh rate cannot create more frames.
+export function displayBudget(fps=0){
+  const limit=fps>0?1000/fps:0,intervals=new Float64Array(16);
+  let previous,count=0,display=1000/60;
+  return now=>{
+    const elapsed=now-previous;
+    previous=now;
+    if(elapsed>=250||elapsed<0){
+      count=0;display=1000/60;
+    }else if(elapsed>=3&&elapsed<40){
+      intervals[count++]=elapsed;
+      if(count===intervals.length){
+        // Ignore isolated short callbacks and occasional dropped frames.
+        // Keep the 60 Hz baseline when the main thread itself is overloaded.
+        display=clamp(intervals.sort()[3],1000/240,1000/60);
+        count=0;
+      }
+    }
+    return max(limit,display);
+  };
+}
+
 // Use the display interval to detect sustained misses. A lower pixel count
 // also cuts the distance at which we draw individual spokes and rider shadows.
 export function frameQuality(economy=false){
@@ -663,8 +688,24 @@ export function frameQuality(economy=false){
   }};
 }
 
-// Third-person chase rig. The eye stays behind the bike even on switchbacks.
-// Ease the lens and sight line into the bend, never the actual ride position.
+const riderLine=r=>r.pose?.line??r.lane??1.41;
+
+// Turn within the road plane before leaning, so both wheels stay on the
+// gradient. The shadow pass uses exactly the same frame as the lit rider.
+export function bikeFrame({fx,fz,grade,bend},pose,speed){
+  const {angle,stand,rpm,yaw=0,bank=0,curvature=0}=pose;
+  const rock=(.012+.067*stand)*sin(angle)*smooth(rpm/40);
+  const tilt=clamp((pose.lean??Math.atan(bend*speed*speed/9.81))+bank,-.51,.51)+rock;
+  const forward=unit([fx,grade,fz]),side=unit([-fz,0,fx]),normal=cross(side,forward);
+  const along=yaw?add(mul(forward,cos(yaw)),mul(side,sin(yaw))):forward;
+  const right=yaw?add(mul(side,cos(yaw)),mul(forward,-sin(yaw))):side;
+  const roll=add(mul(right,cos(tilt)),mul(normal,-sin(tilt)));
+  const up=add(mul(normal,cos(tilt)),mul(right,sin(tilt)));
+  return {basis:[...roll,...up,...along],normal,steer:Math.atan(1.01*(bend+curvature))};
+}
+
+// Third-person chase rig. Follow the rider's line without swinging the
+// camera with the handlebars, even on switchbacks.
 export function cameraPose(st,p,was,dt,portrait,reduced) {
   const lookahead=clamp(6+st.speed*.44,7,15);
   const look=at(travel({...st},lookahead));
@@ -698,10 +739,10 @@ export function cameraPose(st,p,was,dt,portrait,reduced) {
   if(st.camera==="roadside"){
     const until=22-((st.dir*st.s%19+19)%19);
     const next=at(travel({...st},until)),eye=pointAt(next,1.3,4.1);
-    const target=pointAt(p,1.15,st.lane??1.41),forward=unit(sub(target,eye)),right=unit(cross(forward,UP));
+    const target=pointAt(p,1.15,riderLine(st)),forward=unit(sub(target,eye)),right=unit(cross(forward,UP));
     return {eye,forward,right,up:cross(right,forward),fy:1.83,rig};
   }
-  const eye=add(pointAt(p,.1,(st.lane??1.41)-offset),[-p.fx*rear,high-p.grade*rear+vibration,-p.fz*rear]);
+  const eye=add(pointAt(p,.1,riderLine(st)-offset),[-p.fx*rear,high-p.grade*rear+vibration,-p.fz*rear]);
   const pan=offset/(rear+1.07);
   const forward=unit([dx-p.fz*pan,tilt,dz+p.fx*pan]);
   const level=unit(cross(forward,UP)),vertical=cross(level,forward);
@@ -795,7 +836,7 @@ function renderer(canvas,atlasBytes){
   };
   // One bike and a small set of shared poses. The GPU interpolates the
   // joints and applies each rider's kit, steering, lean and road pitch.
-  const controls=Object.fromEntries(["opacity","season","front","detailLevel","origin","jersey","shoe","paint","equipment","weather","kitIndex","complexion","helmet","roadNormal","basis","phase","tuck","action","shifting","flutter","spin","steer","actor","castShadow"]
+  const controls=Object.fromEntries(["opacity","season","front","detailLevel","origin","jersey","shoe","paint","equipment","weather","downwind","kitIndex","complexion","helmet","roadNormal","basis","phase","tuck","action","shifting","flutter","spin","steer","actor","castShadow"]
     .map(name=>[name,uniform(name)]));
   const count=16;
   const models=[false,true].map(low=>{
@@ -815,20 +856,14 @@ function renderer(canvas,atlasBytes){
     return {bike,poses,pose};
   });
   function actor({r,p,lane,kit,tuck,depth,fine},time,detail){
-    const {fx,fz,grade,bend}=p;
     const {bike,pose}=models[Number(detail===0||depth>0&&!fine)];
-    const {angle,stand,spin,rpm}=r.pose;
-    const rock=(.012+.067*stand)*sin(angle)*smooth(rpm/40);
-    const tilt=clamp(r.pose.lean??Math.atan(bend*r.speed*r.speed/9.81),-.51,.51)+rock;
-    const along=unit([fx,grade,fz]),side=unit([-fz,0,fx]),normal=cross(side,along);
-    const roll=add(mul(side,cos(tilt)),mul(normal,-sin(tilt)));
-    const up=add(mul(normal,cos(tilt)),mul(side,sin(tilt)));
+    const {angle,stand,spin}=r.pose;
+    const {basis,normal,steer}=bikeFrame(p,r.pose,r.speed);
     const foot=pointAt(p,r.edge>=8?.091:.042,lane);
     const wheel=spin;
     const phase=(angle/TAU%1+1)%1*count;
-    const steer=Math.atan(1.01*bend);
     gl.uniform3fv(controls.origin,foot);gl.uniform3fv(controls.roadNormal,normal);
-    gl.uniformMatrix3fv(controls.basis,false,[...roll,...up,...along]);
+    gl.uniformMatrix3fv(controls.basis,false,basis);
     const [,skin=kit%complexions.length,pattern=kit,frame=0,tint=kit,rim=0,helmet=kit%3,shoe=0]=r.outfit||[];
     const gear=[WHITE,carbon,kits[kit]];
     gl.uniform3fv(controls.jersey,kits[kit]);gl.uniform1f(controls.kitIndex,pattern);
@@ -837,11 +872,11 @@ function renderer(canvas,atlasBytes){
     gl.uniform3fv(controls.paint,kits[tint]);gl.uniform2f(controls.equipment,frame,rim);
     gl.uniform2f(controls.spin,cos(wheel),sin(wheel));
     gl.uniform2f(controls.steer,cos(steer),sin(steer));
-    const look=clamp(bend*r.speed*1.8,-.36,.36)+.031*sin(time*1.39+kit);
+    const look=clamp(p.bend*r.speed*1.8,-.36,.36)+.031*sin(time*1.39+kit);
     gl.uniform1f(controls.shifting,r.pose.shift||0);
     gl.uniform1f(controls.flutter,Math.min(1,r.speed/12));
     gl.uniform3f(controls.action,stand,look,.005*sin(time*3.92+kit));
-    gl.uniform1f(controls.tuck,tuck-.055*r.pose.tuck);
+    gl.uniform1f(controls.tuck,(tuck-.055*r.pose.tuck)*(1-stand));
     gl.uniform1i(controls.actor,1);
     draw(bike);
     gl.uniform1i(controls.actor,2);
@@ -911,8 +946,11 @@ function renderer(canvas,atlasBytes){
     const {eye,forward,right,up,fy}=frame,fx=fy*h/w;
     const time=reduced?0:now/1000;
     for(const [k,v] of [eye,forward,right,up].entries())gl.uniform3fv(camera[k],v);
-    const weather=st.conditions||{};
-    gl.uniform4f(controls.weather,weather.wet||0,weather.mist||0,weather.snow?weather.wet:0,weather.wind||0);
+    const weather=st.conditions||{},wind=windFlow(weather);
+    // A windsock stretches out at about 15 knots. Bound the visual load
+    // independently of drag so even extreme forecasts cannot distort plants.
+    gl.uniform4f(controls.weather,weather.wet||0,weather.mist||0,weather.snow?weather.wet:0,min(1,wind.speed/7.72));
+    gl.uniform2f(controls.downwind,wind.dx,wind.dz);
     gl.uniform2f(camera[4],fx,fy);gl.uniform1f(camera[5],time);
     const moved=origin?hypot(eye[0]-origin[0],eye[2]-origin[2]):0;
     if(!origin || moved>620){
@@ -954,9 +992,9 @@ function renderer(canvas,atlasBytes){
     draw(backdrop);
     const people=[],labels=[];
     const tuck=position==="drops"?-.115:position==="tops"?.113:0;
-    people.push({r:st,p,lane:st.lane??1.41,kit:st.outfit?.[0]??st.kit??0,tuck,depth:0});
+    people.push({r:st,p,lane:riderLine(st),kit:st.outfit?.[0]??st.kit??0,tuck,depth:0});
     for(const other of riders){
-      const q=at(other), world=pointAt(q,2.12,other.lane),v=sub(world,eye);
+      const q=at(other),lane=riderLine(other),world=pointAt(q,2.12,lane),v=sub(world,eye);
       const dot=b=>v[0]*b[0]+v[1]*b[1]+v[2]*b[2],depth=dot(forward);
       // A rider dropping behind must not pass through the chase lens.
       if(depth<frame.rig.rear-1.48 || depth>145 || abs(dot(right)*fx)>depth+2)continue;
@@ -965,7 +1003,7 @@ function renderer(canvas,atlasBytes){
       const label=opacity>.5&&other.label && depth<62?{x:.5+.5*fx*dot(right)/depth,y:.5-.5*fy*dot(up)/depth,text:other.label}:null;
       const known=retained.get(other.id);
       const fine=!economy&&depth<(known?.fine?detail+1.8:detail-.6);
-      people.push({r:other,p:q,lane:other.lane,kit:other.kit,tuck:0,depth,label,opacity,fine,priority:depth-(known?2.8:0)});
+      people.push({r:other,p:q,lane,kit:other.kit,tuck:0,depth,label,opacity,fine,priority:depth-(known?2.8:0)});
     }
     pressure=clamp(pressure+(scale<.62?1:scale>.76?-1:0),0,42);
     const limit=economy?8:pressure>=36?13:level===0?16:22;

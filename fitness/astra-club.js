@@ -195,12 +195,13 @@ export function spatialVoice(api,live,position,notice){
 
 
 export const reactions={wave:"Hello!",wait:"Ease up",nice:"Great effort!",regroup:"Regroup"};
+// Bay arenas are inside the lake loop. The other passes are beyond the hills.
 export function turnOrder(i,dir){
   const order=i===0||i===5?[2,0,1]:[0,1,2];
   return dir>0?order:order.reverse();
 }
 const round=n=>Math.round(n*10)/10;
-export function rideScreen(st,values,{turns,social,sim,watts}){
+export function rideScreen(st,values,{turns,social,sim,watts,cue}){
   const p=at(st),ahead=[];
   for(let i=0;i<=40;i++){
     const q=at(travel({...st},i*25)),dx=q.x-p.x,dz=q.z-p.z;
@@ -208,7 +209,7 @@ export function rideScreen(st,values,{turns,social,sim,watts}){
     ahead.push([round(-dx*p.fz+dz*p.fx),round(dx*p.fx+dz*p.fz),round(q.y-p.y)]);
   }
   return {edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
-    pwr:sim?watts:values.pwr,hr:values.hr,cad:values.cad,speed:round(st.speed),
+    ...(cue?{cue}:{}),pwr:sim?watts:values.pwr,hr:values.hr,cad:values.cad,speed:round(st.speed),
     grade:round(p.grade*100),seconds:Math.floor(st.seconds),metres:Math.round(st.metres),
     climb:Math.round(st.ascent),remaining:Math.round(left(st)),ahead};
 }
@@ -219,19 +220,24 @@ export function shareScreen(api,current,read,receive,notify){
   const stop=()=>{if(id)request("close").catch(()=>{});};
   async function send(){
     if(closed||!current())return;
+    let confirmTurn=false;
     try{
       const next=await request(id?"update":"open",{data:read(),ack});
       if(next.id)id=next.id;
       if(closed||!current()){stop();return;}
       if(next.closed){notify("Companion session ended");return;}
-      if(next.command&&next.seq>ack){ack=next.seq;receive(next.command);}
+      if(next.command&&next.seq>ack&&receive(next.command)!==false){
+        ack=next.seq;
+        // Publish the chosen road before the next normal telemetry tick.
+        confirmTurn=next.command.kind==="turn";
+      }
       if(failed||next.id)notify("Companion ready");
       failed=false;
     }catch{
       if(!closed&&!failed)notify("Companion reconnecting…");
       failed=true;
     }
-    if(!closed)timer=setTimeout(send,failed?2400:1150);
+    if(!closed)timer=setTimeout(send,failed?2400:confirmTurn?0:1150);
   }
   send();
   return ()=>{closed=true;clearTimeout(timer);stop();};
@@ -240,8 +246,98 @@ const num=v=>v==null?"—":Math.round(v);
 const elapsed=s=>[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,"0")).join(":");
 const key=(title,fn)=>h("button",{type:"button",onclick:fn},title);
 
+const phaseNames={work:"Work",rest:"Recovery",warmup:"Warm up",cooldown:"Cool down",steady:"Steady",free:"Free ride"};
+const timeLeft=seconds=>seconds<3600?elapsed(seconds).slice(3):elapsed(seconds);
+const effort=(part,unit)=>part.kind==="free"?"Free ride":part.target+(part.end!=null?" → "+part.end:"")+(unit==="W"?" W":"% FTP");
+
+// The dashboard uses the same numbers as the HUD. Keep using the 6.1
+// display bridge so this also works as a ride-only update on an existing Mac.
+export function workoutLine(cue){
+  return [timeLeft(cue.left),effort(cue,cue.unit),cue.next?"Next "+effort(cue.next,cue.unit):"Last interval"].join(" · ");
+}
+
+export function intervalPanel(){
+  const count=h("span"),title=h("b"),power=h("strong"),clock=h("time"),upcoming=h("span"),detail=h("span");
+  const progress=h("progress",{max:1,value:0,"aria-label":"Interval progress"});
+  const el=h("div.ac-step",{hidden:true,role:"group","aria-label":"Workout interval"},
+    h("div.ac-now",{},count,title,power,clock),progress,h("div.ac-next",{},upcoming,detail));
+  function tick(cue,age){
+    // Count down between samples, but wait for the recorder to confirm a
+    // new step before changing the target or showing it as complete.
+    const left=Math.max(0,cue.left-Math.floor(Math.max(0,age)/1000));
+    const value=timeLeft(left);
+    if(clock.textContent!==value)clock.textContent=value;
+    progress.value=(cue.secs-left)/cue.secs;
+    el.classList.toggle("ac-change",left<=5);
+  }
+  function update(cue,name,age=0){
+    el.hidden=!cue;
+    if(!cue)return;
+    el.dataset.phase=cue.kind;
+    count.textContent=cue.step+"/"+cue.total;
+    title.textContent=String(name||"").replace(/ · \d+\/\d+$/,"")||phaseNames[cue.kind];
+    power.textContent=effort(cue,cue.unit);
+    const after=cue.next;
+    upcoming.textContent=after?"Next · "+(after.kind==="free"?"":phaseNames[after.kind]+" ")+effort(after,cue.unit)+" · "+timeLeft(after.secs):"Last interval";
+    detail.textContent=[cue.cad&&cue.cad.join("–")+" rpm",cue.scale!==100&&cue.scale+"%"].filter(Boolean).join(" · ");
+    tick(cue,age);
+  }
+  return {el,tick,update};
+}
+
 const arrow=i=>svg('<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path transform="rotate('+((i-1)*45)+' 12 12)" d="M12 21V3m-7 7 7-7 7 7"/></svg>');
 const direction=i=>["Left","Straight","Right"][i];
+
+// Each strip spans one road. All three share a vertical scale so a gentle
+// approach doesn't look like the high pass. Only use public world geometry.
+export function junctionChoices(st,metric=true){
+  if(st.edge===IMPORTED)return [];
+  const {i,options}=fork(st),dir=st.dir;
+  const height=Math.max(1,...options.map(r=>r.peak-r.points[0].y));
+  return turnOrder(i,dir).map(pick=>{
+    const r=options[pick],base=r.points[0].y;
+    const profile=Array.from({length:49},(_,k)=>{
+      const s=r.length*((dir>0?k:48-k)/48);
+      return clamp((at({edge:r.id,s,dir}).y-base)/height);
+    });
+    return {pick,name:r.name,profile,grade:dir>0?r.up:r.down,
+      distance:(r.length/(metric?1000:1609.344)).toFixed(1)+(metric?" km":" mi"),
+      gain:Math.round(r.gain*(metric?1:3.28084))+(metric?" m":" ft")};
+  });
+}
+
+// Build once on approach. Keep the same focus targets as positions arrive.
+export function turnButtons(st,metric,choose,shortcuts=false){
+  const choices=junctionChoices(st,metric);
+  const buttons=choices.map(({pick,name,profile,grade,distance,gain},i)=>{
+    const path="M"+profile.map((y,x)=>2*x+" "+(20-18*y).toFixed(1)).join("L");
+    const strip=svg(`<svg class="ac-ridge" viewBox="0 0 96 24" preserveAspectRatio="none" aria-hidden="true">
+      <path d="${path}V24H0Z" fill="currentColor" opacity=".22"/>
+      <path d="${path}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`);
+    const max=grade?(100*grade).toFixed(1)+"% max":"Flat";
+    const btn=key([h("span.ac-slope",{},arrow(i),max),h("strong",{},name),strip,
+      h("span.ac-length",{},distance,grade>0&&h("span",{},"↑"+gain))],()=>choose(pick));
+    btn.className="ac-road";
+    btn.dataset.slope=grade>=.08?"steep":grade>=.03?"hill":"easy";
+    btn.setAttribute("aria-label",[direction(i),name,distance,grade?gain+" ascent":null,max].filter(Boolean).join(", "));
+    if(shortcuts)btn.setAttribute("aria-keyshortcuts",["ArrowLeft","ArrowUp","ArrowRight"][i]);
+    return btn;
+  });
+  let selected;
+  function select(pick){
+    if(selected===pick)return;
+    selected=pick;
+    let label;
+    buttons.forEach((b,i)=>{
+      const pressed=String(choices[i].pick===pick);
+      if(b.getAttribute("aria-pressed")!==pressed)b.setAttribute("aria-pressed",pressed);
+      if(choices[i].pick===pick)label=b.getAttribute("aria-label");
+    });
+    return label;
+  }
+  return {buttons,select};
+}
+
 function profile(canvas,points,route){
   const ctx=canvas.getContext("2d"),w=canvas.width,H=canvas.height;
   ctx.clearRect(0,0,w,H);
@@ -262,12 +358,23 @@ function profile(canvas,points,route){
   }
 }
 
+// An older client may acknowledge a message after passing its junction.
+// Confirm the manoeuvre against the route the rider is actually following.
+export function turnFeedback(turn,ride){
+  const road=fork(turn).options[turn.pick];
+  if(ride.dir!==turn.dir)return "Direction changed.";
+  if(ride.edge===road.id)return "On "+road.name;
+  if(ride.edge!==turn.edge)return "Junction passed.";
+  return ride.turns&&ride.pick===turn.pick?"Turn set · "+road.name:"Turn changed.";
+}
+
 export function openCompanion(owner,current,metric=true){
   const api=astraAPI(owner),unit=metric?"km":"mi",metre=metric?1000:1609.344;
   const distance=m=>m>metre*.3?(m/metre).toFixed(1)+" "+unit:Math.round(m*(metric?1:1.09361))+(metric?" m":" yd");
-  let data,id,stopped=false,zoom=0,timer,expiry,last=0,signature="",pending=false,reading=false,waitingFor=0,wake;
+  let data,id,stopped=false,zoom=0,timer,expiry,last=0,signature="",pending=false,reading=false,waitingFor,wake,clearAt=0;
   const status=h("span",{role:"status"},"Connecting"),close=key("Close",()=>dialog.close());
-  const road=h("strong"),instruction=h("span"),turns=h("div.ac-turns"),climb=h("span");
+  const road=h("strong"),instruction=h("span"),turns=h("div.ac-turns",{role:"group","aria-label":"Choose the next road"}),climb=h("span");
+  let choices;
   const chart=h("canvas",{width:680,height:92,"aria-label":"Elevation ahead"});
   const map=h("canvas",{width:680,height:334,"aria-label":"Ride map"});
   const mapToggle=key("Overview",()=>{zoom=(zoom+1)%3;paint();});
@@ -275,15 +382,16 @@ export function openCompanion(owner,current,metric=true){
     h("div",{},h("small",{},k),metrics[k]=h("b",{},"—"))));
   const feedback=h("p",{role:"status"}),actions=h("div.ac-actions",{},key("Lap",()=>command("lap")),key("Pause ride",()=>command("pause")));
   const wave=h("div.ac-actions",{},Object.entries(reactions).map(([kind,label])=>key(label,()=>command(kind))));
+  const workout=intervalPanel();
   const panel=h("section",{hidden:true},h("div.ac-guidance",{},road,instruction),
-    h("div.ac-map",{},map,mapToggle),turns,tiles,h("div.ac-profile",{},climb,chart),actions,wave,feedback);
+    h("div.ac-map",{},map,mapToggle),turns,workout.el,tiles,h("div.ac-profile",{},climb,chart),actions,wave,feedback);
   const waiting=h("div.ac-wait",{},h("strong",{},"Ready for your ride"),
     h("p",{},"On your Mac, turn on Companion in Astra and start riding with the same InFlite account."));
   const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("header",{},h("b",{},"Astra Companion"),status,close),waiting,panel);
   document.body.append(dialog);
   function offline(reason){
     clearTimeout(expiry);
-    data=null;id=null;waitingFor=0;pending=false;signature="";panel.hidden=true;waiting.hidden=false;
+    data=null;id=null;waitingFor=null;pending=false;signature="";panel.hidden=true;waiting.hidden=false;
     status.textContent=reason;status.classList.remove("online");
   }
   function paint(){
@@ -305,15 +413,12 @@ export function openCompanion(owner,current,metric=true){
     const layout=show?st.edge+"/"+st.dir:"off";
     if(signature!==layout){
       signature=layout;
-      turns.replaceChildren(...(show?order.map((n,i)=>{
-        const name=junction.options[n].name;
-        const btn=key([arrow(i),name],()=>command("turn",n));
-        btn.setAttribute("aria-label",direction(i)+" · "+name);
-        return btn;
-      }):[]));
+      choices=show?turnButtons(st,metric,n=>command("turn",n)):null;
+      turns.replaceChildren(...(choices?.buttons||[]));
     }
     turns.hidden=!show;
-    Array.from(turns.children).forEach((b,i)=>b.setAttribute("aria-pressed",String(order[i]===st.pick)));
+    choices?.select(st.pick);
+    workout.update(st.cue,null,Date.now()-last);
     metrics.Power.textContent=num(st.pwr)+(st.sim?" W · sim":" W");
     metrics.Speed.textContent=(st.speed*3600/metre).toFixed(1)+" "+unit+"/h";
     metrics.Grade.textContent=(st.grade>0?"+":"")+st.grade+"%";
@@ -327,11 +432,13 @@ export function openCompanion(owner,current,metric=true){
   async function command(kind,pick){
     if(!data||stopped||!current()||Date.now()-last>5000)return;
     if(pending&&kind!=="pause")return;
-    const session=id,token=Symbol();
-    pending=token;waitingFor=0;feedback.textContent="Sending…";
+    const session=id,token=Symbol(),{edge,dir}=data;
+    pending=token;waitingFor=null;clearAt=0;feedback.textContent="Sending…";
     try{
-      const {seq}=await api("companion",{id,action:"command",kind,edge:data.edge,dir:data.dir,pick});
-      if(!stopped&&current()&&id===session&&token===pending){waitingFor=seq;feedback.textContent="Sent to Astra";}
+      const {seq}=await api("companion",{id,action:"command",kind,edge,dir,pick});
+      if(!stopped&&current()&&id===session&&token===pending){
+        waitingFor={seq,kind,edge,dir,pick};feedback.textContent="Sent to Astra";
+      }
     }catch(e){if(!stopped&&current()&&id===session&&token===pending)feedback.textContent=e.message;}
     finally{if(pending===token)pending=false;}
   }
@@ -347,14 +454,19 @@ export function openCompanion(owner,current,metric=true){
       const age=r.age+performance.now()-started;
       if(!r.data||!Number.isFinite(age)||age>=5000)offline("Waiting");
       else{
-        if(id!==r.id){feedback.textContent="";waitingFor=0;pending=false;}
-        if(waitingFor&&r.ack===waitingFor){feedback.textContent="Received by Astra";waitingFor=0;}
-        else if(waitingFor&&(r.expired>=waitingFor||r.ack>waitingFor)){
-          feedback.textContent="Command expired. Try again.";waitingFor=0;
+        if(id!==r.id){feedback.textContent="";waitingFor=null;pending=false;}
+        if(waitingFor&&r.ack===waitingFor.seq){
+          feedback.textContent=waitingFor.kind==="turn"?turnFeedback(waitingFor,r.data):"Received by Astra";
+          clearAt=Date.now()+4500;waitingFor=null;
+        }else if(waitingFor&&(r.expired>=waitingFor.seq||r.ack>waitingFor.seq)){
+          feedback.textContent=waitingFor.kind==="turn"?"Turn expired. Check your route.":"Command expired. Try again.";
+          waitingFor=null;
         }
         data=r.data;id=r.id;last=Date.now()-age;
         clearTimeout(expiry);expiry=setTimeout(()=>offline("Reconnecting"),5000-age);
-        status.textContent="Live";status.classList.add("online");
+        if(!status.classList.contains("online")){
+          status.textContent="Live";status.classList.add("online");
+        }
         waiting.hidden=true;panel.hidden=false;paint();
       }
     }catch{if(!stopped)offline("Reconnecting");}
@@ -372,8 +484,12 @@ export function openCompanion(owner,current,metric=true){
     if(!document.hidden){keepAwake();read();}
     else {clearTimeout(timer);wake?.release().catch(()=>{});wake=null;offline("Waiting");}
   }
+  const countdown=setInterval(()=>{
+    if(clearAt&&Date.now()>=clearAt){feedback.textContent="";clearAt=0;}
+    if(data?.cue&&!document.hidden)workout.tick(data.cue,Date.now()-last);
+  },250);
   function end(){
-    if(stopped)return;stopped=true;clearTimeout(timer);clearTimeout(expiry);
+    if(stopped)return;stopped=true;clearTimeout(timer);clearTimeout(expiry);clearInterval(countdown);
     document.removeEventListener("visibilitychange",visible);
     wake?.release().catch(()=>{});dialog.remove();
   }

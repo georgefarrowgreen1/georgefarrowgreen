@@ -1259,8 +1259,8 @@ const idb = (() => {
     return new Promise((res, rej) => { const t = db.transaction("files", mode), q = fn(t.objectStore("files")); t.oncomplete = () => res(q.result); t.onabort = t.onerror = () => rej(t.error || new Error("Fitness storage closed.")); });
   };
   return { get: (k) => run("readonly", (s) => s.get(k)), put: (k, v, {commit = false} = {}) => run("readwrite", (s) => {
-      const request=s.put(v,k);
-      if(commit)s.transaction.commit?.();
+      const request = s.put(v, k);
+      if (commit) s.transaction.commit?.();
       return request;
     }), del: (k) => run("readwrite", (s) => s.delete(k)), clear: () => run("readwrite", (s) => s.clear()),
     keys: () => run("readonly", (s) => s.getAllKeys()) };
@@ -1849,8 +1849,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "6.1.2";
-const NEWS = "Astra for Mac now has native Bluetooth pairing and its own home screen. Sign in to ride or watch live.";
+const BUILD = "6.2.0";
+const NEWS = "See your current interval, countdown and next effort in Astra and on your phone.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

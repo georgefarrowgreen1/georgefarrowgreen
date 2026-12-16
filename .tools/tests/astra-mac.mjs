@@ -17,7 +17,11 @@ try{
   await p.addInitScript(()=>{
     const store={},write=[];let online=false;
 
-    window.observed={store,write,home:0};
+    window.observed={store,write,home:0,trainerWrites:[]};
+    window.outputs=[];
+    window.AudioContext=class extends AudioContext{
+      constructor(...args){super(...args);window.outputs.push(this);}
+    };
     Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
       if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"6.1.1",nativeHome:true};}
@@ -31,6 +35,24 @@ try{
       if(q.action==="export")write.push(q);
       if(q.action==="bluetooth"){
         const params=q.params;
+        if(params.service===0x1826){
+          const id="trainer",notify=(uuid,bytes)=>window.astraPeripheral({id,uuid,bytes});
+          if(params.action==="pair")return {id,name:"Test trainer"};
+          if(params.action==="read"&&params.uuid===0x2acc)return [0,0,0,0,8,32,0,0];
+          if(params.action==="read"&&params.uuid===0x2ad8)return [30,0,232,3,1,0];
+          if(params.action==="notify"&&params.uuid===0x2ada)window.machineStatus=bytes=>notify(0x2ada,bytes);
+          if(params.action==="notify"&&params.uuid===0x2ad2)
+            window.bikeTimer=setInterval(()=>{
+              const watts=window.trainerPower??215;
+              notify(0x2ad2,[68,0,16,14,180,0,watts&255,watts>>8]);
+            },300);
+          if(params.action==="write"&&params.uuid===0x2ad9){
+            window.observed.trainerWrites.push(params.bytes);
+            notify(0x2ad9,[128,params.bytes[0],1]);
+          }
+          if(params.action==="disconnect")clearInterval(window.bikeTimer);
+          return true;
+        }
         if(params.action==="reconnect"){
           if(params.id!=="strap"||params.service!==0x180d)throw Error("Wrong sensor");
           window.observed.reconnect=(window.observed.reconnect||0)+1;return {name:"Pulse",id:"strap"};
@@ -82,10 +104,13 @@ try{
   await p.locator("button.ax-row").filter({hasText:"Glacier Ridge"}).click();
   await p.locator(".al-tour").getByText("Glacier Ridge").waitFor();
   await p.getByRole("combobox",{name:"Ride with",exact:true}).selectOption("race");
+  if(process.env.ASTRA_INTERVALS)await p.getByRole("combobox",{name:"Workout",exact:true}).selectOption(":intervals");
   await p.getByText("World & display",{exact:true}).click();
   await p.getByRole("combobox",{name:"Season",exact:true}).selectOption("winter");
   await p.getByRole("combobox",{name:"Frame target",exact:true}).selectOption("90");
   await p.getByLabel(/Remember and reconnect/).check();
+  assert.equal(await p.evaluate(()=>window.outputs.length),0);
+  await p.getByRole("slider",{name:"Ride volume"}).fill("0");
   await p.getByRole("button",{name:/Heart rate/}).first().click();
   await p.getByText("Pulse",{exact:false}).first().waitFor();
   await p.getByText(/79% battery · -63 dBm/).waitFor();
@@ -94,14 +119,32 @@ try{
   await p.getByText(/155/).first().waitFor();
   await p.waitForFunction(()=>window.observed.mirror?.["Heart rate"]==="155 bpm"&&window.observed.mirror.road.includes("Glacier"));
   assert.equal(await p.locator("canvas.al-road").isVisible(),gpu);
+  assert.equal(await p.evaluate(()=>window.outputs.length),0);
+  await button("Ride sounds").click();
+  await p.waitForFunction(()=>window.outputs.at(-1)?.state==="running");
+  await button("Ride sounds").click();
+  await p.waitForFunction(()=>window.outputs.every(ctx=>ctx.state==="closed"));
+  await button("Ride sounds").click();
+  await p.waitForFunction(()=>window.outputs.at(-1).state==="running");
+  if(process.env.ASTRA_INTERVALS){
+    await p.locator(".ac-step").getByText("105% FTP",{exact:true}).waitFor();
+    await p.waitForFunction(()=>window.observed.mirror.next?.includes("105% FTP · Next 50% FTP"));
+    assert(await p.locator(".ac-step").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  }
   await shot("ride");
+  if(process.env.ASTRA_INTERVALS){
+    await button("Increase Intensity").click();
+    await p.locator(".ac-step").getByText("110% FTP",{exact:true}).waitFor();
+  }
   await p.waitForTimeout(2600);
   await p.evaluate(()=>window.astraSleep());
   await button("Keep for later").click();
+  await p.waitForFunction(()=>window.outputs.every(ctx=>ctx.state==="closed"));
   assert.deepEqual(await p.evaluate(()=>window.observed.mirror),{});
   assert.equal(await p.evaluate(()=>JSON.parse(window.observed.store["ride-in-progress"]).ride.bunch.length),20);
   assert(await launch({}));
   await p.getByText(/Recovered on this device/).waitFor();
+  if(process.env.ASTRA_INTERVALS)assert.match(await p.locator(".rr-data").innerText(),/110%/);
   assert.equal(await p.getByRole("combobox",{name:"Ride with",exact:true}).inputValue(),"race");
   await p.waitForFunction(()=>window.observed.reconnect);
   await p.getByText(/Pulse · Live/).first().waitFor();
@@ -138,11 +181,55 @@ try{
   assert(await p.getByLabel(/Companion · share directions/).isChecked());
   assert(await p.evaluate(()=>window.observed.reconnect>=2));
   await p.getByText(/Pulse · Live/).first().waitFor();
+  if(process.env.ASTRA_INTERVALS)await p.getByRole("combobox",{name:"Workout",exact:true}).selectOption(":intervals");
+  const trainer=p.locator('[data-sensor="trainer"]'),control=p.getByRole("combobox",{name:"Trainer control"});
+  await trainer.click();
+  await trainer.getByText("Disconnect").waitFor();
+  await control.selectOption("erg");
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
+  const turns=p.locator(".al-turn");
+  assert.equal(await turns.locator(".ac-ridge").count(),3);
+  await p.keyboard.press("ArrowRight");
+  const chosen=turns.getByRole("button",{name:/^Right, Orchard hills/});
+  assert.equal(await chosen.getAttribute("aria-pressed"),"true");
+  await shot("junction");
+  if(process.env.ASTRA_INTERVALS){
+    await p.locator(".ac-step").getByText("273 W",{exact:true}).waitFor();
+    await p.waitForFunction(()=>window.observed.mirror.next?.includes("273 W · Next 130 W"));
+  }
   await p.waitForFunction(()=>window.observed.companion==="open"||window.observed.companion==="update");
-  await p.waitForTimeout(2300);
+  await p.waitForFunction(()=>window.observed.trainerWrites.some(b=>b[0]===5));
+  // A high measured effort can exceed the controllable target range.
+  await p.evaluate(()=>window.trainerPower=2000);
+  await p.waitForFunction(()=>window.observed.mirror.Power==="2000 W");
+  assert.equal(await p.locator(".al-power b").innerText(),"2000");
+  await p.evaluate(()=>window.trainerPower=215);
+  await p.waitForFunction(()=>window.observed.mirror.Power==="215 W");
+  await p.waitForTimeout(2100);
+  const sent=await p.evaluate(()=>{
+    const n=window.observed.trainerWrites.length;
+    window.machineStatus([2,2]);
+    return n;
+  });
+  await p.getByText("Ride paused",{exact:true}).waitFor();
+  await p.getByText(/Paused at the trainer/).waitFor();
+  await p.waitForFunction(()=>window.outputs.every(ctx=>ctx.state==="closed"));
+  assert.equal(await control.inputValue(),"free");
+  assert.equal(await p.locator(".rr-body > .rr-control:first-child").count(),1);
+  assert(await control.evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight));
+  await trainer.getByText("Disconnect").waitFor();
+  await p.waitForFunction(()=>JSON.parse(window.observed.store["ride-in-progress"]||"null")?.ride?.s.t.length>1);
+  const poses=await p.evaluate(()=>JSON.parse(window.observed.store["ride-in-progress"]).ride.replay.map(row=>row[9]));
+  assert(poses.includes(true)&&poses.at(-1)===false);
+  await shot("trainer-pause");
+  await button("Resume").click();
+  await p.locator(".al-load").waitFor({state:"hidden"});
+  await p.getByText("215",{exact:true}).first().waitFor();
+  await p.waitForFunction(()=>window.outputs.at(-1).state==="running");
   await button("Pause").click();
+  await p.waitForFunction(()=>window.outputs.every(ctx=>ctx.state==="closed"));
+  assert.equal(await p.evaluate(()=>window.observed.trainerWrites.length),sent);
   await button("Finish").click();
   await button("Save ride").click();
   await p.locator(".rr").waitFor({state:"detached"});

@@ -353,17 +353,32 @@ export function roadSurface(st){
   if(st.edge===IMPORTED)return st.surface||"Asphalt";
   return st.edge===4 && st.s>820 && st.s<1780 || st.edge===10 && st.s>8000?"Gravel":"Asphalt";
 }
-// Wind is meteorological (degrees FROM north). Our x axis points east,
-// +z south. The wake moves sideways with the apparent crosswind.
-export function airflow(st,p,weather={},peers=[]){
-  const angle=(weather.dir||0)*PI/180,wind=(weather.wind||0)/3.6;
-  const east=Math.sin(angle)*wind,south=-Math.cos(angle)*wind;
+// Weather reports where wind comes FROM. Scenery and rider forces share
+// the downwind unit vector (+x east, +z south) and speed in m/s.
+export function windFlow(weather){
+  const angle=(weather.dir||0)*PI/180;
+  return {dx:-Math.sin(angle),dz:Math.cos(angle),speed:Math.max(0,weather.wind||0)/3.6};
+}
+// A virtual rider starts at the same instant as the rider being integrated.
+// Project along the road without cloning the whole field every 100 ms.
+// Only the rider crossing a fork or turnaround needs a new road position.
+function draftGap(st,other,elapsed){
+  const metres=other.speed*elapsed;
+  if(metres>0&&metres>left(other))return roadGap(st,travel({...other},metres));
+  const gap=roadGap(st,other);
+  return gap===null?null:gap+metres;
+}
+// The wake moves sideways with the apparent crosswind.
+export function airflow(st,p,weather={},peers=[],elapsed=0){
+  const {dx,dz,speed}=windFlow(weather);
+  const east=-dx*speed,south=-dz*speed;
   const head=east*p.fx+south*p.fz,side=-east*p.fz+south*p.fx;
   const apparent=st.speed+head,lane=st.lane??1.41;
   let wake=0;
   if(apparent>1)for(const other of peers){
-    const gap=roadGap(st,other);
-    if(gap==null||gap<.65||gap>17||other.speed<1)continue;
+    if(!Number.isFinite(other.speed)||other.speed<1)continue;
+    const gap=draftGap(st,other,elapsed);
+    if(gap==null||gap<.65||gap>17)continue;
     const lateral=lane-(other.lane??1.41)+side*gap/Math.max(3,apparent);
     const width=.56+gap*.041;
     const fraction=.4*Math.exp(-Math.max(0,gap-1.5)/5.7-(lateral/width)**2*.5);
@@ -371,9 +386,46 @@ export function airflow(st,p,weather={},peers=[]){
   }
   return {head,side,draft:Math.min(.46,wake)};
 }
+// A sprint latches briefly between meter samples. On a sustained climb the
+// last eighth of each 56–84 s cycle is a standing effort. Stagger the virtual
+// bunch by crank phase so they don't all get out of the saddle together.
+// Keep these fields scalar: the between-tick preview is a shallow copy.
+function posture(st,dt,grade,driving,watts){
+  if(!dt)return;
+  const sprint=driving&&watts>1000;
+  if(!sprint&&driving&&st.sprintHold>0){
+    const held=Math.min(dt,st.sprintHold);
+    st.sprintHold-=held;
+    st.stand=shiftWeight(st.stand,true,held);
+    dt-=held;
+    if(!dt)return;
+  }
+  st.sprintHold=sprint?1.25:0;
+  if(!driving||sprint||grade<.02)st.climbCycle=null;
+  else if(grade>=.03||st.climbCycle!=null){
+    const cycle=84-28*smooth((grade-.03)/.07);
+    const start=st.climbCycle??.3*Math.abs(Math.sin(st.angle||0));
+    const end=start+dt/cycle;
+    st.climbCycle=end%1;
+    // Split the frame on the precise lift or sit time, even on slow displays.
+    if((start<.875&&end>=.875)||end>=1){
+      const wasUp=start>=.875;
+      const before=(wasUp?1-start:.875-start)*cycle;
+      st.stand=shiftWeight(st.stand,wasUp,before);
+      dt=Math.max(0,dt-before);
+    }
+  }
+  const up=st.sprintHold>0||st.climbCycle>=.875;
+  st.stand=shiftWeight(st.stand,up,dt);
+}
+function shiftWeight(stand,up,dt){
+  return mix(stand||0,up?1:0,-Math.expm1(-(up?5:3.6)*dt));
+}
+
 // Crank power takes precedence. Wheel-only input is converted to an equivalent
 // flat-road effort, so coasting and grade still work. None of the estimates
 // become sensor samples. SI units, with altitude in metres above sea level.
+// Peers are a start-of-step array or a function of elapsed seconds.
 export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   if (!(dt>0 && dt<=5)) return 0;
   const {mass,cda}=rider;
@@ -383,16 +435,24 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   const requested=measured??manual;
   const wet=clamp(conditions.wet||0);
   const capacity=20000;
+  const duration=dt,live=typeof peers==="function";
   let distance=0,p=at(st);
   while(dt>1e-6){
     const h=Math.min(.1,dt),v=st.speed;
     if(st.targetLane!=null)st.lane+=clamp(st.targetLane-st.lane,-1.35*h,1.35*h);
     const altitude=st.edge===IMPORTED?p.y:880+p.y;
     const air=1.225*Math.exp(-altitude/8500)*288.15/(273.15+clamp(conditions.temp??15,-40,52));
-    const {draft,head,side}=airflow(st,p,conditions,peers);
+    // A live sampler already predicts each rider to the requested instant,
+    // including the coast to a stop during a network interruption.
+    const elapsed=duration-dt;
+    const {draft,head,side}=live?airflow(st,p,conditions,peers(elapsed)):
+      airflow(st,p,conditions,peers,elapsed);
     const rel=v+head;
     const yaw=side*side/Math.max(1,rel*rel+side*side);
-    const drag=.5*air*cda*(1+yaw*(.12+.035*(rider.wheel||0)))*rel*Math.hypot(rel,side)*(1-draft);
+    // Estimate 10% more frontal drag at full extension, without changing
+    // the measured crank power or the rider's saved CdA.
+    const area=cda*(1+.1*(st.stand||0));
+    const drag=.5*air*area*(1+yaw*(.12+.035*(rider.wheel||0)))*rel*Math.hypot(rel,side)*(1-draft);
     const surface=roadSurface(st);
     const loose=surface==="Gravel";
     const rolling=(loose?(rider.gravel?.007:.011):surface==="Timber"?.006:.0045)*(rider.roll||1)*(1+.08*wet);
@@ -407,6 +467,8 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
       st.reserve=clamp(w+(watts>rider.cp?(rider.cp-watts)*h:
         (capacity-w)*(1-Math.exp(-h*(1-watts/rider.cp)/280))),0,capacity);
     }
+    // High wheel speed alone (for example on a descent) isn't a sprint.
+    posture(st,h,p.grade,watts>0&&values.cad!==0&&!st.brake,measured==null?watts:values.pwr);
     st.draft=draft;st.headwind=head;st.crosswind=side;
     const grip=(loose?.78:1)*(1-wet*(surface==="Timber"?.42:.23));
     // Positive signed curvature turns towards a positive lane offset.
@@ -426,12 +488,20 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   return distance;
 }
 
+// The chain and the rider's legs use the same estimate without a sensor.
+export const crankRPM=(speed,rpm,pedalling)=>rpm??(pedalling&&speed>.25?clamp(44+speed*4.7,51,102):0);
+
 // Visual motion is evaluated at display refresh, independently of the
 // recorder's half-second samples. No animation state enters the saved ride.
-export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts=0) {
-  const target=rpm??(pedalling && speed>.25?clamp(44+speed*4.7,51,102):0);
-  const response=1-Math.exp(-dt*7);
-  pose.rpm=mix(pose.rpm,target,response);
+export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts,stance) {
+  const target=crankRPM(speed,rpm,pedalling);
+  // Ease corrections from the half-second recorder tick over several
+  // display frames. Friends and replays only need a seated/standing bit.
+  if(typeof stance==="number")pose.stand=mix(pose.stand,stance,-Math.expm1(-dt*10));
+  else if(typeof stance==="boolean")pose.stand=shiftWeight(pose.stand,stance&&target>0,dt);
+  else posture(pose,dt,grade,pedalling&&target>0&&watts!==0,watts);
+  const initial=pose.rpm,decay=7,coast=12;
+  pose.rpm=mix(initial,target,-Math.expm1(-dt*decay));
   // Visual gear estimate from wheel rollout per revolution. Hysteresis
   // avoids a constant shuffle around the threshold between two sprockets.
   pose.shift=(pose.shift||0)*Math.exp(-9*dt);
@@ -442,17 +512,60 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts=0) {
       pose.gear=Math.round(ratio);pose.shift=1;
     }
   }
-  if(target || pose.rpm>12)pose.angle+=TAU*pose.rpm*dt/60;
-  else {
-    // Finish the stroke with the cranks level for coasting.
+  if(target || pose.rpm>coast){
+    // Integrate the exponential cadence response over the whole frame.
+    // Using only its final RPM makes acceleration depend on refresh rate.
+    pose.angle+=TAU/60*(target*dt+(initial-pose.rpm)/decay);
+  }else{
+    // Split the frame where cadence reaches the coasting threshold. Even
+    // a long frame must finish the same half-turn before levelling the feet.
+    let settle=dt;
+    if(initial>coast){
+      pose.angle+=TAU/60*(initial-coast)/decay;
+      settle=Math.max(0,dt-Math.log(initial/coast)/decay);
+    }
     const stop=Math.ceil((pose.angle-.001)/PI)*PI;
-    pose.angle=mix(pose.angle,stop,response);
+    pose.angle=mix(pose.angle,stop,-Math.expm1(-settle*decay));
   }
   pose.angle=wrap(pose.angle,TAU);
   pose.spin=wrap(pose.spin+speed*dt/.342,TAU);
-  const effort=Math.max(smooth((grade-.046)/.052),smooth((watts-360)/260))*smooth((pose.rpm-15)/32);
-  pose.stand=mix(pose.stand,effort,1-Math.exp(-dt*2.3));
-  pose.tuck=mix(pose.tuck,smooth((speed-9)/6)*smooth(-grade/.046),1-Math.exp(-dt*2));
+  pose.tuck=mix(pose.tuck,smooth((speed-9)/6)*smooth(-grade/.046)*(1-pose.stand),1-Math.exp(-dt*2));
+  return pose;
+}
+
+// A rider can move a whole line between recorder samples. Ease the drawn
+// path only, leaving the lane used by drafting and the replay file intact.
+export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
+  const {grade,bend}=at(r),{speed,lane=1.41,dir}=r;
+  pedalStroke(pose,dt,speed,grade,rpm,pedalling,watts,r.stand??r.standing);
+  const lean=Math.atan(bend*speed*speed/9.81),k=16;
+  if(pose.lineTarget==null||pose.dir!==dir||r.opacity===0||dt>=.25||Math.abs(lane-pose.lineTarget)>1.25){
+    pose.dir=dir;
+    pose.line=pose.lineTarget=lane;
+    pose.v1=pose.v2=pose.sideSpeed=pose.bodySpeed=0;
+    pose.lean=lean;
+  }else if(dt>0){
+    // Three cascaded velocity filters, solved over the entire frame.
+    // Their integrated displacement and acceleration give the frame,
+    // front wheel and rider one continuous path at any refresh rate.
+    const h=k*dt,decay=Math.exp(-h);
+    const rate=clamp((lane-pose.lineTarget)/dt,-1.8,1.8);
+    pose.lineTarget+=rate*dt;
+    const a=pose.v1-rate,b=pose.v2-rate,c=pose.sideSpeed-rate;
+    // One extra stage for the rider's weight transfer. A quick reversal
+    // at the bars shouldn't throw the torso from one side to the other.
+    pose.bodySpeed=rate+(pose.bodySpeed-rate+h*(c+h*(.5*b+h*a/6)))*decay;
+    pose.sideSpeed=rate+(c+h*(b+.5*h*a))*decay;
+    pose.v2=rate+(b+h*a)*decay;
+    pose.v1=rate+a*decay;
+    pose.line=pose.lineTarget-(pose.v1+pose.v2+pose.sideSpeed)/k;
+    pose.lean=mix(pose.lean,lean,-Math.expm1(-dt*8));
+  }
+  const lateral=k*(pose.v2-pose.sideSpeed),moving=smooth(speed/4);
+  const speed2=speed*speed+pose.sideSpeed**2;
+  pose.yaw=moving*clamp(Math.atan2(pose.sideSpeed,speed),-.24,.24);
+  pose.curvature=moving*clamp(lateral*speed/Math.max(1,speed2*Math.sqrt(speed2)),-.16,.16);
+  pose.bank=reduced?0:moving*.155*Math.tanh(k*(pose.sideSpeed-pose.bodySpeed)/7);
   return pose;
 }
 
@@ -492,6 +605,22 @@ export function forecast(row,now){
   const age=clamp((now-row.received)/1000,0,5);
   const slow=clamp((age-3)/2);
   return travel({...row,speed:row.speed*(1-slow)},row.speed*(age-slow*slow));
+}
+
+// A packet can land between recorder ticks. Earlier substeps may use the
+// previous sample of a still-visible rider, never a measurement from the
+// future. Do not keep anyone who disappeared from the latest response.
+export function riderTimeline(riders,previous=[]){
+  const byId=new Map(previous.map(r=>[r.id,r]));
+  const before=riders.map(r=>byId.get(r.id));
+  return now=>{
+    const result=[];
+    for(let i=0;i<riders.length;i++){
+      const row=riders[i].received<=now?riders[i]:before[i];
+      if(row&&row.received<=now&&now-row.received<12000)result.push(forecast(row,now));
+    }
+    return result;
+  };
 }
 
 // Render-only pursuit in road metres. A new sample changes the target, never

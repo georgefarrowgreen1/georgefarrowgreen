@@ -129,8 +129,10 @@ export function field(st,watts,count=15){
       body:riderPhysics(kg,171+2*(i%8),"drops",8,{ftp:cp}),metres:st.metres};
   });
 }
-export function raceStep(bunch,me,dt,conditions,length=0){
-  const snapshot=[me,...bunch.map(r=>({...r}))];
+export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
+  // Keep the finish and split clocks at tick end, but make all tactical
+  // decisions and draft calculations from the same starting positions.
+  const snapshot=[riderAtStart,...bunch.map(r=>({...r}))];
   const t=me.seconds, lead=Math.max(...snapshot.map(r=>r.metres));
   for(let i=0;i<bunch.length;i++){
     const r=bunch[i],p=at(r),remaining=length?length-r.metres:Infinity;
@@ -150,7 +152,7 @@ export function raceStep(bunch,me,dt,conditions,length=0){
     if(isolated&&!sprint)intensity=1.045;
     if(me.tt)intensity=sprint?1.45:clamp(.96+p.grade*.85,.78,1.09);
     if(!sprint&&p.grade<-.05&&r.speed>13)intensity=.12;
-    if(bunch.length===1&&me.edge!==-1)intensity=clamp(1+(me.metres-r.metres)/25,.33,1.25);
+    if(bunch.length===1&&riderAtStart.edge!==-1)intensity=clamp(1+(riderAtStart.metres-r.metres)/25,.33,1.25);
     const echelon=side*2.2/Math.max(3,r.speed+head);
     let line=wheel&&!pulling&&!sprint?wheel.lane-echelon+.08*Math.sin(i):.68*(i%7-3);
     // Move out to pass, or ease off until a wheel is free.

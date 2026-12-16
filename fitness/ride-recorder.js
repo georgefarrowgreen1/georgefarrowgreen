@@ -81,7 +81,7 @@ export function trainerCommand(mode, value, range) {
 // Only one control point procedure may be pending. A successful write is
 // not an acknowledgement. Wait for the matching Result Code indication.
 export class Trainer {
-  constructor(point, ranges, lost) {
+  constructor(point, ranges, lost, machine, canSpin=false) {
     this.point=point;
     this.ranges=ranges;
     this.lost=lost;
@@ -93,6 +93,35 @@ export class Trainer {
       this.pending.finish(v.getUint8(2),v);
     };
     point.addEventListener("characteristicvaluechanged",this.response);
+    // Machine Status is separate from both measurement notifications and
+    // control-point replies. Another app can take over a still-connected bike.
+    this.machine=machine;
+    if(canSpin)this.spin=machine;
+    this.status=e=>{
+      const v=e.target.value;
+      if(!v?.byteLength)return;
+      const op=v.getUint8(0);
+      let reason;
+      if(op===0xff)reason="Trainer control lost. Check the trainer before resuming.";
+      else if(op===1)reason="Trainer reset. Check the trainer before resuming.";
+      else if(op===2)reason="Paused at the trainer.";
+      else if(op===3)reason="Trainer stopped. Check the safety key before resuming.";
+      else return;
+      // An app-requested pause can also produce a status notification.
+      const running=this.active||this.starting||this.calibrating;
+      if(op===2&&(!running||this.pending?.op===8))return;
+      // A paused session can still own control when another app takes over.
+      const interrupted=running||(this.owned&&this.pending?.op!==8);
+      this.owned=false;
+      if(!interrupted)return;
+      // Invalidate the session before a late reply can advance the queue.
+      // Neither a stop nor a spin-down cancel belongs on a revoked link.
+      this.pending?.finish(0);
+      if(this.calibrating)this.endSpin(reason);
+      else this.stop();
+      this.lost(reason);
+    };
+    machine?.addEventListener("characteristicvaluechanged",this.status);
   }
   call(bytes) {
     return new Promise((resolve,reject)=>{
@@ -100,8 +129,9 @@ export class Trainer {
         if (this.pending?.finish!==finish) return;
         clearTimeout(timeout);
         this.pending=null;
+        if(code===5)this.owned=false;
         if (code===1) resolve(reply);
-        else reject(Error(code===5?"Trainer control is held by another app.":code===0?"Trainer did not respond.":"The trainer refused the command."));
+        else reject(Error(code===5?"Trainer control denied. Check whether another app is connected.":code===0?"Trainer did not respond.":"The trainer refused the command."));
       };
       const timeout=setTimeout(()=>finish(0),4000);
       this.pending={op:bytes[0],finish};
@@ -111,7 +141,7 @@ export class Trainer {
     });
   }
   calibrate(report){
-    if(!this.spin||this.calibrating||this.active)return;
+    if(!this.spin||this.calibrating||this.starting||this.active)return;
     const token=++this.session;
     this.calibrating=true;
     let waiting;
@@ -119,8 +149,9 @@ export class Trainer {
       if(!this.calibrating||token!==this.session)return;
       clearTimeout(waiting);
       this.calibrating=false;
+      this.endSpin=this.cancelSpin=null;
       this.spin.removeEventListener("characteristicvaluechanged",status);
-      if(cancel)this.queue=this.queue.then(()=>this.call([19,2])).catch(()=>{});
+      if(cancel)this.queue=this.queue.then(()=>this.owned?this.call([19,2]):null).catch(()=>{});
       this.stop();
       report(message,true);
     };
@@ -134,6 +165,7 @@ export class Trainer {
       }
     };
     this.spin.addEventListener("characteristicvaluechanged",status);
+    this.endSpin=done;
     this.cancelSpin=()=>done("Calibration cancelled.",true);
     waiting=setTimeout(()=>done("Calibration timed out. Check the trainer.",true),120000);
     report("Requesting spin-down…");
@@ -152,6 +184,7 @@ export class Trainer {
   }
   begin() {
     const id=++this.session;
+    this.starting=true;
     this.active=false;
     this.target=null;
     this.queue=this.queue.then(async()=>{
@@ -160,7 +193,7 @@ export class Trainer {
       if (id!==this.session) return;
       this.owned=true;
       await this.call([7]); // Start / Resume
-      if (id===this.session) this.active=true;
+      if (id===this.session) {this.starting=false;this.active=true;}
     }).catch(e=>this.fail(id,e));
     return this.queue;
   }
@@ -191,7 +224,7 @@ export class Trainer {
   }
   stop(pause=false) {
     ++this.session;
-    this.active=false;
+    this.starting=this.active=false;
     this.want=null;
     this.target=null;
     this.queue=this.queue.then(async()=>{
@@ -203,11 +236,14 @@ export class Trainer {
     return this.queue;
   }
   disconnect() {
-    this.cancelSpin?.();
+    this.owned=false;
+    this.endSpin?.("Trainer disconnected.");
     ++this.session;
-    this.active=this.owned=false;
+    this.starting=this.active=false;
+    this.want=this.target=null;
     this.pending?.finish(0);
     this.point.removeEventListener("characteristicvaluechanged",this.response);
+    this.machine?.removeEventListener("characteristicvaluechanged",this.status);
   }
 }
 
@@ -226,11 +262,13 @@ async function controlFor(service,lost) {
   if (!Object.keys(ranges).length&&!(flags&(1<<15))) return null;
   const point=await service.getCharacteristic(0x2ad9);
   await point.startNotifications();
-  const t=new Trainer(point,ranges,lost);
-  if(flags&(1<<15)){
-    try{t.spin=await (await service.getCharacteristic(0x2ada)).startNotifications();}catch{}
-  }
-  return t;
+  let machine;
+  try{
+    const status=await service.getCharacteristic(0x2ada);
+    await status.startNotifications();
+    machine=status;
+  }catch{ /* Some trainers provide control-point responses only. */ }
+  return new Trainer(point,ranges,lost,machine,!!(flags&(1<<15)));
 }
 
 // Cycling Power Control Point. Offset compensation is a separate procedure
@@ -358,8 +396,8 @@ export class Sensors {
 export function quickIntervals({count,work,recovery,intensity,easy}) {
   const steps=[];
   for (let i=1;i<=count;i++) {
-    const step=(name,secs,pct)=>({name:`${name} · ${i}/${count}`,secs,from:pct/100,to:pct/100});
-    steps.push(step("Work",work,intensity),step("Recovery",recovery,easy));
+    const step=(kind,name,secs,pct)=>({kind,name:`${name} · ${i}/${count}`,secs,from:pct/100,to:pct/100});
+    steps.push(step("work","Work",work,intensity),step("rest","Recovery",recovery,easy));
   }
   return steps;
 }
@@ -377,6 +415,31 @@ export function intervalAt(steps, seconds, ftp, scale=100) {
   }
   return null;
 }
+// Read-only guidance uses the recorder's clock and the trainer's target
+// rounding. Do not send the workout title, instructions or FTP to Companion.
+export function workoutGuide(steps,interval,ftp,scale=100,ergRange){
+  if(!interval)return null;
+  const step=steps[interval.index],next=steps[interval.index+1];
+  const target=f=>{
+    if(!ftp)return Math.round(100*f);
+    const watts=Math.round(ftp*f);
+    return ergRange?trainerCommand("erg",watts,ergRange).target:watts;
+  };
+  function block(s,fraction){
+    // A free segment can have an explicit trainer setpoint in ERG mode.
+    const kind=s.kind==="free"&&!ergRange?"free":
+      ["warmup","work","rest","cooldown"].includes(s.kind)?s.kind:"steady";
+    const start=target(fraction),end=target((s.to??s.from)*scale/100);
+    return {kind,secs:Math.ceil(s.secs),target:start,...(start!==end?{end}:{})};
+  }
+  const cue={...block(step,interval.fraction),step:interval.index+1,total:steps.length,
+    unit:ftp?"W":"%",scale,left:interval.left};
+  if(next)cue.next=block(next,next.from*scale/100);
+  if(Array.isArray(step.cad)&&step.cad.length===2&&step.cad.every(n=>Number.isInteger(n)&&n>0&&n<=300)
+    &&step.cad[0]<=step.cad[1])cue.cad=[...step.cad];
+  return cue;
+}
+
 const columns=["t","dist","lat","lon","ele","spd","cad","pwr","hr"];
 export function newRide(indoor, start) {
   return {indoor,start,s:Object.fromEntries(columns.map(k=>[k,[]])),laps:[],distance:0};
@@ -521,6 +584,7 @@ async function startRecorder(opts) {
   let workout=restored?.workout||"", steps=restored?.steps||[], ftp=restored?.ftp??opts.ftp;
   const quick={count:5,work:60,recovery:120,intensity:105,easy:50};
   let control="free", manualWatts=120, level=1, scale=restored?.scale||100, wheelMM=restored?.wheelMM||2105;
+  let reviewTrainer=false;
   let name=restored?.name||"", elapsed=ride?.s.t.at(-1)||0, base=0, since=0;
   let lastTick=0, nextBackup=0, gps, lastFix, fixes, gpsError, wake, closing=false, savePending=false;
   let timer, trace, intervalIndex=-1, metrics, liveTitle, liveDetail, leftLabel, progress, meter, mapLine;
@@ -619,6 +683,7 @@ async function startRecorder(opts) {
     if (!live()) return;
     const wasControlled=control!=="free";
     control="free";
+    if(wasControlled&&(phase==="recording"||phase==="paused"))reviewTrainer=true;
     if (phase==="recording" && wasControlled) pause();
     warn(reason);
     if (phase==="setup" || phase==="paused") draw();
@@ -662,7 +727,7 @@ async function startRecorder(opts) {
       elapsed=base+(now-since)/1000;
       const sec=Math.floor(elapsed), values=snapshot(now);
       // A wheel sensor can also provide distance where location permission is unavailable.
-      if (world) ride.distance+=world.step(gap,values);
+      if (world) ride.distance+=world.step(gap,values,now);
       else if ((indoor || gpsError==="Location blocked" || gpsError==="GPS unavailable") && gap<=4 && values.spd!=null)
         ride.distance+=values.spd*gap;
       lastTick=now;
@@ -699,6 +764,7 @@ async function startRecorder(opts) {
       world.start(ride,motionDevice());
       if(fresh)name="Astra · "+world.name+(workout?" · "+name:"");
     }
+    reviewTrainer=false;
     phase="recording";
     base=elapsed;
     since=lastTick=performance.now();
@@ -937,7 +1003,8 @@ async function startRecorder(opts) {
     if (t.ranges.erg) modes.push(["erg","ERG · watts"]);
     if (world && !steps.length && t.ranges.terrain) modes.push(["terrain","Follow terrain"]);
     if (t.ranges.level) modes.push(["level","Resistance"]);
-    const settings=h("section.rr-panel.rr-control",{},label("Trainer control",select(modes,control,k=>{if(k==="free" && control!=="free")t.stop();control=k;draw();})));
+    const title=reviewTrainer?"Trainer control on resume":"Trainer control";
+    const settings=h("section.rr-panel.rr-control",{},label(title,select(modes,control,k=>{if(k==="free" && control!=="free")t.stop();control=k;draw();})));
     if (control==="terrain") {
       settings.append(label("Gradient strength",select([["25","25%"],["50","50%"],["75","75%"],["100","100%"]],String(terrainScale),v=>terrainScale=Number(v))),
         h("small",{},"The trainer follows the road when you start. Slopes are limited to −8% and +10%."));
@@ -1050,7 +1117,11 @@ async function startRecorder(opts) {
     main.replaceChildren(grid,panel,mapLine);
     if (!indoor) main.append(trace);
     if (phase==="paused") {
-      const gear=config().filter(Boolean);
+      // After an interruption show the mode selector, or pairing controls
+      // after a disconnect, above the map. Keep a single copy of each.
+      const [power,mode,pairing]=config(),first=reviewTrainer&&(mode||pairing);
+      if(first)main.prepend(first);
+      const gear=[power,mode,pairing].filter(item=>item&&item!==first);
       if(world) main.append(world.setup(true,motionDevice(),gear));
       else main.append(...gear);
       const resume=button("Resume",start,".rr-main");
@@ -1065,9 +1136,9 @@ async function startRecorder(opts) {
     const now=performance.now(), values=snapshot(now), interval=selected(), t=trainer();
     if (updateWorld && phase==="recording") {
       const light=control==="terrain"?"Slope "+(t?.target??"…")+"%":control==="free"?"":control==="erg"?"ERG "+(t?.target??"…")+" W":"Level "+(t?.target??"…");
-      const goal=interval ? [interval.name,secondsText(interval.left),interval.watts?interval.watts+" W":Math.round(interval.fraction*100)+"%",scale+"%"].join(" · "):"";
+      const cue=workoutGuide(steps,interval,ftp,scale,control==="erg"?t?.ranges.erg:null);
       const last=ride.laps.at(-1);
-      updateWorld({values,elapsed:secondsText(elapsed),seconds:Math.floor(elapsed),distance:ride.distance,goal,light,
+      updateWorld({values,elapsed:secondsText(elapsed),seconds:Math.floor(elapsed),distance:ride.distance,cue,intervalName:interval?.name,light,
         lap:ride.laps.length+1,split:secondsText(Math.max(0,elapsed-(last?last.start+last.secs:0)))});
       return;
     }

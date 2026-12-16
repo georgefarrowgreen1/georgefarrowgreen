@@ -84,10 +84,13 @@ globalThis.fetch = async (url, o = {}) => {
   return new Response("{}", { status: 404 });
 };
 console.error = () => {};
-test.after(() => { globalThis.fetch = realFetch; console.error = said; });
 
 const env = { DB: d1(), WX_TRAFFIC_TICK: "0", PIGEON_PUSH_URL: PUSH, TYPING };
 const D = await db(env), S = env.DB.sql;
+// Finish async setup before registering tests. A top-level await between
+// groups can run teardown early when a name filter skips the first group.
+await fitdb(env); await timesReady(env); await offersReady(env); await tddb(env);
+test.after(() => { globalThis.fetch = realFetch; console.error = said; });
 // (the minute tick from traffic held off, so only the tests' own ticks run; and notifications live from long ago)
 S.prepare("INSERT OR REPLACE INTO pg_meta (k, v) VALUES ('tick', '99999999999999'), ('notify_since', '0')").run();
 const q = (sql, ...a) => S.prepare(sql).all(...a), one = (sql, ...a) => S.prepare(sql).get(...a), run = (sql, ...a) => S.prepare(sql).run(...a);
@@ -1017,7 +1020,6 @@ test("schema: the new setUp runs over a pre-release database and a fresh one", a
 });
 
 // ================================ a ride holds Chat's notifications (Today First, spec §8.7) ================================
-await fitdb(env); await timesReady(env); await offersReady(env); await tddb(env);
 const MIN = 60e3;
 // a ride with a time (Ride At, or Ride Then: a tap), and its ride coming in (from Fitness), and the hold rule's level
 const rideAt = (p, start, len = 60 * MIN) => run("INSERT OR REPLACE INTO fx_times (user_id, day, start, stop, tz, sport, source, made) VALUES (?, ?, ?, ?, 'UTC', 'ride', 'set', ?)", p.id, new Date(start).toISOString().slice(0, 10), start, start + len, start);
@@ -1100,21 +1102,22 @@ test("what came once the ride was in wasn't held: told as ever, not \"while you 
   assert.equal(heldN(rae), 1, "Nia's counted; Sol's, told to no one, isn't");
 });
 
-test("a ride's hold: names off said plainly; released at the cap with no ride in; nothing of Chat's held at suggest or quiet, nor by a habit ride Today added by itself", async () => {
+test("a ride's hold: names off said plainly; released at the cap with no ride in; nothing of Chat's held at suggest or quiet, nor by a habit ride Today added by itself", async t => {
   pushBurst.clear();
   const mira = await person("Mira Kay");
   // names off, and no ride coming in: told at the cap
   const ann = await pushOn(await person("Ann"), {}); befriend(mira, ann);
   const start = Date.now() - 115 * MIN; rideAt(ann, start);
   pushes = [];
-  const held = await send(mira, ann, { instant: true });
+  await send(mira, ann, { instant: true });
   await tick(env, "http://localhost");
   assert.equal((await told(ann)).length, 0, "an hour and 55 minutes in: still held");
-  // (ten minutes on, as if: the ride and the message each ten minutes earlier, so its cap has passed)
-  rideAt(ann, start - 10 * MIN);
-  run("UPDATE pg_msgs SET sent_at = sent_at - ?1, deliver_at = deliver_at - ?1 WHERE id = ?2", 10 * MIN, held.body.message.id);
+  // Advance time in place. Moving the ride back across midnight used to
+  // create a second ride because each user has one row per calendar day.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10 * MIN });
   await tick(env, "http://localhost");
   assert.deepEqual((await told(ann)).map((x) => x.body), ["A new message came while you rode."]);
+  t.mock.timers.reset();
   // at suggest (apps only) and at quiet: Chat's come at once
   for (const lv of ["suggest", "quiet"]) {
     const p = await pushOn(await person(`Sue ${lv}`), { names: true }); befriend(mira, p); rideAt(p, Date.now() - 5 * MIN); holdAt(p, lv);

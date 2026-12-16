@@ -634,7 +634,7 @@ dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;backgrou
 .ac-screen canvas {width:100%;display:block}
 .ac-map button {position:absolute;bottom:8px;right:8px;background:#081524ed}
 .ac-metrics,.ac-turns {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-.ac-turns button,.ac-actions button {flex:1;font-size:13px;padding:6px 3px;min-height:50px;overflow-wrap:anywhere}
+.ac-actions button {flex:1;font-size:13px;padding:6px 3px;min-height:50px;overflow-wrap:anywhere}
 .ac-metrics div {border-radius:14px;background:#172b3a;padding:10px 8px}
 .ac-metrics small {display:block;color:#aed0dd;font-size:13px;margin-bottom:3px}
 .ac-metrics b {font-size:clamp(15px,4.65vw,22px);letter-spacing:-.6px}
@@ -646,4 +646,79 @@ dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;backgrou
 @media(max-height:700px){.ac-map canvas{height:145px;object-fit:cover}.ac-screen section{gap:6px}.ac-profile canvas{height:34px}.ac-metrics div{padding:6px}}
 .ac-guidance span {display:flex;align-items:center;gap:6px}
 .ac-guidance svg {flex:none}
-.ac-turns button {display:flex;align-items:center;justify-content:center;flex-direction:column;gap:3px;min-height:68px}
+
+/* The same three roads on Companion, in setup and in the ride. */
+.ac-road {--ridge:#87efd6}
+:is(.ac-screen,.rr) button.ac-road {
+  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto auto;align-items:center;
+  gap:4px;min-width:0;padding:7px 6px;border-radius:11px;border:1px solid #a4d2ed38;
+  font:650 13px/1.12 system-ui;font-variant-numeric:tabular-nums;letter-spacing:-.02em;
+  color:#f5fcff;background:linear-gradient(145deg,#ffffff19,#dbfaff0b);overflow-wrap:anywhere
+}
+.ac-road[data-slope=hill] {--ridge:#ffd387}
+.ac-road[data-slope=steep] {--ridge:#ffa284}
+:is(.ac-screen,.rr) button.ac-road[aria-pressed=true] {
+  --ridge:#096254;background:linear-gradient(135deg,#b9ffe8,#76e6cb);color:#092c32;border-color:#d4fff4
+}
+.ac-road .ac-slope,.ac-road .ac-length {
+  display:flex;align-items:center;justify-content:space-between;gap:3px;
+  font-size:max(10px,.84em);line-height:1.18;font-weight:620
+}
+.ac-road .ac-slope {color:var(--ridge)}
+.ac-road .ac-slope svg {width:1.58em;height:1.58em;flex:none}
+.ac-road strong {font-weight:730;text-align:left}
+.ac-road .ac-ridge {display:block;width:100%;height:1.55em;color:var(--ridge)}
+.ac-road .ac-length {flex-wrap:wrap;letter-spacing:-.025em;font-variant-numeric:proportional-nums}
+.ac-road .ac-length span {white-space:nowrap}
+.ac-road:focus-visible {outline:3px solid #ffcc88;outline-offset:1px}
+@media(max-width:365px){
+  :is(.ac-screen,.rr) button.ac-road {padding:6px 4px;font-size:12px}
+}
+@media(max-height:700px){
+  .ac-screen button.ac-road {gap:2px;padding-block:5px}
+  .ac-screen .ac-road .ac-ridge {height:1em}
+}
+
+/* One read-only interval display for the rider and Companion. */
+.ac-step {
+  --cue:#ffcf70;display:grid;gap:7px;min-width:0;box-sizing:border-box;
+  font:600 14px/1.15 system-ui,sans-serif;font-variant-numeric:tabular-nums;
+  color:#f7fcff;text-align:left;letter-spacing:normal;
+}
+.ac-screen .ac-step {padding:12px;border-radius:16px;background:#132b3e;border:1px solid #addef230}
+.ac-step:is([data-phase=rest],[data-phase=cooldown]) {--cue:#86e1ff}
+.ac-step:is([data-phase=warmup],[data-phase=steady]) {--cue:#85f7d5}
+.ac-step .ac-now {display:flex;gap:9px;align-items:center;min-width:0}
+.ac-step .ac-now span {font-size:.86em;background:#ffffff18;border-radius:7px;padding:4px 6px}
+.ac-step .ac-now b {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.ac-step .ac-now strong,.ac-step time {font-weight:770;font-size:1.42em;letter-spacing:-.035em;line-height:1}
+.ac-step .ac-now strong,.ac-step.ac-change time {color:var(--cue)}
+.ac-step .ac-next {display:flex;align-items:center;justify-content:space-between;gap:6px;color:#c5dae5;font-size:.87em;line-height:1.2}
+.ac-step .ac-next span:last-child {color:var(--cue);white-space:nowrap}
+.ac-step .ac-next span:empty {display:none}
+.ac-step progress {display:block;appearance:none;border:0;width:100%;height:5px;background:#ffffff21;border-radius:9px;overflow:hidden}
+.ac-step progress::-webkit-progress-bar {background:transparent}
+.ac-step progress::-webkit-progress-value {background:var(--cue);border-radius:9px}
+.ac-step progress::-moz-progress-bar {background:var(--cue);border-radius:9px}
+@media(max-width:365px) {
+  .ac-screen .ac-step {padding:9px;font-size:12px}
+  .ac-step .ac-now {gap:5px}
+}
+@media(max-height:800px) {
+  .ac-screen section:has(.ac-step:not([hidden])) {gap:7px;margin:8px 0}
+  .ac-screen section:has(.ac-step:not([hidden])) .ac-map canvas {height:clamp(102px,18dvh,160px);object-fit:cover}
+  .ac-screen section:has(.ac-step:not([hidden])) .ac-profile canvas {height:29px}
+}
+/* Keep Lap and Pause reachable before the longer elevation chart. */
+@media(max-height:700px) {
+  .ac-screen .ac-profile {order:1}
+  .ac-screen .ac-guidance span {margin:2px 0}
+  .ac-screen .ac-actions button {min-height:46px}
+}
+@media(max-height:620px) {
+  .ac-screen section,.ac-screen section:has(.ac-step:not([hidden])) {margin:5px 0;gap:5px}
+  .ac-screen .ac-guidance strong {font-size:18px;letter-spacing:-.4px}
+  .ac-screen .ac-guidance span {font-size:15px}
+  .ac-screen .ac-guidance svg {width:21px;height:21px}
+  .ac-screen .ac-map canvas {height:100px}
+}

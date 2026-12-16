@@ -2,15 +2,15 @@
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,
   summits,summitCourse,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
 import {director,highlights,clipWriter} from "./astra-tv.js";
-import {rideScreen,shareScreen,openCompanion,reactions,turnOrder as directions,
+import {rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,reactions,turnButtons,turnOrder,
   astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
 import {deck,duration,titleOf,distanceOf} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
 import {drawMap} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
-import {elevation,instruments,rideDisplay,rideTools} from "./alpine-desktop.js";
-import {packetRiders,forecast,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,pedalStroke,paceGroup} from "./alpine-course.js";
-import {createScene,framePacer,kitColour} from "./alpine-scene.js";
+import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
+import {packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
+import {createScene,displayBudget,framePacer,kitColour} from "./alpine-scene.js";
 import {lighting,weatherLayer} from "./alpine-light.js";
 
 // A surface pack contains RGBA pixels only. No scripts, account data or tracks.
@@ -43,7 +43,7 @@ function styles(){
 // All presence data stays in memory. The server resolves identity from the session.
 export function liveGroup(owner,active,position,change,{course,watch=false,room}={}) {
   let session="",closed=false,timer,backoff=2000,lastAck=-Infinity;
-  let riders=[],message="Connecting…";
+  let riders=[],timeline,message="Connecting…";
   async function send(op,data) {
     const res=await fetch("/api/fitness/ride-world",{method:"POST",credentials:"same-origin",
       headers:{"Content-Type":"application/json","X-Inflite-Route-Owner":owner},
@@ -65,7 +65,7 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room}
   };
   function close(){
     if(closed)return;
-    closed=true;clearTimeout(timer);leave(session);session="";riders=[];
+    closed=true;clearTimeout(timer);leave(session);session="";riders=[];timeline=null;
   }
   async function sync(){
     if(closed || !active())return close();
@@ -76,14 +76,16 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room}
     try{
       const packet=await send(st?session?"move":"join":watch?"watch":"list",st?
         {edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,session,course,
-          kit:st.outfit,lane:st.lane,gesture,
+          kit:st.outfit,lane:st.lane,standing:st.stand>=.5,gesture,
           broadcast:st.broadcast||undefined,scene:st.broadcast?st.scene:undefined}:{course});
       if(closed || !active()){leave(packet.session);return close();}
       if(gesture&&st.gesture===gesture)delete st.gesture;
       session=packet.session||"";
       const clock=performance.now();lastAck=clock;
       const rows=packet.riders.filter(r=>roads[r.edge] && r.s<=roads[r.edge].length);
-      riders=packetRiders(rows,riders,packet.now,clock,clock-now);
+      const next=packetRiders(rows,riders,packet.now,clock,clock-now);
+      timeline=riderTimeline(next,riders);
+      riders=next;
       message=riders.length?"":room?"No other event riders nearby":"No friends riding yet";
       backoff=st||watch?2000:5500;
     }catch(e){
@@ -100,7 +102,7 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room}
   }
   sync();
   return {close,get session(){return session;},get publishing(){return !!session&&performance.now()-lastAck<12000;},get message(){return message;},all(now=performance.now()){
-    return riders.filter(r=>now-r.received<12000).map(r=>forecast(r,now));
+    return timeline?.(now)||[];
   }};
 }
 
@@ -223,6 +225,14 @@ export function conditions(sky,hours,height,now=Date.now(),position){
   return {wet,front:dynamic?clamp((Math.sin((t+86)/128)+.53*Math.sin((t+86)/51)+.32)*.8):wet,mist:dynamic?Math.max(mist,wet*.7):wet*.7,snow,wind,dir:dynamic?210+80*Math.sin(t/201):245,temp:snow?-3:18-height*.006,
     label:sky==="forecast"?"Simulated · "+label:label};
 }
+// Drop old poses so a returning rider doesn't resume a turn from a
+// previous session. Allocate only when someone has left.
+function retainRiders(motion,riders,local=false){
+  if(motion.size<=riders.length+Number(local))return;
+  const present=new Set(riders.map(r=>r.id));
+  if(local)present.add("self");
+  for(const id of motion.keys())if(!present.has(id))motion.delete(id);
+}
 export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,mac,offline,shareCompanion=false,activities=[],loadActivity}){
   styles();
   const unit=metric?"km":"mi", scale=metric?1000:1609.344;
@@ -295,6 +305,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   let remember=false,fields=[],rider,explore=false,showFPS=false;
   let endPreview=()=>{};
   const screen=rideDisplay();
+  const sounds=rideSoundControls();
   const summary=()=>h("div.al-summary",{},icon("ride",20),h("b",{},circuits[state.name].name),
     h("span",{},groupSelect().find(([id])=>id===mode)[1]));
   function measurements(){
@@ -486,11 +497,6 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     return panel;
   }
-  // The arena branch is on the lake side. The long passes are beyond
-  // the shorter climbs. Keep touch and keyboard in physical road order.
-  function turnOrder(index){
-    return directions(index,state.dir);
-  }
   function setup(paused,hasSensor,gear=[]) {
     leave();endPreview();closeWatch();stopEvent();
     const course=h("section.rr-panel.al-course");
@@ -516,17 +522,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       (track?["Forest","Fields","Rock"]:["Forest","Fields","Sand","Rock","Water"]).map(label=>h("span",{},label))));
     if(!paused && state.name!=="free")details.append(elevation(state,route,controls,far,high));
     if(!paused && state.name==="free"){
-      const forkInfo=fork(state);
-      const first=h("div.al-first",{},h("b",{},"First junction"),h("span",{},near(left(state))));
-      const buttons=forkInfo.options.map((r,k)=>{
-        const button=btn([r.name,h("small",{},far(r.length)+(r.gain?" · "+high(r.gain)+" ↑":" · Flat"))],()=>{
-          state.pick=k;selectTurn();mapView();
-        });
-        return button;
+      const first=h("div.al-first",{role:"group","aria-label":"First junction"},h("b",{},"First junction"),h("span",{},near(left(state))));
+      const choices=turnButtons(state,metric,k=>{
+        state.pick=k;choices.select(k);mapView();
       });
-      const selectTurn=()=>buttons.forEach((b,k)=>b.setAttribute("aria-pressed",String(k===fork(state).choice)));
-      selectTurn();
-      first.append(...turnOrder(forkInfo.i).map(i=>buttons[i]));
+      choices.select(fork(state).choice);
+      first.append(...choices.buttons);
       details.append(first);
     }
     const expand=()=>{
@@ -618,7 +619,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       graphics.append(h("small",{},s?s.name+" · "+s.width+" × "+s.height+" · "+s.hz+" Hz":"Use the Ride menu to select a display or show live data."));
       graphics.append(label("Render resolution",select([["0","Adaptive"],["1080","Up to 1080p"],["1440","Up to 1440p"],["2160","Up to 4K"],["2880","Up to 5K"],["3384","Up to 6K"],["4320","Up to 8K"]],String(state.pixels||0),v=>state.pixels=Number(v))));
     }
-    block.append(weatherPicker(),graphics);
+    block.append(weatherPicker(),sounds.setup(),graphics);
     if(mode==="race")block.append(h("small",{},"Virtual field · "+category(book.rating)+" · "+(book.rating||1000)+" rating"));
     if((mode==="race"||mode==="partner")&&!paused&&!(state.stage>0)){
       pace=pace||27;
@@ -667,12 +668,15 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   function sample(force=false){
     const run=state.attempt;
     const photo=mode==="race"&&!state.tt&&run?.valid&&run.length-state.metres<400&&(!run.finish||state.seconds-run.finish<6);
-    if(!force&&replay.length&&state.seconds-replay.at(-1)[0]<(photo?.4:2))return;
+    const standing=state.stand>=.5,previous=replay.at(-1);
+    // Sample a change of stance even if a short sprint falls between two
+    // regular replay points. Old replays have no stance column.
+    if(!force&&previous&&previous[9]===standing&&state.seconds-previous[0]<(photo?.4:2))return;
     // Keep near-line video samples bounded even if someone stops on the line.
     if(photo&&!run.finish&&replay.length>=64)replay[replay.length-64][8]=null;
     const shot=photo?peers.filter(r=>Math.abs(r.metres-state.metres)<120)
-      .map(r=>[r.id,r.edge,r.s,r.dir,r.lane,r.speed,r.metres,r.kit,r.label]):null;
-    replay.push([state.seconds,state.edge,state.s,state.dir,state.speed,state.metres,state.lane,state.pick,shot]);
+      .map(r=>[r.id,r.edge,r.s,r.dir,r.lane,r.speed,r.metres,r.kit,r.label,r.stand>=.5]):null;
+    replay.push([state.seconds,state.edge,state.s,state.dir,state.speed,state.metres,state.lane,state.pick,shot,standing]);
   }
   function review(ride){
     replay=ride.replay||[];
@@ -738,7 +742,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(url)URL.revokeObjectURL(url);save.hidden=true;
       try{
         writer=clipWriter();record.textContent="End clip";
-        if(!playing||reel){cursor=0;cut=0;}
+        if(!playing||reel){cursor=0;cut=0;motion.clear();}
         angle=camera.value="auto";playing=true;play.textContent="Pause replay";
         for(const o of camera.options)if(o.value==="map")o.disabled=true;
       }catch{record.textContent="Video unavailable";record.disabled=true;}
@@ -785,16 +789,16 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     let seek,play;
     if(recording){
       seek=h("input",{type:"range",min:0,max:recording.at(-1)[0],step:.1,value:from,"aria-label":"Replay time"});
-      seek.oninput=()=>{cursor=seek.valueAsNumber;cut=Math.max(0,cuts.findIndex(w=>w[1]>=cursor));lastUi=-Infinity;};
+      seek.oninput=()=>{cursor=seek.valueAsNumber;cut=Math.max(0,cuts.findIndex(w=>w[1]>=cursor));lastUi=-Infinity;motion.clear();};
       play=btn("Pause replay",()=>{
-        if(cursor>=Number(seek.max)){cursor=0;cut=0;}
+        if(cursor>=Number(seek.max)){cursor=0;cut=0;motion.clear();}
         playing=!playing;play.textContent=playing?"Pause replay":"Play replay";
       });
       dialog.lastChild.append(play,seek);
     }else feed=liveGroup(owner,()=>on&&current(),null,()=>{lastUi=-Infinity;},{course:track?.code,watch:true,room:event?.id});
     function playback(dt){
       cursor=Math.min(Number(seek.max),cursor+(playing?dt:0));
-      if(reel&&playing&&cut<cuts.length-1&&cursor>=cuts[cut][1])cursor=cuts[++cut][0];
+      if(reel&&playing&&cut<cuts.length-1&&cursor>=cuts[cut][1]){cursor=cuts[++cut][0];motion.clear();}
       if(cursor===Number(seek.max)){endClip();playing=false;play.textContent="Play replay";}
       while(index>0&&recording[index][0]>cursor)index--;
       while(index<recording.length-1&&recording[index+1][0]<=cursor)index++;
@@ -802,14 +806,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const [t,edge,s,dir,speed,distance,lane,pick]=a;
       const portion=clamp((cursor-t)/Math.max(.001,b[0]-t));
       const ds=(b[5]-distance)*portion;
-      const rivals=(a[8]||[]).map(([id,edge,s,dir,lane,speed,metres,kit,label])=>{
+      const rivals=(a[8]||[]).map(([id,edge,s,dir,lane,speed,metres,kit,label,standing])=>{
         const next=b[8]?.find(r=>r[0]===id);
         const delta=next?(next[6]-metres)*portion:0;
-        return travel({id,edge,s,dir,kit,label,name:state.name,speed,lane:lane+((next?.[4]??lane)-lane)*portion,
+        return travel({id,edge,s,dir,kit,label,standing,name:state.name,speed,lane:lane+((next?.[4]??lane)-lane)*portion,
           broadcast:{metres:metres+delta,seconds:cursor}},delta);
       });
       return [travel({...state,id:"replay",edge,s,dir,pick,lane:lane+(b[6]-lane)*portion,speed:speed+(b[4]-speed)*portion,
-        label:"You",name:track?"imported":"free",broadcast:{metres:distance+ds,seconds:cursor}},ds),...rivals];
+        stand:undefined,standing:a[9],label:"You",name:track?"imported":"free",broadcast:{metres:distance+ds,seconds:cursor}},ds),...rivals];
     }
     function update(riders,now){
       const sorted=riders.slice().sort((a,b)=>b.broadcast.metres-a.broadcast.metres);
@@ -845,9 +849,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       }
     }
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
-    const follow=riderMotion();
+    const follow=riderMotion(),measure=displayBudget();
     function animate(now){
       if(!current()||!on)return close();
+      const budget=measure(now);
       const dt=prior?clamp((now-prior)/1000,0,.5):0;
       prior=now;
       const riders=recording?playback(dt):follow(feed.all(now),now);
@@ -872,6 +877,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         empty.textContent="Rendering Astra…";
         video.hidden=angle==="map";zoom.hidden=tools.hidden=!video.hidden;
         if(angle==="map"){
+          if(motion.size)motion.clear();
           rain.draw(now,{},true);record.disabled=true;
           if(now-lastUi>240||!zoom.dataset.ready){Object.assign(mapState,focus);mapView();zoom.dataset.ready="true";}
         }else{
@@ -879,18 +885,15 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             if(!view)view=createScene(video,quality==="ultra"?ultraTexture:null,fresh=>{
               rain.destroy();video=fresh;rain=weatherLayer(video);
             });
-            if(motion.size>riders.length){
-              const present=new Set(riders.map(r=>r.id));
-              for(const id of motion.keys())if(!present.has(id))motion.delete(id);
-            }
             if(!writer&&record.textContent==="Export clip")record.disabled=false;
             for(const r of riders){
-              if(!motion.has(r.id))motion.set(r.id,{angle:0,rpm:0,spin:0,tuck:0,stand:0});
-              r.pose=pedalStroke(motion.get(r.id),playing?dt:0,r.speed,at(r).grade,null);
+              if(!motion.has(r.id))motion.set(r.id,{angle:0,rpm:0,spin:0,tuck:0,stand:r.standing?1:0});
+              r.pose=riderPose(motion.get(r.id),playing?dt:0,r,reduced.matches);
             }
+            retainRiders(motion,riders);
             focus.camera=angle==="auto"?shot.camera:angle;focus.quality=quality;focus.season=season;focus.conditions??=conditions(focus.scene?.weather||"live",null,at(focus).y,Date.now(),focus);
             rain.draw(now,focus,reduced.matches);
-            if(view.render(focus,others,recording?lightingMode:focus.scene?.light||"cycle",now,"hoods",1000/60,reduced.matches)&&!video.dataset.ready)
+            if(view.render(focus,others,recording?lightingMode:focus.scene?.light||"cycle",now,"hoods",budget,reduced.matches)&&!video.dataset.ready)
               video.dataset.ready="true";
             if(writer)try{writer.draw(video,now,roads[focus.edge].name+"    ·    "+info.textContent,cursor/Number(seek.max));}catch{endClip();}
           }catch{
@@ -930,7 +933,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     state.lane??=1.41;state.brake=false;
     state.metres??=ride.distance||0;state.seconds??=ride.s?.t?.at(-1)||0;
-    state.speed=0;manual=!hasSensor;
+    state.speed=state.stand=state.sprintHold=0;state.climbCycle=null;manual=!hasSensor;
     if(remember){
       const changed={};
       for(const k of ["weight","heightCm"])if(settings[k] && settings[k]!==known[k])changed[k]=known[k]=settings[k];
@@ -967,18 +970,25 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       peers=paceGroup(pack,rollout);
     }
   }
-  function step(dt,values){
-    clock=performance.now();
+  // The recorder and the between-tick preview need the same draft model.
+  // Ghosts are visual only and time trials never provide a slipstream.
+  function drafting(start){
+    if(state.tt)return [];
+    if(mode==="friends")return elapsed=>group?.all(start+1000*elapsed)||[];
+    return peers;
+  }
+  function step(dt,values,now=performance.now()){
+    clock=now;
     input={pwr:values.pwr,spd:values.spd,cad:values.cad,hr:values.hr};
     state.conditions=conditions(sky,forecastHours,at(state).y,Date.now(),state);
     const oldS=state.s,oldDir=state.dir;
-    const close=mode==="friends"?group?.all()||[]:state.tt?[]:peers;
-    const metres=advance(state,dt,input,rider,manual?watts:0,state.conditions,close);
-    if(cohesion&&mode==="friends"&&(!event||event.kind==="group"))regroup(state,close,dt);
+    const riderAtStart=mode==="race"||mode==="partner"?{...state}:null;
+    const metres=advance(state,dt,input,rider,manual?watts:0,state.conditions,drafting(clock-dt*1000));
+    if(cohesion&&mode==="friends"&&(!event||event.kind==="group"))regroup(state,group?.all(clock)||[],dt);
     state.seconds+=dt;state.metres+=metres;
     if(event)state.progress=Math.round(Math.min(distanceOf(event.course),state.metres));
     if(!state.attempt.assisted)trackAttempt(state.attempt,state,oldS,oldDir,dt,metres);
-    if(mode==="race"||mode==="partner")raceStep(peers,state,dt,state.conditions,state.attempt.length);
+    if(riderAtStart)raceStep(peers,state,dt,state.conditions,state.attempt.length,riderAtStart);
     if(state.broadcast)broadcastState();
     sample();
     rollout+=dt;
@@ -1032,13 +1042,16 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const crowd=h("div.al-crowd");
     const names=h("div.al-names");
     const forkBox=h("div.al-turn",{hidden:true}),tip=h("div.al-tip",{hidden:true,role:"status"});
-    const turnInfo=h("b"),options=h("div");
+    const turnInfo=h("b"),options=h("div",{role:"group","aria-label":"Choose the next road"});
+    const turnStatus=h("span.al-turn-status",{role:"status","aria-atomic":"true"});
     forkBox.append(turnInfo,options);
-    const target=h("div.al-target",{hidden:true});
+    const workout=intervalPanel(),target=workout.el;
+    target.classList.add("al-target");
     const reverse=btn("U-turn",()=>{
       if(state.stage!=null||event)return;
       state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
-      state.dir*=-1;state.pick=null;state.name=track?"imported":"free";state.speed=0;
+      state.dir*=-1;state.pick=null;state.name=track?"imported":"free";
+      state.speed=state.stand=state.sprintHold=0;state.climbCycle=null;
       turnKey="";refresh();
     });
     if(state.stage!=null)reverse.disabled=true;
@@ -1066,19 +1079,40 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const mark=btn([icon("today",18),"Lap"],lap);
     const controls=h("div.al-buttons",{},reverse,race,mark,action);
     const tune=h("div.al-tune");
-    const dial=(title,callback)=>{
+    const dial=(title,callback,center=h("span",{},title))=>{
       const down=btn("−",()=>callback(-1)),up=btn("+",()=>callback(1));
       down.setAttribute("aria-label","Decrease "+title);
       up.setAttribute("aria-label","Increase "+title);
-      tune.append(h("div",{},down,h("span",{},title),up));
+      const controls=h("div",{},down,center,up);
+      tune.append(controls);
+      return controls;
     };
-    const effort=d=>{watts=clamp(watts+d*10,0,650);refresh();};
-    if(manual)dial("Sim watts",effort);
-    if(hasPlan || (control!=="free" && control!=="terrain"))dial(hasPlan?"Intensity":"Target",adjust);
+    const delivered=()=>state.reserve<1?Math.min(watts,rider.cp):watts;
+    let effort;
+    if(manual){
+      const setPower=value=>{
+        if(Number.isFinite(value))watts=clamp(Math.round(value),0,2000);
+        setpoint.value=watts;
+        refresh();
+      };
+      const setpoint=h("input.al-sim-watts",{type:"number",min:0,max:2000,step:1,inputmode:"numeric",value:watts,
+        "aria-label":"Simulated power in watts",title:"Simulated power · 0–2000 W",onfocus:()=>setpoint.select(),
+        onchange:()=>setPower(setpoint.valueAsNumber),
+        onkeydown:e=>{
+          if(e.key!=="Enter"&&e.key!=="Escape")return;
+          e.preventDefault();
+          if(e.key==="Escape")setpoint.value=watts;
+          setpoint.blur();
+        }});
+      effort=d=>setPower(watts+d*10);
+      dial("Sim watts",effort,h("label.al-sim",{},setpoint,"W"));
+    }
+    const intensity=hasPlan?dial("Intensity",adjust):null;
+    if(!hasPlan&&control!=="free"&&control!=="terrain")dial("Target",adjust);
     if(control!=="free")tune.append(btn("Release",release));
     const foot=h("div.al-actions",{},tune,controls);
     const loading=h("div.al-load",{role:"status"},"Building Astra…");
-    let status={},turnKey="",choices=[],lost=false;
+    let status={},turnKey="",choices,lost=false;
     const nearby=now=>{
       const list=mode==="friends"?group?.all(now)||[]:state.tt?[]:peers;
       const rival=ghostBase&&ghostAt(ghost.trace,state.attempt.seconds,ghostBase,ghost.label);
@@ -1087,8 +1121,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     race.setAttribute("aria-label","Race controls");
     const show=msg=>{tip.textContent=msg;tip.hidden=!msg;};
     const choose=n=>{
-      if(event||track||state.stage!=null)return;
-      if(n!==fork(state).choice){state.attempt.valid=false;ghostBase=null;}
+      // A tap, key press or Companion confirmation of the planned branch
+      // must preserve the remaining itinerary, pacers and timed attempt.
+      if(event||track||state.stage!=null||n===fork(state).choice)return;
+      state.attempt.valid=false;ghostBase=null;
       state.pick=n;state.name="free";
       for(const q of peers)if(q.edge===state.edge){q.pick=n;q.name="free";}
       if(mode==="pace" && pack.edge===state.edge && pack.dir===state.dir){
@@ -1101,45 +1137,55 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       clearTimeout(tipTimer);show(msg);
       tipTimer=setTimeout(()=>show(""),3600);
     };
-    const desktop=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,steer,braking,race,
+    const {sound,speaker,row}=sounds.live(notice);
+    racing.append(row);
+    const desktop=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,steer,braking,race,speaker,controls,
       turn:right=>{
         if(forkBox.hidden)return false;
-        choose(turnOrder(fork(state).i)[right===null?1:right?2:0]);
+        choose(turnOrder(fork(state).i,state.dir)[right===null?1:right?2:0]);
         return true;
       }});
     const navigation=h("div.al-navigation",{},top,target);
-    panel.append(canvas,zoom,tools,names,sensors,navigation,mapBtn,crowd,forkBox,tip,foot,racing,desktop.strip,desktop.help,loading);
+    panel.append(canvas,zoom,tools,names,sensors,navigation,mapBtn,crowd,forkBox,turnStatus,tip,foot,racing,desktop.strip,desktop.help,loading);
     host.replaceChildren(panel);
     const resize=new ResizeObserver(()=>{if(active&&panel.isConnected)refresh();});
     resize.observe(panel);
     const unlink=companion&&!offline?shareScreen(api,()=>active&&current()&&panel.isConnected,
-      ()=>rideScreen(state,input,{turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts}),cmd=>{
-        if(cmd.kind==="turn"&&cmd.edge===state.edge&&cmd.dir===state.dir)choose(cmd.pick);
+      ()=>rideScreen(state,input,{cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered()}),cmd=>{
+        if(cmd.kind==="turn"){
+          if(cmd.edge!==state.edge||cmd.dir!==state.dir||track||event||state.stage!=null)return false;
+          choose(cmd.pick);
+        }
         else if(cmd.kind==="pause")pause();
         else if(cmd.kind==="lap")lap();
         else if(mode==="friends"&&Object.hasOwn(reactions,cmd.kind))react(cmd.kind);
       },notice):()=>{};
-    stopDraw=()=>{if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);};
+    stopDraw=()=>{sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);};
     const riding=()=>zoom.hidden||desktop.wide.matches&&!lost;
     function turns(){
       const n=fork(state),remain=left(state);
-      if(track||event||state.stage!=null||remain>220){forkBox.hidden=true;return;}
+      if(track||event||state.stage!=null||remain>220){
+        if(!forkBox.hidden){
+          forkBox.hidden=true;turnKey="";turnStatus.textContent="";
+        }
+        return;
+      }
       forkBox.hidden=false;
       const key=n.i+":"+state.dir;
       if(key!==turnKey){
         turnKey=key;
-        const order=turnOrder(n.i);
-        choices=n.options.map((r,k)=>btn([h("strong",{},h("i",{class:["al-left","al-straight","al-right"][order.indexOf(k)],"aria-hidden":"true"}),r.name),
-          h("span",{},far(r.length)+(r.gain?" · "+high(r.gain)+" ↑":" · Flat"))],()=>choose(k)));
-        options.replaceChildren(...order.map(i=>choices[i]));
+        choices=turnButtons(state,metric,choose,true);
+        options.replaceChildren(...choices.buttons);
       }
       turnInfo.textContent="Junction in "+near(remain);
-      choices.forEach((b,k)=>b.setAttribute("aria-pressed",String(k===n.choice)));
+      // Announce the incoming junction and changed choices, never every metre.
+      const selected=choices.select(n.choice);
+      if(selected)turnStatus.textContent=turnInfo.textContent+". Selected "+selected+".";
     }
     refresh=()=>{
       if(!active)return;
-      const {values={},elapsed="00:00",distance=0,goal="",light=""}=status;
-      const wattsShown=manual&&state.reserve<1?Math.min(watts,rider.cp):manual?watts:values.pwr;
+      const {values={},elapsed="00:00",distance=0,cue,intervalName,light=""}=status;
+      const wattsShown=manual?delivered():values.pwr;
       const air=state.conditions;
       line.textContent=air.label+" · "+roadSurface(state)+" · "+display(air.wind*1000/scale)+" "+unit+"/h wind";
       forces.textContent=display(Math.abs(state.headwind||0)*3600/scale)+" "+unit+"/h "+(state.headwind<0?"tail":"head")+"wind · "+
@@ -1179,13 +1225,15 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       else if(mode==="race")ascent.textContent="P"+(1+peers.filter(q=>q.metres>state.metres).length)+" / "+(peers.length+1)+" · "+(sector(state)||ascent.textContent);
       gradient.textContent=(g>.04?"+":"")+display(g,1)+"%";
       if(mac)window.astraTelemetry?.({
-        road:road.textContent,next:ascent.textContent,Time:String(elapsed),
+        road:cue?road.textContent+" · "+ascent.textContent:road.textContent,
+        next:cue?workoutLine(cue):ascent.textContent,Time:String(elapsed),
         Power:data.power.textContent+(manual?" W · sim":" W"),Speed:data.speed.textContent+" "+unit+"/h",
         Grade:gradient.textContent,"Heart rate":data.hr.textContent+" bpm",Cadence:data.cad.textContent+" rpm",
         Distance:data.distance.textContent+" "+unit,Climb:data.height.textContent+(metric?" m":" ft")
       });
       gradient.dataset.climb=g>6?"steep":g>2?"up":g< -1?"down":"flat";
       const others=nearby(performance.now());
+      sound.update(state,manual?{pwr:wattsShown}:input,others,motion.get("self")?.gear);
       if(!desktop.wide.matches || zoom.hidden&&!panel.classList.contains("al-minimal") || lost){
         const width=desktop.wide.matches?506:382;
         if(map.width!==width){map.width=width;map.height=desktop.wide.matches?320:254;}
@@ -1195,8 +1243,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       names.hidden=!riding();
       profile(art,state);
       turns();
-      target.hidden=!goal;
-      target.textContent=goal;
+      if(!target.hidden&&!cue)notice("Workout complete · Free ride");
+      workout.update(cue,intervalName);
+      if(intensity&&!cue&&status.seconds!=null)intensity.remove();
       crowd.hidden=state.tt||mode==="solo"&&!ghostBase;
       if(!crowd.hidden){
         const wide=desktop.wide.matches;
@@ -1236,35 +1285,22 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       notice("3D unavailable · riding on the course map");
       refresh();
     }
-    let last=0,budget=1000/60;
-    const present=framePacer(rate);
-    const intervals=[];
+    let last;
+    const present=framePacer(rate),measure=displayBudget(rate);
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     const follow=riderMotion();
     function cyclist(r,key,dt,cad,pedalling){
       if(!motion.has(key))motion.set(key,{rpm:0,angle:r.angle??r.kit??0,spin:0,stand:0,tuck:0});
-      r.pose=pedalStroke(motion.get(key),dt,r.speed,at(r).grade,cad,pedalling,key==="self"?(manual?watts:input.pwr):r.effort);
-      const target=Math.atan(at(r).bend*r.speed*r.speed/9.81);
-      r.pose.lean=(r.pose.lean??target)+(target-(r.pose.lean??target))*(-Math.expm1(-dt*8));
+      r.pose=riderPose(motion.get(key),dt,r,reduced.matches,cad,pedalling,key==="self"?(manual?watts:input.pwr):r.effort);
       return r;
     }
     function animate(now){
       if(!active||!current()||tag!==instance)return;
-      // Present on every animation callback, including 90, 120 and 144 Hz.
-      const elapsed=last?now-last:0;
+      const budget=measure(now);
       if(!present(now)||scene?.waiting){frame=requestAnimationFrame(animate);return;}
+      const elapsed=last===undefined?0:now-last;
       last=now;
-      // A short interval after a dropped frame is not a new refresh rate.
-      if(elapsed>=3 && elapsed<40){
-        intervals.push(elapsed);
-        if(intervals.length===24){
-          intervals.sort((a,b)=>a-b);
-          budget=Math.min(1000/60,intervals[5]);
-          intervals.length=0;
-        }
-      }
       const dt=clamp(elapsed*.001,0,.25);
-      if(rate)budget=1000/rate;
       if(!riding())rain.draw(now,{},true);
       if(riding()){
         try{
@@ -1274,7 +1310,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           const held=clamp((now-clock)/1000,0,.6);
           const {attempt,...st}=state;
           const fieldNow=nearby(now);
-          advance(st,held,input,rider,manual?watts:0,state.conditions,fieldNow.filter(r=>!r.ghost));
+          advance(st,held,input,rider,manual?watts:0,state.conditions,drafting(clock));
           cyclist(st,"self",dt,input.cad,(manual?watts:input.pwr??input.spd??0)>0);
           const predicted=mode==="friends"?fieldNow:fieldNow.map(r=>travel({...r},r.speed*held));
           const people=follow(predicted,now,st).map(other=>{
@@ -1282,6 +1318,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
               clamp(40+other.speed*4.8+other.kit%4*3,49,105):null;
             return cyclist(other,other.id,dt,cad,at(other).grade>-.045);
           });
+          retainRiders(motion,people,true);
           rain.draw(now,st,reduced.matches);
           const labels=scene.render(st,people,lightingMode,now,settings.position,budget,reduced.matches);
           if(!labels){frame=requestAnimationFrame(animate);return;}

@@ -65,7 +65,8 @@ async function open(id,hub,width,theme,astra=false){
     try{
       assert.equal(r.request().headers()["x-inflite-route-owner"],id);
       const payload=r.request().postDataJSON();
-      for(const key of Object.keys(payload))assert(["op","s","edge","dir","speed","session","pick","course","kit","lane","broadcast","scene","room","progress","gesture"].includes(key));
+      for(const key of Object.keys(payload))assert(["op","s","edge","dir","speed","session","pick","course","kit","lane","standing","broadcast","scene","room","progress","gesture"].includes(key));
+      if(payload.standing!=null)assert.equal(typeof payload.standing,"boolean");
       await r.fulfill({json:await rideWorld(env,id,payload)});
     }catch(e){errors.push(e.message);await r.fulfill({status:400,json:{error:e.message}});}
   });
@@ -103,6 +104,47 @@ async function open(id,hub,width,theme,astra=false){
   return {p,dialog,click,choose,state,shot};
 }
 
+// Read world positions straight from the ride vertex shader. This catches
+// camera-relative wind, inverted bearings and motion in clear, calm weather.
+async function checkWind(p){
+  const {calm,later,east,west,half,error}=await p.evaluate(async root=>{
+    const {makeProgram,vertex}=await import(root+"alpine-light.js");
+    const gl=document.createElement("canvas").getContext("webgl2");
+    const program=makeProgram(gl,vertex,"#version 300 es\nprecision highp float; out vec4 c; void main(){c=vec4(0.);}");
+    gl.transformFeedbackVaryings(program,["point"],gl.INTERLEAVED_ATTRIBS);
+    gl.linkProgram(program);gl.useProgram(program);
+    const loc=k=>gl.getUniformLocation(program,k);
+    gl.uniform3f(loc("right"),0,0,1);
+    gl.vertexAttrib3f(1,0,1,0);
+    // Canopy, grass tip, grass root and windsock tail, all at the origin.
+    const samples=new Float32Array([0,1,6, 0,1,9, 0,0,9, 1,.19,28]);
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER,samples,gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(3);gl.vertexAttribPointer(3,3,gl.FLOAT,false,0,0);
+    const out=gl.TRANSFORM_FEEDBACK_BUFFER;
+    gl.bindBufferBase(out,0,gl.createBuffer());
+    gl.bufferData(out,samples.byteLength,gl.STREAM_READ);
+    gl.enable(gl.RASTERIZER_DISCARD);
+    function sample(dx,strength,time){
+      gl.uniform2f(loc("downwind"),dx,0);gl.uniform4f(loc("weather"),0,0,0,strength);
+      gl.uniform1f(loc("time"),time);
+      gl.beginTransformFeedback(gl.POINTS);gl.drawArrays(gl.POINTS,0,4);gl.endTransformFeedback();
+      gl.getBufferSubData(out,0,samples);
+      return Array.from(samples);
+    }
+    const result={calm:sample(1,0,1),later:sample(1,0,2),east:sample(1,1,1),
+      west:sample(-1,1,1),half:sample(1,.5,1),error:gl.getError()};
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return result;
+  },desktop?"/fitness/":"/");
+  assert.equal(error,0);
+  assert.deepEqual(calm,later);
+  assert.deepEqual(calm.slice(0,9),Array(9).fill(0));
+  for(const x of [0,3,9])assert(east[x]>0&&west[x]<0);
+  assert.deepEqual(east.slice(6,9),[0,0,0]);
+  assert(calm[10]<half[10]&&half[10]<east[10]&&east[9]>3);
+}
+
 async function desktopSetup({p,dialog,choose,shot}){
   const course=dialog.locator(".al-course"),gear=dialog.locator(".al-equipment");
   assert((await course.boundingBox()).x<(await gear.boundingBox()).x);
@@ -118,11 +160,91 @@ async function desktopSetup({p,dialog,choose,shot}){
   await p.mouse.wheel(0,-90);
   await p.waitForFunction(()=>document.querySelector(".al-map-tools button:not(:disabled)")?.getAttribute("aria-label")==="Zoom out");
   await choose("Route","free");
+  const first=dialog.locator(".al-first");
+  assert.equal(await first.locator(".ac-ridge").count(),3);
+  assert.equal(await first.getByRole("button",{name:/^Straight, Alba Marina, 2.8 km, Flat/}).getAttribute("aria-pressed"),"true");
   await dialog.locator(".al-first button").last().click();
   assert.equal(await dialog.locator(".al-first button").last().getAttribute("aria-pressed"),"true");
 }
+// Put a local restored ride at a junction without waiting for an entire climb.
+async function plannedTurn(p){
+  const result=await p.evaluate(async()=>{
+    const {createWorld}=await import("/fitness/alpine.js");
+    const {spawn,roads,travel,fork}=await import("/fitness/alpine-course.js");
+    const state=spawn("traverse"),ride={world:state,mode:"pace"};
+    const world=createWorld({current:()=>true,metric:true,offline:true,profile:{},restored:{ride}});
+    const host=document.createElement("div");
+    try{
+      world.setup(true,false);
+      world.start(ride,false);
+      const update=world.mount(host,{control:"free",pause(){},lap(){}});
+      state.s=roads[state.edge].length-120;
+      update({});
+      const message=()=>host.querySelector(".al-turn-status").textContent;
+      const initial=message();
+      state.s+=5;
+      update({});
+      const quiet=initial.includes("Passo del Cervo")&&initial===message();
+      const pick=()=>host.querySelector('.al-turn button[aria-pressed="true"]');
+      pick().click();
+      const confirmed=[state.name,ride.pack.name,state.attempt.valid];
+      travel(state,121);
+      update({});
+      const next=fork(state).choice;
+      state.s=roads[state.edge].length-120;
+      update({});
+      host.querySelector('.al-turn button[aria-pressed="false"]').click();
+      return {confirmed,next,changed:[state.name,state.attempt.valid],quiet};
+    }finally{world.stop();}
+  });
+  assert.deepEqual(result,{confirmed:["traverse","traverse",true],next:1,changed:["free",false],quiet:true});
+}
+// Exercise the browser's PCM renderer, not just the target gains. Use the
+// loudest control setting and a full group on a fast, wet descent.
+async function checkRideSounds(p){
+  const result=await p.evaluate(async()=>{
+    const {rideMixer,prepareRideAudio}=await import("/fitness/alpine-desktop.js");
+    const hz=44100,ctx=new OfflineAudioContext(2,hz*5,hz);
+    const mixer=rideMixer(ctx,await prepareRideAudio());
+    const bike={speed:11,dir:1,edge:0,s:100};
+    const fast={...bike,edge:4,s:1300,speed:31,conditions:{wet:1},brake:true,crosswind:10};
+    const pack=Array(20).fill(fast);
+    mixer.volume(100,0);
+    mixer.update(bike,{pwr:220,cad:85},[],5,1);
+    mixer.update({...bike,s:420},{pwr:2000,cad:110},[],8,2);
+    mixer.update(fast,{pwr:0,cad:0},pack,8,3);
+    mixer.volume(0,4);
+    const pcm=await ctx.startRendering();
+    return [0,1].map(channel=>{
+      const x=pcm.getChannelData(channel),peak=[0,0,0,0,0];
+      for(let i=0;i<x.length;i++){
+        const second=Math.floor(i/hz);
+        if(second!==4||i>4.25*hz)peak[second]=Math.max(peak[second],Math.abs(x[i]));
+      }
+      return peak;
+    });
+  });
+  for(const peak of result){
+    assert.equal(peak[0],0);
+    assert(peak.slice(1,4).every(v=>v>.04&&v<1),"Audible with headroom on both channels");
+    assert(peak[4]<1e-5,"Mute fades to silence");
+  }
+}
+
 async function desktopRide({p,dialog,shot,click}){
   const key=k=>p.keyboard.press(k);
+  await checkRideSounds(p);
+  const speaker=dialog.getByRole("button",{name:"Ride sounds",exact:true});
+  await key("s");
+  assert.equal(await speaker.getAttribute("aria-pressed"),"false");
+  await speaker.click();
+  assert.equal(await speaker.getAttribute("aria-pressed"),"true");
+  await click("Race controls");
+  const level=dialog.getByRole("slider",{name:"Ride volume"});
+  await level.fill("38");
+  await level.press("ArrowRight");
+  assert.equal(await level.inputValue(),"39");
+  await click("Race controls");
   const watts=dialog.locator(".al-power b");
   await key("+");assert.equal(await watts.innerText(),"150");
   await key("-");assert.equal(await watts.innerText(),"140");
@@ -166,6 +288,7 @@ async function desktopRide({p,dialog,shot,click}){
   await dialog.locator(".al-split").getByText("Lap 2").waitFor();
   await key("p");
   await dialog.getByText("Ride paused",{exact:true}).waitFor();
+  assert.equal(await dialog.getByRole("slider",{name:"Ride volume"}).inputValue(),"39");
   await p.waitForFunction(()=>!document.fullscreenElement);
   await key("h");
   assert(await dialog.getByRole("button",{name:"Resume"}).isVisible());
@@ -179,6 +302,14 @@ try{
     await mac.shot("grand-stage");
     await mac.click("Leave stage");
     await mac.choose("Route","free");
+    const intervals=!!process.env.ASTRA_INTERVALS;
+    if(intervals){
+      await mac.choose("Workout",":intervals");
+      for(const [name,value] of [["Repeats","1"],["Work (s)","12"],["Recovery (s)","8"]]){
+        const input=mac.dialog.getByLabel(name,{exact:true});
+        await input.fill(value);await input.blur();
+      }
+    }
     await phone.click("Open Companion");
     const panel=phone.p.locator("dialog.ac-screen");
     await panel.locator(".ac-wait").waitFor();
@@ -186,9 +317,80 @@ try{
     await mac.click("Start ride");
     await panel.locator(".online").waitFor();
     assert.match(await panel.locator(".ac-metrics").innerText(),/140 W/);
-    const pick=panel.locator(".ac-turns button").last();
-    await pick.click();
-    await panel.locator(".ac-turns button:last-child[aria-pressed=true]").waitFor();
+    if(!intervals){
+      const target=mac.dialog.getByLabel("Simulated power in watts");
+      await target.fill("2000");await target.press("Enter");
+      await panel.getByText("2000 W · sim",{exact:true}).waitFor();
+      await target.fill("140");await target.press("Enter");
+    }
+    async function chooseTurn(){
+      const pick=panel.locator(".ac-turns button").last();
+      const road=await pick.locator("strong").innerText();
+      assert.match(await pick.getAttribute("aria-label"),/^Right, Orchard hills, 3.8 km, 26 m ascent, 5.7% max$/);
+      assert.equal(await panel.locator(".ac-turns .ac-ridge").count(),3);
+      assert.equal(await pick.getAttribute("aria-pressed"),"false");
+      await pick.click();
+      await panel.locator(".ac-turns button:last-child[aria-pressed=true]").waitFor();
+      await panel.getByText("Turn set · "+road,{exact:true}).waitFor();
+    }
+    if(intervals){
+      const phoneCue=panel.locator(".ac-step"),rideCue=mac.dialog.locator(".ac-step");
+      await phoneCue.getByText("263 W",{exact:true}).waitFor();
+      assert.match(await rideCue.innerText(),/Recovery.*125 W/);
+      await mac.click("Increase Intensity");
+      await phoneCue.getByText("276 W",{exact:true}).waitFor();
+      assert.match(await rideCue.innerText(),/105%/);
+      assert.match(await phoneCue.innerText(),/Recovery.*131 W/);
+      assert(await phoneCue.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      if(process.env.ALPINE_SHOTS){
+        await phone.p.screenshot({path:process.env.ALPINE_SHOTS+"/intervals.png"});
+        await mac.shot("trainer");
+      }
+      await phone.p.setViewportSize({width:320,height:568});
+      assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      assert(await panel.getByText("Pause ride",{exact:true}).evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+      assert(await phoneCue.locator("time").evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+      if(!gpu){
+        const size=mac.p.viewportSize();
+        for(const [width,height] of [[320,568],[375,667],[568,320]]){
+          await mac.p.setViewportSize({width,height});
+          assert(await mac.dialog.locator(".al-tune").evaluate(el=>{
+            const {left,right}=el.getBoundingClientRect();
+            return left>=0&&right<=innerWidth;
+          }),"Power and interval controls must fit together");
+          assert(await mac.dialog.locator(".al-turn").evaluate(el=>{
+            const box=el.getBoundingClientRect();
+            return box.width>0&&[".al-map-tools",".al-target"].every(selector=>{
+              const item=el.closest(".al-hud").querySelector(selector).getBoundingClientRect();
+              return item.height>0&&item.bottom<=box.top;
+            });
+          }),"The junction must leave the map controls and interval visible");
+        }
+        await mac.p.setViewportSize(size);
+      }
+      await phone.p.setViewportSize({width:375,height:667});
+      assert(await panel.getByText("Pause ride",{exact:true}).evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+      if(process.env.ALPINE_SHOTS)await phone.p.screenshot({path:process.env.ALPINE_SHOTS+"/compact.png"});
+      await phone.p.setViewportSize({width:390,height:844});
+      await phoneCue.locator(".ac-now").getByText("Recovery",{exact:true}).waitFor();
+      assert.match(await rideCue.innerText(),/Last interval/);
+      assert.equal(await rideCue.locator("strong").innerText(),"131 W");
+      // The work lap must be recoverable as soon as the phone shows recovery.
+      const saved=await mac.p.evaluate(async id=>{
+        const {idb}=await import("/fitness/roof/idb.js");
+        const copy=await idb.get(["ride-in-progress",id]);
+        return {seconds:copy.ride.laps[0]?.secs,intensity:copy.scale};
+      },alex);
+      assert.deepEqual(saved,{seconds:12,intensity:105});
+      // Pick during recovery, while the original junction is still ahead.
+      await chooseTurn();
+      await phoneCue.waitFor({state:"hidden"});
+      await rideCue.waitFor({state:"hidden"});
+      assert.equal(await mac.dialog.getByRole("button",{name:"Increase Intensity"}).count(),0);
+    }else{
+      assert(await panel.locator(".ac-step").isHidden());
+      await chooseTurn();
+    }
     assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     if(process.env.ALPINE_SHOTS)await phone.p.screenshot({path:process.env.ALPINE_SHOTS+"/companion.png"});
     await panel.getByText("Overview",{exact:true}).click();
@@ -198,7 +400,7 @@ try{
     await panel.locator(".ac-wait").waitFor();
     await panel.getByText("Close",{exact:true}).click();
     assert.deepEqual(errors,[]);
-    console.log("PASS Companion same-account turn, metrics, map and pause");
+    console.log("PASS Companion same-account turn, metrics, map and pause"+(intervals?", intervals and recovery":""));
   }else if(process.env.ASTRA_EVENT){
     const [a,b]=await Promise.all([open(alex,true,1250,"dark",true),open(maya,false,390,"light",true)]);
     await a.click("Events");
@@ -308,7 +510,11 @@ try{
     await theatre.getByRole("button",{name:"Close",exact:true}).click();
     await course(b);await b.click("Watch live");
     await theatre.getByText("Maya Ellis · Seabreeze").waitFor();
-    await theatre.locator(".al-overview[data-ready]").waitFor();
+    const waitForView=async dialog=>{
+      await dialog.locator(gpu?"canvas.al-video[data-ready]":".al-overview[data-ready]").waitFor();
+      await dialog.locator(".al-wait").waitFor({state:"hidden"});
+    };
+    await waitForView(theatre);
     assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,1);
     await b.shot("spectator");
     await a.click("Pause");
@@ -318,6 +524,8 @@ try{
     await a.click("Replay ride");
     await a.p.getByText("You · Seabreeze").waitFor();
     await a.p.getByLabel("Replay time").fill("1");
+    await waitForView(a.p.locator("dialog.al-theatre"));
+    await a.shot("replay");
     await a.p.locator(".al-theatre").getByRole("button",{name:"Close",exact:true}).click();
     const [download]=await Promise.all([a.p.waitForEvent("download"),a.click("Download ride card")]);
     assert.equal(download.suggestedFilename(),"Astra-ride.png");
@@ -332,6 +540,7 @@ try{
     console.log("PASS Astra launch, import, garage, broadcast privacy, spectating, replay and ride card");
   }else if(gpu || desktop) {
     const a=await open(alex,desktop,desktop?1440:process.env.ALPINE_PHONE?390:894,"dark");
+    if(gpu)await checkWind(a.p);
     if(desktop)await desktopSetup(a);
     assert.equal(await a.dialog.getByRole("combobox",{name:"Lighting"}).inputValue(),"day");
     if(process.env.ASTRA_ROUTE==="gpx"){
@@ -357,9 +566,22 @@ try{
     assert.equal(await road.isVisible(),gpu,(await a.dialog.innerText()).slice(-350));
     assert.equal(await a.dialog.getByRole("button",{name:/^(Camera|Vista|Rider)$/}).count(),0);
     await a.shot(process.env.ASTRA_ROUTE||"road");
+    const target=a.dialog.getByLabel("Simulated power in watts"),power=a.dialog.locator(".al-power b");
+    await target.fill("1990");await target.press("Enter");
+    await a.click("Increase Sim watts");await a.click("Increase Sim watts");
+    assert.equal(await power.innerText(),"2000");
+    assert.equal(await target.inputValue(),"2000");
+    await a.shot("sprint");
+    await target.fill("450");await target.press("Escape");
+    assert.equal(await target.inputValue(),"2000");
+    await target.fill("140");await target.press("Enter");
+    assert.equal(await power.innerText(),"140");
     if(gpu)assert.match(await a.dialog.locator(".al-source").innerText(),/fps/);
     assert.equal(await road.isVisible(),gpu,(await a.dialog.innerText()).slice(-260));
-    if(desktop)await desktopRide(a);
+    if(desktop){
+      await desktopRide(a);
+      if(!gpu)await plannedTurn(a.p);
+    }
     else await a.click("Pause");
     assert.deepEqual(errors,[]);
     console.log("PASS",gpu?"3D view":"Course map",desktop?"desktop setup, display and keyboard controls":"");
@@ -405,8 +627,12 @@ try{
     await a.shot("overview");
     await a.click("Locate");
     await a.dialog.locator(".al-turn").getByText(/Orchard hills/).click();
+    const announcement=a.dialog.locator(".al-turn-status");
+    assert.match(await announcement.textContent(),/Selected Right, Orchard hills/);
     const flat=a.dialog.locator(".al-turn button").first();
+    assert.equal(await flat.getAttribute("aria-keyshortcuts"),"ArrowLeft");
     await a.p.keyboard.press("ArrowLeft");assert.equal(await flat.getAttribute("aria-pressed"),"true");
+    assert.match(await announcement.textContent(),/Selected Left, Opal Bay/);
     await a.p.keyboard.press("ArrowRight");assert.equal(await flat.getAttribute("aria-pressed"),"false");
     assert.match(await a.dialog.locator(".al-heading").innerText(),/Next · Orchard hills/);
     await a.p.keyboard.press("ArrowLeft");
