@@ -247,8 +247,8 @@ void main(){
     }else if(actor==1&&int(st.z+.5)==36){
       // 48 links advance per crank revolution. The lower run returns
       // towards the rear sprocket and stops with the pedals on descents.
-      float link=fract(sign(p.y-.277)*p.z*78.74-drive.z);
-      tint*=.34+.83*smoothstep(.07,.21,abs(link-.5));
+      kind=36;
+      uv.x=sign(p.y-.277)*p.z*78.74-drive.z;
     }
     if(actor==1&&equipment.y==3.&&st.x!=0.&&abs(length(p.yz-vec2(.342,st.x))-.294)<.008)
       tint=vec3(.99,.68,.106);
@@ -318,6 +318,13 @@ void main(){
     point.xz=center+turn*(local+vec2(0.,roll*p.y));
     point.y+=.095*cos(swell)-roll*local.y;
     N.xz=turn*n.xz;
+  }
+  if(kind==41){
+    float drift=transport*.02617993878+uv.x;
+    float heat=transport*.314159265+uv.x;
+    point.xz+=vec2(28.*sin(drift),23.*cos(drift))+downwind*weather.w*11.;
+    point.y+=5.*sin(3.*drift)+1.46*sin(heat);
+    uv.x=smoothstep(.77,.95,cos(heat));
   }
   vec3 d=point-eye;
   float z=dot(d,forward);
@@ -633,6 +640,11 @@ void main(){
     }else if(kind==33){
       c=mix(vec3(.989,.983,.923),vec3(.045,.069,.103),numberInk(uv));
       if(uv.y>.9)c=vec3(.98,.32,.09);
+    }else if(kind==36){
+      // Resolve links per fragment and fade the pattern before a link
+      // becomes sub-pixel. Sampling only the tube ends strobes at speed.
+      float link=.34+.83*smoothstep(.07,.21,abs(fract(uv.x)-.5));
+      c*=mix(link,.93,smoothstep(.19,.5,fwidth(uv.x)));
     }else if(kind==17){
       // Team panels follow the jersey in local coordinates, including out
       // of the saddle. Keep the wearer's orange and white chevrons distinct.
@@ -706,6 +718,10 @@ void main(){
     if(kind==11&&twilight>.35)
       c+=glow*(.16+.21*cos(point.y*1.63))*twilight;
     if(kind==23)c+=tint*(.46+twilight*1.8);
+    if(kind==41&&uv.y>2.){
+      float flame=uv.x*(1.-smoothstep(4.,25.,uv.y));
+      c+=tint*vec3(1.,.646,.3)*(.19+flame*(.57+twilight*1.73));
+    }
     if(kind==40){
       // Enamel coffee sign with a warm illuminated cup after dusk.
       float radius=length(uv);

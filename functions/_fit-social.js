@@ -1054,6 +1054,27 @@ async function raceInfo(D,me,id,now,history=false){
   if(!race)fail(404,"This event is closed or unavailable.");
   return race;
 }
+// Cumulative road metres at the eight Lake circuit junctions, rounded to
+// centimetres. Tested against the rider's generated roads so the worker
+// does not need to generate the whole 3D world to check a position.
+const lakeGates=[0,2832.10,5498.54,8164.98,10997.08,13614.59,16398.44,19182.29,21799.80];
+function checkStage(race,venue,b,progress,goal){
+  if(venue){
+    const error=Math.abs(b.s-progress%venue.lap);
+    if(b.dir!==1||b.s>venue.lap+.01||(progress<goal+200&&Math.min(error,venue.lap-error)>2))
+      fail(400,"Check the circuit position.");
+  }else if(race.course.startsWith("summit")){
+    // A summit has an automatic turnaround, possibly during the last pulse.
+    if(b.s>goal+.01||progress<goal+200&&Math.abs((b.dir===1?b.s:2*goal-b.s)-progress)>2)
+      fail(400,"Check the climbing position.");
+  }else if(race.series&&race.course==="lake"){
+    const lap=lakeGates.at(-1);
+    const error=Math.abs(lakeGates[b.edge]+b.s-progress%lap);
+    if(b.dir!==1||b.edge>7||b.s>lakeGates[b.edge+1]-lakeGates[b.edge]+.02||
+      progress<goal+200&&Math.min(error,lap-error)>2)
+      fail(400,"Check the road race position.");
+  }
+}
 // Scored stages and timed disciplines use the server clock. Clients report
 // course metres and, only in a series, a power-source flag. The flag is
 // self-reported, not proof of physical hardware. Never retain wattage.
@@ -1066,14 +1087,10 @@ function recordProgress(D,queries,race,me,session,b,now){
   if(race.finish!=null||progress<race.metres)return;
   const metres=Math.min(goal,progress),elapsed=now-race.start;
   if(timed){
-    if(venue){
-      const difference=Math.abs(b.s-progress%venue.lap);
-      if(b.dir!==1||b.s>venue.lap+.01||(progress<goal&&Math.min(difference,venue.lap-difference)>2))
-        fail(400,"Check the circuit position.");
-    }
+    checkStage(race,venue,b,progress,goal);
     const last=race.stamp??Math.max(race.joined,race.start),interval=now-last;
     if(interval<0)return;
-    if(progress>elapsed*.04+10||progress>race.metres+interval*.04+65||(!race.stamp&&progress>65))
+    if(progress>(now-Math.max(race.start,race.joined))*.035+10||progress>race.metres+interval*.035+65||(!race.stamp&&progress>65))
       fail(400,"Wait for the event clock to sync.");
     // Estimate a crossing only over consecutive pulses. A reconnect after a
     // gap uses arrival time rather than backdating the finish.

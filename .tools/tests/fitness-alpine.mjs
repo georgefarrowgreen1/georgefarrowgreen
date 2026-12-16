@@ -601,6 +601,7 @@ try{
     await a.choose("Meet at","29");
     await a.shot("cafes");
     await a.click("Garage");
+    await a.click("Rider setup");await a.choose("Virtual tyre pressure","80");await a.click("Kit & bike");
     await a.choose("Jersey","2");
     await a.choose("Design","3");
     await a.dialog.getByText("Rider & custom colours").click();
@@ -612,7 +613,11 @@ try{
     await a.click("Save to slot 1");
     await a.dialog.getByText("Kit 1 saved").waitFor();
     await a.choose("Jersey","0");
+    await a.click("Rider setup");await a.choose("Virtual tyre pressure","40");await a.click("Kit & bike");
     await a.click("Wear kit 1");
+    await a.click("Rider setup");
+    assert.equal(await a.dialog.getByRole("combobox",{name:"Virtual tyre pressure",exact:true}).inputValue(),"80");
+    await a.click("Kit & bike");
     assert.equal(await field("Race number").inputValue(),"172");
     assert.equal(await field("Jersey colour").inputValue(),"#22aa66");
     assert.equal(await a.dialog.getByRole("combobox",{name:"Jersey",exact:true}).inputValue(),"2");
@@ -631,6 +636,90 @@ try{
     assert.equal(await field("Race number").inputValue(),"172");
     assert.deepEqual(errors,[]);
     console.log("PASS custom rider, saved kit slots, bike preview and café starts");
+  }else if(process.env.ASTRA_EARTH){
+    for(const width of [390,1380]){
+      const {p,dialog,click,choose,shot}=await open(alex,false,width,"dark",true);
+      const navigate=async()=>dialog.locator(".as-explore-earth").click();
+      await navigate();
+      await shot("picker-"+width);
+      if(width===390){
+        const gpx=(a,b)=>({name:"Seabreeze.gpx",mimeType:"application/gpx+xml",buffer:Buffer.from('<gpx version="1.1"><trk><name>Seabreeze</name><trkseg><trkpt lat="52.943456" lon="'+a+'"><ele>14</ele></trkpt><trkpt lat="52.943456" lon="'+b+'"><ele>28</ele></trkpt></trkseg></trk></gpx>')});
+        await dialog.getByLabel("GPX course").setInputFiles(gpx(1.01,1.02));
+        await dialog.getByText("Seabreeze",{exact:true}).first().waitFor();
+        await dialog.getByLabel("Connecting GPX").setInputFiles(gpx(1.038492,1.02));
+        await click("Add Blakeney loop");
+        await dialog.getByRole("button",{name:"Add Glandford loop"}).waitFor();
+        await shot("private-extension");
+        await click("Save road offline");
+        await dialog.getByText("On this device · Seabreeze").waitFor();
+        await click("Ride saved road");
+        await click("Remove");
+        await dialog.getByText("Road removed from this device").waitFor();
+      }
+      await choose("Earth region","norfolk");
+      await dialog.getByText(/Choose a loop at the junction/).waitFor();
+      await navigate();
+      await shot("chosen-"+width);
+      await click("Start ride");
+      const fork=dialog.locator(".ae-turn");
+      await fork.waitFor({timeout:16000});
+      await p.waitForTimeout(900);
+      await shot("ride-"+width);
+      const turn=fork.locator("button").last();
+      await turn.click({timeout:6500});
+      assert.equal(await turn.getAttribute("aria-pressed"),"true");
+      await shot("branch-"+width);
+      if(width>1000){
+        await p.keyboard.press("ArrowUp");
+        assert.equal(await turn.getAttribute("aria-pressed"),"false");
+        await p.keyboard.press("2");
+        assert.equal(await turn.getAttribute("aria-pressed"),"true");
+      }
+      console.log("PASS Earth personal road, offline library and fork choice at "+width);
+      await p.context().close();
+    }
+    assert.deepEqual(errors,[]);
+  }else if(process.env.ASTRA_SERIES){
+    const [a,b]=await Promise.all([open(alex,true,1250,"dark",true),open(maya,false,390,"light",true)]);
+    await a.click("Events");
+    await a.dialog.getByText("Schedule a ride").click();
+    const form=a.dialog.locator(".ax-tour[open]");
+    await form.getByPlaceholder("Sunday spin").fill("Bay circuit");
+    const opt=name=>form.getByRole("combobox",{name,exact:true});
+    await opt("Format").selectOption("series");
+
+    await opt("Audience").selectOption("public");
+    await a.click("Create event");
+
+    await a.dialog.getByText("Bay circuit",{exact:true}).first().waitFor();
+    const first=(x,name)=>x.dialog.getByRole("button",{name,exact:true}).first().click();
+    await b.click("Events");await first(b,"Join Jade");await b.dialog.getByText("Select ride").first().waitFor();
+    await first(a,"Results");
+    await a.dialog.getByText("Manage captains").first().click();
+    await a.dialog.getByRole("combobox",{name:"Jade captain"}).selectOption({label:"Maya Ellis"});
+    await a.click("Set Jade captain");
+    await a.dialog.getByText("Captain updated").waitFor();
+    await first(b,"Results");
+    await b.dialog.getByText("Jade · Set team plan").first().click();
+    await b.dialog.getByRole("combobox",{name:"Team plan"}).selectOption("sprint");
+    await b.click("Share with team");
+    await b.dialog.getByText("Team plan updated").waitFor();
+    await b.shot("series-team");
+    await a.dialog.getByText("Standings",{exact:true}).first().click();
+    await a.dialog.getByText("Points & divisions").first().click();
+    await a.shot("series-standings");
+    for(const x of [b,a]){
+      await first(x,"Select ride");
+      await x.dialog.getByText("Ready · Bay circuit").waitFor();
+      await x.click("Start ride");
+    }
+    await a.dialog.getByText(/Lap 1\/4/).first().waitFor();
+    await b.dialog.getByText(/Open · Lap/).first().waitFor();
+    await a.p.waitForTimeout(2500);
+    await b.shot("series-qualifier");
+    for(const x of [b,a])await x.click("Pause");
+    assert.deepEqual(errors,[]);
+    console.log("PASS Championship creation, enrolment, team plans, captain selection, standings, open qualifier scoring");
   }else if(process.env.ASTRA_EVENT){
     const [a,b]=await Promise.all([open(alex,true,1250,"dark",true),open(maya,false,390,"light",true)]);
     await a.click("Events");
@@ -638,8 +727,10 @@ try{
     const form=a.dialog.locator(".ax-tour[open]");
     await form.getByPlaceholder("Sunday spin").fill("Bay circuit");
     const opt=name=>form.getByRole("combobox",{name,exact:true});
-    await opt("Format").selectOption("race");
-    await opt("Course").selectOption("lake");
+    const kind=process.env.RACE_KIND||"race";
+    await opt("Format").selectOption(kind);
+    if(kind==="race")await opt("Course").selectOption("lake");
+    else assert.equal(await opt("Course").count(),0);
     await opt("Audience").selectOption("public");
     await a.click("Create event");
     await a.dialog.getByText("Bay circuit",{exact:true}).waitFor();
@@ -660,7 +751,13 @@ try{
     await a.dialog.getByText(/Maya Ellis/).first().waitFor();
     await b.dialog.getByText(/Alex Jones/).first().waitFor();
     assert.equal((await rideWorld(env,alex,{op:"list"})).riders.length,0);
-    await a.shot("event");
+    if(kind!=="race"){
+      await a.dialog.getByText(/Lap 1\//).first().waitFor();
+      await a.click("Race controls");await a.click("Pull");await a.click("Lead out");
+      await b.click("Race controls");await b.click("Peel off");
+      await a.shot(kind+"-race");await b.shot(kind+"-race-phone");
+      assert.deepEqual(errors,[]);
+    }else await a.shot("event");
     for(const x of [b,a])await x.click("Pause");
     await a.p.waitForTimeout(850);
     assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_astra_here").get().n,0);

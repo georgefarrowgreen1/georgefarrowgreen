@@ -486,7 +486,7 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
       c.fillStyle=priority?"#fff2c0":"white";c.fillText(text,X,Y);
     }
     if(earth){
-      for(const town of earth.towns)label(town.name,town,earth.fork.names.includes(town.name));
+      for(const town of earth.towns||[])label(town.name,town,earth.fork.names.includes(town.name));
     }else{
     if(level>=2)for(const cafe of cafes){
       const p=at({...cafe,dir:1});

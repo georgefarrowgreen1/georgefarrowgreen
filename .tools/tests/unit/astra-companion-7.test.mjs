@@ -40,6 +40,9 @@ test("Companion separates local field placings from live events and previews spr
   assert.deepEqual(race.gate,{kind:"Sprint",metres:50,active:false});
   assert.equal(packScreen(st,"friends",riders,"qualifier").left,800);
   assert.equal(packScreen(st,"friends",riders,"track").gate,undefined);
+  // On imported venues the course edge is one lap, not the entire event.
+  assert.equal(packScreen(state(),"friends",[],"track").left,3800);
+  assert.equal(packScreen({...state(),raceGoal:1540},"friends",[],"hill").left,1340);
   assert.equal(packScreen({...st,metres:280},"race",riders).gate.active,true);
   assert.equal(packScreen({...st,metres:560},"race",riders).gate,undefined);
 });

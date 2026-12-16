@@ -1,13 +1,14 @@
 import {h,icon} from "./ui.js";
 import {outfit,bikes,clamp} from "./alpine-course.js";
-import {visibleStyle} from "./astra-identity.js";
+import {visibleStyle,pressures} from "./astra-identity.js";
 import {garageView,kitColour} from "./alpine-scene.js";
 import {paintKit} from "./astra-deck.js";
 
 // Keep the palette array readable from older installations. Each slot stores
 // only the bike and outfit, never private fit data or race settings.
 export function garageData(saved){
-  const read=value=>({kit:outfit(value?.kit??value),style:visibleStyle(value?.style)});
+  const read=value=>({kit:outfit(value?.kit??value),style:visibleStyle(value?.style),
+    psi:pressures.includes(value?.psi)?value.psi:0});
   return {...read(saved),slots:Array.from({length:3},(_,i)=>saved?.slots?.[i]?read(saved.slots[i]):null)};
 }
 
@@ -52,7 +53,15 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book}){
     flat.hidden=true;rotate.hidden=false;
     turn(view.angle);
   }
-  const resize=new ResizeObserver(()=>activate(hero.clientWidth>0));
+  // The rotation control changes the hero height. Apply it after layout to
+  // avoid a ResizeObserver feedback loop when opening Garage in WebKit.
+  let layout=0;
+  const resize=new ResizeObserver(()=>{
+    if(!layout&&!disposed)layout=requestAnimationFrame(()=>{
+      layout=0;
+      if(!disposed)activate(hero.clientWidth>0);
+    });
+  });
   resize.observe(hero);
   const traits=h("div.al-rack.ag-traits");
   const number=h("input",{type:"number",inputmode:"numeric",min:0,max:999,placeholder:"Off",value:style.number||""});
@@ -87,22 +96,23 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book}){
       inputs[1].value=style.secondary||(kit[0]===6?"#49e4d1":"#122136");
       turn(view.angle);
     },
-    destroy(){disposed=true;resize.disconnect();reset();}
+    destroy(){disposed=true;resize.disconnect();cancelAnimationFrame(layout);reset();}
   };
 }
 
-export function locker({data,kit,style,store,wear,btn,notice}){
+export function locker({data,kit,style,settings,store,wear,btn,notice}){
   const list=h("div.ag-locker");
   const render=()=>list.replaceChildren(...data.slots.map((slot,i)=>{
     const row=h("div",{},h("span",{},String(i+1).padStart(2,"0")),h("strong",{},slot?bikes[slot.kit[3]].name:"Empty"));
     if(slot){
+      if(slot.psi)row.lastChild.append(h("small",{},slot.psi+" psi"));
       const chip=h("i",{"aria-hidden":"true"});
       chip.style.background=slot.style.primary||kitColour(slot.kit[0]);row.firstChild.prepend(chip);
       const load=btn("Wear",()=>wear(slot));load.setAttribute("aria-label","Wear kit "+(i+1));
       row.append(load);
     }
     const save=btn(slot?"Replace":"Save",async()=>{
-      const next=data.slots.slice();next[i]={kit:kit.slice(),style:visibleStyle(style)};
+      const next=data.slots.slice();next[i]={kit:kit.slice(),style:visibleStyle(style),psi:settings.psi||0};
       if(await store(next)){
         data.slots=next;render();notice.textContent="Kit "+(i+1)+" saved";
       }
@@ -112,5 +122,6 @@ export function locker({data,kit,style,store,wear,btn,notice}){
     return row;
   }));
   render();
-  return h("details.ag-tailor",{},h("summary",{},icon("bookmark",16),"Saved kits"),list);
+  return h("details.ag-tailor",{},h("summary",{},icon("bookmark",16),"Saved kits"),list,
+    h("small",{},"Saves your look, bike and virtual tyre pressure."));
 }

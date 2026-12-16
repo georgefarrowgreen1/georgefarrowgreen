@@ -822,6 +822,9 @@ dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;backgrou
   .ac-screen [data-page=Customise] .ac-step {display:none}
   .ac-screen section[data-page=Ride] .ac-map canvas {height:var(--ac-map-height,min(45vw,206px))}
 }
+@media(orientation:portrait) and (min-height:750px) {
+  .ac-screen [data-page=Group]:has(.ac-step[hidden]) .ac-turns:not(:has(button:nth-child(4))) {display:grid}
+}
 @media(max-width:400px) {
   .ac-screen .ac-tabs:not([hidden]) + .online {font-size:0}
   .ac-screen .ac-tabs:not([hidden]) + .online::before {margin:0;width:8px;height:8px}

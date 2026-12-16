@@ -81,11 +81,11 @@ export function eventBrowser(api,current,enter){
         const scope=e.series?"Round "+(e.round+1)+" · "+formatName(e.kind):formatName(e.kind);
         return h("section.ax-event",{},h("small",{},scope+" · "+e.scope+" · "+e.creator),
           h("b",{},e.title),h("div",{},label),h("time",{},new Date(e.start).toLocaleString()),
-          e.series&&h("small",{},(e.team?teamName(e.team)+" · ":"")+"Join all four rounds. Only device-reported power sensor rides score. Open rides stay visible. Organisers can appoint team captains."),
+          e.series&&h("small",{},(e.team?teamName(e.team)+" · ":"")+"Four rounds · Power sensor required to score. Open rides visible. Organiser appoints captains."),
           h("small",{},"Joining shares your name, team and result with this event. Riding shares your live position."),
           h("div.ax-links",{},e.team?button("Select ride",()=>enter({...e,venue:venue?.name})):enterTeam(1),!e.team&&teamRace&&enterTeam(2),
             button("Results",()=>rows.replaceChildren(finishReview(api,e))),
-            e.team&&button(e.series?"Leave championship":"Leave",()=>{
+            e.team&&button("Leave",()=>{
               if(!e.series||confirm("Leave all rounds and remove your results?"))load("exit",{id:e.id});
             })),
           rows,!!e.mine&&button(e.series?"Cancel championship":"Cancel event",()=>{
@@ -240,7 +240,7 @@ export function packScreen(st,mode,others=[],eventKind){
   // into a race rank. Only the complete, locally simulated field can do so.
   if(type==="race"&&riders.length)pack.place=1+riders.filter(q=>q.metres>st.metres).length;
   const venue=venueOf(type);
-  const goal=eventKind&&st.raceGoal||((st.attempt?.valid||type==="relay"||venue)&&eventLength(eventKind,st.attempt?.length));
+  const goal=eventKind&&st.raceGoal||((st.attempt?.valid||type==="relay"||venue)&&eventLength(eventKind,st.attempt?.length||0));
   if(goal>0){
     pack.left=Math.max(0,Math.ceil(goal-st.metres));
     const gate=st.attempt?.gates?.find(g=>g.to>st.metres&&["KOM","Sprint"].includes(g.name));
@@ -658,12 +658,13 @@ export function openCompanion(owner,current,metric=true){
     if(st.earth)instruction.textContent=distance(remaining)+" · "+exitName(st.earth,st.earth.pick);
     else if(venue){
       const lap=Math.min(venue.laps,1+Math.floor(st.metres/venue.lap));
-      instruction.textContent=st.pack.left===0?"Finished":"Lap "+lap+"/"+venue.laps+" · "+distance(st.pack.left)+" to go";
+      const toGo=st.pack.left??Math.max(0,venue.lap*venue.laps-st.metres);
+      instruction.textContent=toGo?"Lap "+lap+"/"+venue.laps+" · "+distance(toGo)+" to go":"Finished";
     }else if(imported)instruction.textContent=distance(remaining)+" to turnaround";
     else instruction.replaceChildren(arrow(turn,order.length),distance(st.remaining)+" · "+junction.options[st.pick].name);
     mapToggle.hidden=imported;
     if(map.clientWidth){
-      if(!zoom&&map.width!==680){map.width=680;map.height=334;}
+      if(!zoom&&(map.width!==680||map.height!==334)){map.width=680;map.height=334;}
       if(imported)profile(map,data.ahead,true);
       else {
         mapToggle.textContent=["Overview","Zoom in","Follow"][zoom];

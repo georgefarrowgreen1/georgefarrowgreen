@@ -409,7 +409,7 @@ function terrainTile(tx,tz,economy) {
       if(i<(economy?15:44)&&g.dist>11)boulder(m,x,g.y-.8,z,.7+rng()**2*min(8,g.dist*.41),false,rng);
       continue;
     }
-    if(sand>.6 && g.dist>22 && i<(economy?7:21)){
+    if(sand>.6 && !water && g.dist>22 && i<(economy?7:21)){
       const r=1+rng()**2*min(12,g.dist*.42);
       boulder(m,x,g.y-.36,z,r,true,rng);
       boulder(m,x+.57*r,g.y-.22,z-r*.49,r*.56,true,rng);

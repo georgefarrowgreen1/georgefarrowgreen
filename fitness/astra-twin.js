@@ -1,6 +1,7 @@
 // Private cycling twin. Only the rider's own summary figures enter this
 // model. The generated rider has no account identity or sensor connection.
 import {h} from "./ui.js";
+import {pressures} from "./astra-identity.js";
 import {criticalPower} from "./rhythm.js";
 import {advance,at,clamp,IMPORTED,mix,roadGap,smooth} from "./alpine-course.js";
 
@@ -69,14 +70,13 @@ function picker(label,options,value,choose){
   return h("label.rr-field",{},h("span",{text:label}),select);
 }
 export function tyreSetup(settings,update){
-  const keys=[30,40,50,60,70,80,90,100,110,120];
-  const field=picker("Virtual tyre pressure",[["0","Auto · rider & bike"],...keys.map(n=>[String(n),n+" psi"])],
+  const field=picker("Virtual tyre pressure",[["0","Auto · rider & bike"],...pressures.map(n=>[String(n),n+" psi"])],
     String(settings.equal?0:settings.psi||0),value=>{settings.psi=Number(value);update()});
   field.lastChild.disabled=!!settings.equal;
   return field;
 }
 const selected=(forms,settings)=>forms.find(f=>f.key===settings.twinForm)||forms[0];
-export function twinSetup(forms,settings,_redraw,paused,peer){
+export function twinSetup(forms,settings,paused,peer){
   const box=h("div.al-fit"),details=h("small",{role:"status"});
   function describe(f){
     const stats=f.cp+" W steady · "+Math.round(f.sprint)+" W sprint · "+f.cadence+" rpm";

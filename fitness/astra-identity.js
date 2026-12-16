@@ -13,3 +13,6 @@ export function visibleStyle(value) {
   }
   return result;
 }
+
+// Shared by rider setup and local kit storage. Never part of visibleStyle.
+export const pressures=Array.from({length:10},(_,i)=>30+i*10);

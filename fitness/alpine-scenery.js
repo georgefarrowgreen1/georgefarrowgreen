@@ -155,6 +155,9 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
         const dx=d*(5.12+rng()*1.68),y=a.y+(b.y-a.y)*f;
         const h=.18+rng()*.39+.12*field;
         const X=x-a.fz*dx,Z=z+a.fx*dx;
+        // A third branch can still share the outside verge after two
+        // lanes have separated. Check the actual clump against all lanes.
+        if((atFork||edge===IMPORTED)&&ground(X,Z).dist<5.05)continue;
         if(sand<.6 || rng()<.41)
           tuft(grass,X,surface(X,Z,y-.13),Z,h,sand>.5,rng,economy);
       }
@@ -216,7 +219,37 @@ function yacht(m,x,z,angle,length,moored,terrain){
   }
 }
 
+// The balloon launch site sits on the harbour side of the lake. A short
+// stitched envelope, rigging and wicker basket share one translation.
+function balloon(m,x,y,z,phase,hue){
+  const pt=(a,h,b)=>[x+a,y+h,z+b];
+  const sections=[[4,1.32],[7,3.9],[11,6.86],[14,7.84],[17,8],[20,7.56],[23,5.82],[24.4,3.5],[25,0]];
+  const sides=18;
+  movingPart(m,41,phase,()=>{
+    for(let i=0;i<sides;i++){
+      const theta=i*TAU/sides;
+      const q=(j,f=0)=>pt(cos(theta+f)*sections[j][1],sections[j][0],sin(theta+f)*sections[j][1]);
+      for(let j=1;j<sections.length;j++){
+        const k=(i+Math.min(3,j-1))%6;
+        const cloth=k<2?pale:k<5?hue:[.083,.14,.219];
+        m.quad(q(j-1),q(j),q(j,TAU/sides),q(j-1,TAU/sides),cloth,j===sections.length-1?UP:null);
+      }
+    }
+    m.tube(pt(0,0,0),pt(0,1.15,0),.87,1.03,timber,7);
+    m.tube(pt(0,1.15,0),pt(0,1.33,0),1.05,1.05,metal,7);
+    for(const a of [-1,1])for(const b of [-1,1])
+      m.tube(pt(a*.68,1,b*.68),pt(a*.95,4,b*.95),.046,.046,metal,3);
+  },h=>h-y);
+}
+
 export function waterfront(m,terrain) {
+  if(m.data)for(const [s,offset,h,phase,hue] of [
+    [65,-83,34,.9,[.984,.238,.047]],[154,-154,55,3.1,[.103,.608,.606]],
+    [257,-94,39,5.3,[.982,.518,.102]]
+  ]){
+    const [x,,z]=pointAt(at({edge:0,s,dir:1}),0,offset);
+    balloon(m,x,h,z,phase,hue);
+  }
   for(const edge of [25,28,29,31]){
     const pts=roads[edge].points;
     for(let i=100;i<pts.length-70;i+=37){
@@ -352,7 +385,7 @@ function coffeeHouse(m,stop,economy,rng){
   const facade=(x,y,w,h,d,c,k=0)=>m.quad(q(x,y,d),q(x+w,y,d),q(x+w,y+h,d),q(x,y+h,d),c,normal,k);
   const roof=(w,d1,d2,h1,h2,c)=>m.quad(q(-w,h1,d1),q(w,h1,d1),q(w,h2,d2),q(-w,h2,d2),c,UP);
   roof(8,4.78,17,0,0,tile);
-  facade(-8,-5,16,5,4.78,tile,11);
+  facade(-8,-5,16,5,4.78,tile,19);
   facade(-8,-.18,16,.18,4.74,pale);
   facade(-6,0,12,4.4,10,pale,11);
   facade(-6,3.46,12,.86,9.96,accent);
@@ -371,10 +404,32 @@ function coffeeHouse(m,stop,economy,rng){
   }
   for(const d of [-1,1]){
     const end=(x,y,z)=>q(x*d,y,z),n=[p.fx*d,0,p.fz*d];
-    m.quad(end(8,-5,4.78),end(8,-5,17),end(8,0,17),end(8,0,4.78),tile,n,11);
+    m.quad(end(8,-5,4.78),end(8,-5,17),end(8,0,17),end(8,0,4.78),tile,n,19);
     m.quad(end(6,0,10),end(6,0,16.9),end(6,4.4,16.9),end(6,4.4,10),pale,n,11);
     m.quad(end(6,4.38,10),end(6,4.38,16.9),end(6,6,13.3),end(6,6,13.3),timber,n);
     m.quad(end(6.04,.46,10.84),end(6.04,.46,16),end(6.04,3.25,16),end(6.04,3.25,10.84),metal,n,12);
+    for(const z of [10.8,12.53,14.25,15.98])
+      m.quad(end(6.08,.41,z),end(6.08,.41,z+.105),end(6.08,3.31,z+.105),end(6.08,3.31,z),timber,n);
+    for(const h of [.38,2.48,3.24,4.25])
+      m.quad(end(6.09,h,10.57),end(6.09,h,16.29),end(6.09,h+.115,16.29),end(6.09,h+.115,10.57),accent,n);
+    // Keep the upper terrace accessible from the uphill side.
+    if(d*p.grade>=0){
+      for(let i=0;i<3;i++){
+        const u=8+i*.39,v=u+.39,h=-i*.183;
+        m.quad(end(u,h,5.3),end(v,h,5.3),end(v,h,7.3),end(u,h,7.3),pale,UP);
+        m.quad(end(v,h,5.3),end(v,h,7.3),end(v,h-.2,7.3),end(v,h-.2,5.3),tile,n);
+      }
+    }
+    if(deck>.54){
+      for(const h of [.46,1.01]){
+        m.tube(end(0,h,4.94),end(8,h,4.94),.043,.043,metal,5);
+        m.tube(end(8,h,7.55),end(8,h,16),.043,.043,metal,5);
+      }
+      for(let i=0;i<=8;i+=2){
+        m.tube(end(i,0,4.94),end(i,1.02,4.94),.058,.058,metal,5);
+        m.tube(end(8,0,7.6+i),end(8,1.02,7.6+i),.058,.058,metal,5);
+      }
+    }
     // A backlit cup faces each approach. All the detail is drawn in the
     // single landscape pass, with no per-stop textures or DOM overlays.
     m.tube(end(6.97,0,6.39),end(6.97,4.51,6.39),.07,.07,metal,6);

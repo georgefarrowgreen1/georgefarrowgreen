@@ -229,3 +229,33 @@ test("Captaincy is scoped to the championship and plans stay within the appointe
   for(const table of ["orders","captains"])
     assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_astra_"+table).get().n,0);
 });
+test("Series route checks agree with summit turnarounds and every Lake junction",async t=>{
+  const {env,call,race}=await setup(t);
+  t.mock.timers.enable({apis:["Date"],now:Date.now()});
+  const {id}=await race();
+  const {rounds}=await call(alex,"championship",{id});
+  const {summitCourse}=await import("../../../fitness/astra-expeditions.js");
+  t.after(()=>installCourse(null));
+  for(const round of rounds.slice(2)){
+    const course=round.kind==="hill"?summitCourse(6):null;
+    installCourse(course);
+    const st=spawn(course?"imported":"lake");
+    raceSetup(st,round,false);
+    t.mock.timers.tick(round.start-Date.now());
+    let session;
+    async function tick(progress,override={}){
+      const packet=await rideWorld(env,alex,{room:round.id,op:session?"move":"join",session,
+        course:course?.code,edge:st.edge,s:st.s,dir:st.dir,speed:22,pick:0,sensor:true,progress,...override});
+      session=packet.session;
+    }
+    await assert.rejects(tick(0,{s:50}));
+    if(!course)await assert.rejects(tick(0,{edge:8}));
+    await tick(0);
+    for(let metres=220;metres<st.raceGoal+220;metres+=220){
+      t.mock.timers.tick(10000);
+      travel(st,220);
+      await tick(metres);
+    }
+    assert((await call(alex,"results",{id:round.id})).rows[0].finish>0);
+  }
+});

@@ -1,6 +1,6 @@
 // Offline real roads. Public region packs contain no account or ride data.
 import {regions} from "./astra-earth-data.js";
-import {applyEarthChoice,earthJunction,canExtendCourse,extendCourse,clamp,mix} from "./alpine-course.js";
+import {applyEarthChoice,earthJunction,canExtendCourse,connectingLoop,extendCourse,clamp,mix} from "./alpine-course.js";
 import {readPacingCourse} from "./roof/route-files.js";
 import {h} from "./ui.js";
 
@@ -81,6 +81,27 @@ export function offlineRoad(source){
     surface:source.surface==="Gravel"?"Gravel":"Asphalt",kind:"Saved on this device"};
 }
 
+// Joining a pack creates a private extension. The shared Earth loop and
+// its public course hash stay unchanged for other riders.
+export function earthConnections(track){
+  if(!canExtendCourse(track))return [];
+  const matches=[];
+  for(const pack of regions){
+    const [lon,lat]=pack.origin,dx=1111950*Math.cos(lat*Math.PI/180);
+    pack.ways.forEach((steps,index)=>{
+      let x=0,z=0,y=0;
+      const loop=[];
+      for(let i=0;i<steps.length;i+=3){
+        x+=steps[i];z+=steps[i+1];y+=steps[i+2];
+        loop.push([lon+x/dx,lat-z/1111950,y/4]);
+      }
+      const coords=connectingLoop(track,loop);
+      if(coords)matches.push({name:pack.names[index],coords});
+    });
+  }
+  return matches;
+}
+
 const button=(name,action)=>h("button",{type:"button",onclick:action},name);
 export function earthPicker({track,prepare,setTrack,metric,storage,owner,current}){
   const selector=h("select",{"aria-label":"Earth region"},
@@ -99,7 +120,7 @@ export function earthPicker({track,prepare,setTrack,metric,storage,owner,current
   if(track?.earth){
     box.append(h("small",{},track.earth.fork.names.join(" · ")+" · Choose a loop at the junction"));
   }
-  box.append(h("small.ae-credit",{},"© OpenStreetMap contributors · ODbL · BRouter · OpenFreeMap · © OpenMapTiles"));
+  box.append(h("small.ae-credit",{},"© OpenStreetMap contributors · openstreetmap.org/copyright · ODbL · BRouter · OpenFreeMap · © OpenMapTiles"));
   const personal=track&&!track.earth&&!track.key&&!track.loop;
   if(canExtendCourse(track)){
     const extra=h("input",{type:"file",hidden:true,accept:".gpx,application/gpx+xml","aria-label":"Connecting GPX"});
@@ -112,6 +133,12 @@ export function earthPicker({track,prepare,setTrack,metric,storage,owner,current
       });
     };
     box.append(extra,button("Extend with GPX",()=>extra.click()));
+    for(const {name,coords} of earthConnections(track)){
+      box.append(button("Add "+name+" loop",()=>prepare(async()=>{
+        const next=await extendCourse(track,coords);
+        return ()=>setTrack(next);
+      })));
+    }
   }
   if(!storage||!owner)return box;
   const key=["earth",owner],list=h("div.ae-library"),note=h("small",{role:"status"});
@@ -136,9 +163,9 @@ export function earthPicker({track,prepare,setTrack,metric,storage,owner,current
     }
     if(personal&&track.code!==saved?.code){
       const save=button(saved?"Replace saved road":"Save road offline",async()=>{
-        const data=offlineRoad(track);
         save.disabled=true;
         try{
+          const data=offlineRoad(track);
           await storage.put(key,data,{commit:true});
           if(live()){show(data);note.textContent="Saved on this device";}
         }catch{save.disabled=false;note.textContent="Couldn’t save the road. Check device storage.";}
@@ -155,30 +182,34 @@ export function earthPicker({track,prepare,setTrack,metric,storage,owner,current
 export function earthTurnPanel(panel,st,metric){
   const heading=h("b"),buttons=h("div",{role:"group","aria-label":"Choose an Earth loop"});
   const root=h("div.al-turn.ae-turn",{hidden:true},heading,buttons);
-  let key;
-  panel.append(root);
+  let approach,order,key;
+  panel.insertBefore(root,panel.querySelector(".al-tip"));
   function refresh(){
     const next=earthJunction(st);
     root.hidden=!next||next.distance>220;
     if(root.hidden)return;
     heading.textContent="Junction in "+Math.round(next.distance*(metric?1:1.09361))+(metric?" m":" yd");
-    if(next.id!==key){
+    if(next.angles!==approach){
+      approach=next.angles;
       key=next.id;
-      buttons.replaceChildren(...next.options.map((opt,i)=>{
-        const el=button([h("strong",{},opt.name),h("span",{},distance(opt.length,metric)+" · ↑ "+
+      order=approach[0]<approach[1]?[0,1]:[1,0];
+      buttons.replaceChildren(...order.map((i,index)=>{
+        const opt=next.options[i],angle=approach[i];
+        const arrow=Math.abs(angle)<.56?"↑":angle>0?"→":"←";
+        const el=button([h("strong",{},arrow+" "+opt.name),h("span",{},distance(opt.length,metric)+" · ↑ "+
           Math.round(opt.gain*(metric?1:3.28084))+(metric?" m":" ft"))],()=>{
           if(applyEarthChoice(st,next.id,i))refresh();
         });
         el.className="ac-road";
-        el.setAttribute("aria-keyshortcuts",String(i+1));
+        el.setAttribute("aria-keyshortcuts",String(index+1));
         return el;
       }));
     }
-    Array.from(buttons.children).forEach((b,i)=>b.setAttribute("aria-pressed",String(next.pick===i)));
+    Array.from(buttons.children).forEach((b,i)=>b.setAttribute("aria-pressed",String(next.pick===order[i])));
   }
   refresh.choose=direction=>{
     if(root.hidden)return false;
-    const n=typeof direction==="number"?direction:direction===null?earthJunction(st)?.pick:Number(direction);
+    const n=direction===null?Number(Math.abs(approach[0])>Math.abs(approach[1])):order[Number(direction)];
     if(!applyEarthChoice(st,key,n))return false;
     refresh();return true;
   };

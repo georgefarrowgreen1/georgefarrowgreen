@@ -5,6 +5,8 @@ import {fixture} from "./unit/fixtures/fitness-social.mjs";
 import {astra} from "../../functions/_fit-social.js";
 import {spawn,travel,installCourse} from "../../fitness/alpine-course.js";
 import {rideScreen} from "../../fitness/astra-club.js";
+import {earthCourse} from "../../fitness/astra-earth.js";
+import {raceCourse} from "../../fitness/astra-racing.js";
 
 const useKit=!!process.env.WEBKIT;
 const browser=await (useKit?webkit:chromium).launch(useKit?{}:{executablePath:process.env.CHROMIUM});
@@ -92,16 +94,28 @@ try{
     assert.deepEqual(await page.evaluate(()=>window.alerts),[70,[60,70,90]]);
     await click("Close");
     await panel.waitFor({state:"detached"});
-    installCourse({name:"Private",loop:true,earth:{fork:{id:1,indices:[1,3],names:["a","b"]}},
-      line:[[0,0,0],[400,0,0],[400,0,400],[400,0,0],[0,0,0]]});
-    const st={...spawn("imported"),s:300,seconds:20,metres:3200};
+    installCourse(await earthCourse("alps"));
+    const st={...spawn("imported"),seconds:20,metres:3200};
     frame=()=>rideScreen(st,{pwr:180},{turns:false,sim:false,social:false});
     ({id}=await request({action:"open",data:frame()}));ack=0;
     await start();
     await panel.locator(".ac-metrics > div").first().getByText("3.20 km",{exact:true}).waitFor();
+    await panel.getByText("Veyrier-du-Lac",{exact:true}).waitFor();
     await panel.locator(".ac-turns button").last().click();
     await panel.getByText("Sent to Astra").waitFor();
     await layout("earth");
+    await click("Close");
+    await panel.waitFor({state:"detached"});
+    installCourse(raceCourse({kind:"track"}));
+    const loop={...spawn("imported"),seconds:100,metres:1250};
+    frame=()=>rideScreen(loop,{pwr:232},{mode:"friends",eventKind:"track",others:[
+      {...loop,s:loop.s+5,gesture:"pull",speed:10.2}]});
+    ({id}=await request({action:"open",data:frame()}));ack=0;
+    await start();
+    await click("Group");
+    await panel.getByText("Lap 6/16 · 2.8 km to go").waitFor();
+    await panel.getByText("Taking a turn").waitFor();
+    await layout("race");
     await click("Close");
     await panel.waitFor({state:"detached"});
     assert.deepEqual(err,[]);

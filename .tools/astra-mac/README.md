@@ -102,7 +102,7 @@ node --test .tools/astra-mac/Tests/Launch.test.mjs
 ASTRA_COMPANION=1 ASTRA_INTERVALS=1 ALPINE_MINIFIED=1 node .tools/tests/fitness-alpine.mjs
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
 ASTRA_INTERVALS=1 ALPINE_GPU=1 node .tools/tests/astra-mac.mjs /tmp/astra-world
-WEBKIT=1 ASTRA_INTERVALS=1 ALPINE_GPU=1 node .tools/tests/astra-mac.mjs /tmp/astra-world
+LP_NUM_THREADS=4 WEBKIT=1 ASTRA_LAUNCH=1 ASTRA_INTERVALS=1 ALPINE_GPU=1 node .tools/tests/astra-mac.mjs /tmp/astra-world
 ```
 
 ## Mac validation before release

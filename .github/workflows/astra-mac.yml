@@ -33,7 +33,7 @@ jobs:
           xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/World.swift Tests/WorldTests.swift -o "$RUNNER_TEMP/test-world"
           "$RUNNER_TEMP/test-world"
       - name: Validate native client and render the SwiftUI home
-        if: matrix.os == 'macos-15'
+        if: matrix.os == 'macos-15' || matrix.os == 'macos-26'
         run: |
           set -euo pipefail
           cd .tools/astra-mac
@@ -45,9 +45,9 @@ jobs:
           codesign --force --sign - "$RUNNER_TEMP/Client.app"
           "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra" "$RUNNER_TEMP/Astra-home.png"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: matrix.os == 'macos-15'
+        if: matrix.os == 'macos-15' || matrix.os == 'macos-26'
         with:
-          name: Astra-home
+          name: ${{ matrix.os == 'macos-15' && 'Astra-home' || 'Astra-home-macos-26' }}
           path: ${{ runner.temp }}/Astra-home.png
           if-no-files-found: error
       - name: Build Universal 2 disk image without a Developer ID

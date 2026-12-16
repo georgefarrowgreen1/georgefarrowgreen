@@ -347,7 +347,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   let group=null,active=false,scene,frame=0,manual=false,watts=140,pace=27;
   let peers=restored?.ride?.bunch||[],pack,input={},rollout=0,clock=0,tag=0,stopDraw=()=>{},refresh=()=>{};
   // Measurements remain local unless the rider asks to update their private profile.
-  const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:"hoods",bike:bikes[kit[3]].mass};
+  const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:"hoods",psi:wardrobe.psi,bike:bikes[kit[3]].mass};
   let remember=false,fields=[],rider,explore=false,showFPS=false;
   let endPreview=()=>{};
   const screen=rideDisplay();
@@ -359,7 +359,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const output=h("small"),row=h("div.al-measures");
     const text=()=>{
       rider=riderPhysics(settings.weight||75,settings.heightCm||175,settings.position,settings.bike||9,{frame:kit[3],wheel:kit[5],equal:settings.equal,psi:settings.psi,ftp:ftp||220});
-      output.textContent=`Estimated CdA ${rider.cda.toFixed(3)} m² · ${metric?rider.mass.toFixed(1)+" kg":(rider.mass*2.20462).toFixed(1)+" lb"} total`;
+      output.textContent=`Estimated CdA ${rider.cda.toFixed(3)} m² · ${metric?rider.mass.toFixed(1)+" kg":(rider.mass*2.20462).toFixed(1)+" lb"} total · ${Math.round(rider.psi)} psi`;
     };
     for(const [key,name,lo,hi,fallback] of [["weight","Weight",25,250,75],["heightCm","Height",100,235,175],["bike","Bike + kit",4,35,9]]){
       const height=key==="heightCm", factor=metric?1:height?1/2.54:2.20462;
@@ -527,7 +527,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const update=()=>{
       title.replaceChildren(icon("ride",21),"Rider garage",h("small",{},bikes[kit[3]].name+" · "+names[kit[4]]));
       room.update();
-      for(const [i,dot] of swatches)dot.style.backgroundColor=i===1?skinColour(kit[i]):kitColour(kit[i]);
+      for(const [i,dot] of swatches)dot.style.backgroundColor=i===1?skinColour(kit[i]):i===0&&style.primary||kitColour(kit[i]);
     };
     const room=fittingRoom({kit,style,view,label,select,btn,update,book});
     closeGarage=room.destroy;
@@ -555,14 +555,17 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     });
     update();
     const store=async(slots=wardrobe.slots)=>{
+      if(wardrobe.saving||!current())return false;
+      wardrobe.saving=true;
       try{
-        await storage.put(["alpine-kit",owner],{kit:kit.slice(),style:visibleStyle(style),slots});
+        await storage.put(["alpine-kit",owner],{kit:kit.slice(),style:visibleStyle(style),psi:settings.psi||0,slots});
         note.textContent="Kit saved";return true;
       }catch{note.textContent="Couldn’t save this kit. It’s ready for this ride.";return false;}
+      finally{wardrobe.saving=false;}
     };
     equipment.append(room.controls,btn([icon("bookmark",17),"Save kit on device"],()=>store()),note,
-      locker({data:wardrobe,kit,style,store,btn,notice:note,wear(slot){
-        kit=slot.kit.slice();style=visibleStyle(slot.style);settings.bike=bikes[kit[3]].mass;redraw();
+      locker({data:wardrobe,kit,style,settings,store,btn,notice:note,wear(slot){
+        kit=slot.kit.slice();style=visibleStyle(slot.style);settings.psi=slot.psi;settings.bike=bikes[kit[3]].mass;redraw();
       }}));
     const fair=h("input",{type:"checkbox",checked:settings.equal,onchange:()=>{settings.equal=fair.checked;redraw();}});
     fair.disabled=state.stage!=null;
@@ -735,7 +738,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       graphics.append(label("Render resolution",select([["0","Adaptive"],["1080","Up to 1080p"],["1440","Up to 1440p"],["2160","Up to 4K"],["2880","Up to 5K"],["3384","Up to 6K"],["4320","Up to 8K"]],String(state.pixels||0),v=>state.pixels=Number(v))));
     }
     displayPanel.append(graphics);
-    if(mode==="twin")block.append(twinSetup(forms,settings,redraw,paused,peers[0]));
+    if(mode==="twin")block.append(twinSetup(forms,settings,paused,peers[0]));
     if(mode==="race")block.append(h("small",{},"Virtual field · "+category(book.rating)+" · "+(book.rating||1000)+" rating"));
     if((mode==="race"||mode==="partner")&&!paused&&!(state.stage>0)){
       pace=pace||27;
@@ -1413,7 +1416,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         (state.draftWatts?" · ≈"+state.draftWatts+" W saved":"");
       draft.update(state.draftWatts);
       reserve.textContent="Reserve "+display((state.reserve??20000)/200)+"% · "+(ftp?"FTP ":"Est. FTP ")+rider.cp+" W · Line "+display(state.lane,1)+" m"+(motion.get("self")?.gear?" · Est. gear "+motion.get("self").gear:"");
-      race.textContent=state.brake?"Braking":state.draft>.005?display(state.draft*100)+"% draft":"Race";
+      race.textContent=state.brake?"Braking":state.autoBraking?"Cornering":state.draft>.005?display(state.draft*100)+"% draft":"Race";
       data.power.textContent=display(wattsShown);
       data.kg.textContent=display(wattsShown==null?null:wattsShown/rider.kg,1);
       if(data.cad.parentElement.hidden&&Number.isFinite(values.cad))data.cad.parentElement.hidden=false;

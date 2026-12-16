@@ -11,11 +11,13 @@ test("Astra Garage reads old kits and limits stored outfits to three independent
   const legacy=[6,2,3,1,0,1,0,1],style={number:413,build:1,face:2,glasses:1,beard:1,primary:"#ef8833",secondary:"#270D13"};
   const before=garageData(legacy);
   assert.deepEqual(before.kit,legacy);
-  const data=garageData({kit:legacy,slots:Array(6).fill({kit:legacy,style}),style});
+  assert.equal(before.psi,0);
+  assert.equal(garageData({kit:legacy,psi:700}).psi,0);
+  const data=garageData({kit:legacy,slots:Array(6).fill({kit:legacy,style,psi:60}),style});
   assert.equal(data.slots.length,3);
   assert.deepEqual(data.style,style);
   data.kit[0]=9;data.style.number=13;
-  assert.deepEqual(data.slots[0],{kit:legacy,style});
+  assert.deepEqual(data.slots[0],{kit:legacy,style,psi:60});
   assert.deepEqual(visibleStyle({primary:"rgb(0,0,0)",secondary:"#333",build:3,beard:-1,number:1000,face:null,weight:71}),{});
 });
 

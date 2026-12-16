@@ -274,7 +274,8 @@ export const publicRoads=roads.filter(Boolean);
 function earthExits(r,source){
   const {indices,id,names}=source.earth.fork;
   const [a,b]=indices,pts=r.points;
-  if(!(a>0&&b>a&&b<pts.length-1)||pts[a].x!==pts[b].x||pts[a].z!==pts[b].z||pts[a].y!==pts[b].y)
+  if(!Number.isInteger(a)||!Number.isInteger(b)||!(a>0&&b>a&&b<pts.length-1)||
+    pts[a].x!==pts[b].x||pts[a].z!==pts[b].z||pts[a].y!==pts[b].y)
     throw Error("Reopen this region to load its road junction.");
   const loop=(start,end,dir,name)=>{
     let length=0,gain=0,grade=0;
@@ -291,18 +292,27 @@ function earthExits(r,source){
     if(length<300)throw Error("Choose a longer Earth route.");
     return {name,length,gain,grade,s:pts[start].s};
   };
-  return [
-    {id,options:[loop(a,b,1,names[0]),loop(b,a,1,names[1])]},
-    {id:id+1,options:[loop(b,a,-1,names[0]),loop(a,b,-1,names[1])]}
-  ];
+  function exits([u,v],dir,id){
+    const options=[loop(u,v,dir,names[0]),loop(v,u,dir,names[1])];
+    // Signed bearings relative to each approach, in east/south axes.
+    const angles=[u,v].map(i=>{
+      const x=pts[i].x-pts[i-dir].x,z=pts[i].z-pts[i-dir].z;
+      return [u,v].map(j=>{
+        const dx=pts[j+dir].x-pts[j].x,dz=pts[j+dir].z-pts[j].z;
+        return Math.atan2(x*dz-z*dx,x*dx+z*dz);
+      });
+    });
+    return {id,options,angles};
+  }
+  return [exits([a,b],1,id),exits([b,a],-1,id+1)];
 }
 export function earthJunction(st){
   const r=st.edge===IMPORTED&&roads[IMPORTED];
   if(!r?.exits)return null;
-  const {id,options}=r.exits[st.dir===1?0:1];
-  const d=options.map(q=>wrap((q.s-st.s)*st.dir,r.length)||r.length);
+  const {id,options,angles}=r.exits[st.dir===1?0:1];
+  const d=options.map(q=>Math.abs(q.s-st.s)<1e-6?r.length:wrap((q.s-st.s)*st.dir,r.length));
   const i=d[0]<d[1]?0:1;
-  return {id,options,distance:d[i],pick:st.pick===0||st.pick===1?st.pick:i};
+  return {id,options,distance:d[i],angles:angles[i],pick:st.pick===0||st.pick===1?st.pick:i};
 }
 export function applyEarthChoice(st,id,pick){
   const next=earthJunction(st);
@@ -326,14 +336,42 @@ export function installCourse(source){
 // The private join never enters a draft, offline save, presence or Companion.
 const courseCoords=new WeakMap();
 export const canExtendCourse=course=>courseCoords.has(course);
+const joinRadius=35;
+// Return only the public road, rotated to its nearest point. Test segments
+// rather than vertices so long straight sections remain easy to join.
+export function connectingLoop(course,loop){
+  const end=courseCoords.get(course)?.at(-1);
+  if(!end||loop.length<3)return null;
+  const [lon,lat]=end,dx=111195*Math.cos(lat*PI/180);
+  // The bundled loops stay within a few kilometres of their junction.
+  if(Math.abs(loop[0][1]-lat)>.5||Math.abs(loop[0][0]-lon)>1)return null;
+  let best=null;
+  for(let i=1;i<loop.length;i++){
+    const a=loop[i-1],b=loop[i];
+    const x=(a[0]-lon)*dx,z=(a[1]-lat)*111195;
+    const vx=(b[0]-a[0])*dx,vz=(b[1]-a[1])*111195;
+    const t=clamp(-(x*vx+z*vz)/(vx*vx+vz*vz||1));
+    const d=Math.hypot(x+t*vx,z+t*vz);
+    if(d<=joinRadius&&(!best||d<best.d))best={i,d,point:a.map((v,k)=>mix(v,b[k],t))};
+  }
+  if(!best)return null;
+  const {i,point}=best;
+  return [point,...loop.slice(i),...loop.slice(1,i),point];
+}
 export async function extendCourse(course,extra){
   const first=courseCoords.get(course);
   if(!first||!Array.isArray(extra)||extra.length<2)throw Error("Choose two connecting tracks.");
   const [lon,lat]=first.at(-1);
   const distance=([x,y])=>111195*Math.hypot((wrap(x-lon+180,360)-180)*Math.cos(lat*PI/180),y-lat);
   const a=distance(extra[0]),b=distance(extra.at(-1));
-  if(!(Math.min(a,b)<=35))throw Error("Choose a GPX that meets this road within 35 m.");
-  const next=await projectCourse(first.concat(b<a?extra.slice().reverse():extra),course.name,"Extended ride");
+  if(!(Math.min(a,b)<=joinRadius))throw Error("Choose a GPX that meets this road within 35 m.");
+  let tail=b<a?extra.slice().reverse():extra;
+  // GPS and DEM readings can use different altitude references. Preserve
+  // the new profile while removing a step where recordings meet.
+  const h=first.at(-1)[2],k=tail[0][2];
+  if(Number.isFinite(h)&&Number.isFinite(k)&&Math.abs(h-k)>Math.max(2,Math.min(a,b)*.18))
+    tail=tail.map(([x,y,v])=>[x,y,Number.isFinite(v)?v+h-k:null]);
+  const next=await projectCourse(first.concat(tail),course.name,"Extended ride");
   if(course.surface)next.surface=course.surface;
   return next;
 }
@@ -439,7 +477,7 @@ export function roadGap(st,other){
       const j=earthJunction(behind);
       if(!j||j.distance>100)continue;
       const after=wrap((ahead.s-j.options[j.pick].s)*st.dir,length);
-      if(j.distance+after<Math.abs(gap))gap=sign*(j.distance+after);
+      if(gap*sign>=j.distance||j.distance+after<Math.abs(gap))gap=sign*(j.distance+after);
     }
     return gap;
   }
@@ -487,9 +525,19 @@ export function at(st) {
   while(b-a>1){const k=(a+b)>>1;if(pts[k].s<=st.s)a=k;else b=k;}
   const p=pts[a],q=pts[b],t=clamp((st.s-p.s)/(q.s-p.s));
   const v=k=>mix(p[k],q[k],t);
+  let limit=v(st.dir>0?"forward":"reverse");
+  if(st.edge===IMPORTED){
+    const r=roads[IMPORTED];
+    if(!r.source.loop)limit=Math.min(limit,Math.sqrt(2+4.4*left(st)));
+    else if(r.exits&&st.pick!=null){
+      // The precomputed line goes straight through the crossing. Brake for
+      // a selected side road using the same grip and deceleration budget.
+      const next=earthJunction(st),angle=Math.abs(next.angles[next.pick]);
+      if(angle>.56)limit=Math.min(limit,Math.sqrt(4.3*12/angle+4.4*next.distance));
+    }
+  }
   return {x:v("x"),y:v("y"),z:v("z"),fx:v("fx")*st.dir,fz:v("fz")*st.dir,grade:v("grade")*st.dir,
-    bend:v("bend")*st.dir,limit:st.edge===IMPORTED&&!roads[IMPORTED].source.loop?
-      Math.min(v(st.dir>0?"forward":"reverse"),Math.sqrt(2+4.4*left(st))):v(st.dir>0?"forward":"reverse")};
+    bend:v("bend")*st.dir,limit};
 }
 // A bounded local-only elevation strip for the Mac dashboard, including the
 // selected exit. Two digits per sample and a 25 m minimum range for flats.
