@@ -181,9 +181,20 @@ async function exercise(engine, hub, width, theme) {
         await modal.getByRole("combobox",{name:"Route",exact:true}).selectOption("bianca");
         await click("Devices");
         await mode.selectOption("terrain");
+        const shifting=modal.getByRole("checkbox",{name:"Virtual gears"});
+        assert(!await shifting.isChecked());
+        await shifting.check();
+        await modal.getByRole("checkbox",{name:"Road surface resistance"}).check();
+        await shot("terrain");
         assert.deepEqual(await p.evaluate(()=>window.commands),[]);
         await click("Start ride");
         await p.waitForFunction(()=>window.commands.some(c=>c[0]===17));
+        assert.deepEqual(await p.evaluate(()=>window.commands.find(c=>c[0]===17)),[17,0,0,0,0,45,34]);
+        await click("Increase gear");
+        await modal.getByText("Gear 7",{exact:true}).waitFor();
+        await p.keyboard.press("-");
+        await modal.getByText("Gear 6",{exact:true}).waitFor();
+        await shot("virtual-gears");
         await modal.getByText("231",{exact:true}).waitFor();
         await modal.getByText("142",{exact:true}).waitFor();
         assert(!await p.evaluate(()=>window.watch));
@@ -204,6 +215,7 @@ async function exercise(engine, hub, width, theme) {
         assert.equal(await p.evaluate(()=>window.commands.length),before);
         await click("Devices");
         await mode.selectOption("terrain");
+        assert(!await shifting.isChecked(),"Releasing a trainer clears virtual shifting");
         await click("Resume");
         await p.waitForFunction(n=>window.commands.slice(n).some(c=>c[0]===17),before);
         assert.deepEqual(await p.evaluate(n=>window.commands.slice(n,n+2),before),[[0],[7]]);

@@ -399,7 +399,7 @@ export function paintKit(canvas,kit,colour,style={}){
   const [jersey,,design,model,tint,rim,helmet,shoes]=kit;
   const primary=style.primary||colour(jersey);
   const trim=i=>i===2?primary:i?"#172432":"#eef7ff";
-  const dark="#071220",steel="#aec5d4",frame=colour(tint);
+  const dark="#071220",steel="#aec5d4",frame=style.framePaint||colour(tint);
   const line=(shape,colour,width)=>path(c,shape,colour,width);
   const kitShape=new Path2D("M83 28L89 18Q111 26 133 18L139 28L175 39Q186 44 191 62L202 96L166 111L159 89Q154 152 160 197Q111 211 62 197Q68 152 63 89L56 111L20 96L31 62Q36 44 47 39Z");
   c.save();c.clip(kitShape);path(c,kitShape,primary);
@@ -442,10 +442,11 @@ export function paintKit(canvas,kit,colour,style={}){
     disc(c,0,0,11,"#8d9eaa",3);disc(c,0,0,5,dark);
     c.restore();
   }
-  const thick=[8,12,6,13,9,9][model];
+  const thick=[8,12,6,13,9,9,8][model]||8;
   const tube=(shape,w)=>{
     line(shape,"#071321b0",w+2);
-    line(shape,frame,w);c.save();c.translate(0,-w*.29);line(shape,"#ffffff5e",w*.19);c.restore();
+    line(shape,frame,w);c.save();c.translate(0,-w*.29);
+    line(shape,["#ffffff5e","#ffffff31","#ffffff13"][style.finish]||"#ffffff5e",w*.19);c.restore();
   };
   line("M354 89L334 38M445 85L436 46H467",dark,7);
   line("M437 48L466 48",steel,1.7);
@@ -465,7 +466,7 @@ export function paintKit(canvas,kit,colour,style={}){
   line("M371 157L393 176H400",dark,6);disc(c,371,157,4,steel);
   // Arrange the accessories beside the jersey, clear of both wheels.
   c.save();c.translate(-65,-13);c.scale(.93,.93);
-  path(c,"M277 61Q269 32 305 31Q320 31 332 46L315 54Z",trim(helmet));
+  path(c,"M277 61Q269 32 305 31Q320 31 332 46L315 54Z",style.helmetPaint||trim(helmet));
   line("M283 48L301 39M291 50L310 40M307 47L317 42",dark,3);
   c.restore();
   c.save();c.translate(-273,15);

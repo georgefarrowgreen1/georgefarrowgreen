@@ -273,6 +273,10 @@ export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eve
     length:Math.round(o.length),gain:Math.round(o.gain),grade:round(o.grade*100)}))};
   return {paths:4,edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
     ...(pack?{pack}:{}),...(earth?{earth}:{}),
+    ...(Number.isFinite(st.conditions?.temp)?{temperature:Math.round(clamp(st.conditions.temp,-80,70)),
+      grip:st.conditions.ice>.1?"Ice":st.conditions.snow?"Snow":st.conditions.damp>.24?"Wet":"Dry"}:{}),
+    ...(Number.isFinite(st.headwind)?{headwind:round(clamp(st.headwind,-70,70))}:{}),
+    ...(Number.isInteger(st.virtualGear)&&st.virtualGear>=1&&st.virtualGear<=12?{gear:st.virtualGear}:{}),
     ...(cue?{cue}:{}),pwr:sim?watts:values.pwr,hr:values.hr,cad:values.cad,speed:round(st.speed),
     ...(st.draftWatts>0&&st.draftWatts<=32767?{draftWatts:st.draftWatts}:{}),
     grade:round(p.grade*100),seconds:Math.floor(st.seconds),metres:Math.round(st.metres),
@@ -540,7 +544,7 @@ export function turnAlerts(){
 // Data choices are the only state saved on the phone. Keep owner, routes,
 // messages, readings and the live session out of the preference.
 const defaultTiles=["Power","Speed","Grade","Cadence / distance","Heart / ascent","Time"];
-const tileTypes=[...defaultTiles,"Distance","Ascent","Cadence","Heart rate","Draft saving","Next turn"];
+const tileTypes=[...defaultTiles,"Distance","Ascent","Cadence","Heart rate","Draft saving","Next turn","Gear","Wind","Surface","Temperature"];
 function phonePreferences(){
   const key="astra:companion-display";
   let prefs;
@@ -597,7 +601,7 @@ function groupScreen(distance,unit,metre){
 }
 
 const metricIcons={Power:"bolt",Speed:"gauge",Grade:"trend",Time:"today",Distance:"pin",Ascent:"mountain",
-  Cadence:"loop","Heart rate":"heart","Draft saving":"wave","Next turn":"explore"};
+  Cadence:"loop","Heart rate":"heart","Draft saving":"wave","Next turn":"explore",Gear:"ride",Wind:"wave",Surface:"mountain",Temperature:"contrast"};
 function companionStandby(status){
   const signal=svg(`<svg width="74" height="68" viewBox="0 0 74 68" stroke="currentColor" fill="none"
     stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
@@ -643,7 +647,7 @@ export function openCompanion(owner,current,metric=true){
   const metrics=defaultTiles.map(()=>h("b",{},"—"));
   const tiles=h("div.ac-metrics",{},metrics.map(value=>h("div",{},h("small"),value)));
   const shortNames={"Cadence / distance":"RPM / "+unit,"Heart / ascent":"HR / "+(metric?"m":"ft"),
-    "Draft saving":"Draft","Next turn":"Turn"};
+    "Draft saving":"Draft","Next turn":"Turn",Temperature:"Temp"};
   const fields=settings.slots.map((name,i)=>{
     const pick=options(tileTypes.map(k=>[k,shortNames[k]||k]));
     for(const opt of pick.options)opt.setAttribute("aria-label",opt.value);
@@ -764,7 +768,9 @@ export function openCompanion(owner,current,metric=true){
     const readings={Power:num(st.pwr)+(st.sim?" W · sim":" W"),Speed:(st.speed*3600/metre).toFixed(1)+" "+unit+"/h",
       Grade:(st.grade>0?"+":"")+st.grade+"%",Time:elapsed(st.seconds),Distance:travelled,Ascent:ascent,
       Cadence:num(st.cad)+" rpm","Heart rate":num(st.hr)+" bpm","Draft saving":"≈"+(st.draftWatts||0)+" W",
-      "Next turn":distance(remaining)};
+      "Next turn":distance(remaining),Gear:st.gear?String(st.gear):"—",Surface:st.grip||"—",
+      Wind:Number.isFinite(st.headwind)?Math.round(Math.abs(st.headwind)*3600/metre)+" "+unit+"/h"+(st.headwind===0?"":st.headwind<0?" tail":" head"):"—",
+      Temperature:Number.isFinite(st.temperature)?(metric?st.temperature+" °C":Math.round(st.temperature*1.8+32)+" °F"):"—"};
     const labels=settings.slots.map(k=>k==="Cadence / distance"?(seen.has("Cadence")||settings.slots.includes("Distance")?"Cadence":"Distance"):
       k==="Heart / ascent"?(seen.has("Heart rate")||settings.slots.includes("Ascent")?"Heart rate":"Ascent"):k);
     labels.forEach((name,i)=>{

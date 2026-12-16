@@ -606,41 +606,59 @@ export const bikes=[
   {name:"Climbing",mass:7,drag:.003,roll:.99},
   {name:"Time trial",mass:10,drag:-.019,roll:1},
   {name:"Gravel",mass:11,drag:.008,roll:1.18},
-  {name:"Aurora",mass:7.4,drag:-.006,roll:1}
+  {name:"Aurora",mass:7.4,drag:-.006,roll:1},
+  {name:"Endurance",mass:9.5,drag:.005,roll:1.025}
 ];
 // Compact fixed palette IDs are the only appearance values sent to friends.
-export const kitSizes=[10,6,5,6,10,4,3,3];
+export const kitSizes=[10,6,5,7,10,4,3,3];
 export function outfit(value){
   return kitSizes.map((limit,i)=>Number.isInteger(value?.[i])&&value[i]>=0&&value[i]<limit?value[i]:0);
 }
 // Estimated moments of inertia (kg m²) for front and rear wheel assemblies.
 // Translating mass already includes both wheels. Add only I/r² when accelerating.
 const inertia=[[.068,.078],[.075,.086],[.075,.106]];
+const wheelbases=[1.005,.994,.985,1.013,1.055,.997,1.034];
+const adjustment=value=>value===1?-1:value===2?1:0;
 export function riderPhysics(weight, heightCm, position="hoods", bike=9, equipment={}) {
   const kg=clamp(weight,25,250), height=clamp(heightCm,100,235);
   const area=.007184*height**.725*kg**.425;
   const drag=position==="drops"?.148:position==="tops"?.204:.174;
-  const frame=bikes[equipment.equal?0:equipment.frame]||bikes[0];
+  const index=equipment.equal?0:outfitFrame(equipment.frame);
+  const frame=bikes[index];
   const wheel=equipment.equal?0:[0,1,2,1][equipment.wheel]??0;
   const [frontInertia,rearInertia]=inertia[wheel];
-  const mass=kg+(equipment.equal?9:clamp(bike,4,35)),gravel=frame===bikes[4];
+  const mass=kg+(equipment.equal?9:clamp(bike,4,35)),gravel=index===4,endurance=index===6;
+  const bars=equipment.equal?0:adjustment(equipment.bars);
+  const reach=equipment.equal?0:adjustment(equipment.geometry);
+  const saddle=equipment.equal?0:adjustment(equipment.saddle);
+  const base=wheelbases[index]+.018*reach;
+  // The separate centres of mass move differently as the rider gets out of
+  // the saddle. Model the loaded bike at 40 cm and halfway between axles.
+  const share=kg/mass;
+  const front=mix(.5,(position==="drops"?.46:position==="tops"?.398:.432)+.012*reach,share);
+  const heightAboveRoad=mix(.40,height*.0054+.02*saddle,share);
+  const areaChange=.003*bars-.004*reach+.001*saddle;
   // A fixed cold pressure for the whole ride. A wider gravel casing supports
   // the same load at lower pressure. All figures are virtual setup estimates.
-  const nominal=clamp((gravel?39:75)*(mass/84)**.7,25,120);
+  const nominal=clamp((gravel?39:endurance?62:75)*(mass/84)**.7,25,120);
   const psi=!equipment.equal&&Number.isFinite(equipment.psi)&&equipment.psi>0?clamp(equipment.psi,25,120):nominal;
   return {kg,height,position,mass,frontInertia,rearInertia,nominal,psi,
-    cda:area*drag+frame.drag-.002*wheel,wheel,roll:frame.roll,gravel,cp:equipment.ftp||0};
+    base,front,heightAboveRoad,share,endurance,
+    cda:area*drag+frame.drag-.002*wheel+areaChange,wheel,roll:frame.roll,gravel,cp:equipment.ftp||0};
 }
+function outfitFrame(n){return Number.isInteger(n)&&n>=0&&n<bikes.length?n:0;}
 // Casing flex at low pressure, vibration losses at high pressure. Rough roads
 // favour a more compliant tyre. Equal-equipment races ignore pressure overrides.
-export function tyreContact(rider,surface,wet=0){
+export function tyreContact(rider,surface,wet=0,ice=0,snow=0){
   const timber=surface==="Timber",cobbles=surface==="Cobbles",loose=cobbles||surface==="Gravel";
-  const softness=loose?(rider.gravel?.94:.72):timber?.88:1;
+  const softness=loose?(rider.gravel?.94:rider.endurance?.84:.72):timber?.88:1;
   const ratio=clamp((rider.psi||75)/((rider.nominal||75)*softness),.4,2.4);
   const loss=ratio<1?.55*(1/ratio-1)**2:(loose?.42:.18)*(ratio-1)**2;
-  const rolling=(loose?(rider.gravel?.007:.011):timber?.006:.0045)*(rider.roll||1)*(1+.08*wet)*(1+loss);
-  const grip=(loose?.78:1)*(1-wet*(timber||cobbles?.42:.23))*(1-Math.min(.24,loss*.55));
-  return {rolling,grip,buzz:clamp(ratio,.65,1.6)};
+  const rolling=(loose?(rider.gravel?.007:rider.endurance?.009:.011):timber?.006:.0045)*
+    (rider.roll||1)*(1+.08*wet)*(1+loss)+snow*(rider.gravel?.002:.0035);
+  const grip=(loose?(rider.gravel?.89:rider.endurance?.82:.78):1)*(1-wet*(timber||cobbles?.42:.23))*
+    (1-Math.min(.24,loss*.55))*(1-.52*ice)*(1-.15*snow);
+  return {rolling,grip,buzz:clamp(ratio*(rider.endurance?.92:1),.65,1.6)};
 }
 // Asphalt only. The mesh carries this ID once per span in tint.g. Lane
 // paint follows the road, even when it is ridden in the other direction.
@@ -744,15 +762,18 @@ export function airflow(st,p,weather={},peers=[],elapsed=0){
     let gap=roadGap(st,lead);
     if(gap!==null)gap+=offset;
     if(gap==null||gap<.65||gap>17)continue;
+    // Body size is available for simulated riders. A friend always has a
+    // neutral size: no need to publish measurements or reward cosmetic kits.
+    const scale=other.body?.height&&other.body.kg?clamp(other.body.height/175*.6+Math.sqrt(other.body.kg/75)*.4,.78,1.22):1;
     const lateral=lane-(other.lane??1.41)+side*gap/Math.max(3,apparent);
-    const width=.56+gap*.041;
+    const width=.56*scale+gap*.041;
     if(Math.abs(lateral)>width*5)continue;
     const roadY=roadHeight(lead.edge,lead.s+offset*lead.dir);
     const projected=p.y+gap*p.grade/Math.sqrt(1+p.grade*p.grade);
     const lifted=other.stand??(other.standing?1:0);
-    const vertical=(Number.isFinite(projected)?roadY-projected:0)+.19*(lifted-(st.stand||0));
+    const vertical=(Number.isFinite(projected)?roadY-projected:0)+.19*(lifted-(st.stand||0))+.37*(scale-1);
     const overlap=(lateral/width)**2+(vertical/(.65+.034*gap))**2;
-    const fraction=(.4+.025*lifted)*Math.exp(-Math.max(0,gap-1.5)/5.7-overlap*.5);
+    const fraction=(.4+.025*lifted-.026*(other.tuck||0))*scale*Math.exp(-Math.max(0,gap-1.5)/5.7-overlap*.5);
     wake+=fraction*(1-wake);
   }
   return {head,side,draft:Math.min(.46,wake)};
@@ -793,7 +814,28 @@ function shiftWeight(stand,up,dt){
   return mix(stand||0,up?1:0,-Math.expm1(-(up?5:3.6)*dt));
 }
 
+// A rider sits taller to brake or set up a bend. Both the integrator and
+// the pose sampler use this blend, including for peers without power data.
+function tuckDepth(speed,grade,stand,lateral=0){
+  return smooth((speed-9)/6)*smooth(-grade/.046)*(1-stand)*(1-smooth((lateral-1.2)/2.4));
+}
+
 const driveEfficiency=.972;
+const lineRate=1.35;
+// Test the swept path, including the time it takes to change lanes. Hold
+// back for a fast wheel coming through from behind as well as bikes ahead.
+export function lineClear(lane,target,near){
+  const duration=clamp(Math.abs(target-lane)/lineRate,.8,3);
+  for(const w of near){
+    const projection=w.gap-w.closing*duration;
+    if(Math.abs(w.gap)>2.1&&Math.abs(projection)>2.1&&w.gap*projection>0)continue;
+    if(w.lane<Math.min(target,lane)-.76||w.lane>Math.max(target,lane)+.76)continue;
+    if(Math.abs(w.lane-lane)<.76&&Math.abs(w.lane-target)>=.76&&
+      (w.lane-lane)*(target-lane)<=0)continue;
+    return false;
+  }
+  return true;
+}
 // Crank power takes precedence. Wheel-only input is converted to an equivalent
 // flat-road effort, so coasting and grade still work. None of the estimates
 // become sensor samples. SI units, with altitude in metres above sea level.
@@ -806,14 +848,18 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   const flat=vWheel!=null?vWheel*(mass*9.81*.0045+.5*1.16*cda*vWheel*vWheel)/driveEfficiency:null;
   const measured=values.pwr??flat??(values.cad!=null?1.75*values.cad:null);
   const requested=measured??manual;
-  const wet=clamp(conditions.wet||0);
+  const wet=clamp(Math.max(conditions.wet||0,conditions.damp||0));
+  const ice=clamp(conditions.ice||0),snow=conditions.snow?clamp(conditions.wet||0):0;
   const capacity=rider.capacity??20000;
   const inertiaMass=((rider.frontInertia??.068)+(rider.rearInertia??.078))/.342**2;
   const duration=dt,live=typeof peers==="function";
   let distance=0,p=at(st);
   while(dt>1e-6){
     const h=Math.min(.1,dt),v=st.speed;
-    if(st.targetLane!=null)st.lane+=clamp(st.targetLane-st.lane,-1.35*h,1.35*h);
+    if(st.targetLane!=null){
+      const maxStep=Math.min(lineRate,v*.42)*h*(1-.33*ice);
+      st.lane+=clamp(st.targetLane-st.lane,-maxStep,maxStep);
+    }
     const altitude=st.edge===IMPORTED?p.y:880+p.y;
     const air=1.225*Math.exp(-altitude/8500)*288.15/(273.15+clamp(conditions.temp??15,-40,52));
     // A live sampler already predicts each rider to the requested instant,
@@ -823,13 +869,11 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
       airflow(st,p,conditions,peers,elapsed);
     const rel=v+head;
     const yaw=side*side/Math.max(1,rel*rel+side*side);
-    // Estimate 10% more frontal drag at full extension, without changing
-    // the measured crank power or the rider's saved CdA.
-    const area=cda*(1+.1*(st.stand||0));
+    const area=cda*(1+.1*(st.stand||0)-.12*(st.tuck||0));
     const exposedDrag=.5*air*area*(1+yaw*(.12+.035*(rider.wheel||0)))*rel*Math.hypot(rel,side);
     const drag=exposedDrag*(1-draft);
     const surface=roadSurface(st);
-    const {rolling,grip,buzz}=tyreContact(rider,surface,wet);
+    const {rolling,grip,buzz}=tyreContact(rider,surface,wet,ice,snow);
     st.tyreBuzz=buzz;
     const normal=mass*9.81/Math.sqrt(1+p.grade*p.grade);
     const resistance=normal*(rolling+p.grade)+drag;
@@ -855,15 +899,33 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     const radius=clamp(1-p.bend*(st.lane??0),.82,1.18);
     const vmax=p.limit*Math.sqrt(grip*radius);
     st.joules=(st.joules||0)+h*watts;
+    // The reserve drop is temporary. Accumulated work also shows on the
+    // rider after long days. Neither quantity changes a real power sample.
+    st.fatigue=rider.cp?clamp(.64*(1-st.reserve/capacity)+.36*st.joules/(rider.cp*7200)):0;
     // Braking and cornering share a contact patch. Keep the precomputed bend
     // approach speed, but reduce available longitudinal force in the turn.
     const lateral=v*v*Math.abs(p.bend)/radius;
     const traction=grip*Math.sqrt(1-clamp(lateral/(6.8*grip),0,.985)**2);
-    const drive=st.brake?0:driveEfficiency*watts/Math.max(v,.65);
+    const share=rider.share??.89;
+    const height=(rider.heightAboveRoad??.9)+share*(.095*st.stand-.045*(st.tuck||0));
+    const transfer=height/(rider.base||1);
+    const gravity=normal/mass;
+    const balance=(rider.front??.44)+.051*share*st.stand;
+    // Rear-wheel drive and braking at both wheels. Acceleration transfers
+    // weight rearward, braking shifts it forwards. Limit by the friction
+    // circle and axle lift before one wheel loses contact.
+    const mu=.74*traction;
+    const rearLimit=gravity*(1-balance)*mu/Math.max(.15,1-mu*transfer);
+    const driveLimit=Math.min(rearLimit,gravity*balance/transfer);
+    const brakeLimit=Math.min(4.8*traction,gravity*(1-balance)/transfer);
+    const drive=st.brake?0:Math.min(driveLimit*mass,driveEfficiency*watts/Math.max(v,.65));
     const accel=(drive-resistance)/(mass+inertiaMass);
-    const commanded=st.brake?Math.min(0,accel-4.8*traction):clamp(accel,-3,2.7*traction);
-    const speed=clamp(v+h*commanded,0,Math.max(vmax,v-3*traction*h));
+    const commanded=st.brake?Math.min(0,accel-brakeLimit):clamp(accel,-3,2.7*traction);
+    const speed=clamp(v+h*commanded,0,Math.max(vmax,v-Math.min(brakeLimit,3*traction)*h));
     st.autoBraking=!st.brake&&speed+1e-6<v+h*commanded;
+    st.frontLoad=clamp(balance-transfer*(p.grade+(speed-v)/h/gravity));
+    const tuck=st.brake||st.autoBraking?0:tuckDepth(v,p.grade,st.stand,lateral);
+    st.tuck=mix(st.tuck||0,tuck,-Math.expm1(-2*h));
     const ds=(v+speed)*.5*h;
     travel(st,ds/radius);st.speed=speed;
     const next=at(st);
@@ -875,26 +937,35 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
 
 // The chain and the rider's legs use the same estimate without a sensor.
 export const crankRPM=(speed,rpm,pedalling)=>rpm??(pedalling&&speed>.25?clamp(44+speed*4.7,51,102):0);
+const rollout=TAU*.342;
+const driveRatio=gear=>48/(36-2*gear);
 
 // Visual motion is evaluated at display refresh, independently of the
 // recorder's half-second samples. No animation state enters the saved ride.
-export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts,stance) {
-  const target=crankRPM(speed,rpm,pedalling);
+export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts,stance,lateral=0,gear=0,tuck) {
+  // Invert the gear estimate only for the animation. A paired cadence
+  // sensor, including a genuine zero, always wins over virtual gearing.
+  const manual=Number.isInteger(gear)&&gear>0&&gear<=12;
+  const estimate=manual&&pedalling&&speed>.25?clamp(60*speed/(rollout*driveRatio(gear)),30,145):null;
+  const target=crankRPM(speed,rpm??estimate,pedalling);
   // Ease corrections from the half-second recorder tick over several
   // display frames. Friends and replays only need a seated/standing bit.
   if(typeof stance==="number")pose.stand=mix(pose.stand,stance,-Math.expm1(-dt*10));
   else if(typeof stance==="boolean")pose.stand=shiftWeight(pose.stand,stance&&target>0,dt);
   else posture(pose,dt,grade,pedalling&&target>0&&watts!==0,watts);
-  const initial=pose.rpm,decay=7,coast=12;
+  const initial=pose.rpm,startAngle=pose.angle,decay=7,coast=12;
   pose.rpm=mix(initial,target,-Math.expm1(-dt*decay));
   // Visual gear estimate from wheel rollout per revolution. Hysteresis
   // avoids a constant shuffle around the threshold between two sprockets.
   pose.shift=(pose.shift||0)*Math.exp(-9*dt);
-  if(dt>0&&target>24&&speed>1){
-    const ratio=clamp((60*speed/(2.15*target)-.8)*2.7+1,1,12);
-    if(pose.gear==null)pose.gear=Math.round(ratio);
-    else if(Math.abs(ratio-pose.gear)>.7){
-      pose.gear=Math.round(ratio);pose.shift=1;
+  if(manual){
+    if(dt>0&&pose.gear!=null&&pose.gear!==gear)pose.shift=1;
+    pose.gear=gear;
+  }else if(dt>0&&target>24&&speed>1){
+    const selected=clamp(18-24*rollout*target/(60*speed),1,12);
+    if(pose.gear==null)pose.gear=Math.round(selected);
+    else if(Math.abs(selected-pose.gear)>.7){
+      pose.gear=Math.round(selected);pose.shift=1;
     }
   }
   if(target || pose.rpm>coast){
@@ -909,24 +980,60 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts,stance)
       pose.angle+=TAU/60*(initial-coast)/decay;
       settle=Math.max(0,dt-Math.log(initial/coast)/decay);
     }
-    const stop=Math.ceil((pose.angle-.001)/PI)*PI;
+    // Lift the inside pedal while freewheeling in a turn. Avoid a sudden
+    // full revolution by taking the shortest path to the high pedal.
+    const raised=lateral>0?1.5*PI:.5*PI;
+    const stop=Math.abs(lateral)>1.2?raised+TAU*Math.round((pose.angle-raised)/TAU):
+      Math.ceil((pose.angle-.001)/PI)*PI;
     pose.angle=mix(pose.angle,stop,-Math.expm1(-settle*decay));
   }
+  // Chain travel is tied to crank rotation before angle wrapping. The rear
+  // sprockets stop with the cranks even as the freewheel continues spinning.
+  const sprocket=(pose.gear??6)-1;
+  pose.sprocket=mix(pose.sprocket??sprocket,sprocket,-Math.expm1(-dt*12));
+  pose.cassette=wrap((pose.cassette||0)+(pose.angle-startAngle)*driveRatio(1+pose.sprocket),TAU);
   pose.angle=wrap(pose.angle,TAU);
   pose.spin=wrap(pose.spin+speed*dt/.342,TAU);
-  pose.tuck=mix(pose.tuck,smooth((speed-9)/6)*smooth(-grade/.046)*(1-pose.stand),1-Math.exp(-dt*2));
+  pose.tuck=mix(pose.tuck,tuck??tuckDepth(speed,grade,pose.stand,Math.abs(lateral)),-Math.expm1(-(tuck==null?2:10)*dt));
   return pose;
+}
+
+// A virtual rider points at a rough approach, or signals a turn. Get both
+// hands back on the bars before the actual transition or turn.
+function roughAhead(r){
+  if(r.edge!==0&&r.edge!==1&&r.edge!==4&&r.edge!==10&&r.edge!==26&&r.edge!==27)return false;
+  const d=clamp(4*r.speed,18,52);
+  if(left(r)<d)return false;
+  return roadSurface({edge:r.edge,s:r.s+r.dir*d})!=="Asphalt"&&
+    roadSurface({edge:r.edge,s:r.s+r.dir*8})==="Asphalt";
+}
+function turnSignal(r){
+  const junction=r.edge===IMPORTED?earthJunction(r):null;
+  if(r.edge===IMPORTED&&!junction)return 0;
+  const distance=junction?.distance??left(r);
+  if(distance<8||distance>clamp(4*r.speed,18,52))return 0;
+  const turn=turnBearing(r,junction?.pick??fork(r).choice);
+  return Math.abs(turn)>.17?Math.sign(turn):0;
 }
 
 // A rider can move a whole line between recorder samples. Ease the drawn
 // path only, leaving the lane used by drafting and the replay file intact.
 export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
   const {grade,bend}=at(r),{speed,lane=1.41,dir}=r;
-  pedalStroke(pose,dt,speed,grade,rpm,pedalling,watts,r.stand??r.standing);
+  const turn=bend*speed*speed;
+  pedalStroke(pose,dt,speed,grade,rpm,pedalling,watts,r.stand??r.standing,turn,r.virtualGear,r.tuck);
+  const signal=(r.role!=null||r.pacer)&&Math.abs(turn)<1&&!reduced&&speed>=2&&
+    !r.brake&&!r.autoBraking&&pose.stand<.2;
+  const hazard=signal&&roughAhead(r);
+  const hand=hazard?(lane<0?-1:1):signal?turnSignal(r):0;
+  pose.hazard=reduced?0:mix(pose.hazard||0,hazard?1:0,-Math.expm1(-dt*7));
+  pose.signal=reduced?0:mix(pose.signal||0,hand,-Math.expm1(-dt*7));
+  pose.glance=reduced?0:mix(pose.glance||0,hazard?0:hand||r.glance||0,-Math.expm1(-dt*4));
+  pose.fatigue=mix(pose.fatigue||0,r.fatigue||0,-Math.expm1(-dt*2));
   const load=pedalling?clamp((watts??pose.rpm*2.3)/530):0;
   pose.load=mix(pose.load??load,load,-Math.expm1(-dt*2));
   pose.breath=wrap((pose.breath||0)+dt*(1.61+pose.load*3.82),TAU);
-  const lean=Math.atan(bend*speed*speed/9.81),k=16;
+  const lean=Math.atan(turn/9.81),k=16;
   if(pose.lineTarget==null||pose.dir!==dir||r.opacity===0||dt>=.25||Math.abs(lane-pose.lineTarget)>1.25){
     pose.dir=dir;
     pose.line=pose.lineTarget=lane;
@@ -957,19 +1064,23 @@ export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
   return pose;
 }
 
-// Metres ahead of the group's anchor and lateral position in the lane.
-// A shared route distance keeps riders ordered over a crest. Staggering
-// leaves a channel at 1.41 m for the user's bike to pass through.
-const formation=[
-  [.31,.09],[.83,2.72],[1.97,-1.18],[2.76,.53],[3.32,2.24],
-  [4.26,-.44],[4.92,3.14],[5.57,.49],[6.35,2.08],[7.21,-.31],
-  [8.49,2.99],[9.42,.58],[10.38,2.21],[12.25,.3],[14.41,2.16]
-];
+// Two rotating pacelines leave a clear channel at 1.41 m. Each virtual
+// rider takes a turn, peels off on a tangent arc and rejoins at the back.
+// Use ride time so resuming reconstructs the same place in the rotation.
 export function paceGroup(anchor,seconds){
-  return formation.map(([gap,lane],i)=>{
-    const wave=Math.sin(seconds*.39+i*2.4);
-    return {...travel({name:anchor.name,edge:anchor.edge,s:anchor.s,dir:anchor.dir,pick:anchor.pick,speed:anchor.speed},gap+.16*wave),id:"pace"+i,lane:lane+.09*wave,kit:1+i%9,angle:i*2.399};
-  });
+  const bunch=[];
+  for(let i=0;i<15;i++){
+    const right=i>=8,count=right?7:8,arc=right?.56:.79,run=12;
+    const half=run+PI*arc;
+    const phase=wrap((i%8)*2/count+seconds*(right?.039:.035),2);
+    const d=(phase%1)*half,theta=Math.max(0,d-run)/arc;
+    const gap=1+(phase<1?Math.min(d,run)+arc*Math.sin(theta):Math.max(run-d,0)-arc*Math.sin(theta));
+    const lane=(right?2.67:-.26)+(phase<1?1:-1)*arc*Math.cos(theta);
+    const {name,edge,s,dir,pick,speed}=anchor;
+    const rider=travel({name,edge,s,dir,pick,speed},gap);
+    bunch.push({...rider,id:"pace"+i,label:"Pacer "+(i+1),pacer:true,lane,kit:1+i%9,angle:i*2.399,gap});
+  }
+  return bunch.sort((a,b)=>a.gap-b.gap);
 }
 
 
@@ -1030,6 +1141,8 @@ export function riderMotion(){
       for(const r of occupied){
         const d=roadGap(t,r);
         if(d==null)continue;
+        if(r===local&&(t.role!=null||t.pacer)&&Math.abs(d)<3&&Math.abs(t.lane-r.lane)>.65)
+          pose.glance=Math.sign(r.lane-t.lane)*smooth((3-Math.abs(d))/2);
         const projected=d+(r.speed-t.speed)*.65;
         if(Math.abs(d)<2.25||Math.abs(projected)<2.25||d*projected<0)close.push(r.lane);
       }
@@ -1056,7 +1169,7 @@ export function riderMotion(){
           const step=(speed+p.speed)*.5*dt;
           const pos=travel({...p},step);
           const lane=p.lane+clamp((line-p.lane)*(-Math.expm1(-dt*9)),-1.65*dt,1.65*dt);
-          pose={...t,edge:pos.edge,s:pos.s,dir:pos.dir,pick:pos.edge===t.edge?t.pick:pos.pick,lane,speed};
+          pose={...pose,edge:pos.edge,s:pos.s,dir:pos.dir,pick:pos.edge===t.edge?t.pick:pos.pick,lane,speed};
         }
       }
       // A genuine U-turn, a replaced ride or a long outage has no

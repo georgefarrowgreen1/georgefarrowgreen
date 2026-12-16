@@ -123,3 +123,18 @@ test("Earth fork choices are bound to their public junction and expire when the 
   await assert.rejects(call("command",turn));
   assert.equal(turnFeedback(turn,data()),"Junction passed.");
 });
+
+test("Companion relays only bounded environmental and virtual gear readings",async t=>{
+  const call=await remote(t);
+  const st={...spawn("free"),seconds:10,metres:110,virtualGear:6,headwind:-3.4,
+    conditions:{temp:2,damp:.8,station:"private",place:[123,45]}};
+  const data=rideScreen(st,{pwr:120},{turns:true,sim:false,social:false});
+  const {id}=await call("open",{data});
+  const frame=(await call("read")).data;
+  assert.deepEqual([frame.gear,frame.headwind,frame.temperature,frame.grip],[6,-3.4,2,"Wet"]);
+  assert.equal(frame.conditions,undefined);
+  assert(!JSON.stringify(frame).includes("private"));
+  for(const bad of [{gear:0},{gear:13},{gear:2.5},{headwind:111},{temperature:180},{grip:"nearby"}])
+    await assert.rejects(call("update",{id,data:{...data,...bad}}));
+  await call("close",{id});
+});

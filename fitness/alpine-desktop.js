@@ -121,7 +121,41 @@ export function rideDisplay(){
   };
 }
 
-export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effort,notice,steer,braking,race,speaker,controls}){
+// Standard-mapped controllers only. Require a neutral sample after focus,
+// connection and pause so an already-held shoulder cannot change load.
+export function ridePad({steer,turn,shiftGear}){
+  let armed=false,index=-1,stick=0,repeat=0,pressed=0;
+  return (pad,now)=>{
+    if(!pad?.connected||pad.mapping!=="standard"){
+      armed=false;index=-1;
+      return;
+    }
+    if(pad.index!==index){armed=false;index=pad.index;}
+    const down=i=>pad.buttons[i]?.pressed;
+    const bits=(down(4)?1:0)|(down(5)?2:0)|(down(14)?4:0)|(down(15)?8:0)|(down(12)?16:0);
+    const x=pad.axes[0]||0;
+    if(!armed){
+      armed=bits===0&&Math.abs(x)<.25;
+      pressed=stick=0;
+      return;
+    }
+    if((bits&3)&&!(pressed&3)&&(bits&3)!==3)shiftGear?.(bits&1?-1:1);
+    if(!(pressed&28)){
+      if((bits&28)===4)turn(false);
+      if((bits&28)===8)turn(true);
+      if((bits&28)===16)turn(null);
+    }
+    pressed=bits;
+    if(Math.abs(x)<.25)stick=0;
+    if(Math.abs(x)>.55&&(Math.sign(x)!==stick||now>=repeat)){
+      stick=Math.sign(x);
+      repeat=now+250;
+      steer(stick);
+    }
+  };
+}
+
+export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effort,notice,steer,braking,race,speaker,controls,gamepad,shiftGear}){
   const wide=matchMedia("(min-width:880px) and (min-height:521px)");
   const events=new AbortController(),signal=events.signal;
   const glyph=path=>svg(`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`);
@@ -159,6 +193,7 @@ export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effor
   help.append(h("header",{},h("b",{},"Ride shortcuts"),dismiss));
   const row=(name,...keys)=>h("div",{},h("span",{},name),keys.map(key=>h("kbd",{},key)));
   help.append(row("Choose at a fork","1","2","3","4"),...(manual?[row("Simulated power","−","+")]:[]),
+    ...(shiftGear?[row("Virtual gears","−","+")]:[]),
     row("Riding line","A","D"),row("Brake","B"),row("Race data","R"),row("Map","M"),row("Focus mode","H"),...(screen.available?[row("Full screen","F")]:[]),
     row("Ride sounds","S"),row("U-turn","U"),row("Mark lap","L"),row("Pause","P"),row("Shortcuts","?"));
   const strip=h("div.al-tools",{role:"group","aria-label":"Ride display"},focus,fullscreen,shortcuts);
@@ -184,6 +219,9 @@ export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effor
       if(!turn(key==="arrowup"?null:key==="arrowright"))return;
     }
     else if(key==="s"&&!e.shiftKey){if(!e.repeat)speaker.click();}
+    else if(shiftGear&&(key==="+"||key==="="||key==="-")){
+      if(!e.repeat)shiftGear(key==="-"?-1:1);
+    }
     else if(!wide.matches || e.shiftKey && key!=="?" && key!=="+")return;
     else if(manual&&(key==="+"||key==="="||key==="-"))effort(key==="-"?-1:1);
     else {
@@ -194,6 +232,17 @@ export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effor
     e.preventDefault();
   };
   document.addEventListener("keydown",keys,{capture:true,signal});
+  if(gamepad&&navigator.getGamepads){
+    const poll=ridePad({steer,turn,shiftGear});
+    const interval=setInterval(()=>{
+      if(document.hidden||!document.hasFocus()||!help.hidden||!panel.isConnected)return poll(null);
+      let pad;
+      try{pad=Array.from(navigator.getGamepads()).find(p=>p?.connected&&p.mapping==="standard");}
+      catch{clearInterval(interval);notice("Gamepad unavailable. Use the ride controls.");return;}
+      poll(pad,performance.now());
+    },50);
+    signal.addEventListener("abort",()=>clearInterval(interval),{once:true});
+  }
   panel.addEventListener("pointerdown",e=>{
     if(!help.hidden&&!help.contains(e.target)&&!shortcuts.contains(e.target))showHelp(false);
   },{signal});
@@ -215,20 +264,29 @@ export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000)
   const speed=clamp(st.speed,0,45),rolling=clamp(speed/2);
   const rpm=crankRPM(speed,cad,(pwr??spd??0)>0);
   const turning=clamp(rpm/25),load=clamp((pwr||0)/650);
-  const road=roadSurface(st),wet=st.conditions?.snow?0:clamp(st.conditions?.wet||0);
+  const road=roadSurface(st),wet=st.conditions?.snow?0:clamp(st.conditions?.damp??st.conditions?.wet??0);
   const side=st.crosswind||0;
   const air=Math.hypot(speed+(st.headwind||0),side)*Math.sqrt(1-clamp(st.draft||0));
   const rush=clamp(air/18),roll=rolling*Math.sqrt(clamp(speed/15));
   const wheels=Math.max(.05,speed/10),contact=roll*Math.sqrt(st.tyreBuzz||1);
   // Sum power, not amplitudes. One panned layer keeps a full field cheap.
   // Riders on the next hairpin can be metres away across the hillside.
-  let pack=0,balance=0;
+  let pack=0,balance=0,approach=0,passing=0;
+  const rain=st.conditions?.snow?0:clamp(st.conditions?.wet||0);
+  const engagement=[1,1.5,2,1.25][st.outfit?.[5]]??1;
+  const exertion=smooth(((pwr||0)/(st.cp||250)-.32)/1.15);
+  const effort=clamp(st.breath??exertion);
   for(const r of others){
     if(r.ghost)continue;
     const gap=roadGap(st,r);
     if(gap==null||Math.abs(gap)>12||!r.speed)continue;
     const offset=(r.lane??1.41)-(st.lane??1.41);
     const weight=clamp(r.speed/10)*clamp(1-Math.abs(gap)/12)/(1+.23*(gap*gap+offset*offset));
+    // Positive radial velocity is closing. Ease through zero at overlap
+    // to avoid a pitch discontinuity exactly as wheels are alongside.
+    const closing=clamp((speed-r.speed)*Math.tanh(gap/2),-24,24);
+    approach+=weight*closing;
+    passing+=weight*clamp((r.speed-speed)/6)*smooth(.5-gap/17);
     pack+=weight;
     balance+=weight*clamp(offset/2,-1,1);
   }
@@ -259,8 +317,11 @@ export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000)
     spray:[roll*.32*wet*(1-tunnel),.86+.14*wheels],
     brake:[st.brake?roll*.38:st.autoBraking?roll*.19:0,.66+.34*wheels],
     chain:[rolling*turning*(.12+.17*load+.04*(st.stand||0)),clamp(rpm/90,.12,2.6)],
-    hub:[rolling*(1-turning)*(.15+.15*roll),wheels],
-    bunch:[rolling*.23*Math.sqrt(Math.min(2,pack)),.83+.34*wheels,pack?balance/pack:0]
+    hub:[rolling*(1-turning)*(.15+.15*roll),wheels*engagement],
+    rain:[open*rain*(.13+.09*rush),.9+.24*rush,clamp(side/12,-.65,.65)],
+    breath:[rolling*effort*.25,.64+1.16*effort],
+    pass:[rolling*.22*Math.min(1,passing),.9+.43*wheels,pack?balance/pack:0],
+    bunch:[rolling*.23*Math.sqrt(Math.min(2,pack)),(.83+.34*wheels)*(pack?343/(343-approach/pack):1),pack?balance/pack:0]
   };
 }
 
@@ -395,6 +456,23 @@ async function textures(){
       wash(x,1400,5100,.14);
       for(let i=0;i<306;i++)tap(x,random()*3.23,800+random()*2700,.003,random()*.38);
     },2),
+    // Close, hard drops on a helmet shell, distinct from road spray.
+    rain:await loop(3.13,x=>{
+      for(let i=0;i<394;i++)tap(x,random()*3.13,530+random()*1610,.0029,.08+random()**4);
+    }),
+    pass:await loop(1.79,x=>wash(x,92,760,.41)),
+    // One cycle lasts two seconds at the reference rate. Exhalation is
+    // longer and darker. Both envelopes close at the loop boundary.
+    breath:await loop(2,x=>{
+      wash(x,240,2740,.22);
+      let low=0;
+      for(let i=0;i<x.length;i++){
+        const t=i/x.length,inhale=t<.39;
+        low+=.18*(x[i]-low);
+        const f=inhale?t/.39:clamp((t-.44)/.56);
+        x[i]=(inhale?.6*x[i]:1.36*low)*Math.sin(Math.PI*f)**2;
+      }
+    }),
     brake:await loop(1.63,x=>wash(x,840,2400,.29)),
     chain:await loop(2,x=>{
       wash(x,460,3300,.13);
@@ -451,8 +529,8 @@ export function rideMixer(ctx,{shift,...loops}){
     player.loop=true;
     level.gain.value=0;
     player.connect(level);
-    if(["tyre","chain","hub","bunch","traffic","brake","cobbles","gravel"].includes(key))level.connect(tunnel);
-    const pan=["wind","bunch","birds","gulls","surf","traffic","fans","falls"].includes(key)&&ctx.createStereoPanner?.();
+    if(["tyre","chain","hub","bunch","pass","traffic","brake","cobbles","gravel"].includes(key))level.connect(tunnel);
+    const pan=["wind","bunch","pass","rain","birds","gulls","surf","traffic","fans","falls"].includes(key)&&ctx.createStereoPanner?.();
     if(pan){level.connect(pan);pan.connect(output);}
     else level.connect(output);
     player.start(0,key==="bunch"?1.37:0);

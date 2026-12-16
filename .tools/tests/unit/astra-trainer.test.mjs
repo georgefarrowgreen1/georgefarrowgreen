@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {Sensors} from "../../../fitness/ride-recorder.js";
+import {Sensors,terrainLoad,fanDemand} from "../../../fitness/ride-recorder.js";
+import {ridePad} from "../../../fitness/alpine-desktop.js";
 import {attachBluetooth} from "../../astra-mac/Web/bluetooth.js";
 
 // One FTMS peripheral, driven through the same characteristic events as Core Bluetooth.
@@ -36,6 +37,68 @@ async function bike(t,{spin=false,status=true}={}){
   assert(trainer);
   return {sensors,trainer,hold,writes,notifications,alerts,reply,emit,status:(...bytes)=>emit(0x2ada,...bytes)};
 }
+
+test("Following roads eases grade, responds to rolling resistance alone and resets when paused",async t=>{
+  const {trainer,writes,hold,reply}=await bike(t);
+  await trainer.begin();
+  const slope={grade:.16,strength:100,gear:12,surface:"Cobbles"};
+  await trainer.follow(slope,0);
+  assert.deepEqual(writes.at(-1),[17,0,0,0,0,45,34]);
+  hold.add(17);
+  const pending=trainer.follow(slope,1000);
+  await Promise.resolve();
+  trainer.follow(slope,2000);
+  trainer.follow(slope,3000);
+  reply(17);hold.delete(17);await pending;
+  assert.deepEqual(writes.at(-1),[17,0,0,120,0,65,34]);
+  assert.equal(trainer.target,1.2);
+  await trainer.follow(slope,3500);
+  assert.equal(trainer.target,2.4,"late acknowledgements do not build up slope changes");
+  await trainer.stop(true);await trainer.begin();
+  const road={grade:0,gear:6,surface:"Gravel"};
+  await trainer.follow(road,4000);
+  assert.deepEqual(writes.at(-1),[17,0,0,0,0,45,34]);
+  await trainer.follow(road,5000);
+  assert.deepEqual(writes.at(-1),[17,0,0,0,0,65,34]);
+  await trainer.follow({...road,surface:"Asphalt"},6000);
+  assert.deepEqual(writes.at(-1),[17,0,0,0,0,45,34]);
+  const count=writes.length;
+  await trainer.follow({...road,surface:"Asphalt"},7000);
+  assert.equal(writes.length,count);
+});
+
+test("Virtual shifting changes trainer load in both directions and respects limits",()=>{
+  const effort=(grade,gear,strength)=>{
+    let last;
+    for(let i=0;i<16;i++)last=terrainLoad(last,i*1000,{grade,gear,strength});
+    return last.grade;
+  };
+  assert.equal(effort(.05,6),2.5);
+  assert.equal(effort(.05,6,0),0);
+  for(const grade of [-.05,0,.05]){
+    assert(effort(grade,1)<effort(grade,6));
+    assert(effort(grade,12)>effort(grade,6));
+  }
+  assert.equal(effort(1,12,100),10);
+  assert.equal(effort(-1,1,100),-8);
+});
+
+test("A gamepad requires neutral after activation, shifts once per press and steers independently",()=>{
+  const lane=[],turns=[],gears=[];
+  const sample=ridePad({steer:n=>lane.push(n),turn:n=>turns.push(n),shiftGear:n=>gears.push(n)});
+  const pad=(button,x=0)=>({mapping:"standard",connected:true,index:1,axes:[x],
+    buttons:Array.from({length:16},(_,i)=>({pressed:button===i}))});
+  sample(pad(4),0);sample(pad(4),50);
+  sample(pad(null,.1),100);
+  sample(pad(5,.7),150);sample(pad(5,.8),200);sample(pad(5,.8),400);
+  sample(pad(14),450);sample(pad(14),500);sample(pad(null),550);sample(pad(12),600);
+  sample(null,650);sample(pad(4),700);
+  assert.deepEqual(lane,[1,1]);assert.deepEqual(gears,[1]);assert.deepEqual(turns,[false,null]);
+});
+
+test("Fan demand is bounded, coarse and switches off when power readings are missing",()=>{
+  assert.deepEqual([null,undefined,NaN,0,-1,5,130,260,2000].map(p=>fanDemand(p,260)),[0,0,0,0,0,20,40,80,100]);
+});
 
 test("Only valid trainer ride readings renew the data timeout, including zero and split FTMS reports",async t=>{
   const b=await bike(t),device=b.sensors.devices.get("trainer");

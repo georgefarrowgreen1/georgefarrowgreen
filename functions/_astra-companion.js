@@ -79,6 +79,13 @@ function frame(f){
   };
   for(const [key,max] of [["pwr",5000],["hr",260],["cad",300]])if(f[key]!=null)result[key]=number(f[key],0,max);
   if(f.draftWatts!=null)result.draftWatts=number(f.draftWatts,0,32767,true);
+  if(f.temperature!=null)result.temperature=number(f.temperature,-80,70,true);
+  if(f.headwind!=null)result.headwind=number(f.headwind,-70,70);
+  if(f.gear!=null)result.gear=number(f.gear,1,12,true);
+  if(f.grip!=null){
+    if(!["Dry","Wet","Snow","Ice"].includes(f.grip))invalid();
+    result.grip=f.grip;
+  }
   if(result.edge!==24)result.s=number(f.s,0,61000);
   else if(f.earth!=null)result.earth=earth(f.earth);
   if(f.pack!=null)result.pack=pack(f.pack);

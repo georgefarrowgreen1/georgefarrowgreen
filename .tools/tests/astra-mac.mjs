@@ -24,7 +24,8 @@ try{
     };
     Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
-      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"6.1.1",nativeHome:true};}
+      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"6.1.1",nativeHome:true,fanBridge:true};}
+      if(q.action==="fan"){window.observed.fan=q.percent;return true;}
       if(q.action==="telemetry"){window.observed.mirror=q.values;return true;}
       if(q.action==="passport"){window.observed.passport=q;return true;}
       if(q.action==="metalFrame"){window.observed.packet=q.packet;return true;}
@@ -245,6 +246,9 @@ try{
   await trainer.click();
   await trainer.getByText("Disconnect").waitFor();
   await control.selectOption("erg");
+  await p.getByText("Ride accessories",{exact:true}).click();
+  assert.equal(await p.evaluate(()=>window.observed.fan),undefined);
+  await p.getByRole("checkbox",{name:"Fan bridge"}).check();
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
   const turns=p.locator(".al-turn");
@@ -262,6 +266,7 @@ try{
   // A high measured effort can exceed the controllable target range.
   await p.evaluate(()=>window.trainerPower=2000);
   await p.waitForFunction(()=>window.observed.mirror.Power==="2000 W");
+  await p.waitForFunction(()=>window.observed.fan===100);
   assert.equal(await p.locator(".al-power b").innerText(),"2000");
   assert(await p.locator(".al-sensors").evaluate(el=>el.children[2].offsetTop===el.children[3].offsetTop),"Keep cadence and heart rate on one row");
   await p.evaluate(()=>window.trainerPower=215);
@@ -274,6 +279,7 @@ try{
   });
   await p.getByText("Ride paused",{exact:true}).waitFor();
   await p.getByText(/Paused at the trainer/).waitFor();
+  await p.waitForFunction(()=>window.observed.fan===0);
   await p.waitForFunction(()=>window.outputs.every(ctx=>ctx.state==="closed"));
   assert.equal(await control.inputValue(),"free");
   assert.equal(await p.locator(".rr-body > .rr-control:first-child").count(),1);

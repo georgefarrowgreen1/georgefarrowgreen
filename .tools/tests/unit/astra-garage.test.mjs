@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import {fixture} from "./fixtures/fitness-social.mjs";
 import {astra,rideWorld,exportSocialData} from "../../../functions/_fit-social.js";
 import {visibleStyle} from "../../../fitness/astra-identity.js";
-import {garageData} from "../../../fitness/astra-garage.js";
+import {garageData,suggestLook} from "../../../fitness/astra-garage.js";
 import {cafes,cafeAt} from "../../../fitness/alpine-land.js";
-import {roads} from "../../../fitness/alpine-course.js";
+import {roads,bikes,kitSizes} from "../../../fitness/alpine-course.js";
 
 test("Astra Garage reads old kits and limits stored outfits to three independent slots",()=>{
   const legacy=[6,2,3,1,0,1,0,1],style={number:413,build:1,face:2,glasses:1,beard:1,primary:"#ef8833",secondary:"#270D13"};
@@ -21,6 +21,16 @@ test("Astra Garage reads old kits and limits stored outfits to three independent
   assert.deepEqual(visibleStyle({primary:"rgb(0,0,0)",secondary:"#333",build:3,beard:-1,number:1000,face:null,weight:71}),{});
 });
 
+test("One-off avatar fitting returns categorical presets without profile values",()=>{
+  assert.equal(suggestLook({weight:62}),null);
+  assert.deepEqual(suggestLook({heightCm:162}),{stature:1});
+  assert.deepEqual(suggestLook({heightCm:176,weight:72}),{stature:0,build:0});
+  assert.deepEqual(suggestLook({heightCm:185,weight:66}),{stature:2,build:1});
+  assert.deepEqual(suggestLook({heightCm:180,weight:100}),{stature:0,build:2});
+  assert.deepEqual(visibleStyle({weight:62,heightCm:166,age:1,stature:3,framePaint:"#abcd",
+    helmetPaint:"red",geometry:1.3,bars:36,finish:-1,hairTint:8,saddle:0,hair:"1"}),{});
+});
+
 test("Astra never broadcasts custom kit names, actual measurements or past efforts",async t=>{
   const {env,sql,run}=await fixture();
   t.after(()=>sql.close());
@@ -29,10 +39,16 @@ test("Astra never broadcasts custom kit names, actual measurements or past effor
   const A=(await run(a)).me.id,B=(await run(b)).me.id;
   await run(a,"follow",{id:B});await run(b,"approve",{id:A});
   await run(b,"follow",{id:A});await run(a,"approve",{id:B});
-  const style={number:86,face:2,secondary:"#776655"};
-  await rideWorld(env,a,{op:"join",edge:1,s:100,dir:1,pick:0,speed:4,style:{...style,ftp:300,weight:72,lat:30,club:"Private"}});
+  const style={number:86,face:2,secondary:"#776655",geometry:1,bars:2,finish:1,ageLook:2,stature:1,
+    hair:1,hairTint:2,saddle:1,framePaint:"#de3210",helmetPaint:"#70aa88"};
+  assert.equal(bikes[6].name,"Endurance");
+  assert.equal(kitSizes[3],bikes.length);
+  const kit=[0,1,0,6,0,1,2,0],join={op:"join",edge:1,s:100,dir:1,pick:0,speed:4};
+  await assert.rejects(rideWorld(env,a,{...join,kit:[0,0,0,kitSizes[3],0,0,0,0]}),{status:400});
+  await rideWorld(env,a,{...join,kit,style:{...style,ftp:300,weight:72,heightCm:166,age:59,lat:30,club:"Private"}});
   const {riders}=await rideWorld(env,b,{op:"list"});
   assert.deepEqual(riders[0].style,style);
+  assert.deepEqual(riders[0].outfit,kit);
   assert.deepEqual(JSON.parse(sql.prepare("SELECT scene FROM fs_world_view").get().scene),{style});
 });
 

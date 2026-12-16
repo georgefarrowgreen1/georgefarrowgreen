@@ -77,6 +77,7 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 .al-actions .al-buttons { right:var(--right); }
 .al-tune>div { display:flex;align-items:center;gap:3px; }
 .al-tune span { font-weight:650;font-size:12px; }
+.al-tune .al-gear { min-width:5em;text-align:center;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap; }
 .al-tune .al-sim { display:flex;align-items:center;gap:3px;color:#c0ebe6;font-weight:700;font-size:13px;padding-right:4px; }
 .rr .al-sim input.al-sim-watts { appearance:textfield;box-sizing:border-box;width:5.6ch;min-width:0;min-height:40px;padding:0 3px;border:1px solid #ffffff40;border-radius:12px;background:#06121b99;color:white;font-size:16px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums; }
 .al-sim-watts::-webkit-inner-spin-button,.al-sim-watts::-webkit-outer-spin-button { appearance:none; margin:0; }
@@ -1732,4 +1733,49 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 @media (max-width:879px), (max-height:520px) {
   .al-hud .al-turn>b.al-junction {padding-inline:4px}
   .rr .al-hud .al-turn button.ac-road[aria-pressed=true]:not(:focus-visible) {outline-width:1px}
+}
+
+.rr .as-summit-shot{display:grid;gap:8px;min-width:0}
+.rr .as-summit-shot canvas{display:block;width:100%;height:auto;max-height:44vh;object-fit:contain;background:#081f2a;border-radius:18px}
+
+/* Keep one live model in the Garage, alongside the controls on wide screens. */
+.rr.as-studio .al-garage:not([hidden]) {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
+.rr.as-studio .ag-hero {align-self:start}
+.rr.as-studio .ag-hero h3 {flex-wrap:wrap;row-gap:3px}
+.rr.as-studio .ag-hero h3 small {letter-spacing:0}
+.rr.as-studio .ag-display canvas[role=img] {
+  width:100%;height:clamp(154px,50vw,264px);max-height:none;
+  background:radial-gradient(ellipse at 53% 70%,#518592,#264966 60%,#14283e)
+}
+.rr.as-studio .ag-hero .ag-camera {margin-top:0}
+.rr.as-studio .ag-rotate {font-size:13px;font-variant-numeric:tabular-nums}
+.rr.as-studio .ag-rotate span {text-align:end;min-width:4ch}
+.rr.as-studio .ag-views {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:30px;background:var(--field);padding:3px;border:1px solid var(--rr-line)}
+.rr.as-studio .rr-panel .ag-views button {border-radius:26px;min-height:44px;padding:3px;font-size:14px;color:var(--rr-soft);background:none;border:0}
+.rr.as-studio .rr-panel .ag-views [aria-pressed=true] {background:var(--rr-hot);color:light-dark(white,#07291f)}
+.rr.as-studio .ag-data {display:grid;grid-template-columns:.9fr 1fr 1.1fr;align-items:end;text-align:center;margin:14px 0 0}
+.rr.as-studio .ag-data div+div {border-inline-start:1px solid var(--rr-line)}
+.rr.as-studio .ag-data dt {color:var(--rr-soft);font-weight:550;font-size:12px;line-height:1.2;text-wrap:balance}
+.rr.as-studio .ag-data dd {color:var(--rr-ink);font-size:clamp(14px,3.6vw,17px);font-weight:700;letter-spacing:-.025em;margin:3px 0 0;font-variant-numeric:tabular-nums}
+.rr.as-studio .ag-tailor .al-rack {align-items:end;row-gap:12px}
+.rr.as-studio .ag-shop .rr-field {overflow-wrap:anywhere}
+.rr.as-studio .ag-shop .rr-field select {width:100%;min-width:0}
+.rr.as-studio .ag-shop .as-garage-tabs button {border-radius:26px}
+.rr.as-studio .ag-shop .rr-field input[type=color]::-webkit-color-swatch {border:1px solid var(--rr-line);border-radius:12px}
+.rr.as-studio .ag-shop .rr-field input[type=color]::-moz-color-swatch {border:1px solid var(--rr-line);border-radius:12px}
+@supports (grid-template-columns:subgrid) {
+  @media (min-width:880px), (min-width:740px) and (max-height:550px) {
+    .rr.as-studio [data-area=Garage] .al-course {display:none}
+    .rr.as-studio [data-area=Garage] .as-nav {grid-area:1/2}
+    .rr.as-studio [data-area=Garage] .al-equipment {display:contents}
+    .rr.as-studio [data-area=Garage] .al-garage:not([hidden]) {
+      grid-area:1/1/3/-1;grid-template-columns:subgrid;grid-template-rows:subgrid;gap:normal
+    }
+    .rr.as-studio .ag-hero {grid-area:1/1/3/2}
+    .rr.as-studio .ag-shop {grid-area:2/2}
+    .rr.as-studio .ag-display canvas[role=img] {height:clamp(190px,48dvh - 40px,430px)}
+  }
+  @media (min-width:880px) and (min-height:740px) {
+    .rr.as-studio .ag-hero {position:sticky;top:0}
+  }
 }

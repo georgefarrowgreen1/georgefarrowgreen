@@ -59,6 +59,28 @@ If the recorder stops responding for eight seconds during control, the native ap
 
 **Grand Tour** runs five stages against six other virtual teams. Each stage counts after completing the full course and saving the ride. Team times use each team's two fastest riders. The individual time trial disables drafting. Jerseys, team colours, race rating, unlocked parts and lifetime totals are local to the signed-in rider on this device.
 
+### Trainer feel and steering
+
+In **Devices → Trainer control**, choose **Follow terrain** on a trainer that supports FTMS bike simulation. Pair any compatible physical gradient accessory with its trainer using the manufacturer's app first. Astra sends the trainer a gradual incline from −8% to +10%. The trainer decides whether to relay it to an accessory. **Gradient strength** scales the road incline independently of the virtual speed calculation.
+
+* **Virtual gears** adds 12 steps of resistance through the trainer's simulation mode. Gear 6 is neutral. Use the on-screen controls or − and + to shift. Keep the physical drivetrain in a comfortable gear. Measured cadence always wins over animation estimates.
+* **Road surface resistance** gradually increases rolling resistance on timber, gravel and cobbles. It uses standard FTMS simulation parameters. The feel depends on the trainer's firmware.
+* For **Gamepad steering**, connect a standard controller in system settings, open **Devices → Ride accessories** and enable steering. Press a button and release all controls after the ride starts. The left stick changes riding line, the D-pad selects junction exits and the shoulder buttons shift when virtual gears are on.
+
+Structured intervals retain their own ERG or resistance targets. Release trainer control immediately if the resistance feels wrong.
+
+### Optional Mac fan bridge
+
+Use a dedicated Home Assistant fan that supports percentage control. The [adapter](automation/fan.py) runs locally with Python 3. It requires your own Home Assistant server and an access token permitted to control the fan. Run it from the developer kit, substituting your server and fan entity.
+
+```sh
+python3 automation/fan.py https://ha.example.org fan.trainer
+```
+
+Enter the token at the hidden prompt. The adapter accepts HTTPS or HTTP on a loopback address. Keep the adapter running, pair a power source, then select **Devices → Ride accessories → Fan bridge** for the ride. Recorded power near FTP requests 80% fan speed. When FTP is unknown, Astra uses 250 W as the reference.
+
+The app writes only a 20–100% request to `~/Library/Application Support/Astra/Accessories/fan.json`, in five-point increments. Other local integrations can use the same file. The adapter sends a stop when active demand disappears or is five seconds old, and on Ctrl+C. An outage or terminated adapter can leave a fan running. Check the fan after each session and keep its manual control accessible.
+
 ## Privacy and recovery
 
 - After a successful sign-in, Keychain holds a seven-day offline grant for that account. Choose **Ride offline** to start a solo ride. Save exports a FIT file on the Mac. **Sync saved rides when I sign back in** also queues a copy for Fitness. Untick it before starting to keep the ride on the Mac. The queue retries when signed into the same account and retains conflicting files for export.

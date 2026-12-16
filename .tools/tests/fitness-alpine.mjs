@@ -662,10 +662,28 @@ try{
     if(process.env.ALPINE_SHOTS)await a.p.waitForTimeout(350);
     await a.shot("cafes");
     await a.click("Garage");
-    await a.click("Rider setup");await a.choose("Virtual tyre pressure","80");await a.click("Kit & bike");
+    await a.click("Rider setup");
+    await field("Height (cm)").fill("191");
+    await a.choose("Virtual tyre pressure","80");await a.click("Kit & bike");
+    const menu=name=>a.dialog.getByRole("combobox",{name,exact:true});
+    const frame=menu("Bike");
+    assert(await frame.evaluate(el=>el.options[5].disabled&&!el.options[6].disabled),"Aurora remains a summit reward");
+    await a.choose("Bike","6");
+    await a.dialog.getByText("Bike fit & paint",{exact:true}).click();
+    const cda=a.dialog.locator(".ag-data dd").nth(1);
+    const original=await cda.innerText();
+    await a.choose("Bar width","1");
+    assert(parseFloat(await cda.innerText())<parseFloat(original));
+    await a.choose("Reach","2");await a.choose("Saddle height","1");
+    await a.choose("Finish","2");
+    await field("Frame paint").fill("#21aaf5");
     await a.choose("Jersey","2");
     await a.choose("Design","3");
     await a.dialog.getByText("Rider & custom colours").click();
+    await a.click("Match rider setup");
+    assert.equal(await menu("Stature").inputValue(),"2");
+    await a.choose("Hair","2");await a.choose("Hair colour","1");
+    await field("Helmet paint").fill("#491d94");
     await field("Race number").fill("172");
     await a.choose("Face","2");await a.choose("Glasses","1");
     await field("Jersey colour").fill("#22aa66");
@@ -681,8 +699,18 @@ try{
     await a.click("Kit & bike");
     assert.equal(await field("Race number").inputValue(),"172");
     assert.equal(await field("Jersey colour").inputValue(),"#22aa66");
+    assert.equal(await field("Frame paint").inputValue(),"#21aaf5");
+    assert.equal(await field("Helmet paint").inputValue(),"#491d94");
+    assert.equal(await menu("Bar width").inputValue(),"1");
+    assert.equal(await frame.inputValue(),"6");
     assert.equal(await a.dialog.getByRole("combobox",{name:"Jersey",exact:true}).inputValue(),"2");
     if(gpu){
+      const inspect=a.dialog.getByRole("group",{name:"Inspect model"});
+      for(const view of ["Bike","Top","Rider","Full"]){
+        const button=inspect.getByRole("button",{name:view,exact:true});
+        await button.click();
+        assert.equal(await button.getAttribute("aria-pressed"),"true");
+      }
       await field("Rotate rider").fill("152");await a.p.waitForTimeout(460);
       assert(await a.dialog.locator(".ag-display canvas[role=img]").isVisible());
     }

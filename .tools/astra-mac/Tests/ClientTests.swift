@@ -24,6 +24,7 @@ import SwiftUI
       mock["paint"] = bad
       precondition(ChasePacket(mock) == nil)
     }
+    mock["paint"] = nil
     mock["view"] = [-0.4,0.62,0.53]
     precondition(ChasePacket(mock)?.view.count == 3)
     for view in [[0.4,0.2],[0,-2,0],[0,0,1.1],[0,0,Double.nan]] {
@@ -31,7 +32,6 @@ import SwiftUI
       precondition(ChasePacket(mock) == nil)
     }
     mock["view"] = nil
-    mock["paint"] = nil
     var outward:Float = 0,backward:Float = 0
     LaneSpan(1)?.dashes { a,b in outward += b-a }
     LaneSpan(6409)?.dashes { a,b in backward += b-a }

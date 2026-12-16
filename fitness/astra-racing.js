@@ -1,5 +1,5 @@
 import { h } from "./ui.js";
-import { roadGap, clamp } from "./alpine-course.js";
+import { roadGap, clamp, lineClear } from "./alpine-course.js";
 import { distanceOf } from "./astra-deck.js";
 import { raceCalls, venueOf, formatName, eventLength, classify, reviews, plans } from "./astra-race-rules.js";
 
@@ -77,17 +77,17 @@ export function raceHUD(st,event,fallback){
 // Tactical buttons only choose a line. The rider still supplies every watt.
 // Avoid the nearest overlapping wheel when moving across the road.
 export function pickLine(st,peers,action){
-  const near=peers.filter(p=>!p.ghost).map(p=>({lane:p.lane??0,gap:roadGap(st,p)}))
+  const near=peers.filter(p=>!p.ghost).map(p=>({lane:p.lane??0,gap:roadGap(st,p),closing:st.speed-p.speed}))
     .filter(p=>p.gap!=null&&Number.isFinite(p.gap));
   const lane=st.lane??0;
   const wind=st.crosswind||0;
-  const shelter=clamp(-wind*2.2/Math.max(3,st.speed+(st.headwind||0)),-1.45,1.45);
-  const ahead=near.filter(p=>p.gap>=1.9&&p.gap<14).sort((a,b)=>a.gap-b.gap)[0];
-  if(action==="wheel"&&!ahead)return null;
+  const shelter=gap=>clamp(-wind*gap/Math.max(3,st.speed+(st.headwind||0)),-1.45,1.45);
+  const wheels=near.filter(p=>p.gap>=1.9&&p.gap<14).sort((a,b)=>a.gap-b.gap);
+  const free=x=>lineClear(lane,x,near);
+  if(action==="wheel")return wheels.map(w=>clamp(w.lane+shelter(w.gap),-3,3)).find(free)??null;
   const side=Math.abs(wind)>.2?Math.sign(wind):lane>0?-1:1;
-  const target=action==="wheel"?ahead.lane+shelter:
-    action==="peel"?lane+side*1.45:action==="lead"&&ahead?ahead.lane-side*1.15:-shelter;
-  const free=x=>near.every(p=>Math.abs(p.gap)>2.1||p.lane<Math.min(x,lane)-.75||p.lane>Math.max(x,lane)+.75);
+  const target=action==="peel"?lane+side*1.45:
+    action==="lead"&&wheels.length?wheels[0].lane-side*1.15:-shelter(2.2);
   return [target,lane+side,lane-side].map(x=>clamp(x,-3,3)).find(free)??null;
 }
 export function tactics(st,nearby,notice){
