@@ -727,7 +727,7 @@ async function startRecorder(opts) {
       elapsed=base+(now-since)/1000;
       const sec=Math.floor(elapsed), values=snapshot(now);
       // A wheel sensor can also provide distance where location permission is unavailable.
-      if (world) ride.distance+=world.step(gap,values);
+      if (world) ride.distance+=world.step(gap,values,now);
       else if ((indoor || gpsError==="Location blocked" || gpsError==="GPS unavailable") && gap<=4 && values.spd!=null)
         ride.distance+=values.spd*gap;
       lastTick=now;

@@ -359,16 +359,26 @@ export function windFlow(weather){
   const angle=(weather.dir||0)*PI/180;
   return {dx:-Math.sin(angle),dz:Math.cos(angle),speed:Math.max(0,weather.wind||0)/3.6};
 }
+// A virtual rider starts at the same instant as the rider being integrated.
+// Project along the road without cloning the whole field every 100 ms.
+// Only the rider crossing a fork or turnaround needs a new road position.
+function draftGap(st,other,elapsed){
+  const metres=other.speed*elapsed;
+  if(metres>0&&metres>left(other))return roadGap(st,travel({...other},metres));
+  const gap=roadGap(st,other);
+  return gap===null?null:gap+metres;
+}
 // The wake moves sideways with the apparent crosswind.
-export function airflow(st,p,weather={},peers=[]){
+export function airflow(st,p,weather={},peers=[],elapsed=0){
   const {dx,dz,speed}=windFlow(weather);
   const east=-dx*speed,south=-dz*speed;
   const head=east*p.fx+south*p.fz,side=-east*p.fz+south*p.fx;
   const apparent=st.speed+head,lane=st.lane??1.41;
   let wake=0;
   if(apparent>1)for(const other of peers){
-    const gap=roadGap(st,other);
-    if(gap==null||gap<.65||gap>17||other.speed<1)continue;
+    if(!Number.isFinite(other.speed)||other.speed<1)continue;
+    const gap=draftGap(st,other,elapsed);
+    if(gap==null||gap<.65||gap>17)continue;
     const lateral=lane-(other.lane??1.41)+side*gap/Math.max(3,apparent);
     const width=.56+gap*.041;
     const fraction=.4*Math.exp(-Math.max(0,gap-1.5)/5.7-(lateral/width)**2*.5);
@@ -379,6 +389,7 @@ export function airflow(st,p,weather={},peers=[]){
 // Crank power takes precedence. Wheel-only input is converted to an equivalent
 // flat-road effort, so coasting and grade still work. None of the estimates
 // become sensor samples. SI units, with altitude in metres above sea level.
+// Peers are a start-of-step array or a function of elapsed seconds.
 export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   if (!(dt>0 && dt<=5)) return 0;
   const {mass,cda}=rider;
@@ -388,13 +399,18 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   const requested=measured??manual;
   const wet=clamp(conditions.wet||0);
   const capacity=20000;
+  const duration=dt,live=typeof peers==="function";
   let distance=0,p=at(st);
   while(dt>1e-6){
     const h=Math.min(.1,dt),v=st.speed;
     if(st.targetLane!=null)st.lane+=clamp(st.targetLane-st.lane,-1.35*h,1.35*h);
     const altitude=st.edge===IMPORTED?p.y:880+p.y;
     const air=1.225*Math.exp(-altitude/8500)*288.15/(273.15+clamp(conditions.temp??15,-40,52));
-    const {draft,head,side}=airflow(st,p,conditions,peers);
+    // A live sampler already predicts each rider to the requested instant,
+    // including the coast to a stop during a network interruption.
+    const elapsed=duration-dt;
+    const {draft,head,side}=live?airflow(st,p,conditions,peers(elapsed)):
+      airflow(st,p,conditions,peers,elapsed);
     const rel=v+head;
     const yaw=side*side/Math.max(1,rel*rel+side*side);
     const drag=.5*air*cda*(1+yaw*(.12+.035*(rider.wheel||0)))*rel*Math.hypot(rel,side)*(1-draft);
@@ -506,6 +522,22 @@ export function forecast(row,now){
   const age=clamp((now-row.received)/1000,0,5);
   const slow=clamp((age-3)/2);
   return travel({...row,speed:row.speed*(1-slow)},row.speed*(age-slow*slow));
+}
+
+// A packet can land between recorder ticks. Earlier substeps may use the
+// previous sample of a still-visible rider, never a measurement from the
+// future. Do not keep anyone who disappeared from the latest response.
+export function riderTimeline(riders,previous=[]){
+  const byId=new Map(previous.map(r=>[r.id,r]));
+  const before=riders.map(r=>byId.get(r.id));
+  return now=>{
+    const result=[];
+    for(let i=0;i<riders.length;i++){
+      const row=riders[i].received<=now?riders[i]:before[i];
+      if(row&&row.received<=now&&now-row.received<12000)result.push(forecast(row,now));
+    }
+    return result;
+  };
 }
 
 // Render-only pursuit in road metres. A new sample changes the target, never

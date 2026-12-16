@@ -9,7 +9,7 @@ import {readPacingCourse} from "./roof/route-files.js";
 import {drawMap} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools} from "./alpine-desktop.js";
-import {packetRiders,forecast,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,pedalStroke,paceGroup} from "./alpine-course.js";
+import {packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,pedalStroke,paceGroup} from "./alpine-course.js";
 import {createScene,displayBudget,framePacer,kitColour} from "./alpine-scene.js";
 import {lighting,weatherLayer} from "./alpine-light.js";
 
@@ -43,7 +43,7 @@ function styles(){
 // All presence data stays in memory. The server resolves identity from the session.
 export function liveGroup(owner,active,position,change,{course,watch=false,room}={}) {
   let session="",closed=false,timer,backoff=2000,lastAck=-Infinity;
-  let riders=[],message="Connecting…";
+  let riders=[],timeline,message="Connecting…";
   async function send(op,data) {
     const res=await fetch("/api/fitness/ride-world",{method:"POST",credentials:"same-origin",
       headers:{"Content-Type":"application/json","X-Inflite-Route-Owner":owner},
@@ -65,7 +65,7 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room}
   };
   function close(){
     if(closed)return;
-    closed=true;clearTimeout(timer);leave(session);session="";riders=[];
+    closed=true;clearTimeout(timer);leave(session);session="";riders=[];timeline=null;
   }
   async function sync(){
     if(closed || !active())return close();
@@ -83,7 +83,9 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room}
       session=packet.session||"";
       const clock=performance.now();lastAck=clock;
       const rows=packet.riders.filter(r=>roads[r.edge] && r.s<=roads[r.edge].length);
-      riders=packetRiders(rows,riders,packet.now,clock,clock-now);
+      const next=packetRiders(rows,riders,packet.now,clock,clock-now);
+      timeline=riderTimeline(next,riders);
+      riders=next;
       message=riders.length?"":room?"No other event riders nearby":"No friends riding yet";
       backoff=st||watch?2000:5500;
     }catch(e){
@@ -100,7 +102,7 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room}
   }
   sync();
   return {close,get session(){return session;},get publishing(){return !!session&&performance.now()-lastAck<12000;},get message(){return message;},all(now=performance.now()){
-    return riders.filter(r=>now-r.received<12000).map(r=>forecast(r,now));
+    return timeline?.(now)||[];
   }};
 }
 
@@ -968,18 +970,25 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       peers=paceGroup(pack,rollout);
     }
   }
-  function step(dt,values){
-    clock=performance.now();
+  // The recorder and the between-tick preview need the same draft model.
+  // Ghosts are visual only and time trials never provide a slipstream.
+  function drafting(start){
+    if(state.tt)return [];
+    if(mode==="friends")return elapsed=>group?.all(start+1000*elapsed)||[];
+    return peers;
+  }
+  function step(dt,values,now=performance.now()){
+    clock=now;
     input={pwr:values.pwr,spd:values.spd,cad:values.cad,hr:values.hr};
     state.conditions=conditions(sky,forecastHours,at(state).y,Date.now(),state);
     const oldS=state.s,oldDir=state.dir;
-    const close=mode==="friends"?group?.all()||[]:state.tt?[]:peers;
-    const metres=advance(state,dt,input,rider,manual?watts:0,state.conditions,close);
-    if(cohesion&&mode==="friends"&&(!event||event.kind==="group"))regroup(state,close,dt);
+    const riderAtStart=mode==="race"||mode==="partner"?{...state}:null;
+    const metres=advance(state,dt,input,rider,manual?watts:0,state.conditions,drafting(clock-dt*1000));
+    if(cohesion&&mode==="friends"&&(!event||event.kind==="group"))regroup(state,group?.all(clock)||[],dt);
     state.seconds+=dt;state.metres+=metres;
     if(event)state.progress=Math.round(Math.min(distanceOf(event.course),state.metres));
     if(!state.attempt.assisted)trackAttempt(state.attempt,state,oldS,oldDir,dt,metres);
-    if(mode==="race"||mode==="partner")raceStep(peers,state,dt,state.conditions,state.attempt.length);
+    if(riderAtStart)raceStep(peers,state,dt,state.conditions,state.attempt.length,riderAtStart);
     if(state.broadcast)broadcastState();
     sample();
     rollout+=dt;
@@ -1273,7 +1282,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           const held=clamp((now-clock)/1000,0,.6);
           const {attempt,...st}=state;
           const fieldNow=nearby(now);
-          advance(st,held,input,rider,manual?watts:0,state.conditions,fieldNow.filter(r=>!r.ghost));
+          advance(st,held,input,rider,manual?watts:0,state.conditions,drafting(clock));
           cyclist(st,"self",dt,input.cad,(manual?watts:input.pwr??input.spd??0)>0);
           const predicted=mode==="friends"?fieldNow:fieldNow.map(r=>travel({...r},r.speed*held));
           const people=follow(predicted,now,st).map(other=>{
