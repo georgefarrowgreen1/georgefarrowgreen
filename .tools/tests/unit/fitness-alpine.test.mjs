@@ -352,7 +352,7 @@ test("Desktop resolution increases only on stable frames and drops on overload o
   assert(quality.sample(0,budget,1.3)<1);
 });
 
-import {projectCourse,installCourse,IMPORTED,airflow,roadSurface,outfit} from "../../../fitness/alpine-course.js";
+import {projectCourse,installCourse,IMPORTED,windFlow,airflow,roadSurface,outfit} from "../../../fitness/alpine-course.js";
 import {dayCycle} from "../../../fitness/alpine-light.js";
 import {conditions} from "../../../fitness/alpine.js";
 test("Astra links six extra mountain roads and both bay arenas in either direction",()=>{
@@ -414,6 +414,46 @@ test("Imported courses handle dateline, climbs, missing heights and automatic tu
   await assert.rejects(projectCourse([[0,1],[0,1]],""),/100 m/);
   await assert.rejects(projectCourse([[2,1],[NaN,2]],""),/Invalid/);
 });
+test("Wind cues point downwind in world space and agree with drag on either side of a turn",()=>{
+  const near=(a,b)=>assert(Math.abs(a-b)<1e-8,a+" vs "+b);
+  for(const [dir,x,z] of [[0,0,1],[90,-1,0],[180,0,-1],[270,1,0],[405,-Math.SQRT1_2,Math.SQRT1_2]]){
+    const weather={wind:36,dir},flow=windFlow(weather);
+    near(flow.dx,x);near(flow.dz,z);near(flow.speed,10);
+    for(const [fx,fz] of [[0,-1],[.6,.8],[-.6,-.8]]){
+      const {head,side}=airflow({speed:7},{fx,fz},weather);
+      near(-head*fx+side*fz,10*x);
+      near(-head*fz-side*fx,10*z);
+    }
+  }
+  assert.equal(windFlow({}).speed,0);
+});
+
+test("A single windsock stands clear of traffic on shore, bay and summit approaches in both detail tiers",()=>{
+  const samples=[[7,spawn("free").s],[16,550],[22,roads[22].climb]];
+  for(const [edge,start] of samples)for(const economy of [false,true]){
+    const points=roads[edge].points,index=points.findIndex(p=>p.s>start);
+    const fabric=[];
+    const render=dist=>{
+      for(let i=index;points[i].s<start+75;i++){
+        const a=points[i-1];
+        const mesh={tube(){},quad(){},vertex(p,n,c,u,v,k){
+          if(k===28&&u>=0)fabric.push({a,p,n,u,v});
+        }};
+        verge(mesh,mesh,{edge,a,b:points[i],i},()=>({dist,y:a.y}),()=>a.y,()=>.4,economy);
+      }
+    };
+    render(3);assert.equal(fabric.length,0,"another road occupies this shoulder");
+    render(6);
+    assert(fabric.length>0&&fabric.length<=660);
+    assert.equal(new Set(fabric.map(v=>v.p.join())).size,1);
+    const {p:[x,y,z],a:post}=fabric[0];
+    assert(post.s>start+35,"allow time to see the wind before passing the post");
+    assert(Math.hypot(x-post.x,z-post.z)>6&&y-post.y>4);
+    assert(fabric.every(v=>[...v.n,v.u,v.v].every(Number.isFinite)));
+    assert(fabric.find(v=>v.u===0).v>fabric.find(v=>v.u===1).v,"the sleeve tapers downwind");
+  }
+});
+
 test("Draft, wind and line choice affect drag, braking and reserve preserve real efforts",()=>{
   const st={...spawn("lake"),speed:10,lane:1};
   const p=at(st),leader=travel({...st},2);

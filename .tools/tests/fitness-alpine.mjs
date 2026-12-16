@@ -103,6 +103,47 @@ async function open(id,hub,width,theme,astra=false){
   return {p,dialog,click,choose,state,shot};
 }
 
+// Read world positions straight from the ride vertex shader. This catches
+// camera-relative wind, inverted bearings and motion in clear, calm weather.
+async function checkWind(p){
+  const {calm,later,east,west,half,error}=await p.evaluate(async root=>{
+    const {makeProgram,vertex}=await import(root+"alpine-light.js");
+    const gl=document.createElement("canvas").getContext("webgl2");
+    const program=makeProgram(gl,vertex,"#version 300 es\nprecision highp float; out vec4 c; void main(){c=vec4(0.);}");
+    gl.transformFeedbackVaryings(program,["point"],gl.INTERLEAVED_ATTRIBS);
+    gl.linkProgram(program);gl.useProgram(program);
+    const loc=k=>gl.getUniformLocation(program,k);
+    gl.uniform3f(loc("right"),0,0,1);
+    gl.vertexAttrib3f(1,0,1,0);
+    // Canopy, grass tip, grass root and windsock tail, all at the origin.
+    const samples=new Float32Array([0,1,6, 0,1,9, 0,0,9, 1,.19,28]);
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER,samples,gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(3);gl.vertexAttribPointer(3,3,gl.FLOAT,false,0,0);
+    const out=gl.TRANSFORM_FEEDBACK_BUFFER;
+    gl.bindBufferBase(out,0,gl.createBuffer());
+    gl.bufferData(out,samples.byteLength,gl.STREAM_READ);
+    gl.enable(gl.RASTERIZER_DISCARD);
+    function sample(dx,strength,time){
+      gl.uniform2f(loc("downwind"),dx,0);gl.uniform4f(loc("weather"),0,0,0,strength);
+      gl.uniform1f(loc("time"),time);
+      gl.beginTransformFeedback(gl.POINTS);gl.drawArrays(gl.POINTS,0,4);gl.endTransformFeedback();
+      gl.getBufferSubData(out,0,samples);
+      return Array.from(samples);
+    }
+    const result={calm:sample(1,0,1),later:sample(1,0,2),east:sample(1,1,1),
+      west:sample(-1,1,1),half:sample(1,.5,1),error:gl.getError()};
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return result;
+  },desktop?"/fitness/":"/");
+  assert.equal(error,0);
+  assert.deepEqual(calm,later);
+  assert.deepEqual(calm.slice(0,9),Array(9).fill(0));
+  for(const x of [0,3,9])assert(east[x]>0&&west[x]<0);
+  assert.deepEqual(east.slice(6,9),[0,0,0]);
+  assert(calm[10]<half[10]&&half[10]<east[10]&&east[9]>3);
+}
+
 async function desktopSetup({p,dialog,choose,shot}){
   const course=dialog.locator(".al-course"),gear=dialog.locator(".al-equipment");
   assert((await course.boundingBox()).x<(await gear.boundingBox()).x);
@@ -384,6 +425,7 @@ try{
     console.log("PASS Astra launch, import, garage, broadcast privacy, spectating, replay and ride card");
   }else if(gpu || desktop) {
     const a=await open(alex,desktop,desktop?1440:process.env.ALPINE_PHONE?390:894,"dark");
+    if(gpu)await checkWind(a.p);
     if(desktop)await desktopSetup(a);
     assert.equal(await a.dialog.getByRole("combobox",{name:"Lighting"}).inputValue(),"day");
     if(process.env.ASTRA_ROUTE==="gpx"){

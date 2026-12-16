@@ -31,7 +31,7 @@ layout(location=5) in vec3 nextN;
 layout(location=6) in vec3 nextStand;
 uniform vec3 eye,forward,right,up,light;
 uniform vec3 origin,jersey,complexion,helmet,shoe,paint,roadNormal;
-uniform vec2 equipment;
+uniform vec2 equipment,downwind;
 uniform vec4 weather;
 uniform mat3 basis;
 uniform float phase,tuck,time;
@@ -102,9 +102,23 @@ void main(){
   }
   if(kind==6){
     float gust=sin(.87*time+.08*p.x+.046*p.z)+.32*sin(2.1*time+.22*p.z);
-    point+=normalize(vec3(right.x,0.,right.z))*(n.x+(.084+.008*weather.w)*gust*n.y);
+    point.xz+=normalize(right.xz)*n.x+downwind*(.235+.108*gust)*weather.w*n.y;
   }
-  if(kind==9)point.x+=uv.y*.12*sin(3.*time+.7*p.x+.33*p.z);
+  if(kind==9)point.xz+=downwind*weather.w*uv.y*(.123+.058*sin(3.*time+.7*p.x+.33*p.z));
+  if(kind==28 && uv.x>=0.){
+    // The hoop turns on its bridle. Gravity bends the tail more than
+    // the mouth, with a travelling ripple that vanishes in still air.
+    vec3 along=vec3(downwind.x,0.,downwind.y),side=vec3(-along.z,0.,along.x);
+    float t=uv.x,slack=1.-weather.w,angle=slack*(1.24+.156*t);
+    float pitch=slack*(1.24+.312*t);
+    vec3 radial=side*n.x+(along*sin(pitch)+vec3(0.,cos(pitch),0.))*n.y;
+    float wave=7.*time-10.*t+.3*p.x+.17*p.z;
+    float ripple=weather.w*t*t;
+    point+=along*(.72+2.76*t*cos(angle))+radial*uv.y;
+    point.y+=-2.76*t*sin(angle)+.055*ripple*cos(wave);
+    point+=side*.112*ripple*sin(wave);
+    N=radial;
+  }
   if(kind==21){
     point.xz+=vec2(sin(5.*time+uv.x),cos(5.*time+uv.x))*.21*uv.y;
     point.y+=.075*sin(10.*time+uv.x)*uv.y;
@@ -432,6 +446,7 @@ void main(){
     if(kind==11&&twilight>.35)
       c+=glow*(.16+.21*cos(point.y*1.63))*twilight;
     if(kind==23)c+=tint*(.46+twilight*1.8);
+    if(kind==28)c+=tint*(.16+.22*twilight);
     if(kind==24){
       vec2 tile=vec2(dot(point.xz,vec2(n.z,-n.x))*.38,point.y*.32);
       vec2 f=abs(fract(tile)-.5);

@@ -353,11 +353,16 @@ export function roadSurface(st){
   if(st.edge===IMPORTED)return st.surface||"Asphalt";
   return st.edge===4 && st.s>820 && st.s<1780 || st.edge===10 && st.s>8000?"Gravel":"Asphalt";
 }
-// Wind is meteorological (degrees FROM north). Our x axis points east,
-// +z south. The wake moves sideways with the apparent crosswind.
+// Weather reports where wind comes FROM. Scenery and rider forces share
+// the downwind unit vector (+x east, +z south) and speed in m/s.
+export function windFlow(weather){
+  const angle=(weather.dir||0)*PI/180;
+  return {dx:-Math.sin(angle),dz:Math.cos(angle),speed:Math.max(0,weather.wind||0)/3.6};
+}
+// The wake moves sideways with the apparent crosswind.
 export function airflow(st,p,weather={},peers=[]){
-  const angle=(weather.dir||0)*PI/180,wind=(weather.wind||0)/3.6;
-  const east=Math.sin(angle)*wind,south=-Math.cos(angle)*wind;
+  const {dx,dz,speed}=windFlow(weather);
+  const east=-dx*speed,south=-dz*speed;
   const head=east*p.fx+south*p.fz,side=-east*p.fz+south*p.fx;
   const apparent=st.speed+head,lane=st.lane??1.41;
   let wake=0;

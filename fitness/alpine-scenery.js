@@ -78,12 +78,50 @@ function gallery(m,a,b,i){
   }
 }
 
+// Fixed chainage keeps the same post in both directions and in streamed
+// tiles. Put one at exposed crests, bay approaches and the open lakeshore.
+function windsock(m,{edge,a,b},ground,economy){
+  const road=roads[edge],bay=edge===16||edge===21;
+  // Start around 45 m ahead of the rider so the sleeve is visible below
+  // the ride controls before it passes out of the chase camera's view.
+  const anchor=bay?595:road.gain>=100?min(road.climb+45,road.length-45):road.length-80;
+  const interval=Math.ceil((a.s-anchor)/1000),s=anchor+1000*interval;
+  if(s>=b.s||s<75||s>road.length-(edge===IMPORTED?40:75))return;
+  // Leave the inner shoulder for guard rails, banners and spectators.
+  const offset=(interval%2?1:-1)*(bay?-6.3:6.3);
+  const [x,,z]=pointAt(a,0,offset);
+  if(ground(x,z).dist<6)return;
+  const top=pointAt(a,5.1,offset);
+  m.tube(pointAt(a,-1.45,offset),top,.093,.046,[.71,.75,.77],6);
+  m.tube(pointAt(a,.16,offset),pointAt(a,.85,offset),.116,.116,metal,6);
+
+  // All fabric vertices pivot at the masthead. Store a radial normal,
+  // distance fraction and radius so the GPU can bend a hollow sleeve.
+  const sides=economy?6:10,steps=economy?5:10;
+  const orange=[1.18,.205,.046],white=[1,.986,.932];
+  const ring=(angle,t,c)=>m.vertex(top,[cos(angle),sin(angle),0],c,t,.43-.24*t,28);
+  for(let j=0;j<4;j++){
+    const angle=j*PI/2;
+    m.vertex(top,UP,metal,-1,0,28);
+    ring(angle-.054,0,metal);ring(angle+.054,0,metal);
+  }
+  for(let j=0;j<sides;j++){
+    const lo=TAU*j/sides,hi=TAU*(j+1)/sides;
+    for(let k=0;k<steps;k++){
+      const u=k/steps,v=(k+1)/steps,c=floor(u*5)%2?white:orange;
+      ring(lo,u,c);ring(hi,u,c);ring(hi,v,c);
+      ring(lo,u,c);ring(hi,v,c);ring(lo,v,c);
+    }
+  }
+}
+
 export function verge(m,grass,seg,ground,surface,rng,economy){
   const {edge,a,b,i}=seg;
   const dock=boardwalk(edge,a.s);
   const start=roads[edge].source?.key?1920:galleries[edge];
   const inside=a.s>start && a.s<start+162;
   if(inside)gallery(m,a,b,i);
+  else if(!dock)windsock(m,seg,ground,economy);
   if(b.s-a.s<2.45)return;
   if(a.y>1150)return;
   const [wood,field,sand]=cover(a.x,a.z,a.y);

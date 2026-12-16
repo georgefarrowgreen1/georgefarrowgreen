@@ -1,6 +1,6 @@
 // Astra renderer. WebGL 2, self-contained geometry and materials.
 // Terrain, lanes, buildings, wheels and animated cyclists share metre coordinates.
-import {installCourse,IMPORTED,roadSurface,at,travel,roads,shore,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
+import {installCourse,IMPORTED,roadSurface,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
 
 import {terrain,cover,noise,parcel} from "./alpine-land.js";
 
@@ -818,7 +818,7 @@ function renderer(canvas,atlasBytes){
   };
   // One bike and a small set of shared poses. The GPU interpolates the
   // joints and applies each rider's kit, steering, lean and road pitch.
-  const controls=Object.fromEntries(["opacity","season","front","detailLevel","origin","jersey","shoe","paint","equipment","weather","kitIndex","complexion","helmet","roadNormal","basis","phase","tuck","action","shifting","flutter","spin","steer","actor","castShadow"]
+  const controls=Object.fromEntries(["opacity","season","front","detailLevel","origin","jersey","shoe","paint","equipment","weather","downwind","kitIndex","complexion","helmet","roadNormal","basis","phase","tuck","action","shifting","flutter","spin","steer","actor","castShadow"]
     .map(name=>[name,uniform(name)]));
   const count=16;
   const models=[false,true].map(low=>{
@@ -934,8 +934,11 @@ function renderer(canvas,atlasBytes){
     const {eye,forward,right,up,fy}=frame,fx=fy*h/w;
     const time=reduced?0:now/1000;
     for(const [k,v] of [eye,forward,right,up].entries())gl.uniform3fv(camera[k],v);
-    const weather=st.conditions||{};
-    gl.uniform4f(controls.weather,weather.wet||0,weather.mist||0,weather.snow?weather.wet:0,weather.wind||0);
+    const weather=st.conditions||{},wind=windFlow(weather);
+    // A windsock stretches out at about 15 knots. Bound the visual load
+    // independently of drag so even extreme forecasts cannot distort plants.
+    gl.uniform4f(controls.weather,weather.wet||0,weather.mist||0,weather.snow?weather.wet:0,min(1,wind.speed/7.72));
+    gl.uniform2f(controls.downwind,wind.dx,wind.dz);
     gl.uniform2f(camera[4],fx,fy);gl.uniform1f(camera[5],time);
     const moved=origin?hypot(eye[0]-origin[0],eye[2]-origin[2]):0;
     if(!origin || moved>620){
