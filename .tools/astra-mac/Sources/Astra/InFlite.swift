@@ -80,7 +80,13 @@ final class InFlite {
       let url = URL(string: origin + path) else { throw Failure.invalid }
     var r = URLRequest(url: url)
     r.httpMethod = method
-    r.timeoutInterval = path == "/api/fitness/acts" ? 120 : 30
+    // Match the browser's live group timeout so one stalled poll cannot
+    // occupy the entire twelve-second presence window.
+    switch path {
+    case "/api/fitness/acts": r.timeoutInterval = 120
+    case "/api/fitness/ride-world": r.timeoutInterval = 6
+    default: r.timeoutInterval = 30
+    }
     r.setValue(origin, forHTTPHeaderField: "Origin")
     if let owner { r.setValue(owner, forHTTPHeaderField: "X-Inflite-Route-Owner") }
     if path == "/api/fitness/acts" {

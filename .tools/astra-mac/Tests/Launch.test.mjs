@@ -31,6 +31,7 @@ test("Local chase packets retain animated poses and respect the selected junctio
   const packet=metalPacket(start,riders,"day",100,false);
   const next=metalPacket({...start,pick:1},riders,"day",100,false);
   assert.equal(packet.actors.length,12);
+  assert.equal(packet.gaze.length,24);
   assert.equal(packet.actors[0].length,13);
   assert.deepEqual(packet.actors[0].slice(5,13),[2,4,0.5,0.1,0,2,3,4]);
   assert.equal(packet.road.length,67*4);
@@ -43,6 +44,20 @@ test("Local chase packets retain animated poses and respect the selected junctio
   const high=metalPacket(spawn("grandTour",-1),[],"cycle",250,true);
   assert(high.road[14]<0);
   assert(high.light.every(Number.isFinite));
+});
+
+test("Metal gaze pairs follow visible riders in depth order, with bounded angles and a quiet fallback",()=>{
+  const me={...spawn("lake"),pose:{gaze:.2,sight:.035}};
+  const peer=(distance,pose)=>({...travel({...me},distance),pose});
+  const pack=[peer(14,{gaze:.32,glance:1,sight:-.09}),peer(1,{gaze:1,glance:-1,sight:1}),
+    peer(4,{gaze:-.32,sight:.06}),peer(16,{gaze:NaN,sight:Infinity,glance:"private"})];
+  pack[1].opacity=0;
+  const packet=metalPacket(me,pack,"day",100,false);
+  assert(packet.actors.every(row=>row.length===13));
+  assert.deepEqual(packet.gaze,[.2,.035,-.32,.06,.82,-.08,0,0]);
+  assert.deepEqual(metalPacket(me,pack,"day",100,true).gaze,Array(8).fill(0));
+  assert.deepEqual(metalPacket(spawn("free"),[],"day",100,false).gaze,[0,0]);
+  assert(!JSON.stringify(packet).includes("private"));
 });
 
 test("An imported GPX turn stays inside the native sample bounds and keeps its GPS private",()=>{
@@ -80,6 +95,42 @@ test("Metal mirror is opt-in, single-flight and self-isolates from the WebGL rid
   }
 });
 
+test("A waiting WebGL frame only needs a pose if the native mirror can accept it",async()=>{
+  const previous=globalThis.window,w=globalThis.window={};
+  try{
+    let active=true,ack;
+    const packets=[];
+    installMetal((_,{packet})=>{
+      packets.push(packet);
+      return new Promise(resolve=>{ack=resolve;});
+    },()=>active);
+    const me={...spawn("free"),speed:8,pose:{gaze:.31,lean:.17}};
+    const friend={...travel({...me},6),label:"private"};
+    const ready=w.astraMetalFrame.ready;
+    assert.equal(ready(0),false);
+    w.astraMetalEnable(true);
+    assert.equal(ready(0),true);
+    w.astraMetalFrame(me,[friend],"day",0,true);
+    assert.equal(ready(20),false,"Never prepare a second pose behind a busy bridge");
+    ack(true);await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(ready(8),false,"Keep the native rate limit on a 120 Hz display");
+    assert.equal(ready(17),true);
+    assert.equal(ready(17),true,"A demand check does not itself reserve the frame");
+    w.astraMetalFrame(me,[friend],"day",17,true);
+    assert.equal(packets.length,2);
+    assert.deepEqual(packets[1].gaze,[0,0,0,0]);
+    assert.equal(packets[1].actors[0][9],0);
+    active=false;
+    ack(true);await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(ready(50),false);
+    active=true;
+    w.astraMetalEnable(false);
+    assert.equal(ready(60),false);
+  }finally{
+    if(previous===undefined)delete globalThis.window;else globalThis.window=previous;
+  }
+});
+
 test("Metal keeps six lane styles fixed to the road and leaves junctions and rough sections clear",()=>{
   const feed=(edge,s,dir=1)=>metalPacket({...spawn("free"),edge,s,dir},[],"day",0,false).paint;
   for(const [edge,style] of [[0,1],[1,2],[14,3],[2,4],[29,5],[12,6]]){
@@ -99,4 +150,31 @@ test("Metal keeps six lane styles fixed to the road and leaves junctions and rou
   }
   installCourse({line:[[1,0,0],[10,0,180],[10,10,360]],surface:"Gravel",name:"Private trail"});
   try{assert(feed(IMPORTED,300).every(code=>code===0));}finally{installCourse(null);}
+});
+
+test("Metal keeps only the local bike's paint, frame and wheel settings alongside the legacy poses",()=>{
+  const st={...spawn("free"),outfit:[1,2,0,1,4,1,0,1],style:{framePaint:"#52e5df",phone:"private"}};
+  const other={...st,style:{framePaint:"#aabbcc",name:"private"}};
+  const p=metalPacket(st,[other],"day",0,false);
+  assert.deepEqual(p.bike,[0x52e5df,1,1]);
+  assert.equal(p.actors.length,2);
+  assert(p.actors.every(a=>a.length===13));
+  assert(!JSON.stringify(p).includes("private"));
+  for(const framePaint of [undefined,0,"#123","#112233ff","0x52e5df",["#52e5df"]]){
+    const bad={...st,outfit:[1,2,0,8,4,1.2],style:{framePaint}};
+    assert.deepEqual(metalPacket(bad,[],"day",0,false).bike,[-1,0,0]);
+  }
+});
+
+test("Metal mirrors the local chase settings and road film without profile data",()=>{
+  const ride={...spawn("free"),speed:11,conditions:{wet:0,damp:.6},
+    chase:{distance:1.6,height:.62},weight:85,style:{number:482}};
+  const p=metalPacket(ride,[],"day",0,false);
+  assert.deepEqual(p.view,[1.6,.62,.5]);
+  assert.equal(p.wet,.6);
+  assert.equal(p.weight,undefined);
+  assert.equal(p.style,undefined);
+  assert.equal(metalPacket(ride,[],"day",0,true).view[2],0);
+  ride.chase.comfort=true;
+  assert.equal(metalPacket(ride,[],"day",0,false).view[2],0);
 });

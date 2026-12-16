@@ -292,6 +292,50 @@ export function journalSummary(list,day,ready,read) {
   return h("details.fa-summary",{},h("summary",{},icon("trend",18),"Four-week summary",icon("chev",16)),
     activityOverview(list,day,ready,read));
 }
+// The virtual route is a bounded outline in a local box. Never pass it
+// to a GPS map, or discard it when the FIT has no position samples.
+export const astraActivity = a => a.indoor && a.sport === "ride" &&
+  (a.device === "InFlite · Astra" || a.device === "Astra for Mac");
+const outline = r => Array.isArray(r) && r.length >= 4 && r.length <= 96 && !(r.length % 2) &&
+  r.every(v => Number.isFinite(v) && v >= 0 && v <= 100);
+
+export function withActivityRoute(sum, a, formats) {
+  if (astraActivity(a) && outline(a.astraRoute)) {
+    return { ...sum, route: a.astraRoute, ...(a.astraMap === true && { astraMap: true }) };
+  }
+  const route = formats.routeShape(a.s);
+  return route ? { ...sum, route } : sum;
+}
+
+export function astraActivityMap(r, open) {
+  if (!outline(r)) return null;
+  const xs = r.filter((_, i) => i % 2 === 0), ys = r.filter((_, i) => i % 2);
+  const left = Math.min(...xs), top = Math.min(...ys);
+  const w = Math.max(...xs) - left, hgt = Math.max(...ys) - top;
+  if (!w && !hgt) return null;
+  // Fit the travelled section into a landscape card, preserving aspect
+  // ratio even on a short, perfectly straight stretch of road.
+  const scale = Math.min(304 / w, 140 / hgt);
+  const points = xs.map((x, i) => [
+    180 + (x - left - w / 2) * scale,
+    88 + (ys[i] - top - hgt / 2) * scale
+  ]);
+  const [x, y] = points[0], [endX, endY] = points.at(-1);
+  const loop = Math.hypot(x - endX, y - endY) < 14;
+  const props = open ? { type:"button", onclick:open, "aria-label":"Open Astra ride" }
+    : { role:"img", "aria-label":"Astra virtual ride route" };
+  return h((open ? "button.done-map" : "div") + ".map.fa-astra-map", props,
+    h("span.fa-route-key", {}, h("b", {}, "Astra route"), h("span", {}, "Start"), h("span", {}, "Finish")),
+    svg(`<svg aria-hidden="true" viewBox="0 0 360 176">
+      <polyline points="${points.join(" ")}" fill="none" stroke="#61ffdb" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${x}" cy="${y}" r="${loop ? 12 : 7}" fill="#61ffdb" stroke="#112e43" stroke-width="2"/>
+      <g transform="translate(${endX} ${endY})">
+        <circle r="7" fill="white" stroke="#112e43" stroke-width="2"/>
+        <path fill="#102b3f" d="M0 0h6a6 6 0 0 1-6 6zM0 0h-6a6 6 0 0 1 6-6z"/>
+      </g>
+    </svg>`));
+}
+
 export function journalCard(a,s,source,media,props) {
   const stat = (title,value)=>h("span",{},h("small",{text:title}),h("b",{text:value}));
   const when = dayShort(a.start)+" · "+timeOf(a.start);

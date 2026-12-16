@@ -58,7 +58,7 @@ void main(){
   vec3 q=sunView*(p-anchor);
   if(leaf==1)q.x+=n.x/64.;
   if(kind==29 || kind==30 || kind==32 || kind==5 || kind==9 || kind==13 || kind==16 || kind==20 ||
-    kind==39 || kind==25 || kind==26)q.z=2.;
+    kind==39 || kind==25 || kind==26 || (kind>=48 && kind<=51))q.z=2.;
   gl_Position=vec4(q,1.);
 }`;
 const depthFragment=`#version 300 es
@@ -136,15 +136,26 @@ export function sunlight(gl,program,economy){
 }
 
 
+// Two intersecting gust fronts move through the field with the air.
+// Integral frequencies match the 64 × 2π metre wrap in the renderer.
+const breeze=`
+uniform vec2 windTravel;
+float gust(vec2 pos){
+  vec2 q=(pos-windTravel)/64.;
+  return .61*sin(dot(q,vec2(17.,8.)))+.39*sin(dot(q,vec2(-9.,29.)));
+}`;
+
 export const vertex=`#version 300 es
 precision highp float;
 layout(location=0) in vec3 p;
 layout(location=1) in vec3 n;
 layout(location=2) in vec3 rgb;
 layout(location=3) in vec3 st;
-layout(location=4) in vec3 nextP;
-layout(location=5) in vec3 nextN;
-layout(location=6) in vec3 nextStand;
+uniform mat4 bones[15];
+uniform vec4 cockpit;
+uniform vec3 hairColor;
+uniform vec2 groom;
+uniform float sprocket;
 uniform vec3 eye,forward,right,up,light;
 uniform vec3 origin,jersey,complexion,helmet,shoe,paint,roadNormal;
 uniform vec3 fit,shades,drive;
@@ -153,19 +164,36 @@ uniform highp int bib;
 uniform vec2 equipment,downwind;
 uniform vec4 weather;
 uniform mat3 basis;
-uniform float phase,tuck,time,transport;
-uniform vec3 action;
+uniform float time,transport,season;
 uniform float shifting,flutter;
-uniform vec2 spin,steer,chassis;
+uniform vec2 spin,steer,chassis,freehub;
 uniform float spraySpeed;
+uniform vec3 breath;
 uniform int actor,castShadow;
 uniform vec2 lens;
-out vec3 point,N,tint;
+out vec3 point,N,tint,localPos;
 out vec2 uv;
 flat out int kind;
+${breeze}
 void main(){
-  tint=rgb; N=n; kind=int(st.z+.5); uv=st.xy; point=p;
-  if(actor==4){
+  tint=rgb; N=n; kind=int(st.z+.5); uv=st.xy; point=p;localPos=p;
+  if(actor==5){
+    // Release small clouds at the mouth only while the chest is falling.
+    // Advect the older droplets behind the moving rider, rising as they cool.
+    float age=fract(time*(2.18+.32*n.y)+n.x);
+    float elapsed=age/(2.18+.32*n.y);
+    float exhale=smoothstep(-.12,.73,-cos(breath.x-elapsed*(1.61+3.82*breath.y)));
+    vec3 mouth=(bones[1]*vec4(.024*(n.z-.5),-.051,.118,1.)).xyz;
+    vec3 puff=bones[1][2].xyz*elapsed*(.41+.44*breath.y);
+    puff.x+=(n.z-.5)*age*.41;
+    puff.y+=elapsed*(.5+.36*n.y);
+    puff.z-=elapsed*age*breath.z*.33;
+    uv=st.xy*2.17;
+    point=origin+basis*(mouth+puff)+(right*uv.x+up*uv.y)*(.038+.15*age);
+    point.xz+=downwind*weather.w*elapsed*age*1.13;
+    tint.r=exhale*(1.-age)*(.58+.42*breath.y);
+    kind=52;
+  }else if(actor==4){
     // Fling droplets off both contact patches. Keep the fan in the bike
     // frame on bends and let the crosswind catch it as it disperses.
     float age=fract(time*(2.1+n.z)+n.x+origin.x*.0002);
@@ -176,82 +204,160 @@ void main(){
     tint.r=(1.-age)*spraySpeed;
   }else if(actor>0){
     vec3 pos=p;
+    uv=vec2(0.);
     if(actor==2){
-      if((rgb.r==-2.&&bib==0)||(rgb.r==-3.&&fit.z==0.)){
+      int joint=int(st.x+.5);
+      if((rgb.r==-2.&&bib==0)||(rgb.r==-3.&&fit.z==0.)||(st.y>0.&&st.y!=groom.x)){
         gl_Position=vec4(0.,0.,2.,1.);return;
       }
-      // Each pose contains the delta to a second IK solution with the
-      // hips forward and clear of the saddle. The cleats stay planted.
-      pos=mix(p,nextP,phase)+action.x*mix(st,nextStand,phase);
-      N=mix(n,nextN,phase);
-      float torso=smoothstep(1.05,1.43,pos.y);
-      float head=smoothstep(1.418,1.47,pos.y);
-      float yaw=head*action.y;
-      // Keep wrist and cleat contact fixed while changing silhouette.
-      float upper=smoothstep(.9,1.17,pos.y)*(1.-smoothstep(1.3,1.43,pos.y-action.x*.084));
-      float jaw=1.-smoothstep(1.43,1.53,pos.y-action.x*.084);
-      pos.x*=1.+fit.x*upper+fit.y*head*jaw;
-      if(rgb.r==-3.)pos.y-=fit.z==2.?.019:0.;
-      mat2 turn=mat2(cos(yaw),-sin(yaw),sin(yaw),cos(yaw));
-      pos.xz=turn*(pos.xz-vec2(0.,.33))+vec2(0.,.33);
-      N.xz=turn*N.xz;
-      pos.y+=(tuck+action.z)*torso;
-      pos.z-=.43*tuck*torso;
-      pos.x-=shifting*.017*smoothstep(.13,.20,pos.x)*smoothstep(.28,.52,pos.z);
-      // Pose textures carry joint deltas in st. The original fabric is
-      // identified by its kit swatch before the material pass below.
-      float chest=torso*(1.-head);
-      pos.x+=chest*pos.x*action.z*2.7;
-      if(rgb.r<0.&&rgb.r>=-1.&&rgb.g==0.&&rgb.b==0.){
+      if(joint==1){
+        if(rgb.r==-3.&&fit.z==2.){pos.y-=.011*(1.-smoothstep(-.094,-.054,p.y));pos.z+=.004;}
+        if(rgb.r==-1.&&rgb.g>0.||rgb.r==-3.){
+          pos.x*=1.+fit.y*(1.-smoothstep(-.08,.014,p.y));
+          pos.y*=groom.y==2.?.91:groom.y==1.?1.043:1.;
+        }
+        if(st.y==2.)pos.x+=.012*flutter*sin(time*5.7)*smoothstep(.01,.13,-p.y);
+      }
+      bool leg=joint>=5&&joint<=6 || joint>=11&&joint<=12;
+      if(leg){
+        float power=joint<8?-drive.x:drive.x;
+        pos.xz*=1.+.021*fit.x*power*sin(clamp(-p.y*10.,0.,3.14159));
+      }
+      if(joint==10)pos.x-=shifting*.009*smoothstep(.01,.035,p.z);
+      if(rgb.r==-1.&&rgb.g==0.&&rgb.b==0.){
         float wave=sin(pos.x*87.+pos.y*51.+time*17.)+.46*sin(pos.z*102.-time*24.);
-        pos+=N*(flutter*.0028*wave*chest);
+        pos+=N*(flutter*.002*wave);
       }
-    }else if(kind==35){
-      mat2 crank=mat2(drive.x,drive.y,-drive.y,drive.x);
-      pos.yz=crank*(p.yz-vec2(.277,0.))+vec2(.277,0.);
-      N.yz=crank*N.yz;
-    }else if(kind==8){
-      // The wheel spins about its hub. The front wheel steers into the bend.
-      vec2 axle=vec2(.342,st.x);
-      float radius=length(pos.yz-axle);
-      if(abs(radius-.294)<.004 && equipment.y>0.)
-        pos.yz=axle+(pos.yz-axle)*(equipment.y==2.&&st.x<0.?.02:.84);
-      if(equipment.x==4.)pos.x*=1.22;
-      mat2 rolling=mat2(spin.x,spin.y,-spin.y,spin.x);
-      pos.yz=axle+rolling*(pos.yz-axle);
-      N.yz=rolling*N.yz;
-      if(st.x>0.){
+      mat4 b=bones[joint];
+      pos=(b*vec4(pos,1.)).xyz;
+      mat3 orientation=mat3(b);
+      vec3 squares=vec3(dot(b[0].xyz,b[0].xyz),dot(b[1].xyz,b[1].xyz),dot(b[2].xyz,b[2].xyz));
+      N=orientation*(N/max(squares,vec3(.001)));
+      // Both halves of a flexed joint use the same rounded lighting
+      // normal at their overlap. The bone pivots stay exact for IK.
+      bool arm=joint==2||joint==3||joint==8||joint==9;
+      if((leg||arm)&&rgb.r==-1.&&rgb.g>0.){
+        int lower=(joint<8?3:9)+(leg?3:0);
+        vec3 q=pos-bones[lower][3].xyz;
+        float dist=length(q);
+        if(dist<.114){
+          vec3 a=normalize(bones[lower-1][1].xyz),b=-normalize(bones[lower][1].xyz);
+          vec3 u=q-a*max(0.,dot(a,q)),v=q-b*max(0.,dot(b,q));
+          vec3 bend=mix(u,v,smoothstep(-.03,.03,length(u)-length(v)));
+          float blend=1.-smoothstep(leg?.062:.049,leg?.114:.09,dist);
+          N=mix(N,bend*inversesqrt(max(dot(bend,bend),.00001)),blend);
+        }
+      }
+      if((joint==0||joint==5||joint==11)&&rgb.b>.10&&rgb.r<.1&&rgb.r>0.){
+        // Smooth the junction only at the sit bones. Retain the flat
+        // panel above and each rotating leg's own normals below.
+        vec3 hip=pos-bones[0][3].xyz;
+        vec3 seat=hip-vec3(clamp(hip.x,-.051,.051),.015,.008);
+        vec3 seatNormal=seat*inversesqrt(max(.0001,dot(seat,seat)));
+        float blend=joint==0?1.-smoothstep(-.025,.07,p.y):smoothstep(-.118,-.028,p.y);
+        N=mix(N,seatNormal,blend*smoothstep(-.45,.14,dot(N,seatNormal)));
+      }
+      kind=14;
+      if(rgb.r==-1.){
+        if(rgb.g>0.){kind=15;tint=complexion*rgb.g*vec3(1.+rgb.b,.98-.31*rgb.b,.97-.21*rgb.b);}
+        else if(rgb.b>1.){kind=44;tint=shoe;}
+        else if(rgb.b>0.){kind=47;tint=helmet;}
+        else{kind=17;tint=jersey;uv=vec2(p.x,p.y+(joint==0?-.195:.26));}
+      }else if(rgb.r==-2.){kind=33;uv=rgb.gb;}
+      else if(rgb.r==-3.||rgb.r==-5.)tint=mix(hairColor,complexion,rgb.r==-3.&&fit.z==1.?.45:.05);
+      else if(rgb.r==-4.){kind=42;tint=shades;}
+      if(trim.a>0.&&rgb.r==1.&&rgb.b==1.&&joint!=1)tint=trim.rgb;
+    }else if(actor==1){
+      int part=kind;
+      kind=rgb.r<0.?46:rgb.r>.55&&rgb.r<.59?43:44;
+      if(rgb.r<0.)tint=paint;
+      if(part==35){
+        mat2 crank=mat2(drive.x,drive.y,-drive.y,drive.x);
+        pos.yz=crank*(p.yz-vec2(.277,0.))+vec2(.277,0.);
+        N.yz=crank*N.yz;
+      }else if(part==8||part==55){
+        // Place the transfers on deep carbon only. Share wheel spin,
+        // steering and motion filtering with the rim beneath them.
+        if(part==55&&(equipment.y==0.||castShadow==1)){gl_Position=vec4(0.,0.,2.,1.);return;}
+        vec2 axle=vec2(.342,st.x);
+        float radius=length(pos.yz-axle);
+        if(st.y>0.&&equipment.y>0.)
+          pos.yz=axle+(pos.yz-axle)*(1.-(equipment.y==2.&&st.x<0.?.94:.14)*st.y);
+        if(st.y>0.&&equipment.y==3.)tint=vec3(.99,.68,.106);
+        if(equipment.x==4.&&radius>.329)pos.x*=1.+.38*smoothstep(.329,.34,radius);
+        mat2 rolling=mat2(spin.x,spin.y,-spin.y,spin.x);
+        pos.yz=axle+rolling*(pos.yz-axle);
+        N.yz=rolling*N.yz;
+        uv=vec2(radius,radius<.001?0.:atan(p.z-axle.y,p.y-axle.x));
+        if(rgb.r<.03){
+          kind=45;
+          pos.y=max(.0,pos.y);
+          pos.x*=1.+.12*(1.-smoothstep(.0,.016,pos.y));
+        }
+        if(st.x>0.){
+          mat2 steering=mat2(steer.x,-steer.y,steer.y,steer.x);
+          pos.xz=steering*(pos.xz-vec2(0.,st.x))+vec2(0.,st.x);
+          N.xz=steering*N.xz;
+        }
+      }else if(part==36||part==37||part==38){
+        if(part==37){
+          kind=43;
+          mat2 cassette=mat2(freehub.x,freehub.y,-freehub.y,freehub.x);
+          pos.yz=cassette*(pos.yz-vec2(.342,-.428))+vec2(.342,-.428);
+          N.yz=cassette*N.yz;
+        }else{
+          // The chain runs to exactly the same sprocket as the jockey wheel.
+          if(p.z<-.31){
+            pos.x+=sprocket*.0033*(1.-smoothstep(.038,.057,p.x));
+            pos.y+=sprocket*(p.y>.366?-.004:p.y<.318?.0019:0.);
+          }
+          if(part==36){
+            kind=36;
+            uv.x=sign(p.y-.277)*p.z*78.74-drive.z;
+          }
+        }
+      }else if(part==39){
+        pos=(bones[14]*vec4(p,1.)).xyz;
+        N=mat3(bones[14])*N;
+      }else if(part==50||part==58){
+        if(part==58){kind=58;uv=p.xz;}
+        pos.y+=cockpit.x*smoothstep(.78,.894,p.y);
+      }else if(part==51||part==52||part==56||part==57||part==59){
+        if(part==52&&equipment.x!=3.){gl_Position=vec4(0.,0.,2.,1.);return;}
+        if(part!=52&&part!=59)pos.x*=cockpit.z;
+        if(part==56||part==57){
+          kind=part;
+          uv.x=part==57?p.z*246.+p.y*102.:st.x;
+        }
+        // The entire bar, including the drops, follows stem reach and
+        // stack. Only the headset and cable ends stay on the head tube.
+        if(part==59){
+          pos.y+=cockpit.w*clamp((p.y-.815)/.046,0.,1.);
+        }else{
+          pos.z+=cockpit.y*smoothstep(.416,.493,p.z);
+          pos.y+=cockpit.w*max(smoothstep(.43,.49,p.z),smoothstep(.79,.86,p.y));
+        }
         mat2 steering=mat2(steer.x,-steer.y,steer.y,steer.x);
-        pos.xz=steering*(pos.xz-vec2(0.,st.x))+vec2(0.,st.x);
+        pos.xz=steering*(pos.xz-vec2(0.,.42))+vec2(0.,.42);
         N.xz=steering*N.xz;
+      }else if(part==53||part==54){
+        if(part==54){
+          if(castShadow==1){gl_Position=vec4(0.,0.,2.,1.);return;}
+          kind=46;
+          tint=paint.g>.7&&paint.b>.62&&paint.r<.51?vec3(1.,.073,.52):
+            dot(paint,vec3(.25,.65,.1))>.68?vec3(.035,.064,.097):vec3(.97,.99,1.);
+        }
+        float profile=equipment.x==3.?1.51:equipment.x==1.?1.35:equipment.x==2.?.72:equipment.x==6.?1.12:1.;
+        pos.yz=st.xy+profile*(p.yz-st.xy);
       }
-    }
-    if(actor==1 && rgb.r<0.)pos.x*=equipment.x==3.?1.28:equipment.x==1.?1.16:equipment.x==2.?.92:1.;
-    if(actor==2||actor==1&&kind!=8){
+    }else kind=8;
+    if(actor==2||actor==1&&int(st.z+.5)!=8&&int(st.z+.5)!=55){
       float flex=mix(chassis.x,chassis.y,smoothstep(-.428,.582,pos.z));
       pos.y+=flex*smoothstep(.34,.83,pos.y)*(actor==2?1.-.52*smoothstep(1.,1.4,pos.y):1.);
     }
+    localPos=pos;
     point=origin+basis*pos;
     N=basis*N;
-    // The clear-coated frame, technical fabric and exposed skin scatter light differently.
-    kind=actor==1 || actor==3 || rgb.b>0. && rgb.r<0. ? 8 : rgb.r<0. && rgb.g>0. ? 15 : 14;
-    if(actor==2 && rgb.r<0. && rgb.g==0. && rgb.b==0.){
-      kind=17;uv=pos.xz;
-    }
-    if(rgb.r<0.) tint=-rgb.r*(rgb.g>0.?complexion:rgb.b>1.?shoe:rgb.b>0.?helmet:actor==1?paint:jersey);
-    if(actor==2){
-      if(rgb.r==-2.){kind=33;uv=rgb.gb;}
-      if(rgb.r==-3.){kind=14;tint=mix(vec3(.118,.065,.045),complexion,fit.z==1.?.36:.08);}
-      if(rgb.r==-4.){kind=8;tint=shades;}
-      if(trim.a>0.&&rgb.r==1.&&rgb.b==1.&&pos.y>.97)tint=trim.rgb;
-    }else if(actor==1&&int(st.z+.5)==36){
-      // 48 links advance per crank revolution. The lower run returns
-      // towards the rear sprocket and stops with the pedals on descents.
-      kind=36;
-      uv.x=sign(p.y-.277)*p.z*78.74-drive.z;
-    }
-    if(actor==1&&equipment.y==3.&&st.x!=0.&&abs(length(p.yz-vec2(.342,st.x))-.294)<.008)
-      tint=vec3(.99,.68,.106);
     if(castShadow==1){
       vec3 ray=vec3(-light.x,-max(.222,light.y),-light.z);
       point+=ray*((dot(origin-point,roadNormal)+.009)/min(-.11,dot(ray,roadNormal)));
@@ -263,11 +369,23 @@ void main(){
     gl_Position=vec4(p.xy,1.,1.);
     return;
   }
-  if(kind==6){
-    float gust=sin(.87*time+.08*p.x+.046*p.z)+.32*sin(2.1*time+.22*p.z);
-    point.xz+=normalize(right.xz)*n.x+downwind*(.235+.108*gust)*weather.w*n.y;
+  if(kind==6||kind==9){
+    // Each gust travels downwind through grass and then the canopy.
+    // A tree's crown follows with a short delay. Bases remain fixed.
+    float ripple=sin(3.*time+.7*p.x+.33*p.z);
+    if(kind==6){
+      float pressure=.235+.14*gust(p.xz+downwind*1.3)+.033*ripple;
+      point.xz+=normalize(right.xz)*n.x+downwind*pressure*weather.w*n.y;
+    }else{
+      // Tall blades lean further. Flowers ride with the tip, roots stay put.
+      float push=gust(p.xz);
+      float bend=weather.w*uv.y*(.134+.095*push+.022*ripple)*clamp(uv.x*2.4,.48,1.32);
+      point.xz+=downwind*bend;
+      point.y-=.86*bend*bend;
+      N.xz-=downwind*bend*1.7;
+      tint*=1.+.17*push*weather.w*uv.y;
+    }
   }
-  if(kind==9)point.xz+=downwind*weather.w*uv.y*(.123+.058*sin(3.*time+.7*p.x+.33*p.z));
   if(kind==28 && uv.x>=0.){
     // The hoop turns on its bridle. Gravity bends the tail more than
     // the mouth, with a travelling ripple that vanishes in still air.
@@ -293,7 +411,11 @@ void main(){
     point.xz+=vec2(sin(5.*time+uv.x),cos(5.*time+uv.x))*.21*uv.y;
     point.y+=.075*sin(10.*time+uv.x)*uv.y;
   }
-  if(kind==22)point.y-=uv.y*.23*(.5+.5*sin(time*1.41+uv.x));
+  if(kind==22){
+    // Grazing deer and sheep lift their heads near a passing rider.
+    float alert=time>0.?1.-smoothstep(15.,37.,distance(eye,p)):0.;
+    point.y-=uv.y*mix(.23*(.5+.5*sin(time*1.41+uv.x)),-.076,alert);
+  }
   if(kind==25||kind==26){
     // Exact 80 and 20 second periods divide the shared 2640 s clock.
     float journey=kind==25?90.*sin(.07853981634*transport):mod(13.2*transport+132.,264.)-132.;
@@ -319,6 +441,49 @@ void main(){
     point.y+=.095*cos(swell)-roll*local.y;
     N.xz=turn*n.xz;
   }
+  if(kind==48){
+    // Hoist edge is pinned to the mast. Tension in the wind lifts
+    // the free edge, and the travelling folds turn its normal.
+    float t=uv.x,w=clamp(weather.w*(1.+.24*gust(p.xz)),0.,1.);
+    float angle=7.4*time-8.*t+.41*uv.y+dot(p.xz,vec2(.11,.28));
+    vec2 side=vec2(-downwind.y,downwind.x);
+    float lift=.19+1.36*w;
+    point.xz+=downwind*(.044+1.6*t*sin(lift))+side*sin(angle)*t*w*.19;
+    point.y-=.86*uv.y+.03+t*(1.6*cos(lift)+.06*w*sin(angle*1.27));
+    N=normalize(vec3(side.x,.18,side.y)+vec3(downwind.x,0.,downwind.y)*cos(angle)*t*w*1.1);
+  }
+  if(kind==49){
+    // A whole bird shares one shoulder anchor. Use proximity rather
+    // than a clock to launch the flock as the rider draws near.
+    float lift=time>0.?1.-smoothstep(5.,27.+n.y*2.3,distance(eye,p)):0.;
+    float flap=sin(time*32.+n.y*3.);
+    vec2 away=n.xz;
+    point.xz+=away*(uv.y+lift*(6.+n.y))+vec2(-away.y,away.x)*uv.x*(.34+.66*lift);
+    point.y+=lift*(4.41+n.y)+abs(uv.x)*mix(-.11,flap*.88,lift);
+    N=vec3(0.,1.,0.);
+  }
+  if(kind==50){
+    // The thermal orbit repeats every 44 seconds, dividing the
+    // shared 2640 second period. Bank the wings towards the centre.
+    float a=transport*.1427996661+uv.x*.012;
+    mat2 orbit=mat2(cos(a),sin(a),-sin(a),cos(a));
+    vec2 local=p.xz-uv;
+    point.xz=uv+orbit*(local+vec2(138.,0.));
+    point.y+=local.x*.28+6.*sin(a*2.);
+    N.xz=orbit*n.xz;
+  }
+  if(kind==51){
+    // Tessellated leaves use a single centre and two in-plane axes.
+    // Shrink both ends of the cycle so the return is never visible.
+    float age=fract(time*(.24+.075*n.z)+n.z),a=time*6.+n.z*15.;
+    float size=.112*smoothstep(0.,.12,age)*(1.-smoothstep(.78,1.,age));
+    if(time==0.||season==2.)size=0.;
+    point.xz+=downwind*weather.w*age*8.4+vec2(sin(a*.47),cos(a*.34))*.46;
+    point.xz+=size*mat2(cos(a),sin(a),-sin(a),cos(a))*uv;
+    point.y+=3.7*(1.-age)+.35*sin(a)+size*uv.x*cos(a);
+    if(season!=1.)tint=vec3(.35,.51,.08);
+    N=normalize(vec3(sin(a),1.,cos(a)));
+  }
   if(kind==41){
     float drift=transport*.02617993878+uv.x;
     float heat=transport*.314159265+uv.x;
@@ -335,7 +500,7 @@ void main(){
 // shades the world, with the same height haze on trees, cliffs and riders.
 export const fragment=`#version 300 es
 precision highp float;
-in vec3 point,N,tint;
+in vec3 point,N,tint,localPos;
 in vec2 uv;
 flat in int kind;
 uniform vec3 eye,light,sky,horizon,fill,beam,glow,anchor;
@@ -344,11 +509,15 @@ uniform sampler2D grain,forest,ridge;
 uniform highp sampler2DShadow occlusion;
 uniform bool shadows;
 uniform float time,twilight,kitIndex,season,front,detailLevel,opacity,shelter,seaAir;
+uniform vec3 roadFilm;
+uniform vec4 stormBank; // upwind normal, incoming range in metres, precipitation
+uniform float finish,flutter;
 uniform vec4 trim,headlamp;
 uniform highp int bib;
 uniform vec2 downwind;
 uniform vec4 weather;
 out vec4 pixel;
+${breeze}
 
 float noise2(vec2 p){return texture(grain,p).r;}
 float sq(float x){return x*x;}
@@ -389,6 +558,22 @@ float visibility(float d,float facing){
 #endif
   return mix(lit,1.,smoothstep(29.,43.,d));
 }
+#ifndef SOFTWARE
+// Integrate sun visibility between camera and subject for light shafts
+// through the trees. Reuse the local atlas and stop at the first surface.
+vec3 shafts(vec3 v,float d,float sun){
+  if(!shadows || detailLevel<1.5 || sun<.46 || d<3. || shelter>.94)return vec3(0.);
+  float reach=min(29.,d),exposure=0.;
+  vec3 start=.5+.5*sunView*(eye-anchor);
+  vec3 ray=.5*sunView*(v*reach);
+  for(int i=0;i<5;i++){
+    float t=(float(i)+.5)*.2;
+    exposure+=.2*texture(occlusion,start+ray*t);
+  }
+  float scatter=.082+.147*weather.y+.061*front;
+  return glow*scatter*exposure*pow(sun,6.)*(reach/29.)*(1.-shelter)*(1.-weather.x*.76);
+}
+#endif
 vec3 skyColour(vec3 v,float sun,vec3 haze){
   float h=max(0.,v.y);
   vec3 c=mix(haze,sky,1.-exp(-4.6*h));
@@ -410,7 +595,8 @@ vec3 skyColour(vec3 v,float sun,vec3 haze){
     clouds=mix(clouds,.39+.29*density,.49);
     c+=glow*scatter*(.07+.21*pow(sun,8.));
   }
-  float wall=front*smoothstep(-.37,.85,dot(v.xz,vec2(-.85,.52)))*(1.-smoothstep(.11,.56,h));
+  float facing=dot(v.xz,stormBank.xy);
+  float wall=front*smoothstep(-.33,.82,facing)*(1.-smoothstep(.11,.56,h));
   float mask=smoothstep(.501,.63,clouds+.13*weather.x+.15*wall)*smoothstep(.0,.16,h);
   float rim=smoothstep(.028,.137,clouds-noise2(k+light.xz*.011));
   vec3 low=mix(vec3(.69,.77,.865),sky*.86+.077,twilight);
@@ -420,11 +606,48 @@ vec3 skyColour(vec3 v,float sun,vec3 haze){
   float night=1.-smoothstep(.03,.19,sky.r+sky.g);
   float moon=max(0.,dot(v,normalize(vec3(.36,.27,-.89))));
   c+=vec3(.71,.84,1.)*(1.-mask)*night*(.32*pow(moon,190.)+1.83*smoothstep(.99956,.99966,moon));
-  c=mix(c,vec3(.205,.265,.362),wall*(.27+.39*mask));
+  vec3 squall=mix(vec3(.18,.239,.324),haze*.43,twilight);
+  c=mix(c,squall,wall*(.31+.44*mask));
+  // Slanting precipitation hangs below the dark bank. Columns use the
+  // same ground coordinates as distant mountain faces so the veil moves
+  // across a valley as one piece instead of following the camera.
+  if(stormBank.w>.01 && facing>.05 && h<.41){
+    vec2 axis=vec2(-stormBank.y,stormBank.x);
+    vec2 intersection=eye.xz+v.xz*(stormBank.z/facing);
+    float col=dot(intersection,axis)*.0021+h*.32;
+    float streak=noise2(vec2(col*9.,h*1.7+time*.017));
+    float drift=.62*noise2(vec2(col,time*.009))+.38*streak;
+    float veil=(1.-smoothstep(.07,.26+.12*drift,h))*smoothstep(.05,.82,facing);
+    c=mix(c,mix(haze,squall,.53),stormBank.w*veil*(.15+.58*drift));
+  }
   vec2 star=v.xy*480.+v.z*162.;
   float spark=texture(grain,(floor(star)+.5)/512.,-5.).g;
   c+=night*(1.-mask)*smoothstep(.996,1.,spark)*(.85-.82*length(fract(star)-.5));
   return mix(c,vec3(.56,.655,.717)*(.42+fill),weather.x*.65);
+}
+// The reflection probe shares the skyline used by the lake and the road.
+// Its storage is only a 256 x 1 horizon profile. The Garage has no terrain
+// buffers and uses two virtual softboxes to reveal the finish on curved tubes.
+vec3 environment(vec3 r,float roughness,vec3 haze){
+  float blur=.015+.39*roughness;
+  vec3 ground=fill*vec3(.34,.36,.29);
+  vec3 above=mix(haze,sky,smoothstep(.0,.67,r.y));
+  if(textureSize(grain,0).x==1){
+    float strip=abs(dot(r,vec3(.89,.41,-.19)));
+    float key=1.-smoothstep(.055,.075+blur,strip);
+    float rim=smoothstep(.89-blur,1.,r.y);
+    return mix(ground*.55,above,.28+.62*max(0.,r.y))+(1.-roughness)*vec3(1.28*key+1.09*rim);
+  }
+  float ridgeY=.065;
+#ifndef SOFTWARE
+  if(detailLevel>.5 && abs(r.y)<.74){
+    vec2 band=textureLod(ridge,vec2(atan(r.x,r.z)/6.2831853,.5),0.).rg;
+    ridgeY=band.r*1.3;
+    ground=mix(ground,mix(.52*sky,.73*fill,band.g),smoothstep(-.08,.15,r.y));
+  }
+#endif
+  vec3 reflection=mix(ground,above,smoothstep(ridgeY-blur,ridgeY+blur,r.y));
+  return mix(reflection,fill*.13,shelter);
 }
 vec3 lake(vec3 v,float d,vec3 haze){
   // Intersect the reflected ray with the distant terrain's azimuth profile.
@@ -439,19 +662,22 @@ vec3 lake(vec3 v,float d,vec3 haze){
   float mount=smoothstep(-.036,.036,line-r.y);
   vec3 reflection=mix(mix(haze,sky,smoothstep(.012,.59,r.y)),mix(sky*.62,fill,band.g),mount);
   float f=pow(1.-clamp(dot(-v,n),0.,1.),4.);
-  vec3 base=mix(vec3(.046,.625,.63),vec3(.026,.32,.443),smoothstep(16.,115.,d))*(fill+.53*beam);
+  vec3 base=mix(vec3(.062,.47,.485),vec3(.026,.253,.359),smoothstep(16.,115.,d))*(fill+.53*beam);
+  reflection*=1.-.27*front*smoothstep(-.2,.75,dot(r.xz,stormBank.xy));
   vec3 c=mix(base,reflection,.15+.69*f);
   float spec=max(0.,dot(r,light));
   return c+glow*(.14*pow(spec,28.)+2.1*pow(spec,560.))+.055*(a.y+b.x);
 }
 vec3 land(vec3 normal,float d){
+  float fields=tint.g*(1.-smoothstep(960.,1240.,point.y));
+  float cropTone=min(1.,uv.x);
 #ifdef SOFTWARE
   vec4 a=texture(grain,point.xz*.0029+point.y*vec2(.00078,.0021));
   vec4 b=texture(grain,point.xz*.042);
   float n=.7*a.r+.3*b.r;
   vec3 c=mix(vec3(.16,.295,.115),vec3(.527,.641,.237),n);
   c=mix(c,vec3(.065,.215,.139),tint.r*smoothstep(30.,150.,d));
-  c=mix(c,mix(vec3(.265,.413,.126),vec3(.754,.623,.245),uv.x),tint.g);
+  c=mix(c,mix(vec3(.265,.413,.126),vec3(.754,.623,.245),cropTone),fields);
   c=mix(c,vec3(.912,.796,.56),tint.b);
   float cliff=smoothstep(.09,.326,1.-normal.y+.00021*point.y+.23*(n-.5));
   c=mix(c,vec3(.411,.396,.389),cliff);
@@ -478,10 +704,14 @@ vec3 land(vec3 normal,float d){
   vec2 farm=vec2(dot(pos,vec2(.866,.5)),dot(pos,vec2(-.5,.866)));
   vec2 edge=fract(farm/vec2(132.,88.));
   float row=(.5+.5*cos(farm.x*5.3))*(1.-smoothstep(32.,92.,d));
-  vec3 crop=mix(vec3(.196,.395,.103),vec3(.835,.657,.28),uv.x);
+  vec3 crop=mix(vec3(.196,.395,.103),vec3(.835,.657,.28),cropTone);
   crop*=.59+.4*mid.r+.14*row+.22*closeup.r;
   crop=mix(vec3(.181,.289,.099),crop,smoothstep(.011,.049,min(edge.x,edge.y)));
-  grass=mix(grass,crop,tint.g*.87);
+  grass=mix(grass,crop,fields*.87);
+  // Sun catches the exposed backs of windblown grass beyond the last
+  // individual stems. Fade before distant terrain, snow and bare rock.
+  float openField=(1.-tint.r)*(1.-smoothstep(60.,205.,d))*(1.-smoothstep(860.,1340.,y));
+  grass*=1.+weather.w*gust(pos)*openField*(.11+.08*tint.g);
   float dune=sin(farm.x*13.+2.*sin(farm.y*1.6)+closeup.r*5.);
   vec3 sand=vec3(.897,.753,.516)*(.84+.31*mid.r+.037*dune*(1.-smoothstep(5.,55.,d)));
   grass=mix(grass,sand,tint.b);
@@ -502,6 +732,20 @@ vec3 land(vec3 normal,float d){
   float line=min(y,2290.)-1490.+(broad.r-.5)*1080.+(fracture-.5)*785.-3340.*steep;
   float drift=smoothstep(.19,.67,.6*mid.r+.25*broad.r+.15*closeup.r);
   vec3 ice=mix(vec3(.438,.576,.749),vec3(.842,.889,.945),drift);
+  // Wind-cut ridges in the crust. Use the signed mip-filtered slopes
+  // and grain already sampled for meadow detail, anchored to the ground.
+  float nearSnow=1.-smoothstep(24.,112.,d);
+  float ridge=dot(closeup.ba-.5,light.xz);
+  float crust=.22*(closeup.r-.5)+.19*(turf.g-.5)+.16*(speckle-.5)+.38*ridge;
+  ice*=1.+nearSnow*crust;
+  if(kind==3){
+    // Salt, grit and disturbed snow at the plough line. Let small aprons
+    // of broken stone show through on the inside of a switchback.
+    float edgeDist=uv.x+1.7*(closeup.r-.5)+.63*(turf.g-.5)+2.7*(mid.r-.5);
+    float thaw=(1.-smoothstep(4.2,7.35,edgeDist))*smoothstep(1360.,1510.,y);
+    vec3 grit=vec3(.34,.309,.281)*(.26+.58*speckle+.91*turf.g+.25*closeup.r);
+    ice=mix(ice,grit,thaw*(.28+.62*smoothstep(.29,.69,turf.g+.25*(speckle-.5))));
+  }
   c=mix(c,ice,smoothstep(-104.,215.,line));
   return c*uv.y*(.81+.36*mid.r);
 #endif
@@ -518,7 +762,8 @@ float repeatPaint(float metres,float period,float duty,float aa){
   return mix(1.-smoothstep(.5*duty-blur,.5*duty+blur,t),duty,smoothstep(.12,.48,blur));
 }
 
-vec3 asphalt(vec3 v,vec3 normal){
+vec3 asphalt(vec3 v,vec3 normal,out float worn){
+  worn=0.;
   // Overlapping fork surfaces share one continuous patch of aggregate.
   // Only the exposed verge and the seam between diverging lanes get paint.
   if(kind==39){
@@ -539,11 +784,24 @@ vec3 asphalt(vec3 v,vec3 normal){
   float x=abs(uv.x);
   vec4 stone=texture(grain,uv*.051);
   vec4 aggregate=texture(grain,uv*.17);
-  float patches=noise2(uv*vec2(.087,.009));
+  // The long axis of a repair follows the road. World-space drift breaks
+  // up the repeat on straights and keeps opposite lanes from mirroring.
+  float patches=noise2(uv*vec2(.127,.0083)+point.xz*.0019);
   float coarse=stone.g*.47+stone.r*.27+patches*.26;
   vec3 c=mix(vec3(.132,.151,.184),vec3(.391,.399,.409),coarse);
   // Polished tyre tracks, centre seam, fine aggregate and eroded paint.
-  float worn=exp(-7.*sq(abs(x-1.84)-.755));
+  float rut=abs(x-1.84+.13*(patches-.5))-.755;
+  worn=exp(-8.*sq(rut));
+#ifndef SOFTWARE
+  // Narrow saw-cut repairs and dark sealed edges underneath the paint.
+  // Reuse the road textures, tapering the extra detail into junctions.
+  float cut=patches+.044*(stone.r-.5)+.014*(aggregate.r-.5)-.59;
+  float fade=smoothstep(5.,18.,abs(tint.b))*(1.-smoothstep(.07,.32,fwidth(uv.y)));
+  float width=max(.009,.55*fwidth(cut));
+  float bitumen=smoothstep(-width,width,cut);
+  float seal=band(cut,.008,width);
+  c*=1.-fade*(bitumen*(.105+.066*aggregate.r)+.14*seal)*(1.-.45*worn);
+#endif
   c+=.027*worn-.018*exp(-24.*x)+.082*(aggregate.g-.5);
   vec3 micro=normalize(normal+vec3(stone.b-.5,0.,stone.a-.5)*.29);
   c+=vec3(.88,.908,.984)*pow(max(0.,dot(reflect(v,micro),light)),23.)*(.056+.063*worn);
@@ -593,6 +851,80 @@ vec3 asphalt(vec3 v,vec3 normal){
   return c*tint.r;
 }
 
+// Water retained in the surface, standing pools and visible wetness.
+// Shared junctions have no stable lane axis. Timber and loose surfaces
+// drain through their joints and pores instead of mirroring the sky.
+vec3 roadMoisture(vec3 normal,float exposure,float worn){
+  float x=abs(uv.x),water=roadFilm.x;
+  bool paved=kind==5||kind==32;
+  float drainage=kind==20?.39:kind==16?.68:kind==29?.82:1.;
+  float edge=paved?smoothstep(2.97,3.72,x):0.;
+  float shade=1.-clamp(exposure,0.,1.);
+  float wetness=noise2(point.xz*.018)+.15*water;
+  // Traffic clears the wheel paths first. Cool shaded verges stay dark
+  // during drying. Heavy rain fills the shallow depressions again.
+  wetness+=(.14*shade+.12*edge-.17*worn)*(1.-.77*water);
+  float film=smoothstep(.29,.69,wetness);
+  float pool=0.;
+  if(paved){
+    vec2 basin=uv*vec2(.132,.032)+point.zx*.0051;
+    float depth=noise2(basin)+.16*noise2(basin*3.8)+.1*water;
+    float levelRoad=1.-smoothstep(.018,.062,length(normal.xz));
+    float low=max(.79*worn,band(x-3.31,.23,.18));
+    pool=levelRoad*low*smoothstep(.25,.72,water)*(1.-roadFilm.y)*smoothstep(.588,.71,depth);
+    film=max(film,pool);
+  }
+  float wet=max(water,roadFilm.y)*(1.-shelter)*(.35+.45*film+.2*pool);
+  return vec3(film*drainage,pool,wet*drainage);
+}
+
+// Local cavity occlusion travels with the bike. It adds contact at the
+// saddle, bottom bracket, nape and between legs without a screen-space pass.
+float cavity(){
+  vec3 p=localPos;
+  float between=1.-smoothstep(.016,.135,abs(p.x));
+  float perch=dot(p.yz-vec2(.94,-.206),p.yz-vec2(.94,-.206));
+  float crank=dot(p.yz-vec2(.277,0.),p.yz-vec2(.277,0.));
+  float neck=dot(p.yz-vec2(1.4,.297),p.yz-vec2(1.4,.297));
+  float seams=.29*(1.-smoothstep(.002,.029,perch))+.19*(1.-smoothstep(.001,.034,crank))
+    +.26*(1.-smoothstep(.001,.018,neck));
+  float legs=1.-smoothstep(.35,1.2,p.y);
+  return (1.-between*(.13*legs+seams))*(.54+.46*smoothstep(.008,.116,p.y));
+}
+
+// GGX with correlated Smith visibility. The reflected sky and the sun
+// use the same Fresnel term. Increase the roughness on subpixel normals to
+// stop polished spokes and the edge of the helmet sparkling in motion.
+vec3 lacquer(vec3 base,vec3 n,vec3 v,float facing,float lit,vec3 haze){
+  bool lens=kind==42,metal=kind==43 || kind==36,carbon=kind==44;
+  float rough=lens?.088:metal?.27:carbon?.33:kind==46?.14+.255*finish:.22;
+  float roughAA=clamp(length(fwidth(n))*.12,0.,.24);
+  rough=min(.95,rough+roughAA);
+  float nv=clamp(abs(dot(n,v)),.04,1.);
+  float coat=kind==46?1.-finish*.33:1.;
+  float f0=lens?.4:metal?.62:carbon?.052:.04;
+  float edge=pow(1.-nv,5.);
+  float fresnel=mix(f0,1.,edge);
+  vec3 h=light-v;
+  h*=inversesqrt(max(1e-6,dot(h,h)));
+  float nh=clamp(dot(n,h),0.,1.);
+  float a2=max(.002,sq(sq(rough)));
+  float distribution=a2/(3.141593*sq(1.-(1.-a2)*sq(nh)));
+  float smith=.5/(nv*sqrt(a2+(1.-a2)*sq(facing))+facing*sqrt(a2+(1.-a2)*sq(nv)));
+  float glint=min(1.3,distribution*smith*fresnel*facing);
+  float polish=(1.-rough*.81)*coat;
+  vec3 reflected=environment(reflect(v,n),rough,haze);
+  vec3 bounce=reflected*sqrt(fresnel)*polish;
+  // Cool spectra at glancing angles on coloured mirrored lenses.
+  if(lens)bounce*=mix(tint+.41,vec3(.32,1.16,1.4),edge);
+  if(carbon){
+    vec2 tex=(localPos.xy+vec2(.53,-.71)*localPos.z)*590.;
+    float detail=1.-smoothstep(.26,2.74,length(fwidth(tex)));
+    base*=1.+.19*detail*sin(tex.x+tex.y)*sin(tex.x-tex.y);
+  }
+  return base*(1.-fresnel*polish)+bounce+glow*lit*glint*polish;
+}
+
 void main(){
   vec3 v=point-eye;
   float d=length(v);
@@ -604,17 +936,30 @@ void main(){
   // recedes into marine haze. A second gradient leaves a mountain silhouette.
   float marine=seaAir*smoothstep(175.,950.,d);
   if(kind==1 || marine>=1.){
-    pixel=vec4(film(skyColour(v,sun,haze)),1.);return;
+    vec3 air=skyColour(v,sun,haze);
+#ifndef SOFTWARE
+    air+=shafts(v,29.,sun);
+#endif
+    pixel=vec4(film(air),1.);return;
+  }
+  if(kind==52){
+    float density=1.-smoothstep(.0,1.,dot(uv,uv));
+    pixel=vec4(film(.72*fill+.36*glow),.19*tint.r*density*opacity);return;
   }
   if(kind==31){
-    float alpha=tint.r*weather.x*(1.-smoothstep(.04,1.,dot(uv,uv)));
+    float alpha=tint.r*roadFilm.x*(1.-smoothstep(.04,1.,dot(uv,uv)));
     pixel=vec4(film(.68*fill+.4*glow),alpha*.48*opacity);return;
   }
   if(kind==7){
     float alpha=1.-smoothstep(.04,1.,dot(uv,uv));
     // The gallery roof and tree canopies already block direct sunlight.
     // Preserve the soft contact shadow there without doubling the darkness.
-    if(tint.g>.5)alpha*=.23+.77*visibility(d,.5);
+    if(tint.g>.5){
+      // Wet skies diffuse the projected silhouette. Contact at each
+      // tyre is handled separately in the road shader and stays legible.
+      float cloud=max(weather.x,max(front*.72,weather.y*.61));
+      alpha*=(.23+.77*visibility(d,.5))*(1.-.87*smoothstep(.06,.97,cloud));
+    }
     pixel=vec4(.026,.043,.082,alpha*tint.r*(1.-.32*twilight));return;
   }
   // Project the moving cloud bank down the sun vector. One sample space
@@ -632,8 +977,11 @@ void main(){
   }else if(kind==6){
     vec4 leaf=texture(forest,uv,-.53);
     if(leaf.a<.44)discard;
-    float scatter=.74+.33*sun+.12*N.y;
+    float scatter=.61+.43*sun+.23*N.y;
+    float frost=smoothstep(.3,.92,N.y)*(1.-smoothstep(-1.,3.,roadFilm.z));
     c=leaf.rgb*tint*(fill*.82+beam*scatter*sunlight)/max(.51,leaf.a);
+    c+=glow*sunlight*(.071+.13*weather.z)*pow(sun,5.)*smoothstep(.23,.85,leaf.a);
+    c=mix(c,vec3(.79,.86,.92)*(.3+fill),weather.z*frost*.8);
     if(season==1.)c=mix(c,vec3(c.g*1.99,c.g*.84,c.b*.64),.55+.33*sin(point.x*.8));
     if(season==2.)c=mix(c,vec3(.785,.857,.93)*(.27+fill),smoothstep(.23,.6,c.g)*.92);
     if(season==3.)c*=vec3(1.17,1.13,.88);
@@ -647,14 +995,19 @@ void main(){
     float lit=sunlight*visibility(d,kind==0 || kind==11?.16:facing);
     float fresnel=pow(1.-min(1.,abs(dot(v,n))),3.);
     float spec=max(dot(reflect(v,n),light),0.);
+    float worn=0.;
     if(kind==3 || kind==4){
       if(kind==4 && d<299.)discard;
       c=land(n,d);
       if(season==1.)c*=vec3(1.18,.915,.77);
-      if(season==2.)c=mix(c,vec3(.748,.829,.91),smoothstep(.68,.98,n.y)*.94);
+      if(season==2.){
+        float drift=noise2(point.xz*.014+point.y*.024);
+        float cover=smoothstep(.68,.99,n.y+.21*(drift-.5));
+        c=mix(c,vec3(.748,.829,.91)*(.78+.39*drift),cover*.94);
+      }
       if(season==3.)c*=vec3(.98,1.075,1.05);
     }else if(kind==5||kind==32||kind==39){
-      c=asphalt(v,n);
+      c=asphalt(v,n,worn);
     }else if(kind==29){
       // Staggered granite setts with rounded edges and damp mortar.
       vec2 block=uv*vec2(4.7,6.8);
@@ -696,9 +1049,16 @@ void main(){
     }else if(kind==11){
       c*=.92+.12*noise2(point.xz*.041+vec2(.26,.08)*point.y);
     }else if(kind==19){
-      vec4 grainRock=texture(grain,point.xz*.042+.019*point.y);
-      float seam=fract(point.y*.63+grainRock.r*.41+point.x*.044);
-      c*=.67+.47*grainRock.r+.17*grainRock.g-.17*(1.-smoothstep(.02,.102,seam));
+      // Project the mineral strata across the vertical faces as well as
+      // the caps. Snow stays in the fractures and on the windward ledges.
+      vec2 rock=vec2(point.x*.94+point.z*.34,point.y+point.x*.21-point.z*.47);
+      vec4 grainRock=texture(grain,rock*.016);
+      vec4 grit=texture(grain,rock*.19+grainRock.r*.063);
+      float cleft=abs(fract(rock.y*.81+grainRock.r*1.71+.23*grit.r)-.5);
+      c*=.41+.86*grainRock.g+.57*grit.r-.23*(1.-smoothstep(.01,.11,cleft));
+      float adhesion=n.y+.76*(grainRock.r-.5)+.4*(grit.g-.5);
+      float cap=smoothstep(.46,.92,adhesion)*smoothstep(1310.,1910.,point.y+230.*(grainRock.g-.5));
+      c=mix(c,vec3(.717,.797,.895)*(.77+.48*grit.r),cap);
     }else if(kind==33){
       c=mix(vec3(.989,.983,.923),vec3(.045,.069,.103),numberInk(uv));
       if(uv.y>.9)c=vec3(.98,.32,.09);
@@ -738,26 +1098,34 @@ void main(){
     lit*=1.-weather.x*.69;
     c*=indirect+lit*diffuse*beam;
     bool roadway=kind==5||kind==16||kind==20||kind==29||kind==32||kind==39;
-    if(weather.x>.001&&roadway){
-      // Fresnel reflection in the damp wheel tracks and puddles.
-      vec2 poolUV=(kind==39?point.xz:uv)*vec2(.083,.021);
-      float filmWater=smoothstep(.29,.68,noise2(point.xz*.018)+.15*weather.x);
-      float pool=smoothstep(.55,.63,noise2(poolUV)+.16*noise2(poolUV*3.8)+.1*weather.x);
-      pool*=kind==39?0.:1.-smoothstep(.15,1.8,abs(abs(uv.x)-2.25));
-      filmWater=max(pool,filmWater);
-      float wet=weather.x*(1.-shelter)*(.35+.45*filmWater+.2*pool);
+    if(roadway && max(roadFilm.x,roadFilm.y)>.001){
+      vec3 moisture=roadMoisture(n,lit,worn);
+      float filmWater=moisture.x,pool=moisture.y,wet=moisture.z;
       vec3 r=reflect(v,n);
       vec3 reflection=mix(haze,sky,smoothstep(.0,.44,r.y));
       if(pool>.02&&d<75.){
-        vec2 ripple=.008*(texture(grain,point.xz*.24+vec2(0.,time*.085)).ba-.5);
+        // Rain dimples die away on dry, still or frozen patches.
+        vec2 ripple=.038*(texture(grain,point.xz*.24+vec2(0.,time*.085)).ba-.5)
+          *(weather.x-weather.z)*(1.-roadFilm.y);
+        r=reflect(v,normalize(n+vec3(ripple.x,0.,ripple.y)));
         vec2 q=r.xz/(max(.0,r.y)+.081)*vec2(.128,.194)+vec2(time*.00034,0.)+eye.xz*.000036;
-        vec3 reflected=mix(sky,haze,smoothstep(.34,.58,noise2(q+ripple)+.12*front));
-        reflection=mix(reflection,reflected,pool);
+        vec3 reflected=environment(r,.073,haze);
+        float clouds=smoothstep(.34,.58,noise2(q)+.12*front)*smoothstep(.09,.43,r.y);
+        reflection=mix(reflection,mix(reflected,haze,clouds),pool);
       }
       c=mix(c*(1.-wet*.37),reflection,wet*(.04+.61*fresnel+.26*pool));
+      if(roadFilm.y>.01){
+        // Use two scales and projections to avoid periodic horizontal
+        // bands on frozen straights as the nearest texture mip changes.
+        vec2 frostUV=mat2(.8,.6,-.6,.8)*point.xz;
+        float frost=.68*noise2(frostUV*vec2(.067,.034))+.32*noise2(point.xz*.173);
+        float crust=smoothstep(.38,.78,frost+.16*filmWater);
+        c=mix(c,vec3(.75,.86,.97)*(fill+.24*lit*beam),roadFilm.y*crust*(1.-shelter)*.42);
+      }
       // GGX water film. Shallow pools smooth out the asphalt aggregate.
-      float alpha=mix(.225,.047,filmWater);
-      float nh=clamp(dot(n,normalize(light-v)),0.,1.);
+      float alpha=mix(.24,.12,filmWater);
+      alpha=mix(alpha,.047,pool);
+      float nh=clamp(dot(n,light-v)*inversesqrt(max(.00001,dot(light-v,light-v))),0.,1.);
       float nv=max(.06,abs(dot(n,v)));
       float ggx=sq(alpha)/(3.14159*sq(1.-(1.-sq(alpha))*sq(nh)));
       float smith=nv/(alpha+(1.-alpha)*nv)*facing/(alpha+(1.-alpha)*facing);
@@ -767,13 +1135,37 @@ void main(){
       float layer=weather.z*smoothstep(.36,.92,n.y);
       if(roadway)layer*=smoothstep(2.4,4.6,abs(uv.x));
       if(kind==39)layer*=smoothstep(1.,8.,abs(tint.b));
-      c=mix(c,vec3(.82,.88,.95)*(.49+fill*.6),layer);
+      float drift=noise2(point.xz*.057+point.y*.029);
+      float bank=roadway?smoothstep(.32,.63,drift):.5;
+      c=mix(c,vec3(.82,.88,.95)*(.31+lit*beam*.31+fill*.51)*(.74+.44*drift),layer*(.74+.26*bank));
     }
-    if(roadway&&(twilight>.25||shelter>0.)){
-      // Aim from the handlebar, independent of camera and direction.
+    if(roadway && d<75.){
+      // Measure in the rider's road plane, including steep ramps. The
+      // contact patches remain attached through a low sun or a tunnel.
       vec2 delta=point.xz-headlamp.xy;
-      float along=dot(delta,headlamp.zw);
+      float along=dot(delta,headlamp.zw)/max(.65,n.y);
       float across=abs(dot(delta,vec2(-headlamp.w,headlamp.z)));
+      float axle=min(abs(along+.428),abs(along-.582));
+      float contact=1.-smoothstep(.0,1.,sq(across*9.)+sq(axle*5.3));
+      float ambient=1.-smoothstep(.0,1.,sq(across*1.85)+sq(along*.83));
+      c*=1.-.21*ambient-.54*contact;
+      // The seatpost lamp leaves a short broken red reflection behind
+      // the bike on wet tarmac. It vanishes under cover and on dry days.
+      if(roadFilm.x>.01 && along<-.22 && along>-4.5 && across<2.){
+        // Reflect the seatpost lamp through the road plane and intersect
+        // the ray to the eye. Keep the glint aligned on bends and slopes.
+        vec2 lamp=headlamp.xy-.233*headlamp.zw*n.y-.874*n.xz;
+        vec2 ray=eye.xz-lamp;
+        float t=.874/(max(.04,dot(eye-point,n))+.874);
+        vec2 shift=point.xz-(lamp+t*ray);
+        vec2 axis=ray*inversesqrt(max(.001,dot(ray,ray)));
+        float behind=max(0.,dot(-headlamp.zw,axis));
+        float spread=smoothstep(.14,.86,noise2(point.xz*.19));
+        float width=abs(dot(shift,vec2(-axis.y,axis.x)));
+        float streak=1.-smoothstep(.0,.21,width+.18*abs(dot(shift,axis)));
+        float strength=roadFilm.x*(1.-shelter)*spread*streak*behind;
+        c+=vec3(.58,.042,.008)*strength*(.21+.69*twilight+.1*weather.x);
+      }
       float night=max(shelter,1.-smoothstep(.09,.44,sky.r+sky.g));
       float cone=(1.-smoothstep(.04,.29,across/max(along,1.)))*smoothstep(.8,4.,along)*(1.-smoothstep(12.,34.,along));
       c+=vec3(.37,.406,.45)*cone*night;
@@ -805,34 +1197,84 @@ void main(){
       vec2 f=abs(fract(tile)-.5);
       float pane=(1.-smoothstep(.33,.38,max(f.x,f.y)));
       float enabled=step(.52,texture(grain,(floor(tile)+.5)/512.).g);
-      c=mix(c,mix(sky*.76+.08,vec3(1.,.76,.42),twilight*enabled),pane);
+      vec3 glass=environment(reflect(v,n),.27,haze)*(.55+.35*fresnel)+.056;
+      c=mix(c,mix(glass,vec3(1.,.76,.42),twilight*enabled),pane);
     }
     if(kind==12){
       vec3 r=reflect(v,n);
-      vec3 glass=mix(vec3(.047,.098,.152),sky,.21+.5*smoothstep(.0,.49,r.y));
-      c=mix(glass,vec3(1.16,.726,.281),twilight*.96);
+      vec3 glass=mix(vec3(.047,.098,.152),environment(r,.19,haze),.49+.45*fresnel);
+      c=mix(glass,vec3(1.16,.726,.281),twilight*(.81-.31*fresnel));
     }
-    if(kind==8 || kind==14 || kind==15 || kind==17){
+    if(kind==58){
+      // Offset rows of perforations, filtered away at riding distance.
+      vec2 grid=uv*219.;
+      float width=max(fwidth(grid.x),fwidth(grid.y));
+      grid.x+=.5*mod(floor(grid.y),2.);
+      float hole=1.-smoothstep(.13,.29+.38*width,length(fract(grid)-.5));
+      float blend=(1.-smoothstep(.42,1.06,width))*smoothstep(.5,.74,n.y);
+      c=(c+fill*(.051+.089*fresnel)+.14*glow*lit*pow(spec,14.))*(1.-.83*hole*blend)*cavity();
+    }else if(kind==56||kind==57){
+      // Filter the tape overlap and moulded hood ribs as they recede.
+      float pitch=fwidth(uv.x);
+      float ridge=abs(fract(uv.x)-.5);
+      float seam=1.-smoothstep(.018,.07+.5*pitch,ridge);
+      float contrast=1.-smoothstep(.18,.85,pitch);
+      c+=fill*(.086*fresnel+.038*max(n.y,0.))+.084*glow*lit*pow(spec,14.);
+      c*=1.+contrast*(.08*cos(6.2831853*uv.x)-.32*seam);
+      c*=cavity();
+    }else if(kind==8 || kind==36 || (kind>=42 && kind<=47)){
+      if(kind==45){
+        // Raised tread blends to its average when the tyre is moving
+        // faster than the camera can resolve individual grooves.
+        float tread=uv.y*141.+abs(localPos.x)*520.;
+        float motion=max(flutter,smoothstep(.8,3.14,fwidth(tread)));
+        c+=fill*(.052+.036*(1.-motion)*cos(tread)+.062*fresnel);
+        c+=.21*roadFilm.x*glow*lit*pow(spec,22.);
+      }else{
+        c=lacquer(c,n,v,facing,lit,haze);
+        if(kind==43||kind==44){
+          // Integrate the rim decals and direct spoke highlights over a
+          // fraction of a revolution to avoid strobing on fast descents.
+          float moving=smoothstep(.03,.25,uv.x*flutter);
+          c=mix(c,fill*(kind==43?.46:.29),moving*(kind==43?.94:.48));
+        }
+        if((kind==8||kind==44) && tint.r>.96 && tint.g<.04)c+=vec3(.75,.062,.01);
+      }
+      c*=cavity();
+    }else if(kind==14 || kind==15 || kind==17 || kind==33){
       float edge=lit*(.42+.76*sun);
       c+=fresnel*(.098*fill+.184*edge*glow);
-      if(kind==8){
-        // GGX clear coat over the diffuse frame finish.
-        float nh=max(dot(n,normalize(light-v)),0.);
-        float nv=max(.05,abs(dot(n,v)));
-        float ggx=.038/(3.14159*sq(1.-.962*nh*nh));
-        float smith=nv/(.18+.82*nv)*facing/(.18+.82*facing);
-        c+=glow*lit*min(.83,.074*ggx*smith/nv)+.058*fill*fresnel;
-        if(tint.r>.96 && tint.g<.04)c+=vec3(.75,.062,.01);
+      if(kind==15){
+        // Broad, warm transmission around calves, forearms and ears.
+        c+=vec3(.153,.061,.033)*(1.-facing)*sun*lit;
+        c+=glow*lit*(.029+.058*weather.x)*pow(spec,17.);
       }else{
-        c+=.082*glow*lit*pow(spec,11.);
-        if(kind==15)c+=vec3(.137,.043,.022)*(1.-facing)*sun;
+        c+=(kind==14?.032:.061)*glow*lit*pow(spec,9.);
+        if(kind==17){
+          // Fine ribbing is filtered at distance, leaving broad folds
+          // under the shoulder blades and at the waist seam.
+          float fibre=localPos.x*934.+localPos.z*141.;
+          float weave=1.-smoothstep(.46,2.73,fwidth(fibre));
+          float crease=uv.y+abs(uv.x)*.31+.012*sin(29.*uv.x);
+          float tension=exp(-abs(uv.y-.045)*18.)+.68*exp(-abs(uv.y-.23)*24.);
+          float fold=sin(crease*164.)+.46*sin(crease*297.+.82);
+          c*=.984+.041*weave*cos(fibre)+.071*fold*tension*(1.-smoothstep(.004,.014,fwidth(crease)));
+          c*=1.-weather.x*.092;
+        }
       }
+      c*=cavity();
     }
   }
   // Lower contrast at the valley floor than above the inversion layer.
   float air=.000118+.000226*exp(-max(0.,point.y)/462.)+.000075*twilight+.0026*weather.y;
   float valleyMist=clamp(.65-.0011*(point.y-eye.y),0.,1.);
   float fog=1.-exp(-d*(air+.00023*front*valleyMist));
+  if(stormBank.w>.01 && d>180.){
+    float into=dot(point.xz-eye.xz,stormBank.xy)-stormBank.z;
+    float veil=smoothstep(-170.,720.,into)*stormBank.w;
+    fog+=veil*(1.-fog)*.75;
+    haze=mix(haze,haze*vec3(.61,.68,.77),veil);
+  }
   c=mix(c,haze,clamp(fog,0.,.946));
   // Trace the lower cloud bank only for distant valley pixels below a high pass.
   if(eye.y>1190. && point.y<1250. && d>210. && detailLevel>.5){
@@ -844,6 +1286,9 @@ void main(){
     c=mix(c,cap,density*(1.-smoothstep(890.,1250.,point.y))*smoothstep(210.,510.,d));
   }
   c+=glow*(.093*pow(sun,15.)+.308*pow(sun,180.))*smoothstep(2.,140.,d);
+#ifndef SOFTWARE
+  c+=shafts(v,d,sun);
+#endif
   if(marine>0.)c=mix(c,skyColour(v,sun,haze),marine);
   pixel=vec4(film(c),opacity);
 }`;

@@ -77,6 +77,7 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 .al-actions .al-buttons { right:var(--right); }
 .al-tune>div { display:flex;align-items:center;gap:3px; }
 .al-tune span { font-weight:650;font-size:12px; }
+.al-tune .al-gear { min-width:5em;text-align:center;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap; }
 .al-tune .al-sim { display:flex;align-items:center;gap:3px;color:#c0ebe6;font-weight:700;font-size:13px;padding-right:4px; }
 .rr .al-sim input.al-sim-watts { appearance:textfield;box-sizing:border-box;width:5.6ch;min-width:0;min-height:40px;padding:0 3px;border:1px solid #ffffff40;border-radius:12px;background:#06121b99;color:white;font-size:16px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums; }
 .al-sim-watts::-webkit-inner-spin-button,.al-sim-watts::-webkit-outer-spin-button { appearance:none; margin:0; }
@@ -88,7 +89,7 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 .al-turn { left:var(--left);bottom:calc(var(--base) + 68px);width:clamp(340px,40%,350px);padding:8px 9px;text-align:center; }
 .al-turn>b { display:block;font-size:12px;color:#daecf2;padding-bottom:6px; }
 .al-turn>div { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px; }
-.al-turn-status { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%); }
+.al-turn-status,.al-brake-status { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%); }
 .al-target,.al-tip { left:50%;transform:translateX(-50%);padding:8px 12px;font-size:14px;font-weight:650;text-align:center; }
 .al-target { top:calc(var(--top) + 88px + clamp(26px,6vh,55px)); }
 .al-tip { bottom:calc(var(--base) + 74px); }
@@ -1187,6 +1188,17 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 }
 .rr.as-studio .as-report>.rr-field {margin:14px 0 0}
 .rr.as-studio .as-private {justify-content:center}
+.rr.as-studio .as-ridden {
+  margin:14px 0 0;overflow:hidden;background:var(--as-glass);border-radius:var(--as-radius);
+  border:1px solid var(--as-edge);box-shadow:var(--as-depth);color:var(--rr-text,inherit);
+  backdrop-filter:var(--as-blur);-webkit-backdrop-filter:var(--as-blur);
+}
+.rr.as-studio .as-ridden canvas {display:block;width:100%;height:auto;aspect-ratio:960/424}
+.rr.as-studio .as-ridden figcaption,.rr.as-studio .as-ridden :is(b,span) {display:flex;align-items:center;gap:6px}
+.rr.as-studio .as-ridden figcaption {flex-wrap:wrap;gap:7px 12px;padding:11px var(--pad);font-size:12px}
+.rr.as-studio .as-ridden b {margin-right:auto;font-size:14px}
+.rr.as-studio .as-ridden span::before {content:"";width:10px;height:10px;background:#61ffdb;border:2px solid #112e43;border-radius:50%;box-shadow:0 0 0 1px #ffffff40}
+.rr.as-studio .as-ridden span:last-child::before {background:conic-gradient(#fff 25%,#102b3f 0 50%,#fff 0 75%,#102b3f 0)}
 .rr.as-studio .as-speed {background:linear-gradient(132deg,#0e4257,#102538 87%);border:1px solid #7dc6e537;border-radius:22px}
 .rr.as-studio .as-speed button {padding-inline:8px}
 .rr.as-studio .as-stats dd {font-weight:670;font-variant-numeric:tabular-nums}
@@ -1732,4 +1744,78 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 @media (max-width:879px), (max-height:520px) {
   .al-hud .al-turn>b.al-junction {padding-inline:4px}
   .rr .al-hud .al-turn button.ac-road[aria-pressed=true]:not(:focus-visible) {outline-width:1px}
+}
+
+.rr .as-summit-shot{display:grid;gap:8px;min-width:0}
+.rr .as-summit-shot canvas{display:block;width:100%;height:auto;max-height:44vh;object-fit:contain;background:#081f2a;border-radius:18px}
+
+/* Keep one live model in the Garage, alongside the controls on wide screens. */
+.rr.as-studio .al-garage:not([hidden]) {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
+.rr.as-studio .ag-hero {align-self:start}
+.rr.as-studio .ag-hero h3 {flex-wrap:wrap;row-gap:3px}
+.rr.as-studio .ag-hero h3 small {letter-spacing:0}
+.rr.as-studio .ag-display canvas[role=img] {
+  width:100%;height:clamp(154px,50vw,264px);max-height:none;
+  background:radial-gradient(ellipse at 53% 70%,#518592,#264966 60%,#14283e)
+}
+.rr.as-studio .ag-hero .ag-camera {margin-top:0}
+.rr.as-studio .ag-rotate {font-size:13px;font-variant-numeric:tabular-nums}
+.rr.as-studio .ag-rotate span {text-align:end;min-width:4ch}
+.rr.as-studio .ag-views {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:30px;background:var(--field);padding:3px;border:1px solid var(--rr-line)}
+.rr.as-studio .rr-panel .ag-views button {border-radius:26px;min-height:44px;padding:3px;font-size:14px;color:var(--rr-soft);background:none;border:0}
+.rr.as-studio .rr-panel .ag-views [aria-pressed=true] {background:var(--rr-hot);color:light-dark(white,#07291f)}
+.rr.as-studio .ag-data {display:grid;grid-template-columns:.9fr 1fr 1.1fr;align-items:end;text-align:center;margin:14px 0 0}
+.rr.as-studio .ag-data div+div {border-inline-start:1px solid var(--rr-line)}
+.rr.as-studio .ag-data dt {color:var(--rr-soft);font-weight:550;font-size:12px;line-height:1.2;text-wrap:balance}
+.rr.as-studio .ag-data dd {color:var(--rr-ink);font-size:clamp(14px,3.6vw,17px);font-weight:700;letter-spacing:-.025em;margin:3px 0 0;font-variant-numeric:tabular-nums}
+.rr.as-studio .ag-tailor .al-rack {align-items:end;row-gap:12px}
+.rr.as-studio .ag-shop .rr-field {overflow-wrap:anywhere}
+.rr.as-studio .ag-shop .rr-field select {width:100%;min-width:0}
+.rr.as-studio .ag-shop .as-garage-tabs button {border-radius:26px}
+.rr.as-studio .ag-shop .rr-field input[type=color]::-webkit-color-swatch {border:1px solid var(--rr-line);border-radius:12px}
+.rr.as-studio .ag-shop .rr-field input[type=color]::-moz-color-swatch {border:1px solid var(--rr-line);border-radius:12px}
+@supports (grid-template-columns:subgrid) {
+  @media (min-width:880px), (min-width:740px) and (max-height:550px) {
+    .rr.as-studio [data-area=Garage] .al-course {display:none}
+    .rr.as-studio [data-area=Garage] .as-nav {grid-area:1/2}
+    .rr.as-studio [data-area=Garage] .al-equipment {display:contents}
+    .rr.as-studio [data-area=Garage] .al-garage:not([hidden]) {
+      grid-area:1/1/3/-1;grid-template-columns:subgrid;grid-template-rows:subgrid;gap:normal
+    }
+    .rr.as-studio .ag-hero {grid-area:1/1/3/2}
+    .rr.as-studio .ag-shop {grid-area:2/2}
+    .rr.as-studio .ag-display canvas[role=img] {height:clamp(190px,48dvh - 40px,430px)}
+  }
+  @media (min-width:880px) and (min-height:740px) {
+    .rr.as-studio .ag-hero {position:sticky;top:0}
+  }
+}
+
+/* Keep the line control under the wind reading, independent of the length
+   of a friend's display name. */
+.rr .al-racing .aw-wheel {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;min-width:0}
+.rr .al-racing .aw-wheel[hidden] {display:none}
+.rr .al-racing .aw-wheel select {
+  width:100%;min-width:0;min-height:44px;font:inherit;font-size:16px;color:white;background:#ffffff14;
+  border:1px solid #ffffff44;border-radius:16px;padding:0 8px;color-scheme:dark;text-overflow:ellipsis
+}
+.rr .al-racing .aw-wheel button {min-height:44px;font-weight:650}
+.rr .al-racing .aw-wheel small {grid-column:1/-1;color:#c9dfe8;font-size:12px}
+.al-hud .al-heading span:is([data-guide="climb"],[data-guide="bend"]) {
+  color:#a9ffea;font-weight:670;font-variant-numeric:tabular-nums;max-width:85%;display:block
+}
+.al-hud .al-heading span.al-brake-cue[data-guide="bend"] {color:#ffcc99}
+@media (max-width:560px) and (orientation:landscape) {
+  .al-hud .al-heading:has(span:is([data-guide="climb"],[data-guide="bend"])) b {display:none}
+  .al-hud .al-heading span:is([data-guide="climb"],[data-guide="bend"]) {max-width:100%}
+}
+.rr .al-racing .aw-meet {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px}
+.rr .al-racing .aw-meet small {min-width:0;font-size:13px;color:#d6f2f4}
+.rr .al-racing .aw-meet button {min-height:44px}
+.rr .al-racing .aw-meet[hidden] {display:none}
+.al-hud .al-sensors .al-source.al-stale::before {background:#ffb05f;box-shadow:0 0 0 3px #ffb05f32}
+
+.al-turn .ac-road .al-outlook {font-size:max(10px,.83em);color:var(--ridge);font-weight:640}
+@media(max-height:620px){
+  .al-turn .ac-road .al-outlook {display:none}
 }

@@ -1,3 +1,4 @@
+import { astraActivity, astraActivityMap } from "./activity-overview.js";
 import { rideButton } from "./ui.js";
 import { trainingCalendar, workoutProfile, dayAction } from "./today-layout.js";
 import {coach} from "./app.js";
@@ -428,6 +429,7 @@ function whyToday(why, w) {
 // today's ride on its map (kept between redraws, so the map isn't made again each time the page is)
 let todayMap = null;
 function doneMap(a, day = TODAY) {
+  if (astraActivity(a)) return astraActivityMap(sumOf(a)?.route, () => openAct(a));
   if (!(sumOf(a)?.route || a.sample) || (mapsAlways() && !M.able())) return null;
   // (one whose file couldn't be had, offline say: no map, rather than an empty box, till you're back online)
   if (todayMap?.id === a.id && todayMap.failed) return null;

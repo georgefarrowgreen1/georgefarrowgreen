@@ -3,6 +3,7 @@ import Foundation
 import WebKit
 import MetalKit
 import SwiftUI
+import simd
 
 @main struct ClientTests {
   @MainActor static func main() async throws {
@@ -16,6 +17,36 @@ import SwiftUI
     var mock: [String:Any] = ["road":samples,"actors":[rider],"light":[0.7,0.9,1.0,1.0,0.91,0.76],"metres":6,"wet":0.32]
     guard let chase = ChasePacket(mock) else { fatalError("Valid ride rejected") }
     precondition(chase.road.count == 268)
+    precondition(chase.gaze == [SIMD2<Float>.zero])
+    mock["gaze"] = [0.33,0.075]
+    guard let turning = ChasePacket(mock) else { fatalError("Head angles rejected") }
+    // The forward vector turns right and downward independently of the
+    // torso angle. A mirrored head transform would turn away from the bend.
+    let torso = simd_quatf(angle:-0.93,axis:SIMD3<Float>(1,0,0))
+    let head = ChasePacket.headOrientation(turning.gaze[0],torso:0.93,lean:0.21)
+    let facing = (torso * head).act(SIMD3<Float>(0,0,-1))
+    precondition(facing.x > 0.3 && facing.y < -0.16 && facing.z < -0.9)
+    let badGaze: [[Any]] = [[],[0],[0,0,0,0],[Double.nan,0],[0,Double.infinity],
+                            [-0.83,0],[0,0.081],[false,0],["private",0]]
+    for invalid in badGaze {
+      mock["gaze"] = invalid
+      precondition(ChasePacket(mock) == nil)
+    }
+    mock["gaze"] = nil
+    precondition(chase.bike == .standard)
+    mock["bike"] = [0x52e5df,1,1]
+    guard let lagoon = ChasePacket(mock) else { fatalError("Custom bike rejected") }
+    precondition(lagoon.bike.rgb == 0x52e5df && lagoon.bike.aero && lagoon.bike.rim == 1)
+    precondition(ChasePacket.Bike.lettering(on:lagoon.bike.rgb) == 0xff1385)
+    precondition(ChasePacket.Bike.lettering(on:0xffffff) == 0x091019)
+    precondition(ChasePacket.Bike.lettering(on:0x202534) == 0xf7fcff)
+    let brokenBikes: [[Any]] = [[1,1],[-2,1,1],[0x1000000,1,1],[Double.nan,0,0],
+                                [1,7,0],[0,1,4],[0,1.1,0],[0,true,1],[0,1,"deep"]]
+    for invalid in brokenBikes {
+      mock["bike"] = invalid
+      precondition(ChasePacket(mock) == nil)
+    }
+    mock["bike"] = nil
     precondition(chase.paint.count == 66 && chase.paint[0].style == .solid)
     mock["paint"] = (0..<66).map { $0 % 7 }
     guard let marked = ChasePacket(mock) else { fatalError("Lane packet rejected") }
@@ -25,6 +56,13 @@ import SwiftUI
       precondition(ChasePacket(mock) == nil)
     }
     mock["paint"] = nil
+    mock["view"] = [-0.4,0.62,0.53]
+    precondition(ChasePacket(mock)?.view.count == 3)
+    for view in [[0.4,0.2],[0,-2,0],[0,0,1.1],[0,0,Double.nan]] {
+      mock["view"] = view
+      precondition(ChasePacket(mock) == nil)
+    }
+    mock["view"] = nil
     var outward:Float = 0,backward:Float = 0
     LaneSpan(1)?.dashes { a,b in outward += b-a }
     LaneSpan(6409)?.dashes { a,b in backward += b-a }
@@ -52,6 +90,22 @@ import SwiftUI
     precondition(Devices.endsTrainerControl(0x2AD9, [128, 0, 4]))
     precondition(!Devices.endsTrainerControl(0x2AD9, [128, 5]))
     precondition(!Devices.endsTrainerControl(0x2AD9, [128, 5, 1]))
+    precondition(Devices.validWrite([17, 0, 0, 224, 252, 45, 34], 0x2AD9, 0x1826))
+    precondition(Devices.validWrite([17, 0, 0, 232, 3, 110, 34], 0x2AD9, 0x1826))
+    for command in [[17], [17, 1, 0, 0, 0, 45, 34], [17, 0, 0, 0, 0, 111, 34],
+                    [17, 0, 0, 233, 3, 45, 34], [17, 0, 0, 223, 252, 45, 34]] {
+      precondition(!Devices.validWrite(command, 0x2AD9, 0x1826))
+    }
+    let fanRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: fanRoot) }
+    let output = FanOutput(root: fanRoot)
+    let fanState = fanRoot.appendingPathComponent("Accessories/fan.json")
+    try output.publish(65)
+    let demand = try JSONDecoder().decode([String: Int].self, from: Data(contentsOf: fanState))
+    precondition(demand == ["percent": 65])
+    output.stop()
+    precondition(!FileManager.default.fileExists(atPath: fanState.path))
+    do { try output.publish(105); fatalError("Invalid fan output accepted") } catch {}
     let entry = SignInRoute.start()
     precondition(SignInRoute.classify(entry) == .form)
     precondition(entry.fragment?.contains("jar=shared") == true)
@@ -75,7 +129,10 @@ import SwiftUI
       precondition(!rejected.contains(where:InFlite.allowed))
     }
     let owner = "fixture", json = "{\"op\":\"companion\",\"action\":\"read\"}"
+    let presence = try InFlite.request(path:"/api/fitness/ride-world",method:"POST",owner:owner,body:json)
+    precondition(presence.timeoutInterval == 6)
     let r = try InFlite.request(path:"/api/fitness/astra",method:"POST",owner:owner,body:json)
+    precondition(r.timeoutInterval == 30)
     precondition(r.url?.absoluteString == "https://fitness.inflite.ai/api/fitness/astra")
     precondition(r.value(forHTTPHeaderField:"X-Inflite-Route-Owner") == owner)
     precondition(r.value(forHTTPHeaderField:"Origin") == "https://fitness.inflite.ai")
@@ -123,7 +180,14 @@ import SwiftUI
       // without a Metal device. No real ride or sensor is involved.
       let preview = ChaseScene()
       preview.draw(chase)
+      preview.draw(lagoon)
+      let deep = preview.scene.rootNode.childNode(withName:"Astra deep rim",recursively:true)
+      precondition(deep?.isHidden == false)
+      let shell = preview.scene.rootNode.childNode(withName:"Astra aero shell",recursively:true)
+      precondition(shell?.geometry is SCNShape && shell?.parent?.isHidden == false)
       preview.draw(marked)
+      precondition(deep?.isHidden == true)
+      precondition(shell?.parent?.isHidden == true)
       precondition(preview.eye.simdPosition.z > 3)
       precondition(preview.scene.rootNode.childNodes.count > 30)
       let host = Host()

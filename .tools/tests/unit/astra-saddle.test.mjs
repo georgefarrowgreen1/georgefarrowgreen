@@ -111,10 +111,10 @@ test("A late meter sample cannot snap the rider upright or drop them onto the sa
   }
 });
 
-test("Standing changes drag, never supplied power. Speed alone cannot signal a sprint",()=>{
+test("Standing keeps drag and supplied power steady. Speed alone cannot signal a sprint",()=>{
   const a=ride(),b={...a,stand:1},fast=ride();
   for(const st of [a,b])advance(st,.1,{pwr:400},body);
-  assert(b.speed<a.speed);
+  close(a.speed,b.speed);
   close(a.joules,b.joules);
   advance(fast,1,{spd:23},body);
   assert(fast.joules>1000 && fast.stand===0);

@@ -21,7 +21,7 @@ import { analysisToggle } from "../performance-view.js";
 // Map) and [data-k=share].
 // Not carried (S2-D8): the two-pane Activities and its right-click menu (fitness/activities.js actsWide, actMenu): at
 // any width a ride opens as a sheet, which the framework centres on a wide screen.
-import { journalCard, journalSummary, emptyActivityResults } from "../activity-overview.js";
+import { astraActivity, astraActivityMap, journalCard, journalSummary, emptyActivityResults } from "../activity-overview.js";
 import { emit, A, C, F, HR_ZONES, M, P, S, SPORTS, Sheet, TODAY, U, XV, ZONES, actsOn, addDays, card, chooseFiles, clock, closeSheet, dateShort, dayLong, dayShort, dist, distNum, drawSheet, dropFile, dur, effortFigs, effortsOf, fileKey, fitnessSeries, formSaid, full, h, height, held, hm, icon, lightNow, load, mapCredit, mapsAlways, measure, mondayOf, needF, openSheet, pace, paceFor, pct, perSecond, plannedOn, plural, pushSheet, redraw, rh, rollAvg, routeOf, row, saveFile, section, setActs, sheetBack, sheetEl, sheetW, signed, speed, sportIcon, sportTile, startOfDay, stat, staying, stopped, store, sumOf, summarise, svgOf, timeOf, toast, upload as keepUploads, wait, wkById, zoneBars, zoneOf } from "./x.js";
 import { effortsSaid } from "../efforts.js";
 import { effortsSeen } from "./todayview.js";
@@ -282,7 +282,9 @@ function rideCard(a, x, s) {
   const sum = sumOf(a) || s, e = effortsSeen.get(a.id), hd = e ? e.held : sum.held, n = e ? e.n : sum.efforts;
   const stats = [s.dist > 100 && ["Distance", dist(s.dist)], ["Time", dur(s.moving || s.secs)], s.ascent > 20 && ["Climbing", height(s.ascent).join(" ")],
     s.avgPwr && ["Power", `${s.np || s.avgPwr} W`], s.tss != null && ["Stress", String(s.tss)], s.avgHr && ["Heart rate", `${s.avgHr} bpm`], s.avgSpd && !s.avgPwr && ["Speed", speed(s.avgSpd).join(" ")]].filter(Boolean);
-  return { name: a.name, when: `${dayLong(a.start)} · ${timeOf(a.start)}`, sport: a.sport, coords: x.s.lat ? routeOf(x.s).coords : null, route: sum.route || F?.routeShape(x.s), zones: s.zones || null, stats,
+  return { name: a.name, when: `${dayLong(a.start)} · ${timeOf(a.start)}`, sport: a.sport,
+    coords: !astraActivity(a) && x.s.lat ? routeOf(x.s).coords : null,
+    route: astraActivity(a) ? (sum.astraMap === true ? sum.route : null) : sum.route || F?.routeShape(x.s), zones: s.zones || null, stats,
     chip: n > 0 ? (hd >= n ? `Every effort held · ${n} of ${n}` : `${hd} of ${n} efforts held`) : null, chipOk: n > 0 && hd >= n };
 }
 const shareName = (a) => `${new Date(a.start).toISOString().slice(0, 10)} ${a.name}.png`.replace(/[\\/:*?"<>|]/g, "");
@@ -309,7 +311,10 @@ function actView(a) {
   const replay=analysisToggle(a,x,S.own,load,P().ftp,U.metric!==false);
   if(replay)body.push(replay);
   let mapAt = null;
-  if (x.s.lat) {
+  if (astraActivity(a)) {
+    const map = astraActivityMap(sumOf(a)?.route);
+    if (map) body.push(map);
+  } else if (x.s.lat) {
     const roll = ps.pwr ? rollAvg(ps.pwr, 30) : null;
     const zoneAt = roll ? (i) => zoneOf((roll[Math.min(roll.length - 1, Math.round(x.s.t[i]))] || 0) / P().ftp).c : null;
     const r = C.route(x.s, zoneAt, SW + 36, U.metric), box = h("div.map", { "data-k": "map" }, r.el);
@@ -521,6 +526,11 @@ export function openActMap(ctx, id) {
   use(ctx);
   const a = findAct(id);
   if (!a) return toast("That activity isn’t here.", true);
+  if (astraActivity(a)) {
+    const map = astraActivityMap(sumOf(a)?.route);
+    if (!map) return toast("That one has no route to show.", true);
+    return sheetOf(() => ({ title:a.name, body:[map] }), "act-map");
+  }
   const go = (x) => { if (!x.s?.lat) return toast("That one has no route to show.", true); const roll = perSecond(x).pwr ? rollAvg(perSecond(x).pwr, 30) : null;
     sheetOf(() => bigMapView(a.name, routeOf(x.s, roll ? (i) => zoneOf((roll[Math.min(roll.length - 1, Math.round(x.s.t[i]))] || 0) / P().ftp).c : null)), "act-map"); };
   if (full(a)) return go(full(a));

@@ -1,7 +1,9 @@
 import {h,svg,icon} from "./ui.js";
 import {alpineBackdrop,courseList,duration,titleOf} from "./astra-deck.js";
-import {drawMap} from "./alpine-land.js";
-import {roadGap,clamp,at,travel,roads,fork,left,IMPORTED,earthJunction,turnBearing,turnAngles,turnHint} from "./alpine-course.js";
+import {drawMap,cafes} from "./alpine-land.js";
+import {summits} from "./astra-expeditions.js";
+import {climbLabel} from "./astra-expeditions.js";
+import {roadGap,lineClear,clamp,at,travel,roads,fork,left,IMPORTED,earthJunction,turnBearing,turnAngles,turnHint} from "./alpine-course.js";
 import {earthLabels} from "./astra-earth-data.js";
 
 import {formats,formatName,venueOf,eligibleCourse,eventLength,raceCalls} from "./astra-race-rules.js";
@@ -222,6 +224,164 @@ export function spatialVoice(api,live,position,notice){
 
 
 export const reactions={wave:"Hello!",wait:"Ease up",nice:"Great effort!",regroup:"Regroup"};
+
+// Only live mutual friends on our chosen road can lead. Use the actual gap
+// along the road, including through a shared exit, never screen proximity.
+export function wheelLines(st,riders,now,held){
+  if(st.tt||st.brake)return [];
+  const choices=[],traffic=[];
+  for(const r of riders){
+    if(!r.id||r.ghost||!roads[r.edge]||!Number.isFinite(r.lane)||!Number.isFinite(r.speed))continue;
+    const gap=roadGap(st,r);
+    if(!Number.isFinite(gap))continue;
+    traffic.push({gap,lane:r.lane,closing:st.speed-r.speed});
+    // Live polls can be out of phase by a full interval.
+    // Stop steering when the network forecast coasts to rest at 5 s.
+    // Allow a small gap margin when falling out of an existing draft.
+    if(gap<2.1||gap>(held===r.id?20:17)||r.speed<1||
+       !Number.isFinite(r.received)||r.received>now||now-r.received>=5000)continue;
+    choices.push({id:r.id,label:r.label,gap,lane:clamp(r.lane,-3.2,3.2)});
+  }
+  for(const q of choices)if(!lineClear(st.lane,q.lane,traffic))q.lane=null;
+  return choices.sort((a,b)=>a.gap-b.gap);
+}
+
+// The selection lives only in this mounted ride. The existing physics
+// integrator rate-limits the steering and handles grip, power and drafting.
+export function wheelControl(st,getRiders,notice,metric){
+  let held="",roster="";
+  const lines=now=>wheelLines(st,getRiders(now),now,held);
+  const select=h("select",{"aria-label":"Friend ahead",onchange:()=>refresh()});
+  const hint=h("small");
+  const toggle=button("Hold a wheel",()=>{
+    if(held){
+      release();notice("Wheel released");
+    }else{
+      const q=lines(performance.now()).find(r=>r.id===select.value);
+      if(q){
+        held=q.id;aim(q);
+        notice("Following "+q.label+" · Steer or brake to release");
+      }else notice("Wheel out of reach");
+    }
+    refresh();
+  });
+  const el=h("div.aw-wheel",{hidden:true},select,toggle,hint);
+  function release(){
+    if(!held)return;
+    held="";
+    delete st.targetLane;
+  }
+  function aim(q){
+    if(!q){
+      release();notice("Wheel out of reach");
+    }else st.targetLane=q.lane??st.lane;
+  }
+  function refresh(){
+    const choices=lines(performance.now());
+    if(held&&!choices.some(q=>q.id===held))aim(null);
+    // Retain the chosen rider and avoid replacing options as gaps fluctuate.
+    const key=choices.map(q=>q.id).sort().join(",");
+    if(roster!==key){
+      roster=key;
+      const id=held||select.value;
+      select.replaceChildren(...choices.map(q=>h("option",{value:q.id},q.label)));
+      if(choices.some(q=>q.id===id))select.value=id;
+    }
+    el.hidden=!choices.length;
+    select.disabled=!!held;
+    toggle.textContent=held?"Release wheel":"Hold a wheel";
+    toggle.setAttribute("aria-pressed",String(!!held));
+    const q=choices.find(r=>r.id===select.value);
+    if(!q)return;
+    const gap=metric?round(q.gap)+" m":Math.round(q.gap/.3048)+" ft";
+    hint.textContent=gap+" ahead · "+(held?q.lane==null?"Waiting for a clear line":"Steer or brake to release":"Your power sets the pace");
+  }
+  return {el,refresh,release,get active(){return !!held;},
+    step(now){if(held)aim(lines(now).find(q=>q.id===held));}};
+}
+
+// A pin is a public road number, negative for a café and positive for
+// a summit. Resolve it locally along the chosen exits, never by proximity
+// to an adjacent road. Do not wrap back to a missed rendezvous next lap.
+export function nextRegroup(st,point){
+  if(st.tt)return;
+  const q={edge:st.edge,name:st.name,pick:st.pick,dir:st.dir,s:st.s};
+  let distance=0;
+  for(let i=0;i<8;i++){
+    const r=roads[q.edge];
+    if(!r)return;
+    if(q.edge===IMPORTED){
+      const summit=summits.find(s=>s.key===r.source?.key&&s.code===r.source.code);
+      if(summit&&q.dir===1&&left(q)>0&&(point==null||point===IMPORTED))
+        return {point:IMPORTED,name:summit.name,distance:left(q)};
+      return;
+    }
+    const cafe=cafes.find(c=>c.edge===q.edge);
+    let next;
+    function consider(id,s,name){
+      const ahead=(s-q.s)*q.dir;
+      if(ahead>0&&(point==null||point===id)&&(!next||distance+ahead<next.distance))
+        next={point:id,name,distance:distance+ahead};
+    }
+    if(cafe)consider(-q.edge,cafe.s,cafe.name);
+    if(r.gain>60)consider(q.edge,r.climb,r.name+" summit");
+    if(next)return next;
+    const step=left(q)+.01;
+    distance+=step;
+    travel(q,step);
+  }
+}
+
+// Opting in keeps a private reminder even if the rider ahead has already
+// crested. Never relay a friend's invitation to our other contacts.
+export function rollingRegroup(st,getRiders,notice,metric){
+  let chosen,offered,lastOffer,joined=false,near=false,direction;
+  const distance=m=>metric?m>=1000?round(m/1000)+" km":Math.round(m)+" m":
+    m>=1609?round(m/1609)+" mi":Math.round(m/.3048)+" ft";
+  const status=h("small");
+  const toggle=button("Set regroup",()=>{
+    if(chosen){
+      chosen=null;
+      notice(joined?"Left regroup":"Regroup cancelled");
+    }else if(offered){
+      chosen=offered;joined=!!chosen.from;near=false;direction=st.dir;
+      notice((joined?"Joined":"Invited friends")+" · "+chosen.name);
+    }
+    refresh();
+  });
+  const el=h("div.aw-meet",{hidden:true},status,toggle);
+  function refresh(){
+    if(chosen){
+      const next=direction===st.dir&&nextRegroup(st,chosen.point);
+      if(!next)notice(chosen.distance<50?"Regroup here · Roll easy together":"Regroup off route");
+      else if(!near&&next.distance<=150){
+        near=true;
+        notice("Regroup ahead · "+next.name+" · "+distance(next.distance));
+      }
+      chosen=next;
+    }
+    if(!chosen){
+      const now=performance.now();
+      let invite;
+      for(const r of getRiders(now)){
+        if(r.meet==null||r.dir!==st.dir||now-r.received>=5000)continue;
+        const next=nextRegroup(st,r.meet);
+        if(next&&(!invite||next.distance<invite.distance))invite={...next,from:r.label||"Friend"};
+      }
+      if(invite&&lastOffer!==invite.point)notice(invite.from+" · Regroup at "+invite.name+" · Join in Race controls");
+      lastOffer=invite?.point;
+      offered=invite||nextRegroup(st);
+    }
+    const target=chosen||offered;
+    el.hidden=!target;
+    if(!target)return;
+    status.textContent=(target.from?target.from+" · ":"")+target.name+" · "+distance(target.distance);
+    toggle.textContent=chosen?(joined?"Leave regroup":"Cancel regroup"):target.from?"Join regroup":"Set regroup";
+  }
+  return {el,refresh,get point(){return joined||direction!==st.dir?undefined:chosen?.point;},
+    get label(){return chosen?"Regroup · "+distance(chosen.distance):"";}};
+}
+
 // Bay arenas are inside the lake loop. The other passes are beyond the hills.
 export function turnOrder(i,dir,paths=4){
   const order=i===0?[2,0,1]:i===5?[2,0,1,3]:[1,4,7].includes(i)?[3,0,1,2]:[0,1,2,3];
@@ -260,7 +420,7 @@ export function packScreen(st,mode,others=[],eventKind){
   }
   return pack;
 }
-export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eventKind}){
+export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eventKind,climbInfo}){
   const p=at(st),ahead=[],probe={...st};
   for(let i=0;i<=40;i++){
     const q=i?at(travel(probe,25)):p,dx=q.x-p.x,dz=q.z-p.z;
@@ -268,11 +428,23 @@ export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eve
     ahead.push([round(-dx*p.fz+dz*p.fx),round(dx*p.fx+dz*p.fz),round(q.y-p.y)]);
   }
   const pack=packScreen(st,mode,others,eventKind);
+  // Only this instant's comparison reaches the phone, never the personal ghost.
+  let pacing;
+  if(climbInfo){
+    const {gap,remaining,ramp}=climbInfo;
+    pacing={remaining:Math.ceil(remaining)};
+    if(Number.isFinite(gap))pacing.gap=Math.sign(gap)*Math.round(Math.abs(gap));
+    if(ramp?.grade>0)pacing.ramp={grade:Math.round(ramp.grade*1000)/1000,distance:Math.max(0,Math.round(ramp.distance))};
+  }
   const j=!eventKind&&st.stage==null&&earthJunction(st);
   const earth=j&&{id:j.id,pick:j.pick,distance:Math.ceil(j.distance),angles:j.angles,options:j.options.map(o=>({
     length:Math.round(o.length),gain:Math.round(o.gain),grade:round(o.grade*100)}))};
   return {paths:4,edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
-    ...(pack?{pack}:{}),...(earth?{earth}:{}),
+    ...(pack?{pack}:{}),...(earth?{earth}:{}),...(pacing?{pacing}:{}),
+    ...(Number.isFinite(st.conditions?.temp)?{temperature:Math.round(clamp(st.conditions.temp,-80,70)),
+      grip:st.conditions.ice>.1?"Ice":st.conditions.snow?"Snow":st.conditions.damp>.24?"Wet":"Dry"}:{}),
+    ...(Number.isFinite(st.headwind)?{headwind:round(clamp(st.headwind,-70,70))}:{}),
+    ...(Number.isInteger(st.virtualGear)&&st.virtualGear>=1&&st.virtualGear<=12?{gear:st.virtualGear}:{}),
     ...(cue?{cue}:{}),pwr:sim?watts:values.pwr,hr:values.hr,cad:values.cad,speed:round(st.speed),
     ...(st.draftWatts>0&&st.draftWatts<=32767?{draftWatts:st.draftWatts}:{}),
     grade:round(p.grade*100),seconds:Math.floor(st.seconds),metres:Math.round(st.metres),
@@ -540,7 +712,7 @@ export function turnAlerts(){
 // Data choices are the only state saved on the phone. Keep owner, routes,
 // messages, readings and the live session out of the preference.
 const defaultTiles=["Power","Speed","Grade","Cadence / distance","Heart / ascent","Time"];
-const tileTypes=[...defaultTiles,"Distance","Ascent","Cadence","Heart rate","Draft saving","Next turn"];
+const tileTypes=[...defaultTiles,"Distance","Ascent","Cadence","Heart rate","Draft saving","Next turn","Gear","Wind","Surface","Temperature"];
 function phonePreferences(){
   const key="astra:companion-display";
   let prefs;
@@ -550,13 +722,20 @@ function phonePreferences(){
 }
 const asGrade=n=>(n>0?"+":"")+n.toFixed(1)+"%";
 function climbScreen(distance,gain,metric){
-  const summary=h("b"),ramp=h("span");
+  const summary=h("b"),ramp=h("span"),summit=h("small"),pace=h("b");
+  const comparison=h("div.ac-score.ac-pacing",{hidden:true},summit,pace);
   const grades=Array.from({length:4},(_,i)=>h("b"));
   const line=h("canvas",{width:680,height:156,"aria-label":"Elevation over the next kilometre"});
-  const el=h("div.ac-climb",{},h("div.ac-score",{},h("small",{},icon("mountain",18),"Next "+distance(1000)),summary),line,
+  const el=h("div.ac-climb",{},comparison,h("div.ac-score",{},h("small",{},icon("mountain",18),"Next "+distance(1000)),summary),line,
     h("div.ac-splits",{},grades.map((g,i)=>h("div",{},g,h("small",{},metric?
       (i+1)*250+" m":((i+1)*250/1609.344).toFixed(2)+" mi")))),ramp);
-  function update(points){
+  function update(points,pacing){
+    comparison.hidden=!pacing;
+    if(pacing){
+      summit.textContent=distance(pacing.remaining)+" to summit"+
+        (pacing.ramp?" · Steepest "+distance(Math.min(pacing.remaining,250)):"");
+      pace.textContent=climbLabel(pacing,distance,distance);
+    }
     const info=roadPreview(points);
     summary.textContent="↑ "+gain(info.rise)+"   ↓ "+gain(info.loss);
     info.sections.forEach((s,i)=>{
@@ -564,7 +743,7 @@ function climbScreen(distance,gain,metric){
       grades[i].dataset.grade=s>=7?"steep":s>=3?"rise":s<=-1?"down":"flat";
     });
     const where=info.start?"in "+distance(info.start):"now";
-    ramp.textContent=info.steepest>=2?"Steepest "+distance(100)+" · "+asGrade(info.steepest)+" "+where:"No steep climbs ahead";
+    ramp.textContent=info.steepest>=2?"Steepest "+distance(100)+" · "+asGrade(info.steepest)+" "+where:"No steep ramps in the next "+distance(1000);
     profile(line,points);
   }
   return {el,update};
@@ -597,7 +776,7 @@ function groupScreen(distance,unit,metre){
 }
 
 const metricIcons={Power:"bolt",Speed:"gauge",Grade:"trend",Time:"today",Distance:"pin",Ascent:"mountain",
-  Cadence:"loop","Heart rate":"heart","Draft saving":"wave","Next turn":"explore"};
+  Cadence:"loop","Heart rate":"heart","Draft saving":"wave","Next turn":"explore",Gear:"ride",Wind:"wave",Surface:"mountain",Temperature:"contrast"};
 function companionStandby(status){
   const signal=svg(`<svg width="74" height="68" viewBox="0 0 74 68" stroke="currentColor" fill="none"
     stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
@@ -643,7 +822,7 @@ export function openCompanion(owner,current,metric=true){
   const metrics=defaultTiles.map(()=>h("b",{},"—"));
   const tiles=h("div.ac-metrics",{},metrics.map(value=>h("div",{},h("small"),value)));
   const shortNames={"Cadence / distance":"RPM / "+unit,"Heart / ascent":"HR / "+(metric?"m":"ft"),
-    "Draft saving":"Draft","Next turn":"Turn"};
+    "Draft saving":"Draft","Next turn":"Turn",Temperature:"Temp"};
   const fields=settings.slots.map((name,i)=>{
     const pick=options(tileTypes.map(k=>[k,shortNames[k]||k]));
     for(const opt of pick.options)opt.setAttribute("aria-label",opt.value);
@@ -764,7 +943,9 @@ export function openCompanion(owner,current,metric=true){
     const readings={Power:num(st.pwr)+(st.sim?" W · sim":" W"),Speed:(st.speed*3600/metre).toFixed(1)+" "+unit+"/h",
       Grade:(st.grade>0?"+":"")+st.grade+"%",Time:elapsed(st.seconds),Distance:travelled,Ascent:ascent,
       Cadence:num(st.cad)+" rpm","Heart rate":num(st.hr)+" bpm","Draft saving":"≈"+(st.draftWatts||0)+" W",
-      "Next turn":distance(remaining)};
+      "Next turn":distance(remaining),Gear:st.gear?String(st.gear):"—",Surface:st.grip||"—",
+      Wind:Number.isFinite(st.headwind)?Math.round(Math.abs(st.headwind)*3600/metre)+" "+unit+"/h"+(st.headwind===0?"":st.headwind<0?" tail":" head"):"—",
+      Temperature:Number.isFinite(st.temperature)?(metric?st.temperature+" °C":Math.round(st.temperature*1.8+32)+" °F"):"—"};
     const labels=settings.slots.map(k=>k==="Cadence / distance"?(seen.has("Cadence")||settings.slots.includes("Distance")?"Cadence":"Distance"):
       k==="Heart / ascent"?(seen.has("Heart rate")||settings.slots.includes("Ascent")?"Heart rate":"Ascent"):k);
     labels.forEach((name,i)=>{
@@ -780,7 +961,7 @@ export function openCompanion(owner,current,metric=true){
     });
     climb.textContent=[!labels.includes("Distance")&&travelled,!labels.includes("Ascent")&&ascent+" ↑","Next "+distance(1000)].filter(Boolean).join(" · ");
     if(page==="Ride")profile(chart,data.ahead);
-    if(page==="Climb")slopes.update(data.ahead);
+    if(page==="Climb")slopes.update(data.ahead,data.pacing);
     if(page==="Group")group.update(st.pack);
     wave.hidden=!st.social||page!=="Group";
     paintMap();

@@ -61,6 +61,47 @@ test("Fitness + requires consent, approval, a visible activity and the same owne
   assert.equal((await run(a)).posts.length, 0);
   assert.equal(sql.prepare("SELECT count(*) n FROM fs_messages").get().n, 0);
 });
+test("Astra shows a short virtual path to the owner and shares it only by explicit consent", async () => {
+  const {run,sql,A,B} = await setup();
+  const set = sql.prepare("UPDATE fx_acts SET indoor=1,device=?,sum=? WHERE user_id=? AND id=?");
+  const route = [10,28,90,72], points = [[10,28],[90,72]];
+  const record = (device,astraMap,outline=route) =>
+    set.run(device,JSON.stringify({dist:20,secs:13,route:outline,astraMap}),a,post.activity);
+  const mine = async () => (await run(a,"read",{home:true})).posts[0];
+  const source = async () => (await run(a,"source",{activity:post.activity})).activity;
+  await run(b,"follow",{id:A});
+  await run(a,"approve",{id:B});
+  record("InFlite · Astra",true);
+  assert.deepEqual((await mine()).shape,points);
+  assert.equal((await source()).astraMap,true);
+  assert.equal((await run(b)).posts.length,0);
+
+  // Private GPX and Earth rides can have a local outline but cannot opt into sharing.
+  record("InFlite · Astra",undefined);
+  assert.deepEqual((await mine()).shape,points);
+  assert.equal((await source()).shape,null);
+  await assert.rejects(run(a,"post",post),{status:400});
+  record("Indoor trainer",true);
+  assert.equal((await mine()).shape,null);
+  record("Astra for Mac",true,[10,28,90,172]);
+  assert.equal((await source()).shape,null);
+
+  record("Astra for Mac",true);
+  const {id} = await run(a,"post",{...post,plot:false});
+  const friend = async () => (await run(b,"read",{home:true,source:"following"})).posts[0];
+  assert.equal((await friend()).shape,null);
+  assert.equal((await friend()).astraMap,undefined);
+  await run(a,"post",{...post,id,version:1});
+  const shared = await friend();
+  assert.deepEqual(shared.shape,points);
+  assert.equal(shared.astraMap,true);
+  assert.doesNotMatch(JSON.stringify(shared),/device|coords|recorded|maya-act/);
+  await assert.rejects(run(b,"save",{id,on:true}));
+  assert.equal((await run(b,"saved")).posts.length,0);
+  await run(a,"post",{...post,id,version:2,plot:false});
+  assert.equal((await friend()).shape,null);
+});
+
 test("Friend checks coalesce wake-ups, back off, pause when hidden and stop with the view", async t => {
   const {watchFriends} = await import("../../../fitness/ui.js");
   const win = new EventTarget(), doc = new EventTarget(), view = new AbortController();

@@ -65,7 +65,12 @@ async function open(id,hub,width,theme,astra=false,acts=[]){
     try{
       assert.equal(r.request().headers()["x-inflite-route-owner"],id);
       const payload=r.request().postDataJSON();
-      for(const key of Object.keys(payload))assert(["op","paths","s","edge","dir","speed","session","pick","course","kit","lane","standing","broadcast","scene","room","progress","gesture","style","sensor"].includes(key));
+      for(const key of Object.keys(payload))assert(["op","paths","s","edge","dir","speed","session","pick","course","kit","lane","standing","broadcast","scene","room","progress","gesture","style","sensor","meet","sampleMs"].includes(key));
+      if(payload.sampleMs!=null){
+        assert(["join","move"].includes(payload.op));
+        assert(Number.isInteger(payload.sampleMs)&&payload.sampleMs>=0&&payload.sampleMs<=750);
+      }
+      if(payload.meet!=null)assert(Number.isInteger(payload.meet));
       if(payload.standing!=null)assert.equal(typeof payload.standing,"boolean");
       await r.fulfill({json:await rideWorld(env,id,payload)});
     }catch(e){errors.push(e.message);await r.fulfill({status:400,json:{error:e.message}});}
@@ -90,7 +95,7 @@ async function open(id,hub,width,theme,astra=false,acts=[]){
   const click=name=>dialog.getByRole("button",{name,exact:true}).click();
   const choose=(name,value)=>dialog.getByRole("combobox",{name,exact:true}).selectOption(value);
   await p.locator(hub?".fx-main-nav button":".tabbar button.tab:not(.side-only)").nth(2).click();
-  if(astra)await p.getByRole("button",{name:"Open Astra"}).click();
+  if(astra)await p.getByRole("button",{name:"Open Astra",exact:true}).click();
   else {
   await p.locator(".rr-launch").click().catch(async e=>{console.log(hub,(await p.locator("body").innerText()).slice(-360));throw e});
   await click("Indoor");
@@ -107,7 +112,7 @@ async function open(id,hub,width,theme,astra=false,acts=[]){
 // Read world positions straight from the ride vertex shader. This catches
 // camera-relative wind, inverted bearings and motion in clear, calm weather.
 async function checkWind(p){
-  const {calm,later,east,west,half,error}=await p.evaluate(async root=>{
+  const {calm,later,east,west,half,gust,wrapped,error}=await p.evaluate(async root=>{
     const {makeProgram,vertex}=await import(root+"alpine-light.js");
     const gl=document.createElement("canvas").getContext("webgl2");
     const program=makeProgram(gl,vertex,"#version 300 es\nprecision highp float; out vec4 c; void main(){c=vec4(0.);}");
@@ -116,8 +121,8 @@ async function checkWind(p){
     const loc=k=>gl.getUniformLocation(program,k);
     gl.uniform3f(loc("right"),0,0,1);
     gl.vertexAttrib3f(1,0,1,0);
-    // Canopy, grass tip, grass root and windsock tail, all at the origin.
-    const samples=new Float32Array([0,1,6, 0,1,9, 0,0,9, 1,.19,28]);
+    // Canopy, short blade, root, windsock tail, tall blade and flag (mast, fly).
+    const samples=new Float32Array([0,1,6, .2,1,9, 0,0,9, 1,.19,28, .53,1,9, 0,.5,48, 1,.5,48]);
     gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER,samples,gl.STATIC_DRAW);
     gl.enableVertexAttribArray(3);gl.vertexAttribPointer(3,3,gl.FLOAT,false,0,0);
@@ -125,24 +130,86 @@ async function checkWind(p){
     gl.bindBufferBase(out,0,gl.createBuffer());
     gl.bufferData(out,samples.byteLength,gl.STREAM_READ);
     gl.enable(gl.RASTERIZER_DISCARD);
-    function sample(dx,strength,time){
+    function sample(dx,strength,time,travel=0){
+      gl.uniform2f(loc("windTravel"),travel,0);
       gl.uniform2f(loc("downwind"),dx,0);gl.uniform4f(loc("weather"),0,0,0,strength);
       gl.uniform1f(loc("time"),time);
-      gl.beginTransformFeedback(gl.POINTS);gl.drawArrays(gl.POINTS,0,4);gl.endTransformFeedback();
+      gl.beginTransformFeedback(gl.POINTS);gl.drawArrays(gl.POINTS,0,samples.length/3);gl.endTransformFeedback();
       gl.getBufferSubData(out,0,samples);
       return Array.from(samples);
     }
     const result={calm:sample(1,0,1),later:sample(1,0,2),east:sample(1,1,1),
-      west:sample(-1,1,1),half:sample(1,.5,1),error:gl.getError()};
+      west:sample(-1,1,1),half:sample(1,.5,1),gust:sample(1,1,1,4),
+      wrapped:sample(1,1,1,128*Math.PI),error:gl.getError()};
     gl.getExtension("WEBGL_lose_context")?.loseContext();
     return result;
   },desktop?"/fitness/":"/");
   assert.equal(error,0);
   assert.deepEqual(calm,later);
   assert.deepEqual(calm.slice(0,9),Array(9).fill(0));
-  for(const x of [0,3,9])assert(east[x]>0&&west[x]<0);
+  for(const x of [0,3,9,12,18])assert(east[x]>0&&west[x]<0);
   assert.deepEqual(east.slice(6,9),[0,0,0]);
   assert(calm[10]<half[10]&&half[10]<east[10]&&east[9]>3);
+  assert(east[12]>east[3]&&Math.abs(gust[12]-east[12])>.02,"tall stems flex more as a gust passes");
+  assert.deepEqual(gust.slice(15,18),east.slice(15,18),"the hoist stays on the pole");
+  assert(east[19]>calm[19]+1.2,"the free edge lifts in a strong wind");
+  assert(east.every((n,i)=>Math.abs(n-wrapped[i])<.0001),"no jump at a wind travel wrap");
+}
+
+// Sample the actual fragment shader with fixed aggregate. Only the material,
+// slope, light, moisture and position across the lane vary between pixels.
+async function checkRoadFilm(p){
+  const sample=await p.evaluate(async root=>{
+    const {makeProgram,fragment}=await import(root+"alpine-light.js");
+    const canvas=document.createElement("canvas");
+    canvas.width=canvas.height=1;
+    const gl=canvas.getContext("webgl2",{antialias:false});
+    const program=makeProgram(gl,`#version 300 es
+      precision highp float;
+      out vec3 point,N,tint,localPos;
+      out vec2 uv;
+      flat out int kind;
+      uniform int surface;
+      uniform vec3 road;
+      void main(){
+        kind=surface;uv=vec2(road.x,150.);N=normalize(vec3(0.,1.,road.y));
+        point=localPos=vec3(0.);tint=vec3(1.,0.,80.);
+        gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
+      }`,fragment.slice(0,fragment.lastIndexOf("void main"))+`
+      uniform vec3 road;
+      void main(){
+        float worn=0.;
+        if(kind==5||kind==32)asphalt(vec3(0.,-1.,0.),N,worn);
+        pixel=vec4(roadMoisture(N,road.z,worn),1.);
+      }`);
+    gl.useProgram(program);
+    gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([148,128,128,128]));
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    const loc=k=>gl.getUniformLocation(program,k);
+    const result=[];
+    for(const [surface,x,grade=0,water=1,exposure=1,ice=0] of [
+      [5,1.08],[32,-2.59],[5,3.31],[5,0],[5,1.08,.09],[5,1.08,0,0],[5,1.08,0,1,1,1],
+      [16,1.08],[20,1.08],[29,1.08],[39,1.08],
+      [5,1.08,0,.25],[5,1.08,0,.25,0],[5,3.7,0,.25]
+    ]){
+      gl.uniform1i(loc("surface"),surface);
+      gl.uniform3f(loc("road"),x,grade,exposure);
+      gl.uniform3f(loc("roadFilm"),water,ice,12);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      const pixel=new Uint8Array(4);
+      gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+      result.push([...pixel]);
+    }
+    if(gl.getError())throw Error("Road surface shader failed");
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return result;
+  },desktop?"/fitness/":"/");
+  const pool=sample.map(p=>p[1]),wet=sample.map(p=>p[2]);
+  assert(pool.slice(0,3).every(v=>v>150),"wet wheel ruts and gutters collect water");
+  assert(pool.slice(3).every(v=>v<2),"water drains off the crown, steep roads and permeable surfaces");
+  assert.equal(wet[5],0,"no water film on a dry road");
+  assert(wet[11]<wet[12]&&wet[11]<wet[13],"exposed tyre tracks dry before shade and shoulders");
 }
 
 async function desktopSetup({p,dialog,choose,shot}){
@@ -388,6 +455,14 @@ async function studio(){
   await click("Finish");
   assert.equal(await dialog.locator(".as-speed span").innerText(),peak);
   assert.doesNotMatch(await body.innerText(),/Avg power|Avg heart rate|—/);
+  const path=dialog.getByRole("img",{name:/Route ridden in Astra/});
+  await path.waitFor();
+  assert(await path.evaluate(canvas=>{
+    const data=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+    let painted=0;
+    for(let i=0;i<data.length;i+=4)if(data[i]===97&&data[i+1]===255&&data[i+2]===219)painted++;
+    return painted>120;
+  }),"The short ride needs a visible trail");
   const name=dialog.getByLabel("Ride name");
   await name.fill("Bay spin");
   for(const [width,height] of [[320,568],[390,844],[844,390],[1280,780]]){
@@ -405,6 +480,8 @@ async function studio(){
   await dialog.waitFor({state:"hidden"});
   assert.equal(state.uploads.length,1);
   assert.equal(state.uploads[0].name,"Bay spin");
+  assert.equal(state.uploads[0].sum.astraMap,true);
+  assert(state.uploads[0].sum.route.length>=4&&state.uploads[0].sum.route.length<=96);
   assert.deepEqual(errors,[]);
   console.log("PASS Astra studio, standby, sensor-free review, discard recovery and responsive controls");
 }
@@ -662,10 +739,34 @@ try{
     if(process.env.ALPINE_SHOTS)await a.p.waitForTimeout(350);
     await a.shot("cafes");
     await a.click("Garage");
-    await a.click("Rider setup");await a.choose("Virtual tyre pressure","80");await a.click("Kit & bike");
+    await a.click("Rider setup");
+    await field("Height (cm)").fill("191");
+    await a.choose("Virtual tyre pressure","80");await a.click("Kit & bike");
+    const menu=name=>a.dialog.getByRole("combobox",{name,exact:true});
+    const frame=menu("Bike");
+    assert(await frame.evaluate(el=>el.options[5].disabled&&!el.options[6].disabled),"Aurora remains a summit reward");
+    const stats=a.dialog.locator(".ag-data dd");
+    const drag=stats.nth(2);
+    await a.choose("Bike","1");
+    const aero=parseFloat(await drag.innerText());
+    await a.choose("Bike","6");
+    const endurance=await drag.innerText();
+    assert(parseFloat(endurance)>aero);
+    assert.equal(await stats.nth(1).innerText(),"80 psi");
+    assert.doesNotMatch(await a.dialog.locator(".al-garage").textContent(),/CdA|m²/i);
+    await a.dialog.getByText("Bike fit & paint",{exact:true}).click();
+    await a.choose("Bar width","1");
+    await a.choose("Reach","2");await a.choose("Saddle height","1");
+    assert.equal(await drag.innerText(),endurance);
+    await a.choose("Finish","2");
+    await field("Frame paint").fill("#21aaf5");
     await a.choose("Jersey","2");
     await a.choose("Design","3");
     await a.dialog.getByText("Rider & custom colours").click();
+    await a.click("Match rider setup");
+    assert.equal(await menu("Stature").inputValue(),"2");
+    await a.choose("Hair","2");await a.choose("Hair colour","1");
+    await field("Helmet paint").fill("#491d94");
     await field("Race number").fill("172");
     await a.choose("Face","2");await a.choose("Glasses","1");
     await field("Jersey colour").fill("#22aa66");
@@ -681,8 +782,18 @@ try{
     await a.click("Kit & bike");
     assert.equal(await field("Race number").inputValue(),"172");
     assert.equal(await field("Jersey colour").inputValue(),"#22aa66");
+    assert.equal(await field("Frame paint").inputValue(),"#21aaf5");
+    assert.equal(await field("Helmet paint").inputValue(),"#491d94");
+    assert.equal(await menu("Bar width").inputValue(),"1");
+    assert.equal(await frame.inputValue(),"6");
     assert.equal(await a.dialog.getByRole("combobox",{name:"Jersey",exact:true}).inputValue(),"2");
     if(gpu){
+      const inspect=a.dialog.getByRole("group",{name:"Inspect model"});
+      for(const view of ["Bike","Top","Rider","Full"]){
+        const button=inspect.getByRole("button",{name:view,exact:true});
+        await button.click();
+        assert.equal(await button.getAttribute("aria-pressed"),"true");
+      }
       await field("Rotate rider").fill("152");await a.p.waitForTimeout(460);
       assert(await a.dialog.locator(".ag-display canvas[role=img]").isVisible());
     }
@@ -830,6 +941,69 @@ try{
     assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_astra_here").get().n,0);
     assert.deepEqual(errors,[]);
     console.log("PASS scheduled event, phone and desktop peloton, privacy and cleanup");
+  }else if(process.env.ASTRA_WHEEL){
+    const a=await open(alex,true,1280,"dark",true);
+    // Keep one mutual friend just ahead, one lane to the left. Use the
+    // real presence store so eligibility, prediction and expiry still run.
+    let session,meet;
+    await a.p.route("**/api/fitness/ride-world",async r=>{
+      const {op,edge,dir,s,speed,pick,sampleMs}=r.request().postDataJSON();
+      if(op==="join"||op==="move"){
+        assert.ok(Number.isInteger(sampleMs),"include the age of this physics tick");
+        const friend=await rideWorld(env,maya,{op:session?"move":"join",session,edge,dir,s:s+dir*10,
+          speed:Math.max(2,speed),pick,lane:.4,meet,sampleMs});
+        session=friend.session;
+      }
+      await r.fallback();
+    });
+    await a.choose("Route","lake");
+    await a.choose("Ride with","friends");
+    await a.click("Start ride");
+    await a.click("Race controls");
+    const riders=a.dialog.getByRole("combobox",{name:"Friend ahead"});
+    await riders.waitFor();
+    const option=riders.locator("option").filter({hasText:"Maya Ellis"});
+    await riders.selectOption(await option.getAttribute("value"));
+    const power=a.dialog.locator(".al-power b"),initial=await power.innerText();
+    await a.click("Hold a wheel");
+    const release=a.dialog.getByRole("button",{name:"Release wheel"});
+    await release.waitFor();
+    assert.equal(await release.getAttribute("aria-pressed"),"true");
+    await a.dialog.locator(".aw-wheel small").filter({hasText:/m ahead/}).waitFor();
+    await a.p.waitForRequest(req=>{
+      if(!req.url().endsWith("/api/fitness/ride-world"))return false;
+      const {op,lane}=req.postDataJSON();
+      return op==="move"&&lane<1;
+    });
+    assert.equal(await power.innerText(),initial);
+    for(const [width,height] of [[1280,900],[390,844]]){
+      await a.p.setViewportSize({width,height});
+      assert(await a.dialog.locator(".aw-wheel").evaluate(el=>{
+        const [rider,key,hint]=Array.from(el.children,item=>item.getBoundingClientRect());
+        return key.height>=44&&rider.height>=44&&key.left>=rider.right&&
+          hint.top>=Math.max(key.bottom,rider.bottom)&&el.scrollWidth<=el.clientWidth+1;
+      }),"Keep the rider, release control and gap clear at "+width);
+      await a.shot("hold-wheel-"+width);
+    }
+    await a.click("Move right");
+    const hold=a.dialog.getByRole("button",{name:"Hold a wheel"});
+    await hold.waitFor();
+    assert.equal(await hold.getAttribute("aria-pressed"),"false");
+    const pulse=()=>a.p.waitForRequest(req=>req.url().endsWith("/api/fitness/ride-world")&&req.postDataJSON().op==="move");
+    await a.click("Set regroup");
+    const sent=await pulse();
+    assert.equal(sent.postDataJSON().meet,-3,"Only Cypress Café's public pin travels");
+    await a.click("Cancel regroup");
+    meet=-3;
+    await a.dialog.locator(".aw-meet").getByText(/Maya Ellis .*Cypress Café/).waitFor();
+    await a.click("Join regroup");
+    assert.equal((await pulse()).postDataJSON().meet,undefined,"Never forward a friend's invitation");
+    await a.click("Leave regroup");
+    await a.click("Race controls");
+    await a.click("Pause");
+    await rideWorld(env,maya,{op:"leave",session});
+    assert.deepEqual(errors,[]);
+    console.log("PASS Hold a wheel, unchanged power, steering release and mutual regroup privacy");
   }else if(process.env.ASTRA_WATCH){
     const a=await open(alex,true,1280,"dark",true);
     const {session}=await rideWorld(env,maya,{op:"join",s:712,speed:6,dir:1,edge:16,pick:0,
@@ -928,7 +1102,8 @@ try{
     assert.equal(download.suggestedFilename(),"Astra-ride.png");
     await a.click("Save ride");await a.dialog.waitFor({state:"hidden"});
     await a.p.locator("dialog#sheet[open]").waitFor();await a.p.keyboard.press("Escape");
-    await a.p.getByRole("button",{name:"Open Astra"}).click();
+    await a.p.getByRole("button",{name:"Open Astra ride",exact:true}).waitFor();
+    await a.p.getByRole("button",{name:"Open Astra",exact:true}).click();
     await a.click("Garage");
     assert.equal(await a.dialog.getByRole("combobox",{name:"Jersey",exact:true}).inputValue(),"3");
     assert.equal(await a.dialog.getByLabel("Wheels").inputValue(),"2");
@@ -938,7 +1113,7 @@ try{
     console.log("PASS Astra launch, import, garage, broadcast privacy, spectating, replay and ride card");
   }else if(gpu || desktop) {
     const a=await open(alex,desktop,desktop?1440:process.env.ALPINE_PHONE?390:894,"dark");
-    if(gpu)await checkWind(a.p);
+    if(gpu){await checkWind(a.p);await checkRoadFilm(a.p);}
     if(desktop)await desktopSetup(a);
     if(process.env.ASTRA_ROUTE==="gpx"){
       await a.dialog.getByLabel("GPX course").setInputFiles({name:"Highlands.gpx",mimeType:"application/gpx+xml",buffer:Buffer.from(

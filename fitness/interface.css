@@ -70,6 +70,38 @@
 :is(.fitness-app, .m-fitness) .week-overview dd { font-weight: 660; letter-spacing: -.04em; }
 :is(.fitness-app, .m-fitness) .training-calendar-title { align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 :is(.fitness-app, .m-fitness) .training-calendar-toggle { padding-inline: 16px; }
+/* Leave the whole summary or focused control visible above the floating dock. */
+.m-fitness:not(.ifl-in-pane) .t-today :is(.week-card, button, a, input, summary) {
+  scroll-margin-block-end: calc(var(--ift-h,64px) + var(--ift-gap,10px) + 12px + env(safe-area-inset-bottom,0px));
+}
+:is(.fitness-app, .m-fitness) .t-today { container-type: inline-size; }
+@container (max-width:480px) {
+  .t-today .training-selection .session.rest .training-date { margin-bottom: 8px; }
+  .t-today .training-selection .session.rest :is(.why,.about) { margin-top: 8px; }
+  .t-today .training-selection .session.rest .next-up { margin-top: 12px; padding-block: 10px; }
+  .t-today .t-sec:has(> .week-card) > h3 { margin-block: 14px 8px; }
+  .t-today .card.glass.week-card { padding-block: 14px; }
+  .t-today .week-card .week-overview { padding-block: 0 6px; }
+}
+/* A short rest heading and the date share a row when there is room.
+   Longer titles, readiness rings and narrow screens keep the full width. */
+@container (min-width:340px) and (max-width:480px) {
+  .t-today .training-selection .session.rest:has(> .hero-top > .tx:only-child > h2:only-child) {
+    display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;
+    & > .hero-top {order:-1;flex:1 0 auto;max-width:100%}
+    & > .training-date {margin:0}
+    & > :is(.why,.about) {flex-basis:100%}
+  }
+}
+@container (max-width:330px) {
+  .t-today .training-selection .next-up { gap: 8px; padding-inline: 12px; }
+  .t-today .next-up .mini, .t-today .next-up .mini svg { width: 62px; }
+  .t-today .training-calendar .training-calendar-toggle { gap: 5px; padding-inline: 10px; }
+  .t-today .training-selection .training-metrics { grid-template-columns: 1.3fr 1fr 1fr; }
+  .t-today .training-metrics > div b { font-size: 18px; }
+  .t-today .week-card .week-overview { gap: 6px; }
+  .t-today .week-card .week-overview dd { font-size: 16px; }
+}
 :is(.fitness-app, .m-fitness) .training-calendar .training-date-grid .gday:not(.on) { background: var(--journal-raised); }
 :is(.fitness-app, .m-fitness) .training-calendar .training-date-grid .gday.on {
   background: var(--journal-wash); border-color: var(--journal-accent); color: var(--journal-ink);
@@ -476,13 +508,20 @@
 }
 
 /* Ride computer. The same dialog is mounted above either app's navigation. */
+.rr-entry {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;
+  gap:12px;margin-block-end:12px;
+}
+.rr-entry:has(+ .training-day.two-up) {
+  grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px;margin-block-end:16px;
+}
+:is(.fitness-app,.m-fitness) .rr-entry > button {min-height:56px;min-width:0;}
 :is(.fitness-app,.m-fitness) button.rr-launch {
-  display: flex; width: 100%; min-height: 62px; align-items: center; gap: 10px;
+  display: flex; width: 100%; align-items: center; gap: 10px;
   background: linear-gradient(110deg,var(--journal-wash),var(--journal-paper));
   border: 1px solid var(--journal-rule); border-radius: var(--journal-radius);
   padding: 12px 16px; color: var(--journal-ink); font: inherit; cursor: pointer;
 }
-.rr-entry {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;}
 :is(.fitness-app,.m-fitness) button.rr-astra {
   background:radial-gradient(ellipse at 105% 110%,#4ed6a4,transparent 55%),linear-gradient(120deg,#0c283a,#0e585a);
   color:#f1fffb;border:1px solid #a0f9dc50;display:flex;align-items:center;justify-content:center;
@@ -490,8 +529,13 @@
 }
 .rr-astra svg {color:#99ffdb;}
 .rr-astra:focus-visible {outline:2px solid #ff8851;outline-offset:2px;}
-@media(max-width:650px){.rr-entry .rr-launch small {display:none;}}
-@media(max-width:380px){:is(.fitness-app,.m-fitness) button.rr-astra {padding-inline:11px;}}
+@container (max-width:600px) {.rr-entry .rr-launch small {display:none;}}
+@container (max-width:330px) {
+  :is(.fitness-app,.m-fitness) .rr-entry > button {padding-inline:12px;gap:6px;}
+  .rr-entry .rr-launch > svg:last-child {display:none;}
+  .rr-entry .rr-launch {justify-content:center;}
+  .rr-entry .rr-launch > b {margin-inline-end:0;}
+}
 .rr-launch > svg:first-child { color: light-dark(#ce4215,#ff845d); }
 .rr-launch > b { margin-inline-end: auto; }
 .rr-launch > small { color: var(--journal-soft); font-size: 13px; }
@@ -972,4 +1016,23 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
   .ac-screen button,.ac-screen :is(.ac-setup,.ac-tabs,.ac-connection,.ac-metrics,.ac-profile,.ac-group,.ac-climb,.ac-custom,.ac-feedback,.ac-handshake) {
     -webkit-backdrop-filter:none;backdrop-filter:none
   }
+}
+
+/* Saved Astra rides use the same dark chart surface in both colour schemes. */
+:is(.fitness-app,.m-fitness) .map.fa-astra-map {
+  background:repeating-linear-gradient(25deg,transparent 0 25px,#97dcca0c 25px 26px),linear-gradient(145deg,#284941,#112824);
+  color:#f5fff9;
+}
+.fa-astra-map .fa-route-key {display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 16px 0;font-size:12px}
+.fa-route-key b {font-size:15px;margin-right:auto}
+.fa-route-key span {display:inline-flex;align-items:center;gap:5px}
+.fa-route-key span::before {content:"";width:10px;height:10px;background:#61ffdb;border-radius:50%;border:2px solid #112e43;box-shadow:0 0 0 1px #ffffff40}
+.fa-route-key span:last-child::before {background:conic-gradient(#fff 25%,#102b3f 0 50%,#fff 0 75%,#102b3f 0)}
+.fa-astra-map svg {max-height:300px;filter:drop-shadow(0 1px 1px #121814)}
+:is(.fitness-app,.m-fitness) button.done-map.fa-astra-map {display:block;box-sizing:border-box;width:100%;margin:0 0 16px;border:none;padding:0;height:auto}
+:is(.fitness-app,.m-fitness) button.done-map.fa-astra-map svg {max-height:150px}
+@media (max-height:360px), (max-height:620px) and (orientation:portrait) {
+  .ac-screen .ac-climb:has(.ac-pacing:not([hidden])) > span {display:none}
+  .ac-screen .ac-climb:has(.ac-pacing:not([hidden])) canvas {height:32px}
+  .ac-screen .ac-pacing b {font-size:13px}
 }

@@ -51,11 +51,44 @@ try{
     model.update(kit,style,55);
     await nextFrame();
     const side=sample();
+    // Keep paint, camera and illumination fixed. Each finish must change
+    // the reflected light on the tubes without recolouring the rider.
+    const finish=[];
+    for(const choice of [1,2,0]){
+      model.update(kit,{...style,finish:choice},55);
+      await nextFrame();
+      finish.push(sample());
+    }
+    const satin=change(side,finish[0]),matte=change(finish[0],finish[1]);
+    if(satin<100||matte<100||change(side,finish[2])>0)throw Error("Frame finish did not update deterministically");
     window.studio={model,kit,style};
-    return {painted:back.filter(Boolean).length,bib:change(back,swapped),turned:change(back,side)};
+    return {painted:back.filter(Boolean).length,bib:change(back,swapped),turned:change(back,side),satin,matte};
   });
   assert(camera.painted>5000&&camera.bib>25&&camera.turned>5000,JSON.stringify(camera));
   await shot("studio");
+  for(const angle of [90,270]){
+    const counts=await page.evaluate(async degrees=>{
+      const {model,kit}=window.studio;
+      const gl=document.querySelector("canvas").getContext("webgl2");
+      const pixels=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);
+      const frame=async rim=>{
+        model.update([...kit.slice(0,3),1,1,rim,0,0],{framePaint:"#52e5df"},degrees,"bike");
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        if(gl.getError()!==gl.NO_ERROR)throw Error("Bike GL error");
+        let ink=0,carbon=0;
+        for(let i=0;i<pixels.length;i+=4){
+          if(pixels[i+3]<200)continue;
+          if(pixels[i]>164&&pixels[i+1]<95&&pixels[i+2]>65)ink++;
+          if(pixels[i]<62&&pixels[i+1]<62&&pixels[i+2]<72)carbon++;
+        }
+        return {ink,carbon};
+      };
+      return [await frame(0),await frame(1)];
+    },angle);
+    assert(counts[0].ink>120&&counts[1].carbon>counts[0].carbon+600,JSON.stringify({angle,counts}));
+    await shot("aero-"+angle);
+  }
   await page.evaluate(async()=>{
     const old=document.querySelector("canvas"),canvas=old.cloneNode(false);
     window.studio.model.destroy();old.replaceWith(canvas);
@@ -66,8 +99,8 @@ try{
       throw Error("Expected the 2D fallback without WebGL");
     // Force the WKWebView render path to inspect GL errors directly.
     canvas.transferControlToOffscreen=undefined;
-    const scene=createScene(canvas,null),st={...spawn("free"),s:2505,speed:9,style,outfit:kit,
-      pose:{angle:.54,rpm:85,stand:0,tuck:0,spin:0}};
+    const scene=createScene(canvas,null),st={...spawn("free"),s:2505,speed:9,style,outfit:kit,conditions:{temp:-4},
+      pose:{angle:.54,rpm:85,stand:0,tuck:0,spin:0,breath:Math.PI,load:.76}};
     window.ride={scene,canvas,st};
   });
   const brightness=[];
@@ -87,8 +120,29 @@ try{
     brightness.push(luma);
     await shot(light);
   }
+  // After the rain stops there is no falling water. Freeze the camera,
+  // sun and movement so only the road film can change the image.
+  const road=await page.evaluate(async()=>{
+    const {scene,canvas,st}=window.ride;
+    const gl=canvas.getContext("webgl2");
+    const inspect=async(damp,ice)=>{
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      st.conditions={wet:0,damp,ice,temp:-2};
+      scene.render(st,[],"day",90000,"hoods",16.67,true);
+      const w=Math.floor(canvas.width*.42),h=Math.floor(canvas.height*.2);
+      const data=new Uint8Array(w*h*4);
+      gl.readPixels(Math.floor((canvas.width-w)*.5),0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,data);
+      if(gl.getError()!==gl.NO_ERROR)throw Error("Road GL error");
+      return new Uint32Array(data.buffer);
+    };
+    const dry=await inspect(0,0),damp=await inspect(.92,0),ice=await inspect(.92,.92);
+    const change=(a,b)=>a.reduce((n,p,i)=>n+Number(p!==b[i]),0)/a.length;
+    return {damp:change(dry,damp),ice:change(damp,ice)};
+  });
+  assert(road.damp>.35&&road.ice>.05,JSON.stringify(road));
+  await shot("ice");
   await page.evaluate(()=>window.ride.scene.destroy());
   assert(brightness[1]>5&&brightness[0]>brightness[1]+20,JSON.stringify(brightness));
   assert.deepEqual(errors,[]);
-  console.log("Astra WebGL",camera,"day/night green-channel means",brightness);
+  console.log("Astra WebGL",camera,"day/night green-channel means",brightness,"road response",road);
 }finally{await browser.close();}

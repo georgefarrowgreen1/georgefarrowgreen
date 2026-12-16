@@ -2,7 +2,7 @@
 // are in metres, including the gallery clearance and the marina waterline.
 import {at,portal,cascades,village,crowds,roads,TAU,PI,boardwalk,IMPORTED,wrap,turnBearing,turnAngles} from "./alpine-course.js";
 export {boardwalk};
-import {cover,cafeAt,earthTown,earthCrossing,inWater} from "./alpine-land.js";
+import {cover,cafeAt,earthTown,earthCrossing,inWater,roadLift} from "./alpine-land.js";
 const {sin,cos,abs,floor,hypot,min,max}=Math;
 const UP=[0,1,0],timber=[.429,.287,.171],pale=[.91,.85,.728],metal=[.146,.19,.223];
 export const pointAt=(p,rise,offset)=>[p.x-p.fz*offset,p.y+rise,p.z+p.fx*offset];
@@ -47,6 +47,45 @@ function fence(m,a,b,side){
   m.tube(at(a,-.4),at(a,1.02),.09,.081,[.321,.217,.127],5);
 }
 
+// Galvanised W-beam. Each fold uses exactly the road section endpoints
+// shared by the neighbouring tile. The inner ridge stays outside 4.41 m.
+const zinc=[.56,.603,.618],under=[.295,.327,.35],lip=[.79,.818,.824];
+const folded=[[.402,4.502,under],[.47,4.43,zinc],[.55,4.502,under],
+              [.632,4.43,zinc],[.704,4.502,lip],[.71,4.58]];
+const plain=[[.402,4.46,zinc],[.704,4.46,lip],[.71,4.58]];
+export function guardRail(m,{a,b,i,joint},side,economy){
+  if(joint?.shared)return;
+  const folds=economy?plain:folded,fx=(a.fx+b.fx)*.5,fz=(a.fz+b.fz)*.5;
+  // A GPS kink or doubled-back span can fold a wide offset back onto
+  // the road. Leave the opening clear instead of bridging the corner.
+  if(fx*fx+fz*fz<.945)return;
+  const grade=(a.grade+b.grade)*.5;
+  let left=pointAt(a,folds[0][0],folds[0][1]*side),right=pointAt(b,folds[0][0],folds[0][1]*side);
+  if((right[0]-left[0])*fx+(right[2]-left[2])*fz<.25)return;
+  for(let j=1;j<folds.length;j++){
+    const [h,r]=folds[j],[y,d,c]=folds[j-1],dh=h-y,dr=r-d;
+    const l=pointAt(a,h,r*side),q=pointAt(b,h,r*side);
+    // The top faces catch the sky, while the recesses face the road.
+    const x=side*fz*dh-grade*fx*dr,z=-side*fx*dh-grade*fz*dr;
+    const len=hypot(x,dr,z);
+    m.quad(left,right,q,l,c,[x/len,dr/len,z/len]);
+    left=l;right=q;
+  }
+  // A rolled steel upright has a flange and a web. Two thin plates are
+  // enough to provide both silhouettes behind each four-metre beam.
+  const pt=(u,h,d)=>[a.x+a.fx*u-a.fz*d*side,a.y+h,a.z+a.fz*u+a.fx*d*side];
+  const face=[a.fz*side,0,-a.fx*side],along=[a.fx,0,a.fz];
+  m.quad(pt(-.07,-.56,4.51),pt(.07,-.56,4.51),pt(.07,.707,4.51),pt(-.07,.707,4.51),under,face);
+  m.quad(pt(0,-.56,4.51),pt(0,-.56,4.63),pt(0,.707,4.63),pt(0,.707,4.51),metal,along);
+  if(i%6===0){
+    // An amber retroreflector faces both approaches. Use the gallery's
+    // existing night material, with no lights or additional draw calls.
+    const panel=(u,h,w,top,c,k)=>m.quad(pt(u,h,4.53-w),pt(u,h,4.53+w),
+      pt(u,top,4.53+w),pt(u,top,4.53-w),c,u<0?[-a.fx,0,-a.fz]:along,k);
+    panel(0,.695,.077,.84,metal,0);
+    for(const u of [-.006,.006])panel(u,.747,.057,.821,[.735,.326,.035],23);
+  }
+}
 
 // Open-sided avalanche galleries high on the passes. Narrow skylights
 // alternate with curved stone vaults, with the valley visible on both sides.
@@ -80,17 +119,28 @@ function gallery(m,a,b,i,enclosed){
 
 // Fixed chainage keeps the same post in both directions and in streamed
 // tiles. Put one at exposed crests, bay approaches and the open lakeshore.
-function windsock(m,{edge,a,b},ground,economy){
+const windAnchor=(road,bay)=>bay?595:road.gain>=100?min(road.climb+45,road.length-45):road.length-80;
+function windMarkers(m,{edge,a,b},ground,economy){
   const road=roads[edge],bay=edge===16||edge===21;
   // Start around 45 m ahead of the rider so the sleeve is visible below
   // the ride controls before it passes out of the chase camera's view.
-  const anchor=bay?595:road.gain>=100?min(road.climb+45,road.length-45):road.length-80;
-  const interval=Math.ceil((a.s-anchor)/1000),s=anchor+1000*interval;
+  const anchor=windAnchor(road,bay);
+  const step=Math.ceil((a.s-anchor)/250),s=anchor+250*step;
   if(s>=b.s||s<75||s>road.length-(edge===IMPORTED?40:75))return;
   // Leave the inner shoulder for guard rails, banners and spectators.
-  const offset=(interval%2?1:-1)*(bay?-6.3:6.3);
+  // A low, tapered pennant between kilometre socks on open roads.
+  // Leave cafés, gantries, wooded stretches and summit crowds clear.
+  const streamer=step%4!==0;
+  if(streamer&&(s<190||road.length-s<190||abs(s-road.climb)<125||village(edge,s)
+    ||crowds(edge,s)||cafeAt(edge,s,25)||cover(a.x,a.z,a.y)[0]>.55))return;
+  const offset=((streamer?step:step/4)%2?1:-1)*(bay?-6.3:6.3);
   const [x,,z]=pointAt(a,0,offset);
-  if(ground(x,z).dist<6)return;
+  const g=ground(x,z);
+  if(g.dist<6)return;
+  if(streamer){
+    if(abs(g.y-a.y)<.75&&!inWater(x,z))pennant(m,a,offset,economy,true);
+    return;
+  }
   const top=pointAt(a,5.1,offset);
   m.tube(pointAt(a,-1.45,offset),top,.093,.046,[.71,.75,.77],6);
   m.tube(pointAt(a,.16,offset),pointAt(a,.85,offset),.116,.116,metal,6);
@@ -186,10 +236,15 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
   const dock=boardwalk(edge,a.s);
   const inside=portal(edge,a.s)>0;
   if(inside)gallery(m,a,b,i,edge>IMPORTED);
-  else if(!dock&&!board)windsock(m,seg,ground,economy);
+  else if(!dock&&!board&&!seg.joint?.shared)windMarkers(m,seg,ground,economy);
   if(b.s-a.s<2.45)return;
   if(a.y>1150)return;
   const [wood,field,sand]=cover(a.x,a.z,a.y);
+  if(!economy&&!inside&&!dock&&!board&&a.s>180&&a.s<roads[edge].length-180&&!cafeAt(edge,a.s,25)){
+    const side=i%2===0?1:-1;
+    if(wood>.27&&i%17===1)meadow(grass,a,side,ground,surface,true,i);
+    else if(i%109===2&&sand<.42&&a.y<780)meadow(m,a,side,ground,surface,false,i);
+  }
   const atFork=a.s<184 || roads[edge].length-b.s<184;
   const beach=edge===28||edge===4 || edge===3 && a.s>1800;
   const port=edge===16||edge===21||edge===0 && a.s<880 || edge===1 && a.s>1280 && a.s<1810 || edge===7 && a.s>2310;
@@ -354,12 +409,49 @@ export function tuft(m,x,y,z,h,sand,rng,sparse=false){
     const tx=ox+dx*r*.49,ty=y+r,tz=oz+dz*r*.49;
     m.vertex([ox-w*dz,y-.08,oz+w*dx],UP,hue,0,0,9);
     m.vertex([ox+w*dz,y-.08,oz-w*dx],UP,hue,0,0,9);
-    m.vertex([tx,ty,tz],UP,hue,0,1,9);
+    m.vertex([tx,ty,tz],UP,hue,r,1,9);
     if(flowers && j%3===0){
       const w=sand?.027:.064;
-      m.vertex([tx-w*dz,ty+.033,tz+w*dx],UP,petals,0,1,9);
-      m.vertex([tx+w*dz,ty+.04,tz-w*dx],UP,petals,0,1,9);
-      m.vertex([tx,ty-.063,tz],UP,petals,0,1,9);
+      m.vertex([tx-w*dz,ty+.033,tz+w*dx],UP,petals,r,1,9);
+      m.vertex([tx+w*dz,ty+.04,tz-w*dx],UP,petals,r,1,9);
+      m.vertex([tx,ty-.063,tz],UP,petals,r,1,9);
+    }
+  }
+}
+
+// Alpine scree breaks along common bedding planes. Cut asymmetric plates
+// into the rendered slope, with an inclined cap and a deep buried skirt.
+export function scree(m,shadow,x,y,z,r,angle,surface,rng){
+  const ct=5+floor(rng()*3),phase=rng()*TAU;
+  const ca=cos(angle),sa=sin(angle),aspect=.38+.48*rng();
+  const height=r*(.23+.48*rng()**2),tilt=(.2+rng()*.46)*(rng()<.5?-1:1);
+  const top=.48+.43*rng(),shear=(rng()-.5)*.56;
+  const ring=[],ao=[],tone=.76+.43*rng(),hue=rng();
+  const granite=[(.302+.059*hue)*tone,.341*tone,(.395-.049*hue)*tone];
+  const map=(u,v,h)=>[x+ca*u-sa*v,h,z+sa*u+ca*v];
+  const origin=[x,y+.045,z],centre=map(r*shear,0,y+height);
+  for(let i=0;i<ct;i++){
+    const a=phase+TAU*(i+.34*rng())/ct;
+    const u=r*cos(a)*(.78+.4*rng()),v=r*sin(a)*aspect*(.85+.31*rng());
+    const [px,,pz]=map(u,v,0),floorY=surface(px,pz,y);
+    const rise=height*(1+tilt*u/r+.41*(rng()-.5));
+    const at=top*(.8+.28*rng());
+    ring.push([map(u,v,min(floorY,y)-r*.84),
+      map(u,v,y+rise*(.16+.52*rng())),
+      map(u*at+r*shear,v*at,y+rise)]);
+    const q=map(1.56*u,1.66*v,0);
+    q[1]=surface(q[0],q[2],floorY)+.035;
+    ao.push([q,cos(a),sin(a)]);
+  }
+  for(let i=0;i<ct;i++){
+    const k=(i+1)%ct,[base,edge,cap]=ring[i],[b,e,c]=ring[k];
+    m.quad(base,edge,e,b,granite.map(ch=>ch*.72),null,19);
+    m.quad(edge,cap,c,e,granite,null,19);
+    m.quad(cap,centre,c,c,granite,null,19);
+    // Contact darkening follows the grade even outside the shadow atlas.
+    if(r>.55){
+      shadow.vertex(origin,UP,[.59,0,0],0,0,7);
+      for(const j of [k,i])shadow.vertex(ao[j][0],UP,[.59,0,0],ao[j][1],ao[j][2],7);
     }
   }
 }
@@ -397,22 +489,36 @@ function movingPart(m,kind,phase,make,amount){
   }
 }
 function supporter(m,p,offset,phase,rng){
-  const top=[[1,.38,.09],[.11,.65,.67],[.9,.84,.56],[.52,.42,.95]][floor(4*rng())];
+  const top=[[.98,.246,.042],[.047,.639,.67],[.932,.736,.322],[.414,.316,.773],[.84,.17,.31]][floor(5*rng())];
   const skin=rng()>.64?[.41,.236,.164]:[.86,.6,.43],s=.87+rng()*.18;
-  const pt=(h,x=0)=>pointAt(p,h*s,offset+x);
+  // Feet and shoulders point across the road. Arms swing along the verge
+  // and a little towards the rider without reaching into the riding lane.
+  const side=offset>0?-1:1,ink=[.062,.079,.124],cap=phase%4===0?ivory:ink;
+  const pt=(h,x=0,f=0)=>[p.x+p.fx*x-p.fz*(offset+f*side),p.y+h*s,p.z+p.fz*x+p.fx*(offset+f*side)];
+  const wave=phase%3===0?-1:1;
   for(const d of [-1,1]){
-    m.tube(pt(-.18,.17*d),pt(.84,.086*d),.067,.099,metal,4);
-    m.tube(pt(1.28,.145*d),pt(1.14,.28*d),.076,.062,top,4);
+    const f=.038*d*wave;
+    m.tube(pt(-.14,.155*d,f),pt(.88,.092*d),.061,.099,ink,5);
+    m.tube(pt(.014,.155*d,f-.041),pt(.014,.155*d,f+.18),.076,.06,cap,5);
+    m.tube(pt(1.27,.145*d),pt(1.19,.241*d,.044),.086,.067,top,4);
   }
-  m.tube(pt(.78),pt(1.34),.155,.211,top,6);
-  m.ball(pt(1.53),[.117,.151,.123],skin,5);
-  m.ball(pt(1.61),[.13,.094,.142],metal,5);
-  const side=offset>0?-1:1;
-  m.tube(pt(1.14,-.28*side),pt(.88,-.26*side),.055,.04,skin,4);
-  movingPart(m,21,phase,()=>{
-    m.tube(pt(1.14,.28*side),pt(1.76,.43*side),.063,.042,skin,4);
-    m.ball(pt(1.79,.43*side),[.066,.083,.058],skin,4);
-  },y=>max(0,(y-p.y-1.14*s)*1.6));
+  m.tube(pt(.79),pt(1.34,0,.032),.168,.223,top,7);
+  m.tube(pt(1.29,0,.025),pt(1.48,0,.065),.088,.08,skin,4);
+  m.ball(pt(1.523,0,.071),[.117,.151,.123],skin,5);
+  m.ball(pt(1.613,0,.056),[.13,.094,.142],cap,5);
+  m.tube(pt(1.576,0,.139),pt(1.576,0,.242),.049,.029,cap,4);
+  for(const d of [-1,1]){
+    if(d===wave||abs(phase)%7===0){
+      movingPart(m,21,phase+d*.47,()=>{
+        m.tube(pt(1.19,.241*d,.044),pt(1.469,.426*d,.068),.068,.051,top,4);
+        m.tube(pt(1.469,.426*d,.068),pt(1.784,.462*d,.14),.053,.037,skin,4);
+        m.ball(pt(1.834,.466*d,.14),[.062,.086,.056],skin,4);
+      },y=>max(0,(y-p.y-1.19*s)*1.55));
+    }else{
+      m.tube(pt(1.19,.241*d,.044),pt(1.016,.265*d,.056),.063,.048,top,4);
+      m.tube(pt(1.016,.265*d,.056),pt(1.178,.103*d,.25),.049,.037,skin,4);
+    }
+  }
 }
 function grazing(m,p,d,rng){
   const wool=[.92,.89,.79],foot=[.19,.154,.13],pt=(h,w=0,x=0)=>pointAt({x:p.x+x*p.fx,y:p.y,z:p.z+x*p.fz},h,d+w);
@@ -438,6 +544,37 @@ function tower(m,a,d,height,width,base,glass){
   }
   m.quad(...roof,metal,UP);
 }
+// Off the bike, leaning on the café rail in a club jersey. The helmet
+// has a retention strap and vents, and the rider has a bidon in hand.
+function terraceRider(m,pt,shirt,economy){
+  const shorts=[.054,.103,.157],skin=[.71,.43,.284],silver=[.93,.967,.974];
+  for(const d of [-1,1]){
+    const x=d*.125,hip=pt(x,.857),knee=pt(x*1.17,.472,-.084),ankle=pt(x*1.24,.104,.021*d);
+    m.tube(hip,knee,.093,.068,shorts,5);
+    m.tube(knee,ankle,.067,.037,skin,5);
+    m.tube(ankle,pt(x*1.22,.241,.014*d),.043,.062,silver,5);
+    m.ball(pt(x*1.24,.061,-.052),[.12,.059,.12],silver,5);
+    const shoulder=pt(.15*d,1.296,-.106),elbow=pt(.245*d,1.018);
+    m.tube(shoulder,elbow,.073,.055,shirt,5);
+    const hand=d===1?pt(.17,1.216,-.282):pt(-.101,.86,-.239);
+    m.tube(elbow,hand,.049,.04,skin,5);
+    m.ball(hand,[.05,.055,.065],shorts,4);
+  }
+  m.tube(pt(0,.765),pt(0,.97),.161,.149,shorts,7);
+  m.tube(pt(0,.94),pt(0,1.35,-.116),.157,.194,shirt,7);
+  m.tube(pt(0,1.16,-.059),pt(0,1.21,-.079),.19,.192,silver,7);
+  m.tube(pt(0,1.29,-.111),pt(0,1.482,-.181),.082,.081,skin,5);
+  m.ball(pt(0,1.536,-.185),[.13,.155,.13],skin,6);
+  m.ball(pt(0,1.568,-.233),[.121,.044,.119],navy,5);
+  m.ball(pt(0,1.636,-.176),[.15,.106,.154],silver,7);
+  if(!economy)for(const d of [-1,1]){
+    m.tube(pt(d*.131,1.61,-.177),pt(d*.044,1.405,-.229),.014,.012,shorts,3);
+    m.tube(pt(d*.051,1.706,-.083),pt(d*.051,1.703,-.266),.025,.023,shorts,3);
+  }
+  m.tube(pt(.164,1.137,-.321),pt(.164,1.323,-.321),.048,.046,silver,6);
+  m.tube(pt(.164,1.323,-.321),pt(.164,1.361,-.321),.047,.016,shirt,6);
+}
+
 // The same stop is reachable from either direction. Its terrace is level,
 // even at the summit, with a retaining wall cut into the uphill verge.
 function coffeeHouse(m,stop,economy,rng){
@@ -508,7 +645,8 @@ function coffeeHouse(m,stop,economy,rng){
     const rim=a=>end(3.48+cos(a)*1.4,2.13,6.42+sin(a)*1.4);
     for(let j=0;j<10;j++)m.quad(rim(j*TAU/10),rim((j+1)*TAU/10),end(3.48,2.64,6.42),end(3.48,2.64,6.42),j%2?pale:accent,UP);
     const [x,y,z]=end(2.57,.12,5.9);
-    supporter(m,{...p,x,y,z},0,d*3,rng);
+    if(d>0)supporter(m,{...p,x,y,z},0,d*3,rng);
+    else terraceRider(m,(x,h,w=0)=>end(2.53+x,h,5.83+w),accent,economy);
   }
   if(!economy){
     // Road bike resting against the rack at the centre of the terrace.
@@ -528,9 +666,282 @@ function coffeeHouse(m,stop,economy,rng){
   }
 }
 
+// Index features once per road object. Rotating through imported courses
+// replaces road 24 entirely, so its shelf of signs expires with the geometry.
+const passCache=new WeakMap();
+export function passFeatures(road){
+  if(passCache.has(road))return passCache.get(road);
+  const {points,source,length,climb,id:edge}=road;
+  const turns=[],sites=new Map(),pack={turns,sites};
+  passCache.set(road,pack);
+  if(road.gain<100||edge===IMPORTED&&!source?.key)return pack;
+  const place=(site)=>{
+    // A gallery can cover the usual 46 m sight line. Warn before
+    // entering it. A kilometre board, however, must never be moved.
+    if(site.type==="bend"){
+      let n=0;
+      while(portal(edge,site.s)&&n++<52)site.s-=site.dir*10;
+    }
+    const {s}=site;
+    if(s<8||s>=length||portal(edge,s)||cafeAt(edge,s,26))return;
+    let lo=0,hi=points.length-1;
+    while(hi-lo>1){
+      const i=(lo+hi)>>1;
+      if(points[i].s<=s)lo=i;else hi=i;
+    }
+    if(!sites.has(hi))sites.set(hi,[]);
+    sites.get(hi).push(site);
+  };
+  // A hairpin's apex is where the recorded tangent turns fastest. Later
+  // summit courses space bends unevenly, by up to hundreds of metres.
+  for(let i=1;i<points.length-1;i++){
+    const p=points[i],k=abs(p.bend);
+    if(k<abs(points[i-1].bend)||k<=abs(points[i+1].bend))continue;
+    if(source?.turns){turns.push(p);continue;}
+    if(k<.005||p.s<290||p.s>length-290)continue;
+    const a=at({edge,s:p.s-140,dir:1}),b=at({edge,s:p.s+140,dir:1});
+    if(a.fx*b.fx+a.fz*b.fz>-.11)continue;
+    if(turns.length&&p.s-turns.at(-1).s<155){
+      if(k>abs(turns.at(-1).bend))turns[turns.length-1]=p;
+    }else turns.push(p);
+  }
+  if(source?.turns){
+    turns.sort((a,b)=>abs(b.bend)-abs(a.bend));
+    turns.splice(source.turns);
+    turns.sort((a,b)=>a.s-b.s);
+  }
+  for(const dir of [1,-1]){
+    for(const [i,p] of turns.entries()){
+      const s=p.s-46*dir;
+      // The sign is on the outside of the curve. Its chevron points
+      // along the actual approach, including for descending riders.
+      place({type:"bend",s,dir,side:-Math.sign(p.bend)*dir,number:dir>0?i+1:turns.length-i});
+    }
+    for(let km=1;;km++){
+      const s=climb-km*1000*dir;
+      if(s<175||s>length-175)break;
+      const start=at({edge,s,dir}),end=at({edge,s:s+dir*1000,dir});
+      const grade=Math.round((end.y-start.y)/10);
+      place({type:"stone",s,dir,km,grade});
+    }
+    if(dir>0||length>climb+100){
+      place({type:"pass",s:climb-10*dir,dir,height:Math.round(road.peak)});
+      place({type:"paint",s:climb-91*dir,dir});
+      place({type:"paint",s:climb-36*dir,dir});
+    }
+  }
+  if(road.peak>950){
+    place({type:"refuge",s:climb-385,dir:1});
+    place({type:"glider",s:climb-72,dir:1});
+  }
+  return pack;
+}
+export function summitBend(road,s,dir){
+  const {turns}=passFeatures(road);
+  if(dir===1){
+    const index=turns.findIndex(p=>p.s>=s);
+    return index<0?turns.length:index+1;
+  }
+  for(let i=turns.length-1;i>=0;i--)if(turns[i].s<=s)return turns.length-i;
+  return turns.length;
+}
+
+// Flat lettering, in sign-local metres. Using strips keeps the text
+// sharp at any resolution without allocating a texture per marker.
+const segments=[[0,1,1,1],[1,1,1,.5],[1,.5,1,0],[0,0,1,0],[0,.5,0,0],[0,1,0,.5],[0,.5,1,.5]];
+const glyphs={
+  A:[[0,0,.5,1],[.5,1,1,0],[.18,.4,.82,.4]],L:[[0,1,0,0],[0,0,1,0]],
+  E:[segments[0],segments[3],segments[6],[0,1,0,0]],Z:[segments[0],segments[3],[0,0,1,1]],
+  m:[[0,0,0,.72],[0,.72,1,.72],[.5,.72,.5,0],[1,.72,1,0]],
+  k:[[0,0,0,1],[0,.3,1,.78],[.33,.46,1,0]],"-":[segments[6]],
+  "%":[[0,0,1,1],[.12,.78,.12,.91],[.88,.09,.88,.22]]
+};
+for(const [digit,mask] of [63,6,91,79,102,109,125,7,127,111].entries())
+  glyphs[digit]=segments.filter((_,i)=>mask&(1<<i));
+glyphs[1]=[[.14,.77,.55,1],[.55,1,.55,0],[.13,0,.93,0]];
+function lettering(m,text,v,y,height,width,col,n){
+  const cell=width/text.length;
+  for(let j=0;j<text.length;j++){
+    for(const [x0,y0,x1,y1] of glyphs[text[j]]){
+      const x=(j+.16+x0*.68)*cell-width*.5,b=y+y0*height;
+      const dx=(x1-x0)*cell*.68,dy=(y1-y0)*height;
+      const w=min(cell*.068,height*.062)/hypot(dx,dy);
+      const pt=(t,d)=>v(x+dx*t+dy*w*d,b+dy*t-dx*w*d);
+      m.quad(pt(-w,-1),pt(-w,1),pt(1+w,1),pt(1+w,-1),col,n);
+    }
+  }
+}
+const lime=[.88,.99,.76],ivory=[1,.978,.89],navy=[.01,.079,.123],marigold=[1,.532,.044];
+// Direction, phase and range are attached to each section of cloth.
+// The hoist remains fixed to the pole in still and gusty conditions.
+function pennant(m,p,d,economy,streamer=false){
+  const pole=pointAt(p,streamer?3.24:4.14,d),steps=economy?4:8;
+  m.tube(pointAt(p,-.91,d),pole,.052,.038,metal,5);
+  for(let i=0;i<steps;i++)for(let row=0;row<3;row++){
+    const col=row===1?ivory:d<0?[.99,.274,.064]:[.063,.656,.597];
+    for(const [u,h] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]){
+      const t=(u+i)/steps,v=(h+row)/3;
+      const cloth=streamer&&i===steps-1?marigold:col;
+      m.vertex(pole,UP,cloth,t,streamer?.5+(v-.5)*(.82-.58*t):v,48);
+    }
+  }
+}
+
+// Summit routes reverse here. Extend the tarmac into a shallow lay-by
+// with a finish stripe and a view over the barrier, instead of ending
+// the asphalt abruptly in the snow. No virtual kilometres are added.
+function lookout(m,road){
+  const p=road.points.at(-1),lift=roadLift(road.id);
+  const pt=(x,h,f)=>[p.x-p.fz*x+p.fx*f,p.y+lift+h,p.z+p.fx*x+p.fz*f];
+  const edge=(i,h)=>pt(4.5*cos(PI*i/16),h,5.82*sin(PI*i/16));
+  for(let i=0;i<16;i++){
+    for(const pos of [pt(0,0,0),edge(i,0),edge(i+1,0)])m.vertex(pos,UP,[1,0,0],0,0,39);
+    m.quad(edge(i,0),edge(i+1,0),edge(i+1,-1),edge(i,-1),metal);
+    m.quad(edge(i,.41),edge(i+1,.41),edge(i+1,.67),edge(i,.67),[.48,.51,.53],UP);
+    m.tube(edge(i,.67),edge(i+1,.67),.041,.041,pale,4);
+    if(i%2===0)m.tube(edge(i,-.27),edge(i,.67),.086,.074,metal,5);
+  }
+  const paint=(i,j)=>{
+    const r=at({edge:road.id,s:road.length-1.8+j*.41,dir:1});
+    return pointAt(r,lift+.012,(i-8)*.41);
+  };
+  for(let i=0;i<16;i++)for(let j=0;j<2;j++)
+    m.quad(paint(i,j),paint(i+1,j),paint(i+1,j+1),paint(i,j+1),(i+j)%2?ivory:navy,UP);
+  for(const d of [-1,1])pennant(m,{...p,x:p.x+p.fx*1.7,z:p.z+p.fz*1.7},d*4.28,true);
+}
+
+function ascentDetail(m,road,site,ground,economy){
+  const {type,s,dir}=site,edge=road.id,p=at({edge,s,dir});
+  if(type==="paint"){
+    if(abs(p.bend)>.009||road.id===27)return;
+    const paint=(x,y)=>{
+      const r=at({edge,s:s+y*dir,dir});
+      return pointAt(r,roadLift(edge)+.014,x+1.94);
+    };
+    lettering(m,"ALLEZ",paint,0,2.48,2.77,ivory,UP);
+    return;
+  }
+  if(type==="glider"){
+    if(!economy)sailplane(m,p);
+    return;
+  }
+  if(type==="refuge"){
+    refuge(m,p,ground,economy);
+    return;
+  }
+  const pass=type==="pass",turn=type==="bend",side=site.side||1;
+  const offset=side*(pass?6.8:6.25),n=[-p.fx,0,-p.fz];
+  const pt=(x,h,d=0)=>[p.x-p.fz*(offset+x)+d*p.fx,p.y+h,p.z+p.fx*(offset+x)+d*p.fz];
+  const [x,,z]=pt(0,0),g=ground(x,z);
+  if(g.dist<abs(offset)-.25||abs(g.y-p.y)>.75||inWater(x,z))return;
+  const w=pass?1.29:.765,base=pass?1.11:.95,top=pass?2.86:2.66;
+  const bar=(low,high,col,d)=>m.quad(pt(-w,low,d),pt(w,low,d),pt(w,high,d),pt(-w,high,d),col,n);
+  for(const x of pass?[-.94,.94]:[0])m.tube(pt(x,-1.1,.085),pt(x,top-.1,.085),.072,.054,metal,5);
+  bar(base,top,metal,.07);
+  for(const sign of [-1,1])m.quad(pt(sign*w,base),pt(sign*w,top),pt(sign*w,top,.07),pt(sign*w,base,.07),metal);
+  bar(base,top,turn?navy:ivory,0);
+  const text=(x,y)=>pt(x,y,-.018);
+  if(turn){
+    lettering(m,String(site.number).padStart(2,"0"),text,1.18,.6,.99,ivory,n);
+    for(const k of [-1,0,1])for(const y of [-.265,.265]){
+      const x=k*.413*side;
+      m.quad(text(x+.164*side,2.22+y),text(x-.045*side,2.22),text(x-.214*side,2.22),text(x,2.22+y),marigold,n);
+    }
+  }else if(pass){
+    bar(1.95,top,navy,-.008);
+    const peak=(x,w,y,c)=>m.quad(text(x-w,2.06),text(x+w,2.06),text(x+.01,y),text(x,y),c,n);
+    peak(.35,.52,2.59,lime);peak(-.2,.66,2.772,ivory);
+    lettering(m,site.height+"m",text,1.29,.52,2.12,navy,n);
+  }else{
+    bar(1.82,top,marigold,-.009);
+    lettering(m,site.km+"km",text,1.99,.514,1.31,navy,n);
+    lettering(m,site.grade+"%",text,1.15,.48,1.21,navy,n);
+  }
+}
+
+// A distant sailplane circles the thermal above the pass. The packed
+// anchor is shared by the fuselage, wings and tail even at a tile edge.
+function sailplane(m,p){
+  const v=(w,y,d)=>[p.x+w,p.y+88+y,p.z+d];
+  const first=m.data.length;
+  m.tube(v(0,0,-3.9),v(0,0,1.33),.114,.463,ivory,6);
+  m.tube(v(0,0,1.33),v(0,0,2.61),.463,.025,ivory,6);
+  m.ball(v(0,.379,1.13),[.4,.39,.88],navy,6);
+  for(const d of [-1,1]){
+    m.quad(v(0,.13,-.61),v(8.3*d,.76,-1.32),v(8.3*d,.76,-.842),v(0,.13,.69),ivory,UP);
+    m.quad(v(8.3*d,.76,-1.32),v(9*d,1.08,-1.45),v(9*d,1.08,-1.07),v(8.3*d,.76,-.842),marigold,UP);
+    m.quad(v(0,1.52,-4.22),v(1.84*d,1.52,-4.42),v(1.84*d,1.52,-4),v(0,1.52,-3.44),ivory,UP);
+  }
+  m.quad(v(0,0,-3.98),v(0,1.54,-4.11),v(0,1.54,-3.6),v(0,0,-2.89),marigold,[1,0,0]);
+  for(let k=first;k<m.data.length;k+=12){
+    m.data[k+9]=p.x;m.data[k+10]=p.z;m.data[k+11]=50;
+  }
+}
+
+// Warm timber walls on a stone plinth, a deep pitch to shed snow and
+// shutters facing the road. Test all four corners against adjacent hairpins.
+function refuge(m,p,ground,economy){
+  for(const side of [-1,1]){
+    const v=(f,y,d=0)=>[p.x+p.fx*f-p.fz*side*(d+14),p.y+y,p.z+p.fz*f+p.fx*side*(d+14)];
+    const clear=[-6,6].every(f=>[-4,4].every(d=>{
+      const [x,,z]=v(f,0,d),g=ground(x,z);
+      return g.dist>8&&abs(g.y-p.y)<4&&!inWater(x,z);
+    }));
+    if(!clear)continue;
+    const wall=[.45,.226,.111],stone=[.52,.48,.405],slate=[.119,.164,.188];
+    for(const h of [-1,1]){
+      const rect=(x,y,w,t,d,c,k=0)=>m.quad(v(x,y,h*d),v(x+w,y,h*d),v(x+w,y+t,h*d),v(x,y+t,h*d),c,[-h*p.fz*side,0,h*p.fx*side],k);
+      rect(-6,-5,12,6,4,stone,19);rect(-6,1,12,4.1,4,wall,11);
+      const sign=h*6;
+      m.quad(v(sign,-5,-4),v(sign,-5,4),v(sign,5.1,4),v(sign,5.1,-4),wall,null,11);
+      m.quad(v(sign,5,-4),v(sign,5,4),v(sign,8.2),v(sign,8.2),timber,null,11);
+      m.quad(v(-6.92,4.5,5*h),v(-6.92,8.3),v(6.92,8.3),v(6.92,4.5,5*h),p.y>2050?ivory:slate,[-h*side*p.fz*.61,.8,h*side*p.fx*.61]);
+      rect(-.94,.4,1.88,3.41,4.12,slate);
+      for(const x of [-4.91,-2.87,1.51,3.55]){
+        rect(x-.12,1.86,1.6,1.92,4.09,pale);
+        rect(x,2,1.36,1.64,4.13,navy,12);
+        rect(x+.64,2,.08,1.64,4.17,ivory);
+        if(!economy)for(const u of [-.36,1.44])rect(x+u,1.89,.29,1.87,4.11,[.04,.265,.224]);
+      }
+    }
+    m.tube(v(3.65,4,-1),v(3.65,9.16,-1),.59,.59,stone,5);
+    m.tube(v(3.65,9.16,-1),v(3.65,9.45,-1),.71,.71,metal,5);
+    return;
+  }
+}
+
+// Tiny flocks lift off the shoulder when a rider approaches. The handful of
+// vertices per bird share an anchor so there is no per-frame mesh rebuild.
+function meadow(m,a,side,ground,surface,forest,i){
+  const [x,,z]=pointAt(a,0,6.82*side),g=ground(x,z);
+  if(g.dist<6.64||abs(g.y-a.y)>.62||inWater(x,z))return;
+  if(forest){
+    for(let k=0;k<11;k++){
+      const t=sin(k*4.62+i),u=cos(k*7.91+i);
+      const anchor=[x+t*3.2,g.y+.09,z+u*2.24],color=k%3?[.94,.45,.09]:[.724,.732,.203];
+      for(const [w,b] of [[0,-1],[-.58,0],[0,1],[0,-1],[0,1],[.54,.24]])
+        m.vertex(anchor,[t,u,k/11],color,w,b,51);
+    }
+  }else{
+    for(let j=0;j<4;j++){
+      const f=(j-1.5)*.83,d=side*(6.28+.38*sin(i+j));
+      const X=a.x+a.fx*f-a.fz*d,Z=a.z+a.fz*f+a.fx*d;
+      const anchor=[X,surface(X,Z,g.y)+.135,Z],away=[-a.fz*side,j*.877,a.fx*side];
+      for(const sign of [-1,1]){
+        for(const [w,b] of [[0,-.148],[0,.188],[.118,-.036],[0,.092],[.322,-.066],[.098,-.042]])
+          m.vertex(anchor,away,j===2?timber:metal,w*sign,b,49);
+      }
+    }
+  }
+}
+
 export function landmarks(m,{edge,a,b,i,joint},ground,rng,economy){
   const road=roads[edge],bay=edge===16||edge===21;
   const sign=approach(road,a,b);
+  if(!joint?.shared&&road.gain>=100&&!earthCrossing(road,a)){
+    const placements=passFeatures(road).sites.get(i);
+    if(placements)for(const site of placements)ascentDetail(m,road,site,ground,economy);
+  }
   if(sign)directionBoard(m,sign,ground);
   const stop=cafeAt(edge,a.s,24);
   if(stop){
@@ -541,11 +952,12 @@ export function landmarks(m,{edge,a,b,i,joint},ground,rng,economy){
   if(joint?.shared||earthCrossing(road,a))return;
   const station=bay&&a.s>630&&a.s<900;
   const special=!!road.source?.key;
+  if(special&&b===road.points.at(-1))lookout(m,road);
   const zone=road.source?.key;
   // Jointed limestone spires, glacier séracs and stepped sandstone buttes.
   const limestone=(edge===23||zone==="summit5")&&a.y>550,ice=(edge===22||edge===30||zone==="summit7")&&a.y>1040;
   const desert=edge===20||zone==="summit8";
-  if((limestone||ice||desert)&&i%(economy?32:19)===1){
+  if((limestone||ice||desert)&&i%(economy?32:19)===1&&abs(a.s-road.climb+385)>29){
     const side=i%2?-1:1;
     const d=side*(ice?15+rng()*15:39+rng()*35);
     const [x,,z]=pointAt(a,0,d),g=ground(x,z);
@@ -583,37 +995,29 @@ export function landmarks(m,{edge,a,b,i,joint},ground,rng,economy){
   if(special||edge>=17&&edge<IMPORTED&&!bay||edge===30){
     if(crosses(155)||crosses(road.climb-240)||crosses(road.climb-1870))crossing(m,a,true);
   }
-  if(special){
-    const turn=Math.floor(a.s*road.source.turns/road.length+.5);
-    const corner=(turn+.5)*road.length/road.source.turns-26;
-    if(crosses(corner)){
-      // Chevron tips point into the bend. The marker on the outside
-      // shoulder carries a two-digit number on the approach face.
-      const side=turn%2?-1:1;
-      const post=(x,y,t=0)=>[a.x-a.fz*(side*5.1+x)+a.fx*(t-10),a.y+y,a.z+a.fx*(side*5.1+x)+a.fz*(t-10)];
-      m.tube(post(0,-2.2),post(0,1.4),.052,.052,metal,5);
-      m.quad(post(-.55,.75),post(.55,.75),post(.55,1.72),post(-.55,1.72),[.02,.12,.16],[-a.fx,0,-a.fz]);
-      const segments=[[0,2,1,2],[1,2,1,1],[1,1,1,0],[0,0,1,0],[0,1,0,0],[0,2,0,1],[0,1,1,1]];
-      for(const [digit,num] of Array.from(String(turn+1).padStart(2,"0")).entries()){
-        const mark=(x,y)=>post(-.36+digit*.43+x*.29,.95+y*.28,-.045);
-        const mask=[63,6,91,79,102,109,125,7,127,111][num];
-        for(const [k,[x,y,u,v]] of segments.entries())if(mask&(1<<k))m.tube(mark(x,y),mark(u,v),.033,.033,[.92,.99,.92],5);
-      }
-      for(let k=0;k<3;k++){
-        const at=(x,y)=>[a.x-a.fz*side*(5.1+k*1.54+x),a.y+y,a.z+a.fx*side*(5.1+k*1.54+x)];
-        m.tube(at(0,-.7),at(0,1.84),.058,.058,metal,4);
-        m.quad(at(-.65,.83),at(.65,.83),at(.65,1.94),at(-.65,1.94),[.98,.72,.1],UP);
-        for(const dy of [-.44,.44])m.tube(at(.25,1.4+dy),at(-.23,1.4),.147,.147,metal,4);
-      }
+  // Put the poles on the outer shoulder, leaving room for the crowd.
+  const summit=road.gain>150&&abs(a.s-road.climb)<118;
+  if((summit||bay&&station)&&i%(economy?9:5)===2&&!stop&&!portal(edge,a.s)
+    &&abs(a.s-road.climb)>17&&abs(a.s-windAnchor(road,bay))>10){
+    for(const side of [-1,1]){
+      if(station&&side===1)continue;
+      const d=side*6.42,[x,,z]=pointAt(a,0,d),g=ground(x,z);
+      if(!approach(road,a,b,7)&&g.dist>6.1&&abs(g.y-a.y)<.75)pennant(m,a,d,economy);
     }
   }
   const fan=crowds(edge,a.s);
   if(fan&&i%(economy?3:2)===0){
     const board=approach(road,a,b,4);
     for(const side of [-1,1]){
-      if(board?.dir===side)continue;
+      if(board?.dir===side||summit&&abs(a.s-road.climb)<24&&(side===1||!special))continue;
       const offset=side*5.11,[x,,z]=pointAt(a,0,offset);
-      if(ground(x,z).dist>4.76)supporter(m,a,offset,i+side,rng);
+      if(ground(x,z).dist>4.76){
+        supporter(m,a,offset,i+side,rng);
+        if(summit&&!economy&&i%4===0){
+          const friend=at({edge,s:a.s+1.49,dir:1});
+          supporter(m,friend,offset+side*.21,i*3,rng);
+        }
+      }
     }
   }
   if(bay){
@@ -700,6 +1104,19 @@ function crossing(m,a,lift){
     box(-125,125,8.7,9.6,1.92,pier);
     for(let i=-7;i<=7;i++)if(i)m.tube(pt(i*16,-32),pt(i*16,9),1.22,.85,pier,8);
     for(const d of [-1,1])m.tube(pt(-125,9.8,d*.74),pt(125,9.8,d*.74),.115,.115,metal,4);
+    // Both train ends are inside a covered portal when the shared
+    // clock wraps, avoiding a carriage materialising over the valley.
+    for(const d of [-1,1]){
+      const lo=d>0?99:-157,hi=d>0?157:-99;
+      box(lo,hi,8.67,9.59,2.13,pier);
+      box(lo,hi,14.71,15.16,2.34,pier);
+      for(const side of [-1,1]){
+        const w=2.04*side;
+        m.quad(pt(lo,9.59,w),pt(hi,9.59,w),pt(hi,14.74,w),pt(lo,14.74,w),pier);
+        m.tube(pt(lo,14.67,w),pt(hi,14.67,w),.096,.096,metal,4);
+      }
+      m.tube(pt(152*d,-31),pt(152*d,9),1.22,.85,pier,7);
+    }
     movingPart(m,26,-a.fz,()=>{
       for(let i=-1;i<=1;i++){
         const l=i*14;
@@ -707,6 +1124,19 @@ function crossing(m,a,lift){
         box(l-6.83,l+6.83,10.5,11.55,1.49,red);
         box(l-6.71,l+6.71,11.55,12.74,1.44,glass);
         box(l-6.77,l+6.77,12.74,13.02,1.48,pale);
+        for(const d of [-1,1]){
+          const w=1.51*d;
+          m.quad(pt(l-6.7,11.11,w),pt(l+6.7,11.11,w),pt(l+6.7,11.34,w),pt(l-6.7,11.34,w),ivory);
+          for(const x of [-5.35,5.35]){
+            m.quad(pt(l+x-.45,10.45,w),pt(l+x+.45,10.45,w),pt(l+x+.45,12.69,w),pt(l+x-.45,12.69,w),navy);
+            m.tube(pt(l+x,10.13,w*.68),pt(l+x,10.13,w*.91),.29,.29,navy,6);
+          }
+        }
+        if(i===0){
+          box(-2.4,2.4,13,13.42,1.08,metal);
+          m.tube(pt(-1,13.42),pt(.41,14.2),.053,.053,red,4);
+          m.tube(pt(.41,14.2),pt(-.39,14.36),.053,.053,metal,4);
+        }
         for(let k=-6;k<7;k+=2)for(const d of [-1,1])
           m.tube(pt(l+k,11.52,1.46*d),pt(l+k,12.8,1.46*d),.066,.066,pale,4);
       }

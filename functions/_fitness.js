@@ -161,6 +161,8 @@ export function cleanAct(m) {
   if (obj(m.sum?.curve)) { sum.curve = {}; for (const [k, v] of Object.entries(m.sum.curve).slice(0, 20)) if (/^\d{1,5}$/.test(k) && num(v, 0, 5000) != null) sum.curve[k] = Math.round(v); }
   for (const z of ["zones", "hrZones"]) if (Array.isArray(m.sum?.[z]) && m.sum[z].length <= 7) sum[z] = m.sum[z].map((v) => Math.round(num(v, 0, 1e6) ?? 0));
   const route = cleanRoute(m.sum?.route); if (route) sum.route = route;
+  if (route && m.indoor === true && m.sport === "ride" && m.sum.astraMap === true &&
+      (m.device === "InFlite · Astra" || m.device === "Astra for Mac")) sum.astraMap = true;
   return { id: m.id, start, sport: SPORTS.includes(m.sport) ? m.sport : "other", indoor: !!m.indoor, name: text(m.name, 80) || "Activity", device: text(m.device, 80) || null,
     file: text(m.file, 120) || null, type: TYPES.includes(m.type) ? m.type : null, sum };
 }

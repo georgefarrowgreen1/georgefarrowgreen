@@ -12,6 +12,7 @@ const close=(a,b)=>assert(Math.abs(a-b)<1e-8,a+" vs "+b);
 
 test("Draft watts reproduce the sheltered rider's speed when added to a solo effort",()=>{
   const savings=[];
+  let calmDraft;
   for(const weather of [{},{wind:14,dir:90},{wind:14,dir:270},{wind:14,dir:180,temp:3}]){
     const me=rider(),solo=rider(),wheel=travel(rider(),1.5);
     const input={pwr:180,cad:87};
@@ -22,13 +23,16 @@ test("Draft watts reproduce the sheltered rider's speed when added to a solo eff
     advance(solo,.1,{pwr:180+me.draftWatts},body,0,weather);
     // At 10 m/s the half-watt rounding error changes speed by < 0.00007 m/s.
     assert(Math.abs(me.speed-solo.speed)<.00007);
+    if(!savings.length)calmDraft=me.draft;
     savings.push(me.draftWatts);
   }
   const [calm,head,tail]=savings;
   assert(head>calm&&calm>tail);
   const standing={...rider(),stand:1};
   advance(standing,.1,{pwr:1100},body,0,{},[travel(rider(),1.5)]);
-  assert(standing.draftWatts>calm);
+  // Standing can change overlap with the lead rider's wake. Only that
+  // fraction changes the savings, within the two half-watt roundings.
+  assert(Math.abs(standing.draftWatts-calm*standing.draft/calmDraft)<=1);
 });
 
 test("No draft savings linger after coasting, braking, losing the wheel or a recording gap",()=>{

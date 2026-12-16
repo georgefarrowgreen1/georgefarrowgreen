@@ -1,4 +1,4 @@
-# Astra for Mac · 7.0.0 beta
+# Astra for Mac · 7.5.0 beta
 
 This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,7 +7,7 @@ This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. Th
 1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-7.0.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
+4. The output is `dist/Astra-7.5.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
 
 ## First ride
 
@@ -59,6 +59,28 @@ If the recorder stops responding for eight seconds during control, the native ap
 
 **Grand Tour** runs five stages against six other virtual teams. Each stage counts after completing the full course and saving the ride. Team times use each team's two fastest riders. The individual time trial disables drafting. Jerseys, team colours, race rating, unlocked parts and lifetime totals are local to the signed-in rider on this device.
 
+### Trainer feel and steering
+
+In **Devices → Trainer control**, choose **Follow terrain** on a trainer that supports FTMS bike simulation. Pair any compatible physical gradient accessory with its trainer using the manufacturer's app first. Astra sends the trainer a gradual incline from −8% to +10%. The trainer decides whether to relay it to an accessory. **Gradient strength** scales the road incline independently of the virtual speed calculation.
+
+* **Virtual gears** adds 12 steps of resistance through the trainer's simulation mode. Gear 6 is neutral. Use the on-screen controls or − and + to shift. Keep the physical drivetrain in a comfortable gear. Measured cadence always wins over animation estimates.
+* **Road surface resistance** gradually increases rolling resistance on timber, gravel and cobbles. It uses standard FTMS simulation parameters. The feel depends on the trainer's firmware.
+* For **Gamepad steering**, connect a standard controller in system settings, open **Devices → Ride accessories** and enable steering. Press a button and release all controls after the ride starts. The left stick changes riding line, the D-pad selects junction exits and the shoulder buttons shift when virtual gears are on.
+
+Structured intervals retain their own ERG or resistance targets. Release trainer control immediately if the resistance feels wrong.
+
+### Optional Mac fan bridge
+
+Use a dedicated Home Assistant fan that supports percentage control. The [adapter](automation/fan.py) runs locally with Python 3. It requires your own Home Assistant server and an access token permitted to control the fan. Run it from the developer kit, substituting your server and fan entity.
+
+```sh
+python3 automation/fan.py https://ha.example.org fan.trainer
+```
+
+Enter the token at the hidden prompt. The adapter accepts HTTPS or HTTP on a loopback address. Keep the adapter running, pair a power source, then select **Devices → Ride accessories → Fan bridge** for the ride. Recorded power near FTP requests 80% fan speed. When FTP is unknown, Astra uses 250 W as the reference.
+
+The app writes only a 20–100% request to `~/Library/Application Support/Astra/Accessories/fan.json`, in five-point increments. Other local integrations can use the same file. The adapter sends a stop when active demand disappears or is five seconds old, and on Ctrl+C. An outage or terminated adapter can leave a fan running. Check the fan after each session and keep its manual control accessible.
+
 ## Privacy and recovery
 
 - After a successful sign-in, Keychain holds a seven-day offline grant for that account. Choose **Ride offline** to start a solo ride. Save exports a FIT file on the Mac. **Sync saved rides when I sign back in** also queues a copy for Fitness. Untick it before starting to keep the ride on the Mac. The queue retries when signed into the same account and retains conflicting files for export.
@@ -68,7 +90,7 @@ If the recorder stops responding for eight seconds during control, the native ap
 
 ## World patches
 
-The new home screen and the Metal 3D window require the 7.0.0 app. World patches update the shared ride engine only.
+Install the full 7.5.0 app for the latest Metal view and optional fan output. World patches update the shared ride engine only.
 
 Enable **Download world updates in background** to check while the home screen is idle. Starting a ride cancels an unfinished check. Only verified patches are staged, and they take effect at relaunch. The default is manual.
 
@@ -80,7 +102,7 @@ To prepare a release from the repository, start with a fresh output directory an
 
 ```sh
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
-node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 70001 7.0.0 "Release notes"
+node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 75001 7.5.0 "Release notes"
 ```
 
 Publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.

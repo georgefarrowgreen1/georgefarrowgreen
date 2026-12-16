@@ -41,12 +41,27 @@ export function attachBluetooth(native){
       };
     }
   }
-  window.astraPeripheral=({id,uuid,bytes})=>{
+  const measurements=new Set([0x2a37,0x2a63,0x2a5b,0x2ad2]);
+  window.astraPeripheral=({id,uuid,bytes,capturedAtMs})=>{
     const d=active.get(id);if(!d)return;
     if(!bytes){active.delete(id);d.gatt.connected=false;d.dispatchEvent(new Event("gattserverdisconnected"));return;}
     const c=d.chars.get(uuid);if(!c)return;
+    const event=new Event("characteristicvaluechanged");
+    // Older hosts have no timestamp. Never age out a control indication,
+    // in particular a trainer stop or revocation of control.
+    if(capturedAtMs!==undefined&&measurements.has(uuid)){
+      if(!Number.isSafeInteger(capturedAtMs))return;
+      const now=performance.now(),age=Date.now()-capturedAtMs;
+      // Allow small differences in clock precision. Reject stale packets
+      // and clock jumps before they can renew the recorder's freshness gate.
+      if(age < -50||age>=4000)return;
+      const at=now-Math.max(0,age);
+      if(at<0||c.lastCapture!=null&&at<c.lastCapture-2)return;
+      c.lastCapture=Math.max(c.lastCapture??0,at);
+      event.astraCapturedAt=c.lastCapture;
+    }
     c.value=new DataView(new Uint8Array(bytes).buffer);
-    c.dispatchEvent(new Event("characteristicvaluechanged"));
+    c.dispatchEvent(event);
   };
   return {requestDevice:async({filters,remembered})=>{
     const service=filters[0].services[0],info=await native(remembered?{action:"reconnect",service,id:remembered}:{action:"pair",service});

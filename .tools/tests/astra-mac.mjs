@@ -24,7 +24,8 @@ try{
     };
     Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
-      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"6.1.1",nativeHome:true};}
+      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"6.1.1",nativeHome:true,fanBridge:true};}
+      if(q.action==="fan"){window.observed.fan=q.percent;return true;}
       if(q.action==="telemetry"){window.observed.mirror=q.values;return true;}
       if(q.action==="passport"){window.observed.passport=q;return true;}
       if(q.action==="metalFrame"){window.observed.packet=q.packet;return true;}
@@ -154,13 +155,16 @@ try{
   await p.getByText(/79% battery · -63 dBm/).waitFor();
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
-  await p.getByText(/155/).first().waitFor();
+  // The hidden pairing sheet can also contain this live reading.
+  await p.locator(".al-sensors").getByText("155",{exact:true}).waitFor();
   await p.waitForFunction(()=>window.observed.mirror?.["Heart rate"]==="155 bpm"&&window.observed.mirror.road.includes("Glacier"));
   assert.match(await p.evaluate(()=>window.observed.mirror.profile),/^[0-9]{66}$/);
   if(process.env.ASTRA_LAUNCH&&gpu){
     await p.waitForFunction(()=>window.observed.packet?.actors.length>1);
     const packet=await p.evaluate(()=>window.observed.packet);
     assert.equal(packet.road.length,268);
+    assert.equal(packet.gaze.length,packet.actors.length*2);
+    assert(packet.gaze.every((v,i)=>Number.isFinite(v)&&Math.abs(v)<=(i%2?.08:.82)));
     assert(packet.actors.length<=12&&packet.actors.every(r=>r.length===13&&r.every(Number.isFinite)));
   }
   await p.evaluate(()=>window.astraPeripheral({id:"strap"}));
@@ -245,6 +249,9 @@ try{
   await trainer.click();
   await trainer.getByText("Disconnect").waitFor();
   await control.selectOption("erg");
+  await p.getByText("Ride accessories",{exact:true}).click();
+  assert.equal(await p.evaluate(()=>window.observed.fan),undefined);
+  await p.getByRole("checkbox",{name:"Fan bridge"}).check();
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
   const turns=p.locator(".al-turn");
@@ -262,6 +269,7 @@ try{
   // A high measured effort can exceed the controllable target range.
   await p.evaluate(()=>window.trainerPower=2000);
   await p.waitForFunction(()=>window.observed.mirror.Power==="2000 W");
+  await p.waitForFunction(()=>window.observed.fan===100);
   assert.equal(await p.locator(".al-power b").innerText(),"2000");
   assert(await p.locator(".al-sensors").evaluate(el=>el.children[2].offsetTop===el.children[3].offsetTop),"Keep cadence and heart rate on one row");
   await p.evaluate(()=>window.trainerPower=215);
@@ -274,6 +282,7 @@ try{
   });
   await p.getByText("Ride paused",{exact:true}).waitFor();
   await p.getByText(/Paused at the trainer/).waitFor();
+  await p.waitForFunction(()=>window.observed.fan===0);
   await p.waitForFunction(()=>window.outputs.every(ctx=>ctx.state==="closed"));
   assert.equal(await control.inputValue(),"free");
   assert.equal(await p.locator(".rr-body > .rr-control:first-child").count(),1);
@@ -302,6 +311,8 @@ try{
   const upload=await p.evaluate(()=>window.observed.upload);
   const meta=cleanAct(JSON.parse(upload.meta));
   assert.equal(meta.type,"fit");assert.equal(meta.indoor,true);
+  assert.equal(meta.sum.astraMap,true);
+  assert(meta.sum.route.length>=4&&meta.sum.route.length<=96);
   assert.equal(gunzipSync(Buffer.from(upload.file,"base64")).subarray(8,12).toString(),".FIT");
   assert.deepEqual(errors,[]);
   console.log("PASS bundled Astra, offline access, simulated BLE, race, recovery, highlights, saved FIT and mock online upload");

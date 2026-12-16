@@ -102,6 +102,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   @Published private(set) var engineReady = false
   @Published private(set) var checking = false
   private let devices = Devices()
+  private let fan = FanOutput()
   let displays = RideDisplays()
   let view = NSView()
   let game = WKWebView()
@@ -228,6 +229,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
   }
   @objc func sleep() {
+    fan.stop()
     download?.cancel()
     displays.stop()
     game.evaluateJavaScript("window.astraSleep?.()")
@@ -241,6 +243,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   }
   private var launchID = UUID()
   private func resetRide() {
+    fan.stop()
     launchID = UUID()
     displays.stop()
     devices.stop()
@@ -462,6 +465,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
         online = false
         Offline.revoke()
         available = false
+        fan.stop()
         devices.stop()
         // Complete the last recovery write before allowing a rider switch.
         // Use the async overload, not the fire-and-forget callback overload.
@@ -500,6 +504,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       world.ready()
       scheduleWorld()
       var status: [String: Any] = ["available": available, "engine": world.version, "nativeHome": true]
+      status["fanBridge"] = true
       if let screen = game.window?.screen { status["display"] = displays.describe(screen) }
       return reply(status, nil)
     case "screens":
@@ -550,6 +555,17 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       }
     case "api": request(q, reply)
     case "bluetooth": devices.perform(q["params"] as? [String: Any] ?? [:], reply)
+    case "fan":
+      guard riding, q["owner"] as? String == owner, let percent = q["percent"] as? Int else {
+        return reply(nil, "Check the active rider.")
+      }
+      do {
+        try fan.publish(percent)
+        reply(true, nil)
+      } catch {
+        fan.stop()
+        reply(nil, "Fan bridge unavailable.")
+      }
     case "export":
       guard let name = q["name"] as? String, let encoded = q["base64"] as? String,
         let bytes = Data(base64Encoded: encoded)

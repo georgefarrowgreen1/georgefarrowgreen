@@ -14,7 +14,7 @@ const encode=bytes=>new Promise((resolve,reject)=>{
   reader.onerror=reject;reader.readAsDataURL(new Blob([bytes]));
 });
 const plain=window.fetch.bind(window);
-let account,active=false,recorder,copy;
+let account,active=false,recorder,copy,fanBridge=false;
 installMetal(native,()=>active);
 const bluetooth=attachBluetooth(params=>native("bluetooth",{params}));
 const storage={
@@ -81,6 +81,7 @@ window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors
     const handle=await openRecorder({
       owner,current:()=>account?.id===owner,metric:data?.prefs?.units!=="imperial",profile,ftp:profile.ftp,storage,
       loadWorld:async()=>world,astra:true,mac:true,offline,bluetooth,companion,connected:sensors,mine:data?.workouts||[],summary,toast,
+      fan:fanBridge?percent=>native("fan",{owner,percent}):null,
       history:account.history,activities:(account.acts||[]).filter(a=>!a.indoor&&a.sport==="ride"),
       loadActivity:async a=>{
         const result=await readAny(a.file,await fileOf(a.id,owner));
@@ -90,6 +91,10 @@ window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors
       download:a=>writeFile(a.raw.name,fitFromActivity(a,summary(a))),
       save:async a=>{
         const sum=summary(a),file=a.raw.name,bytes=fitFromActivity(a,sum);
+        if(a.astraRoute){
+          sum.route=a.astraRoute;
+          if(a.astraMap===true)sum.astraMap=true;
+        }
         const meta={id:"i"+a.start,start:a.start,sport:"ride",indoor:true,name:a.name,device:"Astra for Mac",file,type:"fit",sum};
         if(offline)await writeFile(file,bytes);
         if(!offline||autoSync)meta.pending=await sync(owner,{meta:{...meta},body:await encode(bytes)});
@@ -122,5 +127,6 @@ window.astraTelemetry=values=>native("telemetry",{values}).catch(()=>{});
 window.astraDisplayChanged=descriptor=>{window.astraCurrentDisplay=descriptor;};
 window.astraScreens=()=>native("screens");
 native("ready").then(me=>{
+  fanBridge=me.fanBridge===true;
   if(me.display)window.astraDisplayChanged(me.display);
 }).catch(e=>toast(e.message));
