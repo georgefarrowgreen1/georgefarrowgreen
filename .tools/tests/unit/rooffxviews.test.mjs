@@ -209,8 +209,9 @@ test('Fitness Settings, driven: its pages open at [data-page], each control save
   assert.match(astra.querySelector('.fx-mac-spec').textContent, /Intel and Apple silicon/);
   assert.equal(astra.querySelector('.fx-open-companion').textContent, 'Open Companion');
   const installer = astra.querySelector('a[download]');
-  const info = readFileSync(new URL('.tools/astra-mac/Info.plist', MAIN), 'utf8');
-  const version = info.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)[1];
+  // The development Mac host can be ahead of the published installer.
+  // Pin the verified public beta until its successor is available.
+  const version = "7.0.0";
   assert.equal(installer.getAttribute('download'), `Astra-${version}-universal.dmg`);
   assert.ok(astra.querySelector('.fx-mac-hero').textContent.includes(version));
   assert.equal(installer.getAttribute('href'), `https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v${version}-beta.1/Astra-${version}-universal.dmg`);

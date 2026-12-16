@@ -10,6 +10,7 @@ import MetalKit
   @Published var values: [String: String] = [:]
   @Published var zoom = UserDefaults.standard.double(forKey: "AstraHUDScale")
   weak var game: WKWebView?
+  let metal = MetalRide()
   private var dashboards: [CGDirectDisplayID: NSWindow] = [:]
   private func number(_ screen: NSScreen) -> CGDirectDisplayID? {
     (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
@@ -34,6 +35,7 @@ import MetalKit
   @objc func refresh() {
     screens = NSScreen.screens
     let attached = Set(screens.compactMap(number))
+    if let screen = metal.screen, !screens.contains(screen) { metal.close() }
     for id in Array(dashboards.keys) where !attached.contains(id) {
       dashboards.removeValue(forKey: id)?.close()
     }
@@ -85,6 +87,7 @@ import MetalKit
     }
   }
   func closeData() {
+    metal.close()
     let windows = Array(dashboards.values)
     dashboards.removeAll()
     for window in windows { window.close() }
@@ -110,7 +113,7 @@ import MetalKit
   }
   func feed(_ fields: [String: String]) {
     let next = fields.mapValues { String($0.prefix(90)) }
-    if values != next { values = next }
+    if values != next { values = next; metal.updateData(next) }
     if awake == nil {
       awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Astra ride")
     }
@@ -121,6 +124,7 @@ import MetalKit
   }
   func stop() {
     expiry?.invalidate()
+    metal.stop()
     if !values.isEmpty { values = [:] }
     if let token = awake { ProcessInfo.processInfo.endActivity(token); awake = nil }
   }
@@ -129,33 +133,61 @@ import MetalKit
 struct RideData: View {
   @ObservedObject var displays: RideDisplays
   private let metrics = ["Power","Speed","Grade","Heart rate","Cadence","Time","Distance","Climb"]
+  private let symbols = ["bolt.fill","speedometer","angle","heart.fill","gauge.with.dots.needle.67percent",
+    "timer","road.lanes","mountain.2.fill"]
+  private let colors:[Color] = [.orange,.cyan,.mint,.pink,.purple,.yellow,.cyan,.mint]
+
+  private func reading(_ index:Int,size:CGFloat) -> some View {
+    let metric = metrics[index]
+    let value = displays.values[metric] ?? "—"
+    return HStack(spacing:size*0.47) {
+      SymbolWell(symbol:symbols[index],color:colors[index],size:size*1.7)
+      VStack(alignment:.leading,spacing:1) {
+        Text(metric).font(.system(size:max(11,size*0.55),weight:.medium))
+          .lineLimit(1)
+        Text(value).font(.system(size:size*1.23,weight:.bold,design:.rounded))
+          .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+      }
+    }
+    .padding(.vertical,size*0.32).padding(.horizontal,size*0.62)
+    .frame(maxWidth:.infinity,alignment:.leading)
+    .astraGlass(size*1.03)
+    .accessibilityElement(children:.ignore)
+    .accessibilityLabel(metric).accessibilityValue(value)
+  }
+
   var body: some View {
     GeometryReader { box in
-      let size = min(box.size.width / 28, box.size.height / 20)
-      VStack(alignment: .leading, spacing: size * 0.45) {
-        Text("ASTRA    /    " + (displays.values["road"] ?? "RIDE DATA"))
-          .font(.system(size: size * 0.61, weight: .bold)).foregroundStyle(.mint)
-          .lineLimit(1).truncationMode(.tail)
-        Text(displays.values["next"] ?? "Waiting for ride")
-          .font(.system(size: size, weight: .bold)).lineLimit(1).minimumScaleFactor(0.55)
-        if let heights = RouteProfile.decode(displays.values["profile"]) {
-          RouteProfile(heights: heights)
-            .frame(height: size * 2.1).clipShape(RoundedRectangle(cornerRadius: size * 0.3))
-            .accessibilityLabel("Elevation ahead, next 800 metres")
-        }
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: size * 0.35) {
-          ForEach(metrics, id: \.self) { metric in
-            VStack(alignment: .leading, spacing: 2) {
-              Text(metric).font(.system(size: size * 0.57, weight: .medium)).foregroundStyle(.mint)
-              Text(displays.values[metric] ?? "—").font(.system(size: size * 1.29, weight: .bold, design: .rounded))
-                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
-            }.padding(size * 0.45).frame(maxWidth: .infinity, alignment: .leading)
-              .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: size * 0.4))
+      let size = min(box.size.width/28,box.size.height/20)
+      if displays.values.isEmpty {
+        VStack(spacing:12) {
+          SymbolWell(symbol:"bicycle",color:.mint,size:size*2.5)
+          Text("Waiting for ride").font(.system(size:size*1.13,weight:.bold,design:.rounded))
+        }.padding(size*1.12).astraGlass(size*1.2)
+          .frame(maxWidth:.infinity,maxHeight:.infinity)
+      } else {
+        VStack(alignment:.leading,spacing:size*0.37) {
+          Label(displays.values["road"] ?? "Astra",systemImage:"location.fill")
+            .font(.system(size:max(12,size*0.64),weight:.semibold))
+            .lineLimit(1).truncationMode(.tail)
+          if let next = displays.values["next"], !next.isEmpty {
+            Text(next).font(.system(size:size,weight:.bold,design:.rounded)).lineLimit(1).minimumScaleFactor(0.55)
           }
-        }
-      }.padding(size * 0.8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .foregroundStyle(.white).background(Color(red: 0.023, green: 0.079, blue: 0.132))
+          if let heights = RouteProfile.decode(displays.values["profile"]) {
+            RouteProfile(heights:heights)
+              .frame(height:size*2.1).clipShape(RoundedRectangle(cornerRadius:size*0.56))
+              .accessibilityLabel("Elevation ahead, next 800 metres")
+          }
+          let column = GridItem(.flexible(),spacing:size*0.38)
+          LazyVGrid(columns:[column,column],spacing:size*0.33) {
+            ForEach(metrics.indices,id:\.self) { index in reading(index,size:size) }
+          }
+        }.padding(size*0.72).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.center)
+      }
     }
+    .foregroundStyle(.white)
+    .background { Skyline().overlay(Color(red:0.01,green:0.06,blue:0.14).opacity(displays.values.isEmpty ? 0.25 : 0.76)) }
+    .preferredColorScheme(.dark)
   }
 }
 
@@ -172,6 +204,12 @@ struct DisplayMenu: View {
         Button(displays.title(s)) { displays.show(on: s) }
       }
     }
+    Menu("Show Metal 3D ride on") {
+      ForEach(displays.screens, id: \.self) { screen in
+        Button(displays.title(screen)) { displays.metal.show(on:screen, beside:displays.game?.window?.screen) }
+      }
+    }
+    Button("Close Metal 3D ride") { displays.metal.close() }
     Button("Close ride data windows") { displays.closeData() }
     Menu("Interface size") {
       ForEach([85, 100, 115, 125], id: \.self) { percent in

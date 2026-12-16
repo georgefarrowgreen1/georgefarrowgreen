@@ -1,3 +1,4 @@
+import SceneKit
 import Foundation
 import WebKit
 import MetalKit
@@ -5,6 +6,36 @@ import SwiftUI
 
 @main struct ClientTests {
   @MainActor static func main() async throws {
+    precondition(RideDestination.allCases.map { $0.rawValue } == ["ride","explore","race","clubhouse","garage","progress"])
+    precondition(RideDestination.allCases.filter { !$0.available(online:false) } == [.clubhouse])
+    precondition(RidePassport(["rides":5,"peaks":2,"distance":10,"imperial":true])?.distance == 10)
+    precondition(RidePassport(["rides":5,"peaks":2,"distance":-1,"imperial":true]) == nil)
+    let rider: [Double] = [1.4,0,0,0,0,1.4,2.3,0,0,0,0,2,3]
+    var samples: [Double] = []
+    for i in -2...64 { samples.append(contentsOf:[0,0,Double(-4*i),0]) }
+    var mock: [String:Any] = ["road":samples,"actors":[rider],"light":[0.7,0.9,1.0,1.0,0.91,0.76],"metres":6,"wet":0.32]
+    guard let chase = ChasePacket(mock) else { fatalError("Valid ride rejected") }
+    precondition(chase.road.count == 268)
+    precondition(chase.paint.count == 66 && chase.paint[0].style == .solid)
+    mock["paint"] = (0..<66).map { $0 % 7 }
+    guard let marked = ChasePacket(mock) else { fatalError("Lane packet rejected") }
+    precondition(marked.paint[6].style == .doubleWhite)
+    for bad in [Array(repeating:7,count:66),Array(repeating:14401,count:66),Array(repeating:1,count:67)] {
+      mock["paint"] = bad
+      precondition(ChasePacket(mock) == nil)
+    }
+    mock["paint"] = nil
+    var outward:Float = 0,backward:Float = 0
+    LaneSpan(1)?.dashes { a,b in outward += b-a }
+    LaneSpan(6409)?.dashes { a,b in backward += b-a }
+    precondition(outward>0 && abs(outward-backward)<0.001)
+    mock["actors"] = Array(repeating:rider,count:13)
+    precondition(ChasePacket(mock) == nil)
+    mock["actors"] = [rider]
+    mock["road"] = Array(samples.dropLast())
+    precondition(ChasePacket(mock) == nil)
+    mock["road"] = Array(repeating:Double.nan,count:268)
+    precondition(ChasePacket(mock) == nil)
     precondition(RouteProfile.decode(String(repeating: "99", count: 33)) == Array(repeating: Float(1), count: 33))
     precondition(RouteProfile.decode(String(repeating: "0x", count: 33)) == nil)
     precondition(RouteProfile.decode("99") == nil)
@@ -64,42 +95,80 @@ import SwiftUI
         body:["file":fit.base64EncodedString(),"meta":String(repeating:"x",count:16385)])
       fatalError("Oversized metadata allowed")
     } catch InFlite.Failure.invalid {}
+    let summary: [String: Any] = ["avgPwr":185, "avgCad":87, "moving":6000, "avgHr":160,
+      "curve":["5":820, "120":415, "secret":"private"], "route":["private"]]
+    let sampleRides: [[String: Any]] = [
+      ["id":"a","sport":"ride","description":"private","start":1000,"sum":summary],
+      ["sport":"run","start":1500,"sum":summary],
+      ["sport":"ride","indoor":true,"start":2000,"sum":summary,"name":"private"],
+      ["sport":"ride","sample":true,"start":3000,"sum":summary]]
     let stripped = try InFlite.rider(["id":owner,"signedIn":true,"name":"Alex","email":"private",
       "data":["profile":["ftp":250],"hidden":"private"],
-      "acts":[["id":"a","sport":"ride","description":"private"],["sport":"run"],["sport":"ride","indoor":true]]])
+      "acts":sampleRides])
     let text = String(decoding:try JSONSerialization.data(withJSONObject:stripped),as:UTF8.self)
     precondition(!text.contains("private"))
     precondition((stripped["acts"] as? [[String:Any]])?.count == 1)
+    let history = stripped["history"] as? [[String:Any]]
+    precondition(history?.count == 2 && history?.first?["id"] == nil)
+    let historyForm = history?.last?["sum"] as? [String: Any]
+    precondition(historyForm?["avgHr"] == nil && historyForm?["avgPwr"] as? Int == 185)
+    precondition((historyForm?["curve"] as? [String:Int])?["5"] == 820)
     do { _ = try InFlite.rider(["signedIn":false,"id":owner]); fatalError("Unverified login") }
     catch InFlite.Failure.signedOut {}
     // Render the SwiftUI home with a fixture name, without signing in, connecting
     // to a peripheral or retrieving any user data.
     if CommandLine.arguments.count == 2 {
       _ = NSApplication.shared
+      // The geometry and projection are testable even on a virtual Mac
+      // without a Metal device. No real ride or sensor is involved.
+      let preview = ChaseScene()
+      preview.draw(chase)
+      preview.draw(marked)
+      precondition(preview.eye.simdPosition.z > 3)
+      precondition(preview.scene.rootNode.childNodes.count > 30)
       let host = Host()
       for _ in 0..<120 {
         if host.engineReady { break }
         try await Task.sleep(nanoseconds: 100_000_000)
       }
       precondition(host.engineReady)
-      let frame = AstraWindow(host: host).welcome(rider:"Alex Morgan", online:true)
-        .frame(width:1180,height:720).environment(\.colorScheme,.dark)
-      // Native buttons and switches require AppKit to draw them.
-      let window = NSWindow(contentRect:NSRect(x:0,y:0,width:1180,height:720),
-        styleMask:[.borderless],backing:.buffered,defer:false)
-      let view = NSHostingView(rootView:frame)
-      window.contentView = view
-      window.orderFrontRegardless()
-      try await Task.sleep(nanoseconds: 400_000_000)
-      view.layoutSubtreeIfNeeded()
-      view.displayIfNeeded()
-      guard let bitmap = view.bitmapImageRepForCachingDisplay(in:view.bounds) else { fatalError("No bitmap") }
-      view.cacheDisplay(in:view.bounds,to:bitmap)
-      window.orderOut(nil)
-      guard let png = bitmap.representation(using:.png, properties:[:])
-      else { fatalError("No SwiftUI preview") }
-      try png.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+      // Test the launch footprint on the smallest supported window as well
+      // as the connected dashboard. These previews only use synthetic values.
+      let output = URL(fileURLWithPath:CommandLine.arguments[1])
+      try await capture(AstraWindow(host:host).welcome(rider:"Alex Morgan",online:true),
+        width:1180,height:720,at:output)
+      let directory = output.deletingLastPathComponent()
+      try await capture(AstraWindow(host:host).welcome(rider:"Example offline rider with a long name",online:false),
+        width:900,height:610,at:directory.appendingPathComponent("Astra-home-offline.png"))
+      try await capture(AstraWindow(host:host).welcome(rider:nil,online:false),
+        width:1180,height:720,at:directory.appendingPathComponent("Astra-home-login.png"))
+      let secondary = RideDisplays()
+      secondary.values = ["road":"Glacier Ridge","next":"Next summit in 1.8 km",
+        "Power":"245 W","Speed":"18.1 km/h","Grade":"+7.5%","Heart rate":"144 bpm",
+        "Time":"24:13","Distance":"12.5 km","Climb":"314 m","Cadence":"87 rpm"]
+      try await capture(RideData(displays:secondary),width:840,height:530,
+        at:directory.appendingPathComponent("Astra-home-data.png"))
     }
     print("PASS Astra sign-in returns, network allowlist, Companion, upload and rider data")
+  }
+
+  @MainActor private static func capture<V:View>(_ frame:V,width:CGFloat,height:CGFloat,at output:URL) async throws {
+    // Native buttons and switches require AppKit to draw them.
+    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:width,height:height),
+      styleMask:[.borderless],backing:.buffered,defer:false)
+    let root = frame.frame(width:width,height:height).environment(\.colorScheme,.dark)
+    let view = NSHostingView(rootView:root)
+    window.contentView = view
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
+    try await Task.sleep(nanoseconds:400_000_000)
+    view.layoutSubtreeIfNeeded()
+    view.displayIfNeeded()
+    precondition(view.bounds.width == width && view.bounds.height == height)
+    guard let bitmap = view.bitmapImageRepForCachingDisplay(in:view.bounds) else { fatalError("No bitmap") }
+    view.cacheDisplay(in:view.bounds,to:bitmap)
+    guard let png = bitmap.representation(using:.png,properties:[:]) else { fatalError("No SwiftUI preview") }
+    precondition(png.count>8000,"Empty native screen")
+    try png.write(to:output)
   }
 }

@@ -77,6 +77,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   @Published private(set) var status = ""
   @Published private(set) var pending = ""
   @Published private(set) var canExport = false
+  @Published private(set) var passport: RidePassport?
   @Published private(set) var paired: [SensorRole: SensorLink] = [:]
   @Published private(set) var pairing: SensorRole?
   @Published var companion = false
@@ -105,7 +106,9 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   let view = NSView()
   let game = WKWebView()
   private(set) var login = WKWebView()
-  private var owner: String?
+  private var owner: String? {
+    didSet { if oldValue != owner { passport = nil } }
+  }
 
   override init() {
     super.init()
@@ -120,6 +123,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       game.bottomAnchor.constraint(equalTo: view.bottomAnchor)
     ])
     displays.game = game
+    displays.metal.toggle = { [weak self] enabled in self?.send("astraMetalEnable", enabled) }
     game.pageZoom = displays.zoom
     displays.changed = { [weak self] descriptor in self?.send("astraDisplayChanged", descriptor) }
     game.configuration.userContentController.addScriptMessageHandler(
@@ -266,12 +270,12 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       self.paired[role] = SensorLink(id: id, name: info["name"] as? String ?? role.label)
     }
   }
-  func launch(watch: Bool = false) {
-    guard ready, owner != nil, !riding, !watch || online else { return }
+  func launch(_ destination: RideDestination = .ride, watch: Bool = false) {
+    guard ready, owner != nil, !riding, destination.available(online: online), !watch || online else { return }
     download?.cancel()
     let links = Dictionary(uniqueKeysWithValues: paired.map { ($0.key.rawValue, $0.value.id) })
     let options: [String: Any] = ["watch":watch, "companion":online && companion,
-      "sensors":links, "autoSync":autoSync]
+      "sensors":links, "autoSync":autoSync, "destination":destination.rawValue]
     status = ""
     busy = true
     let id = UUID()
@@ -519,6 +523,16 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     }
     guard let owner else { return reply(nil, "Sign in to Astra.") }
     switch action {
+    case "passport":
+      guard q["owner"] as? String == owner, let stats = RidePassport(q) else { return reply(nil, "Check rider.") }
+      passport = stats
+      return reply(true, nil)
+    case "metalFrame":
+      guard riding, let packet = q["packet"] as? [String: Any] else { return reply(false, nil) }
+      return reply(displays.metal.accept(packet), nil)
+    case "metalStop":
+      displays.metal.stop()
+      return reply(true, nil)
     case "telemetry":
       if let fields = q["values"] as? [String: String], !fields.isEmpty, fields.count <= 16 {
         displays.feed(fields)
@@ -551,7 +565,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       }
     case "get", "put", "del":
       guard owner == q["owner"] as? String, let key = q["key"] as? String,
-        ["ride-in-progress", "astra", "alpine-kit", "rider", "pending", "sensors"].contains(key)
+        ["ride-in-progress", "astra", "alpine-kit", "rider", "pending", "sensors", "earth"].contains(key)
       else { return reply(nil, "Check account.") }
       do {
         let hash = SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -568,7 +582,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
               ? try String(contentsOf: file, encoding: .utf8) : "null", nil)
         }
         if action == "put" {
-          guard let value = q["value"] as? String else { return reply(nil, "Invalid ride data.") }
+          guard let value = q["value"] as? String, key != "earth" || value.utf8.count <= 6 * 1024 * 1024 else { return reply(nil, "Invalid ride data.") }
           try value.write(to: file, atomically: true, encoding: .utf8)
         }
         if action == "del", FileManager.default.fileExists(atPath: file.path) {

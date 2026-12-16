@@ -16,166 +16,597 @@ private struct AccountSheet: NSViewRepresentable {
   func updateNSView(_ view: WKWebView, context: Context) {}
 }
 
-// Paint once into a CPU bitmap. The home screen must start on a Mac without
-// a usable Metal device, even when the ride renderer falls back to the map.
-private struct Skyline: View {
-  private static let background: NSImage = {
-    let size = CGSize(width: 2400, height: 1500)
+// Draw once. The login screen remains available without a Metal device.
+// Every ridge, reflection and tree is generated locally in the same space.
+struct Skyline: View {
+  private static let background = landscape()
+  private static func landscape() -> NSImage {
+    let size = CGSize(width:2400,height:1500)
     let space = CGColorSpaceCreateDeviceRGB()
-    guard let ctx = CGContext(data:nil,width:Int(size.width),height:Int(size.height),bitsPerComponent:8,
+    guard let c = CGContext(data:nil,width:2400,height:1500,bitsPerComponent:8,
       bytesPerRow:0,space:space,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)
     else { return NSImage(size:size) }
-    let w = size.width, h = size.height
-    ctx.translateBy(x:0,y:h)
-    ctx.scaleBy(x:1,y:-1)
-    func paint() {
-      func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x:w*x,y:h*y) }
-      func color(_ red:CGFloat, _ green:CGFloat, _ blue:CGFloat, _ alpha:CGFloat = 1) -> CGColor {
-        CGColor(red:red,green:green,blue:blue,alpha:alpha)
-      }
-      func gradient(_ colors:[CGColor]) -> CGGradient {
-        CGGradient(colorsSpace:space, colors:colors as CFArray,locations:nil)!
-      }
-      func ridge(_ points: [CGPoint], _ ink: CGColor) {
-        ctx.setFillColor(ink)
-        ctx.addLines(between:points)
-        ctx.closePath()
-        ctx.fillPath()
-      }
-      let glow = point(0.71,0.34)
-      ctx.drawRadialGradient(gradient([color(1,0.74,0.5),color(0.32,0.63,0.72),color(0.04,0.21,0.31)]),
-        startCenter:glow,startRadius:0,endCenter:glow,endRadius:w*0.62,options:.drawsAfterEndLocation)
-      ctx.setFillColor(color(1,0.91,0.73))
-      ctx.fillEllipse(in:CGRect(x:glow.x-h*0.076,y:glow.y-h*0.076,width:h*0.152,height:h*0.152))
-      ridge([point(0,0.2),point(0.19,0.44),point(0.34,0.28),point(0.53,0.5),
-        point(0.65,0.37),point(0.71,0.44),point(0.89,0.18),point(1,0.33),point(1,1),point(0,1)],
-        color(0.43,0.57,0.63))
-      ridge([point(0.71,0.44),point(0.89,0.18),point(1,0.33),point(0.89,0.25),point(0.85,0.32),
-        point(0.85,0.27),point(0.78,0.38),point(0.8,0.34)],color(1,1,1,0.7))
-      ridge([point(0.21,0.42),point(0.34,0.28),point(0.45,0.41),point(0.34,0.33),
-        point(0.32,0.4),point(0.31,0.35)],color(1,1,1,0.68))
-      ridge([point(0,0.38),point(0.23,0.54),point(0.36,0.45),point(0.62,0.64),
-        point(0.88,0.37),point(1,0.47),point(1,1),point(0,1)],color(0.12,0.34,0.43))
-      ridge([point(0,0.32),point(0.22,0.59),point(0.45,0.68),point(0.66,0.75),
-        point(1,0.5),point(1,1),point(0,1)],color(0.05,0.23,0.28))
-      ridge([point(0,0.82),point(0.38,0.73),point(0.64,0.78),point(1,0.61),point(1,1),point(0,1)],
-        color(0.016,0.10,0.15))
-      ctx.move(to:point(0.38,1))
-      ctx.addCurve(to:point(0.66,0.77),control1:point(0.48,0.85),control2:point(0.81,0.87))
-      ctx.addCurve(to:point(0.59,1),control1:point(0.84,0.85),control2:point(0.63,0.9))
-      ctx.setFillColor(color(1,1,1,0.13))
-      ctx.fillPath()
-      ctx.drawLinearGradient(gradient([color(0,0,0,0.63),color(0,0,0,0.05)]),
-        start:.zero,end:point(1,0),options:[])
-      ctx.drawLinearGradient(gradient([color(0,0,0,0.23),color(0,0,0,0),color(0,0,0,0.2)]),
-        start:.zero,end:point(0,1),options:[])
+    c.translateBy(x:0,y:size.height)
+    c.scaleBy(x:1,y:-1)
+    func point(_ x: CGFloat,_ y: CGFloat) -> CGPoint { CGPoint(x:x,y:y) }
+    func ink(_ rgb:Int,_ alpha:CGFloat = 1) -> CGColor {
+      CGColor(red:CGFloat(rgb >> 16)/255,green:CGFloat(rgb >> 8 & 255)/255,
+        blue:CGFloat(rgb & 255)/255,alpha:alpha)
     }
-    paint()
-    guard let bitmap = ctx.makeImage() else { return NSImage(size:size) }
-    return NSImage(cgImage:bitmap,size:size)
-  }()
+    func gradient(_ colors:[CGColor]) -> CGGradient {
+      CGGradient(colorsSpace:space,colors:colors as CFArray,locations:nil)!
+    }
+    func wash(_ start:CGFloat,_ end:CGFloat,_ colors:[Int]) {
+      c.drawLinearGradient(gradient(colors.map { ink($0) }), start:point(0,start),end:point(0,end),
+        options:[.drawsBeforeStartLocation,.drawsAfterEndLocation])
+    }
+    func polygon(_ vertices:[CGPoint],_ color:CGColor) {
+      c.setFillColor(color)
+      c.addLines(between:vertices)
+      c.closePath()
+      c.fillPath()
+    }
+    var seed:UInt64 = 43891
+    func random() -> CGFloat {
+      seed = seed &* 6364136223846793005 &+ 1
+      return CGFloat(seed >> 40) / 16777216
+    }
+    let sun = point(1370,447)
+    wash(0,740,[0x1e4882,0x5898c6,0xceb2d1,0xffb899,0xffdfac])
+    c.drawRadialGradient(gradient([ink(0xffffdb),ink(0xffbc79,0.74),ink(0xff8887,0)]),
+      startCenter:sun,startRadius:38,endCenter:sun,endRadius:560,options:[])
+    c.setFillColor(ink(0xffffe4))
+    c.fillEllipse(in:CGRect(x:sun.x-56,y:sun.y-56,width:112,height:112))
+    for _ in 0..<38 {
+      let x = random()*2400
+      let y = 120+random()*300
+      let length = 90+random()*520
+      polygon([point(x,y),point(x+length*0.52,y-3-random()*11),point(x+length,y-7)],
+        ink(0xffedd1,random()*0.15))
+    }
+    // Fine broken summits, alternating faces and apricot light on the snow.
+    func range(_ outline:[CGPoint],_ colors:[Int],_ snow:CGFloat) {
+      var ridge:[CGPoint] = []
+      for i in 1..<outline.count {
+        let a = outline[i-1], b = outline[i]
+        let count = max(1,Int((b.x-a.x)/3))
+        for j in 0..<count {
+          let t = CGFloat(j)/CGFloat(count)
+          let x = a.x+(b.x-a.x)*t
+          let detail:CGFloat = sin(x/17)*6 + sin(x/6)*3 + random()*6
+          ridge.append(point(x,a.y+(b.y-a.y)*t+detail))
+        }
+      }
+      ridge.append(outline.last!)
+      c.saveGState()
+      c.addLines(between:ridge)
+      c.addLine(to:point(2400,1500))
+      c.addLine(to:point(0,1500))
+      c.closePath()
+      c.clip()
+      wash(ridge.map(\.y).min()!,900,colors)
+      for i in stride(from:0,to:ridge.count-5,by:4) {
+        let a = ridge[i], b = ridge[i+4]
+        let direction:CGFloat = a.x < sun.x ? 1 : -1
+        let lit = (b.y-a.y)*direction > 0
+        let foot = point(a.x+direction*(140+random()*180),a.y+190+random()*185)
+        let edge = point(b.x+direction*random()*46,b.y+44+random()*96)
+        polygon([a,b,edge,foot],lit ? ink(0xffb396,0.19) : ink(0x102d5c,0.16))
+        let melt = snow-a.y+random()*65
+        if melt>0 {
+          let depth = min(235,melt)*(0.25+random()*0.9)
+          let ice = point(a.x+direction*depth*0.39,a.y+depth*0.57)
+          let tip = point(b.x+direction*depth*0.5,a.y+depth)
+          let glint = lit ? ink(0xffead6,0.85) : ink(0xc6d6ff,0.53)
+          polygon([a,ridge[i+2],b,ice,tip,point(a.x-3,a.y+depth*0.22)],glint)
+        }
+      }
+      c.restoreGState()
+    }
+    range([point(0,551),point(460,417),point(705,498),point(926,310),point(1048,432),
+      point(1111,407),point(1262,572),point(1460,516),point(1587,422),point(1711,526),
+      point(1892,319),point(2400,443)],[0xbc9dbb,0xffb097,0xfbd5bf],408)
+    range([point(0,425),point(251,241),point(382,341),point(538,172),point(621,270),
+      point(650,243),point(826,444),point(908,414),point(1033,542),point(1096,510),
+      point(1305,718),point(1587,550),point(1692,372),point(1774,409),point(1906,278),
+      point(1975,305),point(2103,160),point(2228,358),point(2400,294)],
+      [0x485782,0x7773a0,0xe49d9a],368)
+    range([point(0,270),point(160,453),point(263,438),point(537,651),point(672,612),
+      point(1115,775),point(1537,780),point(1770,592),point(1892,577),point(2163,364),
+      point(2293,416),point(2400,373)],[0x162f56,0x355174,0x64759b],0)
+    c.drawRadialGradient(gradient([ink(0xffc579,0.53),ink(0xf98e72,0)]),
+      startCenter:sun,startRadius:32,endCenter:sun,endRadius:550,options:[])
+    let shore:CGFloat = 772
+    c.saveGState()
+    c.clip(to:CGRect(x:0,y:shore,width:2400,height:728))
+    wash(shore,1500,[0xeca098,0x557a9e,0x1a6883,0x122953])
+    for _ in 0..<2400 {
+      let x = random()*2400, y = random()*728
+      let glow = abs(x-sun.x) < (45+y*0.65)*random()
+      let tone = glow ? ink(0xffdda1,0.48*random()) : ink(0x9de8f1,0.13*random())
+      c.setFillColor(tone)
+      c.fillEllipse(in:CGRect(x:x,y:shore+y,width:4+random()*92,height:1+y/260))
+    }
+    c.restoreGState()
+    func grove(_ start:CGFloat,_ stop:CGFloat,_ y:CGFloat,_ rise:CGFloat,_ height:CGFloat,_ color:Int) {
+      let dark = ink(color)
+      let count = Int(abs(stop-start)/3)
+      for i in 0..<count {
+        let t = CGFloat(i)/CGFloat(count)
+        let x = start+(stop-start)*t
+        let base:CGFloat = y+rise*t*t+sin(t*19)*14*t
+        let h:CGFloat = 5+height*t*(0.3+random()*0.72)
+        c.setFillColor(dark)
+        c.fill(CGRect(x:x-2,y:base,width:5,height:y+9+44*t-base))
+        for j in 0...3 {
+          let width = h*(0.064+CGFloat(j)*0.032)
+          let bottom = base-h*CGFloat(3-j)*0.19
+          polygon([point(x-width,bottom+4),point(x,bottom-h*0.47),point(x+width,bottom+4)],dark)
+        }
+      }
+    }
+    grove(1115,0,775,-264,68,0x233c60)
+    grove(1510,2400,765,-243,78,0x293b5b)
+    grove(893,0,852,-391,137,0x122f50)
+    grove(1680,2400,910,-514,173,0x102f49)
+    grove(522,0,1020,-277,251,0x0a233c)
+    grove(1810,2400,1210,-367,279,0x0a233c)
+    c.drawLinearGradient(gradient([ink(0x041634,0.48),ink(0x031830,0),ink(0x091634,0.34),ink(0x030e21,0.75)]),
+      start:.zero,end:point(0,1500),options:[])
+    guard let image = c.makeImage() else { return NSImage(size:size) }
+    return NSImage(cgImage:image,size:size)
+  }
   var body: some View {
     Image(nsImage:Self.background).resizable().accessibilityHidden(true)
   }
 }
 
+enum RideDestination: String, CaseIterable {
+  case ride, explore, race, clubhouse, garage, progress
+  var label: String { rawValue.capitalized }
+  var symbol: String {
+    switch self {
+    case .ride: return "bicycle"
+    case .explore: return "globe.europe.africa"
+    case .race: return "flag.checkered"
+    case .clubhouse: return "person.3.fill"
+    case .garage: return "tshirt.fill"
+    case .progress: return "chart.xyaxis.line"
+    }
+  }
+  var detail: String {
+    switch self {
+    case .ride: return "Route & workout"
+    case .explore: return "Earth & GPX"
+    case .race: return "Grand Tour"
+    case .clubhouse: return "Events & groups"
+    case .garage: return "Bike, kit & fit"
+    case .progress: return "Passport & records"
+    }
+  }
+  func available(online: Bool) -> Bool { online || self != .clubhouse }
+}
+
+struct RidePassport {
+  let rides, distance, peaks: Int
+  let imperial: Bool
+  init?(_ q: [String: Any]) {
+    guard let rides = q["rides"] as? Int, let distance = q["distance"] as? Int,
+      let peaks = q["peaks"] as? Int, let imperial = q["imperial"] as? Bool,
+      [rides, distance, peaks].allSatisfy({ (0..<1_000_000_000).contains($0) }) else { return nil }
+    self.rides = rides
+    self.distance = distance
+    self.peaks = peaks
+    self.imperial = imperial
+  }
+}
+
+private let pearl = Color(red:0.62,green:1,blue:0.94)
+private let ink = Color(red:0.015,green:0.10,blue:0.17)
+private let iris = Color(red:0.81,green:0.73,blue:1)
+private let dawn = Color(red:1,green:0.78,blue:0.62)
+private let sky = Color(red:0.59,green:0.88,blue:1)
+private let bloom = Color(red:1,green:0.64,blue:0.72)
+
+private extension RideDestination {
+  var light: Color {
+    switch self {
+    case .ride: return pearl
+    case .explore: return sky
+    case .race: return dawn
+    case .clubhouse: return iris
+    case .garage: return bloom
+    case .progress: return pearl
+    }
+  }
+}
+
+private extension SensorRole {
+  var light: Color {
+    switch self {
+    case .trainer: return sky
+    case .power: return dawn
+    case .heart: return bloom
+    case .cadence: return iris
+    }
+  }
+}
+
+// The 26 SDK supplies native refraction. Older systems get the same silhouettes,
+// legible ink and bevel using materials. Reduced transparency skips both paths.
+private struct Lens<S: InsettableShape>: ViewModifier {
+  let plate: S
+  let primary: Bool
+  @Environment(\.accessibilityReduceTransparency) private var reduce
+  @Environment(\.colorSchemeContrast) private var contrast
+  private var solid: Bool { reduce || contrast == .increased }
+  private var enamel:LinearGradient {
+    let light = [Color(red:0.89,green:1,blue:1),pearl,Color(red:0.52,green:0.93,blue:0.88)]
+    let dark = [Color(red:0.16,green:0.27,blue:0.37),Color(red:0.07,green:0.15,blue:0.24),ink]
+    return LinearGradient(colors:primary ? light : dark,startPoint:.topLeading,endPoint:.bottomTrailing)
+  }
+  @ViewBuilder private func surface(_ content:Content) -> some View {
+    if contrast == .increased {
+      content.background(primary ? pearl : ink,in:plate)
+    } else if reduce {
+      content.background(enamel,in:plate)
+    } else {
+      #if compiler(>=6.2)
+      if #available(macOS 26.0, *) {
+        content
+          .background(primary ? pearl.opacity(0.81) : ink.opacity(0.38),in:plate)
+          .glassEffect(.regular.tint(primary ? pearl.opacity(0.52) : ink.opacity(0.27)),in:plate)
+      } else { material(content) }
+      #else
+      material(content)
+      #endif
+    }
+  }
+  private func material(_ content:Content) -> some View {
+    content
+      .background(primary ? pearl.opacity(0.91) : ink.opacity(0.46),in:plate)
+      .background(.ultraThinMaterial,in:plate)
+  }
+  func body(content: Content) -> some View {
+    let glint = LinearGradient(colors:[.white.opacity(0.87),.white.opacity(0.16),
+      .white.opacity(0.06),pearl.opacity(0.43)],startPoint:.topLeading,endPoint:.bottomTrailing)
+    let sheen = LinearGradient(colors:[.white.opacity(primary ? 0.45 : 0.14),.white.opacity(0),
+      sky.opacity(0.045)],startPoint:.topLeading,endPoint:.bottomTrailing)
+    surface(content)
+      .overlay {
+        if contrast == .increased { plate.strokeBorder(Color.white.opacity(0.75),lineWidth:1.5).allowsHitTesting(false) }
+        else {
+          if !solid { plate.fill(sheen).allowsHitTesting(false) }
+          plate.strokeBorder(glint,lineWidth:1).allowsHitTesting(false)
+        }
+      }
+      .contentShape(plate)
+      .shadow(color:Color.black.opacity(solid ? 0 : 0.19),radius:14,x:0,y:8)
+  }
+}
+
+extension View {
+  func astraGlass(_ radius:CGFloat) -> some View {
+    modifier(Lens(plate:RoundedRectangle(cornerRadius:radius,style:.continuous),primary:false))
+  }
+  func astraCapsule(primary:Bool = false) -> some View {
+    modifier(Lens(plate:Capsule(style:.circular),primary:primary))
+  }
+}
+
+struct SymbolWell: View {
+  let symbol:String
+  let color:Color
+  var size:CGFloat = 40
+  var dark = false
+  @Environment(\.colorSchemeContrast) private var contrast
+  var body: some View {
+    let inner = dark ? ink : color
+    let ring = LinearGradient(colors:[inner.opacity(0.58),inner.opacity(0.05),inner.opacity(0.29)],
+      startPoint:.topLeading,endPoint:.bottomTrailing)
+    Image(systemName:symbol)
+      .font(.system(size:size*0.44,weight:.semibold))
+      .foregroundStyle(contrast == .increased && !dark ? Color.white : inner)
+      .frame(width:size,height:size)
+      .background(Circle().fill(LinearGradient(colors:[inner.opacity(0.22),inner.opacity(0.04)],
+        startPoint:.topLeading,endPoint:.bottomTrailing)))
+      .overlay(Circle().strokeBorder(ring))
+      .shadow(color:inner.opacity(dark ? 0 : 0.32),radius:9)
+      .accessibilityHidden(true)
+  }
+}
+
+private struct SoftPress: ButtonStyle {
+  @Environment(\.isEnabled) var enabled
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
+  func makeBody(configuration: Configuration) -> some View {
+    Pressed(configuration:configuration,enabled:enabled,reduceMotion:reduceMotion)
+  }
+  private struct Pressed: View {
+    let configuration:ButtonStyleConfiguration
+    let enabled:Bool
+    let reduceMotion:Bool
+    @State private var hover = false
+    var body: some View {
+      let down = configuration.isPressed
+      configuration.label
+        .opacity(enabled ? down ? 0.81 : 1 : 0.61)
+        .brightness(hover && enabled ? 0.06 : 0)
+        .scaleEffect(reduceMotion || !enabled ? 1 : down ? 0.965 : hover ? 1.02 : 1)
+        .animation(reduceMotion ? nil : .easeOut(duration:0.15),value:hover)
+        .animation(reduceMotion ? nil : .easeOut(duration:0.11),value:down)
+        .onHover { hover = $0 }
+    }
+  }
+}
+
+private struct GlassPill: ButtonStyle {
+  var primary = false
+  var compact = false
+  @Environment(\.isEnabled) var enabled
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.system(size:compact ? 13 : 15,weight:.semibold,design:.rounded))
+      .foregroundStyle(primary ? ink : Color.white)
+      .padding(.horizontal,compact ? 14 : 18)
+      .frame(minHeight:compact ? 32 : 44)
+      .astraCapsule(primary:primary)
+      .opacity(enabled ? configuration.isPressed ? 0.74 : 1 : 0.54)
+  }
+}
+
 struct AstraWindow: View {
   @ObservedObject var host: Host
-  private let mint = Color(red:0.57,green:1,blue:0.83)
+  @State private var showAccount = false
+  @State private var showUpdates = false
+  @Environment(\.colorSchemeContrast) private var contrast
+  private var opaque:Bool { contrast == .increased }
+
+  private func feature(_ item:RideDestination) -> some View {
+    let primary = item == .ride
+    return Button { host.launch(item) } label: {
+      HStack(spacing:12) {
+        SymbolWell(symbol:item.symbol,color:item.light,size:48,dark:primary)
+        VStack(alignment:.leading,spacing:3) {
+          Text(item.label).font(.system(size:23,weight:.bold,design:.rounded))
+          Text(item.detail).font(.system(size:14,weight:.medium)).opacity(0.92)
+        }.lineLimit(1).minimumScaleFactor(0.8)
+        Spacer(minLength:0)
+        Image(systemName:"arrow.up.right").font(.system(size:16,weight:.bold))
+      }
+      .foregroundStyle(primary ? ink : Color.white)
+      .padding(.leading,16).padding(.trailing,21)
+      .frame(maxWidth:.infinity,minHeight:88)
+      .astraCapsule(primary:primary)
+    }.buttonStyle(SoftPress()).accessibilityLabel(item.label).accessibilityHint(item.detail)
+  }
+
+  private func shortcut(_ item:RideDestination,online:Bool) -> some View {
+    let available = item.available(online:online)
+    let detail = available ? item.detail : "Sign in to join"
+    return Button { host.launch(item) } label: {
+      VStack(spacing:8) {
+        SymbolWell(symbol:item.symbol,color:item.light,size:44)
+        Text(item.label).font(.system(size:15,weight:.semibold,design:.rounded))
+          .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.82)
+      }.frame(maxWidth:.infinity,minHeight:96).contentShape(Rectangle())
+    }.buttonStyle(SoftPress()).disabled(!available)
+      .accessibilityLabel(item.label).accessibilityHint(detail).help(detail)
+  }
+
+  private func launchpad(online:Bool) -> some View {
+    VStack(alignment:.leading,spacing:16) {
+      VStack(alignment:.leading,spacing:10) {
+        Text("Ready to ride?")
+          .font(.system(size:52,weight:.bold,design:.rounded)).tracking(-1.4)
+          .lineLimit(1).minimumScaleFactor(0.76)
+          .shadow(color:.black.opacity(0.62),radius:10,y:3)
+          .accessibilityAddTraits(.isHeader)
+        if let p = host.passport, p.rides > 0 {
+          HStack(spacing:17) {
+            Label(p.distance.formatted() + (p.imperial ? " mi" : " km"), systemImage:"road.lanes")
+            Label(p.rides.formatted() + (p.rides == 1 ? " ride" : " rides"), systemImage:"bicycle")
+            Label(p.peaks.formatted() + (p.peaks == 1 ? " summit" : " summits"), systemImage:"mountain.2")
+          }.monospacedDigit().font(.headline).lineLimit(1).minimumScaleFactor(0.74)
+            .accessibilityElement(children:.combine)
+        }
+      }.padding(.leading,6)
+      HStack(spacing:14) {
+        feature(.ride)
+        feature(.explore)
+      }
+      HStack(spacing:0) {
+        ForEach([RideDestination.race,.clubhouse,.garage,.progress],id:\.rawValue) { item in
+          if item != .race { Rectangle().fill(.white.opacity(0.16)).frame(width:1,height:40) }
+          shortcut(item,online:online)
+        }
+      }.padding(.horizontal,6).padding(.vertical,8).astraGlass(38)
+    }.disabled(!host.ready)
+  }
+
+  private func sensor(_ role:SensorRole) -> some View {
+    let link = host.paired[role]
+    let action = link == nil ? "Pair" : "Disconnect"
+    return HStack(spacing:11) {
+      SymbolWell(symbol:role.symbol,color:role.light,size:37)
+      VStack(alignment:.leading,spacing:3) {
+        Text(role.label).font(.system(size:14,weight:.semibold))
+          .lineLimit(1).minimumScaleFactor(0.84)
+        if let link {
+          Label(link.name,systemImage:"checkmark.circle.fill").font(.caption).foregroundStyle(pearl)
+            .lineLimit(1).help(link.name)
+        }
+      }
+      Spacer(minLength:0)
+      if host.pairing == role {
+        ProgressView().controlSize(.small).accessibilityLabel("Pairing " + role.label)
+      } else {
+        Button(action) { host.pair(role) }.buttonStyle(GlassPill(compact:true))
+          .disabled(!host.ready).accessibilityLabel(action + " " + role.label)
+      }
+    }.frame(minHeight:46)
+  }
+
+  private func switchRow(_ title:String,symbol:String,isOn:Binding<Bool>) -> some View {
+    HStack {
+      Label(title,systemImage:symbol).font(.system(size:14,weight:.semibold))
+        .accessibilityHidden(true).onTapGesture { isOn.wrappedValue.toggle() }
+      Spacer()
+      Toggle(title,isOn:isOn).labelsHidden().toggleStyle(.switch).tint(.mint)
+    }
+  }
+
   private func devices(online: Bool) -> some View {
-    VStack(alignment: .leading,spacing: 13) {
+    VStack(alignment:.leading,spacing:5) {
       HStack {
-        Text("Devices").font(.title2.bold())
+        Text("Devices").font(.system(size:23,weight:.bold,design:.rounded))
+          .accessibilityAddTraits(.isHeader)
         Spacer()
-        Label("Mac Bluetooth", systemImage:"antenna.radiowaves.left.and.right")
-          .font(.caption.weight(.medium)).foregroundStyle(mint)
-      }
-      ForEach(SensorRole.allCases, id:\.rawValue) { role in
-        let link = host.paired[role]
-        HStack(spacing:12) {
-          Image(systemName:role.symbol).font(.title2).foregroundStyle(mint).frame(width:24)
-          VStack(alignment:.leading,spacing:3) {
-            Text(role.label).font(.headline)
-            if let link { Text(link.name).font(.caption).lineLimit(1).foregroundStyle(.secondary) }
-          }
-          Spacer()
-          if host.pairing == role { ProgressView().controlSize(.small) }
-          else {
-            Button(link == nil ? "Pair" : "Disconnect") { host.pair(role) }
-              .disabled(!host.ready).accessibilityLabel((link == nil ? "Pair " : "Disconnect ") + role.label)
-          }
-        }.frame(minHeight:36)
-        Divider()
-      }
+        Label("Mac Bluetooth",systemImage:"antenna.radiowaves.left.and.right")
+          .font(.system(size:12,weight:.semibold)).foregroundStyle(pearl)
+      }.padding(.bottom,7)
+      ForEach(SensorRole.allCases,id:\.rawValue) { role in sensor(role) }
+      Divider().padding(.vertical,6)
       if online {
-        Toggle(isOn:$host.companion) {
-          Label("Phone Companion",systemImage:"iphone")
-            .font(.headline).help("Share live directions and readings with Fitness on your phone.")
-        }.toggleStyle(.switch).tint(.mint)
+        switchRow("Phone Companion",symbol:"iphone",isOn:$host.companion)
+          .help("Share live directions and readings with Fitness on your phone.")
         if host.companion {
-          Text("Fitness → Settings → Astra → Open Companion").font(.caption).foregroundStyle(mint)
+          Text("Fitness → Settings → Astra → Open Companion").font(.caption).foregroundStyle(pearl)
         }
       } else {
-        Toggle("Sync rides when I sign back in",isOn:$host.autoSync)
+        switchRow("Sync rides on sign-in",symbol:"arrow.triangle.2.circlepath",isOn:$host.autoSync)
       }
-    }
-    .padding(24).frame(width:354)
-    .background(Color(red:0.02,green:0.09,blue:0.14).opacity(0.92),in:RoundedRectangle(cornerRadius:25))
-    .overlay(RoundedRectangle(cornerRadius:25).stroke(.white.opacity(0.19)))
+    }.padding(23).astraGlass(40)
   }
-  func welcome(rider: String?, online: Bool) -> some View {
-    VStack(alignment:.leading,spacing:0) {
-      HStack(spacing:12) {
-        Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:44,height:44)
-        Text("ASTRA").font(.system(size:16,weight:.heavy)).tracking(5)
-        Spacer()
-        if let name = rider {
-          Label(name,systemImage:"person.crop.circle").font(.headline).lineLimit(1)
-          if !online { Text("Offline").foregroundStyle(mint) }
-          Button("Sign out") { host.signOut() }.disabled(!host.ready)
+
+  private func account(_ name:String, online:Bool) -> some View {
+    Button { showAccount.toggle() } label: {
+      HStack(spacing:8) {
+        Image(systemName:"person.crop.circle.fill").font(.title2).foregroundStyle(pearl)
+        Text(name).font(.system(size:14,weight:.semibold)).lineLimit(1)
+          .frame(maxWidth:online ? 203 : 164,alignment:.leading).fixedSize(horizontal:true,vertical:false)
+        if !online { Text("Offline").foregroundStyle(pearl).font(.caption).fixedSize().layoutPriority(2) }
+        Image(systemName:"chevron.down").font(.caption.bold())
+      }.padding(.horizontal,14).frame(height:44).astraCapsule()
+    }.buttonStyle(SoftPress()).accessibilityLabel("Account, " + name)
+      .popover(isPresented:$showAccount,arrowEdge:.bottom) {
+        VStack(alignment:.leading,spacing:13) {
+          Label(name,systemImage:"person.crop.circle").font(.headline).lineLimit(2)
+          if !online {
+            Button("Sign in with InFlite") { showAccount=false; host.signIn() }.buttonStyle(GlassPill(primary:true))
+          }
+          Button("Sign out") { showAccount=false; host.signOut() }.buttonStyle(GlassPill())
+        }.padding(18).frame(maxWidth:310).disabled(!host.ready)
+      }
+  }
+
+  private var updates:some View {
+    Button { showUpdates.toggle() } label: {
+      Image(systemName:"gearshape").font(.system(size:19,weight:.medium))
+        .frame(width:44,height:44).astraCapsule()
+        .overlay(alignment:.topTrailing) {
+          if host.fetching { ProgressView().controlSize(.mini) }
+        }
+    }.buttonStyle(SoftPress()).accessibilityLabel("Settings and updates")
+      .help("Settings and updates")
+      .popover(isPresented:$showUpdates,arrowEdge:.bottom) {
+        VStack(alignment:.leading,spacing:16) {
+          Text("Astra " + host.version + " Beta").font(.headline)
+          Toggle("Download world updates in background",isOn:$host.automaticWorld)
+            .toggleStyle(.switch).tint(.mint)
+          Button(host.updateLabel) { showUpdates=false; host.updates() }
+            .buttonStyle(GlassPill(primary:true)).disabled(!host.ready || host.fetching)
+        }.padding(20).frame(width:340)
+      }
+  }
+
+  private func header(_ rider: String?, online: Bool) -> some View {
+    HStack(spacing:12) {
+      Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:48,height:48)
+        .accessibilityHidden(true)
+      Text("Astra").font(.system(size:32,weight:.bold,design:.rounded)).tracking(-0.7)
+        .shadow(color:.black.opacity(0.35),radius:8,y:2)
+      Spacer()
+      if let name = rider {
+        if online {
+          Button { host.launch(watch:true) } label: {
+            Label("Astra TV",systemImage:"play.fill")
+          }.buttonStyle(GlassPill()).disabled(!host.ready)
+        } else {
+          Button("Sign in") { host.signIn() }.buttonStyle(GlassPill(primary:true)).disabled(!host.ready)
+        }
+        account(name,online:online)
+      }
+      updates
+    }
+  }
+
+  private var signIn: some View {
+    VStack(alignment:.leading,spacing:22) {
+      Text("Ride Astra").font(.system(size:74,weight:.bold,design:.rounded)).tracking(-3)
+        .lineLimit(1).minimumScaleFactor(0.62).shadow(color:.black.opacity(0.42),radius:14,y:4)
+        .accessibilityAddTraits(.isHeader)
+      if !host.engineReady {
+        ProgressView("Opening ride engine…")
+      } else {
+        HStack(spacing:14) {
+          Button { host.signIn() } label: {
+            HStack(spacing:20) {
+              Text("Sign in with InFlite")
+              Image(systemName:"arrow.right")
+            }.font(.system(size:18,weight:.semibold,design:.rounded)).padding(.vertical,16).padding(.horizontal,10)
+          }.buttonStyle(GlassPill(primary:true)).keyboardShortcut(.defaultAction).disabled(!host.ready)
+          if host.available {
+            Button("Ride offline") { host.rideOffline() }.buttonStyle(GlassPill()).disabled(!host.ready)
+          }
         }
       }
-      Spacer(minLength:12)
-      HStack(spacing:26) {
-        VStack(alignment:.leading,spacing:20) {
-          Text("Ride Astra").font(.system(size:74,weight:.bold,design:.rounded)).tracking(-3)
-            .lineLimit(1).minimumScaleFactor(0.62)
-          if !host.engineReady {
-            ProgressView("Opening ride engine…")
-          } else if rider == nil {
-            Button("Sign in with InFlite") { host.signIn() }
-              .buttonStyle(.borderedProminent).controlSize(.extraLarge).tint(mint).foregroundStyle(.black)
-              .keyboardShortcut(.defaultAction).disabled(!host.ready)
-            if host.available { Button("Ride offline") { host.rideOffline() }.disabled(!host.ready) }
-          } else {
-            HStack(spacing:10) {
-              Button { host.launch() } label: { Label("Ride",systemImage:"bicycle") }
-                .buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black)
-                .keyboardShortcut(.defaultAction)
-              if online {
-                Button { host.launch(watch:true) } label: { Label("Astra TV",systemImage:"play.rectangle") }
-              } else { Button("Sign in") { host.signIn() } }
-            }.controlSize(.extraLarge).disabled(!host.ready)
-          }
-          if !host.status.isEmpty { Text(host.status).font(.headline).fixedSize(horizontal:false,vertical:true) }
-          if rider != nil && !host.pending.isEmpty {
-            Text(host.pending).font(.callout)
-            if host.canExport { Button("Export pending FIT") { host.exportPending() } }
-          }
-        }.frame(maxWidth:.infinity,alignment:.leading)
-        if rider != nil { devices(online:online) }
-      }
-      Spacer(minLength:12)
-      HStack {
-        Text("ASTRA   /   " + host.version + "   BETA").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(mint)
-        Spacer()
-        Toggle("Download world updates in background", isOn: $host.automaticWorld)
-          .help("Verified updates load next time you open Astra.")
-        Button(host.updateLabel) { host.updates() }.disabled(!host.ready || host.fetching)
-      }
-    }.padding(.horizontal,50).padding(.vertical,32)
-      .background(Skyline()).preferredColorScheme(.dark)
+    }
   }
+
+  private var notices:some View {
+    VStack(alignment:.leading,spacing:8) {
+      if !host.status.isEmpty {
+        Text(host.status).font(.headline).fixedSize(horizontal:false,vertical:true)
+      }
+      if !host.pending.isEmpty {
+        Text(host.pending).font(.callout)
+        if host.canExport { Button("Export pending FIT") { host.exportPending() }.buttonStyle(GlassPill()) }
+      }
+    }.padding(16).astraGlass(22)
+  }
+
+  func welcome(rider: String?, online: Bool) -> some View {
+    GeometryReader { box in
+      let compact = box.size.width < 1040
+      ScrollView {
+        VStack(alignment:.leading,spacing:18) {
+          header(rider,online:online)
+          Spacer(minLength:30)
+          HStack(alignment:.bottom,spacing:compact ? 20 : 32) {
+            VStack(alignment:.leading,spacing:16) {
+              if rider == nil { signIn }
+              else { launchpad(online:online) }
+              if !host.status.isEmpty || !host.pending.isEmpty { notices }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+            if rider != nil { devices(online:online).frame(width:compact ? 322 : 363) }
+          }
+        }
+        .padding(.horizontal,compact ? 26 : 52)
+        .padding(.top,24).padding(.bottom,compact ? 34 : 56)
+        .frame(maxWidth:1340,minHeight:box.size.height)
+        .frame(maxWidth:.infinity)
+      }
+    }
+    .foregroundStyle(.white)
+    .background {
+      Skyline().overlay {
+        LinearGradient(colors:[.clear,.clear,ink.opacity(opaque ? 0.89 : 0.36),
+          ink.opacity(opaque ? 1 : 0.31)],startPoint:.top,endPoint:.bottom)
+      }
+    }.preferredColorScheme(.dark)
+  }
+
   var body: some View {
     ZStack {
       RideWindow(host:host).opacity(host.riding ? 1 : 0)
@@ -183,12 +614,13 @@ struct AstraWindow: View {
       if !host.riding { welcome(rider:host.rider, online:host.online) }
     }.sheet(isPresented:$host.showingLogin) {
       VStack(spacing:0) {
-        HStack {
-          Text("Sign in to Astra").font(.headline)
+        HStack(spacing:10) {
+          Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:36,height:36)
+          Text("Sign in to Astra").font(.title3.bold())
           Spacer()
-          Button("Cancel") { host.cancelSignIn() }.keyboardShortcut(.cancelAction)
-        }.padding(14)
-        Divider()
+          Button("Cancel") { host.cancelSignIn() }.buttonStyle(GlassPill(compact:true))
+            .keyboardShortcut(.cancelAction)
+        }.padding(14).foregroundStyle(.white).background(ink)
         AccountSheet(browser:host.login)
       }.frame(minWidth:440,idealWidth:500,minHeight:460,idealHeight:615)
         .interactiveDismissDisabled()

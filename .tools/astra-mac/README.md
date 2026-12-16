@@ -1,23 +1,27 @@
-# Astra for Mac · 6.5.1 beta
+# Astra for Mac · 7.0.0 beta
 
 This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
 ## Build
 
-1. Install Xcode 15.3 or newer and select its command-line tools. The unsigned build uses the macOS SDK and has no updater dependency.
+1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-6.5.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
+4. The output is `dist/Astra-7.0.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
 
 ## First ride
 
 Sign in with InFlite in the app. The SwiftUI home opens a dedicated InFlite sign-in sheet. The app closes it on return and checks the account over HTTPS. The native client handles syncing and Companion. WebKit renders the bundled ride engine separately. To leave sign-in use Shift–Command–W.
+
+The home screen opens six sections. **Ride** opens the route and workout picker. **Explore** offers Earth routes and GPX files. **Race** opens Grand Tour. **Clubhouse** opens online events. **Garage** opens bike and rider settings. **Progress** shows your passport. An unfinished ride takes priority over shortcuts. The counters on the home screen show this rider’s saved Astra totals on this Mac.
 
 Pair sensors under **Devices**, switch on **Phone Companion** if needed, then choose **Ride**. Pick a course and workout in **Ride**. Set your weight and height in **Garage → Rider setup**. Choose a smart trainer explicitly to control resistance. ANT+ requires a separate Bluetooth bridge. The macOS window supports full screen. Use **Ride → Move ride to** for an external monitor and **Show live ride data on** for a separate dashboard. The app follows changes to the attached displays and offers interface sizes from 85 to 125 percent. Command–Shift–F toggles full screen. Command–Period pauses and releases the trainer. The display stays awake while telemetry is arriving.
 
 The ride engine can render at adaptive resolution or target 1080p, 1440p, 4K, 5K, 6K or 8K, subject to the GPU’s buffer limits. Display refresh and GPU load affect the achievable rate. Use Adaptive on integrated Intel graphics.
 
 Each connected display can have its own dashboard. Its next 800 m of terrain follows the selected exit, with a native Metal elevation strip and a SwiftUI fallback. **Adaptive** follows the active display up to 120 fps. After sustained misses it targets 60 fps and tries the higher rate again after 15 stable seconds.
+
+**Ride → Show Metal 3D ride on** opens an optional second window on a Metal-capable Mac. This native SceneKit view follows you in third person with up to eleven nearby riders. It draws simplified terrain from the road and rider poses in the current ride. It runs alongside the main view, so it adds GPU load. Pause, stop or lose live readings and it clears automatically. Keep the main Astra window visible for ride controls and directions. Closing the Metal window leaves the main ride running.
 
 The ride engine uses WebGL 2 through WKWebView. **Display → Generate in Metal** uses a native Metal compute kernel to generate an optional 2K surface atlas. **Open 2K surface pack** loads a 2048 × 2048 RGBA8 file with the .astraworld extension. In a checkout, `node .tools/astra-mac/surfaces.mjs Astra-Ultra.astraworld` creates one. Frame settings are targets, subject to the hardware and display.
 
@@ -58,11 +62,13 @@ If the recorder stops responding for eight seconds during control, the native ap
 ## Privacy and recovery
 
 - After a successful sign-in, Keychain holds a seven-day offline grant for that account. Choose **Ride offline** to start a solo ride. Save exports a FIT file on the Mac. **Sync saved rides when I sign back in** also queues a copy for Fitness. Untick it before starting to keep the ride on the Mac. The queue retries when signed into the same account and retains conflicting files for export.
-- On a shared Mac, use **Sign out** before handing over the Mac. This removes the grant and clears this app’s WebKit website data. Each account has a separate folder for local drafts, rider measurements, kit, remembered sensor identifiers, unsynced rides and passport in Application Support/Astra. Sign-out retains these files so the same rider can recover them.
+- On a shared Mac, use **Sign out** before handing over the Mac. This removes the grant and clears this app’s WebKit website data. Each account has a separate folder for local drafts, saved personal roads, rider measurements, kit, remembered sensor identifiers, unsynced rides and passport in Application Support/Astra. Sign-out retains these files so the same rider can recover them.
 - A ride saved online goes to the rider’s Fitness account. Event entries, live position, audio, broadcasting and shared ghost splits have separate controls. Live services require a connection and the corresponding InFlite server release. Direct voice is limited to consenting nearby mutual friends and can fail across networks that require a relay.
 - The trainer controls use standard Core Bluetooth services and FTMS. Pairing and the operating system’s permission prompts require the real hardware. Use the trainer’s own stop control if the connection drops.
 
 ## World patches
+
+The new home screen and the Metal 3D window require the 7.0.0 app. World patches update the shared ride engine only.
 
 Enable **Download world updates in background** to check while the home screen is idle. Starting a ride cancels an unfinished check. Only verified patches are staged, and they take effect at relaunch. The default is manual.
 
@@ -74,7 +80,7 @@ To prepare a release from the repository, start with a fresh output directory an
 
 ```sh
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
-node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 65101 6.5.1 "Release notes"
+node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 70001 7.0.0 "Release notes"
 ```
 
 Publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.
@@ -92,15 +98,17 @@ For native app updates, allow Swift Package Manager to fetch Sparkle and configu
 Run these with the Playwright browsers installed. The first test connects a simulated ride and phone to a temporary database. The others exercise the built ride engine with a simulated native bridge, including offline recovery and a second display. The 6.1.0 host supports this ride update through its existing bridge.
 
 ```sh
+node --test .tools/astra-mac/Tests/Launch.test.mjs
 ASTRA_COMPANION=1 ASTRA_INTERVALS=1 ALPINE_MINIFIED=1 node .tools/tests/fitness-alpine.mjs
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
 ASTRA_INTERVALS=1 ALPINE_GPU=1 node .tools/tests/astra-mac.mjs /tmp/astra-world
-WEBKIT=1 ASTRA_INTERVALS=1 ALPINE_GPU=1 node .tools/tests/astra-mac.mjs /tmp/astra-world
+LP_NUM_THREADS=4 WEBKIT=1 ASTRA_LAUNCH=1 ASTRA_INTERVALS=1 ALPINE_GPU=1 node .tools/tests/astra-mac.mjs /tmp/astra-world
 ```
 
 ## Mac validation before release
 
 - Build and launch on a clean Intel and Apple silicon Mac. Verify online and offline launches, the seven-day expiry, account switching and a cancelled file export.
 - Ride a full climb and descent on a base M1 and a newer Mac with a high-refresh external display. Measure frame pacing, memory, heat and input latency at each graphics setting.
+- Open the Metal 3D view before and during a ride. Check bends, climbing out of the saddle, group positions and the road at junctions. Confirm that pausing, switching accounts and disconnecting the display clear the scene. Compare frame times and GPU load with the window closed.
 - Check heart rate, power, cadence and trainer control with real devices. Test pairing cancellation, unplugging, sleep, wake, pause, quit and loss of control during an interval.
 - Verify recovery under the original account, private online saves, FIT round trips, two riders, live revocation, camera changes, direct voice consent and a failed upload. Validate the Developer ID signature, Gatekeeper, notarisation and a signed update on a clean device.

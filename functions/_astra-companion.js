@@ -31,6 +31,39 @@ function workout(f){
   if(cue.step<cue.total)cue.next=block(f.next);
   return cue;
 }
+// Only relative gaps and finite class codes. Never retain a rider identifier,
+// display name, activity title, device data or the peer's exact road position.
+function pack(g){
+  if(!g||!["friends","race","event","team","relay","pace","partner","twin","group","tt","crit","hill","track","qualifier","endurance"].includes(g.mode)
+     ||!Array.isArray(g.wheels)||g.wheels.length>4)invalid();
+  const count=number(g.count,0,128,true);
+  if(g.wheels.length>count)invalid();
+  const result={mode:g.mode,count,wheels:g.wheels.map(w=>{
+    const rider={gap:number(w?.gap,-5000,5000,true),speed:number(w.speed,0,50)};
+    if(["wave","wait","nice","regroup","pull","peel","lead","wheel"].includes(w.signal))rider.signal=w.signal;
+    return rider;
+  })};
+  if(g.place!=null)result.place=number(g.place,1,count+1,true);
+  if(g.left!=null)result.left=number(g.left,0,3600000,true);
+  if(g.gate!=null){
+    const {kind,active,metres}=g.gate;
+    if(!["Sprint","KOM"].includes(kind))invalid();
+    result.gate={kind,active:active===true,metres:number(metres,0,3600000,true)};
+  }
+  return result;
+}
+
+// Earth uses public, numbered branches. Resolve road names on the phone
+// from its own course catalogue. Private imports never have branches.
+function earth(e){
+  if(!Array.isArray(e.options)||e.options.length!==2)invalid();
+  // Older ride screens did not send bearings. Pass through just the two
+  // relative angles on bundled junctions, never a track or GPS heading.
+  if(e.angles!=null&&(!Array.isArray(e.angles)||e.angles.length!==2))invalid();
+  return {id:number(e.id,1,99,true),pick:number(e.pick,0,1,true),distance:number(e.distance,0,560000,true),
+    ...(e.angles?{angles:e.angles.map(a=>number(a,-Math.PI,Math.PI))}:{}),
+    options:e.options.map(o=>({length:number(o?.length,0,100000,true),gain:number(o.gain,0,6000,true),grade:number(o.grade,0,35)}))};
+}
 function frame(f){
   if(!f||![1,-1].includes(f.dir)||!Array.isArray(f.ahead)||f.ahead.length!==41)invalid();
   if(f.pick===3&&(f.edge===24||(f.edge+f.dir)%8===0))invalid();
@@ -47,6 +80,8 @@ function frame(f){
   for(const [key,max] of [["pwr",5000],["hr",260],["cad",300]])if(f[key]!=null)result[key]=number(f[key],0,max);
   if(f.draftWatts!=null)result.draftWatts=number(f.draftWatts,0,32767,true);
   if(result.edge!==24)result.s=number(f.s,0,61000);
+  else if(f.earth!=null)result.earth=earth(f.earth);
+  if(f.pack!=null)result.pack=pack(f.pack);
   if(f.cue!=null)result.cue=workout(f.cue);
   return JSON.stringify(result);
 }
@@ -94,6 +129,10 @@ export async function companion(D,owner,b,now=Date.now()){
         WHEN json_extract(command,'$.kind')='turn' AND (
           json_extract(?4,'$.turns')<>1 OR json_extract(?4,'$.edge')<>json_extract(command,'$.edge')
           OR json_extract(?4,'$.dir')<>json_extract(command,'$.dir')) THEN NULL
+        WHEN json_extract(command,'$.kind')='earth' AND (
+          json_extract(?4,'$.earth.id') IS NOT json_extract(command,'$.junction')
+          OR json_extract(?4,'$.earth.distance')>250
+          OR json_extract(?4,'$.dir')<>json_extract(command,'$.dir')) THEN NULL
         ELSE command END
       WHERE owner=?1 AND id=?2 RETURNING command,seq`,
       b.id,now,frame(b.data),seq,now-5000).first();
@@ -102,7 +141,7 @@ export async function companion(D,owner,b,now=Date.now()){
   }
   if(b.action==="command"){
     const {kind}=b;
-    if(!["turn","lap","pause","wave","wait","nice","regroup"].includes(kind))invalid();
+    if(!["turn","earth","lap","pause","wave","wait","nice","regroup"].includes(kind))invalid();
     const cmd={kind};
     if(kind==="turn"){
       cmd.edge=number(b.edge,0,31,true);
@@ -111,13 +150,20 @@ export async function companion(D,owner,b,now=Date.now()){
       cmd.dir=b.dir;
       cmd.pick=number(b.pick,0,3,true);
       if(cmd.pick===3&&(cmd.edge+cmd.dir)%8===0)invalid();
+    }else if(kind==="earth"){
+      cmd.junction=number(b.junction,1,99,true);
+      if(![1,-1].includes(b.dir))invalid();
+      cmd.dir=b.dir;
+      cmd.pick=number(b.pick,0,1,true);
     }
     const row=await query(`UPDATE fs_astra_display SET command=?3,seq=seq+1,sent=?4
       WHERE owner=?1 AND id=?2 AND updated>?5 AND (command IS NULL OR sent<?5 OR ?6='pause')
       AND (json_extract(?3,'$.pick') IS NOT 3 OR json_extract(payload,'$.paths')=4)
       AND (?6<>'turn' OR (json_extract(payload,'$.turns')=1 AND json_extract(payload,'$.edge')=?7 AND json_extract(payload,'$.dir')=?8))
-      AND (?6 IN ('turn','lap','pause') OR json_extract(payload,'$.social')=1) RETURNING seq`,
-      b.id,JSON.stringify(cmd),now,now-5000,kind,cmd.edge??null,cmd.dir??null).first();
+      AND (?6<>'earth' OR (json_extract(payload,'$.earth.id')=?9 AND json_extract(payload,'$.earth.distance')<=250
+        AND json_extract(payload,'$.dir')=?8))
+      AND (?6 IN ('turn','earth','lap','pause') OR json_extract(payload,'$.social')=1) RETURNING seq`,
+      b.id,JSON.stringify(cmd),now,now-5000,kind,cmd.edge??null,cmd.dir??null,cmd.junction??null).first();
     if(!row)throw new HttpError(409,"Ride changed or command pending. Try again.");
     return {seq:row.seq};
   }

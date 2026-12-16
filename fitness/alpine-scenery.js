@@ -1,8 +1,8 @@
 // Static detail lives in the same streamed tiles as the road. All positions
 // are in metres, including the gallery clearance and the marina waterline.
-import {portal,cascades,village,crowds,roads,TAU,PI,boardwalk,IMPORTED} from "./alpine-course.js";
+import {at,portal,cascades,village,crowds,roads,TAU,PI,boardwalk,IMPORTED,wrap,turnBearing,turnAngles} from "./alpine-course.js";
 export {boardwalk};
-import {cover} from "./alpine-land.js";
+import {cover,cafeAt,earthTown,earthCrossing,inWater} from "./alpine-land.js";
 const {sin,cos,abs,floor,hypot,min,max}=Math;
 const UP=[0,1,0],timber=[.429,.287,.171],pale=[.91,.85,.728],metal=[.146,.19,.223];
 export const pointAt=(p,rise,offset)=>[p.x-p.fz*offset,p.y+rise,p.z+p.fx*offset];
@@ -115,12 +115,78 @@ function windsock(m,{edge,a,b},ground,economy){
   }
 }
 
+// One board per approach, in the segment containing its exact chainage.
+// Both Earth loops visit the same point, but from different directions.
+// A private GPX, a track or a summit road has no exits to advertise.
+const boardSites=new WeakMap();
+const worldAdvance=145,earthAdvance=46;
+function approach(road,a,b,margin=0){
+  if(road.id===IMPORTED){
+    if(!road.exits)return;
+  }else if(a.s>worldAdvance+margin&&b.s<road.length-worldAdvance-margin)return;
+  let sites=boardSites.get(road);
+  if(!sites){
+    sites=[];
+    for(const dir of [1,-1]){
+      if(road.exits){
+        for(const exit of road.exits[0].options)
+          sites.push({edge:road.id,s:wrap(exit.s-earthAdvance*dir,road.length),dir});
+      }else sites.push({edge:road.id,s:dir===1?road.length-worldAdvance:worldAdvance,dir});
+    }
+    boardSites.set(road,sites);
+  }
+  for(const site of sites)if(a.s<=site.s+margin&&b.s>site.s-margin)return site;
+}
+
+function directionBoard(m,site,ground){
+  const p=at(site),norm=hypot(p.fx,p.fz);
+  if(!norm)return;
+  const x=p.fx/norm,z=p.fz/norm;
+  // All four corners and the pole fit within a metre of the anchor.
+  // Reject the entire assembly beside other roads or a steep drop.
+  const X=p.x-z*6.6,Z=p.z+x*6.6,g=ground(X,Z);
+  if(g.dist<6.4||abs(g.y-p.y)>.8||inWater(X,Z))return;
+  const v=(u,h,d=0)=>[X-z*u+x*d,p.y+h,Z+x*u+z*d];
+  const front=[-x,0,-z],back=[x,0,z],alloy=[.58,.65,.69];
+  const white=[.78,.89,.94],enamel=[.023,.135,.178],trim=[.42,.62,.64];
+  m.tube(v(0,-1.4,.11),v(0,2.86,.11),.075,.061,alloy,6);
+  m.tube(v(0,-.42,.11),v(0,.31,.11),.12,.12,metal,6);
+  m.tube(v(0,.65,.11),v(0,.81,.11),.081,.081,[.98,.54,.09],6);
+  // Folded rim and an opaque back. A rider passing the sign in reverse
+  // must never see the arrows mirrored through the plate.
+  const corner=[[-.83,-.92],[.83,-.92],[.94,-.81],[.94,.81],[.83,.92],[-.83,.92],[-.94,.81],[-.94,-.81]];
+  const plate=(i,d=0,k=1)=>v(k*corner[i][0],2.16+k*corner[i][1],d);
+  for(let i=0;i<8;i++){
+    const j=(i+1)%8;
+    m.quad(plate(i),plate(j),plate(j,0,.94),plate(i,0,.94),trim,front,23);
+    m.quad(plate(i),plate(i,.07),plate(j,.07),plate(j),alloy);
+  }
+  for(const [i,j,k,l] of [[0,1,2,7],[7,2,3,6],[6,3,4,5]]){
+    m.quad(plate(i,0,.94),plate(j,0,.94),plate(k,0,.94),plate(l,0,.94),enamel,front);
+    m.quad(plate(l,.07),plate(k,.07),plate(j,.07),plate(i,.07),metal,back);
+  }
+  // Match the bearings and minimum arrow separation on the rider's HUD.
+  // All exits are white. Only the HUD knows the rider's chosen route.
+  const angles=turnAngles([0,1,2,3].map(i=>turnBearing(site,i)).filter(Number.isFinite));
+  const centre=2.16;
+  m.quad(v(-.058,1.44,-.02),v(.058,1.44,-.02),v(.058,centre,-.02),v(-.058,centre,-.02),white,front,23);
+  for(const angle of angles){
+    const dx=sin(angle),dy=cos(angle);
+    const mark=(along,side)=>v(along*dx+side*dy,centre+along*dy-side*dx,-.02);
+    m.quad(mark(-.035,-.046),mark(-.035,.046),mark(.55,.046),mark(.55,-.046),white,front,23);
+    const tip=mark(.774,0);
+    m.quad(mark(.55,-.102),mark(.55,.102),tip,tip,white,front,23);
+  }
+}
+
 export function verge(m,grass,seg,ground,surface,rng,economy){
   const {edge,a,b,i}=seg;
+  if(earthCrossing(roads[edge],a))return;
+  const board=approach(roads[edge],a,b,8);
   const dock=boardwalk(edge,a.s);
   const inside=portal(edge,a.s)>0;
   if(inside)gallery(m,a,b,i,edge>IMPORTED);
-  else if(!dock)windsock(m,seg,ground,economy);
+  else if(!dock&&!board)windsock(m,seg,ground,economy);
   if(b.s-a.s<2.45)return;
   if(a.y>1150)return;
   const [wood,field,sand]=cover(a.x,a.z,a.y);
@@ -128,6 +194,7 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
   const beach=edge===28||edge===4 || edge===3 && a.s>1800;
   const port=edge===16||edge===21||edge===0 && a.s<880 || edge===1 && a.s>1280 && a.s<1810 || edge===7 && a.s>2310;
   for(const d of [-1,1]){
+    if(cafeAt(edge,a.s)?.side===d||board?.dir===d)continue;
     if((edge===16||edge===21)&&a.s>609&&a.s<917&&d===1)continue;
     // The branches share a shoulder for the first and last few metres.
     if(atFork && (edge<8?d>0:d<0)){
@@ -153,6 +220,9 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
         const dx=d*(5.12+rng()*1.68),y=a.y+(b.y-a.y)*f;
         const h=.18+rng()*.39+.12*field;
         const X=x-a.fz*dx,Z=z+a.fx*dx;
+        // A third branch can still share the outside verge after two
+        // lanes have separated. Check the actual clump against all lanes.
+        if((atFork||edge===IMPORTED)&&ground(X,Z).dist<5.05)continue;
         if(sand<.6 || rng()<.41)
           tuft(grass,X,surface(X,Z,y-.13),Z,h,sand>.5,rng,economy);
       }
@@ -160,7 +230,7 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
     if(i%2===1 || inside)continue;
     const [x,,z]=pointAt(a,0,d*(7.6+2.8*rng()));
     const g=ground(x,z);
-    if(g.dist<6.5 || g.y<2)continue;
+    if(g.dist<6.5 || g.y<2 || inWater(x,z))continue;
     g.y=surface(x,z,g.y);
     if((beach || port) && i%6===0 && (d>0 || rng()<.52)){
       palm(m,x,g.y,z,7+rng()*10,rng);
@@ -177,7 +247,16 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
 
 // Place boats on the water, independently of the local terrain tile edges.
 // The furled and full sails alternate along the shore.
-function yacht(m,x,z,angle,length,moored){
+function yacht(m,x,z,angle,length,moored,terrain){
+  const first=m.data?.length;
+  // Only sail a full turn when both the hull and the boom clear the
+  // shoreline. The boats inside narrow marinas swing on their moorings.
+  let sailing=!moored;
+  for(let k=0;sailing&&k<16;k++){
+    const a=k*TAU/16;
+    for(const r of [26,40,54])if(terrain(x+r*cos(a),z+r*sin(a))>-7)sailing=false;
+  }
+  if(sailing)angle=0;
   const dx=cos(angle),dz=sin(angle);
   const pt=(a,h,b=0)=>[x+length*(a*dx-b*dz),length*h,z+length*(a*dz+b*dx)];
   const white=[1.03,1.03,.98],navy=[.052,.197,.271];
@@ -200,14 +279,47 @@ function yacht(m,x,z,angle,length,moored){
     m.quad(pt(.09,.21),pt(.47,.139,.08),pt(.09,1.1),pt(.09,1.1),white,n);
     m.quad(pt(.051,.66,.011),pt(-.221,.66,.109),pt(-.188,.726,.098),pt(.052,.726,.011),[.912,.274,.066],n);
   }
+  if(first!=null)for(let k=first;k<m.data.length;k+=12){
+    m.data[k+9]=x;m.data[k+10]=z;m.data[k+11]=sailing?38:37;
+  }
+}
+
+// The balloon launch site sits on the harbour side of the lake. A short
+// stitched envelope, rigging and wicker basket share one translation.
+function balloon(m,x,y,z,phase,hue){
+  const pt=(a,h,b)=>[x+a,y+h,z+b];
+  const sections=[[4,1.32],[7,3.9],[11,6.86],[14,7.84],[17,8],[20,7.56],[23,5.82],[24.4,3.5],[25,0]];
+  const sides=18;
+  movingPart(m,41,phase,()=>{
+    for(let i=0;i<sides;i++){
+      const theta=i*TAU/sides;
+      const q=(j,f=0)=>pt(cos(theta+f)*sections[j][1],sections[j][0],sin(theta+f)*sections[j][1]);
+      for(let j=1;j<sections.length;j++){
+        const k=(i+Math.min(3,j-1))%6;
+        const cloth=k<2?pale:k<5?hue:[.083,.14,.219];
+        m.quad(q(j-1),q(j),q(j,TAU/sides),q(j-1,TAU/sides),cloth,j===sections.length-1?UP:null);
+      }
+    }
+    m.tube(pt(0,0,0),pt(0,1.15,0),.87,1.03,timber,7);
+    m.tube(pt(0,1.15,0),pt(0,1.33,0),1.05,1.05,metal,7);
+    for(const a of [-1,1])for(const b of [-1,1])
+      m.tube(pt(a*.68,1,b*.68),pt(a*.95,4,b*.95),.046,.046,metal,3);
+  },h=>h-y);
 }
 
 export function waterfront(m,terrain) {
+  if(m.data)for(const [s,offset,h,phase,hue] of [
+    [65,-83,34,.9,[.984,.238,.047]],[154,-154,55,3.1,[.103,.608,.606]],
+    [257,-94,39,5.3,[.982,.518,.102]]
+  ]){
+    const [x,,z]=pointAt(at({edge:0,s,dir:1}),0,offset);
+    balloon(m,x,h,z,phase,hue);
+  }
   for(const edge of [25,28,29,31]){
     const pts=roads[edge].points;
     for(let i=100;i<pts.length-70;i+=37){
       const [x,,z]=pointAt(pts[i],0,(edge===29?1:-1)*(88+22*sin(i)));
-      if(terrain(x,z)<-6)yacht(m,x,z,i*1.25,12+5*sin(i),true);
+      if(terrain(x,z)<-6)yacht(m,x,z,i*1.25,12+5*sin(i),true,terrain);
     }
   }
   for(const edge of [0,1,3,4,7]){
@@ -218,7 +330,7 @@ export function waterfront(m,terrain) {
       const quay=edge===0 || edge===1 || edge===7;
       const [x,,z]=pointAt(p,0,-(quay?84+19*sin(i):178+50*sin(i)));
       if(terrain(x,z)>-8)continue;
-      if(quay || i%2===0)yacht(m,x,z,i*.88,quay?18+6*cos(i):16,i%3===1 || quay && i%2===0);
+      if(quay || i%2===0)yacht(m,x,z,i*.88,quay?18+6*cos(i):16,i%3===1 || quay && i%2===0,terrain);
     }
     // Birds are anchored over the water, away from the roads and camera.
     const [x,,z]=pointAt(points[start+50],0,-163);
@@ -326,8 +438,107 @@ function tower(m,a,d,height,width,base,glass){
   }
   m.quad(...roof,metal,UP);
 }
-export function landmarks(m,{edge,a,b,i},ground,rng,economy){
+// The same stop is reachable from either direction. Its terrace is level,
+// even at the summit, with a retaining wall cut into the uphill verge.
+function coffeeHouse(m,stop,economy,rng){
+  const p=at({...stop,dir:1}),side=stop.side;
+  const deck=.22+abs(p.grade)*8.5;
+  const q=(x,h,d)=>[p.x+p.fx*x-p.fz*d*side,p.y+deck+h,p.z+p.fz*x+p.fx*d*side];
+  const tile=[.67,.57,.47],teal=[.032,.399,.354],apricot=[1,.339,.087];
+  const accent=stop.edge===7||stop.edge===25||stop.edge===29?teal:apricot;
+  const normal=[side*p.fz,0,-side*p.fx];
+  const facade=(x,y,w,h,d,c,k=0)=>m.quad(q(x,y,d),q(x+w,y,d),q(x+w,y+h,d),q(x,y+h,d),c,normal,k);
+  const roof=(w,d1,d2,h1,h2,c)=>m.quad(q(-w,h1,d1),q(w,h1,d1),q(w,h2,d2),q(-w,h2,d2),c,UP);
+  roof(8,4.78,17,0,0,tile);
+  facade(-8,-5,16,5,4.78,tile,19);
+  facade(-8,-.18,16,.18,4.74,pale);
+  facade(-6,0,12,4.4,10,pale,11);
+  facade(-6,3.46,12,.86,9.96,accent);
+  for(let j=-2;j<=2;j++){
+    const x=j*2.34-1.07;
+    facade(x,0,2.14,3.14,9.925,metal);
+    facade(x+.07,j?.4:.07,2,j?2.51:2.84,9.86,metal,12);
+    facade(x+1.03,0,.08,3,9.78,metal);
+  }
+  roof(6.5,9.38,13.3,4.25,6,metal);
+  roof(6.5,13.3,17.2,6,4.25,metal);
+  for(let j=-10;j<10;j++){
+    const x=j*.6,u=(j+1)*.6,col=j%2?pale:accent;
+    m.quad(q(x,3.44,10),q(u,3.44,10),q(u,2.72,7.86),q(x,2.72,7.86),col,UP);
+    facade(x,2.43,.6,.29,7.86,col);
+  }
+  for(const d of [-1,1]){
+    const end=(x,y,z)=>q(x*d,y,z),n=[p.fx*d,0,p.fz*d];
+    m.quad(end(8,-5,4.78),end(8,-5,17),end(8,0,17),end(8,0,4.78),tile,n,19);
+    m.quad(end(6,0,10),end(6,0,16.9),end(6,4.4,16.9),end(6,4.4,10),pale,n,11);
+    m.quad(end(6,4.38,10),end(6,4.38,16.9),end(6,6,13.3),end(6,6,13.3),timber,n);
+    m.quad(end(6.04,.46,10.84),end(6.04,.46,16),end(6.04,3.25,16),end(6.04,3.25,10.84),metal,n,12);
+    for(const z of [10.8,12.53,14.25,15.98])
+      m.quad(end(6.08,.41,z),end(6.08,.41,z+.105),end(6.08,3.31,z+.105),end(6.08,3.31,z),timber,n);
+    for(const h of [.38,2.48,3.24,4.25])
+      m.quad(end(6.09,h,10.57),end(6.09,h,16.29),end(6.09,h+.115,16.29),end(6.09,h+.115,10.57),accent,n);
+    // Keep the upper terrace accessible from the uphill side.
+    if(d*p.grade>=0){
+      for(let i=0;i<3;i++){
+        const u=8+i*.39,v=u+.39,h=-i*.183;
+        m.quad(end(u,h,5.3),end(v,h,5.3),end(v,h,7.3),end(u,h,7.3),pale,UP);
+        m.quad(end(v,h,5.3),end(v,h,7.3),end(v,h-.2,7.3),end(v,h-.2,5.3),tile,n);
+      }
+    }
+    if(deck>.54){
+      for(const h of [.46,1.01]){
+        m.tube(end(0,h,4.94),end(8,h,4.94),.043,.043,metal,5);
+        m.tube(end(8,h,7.55),end(8,h,16),.043,.043,metal,5);
+      }
+      for(let i=0;i<=8;i+=2){
+        m.tube(end(i,0,4.94),end(i,1.02,4.94),.058,.058,metal,5);
+        m.tube(end(8,0,7.6+i),end(8,1.02,7.6+i),.058,.058,metal,5);
+      }
+    }
+    // A backlit cup faces each approach. All the detail is drawn in the
+    // single landscape pass, with no per-stop textures or DOM overlays.
+    m.tube(end(6.97,0,6.39),end(6.97,4.51,6.39),.07,.07,metal,6);
+    m.tube(end(6.97,4.46,6.39),end(6.97,4.46,4.68),.054,.054,metal,5);
+    for(const [u,v] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]])
+      m.vertex(end(6.97,3.63+v*.81,5.51+u*.81*side*d),n,accent,u,v,40);
+    // Sun shades, café tables and a guest beside each table.
+    m.tube(end(3.48,0,6.42),end(3.48,2.49,6.42),.057,.045,metal,5);
+    m.tube(end(3.48,.76,6.42),end(3.48,.84,6.42),.64,.64,timber,8);
+    m.tube(end(3.48,.84,6.04),end(3.48,1.01,6.04),.065,.081,pale,6);
+    const rim=a=>end(3.48+cos(a)*1.4,2.13,6.42+sin(a)*1.4);
+    for(let j=0;j<10;j++)m.quad(rim(j*TAU/10),rim((j+1)*TAU/10),end(3.48,2.64,6.42),end(3.48,2.64,6.42),j%2?pale:accent,UP);
+    const [x,y,z]=end(2.57,.12,5.9);
+    supporter(m,{...p,x,y,z},0,d*3,rng);
+  }
+  if(!economy){
+    // Road bike resting against the rack at the centre of the terrace.
+    const black=[.04,.05,.064],bike=(x,h)=>q(x,h,5.4+h*.17);
+    m.tube(q(-1.3,.57,5.63),q(1.3,.57,5.63),.049,.049,metal,6);
+    for(const d of [-1,1]){
+      m.tube(q(d*1.3,.57,5.63),q(d*1.3,0,5.63),.047,.047,metal,5);
+      const tyre=(a,r)=>bike(.55*d+r*cos(a),.35+r*sin(a));
+      for(let j=0;j<16;j++){
+        const a=j*TAU/16,b=(j+1)*TAU/16;
+        m.quad(tyre(a,.34),tyre(a,.3),tyre(b,.3),tyre(b,.34),black,normal);
+      }
+    }
+    const A=bike(-.55,.35),B=bike(.55,.35),C=bike(-.09,.28),D=bike(-.25,.87),E=bike(.38,.82);
+    for(const [a,b] of [[A,C],[C,D],[A,D],[D,E],[E,C],[B,E]])m.tube(a,b,.031,.024,apricot,5);
+    m.tube(bike(-.38,.91),bike(-.15,.91),.05,.02,black,5);
+  }
+}
+
+export function landmarks(m,{edge,a,b,i,joint},ground,rng,economy){
   const road=roads[edge],bay=edge===16||edge===21;
+  const sign=approach(road,a,b);
+  if(sign)directionBoard(m,sign,ground);
+  const stop=cafeAt(edge,a.s,24);
+  if(stop){
+    if(a.s<=stop.s&&stop.s<b.s)coffeeHouse(m,stop,economy,rng);
+    // Leave the summit cable car in place above the terrace.
+    if(edge!==30)return;
+  }
+  if(joint?.shared||earthCrossing(road,a))return;
   const station=bay&&a.s>630&&a.s<900;
   const special=!!road.source?.key;
   const zone=road.source?.key;
@@ -366,7 +577,7 @@ export function landmarks(m,{edge,a,b,i},ground,rng,economy){
   const crosses=metres=>a.s<=metres&&b.s>metres;
   if(bay&&b.s>944&&a.s<1094)suspension(m,a,b,i,944);
   if((edge===1||edge===7||edge===21)&&crosses(310))crossing(m,a,false);
-  if(edge>IMPORTED)regionalDetail(m,edge,a,b,i,ground,rng,economy);
+  if(!stop&&(edge>IMPORTED||road.source?.earth))regionalDetail(m,edge,a,b,i,ground,rng,economy);
   if(cascades(edge).some(crosses))cascade(m,a,rng);
   if(edge===30&&(crosses(10590)||crosses(16210)||crosses(39940)||crosses(46860)))crossing(m,a,true);
   if(special||edge>=17&&edge<IMPORTED&&!bay||edge===30){
@@ -398,13 +609,15 @@ export function landmarks(m,{edge,a,b,i},ground,rng,economy){
   }
   const fan=crowds(edge,a.s);
   if(fan&&i%(economy?3:2)===0){
+    const board=approach(road,a,b,4);
     for(const side of [-1,1]){
+      if(board?.dir===side)continue;
       const offset=side*5.11,[x,,z]=pointAt(a,0,offset);
       if(ground(x,z).dist>4.76)supporter(m,a,offset,i+side,rng);
     }
   }
   if(bay){
-    if(i%9===0){
+    if(i%9===0&&!approach(road,a,b,3)){
       for(const d of [-1,1]){
         const base=pointAt(a,-1,d*4.48),top=pointAt(a,5.65,d*4.48);
         m.tube(base,top,.066,.052,metal,5);
@@ -533,14 +746,17 @@ function suspension(m,a,b,i,start){
 // Windmills, pantile cottages and lakeside villages follow the local road
 // tangent. The terrain query also checks the other side of a switchback.
 function regionalDetail(m,edge,a,b,i,ground,rng,economy){
-  const town=village(edge,a.s),marsh=edge===29,italy=edge===25||edge===31,alps=edge===30;
+  const road=roads[edge],earth=road.source?.earth;
+  const town=earth?earthTown(road,a):village(edge,a.s);
+  const marsh=edge===29||earth?.id==="norfolk"||earth?.id==="suffolk";
+  const italy=edge===25||edge===31||earth?.id==="mallorca",alps=edge===30||earth?.terrain==="alpine";
   if(portal(edge,a.s)||a.s<130||roads[edge].length-a.s<130)return;
   const frame=d=>{
     const [x,,z]=pointAt(a,0,d),g=ground(x,z);
-    if(g.y<1||g.dist<Math.abs(d)*.82||Math.abs(g.y-a.y)>6)return;
+    if(g.y<1||g.dist<Math.abs(d)*.82||Math.abs(g.y-a.y)>6||earth&&inWater(x,z))return;
     return (f,h,s=0)=>[x+a.fx*f-a.fz*s,g.y+h+f*a.grade,z+a.fz*f+a.fx*s];
   };
-  if(marsh&&[194,4010,8810,15100,18910].some(at=>a.s<=at&&b.s>at)){
+  if(marsh&&!earth&&[194,4010,8810,15100,18910].some(at=>a.s<=at&&b.s>at)){
     const q=frame(-21);
     if(q){
       const brick=[.51,.24,.14],slate=[.17,.18,.21];
@@ -617,11 +833,11 @@ function regionalDetail(m,edge,a,b,i,ground,rng,economy){
     if(!economy||i%8===0)supporter(m,a,5.7*side,i,rng);
   }
   // Hedgerows break for the villages and leave the seaward side exposed.
-  if(marsh&&!town&&a.s<8000&&i%2===0){
+  if(marsh&&!town&&(earth||a.s<8000)&&i%2===0){
     const q=frame(8.2);
     if(q)for(const along of [-2.25,2.25])plant(m,...q(along,-.44),1.94,8,[.68,.79,.54],5.15);
   }
-  if((edge===27||edge===26)&&i%61===0){
+  if((edge===27||edge===26||earth?.terrain==="lakes")&&i%61===0){
     const q=frame(11);
     if(!q)return;
     const fawn=[.565,.312,.153];

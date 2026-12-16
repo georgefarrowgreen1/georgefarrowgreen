@@ -219,7 +219,7 @@ export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000)
   const side=st.crosswind||0;
   const air=Math.hypot(speed+(st.headwind||0),side)*Math.sqrt(1-clamp(st.draft||0));
   const rush=clamp(air/18),roll=rolling*Math.sqrt(clamp(speed/15));
-  const wheels=Math.max(.05,speed/10);
+  const wheels=Math.max(.05,speed/10),contact=roll*Math.sqrt(st.tyreBuzz||1);
   // Sum power, not amplitudes. One panned layer keeps a full field cheap.
   // Riders on the next hairpin can be metres away across the hillside.
   let pack=0,balance=0;
@@ -251,13 +251,13 @@ export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000)
     fans:[open*(crowds(edge,s)?.34:villageHere?.135:0),1,.12*dir],
     traffic:[car?rolling*.38*car.fade/(1+(gap/13)**2):0,1+Math.tanh(gap/6)*((speed+12)/343),-.68],
     thunder:[st.conditions?.thunder&&!st.conditions.snow?open*.38:0,.94],
-    cobbles:[road==="Cobbles"?roll*.39:0,wheels],
+    cobbles:[road==="Cobbles"?contact*.39:0,wheels],
     wind:[rolling*(1-.68*tunnel)*.72*rush**1.4,.73+.51*rush,clamp(side/15,-.34,.34)],
-    tyre:[roll*(road==="Asphalt"?.34:.21),.62+.38*wheels],
-    gravel:[road==="Gravel"?roll*.45:0,.52+.48*wheels],
-    timber:[road==="Timber"?roll*.37:0,wheels],
+    tyre:[contact*(road==="Asphalt"?.34:.21),.62+.38*wheels],
+    gravel:[road==="Gravel"?contact*.45:0,.52+.48*wheels],
+    timber:[road==="Timber"?contact*.37:0,wheels],
     spray:[roll*.32*wet*(1-tunnel),.86+.14*wheels],
-    brake:[st.brake?roll*.38:0,.66+.34*wheels],
+    brake:[st.brake?roll*.38:st.autoBraking?roll*.19:0,.66+.34*wheels],
     chain:[rolling*turning*(.12+.17*load+.04*(st.stand||0)),clamp(rpm/90,.12,2.6)],
     hub:[rolling*(1-turning)*(.15+.15*roll),wheels],
     bunch:[rolling*.23*Math.sqrt(Math.min(2,pack)),.83+.34*wheels,pack?balance/pack:0]

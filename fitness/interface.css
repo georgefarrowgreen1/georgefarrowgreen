@@ -618,41 +618,109 @@ dialog.rr::backdrop { background: #06081199; backdrop-filter: blur(6px); }
 
 /* Companion prioritises one-handed navigation on a handlebar mount. */
 .fx-mac .fx-open-companion {border:1px solid #61988e8c;background:#4acaad1c;color:inherit;font:650 16px system-ui;border-radius:16px;min-height:50px}
-dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;background:radial-gradient(ellipse at 0 0,#133e48,transparent 58%),#081524;border:1px solid #89dce228;border-radius:22px;padding:14px;width:min(100vw,490px);max-width:100vw;height:min(100dvh,900px);max-height:100dvh;overflow:auto;overscroll-behavior:contain;font:500 14px/1.24 system-ui;font-variant-numeric:tabular-nums;margin:auto}
-.ac-screen::backdrop {background:#010715d9;backdrop-filter:blur(12px)}
-.ac-screen [hidden]{display:none!important}
-.ac-screen header,.ac-actions {display:flex;align-items:center;gap:6px}
-.ac-screen header b {font-size:18px;letter-spacing:-.6px;margin-right:auto}
-.ac-screen header span {color:#ffc686;font-size:12px;margin-right:4px}
-.ac-screen .online,.ac-screen .ac-guidance span,.ac-screen .ac-profile {color:#82ffdb}
-.ac-screen button {min-height:46px;min-width:0;border-radius:14px;border:1px solid #b1e6fb2a;background:#d1f1ff10;color:inherit;padding:6px 9px;font:650 14px/1.2 system-ui;cursor:pointer;touch-action:manipulation}
-.ac-screen button:active,.ac-screen [aria-pressed=true] {background:#8df6d1;color:#0a292b}
-.ac-screen section {display:grid;gap:10px;margin:14px 0}
-.ac-guidance strong,.ac-wait strong {display:block;font-size:clamp(23px,6.8vw,31px);line-height:1.1;letter-spacing:-.9px}
-.ac-guidance span {display:flex;align-items:center;gap:6px;margin:6px 0;font-size:17px;font-weight:650}
-.ac-map {position:relative;overflow:hidden;border-radius:20px;background:#13364a}
+
+/* The phone runs directly from Fitness settings as well as inside the recorder.
+   Keep the mountain landscape still and put live data on its own glass layers. */
+dialog.ac-screen {
+  --ac-ink:light-dark(#102f44,#f6fcff);--ac-soft:light-dark(#28495a,#d1e7ef);
+  --ac-mint:light-dark(#005447,#9bffe3);--ac-amber:light-dark(#863615,#ffcca0);
+  --ac-blue:light-dark(#155a90,#99d5ff);--ac-pink:light-dark(#a82e4f,#ffacc1);
+  --ac-line:light-dark(#17354a27,#eefbff30);
+  --ac-frost:light-dark(#f4fbffb8,#0f253d9c);
+  --ac-glass:linear-gradient(134deg,#ffffff21,#f1fcff05 46%,#fff1),var(--ac-frost);
+  --ac-rim:inset 0 1px 1px #fff8,inset 0 0 0 1px #f4fdff38,inset 0 -1px 3px #a4daff33,0 5px 20px #02162e24;
+  --ac-pearl:linear-gradient(157deg,#f1fff9 0%,#bafce9 34%,#92ebd7 72%,#c2ffee);
+  --ac-r:clamp(20px,6.7vw,27px);--ac-gap:clamp(6px,1.42dvh,13px);
+  margin:auto;isolation:isolate;overflow:auto;overscroll-behavior:contain;
+  width:min(100vw,490px);max-width:100vw;height:min(100dvh,904px);max-height:100dvh;
+  padding:max(env(safe-area-inset-top),14px) 14px max(env(safe-area-inset-bottom),16px);
+  border:0;border-radius:32px;font:500 14px/1.22 var(--font,system-ui);letter-spacing:-.015em;
+  font-variant-numeric:tabular-nums;background:#0b2439;color:#f6fcff;color:var(--ac-ink)
+}
+dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
+.ac-screen::backdrop {background:#010715cb;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.ac-screen [hidden] {display:none!important}
+.ac-screen .ac-sky {position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none;background:linear-gradient(#093956,#031521)}
+.ac-screen .ac-sky .as-backdrop {position:absolute;inset:0;z-index:0;width:100%;height:100%;object-fit:cover;object-position:19% 0}
+.ac-screen .ac-sky::after {
+  content:"";position:absolute;inset:0;
+  background:radial-gradient(ellipse 80% 35% at 2% 97%,#1ca3b457,transparent),
+    radial-gradient(ellipse 64% 26% at 88% 39%,#ff9d7540,transparent),
+    linear-gradient(light-dark(#e4fcfff5,#05213cef),light-dark(#d4f7ffe0,#06283dce) 16%,light-dark(#fdfcff3d,#14143266) 38%,light-dark(#afe5ec78,#051d2c77) 61%,light-dark(#c6ecfaff,#04142aee))
+}
+.ac-screen:has(.ac-wait:not([hidden])) .ac-sky::after {
+  background:radial-gradient(ellipse 75% 40% at 10% 100%,#4cdecc58,transparent),
+    linear-gradient(light-dark(#e0faffef,#052039ed),#28466508 33%,transparent 52%,light-dark(#d7fbff8a,#06163378) 69%,light-dark(#9bd5e7,#051c30))
+}
+.ac-screen header,.ac-actions,.ac-screen header>b,.ac-screen .ac-tabs,.ac-screen button,.ac-screen .ac-connection {
+  display:flex;align-items:center;gap:8px
+}
+.ac-screen header {flex:none;justify-content:space-between}
+.ac-screen header>b {margin-inline-start:6px;font:700 19px/1.1 var(--font-d,system-ui);letter-spacing:-.045em}
+.ac-screen button,.ac-screen select {min-height:44px;min-width:0;color:inherit;cursor:pointer;touch-action:manipulation}
+.ac-screen button {justify-content:center;gap:5px;border:0;border-radius:999px;padding:6px 10px;font-weight:650;letter-spacing:-.02em}
+.ac-screen button,.ac-screen :is(.ac-setup,.ac-tabs,.ac-connection,.ac-metrics,.ac-profile,.ac-group,.ac-climb,.ac-custom,.ac-feedback) {
+  background:var(--ac-glass);box-shadow:var(--ac-rim);
+  -webkit-backdrop-filter:blur(23px) saturate(138%);backdrop-filter:blur(23px) saturate(138%)
+}
+.ac-screen :is(button,select,input):focus-visible {outline:3px solid var(--ac-mint);outline-offset:2px}
+.ac-screen header>b:focus {outline:none}
+.ac-screen .ac-tabs {padding:4px;gap:1px;flex:1;border-radius:999px;min-width:0}
+.ac-screen .ac-tabs button {padding-inline:4px;flex:1;border-radius:999px;background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+.ac-screen .ac-tabs button:last-child,.ac-screen .ac-close {padding:0;flex:0 0 44px}
+.ac-screen button.ac-close {font-size:0;gap:0;width:48px;flex-basis:48px;height:48px}
+.ac-screen button[aria-pressed=true],.ac-screen .ac-control button:last-child {
+  background:var(--ac-pearl);box-shadow:inset 0 1px 1px #fff,inset 0 -2px 5px #45877842,0 3px 10px #01291826;
+  color:#052e31
+}
+.ac-screen .ac-connection {width:fit-content;font:650 13px/1.2 var(--font);padding:7px 12px;gap:7px;border-radius:999px;color:var(--ac-amber)}
+.ac-screen .ac-connection::before {content:"";width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}
+.ac-screen .online {color:var(--ac-mint);grid-area:1/2}
+.ac-screen .ac-wait {display:flex;flex-direction:column;flex:1;gap:20px;align-items:center;padding:0 4px 8px}
+.ac-screen .ac-handshake {
+  position:relative;margin:auto 0 clamp(10px,3.4dvh,38px);flex:none;display:grid;place-items:center;width:102px;aspect-ratio:1;
+  border-radius:36px;color:white;background:linear-gradient(145deg,#eaffff85,#26628091 57%,#36628e56);
+  box-shadow:inset 0 1px 1px #fff,inset 0 -1px 2px #9ddcffab,inset 0 0 0 1px #fff5,0 9px 28px #1d354654;
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)
+}
+.ac-screen .ac-handshake svg {filter:drop-shadow(0 2px 2px #16426365)}
+.ac-screen .ac-setup {display:grid;gap:18px;width:100%;max-width:414px;border-radius:32px;padding:24px;--ac-frost:light-dark(#f5feffe0,#102740c4)}
+.ac-screen .ac-setup strong {font:750 clamp(24px,7vw,31px)/1.1 var(--font-d,system-ui);letter-spacing:-.045em}
+.ac-screen .ac-setup>div {display:flex;align-items:flex-start;gap:14px}
+.ac-screen .ac-setup svg {width:42px;height:42px;flex:none;padding:9px;border-radius:50%;color:var(--ac-mint);background:light-dark(#42c5aa33,#71ffdb22)}
+.ac-screen .ac-setup>div:last-child svg {color:var(--ac-blue);background:light-dark(#449ed52e,#68b3ef2e)}
+.ac-screen .ac-setup p {font-size:15px;line-height:1.35;margin:0;color:var(--ac-soft)}
+.ac-screen .ac-setup b {display:block;color:var(--ac-ink);font-size:17px;letter-spacing:-.025em;margin-bottom:3px}
+.ac-screen section {display:flex;flex-direction:column;gap:var(--ac-gap);flex:auto}
+.ac-directions,.ac-data {display:contents}
+.ac-screen .ac-guidance {display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto;gap:3px 6px;padding-inline:5px}
+.ac-screen .ac-guidance strong {font:750 clamp(24px,7.9vw,34px)/1.08 var(--font-d,system-ui);letter-spacing:-.045em}
+.ac-screen .ac-instruction {grid-column:1/-1;display:flex;align-items:center;gap:6px;font-size:17px;font-weight:650;color:var(--ac-mint)}
+.ac-screen .ac-instruction svg {flex:none;width:23px;height:23px}
+.ac-screen .ac-near .ac-instruction {color:var(--ac-amber)}
+.ac-screen .ac-map {
+  flex:1 0 105px;position:relative;isolation:isolate;overflow:hidden;border-radius:var(--ac-r);background:#14334c;
+  box-shadow:0 5px 22px #030f2854
+}
+.ac-screen .ac-map::after {content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;box-shadow:inset 0 1px 2px #ffffffe0,inset 0 0 0 1px #ffffff60,inset 0 -1px 6px #01152940}
+.ac-screen .ac-map.ac-trace {
+  background:radial-gradient(circle at 1px 1px,#b7fefe38 1px,transparent 1.1px) center / 18px 18px,
+    radial-gradient(ellipse at 50% 22%,#21747982,transparent 75%),#0e233aff
+}
 .ac-screen canvas {width:100%;display:block}
-.ac-map canvas {height:var(--ac-map-height,auto);object-fit:cover}
-.ac-map button {position:absolute;bottom:8px;right:8px;background:#081524ed}
+.ac-screen .ac-map canvas {position:absolute;inset:0;height:100%;object-fit:cover}
+.ac-screen canvas.ac-pan {touch-action:none;cursor:grab}
+.ac-screen canvas.ac-pan:active {cursor:grabbing}
+.ac-screen .ac-map button {position:absolute;bottom:9px;right:9px;color:#f8fcff;background:#102435b8;font-size:13px;padding-inline:13px}
 .ac-draft {display:flex;align-items:center;gap:6px;font-weight:650;color:#a1f9df;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ac-draft strong {margin-left:auto;color:#fff;font-weight:750}
-/* Keep the rider and route visible in the middle of the map. */
 .ac-map .ac-draft {
   position:absolute;bottom:12px;left:8px;box-sizing:border-box;max-width:calc(50% - 22px);
-  background:#081524ed;padding:8px;gap:2px 4px;flex-wrap:wrap;border-radius:12px;font-size:13px;pointer-events:none
+  background:#081524e3;padding:8px;gap:2px 4px;flex-wrap:wrap;border-radius:14px;font-size:13px;pointer-events:none
 }
 @media(max-width:439px){.ac-map .ac-draft span {display:none}}
-.ac-metrics,.ac-turns {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-.ac-actions button {flex:1;font-size:13px;padding:6px 3px;min-height:50px;overflow-wrap:anywhere}
-.ac-metrics div {border-radius:14px;background:#172b3a;padding:10px 8px}
-.ac-metrics small {display:block;color:#aed0dd;font-size:13px;margin-bottom:3px}
-.ac-metrics b {font-size:clamp(14px,4.4vw,21px);letter-spacing:-.6px;overflow-wrap:anywhere}
-.ac-profile {margin:5px 0;text-align:center}
-.ac-screen p {margin:0;text-align:center;color:#c7dbe2}
-@media(max-width:500px){dialog.ac-screen {border-radius:0;padding:max(env(safe-area-inset-top),10px) 12px max(env(safe-area-inset-bottom),12px)}}
-@media(max-height:700px){.ac-screen section{gap:6px;--ac-map-height:145px}.ac-profile canvas{height:34px}.ac-metrics div{padding:6px}}
-.ac-guidance svg {flex:none}
-
+.ac-screen .ac-turns,.ac-screen .ac-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.ac-screen .ac-turns:has(>button:nth-child(2):last-child) {grid-template-columns:repeat(2,minmax(0,1fr))}
 /* Keep route cards in geographical order on both screens. */
 .ac-turns:has(> .ac-road:nth-child(4)) {grid-template-columns:repeat(2,minmax(0,1fr))}
 .ac-turns:has(> .ac-road:nth-child(4)) button.ac-road {padding:5px 7px;gap:2px}
@@ -687,8 +755,6 @@ dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;backgrou
   .ac-screen button.ac-road {gap:2px;padding-block:5px}
   .ac-screen .ac-road .ac-ridge {height:1em}
   /* Fit four exits without taking space from Lap, Pause or the rider marker. */
-  .ac-screen section:has(.ac-road:nth-child(4)) {margin:5px 0;gap:5px;--ac-map-height:clamp(100px,100dvh - 548px,145px)}
-  .ac-screen section:has(.ac-road:nth-child(4)) .ac-metrics div {padding-block:4px}
   .ac-turns:has(> .ac-road:nth-child(4)) button.ac-road {
     position:relative;grid-template-columns:1fr auto;grid-template-rows:1fr auto auto;gap:1px 5px
   }
@@ -723,55 +789,187 @@ dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;backgrou
   .ac-screen .ac-step {padding:9px;font-size:12px}
   .ac-step .ac-now {gap:5px}
 }
-@media(max-height:800px) {
-  .ac-screen section:has(.ac-step:not([hidden])) {gap:7px;margin:8px 0;--ac-map-height:clamp(102px,18dvh,160px)}
-  .ac-screen section:has(.ac-step:not([hidden])) .ac-profile canvas {height:29px}
-}
-/* Keep Lap and Pause reachable before the longer elevation chart. */
-@media(max-height:700px) {
-  .ac-screen .ac-profile {order:1}
-  .ac-screen .ac-guidance span {margin:2px 0}
-  .ac-screen .ac-actions button {min-height:46px}
-}
-@media(max-height:620px) {
-  .ac-screen section,.ac-screen section:has(.ac-step:not([hidden])) {margin:5px 0;gap:5px}
-  .ac-screen .ac-guidance strong {font-size:18px;letter-spacing:-.4px}
-  .ac-screen .ac-guidance span {font-size:15px}
-  .ac-screen .ac-guidance svg {width:21px;height:21px}
-  .ac-screen section {--ac-map-height:100px}
-}
 
-/* Companion keeps controls in the thumb row and navigation in the map. */
-.ac-screen .ac-wait {text-align:center;margin:clamp(20px,9dvh,84px) auto 0;max-width:410px}
-.ac-screen .ac-wait .as-vista {position:static;width:100%;height:auto;max-height:32dvh;object-fit:cover;border-radius:18px;margin-bottom:28px}
-.ac-screen .ac-wait p {font-size:15px;line-height:1.5;margin:14px auto;max-width:36ch;text-wrap:pretty}
-.ac-screen .ac-wait b {color:#8ef3d3}
-.ac-screen .ac-control button {display:flex;align-items:center;justify-content:center;gap:7px;font-size:15px}
-.ac-screen .ac-control button:last-child {color:#271109;background:#ffac7f;border:0}
-.ac-screen .ac-control button:last-child::before {content:"";width:4px;height:12px;border-inline:3px solid;box-sizing:content-box}
-.ac-screen header span::before {content:"";display:inline-block;margin-right:6px;width:6px;height:6px;border-radius:100%;background:currentColor}
-.ac-screen :focus-visible {outline:2px solid #95f8d7;outline-offset:2px}
-.ac-directions,.ac-data {display:contents}
-.ac-screen .ac-metrics div:first-child b {color:#8df6d1}
-.ac-screen .ac-metrics div:first-child {background:#123637}
-@media (min-width:640px) and (orientation:landscape) {
-  dialog.ac-screen {width:min(960px,100vw);height:auto;padding:16px max(16px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
-  .ac-screen section {grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px;margin-bottom:0}
-  .ac-directions,.ac-data {display:flex;flex-direction:column;min-width:0;gap:10px}
-  .ac-data p:empty {display:none}
-  .ac-screen .ac-map {flex:1;min-height:clamp(100px,100dvh - 270px,235px)}
-  .ac-map canvas {position:absolute;inset:0;height:100%}
-  .ac-screen .ac-metrics b {font-size:clamp(15px,2vw,19px)}
-  .ac-screen .ac-wait {margin-top:14px}
+.ac-screen .ac-turns button.ac-road {
+  border-radius:clamp(17px,5vw,22px);--ridge:var(--ac-mint);padding-inline:8px;
+  color:var(--ac-ink);border:0;background:var(--ac-glass);
 }
-@media (min-width:640px) and (max-height:520px) and (orientation:landscape) {
-  dialog.ac-screen {padding-block:max(5px,env(safe-area-inset-top)) max(5px,env(safe-area-inset-bottom));border-radius:0}
-  .ac-screen section {margin:5px 0;min-height:calc(100dvh - 72px - env(safe-area-inset-top) - env(safe-area-inset-bottom));column-gap:10px}
-  .ac-data:has(.ac-step[hidden]) .ac-metrics div {min-height:56px;box-sizing:border-box;display:grid;align-content:center}
-  .ac-screen .ac-control button {min-height:50px}
-  .ac-directions,.ac-data {gap:5px}
-  .ac-screen .ac-guidance {display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px}
-  .ac-screen .ac-map {min-height:92px}
+.ac-screen .ac-road[data-slope=hill]{--ridge:var(--ac-amber)}
+.ac-screen .ac-road[data-slope=steep]{--ridge:var(--ac-pink)}
+.ac-screen .ac-turns button.ac-road[aria-pressed=true] {--ridge:#155b52;background:var(--ac-pearl);color:#072f32}
+.ac-screen :is(.ac-metrics,.ac-profile,.ac-group,.ac-climb,.ac-custom,.ac-step) {border-radius:var(--ac-r)}
+.ac-screen .ac-metrics {gap:0;padding:6px}
+.ac-screen .ac-metrics div {min-width:0;position:relative;display:grid;gap:3px;align-content:center;justify-items:center;padding:9px 0}
+.ac-screen .ac-metrics div:nth-child(-n+3)::after {content:"";position:absolute;inset:auto 10px 0;height:1px;background:var(--ac-line)}
+.ac-screen .ac-metrics small,.ac-screen .ac-score :is(small,b,div){display:flex;align-items:center;gap:5px}
+.ac-screen .ac-metrics small {color:var(--ac-soft);font-size:13px;font-weight:550}
+.ac-screen .ac-metrics svg,.ac-screen .ac-score svg {color:var(--ac-mint)}
+.ac-screen :is([data-unit=Power],[data-unit=Grade]) svg {color:var(--ac-amber)}
+.ac-screen :is([data-unit="Heart rate"],[data-unit=Cadence]) svg {color:var(--ac-pink)}
+.ac-screen :is([data-unit=Speed],[data-unit=Time]) svg {color:var(--ac-blue)}
+.ac-screen .ac-metrics b {font-size:clamp(19px,6.4vw,27px);font-weight:700;line-height:1.1;letter-spacing:-.055em;overflow-wrap:anywhere;text-align:center}
+.ac-screen .ac-metrics [data-unit=Time]+b {font-size:clamp(17px,5.3vw,22px)}
+.ac-screen .ac-metrics b span {font-size:.6em;letter-spacing:-.025em;font-weight:600;color:var(--ac-soft)}
+.ac-screen .ac-profile {display:grid;gap:2px;overflow:hidden;text-align:center;font-size:13px;font-weight:600;padding-top:10px}
+.ac-screen .ac-profile canvas {height:clamp(28px,6.7dvh,60px)}
+:root[data-theme=light] .ac-screen :is(.ac-profile,.ac-climb) canvas {filter:brightness(.46)}
+@media(prefers-color-scheme:light){
+  :root:not([data-theme=dark]) .ac-screen :is(.ac-profile,.ac-climb) canvas {filter:brightness(.46)}
+}
+.ac-screen :is(.ac-climb,.ac-group,.ac-custom) {display:grid;align-content:start;gap:12px;padding:16px}
+.ac-screen .ac-score {display:flex;align-items:center;gap:4px;justify-content:space-between;flex-wrap:wrap;font-size:17px;letter-spacing:-.025em}
+.ac-screen .ac-score small,.ac-screen .ac-gate,.ac-screen .ac-wheels small {font-size:13px;color:var(--ac-soft);letter-spacing:0}
+.ac-screen .ac-score b {color:var(--ac-mint);white-space:pre-wrap}
+.ac-screen .ac-climb canvas {height:clamp(64px,13dvh,110px)}
+.ac-screen .ac-climb>span {font-size:14px;text-align:center}
+.ac-screen .ac-splits {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.ac-screen .ac-splits div {display:grid;gap:5px;min-width:0;font-size:13px;text-align:center}
+.ac-screen .ac-splits b {padding:8px 0;letter-spacing:-.02em;background:#92ebd7;color:#0c2532;border-radius:14px;box-shadow:inset 0 1px 1px #fff8}
+.ac-screen .ac-splits [data-grade=rise] {background:#ffd691}
+.ac-screen .ac-splits [data-grade=steep] {background:#ffa28b}
+.ac-screen .ac-splits [data-grade=down] {background:#a9d7ff}
+.ac-screen .ac-splits small {font-size:12px;color:var(--ac-soft)}
+.ac-screen .ac-wheels>div {display:grid;align-items:center;gap:6px;grid-template-columns:1fr 1.2fr auto;min-height:40px;border-top:1px solid var(--ac-line)}
+.ac-screen .ac-wheels b {color:var(--ac-mint);white-space:nowrap;font-size:16px}
+.ac-screen .ac-wheels span {font-size:13px}
+.ac-screen .ac-wheels p {text-align:center;color:var(--ac-soft);margin:4px}
+.ac-screen .ac-actions button {flex:1;min-height:50px;padding:6px 4px;font-size:15px}
+.ac-screen .ac-wave {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.ac-screen .ac-wave button {font-size:14px}
+.ac-screen .ac-wave button svg {color:var(--ac-mint)}
+.ac-screen .ac-wave button:nth-child(2) svg {color:var(--ac-blue)}
+.ac-screen .ac-wave button:nth-child(3) svg {color:var(--ac-amber)}
+.ac-screen .ac-wave button:last-child svg {color:var(--ac-pink)}
+.ac-screen .ac-control button {font-size:16px;min-height:54px}
+.ac-screen .ac-control button:last-child {gap:10px}
+.ac-screen .ac-control button:last-child::before {content:"";width:4px;height:13px;border-inline:3px solid;box-sizing:content-box}
+.ac-screen .ac-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ac-screen .ac-fields label {display:grid;gap:4px;font-size:13px;color:var(--ac-soft)}
+.ac-screen .ac-fields select {width:100%;padding:5px 7px;border:1px solid var(--ac-line);border-radius:14px;color:var(--ac-ink);background:var(--ac-frost);font:500 16px var(--font)}
+.ac-screen .ac-haptic {display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px}
+.ac-screen .ac-haptic input {appearance:none;position:relative;width:49px;height:30px;border-radius:99px;background:light-dark(#0c294441,#fff4);margin:0}
+.ac-screen .ac-haptic input::before {content:"";position:absolute;inset:3px auto auto 3px;width:24px;height:24px;border-radius:50%;background:white;box-shadow:0 2px 5px #01192766}
+.ac-screen .ac-haptic input:checked {background:light-dark(#008568,#62debc)}
+.ac-screen .ac-haptic input:checked::before {transform:translateX(19px)}
+.ac-screen .ac-feedback {position:absolute;z-index:1;inset:auto 13% calc(max(env(safe-area-inset-bottom),16px) + 58px);margin:0;text-align:center;padding:9px;border-radius:22px;pointer-events:none}
+.ac-screen .ac-feedback:empty {display:none}
+.ac-screen .ac-step {background:linear-gradient(155deg,#204557de,#0b2137f0);box-shadow:var(--ac-rim)}
+@media(max-width:500px){
+  dialog.ac-screen {border-radius:0;padding-inline:12px}
+}
+@media(max-width:365px){
+  .ac-screen .ac-tabs button {font-size:13px;gap:3px}
+  .ac-screen .ac-tabs button:not(:last-child) svg {display:none}
+  .ac-screen .ac-metrics small,.ac-screen .ac-wheels small {font-size:12px}
+  .ac-screen .ac-turns button.ac-road {padding-inline:5px}
+  .ac-screen .ac-setup {padding:18px;gap:14px}
+  .ac-screen .ac-score button {font-size:12px}
+}
+/* Stack the extra information only when a mount leaves room above the
+   controls. Never crop or scroll past the rider's next choice. */
+@media (max-height:760px),(max-width:365px) {
+  dialog.ac-screen {--ac-gap:7px;padding-block:max(env(safe-area-inset-top),9px) max(env(safe-area-inset-bottom),10px)}
+  .ac-screen .ac-guidance strong {font-size:24px}
+  .ac-screen .ac-instruction {font-size:15px}
+  .ac-screen :is(.ac-climb,.ac-group,.ac-custom) {gap:6px;padding:10px}
+  .ac-screen .ac-wheels>div {min-height:29px}
+  .ac-screen .ac-score {font-size:15px}
+  .ac-screen .ac-climb canvas {height:58px}
+  .ac-screen .ac-climb>span {font-size:12px}
+  .ac-screen .ac-splits b {padding:4px 0}
+  .ac-screen .ac-fields {gap:4px 6px}
+  .ac-screen .ac-metrics {padding:3px}
+  .ac-screen .ac-metrics div {padding:6px 0;gap:2px}
+  .ac-screen .ac-metrics b {font-size:20px}
+  .ac-screen .ac-metrics [data-unit=Time]+b {font-size:17px}
+  .ac-screen .ac-profile {padding-top:6px}
+  .ac-screen .ac-actions button {min-height:46px}
+  .ac-screen .ac-profile canvas {height:28px}
+}
+@media (max-width:539px),(orientation:portrait) {
+  .ac-screen [data-page=Customise] :is(.ac-turns,.ac-step),
+  .ac-screen [data-page=Group]:has(.ac-step:not([hidden])) .ac-turns {display:none}
+  .ac-screen [data-page=Group]:has(.ac-step:not([hidden])) .ac-map {display:none}
+  .ac-screen [data-page=Climb]:has(.ac-step:not([hidden])) .ac-map {display:none}
+}
+@media (max-height:820px) and (orientation:portrait){
+  .ac-screen section:has(.ac-step:not([hidden])) .ac-profile {display:none}
+  .ac-screen [data-page=Group] .ac-turns {display:none}
+}
+@media (max-height:620px) and (orientation:portrait) {
+  dialog.ac-screen {--ac-gap:5px}
+  .ac-screen .ac-tabs {padding:2px}
+  .ac-screen .ac-guidance {gap:1px}
+  .ac-screen .ac-guidance strong {font-size:20px}
+  .ac-screen .ac-instruction svg {width:19px;height:19px}
+  .ac-screen .ac-connection {padding:4px 9px}
+  .ac-screen .ac-map {flex-basis:88px}
+  .ac-screen [data-page=Customise] .ac-map {display:none}
+  .ac-screen .ac-custom {flex:1;align-content:space-evenly}
+  .ac-screen .ac-profile canvas {height:19px}
+  .ac-screen .ac-handshake {width:84px;border-radius:28px;margin-top:22px}
+  .ac-screen .ac-handshake svg {width:58px}
+  .ac-screen .ac-metrics div {padding:4px 0}
+}
+@media(min-width:540px) and (orientation:landscape) {
+  dialog.ac-screen {width:min(960px,100vw);height:min(100dvh,630px);padding-inline:max(16px,env(safe-area-inset-left)) max(16px,env(safe-area-inset-right))}
+  .ac-screen section {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}
+  .ac-directions,.ac-data {display:flex;flex-direction:column;min-width:0;gap:var(--ac-gap)}
+  .ac-screen .ac-data {justify-content:center}
+  .ac-screen .ac-wait {flex-direction:row;justify-content:space-evenly;padding:0}
+  .ac-screen .ac-handshake {margin:0}
+  .ac-screen .ac-setup {padding:16px;gap:12px}
+  .ac-screen .ac-feedback {inset-inline:56% 6%}
+}
+@media(min-width:540px) and (orientation:landscape) and (max-height:520px) {
+  dialog.ac-screen {border-radius:0;padding-block:max(5px,env(safe-area-inset-top)) max(5px,env(safe-area-inset-bottom));--ac-gap:5px}
+  .ac-screen .ac-guidance {display:flex;flex-wrap:wrap;gap:2px 10px}
+  .ac-screen .ac-guidance strong {font-size:18px}
+  .ac-screen .online {font-size:0;gap:0;padding:0;background:none;box-shadow:none}
+  .ac-screen .ac-instruction svg {width:19px}
+  .ac-screen .ac-map {flex-basis:89px}
+  .ac-screen .ac-wait {margin:0}
+  .ac-screen .ac-fields {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ac-screen .ac-fields label {font-size:11px}
+  .ac-screen .ac-fields select {padding-inline:2px}
+  .ac-screen .ac-wave {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .ac-screen .ac-wave button {font-size:12px;min-height:44px}
+  .ac-screen .ac-wave button svg {display:none}
+  .ac-screen .ac-wheels>div {min-height:23px}
+  .ac-screen section:not([data-page=Ride]) .ac-step {display:none}
   .ac-screen .ac-step {padding:7px;font-size:12px;gap:4px}
-  .ac-screen .ac-profile {margin:0}
+  .ac-screen .ac-data:has(.ac-step:not([hidden])) .ac-profile {display:none}
+}
+@media(min-width:540px) and (orientation:landscape) and (max-height:360px) {
+  .ac-screen .ac-turns button.ac-road {padding-inline:5px;font-size:12px}
+  .ac-screen .ac-metrics b {font-size:17px}
+  .ac-screen .ac-metrics small {font-size:11px;gap:2px}
+  .ac-screen .ac-control button {font-size:14px}
+  .ac-screen .ac-wave {gap:3px}
+  .ac-screen .ac-group {padding-block:6px;gap:3px}
+  .ac-screen .ac-setup {padding:12px;gap:8px}
+  .ac-screen .ac-setup strong {font-size:24px}
+  .ac-screen .ac-setup p {font-size:14px}
+  .ac-screen section[data-page=Customise] {grid-template-columns:1fr 24%}
+  .ac-screen [data-page=Customise] .ac-directions {display:none}
+  .ac-screen [data-page=Customise] .ac-data {display:contents}
+  .ac-screen [data-page=Customise] .ac-control {align-self:center;display:grid}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .ac-screen button {transition:transform .26s cubic-bezier(.2,.9,.3,1.4),filter .18s ease}
+  .ac-screen button:active {transform:translateY(1px);filter:brightness(1.1);transition-duration:.08s}
+  .ac-screen .ac-haptic input::before {transition:transform .22s cubic-bezier(.2,.9,.3,1.2)}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+  dialog.ac-screen {
+    --ac-glass:light-dark(#fff,#0a2232);--ac-frost:var(--ac-glass);--ac-rim:inset 0 0 0 1px var(--ac-soft);
+    --ac-pearl:#a6ffdf;--ac-ink:light-dark(#011a28,#fff);--ac-soft:var(--ac-ink);
+    background:light-dark(#ebf7ff,#000)
+  }
+  .ac-screen .ac-sky {display:none}
+  .ac-screen .ac-map button {background:#031d30}
+  .ac-screen .ac-handshake {background:#194863}
+  .ac-screen button,.ac-screen :is(.ac-setup,.ac-tabs,.ac-connection,.ac-metrics,.ac-profile,.ac-group,.ac-climb,.ac-custom,.ac-feedback,.ac-handshake) {
+    -webkit-backdrop-filter:none;backdrop-filter:none
+  }
 }

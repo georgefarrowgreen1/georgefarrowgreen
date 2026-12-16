@@ -1,4 +1,4 @@
-import {portal} from "./alpine-course.js";
+import {markings,portal} from "./alpine-course.js";
 // All colours and directions used by the sky, materials and cast shadows
 // come from one sun. Spectators follow the broadcasting rider's preset.
 export const lighting={
@@ -57,7 +57,8 @@ void main(){
   uv=st.xy;
   vec3 q=sunView*(p-anchor);
   if(leaf==1)q.x+=n.x/64.;
-  if(kind==29 || kind==30 || kind==32 || kind==5 || kind==9 || kind==13 || kind==16 || kind==20)q.z=2.;
+  if(kind==29 || kind==30 || kind==32 || kind==5 || kind==9 || kind==13 || kind==16 || kind==20 ||
+    kind==39 || kind==25 || kind==26)q.z=2.;
   gl_Position=vec4(q,1.);
 }`;
 const depthFragment=`#version 300 es
@@ -146,10 +147,13 @@ layout(location=5) in vec3 nextN;
 layout(location=6) in vec3 nextStand;
 uniform vec3 eye,forward,right,up,light;
 uniform vec3 origin,jersey,complexion,helmet,shoe,paint,roadNormal;
+uniform vec3 fit,shades,drive;
+uniform vec4 trim;
+uniform highp int bib;
 uniform vec2 equipment,downwind;
 uniform vec4 weather;
 uniform mat3 basis;
-uniform float phase,tuck,time;
+uniform float phase,tuck,time,transport;
 uniform vec3 action;
 uniform float shifting,flutter;
 uniform vec2 spin,steer,chassis;
@@ -173,6 +177,9 @@ void main(){
   }else if(actor>0){
     vec3 pos=p;
     if(actor==2){
+      if((rgb.r==-2.&&bib==0)||(rgb.r==-3.&&fit.z==0.)){
+        gl_Position=vec4(0.,0.,2.,1.);return;
+      }
       // Each pose contains the delta to a second IK solution with the
       // hips forward and clear of the saddle. The cleats stay planted.
       pos=mix(p,nextP,phase)+action.x*mix(st,nextStand,phase);
@@ -180,6 +187,11 @@ void main(){
       float torso=smoothstep(1.05,1.43,pos.y);
       float head=smoothstep(1.418,1.47,pos.y);
       float yaw=head*action.y;
+      // Keep wrist and cleat contact fixed while changing silhouette.
+      float upper=smoothstep(.9,1.17,pos.y)*(1.-smoothstep(1.3,1.43,pos.y-action.x*.084));
+      float jaw=1.-smoothstep(1.43,1.53,pos.y-action.x*.084);
+      pos.x*=1.+fit.x*upper+fit.y*head*jaw;
+      if(rgb.r==-3.)pos.y-=fit.z==2.?.019:0.;
       mat2 turn=mat2(cos(yaw),-sin(yaw),sin(yaw),cos(yaw));
       pos.xz=turn*(pos.xz-vec2(0.,.33))+vec2(0.,.33);
       N.xz=turn*N.xz;
@@ -190,10 +202,14 @@ void main(){
       // identified by its kit swatch before the material pass below.
       float chest=torso*(1.-head);
       pos.x+=chest*pos.x*action.z*2.7;
-      if(rgb.r<0.&&rgb.g==0.&&rgb.b==0.){
+      if(rgb.r<0.&&rgb.r>=-1.&&rgb.g==0.&&rgb.b==0.){
         float wave=sin(pos.x*87.+pos.y*51.+time*17.)+.46*sin(pos.z*102.-time*24.);
         pos+=N*(flutter*.0028*wave*chest);
       }
+    }else if(kind==35){
+      mat2 crank=mat2(drive.x,drive.y,-drive.y,drive.x);
+      pos.yz=crank*(p.yz-vec2(.277,0.))+vec2(.277,0.);
+      N.yz=crank*N.yz;
     }else if(kind==8){
       // The wheel spins about its hub. The front wheel steers into the bend.
       vec2 axle=vec2(.342,st.x);
@@ -223,6 +239,17 @@ void main(){
       kind=17;uv=pos.xz;
     }
     if(rgb.r<0.) tint=-rgb.r*(rgb.g>0.?complexion:rgb.b>1.?shoe:rgb.b>0.?helmet:actor==1?paint:jersey);
+    if(actor==2){
+      if(rgb.r==-2.){kind=33;uv=rgb.gb;}
+      if(rgb.r==-3.){kind=14;tint=mix(vec3(.118,.065,.045),complexion,fit.z==1.?.36:.08);}
+      if(rgb.r==-4.){kind=8;tint=shades;}
+      if(trim.a>0.&&rgb.r==1.&&rgb.b==1.&&pos.y>.97)tint=trim.rgb;
+    }else if(actor==1&&int(st.z+.5)==36){
+      // 48 links advance per crank revolution. The lower run returns
+      // towards the rear sprocket and stops with the pedals on descents.
+      kind=36;
+      uv.x=sign(p.y-.277)*p.z*78.74-drive.z;
+    }
     if(actor==1&&equipment.y==3.&&st.x!=0.&&abs(length(p.yz-vec2(.342,st.x))-.294)<.008)
       tint=vec3(.99,.68,.106);
     if(castShadow==1){
@@ -268,15 +295,36 @@ void main(){
   }
   if(kind==22)point.y-=uv.y*.23*(.5+.5*sin(time*1.41+uv.x));
   if(kind==25||kind==26){
-    float journey=kind==25?90.*sin(.083*time):mod(13.*time+132.,264.)-132.;
+    // Exact 80 and 20 second periods divide the shared 2640 s clock.
+    float journey=kind==25?90.*sin(.07853981634*transport):mod(13.2*transport+132.,264.)-132.;
     point.xz+=uv*journey;
     if(kind==25)point.y+=.0015*journey*journey+.085*journey;
   }
   if(kind==13){
     // A small flock glides in a slow circle above the valley.
-    float a=time*.086+uv.y;
+    float a=transport*.07853981634+uv.y;
     point.xz+=vec2(sin(a)*78.,cos(a)*67.);
-    point.y+=3.*sin(a*2.)+uv.x*(.18+.38*sin(time*4.+uv.y)*smoothstep(.3,.9,sin(a*5.)));
+    point.y+=3.*sin(a*2.)+uv.x*(.18+.38*sin(a*51.+uv.y)*smoothstep(.3,.9,sin(a*5.)));
+  }
+  if(kind==37||kind==38){
+    // Swing around the mooring or steer tangent to a 40 m sailing turn.
+    float seed=dot(uv,vec2(.18,.21));
+    float swell=seed+transport*1.570796327;
+    float a=kind==37?.13*sin(seed+transport*.314159265):seed+transport*.052359878;
+    mat2 turn=mat2(cos(a),sin(a),-sin(a),cos(a));
+    vec2 center=uv+(kind==38?turn*vec2(0.,-40.):vec2(0.));
+    vec2 local=p.xz-uv;
+    float roll=(.022+.033*weather.w)*sin(swell);
+    point.xz=center+turn*(local+vec2(0.,roll*p.y));
+    point.y+=.095*cos(swell)-roll*local.y;
+    N.xz=turn*n.xz;
+  }
+  if(kind==41){
+    float drift=transport*.02617993878+uv.x;
+    float heat=transport*.314159265+uv.x;
+    point.xz+=vec2(28.*sin(drift),23.*cos(drift))+downwind*weather.w*11.;
+    point.y+=5.*sin(3.*drift)+1.46*sin(heat);
+    uv.x=smoothstep(.77,.95,cos(heat));
   }
   vec3 d=point-eye;
   float z=dot(d,forward);
@@ -296,12 +344,32 @@ uniform sampler2D grain,forest,ridge;
 uniform highp sampler2DShadow occlusion;
 uniform bool shadows;
 uniform float time,twilight,kitIndex,season,front,detailLevel,opacity,shelter,seaAir;
+uniform vec4 trim,headlamp;
+uniform highp int bib;
 uniform vec2 downwind;
 uniform vec4 weather;
 out vec4 pixel;
 
 float noise2(vec2 p){return texture(grain,p).r;}
 float sq(float x){return x*x;}
+// A compact printed race number, readable without a per-rider atlas.
+float numberInk(vec2 p){
+  int mask[10]=int[10](63,6,91,79,102,109,125,7,127,111);
+  int count=bib>=100?3:bib>=10?2:1;
+  float x=(p.x-.5)*3.45+.5*float(count);
+  int cell=int(floor(x));
+  int factor=cell==count-3?100:cell==count-2?10:1;
+  int bits=mask[(bib/factor)%10];
+  vec2 q=vec2(fract(x)-.5,(p.y-.5)*2.08);
+  float y=abs(q.y);
+  int vertical=q.x>0.?(q.y>0.?2:4):(q.y>0.?32:16);
+  int horizontal=y<.3?64:q.y>0.?1:8;
+  float d=2.;
+  if((bits&vertical)!=0)d=min(d,max(abs(abs(q.x)-.31),abs(y-.3)-.31));
+  if((bits&horizontal)!=0)d=min(d,max(abs(y-(horizontal==64?0.:.6)),abs(q.x)-.34));
+  float aa=clamp(length(fwidth(p))*.78,.007,.08);
+  return cell>=0&&cell<count?1.-smoothstep(.083-aa,.094+aa,d):0.;
+}
 vec3 film(vec3 c){
   // A soft shoulder preserves the colour of snow and the sunlit jersey.
   vec3 hi=max(c-.79,0.);
@@ -439,7 +507,35 @@ vec3 land(vec3 normal,float d){
 #endif
 }
 
+// Coverage rather than a hard step keeps paint and studs stable in motion.
+// Once the pixel footprint spans a repeat, show its average coverage.
+float band(float pos,float radius,float aa){
+  return (1.-smoothstep(radius-aa,radius+aa,abs(pos)))*min(1.,radius/aa);
+}
+float repeatPaint(float metres,float period,float duty,float aa){
+  float t=abs(fract(metres/period)-.5);
+  float blur=min(.5,aa/period);
+  return mix(1.-smoothstep(.5*duty-blur,.5*duty+blur,t),duty,smoothstep(.12,.48,blur));
+}
+
 vec3 asphalt(vec3 v,vec3 normal){
+  // Overlapping fork surfaces share one continuous patch of aggregate.
+  // Only the exposed verge and the seam between diverging lanes get paint.
+  if(kind==39){
+    vec4 g=texture(grain,point.xz*.051);
+    vec3 sharedRoad=mix(vec3(.132,.151,.184),vec3(.391,.399,.409),g.r*.47+g.g*.53);
+    float x=abs(uv.x);
+    // Shared seams collapse to x=0. Only exposed shoulders get an edge.
+    float line=band(x-3.54,.079,max(.008,fwidth(uv.x)*.58));
+    float edge=smoothstep(1.,8.,abs(tint.b));
+    // A broken guide follows the common seam on longer, shallow forks.
+    // Close to the hub the lanes converge, leaving an open crossing.
+    float guide=band(tint.g,.072,max(.008,fwidth(tint.g)*.58));
+    guide*=repeatPaint(tint.b,5.5,.41,max(.008,fwidth(tint.b)*.55));
+    float ink=max(line*edge,guide*smoothstep(25.,32.,tint.b));
+    sharedRoad=mix(sharedRoad,vec3(.942,.94,.883),ink*(.61+.38*g.g));
+    return mix(sharedRoad,vec3(.55,.5,.44)*(.64+.71*g.g),edge*smoothstep(3.92,4.04,x+.17*(g.r-.5)));
+  }
   float x=abs(uv.x);
   vec4 stone=texture(grain,uv*.051);
   vec4 aggregate=texture(grain,uv*.17);
@@ -452,19 +548,49 @@ vec3 asphalt(vec3 v,vec3 normal){
   vec3 micro=normalize(normal+vec3(stone.b-.5,0.,stone.a-.5)*.29);
   c+=vec3(.88,.908,.984)*pow(max(0.,dot(reflect(v,micro),light)),23.)*(.056+.063*worn);
   float w=max(.008,fwidth(uv.x)*.58);
-  float stripe=1.-smoothstep(.062-w,.079+w,abs(x-3.54));
-  float center=1.-smoothstep(.047-w,.054+w,abs(x-.105));
-  float paint=clamp(.59+.4*stone.g+.22*aggregate.g-.46*smoothstep(.72,.92,aggregate.r),0.,1.);
-  c=mix(c,vec3(.925,.926,.87),stripe*paint);
-  if(kind==32){
-    float dash=abs(fract(uv.y/8.)-.5);
-    float aa=min(.17,.001+.6*fwidth(uv.y)/8.);
-    float marking=(1.-smoothstep(.048-w,.065+w,x))*(1.-smoothstep(.16-aa,.16+aa,dash));
-    c=mix(c,vec3(.925,.926,.87),marking*paint);
-  }else c=mix(c,vec3(1.,.739,.139),center*paint);
+  float along=max(.008,fwidth(uv.y)*.55);
+  int style=int(tint.g+.5);
+  float dist=abs(tint.b);
+  bool village=style==${markings.local};
+  bool yellow=style==${markings.doubleYellow};
+  bool paired=yellow||style==${markings.doubleWhite};
+  float paint=clamp(.61+.4*stone.g+.22*aggregate.g-.46*smoothstep(.72,.92,aggregate.r),0.,1.);
+  vec3 ivory=vec3(.942,.94,.883);
+  float shoulder=band(x-3.54,village?.056:.079,w);
+  if(village)shoulder*=repeatPaint(uv.y,4.,.57,along);
+  float centre=band(paired?x-.125:x,paired?.057:.069,w);
+  if(village)centre=0.;
+  else if(style==${markings.broken}||style==${markings.warning}){
+    // Lengthen the broken line on the approach, then go solid.
+    float duty=style==${markings.warning}?.66:.33;
+    centre*=mix(1.,repeatPaint(uv.y,9.,duty,along),smoothstep(22.,39.,dist));
+  }
+  // Opposing lanes share the same geometry. The distance sign selects
+  // the approaching rider's side even when the road is ridden backwards.
+  float warning=0.;
+  if(dist<38.){
+    float side=uv.x*sign(tint.b);
+    float aa=min(along,.35);
+    float d=dist-10.;
+    float outline=max(abs(side-1.8)-.63+.235*d,abs(d)-1.35);
+    float triangle=band(outline,.085,w+.24*aa);
+    float giveWay=band(dist-3.,.16,aa)*repeatPaint(side,.82,.65,w);
+    float lane=smoothstep(.16,.16+w,side)*(1.-smoothstep(3.4-w,3.4,side));
+    warning=max(triangle,giveWay)*lane;
+    // A neat break before the mouth keeps lines out of the shared apron.
+    centre*=smoothstep(2.4-aa,2.4+aa,dist);
+    shoulder*=smoothstep(.8-aa,.8+aa,dist);
+  }
+  c=mix(c,ivory,max(shoulder,warning)*paint);
+  c=mix(c,yellow?vec3(1.,.739,.139):ivory,centre*paint);
+#ifndef SOFTWARE
+  // Paired reflective road studs, inset from the white edge lines.
+  float stud=band(x-3.31,.058,w)*band(mod(uv.y,12.)-6.,.089,along);
+  c=mix(c,vec3(1.08,.984,.77),stud*smoothstep(3.,6.,dist)*(.64+.36*twilight));
+#endif
   float gravel=smoothstep(3.91,4.04,x+.23*(aggregate.r-.5));
   c=mix(c,vec3(.553,.509,.437)*(.64+.71*stone.g),gravel);
-  return c*tint;
+  return c*tint.r;
 }
 
 void main(){
@@ -527,7 +653,7 @@ void main(){
       if(season==1.)c*=vec3(1.18,.915,.77);
       if(season==2.)c=mix(c,vec3(.748,.829,.91),smoothstep(.68,.98,n.y)*.94);
       if(season==3.)c*=vec3(.98,1.075,1.05);
-    }else if(kind==5||kind==32){
+    }else if(kind==5||kind==32||kind==39){
       c=asphalt(v,n);
     }else if(kind==29){
       // Staggered granite setts with rounded edges and damp mortar.
@@ -540,10 +666,17 @@ void main(){
       vec3 paving=mix(vec3(.236,.223,.21),vec3(.525,.515,.472),stone);
       c=mix(paving*(1.-.4*joint),vec3(.338,.331,.314),blur);
       c*=.78+.38*noise2(point.xz*.28);
+      // Courses of pale border setts instead of painted lanes.
+      float border=abs(abs(uv.x)-3.72);
+      c=mix(c,c*1.44,band(border,.19,max(.018,fwidth(uv.x))));
     }else if(kind==20){
       vec4 grit=texture(grain,point.xz*.17);
       c=mix(vec3(.288,.212,.159),vec3(.84,.73,.51),.6*grit.r+.4*grit.g);
-      c*=.84+.16*smoothstep(.1,.58,abs(abs(uv.x)-1.42));
+      // Compact paired wheel ruts into the gravel, loose material at
+      // each shoulder. Keep the trail unpainted.
+      float track=abs(abs(uv.x)-1.73+.09*(grit.r-.5));
+      c*=.78+.22*smoothstep(.08,.45,abs(track-.64));
+      c*=1.+.26*smoothstep(3.04,4.37,abs(uv.x))*(grit.r-.26);
     }else if(kind==16){
       float y=uv.y*4.4;
       vec2 wood=vec2(uv.x*.022,y*.18);
@@ -552,6 +685,9 @@ void main(){
       c=mix(vec3(.349,.273,.231),vec3(.71,.59,.436),noise2(wood));
       c*=.58+.36*joint+.16*texture(grain,wood).g;
       c*=1.-.35*smoothstep(3.45,4.48,abs(uv.x));
+      // Recessed anti-slip strips, with a dark gap at each plank joint.
+      float strip=band(abs(uv.x)-3.66,.103,max(.01,fwidth(uv.x)));
+      c=mix(c,vec3(.852,.737,.451),strip*joint*.81);
     }else if(kind==10){
       vec2 tiles=vec2(dot(point.xz,vec2(n.z,-n.x))*4.3,point.y*6.);
       float lines=smoothstep(.27,1.7,fwidth(tiles.y));
@@ -563,13 +699,21 @@ void main(){
       vec4 grainRock=texture(grain,point.xz*.042+.019*point.y);
       float seam=fract(point.y*.63+grainRock.r*.41+point.x*.044);
       c*=.67+.47*grainRock.r+.17*grainRock.g-.17*(1.-smoothstep(.02,.102,seam));
+    }else if(kind==33){
+      c=mix(vec3(.989,.983,.923),vec3(.045,.069,.103),numberInk(uv));
+      if(uv.y>.9)c=vec3(.98,.32,.09);
+    }else if(kind==36){
+      // Resolve links per fragment and fade the pattern before a link
+      // becomes sub-pixel. Sampling only the tube ends strobes at speed.
+      float link=.34+.83*smoothstep(.07,.21,abs(fract(uv.x)-.5));
+      c*=mix(link,.93,smoothstep(.19,.5,fwidth(uv.x)));
     }else if(kind==17){
       // Team panels follow the jersey in local coordinates, including out
       // of the saddle. Keep the wearer's orange and white chevrons distinct.
       float style=kitIndex;
       float diagonal=uv.y+.55*uv.x;
       float chevron=uv.y+.68*abs(uv.x);
-      vec3 ink=vec3(.049,.068,.133);
+      vec3 ink=mix(vec3(.049,.068,.133),trim.rgb,trim.a);
       if(style==1.)c=mix(c,ink,(1.-smoothstep(.04,.047,abs(uv.y-.065)))*.9);
       if(style==2.)c=mix(c,ink,smoothstep(-.003,.003,uv.x));
       if(style==3.)c=mix(c,ink,.76*smoothstep(.01,.02,sin(diagonal*51.)));
@@ -593,12 +737,13 @@ void main(){
     if(kind==14 || kind==15 || kind==17)diffuse=max(0.,(dotL+.24)/1.24);
     lit*=1.-weather.x*.69;
     c*=indirect+lit*diffuse*beam;
-    if(weather.x>.001&&(kind==5||kind==16||kind==20||kind==29||kind==32)){
+    bool roadway=kind==5||kind==16||kind==20||kind==29||kind==32||kind==39;
+    if(weather.x>.001&&roadway){
       // Fresnel reflection in the damp wheel tracks and puddles.
-      vec2 poolUV=uv*vec2(.083,.021);
+      vec2 poolUV=(kind==39?point.xz:uv)*vec2(.083,.021);
       float filmWater=smoothstep(.29,.68,noise2(point.xz*.018)+.15*weather.x);
       float pool=smoothstep(.55,.63,noise2(poolUV)+.16*noise2(poolUV*3.8)+.1*weather.x);
-      pool*=1.-smoothstep(.15,1.8,abs(abs(uv.x)-2.25));
+      pool*=kind==39?0.:1.-smoothstep(.15,1.8,abs(abs(uv.x)-2.25));
       filmWater=max(pool,filmWater);
       float wet=weather.x*(1.-shelter)*(.35+.45*filmWater+.2*pool);
       vec3 r=reflect(v,n);
@@ -618,19 +763,42 @@ void main(){
       float smith=nv/(alpha+(1.-alpha)*nv)*facing/(alpha+(1.-alpha)*facing);
       c+=glow*lit*wet*min(.94,(.019+.16*fresnel)*ggx*smith/(4.*nv));
     }
-    if(weather.z>.01&&(kind==3||kind==4||kind==5||kind==20||kind==29||kind==32)){
+    if(weather.z>.01&&(kind==3||kind==4||roadway)){
       float layer=weather.z*smoothstep(.36,.92,n.y);
-      if(kind==5||kind==20||kind==29||kind==32)layer*=smoothstep(2.4,4.6,abs(uv.x));
+      if(roadway)layer*=smoothstep(2.4,4.6,abs(uv.x));
+      if(kind==39)layer*=smoothstep(1.,8.,abs(tint.b));
       c=mix(c,vec3(.82,.88,.95)*(.49+fill*.6),layer);
     }
-    if(kind==5||kind==16||kind==20||kind==29||kind==32){
-      float night=1.-smoothstep(.09,.44,sky.r+sky.g);
-      float cone=(1.-smoothstep(.02,.24,abs(uv.x-1.4)/max(d,1.)))*smoothstep(3.,8.,d)*(1.-smoothstep(12.,36.,d));
-      c+=vec3(.39,.43,.47)*cone*night;
+    if(roadway&&(twilight>.25||shelter>0.)){
+      // Aim from the handlebar, independent of camera and direction.
+      vec2 delta=point.xz-headlamp.xy;
+      float along=dot(delta,headlamp.zw);
+      float across=abs(dot(delta,vec2(-headlamp.w,headlamp.z)));
+      float night=max(shelter,1.-smoothstep(.09,.44,sky.r+sky.g));
+      float cone=(1.-smoothstep(.04,.29,across/max(along,1.)))*smoothstep(.8,4.,along)*(1.-smoothstep(12.,34.,along));
+      c+=vec3(.37,.406,.45)*cone*night;
     }
     if(kind==11&&twilight>.35)
       c+=glow*(.16+.21*cos(point.y*1.63))*twilight;
     if(kind==23)c+=tint*(.46+twilight*1.8);
+    if(kind==41&&uv.y>2.){
+      float flame=uv.x*(1.-smoothstep(4.,25.,uv.y));
+      c+=tint*vec3(1.,.646,.3)*(.19+flame*(.57+twilight*1.73));
+    }
+    if(kind==40){
+      // Enamel coffee sign with a warm illuminated cup after dusk.
+      float radius=length(uv);
+      if(radius>.99)discard;
+      float edge=max(.012,fwidth(radius));
+      float handle=abs(length(uv-vec2(.358,-.088))-.151)-.047;
+      float cup=max(length((uv-vec2(-.05,.066))*vec2(1.,.92))-.419,uv.y-.065);
+      float base=max(abs(uv.x)-.529,abs(uv.y+.479)-.047);
+      float steam=max(abs(uv.y-.402)-.191,abs(mod(uv.x+.108+.037*sin(uv.y*13.),.219)-.109)-.036);
+      steam=max(steam,abs(uv.x)-.321);
+      float ink=min(min(handle,cup),min(steam,base));
+      float white=1.-smoothstep(-edge,edge,min(ink,abs(radius-.864)-.036));
+      c=mix(c+tint*.25,vec3(1.,.937,.812)*(1.2+twilight*.95),white);
+    }
     if(kind==28)c+=tint*(.16+.22*twilight);
     if(kind==24){
       vec2 tile=vec2(dot(point.xz,vec2(n.z,-n.x))*.38,point.y*.32);

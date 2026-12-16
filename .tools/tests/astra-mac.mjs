@@ -26,6 +26,9 @@ try{
     const shim={postMessage:async q=>{
       if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"6.1.1",nativeHome:true};}
       if(q.action==="telemetry"){window.observed.mirror=q.values;return true;}
+      if(q.action==="passport"){window.observed.passport=q;return true;}
+      if(q.action==="metalFrame"){window.observed.packet=q.packet;return true;}
+      if(q.action==="metalStop"){window.observed.packet=null;return true;}
       if(q.action==="home"){window.observed.home++;return true;}
       if(q.action==="sync"){window.observed.pending=q.text;return true;}
       if(q.action==="status"){window.observed.status=q.text;return true;}
@@ -38,6 +41,7 @@ try{
         if(params.service===0x1826){
           const id="trainer",notify=(uuid,bytes)=>window.astraPeripheral({id,uuid,bytes});
           if(params.action==="pair")return {id,name:"Test trainer"};
+          if(params.action==="diagnostics")return {rssi:-56,model:"Test bike",services:["1826"]};
           if(params.action==="read"&&params.uuid===0x2acc)return [0,0,0,0,8,32,0,0];
           if(params.action==="read"&&params.uuid===0x2ad8)return [30,0,232,3,1,0];
           if(params.action==="notify"&&params.uuid===0x2ada)window.machineStatus=bytes=>notify(0x2ada,bytes);
@@ -93,6 +97,35 @@ try{
   const button=name=>p.getByRole("button",{name,exact:true});
   await p.waitForFunction(()=>window.observed.ready);
   const launch=options=>p.evaluate(opts=>window.astraLaunch(opts),options);
+  if(process.env.ASTRA_LAUNCH){
+    const destinations={
+      ride:".al-options[data-area=Ride] .ax-deck",
+      explore:".ae-region select",
+      race:'[data-astra-deck="Grand Tour"][aria-expanded=true]',
+      clubhouse:'[data-astra-deck="Events"][aria-expanded=true]',
+      garage:".al-options[data-area=Garage] #as-Garage",
+      progress:'[data-astra-deck="Passport"][aria-expanded=true]'
+    };
+    for(const [destination,selector] of Object.entries(destinations)){
+      await p.evaluate(()=>{
+        window.observed.store.astra=JSON.stringify({rides:8,distance:96851,gain:0,peaks:[],records:{},weeks:{},roads:[]});
+        return window.goOnline();
+      });
+      assert(await launch({destination}));
+      const target=p.locator(selector);
+      await target.waitFor();
+      if(destination==="garage"&&gpu)await target.getByRole("slider",{name:"Rotate rider"}).waitFor();
+      const box=await target.boundingBox();
+      assert(box.y>=0&&box.y+Math.min(42,box.height)<=p.viewportSize().height,destination+" must be in view");
+      await p.waitForFunction(()=>window.observed.passport?.rides===8&&window.observed.passport.distance===97);
+      assert.deepEqual(await p.evaluate(()=>window.observed.trainerWrites),[]);
+      await p.reload();
+      await p.waitForFunction(()=>window.observed.ready);
+    }
+    assert.deepEqual(errors,[]);
+    console.log("PASS native home navigation, all six Astra destinations and rider passport");
+    if(gpu)await p.evaluate(()=>window.astraMetalEnable(true));
+  }
   assert(!await launch({}));
   await p.evaluate(()=>window.astraSignedIn({id:"test",offline:true}));
   assert(await launch({}));
@@ -124,6 +157,12 @@ try{
   await p.getByText(/155/).first().waitFor();
   await p.waitForFunction(()=>window.observed.mirror?.["Heart rate"]==="155 bpm"&&window.observed.mirror.road.includes("Glacier"));
   assert.match(await p.evaluate(()=>window.observed.mirror.profile),/^[0-9]{66}$/);
+  if(process.env.ASTRA_LAUNCH&&gpu){
+    await p.waitForFunction(()=>window.observed.packet?.actors.length>1);
+    const packet=await p.evaluate(()=>window.observed.packet);
+    assert.equal(packet.road.length,268);
+    assert(packet.actors.length<=12&&packet.actors.every(r=>r.length===13&&r.every(Number.isFinite)));
+  }
   await p.evaluate(()=>window.astraPeripheral({id:"strap"}));
   await p.waitForFunction(()=>window.observed.reconnect>=2&&window.observed.mirror["Heart rate"]==="155 bpm");
   assert.equal(await p.locator("canvas.al-road").isVisible(),gpu);
@@ -150,6 +189,7 @@ try{
   await button("Keep for later").click();
   await p.waitForFunction(()=>window.outputs.every(ctx=>ctx.state==="closed"));
   assert.deepEqual(await p.evaluate(()=>window.observed.mirror),{});
+  if(process.env.ASTRA_LAUNCH&&gpu)assert.equal(await p.evaluate(()=>window.observed.packet),null);
   assert.equal(await p.evaluate(()=>JSON.parse(window.observed.store["ride-in-progress"]).ride.bunch.length),20);
   assert(await launch({}));
   await p.getByText(/Recovered on this device/).waitFor();
@@ -240,6 +280,11 @@ try{
   assert(await control.evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight));
   await button("Devices").click();
   await trainer.getByText("Disconnect").waitFor();
+  await trainer.getByText(/Test trainer · Live/).waitFor();
+  await trainer.getByText("Smart trainer details").click();
+  await trainer.getByText(/Test bike · BLE 1826/).waitFor();
+  assert(await trainer.getByRole("button",{name:"Disconnect Smart trainer"}).isVisible());
+  await trainer.getByText("Smart trainer details").click();
   await p.waitForFunction(()=>JSON.parse(window.observed.store["ride-in-progress"]||"null")?.ride?.s.t.length>1);
   const poses=await p.evaluate(()=>JSON.parse(window.observed.store["ride-in-progress"]).ride.replay.map(row=>row[9]));
   assert(poses.includes(true)&&poses.at(-1)===false);

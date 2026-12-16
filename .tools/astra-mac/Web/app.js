@@ -1,3 +1,5 @@
+import {openDestination,passport} from "./launch.js";
+import {installMetal} from "./metal.js";
 import {openRecorder} from "../../../fitness/ride-recorder.js";
 import * as world from "../../../fitness/alpine.js";
 import {fitFromActivity,readAny} from "../../../fitness/formats.js";
@@ -13,6 +15,7 @@ const encode=bytes=>new Promise((resolve,reject)=>{
 });
 const plain=window.fetch.bind(window);
 let account,active=false,recorder,copy;
+installMetal(native,()=>active);
 const bluetooth=attachBluetooth(params=>native("bluetooth",{params}));
 const storage={
   get:async([key,owner])=>JSON.parse(await native("get",{owner,key})||"null"),
@@ -63,7 +66,13 @@ HTMLAnchorElement.prototype.click=function(){
   }
   normalClick.call(this);
 };
-window.astraLaunch=async({watch=false,companion=false,sensors={},autoSync=true}={})=>{
+async function refreshPassport(){
+  const owner=account?.id;
+  if(!owner)return;
+  const book=await storage.get(["astra",owner]).catch(()=>null);
+  if(account?.id===owner)await native("passport",{owner,...passport(book,account.data?.prefs?.units==="imperial")}).catch(()=>{});
+}
+window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors={},autoSync=true}={})=>{
   if(!account||active)return;
   active=true;
   const {id:owner,data,offline}=account,profile=data?.profile||{};
@@ -72,7 +81,7 @@ window.astraLaunch=async({watch=false,companion=false,sensors={},autoSync=true}=
     const handle=await openRecorder({
       owner,current:()=>account?.id===owner,metric:data?.prefs?.units!=="imperial",profile,ftp:profile.ftp,storage,
       loadWorld:async()=>world,astra:true,mac:true,offline,bluetooth,companion,connected:sensors,mine:data?.workouts||[],summary,toast,
-      activities:(account.acts||[]).filter(a=>!a.indoor&&a.sport==="ride"),
+      history:account.history,activities:(account.acts||[]).filter(a=>!a.indoor&&a.sport==="ride"),
       loadActivity:async a=>{
         const result=await readAny(a.file,await fileOf(a.id,owner));
         return result.activities.find(x=>Math.abs(x.start-a.start)<2000)||result.activities[0];
@@ -87,11 +96,12 @@ window.astraLaunch=async({watch=false,companion=false,sensors={},autoSync=true}=
         if(!offline&&!meta.pending)meta.synced=true;
         return {done:[meta]};
       },
-      done:()=>{active=false;recorder=null;native("home").catch(()=>{});},open:entry=>toast(entry.pending?"Saved on this Mac · Waiting to sync.":entry.synced?"Ride saved to Fitness.":"FIT saved on this Mac.")
+      done:()=>{active=false;recorder=null;window.astraMetalStop?.();native("home").catch(()=>{});refreshPassport();},open:entry=>toast(entry.pending?"Saved on this Mac · Waiting to sync.":entry.synced?"Ride saved to Fitness.":"FIT saved on this Mac.")
     });
     recorder=handle;
     if(!handle)active=false;
     if(watch&&!offline)document.querySelector(".al-watch")?.click();
+    else if(handle)openDestination(document.querySelector("dialog.rr[open]"),destination,offline);
     return active;
   }catch(e){active=false;toast(e.message);}
 }
@@ -104,7 +114,7 @@ window.astraSignedIn=async me=>{
   me.data??={};
   const profile=me.data.profile||{};
   if(profile.set)for(const key of ["heightCm","weight","ftp"])if(!profile.set.includes(key))delete profile[key];
-  me.data.profile={...profile,...fit};account=me;flush();
+  me.data.profile={...profile,...fit};account=me;flush();refreshPassport();
 };
 window.astraSleep=()=>recorder?.suspend();
 window.astraIdle=()=>!active;

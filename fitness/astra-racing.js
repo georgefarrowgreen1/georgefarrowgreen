@@ -1,0 +1,229 @@
+import { h } from "./ui.js";
+import { roadGap, clamp } from "./alpine-course.js";
+import { distanceOf } from "./astra-deck.js";
+import { raceCalls, venueOf, formatName, eventLength, classify, reviews, plans } from "./astra-race-rules.js";
+
+export { raceCalls };
+const button=(title,onclick)=>h("button",{type:"button",onclick},title);
+const riderName=r=>r.mine?"You":r.name;
+const ms=value=>[Math.floor(value/60000),String(Math.floor(value%60000/1000)).padStart(2,"0")+"."+String(value%1000).padStart(3,"0")].join(":");
+
+// Single closed course, repeated by the integrator. Use a rounded rectangle
+// with equal tangents at the line and scale actual chord lengths to the lap.
+export function raceCourse(entry){
+  const venue=venueOf(entry?.kind);
+  if(!venue)return null;
+  const oval=entry.kind!=="crit", radius=oval?22:41;
+  const straight=oval?55:310,side=oval?0:160;
+  const xy=[];
+  for(let corner=0;corner<4;corner++){
+    const a=corner*Math.PI/2;
+    const x=[straight,0,0,straight][corner],z=[side,side,0,0][corner];
+    const arc=48;
+    for(let k=0;k<=arc;k++){
+      const angle=a+k*Math.PI/(2*arc);
+      // An oval has no straight between its two adjacent quarter turns.
+      if(!k&&oval&&corner===2)continue;
+      xy.push([x+radius*Math.cos(angle),z+radius*Math.sin(angle)]);
+    }
+    const run=corner%2?side:straight;
+    for(let k=1;k<Math.ceil(run/3);k++){
+      const d=k*run/Math.ceil(run/3);
+      xy.push([x-radius*Math.sin(a)-d*Math.cos(a),z+radius*Math.cos(a)-d*Math.sin(a)]);
+    }
+  }
+  if(!oval)xy.push(xy[0]);
+  else xy[xy.length-1]=xy[0];
+  // Start halfway down a straight. The finish lies at the same location.
+  const mid=xy.findIndex(([x,z])=>z===side+radius&&x<=straight/2);
+  const lap=[...xy.slice(mid,-1),...xy.slice(0,mid+1)];
+  const scale=venue.lap/lap.slice(1).reduce((d,[x,z],i)=>d+Math.hypot(x-lap[i][0],z-lap[i][1]),0);
+  const line=lap.map(([x,z])=>[x*scale,16,z*scale]);
+  return {name:venue.name,code:venue.code,kind:venue.laps+" × "+venue.lap+" m",loop:true,line};
+}
+export function raceSetup(st,event,manual){
+  if(!event)return;
+  st.tt=event.kind==="tt"||event.kind==="qualifier";
+  st.raceGoal=eventLength(event.kind,Math.round(distanceOf(event.course)));
+  st.raceRoom=true;
+  if(event.series)st.raceSensor=(st.raceSensor??true)&&!manual;
+  if(!st.metres&&event.grid){
+    st.lane=st.targetLane=[0,-1.12,1.12,-2.24,2.24][(event.grid-1)%5];
+  }
+}
+export function raceProgress(st,event,manual,input={}){
+  if(!event)return;
+  // Report no measured values. Loss of actual power for more than ten
+  // seconds moves a series ride to the open classification for the round.
+  if(event.series){
+    if(Number.isFinite(input.pwr))st.lastRacePower=st.seconds;
+    if(manual||st.seconds-(st.lastRacePower??0)>10)st.raceSensor=false;
+  }
+  const timed=event.series||venueOf(event.kind)||["tt","hill","endurance"].includes(event.kind);
+  const cap=timed?st.raceGoal+200:Math.round(distanceOf(event.course));
+  st.progress=Math.min(cap,Math.floor(st.metres));
+}
+export function raceHUD(st,event,fallback){
+  if(!event||event.kind==="group"||event.kind==="relay")return fallback;
+  const venue=venueOf(event.kind);
+  const left=st.raceGoal-st.metres;
+  const lap=venue?Math.min(venue.laps,1+Math.floor(st.metres/venue.lap)):null;
+  const prefix=event.series&&!st.raceSensor?"Open · ":"";
+  if(left<=0)return prefix+"Finish · "+formatName(event.kind);
+  return prefix+(venue?"Lap "+lap+"/"+venue.laps+" · ":st.tt?"Solo TT · ":"")+
+    (left>1000?(left/1000).toFixed(1)+" km":Math.ceil(left)+" m")+" to go";
+}
+
+// Tactical buttons only choose a line. The rider still supplies every watt.
+// Avoid the nearest overlapping wheel when moving across the road.
+export function pickLine(st,peers,action){
+  const near=peers.filter(p=>!p.ghost).map(p=>({lane:p.lane??0,gap:roadGap(st,p)}))
+    .filter(p=>p.gap!=null&&Number.isFinite(p.gap));
+  const lane=st.lane??0;
+  const wind=st.crosswind||0;
+  const shelter=clamp(-wind*2.2/Math.max(3,st.speed+(st.headwind||0)),-1.45,1.45);
+  const ahead=near.filter(p=>p.gap>=1.9&&p.gap<14).sort((a,b)=>a.gap-b.gap)[0];
+  if(action==="wheel"&&!ahead)return null;
+  const side=Math.abs(wind)>.2?Math.sign(wind):lane>0?-1:1;
+  const target=action==="wheel"?ahead.lane+shelter:
+    action==="peel"?lane+side*1.45:action==="lead"&&ahead?ahead.lane-side*1.15:-shelter;
+  const free=x=>near.every(p=>Math.abs(p.gap)>2.1||p.lane<Math.min(x,lane)-.75||p.lane>Math.max(x,lane)+.75);
+  return [target,lane+side,lane-side].map(x=>clamp(x,-3,3)).find(free)??null;
+}
+export function tactics(st,nearby,notice){
+  return h("div",{},[["wheel","Take wheel"],["pull","Pull"],["peel","Peel off"],["lead","Lead out"]].map(([key,title])=>
+    button(title,()=>{
+      const line=pickLine(st,nearby(),key);
+      if(line==null)return notice(key==="wheel"?"No clear wheel nearby":"Hold your line");
+      st.targetLane=line;
+      if(st.raceRoom)st.gesture=key;
+      notice(raceCalls[key]);
+    })));
+}
+
+export function finishStrip(rows){
+  const ranked=classify(rows);
+  const close=ranked.filter(r=>r.gap<=1000);
+  if(close.length<2)return null;
+  return h("div.ax-photo",{},h("b",{},"Close finish · estimated gaps"),close.map(r=>
+    h("div",{vars:{"--gap":r.gap/10+"%"}},h("span",{},riderName(r)),h("i"),h("span",{},"+"+r.gap+" ms"))));
+}
+function captainPanel(event,rows,now,plan,update){
+  if(!event.series)return;
+  const self=rows.find(r=>r.mine);
+  const active=event.start>now-12*3600000;
+  const lead=!!self?.captain&&active;
+  if(!lead&&(!event.mine||!active)&&!plan)return;
+  const play=h("select",{"aria-label":"Team plan"},h("option",{value:""},"No plan"),
+    Object.entries(plans).map(([key,text])=>h("option",{value:key},text)));
+  play.value=self?.strategy||"";
+  return h("div",{},
+    plan&&h("p",{},h("b",{},teamName(self.team)+" · "),plan),
+    lead&&h("details.ax-tour",{},h("summary",{},teamName(self.team)+" · Set team plan"),
+      h("small",{},"Only your team sees this round’s plan."),play,
+      button("Share with team",()=>update("plan",{action:play.value}))),
+    !!event.mine&&active&&h("details.ax-tour",{},h("summary",{},"Manage captains"),
+      h("small",{},"A captain sets tactics for their team. Changes apply across all four rounds and clear the previous captain’s plans."),
+      [1,2].map(team=>{
+        const members=rows.filter(r=>r.team===team);
+        if(!members.length)return null;
+        const select=h("select",{"aria-label":teamName(team)+" captain"},
+          h("option",{value:""},"No captain"),members.map(r=>h("option",{value:r.id},riderName(r))));
+        select.value=members.find(r=>r.captain)?.id||"";
+        return h("div.ax-event",{},h("b",{},teamName(team)),select,
+          button("Set "+teamName(team)+" captain",()=>update("captain",{team,rider:select.value||null})));
+      })));
+}
+export function finishReview(api,event){
+  const target=h("div"),status=h("small",{role:"status"});
+  let revision=0;
+  async function load(op,params){
+    const turn=++revision;
+    status.textContent="Checking results…";
+    try{
+      if(op)await api(op,{id:event.id,...params});
+      const {rows,now,plan}=await api("results",{id:event.id});
+      if(turn!==revision)return;
+      status.textContent="";
+      if(op)status.textContent=op==="plan"?"Team plan updated":op==="captain"?"Captain updated":"Decision saved";
+      const ranked=classify(rows),me=ranked.find(r=>r.mine);
+      const finish=rows.filter(r=>r.finish!=null);
+      const steward=event.mine&&event.kind!=="group"&&finish.length>0&&h("details.ax-tour",{},
+        h("summary",{},"Review finishes"),
+        finish.map(r=>{
+          const select=h("select",{"aria-label":"Decision for "+riderName(r)},h("option",{value:""},"Classified"),
+            Object.entries(reviews).map(([k,v])=>h("option",{value:k},v)));
+          select.value=r.ruling||"";
+          return h("div.ax-event",{},h("b",{},riderName(r)),select,
+            button("Apply decision",()=>load("ruling",{rider:r.id,reason:select.value})));
+        }));
+      target.replaceChildren(h("strong",{},event.title+(event.kind!=="group"&&me?" · P"+me.place:"")),
+        standings(event,rows),...(event.kind==="group"?[]:[
+          captainPanel(event,rows,now,plan,load)||"",finishStrip(rows)||"",steward||"",h("small",{},event.series?"Power source reported by the rider’s device.":"Open event · includes simulated rides.")
+        ]));
+    }catch(error){if(turn===revision)status.textContent=error.message||"Try refreshing the results.";}
+  }
+  load();
+  return h("div.ax-meet",{},status,target,button("Refresh results",()=>load()));
+}
+export function raceRows(event,rows){
+  const grid=event.series&&!rows.some(r=>r.metres>0);
+  const ranked=classify(rows),unclassified=rows.filter(r=>r.finish==null||r.ruling||r.sensor===0)
+    .sort((a,b)=>grid?a.grid-b.grid:b.metres-a.metres);
+  return [...ranked,...unclassified].map(r=>{
+    const label=event.kind==="group"?"":r.ruling?"Excluded":r.sensor===0?"Open":
+      r.place?"P"+r.place:grid?"Grid "+r.grid:"";
+    const value=r.ruling?reviews[r.ruling]:r.finish!=null?ms(r.finish):(r.metres/1000).toFixed(2)+" km";
+    return {r,label,value};
+  });
+}
+
+const teamName=t=>t===1?"Jade":"Coral";
+export function teamTimes(kind,rows){
+  return [1,2].map(team=>{
+    const members=rows.filter(p=>p.team===team&&!p.ruling);
+    const finished=members.filter(m=>m.finish!=null).sort((a,b)=>a.finish-b.finish);
+    const time=finished[1]?.finish;
+    return {team,count:members.length,time,metres:kind==="relay"?members.reduce((n,p)=>n+p.metres,0):
+      members.map(m=>m.metres).sort((a,b)=>b-a)[1]||0};
+  }).sort((a,b)=>(a.time??Infinity)-(b.time??Infinity)||b.metres-a.metres);
+}
+export function standings(event,rows){
+  const teams=["relay","team"].includes(event.kind);
+  const row=(label,value,detail="",mine=false)=>h("div.ax-split",{"data-self":mine?"yes":null},
+    h("div",{},h("strong",{},label),detail&&h("small",{},detail)),h("span",{},value));
+  return h("div.ax-results",{},
+    teams&&teamTimes(event.kind,rows).map(t=>row(teamName(t.team)+" · "+t.count,
+      t.time==null?(t.metres/1000).toFixed(2)+" km":ms(t.time))),
+    raceRows(event,rows).map(({r,label,value})=>row([label,riderName(r)].filter(Boolean).join(" · "),value,
+      [(teams||event.series)&&teamName(r.team),r.captain?"Captain":""].filter(Boolean).join(" · "),r.mine)));
+}
+export function championshipView(api,entry){
+  const target=h("div"),status=h("small",{role:"status"});
+  let revision=0;
+  async function load(){
+    const turn=++revision;
+    status.textContent="Checking championship…";
+    try{
+      const {ranking,teamTotals,rounds}=await api("championship",{id:entry.id});
+      if(turn!==revision)return;
+      status.textContent="";
+      target.replaceChildren(h("h4",{},"Championship standings"),
+        h("div.ax-leaders",{},teamTotals.map((pts,i)=>h("div",{},h("small",{},teamName(i+1)),h("strong",{},pts+" pts")))),
+        h("details.ax-tour",{},h("summary",{},"Points & divisions"),
+          h("p",{},"After qualifying, stages score 20, 15, 12, 10, 8, 6, 4, 3, 2, then 1 point. Ties go to most wins, then qualifying time. Each team’s best two score per stage."),
+          h("p",{},"Start in Club. With four or more finishers the top quarter move up and the bottom quarter move down between Sport, Club and Elite. Ties across a cut stay put.")),
+        ranking.length?h("div.ax-results",{},ranking.map(r=>h("div.ax-split",{"data-self":r.mine?"yes":null},
+          h("div",{},h("b",{},r.rank+" · "+riderName(r)),h("small",{},teamName(r.team)+" · "+r.division+
+            (r.change>0?" ↑ Promoted":r.change<0?" ↓ Relegated":""))),
+          h("strong",{},r.points+" pts")))):h("small",{},"Awaiting the first classified result."),
+        rounds.map(r=>{
+          const item=h("details.ax-tour",{},h("summary",{},formatName(r.kind),h("span",{},new Date(r.start).toLocaleDateString())));
+          item.ontoggle=()=>{if(item.open&&item.childElementCount===1)item.append(finishReview(api,r));};
+          return item;
+        }));
+    }catch(error){if(turn===revision)status.textContent=error.message||"Try refreshing the table.";}
+  }
+  load();
+  return h("div.ax-meet",{},status,target,button("Refresh standings",load));
+}

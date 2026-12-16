@@ -68,11 +68,13 @@ async function exercise(engine, hub, width, theme) {
       }
       async startNotifications() {
         const measurements={0x2ad2:[68,0,16,14,180,0,215,0],0x2a37:[0,142],0x2a63:[0,0,231,0]};
+        if(this.id===0x2ad2)window.setTrainerData=bytes=>{measurements[this.id]=bytes;this.send(bytes);};
         if(measurements[this.id])this.timer=setInterval(()=>this.send(measurements[this.id]),100);
         if(this.id===0x2ada)window.trainerStatus=bytes=>this.send(bytes);
       }
       async writeValueWithResponse(bytes) {
         window.commands.push([...bytes]);
+        if(bytes[0]===8 && bytes[1]===1)window.trainerStoppedAt=performance.now();
         setTimeout(()=>this.send([128,bytes[0],1]),10);
       }
     }
@@ -115,8 +117,20 @@ async function exercise(engine, hub, width, theme) {
     await modal.waitFor();
   };
   const shot=async part=>{
+    if(terrain)await p.waitForFunction(()=>!document.getElementById("as-Devices")?.getAnimations().length);
     if (process.env.RECORDER_SHOTS) await p.screenshot({path:process.env.RECORDER_SHOTS+"/"+name+"-"+part+".png"});
     assert(await modal.evaluate(el=>[el,...el.querySelectorAll(".rr-body,.rr-foot,.rr-panel,.rr-grid")].every(n=>n.scrollWidth<=n.clientWidth+1)));
+  };
+  const checkDevices=async()=>{
+    const rows=modal.locator(".as-devices [data-sensor]");
+    assert(await rows.evaluateAll(list=>list.length===4&&list.every((row,i)=>{
+      const box=row.getBoundingClientRect(),title=row.querySelector("span").getBoundingClientRect();
+      const action=row.querySelector("button,b").getBoundingClientRect();
+      const button=(row.querySelector("button")||row).getBoundingClientRect();
+      return button.width>=44&&button.height>=44&&row.scrollWidth<=row.clientWidth+1&&
+        title.left-box.left>=10&&action.left-title.right>=6&&box.right-action.right>=10&&
+        (!i||box.top-list[i-1].getBoundingClientRect().bottom>=7);
+    })),"Inset device labels, separate controls and full-size touch targets at "+p.viewportSize().width);
   };
   try {
     if(hub){
@@ -146,6 +160,20 @@ async function exercise(engine, hub, width, theme) {
         await modal.locator(".rr-alpine").click();
         await modal.locator(".al-options").waitFor();
         await click("Devices");
+        const meter=modal.locator('[data-sensor="power"]');
+        await meter.locator("span").click();
+        await meter.getByRole("button",{name:"Disconnect Power meter"}).waitFor();
+        await checkDevices();
+        const original=p.viewportSize();
+        await p.setViewportSize(hub?{width:844,height:390}:{width:320,height:568});
+        await p.evaluate(()=>window.trainer.name="SmartTrainerWithAnUnbrokenBluetoothName123456789");
+        const trainerName=modal.locator('[data-sensor="trainer"]');
+        await trainerName.getByText(/SmartTrainerWith/).waitFor();
+        await checkDevices();
+        await p.evaluate(()=>window.trainer.name="Simulated sensor");
+        await trainerName.getByText(/Simulated sensor/).waitFor();
+        await p.setViewportSize(original);
+        await shot("devices");
         const mode=modal.getByRole("combobox",{name:"Trainer control"});
         assert.equal(await mode.locator('option[value="terrain"]').count(),0,"Intervals keep their targets");
         await click("Ride");
@@ -181,8 +209,43 @@ async function exercise(engine, hub, width, theme) {
         assert.deepEqual(await p.evaluate(n=>window.commands.slice(n,n+2),before),[[0],[7]]);
         await click("Pause");
         await p.waitForFunction(()=>window.commands.some(c=>c[0]===8&&c[1]===2));
+        // A separate power meter keeps reporting 231 W. Heart-only FTMS
+        // updates must not keep the trainer controlling resistance.
+        const resumeAt=await p.evaluate(()=>window.commands.length);
+        await click("Resume");
+        await p.waitForFunction(n=>window.commands.slice(n).some(c=>c[0]===17),resumeAt);
+        const lastReading=await p.evaluate(()=>{
+          const now=performance.now();
+          window.setTrainerData([0,0,0,0]); // stationary, valid speed
+          window.setTrainerData([1,2,150]);
+          return now;
+        });
+        await modal.getByText(/Trainer data stopped/).waitFor({timeout:15000});
+        await modal.getByText("Ride paused",{exact:true}).waitFor();
+        await p.waitForFunction(()=>window.commands.at(-1)[0]===8);
+        assert.deepEqual(await p.evaluate(n=>window.commands.slice(n).filter(c=>c[0]===8),resumeAt),[[8,1]]);
+        const delay=await p.evaluate(()=>window.trainerStoppedAt)-lastReading;
+        assert(delay>=10000 && delay<15000,"Trainer stop after "+delay+" ms");
+        assert.equal(await mode.inputValue(),"free");
+        await click("Devices");
+        const trainer=modal.locator('[data-sensor="trainer"]');
+        await trainer.getByText(/s since data/).waitFor();
+        await checkDevices();
+        await shot("trainer-stale");
+        const stopped=await p.evaluate(()=>{
+          window.setTrainerData([68,0,0,0,0,0,0,0]);
+          return window.commands.length;
+        });
+        await trainer.getByText(/Live/).waitFor();
+        await click("Resume");
+        await modal.getByText("231",{exact:true}).waitFor();
+        await click("Pause");
+        assert.equal(await p.evaluate(()=>window.commands.length),stopped,"Resume leaves resistance off after data loss");
+        await click("Devices");
+        await trainer.getByRole("button",{name:"Disconnect Smart trainer"}).click();
+        await trainer.getByText("Pair",{exact:true}).waitFor();
         assert.deepEqual(errors,[]);
-        console.log("PASS",name,"FTMS simulation and pauses");
+        console.log("PASS",name,"FTMS simulation and pauses, data loss to stop",Math.round(delay),"ms");
         return;
       }
       await modal.getByRole("combobox",{name:"Trainer control"}).selectOption("erg");

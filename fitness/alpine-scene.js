@@ -1,8 +1,8 @@
 // Astra renderer. WebGL 2, self-contained geometry and materials.
 // Terrain, lanes, buildings, wheels and animated cyclists share metre coordinates.
-import {portal,traffic,village,publicRoads,installCourse,IMPORTED,roadSurface,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
+import {portal,traffic,village,publicRoads,installCourse,IMPORTED,roadSurface,markingProfile,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
 
-import {terrain,cover,noise,parcel} from "./alpine-land.js";
+import {terrain,cover,noise,parcel,cafeAt,earthWater,inWater,earthTown,earthCrossing,roadLift,roadJunctions} from "./alpine-land.js";
 
 import {vertex,fragment,makeProgram,sunlight} from "./alpine-light.js";
 import {pointAt,plant,boardwalk,verge,landmarks,waterfront,tuft,boulder} from "./alpine-scenery.js";
@@ -178,30 +178,77 @@ class Mesh {
 // only when a tile enters range. No distance-to-network scan in a frame.
 const tileSize=160, grid=40, cells=new Map();
 const id=(x,z)=>x*100000+z;
+const hubs=new Map(),contact=new Map();
+function indexJunctions({faces,skirts}){
+  hubs.clear();contact.clear();
+  function tile([x,,z]){
+    const key=id(floor(x/tileSize),floor(z/tileSize));
+    if(!hubs.has(key))hubs.set(key,{faces:[],skirts:[]});
+    return hubs.get(key);
+  }
+  for(const face of faces){
+    const [a,b,c]=face.map(v=>v.pos);
+    tile(a).faces.push(face);
+    // A sloping fork can put the two wheel tracks at different heights.
+    // Cache the triangle planes in small cells for the tyre contact point.
+    const x=b[0]-a[0],z=b[2]-a[2],u=c[0]-a[0],v=c[2]-a[2];
+    const det=x*v-z*u;
+    if(abs(det)<1e-6)continue;
+    const plane={a,x:x/det,z:z/det,u:u/det,v:v/det,h:b[1]-a[1],k:c[1]-a[1]};
+    for(let i=floor(min(a[0],b[0],c[0])/12);i<=floor(max(a[0],b[0],c[0])/12);i++)
+      for(let j=floor(min(a[2],b[2],c[2])/12);j<=floor(max(a[2],b[2],c[2])/12);j++){
+        const key=id(i,j);
+        if(!contact.has(key))contact.set(key,[]);
+        contact.get(key).push(plane);
+      }
+  }
+  // Average both incident verge normals before splitting faces by tile.
+  // Adjacent tiles then meet at exactly the same bevel, even on a bend.
+  for(const [a,b] of skirts){
+    const dx=b.pos[0]-a.pos[0],dz=b.pos[2]-a.pos[2],l=hypot(dx,dz)||1;
+    for(const p of [a,b]){
+      p.outX=(p.outX||0)+dz/l;
+      p.outZ=(p.outZ||0)-dx/l;
+    }
+    tile(a.pos).skirts.push([a,b]);
+  }
+}
+function fitJunction(foot){
+  const list=contact.get(id(floor(foot[0]/12),floor(foot[2]/12)));
+  if(list)for(const {a,x,z,u,v,h,k} of list){
+    const dx=foot[0]-a[0],dz=foot[2]-a[2],s=dx*v-dz*u,t=dz*x-dx*z;
+    if(s>=0&&t>=0&&s+t<=1){foot[1]=a[1]+s*h+t*k+.006;return;}
+  }
+}
 let indexed;
 function indexRoads(){
   if(cells.size&&indexed===roads[IMPORTED])return;
   cells.clear();indexed=roads[IMPORTED];
-  for(const road of indexed?[indexed]:publicRoads)for(let i=1;i<road.points.length;i++){
+  const network=indexed?[indexed]:publicRoads,joins=roadJunctions(network);
+  indexJunctions(joins);
+  for(const road of network)for(let i=1;i<road.points.length;i++){
     const a=road.points[i-1],b=road.points[i];
     const dx=b.x-a.x,dz=b.z-a.z,k=id(floor(a.x/grid),floor(a.z/grid));
     if (!cells.has(k)) cells.set(k,[]);
-    cells.get(k).push({a,b,dx,dz,inv:1/(dx*dx+dz*dz),edge:road.id,i});
+    cells.get(k).push({a,b,dx,dz,inv:1/(dx*dx+dz*dz),edge:road.id,i,joint:joins.spans.get(road.id)?.get(i)});
   }
 }
 function nearest(x,z) {
-  let best=1600,y=0,arena=false,settled=false;
+  let best=1600,y=0,arena=false,settled=false,cut=Infinity;
   const cx=floor(x/grid),cz=floor(z/grid);
   for(let i=cx-1;i<=cx+1;i++)for(let j=cz-1;j<=cz+1;j++){
     const segments=cells.get(id(i,j));
     if (!segments) continue;
-    for(const {a,b,dx,dz,inv,edge} of segments){
+    for(const {a,b,dx,dz,inv,edge,joint} of segments){
       const vx=x-a.x,vz=z-a.z,t=clamp((vx*dx+vz*dz)*inv);
       const d=(vx-t*dx)**2+(vz-t*dz)**2;
-      if(d<best){settled=edge>24&&(village(edge,a.s)||edge===29||edge===27);best=d;y=mix(a.y,b.y,t);arena=(edge===16||edge===21)&&a.s>610&&a.s<920&&d<470;}
+      // Cut below both branches, including the coarser terrain grid.
+      // Picking only the higher arm here lets turf poke through the other.
+      if(joint?.shared&&d<169)cut=min(cut,mix(a.y,b.y,t)+d*.003-.02);
+      if(d<best){settled=!!cafeAt(edge,a.s,24)||edge>24&&(village(edge,a.s)||edge===29||edge===27);best=d;y=mix(a.y,b.y,t);arena=(edge===16||edge===21)&&a.s>610&&a.s<920&&d<470;}
     }
   }
-  return {dist:sqrt(best),y,arena,settled};
+  return {dist:sqrt(best),y:min(y,cut),arena,settled};
 }
 function ground(x,z) {
   const near=nearest(x,z);
@@ -280,19 +327,45 @@ function distant(x,z,economy) {
   };
   landscape(mesh,axis(x),axis(z),false);
   mesh.ridge=skyline(mesh,x,z);
-  if(roads[IMPORTED])return mesh;
+  if(roads[IMPORTED]){
+    for(const quad of earthWater()?.quads||[])mesh.quad(...quad,WHITE,UP,2);
+    return mesh;
+  }
   mesh.quad([-25000,0,-25000],[25000,0,-25000],[25000,0,25000],[-25000,0,25000],WHITE,UP,2);
   waterfront(mesh,terrain);
   return mesh;
 }
+function hubMesh(m,hub){
+  if(!hub)return;
+  for(const face of hub.faces)for(const p of face)
+    m.vertex(p.pos,p.normal,[1,p.seam,p.d],p.u,p.d,39);
+  function bank(p){
+    if(p.bank)return p.bank;
+    const [x,y,z]=p.pos,l=.98/max(1,hypot(p.outX,p.outZ));
+    const u=x+p.outX*l,v=z+p.outZ*l;
+    return p.bank=[u,min(y-.38,ground(u,v).y-.15),v];
+  }
+  for(const [a,b] of hub.skirts){
+    const p=bank(a),q=bank(b);
+    const drop=v=>[v[0],v[1]-2.2,v[2]];
+    m.quad(a.pos,b.pos,q,p,[.325,.284,.216],UP);
+    m.quad(p,q,drop(q),drop(p),[.244,.211,.166],UP);
+  }
+}
 function roadway(m,seg){
-  const {a,b,edge,i}=seg;
-  const lift=edge>=8?.085:.036, pier=boardwalk(edge,a.s);
+  const {a,b,edge,i,joint}=seg;
+  const road=roads[edge],earth=road.source?.earth;
+  const crossing=earth&&(earthCrossing(road,a)||earthCrossing(road,b));
+  const lift=roadLift(edge),pier=boardwalk(edge,a.s);
   const surface=roadSurface({edge,s:a.s,surface:roads[edge].source?.surface});
+  const kind=pier?16:surface==="Gravel"?20:surface==="Cobbles"?29:earth||edge>IMPORTED?32:5;
+  const profile=kind===5||kind===32?markingProfile(road,seg):null;
   const shade=p=>1.045-.085*noise(p.x*.049,p.z*.049);
   for(const [p,d] of [[a,-1],[b,-1],[b,1],[a,-1],[b,1],[a,1]]){
     const c=shade(p);
-    m.vertex(pointAt(p,lift,4.5*d),[-p.fx*p.grade,1,-p.fz*p.grade],[c,c,c],4.5*d,p.s,pier?16:surface==="Gravel"?20:surface==="Cobbles"?29:edge>IMPORTED?32:5);
+    const distance=joint?(p===a?joint.start:joint.end):250;
+    m.vertex(pointAt(p,lift,4.5*d),[-p.fx*p.grade,1,-p.fz*p.grade],
+      profile==null?[c,c,c]:[c,profile,distance],4.5*d,p.s,kind);
   }
   for(const d of [-1,1]){
     const edgeAt=(p,y)=>pointAt(p,y,d*4.5);
@@ -304,7 +377,7 @@ function roadway(m,seg){
       }
       continue;
     }
-    if(a.s<160 || roads[edge].length-b.s<160)continue;
+    if(crossing||a.s<160||road.length-b.s<160||cafeAt(edge,a.s,16)?.side===d||earth&&earthTown(road,a))continue;
     const rail=(d===-1 && edge<8 && sin(a.s*.012)>-.45) || (edge>=8 && d===Math.sign(a.grade) && abs(a.grade)>.032);
     if(rail){
       m.quad(edgeAt(a,.69),edgeAt(b,.69),edgeAt(b,.47),edgeAt(a,.47),[.56,.61,.62],UP);
@@ -364,9 +437,11 @@ function chalet(m,x,y,z,angle,rng){
 }
 function terrainTile(tx,tz,economy) {
   const m=new Mesh(),shadow=new Mesh(),grass=new Mesh(),x0=tx*tileSize,z0=tz*tileSize;
+  const water=earthWater();
   const count=economy?22:40;
   const seq=Array.from({length:count+1},(_,i)=>i*tileSize/count);
   landscape(m,seq.map(t=>t+x0),seq.map(t=>t+z0),true);
+  hubMesh(m,hubs.get(id(tx,tz)));
   function surface(x,z,fallback){
     const u=(x-x0)*count/tileSize,v=(z-z0)*count/tileSize;
     if(u<0 || v<0 || u>=count || v>=count)return fallback;
@@ -377,14 +452,18 @@ function terrainTile(tx,tz,economy) {
   }
   for(let x=tx*4;x<tx*4+4;x++)for(let z=tz*4;z<tz*4+4;z++)
     for(const seg of cells.get(id(x,z))||[]){
-      roadway(m,seg);
+      // Named meeting places can sit on the exposed side of a fork.
+      // The junction owns the tarmac and both verges, not the café.
       landmarks(m,seg,ground,random(Math.imul(seg.i,34171)^seg.edge),economy);
+      if(seg.joint?.shared)continue;
+      roadway(m,seg);
       verge(m,grass,seg,ground,surface,random(Math.imul(seg.i,11939)^seg.edge^0x28198),economy);
     }
   const rng=random(id(tx,tz)^0xba2ee);
   const homes=[];
   for(let i=0;i<62;i++){
     const x=x0+9+142*rng(),z=z0+9+142*rng(),g=ground(x,z);
+    if(water&&(inWater(x,z,water)||earthTown(indexed,{x,z})||i>6))continue;
     if(g.settled||g.arena||g.dist<15||g.dist>24||!indexed&&Math.atan2(x,z)>PI/4&&Math.atan2(x,z)<PI/2||cover(x,z,g.y)[2]>.38||!indexed&&(g.y<12||g.y>43||hypot(x,z)<shore(Math.atan2(x,z)))||noise(x*.003,z*.003)<.41||homes.some(p=>hypot(p[0]-x,p[1]-z)<21))continue;
     homes.push([x,z]);
     chalet(m,x,g.y,z,-Math.atan2(x,z),rng);
@@ -393,6 +472,7 @@ function terrainTile(tx,tz,economy) {
   for(let i=0;i<(economy?225:380);i++){
     const x=x0+rng()*tileSize,z=z0+rng()*tileSize;
     const g=ground(x,z);
+    if(water&&(inWater(x,z,water)||g.dist<22&&earthTown(indexed,{x,z})))continue;
     if (g.settled&&g.dist<21||g.arena||g.dist<6 || !indexed&&g.y<2 || homes.some(p=>hypot(p[0]-x,p[1]-z)<9)) continue;
     const [density,field,sand]=cover(x,z,g.y);
     g.y=surface(x,z,g.y);
@@ -400,7 +480,7 @@ function terrainTile(tx,tz,economy) {
       if(i<(economy?15:44)&&g.dist>11)boulder(m,x,g.y-.8,z,.7+rng()**2*min(8,g.dist*.41),false,rng);
       continue;
     }
-    if(sand>.6 && g.dist>22 && i<(economy?7:21)){
+    if(sand>.6 && !water && g.dist>22 && i<(economy?7:21)){
       const r=1+rng()**2*min(12,g.dist*.42);
       boulder(m,x,g.y-.36,z,r,true,rng);
       boulder(m,x+.57*r,g.y-.22,z-r*.49,r*.56,true,rng);
@@ -426,18 +506,21 @@ function terrainTile(tx,tz,economy) {
   for(let i=0;i<(economy?395:870);i++){
     const x=x0+rng()*tileSize,z=z0+rng()*tileSize;
     const g=nearest(x,z);
-    if(g.arena||g.dist<5.8 || g.dist>29)continue;
+    if(g.arena||g.dist<5.8||g.dist>29||g.settled&&g.dist<19||water&&inWater(x,z,water))continue;
     const y=surface(x,z,g.y);
     if(y>1120||!indexed&&y<2)continue;
+    const root=min(y,surface(x-.23,z,y),surface(x+.23,z,y),surface(x,z-.23,y),surface(x,z+.23,y));
+    if(y-root>.12)continue;
     const [,field,sand]=cover(x,z,y);
     const r=.18+.42*rng()+.17*field;
-    tuft(grass,x,y,z,r,sand>.53,rng,true);
+    tuft(grass,x,root,z,r,sand>.53,rng,true);
   }
   return {m,shadow,grass};
 }
 
 // Rider-local coordinates: across the bars, up, forward, in metres.
 // Negative red encodes a kit, skin or helmet swatch in the rider shader.
+// -2 carries bib coordinates, -3 is facial hair, -4 is the visor.
 const carbon=[.052,.062,.089],alloy=[.566,.612,.655],skin=[-1,1,0],paint=[-1,0,0],helmet=[-1,0,1];
 const kits=[[1,.256,.058],[.064,.718,.697],[.52,.32,.92],[.957,.742,.133],[.12,.502,1],[.956,.18,.366],
   [.124,.147,.205],[.84,.96,.14],[.891,.925,.994],[.031,.57,.853]];
@@ -516,14 +599,19 @@ function bicycle(m) {
   }
   // Chainring, cassette, derailleur cage and both runs of the chain.
   const ring=(p,r,metal)=>m.tube(add(p,[-.003,0,0]),add(p,[.003,0,0]),r,r,metal,20);
+  const spider=m.data.length;
   for(const r of [.071,.086,.097])ring([.052,.277,0],r,alloy);
   for(let k=0;k<5;k++){
     const a=k*TAU/5;
     tube([.053,.277,0],[.053,.277+.093*sin(a),.093*cos(a)],.011,carbon);
-    ring([.029+k*.005,.342,-.428],.062-k*.006,alloy);
+    m.ball([.061,.277+.081*sin(a),.081*cos(a)],[.006,.006,.006],alloy,6);
   }
+  for(let i=spider;i<m.data.length;i+=12)m.data[i+11]=35;
+  for(let k=0;k<5;k++)ring([.029+k*.005,.342,-.428],.062-k*.006,alloy);
+  const chain=m.data.length;
   tube([.058,.277+.097,0],[.05,.381,-.428],.004,alloy);
   tube([.058,.18,0],[.055,.202,-.402],.004,alloy);
+  for(let i=chain;i<m.data.length;i+=12)m.data[i+11]=36;
   tube([.055,.202,-.402],[.055,.322,-.466],.009,carbon);
   for(const p of [[.055,.218,-.398],[.053,.305,-.459]])m.ball(p,[.01,.025,.025],carbon,6);
   tube([0,.418,.049],[0,.592,.006],.035,WHITE);
@@ -563,6 +651,18 @@ function athlete(m,angle,stand){
       for(const [p,n] of [A,B,C,A,C,D])m.vertex(p,n,side?carbon:col);
     }
   }
+  // A separate curved bib conforms to the back. Its texture coordinates
+  // are not derived from world position, so it stays put when standing.
+  if(!m.low){
+    const pt=(i,j)=>{
+      const [p,n]=body(...rings[j].slice(0,2),PI/2+(.5-i/6)*1.07);
+      m.vertex(add(p,mul(n,.006)),n,[-2,i/6,(j-5)/3]);
+    };
+    for(let i=0;i<6;i++)for(let j=5;j<8;j++){
+      pt(i,j);pt(i+1,j);pt(i+1,j+1);
+      pt(i,j);pt(i+1,j+1);pt(i,j+1);
+    }
+  }
   // Stitched pockets and a two-chevron reflective panel follow the jersey.
   if(!m.low)for(const k of [2,4,6,8]){
     const a=k*TAU/20;
@@ -576,7 +676,12 @@ function athlete(m,angle,stand){
   m.ball([sway,1.487+bob,.366],[.094,.123,.109],skin,10);
   m.ball([sway,1.532+bob,.329],[.103,.105,.137],carbon);
   m.ball([sway,1.573+bob,.334],[.118,.095,.168],helmet,14);
-  if(!m.low)m.ball([sway,1.523+bob,.448],[.103,.035,.037],[.048,.142,.207],8);
+  if(!m.low){
+    m.ball([sway,1.496+bob,.469],[.016,.026,.018],skin,7);
+    m.ball([sway,1.457+bob,.451],[.024,.004,.008],[.34,.165,.109],6);
+    m.ball([sway,1.418+bob,.39],[.078,.061,.077],[-3,0,0],10);
+    m.ball([sway,1.523+bob,.448],[.103,.035,.037],[-4,0,0],12);
+  }
   if(!m.low)for(let k=-2;k<=2;k++){
     const x=sway+k*.039,y=1.646+bob-k*k*.0067;
     m.ball([x,y,.317],[.011,.024,.098],carbon,6);
@@ -658,9 +763,9 @@ export function framePacer(fps){
 export function suspension(r,frame,reduced){
   if(reduced||r.speed<.35)return [0,0];
   const road=roadSurface(r);
-  const size=(road==="Cobbles"?.012:road==="Gravel"?.009:road==="Timber"?.005:.0016)*smooth(r.speed/8);
+  const size=(road==="Cobbles"?.012:road==="Gravel"?.009:road==="Timber"?.005:.0016)*smooth(r.speed/8)*(r.tyreBuzz||1);
   const vibration=s=>size*(sin(s*7.2)+.45*sin(s*12.1)+.25*sin(s*2.9));
-  const brake=r.brake?smooth(r.speed/6):0;
+  const brake=r.brake||r.autoBraking?smooth(r.speed/6):0;
   const rear=vibration(r.s-r.dir*.428);
   const front=vibration(r.s+r.dir*.582);
   return [rear*.76+brake*.002,front*(frame===4?.42:.8)-brake*(frame===4?.017:.006)];
@@ -887,10 +992,17 @@ function buildLandscape({key,x,z,economy}){
   self.postMessage({key,x,z,...meshes},buffers);
 }
 
-function renderer(canvas,atlasBytes){
-  const gl=canvas.getContext("webgl2",{antialias:true,alpha:false,stencil:true,powerPreference:"high-performance"});
+const visors=[[.048,.142,.207],[.78,.243,.026],[.074,.082,.104]];
+function pigment(hex,fallback){
+  if(typeof hex!=="string"||!/^#[a-f0-9]{6}$/i.test(hex))return fallback;
+  const n=parseInt(hex.slice(1),16);
+  return [(n>>16)/255,((n>>8)&255)/255,(n&255)/255];
+}
+
+function renderer(canvas,atlasBytes,studio=false){
+  const gl=canvas.getContext("webgl2",{antialias:true,alpha:studio,stencil:true,powerPreference:"high-performance"});
   if(!gl)throw Error("3D needs WebGL 2.");
-  indexRoads();
+  if(!studio)indexRoads();
   const [maxWidth,maxHeight]=gl.getParameter(gl.MAX_VIEWPORT_DIMS);
   const maxBuffer=gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
   // A software rasteriser can block compositing even in a worker. Keep the
@@ -901,10 +1013,11 @@ function renderer(canvas,atlasBytes){
   gl.useProgram(program);
   const uniform=name=>gl.getUniformLocation(program,name);
   const camera=["eye","forward","right","up","lens","time"].map(uniform);
+  const transport=uniform("transport"),headlamp=uniform("headlamp");
   gl.uniform1i(uniform("grain"),0);gl.uniform1i(uniform("forest"),1);
   gl.uniform1i(uniform("ridge"),3);
-  const tex=textures(gl,economy,atlasBytes);
-  const sun=sunlight(gl,program,economy);
+  const tex=studio?[]:textures(gl,economy,atlasBytes);
+  const sun=studio?null:sunlight(gl,program,economy);
   const put=mesh=>{
     const obj={buffer:gl.createBuffer()};
     gl.bindBuffer(gl.ARRAY_BUFFER,obj.buffer);
@@ -920,7 +1033,7 @@ function renderer(canvas,atlasBytes){
   };
   // One bike and a small set of shared poses. The GPU interpolates the
   // joints and applies each rider's kit, steering, lean and road pitch.
-  const controls=Object.fromEntries(["seaAir","chassis","spraySpeed","shelter","opacity","season","front","detailLevel","origin","jersey","shoe","paint","equipment","weather","downwind","kitIndex","complexion","helmet","roadNormal","basis","phase","tuck","action","shifting","flutter","spin","steer","actor","castShadow"]
+  const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","shelter","opacity","season","front","detailLevel","origin","jersey","shoe","paint","equipment","weather","downwind","kitIndex","complexion","helmet","roadNormal","basis","phase","tuck","action","shifting","flutter","spin","steer","actor","castShadow"]
     .map(name=>[name,uniform(name)]));
   const count=16;
   const models=[false,true].map(low=>{
@@ -939,7 +1052,6 @@ function renderer(canvas,atlasBytes){
     }
     return {bike,poses,pose};
   });
-  const car=put(passingVehicle()),spray=put(droplets());
   function vehicle(row,shadow){
     const p=at(row);
     const {basis,normal}=bikeFrame(p,{angle:0,rpm:0,stand:0,lean:0},0);
@@ -957,17 +1069,25 @@ function renderer(canvas,atlasBytes){
     const {bike,pose}=models[Number(detail===0||depth>0&&!fine)];
     const {angle,stand,spin}=r.pose;
     const {basis,normal,steer}=bikeFrame(p,r.pose,r.speed);
-    const foot=pointAt(p,r.edge>=8?.091:.042,lane);
+    const foot=pointAt(p,roadLift(r.edge)+.006,lane);
+    if(!studio)fitJunction(foot);
     const wheel=spin;
     const phase=(angle/TAU%1+1)%1*count;
     gl.uniform3fv(controls.origin,foot);gl.uniform3fv(controls.roadNormal,normal);
     gl.uniformMatrix3fv(controls.basis,false,basis);
     const [,skin=kit%complexions.length,pattern=kit,frame=0,tint=kit,rim=0,helmet=kit%3,shoe=0]=r.outfit||[];
-    const gear=[WHITE,carbon,kits[kit]];
-    gl.uniform3fv(controls.jersey,kits[kit]);gl.uniform1f(controls.kitIndex,pattern);
-    gl.uniform3fv(controls.complexion,complexions[skin]);
-    gl.uniform3fv(controls.helmet,gear[helmet]);gl.uniform3fv(controls.shoe,gear[shoe]);
-    gl.uniform3fv(controls.paint,kits[tint]);gl.uniform2f(controls.equipment,frame,rim);
+    const style=r.style||{},trim=pigment(style.secondary,null);
+    const jersey=pigment(style.primary,kits[kit]||kits[0]),gear=[WHITE,carbon,jersey];
+    gl.uniform4f(controls.trim,...(trim||carbon),Number(!!trim));
+    gl.uniform3f(controls.fit,[0,-.1,.15][style.build]||0,[0,.12,-.065][style.face]||0,
+      style.beard===1||style.beard===2?style.beard:0);
+    gl.uniform1i(controls.bib,Number.isInteger(style.number)?clamp(style.number,0,999):0);
+    gl.uniform3fv(controls.shades,visors[style.glasses]||visors[0]);
+    gl.uniform3f(controls.drive,cos(angle),sin(angle),angle*48/TAU);
+    gl.uniform3fv(controls.jersey,jersey);gl.uniform1f(controls.kitIndex,pattern);
+    gl.uniform3fv(controls.complexion,complexions[skin]||complexions[0]);
+    gl.uniform3fv(controls.helmet,gear[helmet]||WHITE);gl.uniform3fv(controls.shoe,gear[shoe]||WHITE);
+    gl.uniform3fv(controls.paint,kits[tint]||jersey);gl.uniform2f(controls.equipment,frame,rim);
     gl.uniform2f(controls.spin,cos(wheel),sin(wheel));
     gl.uniform2f(controls.steer,cos(steer),sin(steer));
     const look=clamp(p.bend*r.speed*1.8,-.36,.36)+.031*sin(time*1.39+kit);
@@ -998,9 +1118,58 @@ function renderer(canvas,atlasBytes){
     const start=obj.offset||0;
     if(obj.count>start)gl.drawArrays(gl.TRIANGLES,start,obj.count-start);
   }
+  const drop=o=>{gl.deleteBuffer(o.buffer);if(o.index)gl.deleteBuffer(o.index);};
+  function disposeModels(){
+    for(const t of tex)gl.deleteTexture(t);
+    for(const model of models)for(const b of [...model.poses,model.bike])if(b)drop(b);
+    gl.deleteProgram(program);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+  // The garage shares the full rider, bike, pose and material shaders but
+  // allocates no terrain, worker, weather or animation loop. A neutral
+  // single texel replaces the road atlas for studio lighting.
+  if(studio){
+    gl.uniform1i(uniform("occlusion"),2);
+    const flat=gl.createTexture(),depth=gl.createTexture();tex.push(flat,depth);
+    for(const slot of [0,1,3]){
+      gl.activeTexture(gl.TEXTURE0+slot);gl.bindTexture(gl.TEXTURE_2D,flat);
+    }
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([78,128,128,128]));
+    gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,depth);
+    gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT16,1,1);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);
+    gl.uniform1f(controls.opacity,1);
+    gl.uniform3f(uniform("sky"),.16,.39,.58);gl.uniform3f(uniform("horizon"),.6,.68,.75);
+    gl.uniform3f(uniform("fill"),.68,.75,.84);gl.uniform3f(uniform("beam"),.73,.68,.62);
+    gl.uniform3f(uniform("glow"),1,.88,.71);
+    gl.enable(gl.DEPTH_TEST);
+    const p={x:0,y:0,z:0,fx:0,fz:-1,grade:0,bend:0};
+    const pose={angle:PI*.25,rpm:0,stand:0,spin:0,tuck:0};
+    const floorMesh=new Mesh();
+    floorMesh.shadow([0,.04,-.076],[.5,0,0],[0,0,1.08],.51);
+    for(const z of [.428,-.582])floorMesh.shadow([0,.04,z],[.132,0,0],[0,0,.24],.85);
+    const shadow=put(floorMesh);
+    return {destroy(){drop(shadow);disposeModels();},update(kit,style,degrees=35){
+      const dpi=min(2,globalThis.devicePixelRatio||1);
+      const w=min(1600,Math.round(canvas.clientWidth*dpi)),h=min(960,Math.round(canvas.clientHeight*dpi));
+      if(!w||!h||gl.isContextLost())return;
+      if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+      gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+      const a=degrees*PI/180,eye=[sin(a)*3.3,1.34,cos(a)*3.3];
+      const forward=unit(sub([0,.87,-.03],eye)),right=unit(cross(forward,UP));
+      for(const [k,v] of [eye,forward,right,cross(right,forward)].entries())gl.uniform3fv(camera[k],v);
+      const fy=min(3.14,3.05*w/h);
+      gl.uniform2f(camera[4],fy*h/w,fy);
+      gl.uniform3fv(uniform("light"),unit([sin(a+.64),1.2,cos(a+.64)]));
+      gl.uniform1i(controls.actor,0);
+      gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);draw(shadow);gl.depthMask(true);gl.disable(gl.BLEND);
+      actor({p,r:{edge:0,speed:0,s:0,outfit:kit,pose,style},kit:kit[0],tuck:0,lane:0,depth:0},0,1,true);
+    }};
+  }
+  const car=put(passingVehicle()),spray=put(droplets());
   const sky=new Mesh();sky.quad([-1,-1,0],[-1,1,0],[1,1,0],[1,-1,0],WHITE,UP,1);
   const backdrop=put(sky),tiles=new Map();
-  const drop=o=>{gl.deleteBuffer(o.buffer);if(o.index)gl.deleteBuffer(o.index);};
   const quality=frameQuality(economy);
   // Give a visible rider priority over an almost-equidistant newcomer.
   // Separate enter/leave thresholds avoid flipping meshes mid-stroke.
@@ -1048,6 +1217,12 @@ function renderer(canvas,atlasBytes){
     rig=frame.rig;
     const {eye,forward,right,up,fy}=frame,fx=fy*h/w;
     const time=reduced?0:now/1000;
+    // Local pedalling follows monotonic frame time. Scenery uses a shared
+    // epoch, so a late joiner sees the same vehicles, boats and cable cars.
+    const epoch=reduced?0:Date.now()/1000;
+    gl.uniform1f(transport,epoch%2640);
+    const lamp=pointAt(p,.92,riderLine(st));
+    gl.uniform4f(headlamp,lamp[0],lamp[2],p.fx,p.fz);
     for(const [k,v] of [eye,forward,right,up].entries())gl.uniform3fv(camera[k],v);
     const weather=st.conditions||{},wind=windFlow(weather);
     // A windsock stretches out at about 15 knots. Bound the visual load
@@ -1122,7 +1297,7 @@ function renderer(canvas,atlasBytes){
     for(const t of visible)draw(t.shadow);
     gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,255);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);
     gl.uniform1i(controls.castShadow,1);
-    const vehicleRow=reduced?null:traffic(st,time);
+    const vehicleRow=reduced?null:traffic(st,epoch);
     if(vehicleRow&&vehicleRow.fade>.5)vehicle(vehicleRow,true);
     for(const a of people)if(a.depth<detail*2.6&&(a.opacity??1)>.5)actor(a,time,0,reduced);
     gl.disable(gl.STENCIL_TEST);gl.depthMask(true);gl.disable(gl.BLEND);
@@ -1177,17 +1352,42 @@ function renderer(canvas,atlasBytes){
   function destroy(){
     stream?.close();sun.destroy();
     if(fence)gl.deleteSync(fence);
-    for(const t of tex)gl.deleteTexture(t);
     for(const t of tiles.values()){drop(t.mesh);drop(t.shadow);drop(t.grass);}
     tiles.clear();
-    for(const model of models)for(const b of [...model.poses,model.bike])if(b)drop(b);
     if(hills)drop(hills);
     drop(backdrop);drop(car);drop(spray);
-    gl.deleteProgram(program);
     if(indexed){cells.clear();indexed=null;}
-    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    disposeModels();
   }
   return {render,destroy,get fps(){return fps;}};
+}
+
+export function garageView(canvas,kit,style={},angle=35){
+  let studio,observer,closed=false,frame;
+  function draw(){
+    if(!closed)studio.update(kit,style,angle);
+  }
+  function destroy(){
+    if(closed)return;
+    closed=true;observer?.disconnect();
+    if(frame)cancelAnimationFrame(frame);
+    canvas.removeEventListener("webglcontextlost",lost);
+    studio?.destroy();
+  }
+  function lost(){
+    canvas.hidden=true;destroy();
+  }
+  try{
+    studio=renderer(canvas,null,true);
+    canvas.addEventListener("webglcontextlost",lost);
+    observer=new ResizeObserver(draw);observer.observe(canvas);
+    draw();
+    return {destroy,update(next,custom={},yaw=angle){
+      if(closed)return;
+      kit=next;style=custom;angle=yaw;
+      if(!frame)frame=requestAnimationFrame(()=>{frame=null;draw();});
+    }};
+  }catch{destroy();return null;}
 }
 
 // Large geometry builds and slow graphics drivers must not hold up the

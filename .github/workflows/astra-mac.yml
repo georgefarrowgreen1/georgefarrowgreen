@@ -25,13 +25,25 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
+      # The macOS 15 runners default to Xcode 16.4. Compiling there without
+      # a newer SDK silently leaves the native glass path out of both slices.
+      - name: Build the macOS 26 appearance while retaining macOS 14 compatibility
+        if: startsWith(matrix.os, 'macos-15')
+        run: |
+          set -euo pipefail
+          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+          xcrun swiftc --version
+          xcrun --sdk macosx --show-sdk-version | grep -E '^26[.]'
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+      - name: Validate native entry points and Metal ride data
+        run: node --test .tools/astra-mac/Tests/Launch.test.mjs
       - name: Test signed World updates and rollback
         run: |
           cd .tools/astra-mac
           xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/World.swift Tests/WorldTests.swift -o "$RUNNER_TEMP/test-world"
           "$RUNNER_TEMP/test-world"
       - name: Validate native client and render the SwiftUI home
-        if: matrix.os == 'macos-15'
+        if: matrix.os == 'macos-15' || matrix.os == 'macos-26'
         run: |
           set -euo pipefail
           cd .tools/astra-mac
@@ -39,21 +51,21 @@ jobs:
           cp Info.plist "$RUNNER_TEMP/Client.app/Contents/"
           cp Astra.icns "$RUNNER_TEMP/Client.app/Contents/Resources/"
           node bundle.mjs "$RUNNER_TEMP/Client.app/Contents/Resources/World"
-          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Devices,Displays,Home,Host,InFlite,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
+          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Devices,Displays,Home,Host,InFlite,MetalRide,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
           codesign --force --sign - "$RUNNER_TEMP/Client.app"
           "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra" "$RUNNER_TEMP/Astra-home.png"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: matrix.os == 'macos-15'
+        if: matrix.os == 'macos-15' || matrix.os == 'macos-26'
         with:
-          name: Astra-home
-          path: ${{ runner.temp }}/Astra-home.png
+          name: ${{ matrix.os == 'macos-15' && 'Astra-home' || 'Astra-home-macos-26' }}
+          path: ${{ runner.temp }}/Astra-home*.png
           if-no-files-found: error
       - name: Build Universal 2 disk image without a Developer ID
         run: .tools/astra-mac/build.sh
       - name: Verify installed app and bundled ride engine
         run: |
           set -eu
-          disk=.tools/astra-mac/dist/Astra-6.5.1-universal.dmg
+          disk=.tools/astra-mac/dist/Astra-7.0.0-universal.dmg
           mount="$RUNNER_TEMP/astra-check"
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$disk"
           trap 'hdiutil detach "$mount"' EXIT
@@ -87,6 +99,6 @@ jobs:
           shasum -a 256 *.dmg > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Astra-6.5.1-universal-${{ matrix.os }}
+          name: Astra-7.0.0-universal-${{ matrix.os }}
           path: .tools/astra-mac/dist/
           if-no-files-found: error
