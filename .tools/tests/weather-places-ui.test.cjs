@@ -77,7 +77,7 @@ for(const mode of ['standalone','module'])for(const width of [320,1440])for(cons
   const rgba=s=>{const a=s.match(/[\d.]+/g).map(Number),k=s.startsWith('color(srgb ')?255:1;return[a[0]*k,a[1]*k,a[2]*k,a.length>3?a[3]:1];};
   const over=(a,b)=>{const k=a[3]+b[3]*(1-a[3]);return[...a.slice(0,3).map((x,i)=>(x*a[3]+b[i]*b[3]*(1-a[3]))/k),k];};
   const lum=c=>c.slice(0,3).map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;}).reduce((s,x,i)=>s+x*[.2126,.7152,.0722][i],0);
-  return [...document.querySelectorAll('.h-pop,.win-name,.win-day>span,.win-time,.win-text,#hover-link,#hover-poor b,.credits a,.credits-lead a,.warn-link a,.acct-new a,.foot a')].map(n=>{
+  return [...document.querySelectorAll('.h-pop,.win-name,.win-day>span,.win-time,.win-text,.wx-hero .tc-meta,.wx-credits,.wx-credits button,#hover-link,#hover-poor b,.credits a,.credits-lead a,.warn-link a,.acct-new a,.foot a')].map(n=>{
    const ancestors=[];for(let p=n;p;p=p.parentElement)ancestors.unshift(p);
    const opacity=ancestors.reduce((v,p)=>v*Number(getComputedStyle(p).opacity),1);
    const bg=ancestors.reduce((v,p)=>over(rgba(getComputedStyle(p).backgroundColor),v),[255,255,255,1]);
@@ -88,6 +88,10 @@ for(const mode of ['standalone','module'])for(const width of [320,1440])for(cons
  const readable=async label=>{for(const s of await samples()){assert.ok(Math.abs(s.opacity-1)<.001,`${label}: text/ancestor opacity must stay1: ${JSON.stringify(s)}`);assert.ok(s.ratio>=4.5,`${label}: small text needs4.5:1: ${JSON.stringify(s)}`);}};
  try{
   await page.goto('https://inflite.test/');
+  if(hosted)await page.locator('.m-weather').evaluate(root=>{
+   // A bright or dark orb can pass behind either end of the forecast.
+   root.insertAdjacentHTML('beforeend','<div style="background:#888"><div class="wx-hero" aria-busy="false"><div class="tc-head"><span class="tc-meta">Local time 10:00</span></div></div><footer class="wx-foot"><p class="wx-credits">Updated just now <button class="wx-link">Refresh</button></p></footer></div>');
+  });
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.ok(await page.locator('#planning').evaluate(n=>n.getBoundingClientRect().top>innerHeight),'planning card starts outside the viewport, so its real scroll-timeline starting state is checked');
   if(!hosted&&await page.evaluate(()=>CSS.supports('animation-timeline:view()')&&CSS.supports('animation-range:entry 0% entry 160px')))assert.equal(await page.locator('#planning').evaluate(n=>getComputedStyle(n).animationName),'settle','exercise the production scroll-linked animation');
