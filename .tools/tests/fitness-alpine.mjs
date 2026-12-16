@@ -983,6 +983,11 @@ try{
         return key.height>=44&&rider.height>=44&&key.left>=rider.right&&
           hint.top>=Math.max(key.bottom,rider.bottom)&&el.scrollWidth<=el.clientWidth+1;
       }),"Keep the rider, release control and gap clear at "+width);
+      assert(await a.dialog.locator(".al-react").evaluate(el=>{
+        const keys=Array.from(el.querySelectorAll("button"));
+        return keys.length===8&&el.scrollWidth<=el.clientWidth+1&&keys.every(key=>
+          key.getBoundingClientRect().height>=44&&key.scrollWidth<=key.clientWidth+1);
+      }),"Keep signals legible and tappable at "+width);
       await a.shot("hold-wheel-"+width);
     }
     await a.click("Move right");
@@ -1002,6 +1007,17 @@ try{
     await a.click("Race controls");
     await a.click("Pause");
     await rideWorld(env,maya,{op:"leave",session});
+    await a.click("Finish");
+    const report=a.dialog.locator(".as-analysis");
+    await report.getByText("Group position",{exact:true}).waitFor();
+    await report.locator("summary").click();
+    await report.getByText(/average round trip/).waitFor();
+    for(const [width,height] of [[320,568],[1280,900]]){
+      await a.p.setViewportSize({width,height});
+      await report.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+      assert(await report.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Fit ride analysis at "+width);
+      await a.shot("analysis-"+width);
+    }
     assert.deepEqual(errors,[]);
     console.log("PASS Hold a wheel, unchanged power, steering release and mutual regroup privacy");
   }else if(process.env.ASTRA_WATCH){

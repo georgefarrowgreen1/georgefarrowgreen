@@ -2,16 +2,16 @@
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,
   summits,summitCourse,climbPacing,climbLabel,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
 import {director,highlights,clipWriter} from "./astra-tv.js";
-import {wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,
+import {rideStream,wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,
   astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
 import {alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
 import {earthPicker,earthTurnPanel} from "./astra-earth.js";
-import {applyEarthChoice} from "./alpine-course.js";
+import {applyEarthChoice,showHandSignal} from "./alpine-course.js";
 import {garageData,fittingRoom,locker} from "./astra-garage.js";
 import {visibleStyle} from "./astra-identity.js";
 import {twinForms,twinSetup,spawnTwin,stepTwin,tyreSetup,twinGap} from "./astra-twin.js";
-import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls} from "./astra-racing.js";
+import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls,rideAnalysis,analysisPanel} from "./astra-racing.js";
 import {drawMap,cafes,cafeAt,riddenPath,cover,terrain} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
@@ -51,69 +51,113 @@ function styles(){
 }
 
 // All presence data stays in memory. The server resolves identity from the session.
-export function liveGroup(owner,active,position,change,{course,watch=false,room,meet,sampledAt}={}) {
-  let session="",closed=false,timer,backoff=2000,lastAck=-Infinity,epoch,uplink=0;
+export function liveGroup(owner,active,position,change,{course,watch=false,room,meet,sampledAt,connect}={}) {
+  let session="",closed=false,timer,backoff=2000,lastGrant=-Infinity,epoch,uplink=0;
+  const stream=position?rideStream(owner,()=>!closed&&active(),connect):null;
   let riders=[],timeline,message="Connecting…";
+  let failed=false,httpRtt=null,serverAt=-Infinity,signal;
+  // Presence lasts 12 s. A socket acknowledgement cannot renew it.
+  const fresh=now=>now-lastGrant<12000;
+  function health(now=performance.now()){
+    if(!closed&&active()){
+      if(!failed&&httpRtt===null)return {transport:"connecting",rtt:null};
+      if(fresh(now)){
+        const rtt=stream?.rtt(now);
+        if(rtt!=null)return {transport:"live",rtt};
+        if(!failed)return {transport:"fallback",rtt:httpRtt};
+      }
+    }
+    return {transport:"offline",rtt:null};
+  }
   async function send(op,data) {
     const res=await fetch("/api/fitness/ride-world",{method:"POST",credentials:"same-origin",
       headers:{"Content-Type":"application/json","X-Inflite-Route-Owner":owner},
-      signal:AbortSignal.timeout(6000),keepalive:op==="leave",body:JSON.stringify({op,paths:4,...(room?{room,...(position?{progress:position().progress,sensor:position().raceSensor}: {})}:{}),...data})});
+      signal:AbortSignal.timeout(op==="move"?3200:6000),keepalive:op==="leave",body:JSON.stringify({op,paths:4,...(room?{room,...(position?{progress:position().progress,sensor:position().raceSensor}: {})}:{}),...data})});
     if(op==="leave")return;
-    const result=await res.json();
-    if(!res.ok)throw Object.assign(Error(result.error||"Live ride unavailable."),{status:res.status});
+    let result;
+    try{result=await res.json();}catch{}
+    // A signed-out response can also be an empty or non-JSON error page.
+    if(!res.ok)throw Object.assign(Error(result?.error||"Live ride unavailable."),{status:res.status});
     return result;
   }
-  const leave=async id=>{
+  const leave=async (id,flush=true)=>{
     if(!id)return;
     // Flush the last metres before presence is removed, even if the rider
     // pauses immediately after crossing the line between two live updates.
-    if(room&&position){
+    if(flush&&room&&position){
       const st=position();
       await send("move",{session:id,edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,course}).catch(()=>{});
     }
-    send("leave",{session:id}).catch(()=>{});
+    send("leave",{session:id,course,relay:stream?2:undefined}).catch(()=>{});
   };
-  function close(){
+  function close(notify=true){
     if(closed)return;
-    closed=true;clearTimeout(timer);leave(session);session="";riders=[];timeline=null;
+    closed=true;stream?.close();clearTimeout(timer);
+    if(notify)leave(session);
+    session="";riders=[];timeline=null;
   }
   async function sync(){
     if(closed || !active())return close();
     if(document.hidden && !position){
       timer=setTimeout(sync,2000);return;
     }
-    const st=position?.(), gesture=st?.gesture, now=performance.now();
+    const st=position?.(),now=performance.now(),joining=st&&!session;
+    // A roadside signal is useful for one approach. Consume on send, even
+    // if the acknowledgement is lost, and never persist it in the ride.
+    const gesture=signal&&now<signal.expires?signal.kind:st?.gesture;
+    signal=null;
     // Send the age of the *physics tick*, never a device timestamp or
     // speculative race position. Bound link compensation on a slow uplink.
     const tick=st&&sampledAt?.();
     const sampleMs=Number.isFinite(tick)?Math.round(clamp(now-tick,0,600)+uplink):undefined;
     try{
       const packet=await send(st?session?"move":"join":watch?"watch":"list",st?
-        {edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,session,course,sampleMs,
+        {edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,session,course,sampleMs,relay:stream?.request,
           kit:st.outfit,style:st.style,lane:st.lane,standing:st.stand>=.5,gesture,meet:meet?.(),
           broadcast:st.broadcast||undefined,scene:st.broadcast?st.scene:undefined}:{course});
-      if(closed || !active()){leave(packet.session);return close();}
-      if(gesture&&st.gesture===gesture)delete st.gesture;
-      session=packet.session||"";
-      const clock=performance.now();lastAck=clock;
-      // Anchor shared weather to the world clock, independent of device time.
-      if(Number.isFinite(packet.now))epoch=packet.now-(now+clock)/2;
+      if(closed || !active()){
+        // close() already released an established session. Only a pending
+        // first join can return a previously unknown session to release.
+        if(joining)leave(packet?.session,false);
+        return close();
+      }
+      if(!Array.isArray(packet?.riders)||!Number.isFinite(packet.now)||packet.now<=serverAt||
+         st&&(typeof packet.session!=="string"||!packet.session))throw Error("Missing ride response.");
+      if(session&&packet.session!==session)
+        throw Object.assign(Error("Live ride changed. Reconnect from the pause screen."),{status:409});
+      const clock=performance.now(),elapsed=clock-now;
       const rows=packet.riders.filter(r=>roads[r.edge] && r.s<=roads[r.edge].length);
-      const next=packetRiders(rows,riders,packet.now,clock,clock-now);
-      timeline=riderTimeline(next,riders);
+      const next=packetRiders(rows,riders,packet.now,clock,elapsed);
+      if(gesture&&st.gesture===gesture)delete st.gesture;
+      if(joining)session=packet.session;
+      lastGrant=now;serverAt=packet.now;httpRtt=Math.round(elapsed);failed=false;
+      // Anchor shared weather to the world clock, independent of device time.
+      epoch=packet.now-(now+clock)/2;
+      uplink=clamp(elapsed/2,0,150);
+      // The relay lease is shorter than HTTP presence. Count from request
+      // start so a delayed response never buys extra authorisation time.
+      stream?.roster(next,packet.relay,epoch,uplink,now+3400);
+      timeline=riderTimeline(next,riders,stream?.poses);
       riders=next;
       message=riders.length?"":room?"No other event riders nearby":"No friends riding yet";
       // Space active requests by start time, with no overlap or backlog.
       // At most 2,250 per hour under the 2,700/hour presence budget.
-      const elapsed=clock-now;
-      uplink=clamp(elapsed/2,0,150);
       backoff=st?Math.max(1000,1600-elapsed):watch?2000:5500;
     }catch(e){
       if(closed)return;
       if([401,403,409].includes(e.status)) {
-        message=e.message;close();change();return;
+        message=e.message;close(false);change();return;
       }
-      backoff=Math.min(backoff*1.6,8500);
+      failed=true;
+      // Short interruptions get another normal heartbeat with the original
+      // session, event and current position. Never replay queued positions
+      // or turn an expired move into a new join.
+      const clock=performance.now();
+      if(!fresh(clock)&&timeline){
+        riders=[];timeline=null;stream?.roster([]);
+      }
+      backoff=session&&fresh(clock)&&e.status!==429?Math.max(250,1600-(clock-now)):
+        Math.min(Math.max(1600,backoff*1.6),8500);
       message="Reconnecting…";
     }
     if(closed)return;
@@ -121,8 +165,12 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
     timer=setTimeout(sync,backoff);
   }
   sync();
-  return {close,utc:()=>epoch==null?Date.now():epoch+performance.now(),get session(){return session;},get publishing(){return !!session&&performance.now()-lastAck<12000;},get message(){return message;},all(now=performance.now()){
-    return timeline?.(now)||[];
+  return {close,health,signal(kind){
+    if(!closed&&position&&Object.hasOwn(reactions,kind))signal={kind,expires:performance.now()+2500};
+  },tick(watts,coasting){
+    stream?.tick(position(),sampledAt?.()??performance.now(),watts,coasting);
+  },utc:()=>epoch==null?Date.now():epoch+performance.now(),get session(){return session;},get publishing(){return !!session&&fresh(performance.now());},get message(){return message;},all(now=performance.now()){
+    return fresh(now)&&timeline?timeline(now):[];
   }};
 }
 
@@ -511,7 +559,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   if(sky==="forecast")sky="live";
   const savedLight=restored?.ride?.lighting;
   let lightingMode=savedLight==="cycle"||Object.hasOwn(lighting,savedLight)?savedLight:"day";
-  let group=null,active=false,scene,frame=0,manual=false,watts=140,pace=27;
+  let group=null,analyse,active=false,scene,frame=0,manual=false,watts=140,pace=27;
   let peers=restored?.ride?.bunch||[],wheel,meetup,pack,input={},rollout=0,clock=0,tag=0,stopDraw=()=>{},refresh=()=>{};
   // Measurements remain local unless the rider asks to update their private profile.
   const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:"hoods",psi:wardrobe.psi,bike:bikes[kit[3]].mass};
@@ -1120,7 +1168,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     return h("div.as-finish",{},
       h("section.rr-panel.as-report",{},banner(location(),roadName()),stats,averages,routeMap,name,
         h("small.as-private",{},icon("info",16),offline?"Local FIT file · Virtual distance and elevation":"Private · Virtual distance and elevation")),
-      h("div.as-group",{},detail,h("div.as-links.as-export",{},
+      h("div.as-group",{},detail,analysisPanel(ride.analysis,hasReplay?t=>watch(replay,Math.max(0,t-2)):null),h("div.as-links.as-export",{},
         peak&&btn([icon("download",18),"Download ride card"],card),download),discard));
   }
   function watch(recording,from=0,reel=false){
@@ -1352,6 +1400,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   }
   function resetMotion(){
     state.speed=state.stand=state.tuck=state.sprintHold=0;
+    state.brakeHold=0;state.autoBraking=false;
     state.draft=state.draftWatts=0;
     state.climbCycle=null;
   }
@@ -1374,6 +1423,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     state.lane??=1.41;state.brake=false;delete state.targetLane;
     state.metres??=ride.distance||0;state.seconds??=ride.s?.t?.at(-1)||0;
     resetMotion();manual=!hasSensor;
+    analyse=rideAnalysis(ride,rider.cp,manual);
     if(remember){
       const changed={};
       for(const k of ["weight","heightCm"])if(settings[k] && settings[k]!==known[k])changed[k]=known[k]=settings[k];
@@ -1426,7 +1476,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(mode==="friends")return elapsed=>group?.all(start+1000*elapsed)||[];
     return peers;
   }
-  function step(dt,values,now=performance.now(),powerWindow){
+  function step(dt,values,now=performance.now(),powerWindow,trainer){
     // At the start of integration both wheels are still at the previous
     // tick. Never compare a friend's current forecast with our old position.
     wheel?.step(now);
@@ -1444,8 +1494,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     // Use integrated work for the completed interval and the last live
     // reading for the preview ahead. Never reuse the mean as the next input.
     const effortInput=powerWindow&&!manual?{...input,pwr:powerWindow.watts}:input;
+    const startWork=state.joules||0;
     const metres=advance(state,dt,effortInput,rider,manual?watts:0,state.conditions,drafting(clock-dt*1000));
-    if(cohesion&&mode==="friends"&&!wheel?.active&&(!event||event.kind==="group"))regroup(state,group?.all(clock)||[],dt);
+    const friends=mode==="friends"?group?.all(clock)||[]:null;
+    if(cohesion&&friends&&!wheel?.active&&(!event||event.kind==="group"))regroup(state,friends,dt);
     state.seconds+=dt;state.metres+=metres;
     if(event)raceProgress(state,event,manual,input,powerWindow?.age);
     if(!state.attempt.assisted)trackAttempt(state.attempt,state,oldS,oldDir,dt,metres);
@@ -1455,6 +1507,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(mode==="twin")stepTwin(peers[0],riderAtStart,dt,state.conditions,state.attempt.length);
     else if(riderAtStart)raceStep(peers,state,dt,state.conditions,state.attempt.length,riderAtStart);
     if(state.broadcast)broadcastState();
+    // Match the local crank animation. Wheel speed alone cannot tell us
+    // whether the rider is pedalling, so let older/unknown poses infer it.
+    const crank=manual?watts:input.cad??input.pwr;
+    group?.tick(manual?watts:input.pwr,crank==null?undefined:crank===0);
+    // Score only measured power or explicitly simulated efforts. Wheel and
+    // cadence estimates can move the bike but never qualify as an attack.
+    const power=manual&&dt>0?(state.joules-startWork)/dt:effortInput.pwr;
+    analyse(state,dt,power,friends??peers,group?.health(clock),trainer);
     sample();
     rollout+=dt;
     if(mode==="pace"){
@@ -1543,8 +1603,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       h("div",{},btn("Move left",()=>steer(-1)),braking,btn("Move right",()=>steer(1))));
     const mic=mode==="friends"&&!event&&navigator.mediaDevices?.getUserMedia&&globalThis.RTCPeerConnection?
       spatialVoice(api,()=>group,()=>state,msg=>notice(msg)):null;
-    const react=kind=>{state.gesture=kind;notice(reactions[kind]);};
-    if(mode==="friends")racing.append(h("div.al-react",{},Object.entries(reactions).map(([kind,name])=>btn(name,()=>react(kind)))));
+    const react=kind=>{group?.signal(kind);showHandSignal(motion.get("self"),kind);notice(reactions[kind]);};
+    const announced=new Map();
+    if(mode==="friends")racing.append(h("div.al-react",{role:"group","aria-label":"Signal to group"},Object.entries(reactions).map(([kind,name])=>btn(name,()=>react(kind)))));
     if(mic)racing.append(h("div",{},mic.toggle,h("span",{},"Direct audio with nearby mutual friends")));
     if(event){reverse.disabled=true;racing.append(h("b",{},event.title));}
     const race=btn("Race",()=>{
@@ -1594,7 +1655,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     const foot=h("div.al-actions",{},tune,controls);
     const loading=h("div.al-load",{role:"status"},"Building Astra…");
-    let status={},turnKey="",junction,lost=false;
+    let status={},turnKey="",junction,lost=false,lastAudio=-Infinity;
+    function listen(now,bike,others){
+      lastAudio=now;
+      sound.update(bike,manual?{pwr:delivered()}:input,others,motion.get("self")?.gear);
+    }
     const nearby=now=>{
       const list=mode==="friends"?group?.all(now)||[]:state.tt?[]:peers;
       const rival=ghostBase&&ghostAt(ghost.trace,state.attempt.seconds,ghostBase,ghost.label);
@@ -1649,7 +1714,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const resize=new ResizeObserver(()=>{if(active&&panel.isConnected)refresh();});
     resize.observe(panel);
     const unlink=companion&&!offline?shareScreen(api,()=>active&&current()&&panel.isConnected,
-      ()=>rideScreen(state,input,{climbInfo,others:nearby(clock),mode,eventKind:event?.kind,cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered()}),cmd=>{
+      ()=>rideScreen(state,input,{climbInfo,others:nearby(clock),wheelGap:wheel?.warning&&!wheel.suspended,mode,eventKind:event?.kind,cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered()}),cmd=>{
         if(cmd.kind==="turn"){
           if(cmd.edge!==state.edge||cmd.dir!==state.dir||track||event||state.stage!=null)return false;
           choose(cmd.pick);
@@ -1728,7 +1793,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       draft.update(state.draftWatts);
       reserve.textContent="Reserve "+display((state.reserve??20000)/200)+"% · "+(ftp?"FTP ":"Est. FTP ")+rider.cp+" W · Line "+display(state.lane,1)+" m"+(values.gear?" · Gear "+values.gear:motion.get("self")?.gear?" · Est. gear "+motion.get("self").gear:"");
       wheel?.refresh();meetup?.refresh();
-      race.textContent=state.brake?"Braking":wheel?.active?"On wheel":state.autoBraking?"Cornering":state.draft>.005?display(state.draft*100)+"% draft":"Race";
+      race.textContent=state.brake?"Braking":wheel?.suspended?"Wheel paused":wheel?.warning?"Gap opening":wheel?.active?"On wheel":state.autoBraking?"Cornering":state.draft>.005?display(state.draft*100)+"% draft":"Race";
       data.power.textContent=display(wattsShown);
       const intensityPct=Number.isFinite(wattsShown)?Math.round(100*wattsShown/rider.cp):null;
       const load=intensityPct==null?"Power unavailable":intensityPct+"% of "+(ftp?"FTP":"estimated FTP");
@@ -1816,7 +1881,20 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       });
       gradient.dataset.climb=g>6?"steep":g>2?"up":g< -1?"down":"flat";
       const others=nearby(clock);
-      sound.update(state,manual?{pwr:wattsShown}:input,others,motion.get("self")?.gear);
+      if(mode==="friends"){
+        // A signal can appear in several consecutive polls. Only announce
+        // it on arrival, and keep no identity after a rider leaves.
+        for(const id of announced.keys())if(!others.some(r=>r.id===id))announced.delete(id);
+        const signals=[];
+        for(const q of others)if(q.sent&&q.sent!==announced.get(q.id)&&Object.hasOwn(reactions,q.gesture)){
+          announced.set(q.id,q.sent);
+          const gap=roadGap(state,q);
+          if(gap!=null&&Math.abs(gap)<=50)signals.push((q.label||"Rider")+" · "+reactions[q.gesture]);
+        }
+        if(signals.length)notice(signals.slice(0,2).join(" • "));
+      }
+      // Keep the mix alive in map mode and when the 3D view is suspended.
+      if(lost||clock-lastAudio>500)listen(clock,state,others);
       if(!desktop.wide.matches || zoom.hidden&&!panel.classList.contains("al-minimal") || lost){
         const width=desktop.wide.matches?506:382;
         if(map.width!==width){map.width=width;map.height=desktop.wide.matches?320:254;}
@@ -1837,7 +1915,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         const list=others.map((q,i)=>{
           const a=at(q),gap=wide?roadGap(state,q):null;
           const d=gap==null?Math.hypot(p.x-a.x,p.z-a.z,p.y-a.y):Math.abs(gap);
-          return {who:(q.label||"Pacer "+(i+1))+(q.gesture?" · "+(reactions[q.gesture]||raceCalls[q.gesture]||""):""),d,speed:q.speed,kit:q.kit,gap,road:roads[q.edge].name};
+          const action=q.gesture?reactions[q.gesture]||raceCalls[q.gesture]:mode==="race"?q.tactic:null;
+          return {who:(q.label||"Pacer "+(i+1))+(action?" · "+action:""),d,speed:q.speed,kit:q.kit,gap,road:roads[q.edge].name};
         }).sort((a,b)=>a.d-b.d).slice(0,limit);
         if(wide && list.length){
           list.push({who:"You",speed:state.speed,kit:kit[0],gap:0});
@@ -1908,6 +1987,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             return cyclist(other,other.id,dt,cad,Number.isFinite(other.effort)?other.effort>0:at(other).grade>-.045);
           });
           retainRiders(motion,people,true);
+          // Pan each freehub with the same smoothed wheel seen on screen.
+          if(now-lastAudio>=95)listen(now,st,people);
           if(mac)window.astraMetalFrame?.(st,people,lightingMode,now,reduced.matches);
           if(!web){frame=requestAnimationFrame(animate);return;}
           rain.draw(now,st,reduced.matches);
@@ -1950,6 +2031,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   }
   return {
     setup,summary,start,step,mount,stop,decorate,
+    readiness:()=>({companion,offline,quality,rate,mode}),
     show:key=>selectArea(key),
     saved:async()=>{
       if(mode==="race")await finishField(state,peers,current);

@@ -53,7 +53,7 @@ export function metalPacket(st,riders,lighting,now,reduced){
     const [right,back]=vector(p.fx,p.fz);
     return Math.atan2(-right,-back);
   };
-  const road=[],paint=Array(66).fill(0),gaze=[];
+  const road=[],paint=Array(66).fill(0),gaze=[],hands=[];
   const pose=r=>{
     const p=at(r),v=r.pose||{},lane=v.line??r.lane??1.41;
     const pos=project({x:p.x-p.fz*lane,y:p.y,z:p.z+p.fx*lane});
@@ -64,6 +64,11 @@ export function metalPacket(st,riders,lighting,now,reduced){
       const yaw=angleWithin(v.gaze,.34)+.74*angleWithin(v.glance,1);
       gaze.push(angleWithin(yaw,.82),angleWithin(v.sight,.08));
     }
+    // Only transmit the arm extension and how far to lower the wrist.
+    // Gesture names, IDs and timestamps stay out of the native feed.
+    const arm=reduced?0:angleWithin(v.signal,1);
+    const down=angleWithin(v.hazard,1)+angleWithin(v.slow,1);
+    hands.push(arm,arm?Math.max(0,Math.min(1,down)):0);
     return [...pos,bearing(p),p.grade,v.angle||0,v.spin||0,v.stand||0,v.tuck||0,
       reduced?0:(v.lean||0)+(v.bank||0),r.outfit?.[0]??r.kit??0,r.outfit?.[1]??0,r.outfit?.[4]??r.kit??0];
   };
@@ -100,7 +105,7 @@ export function metalPacket(st,riders,lighting,now,reduced){
   const kit=outfit(st.outfit),colour=st.style?.framePaint;
   const rgb=typeof colour==="string"&&/^#[0-9a-f]{6}$/i.test(colour)?parseInt(colour.slice(1),16):-1;
   const bike=[rgb,kit[3],kit[5]];
-  return {road,paint,view,bike,actors,gaze,wet:st.conditions?.damp??st.conditions?.wet??0,
+  return {road,paint,view,bike,actors,gaze,hands,wet:st.conditions?.damp??st.conditions?.wet??0,
     light:[...light.horizon,...light.beam],metres:(st.metres||0)%4096,
     snow:!!st.conditions?.snow||st.season==="winter",gravel:roadSurface(st)==="Gravel"};
 }

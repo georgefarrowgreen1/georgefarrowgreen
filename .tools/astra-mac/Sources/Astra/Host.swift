@@ -86,6 +86,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   @Published private(set) var online = false
   private var attempt = UUID()
   private lazy var api = InFlite(store: login.configuration.websiteDataStore.httpCookieStore)
+  private let relay = RideRelay()
   var version: String { world.version }
   @Published var automaticWorld = UserDefaults.standard.bool(forKey: "AstraBackgroundWorld") {
     didSet {
@@ -229,6 +230,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
   }
   @objc func sleep() {
+    relay.stop()
     fan.stop()
     download?.cancel()
     displays.stop()
@@ -243,6 +245,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   }
   private var launchID = UUID()
   private func resetRide() {
+    relay.stop()
     fan.stop()
     launchID = UUID()
     displays.stop()
@@ -463,6 +466,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
         attempt = UUID()
         busy = true
         online = false
+        relay.stop()
         Offline.revoke()
         available = false
         fan.stop()
@@ -505,6 +509,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       scheduleWorld()
       var status: [String: Any] = ["available": available, "engine": world.version, "nativeHome": true]
       status["fanBridge"] = true
+      status["rideRelay"] = true
       if let screen = game.window?.screen { status["display"] = displays.describe(screen) }
       return reply(status, nil)
     case "screens":
@@ -554,6 +559,30 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
         }
       }
     case "api": request(q, reply)
+    case "relay":
+      guard online, riding, q["owner"] as? String == owner, let id = q["id"] as? String else {
+        return reply(false, nil)
+      }
+      switch q["op"] as? String {
+      case "open":
+        guard let token = q["token"] as? String else { return reply(false, nil) }
+        let ride = launchID
+        let started = relay.start(id, token: token) { [weak self] event in
+          guard let self, self.riding, self.online, self.launchID == ride, self.owner == owner,
+            self.game.url?.standardizedFileURL == self.index.standardizedFileURL else { return false }
+          let accepted = try? await self.game.callAsyncJavaScript(
+            "return window.astraRelayEvent?.(packet)", arguments: ["packet":event], in: nil, in: .page)
+          return accepted as? Bool == true
+        }
+        reply(started, nil)
+      case "send":
+        guard let text = q["data"] as? String else { return reply(false, nil) }
+        Task { reply(await relay.write(id, text: text), nil) }
+      case "close":
+        relay.stop(id)
+        reply(true, nil)
+      default: reply(false, nil)
+      }
     case "bluetooth": devices.perform(q["params"] as? [String: Any] ?? [:], reply)
     case "fan":
       guard riding, q["owner"] as? String == owner, let percent = q["percent"] as? Int else {

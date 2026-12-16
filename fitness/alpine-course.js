@@ -840,6 +840,9 @@ export function airflow(st,p,weather={},peers=[],elapsed=0){
     const overlap=(lateral/width)**2+(vertical/(.65+.034*gap))**2;
     const fraction=(.4+.025*lifted-.026*(other.tuck||0))*scale*Math.exp(-Math.max(0,gap-1.5)/5.7-overlap*.5);
     wake+=fraction*(1-wake);
+    // Positive contributions cannot change a saturated draft. Skip the
+    // remaining road projections in a dense bunch at physics frequency.
+    if(wake>=.46)break;
   }
   return {head,side,draft:Math.min(.46,wake)};
 }
@@ -894,9 +897,13 @@ export function lineClear(lane,target,near){
   for(const w of near){
     const projection=w.gap-w.closing*duration;
     if(Math.abs(w.gap)>2.1&&Math.abs(projection)>2.1&&w.gap*projection>0)continue;
-    if(w.lane<Math.min(target,lane)-.76||w.lane>Math.max(target,lane)+.76)continue;
-    if(Math.abs(w.lane-lane)<.76&&Math.abs(w.lane-target)>=.76&&
-      (w.lane-lane)*(target-lane)<=0)continue;
+    // A virtual rider may already be committed to the same opening.
+    // Reserve both swept paths, even when neither bike is there yet.
+    const end=w.targetLane??w.lane;
+    if(Math.max(w.lane,end)<Math.min(target,lane)-.76||
+      Math.min(w.lane,end)>Math.max(target,lane)+.76)continue;
+    if(Math.abs(w.lane-lane)<.76&&Math.abs(end-target)>=.76&&
+      (w.lane-lane)*(target-lane)<=0&&(end-target)*(w.lane-lane)>=0)continue;
     return false;
   }
   return true;
@@ -905,6 +912,10 @@ export function lineClear(lane,target,near){
 // flat-road effort, so coasting and grade still work. None of the estimates
 // become sensor samples. SI units, with altitude in metres above sea level.
 // Peers are a start-of-step array or a function of elapsed seconds.
+// A 100 ms recorder interval contains six integration steps. Integrate
+// partial steps too so wall-clock jitter and the last watts before a pause
+// are never rounded away. The preview uses the same integration limit.
+export const physicsHz=60;
 export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   if(dt>5)st.draft=st.draftWatts=0;
   if (!(dt>0 && dt<=5)) return 0;
@@ -917,9 +928,11 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   const capacity=rider.capacity??20000;
   const inertiaMass=((rider.frontInertia??.068)+(rider.rearInertia??.078))/.342**2;
   const duration=dt,live=typeof peers==="function";
-  let distance=0,p=at(st);
+  // Integrate constant power once for the whole input window. Only the
+  // simulated effort can vary inside it as the rider exhausts their reserve.
+  let work=requested*duration,distance=0,p=at(st);
   while(dt>1e-6){
-    const h=Math.min(.1,dt),v=st.speed;
+    const h=Math.min(1/physicsHz,dt),v=st.speed;
     if(st.targetLane!=null){
       const maxStep=Math.min(lineRate,v*.42)*h*(1-.33*ice);
       st.lane+=clamp(st.targetLane-st.lane,-maxStep,maxStep);
@@ -946,7 +959,10 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     let watts=requested;
     if(rider.cp){
       const w=st.reserve??capacity;
-      if(measured==null)watts=Math.min(requested,rider.cp+w/h);
+      if(measured==null){
+        watts=Math.min(requested,rider.cp+w/h);
+        work-=(requested-watts)*h;
+      }
       st.reserve=clamp(w+(watts>rider.cp?(rider.cp-watts)*h:
         (capacity-w)*(1-Math.exp(-h*(1-watts/rider.cp)/280))),0,capacity);
     }
@@ -962,10 +978,6 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     // Taking a wider line trades distance for a larger cornering radius.
     const radius=lineRadius(p.bend,st.lane);
     const vmax=p.limit*Math.sqrt(grip*radius);
-    st.joules=(st.joules||0)+h*watts;
-    // The reserve drop is temporary. Accumulated work also shows on the
-    // rider after long days. Neither quantity changes a real power sample.
-    st.fatigue=rider.cp?clamp(.64*(1-st.reserve/capacity)+.36*st.joules/(rider.cp*7200)):0;
     // Braking and cornering share a contact patch. Keep the precomputed bend
     // approach speed, but reduce available longitudinal force in the turn.
     const lateral=v*v*Math.abs(p.bend)/radius;
@@ -984,9 +996,13 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     const brakeLimit=Math.min(4.8*traction,gravity*(1-balance)/transfer);
     const drive=st.brake?0:Math.min(driveLimit*mass,driveEfficiency*watts/Math.max(v,.65));
     const accel=(drive-resistance)/(mass+inertiaMass);
-    const commanded=st.brake?Math.min(0,accel-brakeLimit):clamp(accel,-3,2.7*traction);
+    const braking=typeof st.brake==="number"?clamp(st.brake):1;
+    const commanded=st.brake?Math.min(0,accel-brakeLimit*braking):clamp(accel,-3,2.7*traction);
     const speed=clamp(v+h*commanded,0,Math.max(vmax,v-Math.min(brakeLimit,3*traction)*h));
-    st.autoBraking=!st.brake&&speed+1e-6<v+h*commanded;
+    // Keep a short squeeze visible across substeps as the available
+    // braking force drops near the apex. Never feed it back into drive.
+    st.brakeHold=!st.brake&&speed+1e-6<v+h*commanded?.1:Math.max(0,(st.brakeHold||0)-h);
+    st.autoBraking=!st.brake&&st.brakeHold>1e-6;
     st.frontLoad=clamp(balance-transfer*(p.grade+(speed-v)/h/gravity));
     const tuck=st.brake||st.autoBraking?0:tuckDepth(v,p.grade,st.stand,lateral);
     st.tuck=mix(st.tuck||0,tuck,-Math.expm1(-2*h));
@@ -996,6 +1012,8 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     st.ascent+=Math.max(0,next.y-p.y);
     distance+=ds/radius;p=next;dt-=h;
   }
+  st.joules=(st.joules||0)+work;
+  st.fatigue=rider.cp?clamp(.64*(1-st.reserve/capacity)+.36*st.joules/(rider.cp*7200)):0;
   return distance;
 }
 
@@ -1088,6 +1106,14 @@ function turnSignal(r){
   return Math.abs(turn)>.17?Math.sign(turn):0;
 }
 
+// Render-only, independent of route choice and how quickly the server
+// acknowledges a signal. Repeated packets never restart an arm movement.
+export function showHandSignal(pose,kind){
+  if(!pose||!["left","right","hazard","slow"].includes(kind))return;
+  pose.handKind=kind;
+  pose.handTime=0;
+}
+
 // Look through the bend before the bicycle turns. Follow the chosen
 // fork, but never sample the return leg past a summit turnaround.
 function sightLine(pose,dt,r,p,reduced){
@@ -1109,28 +1135,83 @@ function sightLine(pose,dt,r,p,reduced){
   pose.brace=mix(pose.brace||0,r.brake||r.autoBraking?moving:0,ease);
 }
 
+// Advance from riding time, never the display clock. Two riders in the
+// same team kit shouldn't reach for a bottle on the same pedal stroke.
+function riderRoutine(pose,dt,r,reduced,grade,turn,hand,watts){
+  if(pose.routine==null){
+    const id=String(r.id??"");
+    let seed=0;
+    for(let i=0;i<id.length;i++)seed=Math.imul(seed^id.charCodeAt(i),16777619);
+    pose.routine=(seed>>>0)%16400/100;
+  }
+  if(reduced||r.opacity===0||pose.dir!=null&&r.dir!==pose.dir){
+    pose.ease=pose.bottle=0;
+    pose.drinking=false;
+    return;
+  }
+  const before=pose.routine;
+  pose.routine=(before+(r.speed>1?dt:0))%164;
+  const clear=r.speed>=3&&r.speed<=11.5&&Math.abs(grade)<.045&&Math.abs(turn)<.6&&
+    !hand&&!r.brake&&!r.autoBraking&&!r.glance&&!r.standing&&!(r.stand>.1)&&r.outfit?.[3]!==3&&
+    pose.stand<.1&&pose.tuck<.15&&pose.load<.64&&!(watts>350)&&
+    Math.abs(pose.gaze||0)<.095&&Math.abs(pose.sideSpeed||0)<.25&&
+    left(r)>r.speed*3&&roadSurface(r)==="Asphalt";
+  pose.ease=clamp((pose.ease||0)+dt*(clear?1.2:-3));
+  // Probe the whole approach only once per drink. If interrupted, retrace
+  // the reach and re-seat the bottle before signalling with either hand.
+  const t=pose.routine-79;
+  if(before<79&&t>=0&&clear&&pose.ease===1){
+    const d=r.speed*7;
+    if(left(r)>d&&(earthJunction(r)?.distance??Infinity)>d&&
+      roadSurface({edge:r.edge,s:r.s+r.dir*d})==="Asphalt"&&!nextBend(r,d))pose.drinking=true;
+  }
+  if(!clear||t<0||t>=5.8)pose.drinking=false;
+  pose.bottle=pose.drinking?clamp(Math.min(t,5.8-t)/2.1):Math.max(0,(pose.bottle||0)-dt);
+}
+
 // A rider can move a whole line between recorder samples. Ease the drawn
 // path only, leaving the lane used by drafting and the replay file intact.
 export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
   const p=at(r),{grade,bend}=p,{speed,lane=1.41,dir}=r;
   const turn=bend*speed*speed;
-  // A replay or remote rider may only have wheel speed. Avoid spinning
-  // the cranks down a fast descent. Never override a real cadence.
-  if(rpm==null&&watts==null&&!r.standing&&!(r.stand>.2)&&
+  // Use a friend's explicit freehub state before estimating from slope.
+  // A real cadence (including zero) still takes precedence.
+  if(rpm==null&&typeof r.coasting==="boolean")pedalling=!r.coasting;
+  else if(rpm==null&&watts==null&&!r.standing&&!(r.stand>.2)&&
      (r.brake||r.autoBraking||grade<-.045&&speed>9))pedalling=false;
   pedalStroke(pose,dt,speed,grade,rpm,pedalling,watts,r.stand??r.standing,turn,r.virtualGear,r.tuck);
   sightLine(pose,dt,r,p,reduced);
-  const signal=(r.role!=null||r.pacer)&&Math.abs(turn)<1&&!reduced&&speed>=2&&
-    !r.brake&&!r.autoBraking&&pose.stand<.2;
-  const hazard=signal&&roughAhead(r);
-  const hand=hazard?(lane<0?-1:1):signal?turnSignal(r):0;
-  pose.hazard=reduced?0:mix(pose.hazard||0,hazard?1:0,-Math.expm1(-dt*7));
-  pose.signal=reduced?0:mix(pose.signal||0,hand,-Math.expm1(-dt*7));
-  pose.glance=reduced?0:mix(pose.glance||0,hazard?0:hand||r.glance||0,-Math.expm1(-dt*4));
+  if(r.gesture&&Number.isFinite(r.sent)&&r.sent>(pose.handSent??-1)){
+    pose.handSent=r.sent;
+    showHandSignal(pose,r.gesture);
+  }
+  if(pose.handKind){
+    pose.handTime+=dt;
+    if(pose.handTime>=3||reduced||pose.dir!=null&&pose.dir!==dir)pose.handKind=null;
+  }
+  const safe=Math.abs(turn)<1&&!reduced&&speed>=2&&!r.brake&&!r.autoBraking&&!r.standing&&pose.stand<.2;
+  const manual=safe&&pose.handKind;
+  const signal=safe&&!manual&&(r.role!=null||r.pacer);
+  const hazard=manual==="hazard"||signal&&roughAhead(r);
+  const slow=manual==="slow";
+  const hand=hazard||slow?(lane<0?-1:1):manual==="left"?-1:manual==="right"?1:signal?turnSignal(r):0;
   pose.fatigue=mix(pose.fatigue||0,r.fatigue||0,-Math.expm1(-dt*2));
-  const load=pedalling?clamp((watts??pose.rpm*2.3)/530):0;
+  const load=pedalling!==false?clamp((watts??pose.rpm*2.3)/530):0;
   pose.load=mix(pose.load??load,load,-Math.expm1(-dt*2));
-  pose.breath=wrap((pose.breath||0)+dt*(1.61+pose.load*3.82),TAU);
+  // Use the local rider's CP-relative breathing demand when available.
+  // Estimate it for the bunch, with slower recovery than onset. Integrate
+  // the response exactly so breaths don't drift between display rates.
+  const demand=clamp((r.breath??load)+.17*pose.fatigue),was=pose.ventilation??0;
+  const tau=r.breath!=null?.45:demand>was?4:13;
+  pose.ventilation=mix(was,demand,-Math.expm1(-dt/tau));
+  pose.breath=wrap((pose.breath||0)+dt*1.61+3.82*(demand*dt+(was-pose.ventilation)*tau),TAU);
+  riderRoutine(pose,dt,r,reduced,grade,turn,hand,watts);
+  pose.hazard=reduced?0:mix(pose.hazard||0,hazard?1:0,-Math.expm1(-dt*7));
+  // Two deliberate downward sweeps for slowing. A hazard stays pointed at
+  // the road, while a turn holds the arm extended and checks that shoulder.
+  pose.slow=reduced?0:mix(pose.slow||0,slow?.42-.34*Math.cos(TAU*pose.handTime/1.25):0,-Math.expm1(-dt*12));
+  pose.signal=reduced?0:mix(pose.signal||0,pose.bottle||pose.ease?0:hand,-Math.expm1(-dt*7));
+  pose.glance=reduced?0:mix(pose.glance||0,hazard||slow?0:hand||r.glance||0,-Math.expm1(-dt*4));
   const lean=Math.atan(turn/9.81),k=16;
   if(pose.lineTarget==null||pose.dir!==dir||r.opacity===0||dt>=.25||Math.abs(lane-pose.lineTarget)>1.25){
     pose.dir=dir;
@@ -1164,26 +1245,36 @@ export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
 
 // Two rotating pacelines leave a clear channel at 1.41 m. Each virtual
 // rider takes a turn, peels off on a tangent arc and rejoins at the back.
-// Use ride time so resuming reconstructs the same place in the rotation.
+// Use ride time, slowing the rotation to a stop on the start line.
 // A crosswind shears both lines downwind behind their leaders. Let a gust
 // build through the group over several pedal strokes, not one recorder tick.
 // Keep the transient steering state out of the rider's saved position.
-const packWind=new WeakMap();
+const packMotion=new WeakMap();
 export function paceGroup(anchor,seconds,weather){
-  let lean=0;
+  const last=packMotion.get(anchor),dt=seconds-last?.seconds;
+  const roll=smooth(anchor.speed/5);
+  const clock=dt>=0?last.clock+dt*roll:seconds*roll;
+  let lean=0,stretch=.2*(anchor.speed-8);
   if(weather){
     const {side,head}=airflow(anchor,at(anchor),weather);
-    const wanted=clamp(side/Math.max(3,anchor.speed+head)/.32,-1,1)*smooth((anchor.speed-1)/4);
-    const last=packWind.get(anchor);
-    const dt=seconds-last?.seconds;
-    lean=dt>=0?last.lean+clamp((wanted-last.lean)*(-Math.expm1(-dt/2)),-.2*dt,.2*dt):wanted;
-    packWind.set(anchor,{lean,seconds});
+    lean=clamp(side/Math.max(3,anchor.speed+head)/.32,-1,1)*smooth((anchor.speed-1)/4);
+    const {wet,ice}=surfaceWeather(weather);
+    stretch+=1.2*wet+2*ice;
   }
+  // Open up on fast or slippery roads. Ease the line back together
+  // under braking without moving any wheel abruptly down the road.
+  let run=12+clamp(stretch,0,3);
+  if(dt>=0){
+    const ease=-Math.expm1(-dt/2)*roll;
+    lean=last.lean+clamp((lean-last.lean)*ease,-.2*dt,.2*dt);
+    run=last.run+clamp((run-last.run)*ease,-.35*dt,.35*dt);
+  }
+  packMotion.set(anchor,{lean,seconds,clock,run});
   const bunch=[];
   for(let i=0;i<15;i++){
-    const right=i>=8,count=right?7:8,arc=right?.56:.79,run=12;
+    const right=i>=8,count=right?7:8,arc=right?.56:.79;
     const half=run+PI*arc;
-    const phase=wrap((i%8)*2/count+seconds*(right?.039:.035),2);
+    const phase=wrap((i%8)*2/count+clock*(right?.039:.035),2);
     const d=(phase%1)*half,theta=Math.max(0,d-run)/arc;
     const offset=phase<1?Math.min(d,run)+arc*Math.sin(theta):Math.max(run-d,0)-arc*Math.sin(theta);
     // The windward line leads. The larger left-hand group can fan out
@@ -1200,6 +1291,15 @@ export function paceGroup(anchor,seconds,weather){
 }
 
 
+// Sample time on the server clock, independent of our polling and draw rates.
+const acquired=row=>row.updated-(row.sampleMs||0);
+// A repeated HTTP poll must retain the velocity baseline as well as the
+// observation. Keep just one anonymous pose, never a chain of old rosters.
+const priorPoll=new WeakMap();
+function observation({edge,s,dir,speed,pick,lane,standing,sampleMs,updated,received}){
+  return {name:edge===IMPORTED?"imported":"free",edge,s,dir,speed,pick,lane,standing,sampleMs,updated,received};
+}
+
 // Translate a shared clock once, when the server sample changes. A duplicate
 // response must not move the same measurement forwards in time.
 export function packetRiders(rows,previous,serverNow,now,roundTrip) {
@@ -1208,15 +1308,22 @@ export function packetRiders(rows,previous,serverNow,now,roundTrip) {
     const old=known.get(row.id);
     if(old && old.updated>row.updated)return old;
     const slot=parseInt(row.id.slice(-5),16)||0;
-    const received=old?.updated===row.updated?old.received:
-      now-clamp(serverNow-row.updated,0,12000)-clamp(roundTrip/2,0,850);
-    return {...row,received,label:row.name||row.handle,
+    const received=now-clamp(serverNow-row.updated,0,12000)-clamp(roundTrip/2,0,850);
+    const next={...row,received,label:row.name||row.handle,
       name:row.edge===IMPORTED?"imported":"free",kit:row.outfit?.[0]??(1+slot%5),lane:row.lane??(slot%2?.66:2.45)};
+    if(old){
+      const duplicate=acquired(row)<=acquired(old);
+      const prior=duplicate?priorPoll.get(old):observation(old);
+      if(prior)priorPoll.set(next,prior);
+      // Keep new social metadata without refreshing an old observation.
+      if(duplicate)Object.assign(next,observation(old));
+    }
+    return next;
   });
 }
 
 // Coast to rest when a packet is late, rather than freezing at full cadence.
-export function forecast(row,now){
+export function forecast(row,now,prior){
   const age=clamp((now-row.received)/1000,0,5);
   // A peer's recorded position predates the server receipt. Apply the
   // bounded offset once, without advancing freshness, race or ride totals.
@@ -1224,20 +1331,61 @@ export function forecast(row,now){
   const timed=Number.isInteger(row.sampleMs)&&row.sampleMs>=0&&row.sampleMs<=750;
   const offset=timed?row.sampleMs*.001:0,coast=timed?1.5:2;
   const slow=clamp((age-(5-coast))/coast);
-  return travel({...row,speed:row.speed*(1-slow)},row.speed*(offset+age-.5*coast*slow*slow));
+  const elapsed=offset+age-.5*coast*slow*slow;
+  let speed=row.speed,distance=speed*elapsed,lane=row.lane;
+  // Only infer motion from independent, recent physics ticks on a connected
+  // stretch of road. U-turns, relocations and unclocked clients start afresh.
+  if(prior&&timed&&Number.isInteger(prior.sampleMs)&&speed>0){
+    const dt=(acquired(row)-acquired(prior))*.001;
+    const gap=dt>=.07&&dt<=1.8?roadGap(prior,row):null;
+    const expected=.5*(prior.speed+speed)*dt;
+    if(gap!==null&&gap>=0&&Math.abs(gap-expected)<=.4+.25*expected){
+      // Continue the measured effort for at most 350 ms, then hold speed
+      // until the usual dropout coast. Integrate only up to a full stop.
+      const a=clamp((speed-prior.speed)/dt,-4.8,2.7);
+      const horizon=Math.min(elapsed,.35,a<0?-speed/a:a>0?(35-speed)/a:Infinity);
+      distance+=a*horizon*(elapsed-.5*horizon);
+      speed=clamp(speed+a*horizon,0,35);
+      if(Number.isFinite(lane)&&Number.isFinite(prior.lane)){
+        const rate=Math.min(lineRate,.42*speed);
+        lane=clamp(lane+clamp((lane-prior.lane)/dt,-rate,rate)*Math.min(elapsed,.35),-3.45,3.45);
+      }
+    }
+  }
+  return travel({...row,lane,speed:speed*(1-slow)},distance);
 }
 
 // A packet can land between recorder ticks. Earlier substeps may use the
 // previous sample of a still-visible rider, never a measurement from the
 // future. Do not keep anyone who disappeared from the latest response.
-export function riderTimeline(riders,previous=[]){
+export function riderTimeline(riders,previous=[],poses){
   const byId=new Map(previous.map(r=>[r.id,r]));
-  const before=riders.map(r=>byId.get(r.id));
+  const polls=riders.map(r=>[byId.get(r.id),r]);
   return now=>{
     const result=[];
-    for(let i=0;i<riders.length;i++){
-      const row=riders[i].received<=now?riders[i]:before[i];
-      if(row&&row.received<=now&&now-row.received<12000)result.push(forecast(row,now));
+    for(const pair of polls){
+      const row=pair[1].received<=now?pair[1]:pair[0];
+      if(!row||row.received>now)continue;
+      // Compare the acquisition time of each pose. A slow poll may arrive
+      // after a faster frame. Keep the roster, outfit and gestures from HTTP.
+      const history=poses?.get(row.id);
+      let latest=row,prior=priorPoll.get(row);
+      if(prior&&(prior.received>now||acquired(row)-acquired(prior)<70))prior=undefined;
+      if(history)for(let k=history.length-1;k>=0;k--){
+        const pose=history[k];
+        if(pose.received>now)continue;
+        if(acquired(pose)>=acquired(latest))latest=pose;
+        else if(acquired(latest)-acquired(pose)>=70){
+          if(!prior||acquired(pose)>acquired(prior))prior=pose;
+          break;
+        }
+      }
+      if(now-latest.received>=12000)continue;
+      // The poll and relay can report one tick a few milliseconds apart.
+      // Use the closest distinct baseline, never the interval between uploads.
+      for(const poll of pair)if(poll&&poll.received<=now&&acquired(latest)-acquired(poll)>=70&&
+        (!prior||acquired(poll)>acquired(prior)))prior=poll;
+      result.push(forecast(latest===row?row:{...row,...latest},now,prior));
     }
     return result;
   };
@@ -1247,8 +1395,10 @@ export function riderTimeline(riders,previous=[]){
 // the previous rendered pose. The recorder, race clock and trainer use raw data.
 export function riderMotion(){
   const tracks=new Map();
+  let started=false;
   return (targets,now,local)=>{
-    const first=!tracks.size,seen=new Set(),occupied=local?[local]:[];
+    const first=!started,seen=new Set(),occupied=local?[local]:[];
+    if(targets.length)started=true;
     // Resolve coincident wheels in a deterministic order, independent of
     // which friend's network update arrived last. Only the drawing moves.
     const order=targets.slice().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
@@ -1257,6 +1407,12 @@ export function riderMotion(){
       seen.add(id);
       const prev=tracks.get(id);
       const dt=prev?(now-prev.time)/1000:Infinity;
+      const live=Number.isFinite(t.received);
+      // A stale wheel coasts out of view over the final 1.5 s. The drawing
+      // can then reappear at its new location without a synthetic sprint.
+      // Never change membership, drafting, timing or a recorded position.
+      const visibility=live?1-smooth((now-t.received-3500)/1500):1;
+      const rejoining=live&&prev&&t.received>prev.pose.received&&now-prev.pose.received>=5000;
       let pose={...t},continuous=false;
       const close=[];
       for(const r of occupied){
@@ -1275,28 +1431,55 @@ export function riderMotion(){
           if(Math.abs(x)<=3.25&&close.every(v=>Math.abs(x-v)>=.77)){line=x;break;}
         }
       }
-      occupied.push({...t,lane:line});
+      if(visibility>0)occupied.push({...t,lane:line});
       pose.lane=line;
-      if(prev && dt>=0 && dt<1 && prev.pose.dir===t.dir){
-        const p=prev.pose;
+      if(prev && !rejoining && dt>=0 && dt<1 && prev.pose.dir===t.dir){
+        const p={...prev.pose};
         // Honour late fork choices before extrapolating across the seam.
-        if(p.edge===t.edge){p.name=t.name;p.pick=t.pick;}
+        if(p.edge===t.edge){
+          p.name=t.name;p.pick=t.pick;
+          // Both Earth branches share a single edge. Once the target has
+          // crossed, its pick is for the *next* junction. Follow its actual
+          // exit until the trailing rendered wheel has crossed as well.
+          const j=earthJunction(p);
+          if(j&&j.distance<95)for(let i=0;i<j.options.length;i++){
+            const after=wrap((t.s-j.options[i].s)*p.dir,roads[IMPORTED].length);
+            if(j.distance+after<95)p.pick=i;
+          }
+        }
         else if(p.edge!==IMPORTED&&t.edge!==IMPORTED&&fork(p).i===t.edge%8)p.pick=Math.floor(t.edge/8);
         const gap=roadGap(p,t);
-        if(gap!==null&&Math.abs(gap)<95){
+        // A late hard stop can land behind an already stationary drawing.
+        // Rejoin there under the same fade as a discontinuous route change
+        // instead of rolling backwards or permanently parking ahead.
+        const overrun=live&&t.speed===0&&p.speed<.08&&gap<-.08;
+        if(gap!==null&&Math.abs(gap)<95&&!overrun){
           continuous=true;
-          const desired=clamp(t.speed+clamp((gap-t.speed*dt)*1.5,-7,7),0,40);
-          const speed=p.speed+clamp((desired-p.speed)*(-Math.expm1(-dt*6)),-9*dt,8*dt);
+          // Track smooth changes in the forecast directly. Only the residual
+          // error after a packet correction needs spring-like pursuit.
+          const dv=live?clamp(t.speed-prev.speed,-4.8*dt,2.7*dt):0;
+          const dl=live?clamp(line-prev.line,-lineRate*dt,lineRate*dt):0;
+          const desired=clamp(t.speed+clamp((gap-(t.speed-.5*dv)*dt)*1.5,-7,7),0,40);
+          const speed=Math.max(0,p.speed+clamp(dv+(desired-p.speed-dv)*(-Math.expm1(-dt*6)),-9*dt,8*dt));
           const step=(speed+p.speed)*.5*dt;
-          const pos=travel({...p},step);
-          const lane=p.lane+clamp((line-p.lane)*(-Math.expm1(-dt*9)),-1.65*dt,1.65*dt);
-          pose={...pose,edge:pos.edge,s:pos.s,dir:pos.dir,pick:pos.edge===t.edge?t.pick:pos.pick,lane,speed};
+          const pos=travel(p,step);
+          const side=line-p.lane;
+          const lateral=clamp(dl+(side-dl)*(-Math.expm1(-dt*9)),-1.65*dt,1.65*dt);
+          const lane=p.lane+clamp(lateral,Math.min(0,side),Math.max(0,side));
+          pose={...pose,edge:pos.edge,s:pos.s,dir:pos.dir,pick:pos.edge===t.edge?pos.pick??t.pick:pos.pick,lane,speed};
         }
+      }
+      // A long render stall invalidates interpolation, but a wheel that
+      // kept moving on the same road must still be visible. Repeated slow
+      // frames would otherwise keep restarting the fade at zero opacity.
+      if(prev&&dt>=1&&!rejoining&&prev.pose.dir===t.dir){
+        const gap=roadGap(prev.pose,t);
+        continuous=gap!=null&&gap>=-.08&&gap<=Math.min(95,40*dt+2);
       }
       // A genuine U-turn, a replaced ride or a long outage has no
       // continuous path. Fade into its new position without crossing terrain.
-      pose.opacity=first||dt>=1&&prev?1:continuous?Math.min(1,prev.pose.opacity+dt*3.2):0;
-      tracks.set(id,{time:now,pose});
+      pose.opacity=Math.min(visibility,first?1:continuous?prev.pose.opacity+dt*3.2:0);
+      tracks.set(id,{time:now,pose,speed:t.speed,line});
       return {...pose};
     });
     for(const id of tracks.keys())if(!seen.has(id))tracks.delete(id);

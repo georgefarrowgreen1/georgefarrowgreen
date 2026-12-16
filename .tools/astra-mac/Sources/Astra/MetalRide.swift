@@ -62,7 +62,7 @@ struct ChasePacket {
   let bike: Bike
   let paint: [LaneSpan]
   let road: [Float], actors: [[Float]], light: [Float]
-  let gaze: [SIMD2<Float>]
+  let gaze, hands: [SIMD2<Float>]
   let metres: Float, wet: Float, snow: Bool, gravel: Bool
   let view: [Float]
   static func headOrientation(_ gaze: SIMD2<Float>, torso: Float, lean: Float) -> simd_quatf {
@@ -71,6 +71,12 @@ struct ChasePacket {
     let nod = simd_quatf(angle:-0.094-gaze.y,axis:across)
     let level = simd_quatf(angle:min(0.15,max(-0.15,0.38*lean)),axis:along)
     return upright * turn * nod * level
+  }
+  static func handPosition(_ signal: SIMD2<Float>, shoulder: SIMD3<Float>, side: Float) -> SIMD3<Float> {
+    let grip = SIMD3<Float>(side*0.21,0.871,-0.486)
+    let reach = max(0,side*signal.x)
+    let aim = SIMD3<Float>(side*(0.57-0.26*signal.y),-0.131-0.36*signal.y,-0.035)
+    return grip+(shoulder+aim-grip)*reach
   }
   init?(_ packet: [String: Any]) {
     func values(_ raw: Any?, _ count: Int, _ limit: Float) -> [Float]? {
@@ -118,6 +124,18 @@ struct ChasePacket {
       // Older World bundles supplied only the body and crank pose.
       gaze = Array(repeating:.zero,count:rows.count)
     }
+    if let raw = packet["hands"] {
+      guard let words = raw as? [NSNumber], words.count == rows.count * 2,
+            words.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() }) else { return nil }
+      var moves: [SIMD2<Float>] = []
+      moves.reserveCapacity(rows.count)
+      for i in rows.indices {
+        let reach = words[2*i].doubleValue, lower = words[2*i+1].doubleValue
+        guard abs(reach) <= 1, (0...1).contains(lower) else { return nil }
+        moves.append(SIMD2<Float>(Float(reach),Float(lower)))
+      }
+      hands = moves
+    } else { hands = Array(repeating:.zero,count:rows.count) }
     if let raw = packet["paint"] {
       guard let words = values(raw,66,14400) else { return nil }
       let parsed = words.compactMap { LaneSpan($0) }
@@ -258,6 +276,7 @@ private final class CyclistRig {
   private struct Side {
     let direction: Float
     let thigh, knee, calf, sock, shoe, crank, sleeve, upper, lower: SCNNode
+    let glove: SCNNode?
   }
   private var sides: [Side] = []
 
@@ -453,15 +472,11 @@ private final class CyclistRig {
       }
       part(root,SCNBox(width:0.068,height:0.017,length:0.092,chamferRadius:0.007),carbon,V3(0,0.86,-0.518))
       for d:Float in [-1,1] {
-        // Raised brake hoods and a gloved palm wrapping the contact.
+        // The hoods stay fixed when the rider lifts a hand.
         let hood = part(root,SCNBox(width:0.039,height:0.072,length:0.08,chamferRadius:0.018),
           carbon,V3(d*0.21,0.859,-0.507))
         hood.simdOrientation = simd_quatf(angle:-0.47,axis:across)
         tube(root,carbon,0.008,V3(d*0.21,0.84,-0.527),V3(d*0.21,0.749,-0.558))
-        let glove = part(root,SCNBox(width:0.069,height:0.057,length:0.082,chamferRadius:0.024),
-          carbon,V3(d*0.21,0.871,-0.486))
-        glove.simdOrientation = simd_quatf(angle:-0.32,axis:across)
-        tube(root,complexion,0.011,V3(d*0.187,0.87,-0.481),V3(d*0.184,0.85,-0.511))
       }
     }
     root.addChildNode(body)
@@ -575,11 +590,17 @@ private final class CyclistRig {
       (-0.59,0.017,0.02,0),(-0.5,0.032,0.034,0),(-0.31,0.036,0.038,0),
       (-0.11,0.035,0.037,0),(0.31,0.025,0.027,0),(0.54,0.025,0.025,0)],n)
     let crank = tube(root,alloy,0.014,.zero,up)
+    var glove: SCNNode?
+    if detailed {
+      let palm = part(root,SCNBox(width:0.069,height:0.057,length:0.082,chamferRadius:0.024),carbon)
+      tube(palm,complexion,0.011,V3(-side*0.023,-0.003,0.004),V3(-side*0.026,-0.012,-0.031))
+      glove = palm
+    }
     return Side(direction:side,thigh:thigh,knee:knee,calf:calf,sock:sock,shoe:shoe,
-                crank:crank,sleeve:sleeve,upper:upper,lower:lower)
+                crank:crank,sleeve:sleeve,upper:upper,lower:lower,glove:glove)
   }
 
-  func update(_ v: [Float], gaze: SIMD2<Float>, bike: ChasePacket.Bike, motion: Float) {
+  func update(_ v: [Float], gaze: SIMD2<Float>, signal: SIMD2<Float>, bike: ChasePacket.Bike, motion: Float) {
     root.simdPosition = V3(v[0],v[1]+0.02,v[2])
     let heading = simd_quatf(angle:v[3],axis:up)
     root.simdOrientation = heading * simd_quatf(angle:atan(v[4]),axis:across) *
@@ -623,7 +644,12 @@ private final class CyclistRig {
       let ankle = pedal+foot.act(V3(0,0.085,0.079))
       let knee = hinge(hip,ankle,V3(d*0.054,0,-1),0.445,0.442)
       let shoulder = hips + body.simdOrientation.act(V3(d*0.172,0.471,-0.013))
-      let hand = V3(d*0.21,0.871,-0.486)
+      let hand = ChasePacket.handPosition(signal,shoulder:shoulder,side:d)
+      if let glove = side.glove {
+        let reach = max(0,d*signal.x)
+        glove.simdPosition = hand
+        glove.simdOrientation = simd_quatf(angle:-d*1.46*reach,axis:up) * simd_quatf(angle:-0.32-0.6*signal.y*reach,axis:across)
+      }
       let elbow = hinge(shoulder,hand,V3(d*(0.31+0.17*stand),-0.57,0.83),0.303,0.287)
       let hem = hip+(knee-hip)*0.73
       segment(side.thigh,hip,hem)
@@ -857,7 +883,8 @@ private final class CyclistRig {
     for (i,rider) in riders.enumerated() {
       rider.root.isHidden = i >= packet.actors.count
       if !rider.root.isHidden {
-        rider.update(packet.actors[i],gaze:packet.gaze[i],bike:i == 0 ? packet.bike : .standard,motion:packet.view[2])
+        rider.update(packet.actors[i],gaze:packet.gaze[i],signal:packet.hands[i],
+                     bike:i == 0 ? packet.bike : .standard,motion:packet.view[2])
       }
     }
     let me = packet.actors[0]

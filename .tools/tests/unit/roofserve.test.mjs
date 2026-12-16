@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { serveFitness } from '../../../functions/_fitapp.js';
 import { MAIN, IFL, ROOF, roofSkip, LEGACY_HIVE_APP } from './fixtures/roof.mjs';
 
 const ROOFJS = IFL && new URL('today/src/roof.js', IFL);
@@ -65,10 +66,18 @@ test('roofPage: the assets’ /, asked afresh with no condition, cookie or query
   assert.equal(missing.status, 404); assert.equal(missing.headers.get('x-robots-tag'), 'noindex');
 });
 
+const ASTRA_STREAM = 'wss://fitness.inflite.ai/api/fitness/ride-stream';
+test('standalone Fitness explicitly allows only the Astra ride WebSocket endpoint', () => {
+  const response = serveFitness(new Response(PAGE, { headers: { 'Content-Type': 'text/html' } }), '/fitness/');
+  const csp = response.headers.get('Content-Security-Policy');
+  assert.deepEqual(directive(csp, 'connect-src'), ["'self'", ASTRA_STREAM, 'https://cloudflareinsights.com', 'https://tiles.openfreemap.org']);
+  assert.equal(csp.match(/wss?:/g).length, 1);
+});
+
 // (Mail's Worker, which Mail's module calls and frames its bodies from (stage 4, s4 C13; s24-contracts §11): in
 // connect-src and frame-src alone, with compatibility for the previous paired release's shared fixture policy)
 const MAIL_ORIGINS = ['https://email.inflite.ai', ...(!R?.usesLocalMailFixture ? ['http://email.ifl.test:8788'] : [])];
-test('PAGE_HEADERS: exactly these; its CSP is _headers’ /* CSP, naming exactly Weather’s origins (_wxapp.js CONNECT without the beacon, and IMAGES) and Mail’s Worker, nothing inline, no other site; geolocation for itself alone', { skip }, () => {
+test('PAGE_HEADERS and _headers share the exact app origin and socket allowlist', { skip }, () => {
   const csp = R.PAGE_HEADERS['Content-Security-Policy'];
   assert.deepEqual(R.PAGE_HEADERS, {
     'Content-Security-Policy': csp, 'Permissions-Policy': hasChats ? 'camera=(self), microphone=(self), geolocation=(self)' : 'camera=(), microphone=(), geolocation=(self)', 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff',
@@ -85,7 +94,9 @@ test('PAGE_HEADERS: exactly these; its CSP is _headers’ /* CSP, naming exactly
   assert.ok(CONNECT.length >= 10 && IMAGES.length >= 3, 'Weather’s lists read');
   const mail = directive(csp, 'connect-src').includes(MAIL_ORIGINS[0]) ? MAIL_ORIGINS : [];
   const markets = directive(csp, 'connect-src').includes('wss://streamer.finance.yahoo.com') ? ['wss://streamer.finance.yahoo.com'] : [];
-  assert.deepEqual(directive(csp, 'connect-src'), ["'self'", ...markets, ...mail, ...CONNECT], 'connect-src: Weather’s own (and Mail’s Worker), exactly');
+  // The paired shell can still be on the previous release, which has no Astra socket.
+  const astra = directive(csp, 'connect-src').includes(ASTRA_STREAM) ? [ASTRA_STREAM] : [];
+  assert.deepEqual(directive(csp, 'connect-src'), ["'self'", ...markets, ...astra, ...mail, ...CONNECT]);
   assert.deepEqual(directive(csp, 'frame-src'), ["'self'", ...mail], 'frame-src: this site (and Mail’s Worker, for its bodies), exactly');
   assert.deepEqual(directive(csp, 'img-src'), ["'self'", 'data:', 'blob:', ...IMAGES], 'img-src: Weather’s own, exactly');
   assert.deepEqual(directive(csp, 'media-src'), hasChats ? ["'self'", 'blob:'] : [], 'media-src: Chats’ voice pigeons (blob:), this site alone; none before stage 3');

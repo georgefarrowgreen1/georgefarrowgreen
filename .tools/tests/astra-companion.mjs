@@ -55,7 +55,8 @@ try{
   });
   const state={...spawn("free"),metres:3200,speed:8.3,seconds:493};
   let climbInfo={remaining:3120,gap:-6.7,ramp:{grade:.096,distance:1820,length:250}};
-  let frame=()=>rideScreen(state,{pwr:208,cad:91,hr:143},{turns:true,social:true,mode:"friends",climbInfo,
+  let wheelGap=false;
+  let frame=()=>rideScreen(state,{pwr:208,cad:91,hr:143},{turns:true,social:true,mode:"friends",climbInfo,wheelGap,
     others:[-21,-9,6,10].map((d,i)=>({...state,s:state.s+d,speed:8+i/2,gesture:i===3?"nice":null}))});
   let {id}=await request({action:"open",data:frame()});
   let ack=0,command;
@@ -108,6 +109,17 @@ try{
     await page.evaluate(()=>window.dispatchEvent(new Event("online")));
     await panel.getByText("↑ 6 m").waitFor();
     assert.deepEqual(await page.evaluate(()=>window.alerts),[70,[60,70,90]]);
+    await click("Customise");
+    await panel.getByLabel("Vibrate when a gap opens").check();
+    await click("Group");
+    wheelGap=true;
+    await panel.getByText("Gap opening",{exact:true}).waitFor();
+    await click("Hazard");
+    await panel.getByText("Received by Astra").waitFor();
+    assert.equal(command.kind,"hazard");
+    wheelGap=false;
+    await panel.getByText("Live",{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.alerts),[70,[60,70,90],[140,80,140],[140,80,140]]);
     await click("Close");
     await panel.waitFor({state:"detached"});
     installCourse(await earthCourse("alps"));

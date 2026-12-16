@@ -3,7 +3,7 @@ import {alpineBackdrop,courseList,duration,titleOf} from "./astra-deck.js";
 import {drawMap,cafes} from "./alpine-land.js";
 import {summits} from "./astra-expeditions.js";
 import {climbLabel} from "./astra-expeditions.js";
-import {roadGap,lineClear,clamp,at,travel,roads,fork,left,IMPORTED,earthJunction,turnBearing,turnAngles,turnHint} from "./alpine-course.js";
+import {roadGap,lineClear,airflow,clamp,at,travel,roads,fork,left,IMPORTED,earthJunction,turnBearing,turnAngles,turnHint} from "./alpine-course.js";
 import {earthLabels} from "./astra-earth-data.js";
 
 import {formats,formatName,venueOf,eligibleCourse,eventLength,raceCalls} from "./astra-race-rules.js";
@@ -16,6 +16,131 @@ export const astraAPI=owner=>async(op,params={})=>{
   if(!res.ok)throw Error(data.error||"Astra is offline.");
   return data;
 };
+// Only active riders can get a one-use ticket. Browser and native transports
+// share the same lifecycle. Older hosts and spectators keep HTTP snapshots.
+function rideTransport(){
+  if(typeof globalThis.astraRelay==="function")return globalThis.astraRelay;
+  if(typeof WebSocket==="function"&&["https://fitness.inflite.ai","https://inflite.ai","https://os.inflite.ai"].includes(globalThis.location?.origin))
+    return (_,token)=>new WebSocket("wss://fitness.inflite.ai/api/fitness/ride-stream",["astra-v1","a"+token]);
+}
+
+export function rideStream(owner,active,connect=rideTransport()){
+  if(!connect)return;
+  const poses=new Map();
+  let socket,retryAt=0,backoff=1600,seq=0,pending=0,sent=0,heard=0,offset,uplink=0;
+  let last,burstUntil=0,closed=false,leaseUntil=0,rtt=null;
+  const stale=now=>now>=leaseUntil||now-heard>3000||socket?.readyState>=2;
+  function stop(failed){
+    const old=socket;
+    socket=null;
+    last=undefined;burstUntil=0;
+    // An established link can ask for a fresh ticket at the next scheduled
+    // roster pulse. Repeated unsuccessful handshakes still back off.
+    if(failed&&rtt===null){
+      retryAt=performance.now()+backoff;
+      backoff=Math.min(backoff*2,30000);
+    }else{retryAt=0;backoff=1600;}
+    pending=0;rtt=null;
+    try{old?.close();}catch{}
+  }
+  function receive(data){
+    const now=performance.now();
+    if(typeof data!=="string"||data.length>512||!active()||stale(now))return stop(true);
+    const p=JSON.parse(data);
+    if(p.ack!==undefined){
+      if(!pending||p.ack!==pending||!Number.isFinite(p.now))return;
+      rtt=Math.round(now-sent);
+      const half=clamp((now-sent)/2,0,850);
+      offset=p.now+half-now;
+      uplink=Math.min(150,half);
+      heard=now;pending=0;backoff=1600;
+      return;
+    }
+    const history=poses.get(p.id);
+    if(!history||!Number.isInteger(p.updated)||p.updated<=(history.at(-1)?.updated??0)||
+       !Number.isInteger(p.edge)||!roads[p.edge]||!Number.isFinite(p.s)||p.s<0||p.s>roads[p.edge].length||
+       ![-1,1].includes(p.dir)||!Number.isFinite(p.speed)||p.speed<0||p.speed>35||
+       ![0,1,2,3].includes(p.pick)||p.pick===3&&(p.edge===IMPORTED||(p.edge+p.dir)%8===0)||
+       !Number.isFinite(p.lane)||Math.abs(p.lane)>3.45||
+       typeof p.standing!=="boolean"||!Number.isInteger(p.sampleMs)||p.sampleMs<0||p.sampleMs>750)return;
+    const age=now+offset-p.updated;
+    const prior=history.at(-1);
+    // A later upload can still describe the same or an older physics tick.
+    // Never restart a rider's freshness clock or reverse their trajectory.
+    if(!Number.isFinite(age)||age>2000||age< -1000||
+       prior&&p.updated-p.sampleMs<=prior.updated-prior.sampleMs)return;
+    const {edge,s,dir,speed,pick,lane,standing,coasting,sampleMs,updated}=p;
+    if(coasting!==undefined&&typeof coasting!=="boolean")return;
+    history.push({edge,s,dir,speed,pick,lane,standing,coasting,sampleMs,updated,received:now-Math.max(0,age)});
+    // At 10 Hz retain the preceding 500 ms physics interval, its velocity
+    // baseline and headroom for jitter. Roster removal clears all samples.
+    if(history.length>16)history.shift();
+  }
+  function roster(rows,ticket,epoch,half,until=Infinity){
+    if(closed||!active())return;
+    for(const id of poses.keys())if(!rows.some(r=>r.id===id))poses.delete(id);
+    for(const {id} of rows)if(!poses.has(id))poses.set(id,[]);
+    const now=performance.now();
+    // A fresh HTTP grant must never revive a timed-out socket. Keep the
+    // last eligible observations for the existing timeline's bounded coast.
+    if(socket&&stale(now))stop(true);
+    leaseUntil=until;
+    if(!rows.length||now>=leaseUntil)return stop(false);
+    if(socket||now<retryAt||typeof ticket!=="string"||!/^[0-9a-f]{96}$/.test(ticket))return;
+    try{
+      const ws=socket=connect(owner,ticket);
+      heard=now;offset=epoch;uplink=half;pending=0;
+      ws.onopen=()=>{
+        if(socket===ws&&(!active()||stale(performance.now())||ws.protocol!=="astra-v1"))stop(true);
+      };
+      ws.onmessage=event=>{
+        if(socket!==ws)return;
+        try{receive(event.data);}catch{stop(true);}
+      };
+      ws.onerror=ws.onclose=()=>{if(socket===ws)stop(true);};
+    }catch{stop(true);}
+  }
+  return {
+    poses,roster,
+    get request(){
+      const now=performance.now();
+      if(closed||!active())return;
+      if(socket&&stale(now))stop(true);
+      return socket?2:now>=retryAt?1:undefined;
+    },
+    rtt(now){return socket?.readyState===1&&!stale(now)?rtt:null;},
+    close(){closed=true;stop(false);poses.clear();},
+    tick(st,time,watts,coasting){
+      if(!socket)return;
+      const now=performance.now();
+      if(!active()||stale(now))return stop(true);
+      // Drop intermediate updates under backpressure. Never queue ride data
+      // for replay after reconnect, or publish the between-frame preview.
+      if(socket.readyState!==1||pending||socket.bufferedAmount)return;
+      // Compare with the last transmitted pose, including a change of exit
+      // made while the previous packet was in flight. Watts only trigger a
+      // burst locally. No sensor values are sent or copied to a ride record.
+      const {edge,s,dir,speed,lane}=st,pick=fork(st).choice,standing=st.stand>=.5;
+      const elapsed=now-sent;
+      if(last){
+        if(last.edge!==edge||last.dir!==dir||last.pick!==pick||last.standing!==standing||last.coasting!==coasting||
+           Math.abs(lane-last.lane)>.025||Math.abs(speed-last.speed)>.0005*elapsed||
+           Math.abs(watts-last.watts)>=85||speed>.1&&(st.brake||st.autoBraking||Math.abs(at(st).bend)*speed>.09)){
+          burstUntil=now+800;
+        }
+        // Allow small variations in the 100 ms interval. Stay at two
+        // updates per second on a steady wheel or while stopped.
+        if(elapsed<(now<burstUntil?95:480))return;
+      }
+      const sampleMs=Math.round(clamp(now-time,0,600)+uplink);
+      pending=++seq;sent=now;
+      last={edge,dir,speed,lane,pick,standing,watts,coasting};
+      try{socket.send(JSON.stringify({seq,edge,s,dir,speed,pick,lane,standing,coasting,sampleMs}));}
+      catch{stop(true);}
+    }
+  };
+}
+
 const button=(label,onclick)=>h("button",{type:"button",onclick},label);
 const field=(name,node)=>h("label.rr-field",{},h("span",{},name),node);
 const options=items=>h("select",{},items.map(([value,label])=>h("option",{value},label)));
@@ -140,164 +265,317 @@ export function timesBoard(host,api,course,record,pick){
   host.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();load();
 }
 
+// Use the same signed road gap as drafting. Never bridge separate hairpins
+// or hear a rider interpolated past the last reliable position.
+export function voiceField(me,riders,peers,now){
+  const near=[];
+  for(const rider of riders){
+    const age=now-rider.received;
+    if(rider.ghost||!peers.includes(rider.id)||!(age>=0&&age<4500))continue;
+    const gap=roadGap(me,rider);
+    if(!Number.isFinite(gap)||Math.abs(gap)>=120)continue;
+    const offset=(rider.lane??1.41)-(me.lane??1.41);
+    const distance=Math.hypot(gap,offset);
+    if(!(distance<120))continue;
+    // Keep dialogue intelligible at overlap, with a darker sound behind
+    // the shoulder. Ease out the final 30 m before disconnecting.
+    const reach=Math.hypot(distance,1.2);
+    near.push({id:rider.id,distance,pan:.85*offset/reach,
+      cutoff:(9100+3300*gap/reach)/(1+.015*distance),
+      gain:.94*clamp((120-distance)/30)/(1+distance/16)});
+  }
+  return near.sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id)).slice(0,4);
+}
+
 // Direct audio is separate from presence. Both friends must explicitly turn
 // it on. No microphone tracks or SDP are included in replays or broadcasts.
 export function spatialVoice(api,live,position,notice){
-  let stream,ctx,timer,closed=false,session,busy=false;
-  const connections=new Map();
-  const drop=id=>{
-    const item=connections.get(id);if(!item)return;
-    item.pc.close();item.source?.disconnect();item.pan.disconnect();item.gain.disconnect();
-    item.audio.pause();item.audio.srcObject=null;connections.delete(id);
-  };
-  const leave=()=>{
-    clearTimeout(timer);stream?.getTracks().forEach(t=>t.stop());stream=null;
-    for(const id of connections.keys())drop(id);
-    if(session)api("voice",{session,on:false}).catch(()=>{});
-    session=null;ctx?.close().catch(()=>{});ctx=null;
-  };
-  const toggle=button("Voice off",async()=>{
-    if(stream||busy){leave();toggle.textContent="Voice off";return;}
-    if(!live()?.publishing)return notice("Connect to friends first.");
-    busy=true;toggle.disabled=true;
-    try{
-      ctx=new AudioContext();await ctx.resume();
-      const audio=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true},video:false});
-      if(closed){audio.getTracks().forEach(t=>t.stop());return;}
-      stream=audio;session=live().session;toggle.textContent="Mute & leave";
-      tick();
-    }catch{leave();notice("Allow microphone access or check the audio device.");}
-    finally{busy=false;toggle.disabled=false;}
+  let active,closed=false;
+  const toggle=button("Voice off",()=>{
+    if(active)return active.leave();
+    const group=live();
+    if(closed||document.hidden||!group?.publishing||!group.session)return notice("Connect to friends first.");
+    start(group.session);
   });
-  async function exchange(id,packet){
-    let item=connections.get(id);
-    if(!item){
-      const pc=new RTCPeerConnection(),pan=ctx.createStereoPanner(),gain=ctx.createGain(),audio=new Audio();
-      gain.gain.value=0;pan.connect(gain);gain.connect(ctx.destination);
-      item={pc,pan,gain,audio,born:Date.now()};connections.set(id,item);
-      pc.ontrack=e=>{
-        if(!ctx||!connections.has(id))return;
-        const incoming=new MediaStream([e.track]);
-        audio.srcObject=incoming;audio.muted=true;audio.play().catch(()=>{});
-        item.source=ctx.createMediaStreamSource(incoming);item.source.connect(pan);
-      };
-      for(const track of stream.getAudioTracks())pc.addTrack(track,stream);
+  async function start(session){
+    // Consent belongs to one click in one ride. A late permission response,
+    // SDP packet or failed offer cannot attach to a replacement call.
+    const call=active={leave};
+    const events=new AbortController(),connections=new Map();
+    let stream,ctx,timer,monitor,confirmed,waiting,peers=[],mono=false;
+    const present=()=>active===call&&!document.hidden&&live()?.session===session&&live().publishing;
+    function drop(id){
+      const item=connections.get(id);if(!item)return;
+      connections.delete(id);
+      item.finishICE?.();
+      item.pc.ontrack=null;
+      item.pc.close();item.source?.disconnect();item.filter.disconnect();item.pan?.disconnect();item.gain.disconnect();
+      item.audio.pause();item.audio.srcObject=null;
     }
-    const {pc}=item;
-    if(packet)await pc.setRemoteDescription({type:packet.type,sdp:packet.sdp});
-    if(packet?.type==="answer")return;
-    await pc.setLocalDescription();
-    if(pc.iceGatheringState!=="complete")await new Promise(resolve=>{
-      const time=setTimeout(resolve,3200);
-      pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==="complete"){clearTimeout(time);resolve();}};
-    });
-    if(!closed&&session&&connections.get(id)===item)await api("signal",{session,to:id,type:pc.localDescription.type,sdp:pc.localDescription.sdp});
-  }
-  async function tick(){
-    const current=session;
-    try{
-      const result=await api("voice",{session,on:true});
-      if(closed||session!==current||!current)return;
-      if(!live()?.publishing)throw Error();
-      const riders=live().all(),me=position();
-      const near=result.peers.filter(id=>{
-        const p=riders.find(r=>r.id===id);
-        return p&&Math.abs(roadGap(me,p)??Infinity)<120;
-      }).slice(0,4);
+    function leave(message){
+      if(active!==call)return;
+      active=null;
+      events.abort();
+      clearTimeout(timer);clearInterval(monitor);
+      stream?.getTracks().forEach(t=>t.stop());
+      for(const id of connections.keys())drop(id);
+      if(stream)api("voice",{session,on:false}).catch(()=>{});
+      ctx?.close().catch(()=>{});
+      toggle.textContent="Voice off";
+      if(message)notice(message);
+    }
+    const lost=()=>leave("Voice disconnected · microphone off");
+    async function exchange(id,packet){
+      let item=connections.get(id);
+      if(!item){
+        if(packet?.type==="answer")return;
+        const filter=ctx.createBiquadFilter(),gain=ctx.createGain();
+        const pan=mono?null:ctx.createStereoPanner?.();
+        gain.gain.value=0;
+        filter.type="lowpass";filter.Q.value=-3;
+        if(pan){filter.connect(pan);pan.connect(gain);}
+        else filter.connect(gain);
+        gain.connect(ctx.destination);
+        const audio=new Audio(),pc=new RTCPeerConnection();
+        item={pc,filter,pan,gain,audio,born:performance.now()};
+        connections.set(id,item);
+        pc.ontrack=e=>{
+          if(!present()||connections.get(id)!==item||e.track.kind!=="audio")return;
+          const incoming=new MediaStream([e.track]);
+          audio.muted=true;audio.srcObject=incoming;audio.play().catch(()=>{});
+          item.source?.disconnect();
+          item.source=ctx.createMediaStreamSource(incoming);
+          item.source.connect(filter);
+        };
+        for(const track of stream.getAudioTracks())pc.addTrack(track,stream);
+      }
+      const {pc}=item;
+      if(packet)await pc.setRemoteDescription({type:packet.type,sdp:packet.sdp});
+      if(packet?.type==="answer"||connections.get(id)!==item)return;
+      await pc.setLocalDescription();
+      if(connections.get(id)!==item)return;
+      if(pc.iceGatheringState!=="complete")await new Promise(resolve=>{
+        item.finishICE=()=>{
+          pc.onicegatheringstatechange=null;
+          clearTimeout(time);resolve();
+        };
+        const time=setTimeout(item.finishICE,3200);
+        pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==="complete")item.finishICE();};
+      });
+      if(present()&&connections.get(id)===item)await api("signal",{session,to:id,type:pc.localDescription.type,sdp:pc.localDescription.sdp});
+    }
+    // Local updates do not poll the server. Drop the actual peer connection
+    // on separation, so a rider outside the group cannot hear us either.
+    function place(){
+      const now=performance.now();
+      if(!present()||now-confirmed>6800){lost();return [];}
+      const near=voiceField(position(),live().all(now),peers,now);
+      let count=0;
       for(const [id,item] of connections){
-        if(!near.includes(id)||item.pc.connectionState==="failed"||item.pc.connectionState!=="connected"&&Date.now()-item.born>18000){drop(id);continue;}
-        const p=riders.find(r=>r.id===id);
-        item.pan.pan.setTargetAtTime(clamp((p.lane-me.lane)/3,-1,1),ctx.currentTime,.15);
-        item.gain.gain.setTargetAtTime(1/(1+Math.abs(roadGap(me,p))/14),ctx.currentTime,.25);
+        const voice=near.find(v=>v.id===id),state=item.pc.connectionState;
+        if(!voice||state==="failed"||state==="closed"||state!=="connected"&&now-item.born>18000){
+          drop(id);continue;
+        }
+        if(state==="connected"){item.born=now;count++;}
+        item.pan?.pan.setTargetAtTime(voice.pan,ctx.currentTime,.09);
+        item.filter.frequency.setTargetAtTime(voice.cutoff,ctx.currentTime,.12);
+        item.gain.gain.setTargetAtTime(state==="connected"?voice.gain/Math.sqrt(near.length):0,ctx.currentTime,.11);
       }
-      for(const id of near){
-        const packet=result.signals.find(s=>s.id===id);
-        if(packet?.type==="offer")drop(id);
-        if(packet||!connections.has(id)&&result.id<id)exchange(id,packet).catch(()=>drop(id));
+      // A direct connection isn't possible on every network. Don't leave a
+      // live microphone and silently retry offers forever if nobody connects.
+      if(count||!near.length)waiting=null;
+      else if(now-(waiting??=now)>=20000){
+        leave("Cannot reach nearby riders directly · microphone off");
+        return [];
       }
-      toggle.textContent="Voice on · "+[...connections.values()].filter(p=>p.pc.connectionState==="connected").length+" · Leave";
-      timer=setTimeout(tick,2400);
-    }catch{leave();notice("Voice disconnected.");toggle.textContent="Voice off";}
+      const label=waiting!=null?"Connecting voice · Leave":"Voice on · "+count+" · Leave";
+      if(toggle.textContent!==label)toggle.textContent=label;
+      return near;
+    }
+    async function tick(){
+      try{
+        const result=await api("voice",{session,on:true});
+        if(active!==call)return;
+        if(!present()||performance.now()-confirmed>6800)return lost();
+        confirmed=performance.now();peers=result.peers;
+        for(const {id} of place()){
+          const packet=result.signals.find(s=>s.id===id);
+          if(packet?.type==="offer")drop(id);
+          if(packet||!connections.has(id)&&result.id<id){
+            const request=exchange(id,packet),item=connections.get(id);
+            request.catch(()=>{if(item&&connections.get(id)===item)drop(id);});
+          }
+        }
+        if(active===call)timer=setTimeout(tick,2400);
+      }catch{lost();}
+    }
+    toggle.textContent="Cancel voice";
+    try{
+      const options={signal:events.signal};
+      window.addEventListener("pagehide",lost,options);
+      window.addEventListener("offline",lost,options);
+      document.addEventListener("visibilitychange",()=>{if(document.hidden)lost();},options);
+      try{mono=localStorage.getItem("astra:ride-mono")==="true";}catch{}
+      ctx=new AudioContext();
+      await ctx.resume();
+      if(!present())return lost();
+      const audio=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true},video:false});
+      if(!present()){audio.getTracks().forEach(t=>t.stop());return lost();}
+      stream=audio;
+      for(const track of stream.getAudioTracks())track.addEventListener("ended",lost,options);
+      ctx.addEventListener?.("statechange",()=>{if(ctx.state!=="running")lost();},options);
+      if(!stream.getAudioTracks().some(t=>t.readyState==="live"))return lost();
+      toggle.textContent="Mute & leave";
+      confirmed=performance.now();
+      monitor=setInterval(place,200);
+      tick();
+    }catch{leave("Allow microphone access or check the audio device.");}
   }
-  return {toggle,close(){closed=true;leave();}};
+  return {toggle,close(){closed=true;active?.leave();}};
 }
 
+export const reactions={wave:"Hello!",wait:"Ease up",nice:"Great effort!",regroup:"Regroup",
+  left:"Turn left",right:"Turn right",hazard:"Hazard",slow:"Slowing down"};
 
-export const reactions={wave:"Hello!",wait:"Ease up",nice:"Great effort!",regroup:"Regroup"};
+// Suspend at the start of network coasting, before the forecast's
+// artificial deceleration can persuade the rider to change lines.
+const wheelStale=(r,now)=>now-r.received>=(Number.isInteger(r.sampleMs)?3500:3000);
 
 // Only live mutual friends on our chosen road can lead. Use the actual gap
 // along the road, including through a shared exit, never screen proximity.
 export function wheelLines(st,riders,now,held){
-  if(st.tt||st.brake)return [];
+  if(st.tt||st.brake||!riders.length)return [];
   const choices=[],traffic=[];
+  const road=at(st),wind=airflow(st,road,st.conditions),probe={...st};
+  const apparent=st.speed+(st.headwind??wind.head);
+  const drift=(st.crosswind??wind.side)/Math.max(3,apparent);
   for(const r of riders){
     if(!r.id||r.ghost||!roads[r.edge]||!Number.isFinite(r.lane)||!Number.isFinite(r.speed))continue;
     const gap=roadGap(st,r);
     if(!Number.isFinite(gap))continue;
-    traffic.push({gap,lane:r.lane,closing:st.speed-r.speed});
-    // Live polls can be out of phase by a full interval.
-    // Stop steering when the network forecast coasts to rest at 5 s.
-    // Allow a small gap margin when falling out of an existing draft.
+    const pace=r.speed-st.speed;
+    traffic.push({gap,lane:r.lane,targetLane:r.targetLane,closing:-pace});
+    // Keep a small margin outside the wake for a rider already selected.
+    // Forecasts are stationary at five seconds and leave the choices.
     if(gap<2.1||gap>(held===r.id?20:17)||r.speed<1||
        !Number.isFinite(r.received)||r.received>now||now-r.received>=5000)continue;
-    choices.push({id:r.id,label:r.label,gap,lane:clamp(r.lane,-3.2,3.2)});
+    // Aim at the downwind centre of the wake as we settle onto the
+    // line. A leader slowing into our path is never a safe target.
+    const projected=gap+2*pace;
+    const stale=wheelStale(r,now);
+    probe.lane=clamp(r.lane-drift*clamp(gap+.75*pace,2.1,17),-3.2,3.2);
+    const draft=stale||apparent<=1?0:airflow(probe,road,st.conditions,[r]).draft;
+    // A tailwind or a wake blown completely off the road gives no
+    // shelter. Ease back behind the leader instead of chasing the verge.
+    const lane=clamp(r.lane+(probe.lane-r.lane)*clamp((draft-.003)/.01),-3.2,3.2);
+    const score=projected>17?0:draft/(1+.65*Math.abs(pace)+.32*Math.abs(st.lane-lane));
+    choices.push({id:r.id,label:r.label,gap,pace,projected,stale,score,lane});
   }
-  for(const q of choices)if(!lineClear(st.lane,q.lane,traffic))q.lane=null;
+  for(const q of choices)if(q.stale||q.projected<=2.1||!lineClear(st.lane,q.lane,traffic)){
+    q.lane=null;q.score=0;
+  }
   return choices.sort((a,b)=>a.gap-b.gap);
+}
+
+// Auto picks once. A stronger wheel appearing later never transfers
+// control to a different rider, even while a connection is recovering.
+function chooseWheel(choices,id){
+  if(id)return choices.find(q=>q.id===id);
+  let best;
+  for(const q of choices)if(q.score>(best?.score??.005))best=q;
+  return best;
 }
 
 // The selection lives only in this mounted ride. The existing physics
 // integrator rate-limits the steering and handles grip, power and drafting.
 export function wheelControl(st,getRiders,notice,metric){
-  let held="",roster="";
-  const lines=now=>wheelLines(st,getRiders(now),now,held);
+  let held="",roster="",lastSample,command,warning=false,suspended="",auto=false;
+  const lines=(riders,now)=>wheelLines(st,riders,now,held).filter(q=>!q.stale);
   const select=h("select",{"aria-label":"Friend ahead",onchange:()=>refresh()});
   const hint=h("small");
   const toggle=button("Hold a wheel",()=>{
     if(held){
       release();notice("Wheel released");
     }else{
-      const q=lines(performance.now()).find(r=>r.id===select.value);
+      const now=performance.now(),riders=getRiders(now);
+      const q=chooseWheel(lines(riders,now),select.value);
       if(q){
-        held=q.id;aim(q);
+        held=q.id;auto=!select.value;
+        command=st.targetLane;
         notice("Following "+q.label+" · Steer or brake to release");
       }else notice("Wheel out of reach");
     }
     refresh();
   });
   const el=h("div.aw-wheel",{hidden:true},select,toggle,hint);
+  function steer(lane){
+    command=lane;
+    if(lane==null)delete st.targetLane;
+    else st.targetLane=lane;
+  }
   function release(){
     if(!held)return;
-    held="";
-    delete st.targetLane;
+    held=suspended="";warning=false;lastSample=undefined;
+    if(st.targetLane===command)steer();
+    if(auto)select.value="";
   }
-  function aim(q){
+  function aim(now,r,q){
+    // The live roster is the authority. A missing rider may have
+    // revoked access. Never retain a name or ID for a future rejoin.
+    if(st.tt||st.brake||st.targetLane!==command)return release();
+    if(!r||r.ghost||r.dir!==st.dir||!Number.isFinite(r.received)||r.received>now||
+       now-r.received>=9000||lastSample!=null&&now-lastSample>=9000){
+      release();notice("Wheel out of reach");
+      return;
+    }
+    if(wheelStale(r,now)){
+      suspended="link";warning=false;steer();
+      return;
+    }
     if(!q){
       release();notice("Wheel out of reach");
-    }else st.targetLane=q.lane??st.lane;
+      return;
+    }
+    lastSample=r.received;
+    suspended=q.lane==null?"line":"";
+    steer(q.lane??undefined);
+    // Hysteresis prevents repeated vibration near the warning threshold.
+    const opening=!suspended&&q.pace>(warning?.1:.3)&&q.projected>=(warning?9.5:12);
+    if(opening&&!warning)notice("Gap opening");
+    warning=opening;
   }
-  function refresh(){
-    const choices=lines(performance.now());
-    if(held&&!choices.some(q=>q.id===held))aim(null);
+  function refresh(now=performance.now()){
+    const riders=getRiders(now),choices=lines(riders,now);
+    if(held)aim(now,riders.find(r=>r.id===held),choices.find(q=>q.id===held));
     // Retain the chosen rider and avoid replacing options as gaps fluctuate.
-    const key=choices.map(q=>q.id).sort().join(",");
+    const waiting=suspended==="link";
+    const key=waiting?"paused":"live:"+choices.map(q=>q.id).sort().join(",");
     if(roster!==key){
       roster=key;
       const id=held||select.value;
-      select.replaceChildren(...choices.map(q=>h("option",{value:q.id},q.label)));
-      if(choices.some(q=>q.id===id))select.value=id;
+      if(waiting)select.replaceChildren(h("option",{value:""},"Wheel paused"));
+      else select.replaceChildren(h("option",{value:""},"Auto · Best draft"),
+        ...choices.map(q=>h("option",{value:q.id},q.label)));
+      select.value=!waiting&&choices.some(q=>q.id===id)?id:"";
     }
-    el.hidden=!choices.length;
+    el.hidden=!held&&!choices.length;
     select.disabled=!!held;
     toggle.textContent=held?"Release wheel":"Hold a wheel";
     toggle.setAttribute("aria-pressed",String(!!held));
-    const q=choices.find(r=>r.id===select.value);
-    if(!q)return;
+    if(held&&!waiting)select.value=held;
+    const q=chooseWheel(choices,select.value);
+    toggle.disabled=!held&&!q;
+    hint.className=warning?"aw-warning":"";
+    if(waiting){hint.textContent="Reconnecting · Steering paused";return;}
+    if(!q){hint.textContent="No clear draft · Choose a rider to wait";return;}
     const gap=metric?round(q.gap)+" m":Math.round(q.gap/.3048)+" ft";
-    hint.textContent=gap+" ahead · "+(held?q.lane==null?"Waiting for a clear line":"Steer or brake to release":"Your power sets the pace");
+    const who=select.value?"":q.label+" · ";
+    hint.textContent=who+gap+" ahead · "+(warning?"Gap opening":q.lane==null?"Waiting for a clear line":
+      held?"Steer or brake to release":"Your power sets the pace");
   }
   return {el,refresh,release,get active(){return !!held;},
-    step(now){if(held)aim(lines(now).find(q=>q.id===held));}};
+    get warning(){return warning;},get suspended(){return !!suspended;},
+    step(now){if(held)refresh(now);}};
 }
 
 // A pin is a public road number, negative for a café and positive for
@@ -420,7 +698,7 @@ export function packScreen(st,mode,others=[],eventKind){
   }
   return pack;
 }
-export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eventKind,climbInfo}){
+export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eventKind,climbInfo,wheelGap}){
   const p=at(st),ahead=[],probe={...st};
   for(let i=0;i<=40;i++){
     const q=i?at(travel(probe,25)):p,dx=q.x-p.x,dz=q.z-p.z;
@@ -447,6 +725,7 @@ export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eve
     ...(Number.isInteger(st.virtualGear)&&st.virtualGear>=1&&st.virtualGear<=12?{gear:st.virtualGear}:{}),
     ...(cue?{cue}:{}),pwr:sim?watts:values.pwr,hr:values.hr,cad:values.cad,speed:round(st.speed),
     ...(st.draftWatts>0&&st.draftWatts<=32767?{draftWatts:st.draftWatts}:{}),
+    ...(social&&wheelGap?{wheelGap:true}:{}),
     grade:round(p.grade*100),seconds:Math.floor(st.seconds),metres:Math.round(st.metres),
     climb:Math.round(st.ascent),remaining:Math.round(left(st)),ahead};
 }
@@ -709,6 +988,22 @@ export function turnAlerts(){
   };
 }
 
+// Ignore delayed packets. A continuous warning only buzzes once, even if
+// the display reconnects, and small oscillations cannot keep buzzing.
+export function wheelAlerts(){
+  let session,open=false,next=0;
+  return (id,st,age,now)=>{
+    if(age>=2500||!Number.isFinite(age))return;
+    if(session!==id){session=id;open=false;next=0;}
+    const gap=st.social===true&&st.wheelGap===true;
+    if(open===gap)return;
+    open=gap;
+    if(!gap||now<next)return;
+    next=now+15000;
+    return [140,80,140];
+  };
+}
+
 // Data choices are the only state saved on the phone. Keep owner, routes,
 // messages, readings and the live session out of the preference.
 const defaultTiles=["Power","Speed","Grade","Cadence / distance","Heart / ascent","Time"];
@@ -717,7 +1012,8 @@ function phonePreferences(){
   const key="astra:companion-display";
   let prefs;
   try{prefs=JSON.parse(localStorage.getItem(key));}catch{}
-  const settings={buzz:prefs?.buzz===true,slots:defaultTiles.map((v,i)=>tileTypes.includes(prefs?.slots?.[i])?prefs.slots[i]:v)};
+  const settings={buzz:prefs?.buzz===true,wheelBuzz:prefs?.wheelBuzz===true,
+    slots:defaultTiles.map((v,i)=>tileTypes.includes(prefs?.slots?.[i])?prefs.slots[i]:v)};
   return {settings,save(){try{localStorage.setItem(key,JSON.stringify(settings));}catch{}}};
 }
 const asGrade=n=>(n>0?"+":"")+n.toFixed(1)+"%";
@@ -798,7 +1094,7 @@ export function openCompanion(owner,current,metric=true){
   const status=h("span.ac-connection",{role:"status"},"Connecting"),close=key([icon("x",24),"Close"],()=>dialog.close());
   close.className="ac-close";
   const title=h("b",{tabindex:-1,autofocus:true},icon("mountain",27),"Astra Companion"),tabs=h("div.ac-tabs",{hidden:true,role:"group","aria-label":"Companion screens"});
-  const {settings,save}=phonePreferences(),alertPattern=turnAlerts();
+  const {settings,save}=phonePreferences(),alertPattern=turnAlerts(),gapPattern=wheelAlerts();
   for(const [name,symbol] of Object.entries({Ride:"ride",Climb:"mountain",Group:"team",Customise:"sliders"})){
     const btn=key([icon(symbol,name==="Customise"?20:17),name!=="Customise"&&name],()=>select(name));
     btn.setAttribute("aria-label",name);
@@ -834,13 +1130,18 @@ export function openCompanion(owner,current,metric=true){
   const buzz=h("input",{type:"checkbox",checked:settings.buzz,onchange:()=>{
     settings.buzz=buzz.checked;save();vibrate(settings.buzz?70:0);
   }});
+  const wheelBuzz=h("input",{type:"checkbox",checked:settings.wheelBuzz,onchange:()=>{
+    settings.wheelBuzz=wheelBuzz.checked;save();vibrate(settings.wheelBuzz?[140,80,140]:0);
+  }});
   const settingsPanel=h("div.ac-custom",{},h("div.ac-score",{},h("b",{},icon("gallery",18),"Ride display"),
     key([icon("loop",16),"Reset fields"],()=>{
       settings.slots=defaultTiles.slice();fields.forEach((f,i)=>f.lastChild.value=settings.slots[i]);save();
     })),h("div.ac-fields",{},fields),
-    typeof navigator.vibrate==="function"?h("label.ac-haptic",{},buzz,"Vibrate before turns"):null);
+    typeof navigator.vibrate==="function"?[
+      h("label.ac-haptic",{},buzz,"Vibrate before turns"),
+      h("label.ac-haptic",{},wheelBuzz,"Vibrate when a gap opens")]:null);
   const feedback=h("p.ac-feedback",{role:"status"}),actions=h("div.ac-actions.ac-control",{},key([icon("today",20),"Lap"],()=>command("lap")),key("Pause ride",()=>command("pause")));
-  const symbols={wave:"wave",wait:"fall",nice:"sparkle",regroup:"team"};
+  const symbols={wave:"wave",wait:"fall",nice:"sparkle",regroup:"team",left:"back",right:"chev",hazard:"info",slow:"level"};
   const wave=h("div.ac-actions.ac-wave",{role:"group","aria-label":"Send to group"},Object.entries(reactions).map(([kind,label])=>key([icon(symbols[kind],18),label],()=>command(kind))));
   const workout=intervalPanel(),draft=draftReadout();
   const slopes=climbScreen(distance,gain,metric),group=groupScreen(distance,unit,metre);
@@ -1006,11 +1307,16 @@ export function openCompanion(owner,current,metric=true){
         data=r.data;id=r.id;last=Date.now()-age;
         clearTimeout(expiry);expiry=setTimeout(()=>offline("Reconnecting"),5000-age);
         if(!status.classList.contains("online")){
-          guidance.append(status);status.textContent="Live";status.classList.add("online");
+          guidance.append(status);status.classList.add("online");
         }
+        const gap=data.social&&data.wheelGap&&age<2500;
+        const label=gap?"Gap opening":"Live";
+        if(status.textContent!==label)status.textContent=label;
+        status.classList.toggle("ac-gap",!!gap);
         waiting.hidden=title.hidden=true;tabs.hidden=panel.hidden=false;paint();
-        const pattern=alertPattern(id,data);
+        const pattern=alertPattern(id,data),alert=gapPattern(id,data,age,performance.now());
         if(pattern&&settings.buzz)vibrate(pattern);
+        else if(alert&&settings.wheelBuzz)vibrate(alert);
       }
     }catch{if(!stopped&&reading===token)offline("Reconnecting");}
     finally{

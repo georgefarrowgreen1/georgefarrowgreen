@@ -4,7 +4,8 @@
 // address). Its files only use relative addresses, so they work the same at either.
 //
 // It asks almost nothing of anywhere else: your rides are read and drawn on the phone, and kept with your account here
-// (functions/api/fitness); the one exception, the map under a route (OpenFreeMap's tiles, fitness/map.js).
+// (functions/api/fitness). Maps use OpenFreeMap's tiles. Astra uses the same socket at Fitness and inside the hub,
+// with its path explicit for browsers where 'self' does not cover WebSockets.
 
 import { notFound } from "./_app.js";
 import { versionResponse } from "./_version.js";
@@ -18,7 +19,7 @@ export const FITNESS_HOST = "fitness.inflite.ai";
 export const isFitness = (url, env) => (env.FITNESS_HOST || FITNESS_HOST).split(",").includes(url.hostname) || oldApp(url.hostname, env) === "fitness";
 
 export const FIT_SECURITY = {
-  "Content-Security-Policy": "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com https://tiles.openfreemap.org; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
+  "Content-Security-Policy": "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://fitness.inflite.ai/api/fitness/ride-stream https://cloudflareinsights.com https://tiles.openfreemap.org; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
   "Permissions-Policy": "geolocation=(self), microphone=(self), camera=()",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "X-Frame-Options": "DENY",

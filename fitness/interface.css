@@ -720,6 +720,7 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
 .ac-screen .ac-connection {width:fit-content;font:650 13px/1.2 var(--font);padding:7px 12px;gap:7px;border-radius:999px;color:var(--ac-amber)}
 .ac-screen .ac-connection::before {content:"";width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}
 .ac-screen .online {color:var(--ac-mint);grid-area:1/2}
+.ac-screen .online.ac-gap {color:var(--ac-amber);font-size:12px}
 .ac-screen .ac-wait {display:flex;flex-direction:column;flex:1;gap:20px;align-items:center;padding:0 4px 8px}
 .ac-screen .ac-handshake {
   position:relative;margin:auto 0 clamp(10px,3.4dvh,38px);flex:none;display:grid;place-items:center;width:102px;aspect-ratio:1;
@@ -878,9 +879,9 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
 .ac-screen .ac-wheels span {font-size:13px}
 .ac-screen .ac-wheels p {text-align:center;color:var(--ac-soft);margin:4px}
 .ac-screen .ac-actions button {flex:1;min-height:50px;padding:6px 4px;font-size:15px}
-.ac-screen .ac-wave {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
-.ac-screen .ac-wave button {font-size:14px}
-.ac-screen .ac-wave button svg {color:var(--ac-mint)}
+.ac-screen .ac-wave {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.ac-screen .ac-wave button {font-size:13px;flex-direction:column;line-height:1.1;gap:3px;border-radius:20px;text-wrap:balance}
+.ac-screen .ac-wave button svg {color:var(--ac-mint);flex-shrink:0}
 .ac-screen .ac-wave button:nth-child(2) svg {color:var(--ac-blue)}
 .ac-screen .ac-wave button:nth-child(3) svg {color:var(--ac-amber)}
 .ac-screen .ac-wave button:last-child svg {color:var(--ac-pink)}
@@ -976,13 +977,17 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
   .ac-screen .ac-fields {grid-template-columns:repeat(3,minmax(0,1fr))}
   .ac-screen .ac-fields label {font-size:11px}
   .ac-screen .ac-fields select {padding-inline:2px}
-  .ac-screen .ac-wave {grid-template-columns:repeat(4,minmax(0,1fr))}
-  .ac-screen .ac-wave button {font-size:12px;min-height:44px}
+  .ac-screen .ac-wave button {font-size:12px;min-height:44px;padding-inline:1px}
   .ac-screen .ac-wave button svg {display:none}
   .ac-screen .ac-wheels>div {min-height:23px}
   .ac-screen section:not([data-page=Ride]) .ac-step {display:none}
   .ac-screen .ac-step {padding:7px;font-size:12px;gap:4px}
   .ac-screen .ac-data:has(.ac-step:not([hidden])) .ac-profile {display:none}
+  .ac-screen .ac-custom {grid-template-columns:repeat(2,minmax(0,1fr));padding-block:6px}
+  .ac-screen .ac-custom :is(.ac-fields,.ac-score) {grid-column:1/-1}
+  .ac-screen .ac-custom .ac-haptic {gap:6px;font-size:13px}
+  .ac-screen .ac-haptic input {flex:none}
+  .ac-screen .ac-fields {gap:5px}
 }
 @media(min-width:540px) and (orientation:landscape) and (max-height:360px) {
   .ac-screen .ac-turns button.ac-road {padding-inline:5px;font-size:12px}
@@ -990,10 +995,14 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
   .ac-screen .ac-metrics small {font-size:11px;gap:2px}
   .ac-screen .ac-control button {font-size:14px}
   .ac-screen .ac-wave {gap:3px}
-  .ac-screen .ac-group {padding-block:6px;gap:3px}
+  .ac-screen .ac-group {padding-block:4px;gap:2px}
+  .ac-screen .ac-wheels>div {min-height:19px}
+  .ac-screen .ac-wheels b {font-size:14px}
   .ac-screen .ac-setup {padding:12px;gap:8px}
   .ac-screen .ac-setup strong {font-size:24px}
   .ac-screen .ac-setup p {font-size:14px}
+}
+@media(min-width:540px) and (orientation:landscape) and (max-height:410px) {
   .ac-screen section[data-page=Customise] {grid-template-columns:1fr 24%}
   .ac-screen [data-page=Customise] .ac-directions {display:none}
   .ac-screen [data-page=Customise] .ac-data {display:contents}

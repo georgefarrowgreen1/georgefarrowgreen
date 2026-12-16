@@ -3,7 +3,7 @@
 {
   "$schema": ".tools/tests/node_modules/wrangler/config-schema.json",
   "name": "inflite-apps",
-  "main": ".tools/workers/dist/index.js",
+  "main": ".tools/workers/site.js",
   "compatibility_date": "2026-06-17",
   // Static assets follow the middleware; HTML, 404.html, _headers and _redirects are handled by Workers.
   "assets": {
@@ -16,7 +16,8 @@
   "kv_namespaces": [{ "binding": "BIO_KV", "id": "10ec6d961a224b3a8b68a7c993ca0caf" }],
   "r2_buckets": [{ "binding": "BIO_R2", "bucket_name": "bio-media" }, { "binding": "FILES_R2", "bucket_name": "inflite-private-files" }],
   "d1_databases": [{ "binding": "DB", "database_name": "bio-db", "database_id": "de4ad515-52c6-4cb3-9f8f-008384ef813a" }],
-  "durable_objects": { "bindings": [{ "name": "TYPING", "class_name": "Typing", "script_name": "georgefarrowgreen-live" }] },
+  "migrations": [{ "tag": "astra-v1", "new_sqlite_classes": ["AstraRelay"] }],
+  "durable_objects": { "bindings": [{ "name": "ASTRA_RELAY", "class_name": "AstraRelay" }, { "name": "TYPING", "class_name": "Typing", "script_name": "georgefarrowgreen-live" }] },
   // (direct links to InFlite's other Workers, Mail's and Today's, for this one's own requests to them: functions/_sites.js
   // siteFetch; and the home page's, gfg, for status.inflite.ai's check of it from inside: functions/_status.js)
   "services": [{ "binding": "ROUTING_APP", "service": "inflite-routing", "entrypoint": "RoutingService" }, { "binding": "MAIL_APP", "service": "inflite-email" }, { "binding": "TODAY_APP", "service": "inflite" }, { "binding": "GFG_APP", "service": "gfg" }],

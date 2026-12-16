@@ -44,7 +44,7 @@ VARS=(); for b in "${BINDS[@]}"; do VARS+=(--var "${b%%=*}:${b#*=}"); done
 # need each one's own host; .tools/workers/dist is the build's own, not kept)
 node -e '
   const fs = require("fs"), c = JSON.parse(fs.readFileSync("wrangler.worker.jsonc", "utf8").replace(/^\s*\/\/.*$/gm, ""));
-  delete c.routes; delete c.$schema; c.main = "index.js"; c.assets.directory = "../../..";
+  delete c.routes; delete c.$schema; c.main = "../site.js"; c.assets.directory = "../../..";
   fs.writeFileSync(".tools/workers/dist/wrangler.test.json", JSON.stringify(c, null, 1));' || { echo "the Worker's test config wasn't made" >&2; exit 1; }
 nohup "$HERE/node_modules/.bin/wrangler" dev -c .tools/workers/dist/wrangler.test.json --port 8788 --inspector-port 9233 --show-interactive-dev-session=false --persist-to "$S/wrstate" \
   "${VARS[@]}" < /dev/null >> "$S/wrangler.log" 2>&1 &

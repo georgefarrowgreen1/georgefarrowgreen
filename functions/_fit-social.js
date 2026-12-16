@@ -1,6 +1,7 @@
 // Fitness + is opt-in. Only the account and its owner see source activity IDs.
 // The public projection never includes a file, coordinates, heart rate, power or start time.
 import {visibleStyle} from "../fitness/astra-identity.js";
+import {validPosition,leaseRelay} from "./_astra-stream.js";
 import {companion} from "./_astra-companion.js";
 import {championship,championshipTable,formats,reviews,plans,venueOf,eligibleCourse,eventLength,raceCalls} from "../fitness/astra-race-rules.js";
 import { HttpError, hex, sha256 } from "./_pigeon.js";
@@ -959,7 +960,9 @@ function validRegroup(point,course,dir){
 export async function rideWorld(env, me, b) {
   const D=await database(env), now=Date.now(), cutoff=now-12000;
   if (b?.op==="leave") {
-    await D.prepare("DELETE FROM fs_world WHERE rider=? AND session=?").bind(me,key(b.session)).run();
+    const removed=await D.prepare("DELETE FROM fs_world WHERE rider=? AND session=?").bind(me,key(b.session)).run();
+    if(removed.meta.changes&&b.relay&&(!b.course||/^[0-9a-f]{32}$/.test(b.course))&&(!b.room||/^[0-9a-f]{32}$/.test(b.room)))
+      await leaseRelay(env,b.course||"",b.room,{leave:b.session,now});
     return {};
   }
   const join=b?.op==="join", pulse=b?.op==="move";
@@ -978,10 +981,7 @@ export async function rideWorld(env, me, b) {
   let session;
   if (join || pulse) {
     const {edge,s,dir,speed,pick}=b;
-    if (!Number.isInteger(edge) || (course?edge!==24:edge<0||edge===24||edge>31) || !Number.isFinite(s) || s<0 || s>(course?550000:61000) ||
-        !Number.isFinite(speed) || speed<0 || speed>35 || ![-1,1].includes(dir) || ![0,1,2,3].includes(pick) ||
-        pick===3&&(course||(edge+dir)%8===0))
-      fail(400,"Check the virtual position.");
+    if (!validPosition(b,course)) fail(400,"Check the virtual position.");
     // Only an explicit join can create a session. A late pulse cannot undo leave.
     session=join?uid():key(b.session);
     queries.push(join ?
@@ -1020,7 +1020,8 @@ export async function rideWorld(env, me, b) {
     // broadcast, even if the same account has already started another ride.
     queries.push(D.prepare("INSERT OR REPLACE INTO fs_world_view (rider,course,kit,lane,metres,seconds,scene) SELECT rider,?,?,?,?,?,? FROM fs_world WHERE rider=? AND session=? AND updated=? AND changes()=1")
       .bind(course,b.kit?JSON.stringify(b.kit):null,b.lane??null,metres??null,seconds??null,appearance,me,session,now));
-    if(["wave","wait","nice","regroup"].includes(b.gesture)||race&&typeof b.gesture==="string"&&Object.hasOwn(raceCalls,b.gesture)){
+    if(["wave","wait","nice","regroup","left","right","hazard","slow"].includes(b.gesture)||
+      race&&typeof b.gesture==="string"&&Object.hasOwn(raceCalls,b.gesture)){
       queries.push(D.prepare("INSERT OR REPLACE INTO fs_astra_wave SELECT rider,?,? FROM fs_world WHERE rider=? AND session=? AND updated=?")
         .bind(b.gesture,now,me,session,now));
     }
@@ -1054,7 +1055,16 @@ export async function rideWorld(env, me, b) {
       ...(style?{style}:{}),...(gesture?{gesture,sent}:{}),...(kit?{outfit:JSON.parse(kit)}:{}),...(lane!=null?{lane}:{}),
       ...(standing!=null?{standing}:{}),...(light?{scene:{light,weather}}:{}),...(metres!=null?{broadcast:{metres,seconds}}:{})};
   });
-  return {session,now,riders};
+  // Only the filtered, current list is a grant. Clients cannot add a peer,
+  // renew a session or change a race result over the socket.
+  const resultPacket={session,now,riders};
+  if(session && (b.relay===1||b.relay===2) && (riders.length||b.relay===2)){
+    const token=await leaseRelay(env,course,race?.id,{
+      id:member.id,session,now,course,peers:riders.map(r=>r.id),ticket:b.relay===1
+    });
+    if(token)resultPacket.relay=token;
+  }
+  return resultPacket;
 }
 
 // Public, virtual courses only. Personal tracks and coordinates never enter
