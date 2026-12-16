@@ -28,7 +28,7 @@ import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js
 
 export const CONTRACT = 1;
 export const BUILD = "7.0.0";
-export const NEWS = "Set up your Astra ride in four tabs, follow turns on Companion and replay your fastest section.";
+export const NEWS = "Explore real roads in Astra Earth, ride with your digital twin and get turn alerts on Companion.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
