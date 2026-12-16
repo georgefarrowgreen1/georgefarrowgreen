@@ -95,7 +95,7 @@ async function open(id,hub,width,theme,astra=false,acts=[]){
   const click=name=>dialog.getByRole("button",{name,exact:true}).click();
   const choose=(name,value)=>dialog.getByRole("combobox",{name,exact:true}).selectOption(value);
   await p.locator(hub?".fx-main-nav button":".tabbar button.tab:not(.side-only)").nth(2).click();
-  if(astra)await p.getByRole("button",{name:"Open Astra"}).click();
+  if(astra)await p.getByRole("button",{name:"Open Astra",exact:true}).click();
   else {
   await p.locator(".rr-launch").click().catch(async e=>{console.log(hub,(await p.locator("body").innerText()).slice(-360));throw e});
   await click("Indoor");
@@ -1102,7 +1102,8 @@ try{
     assert.equal(download.suggestedFilename(),"Astra-ride.png");
     await a.click("Save ride");await a.dialog.waitFor({state:"hidden"});
     await a.p.locator("dialog#sheet[open]").waitFor();await a.p.keyboard.press("Escape");
-    await a.p.getByRole("button",{name:"Open Astra"}).click();
+    await a.p.getByRole("button",{name:"Open Astra ride",exact:true}).waitFor();
+    await a.p.getByRole("button",{name:"Open Astra",exact:true}).click();
     await a.click("Garage");
     assert.equal(await a.dialog.getByRole("combobox",{name:"Jersey",exact:true}).inputValue(),"3");
     assert.equal(await a.dialog.getByLabel("Wheels").inputValue(),"2");
