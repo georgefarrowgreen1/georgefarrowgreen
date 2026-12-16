@@ -532,8 +532,10 @@ function bicycle(m) {
 function athlete(m,angle,stand){
   m.pose=true;
   const sway=sin(angle)*(.018-.058*stand);
-  const bob=.006*cos(angle*2)+stand*(.052+.013*cos(angle*2));
-  const reach=stand*.099;
+  // Raise the pelvis above the saddle nose, forward over the cranks.
+  // The heel lifts on the downstroke to leave some bend in the knee.
+  const bob=.006*cos(angle*2)+stand*(.084+.009*cos(angle*2));
+  const reach=stand*.142;
   const shorts=[.065,.076,.117],piping=[.142,.155,.192];
   // Cross sections follow the spine, tapering at the waist and neck.
   function body(v,r,t) {
@@ -598,7 +600,7 @@ function athlete(m,angle,stand){
     const hip=[sway+d*.089,1.011+bob,-.164+reach];
     const pedal=[d*.103,.277-.172*d*sin(angle),.172*d*cos(angle)];
     const down=d*sin(angle);
-    const ankle=add(pedal,[0,.08-.008*down+.027*stand*max(0,down),-.078]);
+    const ankle=add(pedal,[0,.08-.008*down+.04*stand*max(0,down),-.078]);
     // Two equal-length links from hip to ankle, bent in the sagittal plane.
     const [,dy,dz]=sub(ankle,hip),l=hypot(dy,dz);
     const out=sqrt(max(0,.444**2-.25*l*l))/l;
@@ -874,7 +876,7 @@ function renderer(canvas,atlasBytes){
     gl.uniform1f(controls.shifting,r.pose.shift||0);
     gl.uniform1f(controls.flutter,Math.min(1,r.speed/12));
     gl.uniform3f(controls.action,stand,look,.005*sin(time*3.92+kit));
-    gl.uniform1f(controls.tuck,tuck-.055*r.pose.tuck);
+    gl.uniform1f(controls.tuck,(tuck-.055*r.pose.tuck)*(1-stand));
     gl.uniform1i(controls.actor,1);
     draw(bike);
     gl.uniform1i(controls.actor,2);

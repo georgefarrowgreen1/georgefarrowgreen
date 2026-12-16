@@ -386,6 +386,42 @@ export function airflow(st,p,weather={},peers=[],elapsed=0){
   }
   return {head,side,draft:Math.min(.46,wake)};
 }
+// A sprint latches briefly between meter samples. On a sustained climb the
+// last eighth of each 56–84 s cycle is a standing effort. Stagger the virtual
+// bunch by crank phase so they don't all get out of the saddle together.
+// Keep these fields scalar: the between-tick preview is a shallow copy.
+function posture(st,dt,grade,driving,watts){
+  if(!dt)return;
+  const sprint=driving&&watts>1000;
+  if(!sprint&&driving&&st.sprintHold>0){
+    const held=Math.min(dt,st.sprintHold);
+    st.sprintHold-=held;
+    st.stand=shiftWeight(st.stand,true,held);
+    dt-=held;
+    if(!dt)return;
+  }
+  st.sprintHold=sprint?1.25:0;
+  if(!driving||sprint||grade<.02)st.climbCycle=null;
+  else if(grade>=.03||st.climbCycle!=null){
+    const cycle=84-28*smooth((grade-.03)/.07);
+    const start=st.climbCycle??.3*Math.abs(Math.sin(st.angle||0));
+    const end=start+dt/cycle;
+    st.climbCycle=end%1;
+    // Split the frame on the precise lift or sit time, even on slow displays.
+    if((start<.875&&end>=.875)||end>=1){
+      const wasUp=start>=.875;
+      const before=(wasUp?1-start:.875-start)*cycle;
+      st.stand=shiftWeight(st.stand,wasUp,before);
+      dt=Math.max(0,dt-before);
+    }
+  }
+  const up=st.sprintHold>0||st.climbCycle>=.875;
+  st.stand=shiftWeight(st.stand,up,dt);
+}
+function shiftWeight(stand,up,dt){
+  return mix(stand||0,up?1:0,-Math.expm1(-(up?5:3.6)*dt));
+}
+
 // Crank power takes precedence. Wheel-only input is converted to an equivalent
 // flat-road effort, so coasting and grade still work. None of the estimates
 // become sensor samples. SI units, with altitude in metres above sea level.
@@ -413,7 +449,10 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
       airflow(st,p,conditions,peers,elapsed);
     const rel=v+head;
     const yaw=side*side/Math.max(1,rel*rel+side*side);
-    const drag=.5*air*cda*(1+yaw*(.12+.035*(rider.wheel||0)))*rel*Math.hypot(rel,side)*(1-draft);
+    // Estimate 10% more frontal drag at full extension, without changing
+    // the measured crank power or the rider's saved CdA.
+    const area=cda*(1+.1*(st.stand||0));
+    const drag=.5*air*area*(1+yaw*(.12+.035*(rider.wheel||0)))*rel*Math.hypot(rel,side)*(1-draft);
     const surface=roadSurface(st);
     const loose=surface==="Gravel";
     const rolling=(loose?(rider.gravel?.007:.011):surface==="Timber"?.006:.0045)*(rider.roll||1)*(1+.08*wet);
@@ -428,6 +467,8 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
       st.reserve=clamp(w+(watts>rider.cp?(rider.cp-watts)*h:
         (capacity-w)*(1-Math.exp(-h*(1-watts/rider.cp)/280))),0,capacity);
     }
+    // High wheel speed alone (for example on a descent) isn't a sprint.
+    posture(st,h,p.grade,watts>0&&values.cad!==0&&!st.brake,measured==null?watts:values.pwr);
     st.draft=draft;st.headwind=head;st.crosswind=side;
     const grip=(loose?.78:1)*(1-wet*(surface==="Timber"?.42:.23));
     // Positive signed curvature turns towards a positive lane offset.
@@ -449,8 +490,13 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
 
 // Visual motion is evaluated at display refresh, independently of the
 // recorder's half-second samples. No animation state enters the saved ride.
-export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts=0) {
+export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts,stance) {
   const target=rpm??(pedalling && speed>.25?clamp(44+speed*4.7,51,102):0);
+  // Ease corrections from the half-second recorder tick over several
+  // display frames. Friends and replays only need a seated/standing bit.
+  if(typeof stance==="number")pose.stand=mix(pose.stand,stance,-Math.expm1(-dt*10));
+  else if(typeof stance==="boolean")pose.stand=shiftWeight(pose.stand,stance&&target>0,dt);
+  else posture(pose,dt,grade,pedalling&&target>0&&watts!==0,watts);
   const initial=pose.rpm,decay=7,coast=12;
   pose.rpm=mix(initial,target,-Math.expm1(-dt*decay));
   // Visual gear estimate from wheel rollout per revolution. Hysteresis
@@ -480,9 +526,7 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts=0) {
   }
   pose.angle=wrap(pose.angle,TAU);
   pose.spin=wrap(pose.spin+speed*dt/.342,TAU);
-  const effort=Math.max(smooth((grade-.046)/.052),smooth((watts-360)/260))*smooth((pose.rpm-15)/32);
-  pose.stand=mix(pose.stand,effort,1-Math.exp(-dt*2.3));
-  pose.tuck=mix(pose.tuck,smooth((speed-9)/6)*smooth(-grade/.046),1-Math.exp(-dt*2));
+  pose.tuck=mix(pose.tuck,smooth((speed-9)/6)*smooth(-grade/.046)*(1-pose.stand),1-Math.exp(-dt*2));
   return pose;
 }
 
@@ -490,7 +534,7 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts=0) {
 // path only, leaving the lane used by drafting and the replay file intact.
 export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
   const {grade,bend}=at(r),{speed,lane=1.41,dir}=r;
-  pedalStroke(pose,dt,speed,grade,rpm,pedalling,watts);
+  pedalStroke(pose,dt,speed,grade,rpm,pedalling,watts,r.stand??r.standing);
   const lean=Math.atan(bend*speed*speed/9.81),k=16;
   if(pose.lineTarget==null||pose.dir!==dir||r.opacity===0||dt>=.25||Math.abs(lane-pose.lineTarget)>1.25){
     pose.dir=dir;

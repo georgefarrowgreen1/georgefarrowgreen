@@ -38,7 +38,10 @@ try{
           if(params.action==="read"&&params.uuid===0x2ad8)return [30,0,232,3,1,0];
           if(params.action==="notify"&&params.uuid===0x2ada)window.machineStatus=bytes=>notify(0x2ada,bytes);
           if(params.action==="notify"&&params.uuid===0x2ad2)
-            window.bikeTimer=setInterval(()=>notify(0x2ad2,[68,0,16,14,180,0,215,0]),300);
+            window.bikeTimer=setInterval(()=>{
+              const watts=window.trainerPower??215;
+              notify(0x2ad2,[68,0,16,14,180,0,watts&255,watts>>8]);
+            },300);
           if(params.action==="write"&&params.uuid===0x2ad9){
             window.observed.trainerWrites.push(params.bytes);
             notify(0x2ad9,[128,params.bytes[0],1]);
@@ -183,7 +186,13 @@ try{
   }
   await p.waitForFunction(()=>window.observed.companion==="open"||window.observed.companion==="update");
   await p.waitForFunction(()=>window.observed.trainerWrites.some(b=>b[0]===5));
-  await p.waitForTimeout(2300);
+  // A high measured effort can exceed the controllable target range.
+  await p.evaluate(()=>window.trainerPower=2000);
+  await p.waitForFunction(()=>window.observed.mirror.Power==="2000 W");
+  assert.equal(await p.locator(".al-power b").innerText(),"2000");
+  await p.evaluate(()=>window.trainerPower=215);
+  await p.waitForFunction(()=>window.observed.mirror.Power==="215 W");
+  await p.waitForTimeout(2100);
   const sent=await p.evaluate(()=>{
     const n=window.observed.trainerWrites.length;
     window.machineStatus([2,2]);
@@ -196,6 +205,8 @@ try{
   assert(await control.evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight));
   await trainer.getByText("Disconnect").waitFor();
   await p.waitForFunction(()=>JSON.parse(window.observed.store["ride-in-progress"]||"null")?.ride?.s.t.length>1);
+  const poses=await p.evaluate(()=>JSON.parse(window.observed.store["ride-in-progress"]).ride.replay.map(row=>row[9]));
+  assert(poses.includes(true)&&poses.at(-1)===false);
   await shot("trainer-pause");
   await button("Resume").click();
   await p.locator(".al-load").waitFor({state:"hidden"});

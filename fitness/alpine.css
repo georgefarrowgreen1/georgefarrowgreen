@@ -74,6 +74,10 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 .al-actions .al-buttons { right:var(--right); }
 .al-tune>div { display:flex;align-items:center;gap:3px; }
 .al-tune span { font-weight:650;font-size:12px; }
+.al-tune .al-sim { display:flex;align-items:center;gap:3px;color:#c0ebe6;font-weight:700;font-size:13px;padding-right:4px; }
+.rr .al-sim input.al-sim-watts { appearance:textfield;box-sizing:border-box;width:5.6ch;min-width:0;min-height:40px;padding:0 3px;border:1px solid #ffffff40;border-radius:12px;background:#06121b99;color:white;font-size:16px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums; }
+.al-sim-watts::-webkit-inner-spin-button,.al-sim-watts::-webkit-outer-spin-button { appearance:none; margin:0; }
+.al-sim-watts:focus-visible { outline:2px solid #75f2db;outline-offset:1px; }
 .rr .al-actions button { background:transparent;border-radius:25px;font-size:14px;min-width:44px;min-height:44px;padding:8px 13px; }
 .rr .al-actions button:hover { background:#ffffff1c; }
 .rr .al-tune div button { background:#ffffff1c;font-size:22px;padding:0; }
@@ -116,6 +120,11 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
   .al-tip { bottom:calc(var(--base) + 207px);font-size:12px; }
   .al-turn:not([hidden])~.al-tip { bottom:calc(var(--base) + 270px); }
   .al-turn>div { white-space:normal; }
+}
+@media (max-width:350px) {
+  .al-tune:has(.al-sim)>div { gap:1px; }
+  .al-tune .al-sim { gap:1px;padding-right:0; }
+  .al-tune:has(.al-sim) span { font-size:11px; }
 }
 @media (max-height:650px) {
   .al-crowd div:nth-child(n+8) { display:none; }

@@ -76,7 +76,7 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room}
     try{
       const packet=await send(st?session?"move":"join":watch?"watch":"list",st?
         {edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,session,course,
-          kit:st.outfit,lane:st.lane,gesture,
+          kit:st.outfit,lane:st.lane,standing:st.stand>=.5,gesture,
           broadcast:st.broadcast||undefined,scene:st.broadcast?st.scene:undefined}:{course});
       if(closed || !active()){leave(packet.session);return close();}
       if(gesture&&st.gesture===gesture)delete st.gesture;
@@ -667,12 +667,15 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   function sample(force=false){
     const run=state.attempt;
     const photo=mode==="race"&&!state.tt&&run?.valid&&run.length-state.metres<400&&(!run.finish||state.seconds-run.finish<6);
-    if(!force&&replay.length&&state.seconds-replay.at(-1)[0]<(photo?.4:2))return;
+    const standing=state.stand>=.5,previous=replay.at(-1);
+    // Sample a change of stance even if a short sprint falls between two
+    // regular replay points. Old replays have no stance column.
+    if(!force&&previous&&previous[9]===standing&&state.seconds-previous[0]<(photo?.4:2))return;
     // Keep near-line video samples bounded even if someone stops on the line.
     if(photo&&!run.finish&&replay.length>=64)replay[replay.length-64][8]=null;
     const shot=photo?peers.filter(r=>Math.abs(r.metres-state.metres)<120)
-      .map(r=>[r.id,r.edge,r.s,r.dir,r.lane,r.speed,r.metres,r.kit,r.label]):null;
-    replay.push([state.seconds,state.edge,state.s,state.dir,state.speed,state.metres,state.lane,state.pick,shot]);
+      .map(r=>[r.id,r.edge,r.s,r.dir,r.lane,r.speed,r.metres,r.kit,r.label,r.stand>=.5]):null;
+    replay.push([state.seconds,state.edge,state.s,state.dir,state.speed,state.metres,state.lane,state.pick,shot,standing]);
   }
   function review(ride){
     replay=ride.replay||[];
@@ -802,14 +805,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const [t,edge,s,dir,speed,distance,lane,pick]=a;
       const portion=clamp((cursor-t)/Math.max(.001,b[0]-t));
       const ds=(b[5]-distance)*portion;
-      const rivals=(a[8]||[]).map(([id,edge,s,dir,lane,speed,metres,kit,label])=>{
+      const rivals=(a[8]||[]).map(([id,edge,s,dir,lane,speed,metres,kit,label,standing])=>{
         const next=b[8]?.find(r=>r[0]===id);
         const delta=next?(next[6]-metres)*portion:0;
-        return travel({id,edge,s,dir,kit,label,name:state.name,speed,lane:lane+((next?.[4]??lane)-lane)*portion,
+        return travel({id,edge,s,dir,kit,label,standing,name:state.name,speed,lane:lane+((next?.[4]??lane)-lane)*portion,
           broadcast:{metres:metres+delta,seconds:cursor}},delta);
       });
       return [travel({...state,id:"replay",edge,s,dir,pick,lane:lane+(b[6]-lane)*portion,speed:speed+(b[4]-speed)*portion,
-        label:"You",name:track?"imported":"free",broadcast:{metres:distance+ds,seconds:cursor}},ds),...rivals];
+        stand:undefined,standing:a[9],label:"You",name:track?"imported":"free",broadcast:{metres:distance+ds,seconds:cursor}},ds),...rivals];
     }
     function update(riders,now){
       const sorted=riders.slice().sort((a,b)=>b.broadcast.metres-a.broadcast.metres);
@@ -883,7 +886,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             });
             if(!writer&&record.textContent==="Export clip")record.disabled=false;
             for(const r of riders){
-              if(!motion.has(r.id))motion.set(r.id,{angle:0,rpm:0,spin:0,tuck:0,stand:0});
+              if(!motion.has(r.id))motion.set(r.id,{angle:0,rpm:0,spin:0,tuck:0,stand:r.standing?1:0});
               r.pose=riderPose(motion.get(r.id),playing?dt:0,r,reduced.matches);
             }
             retainRiders(motion,riders);
@@ -929,7 +932,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     state.lane??=1.41;state.brake=false;
     state.metres??=ride.distance||0;state.seconds??=ride.s?.t?.at(-1)||0;
-    state.speed=0;manual=!hasSensor;
+    state.speed=state.stand=state.sprintHold=0;state.climbCycle=null;manual=!hasSensor;
     if(remember){
       const changed={};
       for(const k of ["weight","heightCm"])if(settings[k] && settings[k]!==known[k])changed[k]=known[k]=settings[k];
@@ -1046,7 +1049,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const reverse=btn("U-turn",()=>{
       if(state.stage!=null||event)return;
       state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
-      state.dir*=-1;state.pick=null;state.name=track?"imported":"free";state.speed=0;
+      state.dir*=-1;state.pick=null;state.name=track?"imported":"free";
+      state.speed=state.stand=state.sprintHold=0;state.climbCycle=null;
       turnKey="";refresh();
     });
     if(state.stage!=null)reverse.disabled=true;
@@ -1074,16 +1078,34 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const mark=btn([icon("today",18),"Lap"],lap);
     const controls=h("div.al-buttons",{},reverse,race,mark,action);
     const tune=h("div.al-tune");
-    const dial=(title,callback)=>{
+    const dial=(title,callback,center=h("span",{},title))=>{
       const down=btn("−",()=>callback(-1)),up=btn("+",()=>callback(1));
       down.setAttribute("aria-label","Decrease "+title);
       up.setAttribute("aria-label","Increase "+title);
-      const controls=h("div",{},down,h("span",{},title),up);
+      const controls=h("div",{},down,center,up);
       tune.append(controls);
       return controls;
     };
-    const effort=d=>{watts=clamp(watts+d*10,0,650);refresh();};
-    if(manual)dial("Sim watts",effort);
+    const delivered=()=>state.reserve<1?Math.min(watts,rider.cp):watts;
+    let effort;
+    if(manual){
+      const setPower=value=>{
+        if(Number.isFinite(value))watts=clamp(Math.round(value),0,2000);
+        setpoint.value=watts;
+        refresh();
+      };
+      const setpoint=h("input.al-sim-watts",{type:"number",min:0,max:2000,step:1,inputmode:"numeric",value:watts,
+        "aria-label":"Simulated power in watts",title:"Simulated power · 0–2000 W",onfocus:()=>setpoint.select(),
+        onchange:()=>setPower(setpoint.valueAsNumber),
+        onkeydown:e=>{
+          if(e.key!=="Enter"&&e.key!=="Escape")return;
+          e.preventDefault();
+          if(e.key==="Escape")setpoint.value=watts;
+          setpoint.blur();
+        }});
+      effort=d=>setPower(watts+d*10);
+      dial("Sim watts",effort,h("label.al-sim",{},setpoint,"W"));
+    }
     const intensity=hasPlan?dial("Intensity",adjust):null;
     if(!hasPlan&&control!=="free"&&control!=="terrain")dial("Target",adjust);
     if(control!=="free")tune.append(btn("Release",release));
@@ -1126,7 +1148,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const resize=new ResizeObserver(()=>{if(active&&panel.isConnected)refresh();});
     resize.observe(panel);
     const unlink=companion&&!offline?shareScreen(api,()=>active&&current()&&panel.isConnected,
-      ()=>rideScreen(state,input,{cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts}),cmd=>{
+      ()=>rideScreen(state,input,{cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered()}),cmd=>{
         if(cmd.kind==="turn"){
           if(cmd.edge!==state.edge||cmd.dir!==state.dir||track||event||state.stage!=null)return false;
           choose(cmd.pick);
@@ -1160,7 +1182,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     refresh=()=>{
       if(!active)return;
       const {values={},elapsed="00:00",distance=0,cue,intervalName,light=""}=status;
-      const wattsShown=manual&&state.reserve<1?Math.min(watts,rider.cp):manual?watts:values.pwr;
+      const wattsShown=manual?delivered():values.pwr;
       const air=state.conditions;
       line.textContent=air.label+" · "+roadSurface(state)+" · "+display(air.wind*1000/scale)+" "+unit+"/h wind";
       forces.textContent=display(Math.abs(state.headwind||0)*3600/scale)+" "+unit+"/h "+(state.headwind<0?"tail":"head")+"wind · "+

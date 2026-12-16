@@ -965,10 +965,14 @@ export async function rideWorld(env, me, b) {
     if(b.scene!=null&&(!b.broadcast||!["day","gold","dusk","night","dawn","cycle"].includes(light)||!["live","rain","snow","clear"].includes(weather)))
       fail(400,"Invalid broadcast scene.");
     if(b.lane!=null&&(!Number.isFinite(b.lane)||Math.abs(b.lane)>3.45))fail(400,"Invalid riding line.");
+    // Only the visible posture travels with a rider. Never share the
+    // power, cadence or effort history behind it with friends or spectators.
+    if(b.standing!=null&&typeof b.standing!=="boolean")fail(400,"Invalid riding posture.");
+    const appearance=b.scene||b.standing!=null?JSON.stringify({light,weather,standing:b.standing??undefined}):null;
     // The conditional SELECT keeps a late move from re-enabling an ended
     // broadcast, even if the same account has already started another ride.
     queries.push(D.prepare("INSERT OR REPLACE INTO fs_world_view (rider,course,kit,lane,metres,seconds,scene) SELECT rider,?,?,?,?,?,? FROM fs_world WHERE rider=? AND session=? AND updated=? AND changes()=1")
-      .bind(course,b.kit?JSON.stringify(b.kit):null,b.lane??null,metres??null,seconds??null,b.scene?JSON.stringify({light,weather}):null,me,session,now));
+      .bind(course,b.kit?JSON.stringify(b.kit):null,b.lane??null,metres??null,seconds??null,appearance,me,session,now));
     if(["wave","wait","nice","regroup"].includes(b.gesture)){
       queries.push(D.prepare("INSERT OR REPLACE INTO fs_astra_wave SELECT rider,?,? FROM fs_world WHERE rider=? AND session=? AND updated=?")
         .bind(b.gesture,now,me,session,now));
@@ -1006,10 +1010,11 @@ export async function rideWorld(env, me, b) {
     ORDER BY w.updated DESC LIMIT 32`).bind(me,cutoff,course,Number(watch),...(race?[race.id]:[])));
   const result=await D.batch(queries);
   if (pulse && !result[1].meta.changes) fail(409,"Live ride expired. Reconnect from the pause screen.");
-  const riders=result.at(-1).results.map(({kit,lane,metres,seconds,scene,gesture,sent,...row})=>({
-    ...row,...(gesture?{gesture,sent}:{}),...(kit?{outfit:JSON.parse(kit)}:{}),...(lane!=null?{lane}:{}),
-    ...(scene?{scene:JSON.parse(scene)}:{}),...(metres!=null?{broadcast:{metres,seconds}}:{})
-  }));
+  const riders=result.at(-1).results.map(({kit,lane,metres,seconds,scene,gesture,sent,...row})=>{
+    const {light,weather,standing}=scene?JSON.parse(scene):{};
+    return {...row,...(gesture?{gesture,sent}:{}),...(kit?{outfit:JSON.parse(kit)}:{}),...(lane!=null?{lane}:{}),
+      ...(standing!=null?{standing}:{}),...(light?{scene:{light,weather}}:{}),...(metres!=null?{broadcast:{metres,seconds}}:{})};
+  });
   return {session,now,riders};
 }
 

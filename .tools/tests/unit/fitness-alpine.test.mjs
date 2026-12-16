@@ -145,6 +145,13 @@ test("Live positions require mutual approval and exclude private details, muted 
   const pulse={op:"move",session,...pos,s:60};
   await rideWorld(env,a,pulse);
   assert.equal((await query())[0].s,60);
+  for(const standing of [true,false]){
+    await rideWorld(env,a,{...pulse,standing,pwr:2000,cad:105});
+    const [peer]=await query();
+    assert.equal(peer.standing,standing);
+    assert(!("scene" in peer||"pwr" in peer||"cad" in peer||"broadcast" in peer));
+  }
+  await assert.rejects(rideWorld(env,a,{...pulse,standing:{pwr:2000}}),{status:400});
   await run(b,"mute",{id:A});
   assert.deepEqual(await query(),[]);
   sql.exec("DELETE FROM fs_mutes");
@@ -186,7 +193,7 @@ test("Frame rate does not change travel or crank speed. Freewheeling levels the 
       advance(st,1/hz,{pwr:212},rider);
       pedalStroke(pose,1/hz,st.speed,.105,83);
     }
-    assert(pose.stand>.99);
+    assert(pose.stand<.01,"a short steep ramp stays seated");
     return {pose,st};
   };
   const a=trial(60);
@@ -500,13 +507,13 @@ test("Watching requires mutual approval, explicit broadcast, matching course and
   const pos={edge:IMPORTED,s:45,dir:1,speed:7,pick:0,course,kit:[4,1,3,2,0,0,1,2],lane:.64};
   const broadcast={metres:92,seconds:13};
   const scene={light:"gold",weather:"rain"};
-  const {session}=await rideWorld(env,a,{op:"join",...pos,broadcast,scene:{...scene,lat:53}});
+  const {session}=await rideWorld(env,a,{op:"join",...pos,broadcast,standing:true,scene:{...scene,lat:53}});
   assert.deepEqual(await watch(),[]);
   await run(a,"follow",{id:B});await run(b,"approve",{id:A});
   await run(b,"follow",{id:A});await run(a,"approve",{id:B});
   assert.deepEqual(await watch("b".repeat(32)),[]);
   const [r]=await watch();
-  assert.deepEqual(r.broadcast,broadcast);assert.deepEqual(r.scene,scene);
+  assert.deepEqual(r.broadcast,broadcast);assert.deepEqual(r.scene,scene);assert.equal(r.standing,true);
   assert.deepEqual(r.outfit,pos.kit);assert.equal(r.lane,pos.lane);
   assert(!("course" in r||"session" in r||"place" in r));
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,1);

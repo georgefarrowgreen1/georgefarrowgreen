@@ -65,7 +65,8 @@ async function open(id,hub,width,theme,astra=false){
     try{
       assert.equal(r.request().headers()["x-inflite-route-owner"],id);
       const payload=r.request().postDataJSON();
-      for(const key of Object.keys(payload))assert(["op","s","edge","dir","speed","session","pick","course","kit","lane","broadcast","scene","room","progress","gesture"].includes(key));
+      for(const key of Object.keys(payload))assert(["op","s","edge","dir","speed","session","pick","course","kit","lane","standing","broadcast","scene","room","progress","gesture"].includes(key));
+      if(payload.standing!=null)assert.equal(typeof payload.standing,"boolean");
       await r.fulfill({json:await rideWorld(env,id,payload)});
     }catch(e){errors.push(e.message);await r.fulfill({status:400,json:{error:e.message}});}
   });
@@ -271,6 +272,12 @@ try{
     await mac.click("Start ride");
     await panel.locator(".online").waitFor();
     assert.match(await panel.locator(".ac-metrics").innerText(),/140 W/);
+    if(!intervals){
+      const target=mac.dialog.getByLabel("Simulated power in watts");
+      await target.fill("2000");await target.press("Enter");
+      await panel.getByText("2000 W · sim",{exact:true}).waitFor();
+      await target.fill("140");await target.press("Enter");
+    }
     async function chooseTurn(){
       const pick=panel.locator(".ac-turns button").last();
       const road=await pick.locator("strong").innerText();
@@ -302,6 +309,10 @@ try{
         const size=mac.p.viewportSize();
         for(const [width,height] of [[320,568],[375,667],[568,320]]){
           await mac.p.setViewportSize({width,height});
+          assert(await mac.dialog.locator(".al-tune").evaluate(el=>{
+            const {left,right}=el.getBoundingClientRect();
+            return left>=0&&right<=innerWidth;
+          }),"Power and interval controls must fit together");
           assert(await mac.dialog.locator(".al-turn").evaluate(el=>{
             const box=el.getBoundingClientRect();
             return box.width>0&&[".al-map-tools",".al-target"].every(selector=>{
@@ -510,6 +521,16 @@ try{
     assert.equal(await road.isVisible(),gpu,(await a.dialog.innerText()).slice(-350));
     assert.equal(await a.dialog.getByRole("button",{name:/^(Camera|Vista|Rider)$/}).count(),0);
     await a.shot(process.env.ASTRA_ROUTE||"road");
+    const target=a.dialog.getByLabel("Simulated power in watts"),power=a.dialog.locator(".al-power b");
+    await target.fill("1990");await target.press("Enter");
+    await a.click("Increase Sim watts");await a.click("Increase Sim watts");
+    assert.equal(await power.innerText(),"2000");
+    assert.equal(await target.inputValue(),"2000");
+    await a.shot("sprint");
+    await target.fill("450");await target.press("Escape");
+    assert.equal(await target.inputValue(),"2000");
+    await target.fill("140");await target.press("Enter");
+    assert.equal(await power.innerText(),"140");
     if(gpu)assert.match(await a.dialog.locator(".al-source").innerText(),/fps/);
     assert.equal(await road.isVisible(),gpu,(await a.dialog.innerText()).slice(-260));
     if(desktop){
