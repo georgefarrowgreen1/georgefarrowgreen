@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Security
+import SwiftUI
 import WebKit
 
 // Only a dated offline entitlement goes into Keychain. InFlite credentials
@@ -38,45 +39,93 @@ private enum Offline {
   }
 }
 
+struct SensorLink { let id: String; let name: String }
+enum SensorRole: String, CaseIterable {
+  case trainer, power, heart, cadence
+  var service: Int {
+    switch self {
+    case .trainer: return 0x1826
+    case .heart: return 0x180D
+    case .power: return 0x1818
+    case .cadence: return 0x1816
+    }
+  }
+  var label: String {
+    switch self {
+    case .trainer: return "Smart trainer"
+    case .heart: return "Heart rate"
+    case .power: return "Power meter"
+    case .cadence: return "Speed & cadence"
+    }
+  }
+  var symbol: String {
+    switch self {
+    case .trainer: return "figure.indoor.cycle"
+    case .heart: return "heart.fill"
+    case .power: return "bolt.fill"
+    case .cadence: return "gauge.with.dots.needle.67percent"
+    }
+  }
+}
+
 @MainActor
-final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate {
-  private let site = URL(string: "https://fitness.inflite.ai/")!
+final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate {
+  @Published private(set) var rider: String?
+  @Published private(set) var riding = false
+  @Published private(set) var available = false
+  @Published private(set) var busy = false
+  @Published private(set) var status = ""
+  @Published private(set) var pending = ""
+  @Published private(set) var canExport = false
+  @Published private(set) var paired: [SensorRole: SensorLink] = [:]
+  @Published private(set) var pairing: SensorRole?
+  @Published var companion = false
+  @Published var autoSync = true
+  @Published var showingLogin = false
+  @Published private(set) var online = false
+  private var attempt = UUID()
+  private lazy var api = InFlite(store: login.configuration.websiteDataStore.httpCookieStore)
+  var version: String { world.version }
+  var updateLabel: String { world.waiting ? "Ready on relaunch" : "Ride updates" }
+  var ready: Bool { engineReady && !checking && !busy && pairing == nil && !showingLogin }
   private let world = WorldStore()
   private var index: URL { world.index }
-  private var engineReady = false
-  private var checking = false
+  @Published private(set) var engineReady = false
+  @Published private(set) var checking = false
   private let devices = Devices()
   let displays = RideDisplays()
   let view = NSView()
   let game = WKWebView()
-  private let login = WKWebView()
+  let login = WKWebView()
   private var owner: String?
-  private var online = false
-  private var probe: Timer?
-  private var probing = false
-  private var signing = false
 
   override init() {
     super.init()
-    for browser in [game, login] {
-      browser.navigationDelegate = self
-      browser.uiDelegate = self
-      browser.translatesAutoresizingMaskIntoConstraints = false
-      view.addSubview(browser)
-      NSLayoutConstraint.activate([
-        browser.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-        browser.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        browser.topAnchor.constraint(equalTo: view.topAnchor),
-        browser.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-      ])
-    }
-    login.isHidden = true
+    login.navigationDelegate = self
+    login.uiDelegate = self
+    login.allowsBackForwardNavigationGestures = false
+    game.navigationDelegate = self
+    game.uiDelegate = self
+    game.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(game)
+    NSLayoutConstraint.activate([
+      game.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      game.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      game.topAnchor.constraint(equalTo: view.topAnchor),
+      game.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+    ])
     displays.game = game
     game.pageZoom = displays.zoom
     displays.changed = { [weak self] descriptor in self?.send("astraDisplayChanged", descriptor) }
     game.configuration.userContentController.addScriptMessageHandler(
       self, contentWorld: .page, name: "astra")
-    devices.emit = { [weak self] packet in self?.send("astraPeripheral", packet) }
+    devices.emit = { [weak self] packet in
+      guard let self else { return }
+      if packet["bytes"] == nil, let id = packet["id"] as? String {
+        self.paired = self.paired.filter { $0.value.id != id }
+      }
+      self.send("astraPeripheral", packet)
+    }
     game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
     DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
       guard let self, !self.engineReady, self.world.canRestore else { return }
@@ -87,7 +136,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       self, selector: #selector(sleep), name: NSWorkspace.willSleepNotification, object: nil)
   }
   func updates(restore: Bool = false) {
-    guard !checking, !signing, engineReady else { return }
+    guard ready, !riding else { return }
     checking = true
     Task { @MainActor in
       defer { checking = false }
@@ -101,8 +150,6 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         if primary != nil { panel.addButton(withTitle: "Cancel") }
         return panel.runModal() == .alertFirstButtonReturn
       }
-      send("astraUpdateStatus", "Checking…")
-      defer { send("astraUpdateStatus", world.waiting ? "Ready on relaunch" : "Ride updates") }
       do {
         if restore {
           if world.canRestore && alert("Restore the bundled ride engine?", "Your rides, sensors and progress stay on this Mac.", "Restore") {
@@ -123,7 +170,6 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         }
         let amount = ByteCountFormatter.string(fromByteCount: Int64(update.downloadSize), countStyle: .file)
         guard alert("Update the ride engine to " + update.manifest.version + "?", update.manifest.notes + "\n\n" + amount + " to download.", "Download patch") else { return }
-        send("astraUpdateStatus", "Downloading…")
         try await world.stage(update, fetch: WorldFeed.fetch)
         _ = alert("Patch verified", "Quit and reopen Astra to load the new ride engine.")
       } catch {
@@ -133,14 +179,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   }
   func webViewWebContentProcessDidTerminate(_ browser: WKWebView) {
     if browser === login {
-      if signing { cancelSignIn() }
-      // A discarded login process must not interrupt the ride or erase
-      // its draft. Re-establish the account page for subsequent sync.
-      if online { login.load(URLRequest(url: site)) }
+      if showingLogin { cancelSignIn(); status = "Sign-in closed. Try again." }
       return
     }
-    devices.stop()
-    displays.stop()
+    cancelSignIn()
+    resetRide()
+    rider = nil
+    api.reset()
     if !engineReady && world.canRestore { world.fallback() }
     // Start again at the account selector. Never silently resume a trainer
     // target or transfer the interrupted ride to another account.
@@ -153,75 +198,176 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     displays.stop()
     game.evaluateJavaScript("window.astraSleep?.()")
     devices.stop()
+    paired = [:]
   }
   private func send(_ fn: String, _ value: Any) {
     game.callAsyncJavaScript(
       "return window[fn]?.(value)", arguments: ["fn": fn, "value": value], in: nil, in: .page,
       completionHandler: nil)
   }
-  private func begin() {
-    signing = true
-    login.isHidden = false
-    login.load(URLRequest(url: site))
-    probe?.invalidate()
-    probe = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-      Task { @MainActor in self?.checkAccount() }
+  private func resetRide() {
+    displays.stop()
+    devices.stop()
+    paired = [:]
+    pairing = nil
+    riding = false
+  }
+  func pair(_ role: SensorRole) {
+    guard ready, owner != nil, !riding else { return }
+    status = ""
+    if let link = paired.removeValue(forKey: role) {
+      if !paired.values.contains(where: { $0.id == link.id }) {
+        devices.perform(["action":"disconnect","id":link.id,"service":role.service]) { _,_ in }
+      }
+      return
     }
+    pairing = role
+    let account = owner
+    devices.perform(["action":"pair","service":role.service]) { [weak self] value, error in
+      guard let self, self.owner == account else { return }
+      self.pairing = nil
+      guard let info = value as? [String: Any], let id = info["id"] as? String else {
+        self.status = error ?? "Couldn’t pair that sensor."
+        return
+      }
+      self.paired[role] = SensorLink(id: id, name: info["name"] as? String ?? role.label)
+    }
+  }
+  func launch(watch: Bool = false) {
+    guard ready, owner != nil, !riding, !watch || online else { return }
+    let links = Dictionary(uniqueKeysWithValues: paired.map { ($0.key.rawValue, $0.value.id) })
+    let options: [String: Any] = ["watch":watch, "companion":online && companion,
+      "sensors":links, "autoSync":autoSync]
+    status = ""
+    busy = true
+    game.callAsyncJavaScript("return await window.astraLaunch(options)", arguments: ["options":options],
+      in: nil, in: .page) { [weak self] result in
+        guard let self else { return }
+        self.busy = false
+        guard case .success(let active) = result, active as? Bool == true else {
+          self.resetRide()
+          if self.status.isEmpty { self.status = "Couldn’t open the ride. Please try again." }
+          return
+        }
+        self.riding = true
+        self.view.window?.makeFirstResponder(self.game)
+      }
+  }
+  func exportPending() { send("astraExportPending", true) }
+
+  func signIn(afterReturn: Bool = false) {
+    guard ready, !riding else { return }
+    let ticket = UUID()
+    attempt = ticket
+    busy = true
+    status = "Checking InFlite…"
+    Task {
+      do {
+        let account = try await api.account()
+        guard attempt == ticket else { return }
+        connect(account, online: true)
+      } catch InFlite.Failure.signedOut {
+        guard attempt == ticket else { return }
+        busy = false
+        if afterReturn {
+          status = "InFlite couldn’t verify the session. Sign in again."
+        } else {
+          status = ""
+          showingLogin = true
+          login.load(URLRequest(url: SignInRoute.start(), cachePolicy: .reloadIgnoringLocalCacheData))
+        }
+      } catch {
+        guard attempt == ticket else { return }
+        busy = false
+        status = "Couldn’t reach InFlite. Check your connection and retry."
+      }
+    }
+  }
+  func rideOffline() {
+    guard ready, !riding else { return }
+    guard let account = Offline.read() else {
+      available = false
+      status = "Sign in again to renew offline riding."
+      return
+    }
+    busy = true
+    connect(account, online: false)
+  }
+  private func connect(_ account: [String: Any], online active: Bool) {
+    guard let id = account["id"] as? String else { busy = false; return }
+    if owner != id {
+      resetRide()
+      companion = false
+      pending = ""
+      canExport = false
+    }
+    owner = id
+    online = active
+    let ticket = attempt
+    game.callAsyncJavaScript("await window.astraSignedIn(account); return true",
+      arguments: ["account":account], in: nil, in: .page) { [weak self] result in
+        guard let self, self.attempt == ticket else { return }
+        self.busy = false
+        guard case .success = result else {
+          self.owner = nil
+          self.rider = nil
+          self.online = false
+          self.status = "Couldn’t open this rider. Sign in again."
+          return
+        }
+        if active { Offline.grant(id) }
+        self.status = ""
+        self.rider = account["name"] as? String ?? "Offline rider"
+      }
   }
   func cancelSignIn() {
-    guard signing else { return }
-    probe?.invalidate()
-    signing = false
-    login.isHidden = true
+    attempt = UUID()
+    showingLogin = false
+    busy = false
     login.stopLoading()
   }
-  private func checkAccount() {
-    guard signing, !probing, login.url?.host == site.host, login.url?.scheme == "https",
-      !login.isLoading
-    else { return }
-    probing = true
-    login.callAsyncJavaScript(
-      """
-      const r = await fetch('/api/fitness/me',{cache:'no-store',signal:AbortSignal.timeout(9000)});
-      const m=await r.json();
-      if(!m.signedIn)return null;
-      return JSON.parse(JSON.stringify({id:m.id,name:m.name,data:{prefs:m.data?.prefs||{},workouts:m.data?.workouts||[],profile:m.data?.profile||{}},
-        acts:(m.acts||[]).filter(a=>!a.indoor&&a.sport==='ride').map(a=>({id:a.id,file:a.file,start:a.start,name:a.name,sport:a.sport}))}));
-      """, arguments: [:], in: nil, in: .page
-    ) { [weak self] result in
-      guard let self else { return }
-      probing = false
-      guard signing, case .success(let raw) = result, let account = raw as? [String: Any],
-        let id = account["id"] as? String, !id.isEmpty
-      else { return }
-      cancelSignIn()
-      owner = id
-      online = true
-      Offline.grant(id)
-      send("astraSignedIn", account)
-    }
+  func webView(_ browser: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+    withError error: Error) {
+    guard browser === login, showingLogin, (error as NSError).code != NSURLErrorCancelled else { return }
+    cancelSignIn()
+    status = "Couldn’t open InFlite sign-in. Try again."
+  }
+  func webView(_ browser: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    webView(browser, didFailProvisionalNavigation: navigation, withError: error)
   }
   func webView(
     _ browser: WKWebView, decidePolicyFor action: WKNavigationAction,
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
-    guard let url = action.request.url else { return decisionHandler(.cancel) }
+    guard action.targetFrame?.isMainFrame == true, let url = action.request.url else {
+      return decisionHandler(.cancel)
+    }
     if browser === game {
       return decisionHandler(
         url.isFileURL && url.standardizedFileURL == index.standardizedFileURL ? .allow : .cancel)
     }
-    let host = url.host ?? ""
-    let valid = url.scheme == "https" && (host == "inflite.ai" || host.hasSuffix(".inflite.ai"))
-    if valid && action.targetFrame == nil {
-      browser.load(action.request)
-      return decisionHandler(.cancel)
+    guard browser === login, showingLogin else { return decisionHandler(.cancel) }
+    switch SignInRoute.classify(url) {
+    case .form: decisionHandler(.allow)
+    case .returned:
+      decisionHandler(.cancel)
+      showingLogin = false
+      signIn(afterReturn: true)
+    case .blocked: decisionHandler(.cancel)
     }
-    decisionHandler(valid ? .allow : .cancel)
+  }
+  func webView(_ browser: WKWebView, decidePolicyFor response: WKNavigationResponse,
+    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    guard browser === login else { return decisionHandler(.allow) }
+    guard showingLogin, response.isForMainFrame, let url = response.response.url,
+      SignInRoute.classify(url) == .form else { return decisionHandler(.cancel) }
+    decisionHandler(.allow)
   }
   func webView(
     _ browser: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void
   ) {
+    guard browser === game else { return completionHandler(nil) }
     let panel = NSOpenPanel()
     panel.allowsMultipleSelection = false
     panel.begin { response in completionHandler(response == .OK ? panel.urls : nil) }
@@ -236,66 +382,46 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     confirm.addButton(withTitle: "Cancel")
     completionHandler(confirm.runModal() == .alertFirstButtonReturn)
   }
-  private func signOut(_ reply: @escaping Reply) {
-    owner = nil
-    online = false
-    displays.stop()
-    devices.stop()
-    Offline.revoke()
+  func signOut() {
+    guard !riding, ready else { return }
     cancelSignIn()
-    login.loadHTMLString("", baseURL: nil)
+    busy = true
+    api.reset()
+    owner = nil
+    rider = nil
+    status = ""
+    online = false
+    available = false
+    companion = false
+    pending = ""
+    canExport = false
+    resetRide()
+    Offline.revoke()
+    send("astraSignedIn", [:])
     let store = login.configuration.websiteDataStore
     store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-    { reply(true, nil) }
+    { [weak self] in self?.busy = false }
   }
   private func request(_ p: [String: Any], _ reply: @escaping Reply) {
-    guard let owner, online, p["owner"] as? String == owner, login.url?.host == site.host,
-      login.url?.scheme == "https",
-      let path = p["path"] as? String, let method = p["method"] as? String
-    else { return reply(nil, "Reconnect to InFlite.") }
-    let valid =
-      method == "POST"
-      ? [
-        "/api/fitness/acts", "/api/fitness/ride-weather", "/api/fitness/ride-world",
-        "/api/fitness/astra",
-      ].contains(path)
-      : method == "GET"
-        && (["/api/fitness/weather", "/api/fitness/routes/plan"].contains(path)
-          || path.range(of: "^/api/fitness/acts/[A-Za-z0-9_-]{1,40}$", options: .regularExpression)
-            != nil)
-    guard valid else { return reply(nil, "Unknown ride operation.") }
-    login.callAsyncJavaScript(
-      """
-      if(location.origin!=="https://fitness.inflite.ai")throw Error("Sign in again.");
-      const headers={"X-Inflite-Route-Owner":q.owner};
-      let body=q.body;
-      if(q.path==="/api/fitness/acts"){
-        const bytes=Uint8Array.from(atob(body.file),c=>c.charCodeAt(0)),form=new FormData();
-        form.append("file",new Blob([bytes]),"Astra.fit");form.append("meta",body.meta);body=form;
-      } else if(body)headers["Content-Type"]="application/json";
-      const r=await fetch(q.path,{method:q.method,body,headers,cache:"no-store",signal:AbortSignal.timeout(30000)});
-      const binary=r.ok&&q.path.startsWith("/api/fitness/acts/");
-      if(!binary)return {status:r.status,body:await r.text()};
-      const content=new Uint8Array(await r.arrayBuffer());let s="";
-      for(let i=0;i<content.length;i+=16384)s+=String.fromCharCode(...content.subarray(i,i+16384));
-      return {status:r.status,binary:true,body:btoa(s)};
-      """, arguments: ["q": p], in: nil, in: .page
-    ) { [weak self] result in
-      guard let self, self.owner == owner, case .success(let raw) = result,
-        let r = raw as? [String: Any]
-      else { return reply(nil, "Check the InFlite connection.") }
+    guard let owner, online else { return reply(nil, "Reconnect to InFlite.") }
+    let ticket = attempt
+    Task {
+      guard let r = try? await api.perform(p, owner: owner), self.owner == owner,
+        ticket == attempt, online else { return reply(nil, "Check the InFlite connection.") }
       if r["status"] as? Int == 401 {
         online = false
         Offline.revoke()
+        available = false
         devices.stop()
-        // Allow only the local recovery write to complete before the
-        // signed-in page reloads. No further network calls are accepted.
-        game.callAsyncJavaScript("await window.astraSleep?.()", arguments: [:], in: nil, in: .page) {
-          [weak self] _ in
-          if self?.owner == owner && self?.online == false { self?.owner = nil }
-          reply(r, nil)
+        _ = try? await game.callAsyncJavaScript("await window.astraSleep?.()", arguments: [:], in: nil, in: .page)
+        if self.owner == owner && !online {
+          resetRide()
+          self.owner = nil
+          rider = nil
+          companion = false
+          pending = ""
+          status = "Your session expired. Sign in to resume."
         }
-        return
       }
       reply(r, nil)
     }
@@ -310,11 +436,11 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     else { return reply(nil, "Open Astra first.") }
     switch action {
     case "ready":
-      let available = Offline.read() != nil
+      available = Offline.read() != nil
       FileHandle.standardError.write(Data("Astra ride engine ready\n".utf8))
       engineReady = true
       world.ready()
-      var status: [String: Any] = ["available": available, "engine": world.version]
+      var status: [String: Any] = ["available": available, "engine": world.version, "nativeHome": true]
       if let screen = game.window?.screen { status["display"] = displays.describe(screen) }
       return reply(status, nil)
     case "screens":
@@ -322,17 +448,17 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     case "updates":
       updates()
       return reply(true, nil)
-    case "sign":
-      begin()
+    case "home":
+      resetRide()
       return reply(true, nil)
-    case "out": return signOut(reply)
-    case "offline":
-      guard let me = Offline.read(), let id = me["id"] as? String else {
-        return reply(nil, "Sign in again to ride offline.")
-      }
-      owner = id
-      online = false
-      return reply(me, nil)
+    case "status":
+      if let text = q["text"] as? String { status = String(text.prefix(200)) }
+      return reply(true, nil)
+    case "sync":
+      guard q["owner"] as? String == owner, owner != nil else { return reply(nil, "Check account.") }
+      pending = q["text"] as? String ?? ""
+      canExport = q["canExport"] as? Bool == true
+      return reply(true, nil)
     default: break
     }
     guard let owner else { return reply(nil, "Sign in to Astra.") }

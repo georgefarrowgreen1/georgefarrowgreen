@@ -257,6 +257,7 @@ export async function zeroOffset(point) {
   }
 }
 export class Sensors {
+  constructor(bluetooth=globalThis.navigator?.bluetooth){this.bluetooth=bluetooth;}
   devices=new Map();
   pending=new Set();
   disposed=false;
@@ -266,7 +267,7 @@ export class Sensors {
     const [serviceID,measurement]=services[kind];
     let device, item;
     try {
-      device=await navigator.bluetooth.requestDevice({filters:[{services:[serviceID]}],...(remembered?{remembered}:{})});
+      device=await this.bluetooth.requestDevice({filters:[{services:[serviceID]}],...(remembered?{remembered}:{})});
       if (this.disposed) {device.gatt.disconnect();return;}
       const server=await device.gatt.connect();
       const service=await server.getPrimaryService(serviceID);
@@ -507,7 +508,7 @@ async function startRecorder(opts) {
   saved??={};
   const reconnect=new Map();
   if (!current()) return;
-  const sensors=new Sensors(), scope=new AbortController(), signal=scope.signal;
+  const sensors=new Sensors(opts.mac?(opts.bluetooth??null):undefined), scope=new AbortController(), signal=scope.signal;
   const modal=h("dialog.rr",{ "aria-labelledby":"rr-title" });
   const bar=h("header.rr-bar"), main=h("div.rr-body"), foot=h("footer.rr-foot");
   const status=h("p.rr-note",{role:"status",hidden:true});
@@ -529,7 +530,7 @@ async function startRecorder(opts) {
     try {
       const [ {createWorld},preferences,passport ]=await Promise.all([opts.loadWorld(),storage.get(["alpine-kit",owner]).catch(()=>null),storage.get(["astra",owner]).catch(()=>null)]);
       if (live() && indoor && (!ride || ride.world))
-        world=createWorld({owner,metric,profile:opts.profile,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,passport,storage,ftp,mac:opts.mac,offline:opts.offline,activities:opts.activities,loadActivity:opts.loadActivity});
+        world=createWorld({owner,metric,profile:opts.profile,shareCompanion:opts.companion,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,passport,storage,ftp,mac:opts.mac,offline:opts.offline,activities:opts.activities,loadActivity:opts.loadActivity});
     } catch (e) {
       if (live()) warn("Couldn’t load Astra. Reconnect to the internet and try again.");
     } finally { loadingWorld=false; }
@@ -856,15 +857,16 @@ async function startRecorder(opts) {
       } catch (e) {
         if (!live()) return;
         if(remembered)warn(sensorNames[kind]+" unavailable. Wake the sensor or pair again.");
+        else if (opts.mac) warn(e?.message||"Check Bluetooth access for Astra in System Settings.");
         else if (e.name!=="NotFoundError") warn("Couldn’t pair. Wake the sensor, close other training apps and try again.");
       }
     }
     if (live() && phase!=="recording") draw();
   }
   function devices() {
-    const section=h("section.rr-panel",{},h("h3",{text:"Sensors"}));
-    if (!navigator.bluetooth?.requestDevice) {
-      section.append(h("p",{text:"Bluetooth pairing needs a compatible browser, such as Chrome on Android or desktop. You can still record here."}));
+    const section=h("section.rr-panel",{},h("h3",{text:opts.mac?"Mac Bluetooth":"Sensors"}));
+    if (!sensors.bluetooth?.requestDevice) {
+      section.append(h("p",{text:opts.mac?"The Astra Bluetooth connection is unavailable. Reopen Astra and check Bluetooth access in System Settings.":"Bluetooth pairing needs a compatible browser, such as Chrome on Android or desktop. You can still record here."}));
       return section;
     }
     for (const kind of indoor?["trainer","power","heart","cadence"]:["power","heart","cadence"]) {
@@ -1251,7 +1253,12 @@ async function startRecorder(opts) {
   draw();
   modal.showModal();
   timer=setInterval(tick,500);
-  if(remember)for(const kind of ["trainer","power","heart","cadence"])retry(kind);
+  const roles=["trainer","power","heart","cadence"];
+  if(opts.mac&&opts.connected)for(const kind of roles){
+    if(!live()||phase==="recording")break;
+    if(opts.connected[kind])await pair(kind,opts.connected[kind]);
+  }
+  if(remember)for(const kind of roles)if(!opts.connected?.[kind])retry(kind);
   return {
     close, destroy,
     suspend(){
