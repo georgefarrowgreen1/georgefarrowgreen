@@ -3,6 +3,7 @@ import { h, icon } from "./ui.js";
 import { flatten, WORKOUTS } from "./workouts.js";
 
 const clamp = (x,min,max) => Math.min(max,Math.max(min,x));
+const staleAfter=4000;
 const sensorNames = { heart:"Heart rate", power:"Power meter", cadence:"Speed & cadence", trainer:"Smart trainer" };
 const sensorIcons = { heart:"heart", power:"bolt", cadence:"gauge", trainer:"ride" };
 const services = { heart:[0x180d,0x2a37], power:[0x1818,0x2a63], cadence:[0x1816,0x2a5b], trainer:[0x1826,0x2ad2] };
@@ -69,19 +70,38 @@ export function revRate(before, after, wheel=false) {
   return dt && turns ? turns * after[2] / dt : null;
 }
 
-// FTMS only expresses slope and rolling resistance, so shifting changes the
-// load at the trainer. Virtual speed still comes from measured power alone.
+// FTMS rolling resistance in .0001 units. Texture follows the road position
+// in metres, so the patches stay in place on a U-turn or a stop. These are
+// broad changes in drag that a trainer can follow, not vibration commands.
+function surfaceDrag(surface,position,texture){
+  const feel=Number.isFinite(position)&&Number.isFinite(texture)?clamp(texture,0,1):0;
+  const phase=feel?position*2*Math.PI:0;
+  if(surface==="Gravel")return 100+feel*(7*Math.sin(phase/43)+3*Math.sin(phase/71));
+  if(surface==="Cobbles")return 110-16*feel*Math.sin(phase/72)**2;
+  if(surface==="Timber")return 60+5*feel*Math.sin(phase/32);
+  return 45;
+}
+
+// Virtual speed still comes from measured power alone. Preview only unloads
+// a climb, never applies an uphill or downhill load ahead of the rider.
 // Start every session on flat tarmac. Even a steep start, U-turn or many
 // rapid shifts cannot jump the pending target past the elapsed-time limit.
-export function terrainLoad(last,now,{grade,strength=50,gear,surface}){
+export function terrainLoad(last,now,{grade,ahead,strength=50,gear,surface,position,texture}){
   const dt=last?clamp((now-last.time)/1000,0,1):0;
-  const slope=Number.isFinite(grade)?clamp(grade,-.4,.4)*clamp(strength,0,100):0;
+  const scale=Number.isFinite(strength)?clamp(strength,0,100):0;
+  const slope=Number.isFinite(grade)?clamp(grade,-.4,.4)*scale:0;
+  const next=Number.isFinite(ahead)?clamp(ahead,-.4,.4)*scale:slope;
   const shift=Number.isInteger(gear)?clamp(gear,1,12)-6:0;
-  const offset=shift*(.35+.055*Math.abs(slope));
-  const target=clamp(slope+offset,-8,10);
-  const drag=surface==="Gravel"?100:surface==="Cobbles"?110:surface==="Timber"?60:45;
+  const load=g=>clamp(g+shift*(.35+.055*Math.abs(g)),-8,10);
+  const current=load(slope);
+  const crest=clamp((current-load(next))*.5,0,Math.max(0,Math.min(1.2,current,slope)));
+  const target=current-crest;
+  const drag=surfaceDrag(surface,position,texture);
   const previous=last?.grade??0,rolling=last?.rolling??45;
-  return {time:now,grade:clamp(target,previous-1.8*dt,previous+1.2*dt),
+  // Ease into the final fraction of a slope without chasing sensor-sized
+  // fluctuations. Snap only within half a transmitted gradient step.
+  const eased=Math.abs(target-previous)<.05?target:target+(previous-target)*Math.exp(-dt/.55);
+  return {time:now,grade:clamp(eased,previous-1.8*dt,previous+1.2*dt),
     rolling:clamp(drag,rolling-20*dt,rolling+20*dt)};
 }
 
@@ -206,13 +226,18 @@ export class Trainer {
       report("Pedal to "+lo+"–"+hi+" km/h. Watch for the coast signal.");
     }).catch(e=>done(e.message));
   }
-  begin() {
+  begin({reading,recover=false}={}) {
     const id=++this.session;
+    this.reading=reading;
+    this.started=performance.now();
+    this.ramp=recover?{}:null;
+    this.waiting=false;
     this.starting=true;
     this.active=false;
     this.target=null;
     this.terrain=null;
     this.lastCommand=null;
+    this.mode=null;
     this.queue=this.queue.then(async()=>{
       if (id!==this.session) return;
       await this.call([0]); // Request control
@@ -223,25 +248,59 @@ export class Trainer {
     }).catch(e=>this.fail(id,e));
     return this.queue;
   }
+  // A control-point acknowledgement says nothing about live ride data.
+  // Gate both new requests and queued writes on this trainer's own stream.
+  fresh(now=performance.now()){
+    if(!this.reading)return true;
+    const last=this.reading();
+    if(Number.isFinite(last)&&now-last<staleAfter){
+      this.waiting=false;
+      return true;
+    }
+    this.want=null;
+    if(!this.waiting&&(Number.isFinite(last)||now-this.started>=staleAfter)){
+      this.waiting=true;
+      // The bike may have shed its load. Re-enter on flat tarmac or at a
+      // low setpoint, even if the previous command would be identical.
+      this.terrain=this.lastCommand=this.target=null;
+      this.ramp={};
+    }
+    return false;
+  }
   follow(road,now) {
     // Do not accumulate increases while a slow control point is busy.
-    if(!this.active||this.updating)return;
+    if(!this.active||this.updating||!this.ranges.terrain||this.mode&&this.mode!=="terrain")return;
+    if(!Number.isFinite(now)||!this.fresh(now)||this.terrain&&now-this.terrain.time<400)return;
     this.terrain=terrainLoad(this.terrain,now,road);
     return this.set("terrain",this.terrain.grade,this.terrain.rolling);
   }
   set(mode,value,rolling) {
-    if (!this.active) return;
-    const id=this.session, cmd=trainerCommand(mode,value,this.ranges[mode],rolling);
+    // Changing FTMS modes requires a new session after pause or release.
+    if (!this.active || this.mode && this.mode!==mode) return;
+    const id=this.session,range=this.ranges[mode],now=performance.now();
+    if(!this.fresh(now)||this.ramp&&this.updating)return;
+    let cmd=trainerCommand(mode,value,range,rolling);
+    if(this.ramp&&mode!=="terrain"){
+      // Follow the current workout, never a backlog of missed intervals.
+      // Carry fractional steps for coarse FTMS levels and cap late replies.
+      const watts=mode==="erg",rate=watts?20:.5;
+      const limit=(this.ramp.value??(watts?60:0))+rate*clamp((now-(this.ramp.time??now))/1000,0,1);
+      if(cmd.target>limit){
+        cmd=trainerCommand(mode,limit,range);
+        this.ramp={value:limit,time:now};
+      }else this.ramp=null;
+    }else if(mode==="terrain")this.ramp=null;
+    this.mode=mode;
     this.want=cmd;
     if (this.updating) return;
     this.updating=true;
     this.queue=this.queue.then(async()=>{
-      while (this.want && id===this.session && this.active) {
+      while (this.want && id===this.session && this.active && this.fresh()) {
         const next=this.want;
         this.want=null;
         if (this.lastCommand && next.bytes.every((b,i)=>b===this.lastCommand[i])) continue;
         await this.call(next.bytes);
-        if (id===this.session) {
+        if (id===this.session && !this.waiting && this.fresh()) {
           this.target=next.target;
           this.lastCommand=next.bytes;
         }
@@ -257,6 +316,8 @@ export class Trainer {
   stop(pause=false) {
     ++this.session;
     this.starting=this.active=false;
+    this.ramp=this.terrain=this.reading=null;
+    this.waiting=false;
     this.want=null;
     this.target=null;
     this.queue=this.queue.then(async()=>{
@@ -272,6 +333,8 @@ export class Trainer {
     this.endSpin?.("Trainer disconnected.");
     ++this.session;
     this.starting=this.active=false;
+    this.ramp=this.terrain=this.reading=null;
+    this.waiting=false;
     this.want=this.target=null;
     this.pending?.finish(0);
     this.point.removeEventListener("characteristicvaluechanged",this.response);
@@ -400,7 +463,7 @@ export class Sensors {
     const get=(key,...sources)=>{
       for(const role of sources) {
         const val=this.devices.get(role)?.values[key];
-        if (val && now-val.now<4000) return val.n;
+        if (val && now-val.now<staleAfter) return val.n;
       }
       return null;
     };
@@ -629,13 +692,19 @@ async function startRecorder(opts) {
   let workout=restored?.workout||"", steps=restored?.steps||[], ftp=restored?.ftp??opts.ftp;
   const quick={count:5,work:60,recovery:120,intensity:105,easy:50};
   let control="free", manualWatts=120, level=1, scale=restored?.scale||100, wheelMM=restored?.wheelMM||2105;
-  let reviewTrainer=false,recovered=!!ride,discardFrom="paused";
+  let reviewTrainer=false,recovered=!!ride,easeTrainer=!!ride,discardFrom="paused";
   let name=restored?.name||"", elapsed=ride?.s.t.at(-1)||0, base=0, since=0;
   let lastTick=0, nextBackup=0, gps, lastFix, fixes, gpsError, wake, closing=false, savePending=false;
   let timer, trace, intervalIndex=-1, metrics, liveTitle, liveDetail, leftLabel, progress, meter, mapLine;
   let lastBackup=Promise.resolve();
   let world=null,loadingWorld=false,updateWorld=null,terrainScale=50;
-  let gear=null,roadFeel=false,gamepad=false,fan=false;
+  let gear=null,roadFeel=false,texture=.5,gamepad=false,fan=false;
+  function setControl(mode){
+    control=mode;
+    if(mode!=="terrain"){
+      gear=null;roadFeel=false;texture=.5;
+    }
+  }
   function sendFan(percent){
     if(!fan)return;
     opts.fan(percent).catch(()=>{
@@ -737,9 +806,8 @@ async function startRecorder(opts) {
   function trainerLost(reason,interrupted=false) {
     if (!live()) return;
     const wasControlled=control!=="free";
-    control="free";
-    gear=null;
-    if(wasControlled&&(phase==="recording"||phase==="paused"))reviewTrainer=true;
+    setControl("free");
+    if(wasControlled&&(phase==="recording"||phase==="paused"))reviewTrainer=easeTrainer=true;
     if (phase==="recording" && wasControlled) pause(interrupted);
     else if (phase==="setup" || phase==="paused") draw();
     warn(reason);
@@ -748,14 +816,14 @@ async function startRecorder(opts) {
     const target=selected(), t=trainer();
     if (phase!=="recording" || !t?.active || control==="free") return;
     if (steps.length && !target) {
-      control="free";
+      setControl("free");
       t.stop();
       warn("Workout complete. Trainer control is off.");
       draw();
       return;
     }
-    if (control==="terrain") t.follow({grade:world.grade(),strength:terrainScale,gear,
-      surface:roadFeel?world.surface():"Asphalt"},performance.now());
+    if (control==="terrain") t.follow({grade:world.grade(),ahead:world.grade(2),strength:terrainScale,gear,
+      surface:roadFeel?world.surface():"Asphalt",position:ride.world.s,texture},performance.now());
     else if (control==="erg") t.set("erg",target?.watts??manualWatts);
     else t.set("level",level*(target?.fraction??1));
   }
@@ -770,7 +838,18 @@ async function startRecorder(opts) {
     }
     if (phase==="recording") {
       const now=performance.now(), gap=(now-lastTick)/1000;
-      const lastData=sensors.devices.get("trainer")?.received;
+      const device=sensors.devices.get("trainer"),lastData=device?.received;
+      const age=now-(lastData??since);
+      if(t?.active)t.fresh(now);
+      if(device&&age>=staleAfter){
+        if(control!=="free")easeTrainer=true;
+        if(status.hidden||status.classList.contains("rr-confirm")){
+          const when=lastData>=since?"last reading at "+secondsText(base+(lastData-since)/1000):"waiting for readings";
+          warn("Trainer data stale · "+when,0,"trainer-stale");
+        }
+      }else if(disconnected==="trainer-stale"){
+        warn(control==="free"?"Trainer readings restored.":"Trainer readings restored. Easing resistance back in.",2800);
+      }
       if (control!=="free" && now-Math.max(since,lastData??0)>=10000) {
         // The link may still accept commands. Stop once, discard queued
         // targets and leave control off until the rider opts back in.
@@ -796,10 +875,10 @@ async function startRecorder(opts) {
       const crossed=index!==intervalIndex && intervalIndex>=0;
       if (crossed) markLap(ride);
       intervalIndex=index;
-      if (sampleDue) {
-        adjust();
-        if(world&&fan)sendFan(fanDemand(values.pwr,ftp));
-      }
+      // Follow the road on each half-second tick. Keep ERG, recording,
+      // fan and workout timing on their existing one-second cadence.
+      if (sampleDue || control==="terrain") adjust();
+      if (sampleDue&&world&&fan)sendFan(fanDemand(values.pwr,ftp));
       if (crossed || (sampleDue && sec>=nextBackup)) {backup();nextBackup=sec+10;}
       if (elapsed>=86400) { pause(true);warn("24 hours recorded. Finish and save this ride.");return; }
     }
@@ -835,8 +914,11 @@ async function startRecorder(opts) {
     draw();
     tick();
     if (control!=="free" && phase==="recording") {
-      const t=trainer();
-      t.begin().then(()=>{if(live() && phase==="recording" && trainer()===t)adjust();});
+      const t=trainer(),device=sensors.devices.get("trainer");
+      t.begin({reading:()=>device.received,recover:easeTrainer}).then(()=>{
+        if(live() && phase==="recording" && trainer()===t)adjust();
+      });
+      easeTrainer=false;
     }
   }
   function pause(interrupted=false) {
@@ -848,7 +930,11 @@ async function startRecorder(opts) {
     world?.stop();updateWorld=null;
     // Keep the final distance consistent with the review and the file between one-second ticks.
     if (ride.s.t.length>1) ride.s.dist[ride.s.t.length-1]=ride.distance;
-    if (control!=="free") trainer()?.stop(true);
+    if (control!=="free"){
+      easeTrainer=!!(trainer()?.ramp||trainer()?.waiting);
+      trainer()?.stop(true);
+    }
+    if(disconnected==="trainer-stale")warn("");
     release();
     backup();
     draw();
@@ -857,7 +943,7 @@ async function startRecorder(opts) {
 
   function changePlan(id) {
     workout=id;
-    if (id && control==="terrain") control="free";
+    if (id && control==="terrain") setControl("free");
     const w=choices.find(w=>w.id===id);
     steps=id===":intervals"?quickIntervals(quick):w?flatten(w).filter(s=>Number.isFinite(s.secs) && s.secs>0 && Number.isFinite(s.from) && Number.isFinite(s.to)):[];
     if (w?.targetFtp) ftp=w.targetFtp;
@@ -917,14 +1003,14 @@ async function startRecorder(opts) {
         item.device.diagnostics().then(info=>item.info=info).catch(()=>{});
       }
       const info=item.info||{};
-      const signal=item.received==null?"waiting":age<3?"live":"stale";
+      const signal=item.received==null?"waiting":now-item.received<staleAfter?"live":"stale";
       const state=signal==="waiting"?"Awaiting data":signal==="live"?"Live":age+" s since data";
       const name=item.device.name||"Connected";
       const data=[world&&signal!=="live"?name+" ("+state+")":name+" · "+state];
       if(opts.mac){
         for(const [field,unit] of [["hr"," bpm"],["pwr"," W"],["cad"," rpm"],["spd"," km/h"]]){
           const v=item.values[field];
-          if(v&&now-v.now<4000)data.push(Math.round(v.n*(field==="spd"?3.6:1))+unit);
+          if(v&&now-v.now<staleAfter)data.push(Math.round(v.n*(field==="spd"?3.6:1))+unit);
         }
         if(info.battery!=null)data.push(info.battery+"% battery");
         if(info.rssi!=null)data.push(info.rssi+" dBm");
@@ -960,7 +1046,7 @@ async function startRecorder(opts) {
     if(!recovering)warn("");
     if (sensors.devices.has(kind)) {
       if (kind==="trainer") {
-        control="free";
+        setControl("free");
         await trainer()?.stop();
       }
       sensors.remove(kind);
@@ -1111,12 +1197,15 @@ async function startRecorder(opts) {
     if (world && !steps.length && t.ranges.terrain) modes.push(["terrain","Follow terrain"]);
     if (t.ranges.level) modes.push(["level","Resistance"]);
     const title=reviewTrainer?"Trainer control on resume":"Trainer control";
-    const settings=h("section.rr-panel.rr-control",{},label(title,select(modes,control,k=>{if(k==="free" && control!=="free")t.stop();control=k;draw();})));
+    const settings=h("section.rr-panel.rr-control",{},label(title,select(modes,control,k=>{if(k==="free" && control!=="free")t.stop();setControl(k);draw();})));
     if (control==="terrain") {
+      const feel=label("Road feel",select([["0","Steady resistance"],["0.5","Light texture"],["1","Full texture"]],
+        String(texture),v=>texture=Number(v)));
+      feel.hidden=!roadFeel;
       settings.append(label("Gradient strength",select([["0","Flat"],["25","25%"],["50","50%"],["75","75%"],["100","100%"]],String(terrainScale),v=>terrainScale=Number(v))),
         toggle("Virtual gears",gear!==null,on=>gear=on?6:null),
-        toggle("Road surface resistance",roadFeel,on=>roadFeel=on),
-        h("small",{},"Shift with − and +. Trainer slopes ease between −8% and +10%."));
+        toggle("Road surface resistance",roadFeel,on=>{roadFeel=on;feel.hidden=!on;}),feel,
+        h("small",{},"Shift with − and +. Slopes ease over crests within −8% to +10%. Compatible trainers vary resistance on gravel, cobbles and timber."));
       return settings;
     }
     if (control==="erg" && !steps.length) {
@@ -1147,10 +1236,10 @@ async function startRecorder(opts) {
       if(sensors.pending.size)return;
       if(world){
         world.destroy();world=null;
-        if(control==="terrain")control="free";
+        if(control==="terrain")setControl("free");
       }
       indoor=k;
-      if(!k){control="free";sensors.remove("trainer");}
+      if(!k){setControl("free");sensors.remove("trainer");}
       warn("");draw();
     }
     const modes=h("div.rr-modes",{"aria-label":"Ride type",role:"group"});
@@ -1215,7 +1304,7 @@ async function startRecorder(opts) {
           if(ride.laps.length===count)return;
           backup();renderLive();
           if(status.hidden||status.classList.contains("rr-confirm"))warn("Lap "+ride.laps.length+" saved",1800);},
-        release:()=>{control="free";trainer()?.stop();draw();}
+        release:()=>{setControl("free");trainer()?.stop();draw();}
       });
       renderLive();
       return;
@@ -1240,7 +1329,7 @@ async function startRecorder(opts) {
       more.setAttribute("aria-label","Increase target");
       panel.append(h("div.rr-adjust",{},less,h("span",{text:steps.length?"Workout intensity":control==="erg"?"Target power":"Resistance"}),more));
       if(control!=="free")panel.append(button("Release trainer",()=>{
-        control="free";trainer()?.stop();draw();
+        setControl("free");trainer()?.stop();draw();
       },".rr-release"));
     }
     trace=h("div.rr-trace");
@@ -1277,7 +1366,9 @@ async function startRecorder(opts) {
   function renderLive() {
     const now=performance.now(), values=snapshot(now), interval=selected(), t=trainer();
     if (updateWorld && phase==="recording") {
-      const light=control==="terrain"?"Slope "+(t?.target??"…")+"%":control==="free"?"":control==="erg"?"ERG "+(t?.target??"…")+" W":"Level "+(t?.target??"…");
+      const item=sensors.devices.get("trainer"),age=Math.floor((now-(item?.received??since))/1000);
+      values.trainerStale=!!item&&age>=staleAfter/1000;
+      const light=values.trainerStale?"Trainer stale · "+age+"s":control==="terrain"?"Slope "+(t?.target??"…")+"%":control==="free"?"":control==="erg"?"ERG "+(t?.target??"…")+" W":"Level "+(t?.target??"…");
       const cue=workoutGuide(steps,interval,ftp,scale,control==="erg"?t?.ranges.erg:null);
       const last=ride.laps.at(-1);
       updateWorld({values,elapsed:secondsText(elapsed),seconds:Math.floor(elapsed),distance:ride.distance,cue,intervalName:interval?.name,light,
@@ -1323,7 +1414,7 @@ async function startRecorder(opts) {
   async function finish() {
     if (phase!=="paused" || closing || savePending || sensors.pending.size) return;
     if (ride.s.t.length<2) {discardFrom="paused";phase="discard";draw();return;}
-    control="free";world?.stop();
+    setControl("free");world?.stop();
     phase="review";
     if(world&&storeOK)warn("");
     backup();

@@ -686,6 +686,72 @@ export function roadSurface(st){
   if(st.edge===IMPORTED)return st.surface||"Asphalt";
   return st.edge===4 && st.s>820 && st.s<1780 || st.edge===10 && st.s>8000?"Gravel":"Asphalt";
 }
+const lineRadius=(bend,lane=0)=>clamp(1-bend*lane,.82,1.18);
+function surfaceWeather(conditions){
+  const wet=clamp(Math.max(conditions.wet||0,conditions.damp||0));
+  const ice=clamp(conditions.ice||0),snow=conditions.snow?clamp(conditions.wet||0):0;
+  return {wet,ice,snow};
+}
+// Find the next apex on the chosen line. Use the recorded samples so the
+// distance counts down to a fixed point, even when a frame or two is lost.
+// Inspect only the approach, never the whole course on each HUD refresh.
+function nextBend(st,range){
+  const {dir}=st;
+  const probe={edge:st.edge,s:st.s,dir,name:st.name,pick:st.pick,surface:st.surface};
+  let covered=0;
+  // At most a loop seam, a junction and the road beyond. Bound the work
+  // even for a very short imported loop.
+  for(let n=0;n<3&&covered<range;n++){
+    const r=roads[probe.edge],pts=r.points,exit=earthJunction(probe);
+    const end=Math.min(left(probe),exit?.distance??Infinity);
+    const junction=exit&&exit.distance<=end;
+    // Include the long, sweeping numbered summit bends. Ignore gentle
+    // changes of bearing and small GPS wobbles on unnumbered roads.
+    const minimum=r.source?.turns ? .004 : .01;
+    let lo=0,hi=pts.length-1;
+    while(hi-lo>1){
+      const mid=(lo+hi)>>1;
+      if(pts[mid].s<=probe.s)lo=mid;else hi=mid;
+    }
+    for(let i=dir>0?hi:lo;i>0&&i<pts.length-1;i+=dir){
+      const p=pts[i],ahead=dir*(p.s-probe.s),k=Math.abs(p.bend);
+      if(ahead>end||covered+ahead>range)break;
+      // At a crossing, the centreline's last samples use the heading of
+      // the default exit. Only the selected bearing is relevant here.
+      if(junction&&end-ahead<12)break;
+      if(ahead<=0||k<minimum||k<Math.abs(pts[i-1].bend)||k<=Math.abs(pts[i+1].bend))continue;
+      probe.s=p.s;
+      return {probe,distance:covered+ahead,bend:p.bend*dir};
+    }
+    if(covered+end>range)return null;
+    if(probe.edge===IMPORTED&&!r.source.loop)return {probe,distance:covered+end,bend:0};
+    // The through road's curvature cannot describe a selected side turn.
+    // Use the same 12 m turning arc as the Earth junction speed limit.
+    const angle=junction?exit.angles[exit.pick]:probe.edge===IMPORTED?0:turnBearing(probe,fork(probe).choice);
+    if(Math.abs(angle)>.56){
+      probe.s+=end*dir;
+      return {probe,distance:covered+end,bend:angle/12};
+    }
+    travel(probe,end+.001);
+    covered+=end+.001;
+  }
+  return null;
+}
+// Advisory only. Matching the integrator's grip, line and 2.2 m/s²
+// approach budget leaves a second to react before automatic braking.
+export function bendPreview(st,rider={},conditions=st.conditions||{}){
+  const v=st.speed;
+  if(!(v>2)||v<11&&at(st).grade>=-.01)return null;
+  const next=nextBend(st,clamp(v*12,80,320));
+  if(!next)return null;
+  const {probe,distance,bend}=next;
+  const {wet,ice,snow}=surfaceWeather(conditions);
+  const {grip}=tyreContact(rider,roadSurface(probe),wet,ice,snow);
+  const limit=bend?Math.min(32,Math.sqrt(4.3/Math.abs(bend))):Math.sqrt(2);
+  const speed=limit*Math.sqrt(grip*lineRadius(bend,st.lane));
+  const brake=!st.brake&&v>speed+.5&&distance<=v+(v*v-speed*speed)/(4.4*grip);
+  return {direction:bend<0?"Left":bend>0?"Right":"Turnaround",distance,speed,brake};
+}
 // Sound, scenery and the dashboard refer to the same physical sites. Signed
 // distance along the road keeps a waterfall on the correct side on a U-turn.
 const galleries={10:2300,11:615,12:5810,14:3800,17:13700,19:13200,22:19050,23:15630,28:2210,30:14600,31:2470};
@@ -847,8 +913,7 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   const flat=vWheel!=null?vWheel*(mass*9.81*.0045+.5*1.16*cda*vWheel*vWheel)/driveEfficiency:null;
   const measured=values.pwr??flat??(values.cad!=null?1.75*values.cad:null);
   const requested=measured??manual;
-  const wet=clamp(Math.max(conditions.wet||0,conditions.damp||0));
-  const ice=clamp(conditions.ice||0),snow=conditions.snow?clamp(conditions.wet||0):0;
+  const {wet,ice,snow}=surfaceWeather(conditions);
   const capacity=rider.capacity??20000;
   const inertiaMass=((rider.frontInertia??.068)+(rider.rearInertia??.078))/.342**2;
   const duration=dt,live=typeof peers==="function";
@@ -895,7 +960,7 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     st.draftWatts=driving&&draft>0&&v>=.65?Math.round((exposedDrag-drag)*v/driveEfficiency):0;
     // Positive signed curvature turns towards a positive lane offset.
     // Taking a wider line trades distance for a larger cornering radius.
-    const radius=clamp(1-p.bend*(st.lane??0),.82,1.18);
+    const radius=lineRadius(p.bend,st.lane);
     const vmax=p.limit*Math.sqrt(grip*radius);
     st.joules=(st.joules||0)+h*watts;
     // The reserve drop is temporary. Accumulated work also shows on the
@@ -971,6 +1036,7 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts,stance,
     // Integrate the exponential cadence response over the whole frame.
     // Using only its final RPM makes acceleration depend on refresh rate.
     pose.angle+=TAU/60*(target*dt+(initial-pose.rpm)/decay);
+    pose.levelTime=pose.inside=0;
   }else{
     // Split the frame where cadence reaches the coasting threshold. Even
     // a long frame must finish the same half-turn before levelling the feet.
@@ -979,12 +1045,19 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts,stance,
       pose.angle+=TAU/60*(initial-coast)/decay;
       settle=Math.max(0,dt-Math.log(initial/coast)/decay);
     }
-    // Lift the inside pedal while freewheeling in a turn. Avoid a sudden
-    // full revolution by taking the shortest path to the high pedal.
-    const raised=lateral>0?1.5*PI:.5*PI;
-    const stop=Math.abs(lateral)>1.2?raised+TAU*Math.round((pose.angle-raised)/TAU):
+    // Lift the inside pedal on a bend and wait for a clear exit to level
+    // it again. Small curvature changes must not pump the pedals up and down.
+    const inside=Math.abs(lateral)>1.2?Math.sign(lateral):
+      lateral*pose.inside>.75?pose.inside:0;
+    const raised=inside>0?1.5*PI:.5*PI;
+    const stop=inside?raised+TAU*Math.round((pose.angle-raised)/TAU):
       Math.ceil((pose.angle-.001)/PI)*PI;
-    pose.angle=mix(pose.angle,stop,-Math.expm1(-settle*decay));
+    // A critically damped settle avoids an abrupt kick as cadence drops
+    // through 12 rpm. Integrate its remaining fraction across this frame.
+    const prior=pose.inside===inside?pose.levelTime||0:0;
+    pose.levelTime=prior+settle;
+    pose.inside=inside;
+    pose.angle=mix(pose.angle,stop,1-(1+8*settle/(1+8*prior))*Math.exp(-8*settle));
   }
   // Chain travel is tied to crank rotation before angle wrapping. The rear
   // sprockets stop with the cranks even as the freewheel continues spinning.
@@ -1015,12 +1088,38 @@ function turnSignal(r){
   return Math.abs(turn)>.17?Math.sign(turn):0;
 }
 
+// Look through the bend before the bicycle turns. Follow the chosen
+// fork, but never sample the return leg past a summit turnaround.
+function sightLine(pose,dt,r,p,reduced){
+  if(reduced||pose.dir!==r.dir||r.opacity===0)pose.gaze=pose.sight=pose.brace=0;
+  if(reduced||!dt)return;
+  const moving=smooth(r.speed/4);
+  let yaw=0,pitch=0;
+  if(moving){
+    const {edge,s,dir,pick,name}=r;
+    const end=edge===IMPORTED&&!roads[edge].source.loop?left(r):Infinity;
+    const ahead=at(travel({edge,s,dir,pick,name:name||"free"},Math.min(end,r.speed*1.35,24)));
+    const delta=Math.atan2(p.fx*ahead.fz-p.fz*ahead.fx,p.fx*ahead.fx+p.fz*ahead.fz);
+    yaw=clamp(delta*.72,-.34,.34)*moving;
+    pitch=clamp((p.grade-ahead.grade)*.55,-.08,.08)*moving;
+  }
+  const ease=-Math.expm1(-dt*6);
+  pose.gaze=mix(pose.gaze||0,yaw,ease);
+  pose.sight=mix(pose.sight||0,pitch,ease);
+  pose.brace=mix(pose.brace||0,r.brake||r.autoBraking?moving:0,ease);
+}
+
 // A rider can move a whole line between recorder samples. Ease the drawn
 // path only, leaving the lane used by drafting and the replay file intact.
 export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
-  const {grade,bend}=at(r),{speed,lane=1.41,dir}=r;
+  const p=at(r),{grade,bend}=p,{speed,lane=1.41,dir}=r;
   const turn=bend*speed*speed;
+  // A replay or remote rider may only have wheel speed. Avoid spinning
+  // the cranks down a fast descent. Never override a real cadence.
+  if(rpm==null&&watts==null&&!r.standing&&!(r.stand>.2)&&
+     (r.brake||r.autoBraking||grade<-.045&&speed>9))pedalling=false;
   pedalStroke(pose,dt,speed,grade,rpm,pedalling,watts,r.stand??r.standing,turn,r.virtualGear,r.tuck);
+  sightLine(pose,dt,r,p,reduced);
   const signal=(r.role!=null||r.pacer)&&Math.abs(turn)<1&&!reduced&&speed>=2&&
     !r.brake&&!r.autoBraking&&pose.stand<.2;
   const hazard=signal&&roughAhead(r);
@@ -1066,15 +1165,33 @@ export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
 // Two rotating pacelines leave a clear channel at 1.41 m. Each virtual
 // rider takes a turn, peels off on a tangent arc and rejoins at the back.
 // Use ride time so resuming reconstructs the same place in the rotation.
-export function paceGroup(anchor,seconds){
+// A crosswind shears both lines downwind behind their leaders. Let a gust
+// build through the group over several pedal strokes, not one recorder tick.
+// Keep the transient steering state out of the rider's saved position.
+const packWind=new WeakMap();
+export function paceGroup(anchor,seconds,weather){
+  let lean=0;
+  if(weather){
+    const {side,head}=airflow(anchor,at(anchor),weather);
+    const wanted=clamp(side/Math.max(3,anchor.speed+head)/.32,-1,1)*smooth((anchor.speed-1)/4);
+    const last=packWind.get(anchor);
+    const dt=seconds-last?.seconds;
+    lean=dt>=0?last.lean+clamp((wanted-last.lean)*(-Math.expm1(-dt/2)),-.2*dt,.2*dt):wanted;
+    packWind.set(anchor,{lean,seconds});
+  }
   const bunch=[];
   for(let i=0;i<15;i++){
     const right=i>=8,count=right?7:8,arc=right?.56:.79,run=12;
     const half=run+PI*arc;
     const phase=wrap((i%8)*2/count+seconds*(right?.039:.035),2);
     const d=(phase%1)*half,theta=Math.max(0,d-run)/arc;
-    const gap=1+(phase<1?Math.min(d,run)+arc*Math.sin(theta):Math.max(run-d,0)-arc*Math.sin(theta));
-    const lane=(right?2.67:-.26)+(phase<1?1:-1)*arc*Math.cos(theta);
+    const offset=phase<1?Math.min(d,run)+arc*Math.sin(theta):Math.max(run-d,0)-arc*Math.sin(theta);
+    // The windward line leads. The larger left-hand group can fan out
+    // further, while the right line must clear both the player and verge.
+    const gap=1+offset+4*Math.max(0,right?lean:-lean);
+    const centre=right?2.67:-.26-1.07*Math.abs(lean);
+    const sweep=lean*(offset-run/2)/(run/2+arc);
+    const lane=centre+(right?.05:1.22)*sweep+(phase<1?1:-1)*arc*Math.cos(theta);
     const {name,edge,s,dir,pick,speed}=anchor;
     const rider=travel({name,edge,s,dir,pick,speed},gap);
     bunch.push({...rider,id:"pace"+i,label:"Pacer "+(i+1),pacer:true,lane,kit:1+i%9,angle:i*2.399,gap});

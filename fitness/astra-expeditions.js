@@ -53,16 +53,121 @@ export function unlocks(book){
 export function courseKey(st){
   return st.edge===IMPORTED?roads[IMPORTED]?.source.key||"personal":st.name;
 }
+// A public pass can be ridden from either end, including on a free ride.
+// Each side has its own clock. Summit courses already have a full-length
+// ghost, so only the shorter road efforts need extra, local timing traces.
+const climbProfiles=new WeakMap();
+function climbProfile(road,dir){
+  if(!road||!(dir===1||dir===-1))return null;
+  const start=dir>0?0:road.length,length=dir*(road.climb-start);
+  if(length<250||road.peak-road.points[dir>0?0:road.points.length-1].y<100)return null;
+  if(road.id===IMPORTED&&!(dir===1&&summits.some(s=>s.key===road.source?.key&&s.code===road.source?.code)))return null;
+  let profiles=climbProfiles.get(road);
+  if(!profiles)climbProfiles.set(road,profiles={});
+  if(profiles[dir])return profiles[dir];
+  // Cache suffix maxima for rolling 250 m ramps at 25 m intervals. At HUD
+  // refresh only the current window and its precomputed suffix are needed.
+  const height=d=>at({edge:road.id,dir,s:start+dir*d}).y;
+  const ramp=(d,span)=>{const rise=height(d+span)-height(d);
+    return {grade:rise/Math.sqrt(Math.max(.000001,span*span-rise*rise)),at:d,length:span};};
+  const steepest=[];
+  let best;
+  for(let i=0;i<=(length-250)/25;i++){
+    const next=ramp(length-250-25*i,250);
+    if(!best||next.grade>=best.grade)best=next;
+    steepest.push(best);
+  }
+  return profiles[dir]={key:road.id+":"+dir,start,length,ramp,steepest};
+}
+function newClimb(road,dir,s){
+  if(road.id===IMPORTED)return null;
+  const p=climbProfile(road,dir);
+  return p&&Math.abs(s-p.start)<.1?{key:p.key,seconds:0,distance:0,trace:[[0,0]]}:null;
+}
+function trackClimb(run,road,dir,s,dt,ds){
+  const a=run.climb;
+  if(!a)return;
+  const p=climbProfile(road,dir);
+  if(a.key!==p?.key||Math.abs((s-p.start)*dir-a.distance)>.1){
+    run.climb=null;return;
+  }
+  const before=a.distance;
+  a.distance=(s-p.start)*dir+ds;
+  if(a.distance>=p.length&&ds>0){
+    a.seconds+=dt*clamp((p.length-before)/ds);
+    a.trace.push([Math.round(10*a.seconds),Math.round(p.length)]);
+    const finished=run.climbs??={};
+    if(!finished[a.key]||finished[a.key].seconds>a.seconds)
+      finished[a.key]={seconds:a.seconds,trace:a.trace};
+    run.climb=null;
+  }else{
+    a.seconds+=dt;
+    // Bound storage by distance even if the rider stops on a climb.
+    if(a.distance-a.trace.at(-1)[1]>=50&&p.length-a.distance>1)
+      a.trace.push([Math.round(10*a.seconds),Math.round(a.distance)]);
+  }
+}
+// Invert the personal ghost (tenths of seconds, metres) at equal distance.
+// A stopped rider can have multiple samples at one distance. Use first arrival.
+function bestTime(record,distance,length){
+  const trace=record?.trace;
+  if(!Array.isArray(trace)||trace.length<2||trace.at(-1)?.[1]!==Math.round(length))return null;
+  let lo=0,hi=trace.length-1;
+  while(hi-lo>1){
+    const mid=(hi+lo)>>1;
+    if(trace[mid]?.[1]<distance)lo=mid;else hi=mid;
+  }
+  const a=trace[lo],b=trace[hi];
+  if(!a||!b||!(a[0]>=0&&b[0]>=a[0]&&b[1]>a[1]))return null;
+  const t=mix(a[0],b[0],clamp((distance-a[1])/(b[1]-a[1])))/10;
+  return Number.isFinite(t)?t:null;
+}
+export function climbPacing(st,book){
+  const p=climbProfile(roads[st.edge],st.dir);
+  if(!p)return null;
+  const d=st.dir*(st.s-p.start),remaining=p.length-d;
+  if(!(d>=0&&remaining>.01))return null;
+  const here=p.ramp(d,Math.min(250,remaining));
+  const later=p.steepest[Math.floor((remaining-250)/25)];
+  const ramp=later?.grade>here.grade?later:here;
+  const run=st.attempt;
+  let record,elapsed=null;
+  if(run&&!run.assisted&&run.edge===st.edge){
+    if(st.edge===IMPORTED&&run.valid&&!run.finish&&run.key===courseKey(st)){
+      record=book?.records?.[run.key];elapsed=run.seconds;
+    }else if(run.climb?.key===p.key){
+      record=book?.climbs?.[p.key];elapsed=run.climb.seconds;
+    }
+  }
+  const pb=bestTime(record,d,p.length);
+  return {remaining,elapsed,gap:pb==null?null:elapsed-pb,
+    ramp:{grade:ramp.grade,distance:ramp.at-d,length:ramp.length}};
+}
+export function climbLabel(info,near,far){
+  if(!info)return "";
+  const {gap,ramp}=info,parts=[];
+  if(Number.isFinite(gap)){
+    const n=Math.round(Math.abs(gap));
+    const clock=n<60?n+"s":Math.floor(n/60)+":"+String(n%60).padStart(2,"0");
+    parts.push(n?clock+(gap>0?" behind PB":" ahead of PB"):"On PB pace");
+  }
+  if(ramp?.grade>0&&Number.isFinite(ramp.distance)){
+    const d=ramp.distance;
+    parts.push("Max "+(100*ramp.grade).toFixed(1)+"%"+(d<10?" now":" in "+(d<1000?near(d):far(d))));
+  }
+  return parts.join(" · ");
+}
 export function beginAttempt(state){
   const key=courseKey(state),road=roads[state.edge];
   const summit=key.startsWith("summit");
   const valid=key!=="personal"&&key!=="free"&&state.dir===1&&state.s<.1;
-  return {key,valid,edge:state.edge,roadStart:state.s<1&&state.dir===1,roads:[],peaks:[],
+  return {key,valid,edge:state.edge,climb:newClimb(road,state.dir,state.s),roadStart:state.s<1&&state.dir===1,roads:[],peaks:[],
     gates:valid?raceGates(state):[],length:valid?(summit?road.length:plan(key).length):0,seconds:0,trace:[[0,0]],target:road.climb};
 }
 export function trackAttempt(run,st,oldS,oldDir,dt,ds){
-  if(!run||dt<=0)return;
+  if(!run||dt<=0||run.assisted)return;
   const road=roads[run.edge],finish=oldS+ds,changed=st.edge!==run.edge;
+  trackClimb(run,road,oldDir,oldS,dt,ds);
   if(run.roadStart&&oldDir===1&&road.gain>=100&&oldS<road.climb&&finish>=road.climb){
     const name=road.source?.key||road.id!==IMPORTED&&road.name;
     if(name&&!run.peaks.includes(name))run.peaks.push(name);
@@ -70,6 +175,11 @@ export function trackAttempt(run,st,oldS,oldDir,dt,ds){
   if(changed){
     if(run.roadStart&&oldDir===1&&!run.roads.includes(road.name))run.roads.push(road.name);
     run.roadStart=oldDir===1;run.edge=st.edge;
+    // The tick straddles a junction. Only count the new road's fraction.
+    const next=roads[st.edge],start=st.dir>0?0:next.length;
+    const extra=Math.abs(st.s-start);
+    run.climb=newClimb(next,st.dir,start);
+    if(ds>0)trackClimb(run,next,st.dir,start,dt*clamp(extra/ds),extra);
   }
   if(!run.valid||run.finish)return;
   splits(st,run.gates,ds,run.seconds+dt,dt);
@@ -90,7 +200,13 @@ export function scoreRide(prior,st,now=Date.now()){
   book.distance+=st.metres;book.gain+=st.ascent;book.rides++;
   book.roads=[...new Set([...book.roads,...a.roads])];
   book.peaks=[...new Set([...book.peaks,...a.peaks])];
-  if(a.finish){
+  if(!a.assisted&&a.climbs){
+    const best=book.climbs??={};
+    for(const [key,effort] of Object.entries(a.climbs)){
+      if(!best[key]||effort.seconds<best[key].seconds)best[key]=effort;
+    }
+  }
+  if(a.finish&&!a.assisted){
     const best=book.records[a.key];
     if(!best||best.seconds>a.finish)book.records[a.key]={seconds:a.finish,trace:a.trace,when:now};
     const c=challenge(now);
@@ -151,6 +267,18 @@ function wheels(r,others){
   return result.sort((a,b)=>a.gap-b.gap);
 }
 
+// Prefer a reachable slipstream over an equally close wheel across the
+// road. Penalise a wake that blows beyond the verge rather than chasing it.
+function shelteredWheel(near,lane,slope){
+  let wheel,best=Infinity;
+  for(const w of near){
+    if(w.gap<1.95||w.gap>12)continue;
+    const wake=w.lane-slope*w.gap;
+    const score=w.gap+1.7*Math.abs(wake-lane)+2*Math.max(0,Math.abs(wake)-3.1);
+    if(score<best){best=score;wheel=w;}
+  }
+  return wheel;
+}
 function passLine(r,near,target,side){
   const room=x=>Math.abs(x)<=3.1&&lineClear(r.lane,x,near);
   if(room(target))return target;
@@ -174,9 +302,12 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
     const i=r.slot??Number(r.id.slice(2));
     const {side,head}=airflow(r,p,conditions);
     const peers=me.tt?[]:snapshot.filter(o=>o.id!==r.id&&o.edge>=0);
-    const near=wheels(r,peers),wheel=near.find(w=>w.gap>=1.95&&w.gap<=12);
-    const echelon=clamp(side*(wheel?.gap||2)/Math.max(3,r.speed+head),-1.4,1.4);
-    const outside=Math.abs(side)>.4?Math.sign(side):i%2?1:-1;
+    const slope=clamp(side/Math.max(3,r.speed+head),-.6,.6)*clamp((r.speed-1)/4);
+    // Turn the line gradually through gusts and changing road bearings.
+    const lean=r.wakeSlope=mix(r.wakeSlope??slope,slope,-Math.expm1(-dt/1.6));
+    const near=wheels(r,peers),wheel=shelteredWheel(near,r.lane,lean);
+    const echelon=clamp(lean*(wheel?.gap||2),-1.65,1.65);
+    const outside=Math.abs(lean)>.05?Math.sign(lean):i%2?1:-1;
     const reserve=r.reserve==null?1:r.reserve/(r.body.capacity||20000);
     const spent=1-clamp(reserve);
     const tired=clamp((r.fatigue||0)*.6+spent*.4);
@@ -202,15 +333,21 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
     if(me.tt)intensity=sprint?1.45:clamp(.96+p.grade*.85,.78,1.09);
     intensity*=1-tired*(sprint?.34:.1);
     const passing=wheel&&wheel.closing>.6&&wheel.gap<Math.max(4,wheel.closing*2);
+    // Lead from the windward half to leave space for a diagonal line.
     const home=.68*(i%7-3);
+    const leadLine=pulling?mix(home,1.85*outside,clamp(Math.abs(lean)*3)):home;
     const line=rotating?r.peel:wheel&&passing?
-      wheel.lane+outside*1.04:wheel&&!attack&&!sprint?wheel.lane-echelon:home;
-    r.targetLane=me.tt?1.41:passLine(r,near,clamp(line,-3.1,3.1),outside);
+      wheel.lane+outside*1.04:wheel&&!attack&&!sprint?wheel.lane-echelon:leadLine;
+    const target=passLine(r,near,clamp(line,-3.1,3.1),outside);
+    r.targetLane=me.tt?1.41:mix(r.lane,target,-Math.expm1(-dt/(passing?.25:.75)));
     // Anticipate slower wheels ahead. Avoid braking for a faster rider
     // pulling away or for someone on the other side of the bunch.
-    const blocked=near.find(w=>w.gap>0&&w.closing>0&&Math.abs(w.lane-r.lane)<.76&&
-      Math.abs(w.lane-r.targetLane)<.76&&w.gap-w.closing<2.1);
-    if(blocked)intensity*=clamp((blocked.gap-blocked.closing-1.2)/.9);
+    const blocked=near.find(w=>w.gap>0&&w.closing>(sprint?0:-.65)&&Math.abs(w.lane-r.lane)<.78&&
+      Math.abs(w.lane-r.targetLane)<.78);
+    if(blocked){
+      const available=blocked.gap-blocked.closing*2.2;
+      intensity*=clamp((available-1.85)/1.55);
+    }
     if(!sprint&&((p.grade<-.05&&r.speed>13)||r.autoBraking))intensity=0;
     if(partner)intensity=clamp(1+(riderAtStart.metres-r.metres)/25,.33,1.25);
     const watts=Math.min(2000,r.body.cp*intensity);

@@ -1,8 +1,8 @@
 // Indoor ride surface shared by Fitness and InFlite. Only loaded on request.
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,
-  summits,summitCourse,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
+  summits,summitCourse,climbPacing,climbLabel,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
 import {director,highlights,clipWriter} from "./astra-tv.js";
-import {rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,
+import {wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,
   astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
 import {alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
@@ -12,13 +12,13 @@ import {garageData,fittingRoom,locker} from "./astra-garage.js";
 import {visibleStyle} from "./astra-identity.js";
 import {twinForms,twinSetup,spawnTwin,stepTwin,tyreSetup,twinGap} from "./astra-twin.js";
 import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls} from "./astra-racing.js";
-import {drawMap,cafes,cafeAt,riddenPath} from "./alpine-land.js";
+import {drawMap,cafes,cafeAt,riddenPath,cover,terrain} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
-import {publicRoads,dashboardProfile,packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
+import {portal,bendPreview,publicRoads,dashboardProfile,packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
 import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour,skinColour} from "./alpine-scene.js";
 import {summitBend} from "./alpine-scenery.js";
-import {lighting,weatherLayer} from "./alpine-light.js";
+import {dayCycle,lighting,weatherLayer} from "./alpine-light.js";
 
 // A surface pack contains RGBA pixels only. No scripts, account data or tracks.
 let ultraTexture;
@@ -51,8 +51,8 @@ function styles(){
 }
 
 // All presence data stays in memory. The server resolves identity from the session.
-export function liveGroup(owner,active,position,change,{course,watch=false,room}={}) {
-  let session="",closed=false,timer,backoff=2000,lastAck=-Infinity;
+export function liveGroup(owner,active,position,change,{course,watch=false,room,meet}={}) {
+  let session="",closed=false,timer,backoff=2000,lastAck=-Infinity,epoch;
   let riders=[],timeline,message="Connecting…";
   async function send(op,data) {
     const res=await fetch("/api/fitness/ride-world",{method:"POST",credentials:"same-origin",
@@ -86,12 +86,14 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room}
     try{
       const packet=await send(st?session?"move":"join":watch?"watch":"list",st?
         {edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,session,course,
-          kit:st.outfit,style:st.style,lane:st.lane,standing:st.stand>=.5,gesture,
+          kit:st.outfit,style:st.style,lane:st.lane,standing:st.stand>=.5,gesture,meet:meet?.(),
           broadcast:st.broadcast||undefined,scene:st.broadcast?st.scene:undefined}:{course});
       if(closed || !active()){leave(packet.session);return close();}
       if(gesture&&st.gesture===gesture)delete st.gesture;
       session=packet.session||"";
       const clock=performance.now();lastAck=clock;
+      // Anchor shared weather to the world clock, independent of device time.
+      if(Number.isFinite(packet.now))epoch=packet.now-(now+clock)/2;
       const rows=packet.riders.filter(r=>roads[r.edge] && r.s<=roads[r.edge].length);
       const next=packetRiders(rows,riders,packet.now,clock,clock-now);
       timeline=riderTimeline(next,riders);
@@ -111,7 +113,7 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room}
     timer=setTimeout(sync,backoff);
   }
   sync();
-  return {close,get session(){return session;},get publishing(){return !!session&&performance.now()-lastAck<12000;},get message(){return message;},all(now=performance.now()){
+  return {close,utc:()=>epoch==null?Date.now():epoch+performance.now(),get session(){return session;},get publishing(){return !!session&&performance.now()-lastAck<12000;},get message(){return message;},all(now=performance.now()){
     return timeline?.(now)||[];
   }};
 }
@@ -240,19 +242,64 @@ export function roadClimate(weather,previous,dt){
   const {temp,wet,snow,wind}=weather;
   const start=Number.isFinite(previous)?clamp(previous):wet;
   const seconds=wet>start?14:clamp(260-5*temp-2*wind,65,360);
-  const damp=wet+(start-wet)*Math.exp(-Math.max(dt,0)/seconds);
+  const damp=weather.film??wet+(start-wet)*Math.exp(-Math.max(dt,0)/seconds);
   return {...weather,damp,ice:damp*clamp((1-temp)/5)*(snow?.75:1)};
 }
 
+// The front travels ENE at 11 m/s. Warp its leading edge across the
+// direction of travel so opposite valleys can have different conditions.
+// The horizontal normal is also the direction of the distant rain curtain.
+export function frontAt(x,z,seconds){
+  const along=.8*x-.6*z,cross=.6*x+.8*z;
+  const warp=540*Math.sin(cross/1750)+168*Math.sin(cross/580);
+  const tilt=540/1750*Math.cos(cross/1750)+168/580*Math.cos(cross/580);
+  const t=seconds-(along+warp)/11;
+  const nx=.8+.6*tilt,nz=-.6+.8*tilt,size=Math.hypot(nx,nz);
+  return {t,west:-nx/size,south:-nz/size};
+}
+const rainBand=t=>clamp((Math.sin(t/164)+.48*Math.sin(t/63)+.21*Math.cos(t/37)-.45)*1.19);
+
+// The ridge shadow follows the same UTC sun for every rider, independent
+// of preferred camera lighting. Only terrain is cached, never weather or a
+// rider's clock. Keys are road objects so unloading a course releases it.
+const horizons=new WeakMap();
+function roadSun(position,p,now,wood){
+  const road=roads[position.edge];
+  let cache=horizons.get(road);
+  if(!cache)horizons.set(road,cache=new Map());
+  // Sample the lip of the road cut and the distant hillside. Interpolate
+  // both along the road and between compass bearings to avoid jumps in grip.
+  function slope(index,point){
+    point=(point+8)%8;
+    const key=8*index+point;
+    const known=cache.get(key);
+    if(known!=null)return known;
+    const a=at({edge:position.edge,s:Math.min(road.length,index*20),dir:1});
+    const dx=Math.cos(point*Math.PI/4),dz=Math.sin(point*Math.PI/4);
+    const rise=d=>(terrain(a.x+d*dx,a.z+d*dz)-a.y)/d;
+    const value=Math.max(0,rise(42),rise(205));
+    if(cache.size>=64)cache.delete(cache.keys().next().value);
+    cache.set(key,value);
+    return value;
+  }
+  const index=position.s/20,i=Math.floor(index);
+  const blend=(a,b,t)=>a+(b-a)*t;
+  const horizon=k=>blend(slope(i,k),slope(i+1,k),index-i);
+  const {sun:[x,y,z],twilight}=dayCycle((now%2880000+2880000)%2880000);
+  const azimuth=Math.atan2(z,x)*4/Math.PI,k=Math.floor(azimuth);
+  const ridge=blend(horizon(k),horizon(k+1),azimuth-k);
+  const light=clamp(.5+3*(y/Math.hypot(x,z)-ridge));
+  // Pitch and tangent both reverse on a U-turn. Their product does not.
+  const incidence=(y-p.grade*(x*p.fx+z*p.fz))/Math.hypot(x,y,z)/Math.hypot(1,p.grade);
+  return clamp(incidence*1.62)*light*(1-.84*wood)*(1-twilight);
+}
+
 export function conditions(sky,hours,height,now=Date.now(),position){
-  // A shared front sweeps across the map at roughly 11 m/s.
   const p=position&&at(position);
-  const t=now/1000-(p?(p.x*.72+p.z*.69)/11:0);
   const mist=p&&([18,19].includes(position.edge)||roads[position.edge]?.source?.key==="summit6")?
     .42*clamp((830-height)/610):0;
   const local=sky==="forecast"&&hours?.find(h=>h.t<=now&&now<h.t+36e5);
   const snowLine={winter:360,spring:1150,summer:1980,autumn:850}[position?.season]??810;
-  const cold=height>snowLine;
   const cloudBand=clamp(1-Math.abs(height-(snowLine-240))/180);
   if(local){
     const wet=clamp((local.rain||0)*.6+(local.code>=51?.28:0));
@@ -261,17 +308,63 @@ export function conditions(sky,hours,height,now=Date.now(),position){
       wind:local.wind||0,dir:local.dir||0,temp:local.temp??15,label:snow?"Snow":thunder?"Thunderstorm":wet?"Rain":"Forecast"};
   }
   const dynamic=sky==="live"||sky==="forecast";
-  const storm=clamp((Math.sin(t/128)+.53*Math.sin(t/51)-.42)*1.2);
-  const wet=dynamic?storm:sky==="thunder"?1:sky==="rain"||sky==="snow"?.86:0;
-  const snow=sky==="snow"||dynamic&&cold&&wet>0;
-  const wind=dynamic?9+4*Math.cos(t/47)+14*storm:sky==="clear"?0:19;
-  const thunder=sky==="thunder"||dynamic&&!snow&&storm>.92;
-  const label=snow?"Snow":thunder?"Thunderstorm":wet?"Rain":wind?"Breeze":"Clear";
-  return {wet,thunder,front:dynamic?clamp((Math.sin((t+86)/128)+.53*Math.sin((t+86)/51)+.32)*.8):wet,mist:dynamic?Math.max(mist,wet*.7,cloudBand*(.32+.44*storm)):wet*.7,snow,wind,dir:dynamic?210+80*Math.sin(t/201):245,
-    temp:snow?Math.min(-1,(snowLine-height)*.0065):sky==="rain"||sky==="thunder"?8:
-      (position?.season?2+snowLine*.0065:18)-height*.0065-(dynamic?storm*2:0),
-    label:sky==="forecast"?"Simulated · "+label:label};
+  if(dynamic){
+    const {x,z}=p||{x:0,z:0},{t,west,south}=frontAt(x,z,now/1000);
+    const storm=rainBand(t);
+    const dir=(Math.atan2(west,-south)*180/Math.PI+360+13*Math.sin(t/154))%360;
+    const wood=p?cover(x,z,height)[0]:0;
+    // Sample the actual upwind ridge, not the rider's heading. Wind and
+    // precipitation shelter must be identical on both sides of a group.
+    const ridge=p?clamp((terrain(x+west*260,z+south*260)-height-10)/125):0;
+    const roof=p?portal(position.edge,position.s):0;
+    const shelter=clamp(.46*wood+.58*ridge);
+    const exposed=(1-.48*ridge-.14*wood)*(1-roof);
+    const gust=1+.13*Math.sin(t/6.7)+.055*Math.cos(t/2.4);
+    const wind=(10+3*Math.cos(t/54)+17*storm)*gust*(1-.84*shelter)*(1-roof);
+    const sun=p&&roof<1?roadSun(position,p,now,wood)*(1-roof):0;
+    const temp=2+(snowLine-height)*.0065-storm*2-.65*shelter;
+    const wet=storm*exposed,snow=wet>0&&(height>snowLine||temp<=.7);
+    const thunder=!snow&&storm>.92&&roof<1;
+    // Reconstruct the last ten minutes at this point. Use short, fixed
+    // midpoint steps, so neither frame rate nor arrival time affects grip.
+    // Exposed slopes drain and warm first. Shaded bends and snow stay wet.
+    const runoff=clamp(Math.abs(p?.grade||0)*8);
+    const drying=clamp(258-6*temp-1.8*wind+125*shelter-105*sun-28*runoff,60,410);
+    const drain=Math.exp(-20/drying),soak=Math.exp(-20/14);
+    let film=0;
+    if(exposed>0)for(let age=590;age>0;age-=20){
+      const rain=exposed*rainBand(t-age);
+      film=rain+(film-rain)*(rain>film?soak:drain);
+    }
+    // Use a weighted centroid rather than jumping from one rain sample
+    // to the next. A small far-horizon weight lets a clearing bank recede.
+    const near=rainBand(t+65),middle=rainBand(t+135),far=rainBand(t+210);
+    const incoming=Math.max(near,middle,far);
+    const range=(11*(65*near+135*.6*middle+210*.3*far)+180*storm+2600*.03)/
+      (near+.6*middle+.3*far+storm+.03);
+    const front=clamp(Math.max(storm*.68,incoming));
+    const label=snow?"Snow":thunder?"Thunderstorm":wet>.03?"Rain":shelter>.45||roof>.7?"Sheltered":"Breeze";
+    return {wet,film,wind,dir,temp,snow,thunder,front,west,south,shelter,incoming,range,
+      mist:Math.max(mist,wet*.7,cloudBand*(.32+.44*storm)),
+      label:sky==="forecast"?"Simulated · "+label:label};
+  }
+  const thunder=sky==="thunder",snow=sky==="snow";
+  const wet=thunder?1:sky==="rain"||snow?.86:0;
+  const label=snow?"Snow":thunder?"Thunderstorm":wet?"Rain":"Clear";
+  return {wet,snow,thunder,label,front:wet,mist:wet*.7,wind:sky==="clear"?0:19,dir:245,
+    temp:snow?Math.min(-1,(snowLine-height)*.0065):wet?8:(position?.season?2+snowLine*.0065:18)-height*.0065};
 }
+// Forecast the first stretch beyond a fork when the choice opens. A
+// consistent travel time keeps the comparison stable during a sprint.
+export function exitWeather(st,pick,utc){
+  const r=fork(st).options[pick],distance=Math.min(850,r.length*.65);
+  const probe={edge:r.id,s:st.dir>0?distance:r.length-distance,dir:st.dir,season:st.season};
+  const atExit=conditions("live",null,at(probe).y,utc+1000*(left(st)+distance)/8,probe);
+  const {ice,snow,thunder,wet,damp,shelter,wind}=roadClimate(atExit,0,0);
+  return ice>.1?"Ice":snow?"Snow":thunder?"Storm":wet>.05?"Rain":damp>.24?"Damp":
+    shelter>.42?"Sheltered":wind>18?"Windy":"Dry";
+}
+
 // Drop old poses so a returning rider doesn't resume a turn from a
 // previous session. Allocate only when someone has left.
 function retainRiders(motion,riders,local=false){
@@ -361,7 +454,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   }
   let summitPhoto=null,shutter=null;
   function climate(dt){
-    const weather=conditions(sky,forecastHours,at(state).y,Date.now(),state);
+    const utc=group?.utc()??Date.now();
+    if(sky==="live"&&mode==="friends")state.season=calendarSeason(new Date(utc));
+    const weather=conditions(sky,forecastHours,at(state).y,utc,state);
     state.conditions=roadClimate(weather,state.damp,dt);
     state.damp=state.conditions.damp;
   }
@@ -409,7 +504,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   const savedLight=restored?.ride?.lighting;
   let lightingMode=savedLight==="cycle"||Object.hasOwn(lighting,savedLight)?savedLight:"day";
   let group=null,active=false,scene,frame=0,manual=false,watts=140,pace=27;
-  let peers=restored?.ride?.bunch||[],pack,input={},rollout=0,clock=0,tag=0,stopDraw=()=>{},refresh=()=>{};
+  let peers=restored?.ride?.bunch||[],wheel,meetup,pack,input={},rollout=0,clock=0,tag=0,stopDraw=()=>{},refresh=()=>{};
   // Measurements remain local unless the rider asks to update their private profile.
   const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:"hoods",psi:wardrobe.psi,bike:bikes[kit[3]].mass};
   let remember=false,fields=[],rider,explore=false,showFPS=false;
@@ -864,6 +959,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         }):[h("small",{},group.message)]));
         if(selected)box.append(h("small",{},"Start beside your friend in free ride."));
       };
+      if(sky==="live")block.append(h("small",{},"Changing weather uses the shared season and road conditions."));
+      block.append(h("small",{},"When a friend is just ahead, open Race controls to hold their wheel. Steer or brake to release."));
       if(!track&&state.name==="free")block.append(clubHomes());
       group=liveGroup(owner,current,null,update,{course:track?.code});
     }
@@ -1266,7 +1363,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const {leaders}=tourTable(book.tour);
       for(const [key,r] of Object.entries(leaders))if(r?.id===0){state.outfit[0]=jerseys[key][1];delete state.style.primary;delete state.style.secondary;break;}
     }
-    state.lane??=1.41;state.brake=false;
+    state.lane??=1.41;state.brake=false;delete state.targetLane;
     state.metres??=ride.distance||0;state.seconds??=ride.s?.t?.at(-1)||0;
     resetMotion();manual=!hasSensor;
     if(remember){
@@ -1295,7 +1392,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     ride.lighting=lightingMode;
     ride.world=state;active=true;clock=performance.now();
     if(mode==="friends"){
-      group=liveGroup(owner,()=>current() && active && !document.hidden,()=>state,()=>refresh(),{course:track?.code,room:event?.id});
+      group=liveGroup(owner,()=>current() && active && !document.hidden,()=>state,()=>refresh(),{course:track?.code,room:event?.id,meet:()=>meetup?.point});
     }
     const same=ride.mode===mode;
     ride.mode=mode==="friends"?"solo":mode;
@@ -1311,7 +1408,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(mode==="pace"){
       pack=ride.pack=same&&ride.pack||{edge:state.edge,name:state.name,s:state.s,dir:state.dir,pick:state.pick,speed:state.speed};
       rollout=pack.rollout||0;
-      peers=paceGroup(pack,rollout);
+      peers=paceGroup(pack,rollout,state.conditions);
     }
   }
   // The recorder and the between-tick preview need the same draft model.
@@ -1333,8 +1430,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const approach=roads[state.edge];
     const oldS=state.s,oldDir=state.dir;
     const riderAtStart=mode==="race"||mode==="partner"||mode==="twin"?{...state}:null;
+    wheel?.step(clock);
     const metres=advance(state,dt,input,rider,manual?watts:0,state.conditions,drafting(clock-dt*1000));
-    if(cohesion&&mode==="friends"&&(!event||event.kind==="group"))regroup(state,group?.all(clock)||[],dt);
+    if(cohesion&&mode==="friends"&&!wheel?.active&&(!event||event.kind==="group"))regroup(state,group?.all(clock)||[],dt);
     state.seconds+=dt;state.metres+=metres;
     if(event)raceProgress(state,event,manual,input);
     if(!state.attempt.assisted)trackAttempt(state.attempt,state,oldS,oldDir,dt,metres);
@@ -1354,7 +1452,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const old=pack.speed;
       pack.speed+=clamp(target-pack.speed,-2*dt,2.7*dt);
       if(dt<=5)travel(pack,(old+pack.speed)*.5*dt);
-      peers=paceGroup(pack,rollout);
+      peers=paceGroup(pack,rollout,state.conditions);
     }
     values.spd=state.speed;
     values.ele=at(state).y;
@@ -1395,6 +1493,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     // A simulated ride may still have a heart strap. Once a reading has
     // arrived, keep its slot visible so a dropout is never mistaken for zero.
     if(manual)data.cad.parentElement.hidden=data.hr.parentElement.hidden=true;
+    let climbInfo=null;
     const road=h("b"),ascent=h("span"),automatic=h("i.al-automatic",{hidden:true},"Auto");
     const top=h("section.al-card.al-top",{},
       h("div.al-totals",{},stat("speed",unit+"/h","gauge"),stat("distance",unit,"pin"),stat("height",metric?"m ↑":"ft ↑","mountain"),stat("time","Time","today")),
@@ -1403,20 +1502,23 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const names=h("div.al-names");
     const forkBox=h("div.al-turn",{hidden:true}),tip=h("div.al-tip",{hidden:true,role:"status"});
     const turnInfo=junctionHeading(metric),options=h("div",{role:"group","aria-label":"Choose the next road"});
+    const brakeStatus=h("span.al-brake-status",{role:"status","aria-atomic":"true"});
     const turnStatus=h("span.al-turn-status",{role:"status","aria-atomic":"true"});
     forkBox.append(turnInfo.el,options);
     const workout=intervalPanel(),target=workout.el;
     target.classList.add("al-target");
     const reverse=btn("U-turn",()=>{
       if(state.stage!=null||event)return;
+      wheel?.release();
       state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
       state.dir*=-1;state.pick=null;state.name=track?"imported":"free";
       resetMotion();
       turnKey="";refresh();
     });
     if(state.stage!=null)reverse.disabled=true;
-    const steer=dir=>{state.targetLane=clamp((state.targetLane??state.lane)+dir*.45,-3.2,3.2);refresh();};
+    const steer=dir=>{wheel?.release();state.targetLane=clamp((state.targetLane??state.lane)+dir*.45,-3.2,3.2);refresh();};
     const braking=btn("Brake",()=>{
+      wheel?.release();
       state.brake=!state.brake;braking.setAttribute("aria-pressed",String(state.brake));
       if(state.brake)state.draftWatts=0;
       braking.textContent=state.brake?"Release brake":"Brake";refresh();
@@ -1491,6 +1593,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       // A tap, key press or Companion confirmation of the planned branch
       // must preserve the remaining itinerary, pacers and timed attempt.
       if(event||track||state.stage!=null||!fork(state).options[n]||n===fork(state).choice)return;
+      wheel?.release();
       state.attempt.valid=false;ghostBase=null;
       state.pick=n;state.name="free";
       for(const q of peers)if(q.edge===state.edge){q.pick=n;q.name="free";}
@@ -1504,6 +1607,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       clearTimeout(tipTimer);show(msg);
       tipTimer=setTimeout(()=>show(""),3600);
     };
+    if(mode==="friends"&&!event&&!state.tt){
+      wheel=wheelControl(state,now=>group?.all(now)||[],notice,metric);
+      reserve.after(wheel.el);
+      if(!track||summits.some(s=>s.key===track.key&&s.code===track.code)){
+        meetup=rollingRegroup(state,now=>group?.all(now)||[],notice,metric);
+        wheel.el.after(meetup.el);
+      }
+    }
     if((event||mode==="race")&&!state.tt)racing.append(tactics(state,()=>mode==="friends"?group?.all()||[]:peers,notice));
     const {sound,speaker,row}=sounds.live(notice);
     racing.append(row);
@@ -1519,13 +1630,13 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         return true;
       }});
     const navigation=h("div.al-navigation",{},top,target);
-    panel.append(canvas,zoom,tools,names,sensors,navigation,mapBtn,crowd,forkBox,turnStatus,tip,foot,racing,desktop.strip,desktop.help,loading);
+    panel.append(canvas,zoom,tools,names,sensors,navigation,mapBtn,crowd,forkBox,turnStatus,brakeStatus,tip,foot,racing,desktop.strip,desktop.help,loading);
     const earthTurns=track?.earth?earthTurnPanel(panel,state,metric,turnStatus,()=>refresh()):null;
     host.replaceChildren(panel);
     const resize=new ResizeObserver(()=>{if(active&&panel.isConnected)refresh();});
     resize.observe(panel);
     const unlink=companion&&!offline?shareScreen(api,()=>active&&current()&&panel.isConnected,
-      ()=>rideScreen(state,input,{others:nearby(performance.now()),mode,eventKind:event?.kind,cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered()}),cmd=>{
+      ()=>rideScreen(state,input,{climbInfo,others:nearby(performance.now()),mode,eventKind:event?.kind,cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered()}),cmd=>{
         if(cmd.kind==="turn"){
           if(cmd.edge!==state.edge||cmd.dir!==state.dir||track||event||state.stage!=null)return false;
           choose(cmd.pick);
@@ -1538,7 +1649,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         else if(cmd.kind==="lap")lap();
         else if(mode==="friends"&&Object.hasOwn(reactions,cmd.kind))react(cmd.kind);
       },notice):()=>{};
-    stopDraw=()=>{sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);};
+    stopDraw=()=>{wheel?.release();wheel=null;meetup=null;sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);};
     const riding=()=>zoom.hidden||desktop.wide.matches&&!lost;
     let guided;
     // Locked races and automatic turnarounds use the road-name row. Never
@@ -1572,6 +1683,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(key!==turnKey){
         turnKey=key;
         junction=turnButtons(state,metric,choose,true);
+        if(sky==="live"){
+          const utc=group?.utc()??Date.now();
+          for(const [i,b] of junction.buttons.entries()){
+            const label=exitWeather(state,junction.choices[i].pick,utc);
+            b.append(h("span.al-outlook",{},label));
+            b.setAttribute("aria-description","Weather ahead · "+label);
+          }
+        }
         options.replaceChildren(...junction.buttons);
       }
       const selectedExit=junction.choices.find(q=>q.pick===n.choice);
@@ -1595,7 +1714,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         (state.draftWatts?" · ≈"+state.draftWatts+" W saved":"");
       draft.update(state.draftWatts);
       reserve.textContent="Reserve "+display((state.reserve??20000)/200)+"% · "+(ftp?"FTP ":"Est. FTP ")+rider.cp+" W · Line "+display(state.lane,1)+" m"+(values.gear?" · Gear "+values.gear:motion.get("self")?.gear?" · Est. gear "+motion.get("self").gear:"");
-      race.textContent=state.brake?"Braking":state.autoBraking?"Cornering":state.draft>.005?display(state.draft*100)+"% draft":"Race";
+      wheel?.refresh();meetup?.refresh();
+      race.textContent=state.brake?"Braking":wheel?.active?"On wheel":state.autoBraking?"Cornering":state.draft>.005?display(state.draft*100)+"% draft":"Race";
       data.power.textContent=display(wattsShown);
       const intensityPct=Number.isFinite(wattsShown)?Math.round(100*wattsShown/rider.cp):null;
       const load=intensityPct==null?"Power unavailable":intensityPct+"% of "+(ftp?"FTP":"estimated FTP");
@@ -1613,6 +1733,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       gauges.update(status,wattsShown,desktop.wide.matches&&!panel.classList.contains("al-minimal"));
       const rate=showFPS && riding()?" · "+(scene?.fps||"…")+" fps":"";
       source.textContent=(state.broadcast?(group?.publishing?"● Live · ":"Off air · "):"")+(manual?"Simulated":light||"Live sensors")+rate;
+      source.classList.toggle("al-stale",!!values.trainerStale);
       data.speed.textContent=display(state.speed*3600/scale,1);
       data.distance.textContent=display(distance/scale,2);
       data.height.textContent=display(state.ascent*(metric?1:3.28084));
@@ -1621,6 +1742,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const cafe=!track&&cafeAt(state.edge,state.s,85);
       const peak=state.dir>0?r.climb-state.s:state.s-r.climb;
       const remain=left(state),guidedRoad=guidance(remain);
+      if(road.title)road.removeAttribute("title");
       road.textContent=guidedRoad||(track?r.name:region(state.edge)+" · "+(cafe?.name||r.name));
       if(guidedRoad)ascent.textContent=r.name;
       else if(track?.key){
@@ -1638,11 +1760,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         ascent.textContent="Next · "+next.options[next.choice].name;
       }else if(r.gain>60 && peak>0)ascent.textContent=(peak<1000?near(peak):far(peak))+" to summit";
       else ascent.textContent=(remain<1000?near(remain):far(remain))+" to fork";
-      if(!guidedRoad&&state.dir===1&&r.gain>=100&&peak>15&&(!track||track.key)&&remain>220){
-        const sample=Math.min(250,peak,remain);
-        const pitch=100*(at({...state,s:state.s+sample}).y-p.y)/sample;
-        ascent.textContent+=" · "+near(sample)+" at "+display(pitch,1)+"%";
-      }
+      // Keep turn choices, stage directions and the existing race readouts
+      // authoritative. Personal timing stays on this rider's own screens.
+      const openRoad=!guidedRoad&&(!!track||remain>220);
+      climbInfo=openRoad&&!state.attempt?.assisted?climbPacing(state,book):null;
       if(event?.kind==="relay"){
         const left=distanceOf(event.course)/2-state.metres;
         ascent.textContent=left<=0?"Relay leg complete":(left>1000?far(left):near(left))+(event.leg?" to finish":" to handoff");
@@ -1650,6 +1771,28 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       else if(mode==="race")ascent.textContent="P"+(1+peers.filter(q=>q.metres>state.metres).length)+" / "+(peers.length+1)+" · "+(sector(state)||ascent.textContent);
       if(mode==="twin")ascent.textContent=twinGap(state,peers[0],metric);
       if(event)ascent.textContent=raceHUD(state,event,ascent.textContent);
+      const bend=openRoad&&!state.attempt?.finish?bendPreview(state,rider):null;
+      const climb=climbInfo&&!event&&mode!=="race"&&mode!=="twin"&&!state.attempt?.finish?
+        climbLabel(climbInfo,near,far):"";
+      const advice=bend?"bend":climb?"climb":"";
+      if(ascent.dataset.guide!==advice)ascent.dataset.guide=advice;
+      const warn=bend?.brake?"Brake for "+bend.direction.toLowerCase()+" bend":"";
+      if(brakeStatus.textContent!==warn)brakeStatus.textContent=warn;
+      ascent.classList.toggle("al-brake-cue",!!bend?.brake);
+      if(bend){
+        const entry=display(bend.speed*3600/scale)+" "+unit+"/h";
+        ascent.textContent=(bend.brake?"Brake · ":"")+bend.direction+" in "+near(bend.distance)+" · "+entry;
+      }else if(climb){
+        const left=climbInfo.remaining;
+        const distance=left>=1000?far(left):near(left);
+        road.textContent=desktop.wide.matches?distance+" to summit · "+r.name:distance+" ↑";
+        road.title=r.name+" · "+distance+" to summit";
+        ascent.textContent=climb;
+      }
+      if(openRoad&&meetup?.label){
+        if(bend||climb)road.textContent=meetup.label;
+        else ascent.textContent=meetup.label;
+      }
       gradient.textContent=(g>.04?"+":"")+display(g,1)+"%";
       if(mac)window.astraTelemetry?.({
         profile:dashboardProfile(state),road:cue?road.textContent+" · "+ascent.textContent:road.textContent,
@@ -1807,7 +1950,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       invalid.reportValidity();
       return false;
     },
-    grade:()=>at(state).grade,
+    // Anticipate the selected road, without mutating the rider or overshooting a crest at speed.
+    grade:(ahead=0)=>at(ahead>0?travel({...state},Math.min(30,Math.max(0,state.speed||0)*ahead)):state).grade,
     surface:()=>roadSurface(state),
     get name(){return circuits[state.name].name;}
   };

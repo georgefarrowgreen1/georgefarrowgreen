@@ -123,6 +123,7 @@ async function exercise(engine, hub, width, theme) {
   };
   const checkDevices=async()=>{
     const rows=modal.locator(".as-devices [data-sensor]");
+    await p.waitForFunction(()=>!document.getElementById("as-Devices")?.getAnimations().length);
     assert(await rows.evaluateAll(list=>list.length===4&&list.every((row,i)=>{
       const box=row.getBoundingClientRect(),title=row.querySelector("span").getBoundingClientRect();
       const action=row.querySelector("button,b").getBoundingClientRect();
@@ -184,7 +185,11 @@ async function exercise(engine, hub, width, theme) {
         const shifting=modal.getByRole("checkbox",{name:"Virtual gears"});
         assert(!await shifting.isChecked());
         await shifting.check();
+        const texture=modal.getByRole("combobox",{name:"Road feel"});
+        assert(await texture.isHidden());
         await modal.getByRole("checkbox",{name:"Road surface resistance"}).check();
+        assert.equal(await texture.inputValue(),"0.5");
+        await texture.selectOption("1");
         await shot("terrain");
         assert.deepEqual(await p.evaluate(()=>window.commands),[]);
         await click("Start ride");
@@ -216,9 +221,22 @@ async function exercise(engine, hub, width, theme) {
         await click("Devices");
         await mode.selectOption("terrain");
         assert(!await shifting.isChecked(),"Releasing a trainer clears virtual shifting");
+        assert(await texture.isHidden(),"Resistance texture needs a new opt-in after losing control");
         await click("Resume");
         await p.waitForFunction(n=>window.commands.slice(n).some(c=>c[0]===17),before);
         assert.deepEqual(await p.evaluate(n=>window.commands.slice(n,n+2),before),[[0],[7]]);
+        // A brief dropout can recover without restarting FTMS. A fresh zero
+        // is real ride data. The separate power meter must not mask the gap.
+        await p.evaluate(()=>window.setTrainerData([1,2,156]));
+        await modal.getByText(/Trainer data stale · last reading at/).waitFor();
+        await shot("dropout");
+        const gap=await p.evaluate(()=>window.commands.length);
+        await p.waitForTimeout(750);
+        assert.equal(await p.evaluate(()=>window.commands.length),gap);
+        await p.evaluate(()=>window.setTrainerData([0,0,0,0]));
+        await modal.getByText(/Trainer readings restored/).waitFor();
+        await p.waitForFunction(n=>window.commands.length>n,gap);
+        assert.deepEqual(await p.evaluate(n=>window.commands[n],gap),[17,0,0,0,0,45,34]);
         await click("Pause");
         await p.waitForFunction(()=>window.commands.some(c=>c[0]===8&&c[1]===2));
         // A separate power meter keeps reporting 231 W. Heart-only FTMS

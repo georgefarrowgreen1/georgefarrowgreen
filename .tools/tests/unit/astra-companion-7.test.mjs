@@ -138,3 +138,25 @@ test("Companion relays only bounded environmental and virtual gear readings",asy
     await assert.rejects(call("update",{id,data:{...data,...bad}}));
   await call("close",{id});
 });
+
+test("Companion sends only the current climb gap and ramp and clears them past the crest",async t=>{
+  const call=await remote(t),st=state();
+  const frame=climbInfo=>rideScreen(st,{pwr:205},{mode:"solo",climbInfo});
+  const info={remaining:3200.2,gap:-7.5,elapsed:125,trace:[[0,0],[120,100]],
+    ramp:{grade:.0832,distance:1432.1,length:250,name:"Private"}};
+  const sent=frame(info),pacing={remaining:3201,gap:-8,ramp:{grade:.083,distance:1432}};
+  assert.deepEqual(sent.pacing,pacing);
+  const {id}=await call("open",{data:{...sent,pacing:{...pacing,trace:info.trace,ramp:{...pacing.ramp,name:"Private"}}}});
+  assert.deepEqual((await call("read")).data.pacing,pacing);
+  assert.deepEqual(await call("read",{},"maya-internal"),{});
+  for(const invalid of [{remaining:Infinity},{gap:"7"},{gap:90000},{ramp:{grade:.5,distance:300}},
+    {ramp:{grade:.07,distance:3400}},{ramp:{grade:.08,distance:-1}}]){
+    await assert.rejects(call("update",{id,data:{...sent,pacing:{...pacing,...invalid}}}));
+  }
+  await call("update",{id,data:frame({...info,gap:null})});
+  assert.deepEqual((await call("read")).data.pacing,{remaining:3201,ramp:pacing.ramp});
+  await call("update",{id,data:frame({remaining:3,gap:0,ramp:null})});
+  assert.deepEqual((await call("read")).data.pacing,{remaining:3,gap:0});
+  await call("update",{id,data:frame(null)});
+  assert.equal((await call("read")).data.pacing,undefined);
+});

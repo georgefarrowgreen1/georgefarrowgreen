@@ -89,7 +89,7 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 .al-turn { left:var(--left);bottom:calc(var(--base) + 68px);width:clamp(340px,40%,350px);padding:8px 9px;text-align:center; }
 .al-turn>b { display:block;font-size:12px;color:#daecf2;padding-bottom:6px; }
 .al-turn>div { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px; }
-.al-turn-status { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%); }
+.al-turn-status,.al-brake-status { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%); }
 .al-target,.al-tip { left:50%;transform:translateX(-50%);padding:8px 12px;font-size:14px;font-weight:650;text-align:center; }
 .al-target { top:calc(var(--top) + 88px + clamp(26px,6vh,55px)); }
 .al-tip { bottom:calc(var(--base) + 74px); }
@@ -1789,4 +1789,33 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
   @media (min-width:880px) and (min-height:740px) {
     .rr.as-studio .ag-hero {position:sticky;top:0}
   }
+}
+
+/* Keep the line control under the wind reading, independent of the length
+   of a friend's display name. */
+.rr .al-racing .aw-wheel {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;min-width:0}
+.rr .al-racing .aw-wheel[hidden] {display:none}
+.rr .al-racing .aw-wheel select {
+  width:100%;min-width:0;min-height:44px;font:inherit;font-size:16px;color:white;background:#ffffff14;
+  border:1px solid #ffffff44;border-radius:16px;padding:0 8px;color-scheme:dark;text-overflow:ellipsis
+}
+.rr .al-racing .aw-wheel button {min-height:44px;font-weight:650}
+.rr .al-racing .aw-wheel small {grid-column:1/-1;color:#c9dfe8;font-size:12px}
+.al-hud .al-heading span:is([data-guide="climb"],[data-guide="bend"]) {
+  color:#a9ffea;font-weight:670;font-variant-numeric:tabular-nums;max-width:85%;display:block
+}
+.al-hud .al-heading span.al-brake-cue[data-guide="bend"] {color:#ffcc99}
+@media (max-width:560px) and (orientation:landscape) {
+  .al-hud .al-heading:has(span:is([data-guide="climb"],[data-guide="bend"])) b {display:none}
+  .al-hud .al-heading span:is([data-guide="climb"],[data-guide="bend"]) {max-width:100%}
+}
+.rr .al-racing .aw-meet {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px}
+.rr .al-racing .aw-meet small {min-width:0;font-size:13px;color:#d6f2f4}
+.rr .al-racing .aw-meet button {min-height:44px}
+.rr .al-racing .aw-meet[hidden] {display:none}
+.al-hud .al-sensors .al-source.al-stale::before {background:#ffb05f;box-shadow:0 0 0 3px #ffb05f32}
+
+.al-turn .ac-road .al-outlook {font-size:max(10px,.83em);color:var(--ridge);font-weight:640}
+@media(max-height:620px){
+  .al-turn .ac-road .al-outlook {display:none}
 }

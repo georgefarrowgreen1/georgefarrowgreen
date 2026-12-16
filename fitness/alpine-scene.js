@@ -5,7 +5,7 @@ import {portal,traffic,village,publicRoads,installCourse,IMPORTED,roadSurface,ma
 import {terrain,cover,noise,parcel,cafeAt,earthWater,inWater,earthTown,earthCrossing,roadLift,roadJunctions} from "./alpine-land.js";
 
 import {vertex,fragment,makeProgram,sunlight} from "./alpine-light.js";
-import {pointAt,plant,boardwalk,verge,landmarks,waterfront,tuft,boulder} from "./alpine-scenery.js";
+import {pointAt,plant,boardwalk,guardRail,verge,landmarks,waterfront,tuft,boulder,scree} from "./alpine-scenery.js";
 
 const {sin,cos,sqrt,abs,floor,hypot,min,max,exp}=Math;
 function random(seed){
@@ -261,8 +261,12 @@ function ground(x,z) {
   return {...near,y:blended-.13-.4*v};
 }
 function landscape(mesh,xs,zs,local) {
-  const n=xs.length, points=[];
-  for(const z of zs)for(const x of xs)points.push([x,local?ground(x,z).y:terrain(x,z)-6,z]);
+  const n=xs.length, points=[], vergeDistance=[];
+  for(const z of zs)for(const x of xs){
+    const g=local?ground(x,z):null;
+    points.push([x,local?g.y:terrain(x,z)-6,z]);
+    if(local)vergeDistance.push(min(32,g.dist));
+  }
   const weights=points.map(([x,y,z])=>cover(x,z,y));
   const crops=points.map(([x,,z],i)=>weights[i][1]>.01?parcel(x,z).tone:0);
   const normals=points.map((p,i)=>{
@@ -280,7 +284,10 @@ function landscape(mesh,xs,zs,local) {
         +(points[i-n][1]+points[i+n][1]-2*y)/(points[i+n][2]-z);
       ao=clamp(1-bowl*.13,.53,1.075);
     }
-    mesh.vertex(points[i],normals[i],weights[i],crops[i],ao,local?3:4);
+    // Above the fields reuse the crop tone for distance to the ploughed
+    // edge. Keep the same stride and use the actual nearest road on bends.
+    const tone=local&&y>1300?vergeDistance[i]:crops[i];
+    mesh.vertex(points[i],normals[i],weights[i],tone,ao,local?3:4);
   }
   for(let j=1;j<n;j++)for(let k=1;k<n;k++){
     const i=j*n+k;
@@ -352,7 +359,7 @@ function hubMesh(m,hub){
     m.quad(p,q,drop(q),drop(p),[.244,.211,.166],UP);
   }
 }
-function roadway(m,seg){
+function roadway(m,seg,economy){
   const {a,b,edge,i,joint}=seg;
   const road=roads[edge],earth=road.source?.earth;
   const crossing=earth&&(earthCrossing(road,a)||earthCrossing(road,b));
@@ -380,9 +387,7 @@ function roadway(m,seg){
     if(crossing||a.s<160||road.length-b.s<160||cafeAt(edge,a.s,16)?.side===d||earth&&earthTown(road,a))continue;
     const rail=(d===-1 && edge<8 && sin(a.s*.012)>-.45) || (edge>=8 && d===Math.sign(a.grade) && abs(a.grade)>.032);
     if(rail){
-      m.quad(edgeAt(a,.69),edgeAt(b,.69),edgeAt(b,.47),edgeAt(a,.47),[.56,.61,.62],UP);
-      m.quad(edgeAt(a,.69),edgeAt(b,.69),pointAt(b,.7,d*4.41),pointAt(a,.7,d*4.41),[.83,.87,.87],UP);
-      if(i%2===0)m.tube(edgeAt(a,-.56),edgeAt(a,.68),.069,.068,[.45,.48,.5],5);
+      guardRail(m,seg,d,economy);
     } else if(i%6===1) {
       m.tube(edgeAt(a,-.48),edgeAt(a,.85),.084,.065,[.94,.936,.89],5);
       m.tube(edgeAt(a,.53),edgeAt(a,.77),.078,.075,[.062,.072,.09],5);
@@ -456,7 +461,7 @@ function terrainTile(tx,tz,economy) {
       // The junction owns the tarmac and both verges, not the café.
       landmarks(m,seg,ground,random(Math.imul(seg.i,34171)^seg.edge),economy);
       if(seg.joint?.shared)continue;
-      roadway(m,seg);
+      roadway(m,seg,economy);
       verge(m,grass,seg,ground,surface,random(Math.imul(seg.i,11939)^seg.edge^0x28198),economy);
     }
   const rng=random(id(tx,tz)^0xba2ee);
@@ -482,7 +487,29 @@ function terrainTile(tx,tz,economy) {
     const [density,field,sand]=cover(x,z,g.y);
     g.y=surface(x,z,g.y);
     if(g.y>1150){
-      if(i<(economy?15:44)&&g.dist>11)boulder(m,x,g.y-.8,z,.7+rng()**2*min(8,g.dist*.41),false,rng);
+      if(i<(economy?15:38)&&g.dist>10){
+        // Outcrops weather into aprons of smaller fragments. Sample a
+        // second random stream so the economy tier retains the main slabs.
+        const seam=noise(x*.016,z*.014);
+        if(seam<.39)continue;
+        const chips=random(id(tx,tz)^Math.imul(i+1,94849));
+        const angle=1.15+seam*2.1+.42*chips();
+        const radius=.36+chips()**2*min(4.05,g.dist*.27)*min(1,2*seam-.35);
+        scree(m,shadow,x,g.y,z,radius,angle,surface,chips);
+        if(!economy&&radius>1.1){
+          // The biggest slabs split into overlapping shelves at their
+          // base, followed by an apron of smaller broken pieces.
+          const shelves=radius>2.3?2:0;
+          for(let j=0;j<2+shelves;j++){
+            const a=j<shelves?angle+j*PI+.6*(chips()-.5):angle+.75+chips()*3.8;
+            const dist=radius*(j<shelves?.86:1.12);
+            const px=x+cos(a)*dist,pz=z+sin(a)*dist;
+            const py=surface(px,pz,NaN);
+            const scale=j<shelves?.51+.24*chips():.12+.35*chips();
+            if(Number.isFinite(py))scree(m,shadow,px,py,pz,radius*scale,angle+.62*chips(),surface,chips);
+          }
+        }
+      }
       continue;
     }
     if(sand>.6 && !water && g.dist>22 && i<(economy?7:21)){
@@ -572,7 +599,7 @@ const eventPhase=(clock,start,rise,hold)=>smooth((clock-start)/rise)*smooth((sta
 const bottleOrigin=[0,.552,.12];
 // Use the same coordinates for the studio and the moving rider. All arm
 // targets live in the bar frame and cleats are always fixed to the crank.
-export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=0,steer=0,reduced=false,speed=0}={},
+export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.gaze||0,steer=0,reduced=false,speed=0}={},
   out=new Float32Array(15*16),cockpit=new Float32Array(4)){
   const height=equipmentFit(style,frame,cockpit),[seat,reach,width,rise]=cockpit;
   const size=1+height*.85,build=style.build===1?.91:style.build===2?1.115:1;
@@ -580,7 +607,8 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=0,ste
   const relax=reduced?0:(1-smooth(stand))*(1-smooth((load-.5)*3))*
     (1-smooth(abs(look)*5))*(1-smooth((speed-10)/3))*smooth(speed/3);
   const clock=(time+kit*37.1)%164,signal=reduced?0:pose.signal||0;
-  const idle=relax*(1-smooth(abs(signal)*4));
+  const brace=reduced?0:pose.brace||0;
+  const idle=relax*(1-smooth(abs(signal)*4))*(1-smooth(brace*2));
   const adjust=idle*eventPhase(clock,37,.72,.44),stretch=idle*eventPhase(clock,130,1.3,1.2);
   // Even mid-gesture, only move the bottle once the hand has arrived.
   const collect=smooth(idle*1.6)*eventPhase(clock,79,.94,3.82);
@@ -591,11 +619,14 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=0,ste
   // Keep the upper body quiet over the contact line. The frame rocks
   // under a standing rider, so the pelvis moves slightly against it.
   const sway=reduced?0:sin(angle)*drive*(.001-.023*stand)*(1+.08*fatigue);
-  const lift=cos(angle*2)*drive*(.003+.007*stand)+stand*.083;
-  const pelvis=[sway,1.016+seat+lift,-.164+.145*stand];
+  // On the way down, move back over the saddle before taking weight.
+  // Bracing on the hoods opens the elbows and moves the hips back 12 mm.
+  const riseFromSeat=smooth(stand);
+  const lift=cos(angle*2)*drive*(.003+.007*stand)+.083*smooth(stand*1.14);
+  const pelvis=[sway,1.016+seat+lift,-.164+.145*riseFromSeat-.012*brace];
   const tt=frame===3?(1-stand):0;
   const pitch=.947-1.84*tuck+.095*(pose.tuck||0)*(1-stand)+.17*tt-.066*stretch+
-    .115*stand-.05*(frame===6?1:0)+fatigue*.067-pulse+.009*sin(angle*2)*drive;
+    .115*stand-.05*(frame===6?1:0)+fatigue*.067-pulse+.009*sin(angle*2)*drive-.056*brace;
   const lean=mix(pitch,1.31,dip);
   // The shoulders counter the loaded hip. Rotate the entire rib cage
   // and solve both arms again so the rider never loses the grips.
@@ -609,10 +640,14 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=0,ste
   const post=(y,z)=>add(pelvis,add(mul(spine,y),mul(sz,z)));
   bone(out,0,pelvis,shoulderLine,spine,mul(sz,build+pulse*2));
   const face=add(post(.612,-.046),[0,.074,.055]);
-  const heading=look+(reduced?0:.74*(pose.glance||0));
-  const nod=.085+check*.32+(fatigue*.14)-drink*.205;
-  const x=[cos(heading),0,-sin(heading)],fwd=[-x[2],0,x[0]];
-  const up=add(mul(UP,cos(nod)),mul(fwd,sin(nod))),front=cross(x,up);
+  const heading=reduced?0:clamp(look+.74*(pose.glance||0),-.82,.82);
+  const nod=.085+check*.32+(fatigue*.14)-drink*.205+(reduced?0:pose.sight||0);
+  const right=[cos(heading),0,-sin(heading)],fwd=[-right[2],0,right[0]];
+  const vertical=add(mul(UP,cos(nod)),mul(fwd,sin(nod))),front=cross(right,vertical);
+  // Keep the eyes closer to the horizon while the bike banks underneath.
+  const level=reduced?0:clamp(.38*(pose.lean||0),-.15,.15);
+  const x=add(mul(right,cos(level)),mul(vertical,sin(level)));
+  const up=add(mul(vertical,cos(level)),mul(right,-sin(level)));
   bone(out,1,face,x,up,front);
   const cheek=add(face,add(mul(front,.101),mul(up,-.052)));
   const tip=mix(-.71,1.95,drink),cant=.19*drink;
@@ -1900,7 +1935,7 @@ function renderer(canvas,atlasBytes,studio=false){
   };
   // Two shared, indexed meshes per detail level. The palette is evaluated
   // once per rider, then reused unmodified by the shadow and colour passes.
-  const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","shelter","opacity","season","front","detailLevel","origin","jersey","shoe","paint","equipment","weather","roadFilm","downwind","kitIndex","complexion","helmet","roadNormal","basis","bones","cockpit","groom","hairColor","finish","sprocket","freehub","shifting","flutter","spin","steer","actor","castShadow"]
+  const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","shelter","opacity","season","front","stormBank","detailLevel","origin","jersey","shoe","paint","equipment","weather","roadFilm","downwind","windTravel","kitIndex","complexion","helmet","roadNormal","basis","bones","cockpit","groom","hairColor","finish","sprocket","freehub","shifting","flutter","spin","steer","actor","castShadow"]
     .map(name=>[name,uniform(name)]));
   const models=[false,true].map(low=>{
     const frame=bikeGeometry(low),body=riderGeometry(low);
@@ -1949,7 +1984,7 @@ function renderer(canvas,atlasBytes,studio=false){
     gl.uniform3fv(controls.paint,pigment(style.framePaint,kits[tint]||jersey));gl.uniform2f(controls.equipment,frame,rim);
     gl.uniform2f(controls.spin,cos(wheel),sin(wheel));
     gl.uniform2f(controls.steer,cos(steer),sin(steer));
-    const look=reduced?0:clamp(p.bend*r.speed*1.8,-.36,.36)+.031*sin(time*1.39+kit);
+    const look=reduced?0:(r.pose.gaze||0)+.021*(1-smooth(r.speed/10))*sin(time*1.39+kit);
     if(!person.palette){
       const slot=studio?0:actorIndex++;
       const rig=palette[slot]??={bones:new Float32Array(15*16),cockpit:new Float32Array(4)};
@@ -2042,7 +2077,7 @@ function renderer(canvas,atlasBytes,studio=false){
   const retained=new Map();
   let pressure=0;
   let stream;
-  let hills,origin,fence,markers=[],previous=0,rig,photo;
+  let hills,origin,fence,markers=[],previous=0,rig,photo,windX=0,windZ=0;
   let frameStart=0,drawn=0,fps=0;
   function render(st,riders,lightMode,now,position,budget,reduced,w=canvas.clientWidth,h=canvas.clientHeight,dpi=globalThis.devicePixelRatio||1){
     if (gl.isContextLost()) throw Error("Graphics interrupted.");
@@ -2066,6 +2101,8 @@ function renderer(canvas,atlasBytes,studio=false){
     gl.uniform1f(controls.detailLevel,economy?0:level);
     gl.uniform1f(controls.season,{autumn:1,winter:2,spring:3}[st.season]||0);
     gl.uniform1f(controls.front,st.conditions?.front||0);
+    const storm=st.conditions;
+    gl.uniform4f(controls.stormBank,storm?.west??-.8,storm?.south??.6,storm?.range??1500,storm?.incoming||0);
     gl.uniform1f(controls.shelter,portal(st.edge,st.s));
     const seaAir=st.edge===29?smooth(min(st.s,roads[29].length-st.s)/140):0;
     gl.uniform1f(controls.seaAir,seaAir);
@@ -2102,6 +2139,14 @@ function renderer(canvas,atlasBytes,studio=false){
     gl.uniform4f(controls.weather,weather.wet||0,weather.mist||0,weather.snow?weather.wet:0,min(1,wind.speed/7.72));
     gl.uniform3f(controls.roadFilm,weather.damp??weather.wet??0,weather.ice||0,weather.temp??18);
     gl.uniform2f(controls.downwind,wind.dx,wind.dz);
+    // Advect gusts in metres. A direction change must not rotate the
+    // whole field around the world origin, especially on distant passes.
+    if(!reduced&&elapsed>0&&elapsed<900){
+      const drift=min(wind.speed,16)*elapsed*.001;
+      windX=(windX+wind.dx*drift)%(64*TAU);
+      windZ=(windZ+wind.dz*drift)%(64*TAU);
+    }
+    gl.uniform2f(controls.windTravel,windX,windZ);
     gl.uniform2f(camera[4],fx,fy);gl.uniform1f(camera[5],time);
     const moved=origin?hypot(eye[0]-origin[0],eye[2]-origin[2]):0;
     if(!origin || moved>620){

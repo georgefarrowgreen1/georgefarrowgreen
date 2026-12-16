@@ -231,3 +231,133 @@ test("Control loss during a paused ride clears ownership without sending a secon
   assert.equal(b.alerts.length,1);
   assert.deepEqual(b.writes,[[0],[7],[8,2]]);
 });
+
+test("Crest preview eases a climb without applying a future climb or descent",()=>{
+  const held={time:0,grade:6,rolling:45};
+  const road={grade:.06,strength:100};
+  const approach=terrainLoad(held,500,{...road,ahead:-.08});
+  assert(approach.grade>5.1&&approach.grade<6);
+  const crest=terrainLoad(approach,1000,{...road,ahead:-.08});
+  assert(crest.grade>4.8&&crest.grade<approach.grade);
+  assert.equal(terrainLoad(held,500,{...road,ahead:.15}).grade,6);
+  const flat={...held,grade:0};
+  for(const ahead of [-.2,.2,NaN])assert.equal(terrainLoad(flat,500,{grade:0,ahead}).grade,0);
+  let last=crest;
+  for(let i=1;i<=80;i++){
+    const sign=i<30?-1:1;
+    const next=terrainLoad(last,1000+i*500,{grade:sign*.4,ahead:-sign*.4,gear:sign>0?12:1,strength:100});
+    assert(next.grade-last.grade<=.600001&&last.grade-next.grade<=.900001);
+    assert(next.grade>=-8&&next.grade<=10);
+    if(i===29)assert.equal(next.grade,-8);
+    last=next;
+  }
+  // Scaling to flat also silences the crest hint, without losing gears.
+  assert.equal(terrainLoad(flat,500,{grade:.2,ahead:-.12,strength:0}).grade,0);
+  assert(terrainLoad(flat,500,{grade:.2,ahead:-.12,strength:0,gear:7}).grade>0);
+});
+
+test("Road feel follows the same rough patches in either direction and stops changing at rest",()=>{
+  for(const [surface,base] of [["Asphalt",45],["Timber",60],["Gravel",100],["Cobbles",110]]){
+    const seen=new Set();
+    for(let position=0;position<140;position+=5){
+      const at=(texture,dt=1)=>terrainLoad({time:0,grade:0,rolling:base},dt*1000,
+        {surface,grade:0,position,texture}).rolling;
+      const full=at(1);
+      assert.equal(at(0),base);
+      assert(Math.abs(at(.5)-(base+full)/2)<1e-9);
+      assert.equal(at(1,8),full);
+      assert(full>=45&&full<=110);
+      seen.add(Math.round(full));
+    }
+    if(surface==="Asphalt")assert.equal(seen.size,1);
+    else assert(seen.size>5);
+  }
+});
+
+test("FTMS feedback stays in terrain mode and drops queued changes on release",async t=>{
+  const {trainer,writes,hold,reply}=await bike(t);
+  const road={surface:"Cobbles",grade:.15,ahead:.1,position:6,texture:1};
+  await trainer.begin();
+  await trainer.set("erg",180);
+  await trainer.follow(road,0);
+  assert.deepEqual(writes,[[0],[7],[5,180,0]]);
+  await trainer.stop(true);
+  await trainer.begin();
+  await trainer.follow(road,1000);
+  assert.deepEqual(writes.at(-1),[17,0,0,0,0,45,34]);
+  const count=writes.length;
+  await trainer.set("erg",200);
+  await trainer.follow(road,1100);
+  assert.equal(writes.length,count);
+  hold.add(17);
+  const delayed=trainer.follow(road,1500);
+  await Promise.resolve();
+  assert.deepEqual(writes.at(-1),[17,0,0,60,0,55,34]);
+  trainer.follow(road,2000);
+  const stop=trainer.stop();
+  reply(17);
+  await delayed;await stop;
+  assert.equal(trainer.terrain,null);
+  assert.equal(trainer.target,null);
+  assert.deepEqual(writes.slice(count),[[17,0,0,60,0,55,34],[8,1]]);
+});
+
+test("A brief dropout gates ERG writes and a fresh zero eases back to the current interval",async t=>{
+  const {trainer,writes,sensors,emit}=await bike(t);
+  let now=0;
+  t.mock.method(performance,"now",()=>now);
+  const reading=()=>sensors.devices.get("trainer").received;
+  await trainer.begin({reading});
+  await trainer.set("erg",280);
+  assert.deepEqual(writes,[[0],[7]],"No target until this trainer has supplied data");
+  emit(0x2ad2,65,0,190,0);
+  await trainer.set("erg",280);
+  assert.equal(trainer.target,280);
+  now=4000;
+  emit(0x2ad2,1,2,158); // HR is insufficient
+  await trainer.set("erg",540);
+  assert(trainer.waiting);
+  assert.equal(trainer.target,null);
+  assert.equal(writes.length,3);
+  now=4800;
+  emit(0x2ad2,65,0,0,0);
+  await trainer.set("erg",280);
+  assert(!trainer.waiting);
+  assert.equal(trainer.target,60);
+  now+=500;
+  await trainer.set("erg",200);
+  assert.equal(trainer.target,70);
+  now+=2000;
+  await trainer.set("erg",200);
+  assert.equal(trainer.target,90,"A late tick cannot catch up missed increases");
+  now+=500;
+  await trainer.set("erg",65);
+  assert.equal(trainer.target,65,"A lower recovery interval applies immediately");
+  assert.equal(trainer.ramp,null);
+  assert.deepEqual(writes.map(c=>c[0]),[0,7,5,5,5,5,5]);
+});
+
+test("A command waiting for a previous reply cannot cross the stale deadline or auto-restart",async t=>{
+  const {trainer,writes,hold,reply}=await bike(t);
+  let now=0,last=0;
+  t.mock.method(performance,"now",()=>now);
+  const reading=()=>last;
+  await trainer.begin({reading});
+  hold.add(5);
+  now=3700;
+  const sending=trainer.set("erg",210);
+  await Promise.resolve();
+  await trainer.set("erg",450);
+  now=4010;
+  reply(5);await sending;
+  assert.equal(writes.length,3);
+  assert.equal(trainer.target,null);
+  await trainer.stop();
+  last=++now;
+  await trainer.set("erg",380);
+  assert.deepEqual(writes.at(-1),[8,1]);
+  hold.clear();
+  await trainer.begin({reading,recover:true});
+  await trainer.set("erg",380);
+  assert.equal(trainer.target,60);
+});

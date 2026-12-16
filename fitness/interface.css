@@ -1031,3 +1031,8 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
 .fa-astra-map svg {max-height:300px;filter:drop-shadow(0 1px 1px #121814)}
 :is(.fitness-app,.m-fitness) button.done-map.fa-astra-map {display:block;box-sizing:border-box;width:100%;margin:0 0 16px;border:none;padding:0;height:auto}
 :is(.fitness-app,.m-fitness) button.done-map.fa-astra-map svg {max-height:150px}
+@media (max-height:360px), (max-height:620px) and (orientation:portrait) {
+  .ac-screen .ac-climb:has(.ac-pacing:not([hidden])) > span {display:none}
+  .ac-screen .ac-climb:has(.ac-pacing:not([hidden])) canvas {height:32px}
+  .ac-screen .ac-pacing b {font-size:13px}
+}

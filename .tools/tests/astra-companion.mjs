@@ -54,7 +54,8 @@ try{
     await r.fulfill({json});
   });
   const state={...spawn("free"),metres:3200,speed:8.3,seconds:493};
-  let frame=()=>rideScreen(state,{pwr:208,cad:91,hr:143},{turns:true,social:true,mode:"friends",
+  let climbInfo={remaining:3120,gap:-6.7,ramp:{grade:.096,distance:1820,length:250}};
+  let frame=()=>rideScreen(state,{pwr:208,cad:91,hr:143},{turns:true,social:true,mode:"friends",climbInfo,
     others:[-21,-9,6,10].map((d,i)=>({...state,s:state.s+d,speed:8+i/2,gesture:i===3?"nice":null}))});
   let {id}=await request({action:"open",data:frame()});
   let ack=0,command;
@@ -86,10 +87,18 @@ try{
       await page.setViewportSize({width,height});
       for(const name of ["Ride","Climb","Group","Customise"]){
         await click(name);
+        if(name==="Climb"){
+          await panel.getByText("3.1 km to summit · Steepest 250 m").waitFor();
+          await panel.getByText("7s ahead of PB · Max 9.6% in 1.8 km").waitFor();
+        }
         await layout(name+"-"+width);
       }
     }
     await page.setViewportSize({width:390,height:844});
+    await click("Climb");
+    climbInfo=null;
+    await panel.getByText("3.1 km to summit").waitFor({state:"hidden"});
+    await panel.locator(".ac-climb .ac-splits").waitFor();
     await click("Group");await panel.getByText("↑ 6 m").waitFor();
     await click("Regroup");
     await panel.getByText("Received by Astra").waitFor();

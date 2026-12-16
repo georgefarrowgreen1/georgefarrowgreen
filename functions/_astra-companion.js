@@ -89,6 +89,13 @@ function frame(f){
   if(result.edge!==24)result.s=number(f.s,0,61000);
   else if(f.earth!=null)result.earth=earth(f.earth);
   if(f.pack!=null)result.pack=pack(f.pack);
+  if(f.pacing!=null){
+    const {remaining,gap,ramp}=f.pacing;
+    const pacing={remaining:number(remaining,0,61000,true)};
+    if(gap!=null)pacing.gap=number(gap,-86410,86410,true);
+    if(ramp!=null)pacing.ramp={grade:number(ramp.grade,0,.4),distance:number(ramp.distance,0,remaining,true)};
+    result.pacing=pacing;
+  }
   if(f.cue!=null)result.cue=workout(f.cue);
   return JSON.stringify(result);
 }

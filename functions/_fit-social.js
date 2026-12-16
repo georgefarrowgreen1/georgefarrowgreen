@@ -945,6 +945,14 @@ export async function exportSocialData(env, me) {
   return { profile, ...Object.fromEntries(Object.keys(entries).map((key, i) => [key, results[i].results])) };
 }
 
+const cafeRoads=[7,3,29,25,30,31];
+const summitRoads=[9,10,11,12,14,15,17,18,19,20,22,23,26,27,28,30,31];
+const summitPrefix="a57a600000000000000000000000000";
+function validRegroup(point,course,dir){
+  if(course)return point===24&&dir===1&&course===summitPrefix+course.at(-1)&&Object.hasOwn(astraCourses,"summit"+course.at(-1));
+  return Number.isInteger(point)&&(point<0?cafeRoads.includes(-point):summitRoads.includes(point));
+}
+
 // A live ride has one short-lived position per rider. No activity record,
 // device data or real coordinates are accepted. Recheck both friendships,
 // blocks, mutes and opt-in on every snapshot, including the setup list.
@@ -962,7 +970,7 @@ export async function rideWorld(env, me, b) {
   if (!member) fail(403,"Join Fitness + in Groups to ride with friends.");
   const race=b.room?await raceInfo(D,me,b.room,now):null;
   if(race){
-    const expected=venueOf(race.kind)?.code||(race.course.startsWith("summit")?"a57a600000000000000000000000000"+race.course.at(-1):"");
+    const expected=venueOf(race.kind)?.code||(race.course.startsWith("summit")?summitPrefix+race.course.at(-1):"");
     if(expected!==course||!race.team&&!watch)fail(403,"Join this event on the selected course.");
     if((join||pulse)&&now<race.start)fail(409,"This event has not started yet.");
   }
@@ -996,7 +1004,12 @@ export async function rideWorld(env, me, b) {
     // power, cadence or effort history behind it with friends or spectators.
     if(b.standing!=null&&typeof b.standing!=="boolean")fail(400,"Invalid riding posture.");
     const style=b.style==null?undefined:visibleStyle(b.style);
-    const appearance=b.scene||b.standing!=null||style?JSON.stringify({light,weather,style,standing:b.standing??undefined}):null;
+    // Optional, session-only reference to a fixed public landmark. Never
+    // accept a rider's own label, position, personal track or event pin.
+    const meet=b.meet??undefined;
+    if(meet!=null&&(race||!validRegroup(meet,course,dir)))
+      fail(400,"Choose an Astra summit or café.");
+    const appearance=b.scene||b.standing!=null||style||meet!=null?JSON.stringify({light,weather,style,standing:b.standing??undefined,meet}):null;
     // The conditional SELECT keeps a late move from re-enabling an ended
     // broadcast, even if the same account has already started another ride.
     queries.push(D.prepare("INSERT OR REPLACE INTO fs_world_view (rider,course,kit,lane,metres,seconds,scene) SELECT rider,?,?,?,?,?,? FROM fs_world WHERE rider=? AND session=? AND updated=? AND changes()=1")
@@ -1029,8 +1042,9 @@ export async function rideWorld(env, me, b) {
   const result=await D.batch(queries);
   if (pulse && !result[1].meta.changes) fail(409,"Live ride expired. Reconnect from the pause screen.");
   const riders=result.at(-1).results.map(({kit,lane,metres,seconds,scene,gesture,sent,...row})=>{
-    const {light,weather,standing,style}=scene?JSON.parse(scene):{};
-    return {...row,...(style?{style}:{}),...(gesture?{gesture,sent}:{}),...(kit?{outfit:JSON.parse(kit)}:{}),...(lane!=null?{lane}:{}),
+    const {light,weather,standing,style,meet}=scene?JSON.parse(scene):{};
+    return {...row,...(!race&&(join||pulse)&&meet!=null?{meet}:{}),
+      ...(style?{style}:{}),...(gesture?{gesture,sent}:{}),...(kit?{outfit:JSON.parse(kit)}:{}),...(lane!=null?{lane}:{}),
       ...(standing!=null?{standing}:{}),...(light?{scene:{light,weather}}:{}),...(metres!=null?{broadcast:{metres,seconds}}:{})};
   });
   return {session,now,riders};
@@ -1209,7 +1223,7 @@ export async function astra(env,me,b){
     // grants access to positions, broadcasts or private geographical data.
     case "base":{
       const club=key(b.club);
-      if(b.cafe!==null&&![7,3,29,25,30,31].includes(b.cafe))fail(400,"Choose an Astra café.");
+      if(b.cafe!==null&&!cafeRoads.includes(b.cafe))fail(400,"Choose an Astra café.");
       if(b.cafe===null){
         await stmt("DELETE FROM fs_astra_bases WHERE club=? AND EXISTS (SELECT 1 FROM fs_clubs WHERE id=? AND owner=?)",club,club,me).run();
       }else{

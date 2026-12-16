@@ -3,6 +3,7 @@ import Foundation
 import WebKit
 import MetalKit
 import SwiftUI
+import simd
 
 @main struct ClientTests {
   @MainActor static func main() async throws {
@@ -16,6 +17,22 @@ import SwiftUI
     var mock: [String:Any] = ["road":samples,"actors":[rider],"light":[0.7,0.9,1.0,1.0,0.91,0.76],"metres":6,"wet":0.32]
     guard let chase = ChasePacket(mock) else { fatalError("Valid ride rejected") }
     precondition(chase.road.count == 268)
+    precondition(chase.gaze == [SIMD2<Float>.zero])
+    mock["gaze"] = [0.33,0.075]
+    guard let turning = ChasePacket(mock) else { fatalError("Head angles rejected") }
+    // The forward vector turns right and downward independently of the
+    // torso angle. A mirrored head transform would turn away from the bend.
+    let torso = simd_quatf(angle:-0.93,axis:SIMD3<Float>(1,0,0))
+    let head = ChasePacket.headOrientation(turning.gaze[0],torso:0.93,lean:0.21)
+    let facing = (torso * head).act(SIMD3<Float>(0,0,-1))
+    precondition(facing.x > 0.3 && facing.y < -0.16 && facing.z < -0.9)
+    let badGaze: [[Any]] = [[],[0],[0,0,0,0],[Double.nan,0],[0,Double.infinity],
+                            [-0.83,0],[0,0.081],[false,0],["private",0]]
+    for invalid in badGaze {
+      mock["gaze"] = invalid
+      precondition(ChasePacket(mock) == nil)
+    }
+    mock["gaze"] = nil
     precondition(chase.bike == .standard)
     mock["bike"] = [0x52e5df,1,1]
     guard let lagoon = ChasePacket(mock) else { fatalError("Custom bike rejected") }

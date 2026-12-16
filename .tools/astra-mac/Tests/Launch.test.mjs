@@ -31,6 +31,7 @@ test("Local chase packets retain animated poses and respect the selected junctio
   const packet=metalPacket(start,riders,"day",100,false);
   const next=metalPacket({...start,pick:1},riders,"day",100,false);
   assert.equal(packet.actors.length,12);
+  assert.equal(packet.gaze.length,24);
   assert.equal(packet.actors[0].length,13);
   assert.deepEqual(packet.actors[0].slice(5,13),[2,4,0.5,0.1,0,2,3,4]);
   assert.equal(packet.road.length,67*4);
@@ -43,6 +44,20 @@ test("Local chase packets retain animated poses and respect the selected junctio
   const high=metalPacket(spawn("grandTour",-1),[],"cycle",250,true);
   assert(high.road[14]<0);
   assert(high.light.every(Number.isFinite));
+});
+
+test("Metal gaze pairs follow visible riders in depth order, with bounded angles and a quiet fallback",()=>{
+  const me={...spawn("lake"),pose:{gaze:.2,sight:.035}};
+  const peer=(distance,pose)=>({...travel({...me},distance),pose});
+  const pack=[peer(14,{gaze:.32,glance:1,sight:-.09}),peer(1,{gaze:1,glance:-1,sight:1}),
+    peer(4,{gaze:-.32,sight:.06}),peer(16,{gaze:NaN,sight:Infinity,glance:"private"})];
+  pack[1].opacity=0;
+  const packet=metalPacket(me,pack,"day",100,false);
+  assert(packet.actors.every(row=>row.length===13));
+  assert.deepEqual(packet.gaze,[.2,.035,-.32,.06,.82,-.08,0,0]);
+  assert.deepEqual(metalPacket(me,pack,"day",100,true).gaze,Array(8).fill(0));
+  assert.deepEqual(metalPacket(spawn("free"),[],"day",100,false).gaze,[0,0]);
+  assert(!JSON.stringify(packet).includes("private"));
 });
 
 test("An imported GPX turn stays inside the native sample bounds and keeps its GPS private",()=>{

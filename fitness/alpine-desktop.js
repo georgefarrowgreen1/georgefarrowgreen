@@ -1,7 +1,8 @@
 // Display, instruments and sound for Astra. The preview follows the course on a
 // separate position so exploring a climb can never move a recorded ride.
 import {h,icon,svg} from "./ui.js";
-import {spawn,at,travel,roads,TAU,clamp,smooth,crankRPM,roadGap,roadSurface,traffic,crowds,portal,cascades,village} from "./alpine-course.js";
+import {spawn,at,travel,roads,TAU,clamp,smooth,crankRPM,roadGap,roadSurface,traffic,crowds,portal,cascades,village,IMPORTED} from "./alpine-course.js";
+import {cover} from "./alpine-land.js";
 
 export function survey(name,dir,length,steps=360){
   const position=spawn(name,dir);
@@ -258,9 +259,30 @@ export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effor
 // Astra ride sounds. All inputs are local to the ride, including the positions
 // already visible in a group. Voice chat has a separate audio graph.
 
+// Match the open stone galleries, enclosed tunnels and overhead rail decks
+// in alpine-scenery. A bridge flashes by in a fraction of a second. Ease in
+// over the approach so a fast rider can hear it between recorder ticks.
+export function roadAcoustics(st){
+  const {edge,s}=st,p=roads[edge]?at(st):null;
+  const wood=p?cover(p.x,p.z,p.y)[0]:0;
+  const shelter=clamp(Math.max(.46*wood,st.conditions?.shelter||0));
+  const bridge=(edge===1||edge===7||edge===21)?smooth((22-Math.abs(s-310))/18):0;
+  const tunnel=portal(edge,s),enclosed=edge>IMPORTED;
+  // The weather already reduced the wind velocity. Dampen the noisy
+  // rush in the lee of a ridge without changing its speed or pitch.
+  const wind=(1-.22*shelter)*(1-.09*bridge)*(1-(enclosed?.72:.49)*tunnel);
+  // Leaves scatter sound. Bare cuttings and open-sided galleries return
+  // early reflections, but only a full vault sustains the tail.
+  const rock=shelter*(1-wood);
+  const early=Math.max(.22*rock,.46*bridge,(enclosed?.9:.71)*tunnel);
+  const late=Math.max(.06*rock,.04*bridge,(enclosed?1:.28)*tunnel);
+  const bias=clamp((st.lane||0)/3.2,-1,1)*tunnel;
+  return {altitude:p?.y??0,tunnel,wind,early,late,bias};
+}
+
 // Each layer has gain, playback rate and (for directional sounds) stereo pan.
 // Road recordings are synthesised at 10 m/s, the chain at 90 rpm.
-export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000){
+export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000,space=roadAcoustics(st)){
   const speed=clamp(st.speed,0,45),rolling=clamp(speed/2);
   const rpm=crankRPM(speed,cad,(pwr??spd??0)>0);
   const turning=clamp(rpm/25),load=clamp((pwr||0)/650);
@@ -290,13 +312,12 @@ export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000)
     pack+=weight;
     balance+=weight*clamp(offset/2,-1,1);
   }
-  const {edge,s,dir}=st,tunnel=portal(edge,s);
+  const {edge,s,dir}=st,{altitude,tunnel}=space;
   const car=traffic(st,clock),gap=car?.gap||0;
   const coast=edge===29||edge===28||edge===16||edge===21;
   const woods=edge===27||edge===11||edge===3||edge===18||edge===19;
   const villageHere=village(edge,s);
   const distance=coast&&edge===29?Math.abs(s-9840):0;
-  const altitude=roads[edge]?at(st).y:0;
   const daylight=(st.light??st.scene?.light)==="night"?0:1;
   const open=rolling*(1-tunnel),quiet=open*(1-.86*wet)*daylight;
   let falls=0;
@@ -310,7 +331,7 @@ export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000)
     traffic:[car?rolling*.38*car.fade/(1+(gap/13)**2):0,1+Math.tanh(gap/6)*((speed+12)/343),-.68],
     thunder:[st.conditions?.thunder&&!st.conditions.snow?open*.38:0,.94],
     cobbles:[road==="Cobbles"?contact*.39:0,wheels],
-    wind:[rolling*(1-.68*tunnel)*.72*rush**1.4,.73+.51*rush,clamp(side/15,-.34,.34)],
+    wind:[rolling*space.wind*.72*rush**1.4,.73+.51*rush,clamp(side/15,-.34,.34)*(1-.78*tunnel)],
     tyre:[contact*(road==="Asphalt"?.34:.21),.62+.38*wheels],
     gravel:[road==="Gravel"?contact*.45:0,.52+.48*wheels],
     timber:[road==="Timber"?contact*.37:0,wheels],
@@ -511,14 +532,14 @@ export function rideMixer(ctx,{shift,...loops}){
   const layers={};
   // Short early reflections and a darker tail from the road, drivetrain
   // and vehicles only. Route all returns through the same mute control.
-  const tunnel=ctx.createGain();
-  tunnel.gain.value=0;
+  const reflections=ctx.createGain(),taps=[];
   for(const [seconds,gain,side] of [[.032,.32,-.58],[.056,.24,.67],[.109,.18,-.18],[.188,.11,.34]]){
     const delay=ctx.createDelay(.25),filter=ctx.createBiquadFilter(),level=ctx.createGain();
     delay.delayTime.value=seconds;
     filter.type="lowpass";filter.frequency.value=3400/(1+seconds*12);
-    level.gain.value=gain;
-    tunnel.connect(delay);delay.connect(filter);filter.connect(level);
+    level.gain.value=0;
+    taps.push({level,gain,side,early:seconds<.1});
+    reflections.connect(delay);delay.connect(filter);filter.connect(level);
     const pan=ctx.createStereoPanner?.();
     if(pan){pan.pan.value=side;level.connect(pan);pan.connect(output);}
     else level.connect(output);
@@ -529,7 +550,7 @@ export function rideMixer(ctx,{shift,...loops}){
     player.loop=true;
     level.gain.value=0;
     player.connect(level);
-    if(["tyre","chain","hub","bunch","pass","traffic","brake","cobbles","gravel"].includes(key))level.connect(tunnel);
+    if(["tyre","chain","hub","bunch","pass","traffic","brake","cobbles","gravel"].includes(key))level.connect(reflections);
     const pan=["wind","bunch","pass","rain","birds","gulls","surf","traffic","fans","falls"].includes(key)&&ctx.createStereoPanner?.();
     if(pan){level.connect(pan);pan.connect(output);}
     else level.connect(output);
@@ -542,8 +563,13 @@ export function rideMixer(ctx,{shift,...loops}){
       output.gain.setTargetAtTime(clamp(percent/100)**1.35,now,.009);
     },
     update(state,input,others,gear,now=ctx.currentTime){
-      const mix=rideMix(state,input,others);
-      tunnel.gain.setTargetAtTime(portal(state.edge,state.s),now,.087);
+      const space=roadAcoustics(state),mix=rideMix(state,input,others,undefined,space);
+      // Vary the four existing returns, never retune a running delay.
+      // The nearer wall makes a stronger first reflection on its side.
+      for(const {level,gain,side,early} of taps){
+        const strength=early?space.early*(1+.15*side*space.bias):space.late;
+        level.gain.setTargetAtTime(gain*strength,now,early?.045:.11);
+      }
       // Follow the estimated sprocket shown by the bike. The first reading
       // after coasting or resuming isn't a shift.
       if(gear&&lastGear&&gear!==lastGear&&mix.chain[0]){
@@ -551,7 +577,7 @@ export function rideMixer(ctx,{shift,...loops}){
         click.buffer=shift;
         click.playbackRate.value=gear>lastGear?1.06:.89;
         level.gain.value=.24;
-        click.connect(level);level.connect(output);level.connect(tunnel);
+        click.connect(level);level.connect(output);level.connect(reflections);
         click.start(now);
       }
       lastGear=mix.chain[0]?gear:null;

@@ -21,7 +21,12 @@ precision highp float;
 in vec2 uv;
 flat in int leaf;
 uniform sampler2D forest;
-void main(){if(leaf==1 && texture(forest,uv).a<.45)discard;}`;export function sunlight(gl,program,economy){const size=economy?256:1024,shadow=gl.createTexture(),target=gl.createFramebuffer();gl.activeTexture(gl.TEXTURE2),gl.bindTexture(gl.TEXTURE_2D,shadow),gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT24,size,size);for(const param of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,param,gl.LINEAR);for(const param of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,param,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE),gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL),gl.bindFramebuffer(gl.FRAMEBUFFER,target),gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,shadow,0),gl.drawBuffers([gl.NONE]),gl.readBuffer(gl.NONE);const available=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;gl.bindFramebuffer(gl.FRAMEBUFFER,null);const depth=available?makeProgram(gl,depthVertex,depthFragment):null,uniform=name=>gl.getUniformLocation(program,name);gl.uniform1i(uniform("occlusion"),2),gl.uniform1i(uniform("shadows"),Number(available));let previous,center,matrix,stamp,dynamic;function update(p,mode,visible,draw){const tick=Math.floor(Date.now()/3e3);mode==="cycle"&&stamp!==tick&&(stamp=tick,dynamic=dayCycle());const set=mode==="cycle"?dynamic:Object.hasOwn(lighting,mode)?lighting[mode]:lighting.day;if(previous===set&&Math.hypot(p.x-center[0],p.y-center[1],p.z-center[2])<20)return;const[x,y,z]=set.sun.map(n=>n/Math.hypot(...set.sun)),h=Math.hypot(x,z),side=[z/h,0,-x/h],top=[-x*y/h,h,-z*y/h];if(previous!==set){const dir=[x,y,z];for(const name of["sky","horizon","fill","beam","glow"])gl.uniform3fv(uniform(name),set[name]);gl.uniform1f(uniform("twilight"),set.twilight),gl.uniform3fv(uniform("light"),dir),matrix=dir.flatMap((n,i)=>[side[i]/64,top[i]/64,-n/180]),previous=set}if(center=[p.x,p.y,p.z],!available)return;const texel=128/size;for(const axis of[side,top]){const a=axis[0]*p.x+axis[1]*p.y+axis[2]*p.z,delta=Math.round(a/texel)*texel-a;center=center.map((n,i)=>n+axis[i]*delta)}gl.useProgram(depth),gl.uniform1i(gl.getUniformLocation(depth,"forest"),1),gl.uniform3fv(gl.getUniformLocation(depth,"anchor"),center),gl.uniformMatrix3fv(gl.getUniformLocation(depth,"sunView"),!1,matrix),gl.bindFramebuffer(gl.FRAMEBUFFER,target),gl.viewport(0,0,size,size),gl.clear(gl.DEPTH_BUFFER_BIT),gl.enable(gl.DEPTH_TEST);for(const tile of visible){const dx=tile.cx-p.x,dz=tile.cz-p.z;Math.abs(dx)<210&&Math.abs(dz)<210&&draw(tile)}gl.bindFramebuffer(gl.FRAMEBUFFER,null),gl.viewport(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight),gl.useProgram(program),gl.uniform3fv(uniform("anchor"),center),gl.uniformMatrix3fv(uniform("sunView"),!1,matrix)}return{update,destroy(){depth&&gl.deleteProgram(depth),gl.deleteFramebuffer(target),gl.deleteTexture(shadow)}}}export const vertex=`#version 300 es
+void main(){if(leaf==1 && texture(forest,uv).a<.45)discard;}`;export function sunlight(gl,program,economy){const size=economy?256:1024,shadow=gl.createTexture(),target=gl.createFramebuffer();gl.activeTexture(gl.TEXTURE2),gl.bindTexture(gl.TEXTURE_2D,shadow),gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT24,size,size);for(const param of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,param,gl.LINEAR);for(const param of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,param,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE),gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL),gl.bindFramebuffer(gl.FRAMEBUFFER,target),gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,shadow,0),gl.drawBuffers([gl.NONE]),gl.readBuffer(gl.NONE);const available=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;gl.bindFramebuffer(gl.FRAMEBUFFER,null);const depth=available?makeProgram(gl,depthVertex,depthFragment):null,uniform=name=>gl.getUniformLocation(program,name);gl.uniform1i(uniform("occlusion"),2),gl.uniform1i(uniform("shadows"),Number(available));let previous,center,matrix,stamp,dynamic;function update(p,mode,visible,draw){const tick=Math.floor(Date.now()/3e3);mode==="cycle"&&stamp!==tick&&(stamp=tick,dynamic=dayCycle());const set=mode==="cycle"?dynamic:Object.hasOwn(lighting,mode)?lighting[mode]:lighting.day;if(previous===set&&Math.hypot(p.x-center[0],p.y-center[1],p.z-center[2])<20)return;const[x,y,z]=set.sun.map(n=>n/Math.hypot(...set.sun)),h=Math.hypot(x,z),side=[z/h,0,-x/h],top=[-x*y/h,h,-z*y/h];if(previous!==set){const dir=[x,y,z];for(const name of["sky","horizon","fill","beam","glow"])gl.uniform3fv(uniform(name),set[name]);gl.uniform1f(uniform("twilight"),set.twilight),gl.uniform3fv(uniform("light"),dir),matrix=dir.flatMap((n,i)=>[side[i]/64,top[i]/64,-n/180]),previous=set}if(center=[p.x,p.y,p.z],!available)return;const texel=128/size;for(const axis of[side,top]){const a=axis[0]*p.x+axis[1]*p.y+axis[2]*p.z,delta=Math.round(a/texel)*texel-a;center=center.map((n,i)=>n+axis[i]*delta)}gl.useProgram(depth),gl.uniform1i(gl.getUniformLocation(depth,"forest"),1),gl.uniform3fv(gl.getUniformLocation(depth,"anchor"),center),gl.uniformMatrix3fv(gl.getUniformLocation(depth,"sunView"),!1,matrix),gl.bindFramebuffer(gl.FRAMEBUFFER,target),gl.viewport(0,0,size,size),gl.clear(gl.DEPTH_BUFFER_BIT),gl.enable(gl.DEPTH_TEST);for(const tile of visible){const dx=tile.cx-p.x,dz=tile.cz-p.z;Math.abs(dx)<210&&Math.abs(dz)<210&&draw(tile)}gl.bindFramebuffer(gl.FRAMEBUFFER,null),gl.viewport(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight),gl.useProgram(program),gl.uniform3fv(uniform("anchor"),center),gl.uniformMatrix3fv(uniform("sunView"),!1,matrix)}return{update,destroy(){depth&&gl.deleteProgram(depth),gl.deleteFramebuffer(target),gl.deleteTexture(shadow)}}}const breeze=`
+uniform vec2 windTravel;
+float gust(vec2 pos){
+  vec2 q=(pos-windTravel)/64.;
+  return .61*sin(dot(q,vec2(17.,8.)))+.39*sin(dot(q,vec2(-9.,29.)));
+}`;export const vertex=`#version 300 es
 precision highp float;
 layout(location=0) in vec3 p;
 layout(location=1) in vec3 n;
@@ -50,6 +55,7 @@ uniform vec2 lens;
 out vec3 point,N,tint,localPos;
 out vec2 uv;
 flat out int kind;
+${breeze}
 void main(){
   tint=rgb; N=n; kind=int(st.z+.5); uv=st.xy; point=p;localPos=p;
   if(actor==5){
@@ -247,15 +253,18 @@ void main(){
   if(kind==6||kind==9){
     // Each gust travels downwind through grass and then the canopy.
     // A tree's crown follows with a short delay. Bases remain fixed.
-    float wave=dot(p.xz,downwind)*.32-time*(.71+2.06*weather.w);
     float ripple=sin(3.*time+.7*p.x+.33*p.z);
     if(kind==6){
-      point.xz+=normalize(right.xz)*n.x+downwind*(.235+.126*sin(wave+.48)+.033*ripple)*weather.w*n.y;
+      float pressure=.235+.14*gust(p.xz+downwind*1.3)+.033*ripple;
+      point.xz+=normalize(right.xz)*n.x+downwind*pressure*weather.w*n.y;
     }else{
-      float bend=weather.w*uv.y*(.12+.072*sin(wave)+.029*ripple);
+      // Tall blades lean further. Flowers ride with the tip, roots stay put.
+      float push=gust(p.xz);
+      float bend=weather.w*uv.y*(.134+.095*push+.022*ripple)*clamp(uv.x*2.4,.48,1.32);
       point.xz+=downwind*bend;
-      point.y-=.73*bend*bend;
+      point.y-=.86*bend*bend;
       N.xz-=downwind*bend*1.7;
+      tint*=1.+.17*push*weather.w*uv.y;
     }
   }
   if(kind==28 && uv.x>=0.){
@@ -316,12 +325,13 @@ void main(){
   if(kind==48){
     // Hoist edge is pinned to the mast. Tension in the wind lifts
     // the free edge, and the travelling folds turn its normal.
-    float t=uv.x,w=weather.w;
+    float t=uv.x,w=clamp(weather.w*(1.+.24*gust(p.xz)),0.,1.);
     float angle=7.4*time-8.*t+.41*uv.y+dot(p.xz,vec2(.11,.28));
     vec2 side=vec2(-downwind.y,downwind.x);
-    point.xz+=downwind*(.044+t*(.32+1.28*w))+side*sin(angle)*t*(.071+.087*w);
-    point.y-=.86*uv.y+.03+t*(1.21-1.15*w+.05*sin(angle*1.27));
-    N=normalize(vec3(side.x,.18,side.y)+vec3(downwind.x,0.,downwind.y)*cos(angle)*t*.83);
+    float lift=.19+1.36*w;
+    point.xz+=downwind*(.044+1.6*t*sin(lift))+side*sin(angle)*t*w*.19;
+    point.y-=.86*uv.y+.03+t*(1.6*cos(lift)+.06*w*sin(angle*1.27));
+    N=normalize(vec3(side.x,.18,side.y)+vec3(downwind.x,0.,downwind.y)*cos(angle)*t*w*1.1);
   }
   if(kind==49){
     // A whole bird shares one shoulder anchor. Use proximity rather
@@ -377,12 +387,14 @@ uniform highp sampler2DShadow occlusion;
 uniform bool shadows;
 uniform float time,twilight,kitIndex,season,front,detailLevel,opacity,shelter,seaAir;
 uniform vec3 roadFilm;
+uniform vec4 stormBank; // upwind normal, incoming range in metres, precipitation
 uniform float finish,flutter;
 uniform vec4 trim,headlamp;
 uniform highp int bib;
 uniform vec2 downwind;
 uniform vec4 weather;
 out vec4 pixel;
+${breeze}
 
 float noise2(vec2 p){return texture(grain,p).r;}
 float sq(float x){return x*x;}
@@ -460,7 +472,8 @@ vec3 skyColour(vec3 v,float sun,vec3 haze){
     clouds=mix(clouds,.39+.29*density,.49);
     c+=glow*scatter*(.07+.21*pow(sun,8.));
   }
-  float wall=front*smoothstep(-.37,.85,dot(v.xz,vec2(-.85,.52)))*(1.-smoothstep(.11,.56,h));
+  float facing=dot(v.xz,stormBank.xy);
+  float wall=front*smoothstep(-.33,.82,facing)*(1.-smoothstep(.11,.56,h));
   float mask=smoothstep(.501,.63,clouds+.13*weather.x+.15*wall)*smoothstep(.0,.16,h);
   float rim=smoothstep(.028,.137,clouds-noise2(k+light.xz*.011));
   vec3 low=mix(vec3(.69,.77,.865),sky*.86+.077,twilight);
@@ -470,7 +483,20 @@ vec3 skyColour(vec3 v,float sun,vec3 haze){
   float night=1.-smoothstep(.03,.19,sky.r+sky.g);
   float moon=max(0.,dot(v,normalize(vec3(.36,.27,-.89))));
   c+=vec3(.71,.84,1.)*(1.-mask)*night*(.32*pow(moon,190.)+1.83*smoothstep(.99956,.99966,moon));
-  c=mix(c,vec3(.205,.265,.362),wall*(.27+.39*mask));
+  vec3 squall=mix(vec3(.18,.239,.324),haze*.43,twilight);
+  c=mix(c,squall,wall*(.31+.44*mask));
+  // Slanting precipitation hangs below the dark bank. Columns use the
+  // same ground coordinates as distant mountain faces so the veil moves
+  // across a valley as one piece instead of following the camera.
+  if(stormBank.w>.01 && facing>.05 && h<.41){
+    vec2 axis=vec2(-stormBank.y,stormBank.x);
+    vec2 intersection=eye.xz+v.xz*(stormBank.z/facing);
+    float col=dot(intersection,axis)*.0021+h*.32;
+    float streak=noise2(vec2(col*9.,h*1.7+time*.017));
+    float drift=.62*noise2(vec2(col,time*.009))+.38*streak;
+    float veil=(1.-smoothstep(.07,.26+.12*drift,h))*smoothstep(.05,.82,facing);
+    c=mix(c,mix(haze,squall,.53),stormBank.w*veil*(.15+.58*drift));
+  }
   vec2 star=v.xy*480.+v.z*162.;
   float spark=texture(grain,(floor(star)+.5)/512.,-5.).g;
   c+=night*(1.-mask)*smoothstep(.996,1.,spark)*(.85-.82*length(fract(star)-.5));
@@ -513,19 +539,22 @@ vec3 lake(vec3 v,float d,vec3 haze){
   float mount=smoothstep(-.036,.036,line-r.y);
   vec3 reflection=mix(mix(haze,sky,smoothstep(.012,.59,r.y)),mix(sky*.62,fill,band.g),mount);
   float f=pow(1.-clamp(dot(-v,n),0.,1.),4.);
-  vec3 base=mix(vec3(.046,.625,.63),vec3(.026,.32,.443),smoothstep(16.,115.,d))*(fill+.53*beam);
+  vec3 base=mix(vec3(.062,.47,.485),vec3(.026,.253,.359),smoothstep(16.,115.,d))*(fill+.53*beam);
+  reflection*=1.-.27*front*smoothstep(-.2,.75,dot(r.xz,stormBank.xy));
   vec3 c=mix(base,reflection,.15+.69*f);
   float spec=max(0.,dot(r,light));
   return c+glow*(.14*pow(spec,28.)+2.1*pow(spec,560.))+.055*(a.y+b.x);
 }
 vec3 land(vec3 normal,float d){
+  float fields=tint.g*(1.-smoothstep(960.,1240.,point.y));
+  float cropTone=min(1.,uv.x);
 #ifdef SOFTWARE
   vec4 a=texture(grain,point.xz*.0029+point.y*vec2(.00078,.0021));
   vec4 b=texture(grain,point.xz*.042);
   float n=.7*a.r+.3*b.r;
   vec3 c=mix(vec3(.16,.295,.115),vec3(.527,.641,.237),n);
   c=mix(c,vec3(.065,.215,.139),tint.r*smoothstep(30.,150.,d));
-  c=mix(c,mix(vec3(.265,.413,.126),vec3(.754,.623,.245),uv.x),tint.g);
+  c=mix(c,mix(vec3(.265,.413,.126),vec3(.754,.623,.245),cropTone),fields);
   c=mix(c,vec3(.912,.796,.56),tint.b);
   float cliff=smoothstep(.09,.326,1.-normal.y+.00021*point.y+.23*(n-.5));
   c=mix(c,vec3(.411,.396,.389),cliff);
@@ -552,10 +581,14 @@ vec3 land(vec3 normal,float d){
   vec2 farm=vec2(dot(pos,vec2(.866,.5)),dot(pos,vec2(-.5,.866)));
   vec2 edge=fract(farm/vec2(132.,88.));
   float row=(.5+.5*cos(farm.x*5.3))*(1.-smoothstep(32.,92.,d));
-  vec3 crop=mix(vec3(.196,.395,.103),vec3(.835,.657,.28),uv.x);
+  vec3 crop=mix(vec3(.196,.395,.103),vec3(.835,.657,.28),cropTone);
   crop*=.59+.4*mid.r+.14*row+.22*closeup.r;
   crop=mix(vec3(.181,.289,.099),crop,smoothstep(.011,.049,min(edge.x,edge.y)));
-  grass=mix(grass,crop,tint.g*.87);
+  grass=mix(grass,crop,fields*.87);
+  // Sun catches the exposed backs of windblown grass beyond the last
+  // individual stems. Fade before distant terrain, snow and bare rock.
+  float openField=(1.-tint.r)*(1.-smoothstep(60.,205.,d))*(1.-smoothstep(860.,1340.,y));
+  grass*=1.+weather.w*gust(pos)*openField*(.11+.08*tint.g);
   float dune=sin(farm.x*13.+2.*sin(farm.y*1.6)+closeup.r*5.);
   vec3 sand=vec3(.897,.753,.516)*(.84+.31*mid.r+.037*dune*(1.-smoothstep(5.,55.,d)));
   grass=mix(grass,sand,tint.b);
@@ -576,6 +609,20 @@ vec3 land(vec3 normal,float d){
   float line=min(y,2290.)-1490.+(broad.r-.5)*1080.+(fracture-.5)*785.-3340.*steep;
   float drift=smoothstep(.19,.67,.6*mid.r+.25*broad.r+.15*closeup.r);
   vec3 ice=mix(vec3(.438,.576,.749),vec3(.842,.889,.945),drift);
+  // Wind-cut ridges in the crust. Use the signed mip-filtered slopes
+  // and grain already sampled for meadow detail, anchored to the ground.
+  float nearSnow=1.-smoothstep(24.,112.,d);
+  float ridge=dot(closeup.ba-.5,light.xz);
+  float crust=.22*(closeup.r-.5)+.19*(turf.g-.5)+.16*(speckle-.5)+.38*ridge;
+  ice*=1.+nearSnow*crust;
+  if(kind==3){
+    // Salt, grit and disturbed snow at the plough line. Let small aprons
+    // of broken stone show through on the inside of a switchback.
+    float edgeDist=uv.x+1.7*(closeup.r-.5)+.63*(turf.g-.5)+2.7*(mid.r-.5);
+    float thaw=(1.-smoothstep(4.2,7.35,edgeDist))*smoothstep(1360.,1510.,y);
+    vec3 grit=vec3(.34,.309,.281)*(.26+.58*speckle+.91*turf.g+.25*closeup.r);
+    ice=mix(ice,grit,thaw*(.28+.62*smoothstep(.29,.69,turf.g+.25*(speckle-.5))));
+  }
   c=mix(c,ice,smoothstep(-104.,215.,line));
   return c*uv.y*(.81+.36*mid.r);
 #endif
@@ -592,7 +639,8 @@ float repeatPaint(float metres,float period,float duty,float aa){
   return mix(1.-smoothstep(.5*duty-blur,.5*duty+blur,t),duty,smoothstep(.12,.48,blur));
 }
 
-vec3 asphalt(vec3 v,vec3 normal){
+vec3 asphalt(vec3 v,vec3 normal,out float worn){
+  worn=0.;
   // Overlapping fork surfaces share one continuous patch of aggregate.
   // Only the exposed verge and the seam between diverging lanes get paint.
   if(kind==39){
@@ -613,11 +661,24 @@ vec3 asphalt(vec3 v,vec3 normal){
   float x=abs(uv.x);
   vec4 stone=texture(grain,uv*.051);
   vec4 aggregate=texture(grain,uv*.17);
-  float patches=noise2(uv*vec2(.087,.009));
+  // The long axis of a repair follows the road. World-space drift breaks
+  // up the repeat on straights and keeps opposite lanes from mirroring.
+  float patches=noise2(uv*vec2(.127,.0083)+point.xz*.0019);
   float coarse=stone.g*.47+stone.r*.27+patches*.26;
   vec3 c=mix(vec3(.132,.151,.184),vec3(.391,.399,.409),coarse);
   // Polished tyre tracks, centre seam, fine aggregate and eroded paint.
-  float worn=exp(-7.*sq(abs(x-1.84)-.755));
+  float rut=abs(x-1.84+.13*(patches-.5))-.755;
+  worn=exp(-8.*sq(rut));
+#ifndef SOFTWARE
+  // Narrow saw-cut repairs and dark sealed edges underneath the paint.
+  // Reuse the road textures, tapering the extra detail into junctions.
+  float cut=patches+.044*(stone.r-.5)+.014*(aggregate.r-.5)-.59;
+  float fade=smoothstep(5.,18.,abs(tint.b))*(1.-smoothstep(.07,.32,fwidth(uv.y)));
+  float width=max(.009,.55*fwidth(cut));
+  float bitumen=smoothstep(-width,width,cut);
+  float seal=band(cut,.008,width);
+  c*=1.-fade*(bitumen*(.105+.066*aggregate.r)+.14*seal)*(1.-.45*worn);
+#endif
   c+=.027*worn-.018*exp(-24.*x)+.082*(aggregate.g-.5);
   vec3 micro=normalize(normal+vec3(stone.b-.5,0.,stone.a-.5)*.29);
   c+=vec3(.88,.908,.984)*pow(max(0.,dot(reflect(v,micro),light)),23.)*(.056+.063*worn);
@@ -665,6 +726,33 @@ vec3 asphalt(vec3 v,vec3 normal){
   float gravel=smoothstep(3.91,4.04,x+.23*(aggregate.r-.5));
   c=mix(c,vec3(.553,.509,.437)*(.64+.71*stone.g),gravel);
   return c*tint.r;
+}
+
+// Water retained in the surface, standing pools and visible wetness.
+// Shared junctions have no stable lane axis. Timber and loose surfaces
+// drain through their joints and pores instead of mirroring the sky.
+vec3 roadMoisture(vec3 normal,float exposure,float worn){
+  float x=abs(uv.x),water=roadFilm.x;
+  bool paved=kind==5||kind==32;
+  float drainage=kind==20?.39:kind==16?.68:kind==29?.82:1.;
+  float edge=paved?smoothstep(2.97,3.72,x):0.;
+  float shade=1.-clamp(exposure,0.,1.);
+  float wetness=noise2(point.xz*.018)+.15*water;
+  // Traffic clears the wheel paths first. Cool shaded verges stay dark
+  // during drying. Heavy rain fills the shallow depressions again.
+  wetness+=(.14*shade+.12*edge-.17*worn)*(1.-.77*water);
+  float film=smoothstep(.29,.69,wetness);
+  float pool=0.;
+  if(paved){
+    vec2 basin=uv*vec2(.132,.032)+point.zx*.0051;
+    float depth=noise2(basin)+.16*noise2(basin*3.8)+.1*water;
+    float levelRoad=1.-smoothstep(.018,.062,length(normal.xz));
+    float low=max(.79*worn,band(x-3.31,.23,.18));
+    pool=levelRoad*low*smoothstep(.25,.72,water)*(1.-roadFilm.y)*smoothstep(.588,.71,depth);
+    film=max(film,pool);
+  }
+  float wet=max(water,roadFilm.y)*(1.-shelter)*(.35+.45*film+.2*pool);
+  return vec3(film*drainage,pool,wet*drainage);
 }
 
 // Local cavity occlusion travels with the bike. It adds contact at the
@@ -743,7 +831,12 @@ void main(){
     float alpha=1.-smoothstep(.04,1.,dot(uv,uv));
     // The gallery roof and tree canopies already block direct sunlight.
     // Preserve the soft contact shadow there without doubling the darkness.
-    if(tint.g>.5)alpha*=.23+.77*visibility(d,.5);
+    if(tint.g>.5){
+      // Wet skies diffuse the projected silhouette. Contact at each
+      // tyre is handled separately in the road shader and stays legible.
+      float cloud=max(weather.x,max(front*.72,weather.y*.61));
+      alpha*=(.23+.77*visibility(d,.5))*(1.-.87*smoothstep(.06,.97,cloud));
+    }
     pixel=vec4(.026,.043,.082,alpha*tint.r*(1.-.32*twilight));return;
   }
   // Project the moving cloud bank down the sun vector. One sample space
@@ -779,6 +872,7 @@ void main(){
     float lit=sunlight*visibility(d,kind==0 || kind==11?.16:facing);
     float fresnel=pow(1.-min(1.,abs(dot(v,n))),3.);
     float spec=max(dot(reflect(v,n),light),0.);
+    float worn=0.;
     if(kind==3 || kind==4){
       if(kind==4 && d<299.)discard;
       c=land(n,d);
@@ -790,7 +884,7 @@ void main(){
       }
       if(season==3.)c*=vec3(.98,1.075,1.05);
     }else if(kind==5||kind==32||kind==39){
-      c=asphalt(v,n);
+      c=asphalt(v,n,worn);
     }else if(kind==29){
       // Staggered granite setts with rounded edges and damp mortar.
       vec2 block=uv*vec2(4.7,6.8);
@@ -832,9 +926,16 @@ void main(){
     }else if(kind==11){
       c*=.92+.12*noise2(point.xz*.041+vec2(.26,.08)*point.y);
     }else if(kind==19){
-      vec4 grainRock=texture(grain,point.xz*.042+.019*point.y);
-      float seam=fract(point.y*.63+grainRock.r*.41+point.x*.044);
-      c*=.67+.47*grainRock.r+.17*grainRock.g-.17*(1.-smoothstep(.02,.102,seam));
+      // Project the mineral strata across the vertical faces as well as
+      // the caps. Snow stays in the fractures and on the windward ledges.
+      vec2 rock=vec2(point.x*.94+point.z*.34,point.y+point.x*.21-point.z*.47);
+      vec4 grainRock=texture(grain,rock*.016);
+      vec4 grit=texture(grain,rock*.19+grainRock.r*.063);
+      float cleft=abs(fract(rock.y*.81+grainRock.r*1.71+.23*grit.r)-.5);
+      c*=.41+.86*grainRock.g+.57*grit.r-.23*(1.-smoothstep(.01,.11,cleft));
+      float adhesion=n.y+.76*(grainRock.r-.5)+.4*(grit.g-.5);
+      float cap=smoothstep(.46,.92,adhesion)*smoothstep(1310.,1910.,point.y+230.*(grainRock.g-.5));
+      c=mix(c,vec3(.717,.797,.895)*(.77+.48*grit.r),cap);
     }else if(kind==33){
       c=mix(vec3(.989,.983,.923),vec3(.045,.069,.103),numberInk(uv));
       if(uv.y>.9)c=vec3(.98,.32,.09);
@@ -875,15 +976,8 @@ void main(){
     c*=indirect+lit*diffuse*beam;
     bool roadway=kind==5||kind==16||kind==20||kind==29||kind==32||kind==39;
     if(roadway && max(roadFilm.x,roadFilm.y)>.001){
-      // Residual moisture outlasts the shower. Pooling follows wheel
-      // tracks but drains on steep gradients and through loose gravel.
-      vec2 poolUV=(kind==39?point.xz:uv)*vec2(.083,.021);
-      float drain=smoothstep(.995,1.,n.y)*(kind==20?.19:kind==16?.31:1.);
-      float filmWater=smoothstep(.29,.68,noise2(point.xz*.018)+.15*roadFilm.x);
-      float pool=drain*smoothstep(.55,.63,noise2(poolUV)+.16*noise2(poolUV*3.8)+.1*roadFilm.x);
-      pool*=kind==39?0.:1.-smoothstep(.15,1.8,abs(abs(uv.x)-2.25));
-      filmWater=max(pool,filmWater);
-      float wet=max(roadFilm.x,roadFilm.y)*(1.-shelter)*(.35+.45*filmWater+.2*pool);
+      vec3 moisture=roadMoisture(n,lit,worn);
+      float filmWater=moisture.x,pool=moisture.y,wet=moisture.z;
       vec3 r=reflect(v,n);
       vec3 reflection=mix(haze,sky,smoothstep(.0,.44,r.y));
       if(pool>.02&&d<75.){
@@ -906,7 +1000,8 @@ void main(){
         c=mix(c,vec3(.75,.86,.97)*(fill+.24*lit*beam),roadFilm.y*crust*(1.-shelter)*.42);
       }
       // GGX water film. Shallow pools smooth out the asphalt aggregate.
-      float alpha=mix(.225,.047,filmWater);
+      float alpha=mix(.24,.12,filmWater);
+      alpha=mix(alpha,.047,pool);
       float nh=clamp(dot(n,light-v)*inversesqrt(max(.00001,dot(light-v,light-v))),0.,1.);
       float nv=max(.06,abs(dot(n,v)));
       float ggx=sq(alpha)/(3.14159*sq(1.-(1.-sq(alpha))*sq(nh)));
@@ -1051,6 +1146,12 @@ void main(){
   float air=.000118+.000226*exp(-max(0.,point.y)/462.)+.000075*twilight+.0026*weather.y;
   float valleyMist=clamp(.65-.0011*(point.y-eye.y),0.,1.);
   float fog=1.-exp(-d*(air+.00023*front*valleyMist));
+  if(stormBank.w>.01 && d>180.){
+    float into=dot(point.xz-eye.xz,stormBank.xy)-stormBank.z;
+    float veil=smoothstep(-170.,720.,into)*stormBank.w;
+    fog+=veil*(1.-fog)*.75;
+    haze=mix(haze,haze*vec3(.61,.68,.77),veil);
+  }
   c=mix(c,haze,clamp(fog,0.,.946));
   // Trace the lower cloud bank only for distant valley pixels below a high pass.
   if(eye.y>1190. && point.y<1250. && d>210. && detailLevel>.5){

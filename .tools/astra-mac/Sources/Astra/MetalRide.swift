@@ -62,8 +62,16 @@ struct ChasePacket {
   let bike: Bike
   let paint: [LaneSpan]
   let road: [Float], actors: [[Float]], light: [Float]
+  let gaze: [SIMD2<Float>]
   let metres: Float, wet: Float, snow: Bool, gravel: Bool
   let view: [Float]
+  static func headOrientation(_ gaze: SIMD2<Float>, torso: Float, lean: Float) -> simd_quatf {
+    let upright = simd_quatf(angle:torso,axis:across)
+    let turn = simd_quatf(angle:-gaze.x,axis:up)
+    let nod = simd_quatf(angle:-0.094-gaze.y,axis:across)
+    let level = simd_quatf(angle:min(0.15,max(-0.15,0.38*lean)),axis:along)
+    return upright * turn * nod * level
+  }
   init?(_ packet: [String: Any]) {
     func values(_ raw: Any?, _ count: Int, _ limit: Float) -> [Float]? {
       guard let words = raw as? [NSNumber], words.count == count else { return nil }
@@ -94,6 +102,21 @@ struct ChasePacket {
     for row in rows {
       guard let point = values(row, 13, 150) else { return nil }
       people.append(point)
+    }
+    if let raw = packet["gaze"] {
+      guard let words = raw as? [NSNumber], words.count == rows.count * 2,
+            words.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() }) else { return nil }
+      var angles: [SIMD2<Float>] = []
+      angles.reserveCapacity(rows.count)
+      for i in rows.indices {
+        let yaw = words[2*i].doubleValue, pitch = words[2*i+1].doubleValue
+        guard abs(yaw) <= 0.82, abs(pitch) <= 0.08 else { return nil }
+        angles.append(SIMD2<Float>(Float(yaw),Float(pitch)))
+      }
+      gaze = angles
+    } else {
+      // Older World bundles supplied only the body and crank pose.
+      gaze = Array(repeating:.zero,count:rows.count)
     }
     if let raw = packet["paint"] {
       guard let words = values(raw,66,14400) else { return nil }
@@ -556,7 +579,7 @@ private final class CyclistRig {
                 crank:crank,sleeve:sleeve,upper:upper,lower:lower)
   }
 
-  func update(_ v: [Float], bike: ChasePacket.Bike, motion: Float) {
+  func update(_ v: [Float], gaze: SIMD2<Float>, bike: ChasePacket.Bike, motion: Float) {
     root.simdPosition = V3(v[0],v[1]+0.02,v[2])
     let heading = simd_quatf(angle:v[3],axis:up)
     root.simdOrientation = heading * simd_quatf(angle:atan(v[4]),axis:across) *
@@ -588,8 +611,9 @@ private final class CyclistRig {
     let pitch: Float = 0.91+0.17*tuck*(1-stand)+0.07*stand+0.008*sin(2*angle)
     body.simdPosition = hips
     body.simdOrientation = simd_quatf(angle:-pitch,axis:across)
-    // Counter the torso pitch so the rider keeps looking along the road.
-    head.simdOrientation = simd_quatf(angle:pitch-0.094,axis:across)
+    // Cancel the torso pitch before turning. The shared rig looks down
+    // positive Z, but this scene faces negative Z.
+    head.simdOrientation = ChasePacket.headOrientation(gaze,torso:pitch,lean:v[9])
     for side in sides {
       let d = side.direction
       let hip = hips + V3(d*0.085,0,0)
@@ -832,7 +856,9 @@ private final class CyclistRig {
     }
     for (i,rider) in riders.enumerated() {
       rider.root.isHidden = i >= packet.actors.count
-      if !rider.root.isHidden { rider.update(packet.actors[i],bike:i == 0 ? packet.bike : .standard,motion:packet.view[2]) }
+      if !rider.root.isHidden {
+        rider.update(packet.actors[i],gaze:packet.gaze[i],bike:i == 0 ? packet.bike : .standard,motion:packet.view[2])
+      }
     }
     let me = packet.actors[0]
     let grade = max(-0.35,min(0.35,me[4]))
