@@ -1,4 +1,5 @@
 import AppKit
+import CoreFoundation
 import Metal
 import SceneKit
 import simd
@@ -45,6 +46,20 @@ struct LaneSpan {
 // This feed is a bounded, read-only local-space snapshot of the ride. It
 // cannot issue a trainer command, reveal a GPS track or advance the simulation.
 struct ChasePacket {
+  // Custom paint is an exact 24-bit sRGB value. Decode outside the
+  // actor rows so older ride engines still render their original kits.
+  struct Bike: Equatable {
+    let rgb, frame, rim: Int
+    static let standard = Bike(rgb:-1,frame:0,rim:0)
+    var aero: Bool { frame == 1 || frame == 3 }
+    // Match the shared rider shader, including the high-contrast Lagoon paint.
+    static func lettering(on paint: Int) -> Int {
+      let r = paint >> 16, g = (paint >> 8) & 255, b = paint & 255
+      if g >= 179 && b >= 159 && r <= 130 { return 0xff1385 }
+      return 25*r+65*g+10*b > 68*255 ? 0x091019 : 0xf7fcff
+    }
+  }
+  let bike: Bike
   let paint: [LaneSpan]
   let road: [Float], actors: [[Float]], light: [Float]
   let metres: Float, wet: Float, snow: Bool, gravel: Bool
@@ -61,6 +76,15 @@ struct ChasePacket {
       let rain = (packet["wet"] as? NSNumber)?.floatValue, (0...1).contains(rain),
       let rows = packet["actors"] as? [Any], (1...12).contains(rows.count)
     else { return nil }
+    if let raw = packet["bike"] {
+      guard let words = raw as? [NSNumber], words.count == 3 else { return nil }
+      let bounds = [-1...0xffffff, 0...6, 0...3]
+      for (i,word) in words.enumerated() {
+        guard CFGetTypeID(word) != CFBooleanGetTypeID(),
+              let value = Int(exactly:word.doubleValue), bounds[i].contains(value) else { return nil }
+      }
+      bike = Bike(rgb:words[0].intValue,frame:words[1].intValue,rim:words[2].intValue)
+    } else { bike = .standard }
     if let raw = packet["view"] {
       guard let controls = values(raw,3,2), (-0.4...2).contains(controls[0]),
             (-0.21...0.8).contains(controls[1]), (0...1).contains(controls[2]) else { return nil }
@@ -141,24 +165,80 @@ private func tube(_ parent: SCNNode, _ paint: SCNMaterial, _ width: CGFloat, _ a
   return rod
 }
 
+// A ring describes the section height, half-width, depth and offset from
+// the spine in metres. Normals follow both the contour and its changing
+// section. The geometry stays resident as the joint transforms animate.
+private typealias RiderSection = (Float, Float, Float, Float)
+@discardableResult
+private func contour(_ parent: SCNNode, _ paint: SCNMaterial, _ sections: [RiderSection],
+                     _ sides: Int) -> SCNNode {
+  var positions: [SCNVector3] = [], normals: [SCNVector3] = []
+  var triangles: [UInt16] = []
+  func vector(_ p: V3) -> SCNVector3 {
+    SCNVector3(CGFloat(p.x),CGFloat(p.y),CGFloat(p.z))
+  }
+  for j in sections.indices {
+    for i in 0..<sides {
+      let angle = Float(i)*2*Float.pi/Float(sides)
+      let c = cos(angle), s = sin(angle)
+      func point(_ row: RiderSection) -> V3 { V3(c*row.1,row.0,s*row.2+row.3) }
+      let axial = point(sections[min(j+1,sections.count-1)]) - point(sections[max(0,j-1)])
+      let tangent = V3(-s*sections[j].1,0,c*sections[j].2)
+      positions.append(vector(point(sections[j])))
+      normals.append(vector(simd_normalize(simd_cross(axial,tangent))))
+      if j > 0 {
+        let a = UInt16((j-1)*sides+i), b = UInt16((j-1)*sides+(i+1)%sides)
+        let c0 = a+UInt16(sides), d = b+UInt16(sides)
+        triangles.append(contentsOf:[a,c0,b,b,c0,d])
+      }
+    }
+  }
+  let end = UInt16((sections.count-1)*sides)
+  for i in 1..<(sides-1) {
+    let a = UInt16(i), b = a+1
+    triangles.append(contentsOf:[0,a,b,end,end+b,end+a])
+  }
+  let surface = SCNGeometryElement(indices:triangles,primitiveType:.triangles)
+  let geometry = SCNGeometry(sources:[SCNGeometrySource(vertices:positions),
+    SCNGeometrySource(normals:normals)],elements:[surface])
+  return part(parent,geometry,paint)
+}
+
+// Project an elbow or knee toward its preferred bend plane. The ends of
+// the two links stay on the bars and the cleats even when standing.
+private func hinge(_ a: V3, _ b: V3, _ pole: V3, _ upper: Float, _ lower: Float) -> V3 {
+  let length = max(0.001,simd_length(b-a))
+  let axis = (b-a)/length
+  let alongAxis = (upper*upper-lower*lower+length*length)/(2*length)
+  let bend = pole-axis*simd_dot(pole,axis)
+  let offset = sqrt(max(0,upper*upper-alongAxis*alongAxis))/max(0.001,simd_length(bend))
+  return a+axis*alongAxis+bend*offset
+}
+
 private final class CyclistRig {
   private static let colours = [0xff410f,0x10b7b2,0x8552eb,0xf4bd22,0x1f80ff,0xf42e5d,
                                  0x202534,0xd6f523,0xe3ecfd,0x0891da]
   private static let skin = [0xcd8352,0x6e3a22,0xdb9e78,0xa25836,0x4d281c,0xba7943]
   let root = SCNNode()
   private let body = SCNNode()
+  private let head = SCNNode()
   private let ring = SCNNode()
   private let carbon = material(0x101421), alloy = material(0x697684), white = material(0xf5fafa)
   private let jersey = material(0xff410f), frame = material(0xff410f), complexion = material(0xcd8352)
   private var palette: [Int] = []
   private var wheels: [SCNNode] = []
+  private let aeroFrame = SCNNode(), roadFrame = SCNNode()
+  private let branding = material(0xf7fcff)
+  private var deepRims: [SCNNode] = []
+  private var rearDisc: SCNNode?
+  private var appearance: ChasePacket.Bike?
   private struct Side {
     let direction: Float
-    let thigh, calf, sock, shoe, crank, upper, lower: SCNNode
+    let thigh, knee, calf, sock, shoe, crank, sleeve, upper, lower: SCNNode
   }
   private var sides: [Side] = []
 
-  init(detailed: Bool) {
+  @MainActor init(detailed: Bool, local: Bool) {
     // A smooth clear coat on lacquer and a narrower highlight on metal.
     for paint in [alloy,frame,carbon] {
       paint.lightingModel = .blinn
@@ -167,6 +247,21 @@ private final class CyclistRig {
     }
     let front = V3(0,0.342,-0.52), back = V3(0,0.342,0.49)
     let seat = V3(0,0.91,0.115), bracket = V3(0,0.285,0), stem = V3(0,0.785,-0.385)
+    // Two fixed strings, tessellated once. The wheel instances share a
+    // geometry and material and never depend on a rider-supplied name.
+    func wordmark(_ paint: SCNMaterial, _ scale: Float) -> SCNNode {
+      let lettering = SCNText(string:"ASTRA",extrusionDepth:0)
+      lettering.font = NSFont.systemFont(ofSize:24,weight:.black)
+      lettering.flatness = 0.4
+      lettering.materials = [paint]
+      let (lo,hi) = lettering.boundingBox
+      let node = SCNNode(geometry:lettering)
+      node.pivot = SCNMatrix4MakeTranslation((lo.x+hi.x)/2,(lo.y+hi.y)/2,0)
+      node.simdScale = V3(repeating:scale)
+      node.castsShadow = false
+      return node
+    }
+    let rimMark = local ? wordmark(white,0.0015) : nil
     for hub in [front,back] {
       let rim = SCNTorus(ringRadius:0.324,pipeRadius:0.018)
       rim.ringSegmentCount = 48
@@ -176,10 +271,38 @@ private final class CyclistRig {
       root.addChildNode(wheel)
       part(wheel,rim,carbon).simdOrientation = simd_quatf(angle:.pi/2,axis:along)
       let pairs = detailed ? 11 : 6
+      // Build these once on the local bike only. Each sidewall and its
+      // white flashes rotate in wheel space, independently of the pedals.
+      if let rimMark {
+        let deep = SCNNode()
+        deep.name = "Astra deep rim"
+        wheel.addChildNode(deep)
+        deepRims.append(deep)
+        let profile = SCNTube(innerRadius:0.262,outerRadius:0.32,height:0.024)
+        profile.radialSegmentCount = 48
+        part(deep,profile,carbon).simdOrientation = simd_quatf(angle:.pi/2,axis:along)
+        for i in 0..<3 {
+          let phase = Float(i)*2*Float.pi/3
+          let turn = simd_quatf(angle:phase,axis:across)
+          for side:Float in [-1,1] {
+            let logo = rimMark.clone()
+            logo.simdPosition = turn.act(up)*0.288+across*(side*0.0128)
+            logo.simdOrientation = turn*simd_quatf(angle:side*Float.pi/2,axis:up)
+            deep.addChildNode(logo)
+          }
+        }
+        if hub.z > 0 {
+          let disc = SCNCylinder(radius:0.267,height:0.012)
+          disc.radialSegmentCount = 48
+          let cover = part(deep,disc,carbon)
+          cover.simdOrientation = simd_quatf(angle:.pi/2,axis:along)
+          rearDisc = cover
+        }
+      }
       if detailed {
         let rotor = SCNTorus(ringRadius:0.071,pipeRadius:0.006)
         rotor.ringSegmentCount = 20
-        part(wheel,rotor,alloy,V3(-0.042,0,0)).simdOrientation = simd_quatf(angle:.pi/2,axis:across)
+        part(wheel,rotor,alloy,V3(-0.042,0,0)).simdOrientation = simd_quatf(angle:.pi/2,axis:along)
         tube(wheel,carbon,0.015,V3(-0.054,0,0),V3(0.054,0,0))
         _ = roundPart(wheel,white,V3(0,0.306,0),V3(0.016,0.011,0.031))
       }
@@ -189,14 +312,91 @@ private final class CyclistRig {
       }
       wheels.append(wheel)
     }
-    tube(root,frame,0.023,back,bracket)
-    tube(root,frame,0.021,back,seat)
-    tube(root,carbon,0.02,seat,bracket)
-    tube(root,frame,0.03,stem,bracket)
-    tube(root,frame,0.024,stem,V3(0,0.77,0.092))
-    tube(root,frame,0.021,stem,front)
-    tube(root,carbon,0.018,stem,V3(0,0.84,-0.48))
-    tube(root,carbon,0.019,V3(-0.22,0.84,-0.48),V3(0.22,0.84,-0.48))
+    root.addChildNode(roadFrame)
+    tube(roadFrame,frame,0.023,back,bracket)
+    tube(roadFrame,frame,0.021,back,seat)
+    tube(roadFrame,carbon,0.02,seat,bracket)
+    tube(roadFrame,frame,0.03,stem,bracket)
+    if local {
+      root.addChildNode(aeroFrame)
+      // One continuous moulded shell. Work in millimetres so that the
+      // path tessellator resolves the small radii at each junction.
+      let hull = NSBezierPath()
+      hull.flatness = 0.28
+      hull.windingRule = .evenOdd
+      hull.move(to:NSPoint(x:-122,y:752))
+      hull.curve(to:NSPoint(x:-86,y:792),controlPoint1:NSPoint(x:-130,y:788),controlPoint2:NSPoint(x:-121,y:792))
+      hull.line(to:NSPoint(x:381,y:811))
+      hull.curve(to:NSPoint(x:416,y:786),controlPoint1:NSPoint(x:410,y:813),controlPoint2:NSPoint(x:410,y:807))
+      hull.line(to:NSPoint(x:444,y:693))
+      hull.curve(to:NSPoint(x:396,y:687),controlPoint1:NSPoint(x:449,y:676),controlPoint2:NSPoint(x:417,y:693))
+      hull.curve(to:NSPoint(x:336,y:642),controlPoint1:NSPoint(x:370,y:680),controlPoint2:NSPoint(x:357,y:670))
+      hull.line(to:NSPoint(x:43,y:260))
+      hull.curve(to:NSPoint(x:-42,y:295),controlPoint1:NSPoint(x:16,y:224),controlPoint2:NSPoint(x:-36,y:241))
+      hull.close()
+      // Reverse the winding for the rounded opening inside the triangle.
+      hull.move(to:NSPoint(x:-49,y:699))
+      hull.line(to:NSPoint(x:0,y:438))
+      hull.curve(to:NSPoint(x:56,y:436),controlPoint1:NSPoint(x:7,y:396),controlPoint2:NSPoint(x:32,y:405))
+      hull.line(to:NSPoint(x:265,y:699))
+      hull.curve(to:NSPoint(x:234,y:758),controlPoint1:NSPoint(x:296,y:738),controlPoint2:NSPoint(x:278,y:760))
+      hull.line(to:NSPoint(x:-11,y:748))
+      hull.curve(to:NSPoint(x:-49,y:699),controlPoint1:NSPoint(x:-42,y:746),controlPoint2:NSPoint(x:-56,y:734))
+      hull.close()
+      let shell = SCNShape(path:hull,extrusionDepth:52)
+      shell.chamferRadius = 9
+      let (low,high) = shell.boundingBox
+      let centre = Float(low.z+high.z)*0.0005
+      let main = part(aeroFrame,shell,frame,V3(-centre,0,0))
+      main.name = "Astra aero shell"
+      main.simdScale = V3(repeating:0.001)
+      main.simdOrientation = simd_quatf(angle:.pi/2,axis:up)
+      let junction = V3(0,0.77,0.092)
+      let drop = V3(0,0.665,0.071)
+      for side: Float in [-1,1] {
+        let axle = back+across*(side*0.056)
+        tube(aeroFrame,frame,0.014,axle,bracket+across*(side*0.035))
+        tube(aeroFrame,frame,0.012,axle,drop+across*(side*0.018))
+        _ = roundPart(aeroFrame,frame,axle,V3(0.016,0.021,0.024))
+        let crown = V3(side*0.026,0.691,-0.412)
+        let blade = tube(aeroFrame,frame,0.014,crown,front+across*(side*0.046))
+        blade.simdScale.z = 1.51
+        _ = roundPart(aeroFrame,frame,crown,V3(0.017,0.024,0.031))
+      }
+      tube(aeroFrame,carbon,0.016,junction,seat).simdScale.z = 1.64
+      tube(aeroFrame,carbon,0.024,stem,V3(0,0.84,-0.48)).simdScale.x = 1.25
+      part(aeroFrame,SCNBox(width:0.43,height:0.028,length:0.055,chamferRadius:0.012),carbon,V3(0,0.84,-0.48))
+      // Sweep the bar around the hoods into a single rounded drop.
+      // Both hoods stay at the same contact points as the hands.
+      let bend = NSBezierPath()
+      bend.flatness = 0.18
+      bend.move(to:NSPoint(x:456,y:854))
+      bend.curve(to:NSPoint(x:542,y:788),controlPoint1:NSPoint(x:519,y:854),controlPoint2:NSPoint(x:542,y:836))
+      bend.curve(to:NSPoint(x:408,y:681),controlPoint1:NSPoint(x:542,y:700),controlPoint2:NSPoint(x:462,y:692))
+      bend.line(to:NSPoint(x:402,y:712))
+      bend.curve(to:NSPoint(x:509,y:788),controlPoint1:NSPoint(x:460,y:722),controlPoint2:NSPoint(x:509,y:726))
+      bend.curve(to:NSPoint(x:456,y:823),controlPoint1:NSPoint(x:509,y:819),controlPoint2:NSPoint(x:496,y:823))
+      bend.close()
+      let handle = SCNShape(path:bend,extrusionDepth:34)
+      handle.chamferRadius = 12
+      for side:Float in [-1,1] {
+        let dropBar = part(root,handle,carbon,V3(side*0.21,0,0))
+        dropBar.simdScale = V3(repeating:0.001)
+        dropBar.simdOrientation = simd_quatf(angle:.pi/2,axis:up)
+      }
+      let decal = wordmark(branding,0.0033)
+      let run = atan2(stem.y-bracket.y,bracket.z-stem.z)
+      for side: Float in [-1,1] {
+        let label = decal.clone()
+        label.simdPosition = (stem+bracket)*0.5+across*(side*0.0266)
+        label.simdOrientation = simd_quatf(angle:side*Float.pi/2,axis:up)*simd_quatf(angle:side*run,axis:along)
+        aeroFrame.addChildNode(label)
+      }
+    }
+    tube(roadFrame,frame,0.024,stem,V3(0,0.77,0.092))
+    tube(roadFrame,frame,0.021,stem,front)
+    tube(roadFrame,carbon,0.018,stem,V3(0,0.84,-0.48))
+    tube(roadFrame,carbon,0.019,V3(-0.22,0.84,-0.48),V3(0.22,0.84,-0.48))
     _ = roundPart(root,carbon,seat,V3(0.091,0.03,0.135))
     _ = roundPart(root,material(0xf74330),V3(0,0.84,0.147),V3(0.021,0.031,0.012))
     // Keep the extra hardware on the nearest three bikes. Chainring
@@ -206,7 +406,7 @@ private final class CyclistRig {
       plate.ringSegmentCount = 30
       ring.simdPosition = bracket+V3(0.076,0,0)
       root.addChildNode(ring)
-      part(ring,plate,alloy).simdOrientation = simd_quatf(angle:.pi/2,axis:across)
+      part(ring,plate,alloy).simdOrientation = simd_quatf(angle:.pi/2,axis:along)
       for i in 0..<5 {
         let ray = simd_quatf(angle:Float(i) * 2 * .pi/5,axis:across).act(up)
         tube(ring,carbon,0.008,.zero,ray*0.096)
@@ -217,76 +417,200 @@ private final class CyclistRig {
       tube(root,carbon,0.011,cassette,pulley)
       tube(root,alloy,0.004,cassette+up*0.047,ring.simdPosition+up*0.096)
       tube(root,alloy,0.004,pulley,ring.simdPosition-up*0.096)
-      tube(root,white,0.035,V3(0,0.376,-0.069),V3(0,0.516,-0.185))
-      tube(root,carbon,0.031,V3(0,0.516,-0.185),V3(0,0.533,-0.199))
+      tube(roadFrame,white,0.035,V3(0,0.376,-0.069),V3(0,0.516,-0.185))
+      tube(roadFrame,carbon,0.031,V3(0,0.516,-0.185),V3(0,0.533,-0.199))
+      if local {
+        for axis in [V3(0,0.79,-0.613), V3(0,0.985,0.172)] {
+          let base = axis.z < 0 ? V3(0,0.564,-0.099) : V3(0,0.45,-0.04)
+          let neck = base+axis*0.159
+          tube(aeroFrame,carbon,0.035,base,neck)
+          tube(aeroFrame,carbon,0.027,neck,neck+axis*0.033)
+          tube(aeroFrame,alloy,0.031,neck,neck+axis*0.006)
+        }
+      }
       part(root,SCNBox(width:0.068,height:0.017,length:0.092,chamferRadius:0.007),carbon,V3(0,0.86,-0.518))
       for d:Float in [-1,1] {
-        _ = roundPart(root,carbon,V3(d*0.21,0.84,-0.48),V3(0.038,0.041,0.052))
+        // Raised brake hoods and a gloved palm wrapping the contact.
+        let hood = part(root,SCNBox(width:0.039,height:0.072,length:0.08,chamferRadius:0.018),
+          carbon,V3(d*0.21,0.859,-0.507))
+        hood.simdOrientation = simd_quatf(angle:-0.47,axis:across)
         tube(root,carbon,0.008,V3(d*0.21,0.84,-0.527),V3(d*0.21,0.749,-0.558))
-        _ = roundPart(body,jersey,V3(d*0.067,0.201,-0.008),V3(0.061,0.085,0.037))
+        let glove = part(root,SCNBox(width:0.069,height:0.057,length:0.082,chamferRadius:0.024),
+          carbon,V3(d*0.21,0.871,-0.486))
+        glove.simdOrientation = simd_quatf(angle:-0.32,axis:across)
+        tube(root,complexion,0.011,V3(d*0.187,0.87,-0.481),V3(d*0.184,0.85,-0.511))
       }
-      _ = roundPart(body,carbon,V3(0,0.455,-0.555),V3(0.101,0.036,0.068))
     }
     root.addChildNode(body)
-    _ = roundPart(body,carbon,.zero,V3(0.172,0.124,0.14))
-    let chest = roundPart(body,jersey,V3(0,0.177,-0.19),V3(0.195,0.158,0.339))
-    chest.simdOrientation = simd_quatf(angle:0.71,axis:across)
-    _ = roundPart(body,complexion,V3(0,0.43,-0.487),V3(0.091,0.125,0.112))
-    _ = roundPart(body,white,V3(0,0.504,-0.487),V3(0.111,0.093,0.154))
-    for x: Float in [-0.046,0,0.046] {
-      _ = roundPart(body,carbon,V3(x,0.538,-0.429),V3(0.01,0.052,0.073))
-    }
+    buildTorso(detailed)
     for side: Float in [-1,1] {
       let bar = V3(side*0.21,0.84,-0.48)
-      tube(root,carbon,0.017,bar,bar+V3(0,-0.08,-0.035))
-      tube(root,carbon,0.017,bar+V3(0,-0.08,-0.035),bar+V3(0,-0.14,0.072))
-      sides.append(Side(direction:side,
-        thigh:tube(root,carbon,0.083,.zero,up),calf:tube(root,complexion,0.051,.zero,up),
-        sock:tube(root,white,0.043,.zero,up),
-        shoe:roundPart(root,white,.zero,V3(0.049,0.045,0.111)),
-        crank:tube(root,alloy,0.014,.zero,up),
-        upper:tube(root,jersey,0.056,.zero,up),lower:tube(root,complexion,0.044,.zero,up)))
+      if !local {
+        tube(roadFrame,carbon,0.017,bar,bar+V3(0,-0.08,-0.035))
+        tube(roadFrame,carbon,0.017,bar+V3(0,-0.08,-0.035),bar+V3(0,-0.14,0.072))
+      }
+      sides.append(buildSide(side,detailed))
     }
   }
 
-  func update(_ v: [Float]) {
+  private func buildTorso(_ detailed: Bool) {
+    let n = detailed ? 20 : 10
+    // Keep the technical fabric's response wider and softer than the
+    // helmet and sunglasses as the rider passes through side light.
+    jersey.lightingModel = .blinn
+    jersey.specular.contents = NSColor(white:0.09,alpha:1)
+    jersey.shininess = 0.13
+    let shell = material(0xf5f7fb)
+    shell.lightingModel = .blinn
+    shell.specular.contents = NSColor(white:0.45,alpha:1)
+    shell.shininess = 0.7
+    // Sit bones, waist and lumbar curve. The shoulder line tapers into
+    // the collar, with the sleeve caps embedded just under the surface.
+    contour(body,carbon,[
+      (-0.105,0.071,0.047,0.003),(-0.076,0.116,0.072,0.002),
+      (-0.031,0.14,0.088,0.003),(0.023,0.148,0.097,0),
+      (0.078,0.144,0.104,-0.001),(0.126,0.141,0.106,-0.004)],n)
+    contour(body,jersey,[
+      (0.101,0.145,0.112,-0.005),(0.145,0.142,0.111,-0.004),
+      (0.218,0.138,0.105,0.002),(0.325,0.156,0.114,0.012),
+      (0.405,0.177,0.116,0.015),(0.466,0.19,0.106,0.016),
+      (0.492,0.181,0.098,0.013),(0.529,0.115,0.079,0.013),
+      (0.551,0.073,0.069,0.01)],n)
+    contour(body,complexion,[
+      (0.537,0.068,0.062,0.013),(0.578,0.063,0.06,0.027),
+      (0.632,0.067,0.067,0.052)],n)
+    if detailed {
+      tube(body,white,0.004,V3(-0.051,0.263,0.119),V3(0.051,0.263,0.119))
+      tube(body,white,0.003,V3(-0.034,0.28,0.123),V3(0.034,0.28,0.123))
+    }
+    body.addChildNode(head)
+    head.simdPosition = V3(0,0.676,0.065)
+    contour(head,complexion,[
+      (-0.119,0.027,0.033,-0.046),(-0.093,0.056,0.067,-0.032),
+      (-0.051,0.072,0.092,-0.008),(-0.013,0.082,0.101,0.002),
+      (0.038,0.085,0.109,0.006),(0.075,0.069,0.087,0.008)],n)
+    contour(head,carbon,[(0.017,0.09,0.116,0.014),(0.051,0.105,0.127,0.012)],n)
+    contour(head,shell,[
+      (0.036,0.105,0.145,0.021),(0.057,0.111,0.154,0.025),
+      (0.091,0.105,0.14,0.022),(0.122,0.086,0.104,0.014),
+      (0.14,0.057,0.074,0.009),(0.15,0.018,0.037,0.005)],n)
+    if detailed {
+      let lenses = material(0x193450)
+      lenses.lightingModel = .blinn
+      lenses.specular.contents = tint(0x96cee4)
+      lenses.shininess = 0.72
+      _ = roundPart(head,lenses,V3(0,-0.003,-0.079),V3(0.094,0.033,0.042))
+      _ = roundPart(head,complexion,V3(0,-0.037,-0.101),V3(0.014,0.021,0.014))
+      for d: Float in [-1,1] {
+        _ = roundPart(head,complexion,V3(d*0.079,-0.026,0.012),V3(0.012,0.025,0.018))
+        tube(head,carbon,0.005,V3(d*0.098,0.04,0.046),V3(d*0.065,-0.084,-0.019))
+        tube(head,carbon,0.006,V3(d*0.086,-0.007,-0.083),V3(d*0.084,-0.003,0.021))
+      }
+      for j: Float in [-2,-1,0,1,2] {
+        let vent = roundPart(head,carbon,V3(j*0.037,0.125-j*j*0.007,0.083),
+          V3(0.009,0.009,0.061))
+        vent.simdOrientation = simd_quatf(angle:0.57,axis:across)
+      }
+    }
+  }
+
+  private func buildSide(_ side: Float, _ detailed: Bool) -> Side {
+    let n = detailed ? 14 : 8
+    // Limb profiles are normalised along each link. Their overlapping
+    // tapered ends keep skin continuous through flexion at knee and elbow.
+    // Draw the long taper from hip to knee and keep the calf nearly
+    // straight through its upper third before it narrows into the sock.
+    let thigh = contour(root,carbon,[
+      (-0.66,0.023,0.029,0),(-0.57,0.06,0.068,0),(-0.42,0.073,0.088,0),
+      (-0.22,0.076,0.087,0),(0.09,0.07,0.078,0),(0.36,0.063,0.069,0),
+      (0.5,0.059,0.063,0)],n)
+    let knee = contour(root,complexion,[
+      (-0.54,0.057,0.061,0),(-0.29,0.054,0.058,0),(0.2,0.047,0.05,0),
+      (0.49,0.045,0.047,0),(0.7,0.037,0.039,0),(0.83,0.015,0.017,0)],n)
+    let calf = contour(root,complexion,[
+      (-0.64,0.024,0.026,0),(-0.53,0.042,0.044,0),(-0.32,0.043,0.046,0),
+      (-0.09,0.046,0.05,0),(0.07,0.046,0.05,0),(0.36,0.04,0.044,0),
+      (0.54,0.035,0.037,0)],n)
+    let sock = contour(root,white,[
+      (-0.52,0.038,0.041,0),(-0.36,0.035,0.038,0),(0.23,0.029,0.031,0),
+      (0.51,0.033,0.035,0),(0.66,0.028,0.032,0)],n)
+    let shoe = contour(root,white,[
+      (0.009,0.039,0.118,0.028),(0.03,0.048,0.133,0.026),
+      (0.047,0.046,0.123,0.031),(0.07,0.041,0.085,0.063),
+      (0.084,0.032,0.05,0.081)],n)
+    if detailed {
+      contour(shoe,carbon,[(0.001,0.04,0.118,0.028),(0.014,0.045,0.125,0.026)],n)
+      _ = roundPart(shoe,carbon,V3(0.037*side,0.058,0.041),V3(0.009,0.012,0.013))
+    }
+    let sleeve = contour(root,jersey,[
+      (-0.79,0.026,0.029,0),(-0.67,0.051,0.054,0),(-0.49,0.061,0.064,0),
+      (-0.26,0.059,0.062,0),(0.12,0.052,0.055,0),(0.5,0.046,0.049,0)],n)
+    let upper = contour(root,complexion,[
+      (-0.54,0.044,0.047,0),(0.21,0.035,0.038,0),(0.49,0.033,0.035,0),
+      (0.7,0.026,0.029,0),(0.78,0.012,0.014,0)],n)
+    let lower = contour(root,complexion,[
+      (-0.59,0.017,0.02,0),(-0.5,0.032,0.034,0),(-0.31,0.036,0.038,0),
+      (-0.11,0.035,0.037,0),(0.31,0.025,0.027,0),(0.54,0.025,0.025,0)],n)
+    let crank = tube(root,alloy,0.014,.zero,up)
+    return Side(direction:side,thigh:thigh,knee:knee,calf:calf,sock:sock,shoe:shoe,
+                crank:crank,sleeve:sleeve,upper:upper,lower:lower)
+  }
+
+  func update(_ v: [Float], bike: ChasePacket.Bike) {
     root.simdPosition = V3(v[0],v[1]+0.02,v[2])
     let heading = simd_quatf(angle:v[3],axis:up)
     root.simdOrientation = heading * simd_quatf(angle:atan(v[4]),axis:across) *
       simd_quatf(angle:-v[9],axis:along)
     let colours = [Int(v[10]),Int(v[11]),Int(v[12])]
-    if colours != palette {
+    if colours != palette || appearance != bike {
       palette = colours
+      appearance = bike
       func colour(_ k: Int, _ list: [Int]) -> NSColor { tint(list[list.indices.contains(k) ? k : 0]) }
       jersey.diffuse.contents = colour(colours[0],Self.colours)
       complexion.diffuse.contents = colour(colours[1],Self.skin)
-      frame.diffuse.contents = colour(colours[2],Self.colours)
+      let swatch = Self.colours.indices.contains(colours[2]) ? colours[2] : 0
+      let paint = bike.rgb >= 0 ? bike.rgb : Self.colours[swatch]
+      frame.diffuse.contents = tint(paint)
+      branding.diffuse.contents = tint(ChasePacket.Bike.lettering(on:paint))
+      roadFrame.isHidden = bike.aero
+      aeroFrame.isHidden = !bike.aero
+      for rim in deepRims { rim.isHidden = bike.rim == 0 }
+      rearDisc?.isHidden = bike.rim != 2
     }
     for wheel in wheels { wheel.simdOrientation = simd_quatf(angle:-v[6],axis:across) }
-    let angle = v[5], stand = v[7], tuck = v[8]
-    ring.simdOrientation = simd_quatf(angle:angle,axis:across)
-    let hips = V3(0.035*stand*cos(angle),0.993+0.084*stand,0.115-0.117*stand)
+    let angle = v[5], stand = min(1,max(0,v[7])), tuck = min(1,max(0,v[8]))
+    ring.simdOrientation = simd_quatf(angle:-angle,axis:across)
+    let bob = (0.003+0.007*stand)*cos(2*angle)
+    let hips = V3((0.009-0.055*stand)*sin(angle),1.016+0.084*stand+bob,0.115-0.119*stand)
+    let pitch: Float = 0.91+0.17*tuck*(1-stand)+0.07*stand+0.008*sin(2*angle)
     body.simdPosition = hips
-    body.simdOrientation = simd_quatf(angle:-0.29*tuck,axis:across)
+    body.simdOrientation = simd_quatf(angle:-pitch,axis:across)
+    // Counter the torso pitch so the rider keeps looking along the road.
+    head.simdOrientation = simd_quatf(angle:pitch-0.094,axis:across)
     for side in sides {
       let d = side.direction
-      let hip = hips + V3(d*0.101,0,0)
-      let ankle = V3(d*0.108,0.33+d*0.17*sin(angle),-d*0.17*cos(angle))
-      let span = ankle-hip
-      let reach = max(0.01,simd_length(span))
-      let bend = sqrt(max(0,0.448*0.448-reach*reach/4))
-      let knee = (hip+ankle)*0.5 + V3(0,-span.z,span.y)*(bend/reach)
-      let shoulder = hips + body.simdOrientation.act(V3(d*0.16,0.3,-0.336))
-      let elbow = shoulder+V3(d*0.089,-0.21,0.053)
-      let hand = V3(d*0.21,0.84,-0.48)
-      segment(side.thigh,hip,knee)
-      let lower = (ankle-knee)*0.65+knee
+      let hip = hips + V3(d*0.085,0,0)
+      let pedal = V3(d*0.104,0.285-d*0.17*sin(angle),-d*0.17*cos(angle))
+      let toe: Float = -0.066-0.064*d*sin(angle)-0.23*stand
+      let foot = simd_quatf(angle:toe,axis:across)
+      let ankle = pedal+foot.act(V3(0,0.085,0.079))
+      let knee = hinge(hip,ankle,V3(d*0.054,0,-1),0.445,0.442)
+      let shoulder = hips + body.simdOrientation.act(V3(d*0.172,0.471,-0.013))
+      let hand = V3(d*0.21,0.871,-0.486)
+      let elbow = hinge(shoulder,hand,V3(d*(0.31+0.17*stand),-0.57,0.83),0.303,0.287)
+      let hem = hip+(knee-hip)*0.73
+      segment(side.thigh,hip,hem)
+      segment(side.knee,hem,knee)
+      let lower = (ankle-knee)*0.61+knee
       segment(side.calf,knee,lower)
       segment(side.sock,lower,ankle)
-      segment(side.upper,shoulder,elbow)
+      let cuff = shoulder+(elbow-shoulder)*0.61
+      segment(side.sleeve,shoulder,cuff)
+      segment(side.upper,cuff,elbow)
       segment(side.lower,elbow,hand)
-      segment(side.crank,V3(d*0.08,0.285,0),ankle-V3(0,0.045,0))
-      side.shoe.simdPosition = ankle
+      segment(side.crank,V3(d*0.08,0.285,0),pedal)
+      side.shoe.simdPosition = pedal
+      side.shoe.simdOrientation = foot
     }
   }
 }
@@ -298,6 +622,7 @@ private final class CyclistRig {
   let scene = SCNScene()
   let eye = SCNNode()
   private let ground = SCNNode(), sun = SCNLight(), fill = SCNLight()
+  private let rim = SCNLight()
   private let meadow = material(0x82ae54), paint = material(0xf8f8d9), gravel = material(0xd5b58a)
   private let tarmac = material(0x474956), centre = material(0xffc13c)
   private var riders: [CyclistRig] = []
@@ -331,6 +656,16 @@ private final class CyclistRig {
     fill.intensity = 490
     sky.light = fill
     scene.rootNode.addChildNode(sky)
+    // A cool, non-shadow-casting sky bounce separates the shoulder, leg
+    // and helmet edges from the road without another shadow pass.
+    let edge = SCNNode()
+    rim.type = .directional
+    rim.castsShadow = false
+    rim.color = tint(0xb9daf9)
+    edge.light = rim
+    edge.simdPosition = V3(8,4,-11)
+    edge.simdLook(at:V3(0,1,0))
+    scene.rootNode.addChildNode(edge)
     scene.rootNode.addChildNode(ground)
     ground.castsShadow = false
     scene.fogStartDistance = 55
@@ -383,7 +718,8 @@ private final class CyclistRig {
       scene.background.contents = rgb(0)
       scene.fogColor = rgb(0)
       sun.color = rgb(3)
-      fill.intensity = 240+CGFloat(p.light[0])*420
+      fill.intensity = 195+CGFloat(p.light[0])*355
+      rim.intensity = 78+CGFloat(p.light[2])*148
     }
     meadow.diffuse.contents = tint(p.snow ? 0xd0dedf : 0x82ae54)
     tarmac.diffuse.contents = tint(p.gravel ? 0x9a876f : p.wet > 0.18 ? 0x303840 : 0x474956)
@@ -487,13 +823,13 @@ private final class CyclistRig {
     lighting(packet)
     roadMesh(packet)
     while riders.count < packet.actors.count {
-      let rider = CyclistRig(detailed:riders.count < 3)
+      let rider = CyclistRig(detailed:riders.count < 3,local:riders.isEmpty)
       scene.rootNode.addChildNode(rider.root)
       riders.append(rider)
     }
     for (i,rider) in riders.enumerated() {
       rider.root.isHidden = i >= packet.actors.count
-      if !rider.root.isHidden { rider.update(packet.actors[i]) }
+      if !rider.root.isHidden { rider.update(packet.actors[i],bike:i == 0 ? packet.bike : .standard) }
     }
     let me = packet.actors[0]
     let grade = max(-0.35,min(0.35,me[4]))

@@ -101,6 +101,20 @@ test("Metal keeps six lane styles fixed to the road and leaves junctions and rou
   try{assert(feed(IMPORTED,300).every(code=>code===0));}finally{installCourse(null);}
 });
 
+test("Metal keeps only the local bike's paint, frame and wheel settings alongside the legacy poses",()=>{
+  const st={...spawn("free"),outfit:[1,2,0,1,4,1,0,1],style:{framePaint:"#52e5df",phone:"private"}};
+  const other={...st,style:{framePaint:"#aabbcc",name:"private"}};
+  const p=metalPacket(st,[other],"day",0,false);
+  assert.deepEqual(p.bike,[0x52e5df,1,1]);
+  assert.equal(p.actors.length,2);
+  assert(p.actors.every(a=>a.length===13));
+  assert(!JSON.stringify(p).includes("private"));
+  for(const framePaint of [undefined,0,"#123","#112233ff","0x52e5df",["#52e5df"]]){
+    const bad={...st,outfit:[1,2,0,8,4,1.2],style:{framePaint}};
+    assert.deepEqual(metalPacket(bad,[],"day",0,false).bike,[-1,0,0]);
+  }
+});
+
 test("Metal mirrors the local chase settings and road film without profile data",()=>{
   const ride={...spawn("free"),speed:11,conditions:{wet:0,damp:.6},
     chase:{distance:1.6,height:.62},weight:85,style:{number:482}};

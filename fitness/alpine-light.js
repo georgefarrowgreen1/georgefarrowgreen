@@ -201,7 +201,7 @@ void main(){
         gl_Position=vec4(0.,0.,2.,1.);return;
       }
       if(joint==1){
-        if(rgb.r==-3.)pos.y-=fit.z==2.?.019:0.;
+        if(rgb.r==-3.&&fit.z==2.){pos.y-=.011*(1.-smoothstep(-.094,-.054,p.y));pos.z+=.004;}
         if(rgb.r==-1.&&rgb.g>0.||rgb.r==-3.){
           pos.x*=1.+fit.y*(1.-smoothstep(-.08,.014,p.y));
           pos.y*=groom.y==2.?.91:groom.y==1.?1.043:1.;
@@ -211,7 +211,7 @@ void main(){
       bool leg=joint>=5&&joint<=6 || joint>=11&&joint<=12;
       if(leg){
         float power=joint<8?-drive.x:drive.x;
-        pos.xz*=1.+.058*fit.x*power*sin(clamp(-p.y*10.,0.,3.14159));
+        pos.xz*=1.+.021*fit.x*power*sin(clamp(-p.y*10.,0.,3.14159));
       }
       if(joint==10)pos.x-=shifting*.009*smoothstep(.01,.035,p.z);
       if(rgb.r==-1.&&rgb.g==0.&&rgb.b==0.){
@@ -223,12 +223,36 @@ void main(){
       mat3 orientation=mat3(b);
       vec3 squares=vec3(dot(b[0].xyz,b[0].xyz),dot(b[1].xyz,b[1].xyz),dot(b[2].xyz,b[2].xyz));
       N=orientation*(N/max(squares,vec3(.001)));
+      // Both halves of a flexed joint use the same rounded lighting
+      // normal at their overlap. The bone pivots stay exact for IK.
+      bool arm=joint==2||joint==3||joint==8||joint==9;
+      if((leg||arm)&&rgb.r==-1.&&rgb.g>0.){
+        int lower=(joint<8?3:9)+(leg?3:0);
+        vec3 q=pos-bones[lower][3].xyz;
+        float dist=length(q);
+        if(dist<.114){
+          vec3 a=normalize(bones[lower-1][1].xyz),b=-normalize(bones[lower][1].xyz);
+          vec3 u=q-a*max(0.,dot(a,q)),v=q-b*max(0.,dot(b,q));
+          vec3 bend=mix(u,v,smoothstep(-.03,.03,length(u)-length(v)));
+          float blend=1.-smoothstep(leg?.062:.049,leg?.114:.09,dist);
+          N=mix(N,bend*inversesqrt(max(dot(bend,bend),.00001)),blend);
+        }
+      }
+      if((joint==0||joint==5||joint==11)&&rgb.b>.10&&rgb.r<.1&&rgb.r>0.){
+        // Smooth the junction only at the sit bones. Retain the flat
+        // panel above and each rotating leg's own normals below.
+        vec3 hip=pos-bones[0][3].xyz;
+        vec3 seat=hip-vec3(clamp(hip.x,-.051,.051),.015,.008);
+        vec3 seatNormal=seat*inversesqrt(max(.0001,dot(seat,seat)));
+        float blend=joint==0?1.-smoothstep(-.025,.07,p.y):smoothstep(-.118,-.028,p.y);
+        N=mix(N,seatNormal,blend*smoothstep(-.45,.14,dot(N,seatNormal)));
+      }
       kind=14;
       if(rgb.r==-1.){
-        if(rgb.g>0.){kind=15;tint=complexion;}
+        if(rgb.g>0.){kind=15;tint=complexion*rgb.g*vec3(1.+rgb.b,.98-.31*rgb.b,.97-.21*rgb.b);}
         else if(rgb.b>1.){kind=44;tint=shoe;}
         else if(rgb.b>0.){kind=47;tint=helmet;}
-        else{kind=17;tint=jersey;uv=joint==0?vec2(p.x,p.y-.195):pos.xz;}
+        else{kind=17;tint=jersey;uv=vec2(p.x,p.y+(joint==0?-.195:.26));}
       }else if(rgb.r==-2.){kind=33;uv=rgb.gb;}
       else if(rgb.r==-3.||rgb.r==-5.)tint=mix(hairColor,complexion,rgb.r==-3.&&fit.z==1.?.45:.05);
       else if(rgb.r==-4.){kind=42;tint=shades;}
@@ -241,13 +265,16 @@ void main(){
         mat2 crank=mat2(drive.x,drive.y,-drive.y,drive.x);
         pos.yz=crank*(p.yz-vec2(.277,0.))+vec2(.277,0.);
         N.yz=crank*N.yz;
-      }else if(part==8){
+      }else if(part==8||part==55){
+        // Place the transfers on deep carbon only. Share wheel spin,
+        // steering and motion filtering with the rim beneath them.
+        if(part==55&&(equipment.y==0.||castShadow==1)){gl_Position=vec4(0.,0.,2.,1.);return;}
         vec2 axle=vec2(.342,st.x);
         float radius=length(pos.yz-axle);
-        if(abs(radius-.294)<.004 && equipment.y>0.)
-          pos.yz=axle+(pos.yz-axle)*(equipment.y==2.&&st.x<0.?.02:.84);
-        if(equipment.y==3.&&abs(radius-.294)<.008)tint=vec3(.99,.68,.106);
-        if(equipment.x==4.&&radius>.31)pos.x*=1.38;
+        if(st.y>0.&&equipment.y>0.)
+          pos.yz=axle+(pos.yz-axle)*(1.-(equipment.y==2.&&st.x<0.?.94:.14)*st.y);
+        if(st.y>0.&&equipment.y==3.)tint=vec3(.99,.68,.106);
+        if(equipment.x==4.&&radius>.329)pos.x*=1.+.38*smoothstep(.329,.34,radius);
         mat2 rolling=mat2(spin.x,spin.y,-spin.y,spin.x);
         pos.yz=axle+rolling*(pos.yz-axle);
         N.yz=rolling*N.yz;
@@ -282,24 +309,39 @@ void main(){
       }else if(part==39){
         pos=(bones[14]*vec4(p,1.)).xyz;
         N=mat3(bones[14])*N;
-      }else if(part==50){
-        pos.y+=cockpit.x*smoothstep(.84,.89,p.y);
-      }else if(part==51||part==52){
+      }else if(part==50||part==58){
+        if(part==58){kind=58;uv=p.xz;}
+        pos.y+=cockpit.x*smoothstep(.78,.894,p.y);
+      }else if(part==51||part==52||part==56||part==57||part==59){
         if(part==52&&equipment.x!=3.){gl_Position=vec4(0.,0.,2.,1.);return;}
-        if(part==51)pos.x*=cockpit.z;
+        if(part!=52&&part!=59)pos.x*=cockpit.z;
+        if(part==56||part==57){
+          kind=part;
+          uv.x=part==57?p.z*246.+p.y*102.:st.x;
+        }
         // The entire bar, including the drops, follows stem reach and
         // stack. Only the headset and cable ends stay on the head tube.
-        pos.z+=cockpit.y*smoothstep(.46,.49,p.z);
-        pos.y+=cockpit.w*max(smoothstep(.46,.49,p.z),smoothstep(.812,.857,p.y));
+        if(part==59){
+          pos.y+=cockpit.w*clamp((p.y-.815)/.046,0.,1.);
+        }else{
+          pos.z+=cockpit.y*smoothstep(.416,.493,p.z);
+          pos.y+=cockpit.w*max(smoothstep(.43,.49,p.z),smoothstep(.79,.86,p.y));
+        }
         mat2 steering=mat2(steer.x,-steer.y,steer.y,steer.x);
         pos.xz=steering*(pos.xz-vec2(0.,.42))+vec2(0.,.42);
         N.xz=steering*N.xz;
-      }else if(part==53){
+      }else if(part==53||part==54){
+        if(part==54){
+          if(castShadow==1){gl_Position=vec4(0.,0.,2.,1.);return;}
+          kind=46;
+          tint=paint.g>.7&&paint.b>.62&&paint.r<.51?vec3(1.,.073,.52):
+            dot(paint,vec3(.25,.65,.1))>.68?vec3(.035,.064,.097):vec3(.97,.99,1.);
+        }
         float profile=equipment.x==3.?1.51:equipment.x==1.?1.35:equipment.x==2.?.72:equipment.x==6.?1.12:1.;
         pos.yz=st.xy+profile*(p.yz-st.xy);
       }
     }else kind=8;
-    if(actor==2||actor==1&&int(st.z+.5)!=8){
+    if(actor==2||actor==1&&int(st.z+.5)!=8&&int(st.z+.5)!=55){
       float flex=mix(chassis.x,chassis.y,smoothstep(-.428,.582,pos.z));
       pos.y+=flex*smoothstep(.34,.83,pos.y)*(actor==2?1.-.52*smoothstep(1.,1.4,pos.y):1.);
     }
@@ -1013,7 +1055,7 @@ void main(){
       if(roadFilm.x>.01 && along<-.22 && along>-4.5 && across<2.){
         // Reflect the seatpost lamp through the road plane and intersect
         // the ray to the eye. Keep the glint aligned on bends and slopes.
-        vec2 lamp=headlamp.xy-.311*headlamp.zw*n.y-.874*n.xz;
+        vec2 lamp=headlamp.xy-.233*headlamp.zw*n.y-.874*n.xz;
         vec2 ray=eye.xz-lamp;
         float t=.874/(max(.04,dot(eye-point,n))+.874);
         vec2 shift=point.xz-(lamp+t*ray);
@@ -1064,7 +1106,24 @@ void main(){
       vec3 glass=mix(vec3(.047,.098,.152),environment(r,.19,haze),.49+.45*fresnel);
       c=mix(glass,vec3(1.16,.726,.281),twilight*(.81-.31*fresnel));
     }
-    if(kind==8 || kind==36 || (kind>=42 && kind<=47)){
+    if(kind==58){
+      // Offset rows of perforations, filtered away at riding distance.
+      vec2 grid=uv*219.;
+      float width=max(fwidth(grid.x),fwidth(grid.y));
+      grid.x+=.5*mod(floor(grid.y),2.);
+      float hole=1.-smoothstep(.13,.29+.38*width,length(fract(grid)-.5));
+      float blend=(1.-smoothstep(.42,1.06,width))*smoothstep(.5,.74,n.y);
+      c=(c+fill*(.051+.089*fresnel)+.14*glow*lit*pow(spec,14.))*(1.-.83*hole*blend)*cavity();
+    }else if(kind==56||kind==57){
+      // Filter the tape overlap and moulded hood ribs as they recede.
+      float pitch=fwidth(uv.x);
+      float ridge=abs(fract(uv.x)-.5);
+      float seam=1.-smoothstep(.018,.07+.5*pitch,ridge);
+      float contrast=1.-smoothstep(.18,.85,pitch);
+      c+=fill*(.086*fresnel+.038*max(n.y,0.))+.084*glow*lit*pow(spec,14.);
+      c*=1.+contrast*(.08*cos(6.2831853*uv.x)-.32*seam);
+      c*=cavity();
+    }else if(kind==8 || kind==36 || (kind>=42 && kind<=47)){
       if(kind==45){
         // Raised tread blends to its average when the tyre is moving
         // faster than the camera can resolve individual grooves.
@@ -1089,16 +1148,18 @@ void main(){
       if(kind==15){
         // Broad, warm transmission around calves, forearms and ears.
         c+=vec3(.153,.061,.033)*(1.-facing)*sun*lit;
-        c+=glow*lit*(.057+.064*weather.x)*pow(spec,17.);
+        c+=glow*lit*(.029+.058*weather.x)*pow(spec,17.);
       }else{
-        c+=.079*glow*lit*pow(spec,9.);
+        c+=(kind==14?.032:.061)*glow*lit*pow(spec,9.);
         if(kind==17){
           // Fine ribbing is filtered at distance, leaving broad folds
           // under the shoulder blades and at the waist seam.
           float fibre=localPos.x*934.+localPos.z*141.;
           float weave=1.-smoothstep(.46,2.73,fwidth(fibre));
-          float fold=sin((localPos.z+localPos.y)*57.+abs(localPos.x)*16.);
-          c*=.985+.046*weave*cos(fibre)+.035*fold;
+          float crease=uv.y+abs(uv.x)*.31+.012*sin(29.*uv.x);
+          float tension=exp(-abs(uv.y-.045)*18.)+.68*exp(-abs(uv.y-.23)*24.);
+          float fold=sin(crease*164.)+.46*sin(crease*297.+.82);
+          c*=.984+.041*weave*cos(fibre)+.071*fold*tension*(1.-smoothstep(.004,.014,fwidth(crease)));
           c*=1.-weather.x*.092;
         }
       }

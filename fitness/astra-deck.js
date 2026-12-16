@@ -428,42 +428,90 @@ export function paintKit(canvas,kit,colour,style={}){
   }
   path(c,"M89 18Q110 13 133 18Q112 36 89 18",dark);
   // Hubs, spokes and rims sit behind the frame.
-  const aero=rim===2,depth=[4,10,10,9][rim]||4;
+  const depth=[4,13,13,10][rim]||4;
+  const carbon=gradient(c,0,32,0,58,"#596475","#131a23","#020810","#1e2630");
+  const mark=(size,ink)=>{
+    c.save();c.transform(1,0,-.22,1,0,0);
+    c.textAlign="center";c.font="1000 "+size+"px system-ui";c.fillStyle=ink;
+    c.fillText("ASTRA",0,size*.36);c.restore();
+  };
   for(const x of [293,479]){
     c.save();c.translate(x,147);
     const shadow=new Path2D();shadow.ellipse(0,63,75,6,0,0,2*Math.PI);path(c,shadow,"#01101c99");
-    if(aero&&x===293)disc(c,0,0,60,gradient(c,-27,-60,28,60,"#405565","#111d2b","#060c17","#41545f"));
-    else for(let i=0;i<20;i++){c.rotate(Math.PI/10);line("M3 0L0 59","#b4cdd666",.85);}
-    disc(c,0,0,60,dark,model===4?10:7);
-    disc(c,0,0,60,model===4?"#be9260":"#526477",2);
-    disc(c,0,0,57-depth/2,rim===3?"#e9ad45":"#15212e",depth);
-    disc(c,0,0,57-depth,"#819cab",1);
-    disc(c,0,0,63.5,"#8a9eae",.7);
-    disc(c,0,0,11,"#8d9eaa",3);disc(c,0,0,5,dark);
+    const weave=gradient(c,-30,-60,29,60,"#34404b","#090d11","#242c34","#070a0d","#292f35");
+    if(rim===2&&x===293)disc(c,0,0,60,weave);
+    else for(let i=0;i<20;i++){c.rotate(Math.PI/10);line("M3 1L0 59","#0e1622",.85);}
+    disc(c,0,0,60,"#070a0f",model===4?10:7);
+    disc(c,0,0,60,model===4?"#be9260":"#303742",.9);
+    disc(c,0,0,57-depth/2,rim===3?"#e9ad45":weave,depth);
+    disc(c,0,0,57-depth,"#71828e",.7);
+    disc(c,0,0,63.5,"#8a9eae",.6);
+    if(rim===1||rim===2)for(let i=0;i<3;i++){
+      c.rotate(2*Math.PI/3);c.save();c.translate(0,-50);
+      mark(7.4,"#fcfeff");c.restore();
+    }
+    disc(c,0,0,12,"#8d9eaa",2);disc(c,0,0,5,dark);
+    for(let i=0;i<6;i++){c.rotate(Math.PI/3);line("M2 3L0 11","#a9b7c1",1.6);}
     c.restore();
   }
-  const thick=[8,12,6,13,9,9,8][model]||8;
-  const tube=(shape,w)=>{
-    line(shape,"#071321b0",w+2);
-    line(shape,frame,w);c.save();c.translate(0,-w*.29);
-    line(shape,["#ffffff5e","#ffffff31","#ffffff13"][style.finish]||"#ffffff5e",w*.19);c.restore();
+  // Normal offsets vary by frame, while the crank and wheel centres stay
+  // fixed. The same down tube section and ink thresholds drive the 3D kit.
+  const section=[1,1.35,.72,1.51,1.1,1,1.12][model]||1;
+  const [r,g,b]=frame.startsWith("#")?frame.slice(1).match(/../g).map(v=>parseInt(v,16)):frame.match(/\d+/g).map(Number);
+  const ink=g>255*.7&&b>255*.62&&r<255*.51?"#ff1385":
+    r*.25+g*.65+b*.1>255*.68?"#091019":"#f7fcff";
+  const glint=["#ffffff5e","#ffffff31","#ffffff13"][style.finish]||"#ffffff5e";
+  const mould=(shape,x,y,u,v)=>{
+    path(c,shape,frame);
+    path(c,shape,gradient(c,x,y,u,v,glint,"#ffffff08","#04162912","#0314215e"));
   };
-  line("M354 89L334 38M445 85L436 46H467",dark,7);
-  line("M437 48L466 48",steel,1.7);
-  path(c,"M313 32Q328 28 362 35Q363 39 352 40H327Q310 39 313 32",dark);
-  line("M315 32L358 35","#96a2ae",1.6);
-  line("M465 47C496 47 476 83 461 82M465 47L473 41",dark,7);
-  line("M473 46Q490 51 477 72","#718595",1.4);
-  if(model===3)line("M450 43L490 38L503 30",dark,5);
-  tube("M293 147L348 81M293 147L372 157",4);
-  tube("M370 157L340 60",thick*.88);tube("M341 66L440 60",thick*.78);
-  tube("M371 157L448 81",thick*1.28);tube("M440 60L448 81",thick);
-  tube("M448 82Q457 113 479 147",thick*.62);
-  c.save();c.translate(399,131);c.rotate(-.78);c.fillStyle="#ffffffdb";c.font="900 8px system-ui";c.fillText("A S T R A",0,1);c.restore();
+  path(c,"M329 30H336L347 76H338Z",carbon);
+  path(c,"M441 64L439 49L447 45H480L487 36L491 38L487 52H448L450 65Z",carbon);
+  line("M441 49L448 46H478","#9eaaba",1);
+  path(c,"M313 25Q326 27 356 26Q361 27 357 30L331 31Q311 31 313 25",dark);
+  line("M316 26L355 27","#96a2ae",1);
+  line("M320 30L333 34L350 30",dark,1.6);
+  line("M480 49Q497 67 476 72L460 73",dark,6);
+  line("M489 42L496 65L492 71",dark,3);
+  line("M482 49Q495 66 477 70","#718595",1.2);
+  if(model===3)line("M451 44L499 39L507 30",dark,4);
+  // The cage mounts sit behind the painted frame, clear of the lettering.
+  line("M364 126L367 126L363 112L359 113M395 120L391 116L402 104L407 108",dark,2.8);
+  const d=5*section,f=model===4?7:d;
+  // One uninterrupted shell around two counter-wound cutouts. Fillets at
+  // the headset, seat stays and crank clear the tyre without visible seams.
+  const shell=new Path2D(`M${340-d} 70Q${340-d} 68 338 68L420 60Q430 59 441 57
+    Q451 54 454 63L458 74Q458 78 452 80Q447 82 ${438+d} ${79+d}
+    L${378+d} ${149+d}Q376 166 367 ${157+d}L293 150Q288 148 292 144
+    L${338-d} 96Q${345-d} 89 ${340-d} 70Z
+    M${343+d} ${81+d}L${364+d} ${143-d}Q${369+d} ${151-d} ${378+d} ${138-d}
+    L${433-d} ${85-d}Q${447-d} 64 424 66L358 ${70+d}Q${341+d} ${73+d} ${343+d} ${81+d}Z
+    M${349-d} 100L302 141Q299 144 305 145L351 ${156-d}
+    Q${366-d} ${157-d} ${364-d} 141Q${361-d} 113 ${354-d} 101Q${352-d} 98 ${349-d} 100Z`);
+  mould(shell,388,64,397,183);
+  path(c,shell,gradient(c,396,107,410,119,"#ffffff00","#ffffff15","#03142100","#03142120"));
+  line(shell,"#dbffff4d",.75);
+  mould(`M${451-f} 80L${451+f} 74Q469 99 482 146Q483 151 476 149Z`,457,112,470,107);
+  line(`M${451-f} 81Q451 78 ${451+f} 75`,"#0d253e",.8);
+  c.save();c.translate(409,113);c.rotate(-.86);mark(11.4*section,ink);c.restore();
+  for(const [x,y,tilt] of [[374,124,-.298],[386,111,.70]]){
+    c.save();c.translate(x,y);c.rotate(tilt);
+    path(c,"M-6 0H6L7 -24L5 -28L7 -32L6 -36H-6L-7 -32L-5 -28L-7 -24Z",
+      gradient(c,-7,0,7,0,"#0c1118","#36414a","#151a20","#03070d"));
+    line("M-5 -36H5M0 -39V-41",dark,3);line("M-5 -34H5","#aab5ba",1);
+    line("M-6 -22L-1 -16L2 -19L6 -14","#e1eaf1",1.7);
+    line("M-7 0H7L6 -10H-6",dark,2.6);c.restore();
+  }
+  disc(c,479,147,3.8,dark);disc(c,479,147,1.4,steel);
   line("M294 136L373 140A17 17 0 0 1 373 174L303 174L286 150Z","#abbcca",1.5);
-  disc(c,293,147,9,"#65717d");disc(c,293,147,4,dark);
-  disc(c,371,157,15,dark,5);disc(c,371,157,12,"#213343",5);
-  line("M371 157L393 176H400",dark,6);disc(c,371,157,4,steel);
+  for(let r=11;r>2;r-=2)disc(c,293,147,r,gradient(c,287,138,300,155,"#e6eaef","#65717d","#b9c6d0"),1.4);
+  line("M293 147L286 158L303 174",dark,4);disc(c,293,147,3,dark);
+  disc(c,371,157,16,gradient(c,356,142,386,172,"#424a50","#060a11","#222932","#080b0f"));
+  disc(c,371,157,12,"#525866",.8);
+  c.save();c.translate(371,157);
+  for(let i=0;i<4;i++){c.rotate(Math.PI/2);disc(c,10,0,1,"#96a5b0");}
+  c.restore();
+  line("M371 157L395 176",dark,7);line("M390 176H402",steel,2);disc(c,371,157,3,steel);
   // Arrange the accessories beside the jersey, clear of both wheels.
   c.save();c.translate(-65,-13);c.scale(.93,.93);
   path(c,"M277 61Q269 32 305 31Q320 31 332 46L315 54Z",style.helmetPaint||trim(helmet));

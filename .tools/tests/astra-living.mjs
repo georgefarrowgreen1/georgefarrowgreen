@@ -66,6 +66,29 @@ try{
   });
   assert(camera.painted>5000&&camera.bib>25&&camera.turned>5000,JSON.stringify(camera));
   await shot("studio");
+  for(const angle of [90,270]){
+    const counts=await page.evaluate(async degrees=>{
+      const {model,kit}=window.studio;
+      const gl=document.querySelector("canvas").getContext("webgl2");
+      const pixels=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);
+      const frame=async rim=>{
+        model.update([...kit.slice(0,3),1,1,rim,0,0],{framePaint:"#52e5df"},degrees,"bike");
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        if(gl.getError()!==gl.NO_ERROR)throw Error("Bike GL error");
+        let ink=0,carbon=0;
+        for(let i=0;i<pixels.length;i+=4){
+          if(pixels[i+3]<200)continue;
+          if(pixels[i]>164&&pixels[i+1]<95&&pixels[i+2]>65)ink++;
+          if(pixels[i]<62&&pixels[i+1]<62&&pixels[i+2]<72)carbon++;
+        }
+        return {ink,carbon};
+      };
+      return [await frame(0),await frame(1)];
+    },angle);
+    assert(counts[0].ink>120&&counts[1].carbon>counts[0].carbon+600,JSON.stringify({angle,counts}));
+    await shot("aero-"+angle);
+  }
   await page.evaluate(async()=>{
     const old=document.querySelector("canvas"),canvas=old.cloneNode(false);
     window.studio.model.destroy();old.replaceWith(canvas);

@@ -569,7 +569,7 @@ function equipmentFit(style,frame,out){
   return height;
 }
 const eventPhase=(clock,start,rise,hold)=>smooth((clock-start)/rise)*smooth((start+rise*2+hold-clock)/rise);
-const bottleOrigin=[0,.555,.085];
+const bottleOrigin=[0,.552,.12];
 // Use the same coordinates for the studio and the moving rider. All arm
 // targets live in the bar frame and cleats are always fixed to the crank.
 export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=0,steer=0,reduced=false,speed=0}={},
@@ -592,12 +592,20 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=0,ste
   const lift=cos(angle*2)*drive*(.003+.007*stand)+stand*.083;
   const pelvis=[sway,1.016+seat+lift,-.164+.145*stand];
   const tt=frame===3?(1-stand):0;
-  const pitch=.91-1.84*tuck+.095*(pose.tuck||0)*(1-stand)+.17*tt-.066*stretch+
+  const pitch=.947-1.84*tuck+.095*(pose.tuck||0)*(1-stand)+.17*tt-.066*stretch+
     .115*stand-.05*(frame===6?1:0)+fatigue*.067-pulse+.009*sin(angle*2)*drive;
   const lean=mix(pitch,1.31,dip);
-  const sy=[0,cos(lean),sin(lean)],sz=[0,-sy[2],sy[1]];
-  const spine=mul(sy,size),post=(y,z)=>add(pelvis,add(mul(spine,y),mul(sz,z)));
-  bone(out,0,pelvis,[build,0,0],spine,mul(sz,build+pulse*2));
+  // The shoulders counter the loaded hip. Rotate the entire rib cage
+  // and solve both arms again so the rider never loses the grips.
+  const roll=reduced?0:drive*sin(angle)*(.011+.032*stand+.007*load);
+  const yaw=reduced?0:drive*cos(angle)*(.023+.067*stand);
+  const sideways=[cos(yaw),0,-sin(yaw)],ahead=[sin(yaw),0,cos(yaw)];
+  const sy=add(mul(UP,cos(lean)),mul(ahead,sin(lean)));
+  const sz=add(mul(UP,-sin(lean)),mul(ahead,cos(lean)));
+  const shoulderLine=mul(add(mul(sideways,cos(roll)),mul(sy,-sin(roll))),build);
+  const spine=mul(add(mul(sy,cos(roll)),mul(sideways,sin(roll))),size);
+  const post=(y,z)=>add(pelvis,add(mul(spine,y),mul(sz,z)));
+  bone(out,0,pelvis,shoulderLine,spine,mul(sz,build+pulse*2));
   const face=add(post(.612,-.046),[0,.074,.055]);
   const heading=look+(reduced?0:.74*(pose.glance||0));
   const nod=.085+check*.32+(fatigue*.14)-drink*.205;
@@ -605,14 +613,16 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=0,ste
   const up=add(mul(UP,cos(nod)),mul(fwd,sin(nod))),front=cross(x,up);
   bone(out,1,face,x,up,front);
   const cheek=add(face,add(mul(front,.101),mul(up,-.052)));
-  const tip=1.95*drink,axis=[-.19*sin(tip),cos(tip),-sin(tip)*.982];
+  const tip=mix(-.71,1.95,drink),cant=.19*drink;
+  const axis=[-sin(cant)*sin(tip),cos(tip),-sin(tip)*cos(cant)];
   // Lift the bottle away from its cage before tilting it to the mouth.
   const flask=between(bottleOrigin,sub(cheek,mul(axis,.11)),drink);
   flask[0]+=.182*sin(PI*drink);
   const glassX=unit(cross(axis,[0,sin(tip),cos(tip)]));
   bone(out,14,flask,glassX,axis,cross(glassX,axis));
   for(let i=2,d=-1;i<=8;i+=6,d+=2){
-    const shoulder=add(post(.492,-.015),[d*.176*build,d>0?-.03*dip:0,0]);
+    const shoulder=add(post(.489,.003),mul(shoulderLine,d*.162));
+    if(d>0)shoulder[1]-=.03*dip;
     const drops=smooth(-tuck/.112)*(1-tt),tops=smooth(tuck/.112)*(1-tt);
     const gripX=d*mix(width*(.201-.078*tops+.01*drops),.058,tt);
     const gripZ=reach+mix(.60-.08*tops-.048*drops,.701,tt);
@@ -624,7 +634,7 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=0,ste
     }
     const wave=max(0,d*signal),hazard=pose.hazard||0;
     hand=between(hand,add(shoulder,[d*(.58-.26*hazard),-.131-.36*hazard,.035]),wave);
-    const pole=[d*(.26+.19*stand+.28*wave),-.75,-.82];
+    const pole=[d*(.14+.23*stand+.28*wave),-.75,-.82];
     hinge(out,i,shoulder,hand,.315*size,.311*size,pole,build);
     const twist=d*wave*1.46+tops*1.57*d+steer;
     const gripAxis=[cos(twist),0,-sin(twist)];
@@ -641,8 +651,196 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=0,ste
   return out;
 }
 
+// A single set of slanted strokes in bike space. The same lettering follows
+// the carbon layup around each rim and the flat faces of the down tube.
+// Share vertex/index buffers across the pack and skip the distant model.
+function bikeDecals(m){
+  if(m.low)return;
+  const strokes=[
+    // Each cross-section is left x, right x, height in cap units.
+    [[0,.29,0],[.34,.59,1]],[[.68,.97,0],[.4,.63,1]],[[.19,.76,.18],[.22,.72,.4]],
+    [[1,1.61,0],[1,1.61,.23]],
+    [[1.58,1.74,.02],[1.55,1.87,.2],[1.55,1.87,.34],[1.26,1.71,.56],[1.26,1.26,.63]],
+    [[1.16,1.64,.45],[1,1.3,.63],[1,1.3,.82],[1.16,1.33,1]],
+    [[1.23,1.84,.77],[1.23,1.84,1]],
+    [[1.93,2.81,.76],[1.93,2.81,1]],[[2.22,2.52,0],[2.22,2.52,.79]],
+    [[2.9,3.19,0],[2.9,3.19,1]],[[3.15,3.63,.77],[3.15,3.63,1]],
+    [[3.5,3.67,.38],[3.51,3.81,.55],[3.51,3.81,.83],[3.5,3.63,1]],
+    [[3.14,3.6,.37],[3.14,3.6,.59]],[[3.53,3.86,0],[3.24,3.56,.45]]
+  ];
+  for(const leg of strokes.slice(0,3))strokes.push(leg.map(([a,b,y])=>[a+3.91,b+3.91,y]));
+  function stamp(side,part,point){
+    for(const stroke of strokes){
+      let i=0;
+      for(const [a,b,y] of stroke){
+        const k=m.data.length/12;
+        for(const x of [a,b]){
+          const [h,z,u,v]=point(side*(x-2.44+.19*(y-.5)),y-.5);
+          m.data.push(side*(part===54?.0337:.0151),h,z,side,0,0,.97,.99,1,u,v,part);
+        }
+        if(i++)m.index.push(k-2,k-1,k,k,k-1,k+1);
+      }
+    }
+  }
+  for(const d of [-1,1]){
+    stamp(d,54,(x,y)=>{
+      const t=.501+x*.095,h=.277+t*.467,z=t*.401;
+      return [h+y*.03,z-y*.035,h,z];
+    });
+    for(const axle of [-.428,.582])for(let i=0;i<3;i++){
+      stamp(d,55,(x,y)=>{
+        const a=i*TAU/3+x*.145,r=.287+y*.041;
+        return [.342+r*cos(a),axle+r*sin(a),axle,0];
+      });
+    }
+  }
+}
+
+// Uniform cubic B-spline through the control cage. Clamp the end knots
+// on open sweeps so the bar ends, bearings and axles stay put.
+function loft(rows,steps,closed=false){
+  if(steps===1)return rows;
+  const out=[],n=rows.length;
+  const at=i=>rows[closed?(i+n)%n:clamp(i,0,n-1)];
+  for(let i=closed?0:-1;i<n;i++){
+    const a=at(i-1),b=at(i),c=at(i+1),d=at(i+2);
+    for(let j=0;j<steps;j++){
+      const t=j/steps,u=1-t;
+      out.push(a.map((x,k)=>(x*u*u*u+b[k]*(4-6*t*t+3*t*t*t)
+        +c[k]*(4-6*u*u+3*u*u*u)+d[k]*t*t*t)/6));
+    }
+  }
+  if(!closed)out.push(rows[n-1]);
+  return out;
+}
+
+// The front triangle is one closed skin, including its inner return.
+// Each row pairs the outside and inside silhouettes (forward, height in
+// mm), half-width and profile adjustment. The junctions keep their bearing
+// widths while the straights get shallower on light frames.
+function frameShell(m){
+  const loop=loft([
+    // Bottom bracket and down tube
+    [-39,263, 20,401,39,0],[-18,235, 26,393,40,0],[22,235, 33,391,39,0],
+    [60,277, 42,394,36,.09],[111,336, 58,415,33,.48],
+    [162,395, 92,455,33,.72],[238,484, 168,544,33,.72],
+    [314,573, 244,633,33,.72],[365,632, 295,692,33,.72],
+    // Fork crown, head tube and headset
+    [401,674, 333,739,34,.28],[415,685, 340,747,34,0],
+    [448,697, 347,756,34,0],[480,708, 351,763,34,0],
+    [483,710, 352,766,34,0],[481,717, 351,769,34,0],
+    [469,751, 350,773,32,0],[444,822, 347,774,28,0],
+    [438,830, 338,775,26,0],
+    [390,822, 323,775,24,.14],[345,813, 301,775,20,.32],
+    // Taper into the seat cluster, then turn down inside the rear tyre
+    [228,801, 225,770,17,.68],[48,787, 48,755,16,.72],
+    [-83,777, -69,746,17,.58],[-132,775, -97,738,18,.12],
+    [-177,779, -111,723,19,0],[-188,772, -108,707,19,0],
+    [-169,687, -88,658,19,.54],[-139,582, -50,568,20,.64],
+    [-86,464, -2,464,23,.62],[-67,380, 9,430,30,.25],
+    [-52,300, 15,410,35,0]
+  ],m.low?1:4,true);
+  // Rounded shoulders carry the highlight around the blade. The centre
+  // band is nearly flat so transfers stay flush across the paint finishes.
+  const half=m.low?[[0,1],[1,.66],[1,-.66],[0,-1]]:
+    [[0,1],[.45,.985],[.76,.927],[.94,.792],[1,.54],[1,0],
+      [1,-.54],[.94,-.792],[.76,-.927],[.45,-.985],[0,-1]];
+  const ring=half.concat(half.slice(1,-1).reverse().map(([x,t])=>[-x,t]));
+  const rows=loop.map(([z,h,u,v,w])=>ring.map(([x,t])=>{
+    // Reduce the bevel over the headset seat so the fork can meet it
+    // squarely across its full width, including the outboard faces.
+    const seat=smooth((z-380)/45)*smooth((744-h)/42)*(1.-.76*smooth((z-449)/33))*smooth(t/.45);
+    const f=mix(t,1-(1-t)*.24,seat);
+    return [x*w*.001,(h+v+f*(h-v))*.0005,(z+u+f*(z-u))*.0005];
+  }));
+  const base=m.data.length/12,count=ring.length,n=rows.length;
+  for(let i=0;i<n;i++){
+    const [z,h,u,v,,scale]=loop[i];
+    for(let j=0;j<count;j++){
+      const p=rows[i][j],a=(i+1)%n,b=(j+1)%count;
+      const along=sub(rows[a][j],rows[(i+n-1)%n][j]);
+      const around=sub(rows[i][b],rows[i][(j+count-1)%count]);
+      const normal=unit(cross(around,along));
+      const dy=(p[1]-(h+v)*.0005)*scale,dz=(p[2]-(z+u)*.0005)*scale;
+      m.data.push(p[0],p[1]-.35*dy,p[2]-.35*dz,...normal,...paint,p[1]-1.35*dy,p[2]-1.35*dz,53);
+      const k=base+i*count,l=base+a*count;
+      m.index.push(k+j,k+b,l+j,k+b,l+b,l+j);
+    }
+  }
+}
+
+// Revolve the tyre and rim around their axle in one strip. The shoulder
+// and tread share vertices all the way around, including the last span.
+function wheelShell(m,z,dark,rubber){
+  const sidewall=[.113,.102,.091];
+  const half=m.low?[[0,345,0,1,rubber],[14,329,1,0,dark],[12,294,.72,-.68,carbon,1]]:
+    [[0,345,0,1,rubber],[8,343,.58,.82,rubber],[13,338,.92,.38,rubber],
+      [14,333,1,0,sidewall],[14,329,1,0,sidewall],[14.3,327,1,.09,dark],
+      [14.6,316,1,.015,dark],[14.2,302,.995,-.095,dark,1],
+      [12.5,297,.8,-.6,carbon,1],[8,294,.36,-.93,carbon,1],[0,293,0,-1,carbon,1]];
+  const section=half.concat(half.slice(1,m.low?undefined:-1).reverse().map(([x,r,n,v,c,f])=>[-x,r,-n,v,c,f]));
+  const count=section.length,n=m.low?24:96,start=m.data.length/12;
+  for(let i=0;i<n;i++){
+    const h=cos(TAU*i/n),l=sin(TAU*i/n),base=start+i*count,next=start+((i+1)%n)*count;
+    for(let j=0;j<count;j++){
+      const [x,r,nx,ny,c,edge=0]=section[j];
+      m.data.push(x*.001,.342+r*.001*h,z+r*.001*l,nx,ny*h,ny*l,...c,z,edge,8);
+      const k=(j+1)%count;
+      m.index.push(base+j,next+j,next+k,base+j,next+k,base+k);
+    }
+  }
+}
+
+export function bikeGeometry(low=false){
+  const m=new Mesh(true,low);
+  bicycle(m);
+  bikeDecals(m);
+  return m;
+}
+
+// Both blades flare around the tyre, then meet on a common plane normal
+// to the steerer. Near the crown, hold the outer profile steady as the
+// inner faces converge, rather than pushing the legs through the headset.
+function forkBlades(m){
+  // Centre height, inside and outside half-widths, chord half-length,
+  // fore/aft offset. All dimensions in mm, measured in fork space.
+  const stations=loft([
+    [342,33,56,14,6],[361,31,55,15,4],[421,29,52,18,-1],
+    [558,25,46,25,-2],[635,22,40,30,-1],[656,20,37,32,0],
+    [670,14,35,33,0],[677,7,34.5,34,0],[680,0,34.2,34.5,0],
+    [686,0,34,34.6,0],[695,0,33.9,34.9,0],[709,0,32,34.4,-.5]
+  ],m.low?1:2);
+  const count=m.low?8:24,angle=TAU/count;
+  for(const d of [-1,1]){
+    const strips=stations.map(([height,inside,outside,depth,offset])=>{
+      const z=450+(697-height)*.354+offset;
+      const join=smooth((height-641)/42);
+      return Array.from({length:count},(_,j)=>{
+        const a=j*angle;
+        const chord=Math.sign(sin(a))*abs(sin(a))**(.8-.34*join);
+        const x=mix((1+cos(a))*.5,max(0,cos(a)),join);
+        const width=mix(inside,outside,x**(.75-.28*join));
+        return [d*width*.001,(height+chord*depth*.334)*.001,(z+chord*depth*.943)*.001];
+      });
+    });
+    for(let i=0;i<strips.length;i++){
+      const base=m.data.length/12,last=strips.length-1;
+      for(let j=0;j<count;j++){
+        const next=(j+1)%count;
+        const around=sub(strips[i][next],strips[i][(j+count-1)%count]);
+        const axis=sub(strips[min(i+1,last)][j],strips[max(0,i-1)][j]);
+        const n=unit(mul(cross(axis,around),d));
+        m.data.push(...strips[i][j],...n,...paint,0,0,60);
+        const k=base+j,l=base+next;
+        if(i)m.index.push(k-count,l-count,l,k-count,l,k);
+        if(!i&&j>=2)m.index.push(base,k-1,k);
+      }
+    }
+  }
+}
+
 function bicycle(m) {
-  const rear=[0,.342,-.428],front=[0,.342,.582],bb=[0,.277,0],seat=[0,.949,-.206],head=[0,.83,.425],fork=[0,.666,.46];
+  const rear=[0,.342,-.428],front=[0,.342,.582],bb=[0,.277,0];
   const tube=(a,b,r,color=paint)=>m.tube(a,b,r,r,color,6);
   const dark=[.031,.036,.051],rubber=[.026,.027,.038];
   let first=0;
@@ -650,38 +848,45 @@ function bicycle(m) {
     for(let i=first;i<m.data.length;i+=12){m.data[i+9]=x;m.data[i+10]=y;m.data[i+11]=kind;}
     first=m.data.length;
   };
-  // Cambered foil cross-section. Bake the tube centre line into st.xy
-  // so narrower climbers and deeper aero frames share the same buffers.
-  const foil=(a,b,r,s,c=paint)=>{
-    const along=unit(sub(b,a)),facing=unit(cross(across,along)),side=cross(along,facing);
-    const steps=m.low?4:10;
-    for(let i=0;i<=steps;i++){
-      const t=TAU*i/steps;
-      const q=add(mul(side,.7*cos(t)),mul(facing,sin(t)*(1-.18*cos(t)**2)));
-      const n=unit(add(mul(side,cos(t)/.7),mul(facing,sin(t))));
+  // Flat aero faces meet on radiused shoulders. Tangents follow the
+  // centreline through each section. The shader varies the depth of the
+  // frame profile without changing bearing, axle or lettering positions.
+  const corners=m.low?[[1,1],[-1,1],[-1,-1],[1,-1]]:
+    [[1,.69],[.93,.91],[.58,1],[-.58,1],[-.93,.91],[-1,.69],
+      [-1,-.69],[-.93,-.91],[-.58,-1],[.58,-1],[.93,-.91],[1,-.69]];
+  const foil=(path,c=paint,part=53,side=across)=>{
+    if(!m.low&&path.length>2){
+      path=loft(path.map(([p,w,r])=>[...p,w,r]),3).map(([x,y,z,w,r])=>[[x,y,z],w,r]);
+    }
+    const count=corners.length;
+    for(let i=0;i<path.length;i++){
+      const [p,w,r]=path[i],before=path[max(0,i-1)],after=path[min(path.length-1,i+1)];
+      const delta=sub(after[0],before[0]),axis=unit(delta);
+      const normal=unit(cross(side,axis)),span=cross(axis,normal);
       const k=m.data.length/12;
-      for(const [p,w] of [[a,r],[b,s]])m.data.push(...add(p,mul(q,w)),...n,...c,p[1],p[2],53);
-      if(i)m.index.push(k-2,k-1,k+1,k-2,k+1,k);
+      for(let j=0;j<count;j++){
+        const [x,y]=corners[j],u=add(p,add(mul(span,x*w),mul(normal,y*r)));
+        const dx=abs(y)===1&&!m.low?0:x,dy=abs(x)===1&&!m.low?0:y;
+        const slope=(dx*x*(after[1]-before[1])+dy*y*(after[2]-before[2]))/hypot(...delta);
+        const n=unit(sub(add(mul(span,dx),mul(normal,dy)),mul(axis,slope)));
+        m.data.push(...u,...n,...c,p[1],p[2],part);
+        if(i){
+          const a=k+j,b=k+(j+1)%count;
+          m.index.push(a-count,b-count,b,a-count,b,a);
+        }
+      }
+      if(i===0||i===path.length-1){
+        for(let j=2;j<count;j++)m.index.push(k,k+j-1,k+j);
+      }
     }
     first=m.data.length;
   };
   for(const [,h,z] of [rear,front]){
-    const sides=m.low?20:48;
+    wheelShell(m,z,dark,rubber);
+    first=m.data.length;
+    const sides=48;
     const p=(j,r,x=0)=>[x,h+r*cos(j*TAU/sides),z+r*sin(j*TAU/sides)];
-    for(let i=0;i<sides;i++){
-      if(m.low){
-        m.quad(p(i,.344,-.015),p(i+1,.344,-.015),p(i+1,.344,.015),p(i,.344,.015),rubber,
-          [0,cos(i*TAU/sides),sin(i*TAU/sides)]);
-        m.quad(p(i,.342),p(i+1,.342),p(i+1,.294),p(i,.294),carbon,[1,0,0]);
-        continue;
-      }
-      for(const d of [-1,1]){
-        const side=d*.012;
-        m.quad(p(i,.335,side),p(i+1,.335,side),p(i+1,.294),p(i,.294),
-          i%24<2?[.34,.37,.44]:carbon,unit([d,-.35*cos(i*TAU/sides),-.35*sin(i*TAU/sides)]));
-        m.quad(p(i,.336,side),p(i+1,.336,side),p(i+1,.328,side),p(i,.328,side),[.701,.477,.243],[d,0,0]);
-      }
-      m.tube(p(i,.331),p(i+1,.331),.014,.014,rubber,6);
+    if(!m.low)for(let i=0;i<sides;i++){
       if(i%2===0){
         const x=i%4?.03:-.03;
         m.tube(p(i+(i%8<4?6:-6),.019,x),p(i,.314),.0011,.0009,alloy,3);
@@ -695,7 +900,7 @@ function bicycle(m) {
         tube([.024*d,h,z],[.031*d,h,z],.024,carbon);
         m.tube([.031*d,h,z],[.035*d,h,z],.024,.011,alloy,10);
       }
-      tube(p(3,.275),p(3,.301),.0023,alloy);
+      tube(p(3,.269),p(3,.298),.0023,alloy);
     }
     group(8,z);
     if(!m.low){
@@ -706,151 +911,364 @@ function bicycle(m) {
   }
   for(const d of [-1,1]){
     const back=add(rear,[d*.046,0,0]);
-    foil(back,[d*.015,.737,-.15],.009,.014);
-    foil(back,[d*.057,.303,-.19],.012,.017,carbon);
-    foil([d*.057,.303,-.19],bb,.017,.021);
-    foil(add(front,[d*.043,0,0]),[d*.022,.662,.46],.013,.025);
+    // The through-axle seats in a rounded dropout on each blade.
+    for(const [,h,z] of [rear,front]){
+      m.ball([d*.045,h,z],[.013,.018,.017],paint,10);
+      m.ball([d*.056,h,z],[.004,.011,.011],dark,9);
+      m.ball([d*.06,h,z],[.002,.004,.004],alloy,6);
+    }
+    group(0);
+    foil([[back,.008,.011],[[d*.038,.53,-.261],.007,.012],
+      [[d*.034,.586,-.209],.008,.012],[[d*.025,.613,-.174],.009,.014],
+      [[d*.007,.646,-.134],.01,.017],[[d*.004,.684,-.137],.009,.013]]);
+    foil([[back,.009,.013],[[d*.054,.309,-.21],.011,.014],[[d*.032,.289,-.062],.012,.019],[[d*.014,.277,0],.019,.025]]);
   }
-  foil(bb,[0,.838,-.172],.032,.022);
-  foil(bb,fork,.042,.033);
-  foil(fork,head,.03,.028);
-  foil([0,.828,-.18],head,.018,.025);
-  foil([0,.825,.321],head,.023,.026,WHITE);
-  // Seal the mitred tube joints with rounded weld beads.
-  if(!m.low)for(const joint of [bb,head,fork,[0,.827,-.173]])m.ball(joint,[.024,.03,.027],paint,8);
+  forkBlades(m);
+  frameShell(m);
+  first=m.data.length;
+  tube([-.044,.277,0],[.044,.277,0],.037);
   group(0);
-  tube([0,.829,-.172],seat,.016,carbon);
-  tube([0,.815,-.171],[0,.846,-.178],.021,dark);
-  m.ball(seat,[.071,.021,.111],carbon);
-  m.ball([0,.946,-.096],[.028,.017,.075],carbon);
+  // Exposed D-shaped carbon post and a thin, short-nose race saddle.
+  // The tapered seal stays with the frame when the rider raises the post.
+  foil([[[0,.751,-.15],.013,.019],[[0,.786,-.16],.014,.021],
+    [[0,.889,-.192],.013,.019],[[0,.906,-.197],.015,.02],
+    [[0,.913,-.2],.019,.023],[[0,.922,-.202],.02,.021]],dark,50);
+  foil([[[0,.77,-.157],.016,.023],[[0,.775,-.158],.019,.027],
+    [[0,.779,-.159],.019,.026],[[0,.784,-.16],.015,.023],
+    [[0,.786,-.161],.014,.021]],carbon,0);
+  // A continuous shell with a flared tail, shallow scoop, flat nose and
+  // recessed centre. Dimensions in mm are fore/aft position, top height,
+  // half-width, cushion thickness and channel depth. The recess fades out
+  // at both ends, so there is no seam between the two supporting pads.
+  const seat=loft([
+    [-305,956,6,3,0],[-303,957,34,10,1],[-296,961,58,16,5],
+    [-279,962,71,23,10],[-252,957,73,26,14],[-222,952,64,23,14],
+    [-199,951,46,20,12],[-177,952,31,18,9],[-148,954,23,17,6],
+    [-108,954,21,16,4],[-89,954,20,16,1],[-78,953,16,13,0],
+    [-73,950,9,8,0],[-72,947,3,2,0]
+  ],m.low?1:2);
+  const shape=m.low?[[0,1,0],[1,.78,0],[1,.16,0],[0,0,0]]:
+    [[0,1,1],[.16,1,1],[.31,1,.29],[.46,1,0],[.73,.95,0],
+      [.95,.77,0],[1,.54,0],[1,.34,0],[.86,.16,0],[.56,.02,0],[0,0,0]];
+  const profile=loft(shape.concat(shape.slice(1,-1).reverse().map(([x,y,v])=>[-x,y,v])),m.low?1:2,true);
+  const shell=seat.map(([z,h,w,r,depth])=>profile.map(([x,y,v])=>
+    [x*w*.001,(h-r*(1-y)-v*depth)*.001,z*.001]));
+  const start=m.data.length/12,around=profile.length;
+  for(let i=0;i<shell.length;i++)for(let j=0;j<around;j++){
+    const prev=(j+around-1)%around,next=(j+1)%around;
+    const length=sub(shell[min(i+1,shell.length-1)][j],shell[max(0,i-1)][j]);
+    const breadth=sub(shell[i][next],shell[i][prev]);
+    const n=unit(cross(length,breadth));
+    m.data.push(...shell[i][j],...n,...dark,0,0,58);
+    const k=start+i*around+j,l=start+i*around+next;
+    if(i)m.index.push(k-around,k,l,l,l-around,k-around);
+    if((!i||i===shell.length-1)&&j>=2)m.index.push(k-j,k-1,k);
+  }
+  first=m.data.length;
   if(!m.low){
     for(const d of [-1,1]){
-      tube([d*.021,.895,-.195],[d*.038,.933,-.261],.004,alloy);
-      tube([d*.021,.895,-.195],[d*.018,.936,-.093],.004,alloy);
+      foil([[[d*.041,.943,-.276],.003,.003],[[d*.037,.926,-.264],.003,.003],
+        [[d*.024,.917,-.246],.003,.003],[[d*.015,.917,-.226],.003,.003],
+        [[d*.014,.917,-.163],.003,.003],[[d*.013,.922,-.133],.003,.003],
+        [[d*.012,.945,-.119],.003,.003]],carbon,50);
+      m.ball([d*.02,.915,-.2],[.002,.004,.004],[.19,.204,.226],7);
+      group(50);
     }
-    m.ball([0,.89,-.243],[.046,.037,.071],dark);
-    tube([-.034,.894,-.288],[.034,.894,-.288],.007,alloy);
-    tube([0,.875,-.284],[0,.875,-.31],.013,carbon);
-    m.ball([0,.874,-.311],[.023,.014,.016],[1,.024,.006]);
+    tube([0,.874,-.19],[0,.874,-.228],.011,carbon);
+    m.ball([0,.874,-.233],[.022,.012,.009],[1,.024,.006]);
   }
   group(50);
-  tube([0,.812,.429],[0,.865,.42],.02,dark);
-  tube([0,.86,.42],[0,.87,.52],.018,carbon);
+  // One-piece stem and bar. Each station describes the leading and
+  // trailing edges of the wing, flowing around the steerer in plan view.
+  const halfWing=[[0,.391,.546,.015],[.011,.393,.546,.015],
+    [.016,.4,.546,.014],[.018,.433,.546,.013],[.02,.472,.546,.012],
+    [.026,.489,.545,.011],[.05,.495,.545,.01],[.105,.498,.543,.009],
+    [.136,.499,.542,.01],[.145,.502,.54,.012]];
+  const wing=loft(halfWing.slice(1).reverse().map(([x,...p])=>[-x,...p]).concat(halfWing),m.low?1:3);
+  const section=m.low?6:16,base=m.data.length/12;
+  const foilPoint=(i,j)=>{
+    const [x,tail,nose,r]=wing[i],a=j*TAU/section;
+    return [x,.869+r*sin(a)*(1+.31*cos(a)**2),mix(tail,nose,.5-.5*cos(a))];
+  };
+  const graphite=[.085,.092,.108];
+  for(let i=0;i<wing.length;i++)for(let j=0;j<section;j++){
+    const across=sub(foilPoint(min(i+1,wing.length-1),j),foilPoint(max(0,i-1),j));
+    const depth=sub(foilPoint(i,j+1),foilPoint(i,j-1));
+    m.data.push(...foilPoint(i,j),...unit(cross(depth,across)),...graphite,0,0,51);
+    if(i){
+      const k=base+i*section+j,l=base+i*section+(j+1)%section;
+      m.index.push(k-section,l-section,l,k-section,l,k);
+    }
+  }
+  first=m.data.length;
+  // The top cap and its recessed hex bolt sit flush with the stem.
+  m.tube([0,.809,.42],[0,.866,.414],.023,.018,dark,24);
+  if(!m.low){
+    m.tube([0,.819,.419],[0,.833,.418],.024,.023,graphite,24);
+    m.tube([0,.833,.418],[0,.837,.417],.023,.02,carbon,24);
+    m.tube([0,.841,.417],[0,.88,.414],.021,.019,graphite,24);
+    m.tube([0,.88,.414],[0,.882,.414],.019,.018,carbon,24);
+    m.ball([0,.881,.414],[.018,.002,.018],graphite,20);
+    m.ball([0,.883,.414],[.004,.001,.004],dark,6);
+    for(const y of [.853,.868]){
+      const z=.395-(y-.853)*.09;
+      m.ball([0,y,z],[.006,.006,.004],carbon,10);
+      m.ball([0,y,z-.004],[.003,.003,.001],dark,6);
+    }
+  }
+  group(59);
   for(const d of [-1,1]){
-    if(m.low){
-      tube([0,.87,.52],[d*.198,.87,.54],.019,carbon);
-      tube([d*.198,.87,.54],[d*.2,.91,.625],.022,carbon);
-      tube([d*.2,.91,.625],[d*.2,.753,.601],.017,carbon);
-      continue;
+    // Transport an oval section around the taped shoulder, then a round
+    // section through the hook. Unwrap the tape along actual arc length.
+    const count=m.low?6:14;
+    const path=loft([[.131,.869,.52,.012,.023],[.149,.868,.52,.013,.022],
+      [.176,.865,.52,.015,.016],[.196,.862,.533,.015,.015],
+      [.201,.863,.557,.015,.015],[.201,.867,.586,.015,.015],
+      [.202,.861,.613,.015,.015],[.203,.843,.631,.015,.015],
+      [.205,.814,.636,.015,.015],[.208,.789,.631,.015,.015],
+      [.21,.768,.612,.015,.015],[.212,.755,.581,.015,.015],
+      [.213,.75,.54,.015,.015],[.214,.746,.499,.015,.015],
+      [.214,.746,.494,.014,.014],[.214,.746,.492,.011,.011]],m.low?1:3);
+    let length=0,up=UP;
+    for(let i=0;i<path.length;i++){
+      const p=path[i],prev=path[max(0,i-1)],next=path[min(i+1,path.length-1)];
+      const axis=unit(sub(next,prev)),out=unit(cross(axis,up));
+      up=cross(out,axis);
+      const k=m.data.length/12;
+      length+=hypot(...sub(p,prev));
+      for(let j=0;j<=count;j++){
+        const a=j*TAU/count;
+        const pos=add(p,add(mul(up,p[3]*cos(a)),mul(out,p[4]*sin(a))));
+        const n=unit(add(mul(up,cos(a)/p[3]),mul(out,sin(a)/p[4])));
+        const colour=i>=path.length-2?dark:[.128,.124,.142];
+        m.data.push(d*pos[0],pos[1],pos[2],d*n[0],n[1],n[2],...colour,length/.015+j/count,0,56);
+        if(i&&j){
+          const t=k+j,s=t-count-1;
+          m.index.push(s-1,s,t,s-1,t,t-1);
+        }
+      }
+      if(i===path.length-1)for(let j=2;j<count;j++)m.index.push(k,k+j-1,k+j);
     }
-    const bar=[[0,.87,.52],[.169,.87,.52],[.198,.864,.542],[.202,.867,.605],[.202,.85,.631],
-      [.204,.81,.639],[.208,.775,.626],[.211,.75,.586],[.212,.743,.497]];
-    let prev;
-    for(const [x,y,z] of bar){
-      const pt=[x*d,y,z];
-      if(prev)tube(prev,pt,.016,carbon);
-      prev=pt;
+    first=m.data.length;
+    // Textured rubber ramps into the palm, with an inward-canted hood,
+    // a separate recessed shift paddle and a curved carbon brake blade.
+    foil([[[d*.201,.864,.543],.012,.012],[[d*.201,.865,.566],.017,.017],
+      [[d*.201,.873,.602],.02,.02],[[d*.199,.884,.626],.02,.021],
+      [[d*.195,.902,.638],.019,.02],[[d*.192,.913,.64],.017,.017],
+      [[d*.191,.92,.64],.009,.01],[[d*.191,.921,.64],.004,.005]],[.123,.121,.136],57);
+    foil([[[d*.198,.897,.647],.012,.008],[[d*.2,.876,.655],.011,.008],
+      [[d*.201,.854,.665],.009,.006],[[d*.204,.827,.673],.008,.005],
+      [[d*.207,.794,.676],.008,.005],[[d*.209,.773,.678],.008,.005],
+      [[d*.21,.759,.687],.007,.004],[[d*.21,.757,.686],.004,.003]],carbon,51);
+    if(!m.low){
+      foil([[[d*.2,.844,.666],.006,.004],[[d*.201,.823,.664],.006,.005],
+        [[d*.202,.813,.654],.009,.005],[[d*.205,.797,.657],.011,.007],
+        [[d*.206,.776,.666],.009,.005],[[d*.206,.773,.667],.006,.003]],graphite,51);
+      m.ball([d*.203,.884,.647],[.013,.012,.01],carbon,8);
+      tube([d*.212,.884,.647],[d*.216,.884,.647],.003,alloy);
     }
-    for(let k=0;k<9;k++){
-      const z=.501+.009*k;
-      tube([d*.212,.743,z],[d*.212,.743,z+.002],.0166,dark);
-    }
-    m.tube([.202*d,.85,.606],[.202*d,.934,.633],.021,.014,carbon);
-    tube([.202*d,.905,.649],[.202*d,.8,.679],.008,alloy);
-    tube([.202*d,.8,.679],[.202*d,.76,.665],.006,carbon);
-    for(const [a,b] of [[[.192,.866,.583],[.107,.749,.574]],[[.107,.749,.574],[0,.752,.445]]])
-      tube([a[0]*d,a[1],a[2]],[b[0]*d,b[1],b[2]],.0026,dark);
+    group(51);
   }
   if(!m.low){
-    tube([0,.877,.523],[0,.887,.598],.009,carbon);
-    m.ball([0,.89,.593],[.035,.012,.052],carbon,8);
-    m.quad([-.025,.901,.557],[-.025,.904,.626],[.025,.904,.626],[.025,.901,.557],[.311,.528,.586],UP);
+    // Out-front computer on a short mount, pitched back towards the eyes.
+    foil([[[0,.863,.521],.012,.006],[[0,.865,.554],.008,.005],
+      [[0,.87,.584],.014,.006]],dark,51);
+    foil([[[0,.877,.548],.019,.005],[[0,.879,.553],.027,.008],
+      [[0,.889,.615],.027,.008],[[0,.89,.62],.019,.005]],graphite,51);
+    const stripe=(x1,z1,x2,z2,c)=>{
+      const p=(x,z)=>[x,.888+(z-.553)*.16,z];
+      m.quad(p(x1,z1),p(x1,z2),p(x2,z2),p(x2,z1),c,UP);
+    };
+    stripe(-.021,.556,.021,.612,[.039,.109,.132]);
+    for(const x of [-.017,-.005,.007]){
+      const p=[x,.89+(x+.017)*.12,.562+(x+.017)*.7];
+      tube(p,add(p,[.009,.001,.006]),.0017,[.29,.85,.77]);
+    }
+    tube([-.015,.897,.599],[.015,.897,.599],.001,alloy);
   }
   group(51);
   if(!m.low)for(const d of [-1,1]){
-    tube([.058*d,.874,.52],[.058*d,.9,.686],.015,carbon);
-    tube([.058*d,.9,.686],[.058*d,.961,.722],.014,carbon);
-    m.ball([.085*d,.889,.493],[.041,.018,.055],carbon,6);
+    foil([[[.058*d,.875,.514],.015,.015],[[.058*d,.89,.539],.013,.014],
+      [[.058*d,.898,.669],.013,.013],[[.058*d,.909,.691],.013,.014],
+      [[.058*d,.953,.719],.014,.014],[[.058*d,.961,.722],.012,.012]],carbon,52);
+    m.ball([.085*d,.889,.493],[.041,.018,.055],carbon,8);
+    group(52);
   }
-  group(52);
   // The crank axle, pedals and chainring are part of the bike, even in
   // the workshop with the athlete hidden. Both pedals follow the same
   // spindle origins as the rig and stay level under the cleats.
   for(const d of [-1,1]){
-    m.tube([d*.071,.277,0],[d*.071,.277,d*.172],.016,.011,carbon);
+    if(m.low)m.tube([d*.071,.277,0],[d*.071,.277,d*.172],.016,.011,carbon);
+    else foil([[[d*.071,.277,0],.009,.018],[[d*.072,.277,d*.026],.009,.017],
+      [[d*.074,.277,d*.125],.007,.011],[[d*.074,.277,d*.166],.007,.013],
+      [[d*.074,.277,d*.177],.005,.01]],dark,35);
     tube([d*.071,.277,d*.172],[d*.105,.277,d*.172],.007,alloy);
     m.ball([d*.103,.277,d*.172],[.025,.008,.009],carbon,6);
+    group(35);
   }
-  if(!m.low)for(let i=0;i<5;i++){
-    const a=i*TAU/5;
-    tube([.055,.277,0],[.055,.277+.091*sin(a),.091*cos(a)],.01,carbon);
-    if(!m.low)m.ball([.062,.277+.08*sin(a),.08*cos(a)],[.005,.005,.005],alloy,6);
-  }
-  // Rings with actual open centres and a toothed profile.
-  const ring=(x,y,z,r,sides,c)=>{
-    const p=(i,w)=>[x,y+w*cos(TAU*i/sides),z+w*sin(TAU*i/sides)];
+  // Revolve a section about a spindle. Reuse centreline vertices across
+  // adjacent faces, including the root of each tooth on the cassette.
+  const revolve=(y,z,sides,profile)=>{
+    const base=m.data.length/12,n=profile.length;
     for(let i=0;i<sides;i++){
-      const next=(i+1)%sides;
-      m.quad(p(i,r-(i%2)*.0025),p(next,r-(next%2)*.0025),p(next,r*.82),p(i,r*.82),c,across);
+      const a=TAU*i/sides,h=cos(a),l=sin(a);
+      for(let j=0;j<n;j++){
+        const [x,r,nx,nr,c,teeth=0]=profile[j],radius=r-(i%2)*teeth;
+        m.data.push(x,y+radius*h,z+radius*l,nx,nr*h,nr*l,...c,0,0,0);
+        if(j){
+          const k=base+i*n+j,b=base+((i+1)%sides)*n+j;
+          m.index.push(k-1,b-1,b,k-1,b,k);
+        }
+      }
     }
   };
-  ring(.056,.277,0,.097,m.low?16:96,alloy);
-  if(!m.low)ring(.05,.277,0,.068,60,carbon);
+  tube([-.071,.277,0],[.071,.277,0],.018,carbon);
+  for(const d of [-1,1])m.ball([d*.071,.277,0],[.009,.019,.019],dark,7);
+  if(!m.low){
+    // The carbon shell sits just proud of the spider. Two shallow steps
+    // catch side light without turning the whole disc into polished metal.
+    revolve(.277,0,48,[[.05,.014,-1,0,dark],[.05,.09,-1,0,dark],
+      [.052,.093,0,1,rubber],[.059,.093,0,1,alloy],[.061,.092,.8,.6,alloy],
+      [.061,.09,1,0,alloy],[.061,.089,1,0,dark],[.061,.083,1,0,dark],[.062,.081,.8,.6,carbon],
+      [.062,.079,1,0,dark],[.062,.028,1,0,dark],[.061,.026,.8,-.6,carbon],
+      [.061,.017,1,0,dark]]);
+    for(let i=0;i<4;i++){
+      const a=(i+.5)*TAU/4;
+      m.ball([.062,.277+.064*sin(a),.064*cos(a)],[.001,.003,.003],[.22,.24,.27],6);
+    }
+    m.ball([.08,.277,0],[.002,.007,.007],carbon,7);
+    m.ball([.081,.277,0],[.002,.004,.004],alloy,6);
+  }
+  revolve(.277,0,m.low?16:96,[[.056,.097,1,0,alloy,.0025],[.056,m.low?.014:.088,1,0,dark]]);
   group(35);
   if(m.low){
     tube([.049,.277,0],[.051,.342,-.428],.017,carbon);
     return;
   }
-  for(let k=0;k<12;k++)ring(.025+k*.0033,.342,-.428,.068-.004*k,68-4*k,k%2?alloy:[.33,.344,.372]);
-  group(37);
-  tube([.056,.374,0],[.025,.41,-.428],.004,alloy);
-  tube([.056,.18,0],[.025,.172,-.399],.004,alloy);
-  tube([.025,.172,-.399],[.025,.271,-.462],.004,alloy);
-  group(36);
-  tube([.025,.184,-.395],[.025,.278,-.46],.009,carbon);
-  tube([.025,.278,-.46],[.057,.342,-.428],.012,carbon);
-  for(const p of [[.025,.187,-.399],[.025,.27,-.459]])m.ball(p,[.01,.022,.022],carbon,6);
-  group(38);
-  // Cage ribs and a removable bottle, animated with the rider's hand.
-  for(const d of [-1,1]){
-    const a=[d*.032,.467,.08],b=[d*.032,.562,.08];
-    tube([0,.425,.115],a,.004,carbon);tube(a,b,.004,carbon);
-    tube(b,[0,.485,.169],.003,alloy);
+  // The conical carrier under the twelve sprockets closes the gaps when
+  // viewed from behind. Their 3.3 mm spacing follows the shift shader.
+  m.tube([.025,.342,-.428],[.062,.342,-.428],.06,.016,carbon,20);
+  for(let k=0;k<12;k++){
+    const x=.025+k*.0033,r=.068-.004*k;
+    revolve(.342,-.428,68-4*k,[[x-.001,r-.002,0,1,carbon],
+      [x,r,.8,.6,alloy,.0025],[x+.001,r-.009,1,0,k%2?alloy:[.28,.31,.35]]]);
   }
+  group(37);
+  const silver=[.76,.79,.81];
+  tube([.056,.374,0],[.025,.41,-.428],.004,silver);
+  tube([.056,.18,0],[.025,.17,-.399],.004,silver);
+  tube([.025,.17,-.399],[.025,.177,-.415],.004,silver);
+  tube([.025,.177,-.415],[.025,.242,-.48],.004,silver);
+  tube([.025,.242,-.48],[.025,.257,-.486],.004,silver);
+  // Terminate inside even the smallest sprocket as the cage rises.
+  tube([.025,.267,-.449],[.025,.33,-.443],.004,silver);
+  group(36);
+  // A fixed hanger and chainstay guard, with a separate sprung cage.
+  foil([[[.05,.333,-.378],.011,.015],[[.053,.322,-.30],.012,.018],
+    [[.054,.31,-.219],.013,.018],[[.049,.303,-.165],.013,.018]],rubber,0);
+  tube([.062,.342,-.428],[.064,.309,-.453],.011,dark);
+  m.ball([.065,.309,-.453],[.015,.016,.017],dark,7);
   group(0);
-  tube([0,-.091,0],[0,.076,0],.034,WHITE);
-  tube([0,-.026,0],[0,.019,0],.035,carbon);
-  m.tube([0,.076,0],[0,.094,0],.033,.019,WHITE);
-  tube([0,.094,0],[0,.11,0],.013,paint);
-  group(39);
+  m.tube([.065,.309,-.453],[.034,.257,-.465],.013,.018,carbon,8);
+  m.ball([.031,.266,-.464],[.015,.024,.028],dark,8);
+  for(const x of [.018,.032])m.tube([x,.192,-.399],[x,.257,-.465],.008,.011,dark,6);
+  for(const [y,z] of [[.192,-.399],[.257,-.465]]){
+    m.tube([.02,y,z],[.03,y,z],.021,.021,dark,16);
+    revolve(y,z,16,[[.031,.021,1,0,carbon],[.031,.005,1,0,rubber]]);
+    m.ball([.035,y,z],[.005,.005,.005],alloy,6);
+  }
+  group(38);
+  // Twin aero bidons. The seat tube bottle remains on the frame and
+  // the forward one pivots with the rider's hand at the same cap height.
+  for(const d of [-1,1]){
+    const a=[d*.032,.506,.092],b=[d*.032,.568,.145];
+    tube([0,.438,.136],a,.005,dark);tube(a,b,.005,carbon);
+    tube(b,[0,.536,.219],.005,dark);
+    tube([0,.523,-.073],[d*.032,.544,-.007],.005,dark);
+    tube([d*.032,.544,-.007],[d*.032,.606,-.023],.005,carbon);
+  }
+  tube([0,.574,-.074],[0,.574,-.037],.013,dark);
+  group(0);
+  const bottle=(position,part)=>{
+    // An oval bidon with a grip recess and a low push cap. The centre of
+    // its base and the drinking contact are the original hand targets.
+    const outline=[[-.092,.022,.026],[-.089,.027,.031],[-.08,.03,.035],
+      [.034,.031,.04],[.046,.029,.037],[.054,.026,.033],[.063,.026,.033],
+      [.068,.029,.036],[.079,.029,.035],[.08,.027,.034],[.083,.027,.034],
+      [.085,.029,.035],[.092,.029,.035],[.097,.026,.032],[.101,.011,.013],
+      [.106,.01,.011],[.11,.009,.01]];
+    const sides=16,axis=unit(sub(position(.11),position(-.092))),depth=cross(across,axis);
+    for(let i=0;i<outline.length;i++){
+      const [t,w,r]=outline[i],p=position(t),k=m.data.length/12;
+      const before=outline[max(0,i-1)],after=outline[min(outline.length-1,i+1)];
+      const slope=(after[1]-before[1])/(after[0]-before[0]);
+      const col=i<9?dark:i<=10?rubber:i<15?carbon:dark;
+      for(let j=0;j<sides;j++){
+        const h=cos(TAU*j/sides),l=sin(TAU*j/sides);
+        const n=unit(sub(add(mul(across,h),mul(depth,l*w/r)),mul(axis,slope)));
+        m.data.push(...add(p,add(mul(across,h*w),mul(depth,l*r))),...n,...col,0,0,0);
+        if(i){
+          const a=k+j,b=k+(j+1)%sides;
+          m.index.push(a-sides,b-sides,b,a-sides,b,a);
+        }
+      }
+      if(!i||i===outline.length-1)for(let j=2;j<sides;j++)m.index.push(k,k+j-1,k+j);
+    }
+    group(part);
+  };
+  bottle(t=>[0,.58+t,-.018-.246*t],0);
+  bottle(t=>[0,t,0],39);
 }
 
-// Smooth elliptical sections with shared normals across seams, cuffs and
-// colour changes. Rows are height, half width, depth and fore/aft offset.
+// Fit smooth elliptical sections through the anatomical landmarks. Preserve
+// cuffs and seams by interpolating dimensions, never palette identifiers.
+// A monotone tangent prevents overshoot at narrow wrists and ankles.
 function contour(m,rows,sections=12){
-  const count=m.low?5:sections;
-  // The group model retains continuous silhouettes, skipping seam rings
-  // and muscle accents that fall below a pixel at this level of detail.
+  const count=m.low?7:max(16,sections);
   if(m.low)rows=rows.filter((row,j)=>j===0||j===rows.length-1||abs(row[0]-rows[j-1][0])>.018);
-  for(let i=1;i<rows.length;i++){
-    const point=(j,k)=>{
-      const [y,w,r,z]=rows[j],before=rows[max(0,j-1)],after=rows[min(rows.length-1,j+1)];
-      const x=cos(k*TAU/count),f=sin(k*TAU/count);
-      const slope=(x*x*(after[1]-before[1])/w+f*(f*(after[2]-before[2])+after[3]-before[3])/r)/
-        (after[0]-before[0]);
-      return [[x*w,y,z+f*r],unit([x/w,-slope,f/r])];
-    };
-    for(let k=0;k<=count;k++){
-      const base=m.data.length/12;
-      for(const j of [i-1,i]){
-        const [p,n]=point(j,k);
-        m.data.push(...p,...n,...rows[i][4],0,0,0);
-      }
-      if(k)m.index.push(base-2,base-1,base+1,base-2,base+1,base);
+  const tangent=(j,k)=>{
+    const slope=i=>(rows[i][k]-rows[i-1][k])/(rows[i][0]-rows[i-1][0]);
+    if(j===0)return slope(1);
+    if(j===rows.length-1)return slope(j);
+    const a=slope(j),b=slope(j+1);
+    return a*b<=0?0:2*a*b/(a+b);
+  };
+  const rings=[];
+  for(let i=0;i<rows.length;i++){
+    const b=rows[i],a=rows[i-1];
+    if(!m.low&&i&&abs(b[0]-a[0])>.019){
+      const mid=[1,2,3].map(k=>(a[k]+b[k])*.5+(b[0]-a[0])*(tangent(i-1,k)-tangent(i,k))*.125);
+      rings.push([.5*(a[0]+b[0]),...mid,b[4]]);
     }
+    rings.push(b);
+  }
+  const points=rings.map(([y,w,r,z])=>Array.from({length:count},(_,k)=>
+    [cos(k*TAU/count)*w,y,z+sin(k*TAU/count)*r]));
+  function section(i,col){
+    const base=m.data.length/12;
+    const before=max(0,i-1),after=min(i+1,rings.length-1);
+    for(let k=0;k<count;k++){
+      const around=sub(points[i][(k+1)%count],points[i][(k+count-1)%count]);
+      const along=sub(points[after][k],points[before][k]);
+      const n=unit(cross(along,around));
+      m.data.push(...points[i][k],...mul(n,Math.sign(along[1])),...col,0,0,0);
+    }
+    return base;
+  }
+  let prev;
+  for(let i=1;i<rings.length;i++){
+    const colour=rings[i][4];
+    if(prev===undefined||colour!==rings[i-1][4])prev=section(i-1,colour);
+    const next=section(i,colour);
+    for(let k=0;k<count;k++){
+      const l=(k+1)%count;
+      m.index.push(prev+k,next+k,next+l,prev+k,next+l,prev+l);
+    }
+    prev=next;
   }
 }
-function athlete(m){
+export function riderGeometry(low=false){
+  const m=new Mesh(true,low);
   const shorts=[.067,.077,.111],piping=[.19,.21,.24],sole=[.037,.043,.057];
   const shoe=[-1,0,2],visor=[-4,0,0],hair=[-5,0,0];
   let start=0;
@@ -859,147 +1277,315 @@ function athlete(m){
     start=m.data.length;
   };
   const stitch=(a,b,r,col)=>m.tube(a,b,r,r,col,4);
-  // A short pelvis, narrower waist and arched back. Each pocket has a
-  // folded opening, and the number sits on the fabric above the pockets.
+  // The chamois sits on the nose of the saddle. The lumbar curve eases
+  // into a wider rib cage, then rounds into the two shoulder sockets.
   const torso=[
-    [-.061,.106,.053,-.008],[.006,.144,.102,-.018,shorts],
-    [.066,.143,.124,-.019,shorts],[.109,.131,.118,-.013,shorts],
-    [.12,.128,.117,-.012,piping],[.146,.124,.113,-.013,paint],
-    [.159,.125,.115,-.014,WHITE],[.23,.131,.117,-.018,paint],
-    [.32,.143,.124,-.025,paint],[.391,.162,.132,-.028,paint],
-    [.442,.175,.13,-.024,paint],[.481,.193,.111,-.019,paint],
-    [.517,.178,.093,-.018,paint],[.545,.112,.081,-.02,paint],
-    [.554,.081,.074,-.023,carbon]
+    // The rear panel runs under tension from the hem to the saddle.
+    // Its depth follows a straight bias until it wraps under the sit bones.
+    [-.093,.033,.035,.004],[-.073,.103,.067,-.004,shorts],
+    [-.037,.135,.091,-.002,shorts],[.016,.146,.101,-.001,shorts],
+    [.072,.147,.109,-.003,shorts],[.116,.143,.114,-.006,shorts],
+    [.158,.138,.119,-.009,shorts],[.165,.138,.12,-.009,carbon],
+    [.172,.141,.121,-.01,paint],[.185,.141,.12,-.011,paint],
+    [.199,.14,.119,-.012,paint],[.242,.135,.114,-.017,paint],
+    [.29,.139,.115,-.025,paint],[.34,.15,.12,-.033,paint],
+    [.394,.167,.126,-.035,paint],[.441,.183,.12,-.028,paint],
+    [.481,.193,.111,-.018,paint],[.51,.19,.101,-.017,paint],
+    [.534,.169,.087,-.021,paint],[.551,.127,.073,-.027,paint],
+    [.562,.083,.066,-.033,paint],[.571,.076,.063,-.036,carbon]
   ];
-  contour(m,torso,20);
+  contour(m,torso,28);
   if(!m.low){
-    // Project details onto the same curved cross sections as the jersey.
-    const panel=(j,t,proud=.004)=>{
+    // Lay the pockets and race number directly on the curved back.
+    const panel=(j,t,proud=.003)=>{
       const [y,w,r,z]=torso[j];
       return [[(w+proud)*sin(t),y,z-(r+proud)*cos(t)],unit([sin(t),0,-cos(t)])];
     };
-    for(let i=0;i<8;i++)for(let j=7;j<9;j++){
-      const v=(k,l)=>m.vertex(...panel(l,(k/8-.5)*1.27,.008),[-2,k/8,(l-7)*.5]);
+    for(let i=0;i<14;i++)for(let j=12;j<15;j++){
+      const v=(k,l)=>m.vertex(...panel(l,(k/14-.5)*1.18,.005),[-2,k/14,(torso[l][0]-.29)/.151]);
       v(i,j);v(i+1,j);v(i+1,j+1);v(i,j);v(i+1,j+1);v(i,j+1);
     }
-    for(let k=-3;k<=3;k+=2)stitch(panel(4,k*.31)[0],panel(7,k*.31,.011)[0],.0027,carbon);
-    for(let k=-6;k<6;k++){
-      const a=panel(7,k*.155,.011)[0],b=panel(7,(k+1)*.155,.011)[0];
-      stitch(a,b,.004,WHITE);
+    const seam=(a,b,width,colour)=>stitch(a[0],b[0],width,colour);
+    // Three darted pockets, reflective pull tab, raglan panels and zipper.
+    for(const k of [-3,-1,1,3])for(let j=9;j<12;j++)
+      seam(panel(j,k*.318),panel(j+1,k*.318),.0014,piping);
+    for(let j=9;j<12;j++)seam(panel(j,0,.004),panel(j+1,0,.004),.003,[.41,.46,.5]);
+    for(let k=-12;k<12;k++){
+      seam(panel(12,k*.08,.004),panel(12,(k+1)*.08,.004),.0024,carbon);
     }
-    for(let j=4;j<14;j++)stitch(panel(j,PI)[0],panel(j+1,PI)[0],.0025,carbon);
+    for(let j=8;j<21;j++)seam(panel(j,PI),panel(j+1,PI),.0019,carbon);
     for(const d of [-1,1]){
-      m.ball(panel(7,.667*d,.004)[0],[.022,.032,.011],d>0?carbon:[.85,.45,.079],6);
-      stitch(panel(11,d*.31)[0],panel(12,d*1.19)[0],.005,WHITE);
+      for(let j=14;j<20;j++){
+        const angle=l=>d*(1.46-.176*(l-14));
+        seam(panel(j,angle(j)),panel(j+1,angle(j+1)),.0017,piping);
+      }
     }
   }
-  m.tube([0,.51,-.024],[0,.655,-.067],.069,.052,skin,10);
+  contour(m,[[.527,.077,.065,-.026],[.569,.072,.065,-.036,skin],
+    [.617,.058,.062,-.059,skin],[.671,.056,.054,-.066,skin]],16);
   attach(0);
+
   // Head rotates as a unit, including helmet, eyewear, hair and straps.
-  contour(m,[
-    [-.108,.029,.037,.033],[-.096,.045,.051,.026,skin],[-.065,.068,.075,.018,skin],
-    [-.023,.078,.096,.001,skin],[.008,.08,.101,-.002,skin],[.065,.078,.092,-.009,skin]
-  ],16);
-  m.ball([0,.007,-.062],[.086,.087,.06],hair,10);
-  m.ball([0,.077,-.024],[.107,.084,.144],helmet,18);
-  m.ball([0,.039,-.051],[.11,.034,.124],helmet,12);
-  if(!m.low){
-    m.ball([0,-.027,.094],[.014,.025,.016],skin,8);
-    m.ball([0,-.055,.089],[.022,.004,.006],[.37,.155,.117],7);
-    m.ball([0,-.073,.026],[.068,.04,.07],[-3,0,0],12);
-    for(let k=-8;k<8;k++){
-      const lens=(i,top)=>{
-        const t=i*.144;
-        return [.095*sin(t),top?.028:-.026+.015*(1-smooth(abs(i)/3)),.116*cos(t)];
-      };
-      m.quad(lens(k,0),lens(k+1,0),lens(k+1,1),lens(k,1),visor,unit([sin((k+.5)*.144),0,cos((k+.5)*.144)]));
-      stitch(lens(k,1),lens(k+1,1),.004,carbon);
-    }
-    for(const d of [-1,1]){
-      m.ball([d*.079,-.016,-.008],[.012,.027,.019],skin,8);
-      stitch([d*.082,.03,-.064],[d*.066,-.051,.008],.004,carbon);
-      stitch([d*.092,.04,.036],[d*.066,-.051,.008],.004,carbon);
-      stitch([d*.066,-.051,.008],[0,-.099,.002],.004,carbon);
-      stitch([d*.083,.007,-.026],[d*.087,.012,.049],.006,WHITE);
-      // Vent channels, retention dial and safety decals.
-      for(let k=0;k<3;k++){
-        const a=(.16+.28*k)*d;
-        m.ball([.103*sin(a),.075+.077*cos(a),-.016],[.009,.009,.073],carbon,7);
-        m.ball([.1*sin(a),.062,-.166+.017*k],[.009,.021,.009],carbon,6);
+  // Profiles in millimetres. Shared normals follow each section in both
+  // directions, including across the wrap seam behind the head.
+  const patch=(rows,cols,sample,wrap=false,reverse=false)=>{
+    const grid=Array.from({length:rows+1},(_,i)=>Array.from({length:cols+1},(_,j)=>sample(i,j)));
+    const first=m.data.length/12,stride=cols+1;
+    for(let i=0;i<=rows;i++)for(let j=0;j<=cols;j++){
+      const [p,col]=grid[i][j];
+      const u=sub(grid[i][j<cols?j+1:wrap?1:cols][0],grid[i][j?j-1:wrap?cols-1:0][0]);
+      const v=sub(grid[min(rows,i+1)][j][0],grid[max(0,i-1)][j][0]);
+      m.data.push(...mul(p,.001),...unit(reverse?cross(v,u):cross(u,v)),...col,0,0,0);
+      if(i&&j){
+        const b=first+stride*i+j,a=b-stride;
+        if(reverse)m.index.push(a-1,b-1,a,a,b-1,b);
+        else m.index.push(a-1,a,b-1,a,b,b-1);
       }
-      m.ball([d*.074,.045,-.135],[.012,.005,.012],WHITE,6);
     }
-    m.ball([0,.014,-.151],[.015,.015,.014],carbon,6);
+  };
+  // Chin, jaw, lips, nose, cheekbones and temple share one continuous skin.
+  const face=[
+    [-106,8,55,35],[-103,27,74,10],[-95,43,83,-18],[-84,52,85,-29],
+    [-72,58,85,-41],[-61,63,89,-53],[-52,66,92,-60],[-43,69,91,-67,6],
+    [-37,71,91,-71,19],[-31,73,91,-77,24],[-24,75,91,-84,19],
+    [-12,77,92,-93,13],[2,78,92,-99,7],[28,78,94,-99],[69,67,72,-90]
+  ];
+  const headSteps=m.low?12:36;
+  const cheek=([y,w,front,back,nose=0],a)=>{
+    const x=w*sin(a),z=mix(back,front,.5+.5*cos(a));
+    const rise=nose*exp(-.5*(x/9)**2)+5*exp(-((abs(x)-37)**2+(y+26)**2)/620);
+    return [x,y,z+max(0,cos(a))*rise];
+  };
+  const rings=m.low?[0,2,5,9,11,13,14]:face.map((_,i)=>i);
+  patch(rings.length-1,headSteps,(i,j)=>{
+    const t=2*j/headSteps-1;
+    return [cheek(face[rings[i]],PI*t*abs(t)**.55),skin];
+  },true);
+  if(!m.low){
+    patch(4,12,(i,j)=>{
+      const u=j/6-1,v=1-.93*u*u;
+      return [[u*21,-55-u*u+v*[5+2*sin(6*u)**2,2,0,-3,-6][i],90-4*u*u+[0,6,4,6,0][i]*v],
+        [-1,[.93,.84,.39,.93,.84][i],.17]];
+    },false,true);
+    // Drape facial hair over the chin and up the sides of the jaw.
+    patch(7,28,(i,j)=>{
+      const a=(j/14-1)*1.64;
+      const line=4.2+3.4*smooth((abs(a)-.26)/1.13);
+      const row=i/7*line,k=floor(row);
+      const point=between(cheek(face[k],a),cheek(face[k+1],a),row-k);
+      point[1]-=3*(1-i/7);point[2]+=3*cos(a);point[0]+=4*sin(a);
+      return [point,[-3,0,0]];
+    });
+  }
+  // The hairline follows the occiput and tapers under the retention band.
+  const locks=(curly,n)=>patch(5,n,(i,j)=>{
+    const t=(2*j/n-1)*1.48,f=i/5;
+    const ripple=sin(23*t+4*f)+.5*cos(11*t-8*f);
+    const r=1-.10*(1-f)**3+(curly?.099:.022)*ripple*(1-f);
+    return [[(curly?86:81)*r*sin(t),-67+38*t*t/2+113*f+(curly?8:3)*ripple,-8-(curly?113:103)*r*cos(t)],hair];
+  },false,true);
+  locks(false,m.low?9:28);
+  // A continuous swept shell. Cut the air channels into the crown and
+  // taper them into solid bridges at the forehead and the trailing edge.
+  const length=m.low?9:22,panels=m.low?5:7,pitch=m.low?4:8;
+  patch(length,panels*pitch,(i,j)=>{
+    const s=PI*(i/length-.5)*.992,t=sin(s),r=cos(s);
+    const side=abs(2*j/(panels*pitch)-1);
+    const bridge=smooth((abs(t+.56-side*.46)-.11)/.16);
+    const open=bridge*smooth((t+.981-.082*side)/.092)*smooth((.99-side*.41-t)/.19)*smooth((1-side)*8);
+    const centre=j/pitch;
+    const edge=abs(centre-Math.round(centre));
+    const cut=(edge<=1/pitch+.001?1:0)*open;
+    const spread=centre-Math.round(centre);
+    const u=j/(pitch*panels)-.5-spread*.45*(1-edge*2)/panels;
+    const a=u*(3.13+.12*t);
+    const w=(102-8*t-5*cut)*r;
+    return [[w*sin(a),25+12*t+(119-6*cut)*r*cos(a),-22+139*t-4*t*cut],
+      cut>.45?sole:helmet];
+  },false,true);
+  // Low rim, foam liner and rear adjuster.
+  patch(3,m.low?14:48,(i,j)=>{
+    const a=TAU*j/(m.low?14:48),r=[.72,.92,1,.96][i];
+    return [[(102-8*cos(a))*r*sin(a),[5,11,23,38][i]+12*cos(a),-22+139*r*cos(a)],i<2?carbon:helmet];
+  },true);
+  const lens=(t,v)=>[93*sin(t),mix(-26+19*smooth(1-abs(t)*4)+22*(abs(t)/1.27)**4,23-6*t*t,v),114*cos(t)+v*2];
+  const slices=m.low?8:20;
+  patch(2,slices,(i,j)=>[lens((2*j/slices-1)*1.27,i/2),visor]);
+  if(!m.low){
+    for(let j=-10;j<10;j++)stitch(mul(lens(j*.127,1),.001),mul(lens((j+1)*.127,1),.001),.0026,carbon);
+    for(const d of [-1,1]){
+      patch(4,12,(i,j)=>{
+        const a=j*TAU/12,r=[.05,.54,.75,1,.86][i];
+        return [[d*[80,84,90,86,71][i],-14+26*r*cos(a),-9+15*r*sin(a)-5*r*cos(a)],[-1,i<2?.77:1,.066]];
+      },true,d>0);
+      const strap=[d*.072,-.054,.004];
+      stitch([d*.086,.032,-.061],strap,.0039,carbon);
+      stitch([d*.089,.022,.039],strap,.0039,carbon);
+      stitch(strap,[d*.059,-.081,.002],.0038,carbon);
+      stitch([d*.059,-.081,.002],[d*.024,-.099,.006],.0038,carbon);
+      stitch([d*.024,-.099,.006],[0,-.099,.006],.0038,carbon);
+      stitch([d*.081,.010,-.032],[d*.089,.010,.04],.0046,carbon);
+    }
+    m.tube([0,-.004,-.113],[0,-.004,-.151],.015,.013,carbon,10);
+    m.ball([0,-.004,-.15],[.013,.013,.004],carbon,8);
   }
   attach(1);
   if(!m.low){
-    for(let k=0;k<7;k++)m.ball([.08*sin(k-3),-.011+.008*cos(2*k),-.089+.023*cos(k*3)],[.034,.04,.03],hair,6);
+    locks(true,39);
     attach(1,1);
-    m.ball([0,-.014,-.127],[.034,.028,.028],carbon,7);
-    m.tube([0,-.019,-.137],[.003,-.137,-.18],.028,.016,hair,8);
-    m.ball([.004,-.126,-.177],[.018,.036,.021],hair,7);
+    const tail=[[-8,-95,28],[-18,-113,21],[-24,-126,20],[-36,-142,27],[-67,-158,25],[-82,-201,18],[-98,-230,7],[-105,-245,2]];
+    patch(tail.length-1,15,(i,j)=>{
+      const [y,z,w]=tail[i],a=j*TAU/15,r=w*(1+.08*cos(6*a+i));
+      return [[r*sin(a),y,z+r*.71*cos(a)],i===2?carbon:hair];
+    },true,true);
     attach(1,2);
   }
   for(let i=2,d=-1;i<9;i+=6,d+=2){
-    // The rest length is .31 m proximally and .29 m distally. The two
-    // solved bones carry their own muscle profile all the way to the joint.
+    // Each pair of profiles overlaps around the solved pivot. Extend
+    // the triceps past the back of the elbow into the forearm taper.
     contour(m,[
-      [.063,.012,.011,0],[.043,.054,.057,0,paint],[.006,.067,.071,0,paint],
-      [-.065,.06,.065,0,paint],[-.156,.049,.055,.005,paint],
-      [-.175,.05,.056,.006,carbon],[-.182,.05,.055,.006,WHITE],
-      [-.216,.045,.052,.005,skin],[-.284,.038,.04,0,skin],[-.316,.036,.037,0,skin]
+      [.062,.006,.007,0],[.05,.033,.037,0,paint],[.03,.05,.055,0,paint],
+      [.003,.057,.063,0,paint],[-.039,.056,.061,-.001,paint],
+      [-.088,.052,.058,-.002,paint],[-.123,.049,.055,.001,paint],
+      [-.164,.046,.052,.003,paint],[-.175,.046,.051,.004,carbon],
+      [-.181,.045,.05,.004,WHITE],[-.201,.043,.048,.004,skin],
+      [-.229,.04,.044,.003,skin],[-.261,.036,.039,.001,skin],
+      [-.288,.033,.035,-.001,skin],[-.307,.032,.033,-.003,skin],
+      [-.323,.029,.029,-.004,skin],[-.336,.021,.02,-.004,skin],
+      [-.342,.008,.009,-.004,skin]
     ]);
-    m.ball([0,-.304,0],[.039,.041,.041],skin,8);
     attach(i);
     contour(m,[
-      [.007,.035,.035,0],[-.056,.041,.043,.003,skin],[-.11,.036,.041,.005,skin],
-      [-.198,.026,.031,.004,skin],[-.223,.025,.028,.002,skin],[-.238,.031,.031,0,carbon],
-      [-.243,.031,.032,0,WHITE],[-.292,.03,.035,0,carbon]
+      [.026,.015,.015,0],[.012,.029,.029,-.002,skin],[-.008,.032,.033,-.002,skin],
+      [-.039,.035,.036,.001,skin],[-.069,.036,.038,.003,skin],
+      [-.099,.035,.037,.004,skin],[-.132,.032,.035,.003,skin],
+      [-.177,.028,.031,.002,skin],[-.214,.025,.028,.002,skin],
+      [-.224,.025,.027,.002,skin],[-.229,.028,.03,.002,carbon],
+      [-.235,.029,.031,.001,WHITE],[-.249,.029,.03,.001,carbon],
+      [-.268,.031,.031,.002,carbon],[-.286,.027,.025,.005,carbon]
     ]);
     attach(i+1);
-    m.ball([0,.005,-.006],[.037,.036,.046],carbon,9);
+    // The glove bridges the cuff and knuckles. Wrap the fingers around
+    // the outer face of the hood and oppose them with an inboard thumb.
+    contour(m,m.low?[
+      [.036,.018,.027,-.01],[.01,.038,.044,-.005,carbon],[-.021,.027,.033,-.004,carbon]
+    ]:[
+      [.038,.006,.008,-.01],[.034,.021,.028,-.01,carbon],
+      [.029,.029,.038,-.008,paint],[.019,.036,.045,-.006,carbon],
+      [.007,.037,.045,-.007,carbon],[-.005,.031,.04,-.009,carbon],
+      [-.013,.024,.032,-.012,carbon],[-.017,.009,.021,-.014,carbon]
+    ]);
     if(!m.low){
-      m.ball([0,.028,-.008],[.03,.016,.033],paint,6);
-      stitch([-d*.023,.007,-.02],[-d*.032,-.012,.021],.011,skin);
-      for(let finger=0;finger<4;finger++){
-        const z=.034-.016*finger;
-        const middle=[d*.039,-.014,z];
-        stitch([d*.025,.017,z-.006],middle,.009,carbon);
-        stitch(middle,[d*.012,-.031,z+.002],.007,skin);
+      // Run a tapered, round section over the knuckles to the fingertip.
+      const digit=(rows,z,offset)=>{
+        const path=loft(rows,2),sides=7;
+        for(let t=0;t<path.length;t++){
+          const [x,y,r]=path[t],prev=path[max(0,t-1)],next=path[min(path.length-1,t+1)];
+          const normal=unit([d*(next[1]-prev[1]),prev[0]-next[0],0]);
+          const k=m.data.length/12,centre=[d*x,y,z+offset*t/(path.length-1)];
+          for(let j=0;j<sides;j++){
+            const a=j*TAU/sides,n=mul(normal,cos(a));
+            n[2]=sin(a);
+            const colour=t<7?carbon:skin;
+            m.data.push(...add(centre,mul(n,r)),...n,...colour,0,0,0);
+            if(t){
+              const a=k+j,b=k+(j+1)%sides;
+              m.index.push(a-sides,b-sides,b,a-sides,b,a);
+            }
+          }
+          if(t===path.length-1)for(let j=2;j<sides;j++)m.index.push(k,k+j-1,k+j);
+        }
+      };
+      for(let j=0;j<4;j++){
+        const y=-.04+.003*j;
+        digit([[.013,.017,.011],[.029,.013,.011],[.036,-.003,.01],
+          [.034,y+.011,.009],[.02,y,.008],[.008,y+.002,.007],[.006,y+.003,.003]],
+          .024-j*.018,.007-.003*j);
       }
-      if(d<0)m.ball([0,.032,-.043],[.022,.011,.019],piping,7);
+      digit([[-.018,.012,.015],[-.03,.003,.014],[-.036,-.013,.012],
+        [-.029,-.027,.01],[-.018,-.03,.009],[-.014,-.028,.004]],-.023,.033);
+      if(d<0){
+        m.ball([0,.032,-.032],[.018,.008,.017],piping,8);
+        m.ball([0,.036,-.032],[.015,.005,.014],carbon,8);
+      }
     }
     attach(i+2);
-    contour(m,[
-      [.067,.02,.043,.01],[.046,.064,.088,-.007,shorts],[.005,.082,.105,-.01,shorts],
-      [-.056,.083,.103,-.007,shorts],[-.119,.078,.093,.003,shorts],
-      [-.17,.073,.086,.005,shorts],[-.217,.063,.068,.005,shorts],
-      [-.228,.064,.068,.005,piping],[-.237,.063,.066,.005,paint],
-      [-.262,.061,.063,.006,skin],[-.294,.053,.054,.002,skin],[-.31,.05,.048,0,skin]
-    ],14);
-    m.ball([0,-.307,.004],[.052,.043,.052],skin,8);
+    // A continuous taper from the bib to the knee. The
+    // patella projects ahead of the shin as the knee bends.
+    const thigh=[
+      [.052,.016,.024,.008],[.043,.043,.048,.005,shorts],
+      [.024,.06,.072,.003,shorts],[.002,.068,.088,.001,shorts],
+      [-.026,.073,.094,0,shorts],[-.062,.074,.093,.001,shorts],[-.104,.071,.089,.003,shorts],
+      [-.145,.067,.082,.006,shorts],[-.179,.063,.075,.008,shorts],
+      [-.206,.06,.07,.009,shorts],[-.21,.06,.069,.009,piping],
+      [-.22,.059,.067,.009,shorts],[-.238,.057,.063,.009,skin],
+      [-.255,.054,.059,.009,skin],[-.274,.051,.054,.008,skin],
+      [-.29,.048,.05,.006,skin],[-.308,.047,.047,.006,skin],
+      [-.323,.046,.043,.007,skin],[-.336,.037,.033,.008,skin],
+      [-.344,.022,.022,.008,skin],[-.348,.006,.007,.008,skin]
+    ];
+    contour(m,thigh,16);
+    if(!m.low)for(let j=3;j<=8;j++){
+      const seam=([y,w,r,z])=>[d*(w*.954),y,z-r*.324];
+      stitch(seam(thigh[j]),seam(thigh[j+1]),.0018,piping);
+    }
     attach(i+3);
+    const sock=[.948,.958,.975];
     contour(m,[
-      [.014,.046,.042,0],[-.028,.046,.05,-.007,skin],[-.073,.055,.063,-.016,skin],
-      [-.105,.054,.066,-.019,skin],[-.144,.042,.054,-.013,skin],
-      [-.166,.039,.047,-.01,skin],[-.174,.04,.048,-.01,WHITE],[-.183,.04,.047,-.01,piping],
-      [-.19,.038,.045,-.009,paint],[-.235,.03,.035,-.006,WHITE],[-.294,.034,.035,0,WHITE]
-    ]);
+      [.026,.022,.023,0],[.016,.038,.04,.001,skin],[.001,.047,.048,.003,skin],
+      [-.019,.044,.046,.001,skin],[-.039,.043,.046,-.003,skin],
+      [-.059,.045,.049,-.008,skin],[-.081,.047,.053,-.012,skin],
+      [-.106,.047,.054,-.014,skin],[-.125,.045,.053,-.014,skin],
+      [-.151,.041,.049,-.013,skin],[-.176,.037,.045,-.012,skin],
+      [-.182,.038,.046,-.012,sock],[-.185,.037,.045,-.011,piping],
+      [-.194,.036,.044,-.01,sock],[-.219,.031,.038,-.008,sock],
+      [-.25,.026,.033,-.006,sock],[-.27,.027,.032,-.004,sock],
+      [-.285,.032,.034,-.001,sock],[-.298,.029,.034,.003,sock],
+      [-.31,.022,.029,.006,sock]
+    ],14);
     attach(i+4);
-    m.ball([0,.028,-.018],[.048,.031,.129],shoe,10);
-    m.ball([0,.053,-.091],[.041,.043,.061],shoe,9);
-    if(!m.low){
-      m.ball([0,.01,-.018],[.047,.012,.128],sole,9);
-      m.ball([0,.05,-.042],[.044,.022,.064],shoe,7);
-      m.ball([0,.044,-.146],[.026,.012,.009],carbon,6);
-      for(let j=0;j<2;j++){
-        const z=-.062+j*.037;
-        stitch([-.037,.056,z],[.037,.056,z],.006,piping);
-        m.ball([d*.036,.056,z],[.01,.009,.01],carbon,6);
+    // Stations run from heel to toe. Keep the cleat flat on the spindle,
+    // lift the toe box and roll the upper around the instep and heel cup.
+    const last=loft([[-.15,.003,.032,.072],[-.147,.026,.018,.086],
+      [-.131,.039,.007,.095],[-.1,.041,.006,.091],[-.071,.041,.009,.093],
+      [-.048,.039,.012,.084],[-.027,.043,.006,.068],[.003,.049,.003,.058],
+      [.037,.05,.003,.054],[.068,.046,.006,.049],[.099,.035,.013,.044],
+      [.114,.019,.018,.039],[.117,.002,.024,.033]],m.low?1:2);
+    const shape=m.low?[[-.92,0],[.92,0],[1,.48],[0,1],[-1,.48]]:
+      [[-.76,0],[.76,0],[.94,.045],[.99,.14],[1,.32],[.91,.58],[.7,.82],
+        [.39,.96],[0,1],[-.39,.96],[-.7,.82],[-.91,.58],[-1,.32],[-.99,.14],[-.94,.045]];
+    const n=shape.length;
+    const surface=(t,j)=>{
+      const [z,w,b,h]=last[t],[x,y]=shape[(j+n)%n];
+      return [x*w,b+(h-b)*y,z];
+    };
+    for(let t=0;t<last.length;t++){
+      const k=m.data.length/12;
+      for(let j=0;j<n;j++){
+        const along=sub(surface(min(t+1,last.length-1),j),surface(max(0,t-1),j));
+        const side=sub(surface(t,j+1),surface(t,j-1));
+        const normal=unit(cross(side,along));
+        m.data.push(...surface(t,j),...normal,...(shape[j][1]<.15?sole:shoe),0,0,0);
+        if(t){
+          const a=k+j,b=k+(j+1)%n;
+          m.index.push(a-n,b-n,b,a-n,b,a);
+        }
       }
+      if(!t||t===last.length-1)for(let j=2;j<n;j++)m.index.push(k,k+j-1,k+j);
+    }
+    if(!m.low){
+      for(const t of [12,15]){
+        for(let j=5;j<11;j++)stitch(surface(t,j),surface(t,j+1),.0025,piping);
+        const p=surface(t,d>0?5:11);
+        m.ball(p,[.009,.008,.01],carbon,8);
+        m.ball(add(p,[d*.006,.004,0]),[.004,.004,.007],piping,7);
+      }
+      stitch([-.021,.052,-.149],[.021,.052,-.149],.004,carbon);
+      stitch([-.014,.061,-.149],[.014,.061,-.149],.003,paint);
     }
     attach(i+5);
   }
+  return m;
 }
 
 
@@ -1315,8 +1901,7 @@ function renderer(canvas,atlasBytes,studio=false){
   const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","shelter","opacity","season","front","detailLevel","origin","jersey","shoe","paint","equipment","weather","roadFilm","downwind","kitIndex","complexion","helmet","roadNormal","basis","bones","cockpit","groom","hairColor","finish","sprocket","freehub","shifting","flutter","spin","steer","actor","castShadow"]
     .map(name=>[name,uniform(name)]));
   const models=[false,true].map(low=>{
-    const frame=new Mesh(true,low),body=new Mesh(true,low);
-    bicycle(frame);athlete(body);
+    const frame=bikeGeometry(low),body=riderGeometry(low);
     return {bike:put(frame),rider:put(body)};
   });
   const palette=[];

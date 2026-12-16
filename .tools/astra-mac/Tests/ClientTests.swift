@@ -16,6 +16,20 @@ import SwiftUI
     var mock: [String:Any] = ["road":samples,"actors":[rider],"light":[0.7,0.9,1.0,1.0,0.91,0.76],"metres":6,"wet":0.32]
     guard let chase = ChasePacket(mock) else { fatalError("Valid ride rejected") }
     precondition(chase.road.count == 268)
+    precondition(chase.bike == .standard)
+    mock["bike"] = [0x52e5df,1,1]
+    guard let lagoon = ChasePacket(mock) else { fatalError("Custom bike rejected") }
+    precondition(lagoon.bike.rgb == 0x52e5df && lagoon.bike.aero && lagoon.bike.rim == 1)
+    precondition(ChasePacket.Bike.lettering(on:lagoon.bike.rgb) == 0xff1385)
+    precondition(ChasePacket.Bike.lettering(on:0xffffff) == 0x091019)
+    precondition(ChasePacket.Bike.lettering(on:0x202534) == 0xf7fcff)
+    let brokenBikes: [[Any]] = [[1,1],[-2,1,1],[0x1000000,1,1],[Double.nan,0,0],
+                                [1,7,0],[0,1,4],[0,1.1,0],[0,true,1],[0,1,"deep"]]
+    for invalid in brokenBikes {
+      mock["bike"] = invalid
+      precondition(ChasePacket(mock) == nil)
+    }
+    mock["bike"] = nil
     precondition(chase.paint.count == 66 && chase.paint[0].style == .solid)
     mock["paint"] = (0..<66).map { $0 % 7 }
     guard let marked = ChasePacket(mock) else { fatalError("Lane packet rejected") }
@@ -146,7 +160,14 @@ import SwiftUI
       // without a Metal device. No real ride or sensor is involved.
       let preview = ChaseScene()
       preview.draw(chase)
+      preview.draw(lagoon)
+      let deep = preview.scene.rootNode.childNode(withName:"Astra deep rim",recursively:true)
+      precondition(deep?.isHidden == false)
+      let shell = preview.scene.rootNode.childNode(withName:"Astra aero shell",recursively:true)
+      precondition(shell?.geometry is SCNShape && shell?.parent?.isHidden == false)
       preview.draw(marked)
+      precondition(deep?.isHidden == true)
+      precondition(shell?.parent?.isHidden == true)
       precondition(preview.eye.simdPosition.z > 3)
       precondition(preview.scene.rootNode.childNodes.count > 30)
       let host = Host()

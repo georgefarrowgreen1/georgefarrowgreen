@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {cyclingRig} from "../../../fitness/alpine-scene.js";
+import {cyclingRig,riderGeometry} from "../../../fitness/alpine-scene.js";
 
 const point=(rig,i,x=0,y=0,z=0)=>[0,1,2].map(d=>{
   const j=16*i+d;
@@ -35,6 +35,17 @@ test("Cleats, articulated ankles and wrists remain attached through the full ped
     }
   }
 });
+test("Shoulders counter-rotate on each pedal stroke without moving either grip",()=>{
+  const twist=rig=>point(rig,8)[2]-point(rig,2)[2];
+  for(const stand of [0,1]){
+    const stroke=(angle,reduced=false)=>cyclingRig({...ride,angle,stand},{},0,{reduced});
+    const first=stroke(0),second=stroke(Math.PI);
+    assert(twist(first)*twist(second)<0);
+    const quiet=[stroke(0,true),stroke(Math.PI,true)];
+    for(const rig of quiet)assert.equal(twist(rig),0);
+    for(const rig of [second,...quiet])for(const hand of [4,10])contact(point(first,hand),point(rig,hand));
+  }
+});
 test("Stature and saddle position change the seated fit while the feet stay on the same pedals",()=>{
   const seated=cyclingRig(ride);
   const tall=cyclingRig(ride,{stature:2,saddle:2});
@@ -67,3 +78,26 @@ test("One-handed signals override drinking, and reduced motion or a sprint keeps
   const sprint=cyclingRig({...ride,stand:1,load:1},{},0,conditions);
   for(const rig of [quiet,sprint])for(const bone of [4,10,14])contact(point(rig,bone),point(still,bone));
 });
+
+for(const low of [false,true]){
+  test("The "+(low?"pack":"close")+" rider has a flat rear bib panel above the saddle",()=>{
+    const {data,index}=riderGeometry(low);
+    assert(data.every(Number.isFinite));
+    assert(data.length/12<65536&&index.every(i=>i>=0&&i<data.length/12));
+    // Sample the rearmost point of each torso ring, in metres. A
+    // straight line from the hip to the jersey should clear all seams.
+    const depth=new Map();
+    for(let i=0;i<data.length;i+=12){
+      const [,y,z,nx,ny,nz,,,,joint]=data.slice(i,i+12);
+      assert(Math.abs(Math.hypot(nx,ny,nz)-1)<.001);
+      if(joint===0&&y>=-.037&&y<=.158)depth.set(y,Math.max(depth.get(y)??0,-z));
+    }
+    const rows=[...depth].sort(([a],[b])=>a-b);
+    assert(rows.length>=5);
+    const [a,start]=rows[0],[b,end]=rows.at(-1);
+    for(const [y,z] of rows){
+      const plane=start+(end-start)*(y-a)/(b-a);
+      assert(Math.abs(z-plane)<.003,"rear panel deviates by more than 3 mm");
+    }
+  });
+}

@@ -1,5 +1,5 @@
 import {dayCycle,lighting as presets} from "../../../fitness/alpine-light.js";
-import {at,travel,roadGap,roadSurface,left,IMPORTED,roads,publicRoads,markings,markingProfile} from "../../../fitness/alpine-course.js";
+import {at,travel,roadGap,roadSurface,left,IMPORTED,roads,publicRoads,markings,markingProfile,outfit} from "../../../fitness/alpine-course.js";
 
 import {roadJunctions} from "../../../fitness/alpine-land.js";
 
@@ -85,7 +85,12 @@ export function metalPacket(st,riders,lighting,now,reduced){
   // Display adjustments are numeric and local. Never forward the profile,
   // power history or identifiers to the Metal renderer.
   const view=[st.chase?.distance||0,st.chase?.height||0,reduced||st.chase?.comfort?0:Math.min(1,(st.speed||0)/22)];
-  return {road,paint,view,actors:[pose(st),...group],wet:st.conditions?.damp??st.conditions?.wet??0,
+  // A separate, bounded local bike keeps the original 13-number poses
+  // compatible with earlier clients. -1 uses the existing palette swatch.
+  const kit=outfit(st.outfit),colour=st.style?.framePaint;
+  const rgb=typeof colour==="string"&&/^#[0-9a-f]{6}$/i.test(colour)?parseInt(colour.slice(1),16):-1;
+  const bike=[rgb,kit[3],kit[5]];
+  return {road,paint,view,bike,actors:[pose(st),...group],wet:st.conditions?.damp??st.conditions?.wet??0,
     light:[...light.horizon,...light.beam],metres:(st.metres||0)%4096,
     snow:!!st.conditions?.snow||st.season==="winter",gravel:roadSurface(st)==="Gravel"};
 }
