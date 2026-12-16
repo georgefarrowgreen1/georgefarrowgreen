@@ -96,14 +96,11 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   let displays = RideDisplays()
   let view = NSView()
   let game = WKWebView()
-  let login = WKWebView()
+  private(set) var login = WKWebView()
   private var owner: String?
 
   override init() {
     super.init()
-    login.navigationDelegate = self
-    login.uiDelegate = self
-    login.allowsBackForwardNavigationGestures = false
     game.navigationDelegate = self
     game.uiDelegate = self
     game.translatesAutoresizingMaskIntoConstraints = false
@@ -178,8 +175,8 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     }
   }
   func webViewWebContentProcessDidTerminate(_ browser: WKWebView) {
-    if browser === login {
-      if showingLogin { cancelSignIn(); status = "Sign-in closed. Try again." }
+    if browser !== game {
+      if browser === login && showingLogin { cancelSignIn(); status = "Sign-in closed. Try again." }
       return
     }
     cancelSignIn()
@@ -273,6 +270,12 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
           status = "InFlite couldn’t verify the session. Sign in again."
         } else {
           status = ""
+          // A fresh document prevents a previous sign-in form or fragment
+          // history from opening again when switching accounts.
+          login = WKWebView()
+          login.navigationDelegate = self
+          login.uiDelegate = self
+          login.allowsBackForwardNavigationGestures = false
           showingLogin = true
           login.load(URLRequest(url: SignInRoute.start(), cachePolicy: .reloadIgnoringLocalCacheData))
         }
@@ -306,7 +309,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     let ticket = attempt
     game.callAsyncJavaScript("await window.astraSignedIn(account); return true",
       arguments: ["account":account], in: nil, in: .page) { [weak self] result in
-        guard let self, self.attempt == ticket else { return }
+        guard let self, self.attempt == ticket, self.owner == id else { return }
         self.busy = false
         guard case .success = result else {
           self.owner = nil
@@ -358,7 +361,8 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   }
   func webView(_ browser: WKWebView, decidePolicyFor response: WKNavigationResponse,
     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-    guard browser === login else { return decisionHandler(.allow) }
+    if browser === game { return decisionHandler(.allow) }
+    guard browser === login else { return decisionHandler(.cancel) }
     guard showingLogin, response.isForMainFrame, let url = response.response.url,
       SignInRoute.classify(url) == .form else { return decisionHandler(.cancel) }
     decisionHandler(.allow)
@@ -409,6 +413,8 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       guard let r = try? await api.perform(p, owner: owner), self.owner == owner,
         ticket == attempt, online else { return reply(nil, "Check the InFlite connection.") }
       if r["status"] as? Int == 401 {
+        attempt = UUID()
+        busy = false
         online = false
         Offline.revoke()
         available = false

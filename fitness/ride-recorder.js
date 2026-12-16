@@ -498,6 +498,7 @@ function routeTrace(s) {
 
 async function startRecorder(opts) {
   const {owner,current,storage,metric}=opts;
+  const product=opts.mac?"Astra":"Fitness";
   // Array keys are distinct from both account snapshots and the activity file LRU.
   const key=["ride-in-progress",owner];
   let restored,storeOK=true;
@@ -566,7 +567,7 @@ async function startRecorder(opts) {
     const snapshot={ride,workout,steps,scale,ftp,wheelMM,name};
     lastBackup=storage.put(key,snapshot).catch(()=>{
       storeOK=false;
-      if (live()) warn("Keep Fitness open. This browser couldn’t save a recovery copy.");
+      if (live()) warn("Keep "+product+" open. Couldn’t save a recovery copy.");
     });
   }
   async function lockScreen() {
@@ -683,13 +684,13 @@ async function startRecorder(opts) {
     if (trainer()?.calibrating)return warn("Finish or cancel calibration before starting.");
     if (loadingWorld || (world && !world.valid())) return;
     if (ride?.world && !world) return warn("Reopen this ride online to resume in 3D, or finish it here.");
-    if (document.hidden && (world || control!=="free")) return warn("Keep Fitness on screen for trainer control.");
+    if (document.hidden && (world || control!=="free")) return warn("Keep "+product+" on screen for trainer control.");
     if (sensors.pending.size) return;
     if (steps.reduce((n,s)=>n+s.secs,0)>86400) return warn("Choose a workout under 24 hours.");
     if (steps.length && control==="erg" && !ftp) return warn("Set your FTP to use workout targets.");
     if (control!=="free" && (!trainer() || !trainer().ranges[control])) return warn("Pair a controllable trainer first.");
     if (elapsed>=86400) return;
-    warn(storeOK?"":"Keep Fitness open. Ride recovery is unavailable.");
+    warn(storeOK?"":"Keep "+product+" open. Ride recovery is unavailable.");
     if (!ride) {
       ride=newRide(indoor,Date.now());
       name=workout===":intervals"?"Intervals":workout?choices.find(w=>w.id===workout)?.name||"Workout":indoor?"Indoor ride":"Outdoor ride";
@@ -959,7 +960,7 @@ async function startRecorder(opts) {
       if (target!=null) settings.append(h("b",{text:"Peak target · "+trainerCommand(control,target,t.ranges[control]).target+(control==="erg"?" W":" level")}));
     }
     if (control!=="free") settings.append(h("small",{text:steps.length?
-      "Starting lets Fitness adjust the trainer for each interval. Pause to change control.":"Trainer control starts with the ride."}));
+      "Starting lets "+product+" adjust the trainer for each interval. Pause to change control.":"Trainer control starts with the ride."}));
     return settings;
   }
   function config() {
@@ -1147,7 +1148,7 @@ async function startRecorder(opts) {
     await lastBackup;
     if (live()) {
       try { await storage.del(key); }
-      catch { opts.toast("Couldn’t remove the recovery copy from this browser."); }
+      catch { opts.toast("Couldn’t remove the recovery copy from this device."); }
     }
   }
   function review() {
@@ -1189,10 +1190,10 @@ async function startRecorder(opts) {
       main.dataset.phase=phase;
       main.scrollTop=0;
     }
-    const title={setup:world?"Astra":"Record ride",paused:"Ride paused",recording:indoor?"Indoor ride":"Outdoor ride",review:"Finish ride",discard:"Discard ride?"}[phase];
+    const title={setup:opts.mac?"Set up your ride":world?"Astra":"Record ride",paused:"Ride paused",recording:indoor?"Indoor ride":"Outdoor ride",review:"Finish ride",discard:"Discard ride?"}[phase];
     const closeButton=button(icon("x",19),close,".rr-close");
     closeButton.setAttribute("aria-label",ride?"Keep for later":"Close");
-    bar.replaceChildren(h("div",{},h("span.rr-eyebrow",{},icon("ride",18),"Fitness"),h("h2",{id:"rr-title",text:title})));
+    bar.replaceChildren(h("div",{},h("span.rr-eyebrow",{},icon("ride",18),product),h("h2",{id:"rr-title",text:title})));
     if (phase!=="recording" && phase!=="discard") bar.append(closeButton);
     if (phase==="setup") setup();
     else if (phase==="review") review();
@@ -1231,7 +1232,7 @@ async function startRecorder(opts) {
       trainer()?.cancelSpin?.();
       if ((world || control!=="free") && phase==="recording") {
         pause();
-        warn("Paused because Fitness left the screen. Check your setup before resuming.");
+        warn("Paused because "+product+" left the screen. Check your setup before resuming.");
       }
       if (!savePending) backup();
     } else { tick();lockScreen(); }
@@ -1247,6 +1248,11 @@ async function startRecorder(opts) {
   if (ride?.world||!ride&&opts.astra){
     await enableWorld();
     if (!live()) {destroy();return;}
+  }
+  if (opts.mac && !world) {
+    opts.toast("Astra couldn’t load the ride engine. Check for ride updates and reopen Astra.");
+    destroy();
+    return null;
   }
   if (ride && (!ride.world || world)) warn("Recovered on this device. Reconnect sensors before resuming.");
   else if (!storeOK) warn("Ride recovery unavailable. Keep Fitness open until saved.");

@@ -1,6 +1,15 @@
 import SwiftUI
 import WebKit
 
+struct RideWindow: NSViewRepresentable {
+  let host: Host
+  func makeNSView(context: Context) -> NSView {
+    DispatchQueue.main.async { host.view.window?.setFrameAutosaveName("AstraRideWindow") }
+    return host.view
+  }
+  func updateNSView(_ view: NSView, context: Context) {}
+}
+
 private struct AccountSheet: NSViewRepresentable {
   let browser: WKWebView
   func makeNSView(context: Context) -> WKWebView { browser }
@@ -53,7 +62,7 @@ private struct Skyline: View {
 struct AstraWindow: View {
   @ObservedObject var host: Host
   private let mint = Color(red:0.57,green:1,blue:0.83)
-  private var devices: some View {
+  private func devices(online: Bool) -> some View {
     VStack(alignment: .leading,spacing: 13) {
       HStack {
         Text("Devices").font(.title2.bold())
@@ -78,7 +87,7 @@ struct AstraWindow: View {
         }.frame(minHeight:36)
         Divider()
       }
-      if host.online {
+      if online {
         Toggle(isOn:$host.companion) {
           Label("Phone Companion",systemImage:"iphone")
             .font(.headline).help("Share live directions and readings with Fitness on your phone.")
@@ -95,15 +104,15 @@ struct AstraWindow: View {
     .overlay(RoundedRectangle(cornerRadius:25).stroke(.white.opacity(0.19)))
     .shadow(color:.black.opacity(0.2),radius:24,y:14)
   }
-  private var welcome: some View {
+  func welcome(rider: String?, online: Bool) -> some View {
     VStack(alignment:.leading,spacing:0) {
       HStack(spacing:12) {
         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:44,height:44)
         Text("ASTRA").font(.system(size:16,weight:.heavy)).tracking(5)
         Spacer()
-        if let name = host.rider {
+        if let name = rider {
           Label(name,systemImage:"person.crop.circle").font(.headline).lineLimit(1)
-          if !host.online { Text("Offline").foregroundStyle(mint) }
+          if !online { Text("Offline").foregroundStyle(mint) }
           Button("Sign out") { host.signOut() }.disabled(!host.ready)
         }
       }
@@ -114,7 +123,7 @@ struct AstraWindow: View {
             .lineLimit(1).minimumScaleFactor(0.62)
           if !host.engineReady {
             ProgressView("Opening ride engine…")
-          } else if host.rider == nil {
+          } else if rider == nil {
             Button("Sign in with InFlite") { host.signIn() }
               .buttonStyle(.borderedProminent).controlSize(.extraLarge).tint(mint).foregroundStyle(.black)
               .keyboardShortcut(.defaultAction).disabled(!host.ready)
@@ -124,18 +133,18 @@ struct AstraWindow: View {
               Button { host.launch() } label: { Label("Ride",systemImage:"bicycle") }
                 .buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black)
                 .keyboardShortcut(.defaultAction)
-              if host.online {
+              if online {
                 Button { host.launch(watch:true) } label: { Label("Astra TV",systemImage:"play.rectangle") }
               } else { Button("Sign in") { host.signIn() } }
             }.controlSize(.extraLarge).disabled(!host.ready)
           }
           if !host.status.isEmpty { Text(host.status).font(.headline).fixedSize(horizontal:false,vertical:true) }
-          if host.rider != nil && !host.pending.isEmpty {
+          if rider != nil && !host.pending.isEmpty {
             Text(host.pending).font(.callout)
             if host.canExport { Button("Export pending FIT") { host.exportPending() } }
           }
         }.frame(maxWidth:.infinity,alignment:.leading)
-        if host.rider != nil { devices }
+        if rider != nil { devices(online:online) }
       }
       Spacer(minLength:12)
       HStack {
@@ -150,7 +159,7 @@ struct AstraWindow: View {
     ZStack {
       RideWindow(host:host).opacity(host.riding ? 1 : 0)
         .allowsHitTesting(host.riding).accessibilityHidden(!host.riding)
-      if !host.riding { welcome }
+      if !host.riding { welcome(rider:host.rider, online:host.online) }
     }.sheet(isPresented:$host.showingLogin) {
       VStack(spacing:0) {
         HStack {

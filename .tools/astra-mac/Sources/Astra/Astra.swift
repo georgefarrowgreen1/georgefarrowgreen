@@ -3,15 +3,6 @@ import Sparkle
 #endif
 import SwiftUI
 
-struct RideWindow: NSViewRepresentable {
-  let host: Host
-  func makeNSView(context: Context) -> NSView {
-    DispatchQueue.main.async { host.view.window?.setFrameAutosaveName("AstraRideWindow") }
-    return host.view
-  }
-  func updateNSView(_ view: NSView, context: Context) {}
-}
-
 @MainActor final class Life: NSObject, NSApplicationDelegate {
   let host = Host()
   #if canImport(Sparkle)

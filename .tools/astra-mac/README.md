@@ -1,4 +1,4 @@
-# Astra for Mac · 6.1.0 beta
+# Astra for Mac · 6.1.1 beta
 
 This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,13 +7,13 @@ This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. Th
 1. Install Xcode 15.3 or newer and select its command-line tools. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-6.1.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
+4. The output is `dist/Astra-6.1.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
 
 ## First ride
 
-Sign in with InFlite in the app. The first-party sign-in window uses the Fitness site and its existing account session. The bundled game uses a separate WebKit view. Its host forwards only the permitted ride operations. To leave sign-in use Shift–Command–W.
+Sign in with InFlite in the app. The SwiftUI home opens a dedicated InFlite sign-in sheet. The app closes it on return and checks the account over HTTPS. The native client handles syncing and Companion. WebKit renders the bundled ride engine separately. To leave sign-in use Shift–Command–W.
 
-Choose **Ride**, set your weight and height, select a course and pair sensors. Choose a smart trainer explicitly to control resistance. ANT+ requires a separate Bluetooth bridge. The macOS window supports full screen. Use **Ride → Move ride to** for an external monitor and **Show live ride data on** for a separate dashboard. The app follows changes to the attached displays and offers interface sizes from 85 to 125 percent. Command–Shift–F toggles full screen. Command–Period pauses and releases the trainer. The display stays awake while telemetry is arriving.
+Pair sensors under **Devices**, switch on **Phone Companion** if needed, then choose **Ride**. Set your weight and height and select a course. Choose a smart trainer explicitly to control resistance. ANT+ requires a separate Bluetooth bridge. The macOS window supports full screen. Use **Ride → Move ride to** for an external monitor and **Show live ride data on** for a separate dashboard. The app follows changes to the attached displays and offers interface sizes from 85 to 125 percent. Command–Shift–F toggles full screen. Command–Period pauses and releases the trainer. The display stays awake while telemetry is arriving.
 
 The ride engine can render at adaptive resolution or target 1080p, 1440p, 4K, 5K, 6K or 8K, subject to the GPU’s buffer limits. Display refresh and GPU load affect the achievable rate. Use Adaptive on integrated Intel graphics.
 
@@ -46,7 +46,7 @@ To prepare a release from the repository, start with a fresh output directory an
 
 ```sh
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
-node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 61002 6.1.1 "Release notes"
+node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 61003 6.1.2 "Release notes"
 ```
 
 Publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.

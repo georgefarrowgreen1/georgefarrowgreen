@@ -17,18 +17,18 @@ export function h(spec, props, ...kids) {
   return el;
 }
 // The same installer, requirements and first-launch guidance in both Fitness settings sheets.
-const macImage = "Astra-6.1.0-universal.dmg";
-const macRelease = "https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v6.1.0-beta.1/";
+const macImage = "Astra-6.1.1-universal.dmg";
+const macRelease = "https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v6.1.1-beta.1/";
 export function astraForMac(companion) {
   return h("div.m-fitness.fx-mac", {},
     h("div.fx-mac-hero", {},
       h("img", {src:new URL("astra.svg", import.meta.url).href, width:76, height:76, alt:""}),
-      h("div", {}, h("strong", {}, "Astra for Mac"),h("span", {}, "6.1.0 · Unsigned beta"))),
+      h("div", {}, h("strong", {}, "Astra for Mac"),h("span", {}, "6.1.1 · Unsigned beta"))),
     h("div.fx-mac-spec", {}, "Intel and Apple silicon · macOS 14 or later"),
     h("a.fx-mac-download", {href:macRelease+macImage, download:macImage, rel:"noreferrer noopener"},
       icon("download",20,2.2), "Download for Mac"),
     companion&&h("button.fx-open-companion",{type:"button",onclick:companion},"Open Companion"),
-    h("p", {}, "Drag Astra to Applications and sign in with InFlite. For future ride updates, use the Astra menu on your Mac."),
+    h("p", {}, "Replace the previous app in Applications, sign in with InFlite and pair sensors in Devices. Ride updates are in the Astra menu."),
     h("p", {}, "Apple hasn’t verified this beta. If macOS blocks it, review the warning in System Settings → Privacy & Security."));
 }
 

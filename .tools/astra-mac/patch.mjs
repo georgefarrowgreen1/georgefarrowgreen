@@ -9,7 +9,7 @@ import {pathToFileURL} from "node:url";
 const files=["alpine.css","astra.js","astra.svg","index.html","interface.css","mac.css","styles.css"];
 const signingPath=process.env.ASTRA_PATCH_KEY||join(homedir(),".config/astra/world-signing.pem");
 const rawPublic=key=>createPublicKey(key).export({type:"spki",format:"der"}).subarray(-32).toString("base64");
-export async function pack(input,out,build,version,notes,key,host=61001){
+export async function pack(input,out,build,version,notes,key,host=61002){
   if(!Number.isSafeInteger(build)||build<host||!/^\d+\.\d+\.\d+$/.test(version)||!notes||notes.length>300)
     throw Error("Choose a numeric build, a version and a release note up to 300 characters.");
   const manifest={product:"ai.inflite.astra.world",bridge:1,minimumHost:host,build,version,notes,files:{}};

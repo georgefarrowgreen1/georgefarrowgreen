@@ -30,6 +30,24 @@ jobs:
           cd .tools/astra-mac
           xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/World.swift Tests/WorldTests.swift -o "$RUNNER_TEMP/test-world"
           "$RUNNER_TEMP/test-world"
+      - name: Validate native client and render the SwiftUI home
+        if: matrix.os == 'macos-15'
+        run: |
+          set -euo pipefail
+          cd .tools/astra-mac
+          mkdir -p "$RUNNER_TEMP/Client.app/Contents/MacOS" "$RUNNER_TEMP/Client.app/Contents/Resources"
+          cp Info.plist "$RUNNER_TEMP/Client.app/Contents/"
+          cp Astra.icns "$RUNNER_TEMP/Client.app/Contents/Resources/"
+          node bundle.mjs "$RUNNER_TEMP/Client.app/Contents/Resources/World"
+          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Devices,Displays,Home,Host,InFlite,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
+          codesign --force --sign - "$RUNNER_TEMP/Client.app"
+          "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra" "$RUNNER_TEMP/Astra-home.png"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.os == 'macos-15'
+        with:
+          name: Astra-home
+          path: ${{ runner.temp }}/Astra-home.png
+          if-no-files-found: error
       - name: Build Universal 2 disk image without a Developer ID
         run: .tools/astra-mac/build.sh
       - name: Verify installed app and bundled ride engine
