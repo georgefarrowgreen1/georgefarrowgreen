@@ -65,7 +65,11 @@ async function open(id,hub,width,theme,astra=false,acts=[]){
     try{
       assert.equal(r.request().headers()["x-inflite-route-owner"],id);
       const payload=r.request().postDataJSON();
-      for(const key of Object.keys(payload))assert(["op","paths","s","edge","dir","speed","session","pick","course","kit","lane","standing","broadcast","scene","room","progress","gesture","style","sensor","meet"].includes(key));
+      for(const key of Object.keys(payload))assert(["op","paths","s","edge","dir","speed","session","pick","course","kit","lane","standing","broadcast","scene","room","progress","gesture","style","sensor","meet","sampleMs"].includes(key));
+      if(payload.sampleMs!=null){
+        assert(["join","move"].includes(payload.op));
+        assert(Number.isInteger(payload.sampleMs)&&payload.sampleMs>=0&&payload.sampleMs<=750);
+      }
       if(payload.meet!=null)assert(Number.isInteger(payload.meet));
       if(payload.standing!=null)assert.equal(typeof payload.standing,"boolean");
       await r.fulfill({json:await rideWorld(env,id,payload)});
@@ -943,10 +947,11 @@ try{
     // real presence store so eligibility, prediction and expiry still run.
     let session,meet;
     await a.p.route("**/api/fitness/ride-world",async r=>{
-      const {op,edge,dir,s,speed,pick}=r.request().postDataJSON();
+      const {op,edge,dir,s,speed,pick,sampleMs}=r.request().postDataJSON();
       if(op==="join"||op==="move"){
+        assert.ok(Number.isInteger(sampleMs),"include the age of this physics tick");
         const friend=await rideWorld(env,maya,{op:session?"move":"join",session,edge,dir,s:s+dir*10,
-          speed:Math.max(2,speed),pick,lane:.4,meet});
+          speed:Math.max(2,speed),pick,lane:.4,meet,sampleMs});
         session=friend.session;
       }
       await r.fallback();
