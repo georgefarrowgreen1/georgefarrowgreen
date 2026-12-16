@@ -588,7 +588,9 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=0,ste
   const check=idle*eventPhase(clock,15,.7,.69);
   const dip=collect*(1-drink);
   const pulse=reduced?0:sin(pose.breath??time*2.9+kit)*(.003+.007*load);
-  const sway=sin(angle)*drive*(.009-.063*stand)*(1+.24*fatigue);
+  // Keep the upper body quiet over the contact line. The frame rocks
+  // under a standing rider, so the pelvis moves slightly against it.
+  const sway=reduced?0:sin(angle)*drive*(.001-.023*stand)*(1+.08*fatigue);
   const lift=cos(angle*2)*drive*(.003+.007*stand)+stand*.083;
   const pelvis=[sway,1.016+seat+lift,-.164+.145*stand];
   const tt=frame===3?(1-stand):0;
@@ -597,8 +599,8 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=0,ste
   const lean=mix(pitch,1.31,dip);
   // The shoulders counter the loaded hip. Rotate the entire rib cage
   // and solve both arms again so the rider never loses the grips.
-  const roll=reduced?0:drive*sin(angle)*(.011+.032*stand+.007*load);
-  const yaw=reduced?0:drive*cos(angle)*(.023+.067*stand);
+  const roll=reduced?0:drive*sin(angle)*(.002+.005*stand+.002*load);
+  const yaw=reduced?0:drive*cos(angle)*(.006+.009*stand);
   const sideways=[cos(yaw),0,-sin(yaw)],ahead=[sin(yaw),0,cos(yaw)];
   const sy=add(mul(UP,cos(lean)),mul(ahead,sin(lean)));
   const sz=add(mul(UP,-sin(lean)),mul(ahead,cos(lean)));
@@ -1727,9 +1729,9 @@ const riderLine=r=>r.pose?.line??r.lane??1.41;
 
 // Turn within the road plane before leaning, so both wheels stay on the
 // gradient. The shadow pass uses exactly the same frame as the lit rider.
-export function bikeFrame({fx,fz,grade,bend},pose,speed){
+export function bikeFrame({fx,fz,grade,bend},pose,speed,reduced=false){
   const {angle,stand,rpm,yaw=0,bank=0,curvature=0}=pose;
-  const rock=(.012+.067*stand)*sin(angle)*smooth(rpm/40);
+  const rock=reduced?0:(.003+.033*stand)*sin(angle)*smooth(rpm/40);
   const tilt=clamp((pose.lean??Math.atan(bend*speed*speed/9.81))+bank,-.51,.51)+rock;
   const forward=unit([fx,grade,fz]),side=unit([-fz,0,fx]),normal=cross(side,forward);
   const along=yaw?add(mul(forward,cos(yaw)),mul(side,sin(yaw))):forward;
@@ -1923,7 +1925,7 @@ function renderer(canvas,atlasBytes,studio=false){
     const {r,p,lane,kit,tuck,depth,fine}=person;
     const {bike,rider}=models[Number(detail===0||depth>0&&!fine)];
     const {angle,stand,spin}=r.pose;
-    const {basis,normal,steer}=bikeFrame(p,r.pose,r.speed);
+    const {basis,normal,steer}=bikeFrame(p,r.pose,r.speed,reduced);
     const foot=pointAt(p,roadLift(r.edge)+.006,lane);
     if(!studio)fitJunction(foot);
     const wheel=spin;

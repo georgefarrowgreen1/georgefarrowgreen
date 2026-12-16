@@ -556,7 +556,7 @@ private final class CyclistRig {
                 crank:crank,sleeve:sleeve,upper:upper,lower:lower)
   }
 
-  func update(_ v: [Float], bike: ChasePacket.Bike) {
+  func update(_ v: [Float], bike: ChasePacket.Bike, motion: Float) {
     root.simdPosition = V3(v[0],v[1]+0.02,v[2])
     let heading = simd_quatf(angle:v[3],axis:up)
     root.simdOrientation = heading * simd_quatf(angle:atan(v[4]),axis:across) *
@@ -581,7 +581,10 @@ private final class CyclistRig {
     let angle = v[5], stand = min(1,max(0,v[7])), tuck = min(1,max(0,v[8]))
     ring.simdOrientation = simd_quatf(angle:-angle,axis:across)
     let bob = (0.003+0.007*stand)*cos(2*angle)
-    let hips = V3((0.009-0.055*stand)*sin(angle),1.016+0.084*stand+bob,0.115-0.119*stand)
+    // The native frame follows the road directly. Keep only the net
+    // weight shift, fading it out at rest and in Comfort mode.
+    let sway = (0.004+0.013*stand)*sin(angle)*min(1,motion*6)
+    let hips = V3(sway,1.016+0.084*stand+bob,0.115-0.119*stand)
     let pitch: Float = 0.91+0.17*tuck*(1-stand)+0.07*stand+0.008*sin(2*angle)
     body.simdPosition = hips
     body.simdOrientation = simd_quatf(angle:-pitch,axis:across)
@@ -829,7 +832,7 @@ private final class CyclistRig {
     }
     for (i,rider) in riders.enumerated() {
       rider.root.isHidden = i >= packet.actors.count
-      if !rider.root.isHidden { rider.update(packet.actors[i],bike:i == 0 ? packet.bike : .standard) }
+      if !rider.root.isHidden { rider.update(packet.actors[i],bike:i == 0 ? packet.bike : .standard,motion:packet.view[2]) }
     }
     let me = packet.actors[0]
     let grade = max(-0.35,min(0.35,me[4]))

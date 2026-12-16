@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {cyclingRig,riderGeometry} from "../../../fitness/alpine-scene.js";
+import {bikeFrame,cyclingRig,riderGeometry} from "../../../fitness/alpine-scene.js";
 
 const point=(rig,i,x=0,y=0,z=0)=>[0,1,2].map(d=>{
   const j=16*i+d;
@@ -45,6 +45,28 @@ test("Shoulders counter-rotate on each pedal stroke without moving either grip",
     for(const rig of quiet)assert.equal(twist(rig),0);
     for(const rig of [second,...quiet])for(const hand of [4,10])contact(point(first,hand),point(rig,hand));
   }
+});
+test("Shoulder sway stays small in world space and reduced motion preserves cornering",()=>{
+  const road={fx:0,fz:-1,grade:0,bend:0},speed=9;
+  function travel(stand,reduced=false,rpm=90){
+    const centres=[];
+    for(let k=0;k<72;k++){
+      const pose={angle:k*Math.PI/36,stand,rpm,load:stand?1:225/530};
+      const rig=cyclingRig(pose,{},1,{speed,reduced});
+      const {basis}=bikeFrame(road,pose,speed,reduced);
+      const lateral=i=>point(rig,i).reduce((x,v,d)=>x+v*basis[3*d],0);
+      centres.push((lateral(2)+lateral(8))/2);
+    }
+    return Math.max(...centres)-Math.min(...centres);
+  }
+  const seated=travel(0),standing=travel(1);
+  assert(seated<.02,"Seated shoulder travel in metres: "+seated);
+  assert(standing<.075&&standing>seated*1.5,"Standing shoulder travel in metres: "+standing);
+  for(const stand of [0,1]){
+    assert.equal(travel(stand,true),0);
+    assert.equal(travel(stand,false,0),0);
+  }
+  assert(bikeFrame({...road,bend:.02},ride,speed,true).basis[3]>.1);
 });
 test("Stature and saddle position change the seated fit while the feet stay on the same pedals",()=>{
   const seated=cyclingRig(ride);
