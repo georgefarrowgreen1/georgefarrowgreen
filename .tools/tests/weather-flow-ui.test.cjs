@@ -8,7 +8,7 @@ before(async()=>{
 });
 after(async()=>browser?.close());
 const places=[{name:'London',region:'England',lat:51.5072,lon:-.1276},{name:'Leeds',region:'England',lat:53.8,lon:-1.55}];
-async function open(hosted,width,standaloneOrigin='https://weather.inflite.ai'){
+async function open(hosted,width,standaloneOrigin='https://weather.inflite.ai',unified=false){
  const ctx=await browser.newContext({viewport:{width,height:900},colorScheme:width===320?'light':'dark',isMobile:width<=430,hasTouch:width<=430,serviceWorkers:'block',locale:'en-GB'}),now=Date.now();
  await ctx.addInitScript(places=>{localStorage.setItem('wx:places',JSON.stringify(places));localStorage.setItem('wx:cur','0');localStorage.setItem('wx:settings',JSON.stringify({glass:'clear',temp:'c'}));Object.defineProperty(navigator,'connection',{configurable:true,value:{saveData:true}});},places);
  // No request can escape the fixture, including a newly introduced provider.
@@ -48,7 +48,7 @@ async function open(hosted,width,standaloneOrigin='https://weather.inflite.ai'){
  });
  const page=await ctx.newPage(),errors=[];page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));
  await page.clock.setFixedTime(new Date(now)); // Date is fixed; timers, rAF and animations continue normally.
- if(hosted){await page.goto(KIT+'/?module=/weather/roof/weather.js');await page.waitForFunction(()=>window.kit?.ready);await page.evaluate(()=>kit.F.nav.go('/weather/'));}
+ if(hosted){await page.goto(KIT+'/?module=/weather/roof/weather.js'+(unified?'&settings':''));await page.waitForFunction(()=>window.kit?.ready);await page.evaluate(()=>kit.F.nav.go('/weather/'));}
  else await page.goto(origin+'/?lat=51.5072&lon=-.1276&name=London');
  try{await page.locator(hosted?'[data-card=hourly] .chart svg':'#hourly-chart svg').first().waitFor();}
  catch(e){console.log('Weather fixture failed to mount',JSON.stringify({hosted,width,errors,text:(await page.locator('body').innerText()).slice(0,1400)}));if(OUT)await page.screenshot({path:`${OUT}/mount-failure-${hosted?'hosted':'native'}-${width}.png`});await ctx.close();throw e;}
@@ -58,12 +58,37 @@ async function open(hosted,width,standaloneOrigin='https://weather.inflite.ai'){
  await page.waitForFunction(async hosted=>{const {S}=await import(hosted?'/weather/roof/core.js':'/app.js');return!S.loading&&!!S.wx?.models&&!!S.wx?.ensemble&&!!S.wx?.air&&!!S.wx?.climate;},hosted);
  return{ctx,page,errors};
 }
+test('Weather details paint charts in the mounted sheet on first open and after dismissal',async()=>{
+ const {ctx,page,errors}=await open(true,390);
+ try{
+  await page.locator('[data-card=right-now] summary').click();
+  for(const kind of ['wind','humidity','rain']){
+   await page.locator('[data-detail="'+kind+'"]').click();
+   const sheet=page.locator('.wx-detail');
+   const svg=sheet.locator('.chart svg').first();
+   await svg.waitFor();
+   assert.ok((await svg.boundingBox()).width>100);
+   await page.keyboard.press('Escape');
+   await sheet.waitFor({state:'detached'});
+  }
+  assert.deepEqual(errors,[]);
+ }finally{await ctx.close();}
+});
 test('Weather settings opens the Weather section in unified Settings',async()=>{
+ const {ctx,page}=await open(true,390,undefined,true);
+ try{
+  await page.locator('#hd [data-act=settings]').click();
+  await page.waitForFunction(()=>kit.state.settingsApp==='weather');
+  assert.equal(await page.locator('#hd').isVisible(),true);
+ }finally{await ctx.close();}
+});
+test('Standalone Weather keeps the forecast in place when opening Settings',async()=>{
  const {ctx,page}=await open(false,390);
  try{
-  await page.route('https://inflite.ai/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>InFlite</title>'}));
+  const original=page.url();
   await page.locator('#settings-btn').click();
-  await page.waitForURL('https://inflite.ai/#settings=weather');
+  await page.locator('#settings[open]').waitFor();
+  assert.equal(page.url(),original);
  }finally{await ctx.close();}
 });
 for(const hosted of [false,true])for(const width of [320,390,1440])test(`Weather flow continuity ${hosted?'hosted':'native'} ${width}px`,async()=>{
