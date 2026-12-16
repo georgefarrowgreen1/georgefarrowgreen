@@ -134,6 +134,10 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   }
   func updates(restore: Bool = false) {
     guard ready, !riding else { return }
+    if restore && !world.canRestore {
+      status = "You’re already using the bundled ride engine."
+      return
+    }
     checking = true
     Task { @MainActor in
       defer { checking = false }
@@ -202,7 +206,9 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       "return window[fn]?.(value)", arguments: ["fn": fn, "value": value], in: nil, in: .page,
       completionHandler: nil)
   }
+  private var launchID = UUID()
   private func resetRide() {
+    launchID = UUID()
     displays.stop()
     devices.stop()
     paired = [:]
@@ -237,9 +243,11 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       "sensors":links, "autoSync":autoSync]
     status = ""
     busy = true
+    let id = UUID()
+    launchID = id
     game.callAsyncJavaScript("return await window.astraLaunch(options)", arguments: ["options":options],
       in: nil, in: .page) { [weak self] result in
-        guard let self else { return }
+        guard let self, self.launchID == id, self.owner != nil else { return }
         self.busy = false
         guard case .success(let active) = result, active as? Bool == true else {
           self.resetRide()
@@ -301,6 +309,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     if owner != id {
       resetRide()
       companion = false
+      autoSync = true
       pending = ""
       canExport = false
     }
@@ -414,13 +423,21 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
         ticket == attempt, online else { return reply(nil, "Check the InFlite connection.") }
       if r["status"] as? Int == 401 {
         attempt = UUID()
-        busy = false
+        busy = true
         online = false
         Offline.revoke()
         available = false
         devices.stop()
-        _ = try? await game.callAsyncJavaScript("await window.astraSleep?.()", arguments: [:], in: nil, in: .page)
+        // Complete the last recovery write before allowing a rider switch.
+        // Use the async overload, not the fire-and-forget callback overload.
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+          game.callAsyncJavaScript("await window.astraSleep?.(); return true", arguments: [:], in: nil, in: .page) { _ in
+            done.resume()
+          }
+        }
         if self.owner == owner && !online {
+          busy = false
+          canExport = false
           resetRide()
           self.owner = nil
           rider = nil
@@ -455,6 +472,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       updates()
       return reply(true, nil)
     case "home":
+      busy = false
       resetRide()
       return reply(true, nil)
     case "status":
@@ -509,12 +527,16 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
         try FileManager.default.createDirectory(
           at: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let file = base.appendingPathComponent(key + ".json")
+        if (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+          return reply(nil, "Check the Astra data folder.")
+        }
         if action == "get" {
           return reply(
             FileManager.default.fileExists(atPath: file.path)
               ? try String(contentsOf: file, encoding: .utf8) : "null", nil)
         }
-        if action == "put", let value = q["value"] as? String {
+        if action == "put" {
+          guard let value = q["value"] as? String else { return reply(nil, "Invalid ride data.") }
           try value.write(to: file, atomically: true, encoding: .utf8)
         }
         if action == "del", FileManager.default.fileExists(atPath: file.path) {

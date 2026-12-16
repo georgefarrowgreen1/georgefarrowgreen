@@ -18,6 +18,14 @@ import SwiftUI
       "https://other.inflite.ai/auth/", "https://inflite.ai.example/auth/", "file:///auth/"] {
       precondition(SignInRoute.classify(URL(string:link)!) == .blocked, link)
     }
+    let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie":
+      "__Secure-account=fixture; Domain=inflite.ai; Path=/; HttpOnly; Secure; SameSite=Lax"], for:entry)
+    precondition(cookies.count == 1 && InFlite.allowed(cookies[0]))
+    for invalid in ["__Secure-account=fixture; Path=/; Secure", "other=fixture; Path=/; HttpOnly; Secure",
+      "__Secure-account=fixture; Path=/auth; HttpOnly; Secure"] {
+      let rejected = HTTPCookie.cookies(withResponseHeaderFields:["Set-Cookie":invalid],for:entry)
+      precondition(!rejected.contains(where:InFlite.allowed))
+    }
     let owner = "fixture", json = "{\"op\":\"companion\",\"action\":\"read\"}"
     let r = try InFlite.request(path:"/api/fitness/astra",method:"POST",owner:owner,body:json)
     precondition(r.url?.absoluteString == "https://fitness.inflite.ai/api/fitness/astra")
@@ -34,6 +42,11 @@ import SwiftUI
       body:["file":fit.base64EncodedString(),"meta":"{\"id\":\"a\"}"])
     precondition(form.httpBody?.range(of:fit) != nil)
     precondition(form.value(forHTTPHeaderField:"Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
+    do {
+      _ = try InFlite.request(path:"/api/fitness/acts",method:"POST",owner:owner,
+        body:["file":fit.base64EncodedString(),"meta":String(repeating:"x",count:16385)])
+      fatalError("Oversized metadata allowed")
+    } catch InFlite.Failure.invalid {}
     let stripped = try InFlite.rider(["id":owner,"signedIn":true,"name":"Alex","email":"private",
       "data":["profile":["ftp":250],"hidden":"private"],
       "acts":[["id":"a","sport":"ride","description":"private"],["sport":"run"],["sport":"ride","indoor":true]]])
@@ -54,9 +67,19 @@ import SwiftUI
       precondition(host.engineReady)
       let frame = AstraWindow(host: host).welcome(rider:"Alex Morgan", online:true)
         .frame(width:1180,height:720).environment(\.colorScheme,.dark)
-      let bitmap = ImageRenderer(content:frame)
-      guard let image = bitmap.cgImage,
-        let png = NSBitmapImageRep(cgImage:image).representation(using:.png, properties:[:])
+      // Native buttons and switches require AppKit to draw them.
+      let window = NSWindow(contentRect:NSRect(x:0,y:0,width:1180,height:720),
+        styleMask:[.borderless],backing:.buffered,defer:false)
+      let view = NSHostingView(rootView:frame)
+      window.contentView = view
+      window.orderFrontRegardless()
+      try await Task.sleep(nanoseconds: 400_000_000)
+      view.layoutSubtreeIfNeeded()
+      view.displayIfNeeded()
+      guard let bitmap = view.bitmapImageRepForCachingDisplay(in:view.bounds) else { fatalError("No bitmap") }
+      view.cacheDisplay(in:view.bounds,to:bitmap)
+      window.orderOut(nil)
+      guard let png = bitmap.representation(using:.png, properties:[:])
       else { fatalError("No SwiftUI preview") }
       try png.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
     }

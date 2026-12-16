@@ -95,7 +95,14 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       request = (service, reply)
       offered.removeAll()
       signal = signal.filter { selected[$0.key.uuidString] != nil }
-      if radio.state != .unknown { centralManagerDidUpdateState(radio) }
+      // Core Bluetooth can remain unknown during permission changes. Do not
+      // leave every control on the home screen disabled indefinitely.
+      if radio.state == .unknown {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in
+          self?.finish(nil, "Bluetooth is not ready. Check Bluetooth access in System Settings and try again.")
+        }
+      } else { centralManagerDidUpdateState(radio) }
       return
     }
     guard let id = q["id"] as? String, let p = selected[id], !releasing.contains(p.identifier) else {
@@ -137,6 +144,17 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     if auxiliary.contains(code) && (metadata[u] == nil || op != "read") {
       return reply(nil, "Unsupported sensor data.")
     }
+    switch op {
+    case "read" where !c.properties.contains(.read):
+      return reply(nil, "This sensor does not support reading that value.")
+    case "write" where !c.properties.contains(.write):
+      return reply(nil, "This sensor does not support this command.")
+    case "notify", "unsubscribe":
+      guard c.properties.contains(.notify) || c.properties.contains(.indicate)
+      else { return reply(nil, "Live readings unavailable.") }
+    case "read", "write": break
+    default: return reply(nil, "Unsupported sensor request.")
+    }
     let k = key(p, c, op == "unsubscribe" ? "notify" : op)
     guard pending[k] == nil else { return reply(nil, "Device busy.") }
     let token = UUID()
@@ -148,7 +166,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
       guard let self, self.generation[k] == token else { return }
       self.pending.removeValue(forKey: k)?(nil, "The device took too long to reply.")
-      self.radio.cancelPeripheralConnection(p)
+      self.release(p)
     }
     switch op {
     case "read": p.readValue(for: c)
@@ -178,7 +196,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       }
       return
     }
-    guard let current = request else { return }
+    guard let current = request, connecting == nil else { return }
     if let id = remembered {
       guard let p = radio.retrievePeripherals(withIdentifiers: [id]).first else {
         return finish(nil, "Pair the sensor again.")
@@ -196,6 +214,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     _ central: CBCentralManager, didDiscover p: CBPeripheral, advertisementData: [String: Any],
     rssi: NSNumber
   ) {
+    guard request != nil, remembered == nil, connecting == nil, central.isScanning else { return }
     if selected[p.identifier.uuidString] == nil {
       offered[p.identifier] = p
       if rssi.intValue < 0 { signal[p.identifier] = rssi.intValue }
@@ -256,7 +275,10 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     cb?(identity(p), nil)
   }
   func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
-    guard connecting === p, request != nil else { return radio.cancelPeripheralConnection(p) }
+    guard connecting === p, request != nil else {
+      if selected[p.identifier.uuidString] !== p { radio.cancelPeripheralConnection(p) }
+      return
+    }
     p.discoverServices((supported + auxiliary).map { number($0) })
   }
   func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?)
@@ -281,7 +303,13 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       }
       return
     }
-    if error != nil {
+    let measurements = [0x180D:0x2A37, 0x1818:0x2A63, 0x1816:0x2A5B, 0x1826:0x2AD2]
+    let required = measurements[Int(s.uuid.uuidString,radix:16) ?? -1]
+    if error != nil || required.map({ code in
+      s.characteristics?.contains(where: {
+        $0.uuid == number(code) && ($0.properties.contains(.notify) || $0.properties.contains(.indicate))
+      }) != true
+    }) == true {
       radio.cancelPeripheralConnection(p)
       return finish(nil, "Sensor data unavailable.")
     }

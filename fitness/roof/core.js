@@ -333,7 +333,7 @@ export async function load(a, kept = true) {
   const t = mark(), key = fileKey(a);
   const here = await idb.get(key).catch(() => null);
   if (!still(t)) throw Object.assign(new Error("The signed-in account changed."), { name: "AbortError" });
-  const bytes = here || await A.fileOf(a.id);
+  const bytes = here || await A.fileOf(a.id,t.me);
   if (!still(t)) throw Object.assign(new Error("The signed-in account changed."), { name: "AbortError" });
   if (kept) I.keepFile(key, here ? null : bytes);
   const r = await readOff(a.file || `activity.${a.type}`, bytes);

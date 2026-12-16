@@ -359,7 +359,9 @@ const ROUTES = {
     return json(r);
   },
   "GET acts/:id": async ({ request, env, id }) => {
-    const u = await signedIn(request, env), f = await activityFile(env, u.id, id);
+    const u = await signedIn(request, env);
+    routeOwner(request, u);
+    const f = await activityFile(env, u.id, id);
     // (not kept by the browser: a shared computer's next account mustn't find it there; the app keeps its own copy,
     // cleared as you sign out)
     return new Response(f.body, { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "private, no-store",

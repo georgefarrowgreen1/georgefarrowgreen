@@ -857,7 +857,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         if(wasLive){
           view?.destroy();view=null;motion.clear();wasLive=false;
           const fresh=video.cloneNode(false);video.replaceWith(fresh);rain.destroy();
-          video=fresh;video.hidden=true;rain=weatherLayer(video);
+          video=fresh;delete video.dataset.ready;delete zoom.dataset.ready;video.hidden=true;rain=weatherLayer(video);
         }
         empty.hidden=false;zoom.hidden=tools.hidden=true;rain.draw(now,{},true);
         caption.textContent=info.textContent="";
@@ -876,7 +876,13 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           if(now-lastUi>240||!zoom.dataset.ready){Object.assign(mapState,focus);mapView();zoom.dataset.ready="true";}
         }else{
           try{
-            if(!view)view=createScene(video,quality==="ultra"?ultraTexture:null);
+            if(!view)view=createScene(video,quality==="ultra"?ultraTexture:null,fresh=>{
+              rain.destroy();video=fresh;rain=weatherLayer(video);
+            });
+            if(motion.size>riders.length){
+              const present=new Set(riders.map(r=>r.id));
+              for(const id of motion.keys())if(!present.has(id))motion.delete(id);
+            }
             if(!writer&&record.textContent==="Export clip")record.disabled=false;
             for(const r of riders){
               if(!motion.has(r.id))motion.set(r.id,{angle:0,rpm:0,spin:0,tuck:0,stand:0});
@@ -994,8 +1000,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   function mount(host,{pause,lap,adjust,release,hasPlan,control}){
     stopDraw(); cancelAnimationFrame(frame);
     scene?.destroy();scene=null;
-    const canvas=h("canvas.al-road",{"aria-label":"Third-person ride through Astra"});
-    const panel=h("div.al-hud"),rain=weatherLayer(canvas);
+    let canvas=h("canvas.al-road",{"aria-label":"Third-person ride through Astra"});
+    const panel=h("div.al-hud");
+    let rain=weatherLayer(canvas);
     const map=h("canvas",{width:382,height:254,role:"img","aria-label":"Your position"});
     const art=h("canvas.al-profile",{width:660,height:82,role:"img","aria-label":"Elevation over the next kilometre"});
     const gradient=h("b.al-grade");
@@ -1214,7 +1221,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             const title=you?"Your speed":gap==null?road+" · "+offset+" away":
               gap===0?"Alongside":offset+(gap>0?" ahead":" behind");
             return h(you?"div.al-self":"div",{title},dot,h("span",{},who),
-              h("b",{"aria-label":title},direction,offset),h("small",{},display(speed*3600/scale,1)+" "+unit+"/h"));
+              h("b",you?{"aria-hidden":"true"}:{role:"img","aria-label":title},direction,offset),h("small",{},display(speed*3600/scale,1)+" "+unit+"/h"));
           }));
       }
 
@@ -1245,7 +1252,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(!active||!current()||tag!==instance)return;
       // Present on every animation callback, including 90, 120 and 144 Hz.
       const elapsed=last?now-last:0;
-      if(!present(now)){frame=requestAnimationFrame(animate);return;}
+      if(!present(now)||scene?.waiting){frame=requestAnimationFrame(animate);return;}
       last=now;
       // A short interval after a dropped frame is not a new refresh rate.
       if(elapsed>=3 && elapsed<40){
@@ -1261,12 +1268,15 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(!riding())rain.draw(now,{},true);
       if(riding()){
         try{
-          if(!scene)scene=createScene(canvas,quality==="ultra"?ultraTexture:null);
+          if(!scene)scene=createScene(canvas,quality==="ultra"?ultraTexture:null,fresh=>{
+            rain.destroy();canvas=fresh;rain=weatherLayer(canvas);
+          });
           const held=clamp((now-clock)/1000,0,.6);
           const {attempt,...st}=state;
-          advance(st,held,input,rider,manual?watts:0,state.conditions,nearby(now).filter(r=>!r.ghost));
+          const fieldNow=nearby(now);
+          advance(st,held,input,rider,manual?watts:0,state.conditions,fieldNow.filter(r=>!r.ghost));
           cyclist(st,"self",dt,input.cad,(manual?watts:input.pwr??input.spd??0)>0);
-          const predicted=nearby(now).map(r=>mode==="friends"?r:travel({...r},r.speed*held));
+          const predicted=mode==="friends"?fieldNow:fieldNow.map(r=>travel({...r},r.speed*held));
           const people=follow(predicted,now,st).map(other=>{
             const cad=mode==="pace" && other.speed>.25 && at(other).grade>-.045 ?
               clamp(40+other.speed*4.8+other.kit%4*3,49,105):null;

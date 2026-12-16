@@ -84,8 +84,9 @@ final class InFlite {
     r.setValue(origin, forHTTPHeaderField: "Origin")
     if let owner { r.setValue(owner, forHTTPHeaderField: "X-Inflite-Route-Owner") }
     if path == "/api/fitness/acts" {
-      guard let form = body as? [String: String], let encoded = form["file"],
-        let file = Data(base64Encoded: encoded), !file.isEmpty, let meta = form["meta"]
+      guard let form = body as? [String: String], let encoded = form["file"], encoded.utf8.count <= (25 * 1024 * 1024 + 2) / 3 * 4,
+        let file = Data(base64Encoded: encoded), !file.isEmpty, file.count <= 25 * 1024 * 1024,
+        let meta = form["meta"], meta.utf16.count <= 16 * 1024
       else { throw Failure.invalid }
       let boundary = "Astra-" + UUID().uuidString
       r.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
@@ -95,13 +96,13 @@ final class InFlite {
       data.append(Data("\r\n--\(boundary)--\r\n".utf8))
       r.httpBody = data
     } else if method == "POST" {
-      guard let json = body as? String else { throw Failure.invalid }
+      guard let json = body as? String, json.utf8.count <= 1024 * 1024 else { throw Failure.invalid }
       r.setValue("application/json", forHTTPHeaderField: "Content-Type")
       r.httpBody = Data(json.utf8)
     }
     return r
   }
-  private static func allowed(_ c: HTTPCookie) -> Bool {
+  static func allowed(_ c: HTTPCookie) -> Bool {
     c.isSecure && c.isHTTPOnly && c.path == "/" && [".inflite.ai","inflite.ai"].contains(c.domain)
       && ["__Secure-account","ifl_rw"].contains(c.name)
       && (c.expiresDate ?? .distantFuture) > Date()
@@ -123,6 +124,7 @@ final class InFlite {
         await jar.setCookie(cookie)
       }
     }
+    guard ticket == epoch else { throw Failure.invalid }
     return (http.statusCode, bytes)
   }
   func account() async throws -> [String: Any] {

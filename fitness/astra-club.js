@@ -266,7 +266,7 @@ export function openCompanion(owner,current,metric=true){
   const api=astraAPI(owner),unit=metric?"km":"mi",metre=metric?1000:1609.344;
   const distance=m=>m>metre*.3?(m/metre).toFixed(1)+" "+unit:Math.round(m*(metric?1:1.09361))+(metric?" m":" yd");
   let data,id,stopped=false,zoom=0,timer,expiry,last=0,signature="",pending=false,reading=false,waitingFor=0,wake;
-  const status=h("span",{},"Connecting"),close=key("Close",()=>dialog.close());
+  const status=h("span",{role:"status"},"Connecting"),close=key("Close",()=>dialog.close());
   const road=h("strong"),instruction=h("span"),turns=h("div.ac-turns"),climb=h("span");
   const chart=h("canvas",{width:680,height:92,"aria-label":"Elevation ahead"});
   const map=h("canvas",{width:680,height:334,"aria-label":"Ride map"});
@@ -282,7 +282,8 @@ export function openCompanion(owner,current,metric=true){
   const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("header",{},h("b",{},"Astra Companion"),status,close),waiting,panel);
   document.body.append(dialog);
   function offline(reason){
-    data=null;id=null;waitingFor=0;signature="";panel.hidden=true;waiting.hidden=false;
+    clearTimeout(expiry);
+    data=null;id=null;waitingFor=0;pending=false;signature="";panel.hidden=true;waiting.hidden=false;
     status.textContent=reason;status.classList.remove("online");
   }
   function paint(){
@@ -324,14 +325,15 @@ export function openCompanion(owner,current,metric=true){
     wave.hidden=!st.social;
   }
   async function command(kind,pick){
-    if(!data||pending||!current()||Date.now()-last>5000)return;
-    pending=true;feedback.textContent="Sending…";
+    if(!data||stopped||!current()||Date.now()-last>5000)return;
+    if(pending&&kind!=="pause")return;
+    const session=id,token=Symbol();
+    pending=token;waitingFor=0;feedback.textContent="Sending…";
     try{
-      const session=id;
       const {seq}=await api("companion",{id,action:"command",kind,edge:data.edge,dir:data.dir,pick});
-      if(id===session){waitingFor=seq;feedback.textContent="Sent to Astra";}
-    }catch(e){feedback.textContent=e.message;}
-    finally{pending=false;}
+      if(!stopped&&current()&&id===session&&token===pending){waitingFor=seq;feedback.textContent="Sent to Astra";}
+    }catch(e){if(!stopped&&current()&&id===session&&token===pending)feedback.textContent=e.message;}
+    finally{if(pending===token)pending=false;}
   }
   async function read(){
     clearTimeout(timer);
@@ -339,24 +341,37 @@ export function openCompanion(owner,current,metric=true){
     if(document.hidden||reading)return;
     reading=true;
     try{
+      const started=performance.now();
       const r=await api("companion",{action:"read"});
       if(stopped||!current()||document.hidden)return;
-      if(!r.data||r.age>=5000)offline("Waiting");
+      const age=r.age+performance.now()-started;
+      if(!r.data||!Number.isFinite(age)||age>=5000)offline("Waiting");
       else{
-        if(id!==r.id){feedback.textContent="";waitingFor=0;}
-        if(waitingFor&&r.ack>=waitingFor){feedback.textContent="Received by Astra";waitingFor=0;}
-        data=r.data;id=r.id;last=Date.now()-r.age;
-        clearTimeout(expiry);expiry=setTimeout(()=>offline("Reconnecting"),5000-r.age);
+        if(id!==r.id){feedback.textContent="";waitingFor=0;pending=false;}
+        if(waitingFor&&r.ack===waitingFor){feedback.textContent="Received by Astra";waitingFor=0;}
+        else if(waitingFor&&(r.expired>=waitingFor||r.ack>waitingFor)){
+          feedback.textContent="Command expired. Try again.";waitingFor=0;
+        }
+        data=r.data;id=r.id;last=Date.now()-age;
+        clearTimeout(expiry);expiry=setTimeout(()=>offline("Reconnecting"),5000-age);
         status.textContent="Live";status.classList.add("online");
         waiting.hidden=true;panel.hidden=false;paint();
       }
-    }catch{offline("Reconnecting");}
-    finally{reading=false;if(!stopped)timer=setTimeout(read,data?1150:2500);}
+    }catch{if(!stopped)offline("Reconnecting");}
+    finally{reading=false;if(!stopped&&!document.hidden)timer=setTimeout(read,data?1150:2500);}
   }
   async function keepAwake(){
-    try{wake=await navigator.wakeLock?.request("screen");if(stopped)wake?.release();}catch{}
+    if(stopped||document.hidden||wake&&!wake.released)return;
+    try{
+      const next=await navigator.wakeLock?.request("screen");
+      if(stopped||document.hidden||wake&&!wake.released)await next?.release();
+      else wake=next;
+    }catch{}
   }
-  function visible(){if(!document.hidden){keepAwake();read();}else offline("Waiting");}
+  function visible(){
+    if(!document.hidden){keepAwake();read();}
+    else {clearTimeout(timer);wake?.release().catch(()=>{});wake=null;offline("Waiting");}
+  }
   function end(){
     if(stopped)return;stopped=true;clearTimeout(timer);clearTimeout(expiry);
     document.removeEventListener("visibilitychange",visible);
