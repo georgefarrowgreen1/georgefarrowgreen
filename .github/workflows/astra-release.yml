@@ -1,0 +1,37 @@
+name: Attach the verified Astra 6.1.1 installer
+on:
+  push:
+    branches: [ci/astra-release-611]
+    paths: [.github/workflows/astra-release.yml]
+permissions: {}
+jobs:
+  upload:
+    if: github.repository == 'georgefarrowgreen1/georgefarrowgreen' && github.ref == 'refs/heads/ci/astra-release-611'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    env:
+      SOURCE: 5a6a96e43d672348d324eb6f713b41c7a36c1d10
+      BUILD_RUN: '49683724020'
+      TAG: astra-mac-v6.1.1-beta.1
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify native build and attach only verified files to the Mac draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view "$BUILD_RUN" --json headSha --jq .headSha)" = "$SOURCE"
+          test "$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN/jobs" --jq '[.jobs[] | select(.name == "beta (macos-15)" or .name == "beta (macos-15-intel)") | .conclusion] | sort | join(" ")')" = "success success"
+          test "$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN/jobs" --jq '[.jobs[] | select(.conclusion == "failure")] | length')" = "0"
+          for tag in "$TAG"; do
+            test "$(gh release view "$tag" --json targetCommitish,isDraft --jq 'select(.isDraft) | .targetCommitish')" = "$SOURCE"
+          done
+          cd "$RUNNER_TEMP"
+          gh run download "$BUILD_RUN" -n Astra-6.1.1-universal-macos-15
+          printf '%s  %s\n' 'ac56704834fe415009f7d19cc0617f9384afabe4e223ca55d5fd687daa7e8f9b' 'Astra-6.1.1-universal.dmg' > expected
+          cmp expected SHA256SUMS
+          sha256sum -c expected
+          gh release upload "$TAG" Astra-6.1.1-universal.dmg SHA256SUMS
