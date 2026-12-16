@@ -53,8 +53,8 @@ final class WorldStore {
     self.init(bundled: app.resourceURL!.appendingPathComponent("World"),
       root: URL.applicationSupportDirectory.appendingPathComponent("Astra/World-v1"),
       key: Data(base64Encoded: app.object(forInfoDictionaryKey: "AstraWorldKey") as? String ?? "") ?? Data(),
-      host: Int(app.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 62001,
-      version: app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.2.0")
+      host: Int(app.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 65001,
+      version: app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "6.5.0")
   }
   init(bundled: URL, root: URL, key: Data, host: Int, version: String) {
     self.root = root
@@ -145,21 +145,24 @@ final class WorldStore {
     }
     return Candidate(envelope: raw, manifest: manifest, downloadSize: count)
   }
-  func stage(_ update: Candidate, fetch: (String, Int) async throws -> Data) async throws {
+  @MainActor func stage(_ update: Candidate, fetch: (String, Int) async throws -> Data) async throws {
     guard let release = try candidate(update.envelope) else { throw Fault.invalid }
     let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     defer { try? manager.removeItem(at: folder) }
     for (name, asset) in release.manifest.files {
+      try Task.checkCancellation()
       let content: Data
       if let data = local(directory(running), name, asset) {
         content = data
       } else {
         content = try await fetch(asset.sha256 + ".bin", asset.bytes)
       }
+      try Task.checkCancellation()
       guard valid(content, asset) else { throw Fault.invalid }
       try content.write(to: folder.appendingPathComponent(name), options: .atomic)
     }
+    try Task.checkCancellation()
     try release.envelope.write(to: folder.appendingPathComponent("world.json"), options: .atomic)
     let build = release.manifest.build
     let target = directory(build)

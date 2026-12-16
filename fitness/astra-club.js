@@ -196,8 +196,9 @@ export function spatialVoice(api,live,position,notice){
 
 export const reactions={wave:"Hello!",wait:"Ease up",nice:"Great effort!",regroup:"Regroup"};
 // Bay arenas are inside the lake loop. The other passes are beyond the hills.
-export function turnOrder(i,dir){
-  const order=i===0||i===5?[2,0,1]:[0,1,2];
+export function turnOrder(i,dir,paths=4){
+  const order=i===0?[2,0,1]:i===5?[2,0,1,3]:[1,4,7].includes(i)?[3,0,1,2]:[0,1,2,3];
+  if(paths===3&&i)order.splice(order.indexOf(3),1);
   return dir>0?order:order.reverse();
 }
 const round=n=>Math.round(n*10)/10;
@@ -208,10 +209,24 @@ export function rideScreen(st,values,{turns,social,sim,watts,cue}){
     // Relative geometry only, even on a personal route.
     ahead.push([round(-dx*p.fz+dz*p.fx),round(dx*p.fx+dz*p.fz),round(q.y-p.y)]);
   }
-  return {edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
+  return {paths:4,edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
     ...(cue?{cue}:{}),pwr:sim?watts:values.pwr,hr:values.hr,cad:values.cad,speed:round(st.speed),
+    ...(st.draftWatts>0&&st.draftWatts<=32767?{draftWatts:st.draftWatts}:{}),
     grade:round(p.grade*100),seconds:Math.floor(st.seconds),metres:Math.round(st.metres),
     climb:Math.round(st.ascent),remaining:Math.round(left(st)),ahead};
+}
+
+// The ride and Companion show the same estimate without announcing every tick.
+export function draftReadout(){
+  const label="Estimated power saved by drafting at this speed";
+  const value=h("strong");
+  const el=h("div.ac-draft",{hidden:true,role:"group","aria-label":label,title:label},
+    svg(`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 8h9a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-3-3M5 16h9a3 3 0 1 1-3 3"/></svg>`),
+    "Draft",value,h("span",{},"saved"));
+  return {el,update(watts){
+    el.hidden=!(watts>0);
+    value.textContent=el.hidden?"":"≈"+watts+" W";
+  }};
 }
 
 export function shareScreen(api,current,read,receive,notify){
@@ -285,16 +300,16 @@ export function intervalPanel(){
   return {el,tick,update};
 }
 
-const arrow=i=>svg('<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path transform="rotate('+((i-1)*45)+' 12 12)" d="M12 21V3m-7 7 7-7 7 7"/></svg>');
-const direction=i=>["Left","Straight","Right"][i];
+const arrow=(i,n)=>svg('<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path transform="rotate('+(n===4?(i-1.5)*32:(i-1)*45)+' 12 12)" d="M12 21V3m-7 7 7-7 7 7"/></svg>');
+const direction=(i,n)=>(n===4?["Left","Bear left","Bear right","Right"]:["Left","Straight","Right"])[i];
 
-// Each strip spans one road. All three share a vertical scale so a gentle
+// Each strip spans one road. All exits share a vertical scale so a gentle
 // approach doesn't look like the high pass. Only use public world geometry.
 export function junctionChoices(st,metric=true){
   if(st.edge===IMPORTED)return [];
   const {i,options}=fork(st),dir=st.dir;
   const height=Math.max(1,...options.map(r=>r.peak-r.points[0].y));
-  return turnOrder(i,dir).map(pick=>{
+  return turnOrder(i,dir,st.paths).map(pick=>{
     const r=options[pick],base=r.points[0].y;
     const profile=Array.from({length:49},(_,k)=>{
       const s=r.length*((dir>0?k:48-k)/48);
@@ -315,12 +330,19 @@ export function turnButtons(st,metric,choose,shortcuts=false){
       <path d="${path}V24H0Z" fill="currentColor" opacity=".22"/>
       <path d="${path}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`);
     const max=grade?(100*grade).toFixed(1)+"% max":"Flat";
-    const btn=key([h("span.ac-slope",{},arrow(i),max),h("strong",{},name),strip,
+    const btn=key([h("span.ac-slope",{},arrow(i,choices.length),max),h("strong",{},name),strip,
       h("span.ac-length",{},distance,grade>0&&h("span",{},"↑"+gain))],()=>choose(pick));
     btn.className="ac-road";
     btn.dataset.slope=grade>=.08?"steep":grade>=.03?"hill":"easy";
-    btn.setAttribute("aria-label",[direction(i),name,distance,grade?gain+" ascent":null,max].filter(Boolean).join(", "));
-    if(shortcuts)btn.setAttribute("aria-keyshortcuts",["ArrowLeft","ArrowUp","ArrowRight"][i]);
+    btn.setAttribute("aria-label",[direction(i,choices.length),name,distance,grade?gain+" ascent":null,max].filter(Boolean).join(", "));
+    if(shortcuts){
+      const keys=[String(i+1)];
+      if(i===0)keys.push("ArrowLeft");
+      if(i===choices.length-1)keys.push("ArrowRight");
+      if(i===(choices.length===3?1:choices.findIndex(r=>r.pick===0)))keys.push("ArrowUp");
+      btn.setAttribute("aria-keyshortcuts",keys.join(" "));
+      btn.title="Press "+(i+1);
+    }
     return btn;
   });
   let selected;
@@ -382,9 +404,9 @@ export function openCompanion(owner,current,metric=true){
     h("div",{},h("small",{},k),metrics[k]=h("b",{},"—"))));
   const feedback=h("p",{role:"status"}),actions=h("div.ac-actions",{},key("Lap",()=>command("lap")),key("Pause ride",()=>command("pause")));
   const wave=h("div.ac-actions",{},Object.entries(reactions).map(([kind,label])=>key(label,()=>command(kind))));
-  const workout=intervalPanel();
+  const workout=intervalPanel(),draft=draftReadout();
   const panel=h("section",{hidden:true},h("div.ac-guidance",{},road,instruction),
-    h("div.ac-map",{},map,mapToggle),turns,workout.el,tiles,h("div.ac-profile",{},climb,chart),actions,wave,feedback);
+    h("div.ac-map",{},map,draft.el,mapToggle),turns,workout.el,tiles,h("div.ac-profile",{},climb,chart),actions,wave,feedback);
   const waiting=h("div.ac-wait",{},h("strong",{},"Ready for your ride"),
     h("p",{},"On your Mac, turn on Companion in Astra and start riding with the same InFlite account."));
   const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("header",{},h("b",{},"Astra Companion"),status,close),waiting,panel);
@@ -396,13 +418,13 @@ export function openCompanion(owner,current,metric=true){
   }
   function paint(){
     if(!data)return;
-    const st={...data,name:"free"},imported=st.edge===IMPORTED;
+    const st={...data,paths:data.paths||3,name:"free"},imported=st.edge===IMPORTED;
     const junction=imported?null:fork(st);
-    const order=imported?[]:turnOrder(junction.i,st.dir);
+    const order=imported?[]:turnOrder(junction.i,st.dir,st.paths);
     const turn=order.indexOf(st.pick);
     road.textContent=imported?"Follow the route":roads[st.edge].name;
     if(imported)instruction.textContent=distance(st.remaining)+" to turnaround";
-    else instruction.replaceChildren(arrow(turn),distance(st.remaining)+" · "+junction.options[st.pick].name);
+    else instruction.replaceChildren(arrow(turn,order.length),distance(st.remaining)+" · "+junction.options[st.pick].name);
     mapToggle.hidden=imported;
     if(imported)profile(map,data.ahead,true);
     else {
@@ -419,6 +441,7 @@ export function openCompanion(owner,current,metric=true){
     turns.hidden=!show;
     choices?.select(st.pick);
     workout.update(st.cue,null,Date.now()-last);
+    draft.update(st.draftWatts);
     metrics.Power.textContent=num(st.pwr)+(st.sim?" W · sim":" W");
     metrics.Speed.textContent=(st.speed*3600/metre).toFixed(1)+" "+unit+"/h";
     metrics.Grade.textContent=(st.grade>0?"+":"")+st.grade+"%";
@@ -449,7 +472,7 @@ export function openCompanion(owner,current,metric=true){
     reading=true;
     try{
       const started=performance.now();
-      const r=await api("companion",{action:"read"});
+      const r=await api("companion",{action:"read",paths:4});
       if(stopped||!current()||document.hidden)return;
       const age=r.age+performance.now()-started;
       if(!r.data||!Number.isFinite(age)||age>=5000)offline("Waiting");

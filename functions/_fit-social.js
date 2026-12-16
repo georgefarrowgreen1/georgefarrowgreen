@@ -944,8 +944,9 @@ export async function rideWorld(env, me, b) {
   let session;
   if (join || pulse) {
     const {edge,s,dir,speed,pick}=b;
-    if (!Number.isInteger(edge) || (course?edge!==24:edge<0||edge>23) || !Number.isFinite(s) || s<0 || s>(course?550000:61000) ||
-        !Number.isFinite(speed) || speed<0 || speed>35 || ![-1,1].includes(dir) || ![0,1,2].includes(pick))
+    if (!Number.isInteger(edge) || (course?edge!==24:edge<0||edge===24||edge>31) || !Number.isFinite(s) || s<0 || s>(course?550000:61000) ||
+        !Number.isFinite(speed) || speed<0 || speed>35 || ![-1,1].includes(dir) || ![0,1,2,3].includes(pick) ||
+        pick===3&&(course||(edge+dir)%8===0))
       fail(400,"Check the virtual position.");
     // Only an explicit join can create a session. A late pulse cannot undo leave.
     session=join?uid():key(b.session);
@@ -1004,6 +1005,7 @@ export async function rideWorld(env, me, b) {
     LEFT JOIN fs_world_view v ON v.rider=w.rider
     LEFT JOIN fs_astra_wave gst ON gst.rider=w.rider AND gst.sent>?2+5500
     WHERE ${race?"h.event=?5 AND w.rider<>?1":"f.src=?1 AND f.approved=1 AND g.approved=1 AND NOT EXISTS(SELECT 1 FROM fs_astra_here WHERE rider=w.rider)"} AND w.updated>=?2
+    ${b.paths===4?"":"AND w.edge<=24 AND w.fork<3"}
     AND COALESCE(v.course,'')=?3 AND (?4=0 OR v.metres IS NOT NULL)
     AND NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE
       (m.src=?1 AND m.dst=w.rider) OR (m.src=w.rider AND m.dst=?1))
@@ -1021,6 +1023,8 @@ export async function rideWorld(env, me, b) {
 // Public, virtual courses only. Personal tracks and coordinates never enter
 // the event calendar, the challenge board or a shared ghost.
 export const astraCourses={
+  region1:22645,region2:59731,region3:66233,region4:23731,region5:38660,region6:76704,region7:22772,
+  coastlands:42408,classics:104164,grandTour:179676,
   pass0:21914,pass1:55166,pass2:47305,pass3:58829,pass4:44981,pass5:22145,pass6:76335,pass7:63490,
   bays:22259,divide:188420,riviera:22727,skyline:21800,moor:36743,mesa:22864,glacier:40795,lake:21800,
   orchard:23791,cervo:31838,lungo:32994,pines:25549,serra:36542,bianca:34490,falcon:28105,traverse:82509,

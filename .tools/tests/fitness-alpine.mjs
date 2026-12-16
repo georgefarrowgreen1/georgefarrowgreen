@@ -65,7 +65,7 @@ async function open(id,hub,width,theme,astra=false){
     try{
       assert.equal(r.request().headers()["x-inflite-route-owner"],id);
       const payload=r.request().postDataJSON();
-      for(const key of Object.keys(payload))assert(["op","s","edge","dir","speed","session","pick","course","kit","lane","standing","broadcast","scene","room","progress","gesture"].includes(key));
+      for(const key of Object.keys(payload))assert(["op","paths","s","edge","dir","speed","session","pick","course","kit","lane","standing","broadcast","scene","room","progress","gesture"].includes(key));
       if(payload.standing!=null)assert.equal(typeof payload.standing,"boolean");
       await r.fulfill({json:await rideWorld(env,id,payload)});
     }catch(e){errors.push(e.message);await r.fulfill({status:400,json:{error:e.message}});}
@@ -193,18 +193,22 @@ async function plannedTurn(p){
       const next=fork(state).choice;
       state.s=roads[state.edge].length-120;
       update({});
-      host.querySelector('.al-turn button[aria-pressed="false"]').click();
-      return {confirmed,next,changed:[state.name,state.attempt.valid],quiet};
+      // The fixture skips a climb. Put the pace group at that fork too.
+      Object.assign(ride.pack,{edge:state.edge,s:state.s});
+      const exits=host.querySelectorAll(".al-turn button").length;
+      document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"4",bubbles:true}));
+      const regional=state.pick===3&&ride.pack.pick===3&&pick().textContent.includes("Koppenberg");
+      return {confirmed,next,exits,regional,changed:[state.name,state.attempt.valid],quiet};
     }finally{world.stop();}
   });
-  assert.deepEqual(result,{confirmed:["traverse","traverse",true],next:1,changed:["free",false],quiet:true});
+  assert.deepEqual(result,{confirmed:["traverse","traverse",true],next:1,exits:4,regional:true,changed:["free",false],quiet:true});
 }
 // Exercise the browser's PCM renderer, not just the target gains. Use the
 // loudest control setting and a full group on a fast, wet descent.
 async function checkRideSounds(p){
   const result=await p.evaluate(async()=>{
     const {rideMixer,prepareRideAudio}=await import("/fitness/alpine-desktop.js");
-    const hz=44100,ctx=new OfflineAudioContext(2,hz*5,hz);
+    const hz=44100,ctx=new OfflineAudioContext(2,hz*8,hz);
     const mixer=rideMixer(ctx,await prepareRideAudio());
     const bike={speed:11,dir:1,edge:0,s:100};
     const fast={...bike,edge:4,s:1300,speed:31,conditions:{wet:1},brake:true,crosswind:10};
@@ -213,21 +217,24 @@ async function checkRideSounds(p){
     mixer.update(bike,{pwr:220,cad:85},[],5,1);
     mixer.update({...bike,s:420},{pwr:2000,cad:110},[],8,2);
     mixer.update(fast,{pwr:0,cad:0},pack,8,3);
-    mixer.volume(0,4);
+    mixer.update({...fast,edge:26,s:415,conditions:{wet:.95,thunder:true}}, {pwr:352,cad:97},[],6,4);
+    mixer.update({...bike,edge:30,s:14850},{cad:0,pwr:0},[],6,5);
+    mixer.update({...bike,edge:31,s:415},{cad:86,pwr:236},[],7,6);
+    mixer.volume(0,7);
     const pcm=await ctx.startRendering();
     return [0,1].map(channel=>{
-      const x=pcm.getChannelData(channel),peak=[0,0,0,0,0];
+      const x=pcm.getChannelData(channel),peak=Array(8).fill(0);
       for(let i=0;i<x.length;i++){
         const second=Math.floor(i/hz);
-        if(second!==4||i>4.25*hz)peak[second]=Math.max(peak[second],Math.abs(x[i]));
+        if(second!==7||i>7.25*hz)peak[second]=Math.max(peak[second],Math.abs(x[i]));
       }
       return peak;
     });
   });
   for(const peak of result){
     assert.equal(peak[0],0);
-    assert(peak.slice(1,4).every(v=>v>.04&&v<1),"Audible with headroom on both channels");
-    assert(peak[4]<1e-5,"Mute fades to silence");
+    assert(peak.slice(1,7).every(v=>v>.04&&v<1),"Audible with headroom on both channels");
+    assert(peak[7]<1e-5,"Mute fades to silence");
   }
 }
 
@@ -303,7 +310,10 @@ try{
     await mac.click("Leave stage");
     await mac.choose("Route","free");
     const intervals=!!process.env.ASTRA_INTERVALS;
-    if(intervals){
+    if(!intervals){
+      await mac.choose("Ride with","pace");
+      await mac.choose("Conditions","clear");
+    }else{
       await mac.choose("Workout",":intervals");
       for(const [name,value] of [["Repeats","1"],["Work (s)","12"],["Recovery (s)","8"]]){
         const input=mac.dialog.getByLabel(name,{exact:true});
@@ -318,6 +328,28 @@ try{
     await panel.locator(".online").waitFor();
     assert.match(await panel.locator(".ac-metrics").innerText(),/140 W/);
     if(!intervals){
+      const saving=panel.locator(".ac-draft");
+      await saving.waitFor();
+      assert.match(await saving.textContent(),/≈[1-9]\d* W/);
+      assert(await mac.dialog.locator(".al-sensors .ac-draft").isVisible());
+      assert.equal(await mac.dialog.locator(".al-power b").innerText(),"140");
+      for(const [width,height] of [[320,568],[390,844]]){
+        await phone.p.setViewportSize({width,height});
+        assert(await saving.evaluate(el=>{
+          const map=el.closest(".ac-map").getBoundingClientRect(),badge=el.getBoundingClientRect();
+          return badge.width>0&&badge.right<map.left+map.width/2-12&&el.scrollWidth<=el.clientWidth;
+        }),"Leave the rider marker clear on the phone");
+      }
+      if(process.env.ALPINE_SHOTS){
+        await phone.p.screenshot({path:process.env.ALPINE_SHOTS+"/draft.png"});
+        await mac.shot("draft-hud");
+      }
+      await mac.click("Race controls");
+      await mac.click("Brake");
+      assert(await mac.dialog.locator(".al-sensors .ac-draft").isHidden());
+      await saving.waitFor({state:"hidden"});
+      await mac.click("Release brake");
+      await mac.click("Race controls");
       const target=mac.dialog.getByLabel("Simulated power in watts");
       await target.fill("2000");await target.press("Enter");
       await panel.getByText("2000 W · sim",{exact:true}).waitFor();
@@ -398,6 +430,32 @@ try{
     await panel.getByText("Pause ride",{exact:true}).click();
     await mac.dialog.getByRole("button",{name:"Resume",exact:true}).waitFor();
     await panel.locator(".ac-wait").waitFor();
+    if(!intervals){
+      // Resume on a different road with a fourth exit. Drive the real display
+      // endpoint without having to pedal to this junction in the test.
+      const {rideScreen}=await import("../../fitness/astra-club.js");
+      const {roads,spawn}=await import("../../fitness/alpine-course.js");
+      const st={...spawn("lake"),edge:4,s:roads[4].length-110,seconds:12,metres:240,speed:10};
+      const frame=()=>rideScreen(st,{pwr:225,cad:83,hr:127},{turns:true});
+      const send=q=>eventAction(env,alex,{op:"companion",...q});
+      const {id}=await send({action:"open",data:frame()});
+      const turn=panel.locator(".ac-turns button").nth(3);
+      await turn.waitFor();
+      for(const [width,height] of [[320,568],[375,667],[390,844]]){
+        await phone.p.setViewportSize({width,height});
+        assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1),
+          "Keep all four turns, ride controls and profile in view on "+width+"px screens");
+      }
+      await turn.click();
+      await panel.getByText("Sent to Astra",{exact:true}).waitFor();
+      const {command,seq}=await send({id,action:"update",data:frame()});
+      assert.deepEqual(command,{kind:"turn",edge:4,dir:1,pick:3});
+      st.pick=command.pick;
+      await send({id,action:"update",ack:seq,data:frame()});
+      await panel.getByText("Turn set · Cley to Blakeney",{exact:true}).waitFor();
+      assert.equal(await turn.getAttribute("aria-pressed"),"true");
+      await send({id,action:"close"});
+    }
     await panel.getByText("Close",{exact:true}).click();
     assert.deepEqual(errors,[]);
     console.log("PASS Companion same-account turn, metrics, map and pause"+(intervals?", intervals and recovery":""));
@@ -630,7 +688,7 @@ try{
     const announcement=a.dialog.locator(".al-turn-status");
     assert.match(await announcement.textContent(),/Selected Right, Orchard hills/);
     const flat=a.dialog.locator(".al-turn button").first();
-    assert.equal(await flat.getAttribute("aria-keyshortcuts"),"ArrowLeft");
+    assert.equal(await flat.getAttribute("aria-keyshortcuts"),"1 ArrowLeft");
     await a.p.keyboard.press("ArrowLeft");assert.equal(await flat.getAttribute("aria-pressed"),"true");
     assert.match(await announcement.textContent(),/Selected Left, Opal Bay/);
     await a.p.keyboard.press("ArrowRight");assert.equal(await flat.getAttribute("aria-pressed"),"false");

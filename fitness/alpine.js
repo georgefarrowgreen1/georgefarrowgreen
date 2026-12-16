@@ -2,15 +2,15 @@
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,
   summits,summitCourse,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
 import {director,highlights,clipWriter} from "./astra-tv.js";
-import {rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,reactions,turnButtons,turnOrder,
+import {rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,turnOrder,
   astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
 import {deck,duration,titleOf,distanceOf} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
 import {drawMap} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
-import {packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
-import {createScene,displayBudget,framePacer,kitColour} from "./alpine-scene.js";
+import {publicRoads,dashboardProfile,packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
+import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour} from "./alpine-scene.js";
 import {lighting,weatherLayer} from "./alpine-light.js";
 
 // A surface pack contains RGBA pixels only. No scripts, account data or tracks.
@@ -47,7 +47,7 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room}
   async function send(op,data) {
     const res=await fetch("/api/fitness/ride-world",{method:"POST",credentials:"same-origin",
       headers:{"Content-Type":"application/json","X-Inflite-Route-Owner":owner},
-      signal:AbortSignal.timeout(6000),keepalive:op==="leave",body:JSON.stringify({op,...(room?{room,...(position?{progress:position().progress}: {})}:{}),...data})});
+      signal:AbortSignal.timeout(6000),keepalive:op==="leave",body:JSON.stringify({op,paths:4,...(room?{room,...(position?{progress:position().progress}: {})}:{}),...data})});
     if(op==="leave")return;
     const result=await res.json();
     if(!res.ok)throw Object.assign(Error(result.error||"Live ride unavailable."),{status:res.status});
@@ -212,17 +212,18 @@ export function conditions(sky,hours,height,now=Date.now(),position){
   const cold=height>810;
   if(local){
     const wet=clamp((local.rain||0)*.6+(local.code>=51?.28:0));
-    const snow=local.code>=71&&local.code<=77||[85,86].includes(local.code);
-    return {wet,snow,mist:local.code===45||local.code===48?.95:wet*.62,
-      wind:local.wind||0,dir:local.dir||0,temp:local.temp??15,label:snow?"Snow":wet?"Rain":"Forecast"};
+    const snow=local.code>=71&&local.code<=77||[85,86].includes(local.code),thunder=local.code>=95;
+    return {wet,snow,thunder,mist:local.code===45||local.code===48?.95:wet*.62,
+      wind:local.wind||0,dir:local.dir||0,temp:local.temp??15,label:snow?"Snow":thunder?"Thunderstorm":wet?"Rain":"Forecast"};
   }
   const dynamic=sky==="live"||sky==="forecast";
   const storm=clamp((Math.sin(t/128)+.53*Math.sin(t/51)-.42)*1.2);
-  const wet=dynamic?storm:sky==="rain"||sky==="snow"?.86:0;
+  const wet=dynamic?storm:sky==="thunder"?1:sky==="rain"||sky==="snow"?.86:0;
   const snow=sky==="snow"||dynamic&&cold&&wet>0;
   const wind=dynamic?9+4*Math.cos(t/47)+14*storm:sky==="clear"?0:19;
-  const label=snow?"Snow":wet?"Rain":wind?"Breeze":"Clear";
-  return {wet,front:dynamic?clamp((Math.sin((t+86)/128)+.53*Math.sin((t+86)/51)+.32)*.8):wet,mist:dynamic?Math.max(mist,wet*.7):wet*.7,snow,wind,dir:dynamic?210+80*Math.sin(t/201):245,temp:snow?-3:18-height*.006,
+  const thunder=sky==="thunder"||dynamic&&!snow&&storm>.92;
+  const label=snow?"Snow":thunder?"Thunderstorm":wet?"Rain":wind?"Breeze":"Clear";
+  return {wet,thunder,front:dynamic?clamp((Math.sin((t+86)/128)+.53*Math.sin((t+86)/51)+.32)*.8):wet,mist:dynamic?Math.max(mist,wet*.7):wet*.7,snow,wind,dir:dynamic?210+80*Math.sin(t/201):245,temp:snow?-3:18-height*.006,
     label:sky==="forecast"?"Simulated · "+label:label};
 }
 // Drop old poses so a returning rider doesn't resume a turn from a
@@ -403,7 +404,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   }
   function weatherPicker(){
     const place=track?.place;
-    const choices=[["live","Changing weather"],["clear","Clear & calm"],["rain","Rain"],["snow","Snow"],["forecast",place?"Weather at route start":"InFlite Weather"]];
+    const choices=[["live","Changing weather"],["clear","Clear & calm"],["rain","Rain"],["thunder","Thunderstorm"],["snow","Snow"],["forecast",place?"Weather at route start":"InFlite Weather"]];
     const picker=select(choices.filter(([k])=>!offline||k!=="forecast"),sky,key=>{
       if(key!=="forecast"){serial++;busy=false;sky=key;problem="";redraw();return;}
       prepare(async()=>{
@@ -510,8 +511,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(explore)details.scrollIntoView({block:"nearest"});
     },".al-preview");
     preview.setAttribute("aria-label","Explore route map");
-    const trip=h("div.al-tour",{},h("div",{},h("small",{},track?.key?"ASTRA  /  SUMMITS":track?"RIDE ANYWHERE":"ASTRA  /  LAGO ALBA"),h("h3",{},tour.name),
-      h("span",{},state.name==="free"?far(roads.reduce((s,r)=>s+r.length,0))+" of roads":far(route.length)+" · "+high(route.gain)+" ↑"),
+    const trip=h("div.al-tour",{},h("div",{},h("small",{},track?.key?"ASTRA  /  SUMMITS":track?"RIDE ANYWHERE":tour.regional?"ASTRA  /  "+(state.name.startsWith("region")?region(24+tour.start).toUpperCase():"REGIONS"):"ASTRA  /  LAGO ALBA"),h("h3",{},tour.name),
+      h("span",{},state.name==="free"?far(publicRoads.reduce((s,r)=>s+r.length,0))+" of roads":far(route.length)+" · "+high(route.gain)+" ↑"),
       h("small",{},state.name==="free"?"Turn at any fork":tour.kind+" · "+display(route.steepest*100,1)+"% max")),preview);
     const details=h("div.al-explore");
     const controls=mapControls(state);
@@ -546,7 +547,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         !paused&&btn("Leave stage",()=>chooseCourse(stages[state.stage][0]))));
     }else if(!paused) {
       const routeFields=h("div.al-picker",{},
-        label("Route",select([...Object.entries(circuits).filter(([k])=>!track?.key||k!=="imported").map(([k,r])=>[k,r.name+" · "+r.kind]),...summits.map(s=>[s.key,s.name+" · "+s.peak+" m"])],track?.key||state.name,k=>{
+        label("Route",select([...Object.entries(circuits).filter(([k])=>!track?.key||k!=="imported").map(([k,r])=>[k,(k.startsWith("region")?region(24+r.start)+" · ":"")+r.name+" · "+r.kind]),...summits.map(s=>[s.key,s.name+" · "+s.peak+" m"])],track?.key||state.name,k=>{
           if(k.startsWith("summit"))return chooseCourse(k);
           ghost=null;event=null;
           if(k!=="imported")setTrack(null);state=spawn(k,state.dir);selected="";redraw();
@@ -591,7 +592,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const graphics=h("details.ax-graphics",{},h("summary",{},"World & display"),
       label("Season",select([["summer","Summer"],["autumn","Autumn"],["winter","Winter"],["spring","Spring"]],season,k=>{season=k;})),
       label("Graphics",select([["auto","Adaptive"],["ultra","Ultra"],["high","High"],["balanced","Balanced"],["performance","Performance"]],quality,k=>{quality=k;})),
-      label("Frame target",select([["0","Display refresh"],["60","60 fps"],["90","90 fps"],["120","120 fps"],...(mac?[["144","144 fps"],["165","165 fps"],["240","240 fps"]]:[])],String(rate),k=>rate=Number(k))));
+      label("Frame target",select([["0",mac?"Adaptive · 60–120 fps":"Display refresh"],["60","60 fps"],["90","90 fps"],["120","120 fps"],...(mac?[["144","144 fps"],["165","165 fps"],["240","240 fps"]]:[])],String(rate),k=>rate=Number(k))));
     const texture=h("input",{type:"file",hidden:true,accept:".astraworld","aria-label":"Surface pack"});
     const ready=h("small",{role:"status"},ultraTexture?"2K surfaces ready":"");
     const metal=globalThis.webkit?.messageHandlers?.astra;
@@ -913,8 +914,13 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const {wet,snow}=state.conditions;
     // Never broadcast a forecast, precise wind or location. Send only
     // visual presets so the spectator sees the same light and precipitation.
-    state.scene={light:lightingMode,weather:sky==="forecast"?snow?"snow":wet?"rain":"clear":sky};
+    state.scene={light:lightingMode,weather:sky==="forecast"?snow?"snow":wet?"rain":"clear":sky==="thunder"?"rain":sky};
     state.broadcast={metres:Math.round(state.metres),seconds:Math.floor(state.seconds)};
+  }
+  function resetMotion(){
+    state.speed=state.stand=state.sprintHold=0;
+    state.draft=state.draftWatts=0;
+    state.climbCycle=null;
   }
   function start(ride,hasSensor) {
     endPreview();stopEvent();
@@ -933,7 +939,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     state.lane??=1.41;state.brake=false;
     state.metres??=ride.distance||0;state.seconds??=ride.s?.t?.at(-1)||0;
-    state.speed=state.stand=state.sprintHold=0;state.climbCycle=null;manual=!hasSensor;
+    resetMotion();manual=!hasSensor;
     if(remember){
       const changed={};
       for(const k of ["weight","heightCm"])if(settings[k] && settings[k]!==known[k])changed[k]=known[k]=settings[k];
@@ -941,6 +947,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     ride.track=track;ride.sky=sky;replay=ride.replay??=[];
     state.conditions=conditions(sky,forecastHours,at(state).y,Date.now(),state);
+    state.light=lightingMode;
+    state.closedRoad=!!event||state.stage!=null||mode==="race";
     state.season=season;state.quality=quality;state.rate=rate;
     state.attempt??=beginAttempt(state);
     if(event)state.progress??=0;
@@ -1033,8 +1041,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const power=stat("power","W");
     power.className="al-power";
     const source=h("span.al-source");
-    const gauges=instruments();
-    const sensors=h("section.al-card.al-sensors",{},power,stat("kg","W/kg"),stat("cad","RPM"),stat("hr","BPM"),source,gauges.history,gauges.split);
+    const gauges=instruments(),draft=draftReadout();
+    const sensors=h("section.al-card.al-sensors",{},power,stat("kg","W/kg"),stat("cad","RPM"),stat("hr","BPM"),source,gauges.history,gauges.split,draft.el);
     const road=h("b"),ascent=h("span");
     const top=h("section.al-card.al-top",{},
       h("div.al-totals",{},stat("speed",unit+"/h"),stat("distance",unit),stat("height",metric?"m ↑":"ft ↑"),stat("time","Time")),
@@ -1051,13 +1059,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(state.stage!=null||event)return;
       state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
       state.dir*=-1;state.pick=null;state.name=track?"imported":"free";
-      state.speed=state.stand=state.sprintHold=0;state.climbCycle=null;
+      resetMotion();
       turnKey="";refresh();
     });
     if(state.stage!=null)reverse.disabled=true;
     const steer=dir=>{state.targetLane=clamp((state.targetLane??state.lane)+dir*.45,-3.2,3.2);refresh();};
     const braking=btn("Brake",()=>{
       state.brake=!state.brake;braking.setAttribute("aria-pressed",String(state.brake));
+      if(state.brake)state.draftWatts=0;
       braking.textContent=state.brake?"Release brake":"Brake";refresh();
     });
     braking.setAttribute("aria-pressed","false");
@@ -1123,7 +1132,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const choose=n=>{
       // A tap, key press or Companion confirmation of the planned branch
       // must preserve the remaining itinerary, pacers and timed attempt.
-      if(event||track||state.stage!=null||n===fork(state).choice)return;
+      if(event||track||state.stage!=null||!fork(state).options[n]||n===fork(state).choice)return;
       state.attempt.valid=false;ghostBase=null;
       state.pick=n;state.name="free";
       for(const q of peers)if(q.edge===state.edge){q.pick=n;q.name="free";}
@@ -1142,7 +1151,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const desktop=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,steer,braking,race,speaker,controls,
       turn:right=>{
         if(forkBox.hidden)return false;
-        choose(turnOrder(fork(state).i,state.dir)[right===null?1:right?2:0]);
+        const order=turnOrder(fork(state).i,state.dir);
+        const index=typeof right==="number"?right:right===null?(order.length===3?1:order.indexOf(0)):right?order.length-1:0;
+        if(index>=order.length)return false;
+        choose(order[index]);
         return true;
       }});
     const navigation=h("div.al-navigation",{},top,target);
@@ -1189,7 +1201,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const air=state.conditions;
       line.textContent=air.label+" · "+roadSurface(state)+" · "+display(air.wind*1000/scale)+" "+unit+"/h wind";
       forces.textContent=display(Math.abs(state.headwind||0)*3600/scale)+" "+unit+"/h "+(state.headwind<0?"tail":"head")+"wind · "+
-        display(Math.abs(state.crosswind||0)*3600/scale)+" crosswind · "+display((state.draft||0)*100)+"% draft";
+        display(Math.abs(state.crosswind||0)*3600/scale)+" crosswind · "+display((state.draft||0)*100)+"% draft"+
+        (state.draftWatts?" · ≈"+state.draftWatts+" W saved":"");
+      draft.update(state.draftWatts);
       reserve.textContent="Reserve "+display((state.reserve??20000)/200)+"% · "+(ftp?"FTP ":"Est. FTP ")+rider.cp+" W · Line "+display(state.lane,1)+" m"+(motion.get("self")?.gear?" · Est. gear "+motion.get("self").gear:"");
       race.textContent=state.brake?"Braking":state.draft>.005?display(state.draft*100)+"% draft":"Race";
       data.power.textContent=display(wattsShown);
@@ -1225,7 +1239,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       else if(mode==="race")ascent.textContent="P"+(1+peers.filter(q=>q.metres>state.metres).length)+" / "+(peers.length+1)+" · "+(sector(state)||ascent.textContent);
       gradient.textContent=(g>.04?"+":"")+display(g,1)+"%";
       if(mac)window.astraTelemetry?.({
-        road:cue?road.textContent+" · "+ascent.textContent:road.textContent,
+        profile:dashboardProfile(state),road:cue?road.textContent+" · "+ascent.textContent:road.textContent,
         next:cue?workoutLine(cue):ascent.textContent,Time:String(elapsed),
         Power:data.power.textContent+(manual?" W · sim":" W"),Speed:data.speed.textContent+" "+unit+"/h",
         Grade:gradient.textContent,"Heart rate":data.hr.textContent+" bpm",Cadence:data.cad.textContent+" rpm",
@@ -1287,6 +1301,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     let last;
     const present=framePacer(rate),measure=displayBudget(rate);
+    const auto=mac&&!rate?adaptiveDisplay():null;
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     const follow=riderMotion();
     function cyclist(r,key,dt,cad,pedalling){
@@ -1296,8 +1311,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     function animate(now){
       if(!active||!current()||tag!==instance)return;
-      const budget=measure(now);
-      if(!present(now)||scene?.waiting){frame=requestAnimationFrame(animate);return;}
+      const budget=auto?auto(now,window.astraCurrentDisplay?.hz,scene?.fps):measure(now);
+      if(!budget||(!auto&&!present(now))||scene?.waiting){frame=requestAnimationFrame(animate);return;}
       const elapsed=last===undefined?0:now-last;
       last=now;
       const dt=clamp(elapsed*.001,0,.25);

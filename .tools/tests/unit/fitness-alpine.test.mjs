@@ -8,13 +8,13 @@ import { fixture } from "./fixtures/fitness-social.mjs";
 import { rideWorld } from "../../../functions/_fit-social.js";
 import { cleanState } from "../../../functions/_fitness.js";
 import { powerWindow, survey } from "../../../fitness/alpine-desktop.js";
-import { roads, circuits, at, travel, spawn, plan, left, fork, roadGap, riderPhysics, advance, pedalStroke, paceGroup } from "../../../fitness/alpine-course.js";
+import { publicRoads,roads, circuits, at, travel, spawn, plan, left, fork, roadGap, riderPhysics, advance, pedalStroke, paceGroup } from "../../../fitness/alpine-course.js";
 import { appendSample, asActivity, newRide, trainerCommand } from "../../../fitness/ride-recorder.js";
 import { readFit, SUB } from "../../../fitness/fit.js";
 import { fitFromActivity, activityFromFit } from "../../../fitness/formats.js";
 
 test("All tours join continuously in both directions, with flat roads, long climbs and hairpins",()=>{
-  assert.equal(roads.length,24);
+  assert.equal(publicRoads.length,31);
   assert(roads.slice(0,8).every(r=>r.points.every(p=>p.grade===0 && p.y===16)));
   assert(plan("traverse").gain>2200 && plan("lake").length>21000);
   assert(plan("bianca").climb>7000 && plan("lungo").climb>6500);
@@ -53,7 +53,7 @@ test("The same map and scene land cover includes woods, farmland, snow, sand and
   assert(sample(-4200,-610)[0]>.8);
   assert(sample(1300,3910)[1]>.8);
   let trees=0,fields=0,rock=0;
-  for(const r of roads)for(let i=0;i<r.points.length;i+=50){
+  for(const r of publicRoads)for(let i=0;i<r.points.length;i+=50){
     const {x,z}=r.points[i];
     const [forest,crop,beach]=sample(x,z);
     assert(forest>=-1e-8 && forest+crop+beach<=1.00001);
@@ -382,13 +382,13 @@ test("Astra links six extra mountain roads and both bay arenas in either directi
   }
 });
 test("Alpine relief stays within the road cut on each high pass",()=>{
-  for(const id of [17,18,19,20,22,23]){
+  for(const id of [17,18,19,20,22,23,25,26,27,28,29,30,31]){
     const {points,name}=roads[id];
     // The local road mesh meets the distant relief 36 metres out. A
     // misaligned pass creates vertical walls or a floating horizon here.
     for(let j=0;j<points.length;j+=7){
       const p=points[j];
-      if(p.y<600)continue;
+      if(p.y<600&&id<25)continue;
       assert(Math.abs(terrain(p.x,p.z)-p.y)<20,name+" at "+Math.round(p.s)+" m");
       for(const side of [-36,36]){
         const y=terrain(p.x-p.fz*side,p.z+p.fx*side);

@@ -169,7 +169,9 @@ struct AstraWindow: View {
       HStack {
         Text("ASTRA   /   " + host.version + "   BETA").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(mint)
         Spacer()
-        Button(host.updateLabel) { host.updates() }.disabled(!host.ready)
+        Toggle("Download world updates in background", isOn: $host.automaticWorld)
+          .help("Verified updates load next time you open Astra.")
+        Button(host.updateLabel) { host.updates() }.disabled(!host.ready || host.fetching)
       }
     }.padding(.horizontal,50).padding(.vertical,32)
       .background(Skyline()).preferredColorScheme(.dark)

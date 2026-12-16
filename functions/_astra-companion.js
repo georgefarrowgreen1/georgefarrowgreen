@@ -33,8 +33,10 @@ function workout(f){
 }
 function frame(f){
   if(!f||![1,-1].includes(f.dir)||!Array.isArray(f.ahead)||f.ahead.length!==41)invalid();
+  if(f.pick===3&&(f.edge===24||(f.edge+f.dir)%8===0))invalid();
   const result={
-    dir:f.dir,edge:number(f.edge,0,24,true),pick:number(f.pick,0,2,true),
+    ...(f.paths===4?{paths:4}:{}),
+    dir:f.dir,edge:number(f.edge,0,31,true),pick:number(f.pick,0,3,true),
     seconds:number(f.seconds,0,86410),metres:number(f.metres,0,3600000),
     speed:number(f.speed,0,50),climb:number(f.climb,0,500000),
     remaining:number(f.remaining,0,560000),grade:number(f.grade,-40,40),
@@ -43,6 +45,7 @@ function frame(f){
       [number(a[0],-1100,1100),number(a[1],-1100,1100),number(a[2],-500,500)]:invalid())
   };
   for(const [key,max] of [["pwr",5000],["hr",260],["cad",300]])if(f[key]!=null)result[key]=number(f[key],0,max);
+  if(f.draftWatts!=null)result.draftWatts=number(f.draftWatts,0,32767,true);
   if(result.edge!==24)result.s=number(f.s,0,61000);
   if(f.cue!=null)result.cue=workout(f.cue);
   return JSON.stringify(result);
@@ -60,8 +63,13 @@ export async function companion(D,owner,b,now=Date.now()){
     // Null command alone can mean a timeout. Only the rider's explicit
     // acknowledgement clears the send time as well.
     const expired=row.command==null&&row.sent!=null;
+    const data=JSON.parse(row.payload);
+    // Older Companions can still display the relative profile and telemetry.
+    if(b.paths!==4&&(data.edge>24||data.pick===3)){
+      data.edge=24;data.pick=0;data.turns=false;delete data.s;
+    }
     return {id:row.id,age:Math.max(0,now-row.updated),ack:row.seq-Number(row.command!=null||expired),
-      ...(expired?{expired:row.seq}:{}),data:JSON.parse(row.payload)};
+      ...(expired?{expired:row.seq}:{}),data};
   }
   if(b.action==="open"){
     const id=hex(crypto.getRandomValues(new Uint8Array(16)));
@@ -97,13 +105,16 @@ export async function companion(D,owner,b,now=Date.now()){
     if(!["turn","lap","pause","wave","wait","nice","regroup"].includes(kind))invalid();
     const cmd={kind};
     if(kind==="turn"){
-      cmd.edge=number(b.edge,0,23,true);
+      cmd.edge=number(b.edge,0,31,true);
+      if(cmd.edge===24)invalid();
       if(![1,-1].includes(b.dir))invalid();
       cmd.dir=b.dir;
-      cmd.pick=number(b.pick,0,2,true);
+      cmd.pick=number(b.pick,0,3,true);
+      if(cmd.pick===3&&(cmd.edge+cmd.dir)%8===0)invalid();
     }
     const row=await query(`UPDATE fs_astra_display SET command=?3,seq=seq+1,sent=?4
       WHERE owner=?1 AND id=?2 AND updated>?5 AND (command IS NULL OR sent<?5 OR ?6='pause')
+      AND (json_extract(?3,'$.pick') IS NOT 3 OR json_extract(payload,'$.paths')=4)
       AND (?6<>'turn' OR (json_extract(payload,'$.turns')=1 AND json_extract(payload,'$.edge')=?7 AND json_extract(payload,'$.dir')=?8))
       AND (?6 IN ('turn','lap','pause') OR json_extract(payload,'$.social')=1) RETURNING seq`,
       b.id,JSON.stringify(cmd),now,now-5000,kind,cmd.edge??null,cmd.dir??null).first();

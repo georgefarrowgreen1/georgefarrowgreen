@@ -1,7 +1,7 @@
 // Display, instruments and sound for Astra. The preview follows the course on a
 // separate position so exploring a climb can never move a recorded ride.
 import {h,icon,svg} from "./ui.js";
-import {spawn,at,travel,roads,TAU,clamp,crankRPM,roadGap,roadSurface} from "./alpine-course.js";
+import {spawn,at,travel,roads,TAU,clamp,smooth,crankRPM,roadGap,roadSurface,traffic,crowds,portal,cascades,village} from "./alpine-course.js";
 
 export function survey(name,dir,length,steps=360){
   const position=spawn(name,dir);
@@ -158,7 +158,7 @@ export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effor
   const dismiss=h("button",{type:"button","aria-label":"Close shortcuts",onclick:()=>{showHelp(false);shortcuts.focus();}},icon("x",16));
   help.append(h("header",{},h("b",{},"Ride shortcuts"),dismiss));
   const row=(name,...keys)=>h("div",{},h("span",{},name),keys.map(key=>h("kbd",{},key)));
-  help.append(row("Choose at a fork","←","↑","→"),...(manual?[row("Simulated power","−","+")]:[]),
+  help.append(row("Choose at a fork","1","2","3","4"),...(manual?[row("Simulated power","−","+")]:[]),
     row("Riding line","A","D"),row("Brake","B"),row("Race data","R"),row("Map","M"),row("Focus mode","H"),...(screen.available?[row("Full screen","F")]:[]),
     row("Ride sounds","S"),row("U-turn","U"),row("Mark lap","L"),row("Pause","P"),row("Shortcuts","?"));
   const strip=h("div.al-tools",{role:"group","aria-label":"Ride display"},focus,fullscreen,shortcuts);
@@ -179,6 +179,7 @@ export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effor
     const expanded=map.getAttribute("aria-expanded")==="true" && !panel.classList.contains("al-fallback");
     if(key==="escape"&&!help.hidden){showHelp(false);shortcuts.focus();}
     else if(key==="escape"&&expanded)map.click();
+    else if(/^[1-4]$/.test(key)){if(!turn(Number(key)-1))return;}
     else if(key==="arrowleft"||key==="arrowright"||key==="arrowup"){
       if(!turn(key==="arrowup"?null:key==="arrowright"))return;
     }
@@ -210,7 +211,7 @@ export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effor
 
 // Each layer has gain, playback rate and (for directional sounds) stereo pan.
 // Road recordings are synthesised at 10 m/s, the chain at 90 rpm.
-export function rideMix(st,{cad,pwr,spd},others=[]){
+export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000){
   const speed=clamp(st.speed,0,45),rolling=clamp(speed/2);
   const rpm=crankRPM(speed,cad,(pwr??spd??0)>0);
   const turning=clamp(rpm/25),load=clamp((pwr||0)/650);
@@ -231,12 +232,31 @@ export function rideMix(st,{cad,pwr,spd},others=[]){
     pack+=weight;
     balance+=weight*clamp(offset/2,-1,1);
   }
+  const {edge,s,dir}=st,tunnel=portal(edge,s);
+  const car=traffic(st,clock),gap=car?.gap||0;
+  const coast=edge===29||edge===28||edge===16||edge===21;
+  const woods=edge===27||edge===11||edge===3||edge===18||edge===19;
+  const villageHere=village(edge,s);
+  const distance=coast&&edge===29?Math.abs(s-9840):0;
+  const altitude=roads[edge]?at(st).y:0;
+  const daylight=(st.light??st.scene?.light)==="night"?0:1;
+  const open=rolling*(1-tunnel),quiet=open*(1-.86*wet)*daylight;
+  let falls=0;
+  for(const site of cascades(edge))falls=Math.max(falls,smooth(1-Math.abs(site-s)/106));
   return {
-    wind:[rolling*.72*rush**1.4,.73+.51*rush,clamp(side/15,-.34,.34)],
+    birds:[quiet*(woods?.125:!coast&&altitude<700?.057:0),.95+.06*Math.sin(s*.002),.42*Math.sin(s*.008)*dir],
+    gulls:[coast?quiet*.087:0,edge===29?.92:1.07,-.43*dir],
+    surf:[coast?open*.21*(1-smooth(distance/2600)):0,.88+.06*rush,(edge===29?.46:-.46)*dir],
+    falls:[open*.42*falls,.99,.68*dir],
+    fans:[open*(crowds(edge,s)?.34:villageHere?.135:0),1,.12*dir],
+    traffic:[car?rolling*.38*car.fade/(1+(gap/13)**2):0,1+Math.tanh(gap/6)*((speed+12)/343),-.68],
+    thunder:[st.conditions?.thunder&&!st.conditions.snow?open*.38:0,.94],
+    cobbles:[road==="Cobbles"?roll*.39:0,wheels],
+    wind:[rolling*(1-.68*tunnel)*.72*rush**1.4,.73+.51*rush,clamp(side/15,-.34,.34)],
     tyre:[roll*(road==="Asphalt"?.34:.21),.62+.38*wheels],
     gravel:[road==="Gravel"?roll*.45:0,.52+.48*wheels],
     timber:[road==="Timber"?roll*.37:0,wheels],
-    spray:[roll*.32*wet,.86+.14*wheels],
+    spray:[roll*.32*wet*(1-tunnel),.86+.14*wheels],
     brake:[st.brake?roll*.38:0,.66+.34*wheels],
     chain:[rolling*turning*(.12+.17*load+.04*(st.stand||0)),clamp(rpm/90,.12,2.6)],
     hub:[rolling*(1-turning)*(.15+.15*roll),wheels],
@@ -298,10 +318,67 @@ async function textures(){
       amplitude*=fall;
     }
   }
+  // Frequency sweeps have continuous phase and soft edges. The two calls
+  // use different pitch ranges, harmonic content and phrase timing.
+  function call(x,start,seconds,low,high,trill,amplitude=1){
+    let phase=0;
+    for(let j=0;j<seconds*hz;j++){
+      const t=j/(seconds*hz),idx=(Math.floor(start*hz)+j)%x.length;
+      phase+=TAU/hz*(low+(high-low)*t+trill*Math.sin(t*11));
+      const wave=Math.sin(phase)+.29*Math.sin(phase*2)+.12*Math.sin(phase*3);
+      x[idx]+=amplitude*wave*Math.sin(t*Math.PI)**1.8;
+    }
+  }
   const tyre=await loop(2.89,x=>wash(x,102,960,.13));
   return {
     wind:await loop(4.73,x=>wash(x,85,430,.36),2),
     tyre,bunch:tyre,
+    birds:await loop(8.3,x=>{
+      for(const start of [.36,3.1,5.83]){
+        const f=1900+random()*1240;
+        call(x,start,.16,f,f+610,73);
+        call(x,start+.19,.12,f+530,f-264,110,.85);
+        for(let i=0;i<3;i++)call(x,start+.38+.083*i,.065,f+700,f+380,57,.6);
+      }
+    }),
+    gulls:await loop(10.2,x=>{
+      for(const start of [1.22,6.7]){
+        call(x,start,.54,820,1190,79);
+        call(x,start+.38,.68,1370,722,28,.72);
+        call(x,start+1.09,.25,1070,835,36,.48);
+      }
+    }),
+    surf:await loop(6.4,x=>{
+      wash(x,72,2410,.18);
+      for(let i=0;i<x.length;i++)x[i]*=.18+.82*(.5+.5*Math.sin(i*TAU/x.length*2))**2;
+    },2),
+    falls:await loop(2.95,x=>wash(x,126,5260,.065)),
+    fans:await loop(3.85,x=>{
+      wash(x,300,1740,.26);
+      for(let j=0;j<42;j++){
+        const pitch=243+random()*326;
+        call(x,random()*3.85,.36+random()*.8,pitch,pitch*1.54,24,.093);
+      }
+      for(let j=0;j<120;j++)tap(x,random()*3.85,650+random()*1200,.008,.48);
+    },2),
+    traffic:await loop(1.5,x=>{
+      wash(x,81,1340,.086);
+      for(let i=0;i<x.length;i++)x[i]+=.17*Math.sin(i*TAU*118/hz)+.071*Math.sin(i*TAU*236/hz);
+    }),
+    thunder:await loop(13,x=>{
+      wash(x,34,134,.84);
+      for(let i=0;i<x.length;i++){
+        const t=i/hz;
+        x[i]*=smooth(t*14)*Math.exp(-t*.62)*(.67+.33*Math.cos(t*7.3))*(1-smooth(t-7));
+      }
+    }),
+    cobbles:await loop(2,x=>{
+      for(let i=0;i<136;i++){
+        const at=i/68+random()*.004;
+        tap(x,at,108+random()*80,.012,.28+random()*.52);
+        tap(x,at+.101,81+random()*35,.01,.29);
+      }
+    }),
     gravel:await loop(2.61,x=>{
       wash(x,250,2600,.36);
       for(let i=0;i<620;i++)tap(x,random()*2.61,340+random()*2250,.002,.08+random()**3*.69);
@@ -354,13 +431,28 @@ export function rideMixer(ctx,{shift,...loops}){
   output.gain.value=0;
   output.connect(ctx.destination);
   const layers={};
+  // Short early reflections and a darker tail from the road, drivetrain
+  // and vehicles only. Route all returns through the same mute control.
+  const tunnel=ctx.createGain();
+  tunnel.gain.value=0;
+  for(const [seconds,gain,side] of [[.032,.32,-.58],[.056,.24,.67],[.109,.18,-.18],[.188,.11,.34]]){
+    const delay=ctx.createDelay(.25),filter=ctx.createBiquadFilter(),level=ctx.createGain();
+    delay.delayTime.value=seconds;
+    filter.type="lowpass";filter.frequency.value=3400/(1+seconds*12);
+    level.gain.value=gain;
+    tunnel.connect(delay);delay.connect(filter);filter.connect(level);
+    const pan=ctx.createStereoPanner?.();
+    if(pan){pan.pan.value=side;level.connect(pan);pan.connect(output);}
+    else level.connect(output);
+  }
   for(const [key,buffer] of Object.entries(loops)){
     const player=ctx.createBufferSource(),level=ctx.createGain();
     player.buffer=buffer;
     player.loop=true;
     level.gain.value=0;
     player.connect(level);
-    const pan=(key==="wind"||key==="bunch")&&ctx.createStereoPanner?.();
+    if(["tyre","chain","hub","bunch","traffic","brake","cobbles","gravel"].includes(key))level.connect(tunnel);
+    const pan=["wind","bunch","birds","gulls","surf","traffic","fans","falls"].includes(key)&&ctx.createStereoPanner?.();
     if(pan){level.connect(pan);pan.connect(output);}
     else level.connect(output);
     player.start(0,key==="bunch"?1.37:0);
@@ -373,6 +465,7 @@ export function rideMixer(ctx,{shift,...loops}){
     },
     update(state,input,others,gear,now=ctx.currentTime){
       const mix=rideMix(state,input,others);
+      tunnel.gain.setTargetAtTime(portal(state.edge,state.s),now,.087);
       // Follow the estimated sprocket shown by the bike. The first reading
       // after coasting or resuming isn't a shift.
       if(gear&&lastGear&&gear!==lastGear&&mix.chain[0]){
@@ -380,7 +473,7 @@ export function rideMixer(ctx,{shift,...loops}){
         click.buffer=shift;
         click.playbackRate.value=gear>lastGear?1.06:.89;
         level.gain.value=.24;
-        click.connect(level);level.connect(output);
+        click.connect(level);level.connect(output);level.connect(tunnel);
         click.start(now);
       }
       lastGear=mix.chain[0]?gear:null;

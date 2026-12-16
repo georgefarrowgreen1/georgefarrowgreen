@@ -35,6 +35,8 @@ export function summitCourse(index){
 }
 
 export const tours=[
+  ["Sea to summit",["coastlands","classics","region6"]],
+  ["Regional circuits",["region5","region1","region2","region3","region4","region6","region7","grandTour"]],
   ["Salt & sky",["pass0","bays","summit4"]],
   ["The northern traverse",["pass3","pass7","pass6"]],
   ["Five crowns",summits.map(s=>s.key)]

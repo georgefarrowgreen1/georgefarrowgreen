@@ -39,6 +39,14 @@ import Foundation
     do { try await app.stage(patch) { _, _ in throw WorldStore.Fault.offline }; fatalError("Interrupted download") }
     catch WorldStore.Fault.offline {}
     precondition(store().running == 1)
+    let cancelled = Task {
+      try await app.stage(patch) { _, _ in
+        withUnsafeCurrentTask { $0?.cancel() }
+        return updated
+      }
+    }
+    do { try await cancelled.value; fatalError("Staged cancelled patch") } catch is CancellationError {}
+    precondition(!app.waiting && store().running == 1)
     try await app.stage(patch) { _, _ in updated }
     precondition(app.running == 1 && app.waiting)
     precondition(store().running == 2)

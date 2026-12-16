@@ -1,6 +1,6 @@
 import {stages,teams,standings,category,jerseys} from "./astra-expeditions.js";
 import {h,icon} from "./ui.js";
-import {circuits,plan,roads} from "./alpine-course.js";
+import {circuits,plan,publicRoads} from "./alpine-course.js";
 import {summits,tours,challenge,unlocks} from "./astra-expeditions.js";
 
 export const titleOf=key=>summits.find(s=>s.key===key)?.name||circuits[key]?.name;
@@ -55,7 +55,7 @@ export function deck({book,offline,launch,btn,far,current,events,board}){
   };
   const passport=()=>h("div",{},
     h("div.ax-stats",{},[[far(book.distance),"Distance"],[book.peaks.length,"Summits"],
-      [book.roads.length+" / "+Math.min(24,roads.length),"Roads"],[Object.keys(book.weeks).length,"Weekly medals"]]
+      [book.roads.length+" / "+publicRoads.length,"Roads"],[Object.keys(book.weeks).length,"Weekly medals"]]
       .map(([value,caption])=>h("div",{},h("b",{},value),h("small",{},caption)))),
     h("div.ax-stats",{},[[Math.round(book.gain).toLocaleString()+" m","Ascent"],[category(book.rating),"Category"],
       [book.rating||1000,"Race rating"],[book.wins||0,"Race wins"]].map(([n,title])=>h("div",{},h("b",{},n),h("small",{},title)))),
