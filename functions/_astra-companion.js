@@ -43,6 +43,7 @@ function frame(f){
       [number(a[0],-1100,1100),number(a[1],-1100,1100),number(a[2],-500,500)]:invalid())
   };
   for(const [key,max] of [["pwr",5000],["hr",260],["cad",300]])if(f[key]!=null)result[key]=number(f[key],0,max);
+  if(f.draftWatts!=null)result.draftWatts=number(f.draftWatts,0,32767,true);
   if(result.edge!==24)result.s=number(f.s,0,61000);
   if(f.cue!=null)result.cue=workout(f.cue);
   return JSON.stringify(result);

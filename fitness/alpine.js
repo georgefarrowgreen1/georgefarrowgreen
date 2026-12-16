@@ -2,7 +2,7 @@
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,
   summits,summitCourse,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
 import {director,highlights,clipWriter} from "./astra-tv.js";
-import {rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,reactions,turnButtons,turnOrder,
+import {rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,turnOrder,
   astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
 import {deck,duration,titleOf,distanceOf} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
@@ -916,6 +916,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     state.scene={light:lightingMode,weather:sky==="forecast"?snow?"snow":wet?"rain":"clear":sky};
     state.broadcast={metres:Math.round(state.metres),seconds:Math.floor(state.seconds)};
   }
+  function resetMotion(){
+    state.speed=state.stand=state.sprintHold=0;
+    state.draft=state.draftWatts=0;
+    state.climbCycle=null;
+  }
   function start(ride,hasSensor) {
     endPreview();stopEvent();
     if(state.stage!=null||event&&event.kind!=="group"){settings.equal=true;measurements();cohesion=false;}
@@ -933,7 +938,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     state.lane??=1.41;state.brake=false;
     state.metres??=ride.distance||0;state.seconds??=ride.s?.t?.at(-1)||0;
-    state.speed=state.stand=state.sprintHold=0;state.climbCycle=null;manual=!hasSensor;
+    resetMotion();manual=!hasSensor;
     if(remember){
       const changed={};
       for(const k of ["weight","heightCm"])if(settings[k] && settings[k]!==known[k])changed[k]=known[k]=settings[k];
@@ -1033,8 +1038,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const power=stat("power","W");
     power.className="al-power";
     const source=h("span.al-source");
-    const gauges=instruments();
-    const sensors=h("section.al-card.al-sensors",{},power,stat("kg","W/kg"),stat("cad","RPM"),stat("hr","BPM"),source,gauges.history,gauges.split);
+    const gauges=instruments(),draft=draftReadout();
+    const sensors=h("section.al-card.al-sensors",{},power,stat("kg","W/kg"),stat("cad","RPM"),stat("hr","BPM"),source,gauges.history,gauges.split,draft.el);
     const road=h("b"),ascent=h("span");
     const top=h("section.al-card.al-top",{},
       h("div.al-totals",{},stat("speed",unit+"/h"),stat("distance",unit),stat("height",metric?"m ↑":"ft ↑"),stat("time","Time")),
@@ -1051,13 +1056,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(state.stage!=null||event)return;
       state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
       state.dir*=-1;state.pick=null;state.name=track?"imported":"free";
-      state.speed=state.stand=state.sprintHold=0;state.climbCycle=null;
+      resetMotion();
       turnKey="";refresh();
     });
     if(state.stage!=null)reverse.disabled=true;
     const steer=dir=>{state.targetLane=clamp((state.targetLane??state.lane)+dir*.45,-3.2,3.2);refresh();};
     const braking=btn("Brake",()=>{
       state.brake=!state.brake;braking.setAttribute("aria-pressed",String(state.brake));
+      if(state.brake)state.draftWatts=0;
       braking.textContent=state.brake?"Release brake":"Brake";refresh();
     });
     braking.setAttribute("aria-pressed","false");
@@ -1189,7 +1195,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const air=state.conditions;
       line.textContent=air.label+" · "+roadSurface(state)+" · "+display(air.wind*1000/scale)+" "+unit+"/h wind";
       forces.textContent=display(Math.abs(state.headwind||0)*3600/scale)+" "+unit+"/h "+(state.headwind<0?"tail":"head")+"wind · "+
-        display(Math.abs(state.crosswind||0)*3600/scale)+" crosswind · "+display((state.draft||0)*100)+"% draft";
+        display(Math.abs(state.crosswind||0)*3600/scale)+" crosswind · "+display((state.draft||0)*100)+"% draft"+
+        (state.draftWatts?" · ≈"+state.draftWatts+" W saved":"");
+      draft.update(state.draftWatts);
       reserve.textContent="Reserve "+display((state.reserve??20000)/200)+"% · "+(ftp?"FTP ":"Est. FTP ")+rider.cp+" W · Line "+display(state.lane,1)+" m"+(motion.get("self")?.gear?" · Est. gear "+motion.get("self").gear:"");
       race.textContent=state.brake?"Braking":state.draft>.005?display(state.draft*100)+"% draft":"Race";
       data.power.textContent=display(wattsShown);

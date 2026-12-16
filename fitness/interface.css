@@ -633,6 +633,14 @@ dialog.ac-screen {color-scheme:dark;box-sizing:border-box;color:#f4fbfc;backgrou
 .ac-map {position:relative;overflow:hidden;border-radius:20px;background:#13364a}
 .ac-screen canvas {width:100%;display:block}
 .ac-map button {position:absolute;bottom:8px;right:8px;background:#081524ed}
+.ac-draft {display:flex;align-items:center;gap:6px;font-weight:650;color:#a1f9df;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ac-draft strong {margin-left:auto;color:#fff;font-weight:750}
+/* Keep the rider and route visible in the middle of the map. */
+.ac-map .ac-draft {
+  position:absolute;bottom:12px;left:8px;box-sizing:border-box;max-width:calc(50% - 22px);
+  background:#081524ed;padding:8px;gap:2px 4px;flex-wrap:wrap;border-radius:12px;font-size:13px;pointer-events:none
+}
+@media(max-width:439px){.ac-map .ac-draft span {display:none}}
 .ac-metrics,.ac-turns {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .ac-actions button {flex:1;font-size:13px;padding:6px 3px;min-height:50px;overflow-wrap:anywhere}
 .ac-metrics div {border-radius:14px;background:#172b3a;padding:10px 8px}

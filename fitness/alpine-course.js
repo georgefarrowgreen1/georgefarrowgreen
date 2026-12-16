@@ -375,7 +375,7 @@ export function airflow(st,p,weather={},peers=[],elapsed=0){
   const head=east*p.fx+south*p.fz,side=-east*p.fz+south*p.fx;
   const apparent=st.speed+head,lane=st.lane??1.41;
   let wake=0;
-  if(apparent>1)for(const other of peers){
+  if(!st.tt&&apparent>1)for(const other of peers){
     if(!Number.isFinite(other.speed)||other.speed<1)continue;
     const gap=draftGap(st,other,elapsed);
     if(gap==null||gap<.65||gap>17)continue;
@@ -422,15 +422,17 @@ function shiftWeight(stand,up,dt){
   return mix(stand||0,up?1:0,-Math.expm1(-(up?5:3.6)*dt));
 }
 
+const driveEfficiency=.972;
 // Crank power takes precedence. Wheel-only input is converted to an equivalent
 // flat-road effort, so coasting and grade still work. None of the estimates
 // become sensor samples. SI units, with altitude in metres above sea level.
 // Peers are a start-of-step array or a function of elapsed seconds.
 export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
+  if(dt>5)st.draft=st.draftWatts=0;
   if (!(dt>0 && dt<=5)) return 0;
   const {mass,cda}=rider;
   const vWheel=values.spd;
-  const flat=vWheel!=null?vWheel*(mass*9.81*.0045+.5*1.16*cda*vWheel*vWheel)/.972:null;
+  const flat=vWheel!=null?vWheel*(mass*9.81*.0045+.5*1.16*cda*vWheel*vWheel)/driveEfficiency:null;
   const measured=values.pwr??flat??(values.cad!=null?1.75*values.cad:null);
   const requested=measured??manual;
   const wet=clamp(conditions.wet||0);
@@ -452,7 +454,8 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     // Estimate 10% more frontal drag at full extension, without changing
     // the measured crank power or the rider's saved CdA.
     const area=cda*(1+.1*(st.stand||0));
-    const drag=.5*air*area*(1+yaw*(.12+.035*(rider.wheel||0)))*rel*Math.hypot(rel,side)*(1-draft);
+    const exposedDrag=.5*air*area*(1+yaw*(.12+.035*(rider.wheel||0)))*rel*Math.hypot(rel,side);
+    const drag=exposedDrag*(1-draft);
     const surface=roadSurface(st);
     const loose=surface==="Gravel";
     const rolling=(loose?(rider.gravel?.007:.011):surface==="Timber"?.006:.0045)*(rider.roll||1)*(1+.08*wet);
@@ -468,8 +471,13 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
         (capacity-w)*(1-Math.exp(-h*(1-watts/rider.cp)/280))),0,capacity);
     }
     // High wheel speed alone (for example on a descent) isn't a sprint.
-    posture(st,h,p.grade,watts>0&&values.cad!==0&&!st.brake,measured==null?watts:values.pwr);
+    const driving=watts>0&&values.cad!==0&&!st.brake;
+    posture(st,h,p.grade,driving,measured==null?watts:values.pwr);
     st.draft=draft;st.headwind=head;st.crosswind=side;
+    // Extra crank watts needed to match this speed in open air. Use the same
+    // drag forces as the integrator, including wind, air density and stance.
+    // Keep this display estimate separate from power samples and rider work.
+    st.draftWatts=driving&&draft>0&&v>=.65?Math.round((exposedDrag-drag)*v/driveEfficiency):0;
     const grip=(loose?.78:1)*(1-wet*(surface==="Timber"?.42:.23));
     // Positive signed curvature turns towards a positive lane offset.
     // Taking a wider line trades distance for a larger cornering radius.
@@ -477,7 +485,7 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     const vmax=p.limit*Math.sqrt(grip*radius);
     st.joules=(st.joules||0)+h*watts;
     const brake=st.brake?4.8*grip:0;
-    const accel=(.972*watts/Math.max(v,.65)-resistance)/(mass+1.25);
+    const accel=(driveEfficiency*watts/Math.max(v,.65)-resistance)/(mass+1.25);
     const speed=clamp(v+h*(brake?-brake:clamp(accel,-3,2.7)),0,Math.max(vmax,v-3*grip*h));
     const ds=(v+speed)*.5*h;
     travel(st,ds/radius);st.speed=speed;

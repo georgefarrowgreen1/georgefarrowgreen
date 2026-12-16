@@ -303,7 +303,10 @@ try{
     await mac.click("Leave stage");
     await mac.choose("Route","free");
     const intervals=!!process.env.ASTRA_INTERVALS;
-    if(intervals){
+    if(!intervals){
+      await mac.choose("Ride with","pace");
+      await mac.choose("Conditions","clear");
+    }else{
       await mac.choose("Workout",":intervals");
       for(const [name,value] of [["Repeats","1"],["Work (s)","12"],["Recovery (s)","8"]]){
         const input=mac.dialog.getByLabel(name,{exact:true});
@@ -318,6 +321,28 @@ try{
     await panel.locator(".online").waitFor();
     assert.match(await panel.locator(".ac-metrics").innerText(),/140 W/);
     if(!intervals){
+      const saving=panel.locator(".ac-draft");
+      await saving.waitFor();
+      assert.match(await saving.textContent(),/≈[1-9]\d* W/);
+      assert(await mac.dialog.locator(".al-sensors .ac-draft").isVisible());
+      assert.equal(await mac.dialog.locator(".al-power b").innerText(),"140");
+      for(const [width,height] of [[320,568],[390,844]]){
+        await phone.p.setViewportSize({width,height});
+        assert(await saving.evaluate(el=>{
+          const map=el.closest(".ac-map").getBoundingClientRect(),badge=el.getBoundingClientRect();
+          return badge.width>0&&badge.right<map.left+map.width/2-12&&el.scrollWidth<=el.clientWidth;
+        }),"Leave the rider marker clear on the phone");
+      }
+      if(process.env.ALPINE_SHOTS){
+        await phone.p.screenshot({path:process.env.ALPINE_SHOTS+"/draft.png"});
+        await mac.shot("draft-hud");
+      }
+      await mac.click("Race controls");
+      await mac.click("Brake");
+      assert(await mac.dialog.locator(".al-sensors .ac-draft").isHidden());
+      await saving.waitFor({state:"hidden"});
+      await mac.click("Release brake");
+      await mac.click("Race controls");
       const target=mac.dialog.getByLabel("Simulated power in watts");
       await target.fill("2000");await target.press("Enter");
       await panel.getByText("2000 W · sim",{exact:true}).waitFor();

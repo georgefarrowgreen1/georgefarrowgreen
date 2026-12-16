@@ -210,8 +210,22 @@ export function rideScreen(st,values,{turns,social,sim,watts,cue}){
   }
   return {edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
     ...(cue?{cue}:{}),pwr:sim?watts:values.pwr,hr:values.hr,cad:values.cad,speed:round(st.speed),
+    ...(st.draftWatts>0&&st.draftWatts<=32767?{draftWatts:st.draftWatts}:{}),
     grade:round(p.grade*100),seconds:Math.floor(st.seconds),metres:Math.round(st.metres),
     climb:Math.round(st.ascent),remaining:Math.round(left(st)),ahead};
+}
+
+// The ride and Companion show the same estimate without announcing every tick.
+export function draftReadout(){
+  const label="Estimated power saved by drafting at this speed";
+  const value=h("strong");
+  const el=h("div.ac-draft",{hidden:true,role:"group","aria-label":label,title:label},
+    svg(`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 8h9a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-3-3M5 16h9a3 3 0 1 1-3 3"/></svg>`),
+    "Draft",value,h("span",{},"saved"));
+  return {el,update(watts){
+    el.hidden=!(watts>0);
+    value.textContent=el.hidden?"":"≈"+watts+" W";
+  }};
 }
 
 export function shareScreen(api,current,read,receive,notify){
@@ -382,9 +396,9 @@ export function openCompanion(owner,current,metric=true){
     h("div",{},h("small",{},k),metrics[k]=h("b",{},"—"))));
   const feedback=h("p",{role:"status"}),actions=h("div.ac-actions",{},key("Lap",()=>command("lap")),key("Pause ride",()=>command("pause")));
   const wave=h("div.ac-actions",{},Object.entries(reactions).map(([kind,label])=>key(label,()=>command(kind))));
-  const workout=intervalPanel();
+  const workout=intervalPanel(),draft=draftReadout();
   const panel=h("section",{hidden:true},h("div.ac-guidance",{},road,instruction),
-    h("div.ac-map",{},map,mapToggle),turns,workout.el,tiles,h("div.ac-profile",{},climb,chart),actions,wave,feedback);
+    h("div.ac-map",{},map,draft.el,mapToggle),turns,workout.el,tiles,h("div.ac-profile",{},climb,chart),actions,wave,feedback);
   const waiting=h("div.ac-wait",{},h("strong",{},"Ready for your ride"),
     h("p",{},"On your Mac, turn on Companion in Astra and start riding with the same InFlite account."));
   const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("header",{},h("b",{},"Astra Companion"),status,close),waiting,panel);
@@ -419,6 +433,7 @@ export function openCompanion(owner,current,metric=true){
     turns.hidden=!show;
     choices?.select(st.pick);
     workout.update(st.cue,null,Date.now()-last);
+    draft.update(st.draftWatts);
     metrics.Power.textContent=num(st.pwr)+(st.sim?" W · sim":" W");
     metrics.Speed.textContent=(st.speed*3600/metre).toFixed(1)+" "+unit+"/h";
     metrics.Grade.textContent=(st.grade>0?"+":"")+st.grade+"%";

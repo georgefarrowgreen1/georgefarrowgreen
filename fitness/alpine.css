@@ -47,6 +47,17 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 .al-sensors .al-power b { font-size:clamp(28px,3vw,44px); }
 .al-sensors .al-power span { font-size:16px;color:white; }
 .al-sensors .al-source { grid-column:1/-1;color:#a4f6e8; }
+.al-sensors .ac-draft {grid-column:1/-1;background:#76ebc51c;border-radius:9px;padding:6px 10px;font-size:var(--rail,13px)}
+.al-minimal .ac-draft {display:none}
+@media (max-width:879px), (max-height:520px) {
+  .al-sensors .ac-draft {font-size:11px;padding:4px;gap:3px}
+  .al-sensors .ac-draft span {display:none}
+  .al-sensors .ac-draft svg {width:14px;height:14px}
+  .al-hud:has(.al-target:not([hidden])) .al-sensors .ac-draft {display:none}
+}
+@media (max-width:640px) and (orientation:landscape) {
+  .al-sensors .ac-draft svg {display:none}
+}
 .al-top { width:clamp(344px,41vw,575px);left:50%;transform:translateX(-50%);padding:9px 14px 0;overflow:hidden; }
 .al-totals { display:flex;align-items:center;justify-content:space-between;gap:6px; }
 .al-totals>div { display:flex;align-items:baseline;gap:4px; }

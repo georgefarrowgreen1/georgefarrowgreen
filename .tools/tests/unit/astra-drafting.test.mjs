@@ -2,10 +2,70 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {advance,spawn,travel,riderPhysics,roads,packetRiders,riderTimeline,installCourse} from "../../../fitness/alpine-course.js";
 import {field,raceStep} from "../../../fitness/astra-expeditions.js";
+import {rideScreen} from "../../../fitness/astra-club.js";
+import {fixture} from "./fixtures/fitness-social.mjs";
+import {astra} from "../../../functions/_fit-social.js";
 
 const body=riderPhysics(72,178);
 const rider=(dir=1)=>({...spawn("lake",dir),s:100,speed:10,lane:1.41,metres:0,seconds:0});
 const close=(a,b)=>assert(Math.abs(a-b)<1e-8,a+" vs "+b);
+
+test("Draft watts reproduce the sheltered rider's speed when added to a solo effort",()=>{
+  const savings=[];
+  for(const weather of [{},{wind:14,dir:90},{wind:14,dir:270},{wind:14,dir:180,temp:3}]){
+    const me=rider(),solo=rider(),wheel=travel(rider(),1.5);
+    const input={pwr:180,cad:87};
+    advance(me,.1,input,body,0,weather,[wheel]);
+    assert.equal(me.joules,18);
+    assert.equal(input.pwr,180);
+    assert(Number.isInteger(me.draftWatts)&&me.draftWatts>0);
+    advance(solo,.1,{pwr:180+me.draftWatts},body,0,weather);
+    // At 10 m/s the half-watt rounding error changes speed by < 0.00007 m/s.
+    assert(Math.abs(me.speed-solo.speed)<.00007);
+    savings.push(me.draftWatts);
+  }
+  const [calm,head,tail]=savings;
+  assert(head>calm&&calm>tail);
+  const standing={...rider(),stand:1};
+  advance(standing,.1,{pwr:1100},body,0,{},[travel(rider(),1.5)]);
+  assert(standing.draftWatts>calm);
+});
+
+test("No draft savings linger after coasting, braking, losing the wheel or a recording gap",()=>{
+  const me=rider(),lead=travel(rider(),1.5);
+  advance(me,.1,{pwr:180},body,0,{},[lead]);
+  assert(me.draftWatts>0);
+  for(const [state,input,peers,dt] of [
+    [{},{pwr:0},[lead]],[{},{pwr:180,cad:0},[lead]],[{brake:true},{pwr:180},[lead]],
+    [{tt:true},{pwr:180},[lead]],[{speed:0},{pwr:180},[lead]],
+    [{},{pwr:180},[]],[{},{pwr:180},[lead],6]
+  ]){
+    const current={...me,...state};
+    advance(current,dt??.1,input,body,0,{},peers);
+    assert.equal(current.draftWatts,0);
+  }
+});
+
+test("Companion forwards the rounded saving only to the current rider and clears it next frame",async t=>{
+  const {env,sql}=await fixture();t.after(()=>sql.close());
+  const call=(action,extra={},owner="alex-internal")=>astra(env,owner,{op:"companion",action,...extra});
+  const me=rider(),values={pwr:181,cad:81},screen=()=>rideScreen(me,values,{turns:true,sim:false,social:true});
+  advance(me,.1,values,body,0,{},[travel(rider(),1.5)]);
+  const data=screen();
+  assert(data.draftWatts>0);
+  const {id}=await call("open",{data:{...data,wind:13,cda:.27,wheelOwner:"private"}});
+  const live=(await call("read")).data;
+  assert.deepEqual(live,JSON.parse(JSON.stringify(data)));
+  assert.equal(live.pwr,181);
+  assert.deepEqual(await call("read",{},"maya-internal"),{});
+  for(const draftWatts of [-1,3.5,32768,"42"]){
+    await assert.rejects(call("update",{id,data:{...data,draftWatts}}));
+  }
+  advance(me,.1,values,body);
+  assert(!("draftWatts" in screen()));
+  await call("update",{id,data:screen()});
+  assert(!("draftWatts" in (await call("read")).data));
+});
 
 test("A moving wheel offers the same draft over a long update and consecutive 100 ms steps",()=>{
   for(const dir of [1,-1])for(const duration of [.5,1,3]){
@@ -17,6 +77,7 @@ test("A moving wheel offers the same draft over a long update and consecutive 10
     }
     assert(a.draft>.39);
     close(distance,total);close(a.speed,b.speed);close(a.draft,b.draft);
+    assert.equal(a.draftWatts,b.draftWatts);
     assert.deepEqual(lead,copy);
   }
 });
@@ -74,6 +135,7 @@ test("Live and virtual wheels agree through a reordered update and a delayed dup
   advance(me,.5,{pwr:175},body,0,{},t=>sample(2000+t*1000));
   advance(paced,.5,{pwr:175},body,0,{},[lead]);
   close(me.speed,paced.speed);close(me.s,paced.s);close(me.draft,paced.draft);
+  assert.equal(me.draftWatts,paced.draftWatts);
   assert(me.draft>.39);
   const duplicate=packetRiders([other,{...row,s:104,updated:3250}],next,5700,5120,270);
   const stale=riderTimeline(duplicate,next);
