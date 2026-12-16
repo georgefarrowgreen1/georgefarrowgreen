@@ -2392,12 +2392,17 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     people.push({r:st,p,lane:riderLine(st),kit:st.outfit?.[0]??st.kit??0,tuck,depth:0});
     for(const other of riders){
       const q=at(other),lane=riderLine(other),world=pointAt(q,2.12,lane),v=sub(world,eye);
-      const dot=b=>v[0]*b[0]+v[1]*b[1]+v[2]*b[2],depth=dot(forward);
-      // A rider dropping behind must not pass through the chase lens.
-      if(depth<frame.rig.rear-1.48 || depth>145 || abs(dot(right)*fx)>depth+2)continue;
-      const opacity=(other.opacity??1)*smooth((depth-frame.rig.rear+1.48)/1.15);
+      const dot=b=>v[0]*b[0]+v[1]*b[1]+v[2]*b[2],depth=dot(forward),side=dot(right);
+      // Riders in our line fade before reaching the lens. Let an oncoming
+      // cyclist in the other lane ride past the side of a wide display.
+      const oncoming=other.ambient&&other.dir!==st.dir;
+      const near=frame.rig.rear-1.48;
+      const cut=oncoming?mix(near,1.1,smooth((abs(side)-.8)/1.1)):near;
+      if(depth<cut || depth>145 || abs(side*fx)>depth+2)continue;
+      const opacity=(other.opacity??1)*smooth((depth-cut)/1.15);
       if(opacity<.01)continue;
-      const label=opacity>.5&&other.label && depth<62?{x:.5+.5*fx*dot(right)/depth,y:.5-.5*fy*dot(up)/depth,text:other.label}:null;
+      const show=!oncoming||depth>frame.rig.rear+max(5,.45*(st.speed+other.speed));
+      const label=show&&opacity>.5&&other.label&&depth<62?{x:.5+.5*fx*side/depth,y:.5-.5*fy*dot(up)/depth,text:other.label,joined:other.joined}:null;
       const known=retained.get(other.id);
       if(!known&&depth>range.far)continue;
       const fine=!economy&&depth<(known?.fine?detail+1.8:detail-.6);
@@ -2422,7 +2427,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     for(const t of visible)draw(t.shadow);
     gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,255);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);
     gl.uniform1i(controls.castShadow,1);
-    const vehicleRow=reduced?null:traffic(st,epoch);
+    const vehicleRow=reduced?null:traffic(st,epoch,riders);
     if(vehicleRow&&vehicleRow.fade>.5)vehicle(vehicleRow,true);
     for(const a of people){
       const shade=(a.opacity??1)*smooth((range.shade-a.depth)/5);

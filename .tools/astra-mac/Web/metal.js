@@ -1,5 +1,5 @@
 import {dayCycle,lighting as presets} from "../../../fitness/alpine-light.js";
-import {at,travel,roadGap,roadSurface,left,IMPORTED,roads,publicRoads,markings,markingProfile,outfit} from "../../../fitness/alpine-course.js";
+import {at,travel,roadViewGap,roadSurface,left,IMPORTED,roads,publicRoads,markings,markingProfile,outfit} from "../../../fitness/alpine-course.js";
 
 import {roadJunctions} from "../../../fitness/alpine-land.js";
 
@@ -92,7 +92,7 @@ export function metalPacket(st,riders,lighting,now,reduced){
       break;
     }
   }
-  const group=riders.map(r=>({r,d:roadGap(st,r)}))
+  const group=riders.map(r=>({r,d:roadViewGap(st,r)}))
     .filter(({d,r})=>d!=null&&d>=-1.4&&d<=110&&(r.opacity??1)>.35)
     .sort((a,b)=>a.d-b.d).slice(0,11);
   const actors=[pose(st),...group.map(({r})=>pose(r))];

@@ -521,6 +521,34 @@ function marker(c,x,y,angle,friend=false){
   c.fillStyle=friend?"#6b41d3":"#f5491d";c.strokeStyle="white";c.lineWidth=3.5;
   c.fill();c.stroke();c.restore();
 }
+// Place a chevron on the right of each rider's actual road tangent. At
+// passing distance widen that separation so the orange player stays clear.
+export function roadArrows(others,dir,xy,rotation,[px,py],w,h){
+  const arrows=[];
+  function place(r){
+    const p=at(r),[mx,my]=xy(p);
+    const angle=Math.atan2(p.fx,-p.fz)+rotation;
+    const lane=11+20*smooth(1-hypot(mx-px,my-py)/42);
+    const x=mx+Math.cos(angle)*lane,y=my+sin(angle)*lane;
+    if(x< -14||x>w+14||y< -14||y>h+14)return;
+    if(arrows.some(a=>hypot(a.x-x,a.y-y)<21))return;
+    arrows.push({x,y,angle,joined:r.joined,oncoming:r.dir!==dir});
+  }
+  // Where many riders share a few pixels, always keep the chosen wheel.
+  for(const r of others)if(r.ambient&&r.joined)place(r);
+  for(const r of others)if(r.ambient&&!r.joined)place(r);
+  return arrows;
+}
+function roadArrow(c,{x,y,angle,joined,oncoming}){
+  c.save();c.translate(x,y);c.rotate(angle);
+  c.beginPath();
+  const tip=dy=>{c.moveTo(-7,dy+4);c.lineTo(0,dy-4);c.lineTo(7,dy+4);};
+  tip(joined?-5:0);
+  if(joined)tip(5);
+  c.strokeStyle="#082637";c.lineWidth=10;c.stroke();
+  c.strokeStyle=joined?"#72ffbb":oncoming?"white":"#55dbff";
+  c.lineWidth=5;c.stroke();c.restore();
+}
 // Mini maps move every telemetry tick. Reject whole sections before
 // projecting the individual samples. 96 is a multiple of every map stride.
 const mapBounds=new WeakMap();
@@ -663,6 +691,8 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
     c.strokeStyle=k?"#ff902e":"#fff8e8";c.lineWidth=width;c.stroke(paths[k]);
   }
   if(trail)return traceRide(c,xy,trail.paths,w,h);
+  const player=xy(p);
+  const arrows=others.some(r=>r.ambient)?roadArrows(others,st.dir,xy,rotation,player,w,h):[];
   if(full&&bounds){
     for(const p of [roads[IMPORTED].points[0],roads[IMPORTED].points.at(-1)]){
       c.beginPath();c.arc(...xy(p),9,0,TAU);c.fillStyle="#172135";c.fill();c.strokeStyle="white";c.lineWidth=3;c.stroke();
@@ -670,7 +700,7 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
   }
   const earth=bounds&&roads[IMPORTED].source.earth;
   if(full&&(!bounds||earth)){
-    const occupied=[[...xy(p),17]];
+    const occupied=[[...player,17],...arrows.map(a=>[a.x,a.y,12])];
     const font=clamp(max(w,h)*.017,21,26);
     function label(text,q,priority=false){
       const [X,Y]=xy(q);
@@ -705,16 +735,28 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
     }
   }
   if(!bounds&&!preview&&(mini||level>=1))for(const cafe of cafes){
-    const [cx,cy]=xy(at({...cafe,dir:1}));
-    if(cx<0||cy<0||cx>w||cy>h)continue;
+    const q=at({...cafe,dir:1}),[mx,my]=xy(q);
+    // A visible pin can still have its anchor just outside the viewport.
+    const pad=mini?76:16;
+    if(mx< -pad||my< -pad||mx>w+pad||my>h+pad)continue;
+    let cx=mx,cy=my;
+    // Keep the café pin on its own verge, clear of both passing lanes.
+    if(mini){
+      const d=cafe.side*(40+20*smooth(1-hypot(mx-player[0],my-player[1])/58));
+      const angle=Math.atan2(q.fx,-q.fz)+rotation;
+      cx+=d*Math.cos(angle);cy+=d*sin(angle);
+      c.beginPath();c.moveTo(mx,my);c.lineTo(cx,cy);
+      c.strokeStyle="#15333c";c.lineWidth=3;c.stroke();
+    }
     c.save();c.translate(cx,cy);
     c.beginPath();c.arc(0,0,15,0,TAU);c.fillStyle="#15333c";c.fill();
     c.lineWidth=2;c.strokeStyle="#90ffd9";c.stroke();
     c.beginPath();c.arc(5,-1,4,-1.57,1.57);c.stroke();
     c.fillStyle="#90ffd9";c.fillRect(-7,-5,12,9);c.fillRect(-8,6,16,1.75);c.restore();
   }
-  for(const r of others)marker(c,...xy(at(r)),0,true);
-  marker(c,...xy(p),heading+rotation);
+  for(const arrow of arrows)roadArrow(c,arrow);
+  for(const r of others)if(!r.ambient)marker(c,...xy(at(r)),0,true);
+  marker(c,...player,heading+rotation);
   if(full && view.probe){
     const [x,y]=xy(view.probe);
     c.beginPath();c.arc(x,y,11,0,TAU);c.fillStyle="#112f46";c.fill();

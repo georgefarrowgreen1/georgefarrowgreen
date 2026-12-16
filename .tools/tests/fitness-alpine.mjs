@@ -485,8 +485,63 @@ async function studio(){
   assert.deepEqual(errors,[]);
   console.log("PASS Astra studio, standby, sensor-free review, discard recovery and responsive controls");
 }
+async function roadRiders(){
+  for(const [width,density] of [[1280,"busy"],[390,"quiet"]]){
+    const {p,dialog,click,choose,shot}=await open(alex,width>=1200,width,"dark",true);
+    if(width===1280&&!gpu)await p.setViewportSize({width,height:900});
+    const live=[];
+    p.on("request",req=>{if(/\/api\/fitness\/ride-(world|stream)/.test(req.url()))live.push(req.url());});
+    p.on("websocket",socket=>{if(socket.url().includes("/api/fitness/ride-stream"))live.push(socket.url());});
+    assert.equal(await dialog.getByRole("combobox",{name:"Ride with",exact:true}).inputValue(),"solo");
+    const field=dialog.getByRole("combobox",{name:"Road riders",exact:true});
+    assert.equal(await field.inputValue(),"regular");
+    await choose("Route","free");
+    await choose("Road riders",density);
+    await field.scrollIntoViewIfNeeded();
+    await shot("road-setup-"+width);
+    await click("Start ride");
+    await dialog.locator(".al-load").waitFor({state:"hidden"});
+    assert.equal(await dialog.locator("canvas.al-road").isVisible(),gpu);
+    await shot("road-riders-"+width);
+    await click("Riders");
+    const panel=dialog.locator(".al-racing");
+    const nearby=panel.getByRole("combobox",{name:"Nearby cyclist",exact:true});
+    await nearby.waitFor();
+    assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Road controls fit at "+width);
+    await click("Ride together");
+    const list=dialog.locator(".al-crowd"),paired=list.locator(".ar-together");
+    await paired.waitFor({state:"attached"});
+    assert(await nearby.isDisabled()&&await nearby.inputValue(),"Keep the chosen cyclist while paired");
+    if(await list.isVisible()){
+      const box=await list.boundingBox(),drawer=await panel.boundingBox();
+      assert(box.y+box.height<=drawer.y+1,"Roster clears the Riders drawer at "+width);
+    }
+    await shot("road-together-"+width);
+    await click("Leave rider");
+    await paired.waitFor({state:"detached"});
+    await click("Ride together");
+    await paired.waitFor({state:"attached"});
+    await click("U-turn");
+    await paired.waitFor({state:"detached"});
+    await panel.getByRole("button",{name:"Ride together",exact:true}).waitFor();
+    await click("Pause");
+    assert.equal(await field.inputValue(),density);
+    await choose("Road riders","off");
+    await click("Resume");
+    await click("Race controls");
+    await panel.waitFor();
+    assert(await nearby.isHidden(),"No virtual rider controls when roads are empty");
+    assert(await list.isHidden(),"No virtual riders when roads are empty");
+    assert.deepEqual(live,[],"Solo cyclists must stay off the live service");
+    await p.context().close();
+  }
+  assert.deepEqual(errors,[]);
+  console.log("PASS local road riders, optional pairing, U-turn release and empty roads on desktop and phone");
+}
 try{
-  if(process.env.ASTRA_STUDIO){
+  if(process.env.ASTRA_ROAD_RIDERS){
+    await roadRiders();
+  }else if(process.env.ASTRA_STUDIO){
     await studio();
   }else if(process.env.ASTRA_GLASS){
     for(const [width,height,theme] of [[390,844,"dark"],[320,568,"light"],[844,390,"dark"],[1320,874,"light"],[1440,900,"dark"]]){

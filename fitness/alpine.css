@@ -1853,3 +1853,25 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 @media(max-height:620px){
   .al-turn .ac-road .al-outlook {display:none}
 }
+
+/* Virtual cyclists share the ride controls and map's direction key. */
+.rr .al-racing .ar-riders {padding-bottom:12px;border-bottom:1px solid #ffffff2b;gap:8px}
+.rr .al-racing .ar-riders>b,.ar-key {grid-column:1/-1}
+.rr .al-racing .ar-riders small {line-height:1.4}
+.rr .al-racing .ar-riders small:first-of-type {font-weight:650;color:white}
+.rr .al-racing .ar-riders button {padding:8px 13px;white-space:normal;max-width:122px;background:#98fadd;color:#0c3138}
+.ar-key {display:flex;flex-wrap:wrap;gap:5px 14px;color:#d3eaf0;font-size:12px}
+.ar-key span {display:inline-flex;align-items:center;gap:6px}
+.ar-key i {display:inline-block;width:10px;height:10px;color:#67e3ff;background:currentColor;clip-path:polygon(50% 0,100% 100%,50% 70%,0 100%)}
+.ar-key .ar-facing {color:white;transform:rotate(180deg)}
+.ar-key .ar-pair {color:#98fadd;height:14px;clip-path:polygon(50% 0,100% 40%,50% 27%,0 40%,50% 0,50% 42%,100% 100%,50% 80%,0 100%,50% 42%)}
+.al-crowd .ar-together {color:var(--aqua);font-weight:650}
+.rr .al-hud .al-names span.ar-joined {background:#98fadd;color:#092d34;border-color:#e7fff8}
+.al-crowd .ar-style {display:block;color:#bbd4de;font-size:.88em;font-style:normal;font-weight:500}
+@media (min-width:880px) {
+  .al-racing:has(.ar-riders) {width:356px}
+}
+.al-hud .al-crowd.ar-compact {visibility:hidden}
+@media (max-width:879px) and (max-height:815px), (max-height:520px) {
+  .al-hud:has(.al-racing:not([hidden]) .ar-riders) .al-crowd {visibility:hidden}
+}

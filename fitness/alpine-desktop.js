@@ -1,7 +1,7 @@
 // Display, instruments and sound for Astra. The preview follows the course on a
 // separate position so exploring a climb can never move a recorded ride.
 import {h,icon,svg} from "./ui.js";
-import {spawn,at,travel,roads,TAU,clamp,smooth,crankRPM,roadGap,roadSurface,traffic,crowds,portal,cascades,village,IMPORTED} from "./alpine-course.js";
+import {spawn,at,travel,roads,TAU,clamp,smooth,crankRPM,roadViewGap,roadSurface,traffic,crowds,portal,cascades,village,IMPORTED} from "./alpine-course.js";
 import {cover} from "./alpine-land.js";
 
 export function survey(name,dir,length,steps=360){
@@ -290,16 +290,21 @@ export function wheelMix(st,others=[]){
   for(const r of others){
     if(r.ghost||!(r.speed>0))continue;
     // The next switchback can be just metres away across the hillside.
-    const gap=roadGap(st,r);
+    const gap=roadViewGap(st,r);
     if(!Number.isFinite(gap)||Math.abs(gap)>=18)continue;
-    const offset=(r.lane??1.41)-(st.lane??1.41);
+    // Project the smoothed wheel into the listener's frame. With opposite
+    // headings both the lateral axis and the longitudinal velocity reverse.
+    const facing=r.dir===st.dir?1:-1;
+    const offset=facing*(r.pose?.line??r.lane??1.41)-(st.pose?.line??st.lane??1.41);
     const distance=Math.hypot(gap,offset,1); // ears above the wheel
     if(!(distance<18))continue;
     const pan=.95*offset/distance;
     const velocity=clamp(r.speed,0,45);
-    const closing=clamp((speed-velocity)*gap/distance,-32,32);
-    const weight=clamp(velocity/10)*smooth(1-distance/18)/(1+.23*(distance*distance-1));
-    const pass=weight*clamp((velocity-speed)/6)*smooth(.5-gap/17);
+    const relative=speed-facing*velocity;
+    const closing=clamp(relative*gap/distance,-32,32);
+    const weight=(r.opacity??1)*clamp(velocity/10)*smooth(1-distance/18)/(1+.23*(distance*distance-1));
+    const pass=weight*(facing<0?clamp(relative/16)*smooth(1-Math.abs(gap)/10):
+      clamp(-relative/6)*smooth(.5-gap/17));
     approach+=weight*closing;
     passing+=pass;
     passSide+=pass*pan;
@@ -347,7 +352,7 @@ export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000,
   const exertion=smooth(((pwr||0)/(st.cp||250)-.32)/1.15);
   const effort=clamp(st.breath??exertion);
   const {edge,s,dir}=st,{altitude,tunnel}=space;
-  const car=traffic(st,clock),gap=car?.gap||0;
+  const car=traffic(st,clock,others),gap=car?.gap||0;
   const coast=edge===29||edge===28||edge===16||edge===21;
   const woods=edge===27||edge===11||edge===3||edge===18||edge===19;
   const villageHere=village(edge,s);
