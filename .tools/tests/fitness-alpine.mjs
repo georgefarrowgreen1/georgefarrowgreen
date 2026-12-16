@@ -199,8 +199,52 @@ async function plannedTurn(p){
   });
   assert.deepEqual(result,{confirmed:["traverse","traverse",true],next:1,changed:["free",false],quiet:true});
 }
+// Exercise the browser's PCM renderer, not just the target gains. Use the
+// loudest control setting and a full group on a fast, wet descent.
+async function checkRideSounds(p){
+  const result=await p.evaluate(async()=>{
+    const {rideMixer,prepareRideAudio}=await import("/fitness/alpine-desktop.js");
+    const hz=44100,ctx=new OfflineAudioContext(2,hz*5,hz);
+    const mixer=rideMixer(ctx,await prepareRideAudio());
+    const bike={speed:11,dir:1,edge:0,s:100};
+    const fast={...bike,edge:4,s:1300,speed:31,conditions:{wet:1},brake:true,crosswind:10};
+    const pack=Array(20).fill(fast);
+    mixer.volume(100,0);
+    mixer.update(bike,{pwr:220,cad:85},[],5,1);
+    mixer.update({...bike,s:420},{pwr:2000,cad:110},[],8,2);
+    mixer.update(fast,{pwr:0,cad:0},pack,8,3);
+    mixer.volume(0,4);
+    const pcm=await ctx.startRendering();
+    return [0,1].map(channel=>{
+      const x=pcm.getChannelData(channel),peak=[0,0,0,0,0];
+      for(let i=0;i<x.length;i++){
+        const second=Math.floor(i/hz);
+        if(second!==4||i>4.25*hz)peak[second]=Math.max(peak[second],Math.abs(x[i]));
+      }
+      return peak;
+    });
+  });
+  for(const peak of result){
+    assert.equal(peak[0],0);
+    assert(peak.slice(1,4).every(v=>v>.04&&v<1),"Audible with headroom on both channels");
+    assert(peak[4]<1e-5,"Mute fades to silence");
+  }
+}
+
 async function desktopRide({p,dialog,shot,click}){
   const key=k=>p.keyboard.press(k);
+  await checkRideSounds(p);
+  const speaker=dialog.getByRole("button",{name:"Ride sounds",exact:true});
+  await key("s");
+  assert.equal(await speaker.getAttribute("aria-pressed"),"false");
+  await speaker.click();
+  assert.equal(await speaker.getAttribute("aria-pressed"),"true");
+  await click("Race controls");
+  const level=dialog.getByRole("slider",{name:"Ride volume"});
+  await level.fill("38");
+  await level.press("ArrowRight");
+  assert.equal(await level.inputValue(),"39");
+  await click("Race controls");
   const watts=dialog.locator(".al-power b");
   await key("+");assert.equal(await watts.innerText(),"150");
   await key("-");assert.equal(await watts.innerText(),"140");
@@ -244,6 +288,7 @@ async function desktopRide({p,dialog,shot,click}){
   await dialog.locator(".al-split").getByText("Lap 2").waitFor();
   await key("p");
   await dialog.getByText("Ride paused",{exact:true}).waitFor();
+  assert.equal(await dialog.getByRole("slider",{name:"Ride volume"}).inputValue(),"39");
   await p.waitForFunction(()=>!document.fullscreenElement);
   await key("h");
   assert(await dialog.getByRole("button",{name:"Resume"}).isVisible());

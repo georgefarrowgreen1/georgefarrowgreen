@@ -488,10 +488,13 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   return distance;
 }
 
+// The chain and the rider's legs use the same estimate without a sensor.
+export const crankRPM=(speed,rpm,pedalling)=>rpm??(pedalling&&speed>.25?clamp(44+speed*4.7,51,102):0);
+
 // Visual motion is evaluated at display refresh, independently of the
 // recorder's half-second samples. No animation state enters the saved ride.
 export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts,stance) {
-  const target=rpm??(pedalling && speed>.25?clamp(44+speed*4.7,51,102):0);
+  const target=crankRPM(speed,rpm,pedalling);
   // Ease corrections from the half-second recorder tick over several
   // display frames. Friends and replays only need a seated/standing bit.
   if(typeof stance==="number")pose.stand=mix(pose.stand,stance,-Math.expm1(-dt*10));

@@ -18,6 +18,10 @@ try{
     const store={},write=[];let online=false;
 
     window.observed={store,write,home:0,trainerWrites:[]};
+    window.outputs=[];
+    window.AudioContext=class extends AudioContext{
+      constructor(...args){super(...args);window.outputs.push(this);}
+    };
     Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
       if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"6.1.1",nativeHome:true};}
@@ -105,6 +109,8 @@ try{
   await p.getByRole("combobox",{name:"Season",exact:true}).selectOption("winter");
   await p.getByRole("combobox",{name:"Frame target",exact:true}).selectOption("90");
   await p.getByLabel(/Remember and reconnect/).check();
+  assert.equal(await p.evaluate(()=>window.outputs.length),0);
+  await p.getByRole("slider",{name:"Ride volume"}).fill("0");
   await p.getByRole("button",{name:/Heart rate/}).first().click();
   await p.getByText("Pulse",{exact:false}).first().waitFor();
   await p.getByText(/79% battery · -63 dBm/).waitFor();
@@ -113,6 +119,13 @@ try{
   await p.getByText(/155/).first().waitFor();
   await p.waitForFunction(()=>window.observed.mirror?.["Heart rate"]==="155 bpm"&&window.observed.mirror.road.includes("Glacier"));
   assert.equal(await p.locator("canvas.al-road").isVisible(),gpu);
+  assert.equal(await p.evaluate(()=>window.outputs.length),0);
+  await button("Ride sounds").click();
+  await p.waitForFunction(()=>window.outputs.at(-1)?.state==="running");
+  await button("Ride sounds").click();
+  await p.waitForFunction(()=>window.outputs.every(ctx=>ctx.state==="closed"));
+  await button("Ride sounds").click();
+  await p.waitForFunction(()=>window.outputs.at(-1).state==="running");
   if(process.env.ASTRA_INTERVALS){
     await p.locator(".ac-step").getByText("105% FTP",{exact:true}).waitFor();
     await p.waitForFunction(()=>window.observed.mirror.next?.includes("105% FTP · Next 50% FTP"));
@@ -126,6 +139,7 @@ try{
   await p.waitForTimeout(2600);
   await p.evaluate(()=>window.astraSleep());
   await button("Keep for later").click();
+  await p.waitForFunction(()=>window.outputs.every(ctx=>ctx.state==="closed"));
   assert.deepEqual(await p.evaluate(()=>window.observed.mirror),{});
   assert.equal(await p.evaluate(()=>JSON.parse(window.observed.store["ride-in-progress"]).ride.bunch.length),20);
   assert(await launch({}));
@@ -200,6 +214,7 @@ try{
   });
   await p.getByText("Ride paused",{exact:true}).waitFor();
   await p.getByText(/Paused at the trainer/).waitFor();
+  await p.waitForFunction(()=>window.outputs.every(ctx=>ctx.state==="closed"));
   assert.equal(await control.inputValue(),"free");
   assert.equal(await p.locator(".rr-body > .rr-control:first-child").count(),1);
   assert(await control.evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight));
@@ -211,7 +226,9 @@ try{
   await button("Resume").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
   await p.getByText("215",{exact:true}).first().waitFor();
+  await p.waitForFunction(()=>window.outputs.at(-1).state==="running");
   await button("Pause").click();
+  await p.waitForFunction(()=>window.outputs.every(ctx=>ctx.state==="closed"));
   assert.equal(await p.evaluate(()=>window.observed.trainerWrites.length),sent);
   await button("Finish").click();
   await button("Save ride").click();

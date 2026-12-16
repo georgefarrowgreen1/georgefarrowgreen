@@ -8,7 +8,7 @@ import {deck,duration,titleOf,distanceOf} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
 import {drawMap} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
-import {elevation,instruments,rideDisplay,rideTools} from "./alpine-desktop.js";
+import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
 import {packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
 import {createScene,displayBudget,framePacer,kitColour} from "./alpine-scene.js";
 import {lighting,weatherLayer} from "./alpine-light.js";
@@ -305,6 +305,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   let remember=false,fields=[],rider,explore=false,showFPS=false;
   let endPreview=()=>{};
   const screen=rideDisplay();
+  const sounds=rideSoundControls();
   const summary=()=>h("div.al-summary",{},icon("ride",20),h("b",{},circuits[state.name].name),
     h("span",{},groupSelect().find(([id])=>id===mode)[1]));
   function measurements(){
@@ -618,7 +619,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       graphics.append(h("small",{},s?s.name+" · "+s.width+" × "+s.height+" · "+s.hz+" Hz":"Use the Ride menu to select a display or show live data."));
       graphics.append(label("Render resolution",select([["0","Adaptive"],["1080","Up to 1080p"],["1440","Up to 1440p"],["2160","Up to 4K"],["2880","Up to 5K"],["3384","Up to 6K"],["4320","Up to 8K"]],String(state.pixels||0),v=>state.pixels=Number(v))));
     }
-    block.append(weatherPicker(),graphics);
+    block.append(weatherPicker(),sounds.setup(),graphics);
     if(mode==="race")block.append(h("small",{},"Virtual field · "+category(book.rating)+" · "+(book.rating||1000)+" rating"));
     if((mode==="race"||mode==="partner")&&!paused&&!(state.stage>0)){
       pace=pace||27;
@@ -1136,7 +1137,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       clearTimeout(tipTimer);show(msg);
       tipTimer=setTimeout(()=>show(""),3600);
     };
-    const desktop=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,steer,braking,race,
+    const {sound,speaker,row}=sounds.live(notice);
+    racing.append(row);
+    const desktop=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,steer,braking,race,speaker,controls,
       turn:right=>{
         if(forkBox.hidden)return false;
         choose(turnOrder(fork(state).i,state.dir)[right===null?1:right?2:0]);
@@ -1157,7 +1160,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         else if(cmd.kind==="lap")lap();
         else if(mode==="friends"&&Object.hasOwn(reactions,cmd.kind))react(cmd.kind);
       },notice):()=>{};
-    stopDraw=()=>{if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);};
+    stopDraw=()=>{sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);};
     const riding=()=>zoom.hidden||desktop.wide.matches&&!lost;
     function turns(){
       const n=fork(state),remain=left(state);
@@ -1230,6 +1233,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       });
       gradient.dataset.climb=g>6?"steep":g>2?"up":g< -1?"down":"flat";
       const others=nearby(performance.now());
+      sound.update(state,manual?{pwr:wattsShown}:input,others,motion.get("self")?.gear);
       if(!desktop.wide.matches || zoom.hidden&&!panel.classList.contains("al-minimal") || lost){
         const width=desktop.wide.matches?506:382;
         if(map.width!==width){map.width=width;map.height=desktop.wide.matches?320:254;}
