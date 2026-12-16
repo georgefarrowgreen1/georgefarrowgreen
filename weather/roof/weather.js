@@ -167,7 +167,6 @@ export async function mount(root, fw) {
   };
   const VIEWS = { now: nowView, days: lazyView(() => load("days")), radar: lazyView(loadRadar), warnings: lazyView(() => load("warnings")) };
   core.start(fw);
-  fw.onPreferences?.(() => core.refreshSettings().catch(() => {}));
   const doc = root.ownerDocument;
   const secs = new Map(), views = new Map();
   for (const [id, name] of SECTIONS) {
@@ -204,6 +203,7 @@ export async function mount(root, fw) {
   const peek = (e) => { const id = e.detail; if (onScreen && id !== "radar" && views.has(id) && !secs.get(id)?.childElementCount) { try { views.get(id).draw(); } catch (x) { console.error(x); } } };
   root.addEventListener("ifl-peek", peek);
   const offs = [
+    fw.onPreferences?.(() => core.refreshSettings().catch(() => {})) || (() => {}),
     () => root.removeEventListener("ifl-peek", peek),
     core.on("wx", () => { header(); draw(); }),
     core.on("place", () => { header(); draw(); }),

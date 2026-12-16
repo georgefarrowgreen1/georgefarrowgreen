@@ -73,7 +73,9 @@ async function clean(k, label) {
 }
 async function axe(p, label) {
   if (!(await p.evaluate(() => !!window.axe))) await p.evaluate(AXE);
-  const v = await p.evaluate(async () => (await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] }, rules: { 'meta-viewport': { enabled: false }, 'color-contrast': { enabled: false } }, resultTypes: ['violations'] })).violations.filter((x) => x.impact === 'serious' || x.impact === 'critical').map((x) => `${x.id}: ${x.nodes.slice(0, 2).map((n) => n.target.join(' ')).join(', ')}`));
+  // axe's CSSOM preloader copies CSS to inline styles, which would itself
+  // violate the page policy. The separate page audit exercises that pass.
+  const v = await p.evaluate(async () => (await window.axe.run(document, { preload: { assets: ['media'], timeout: 10000 }, runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] }, rules: { 'meta-viewport': { enabled: false }, 'color-contrast': { enabled: false } }, resultTypes: ['violations'] })).violations.filter((x) => x.impact === 'serious' || x.impact === 'critical').map((x) => `${x.id}: ${x.nodes.slice(0, 2).map((n) => n.target.join(' ')).join(', ')}`));
   same(v, [], `${label}: axe finds nothing serious or critical`);
 }
 // an opener, called in the page; → whether it gave a handle

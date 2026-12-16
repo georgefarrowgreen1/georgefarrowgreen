@@ -99,11 +99,10 @@ async function swipe(page, sel, x0, dx) {
   ok(await page.evaluate(() => JSON.parse(localStorage.getItem('mail:lens'))) === 'people', 'the lens remembered: mail:lens');
   // the header
   const head = await page.evaluate(({ T, C, L, P }) => ({ title: document.querySelector(T)?.getAttribute('aria-label'), crumb: document.querySelector(C)?.textContent.trim(), line: document.querySelector(L)?.textContent.trim(), pick: !!document.querySelector(P) }), { T: H.HD_TITLE, C: H.HD_CRUMB, L: H.HD_LINE, P: H.HD_PICK });
-  // (Mail 1.53: inside InFlite the title is the lens, People or Updates, as its tab says, unless a filter's chosen;
-  // it was the filter's, All Mail, before)
-  ok(head.title === 'People', 'title: the lens (People)', head.title);
+  // Mail shows the active lens and unread count on the tab.
+  ok(head.title === 'Mail', 'Mail header', head.title);
   ok(head.crumb === 'Mail', 'crumb: Mail', head.crumb);
-  ok(/^\d+ unread$|^All caught up$/.test(head.line), 'line: “N unread” or “All caught up”', head.line);
+  ok(!head.line, 'No duplicate count in the title');
   ok(head.pick, 'the title has its ▾');
   const acts = await page.$$eval('#hd [data-act]', (bs) => bs.map((b) => b.dataset.act));
   ok(JSON.stringify(acts) === JSON.stringify(['search', 'compose']), 'one act besides search: Write (data-act=compose, S4-D26)', JSON.stringify(acts));
@@ -137,9 +136,9 @@ async function swipe(page, sel, x0, dx) {
   ok(mail.log.some((x) => x.path === '/api/threads' && qs(x).get('view') === 'trash'), 'Trash: view=trash');
   await page.click(H.HD_PICK);
   await page.click(`${H.mailSheet('views')} [data-act="back"]`);
-  await page.waitForFunction((T) => document.querySelector(T)?.getAttribute('aria-label') === 'People', H.HD_TITLE, { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction((T) => document.querySelector(T)?.getAttribute('aria-label') === 'Mail', H.HD_TITLE, { timeout: 5000 }).catch(() => {});
   await page.waitForSelector(ROW, { timeout: 5000 }).catch(() => {});
-  ok(await page.$eval(H.HD_TITLE, (h) => h.getAttribute('aria-label')) === 'People', 'back to People, all of it (titled People, Mail 1.53)');
+  ok(await page.$eval(H.HD_TITLE, (h) => h.getAttribute('aria-label')) === 'Mail', 'Mail title after removing filter');
 
   // swipe right: Done, with Undo
   const first = await page.$eval(ROW, (r) => r.dataset.thread);
@@ -214,17 +213,16 @@ async function swipe(page, sel, x0, dx) {
   ok(await page.evaluate(() => window.__ob.opened.length === 1 && window.__ob.opened[0].subject === 'Undone'), 'the undone one opened again in compose, its draft kept');
   await page.evaluate(() => window.__ob.ob.destroy());
 
-  // search: Mail's provider, and "Search Mail for …" as a POST
+  // The header opens in-app search. Enter submits a private POST.
   const subj = (await page.$eval(`${ROW} .ml-subj`, (x) => x.textContent.trim())) || 'Dinner';
   const word = subj.split(/\s+/).find((w) => w.length > 3) || subj;
   await page.click(H.HD_SEARCH);
-  await page.fill(H.SEARCH_INPUT, word);
-  await page.waitForSelector(`${H.SEARCH_RESULT}:has-text("${subj}")`, { timeout: 5000 }).catch(() => {});
-  ok(await page.$(`${H.SEARCH_RESULT}:has-text("${subj}")`), `Mail’s provider finds a loaded conversation (“${word}”)`, (await page.$$eval(H.SEARCH_RESULT, (rs) => rs.map((r) => r.textContent))).join(' | '));
-  await page.fill(H.SEARCH_INPUT, 'Lisbon');
-  await page.waitForSelector(`${H.SEARCH_RESULT}:has-text("Search Mail for “Lisbon”")`, { timeout: 5000 }).catch(() => {});
-  await page.click(`${H.SEARCH_RESULT}:has-text("Search Mail for “Lisbon”")`);
-  await page.waitForSelector(`${ROW}`, { timeout: 5000 }).catch(() => {});
+  const field = page.getByRole('searchbox', { name: 'Search Mail' });
+  await field.fill(word);
+  await page.locator(ROW).filter({ hasText: subj }).first().waitFor();
+  ok((await rowsText(page)).some(r => r.includes(word)), 'In-app search finds a loaded conversation');
+  await field.fill('Lisbon');
+  await field.press('Enter');
   await wait(400);
   const posted = mail.log.find((x) => x.path === '/api/threads/search');
   ok(posted?.method === 'POST' && posted.body?.q === 'Lisbon', '“Search Mail for …” is a POST with q in its body', JSON.stringify(posted?.body));
@@ -246,12 +244,12 @@ async function swipe(page, sel, x0, dx) {
   ok(await page.evaluate((s) => { const t = document.querySelector(s); return !t || t.hidden || !!t.closest('[hidden]') || getComputedStyle(t).display === 'none'; }, H.HD_TABLIST), 'the switcher not shown on the reader (sections: false)');
   ok(await page.$eval(H.HD_BACK, (b) => b.getAttribute('aria-label')) === 'Back to Mail', 'Back says “Back to Mail”');
   const acts2 = await page.$$eval('#hd [data-act]', (bs) => bs.map((b) => b.dataset.act));
-  ok(acts2.includes('done') && acts2.includes('later'), 'the reader’s acts: Done and Later', acts2.join(','));
+  ok(acts2.includes('more'), 'Conversation actions', acts2.join(','));
   await page.click(H.HD_BACK);
   await page.waitForFunction(() => !location.hash, null, { timeout: 5000 }).catch(() => {});
   await settled(page);
   ok(await page.evaluate(() => location.pathname + location.hash) === '/mail/', 'Back returns to the list');
-  ok(await page.$eval(H.HD_TITLE, (h) => h.getAttribute('aria-label')) === 'People', 'and the header is the lens’s again, no subject left');
+  ok(await page.$eval(H.HD_TITLE, (h) => h.getAttribute('aria-label')) === 'Mail', 'and the Mail header is back, no subject left');
 
   // keys: j moves to a row, e acts on it
   await page.evaluate(() => document.activeElement?.blur());
@@ -265,15 +263,16 @@ async function swipe(page, sel, x0, dx) {
   await page.click(`${ROW}[data-thread="${doneId}"]`);
   await page.waitForFunction((i) => location.hash === `#thread=${i}`, doneId, { timeout: 5000 }).catch(() => {});
   await settled(page);
-  await page.waitForSelector('#hd [data-act="done"]', { timeout: 5000 }).catch(() => {});
-  await page.click('#hd [data-act="done"]');
+  await page.click('#hd [data-act=more]');
+  await page.waitForSelector('dialog[open] [data-act=later]');
+  await page.click('dialog[open] [data-act=done]');
   await page.waitForFunction(() => !location.hash, null, { timeout: 5000 }).catch(() => {});
   await settled(page);
   await page.waitForFunction((s) => !document.querySelector(s), `${ROW}[data-thread="${doneId}"]`, { timeout: 5000 }).catch(() => {});
   ok(await page.evaluate(() => location.pathname + location.hash) === '/mail/', 'Done on the open conversation goes back to the list (phone)', await page.evaluate(() => location.href));
   ok(!(await page.$(`${ROW}[data-thread="${doneId}"]`)) && await page.$eval(`${M_MAIL} .ml-list`, (l) => !l.hidden && !l.closest('[inert]')), 'the list shown, without it');
   ok(batches(mail).some((x) => x.action === 'done' && x.ids?.[0] === doneId), 'and Done sent for it');
-  ok(await page.$eval(H.HD_TITLE, (h) => h.getAttribute('aria-label')) === 'People', 'the header the lens’s');
+  ok(await page.$eval(H.HD_TITLE, (h) => h.getAttribute('aria-label')) === 'Mail', 'Mail header after filing');
 
   // the static bytes of the first open, and the requests
   const own = urls.filter((u) => u.startsWith(`${KIT}/mail/roof/`)).map((u) => new URL(u).pathname);
