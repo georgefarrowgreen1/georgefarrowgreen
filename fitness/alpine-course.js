@@ -598,8 +598,7 @@ export function dashboardProfile(st) {
   const base=Math.min(...ys),range=Math.max(25,Math.max(...ys)-base);
   return ys.map(y=>String(Math.round((y-base)*99/range)).padStart(2,"0")).join("");
 }
-// Du Bois body surface area (cm, kg), scaled to approximate cycling drag area.
-// This is an estimate, not the rider's time-trial CdA calibration.
+// Frame drag offsets in m² relative to a road bike.
 export const bikes=[
   {name:"Road",mass:9,drag:0,roll:1},
   {name:"Aero",mass:8.5,drag:-.009,roll:1},
@@ -621,14 +620,15 @@ const wheelbases=[1.005,.994,.985,1.013,1.055,.997,1.034];
 const adjustment=value=>value===1?-1:value===2?1:0;
 export function riderPhysics(weight, heightCm, position="hoods", bike=9, equipment={}) {
   const kg=clamp(weight,25,250), height=clamp(heightCm,100,235);
-  const area=.007184*height**.725*kg**.425;
-  const drag=position==="drops"?.148:position==="tops"?.204:.174;
+  // Scale Du Bois body surface area (cm, kg) by the road riding factor.
+  // Only bike choice offsets this estimate. Use the same value for the
+  // entire ride, including sprints and descents.
+  const roadCdA=.007184*height**.725*kg**.425*.174;
   const index=equipment.equal?0:outfitFrame(equipment.frame);
   const frame=bikes[index];
   const wheel=equipment.equal?0:[0,1,2,1][equipment.wheel]??0;
   const [frontInertia,rearInertia]=inertia[wheel];
   const mass=kg+(equipment.equal?9:clamp(bike,4,35)),gravel=index===4,endurance=index===6;
-  const bars=equipment.equal?0:adjustment(equipment.bars);
   const reach=equipment.equal?0:adjustment(equipment.geometry);
   const saddle=equipment.equal?0:adjustment(equipment.saddle);
   const base=wheelbases[index]+.018*reach;
@@ -637,14 +637,13 @@ export function riderPhysics(weight, heightCm, position="hoods", bike=9, equipme
   const share=kg/mass;
   const front=mix(.5,(position==="drops"?.46:position==="tops"?.398:.432)+.012*reach,share);
   const heightAboveRoad=mix(.40,height*.0054+.02*saddle,share);
-  const areaChange=.003*bars-.004*reach+.001*saddle;
   // A fixed cold pressure for the whole ride. A wider gravel casing supports
   // the same load at lower pressure. All figures are virtual setup estimates.
   const nominal=clamp((gravel?39:endurance?62:75)*(mass/84)**.7,25,120);
   const psi=!equipment.equal&&Number.isFinite(equipment.psi)&&equipment.psi>0?clamp(equipment.psi,25,120):nominal;
   return {kg,height,position,mass,frontInertia,rearInertia,nominal,psi,
     base,front,heightAboveRoad,share,endurance,
-    cda:area*drag+frame.drag-.002*wheel+areaChange,wheel,roll:frame.roll,gravel,cp:equipment.ftp||0};
+    cda:roadCdA+frame.drag,wheel,roll:frame.roll,gravel,cp:equipment.ftp||0};
 }
 function outfitFrame(n){return Number.isInteger(n)&&n>=0&&n<bikes.length?n:0;}
 // Casing flex at low pressure, vibration losses at high pressure. Rough roads
@@ -868,9 +867,9 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     const {draft,head,side}=live?airflow(st,p,conditions,peers(elapsed)):
       airflow(st,p,conditions,peers,elapsed);
     const rel=v+head;
-    const yaw=side*side/Math.max(1,rel*rel+side*side);
-    const area=cda*(1+.1*(st.stand||0)-.12*(st.tuck||0));
-    const exposedDrag=.5*air*area*(1+yaw*(.12+.035*(rider.wheel||0)))*rel*Math.hypot(rel,side);
+    // Project the relative air velocity along the road. Wind and shelter
+    // change the force without changing the rider's drag area.
+    const exposedDrag=.5*air*cda*rel*Math.hypot(rel,side);
     const drag=exposedDrag*(1-draft);
     const surface=roadSurface(st);
     const {rolling,grip,buzz}=tyreContact(rider,surface,wet,ice,snow);
@@ -891,7 +890,7 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     posture(st,h,p.grade,driving,measured==null?watts:values.pwr);
     st.draft=draft;st.headwind=head;st.crosswind=side;
     // Extra crank watts needed to match this speed in open air. Use the same
-    // drag forces as the integrator, including wind, air density and stance.
+    // drag forces as the integrator, including wind and air density.
     // Keep this display estimate separate from power samples and rider work.
     st.draftWatts=driving&&draft>0&&v>=.65?Math.round((exposedDrag-drag)*v/driveEfficiency):0;
     // Positive signed curvature turns towards a positive lane offset.

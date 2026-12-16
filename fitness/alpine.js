@@ -423,9 +423,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const output=h("small"),row=h("div.al-measures");
     const text=()=>{
       rider=riderPhysics(settings.weight||75,settings.heightCm||175,settings.position,settings.bike||9,
-        {frame:kit[3],wheel:kit[5],bars:style.bars,geometry:style.geometry,saddle:style.saddle,equal:settings.equal,psi:settings.psi,ftp:ftp||220});
+        {frame:kit[3],wheel:kit[5],geometry:style.geometry,saddle:style.saddle,equal:settings.equal,psi:settings.psi,ftp:ftp||220});
       estimate?.(rider);
-      output.textContent=`Estimated CdA ${rider.cda.toFixed(3)} m² · ${metric?rider.mass.toFixed(1)+" kg":(rider.mass*2.20462).toFixed(1)+" lb"} total · ${Math.round(rider.psi)} psi`;
+      output.textContent=`${metric?rider.mass.toFixed(1)+" kg":(rider.mass*2.20462).toFixed(1)+" lb"} total · ${Math.round(rider.psi)} psi`;
     };
     for(const [key,name,lo,hi,fallback] of [["weight","Weight",25,250,75],["heightCm","Height",100,235,175],["bike","Bike + kit",4,35,9]]){
       const height=key==="heightCm", factor=metric?1:height?1/2.54:2.20462;

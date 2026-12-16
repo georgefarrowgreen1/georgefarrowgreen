@@ -35,7 +35,7 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book,setting
   const views=h("div.ag-views",{role:"group","aria-label":"Inspect model"});
   const camera=h("div.ag-camera",{hidden:true},rotate,views);
   const stats=h("dl.ag-data",{"aria-label":"Estimated performance"});
-  const values=["Bike + kit","CdA",metric?"Drag at 35 km/h":"Drag at 22 mph"].map(name=>{
+  const values=["Bike + kit","Tyre pressure",metric?"Drag at 35 km/h":"Drag at 22 mph"].map(name=>{
     const value=h("dd");
     stats.append(h("div",{},h("dt",{},name),value));
     return value;
@@ -155,7 +155,7 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book,setting
       const kg=rider.mass-rider.kg;
       const speed=metric?35/3.6:22*.44704;
       values[0].textContent=metric?kg.toFixed(1)+" kg":(kg*2.20462).toFixed(1)+" lb";
-      values[1].textContent=rider.cda.toFixed(3)+" m²";
+      values[1].textContent=Math.round(rider.psi)+" psi";
       // Still air at standard sea level. Rolling resistance is separate.
       values[2].textContent=Math.round(.5*1.225*rider.cda*speed**3)+" W";
     },

@@ -11,20 +11,46 @@ const rider=gear=>riderPhysics(75,175,"hoods",9,{ftp:245,...gear});
 const bike=()=>({...spawn("lake"),speed:10,s:130,lane:1.41,metres:0,seconds:0});
 const pose=()=>({rpm:0,angle:0,tuck:0,spin:0,stand:0});
 
-test("The Endurance geometry, bar width and saddle affect fit without changing equal equipment races",()=>{
+test("Endurance geometry and saddle affect fit without changing equal equipment races",()=>{
   assert.equal(bikes[6].name,"Endurance");
   assert.equal(outfit([0,0,0,6])[3],6);
   assert.equal(outfit([0,0,0,7])[3],0);
   const road=rider(),tour=rider({frame:6});
   assert(tour.nominal<road.nominal&&tour.base>road.base);
   assert(tyreContact(tour,"Cobbles").rolling<tyreContact(road,"Cobbles").rolling);
-  assert(rider({bars:1}).cda<rider({bars:2}).cda);
   assert(rider({geometry:1}).front<rider({geometry:2}).front);
   assert(rider({saddle:1}).heightAboveRoad<rider({saddle:2}).heightAboveRoad);
   assert.deepEqual(rider({equal:true,frame:6,bars:1,geometry:2,saddle:1}),road);
 });
 
-test("A tuck reduces drag on a fast descent and unwinds under braking",t=>{
+test("CdA depends only on rider measurements and the selected frame",()=>{
+  const check=(body,expected)=>assert(Math.abs(body.cda-expected)<1e-9,body.cda+" vs "+expected);
+  const road=.33114575655;
+  check(riderPhysics(100,175),.37421238530);
+  check(riderPhysics(75,190),.35148999665);
+  check(riderPhysics(15,90),.13836940570);
+  check(riderPhysics(300,265),.68401287400);
+  for(const [frame,offset] of [0,-.009,.003,-.019,.008,-.006,.005].entries()){
+    for(const position of ["hoods","tops","drops"])for(const wheel of [0,1,2,3]){
+      const gear={frame,wheel,bars:1,geometry:2,saddle:1,psi:55};
+      check(riderPhysics(75,175,position,6,gear),road+offset);
+      check(riderPhysics(75,175,position,15,{...gear,equal:true}),road);
+    }
+  }
+});
+
+test("Wheel choice changes inertia but adds no crosswind drag",()=>{
+  const coast=wheel=>{
+    const st=bike();
+    // Keep both moments of inertia fixed to isolate the aerodynamic effect.
+    advance(st,.1,{pwr:0},{...rider(),wheel},0,{wind:27,dir:180});
+    assert(Math.abs(st.crosswind)>1);
+    return st.speed;
+  };
+  assert.equal(coast(0),coast(2));
+});
+
+test("A tuck keeps drag steady on a fast descent and unwinds under braking",t=>{
   t.after(()=>installCourse(null));
   installCourse({name:"Descent",line:[[0,180,0],[0,90,1000],[0,0,2000]]});
   const st={...spawn("imported"),speed:17,s:5};
@@ -33,7 +59,7 @@ test("A tuck reduces drag on a fast descent and unwinds under braking",t=>{
   const upright={...st,tuck:0};
   advance(st,.1,{pwr:0},rider());
   advance(upright,.1,{pwr:0},rider());
-  assert(st.speed>upright.speed);
+  assert.equal(st.speed,upright.speed);
   const initial=st.frontLoad;
   st.brake=true;
   advance(st,2,{pwr:0},rider());

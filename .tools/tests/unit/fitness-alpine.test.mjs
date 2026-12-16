@@ -95,8 +95,8 @@ test("Private body measurements and kit drive drag, acceleration, climbing and c
   assert.equal(rider.mass,84);
   assert(rider.cda>.32 && rider.cda<.34);
   assert(ride(riderPhysics(75,185)).speed<ride(riderPhysics(75,165)).speed);
-  assert(ride(riderPhysics(75,175,"tops")).speed<ride(rider).speed);
-  assert(ride(rider).speed<ride(riderPhysics(75,175,"drops")).speed);
+  assert.equal(ride(riderPhysics(75,175,"tops")).speed,ride(rider).speed);
+  assert.equal(ride(riderPhysics(75,175,"drops")).speed,ride(rider).speed);
   const climbing=ride(rider,"bianca");
   assert(ride(riderPhysics(60,175),"bianca").speed>climbing.speed);
   assert(ride(riderPhysics(75,175,"hoods",16),"bianca").speed<climbing.speed);
