@@ -1,5 +1,5 @@
-import {h,svg} from "./ui.js";
-import {courseList,duration,titleOf} from "./astra-deck.js";
+import {h,svg,icon} from "./ui.js";
+import {panorama,courseList,duration,titleOf} from "./astra-deck.js";
 import {drawMap} from "./alpine-land.js";
 import {roadGap,clamp,at,travel,roads,fork,left,IMPORTED} from "./alpine-course.js";
 
@@ -402,15 +402,18 @@ export function openCompanion(owner,current,metric=true){
   const mapToggle=key("Overview",()=>{zoom=(zoom+1)%3;paint();});
   const metrics={},tiles=h("div.ac-metrics",{},["Power","Speed","Grade","Cadence","Heart rate","Time"].map(k=>
     h("div",{},h("small",{},k),metrics[k]=h("b",{},"—"))));
-  const feedback=h("p",{role:"status"}),actions=h("div.ac-actions",{},key("Lap",()=>command("lap")),key("Pause ride",()=>command("pause")));
+  const feedback=h("p",{role:"status"}),actions=h("div.ac-actions.ac-control",{},key([icon("today",18),"Lap"],()=>command("lap")),key("Pause ride",()=>command("pause")));
   const wave=h("div.ac-actions",{},Object.entries(reactions).map(([kind,label])=>key(label,()=>command(kind))));
   const workout=intervalPanel(),draft=draftReadout();
-  const panel=h("section",{hidden:true},h("div.ac-guidance",{},road,instruction),
-    h("div.ac-map",{},map,draft.el,mapToggle),turns,workout.el,tiles,h("div.ac-profile",{},climb,chart),actions,wave,feedback);
-  const waiting=h("div.ac-wait",{},h("strong",{},"Ready for your ride"),
-    h("p",{},"On your Mac, turn on Companion in Astra and start riding with the same InFlite account."));
+  const panel=h("section",{hidden:true},
+    h("div.ac-directions",{},h("div.ac-guidance",{},road,instruction),h("div.ac-map",{},map,draft.el,mapToggle),turns),
+    h("div.ac-data",{},workout.el,tiles,h("div.ac-profile",{},climb,chart),actions,wave,feedback));
+  const waiting=h("div.ac-wait",{},panorama(),h("strong",{},"Ready for your ride"),
+    h("p",{},"In Astra, open Devices and turn on ",h("b",{},"Share directions and live readings"),"."),
+    h("p",{},"Start a ride with the same InFlite account. Your turns and stats will appear here."));
   const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("header",{},h("b",{},"Astra Companion"),status,close),waiting,panel);
   document.body.append(dialog);
+  const seen=new Set();
   function offline(reason){
     clearTimeout(expiry);
     data=null;id=null;waitingFor=null;pending=false;signature="";panel.hidden=true;waiting.hidden=false;
@@ -445,10 +448,20 @@ export function openCompanion(owner,current,metric=true){
     metrics.Power.textContent=num(st.pwr)+(st.sim?" W · sim":" W");
     metrics.Speed.textContent=(st.speed*3600/metre).toFixed(1)+" "+unit+"/h";
     metrics.Grade.textContent=(st.grade>0?"+":"")+st.grade+"%";
-    metrics.Cadence.textContent=num(st.cad)+" rpm";
-    metrics["Heart rate"].textContent=num(st.hr)+" bpm";
+    // Use empty tiles for distance and climb, without concealing a sensor
+    // that dropped out after the start of this session.
+    function sensor(key,n,unit,other,value){
+      if(Number.isFinite(n))seen.add(key);
+      const measured=seen.has(key);
+      metrics[key].previousElementSibling.textContent=measured?key:other;
+      metrics[key].textContent=measured?num(n)+" "+unit:value;
+    }
+    const travelled=(st.metres/metre).toFixed(2)+" "+unit;
+    const ascent=Math.round(st.climb*(metric?1:3.28084))+(metric?" m":" ft");
+    sensor("Cadence",st.cad,"rpm","Distance",travelled);
+    sensor("Heart rate",st.hr,"bpm","Ascent",ascent);
     metrics.Time.textContent=elapsed(st.seconds);
-    climb.textContent=(st.metres/metre).toFixed(2)+" "+unit+"   ·   "+Math.round(st.climb*(metric?1:3.28084))+(metric?" m":" ft")+" ↑   ·   Next "+distance(1000);
+    climb.textContent=[seen.has("Cadence")&&travelled,seen.has("Heart rate")&&ascent+" ↑","Next "+distance(1000)].filter(Boolean).join(" · ");
     profile(chart,data.ahead,false);
     wave.hidden=!st.social;
   }
@@ -477,7 +490,7 @@ export function openCompanion(owner,current,metric=true){
       const age=r.age+performance.now()-started;
       if(!r.data||!Number.isFinite(age)||age>=5000)offline("Waiting");
       else{
-        if(id!==r.id){feedback.textContent="";waitingFor=null;pending=false;}
+        if(id!==r.id){seen.clear();feedback.textContent="";waitingFor=null;pending=false;}
         if(waitingFor&&r.ack===waitingFor.seq){
           feedback.textContent=waitingFor.kind==="turn"?turnFeedback(waitingFor,r.data):"Received by Astra";
           clearAt=Date.now()+4500;waitingFor=null;

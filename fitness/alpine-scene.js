@@ -441,9 +441,11 @@ function terrainTile(tx,tz,economy) {
 const carbon=[.052,.062,.089],alloy=[.566,.612,.655],skin=[-1,1,0],paint=[-1,0,0],helmet=[-1,0,1];
 const kits=[[1,.256,.058],[.064,.718,.697],[.52,.32,.92],[.957,.742,.133],[.12,.502,1],[.956,.18,.366],
   [.124,.147,.205],[.84,.96,.14],[.891,.925,.994],[.031,.57,.853]];
-const swatches=kits.map(col=>"rgb("+col.map(v=>Math.round(v*255)).join(",")+")");
+const rgb=col=>"rgb("+col.map(v=>Math.round(v*255)).join(",")+")";
+const swatches=kits.map(rgb);
 export const kitColour=kit=>swatches[kit]||swatches[0];
 const complexions=[[.805,.514,.323],[.433,.229,.135],[.858,.618,.472],[.636,.359,.212],[.302,.156,.109],[.73,.473,.264]];
+export const skinColour=tone=>rgb(complexions[tone]||complexions[0]);
 const between=(a,b,t)=>add(mul(a,1-t),mul(b,t));
 function bicycle(m) {
   const rear=[0,.342,-.428],front=[0,.342,.582],bb=[0,.277,0],seat=[0,.949,-.206],head=[0,.83,.425],fork=[0,.666,.46];

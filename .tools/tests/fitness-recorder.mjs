@@ -145,10 +145,13 @@ async function exercise(engine, hub, width, theme) {
       if(terrain){
         await modal.locator(".rr-alpine").click();
         await modal.locator(".al-options").waitFor();
+        await click("Devices");
         const mode=modal.getByRole("combobox",{name:"Trainer control"});
         assert.equal(await mode.locator('option[value="terrain"]').count(),0,"Intervals keep their targets");
+        await click("Ride");
         await modal.getByRole("combobox",{name:"Workout",exact:true}).selectOption("");
         await modal.getByRole("combobox",{name:"Route",exact:true}).selectOption("bianca");
+        await click("Devices");
         await mode.selectOption("terrain");
         assert.deepEqual(await p.evaluate(()=>window.commands),[]);
         await click("Start ride");
@@ -171,6 +174,7 @@ async function exercise(engine, hub, width, theme) {
         await modal.getByText("231",{exact:true}).waitFor();
         await click("Pause");
         assert.equal(await p.evaluate(()=>window.commands.length),before);
+        await click("Devices");
         await mode.selectOption("terrain");
         await click("Resume");
         await p.waitForFunction(n=>window.commands.slice(n).some(c=>c[0]===17),before);

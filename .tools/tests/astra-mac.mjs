@@ -89,7 +89,7 @@ try{
     await r.fulfill({body:await readFile(resolve(process.argv[2],filename)),contentType:filename.endsWith(".html")?"text/html":filename.endsWith(".js")?"text/javascript":filename.endsWith(".svg")?"image/svg+xml":"text/css"});
   });
   await p.goto("https://astra.test/index.html");
-  const shot=async key=>{if(process.env.ALPINE_SHOTS)await p.screenshot({path:process.env.ALPINE_SHOTS+"/mac-"+key+".png"})};
+  const shot=async key=>{if(process.env.ALPINE_SHOTS)await p.screenshot({path:process.env.ALPINE_SHOTS+"/mac-"+key+".png",caret:"initial"})};
   const button=name=>p.getByRole("button",{name,exact:true});
   await p.waitForFunction(()=>window.observed.ready);
   const launch=options=>p.evaluate(opts=>window.astraLaunch(opts),options);
@@ -97,8 +97,10 @@ try{
   await p.evaluate(()=>window.astraSignedIn({id:"test",offline:true}));
   assert(await launch({}));
   assert.equal(await p.locator(".rr-modes,.rr-alpine").count(),0);
+  await button("Devices").click();
   await p.getByText("Mac Bluetooth",{exact:true}).waitFor();
   assert(!/compatible browser|Outdoor|Today · Weather/.test(await p.locator("body").innerText()));
+  await button("Ride").click();
   await shot("setup");
   await button("Climbs").click();
   await shot("climbs");
@@ -107,12 +109,13 @@ try{
   await p.locator(".al-tour").getByText("Glacier Ridge").waitFor();
   await p.getByRole("combobox",{name:"Ride with",exact:true}).selectOption("race");
   if(process.env.ASTRA_INTERVALS)await p.getByRole("combobox",{name:"Workout",exact:true}).selectOption(":intervals");
-  await p.getByText("World & display",{exact:true}).click();
+  await button("Display").click();
   await p.getByRole("combobox",{name:"Season",exact:true}).selectOption("winter");
   await p.getByRole("combobox",{name:"Frame target",exact:true}).selectOption("90");
-  await p.getByLabel(/Remember and reconnect/).check();
   assert.equal(await p.evaluate(()=>window.outputs.length),0);
   await p.getByRole("slider",{name:"Ride volume"}).fill("0");
+  await button("Devices").click();
+  await p.getByLabel(/Remember and reconnect/).check();
   await p.getByRole("button",{name:/Heart rate/}).first().click();
   await p.getByText("Pulse",{exact:false}).first().waitFor();
   await p.getByText(/79% battery · -63 dBm/).waitFor();
@@ -136,6 +139,7 @@ try{
     await p.waitForFunction(()=>window.observed.mirror.next?.includes("105% FTP · Next 50% FTP"));
     assert(await p.locator(".ac-step").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   }
+  await p.locator(".rr-note").waitFor({state:"hidden",timeout:6000});
   await shot("ride");
   if(process.env.ASTRA_INTERVALS){
     await button("Increase Intensity").click();
@@ -151,9 +155,14 @@ try{
   await p.getByText(/Recovered on this device/).waitFor();
   if(process.env.ASTRA_INTERVALS)assert.match(await p.locator(".rr-data").innerText(),/110%/);
   assert.equal(await p.getByRole("combobox",{name:"Ride with",exact:true}).inputValue(),"race");
+  await button("Devices").click();
   await p.waitForFunction(()=>window.observed.reconnect>=3);
   await p.getByText(/Pulse · Live/).first().waitFor();
   await button("Finish").click();
+  await p.getByText("Avg heart rate").waitFor();
+  assert(!await p.getByText("Avg power").count());
+  assert(await p.locator(".rr-note").isHidden(),"Clear the sensor reconnect notice when reviewing the ride");
+  await shot("finish");
   await button("Highlight reel").click();
   const theatre=p.locator(".al-theatre");
   await theatre.waitFor();
@@ -183,10 +192,15 @@ try{
   assert.equal(await p.evaluate(()=>JSON.parse(window.observed.upload.meta).id),JSON.parse(result.store.pending)[0].meta.id);
   await p.evaluate(()=>{window.observed.upload=null;});
   assert(await launch({companion:true,sensors:{heart:"strap"}}));
-  assert(await p.getByLabel(/Companion · share directions/).isChecked());
+  await button("Devices").click();
+  assert(await p.getByLabel(/Share directions and live readings/).isChecked());
   assert(await p.evaluate(()=>window.observed.reconnect>=2));
   await p.getByText(/Pulse · Live/).first().waitFor();
-  if(process.env.ASTRA_INTERVALS)await p.getByRole("combobox",{name:"Workout",exact:true}).selectOption(":intervals");
+  if(process.env.ASTRA_INTERVALS){
+    await button("Ride").click();
+    await p.getByRole("combobox",{name:"Workout",exact:true}).selectOption(":intervals");
+    await button("Devices").click();
+  }
   const trainer=p.locator('[data-sensor="trainer"]'),control=p.getByRole("combobox",{name:"Trainer control"});
   await trainer.click();
   await trainer.getByText("Disconnect").waitFor();
@@ -209,6 +223,7 @@ try{
   await p.evaluate(()=>window.trainerPower=2000);
   await p.waitForFunction(()=>window.observed.mirror.Power==="2000 W");
   assert.equal(await p.locator(".al-power b").innerText(),"2000");
+  assert(await p.locator(".al-sensors").evaluate(el=>el.children[2].offsetTop===el.children[3].offsetTop),"Keep cadence and heart rate on one row");
   await p.evaluate(()=>window.trainerPower=215);
   await p.waitForFunction(()=>window.observed.mirror.Power==="215 W");
   await p.waitForTimeout(2100);
@@ -223,6 +238,7 @@ try{
   assert.equal(await control.inputValue(),"free");
   assert.equal(await p.locator(".rr-body > .rr-control:first-child").count(),1);
   assert(await control.evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight));
+  await button("Devices").click();
   await trainer.getByText("Disconnect").waitFor();
   await p.waitForFunction(()=>JSON.parse(window.observed.store["ride-in-progress"]||"null")?.ride?.s.t.length>1);
   const poses=await p.evaluate(()=>JSON.parse(window.observed.store["ride-in-progress"]).ride.replay.map(row=>row[9]));

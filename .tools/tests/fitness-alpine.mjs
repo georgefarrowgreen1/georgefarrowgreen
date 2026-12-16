@@ -295,13 +295,92 @@ async function desktopRide({p,dialog,shot,click}){
   await dialog.locator(".al-split").getByText("Lap 2").waitFor();
   await key("p");
   await dialog.getByText("Ride paused",{exact:true}).waitFor();
+  await click("Display");
   assert.equal(await dialog.getByRole("slider",{name:"Ride volume"}).inputValue(),"39");
   await p.waitForFunction(()=>!document.fullscreenElement);
   await key("h");
   assert(await dialog.getByRole("button",{name:"Resume"}).isVisible());
 }
+// Exercise the menus as a rider would, including a single in-progress
+// ride that moves between compact, landscape and desktop layouts.
+async function studio(){
+  const {p,dialog,click,choose,shot,state}=await open(alex,false,390,"dark",true);
+  const body=dialog.locator(".rr-body");
+  const check=async()=>{
+    assert(await body.evaluate(n=>n.scrollWidth<=n.clientWidth+1&&!n.innerText.includes("undefined")));
+    assert(await dialog.locator(".rr-foot button").evaluateAll(rows=>rows.length&&rows.every(n=>{
+      const box=n.getBoundingClientRect();
+      return box.height>=44&&box.left>=0&&box.right<=innerWidth+1&&box.bottom<=innerHeight+1&&
+        n.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+    })),"Keep every ride action visible and reachable");
+  };
+  await click("Watch live");
+  const theatre=p.getByRole("dialog",{name:"Astra live"});
+  await theatre.getByText("No live rides yet").waitFor();
+  assert(await theatre.getByLabel("Spectator camera").isHidden());
+  assert(await theatre.getByLabel("Commentary").isHidden());
+  await shot("standby");
+  // Wake an idle spectator without refreshing, without publishing the viewer.
+  const {session}=await rideWorld(env,maya,{op:"join",s:712,speed:6,dir:1,edge:16,pick:0,
+    kit:[1,3,2,1,4,2,1,1],broadcast:{seconds:35,metres:155}});
+  await theatre.getByLabel("Spectator camera").waitFor();
+  await theatre.getByText("Maya Ellis · Opal Bay").waitFor();
+  await rideWorld(env,maya,{op:"leave",session});
+  await theatre.getByText("No live rides yet").waitFor();
+  await theatre.getByRole("button",{name:"Back to ride"}).click();
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,0);
+  await choose("Route","lake");
+  await click("Manage devices");
+  assert.equal(await dialog.locator(".as-nav [aria-pressed=true]").innerText(),"Devices");
+  await click("Garage");
+  const tone=dialog.locator(".al-rack label").filter({hasText:"Skin tone"}).locator(".as-swatch");
+  const before=await tone.evaluate(el=>el.style.backgroundColor);
+  await choose("Skin tone","3");
+  assert.notEqual(await tone.evaluate(el=>el.style.backgroundColor),before);
+  await choose("Wheels","1");
+  await click("Rider setup");
+  await dialog.getByLabel("Height (cm)").fill("181");
+  await click("Display");
+  await choose("Conditions","rain");
+  await check();
+  await click("Start ride");
+  await dialog.locator(".al-load").waitFor({state:"hidden"});
+  await p.waitForTimeout(2400);
+  await click("Pause");
+  const peak=await dialog.locator(".as-pace span").innerText();
+  await shot("pause");await check();
+  await click("Garage");
+  assert.equal(await dialog.getByLabel("Height (cm)").inputValue(),"181");
+  await click("Kit & bike");
+  assert.equal(await dialog.getByLabel("Wheels").inputValue(),"1");
+  assert.equal(await dialog.getByLabel("Skin tone").inputValue(),"3");
+  await click("Finish");
+  assert.equal(await dialog.locator(".as-speed span").innerText(),peak);
+  assert.doesNotMatch(await body.innerText(),/Avg power|Avg heart rate|—/);
+  const name=dialog.getByLabel("Ride name");
+  await name.fill("Bay spin");
+  for(const [width,height] of [[320,568],[844,390],[1280,780]]){
+    await p.setViewportSize({width,height});
+    await check();
+    await click("Discard ride");
+    await check();
+    await click("Keep ride");
+    assert.equal(await name.inputValue(),"Bay spin");
+    await click("Back");await check();
+    await click("Finish");await check();
+    await shot("review-"+width);
+  }
+  await click("Save ride");
+  await dialog.waitFor({state:"hidden"});
+  assert.equal(state.uploads.length,1);
+  assert.equal(state.uploads[0].name,"Bay spin");
+  assert.deepEqual(errors,[]);
+  console.log("PASS Astra studio, standby, sensor-free review, discard recovery and responsive controls");
+}
 try{
-  if(process.env.ASTRA_COMPANION){
+  if(process.env.ASTRA_STUDIO){
+    await studio();
+  }else if(process.env.ASTRA_COMPANION){
     const mac=await open(alex,true,1280,"dark",true),phone=await open(alex,false,390,"dark",true);
     await mac.click("Grand Tour");
     await mac.click("Ride stage 1");
@@ -312,6 +391,7 @@ try{
     const intervals=!!process.env.ASTRA_INTERVALS;
     if(!intervals){
       await mac.choose("Ride with","pace");
+      await mac.click("Display");
       await mac.choose("Conditions","clear");
     }else{
       await mac.choose("Workout",":intervals");
@@ -323,10 +403,13 @@ try{
     await phone.click("Open Companion");
     const panel=phone.p.locator("dialog.ac-screen");
     await panel.locator(".ac-wait").waitFor();
-    await mac.dialog.getByLabel(/Companion · share directions/).check();
+    await phone.shot("companion-wait");
+    await mac.click("Devices");
+    await mac.dialog.getByLabel(/Share directions and live readings/).check();
     await mac.click("Start ride");
     await panel.locator(".online").waitFor();
     assert.match(await panel.locator(".ac-metrics").innerText(),/140 W/);
+    assert.match(await panel.locator(".ac-metrics").innerText(),/Distance/);
     if(!intervals){
       const saving=panel.locator(".ac-draft");
       await saving.waitFor();
@@ -441,10 +524,19 @@ try{
       const {id}=await send({action:"open",data:frame()});
       const turn=panel.locator(".ac-turns button").nth(3);
       await turn.waitFor();
-      for(const [width,height] of [[320,568],[375,667],[390,844]]){
+      await panel.locator(".ac-metrics").getByText("127 bpm").waitFor();
+      await phone.p.setViewportSize({width:844,height:390});
+      await phone.shot("landscape");
+      for(const [width,height] of [[844,390],[667,375],[320,568],[375,667],[390,844]]){
         await phone.p.setViewportSize({width,height});
         assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1),
           "Keep all four turns, ride controls and profile in view on "+width+"px screens");
+        assert(await panel.locator(".ac-map canvas").evaluate(map=>Math.abs(map.clientHeight-map.parentElement.clientHeight)<=1),
+          "Fill the map above the turn choices on "+width+"px screens");
+        assert(await panel.locator(".ac-control button,.ac-turns button").evaluateAll(buttons=>buttons.every(button=>{
+          const r=button.getBoundingClientRect();
+          return r.height>=44&&r.bottom<=innerHeight&&button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        })),"Keep Lap, Pause and all turns reachable on "+width+"px screens");
       }
       await turn.click();
       await panel.getByText("Sent to Astra",{exact:true}).waitFor();
@@ -514,7 +606,7 @@ try{
       await camera.selectOption("chase");await theatre.locator(".al-video").waitFor();
       assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,1);
       clearInterval(timer);await rideWorld(env,maya,{op:"leave",session});
-      await theatre.getByText("No mutual friends broadcasting in Astra").waitFor();
+      await theatre.getByText("No live rides yet").waitFor();
       assert(await theatre.locator(".al-video").isHidden());
       await a.p.keyboard.press("Escape");
       await theatre.waitFor({state:"detached"});
@@ -545,14 +637,17 @@ try{
     await a.dialog.locator(".al-tour").getByText("Hill plan").waitFor();
     assert.equal(await a.dialog.getByLabel("Road surface").inputValue(),"Gravel");
     assert.equal(weather,0);
+    await a.click("Display");
     await a.choose("Conditions","forecast");
     await a.dialog.getByText(/Forecast · 13 km/).waitFor();
     assert.equal(weather,1);
+    await a.click("Ride");
     await course(a);
     await a.choose("Road surface","Gravel");
-    await a.dialog.locator(".al-garage > summary").click();
+    await a.click("Garage");
     await a.choose("Jersey","3");await a.choose("Bike","1");await a.choose("Wheels","2");
     await a.click("Save kit on device");await a.dialog.getByText("Kit saved").waitFor();
+    await a.click("Ride");
     await a.choose("Ride with","friends");
     const live=a.dialog.getByLabel("Broadcast to mutual friends");
     assert(!await live.isChecked());await live.check();
@@ -564,7 +659,7 @@ try{
     assert(await a.dialog.locator(".al-turn").isHidden());
     await b.click("Watch live");
     const theatre=b.p.locator("dialog.al-theatre");
-    await theatre.getByText("No mutual friends broadcasting in Astra").waitFor();
+    await theatre.getByText("No live rides yet").waitFor();
     await theatre.getByRole("button",{name:"Close",exact:true}).click();
     await course(b);await b.click("Watch live");
     await theatre.getByText("Maya Ellis · Seabreeze").waitFor();
@@ -576,7 +671,7 @@ try{
     assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,1);
     await b.shot("spectator");
     await a.click("Pause");
-    await theatre.getByText("No friends broadcasting on this course").waitFor();
+    await theatre.getByText("No friends live on this course").waitFor();
     await theatre.getByRole("button",{name:"Close",exact:true}).click();
     await a.click("Finish");
     await a.click("Replay ride");
@@ -590,9 +685,10 @@ try{
     await a.click("Save ride");await a.dialog.waitFor({state:"hidden"});
     await a.p.locator("dialog#sheet[open]").waitFor();await a.p.keyboard.press("Escape");
     await a.p.getByRole("button",{name:"Open Astra"}).click();
-    await a.dialog.locator(".al-garage > summary").click();
+    await a.click("Garage");
     assert.equal(await a.dialog.getByLabel("Jersey").inputValue(),"3");
     assert.equal(await a.dialog.getByLabel("Wheels").inputValue(),"2");
+    await a.click("Ride");
     assert.equal(await a.dialog.getByRole("combobox",{name:"Route",exact:true}).inputValue(),"free");
     assert.deepEqual(errors,[]);
     console.log("PASS Astra launch, import, garage, broadcast privacy, spectating, replay and ride card");
@@ -600,7 +696,6 @@ try{
     const a=await open(alex,desktop,desktop?1440:process.env.ALPINE_PHONE?390:894,"dark");
     if(gpu)await checkWind(a.p);
     if(desktop)await desktopSetup(a);
-    assert.equal(await a.dialog.getByRole("combobox",{name:"Lighting"}).inputValue(),"day");
     if(process.env.ASTRA_ROUTE==="gpx"){
       await a.dialog.getByLabel("GPX course").setInputFiles({name:"Highlands.gpx",mimeType:"application/gpx+xml",buffer:Buffer.from(
         '<gpx><rte><rtept lat="56.45" lon="-4.34"><ele>105</ele></rtept><rtept lat="56.46" lon="-4.34"><ele>139</ele></rtept><rtept lat="56.46" lon="-4.33"><ele>178</ele></rtept></rte></gpx>')});
@@ -608,11 +703,12 @@ try{
       await a.choose("Road surface","Gravel");
     }else if(process.env.ASTRA_ROUTE)await a.choose("Route",process.env.ASTRA_ROUTE);
     if(process.env.ASTRA_GATE)await a.choose("Start point",process.env.ASTRA_GATE);
+    await a.choose("Ride with",process.env.ASTRA_PELOTON?"race":"pace");
+    await a.click("Display");
+    assert.equal(await a.dialog.getByRole("combobox",{name:"Lighting"}).inputValue(),"day");
     if(process.env.ASTRA_WEATHER)await a.choose("Conditions",process.env.ASTRA_WEATHER);
     if(process.env.ALPINE_LIGHT)await a.choose("Lighting",process.env.ALPINE_LIGHT);
-    await a.choose("Ride with",process.env.ASTRA_PELOTON?"race":"pace");
     if(process.env.ASTRA_SURFACE){
-      await a.dialog.getByText("World & display",{exact:true}).click();
       await a.dialog.getByLabel("Surface pack").setInputFiles(process.env.ASTRA_SURFACE);
       await a.dialog.getByText("2K surfaces ready · Ultra").waitFor();
     }
@@ -645,20 +741,27 @@ try{
     console.log("PASS",gpu?"3D view":"Course map",desktop?"desktop setup, display and keyboard controls":"");
   } else {
     const [a,b]=await Promise.all([open(maya,false,390,"dark"),open(alex,true,1120,"light")]);
+    await a.click("Garage");await a.click("Rider setup");
     const weight=a.dialog.getByLabel("Weight (kg)"),height=a.dialog.getByLabel("Height (cm)");
     assert.equal(await weight.inputValue(),"72");
     assert.equal(await height.inputValue(),"");
     await height.fill("23");
+    await a.click("Ride");
     await a.click("Start ride");
+    assert(await height.isVisible(),"Invalid fit opens the field for correction");
     assert.equal(await height.evaluate(node=>node.validity.rangeUnderflow),true);
     await height.fill("181");
     await weight.fill("74.5");
     await a.choose("Riding position","drops");
     await a.dialog.getByLabel("Save height and weight to Fitness").check();
+    await a.click("Ride");
     await a.choose("Route","serra");
+    await a.click("Display");
     await a.choose("Lighting","gold");
+    await a.click("Garage");
     assert.equal(await height.inputValue(),"181");
     await a.dialog.getByText(/83.5 kg total/).waitFor();
+    await a.click("Ride");
     await a.shot("pass");
     await a.click("Explore route map");
     await a.dialog.getByText("Sand",{exact:true}).waitFor();
@@ -720,8 +823,11 @@ try{
     await a.dialog.waitFor({state:"hidden"});
     await a.p.locator(".rr-launch").click();
     await a.dialog.getByText(/Recovered on this device/).waitFor();
+    await a.click("Garage");await a.click("Rider setup");
     assert.equal(await height.inputValue(),"181");
+    await a.click("Ride");
     assert.equal(await a.dialog.getByLabel("Ride with").inputValue(),"solo");
+    await a.click("Display");
     assert.equal(await a.dialog.getByRole("combobox",{name:"Lighting"}).inputValue(),"gold");
     await a.click("Resume");
     await a.dialog.locator(".al-map-tools").waitFor();
