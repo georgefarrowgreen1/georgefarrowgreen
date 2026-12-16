@@ -47,7 +47,7 @@ export function openPlaces(ctx) {
     if (p) { ctx.workspace?.placeSelected(p); handle?.close(); }
   } } }, svg(doc, ARROW, "wx-ic"), "Use My Location");
   const field = h(doc, "input", { type: "search", class: "wx-find", placeholder: "Find a place", "aria-label": "Find a place", autocomplete: "off", enterkeyhint: "search", spellcheck: "false" });
-  const found = h(doc, "div", { class: "ifl-list wx-found", role: "list", "aria-label": "Places found" });
+  const found = h(doc, "div", { class: "ifl-list wx-found", role: "group", "aria-label": "Places found" });
   const foundSaid = h(doc, "p", { class: "wx-say", "aria-live": "polite" });
 
   function row(p, i) {
@@ -104,7 +104,7 @@ export function openPlaces(ctx) {
       if (my !== seq) return;
       found.setAttribute("aria-busy", "false");
       if (!got) { found.replaceChildren(); foundSaid.textContent = "Search isn’t available right now."; return; }
-      found.replaceChildren(...got.map((p, n) => h(doc, "button", { class: "ifl-row wx-found-row", type: "button", role: "listitem", data: { found: String(n) }, on: { click: () => {
+      found.replaceChildren(...got.map((p, n) => h(doc, "button", { class: "ifl-row wx-found-row", type: "button", data: { found: String(n) }, on: { click: () => {
         const i = core.addPlace(p, false);
         handle?.close();
         core.setPlace(i);

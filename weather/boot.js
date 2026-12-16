@@ -37,7 +37,7 @@
     $("now-cond").textContent = k.cond;
     $("now-hl").textContent = k.hl;
     if (k.brief) {
-      const [, lead, rest] = /^(.+?[.!?])\s+(?=[A-Z])(.*)$/s.exec(k.brief) || [, k.brief, ""], b = document.createElement("b"), brief = $("brief");
+      const [, lead, rest] = /^(.+?[.!?])\s+(?=[A-Z])(.*)$/s.exec(k.brief) || [undefined, k.brief, ""], b = document.createElement("b"), brief = $("brief");
       b.textContent = lead;
       brief.replaceChildren(b, rest ? ` ${rest}` : "");
       brief.dataset.said = k.brief;

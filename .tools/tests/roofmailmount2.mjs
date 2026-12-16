@@ -136,7 +136,7 @@ const sheetsCtx = (p) => p.evaluate(async () => {
   ok(await until(() => p.locator('.m-mail .mr-tile img').count().then((n) => n === 2)), 'the two pictures shown');
   ok((await p.locator('.m-mail .mr-tile img').evaluateAll((xs) => xs.every((x) => x.src.startsWith('blob:')))), 'as blob: images');
   ok(mail.log.filter((r) => /^\/api\/attachments\//.test(r.path)).every((r) => !!r.origin), 'pictures fetched by CORS from this page');
-  ok(await visible(p, mact('reply')) && await visible(p, mact('send')) && await visible(p, mact('done')) && await visible(p, mact('later')), 'Reply, the quick reply’s Send, Done and Later in the reader');
+  ok(await p.getByRole('button',{name:'Reply options',exact:true}).isVisible() && await p.locator('.mr-foot [data-act=send]').isVisible() && await p.locator('#hd [data-act=more]').isVisible(), 'Quick reply and conversation options');
   await shot(p, '1-reader-phone');
   // the viewer: pictures only
   await p.locator('.m-mail .mr-tile').first().click();
@@ -186,10 +186,12 @@ const sheetsCtx = (p) => p.evaluate(async () => {
   await p.locator(`${ROW}[data-thread="t-1"]`).first().click();
   await until(() => visible(p, '.m-mail .mr-card.open'));
   await until(() => mail.log.some((r) => r.path === '/api/messages/demo-1/meta'));
-  await p.locator(mact('reply')).first().click();
+  const replyMenu = p.getByRole('button', { name: 'Reply options', exact: true });
+  await replyMenu.click();
+  await p.getByRole('button', { name: 'Expand reply', exact: true }).click();
   const C = sheet('mail-compose');
   ok(await until(() => visible(p, `${C}[open]`)), 'Reply opens compose');
-  ok(/Quoted below/.test(await text(p, `${C} .mc-quote`)) && /Attached are the updated explorations/.test(await text(p, `${C} .mc-quote`)), 'the snippet under “Quoted below”', await text(p, `${C} .mc-quote`));
+  ok(await p.locator('.mc-quote summary').isVisible() && /Attached are the updated explorations/.test(await text(p, `${C} .mc-quote`)), 'the quote preview includes the original snippet', await text(p, `${C} .mc-quote`));
   ok(/Re: Liquid Glass/.test(await p.locator(`${C} input[data-key=subject]`).inputValue()), 'Re: the subject');
   await p.locator(`${C} textarea[data-key=text]`).fill('Looks great — see you Thursday.');
   const fits = await p.locator(`${C}[open]`).evaluate((d) => [...d.querySelectorAll('.mc *')].every((x) => x.getBoundingClientRect().right <= d.getBoundingClientRect().right + 1));
@@ -208,7 +210,8 @@ const sheetsCtx = (p) => p.evaluate(async () => {
   const saved = mail.log.filter((r) => r.path === '/api/drafts' && r.method === 'POST').at(-1)?.body || {};
   ok(JSON.stringify(saved.quote) === JSON.stringify({ of: 'demo-1', mode: 'reply' }) && !/html/.test(JSON.stringify(saved.quote)), 'the draft’s quote is { of, mode }: Mail’s server quotes (S4-D4)', JSON.stringify(saved.quote));
   // a changed compose closed by Escape: kept, then a server draft, "Draft saved"
-  await p.locator(mact('forward')).first().click();
+  await replyMenu.click();
+  await p.getByRole('button', { name: 'Forward', exact: true }).click();
   await until(() => visible(p, `${C}[open]`));
   await p.locator(`${C} input[data-key=to]`).fill('pat@example.com');
   await p.locator(`${C} textarea[data-key=text]`).fill('FYI');

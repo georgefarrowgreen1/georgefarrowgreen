@@ -89,7 +89,7 @@ export async function serveKit(context, { main = new URL('../../../', import.met
     }
     if (chat && !chat[1].startsWith('in/')) { const f = `${main}pigeon/${chat[1]}`; return fileOk(f) && !p.includes('..') ? send(route, readFileSync(f), typeOf(f)) : route.fulfill({ status: 404, body: 'not found' }); }
     const hub = /^\/(chats|fitness|markets|mail)\//.exec(p);
-    if (hub) return page(route, `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${hub[1]}</title></head><body><h1>${hub[1].toUpperCase()} STAND-IN</h1></body></html>`);
+    if (hub) return page(route, `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${hub[1]}</title><script src="/fade.js"></script></head><body><h1>${hub[1].toUpperCase()} STAND-IN</h1></body></html>`);
     if (p.startsWith('/api/')) return route.fulfill({ status: 404, body: '{}', headers: { 'content-type': 'application/json' } });
     const f = `${ifl}today/public${p}`;
     if (!p.includes('..') && fileOk(f)) return send(route, readFileSync(f), typeOf(f));

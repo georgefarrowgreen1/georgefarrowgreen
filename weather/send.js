@@ -17,7 +17,7 @@ function zoneOk(tz) {
   try { new Intl.DateTimeFormat("en-GB", { timeZone: tz }); return true; } catch (_) { return false; }
 }
 // The headline's first sentence, as the page shows it in bold (app.js hero)
-export const leadOf = (said) => (/^(.+?[.!?])\s+(?=[A-Z])(.*)$/s.exec(String(said || "")) || [, String(said || "")])[1];
+export const leadOf = (said) => (/^(.+?[.!?])\s+(?=[A-Z])(.*)$/s.exec(String(said || "")) || [undefined, String(said || "")])[1];
 
 // Rain at the place in real moments (epoch ms, not the place's wall ms), as Today's server card has it
 // (functions/_todaywx.js rainOf): the quarter hours first (nowcast), then the first wet hour in the next 12, with when

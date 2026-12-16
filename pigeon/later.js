@@ -3627,7 +3627,7 @@ function fcEvents(m, t) {
 }
 // a row's time: "14:02", or "Mon" under it on another day ("~" when it's still to come)
 function fcAt(ts, soon) {
-  const c = clockIn(ts, MY_TZ), [, day, hm] = /^(?:(\S+) )?(\d\d:\d\d)$/.exec(c) || [, "", c];
+  const c = clockIn(ts, MY_TZ), [, day, hm] = /^(?:(\S+) )?(\d\d:\d\d)$/.exec(c) || [undefined, "", c];
   return `${soon ? "~" : ""}${hm}${day ? `<small>${day}</small>` : ""}`;
 }
 function fcRow(r) {

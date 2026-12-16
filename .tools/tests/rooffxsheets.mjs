@@ -90,12 +90,13 @@ const closeSheets = async () => { for (let i = 0; i < 4 && await p.locator('dial
 // (the kit page with Fitness's real module and its switch on, then Fitness's address through the framework, as a tap would)
 await p.goto(`${KIT}/?module=/fitness/roof/fitness.js&apps=weather,fitness`);
 await until(() => p.evaluate(() => !!window.kit?.ready), 10000);
-await p.evaluate(() => window.kit.F.nav.go('/fitness/'));
+await p.evaluate(() => window.kit.F.nav.go('/fitness/#today'));
 ok(await until(() => visible(`${H.M_FITNESS} ${H.fxSec('today')}`), 20000), 'Fitness mounted on the kit page, Today showing', st.errors.slice(0, 3).join(' | '));
 await shot('today');
 
 // ---- Activities: the ride, its sheet, Share, Rename, the map ----
-await p.locator(`#hd [role=tab][data-sec=activities]`).first().click();
+await p.locator('[data-destination=you]').click();
+await p.locator('.fx-personal [data-personal=activities]').first().click();
 ok(await until(() => visible(H.fxAct(ACT.id)), 15000), 'Activities (lazy) lists the ride, as .m-fitness [data-k=act][data-id]');
 await shot('activities');
 await p.locator(H.fxAct(ACT.id)).first().click();
@@ -132,7 +133,7 @@ await closeSheets();
 ok(await until(() => p.evaluate(() => document.querySelectorAll('.maplibregl-canvas, .maplibregl-map').length === 0), 5000), 'the sheet closed, no map left in the page (S2-D22)');
 
 // ---- Progress: Fitness and Form, Power, Training, Engine ----
-await p.locator(`#hd [role=tab][data-sec=progress]`).first().click();
+await p.locator(`.fx-personal [data-personal=progress]`).first().click();
 ok(await until(() => visible(`${H.fxSec('progress')} .p-tiles`), 15000), 'Progress (lazy) drawn');
 await shot('progress');
 await p.locator(`${H.fxSec('progress')} .p-form`).first().click();
@@ -145,7 +146,7 @@ for (const [i, name] of ['power', 'training', 'engine'].entries()) {
 }
 
 // ---- Rhythm set up from Today, page by page; then a session (or workout) from Today ----
-await p.locator(`#hd [role=tab][data-sec=today]`).first().click();
+await p.locator(`[data-destination=today]`).first().click();
 const setUp = p.locator(`${H.fxSec('today')} button`, { hasText: 'Set up Rhythm' });
 if (ok(await until(() => setUp.first().isVisible(), 10000), 'Today offers Set up Rhythm (no Rhythm yet)')) {
   await setUp.first().click();
