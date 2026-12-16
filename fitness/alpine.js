@@ -2,7 +2,7 @@
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,
   summits,summitCourse,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
 import {director,highlights,clipWriter} from "./astra-tv.js";
-import {rideScreen,shareScreen,openCompanion,reactions,turnOrder as directions,
+import {rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,reactions,turnOrder as directions,
   astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
 import {deck,duration,titleOf,distanceOf} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
@@ -1027,7 +1027,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const forkBox=h("div.al-turn",{hidden:true}),tip=h("div.al-tip",{hidden:true,role:"status"});
     const turnInfo=h("b"),options=h("div");
     forkBox.append(turnInfo,options);
-    const target=h("div.al-target",{hidden:true});
+    const workout=intervalPanel(),target=workout.el;
+    target.classList.add("al-target");
     const reverse=btn("U-turn",()=>{
       if(state.stage!=null||event)return;
       state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
@@ -1063,11 +1064,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const down=btn("−",()=>callback(-1)),up=btn("+",()=>callback(1));
       down.setAttribute("aria-label","Decrease "+title);
       up.setAttribute("aria-label","Increase "+title);
-      tune.append(h("div",{},down,h("span",{},title),up));
+      const controls=h("div",{},down,h("span",{},title),up);
+      tune.append(controls);
+      return controls;
     };
     const effort=d=>{watts=clamp(watts+d*10,0,650);refresh();};
     if(manual)dial("Sim watts",effort);
-    if(hasPlan || (control!=="free" && control!=="terrain"))dial(hasPlan?"Intensity":"Target",adjust);
+    const intensity=hasPlan?dial("Intensity",adjust):null;
+    if(!hasPlan&&control!=="free"&&control!=="terrain")dial("Target",adjust);
     if(control!=="free")tune.append(btn("Release",release));
     const foot=h("div.al-actions",{},tune,controls);
     const loading=h("div.al-load",{role:"status"},"Building Astra…");
@@ -1106,7 +1110,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const resize=new ResizeObserver(()=>{if(active&&panel.isConnected)refresh();});
     resize.observe(panel);
     const unlink=companion&&!offline?shareScreen(api,()=>active&&current()&&panel.isConnected,
-      ()=>rideScreen(state,input,{turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts}),cmd=>{
+      ()=>rideScreen(state,input,{cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts}),cmd=>{
         if(cmd.kind==="turn"&&cmd.edge===state.edge&&cmd.dir===state.dir)choose(cmd.pick);
         else if(cmd.kind==="pause")pause();
         else if(cmd.kind==="lap")lap();
@@ -1131,7 +1135,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     refresh=()=>{
       if(!active)return;
-      const {values={},elapsed="00:00",distance=0,goal="",light=""}=status;
+      const {values={},elapsed="00:00",distance=0,cue,intervalName,light=""}=status;
       const wattsShown=manual&&state.reserve<1?Math.min(watts,rider.cp):manual?watts:values.pwr;
       const air=state.conditions;
       line.textContent=air.label+" · "+roadSurface(state)+" · "+display(air.wind*1000/scale)+" "+unit+"/h wind";
@@ -1172,7 +1176,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       else if(mode==="race")ascent.textContent="P"+(1+peers.filter(q=>q.metres>state.metres).length)+" / "+(peers.length+1)+" · "+(sector(state)||ascent.textContent);
       gradient.textContent=(g>.04?"+":"")+display(g,1)+"%";
       if(mac)window.astraTelemetry?.({
-        road:road.textContent,next:ascent.textContent,Time:String(elapsed),
+        road:cue?road.textContent+" · "+ascent.textContent:road.textContent,
+        next:cue?workoutLine(cue):ascent.textContent,Time:String(elapsed),
         Power:data.power.textContent+(manual?" W · sim":" W"),Speed:data.speed.textContent+" "+unit+"/h",
         Grade:gradient.textContent,"Heart rate":data.hr.textContent+" bpm",Cadence:data.cad.textContent+" rpm",
         Distance:data.distance.textContent+" "+unit,Climb:data.height.textContent+(metric?" m":" ft")
@@ -1188,8 +1193,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       names.hidden=!riding();
       profile(art,state);
       turns();
-      target.hidden=!goal;
-      target.textContent=goal;
+      if(!target.hidden&&!cue)notice("Workout complete · Free ride");
+      workout.update(cue,intervalName);
+      if(intensity&&!cue&&status.seconds!=null)intensity.remove();
       crowd.hidden=state.tt||mode==="solo"&&!ghostBase;
       if(!crowd.hidden){
         const wide=desktop.wide.matches;

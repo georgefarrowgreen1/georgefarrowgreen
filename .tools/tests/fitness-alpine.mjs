@@ -179,6 +179,14 @@ try{
     await mac.shot("grand-stage");
     await mac.click("Leave stage");
     await mac.choose("Route","free");
+    const intervals=!!process.env.ASTRA_INTERVALS;
+    if(intervals){
+      await mac.choose("Workout",":intervals");
+      for(const [name,value] of [["Repeats","1"],["Work (s)","12"],["Recovery (s)","8"]]){
+        const input=mac.dialog.getByLabel(name,{exact:true});
+        await input.fill(value);await input.blur();
+      }
+    }
     await phone.click("Open Companion");
     const panel=phone.p.locator("dialog.ac-screen");
     await panel.locator(".ac-wait").waitFor();
@@ -186,6 +194,40 @@ try{
     await mac.click("Start ride");
     await panel.locator(".online").waitFor();
     assert.match(await panel.locator(".ac-metrics").innerText(),/140 W/);
+    if(intervals){
+      const phoneCue=panel.locator(".ac-step"),rideCue=mac.dialog.locator(".ac-step");
+      await phoneCue.getByText("263 W",{exact:true}).waitFor();
+      assert.match(await rideCue.innerText(),/Recovery.*125 W/);
+      await mac.click("Increase Intensity");
+      await phoneCue.getByText("276 W",{exact:true}).waitFor();
+      assert.match(await rideCue.innerText(),/105%/);
+      assert.match(await phoneCue.innerText(),/Recovery.*131 W/);
+      assert(await phoneCue.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      if(process.env.ALPINE_SHOTS){
+        await phone.p.screenshot({path:process.env.ALPINE_SHOTS+"/intervals.png"});
+        await mac.shot("trainer");
+      }
+      await phone.p.setViewportSize({width:320,height:568});
+      assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      assert(await phoneCue.locator("time").evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+      await phone.p.setViewportSize({width:375,height:667});
+      assert(await panel.getByText("Pause ride",{exact:true}).evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+      if(process.env.ALPINE_SHOTS)await phone.p.screenshot({path:process.env.ALPINE_SHOTS+"/compact.png"});
+      await phone.p.setViewportSize({width:390,height:844});
+      await phoneCue.locator(".ac-now").getByText("Recovery",{exact:true}).waitFor();
+      assert.match(await rideCue.innerText(),/Last interval/);
+      assert.equal(await rideCue.locator("strong").innerText(),"131 W");
+      // The work lap must be recoverable as soon as the phone shows recovery.
+      const saved=await mac.p.evaluate(async id=>{
+        const {idb}=await import("/fitness/roof/idb.js");
+        const copy=await idb.get(["ride-in-progress",id]);
+        return {seconds:copy.ride.laps[0]?.secs,intensity:copy.scale};
+      },alex);
+      assert.deepEqual(saved,{seconds:12,intensity:105});
+      await phoneCue.waitFor({state:"hidden"});
+      await rideCue.waitFor({state:"hidden"});
+      assert.equal(await mac.dialog.getByRole("button",{name:"Increase Intensity"}).count(),0);
+    }else assert(await panel.locator(".ac-step").isHidden());
     const pick=panel.locator(".ac-turns button").last();
     await pick.click();
     await panel.locator(".ac-turns button:last-child[aria-pressed=true]").waitFor();
@@ -198,7 +240,7 @@ try{
     await panel.locator(".ac-wait").waitFor();
     await panel.getByText("Close",{exact:true}).click();
     assert.deepEqual(errors,[]);
-    console.log("PASS Companion same-account turn, metrics, map and pause");
+    console.log("PASS Companion same-account turn, metrics, map and pause"+(intervals?", intervals and recovery":""));
   }else if(process.env.ASTRA_EVENT){
     const [a,b]=await Promise.all([open(alex,true,1250,"dark",true),open(maya,false,390,"light",true)]);
     await a.click("Events");

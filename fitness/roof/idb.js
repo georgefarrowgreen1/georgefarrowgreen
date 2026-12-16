@@ -35,7 +35,11 @@ const run = async (mode, fn) => {
 };
 export const idb = {
   write: fn => run("readwrite", fn),
-  get: (k) => run("readonly", (s) => s.get(k)), put: (k, v) => run("readwrite", (s) => s.put(v, k)), del: (k) => run("readwrite", (s) => s.delete(k)),
+  get: (k) => run("readonly", (s) => s.get(k)), put: (k, v, {commit = false} = {}) => run("readwrite", (s) => {
+      const request = s.put(v, k);
+      if (commit) s.transaction.commit?.();
+      return request;
+    }), del: (k) => run("readwrite", (s) => s.delete(k)),
   clear: () => run("readwrite", (s) => s.clear()), keys: () => run("readonly", (s) => s.getAllKeys()),
 };
 // (the handle let go: an account's copies aren't held open past stop(), nor opened again till the next start())

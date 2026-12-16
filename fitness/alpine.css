@@ -585,3 +585,23 @@ dialog.al-theatre {position:fixed;isolation:isolate;box-sizing:border-box;overfl
 .ax-photo div span:last-child {text-align:end}
 .ax-photo i {height:18px;background:repeating-linear-gradient(90deg,#99bccc55 0 1px,transparent 1px 10%);position:relative}
 .ax-photo i:after {content:"";position:absolute;background:#99f5e5;top:0;bottom:0;left:var(--gap);width:3px}
+
+/* Keep the effort and next target visible above the chase camera. */
+.al-hud .al-target.ac-step {width:min(43vw,505px);padding:10px 14px;font-size:clamp(14px,1.1vw,19px)}
+.al-navigation .al-target.ac-step {max-width:100%}
+@media(max-width:879px),(max-height:520px) {
+  .al-hud .al-target.ac-step {padding:7px 9px;gap:4px;font-size:12px}
+}
+@media(max-width:640px) and (orientation:portrait) {
+  .al-hud .al-target.ac-step {width:min(45vw,184px);top:calc(var(--top) + 224px)}
+  .al-target .ac-now {display:grid;grid-template-columns:auto 1fr;gap:5px}
+  .al-target .ac-now strong {font-size:1.08em}
+  .al-target .ac-now time {text-align:right;font-size:1.2em}
+  .al-target .ac-next {display:grid;gap:2px}
+  .al-hud:has(.al-target.ac-step:not([hidden])) .al-map-tools {top:calc(var(--top) + 350px)}
+}
+@media(max-height:520px) and (orientation:landscape) {
+  .al-hud .al-target.ac-step {width:min(43vw,calc(100vw - 284px));font-size:11px}
+  .al-target .ac-now {gap:4px}
+  .al-target .ac-now strong,.al-target .ac-now time {font-size:1.16em}
+}

@@ -23,6 +23,12 @@ The ride engine uses WebGL 2 through WKWebView. **World & display → Generate i
 
 Turn on **Companion** in the online ride setup. On the phone, open **Fitness → Settings → Astra → Open Companion** with the same InFlite account. The next turn, route profile, speed and sensor readings appear once the ride starts. Tap a road to change a free ride at the next junction. Lap, pause and reactions return to the Mac. Private route previews use relative offsets. The Mac keeps Bluetooth and FTMS control.
 
+### Intervals in the 6.2.0 development build
+
+Choose a workout or **Custom intervals** before starting your ride. The ride view, a separate ride data display and Companion show the current target, countdown and next effort. The ride view and Companion also show a cadence range when the workout includes one. Set your functional threshold power (FTP) to see watts. Otherwise the target appears as a percentage of FTP. ERG mode requires FTP and uses the trainer’s supported power range and increments.
+
+Adjust **Intensity** on the Mac. The phone follows the recorder clock and waits for the Mac to confirm a new interval. Changing screens or closing Companion leaves the workout running. The interval message contains only the current step and one preview. It excludes workout names, notes and the FTP setting. A regular free ride leaves the interval panel hidden.
+
 ### Sensors and racing
 
 Choose **Remember and reconnect sensors on this Mac** to reconnect by device identifier. Disable it to clear remembered devices. A trainer that provides separate power and control profiles can fill both roles on one connection. Choose it again from the devices marked **Connected**. A controlled trainer loss pauses the ride and releases control. If the recorder stops responding for eight seconds during control, the native app requests a stop and disconnects. This cannot guarantee a physical stop if the Mac or Bluetooth radio fails. Pair again and explicitly select control before resuming. Trainers advertising FTMS spin-down and machine status can calibrate in setup. The trainer must confirm success.
@@ -58,6 +64,17 @@ Standard Bluetooth services include cycling power, speed and cadence, heart rate
 Set `DEVELOPER_ID` to a Developer ID Application identity installed on the build Mac. Set `NOTARY_PROFILE` to a configured Apple notarytool Keychain profile when intentionally submitting the disk image for notarisation. The script signs nested frameworks, verifies the app, creates the image and staples the ticket after Apple accepts the submission.
 
 For native app updates, allow Swift Package Manager to fetch Sparkle and configure `ASTRA_UPDATE_FEED` with an HTTPS appcast and `ASTRA_UPDATE_PUBLIC_KEY` with the corresponding EdDSA public key. Both values are required to activate update checking. Increment `ASTRA_BUILD` for each release and publish signed entries using Sparkle’s generate_appcast tooling. No live update service is configured in this kit.
+
+## Test interval guidance from the repository
+
+Run these with the Playwright browsers installed. The first test connects a simulated ride and phone to a temporary database. The others exercise the built ride engine with a simulated native bridge, including offline recovery and a second display. The 6.1.0 host supports this ride update through its existing bridge.
+
+```sh
+ASTRA_COMPANION=1 ASTRA_INTERVALS=1 ALPINE_MINIFIED=1 node .tools/tests/fitness-alpine.mjs
+node .tools/astra-mac/bundle.mjs /tmp/astra-world
+ASTRA_INTERVALS=1 ALPINE_GPU=1 node .tools/tests/astra-mac.mjs /tmp/astra-world
+WEBKIT=1 ASTRA_INTERVALS=1 ALPINE_GPU=1 node .tools/tests/astra-mac.mjs /tmp/astra-world
+```
 
 ## Mac validation before release
 

@@ -200,7 +200,7 @@ export function turnOrder(i,dir){
   return dir>0?order:order.reverse();
 }
 const round=n=>Math.round(n*10)/10;
-export function rideScreen(st,values,{turns,social,sim,watts}){
+export function rideScreen(st,values,{turns,social,sim,watts,cue}){
   const p=at(st),ahead=[];
   for(let i=0;i<=40;i++){
     const q=at(travel({...st},i*25)),dx=q.x-p.x,dz=q.z-p.z;
@@ -208,7 +208,7 @@ export function rideScreen(st,values,{turns,social,sim,watts}){
     ahead.push([round(-dx*p.fz+dz*p.fx),round(dx*p.fx+dz*p.fz),round(q.y-p.y)]);
   }
   return {edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
-    pwr:sim?watts:values.pwr,hr:values.hr,cad:values.cad,speed:round(st.speed),
+    ...(cue?{cue}:{}),pwr:sim?watts:values.pwr,hr:values.hr,cad:values.cad,speed:round(st.speed),
     grade:round(p.grade*100),seconds:Math.floor(st.seconds),metres:Math.round(st.metres),
     climb:Math.round(st.ascent),remaining:Math.round(left(st)),ahead};
 }
@@ -239,6 +239,45 @@ export function shareScreen(api,current,read,receive,notify){
 const num=v=>v==null?"—":Math.round(v);
 const elapsed=s=>[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,"0")).join(":");
 const key=(title,fn)=>h("button",{type:"button",onclick:fn},title);
+
+const phaseNames={work:"Work",rest:"Recovery",warmup:"Warm up",cooldown:"Cool down",steady:"Steady",free:"Free ride"};
+const timeLeft=seconds=>seconds<3600?elapsed(seconds).slice(3):elapsed(seconds);
+const effort=(part,unit)=>part.kind==="free"?"Free ride":part.target+(part.end!=null?" → "+part.end:"")+(unit==="W"?" W":"% FTP");
+
+// The dashboard uses the same numbers as the HUD. Keep using the 6.1
+// display bridge so this also works as a ride-only update on an existing Mac.
+export function workoutLine(cue){
+  return [timeLeft(cue.left),effort(cue,cue.unit),cue.next?"Next "+effort(cue.next,cue.unit):"Last interval"].join(" · ");
+}
+
+export function intervalPanel(){
+  const count=h("span"),title=h("b"),power=h("strong"),clock=h("time"),upcoming=h("span"),detail=h("span");
+  const progress=h("progress",{max:1,value:0,"aria-label":"Interval progress"});
+  const el=h("div.ac-step",{hidden:true,role:"group","aria-label":"Workout interval"},
+    h("div.ac-now",{},count,title,power,clock),progress,h("div.ac-next",{},upcoming,detail));
+  function tick(cue,age){
+    // Count down between samples, but wait for the recorder to confirm a
+    // new step before changing the target or showing it as complete.
+    const left=Math.max(0,cue.left-Math.floor(Math.max(0,age)/1000));
+    const value=timeLeft(left);
+    if(clock.textContent!==value)clock.textContent=value;
+    progress.value=(cue.secs-left)/cue.secs;
+    el.classList.toggle("ac-change",left<=5);
+  }
+  function update(cue,name,age=0){
+    el.hidden=!cue;
+    if(!cue)return;
+    el.dataset.phase=cue.kind;
+    count.textContent=cue.step+"/"+cue.total;
+    title.textContent=String(name||"").replace(/ · \d+\/\d+$/,"")||phaseNames[cue.kind];
+    power.textContent=effort(cue,cue.unit);
+    const after=cue.next;
+    upcoming.textContent=after?"Next · "+(after.kind==="free"?"":phaseNames[after.kind]+" ")+effort(after,cue.unit)+" · "+timeLeft(after.secs):"Last interval";
+    detail.textContent=[cue.cad&&cue.cad.join("–")+" rpm",cue.scale!==100&&cue.scale+"%"].filter(Boolean).join(" · ");
+    tick(cue,age);
+  }
+  return {el,tick,update};
+}
 
 const arrow=i=>svg('<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path transform="rotate('+((i-1)*45)+' 12 12)" d="M12 21V3m-7 7 7-7 7 7"/></svg>');
 const direction=i=>["Left","Straight","Right"][i];
@@ -275,8 +314,9 @@ export function openCompanion(owner,current,metric=true){
     h("div",{},h("small",{},k),metrics[k]=h("b",{},"—"))));
   const feedback=h("p",{role:"status"}),actions=h("div.ac-actions",{},key("Lap",()=>command("lap")),key("Pause ride",()=>command("pause")));
   const wave=h("div.ac-actions",{},Object.entries(reactions).map(([kind,label])=>key(label,()=>command(kind))));
+  const workout=intervalPanel();
   const panel=h("section",{hidden:true},h("div.ac-guidance",{},road,instruction),
-    h("div.ac-map",{},map,mapToggle),turns,tiles,h("div.ac-profile",{},climb,chart),actions,wave,feedback);
+    h("div.ac-map",{},map,mapToggle),turns,workout.el,tiles,h("div.ac-profile",{},climb,chart),actions,wave,feedback);
   const waiting=h("div.ac-wait",{},h("strong",{},"Ready for your ride"),
     h("p",{},"On your Mac, turn on Companion in Astra and start riding with the same InFlite account."));
   const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("header",{},h("b",{},"Astra Companion"),status,close),waiting,panel);
@@ -313,6 +353,7 @@ export function openCompanion(owner,current,metric=true){
     }
     turns.hidden=!show;
     Array.from(turns.children).forEach((b,i)=>b.setAttribute("aria-pressed",String(order[i]===st.pick)));
+    workout.update(st.cue,null,Date.now()-last);
     metrics.Power.textContent=num(st.pwr)+(st.sim?" W · sim":" W");
     metrics.Speed.textContent=(st.speed*3600/metre).toFixed(1)+" "+unit+"/h";
     metrics.Grade.textContent=(st.grade>0?"+":"")+st.grade+"%";
@@ -357,8 +398,11 @@ export function openCompanion(owner,current,metric=true){
     try{wake=await navigator.wakeLock?.request("screen");if(stopped)wake?.release();}catch{}
   }
   function visible(){if(!document.hidden){keepAwake();read();}else offline("Waiting");}
+  const countdown=setInterval(()=>{
+    if(data?.cue&&!document.hidden)workout.tick(data.cue,Date.now()-last);
+  },250);
   function end(){
-    if(stopped)return;stopped=true;clearTimeout(timer);clearTimeout(expiry);
+    if(stopped)return;stopped=true;clearTimeout(timer);clearTimeout(expiry);clearInterval(countdown);
     document.removeEventListener("visibilitychange",visible);
     wake?.release().catch(()=>{});dialog.remove();
   }

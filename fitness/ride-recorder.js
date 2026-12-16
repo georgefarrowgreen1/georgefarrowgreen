@@ -356,8 +356,8 @@ export class Sensors {
 export function quickIntervals({count,work,recovery,intensity,easy}) {
   const steps=[];
   for (let i=1;i<=count;i++) {
-    const step=(name,secs,pct)=>({name:`${name} · ${i}/${count}`,secs,from:pct/100,to:pct/100});
-    steps.push(step("Work",work,intensity),step("Recovery",recovery,easy));
+    const step=(kind,name,secs,pct)=>({kind,name:`${name} · ${i}/${count}`,secs,from:pct/100,to:pct/100});
+    steps.push(step("work","Work",work,intensity),step("rest","Recovery",recovery,easy));
   }
   return steps;
 }
@@ -375,6 +375,31 @@ export function intervalAt(steps, seconds, ftp, scale=100) {
   }
   return null;
 }
+// Read-only guidance uses the recorder's clock and the trainer's target
+// rounding. Do not send the workout title, instructions or FTP to Companion.
+export function workoutGuide(steps,interval,ftp,scale=100,ergRange){
+  if(!interval)return null;
+  const step=steps[interval.index],next=steps[interval.index+1];
+  const target=f=>{
+    if(!ftp)return Math.round(100*f);
+    const watts=Math.round(ftp*f);
+    return ergRange?trainerCommand("erg",watts,ergRange).target:watts;
+  };
+  function block(s,fraction){
+    // A free segment can have an explicit trainer setpoint in ERG mode.
+    const kind=s.kind==="free"&&!ergRange?"free":
+      ["warmup","work","rest","cooldown"].includes(s.kind)?s.kind:"steady";
+    const start=target(fraction),end=target((s.to??s.from)*scale/100);
+    return {kind,secs:Math.ceil(s.secs),target:start,...(start!==end?{end}:{})};
+  }
+  const cue={...block(step,interval.fraction),step:interval.index+1,total:steps.length,
+    unit:ftp?"W":"%",scale,left:interval.left};
+  if(next)cue.next=block(next,next.from*scale/100);
+  if(Array.isArray(step.cad)&&step.cad.length===2&&step.cad.every(n=>Number.isInteger(n)&&n>0&&n<=300)
+    &&step.cad[0]<=step.cad[1])cue.cad=[...step.cad];
+  return cue;
+}
+
 const columns=["t","dist","lat","lon","ele","spd","cad","pwr","hr"];
 export function newRide(indoor, start) {
   return {indoor,start,s:Object.fromEntries(columns.map(k=>[k,[]])),laps:[],distance:0};
@@ -563,7 +588,8 @@ async function startRecorder(opts) {
   function backup() {
     if (!ride || !live()) return;
     const snapshot={ride,workout,steps,scale,ftp,wheelMM,name};
-    lastBackup=storage.put(key,snapshot).catch(()=>{
+    // Start committing before a reload can cancel a pending lap write.
+    lastBackup=storage.put(key,snapshot,{commit:true}).catch(()=>{
       storeOK=false;
       if (live()) warn("Keep Fitness open. This browser couldn’t save a recovery copy.");
     });
@@ -665,14 +691,11 @@ async function startRecorder(opts) {
       const sampleDue=ride.s.t.at(-1)!==sec;
       if (sampleDue) appendSample(ride,sec,values);
       const index=selected()?.index??-1;
-      if (index!==intervalIndex) {
-        if (intervalIndex>=0) markLap(ride);
-        intervalIndex=index;
-      }
-      if (sampleDue) {
-        adjust();
-        if (sec>=nextBackup) {backup();nextBackup=sec+10;}
-      }
+      const crossed=index!==intervalIndex && intervalIndex>=0;
+      if (crossed) markLap(ride);
+      intervalIndex=index;
+      if (sampleDue) adjust();
+      if (crossed || (sampleDue && sec>=nextBackup)) {backup();nextBackup=sec+10;}
       if (elapsed>=86400) { pause(true);warn("24 hours recorded. Finish and save this ride.");return; }
     }
     if (phase==="recording" || phase==="paused") renderLive();
@@ -1063,9 +1086,9 @@ async function startRecorder(opts) {
     const now=performance.now(), values=snapshot(now), interval=selected(), t=trainer();
     if (updateWorld && phase==="recording") {
       const light=control==="terrain"?"Slope "+(t?.target??"…")+"%":control==="free"?"":control==="erg"?"ERG "+(t?.target??"…")+" W":"Level "+(t?.target??"…");
-      const goal=interval ? [interval.name,secondsText(interval.left),interval.watts?interval.watts+" W":Math.round(interval.fraction*100)+"%",scale+"%"].join(" · "):"";
+      const cue=workoutGuide(steps,interval,ftp,scale,control==="erg"?t?.ranges.erg:null);
       const last=ride.laps.at(-1);
-      updateWorld({values,elapsed:secondsText(elapsed),seconds:Math.floor(elapsed),distance:ride.distance,goal,light,
+      updateWorld({values,elapsed:secondsText(elapsed),seconds:Math.floor(elapsed),distance:ride.distance,cue,intervalName:interval?.name,light,
         lap:ride.laps.length+1,split:secondsText(Math.max(0,elapsed-(last?last.start+last.secs:0)))});
       return;
     }

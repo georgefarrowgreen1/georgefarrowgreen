@@ -75,6 +75,7 @@ try{
   await p.locator("button.ax-row").filter({hasText:"Glacier Ridge"}).click();
   await p.locator(".al-tour").getByText("Glacier Ridge").waitFor();
   await p.getByRole("combobox",{name:"Ride with",exact:true}).selectOption("race");
+  if(process.env.ASTRA_INTERVALS)await p.getByRole("combobox",{name:"Workout",exact:true}).selectOption(":intervals");
   await p.getByText("World & display",{exact:true}).click();
   await p.getByRole("combobox",{name:"Season",exact:true}).selectOption("winter");
   await p.getByRole("combobox",{name:"Frame target",exact:true}).selectOption("90");
@@ -87,7 +88,16 @@ try{
   await p.getByText(/155/).first().waitFor();
   await p.waitForFunction(()=>window.observed.mirror?.["Heart rate"]==="155 bpm"&&window.observed.mirror.road.includes("Glacier"));
   assert.equal(await p.locator("canvas.al-road").isVisible(),gpu);
+  if(process.env.ASTRA_INTERVALS){
+    await p.locator(".ac-step").getByText("105% FTP",{exact:true}).waitFor();
+    await p.waitForFunction(()=>window.observed.mirror.next?.includes("105% FTP · Next 50% FTP"));
+    assert(await p.locator(".ac-step").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  }
   await shot("ride");
+  if(process.env.ASTRA_INTERVALS){
+    await button("Increase Intensity").click();
+    await p.locator(".ac-step").getByText("110% FTP",{exact:true}).waitFor();
+  }
   await p.waitForTimeout(2600);
   await p.evaluate(()=>window.astraSleep());
   await button("Keep for later").click();
@@ -95,6 +105,7 @@ try{
   assert.equal(await p.evaluate(()=>JSON.parse(window.observed.store["ride-in-progress"]).ride.bunch.length),20);
   await button("Ride").click();
   await p.getByText(/Recovered on this device/).waitFor();
+  if(process.env.ASTRA_INTERVALS)assert.match(await p.locator(".rr-data").innerText(),/110%/);
   assert.equal(await p.getByRole("combobox",{name:"Ride with",exact:true}).inputValue(),"race");
   await p.waitForFunction(()=>window.observed.reconnect);
   await p.getByText(/Pulse · Live/).first().waitFor();
@@ -128,8 +139,13 @@ try{
   assert.equal(await p.evaluate(()=>JSON.parse(window.observed.upload.meta).id),JSON.parse(result.store.pending)[0].meta.id);
   await p.evaluate(()=>{window.observed.upload=null;});
   await button("Ride").click();
+  if(process.env.ASTRA_INTERVALS)await p.getByRole("combobox",{name:"Workout",exact:true}).selectOption(":intervals");
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
+  if(process.env.ASTRA_INTERVALS){
+    await p.locator(".ac-step").getByText("273 W",{exact:true}).waitFor();
+    await p.waitForFunction(()=>window.observed.mirror.next?.includes("273 W · Next 130 W"));
+  }
   await p.waitForTimeout(2300);
   await button("Pause").click();
   await button("Finish").click();
