@@ -26,13 +26,22 @@ import { forecast as omForecast } from "../mocks/wxappdata.mjs";
 // ---- the database ----
 const sql = new DatabaseSync(":memory:");
 const val = (a) => a.map((x) => (typeof x === "boolean" ? +x : x === undefined ? null : x));
-const st = (q, a = []) => ({ sql: q, bind: (...b) => st(q, b), first: async () => sql.prepare(q).get(...val(a)) ?? null,
-  all: async () => ({ results: sql.prepare(q).all(...val(a)), meta: {} }), run: async () => ({ meta: { changes: Number(sql.prepare(q).run(...val(a)).changes) } }) });
+const st = (q, a = []) => {
+  const all = () => ({ results: sql.prepare(q).all(...val(a)), meta: {} });
+  const run = () => ({ meta: { changes: Number(sql.prepare(q).run(...val(a)).changes) } });
+  return { bind: (...b) => st(q, b), first: async () => sql.prepare(q).get(...val(a)) ?? null,
+    all: async () => all(), run: async () => run(), execute: () => sql.prepare(q).columns().length ? all() : run() };
+};
 const later = [];
 const env = {
   DB: { prepare: (q) => st(q),
-    // (D1's batch: each statement's rows, and a write's changes)
-    batch: async (list) => { sql.exec("BEGIN"); try { const out = []; for (const s of list) out.push(/^\s*(INSERT|UPDATE|DELETE)/i.test(s.sql) ? await s.run() : await s.all()); sql.exec("COMMIT"); return out; } catch (e) { sql.exec("ROLLBACK"); throw e; } } },
+    // Run the batch atomically. Yielding inside a transaction lets concurrent
+    // sync requests try to open nested transactions on this SQLite connection.
+    batch: async (list) => {
+      sql.exec("BEGIN");
+      try { const out = list.map(s => s.execute()); sql.exec("COMMIT"); return out; }
+      catch (e) { sql.exec("ROLLBACK"); throw e; }
+    } },
   WXAPP_URL: "http://om.test", METEOALARM_URL: "http://ma.test", WARN_TTL: "0", MARKETS_DATA: "http://yahoo.test", MARKETS_TTL: "0", FITNOW_MEMO_MS: "0", FITNESS_HOST: "fitness.localhost",
   waitUntil: (p) => { later.push(Promise.resolve(p).catch(() => {})); },
 };
@@ -590,7 +599,9 @@ test("every route counts against its own limit for the account", async () => {
 });
 
 // ================================ sync's Today First parts ================================
-test("sync: hold, times and rides hold only ids and times; with ?quiet=1 the same, seen_at left alone", async () => {
+test("sync: hold, times and rides hold only ids and times; with ?quiet=1 the same, seen_at left alone", async t => {
+  // Both sync requests must run in the same quiet hour as the fixture.
+  t.mock.timers.enable({ apis: ["Date"], now });
   clearLimits();
   // (the traffic's ticks held off: only what's asked for)
   put("pg_meta", { k: "tick", v: "99999999999999" }); env.WX_TRAFFIC_TICK = "0";
@@ -608,6 +619,13 @@ test("sync: hold, times and rides hold only ids and times; with ?quiet=1 the sam
     for (const k of ["Bo", "London", "Ride how you like"]) assert.ok(!JSON.stringify(part).includes(k), k);
     assert.equal(sql.prepare("SELECT seen_at FROM pg_users WHERE id = 'ann'").get().seen_at > 0, q === "", q ? "?quiet=1: seen_at left alone" : "an ordinary sync notes it");
   }
+  // If the concurrent ride lookup fails, quiet hours alone can mask it.
+  sql.prepare("UPDATE fx_offers SET start = ?, stop = ? WHERE user_id = 'ann' AND id = ?")
+    .run(now - 5 * MIN, now + H, ride);
+  const { hold } = await sync("?quiet=1");
+  assert.equal(hold?.why, "ride");
+  assert.ok(hold.until > now);
+  assert.deepEqual(Object.keys(hold).sort(), ["until", "why"]);
   sql.prepare("UPDATE pg_users SET notify_prefs = NULL WHERE id = 'ann'").run(); sql.exec("DELETE FROM td_times; DELETE FROM fx_offers WHERE user_id = 'ann'");
 });
 
