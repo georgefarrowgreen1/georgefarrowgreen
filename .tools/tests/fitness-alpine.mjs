@@ -159,8 +159,44 @@ async function desktopSetup({p,dialog,choose,shot}){
   await p.mouse.wheel(0,-90);
   await p.waitForFunction(()=>document.querySelector(".al-map-tools button:not(:disabled)")?.getAttribute("aria-label")==="Zoom out");
   await choose("Route","free");
+  const first=dialog.locator(".al-first");
+  assert.equal(await first.locator(".ac-ridge").count(),3);
+  assert.equal(await first.getByRole("button",{name:/^Straight, Alba Marina, 2.8 km, Flat/}).getAttribute("aria-pressed"),"true");
   await dialog.locator(".al-first button").last().click();
   assert.equal(await dialog.locator(".al-first button").last().getAttribute("aria-pressed"),"true");
+}
+// Put a local restored ride at a junction without waiting for an entire climb.
+async function plannedTurn(p){
+  const result=await p.evaluate(async()=>{
+    const {createWorld}=await import("/fitness/alpine.js");
+    const {spawn,roads,travel,fork}=await import("/fitness/alpine-course.js");
+    const state=spawn("traverse"),ride={world:state,mode:"pace"};
+    const world=createWorld({current:()=>true,metric:true,offline:true,profile:{},restored:{ride}});
+    const host=document.createElement("div");
+    try{
+      world.setup(true,false);
+      world.start(ride,false);
+      const update=world.mount(host,{control:"free",pause(){},lap(){}});
+      state.s=roads[state.edge].length-120;
+      update({});
+      const message=()=>host.querySelector(".al-turn-status").textContent;
+      const initial=message();
+      state.s+=5;
+      update({});
+      const quiet=initial.includes("Passo del Cervo")&&initial===message();
+      const pick=()=>host.querySelector('.al-turn button[aria-pressed="true"]');
+      pick().click();
+      const confirmed=[state.name,ride.pack.name,state.attempt.valid];
+      travel(state,121);
+      update({});
+      const next=fork(state).choice;
+      state.s=roads[state.edge].length-120;
+      update({});
+      host.querySelector('.al-turn button[aria-pressed="false"]').click();
+      return {confirmed,next,changed:[state.name,state.attempt.valid],quiet};
+    }finally{world.stop();}
+  });
+  assert.deepEqual(result,{confirmed:["traverse","traverse",true],next:1,changed:["free",false],quiet:true});
 }
 async function desktopRide({p,dialog,shot,click}){
   const key=k=>p.keyboard.press(k);
@@ -237,7 +273,9 @@ try{
     assert.match(await panel.locator(".ac-metrics").innerText(),/140 W/);
     async function chooseTurn(){
       const pick=panel.locator(".ac-turns button").last();
-      const road=await pick.innerText();
+      const road=await pick.locator("strong").innerText();
+      assert.match(await pick.getAttribute("aria-label"),/^Right, Orchard hills, 3.8 km, 26 m ascent, 5.7% max$/);
+      assert.equal(await panel.locator(".ac-turns .ac-ridge").count(),3);
       assert.equal(await pick.getAttribute("aria-pressed"),"false");
       await pick.click();
       await panel.locator(".ac-turns button:last-child[aria-pressed=true]").waitFor();
@@ -258,7 +296,22 @@ try{
       }
       await phone.p.setViewportSize({width:320,height:568});
       assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      assert(await panel.getByText("Pause ride",{exact:true}).evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
       assert(await phoneCue.locator("time").evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+      if(!gpu){
+        const size=mac.p.viewportSize();
+        for(const [width,height] of [[320,568],[375,667],[568,320]]){
+          await mac.p.setViewportSize({width,height});
+          assert(await mac.dialog.locator(".al-turn").evaluate(el=>{
+            const box=el.getBoundingClientRect();
+            return box.width>0&&[".al-map-tools",".al-target"].every(selector=>{
+              const item=el.closest(".al-hud").querySelector(selector).getBoundingClientRect();
+              return item.height>0&&item.bottom<=box.top;
+            });
+          }),"The junction must leave the map controls and interval visible");
+        }
+        await mac.p.setViewportSize(size);
+      }
       await phone.p.setViewportSize({width:375,height:667});
       assert(await panel.getByText("Pause ride",{exact:true}).evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
       if(process.env.ALPINE_SHOTS)await phone.p.screenshot({path:process.env.ALPINE_SHOTS+"/compact.png"});
@@ -453,7 +506,10 @@ try{
     await a.shot(process.env.ASTRA_ROUTE||"road");
     if(gpu)assert.match(await a.dialog.locator(".al-source").innerText(),/fps/);
     assert.equal(await road.isVisible(),gpu,(await a.dialog.innerText()).slice(-260));
-    if(desktop)await desktopRide(a);
+    if(desktop){
+      await desktopRide(a);
+      if(!gpu)await plannedTurn(a.p);
+    }
     else await a.click("Pause");
     assert.deepEqual(errors,[]);
     console.log("PASS",gpu?"3D view":"Course map",desktop?"desktop setup, display and keyboard controls":"");
@@ -499,8 +555,12 @@ try{
     await a.shot("overview");
     await a.click("Locate");
     await a.dialog.locator(".al-turn").getByText(/Orchard hills/).click();
+    const announcement=a.dialog.locator(".al-turn-status");
+    assert.match(await announcement.textContent(),/Selected Right, Orchard hills/);
     const flat=a.dialog.locator(".al-turn button").first();
+    assert.equal(await flat.getAttribute("aria-keyshortcuts"),"ArrowLeft");
     await a.p.keyboard.press("ArrowLeft");assert.equal(await flat.getAttribute("aria-pressed"),"true");
+    assert.match(await announcement.textContent(),/Selected Left, Opal Bay/);
     await a.p.keyboard.press("ArrowRight");assert.equal(await flat.getAttribute("aria-pressed"),"false");
     assert.match(await a.dialog.locator(".al-heading").innerText(),/Next · Orchard hills/);
     await a.p.keyboard.press("ArrowLeft");

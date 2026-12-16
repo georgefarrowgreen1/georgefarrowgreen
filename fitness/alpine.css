@@ -78,12 +78,10 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 .rr .al-actions button:hover { background:#ffffff1c; }
 .rr .al-tune div button { background:#ffffff1c;font-size:22px;padding:0; }
 .rr .al-actions .al-pause { background:#ffa170;color:#1a1920;min-width:78px; }
-.al-turn { left:var(--left);bottom:calc(var(--base) + 68px);width:min(32%,350px);padding:8px 9px;text-align:center; }
+.al-turn { left:var(--left);bottom:calc(var(--base) + 68px);width:clamp(340px,40%,350px);padding:8px 9px;text-align:center; }
 .al-turn>b { display:block;font-size:12px;color:#daecf2;padding-bottom:6px; }
-.al-turn>div { display:flex;gap:5px; }
-.rr .al-turn button { flex:1;padding:7px 4px;font-size:12px;min-height:50px;border-radius:9px;background:#ffffff18; }
-.rr .al-turn button[aria-pressed=true] { background:#a1f2dc;color:#102d29; }
-.al-turn button span { display:block;font-size:10px;font-weight:550;margin-top:2px; }
+.al-turn>div { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px; }
+.al-turn-status { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%); }
 .al-target,.al-tip { left:50%;transform:translateX(-50%);padding:8px 12px;font-size:14px;font-weight:650;text-align:center; }
 .al-target { top:calc(var(--top) + 88px + clamp(26px,6vh,55px)); }
 .al-tip { bottom:calc(var(--base) + 74px); }
@@ -100,7 +98,6 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
   .al-crowd { width:146px;top:calc(var(--top) + 96px); }
   .rr .al-crowd small { display:none; }
   .rr .al-actions button { padding-inline:8px;font-size:12px; }
-  .al-turn { width:275px; }
 }
 @media (max-width:640px) and (orientation:portrait) {
   .al-sensors,.al-hud .al-map { top:calc(var(--top) + 108px); }
@@ -114,9 +111,10 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
   .al-crowd div:nth-child(n+4) { display:none; }
   .al-actions>div:not(:empty),.al-turn { left:50%;transform:translateX(-50%);right:auto;white-space:nowrap; }
   .al-actions .al-tune:not(:empty) { bottom:calc(var(--base) + 57px); }
-  .al-turn { width:min(94%,343px);bottom:calc(var(--base) + 117px); }
+  .al-turn { width:min(94%,390px);bottom:calc(var(--base) + 117px); }
   .al-target { top:calc(var(--top) + 225px);left:var(--left);transform:none;font-size:12px;width:146px; }
   .al-tip { bottom:calc(var(--base) + 207px);font-size:12px; }
+  .al-turn:not([hidden])~.al-tip { bottom:calc(var(--base) + 270px); }
   .al-turn>div { white-space:normal; }
 }
 @media (max-height:650px) {
@@ -136,10 +134,10 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
   .al-heading span { font-size:10px; }
   .al-totals>div { display:flex; }
   .al-totals b { font-size:15px; }
-  .al-turn { width:215px;padding:5px;bottom:calc(var(--base) + 58px); }
+  .al-turn { width:min(300px,52%);padding:5px;bottom:calc(var(--base) + 58px); }
   .al-target { top:calc(var(--top) + 82px);font-size:12px; }
-  .al-turn button span { display:none; }
-  .rr .al-turn button { font-size:11px;min-height:40px; }
+  .rr .al-turn button.ac-road {font-size:11px;padding:4px;gap:2px;}
+  .al-turn .ac-road .ac-ridge {height:11px;}
   .rr .al-actions button { font-size:12px;min-width:40px;padding:5px 8px; }
 }
 @media (max-width:560px) and (orientation:landscape) {
@@ -159,8 +157,6 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 .rr .al-remember input { width:20px;height:20px;min-height:20px;accent-color:var(--rr-hot); }
 
 .al-tip { pointer-events:none; }
-.al-turn .al-left,.al-turn .al-right { display:inline-block;vertical-align:1px;width:8px;height:8px;border-top:2px solid;border-left:2px solid;margin-right:6px; }
-.al-turn .al-right { transform:rotate(90deg); }
 .al-overview { touch-action:none;cursor:grab; }
 .al-overview:active { cursor:grabbing; }
 .al-map-tools { position:absolute;left:var(--left);top:calc(var(--top) + 162px);display:flex;align-items:center;background:var(--card);border:1px solid #ffffff4d;border-radius:30px; }
@@ -172,7 +168,6 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 @media(max-width:800px) { .al-map-tools { top:calc(var(--top) + 128px); } }
 @media(max-width:640px) and (orientation:portrait) {
   .al-map-tools { top:calc(var(--top) + 222px); }
-  .al-hud:has(.al-target:not([hidden])) .al-map-tools { top:calc(var(--top) + 292px); }
 }
 @media(max-height:520px) {
   .al-map-tools { top:calc(var(--top) + 102px); }
@@ -191,13 +186,14 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 .al-key span:nth-child(3)::before { background:#e6c885; }
 .al-key span:nth-child(4)::before { background:#969791; }
 .al-key span:nth-child(5)::before { background:#3289ad; }
-.al-turn i { position:relative; }
-.al-turn i::after { content:"";position:absolute;left:-1px;top:-2px;width:11px;height:2px;transform-origin:0 50%;transform:rotate(45deg);background:currentColor; }
 
 /* Ride setup. Keep the route in view while configuring the rider and trainer. */
 .al-options,.al-equipment,.al-switches,.al-picker { display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr); }
 .al-options>* {min-width:0;}
-.al-summary,.al-survey,.al-first {display:none;}
+.al-summary,.al-survey {display:none;}
+.al-first {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:10px;gap:6px;font-size:14px;background:#112837;color:white;}
+.al-first>b {grid-column:1/3;}
+.al-first>span {color:#c3edee;text-align:right;}
 .al-explore[hidden] {display:none;}
 .al-switches .rr-hint {margin:0;}
 @media (min-width:880px) {
@@ -258,11 +254,7 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
   .al-seek canvas,.rr .al-seek input {position:absolute;inset:0;width:100%;height:100%;min-height:0;}
   .rr .al-seek input {margin:0;opacity:0;cursor:ew-resize;}
   .al-seek:focus-within {outline:2px solid #90fbe1;outline-offset:4px;}
-  .al-first {display:grid;grid-template-columns:1fr 1fr;padding:12px 14px;gap:8px;font-size:14px;background:#112837;color:white;}
-  .al-first span {color:#c3edee;text-align:right;}
-  .rr .al-first button {color:white;font-size:14px;border-radius:11px;background:#ffffff15;}
-  .rr .al-first small {font-size:12px;font-weight:500;color:inherit;}
-  .rr .al-first button[aria-pressed=true] {background:#9af3d7;color:#102f34;}
+  .al-first {padding:12px 14px;gap:8px;}
   .rr .al-first button:hover {box-shadow:inset 0 0 0 2px #fff;}
   .al-options .rr-sensor {min-height:43px;font-size:14px;}
   .al-options .rr-sensor b {color:var(--al-accent);}
@@ -354,11 +346,10 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
   .al-crowd .al-self {background:#8ff3d91f;color:#97f9d8;font-weight:720;margin-inline:calc(-1 * var(--pad));padding-inline:var(--pad);}
   .rr .al-crowd .al-self small {color:inherit;}
   .rr .al-crowd small {font-size:clamp(10px,.91vw,15px);color:#c0d8e8;}
-  .al-turn {width:clamp(276px,25.5vw,409px);text-align:left;padding:12px;bottom:calc(var(--base) + 71px);}
+  .al-turn {width:clamp(320px,32vw,490px);text-align:left;padding:12px;bottom:calc(var(--base) + 71px);}
   .al-turn>b {font-size:var(--rail);padding:0 2px 9px;}
   .al-turn>div {gap:7px;}
-  .rr .al-turn button {border-radius:11px;min-height:56px;font-size:clamp(12px,1.05vw,17px);padding:7px 5px;}
-  .rr .al-turn button span {font-size:clamp(10px,.91vw,15px);}
+  .rr .al-turn button.ac-road {font-size:clamp(12px,1.05vw,17px);padding:7px clamp(5px,.6vw,10px);}
   .rr .al-turn button:hover {box-shadow:inset 0 0 0 2px #ffffffa8;}
   .al-actions>div:not(:empty),.al-tools {border-radius:30px;padding:5px;gap:4px;}
   .rr .al-actions button {display:flex;gap:7px;align-items:center;justify-content:center;padding:8px 17px;min-height:46px;font-weight:650;font-size:clamp(14px,1.1vw,18px);}
@@ -439,24 +430,14 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 .rr .al-anywhere button {height:100%;padding:10px 6px;font-size:14px;}
 .al-heading b {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0;}
 .al-heading span {flex:none;}
-.al-turn .al-straight {display:none;}
-.al-turn .al-straight:after {content:none;}
-.rr .al-turn button {min-width:0;overflow-wrap:anywhere;}
 .al-racing {position:absolute;z-index:4;bottom:calc(var(--base) + 70px);right:var(--right);display:grid;gap:8px;border:1px solid #ffffff40;padding:14px;color:#fff;border-radius:20px;background:#0a2435f5;max-width:min(370px,94vw);font-size:13px;}
 .al-racing>div {display:flex;gap:7px;}
 .al-racing b {font-size:15px;color:#91fbd8;}
 .rr .al-racing button {flex:1;padding:6px 8px;font-size:13px;line-height:1.2;color:white;background:#ffffff20;}
 .rr .al-racing button[aria-pressed=true] {background:#ff8851;color:#172934;}
-.al-first button:last-child {grid-column:1/-1;}
 @media(min-width:880px) {
   .rr .al-anywhere {padding:12px 15px 15px;}
-  .al-first {grid-template-columns:repeat(3,minmax(0,1fr));}
-  .al-first b {grid-column:1/3;}
-  .al-first button:last-child {grid-column:auto;}
-  .rr .al-first button {padding-inline:5px;font-size:13px;}
-  .al-first small {display:block;}
   .rr .al-tour>div {grid-template-columns:minmax(0,1fr) auto;}
-  .rr .al-turn {width:clamp(316px,32vw,476px);}
   .rr .al-actions .al-buttons button {padding-inline:12px;}
 }
 @media(max-width:879px) {
@@ -465,7 +446,6 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 }
 @media(max-height:520px) {
   .al-racing {bottom:calc(var(--base) + 62px);width:min(365px,94vw);}
-  .rr .al-turn button {font-size:10px;}
 }
 dialog.al-theatre {position:fixed;isolation:isolate;box-sizing:border-box;overflow:hidden;background:linear-gradient(133deg,#071b2d,#0b4245);color:white;width:100vw;height:100dvh;max-width:none;max-height:none;inset:0;padding:0;border:0;margin:0;--card:#0e2539ed;--top:max(14px,env(safe-area-inset-top));--base:max(14px,env(safe-area-inset-bottom));}
 .al-theatre::backdrop {background:#091621;}
@@ -598,10 +578,38 @@ dialog.al-theatre {position:fixed;isolation:isolate;box-sizing:border-box;overfl
   .al-target .ac-now strong {font-size:1.08em}
   .al-target .ac-now time {text-align:right;font-size:1.2em}
   .al-target .ac-next {display:grid;gap:2px}
-  .al-hud:has(.al-target.ac-step:not([hidden])) .al-map-tools {top:calc(var(--top) + 350px)}
+}
+@media(max-width:640px) and (orientation:portrait) and (min-height:721px) {
+  .al-hud:has(.al-target:not([hidden])) .al-map-tools {top:calc(var(--top) + 350px)}
 }
 @media(max-height:520px) and (orientation:landscape) {
   .al-hud .al-target.ac-step {width:min(43vw,calc(100vw - 284px));font-size:11px}
   .al-target .ac-now {gap:4px}
   .al-target .ac-now strong,.al-target .ac-now time {font-size:1.16em}
+}
+/* The full map already shows the rider. On short screens use the inset
+   map's space for zoom controls, clear of the upcoming junction. */
+@media(max-width:640px) and (orientation:portrait) and (max-height:720px),
+      (orientation:landscape) and (max-height:360px) {
+  .al-hud:is(.al-reading,.al-fallback) .al-map canvas {display:none}
+  .al-hud .al-map-tools {top:calc(var(--top) + 149px);left:auto;right:var(--right)}
+  .al-hud:is(.al-reading,.al-fallback) .al-map {width:auto;min-width:60px;border-radius:10px}
+  .al-hud:is(.al-reading,.al-fallback) .al-grade {display:block;position:static}
+}
+@media(max-width:640px) and (orientation:portrait) and (max-height:720px) {
+  .al-hud:has(.al-flat) .al-map-tools {top:calc(var(--top) + 129px)}
+}
+@media(max-width:640px) and (orientation:portrait) and (max-height:620px) {
+  .al-hud:has(.al-turn:not([hidden])) .al-target.ac-step {
+    top:calc(var(--top) + 219px);width:calc(100% - var(--left) - var(--right));padding-block:5px
+  }
+  .al-hud:has(.al-turn:not([hidden])) .al-target :is(.ac-now,.ac-next) {display:flex}
+  .al-hud:has(.al-turn:not([hidden])):has(.al-target:not([hidden])) .al-crowd {display:none}
+  .rr .al-turn button.ac-road {gap:2px;padding:5px 3px}
+}
+@media(orientation:landscape) and (max-height:360px) {
+  .al-hud .al-map-tools {top:calc(var(--top) + 38px)}
+  .al-hud .al-target.ac-step {top:calc(var(--top) + 76px);padding-block:4px}
+  .al-turn {padding:4px}
+  .al-turn>b {padding-bottom:2px}
 }

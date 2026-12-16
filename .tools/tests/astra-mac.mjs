@@ -171,6 +171,12 @@ try{
   await control.selectOption("erg");
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
+  const turns=p.locator(".al-turn");
+  assert.equal(await turns.locator(".ac-ridge").count(),3);
+  await p.keyboard.press("ArrowRight");
+  const chosen=turns.getByRole("button",{name:/^Right, Orchard hills/});
+  assert.equal(await chosen.getAttribute("aria-pressed"),"true");
+  await shot("junction");
   if(process.env.ASTRA_INTERVALS){
     await p.locator(".ac-step").getByText("273 W",{exact:true}).waitFor();
     await p.waitForFunction(()=>window.observed.mirror.next?.includes("273 W · Next 130 W"));

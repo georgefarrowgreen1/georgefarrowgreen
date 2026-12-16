@@ -2,7 +2,7 @@
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,
   summits,summitCourse,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
 import {director,highlights,clipWriter} from "./astra-tv.js";
-import {rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,reactions,turnOrder as directions,
+import {rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,reactions,turnButtons,turnOrder,
   astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
 import {deck,duration,titleOf,distanceOf} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
@@ -488,11 +488,6 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     return panel;
   }
-  // The arena branch is on the lake side. The long passes are beyond
-  // the shorter climbs. Keep touch and keyboard in physical road order.
-  function turnOrder(index){
-    return directions(index,state.dir);
-  }
   function setup(paused,hasSensor,gear=[]) {
     leave();endPreview();closeWatch();stopEvent();
     const course=h("section.rr-panel.al-course");
@@ -518,17 +513,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       (track?["Forest","Fields","Rock"]:["Forest","Fields","Sand","Rock","Water"]).map(label=>h("span",{},label))));
     if(!paused && state.name!=="free")details.append(elevation(state,route,controls,far,high));
     if(!paused && state.name==="free"){
-      const forkInfo=fork(state);
-      const first=h("div.al-first",{},h("b",{},"First junction"),h("span",{},near(left(state))));
-      const buttons=forkInfo.options.map((r,k)=>{
-        const button=btn([r.name,h("small",{},far(r.length)+(r.gain?" · "+high(r.gain)+" ↑":" · Flat"))],()=>{
-          state.pick=k;selectTurn();mapView();
-        });
-        return button;
+      const first=h("div.al-first",{role:"group","aria-label":"First junction"},h("b",{},"First junction"),h("span",{},near(left(state))));
+      const choices=turnButtons(state,metric,k=>{
+        state.pick=k;choices.select(k);mapView();
       });
-      const selectTurn=()=>buttons.forEach((b,k)=>b.setAttribute("aria-pressed",String(k===fork(state).choice)));
-      selectTurn();
-      first.append(...turnOrder(forkInfo.i).map(i=>buttons[i]));
+      choices.select(fork(state).choice);
+      first.append(...choices.buttons);
       details.append(first);
     }
     const expand=()=>{
@@ -1042,7 +1032,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const crowd=h("div.al-crowd");
     const names=h("div.al-names");
     const forkBox=h("div.al-turn",{hidden:true}),tip=h("div.al-tip",{hidden:true,role:"status"});
-    const turnInfo=h("b"),options=h("div");
+    const turnInfo=h("b"),options=h("div",{role:"group","aria-label":"Choose the next road"});
+    const turnStatus=h("span.al-turn-status",{role:"status","aria-atomic":"true"});
     forkBox.append(turnInfo,options);
     const workout=intervalPanel(),target=workout.el;
     target.classList.add("al-target");
@@ -1092,7 +1083,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(control!=="free")tune.append(btn("Release",release));
     const foot=h("div.al-actions",{},tune,controls);
     const loading=h("div.al-load",{role:"status"},"Building Astra…");
-    let status={},turnKey="",choices=[],lost=false;
+    let status={},turnKey="",choices,lost=false;
     const nearby=now=>{
       const list=mode==="friends"?group?.all(now)||[]:state.tt?[]:peers;
       const rival=ghostBase&&ghostAt(ghost.trace,state.attempt.seconds,ghostBase,ghost.label);
@@ -1101,8 +1092,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     race.setAttribute("aria-label","Race controls");
     const show=msg=>{tip.textContent=msg;tip.hidden=!msg;};
     const choose=n=>{
-      if(event||track||state.stage!=null)return;
-      if(n!==fork(state).choice){state.attempt.valid=false;ghostBase=null;}
+      // A tap, key press or Companion confirmation of the planned branch
+      // must preserve the remaining itinerary, pacers and timed attempt.
+      if(event||track||state.stage!=null||n===fork(state).choice)return;
+      state.attempt.valid=false;ghostBase=null;
       state.pick=n;state.name="free";
       for(const q of peers)if(q.edge===state.edge){q.pick=n;q.name="free";}
       if(mode==="pace" && pack.edge===state.edge && pack.dir===state.dir){
@@ -1118,11 +1111,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const desktop=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,steer,braking,race,
       turn:right=>{
         if(forkBox.hidden)return false;
-        choose(turnOrder(fork(state).i)[right===null?1:right?2:0]);
+        choose(turnOrder(fork(state).i,state.dir)[right===null?1:right?2:0]);
         return true;
       }});
     const navigation=h("div.al-navigation",{},top,target);
-    panel.append(canvas,zoom,tools,names,sensors,navigation,mapBtn,crowd,forkBox,tip,foot,racing,desktop.strip,desktop.help,loading);
+    panel.append(canvas,zoom,tools,names,sensors,navigation,mapBtn,crowd,forkBox,turnStatus,tip,foot,racing,desktop.strip,desktop.help,loading);
     host.replaceChildren(panel);
     const resize=new ResizeObserver(()=>{if(active&&panel.isConnected)refresh();});
     resize.observe(panel);
@@ -1140,18 +1133,23 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const riding=()=>zoom.hidden||desktop.wide.matches&&!lost;
     function turns(){
       const n=fork(state),remain=left(state);
-      if(track||event||state.stage!=null||remain>220){forkBox.hidden=true;return;}
+      if(track||event||state.stage!=null||remain>220){
+        if(!forkBox.hidden){
+          forkBox.hidden=true;turnKey="";turnStatus.textContent="";
+        }
+        return;
+      }
       forkBox.hidden=false;
       const key=n.i+":"+state.dir;
       if(key!==turnKey){
         turnKey=key;
-        const order=turnOrder(n.i);
-        choices=n.options.map((r,k)=>btn([h("strong",{},h("i",{class:["al-left","al-straight","al-right"][order.indexOf(k)],"aria-hidden":"true"}),r.name),
-          h("span",{},far(r.length)+(r.gain?" · "+high(r.gain)+" ↑":" · Flat"))],()=>choose(k)));
-        options.replaceChildren(...order.map(i=>choices[i]));
+        choices=turnButtons(state,metric,choose,true);
+        options.replaceChildren(...choices.buttons);
       }
       turnInfo.textContent="Junction in "+near(remain);
-      choices.forEach((b,k)=>b.setAttribute("aria-pressed",String(k===n.choice)));
+      // Announce the incoming junction and changed choices, never every metre.
+      const selected=choices.select(n.choice);
+      if(selected)turnStatus.textContent=turnInfo.textContent+". Selected "+selected+".";
     }
     refresh=()=>{
       if(!active)return;

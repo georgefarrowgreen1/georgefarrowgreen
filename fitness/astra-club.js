@@ -195,6 +195,7 @@ export function spatialVoice(api,live,position,notice){
 
 
 export const reactions={wave:"Hello!",wait:"Ease up",nice:"Great effort!",regroup:"Regroup"};
+// Bay arenas are inside the lake loop. The other passes are beyond the hills.
 export function turnOrder(i,dir){
   const order=i===0||i===5?[2,0,1]:[0,1,2];
   return dir>0?order:order.reverse();
@@ -286,6 +287,57 @@ export function intervalPanel(){
 
 const arrow=i=>svg('<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path transform="rotate('+((i-1)*45)+' 12 12)" d="M12 21V3m-7 7 7-7 7 7"/></svg>');
 const direction=i=>["Left","Straight","Right"][i];
+
+// Each strip spans one road. All three share a vertical scale so a gentle
+// approach doesn't look like the high pass. Only use public world geometry.
+export function junctionChoices(st,metric=true){
+  if(st.edge===IMPORTED)return [];
+  const {i,options}=fork(st),dir=st.dir;
+  const height=Math.max(1,...options.map(r=>r.peak-r.points[0].y));
+  return turnOrder(i,dir).map(pick=>{
+    const r=options[pick],base=r.points[0].y;
+    const profile=Array.from({length:49},(_,k)=>{
+      const s=r.length*((dir>0?k:48-k)/48);
+      return clamp((at({edge:r.id,s,dir}).y-base)/height);
+    });
+    return {pick,name:r.name,profile,grade:dir>0?r.up:r.down,
+      distance:(r.length/(metric?1000:1609.344)).toFixed(1)+(metric?" km":" mi"),
+      gain:Math.round(r.gain*(metric?1:3.28084))+(metric?" m":" ft")};
+  });
+}
+
+// Build once on approach. Keep the same focus targets as positions arrive.
+export function turnButtons(st,metric,choose,shortcuts=false){
+  const choices=junctionChoices(st,metric);
+  const buttons=choices.map(({pick,name,profile,grade,distance,gain},i)=>{
+    const path="M"+profile.map((y,x)=>2*x+" "+(20-18*y).toFixed(1)).join("L");
+    const strip=svg(`<svg class="ac-ridge" viewBox="0 0 96 24" preserveAspectRatio="none" aria-hidden="true">
+      <path d="${path}V24H0Z" fill="currentColor" opacity=".22"/>
+      <path d="${path}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`);
+    const max=grade?(100*grade).toFixed(1)+"% max":"Flat";
+    const btn=key([h("span.ac-slope",{},arrow(i),max),h("strong",{},name),strip,
+      h("span.ac-length",{},distance,grade>0&&h("span",{},"↑"+gain))],()=>choose(pick));
+    btn.className="ac-road";
+    btn.dataset.slope=grade>=.08?"steep":grade>=.03?"hill":"easy";
+    btn.setAttribute("aria-label",[direction(i),name,distance,grade?gain+" ascent":null,max].filter(Boolean).join(", "));
+    if(shortcuts)btn.setAttribute("aria-keyshortcuts",["ArrowLeft","ArrowUp","ArrowRight"][i]);
+    return btn;
+  });
+  let selected;
+  function select(pick){
+    if(selected===pick)return;
+    selected=pick;
+    let label;
+    buttons.forEach((b,i)=>{
+      const pressed=String(choices[i].pick===pick);
+      if(b.getAttribute("aria-pressed")!==pressed)b.setAttribute("aria-pressed",pressed);
+      if(choices[i].pick===pick)label=b.getAttribute("aria-label");
+    });
+    return label;
+  }
+  return {buttons,select};
+}
+
 function profile(canvas,points,route){
   const ctx=canvas.getContext("2d"),w=canvas.width,H=canvas.height;
   ctx.clearRect(0,0,w,H);
@@ -321,7 +373,8 @@ export function openCompanion(owner,current,metric=true){
   const distance=m=>m>metre*.3?(m/metre).toFixed(1)+" "+unit:Math.round(m*(metric?1:1.09361))+(metric?" m":" yd");
   let data,id,stopped=false,zoom=0,timer,expiry,last=0,signature="",pending=false,reading=false,waitingFor,wake,clearAt=0;
   const status=h("span",{role:"status"},"Connecting"),close=key("Close",()=>dialog.close());
-  const road=h("strong"),instruction=h("span"),turns=h("div.ac-turns"),climb=h("span");
+  const road=h("strong"),instruction=h("span"),turns=h("div.ac-turns",{role:"group","aria-label":"Choose the next road"}),climb=h("span");
+  let choices;
   const chart=h("canvas",{width:680,height:92,"aria-label":"Elevation ahead"});
   const map=h("canvas",{width:680,height:334,"aria-label":"Ride map"});
   const mapToggle=key("Overview",()=>{zoom=(zoom+1)%3;paint();});
@@ -360,15 +413,11 @@ export function openCompanion(owner,current,metric=true){
     const layout=show?st.edge+"/"+st.dir:"off";
     if(signature!==layout){
       signature=layout;
-      turns.replaceChildren(...(show?order.map((n,i)=>{
-        const name=junction.options[n].name;
-        const btn=key([arrow(i),name],()=>command("turn",n));
-        btn.setAttribute("aria-label",direction(i)+" · "+name);
-        return btn;
-      }):[]));
+      choices=show?turnButtons(st,metric,n=>command("turn",n)):null;
+      turns.replaceChildren(...(choices?.buttons||[]));
     }
     turns.hidden=!show;
-    Array.from(turns.children).forEach((b,i)=>b.setAttribute("aria-pressed",String(order[i]===st.pick)));
+    choices?.select(st.pick);
     workout.update(st.cue,null,Date.now()-last);
     metrics.Power.textContent=num(st.pwr)+(st.sim?" W · sim":" W");
     metrics.Speed.textContent=(st.speed*3600/metre).toFixed(1)+" "+unit+"/h";
@@ -415,7 +464,9 @@ export function openCompanion(owner,current,metric=true){
         }
         data=r.data;id=r.id;last=Date.now()-age;
         clearTimeout(expiry);expiry=setTimeout(()=>offline("Reconnecting"),5000-age);
-        status.textContent="Live";status.classList.add("online");
+        if(!status.classList.contains("online")){
+          status.textContent="Live";status.classList.add("online");
+        }
         waiting.hidden=true;panel.hidden=false;paint();
       }
     }catch{if(!stopped)offline("Reconnecting");}
