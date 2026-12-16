@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {at,installCourse,roads} from "../../../fitness/alpine-course.js";
-import {cafes,earthCrossing,earthWater,inWater,terrain} from "../../../fitness/alpine-land.js";
+import {at,installCourse,roads,publicRoads} from "../../../fitness/alpine-course.js";
+import {cafes,roadJunctions,earthCrossing,earthWater,inWater,terrain} from "../../../fitness/alpine-land.js";
 import {landmarks,verge,waterfront} from "../../../fitness/alpine-scenery.js";
 import {earthCourse} from "../../../fitness/astra-earth.js";
 import {regions} from "../../../fitness/astra-earth-data.js";
@@ -28,11 +28,13 @@ class Capture {
 }
 
 test("Every café has exactly one pair of approach signs clear of the road, including economy mode",()=>{
+  const {spans}=roadJunctions(publicRoads);
   for(const c of cafes)for(const economy of [true,false]){
     const m=new Capture(),{edge}=c,p=at({...c,dir:1}),pts=roads[edge].points;
     const n=pts.findIndex(q=>q.s>c.s);
+    if(c.name==="Harbour Café")assert.ok(spans.get(edge).get(n)?.shared);
     for(let i=n-1;i<=n+1;i++){
-      landmarks(m,{edge,a:pts[i-1],b:pts[i],i},()=>({dist:22,y:p.y}),()=>.5,economy);
+      landmarks(m,{edge,a:pts[i-1],b:pts[i],i,joint:spans.get(edge).get(i)},()=>({dist:22,y:p.y}),()=>.5,economy);
     }
     assert(m.data.every(Number.isFinite),c.name);
     const signs=m.points(40);

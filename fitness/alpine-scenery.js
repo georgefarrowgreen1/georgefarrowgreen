@@ -528,7 +528,7 @@ function coffeeHouse(m,stop,economy,rng){
   }
 }
 
-export function landmarks(m,{edge,a,b,i},ground,rng,economy){
+export function landmarks(m,{edge,a,b,i,joint},ground,rng,economy){
   const road=roads[edge],bay=edge===16||edge===21;
   const sign=approach(road,a,b);
   if(sign)directionBoard(m,sign,ground);
@@ -538,7 +538,7 @@ export function landmarks(m,{edge,a,b,i},ground,rng,economy){
     // Leave the summit cable car in place above the terrace.
     if(edge!==30)return;
   }
-  if(earthCrossing(road,a))return;
+  if(joint?.shared||earthCrossing(road,a))return;
   const station=bay&&a.s>630&&a.s<900;
   const special=!!road.source?.key;
   const zone=road.source?.key;

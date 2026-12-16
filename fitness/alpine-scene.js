@@ -452,9 +452,11 @@ function terrainTile(tx,tz,economy) {
   }
   for(let x=tx*4;x<tx*4+4;x++)for(let z=tz*4;z<tz*4+4;z++)
     for(const seg of cells.get(id(x,z))||[]){
+      // Named meeting places can sit on the exposed side of a fork.
+      // The junction owns the tarmac and both verges, not the café.
+      landmarks(m,seg,ground,random(Math.imul(seg.i,34171)^seg.edge),economy);
       if(seg.joint?.shared)continue;
       roadway(m,seg);
-      landmarks(m,seg,ground,random(Math.imul(seg.i,34171)^seg.edge),economy);
       verge(m,grass,seg,ground,surface,random(Math.imul(seg.i,11939)^seg.edge^0x28198),economy);
     }
   const rng=random(id(tx,tz)^0xba2ee);

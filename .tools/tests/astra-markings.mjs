@@ -21,6 +21,7 @@ const probes=[
   ["world-approach",7,-24,1],
   ["world-reverse",0,24,-1],
   ["world-fork",0,18,1],
+  ["winter-fork",0,18,1],
   ["boardwalk",0,519,1,"Timber"],
   ["coast",3,1326,1],
   ["broken",0,1250,1],
@@ -76,6 +77,7 @@ try{
       }else if(s<0)s+=road.length;
       const st={...spawn(edge===IMPORTED?"imported":"free",dir),edge,s,speed:9,quality:"balanced",
         pose:{angle:.54,rpm:85,stand:0,tuck:0,spin:0},outfit:[0,0,4,0,2,1,0,0],style:{number:172}};
+      if(name==="winter-fork"){st.conditions={snow:true,wet:.8};st.season="winter";}
       // Reset chase smoothing between independent locations.
       scene.render(st,[],"day",4000,"hoods",16.67,false);
       const gl=canvas.getContext("webgl2"),{width:w,height:h}=canvas;

@@ -644,9 +644,10 @@ void main(){
       float smith=nv/(alpha+(1.-alpha)*nv)*facing/(alpha+(1.-alpha)*facing);
       c+=glow*lit*wet*min(.94,(.019+.16*fresnel)*ggx*smith/(4.*nv));
     }
-    if(weather.z>.01&&(kind==3||kind==4||kind==5||kind==20||kind==29||kind==32)){
+    if(weather.z>.01&&(kind==3||kind==4||roadway)){
       float layer=weather.z*smoothstep(.36,.92,n.y);
-      if(kind==5||kind==20||kind==29||kind==32)layer*=smoothstep(2.4,4.6,abs(uv.x));
+      if(roadway)layer*=smoothstep(2.4,4.6,abs(uv.x));
+      if(kind==39)layer*=smoothstep(1.,8.,abs(tint.b));
       c=mix(c,vec3(.82,.88,.95)*(.49+fill*.6),layer);
     }
     if(roadway&&(twilight>.25||shelter>0.)){
