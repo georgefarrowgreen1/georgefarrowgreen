@@ -564,9 +564,8 @@ export class Sensors {
       const raw=packet[key];
       if (!raw) continue;
       if (kind==="cadence") item.received=now;
-      // Seeing the same stationary notification is different from seeing a
-      // new revolution. After a radio gap or a full 16-bit event clock cycle
-      // start a new baseline; one packet alone cannot establish a rate.
+      // Repeated stationary packets keep the link alive without renewing
+      // the last revolution. Track the two clocks independently.
       const prev=item[key];
       if (prev && raw[0]===prev.raw[0] && raw[1]===prev.raw[1]) {
         prev.seen=now;
@@ -577,12 +576,20 @@ export class Sensors {
           delete item.values[field];
         continue;
       }
+      const next={raw,event:now,seen:now};
       if (prev && now-prev.seen<staleAfter && now-prev.event<65536*1000/raw[2]) {
         const rate=revRate(prev.raw,raw,key==="wheel");
-        if (rate && key==="crank") packet.cad=60*rate;
-        else if (rate) packet.rps=rate;
+        // Do not average a stop into the first turn back. A genuinely slow
+        // wheel or crank can take 4 s per turn, so let the next comparable
+        // rate (within a factor of two) confirm it while the link is live.
+        next.rate=rate;
+        const consistent=prev.rate&&rate>=prev.rate/2&&rate<=prev.rate*2;
+        if(rate&&(now-prev.event<staleAfter||consistent)){
+          if(key==="crank")packet.cad=60*rate;
+          else packet.rps=rate;
+        }
       }
-      item[key]={raw,event:now,seen:now};
+      item[key]=next;
     }
     for (const [key,max] of Object.entries({hr:250,cad:250,pwr:4000,spd:45,rps:24})) {
       const n=packet[key];
@@ -607,26 +614,30 @@ export class Sensors {
       if(times.length>64)times.shift();
     }
   }
-  // Integrate sample-and-hold watts between physics ticks. A brief attack
-  // is still work if the final packet at the tick is a genuine zero. Only
-  // the current power source contributes, with the same priority as metrics.
+  // Integrate measured work between physics ticks. Freshness and race
+  // timing use the current source, but a handoff cannot rewrite earlier work.
   powerWindow(start,now) {
     if(!(now>start))return null;
-    for(const role of ["power","trainer"]){
-      const samples=this.devices.get(role)?.powerSamples;
-      if(!samples?.length)continue;
-      const last=samples.at(-1);
-      if(now<last.now||now-last.now>=staleAfter)continue;
-      let end=now,total=0;
-      for(let i=samples.length-1;i>=0&&end>start;i--){
-        const {n,now:at}=samples[i];
-        const span=Math.min(end,at+staleAfter)-Math.max(at,start);
-        if(span>0)total+=span*n;
-        end=at;
-      }
-      return {watts:total/(now-start),age:(now-last.now)*.001};
+    const meter=this.devices.get("power")?.powerSamples;
+    const trainer=this.devices.get("trainer")?.powerSamples;
+    const live=sample=>sample&&sample.now<=now&&now-sample.now<staleAfter?sample:null;
+    const current=live(meter?.at(-1))??live(trainer?.at(-1));
+    if(!current)return null;
+    // Walk both short histories backwards once. Between packet times the
+    // meter wins (including 0 W) until expiry, then only the trainer can
+    // cover the remaining time. A packet at end belongs to the next span.
+    let i=meter?.length??0,j=trainer?.length??0,end=now,total=0;
+    while(end>start){
+      while(i&&meter[i-1].now>=end)i--;
+      while(j&&trainer[j-1].now>=end)j--;
+      const m=i?meter[i-1]:null,t=j?trainer[j-1]:null;
+      const from=Math.max(start,m?.now??start,t?.now??start);
+      const split=m?clamp(m.now+staleAfter,from,end):from;
+      if(m)total+=(split-from)*m.n;
+      if(t)total+=Math.max(0,Math.min(end,t.now+staleAfter)-split)*t.n;
+      end=from;
     }
-    return null;
+    return {watts:total/(now-start),age:(now-current.now)*.001};
   }
   metrics(now,wheelMM) {
     const get=(key,...sources)=>{
