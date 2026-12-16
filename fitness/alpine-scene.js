@@ -4,7 +4,7 @@ import {fork,earthJunction,left,portal,traffic,village,publicRoads,installCourse
 
 import {terrain,cover,noise,parcel,cafeAt,earthWater,inWater,earthTown,earthCrossing,roadLift,roadJunctions} from "./alpine-land.js";
 
-import {vertex,fragment,makeProgram,sunlight} from "./alpine-light.js";
+import {vertex,fragment,makeProgram,sunlight,driftClouds} from "./alpine-light.js";
 import {pointAt,plant,boardwalk,guardRail,verge,landmarks,waterfront,tuft,boulder,scree} from "./alpine-scenery.js";
 
 const {sin,cos,sqrt,abs,floor,hypot,min,max,exp}=Math;
@@ -260,39 +260,73 @@ function ground(x,z) {
   const blended=mix(y,raw,smooth((near.dist-25)/11));
   return {...near,y:blended-.13-.4*v};
 }
-function landscape(mesh,xs,zs,local) {
-  const n=xs.length, points=[], vergeDistance=[];
-  for(const z of zs)for(const x of xs){
-    const g=local?ground(x,z):null;
-    points.push([x,local?g.y:terrain(x,z)-6,z]);
-    if(local)vergeDistance.push(min(32,g.dist));
+// Incise hollows where more water flows in than out. Limit the cut by
+// the slope of the outlet so it can't leave a pit. Use unmodified heights
+// for every calculation, irrespective of which way the tile was streamed.
+function erode(xs,zs,heights,verge){
+  const stride=xs.length,out=heights.slice(),shore=earthWater()?.y??0;
+  for(let j=1;j<zs.length-1;j++)for(let i=1;i<stride-1;i++){
+    const k=j*stride+i,y=heights[k];
+    if(y<max(120,shore+12)||verge&&verge[k]<=14)continue;
+    const w=(heights[k-1]-y)/(xs[i]-xs[i-1]),e=(heights[k+1]-y)/(xs[i+1]-xs[i]);
+    const s=(heights[k-stride]-y)/(zs[j]-zs[j-1]),n=(heights[k+stride]-y)/(zs[j+1]-zs[j]);
+    const outlet=-min(w,e,s,n),convergence=w+e+s+n;
+    if(outlet<=.04||convergence<=0)continue;
+    const channel=smooth(convergence/(.16+abs(w)+abs(e)+abs(s)+abs(n)));
+    const spacing=min(xs[i]-xs[i-1],xs[i+1]-xs[i],zs[j]-zs[j-1],zs[j+1]-zs[j]);
+    const exposure=smooth((y-120)/560)*(verge?smooth((verge[k]-14)/18):1);
+    out[k]-=min(8,spacing*min(.38,outlet*.56))*exposure*channel;
   }
-  const weights=points.map(([x,y,z])=>cover(x,z,y));
-  const crops=points.map(([x,,z],i)=>weights[i][1]>.01?parcel(x,z).tone:0);
-  const normals=points.map((p,i)=>{
-    const x=i%n,z=floor(i/n);
-    return unit(cross(sub(points[z<n-1?i+n:i],points[z?i-n:i]),sub(points[x<n-1?i+1:i],points[x?i-1:i])));
-  });
-  // Each grid point is shared by up to six triangles.
-  mesh.index=[];mesh.gridCount=points.length;
-  for(let i=0;i<points.length;i++){
-    const [x,y,z]=points[i];
-    // Local concavity approximates the missing skylight in gullies.
+  return out;
+}
+
+// Two extra samples on each side of a local tile. One for erosion, one
+// for normals and sky visibility. Adjacent tiles can arrive in any order
+// and still agree on geometry AND lighting without stitching or new draws.
+export function landscape(mesh,xs,zs,sample){
+  const n=xs.length,pad=sample?2:0,points=[];
+  const extend=a=>{
+    if(!pad)return a;
+    const step=a[1]-a[0],lo=a[0],hi=a[n-1];
+    return [lo-2*step,lo-step,...a,hi+step,hi+2*step];
+  };
+  const xx=extend(xs),zz=extend(zs),stride=xx.length;
+  const heights=new Float64Array(stride*stride),verge=sample?new Float32Array(heights.length):null;
+  let cursor=0;
+  for(const z of zz)for(const x of xx){
+    if(sample){
+      const g=sample(x,z);
+      heights[cursor]=g.y;
+      verge[cursor]=min(32,g.dist);
+    }else heights[cursor]=terrain(x,z)-6;
+    cursor++;
+  }
+  const relief=erode(xx,zz,heights,verge);
+  mesh.index=[];mesh.gridCount=n*n;
+  for(let j=pad;j<n+pad;j++)for(let i=pad;i<n+pad;i++){
+    const k=j*stride+i,x=xx[i],z=zz[j],y=relief[k];
+    const a=i?1:0,b=i<stride-1?1:0,c=j?1:0,d=j<stride-1?1:0;
+    const dx=(relief[k-a]-relief[k+b])/(xx[i+b]-xx[i-a]);
+    const dz=(relief[k-c*stride]-relief[k+d*stride])/(zz[j+d]-zz[j-c]);
+    const normal=unit([dx,1,dz]);
     let ao=1;
-    if(i%n && i%n!==n-1 && i>=n && i<points.length-n){
-      const bowl=(points[i-1][1]+points[i+1][1]-2*y)/(points[i+1][0]-x)
-        +(points[i-n][1]+points[i+n][1]-2*y)/(points[i+n][2]-z);
+    if(a&&b&&c&&d){
+      // The distant grid changes spacing. A uniform slope should not
+      // darken just because a neighbour lies two cells further away.
+      const bowl=(relief[k-1]-y)/(x-xx[i-1])+(relief[k+1]-y)/(xx[i+1]-x)
+        +(relief[k-stride]-y)/(z-zz[j-1])+(relief[k+stride]-y)/(zz[j+1]-z);
       ao=clamp(1-bowl*.13,.53,1.075);
     }
-    // Above the fields reuse the crop tone for distance to the ploughed
-    // edge. Keep the same stride and use the actual nearest road on bends.
-    const tone=local&&y>1300?vergeDistance[i]:crops[i];
-    mesh.vertex(points[i],normals[i],weights[i],tone,ao,local?3:4);
+    const weights=cover(x,z,y);
+    const tone=verge&&y>1300?verge[k]:weights[1]>.01?parcel(x,z).tone:0;
+    const p=[x,y,z];
+    points.push(p);
+    mesh.vertex(p,normal,weights,tone,ao,sample?3:4);
   }
   for(let j=1;j<n;j++)for(let k=1;k<n;k++){
     const i=j*n+k;
     mesh.index.push(i-n-1,i-1,i,i-n-1,i,i-n);
-    if(local){
+    if(sample){
       const skirt=(a,b)=>mesh.quad(a,b,add(b,[0,-75,0]),add(a,[0,-75,0]),[.24,.32,.17],UP);
       if(k===1)skirt(points[i-n-1],points[i-1]);
       if(k===n-1)skirt(points[i-n],points[i]);
@@ -332,7 +366,7 @@ function distant(x,z,economy) {
     const center=Math.round(coordinate/384)*384;
     return [...offset.slice(1).reverse().map(r=>center-r),...offset.map(r=>center+r)];
   };
-  landscape(mesh,axis(x),axis(z),false);
+  landscape(mesh,axis(x),axis(z));
   mesh.ridge=skyline(mesh,x,z);
   if(roads[IMPORTED]){
     for(const quad of earthWater()?.quads||[])mesh.quad(...quad,WHITE,UP,2);
@@ -445,7 +479,7 @@ function terrainTile(tx,tz,economy) {
   const water=earthWater();
   const count=economy?22:40;
   const seq=Array.from({length:count+1},(_,i)=>i*tileSize/count);
-  landscape(m,seq.map(t=>t+x0),seq.map(t=>t+z0),true);
+  landscape(m,seq.map(t=>t+x0),seq.map(t=>t+z0),ground);
   hubMesh(m,hubs.get(id(tx,tz)));
   function surface(x,z,fallback){
     const u=(x-x0)*count/tileSize,v=(z-z0)*count/tileSize;
@@ -603,19 +637,25 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
   out=new Float32Array(15*16),cockpit=new Float32Array(4)){
   const height=equipmentFit(style,frame,cockpit),[seat,reach,width,rise]=cockpit;
   const size=1+height*.85,build=style.build===1?.91:style.build===2?1.115:1;
-  const {angle,stand,rpm,fatigue=0,load=0}=pose,drive=smooth(rpm/40);
-  const relax=reduced?0:(1-smooth(stand))*(1-smooth((load-.5)*3))*
-    (1-smooth(abs(look)*5))*(1-smooth((speed-10)/3))*smooth(speed/3);
-  const clock=(time+kit*37.1)%164,signal=reduced?0:pose.signal||0;
+  const {angle,stand,rpm,load=0,ventilation=load}=pose,drive=smooth(rpm/40);
+  const fatigue=reduced?0:pose.fatigue||0;
+  const clock=pose.routine??(time+kit*37.1)%164,signal=reduced?0:pose.signal||0;
   const brace=reduced?0:pose.brace||0;
-  const idle=relax*(1-smooth(abs(signal)*4))*(1-smooth(brace*2));
+  const idle=reduced||frame===3?0:pose.ease!=null?smooth(pose.ease):
+    Number(speed>=3&&speed<=11.5&&!signal&&!brace&&!stand&&load<.64&&abs(look)<.095);
   const adjust=idle*eventPhase(clock,37,.72,.44),stretch=idle*eventPhase(clock,130,1.3,1.2);
-  // Even mid-gesture, only move the bottle once the hand has arrived.
-  const collect=smooth(idle*1.6)*eventPhase(clock,79,.94,3.82);
-  const drink=smooth((idle-.65)/.28)*eventPhase(clock,80,1.17,1.4);
+  const shoulderCheck=idle*(eventPhase(clock,54,.62,.32)-eventPhase(clock,111,.58,.38));
+  const shift=idle*(1-smooth(abs(tuck)/.06))*(eventPhase(clock,24,.54,.9)-eventPhase(clock,27,.54,.9));
+  // Retrace exactly the same path on return. Fully grasp the grip recess
+  // before lifting the bottle, including when a drink is cut short.
+  const reachForBottle=reduced||frame===3?0:pose.bottle??idle*clamp(min(clock-79,84.8-clock)/2.1);
+  const collect=smooth(reachForBottle/.42),drink=smooth((reachForBottle-.42)/.58);
   const check=idle*eventPhase(clock,15,.7,.69);
   const dip=collect*(1-drink);
-  const pulse=reduced?0:sin(pose.breath??time*2.9+kit)*(.003+.007*load);
+  // Inhale a little faster than the release. Lift and expand the chest
+  // together, keeping the same breathing phase as cold-air condensation.
+  const breath=pose.breath??time*2.9+kit;
+  const pulse=reduced?0:(sin(breath)+.13*sin(2*breath))*(.003+.011*ventilation)*(1-drink);
   // Keep the upper body quiet over the contact line. The frame rocks
   // under a standing rider, so the pelvis moves slightly against it.
   const sway=reduced?0:sin(angle)*drive*(.001-.023*stand)*(1+.08*fatigue);
@@ -635,13 +675,22 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
   const sideways=[cos(yaw),0,-sin(yaw)],ahead=[sin(yaw),0,cos(yaw)];
   const sy=add(mul(UP,cos(lean)),mul(ahead,sin(lean)));
   const sz=add(mul(UP,-sin(lean)),mul(ahead,cos(lean)));
-  const shoulderLine=mul(add(mul(sideways,cos(roll)),mul(sy,-sin(roll))),build);
+  // Turn around the spine to look back. Rotating at the hips would pull
+  // the rider off the contact line and stretch the opposite arm.
+  const crossBody=add(mul(sideways,cos(roll)),mul(sy,-sin(roll)));
+  let shoulderLine=crossBody,chest=sz;
+  if(shoulderCheck){
+    const c=cos(.21*shoulderCheck),s=sin(.21*shoulderCheck);
+    shoulderLine=add(mul(crossBody,c),mul(sz,-s));
+    chest=add(mul(sz,c),mul(crossBody,s));
+  }
+  shoulderLine=mul(shoulderLine,build);
   const spine=mul(add(mul(sy,cos(roll)),mul(sideways,sin(roll))),size);
-  const post=(y,z)=>add(pelvis,add(mul(spine,y),mul(sz,z)));
-  bone(out,0,pelvis,shoulderLine,spine,mul(sz,build+pulse*2));
-  const face=add(post(.612,-.046),[0,.074,.055]);
-  const heading=reduced?0:clamp(look+.74*(pose.glance||0),-.82,.82);
-  const nod=.085+check*.32+(fatigue*.14)-drink*.205+(reduced?0:pose.sight||0);
+  const post=(y,z)=>add(pelvis,add(mul(spine,y),mul(chest,z)));
+  bone(out,0,pelvis,shoulderLine,spine,mul(chest,build+pulse*2));
+  const face=add(post(.612,-.046),[.045*shoulderCheck,.074,.055-.027*abs(shoulderCheck)]);
+  const heading=reduced?0:clamp(look+.74*(pose.glance||0)+1.43*shoulderCheck,-1.48,1.48);
+  const nod=.085+check*.32+fatigue*(.125-pulse*2.5)-drink*.205-.08*abs(shoulderCheck)+(reduced?0:pose.sight||0);
   const right=[cos(heading),0,-sin(heading)],fwd=[-right[2],0,right[0]];
   const vertical=add(mul(UP,cos(nod)),mul(fwd,sin(nod))),front=cross(right,vertical);
   // Keep the eyes closer to the horizon while the bike banks underneath.
@@ -650,32 +699,48 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
   const up=add(mul(vertical,cos(level)),mul(right,-sin(level)));
   bone(out,1,face,x,up,front);
   const cheek=add(face,add(mul(front,.101),mul(up,-.052)));
-  const tip=mix(-.71,1.95,drink),cant=.19*drink;
+  const tip=mix(-.71,1.95,smooth((drink-.16)/.84)),cant=.19*drink;
   const axis=[-sin(cant)*sin(tip),cos(tip),-sin(tip)*cos(cant)];
   // Lift the bottle away from its cage before tilting it to the mouth.
   const flask=between(bottleOrigin,sub(cheek,mul(axis,.11)),drink);
-  flask[0]+=.182*sin(PI*drink);
+  const arc=sin(PI*drink);
+  flask[0]+=.21*arc;
+  flask[2]+=.08*arc;
   const glassX=unit(cross(axis,[0,sin(tip),cos(tip)]));
   bone(out,14,flask,glassX,axis,cross(glassX,axis));
   for(let i=2,d=-1;i<=8;i+=6,d+=2){
     const shoulder=add(post(.489,.003),mul(shoulderLine,d*.162));
-    if(d>0)shoulder[1]-=.03*dip;
-    const drops=smooth(-tuck/.112)*(1-tt),tops=smooth(tuck/.112)*(1-tt);
+    // Unweight one wrist at a time, tracing the taped bend onto the
+    // tops. Keep the selected drops and aero extensions undisturbed.
+    const slide=max(0,d*shift),liftHand=4*slide*(1-slide);
+    shoulder[1]-=.011*slide+(d>0?.03*dip:0);
+    const drops=smooth(-tuck/.112)*(1-tt),tops=max(slide,smooth(tuck/.112))*(1-tt);
     const gripX=d*mix(width*(.201-.078*tops+.01*drops),.058,tt);
-    const gripZ=reach+mix(.60-.08*tops-.048*drops,.701,tt);
+    const gripZ=reach+mix(.60-.08*tops-.048*drops-.023*liftHand,.701,tt);
     let hand=[cos(steer)*gripX+sin(steer)*(gripZ-.42),
-      rise+mix(.89-.136*drops,.932,tt),.42+cos(steer)*(gripZ-.42)-sin(steer)*gripX];
+      rise+mix(.89-.136*drops,.932,tt)+.016*liftHand,.42+cos(steer)*(gripZ-.42)-sin(steer)*gripX];
     if(d>0){
-      hand=between(hand,add(face,add(mul(x,.108),mul(front,.078))),adjust);
-      hand=between(hand,add(flask,mul(axis,.061)),collect);
+      if(adjust)hand=between(hand,add(face,add(mul(x,.108),mul(front,.078))),adjust);
+      if(collect){
+        hand=between(hand,add(flask,mul(axis,.061)),collect);
+        hand[0]+=.115*sin(PI*collect);
+      }
     }
     const wave=max(0,d*signal),hazard=pose.hazard||0;
-    hand=between(hand,add(shoulder,[d*(.58-.26*hazard),-.131-.36*hazard,.035]),wave);
-    const pole=[d*(.14+.23*stand+.28*wave),-.75,-.82];
+    if(wave)hand=between(hand,add(shoulder,[d*(.58-.26*hazard),-.131-.36*hazard,.035]),wave);
+    // As a hand rises above the shoulder, bend that elbow out and down
+    // instead of folding the forearm across the chest.
+    const raised=d>0?max(adjust,drink):0;
+    const pole=[d*(.14+.23*stand+.28*wave+.5*raised),-.75,-.82+.83*raised];
     hinge(out,i,shoulder,hand,.315*size,.311*size,pole,build);
     const twist=d*wave*1.46+tops*1.57*d+steer;
     const gripAxis=[cos(twist),0,-sin(twist)];
-    bone(out,i+2,hand,gripAxis,UP,cross(gripAxis,UP));
+    let palm=UP;
+    if(d>0&&collect){
+      const pitch=collect*(.82-.48*(tip+.71));
+      palm=[sin(twist)*sin(pitch),cos(pitch),cos(twist)*sin(pitch)];
+    }
+    bone(out,i+2,hand,gripAxis,palm,cross(gripAxis,palm));
     const hip=add(pelvis,[d*.083*build,0,0]);
     const pedal=[d*.103,.277-.172*d*sin(angle),.172*d*cos(angle)];
     const toe=.06+.072*drive*d*sin(angle)+.27*stand;
@@ -1990,7 +2055,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
   };
   // Two shared, indexed meshes per detail level. The palette is evaluated
   // once per rider, then reused unmodified by the shadow and colour passes.
-  const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","shelter","opacity","season","front","stormBank","detailLevel","origin","jersey","shoe","paint","equipment","weather","roadFilm","downwind","windTravel","kitIndex","complexion","helmet","roadNormal","basis","bones","cockpit","groom","hairColor","finish","sprocket","freehub","shifting","flutter","spin","steer","actor","castShadow"]
+  const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","shelter","opacity","season","front","stormBank","detailLevel","origin","jersey","shoe","paint","equipment","weather","roadFilm","downwind","windTravel","cloudTravel","kitIndex","complexion","helmet","roadNormal","basis","bones","cockpit","groom","hairColor","finish","sprocket","freehub","shifting","flutter","spin","steer","actor","castShadow"]
     .map(name=>[name,uniform(name)]));
   const models=[false,true].map(low=>{
     const frame=bikeGeometry(low),body=riderGeometry(low);
@@ -2136,6 +2201,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     tiles.set(id(x,z),{x,z,cx:(x+.5)*tileSize,cz:(z+.5)*tileSize,
       mesh:put(tile.m),shadow:put(tile.shadow),grass:put(tile.grass)});
   }
+  const clouds=[0,0];
   let hills,origin,fence,markers=[],previous=0,rig,photo,windX=0,windZ=0;
   let frameStart=0,drawn=0,fps=0;
   function render(st,riders,lightMode,now,position,budget,reduced,w=canvas.clientWidth,h=canvas.clientHeight,dpi=globalThis.devicePixelRatio||1){
@@ -2201,11 +2267,13 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     // Advect gusts in metres. A direction change must not rotate the
     // whole field around the world origin, especially on distant passes.
     if(!reduced&&elapsed>0&&elapsed<900){
+      driftClouds(clouds,wind,elapsed*.001);
       const drift=min(wind.speed,16)*elapsed*.001;
       windX=(windX+wind.dx*drift)%(64*TAU);
       windZ=(windZ+wind.dz*drift)%(64*TAU);
     }
     gl.uniform2f(controls.windTravel,windX,windZ);
+    gl.uniform2fv(controls.cloudTravel,clouds);
     gl.uniform2f(camera[4],fx,fy);gl.uniform1f(camera[5],time);
     const moved=origin?hypot(eye[0]-origin[0],eye[2]-origin[2]):0;
     const tx=floor(p.x/tileSize),tz=floor(p.z/tileSize);
@@ -2333,7 +2401,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
         gl.uniform3fv(controls.origin,pointAt(p,roadLift(r.edge)+.006,lane));
         gl.uniformMatrix3fv(controls.basis,false,bikeFrame(p,r.pose,r.speed).basis);
         gl.uniformMatrix4fv(controls.bones,false,palette.bones);
-        gl.uniform3f(breath,r.pose.breath,r.pose.load||0,min(r.speed,23));
+        gl.uniform3f(breath,r.pose.breath,r.pose.ventilation??r.pose.load??0,min(r.speed,23));
         gl.uniform1f(controls.opacity,cold*opacity);
         gl.drawArrays(gl.TRIANGLES,0,72);
       }

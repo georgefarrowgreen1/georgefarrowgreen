@@ -257,24 +257,34 @@ export function field(st,watts,count=15,book){
 // Look through the next junction only when both cyclists chose the same
 // exit. Use actual wheel gaps rather than race distance, which ignores the
 // starting grid and can put a rider on the wrong side of a hairpin.
-function wheels(r,others){
-  const result=[];
-  for(const o of others){
+function wheels(r,snapshot,peers,near,pool){
+  peers.length=near.length=0;
+  for(const o of snapshot){
+    if(o.id===r.id)continue;
+    peers.push(o);
     const gap=roadGap(r,o);
     if(gap==null||Math.abs(gap)>16)continue;
-    result.push({gap,lane:o.lane??1.41,closing:r.speed-o.speed});
+    // Reuse a row for each neighbour across the entire field.
+    const w=pool[near.length]??={};
+    w.gap=gap;w.lane=o.lane??1.41;w.closing=r.speed-o.speed;
+    w.targetLane=o.targetLane;w.slot=o.slot??-1;
+    w.brake=o.brake||(o.autoBraking?.5:0);w.peeling=o.relief>5;
+    near.push(w);
   }
-  return result.sort((a,b)=>a.gap-b.gap);
+  near.sort((a,b)=>a.gap-b.gap);
 }
 
 // Prefer a reachable slipstream over an equally close wheel across the
 // road. Penalise a wake that blows beyond the verge rather than chasing it.
-function shelteredWheel(near,lane,slope){
+function shelteredWheel(near,lane,slope,following){
   let wheel,best=Infinity;
   for(const w of near){
-    if(w.gap<1.95||w.gap>12)continue;
+    if(w.peeling||w.gap<1.95||w.gap>12)continue;
     const wake=w.lane-slope*w.gap;
-    const score=w.gap+1.7*Math.abs(wake-lane)+2*Math.max(0,Math.abs(wake)-3.1);
+    // Stay on a good wheel through small gusts rather than hunting from
+    // side to side between nearly equivalent wakes.
+    const keep=w.slot===following ? .7 : 0;
+    const score=w.gap+1.7*Math.abs(wake-lane)+2*Math.max(0,Math.abs(wake)-3.1)-keep;
     if(score<best){best=score;wheel=w;}
   }
   return wheel;
@@ -290,25 +300,60 @@ function passLine(r,near,target,side){
   return r.lane;
 }
 
+// Keep a tyre gap plus speed-dependent reaction room. Read braking
+// through the line, soft-pedal first and squeeze the brakes only when
+// coasting cannot absorb the compression. No position corrections.
+function followPressure(r,near,caution,sprint,dt){
+  // Longer recorder gaps can conceal a brake application ahead. Leave
+  // room for that distance until the normal 100 ms checks resume.
+  const buffer=sprint?0:2.4*Math.max(0,dt*dt-.01);
+  const room=Math.min(2,r.speed*((sprint ? .015 : .055)+caution)+buffer);
+  let pedal=1,brake=0;
+  for(const w of near){
+    if(w.gap<=0)continue;
+    const delta=w.lane-r.lane,end=(w.targetLane??w.lane)-r.targetLane;
+    if(Math.abs(delta)>=.78&&Math.abs(end)>=.78&&delta*end>0)continue;
+    const space=w.gap-2.06;
+    const closing=w.closing,warning=.8*(w.brake||0);
+    const extra=space-room;
+    pedal=Math.min(pedal,clamp((sprint?1:.65)+.55*(extra-1.85*closing-warning)));
+    if(closing+warning<=0)continue;
+    // Use only measured closure for stopping distance. Squaring a
+    // warning too would amplify every brake tap down the paceline.
+    const stop=closing>0 ? .5*closing*closing/Math.max(.09,space-.2*closing) : 0;
+    const match=1.25*closing-.5*extra+warning;
+    brake=Math.max(brake,(Math.max(stop,match)-.24)/4.8);
+  }
+  r.brake=Math.min(1,brake);
+  return r.brake?0:pedal;
+}
+
 export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
   // Keep the finish and split clocks at tick end, but make all tactical
   // decisions and draft calculations from the same starting positions.
   if(!(dt>0&&dt<=5))return;
-  const snapshot=[riderAtStart,...bunch.map(r=>({...r})).sort((a,b)=>a.slot-b.slot)];
+  const order=bunch.slice().sort((a,b)=>a.slot-b.slot);
+  const snapshot=order.map(r=>({...r,targetLane:r.lane}));
+  if(riderAtStart.edge>=0)snapshot.push(riderAtStart);
+  const peers=[],near=[],pool=[];
+  const caution=.05*clamp(Math.max(conditions?.wet||0,conditions?.damp||0))+.1*clamp(conditions?.ice||0);
   const t=me.seconds, lead=Math.max(...snapshot.map(r=>r.metres));
   const partner=bunch.length===1&&riderAtStart.edge!==-1;
-  for(const r of bunch){
+  for(let index=0;index<order.length;index++){
+    const r=order[index];
     const p=at(r),remaining=length?length-r.metres:Infinity;
     const i=r.slot??Number(r.id.slice(2));
     const {side,head}=airflow(r,p,conditions);
-    const peers=me.tt?[]:snapshot.filter(o=>o.id!==r.id&&o.edge>=0);
+    if(!me.tt)wheels(r,snapshot,peers,near,pool);
     const slope=clamp(side/Math.max(3,r.speed+head),-.6,.6)*clamp((r.speed-1)/4);
     // Turn the line gradually through gusts and changing road bearings.
     const lean=r.wakeSlope=mix(r.wakeSlope??slope,slope,-Math.expm1(-dt/1.6));
-    const near=wheels(r,peers),wheel=shelteredWheel(near,r.lane,lean);
+    const wheel=shelteredWheel(near,r.lane,lean,r.following);
+    r.following=wheel?.slot;
     const echelon=clamp(lean*(wheel?.gap||2),-1.65,1.65);
     const outside=Math.abs(lean)>.05?Math.sign(lean):i%2?1:-1;
-    const reserve=r.reserve==null?1:r.reserve/(r.body.capacity||20000);
+    const capacity=r.body.capacity||20000,available=r.reserve??capacity;
+    const reserve=available/capacity;
     const spent=1-clamp(reserve);
     const tired=clamp((r.fatigue||0)*.6+spent*.4);
     // Pull until a turn is done, move to windward and ease back into the
@@ -318,7 +363,13 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
     r.pull=pulling?(r.pull||0)+dt:0;
     r.relief=Math.max(0,(r.relief||0)-dt);
     if(pulling&&r.pull>=[12,9,19,25,14][r.role]*(1-.45*tired)){
-      r.pull=0;r.relief=11;r.peel=r.lane+outside*1.16;
+      // Don't slow down in the middle of the paceline. Take the next
+      // opening if the windward shoulder is occupied or at the verge.
+      const first=r.lane+outside*1.16;
+      const peel=Math.abs(first)<=3.1&&lineClear(r.lane,first,near)?first:r.lane-outside*1.16;
+      if(Math.abs(peel)<=3.1&&lineClear(r.lane,peel,near)){
+        r.pull=0;r.relief=14;r.peel=peel;
+      }
     }
     const rotating=group&&r.relief>5;
     const gate=me.attempt?.gates?.find(g=>g.name==="Sprint"&&r.metres<g.to&&g.from-r.metres<40);
@@ -327,7 +378,7 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
     const waiting=lead-r.metres>20&&r.role===3;
     const chase=clamp((lead-r.metres-12)/95,-.04,.13);
     const kick=remaining<135&&remaining>0||gate&&gate.to-r.metres<95;
-    let intensity=sprint?(kick&&r.role===1?3.85:2.05):rotating?.66:
+    let intensity=sprint?(kick&&r.role===1?3.85:2.05):rotating?.52:
       attack?1.26:pulling?1.11:waiting?.79:.91+chase+.04*Math.sin(.13*t+i);
     if(!near.length&&!sprint&&!attack)intensity=lead-r.metres<3?1.045:1.06;
     if(me.tt)intensity=sprint?1.45:clamp(.96+p.grade*.85,.78,1.09);
@@ -335,25 +386,25 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
     const passing=wheel&&wheel.closing>.6&&wheel.gap<Math.max(4,wheel.closing*2);
     // Lead from the windward half to leave space for a diagonal line.
     const home=.68*(i%7-3);
-    const leadLine=pulling?mix(home,1.85*outside,clamp(Math.abs(lean)*3)):home;
+    // Hold the through line during a hand-off instead of chasing the
+    // departing rider's moving wake out towards the edge of the road.
+    const handingOver=!wheel&&near.some(w=>w.peeling&&w.gap>=-2.1&&w.gap<9);
+    const leadLine=handingOver?r.lane:pulling?mix(home,1.85*outside,clamp(Math.abs(lean)*3)):home;
     const line=rotating?r.peel:wheel&&passing?
       wheel.lane+outside*1.04:wheel&&!attack&&!sprint?wheel.lane-echelon:leadLine;
     const target=passLine(r,near,clamp(line,-3.1,3.1),outside);
     r.targetLane=me.tt?1.41:mix(r.lane,target,-Math.expm1(-dt/(passing?.25:.75)));
-    // Anticipate slower wheels ahead. Avoid braking for a faster rider
-    // pulling away or for someone on the other side of the bunch.
-    const blocked=near.find(w=>w.gap>0&&w.closing>(sprint?0:-.65)&&Math.abs(w.lane-r.lane)<.78&&
-      Math.abs(w.lane-r.targetLane)<.78);
-    if(blocked){
-      const available=blocked.gap-blocked.closing*2.2;
-      intensity*=clamp((available-1.85)/1.55);
-    }
+    // Resolve simultaneous lane requests in stable slot order. Only this
+    // tick's steering is reserved. Speed, position and wake stay frozen.
+    snapshot[index].targetLane=r.targetLane;
     if(!sprint&&((p.grade<-.05&&r.speed>13)||r.autoBraking))intensity=0;
     if(partner)intensity=clamp(1+(riderAtStart.metres-r.metres)/25,.33,1.25);
+    intensity*=followPressure(r,near,caution,sprint,dt);
     const watts=Math.min(2000,r.body.cp*intensity);
     const before=r.joules||0;
     const ds=advance(r,dt,{},r.body,watts,conditions,peers);
-    r.effort=(r.joules-before)/dt;
+    // Bound substep round-off to the available effort for this interval.
+    r.effort=Math.min((r.joules-before)/dt,watts,r.body.cp+available/dt);
     // Cadence, including coasting and the final kick, follows the actual
     // delivered effort after reserve limits rather than a speed-only guess.
     const cadence=[88,85,79,84,90][r.role]+3*Math.sin(t*.21+i);

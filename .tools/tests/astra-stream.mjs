@@ -3,6 +3,7 @@
 // Only this fixture can bypass the signed HTTP roster to issue test leases.
 import {test} from "node:test";
 import assert from "node:assert/strict";
+import {setTimeout as wait} from "node:timers/promises";
 import {build} from "esbuild";
 import {Miniflare,convertV4MiniflareOptions} from "miniflare";
 import {leaseRelay} from "../../functions/_astra-stream.js";
@@ -79,11 +80,20 @@ test("Astra relay delivers only current mutual riders' poses over real sockets",
   const updated=await first.send(1,{id:c,pwr:1000,hr:160,session:sb});
   assert.deepEqual(await second.read(),{id:a,updated,...pose});
 
+  // A full second at the attacking cadence must not trip the room budget.
+  // The optional animation flag crosses the relay without raw telemetry.
+  for(let seq=2;seq<=11;seq++){
+    await wait(100);
+    const step={s:100+seq,coasting:seq>=8};
+    const time=await first.send(seq,{...step,cad:88,pwr:365});
+    assert.deepEqual(await second.read(),{id:a,updated:time,...pose,...step});
+  }
+
   // Change the signed rosters while connected. The first frame on C must be
   // the *new* position. B must receive only the acknowledgement of its send.
   await lease(a,[c],sa,false);
   await lease(c,[a],sc,false);
-  const stamp=await first.send(2,{s:106});
+  const stamp=await first.send(12,{s:106});
   assert.deepEqual(await third.read(),{id:a,updated:stamp,...pose,s:106});
   await second.send(1);
   await event.send(1);

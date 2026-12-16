@@ -123,7 +123,9 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
     timer=setTimeout(sync,backoff);
   }
   sync();
-  return {close,tick(){stream?.tick(position(),sampledAt?.()??performance.now());},utc:()=>epoch==null?Date.now():epoch+performance.now(),get session(){return session;},get publishing(){return !!session&&performance.now()-lastAck<12000;},get message(){return message;},all(now=performance.now()){
+  return {close,tick(watts,coasting){
+    stream?.tick(position(),sampledAt?.()??performance.now(),watts,coasting);
+  },utc:()=>epoch==null?Date.now():epoch+performance.now(),get session(){return session;},get publishing(){return !!session&&performance.now()-lastAck<12000;},get message(){return message;},all(now=performance.now()){
     return timeline?.(now)||[];
   }};
 }
@@ -1354,6 +1356,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   }
   function resetMotion(){
     state.speed=state.stand=state.tuck=state.sprintHold=0;
+    state.brakeHold=0;state.autoBraking=false;
     state.draft=state.draftWatts=0;
     state.climbCycle=null;
   }
@@ -1457,7 +1460,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(mode==="twin")stepTwin(peers[0],riderAtStart,dt,state.conditions,state.attempt.length);
     else if(riderAtStart)raceStep(peers,state,dt,state.conditions,state.attempt.length,riderAtStart);
     if(state.broadcast)broadcastState();
-    group?.tick();
+    // Match the local crank animation. Wheel speed alone cannot tell us
+    // whether the rider is pedalling, so let older/unknown poses infer it.
+    const crank=manual?watts:input.cad??input.pwr;
+    group?.tick(manual?watts:input.pwr,crank==null?undefined:crank===0);
     sample();
     rollout+=dt;
     if(mode==="pace"){
@@ -1597,7 +1603,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     const foot=h("div.al-actions",{},tune,controls);
     const loading=h("div.al-load",{role:"status"},"Building Astra…");
-    let status={},turnKey="",junction,lost=false;
+    let status={},turnKey="",junction,lost=false,lastAudio=-Infinity;
+    function listen(now,bike,others){
+      lastAudio=now;
+      sound.update(bike,manual?{pwr:delivered()}:input,others,motion.get("self")?.gear);
+    }
     const nearby=now=>{
       const list=mode==="friends"?group?.all(now)||[]:state.tt?[]:peers;
       const rival=ghostBase&&ghostAt(ghost.trace,state.attempt.seconds,ghostBase,ghost.label);
@@ -1819,7 +1829,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       });
       gradient.dataset.climb=g>6?"steep":g>2?"up":g< -1?"down":"flat";
       const others=nearby(clock);
-      sound.update(state,manual?{pwr:wattsShown}:input,others,motion.get("self")?.gear);
+      // Keep the mix alive in map mode and when the 3D view is suspended.
+      if(lost||clock-lastAudio>500)listen(clock,state,others);
       if(!desktop.wide.matches || zoom.hidden&&!panel.classList.contains("al-minimal") || lost){
         const width=desktop.wide.matches?506:382;
         if(map.width!==width){map.width=width;map.height=desktop.wide.matches?320:254;}
@@ -1911,6 +1922,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             return cyclist(other,other.id,dt,cad,Number.isFinite(other.effort)?other.effort>0:at(other).grade>-.045);
           });
           retainRiders(motion,people,true);
+          // Pan each freehub with the same smoothed wheel seen on screen.
+          if(now-lastAudio>=95)listen(now,st,people);
           if(mac)window.astraMetalFrame?.(st,people,lightingMode,now,reduced.matches);
           if(!web){frame=requestAnimationFrame(animate);return;}
           rain.draw(now,st,reduced.matches);

@@ -277,41 +277,75 @@ export function roadAcoustics(st){
   const early=Math.max(.22*rock,.46*bridge,(enclosed?.9:.71)*tunnel);
   const late=Math.max(.06*rock,.04*bridge,(enclosed?1:.28)*tunnel);
   const bias=clamp((st.lane||0)/3.2,-1,1)*tunnel;
-  return {altitude:p?.y??0,tunnel,wind,early,late,bias};
+  return {altitude:p?.y??0,bend:p?.bend??0,tunnel,wind,early,late,bias};
+}
+
+const engagement=r=>[1,1.5,2,1.25][r.outfit?.[5]]??1;
+// Resolve the closest wheels separately. The rest of the field shares a
+// quiet rolling bed. Work and audio graph size stay bounded even in a bunch.
+export function wheelMix(st,others=[]){
+  const speed=clamp(st.speed,0,45),rolling=clamp(speed/2);
+  const wheels=[];
+  let pack=0,balance=0,approach=0,passing=0,passSide=0;
+  for(const r of others){
+    if(r.ghost||!(r.speed>0))continue;
+    // The next switchback can be just metres away across the hillside.
+    const gap=roadGap(st,r);
+    if(!Number.isFinite(gap)||Math.abs(gap)>=18)continue;
+    const offset=(r.lane??1.41)-(st.lane??1.41);
+    const distance=Math.hypot(gap,offset,1); // ears above the wheel
+    if(!(distance<18))continue;
+    const pan=.95*offset/distance;
+    const velocity=clamp(r.speed,0,45);
+    const closing=clamp((speed-velocity)*gap/distance,-32,32);
+    const weight=clamp(velocity/10)*smooth(1-distance/18)/(1+.23*(distance*distance-1));
+    const pass=weight*clamp((velocity-speed)/6)*smooth(.5-gap/17);
+    approach+=weight*closing;
+    passing+=pass;
+    passSide+=pass*pan;
+    pack+=weight;
+    balance+=weight*pan;
+    if(!rolling||!weight||wheels.length===4&&weight<=wheels[3].weight)continue;
+    // Live peers share just a coasting bit. Use the same fallback as the
+    // on-screen cranks for older clients and pacers without that signal.
+    const coast=r.cadence!=null?r.cadence===0:r.coasting??
+      (Number.isFinite(r.effort)?r.effort<=0:roads[r.edge]&&at(r).grade<=-.045);
+    const doppler=343/(343-closing);
+    const rate=Math.max(.05,velocity/10);
+    const level=rolling*Math.sqrt(weight);
+    // Behind the rider, shoulders shadow the brightest clicks. Preserve
+    // a continuous frequency sweep through overlap and back into open air.
+    const cutoff=(8700+3600*gap/distance)/(1+.062*distance);
+    wheels.push({id:r.id??r,weight,pan,cutoff,
+      tyre:[.17*level,(.62+.38*rate)*doppler],
+      hub:[coast?.21*level:0,rate*engagement(r)*doppler]});
+    wheels.sort((a,b)=>b.weight-a.weight);
+    if(wheels.length>4)wheels.pop();
+  }
+  return {wheels,
+    pass:[rolling*.23*Math.min(1,passing),.9+.043*speed,passing?passSide/passing:0],
+    bunch:[rolling*.135*Math.sqrt(Math.min(2,pack)),(.83+.034*speed)*(pack?343/(343-approach/pack):1),pack?balance/pack:0]};
 }
 
 // Each layer has gain, playback rate and (for directional sounds) stereo pan.
 // Road recordings are synthesised at 10 m/s, the chain at 90 rpm.
-export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000,space=roadAcoustics(st)){
+export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000,space=roadAcoustics(st),field=wheelMix(st,others)){
   const speed=clamp(st.speed,0,45),rolling=clamp(speed/2);
   const rpm=crankRPM(speed,cad,(pwr??spd??0)>0);
   const turning=clamp(rpm/25),load=clamp((pwr||0)/650);
   const road=roadSurface(st),wet=st.conditions?.snow?0:clamp(st.conditions?.damp??st.conditions?.wet??0);
   const side=st.crosswind||0;
-  const air=Math.hypot(speed+(st.headwind||0),side)*Math.sqrt(1-clamp(st.draft||0));
+  const flow=Math.hypot(speed+(st.headwind||0),side);
+  const air=flow*Math.sqrt(1-clamp(st.draft||0));
+  const yaw=side/Math.max(1,flow)*(1-.78*space.tunnel);
   const rush=clamp(air/18),roll=rolling*Math.sqrt(clamp(speed/15));
   const wheels=Math.max(.05,speed/10),contact=roll*Math.sqrt(st.tyreBuzz||1);
-  // Sum power, not amplitudes. One panned layer keeps a full field cheap.
-  // Riders on the next hairpin can be metres away across the hillside.
-  let pack=0,balance=0,approach=0,passing=0;
+  const snow=st.conditions?.snow?clamp(st.conditions.wet||0)*(1-space.tunnel):0;
+  const turn=clamp(speed*speed*(space.bend||0)/6,-1,1);
+  const pressure=st.brake?clamp(Number(st.brake)):st.autoBraking?.25:0;
   const rain=st.conditions?.snow?0:clamp(st.conditions?.wet||0);
-  const engagement=[1,1.5,2,1.25][st.outfit?.[5]]??1;
   const exertion=smooth(((pwr||0)/(st.cp||250)-.32)/1.15);
   const effort=clamp(st.breath??exertion);
-  for(const r of others){
-    if(r.ghost)continue;
-    const gap=roadGap(st,r);
-    if(gap==null||Math.abs(gap)>12||!r.speed)continue;
-    const offset=(r.lane??1.41)-(st.lane??1.41);
-    const weight=clamp(r.speed/10)*clamp(1-Math.abs(gap)/12)/(1+.23*(gap*gap+offset*offset));
-    // Positive radial velocity is closing. Ease through zero at overlap
-    // to avoid a pitch discontinuity exactly as wheels are alongside.
-    const closing=clamp((speed-r.speed)*Math.tanh(gap/2),-24,24);
-    approach+=weight*closing;
-    passing+=weight*clamp((r.speed-speed)/6)*smooth(.5-gap/17);
-    pack+=weight;
-    balance+=weight*clamp(offset/2,-1,1);
-  }
   const {edge,s,dir}=st,{altitude,tunnel}=space;
   const car=traffic(st,clock),gap=car?.gap||0;
   const coast=edge===29||edge===28||edge===16||edge===21;
@@ -331,18 +365,19 @@ export function rideMix(st,{cad,pwr,spd},others=[],clock=performance.now()/1000,
     traffic:[car?rolling*.38*car.fade/(1+(gap/13)**2):0,1+Math.tanh(gap/6)*((speed+12)/343),-.68],
     thunder:[st.conditions?.thunder&&!st.conditions.snow?open*.38:0,.94],
     cobbles:[road==="Cobbles"?contact*.39:0,wheels],
-    wind:[rolling*space.wind*.72*rush**1.4,.73+.51*rush,clamp(side/15,-.34,.34)*(1-.78*tunnel)],
-    tyre:[contact*(road==="Asphalt"?.34:.21),.62+.38*wheels],
+    wind:[rolling*space.wind*.72*rush**1.4,.73+.51*rush,.55*yaw],
+    tyre:[contact*(road==="Asphalt"?.34:.21)*(1-.6*snow),.62+.38*wheels],
+    scrub:[contact*Math.abs(turn)*(road==="Gravel"?.29:.16)*(1-.65*snow),.67+.33*wheels,.24*turn],
+    crunch:[contact*.36*snow,.6+.4*wheels],
     gravel:[road==="Gravel"?contact*.45:0,.52+.48*wheels],
     timber:[road==="Timber"?contact*.37:0,wheels],
     spray:[roll*.32*wet*(1-tunnel),.86+.14*wheels],
-    brake:[st.brake?roll*.38:st.autoBraking?roll*.19:0,.66+.34*wheels],
+    brake:[roll*.38*Math.sqrt(pressure),.66+.34*wheels],
     chain:[rolling*turning*(.12+.17*load+.04*(st.stand||0)),clamp(rpm/90,.12,2.6)],
-    hub:[rolling*(1-turning)*(.15+.15*roll),wheels*engagement],
+    hub:[rolling*(1-turning)*(.15+.15*roll),wheels*engagement(st)],
     rain:[open*rain*(.13+.09*rush),.9+.24*rush,clamp(side/12,-.65,.65)],
-    breath:[rolling*effort*.25,.64+1.16*effort],
-    pass:[rolling*.22*Math.min(1,passing),.9+.43*wheels,pack?balance/pack:0],
-    bunch:[rolling*.23*Math.sqrt(Math.min(2,pack)),(.83+.34*wheels)*(pack?343/(343-approach/pack):1),pack?balance/pack:0]
+    breath:[rolling*effort*.28,.55+1.19*effort],
+    pass:field.pass,bunch:field.bunch
   };
 }
 
@@ -482,16 +517,20 @@ async function textures(){
       for(let i=0;i<394;i++)tap(x,random()*3.13,530+random()*1610,.0029,.08+random()**4);
     }),
     pass:await loop(1.79,x=>wash(x,92,760,.41)),
-    // One cycle lasts two seconds at the reference rate. Exhalation is
-    // longer and darker. Both envelopes close at the loop boundary.
-    breath:await loop(2,x=>{
+    // Slight variation between breaths keeps them independent of the
+    // crank rhythm. Exhalation is longer, darker and softer at the end.
+    breath:await loop(6,x=>{
       wash(x,240,2740,.22);
-      let low=0;
-      for(let i=0;i<x.length;i++){
-        const t=i/x.length,inhale=t<.39;
-        low+=.18*(x[i]-low);
-        const f=inhale?t/.39:clamp((t-.44)/.56);
-        x[i]=(inhale?.6*x[i]:1.36*low)*Math.sin(Math.PI*f)**2;
+      let low=0,start=0;
+      for(const [end,depth] of [[1.93,1],[3.97,.89],[6,1.06]]){
+        const stop=Math.round(end*hz);
+        for(let i=start;i<stop;i++){
+          const t=(i-start)/(stop-start),inhale=t<.39;
+          low+=.18*(x[i]-low);
+          const f=inhale?t/.39:clamp((t-.43)/.57);
+          x[i]=depth*(inhale?.64*x[i]:(1.78-.91*f)*low)*Math.sin(Math.PI*f)**1.6;
+        }
+        start=stop;
       }
     }),
     brake:await loop(1.63,x=>wash(x,840,2400,.29)),
@@ -515,6 +554,20 @@ async function textures(){
       tap(x,.001,2110,.003,.66);
       tap(x,.038,522,.007,1);
       tap(x,.045,1240,.004,.4);
+    }),
+    scrub:await loop(1.75,x=>wash(x,670,2700,.21)),
+    crunch:await loop(2,x=>{
+      // Clusters of small impacts as each patch of snow packs underneath
+      // the front and rear tyres, separated by the same wheelbase as timber.
+      wash(x,120,810,.34);
+      for(let i=0;i<56;i++){
+        const time=random()*2;
+        for(let j=0;j<7;j++){
+          const t=time+random()*.026,pitch=310+random()*1090;
+          tap(x,t,pitch,.0028,.18);
+          tap(x,t+.101,pitch*.85,.003,.12);
+        }
+      }
     })
   };
 }
@@ -525,11 +578,16 @@ let bank;
 export function prepareRideAudio(){
   return bank??=textures().catch(error=>{bank=null;throw error;});
 }
-export function rideMixer(ctx,{shift,...loops}){
+export function rideMixer(ctx,{shift,...loops},options={}){
   const output=ctx.createGain();
   output.gain.value=0;
+  if(options.mono){
+    output.channelCount=1;
+    output.channelCountMode="explicit";
+  }
   output.connect(ctx.destination);
   const layers={};
+  const panner=()=>!options.mono&&ctx.createStereoPanner?.();
   // Short early reflections and a darker tail from the road, drivetrain
   // and vehicles only. Route all returns through the same mute control.
   const reflections=ctx.createGain(),taps=[];
@@ -540,22 +598,72 @@ export function rideMixer(ctx,{shift,...loops}){
     level.gain.value=0;
     taps.push({level,gain,side,early:seconds<.1});
     reflections.connect(delay);delay.connect(filter);filter.connect(level);
-    const pan=ctx.createStereoPanner?.();
+    const pan=panner();
     if(pan){pan.pan.value=side;level.connect(pan);pan.connect(output);}
     else level.connect(output);
   }
-  for(const [key,buffer] of Object.entries(loops)){
+  function loop(buffer,offset=0){
     const player=ctx.createBufferSource(),level=ctx.createGain();
     player.buffer=buffer;
     player.loop=true;
     level.gain.value=0;
     player.connect(level);
-    if(["tyre","chain","hub","bunch","pass","traffic","brake","cobbles","gravel"].includes(key))level.connect(reflections);
-    const pan=["wind","bunch","pass","rain","birds","gulls","surf","traffic","fans","falls"].includes(key)&&ctx.createStereoPanner?.();
+    player.start(0,offset);
+    let playing=false;
+    function tune(gain,rate,now){
+      if(!gain&&!playing)return;
+      level.gain.setTargetAtTime(gain,now,.072);
+      // Let the chain fade at its last pitch as the freehub takes over.
+      if(gain){
+        if(playing)player.playbackRate.setTargetAtTime(rate,now,.105);
+        else player.playbackRate.setValueAtTime(rate,now);
+      }
+      playing=gain>0;
+    }
+    return {level,tune};
+  }
+  for(const [key,buffer] of Object.entries(loops)){
+    const {level,tune}=loop(buffer,key==="bunch"?1.37:0);
+    if(["tyre","chain","hub","bunch","pass","traffic","brake","cobbles","gravel","scrub","timber"].includes(key))level.connect(reflections);
+    const pan=["wind","bunch","pass","rain","birds","gulls","surf","traffic","fans","falls","scrub"].includes(key)&&panner();
     if(pan){level.connect(pan);pan.connect(output);}
     else level.connect(output);
-    player.start(0,key==="bunch"?1.37:0);
-    layers[key]={player,level,pan};
+    layers[key]={tune,pan};
+  }
+  // Allocate only for riders within earshot. The fixed pool reuses local
+  // samples at different phases. No new buffers, timers or nodes per pass.
+  const voices=[];
+  function addWheel(){
+    const n=voices.length+1;
+    const tyre=loop(loops.tyre,.57*n),hub=loop(loops.hub,.293*n);
+    const filter=ctx.createBiquadFilter(),pan=panner();
+    filter.type="lowpass";
+    filter.Q.value=-3;
+    tyre.level.connect(filter);hub.level.connect(filter);
+    filter.connect(reflections);
+    if(pan){filter.connect(pan);pan.connect(output);}
+    else filter.connect(output);
+    const voice={tyre,hub,filter,pan};
+    voices.push(voice);
+    return voice;
+  }
+  function position(wheels,now){
+    // Keep each wheel on its own loop when the order of the pack changes.
+    for(const voice of voices){
+      if(voice.id!=null&&!wheels.some(w=>w.id===voice.id)){
+        voice.id=null;
+        voice.tyre.tune(0,1,now);
+        voice.hub.tune(0,1,now);
+      }
+    }
+    for(const w of wheels){
+      const voice=voices.find(v=>v.id===w.id)||voices.find(v=>v.id==null)||addWheel();
+      voice.id=w.id;
+      voice.filter.frequency.setTargetAtTime(w.cutoff,now,.09);
+      if(voice.pan)voice.pan.pan.setTargetAtTime(w.pan,now,.072);
+      voice.tyre.tune(...w.tyre,now);
+      voice.hub.tune(...w.hub,now);
+    }
   }
   let lastGear;
   return {
@@ -563,7 +671,9 @@ export function rideMixer(ctx,{shift,...loops}){
       output.gain.setTargetAtTime(clamp(percent/100)**1.35,now,.009);
     },
     update(state,input,others,gear,now=ctx.currentTime){
-      const space=roadAcoustics(state),mix=rideMix(state,input,others,undefined,space);
+      const space=roadAcoustics(state),field=wheelMix(state,others);
+      const mix=rideMix(state,input,others,undefined,space,field);
+      position(field.wheels,now);
       // Vary the four existing returns, never retune a running delay.
       // The nearer wall makes a stronger first reflection on its side.
       for(const {level,gain,side,early} of taps){
@@ -582,15 +692,8 @@ export function rideMixer(ctx,{shift,...loops}){
       }
       lastGear=mix.chain[0]?gear:null;
       for(const key in layers){
-        const {player,level,pan}=layers[key],[gain,rate,side]=mix[key];
-        level.gain.setTargetAtTime(gain,now,.072);
-        // A disengaging chain fades at its last pitch. Pitching it down to
-        // zero as the freehub takes over sounds like a motor winding down.
-        if(gain){
-          if(layers[key].playing)player.playbackRate.setTargetAtTime(rate,now,.105);
-          else player.playbackRate.setValueAtTime(rate,now);
-        }
-        layers[key].playing=gain>0;
+        const {tune,pan}=layers[key],[gain,rate,side]=mix[key];
+        tune(key==="breath"&&options.breath===false?0:gain,rate,now);
         if(pan)pan.pan.setTargetAtTime(side,now,.14);
       }
     }
@@ -599,7 +702,7 @@ export function rideMixer(ctx,{shift,...loops}){
 
 // Open synchronously from Start, Resume or the speaker button. A blocked
 // audio output must never interrupt recording, graphics or trainer control.
-export function rideAudio(unavailable){
+export function rideAudio(unavailable,options){
   let context,mixer,timeout,volume,latest;
   function close(){
     clearTimeout(timeout);
@@ -624,7 +727,7 @@ export function rideAudio(unavailable){
           ctx.resume().catch(blocked);
           prepareRideAudio().then(samples=>{
             if(context!==ctx)return;
-            mixer=rideMixer(ctx,samples);
+            mixer=rideMixer(ctx,samples,options);
             mixer.volume(volume);
             // Unmute at the current speed without waiting for a sensor tick.
             if(latest)mixer.update(...latest);
@@ -646,11 +749,26 @@ export function rideSoundControls(){
   // This device's output level stays out of ride files and shared telemetry.
   // A negative saved level keeps the previous volume while muted.
   let volume=55;
+  const options={breath:true,mono:false};
   try{
     const saved=Number(localStorage.getItem("astra:ride-volume"));
     if(Number.isInteger(saved)&&saved&&Math.abs(saved)<=100)volume=saved;
+    options.breath=localStorage.getItem("astra:ride-breath")!=="false";
+    options.mono=localStorage.getItem("astra:ride-mono")==="true";
   }catch{}
   if(volume>0&&globalThis.AudioContext)prepareRideAudio().catch(()=>{});
+  function setup(){
+    const rows=document.createDocumentFragment();
+    rows.append(soundLevel().row);
+    for(const [key,label] of [["breath","Rider breathing"],["mono","Mono ride audio"]]){
+      const box=h("input",{type:"checkbox",checked:options[key],onchange:()=>{
+        options[key]=box.checked;
+        try{localStorage.setItem("astra:ride-"+key,String(box.checked));}catch{}
+      }});
+      rows.append(h("label.al-remember",{},box,label));
+    }
+    return rows;
+  }
   function soundLevel(change){
     const number=h("span",{"aria-hidden":"true"});
     const slider=h("input",{type:"range",min:0,max:100,step:1,"aria-label":"Ride volume",
@@ -681,7 +799,7 @@ export function rideSoundControls(){
     const sound=rideAudio(()=>{
       volume=-Math.abs(volume);level.sync();syncSound();
       notice("Ride audio unavailable · tap the speaker to retry");
-    });
+    },options);
     const level=soundLevel(()=>{
       syncSound();
       sound.volume(Math.max(0,volume));
@@ -690,5 +808,5 @@ export function rideSoundControls(){
     sound.volume(Math.max(0,volume));
     return {sound,speaker,row:level.row};
   }
-  return {setup:()=>soundLevel().row,live};
+  return {setup,live};
 }

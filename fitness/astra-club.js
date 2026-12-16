@@ -28,9 +28,11 @@ export function rideStream(owner,active,connect=rideTransport()){
   if(!connect)return;
   const poses=new Map();
   let socket,retryAt=0,backoff=1600,seq=0,pending=0,sent=0,heard=0,offset,uplink=0;
+  let last,burstUntil=0;
   function stop(failed){
     const old=socket;
     socket=null;
+    last=undefined;burstUntil=0;
     if(failed){
       retryAt=performance.now()+backoff;
       backoff=Math.min(backoff*2,30000);
@@ -52,15 +54,21 @@ export function rideStream(owner,active,connect=rideTransport()){
     if(!history||!Number.isInteger(p.updated)||p.updated<=(history.at(-1)?.updated??0)||
        !Number.isInteger(p.edge)||!roads[p.edge]||!Number.isFinite(p.s)||p.s<0||p.s>roads[p.edge].length||
        ![-1,1].includes(p.dir)||!Number.isFinite(p.speed)||p.speed<0||p.speed>35||
-       ![0,1,2,3].includes(p.pick)||!Number.isFinite(p.lane)||Math.abs(p.lane)>3.45||
+       ![0,1,2,3].includes(p.pick)||p.pick===3&&(p.edge===IMPORTED||(p.edge+p.dir)%8===0)||
+       !Number.isFinite(p.lane)||Math.abs(p.lane)>3.45||
        typeof p.standing!=="boolean"||!Number.isInteger(p.sampleMs)||p.sampleMs<0||p.sampleMs>750)return;
     const age=now+offset-p.updated;
-    if(age>2000||age< -1000)return;
-    // Keep enough per-rider history for the previous physics interval. A
-    // second friend's packet must not erase the first friend's previous pose.
-    const {edge,s,dir,speed,pick,lane,standing,sampleMs,updated}=p;
-    history.push({edge,s,dir,speed,pick,lane,standing,sampleMs,updated,received:now-Math.max(0,age)});
-    if(history.length>6)history.shift();
+    const prior=history.at(-1);
+    // A later upload can still describe the same or an older physics tick.
+    // Never restart a rider's freshness clock or reverse their trajectory.
+    if(!Number.isFinite(age)||age>2000||age< -1000||
+       prior&&p.updated-p.sampleMs<=prior.updated-prior.sampleMs)return;
+    const {edge,s,dir,speed,pick,lane,standing,coasting,sampleMs,updated}=p;
+    if(coasting!==undefined&&typeof coasting!=="boolean")return;
+    history.push({edge,s,dir,speed,pick,lane,standing,coasting,sampleMs,updated,received:now-Math.max(0,age)});
+    // At 10 Hz retain the preceding 500 ms physics interval, its velocity
+    // baseline and headroom for jitter. Roster removal clears all samples.
+    if(history.length>16)history.shift();
   }
   function roster(rows,ticket,epoch,half){
     for(const id of poses.keys())if(!rows.some(r=>r.id===id))poses.delete(id);
@@ -86,17 +94,32 @@ export function rideStream(owner,active,connect=rideTransport()){
     poses,roster,
     get request(){return socket?2:performance.now()>=retryAt?1:undefined;},
     close(){stop(false);poses.clear();},
-    tick(st,time){
+    tick(st,time,watts,coasting){
       if(!socket)return;
       const now=performance.now();
       if(!active()||now-heard>3000)return stop(true);
       // Drop intermediate updates under backpressure. Never queue ride data
       // for replay after reconnect, or publish the between-frame preview.
       if(socket.readyState!==1||pending||socket.bufferedAmount)return;
+      // Compare with the last transmitted pose, including a change of exit
+      // made while the previous packet was in flight. Watts only trigger a
+      // burst locally. No sensor values are sent or copied to a ride record.
+      const {edge,s,dir,speed,lane}=st,pick=fork(st).choice,standing=st.stand>=.5;
+      const elapsed=now-sent;
+      if(last){
+        if(last.edge!==edge||last.dir!==dir||last.pick!==pick||last.standing!==standing||last.coasting!==coasting||
+           Math.abs(lane-last.lane)>.025||Math.abs(speed-last.speed)>.0005*elapsed||
+           Math.abs(watts-last.watts)>=85||speed>.1&&(st.brake||st.autoBraking||Math.abs(at(st).bend)*speed>.09)){
+          burstUntil=now+800;
+        }
+        // Allow small variations in the 100 ms interval. Stay at two
+        // updates per second on a steady wheel or while stopped.
+        if(elapsed<(now<burstUntil?95:480))return;
+      }
       const sampleMs=Math.round(clamp(now-time,0,600)+uplink);
-      const {edge,s,dir,speed,lane}=st;
       pending=++seq;sent=now;
-      try{socket.send(JSON.stringify({seq,edge,s,dir,speed,pick:fork(st).choice,lane,standing:st.stand>=.5,sampleMs}));}
+      last={edge,dir,speed,lane,pick,standing,watts,coasting};
+      try{socket.send(JSON.stringify({seq,edge,s,dir,speed,pick,lane,standing,coasting,sampleMs}));}
       catch{stop(true);}
     }
   };

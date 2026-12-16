@@ -94,7 +94,9 @@ export class AstraRelay {
     let seq=0,last=now,budget=4;
     server.addEventListener("message",({data})=>{
       const time=Date.now();
-      budget=Math.min(4,budget+Math.max(0,time-last)*.003);
+      // Ten poses per second while manoeuvring, plus clock jitter.
+      // Still cap instantaneous bursts at four, even after a long silence.
+      budget=Math.min(4,budget+Math.max(0,time-last)*.011);
       last=time;
       if(m.ws!==server||m.until<=time||typeof data!=="string"||data.length>256||budget<1)return drop();
       budget--;
@@ -102,10 +104,11 @@ export class AstraRelay {
         const p=JSON.parse(data);
         if(!Number.isSafeInteger(p.seq)||p.seq<=seq||!validPosition(p,m.course)||
            !Number.isFinite(p.lane)||Math.abs(p.lane)>3.45||typeof p.standing!=="boolean"||
+           p.coasting!==undefined&&typeof p.coasting!=="boolean"||
            !Number.isInteger(p.sampleMs)||p.sampleMs<0||p.sampleMs>750)return drop();
         seq=p.seq;
-        const {edge,s,dir,speed,pick,lane,standing,sampleMs}=p;
-        const frame=JSON.stringify({id:m.id,updated:time,edge,s,dir,speed,pick,lane,standing,sampleMs});
+        const {edge,s,dir,speed,pick,lane,standing,coasting,sampleMs}=p;
+        const frame=JSON.stringify({id:m.id,updated:time,edge,s,dir,speed,pick,lane,standing,coasting,sampleMs});
         server.send(JSON.stringify({ack:seq,now:time}));
         for(const id of m.peers){
           const other=this.members.get(id);

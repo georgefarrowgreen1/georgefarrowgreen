@@ -136,6 +136,83 @@ export function trainerCommand(mode, value, range, rolling=45) {
   return { target:n/units, bytes:new Uint8Array([mode==="erg"?5:4,n&255,(n>>8)&255]) };
 }
 
+// Observe ordinary, accepted ERG steps only. Bracket threshold crossings
+// between actual trainer reports, without interpolating the rider's effort
+// or treating the time of a Bluetooth reply as a change in resistance.
+function observeErg(control,samples) {
+  const {sent,from,delta}=control.change;
+  const last=samples.at(-1);
+  if(last.now<=sent)return;
+  const start=samples.findIndex(v=>v.now>sent);
+  const reject=()=>{control.change=null;};
+  if(start<3||last.now-sent>6000)return reject();
+  // Three steady readings at the old target. Reject long gaps, coasting,
+  // overshoots and reversals rather than attributing them to smoothing.
+  let early,late,previous=sent,peak=0;
+  for(let i=start-3;i<samples.length;i++){
+    const {now,n}=samples[i],progress=(n-from)/delta;
+    if(n<=0||i>start-3&&now-samples[i-1].now>1500)return reject();
+    if(i<start){
+      if(Math.abs(progress)>.08)return reject();
+      continue;
+    }
+    if(progress<peak-.1||progress>1.1)return reject();
+    peak=Math.max(peak,progress);
+    if(!early&&progress>=.1)early=[previous,now];
+    if(!late&&progress>=.9)late=[previous,now];
+    else if(late){
+      if(progress>=.9)control.transition={
+        response:[late[0]-sent,late[1]-sent],
+        smoothing:[Math.max(0,late[0]-early[1]),late[1]-early[0]]
+      };
+      control.change=null;
+      return;
+    }
+    previous=now;
+  }
+}
+
+// One connection only. No hardware profile, probe command or assumed
+// refresh rate. Use the actual usable, step-aligned FTMS target ranges.
+export function trainerDetails(item,now) {
+  const t=item.control,r=t?.ranges||{},lines=[];
+  const power=item.powerSamples;
+  const lastPower=power?.at(-1)?.now??-Infinity;
+  const watts=now-lastPower<staleAfter;
+  const times=watts?power.map(v=>v.now):(item.motionTimes||[]).filter(at=>at>lastPower);
+  let first=times.length-1;
+  while(first>0&&times[first]-times[first-1]<staleAfter)first--;
+  const count=times.length-1-first,span=times.at(-1)-times[first];
+  if(item.received==null)lines.push("Pedal to check the reporting rate.");
+  else if(now-item.received>=staleAfter)lines.push("Ride data stopped. Check the trainer connection.");
+  else if(count<4||span<2000)lines.push("Measuring the reporting rate…");
+  else {
+    const rate=1000*count/span;
+    let irregular=false;
+    for(let i=first+1;i<times.length;i++)if(times[i]-times[i-1]>2*span/count)irregular=true;
+    lines.push((watts?"Trainer power":"Ride data")+" · ~"+rate.toFixed(1)+" Hz"+
+      (irregular?" · Uneven updates. Check the signal if this persists.":rate<1.5?" · Short surges may be missed.":""));
+  }
+  if(!watts&&power?.length&&now-item.received<staleAfter)
+    lines.push("Trainer power stopped. Speed or cadence is still coming through.");
+  if(r.erg)lines.push("ERG · "+r.erg.min+"–"+r.erg.max+" W in "+r.erg.step+" W steps");
+  if(r.level)lines.push("Resistance · "+r.level.min/10+"–"+r.level.max/10+" in steps of "+r.level.step/10);
+  if(r.terrain)lines.push("Terrain · Astra sends −8% to +10%. The trainer may limit the slope.");
+  if(!r.erg&&!r.level&&!r.terrain)lines.push("Ride data only. Resistance control unavailable.");
+  if(t?.replies?.length){
+    const sorted=t.replies.slice().sort((a,b)=>a-b);
+    const middle=(sorted.length-1)/2,median=(sorted[Math.floor(middle)]+sorted[Math.ceil(middle)])/2;
+    lines.push("Control reply · ~"+Math.round(median)+" ms"+
+      (sorted.length===1?" · One sample":" · "+sorted.length+" commands"));
+  }
+  if(t?.transition){
+    const range=([a,b])=>Math.floor(a/100)/10+"–"+Math.ceil(b/100)/10+" s";
+    lines.push("Last clear ERG step · 90% response in "+range(t.transition.response),
+      "Estimated smoothing · "+range(t.transition.smoothing)+" from 10% to 90%. Includes rider effort and trainer response.");
+  }else if(r.erg)lines.push("Power response and smoothing need a steady ERG interval change of at least 40 W.");
+  return lines;
+}
+
 // Only one control point procedure may be pending. A successful write is
 // not an acknowledgement. Wait for the matching Result Code indication.
 export class Trainer {
@@ -242,6 +319,7 @@ export class Trainer {
   }
   begin({reading,recover=false}={}) {
     const id=++this.session;
+    this.change=null;
     this.reading=reading;
     this.started=performance.now();
     this.ramp=recover?{}:null;
@@ -274,6 +352,7 @@ export class Trainer {
     this.want=null;
     if(!this.waiting&&(Number.isFinite(last)||now-this.started>=staleAfter)){
       this.waiting=true;
+      this.change=null;
       // The bike may have shed its load. Re-enter on flat tarmac or at a
       // low setpoint, even if the previous command would be identical.
       this.terrain=this.lastCommand=this.target=null;
@@ -313,8 +392,15 @@ export class Trainer {
         const next=this.want;
         this.want=null;
         if (this.lastCommand && next.bytes.every((b,i)=>b===this.lastCommand[i])) continue;
+        this.change=null;
+        const sent=performance.now();
         await this.call(next.bytes);
         if (id===this.session && !this.waiting && this.fresh()) {
+          const replies=this.replies??=[];
+          replies.push(performance.now()-sent);
+          if(replies.length>9)replies.shift();
+          if(mode==="erg"&&Number.isFinite(this.target)&&Math.abs(next.target-this.target)>=40)
+            this.change={sent,from:this.target,delta:next.target-this.target};
           this.target=next.target;
           this.lastCommand=next.bytes;
         }
@@ -329,6 +415,7 @@ export class Trainer {
   }
   stop(pause=false) {
     ++this.session;
+    this.change=null;
     this.starting=this.active=false;
     this.ramp=this.terrain=this.reading=null;
     this.waiting=false;
@@ -344,6 +431,7 @@ export class Trainer {
   }
   disconnect() {
     this.owned=false;
+    this.change=null;
     this.endSpin?.("Trainer disconnected.");
     ++this.session;
     this.starting=this.active=false;
@@ -496,10 +584,16 @@ export class Sensors {
         if(samples.at(-1)?.now===now)samples.pop();
         samples.push(item.values[key]);
         while(samples.length>128||samples[0].now<now-9000)samples.shift();
+        if(kind==="trainer"&&item.control?.change)observeErg(item.control,samples);
       }
       // A trainer can keep sending heart rate or empty FTMS fragments
       // after its ride data stops. Zero speed, cadence or watts is valid.
       if (kind!=="trainer" || key==="spd" || key==="cad" || key==="pwr") item.received=now;
+    }
+    if(kind==="trainer"&&item.received===now){
+      const times=item.motionTimes??=[];
+      if(times.at(-1)!==now)times.push(now);
+      if(times.length>64)times.shift();
     }
   }
   // Integrate sample-and-hold watts between physics ticks. A brief attack
@@ -891,17 +985,27 @@ async function startRecorder(opts) {
     else if (control==="erg") t.set("erg",target?.watts??manualWatts);
     else t.set("level",level*(target?.fraction??1));
   }
-  function tick() {
+  // Only an active Astra ride needs 100 ms input windows. Keep the single
+  // recorder clock (including its pause-on-stall guard) independent of FPS.
+  let lastService=0;
+  function cadence(riding){
+    clearInterval(timer);
+    timer=riding?setInterval(()=>tick(true),100):setInterval(tick,500);
+  }
+  function tick(intermediate=false) {
     if (!live()) return destroy();
+    const now=performance.now();
+    const service=!intermediate||now-lastService>=480;
+    if(service)lastService=now;
     if(phase==="paused"||phase==="setup")diagnostics();
     // Keep the native trainer deadline tied to the recorder itself. A
     // stalled recorder must release resistance even if the HUD still draws.
     const t=trainer();
-    if(t?.calibrating||t?.owned||t?.pending){
+    if(service&&(t?.calibrating||t?.owned||t?.pending)){
       sensors.devices.get("trainer")?.device.heartbeat?.().catch(()=>{});
     }
     if (phase==="recording") {
-      const now=performance.now(), gap=(now-lastTick)/1000;
+      const gap=(now-lastTick)/1000;
       const device=sensors.devices.get("trainer"),lastData=device?.received;
       const age=now-(lastData??since);
       if(t?.active)t.fresh(now);
@@ -934,6 +1038,7 @@ async function startRecorder(opts) {
         ride.distance+=values.spd*gap;
       lastTick=now;
       const sampleDue=ride.s.t.at(-1)!==sec;
+      if(!service&&!sampleDue)return;
       if (sampleDue) appendSample(ride,sec,values);
       const index=selected()?.index??-1;
       const crossed=index!==intervalIndex && intervalIndex>=0;
@@ -941,12 +1046,12 @@ async function startRecorder(opts) {
       intervalIndex=index;
       // Follow the road on each half-second tick. Keep ERG, recording,
       // fan and workout timing on their existing one-second cadence.
-      if (sampleDue || control==="terrain") adjust();
+      if (control==="terrain"?service:sampleDue) adjust();
       if (sampleDue&&world&&fan)sendFan(fanDemand(values.pwr,ftp));
       if (crossed || (sampleDue && sec>=nextBackup)) {backup();nextBackup=sec+10;}
       if (elapsed>=86400) { pause(true);warn("24 hours recorded. Finish and save this ride.");return; }
     }
-    if (phase==="recording" || phase==="paused") renderLive();
+    if (service&&(phase==="recording" || phase==="paused")) renderLive();
   }
   function start() {
     if (!live() || savePending || (phase!=="setup" && phase!=="paused")) return;
@@ -973,6 +1078,7 @@ async function startRecorder(opts) {
     phase="recording";
     base=elapsed;
     since=lastTick=performance.now();
+    if(world)cadence(true);
     location();
     lockScreen();
     draw();
@@ -990,6 +1096,7 @@ async function startRecorder(opts) {
     if (!interrupted) tick();
     if (phase!=="recording") return;
     phase="paused";
+    if(world)cadence(false);
     sendFan(0);
     world?.stop();updateWorld=null;
     // Keep the final distance consistent with the review and the file between one-second ticks.
@@ -1057,6 +1164,15 @@ async function startRecorder(opts) {
     chart.append(svg);
     return chart;
   }
+  function showTrainerDetails(panel,item,now){
+    if(!panel?.parentElement?.open)return;
+    const lines=trainerDetails(item,now);
+    while(panel.childElementCount>lines.length)panel.lastElementChild.remove();
+    lines.forEach((text,i)=>{
+      if(!panel.children[i])panel.append(h("small",{text}));
+      else if(panel.children[i].textContent!==text)panel.children[i].textContent=text;
+    });
+  }
   function diagnostics(){
     for(const [kind,item] of sensors.devices){
       const line=main.querySelector('[data-sensor="'+kind+'"] small');
@@ -1071,6 +1187,7 @@ async function startRecorder(opts) {
       const state=signal==="waiting"?"Awaiting data":signal==="live"?"Live":age+" s since data";
       const name=item.device.name||"Connected";
       const data=[world&&signal!=="live"?name+" ("+state+")":name+" · "+state];
+      if(world&&kind==="trainer")showTrainerDetails(main.querySelector("[data-trainer-report]"),item,now);
       if(opts.mac){
         for(const [field,unit] of [["hr"," bpm"],["pwr"," W"],["cad"," rpm"],["spd"," km/h"]]){
           const v=item.values[field];
@@ -1193,9 +1310,15 @@ async function startRecorder(opts) {
       btn.disabled=!!sensors.pending.size;
       row.dataset.sensor=kind;
       section.append(row);
-      if(opts.mac&&item){
-        (separate?row:section).append(h("details",{},h("summary",{},sensorNames[kind]+" details"),
-          h("small",{"data-radio":kind},"Reading device details…")));
+      if(item&&(opts.mac||world&&kind==="trainer")){
+        const details=h("details",{},h("summary",{},sensorNames[kind]+" details"),
+          opts.mac&&h("small",{"data-radio":kind},"Reading device details…"));
+        (separate?row:section).append(details);
+        if(world&&kind==="trainer"){
+          const panel=h("div",{"data-trainer-report":true});
+          details.append(panel);
+          details.addEventListener("toggle",()=>showTrainerDetails(panel,item,performance.now()));
+        }
         if(item.zero)section.append(button("Zero power meter",async()=>{
           if(sensors.pending.size||trainer()?.calibrating||!live()||!confirm("Take your feet off the pedals and follow your meter’s zeroing position. Start now?"))return;
           sensors.pending.add("power");draw();warn("Zeroing power meter…");
@@ -1659,7 +1782,7 @@ async function startRecorder(opts) {
   else if (!storeOK) warn("Ride recovery unavailable. Keep "+product+" open until saved.");
   draw();
   modal.showModal();
-  timer=setInterval(tick,500);
+  cadence(false);
   const roles=["trainer","power","heart","cadence"];
   if(opts.mac&&opts.connected)for(const kind of roles){
     if(!live()||phase==="recording")break;

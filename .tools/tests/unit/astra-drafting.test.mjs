@@ -28,8 +28,10 @@ test("Draft watts reproduce the sheltered rider's speed when added to a solo eff
   }
   const [calm,head,tail]=savings;
   assert(head>calm&&calm>tail);
-  const standing={...rider(),stand:1};
-  advance(standing,.1,{pwr:1100},body,0,{},[travel(rider(),1.5)]);
+  // Hold effort constant. A 1,100 W sprint changes the relative air speed
+  // during this window now that it includes six integration steps.
+  const standing={...rider(),stand:1,sprintHold:1};
+  advance(standing,.1,{pwr:180},body,0,{},[travel(rider(),1.5)]);
   // Standing can change overlap with the lead rider's wake. Only that
   // fraction changes the savings, within the two half-watt roundings.
   assert(Math.abs(standing.draftWatts-calm*standing.draft/calmDraft)<=1);
