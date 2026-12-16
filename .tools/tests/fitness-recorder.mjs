@@ -68,11 +68,13 @@ async function exercise(engine, hub, width, theme) {
       }
       async startNotifications() {
         const measurements={0x2ad2:[68,0,16,14,180,0,215,0],0x2a37:[0,142],0x2a63:[0,0,231,0]};
+        if(this.id===0x2ad2)window.setTrainerData=bytes=>{measurements[this.id]=bytes;this.send(bytes);};
         if(measurements[this.id])this.timer=setInterval(()=>this.send(measurements[this.id]),100);
         if(this.id===0x2ada)window.trainerStatus=bytes=>this.send(bytes);
       }
       async writeValueWithResponse(bytes) {
         window.commands.push([...bytes]);
+        if(bytes[0]===8 && bytes[1]===1)window.trainerStoppedAt=performance.now();
         setTimeout(()=>this.send([128,bytes[0],1]),10);
       }
     }
@@ -181,8 +183,39 @@ async function exercise(engine, hub, width, theme) {
         assert.deepEqual(await p.evaluate(n=>window.commands.slice(n,n+2),before),[[0],[7]]);
         await click("Pause");
         await p.waitForFunction(()=>window.commands.some(c=>c[0]===8&&c[1]===2));
+        // A separate power meter keeps reporting 231 W. Heart-only FTMS
+        // updates must not keep the trainer controlling resistance.
+        const resumeAt=await p.evaluate(()=>window.commands.length);
+        await click("Resume");
+        await p.waitForFunction(n=>window.commands.slice(n).some(c=>c[0]===17),resumeAt);
+        const lastReading=await p.evaluate(()=>{
+          const now=performance.now();
+          window.setTrainerData([0,0,0,0]); // stationary, valid speed
+          window.setTrainerData([1,2,150]);
+          return now;
+        });
+        await modal.getByText(/Trainer data stopped/).waitFor({timeout:15000});
+        await modal.getByText("Ride paused",{exact:true}).waitFor();
+        await p.waitForFunction(()=>window.commands.at(-1)[0]===8);
+        assert.deepEqual(await p.evaluate(n=>window.commands.slice(n).filter(c=>c[0]===8),resumeAt),[[8,1]]);
+        const delay=await p.evaluate(()=>window.trainerStoppedAt)-lastReading;
+        assert(delay>=10000 && delay<15000,"Trainer stop after "+delay+" ms");
+        assert.equal(await mode.inputValue(),"free");
+        await click("Devices");
+        const trainer=modal.locator('[data-sensor="trainer"]');
+        await trainer.getByText(/s since data/).waitFor();
+        await shot("trainer-stale");
+        const stopped=await p.evaluate(()=>{
+          window.setTrainerData([68,0,0,0,0,0,0,0]);
+          return window.commands.length;
+        });
+        await trainer.getByText(/Live/).waitFor();
+        await click("Resume");
+        await modal.getByText("231",{exact:true}).waitFor();
+        await click("Pause");
+        assert.equal(await p.evaluate(()=>window.commands.length),stopped,"Resume leaves resistance off after data loss");
         assert.deepEqual(errors,[]);
-        console.log("PASS",name,"FTMS simulation and pauses");
+        console.log("PASS",name,"FTMS simulation and pauses, data loss to stop",Math.round(delay),"ms");
         return;
       }
       await modal.getByRole("combobox",{name:"Trainer control"}).selectOption("erg");

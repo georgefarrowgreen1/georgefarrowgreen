@@ -37,6 +37,34 @@ async function bike(t,{spin=false,status=true}={}){
   return {sensors,trainer,hold,writes,notifications,alerts,reply,emit,status:(...bytes)=>emit(0x2ada,...bytes)};
 }
 
+test("Only valid trainer ride readings renew the data timeout, including zero and split FTMS reports",async t=>{
+  const b=await bike(t),device=b.sensors.devices.get("trainer");
+  let now=0;
+  t.mock.method(performance,"now",()=>now);
+  const report=(...bytes)=>b.emit(0x2ad2,...bytes);
+  report(1,2,145); // More Data, heart rate only
+  assert.equal(device.received,undefined);
+  report(65,28,200,0,50,10,0,20,0); // power, MET, elapsed and remaining time
+  assert.equal(device.received,0);
+  assert.equal(b.sensors.metrics(now,2105).pwr,200);
+  for(const packet of [
+    [1,0], [33,0,40,0], [0,0,255,255], [5,0,255,255], [65,0,255,127],
+    [0,28,16,14,50,10,0,20], // valid speed, missing the final time byte
+    [65,0,200], [1,2,151]
+  ]){
+    now+=1500;
+    report(...packet);
+    assert.equal(device.received,0,"Stale trainer refreshed by "+packet);
+  }
+  assert.deepEqual(b.sensors.metrics(now,2105),{pwr:null,spd:null,cad:null,hr:151});
+  for(const [key,packet] of [["spd",[0,0,0,0]],["cad",[5,0,0,0]],["pwr",[65,0,0,0]]]){
+    now+=5000;
+    report(...packet);
+    assert.equal(device.received,now);
+    assert.equal(b.sensors.metrics(now,2105)[key],0);
+  }
+});
+
 test("A non-calibrating trainer reports physical stops without disconnecting its readings",async t=>{
   const b=await bike(t);
   assert(b.notifications.includes(0x2ada));

@@ -34,7 +34,13 @@ export function decodeSensor(kind, v) {
       if (flags&64) out.pwr=Math.max(0,read(true));
       if (flags&128) pos+=2;
       if (flags&256) pos+=5;
-      if (flags&512) out.hr=v.getUint8(pos);
+      if (flags&512) out.hr=v.getUint8(pos++);
+      // Even unused fields must fit. A truncated report cannot certify
+      // that the trainer is still sending valid ride data.
+      if (flags&1024) pos++; // metabolic equivalent
+      if (flags&2048) pos+=2; // elapsed time
+      if (flags&4096) pos+=2; // remaining time
+      if (pos>v.byteLength) return null;
       return out;
     }
     const power=kind==="power";
@@ -343,7 +349,7 @@ export class Sensors {
   read(item,kind,value,now) {
     const packet=decodeSensor(kind,value);
     if (!packet) return;
-    item.received=now;
+    if (kind!=="trainer") item.received=now;
     if (kind==="heart" && !packet.hr) delete item.values.hr;
     for (const key of ["wheel","crank"]) {
       const raw=packet[key];
@@ -357,7 +363,11 @@ export class Sensors {
     }
     for (const [key,max] of Object.entries({hr:250,cad:250,pwr:4000,spd:45,rps:24})) {
       const n=packet[key];
-      if (Number.isFinite(n) && n>=0 && n<=max && (key!=="hr" || n>0)) item.values[key]={n,now};
+      if (!Number.isFinite(n) || n<0 || n>max || (key==="hr" && !n)) continue;
+      item.values[key]={n,now};
+      // A trainer can keep sending heart rate or empty FTMS fragments
+      // after its ride data stops. Zero speed, cadence or watts is valid.
+      if (kind==="trainer" && (key==="spd" || key==="cad" || key==="pwr")) item.received=now;
     }
   }
   metrics(now,wheelMM) {
@@ -680,14 +690,14 @@ async function startRecorder(opts) {
     }
     return values;
   }
-  function trainerLost(reason) {
+  function trainerLost(reason,interrupted=false) {
     if (!live()) return;
     const wasControlled=control!=="free";
     control="free";
     if(wasControlled&&(phase==="recording"||phase==="paused"))reviewTrainer=true;
-    if (phase==="recording" && wasControlled) pause();
+    if (phase==="recording" && wasControlled) pause(interrupted);
+    else if (phase==="setup" || phase==="paused") draw();
     warn(reason);
-    if (phase==="setup" || phase==="paused") draw();
   }
   function adjust() {
     const target=selected(), t=trainer();
@@ -715,9 +725,11 @@ async function startRecorder(opts) {
     if (phase==="recording") {
       const now=performance.now(), gap=(now-lastTick)/1000;
       const lastData=sensors.devices.get("trainer")?.received;
-      if (control!=="free" && now-Math.max(since,lastData??0)>10000) {
-        pause(true);
-        warn("Trainer data stopped. Check the connection before resuming.");
+      if (control!=="free" && now-Math.max(since,lastData??0)>=10000) {
+        // The link may still accept commands. Stop once, discard queued
+        // targets and leave control off until the rider opts back in.
+        t?.stop();
+        trainerLost("Trainer data stopped. Check resistance before resuming.",true);
         return;
       }
       if ((gap>10 && control!=="free") || (world && gap>5)) {
@@ -855,7 +867,7 @@ async function startRecorder(opts) {
         item.device.diagnostics().then(info=>item.info=info).catch(()=>{});
       }
       const info=item.info||{};
-      const data=[item.device.name||"Connected",!item.received?"Awaiting data":age<3?"Live":age+" s since data"];
+      const data=[item.device.name||"Connected",item.received==null?"Awaiting data":age<3?"Live":age+" s since data"];
       if(opts.mac){
         for(const [field,unit] of [["hr"," bpm"],["pwr"," W"],["cad"," rpm"],["spd"," km/h"]]){
           const v=item.values[field];
