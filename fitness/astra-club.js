@@ -235,7 +235,7 @@ export function wheelLines(st,riders,now,held){
     const gap=roadGap(st,r);
     if(!Number.isFinite(gap))continue;
     traffic.push({gap,lane:r.lane,closing:st.speed-r.speed});
-    // The two 2 s live polls can be out of phase by a full interval.
+    // Live polls can be out of phase by a full interval.
     // Stop steering when the network forecast coasts to rest at 5 s.
     // Allow a small gap margin when falling out of an existing draft.
     if(gap<2.1||gap>(held===r.id?20:17)||r.speed<1||

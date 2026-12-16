@@ -1009,7 +1009,13 @@ export async function rideWorld(env, me, b) {
     const meet=b.meet??undefined;
     if(meet!=null&&(race||!validRegroup(meet,course,dir)))
       fail(400,"Choose an Astra summit or café.");
-    const appearance=b.scene||b.standing!=null||style||meet!=null?JSON.stringify({light,weather,style,standing:b.standing??undefined,meet}):null;
+    // Only a bounded relative age travels with the ephemeral pose. Server
+    // timestamps, session expiry and timed event distances stay authoritative.
+    const sampleMs=b.sampleMs??undefined;
+    if(sampleMs!=null&&(!Number.isInteger(sampleMs)||sampleMs<0||sampleMs>750))
+      fail(400,"Check the virtual position age.");
+    const appearance=b.scene||b.standing!=null||style||meet!=null||sampleMs!=null?
+      JSON.stringify({light,weather,style,standing:b.standing??undefined,meet,sampleMs}):null;
     // The conditional SELECT keeps a late move from re-enabling an ended
     // broadcast, even if the same account has already started another ride.
     queries.push(D.prepare("INSERT OR REPLACE INTO fs_world_view (rider,course,kit,lane,metres,seconds,scene) SELECT rider,?,?,?,?,?,? FROM fs_world WHERE rider=? AND session=? AND updated=? AND changes()=1")
@@ -1042,8 +1048,9 @@ export async function rideWorld(env, me, b) {
   const result=await D.batch(queries);
   if (pulse && !result[1].meta.changes) fail(409,"Live ride expired. Reconnect from the pause screen.");
   const riders=result.at(-1).results.map(({kit,lane,metres,seconds,scene,gesture,sent,...row})=>{
-    const {light,weather,standing,style,meet}=scene?JSON.parse(scene):{};
+    const {light,weather,standing,style,meet,sampleMs}=scene?JSON.parse(scene):{};
     return {...row,...(!race&&(join||pulse)&&meet!=null?{meet}:{}),
+      ...((join||pulse||watch)&&sampleMs!=null?{sampleMs}:{}),
       ...(style?{style}:{}),...(gesture?{gesture,sent}:{}),...(kit?{outfit:JSON.parse(kit)}:{}),...(lane!=null?{lane}:{}),
       ...(standing!=null?{standing}:{}),...(light?{scene:{light,weather}}:{}),...(metres!=null?{broadcast:{metres,seconds}}:{})};
   });

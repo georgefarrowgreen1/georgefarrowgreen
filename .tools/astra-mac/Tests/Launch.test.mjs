@@ -95,6 +95,42 @@ test("Metal mirror is opt-in, single-flight and self-isolates from the WebGL rid
   }
 });
 
+test("A waiting WebGL frame only needs a pose if the native mirror can accept it",async()=>{
+  const previous=globalThis.window,w=globalThis.window={};
+  try{
+    let active=true,ack;
+    const packets=[];
+    installMetal((_,{packet})=>{
+      packets.push(packet);
+      return new Promise(resolve=>{ack=resolve;});
+    },()=>active);
+    const me={...spawn("free"),speed:8,pose:{gaze:.31,lean:.17}};
+    const friend={...travel({...me},6),label:"private"};
+    const ready=w.astraMetalFrame.ready;
+    assert.equal(ready(0),false);
+    w.astraMetalEnable(true);
+    assert.equal(ready(0),true);
+    w.astraMetalFrame(me,[friend],"day",0,true);
+    assert.equal(ready(20),false,"Never prepare a second pose behind a busy bridge");
+    ack(true);await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(ready(8),false,"Keep the native rate limit on a 120 Hz display");
+    assert.equal(ready(17),true);
+    assert.equal(ready(17),true,"A demand check does not itself reserve the frame");
+    w.astraMetalFrame(me,[friend],"day",17,true);
+    assert.equal(packets.length,2);
+    assert.deepEqual(packets[1].gaze,[0,0,0,0]);
+    assert.equal(packets[1].actors[0][9],0);
+    active=false;
+    ack(true);await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(ready(50),false);
+    active=true;
+    w.astraMetalEnable(false);
+    assert.equal(ready(60),false);
+  }finally{
+    if(previous===undefined)delete globalThis.window;else globalThis.window=previous;
+  }
+});
+
 test("Metal keeps six lane styles fixed to the road and leaves junctions and rough sections clear",()=>{
   const feed=(edge,s,dir=1)=>metalPacket({...spawn("free"),edge,s,dir},[],"day",0,false).paint;
   for(const [edge,style] of [[0,1],[1,2],[14,3],[2,4],[29,5],[12,6]]){

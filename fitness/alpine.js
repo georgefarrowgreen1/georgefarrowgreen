@@ -51,8 +51,8 @@ function styles(){
 }
 
 // All presence data stays in memory. The server resolves identity from the session.
-export function liveGroup(owner,active,position,change,{course,watch=false,room,meet}={}) {
-  let session="",closed=false,timer,backoff=2000,lastAck=-Infinity,epoch;
+export function liveGroup(owner,active,position,change,{course,watch=false,room,meet,sampledAt}={}) {
+  let session="",closed=false,timer,backoff=2000,lastAck=-Infinity,epoch,uplink=0;
   let riders=[],timeline,message="Connecting…";
   async function send(op,data) {
     const res=await fetch("/api/fitness/ride-world",{method:"POST",credentials:"same-origin",
@@ -83,9 +83,13 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
       timer=setTimeout(sync,2000);return;
     }
     const st=position?.(), gesture=st?.gesture, now=performance.now();
+    // Send the age of the *physics tick*, never a device timestamp or
+    // speculative race position. Bound link compensation on a slow uplink.
+    const tick=st&&sampledAt?.();
+    const sampleMs=Number.isFinite(tick)?Math.round(clamp(now-tick,0,600)+uplink):undefined;
     try{
       const packet=await send(st?session?"move":"join":watch?"watch":"list",st?
-        {edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,session,course,
+        {edge:st.edge,s:st.s,dir:st.dir,speed:st.speed,pick:fork(st).choice,session,course,sampleMs,
           kit:st.outfit,style:st.style,lane:st.lane,standing:st.stand>=.5,gesture,meet:meet?.(),
           broadcast:st.broadcast||undefined,scene:st.broadcast?st.scene:undefined}:{course});
       if(closed || !active()){leave(packet.session);return close();}
@@ -99,7 +103,11 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
       timeline=riderTimeline(next,riders);
       riders=next;
       message=riders.length?"":room?"No other event riders nearby":"No friends riding yet";
-      backoff=st||watch?2000:5500;
+      // Space active requests by start time, with no overlap or backlog.
+      // At most 2,250 per hour under the 2,700/hour presence budget.
+      const elapsed=clock-now;
+      uplink=clamp(elapsed/2,0,150);
+      backoff=st?Math.max(1000,1600-elapsed):watch?2000:5500;
     }catch(e){
       if(closed)return;
       if([401,403,409].includes(e.status)) {
@@ -1392,7 +1400,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     ride.lighting=lightingMode;
     ride.world=state;active=true;clock=performance.now();
     if(mode==="friends"){
-      group=liveGroup(owner,()=>current() && active && !document.hidden,()=>state,()=>refresh(),{course:track?.code,room:event?.id,meet:()=>meetup?.point});
+      group=liveGroup(owner,()=>current() && active && !document.hidden,()=>state,()=>refresh(),{course:track?.code,room:event?.id,meet:()=>meetup?.point,sampledAt:()=>clock});
     }
     const same=ride.mode===mode;
     ride.mode=mode==="friends"?"solo":mode;
@@ -1418,7 +1426,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(mode==="friends")return elapsed=>group?.all(start+1000*elapsed)||[];
     return peers;
   }
-  function step(dt,values,now=performance.now()){
+  function step(dt,values,now=performance.now(),powerWindow){
+    // At the start of integration both wheels are still at the previous
+    // tick. Never compare a friend's current forecast with our old position.
+    wheel?.step(now);
     clock=now;
     state.virtualGear=values.gear;
     input={pwr:values.pwr,spd:values.spd,cad:values.cad,hr:values.hr};
@@ -1430,11 +1441,13 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const approach=roads[state.edge];
     const oldS=state.s,oldDir=state.dir;
     const riderAtStart=mode==="race"||mode==="partner"||mode==="twin"?{...state}:null;
-    wheel?.step(clock);
-    const metres=advance(state,dt,input,rider,manual?watts:0,state.conditions,drafting(clock-dt*1000));
+    // Use integrated work for the completed interval and the last live
+    // reading for the preview ahead. Never reuse the mean as the next input.
+    const effortInput=powerWindow&&!manual?{...input,pwr:powerWindow.watts}:input;
+    const metres=advance(state,dt,effortInput,rider,manual?watts:0,state.conditions,drafting(clock-dt*1000));
     if(cohesion&&mode==="friends"&&!wheel?.active&&(!event||event.kind==="group"))regroup(state,group?.all(clock)||[],dt);
     state.seconds+=dt;state.metres+=metres;
-    if(event)raceProgress(state,event,manual,input);
+    if(event)raceProgress(state,event,manual,input,powerWindow?.age);
     if(!state.attempt.assisted)trackAttempt(state.attempt,state,oldS,oldDir,dt,metres);
     if(oldDir===1&&approach.gain>=100&&oldS<approach.climb&&oldS+metres>=approach.climb){
       shutter={name:approach.name,height:at({...state,edge:approach.id,s:approach.climb,dir:1}).y,seconds:state.seconds};
@@ -1468,7 +1481,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const map=h("canvas",{width:382,height:254,role:"img","aria-label":"Your position"});
     const art=h("canvas.al-profile",{width:660,height:82,role:"img","aria-label":"Elevation over the next kilometre"});
     const gradient=h("b.al-grade");
-    const {zoom,tools,cart,mapView,reset}=mapControls(state,()=>nearby(performance.now()));
+    const {zoom,tools,cart,mapView,reset}=mapControls(state,()=>nearby(clock));
     const toggleMap=()=>{
       if(lost){reset.click();return;}
       tools.hidden=zoom.hidden=!zoom.hidden;
@@ -1608,14 +1621,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       tipTimer=setTimeout(()=>show(""),3600);
     };
     if(mode==="friends"&&!event&&!state.tt){
-      wheel=wheelControl(state,now=>group?.all(now)||[],notice,metric);
+      wheel=wheelControl(state,()=>group?.all(clock)||[],notice,metric);
       reserve.after(wheel.el);
       if(!track||summits.some(s=>s.key===track.key&&s.code===track.code)){
-        meetup=rollingRegroup(state,now=>group?.all(now)||[],notice,metric);
+        meetup=rollingRegroup(state,()=>group?.all(clock)||[],notice,metric);
         wheel.el.after(meetup.el);
       }
     }
-    if((event||mode==="race")&&!state.tt)racing.append(tactics(state,()=>mode==="friends"?group?.all()||[]:peers,notice));
+    if((event||mode==="race")&&!state.tt)racing.append(tactics(state,()=>mode==="friends"?group?.all(clock)||[]:peers,notice));
     const {sound,speaker,row}=sounds.live(notice);
     racing.append(row);
     const desktop=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,steer,braking,race,speaker,controls,
@@ -1636,7 +1649,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const resize=new ResizeObserver(()=>{if(active&&panel.isConnected)refresh();});
     resize.observe(panel);
     const unlink=companion&&!offline?shareScreen(api,()=>active&&current()&&panel.isConnected,
-      ()=>rideScreen(state,input,{climbInfo,others:nearby(performance.now()),mode,eventKind:event?.kind,cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered()}),cmd=>{
+      ()=>rideScreen(state,input,{climbInfo,others:nearby(clock),mode,eventKind:event?.kind,cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered()}),cmd=>{
         if(cmd.kind==="turn"){
           if(cmd.edge!==state.edge||cmd.dir!==state.dir||track||event||state.stage!=null)return false;
           choose(cmd.pick);
@@ -1802,7 +1815,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         Distance:data.distance.textContent+" "+unit,Climb:data.height.textContent+(metric?" m":" ft")
       });
       gradient.dataset.climb=g>6?"steep":g>2?"up":g< -1?"down":"flat";
-      const others=nearby(performance.now());
+      const others=nearby(clock);
       sound.update(state,manual?{pwr:wattsShown}:input,others,motion.get("self")?.gear);
       if(!desktop.wide.matches || zoom.hidden&&!panel.classList.contains("al-minimal") || lost){
         const width=desktop.wide.matches?506:382;
@@ -1868,14 +1881,19 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     function animate(now){
       if(!active||!current()||tag!==instance)return;
       const budget=auto?auto(now,window.astraCurrentDisplay?.hz,scene?.fps):measure(now);
-      if(!budget||(!auto&&!present(now))||scene?.waiting){frame=requestAnimationFrame(animate);return;}
+      const web=budget&&(auto||present(now))&&!scene?.waiting;
+      // Each display can skip independently. Share one prediction and one
+      // pass through riderMotion even when both displays want this frame.
+      if(!web&&!(mac&&window.astraMetalFrame?.ready?.(now)&&riding())){
+        frame=requestAnimationFrame(animate);return;
+      }
       const elapsed=last===undefined?0:now-last;
       last=now;
       const dt=clamp(elapsed*.001,0,.25);
       if(!riding())rain.draw(now,{},true);
       if(riding()){
         try{
-          if(!scene)scene=createScene(canvas,quality==="ultra"||quality==="cinematic"?ultraTexture:null,fresh=>{
+          if(web&&!scene)scene=createScene(canvas,quality==="ultra"||quality==="cinematic"?ultraTexture:null,fresh=>{
             rain.destroy();canvas=fresh;rain=weatherLayer(canvas);
           });
           const held=clamp((now-clock)/1000,0,.6);
@@ -1891,6 +1909,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           });
           retainRiders(motion,people,true);
           if(mac)window.astraMetalFrame?.(st,people,lightingMode,now,reduced.matches);
+          if(!web){frame=requestAnimationFrame(animate);return;}
           rain.draw(now,st,reduced.matches);
           if(shutter&&state.seconds-shutter.seconds>4)shutter=null;
           if(shutter)st.capture=true;

@@ -1218,8 +1218,13 @@ export function packetRiders(rows,previous,serverNow,now,roundTrip) {
 // Coast to rest when a packet is late, rather than freezing at full cadence.
 export function forecast(row,now){
   const age=clamp((now-row.received)/1000,0,5);
-  const slow=clamp((age-3)/2);
-  return travel({...row,speed:row.speed*(1-slow)},row.speed*(age-slow*slow));
+  // A peer's recorded position predates the server receipt. Apply the
+  // bounded offset once, without advancing freshness, race or ride totals.
+  // Two out-of-phase 1.6 s polls can span 3.2 s even on a healthy link.
+  const timed=Number.isInteger(row.sampleMs)&&row.sampleMs>=0&&row.sampleMs<=750;
+  const offset=timed?row.sampleMs*.001:0,coast=timed?1.5:2;
+  const slow=clamp((age-(5-coast))/coast);
+  return travel({...row,speed:row.speed*(1-slow)},row.speed*(offset+age-.5*coast*slow*slow));
 }
 
 // A packet can land between recorder ticks. Earlier substeps may use the

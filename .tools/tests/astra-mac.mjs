@@ -155,13 +155,16 @@ try{
   await p.getByText(/79% battery · -63 dBm/).waitFor();
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
-  await p.getByText(/155/).first().waitFor();
+  // The hidden pairing sheet can also contain this live reading.
+  await p.locator(".al-sensors").getByText("155",{exact:true}).waitFor();
   await p.waitForFunction(()=>window.observed.mirror?.["Heart rate"]==="155 bpm"&&window.observed.mirror.road.includes("Glacier"));
   assert.match(await p.evaluate(()=>window.observed.mirror.profile),/^[0-9]{66}$/);
   if(process.env.ASTRA_LAUNCH&&gpu){
     await p.waitForFunction(()=>window.observed.packet?.actors.length>1);
     const packet=await p.evaluate(()=>window.observed.packet);
     assert.equal(packet.road.length,268);
+    assert.equal(packet.gaze.length,packet.actors.length*2);
+    assert(packet.gaze.every((v,i)=>Number.isFinite(v)&&Math.abs(v)<=(i%2?.08:.82)));
     assert(packet.actors.length<=12&&packet.actors.every(r=>r.length===13&&r.every(Number.isFinite)));
   }
   await p.evaluate(()=>window.astraPeripheral({id:"strap"}));

@@ -55,7 +55,21 @@ export function decodeSensor(kind, v) {
       out.wheel=[v.getUint32(pos,true),v.getUint16(pos+4,true),power?2048:1024];
       pos+=6;
     }
-    if (flags & (power?32:2)) out.crank=[v.getUint16(pos,true),v.getUint16(pos+2,true),1024];
+    if (flags & (power?32:2)) {
+      out.crank=[v.getUint16(pos,true),v.getUint16(pos+2,true),1024];
+      pos+=4;
+    }
+    if (power) {
+      // A partial CPS record must not override a complete trainer reading.
+      // Extreme forces and torques each carry two signed 16-bit values.
+      if (flags&64) pos+=4;
+      if (flags&128) pos+=4;
+      if (flags&256) pos+=3; // two packed 12-bit angles
+      if (flags&512) pos+=2; // top dead spot
+      if (flags&1024) pos+=2; // bottom dead spot
+      if (flags&2048) pos+=2; // accumulated energy
+      if (pos>v.byteLength) return null;
+    }
     return out;
   } catch (e) {
     if (e instanceof RangeError) return null;
@@ -349,8 +363,14 @@ async function controlFor(service,lost) {
     if (!(flags&flag)) continue;
     try {
       const v=await (await service.getCharacteristic(uuid)).readValue();
-      const min=v.getInt16(0,true), max=v.getInt16(2,true), step=v.getUint16(4,true);
-      if (min<max && step && step<=max-min && (mode!=="erg" || (min>=0 && min<2000))) ranges[mode]={min,max,step};
+      const low=v.getInt16(0,true), high=v.getInt16(2,true), step=v.getUint16(4,true);
+      if (!step || high-low<step) continue;
+      // The FTMS power range is signed. Intersect it with the rider's 0–2000 W
+      // range without shifting the increments away from the device's origin.
+      const min=mode==="erg"&&low<0?low+Math.ceil(-low/step)*step:low;
+      const ceiling=mode==="erg"?Math.min(2000,high):high;
+      const max=min+Math.floor((ceiling-min)/step)*step;
+      if (min<max) ranges[mode]={min,max,step};
     } catch { /* Measurement-only trainers can omit either target range. */ }
   }
   if (flags & (1<<13)) ranges.terrain=true;
@@ -413,7 +433,7 @@ export class Sensors {
           if(features.getUint32(0,true)&512)item.zero=await service.getCharacteristic(0x2a66);
         }catch{}
       }
-      item.read=e=>this.read(item,kind,e.target.value,performance.now());
+      item.read=e=>this.read(item,kind,e.target.value,Number.isFinite(e.astraCapturedAt)?e.astraCapturedAt:performance.now());
       item.gone=()=>{
         if (this.devices.get(kind)!==item) return;
         this.remove(kind);
@@ -436,28 +456,72 @@ export class Sensors {
     } finally { this.pending.delete(kind); }
   }
   read(item,kind,value,now) {
+    if(!Number.isFinite(now)||now<item.lastNotification)return;
     const packet=decodeSensor(kind,value);
     if (!packet) return;
-    if (kind!=="trainer") item.received=now;
+    item.lastNotification=now;
     if (kind==="heart" && !packet.hr) delete item.values.hr;
     for (const key of ["wheel","crank"]) {
       const raw=packet[key];
       if (!raw) continue;
-      const rpm=revRate(item[key],raw,key==="wheel");
-      if (rpm) {
-        if (key==="crank") packet.cad=60*rpm;
-        else packet.rps=rpm;
+      if (kind==="cadence") item.received=now;
+      // Seeing the same stationary notification is different from seeing a
+      // new revolution. After a radio gap or a full 16-bit event clock cycle
+      // start a new baseline; one packet alone cannot establish a rate.
+      const prev=item[key];
+      if (prev && raw[0]===prev.raw[0] && raw[1]===prev.raw[1]) {
+        prev.seen=now;
+        // A stationary sensor may notify every second. After two missed
+        // revolutions (at least 2 s) yield to live FTMS, including zero.
+        const field=key==="crank"?"cad":"rps",last=item.values[field];
+        if (last && now-last.now>=Math.max(2000,(key==="crank"?120000:2000)/last.n))
+          delete item.values[field];
+        continue;
       }
-      item[key]=raw;
+      if (prev && now-prev.seen<staleAfter && now-prev.event<65536*1000/raw[2]) {
+        const rate=revRate(prev.raw,raw,key==="wheel");
+        if (rate && key==="crank") packet.cad=60*rate;
+        else if (rate) packet.rps=rate;
+      }
+      item[key]={raw,event:now,seen:now};
     }
     for (const [key,max] of Object.entries({hr:250,cad:250,pwr:4000,spd:45,rps:24})) {
       const n=packet[key];
       if (!Number.isFinite(n) || n<0 || n>max || (key==="hr" && !n)) continue;
       item.values[key]={n,now};
+      if(key==="pwr"){
+        // Keep only a short, device-local history. No raw radio stream in
+        // the recording, shared presence, Companion or recovery data.
+        const samples=item.powerSamples??=[];
+        if(samples.at(-1)?.now===now)samples.pop();
+        samples.push(item.values[key]);
+        while(samples.length>128||samples[0].now<now-9000)samples.shift();
+      }
       // A trainer can keep sending heart rate or empty FTMS fragments
       // after its ride data stops. Zero speed, cadence or watts is valid.
-      if (kind==="trainer" && (key==="spd" || key==="cad" || key==="pwr")) item.received=now;
+      if (kind!=="trainer" || key==="spd" || key==="cad" || key==="pwr") item.received=now;
     }
+  }
+  // Integrate sample-and-hold watts between physics ticks. A brief attack
+  // is still work if the final packet at the tick is a genuine zero. Only
+  // the current power source contributes, with the same priority as metrics.
+  powerWindow(start,now) {
+    if(!(now>start))return null;
+    for(const role of ["power","trainer"]){
+      const samples=this.devices.get(role)?.powerSamples;
+      if(!samples?.length)continue;
+      const last=samples.at(-1);
+      if(now<last.now||now-last.now>=staleAfter)continue;
+      let end=now,total=0;
+      for(let i=samples.length-1;i>=0&&end>start;i--){
+        const {n,now:at}=samples[i];
+        const span=Math.min(end,at+staleAfter)-Math.max(at,start);
+        if(span>0)total+=span*n;
+        end=at;
+      }
+      return {watts:total/(now-start),age:(now-last.now)*.001};
+    }
+    return null;
   }
   metrics(now,wheelMM) {
     const get=(key,...sources)=>{
@@ -865,7 +929,7 @@ async function startRecorder(opts) {
       elapsed=base+(now-since)/1000;
       const sec=Math.floor(elapsed), values=snapshot(now);
       // A wheel sensor can also provide distance where location permission is unavailable.
-      if (world) ride.distance+=world.step(gap,values,now);
+      if (world) ride.distance+=world.step(gap,values,now,sensors.powerWindow(lastTick,now));
       else if ((indoor || gpsError==="Location blocked" || gpsError==="GPS unavailable") && gap<=4 && values.spd!=null)
         ride.distance+=values.spd*gap;
       lastTick=now;

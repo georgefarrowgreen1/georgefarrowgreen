@@ -112,8 +112,11 @@ export function installMetal(native,active){
     if(enabled)native("metalStop").catch(()=>{});
     prev=-Infinity;
   };
+  // Check demand before the ride prepares a pose on a WebGL skip. Reading
+  // this never reserves a frame or advances the mirror's clock.
+  const ready=now=>enabled&&!inFlight&&now-prev>=15&&active();
   window.astraMetalFrame=(st,riders,lighting,now,reduced)=>{
-    if(!enabled||!active()||inFlight||now-prev<15)return;
+    if(!ready(now))return;
     const current=session;prev=now;
     // Never block the WebGL view, or allow callbacks to queue behind a
     // busy external display. A native failure only disables its own mirror.
@@ -128,4 +131,5 @@ export function installMetal(native,active){
       native("metalStop").catch(()=>{});
     }
   };
+  window.astraMetalFrame.ready=ready;
 }

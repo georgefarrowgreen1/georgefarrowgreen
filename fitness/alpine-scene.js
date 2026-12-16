@@ -1,6 +1,6 @@
 // Astra renderer. WebGL 2, self-contained geometry and materials.
 // Terrain, lanes, buildings, wheels and animated cyclists share metre coordinates.
-import {portal,traffic,village,publicRoads,installCourse,IMPORTED,roadSurface,markingProfile,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
+import {fork,earthJunction,left,portal,traffic,village,publicRoads,installCourse,IMPORTED,roadSurface,markingProfile,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
 
 import {terrain,cover,noise,parcel,cafeAt,earthWater,inWater,earthTown,earthCrossing,roadLift,roadJunctions} from "./alpine-land.js";
 
@@ -1834,46 +1834,101 @@ export function cameraPose(st,p,was,dt,portrait,reduced,nearby=0) {
   return {eye,forward,right,up:cross(right,forward),fy,rig};
 }
 
-// Generate the next strip of landscape in a separate task. The renderer
-// consumes transferable typed arrays, without waiting for tile construction.
-function streaming(tiles,economy){
-  let worker,last=-Infinity;
-  const pending=new Set(),ready=new Map();
+// Use exactly the drawing frustum for both the current patch and the views
+// around the next bend. A tile at the road centre precedes the distant verge.
+export function tilePatch(p,fx,fz,rx,rz,lens,margin=0){
+  const tx=floor(p.x/tileSize),tz=floor(p.z/tileSize),rows=[];
+  for(let x=tx-2;x<=tx+2;x++)for(let z=tz-2;z<=tz+2;z++){
+    const dx=(x+.5)*tileSize-p.x,dz=(z+.5)*tileSize-p.z;
+    const along=dx*fx+dz*fz,across=dx*rx+dz*rz;
+    if(along< -126-margin||abs(across)>max(0,along)/lens+180+margin)continue;
+    rows.push({key:id(x,z),x,z,d:dx*dx+dz*dz});
+  }
+  return rows;
+}
+
+// Follow the selected road through hairpins, turns and summit turnarounds.
+// Use a short probe beyond the other exits as insurance against a late pick.
+export function tileAhead(st,lens=1){
+  const route=[],scenery=[],exits=[];
+  const view=(r,d)=>{
+    const q=at(travel({edge:r.edge,s:r.s,dir:r.dir,pick:r.pick,name:r.name},d));
+    return tilePatch(q,q.fx,q.fz,-q.fz,q.fx,lens,42).sort((a,b)=>a.d-b.d);
+  };
+  const reach=clamp((st.speed||0)*7,96,240);
+  // Include the next tile boundary even on very tight switchbacks.
+  scenery.push(...view(st,10));
+  for(const d of [reach*.25,reach*.55,reach]){
+    const rows=view(st,d);
+    route.push(rows[0]);
+    scenery.push(...rows);
+  }
+  const junction=st.edge===IMPORTED?earthJunction(st):left(st)<=reach?fork(st):null;
+  const distance=junction?.distance??left(st);
+  if(junction&&distance<=reach)for(let i=0;i<junction.options.length;i++){
+    if(i===(junction.pick??junction.choice))continue;
+    exits.push(...view({...st,pick:i},distance+70).slice(0,4));
+  }
+  return [...route,...exits,...scenery];
+}
+
+// Only one task is queued to the landscape worker. New steering decisions
+// can reprioritise everything else before its next transferable mesh arrives.
+export function streaming(tiles,economy){
+  let worker,last=-Infinity,pending,started,route,queue=[];
+  const ready=new Map(),wanted=new Map();
   function close(){
-    worker?.terminate();worker=null;pending.clear();ready.clear();
+    worker?.terminate();worker=null;pending=null;queue=[];ready.clear();wanted.clear();
+  }
+  function pump(){
+    if(!worker||pending!=null)return;
+    while(queue.length){
+      const job=queue.shift();
+      if(ready.has(job.key)||tiles.has(job.key))continue;
+      pending=job.key;started=performance.now();
+      try{worker.postMessage({...job,economy});}catch{close();}
+      return;
+    }
   }
   try{
     worker=new Worker(new URL("./alpine-scene.js",import.meta.url),{type:"module",name:"alpine-landscape"});
-    worker.onerror=close;
+    worker.onerror=worker.onmessageerror=close;
     if(indexed)worker.postMessage({course:indexed.source});
     worker.onmessage=({data})=>{
-      if(data.error){close();return;}
-      const {key}=data;
-      pending.delete(key);
-      if(!tiles.has(key)){
-        ready.set(key,data);
-        if(ready.size>18)ready.delete(ready.keys().next().value);
-      }
+      if(!worker)return;
+      if(data.error||data.key!==pending){close();return;}
+      pending=null;
+      if(wanted.has(data.key)&&!tiles.has(data.key))ready.set(data.key,data);
+      pump();
     };
   }catch{close();}
-  function request(key,x,z){
-    if(!worker||ready.has(key)||pending.has(key)||tiles.has(key)||pending.size>=12)return;
-    pending.add(key);
-    worker.postMessage({key,x,z,economy});
-  }
-  function prime(st,now,distance,p){
-    if(!worker||now-last<300)return;
-    last=now;
-    if(distance>385)request("hills",p.x,p.z);
-    const q=at(travel({...st},max(65,st.speed*5)));
-    const cx=floor(q.x/tileSize),cz=floor(q.z/tileSize);
-    for(let i=-2;i<=2;i++)for(let j=-2;j<=2;j++){
-      if(q.fx*i+q.fz*j< -1.35)continue;
-      request(id(cx+i,cz+j),cx+i,cz+j);
+  function prime(st,now,distance,p,visible,lens){
+    if(!worker)return;
+    if(pending!=null&&performance.now()-started>5000){close();return;}
+    const turn=st.edge+":"+st.dir+":"+st.pick+":"+floor(p.x/tileSize)+":"+floor(p.z/tileSize);
+    if(now-last<220&&route===turn&&!visible.some(t=>!tiles.has(t.key)&&!ready.has(t.key)&&pending!==t.key&&!queue.some(q=>q.key===t.key)))return;
+    last=now;route=turn;
+    wanted.clear();
+    // A switchback can travel far along the ridge before leaving the
+    // current horizon. Refresh a stale preview while there is still time.
+    const hills=ready.get("hills");
+    if(hills&&distance<607&&hypot(p.x-hills.x,p.z-hills.z)>315)ready.delete("hills");
+    if(distance>385)wanted.set("hills",{key:"hills",x:p.x,z:p.z});
+    for(const row of [...visible.slice().sort((a,b)=>a.d-b.d),...tileAhead(st,lens)]){
+      if(!tiles.has(row.key))wanted.set(row.key,row);
+      if(wanted.size>=18)break;
     }
+    for(const key of ready.keys())if(!wanted.has(key))ready.delete(key);
+    queue=[...wanted.values()];
+    pump();
   }
-  return {prime,close,take(key){
+  return {prime,close,get active(){return !!worker;},take(key){
     const tile=ready.get(key);ready.delete(key);return tile;
+  },warm(tx,tz){
+    for(const [key,t] of ready)if(key!=="hills"&&abs(t.x-tx)<=2&&abs(t.z-tz)<=2){
+      ready.delete(key);
+      if(!tiles.has(key))return t;
+    }
   }};
 }
 function buildLandscape({key,x,z,economy}){
@@ -1895,7 +1950,7 @@ function pigment(hex,fallback){
   return [(n>>16)/255,((n>>8)&255)/255,(n&255)/255];
 }
 
-function renderer(canvas,atlasBytes,studio=false){
+function renderer(canvas,atlasBytes,studio=false,progressive=false){
   const gl=canvas.getContext("webgl2",{antialias:true,alpha:studio,stencil:true,powerPreference:"high-performance"});
   if(!gl)throw Error("3D needs WebGL 2.");
   if(!studio)indexRoads();
@@ -2077,6 +2132,10 @@ function renderer(canvas,atlasBytes,studio=false){
   const retained=new Map();
   let pressure=0;
   let stream;
+  function upload(tile,x,z){
+    tiles.set(id(x,z),{x,z,cx:(x+.5)*tileSize,cz:(z+.5)*tileSize,
+      mesh:put(tile.m),shadow:put(tile.shadow),grass:put(tile.grass)});
+  }
   let hills,origin,fence,markers=[],previous=0,rig,photo,windX=0,windZ=0;
   let frameStart=0,drawn=0,fps=0;
   function render(st,riders,lightMode,now,position,budget,reduced,w=canvas.clientWidth,h=canvas.clientHeight,dpi=globalThis.devicePixelRatio||1){
@@ -2108,7 +2167,7 @@ function renderer(canvas,atlasBytes,studio=false){
     gl.uniform1f(controls.seaAir,seaAir);
     // Do not downshift on tab restores. Drop high-cost distance detail
     // first on a busy display and allow the pixel budget to recover gradually.
-    const scale=quality.sample(elapsed>900?0:elapsed,budget,cap/base);
+    const scale=quality.sample(!frameStart||elapsed>900?0:elapsed,budget,cap/base);
     const detail=economy||level===0?5:level===1?6:scale<.69?5.5:scale<.88?6.8:setting==='cinematic'?14:9.5;
     // Respect the actual GPU limits even on wide, high-DPI and tiled displays.
     const ratio=min(base*scale,min(maxWidth,maxBuffer)/w,min(maxHeight,maxBuffer)/h);
@@ -2149,9 +2208,23 @@ function renderer(canvas,atlasBytes,studio=false){
     gl.uniform2f(controls.windTravel,windX,windZ);
     gl.uniform2f(camera[4],fx,fy);gl.uniform1f(camera[5],time);
     const moved=origin?hypot(eye[0]-origin[0],eye[2]-origin[2]):0;
+    const tx=floor(p.x/tileSize),tz=floor(p.z/tileSize);
+    for(const [key,t] of tiles)if(abs(t.x-tx)>2 || abs(t.z-tz)>2){
+      drop(t.mesh);drop(t.shadow);drop(t.grass);tiles.delete(key);
+    }
+    const wanted=tilePatch(p,forward[0],forward[2],right[0],right[2],fx);
+    if(progressive||elapsed){
+      stream??=streaming(tiles,economy);
+      stream.prime(st,now,origin?moved:Infinity,p,wanted,fx);
+    }
+    // During initial loading let the worker build the exact surface, then
+    // upload at most one tile per callback, even on a worker failure.
+    // Keep single-shot exports synchronous and complete.
+    const warming=progressive&&!frameStart&&!st.capture;
     if(!origin || moved>620){
       const prepared=stream?.take("hills");
       const valid=prepared && hypot(p.x-prepared.x,p.z-prepared.z)<375;
+      if(warming&&stream.active&&!valid)return null;
       origin=valid?[prepared.x,0,prepared.z]:eye;
       if(hills)drop(hills);
       const geometry=valid?prepared.m:distant(p.x,p.z,economy);
@@ -2159,21 +2232,26 @@ function renderer(canvas,atlasBytes,studio=false){
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,256,1,gl.RG,gl.UNSIGNED_BYTE,geometry.ridge);
       hills=put(geometry);
     }
-    const tx=floor(p.x/tileSize),tz=floor(p.z/tileSize);
-    for(const [key,t] of tiles)if(abs(t.x-tx)>2 || abs(t.z-tz)>2){
-      drop(t.mesh);drop(t.shadow);drop(t.grass);tiles.delete(key);
+    let uploads=0;
+    if(warming){
+      const tile=stream.active?stream.warm(tx,tz):wanted.find(t=>!tiles.has(t.key));
+      if(tile){upload(stream.active?tile:terrainTile(tile.x,tile.z,economy),tile.x,tile.z);uploads++;}
+      if(wanted.some(t=>!tiles.has(t.key)))return null;
     }
     const visible=[];
-    for(let x=tx-2;x<=tx+2;x++)for(let z=tz-2;z<=tz+2;z++){
-      const dx=(x+.5)*tileSize-p.x,dz=(z+.5)*tileSize-p.z;
-      const along=dx*forward[0]+dz*forward[2],across=dx*right[0]+dz*right[2];
-      if(along< -126 || abs(across)>max(0,along)/fx+180)continue;
-      const key=id(x,z);
+    for(const {key,x,z} of wanted){
       if(!tiles.has(key)){
-        const tile=stream?.take(key) || terrainTile(x,z,economy);
-        tiles.set(key,{x,z,cx:(x+.5)*tileSize,cz:(z+.5)*tileSize,mesh:put(tile.m),shadow:put(tile.shadow),grass:put(tile.grass)});
+        const prepared=stream?.take(key);
+        // A teleport, worker failure or missed prediction must never leave
+        // a hole under a wheel. Preserve the full local fallback.
+        upload(prepared||terrainTile(x,z,economy),x,z);
+        uploads++;
       }
       visible.push(tiles.get(key));
+    }
+    if(!uploads&&elapsed>0&&elapsed<=budget*1.1){
+      const ahead=stream?.warm(tx,tz);
+      if(ahead)upload(ahead,ahead.x,ahead.z);
     }
     sun.update(p,lightMode,visible,t=>draw(t.mesh,true));
     gl.clear(gl.DEPTH_BUFFER_BIT|gl.STENCIL_BUFFER_BIT);
@@ -2275,10 +2353,6 @@ function renderer(canvas,atlasBytes,studio=false){
         drawn=0;frameStart=now;
       }
     }
-    if(elapsed){
-      stream??=streaming(tiles,economy);
-      stream.prime(st,now,moved,p);
-    }
     // Capture immediately after submission, before WebGL discards the
     // buffer. Only the scene is copied, never the name labels or live HUD.
     if(st.capture){
@@ -2340,7 +2414,7 @@ if(typeof WorkerGlobalScope!=="undefined" && self instanceof WorkerGlobalScope){
   self.onmessage=({data})=>{
     try{
       if(data.key!=null)buildLandscape(data);
-      else if(data.canvas||data.course){installCourse(data.course);if(data.canvas)scene=renderer(data.canvas,data.atlasBytes);}
+      else if(data.canvas||data.course){installCourse(data.course);if(data.canvas)scene=renderer(data.canvas,data.atlasBytes,false,data.progressive);}
       else {
         const labels=scene.render(...data);
         const photo=data[0].capture?scene.takePhoto():null;
@@ -2351,7 +2425,7 @@ if(typeof WorkerGlobalScope!=="undefined" && self instanceof WorkerGlobalScope){
 }
 
 export function createScene(canvas,atlasBytes,replace){
-  if(!canvas.transferControlToOffscreen || typeof Worker==="undefined")return renderer(canvas,atlasBytes);
+  if(!canvas.transferControlToOffscreen || typeof Worker==="undefined")return renderer(canvas,atlasBytes,false,!!replace);
   let worker,local,failed=false,pending=false,labels=null,fps=0,sent=0,closed=false,photo;
   // Never build a queue of unpresented frames. A wedged worker must still
   // hand control back to WebGL on the main thread or the course map.
@@ -2368,7 +2442,7 @@ export function createScene(canvas,atlasBytes,replace){
     };
     worker.onerror=()=>{if(!closed&&!local)failed=true;};
     worker.onmessageerror=worker.onerror;
-    worker.postMessage({canvas:offscreen,atlasBytes,course:roads[IMPORTED]?.source},[offscreen]);
+    worker.postMessage({canvas:offscreen,atlasBytes,course:roads[IMPORTED]?.source,progressive:!!replace},[offscreen]);
   }catch{
     worker?.terminate();failed=true;
   }
@@ -2384,7 +2458,7 @@ export function createScene(canvas,atlasBytes,replace){
         const fresh=canvas.cloneNode(false);
         canvas.replaceWith(fresh);
         replace?.(fresh);
-        local=renderer(fresh,atlasBytes);
+        local=renderer(fresh,atlasBytes,false,!!replace);
       }
       if(local)return local.render(...args);
       if(!pending){

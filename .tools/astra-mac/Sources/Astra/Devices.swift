@@ -376,6 +376,9 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     pending.removeValue(forKey: key(p, c, "write"))?(true, error?.localizedDescription)
   }
   func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
+    // Timestamp receipt before the hop to WebKit. A busy render thread
+    // may deliver several old measurements together once it recovers.
+    let capturedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
     let bytes = Array(c.value ?? Data())
     if error == nil, let uuid = Int(c.uuid.uuidString, radix: 16), Self.endsTrainerControl(uuid, bytes) {
       disarm(p)
@@ -392,7 +395,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       return
     }
     if let code = Int(c.uuid.uuidString, radix: 16), error == nil {
-      emit?(["id": p.identifier.uuidString, "uuid": code, "bytes": bytes])
+      emit?(["id": p.identifier.uuidString, "uuid": code, "bytes": bytes, "capturedAtMs": capturedAtMs])
     }
   }
   func peripheral(_ p: CBPeripheral, didReadRSSI rssi: NSNumber, error: Error?) {

@@ -129,7 +129,10 @@ import simd
       precondition(!rejected.contains(where:InFlite.allowed))
     }
     let owner = "fixture", json = "{\"op\":\"companion\",\"action\":\"read\"}"
+    let presence = try InFlite.request(path:"/api/fitness/ride-world",method:"POST",owner:owner,body:json)
+    precondition(presence.timeoutInterval == 6)
     let r = try InFlite.request(path:"/api/fitness/astra",method:"POST",owner:owner,body:json)
+    precondition(r.timeoutInterval == 30)
     precondition(r.url?.absoluteString == "https://fitness.inflite.ai/api/fitness/astra")
     precondition(r.value(forHTTPHeaderField:"X-Inflite-Route-Owner") == owner)
     precondition(r.value(forHTTPHeaderField:"Origin") == "https://fitness.inflite.ai")
