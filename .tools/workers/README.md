@@ -57,3 +57,22 @@ The Fitness API uses the private `ROUTING_APP` binding to `inflite-routing`'s `R
 `workers/routing` and pass its offline and hosted UK probes before deploying the site binding. The separate UK routing
 workflow uses a checksum-pinned UK graph and capped Cloudflare Containers, with no public routing API at runtime.
 See `workers/routing/README.md` for map updates, costs, health checks and rollback.
+
+## Astra group riding
+
+The InFlite apps Worker enters through `.tools/workers/site.js`. It delegates ordinary requests to the generated Pages router and accepts Astra upgrades only at `wss://fitness.inflite.ai/api/fitness/ride-stream`. The site config includes the `astra-v1` migration for its local `ASTRA_RELAY` Durable Object. The object keeps only in-memory state. The old site addresses still use the Pages router directly.
+
+- An authenticated `ride-world` join or move can request a single-use ticket. It expires within three seconds. Keep WebSocket protocol headers and response bodies out of logs.
+- A course or event has a separate room. Up to 512 riders can connect in a room, with up to 32 peers per rider. Both riders need each other on their most recent authorised rosters. The 1.6 s HTTP heartbeat refreshes access for at most 3.4 s per check. Race progress, permissions, spectator broadcasts and Companion stay on the existing APIs.
+- The recorder sends one virtual pose per physics update. It skips writes until the previous acknowledgement arrives. A connection without acknowledgements times out after three seconds. HTTP snapshots continue, so riders retain their positions and session IDs while the client reconnects.
+- Set `ASTRA_RELAY_OFF=1` on the apps Worker to stop issuing and renewing grants. Existing grants expire automatically. Ordinary group riding continues by HTTP.
+
+For release, roll out the apps Worker before the paired InFlite shell. The shell's content security policy allows the exact socket endpoint. The native bridge requires an updated Mac host. Older hosts and unsupported clients continue using snapshots.
+
+Run the local permissions, timing and real socket checks from the repository root with the locked test tools installed.
+
+```sh
+node --test .tools/tests/unit/astra-stream.test.mjs
+node .tools/tests/astra-stream.mjs
+node .tools/tests/astra-relay-pair.mjs
+```
