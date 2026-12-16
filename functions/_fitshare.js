@@ -17,7 +17,7 @@
 // and says only done or not, with the time, distance and stress where they're known. Never when it was started.
 
 import { HttpError, db, randomToken, UUID_RE } from "./_pigeon.js";
-import { fitdb, tablesOnce } from "./_fitness.js";
+import { fitdb, tablesOnce, cleanRoute } from "./_fitness.js";
 import { normPlan, zoneOk } from "../pigeon/cards.js";
 
 const HOUR = 3600e3, DAY = 24 * HOUR;
@@ -106,16 +106,21 @@ const WAITING = [
   ["SELECT id, start, name, sport, secs, dist, added FROM fx_garmin_new", "SELECT id, start, name, added FROM fx_garmin_new"],
   ["SELECT id, start, name, sport, secs, dist, added FROM fx_strava_new", "SELECT id, start, name, sport, added FROM fx_strava_new"],
 ];
-const doneQs = (D, userId, start, end, narrow = false) => [
-  D.prepare("SELECT id, start, sport, name, sum, added FROM fx_acts" + WINDOW).bind(userId, start, end),
+const doneQs = (D, userId, start, end, narrow = false, astraMap = false) => [
+  D.prepare("SELECT id, start, sport, name, sum, added" + (astraMap ? ", indoor, device" : "") + " FROM fx_acts" + WINDOW).bind(userId, start, end),
   ...WAITING.map((w) => D.prepare(w[narrow ? 1 : 0] + WINDOW).bind(userId, start, end)),
 ];
 // (withAdded: each row's added too, when it came in, here or to the waiting row: InFlite Today's after phase starts then,
 // for a ride in late)
-const rowsOf = ([acts, garmin, strava], withAdded = false) => {
+const rowsOf = ([acts, garmin, strava], withAdded = false, astraMap = false) => {
   const at = (r) => (withAdded ? { added: num(r.added) } : {});
   return [
-    ...(acts || []).map((a) => { const s = sumOf(a.sum); return { name: a.name || "Activity", sport: a.sport || null, start: a.start, secs: num(s.secs), dist: num(s.dist), tss: num(s.tss), from: "fitness", ...at(a) }; }),
+    ...(acts || []).map((a) => {
+      const s = sumOf(a.sum);
+      const route = astraMap && a.indoor === 1 && a.sport === "ride" && (a.device === "InFlite · Astra" || a.device === "Astra for Mac") &&
+        s.astraMap === true && cleanRoute(s.route);
+      return { name: a.name || "Activity", sport: a.sport || null, start: a.start, secs: num(s.secs), dist: num(s.dist), tss: num(s.tss), from: "fitness", ...at(a), ...(route ? { astraRoute: route } : {}) };
+    }),
     ...(garmin || []).map((g) => ({ name: g.name || "Activity", sport: g.sport || null, start: g.start, secs: num(g.secs), dist: num(g.dist), tss: null, from: "garmin", ...at(g) })),
     ...(strava || []).map((a) => ({ name: a.name || "Activity", sport: a.sport || null, start: a.start, secs: num(a.secs), dist: num(a.dist), tss: null, from: "strava", ...at(a) })),
   ].sort((a, b) => b.start - a.start);
@@ -144,11 +149,11 @@ async function doneMany(D, wins) {
 // InFlite Today's Fitness card shows it (functions/_todayfit.js); a row waiting from Garmin or Strava with the sport,
 // time and distance it came with, where it did. { added: true }: each with added too, when it came in (InFlite Today's
 // day, functions/_todayday.js, for its after phase; asked for, so a caller's rows keep their shape till it asks)
-export async function donesIn(env, userId, start, end, { added = false } = {}) {
-  const D = await fitdb(env), [acts, ...wide] = doneQs(D, userId, start, end), [, ...narrow] = doneQs(D, userId, start, end, true);
+export async function donesIn(env, userId, start, end, { added = false, astraMap = false } = {}) {
+  const D = await fitdb(env), [acts, ...wide] = doneQs(D, userId, start, end, false, astraMap), [, ...narrow] = doneQs(D, userId, start, end, true);
   const rows = (q) => q.all().then((r) => r.results || []);
   const waiting = (i) => rows(wide[i]).catch(() => rows(narrow[i])).catch(() => []);
-  return rowsOf(await Promise.all([rows(acts), waiting(0), waiting(1)]), added === true);
+  return rowsOf(await Promise.all([rows(acts), waiting(0), waiting(1)]), added === true, astraMap === true);
 }
 // The one that says a session's done: without a sport, the newest of any (Today's card); with one, the newest of that
 // sport (Garmin's waiting rows say theirs now), and only where none of that sport is there, one waiting from Garmin that

@@ -155,7 +155,7 @@ const token = () =>
 const crest = (sport) => html`<span class="crest ${sport === "ride" ? "nv" : "rr"}">${icon(sport, 18)}</span>`;
 const art = (sport) =>
   html`<img class="cover" alt="" loading="lazy" src="${new URL(sport === "ride" ? "./social-ride.jpg" : sport === "run" ? "./social-run.jpg" : "./social-hills.jpg", import.meta.url).href}">`;
-function trace(points, small = false) {
+function trace(points, small = false, astra = false) {
   if (!points?.length) return null;
   const xs = points.map((p) => p[0]),
     ys = points.map((p) => p[1]);
@@ -165,11 +165,15 @@ function trace(points, small = false) {
     205 / (Math.max(...xs) - Math.min(...xs) || 1),
     128 / (Math.max(...ys) - Math.min(...ys) || 1),
   );
-  const path = points
-    .map(([x, y]) => (180 + (x - cx) * k).toFixed(1) + "," + (90 + (y - cy) * k).toFixed(1))
-    .join(" ");
-  return html`<svg class="${small ? "trace" : "map course"}" role="img" aria-label="Route outline" viewBox="0 0 360 180" fill="none" stroke-linejoin="round" stroke-linecap="round">
-    <polyline points="${path}" stroke="#0c181ae0" stroke-width="${small ? 12 : 7}"/><polyline points="${path}" stroke="${small ? "white" : "#ff805c"}" stroke-width="${small ? 8 : 4}"/></svg>`;
+  const project = ([x,y]) => [(180 + (x-cx)*k).toFixed(1), (90 + (y-cy)*k).toFixed(1)];
+  const path = points.map(project).join(" ");
+  const marker = (point, fill, radius) => {
+    const [x,y] = project(point);
+    return html`<circle cx="${x}" cy="${y}" r="${radius}" fill="${fill}" stroke="#0c181a" stroke-width="2"/>`;
+  };
+  return html`<svg class="${small ? "trace" : "map course"}" role="img" aria-label="${astra ? "Astra ride map" : "Route outline"}" viewBox="0 0 360 180" fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <polyline points="${path}" stroke="#0c181ae0" stroke-width="${small ? 12 : 7}"/><polyline points="${path}" stroke="${small ? "white" : "#ff805c"}" stroke-width="${small ? 8 : 4}"/>
+    ${astra && !small && [marker(points[0], "#7af5cd", 6),marker(points.at(-1), "#fff", 4)]}</svg>`;
 }
 async function encodePhoto(file) {
   if (file.size > 16000000) throw Error("Choose a photo smaller than 16 MB.");
@@ -418,7 +422,7 @@ export function mountSocial(el, opts) {
         </span></div></div>
       <div class="postintro"><h2>${p.title}</h2></div>
       ${stats(p)}
-      ${p.shape && html`<div class="media showmap">${button(action, trace(p.shape), "visual", "Open " + p.title)}</div>`}
+      ${p.shape && html`<div class="media showmap">${button(action, trace(p.shape, false, p.astraMap), "visual", "Open " + p.title)}</div>`}
       <div class="actions">${button(action, [icon("activities", 19), "View activity"], "action")}
       <span class="grow"></span>${!data.offline && canPost && button("shareRecording " + p.activity, [icon("share",18),"Share"], "action")}</div>
     </article>`;
@@ -437,9 +441,9 @@ export function mountSocial(el, opts) {
       html`<span class="by"><span class="postName"><b>${p.author.name}</b>${!preview && html`<span class="activityTime">${activityTime(p)}</span>`}</span><small>${icon(p.sport, 16)}${p.sport === "run" ? "Run" : "Ride"}${audience && html`<i></i><span class="postSource">${audience}</span>`}</small></span>`,
     ];
     const media = asMap
-      ? trace(p.shape)
+      ? trace(p.shape, false, p.astraMap)
       : photo &&
-        html`<img class="cover" loading="lazy" alt="Activity photo" src="${photo}">${trace(p.shape, true)}`;
+        html`<img class="cover" loading="lazy" alt="Activity photo" src="${photo}">${trace(p.shape, true, p.astraMap)}`;
     return html`<article class="post card" data-slot="${p.slot}" data-post="${p.id}">
       <div class="posttop">${preview ? html`<div class="author">${by}</div>` : [button("profile " + p.author.id, by, "author"), round("more " + p.id, "more", "Options for " + p.title, "dots")]}</div>
       <div class="postintro"><h2>${p.title}</h2></div>${p.caption && html`<p class="captionText">${p.caption}</p>`}
@@ -457,7 +461,7 @@ export function mountSocial(el, opts) {
     ${button("comments " + p.id, [icon("comment"), p.comments], "action", p.comments + (p.comments === 1 ? " comment on " : " comments on ") + p.title)}<span class="grow"></span>
     ${p.activity && p.author.id === self().id
       ? button("recording " + p.activity, [icon("activities", 19), "View activity"], "action")
-      : p.shape ? saveButton(p) : button("detail " + p.id, [icon("eye", 18), "Details"], "action")}`;
+      : p.shape && !p.astraMap ? saveButton(p) : button("detail " + p.id, [icon("eye", 18), "Details"], "action")}`;
   // Keep older pages, keyboard focus and the current scroll position when reacting.
   function updatePost(id, update) {
     const cached = book.get(id), item = byId(data.posts, id);
@@ -658,10 +662,17 @@ export function mountSocial(el, opts) {
         ${data.more && button("morePosts", "Load earlier activities")}
       </div></div>`;
   }
+  function localMap(a) {
+    const r = a.sum?.route;
+    if (!a.indoor || !["InFlite · Astra", "Astra for Mac"].includes(a.device) || a.sport !== "ride" ||
+        !Array.isArray(r) || r.length < 4 || r.length > 96 || r.length % 2 ||
+        !r.every(v => Number.isFinite(v) && v >= 0 && v <= 100)) return {};
+    return { astraMap:true, shape:Array.from({ length:r.length/2 }, (_,i) => [r[2*i],r[2*i+1]]) };
+  }
   function localFeed() {
     const posts = (opts.account?.acts || []).filter(a => !a.sample && a.start <= Date.now())
       .sort((a,b) => b.start - a.start).slice(0, 40).map(a => ({
-        personal:true, activity:a.id, recorded:a.start, title:a.name, sport:a.sport,
+        personal:true, activity:a.id, recorded:a.start, title:a.name, sport:a.sport, ...localMap(a),
         distance:a.sum?.dist, seconds:a.sum?.moving || a.sum?.secs, ascent:a.sum?.ascent,
       }));
     return { me:null, posts, offline:true };
@@ -1109,7 +1120,12 @@ export function mountSocial(el, opts) {
       ${select("audience", "Who can see this?", choices, d.club || d.scope)}
       <small id="audienceNote">${sharing(d)}</small>
       <div class="picture">${image ? html`<img alt="Photo preview" src="${image}">${simple("removePhoto", "Remove photo")}` : html`<label>${icon("photo", 18)} Add a photo<input type="file" name="picture" accept="image/jpeg,image/png,image/webp,image/avif"></label>`}</div>
-      ${a.shape ? [toggle("plot", "Show trimmed map", "Both ends of the route stay hidden.", d.plot), html`<div id="mapPreview" ${!d.plot && "hidden"}><div class="miniFull">${trace(a.shape)}</div>${hint("A partial route may still reveal familiar roads.", "pin")}</div>`] : hint("No suitable route outline for this activity.", "map")}
+      ${a.shape ? [
+        a.astraMap ? toggle("plot", "Show Astra map", "Include the full virtual path you rode.", d.plot)
+          : toggle("plot", "Show trimmed map", "Both ends of the route stay hidden.", d.plot),
+        html`<div id="mapPreview" ${!d.plot && "hidden"}><div class="miniFull">${trace(a.shape, false, a.astraMap)}</div>
+          ${!a.astraMap && hint("A partial route may still reveal familiar roads.", "pin")}</div>`
+      ] : hint("No suitable route outline for this activity.", "map")}
       ${hint("Shared activities show the date. Your exact start time, heart rate, power and original file stay private. Check your title, caption and photo for location clues.")}</form>`,
       primary("preview", "Preview post", "eye"),
     ];
@@ -1123,7 +1139,7 @@ export function mountSocial(el, opts) {
       "Preview post",
       html`${postCard(p, true)}
       <div class="previewScope"><div>${icon(d.scope === "private" ? "lock" : "social", 19)}<b>${scope(p)}</b>${simple("back", "Edit")}</div>
-        <small>${sharing(p)} ${d.plot ? "Only a trimmed route outline is included." : "The route is hidden."}</small></div>`,
+        <small>${sharing(p)} ${!d.plot ? "The route is hidden." : a.astraMap ? "The full virtual route is included." : "Only a trimmed route outline is included."}</small></div>`,
       primary(
         "post",
         d.id ? "Save changes" : d.scope === "private" ? "Save privately" : "Share post",
@@ -1400,13 +1416,13 @@ export function mountSocial(el, opts) {
               [
                 postCard(p, true),
                 hint(
-                  p.shape
+                  p.astraMap ? "Astra shows the virtual path ridden, without GPS coordinates." : p.shape
                     ? "Only a trimmed outline is available. It contains no GPS coordinates."
                     : "Route hidden.",
                   "map",
                 ),
                 self().id === p.author.id && hint(sharing(p)),
-                p.shape && self().id !== p.author.id && saveButton(p),
+                p.shape && !p.astraMap && self().id !== p.author.id && saveButton(p),
               ],
               [
                 button("more " + id, self().id === p.author.id ? "Manage post" : "Options"),

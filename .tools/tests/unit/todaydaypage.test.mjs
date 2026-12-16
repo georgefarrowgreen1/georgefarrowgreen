@@ -516,6 +516,19 @@ test("cards.js: the Weather card's warning chip opens that place's Warnings (?la
   assert.ok(!cards.cardHTML("weather", { ...m.cards.weather, warning: null }, { links: LINKS, tz: m.tz, now: m.at }).includes("wx-warn"), "no warning, no chip");
 });
 
+test("Today draws short Astra rides locally and ignores malformed outlines", {skip}, () => {
+  const m = FIX("midday");
+  const draw = astraRoute => cards.cardHTML("fitness", {
+    state:"ok",kind:"done",href:LINKS.fitness,done:{start:m.at,sport:"ride",secs:30},astraRoute,
+  }, {links:LINKS,tz:m.tz,now:m.at});
+  const map = draw([0,50,100,50]);
+  assert.match(map,/aria-label="Astra ride map"/);
+  assert.match(map,/points="22,64 298,64"/);
+  for(const bad of [undefined,[],[10,20,10,20],[4,5,6],["<script>",1,2,3],[0,0,0,101],Array(98).fill(12)]){
+    assert.doesNotMatch(draw(bad),/Astra ride map|<script>/);
+  }
+});
+
 test("cards.js safe(): https addresses, http only where Today itself is, and a path of this site's only by its rule", { skip }, () => {
   const ok = ["https://chat.inflite.ai/#open=x", "/weather/#radar", "/fitness/#day=2026-11-05", "/", "/#apps", "/chats/#open=b1c2d3e4-0000-4000-8000-000000000012", "/a:b"];
   for (const h of ok) assert.equal(cards.safe(h), h, h);

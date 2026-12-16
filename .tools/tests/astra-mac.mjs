@@ -308,6 +308,8 @@ try{
   const upload=await p.evaluate(()=>window.observed.upload);
   const meta=cleanAct(JSON.parse(upload.meta));
   assert.equal(meta.type,"fit");assert.equal(meta.indoor,true);
+  assert.equal(meta.sum.astraMap,true);
+  assert(meta.sum.route.length>=4&&meta.sum.route.length<=96);
   assert.equal(gunzipSync(Buffer.from(upload.file,"base64")).subarray(8,12).toString(),".FIT");
   assert.deepEqual(errors,[]);
   console.log("PASS bundled Astra, offline access, simulated BLE, race, recovery, highlights, saved FIT and mock online upload");

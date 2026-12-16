@@ -16,6 +16,7 @@
 // busy(): a save pending (S.dirty, saveT), a file read or upload in flight, or a hold (hold(key, on): Rhythm's setup).
 // F and M (formats.js, map.js) are NET files (C4), never imported statically: F is filled by needF() (fw.lazy), M's
 // able/lost/sweep answer at once and routeMap loads map.js through fw.lazy.
+import { withActivityRoute } from "../activity-overview.js";
 import { U, dur } from "../ui.js";
 export { U, clock, dateShort, dayLetter, dayLong, dayName, dayShort, dist, distNum, dur, hm, pace, pct, plural, speed, stepLen, timeOf, weight } from "../ui.js";
 import { WORKOUTS, PLANS, measure, layOut, DAY, startOfDay, addDays, mondayOf } from "../workouts.js";
@@ -607,8 +608,7 @@ export const XV = 2;
 // (an activity's figures, as activities.js works them out: as the Worker did, where it did, else here; its route's
 // shape from formats.js, so F must be in first: needF())
 export const staying = (a) => ({ xv: XV, ...stayingOf(a) });
-const withRoute = (sum, a) => { const r = F.routeShape(a.s); return r ? { ...sum, route: r } : sum; };
-export const withFigures = (sum, a) => ({ ...withRoute(sum, a), ...staying(a), ...effortFigs(a, a) });
+export const withFigures = (sum, a) => ({ ...withActivityRoute(sum, a, F), ...staying(a), ...effortFigs(a, a) });
 export const figuresOf = (a) => (a.pre ? { ...a.pre, xv: XV, ...effortFigs(a, a) } : withFigures(summarise(a, P()), a));
 export function keptFile(a, sum, parts = 1) {
   if (a.raw.type === "fit" && parts <= 1) return { bytes: a.raw.bytes, name: a.raw.name, type: "fit" };

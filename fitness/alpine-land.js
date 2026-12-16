@@ -539,8 +539,80 @@ function sections(road){
   mapBounds.set(road,boxes);
   return boxes;
 }
+// Replay rows identify the actual road and distance at that instant, even
+// after reversing or taking a different branch. Never project a planned lap.
+export function riddenPath(replay){
+  const paths=[];
+  let path,last,total=0,longest=0,main;
+  for(const row of replay||[]){
+    if(!Array.isArray(row))continue;
+    const [time,edge,s,dir,,metres]=row;
+    if(!Number.isInteger(edge)||!roads[edge]||!Number.isFinite(s)||!Number.isFinite(time))continue;
+    const {x,z}=at({edge,s,dir});
+    if(!Number.isFinite(x)||!Number.isFinite(z))continue;
+    const gap=last?hypot(x-last.x,z-last.z):0;
+    if(last&&gap<.01)continue;
+    // Break the stroke after a relocation (e.g. joining another rider).
+    const travelled=last?metres-last.metres:0;
+    if(!last||gap>(Number.isFinite(travelled)?max(0,travelled)*1.2:45*(time-last.time))+8){
+      paths.push(path=[]);total=0;
+    }else total+=gap;
+    last={x,z,time,metres};path.push({x,z});
+    if(total>longest){longest=total;main=path;}
+  }
+  if(!main)return null;
+  // Activity thumbnails have a single stroke of at most 48 points. Keep
+  // the longest continuous section, with the most significant bends first.
+  const keep=[0,main.length-1];
+  while(keep.length<48){
+    let best=.0001,split,insert;
+    for(let j=1;j<keep.length;j++){
+      const a=main[keep[j-1]],b=main[keep[j]],dx=b.x-a.x,dz=b.z-a.z;
+      for(let k=keep[j-1]+1;k<keep[j];k++){
+        const x=main[k].x-a.x,z=main[k].z-a.z;
+        const t=clamp((x*dx+z*dz)/(dx*dx+dz*dz||1));
+        const d=(x-t*dx)**2+(z-t*dz)**2;
+        if(d>best){best=d;split=k;insert=j;}
+      }
+    }
+    if(split==null)break;
+    keep.splice(insert,0,split);
+  }
+  function bounds(lines){
+    let west=Infinity,east=-Infinity,north=Infinity,south=-Infinity;
+    for(const line of lines)for(const {x,z} of line){
+      west=min(west,x);east=max(east,x);north=min(north,z);south=max(south,z);
+    }
+    return {width:east-west,height:south-north,x:(east+west)/2,z:(north+south)/2};
+  }
+  const lines=paths.filter(line=>line.length>1);
+  const {width,height,x,z}=bounds([main]),scale=88/max(width,height);
+  const route=keep.flatMap(i=>[Math.round(50+(main[i].x-x)*scale),Math.round(50+(main[i].z-z)*scale)]);
+  return {paths:lines,...bounds(lines),route};
+}
+
+function traceRide(c,xy,paths,w,h){
+  c.fillStyle="#0922334d";c.fillRect(0,0,w,h);
+  const pen=new Path2D();
+  for(const path of paths){
+    pen.moveTo(...xy(path[0]));
+    for(const q of path)pen.lineTo(...xy(q));
+  }
+  c.strokeStyle="#073042";c.lineWidth=16;c.stroke(pen);
+  c.strokeStyle="#61ffdb";c.lineWidth=9;c.stroke(pen);
+  const start=xy(paths[0][0]),end=xy(paths.at(-1).at(-1));
+  const dot=([x,y],colour,r)=>{
+    c.beginPath();c.arc(x,y,r,0,TAU);c.fillStyle=colour;c.fill();
+    c.lineWidth=4;c.strokeStyle="#112e43";c.stroke();
+  };
+  dot(start,"#6effdd",16);
+  dot(end,"white",14);
+  c.fillStyle="#102b3f";
+  for(const d of [-8,0])c.fillRect(end[0]+d,end[1]+d,8,8);
+}
+
 export function drawMap(canvas,st,others,mode="mini",view={}) {
-  const mini=mode==="mini",preview=mode==="preview",full=!mini&&!preview;
+  const trail=view.trail,mini=mode==="mini",preview=mode==="preview",full=!mini&&!preview&&!trail;
   const p=at(st),level=view.level||0;
   if(full){
     const dpi=min(2,1400/max(canvas.clientWidth,canvas.clientHeight));
@@ -550,9 +622,10 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
   const c=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
   // The high passes extend into the outermost ridge.
   const bounds=st.edge===IMPORTED?grid(roads[IMPORTED]):null;
-  const scale=mini?w/550:bounds?min(w/max(250,bounds.w+80),h/max(250,bounds.h+80))*(view.theatre?.64:.88)*2**level:preview?min(w,h)/50500:min(w/50500,h/43000)*2**level;
+  const scale=trail?min((w-112)/max(.01,trail.width),(h-96)/max(.01,trail.height),70):
+    mini?w/550:bounds?min(w/max(250,bounds.w+80),h/max(250,bounds.h+80))*(view.theatre?.64:.88)*2**level:preview?min(w,h)/50500:min(w/50500,h/43000)*2**level;
   const heading=Math.atan2(p.fx,-p.fz),rotation=mini?-heading:0;
-  const x=mini?p.x+p.fx*62:view.x??(level?p.x:bounds?.x||0),z=mini?p.z+p.fz*62:view.z??(level?p.z:bounds?.z||0);
+  const x=mini?p.x+p.fx*62:trail?.x??view.x??(level?p.x:bounds?.x||0),z=mini?p.z+p.fz*62:trail?.z??view.z??(level?p.z:bounds?.z||0);
   if(bounds){view.originX=bounds.x;view.originZ=bounds.z;}
   const s=scale*sin(rotation),u=scale*Math.cos(rotation);
   const xy=q=>[w/2+(q.x-x)*u-(q.z-z)*s,h/2+(q.z-z)*u+(q.x-x)*s];
@@ -564,7 +637,7 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
   const next=fork(st),paths=[new Path2D(),new Path2D()];
   const radius=hypot(w,h)/scale*.55+60;
   for(const r of bounds?[roads[IMPORTED]]:publicRoads){
-    const picked=bounds?true:mini?r.id===st.edge||r.id===next.i+next.choice*8:
+    const picked=trail?false:bounds?true:mini?r.id===st.edge||r.id===next.i+next.choice*8:
       (st.name==="free"?r.id===st.edge||r.id===next.i+next.choice*8:branch(circuits[st.name],r.id%8)===floor(r.id/8));
     const path=paths[Number(picked)],stride=scale<.05?6:scale<.2?3:1;
     let pen=false;
@@ -581,10 +654,11 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
   }
   c.lineCap="round";c.lineJoin="round";
   for(const k of [0,1]){
-    const width=mini?10:preview?1.7:clamp(4+level*1.6,4,14);
+    const width=trail?6:mini?10:preview?1.7:clamp(4+level*1.6,4,14);
     c.strokeStyle=k?"#91401c":"#354331cf";c.lineWidth=width+(preview?1.6:3);c.stroke(paths[k]);
     c.strokeStyle=k?"#ff902e":"#fff8e8";c.lineWidth=width;c.stroke(paths[k]);
   }
+  if(trail)return traceRide(c,xy,trail.paths,w,h);
   if(full&&bounds){
     for(const p of [roads[IMPORTED].points[0],roads[IMPORTED].points.at(-1)]){
       c.beginPath();c.arc(...xy(p),9,0,TAU);c.fillStyle="#172135";c.fill();c.strokeStyle="white";c.lineWidth=3;c.stroke();

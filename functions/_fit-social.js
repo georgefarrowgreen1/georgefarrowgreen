@@ -113,14 +113,20 @@ const ACCESS =
   JOIN clubs c ON c.id=e.club JOIN people v ON v.user_id=e.owner
 ) `;
 const person = (row) => ({ id: row.person, name: row.name, handle: row.handle });
-function stats(r) {
+function stats(r, personal = false) {
   const s = JSON.parse(r.sum || "{}");
   const num = (v) => (Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
-  const trace = !r.indoor && cleanRoute(s.route);
-  // Normalised activity thumbnail, never a GPS track. Remove both ends
-  // and any intermediate samples near either endpoint (out-and-back rides).
+  // Only built-in Astra courses can opt in to a shared outline. Personal
+  // imports stay on the owner's timeline, even if the post supplies plot.
+  const astra = r.indoor && r.sport === "ride" && ["InFlite · Astra", "Astra for Mac"].includes(r.device) &&
+    (personal || s.astraMap === true);
+  const trace = (!r.indoor || astra) && cleanRoute(s.route);
+  // Only normalised outlines leave here. Outdoor activities exclude both
+  // ends and any intermediate samples near either endpoint.
   const points = [];
-  if (trace && trace.length >= 16) {
+  if (astra && trace) {
+    for (let i = 0; i < trace.length; i += 2) points.push([trace[i], trace[i + 1]]);
+  } else if (trace && trace.length >= 16) {
     const far = (i) =>
       Math.hypot(trace[i] - trace[0], trace[i + 1] - trace[1]) >= 12 &&
       Math.hypot(trace[i] - trace.at(-2), trace[i + 1] - trace.at(-1)) >= 12;
@@ -132,12 +138,16 @@ function stats(r) {
     distance: num(s.dist),
     seconds: num(s.moving) || num(s.secs),
     ascent: num(s.ascent),
-    shape: points.length >= 3 ? points : null,
+    ...(astra && trace ? { astraMap: true } : {}),
+    shape: points.length >= (astra ? 2 : 3) ? points : null,
   };
 }
 function present(r) {
   const data = stats(r);
-  if (!r.plot) data.shape = null;
+  if (!r.plot) {
+    data.shape = null;
+    delete data.astraMap;
+  }
   return {
     id: r.id,
     author: person(r),
@@ -156,7 +166,7 @@ function present(r) {
     ...(r.mine ? { activity: r.activity } : {}),
   };
 }
-const POST_COLUMNS = `p.*,p.owner=?1 AS mine,a.sum,a.sport,a.indoor,
+const POST_COLUMNS = `p.*,p.owner=?1 AS mine,a.sum,a.sport,a.indoor,a.device,
   EXISTS(SELECT 1 FROM fs_photos x WHERE x.post=p.id) AS photo,
   (SELECT COUNT(*) FROM fs_marks m JOIN people v ON v.user_id=m.member WHERE m.post=p.id AND m.kind='heart') AS likes,
   (SELECT COUNT(*) FROM fs_messages m JOIN people v ON v.user_id=m.author WHERE m.post=p.id) AS comments,
@@ -239,7 +249,7 @@ function timelineData({ results }, limit = PAGE_SIZE) {
   const posts = results.slice(0, limit).map((r) => {
     if (!r.id) return {
       id: r.slot, slot: r.slot, personal: true, activity: r.recording, title: r.original,
-      recorded: r.recorded, scope: "private", ...stats(r),
+      recorded: r.recorded, scope: "private", ...stats(r, true),
     };
     const date = new Date(r.recorded).toISOString().slice(0, 10);
     return { ...present(r), slot: r.slot, date, ...(r.mine ? { recorded: r.recorded } : {}) };
@@ -271,7 +281,7 @@ async function snapshot(D, me, self, now, { source, sport, home, watch, revision
     D.prepare(ACCESS + SELECT_EVENTS + "WHERE e.end>?2 ORDER BY joined DESC,e.start LIMIT 80").bind(me, now),
     home === true ? timeline(D, me, now, { source, sport }, true, limit) : postPage(D, me, { source, sport }),
     D.prepare(
-      `SELECT a.id,a.name,a.sport,a.indoor,a.start,a.sum,p.id AS post FROM fx_acts a
+      `SELECT a.id,a.name,a.sport,a.indoor,a.device,a.start,a.sum,p.id AS post FROM fx_acts a
       LEFT JOIN fs_posts p ON p.activity=a.id AND p.owner=a.user_id
       WHERE a.user_id=? AND a.sport IN ('ride','run') AND a.start<=? ORDER BY a.start DESC LIMIT 80`,
     ).bind(me, now),
@@ -372,7 +382,7 @@ async function publish(D, me, b, now) {
   if (!["private", "friends", "club"].includes(b.scope)) fail(400, "Choose an audience.");
   const club = b.scope === "club" ? key(b.club) : null;
   const a = await D.prepare(
-    "SELECT id,sum,sport,indoor FROM fx_acts WHERE user_id=? AND id=? AND sport IN ('ride','run') AND start<=?",
+    "SELECT id,sum,sport,indoor,device FROM fx_acts WHERE user_id=? AND id=? AND sport IN ('ride','run') AND start<=?",
   )
     .bind(me, text(b.activity, 40, "your activity"), now)
     .first();
@@ -685,7 +695,8 @@ async function write(D, me, b, now) {
       await actor(`DELETE FROM fs_marks WHERE member=?1 AND ${field}=?2 AND kind=?3`, op).run();
     } else {
       if (event && op === "heart") fail(400, "Choose an activity.");
-      const guard = op !== "save" ? "" : event ? " AND shape IS NOT NULL" : " AND plot=1";
+      const guard = op !== "save" ? "" : event ? " AND shape IS NOT NULL" :
+        " AND plot=1 AND EXISTS(SELECT 1 FROM fx_acts a WHERE a.id=posts.activity AND a.user_id=posts.owner AND a.indoor=0)";
       changed(
         await actor(
           ACCESS +
@@ -790,7 +801,7 @@ export async function social(env, user, b) {
     case "source": {
       const id = text(b.activity, 40, "your activity");
       const a = await D.prepare(
-        "SELECT id,name,sum,start,sport,indoor FROM fx_acts WHERE user_id=? AND id=? AND sport IN ('ride','run') AND start<=?",
+        "SELECT id,name,sum,start,sport,indoor,device FROM fx_acts WHERE user_id=? AND id=? AND sport IN ('ride','run') AND start<=?",
       )
         .bind(me, id, now)
         .first();
@@ -817,7 +828,7 @@ export async function social(env, user, b) {
       const [posts, events] = await D.batch([
         select(
           SELECT_POSTS +
-            "JOIN fs_marks s ON s.member=?1 AND s.kind='save' AND s.post=p.id WHERE p.plot=1 ORDER BY s.made DESC LIMIT 100",
+            "JOIN fs_marks s ON s.member=?1 AND s.kind='save' AND s.post=p.id WHERE p.plot=1 AND a.indoor=0 ORDER BY s.made DESC LIMIT 100",
         ),
         select(
           SELECT_EVENTS +

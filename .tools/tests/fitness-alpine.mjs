@@ -388,6 +388,14 @@ async function studio(){
   await click("Finish");
   assert.equal(await dialog.locator(".as-speed span").innerText(),peak);
   assert.doesNotMatch(await body.innerText(),/Avg power|Avg heart rate|—/);
+  const path=dialog.getByRole("img",{name:/Route ridden in Astra/});
+  await path.waitFor();
+  assert(await path.evaluate(canvas=>{
+    const data=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+    let painted=0;
+    for(let i=0;i<data.length;i+=4)if(data[i]===97&&data[i+1]===255&&data[i+2]===219)painted++;
+    return painted>120;
+  }),"The short ride needs a visible trail");
   const name=dialog.getByLabel("Ride name");
   await name.fill("Bay spin");
   for(const [width,height] of [[320,568],[390,844],[844,390],[1280,780]]){
@@ -405,6 +413,8 @@ async function studio(){
   await dialog.waitFor({state:"hidden"});
   assert.equal(state.uploads.length,1);
   assert.equal(state.uploads[0].name,"Bay spin");
+  assert.equal(state.uploads[0].sum.astraMap,true);
+  assert(state.uploads[0].sum.route.length>=4&&state.uploads[0].sum.route.length<=96);
   assert.deepEqual(errors,[]);
   console.log("PASS Astra studio, standby, sensor-free review, discard recovery and responsive controls");
 }

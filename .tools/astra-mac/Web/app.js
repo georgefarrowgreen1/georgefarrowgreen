@@ -91,6 +91,10 @@ window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors
       download:a=>writeFile(a.raw.name,fitFromActivity(a,summary(a))),
       save:async a=>{
         const sum=summary(a),file=a.raw.name,bytes=fitFromActivity(a,sum);
+        if(a.astraRoute){
+          sum.route=a.astraRoute;
+          if(a.astraMap===true)sum.astraMap=true;
+        }
         const meta={id:"i"+a.start,start:a.start,sport:"ride",indoor:true,name:a.name,device:"Astra for Mac",file,type:"fit",sum};
         if(offline)await writeFile(file,bytes);
         if(!offline||autoSync)meta.pending=await sync(owner,{meta:{...meta},body:await encode(bytes)});

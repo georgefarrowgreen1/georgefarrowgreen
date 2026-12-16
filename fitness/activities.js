@@ -2,7 +2,7 @@ import { analysisToggle } from "./performance-view.js";
 // Fitness's Activities: every ride, run and swim, each with its route, figures, charts, zones, efforts and best
 // efforts; their figures filled in, in the background. Drawn by app.js render.
 
-import { journalCard, journalSummary, activityOverview, emptyActivityResults } from "./activity-overview.js";
+import { withActivityRoute, astraActivity, astraActivityMap, journalCard, journalSummary, activityOverview, emptyActivityResults } from "./activity-overview.js";
 import { A, C, F, HR_ZONES, M, P, S, Sheet, TODAY, U, ZONES, actsOn, addDays, bigMapView, card, chooseFiles, clock, closeSheet, dateShort, dayLong, dayShort, dist, distNum, drawSheet, dropFile, dur, fileKey, fitnessSeries, formSaid, full, garminView, h, head, height, held, hm, icon, lightNow, load, mapCredit, mondayOf, openSheet, pace, pct, perSecond, plannedOn, plural, pushSheet, redraw, rh, routeOf, row, saveFile, section, setActs, sheetBack, sheetEl, sheetW, signed, signedOutHere, speed, sportTile, startOfDay, stat, store, sumOf, summarise, svgOf, timeOf, toast, wait, wkById, zoneOf } from "./app.js";
 import { effortFigs, effortsCard, effortsOf, effortsSeen } from "./today.js";
 import { openWorkoutReviewMove, paceOfSpeed } from "./plan.js";
@@ -225,7 +225,6 @@ function uploadFilesView() {
 }
 // An activity's row: its route's shape (or, indoors, its sport), its name with its distance, its day and the session
 // it was from your plan (else the device it came from), and how long and how hard
-const withRoute = (sum, a) => { const r = F.routeShape(a.s); return r ? { ...sum, route: r } : sum; };
 function routeTile(r, sport) {
   const p = []; for (let i = 0; i + 1 < r.length; i += 2) p.push(`${i ? "L" : "M"}${Number(r[i]) || 0} ${Number(r[i + 1]) || 0}`);
   return h("span.tile.route.s-" + sport, {}, svgOf(`<svg viewBox="0 0 100 100" aria-hidden="true"><path d="${p.join("")}"/></svg>`));
@@ -244,7 +243,7 @@ function actRow(a) {
 // A ride's staying power (load.js stayingOf), marked with the version it was worked out to
 const XV = 2;
 const staying = (a) => ({ xv: XV, ...stayingOf(a) });
-const withFigures = (sum, a) => ({ ...withRoute(sum, a), ...staying(a), ...effortFigs(a, a) });
+const withFigures = (sum, a) => ({ ...withActivityRoute(sum, a, F), ...staying(a), ...effortFigs(a, a) });
 // (an activity's figures: as the worker worked them out (app.js readOff), where it did, else here)
 const figuresOf = (a) => (a.pre ? { ...a.pre, xv: XV, ...effortFigs(a, a) } : withFigures(summarise(a, P()), a));
 // The ones kept before rows had these: each read from its file as the app opens, a few at a time, and its route's shape
@@ -281,7 +280,9 @@ function rideCard(a, x, s) {
   const sum = sumOf(a) || s, e = effortsSeen.get(a.id), held = e ? e.held : sum.held, n = e ? e.n : sum.efforts;
   const stats = [s.dist > 100 && ["Distance", dist(s.dist)], ["Time", dur(s.moving || s.secs)], s.ascent > 20 && ["Climbing", height(s.ascent).join(" ")],
     s.avgPwr && ["Power", `${s.np || s.avgPwr} W`], s.tss != null && ["Stress", String(s.tss)], s.avgHr && ["Heart rate", `${s.avgHr} bpm`], s.avgSpd && !s.avgPwr && ["Speed", speed(s.avgSpd).join(" ")]].filter(Boolean);
-  return { name: a.name, when: `${dayLong(a.start)} · ${timeOf(a.start)}`, sport: a.sport, coords: x.s.lat ? routeOf(x.s).coords : null, route: sum.route || F.routeShape(x.s), zones: s.zones || null, stats,
+  return { name: a.name, when: `${dayLong(a.start)} · ${timeOf(a.start)}`, sport: a.sport,
+    coords: !astraActivity(a) && x.s.lat ? routeOf(x.s).coords : null,
+    route: astraActivity(a) ? (sum.astraMap === true ? sum.route : null) : sum.route || F.routeShape(x.s), zones: s.zones || null, stats,
     chip: n > 0 ? (held >= n ? `Every effort held · ${n} of ${n}` : `${held} of ${n} efforts held`) : null, chipOk: n > 0 && held >= n };
 }
 function actView(a) {
@@ -301,7 +302,10 @@ function actView(a) {
   const replay=analysisToggle(a,x,S.own,load,P().ftp,U.metric!==false);
   if(replay)body.push(replay);
   let mapAt = null;
-  if (x.s.lat) {
+  if (astraActivity(a)) {
+    const map = astraActivityMap(sumOf(a)?.route);
+    if (map) body.push(map);
+  } else if (x.s.lat) {
     const roll = ps.pwr ? rollAvg(ps.pwr, 30) : null;
     const zoneAt = roll ? (i) => zoneOf((roll[Math.min(roll.length - 1, Math.round(x.s.t[i]))] || 0) / P().ftp).c : null;
     const r = C.route(x.s, zoneAt, SW + 36, U.metric), box = h("div.map", {}, r.el);

@@ -12,7 +12,7 @@ import {garageData,fittingRoom,locker} from "./astra-garage.js";
 import {visibleStyle} from "./astra-identity.js";
 import {twinForms,twinSetup,spawnTwin,stepTwin,tyreSetup,twinGap} from "./astra-twin.js";
 import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls} from "./astra-racing.js";
-import {drawMap,cafes,cafeAt} from "./alpine-land.js";
+import {drawMap,cafes,cafeAt,riddenPath} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
 import {publicRoads,dashboardProfile,packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
@@ -926,6 +926,20 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     replay=ride.replay||[];
     if(replay.length&&state.seconds>replay.at(-1)[0])sample(true);
     const peak=replay.reduce((a,p)=>!a||p[4]>a[4]?p:a,null);
+    const trail=riddenPath(replay);
+    // The full trace stays in the local replay. Saved activities need only
+    // a small, unitless thumbnail. Private courses never get the social flag.
+    ride.astraRoute=trail?.route;
+    ride.astraMap=!!trail&&(!track||summits.some(s=>s.key===track.key&&s.code===track.code));
+    let routeMap;
+    if(trail){
+      const canvas=h("canvas",{width:960,height:424,role:"img","aria-label":"Route ridden in Astra · "+roadName()+" · "+far(ride.distance)});
+      if(canvas.getContext("2d")){
+        drawMap(canvas,state,[],"review",{trail});
+        routeMap=h("figure.as-ridden",{},canvas,
+          h("figcaption",{},h("b",{},icon("explore",16),"Route ridden"),h("span",{},"Start"),h("span",{},"Finish")));
+      }
+    }
     const card=()=>{
       const picture=h("canvas",{width:1200,height:700});
       const c=picture.getContext("2d");
@@ -934,6 +948,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const shade=c.createLinearGradient(0,0,800,0);
       shade.addColorStop(0,"#051728e6");shade.addColorStop(1,"#05172800");
       c.fillStyle=shade;c.fillRect(0,0,800,480);
+      if(routeMap&&ride.astraMap){
+        c.save();
+        c.beginPath();c.roundRect(748,45,408,180,26);c.clip();
+        c.drawImage(routeMap.firstChild,748,45,408,180);
+        c.restore();
+      }
       c.fillStyle="#95ffd4";c.font="bold 32px system-ui";c.fillText("ASTRA   /   VIRTUAL RIDE",60,86);
       c.fillStyle="white";c.font="bold 100px system-ui";c.fillText(display(ride.distance/scale,2)+" "+unit,60,318);
       c.font="bold 37px system-ui";c.fillText(high(state.ascent)+" ascent  ·  "+duration(Math.floor(state.seconds)),60,393);
@@ -993,7 +1013,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         btn([icon("sparkle",18),"Highlight reel"],()=>watch(replay,0,true))),
       !peak&&h("small",{},"Replay unavailable for this ride."));
     return h("div.as-finish",{},
-      h("section.rr-panel.as-report",{},banner(location(),roadName()),stats,averages,name,
+      h("section.rr-panel.as-report",{},banner(location(),roadName()),stats,averages,routeMap,name,
         h("small.as-private",{},icon("info",16),offline?"Local FIT file · Virtual distance and elevation":"Private · Virtual distance and elevation")),
       h("div.as-group",{},detail,h("div.as-links.as-export",{},
         peak&&btn([icon("download",18),"Download ride card"],card),download),discard));

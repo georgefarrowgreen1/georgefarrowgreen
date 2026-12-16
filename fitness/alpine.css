@@ -1188,6 +1188,17 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 }
 .rr.as-studio .as-report>.rr-field {margin:14px 0 0}
 .rr.as-studio .as-private {justify-content:center}
+.rr.as-studio .as-ridden {
+  margin:14px 0 0;overflow:hidden;background:var(--as-glass);border-radius:var(--as-radius);
+  border:1px solid var(--as-edge);box-shadow:var(--as-depth);color:var(--rr-text,inherit);
+  backdrop-filter:var(--as-blur);-webkit-backdrop-filter:var(--as-blur);
+}
+.rr.as-studio .as-ridden canvas {display:block;width:100%;height:auto;aspect-ratio:960/424}
+.rr.as-studio .as-ridden figcaption,.rr.as-studio .as-ridden :is(b,span) {display:flex;align-items:center;gap:6px}
+.rr.as-studio .as-ridden figcaption {flex-wrap:wrap;gap:7px 12px;padding:11px var(--pad);font-size:12px}
+.rr.as-studio .as-ridden b {margin-right:auto;font-size:14px}
+.rr.as-studio .as-ridden span::before {content:"";width:10px;height:10px;background:#61ffdb;border:2px solid #112e43;border-radius:50%;box-shadow:0 0 0 1px #ffffff40}
+.rr.as-studio .as-ridden span:last-child::before {background:conic-gradient(#fff 25%,#102b3f 0 50%,#fff 0 75%,#102b3f 0)}
 .rr.as-studio .as-speed {background:linear-gradient(132deg,#0e4257,#102538 87%);border:1px solid #7dc6e537;border-radius:22px}
 .rr.as-studio .as-speed button {padding-inline:8px}
 .rr.as-studio .as-stats dd {font-weight:670;font-variant-numeric:tabular-nums}
