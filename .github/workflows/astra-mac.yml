@@ -25,6 +25,16 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
+      # The macOS 15 runners default to Xcode 16.4. Compiling there without
+      # a newer SDK silently leaves the native glass path out of both slices.
+      - name: Build the macOS 26 appearance while retaining macOS 14 compatibility
+        if: startsWith(matrix.os, 'macos-15')
+        run: |
+          set -euo pipefail
+          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+          xcrun swiftc --version
+          xcrun --sdk macosx --show-sdk-version | grep -E '^26[.]'
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
       - name: Validate native entry points and Metal ride data
         run: node --test .tools/astra-mac/Tests/Launch.test.mjs
       - name: Test signed World updates and rollback

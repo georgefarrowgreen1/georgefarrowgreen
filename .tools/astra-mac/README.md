@@ -4,7 +4,7 @@ This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. Th
 
 ## Build
 
-1. Install Xcode 15.3 or newer and select its command-line tools. The unsigned build uses the macOS SDK and has no updater dependency.
+1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
 4. The output is `dist/Astra-7.0.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
