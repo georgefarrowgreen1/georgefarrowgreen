@@ -13,8 +13,8 @@ jobs:
       actions: read
       contents: write
     env:
-      SOURCE: 8753bbed1e89f1b94f99b850048cb57e75174626
-      BUILD_RUN: '49861119281'
+      SOURCE: 052b402e7a7a175aa8d6aaa535484a74bfd739aa
+      BUILD_RUN: '49868121423'
       TAG: astra-mac-v7.5.0-beta.1
       GH_REPO: ${{ github.repository }}
     steps:
@@ -24,13 +24,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" --jq .head_sha)" = "$SOURCE"
-          test "$(gh api "repos/$GH_REPO/actions/jobs/153645901342" --jq '[.run_id,.conclusion] | join(" ")')" = "$BUILD_RUN success"
+          test "$(gh api "repos/$GH_REPO/actions/jobs/153670757308" --jq '[.run_id,.conclusion] | join(" ")')" = "$BUILD_RUN success"
           test "$(gh release view "$TAG" --json targetCommitish,isDraft --jq 'select(.isDraft) | .targetCommitish')" = "$SOURCE"
           cd "$RUNNER_TEMP"
           gh run download "$BUILD_RUN" -n 'Astra-7.5.0-universal-macos-15'
-          printf '%s  %s\n' '2a15eb48e7c71ee20e1faa3570e1fedb929a9ad79570bb5daf4a0d98e8277496' 'Astra-7.5.0-universal.dmg' > expected
+          printf '%s  %s\n' '4e1236ecb09543c2e63640900cdb07538bc27812c43b279dc2f47c3eefae51ba' 'Astra-7.5.0-universal.dmg' > expected
           cmp expected SHA256SUMS
           sha256sum -c expected
-          test "$(gh api "repos/$GH_REPO/releases/485143748" --jq 'select(.draft) | .assets[] | select(.name=="Astra-7.5.0-universal.dmg")|.digest')" = "sha256:8a15c9d901f8f3374e565339a01fce8df2121849d745f92ec3925a851167e63c"
-          test "$(gh api "repos/$GH_REPO/releases/485143748" --jq 'select(.draft) | .assets[] | select(.name=="SHA256SUMS")|.digest')" = "sha256:6af0c19fa98e006acdf0ae9ed93ab784cfe56e093ccc5d30e05a0a209b450e3a"
+          test "$(gh api "repos/$GH_REPO/releases/485143748" --jq 'select(.draft) | .assets[] | select(.name=="Astra-7.5.0-universal.dmg")|.digest')" = "sha256:2a15eb48e7c71ee20e1faa3570e1fedb929a9ad79570bb5daf4a0d98e8277496"
+          test "$(gh api "repos/$GH_REPO/releases/485143748" --jq 'select(.draft) | .assets[] | select(.name=="SHA256SUMS")|.digest')" = "sha256:f82e98e21fdea2197f4e5653189436a15339cd024005a3a009ccf9e2212e582a"
           gh release upload "$TAG" Astra-7.5.0-universal.dmg SHA256SUMS --clobber
