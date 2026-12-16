@@ -3,6 +3,36 @@ import CoreBluetooth
 
 typealias Reply = (Any?, String?) -> Void
 
+// Local fan adapters watch this one private file and ignore samples older
+// than five seconds. No sensor data, account IDs or network credentials.
+final class FanOutput {
+  private let root: URL
+  private var folder: URL { root.appendingPathComponent("Accessories") }
+  private var file: URL { folder.appendingPathComponent("fan.json") }
+  private var active = false
+  init(root: URL = URL.applicationSupportDirectory.appendingPathComponent("Astra")) {
+    self.root = root
+  }
+  private func linked(_ url: URL) -> Bool {
+    (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+  }
+  func stop() {
+    guard active else { return }
+    active = false
+    if !linked(root), !linked(folder), !linked(file) { try? FileManager.default.removeItem(at: file) }
+  }
+  func publish(_ demand: Int) throws {
+    if demand == 0 { stop(); return }
+    guard (20...100).contains(demand), demand % 5 == 0, !linked(root), !linked(folder), !linked(file)
+    else { throw CocoaError(.fileWriteNoPermission) }
+    try FileManager.default.createDirectory(
+      at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let bytes = try JSONSerialization.data(withJSONObject: ["percent": demand])
+    try bytes.write(to: file, options: .atomic)
+    active = true
+  }
+}
+
 // The app exposes only the standard cycling services used by the recorder.
 // Control-point indications go back to the same FTMS queue as on the web.
 final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
@@ -27,13 +57,18 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private var details: [UUID: [String: Any]] = [:]
   private var lastRead: [UUID: Date] = [:]
   private var lastBattery: [UUID: Date] = [:]
-  private func validWrite(_ bytes: [Int], _ uuid: Int, _ service: Int) -> Bool {
+  static func validWrite(_ bytes: [Int], _ uuid: Int, _ service: Int) -> Bool {
     guard let opcode = bytes.first, bytes.allSatisfy({ (0...255).contains($0) }) else { return false }
     if uuid == 0x2A66 && service == 0x1818 { return bytes == [12] }
     guard uuid == 0x2AD9 && service == 0x1826 else { return false }
     let sizes = [0: 1, 1: 1, 2: 3, 3: 3, 4: 3, 5: 3, 6: 2, 7: 1, 8: 2,
                  17: 7, 18: 3, 19: 2, 20: 3]
     guard sizes[opcode] == bytes.count else { return false }
+    if opcode == 17 {
+      let grade = Int16(bitPattern: UInt16(bytes[3] | (bytes[4] << 8)))
+      return bytes[1] == 0 && bytes[2] == 0 && (-800...1000).contains(grade)
+        && (45...110).contains(bytes[5]) && bytes[6] == 34
+    }
     return ![8,19].contains(opcode) || [1,2].contains(bytes[1])
   }
   private func number(_ n: Int) -> CBUUID { CBUUID(string: String(format: "%04X", n)) }
@@ -182,7 +217,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     case "read": p.readValue(for: c)
     case "notify", "unsubscribe": p.setNotifyValue(op == "notify", for: c)
     case "write":
-      guard let bytes = q["bytes"] as? [Int], validWrite(bytes, u, code)
+      guard let bytes = q["bytes"] as? [Int], Self.validWrite(bytes, u, code)
       else {
         pending.removeValue(forKey: k)?(nil, "Invalid trainer command.")
         return

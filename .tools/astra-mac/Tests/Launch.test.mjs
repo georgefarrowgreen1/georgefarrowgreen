@@ -100,3 +100,16 @@ test("Metal keeps six lane styles fixed to the road and leaves junctions and rou
   installCourse({line:[[1,0,0],[10,0,180],[10,10,360]],surface:"Gravel",name:"Private trail"});
   try{assert(feed(IMPORTED,300).every(code=>code===0));}finally{installCourse(null);}
 });
+
+test("Metal mirrors the local chase settings and road film without profile data",()=>{
+  const ride={...spawn("free"),speed:11,conditions:{wet:0,damp:.6},
+    chase:{distance:1.6,height:.62},weight:85,style:{number:482}};
+  const p=metalPacket(ride,[],"day",0,false);
+  assert.deepEqual(p.view,[1.6,.62,.5]);
+  assert.equal(p.wet,.6);
+  assert.equal(p.weight,undefined);
+  assert.equal(p.style,undefined);
+  assert.equal(metalPacket(ride,[],"day",0,true).view[2],0);
+  ride.chase.comfort=true;
+  assert.equal(metalPacket(ride,[],"day",0,false).view[2],0);
+});

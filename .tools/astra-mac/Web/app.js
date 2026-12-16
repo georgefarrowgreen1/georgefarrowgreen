@@ -14,7 +14,7 @@ const encode=bytes=>new Promise((resolve,reject)=>{
   reader.onerror=reject;reader.readAsDataURL(new Blob([bytes]));
 });
 const plain=window.fetch.bind(window);
-let account,active=false,recorder,copy;
+let account,active=false,recorder,copy,fanBridge=false;
 installMetal(native,()=>active);
 const bluetooth=attachBluetooth(params=>native("bluetooth",{params}));
 const storage={
@@ -81,6 +81,7 @@ window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors
     const handle=await openRecorder({
       owner,current:()=>account?.id===owner,metric:data?.prefs?.units!=="imperial",profile,ftp:profile.ftp,storage,
       loadWorld:async()=>world,astra:true,mac:true,offline,bluetooth,companion,connected:sensors,mine:data?.workouts||[],summary,toast,
+      fan:fanBridge?percent=>native("fan",{owner,percent}):null,
       history:account.history,activities:(account.acts||[]).filter(a=>!a.indoor&&a.sport==="ride"),
       loadActivity:async a=>{
         const result=await readAny(a.file,await fileOf(a.id,owner));
@@ -122,5 +123,6 @@ window.astraTelemetry=values=>native("telemetry",{values}).catch(()=>{});
 window.astraDisplayChanged=descriptor=>{window.astraCurrentDisplay=descriptor;};
 window.astraScreens=()=>native("screens");
 native("ready").then(me=>{
+  fanBridge=me.fanBridge===true;
   if(me.display)window.astraDisplayChanged(me.display);
 }).catch(e=>toast(e.message));

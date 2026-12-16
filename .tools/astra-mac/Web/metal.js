@@ -82,7 +82,10 @@ export function metalPacket(st,riders,lighting,now,reduced){
     .filter(({d,r})=>d!=null&&d>=-1.4&&d<=110&&(r.opacity??1)>.35)
     .sort((a,b)=>a.d-b.d).slice(0,11).map(({r})=>pose(r));
   const light=(lighting==="cycle"?dayCycle():presets[lighting])||presets.day;
-  return {road,paint,actors:[pose(st),...group],wet:st.conditions?.wet||0,
+  // Display adjustments are numeric and local. Never forward the profile,
+  // power history or identifiers to the Metal renderer.
+  const view=[st.chase?.distance||0,st.chase?.height||0,reduced||st.chase?.comfort?0:Math.min(1,(st.speed||0)/22)];
+  return {road,paint,view,actors:[pose(st),...group],wet:st.conditions?.damp??st.conditions?.wet??0,
     light:[...light.horizon,...light.beam],metres:(st.metres||0)%4096,
     snow:!!st.conditions?.snow||st.season==="winter",gravel:roadSurface(st)==="Gravel"};
 }

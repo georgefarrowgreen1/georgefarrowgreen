@@ -48,6 +48,7 @@ struct ChasePacket {
   let paint: [LaneSpan]
   let road: [Float], actors: [[Float]], light: [Float]
   let metres: Float, wet: Float, snow: Bool, gravel: Bool
+  let view: [Float]
   init?(_ packet: [String: Any]) {
     func values(_ raw: Any?, _ count: Int, _ limit: Float) -> [Float]? {
       guard let words = raw as? [NSNumber], words.count == count else { return nil }
@@ -60,6 +61,11 @@ struct ChasePacket {
       let rain = (packet["wet"] as? NSNumber)?.floatValue, (0...1).contains(rain),
       let rows = packet["actors"] as? [Any], (1...12).contains(rows.count)
     else { return nil }
+    if let raw = packet["view"] {
+      guard let controls = values(raw,3,2), (-0.4...2).contains(controls[0]),
+            (-0.21...0.8).contains(controls[1]), (0...1).contains(controls[2]) else { return nil }
+      view = controls
+    } else { view = [0,0,0] }
     var people: [[Float]] = []
     for row in rows {
       guard let point = values(row, 13, 150) else { return nil }
@@ -141,6 +147,7 @@ private final class CyclistRig {
   private static let skin = [0xcd8352,0x6e3a22,0xdb9e78,0xa25836,0x4d281c,0xba7943]
   let root = SCNNode()
   private let body = SCNNode()
+  private let ring = SCNNode()
   private let carbon = material(0x101421), alloy = material(0x697684), white = material(0xf5fafa)
   private let jersey = material(0xff410f), frame = material(0xff410f), complexion = material(0xcd8352)
   private var palette: [Int] = []
@@ -151,7 +158,13 @@ private final class CyclistRig {
   }
   private var sides: [Side] = []
 
-  init() {
+  init(detailed: Bool) {
+    // A smooth clear coat on lacquer and a narrower highlight on metal.
+    for paint in [alloy,frame,carbon] {
+      paint.lightingModel = .blinn
+      paint.specular.contents = NSColor(white:paint === alloy ? 0.62 : 0.24,alpha:1)
+      paint.shininess = paint === alloy ? 0.81 : 0.48
+    }
     let front = V3(0,0.342,-0.52), back = V3(0,0.342,0.49)
     let seat = V3(0,0.91,0.115), bracket = V3(0,0.285,0), stem = V3(0,0.785,-0.385)
     for hub in [front,back] {
@@ -162,8 +175,16 @@ private final class CyclistRig {
       wheel.simdPosition = hub
       root.addChildNode(wheel)
       part(wheel,rim,carbon).simdOrientation = simd_quatf(angle:.pi/2,axis:along)
-      for i in 0..<7 {
-        let ray = simd_quatf(angle:Float(i) * .pi / 7,axis:across).act(up)*0.315
+      let pairs = detailed ? 11 : 6
+      if detailed {
+        let rotor = SCNTorus(ringRadius:0.071,pipeRadius:0.006)
+        rotor.ringSegmentCount = 20
+        part(wheel,rotor,alloy,V3(-0.042,0,0)).simdOrientation = simd_quatf(angle:.pi/2,axis:across)
+        tube(wheel,carbon,0.015,V3(-0.054,0,0),V3(0.054,0,0))
+        _ = roundPart(wheel,white,V3(0,0.306,0),V3(0.016,0.011,0.031))
+      }
+      for i in 0..<pairs {
+        let ray = simd_quatf(angle:Float(i) * .pi / Float(pairs),axis:across).act(up)*0.315
         tube(wheel,alloy,0.002,-ray,ray)
       }
       wheels.append(wheel)
@@ -178,6 +199,34 @@ private final class CyclistRig {
     tube(root,carbon,0.019,V3(-0.22,0.84,-0.48),V3(0.22,0.84,-0.48))
     _ = roundPart(root,carbon,seat,V3(0.091,0.03,0.135))
     _ = roundPart(root,material(0xf74330),V3(0,0.84,0.147),V3(0.021,0.031,0.012))
+    // Keep the extra hardware on the nearest three bikes. Chainring
+    // rotation follows crank phase independently of the coasting cassette.
+    if detailed {
+      let plate = SCNTorus(ringRadius:0.096,pipeRadius:0.009)
+      plate.ringSegmentCount = 30
+      ring.simdPosition = bracket+V3(0.076,0,0)
+      root.addChildNode(ring)
+      part(ring,plate,alloy).simdOrientation = simd_quatf(angle:.pi/2,axis:across)
+      for i in 0..<5 {
+        let ray = simd_quatf(angle:Float(i) * 2 * .pi/5,axis:across).act(up)
+        tube(ring,carbon,0.008,.zero,ray*0.096)
+      }
+      let cassette = back+V3(0.065,0,0)
+      let pulley = cassette+V3(0,-0.129,0.017)
+      tube(root,alloy,0.048,cassette-V3(0.018,0,0),cassette+V3(0.009,0,0))
+      tube(root,carbon,0.011,cassette,pulley)
+      tube(root,alloy,0.004,cassette+up*0.047,ring.simdPosition+up*0.096)
+      tube(root,alloy,0.004,pulley,ring.simdPosition-up*0.096)
+      tube(root,white,0.035,V3(0,0.376,-0.069),V3(0,0.516,-0.185))
+      tube(root,carbon,0.031,V3(0,0.516,-0.185),V3(0,0.533,-0.199))
+      part(root,SCNBox(width:0.068,height:0.017,length:0.092,chamferRadius:0.007),carbon,V3(0,0.86,-0.518))
+      for d:Float in [-1,1] {
+        _ = roundPart(root,carbon,V3(d*0.21,0.84,-0.48),V3(0.038,0.041,0.052))
+        tube(root,carbon,0.008,V3(d*0.21,0.84,-0.527),V3(d*0.21,0.749,-0.558))
+        _ = roundPart(body,jersey,V3(d*0.067,0.201,-0.008),V3(0.061,0.085,0.037))
+      }
+      _ = roundPart(body,carbon,V3(0,0.455,-0.555),V3(0.101,0.036,0.068))
+    }
     root.addChildNode(body)
     _ = roundPart(body,carbon,.zero,V3(0.172,0.124,0.14))
     let chest = roundPart(body,jersey,V3(0,0.177,-0.19),V3(0.195,0.158,0.339))
@@ -215,6 +264,7 @@ private final class CyclistRig {
     }
     for wheel in wheels { wheel.simdOrientation = simd_quatf(angle:-v[6],axis:across) }
     let angle = v[5], stand = v[7], tuck = v[8]
+    ring.simdOrientation = simd_quatf(angle:angle,axis:across)
     let hips = V3(0.035*stand*cos(angle),0.993+0.084*stand,0.115-0.117*stand)
     body.simdPosition = hips
     body.simdOrientation = simd_quatf(angle:-0.29*tuck,axis:across)
@@ -437,7 +487,7 @@ private final class CyclistRig {
     lighting(packet)
     roadMesh(packet)
     while riders.count < packet.actors.count {
-      let rider = CyclistRig()
+      let rider = CyclistRig(detailed:riders.count < 3)
       scene.rootNode.addChildNode(rider.root)
       riders.append(rider)
     }
@@ -447,8 +497,12 @@ private final class CyclistRig {
     }
     let me = packet.actors[0]
     let grade = max(-0.35,min(0.35,me[4]))
-    eye.simdPosition = V3(me[0],2.18-4.1*grade,4.1)
-    eye.simdOrientation = simd_quatf(angle:atan(grade)-0.194,axis:across)
+    let motion = packet.view[2]
+    let distance: Float = 4.65 + packet.view[0] + 0.32*me[7]*motion
+    let height: Float = 2.18 + packet.view[1]
+    eye.camera?.fieldOfView = CGFloat(40 + 5*motion)
+    eye.simdPosition = V3(me[0],height-distance*grade,distance)
+    eye.simdOrientation = simd_quatf(angle:atan(grade)-atan((height-1.17)/distance),axis:across)
   }
 }
 

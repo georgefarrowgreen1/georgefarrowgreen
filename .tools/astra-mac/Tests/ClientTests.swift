@@ -24,6 +24,13 @@ import SwiftUI
       mock["paint"] = bad
       precondition(ChasePacket(mock) == nil)
     }
+    mock["view"] = [-0.4,0.62,0.53]
+    precondition(ChasePacket(mock)?.view.count == 3)
+    for view in [[0.4,0.2],[0,-2,0],[0,0,1.1],[0,0,Double.nan]] {
+      mock["view"] = view
+      precondition(ChasePacket(mock) == nil)
+    }
+    mock["view"] = nil
     mock["paint"] = nil
     var outward:Float = 0,backward:Float = 0
     LaneSpan(1)?.dashes { a,b in outward += b-a }
@@ -52,6 +59,22 @@ import SwiftUI
     precondition(Devices.endsTrainerControl(0x2AD9, [128, 0, 4]))
     precondition(!Devices.endsTrainerControl(0x2AD9, [128, 5]))
     precondition(!Devices.endsTrainerControl(0x2AD9, [128, 5, 1]))
+    precondition(Devices.validWrite([17, 0, 0, 224, 252, 45, 34], 0x2AD9, 0x1826))
+    precondition(Devices.validWrite([17, 0, 0, 232, 3, 110, 34], 0x2AD9, 0x1826))
+    for command in [[17], [17, 1, 0, 0, 0, 45, 34], [17, 0, 0, 0, 0, 111, 34],
+                    [17, 0, 0, 233, 3, 45, 34], [17, 0, 0, 223, 252, 45, 34]] {
+      precondition(!Devices.validWrite(command, 0x2AD9, 0x1826))
+    }
+    let fanRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: fanRoot) }
+    let output = FanOutput(root: fanRoot)
+    let fanState = fanRoot.appendingPathComponent("Accessories/fan.json")
+    try output.publish(65)
+    let demand = try JSONDecoder().decode([String: Int].self, from: Data(contentsOf: fanState))
+    precondition(demand == ["percent": 65])
+    output.stop()
+    precondition(!FileManager.default.fileExists(atPath: fanState.path))
+    do { try output.publish(105); fatalError("Invalid fan output accepted") } catch {}
     let entry = SignInRoute.start()
     precondition(SignInRoute.classify(entry) == .form)
     precondition(entry.fragment?.contains("jar=shared") == true)
