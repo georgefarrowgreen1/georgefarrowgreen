@@ -97,7 +97,7 @@ const viaCloudflare = (env, brand) => brand !== "website" && !!(env.CF_EMAIL_TOK
 export const emailReady = (env, brand) => !!env.RESEND_API_KEY || viaCloudflare(env, brand);
 const senderAddress = (env, brand) => {
   if (viaCloudflare(env, brand)) return `${brandOf(brand).from || brand}@${env.APPS_MAIL_DOMAIN || APPS_MAIL}`;
-  const f = String((brand === "website" ? env.CONTACT_FROM || env.PIGEON_FROM : env.PIGEON_FROM || env.CONTACT_FROM) || "onboarding@resend.dev"), a = (/<([^>]+)>/.exec(f) || [, f.trim()])[1];
+  const f = String((brand === "website" ? env.CONTACT_FROM || env.PIGEON_FROM : env.PIGEON_FROM || env.CONTACT_FROM) || "onboarding@resend.dev"), a = (/<([^>]+)>/.exec(f) || [undefined, f.trim()])[1];
   const domain = a.split("@")[1];
   return !domain || /(^|\.)resend\.dev$/i.test(domain) ? a : `${brandOf(brand).from || brand}@${domain}`;
 };

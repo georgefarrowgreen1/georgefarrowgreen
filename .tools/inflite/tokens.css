@@ -67,7 +67,7 @@ html.ifl-colour-change::view-transition-new(inflite-dock) { animation: none; mix
   :root { --ifl-glass: var(--ifl-surface); --ifl-glass-window: var(--ifl-surface); --ifl-glass-inset: var(--ifl-surface-2); --ifl-glass-strong: var(--ifl-surface); --ifl-glass-control: var(--ifl-surface-2); --ifl-glass-line: color-mix(in srgb, var(--ifl-text) 25%, transparent); --ifl-glass-blur: none; --ifl-glass-window-blur: none; }
 }
 @media (forced-colors: active) {
-  :root, :root[data-glass] { --ifl-glass-window: Canvas; --ifl-glass-inset: Canvas; --ifl-glass-text: CanvasText; --ifl-glass-muted: CanvasText; --ifl-glass-accent: LinkText; --ifl-glass: Canvas; --ifl-glass-window: Canvas; --ifl-glass-inset: Canvas; --ifl-glass-text: CanvasText; --ifl-glass-muted: CanvasText; --ifl-glass-strong: Canvas; --ifl-glass-control: Canvas; --ifl-glass-line: ButtonText; --ifl-glass-highlight: transparent; --ifl-glass-shadow: none; --ifl-glass-blur: none; --ifl-glass-window-blur: none; }
+  :root, :root[data-glass] { --ifl-glass-accent: LinkText; --ifl-glass: Canvas; --ifl-glass-window: Canvas; --ifl-glass-inset: Canvas; --ifl-glass-text: CanvasText; --ifl-glass-muted: CanvasText; --ifl-glass-strong: Canvas; --ifl-glass-control: Canvas; --ifl-glass-line: ButtonText; --ifl-glass-highlight: transparent; --ifl-glass-shadow: none; --ifl-glass-blur: none; --ifl-glass-window-blur: none; }
 }
 @supports (transition-timing-function: linear(0, 1)) {
   :root { --ifl-motion-spring: linear(0, 0.12, 0.36, 0.59, 0.77, 0.89, 0.96, 0.994, 1.006, 1.008, 1.005, 1.002, 1); }

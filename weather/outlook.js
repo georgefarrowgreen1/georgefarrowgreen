@@ -54,6 +54,9 @@ export function connectHours(strip, hours, current, f, metric) {
     };
   }
   if (!valid) { reading.hidden=true; delete reading.dataset.selected; }
+  // Hours become buttons. Keep sunrise and sunset as named, non-interactive
+  // landmarks inside the same group, without leaving orphaned list items.
+  for (const el of strip.children) if (el.classList.contains("sunev")) el.setAttribute("role","img");
   strip.setAttribute("role","group");
 }
 

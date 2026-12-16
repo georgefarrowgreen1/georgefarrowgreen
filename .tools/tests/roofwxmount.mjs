@@ -19,7 +19,7 @@
 //   addEventListener/removeEventListener; the reused files' own listeners from their first import, one each of
 //   charts.js's resize, data.js's storage and radarrain.js's visibilitychange, are theirs, not the mount's).
 //   (pull's { signedIn: false } and the PUT body against app.js's mine() are roofwxcore's unit cases.)
-// Loading on open (stage 2 §4.5, part 1b): Now's first open fetches none of days, warnings, places, wxsettings and
+// Loading on open (stage 2 §4.5, part 1b): Now's first open fetches none of radarview, days, warnings, places, wxsettings and
 //   wxdetail; each is fetched once when first wanted; Weather Settings (a page, a Units change) through lazy wxsettings.js;
 //   a cold #settings address opens it too. A slow file: a skeleton (a section) or a skeleton sheet; two quick taps open one
 //   sheet; one closed while it waits, or asked for just before the person left Weather, never opens. A failing file: Try
@@ -255,12 +255,12 @@ async function revealDetails(p) {
         ok(await until(() => st.puts.length > n, 6000), 'a Units change saved (PUT /api/weather/me)');
         ok(st.puts.at(-1)?.data?.settings?.temp === 'c' && st.puts.at(-1)?.data?.settings?.glass === 'clear', 'with glass kept', JSON.stringify(st.puts.at(-1)?.data?.settings));
       }
-      await p.keyboard.press('Escape'); await sheetClosed(p, H.WXSETTINGS);
+      await p.locator(H.WXSETTINGS + ' [data-close]').click(); await sheetClosed(p, H.WXSETTINGS);
     }
     await p.locator(H.HD_SETTINGS).click(); await until(() => visible(p, H.WXSETTINGS));
     ok(await p.locator(H.WX_NOTIFY_ROW).count() === 1, 'the Notifications row goes to You’s Weather Notifications');
     await shot(p, '6-settings');
-    await p.keyboard.press('Escape'); await sheetClosed(p, H.WXSETTINGS);
+    await p.locator(H.WXSETTINGS + ' [data-close]').click(); await sheetClosed(p, H.WXSETTINGS);
   } else console.log('NOTE  part skipped: weather/roof/wxsettings.js is still B0’s stub');
 
   // ---- a 401 while the session's still signed in ----
@@ -283,15 +283,15 @@ async function revealDetails(p) {
 // itself: the counts are the module's own asks.)
 {
   const { p, st, ctx } = await phone({ saveData: true });
-  const LAZY = ['days', 'warnings', 'places', 'wxsettings', 'wxdetail'], asked = {};
+  const LAZY = ['radarview', 'days', 'warnings', 'places', 'wxsettings', 'wxdetail'], asked = {};
   p.on('request', (r) => { const m = /\/weather\/roof\/(\w+)\.js$/.exec(new URL(r.url()).pathname); if (m) asked[m[1]] = (asked[m[1]] || 0) + 1; });
   const n = (f) => asked[f] || 0;
   ok(await openWeather(p), 'Weather mounts (loading on open)');
   ok(await until(() => visible(p, `${H.wxSec('now')} ${H.WX_HERO}`)), 'Now’s hero drawn');
   await until(() => visible(p, H.DETAIL_TILE), 8000);
   await p.waitForTimeout(1500);
-  ok(LAZY.every((f) => n(f) === 0), 'first open: none of days, warnings, places, wxsettings, wxdetail fetched', JSON.stringify(asked));
-  ok(['weather', 'now', 'wxui', 'wxwarn', 'core', 'radarview'].every((f) => n(f) === 1), 'the static graph once each (wxwarn.js among it)', JSON.stringify(asked));
+  ok(LAZY.every((f) => n(f) === 0), 'first open: none of radarview, days, warnings, places, wxsettings, wxdetail fetched', JSON.stringify(asked));
+  ok(['weather', 'now', 'wxui', 'wxwarn', 'core'].every((f) => n(f) === 1), 'the static graph once each (wxwarn.js among it)', JSON.stringify(asked));
   // 16 Days: days.js once, its rows drawn; there and back, not again
   await p.locator(H.hdSec('days')).click();
   ok(await until(async () => (await p.locator(H.DAY_ROW).count()) >= 10), '16 Days drawn once its file is in', String(await p.locator(H.DAY_ROW).count()));
@@ -345,11 +345,13 @@ async function revealDetails(p) {
   const before = st.puts.length;
   await p.locator(`${H.wxSetting('temp')} ${H.segValue('f')}`).click().catch(() => {});
   ok(await until(() => st.puts.length > before, 6000), 'a Units change saved (PUT /api/weather/me)');
-  await p.keyboard.press('Escape'); await sheetClosed(p, H.WXSETTINGS);
+  await p.locator(H.WXSETTINGS + ' [data-close]').click(); await sheetClosed(p, H.WXSETTINGS);
   await p.locator(H.HD_SETTINGS).click(); await until(() => visible(p, H.WXSETTINGS));
-  await p.keyboard.press('Escape'); await sheetClosed(p, H.WXSETTINGS);
+  await p.locator(H.WXSETTINGS + ' [data-close]').click(); await sheetClosed(p, H.WXSETTINGS);
   ok(n('wxsettings') === 1, 'wxsettings.js fetched once', JSON.stringify(asked));
-  ok(LAZY.every((f) => n(f) === 1), 'each of the lazy five fetched exactly once', JSON.stringify(asked));
+  await p.locator(H.hdSec('radar')).click();
+  await until(() => n('radarview') === 1);
+  ok(LAZY.every((f) => n(f) === 1), 'each lazy module fetched exactly once', JSON.stringify(asked));
   await shot(p, '1b-lazy');
   ok(st.errors.length === 0, 'no page errors (loading on open)', st.errors.slice(0, 3).join(' | '));
   await ctx.close();
@@ -395,7 +397,7 @@ async function revealDetails(p) {
   ok(!(await visible(p, `${H.WXSETTINGS}[open]`)), 'nor once back in Weather');
   await p.locator(H.HD_SETTINGS).click();
   ok(await until(() => visible(p, `${H.WXSETTINGS}[open]`), 3000), 'the next tap: Weather Settings, at once');
-  await p.keyboard.press('Escape'); await sheetClosed(p, H.WXSETTINGS);
+  await p.locator(H.WXSETTINGS + ' [data-close]').click(); await sheetClosed(p, H.WXSETTINGS);
   ok(st.errors.length === 0, 'no page errors (slow files)', st.errors.slice(0, 3).join(' | '));
   await ctx.close();
 }
@@ -554,7 +556,7 @@ async function revealDetails(p) {
   const radarListeners = () => p.evaluate(() => window.__wxListeners.filter((x) => /\/weather\/(radar|mapgl|mapleaf)\.js$/.test(x.from)).map((x) => `${x.who}:${x.type}`).sort().join());
   const had = await radarListeners();
   ok(had.length > 0, 'the radar has window or document listeners to count', had);
-  await p.evaluate(() => { window.__oldRadar = document.querySelector('.wx-radar')?.radar; document.documentElement.dataset.theme = 'light'; });
+  await p.evaluate(() => { window.__oldRadar = document.querySelector('.wx-radar')?.radar; InFliteAppearance.accept({ ...InFliteAppearance.snapshot(), appearance: 'light' }, { persist: false }); });
   ok(await until(() => p.evaluate(() => { const c = document.querySelector('.wx-radar'); return !!c?.radar && c.radar !== window.__oldRadar && c.classList.contains('light-map'); }), 20000), 'set light while Radar shows: the radar made again, in the day style');
   ok(await p.locator('.wx-radar').count() === 1, 'one radar card, not two');
   await until(async () => (await radarListeners()) === had, 4000);

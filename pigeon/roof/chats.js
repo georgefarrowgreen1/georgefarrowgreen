@@ -26,8 +26,8 @@ import { view as lockView, watch as lockWatch } from "./lock.js";
 import { readShareHash } from "../cards.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.19.1";
-export const NEWS = "Review selected messages and unread previews with Hive Local.";
+export const BUILD = "2.19.2";
+export const NEWS = "Improved navigation to Chat settings.";
 export const PROTOCOL = 1;
 export const SECTIONS = [["chats", "Chats"], ["friends", "Friends"]];
 
@@ -249,8 +249,11 @@ export async function mount(root, fw) {
     }
     if (chat.id) leaveChat();
     switch (r.key) {
-      case "settings": if (fw.settings) { fw.settings({replace:true}); break; }
-      case "account": ctx.open.settings(r.key === "account" ? "account" : null); break;
+      case "settings":
+        if (fw.settings) fw.settings({replace:true});
+        else ctx.open.settings(null);
+        break;
+      case "account": ctx.open.settings("account"); break;
       case "flightlog": ctx.open.flightLog(); break;
       case "requests": ctx.open.requests(); break;
       case "add": ctx.open.addFriend(r.arg || ""); break;

@@ -39,8 +39,8 @@ import { nowWall } from "../format.js";
 import * as I from "../insights.js";
 
 export const CONTRACT = 1;
-export const BUILD = "3.0.1";
-export const NEWS = "Change preferences in place and keep your place in the app.";
+export const BUILD = "3.0.2";
+export const NEWS = "Open a weather tile to see its hourly chart.";
 export const SECTIONS = [["now", "Now"], ["days", "16 Days"], ["radar", "Radar"], ["warnings", "Warnings"]];
 export const deferRadarStyles = true;
 
@@ -167,7 +167,6 @@ export async function mount(root, fw) {
   };
   const VIEWS = { now: nowView, days: lazyView(() => load("days")), radar: lazyView(loadRadar), warnings: lazyView(() => load("warnings")) };
   core.start(fw);
-  fw.onPreferences?.(() => core.refreshSettings().catch(() => {}));
   const doc = root.ownerDocument;
   const secs = new Map(), views = new Map();
   for (const [id, name] of SECTIONS) {
@@ -204,6 +203,7 @@ export async function mount(root, fw) {
   const peek = (e) => { const id = e.detail; if (onScreen && id !== "radar" && views.has(id) && !secs.get(id)?.childElementCount) { try { views.get(id).draw(); } catch (x) { console.error(x); } } };
   root.addEventListener("ifl-peek", peek);
   const offs = [
+    fw.onPreferences?.(() => core.refreshSettings().catch(() => {})) || (() => {}),
     () => root.removeEventListener("ifl-peek", peek),
     core.on("wx", () => { header(); draw(); }),
     core.on("place", () => { header(); draw(); }),

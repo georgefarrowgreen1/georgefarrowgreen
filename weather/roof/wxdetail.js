@@ -151,7 +151,15 @@ export function openDetail(ctx, kind) {
   if (!made) return null;
   const body = h("div", { class: "wx-sheet wx-detail" }, made.kids);
   const handle = ctx.fw.sheet.open({ sheet: "detail", title: t[1], body, app: "weather" });
-  if (made.draw) later(() => { try { made.draw(); } catch (e) { console.error(e); } });
+  if (made.draw) {
+    // A tile's lazy module can finish after the sheet has been dismissed.
+    const paint = () => {
+      if (!body.isConnected || ctx.fw.signal?.aborted) return;
+      try { made.draw(); } catch (e) { console.error(e); }
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(paint);
+    else setTimeout(paint, 0);
+  }
   return handle;
 }
 
