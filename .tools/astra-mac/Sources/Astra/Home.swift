@@ -376,43 +376,183 @@ private struct GlassPill: ButtonStyle {
   }
 }
 
-enum AstraAccess: Hashable { case entry, signIn, create }
+enum AstraAccess: Hashable {
+  case entry, signIn, licence, create, recover, renew
+
+  var title:String {
+    switch self {
+    case .entry, .signIn: return "Welcome back"
+    case .licence: return "Your licence"
+    case .create: return "Your account"
+    case .recover: return "Reset password"
+    case .renew: return "Recovery code"
+    }
+  }
+  var detail:String {
+    switch self {
+    case .entry, .signIn:
+      return "Use your Astra username and password. InFlite riders can go back and choose Sign in with InFlite."
+    case .licence:
+      return "Enter the licence key from your admin. Checking it won’t use it up. InFlite accounts already include Astra."
+    case .create:
+      return "Choose the username and password you’ll use on Mac and web. Next, save your personal recovery code."
+    case .recover:
+      return "Use the recovery code you saved for this account. Resetting your password signs out other devices and replaces that code."
+    case .renew:
+      return "Generate a code to reset your password if you forget it. Any previous code will stop working. Your password stays the same."
+    }
+  }
+  var action:String {
+    switch self {
+    case .entry, .signIn: return "Sign in to Astra"
+    case .licence: return "Check licence key"
+    case .create: return "Create Astra account"
+    case .recover: return "Reset password"
+    case .renew: return "Generate recovery code"
+    }
+  }
+  var progress:String {
+    switch self {
+    case .entry, .signIn: return "Signing in…"
+    case .licence: return "Checking key…"
+    case .create: return "Creating account…"
+    case .recover: return "Resetting password…"
+    case .renew: return "Generating code…"
+    }
+  }
+  var back:AstraAccess {
+    switch self {
+    case .create: return .licence
+    case .recover: return .signIn
+    default: return .entry
+    }
+  }
+  var backLabel:String {
+    switch self {
+    case .create: return "Change licence key"
+    case .recover: return "Back to Astra sign-in"
+    case .renew: return "Back to home"
+    default: return "Back to sign-in options"
+    }
+  }
+}
+
+// This is native-only. A code is never automatically copied, persisted or
+// passed to the ride engine. Leave any subsequent clipboard contents alone.
+struct AstraRecoveryReceipt: View {
+  let code:String
+  let done:() -> Void
+  @State private var copied = false
+  @State private var copyFailed = false
+  private func copyCode() {
+    let board = NSPasteboard.general
+    let item = NSPasteboardItem()
+    item.setData(Data(),forType:NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+    item.setData(Data(),forType:NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+    item.setString(code,forType:.string)
+    board.clearContents()
+    copied = board.writeObjects([item])
+    copyFailed = !copied
+    guard copied else { return }
+    let change = board.changeCount
+    AccessibilityNotification.Announcement("Recovery code copied for one minute.").post()
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds:60_000_000_000)
+      if NSPasteboard.general.changeCount == change { NSPasteboard.general.clearContents() }
+    }
+  }
+  var body: some View {
+    VStack(alignment:.leading,spacing:16) {
+      SymbolWell(symbol:"key.fill",color:pearl,size:44)
+      Text("Save your recovery code").font(.system(size:29,weight:.bold,design:.rounded))
+        .accessibilityAddTraits(.isHeader)
+      Text("Keep this code in a password manager. You’ll need it if you forget your Astra password. It works once and won’t be shown again.")
+        .font(.body).fixedSize(horizontal:false,vertical:true)
+      Text(verbatim:code).font(.system(size:15,weight:.semibold,design:.monospaced))
+        .lineLimit(1).minimumScaleFactor(0.73).padding(14).frame(maxWidth:.infinity)
+        .background(ink.opacity(0.85),in:RoundedRectangle(cornerRadius:15))
+        .foregroundStyle(pearl).privacySensitive()
+      if copyFailed {
+        Label("Copy failed. Write down your code before continuing.",systemImage:"exclamationmark.circle")
+          .font(.callout).foregroundStyle(dawn)
+      } else if copied {
+        Text("Copied. Astra clears this copy after one minute while the app is open.").font(.callout)
+      }
+      HStack(spacing:12) {
+        Button(action:copyCode) {
+          Label("Copy code",systemImage:"doc.on.doc")
+        }.buttonStyle(GlassPill())
+        Spacer(minLength:0)
+        Button("I’ve saved my code",action:done).buttonStyle(GlassPill(primary:true))
+          .accessibilityHint("Dismisses this code permanently.")
+      }
+    }.padding(26).frame(maxWidth:540,alignment:.leading).astraGlass(34)
+  }
+}
 
 private struct AstraLogin: View {
   @ObservedObject var host: Host
   @Binding var access: AstraAccess
-  private enum Field: Hashable { case username, password, licence }
+  private enum Field: Hashable { case username, password, confirm, licence, recovery }
   @FocusState private var focus: Field?
   @State private var handle = ""
   @State private var password = ""
+  @State private var confirmation = ""
   @State private var key = ""
+  @State private var recoveryCode = ""
   @State private var issue = ""
   @Environment(\.colorSchemeContrast) private var contrast
-  private var creating: Bool { access == .create }
+  private var newPassword: Bool { access == .create || access == .recover }
   private var message: String { issue.isEmpty ? host.status : issue }
 
-  private func clearSecrets() { password = ""; key = "" }
+  private func clearCredentials() { password = ""; confirmation = ""; recoveryCode = "" }
+  private func startStep() {
+    clearCredentials()
+    if access != .create { key = "" }
+    resetMessage()
+    focus = access == .licence ? .licence : access == .renew ? .password : .username
+  }
   private func resetMessage() {
     issue = ""
     host.clearAccessMessage()
   }
   private func submit() {
-    guard host.ready else { return }
+    guard host.ready, access != .entry else { return }
     let username = handle.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
     let licence = key.trimmingCharacters(in:.whitespacesAndNewlines)
-    if username.wholeMatch(of:#/[a-z0-9_]{3,24}/#) == nil {
+    let saved = recoveryCode.trimmingCharacters(in:.whitespacesAndNewlines)
+    if access == .licence {
+      guard AstraAccount.validCode(licence,recovery:false) else {
+        issue = "Enter the complete Astra licence key, including the ASTRA prefix."
+        focus = .licence
+        return
+      }
+      host.checkAstraKey(licence) { access = .create }
+      return
+    }
+    if access != .renew && username.wholeMatch(of:#/[a-z0-9_]{3,24}/#) == nil {
       issue = "Use 3–24 letters, numbers or underscores for your username."
       focus = .username
+    } else if access == .recover && !AstraAccount.validCode(saved,recovery:true) {
+      issue = "Enter your full recovery code, starting with ASTRA-R."
+      focus = .recovery
     } else if !(12...128).contains(password.utf16.count) {
       issue = "Enter a password with 12–128 characters."
       focus = .password
-    } else if creating && !(1...96).contains(licence.utf8.count) {
-      issue = "Enter the licence key from your admin."
-      focus = .licence
+    } else if newPassword && !password.utf8.elementsEqual(confirmation.utf8) {
+      issue = "The passwords don’t match. Enter the same password twice."
+      focus = .confirm
+    } else if access == .create && !AstraAccount.validCode(licence,recovery:false) {
+      access = .licence
     } else {
       issue = ""
-      host.signInAstra(handle:username,password:password,key:creating ? licence : nil)
-      clearSecrets()
+      if access == .renew {
+        host.renewAstraCode(password:password)
+      } else {
+        host.signInAstra(handle:username,password:password,key:access == .create ? licence : nil,
+          recoveryCode:access == .recover ? saved : nil)
+      }
+      clearCredentials()
     }
   }
 
@@ -451,16 +591,32 @@ private struct AstraLogin: View {
     }
   }
 
+  @ViewBuilder private var fields: some View {
+    if access == .licence {
+      Label("Step 1 of 2  ·  Check your key",systemImage:"key").font(.headline).foregroundStyle(pearl)
+      input(.licence,"Licence key","key",$key,hint:"Starts with ASTRA")
+    } else if access == .renew {
+      Label("Account security",systemImage:"lock.shield").font(.headline).foregroundStyle(pearl)
+      input(.password,"Current Astra password","lock",$password)
+    } else {
+      if access == .create {
+        Label("Step 2 of 2  ·  Licence checked",systemImage:"checkmark.circle")
+          .font(.headline).foregroundStyle(pearl)
+      }
+      input(.username,"Astra username","person",$handle,
+        hint:access == .create ? "3–24 letters, numbers or underscores" : "")
+      if access == .recover {
+        input(.recovery,"Recovery code","key",$recoveryCode,hint:"Starts with ASTRA-R")
+      }
+      input(.password,newPassword ? "New password" : "Password","lock",$password,
+        hint:newPassword ? "12–128 characters" : "")
+      if newPassword { input(.confirm,"Confirm password","lock.fill",$confirmation) }
+    }
+  }
+
   var body: some View {
-    VStack(alignment:.leading,spacing:14) {
-      Picker("Astra account",selection:$access) {
-        Text("Sign in").tag(AstraAccess.signIn)
-        Text("Create account").tag(AstraAccess.create)
-      }.pickerStyle(.segmented).controlSize(.large).labelsHidden()
-      input(.username,"Astra username","person", $handle,
-        hint:creating ? "3–24 letters, numbers or underscores" : "")
-      input(.password,"Password","lock", $password,hint:creating ? "12–128 characters" : "")
-      if creating { input(.licence,"Licence key","key", $key,hint:"From your admin") }
+    VStack(alignment:.leading,spacing:12) {
+      fields
       if !message.isEmpty && !host.busy {
         Label(message,systemImage:"exclamationmark.circle.fill")
           .font(.callout.weight(.medium)).foregroundStyle(dawn)
@@ -470,20 +626,26 @@ private struct AstraLogin: View {
         HStack(spacing:10) {
           if host.busy {
             ProgressView().controlSize(.small).accessibilityHidden(true)
-            Text(creating ? "Creating account…" : "Signing in…")
+            Text(access.progress)
           } else {
-            Text(creating ? "Create Astra account" : "Sign in to Astra")
+            Text(access.action)
             Image(systemName:"arrow.right").accessibilityHidden(true)
           }
         }.frame(maxWidth:.infinity)
       }.buttonStyle(GlassPill(primary:true)).keyboardShortcut(.defaultAction)
+      if access == .signIn {
+        Button { access = .recover } label: {
+          Text("Forgot password?").font(.headline).foregroundStyle(pearl)
+            .frame(maxWidth:.infinity,minHeight:34).contentShape(Rectangle())
+        }.buttonStyle(SoftPress())
+      }
     }.padding(22).astraGlass(32).disabled(!host.ready)
-      .onAppear { focus = .username }
-      .onChange(of:access) { _,_ in clearSecrets(); resetMessage(); focus = .username }
+      .onAppear(perform:startStep)
+      .onChange(of:access) { _,_ in startStep() }
       .onChange(of:message) { _,text in
         if !text.isEmpty && !host.busy { AccessibilityNotification.Announcement(text).post() }
       }
-      .onDisappear(perform:clearSecrets)
+      .onDisappear { clearCredentials(); key = "" }
   }
 }
 
@@ -663,6 +825,14 @@ struct AstraWindow: View {
           }
           Label(name,systemImage:"person.crop.circle").font(.headline).lineLimit(2)
           if standalone {
+            Button {
+              showAccount = false
+              access = .renew
+            } label: {
+              Label("Recovery code",systemImage:"key")
+            }.buttonStyle(GlassPill(primary:true))
+              .accessibilityHint("Generate a new recovery code with your current password.")
+            Divider()
             Text("Signing out keeps your saved FIT files on this Mac.")
               .font(.callout).fixedSize(horizontal:false,vertical:true)
           }
@@ -764,8 +934,11 @@ struct AstraWindow: View {
     VStack(alignment:.leading,spacing:16) {
       HStack(spacing:12) {
         SymbolWell(symbol:"person.crop.circle",color:pearl)
-        Text("Astra account").font(.system(size:22,weight:.bold,design:.rounded))
-          .accessibilityAddTraits(.isHeader)
+        VStack(alignment:.leading,spacing:3) {
+          Text("Astra account").font(.system(size:22,weight:.bold,design:.rounded))
+            .accessibilityAddTraits(.isHeader)
+          Text("Use your Astra username and password.").font(.callout)
+        }
       }
       Button {
         host.clearAccessMessage()
@@ -780,12 +953,12 @@ struct AstraWindow: View {
       Divider()
       Button {
         host.clearAccessMessage()
-        page.wrappedValue = .create
+        page.wrappedValue = .licence
       } label: {
         HStack {
           VStack(alignment:.leading,spacing:4) {
-            Text("Have a licence key?").font(.callout)
-            Text("Create Astra account").font(.headline).foregroundStyle(pearl)
+            Text("New to Astra?").font(.callout)
+            Text("Create with a licence key").font(.headline).foregroundStyle(pearl)
           }
           Spacer()
           Image(systemName:"chevron.right").foregroundStyle(pearl).accessibilityHidden(true)
@@ -794,7 +967,7 @@ struct AstraWindow: View {
     }.padding(22).astraGlass(32).disabled(!host.ready)
   }
 
-  private func signedOut(_ page:Binding<AstraAccess>, compact:Bool) -> some View {
+  private func accountAccess(_ page:Binding<AstraAccess>, compact:Bool) -> some View {
     HStack(alignment:.bottom,spacing:compact ? 24 : 48) {
       if page.wrappedValue == .entry {
         VStack(alignment:.leading,spacing:16) {
@@ -804,23 +977,23 @@ struct AstraWindow: View {
         if host.engineReady { entry(page).frame(width:compact ? 336 : 390) }
       } else {
         VStack(alignment:.leading,spacing:18) {
-          Text("Astra account")
+          Text(page.wrappedValue.title)
             .font(.system(size:compact ? 44 : 58,weight:.bold,design:.rounded)).tracking(-1.4)
             .lineLimit(1).minimumScaleFactor(0.8)
             .shadow(color:.black.opacity(0.55),radius:10,y:3)
             .accessibilityAddTraits(.isHeader)
-          Text(page.wrappedValue == .create
-            ? "A licence key lets you create one account for Astra on the web and Mac."
-            : "Use your Astra username and password. You only need a licence key when you create an account.")
+          Text(page.wrappedValue.detail)
             .font(.system(size:16,weight:.medium)).lineSpacing(3)
             .frame(maxWidth:420,alignment:.leading).fixedSize(horizontal:false,vertical:true)
-          Label("Internet required to start or resume a ride",systemImage:"wifi")
-            .font(.callout.weight(.medium)).foregroundStyle(pearl)
+          if page.wrappedValue == .signIn || page.wrappedValue == .licence {
+            Label("Internet required to start or resume a ride",systemImage:"wifi")
+              .font(.callout.weight(.medium)).foregroundStyle(pearl)
+          }
           Button {
             host.clearAccessMessage()
-            page.wrappedValue = .entry
+            page.wrappedValue = page.wrappedValue.back
           } label: {
-            Label("Back to sign-in options",systemImage:"chevron.left")
+            Label(page.wrappedValue.backLabel,systemImage:"chevron.left")
           }.buttonStyle(GlassPill()).keyboardShortcut(.cancelAction).disabled(!host.ready)
         }.frame(maxWidth:.infinity,alignment:.leading)
         AstraLogin(host:host,access:page).frame(width:compact ? 408 : 446)
@@ -846,10 +1019,16 @@ struct AstraWindow: View {
       let compact = box.size.width < 1040
       ScrollView {
         VStack(alignment:.leading,spacing:18) {
-          header(rider,online:online,standalone:standalone)
+          header(page.wrappedValue == .renew || host.issuedRecoveryCode != nil ? nil : rider,
+            online:online,standalone:standalone).disabled(host.issuedRecoveryCode != nil)
           Spacer(minLength:30)
-          if rider == nil {
-            signedOut(page,compact:compact)
+          if let code = host.issuedRecoveryCode {
+            AstraRecoveryReceipt(code:code) {
+              page.wrappedValue = .entry
+              host.dismissRecoveryCode()
+            }.frame(maxWidth:.infinity)
+          } else if rider == nil || (standalone && page.wrappedValue == .renew) {
+            accountAccess(page,compact:compact)
           } else {
             HStack(alignment:.bottom,spacing:compact ? 20 : 32) {
               VStack(alignment:.leading,spacing:16) {
@@ -880,13 +1059,13 @@ struct AstraWindow: View {
       RideWindow(host:host).opacity(host.riding ? 1 : 0)
         .allowsHitTesting(host.riding).accessibilityHidden(!host.riding)
       if !host.riding { welcome(rider:host.rider, online:host.online, standalone:host.astraAccount,page:$access) }
-    }.onChange(of:host.rider) { _,name in
-      if name != nil { access = .entry }
+    }.onChange(of:host.rider) { _,_ in
+      access = .entry
     }.sheet(isPresented:$host.showingLogin) {
       VStack(spacing:0) {
         HStack(spacing:10) {
           Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:36,height:36)
-          Text("Sign in to Astra").font(.title3.bold())
+          Text("Sign in with InFlite").font(.title3.bold())
           Spacer()
           Button("Cancel") { host.cancelSignIn() }.buttonStyle(GlassPill(compact:true))
             .keyboardShortcut(.cancelAction)

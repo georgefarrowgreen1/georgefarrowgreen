@@ -136,7 +136,7 @@ final class RideRelay: NSObject, URLSessionWebSocketDelegate {
 }
 
 // Standalone accounts never use the InFlite cookie jar. The only WebKit
-// account projection is rider. Neither password, key nor token leaves Swift.
+// account projection is rider. Secrets never reach the web engine.
 @MainActor
 struct AstraAccount {
   let id: String
@@ -144,7 +144,7 @@ struct AstraAccount {
   private let token: String
   var rider: [String: Any] { ["id":id, "name":handle, "astraAccount":true] }
   private struct Identity: Decodable { let id, handle: String; let token: String? }
-  enum Failure: Error { case invalid, denied, expired, limited, offline }
+  enum Failure: Error { case invalid, denied, expired, limited, offline, conflict, missingCode }
   static let path = "/api/fitness/astra-licence"
   init(_ bytes: Data, expected: String) throws {
     let value = try JSONDecoder().decode(Identity.self,from:bytes)
@@ -168,15 +168,38 @@ struct AstraAccount {
     request.httpBody = data
     return request
   }
-  static func loginRequest(handle: String, password: String, key: String?) throws -> URLRequest {
-    guard handle.wholeMatch(of:#/[a-z0-9_]{3,24}/#) != nil, (12...128).contains(password.utf16.count)
+  // Accept pasted codes with optional spaces and hyphens. Check ASCII
+  // before case conversion so lookalike characters cannot become valid.
+  static func validCode(_ raw:String, recovery:Bool) -> Bool {
+    guard (1...96).contains(raw.utf8.count), raw.wholeMatch(of:#/[A-Za-z0-9 -]+/#) != nil else { return false }
+    let value = raw.filter { $0 != "-" && $0 != " " }.uppercased()
+    return recovery ? value.wholeMatch(of:#/ASTRAR[A-F0-9]{32}/#) != nil
+      : value.wholeMatch(of:#/ASTRA[A-F0-9]{32}/#) != nil
+  }
+  static func checkRequest(_ key:String) throws -> URLRequest {
+    guard validCode(key,recovery:false) else { throw Failure.invalid }
+    return try post(["action":"check","key":key])
+  }
+  static func loginRequest(handle: String, password: String, key: String?,
+                           recoveryCode: String? = nil) throws -> URLRequest {
+    guard handle.wholeMatch(of:#/[a-z0-9_]{3,24}/#) != nil, (12...128).contains(password.utf16.count),
+      key == nil || recoveryCode == nil
     else { throw Failure.invalid }
-    var fields = ["action":key == nil ? "signin" : "signup", "handle":handle, "password":password]
+    var fields = ["action":"signin", "handle":handle, "password":password]
     if let key {
-      guard (1...96).contains(key.utf8.count) else { throw Failure.invalid }
+      guard validCode(key,recovery:false) else { throw Failure.invalid }
+      fields["action"] = "signup"
       fields["key"] = key
+    } else if let recoveryCode {
+      guard validCode(recoveryCode,recovery:true) else { throw Failure.invalid }
+      fields["action"] = "recover"
+      fields["recoveryCode"] = recoveryCode
     }
     return try post(fields)
+  }
+  func renewRequest(password:String) throws -> URLRequest {
+    guard (12...128).contains(password.utf16.count) else { throw Failure.invalid }
+    return try Self.post(["action":"renew","token":token,"password":password])
   }
   private static func send(_ request: URLRequest) async throws -> (Int, Data) {
     let session = InFlite.makeSession()
@@ -187,12 +210,37 @@ struct AstraAccount {
     if http.statusCode == 429 { throw Failure.limited }
     return (http.statusCode,data)
   }
-  static func signIn(handle: String, password: String, key: String?) async throws -> Self {
-    let request = try loginRequest(handle:handle,password:password,key:key)
+  static func check(_ key:String) async throws {
+    struct Check: Decodable { let available: Bool }
+    let (status,bytes) = try await send(checkRequest(key))
+    if status == 400 { throw Failure.denied }
+    guard status == 200, (try? JSONDecoder().decode(Check.self,from:bytes))?.available == true
+    else { throw Failure.offline }
+  }
+  static func issuedCode(_ bytes:Data) throws -> String {
+    struct Issued: Decodable { let recoveryCode:String }
+    guard let code = (try? JSONDecoder().decode(Issued.self,from:bytes))?.recoveryCode,
+      code.wholeMatch(of:#/ASTRA-R(?:-[A-F0-9]{4}){8}/#) != nil else { throw Failure.missingCode }
+    return code
+  }
+  static func signIn(handle: String, password: String, key: String?, recoveryCode:String?) async throws
+    -> (account:Self, code:String?) {
+    let request = try loginRequest(handle:handle,password:password,key:key,recoveryCode:recoveryCode)
     let (status,bytes) = try await send(request)
     if [400,401,403,409].contains(status) { throw Failure.denied }
     guard status == 200 else { throw Failure.offline }
-    return try Self(bytes,expected:handle)
+    let account = try Self(bytes,expected:handle)
+    if key == nil && recoveryCode == nil { return (account,nil) }
+    do { return (account,try issuedCode(bytes)) }
+    catch { await account.logout(); throw error }
+  }
+  func renew(password:String) async throws -> String {
+    let (status,bytes) = try await Self.send(renewRequest(password:password))
+    if status == 400 { throw Failure.denied }
+    if status == 401 || status == 403 { throw Failure.expired }
+    if status == 409 { throw Failure.conflict }
+    guard status == 200 else { throw Failure.offline }
+    return try Self.issuedCode(bytes)
   }
   func matches(_ bytes: Data) -> Bool {
     guard let me = try? JSONDecoder().decode(Identity.self,from:bytes) else { return false }

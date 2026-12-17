@@ -24,7 +24,7 @@ try{
     };
     Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
-      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"10.2.0",nativeHome:true,fanBridge:true};}
+      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"10.2.1",nativeHome:true,fanBridge:true};}
       if(q.action==="begin"){
         if(!window.astraID||q.owner!==window.astraID||q.entry!==window.oneUse)return false;
         window.oneUse=null;

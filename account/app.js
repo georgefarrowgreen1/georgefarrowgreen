@@ -1240,8 +1240,8 @@ const tok = (name) => getComputedStyle(host?.element || document.documentElement
 const ms = (name) => (parseFloat(tok(name)) || 0.3) * 1000;
 const S = { me: null, settled: false, pulled: 0 };
 // Account's major, feature and patch version, and the release note shown on opening the update.
-const BUILD = "2.37.0";
-const NEWS = "Site admins can issue and revoke licences for riders who need an Astra-only account.";
+const BUILD = "2.37.1";
+const NEWS = "Sign in with InFlite and return directly to Astra.";
 try { S.invite = sessionStorage.getItem("acct:invite") || null; } catch (_) {}
 // Opened from an app (Chat's profile, Weather's account card): a sign-in handed over by a code in the address's #
 // (good once, for a minute: taken out of the address at once, so it's never in the history or a bookmark), what to open,
@@ -1422,8 +1422,16 @@ function backToApp(hash) {
   try { window.close(); } catch (_) {}
   setTimeout(() => { location.href = siteUrl(app.sub) + (typeof hash === "string" ? hash : ""); }, 250);
 }
-const backPill = () => h("button.pill.quiet.backapp", { type: "button", onclick: backToApp }, icon("back", 17, 2.4), APPS[fromApp()].name);
-const backButton = (r) => fromApp() && r(backPill());
+// Astra uses Fitness's handoff. Present the already validated destination,
+// keeping the app ID for authentication and the existing return control.
+const forAstra = a => IDENTITY_BASE === "/auth" && location.origin === "https://inflite.ai" &&
+  a?.app === "fitness" && a.back === "https://astra.inflite.ai/";
+const signInName = a => forAstra(a) ? "Astra" : APPS[a.app].name;
+function backButton() {
+  const astra = forAstra(S.signFor), from = fromApp();
+  return (astra || from) && h("button.pill.quiet.backapp", { type: "button", onclick: backToApp,
+    "aria-label": astra ? "Back to Astra" : null }, icon("back", 17, 2.4), astra ? "Astra" : APPS[from].name);
+}
 // (in the header's capsule: Done, as a page opened over an app says it, never a back arrow on the right; it goes back the
 // same way, to the app it was opened from)
 const doneBtn = () => h("button.ifh-done", { type: "button", onclick: backToApp, "aria-label": `Done, back to ${APPS[fromApp()]?.name || "the app"}` }, "Done");
@@ -2669,9 +2677,9 @@ const HANDLE_OK = /^[a-z0-9_]{3,20}$/, EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$
 function authPage(r, options) {
   const app = S.signFor?.app, target = APPS[app];
   const destination = options.destination === false ? null : options.destination || (target && {
-    icon: app === "home" ? null : appIcon(app), label: `Continue to ${target.name}`,
+    icon: app === "home" || forAstra(S.signFor) ? null : appIcon(app), label: `Continue to ${signInName(S.signFor)}`,
   });
-  const back = options.back === undefined ? backButton(x => x) : options.back;
+  const back = options.back === undefined ? backButton() : options.back;
   // The app's return control already names the destination. Recovery keeps its destination beside its own way back.
   const screen = authScreen({ ...options, destination: options.back === undefined && back ? null : destination, back });
   const panel = screen.querySelector(".auth-panel");
@@ -2714,11 +2722,12 @@ function signedOut(r) {
   const mode = S.gate || "signin", last = mode === "signin" ? lastHere() : null;
   if (!S.join) joinState();
   if (mode !== "signin") stopAutofill();
-  const to = S.signFor && S.signFor.app !== "home" ? APPS[S.signFor.app].name : null;
+  const to = S.signFor && S.signFor.app !== "home" ? signInName(S.signFor) : null;
   if (mode === "signin") return signinScreen(r, last, to, !!QR_IN.code);
   const needInvite = mode === "join" && S.join && !S.join.pending && !(S.join.open || S.join.ok);
   const head = mode === "forgot" ? ["Forgot your password?", "We’ll email you a link to choose a new one. It works once, for an hour."]
     : needInvite ? (S.invite ? ["That invite didn’t work", `${S.join.error || "It may have been used already, or have run out."} Ask for a new one, or paste another below.`] : ["You’ll need an invite", "Open the link you were sent, or paste it below."])
+    : forAstra(S.signFor) ? ["Create your InFlite account", "You’ll return to Astra when your account is ready."]
     : ["Create your account", to ? `One account for every app. Once it’s ready, you’re back in ${to}.` : "One account for all your InFlite apps."];
   return authPage(r, { state: mode, title: head[0], description: head[1], mark: icon(mode === "forgot" ? "key" : "mail", 26, 1.8),
     content: mode === "join" ? joinCard() : forgotCard(), back: authBack() });
@@ -2727,7 +2736,8 @@ function signedOut(r) {
 function signinScreen(r, last, to, phoneFirst = false) {
   const card = last ? rememberedCard(last, true) : signinCard(true);
   const title = phoneFirst ? "Sign in on this phone first" : last ? `Welcome back, ${String(last.name).trim().split(/\s+/)[0]}` : "Sign in";
-  const description = phoneFirst ? "Then you can approve the computer that showed the code." : last ? last.email : "One account for all your apps.";
+  const description = phoneFirst ? "Then you can approve the computer that showed the code." : last ? last.email
+    : forAstra(S.signFor) ? "Use your InFlite account to ride in Astra." : "One account for all your apps.";
   const alternatives = h("div.auth-alternatives", {}, last ? h("div.signin-switch", {}, notYouLine()) : joinLine());
   let qr = null;
   const phone = !phoneFirst && h("button.link.signin-phone", { type: "button", id: "qrask", "aria-expanded": "false", "aria-controls": "auth-content", onclick: () => {
@@ -2760,7 +2770,7 @@ function signinScreen(r, last, to, phoneFirst = false) {
 function joinLine() {
   const open = S.join?.open || S.join?.ok;
   return h("p.signin-join", { id: "joinline" },
-    h("button.link", { type: "button", onclick: () => gate("join") }, open ? "Create an account" : "Use an invite"));
+    h("button.link", { type: "button", onclick: () => gate("join") }, open ? (forAstra(S.signFor) ? "Create an InFlite account" : "Create an account") : "Use an invite"));
 }
 // The sign-in page, signed in: who, while a computer's code is asked about (a sheet over this), with the way to the account
 function authHome(r) {
@@ -2824,11 +2834,11 @@ function handoffPage(r) {
 // back with you: a passkey with its own copy of the key, or your password (just the password, after signing in with a
 // passkey that hasn't one, or can't give its secret in this browser: S.need).
 function continuePage(r) {
-  const m = S.me, a = S.signFor, name = APPS[a.app].name, said = h("p.said" + (S.said?.bad ? ".bad" : ""), { role: "alert", text: S.said?.text || "" });
+  const m = S.me, a = S.signFor, name = signInName(a), said = h("p.said" + (S.said?.bad ? ".bad" : ""), { role: "alert", text: S.said?.text || "" });
   S.said = null;
   const go = a.app !== "inflight" && h("button.btn", { type: "button", onclick: () => handBack(m, {}, go) }, a.app === "home" ? "Continue" : `Continue to ${name}`);
   return authPage(r, { state: S.need || a.app === "inflight" ? "unlock" : "continue", title: m.name, identity: avatar(m, true),
-    description: `@${m.handle}. ${a.app === "home" ? "Carry on as this account?" : S.need ? `One more step for ${name}.` : `Continue to ${name} as this account?`}`,
+    description: forAstra(a) ? `@${m.handle} · InFlite account` : `@${m.handle}. ${a.app === "home" ? "Carry on as this account?" : S.need ? `One more step for ${name}.` : `Continue to ${name} as this account?`}`,
     content: go ? [go, said] : unlockCard(m, said),
     footer: h("p.foot.new", {}, "Not you? ", h("button.link", { type: "button", onclick: (e) => { S.need = null; signOut(e.currentTarget); } }, "Sign out")) });
 }
@@ -2891,7 +2901,9 @@ async function handBack(m, way, btn) {
   // (the home page: back, saying it's from signing in, so it greets you)
   if (a.app === "home") { const face = await leaving(btn, m); return leaveFor(homeVia(`${a.back}#signedin${faceHint(m, face)}`, true)); }
   // (an app in a tab that shares this sign-in: back, saying so, with the picture this page ends on; no code to swap)
-  if (a.shared) { const face = await leaving(btn, m); return leaveFor(`${a.back}#signin=shared${faceHint(m, face)}`); }
+  // Astra draws from its own session. It never needs a name or photo in the URL.
+  const preview = face => forAstra(a) ? "" : faceHint(m, face);
+  if (a.shared) { const face = await leaving(btn, m); return leaveFor(`${a.back}#signin=shared${preview(face)}`); }
   const go = async () => {
     const key = a.app === "inflight" ? await keyFor(m, way) : {};
     if (!key) throw Object.assign(new Error(""), { more: true });
@@ -2900,10 +2912,10 @@ async function handBack(m, way, btn) {
     const asked = post("handback", { app: a.app, ask: a.ask, ...key }).then((r) => r, (e) => ({ e }));
     const [face, { code, e }, chat] = await Promise.all([leaving(btn, m), asked, chatBack(m, way)]);
     if (e) throw e;
-    leaveFor(`${a.back}#signin=${code}${chat ? `&chat=${chat}` : ""}${faceHint(m, face)}`);
+    leaveFor(`${a.back}#signin=${code}${chat ? `&chat=${chat}` : ""}${preview(face)}`);
     await new Promise(() => {});             // (going: you, there, until the app's there)
   };
-  try { await (!btn?.isConnected ? go() : btn.classList.contains("working") ? go() : working(btn, `Opening ${APPS[a.app].name}`, go)); }
+  try { await (!btn?.isConnected ? go() : btn.classList.contains("working") ? go() : working(btn, `Opening ${signInName(a)}`, go)); }
   catch (e) {
     stayed();
     S.need = e.more ? "password" : S.need; S.said = e.more ? null : { text: e.message, bad: true };
@@ -3076,7 +3088,7 @@ function drawQr(card = $("#qrc")) {
       h("button.link", { type: "button", onclick: () => qrAnew("Not signed in. This is a new code.") }, "That’s not me"));
   }
   if (QRS.state === "done") return qrPut(card, "Signed in.", h("div.qrdone", {}, icon("check", 34, 2.6)), h("h2", { text: "Signed in" }),
-    h("p.qrwait", {}, h("span.spin.sm"), S.signFor && S.signFor.app !== "home" ? `Opening ${APPS[S.signFor.app].name}` : "Opening your account"));
+    h("p.qrwait", {}, h("span.spin.sm"), S.signFor && S.signFor.app !== "home" ? `Opening ${signInName(S.signFor)}` : "Opening your account"));
   // (five in a row gone unscanned: resting, till it's asked for again)
   if (QRS.state === "rest") return qrPut(card, QRS.err || "Codes stop after ten minutes unused.", h("h2", { text: "Sign in with your phone" }),
     QRS.err ? h("p.said", { text: QRS.err }) : null,
@@ -3275,7 +3287,7 @@ function inviteCard() {
     h("ol.invite-steps", { "aria-label": "How it works" },
       step(icon("mail", 22, 1.9), "Open your invite"),
       step(icon("person", 22, 1.9), "Make your account"),
-      step(to ? h("img", { src: appIcon(to), alt: "" }) : icon("check", 22, 2.4), to ? `Back in ${APPS[to].name}` : "Use it everywhere")),
+      step(to && !forAstra(S.signFor) ? h("img", { src: appIcon(to), alt: "" }) : icon("check", 22, 2.4), to ? `Back in ${signInName(S.signFor)}` : "Use it everywhere")),
     h("form.form", { onsubmit: (e) => {
       e.preventDefault(); say(said, "");
       const m = /(?:#invite=|^)([A-Za-z0-9_-]{40,50})(?=[&\s]|$)/.exec(link.value.trim());

@@ -91,6 +91,9 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   }
   @Published private(set) var rider: String?
   @Published private(set) var astraAccount = false
+  // Kept only for the native acknowledgement screen. It deliberately
+  // survives an engine restart while the rider is copying their code.
+  @Published private(set) var issuedRecoveryCode: String?
   private var standalone: AstraAccount?
   private var entry: AstraEntry?
   @Published private(set) var riding = false
@@ -119,7 +122,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   private var download: Task<Void, Never>?
   @Published private(set) var fetching = false
   var updateLabel: String { world.waiting ? "Ready on relaunch" : fetching ? "Checking world…" : "Ride updates" }
-  var ready: Bool { engineReady && !checking && !busy && pairing == nil && !showingLogin }
+  var ready: Bool { engineReady && !checking && !busy && pairing == nil && !showingLogin && issuedRecoveryCode == nil }
   private let world = WorldStore()
   private var index: URL { world.index }
   @Published private(set) var engineReady = false
@@ -355,37 +358,89 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   func exportPending() { send("astraExportPending", true) }
 
   func clearAccessMessage() {
-    guard ready, owner == nil, !riding, !status.isEmpty else { return }
+    guard ready, owner == nil || astraAccount, !riding, !status.isEmpty else { return }
     status = ""
   }
 
-  func signInAstra(handle: String, password: String, key: String?) {
+  func dismissRecoveryCode() { issuedRecoveryCode = nil }
+
+  private func accessFailure(_ error:Error, denied:String, changingPassword:Bool = false) {
+    busy = false
+    switch error {
+    case AstraAccount.Failure.invalid, AstraAccount.Failure.denied:
+      status = denied
+    case AstraAccount.Failure.limited:
+      status = "Too many attempts. Wait a few minutes and try again."
+    case AstraAccount.Failure.expired:
+      expireStandalone()
+    case AstraAccount.Failure.conflict:
+      status = "The recovery code changed on another device. Try again for a new one."
+    case AstraAccount.Failure.missingCode:
+      status = astraAccount ? "Astra couldn’t display your recovery code. Generate a new one."
+        : "Sign in with your new password and generate a recovery code from your account menu."
+    default:
+      status = changingPassword
+        ? "Astra couldn’t confirm the change. Reconnect and try signing in with the new password."
+        : "Couldn’t reach Astra. Check your connection and try again."
+    }
+  }
+
+  func checkAstraKey(_ key:String, accepted:@escaping () -> Void) {
     guard ready, owner == nil, !riding else { return }
     let ticket = UUID()
     attempt = ticket
     busy = true
-    status = key == nil ? "Signing in to Astra…" : "Creating your Astra account…"
+    status = ""
     Task {
       do {
-        let account = try await AstraAccount.signIn(handle:handle,password:password,key:key)
+        try await AstraAccount.check(key)
+        guard ticket == attempt, owner == nil else { return }
+        busy = false
+        accepted()
+      } catch {
+        guard ticket == attempt else { return }
+        accessFailure(error,denied:"This key is unavailable. Check the key or sign in if you’ve used it before.")
+      }
+    }
+  }
+
+  func signInAstra(handle:String, password:String, key:String?, recoveryCode:String?) {
+    guard ready, owner == nil, !riding else { return }
+    let ticket = UUID()
+    attempt = ticket
+    busy = true
+    status = ""
+    Task {
+      do {
+        let (account,code) = try await AstraAccount.signIn(handle:handle,password:password,
+          key:key,recoveryCode:recoveryCode)
         guard attempt == ticket, owner == nil else { await account.logout(); return }
+        issuedRecoveryCode = code
         connect(account.rider, online:true, standalone:account)
-        return
       } catch {
         guard attempt == ticket else { return }
+        let denied = recoveryCode != nil ? "Check your username and most recent recovery code."
+          : key != nil ? "Choose another username or check your licence key again."
+          : "Check your Astra username and password."
+        accessFailure(error,denied:denied,changingPassword:key != nil || recoveryCode != nil)
+      }
+    }
+  }
+
+  func renewAstraCode(password:String) {
+    guard ready, !riding, astraAccount, let account = standalone, account.id == owner else { return }
+    let ticket = attempt
+    busy = true
+    status = ""
+    Task {
+      do {
+        let code = try await account.renew(password:password)
+        guard ticket == attempt, account.id == owner else { return }
+        issuedRecoveryCode = code
         busy = false
-        switch error {
-        case AstraAccount.Failure.invalid:
-          status = key == nil ? "Check your Astra username and password."
-            : "Check your username, password and licence key."
-        case AstraAccount.Failure.denied:
-          status = key == nil ? "Check your Astra username and password."
-            : "Check your licence key or choose a different Astra username."
-        case AstraAccount.Failure.limited:
-          status = "Too many attempts. Wait a few minutes and try again."
-        default:
-          status = "Couldn’t reach Astra. Check your connection and try again."
-        }
+      } catch {
+        guard ticket == attempt, account.id == owner else { return }
+        accessFailure(error,denied:"Check your current Astra password and try again.")
       }
     }
   }

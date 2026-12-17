@@ -42,6 +42,50 @@ import simd
     let account = try AstraAccount(login,expected:handle)
     precondition(Set(account.rider.keys) == ["id","name","astraAccount"])
     precondition(account.rider["astraAccount"] as? Bool == true)
+    let recovery = "ASTRA-R" + String(repeating:"-ABCD",count:8)
+    let pasted = recovery.lowercased().replacingOccurrences(of:"-",with:" ")
+    precondition(AstraAccount.validCode(pasted,recovery:true))
+    precondition(!AstraAccount.validCode(key,recovery:true))
+    precondition(!AstraAccount.validCode(recovery,recovery:false))
+    for bad in [String(recovery.dropLast()),recovery+"0",recovery+"\n","🚲"+recovery,
+      recovery+String(repeating:" ",count:60)] {
+      let invalid = try? AstraAccount.loginRequest(handle:handle,password:password,key:nil,recoveryCode:bad)
+      precondition(invalid == nil)
+    }
+    let mixed = try? AstraAccount.loginRequest(handle:handle,password:password,key:key,recoveryCode:recovery)
+    let wrongKind = try? AstraAccount.checkRequest(recovery)
+    let weakRenewal = try? account.renewRequest(password:"short")
+    precondition(mixed == nil && wrongKind == nil && weakRenewal == nil)
+    let check = try AstraAccount.checkRequest(key)
+    let reset = try AstraAccount.loginRequest(handle:handle,password:password,key:nil,recoveryCode:pasted)
+    let renew = try account.renewRequest(password:password)
+    for (req,expected) in [
+      (check,["action":"check","key":key]),
+      (reset,["action":"recover","handle":handle,"password":password,"recoveryCode":pasted]),
+      (renew,["action":"renew","password":password,"token":token])
+    ] {
+      precondition(req.url?.absoluteString == InFlite.origin + standalonePath && req.httpMethod == "POST")
+      precondition(!req.httpShouldHandleCookies && req.value(forHTTPHeaderField:"Cookie") == nil)
+      precondition(req.value(forHTTPHeaderField:"Origin") == InFlite.origin)
+      let fields = try JSONDecoder().decode([String:String].self,from:req.httpBody!)
+      precondition(fields == expected)
+    }
+    let recovered = try JSONEncoder().encode(["id":id,"handle":handle,"token":token,"recoveryCode":recovery])
+    let replacement = try JSONEncoder().encode(["recoveryCode":recovery])
+    let restored = try AstraAccount(recovered,expected:handle)
+    precondition(Set(restored.rider.keys) == ["id","name","astraAccount"])
+    precondition(restored.rider["id"] as? String == id && restored.rider["name"] as? String == handle)
+    for data in [recovered,replacement] {
+      let code = try AstraAccount.issuedCode(data)
+      precondition(code == recovery)
+    }
+    for bad in [key,token,"",recovery+"-ABCD",pasted] {
+      let data = try JSONEncoder().encode(["recoveryCode":bad])
+      let rejected = try? AstraAccount.issuedCode(data)
+      precondition(rejected == nil)
+    }
+    precondition(AstraAccess.create.back == .licence && AstraAccess.recover.back == .signIn)
+    precondition(AstraAccess.renew.back == .entry && AstraAccess.licence.back == .entry)
     let valid = try JSONEncoder().encode(["id":id,"handle":handle])
     let stale = try JSONEncoder().encode(["id":id,"handle":"other"])
     precondition(account.matches(valid) && !account.matches(stale))
@@ -364,8 +408,19 @@ import simd
         width:1180,height:720,at:directory.appendingPathComponent("Astra-home-login.png"))
       try await capture(AstraWindow(host:host).welcome(rider:nil,online:false,page:.constant(.signIn)),
         width:900,height:610,at:directory.appendingPathComponent("Astra-home-access.png"))
+      try await capture(AstraWindow(host:host).welcome(rider:nil,online:false,page:.constant(.licence)),
+        width:900,height:610,at:directory.appendingPathComponent("Astra-home-licence.png"))
       try await capture(AstraWindow(host:host).welcome(rider:nil,online:false,page:.constant(.create)),
         width:900,height:610,at:directory.appendingPathComponent("Astra-home-create.png"))
+      try await capture(AstraWindow(host:host).welcome(rider:nil,online:false,page:.constant(.recover)),
+        width:900,height:610,at:directory.appendingPathComponent("Astra-home-recover.png"))
+      try await capture(AstraWindow(host:host).welcome(rider:"test_rider",online:true,
+        standalone:true,page:.constant(.renew)),
+        width:900,height:610,at:directory.appendingPathComponent("Astra-home-renew.png"))
+      let synthetic = "ASTRA-R" + String(repeating:"-0000",count:8)
+      try await capture(AstraRecoveryReceipt(code:synthetic,done:{}).foregroundStyle(.white)
+        .frame(maxWidth:.infinity,maxHeight:.infinity).background(Skyline()),
+        width:900,height:610,at:directory.appendingPathComponent("Astra-home-recovery-card.png"))
       try await capture(AstraWindow(host:host).settings(standalone:true)
         .frame(maxHeight:.infinity).background(.regularMaterial),
         width:360,height:390,at:directory.appendingPathComponent("Astra-home-settings.png"))
