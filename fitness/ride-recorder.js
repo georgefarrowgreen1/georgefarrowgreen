@@ -179,6 +179,13 @@ function observeErg(control,samples) {
   }
 }
 
+// CPS on a trainer can supply useful riding data on its own. Control
+// safety uses item.received, which only FTMS motion reports can advance.
+function lastRidingData(item){
+  const power=item?.values?.pwr?.now;
+  return power==null?item?.received:Math.max(power,item.received??power);
+}
+
 // Use the same valid, gap-delimited sample window in setup and during a
 // ride. Don't copy the notification history into the live recorder loop.
 export function trainerReports(item,now) {
@@ -187,6 +194,8 @@ export function trainerReports(item,now) {
   const lastPower=power?.at(-1)?.now??-Infinity;
   const watts=now-lastPower<staleAfter;
   const times=watts?power:item.motionTimes;
+  // Report the FTMS feed independently. A still-live meter, even one
+  // inside this turbo, does not mean it is safe to resume resistance.
   const fresh=Number.isFinite(item.received)&&now-item.received<staleAfter;
   let count=0,gap=0,latest=watts?lastPower:times?.at(-1),first=latest;
   if(fresh&&times)for(let i=times.length-2;i>=0;i--){
@@ -461,8 +470,10 @@ export class Trainer {
         if(this.calibrating)this.endSpin(reason);
         else if(this.starting)this.stop();
         this.lost(reason);
+        return false;
       }
       if (!pause) this.owned=false;
+      return true;
     });
     return this.queue;
   }
@@ -481,8 +492,11 @@ export class Trainer {
   }
 }
 
-async function controlFor(service,lost) {
+async function controlFor(service,lost,item) {
   const features=await (await service.getCharacteristic(0x2acc)).readValue();
+  // Fitness Machine Features bit 14 advertises measured power. The
+  // separate target-setting bits describe resistance control only.
+  item.supportsPower=!!(features.getUint32(0,true)&(1<<14));
   const flags=features.getUint32(4,true), ranges={};
   for(const [mode,flag,uuid] of [["erg",8,0x2ad8],["level",4,0x2ad6]]) {
     if (!(flags&flag)) continue;
@@ -539,8 +553,18 @@ export async function zeroOffset(point) {
 async function approvedDevice(bluetooth,id){
   if(typeof id!=="string"||!id||!bluetooth?.getDevices)throw Error("Pair this sensor again.");
   const found=(await bluetooth.getDevices()).find(device=>device.id===id);
-  if(!found)throw Error("Pair this sensor again.");
+  if(!found)throw new DOMException("Pair this sensor again.","NotAllowedError");
   return found;
+}
+
+// Use the measurement clock, not the GATT connection flag. A trainer can
+// supply speed/cadence without watts, or continue sending only heart rate.
+export function sensorLink(kind,item,now) {
+  const reading=kind==="power"?item.values.pwr?.now:lastRidingData(item);
+  const age=now-(reading??item.connectedAt);
+  if(reading!=null&&age<staleAfter)return "live";
+  if(age>=6000)return "silent";
+  return reading!=null||age>=staleAfter?"stale":"waiting";
 }
 
 export class Sensors {
@@ -548,42 +572,53 @@ export class Sensors {
   devices=new Map();
   pending=new Set();
   disposed=false;
-  async pair(kind,changed,lost,remembered) {
+  async pair(kind,changed,lost,remembered,sessionDevice,valid=()=>true) {
     if (this.disposed || this.pending.has(kind) || this.devices.has(kind)) return;
     this.pending.add(kind);
     const [serviceID,measurement]=services[kind];
     let device, item;
     try {
-      // The native bridge resolves remembered peripheral UUIDs itself. Web
-      // Bluetooth may only reconnect grants still present in getDevices().
-      device=remembered&&(this.grantsOnly||this.bluetooth.getDevices)
-        ?await approvedDevice(this.bluetooth,remembered)
-        :await this.bluetooth.requestDevice({filters:[{services:[serviceID]}],...(remembered?{remembered}:{})});
-      if (this.disposed) {device.gatt.disconnect();return;}
+      // Where getDevices is unavailable the original, user-selected handle
+      // is the only web capability that can be reused within this recorder.
+      // A saved ID alone must never open a browser chooser.
+      if(remembered&&this.grantsOnly&&!this.bluetooth?.getDevices&&sessionDevice?.id===remembered)
+        device=sessionDevice;
+      else if(remembered&&(this.grantsOnly||this.bluetooth.getDevices))
+        device=await approvedDevice(this.bluetooth,remembered);
+      else device=await this.bluetooth.requestDevice({filters:[{services:[serviceID]}],
+        ...(kind==="trainer"?{optionalServices:[services.power[0]]}:{}),...(remembered?{remembered}:{})});
+      if (this.disposed||!valid()) throw new DOMException("Pairing cancelled.","AbortError");
       const server=await device.gatt.connect();
+      if(this.disposed||!valid())throw new DOMException("Pairing cancelled.","AbortError");
       const service=await server.getPrimaryService(serviceID);
       const ch=await service.getCharacteristic(measurement);
-      const control=kind==="trainer"?await controlFor(service,lost).catch(()=>null):null;
-      item={ch,device,control,values:{}};
+      item={ch,device,server,values:{}};
+      item.control=kind==="trainer"?await controlFor(service,lost,item).catch(()=>null):null;
       if(kind==="power"&&device.diagnostics){
         try{
           const features=await (await service.getCharacteristic(0x2a65)).readValue();
           if(features.getUint32(0,true)&512)item.zero=await service.getCharacteristic(0x2a66);
         }catch{}
       }
-      item.read=e=>this.read(item,kind,e.target.value,Number.isFinite(e.astraCapturedAt)?e.astraCapturedAt:performance.now());
+      let starting=true;
+      item.read=e=>{
+        if(!starting||valid())this.read(item,kind,e.target.value,Number.isFinite(e.astraCapturedAt)?e.astraCapturedAt:performance.now());
+      };
       item.gone=()=>{
         if (this.devices.get(kind)!==item) return;
         this.remove(kind);
-        if (kind==="trainer") lost("Trainer disconnected. Check resistance before resuming.");
-        else changed(kind+" disconnected");
+        if(starting&&!valid())return;
+        if (kind==="trainer") lost("Trainer disconnected. Check resistance before resuming.",device,item);
+        else changed(kind+" disconnected",device);
       };
-      if (this.disposed || !device.gatt.connected) throw Error("Device disconnected.");
+      if (this.disposed || !valid() || !device.gatt.connected) throw Error("Device disconnected.");
       this.devices.set(kind,item);
       device.addEventListener("gattserverdisconnected",item.gone);
       ch.addEventListener("characteristicvaluechanged",item.read);
+      item.connectedAt=performance.now();
       await ch.startNotifications();
-      if (this.disposed || this.devices.get(kind)!==item || !device.gatt.connected) throw Error("Device disconnected.");
+      if (this.disposed || !valid() || this.devices.get(kind)!==item || !device.gatt.connected) throw Error("Device disconnected.");
+      starting=false;
     } catch (err) {
       if (item) {
         if (this.devices.get(kind)===item) this.remove(kind);
@@ -592,6 +627,51 @@ export class Sensors {
       if (device && ![...this.devices.values()].some(i=>i.device===device)) device.gatt?.disconnect();
       throw err;
     } finally { this.pending.delete(kind); }
+  }
+  // Some turbos supply speed via FTMS but watts on the same device's
+  // Cycling Power Service. Probe it once after allowing the first FTMS
+  // frame through. This is part of the trainer, never a second saved role.
+  async checkTrainerPower(now){
+    const item=this.devices.get("trainer");
+    if(!item?.server||item.probedPower||item.values.pwr||this.pending.size||
+      now-item.connectedAt<500||item.control?.pending||item.control?.calibrating||
+      this.devices.get("power")?.device===item.device)return;
+    item.probedPower=true;
+    const stillHere=()=>this.devices.get("trainer")===item;
+    try{
+      const [serviceID,uuid]=services.power;
+      const service=await item.server.getPrimaryService(serviceID);
+      const ch=await service.getCharacteristic(uuid);
+      if(!stillHere()||item.values.pwr||ch===item.ch||
+        ch.properties?.notify===false&&!ch.properties.indicate||
+        this.devices.get("power")?.device===item.device)return;
+      const read=e=>{
+        if(!stillHere())return;
+        const at=Number.isFinite(e.astraCapturedAt)?e.astraCapturedAt:performance.now();
+        // Prefer fresh FTMS watts (including zero). A CPS packet must
+        // never extend the trainer-control heartbeat or mask FTMS loss.
+        if(at<0||at<item.values.pwr?.now||at-item.ftmsPowerAt<staleAfter)return;
+        const n=decodeSensor("power",e.target.value)?.pwr;
+        if(Number.isFinite(n)&&n>=0&&n<=4000)this.power(item,n,at);
+      };
+      item.cps={ch,read};
+      ch.addEventListener("characteristicvaluechanged",read);
+      await ch.startNotifications();
+      if(stillHere())item.supportsPower=true;
+    }catch{
+      // Older grants and measurement-only FTMS devices need no new prompt.
+      if(item.cps)item.cps.ch.removeEventListener("characteristicvaluechanged",item.cps.read);
+      delete item.cps;
+    }
+  }
+  power(item,n,now){
+    // Keep only a short, device-local history. No raw radio stream in
+    // the recording, shared presence, Companion or recovery data.
+    const samples=item.powerSamples??=[];
+    if(samples.at(-1)?.now===now)samples.pop();
+    item.values.pwr={n,now};
+    samples.push(item.values.pwr);
+    while(samples.length>128||samples[0].now<now-9000)samples.shift();
   }
   read(item,kind,value,now) {
     if(!Number.isFinite(now)||now<item.lastNotification)return;
@@ -637,16 +717,14 @@ export class Sensors {
     for (const [key,max] of Object.entries({hr:250,cad:250,pwr:4000,spd:45,rps:24})) {
       const n=packet[key];
       if (!Number.isFinite(n) || n<0 || n>max || (key==="hr" && !n)) continue;
-      item.values[key]={n,now};
       if(key==="pwr"){
-        // Keep only a short, device-local history. No raw radio stream in
-        // the recording, shared presence, Companion or recovery data.
-        const samples=item.powerSamples??=[];
-        if(samples.at(-1)?.now===now)samples.pop();
-        samples.push(item.values[key]);
-        while(samples.length>128||samples[0].now<now-9000)samples.shift();
-        if(kind==="trainer"&&item.control?.change)observeErg(item.control,samples);
-      }
+        if(now<item.values.pwr?.now)continue;
+        this.power(item,n,now);
+        if(kind==="trainer"){
+          item.ftmsPowerAt=now;
+          if(item.control?.change)observeErg(item.control,item.powerSamples);
+        }
+      }else item.values[key]={n,now};
       // A trainer can keep sending heart rate or empty FTMS fragments
       // after its ride data stops. Zero speed, cadence or watts is valid.
       if (kind!=="trainer" || key==="spd" || key==="cad" || key==="pwr") item.received=now;
@@ -710,9 +788,16 @@ export class Sensors {
     this.devices.delete(kind);
     item.control?.disconnect();
     item.ch.removeEventListener("characteristicvaluechanged",item.read);
-    if ([...this.devices.values()].some(i=>i.device===item.device)) item.ch.stopNotifications?.().catch(()=>{});
+    item.cps?.ch.removeEventListener("characteristicvaluechanged",item.cps.read);
+    const shared=[...this.devices.values()].some(i=>i.device===item.device);
+    if(shared){
+      const trainer=this.devices.get("trainer");
+      const sameProfile=kind==="power"&&trainer?.device===item.device&&trainer.cps;
+      if(!sameProfile)item.ch.stopNotifications?.().catch(()=>{});
+      if(item.cps&&this.devices.get("power")?.device!==item.device)item.cps.ch.stopNotifications?.().catch(()=>{});
+    }
     item.device.removeEventListener("gattserverdisconnected",item.gone);
-    if (![...this.devices.values()].some(i=>i.device===item.device)) item.device.gatt?.disconnect();
+    if (!shared) item.device.gatt?.disconnect();
   }
   close() {
     this.disposed=true;
@@ -1092,6 +1177,7 @@ async function startRecorder(opts) {
   let remember=!!saved;
   saved??={};
   const reconnect=new Map();
+  let restoredLink,unavailable,backgroundPair;
   if (!current()) return;
   const sensors=new Sensors(opts.mac?(opts.bluetooth??null):undefined,!opts.mac), scope=new AbortController(), signal=scope.signal;
   const modal=h("dialog.rr",{ "aria-labelledby":"rr-title" });
@@ -1127,7 +1213,7 @@ async function startRecorder(opts) {
       if(live()&&status.hidden)warn("Fan bridge unavailable. Check the fan.",4000);
     });
   }
-  const motionDevice=()=>["power","trainer","cadence"].some(kind=>sensors.devices.has(kind));
+  const motionDevice=()=>["power","trainer","cadence"].some(kind=>sensors.devices.has(kind)||reconnect.has(kind));
   let checkingRide=false,ridePrefs,guideStep,quickUntil=0,astraPrefs;
   async function enableWorld(){
     loadingWorld=true;
@@ -1306,6 +1392,7 @@ async function startRecorder(opts) {
     const now=performance.now();
     const service=!intermediate||now-lastService>=480;
     if(service)lastService=now;
+    if(service&&indoor&&["paused","setup","recording"].includes(phase))sensors.checkTrainerPower(now);
     if(phase==="paused"||phase==="setup")diagnostics();
     if(quickUntil){
       if(now>=quickUntil||document.hidden||document.querySelectorAll("dialog[open]").length!==1)cancelQuick();
@@ -1319,8 +1406,8 @@ async function startRecorder(opts) {
     }
     if (phase==="recording") {
       const gap=(now-lastTick)/1000;
-      const device=sensors.devices.get("trainer"),lastData=device?.received;
-      const age=now-(lastData??since);
+      const device=sensors.devices.get("trainer"),lastData=control==="free"?lastRidingData(device):device?.received;
+      const age=now-(lastData??Math.max(since,device?.connectedAt??0));
       if(t?.active)t.fresh(now);
       if(device&&age>=staleAfter){
         if(control!=="free")easeTrainer=true;
@@ -1338,14 +1425,21 @@ async function startRecorder(opts) {
       if (control!=="free" && (t?.dataExpired||now-Math.max(since,lastData??0)>=stopAfter)) {
         // The link may still accept commands. Stop once, discard queued
         // targets and leave control off until the rider opts back in.
-        t?.stop();
+        const stopped=t?.stop();
         trainerLost("Trainer data stopped. Check resistance before resuming.",true);
+        // A controlled link is only eligible for repair after the safety
+        // stop has completed. Never reissue an ERG/grade target on reconnect.
+        stopped?.then(confirmed=>{if(confirmed&&phase==="paused")repairSilent("trainer",device,performance.now());});
         return;
       }
       if ((gap>10 && control!=="free") || (world && gap>5)) {
         pause(true);
         warn("Recording paused after an interruption. Check your setup before resuming.");
         return;
+      }
+      if(service&&world){
+        repairSilent("power",sensors.devices.get("power"),now);
+        repairSilent("trainer",device,now);
       }
       elapsed=base+(now-since)/1000;
       const sec=Math.floor(elapsed), values=snapshot(now);
@@ -1523,18 +1617,40 @@ async function startRecorder(opts) {
       else if(panel.children[i].textContent!==text)panel.children[i].textContent=text;
     });
   }
+  function showTrainerPower(row){
+    const item=sensors.devices.get("trainer");
+    const line=row.querySelector("[data-trainer-power]");
+    if(!line)return;
+    const power=item?.values.pwr;
+    const live=power!=null&&performance.now()-power.now<staleAfter;
+    const fromTrainer=!!(power||item?.supportsPower||item?.hadPower);
+    const signal=live?"live":power?"stale":"waiting";
+    const text=fromTrainer?"From smart trainer · "+(live?Math.round(power.n)+" W":"Waiting for power"):"";
+    if(line.textContent!==text)line.textContent=text;
+    if(line.hidden===fromTrainer)line.hidden=!fromTrainer;
+    if(line.dataset.signal!==signal)line.dataset.signal=signal;
+    const action=fromTrainer?"Change":"Pair";
+    const badge=row.querySelector("b");
+    if(badge.textContent!==action){
+      badge.textContent=action;
+      if(fromTrainer)row.setAttribute("aria-label","Change power meter. From smart trainer. Pair a separate meter.");
+      else row.removeAttribute("aria-label");
+    }
+  }
   function diagnostics(){
     readiness?.refresh();
+    const row=main.querySelector('[data-sensor="power"]');
+    if(row)showTrainerPower(row);
     for(const [kind,item] of sensors.devices){
       const line=main.querySelector('[data-sensor="'+kind+'"] small');
       if(!line)continue;
-      const now=performance.now(),age=Math.floor((now-item.received)/1000);
+      const now=performance.now(),last=item.received,age=Math.floor((now-last)/1000);
       if(item.device.diagnostics&&(!item.checked||now-item.checked>=6000)){
         item.checked=now;
         item.device.diagnostics().then(info=>{item.info=info;item.infoAt=performance.now();}).catch(()=>{});
       }
       const info=item.info||{};
-      const signal=item.received==null?"waiting":now-item.received<staleAfter?"live":"stale";
+      const signal=last==null?"waiting":now-last<staleAfter?"live":"stale";
       const state=signal==="waiting"?"Awaiting data":signal==="live"?"Live":age+" s since data";
       const name=item.device.name||"Connected";
       const data=[world&&signal!=="live"?name+" ("+state+")":name+" · "+state];
@@ -1559,58 +1675,136 @@ async function startRecorder(opts) {
     if(!canRemember)return;
     (remember?storage.put(sensorKey,saved):storage.del(sensorKey)).catch(()=>warn("Couldn’t update remembered sensors."));
   }
-  // The current Mac session may recover a dropped connection even without
-  // persisting a device ID. Only the Remember choice survives closing it.
-  function retry(kind,n=0){
-    const id=saved[kind];
-    if(!live()||!id||(!opts.mac&&(!remember||!world||n>=3)))return;
-    clearTimeout(reconnect.get(kind));
-    reconnect.set(kind,setTimeout(async()=>{
+  // Only IDs explicitly remembered by the rider survive this recorder.
+  // Each retry owns one token. Forget, Disconnect and close invalidate even
+  // a pending Bluetooth request, whose promise may resolve much later.
+  function cancelRetry(kind){
+    const link=reconnect.get(kind);
+    if(link){
+      clearTimeout(link.timer);
       reconnect.delete(kind);
-      if(!opts.mac&&(!world||!remember))return;
-      if(!live()||saved[kind]!==id||sensors.devices.has(kind)||!["paused","setup","recording"].includes(phase))return;
-      if(document.hidden||sensors.pending.size||savePending||trainer()?.calibrating)return retry(kind,n);
-      await pair(kind,id,true);
-      if(saved[kind]===id&&!sensors.devices.has(kind))retry(kind,Math.min(n+1,5));
-    },1000*Math.min(30,2**n)));
+    }
+    if(restoredLink?.kind===kind)restoredLink=null;
+    if(unavailable===kind)unavailable=null;
   }
-  async function pair(kind,remembered,recovering=false) {
+  function retry(kind,device,previous){
+    const id=device?.id||saved[kind];
+    if(!live()||!id||(!opts.mac&&!world)||(!device&&!remember&&!opts.mac))return false;
+    if(!reconnect.has(kind)){
+      const link={kind,id,device,attempts:0,hasPower:!!(previous?.hadPower||previous?.values.pwr)};
+      reconnect.set(kind,link);
+      schedule(link,200);
+    }
+    return true;
+  }
+  function schedule(link,delay){
+    if(link.busy||document.hidden)return;
+    clearTimeout(link.timer);
+    link.timer=setTimeout(async()=>{
+      const {kind,id}=link;
+      if(!live()||document.hidden||reconnect.get(kind)!==link||(!opts.mac&&!world))return;
+      if(!["paused","setup","recording"].includes(phase)||savePending)return;
+      // CoreBluetooth resolves one peripheral at a time. Busy time does
+      // not consume an attempt or lengthen the other sensor's backoff.
+      if(sensors.pending.size||trainer()?.calibrating)return schedule(link,200);
+      link.busy=true;link.refresh=false;
+      backgroundPair=link;
+      try{await pair(kind,id,link);}
+      finally{backgroundPair=null;link.busy=false;}
+      if(reconnect.get(kind)===link)schedule(link,[600,1250,2500][link.attempts++]??5000);
+    },delay);
+  }
+  function repairSilent(kind,item,now){
+    if(!item||!world||!live()||document.hidden||!item.device.id||sensors.pending.size||
+      reconnect.has(kind)||trainer()?.calibrating||sensors.devices.get(kind)!==item||
+      sensorLink(kind,item,now)!=="silent")return;
+    const t=item.control;
+    if(kind==="trainer"&&(control!=="free"||t?.active||t?.owned||t?.pending))return;
+    // remove() only stops this subscription if another role shares the radio.
+    if(retry(kind,item.device,item)){
+      sensors.remove(kind);
+      if(phase==="paused")draw();
+    }
+  }
+  function rideSignal(now,watts){
+    let waiting;
+    for(const kind of ["power","trainer"]){
+      const link=reconnect.get(kind),item=sensors.devices.get(kind);
+      const name=kind==="trainer"?"trainer":"power meter";
+      if(link)return {state:"reconnecting",label:"Reconnecting "+name+"…"};
+      if(unavailable===kind)return {state:"unavailable",label:kind==="power"?"Pair power meter":"Pair trainer"};
+      if(!item)continue;
+      const health=sensorLink(kind,item,now);
+      if(health!=="live"){
+        if(health!=="waiting")item.recovering=true;
+        waiting={state:"waiting",label:health==="waiting"?"Waiting for power…":"No "+name+" data"};
+      }else if(kind==="trainer"&&watts==null&&(item.hadPower||item.values.pwr)){
+        // Speed-only fragments are useful. Preserve the subscription and
+        // never announce that power has returned until a watts frame arrives.
+        waiting={state:"waiting",label:"Waiting for power…"};
+        item.recovering=true;
+      }else if(item.recovering){
+        item.recovering=false;
+        restoredLink={kind,until:now+3000,label:(kind==="trainer"?"Trainer":"Power meter")+" back"};
+      }
+    }
+    if(waiting)return waiting;
+    if(restoredLink?.until>now&&sensors.devices.has(restoredLink.kind))
+      return {state:"restored",label:restoredLink.label};
+    return null;
+  }
+  async function pair(kind,remembered,link) {
     if (!live() || savePending || sensors.pending.size || trainer()?.calibrating) return;
-    if(!recovering)warn("");
+    if(!link){cancelRetry(kind);warn("");}
     if (sensors.devices.has(kind)) {
+      if(link){cancelRetry(kind);return;}
       if (kind==="trainer") {
         setControl("free");
         await trainer()?.stop();
+        cancelRetry(kind);
       }
       sensors.remove(kind);
       delete saved[kind];persistSensors();
     } else {
       try {
-        const pairing=sensors.pair(kind,()=>{
+        const pairing=sensors.pair(kind,(_,device)=>{
           if (!live()) return;
-          retry(kind);
-          warn(sensorNames[kind]+(saved[kind]?" disconnected. Reconnecting…":" disconnected. Pair again when ready."),0,kind);
+          const again=retry(kind,device);
+          if(phase==="recording"&&world&&kind==="power")renderLive();
+          else warn(sensorNames[kind]+(again?" disconnected. Reconnecting…":" disconnected. Pair again when ready."),0,kind);
           if (phase!=="recording") draw();
-        },reason=>{
-          trainerLost(reason);
-          if(!sensors.devices.has(kind))retry(kind);
-        },remembered);
-        if(phase!=="recording")draw();
+        },(reason,device,previous)=>{
+          const again=device&&retry(kind,device,previous);
+          if(again&&world&&phase==="recording"&&control==="free")renderLive();
+          else trainerLost(reason+(again?" Reconnecting…":""));
+        },remembered,link?.device,()=>live()&&(!link||
+          reconnect.get(kind)===link&&["paused","setup","recording"].includes(phase)));
+        if(phase!=="recording"&&!link)draw();
         await pairing;
         if (!live()) return;
-        if(recovering&&saved[kind]!==remembered){sensors.remove(kind);if(phase!=="recording")draw();return;}
-        if((opts.mac||remember)&&sensors.devices.get(kind)?.device.id){
-          saved[kind]=sensors.devices.get(kind).device.id;
+        if(link&&(reconnect.get(kind)!==link||!["paused","setup","recording"].includes(phase))){
+          sensors.remove(kind);
+          if(phase==="paused"||phase==="setup")draw();
+          return;
+        }
+        const item=sensors.devices.get(kind);
+        if(link&&item){
+          cancelRetry(kind);
+          item.recovering=!!link.device;
+          item.hadPower=link.hasPower;
+        }
+        if((opts.mac||remember)&&item?.device.id){
+          saved[kind]=item.device.id;
           if(remember)persistSensors();
         }
-        if(remembered&&sensors.devices.has(kind)&&!quickUntil){
-          if(kind==="trainer")warn(sensorNames[kind]+" reconnected. Check resistance before resuming.");
+        if(remembered&&item&&!quickUntil&&!(world&&phase==="recording"&&(kind==="trainer"||kind==="power"))){
+          if(kind==="trainer")warn("Smart trainer connected. Check resistance before resuming.");
           else if(status.hidden||status.classList.contains("rr-confirm")||disconnected===kind)
             warn(sensorNames[kind]+" reconnected.",3200);
         }
         if (kind==="trainer") {
           const t=trainer();
-          if (!t) warn("Connected for ride data only. This trainer didn’t offer FTMS control.");
+          if (!t&&(!link||!world)) warn("Ride data only · No resistance control");
           if (t?.ranges.level) {
             const {min,max}=t.ranges.level;
             level=(min+Math.round((max-min)*0.2))/10;
@@ -1618,8 +1812,15 @@ async function startRecorder(opts) {
         }
       } catch (e) {
         if (!live()) return;
-        if(recovering){if(phase!=="recording")draw();return;}
-        if(remembered)warn(sensorNames[kind]+" unavailable. Wake the sensor or pair again.");
+        if(link){
+          if(!["paused","recording","setup"].includes(phase))return;
+          if(reconnect.get(kind)===link&&!opts.mac&&["NotAllowedError","SecurityError"].includes(e.name)){
+            cancelRetry(kind);
+            if(link.device||phase==="recording")unavailable=kind;
+            warn(sensorNames[kind]+" unavailable. Pair again in Devices.",0,kind);
+          }else if(!link.refresh)return;
+        }
+        else if(remembered)warn(sensorNames[kind]+" unavailable. Wake the sensor or pair again.");
         else if (opts.mac) warn(e?.message||"Check Bluetooth access for Astra in System Settings.");
         else if (e.name!=="NotFoundError") warn("Couldn’t pair. Wake the sensor, close other training apps and try again.");
       }
@@ -1656,15 +1857,25 @@ async function startRecorder(opts) {
       const item=sensors.devices.get(kind);
       const label=h("span",{},sensorNames[kind],item && h("small",{text:item.device.name||"Connected"}));
       const glyph=world&&icon(sensorIcons[kind],21);
-      const action=item?"Disconnect":sensors.pending.has(kind)?"Pairing…":"Pair";
+      const retrying=reconnect.has(kind);
+      const autoPower=kind==="power"&&indoor&&!item&&!retrying&&!sensors.pending.has(kind);
+      if(autoPower)label.append(h("small",{"data-trainer-power":true,hidden:true}));
+      const action=retrying?"Stop retrying":item?"Disconnect":sensors.pending.has(kind)?"Pairing…":"Pair";
       // The whole empty slot can pair a device. Once connected, only the
       // explicit button can disconnect it while checking the readings.
-      const separate=world&&item;
-      const btn=button(separate?action:[glyph,label,h("b",{},action)],()=>pair(kind),separate?".as-disconnect":".rr-sensor");
+      const separate=world&&(item||retrying);
+      const btn=button(separate?action:[glyph,label,h("b",{},action)],()=>{
+        if(reconnect.has(kind)){
+          cancelRetry(kind);
+          if(disconnected===kind||kind==="trainer"&&reviewTrainer)warn(reviewTrainer?"Trainer disconnected. Check resistance before resuming.":"");
+          draw();
+        }else pair(kind);
+      },separate?".as-disconnect":".rr-sensor");
       const row=separate?h("div.rr-sensor",{},glyph,label,btn):btn;
       if(separate)btn.setAttribute("aria-label",action+" "+sensorNames[kind]);
-      btn.disabled=!!sensors.pending.size;
+      btn.disabled=!retrying&&!!sensors.pending.size;
       row.dataset.sensor=kind;
+      if(autoPower)showTrainerPower(row);
       section.append(row);
       if(item&&(opts.mac||world&&kind==="trainer")){
         const details=h("details",{},h("summary",{},sensorNames[kind]+" details"),
@@ -1686,18 +1897,18 @@ async function startRecorder(opts) {
         }));
       }
       if(!item&&canRemember&&saved[kind])section.append(button("Forget "+sensorNames[kind].toLowerCase(),()=>{
-        clearTimeout(reconnect.get(kind));delete saved[kind];persistSensors();draw();
+        cancelRetry(kind);delete saved[kind];persistSensors();draw();
       }));
     }
     if(canRemember&&(opts.mac||world)){
       const check=h("input",{type:"checkbox",checked:remember,onchange:()=>{
-        for(const timer of reconnect.values())clearTimeout(timer);
-        reconnect.clear();remember=check.checked;saved={};
+        for(const kind of reconnect.keys())cancelRetry(kind);
+        remember=check.checked;saved={};
         if(remember)for(const [role,item] of sensors.devices)saved[role]=item.device.id;
         persistSensors();draw();
       }});
       section.append(h("label.al-remember",{},check,opts.mac?"Remember and reconnect sensors on this Mac":"Reconnect approved sensors on this device"),
-        h("small",{},"Applies only to this device. Trainer control always starts off."));
+        h("small",{},"Save for future rides on this device. Dropped connections retry during this ride. Trainer control always starts off."));
     }
     const t=trainer();
     if(t?.spin){
@@ -1817,6 +2028,7 @@ async function startRecorder(opts) {
         if(control==="terrain")setControl("free");
       }
       indoor=k;
+      for(const kind of reconnect.keys())cancelRetry(kind);
       if(!k){setControl("free");sensors.remove("trainer");}
       warn("");draw();
     }
@@ -1956,7 +2168,7 @@ async function startRecorder(opts) {
       const resume=button("Resume",start,".rr-main");
       resume.disabled=!!sensors.pending.size || (!!ride.world && !world);
       const end=button("Finish",finish);
-      end.disabled=!!sensors.pending.size;
+      end.disabled=!!sensors.pending.size&&!backgroundPair;
       foot.replaceChildren(end,...(world?[world.summary()]:[]),resume);
     } else {
       foot.replaceChildren(button("Lap",()=>{tick();markLap(ride);backup();renderLive();}),button("Pause",()=>pause(),".rr-main"));
@@ -1966,8 +2178,10 @@ async function startRecorder(opts) {
   function renderLive() {
     const now=performance.now(), values=snapshot(now), interval=selected(), t=trainer();
     if (updateWorld && phase==="recording") {
-      const item=sensors.devices.get("trainer"),age=Math.floor((now-(item?.received??since))/1000);
+      const item=sensors.devices.get("trainer"),lastData=control==="free"?lastRidingData(item):item?.received;
+      const age=Math.floor((now-(lastData??Math.max(since,item?.connectedAt??0)))/1000);
       values.trainerStale=!!item&&age>=staleAfter/1000;
+      values.sensorStatus=rideSignal(now,values.pwr);
       const light=values.trainerStale?"Trainer stale · "+age+"s":control==="terrain"?"Slope "+(t?.target??"…")+"%":control==="free"?"":control==="erg"?"ERG "+(t?.target??"…")+" W":"Level "+(t?.target??"…");
       const cue=workoutGuide(steps,interval,ftp,scale,control==="erg"?t?.ranges.erg:null);
       const last=ride.laps.at(-1);
@@ -2012,7 +2226,7 @@ async function startRecorder(opts) {
 
 
   async function finish() {
-    if (phase!=="paused" || closing || savePending || sensors.pending.size) return;
+    if (phase!=="paused" || closing || savePending || (sensors.pending.size&&!backgroundPair)) return;
     if (ride.s.t.length<2) {discardFrom="paused";phase="discard";draw();return;}
     setControl("free");world?.stop();
     phase="review";
@@ -2101,12 +2315,15 @@ async function startRecorder(opts) {
   }
   function draw() {
     if (!live()) return;
+    if(backgroundPair)backgroundPair.refresh=true;
     if(!world||phase!=="setup"){readiness?.cancel();readiness=null;}
     modal.classList.toggle("rr-world",!!world && phase==="recording");
     modal.classList.toggle("as-studio",!!world && phase!=="recording");
     world?.decorate?.(modal);
     const changed=main.dataset.phase!==phase;
     if (changed) {
+      if(phase==="paused"&&["review","discard"].includes(main.dataset.phase))
+        for(const link of reconnect.values())schedule(link,200);
       main.dataset.phase=phase;
       main.scrollTop=0;
     }
@@ -2155,7 +2372,7 @@ async function startRecorder(opts) {
     world?.destroy();
     signal.aborted || scope.abort();
     release();
-    for(const id of reconnect.values())clearTimeout(id);
+    for(const kind of reconnect.keys())cancelRetry(kind);
     const t=trainer();
     t?.cancelSpin?.();
     if (t && (t.owned || t.active)) t.stop().finally(()=>sensors.close());
@@ -2180,7 +2397,10 @@ async function startRecorder(opts) {
         warn("Paused because "+product+" left the screen. Check your setup before resuming.");
       }
       if (!savePending) backup();
-    } else { tick();lockScreen(); }
+    } else {
+      for(const link of reconnect.values())schedule(link,0);
+      tick();lockScreen();
+    }
   });
   on(window,"pagehide",()=>{
     if (phase==="recording") pause();
@@ -2220,6 +2440,7 @@ async function startRecorder(opts) {
     }
   }
   if(remember)for(const kind of roles)if(!opts.connected?.[kind])retry(kind);
+  if(reconnect.size&&live()&&phase!=="recording")draw();
   return {
     close, destroy,
     suspend(){

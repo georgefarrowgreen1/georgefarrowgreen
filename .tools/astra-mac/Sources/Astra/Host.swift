@@ -53,7 +53,24 @@ struct AstraEntry {
   }
 }
 
-struct SensorLink { let id: String; let name: String }
+struct SensorLink {
+  let id: String
+  let name: String
+  var offersPower = false
+}
+
+extension Dictionary where Key == SensorRole, Value == SensorLink {
+  var powerViaTrainer: Bool { self[.power] == nil && self[.trainer]?.offersPower == true }
+  mutating func selectSensor(_ link: SensorLink, as role: SensorRole) {
+    self[role] = link
+    // One physical trainer must reach the ride engine only once, regardless
+    // of which of its two profiles the rider selected first.
+    if let trainer = self[.trainer], self[.power]?.id == trainer.id {
+      removeValue(forKey: .power)
+      self[.trainer]?.offersPower = true
+    }
+  }
+}
 
 // Logout invalidates every token issued for this device. A renderer
 // failure must clear the current rider without revoking saved sign-in.
@@ -183,6 +200,10 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     displays.changed = { [weak self] descriptor in self?.send("astraDisplayChanged", descriptor) }
     game.configuration.userContentController.addScriptMessageHandler(
       self, contentWorld: .page, name: "astra")
+    devices.trainerPowerAvailable = { [weak self] id in
+      guard let self, self.paired[.trainer]?.id == id else { return }
+      self.paired[.trainer]?.offersPower = true
+    }
     devices.emit = { [weak self] packet in
       guard let self else { return }
       if packet["bytes"] == nil, let id = packet["id"] as? String {
@@ -330,7 +351,8 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
         self.status = error ?? "Couldn’t pair that sensor."
         return
       }
-      self.paired[role] = SensorLink(id: id, name: info["name"] as? String ?? role.label)
+      self.paired.selectSensor(SensorLink(id: id, name: info["name"] as? String ?? role.label), as: role)
+      if role == .trainer { self.devices.inspectTrainerPower(id) }
     }
   }
   func launch(_ destination: RideDestination = .ride, watch: Bool = false, option:String = "", favorite:Int? = nil) {

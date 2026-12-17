@@ -17,7 +17,7 @@ for(const [a,b] of [[alex,maya],[maya,alex]]){
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM,args:gpu?["--enable-unsafe-swiftshader","--use-angle=swiftshader"]:["--disable-webgl"]});
 const errors=[];
-async function open(id,hub,width,theme,astra=false,acts=[]){
+async function open(id,hub,width,theme,astra=false,acts=[],sensor){
   const base = hub ? KIT : "https://fitness.localhost";
   const ctx = await browser.newContext({
     serviceWorkers: "block",
@@ -31,6 +31,7 @@ async function open(id,hub,width,theme,astra=false,acts=[]){
     localStorage.setItem("fitness:welcomed", "true");
     localStorage.setItem("fitness:asked", String(new Date().setHours(0, 0, 0, 0)));
   });
+  if(sensor)await ctx.addInitScript(fakeSensor,sensor);
   if(!gpu)await ctx.addInitScript(()=>{
     // Chromium may enable acceleration on transferred canvases despite
     // --disable-webgl. Exercise the no-3D browser path deterministically.
@@ -238,24 +239,30 @@ async function plannedTurn(p){
   const reversal=await p.evaluate(async()=>{
     const {createWorld}=await import("/fitness/alpine.js");
     const {spawn,travel}=await import("/fitness/alpine-course.js");
-    const state={...spawn("lake"),s:230},ride={world:state,mode:"solo"};
+    const state={...spawn("lake"),s:230,speed:10},ride={world:state,mode:"solo"};
     const world=createWorld({current:()=>true,metric:true,offline:true,profile:{},restored:{ride}});
     const host=document.createElement("div");
+    let coast;
     try{
       world.setup(true,false);
-      world.start(ride,false);
+      world.start(ride,true);
       world.mount(host,{control:"free",pause(){},lap(){}});
       const turn=[...host.querySelectorAll("button")].find(b=>b.textContent==="U-turn");
       travel(state,2);
       Object.assign(state,{seconds:.2,metres:2,speed:10});
       turn.click();turn.click();turn.click(); // One position for this physics tick.
-      travel(state,18);
-      Object.assign(state,{seconds:2,metres:20,speed:10});
+      coast=world.step(.1,{pwr:0,cad:0});
     }finally{world.stop();}
-    return ride.replay.map(([time,,s,dir,speed,metres])=>[time,s,dir,speed,metres]);
+    return {coast,replay:ride.replay.map(([time,,s,dir,speed,metres])=>[time,s,dir,speed,metres])};
   });
-  assert.deepEqual(reversal,[[0,230,1,0,0],[.2,232,-1,0,2],[2,214,-1,10,20]],
-    "A replay turns at the real wheel position instead of jumping back at the next sample");
+  const [start,turn,after]=reversal.replay;
+  assert.deepEqual(start,[0,230,1,0,0],"Resuming a ride still starts from rest");
+  assert.deepEqual(turn,[.2,232,-1,10,2],"U-turns keep speed and wheel position, including repeated taps");
+  assert.equal(reversal.replay.length,3);
+  assert(reversal.coast>.95&&reversal.coast<1.05,"Carry 36 km/h into the first 100 ms of coasting");
+  assert.equal(after[2],-1);
+  assert(Math.abs(after[1]-(232-reversal.coast))<1e-6&&after[3]>9.5&&after[4]===2+reversal.coast,
+    "The replay continues from the turn in the opposite direction without losing distance");
   const result=await p.evaluate(async()=>{
     const {createWorld}=await import("/fitness/alpine.js");
     const {spawn,roads,travel,fork}=await import("/fitness/alpine-course.js");
@@ -406,6 +413,142 @@ async function desktopRide({p,dialog,shot,click}){
   await p.waitForFunction(()=>!document.fullscreenElement);
   await key("h");
   assert(await dialog.getByRole("button",{name:"Resume"}).isVisible());
+}
+// ASTRA_RECONNECT=1. The trainer browser supports saved grants, while
+// the power meter browser only has the device picked for the current ride.
+function fakeSensor(kind){
+  const trainer=kind==="trainer";
+  const device=Object.assign(new EventTarget(),{id:kind,name:"Test "+kind});
+  const radio=window.radio={
+    pickers:0,attempts:[],watts:trainer?null:215,
+    drop(){this.droppedAt=performance.now();device.gatt.disconnect();}
+  };
+  device.gatt={
+    connected:false,
+    async connect(){
+      radio.attempts.push(performance.now());
+      if(radio.attempts.length===2)throw new DOMException("Out of range","NetworkError");
+      if(radio.attempts.length>2){
+        await new Promise(resolve=>{radio.release=resolve;});
+        delete radio.release;
+        radio.watts=null;
+      }
+      this.connected=true;
+      return this;
+    },
+    async getPrimaryService(id){
+      if(id!==(trainer?0x1826:0x1818))throw new DOMException("No other services","NotFoundError");
+      return this;
+    },
+    async getCharacteristic(id){
+      if(id!==(trainer?0x2ad2:0x2a63))throw new DOMException("Data only","NotFoundError");
+      const ch=new EventTarget();
+      ch.startNotifications=async()=>{
+        const update=()=>{
+          const w=radio.watts;
+          // A turbo can wake up with speed-only FTMS reports before watts.
+          if(w==null&&!trainer)return;
+          const packet=w==null?[0,0,0,0]:trainer?[68,0,16,14,180,0,w,0]:[0,0,w,0];
+          ch.value=new DataView(Uint8Array.from(packet).buffer);
+          ch.dispatchEvent(new Event("characteristicvaluechanged"));
+        };
+        update();this.timer=setInterval(update,150);
+      };
+      return ch;
+    },
+    disconnect(){
+      if(!this.connected)return;
+      this.connected=false;
+      clearInterval(this.timer);
+      device.dispatchEvent(new Event("gattserverdisconnected"));
+    }
+  };
+  radio.gatt=device.gatt;
+  const bluetooth={async requestDevice(){radio.pickers++;return device;}};
+  if(trainer)bluetooth.getDevices=async()=>radio.pickers?[device]:[];
+  Object.defineProperty(navigator,"bluetooth",{value:bluetooth});
+}
+async function reconnectRide(kind,width){
+  const {p,dialog,click,shot}=await open(alex,false,width,"dark",true,[],kind);
+  await click("Devices");
+  if(kind==="trainer")assert(!await dialog.getByRole("checkbox",{name:/approved sensors|remember.*sensors/i}).isChecked());
+  const row=dialog.locator('[data-sensor="'+kind+'"]');
+  const meter=dialog.locator('[data-sensor="power"]');
+  const integrated=meter.getByText(/From smart trainer/i);
+  await row.click();
+  await row.getByText("Disconnect").waitFor();
+  if(kind==="trainer"){
+    // The first watts can arrive well after service discovery and pairing.
+    await meter.getByText("Pair",{exact:true}).waitFor();
+    assert(!await integrated.isVisible(),"Speed alone is not a power measurement");
+    await p.evaluate(()=>radio.watts=215);
+    await integrated.filter({hasText:"215 W"}).waitFor();
+    await meter.getByText("Change",{exact:true}).waitFor();
+    assert.equal(await p.evaluate(()=>radio.pickers),1,"Trainer power needs no second picker");
+    await shot("trainer-power");
+  }
+  await click("Start ride");
+  const power=dialog.locator(".al-power b"),source=dialog.locator(".al-source");
+  // Radio retries run on timers even while a software renderer is busy.
+  const waitRadio=fn=>p.waitForFunction(fn,null,{polling:50,timeout:6000});
+  const check=async(status,pattern,watts)=>{
+    await source.locator('[role=status]').filter({hasText:pattern}).waitFor();
+    assert.equal(await source.getAttribute("data-link"),status);
+    assert.equal(await power.innerText(),watts);
+    assert.doesNotMatch(await source.innerText(),/Live sensors|Simulated|Trainer stale/i);
+    assert(await source.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"HUD sensor label fits");
+    await shot(kind+"-"+status);
+  };
+  await power.filter({hasText:"215"}).waitFor();
+  await dialog.locator(".al-load").waitFor({state:"hidden"});
+  await p.evaluate(()=>radio.drop());
+  await waitRadio(()=>!!radio.release);
+  const delay=await p.evaluate(()=>Math.round(radio.attempts[1]-radio.droppedAt));
+  assert(delay<1000,"Retry promptly on link loss");
+  await check("reconnecting",kind==="trainer"?/Reconnecting trainer/i:/Reconnecting power meter/i,"—");
+  // Stale age starts on the new connection, even deep into a ride.
+  if(kind==="trainer")await waitRadio(()=>performance.now()-radio.droppedAt>4100);
+  await p.evaluate(()=>radio.release());
+  await check("waiting",/Waiting for power/i,"—");
+  await p.evaluate(()=>radio.watts=231);
+  await check("restored",/back|restored|reconnected/i,"231");
+  if(kind==="power"){
+    // A stalled stream does not fire gattserverdisconnected.
+    await p.evaluate(()=>radio.watts=null);
+    await source.locator('[role=status]').filter({hasText:/No power meter data|Reconnecting/i}).waitFor({timeout:6500});
+    assert.equal(await power.innerText(),"—");
+    await waitRadio(()=>!!radio.release);
+    await p.evaluate(()=>radio.release());
+    await waitRadio(()=>radio.gatt.connected);
+    await p.evaluate(()=>radio.watts=174);
+    await power.filter({hasText:"174"}).waitFor();
+    await click("Pause");
+    await click("Devices");
+    await row.getByText("Disconnect").click();
+    await row.getByText("Pair",{exact:true}).waitFor();
+    // Allow the first and second retry deadlines to pass while paused.
+    await p.waitForTimeout(1100);
+  }else{
+    await click("Pause");
+    await click("Devices");
+    await integrated.filter({hasText:"231 W"}).waitFor();
+    // The trainer is the only source. Its power must disappear with it.
+    await p.evaluate(()=>radio.drop());
+    await row.getByText("Stop retrying").waitFor();
+    await meter.getByText("Pair",{exact:true}).waitFor();
+    assert(!await integrated.isVisible(),"Disconnected trainer cannot supply power");
+    // Closing the ride before a delayed connect returns must release it.
+    await waitRadio(()=>!!radio.release);
+  }
+  await click("Keep for later");
+  await dialog.waitFor({state:"hidden"});
+  if(kind==="trainer"){
+    await p.evaluate(()=>radio.release());
+    await waitRadio(()=>!radio.release&&!radio.gatt.connected);
+  }
+  assert.deepEqual(await p.evaluate(()=>[radio.pickers,radio.attempts.length,radio.gatt.connected]),[1,4,false]);
+  await p.context().close();
+  console.log("PASS "+kind+" automatic reconnect, first retry after "+delay+" ms, fresh telemetry, one picker, teardown");
 }
 // Keep the default ride one tap away. Secondary choices must survive the
 // full studio redraw triggered by changing direction or choosing a workout.
@@ -867,6 +1010,10 @@ try{
     await roamingClubs();
   }else if(process.env.ASTRA_ROAD_RIDERS){
     await roadRiders();
+  }else if(process.env.ASTRA_RECONNECT){
+    await reconnectRide("trainer",1440);
+    await reconnectRide("power",390);
+    assert.deepEqual(errors,[]);
   }else if(process.env.ASTRA_SETUP){
     await setupFlow();
   }else if(process.env.ASTRA_STUDIO){
