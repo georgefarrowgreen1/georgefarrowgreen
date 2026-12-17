@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {at,roads,travel,spawn,installCourse} from "../../../fitness/alpine-course.js";
-import {beginAttempt,climbPacing,climbLabel,scoreRide,summits,summitCourse,trackAttempt} from "../../../fitness/astra-expeditions.js";
+import {beginAttempt,climbPacing,climbLabel,crossesSummit,scoreRide,summits,summitCourse,trackAttempt} from "../../../fitness/astra-expeditions.js";
 
 function start(st){
   const rider={...st,metres:0,ascent:0};
@@ -127,4 +127,69 @@ test("a junction splits the tick across roads and a U-turn, jump or group assist
     step(st,roads[9].climb);
     assert.equal(scoreRide(null,st).climbs,undefined);
   }
+});
+
+test("a clockwise pass earns the same passport stamps as the opposite ascent, without a course medal",()=>{
+  const road=roads[9];
+  const st=start(spawn("cervo",-1));
+  step(st,road.length-road.climb-1);
+  assert.deepEqual(st.attempt.peaks,[]);
+  assert.equal(crossesSummit(road,st.s,st.dir,1),true);
+  step(st,1);
+  assert.equal(crossesSummit(road,st.s,st.dir,1),false);
+  const book=scoreRide(null,st);
+  assert.deepEqual(book.peaks,[road.name]);
+  assert.deepEqual(book.roads,[]);
+  assert.ok(book.climbs["9:-1"]);
+  step(st,road.climb+5);
+  assert.equal(st.edge,0);
+  step(st,roads[0].length);
+  const finished=scoreRide(null,st);
+  assert.deepEqual(finished.roads,[road.name,roads[0].name]);
+  assert.deepEqual(finished.records,{});
+  assert.deepEqual(finished.weeks,{});
+  const again=start(spawn("cervo"));
+  step(again,road.length+2);
+  const both=scoreRide(finished,again);
+  assert.deepEqual(both.peaks,[road.name]);
+  assert.deepEqual(both.roads,finished.roads);
+  assert.deepEqual(Object.keys(both.climbs).sort(),["9:-1","9:1"]);
+});
+
+test("clockwise passport stamps require an unassisted ride from the road entrance",()=>{
+  const road=roads[9];
+  for(const kind of ["late","summit","jump","turn","assist"]){
+    const st=start({...spawn("cervo",-1),s:kind==="late"?road.length-300:kind==="summit"?road.climb:road.length});
+    if(kind==="jump")st.s-=1000;
+    if(kind==="turn"){st.dir=1;step(st,0,1);st.dir=-1;}
+    if(kind==="assist")st.attempt.assisted=true;
+    step(st,st.s+1);
+    const book=scoreRide(null,st);
+    assert.deepEqual(book.peaks,[],kind);
+    assert.deepEqual(book.roads,[],kind);
+  }
+});
+
+test("clockwise junctions start a new passport road and a fresh climb clock",()=>{
+  const st=start({name:"free",edge:2,s:5,dir:-1,pick:1});
+  step(st,10);
+  assert.equal(st.edge,9);
+  close(climbPacing(st).elapsed,1);
+  step(st,st.s+1);
+  const book=scoreRide(null,st);
+  assert.deepEqual(book.roads,[roads[9].name]);
+  assert.deepEqual(book.peaks,[roads[9].name]);
+});
+
+test("starting at the top of a signature climb cannot award the ascent on the return",t=>{
+  t.after(()=>installCourse(null));
+  const road=installCourse(summitCourse(1));
+  const st=start(spawn("imported",-1));
+  assert.equal(crossesSummit(road,st.s,st.dir,10),false);
+  step(st,road.length+1);
+  step(st,road.length+1);
+  const book=scoreRide(null,st);
+  assert.deepEqual(book.peaks,[]);
+  assert.deepEqual(book.roads,[]);
+  assert.deepEqual(book.records,{});
 });

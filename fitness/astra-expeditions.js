@@ -160,24 +160,35 @@ export function climbLabel(info,near,far){
   }
   return parts.join(" · ");
 }
+// Public passes have an ascent from each end. Imported signature climbs
+// start in the valley and turn back at the summit, never on the other side.
+export function crossesSummit(road,s,dir,metres){
+  if(road.gain<100||dir<0&&road.id===IMPORTED)return false;
+  return dir>0?s<road.climb&&s+metres>=road.climb:s>road.climb&&s-metres<=road.climb;
+}
 export function beginAttempt(state){
   const key=courseKey(state),road=roads[state.edge];
   const summit=key.startsWith("summit");
   const valid=key!=="personal"&&key!=="free"&&state.dir===1&&state.s<.1;
-  return {key,valid,edge:state.edge,climb:newClimb(road,state.dir,state.s),roadStart:state.s<1&&state.dir===1,roads:[],peaks:[],
+  const roadStart=state.dir===1?state.s<1:road.id!==IMPORTED&&road.length-state.s<1;
+  return {key,valid,edge:state.edge,climb:newClimb(road,state.dir,state.s),roadStart,roadDir:state.dir,roadS:state.s,roads:[],peaks:[],
     gates:valid?raceGates(state):[],length:valid?(summit?road.length:plan(key).length):0,seconds:0,trace:[[0,0]],target:road.climb};
 }
 export function trackAttempt(run,st,oldS,oldDir,dt,ds){
   if(!run||dt<=0||run.assisted)return;
-  const road=roads[run.edge],finish=oldS+ds,changed=st.edge!==run.edge;
+  const road=roads[run.edge],changed=st.edge!==run.edge;
   trackClimb(run,road,oldDir,oldS,dt,ds);
-  if(run.roadStart&&oldDir===1&&road.gain>=100&&oldS<road.climb&&finish>=road.climb){
+  // Keep passport stamps separate from forward-only course times. Older
+  // drafts could only start a qualifying road in the forward direction.
+  if(oldDir!==(run.roadDir??1)||Math.abs(oldS-(run.roadS??oldS))>.1)run.roadStart=false;
+  run.roadDir=st.dir;run.roadS=st.s;
+  if(run.roadStart&&crossesSummit(road,oldS,oldDir,ds)){
     const name=road.source?.key||road.id!==IMPORTED&&road.name;
     if(name&&!run.peaks.includes(name))run.peaks.push(name);
   }
   if(changed){
-    if(run.roadStart&&oldDir===1&&!run.roads.includes(road.name))run.roads.push(road.name);
-    run.roadStart=oldDir===1;run.edge=st.edge;
+    if(run.roadStart&&road.id!==IMPORTED&&!run.roads.includes(road.name))run.roads.push(road.name);
+    run.roadStart=st.edge!==IMPORTED;run.edge=st.edge;
     // The tick straddles a junction. Only count the new road's fraction.
     const next=roads[st.edge],start=st.dir>0?0:next.length;
     const extra=Math.abs(st.s-start);

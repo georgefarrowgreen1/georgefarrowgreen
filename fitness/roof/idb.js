@@ -21,8 +21,10 @@ const open = () => {
     r.onupgradeneeded = () => r.result.createObjectStore(STORE);
     // (deleted elsewhere, as You's Sign Out does: the handle let go so that isn't held up)
     r.onsuccess = () => { const db = r.result; db.onversionchange = () => { db.close(); if (p === mine) p = null; }; res(db); };
-    r.onerror = () => { if (p === mine) p = null; rej(r.error); };
+    r.onerror = () => rej(r.error);
   }));
+  // An open can throw before it returns a request. Leave a newer session alone.
+  mine.catch(() => { if (p === mine) p = null; });
   return mine;
 };
 const run = async (mode, fn) => {

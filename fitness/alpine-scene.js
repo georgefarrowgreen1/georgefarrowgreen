@@ -122,7 +122,13 @@ class Mesh {
   }
   vertex(p,n,c,u=0,v=0,k=0){
     if(this.index && !this.gridCount)this.index.push(this.data.length/12);
-    this.data.push(...p,...n,...c,u,v,k);
+    this.pack(p,n,c,u,v,k);
+  }
+  // Match the four vec3 attributes in the VAO. Write a fixed stride
+  // without expanding three iterators per vertex. Indexed strips and
+  // rings build their own triangles, so packing never adds an index.
+  pack(p,n,c,u=0,v=0,k=0){
+    this.data.push(p[0],p[1],p[2],n[0],n[1],n[2],c[0],c[1],c[2],u,v,k);
   }
   quad(a,b,c,d,col,n,kind=0) {
     n=n||unit(cross(sub(b,a),sub(c,a)));
@@ -141,7 +147,8 @@ class Mesh {
       const t=j*TAU/sides,n=add(mul(u,cos(t)),mul(v,sin(t))),p=add(a,mul(n,r)),q=add(b,mul(n,s));
       if(this.index && !this.gridCount){
         const k=this.data.length/12;
-        this.data.push(...p,...n,...color,0,0,0,...q,...n,...color,0,0,0);
+        this.pack(p,n,color);
+        this.pack(q,n,color);
         if(j)this.index.push(k-2,k-1,k+1,k-2,k+1,k);
       }else if(j){
         this.vertex(A,N,color);this.vertex(B,N,color);this.vertex(q,n,color);
@@ -162,7 +169,7 @@ class Mesh {
         const vertex=[[x+X*rx,y+Y*ry,z+Z*rz],unit([X/rx,Y/ry,Z/rz]),col];
         if(this.index && !this.gridCount){
           const k=this.data.length/12,l=k-sides-1;
-          this.data.push(...vertex[0],...vertex[1],...col,0,0,0);
+          this.pack(vertex[0],vertex[1],col);
           if(j && i)this.index.push(l-1,l,k,l-1,k,k-1);
           continue;
         }
@@ -1067,7 +1074,7 @@ function forkBlades(m){
         const around=sub(strips[i][next],strips[i][(j+count-1)%count]);
         const axis=sub(strips[min(i+1,last)][j],strips[max(0,i-1)][j]);
         const n=unit(mul(cross(axis,around),d));
-        m.data.push(...strips[i][j],...n,...paint,0,0,60);
+        m.pack(strips[i][j],n,paint,0,0,60);
         const k=base+j,l=base+next;
         if(i)m.index.push(k-count,l-count,l,k-count,l,k);
         if(!i&&j>=2)m.index.push(base,k-1,k);
@@ -1106,7 +1113,7 @@ function bicycle(m) {
         const dx=abs(y)===1&&!m.low?0:x,dy=abs(x)===1&&!m.low?0:y;
         const slope=(dx*x*(after[1]-before[1])+dy*y*(after[2]-before[2]))/hypot(...delta);
         const n=unit(sub(add(mul(span,dx),mul(normal,dy)),mul(axis,slope)));
-        m.data.push(...u,...n,...c,p[1],p[2],part);
+        m.pack(u,n,c,p[1],p[2],part);
         if(i){
           const a=k+j,b=k+(j+1)%count;
           m.index.push(a-count,b-count,b,a-count,b,a);
@@ -1196,7 +1203,7 @@ function bicycle(m) {
     const length=sub(shell[min(i+1,shell.length-1)][j],shell[max(0,i-1)][j]);
     const breadth=sub(shell[i][next],shell[i][prev]);
     const n=unit(cross(length,breadth));
-    m.data.push(...shell[i][j],...n,...dark,0,0,58);
+    m.pack(shell[i][j],n,dark,0,0,58);
     const k=start+i*around+j,l=start+i*around+next;
     if(i)m.index.push(k-around,k,l,l,l-around,k-around);
     if((!i||i===shell.length-1)&&j>=2)m.index.push(k-j,k-1,k);
@@ -1231,7 +1238,7 @@ function bicycle(m) {
   for(let i=0;i<wing.length;i++)for(let j=0;j<section;j++){
     const across=sub(foilPoint(min(i+1,wing.length-1),j),foilPoint(max(0,i-1),j));
     const depth=sub(foilPoint(i,j+1),foilPoint(i,j-1));
-    m.data.push(...foilPoint(i,j),...unit(cross(depth,across)),...graphite,0,0,51);
+    m.pack(foilPoint(i,j),unit(cross(depth,across)),graphite,0,0,51);
     if(i){
       const k=base+i*section+j,l=base+i*section+(j+1)%section;
       m.index.push(k-section,l-section,l,k-section,l,k);
@@ -1453,7 +1460,7 @@ function bicycle(m) {
       for(let j=0;j<sides;j++){
         const h=cos(TAU*j/sides),l=sin(TAU*j/sides);
         const n=unit(sub(add(mul(across,h),mul(depth,l*w/r)),mul(axis,slope)));
-        m.data.push(...add(p,add(mul(across,h*w),mul(depth,l*r))),...n,...col,0,0,0);
+        m.pack(add(p,add(mul(across,h*w),mul(depth,l*r))),n,col);
         if(i){
           const a=k+j,b=k+(j+1)%sides;
           m.index.push(a-sides,b-sides,b,a-sides,b,a);
@@ -1503,7 +1510,7 @@ function contour(m,rows,sections=12,shape){
       const around=sub(points[i][(k+1)%count],points[i][(k+count-1)%count]);
       const along=sub(points[after][k],points[before][k]);
       const n=unit(cross(along,around));
-      m.data.push(...points[i][k],...mul(n,Math.sign(along[1])),...col,0,0,0);
+      m.pack(points[i][k],mul(n,Math.sign(along[1])),col);
     }
     return base;
   }
@@ -1590,7 +1597,7 @@ export function riderGeometry(low=false,ride=false){
       const [p,col]=grid[i][j];
       const u=sub(grid[i][j<cols?j+1:wrap?1:cols][0],grid[i][j?j-1:wrap?cols-1:0][0]);
       const v=sub(grid[min(rows,i+1)][j][0],grid[max(0,i-1)][j][0]);
-      m.data.push(...mul(p,.001),...unit(reverse?cross(v,u):cross(u,v)),...col,0,0,0);
+      m.pack(mul(p,.001),unit(reverse?cross(v,u):cross(u,v)),col);
       if(i&&j){
         const b=first+stride*i+j,a=b-stride;
         if(reverse)m.index.push(a-1,b-1,a,a,b-1,b);
@@ -1770,7 +1777,7 @@ export function riderGeometry(low=false,ride=false){
             const u=t/(path.length-1);
             const openX=openLength?d*(.013+openLength*u):0;
             const openY=openLength?.017-.011*u-cos(a)*r:0;
-            m.data.push(...add(centre,mul(n,r)),...n,...colour,0,openX,openY);
+            m.pack(add(centre,mul(n,r)),n,colour,0,openX,openY);
             if(t){
               const a=k+j,b=k+(j+1)%sides;
               m.index.push(a-sides,b-sides,b,a-sides,b,a);
@@ -1864,7 +1871,7 @@ export function riderGeometry(low=false,ride=false){
         const along=sub(surface(min(t+1,last.length-1),j),surface(max(0,t-1),j));
         const side=sub(surface(t,j+1),surface(t,j-1));
         const normal=unit(cross(side,along));
-        m.data.push(...surface(t,j),...normal,...(shape[j][1]<.15?sole:shoe),0,0,0);
+        m.pack(surface(t,j),normal,shape[j][1]<.15?sole:shoe);
         if(t){
           const a=k+j,b=k+(j+1)%n;
           m.index.push(a-n,b-n,b,a-n,b,a);

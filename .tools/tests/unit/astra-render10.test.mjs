@@ -81,6 +81,31 @@ test("The chain stays tangent and holds its length across every cassette, ring a
   }
 });
 
+test("The WebGL stream packs four vec3 attributes without iterating the input vectors or duplicating triangle indices",()=>{
+  const mesh=bikeGeometry(true,true);
+  const start=mesh.data.length/12,offset=mesh.index.length;
+  const p=[.18,.4,-.05],n=[0,0,-1],c=[-2,.375,.625];
+  let iterators=0;
+  for(const a of [p,n,c])a[Symbol.iterator]=function(){
+    iterators++;
+    return Array.prototype.values.call(this);
+  };
+  mesh.vertex(p,n,c,4,-1,39);
+  assert.deepEqual(mesh.data.slice(-12),[.18,.4,-.05,0,0,-1,-2,.375,.625,4,-1,39]);
+  assert.deepEqual(mesh.index.slice(offset),[start]);
+  // A four-sided tube contributes two vertices per station but builds
+  // its own eight triangles. The unindexed scenery after a grid contributes none.
+  mesh.tube([0,0,0],[0,1,0],.01,.02,c,4);
+  assert.equal(mesh.index.length,offset+1+8*3);
+  assert.equal(mesh.data.length,12*(start+1+10));
+  assert.deepEqual(mesh.data.slice(-6),[-2,.375,.625,0,0,0]);
+  mesh.gridCount=mesh.data.length/12;
+  mesh.vertex(p,n,c);
+  assert.equal(mesh.index.length,offset+1+8*3);
+  assert.deepEqual(mesh.data.slice(-12),[.18,.4,-.05,0,0,-1,-2,.375,.625,0,0,0]);
+  assert.equal(iterators,0);
+});
+
 test("Chase meshes retain articulated hardware and full finger contact within the ride triangle budget",()=>{
   const bike=bikeGeometry(false,true),body=riderGeometry(false,true);
   const triangles=(bike.index.length+body.index.length)/3;

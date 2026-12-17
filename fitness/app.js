@@ -1249,11 +1249,17 @@ const store = {
 // again: by account and activity, the last few used (keepFile), and cleared on signing out
 const idb = (() => {
   let p = null;
-  const open = () => (p ||= new Promise((res, rej) => {
-    const r = indexedDB.open("fitness", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore("files");
-    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-  }));
+  const open = () => {
+    if (p) return p;
+    const mine = (p = new Promise((res, rej) => {
+      const r = indexedDB.open("fitness", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("files");
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+    // A thrown open or a failed request must allow the next draft read to retry.
+    mine.catch(() => { if (p === mine) p = null; });
+    return mine;
+  };
   const run = async (mode, fn) => {
     const db = await open();
     return new Promise((res, rej) => { const t = db.transaction("files", mode), q = fn(t.objectStore("files")); t.oncomplete = () => res(q.result); t.onabort = t.onerror = () => rej(t.error || new Error("Fitness storage closed.")); });
@@ -1849,8 +1855,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "10.0.5";
-const NEWS = "Astra 10.0.5 keeps your race result through cooldown, cancels queued restarts if your trainer fails to pause and skips late turn alerts on Companion. Distant mountains refresh with less processing.";
+const BUILD = "10.0.6";
+const NEWS = "Astra 10.0.6 counts roads and summits in both directions, protects paused rides during storage interruptions and starts replay clips where you paused. Terrain, bikes and riders load faster.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

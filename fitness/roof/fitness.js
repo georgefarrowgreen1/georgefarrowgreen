@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "10.0.5";
-export const NEWS = "Astra 10.0.5 keeps your race result through cooldown, cancels queued restarts if your trainer fails to pause and skips late turn alerts on Companion. Distant mountains refresh with less processing.";
+export const BUILD = "10.0.6";
+export const NEWS = "Astra 10.0.6 counts roads and summits in both directions, protects paused rides during storage interruptions and starts replay clips where you paused. Terrain, bikes and riders load faster.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
