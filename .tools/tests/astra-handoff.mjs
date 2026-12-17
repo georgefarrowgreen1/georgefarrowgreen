@@ -87,6 +87,7 @@ try{
   await button(phone,"Close").click();
   await host.evaluate(()=>window.setup());
   const setup=host.locator("dialog.rr");
+  await setup.locator(".as-explore-earth").click();
   await button(setup,"Route handoff").click();
   await button(host,"Use route").waitFor();
   await check(host,"handoff-received");
@@ -95,6 +96,7 @@ try{
   await button(host,"Use route").click();
   await host.locator(".ah-dialog").waitFor({state:"detached"});
   assert.equal(await select(setup,"Route").inputValue(),"lake");
+  await setup.locator(".as-route-options").click();
   assert.equal(await select(setup,"Direction").inputValue(),"-1");
   await button(setup,"Devices").click();
   assert.equal(await setup.getByText("Allow Companion to shift virtual gears").count(),0);

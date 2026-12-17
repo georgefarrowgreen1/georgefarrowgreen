@@ -105,6 +105,7 @@ test("Guided rider setup, private preferences, cloud road and Quick Ride remain 
   assert.deepEqual(cloud.favorites,[{route:"lake",dir:1}]);
   assert.deepEqual(cloud.sensors,{wheelMM:2105,terrainScale:50});
   await tap(page,"Ride");
+  await page.locator(".as-explore-earth").click();
   const file=page.getByLabel("GPX course",{exact:true});
   await file.setInputFiles({name:"fixture.gpx",mimeType:"application/gpx+xml",buffer:Buffer.from(
     '<gpx><trk><name>Local secret</name><trkseg><trkpt lat="1" lon="1"><ele>4</ele></trkpt><trkpt lat="1.01" lon="1.01"><ele>8</ele></trkpt></trkseg></trk></gpx>')});

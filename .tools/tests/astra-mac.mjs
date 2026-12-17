@@ -24,7 +24,7 @@ try{
     };
     Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
-      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"10.3.0",nativeHome:true,fanBridge:true};}
+      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"10.3.1",nativeHome:true,fanBridge:true};}
       if(q.action==="begin"){
         if(!window.astraID||q.owner!==window.astraID||q.entry!==window.oneUse)return false;
         window.oneUse=null;
@@ -195,7 +195,7 @@ try{
   if(process.env.ASTRA_LAUNCH){
     const destinations={
       crossing:'button[data-expedition="grand"][aria-expanded=true]',
-      ride:".al-options[data-area=Ride] .ax-deck",
+      ride:".al-options[data-area=Ride] .as-route-name select",
       explore:".ae-region select",
       race:'[data-astra-deck="Grand Tour"][aria-expanded=true]',
       clubhouse:'[data-astra-deck="Events"][aria-expanded=true]',
@@ -253,11 +253,12 @@ try{
   assert(!/compatible browser|Outdoor|Today · Weather/.test(await p.locator("body").innerText()));
   await button("Ride").click();
   await shot("setup");
+  await p.locator(".as-challenges").click();
   await button("Climbs").click();
   await shot("climbs");
   assert((await p.locator("button.ax-row").first().boundingBox()).width>300);
   await p.locator("button.ax-row").filter({hasText:"Glacier Ridge"}).click();
-  await p.locator(".al-tour").getByText("Glacier Ridge").waitFor();
+  await p.locator(".al-tour").getByRole("heading",{name:"Glacier Ridge",exact:true}).waitFor();
   await p.getByRole("combobox",{name:"Ride with",exact:true}).selectOption("race");
   if(process.env.ASTRA_INTERVALS)await p.getByRole("combobox",{name:"Workout",exact:true}).selectOption(":intervals");
   await button("Display").click();

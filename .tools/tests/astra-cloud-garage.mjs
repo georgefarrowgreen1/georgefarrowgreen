@@ -39,7 +39,13 @@ export async function checkCloudGarage(source,openSecondDevice,owner,env){
         assert.equal(req.method(),"POST");
         const body=req.postDataJSON();
         assert.deepEqual(Object.keys(body).sort(),["revision","setup"]);
-        assert.doesNotMatch(JSON.stringify(body.setup),/"(?:weight|height|heightCm|weightKg|ftp|owner|email|location|lat|lon)"\s*:/i);
+        // Only this fixture's standard chase camera has a height in the payload.
+        const setup=structuredClone(body.setup);
+        if(setup){
+          assert.equal(setup.preferences.display.height,0);
+          delete setup.preferences.display.height;
+        }
+        assert.doesNotMatch(JSON.stringify(setup),/"(?:weight|height|heightCm|weightKg|ftp|owner|email|location|lat|lon)"\s*:/i);
         writes.push(body.revision);
         const result=await saveAstraSetup(env,owner,body);
         return route.fulfill({status:result.error?409:200,json:result});

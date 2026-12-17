@@ -987,11 +987,6 @@ dialog.rr.as-studio:has([data-phase=discard]) {height:auto;border-radius:22px;wi
 .ag-awards {display:flex;gap:7px;flex-wrap:wrap}
 .ag-awards span {border:1px solid var(--rr-line);padding:7px 10px;border-radius:12px}
 .ag-awards svg {color:var(--rr-hot)}
-.as-studio .as-explore-earth {background:linear-gradient(118deg,#0a273a,#104759 55%,#137365);color:#effffb;border:none;position:relative;isolation:isolate;overflow:hidden}
-.as-studio .as-explore-earth::before {content:"";position:absolute;right:-32px;top:-100px;width:185px;height:280px;border-radius:50%;background:repeating-radial-gradient(closest-side,#ffffff30 0px,transparent 1.5px 12px);transform:rotate(52deg);z-index:-1}
-.as-studio .as-explore-earth small {color:#c5eae5}
-.as-studio .as-explore-earth>svg:first-child {color:#94fbdb;background:#6eeac524}
-.as-studio .as-explore-earth svg:last-child {color:#fff}
 .as-studio .al-anywhere {scroll-margin-top:70px}
 .as-studio .al-picker:has(label:nth-child(3)) label:last-child {grid-column:1/-1}
 
@@ -1096,13 +1091,6 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 .rr.as-studio .rr-body .as-plan>.rr-panel,.rr.as-studio .rr-body .as-status {border-radius:23px}
 .rr.as-studio .rr-body .as-status {font-size:16px;font-weight:670;letter-spacing:-.012em}
 .rr.as-studio .as-status>svg:first-child {border-radius:50%;padding:9px;width:42px;height:42px}
-.rr.as-studio .rr-body .as-explore-earth {
-  background:radial-gradient(ellipse at 80% 0%,#36e8c44f,transparent 70%),linear-gradient(135deg,#073953d9,#075968bd);
-  color:white;border-color:#b0ffec77;
-}
-.rr.as-studio .as-explore-earth::before {opacity:.82}
-.rr.as-studio .as-explore-earth small {color:#dcfff7}
-.rr.as-studio .as-explore-earth>svg:first-child {background:#9dfbd1;color:#075156;box-shadow:inset 0 2px 2px #fff9,0 2px 10px #03192e38}
 .rr.as-studio .as-links>button {border-radius:100px;color:var(--rr-ink);min-height:48px}
 .rr.as-studio .as-links>.al-watch>svg {color:light-dark(#b62950,#ff9baf)}
 .rr.as-studio .as-links>button:not(.al-watch)>svg {color:var(--rr-hot)}
@@ -1291,7 +1279,6 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 @media(prefers-contrast:more),(prefers-reduced-transparency:reduce) {
   dialog.rr.as-studio {--as-glass:var(--rr-paper);--as-blur:none;--rr-soft:var(--rr-ink);--as-edge:var(--rr-line);--rr-line:light-dark(#44627e,#a2bbd1)}
   .rr.as-studio .rr-body :is(.as-nav,.as-status),.rr.as-studio .as-links>button {background:var(--rr-paper);color:var(--rr-ink)}
-  .rr.as-studio .rr-body .as-explore-earth {background:#064541;color:white}
   .rr.as-studio .al-tour,.rr.as-studio .rr-bar,.rr.as-studio .rr-foot {background:#081f36}
   .rr.as-studio .al-tour {border-radius:24px;padding:15px;margin-bottom:10px}
 }
@@ -1934,7 +1921,6 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 .rr .ae-trim :is(canvas,input,label,button) {display:block;max-width:100%;width:100%;margin:6px 0}
 .rr .ae-trim canvas {background:#082135;border-radius:10px}
 .rr .ae-trim input[type=range] {min-height:40px}
-.rr.as-studio .aj-scout-open {min-height:44px;gap:9px;border-radius:28px;padding:9px 16px;color:var(--rr-ink);background:var(--rr-soft);border:1px solid var(--rr-line);display:flex;justify-content:center;align-items:center;width:100%;font-weight:660;margin:10px 0 0}
 dialog.aj-scout {padding:0;margin:auto;position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:#0a2332;color:white;overflow:hidden;border:none}
 .aj-scout canvas {position:absolute;inset:0;width:100%;height:100%}
 .aj-scout :is(header,footer) {position:absolute;left:50%;transform:translateX(-50%);width:min(90%,740px);display:flex;align-items:center;justify-content:space-between;gap:10px;background:#051829d9;padding:8px 12px 8px 20px;border:1px solid #fff4;border-radius:34px;backdrop-filter:blur(20px)}
@@ -1981,7 +1967,6 @@ dialog.aj-scout {padding:0;margin:auto;position:fixed;inset:0;width:100vw;height
 }
 .rr.as-studio .al-course>.aj-note,.rr.as-studio .al-review>.aj-note {color:#fff;background:#08243ce8;border:1px solid #ffffff40;margin-top:10px}
 .rr.as-studio .al-course>.aj-note small,.rr.as-studio .al-review>.aj-note small {color:#bfdfea}
-.rr.as-studio .rr-body .al-course button.aj-scout-open {border-radius:30px;min-height:46px;background:#092337df;color:#a0f8e0;border:1px solid #8ef9e387}
 
 /* Continental route selector, including the keyboard alternative to the atlas */
 .rr.as-studio .ac-picker {
@@ -2094,3 +2079,81 @@ dialog.aj-scout {padding:0;margin:auto;position:fixed;inset:0;width:100vw;height
 .rr.as-studio .al-options[data-guide="2"] .as-ready,.rr.as-studio .al-options[data-guide="3"] #as-Devices>:not(.as-ready) {display:none}
 .rr.as-studio:has([data-guide]) .rr-foot {justify-content:center}
 .rr.as-studio:has([data-guide]) .rr-foot button {flex:1 1 0;max-width:335px;min-width:0}
+
+/* Ride setup. The current route doubles as its native picker. */
+.rr.as-studio [data-phase=setup] .al-tour {align-items:center;min-height:clamp(108px,15dvh,156px);padding:14px 4px 6px;gap:8px}
+.rr.as-studio .al-course .al-picker.as-route-name {
+  position:relative;display:flex;align-items:center;gap:9px;width:fit-content;max-width:100%;min-height:44px;padding:0;
+}
+.rr.as-studio .as-route-name h3 {margin:0;padding-bottom:3px}
+.rr.as-studio .as-route-name>svg {flex:none;transform:rotate(90deg);stroke-width:2.6;filter:drop-shadow(0 1px 4px #092039)}
+.rr.as-studio .as-route-name:focus-within {outline:3px solid #98ffec;outline-offset:3px;border-radius:10px}
+.rr.as-studio .al-course .as-route-name label.rr-field {display:block;position:absolute;inset:0;margin:0;opacity:0;overflow:hidden}
+.rr.as-studio .as-route-name .rr-field select {position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+.rr.as-studio .al-tour button.as-favorite {
+  flex:none;width:44px;height:44px;margin:0;padding:0;border-radius:50%;border:1px solid #fff5;
+  background:#071e3699;color:#fff;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)
+}
+.rr.as-studio .al-tour button.as-favorite[aria-pressed=true] {color:#92ffe6;background:#103d48dd}
+.rr.as-studio .al-tour button.as-favorite[aria-pressed=true] svg {fill:currentColor}
+.rr.as-studio [data-phase=setup] .al-tour :is(h3,span) {white-space:normal;overflow-wrap:anywhere}
+.rr.as-studio .rr-body :is(.as-more,.as-basics).rr-panel {
+  display:grid;grid-template-columns:minmax(0,1fr);padding:0 clamp(12px,2vw,20px);gap:0;
+}
+.rr.as-studio .rr-body :is(.as-more,.as-basics)>* {min-width:0;margin:0}
+.rr.as-studio .rr-body .as-basics>:is(.rr-panel,.as-status) {
+  background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;padding:0;border:none;border-radius:0;
+}
+.rr.as-studio .rr-body .rr-panel:is(.as-more,.as-basics)>*+* {border-top:1px solid var(--rr-line);border-radius:0}
+.rr.as-studio .rr-body .as-basics>.rr-panel:not(:has(>.as-choice:only-child)) {padding-block:8px 14px}
+.rr.as-studio .rr-body .as-basics>.rr-field {padding-block:12px}
+.rr.as-studio .rr-body .as-choice.rr-field {
+  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;min-height:52px;gap:4px;
+}
+.rr.as-studio .rr-body .as-choice.rr-field>span,.rr.as-studio .rr-body .as-disclose,
+.rr.as-studio .rr-body .as-basics>.as-status {
+  display:flex;align-items:center;gap:12px;color:var(--rr-ink);font-size:16px;letter-spacing:-.016em;font-weight:620;
+  padding:0;text-align:left
+}
+.rr.as-studio .rr-body .as-basics label.rr-field.as-choice select {
+  width:100%;text-align:right;text-align-last:right;background-color:transparent;border:0;box-shadow:none;
+  cursor:pointer;color:var(--rr-hot);font-weight:570;padding-inline:0 24px;background-position:right 9px center,right 3px center;
+}
+.rr.as-studio .rr-body .as-section>.as-disclose,.rr.as-studio .rr-body .as-basics>.as-status {
+  width:100%;min-height:62px;padding-block:9px;background:none;border-radius:0
+}
+.rr.as-studio .rr-body :is(.as-disclose,.as-basics>.as-status,.as-choice>span)>svg:first-child {
+  width:21px;height:21px;padding:0;flex:none;color:var(--rr-hot);background:none;border-radius:0
+}
+.rr.as-studio .rr-body :is(.as-disclose,.as-basics>.as-status)>svg:last-child {flex:none;margin-left:auto;color:var(--rr-soft)}
+.rr.as-studio .rr-body .as-disclose[aria-expanded=true]>svg:last-child {transform:rotate(90deg)}
+.rr.as-studio .rr-body :is(.as-disclose,.as-basics>.as-status)>span {min-width:0}
+.rr.as-studio .rr-body :is(.as-disclose,.as-basics>.as-status) small {display:block;margin:2px 0 0;color:var(--rr-soft);font-size:13px;font-weight:490;line-height:1.28;letter-spacing:0}
+.rr.as-studio .as-section>.as-group {margin:0 -6px;padding-block:4px 12px}
+.rr.as-studio .as-adjust {display:grid;gap:10px;padding:4px 0 14px}
+.rr.as-studio .as-adjust .al-picker {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:10px}
+.rr.as-studio .as-adjust .al-picker label {display:grid;grid-template-columns:minmax(0,1fr)}
+.rr.as-studio .as-adjust small {margin:0}
+.rr.as-studio .rr-body .as-tools button {min-height:44px;gap:7px}
+.rr.as-studio .as-section .al-anywhere {margin:0}
+.rr.as-studio .as-adjust select,.rr.as-studio .as-section button {scroll-margin-block:6px}
+@media(max-width:740px) {
+  .rr.as-studio [data-phase=setup] .al-options,.rr.as-studio #as-Ride {gap:9px}
+  .rr.as-studio [data-phase=setup] .al-tour {min-height:clamp(86px,11.5dvh,132px);padding:3px 4px}
+  .rr.as-studio .rr-body[data-phase=setup]:has([data-area=Ride]) {padding-bottom:7px}
+  .rr.as-studio .rr-body .as-choice.rr-field {min-height:48px}
+  .rr.as-studio .rr-body .as-basics :is(.as-disclose,.as-status) {min-height:58px;padding-block:7px}
+  .rr.as-studio .rr-body .as-more .as-disclose {min-height:48px}
+  .rr.as-studio .rr-body .as-more .as-disclose small {display:none}
+  .rr.as-studio #as-Ride>.as-links>button {min-height:44px}
+  .rr.as-studio .as-place h3 {font-size:30px}
+  .rr.as-studio [data-phase=setup] .al-tour button.al-preview {border-radius:50%;width:44px;height:44px;padding:0;justify-content:center}
+  .rr.as-studio [data-phase=setup] .al-preview span {display:none}
+  .rr.as-studio .rr-body .as-nav {background:linear-gradient(120deg,#ffffff14,transparent),light-dark(#f3f9fff2,#0c2337ef)}
+}
+@media(max-width:360px) {
+  .rr.as-studio .rr-body .as-choice.rr-field>span,.rr.as-studio .rr-body .as-section>.as-disclose,
+  .rr.as-studio .rr-body .as-basics>.as-status {gap:8px;font-size:15px}
+  .rr.as-studio [data-phase=setup] .as-place h3 {font-size:26px}
+  .rr.as-studio .as-links>button {font-size:13px;padding-inline:3px;gap:5px}
+}

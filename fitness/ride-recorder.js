@@ -1832,8 +1832,13 @@ async function startRecorder(opts) {
       type.disabled=!!sensors.pending.size;
       bar.insertBefore(type,bar.lastChild);
     }
-    const list=[["","Free ride"],[":intervals","Custom intervals"],...choices.map(w=>[w.id,(w.id===opts.planned?.id?"Planned · ":"")+w.name])];
-    const plan=h("section.rr-panel",{},label("Workout",select(list,workout,changePlan)));
+    const list=[["",world?"None":"Free ride"],[":intervals","Custom intervals"],...choices.map(w=>[w.id,(w.id===opts.planned?.id?"Planned · ":"")+w.name])];
+    const choice=select(list,workout,value=>{
+      const focused=world&&document.activeElement===choice;
+      changePlan(value);
+      if(focused)main.querySelector(".as-workout select")?.focus({preventScroll:true});
+    });
+    const plan=h("section.rr-panel.as-workout",{},label("Workout",choice));
     if (workout===":intervals") plan.append(quickSettings());
     if (steps.length) plan.append(h("div.rr-preview"));
     const hint=h("p.rr-hint",{text:indoor?"GPS off · pair a trainer for interval control":"GPS starts with your ride · keep Fitness on screen"});

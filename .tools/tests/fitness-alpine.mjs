@@ -407,6 +407,81 @@ async function desktopRide({p,dialog,shot,click}){
   await key("h");
   assert(await dialog.getByRole("button",{name:"Resume"}).isVisible());
 }
+// Keep the default ride one tap away. Secondary choices must survive the
+// full studio redraw triggered by changing direction or choosing a workout.
+async function setupFlow(){
+  for(const width of [320,390,1320]){
+    const {p,dialog,click,choose,shot}=await open(alex,width>=1200,width,width===320?"light":"dark",true);
+    if(width===320)await p.setViewportSize({width,height:568});
+    const field=name=>dialog.getByRole("combobox",{name,exact:true});
+    const button=name=>dialog.getByRole("button",{name,exact:true});
+    const options=dialog.locator(".as-route-options");
+    const routes=dialog.locator(".as-explore-earth");
+    const challenges=dialog.locator(".as-challenges");
+    for(const control of [options,routes,challenges]){
+      await control.waitFor();
+      assert.equal(await control.getAttribute("aria-expanded"),"false");
+      assert(await control.evaluate(b=>document.getElementById(b.getAttribute("aria-controls"))?.hidden));
+    }
+    assert.equal(await field("Route").inputValue(),"free");
+    assert.equal(await field("Ride with").inputValue(),"solo");
+    assert.equal(await field("Workout").inputValue(),"");
+    for(const name of ["Direction","Meet at","Road riders","Earth region"])assert(await field(name).isHidden());
+    assert(await button("Events").isHidden());
+    assert(await button("Route handoff").isHidden());
+    // The route heading doubles as the native picker. Its centre and the
+    // pinned Start button must hit their controls without first scrolling.
+    const primary=[field("Route"),button("Start ride")];
+    if(width>=390)primary.push(field("Ride with"),field("Workout"),button("Manage devices"));
+    for(const control of primary)assert(await control.evaluate(el=>{
+      const box=el.getBoundingClientRect();
+      return box.height>=44&&el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+    }),"Direct access to "+control+" at "+width);
+    await shot("ride-setup-"+width);
+    if(width===390){
+      await click("Start ride");
+      await button("Pause").waitFor();
+      await p.context().close();
+      continue;
+    }
+    await options.press("Enter");
+    assert.equal(await options.getAttribute("aria-expanded"),"true");
+    await field("Direction").focus();
+    await choose("Direction","-1");
+    assert.equal(await field("Direction").inputValue(),"-1");
+    assert(await field("Direction").evaluate(el=>el===document.activeElement));
+    await choose("Road riders","quiet");
+    await choose("Meet at","29");
+    await choose("Workout",":intervals");
+    await dialog.getByLabel("Repeats",{exact:true}).waitFor();
+    await choose("Workout","");
+    assert.equal(await field("Road riders").inputValue(),"quiet");
+    await options.click();
+    assert(await field("Direction").isHidden());
+    await routes.click();
+    await field("Earth region").waitFor();
+    await button("Route handoff").waitFor();
+    await routes.click();
+    assert(await button("Route handoff").isHidden());
+    await challenges.click();
+    await button("Events").waitFor();
+    await button("Expedition").waitFor();
+    await challenges.click();
+    await click("Manage devices");
+    await click("Ride");
+    await options.click();
+    assert.equal(await field("Direction").inputValue(),"-1");
+    assert.equal(await field("Meet at").inputValue(),"29");
+    await options.click();
+    assert(await dialog.locator(".rr-body").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await click("Start ride");
+    await click("Pause");
+    assert.equal(await field("Road riders").inputValue(),"quiet");
+    await p.context().close();
+  }
+  assert.deepEqual(errors,[]);
+  console.log("PASS compact ride setup, keyboard focus, advanced settings and one-tap start");
+}
 // Exercise the menus as a rider would, including a single in-progress
 // ride that moves between compact, landscape and desktop layouts.
 async function studio(){
@@ -515,6 +590,7 @@ async function roadRiders(){
     p.on("request",req=>{if(/\/api\/fitness\/ride-(world|stream)/.test(req.url()))live.push(req.url());});
     p.on("websocket",socket=>{if(socket.url().includes("/api/fitness/ride-stream"))live.push(socket.url());});
     assert.equal(await dialog.getByRole("combobox",{name:"Ride with",exact:true}).inputValue(),"solo");
+    await dialog.locator(".as-route-options").click();
     const field=dialog.getByRole("combobox",{name:"Road riders",exact:true});
     assert.equal(await field.inputValue(),"regular");
     await choose("Route","free");
@@ -569,6 +645,7 @@ async function roamingClubs(){
   for(const width of [1280,390]){
     const {p,dialog,choose,click,shot}=await open(alex,width>900,width,"dark",true);
     await choose("Route","free");
+    await dialog.locator(".as-route-options").click();
     await choose("Road riders","regular");
     await click("Start ride");
     await dialog.locator(".al-load").waitFor({state:"hidden"});
@@ -614,6 +691,7 @@ async function sharedClubs(){
   for(const client of [a,b]){
     await client.choose("Route","lake");
     await client.choose("Ride with","friends");
+    await client.dialog.locator(".as-route-options").click();
     await client.choose("Road riders","regular");
   }
   await a.click("Devices");
@@ -695,6 +773,7 @@ try{
       const {p,dialog,click,choose,state,shot}=await open(alex,false,width,width===375?"light":"dark",true);
       p.setDefaultTimeout(gpu?60000:25000);
       await shot("start-"+width);
+      await dialog.locator(".as-challenges").click();
       await click("Career");
       await dialog.locator(".aj-days").waitFor();
       await shot("log-"+width);
@@ -710,7 +789,7 @@ try{
         await click("Display");
         await choose("Graphics","performance");
         await click("Ride");
-        await click("Preview ride in 3D");
+        await click("3D preview");
         const preview=p.locator("dialog.aj-scout");
         await preview.locator("[role=status]").waitFor({state:"hidden"});
         await p.waitForTimeout(1800);
@@ -752,17 +831,19 @@ try{
       await p.keyboard.press("Escape");
       await p.locator("#sheet[open]").waitFor({state:"hidden"});
       await p.getByRole("button",{name:"Open Astra",exact:true}).click();
+      await dialog.locator(".as-challenges").click();
       await click("Expedition");
       await click("Resume stage 1");
       const stage=dialog.getByText(/Grand Crossing · Stage 1/);
       await stage.waitFor();
       const remaining=async()=>{
-        await click("Preview ride in 3D");
+        await click("3D preview");
         const metres=Number(await p.locator("dialog.aj-scout input[type=range]").getAttribute("max"));
         await p.locator("dialog.aj-scout").getByRole("button",{name:"Done"}).click();
         return metres;
       };
       const checkpoint=await remaining();
+      await dialog.locator(".as-route-options").click();
       await choose("Direction","-1");
       assert.equal(await stage.count(),0,"Reverse rides cannot advance an expedition");
       assert.ok(await remaining()>checkpoint,"Reverse starts from the far end");
@@ -786,6 +867,8 @@ try{
     await roamingClubs();
   }else if(process.env.ASTRA_ROAD_RIDERS){
     await roadRiders();
+  }else if(process.env.ASTRA_SETUP){
+    await setupFlow();
   }else if(process.env.ASTRA_STUDIO){
     await studio();
   }else if(process.env.ASTRA_GLASS){
@@ -862,6 +945,7 @@ try{
     console.log("PASS private twin form selection, tyre setup, resume, sensor-free save and mobile fallback");
   }else if(process.env.ASTRA_COMPANION){
     const mac=await open(alex,true,1280,"dark",true),phone=await open(alex,false,390,"dark",true);
+    await mac.dialog.locator(".as-challenges").click();
     await mac.click("Grand Tour");
     await mac.click("Ride stage 1");
     await mac.dialog.getByText("Harbour sprint · Equal equipment").waitFor();
@@ -1035,6 +1119,7 @@ try{
     const mobile=!!process.env.ALPINE_PHONE;
     const a=await open(alex,!mobile,mobile?375:1280,mobile?"dark":"light",true);
     const field=n=>a.dialog.getByLabel(n,{exact:true});
+    await a.dialog.locator(".as-route-options").click();
     await a.choose("Meet at","29");
     if(process.env.ALPINE_SHOTS)await a.p.waitForTimeout(350);
     await a.shot("cafes");
@@ -1113,8 +1198,7 @@ try{
   }else if(process.env.ASTRA_EARTH){
     for(const width of [390,1380]){
       const {p,dialog,click,choose,shot}=await open(alex,false,width,"dark",true);
-      const navigate=async()=>dialog.locator(".as-explore-earth").click();
-      await navigate();
+      await dialog.locator(".as-explore-earth").click();
       await shot("picker-"+width);
       if(width===390){
         const gpx=(a,b)=>({name:"Seabreeze.gpx",mimeType:"application/gpx+xml",buffer:Buffer.from('<gpx version="1.1"><trk><name>Seabreeze</name><trkseg><trkpt lat="52.943456" lon="'+a+'"><ele>14</ele></trkpt><trkpt lat="52.943456" lon="'+b+'"><ele>28</ele></trkpt></trkseg></trk></gpx>')});
@@ -1132,7 +1216,7 @@ try{
       }
       await choose("Earth region","norfolk");
       await dialog.getByText(/Choose a loop at the junction/).waitFor();
-      await navigate();
+      assert.equal(await dialog.locator(".as-explore-earth").getAttribute("aria-expanded"),"true");
       await shot("chosen-"+width);
       await click("Start ride");
       const fork=dialog.locator(".ae-turn");
@@ -1161,6 +1245,7 @@ try{
     assert.deepEqual(errors,[]);
   }else if(process.env.ASTRA_SERIES){
     const [a,b]=await Promise.all([open(alex,true,1250,"dark",true),open(maya,false,390,"light",true)]);
+    await a.dialog.locator(".as-challenges").click();
     await a.click("Events");
     await a.dialog.getByText("Schedule a ride").click();
     const form=a.dialog.locator(".ax-tour[open]");
@@ -1173,6 +1258,7 @@ try{
 
     await a.dialog.getByText("Bay circuit",{exact:true}).first().waitFor();
     const first=(x,name)=>x.dialog.getByRole("button",{name,exact:true}).first().click();
+    await b.dialog.locator(".as-challenges").click();
     await b.click("Events");await first(b,"Join Jade");await b.dialog.getByText("Select ride").first().waitFor();
     await first(a,"Results");
     await a.dialog.getByText("Manage captains").first().click();
@@ -1202,6 +1288,7 @@ try{
     console.log("PASS Championship creation, enrolment, team plans, captain selection, standings, open qualifier scoring");
   }else if(process.env.ASTRA_EVENT){
     const [a,b]=await Promise.all([open(alex,true,1250,"dark",true),open(maya,false,390,"light",true)]);
+    await a.dialog.locator(".as-challenges").click();
     await a.click("Events");
     await a.dialog.getByText("Schedule a ride").click();
     const form=a.dialog.locator(".ax-tour[open]");
@@ -1214,6 +1301,7 @@ try{
     await opt("Audience").selectOption("public");
     await a.click("Create event");
     await a.dialog.getByText("Bay circuit",{exact:true}).waitFor();
+    await b.dialog.locator(".as-challenges").click();
     await b.click("Events");await b.click("Join event");
     for(const x of [b,a]){
       await x.click("Select ride");
@@ -1357,7 +1445,7 @@ try{
       '<gpx version="1.1"><trk><name>Seabreeze</name><trkseg><trkpt lat="52.601" lon="1.30"><ele>14</ele></trkpt><trkpt lat="52.602" lon="1.31"><ele>28</ele></trkpt><trkpt lat="52.610" lon="1.32"><ele>87</ele></trkpt></trkseg></trk></gpx>')};
     const course=async x=>{
       await x.dialog.getByLabel("GPX course").setInputFiles(gpx);
-      await x.dialog.locator(".al-tour").getByText("Seabreeze").waitFor();
+      await x.dialog.locator(".al-tour").getByRole("heading",{name:"Seabreeze",exact:true}).waitFor();
     };
     let weather=0;
     await a.p.route("**/api/fitness/routes/plan",r=>r.fulfill({json:{plan:{route:{
@@ -1369,8 +1457,9 @@ try{
       assert.equal(lat,52.6);assert.equal(lon,1.32);
       return r.fulfill({json:{hours:[{t:Date.now()-1000,temp:15,code:2,wind:13,dir:250}]}});
     });
+    await a.dialog.locator(".as-explore-earth").click();
     await a.click("Use planned route");
-    await a.dialog.locator(".al-tour").getByText("Hill plan").waitFor();
+    await a.dialog.locator(".al-tour").getByRole("heading",{name:"Hill plan",exact:true}).waitFor();
     assert.equal(await a.dialog.getByLabel("Road surface").inputValue(),"Gravel");
     assert.equal(weather,0);
     await a.click("Display");
@@ -1397,6 +1486,7 @@ try{
     const theatre=b.p.locator("dialog.al-theatre");
     await theatre.getByText("No live rides yet").waitFor();
     await theatre.getByRole("button",{name:"Close",exact:true}).click();
+    await b.dialog.locator(".as-explore-earth").click();
     await course(b);await b.click("Watch live");
     await theatre.getByText("Maya Ellis · Seabreeze").waitFor();
     const waitForView=async dialog=>{
@@ -1434,12 +1524,16 @@ try{
     if(gpu){await checkWind(a.p);await checkRoadFilm(a.p);}
     if(desktop)await desktopSetup(a);
     if(process.env.ASTRA_ROUTE==="gpx"){
+      await a.dialog.locator(".as-explore-earth").click();
       await a.dialog.getByLabel("GPX course").setInputFiles({name:"Highlands.gpx",mimeType:"application/gpx+xml",buffer:Buffer.from(
         '<gpx><rte><rtept lat="56.45" lon="-4.34"><ele>105</ele></rtept><rtept lat="56.46" lon="-4.34"><ele>139</ele></rtept><rtept lat="56.46" lon="-4.33"><ele>178</ele></rtept></rte></gpx>')});
-      await a.dialog.locator(".al-tour").getByText("Highlands").waitFor();
+      await a.dialog.locator(".al-tour").getByRole("heading",{name:"Highlands",exact:true}).waitFor();
       await a.choose("Road surface","Gravel");
     }else if(process.env.ASTRA_ROUTE)await a.choose("Route",process.env.ASTRA_ROUTE);
-    if(process.env.ASTRA_GATE)await a.choose("Start point",process.env.ASTRA_GATE);
+    if(process.env.ASTRA_GATE){
+      await a.dialog.locator(".as-route-options").click();
+      await a.choose("Start point",process.env.ASTRA_GATE);
+    }
     await a.choose("Ride with",process.env.ASTRA_PELOTON?"race":"pace");
     await a.click("Display");
     assert.equal(await a.dialog.getByRole("combobox",{name:"Lighting"}).inputValue(),"day");
