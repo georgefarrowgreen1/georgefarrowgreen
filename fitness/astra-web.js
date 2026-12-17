@@ -22,27 +22,30 @@ home.querySelector(".aw-install").append(
     icon("download",18),h("span",{},"Download for Mac"),h("b",{},"Mac beta")));
 const action=(label,onclick)=>h("button.aw-action",{type:"button",onclick},label,arrow());
 const loginKey="astra:sign-in";
-let rider,standalone,recorder,busy=false,epoch=0;
+let rider,standalone,recorder,busy=false,redirecting=false,epoch=0;
 
-async function signIn(event){
-  const button=event.currentTarget;
-  button.disabled=true;
+async function signIn(){
+  if(redirecting||rider)return;
+  redirecting=true;
+  notice("");
+  launch.replaceChildren(h("div.aw-progress",{},"Opening InFlite…"));
   try{
     const {word,ask}=await signInWord();
     sessionStorage.setItem(loginKey,JSON.stringify({word,at:Date.now()}));
     const params=new URLSearchParams({signin:"fitness",ask,back:location.origin+"/",jar:"shared"});
     location.assign("https://inflite.ai/auth/#"+params);
   }catch{
-    button.disabled=false;
+    redirecting=false;
+    render();
     notice("Allow browser storage to sign in with InFlite.");
   }
 }
-async function separate(signup){
-  if(busy||rider)return;
+async function separate(step){
+  if(busy||redirecting||recorder||(rider&&step!=="renew"))return;
   busy=true;
   try{
     notice("");
-    const account=await astraLogin(signup);
+    const account=await astraLogin(step,{account:standalone,withInFlite:signIn});
     if(!account)return;
     standalone=rider=account;
     render();
@@ -54,16 +57,19 @@ function logout(){
   const old=standalone;
   rider=standalone=null;
   old.logout().catch(()=>{});
-  notice("");
   render();
+  notice("Signed out of Astra.");
+  launch.querySelector(".aw-secondary").focus({preventScroll:true});
 }
 function render(){
   home.classList.toggle("aw-connected",!!rider);
   intro.textContent=slogan;
   if(!rider){
-    launch.replaceChildren(action("Sign in with InFlite",signIn),
-      h("button.aw-action.aw-secondary",{type:"button",onclick:()=>separate(false)},"Sign in to Astra",arrow()),
-      h("button.aw-register",{type:"button",onclick:()=>separate(true)},keyIcon(),"Create Astra account"));
+    const entry=(label,hint,onclick,extra="")=>h("button.aw-action.aw-entry"+extra,
+      {type:"button",onclick,"aria-label":label,"aria-description":hint},h("span",{},label,h("small",{},hint)),arrow());
+    launch.replaceChildren(entry("Sign in with InFlite","Included with your InFlite account",signIn),
+      entry("Sign in to Astra","Use your Astra username",()=>separate("signin"),".aw-secondary"),
+      h("button.aw-register",{type:"button",onclick:()=>separate("check")},keyIcon(),"Create Astra account"));
     return;
   }
   const name=rider.name||rider.handle||"InFlite rider";
@@ -74,11 +80,12 @@ function render(){
     standalone&&h("button.aw-exit",{type:"button",onclick:logout},"Sign out"));
   if(standalone)intro.textContent="Your Garage syncs across devices. Rides save as FIT files on this device.";
   launch.replaceChildren(account,action("Set up ride",ride));
+  if(standalone)launch.append(h("button.aw-register",{type:"button",onclick:()=>separate("renew")},icon("sliders",18),"Account settings"));
 }
 async function refresh(code){
   const generation=++epoch;
   rider=null;
-  launch.replaceChildren(h("div.aw-progress",{},"Checking your account…"));
+  launch.replaceChildren(h("div.aw-progress",{},code?"Finishing sign-in…":"Checking your account…"));
   try{
     let answer;
     if(code&&code!=="shared"){
@@ -90,11 +97,13 @@ async function refresh(code){
     if(generation!==epoch)return;
     if(answer.signedIn&&answer.id)rider=answer;
     render();
+    if(code&&!rider)notice("Your InFlite sign-in didn’t finish. Try signing in again.");
+    if(code&&rider)launch.querySelector(".aw-action").focus({preventScroll:true});
   }catch(error){
     if(generation!==epoch)return;
     if(error.status===401){render();return;}
     launch.replaceChildren(action("Try again",()=>{notice("");refresh();}),
-      h("button.aw-action.aw-secondary",{type:"button",onclick:()=>separate(false)},"Sign in to Astra",arrow()));
+      h("button.aw-action.aw-secondary",{type:"button",onclick:()=>separate("signin")},"Sign in to Astra",arrow()));
     notice("Couldn’t connect to InFlite. Check your connection.");
   }
 }
@@ -188,4 +197,4 @@ const code=/^#signin=([A-Za-z0-9_-]{20,64}|shared)(?:&|$)/.exec(location.hash)?.
 if(location.hash||location.search)history.replaceState(null,"","/");
 refresh(code);
 window.addEventListener("pageshow",event=>{if(event.persisted)location.reload();});
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!busy&&!recorder&&!standalone)refresh();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!redirecting&&!busy&&!recorder&&!standalone)refresh();});

@@ -5,13 +5,16 @@ import { fixture } from "./fixtures/fitness-social.mjs";
 import { onRequest as fitness } from "../../../functions/api/fitness/[[path]].js";
 import { onRequest as account } from "../../../functions/api/account/[[path]].js";
 import { issueSession, hex, sha256 } from "../../../functions/_pigeon.js";
-import { issueAstra, listAstra, revokeAstra } from "../../../functions/_astra-licence.js";
+import { astraAccount, issueAstra, listAstra, revokeAstra } from "../../../functions/_astra-licence.js";
 
 const maya = "maya-internal", alex = "alex-internal", admin = "leo-internal";
 const host = "https://fitness.inflite.ai", site = "https://account.inflite.ai", web = "https://astra.inflite.ai";
 const path = "astra-licence", password = "local fixture password";
 const signup = (key, handle = "maya") => ({ action: "signup", handle, password, key });
 const signin = (handle = "maya") => ({ action: "signin", handle, password });
+const recover = (recoveryCode, handle = "maya") => ({ action: "recover", handle, recoveryCode, password: "updated fixture password" });
+const renew = token => ({ action: "renew", token, password });
+const recoveryFormat = /^ASTRA-R(?:-[A-F0-9]{4}){8}$/;
 const me = token => ({ action: "me", token });
 const setup = { kit: Array(8).fill(0), style: {}, psi: 0, bike: 8.5, position: "hoods", slots: [null, null, null] };
 async function start(t) {
@@ -245,4 +248,132 @@ test("Newest licences can be paged without overlap or exposing stored secrets", 
   assert.equal(second.data.more, false);
   assert.equal(second.data.licences.length, 2);
   assert.equal(new Set([...first.licences, ...second.data.licences].map(row => row.id)).size, 102);
+});
+
+test("Licence checks are rate limited, reveal no details and never reserve a key", async t => {
+  const { env, sql, auth } = await start(t);
+  const { key } = await issueAstra(env);
+  const check = key => auth({ action: "check", key });
+  const ok = { status: 200, data: { available: true } };
+  assert.deepEqual(await check(key), ok);
+  assert.deepEqual(await check(key.replaceAll("-", " ").toLowerCase()), ok);
+  assert.equal(sql.prepare("SELECT claimed_at FROM fx_astra_licences").get().claimed_at, null);
+  const unknown = await check("ASTRA-" + "1".repeat(32));
+  assert.equal(unknown.status, 400);
+  assert.deepEqual(await check(null), unknown);
+  assert.equal((await auth({ action: "check", key, handle: "maya" })).status, 400);
+  assert.equal((await auth(signup(key))).status, 200);
+  assert.deepEqual(await check(key), unknown);
+  const spare = await issueAstra(env);
+  await revokeAstra(env, spare.licence.id);
+  assert.deepEqual(await check(spare.key), unknown);
+  const opts = { headers: { "CF-Connecting-IP": "192.0.2.19" } };
+  for (let i = 0; i < 37; i++) assert.equal((await auth({ action: "check", key }, opts)).status, i < 36 ? 400 : 429);
+  await assert.rejects(astraAccount(env, null, "192.0.2.5"), { status: 400 });
+});
+
+test("Recovery has one winner, rotates the code, signs out all earlier devices and leaves other riders alone", async t => {
+  const { env, sql, auth } = await start(t);
+  const first = (await auth(signup((await issueAstra(env)).key))).data;
+  const other = (await auth(signup((await issueAstra(env)).key, "alex"))).data;
+  const second = (await auth(signin(), { origin: web })).data;
+  assert.match(first.recoveryCode, recoveryFormat);
+  assert.deepEqual(Object.keys(second).sort(), ["handle", "id", "token"]);
+  const snapshot = () => JSON.stringify(["fx_astra_licences", "fx_astra_recovery", "fx_astra_riders",
+    "fx_astra_sessions", "pg_limits", "pg_admin_log"].map(name => sql.prepare("SELECT * FROM " + name).all()));
+  const secret = first.recoveryCode.slice(8).replaceAll("-", "");
+  assert.ok(!snapshot().includes(secret) && !snapshot().includes(secret.toLowerCase()));
+  const denied = await auth(recover(first.recoveryCode, "alex"));
+  assert.equal(denied.status, 400);
+  assert.deepEqual(await auth(recover(first.recoveryCode, "unknown")), denied);
+  assert.deepEqual(await auth(recover(first.recoveryCode.replace("-R-", "-"))), denied);
+  assert.equal((await auth(me(first.token))).status, 200);
+  const input = recover(first.recoveryCode.replaceAll("-", " ").toLowerCase());
+  const attempts = await Promise.all([auth(input), auth(input, { origin: web })]);
+  assert.deepEqual(attempts.map(x => x.status).sort(), [200, 400]);
+  const next = attempts.find(x => x.status === 200).data;
+  assert.equal(next.id, first.id);
+  assert.match(next.recoveryCode, recoveryFormat);
+  assert.notEqual(next.recoveryCode, first.recoveryCode);
+  assert.deepEqual(await auth(input), denied);
+  assert.equal((await auth(signin())).status, 401);
+  for (const { token } of [first, second]) assert.equal((await auth(me(token))).status, 401);
+  for (const { token } of [next, other]) assert.equal((await auth(me(token))).status, 200);
+  assert.equal((await auth({ ...signin(), password: input.password })).status, 200);
+  assert.equal((await auth(recover(next.recoveryCode))).status, 200);
+});
+
+test("Pre-existing accounts can issue a first code, rotate it without ending rides, and cannot recover after revocation", async t => {
+  const { env, sql, auth } = await start(t);
+  const { key, licence } = await issueAstra(env);
+  const { token } = (await auth(signup(key))).data;
+  // Model an existing 10.2.0 database before the new table and fingerprint.
+  sql.exec("DROP TABLE fx_astra_recovery; DELETE FROM fx_meta WHERE k='schema_astra_licences'");
+  env.DB = { ...env.DB };
+  const original = sql.prepare("SELECT * FROM fx_astra_riders").get();
+  assert.equal((await auth({ ...renew(token), password: password + "x" })).status, 400);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM fx_astra_recovery").get().n, 0);
+  const first = await auth(renew(token));
+  assert.equal(first.status, 200);
+  assert.deepEqual(Object.keys(first.data), ["recoveryCode"]);
+  assert.match(first.data.recoveryCode, recoveryFormat);
+  const next = await auth(renew(token));
+  assert.notEqual(first.data.recoveryCode, next.data.recoveryCode);
+  assert.equal((await auth(recover(first.data.recoveryCode))).status, 400);
+  assert.equal((await auth(me(token))).status, 200);
+  assert.deepEqual(sql.prepare("SELECT * FROM fx_astra_riders").get(), original);
+  await revokeAstra(env, licence.id);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM fx_astra_recovery").get().n, 0);
+  assert.equal((await auth(renew(token))).status, 401);
+  assert.equal((await auth(recover(next.data.recoveryCode))).status, 400);
+});
+
+test("A failed session creation rolls back the licence, password, recovery code and device changes", async t => {
+  const { env, auth, sql } = await start(t);
+  const { key } = await issueAstra(env);
+  const fail = () => sql.exec("CREATE TRIGGER fail_session BEFORE INSERT ON fx_astra_sessions BEGIN SELECT RAISE(ABORT,'test unavailable'); END");
+  fail();
+  await assert.rejects(astraAccount(env, signup(key), "test"), /test unavailable/);
+  sql.exec("DROP TRIGGER fail_session");
+  const { token, recoveryCode } = (await auth(signup(key))).data;
+  fail();
+  await assert.rejects(astraAccount(env, recover(recoveryCode), "test"), /test unavailable/);
+  sql.exec("DROP TRIGGER fail_session");
+  assert.equal((await auth(me(token))).status, 200);
+  assert.equal((await auth(signin())).status, 200);
+  assert.equal((await auth(recover(recoveryCode))).status, 200);
+});
+
+test("A reset between password verification and session insertion blocks a delayed old sign-in", async t => {
+  const { env, auth, sql } = await start(t);
+  const { recoveryCode } = (await auth(signup((await issueAstra(env)).key))).data;
+  const batch = env.DB.batch;
+  env.DB.batch = async statements => {
+    env.DB.batch = batch;
+    assert.equal((await auth(recover(recoveryCode))).status, 200);
+    return batch(statements);
+  };
+  assert.equal((await auth(signin())).status, 401);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM fx_astra_sessions").get().n, 1);
+});
+
+test("A delayed renewal cannot overwrite another renewal or survive a logout", async t => {
+  const { env, auth } = await start(t);
+  const { token } = (await auth(signup((await issueAstra(env)).key))).data;
+  const prepare = env.DB.prepare;
+  const beforeWrite = action => {
+    env.DB.prepare = query => {
+      const stmt = prepare(query);
+      if (!query.startsWith("INSERT INTO fx_astra_recovery")) return stmt;
+      env.DB.prepare = prepare;
+      return { bind: (...args) => ({ run: async () => { await action(); return stmt.bind(...args).run(); } }) };
+    };
+  };
+  let winner;
+  beforeWrite(async () => { winner = (await auth(renew(token))).data.recoveryCode; });
+  assert.equal((await auth(renew(token))).status, 409);
+  assert.match(winner, recoveryFormat);
+  beforeWrite(async () => { assert.equal((await auth({ action: "logout", token })).status, 200); });
+  assert.equal((await auth(renew(token))).status, 409);
+  assert.equal((await auth(recover(winner))).status, 200);
 });

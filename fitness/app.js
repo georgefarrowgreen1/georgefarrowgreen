@@ -1859,8 +1859,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "10.2.0";
-const NEWS = "Ride at astra.inflite.ai or on Mac. Sign in with InFlite, or use a licence key to create a separate Astra account.";
+const BUILD = "10.2.1";
+const NEWS = "Astra now checks your licence key before signup. Save a recovery code to reset your Astra password on web or Mac. InFlite sign-in stays the same.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

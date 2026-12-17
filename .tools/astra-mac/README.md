@@ -1,4 +1,4 @@
-# Astra for Mac · 10.2.0 beta
+# Astra for Mac · 10.2.1 beta
 
 This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,13 +7,19 @@ This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. Th
 1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-10.2.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
+4. The output is `dist/Astra-10.2.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
 
 ## First ride
 
 **Sign in with InFlite** works for all existing and new InFlite accounts. No licence key is required. The sign-in sheet closes on return and the Mac checks the account over HTTPS. Use Shift–Command–W to close the sheet.
 
-If you don’t have an InFlite account, choose **Sign in or create an Astra account**. Choose **Create account** and enter a username, password and licence key once. Next time, use just the username and password. Connect to the internet to sign in, open a session, start or resume. You can still save an interrupted ride as a FIT file locally.
+If you use an Astra account, choose **Sign in to Astra** and enter your username and password. New riders without InFlite can choose **Create with a licence key**. Check your key, then choose your username and password. Checking the key leaves it available until account creation succeeds.
+
+Save your recovery code in a password manager before continuing. Astra shows it once. **Copy code** puts it on the Mac clipboard and clears that copy after one minute if Astra is still open and the clipboard is unchanged. If you already have an Astra account, use your account menu → **Recovery code** and confirm your current password to generate or replace a code.
+
+Use **Forgot password?** on the Astra sign-in screen to enter your username, recovery code and new password. A successful reset signs out other sessions and replaces the code. Save the new code before you continue.
+
+Connect to the internet to sign in, open a session, start or resume. You can still save an interrupted ride as a FIT file locally.
 
 Astra accounts have their own private **Garage → Cloud setup → Save to Astra** and **Load from Astra** controls. The Mac pairs with sensors and trainers as usual. **Save FIT on Mac** exports your ride locally. Fitness syncing, Companion, live friends, Clubhouse and broadcasts require an InFlite account.
 
@@ -35,7 +41,7 @@ Use **Garage → Cloud setup → Save to cloud** to save one private setup in In
 
 Sign in on another device with the same account. Choose **Load from cloud** and confirm to replace that device’s setup and kit slots. If a different device has saved changes, check the latest copy before replacing it. Deleting the cloud copy keeps local kits. Offline, use **Save kit on device**.
 
-Install the Universal 10.2 app once to add standalone account support. World patches from 10.2 require native build 102001 or later.
+Install the Universal 10.2.1 app for native account recovery. World patches from 10.2.1 require native build 102101 or later.
 
 ### The Grand Crossing in 10.0
 
@@ -149,7 +155,7 @@ To prepare a release from the repository, start with a fresh output directory an
 
 ```sh
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
-node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 102001 10.2.0 "Release notes"
+node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 102101 10.2.1 "Release notes"
 ```
 
 Publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.
@@ -164,7 +170,7 @@ For native app updates, allow Swift Package Manager to fetch Sparkle and configu
 
 ## Test interval guidance from the repository
 
-Run these with the Playwright browsers installed. The first test connects a simulated ride and phone to a temporary database. The others exercise the built ride engine with a simulated native bridge, including offline recovery and a second display. Use native build 102001 or later for Astra account support.
+Run these with the Playwright browsers installed. The first test connects a simulated ride and phone to a temporary database. The others exercise the built ride engine with a simulated native bridge, including offline recovery and a second display. Use native build 102101 or later for native Astra account recovery.
 
 ```sh
 node --test .tools/astra-mac/Tests/Launch.test.mjs

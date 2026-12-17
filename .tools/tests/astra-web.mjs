@@ -16,9 +16,15 @@ const origin = "https://astra.inflite.ai", auth = "https://inflite.ai/auth/";
 const licence = origin + "/api/fitness/astra-licence";
 const key = "ASTRA-ABCD-1234-ABCD-1234-ABCD-1234-ABCD-1234", invalid = key.replace("ABCD", "FFFF");
 const guest = { id: "astra-" + "fa".repeat(16), handle: "solo_rider" };
-const password = "SyntheticPass-Only!";
-const tokens = ["47".repeat(32), "58".repeat(32)];
-const secrets = [key, invalid, password, ...tokens];
+const password = "SyntheticPass-Only!", replacement = "New-Only-For-Tests!";
+const tokens = ["47", "58", "69", "7a"].map(pair => pair.repeat(32));
+const codes = ["1D75", "2FAE", "3C90"].map(group => "ASTRA-R-" + Array(8).fill(group).join("-"));
+const secrets = [key, invalid, password, replacement, ...tokens, ...codes];
+const accountFields = {
+  check: ["key"], signup: ["handle", "password", "key"], signin: ["handle", "password"],
+  recover: ["handle", "password", "recoveryCode"], renew: ["token", "password"],
+  me: ["token"], logout: ["token"], setup: ["token", "owner", "value"],
+};
 const mime = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".webp": "image/webp" };
 const env = { ASSETS: { async fetch(request) {
   const { pathname } = new URL(request.url);
@@ -37,7 +43,7 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-async function open(t, width, { uploads = 0 } = {}) {
+async function open(t, width, { uploads = 0, renewResponse } = {}) {
   const phone = width < 600;
   const context = await browser.newContext({
     viewport: { width, height: phone ? 760 : 900 }, isMobile: phone, hasTouch: phone,
@@ -45,6 +51,10 @@ async function open(t, width, { uploads = 0 } = {}) {
   });
   const errors = [], checks = [];
   const state = { me: { signedIn: false } };
+  // Avoid touching the system clipboard, even when exercising Copy code.
+  await context.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+    value: { async writeText(text) { window.copied = text; } },
+  }));
   // An existing InFlite cookie must never accompany separate Astra credentials.
   await context.addCookies([{ url: origin + "/", name: "fixture", value: "present", httpOnly: true }]);
   t.after(async () => {
@@ -77,26 +87,48 @@ async function open(t, width, { uploads = 0 } = {}) {
     return route.fulfill({ status: result.status, headers: Object.fromEntries(result.headers), body: Buffer.from(await result.arrayBuffer()) });
   });
   await routeFitness(context, origin, state);
-  let registered = false, session, garage = { revision: 0, setup: null };
+  let currentPassword, recoveryCode, session, issued = 0, rotated = 0;
+  let garage = { revision: 0, setup: null };
   await context.route(licence, async route => {
     const req = route.request(), headers = await req.allHeaders();
     const reject = status => route.fulfill({ status, json: { error: "Account unavailable" } });
     if (state.me.signedIn || req.method() !== "POST" || !headers["content-type"]?.includes("application/json") ||
-        headers.cookie || headers["x-inflite-route-owner"]) {
+        headers.cookie || headers.authorization || headers["x-inflite-route-owner"]) {
       errors.push("Unexpected or mixed account credentials");
       return reject(403);
     }
     const body = req.postDataJSON();
     checks.push(body.action);
-    if (body.action === "signup" || body.action === "signin") {
-      const signup = body.action === "signup";
-      if (body.handle !== guest.handle || body.password !== password) return reject(401);
-      if (signup ? registered || body.key !== key : !registered || "key" in body) return reject(400);
-      registered = true;
-      session = tokens[signup ? 0 : 1];
-      return route.fulfill({ json: { ...guest, token: session } });
+    if (Object.keys(body).some(k => k !== "action" && !accountFields[body.action]?.includes(k))) {
+      errors.push("Unexpected credentials in Astra request");
+      return reject(400);
+    }
+    if (body.action === "check") {
+      if (body.key !== key || currentPassword) return reject(400);
+      return route.fulfill({ json: { available: true } });
+    }
+    if (["signup", "signin", "recover"].includes(body.action)) {
+      if (body.handle !== guest.handle || !body.password || body.token) return reject(401);
+      if (body.action === "signup") {
+        if (currentPassword || body.key !== key || body.password !== password) return reject(400);
+      } else {
+        if (!currentPassword || "key" in body) return reject(400);
+        if (body.action === "signin" && body.password !== currentPassword) return reject(401);
+        if (body.action === "recover" && body.recoveryCode !== recoveryCode) return reject(400);
+      }
+      session = tokens[issued++];
+      if (body.action === "signin") return route.fulfill({ json: { ...guest, token: session } });
+      currentPassword = body.password;
+      recoveryCode = codes[rotated++];
+      return route.fulfill({ json: { ...guest, token: session, recoveryCode } });
     }
     if (!session || body.token !== session) return reject(401);
+    if (body.action === "renew") {
+      if (body.password !== currentPassword) return reject(400);
+      recoveryCode = codes[rotated++];
+      await renewResponse;
+      return route.fulfill({ json: { recoveryCode } });
+    }
     if (body.action === "me") return route.fulfill({ json: guest });
     if (body.action === "logout") {
       session = null;
@@ -139,7 +171,11 @@ async function inspect(page, stage) {
   assert.equal(geometry.width, page.viewportSize().width, stage + " uses the device viewport");
   assert.ok(geometry.overflow <= 1, stage + " fits horizontally " + JSON.stringify(geometry));
   if (process.env.ASTRA_WEB_SHOTS) {
-    await page.screenshot({ path: join(process.env.ASTRA_WEB_SHOTS, stage + "-" + geometry.width + ".png"), animations: "disabled" });
+    const size = geometry.width + (page.viewportSize().height === 568 ? "-compact" : "");
+    await page.screenshot({
+      path: join(process.env.ASTRA_WEB_SHOTS, stage + "-" + size + ".png"), animations: "disabled",
+      mask: [page.locator('textarea[aria-label="Recovery code"]')], maskColor: "#102b40",
+    });
   }
 }
 
@@ -194,7 +230,44 @@ async function checkStorage(page) {
     const values = await Promise.all(keys.map(k => idb.get(k)));
     return JSON.stringify([keys, values, localStorage, sessionStorage, document.cookie, location.href]);
   });
-  assert.ok(secrets.every(secret => !kept.includes(secret)), "No password, key or session token in browser storage");
+  assert.ok(secrets.every(secret => !kept.includes(secret)), "No password, key, recovery code or session token in browser storage");
+}
+
+const field = (form, name) => form.getByLabel(name, { exact: true });
+async function acknowledge(page, expected, stage, { denyClipboard = false } = {}) {
+  const form = dialog(page, "Save your recovery code");
+  const code = field(form, "Recovery code");
+  await code.waitFor();
+  assert.equal(await code.inputValue(), expected);
+  assert.equal(await code.isEditable(), false);
+  await inspect(page, stage);
+  await checkStorage(page);
+  await page.keyboard.press("Escape");
+  assert.ok(await form.isVisible(), "The one-time code requires acknowledgement");
+  if (denyClipboard) {
+    await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("Denied"); }; });
+    await button(form, "Copy code").click();
+    assert.ok(await code.evaluate(el => el === document.activeElement &&
+      el.selectionStart === 0 && el.selectionEnd === el.value.length), "The code can be copied manually");
+  } else {
+    await button(form, "Copy code").click();
+    assert.equal(await page.evaluate(() => window.copied), expected);
+    await page.evaluate(() => { delete window.copied; });
+  }
+  await button(form, "Done").press("Enter");
+  await form.waitFor({ state: "hidden" });
+  await button(page, "Set up ride").waitFor();
+}
+
+async function signOut(page) {
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url() === licence && r.request().postDataJSON().action === "logout"),
+    button(page, "Sign out").press("Enter"),
+  ]);
+  assert.equal(response.status(), 200);
+  await button(page, "Sign in to Astra").waitFor();
+  assert.equal(await button(page, "Set up ride").count(), 0);
+  await checkStorage(page);
 }
 
 test("Astra account forms switch by keyboard, keeping the username and clearing secrets", async t => {
@@ -205,9 +278,7 @@ test("Astra account forms switch by keyboard, keeping the username and clearing 
     const login = button(page, "Sign in to Astra");
     const mac = page.getByRole("link", { name: "Download for Mac", exact: true });
     const form = page.getByRole("dialog");
-    const user = form.getByLabel("Astra username", { exact: true });
-    const pass = form.getByLabel("Password", { exact: true });
-    const code = form.getByLabel("Licence key", { exact: true });
+    const user = field(form, "Astra username"), pass = field(form, "Password"), code = field(form, "Licence key");
     const focused = locator => locator.evaluate(el => el === document.activeElement);
     await create.waitFor();
     await inspect(page, "signin");
@@ -226,17 +297,24 @@ test("Astra account forms switch by keyboard, keeping the username and clearing 
     await code.waitFor();
     await inspect(page, "signup");
     assert.ok(await form.evaluate(el => el.scrollHeight <= el.clientHeight + 1), "Signup fits without scrolling");
+    assert.ok(await focused(code));
+    assert.equal(await code.getAttribute("type"), "password");
+    assert.equal(await pass.isVisible(), false);
+    await button(form, "Sign in with InFlite").click({ trial: true });
+    await code.fill(key);
+    await code.press("Enter");
+    await user.waitFor();
+    await inspect(page, "details");
+    assert.deepEqual(checks, ["check"], "A valid key can be checked without claiming it");
     assert.ok(await focused(user));
     await user.fill(guest.handle);
     await page.keyboard.press("Tab");
     assert.ok(await focused(pass));
     await pass.fill(password);
-    await code.fill(key);
     assert.equal(await pass.getAttribute("type"), "password");
     await button(form, "Show password").press("Enter");
     assert.equal(await pass.getAttribute("type"), "text");
     assert.equal(await pass.inputValue(), password);
-    assert.equal(await code.getAttribute("type"), "password");
     await button(form, "Hide password").press("Enter");
     assert.equal(await pass.getAttribute("type"), "password");
     await button(form, "Show password").press("Enter");
@@ -249,14 +327,17 @@ test("Astra account forms switch by keyboard, keeping the username and clearing 
     await pass.fill(password);
     await button(form, "Create Astra account").press("Enter");
     await code.waitFor();
-    assert.equal(await user.inputValue(), guest.handle);
-    assert.equal(await pass.inputValue(), "");
     assert.equal(await code.inputValue(), "");
-    assert.deepEqual(checks, [], "Changing forms must never sign in or claim a key");
+    assert.deepEqual(checks, ["check"], "Changing forms must never sign in or claim a key");
 
-    await pass.fill(password);
     await code.fill(key);
     await code.press("Enter");
+    await user.waitFor();
+    assert.equal(await user.inputValue(), guest.handle);
+    assert.equal(await pass.inputValue(), "");
+    await pass.fill(password);
+    await pass.press("Enter");
+    await acknowledge(page, codes[0], "recovery-code");
     const start = button(page, "Set up ride");
     await start.waitFor();
     assert.ok(await focused(start), "The signed-in rider can immediately start setup");
@@ -265,15 +346,84 @@ test("Astra account forms switch by keyboard, keeping the username and clearing 
     assert.equal(await mac.getAttribute("href"), installer);
     await mac.click({ trial: true });
     await start.click({ trial: true });
-    await Promise.all([
-      page.waitForResponse(r => r.url() === licence && r.request().postDataJSON().action === "logout"),
-      button(page, "Sign out").press("Enter"),
-    ]);
-    await login.waitFor();
-    assert.equal(await start.count(), 0);
-    assert.deepEqual(checks.filter(x => x !== "me"), ["signup", "logout"]);
-    await checkStorage(page);
+    await signOut(page);
+    assert.deepEqual(checks.filter(x => x !== "me"), ["check", "check", "signup", "logout"]);
   }
+});
+
+async function createAccount(page, form) {
+  await field(form, "Licence key").fill(key);
+  await button(form, "Continue").click();
+  await field(form, "Astra username").fill(guest.handle);
+  await field(form, "Password").fill(password);
+  await button(form, "Create account").click();
+  await acknowledge(page, codes[0], "recovery-code");
+}
+
+test("An Astra-only rider can renew a recovery code, reset a password and sign back in", async t => {
+  const release = Promise.withResolvers();
+  const { page, checks } = await open(t, 390, { renewResponse: release.promise });
+  const form = page.getByRole("dialog");
+  const user = field(form, "Astra username"), pass = field(form, "Password");
+  const signIn = button(page, "Sign in to Astra");
+  await button(page, "Create Astra account").click();
+  await createAccount(page, form);
+
+  await button(page, "Account settings").click();
+  const settings = dialog(page, "Account settings");
+  await settings.waitFor();
+  await inspect(page, "account");
+  await field(settings, "Password").fill(replacement);
+  await button(settings, "Generate recovery code").click();
+  await settings.getByRole("alert").waitFor();
+  await field(settings, "Password").fill(password);
+  try {
+    await Promise.all([
+      page.waitForRequest(r => r.url() === licence && r.postDataJSON().action === "renew"),
+      button(settings, "Generate recovery code").click(),
+    ]);
+    assert.ok(await button(settings, "Cancel").isDisabled());
+    await page.keyboard.press("Escape");
+    assert.ok(await settings.isVisible(), "Pending renewal must not lose its one-time code");
+  } finally {
+    release.resolve();
+  }
+  await acknowledge(page, codes[1], "renewed-code");
+  await signOut(page);
+
+  await signIn.click();
+  await user.fill(guest.handle);
+  await button(form, "Forgot password?").click();
+  const reset = dialog(page, "Reset password");
+  const recovery = field(reset, "Recovery code"), next = field(reset, "New password");
+  await reset.waitFor();
+  await inspect(page, "reset");
+  assert.equal(await user.inputValue(), guest.handle);
+  assert.equal(await next.inputValue(), "");
+  // A previously issued code must not let the rider into Astra.
+  await recovery.fill(codes[0]);
+  await next.fill(replacement);
+  await button(reset, "Reset password").click();
+  await reset.getByRole("alert").waitFor();
+  assert.equal(await button(page, "Set up ride").count(), 0);
+  await recovery.fill(codes[1]);
+  await next.fill(replacement);
+  await button(reset, "Reset password").click();
+  await acknowledge(page, codes[2], "reset-code", { denyClipboard: true });
+  await signOut(page);
+
+  await signIn.click();
+  await user.fill(guest.handle);
+  await pass.fill(password);
+  await button(form, "Sign in").click();
+  await form.getByRole("alert").waitFor();
+  await pass.fill(replacement);
+  await button(form, "Sign in").click();
+  await button(page, "Set up ride").waitFor();
+  await signOut(page);
+  assert.deepEqual(checks.filter(x => x !== "me"), [
+    "check", "signup", "renew", "renew", "logout", "recover", "recover", "logout", "signin", "signin", "logout",
+  ]);
 });
 
 test("Every InFlite rider can sign in, set up and upload a ride without a key", async t => {
@@ -334,28 +484,25 @@ test("An Astra-only rider signs up once, returns without the key, and saves a lo
   assert.equal(await button(page, "Set up ride").count(), 0);
   await inspect(page, "signin");
   const form = page.getByRole("dialog");
-  const user = form.getByLabel("Astra username", { exact: true });
-  const pass = form.getByLabel("Password", { exact: true });
-  const code = form.getByLabel("Licence key", { exact: true });
+  const user = field(form, "Astra username"), pass = field(form, "Password"), code = field(form, "Licence key");
   await create.click();
   await button(form, "Cancel").click();
   assert.deepEqual(checks, [], "Opening and cancelling registration does not claim a key");
   await create.click();
   await code.waitFor();
   await inspect(page, "signup");
-  await user.fill(guest.handle);
-  await pass.fill(password);
   await code.fill(invalid);
-  await button(form, "Create account").click();
+  await button(form, "Continue").click();
   await form.getByRole("alert").waitFor();
-  assert.deepEqual(checks, ["signup"]);
+  assert.deepEqual(checks, ["check"]);
   assert.equal(await button(page, "Set up ride").count(), 0);
-  await pass.fill(password);
   await code.fill(key);
-  await button(form, "Create account").click();
-  await button(page, "Set up ride").waitFor();
-  await checkStorage(page);
-  await button(page, "Sign out").click();
+  await button(form, "Continue").click();
+  await button(form, "Back").click();
+  await code.waitFor();
+  assert.deepEqual(checks, ["check", "check"]);
+  await createAccount(page, form);
+  await signOut(page);
   await button(page, "Sign in to Astra").click();
   await user.waitFor();
   assert.equal(await code.isVisible(), false);
@@ -364,7 +511,7 @@ test("An Astra-only rider signs up once, returns without the key, and saves a lo
   await pass.fill(password);
   await button(form, "Sign in").click();
   await button(page, "Set up ride").waitFor();
-  assert.deepEqual(checks.filter(x => x !== "me"), ["signup", "signup", "logout", "signin"]);
+  assert.deepEqual(checks.filter(x => x !== "me"), ["check", "check", "check", "signup", "logout", "signin"]);
   await enter(page);
   await checkSetup(page);
   assert.ok(checks.includes("me"), "Opening setup verifies the separate session");

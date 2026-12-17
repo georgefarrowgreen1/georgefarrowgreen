@@ -120,3 +120,28 @@ body:has(dialog.ax-licence[open]){overflow:hidden}
   .aw-home h1{font-size:53px}
   .aw-home .aw-launch{margin-top:8px;gap:8px}
 }
+/* The choice stays explicit before leaving Astra for InFlite. */
+.aw-home .aw-entry{
+  min-height:70px;text-align:left;grid-template-columns:1fr auto;gap:12px;padding:12px 24px 12px 27px;
+  border-radius:28px
+}
+.aw-home .aw-entry::before{display:none}
+.aw-home .aw-entry small{display:block;font-size:13px;font-weight:480;letter-spacing:-.01em;margin-top:4px;color:#104f53}
+.aw-home .aw-secondary small{color:#d0e0f0}
+.aw-home .aw-register{gap:9px}
+.aw-home .aw-register:focus-visible{border-radius:16px}
+.aw-home .aw-note{font-size:15px}
+@media(max-width:440px){
+  .aw-home .aw-entry{min-height:64px;font-size:16px;padding:11px 19px 11px 22px;border-radius:25px}
+  .aw-home .aw-entry small{font-size:12px}
+  .aw-home .aw-intro{max-width:19em}
+}
+@media(max-height:625px){
+  .aw-home .aw-entry{min-height:56px;padding-block:9px}
+  .aw-home .aw-entry small{margin-top:2px}
+  .aw-home .aw-intro{display:none}
+}
+@media(max-height:430px) and (orientation:landscape){
+  .aw-home .aw-entry small{display:none}
+  .aw-home .aw-entry{min-height:44px}
+}
