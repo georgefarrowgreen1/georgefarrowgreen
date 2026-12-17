@@ -1,3 +1,4 @@
+import { saveAstraRidden } from "./routes-geometry.js";
 // Indoor ride surface shared by Fitness and InFlite. Only loaded on request.
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,crossesSummit,
   summits,summitCourse,climbPacing,climbLabel,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,livingRoads,roadDensities,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
@@ -375,8 +376,8 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
   sync();
   return {close,health,async freshFriend(id,abort){
     // Use the same mutually visible, course-scoped list. Do not create a
-    // ride or broadcast presence until the ordinary start consumes the result.
-    if(closed||!active()||position||watch||room)return null;
+    // ride or change presence as a side effect of this lookup.
+    if(closed||!active()||watch||room)return null;
     const sent=performance.now();
     const packet=await send("list",{course},abort);
     if(closed||!active()||abort?.aborted||!Number.isFinite(packet?.now)||!Array.isArray(packet.riders))return null;
@@ -387,6 +388,10 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
        ![1,-1].includes(row.dir)||!Number.isInteger(row.pick)||row.pick<0||row.pick>3||
        !Number.isFinite(row.speed)||row.speed<0||row.speed>35)return null;
     return forecast(packetRiders([row],[],packet.now,now,elapsed)[0],now);
+  },preview(now=performance.now()){
+    // Setup shows measured speed and last-known positions, not the
+    // coasting forecast used by an already-riding client's renderer.
+    return !position&&!watch&&!room&&fresh(now)?riders.filter(r=>now-r.received<12000):[];
   },signal(kind){
     if(!closed&&position&&Object.hasOwn(reactions,kind))signal={kind,expires:performance.now()+2500};
   },tick(watts,coasting){
@@ -415,7 +420,12 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
   const cart={level:0},bound=state.edge===IMPORTED?501000:24500;
   const atlas=!!framing?.list;
   const ruler=atlas?h("span.al-distance-scale",{"aria-hidden":"true"}):null;
-  let drag,home,islandView,islandFocused=false;
+  let drag,pinch,pending=0,skipTap=false,home,islandView,islandFocused=false;
+  const fingers=new Map();
+  const centre=()=>{
+    const p=at(state);
+    return {x:cart.x??(cart.level?p.x:cart.originX||0),z:cart.z??(cart.level?p.z:cart.originZ||0)};
+  };
   const mapView=()=>{
     if(zoom.hidden||!zoom.isConnected||!zoom.clientWidth||!zoom.clientHeight)return;
     const width=zoom.clientWidth,height=zoom.clientHeight;
@@ -429,7 +439,9 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
       Object.assign(cart,initialView(framing,width,height));
       framing=null;
     }
-    drawMap(zoom,state,others(),"full",cart);
+    const riders=others();
+    drawMap(zoom,state,riders,"full",cart);
+    if(riders.some(r=>r.friendPin))zoom.setAttribute("aria-description","Numbered markers show live friends from the ride list. Grey markers have not updated recently.");
     if(islandView){
       const label=islandFocused?"Full route":"View island";
       if(islandView.textContent!==label)islandView.textContent=label;
@@ -442,7 +454,6 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
     }
     reset.textContent=cart.level && cart.x==null?(atlas?"Fit route":"World"):"Locate";
     if(atlas){
-      zoom.style.touchAction=cart.level?"none":"pan-y";
       const unit=metric?1000:1609.344;
       const span=cart.units*68/unit;
       const step=10**Math.floor(Math.log10(span));
@@ -475,7 +486,7 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
     mapView();
   });
   const tools=h("div.al-map-tools",{hidden:true},ruler,minus,reset,plus);
-  zoom.setAttribute("aria-label",atlas?circuits[state.name].name+" route in orange. Start marked in green. Select the route or move the elevation slider for distance, height and gradient.":"Route terrain and roads. Drag to explore.");
+  zoom.setAttribute("aria-label",atlas?circuits[state.name].name+" route in orange. Start marked in green. Pinch to zoom. Select the route or move the elevation slider for distance, height and gradient.":"Route terrain and roads. Drag to explore or pinch to zoom.");
   let wheelAt=-Infinity;
   zoom.addEventListener("wheel",e=>{
     if(e.ctrlKey||e.metaKey||e.altKey||!e.deltaY)return;
@@ -485,21 +496,66 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
     if(e.timeStamp-wheelAt<110)return;
     wheelAt=e.timeStamp;zoomBy(direction,e);
   },{passive:false});
+  function redraw(){
+    if(!pending)pending=requestAnimationFrame(()=>{
+      pending=0;
+      mapView();
+    });
+  }
+  function twoFingers(){
+    const [a,b]=fingers.values();
+    return {x:(a.clientX+b.clientX)/2,y:(a.clientY+b.clientY)/2,distance:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)};
+  }
   zoom.onpointerdown=e=>{
+    if(e.button!==0||pinch||drag&&e.pointerType!=="touch")return;
+    if(e.pointerType==="touch"){
+      if(fingers.size===2)return;
+      fingers.set(e.pointerId,e);
+      zoom.setPointerCapture(e.pointerId);
+      if(fingers.size===2){
+        const {x,y,distance}=twoFingers();
+        const {left,top,width,height}=zoom.getBoundingClientRect(),origin=centre();
+        const units=cart.units;
+        if(units)pinch={level:cart.level,distance:Math.max(1,distance),units,
+          x:origin.x+(x-left-width/2)*units,z:origin.z+(y-top-height/2)*units};
+        drag=null;
+        skipTap=true;
+        return;
+      }
+    }
+    skipTap=false;
     if(!cart.level)return;
-    const p=at(state);
-    drag={x:e.clientX,y:e.clientY,cx:cart.x??p.x,cz:cart.z??p.z,id:e.pointerId};
-    zoom.setPointerCapture(e.pointerId);
+    const p=centre();
+    drag={x:e.clientX,y:e.clientY,cx:p.x,cz:p.z,id:e.pointerId};
+    if(e.pointerType!=="touch")zoom.setPointerCapture(e.pointerId);
   };
-  zoom.onlostpointercapture=()=>drag=null;
+  function release(e){
+    if(fingers.delete(e.pointerId))pinch=null;
+    if(drag?.id===e.pointerId)drag=null;
+  }
+  zoom.onpointerup=zoom.onpointercancel=zoom.onlostpointercapture=release;
+  // On some touch browsers the last finger still generates a click. Do
+  // not turn a pinch into an elevation probe when the fingers lift.
+  zoom.addEventListener("click",e=>{
+    if(skipTap&&e.detail){e.preventDefault();e.stopImmediatePropagation();}
+  },true);
   zoom.onpointermove=e=>{
+    if(fingers.has(e.pointerId))fingers.set(e.pointerId,e);
+    if(pinch&&fingers.has(e.pointerId)){
+      const {x,y,distance}=twoFingers();
+      const level=clamp(pinch.level+Math.log2(Math.max(1,distance)/pinch.distance),0,5);
+      const units=pinch.units*2**(pinch.level-level),rect=zoom.getBoundingClientRect();
+      cart.level=level;
+      cart.x=level?clamp(pinch.x-(x-rect.left-rect.width/2)*units,-bound,bound):home?.x;
+      cart.z=level?clamp(pinch.z-(y-rect.top-rect.height/2)*units,-bound,bound):home?.z;
+      if(!level)islandFocused=false;
+      redraw();
+      return;
+    }
     if(drag?.id!==e.pointerId)return;
     cart.x=clamp(drag.cx+(drag.x-e.clientX)*cart.units,-bound,bound);
     cart.z=clamp(drag.cz+(drag.y-e.clientY)*cart.units,-bound,bound);
-    if(!drag.pending)drag.pending=requestAnimationFrame(()=>{
-      if(drag)drag.pending=0;
-      if(zoom.isConnected)mapView();
-    });
+    redraw();
   };
   function islandGuide(){
     islandView=btn("View island",()=>{
@@ -514,7 +570,13 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
     return h("div.as-island-guide",{},
       h("p",{},"Cross the twin bridges, circle Monte Fiamma and ride through its lava tunnel."),islandView);
   }
-  return {zoom,tools,cart,mapView,reset,islandGuide};
+  function focusAt(p){
+    mapView(); // Initialise the current framing if the compact map was closed.
+    islandFocused=false;
+    Object.assign(cart,{level:3,x:p.x,z:p.z});
+    mapView();
+  }
+  return {zoom,tools,cart,mapView,reset,islandGuide,focusAt};
 }
 
 function profile(canvas,st) {
@@ -771,6 +833,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   const forms=twinForms(history,ftp);
   const encounters=encounterBook(book.encounters);
   let traffic=null,density="regular",splitNotice="";
+  let rollInOpt=false,friendRide=null,rollInUntil=0;
   try{
     const value=localStorage.getItem("astra:road-riders");
     if(Object.hasOwn(roadDensities,value))density=value;
@@ -905,7 +968,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   }
   function stop(){
     if(active&&state.seconds>replay.at(-1)?.[0])sample(true);
-    active=false;stopEvent();endPreview();closeGarage();if(mac)window.astraMetalStop?.();screen.leave();closeWatch();
+    active=false;rollInUntil=0;stopEvent();endPreview();closeGarage();if(mac)window.astraMetalStop?.();screen.leave();closeWatch();
     leave();cancelAnimationFrame(frame);stopDraw();stopDraw=refresh=()=>{};
     scene?.destroy();scene=null;
   }
@@ -1310,7 +1373,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const details=h("div.al-explore");
     const previewRoute=!paused&&state.name!=="free";
     const framing=previewRoute?route:track?null:{position:at(state)};
-    const controls=mapControls(state,undefined,framing,metric);
+    let friendPins=[];
+    const controls=mapControls(state,()=>friendPins,framing,metric);
     const {zoom,tools,mapView}=controls;
     const wide=matchMedia("(min-width:880px), (min-width:740px) and (max-height:550px)");
     const atlas=h(previewRoute?"div.al-atlas.al-route-atlas":"div.al-atlas",{},zoom,tools);
@@ -1339,8 +1403,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const observer=new ResizeObserver(mapView);
     observer.observe(zoom);
     wide.addEventListener("change",expand);
-    let stopScout=()=>{},closeHandoff,closeRoutes;
-    endPreview=()=>{closeHandoff?.();closeRoutes?.();stopScout();observer.disconnect();wide.removeEventListener("change",expand);};
+    let stopScout=()=>{},closeHandoff,closeRoutes,friendTimer;
+    endPreview=()=>{closeHandoff?.();closeRoutes?.();stopScout();clearInterval(friendTimer);observer.disconnect();wide.removeEventListener("change",expand);};
     course.append(trip);
     if(paused&&stats)course.append(stats,training);
     expand();
@@ -1538,38 +1602,83 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         h("small",{},"Spectators see your virtual rider, speed, time and distance."+(track&&!track.key&&!track.continent&&!track.loop&&!track.earth?" Everyone needs the same GPX.":"")));
     }
     if(mode==="friends" && !paused&&!event){
-      const box=h("div.al-list",{role:"status"},"Checking friends…");
-      block.append(h("small",{},"Mutual Fitness + followers riding live see your virtual position and speed while you ride."),box);
-      let shown=new Map(),signature;
+      const empty=h("small",{role:"status"},"Checking friends…");
+      const find=btn("Locate friend on map",()=>{
+        const r=friendPins.find(r=>r.id===selected);
+        if(!r)return;
+        explore=true;expand();controls.focusAt(at(r));
+        atlas.scrollIntoView({block:"nearest"});
+      },".as-friend-locate");
+      const note=h("small",{},"Start ride begins a 5-second countdown, then places you alongside your friend.");
+      const rollIn=h("input",{type:"checkbox",checked:rollInOpt,onchange:()=>rollInOpt=rollIn.checked,
+        "aria-describedby":"as-roll-help"});
+      const rollOption=state.tt||state.stage!=null?null:h("div",{},
+        h("label.al-remember.as-roll-option",{},rollIn,"10-second roll-in assist"),
+        h("small",{id:"as-roll-help"},"Optional virtual pace help. No trainer commands or segment results."));
+      const footer=h("div.as-friend-actions",{},find,note,rollOption);
+      const box=h("div.al-list.as-friend-list");
+      block.append(h("small",{},"Mutual Fitness + followers riding live see your virtual position and speed while you ride."),box,empty);
+      const shown=new Map();
+      const compass=["North","Northeast","East","Southeast","South","Southwest","West","Northwest"];
+      let pins="";
+      function set(el,text){
+        if(el.textContent!==text)el.textContent=text;
+      }
       const update=()=>{
-        if(!current()||!group||!box.isConnected)return;
-        const online=group.all().map(r=>[r.id,r.label,roads[r.edge].name,r.speed>.5]);
-        if(!online.some(([id])=>id===selected))selected="";
-        const message=online.length?"":group.message;
-        const next=JSON.stringify([online,selected,message]);
-        // Position samples alone should not redraw the pre-ride choices.
-        if(next===signature)return;
-        signature=next;
-        const focused=[...shown].find(([,button])=>button===document.activeElement)?.[0];
-        shown=new Map(online.map(([id,name,road,moving])=>{
-          const b=btn([h("span",{},name,h("small",{},(moving?"Cycling now":"Live · stopped")+" · "+road)),h("b",{},id===selected?"Joining ✓":"Ride together")],
-            ()=>{selected=id===selected?"":id;update();},".rr-sensor");
-          b.setAttribute("aria-pressed",String(id===selected));
-          return [id,b];
-        }));
-        box.replaceChildren(...(shown.size?shown.values():[h("small",{},message)]));
-        if(selected)box.append(h("small",{},"Start ride begins a 5-second countdown, then places you alongside your friend."));
-        // Do not silently move to another friend when the focused rider leaves.
-        if(focused!=null){
-          const button=shown.get(focused);
-          if(button)button.focus({preventScroll:true});
-          else rideWith.focus();
+        if(!current()||!group||!box.isConnected||document.hidden)return;
+        const now=performance.now(),online=group.preview(now);
+        const ids=new Set(online.map(r=>r.id));
+        if(!ids.has(selected))selected="";
+        for(const [id,nodes] of shown)if(!ids.has(id)){
+          if(document.activeElement===nodes.button)rideWith.focus({preventScroll:true});
+          nodes.button.remove();shown.delete(id);
+        }
+        empty.hidden=online.length>0;
+        set(empty,online.length?"":group.message||"Waiting for a fresh update…");
+        const byId=new Map();
+        for(const r of online){
+          byId.set(r.id,r);
+          if(shown.has(r.id))continue;
+          const name=h("strong"),pin=h("span.as-friend-pin",{"aria-hidden":"true"});
+          const status=h("small"),pace=h("small"),sample=h("small"),action=h("b");
+          const button=btn([h("span",{},h("span.as-friend-name",{},name,pin),status,pace,sample),action],
+            ()=>{selected=r.id===selected?"":r.id;update();},".rr-sensor");
+          shown.set(r.id,{button,name,pin,status,pace,sample,action});
+          box.append(button);
+        }
+        friendPins=[...shown].map(([id,nodes],index)=>{
+          const r=byId.get(id),seconds=Math.max(0,Math.floor((now-r.received+(r.sampleMs||0))/1000));
+          const stale=seconds>=7,moving=r.speed>.5,here=id===selected,pin=index+1;
+          const bearing=at(r);
+          const direction=compass[(Math.round(Math.atan2(bearing.fx,-bearing.fz)*4/Math.PI)+8)%8];
+          const gap=stale?null:roadGap(state,r);
+          set(nodes.name,r.label);
+          set(nodes.pin,String(pin));
+          set(nodes.status,(stale?"Signal stale":moving?"Cycling now":"Live · stopped")+" · "+roads[r.edge].name);
+          const speed=display(r.speed*3600/scale,1)+" "+unit+"/h";
+          set(nodes.pace,(stale?"Last reported ":"")+speed+" · "+direction+"bound"+(gap==null?"":Math.abs(gap)<5?" · At your start":" · "+near(Math.abs(gap))+(gap>0?" ahead of start":" behind start")));
+          set(nodes.sample,seconds<1?"Updated just now":"Updated "+seconds+"s ago");
+          set(nodes.action,here?"Joining ✓":stale?"Check & join":"Ride together");
+          if(nodes.button.getAttribute("aria-pressed")!==String(here))nodes.button.setAttribute("aria-pressed",String(here));
+          nodes.button.dataset.fresh=stale?"stale":"live";
+          return {...r,friendPin:pin,selected:here,stale};
+        });
+        if(footer.contains(document.activeElement)&&!selected)rideWith.focus({preventScroll:true});
+        if(selected){
+          if(!footer.isConnected)empty.after(footer);
+        }else footer.remove();
+        const signature=JSON.stringify(friendPins.map(({id,s,edge,dir,friendPin,selected,stale})=>[id,s,edge,dir,friendPin,selected,stale]));
+        if(pins!==signature){
+          pins=signature;
+          if(!friendPins.length)zoom.removeAttribute("aria-description");
+          mapView();
         }
       };
       if(sky==="live")block.append(h("small",{},"Changing weather uses the shared season and road conditions."));
       block.append(h("small",{},"When a friend is just ahead, open Race controls to hold their wheel. Steer or brake to release."));
       if(!track&&state.name==="free")block.append(clubHomes());
       group=liveGroup(owner,current,null,update,{course:track?.code});
+      friendTimer=setInterval(update,1000);
     }
     const devices=h("div.as-group",{},...pairing);
     const quick=h("div.as-links");
@@ -1657,7 +1766,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     selectArea=studio.select;
     return studio.root;
   }
-  function sample(force=false){
+  function sample(force=false,discontinuity=false){
     const run=state.attempt;
     const photo=mode==="race"&&!state.tt&&run?.valid&&run.length-state.metres<400&&(!run.finish||state.seconds-run.finish<6);
     const standing=state.stand>=.5,previous=replay.at(-1);
@@ -1668,7 +1777,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(photo&&!run.finish&&replay.length>=64)replay[replay.length-64][8]=null;
     const shot=photo?peers.filter(r=>Math.abs(r.metres-state.metres)<120)
       .map(r=>[r.id,r.edge,r.s,r.dir,r.lane,r.speed,r.metres,r.kit,r.label,r.stand>=.5]):null;
-    replay.push([state.seconds,state.edge,state.s,state.dir,state.speed,state.metres,state.lane,state.pick,shot,standing]);
+    replay.push([state.seconds,state.edge,state.s,state.dir,state.speed,state.metres,state.lane,state.pick,shot,standing,...(discontinuity?[true]:[])]);
   }
   function review(ride,stats,averages,name,download,discard){
     area="Ride";
@@ -1679,6 +1788,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     // The full trace stays in the local replay. Saved activities need only
     // a small, unitless thumbnail. Private courses never get the social flag.
     ride.astraRoute=trail?.route;
+    ride.astraRidden=saveAstraRidden(trail,!track?state.edge:null);
     ride.astraMap=!!trail&&(!track||publicJourney(track)||summits.some(s=>s.key===track.key&&s.code===track.code));
     let routeMap;
     if(trail){
@@ -2081,7 +2191,42 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     return {name:source.all().find(r=>r.id===id)?.label||"your friend",active,async land(abort){
       if(!active())return null;
       const place=await source.freshFriend(id,abort);
-      return active()?place:null;
+      return active()&&place?{...place,rollIn:rollInOpt}:null;
+    }};
+  }
+  const currentFriend=(now=performance.now())=>friendRide&&group?.all(now).find(row=>
+    row.id===friendRide.id&&now-row.received<=3500);
+  function gapToFriend(friend){
+    return friend&&roadGap(state,friend);
+  }
+  function offerRejoin(){
+    if(!active||mode!=="friends"||event||state.tt||state.closedRoad||state.stage!=null||!friendRide)return null;
+    const friend=currentFriend(),gap=gapToFriend(friend);
+    if(!friend||gap!=null&&Math.abs(gap)<20)return null;
+    const source=group,target=friendRide;
+    const valid=()=>current()&&active&&mode==="friends"&&!event&&group===source&&friendRide===target&&!document.hidden;
+    return {name:friend.label||target.name,active:valid,async land(abort){
+      if(!valid())return null;
+      const place=await source.freshFriend(target.id,abort);
+      return valid()?place:null;
+    },place(landing){
+      if(!valid()||!landing||landing.id!==target.id)return false;
+      sample(true);
+      wheel?.release();traffic?.leave();
+      Object.assign(state,{edge:landing.edge,s:landing.s,dir:landing.dir,pick:landing.pick,
+        lane:(landing.lane??1.41)>1.6?.68:2.52,speed:state.brake?0:landing.speed});
+      delete state.targetLane;
+      resetHandling();
+      state.attempt.assisted=true;
+      state.attempt.valid=state.attempt.roadStart=false;
+      ghostBase=null;
+      returning?.update();
+      // No time/distance added for the jump. Leave an explicit trace break.
+      sample(true,true);
+      rollInUntil=target.rollIn&&!state.brake&&landing.speed>.5?performance.now()+10000:0;
+      splitNotice="Rejoined "+target.name;
+      refresh();
+      return true;
     }};
   }
   function start(ride,hasSensor,landing) {
@@ -2089,7 +2234,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     endPreview();closeGarage();stopEvent();
     if(state.stage!=null||event&&event.kind!=="group"){settings.equal=true;measurements();cohesion=false;}
     if(event?.kind==="relay"&&event.leg===1&&!ride.world)travel(state,distanceOf(event.course)/2);
+    rollInUntil=0;
+    if(mode!=="friends"||event||!ride.world)friendRide=null;
     if(landing&&!ride.world){
+      friendRide={id:landing.id,name:landing.label||"your friend",rollIn:landing.rollIn&&!state.tt&&state.stage==null};
+      if(friendRide.rollIn&&landing.speed>.5)rollInUntil=performance.now()+10000;
       state={...spawn(track?"imported":"free",landing.dir),edge:landing.edge,s:landing.s,pick:landing.pick,
         lane:(landing.lane??1.41)>1.6?.68:2.52};
     }
@@ -2124,6 +2273,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(event?.kind==="relay"){state.attempt.valid=false;state.attempt.roadStart=false;}
     if(ghost&&state.attempt.valid)ghostBase=ghostOrigin(state);
     else ghostBase=null;
+    if(landing){
+      state.attempt.assisted=true;
+      state.attempt.valid=state.attempt.roadStart=false;
+      ghostBase=null;
+    }
     if(cohesion&&mode==="friends")state.attempt.assisted=true;
     broadcastState();
     sample();
@@ -2196,6 +2350,18 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const paired=traffic?.partner;
     const prior=paired&&{edge:state.edge,s:state.s,dir:state.dir,pick:state.pick,name:state.name,
       lane:state.lane,speed:state.speed,stand:state.stand,tuck:state.tuck};
+    if(rollInUntil){
+      const friend=currentFriend(clock-dt*1000),gap=gapToFriend(friend);
+      if(now>=rollInUntil||state.brake||state.autoBraking||wheel?.active||
+         friend&&(friend.speed<=.5||gap==null||Math.abs(gap)>50)){
+        rollInUntil=0;
+      }else if(friend&&dt>0&&dt<=.7&&gap>=-2){
+        // A small virtual acceleration, not a watt or resistance command.
+        // Never brake the rider or pull them toward a distant/stale sample.
+        const target=Math.min(35,friend.speed+clamp((gap-2)*.25,-.3,.8));
+        state.speed+=clamp(target-state.speed,0,1.6*dt);
+      }
+    }
     const metres=advance(state,dt,effortInput,rider,manual?watts:0,state.conditions,drafting(clock-dt*1000));
     traffic?.step(dt,prior);
     if(paired&&!traffic.partner)splitNotice=paired.club?"Split from "+paired.clubName:paired.label+" left your ride";
@@ -2237,7 +2403,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     return metres;
   }
 
-  function mount(host,{pause,lap,adjust,shift,release,hasPlan,control,gearing,gamepad}){
+  function mount(host,{pause,lap,adjust,shift,release,hasPlan,control,gearing,gamepad,rejoin}){
     stopDraw(); cancelAnimationFrame(frame);
     scene?.destroy();scene=null;
     let canvas=h("canvas.al-road",{"aria-label":"Third-person ride through Astra"});
@@ -2285,7 +2451,15 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const top=h("section.al-card.al-top",{},
       h("div.al-totals",{},stat("speed",unit+"/h","gauge"),...centre,stat("time","Time","today")),
       h("div.al-heading",{},icon("mountain",18),automatic,road,ascent),art,home.el);
-    const crowd=h("div.al-crowd");
+    const crowdRows=h("section");
+    const rollStatus=h("span",{role:"status",hidden:true},"Roll-in assist active");
+    const rejoinButton=btn("Rejoin",()=>{
+      const target=offerRejoin();
+      if(target)rejoin?.(target);
+    });
+    rejoinButton.hidden=true;
+    const friendActions=h("section.as-friend-live-actions",{hidden:true},rollStatus,rejoinButton);
+    const crowd=h("div.al-crowd",{},crowdRows,friendActions);
     const names=h("div.al-names");
     const forkBox=h("div.al-turn",{hidden:true}),tip=h("div.al-tip",{hidden:true,role:"status"});
     const turnInfo=junctionHeading(metric),options=h("div",{role:"group","aria-label":"Choose the next road"});
@@ -2299,7 +2473,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       wheel?.release();
       if(traffic?.partner){traffic.leave();notice(traffic.shared?"Left the virtual ride":"Riding solo");}
       state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
-      state.dir*=-1;state.pick=null;state.name=track?"imported":"free";
+      rollInUntil=0;state.dir*=-1;state.pick=null;state.name=track?"imported":"free";
       if(state.homePlan&&state.homePlan.arrived==null)state.homePlan.turned=true;
       returning?.update();
       resetHandling();
@@ -2310,9 +2484,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       turnKey="";refresh();
     });
     if(state.stage!=null)reverse.disabled=true;
-    const steer=dir=>{wheel?.release();state.targetLane=clamp((state.targetLane??state.lane)+dir*.45,-3.2,3.2);refresh();};
+    const steer=dir=>{rollInUntil=0;wheel?.release();state.targetLane=clamp((state.targetLane??state.lane)+dir*.45,-3.2,3.2);refresh();};
     const braking=btn("Brake",()=>{
-      wheel?.release();
+      rollInUntil=0;wheel?.release();
       state.brake=!state.brake;braking.setAttribute("aria-pressed",String(state.brake));
       if(state.brake)state.draftWatts=0;
       braking.textContent=state.brake?"Release brake":"Brake";refresh();
@@ -2396,7 +2570,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(event||track||state.stage!=null||!fork(state).options[n]||n===fork(state).choice)return;
       wheel?.release();
       state.attempt.valid=false;ghostBase=null;
-      state.pick=n;state.name="free";
+      rollInUntil=0;state.pick=n;state.name="free";
       returning?.update();
       for(const q of peers)if(q.edge===state.edge){q.pick=n;q.name="free";}
       if(mode==="pace" && pack.edge===state.edge && pack.dir===state.dir){
@@ -2714,7 +2888,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           list.push({who:"You",speed:state.speed,kit:kit[0],gap:0});
           list.sort((a,b)=>a.gap==null?Number(b.gap!=null):b.gap==null?-1:b.gap-a.gap);
         }
-        crowd.replaceChildren(h("strong",{},icon("team",17),traffic&&!traffic.shared?"Virtual riders":event?"Event riders":mode==="friends"?"Friends · live":mode==="race"?"Peloton":mode==="twin"?"Digital twin":mode==="partner"?"Partner":mode==="solo"?"Ghost":"Pace group",h("b",{},String(visible.length))),
+        const canRejoin=!!offerRejoin();
+        if(!canRejoin&&document.activeElement===rejoinButton)race.focus({preventScroll:true});
+        rejoinButton.hidden=!canRejoin;
+        rollStatus.hidden=!rollInUntil||!currentFriend();
+        friendActions.hidden=rollStatus.hidden&&rejoinButton.hidden;
+        crowdRows.replaceChildren(h("strong",{},icon("team",17),traffic&&!traffic.shared?"Virtual riders":event?"Event riders":mode==="friends"?"Friends · live":mode==="race"?"Peloton":mode==="twin"?"Digital twin":mode==="partner"?"Partner":mode==="solo"?"Ghost":"Pace group",h("b",{},String(visible.length))),
           ...(group?.message?[h("div",{},group.message)]:[]),...list.map(({who,d,speed,kit,gap,road,facing,joined,kind})=>{
             const dot=h("i",{"aria-hidden":"true"});
             dot.style.backgroundColor=kitColour(kit);

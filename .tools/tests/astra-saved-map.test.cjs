@@ -101,7 +101,10 @@ test("Astra outlines survive a private library reload and display without GPS or
     const route = [7, 15, 16, 28, 12, 52, 32, 70, 52, 60, 94, 88];
     const ride = { ...me.acts[0], sport:"ride", indoor:true, device:"Astra for Mac", name:"Astra test ride",
       start: new Date().setHours(9, 30, 0, 0), file:"astratest.fit", gz:false, sum:{ moving:120, secs:120, dist:900, route, xv:2 } };
-    me.acts = [ride];
+    const newer = {...ride,id:"astraSavedV1",name:"Astra recorded sections",start:ride.start-180000};
+    newer.sum={...ride.sum,astraRidden:{v:1,paths:[[20,40,350,350],[670,760,950,790]],native:[-13650,18210,3500,7]}};
+    const untracked={...ride,id:"astraNoTrace",name:"Astra without route",start:ride.start-360000,sum:{secs:50}};
+    me.acts = [ride,newer,untracked];
     me.offers = [];
     me.times = [];
     me.data.prefs = { ...me.data.prefs, onboarded:true, ask:false, examples:false, maps:"always" };
@@ -114,7 +117,7 @@ test("Astra outlines survive a private library reload and display without GPS or
     activity.virtual = true;
     activity.s.lat = activity.s.lon = null;
     const recording = Buffer.from(fitFromActivity(activity));
-    await context.route(KIT + "/api/fitness/acts/" + ride.id, r => r.fulfill({contentType:"application/octet-stream",body:recording}));
+    for(const entry of me.acts)await context.route(KIT + "/api/fitness/acts/" + entry.id, r => r.fulfill({contentType:"application/octet-stream",body:recording}));
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", err => errors.push(err.message));
@@ -130,10 +133,10 @@ test("Astra outlines survive a private library reload and display without GPS or
     await row.locator(".tile.route svg path").waitFor();
     await row.click();
     const sheet = page.locator("dialog[data-sheet=act][open]");
-    const map = sheet.getByRole("img", {name:"Astra virtual ride route"});
+    const map = sheet.getByRole("img", {name:"Saved Astra route outline"});
     await map.waitFor();
     if(process.env.ALPINE_SHOTS) await map.screenshot({path:resolve(process.env.ALPINE_SHOTS,"saved-astra.png")});
-    assert.equal(await map.locator("polyline").evaluate(node=>node.points.numberOfItems),route.length/2);
+    assert.equal(await map.locator("polyline").last().evaluate(node=>node.points.numberOfItems),route.length/2);
     assert.equal(await sheet.locator(".map-gl,.map-credit,.map-show").count(),0);
     // A loop must retain its start underneath the chequered finish in both views.
     const markers = await page.evaluate(async () => {
@@ -151,6 +154,16 @@ test("Astra outlines survive a private library reload and display without GPS or
       return [start.r.baseVal.value > finish.r.baseVal.value + 2, pixel(0,-21), pixel(4,-4), pixel(4,4)];
     });
     assert.deepEqual(markers,[true,[97,255,219,255],[255,255,255,255],[16,43,63,255]]);
+    await sheet.press("Escape");
+    await page.locator('[data-k=act][data-id="'+newer.id+'"]').click();
+    const newMap=sheet.getByRole("img",{name:"Route ridden in Astra"});
+    await sheet.locator(".fa-astra-ridden canvas").waitFor();
+    await newMap.waitFor();
+    assert.equal(await sheet.locator(".map-gl,.map-credit,.map-show").count(),0);
+    await sheet.press("Escape");
+    await page.locator('[data-k=act][data-id="'+untracked.id+'"]').click();
+    await sheet.getByText("No virtual route was saved for this Astra ride.").waitFor();
+    assert.equal(await sheet.locator(".fa-astra-ridden").count(),0);
     assert.deepEqual(errors,[]);
   } finally {
     await browser.close();

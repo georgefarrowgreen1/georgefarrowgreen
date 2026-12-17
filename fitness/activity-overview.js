@@ -1,5 +1,6 @@
 // A single 28-day summary for the journal on phones, desktops and workspace panes.
 import { U, distNum, dur, h, height, hm, dayShort, timeOf, icon, svg, trainingWeeks, watchFriends, youTabs, dist, sportIcon, dateShort } from "./ui.js";
+import { cleanAstraRidden, unpackAstraRidden } from "./routes-geometry.js";
 import { addDays } from "./workouts.js";
 
 const dateLabel = day => new Date(day).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
@@ -309,7 +310,7 @@ const outline = r => Array.isArray(r) && r.length >= 4 && r.length <= 96 && !(r.
 
 export function withActivityRoute(sum, a, formats) {
   if (astraActivity(a) && outline(a.astraRoute)) {
-    return { ...sum, route: a.astraRoute, ...(a.astraMap === true && { astraMap: true }) };
+    return { ...sum, route: a.astraRoute, ...(a.astraRidden && { astraRidden:a.astraRidden }), ...(a.astraMap === true && { astraMap: true }) };
   }
   const route = formats.routeShape(a.s);
   return route ? { ...sum, route } : sum;
@@ -342,6 +343,44 @@ export function astraActivityMap(r, open) {
         <path fill="#102b3f" d="M0 0h6a6 6 0 0 1-6 6zM0 0h-6a6 6 0 0 1 6-6z"/>
       </g>
     </svg>`));
+}
+
+// Saved activity details use the finish-screen framing and its route key.
+export function savedAstraActivityMap(sum, open) {
+  const data=cleanAstraRidden(sum?.astraRidden), trail=data&&unpackAstraRidden(data);
+  if(open&&!trail)return astraActivityMap(sum?.route,open);
+  if(!trail&&!outline(sum?.route))return null;
+  const lines=trail?.paths||[Array.from({length:sum.route.length/2},(_,i)=>({x:sum.route[i*2],z:sum.route[i*2+1]}))];
+  const raw=lines.flat(), xs=raw.map(p=>p.x), zs=raw.map(p=>p.z);
+  const west=Math.min(...xs),east=Math.max(...xs),north=Math.min(...zs),south=Math.max(...zs);
+  if(west===east&&north===south)return null;
+  const scale=Math.min(848/(east-west),328/(south-north));
+  const paths=lines.map(line=>line.map(({x,z})=>[
+    480+(x-(east+west)/2)*scale,212+(z-(north+south)/2)*scale
+  ]));
+  const [x,y]=paths[0][0],[endX,endY]=paths.at(-1).at(-1);
+  const loop=Math.hypot(x-endX,y-endY)<32;
+  const label=trail?"Route ridden in Astra":"Saved Astra route outline";
+  const pathMarkup=paths.map(p=>`<polyline points="${p.join(" ")}"/>`).join("");
+  const drawing=svg(`<svg role="img" aria-label="${label}" viewBox="0 0 960 424">
+    <g fill="none" stroke="#073042" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">${pathMarkup}</g>
+    <g fill="none" stroke="#61ffdb" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">${pathMarkup}</g>
+    <circle cx="${x}" cy="${y}" r="${loop?26:16}" fill="#61ffdb" stroke="#112e43" stroke-width="4"/>
+    <g transform="translate(${endX} ${endY})">
+      <circle r="16" fill="white" stroke="#112e43" stroke-width="4"/>
+      <path fill="#102b3f" d="M0 0h14a14 14 0 0 1-14 14zM0 0h-14a14 14 0 0 1 14-14z"/>
+    </g></svg>`);
+  const figure=h(open?"button.done-map.map.fa-astra-map.fa-astra-ridden":"figure.map.fa-astra-map.fa-astra-ridden",
+    open?{type:"button",onclick:open,"aria-label":"Open Astra ride"}:{},drawing,
+    h(open?"span.fa-route-key":"figcaption.fa-route-key",{},h("b",{},icon("explore",16),trail?"Route ridden":"Saved route outline"),
+      h("span",{},"Start"),h("span",{},"Finish")),
+    data?.partial&&h("small.fa-ridden-note",{},"Some short sections weren’t kept in this map."));
+  if(data?.native)import("./alpine-land.js").then(({drawSavedAstraMap})=>{
+    if(!figure.isConnected)return;
+    const canvas=h("canvas",{width:960,height:424,role:"img","aria-label":label});
+    if(drawSavedAstraMap(canvas,trail,data.native[3]))drawing.replaceWith(canvas);
+  }).catch(()=>{}); // Keep the recorded trace visible if the terrain cannot load.
+  return figure;
 }
 
 export function journalCard(a,s,source,media,props) {

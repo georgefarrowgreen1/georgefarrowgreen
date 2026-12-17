@@ -899,7 +899,7 @@ export function asActivity(ride,name) {
   const a={...ride,laps:ride.laps.slice()};
   markLap(a);
   return {sport:"ride",indoor:ride.indoor,start:ride.start,name:name.trim()||"Ride",virtual:!!ride.world,device:ride.world?"InFlite · Astra":"InFlite Fitness",
-    ...(ride.world&&ride.astraRoute?{astraRoute:ride.astraRoute,astraMap:ride.astraMap===true}:{}),
+    ...(ride.world&&ride.astraRoute?{astraRoute:ride.astraRoute,astraMap:ride.astraMap===true,...(ride.astraRidden&&{astraRidden:ride.astraRidden})}:{}),
     raw:{type:"recording",name:"Ride-"+ride.start+".fit"},laps:a.laps,s};
 }
 
@@ -1485,14 +1485,14 @@ async function startRecorder(opts) {
       !workout&&control==="free"&&!sensors.pending.size&&!trainer()?.calibrating&&
       world?.preferences?.().auto&&astraPrefs.quickReady(ridePrefs.last,sensors.devices,now);
   }
-  function joinCountdown(friend,valid) {
+  function joinCountdown(friend,valid,{again=false}={}) {
     return new Promise(resolve=>{
       const abort=new AbortController();
       const number=h("strong.as-join-number",{role:"timer","aria-label":"Seconds until joining"},"5");
       const message=h("p",{role:"status","aria-atomic":"true"},"Astra will use their latest position.");
       const cancel=button("Cancel join",()=>finish(null));
       const panel=h("dialog.as-friend-countdown",{"aria-labelledby":"as-join-title"},
-        h("h3",{id:"as-join-title"},"Join "+friend.name),number,message,cancel);
+        h("h3",{id:"as-join-title"},(again?"Rejoin ":"Join ")+friend.name),number,message,cancel);
       let timer,done=false;
       function finish(result){
         if(done)return;
@@ -1530,6 +1530,21 @@ async function startRecorder(opts) {
       }
       tick();
     });
+  }
+  async function rejoinFriend(friend) {
+    if(joiningFriend||!live()||phase!=="recording"||!friend.active())return;
+    const expected=world,recording=ride;
+    const valid=()=>live()&&modal.open&&!document.hidden&&phase==="recording"&&
+      world===expected&&ride===recording&&!savePending&&friend.active();
+    joiningFriend=true;
+    let joined;
+    try{joined=await joinCountdown(friend,valid,{again:true});}
+    finally{joiningFriend=false;}
+    if(!joined||!valid())return;
+    if(!joined.place||!friend.place(joined.place))
+      return warn("Couldn’t rejoin at a fresh position. Your ride is still recording.",3000);
+    backup();
+    renderLive();
   }
   async function start(automatic) {
     if(checkingRide||joiningFriend||!live()||savePending||(phase!=="setup"&&phase!=="paused"))return;
@@ -2178,7 +2193,7 @@ async function startRecorder(opts) {
           if(next==null)return false;
           gear=next;ride.world.virtualGear=next;adjust();renderLive();return true;
         },
-        control,gamepad,gearing:control==="terrain"&&!!gear,hasPlan:!!steps.length,pause:()=>pause(),adjust:changeValue,
+        rejoin:rejoinFriend,control,gamepad,gearing:control==="terrain"&&!!gear,hasPlan:!!steps.length,pause:()=>pause(),adjust:changeValue,
         lap:()=>{
           tick();
           if(phase!=="recording")return;

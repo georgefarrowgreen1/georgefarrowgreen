@@ -20,7 +20,7 @@ export const connector = {
     "/fitness/roof/fitness.js", "/fitness/roof/core.js", "/fitness/roof/idb.js", "/fitness/roof/fxcalc.js",
     "/fitness/roof/connector.js", "/fitness/roof/fxui.js", "/fitness/roof/x.js",
     "/fitness/roof/offers.js",
-    "/fitness/activity-overview.js", "/fitness/ui.js", "/fitness/workouts.js", "/fitness/load.js", "/fitness/account.js", "/fitness/rhythm.js",
+    "/fitness/activity-overview.js", "/fitness/routes-geometry.js", "/fitness/ui.js", "/fitness/workouts.js", "/fitness/load.js", "/fitness/account.js", "/fitness/rhythm.js",
     "/fitness/progress.js", "/fitness/besttime.js", "/fitness/efforts.js", "/fitness/charts.js", "/fitness/invites.js",
     "/fitness/roof/fitness.css", "/fitness/roof/fxviews.css"
   ],
@@ -29,7 +29,7 @@ export const connector = {
     "/fitness/rhythm2-client.js", "/fitness/ride-recorder.js", "/fitness/rhythm2.js", "/fitness/rhythm2-view.js",
     "/fitness/roof/today-details.js", "/fitness/roof/actsview.js", "/fitness/roof/progview.js", "/fitness/roof/planview.js", "/fitness/roof/fxsettings.js",
     "/fitness/roof/routesview.js", "/fitness/roof/route-files.js", "/fitness/roof/workspace.js", "/fitness/roof/workspace.css",
-    "/fitness/routes-live.js", "/fitness/routes-pins.js", "/fitness/routes-pin-map.js", "/fitness/routes-training.js", "/fitness/routes.css", "/fitness/route-plan.js", "/fitness/routes-account.js", "/fitness/routes-geometry.js",
+    "/fitness/routes-live.js", "/fitness/routes-pins.js", "/fitness/routes-pin-map.js", "/fitness/routes-training.js", "/fitness/routes.css", "/fitness/route-plan.js", "/fitness/routes-account.js",
     "/fitness/interface.css",
     "/fitness/performance-model.js", "/fitness/performance-view.js", "/fitness/race-centre.js", "/fitness/tt-pacing-view.js", "/fitness/tt-race-view.js", "/fitness/route-sampling.js", "/fitness/tt-pacing.css",
     "/fitness/workout-review-entry.js", "/fitness/workout-review.js", "/fitness/workout-review-view.js",

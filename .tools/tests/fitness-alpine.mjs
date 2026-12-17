@@ -574,6 +574,82 @@ async function checkRouteText(buttons,width){
   assert.deepEqual(overflow,[],"Text fits inside each route button at "+width);
 }
 
+// Real Chromium touch dispatch through the same canvas used when WebGL is
+// unavailable mid-ride. Cover the setup atlas too, including fit-level zoom.
+async function mapPinchFlow(){
+  for(const [width,height] of [[320,568],[390,844]]){
+    const {p,dialog,choose,click,shot}=await open(alex,false,width,"dark",true);
+    const session=await p.context().newCDPSession(p);
+    const dispatch=(type,points=[])=>session.send("Input.dispatchTouchEvent",{type,
+      touchPoints:points.map(([x,y],id)=>({x,y,id}))});
+    async function pinch(map,from,to,x,y,finish="touchEnd"){
+      const box=await map.boundingBox(),cx=Math.round(box.x+box.width*x),cy=Math.round(box.y+box.height*y);
+      for(const d of [from,to])for(const sign of [-1,1]){
+        assert(await map.evaluate((el,[x,y])=>document.elementFromPoint(x,y)===el,[cx+d*sign,cy]),"pinch on map rather than on ride controls");
+      }
+      await dispatch("touchStart",[[cx-from,cy],[cx+from,cy]]);
+      for(let step=1;step<=4;step++){
+        const d=Math.round(from+(to-from)*step/4);
+        await dispatch("touchMove",[[cx-d,cy],[cx+d,cy]]);
+      }
+      await dispatch(finish);
+      await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    }
+    const snapshot=map=>map.evaluate(el=>el.toDataURL());
+    const scale=()=>p.evaluate(()=>visualViewport.scale);
+    try{
+      await p.setViewportSize({width,height});
+      await choose("Route","volcano");
+      const atlas=dialog.locator(".al-route-atlas");
+      const routeMap=atlas.locator("canvas");
+      await routeMap.scrollIntoViewIfNeeded();
+      const out=atlas.getByRole("button",{name:"Zoom out"});
+      assert(await out.isDisabled());
+      const slider=dialog.getByRole("slider",{name:"Explore elevation along the route"});
+      const selected=await slider.inputValue(),fit=await snapshot(routeMap);
+      await pinch(routeMap,21,58,.48,.47);
+      assert(!await out.isDisabled(),"a pinch zooms from fit");
+      assert.notEqual(await snapshot(routeMap),fit);
+      assert.equal(await slider.inputValue(),selected,"no elevation probe after pinch");
+      assert.equal(await scale(),1,"never zoom the page");
+      await out.click();
+      if(!await out.isDisabled())await out.click();
+      assert(await out.isDisabled(),"buttons still return to fit after fractional zoom");
+
+      await click("Start ride");
+      const fallback=dialog.locator(".al-hud.al-fallback");
+      await fallback.waitFor();
+      const rideMap=fallback.locator("canvas.al-overview");
+      const before=await snapshot(rideMap);
+      if(width===390)await shot("astra-live-map-390-before-pinch");
+      await pinch(rideMap,24,92,.5,.54);
+      const after=await snapshot(rideMap);
+      assert.notEqual(after,before,"spread zooms in on the live ride map");
+      if(width===390)await shot("astra-live-map-390-after-pinch");
+      const inButton=fallback.getByRole("button",{name:"Zoom in"});
+      assert(!await inButton.isDisabled(),"fractional pinch below the upper bound");
+      await inButton.click();
+      assert(await inButton.isDisabled(),"button still reaches the upper bound");
+      await pinch(rideMap,88,22,.5,.54,"touchCancel");
+      assert(!await inButton.isDisabled(),"pinch in reduces map zoom");
+      assert.equal(await scale(),1);
+      const b=await rideMap.boundingBox(),x=Math.round(b.x+b.width*.47),y=Math.round(b.y+b.height*.55);
+      const pan=await snapshot(rideMap);
+      await dispatch("touchStart",[[x,y]]);
+      await dispatch("touchMove",[[x+35,y+20]]);
+      await dispatch("touchEnd");
+      await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      assert.notEqual(await snapshot(rideMap),pan,"single finger can pan after a cancelled pinch");
+      await click("Pause");
+      console.log("PASS setup pinch, live pinch, zoom buttons, cancellation and one-finger pan at "+width);
+    }finally{
+      await session.detach();
+      await p.context().close();
+    }
+  }
+  assert.deepEqual(errors,[]);
+}
+
 // ASTRA_ISLAND_UI=1. The island shortcut is independent of ordinary map
 // zoom, and keyboard zoom does not throw focus away at either limit.
 async function islandMapUi(){
@@ -984,6 +1060,140 @@ async function joinCountdownFlow(){
     }finally{await p.context().close();}
   }));
   assert.deepEqual(errors,[]);
+}
+
+// Synthetic friend speeds up at Go, then leaves a bigger gap. The rider
+// must opt into the roll-in, and a cancelled rejoin never changes position.
+async function friendRegroupFlow(){
+  await Promise.all([320,390,1440].map(async width=>{
+    const {p,dialog,click,choose,shot}=await open(alex,width>=1200,width,"dark",true);
+    const posts=[];
+    let seq=0,fetches=0,drop=false,stale=false;
+    const member={id:"social-fixture",name:"Maya Test",edge:4,s:1050,dir:-1,pick:0,speed:7,lane:2.3};
+    const relocated={...member,edge:2,s:415,dir:1,speed:11};
+    await p.route("**/api/fitness/ride-world",async r=>{
+      const req=r.request().postDataJSON(),now=Date.now()+ ++seq;
+      if(req.op==="list"){
+        const go=await p.locator(".as-join-number").textContent({timeout:80}).catch(()=>null)==="…";
+        if(go)fetches++;
+        const row=go?(fetches>1?relocated:{...member,speed:9}):member;
+        return r.fulfill({json:{now,riders:[{...row,updated:go&&fetches>1&&stale?now-8000:now}]}});
+      }
+      if(req.op==="join"||req.op==="move")posts.push(req);
+      const row=posts.at(-1);
+      const peer=row?.edge===2?relocated:{...member,s:(row?.s??1050)-(drop?50:7),speed:13};
+      return r.fulfill({json:{now,session:"fixture-friend-roll",riders:[{...peer,updated:now}]}});
+    });
+    try{
+      await p.setViewportSize({width,height:width===320?568:width===390?844:900});
+      await choose("Ride with","friends");
+      await dialog.getByRole("button",{name:/^Maya Test/}).click();
+      const opt=dialog.getByRole("checkbox",{name:"10-second roll-in assist"});
+      assert.equal(await opt.isChecked(),false);
+      if(width!==320)await opt.check();
+      await click("Start ride");
+      await dialog.locator('.rr-body[data-phase="recording"]').waitFor();
+      await dialog.locator(".al-load").waitFor({state:"hidden"});
+      const roll=dialog.getByText("Roll-in assist active",{exact:true});
+      await roll.waitFor({state:width===320?"hidden":"visible"});
+      if(width!==320)await shot("roll-in-"+width);
+      assert.equal(posts[0].speed,9);
+      if(width!==320){
+        for(let i=0;i<32&&!posts.some(r=>r.op==="move"&&r.speed>9.3);i++)await p.waitForTimeout(140);
+        assert(posts.some(r=>r.op==="move"&&r.speed>9.3),"virtual speed responds to the friend's acceleration: "+JSON.stringify(posts.map(r=>[r.op,r.s,r.speed])));
+        if(width===390)await roll.waitFor({state:"hidden",timeout:13000});
+      }
+      const rejoin=dialog.getByRole("button",{name:"Rejoin",exact:true});
+      drop=true;
+      await rejoin.waitFor();
+      await shot("regroup-"+width);
+      const confirm=p.getByRole("dialog",{name:"Rejoin Maya Test"});
+      if(width!==1440){
+        await rejoin.click();
+        await confirm.waitFor();
+        await p.keyboard.press("Escape");
+        await confirm.waitFor({state:"detached"});
+        assert.equal(fetches,1);
+        assert(posts.every(r=>r.edge===4));
+      }
+      stale=width===320;
+      await rejoin.click();
+      await confirm.waitFor();
+      await shot("regroup-countdown-"+width);
+      await confirm.waitFor({state:"detached"});
+      if(stale){
+        await dialog.getByText(/Couldn’t rejoin at a fresh position/).waitFor();
+        assert(posts.every(r=>r.edge===4));
+      }else{
+        for(let i=0;i<24&&!posts.some(r=>r.edge===2);i++)await p.waitForTimeout(250);
+        const landed=posts.find(r=>r.edge===2);
+        assert(landed&&landed.op==="move"&&landed.dir===1&&Math.abs(landed.s-415)<40);
+        assert.equal(posts.filter(r=>r.op==="join").length,1);
+        if(width===390)await shot("regroup-alongside-"+width);
+      }
+      await dialog.locator('.rr-body[data-phase="recording"]').waitFor();
+      console.log("PASS assisted join and regroup at "+width);
+    }finally{await p.context().close();}
+  }));
+  assert.deepEqual(errors,[]);
+}
+
+// Course-qualified presence: speed comes from the last measured packet,
+// not the coast-to-zero prediction. Pins are rendered on the route canvas.
+async function friendMapFlow(){
+  await Promise.all([[320,568],[390,844],[1440,900]].map(async ([width,height])=>{
+    const {p,dialog,choose,shot}=await open(alex,width>=1200,width,width===320?"light":"dark",true);
+    const now=()=>Date.now();
+    let polls=0,held,operations=[];
+    await p.route("**/api/fitness/ride-world",r=>{
+      const body=r.request().postDataJSON();
+      operations.push(body.op);
+      const t=now()+ ++polls;
+      held??=t-8000;
+      return r.fulfill({json:{now:t,riders:[
+        {id:"maya-map",name:"Maya Test",edge:0,s:132+polls*12,dir:1,pick:0,speed:10,updated:t},
+        {id:"alex-map",name:"Alex Test",edge:0,s:244,dir:-1,pick:0,speed:0,updated:t},
+        {id:"sam-map",name:"Sam Test",edge:0,s:380,dir:1,pick:0,speed:8,updated:held}
+      ]}});
+    });
+    try{
+      await p.setViewportSize({width,height});
+      await choose("Ride with","friends");
+      const maya=dialog.getByRole("button",{name:/^Maya Test/});
+      const alex=dialog.getByRole("button",{name:/^Alex Test/});
+      const sam=dialog.getByRole("button",{name:/^Sam Test/});
+      await maya.getByText(/Cycling now/).waitFor();
+      await maya.getByText(/36\.0 km\/h · [A-Z][a-z]+bound · \d+ m ahead of start/).waitFor();
+      await alex.getByText(/Live · stopped/).waitFor();
+      assert.match(await alex.innerText(),/0\.0 km\/h · [A-Z][a-z]+bound/);
+      assert.doesNotMatch(await alex.innerText(),/ahead of start|behind start/);
+      await sam.getByText(/Signal stale/).waitFor();
+      assert.match(await sam.innerText(),/Last reported 28\.8 km\/h/);
+      assert.match(await sam.innerText(),/Updated [89]s ago/);
+      await maya.click();
+      await maya.evaluate(el=>el.scrollIntoView({block:"start"}));
+      await shot("friends-"+width+"-roster");
+      const locate=dialog.getByRole("button",{name:"Locate friend on map",exact:true});
+      await locate.click();
+      const map=dialog.locator(".al-atlas canvas");
+      await map.waitFor();
+      assert.match(await map.getAttribute("aria-description"),/Numbered markers show live friends/);
+      assert(await map.evaluate(canvas=>{
+        const {data}=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height);
+        for(let i=0;i<data.length;i+=4)if(data[i]===167&&data[i+1]===232&&data[i+2]===255)return true;
+        return false;
+      }),"selected rider pin drawn into real route canvas");
+      await shot("friends-"+width+"-map");
+      await maya.focus();
+      const id=await maya.elementHandle();
+      const gap=await maya.getByText(/ahead of start/).textContent();
+      await p.waitForFunction(previous=>document.querySelector(".as-friend-list button[aria-pressed=true]")?.textContent.includes(previous)===false,gap);
+      assert(await id.evaluate(el=>el.isConnected&&el===document.activeElement));
+      assert(operations.every(op=>op==="list"));
+    }finally{await p.context().close();}
+  }));
+  assert.deepEqual(errors,[]);
+  console.log("PASS true route-map pins, live pace, stale, opposite travel and stable focus at 320, 390, 1440");
 }
 
 // ASTRA_FRIEND_FOCUS=1. Live packets may move or remove test riders but
@@ -1518,6 +1728,62 @@ async function studio(){
   assert.deepEqual(errors,[]);
   console.log("PASS Astra studio, standby, sensor-free review, discard recovery and responsive controls");
 }
+async function savedAstraMap(){
+  for(const width of [390,1440]){
+    const hub=width>900;
+    const {p,dialog,click,choose,state}=await open(alex,hub,width,"dark",true);
+    await choose("Route","volcano");
+    await click("Start ride");
+    await dialog.locator(".al-load").waitFor({state:"hidden"});
+    await p.waitForTimeout(3400);
+    await click("Pause");await click("Finish");
+    const review=dialog.getByRole("img",{name:/Route ridden in Astra/});
+    await review.waitFor();
+    const screenshot=async(target,file)=>{
+      if(process.env.ALPINE_SHOTS)await target.screenshot({path:process.env.ALPINE_SHOTS+"/"+file+"-"+width+".png"});
+    };
+    await screenshot(dialog.locator(".as-ridden"),"finish-route");
+    const name=dialog.getByLabel("Ride name");
+    await name.fill("Astra test ride");
+    await click("Save ride");
+    await dialog.waitFor({state:"hidden"});
+    assert.equal(state.uploads.length,1);
+    const meta=state.uploads[0];
+    assert(meta.sum.astraRidden?.native,"Saved metadata includes the native terrain frame");
+    assert.equal(meta.sum.astraRidden.paths.length,1);
+    const map=p.locator("figure.fa-astra-ridden");
+    const canvas=map.locator("canvas");
+    await canvas.waitFor();
+    assert.equal(await map.locator("figcaption").innerText(),"Route ridden\nStart\nFinish");
+    assert(await canvas.evaluate(el=>{
+      const d=el.getContext("2d").getImageData(0,0,el.width,el.height).data;
+      let trace=0;
+      for(let i=0;i<d.length;i+=4)if(d[i]===97&&d[i+1]===255&&d[i+2]===219)trace++;
+      return trace>120;
+    }),"The saved native terrain overlay contains the recorded stroke");
+    assert(await map.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await screenshot(map,"saved-route");
+    await screenshot(map.locator(".."),"saved-ride");
+    await p.keyboard.press("Escape");
+    await p.getByRole("button",{name:"Workout",exact:true}).click();
+    const card=p.getByRole("region",{name:"Activity details"});
+    const preview=card.getByRole("button",{name:"Open Astra ride"});
+    const previewCanvas=preview.locator("canvas");
+    await previewCanvas.waitFor();
+    assert.equal(await preview.locator(".fa-route-key").innerText(),"Route ridden\nStart\nFinish");
+    assert.equal(await card.getByRole("button",{name:"See the ride"}).count(),1);
+    assert.equal(await card.getByRole("button",{name:"Send to a friend"}).count(),1);
+    assert(await preview.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await card.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+    await screenshot(card,"workout-astra-card");
+    await preview.focus();
+    await p.keyboard.press("Enter");
+    await p.locator("figure.fa-astra-ridden canvas").waitFor();
+    assert.deepEqual(errors,[]);
+    await p.context().close();
+    console.log("PASS saved Astra finish map in "+(hub?"workspace":"standalone Fitness")+" at "+width);
+  }
+}
 async function roadRiders(){
   for(const [width,density] of [[1280,"busy"],[960,"regular"],[390,"quiet"]]){
     const {p,dialog,click,choose,shot}=await open(alex,width>=1200,width,"dark",true);
@@ -1810,6 +2076,12 @@ try{
     assert.deepEqual(errors,[]);
   }else if(process.env.ASTRA_DESKTOP_MENUS){
     await desktopMenus();
+  }else if(process.env.ASTRA_REGROUP){
+    await friendRegroupFlow();
+  }else if(process.env.ASTRA_FRIEND_MAP){
+    await friendMapFlow();
+  }else if(process.env.ASTRA_SAVED_MAP){
+    await savedAstraMap();
   }else if(process.env.ASTRA_JOIN_COUNTDOWN){
     await joinCountdownFlow();
   }else if(process.env.ASTRA_FRIEND_FOCUS){
@@ -1824,6 +2096,8 @@ try{
     await plannerNavigation();
   }else if(process.env.ASTRA_PLANNER){
     await planByTime();
+  }else if(process.env.ASTRA_MAP_PINCH){
+    await mapPinchFlow();
   }else if(process.env.ASTRA_ISLAND_UI){
     await islandMapUi();
   }else if(process.env.ASTRA_ROUTES){

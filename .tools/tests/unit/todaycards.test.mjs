@@ -390,29 +390,45 @@ test("Fitness: done, from what's in Fitness, shows even with no snapshot", async
   assert.ok(!JSON.stringify(c.send).includes("Morning ride"), "the activity's own name isn't sent");
 });
 
-test("Only the owner’s Today card gets a validated virtual Astra outline", async () => {
+test("Only the owner’s Today card gets a validated virtual Astra map", async () => {
   const request = new Request("https://inflite.ai/api/today");
   const route = [5,12,76,87,95,29];
   const row = { id:"a1", start:MON-H, sport:"ride", indoor:1, device:"InFlite · Astra", name:"Virtual climb", type:"fit", size:10, added:MON };
-  const sum = { secs:30, dist:69, astraMap:true, route };
+  const astraRidden = { v:1, paths:[[10,20,900,980]], native:[-100,200,20000,0] };
+  const sum = { secs:30, dist:69, astraMap:true, route, astraRidden };
   const rider = { id:"fx-astra" };
   put("fx_acts",{...row,user_id:rider.id,sum:JSON.stringify(sum)});
   const card = await fitnessCard(env,rider,ctxAt(MON,{request}));
   assert.deepEqual(card.astraRoute,route);
+  assert.deepEqual(card.astraRidden,astraRidden);
+  assert(!JSON.stringify(card.send).includes("astraRidden"));
   put("fx_acts",{...row,user_id:"fx-astra-mac",device:"Astra for Mac",sum:JSON.stringify(sum)});
   assert.deepEqual((await fitnessCard(env,{id:"fx-astra-mac"},ctxAt(MON,{request}))).astraRoute,route);
   assert.deepEqual(card.send.snap.done,{secs:30,dist:69});
   assert(!("astraRoute" in card.done));
+  assert(!("astraRidden" in card.done));
   for(const opts of [{request:null},{request,purpose:"morning"},{request,live:rider.id}]){
     const other = await fitnessCard(env,rider,ctxAt(MON,opts));
     assert(!("astraRoute" in other));
+    assert(!("astraRidden" in other));
     assert.deepEqual(other.done,card.done);
   }
+  const privateRidden = {v:1,paths:astraRidden.paths};
+  put("fx_acts",{...row,user_id:"fx-astra-private",sum:JSON.stringify({...sum,astraMap:false,astraRidden:privateRidden})});
+  const ownImport=await fitnessCard(env,{id:"fx-astra-private"},ctxAt(MON,{request}));
+  assert.deepEqual(ownImport.astraRidden,privateRidden);
+  assert(!JSON.stringify(ownImport.send).includes("astraRidden"));
+  put("fx_acts",{...row,user_id:"fx-astra-bad-map",sum:JSON.stringify({...sum,astraRidden:{v:1,paths:[[1,2,3,1100]]}})});
+  const badMap=await fitnessCard(env,{id:"fx-astra-bad-map"},ctxAt(MON,{request}));
+  assert.deepEqual(badMap.astraRoute,route);
+  assert(!("astraRidden" in badMap));
   let n=0;
-  for(const [meta,extra] of [[{indoor:0},{}],[{sport:"run"},{}],[{device:"Bike"},{}],[{},{astraMap:false}],[{},{route:[3,4,5,103]}]]){
+  for(const [meta,extra] of [[{indoor:0},{}],[{sport:"run"},{}],[{device:"Bike"},{}],[{},{astraMap:false,astraRidden:undefined}],[{},{route:[3,4,5,103]}]]){
     const id="invalid-astra-"+n++;
     put("fx_acts",{...row,...meta,user_id:id,sum:JSON.stringify({...sum,...extra})});
-    assert(!("astraRoute" in await fitnessCard(env,{id},ctxAt(MON,{request}))));
+    const invalid = await fitnessCard(env,{id},ctxAt(MON,{request}));
+    assert(!("astraRoute" in invalid));
+    assert(!("astraRidden" in invalid));
   }
 });
 

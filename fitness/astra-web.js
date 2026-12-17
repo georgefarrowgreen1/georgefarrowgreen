@@ -228,6 +228,7 @@ async function ride(event,{quickRide=false,onboarding=false,astraRoute}={}){
         }
         if(a.astraRoute){
           sum.route=a.astraRoute;
+          if(a.astraRidden)sum.astraRidden=a.astraRidden;
           if(a.astraMap===true)sum.astraMap=true;
         }
         const meta={id:"i"+a.start,start:a.start,sport:"ride",indoor:true,name:a.name,device:"InFlite · Astra",file,type:"fit",sum};

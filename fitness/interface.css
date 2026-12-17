@@ -1088,3 +1088,13 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
 @media (orientation:portrait) and (min-height:821px) and (max-height:900px){
   .ac-screen [data-page=Group]:has(.ac-road:nth-child(4)) .ac-wheels>div {min-height:30px}
 }
+
+:is(.fitness-app,.m-fitness) .map.fa-astra-ridden {margin:0 0 16px;overflow:hidden}
+.fa-astra-ridden > :is(svg,canvas) {display:block;width:100%;height:auto;aspect-ratio:960/424;max-height:none;filter:none}
+.fa-astra-ridden .fa-route-key {padding:11px 16px;background:#102835}
+.fa-astra-ridden .fa-route-key b {display:inline-flex;align-items:center;gap:6px}
+.fa-ridden-note {display:block;padding:0 16px 12px;background:#102835;color:#d6e5de}
+.fa-astra-no-route {margin:0 0 16px;font-size:14px}
+
+:is(.fitness-app,.m-fitness) button.done-map.fa-astra-ridden > :is(svg,canvas) {max-height:none;filter:none}
+:is(.fitness-app,.m-fitness) button.done-map.fa-astra-ridden:focus-visible {outline-offset:3px}

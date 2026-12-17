@@ -18,6 +18,7 @@
 
 import { HttpError, db, randomToken, UUID_RE } from "./_pigeon.js";
 import { fitdb, tablesOnce, cleanRoute } from "./_fitness.js";
+import { cleanAstraRidden } from "../fitness/routes-geometry.js";
 import { normPlan, zoneOk } from "../pigeon/cards.js";
 
 const HOUR = 3600e3, DAY = 24 * HOUR;
@@ -117,9 +118,10 @@ const rowsOf = ([acts, garmin, strava], withAdded = false, astraMap = false) => 
   return [
     ...(acts || []).map((a) => {
       const s = sumOf(a.sum);
-      const route = astraMap && a.indoor === 1 && a.sport === "ride" && (a.device === "InFlite · Astra" || a.device === "Astra for Mac") &&
-        s.astraMap === true && cleanRoute(s.route);
-      return { name: a.name || "Activity", sport: a.sport || null, start: a.start, secs: num(s.secs), dist: num(s.dist), tss: num(s.tss), from: "fitness", ...at(a), ...(route ? { astraRoute: route } : {}) };
+      const virtual = astraMap && a.indoor === 1 && a.sport === "ride" && (a.device === "InFlite · Astra" || a.device === "Astra for Mac");
+      const astraRidden = virtual && cleanAstraRidden(s.astraRidden);
+      const route = virtual && (s.astraMap === true || astraRidden) && cleanRoute(s.route);
+      return { name: a.name || "Activity", sport: a.sport || null, start: a.start, secs: num(s.secs), dist: num(s.dist), tss: num(s.tss), from: "fitness", ...at(a), ...(route ? { astraRoute: route, ...(astraRidden ? { astraRidden } : {}) } : {}) };
     }),
     ...(garmin || []).map((g) => ({ name: g.name || "Activity", sport: g.sport || null, start: g.start, secs: num(g.secs), dist: num(g.dist), tss: null, from: "garmin", ...at(g) })),
     ...(strava || []).map((a) => ({ name: a.name || "Activity", sport: a.sport || null, start: a.start, secs: num(a.secs), dist: num(a.dist), tss: null, from: "strava", ...at(a) })),

@@ -39,3 +39,40 @@ test("only an explicitly marked indoor Astra ride with a valid outline retains t
   for(const override of [{indoor:false},{device:"Other"},{sport:"run"},{sum:{...sum,route:[6,36,94,101]}},{sum:{route:sum.route}}])
     assert.equal(cleanAct({...activity,...override}).sum.astraMap,undefined);
 });
+
+test("saved finish map keeps each ridden section, without adding a connecting road",async ()=>{
+  const {saveAstraRidden,unpackAstraRidden}=await import("../../../fitness/routes-geometry.js");
+  const trail={x:50,z:50,width:100,height:100,paths:[
+    [{x:0,z:0},{x:30,z:10},{x:35,z:10}],
+    [{x:55,z:85},{x:75,z:75},{x:100,z:100}]
+  ]};
+  const snap=saveAstraRidden(trail,7);
+  assert.deepEqual(unpackAstraRidden(snap),trail);
+  const sum={route:[0,0,60,60],astraMap:true,astraRidden:snap};
+  const activity={id:"test",start:Date.UTC(2025,0,1),sport:"ride",indoor:true,device:"InFlite · Astra",sum};
+  assert.deepEqual(cleanAct(activity).sum,sum);
+  assert.equal(cleanAct({...activity,device:"Other"}).sum.astraRidden,undefined);
+  assert.equal(cleanAct({...activity,sum:{...sum,astraRidden:{...snap,paths:[[0,0,-1,1000]]}}}).sum.astraRidden,undefined);
+  assert(!("native" in saveAstraRidden(trail,null)));
+});
+
+test("explicit regroup breaks are respected even for relocations under eight metres",t=>{
+  installCourse(summitCourse(1));
+  t.after(()=>installCourse(null));
+  const route=[[0,IMPORTED,0,1,4,0],[3,IMPORTED,12,1,4,12],
+    [3,IMPORTED,17,1,4,12,1.4,0,null,false,true],[6,IMPORTED,29,1,4,24]];
+  const snap=riddenPath(route);
+  assert.equal(snap.paths.length,2);
+  assert(snap.paths.every(p=>p.length===2));
+  assert.equal(riddenPath(route.map(row=>row.slice(0,10))).paths.length,1);
+});
+
+test("assisted rides retain mileage but cannot earn personal records or course medals",async()=>{
+  const {scoreRide,emptyBook}=await import("../../../fitness/astra-expeditions.js");
+  const st={metres:5000,ascent:200,seconds:700,joules:70000,attempt:{assisted:true,valid:false,roads:[],peaks:[],finish:700,key:"test",
+    climbs:{hill:{seconds:150}},trace:[]}};
+  const next=scoreRide(emptyBook(),st);
+  assert.equal(next.distance,5000);
+  assert.equal(next.records.test,undefined);
+  assert.equal(next.climbs?.hill,undefined);
+});

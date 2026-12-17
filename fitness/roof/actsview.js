@@ -21,7 +21,7 @@ import { analysisToggle } from "../performance-view.js";
 // Map) and [data-k=share].
 // Not carried (S2-D8): the two-pane Activities and its right-click menu (fitness/activities.js actsWide, actMenu): at
 // any width a ride opens as a sheet, which the framework centres on a wide screen.
-import { astraActivity, astraActivityMap, journalCard, journalSummary, emptyActivityResults } from "../activity-overview.js";
+import { astraActivity, savedAstraActivityMap, journalCard, journalSummary, emptyActivityResults } from "../activity-overview.js";
 import { emit, A, C, F, HR_ZONES, M, P, S, SPORTS, Sheet, TODAY, U, XV, ZONES, actsOn, addDays, card, chooseFiles, clock, closeSheet, dateShort, dayLong, dayShort, dist, distNum, drawSheet, dropFile, dur, effortFigs, effortsOf, fileKey, fitnessSeries, formSaid, full, h, height, held, hm, icon, lightNow, load, mapCredit, mapsAlways, measure, mondayOf, needF, openSheet, pace, paceFor, pct, perSecond, plannedOn, plural, pushSheet, redraw, rh, rollAvg, routeOf, row, saveFile, section, setActs, sheetBack, sheetEl, sheetW, signed, speed, sportIcon, sportTile, startOfDay, stat, staying, stopped, store, sumOf, summarise, svgOf, timeOf, toast, upload as keepUploads, wait, wkById, zoneBars, zoneOf } from "./x.js";
 import { effortsSaid } from "../efforts.js";
 import { effortsSeen } from "./todayview.js";
@@ -312,8 +312,9 @@ function actView(a) {
   if(replay)body.push(replay);
   let mapAt = null;
   if (astraActivity(a)) {
-    const map = astraActivityMap(sumOf(a)?.route);
+    const map = savedAstraActivityMap(a.sum||sumOf(a));
     if (map) body.push(map);
+    else body.push(h("p.fa-astra-no-route",{},"No virtual route was saved for this Astra ride."));
   } else if (x.s.lat) {
     const roll = ps.pwr ? rollAvg(ps.pwr, 30) : null;
     const zoneAt = roll ? (i) => zoneOf((roll[Math.min(roll.length - 1, Math.round(x.s.t[i]))] || 0) / P().ftp).c : null;
@@ -527,7 +528,7 @@ export function openActMap(ctx, id) {
   const a = findAct(id);
   if (!a) return toast("That activity isn’t here.", true);
   if (astraActivity(a)) {
-    const map = astraActivityMap(sumOf(a)?.route);
+    const map = savedAstraActivityMap(a.sum||sumOf(a));
     if (!map) return toast("That one has no route to show.", true);
     return sheetOf(() => ({ title:a.name, body:[map] }), "act-map");
   }

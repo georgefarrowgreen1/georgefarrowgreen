@@ -1731,7 +1731,7 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
   .al-hud .al-turn .ac-length {row-gap:0}
 }
 @media (max-height:380px) and (orientation:landscape) {
-  .al-hud:has(.al-turn:not([hidden]) .ac-road:nth-child(4)) .al-crowd>div {display:none}
+  .al-hud:has(.al-turn:not([hidden]) .ac-road:nth-child(4)) .al-crowd>section:first-child>div {display:none}
   .al-hud:has(.al-turn:not([hidden]) .ac-road:nth-child(4)) .al-crowd {padding-bottom:0}
 }
 @media (max-height:360px) and (orientation:landscape) {
@@ -2610,3 +2610,19 @@ dialog.as-friend-countdown button {
   background:transparent;color:inherit;font:inherit;cursor:pointer
 }
 dialog.as-friend-countdown button:focus-visible {outline:3px solid light-dark(#167263,#9affdf);outline-offset:3px}
+
+.rr .al-crowd .as-friend-live-actions:not([hidden]) {
+  display:grid;gap:3px;border-top:1px solid #ffffff32;padding-block:5px 2px;
+}
+.rr .al-crowd .as-friend-live-actions span {white-space:normal;color:#9ff5df}
+.rr .al-crowd .as-friend-live-actions button {
+  min-height:36px;border-radius:12px;border:1px solid #88d6c380;
+  color:#defff5;background:#87e8cb26;font:inherit;font-weight:720;
+}
+.rr .al-crowd .as-friend-live-actions button:focus-visible {outline:2px solid #a1f5e2;outline-offset:-3px}
+.as-friend-name { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
+.as-friend-pin { display:inline-grid;place-items:center;min-width:1.45rem;height:1.45rem;padding-inline:3px;
+  border-radius:999px;border:1px solid #71efd4;color:#71efd4;background:#082538;font-size:.75rem }
+.as-friend-list [data-fresh=stale] .as-friend-pin { color:#d1dbe0;border-color:currentColor }
+.as-friend-list [aria-pressed=true] .as-friend-pin { color:#a7e8ff;border-color:currentColor }
+.as-friend-actions:not([hidden]) { display:grid;gap:4px;margin-top:8px;justify-items:start }
