@@ -1417,7 +1417,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         h("small",{},"Saving clears this draft. Choose Keep for later to finish on this device."))));
     return h("div.as-finish",{},
       h("section.rr-panel.as-report",{},banner(location(),roadName()),stats,averages,routeMap,!astraAccount&&name,
-        !astraAccount&&h("small.as-private",{},icon("info",16),offline?"Local FIT file · Virtual distance and elevation":"Private · Virtual distance and elevation")),
+        h("small.as-private",{},icon("info",16),astraAccount?"Virtual distance and elevation":offline?"Local FIT file · Virtual distance and elevation":"Private · Virtual distance and elevation")),
       h("div.as-group",{},file,detail,analysisPanel(ride.analysis,hasReplay?t=>watch(replay,Math.max(0,t-2)):null),h("div.as-links.as-export",{},
         peak&&btn([icon("download",18),"Download ride card"],card),download),discard));
   }

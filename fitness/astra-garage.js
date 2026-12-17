@@ -61,7 +61,7 @@ export async function setupRequest(owner,write,{accountSetup,astraAccount,mac}={
 export function cloudGarage({owner,current,offline,view,btn,snapshot,restore,accountSetup,astraAccount,mac}){
   const service=astraAccount?"Astra":"InFlite",destination=astraAccount?"Astra":"cloud";
   const heading=h("summary",{},icon("cloud",18),"Cloud setup");
-  if(astraAccount)heading.append(h("small.ag-scope",{"aria-hidden":"true"},"Astra account"));
+  if(astraAccount)heading.append(h("small.ag-scope",{},"Astra account"));
   const status=h("small",{role:"status","aria-live":"polite"});
   const actions=h("div.ag-cloud-actions");
   const panel=h("details.ag-tailor.ag-cloud",{open:view.cloud},heading,
@@ -396,6 +396,6 @@ export function locker({data,kit,style,settings,store,wear,btn,notice,astraAccou
   }));
   render();
   return h("details.ag-tailor",{},h("summary",{},icon("bookmark",16),"Saved kits",
-    astraAccount&&h("small.ag-scope",{"aria-hidden":"true"},"This device")),list,
+    astraAccount&&h("small.ag-scope",{},"This device")),list,
     h("small",{},"Saves your look, bike, components and virtual tyre pressure on this device."));
 }

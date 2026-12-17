@@ -1563,7 +1563,7 @@ async function startRecorder(opts) {
     if (!sensors.bluetooth?.requestDevice) {
       if(opts.astraAccount&&!opts.mac){
         section.append(h("div.as-simulated",{},icon("bolt",19),h("div",{},h("b",{},"Simulated power"),
-          h("small",{},"You can ride here. Simulated watts stay out of the FIT file."))),
+          h("small",{},"You can ride here. Only measured power is saved in the FIT file."))),
           h("p",{},"To record sensor data, pair in Astra for Mac or in Chrome on desktop or Android."));
       }else section.append(h("p",{text:opts.mac?"The Astra Bluetooth connection is unavailable. Reopen Astra and check Bluetooth access in System Settings.":world?
         "Pair sensors in Astra on Mac or Chrome on desktop or Android. You can ride here with simulated power.":"Bluetooth pairing needs a compatible browser, such as Chrome on Android or desktop. You can still record here."}));
@@ -1814,12 +1814,12 @@ async function startRecorder(opts) {
       const gear=[power,mode,pairing].filter(item=>item&&item!==first);
       if(world){
         const savedSensors=["hr","cad","pwr"].some(key=>ride.s[key]?.some(Number.isFinite));
-        const reconnect=savedSensors&&!sensors.devices.size;
+        const needsSensors=savedSensors&&!sensors.devices.size;
         const recovery=recovered&&(opts.astraAccount?
           h("div.as-recovered",{role:"status"},icon("bookmark",18),h("div",{},h("b",{},"Recovered on this device"),
-            h("small",{},reconnect?"Reconnect your sensors before resuming.":"Resume your ride or choose Finish to save a FIT file.")),
-            reconnect&&button("Check devices",()=>world.show("Devices"))):
-          h("small.as-recovered",{},icon("check",16),"Recovered on this device"+(reconnect?" · Reconnect sensors":"")));
+            h("small",{},needsSensors?"Reconnect your sensors before resuming.":"Resume your ride or choose Finish to save a FIT file.")),
+            needsSensors&&button("Check devices",()=>world.show("Devices"))):
+          h("small.as-recovered",{},icon("check",16),"Recovered on this device"+(needsSensors?" · Reconnect sensors":"")));
         const training=h("div.as-session",{},info,steps.length?[progress,meter]:null,mapLine,recovery);
         main.append(world.setup(true,motionDevice(),{
           workout:[power].filter(Boolean),pairing:gear.filter(item=>item!==power),

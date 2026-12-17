@@ -200,6 +200,7 @@ async function checkStorage(page) {
 test("Astra account forms switch by keyboard, keeping the username and clearing secrets", async t => {
   for (const width of [320, 390, 1440]) {
     const { page, checks } = await open(t, width);
+    if (width === 320) await page.setViewportSize({ width, height: 568 });
     const create = button(page, "Create Astra account");
     const login = button(page, "Sign in to Astra");
     const mac = page.getByRole("link", { name: "Download for Mac", exact: true });
@@ -224,6 +225,7 @@ test("Astra account forms switch by keyboard, keeping the username and clearing 
     await create.press("Enter");
     await code.waitFor();
     await inspect(page, "signup");
+    assert.ok(await form.evaluate(el => el.scrollHeight <= el.clientHeight + 1), "Signup fits without scrolling");
     assert.ok(await focused(user));
     await user.fill(guest.handle);
     await page.keyboard.press("Tab");
