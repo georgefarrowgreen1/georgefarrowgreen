@@ -138,3 +138,68 @@ export {
   toGPX,
   trackStats
 };
+
+// A bounded, private snapshot of the ridden path. Only native Astra roads
+// carry world coordinates; imported tracks use a unitless, unfixed frame.
+const MAX_RIDDEN_PATHS=12, MAX_RIDDEN_POINTS=128, RIDDEN_FRAME=1000;
+const validRiddenInt=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
+export function cleanAstraRidden(raw){
+  if(raw?.v!==1||!Array.isArray(raw.paths)||!raw.paths.length||raw.paths.length>MAX_RIDDEN_PATHS)return null;
+  let total=0;
+  for(const p of raw.paths){
+    if(!Array.isArray(p)||p.length<4||p.length%2||(total+=p.length/2)>MAX_RIDDEN_POINTS||
+       !p.every(n=>validRiddenInt(n,0,RIDDEN_FRAME))||!p.some((n,i)=>n!==p[i%2]))return null;
+  }
+  const result={v:1,paths:raw.paths,...(raw.partial===true&&{partial:true})};
+  // Integers in decimetres in Astra's fictional coordinate system.
+  const f=raw.native;
+  if(Array.isArray(f)&&f.length===4&&validRiddenInt(f[0],-500000,500000)&&validRiddenInt(f[1],-500000,500000)&&
+     validRiddenInt(f[2],1,1200000)&&validRiddenInt(f[3],0,100))result.native=f;
+  return result;
+}
+
+export function saveAstraRidden(trail,nativeEdge){
+  if(!trail?.paths?.length)return null;
+  const extent=Math.max(trail.width,trail.height);
+  if(!(extent>0))return null;
+  // Retain the beginning and end if an unusual ride has many relocations.
+  const partial=trail.paths.length>MAX_RIDDEN_PATHS;
+  const lines=partial?[...trail.paths.slice(0,MAX_RIDDEN_PATHS/2),...trail.paths.slice(-MAX_RIDDEN_PATHS/2)]:trail.paths;
+  const slots=Array.from({length:lines.length},()=>[0]);
+  for(const [i,line] of lines.entries())slots[i].push(line.length-1);
+  // Spend the shared point budget where it retains the most shape, across
+  // every segment, rather than simply picking a sample every N seconds.
+  for(let n=2*lines.length;n<MAX_RIDDEN_POINTS;n++){
+    let best=extent**2/1e6, cut;
+    for(const [i,line] of lines.entries()){
+      const keep=slots[i];
+      for(let j=1;j<keep.length;j++){
+        const a=line[keep[j-1]],b=line[keep[j]],dx=b.x-a.x,dz=b.z-a.z;
+        const l=dx*dx+dz*dz||1;
+        for(let k=keep[j-1]+1;k<keep[j];k++){
+          const x=line[k].x-a.x,z=line[k].z-a.z;
+          const t=Math.max(0,Math.min(1,(x*dx+z*dz)/l)),d=(x-t*dx)**2+(z-t*dz)**2;
+          if(d>best){best=d;cut=[i,j,k];}
+        }
+      }
+    }
+    if(!cut)break;
+    slots[cut[0]].splice(cut[1],0,cut[2]);
+  }
+  const px=n=>Math.round(Math.max(0,Math.min(RIDDEN_FRAME,n*RIDDEN_FRAME/extent+RIDDEN_FRAME/2)));
+  const paths=lines.map((line,i)=>slots[i].flatMap(k=>[px(line[k].x-trail.x),px(line[k].z-trail.z)]))
+    .filter(p=>p.some((n,i)=>n!==p[i%2]));
+  return cleanAstraRidden({v:1,paths,partial:partial||paths.length<lines.length,
+    native:Number.isInteger(nativeEdge)?[Math.round(trail.x*10),Math.round(trail.z*10),Math.max(1,Math.round(extent*10)),nativeEdge]:null});
+}
+
+export function unpackAstraRidden(data){
+  const [x,z,extent]=data.native?.map(n=>n/10)||[0,0,100];
+  let west=Infinity,east=-Infinity,north=Infinity,south=-Infinity;
+  const paths=data.paths.map(p=>Array.from({length:p.length/2},(_,i)=>{
+    const ax=x+(p[2*i]-RIDDEN_FRAME/2)*extent/RIDDEN_FRAME,az=z+(p[2*i+1]-RIDDEN_FRAME/2)*extent/RIDDEN_FRAME;
+    west=Math.min(west,ax);east=Math.max(east,ax);north=Math.min(north,az);south=Math.max(south,az);
+    return {x:ax,z:az};
+  }));
+  return {paths,x:(east+west)/2,z:(north+south)/2,width:east-west,height:south-north};
+}

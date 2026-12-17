@@ -42,11 +42,11 @@ export async function fitnessCard(env, u, ctx) {
   // done, whatever was planned: anything started today, in Fitness, or waiting to come in from Garmin or Strava
   // (functions/_fitshare.js donesIn: the newest of any)
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
-  // Only the owner's Today page asks for a virtual outline. Leave it out
+  // Only the owner's Today page asks for a virtual map. Leave it out
   // of the done object reused by Hive, briefings and shared summaries.
   const astraMap = ctx.purpose === "page" && !!request && !ctx.live;
   const [latest] = await donesIn(env, u.id, day.start, day.end, { astraMap });
-  const { astraRoute, ...figures } = latest || {};
+  const { astraRoute, astraRidden, ...figures } = latest || {};
   const done = latest ? figures : null;
 
   if (!done && !today) return { state: "empty", href, said: "Open Fitness, and today’s session shows here.", action: { label: "Open Fitness", href } };
@@ -64,7 +64,7 @@ export async function fitnessCard(env, u, ctx) {
     session: kind === "done" || kind === "session" ? session : null,
     // (a rest day's reason, as Fitness gave it)
     why: kind === "rest" ? String(today.why || "").trim() || null : null,
-    done, best: null, ...(astraRoute ? { astraRoute } : {}),
+    done, best: null, ...(astraRoute ? { astraRoute, ...(astraRidden ? { astraRidden } : {}) } : {}),
     next: kind === "done" ? sessionOn(dayAfter(day.day, 1), 1) : kind === "rest" || kind === "none" ? nextIn(NEXT_DAYS) : null,
     event: kind === "event" ? { name: String(today.name || "Your event") } : null,
     units: snap?.units === "imperial" ? "imperial" : "metric",

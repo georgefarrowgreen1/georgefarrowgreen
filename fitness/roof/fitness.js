@@ -27,7 +27,7 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.5.0";
+export const BUILD = "11.5.1";
 export const NEWS = "Ride the new Volcano Circuit in Astra 11.5. Cross Lago Alba, ride past lava falls and dive into a 1.4 km tunnel through Monte Fiamma.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 

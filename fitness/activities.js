@@ -2,7 +2,7 @@ import { analysisToggle } from "./performance-view.js";
 // Fitness's Activities: every ride, run and swim, each with its route, figures, charts, zones, efforts and best
 // efforts; their figures filled in, in the background. Drawn by app.js render.
 
-import { withActivityRoute, astraActivity, astraActivityMap, journalCard, journalSummary, activityOverview, emptyActivityResults } from "./activity-overview.js";
+import { withActivityRoute, astraActivity, savedAstraActivityMap, journalCard, journalSummary, activityOverview, emptyActivityResults } from "./activity-overview.js";
 import { A, C, F, HR_ZONES, M, P, S, Sheet, TODAY, U, ZONES, actsOn, addDays, bigMapView, card, chooseFiles, clock, closeSheet, dateShort, dayLong, dayShort, dist, distNum, drawSheet, dropFile, dur, fileKey, fitnessSeries, formSaid, full, garminView, h, head, height, held, hm, icon, lightNow, load, mapCredit, mondayOf, openSheet, pace, pct, perSecond, plannedOn, plural, pushSheet, redraw, rh, routeOf, row, saveFile, section, setActs, sheetBack, sheetEl, sheetW, signed, signedOutHere, speed, sportTile, startOfDay, stat, store, sumOf, summarise, svgOf, timeOf, toast, wait, wkById, zoneOf } from "./app.js";
 import { effortFigs, effortsCard, effortsOf, effortsSeen } from "./today.js";
 import { openWorkoutReviewMove, paceOfSpeed } from "./plan.js";
@@ -303,8 +303,9 @@ function actView(a) {
   if(replay)body.push(replay);
   let mapAt = null;
   if (astraActivity(a)) {
-    const map = astraActivityMap(sumOf(a)?.route);
+    const map = savedAstraActivityMap(a.sum||sumOf(a));
     if (map) body.push(map);
+    else body.push(h("p.fa-astra-no-route",{},"No virtual route was saved for this Astra ride."));
   } else if (x.s.lat) {
     const roll = ps.pwr ? rollAvg(ps.pwr, 30) : null;
     const zoneAt = roll ? (i) => zoneOf((roll[Math.min(roll.length - 1, Math.round(x.s.t[i]))] || 0) / P().ftp).c : null;

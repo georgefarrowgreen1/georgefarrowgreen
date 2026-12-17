@@ -1090,10 +1090,10 @@ export function riddenPath(replay){
     const {x,z}=at({edge,s,dir});
     if(!Number.isFinite(x)||!Number.isFinite(z))continue;
     const gap=last?hypot(x-last.x,z-last.z):0;
-    if(last&&gap<.01)continue;
+    if(last&&gap<.01&&!row[10])continue;
     // Break the stroke after a relocation (e.g. joining another rider).
     const travelled=last?metres-last.metres:0;
-    if(!last||gap>(Number.isFinite(travelled)?max(0,travelled)*1.2:45*(time-last.time))+8){
+    if(!last||row[10]||gap>(Number.isFinite(travelled)?max(0,travelled)*1.2:45*(time-last.time))+8){
       paths.push(path=[]);total=0;
     }else total+=gap;
     last={x,z,time,metres};path.push({x,z});
@@ -1518,6 +1518,30 @@ function routeAtlas(c,st,view,xy,paths,samples,ratio,w,h) {
   c.restore();
 }
 
+// Setup-only numbered pins pair the map with the accessible live roster.
+function setupFriendPins(c,others,xy,ratio,w,h){
+  const occupied=[];
+  for(const r of [...others].sort((a,b)=>Number(b.selected)-Number(a.selected))){
+    if(!r.friendPin)continue;
+    const q=at(r),[x,y]=xy(q),d=13*ratio;
+    if(x<0||x>w||y<0||y>h)continue;
+    const slots=[[0,-23],[23,0],[-23,0],[0,23],[24,-24],[-24,-24],[24,24],[-24,24],[0,-48],[48,0],[-48,0],[0,48]];
+    const [cx,cy]=slots.map(([u,v])=>[x+u*ratio,y+v*ratio]).find(([u,v])=>u>=d&&u<=w-d&&v>=d&&v<=h-d&&
+      occupied.every(([a,b])=>hypot(u-a,v-b)>2*d))||[clamp(x,d,w-d),clamp(y,d,h-d)];
+    occupied.push([cx,cy]);
+    c.save();
+    const ink=r.stale?"#d1dbe0":r.selected?"#a7e8ff":"#71efd4";
+    c.beginPath();c.moveTo(x,y);c.lineTo(cx,cy);c.strokeStyle="#082538";c.lineWidth=4*ratio;c.stroke();
+    c.strokeStyle=ink;c.lineWidth=2*ratio;c.stroke();
+    c.beginPath();c.arc(x,y,3*ratio,0,TAU);c.fillStyle=ink;c.fill();
+    c.beginPath();c.arc(cx,cy,11*ratio,0,TAU);c.fillStyle="#082538";c.fill();
+    c.lineWidth=(r.selected?3:2)*ratio;c.stroke();
+    c.fillStyle=ink;c.font="bold "+12*ratio+"px system-ui";c.textAlign="center";c.textBaseline="middle";
+    c.fillText(r.friendPin,cx,cy);
+    c.restore();
+  }
+}
+
 export function drawMap(canvas,st,others,mode="mini",view={}) {
   const trail=view.trail,mini=mode==="mini",preview=mode==="preview",full=!mini&&!preview&&!trail;
   const p=at(st),level=view.level||0;
@@ -1589,7 +1613,11 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
   }
   c.lineCap="round";c.lineJoin="round";
   if(crossings)islandCrossings(c,xy,crossings,scale,ratio,atlas?(crossings.picked?7:2.7)*ratio:width+3);
-  if(atlas)return routeAtlas(c,st,view,xy,paths,samples,ratio,w,h);
+  if(atlas){
+    routeAtlas(c,st,view,xy,paths,samples,ratio,w,h);
+    if(others.some(r=>r.friendPin))setupFriendPins(c,others,xy,ratio,w,h);
+    return;
+  }
   for(const k of [0,1]){
     c.strokeStyle=k?"#91401c":"#354331cf";c.lineWidth=width+(preview?1.6:3);c.stroke(paths[k]);
     c.strokeStyle=k?"#ff902e":"#fff8e8";c.lineWidth=width;c.stroke(paths[k]);
@@ -1679,8 +1707,9 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
     c.fillStyle="#90ffd9";c.fillRect(-7,-5,12,9);c.fillRect(-8,6,16,1.75);c.restore();
   }
   for(const arrow of arrows)if(!arrow.covered)roadArrow(c,arrow);
-  for(const r of others)if(!r.ambient)marker(c,...xy(at(r)),0,true);
+  for(const r of others)if(!r.ambient&&!r.friendPin)marker(c,...xy(at(r)),0,true);
   marker(c,...player,heading+rotation);
+  if(others.some(r=>r.friendPin))setupFriendPins(c,others,xy,ratio,w,h);
   if(full && view.probe){
     const [x,y]=xy(view.probe);
     c.beginPath();c.arc(x,y,11,0,TAU);c.fillStyle="#112f46";c.fill();
@@ -1694,4 +1723,12 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
     c.beginPath();c.moveTo(0,15);c.lineTo(9,4);c.lineTo(0,0);c.lineTo(-9,4);c.fillStyle="#fa763e";c.fill();
     c.restore();
   }
+}
+
+// This renderer shares the post-ride terrain, road and trace layers. Do not
+// replace another recorder's current imported world just to draw history.
+export function drawSavedAstraMap(canvas,trail,edge){
+  if(roads[IMPORTED]||edge===IMPORTED||!roads[edge]||!canvas.getContext("2d"))return false;
+  drawMap(canvas,{edge,s:0,dir:1,name:"free"},[],"review",{trail});
+  return true;
 }

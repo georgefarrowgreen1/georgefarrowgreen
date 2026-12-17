@@ -6,12 +6,13 @@ import {durations,efforts,timedLoops,shortcut} from "./astra-return.js";
 import {circuits} from "./alpine-course.js";
 
 const hint=spare=>spare<0?(-spare)+" min over":spare<5?"Tight fit":spare+" min spare";
+const planHint=spare=>spare<0?hint(spare):spare===0?"No buffer":spare+" min spare";
 const status=spare=>spare<0?"over":spare<5?"tight":"fit";
 
 export function planner(dialog,rows,rider,current,far,high,accept){
   const timing=createTiming(rider);
   const title=dialog.querySelector("h2");
-  const back=h("button.as-back-routes",{type:"button",onclick:close},icon("back",17),"All routes");
+  const back=h("button.as-back-routes",{type:"button",onclick:close},icon("back",17),"Back to routes");
   const open=h("button.as-by-time",{type:"button",onclick:show},icon("today",17),"Plan by time");
   const count=h("small",{role:"status"});
   const options=h("div.as-timed-options",{"aria-label":"Loops by time"});
@@ -33,28 +34,35 @@ export function planner(dialog,rows,rider,current,far,high,accept){
     refresh();duration.focus();
   }
   function close(){
+    if(!dialog.classList.contains("as-timing"))return false;
     dialog.classList.remove("as-timing");
     controls.remove();note.remove();options.remove();
-    title.textContent="Choose a route";open.focus();
+    title.textContent="Choose a route";open.focus({preventScroll:true});
+    return true;
   }
   function refresh(){
-    const loops=timedLoops(rows,timing,+effort.value,+duration.value);
-    const safe=loops.filter(r=>r.spare>=5).length;
-    count.textContent=safe?safe+" with time to spare":"Try a longer ride";
+    const fit=[],tight=[],over=[];
+    for(const row of timedLoops(rows,timing,+effort.value,+duration.value)){
+      (row.spare>=5?fit:row.spare>=0?tight:over).push(row);
+    }
+    // Keep the original recommendation and ranking within each group.
+    // Show viable loops before riders have to sift through overruns.
+    const loops=[...fit,...tight,...over];
+    count.textContent=fit.length?fit.length+" with 5+ min spare":tight.length?"Tight fits only":over.length?"No routes fit":"No estimates";
     const buttons=loops.map((row,i)=>{
-      const best=i===0&&safe>0;
+      const best=i===0&&fit.length>0;
       const direction=row.dir===-1?" · Clockwise":"";
       return h("button.as-timed-option",{type:"button","data-route":row.id,"data-recommended":String(best),
         "data-margin":status(row.spare),onclick:()=>accept(row)},
         h("span",{},best&&h("small.as-suggestion",{},icon("check",15),"Best fit"),
           h("strong",{},row.name),h("small",{},far(row.length)+" · "+high(row.gain)+" ascent"+direction)),
-        h("span",{},h("strong",{},row.estimate+" min"),h("small",{},hint(row.spare))));
+        h("span",{},h("strong",{},row.estimate+" min"),h("small",{},planHint(row.spare))));
     });
     options.replaceChildren(summary,...buttons);
     if(!loops.length)options.append(h("p",{},"No estimate for this effort. Try another power or browse all routes."));
     options.scrollTop=0;
   }
-  return open;
+  return {button:open,back:close};
 }
 
 export function timeSummary(p,clear){
