@@ -552,10 +552,12 @@ export function roadViewGap(st,other){
 export function travel(st,metres) {
   if(st.edge===IMPORTED&&roads[IMPORTED].source.loop){
     const r=roads[IMPORTED],next=r.exits&&metres>0&&earthJunction(st);
-    if(next&&next.distance<=metres){
+    // Match earthJunction's arrival tolerance. A rounded-down step must
+    // apply the selected turn before the hub is treated as already passed.
+    if(next&&next.distance<=metres+1e-6){
       st.s=next.options[next.pick].s;
       st.pick=null;
-      metres-=next.distance;
+      metres=Math.max(0,metres-next.distance);
     }
     st.s+=st.dir*metres;
     if(st.s<0||st.s>r.length)st.s=wrap(st.s,r.length);
@@ -623,6 +625,49 @@ export const kitSizes=[10,6,5,7,10,4,3,3];
 export function outfit(value){
   return kitSizes.map((limit,i)=>Number.isInteger(value?.[i])&&value[i]>=0&&value[i]<limit?value[i]:0);
 }
+// A build is local. Keep it separate from the small public outfit palette.
+// Gears run easiest to hardest, in the same order as the virtual shifters.
+export const partChoices={
+  size:[48,50,52,54,56,58,60], stem:[80,90,100,110,120,130],
+  crank:[160,165,170,172.5,175], width:[25,28,30,32,35,38,42],
+  ring:[38,40,42,46,48,50,52,54,56], material:[0,1,2],
+  cassettes:[
+    [34,32,30,28,26,24,22,20,18,16,14,12],
+    [30,27,24,21,19,17,16,15,14,13,12,11],
+    [34,30,27,24,21,19,17,15,14,13,12,11],
+    [36,32,28,24,21,19,17,15,14,13,12,11],
+    [44,38,32,28,24,21,19,17,15,13,11,10]
+  ]
+};
+function cassette(parts){
+  const stacks=partChoices.cassettes;
+  if(parts)for(const row of stacks)if(row[0]===parts.large&&row[11]===parts.small)return row;
+  return stacks[0];
+}
+export const clearance=frame=>frame===4?42:frame===6?35:32;
+export function bikeParts(parts,frame=0){
+  const read=(key,fallback)=>partChoices[key].includes(parts?.[key])?parts[key]:fallback;
+  const width=frame===4?38:frame===6?32:28,teeth=cassette(parts);
+  return {size:read("size",54),stem:read("stem",100),crank:read("crank",172.5),
+    width:parts?.width<=clearance(frame)?read("width",width):width,
+    ring:read("ring",48),large:teeth[0],small:teeth[11],material:read("material",0)};
+}
+export function rearTeeth(gear,parts){
+  // Fractional sprockets are for the chain in transit between two cogs.
+  const teeth=cassette(parts),i=clamp(gear-1,0,11),lo=Math.min(10,Math.floor(i));
+  return mix(teeth[lo],teeth[lo+1],i-lo);
+}
+const wheelRadius=parts=>.342+((parts?.width??28)-28)*.001;
+const driveRatio=(gear,parts)=>(parts?.ring??48)/rearTeeth(gear,parts);
+export const gearRollout=(gear,parts)=>TAU*wheelRadius(parts)*driveRatio(gear,parts);
+// Inverse of gearRollout, including real differences in sprocket spacing.
+function gearAt(speed,rpm,parts){
+  const rear=(parts?.ring??48)*TAU*wheelRadius(parts)*rpm/(60*speed);
+  const teeth=cassette(parts);
+  if(teeth===partChoices.cassettes[0])return clamp(18-.5*rear,1,12);
+  for(let i=1;i<12;i++)if(rear>=teeth[i])return i+clamp((teeth[i-1]-rear)/(teeth[i-1]-teeth[i]));
+  return 12;
+}
 // Estimated moments of inertia (kg m²) for front and rear wheel assemblies.
 // Translating mass already includes both wheels. Add only I/r² when accelerating.
 const inertia=[[.068,.078],[.075,.086],[.075,.106]];
@@ -637,21 +682,27 @@ export function riderPhysics(weight, heightCm, position="hoods", bike=9, equipme
   const index=equipment.equal?0:outfitFrame(equipment.frame);
   const frame=bikes[index];
   const wheel=equipment.equal?0:[0,1,2,1][equipment.wheel]??0;
-  const [frontInertia,rearInertia]=inertia[wheel];
+  const parts=bikeParts(equipment.equal?null:equipment.parts,index);
+  // Approximate the extra casing as 11 grams per mm, at the rim. The rider's
+  // entered bike + kit mass is all-inclusive, so don't add it a second time.
+  const radius=wheelRadius(parts),casing=.011*(parts.width-28)*radius**2;
+  const frontInertia=inertia[wheel][0]+casing,rearInertia=inertia[wheel][1]+casing;
   const mass=kg+(equipment.equal?9:clamp(bike,4,35)),gravel=index===4,endurance=index===6;
   const reach=equipment.equal?0:adjustment(equipment.geometry);
   const saddle=equipment.equal?0:adjustment(equipment.saddle);
-  const base=wheelbases[index]+.018*reach;
+  const size=parts.size-54,stem=parts.stem-100;
+  const base=wheelbases[index]+.018*reach+.003*size;
   // The separate centres of mass move differently as the rider gets out of
   // the saddle. Model the loaded bike at 40 cm and halfway between axles.
   const share=kg/mass;
-  const front=mix(.5,(position==="drops"?.46:position==="tops"?.398:.432)+.012*reach,share);
-  const heightAboveRoad=mix(.40,height*.0054+.02*saddle,share);
+  const front=mix(.5,(position==="drops"?.46:position==="tops"?.398:.432)+.012*reach+.00035*stem,share);
+  const heightAboveRoad=mix(.40,height*.0054+.02*saddle+.002*size,share);
   // A fixed cold pressure for the whole ride. A wider gravel casing supports
   // the same load at lower pressure. All figures are virtual setup estimates.
-  const nominal=clamp((gravel?39:endurance?62:75)*(mass/84)**.7,25,120);
+  const nominal=clamp((gravel?39:endurance?62:75)*(mass/84)**.7*
+    ((gravel?38:endurance?32:28)/parts.width)**1.65,25,120);
   const psi=!equipment.equal&&Number.isFinite(equipment.psi)&&equipment.psi>0?clamp(equipment.psi,25,120):nominal;
-  return {kg,height,position,mass,frontInertia,rearInertia,nominal,psi,
+  return {kg,height,position,mass,parts,frontInertia,rearInertia,nominal,psi,
     base,front,heightAboveRoad,share,endurance,
     cda:roadCdA+frame.drag,wheel,roll:frame.roll,gravel,cp:equipment.ftp||0};
 }
@@ -663,11 +714,15 @@ export function tyreContact(rider,surface,wet=0,ice=0,snow=0){
   const softness=loose?(rider.gravel?.94:rider.endurance?.84:.72):timber?.88:1;
   const ratio=clamp((rider.psi||75)/((rider.nominal||75)*softness),.4,2.4);
   const loss=ratio<1?.55*(1/ratio-1)**2:(loose?.42:.18)*(ratio-1)**2;
+  // A wider contact patch smooths out rough terrain but carries more rubber
+  // on good tarmac. Keep frame and casing effects separate.
+  const width=(rider.parts?.width??28)-28;
   const rolling=(loose?(rider.gravel?.007:rider.endurance?.009:.011):timber?.006:.0045)*
-    (rider.roll||1)*(1+.08*wet)*(1+loss)+snow*(rider.gravel?.002:.0035);
+    (rider.roll||1)*(1+.08*wet)*(1+loss)*(1+width*(loose?-.017:timber?-.005:.004))+
+    snow*(rider.gravel?.002:.0035);
   const grip=(loose?(rider.gravel?.89:rider.endurance?.82:.78):1)*(1-wet*(timber||cobbles?.42:.23))*
-    (1-Math.min(.24,loss*.55))*(1-.52*ice)*(1-.15*snow);
-  return {rolling,grip,buzz:clamp(ratio*(rider.endurance?.92:1),.65,1.6)};
+    (1-Math.min(.24,loss*.55))*(1-.52*ice)*(1-.15*snow)*(1+width*(loose?.008:.002*wet));
+  return {rolling,grip,buzz:clamp(ratio*(rider.endurance?.92:1)*(1-.016*width),.65,1.6)};
 }
 // Asphalt only. The mesh carries this ID once per span in tint.g. Lane
 // paint follows the road, even when it is ridden in the other direction.
@@ -697,6 +752,13 @@ export function roadSurface(st){
   return st.edge===4 && st.s>820 && st.s<1780 || st.edge===10 && st.s>8000?"Gravel":"Asphalt";
 }
 const lineRadius=(bend,lane=0)=>clamp(1-bend*lane,.82,1.18);
+// Crosswinds use a small part of the cornering and braking reserve. Deep
+// rims need more steering correction. Do not add drag or push a rider out
+// of their chosen line. Weather and preview use the same lateral velocity.
+function handlingGrip(grip,side,rider){
+  const exposure=(rider.wheel===2?.06:rider.wheel===1?.045:.018)*clamp(84/(rider.mass||84),.5,1.5);
+  return grip*(1-exposure*clamp(side*side/100));
+}
 function surfaceWeather(conditions){
   const wet=clamp(Math.max(conditions.wet||0,conditions.damp||0));
   const ice=clamp(conditions.ice||0),snow=conditions.snow?clamp(conditions.wet||0):0;
@@ -756,7 +818,9 @@ export function bendPreview(st,rider={},conditions=st.conditions||{}){
   if(!next)return null;
   const {probe,distance,bend}=next;
   const {wet,ice,snow}=surfaceWeather(conditions);
-  const {grip}=tyreContact(rider,roadSurface(probe),wet,ice,snow);
+  const tyre=tyreContact(rider,roadSurface(probe),wet,ice,snow);
+  const side=conditions.wind?airflow(st,at(probe),conditions).side:0;
+  const grip=handlingGrip(tyre.grip,side,rider);
   const limit=bend?Math.min(32,Math.sqrt(4.3/Math.abs(bend))):Math.sqrt(2);
   const speed=limit*Math.sqrt(grip*lineRadius(bend,st.lane));
   const brake=!st.brake&&v>speed+.5&&distance<=v+(v*v-speed*speed)/(4.4*grip);
@@ -926,7 +990,17 @@ function tuckDepth(speed,grade,stand,lateral=0){
   return smooth((speed-9)/6)*smooth(-grade/.046)*(1-stand)*(1-smooth((lateral-1.2)/2.4));
 }
 
-const driveEfficiency=.972;
+const nominalEfficiency=.972;
+const manualGear=gear=>Number.isInteger(gear)&&gear>0&&gear<=12;
+function driveEfficiency(parts,gear,speed){
+  // Approximate extra chain articulation on small sprockets and chainline
+  // losses on either end of the cassette. A ratio never multiplies watts.
+  // The real cassette on a trainer need not match this build. Pairing a
+  // cadence sensor must not change speed at the same measured power.
+  if(!manualGear(gear))gear=speed>.25?Math.round(gearAt(speed,crankRPM(speed,null,true),parts)):1;
+  const chainline=(gear-6.5)/5.5;
+  return nominalEfficiency-.004*chainline**2-.007*(22/rearTeeth(gear,parts)-1)-.004*(48/(parts?.ring??48)-1);
+}
 const lineRate=1.35;
 // Test the swept path, including the time it takes to change lanes. Hold
 // back for a fast wheel coming through from behind as well as bikes ahead.
@@ -955,16 +1029,17 @@ export function lineClear(lane,target,near){
 // are never rounded away. The preview uses the same integration limit.
 export const physicsHz=60;
 export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
-  if(dt>5)st.draft=st.draftWatts=0;
+  if(dt>5)st.draft=st.draftWatts=st.draftSaving=0;
   if (!(dt>0 && dt<=5)) return 0;
   const {mass,cda}=rider;
   const vWheel=values.spd;
-  const flat=vWheel!=null?vWheel*(mass*9.81*.0045+.5*1.16*cda*vWheel*vWheel)/driveEfficiency:null;
+  const flat=vWheel!=null?vWheel*(mass*9.81*.0045+.5*1.16*cda*vWheel*vWheel)/nominalEfficiency:null;
   const measured=values.pwr??flat??(values.cad!=null?1.75*values.cad:null);
   const requested=measured??manual;
   const {wet,ice,snow}=surfaceWeather(conditions);
   const capacity=rider.capacity??20000;
-  const inertiaMass=((rider.frontInertia??.068)+(rider.rearInertia??.078))/.342**2;
+  const inertiaMass=((rider.frontInertia??.068)+(rider.rearInertia??.078))/wheelRadius(rider.parts)**2;
+  const gear=values.gear??st.virtualGear;
   const duration=dt,live=typeof peers==="function";
   // Integrate constant power once for the whole input window. Only the
   // simulated effort can vary inside it as the rider exhausts their reserve.
@@ -988,7 +1063,8 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     const exposedDrag=.5*air*cda*rel*Math.hypot(rel,side);
     const drag=exposedDrag*(1-draft);
     const surface=roadSurface(st);
-    const {rolling,grip,buzz}=tyreContact(rider,surface,wet,ice,snow);
+    const {rolling,grip:contact,buzz}=tyreContact(rider,surface,wet,ice,snow);
+    const grip=handlingGrip(contact,side,rider);
     st.tyreBuzz=buzz;
     const normal=mass*9.81/Math.sqrt(1+p.grade*p.grade);
     const resistance=normal*(rolling+p.grade)+drag;
@@ -1011,7 +1087,12 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     // Extra crank watts needed to match this speed in open air. Use the same
     // drag forces as the integrator, including wind and air density.
     // Keep this display estimate separate from power samples and rider work.
-    st.draftWatts=driving&&draft>0&&v>=.65?Math.round((exposedDrag-drag)*v/driveEfficiency):0;
+    const efficiency=watts>0?driveEfficiency(rider.parts,gear,v):nominalEfficiency;
+    // Smooth the readout over roughly one recorder tick before rounding,
+    // retaining full precision through substeps. Clear it immediately on exit.
+    const saving=driving&&draft>0&&v>=.65?(exposedDrag-drag)*v/efficiency:0;
+    st.draftSaving=saving&&st.draftWatts&&st.draftSaving?mix(st.draftSaving,saving,-Math.expm1(-h/.06)):saving;
+    st.draftWatts=Math.round(st.draftSaving);
     // Positive signed curvature turns towards a positive lane offset.
     // Taking a wider line trades distance for a larger cornering radius.
     const radius=lineRadius(p.bend,st.lane);
@@ -1032,7 +1113,7 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     const rearLimit=gravity*(1-balance)*mu/Math.max(.15,1-mu*transfer);
     const driveLimit=Math.min(rearLimit,gravity*balance/transfer);
     const brakeLimit=Math.min(4.8*traction,gravity*(1-balance)/transfer);
-    const drive=st.brake?0:Math.min(driveLimit*mass,driveEfficiency*watts/Math.max(v,.65));
+    const drive=st.brake?0:Math.min(driveLimit*mass,efficiency*watts/Math.max(v,.65));
     const accel=(drive-resistance)/(mass+inertiaMass);
     const braking=typeof st.brake==="number"?clamp(st.brake):1;
     const commanded=st.brake?Math.min(0,accel-brakeLimit*braking):clamp(accel,-3,2.7*traction);
@@ -1055,19 +1136,18 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   return distance;
 }
 
-// The chain and the rider's legs use the same estimate without a sensor.
-export const crankRPM=(speed,rpm,pedalling)=>rpm??(pedalling&&speed>.25?clamp(44+speed*4.7,51,102):0);
-const rollout=TAU*.342;
-const driveRatio=gear=>48/(36-2*gear);
+// Sound, chain travel and the rider's legs use the same estimate. A paired
+// cadence sensor, including a genuine zero, always wins over virtual gearing.
+export function crankRPM(speed,rpm,pedalling,gear,parts){
+  if(rpm!=null)return rpm;
+  if(!pedalling||speed<=.25)return 0;
+  return manualGear(gear)?clamp(60*speed/gearRollout(gear,parts),30,145):clamp(44+speed*4.7,51,102);
+}
 
 // Visual motion is evaluated at display refresh, independently of the
 // recorder's half-second samples. No animation state enters the saved ride.
-export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts,stance,lateral=0,gear=0,tuck) {
-  // Invert the gear estimate only for the animation. A paired cadence
-  // sensor, including a genuine zero, always wins over virtual gearing.
-  const manual=Number.isInteger(gear)&&gear>0&&gear<=12;
-  const estimate=manual&&pedalling&&speed>.25?clamp(60*speed/(rollout*driveRatio(gear)),30,145):null;
-  const target=crankRPM(speed,rpm??estimate,pedalling);
+export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts,stance,lateral=0,gear=0,tuck,parts) {
+  const target=crankRPM(speed,rpm,pedalling,gear,parts);
   // Ease corrections from the half-second recorder tick over several
   // display frames. Friends and replays only need a seated/standing bit.
   if(typeof stance==="number")pose.stand=mix(pose.stand,stance,-Math.expm1(-dt*10));
@@ -1078,11 +1158,11 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts,stance,
   // Visual gear estimate from wheel rollout per revolution. Hysteresis
   // avoids a constant shuffle around the threshold between two sprockets.
   pose.shift=(pose.shift||0)*Math.exp(-9*dt);
-  if(manual){
+  if(manualGear(gear)){
     if(dt>0&&pose.gear!=null&&pose.gear!==gear)pose.shift=1;
     pose.gear=gear;
   }else if(dt>0&&target>24&&speed>1){
-    const selected=clamp(18-24*rollout*target/(60*speed),1,12);
+    const selected=gearAt(speed,target,parts);
     if(pose.gear==null)pose.gear=Math.round(selected);
     else if(Math.abs(selected-pose.gear)>.7){
       pose.gear=Math.round(selected);pose.shift=1;
@@ -1119,9 +1199,9 @@ export function pedalStroke(pose,dt,speed,grade,rpm,pedalling=true,watts,stance,
   // sprockets stop with the cranks even as the freewheel continues spinning.
   const sprocket=(pose.gear??6)-1;
   pose.sprocket=mix(pose.sprocket??sprocket,sprocket,-Math.expm1(-dt*12));
-  pose.cassette=wrap((pose.cassette||0)+(pose.angle-startAngle)*driveRatio(1+pose.sprocket),TAU);
+  pose.cassette=wrap((pose.cassette||0)+(pose.angle-startAngle)*driveRatio(1+pose.sprocket,parts),TAU);
   pose.angle=wrap(pose.angle,TAU);
-  pose.spin=wrap(pose.spin+speed*dt/.342,TAU);
+  pose.spin=wrap(pose.spin+speed*dt/wheelRadius(parts),TAU);
   pose.tuck=mix(pose.tuck,tuck??tuckDepth(speed,grade,pose.stand,Math.abs(lateral)),-Math.expm1(-(tuck==null?2:10)*dt));
   return pose;
 }
@@ -1243,7 +1323,7 @@ export function riderPose(pose,dt,r,reduced,rpm,pedalling,watts) {
   if(rpm==null&&typeof r.coasting==="boolean")pedalling=!r.coasting;
   else if(rpm==null&&watts==null&&!r.standing&&!(r.stand>.2)&&
      (r.brake||r.autoBraking||grade<-.045&&speed>9))pedalling=false;
-  pedalStroke(pose,dt,speed,grade,rpm,pedalling,watts,r.stand??r.standing,turn,r.virtualGear,r.tuck);
+  pedalStroke(pose,dt,speed,grade,rpm,pedalling,watts,r.stand??r.standing,turn,r.virtualGear,r.tuck,r.parts);
   sightLine(pose,dt,r,p,reduced);
   if(r.gesture&&Number.isFinite(r.sent)&&r.sent>(pose.handSent??-1)){
     pose.handSent=r.sent;

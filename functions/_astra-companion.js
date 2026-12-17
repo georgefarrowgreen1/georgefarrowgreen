@@ -100,6 +100,11 @@ function frame(f){
   if(f.temperature!=null)result.temperature=number(f.temperature,-80,70,true);
   if(f.headwind!=null)result.headwind=number(f.headwind,-70,70);
   if(f.gear!=null)result.gear=number(f.gear,1,12,true);
+  if(result.gear&&f.shifting===true&&f.cue==null)result.shifting=true;
+  if(result.edge===24&&f.expedition){
+    const j=f.expedition;
+    result.expedition={stage:number(j.stage,1,16,true),left:number(j.left,0,550000,true),skyline:j.skyline===true};
+  }
   if(f.grip!=null){
     if(!["Dry","Wet","Snow","Ice"].includes(f.grip))invalid();
     result.grip=f.grip;
@@ -167,6 +172,9 @@ export async function companion(D,owner,b,now=Date.now()){
     const row=await query(`UPDATE fs_astra_display SET updated=?3,payload=?4,
       sent=CASE WHEN seq=?5 AND command IS NOT NULL THEN NULL ELSE sent END,
       command=CASE WHEN seq=?5 OR sent<?6 THEN NULL
+        WHEN json_extract(command,'$.kind')='shift' AND (sent<=?3-2200
+          OR json_extract(?4,'$.shifting') IS NOT 1
+          OR json_extract(?4,'$.gear') IS NOT json_extract(command,'$.gear')) THEN NULL
         WHEN json_extract(command,'$.kind')='turn' AND (
           json_extract(?4,'$.turns')<>1 OR json_extract(?4,'$.edge')<>json_extract(command,'$.edge')
           OR json_extract(?4,'$.dir')<>json_extract(command,'$.dir')) THEN NULL
@@ -182,9 +190,13 @@ export async function companion(D,owner,b,now=Date.now()){
   }
   if(b.action==="command"){
     const {kind}=b;
-    if(!["turn","earth","lap","pause","wave","wait","nice","regroup","left","right","hazard","slow"].includes(kind))invalid();
+    if(!["turn","earth","shift","lap","pause","wave","wait","nice","regroup","left","right","hazard","slow"].includes(kind))invalid();
     const cmd={kind};
-    if(kind==="turn"){
+    if(kind==="shift"){
+      cmd.gear=number(b.gear,1,12,true);
+      if(![-1,1].includes(b.delta)||cmd.gear+b.delta<1||cmd.gear+b.delta>12)invalid();
+      cmd.delta=b.delta;
+    }else if(kind==="turn"){
       cmd.edge=number(b.edge,0,31,true);
       if(cmd.edge===24)invalid();
       if(![1,-1].includes(b.dir))invalid();
@@ -203,7 +215,9 @@ export async function companion(D,owner,b,now=Date.now()){
       AND (?6<>'turn' OR (json_extract(payload,'$.turns')=1 AND json_extract(payload,'$.edge')=?7 AND json_extract(payload,'$.dir')=?8))
       AND (?6<>'earth' OR (json_extract(payload,'$.earth.id')=?9 AND json_extract(payload,'$.earth.distance')<=250
         AND json_extract(payload,'$.dir')=?8))
-      AND (?6 IN ('turn','earth','lap','pause') OR json_extract(payload,'$.social')=1) RETURNING seq`,
+      AND (?6<>'shift' OR (updated>?4-2200 AND json_extract(payload,'$.shifting')=1
+        AND json_extract(payload,'$.gear')=json_extract(?3,'$.gear')))
+      AND (?6 IN ('turn','earth','shift','lap','pause') OR json_extract(payload,'$.social')=1) RETURNING seq`,
       b.id,JSON.stringify(cmd),now,now-5000,kind,cmd.edge??null,cmd.dir??null,cmd.junction??null).first();
     if(!row)throw new HttpError(409,"Ride changed or command pending. Try again.");
     return {seq:row.seq};

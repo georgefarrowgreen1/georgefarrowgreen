@@ -3,19 +3,21 @@
 import {clamp,left,publicRoads,roadSurface} from "./alpine-course.js";
 
 const given=["Amy","Omar","Sami","Tara","Arlo","Isla","Luca","Maya","Remi","Nora","Kian","Bryn","Alex","Eli","Tess","Milo",
-  "Sol","Noor","June","Leo","Jade","Owen","Ana","Kit","Rae","Lena","Teo","Ines","Bo","Emil","Bea","Ari"];
+  "Sol","Noor","June","Leo","Jade","Owen","Ana","Kit","Rae","Lena","Teo","Ines","Bo","Emil","Bea","Ari",
+  "Kai","Priya","Otis","Jon","Freya","Dion","Malik","Rosa","Liv","Esme","Hugo","Pia","Jun","Ren","Cleo","Hans",
+  "Niko","Idris","Sara","Evan","Uma","Safia","Mina","Elio","Vera","Drew","Theo","Anaïs","Luis","Mika","Leon","Jo"];
 const family=["Reed","Khan","Aziz","Liu","Neri","Mills","Park","Chen","Dubois","Grey","Ito","Shaw","Voss","Mori","Beck","Reyes",
   "Quinn","Hall","West","Costa","Jones","Lane","Singh","Santos","Bell","Grant","Cruz","Wood","Nash","Klein","Paz","Tan"];
 const frames=[6,0,6,4,0,2,1,1];
 const traits=["Sociable","Competitive","Steady","Cautious"];
 
 export function regular(index){
-  const regularId=index&255,preference=regularId%8,frame=frames[preference];
+  const regularId=index&2047,slot=regularId&255,shift=regularId>>8,preference=regularId%8,frame=frames[preference];
   const n=(regularId*157+17)&255;
-  const label=given[n%32]+" "+family[(n*3+(n>>5)*5)%32];
+  const label=given[n%32+(shift>>2)*32]+" "+family[(n*3+(n>>5)*5+shift*8)%32];
   // Every district has all four temperaments, with different personalities
   // among riders of the same ability in neighbouring districts.
-  const district=regularId%publicRoads.length,local=Math.floor(regularId/publicRoads.length);
+  const district=slot%publicRoads.length,local=Math.floor(slot/publicRoads.length)+shift;
   const personality=traits[(local+2*district+(district>>2))%traits.length];
   let seed=Math.imul(regularId+1,2654435761);
   seed=Math.imul(seed^seed>>>16,2246822507);
@@ -30,6 +32,31 @@ export function regular(index){
   return {regularId,preference,home:publicRoads[district].id,label,angle,style,kit,outfit,personality};
 }
 
+// Eight recurring shifts per district, staggered so the roster never
+// changes en masse. Weekend rides set off later. UTC is also the shared
+// road clock, independent of the host's time zone and daylight savings.
+export function rosterShift(slot,seconds){
+  const stagger=(slot*997)%10800;
+  const day=Math.floor((seconds-stagger)/86400);
+  const weekend=(day+4)%7===0||(day+4)%7===6;
+  const hour=(seconds-stagger-day*86400)/3600;
+  const shift=(Math.floor((hour-(weekend?1:0))/3)+slot)&7;
+  return (slot&255)+256*shift;
+}
+
+// Form builds over four weeks, with individual easy days. Equipment is
+// selected once at departure and remains stable for the entire ride.
+export function departure(slot,seconds){
+  const r=regular(rosterShift(slot,seconds));
+  const day=Math.floor(seconds/86400)+r.regularId*11;
+  const easy=day%7===0;
+  r.form=easy?-.105:.048*Math.sin(day*Math.PI/14);
+  r.session=easy?"Recovery":r.form>.024?"Tempo":"Endurance";
+  if(r.outfit[3]===1)r.outfit[5]=easy?0:1;
+  else if(r.outfit[3]===0&&r.session==="Tempo")r.outfit[5]=1;
+  return r;
+}
+
 // Use the same clock as the club timetable. A late arrival and a rider who
 // has been following for an hour see the same person reach for a bottle.
 // The pose rig takes care of hazard/turn signals and interrupts the reach
@@ -37,8 +64,13 @@ export function regular(index){
 export function scheduledGesture(r,p,time){
   r.gesture=undefined;r.gesturePhase=0;r.gestureSide=0;
   const v=r.speed;
-  if(v<3||v>11.5||r.brake||r.autoBraking||r.glance||r.stand>.1||
+  if(v<3||v>11.5||r.brake||r.autoBraking||r.stand>.1||
      Math.abs(p.grade)>.045||Math.abs(p.bend)*v*v>.6)return;
+  if(r.elbow>0&&r.elbow<1&&left(r)>4*v&&roadSurface(r)==="Asphalt"){
+    r.gesture="peel";r.gesturePhase=r.elbow;r.gestureSide=1;
+    return;
+  }
+  if(r.glance)return;
   const cycle=(time+31*r.angle)%192;
   const drink=cycle<5.8,shift=cycle%64-32;
   if(cycle<0||!drink&&!(shift>=0&&shift<2))return;
@@ -63,7 +95,7 @@ export function reactionsOnRoad(r,me,p,gap,dt,time){
   const safe=r.speed>=3&&!r.brake&&!r.autoBraking&&!(r.stand>.1)&&Math.abs(p.bend)*r.speed**2<.8;
   if(safe&&gap!=null&&time-seen.check>16){
     const look=same&&closing>.5&&gap< -3&&gap>=-4-2.6*closing;
-    const wave=!same&&gap>0&&gap<=2*closing&&r.speed<13&&(social||r.angle<2.4);
+    const wave=!same&&gap>0&&gap<=2*closing&&r.speed<13&&(social||r.angle<2.4||r.familiar);
     if(look||wave){
       seen.check=time;seen.gesture=look?"look":"wave";
       seen.side=wave||(me.lane??1.41)>=2?-1:1;
@@ -79,7 +111,7 @@ export function reactionsOnRoad(r,me,p,gap,dt,time){
   const attack=me.speed-seen.speed;
   seen.speed+=(me.speed-seen.speed)*-Math.expm1(-dt/2.4);
   if(same&&gap!=null&&gap>=-14&&gap<5&&closing<-.3&&p.grade>-.02&&
-     me.speed>3&&attack>(competitive?.55:.95)&&fatigue<.5&&
+     me.speed>3&&attack>(competitive?.55:r.familiar?.7:.95)&&fatigue<.5&&
      time-seen.chase>45&&r.personality!=="Cautious"&&!r.joined)seen.chase=time;
   const elapsed=time-seen.chase;
   const catchable=same&&gap!=null&&gap>=-35&&gap<5&&!r.autoBraking;
@@ -90,7 +122,7 @@ export function reactionsOnRoad(r,me,p,gap,dt,time){
 
 const limit=128,empty=Object.freeze({count:0,last:0,together:0});
 function validID(id){
-  return Number.isInteger(id)&&id>=0&&id<256||
+  return Number.isInteger(id)&&id>=0&&id<2048||
     typeof id==="string"&&/^club:[0-4]-(?:[0-9]|[1-5]\d|6[0-3]):(?:[0-9]|[12]\d)$/.test(id);
 }
 // Only fictional riders can be remembered. Never store labels, friends,
@@ -112,7 +144,10 @@ export function encounterBook(snapshot){
     const current=seen.get(id);
     if(current){
       if(r.joined)current.joined=true;
-    }else seen.set(id,{last:Date.now(),joined:!!r.joined});
+    }else{
+      if(seen.size>=limit)seen.delete(seen.keys().next().value);
+      seen.set(id,{last:Date.now(),joined:!!r.joined});
+    }
   }
   return {meet,read:r=>prior.get(idOf(r))||empty,snapshot(){
     const all=new Map(prior);

@@ -1,9 +1,43 @@
 import {dayCycle,lighting as presets} from "../../../fitness/alpine-light.js";
 import {at,travel,roadViewGap,roadSurface,left,IMPORTED,roads,publicRoads,markings,markingProfile,outfit} from "../../../fitness/alpine-course.js";
 
-import {roadJunctions} from "../../../fitness/alpine-land.js";
+import {roadJunctions,terrain,cover} from "../../../fitness/alpine-land.js";
+import {elbowCue} from "../../../fitness/alpine-scene.js";
 
 const angleWithin=(n,limit)=>Number.isFinite(n)?Math.max(-limit,Math.min(n,limit)):0;
+const unit=n=>Math.max(0,angleWithin(n,1));
+
+// Two directions per accepted snapshot. The skyline follows the actual
+// land mesh without rebuilding a terrain tile on a display callback. Hold
+// a single local anchor throughout a sweep, even if the rider turns around.
+function panorama(){
+  let anchor,base,course,sweep;
+  return (packet,p)=>{
+    const world=roads[IMPORTED]||publicRoads,heading=Math.atan2(p.fz,p.fx);
+    if(course!==world){
+      course=world;
+      anchor=null;
+      base=heading;
+    }
+    packet.turn=Math.atan2(Math.sin(heading-base),Math.cos(heading-base));
+    if(!anchor||sweep.length===64&&Math.hypot(p.x-anchor.x,p.z-anchor.z)>=32){
+      anchor=p;
+      sweep=[];
+    }
+    if(sweep.length===64)return;
+    for(let i=0;i<2;i++){
+      const a=base+Math.PI*sweep.length/32,x=Math.cos(a),z=Math.sin(a);
+      let peak=0;
+      for(const d of [320,770,1550,3550]){
+        const y=terrain(anchor.x+x*d,anchor.z+z*d);
+        peak=Math.max(peak,(y-anchor.y)/d);
+      }
+      // Quantised apparent height, never a bearing, map point or elevation.
+      sweep.push(Math.round(255*unit(peak*3.5)));
+    }
+    if(sweep.length===64)packet.ridge=sweep;
+  };
+}
 
 // Retain only the ranges where the shared road mesh owns the intersection.
 // A replacement GPX / Earth course gets its own weakly held cache entry.
@@ -41,7 +75,7 @@ function laneWord(st,offset){
 
 // Local camera coordinates only. The native view never receives account data,
 // rider IDs, sensor identifiers, GPS or a copy of the course.
-export function metalPacket(st,riders,lighting,now,reduced){
+export function metalPacket(st,riders,lighting,now,reduced,skyline){
   const origin=at(st),norm=Math.hypot(origin.fx,origin.fz)||1;
   const x=origin.fx/norm,z=origin.fz/norm;
   const vector=(dx,dz)=>[x*dz-z*dx,-x*dx-z*dz];
@@ -53,7 +87,7 @@ export function metalPacket(st,riders,lighting,now,reduced){
     const [right,back]=vector(p.fx,p.fz);
     return Math.atan2(-right,-back);
   };
-  const road=[],paint=Array(66).fill(0),gaze=[],hands=[];
+  const road=[],paint=Array(66).fill(0),gaze=[],hands=[],flex=[];
   const pose=r=>{
     const p=at(r),v=r.pose||{},lane=v.line??r.lane??1.41;
     const pos=project({x:p.x-p.fz*lane,y:p.y,z:p.z+p.fx*lane});
@@ -69,6 +103,10 @@ export function metalPacket(st,riders,lighting,now,reduced){
     const arm=reduced?0:angleWithin(v.signal,1);
     const down=angleWithin(v.hazard,1)+angleWithin(v.slow,1);
     hands.push(arm,arm?Math.max(0,Math.min(1,down)):0);
+    const crank=(r.parts||r.style?.parts)?.crank;
+    const flick=elbowCue(r.gesture?r:v,r.outfit?.[3],reduced);
+    const suppression=Math.max(Math.abs(arm),unit(v.brace),unit(v.stand),Math.abs(angleWithin(v.greeting,1)));
+    flex.push(Number.isFinite(crank)&&crank>=160&&crank<=175?crank:172,angleWithin(flick,1)*(1-suppression)||0);
     return [...pos,bearing(p),p.grade,v.angle||0,v.spin||0,v.stand||0,v.tuck||0,
       reduced?0:(v.lean||0)+(v.bank||0),r.outfit?.[0]??r.kit??0,r.outfit?.[1]??0,r.outfit?.[4]??r.kit??0];
   };
@@ -105,28 +143,47 @@ export function metalPacket(st,riders,lighting,now,reduced){
   const kit=outfit(st.outfit),colour=st.style?.framePaint;
   const rgb=typeof colour==="string"&&/^#[0-9a-f]{6}$/i.test(colour)?parseInt(colour.slice(1),16):-1;
   const bike=[rgb,kit[3],kit[5]];
-  return {road,paint,view,bike,actors,gaze,hands,wet:st.conditions?.damp??st.conditions?.wet??0,
+  const [sunX,sunZ]=vector(light.sun[0],light.sun[2]);
+  const land=cover(origin.x,origin.z,origin.y);
+  const air=[...light.sky,sunX,light.sun[1],sunZ,unit(st.conditions?.mist),...land.slice(0,3).map(unit)];
+  const packet={road,paint,view,bike,actors,gaze,hands,flex,air,wet:unit(st.conditions?.damp??st.conditions?.wet),
     light:[...light.horizon,...light.beam],metres:(st.metres||0)%4096,
     snow:!!st.conditions?.snow||st.season==="winter",gravel:roadSurface(st)==="Gravel"};
+  skyline?.(packet,origin);
+  return packet;
 }
 
 export function installMetal(native,active){
-  let enabled=false,inFlight=false,prev=-Infinity,session=0;
-  window.astraMetalEnable=on=>{enabled=!!on;prev=-Infinity;session++;};
+  let enabled=false,inFlight=false,next=-Infinity,period=1000/60,session=0,skyline;
+  window.astraMetalEnable=rate=>{
+    // Earlier hosts send a boolean. New ones report the mirror's refresh
+    // rate (not necessarily the main screen's) and zero while occluded.
+    const hz=rate===true?60:Number.isFinite(rate)&&rate>0?Math.min(120,Math.max(1,rate)):0;
+    enabled=hz>0;
+    skyline=enabled?panorama():null;
+    period=1000/(hz||60);
+    next=-Infinity;
+    session++;
+  };
   window.astraMetalStop=()=>{
     if(enabled)native("metalStop").catch(()=>{});
-    prev=-Infinity;
+    skyline=enabled?panorama():null;
+    next=-Infinity;
+    session++;
   };
   // Check demand before the ride prepares a pose on a WebGL skip. Reading
   // this never reserves a frame or advances the mirror's clock.
-  const ready=now=>enabled&&!inFlight&&now-prev>=15&&active();
+  const ready=now=>enabled&&!inFlight&&Number.isFinite(now)&&now+0.8>=next&&active();
   window.astraMetalFrame=(st,riders,lighting,now,reduced)=>{
     if(!ready(now))return;
-    const current=session;prev=now;
+    const current=session;
+    // Carry fractional time between displays (e.g. a 90 Hz main view
+    // driving a 60 Hz TV). Drop missed deadlines instead of replaying them.
+    next=(now-next>=period?now:next)+period;
     // Never block the WebGL view, or allow callbacks to queue behind a
     // busy external display. A native failure only disables its own mirror.
     try{
-      const packet=metalPacket(st,riders,lighting,now,reduced);
+      const packet=metalPacket(st,riders,lighting,now,reduced,skyline);
       inFlight=true;
       native("metalFrame",{packet}).then(ok=>{if(!ok&&current===session)enabled=false;},
         ()=>{if(current===session)enabled=false;}).finally(()=>{inFlight=false;});

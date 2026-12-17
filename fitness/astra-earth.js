@@ -74,7 +74,7 @@ export async function earthCourse(id){
 // A separate opt-in personal road per account. Keep the projected line and
 // label only. No GPS origin, activity ID, file, timestamp or device metadata.
 export function offlineRoad(source){
-  if(!source||source.earth||source.key||source.loop||!Array.isArray(source.line)||
+  if(!source||source.continent||source.earth||source.key||source.loop||!Array.isArray(source.line)||
     source.line.length<2||source.line.length>100102||!/^[0-9a-f]{32}$/.test(source.code)||
     !source.line.every(p=>Array.isArray(p)&&p.length===3&&p.every(x=>Number.isFinite(x)&&Math.abs(x)<=501000)))
     throw Error("Choose a personal GPS route first.");
@@ -103,6 +103,72 @@ export function earthConnections(track){
   return matches;
 }
 
+// Clip by distance rather than by point index. The crop stays in projected
+// metres, with a new origin and hash. Never retain its parent's GPX endpoint.
+export function roadDistances(line){
+  const distances=new Float64Array(line.length);
+  for(let i=1;i<line.length;i++){
+    const [x,y,z]=line[i],a=line[i-1];
+    distances[i]=distances[i-1]+Math.hypot(x-a[0],z-a[2]);
+  }
+  return distances;
+}
+export async function rideSection(source,start,end,name){
+  const copy=offlineRoad(source),{line}=copy;
+  const ds=roadDistances(line);
+  if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end>ds.at(-1)||end-start<99.5)
+    throw Error("Select at least 100 m of this road.");
+  const cut=[];
+  for(let i=1;i<line.length;i++){
+    const a=ds[i-1],b=ds[i];
+    if(b<=start||a>=b)continue;
+    const point=m=>line[i].map((v,k)=>mix(line[i-1][k],v,(m-a)/(b-a)));
+    if(!cut.length)cut.push(point(start));
+    if(b>=end){cut.push(point(end));break;}
+    cut.push(line[i]);
+  }
+  const [x,,z]=cut[0];
+  copy.line=cut.map(([a,y,b])=>[a-x,y,b-z]);
+  copy.name=String(name||"").trim().slice(0,72)||copy.name;
+  copy.kind="Private section";copy.code=await digest(copy.line);
+  return copy;
+}
+function editSection(track,metric,prepare,setTrack){
+  const ds=roadDistances(track.line),length=ds.at(-1);
+  const input=h("input",{value:track.name,maxlength:72,"aria-label":"Section name"});
+  const chart=h("canvas",{width:760,height:128,"aria-label":"Section elevation",role:"img"});
+  const start=h("input",{type:"range",min:0,max:length,step:"any",value:0,oninput:update,"aria-label":"Section start"});
+  const end=h("input",{type:"range",min:0,max:length,step:"any",value:length,oninput:update,"aria-label":"Section end"});
+  const about=h("small"),from=h("span"),to=h("span");
+  const load=button("Ride this section",()=>prepare(async()=>{
+    const course=await rideSection(track,+start.value,Math.min(length,+end.value),input.value);
+    return ()=>setTrack(course);
+  }));
+  let low=Infinity,high=-Infinity;
+  const climb=new Float64Array(ds.length);
+  for(const [i,p] of track.line.entries()){
+    low=Math.min(low,p[1]);high=Math.max(high,p[1]);
+    if(i)climb[i]=climb[i-1]+Math.max(0,p[1]-track.line[i-1][1]);
+  }
+  function update(){
+    const left=+start.value,right=+end.value;
+    from.textContent="Start · "+distance(left,metric);to.textContent="End · "+distance(right,metric);
+    start.setAttribute("aria-valuetext",from.textContent);end.setAttribute("aria-valuetext",to.textContent);
+    load.disabled=right-left<99.5;
+    const gain=climb[Math.round(right/length*(ds.length-1))]-climb[Math.round(left/length*(ds.length-1))];
+    about.textContent=load.disabled?"Select at least 100 m.":distance(right-left,metric)+" · About "+Math.round(gain*(metric?1:3.28084))+(metric?" m":" ft")+" up";
+    const c=chart.getContext("2d");if(!c)return;
+    const w=chart.width,H=chart.height;
+    c.clearRect(0,0,w,H);c.beginPath();c.moveTo(0,H);
+    for(let i=0;i<ds.length;i+=Math.max(1,Math.floor(ds.length/w)))c.lineTo(w*ds[i]/length,H-12-(H-18)*(track.line[i][1]-low)/Math.max(1,high-low));
+    c.lineTo(w,H);c.closePath();c.fillStyle="#718396";c.fill();
+    c.save();c.clip();c.fillStyle="#42deb9";c.fillRect(left/length*w,0,Math.max(0,right-left)/length*w,H);c.restore();
+  }
+  const panel=h("details.ae-trim",{ontoggle:()=>{if(panel.open)update();}},h("summary",{},"Ride part of this road"),
+    h("label.rr-field",{},"Section name",input),chart,h("label",{},from,start),h("label",{},to,end),about,load);
+  return panel;
+}
+
 const button=(name,action)=>h("button",{type:"button",onclick:action},name);
 export function earthPicker({track,prepare,setTrack,metric,storage,owner,current}){
   const selector=h("select",{"aria-label":"Earth region"},
@@ -122,7 +188,8 @@ export function earthPicker({track,prepare,setTrack,metric,storage,owner,current
     box.append(h("small",{},track.earth.fork.names.join(" · ")+" · Choose a loop at the junction"));
   }
   box.append(h("small.ae-credit",{},"© OpenStreetMap contributors · openstreetmap.org/copyright · ODbL · BRouter · OpenFreeMap · © OpenMapTiles"));
-  const personal=track&&!track.earth&&!track.key&&!track.loop;
+  const personal=track&&!track.continent&&!track.earth&&!track.key&&!track.loop;
+  if(personal)box.append(editSection(track,metric,prepare,setTrack));
   if(canExtendCourse(track)){
     const extra=h("input",{type:"file",hidden:true,accept:".gpx,application/gpx+xml","aria-label":"Connecting GPX"});
     extra.onchange=()=>{
@@ -145,8 +212,17 @@ export function earthPicker({track,prepare,setTrack,metric,storage,owner,current
   const key=["earth",owner],list=h("div.ae-library"),note=h("small",{role:"status"});
   box.append(list,note);
   const live=()=>current()&&box.isConnected;
-  const show=saved=>{
+  // An older device may have one saved road in this slot.
+  const show=(items,selection=0)=>{
     list.replaceChildren();
+    const saved=items[selection];
+    const commit=roads=>roads.length?storage.put(key,{...roads[0],more:roads.slice(1)},{commit:true}):storage.del(key);
+    if(items.length>1){
+      const choose=h("select",{"aria-label":"Offline road",onchange:()=>show(items,+choose.value)},
+        items.map((item,index)=>h("option",{value:index},item.name)));
+      choose.value=String(selection);
+      list.append(h("label.rr-field",{},"Offline roads · "+items.length+" of 8",choose));
+    }
     if(saved){
       const load=button("Ride saved road",()=>prepare(async()=>{
         const data=offlineRoad(saved);
@@ -154,28 +230,31 @@ export function earthPicker({track,prepare,setTrack,metric,storage,owner,current
         return ()=>setTrack(data);
       }));
       const remove=button("Remove",async()=>{
-        remove.disabled=true;
+        list.inert=true;
+        const remaining=items.filter((_,i)=>i!==selection);
         try{
-          await storage.del(key);
-          if(live()){show(null);note.textContent="Road removed from this device";}
-        }catch{remove.disabled=false;note.textContent="Couldn’t remove the saved road.";}
+          await commit(remaining);
+          if(live()){show(remaining);note.textContent="Road removed from this device";}
+        }catch{note.textContent="Couldn’t remove the saved road.";}
+        finally{list.inert=false;}
       });
       list.append(h("small",{},"On this device · "+saved.name),load,remove);
     }
-    if(personal&&track.code!==saved?.code){
-      const save=button(saved?"Replace saved road":"Save road offline",async()=>{
-        save.disabled=true;
+    if(personal&&!items.some(item=>item.code===track.code)){
+      if(items.length>=8){list.append(h("small",{},"Remove a road to save another."));return;}
+      list.append(button("Save road offline",async()=>{
+        list.inert=true;
         try{
-          const data=offlineRoad(track);
-          await storage.put(key,data,{commit:true});
-          if(live()){show(data);note.textContent="Saved on this device";}
-        }catch{save.disabled=false;note.textContent="Couldn’t save the road. Check device storage.";}
-      });
-      list.append(save);
+          const roads=[offlineRoad(track),...items];
+          await commit(roads);
+          if(live()){show(roads);note.textContent="Saved on this device";}
+        }catch{note.textContent="Couldn’t save the road. Check device storage.";}
+        finally{list.inert=false;}
+      }));
     }
   };
   storage.get(key).then(data=>{
-    if(live()&&(data||personal))show(data);
+    if(live()&&(data||personal))show(data?[data,...(data.more||[])].map(offlineRoad):[]);
   }).catch(()=>{if(live())note.textContent="Couldn’t open saved roads.";});
   return box;
 }

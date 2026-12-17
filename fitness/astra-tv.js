@@ -1,26 +1,114 @@
-import {at,roadGap} from "./alpine-course.js";
+import {at,roadGap,travel,mix,clamp} from "./alpine-course.js";
+
+// Chapters come from the route samples alone. Never infer a power record or
+// a race result from speed. Stance and finish-line shots are optional fields.
+export function rideMoments(samples){
+  if(samples.length<2)return [];
+  const end=samples.at(-1)[0];
+  const start={time:0,label:"Start",camera:"chase"},finish={time:end,label:"Finish",camera:"roadside"};
+  if(end<=12)return [start,finish];
+  const best=new Map();
+  function take(time,label,camera,score,threshold){
+    if(score>threshold&&score>(best.get(label)?.score??-Infinity))best.set(label,{time,label,camera,score});
+  }
+  let low=Infinity;
+  for(let i=0;i<samples.length;i++){
+    const [time,edge,s,dir,v,metres,,,field,standing]=samples[i],prev=samples[i-1];
+    const {y,grade,bend}=at({edge,s,dir});
+    low=Math.min(y,low);
+    take(time,"High point","heli",y,-Infinity);
+    take(time,"Top speed","roadside",v,1);
+    if(v<1||!prev)continue;
+    take(time,"Steepest climb","wide",grade,.04);
+    take(time,"Cornering","aerial",v*v*Math.abs(bend),1.4);
+    if(standing&&!prev[9])take(time,"Out of the saddle","chase",v,1);
+    const dt=time-prev[0];
+    if(dt>0&&dt<=4)take(time,"Acceleration","wide",(v-prev[4])/Math.max(.8,dt),.45);
+    if(field&&prev[8]&&dt>0&&dt<=2){
+      for(const rival of field){
+        const before=prev[8].find(r=>r[0]===rival[0]);
+        if(before&&before[6]>prev[5]&&rival[6]<=metres)take(time,"Overtake","wide",v,1);
+      }
+    }
+  }
+  // Keep each caption on screen long enough to read. Prioritise a pass or
+  // a summit over minor acceleration when several events coincide.
+  const moments=[start,finish];
+  for(const label of ["Overtake","High point","Top speed","Out of the saddle","Steepest climb","Cornering","Acceleration"]){
+    const m=best.get(label);
+    if(!m||label==="High point"&&m.score-low<10||moments.some(c=>Math.abs(c.time-m.time)<5))continue;
+    moments.push(m);
+  }
+  return moments.sort((a,b)=>a.time-b.time);
+}
 
 // Score independent moments, then merge overlaps so a short effort plays once.
-export function highlights(samples){
+export function highlights(samples,moments=rideMoments(samples)){
   if(samples.length<2)return [];
   const end=samples.at(-1)[0];
   if(end<=26)return [[0,end]];
-  let peak=-Infinity,speed=-1,burst=-Infinity;
-  const moments=[0,end];
-  for(let i=0;i<samples.length;i++){
-    const [t,edge,s,dir,v]=samples[i],height=at({edge,s,dir}).y;
-    const accel=v-samples[Math.max(0,i-3)][4];
-    if(height>peak){peak=height;moments[2]=t;}
-    if(v>speed){speed=v;moments[3]=t;}
-    if(accel>burst){burst=accel;moments[4]=t;}
-  }
   const windows=[];
-  for(const t of moments.sort((a,b)=>a-b)){
+  for(const {time:t} of moments){
     const start=Math.max(0,t-6),finish=Math.min(end,t+5);
     if(windows.length&&windows.at(-1)[1]>=start-1)windows.at(-1)[1]=finish;
     else windows.push([start,finish]);
   }
   return windows;
+}
+
+// The viewer keeps at most ten seconds of numeric road poses at 10 Hz,
+// matching the server's 32-rider limit. Never cache names, kit, weather,
+// sensor data, profile fields or pixels. Identity comes from the current
+// authorised roster on every frame. This buffer has no export or save path.
+export function instantReplay(){
+  let ids=[],frames=[],start=null,index=0;
+  function clear(){
+    ids=[];frames=[];start=null;index=0;
+  }
+  function sample(live,now){
+    if(!live.length||live.length>32||live.some(r=>!r.broadcast)){
+      clear();return live;
+    }
+    // riderMotion supplies stable id order. Even one withdrawal, a new
+    // session, a suspended tab or an expired poll invalidates the whole cut.
+    const last=frames.at(-1);
+    if(last&&(live.length!==ids.length||now-last.time>1000&&start===null||
+      live.some((r,i)=>r.id!==ids[i]||r.broadcast.seconds<last.rows[i].seconds)))clear();
+    if(start===null){
+      if(!frames.length)ids=live.map(r=>r.id);
+      if(!frames.length||now-last.time>=100){
+        const rows=live.map(r=>({edge:r.edge,s:r.s,dir:r.dir,pick:r.pick,lane:r.lane,speed:r.speed,
+          standing:r.standing,opacity:r.opacity,metres:r.broadcast.metres,seconds:r.broadcast.seconds}));
+        frames.push({time:now,rows});
+        while(now-frames[0].time>10000)frames.shift();
+      }
+      return live;
+    }
+    const cursor=frames[0].time+now-start;
+    if(cursor>=last.time){clear();return live;}
+    while(frames[index+1].time<=cursor)index++;
+    const a=frames[index],b=frames[index+1],t=clamp((cursor-a.time)/(b.time-a.time));
+    return live.map((current,i)=>{
+      const x=a.rows[i],y=b.rows[i],row={...current,...x};
+      // Interpolate along the road, never straight across a switchback or a
+      // U-turn. Hold one sample for a relocation without inventing speed.
+      const gap=roadGap(row,x.edge===y.edge?y:{...y,name:current.name});
+      if(gap!=null&&gap>=0&&gap<=(b.time-a.time)*.04+1){
+        travel(row,gap*t);
+        row.lane=mix(x.lane,y.lane,t);row.speed=mix(x.speed,y.speed,t);
+      }
+      row.broadcast={metres:mix(x.metres,y.metres,t),seconds:mix(x.seconds,y.seconds,t)};
+      return row;
+    });
+  }
+  return {sample,clear,
+    get playing(){return start!==null;},
+    get seconds(){return frames.length?Math.round((frames.at(-1).time-frames[0].time)/1000):0;},
+    rewind(now){
+      if(start===null&&this.seconds>=2){start=now;index=0;return true;}
+      return false;
+    }
+  };
 }
 export function director(focus,others,seconds){
   const p=at(focus),group=[focus,...others]

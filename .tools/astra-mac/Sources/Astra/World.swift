@@ -44,6 +44,8 @@ final class WorldStore {
   private(set) var version: String
   private let shipped: String
   private var pointer: URL { root.appendingPathComponent("selection.json") }
+  @MainActor private var staging = false
+  private var parts: URL { root.appendingPathComponent("verified-parts", isDirectory: true) }
   var waiting: Bool { state.pending != nil }
   var canRestore: Bool { running != host || waiting }
   var index: URL { directory(running).appendingPathComponent("index.html") }
@@ -53,8 +55,8 @@ final class WorldStore {
     self.init(bundled: app.resourceURL!.appendingPathComponent("World"),
       root: URL.applicationSupportDirectory.appendingPathComponent("Astra/World-v1"),
       key: Data(base64Encoded: app.object(forInfoDictionaryKey: "AstraWorldKey") as? String ?? "") ?? Data(),
-      host: Int(app.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 80201,
-      version: app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "8.2.0")
+      host: Int(app.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 100001,
+      version: app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "10.0.0")
   }
   init(bundled: URL, root: URL, key: Data, host: Int, version: String) {
     self.root = root
@@ -113,6 +115,28 @@ final class WorldStore {
       let data = try? Data(contentsOf: path), valid(data, asset) else { return nil }
     return data
   }
+  // Interrupted idle updates keep at most one complete asset per allowed
+  // filename. Never boot from this folder or trust a previous verification.
+  private var canUseParts: Bool {
+    guard let info = try? parts.resourceValues(forKeys: [.isDirectoryKey,.isSymbolicLinkKey])
+    else { return false }
+    return info.isDirectory == true && info.isSymbolicLink == false
+  }
+  private func reusable(_ name: String, _ asset: File) -> Data? {
+    if let data = local(directory(running), name, asset) { return data }
+    if running != host, let data = local(bundled, name, asset) { return data }
+    return canUseParts ? local(parts, name, asset) : nil
+  }
+  private func remember(_ data: Data, as name: String) {
+    try? manager.createDirectory(at: parts, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    guard canUseParts else { return }
+    let file = parts.appendingPathComponent(name)
+    if manager.fileExists(atPath: file.path) {
+      guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey]),
+        info.isRegularFile == true, info.isSymbolicLink == false else { return }
+    }
+    try? data.write(to: file, options: .atomic)
+  }
   private func select(_ build: Int) -> Bool {
     if build == host { running = host; version = shipped; return true }
     let folder = directory(build)
@@ -141,25 +165,29 @@ final class WorldStore {
     let manifest = try decode(raw)
     guard manifest.build > max(host, state.highest) else { return nil }
     let count = manifest.files.reduce(0) { n, item in
-      n + (local(directory(running), item.key, item.value) == nil ? item.value.bytes : 0)
+      n + (reusable(item.key, item.value) == nil ? item.value.bytes : 0)
     }
     return Candidate(envelope: raw, manifest: manifest, downloadSize: count)
   }
   @MainActor func stage(_ update: Candidate, fetch: (String, Int) async throws -> Data) async throws {
-    guard let release = try candidate(update.envelope) else { throw Fault.invalid }
+    guard !staging, !waiting, let release = try candidate(update.envelope) else { throw Fault.invalid }
+    staging = true
+    defer { staging = false }
     let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     defer { try? manager.removeItem(at: folder) }
     for (name, asset) in release.manifest.files {
       try Task.checkCancellation()
       let content: Data
-      if let data = local(directory(running), name, asset) {
+      if let data = reusable(name, asset) {
         content = data
       } else {
         content = try await fetch(asset.sha256 + ".bin", asset.bytes)
+        try Task.checkCancellation()
+        guard valid(content, asset) else { throw Fault.invalid }
+        remember(content, as: name)
       }
       try Task.checkCancellation()
-      guard valid(content, asset) else { throw Fault.invalid }
       try content.write(to: folder.appendingPathComponent(name), options: .atomic)
     }
     try Task.checkCancellation()
@@ -169,12 +197,27 @@ final class WorldStore {
     if manager.fileExists(atPath: target.path) { try manager.removeItem(at: target) }
     try manager.moveItem(at: folder, to: target)
     try save(Selection(good: running, highest: build, pending: build))
+    if canUseParts {
+      for (name, asset) in release.manifest.files where local(parts, name, asset) != nil {
+        try? manager.removeItem(at: parts.appendingPathComponent(name))
+      }
+    }
   }
 }
 
 enum WorldFeed {
   static let origin = URL(string: "https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-world-v1/")!
   static func fetch(_ name: String, _ limit: Int) async throws -> Data {
+    do { return try await request(name, limit) }
+    catch let error as URLError where [.networkConnectionLost, .timedOut, .cannotConnectToHost].contains(error.code) {
+      // One retry for a momentary Wi-Fi handoff. Cancellation (including
+      // starting a ride) and validation failures must never retry.
+      try await Task.sleep(nanoseconds: 900_000_000)
+      return try await request(name, limit)
+    }
+  }
+  private static func request(_ name: String, _ limit: Int) async throws -> Data {
+    try Task.checkCancellation()
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
     config.urlCredentialStorage = nil

@@ -100,6 +100,13 @@ function surfaceDrag(surface,position,texture){
 // a climb, never applies an uphill or downhill load ahead of the rider.
 // Start every session on flat tarmac. Even a steep start, U-turn or many
 // rapid shifts cannot jump the pending target past the elapsed-time limit.
+export function phoneGear(control,hasPlan,gear,t,cmd){
+  if(control!=="terrain"||hasPlan||!Number.isInteger(gear)||gear!==cmd.gear||gear<1||gear>12||
+     ![-1,1].includes(cmd.delta)||!t?.active||!t.owned||t.waiting||!t.ranges.terrain||
+     (t.mode&&t.mode!=="terrain")||!t.fresh())return null;
+  const next=gear+cmd.delta;
+  return next>=1&&next<=12?next:null;
+}
 export function terrainLoad(last,now,{grade,ahead,strength=50,gear,surface,position,texture}){
   const dt=last?clamp((now-last.time)/1000,0,1):0;
   const scale=Number.isFinite(strength)?clamp(strength,0,100):0;
@@ -1674,6 +1681,14 @@ async function startRecorder(opts) {
     if (world && phase==="recording"){
       foot.replaceChildren();
       updateWorld=world.mount(main,{
+        // Phone input can only change one virtual gear. Never route this
+        // through changeValue, which can also change ERG and workout targets.
+        shift:cmd=>{
+          if(phase!=="recording"||!live()||document.hidden)return false;
+          const next=phoneGear(control,steps.length,gear,trainer(),cmd);
+          if(next==null)return false;
+          gear=next;ride.world.virtualGear=next;adjust();renderLive();return true;
+        },
         control,gamepad,gearing:control==="terrain"&&!!gear,hasPlan:!!steps.length,pause:()=>pause(),adjust:changeValue,
         lap:()=>{
           tick();

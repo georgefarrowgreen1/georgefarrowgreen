@@ -36,6 +36,7 @@ import MetalKit
     screens = NSScreen.screens
     let attached = Set(screens.compactMap(number))
     if let screen = metal.screen, !screens.contains(screen) { metal.close() }
+    else { metal.refreshDemand() }
     for id in Array(dashboards.keys) where !attached.contains(id) {
       dashboards.removeValue(forKey: id)?.close()
     }

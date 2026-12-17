@@ -4,6 +4,7 @@ import {openDestination,passport} from "../Web/launch.js";
 import {installMetal,metalPacket} from "../Web/metal.js";
 import {installRelay} from "../Web/relay.js";
 import {spawn,travel,installCourse,roads,IMPORTED} from "../../../fitness/alpine-course.js";
+import {itinerary} from "../../../fitness/astra-journeys.js";
 
 test("The Mac ride stream is owner-bound and will not queue poses, pass oversized frames or revive a closed ride",async()=>{
   const calls=[],events=[],host={},token="0123456789abcdef".repeat(6);
@@ -88,6 +89,7 @@ test("Astra home opens only requested ride sections, preserving recovery and off
     getAttribute:()=>null,click(){called.push(name);},focus(){},scrollIntoView(){}});
   const elements={
     ".ax-deck":{},
+    'button[data-expedition="grand"]':target("Grand Crossing"),
     '.as-nav button[aria-controls="as-Garage"]':target("Garage"),
     "button.as-explore-earth":target("Earth"),
     ".ae-region select":target("Region")
@@ -95,12 +97,27 @@ test("Astra home opens only requested ride sections, preserving recovery and off
   const dialog={querySelector:q=>elements[q],querySelectorAll:()=>["Grand Tour","Events","Passport"].map(target)};
   for(const dest of ["ride","race","progress","explore","garage","clubhouse","unexpected"])openDestination(dialog,dest,false);
   openDestination(dialog,"clubhouse",true);
+  openDestination(dialog,"crossing",true);
+  elements['button[data-expedition="grand"]'].disabled=true;
+  openDestination(dialog,"crossing",false);
   delete elements[".ax-deck"];
   openDestination(dialog,"race",false);
-  assert.deepEqual(called,["Grand Tour","Passport","Earth","Garage","Events"]);
+  elements['button[data-expedition="grand"]'].disabled=false;
+  openDestination(dialog,"crossing",false);
+  assert.deepEqual(called,["Grand Tour","Passport","Earth","Garage","Events","Grand Crossing"]);
   assert.deepEqual(passport({rides:3,distance:160934.4,peaks:["a","b"],club:{name:"private"}},true),
     {rides:3,distance:100,peaks:2,imperial:true});
   assert.deepEqual(passport(null),{rides:0,distance:0,peaks:0,imperial:false});
+});
+
+test("Expedition progress uses the shared itinerary and passes only aggregate numbers to Mac home",()=>{
+  const {stages,total}=itinerary({},"grand"),n=stages.length;
+  const snapshot=grand=>passport({journeys:{grand},name:"private"});
+  const start={route:stages[1].id,progress:stages[1].length*.25};
+  const percent=Math.floor(100*(stages[0].length+start.progress)/total);
+  assert.deepEqual(snapshot(start),{rides:0,distance:0,peaks:0,imperial:false,crossing:[1,n,percent]});
+  assert.deepEqual(snapshot({route:"private",progress:1e13}).crossing,[0,n,0]);
+  assert.deepEqual(snapshot({done:true}).crossing,[n,n,100]);
 });
 
 test("Local chase packets retain animated poses and respect the selected junction",()=>{
@@ -220,6 +237,92 @@ test("A waiting WebGL frame only needs a pose if the native mirror can accept it
   }finally{
     if(previous===undefined)delete globalThis.window;else globalThis.window=previous;
   }
+});
+
+test("Metal matches the external screen without backlogs, half-rate drops or hidden poses",async()=>{
+  const prior=globalThis.window,w=globalThis.window={};
+  try{
+    const me=spawn("lake"),tick=()=>new Promise(resolve=>setImmediate(resolve));
+    let writes=0,release;
+    installMetal(async()=>{writes++;return true;},()=>true);
+    const draw=t=>w.astraMetalFrame(me,[],"day",t,false);
+    for(const [primary,mirror,expected] of [[90,60,60],[120,120,120],[120,50,50],[144,240,120],[60,0,0],[120,true,60]]){
+      w.astraMetalEnable(mirror);
+      writes=0;
+      for(let i=0;i<primary;i++){
+        draw(i*1000/primary);
+        await tick();
+      }
+      assert.equal(writes,expected,`${primary} Hz to ${mirror}`);
+    }
+    installMetal(()=>new Promise(resolve=>{release=resolve;}),()=>true);
+    w.astraMetalEnable(120);
+    draw(0);
+    w.astraMetalEnable(0);
+    w.astraMetalEnable(60);
+    assert.equal(w.astraMetalFrame.ready(5000),false);
+    release(false);await tick();
+    assert.equal(w.astraMetalFrame.ready(5000),true,"a stale refusal must not disable the new screen");
+    draw(5000);
+    release(true);await tick();
+    assert.equal(w.astraMetalFrame.ready(5008),false,"no burst on resume");
+    assert.equal(w.astraMetalFrame.ready(5017),true);
+  }finally{
+    if(prior===undefined)delete globalThis.window;else globalThis.window=prior;
+  }
+});
+
+test("Metal sends one quantised terrain sweep at a time, keeps it fixed on turns and restarts after moving",async()=>{
+  const prior=globalThis.window,w=globalThis.window={};
+  try{
+    const packets=[];
+    installMetal(async(_,{packet})=>{packets.push(packet);return true;},()=>true);
+    w.astraMetalEnable(60);
+    const me={...spawn("lake"),label:"private",conditions:{mist:.35}};
+    const step=async(count=1)=>{
+      for(let i=0;i<count;i++){
+        w.astraMetalFrame(me,[],"gold",packets.length*17,false);
+        await new Promise(resolve=>setImmediate(resolve));
+      }
+    };
+    await step(31);
+    assert(packets.every(p=>p.ridge===undefined));
+    await step();
+    const panorama=packets.at(-1),peaks=panorama.ridge;
+    assert.equal(peaks.length,64);
+    assert(peaks.every(x=>Number.isInteger(x)&&x>=0&&x<=255));
+    assert(new Set(peaks).size>8);
+    assert.equal(panorama.air.length,10);
+    assert.equal(panorama.air[6],.35);
+    assert.equal(panorama.turn,0);
+    me.dir*=-1;
+    await step(33);
+    const reverse=packets.at(-1);
+    assert(Math.abs(Math.abs(reverse.turn)-Math.PI)<1e-5);
+    assert.equal(reverse.air[3],-panorama.air[3]);
+    assert.equal(reverse.air[5],-panorama.air[5]);
+    assert.equal(packets.filter(p=>p.ridge).length,1);
+    me.dir*=-1;
+    travel(me,45);
+    await step(32);
+    assert.notDeepEqual(packets.at(-1).ridge,peaks);
+    assert.equal(packets.filter(p=>p.ridge).length,2);
+    assert(!JSON.stringify(packets).includes("private"));
+  }finally{
+    if(prior===undefined)delete globalThis.window;else globalThis.window=prior;
+  }
+});
+
+test("Mac cleats follow configured crank length and only the signalling elbow lifts on a pull",()=>{
+  const st={...spawn("lake"),style:{parts:{crank:172.5,material:"private"}}};
+  const peer={...travel({...st},8),parts:{crank:165},gesture:"peel",gesturePhase:.23,gestureSide:-1};
+  const p=metalPacket(st,[peer],"day",0,false);
+  assert.deepEqual(p.flex,[172.5,0,165,-1]);
+  assert(!JSON.stringify(p).includes("private"));
+  assert.deepEqual(metalPacket(st,[peer],"day",0,true).flex,[172.5,0,165,0]);
+  peer.parts.crank=999;
+  peer.pose={stand:1};
+  assert.deepEqual(metalPacket(st,[peer],"day",0,false).flex,[172.5,0,172,0]);
 });
 
 test("Metal keeps six lane styles fixed to the road and leaves junctions and rough sections clear",()=>{

@@ -691,10 +691,10 @@ export function packScreen(st,mode,others=[],eventKind){
   const goal=eventKind&&st.raceGoal||((st.attempt?.valid||type==="relay"||venue)&&eventLength(eventKind,st.attempt?.length||0));
   if(goal>0){
     pack.left=Math.max(0,Math.ceil(goal-st.metres));
-    const gate=st.attempt?.gates?.find(g=>g.to>st.metres&&["KOM","Sprint"].includes(g.name));
+    const gate=st.attempt?.gates?.find(g=>g.to>st.metres&&/^(?:KOM|Sprint)(?: \d+)?$/.test(g.name));
     if(gate&&type!=="relay"&&!venue){
       const active=st.metres>=gate.from;
-      pack.gate={kind:gate.name,active,metres:Math.ceil((active?gate.to:gate.from)-st.metres)};
+      pack.gate={kind:gate.name.split(" ")[0],active,metres:Math.ceil((active?gate.to:gate.from)-st.metres)};
     }
   }
   return pack;
@@ -723,7 +723,7 @@ export function clubMarkers(frame){
   return markers;
 }
 
-export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eventKind,climbInfo,wheelGap,clubs}){
+export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eventKind,climbInfo,wheelGap,clubs,shifting}){
   const p=at(st),ahead=[],probe={...st};
   for(let i=0;i<=40;i++){
     const q=i?at(travel(probe,25)):p,dx=q.x-p.x,dz=q.z-p.z;
@@ -749,6 +749,10 @@ export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eve
       grip:st.conditions.ice>.1?"Ice":st.conditions.snow?"Snow":st.conditions.damp>.24?"Wet":"Dry"}:{}),
     ...(Number.isFinite(st.headwind)?{headwind:round(clamp(st.headwind,-70,70))}:{}),
     ...(Number.isInteger(st.virtualGear)&&st.virtualGear>=1&&st.virtualGear<=12?{gear:st.virtualGear}:{}),
+    ...(shifting&&!cue&&st.virtualGear?{shifting:true}:{}),
+    ...(st.edge===IMPORTED&&st.expedition?.stage?{expedition:{
+      stage:st.expedition.stage,skyline:st.expedition.id==="skyline",
+      left:Math.ceil(Math.max(0,roads[IMPORTED].length-st.expedition.progress))}}:{}),
     ...(cue?{cue}:{}),pwr:sim?watts:values.pwr,hr:values.hr,cad:values.cad,speed:round(st.speed),
     ...(st.draftWatts>0&&st.draftWatts<=32767?{draftWatts:st.draftWatts}:{}),
     ...(social&&wheelGap?{wheelGap:true}:{}),
@@ -777,14 +781,17 @@ export function shareScreen(api,current,read,receive,notify){
     if(closed||!current())return;
     let confirmTurn=false;
     try{
+      const start=performance.now();
       const next=await request(id?"update":"open",{data:read(),ack});
       if(next.id)id=next.id;
       if(closed||!current()){stop();return;}
       if(next.closed){notify("Companion session ended");return;}
-      if(next.command&&next.seq>ack&&receive(next.command)!==false){
+      // A stalled response must never change resistance minutes later.
+      const lateShift=next.command?.kind==="shift"&&performance.now()-start>1000;
+      if(!lateShift&&next.command&&next.seq>ack&&receive(next.command)!==false){
         ack=next.seq;
         // Publish the chosen road before the next normal telemetry tick.
-        confirmTurn=next.command.kind==="turn"||next.command.kind==="earth";
+        confirmTurn=["turn","earth","shift"].includes(next.command.kind);
       }
       if(failed||next.id)notify("Companion ready");
       failed=false;
@@ -1247,6 +1254,9 @@ export function openCompanion(owner,current,metric=true){
       h("label.ac-haptic",{},buzz,"Vibrate before turns"),
       h("label.ac-haptic",{},wheelBuzz,"Vibrate when a gap opens")]:null);
   const feedback=h("p.ac-feedback",{role:"status"}),actions=h("div.ac-actions.ac-control",{},key([icon("today",20),"Lap"],()=>command("lap")),key("Pause ride",()=>command("pause")));
+  const easier=key("− Easier",()=>command("shift",-1)),harder=key("Harder +",()=>command("shift",1));
+  const gearLabel=h("b");
+  const gears=h("div.ac-actions.ac-gears",{hidden:true,role:"group","aria-label":"Virtual gears"},easier,gearLabel,harder);
   const symbols={wave:"wave",wait:"fall",nice:"sparkle",regroup:"team",left:"back",right:"chev",hazard:"info",slow:"level"};
   const wave=h("div.ac-actions.ac-wave",{role:"group","aria-label":"Send to group"},Object.entries(reactions).map(([kind,label])=>key([icon(symbols[kind],18),label],()=>command(kind))));
   const workout=intervalPanel(),draft=draftReadout();
@@ -1258,7 +1268,7 @@ export function openCompanion(owner,current,metric=true){
   const preview=h("div.ac-profile",{},climb,chart),guidance=h("div.ac-guidance",{},road,instruction);
   const panel=h("section",{hidden:true},
     h("div.ac-directions",{},guidance,h("div.ac-map",{},map,draft.el,mapToggle),turns),
-    h("div.ac-data",{},workout.el,tiles,preview,slopes.el,group.el,peloton.el,settingsPanel,wave,actions,feedback));
+    h("div.ac-data",{},workout.el,gears,tiles,preview,slopes.el,group.el,peloton.el,settingsPanel,wave,actions,feedback));
   const waiting=companionStandby(status);
   const day=getComputedStyle(document.documentElement).colorScheme==="light";
   const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("div.ac-sky",{},alpineBackdrop(day)),
@@ -1329,8 +1339,17 @@ export function openCompanion(owner,current,metric=true){
     const venue=venueOf(st.pack?.mode);
     const remaining=st.earth?.distance??st.remaining;
     guidance.classList.toggle("ac-near",remaining<=150&&!venue);
-    road.textContent=st.earth?"Astra Earth":imported?(venue?.name||"Follow the route"):roads[st.edge].name;
-    if(st.earth){
+    road.textContent=st.earth?st.earth.id>=20?"Astra":"Astra Earth":imported?(venue?.name||"Follow the route"):roads[st.edge].name;
+    gears.hidden=!st.shifting||!st.gear||page==="Customise"||page==="Clubs";
+    if(!gears.hidden){
+      gearLabel.textContent="Gear "+st.gear;
+      easier.disabled=st.gear<=1||!!pending||!!waitingFor;
+      harder.disabled=st.gear>=12||!!pending||!!waitingFor;
+    }
+    if(st.expedition){
+      road.textContent=(st.expedition.skyline?"High passes":"Grand Crossing")+" · "+st.expedition.stage+"/16";
+      instruction.textContent=st.expedition.left?distance(st.expedition.left)+" left in stage":"Stage complete";
+    }else if(st.earth){
       const angle=st.earth.angles&&turnAngles(st.earth.angles)[st.earth.pick];
       navigate(angle,remaining,exitName(st.earth,st.earth.pick));
     }
@@ -1386,10 +1405,13 @@ export function openCompanion(owner,current,metric=true){
   async function command(kind,pick){
     if(!data||stopped||!current()||Date.now()-last>5000)return;
     if(pending&&kind!=="pause")return;
+    if(kind==="shift"&&(!data.shifting||waitingFor||Date.now()-last>=2200))return;
+    const fields=kind==="shift"?{gear:data.gear,delta:pick}:{pick};
     const session=id,token=Symbol(),{edge,dir}=data,junction=data.earth?.id;
     pending=token;waitingFor=null;clearAt=0;feedback.textContent="Sending…";
     try{
-      const {seq}=await api("companion",{id,action:"command",kind,edge,dir,pick,junction});
+      if(kind==="shift")easier.disabled=harder.disabled=true;
+      const {seq}=await api("companion",{id,action:"command",kind,edge,dir,...fields,junction});
       if(!stopped&&current()&&id===session&&token===pending){
         waitingFor={seq,kind,edge,dir,pick,junction};feedback.textContent="Sent to Astra";
       }

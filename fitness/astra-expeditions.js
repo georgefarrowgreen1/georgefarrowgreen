@@ -2,7 +2,7 @@
 // public course ID is shared. All distances are road metres, times in seconds.
 import {at,advance,clamp,mix,travel,bikes,riderPhysics,airflow,roadGap,lineClear,roads,plan,spawn,IMPORTED,
   fork,left,publicRoads,roadViewGap} from "./alpine-course.js";
-import {regular,reactionsOnRoad,scheduledGesture} from "./astra-regulars.js";
+import {regular,departure,rosterShift,reactionsOnRoad,scheduledGesture} from "./astra-regulars.js";
 import {createPeloton,createRegulars} from "./astra-peloton.js";
 
 export const summits=[
@@ -260,18 +260,20 @@ export function field(st,watts,count=15,book){
 // Look through the next junction only when both cyclists chose the same
 // exit. Use actual wheel gaps rather than race distance, which ignores the
 // starting grid and can put a rider on the wrong side of a hairpin.
-function wheels(r,snapshot,peers,near,pool){
+function wheels(r,snapshot,peers,near,pool,teamTrial){
   peers.length=near.length=0;
   for(const o of snapshot){
     if(o.id===r.id)continue;
-    peers.push(o);
+    // Other teams remain physical obstacles but provide no shelter.
+    const rival=teamTrial&&r.team!==(o.team??0);
+    if(!rival)peers.push(o);
     const gap=roadGap(r,o);
     if(gap==null||Math.abs(gap)>16)continue;
     // Reuse a row for each neighbour across the entire field.
     const w=pool[near.length]??={};
     w.gap=gap;w.lane=o.lane??1.41;w.closing=r.speed-o.speed;
     w.targetLane=o.targetLane;w.slot=o.slot??-1;
-    w.brake=o.brake||(o.autoBraking?.5:0);w.peeling=o.relief>5;
+    w.brake=o.brake||(o.autoBraking?.5:0);w.peeling=o.relief>5;w.rival=rival;
     near.push(w);
   }
   near.sort((a,b)=>a.gap-b.gap);
@@ -282,7 +284,7 @@ function wheels(r,snapshot,peers,near,pool){
 function shelteredWheel(near,lane,slope,following,train){
   let wheel,best=Infinity;
   for(const w of near){
-    if(w.peeling||w.gap<1.95||w.gap>12)continue;
+    if(w.rival||w.peeling||w.gap<1.95||w.gap>12)continue;
     if(w.slot===train)return w;
     const wake=w.lane-slope*w.gap;
     // Stay on a good wheel through small gusts rather than hunting from
@@ -435,7 +437,7 @@ function raceTactics(order,player,time,length,gates){
   }
   rows.sort((a,b)=>a.back-b.back);
   const leader=rows[0].r;
-  const sprint=gates?.find(g=>g.name==="Sprint"&&g.to>leader.metres);
+  const sprint=gates?.find(g=>g.name.startsWith("Sprint")&&g.to>leader.metres);
   const line=sprint?.to??(length||Infinity);
   const climb=climbAhead(leader,length);
   // A few riders can get clear together. Require a convincing split to
@@ -486,7 +488,7 @@ function raceTactics(order,player,time,length,gates){
 // The wheel and wake solvers need the starting pose. Avoid copying race
 // history, split clocks, cosmetics and tactical timers at recorder speed.
 function wheelPose(r){
-  return {id:r.id,slot:r.slot,name:r.name,edge:r.edge,s:r.s,dir:r.dir,pick:r.pick,
+  return {id:r.id,slot:r.slot,team:r.team,name:r.name,edge:r.edge,s:r.s,dir:r.dir,pick:r.pick,
     speed:r.speed,metres:r.metres,lane:r.lane,targetLane:r.lane,relief:r.relief,
     brake:r.brake,autoBraking:r.autoBraking,body:r.body,stand:r.stand,tuck:r.tuck};
 }
@@ -495,11 +497,13 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
   // Keep the finish and split clocks at tick end, but make all tactical
   // decisions and draft calculations from the same starting positions.
   if(!(dt>0&&dt<=5))return;
-  const order=bunch.slice().sort((a,b)=>a.slot-b.slot);
-  const racing=!me.tt&&order.length>=3;
+  const teamTrial=!me.tt&&me.virtualFormat==="team";
+  const order=(teamTrial?bunch.filter(r=>!r.finish):bunch.slice()).sort((a,b)=>a.slot-b.slot);
+  if(!order.length)return;
+  const racing=!me.tt&&!teamTrial&&order.length>=3;
   if(racing)raceTactics(order,riderAtStart,me.seconds,length,me.attempt?.gates);
   const snapshot=order.map(wheelPose);
-  if(riderAtStart.edge>=0)snapshot.push(riderAtStart);
+  if(riderAtStart.edge>=0&&!(teamTrial&&riderAtStart.attempt?.finish))snapshot.push(riderAtStart);
   const peers=[],near=[],pool=[];
   const caution=.05*clamp(Math.max(conditions?.wet||0,conditions?.damp||0))+.1*clamp(conditions?.ice||0);
   const t=me.seconds, lead=Math.max(...snapshot.map(r=>r.metres));
@@ -509,7 +513,7 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
     const p=at(r),remaining=length?length-r.metres:Infinity;
     const i=r.slot??Number(r.id.slice(2));
     const {side,head}=airflow(r,p,conditions);
-    if(!me.tt)wheels(r,snapshot,peers,near,pool);
+    if(!me.tt)wheels(r,snapshot,peers,near,pool,teamTrial);
     const slope=clamp(side/Math.max(3,r.speed+head),-.6,.6)*clamp((r.speed-1)/4);
     // Turn the line gradually through gusts and changing road bearings.
     const lean=r.wakeSlope=mix(r.wakeSlope??slope,slope,-Math.expm1(-dt/1.6));
@@ -528,7 +532,7 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
     const surge=tactic==="Attack"||tactic==="Counterattack";
     const train=tactic==="On wheel"||tactic==="Lead-out";
     const group=near.length&&!partner&&!surge&&!train&&tactic!=="Saving legs"&&remaining>450&&p.grade<.045&&p.grade>-.04;
-    const pulling=group&&!wheel&&near[0].gap<0&&!(r.relief>0);
+    const pulling=group&&!wheel&&near[0].gap<0&&!(r.relief>0)&&(!teamTrial||near.some(w=>!w.rival&&w.gap<0));
     r.pull=pulling?(r.pull||0)+dt:0;
     r.relief=Math.max(0,(r.relief||0)-dt);
     if(pulling&&r.pull>=[12,9,19,25,14][r.role]*(1-.45*tired)){
@@ -541,9 +545,10 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
       }
     }
     const rotating=group&&r.relief>5;
-    const gate=me.attempt?.gates?.find(g=>g.name==="Sprint"&&r.metres<g.to&&g.from-r.metres<40);
+    const gate=me.attempt?.gates?.find(g=>g.name.startsWith("Sprint")&&r.metres<g.to&&g.from-r.metres<40);
     const sprint=!!gate&&r.role===1&&(!train||gate.to-r.metres<190)||
       remaining>0&&remaining<(r.role===1&&!train?390:190);
+    const summit=me.virtualFormat==="mountain"&&me.attempt?.gates?.find(g=>r.metres<g.to&&g.to-r.metres<320);
     const attack=surge||reserve>.17&&r.role===0&&p.grade>.057;
     const waiting=lead-r.metres>20&&r.role===3;
     const chase=clamp((lead-r.metres-12)/95,-.04,.13);
@@ -562,6 +567,23 @@ export function raceStep(bunch,me,dt,conditions,length=0,riderAtStart=me){
       else if(tactic==="Saving legs")intensity=Math.min(.82,intensity);
     }
     if(racing&&sprint){r.tactic="Sprint";r.sprintLine=gate?.to??length;}
+    if(summit&&reserve>.12&&!rotating){
+      const close=summit.to-r.metres<100;
+      r.tactic="Summit attack";
+      intensity=Math.max(intensity,(r.role===0?1.58:1.2)+(close?.63:0));
+    }
+    if(teamTrial){
+      // Keep the third rider in touch. A gap to the last teammate counts
+      // even after they have fallen out of draft range. Closing that gap
+      // uses the rider's own reserve and never changes the player's power.
+      let front=r.metres,back=r.metres;
+      for(const o of peers){front=Math.max(front,o.metres);back=Math.min(back,o.metres);}
+      const wait=clamp((r.metres-back-7)/12);
+      const bridge=clamp((front-r.metres-6)/14);
+      r.tactic=wait>.1?"Regroup":bridge>.1?"Bridge":rotating?"Peel off":wheel?"On wheel":"Pull";
+      intensity=rotating?.55:(wheel?.91:1.05)+.19*bridge-.68*wait;
+      if(remaining<145&&wait===0)intensity+=.58;
+    }
     if(me.tt)intensity=sprint?1.45:clamp(.96+p.grade*.85,.78,1.09);
     intensity*=1-tired*(sprint?.34:.1);
     const comingThrough=surge||(tactic==="Chase"||tactic==="Lead-out")&&r.trainWheel==null;
@@ -643,12 +665,31 @@ export function category(rating=1000){
 export function raceGates(st){
   const route=plan(st.name),length=route.length;
   const gates=[];
+  if(st.virtualFormat==="team")return gates;
+  if(st.virtualFormat==="points"){
+    // Three intermediate sprints at equal distance, then double points
+    // on the finish line. Use the same interpolated split clock as races.
+    for(let i=1;i<=3;i++){
+      const to=length*i/4;
+      gates.push({name:"Sprint "+i,from:to-Math.min(300,length/8),to});
+    }
+    return gates;
+  }
   let x=0,best;
   for(const r of route.list){
-    if(r.gain>=100&&r.climb>500&&(!best||r.gain>best.gain))
-      best={gain:r.gain,end:x+r.climb,length:Math.min(2000,r.climb)};
+    if(r.gain>=100&&r.climb>500){
+      if(!best||r.gain>best.gain)best={gain:r.gain,end:x+r.climb,length:Math.min(2000,r.climb)};
+      if(st.virtualFormat==="mountain"){
+        const parts=clamp(Math.ceil(r.climb/7500),1,3);
+        for(let i=1;i<=parts;i++){
+          const to=x+i*r.climb/parts;
+          gates.push({name:"KOM "+(gates.length+1),from:to-Math.min(r.climb/parts,2000),to});
+        }
+      }
+    }
     x+=r.length;
   }
+  if(st.virtualFormat==="mountain")return gates;
   if(best)gates.push({name:"KOM",from:best.end-best.length,to:best.end});
   if(!best||best.end<length-2200)gates.push({name:"Sprint",from:length-1500,to:length-1200});
   return gates;
@@ -673,10 +714,41 @@ export function sector(r){
 }
 
 export function raceResult(st,field){
-  const row=(r,id,name,seconds)=>({id,name,team:Math.floor(id/3),seconds,
-    sprint:r.splits?.Sprint?.seconds,kom:r.splits?.KOM?.seconds});
+  const row=(r,id,name,seconds)=>{
+    const result={id,name,team:Math.floor(id/3),seconds,
+      sprint:r.splits?.Sprint?.seconds,kom:r.splits?.KOM?.seconds};
+    if(st.virtualFormat==="points"||st.virtualFormat==="mountain"){
+      result.lines=st.attempt.gates.map(g=>{
+        const mark=r.splits?.[g.name];
+        return mark?.seconds>0?mark.start+mark.seconds:null;
+      });
+    }
+    return result;
+  };
   return [row(st,0,"You",st.attempt.finish),...field.map((r,i)=>row(r,(r.slot??i)+1,r.label.split(" · ")[0],r.finish))]
     .sort((a,b)=>(a.seconds??Infinity)-(b.seconds??Infinity)||a.id-b.id);
+}
+
+// Classify over the line, not by the quickest flying segment. Missing
+// splits never earn points and the final road order breaks a points tie.
+export function virtualStandings(format,rows){
+  const time=r=>r.seconds||Infinity;
+  const road=(a,b)=>time(a)-time(b)||a.id-b.id;
+  if(format==="team"){
+    return teams.map((name,id)=>{
+      const riders=rows.filter(r=>r.team===id).sort(road);
+      return {name,id,seconds:riders[2]?.seconds,finished:riders.filter(r=>r.seconds).length};
+    }).sort(road);
+  }
+  if(format!=="points"&&format!=="mountain")return rows;
+  const table=rows.map(r=>({...r,points:0}));
+  function award(crossing,multiplier){
+    const order=table.filter(r=>crossing(r)>0).sort((a,b)=>crossing(a)-crossing(b)||a.id-b.id);
+    order.slice(0,4).forEach((r,i)=>r.points+=multiplier*[5,3,2,1][i]);
+  }
+  for(let i=0;i<(table[0]?.lines?.length||0);i++)award(r=>r.lines[i],1);
+  if(format==="points")award(r=>r.seconds,2);
+  return table.sort((a,b)=>b.points-a.points||road(a,b));
 }
 
 export function standings(results=[]){
@@ -702,11 +774,16 @@ export function standings(results=[]){
 export function recordRace(book,st){
   const a=st.attempt,rows=a?.results;
   if(!a?.finish||!a.valid||a.assisted||!rows?.length||rows.some(r=>!(r.seconds>0)))return;
-  const i=rows.findIndex(r=>r.id===0);
-  if(i<0)return;
+  const ranked=virtualStandings(st.virtualFormat,rows);
+  const i=ranked.findIndex(r=>r.id===0);
+  if(i<0||ranked.length<2||ranked.some(r=>!r.seconds))return;
+  if(ranked!==rows){
+    const recent=book.virtualResults??={};
+    recent[st.virtualFormat]={position:i+1,seconds:ranked[i].seconds,points:ranked[i].points};
+  }
   const rating=book.rating||1000;
   const expected=1/(1+10**((((st.strength||185)-185)*3+1000-rating)/400));
-  const delta=Math.round(50*(1-i/(rows.length-1)-expected));
+  const delta=Math.round(50*(1-i/(ranked.length-1)-expected));
   book.rating=clamp(rating+delta,500,2500);
   book.races=(book.races||0)+1;
   // Only a classified local finish updates the returning field. Bound
@@ -723,7 +800,8 @@ export function recordRace(book,st){
   book.honours??=[];
   const award=title=>{if(!book.honours.includes(title))book.honours.push(title);};
   if(!i)award("Race winner");
-  if(i===0&&rows[1].seconds-a.finish<.1)award("Photo finish");
+  if(!i&&ranked!==rows)award({team:"Team trial winner",points:"Points winner",mountain:"Mountain winner"}[st.virtualFormat]);
+  if(rows[0].id===0&&rows[1].seconds-a.finish<.1)award("Photo finish");
   for(const [key,name] of [["sprint","Sprint winner"],["kom","King of the mountain"]]){
     if(rows.filter(r=>r[key]>0).sort((a,b)=>a[key]-b[key])[0]?.id===0)award(name);
   }
@@ -752,11 +830,12 @@ const roadProfiles=[
   ["Sprinter",246,83,185,1,87],["Rouleur",295,79,181,1,95]
 ];
 
-function regularRider(index){
-  const profile=regular(index);
+function regularRider(slot,seconds){
+  const profile=seconds==null?regular(slot):departure(slot,seconds);
+  const index=profile.regularId;
   const [kind,base,kg,height,frame,rpm]=roadProfiles[profile.preference];
   const weight=kg+index%5-2;
-  const cruise=Math.round(base*weight/kg*(1+.015*Math.sin(index*11)));
+  const cruise=Math.round(base*weight/kg*(1+.015*Math.sin(index*11))*(1+(profile.form||0)));
   const body=riderPhysics(weight,height,frame===1?"drops":"hoods",bikes[frame].mass,
     {frame,wheel:profile.outfit[5],ftp:Math.round(cruise*1.27)});
   return {...profile,kind,cruise,rpm,body,ambient:true,id:"regular:"+index};
@@ -807,7 +886,7 @@ function rideAlong(r,me,gap,p,dt){
   return clamp(force*Math.max(.7,r.speed)/.972,0,r.cruise*1.6);
 }
 
-export function roadRiders(me,density,seed=Math.random()*4294967296){
+export function roadRiders(me,density,seed=Math.random()*4294967296,epoch=Date.now()/1000,history){
   if(!Object.hasOwn(roadDensities,density)||density==="off"||me.tt||me.closedRoad||me.stage!=null)return null;
   const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
   const pick=n=>Math.floor(random()*n);
@@ -833,7 +912,7 @@ export function roadRiders(me,density,seed=Math.random()*4294967296){
     let home=imported?(visiting+i)%publicRoads.length:publicRoads.findIndex(road=>road.id===point.edge);
     let identity,best=Infinity;
     for(let n=0;n<publicRoads.length;n++){
-      const candidate=home+publicRoads.length*((home-preference)&7);
+      const candidate=rosterShift(home+publicRoads.length*((home-preference)&7),epoch+time);
       // There are 31 home roads and eight abilities, with consecutive
       // districts rotating through those abilities on each roster pass.
       const available=retired.get(candidate)??0;
@@ -844,8 +923,9 @@ export function roadRiders(me,density,seed=Math.random()*4294967296){
       home=(home+1)%publicRoads.length;
     }
     if(identity==null)return;
-    const r={...regularRider(identity),...point,dir:opposite?-point.dir:point.dir,remote,id:"road"+i,
+    const r={...regularRider(identity&255,epoch+time),...point,dir:opposite?-point.dir:point.dir,remote,id:"road"+i,
       lane:opposite?2.3+.3*random():1.3+.65*random(),speed:0,ascent:0,metres:0};
+    r.familiar=(history?.read(r).together||0)>0;
     const {kind,cruise,rpm}=r;
     // Keep some traffic on the main road. Other riders choose their own
     // branches, especially climbers heading for the hills. Preserve any
@@ -967,10 +1047,14 @@ export function roadRiders(me,density,seed=Math.random()*4294967296){
 // Keep simulated traffic separate from the live roster. Friends sample the
 // same timetable against server time. Joining changes local shelter and
 // highlighting only, never what another device sees the club do.
-export function livingRoads(me,density,{now,history,seed}={}){
+export function livingRoads(me,density,{now,history,seed,epoch}={}){
   if(!Object.hasOwn(roadDensities,density)||density==="off"||me.tt||me.closedRoad||me.stage!=null)return null;
-  const shared=!!now,solo=shared?null:roadRiders(me,density,seed);
+  const shared=!!now,solo=shared?null:roadRiders(me,density,seed,epoch,history);
   let peloton,singles=solo,time,near=[],visible=[],target=null,partner=null,pack=[];
+  // This is a local instruction to take a turn, never a source of speed,
+  // power or trainer resistance. Only time physically ahead of the line
+  // counts. A pull is complete after a wheel has actually passed us.
+  let rotation=null;
   const distance=r=>Math.abs(roadGap(me,r)??Infinity);
   const closest=(a,b)=>distance(a)-distance(b);
   const key=r=>r.club||r.id;
@@ -1007,7 +1091,7 @@ export function livingRoads(me,density,{now,history,seed}={}){
     solo?.leave();
     for(const r of pack)r.joined=false;
     if(target)for(const r of peloton?.leaders||[])if(key(r)===target)r.joined=false;
-    target=partner=null;pack=[];
+    target=partner=rotation=null;pack=[];
   }
   function follow(){
     if(!target)return;
@@ -1029,8 +1113,58 @@ export function livingRoads(me,density,{now,history,seed}={}){
     }else{
       target=id;follow();
     }
+    if(partner.club)rotation={state:"wheel",seconds:0,pulls:0,elapsed:0,side:1};
     history?.meet(partner);
     return true;
+  }
+  function frontGap(){
+    let gap=-Infinity;
+    for(const r of pack)gap=Math.max(gap,roadGap(me,r)??-Infinity);
+    return gap;
+  }
+  function turn(action,side=1){
+    if(!rotation||!partner?.club)return false;
+    const gap=frontGap(),a=rotation;
+    if(action==="pull"&&a.state==="wheel"&&gap>=-14&&gap<=55){
+      a.state="advance";a.seconds=0;
+    }else if(action==="peel"&&a.state==="lead"&&gap<=-1&&gap>=-14){
+      a.state="peel";a.side=side<0?-1:1;
+    }else if(action==="wheel"&&a.state!=="lead"){
+      a.state="wheel";
+    }else return false;
+    a.elapsed=0;
+    a.pace=action==="pull"?.965:action==="peel"?1.07:1;
+    return true;
+  }
+  function turns(dt){
+    if(!rotation)return 1;
+    const gap=frontGap(),a=rotation;
+    a.elapsed+=dt;
+    if(!Number.isFinite(gap)||gap< -14||gap>55){
+      a.state="wheel";return 1;
+    }
+    if(a.state==="peel"){
+      if(gap>=2){
+        a.pulls++;a.state="drop";a.elapsed=0;
+      }else if(a.elapsed>20)a.state="wheel";
+      else return 1.07;
+    }
+    if(a.state==="drop"&&a.elapsed>15)a.state="wheel";
+    if(a.state==="advance"&&gap<=-1){
+      a.state="lead";a.elapsed=0;
+    }
+    if(a.state==="advance"){
+      if(a.elapsed>60)a.state="wheel";
+      else return .965;
+    }
+    if(a.state==="lead"){
+      if(gap>1){a.state="advance";a.elapsed=0;}
+      else if(gap<=-1&&me.speed>2){
+        a.seconds+=dt;
+        return 1+clamp((-gap-3)*.026,-.055,.08);
+      }
+    }
+    return 1;
   }
   function update(){
     near=(singles?.nearby||[]).concat(peloton?.nearby||[]);
@@ -1076,12 +1210,16 @@ export function livingRoads(me,density,{now,history,seed}={}){
     }else{
       time+=dt;solo.step(dt,prior);
     }
-    peloton?.step(time);
+    peloton?.step(time,rotation?target:null,rotation?.pace);
     update();
+    // Compare both wheels at tick end. At a 1 Hz recorder cadence a
+    // stale front wheel could otherwise look a full bike length behind.
+    if(rotation)rotation.pace=turns(dt);
   }
   const initial=shared?now():0;
   if(Number.isFinite(initial))start(initial);
-  return {density,shared,step,join,leave,candidates,groups,approach,exit,
+  return {density,shared,step,join,leave,candidates,groups,approach,exit,turn,
+    get rotation(){return rotation;},
     get partner(){return partner;},get shelter(){return pack;},
     get nearby(){return near;},get visible(){return visible;},get leaders(){return peloton?.leaders||[];},
     get all(){return (singles?.all||[]).concat(peloton?.all||[]);}};

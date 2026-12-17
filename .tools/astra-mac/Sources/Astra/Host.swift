@@ -70,6 +70,11 @@ enum SensorRole: String, CaseIterable {
 
 @MainActor
 final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate {
+  // The same owner-scoped file now holds up to eight projected routes.
+  // Cap bytes before loading a library into the WebKit bridge as well.
+  static func fitsEarthLibrary(_ bytes: Int) -> Bool {
+    (0...(40 * 1024 * 1024)).contains(bytes)
+  }
   @Published private(set) var rider: String?
   @Published private(set) var riding = false
   @Published private(set) var available = false
@@ -622,12 +627,17 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
           return reply(nil, "Check the Astra data folder.")
         }
         if action == "get" {
-          return reply(
-            FileManager.default.fileExists(atPath: file.path)
-              ? try String(contentsOf: file, encoding: .utf8) : "null", nil)
+          guard FileManager.default.fileExists(atPath: file.path) else { return reply("null",nil) }
+          if key == "earth" {
+            let attributes = try file.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey])
+            guard attributes.isRegularFile == true, let bytes = attributes.fileSize,
+                  Self.fitsEarthLibrary(bytes) else { return reply(nil,"Invalid ride data.") }
+          }
+          return reply(try String(contentsOf:file,encoding:.utf8),nil)
         }
         if action == "put" {
-          guard let value = q["value"] as? String, key != "earth" || value.utf8.count <= 6 * 1024 * 1024 else { return reply(nil, "Invalid ride data.") }
+          guard let value = q["value"] as? String, key != "earth" || Self.fitsEarthLibrary(value.utf8.count)
+          else { return reply(nil, "Invalid ride data.") }
           try value.write(to: file, atomically: true, encoding: .utf8)
         }
         if action == "del", FileManager.default.fileExists(atPath: file.path) {

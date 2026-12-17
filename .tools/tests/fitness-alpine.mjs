@@ -486,9 +486,10 @@ async function studio(){
   console.log("PASS Astra studio, standby, sensor-free review, discard recovery and responsive controls");
 }
 async function roadRiders(){
-  for(const [width,density] of [[1280,"busy"],[390,"quiet"]]){
+  for(const [width,density] of [[1280,"busy"],[960,"regular"],[390,"quiet"]]){
     const {p,dialog,click,choose,shot}=await open(alex,width>=1200,width,"dark",true);
     if(width===1280&&!gpu)await p.setViewportSize({width,height:900});
+    if(width===960)await p.setViewportSize({width,height:640});
     const live=[];
     p.on("request",req=>{if(/\/api\/fitness\/ride-(world|stream)/.test(req.url()))live.push(req.url());});
     p.on("websocket",socket=>{if(socket.url().includes("/api/fitness/ride-stream"))live.push(socket.url());});
@@ -515,6 +516,11 @@ async function roadRiders(){
     if(await list.isVisible()){
       const box=await list.boundingBox(),drawer=await panel.boundingBox();
       assert(box.y+box.height<=drawer.y+1,"Roster clears the Riders drawer at "+width);
+    }
+    if(width===960){
+      const hint=await dialog.locator(".al-tip").boundingBox();
+      const drawer=await panel.boundingBox();
+      assert(hint&&hint.x+hint.width<=drawer.x,"The group hint must clear the open drawer");
     }
     await shot("road-together-"+width);
     await click("Leave rider");
@@ -622,7 +628,76 @@ async function sharedClubs(){
   console.log("PASS two Friends riders and one Companion, matching departures and isolated presence");
 }
 try{
-  if(process.env.ASTRA_ROAMING_LIVE){
+  if(process.env.ASTRA_CROSSING){
+    for(const width of gpu?[1152]:[375,1360]){
+      const {p,dialog,click,choose,state,shot}=await open(alex,false,width,width===375?"light":"dark",true);
+      p.setDefaultTimeout(gpu?60000:25000);
+      await shot("start-"+width);
+      await click("Career");
+      await dialog.locator(".aj-days").waitFor();
+      await shot("log-"+width);
+      await click("Explore");
+      await dialog.getByLabel("Continental route").waitFor();
+      await dialog.locator(".ac-picker").scrollIntoViewIfNeeded();
+      await shot("explore-"+width);
+      await click("Expedition");
+      await click("Load stage 1");
+      await dialog.getByText(/Grand Crossing · Stage 1/).waitFor();
+      await shot("stage-"+width);
+      if(gpu){
+        await click("Display");
+        await choose("Graphics","performance");
+        await click("Ride");
+        await click("Preview ride in 3D");
+        const preview=p.locator("dialog.aj-scout");
+        await preview.locator("[role=status]").waitFor({state:"hidden"});
+        await p.waitForTimeout(1800);
+        await shot("scout-"+width);
+        await preview.getByLabel("Preview distance").fill("16500");
+        await p.waitForTimeout(1600);
+        await shot("scout-seek-"+width);
+        await preview.getByRole("button",{name:"Done"}).click();
+        await preview.waitFor({state:"detached"});
+        console.log("PASS 3D scout, seeking and closure");
+      }
+      await click("Display");
+      await choose("Centre left metric","work");
+      await choose("Centre right metric","average");
+      await click("Start ride");
+      await dialog.locator(".al-load").waitFor({state:"hidden"});
+      await p.waitForTimeout(3200);
+      if(!await dialog.locator(".al-totals").count())console.log((await dialog.innerText()).slice(-260));
+      assert.match(await dialog.locator(".al-totals").innerText(),/kJ/);
+      await shot("crossing-ride-"+width);
+      await click("Pause");
+      if(width===375){
+        await click("Keep for later");
+        await dialog.waitFor({state:"hidden"});
+        await p.locator(".rr-launch").click();
+        await dialog.getByText(/Recovered on this device/).waitFor();
+        await click("Resume");
+        await dialog.locator(".al-load").waitFor({state:"hidden"});
+        await dialog.locator(".al-heading").filter({hasText:"Costa Aurelia"}).waitFor();
+        await click("Pause");
+      }
+      await click("Finish");
+      await dialog.getByText(/Save to resume/).waitFor();
+      await shot("crossing-finish-"+width);
+      await click("Save ride");
+      await dialog.waitFor({state:"hidden"});
+      assert.equal(state.uploads[0].sum.astraMap,true);
+      await p.locator("#sheet[open]").waitFor();
+      await p.keyboard.press("Escape");
+      await p.locator("#sheet[open]").waitFor({state:"hidden"});
+      await p.getByRole("button",{name:"Open Astra",exact:true}).click();
+      await click("Expedition");
+      await click("Resume stage 1");
+      await dialog.getByText(/Grand Crossing · Stage 1/).waitFor();
+      assert.deepEqual(errors,[]);
+      await p.context().close();
+      console.log("PASS continent, custom instruments, saved map & resume at width "+width);
+    }
+  }else if(process.env.ASTRA_ROAMING_LIVE){
     await sharedClubs();
   }else if(process.env.ASTRA_ROAMING){
     await roamingClubs();

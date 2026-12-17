@@ -1,3 +1,4 @@
+import { beginAttempt, raceGates, raceResult, virtualStandings } from "./astra-expeditions.js";
 import { h, icon } from "./ui.js";
 import { roadGap, clamp, lineClear } from "./alpine-course.js";
 import { distanceOf, duration } from "./astra-deck.js";
@@ -186,12 +187,13 @@ export function raceHUD(st,event,fallback){
 // Tactical buttons only choose a line. The rider still supplies every watt.
 // Avoid the nearest overlapping wheel when moving across the road.
 export function pickLine(st,peers,action){
-  const near=peers.filter(p=>!p.ghost).map(p=>({lane:p.lane??0,gap:roadGap(st,p),closing:st.speed-p.speed}))
+  const near=peers.filter(p=>!p.ghost).map(p=>({lane:p.lane??0,gap:roadGap(st,p),closing:st.speed-p.speed,
+    eligible:st.virtualFormat!=="team"||p.team===0&&!p.finish}))
     .filter(p=>p.gap!=null&&Number.isFinite(p.gap));
   const lane=st.lane??0;
   const wind=st.crosswind||0;
   const shelter=gap=>clamp(-wind*gap/Math.max(3,st.speed+(st.headwind||0)),-1.45,1.45);
-  const wheels=near.filter(p=>p.gap>=1.9&&p.gap<14).sort((a,b)=>a.gap-b.gap);
+  const wheels=near.filter(p=>p.eligible&&p.gap>=1.9&&p.gap<14).sort((a,b)=>a.gap-b.gap);
   const free=x=>lineClear(lane,x,near);
   if(action==="wheel")return wheels.map(w=>clamp(w.lane+shelter(w.gap),-3,3)).find(free)??null;
   const side=Math.abs(wind)>.2?Math.sign(wind):lane>0?-1:1;
@@ -335,4 +337,114 @@ export function championshipView(api,entry){
   }
   load();
   return h("div.ax-meet",{},status,target,button("Refresh standings",load));
+}
+
+// Only the joined club can offer a wheel. Live friends and other cyclists
+// still reserve their lines. Keep the rider on the correct side of the road.
+export function clubLine(st,pack,traffic,action){
+  const lane=st.lane??1.41;
+  const near=[];
+  for(const r of traffic){
+    if(r.ghost)continue;
+    const gap=roadGap(st,r);
+    if(gap==null)continue;
+    near.push({lane:r.lane??1.41,targetLane:r.targetLane,closing:st.speed-r.speed,gap,r});
+  }
+  const free=x=>lineClear(lane,x,near);
+  if(action==="wheel"){
+    const slope=(st.crosswind||0)/Math.max(3,st.speed+(st.headwind||0));
+    return near.filter(w=>pack.includes(w.r)&&w.gap>=2&&w.gap<14).sort((a,b)=>a.gap-b.gap)
+      .map(w=>clamp(w.lane-slope*w.gap,.52,3.08)).find(free)??null;
+  }
+  const lines=action==="peel"&&lane<1.8?[3.08,2.58,.52]:[.52,3.08,1.02];
+  return lines.find(x=>(action!=="peel"||Math.abs(lane-x)>.85)&&free(x))??null;
+}
+
+export function clubTurns(st,traffic,notice,nearby,release){
+  const text=h("small");
+  function ride(action){
+    const line=clubLine(st,traffic.shelter,nearby(),action);
+    if(line==null)return notice(action==="wheel"?"No clear club wheel nearby":"Hold your line · opening needed");
+    if(!traffic.turn(action,Math.sign(line-(st.lane??1.41))))return notice("Move closer to the front of the group");
+    release();
+    st.targetLane=line;
+    notice(action==="peel"?"Ease off and let the next rider through":action==="pull"?"Move past the front wheel to start your pull":"Hold this wheel at your own pace");
+    update();
+  }
+  const pull=button("Take a pull",()=>ride(traffic.rotation?.state==="lead"?"peel":"pull"));
+  const wheel=button("Take wheel",()=>ride("wheel"));
+  const el=h("div.ar-views",{role:"group","aria-label":"Club rotation"},pull,wheel);
+  function update(){
+    const a=traffic.rotation;
+    text.hidden=el.hidden=!a;
+    if(!a)return;
+    const leading=a.state==="lead";
+    pull.textContent=leading?"Peel off":a.state==="advance"?"Moving up":"Take a pull";
+    pull.disabled=!leading&&a.state!=="wheel";
+    wheel.disabled=leading||a.state==="peel";
+    const handover=traffic.shelter.find(r=>r.gesture==="peel");
+    const hint=leading?Math.floor(a.seconds)+" s on the front · Peel off when ready":
+      a.state==="peel"?"Ease off to let the group through":
+      a.state==="drop"?"Take a wheel to drop back in":
+      a.state==="advance"?"Pass the leader under your own power":
+      handover?handover.label+" is peeling off":"Take a pull or stay in the draft";
+    const message=hint+(a.pulls?" · "+a.pulls+(a.pulls===1?" turn":" turns"):"");
+    if(text.textContent!==message)text.textContent=message;
+  }
+  return {text,el,update};
+}
+
+const races={
+  road:["Road race","First across the finish line wins."],
+  points:["Points race","Three sprints award 5, 3, 2 and 1 points. Double points at the finish."],
+  mountain:["Mountains competition","Each climbing checkpoint awards 5, 3, 2 and 1 points. Finish order breaks ties."],
+  team:["Team time trial","Seven teams of three. Only teammates give draft. Your third rider sets the time."]
+};
+
+export function virtualFormat(st,book){
+  const run=beginAttempt(st);
+  if(!run.valid){
+    delete st.virtualFormat;
+    return h("small",{},"Choose a full route from the start in the forward direction for scored virtual races.");
+  }
+  const climbing=raceGates({...st,virtualFormat:"mountain"}).length;
+  const menu=Object.keys(races).filter(key=>key!=="mountain"||climbing);
+  const select=h("select",{"aria-label":"Race format"},menu.map(key=>h("option",{value:key,text:races[key][0]})));
+  const text=h("small");
+  select.value=menu.includes(st.virtualFormat)?st.virtualFormat:"road";
+  function change(){
+    if(select.value==="road")delete st.virtualFormat;
+    else st.virtualFormat=select.value;
+    const result=book.virtualResults?.[select.value];
+    const last=result?" · Last result P"+result.position+" · "+(result.points==null?duration(result.seconds):result.points+" pts"):"";
+    text.textContent=races[select.value][1]+last;
+  }
+  select.addEventListener("change",change);
+  change();
+  return h("label.rr-field",{},h("span",{},"Race format"),select,text);
+}
+
+export function virtualPosition(st,peers){
+  if(st.attempt?.valid&&st.virtualFormat==="team"){
+    const gaps=peers.filter(r=>r.team===0&&!r.finish).map(r=>r.metres-st.metres);
+    return "Team Astra · "+(Math.min(...gaps)<-7?"Regroup":Math.max(...gaps)>7?"Close gap":"Together");
+  }
+  if(st.attempt?.valid&&(st.virtualFormat==="points"||st.virtualFormat==="mountain")){
+    const ranked=virtualStandings(st.virtualFormat,raceResult(st,peers));
+    return ranked.find(r=>r.id===0).points+" pts";
+  }
+  return "P"+(1+peers.filter(q=>q.metres>st.metres).length)+" / "+(peers.length+1);
+}
+
+export function virtualFinish(st,peers){
+  const format=st.virtualFormat;
+  if(!st.attempt?.finish||!st.attempt.valid||!format||!Object.hasOwn(races,format))return;
+  const rows=raceResult(st,peers),ranked=virtualStandings(format,rows);
+  const provisional=rows.some(r=>!r.seconds);
+  return h("div.ax-finish",{},
+    h("strong",{},races[format][0]+(provisional?" · Provisional":"")),
+    ranked.map((r,i)=>(i<3||!r.id)&&h("div.ax-split",{},
+      h("b",{},(format!=="team"||r.seconds?i+1+". ":"")+r.name),
+      h("span",{},format!=="team"?r.points+" pts":r.seconds?duration(r.seconds):r.finished+"/3 finished"))),
+    provisional&&h("small",{},"The final result is calculated on save. See it in Race format on your next ride."));
 }

@@ -32,10 +32,10 @@ const grids=new WeakMap();
 // Slice each surveyed shoreline once at its vertices. The map, terrain cut
 // and reflective surface then use exactly the same piecewise linear spans,
 // including multiple reaches at the same latitude on a winding lake.
-function shorelines(earth,low){
+function shorelines(earth,low,sea=false){
   const rows=new Map(),quads=[];
   const polygons=earth?.lakes?.length?earth.lakes:earth?.water?[earth.water]:[];
-  const y=earth?.terrain==="coast"||earth?.id==="mallorca"?min(0,low-.6):low-2;
+  const y=sea?0:earth?.terrain==="coast"||earth?.id==="mallorca"?min(0,low-.6):low-2;
   for(const points of polygons){
     const edges=[],cuts=[...new Set(points.map(p=>p[1]))].sort((a,b)=>a-b);
     let [x,z]=points.at(-1)||[];
@@ -63,7 +63,7 @@ function shorelines(earth,low){
 }
 export function earthWater(){
   const road=roads[IMPORTED];
-  return road?.source?.earth?grid(road).water:null;
+  return road?.source?.continent||road?.source?.earth?grid(road).water:null;
 }
 export function inWater(x,z,water=earthWater()){
   const row=water?.rows.get(floor(z/64));
@@ -71,7 +71,7 @@ export function inWater(x,z,water=earthWater()){
   return false;
 }
 export function earthTown(road,p){
-  const towns=road.source?.earth?.towns;
+  const towns=(road.source?.continent||road.source?.earth)?.towns;
   if(towns)for(const t of towns)if((p.x-t.x)**2+(p.z-t.z)**2<340**2)return true;
   return false;
 }
@@ -199,15 +199,183 @@ export function roadJunctions(network){
   return {spans,faces,skirts};
 }
 
+// The continent is divided into sixteen sectors around the sea. Select
+// buildings by sector, but crossfade terrain and vegetation over the border.
+const provinces={
+  // Long ridge height, rock detail, forest threshold, tree line, farm, sand.
+  alpine:[1720,1.1,.38,1730,.44,0], fjords:[1310,1.22,.39,785,.26,0],
+  lakes:[770,.73,.4,1210,.85,0], forest:[460,.56,.19,1460,.18,0],
+  hills:[294,.38,.51,1240,1,0], plains:[46,.16,.62,640,1,0],
+  coast:[236,.45,.54,820,.68,.11], desert:[448,.59,.82,1100,0,.96]
+};
+const sector=(x,z)=>Math.atan2(x,z)*8/PI+16;
+const biome=(continent,k)=>continent.biomes?.[k&15]||continent.terrain;
+export function biomeAt(x,z,road=roads[IMPORTED]){
+  const c=road?.source?.continent;
+  return c?biome(c,floor(sector(x,z))):undefined;
+}
+// Regional snow-line anomaly, in metres. Blend it across the same sector
+// boundaries as the terrain so a group never hits a wall of snow on a
+// border. Explicit forecasts and the Snow preset still take precedence.
+const snowShift={coast:880,hills:490,plains:95,lakes:120,forest:80,desert:1610};
+export function snowRise(road,p){
+  const c=road?.source?.continent;
+  if(c&&p){
+    const t=sector(p.x,p.z),i=floor(t),r=t-i;
+    const a=snowShift[biome(c,i)]||0,b=snowShift[biome(c,i+(r<.5?-1:1))]||0;
+    return mix(a,b,.5*smooth(1-min(r,1-r)/.082));
+  }
+  if(road?.id===20||road?.source?.key==="summit8")return snowShift.desert;
+  if(road?.source?.earth?.id==="mallorca")return snowShift.coast;
+  return 0;
+}
+
+// A viaduct and the sound of its rolling stock use one chainage. Bound
+// the lookup to the closest span even on a coast-to-coast itinerary.
+export function railwayNear(road,s){
+  if(!road)return;
+  if(road.id===1||road.id===7||road.id===21)return 310;
+  if(!road.source?.continent)return;
+  const span=5700,site=685+span*Math.round((s-685)/span);
+  if(site<450||site>road.length-450||abs(s-site)>165)return;
+  const p=at({edge:road.id,s:site,dir:1});
+  if(p.y>940||abs(p.grade)>.032||abs(p.bend)>.013||earthTown(road,p)||earthCrossing(road,p))return;
+  return site;
+}
+function province(c,k){return provinces[biome(c,k)]||provinces.hills;}
+
+// A second, coarse set of contour samples lets a 2,000 m pass extend into
+// the surrounding massif without lifting a seaside town at the other end
+// of the course. A 900 m grid gives the background horizon a soft falloff.
+function contour(cells,p){
+  const u=p.x/900,v=p.z/900;
+  for(let i=floor(u)-2;i<=u+3;i++)for(let j=floor(v)-2;j<=v+3;j++){
+    const d=(i-u)**2+(j-v)**2;
+    if(d>=9)continue;
+    const k=i*10000+j,w=(1-d/9)**2/(d+.06),g=cells.get(k)||{sum:0,n:0,d:9};
+    g.sum+=w*p.y;g.n+=w;g.d=min(d,g.d);
+    cells.set(k,g);
+  }
+}
+
+function bedrock(data,c,i,j){
+  const {cells,contours,peaks}=data,key=i*10000+j;
+  const known=peaks.get(key);
+  if(known!==undefined)return known;
+  const x=i*180,z=j*180,t=sector(x,z),k=floor(t),s=t-k;
+  const a=province(c,k),b=province(c,k+(s<.5?-1:1));
+  const blend=.5*smooth(1-min(s,1-s)/.082);
+  const relief=mix(a[0],b[0],blend),scale=mix(a[1],b[1],blend);
+  const sand=mix(a[5],b[5],blend);
+  // Rotated, warped ridges share a drainage divide. The finest octaves
+  // erode the same folds instead of placing unrelated craters on them.
+  const u=.84*i-.54*j+2.3*noise(.13*i,.13*j);
+  const v=.54*i+.84*j+1.9*noise(.09*i+5,.09*j);
+  const trunk=abs(2*noise(u*.084,v*.049)-1);
+  const spur=abs(2*noise(u*.19+4,v*.128)-1);
+  const rib=abs(2*noise(u*.34,v*.36+12)-1);
+  const folds=1-.63*trunk-.26*spur-.11*rib;
+  const valley=smooth((.46-folds)/.36);
+  let height=relief*(.16+folds*folds*1.14-.27*valley);
+  // Hard caprock resists erosion and breaks into terraces in the badlands.
+  if(sand>.4){
+    const bench=height/68;
+    height=mix(height,68*(floor(bench)+smooth((bench-floor(bench)-.34)*3.1)),sand*.73);
+  }
+  const l=floor(i/5),r=floor(j/5),f=smooth(i/5-l);
+  const survey=(m,n)=>{
+    const g=contours.get(m*10000+n);
+    if(!g)return height;
+    const weight=smooth(1-g.d/9);
+    return mix(height,g.sum/g.n+g.d**.5*(folds-.28)*.38*relief,weight);
+  };
+  const land=mix(mix(survey(l,r),survey(l+1,r),f),
+    mix(survey(l,r+1),survey(l+1,r+1),f),smooth(j/5-r));
+  const g=cells.get(key);
+  let y=land;
+  if(g){
+    const p=g.near,along=(x-p.x)*p.fx+(z-p.z)*p.fz;
+    const lip=p.y+p.grade*clamp(along,-95,95);
+    const shelf=mix(lip,g.sum/g.n,.45)+Math.sqrt(g.d)*scale*(folds-.48)*156;
+    y=mix(shelf,land,smooth((g.d-.4)/8.6));
+  }
+  // Keep the cache bounded even on a transcontinental overview map.
+  if(peaks.size>=16384)peaks.clear();
+  peaks.set(key,y);
+  return y;
+}
+
+// Reconstruct a local tilted shelf around the centreline. Two adjacent
+// corners may sit beside different switchbacks, so prefer the tangent
+// nearest the query before blending back to the broader watershed.
+function contourShelf(data,x,z,land,detail,scale){
+  const u=x/180,v=z/180,i=floor(u),j=floor(v);
+  let h=0,dx=0,dz=0,distance=0,total=0;
+  function sample(a,b){
+    const p=data.cells.get(a*10000+b)?.near;
+    if(!p)return;
+    const X=x-p.x,Z=z-p.z,t=X*p.fx+Z*p.fz,side=Z*p.fx-X*p.fz;
+    const d=side*side+max(0,abs(t)-48)**2;
+    const weight=smooth(1-abs(a-u))*smooth(1-abs(b-v))/(1+d/2304)**2;
+    h+=weight*(p.y+p.grade*t);
+    dx-=weight*side*p.fz;dz+=weight*side*p.fx;
+    distance+=weight*d;total+=weight;
+  }
+  sample(i,j);sample(i+1,j);sample(i,j+1);sample(i+1,j+1);
+  if(total<.0001)return land;
+  const d=Math.sqrt(distance/total);
+  if(d>=185)return land;
+  const tiltX=noise(x*.0014,z*.0014+12)-.5+x/248000;
+  const tiltZ=noise(x*.0014+7,z*.0014)-.5+z/248000;
+  const tilt=(tiltX*dx+tiltZ*dz)*scale;
+  const contour=(h+tilt)/total+detail*smooth(d/104);
+  return mix(contour,land,smooth((d-32)/153));
+}
+
+function continentLand(x,z,data,c){
+  const u=x/180,v=z/180,i=floor(u),j=floor(v),f=smooth(u-i);
+  const y=mix(mix(bedrock(data,c,i,j),bedrock(data,c,i+1,j),f),
+    mix(bedrock(data,c,i,j+1),bedrock(data,c,i+1,j+1),f),smooth(v-j));
+  const t=sector(x,z),k=floor(t),r=t-k;
+  const scale=mix(province(c,k)[1],province(c,k+(r<.5?-1:1))[1],.5*smooth(1-min(r,1-r)/.082));
+  const n=noise(x*.006,z*.006);
+  const ravine=1-smooth(abs(noise(.0028*x+n*.31,.0028*z)-.49)*13);
+  const detail=scale*(17*(n-.46)+3*noise(x*.026,z*.026)-9*ravine);
+  return max(.35,contourShelf(data,x,z,y+detail,detail,scale));
+}
+
+function continentCover(c,x,z,y,local,regional){
+  const t=sector(x,z),k=floor(t),r=t-k;
+  const a=province(c,k),b=province(c,k+(r<.5?-1:1));
+  const blend=.5*smooth(1-min(r,1-r)/.082);
+  const treeline=mix(a[3],b[3],blend)+180*(local-.5);
+  const fertile=1-smooth((y-treeline+150)/310);
+  const dunes=mix(a[5],b[5],blend);
+  const sand=max(1-smooth((y-.4)/6),dunes*(.75+.25*regional));
+  const woodland=smooth((.63*regional+.37*local-mix(a[2],b[2],blend))*5.7);
+  const wood=woodland*fertile*(1-sand);
+  const field=(1-sand-wood)*mix(a[4],b[4],blend)*(1-smooth((y-.52*treeline)/340));
+  return [wood,field,sand];
+}
+
 function grid(road,spacing=180){
   if(grids.has(road))return grids.get(road);
   const points=road.points,cells=new Map(),reach=540/spacing;
-  let low=Infinity,high=-Infinity,left=0,right=0,top=0,bottom=0;
+  const continent=road.source?.continent,contours=continent?new Map():null;
+  let low=Infinity,high=-Infinity,left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+  let next=0,coarse=0;
   for(let i=0;i<points.length;i++){
     const {x,y,z}=points[i];
     left=min(x,left);right=max(x,right);top=min(z,top);bottom=max(z,bottom);
     low=min(low,y);high=max(high,y);
-    if(i%14&&i!==points.length-1)continue;
+    if(continent){
+      if(points[i].s<next&&i!==points.length-1)continue;
+      next=points[i].s+48;
+      if(points[i].s>=coarse||i===points.length-1){
+        contour(contours,points[i]);
+        coarse=points[i].s+246;
+      }
+    }else if(i%14&&i!==points.length-1)continue;
     const u=x/spacing,v=z/spacing;
     for(let a=floor(u)-reach+1;a<=u+reach;a++)for(let b=floor(v)-reach+1;b<=v+reach;b++){
       const k=a*10000+b,d=((u-a)**2+(v-b)**2)*(spacing/180)**2;
@@ -218,13 +386,15 @@ function grid(road,spacing=180){
     }
   }
   const data={x:(left+right)*.5,z:(top+bottom)*.5,w:right-left,h:bottom-top,
-    altitude:(high+low)*.5,cells,relief:new Map(),water:shorelines(road.source?.earth,low)};
+    altitude:(high+low)*.5,cells,relief:new Map(),contours,peaks:continent?new Map():null,
+    water:shorelines(continent||road.source?.earth,low,!!continent)};
   grids.set(road,data);
   return data;
 }
 function valley(x,z,road){
-  const {cells,altitude,water}=grid(road),earth=road.source?.earth;
-  if(earth&&inWater(x,z,water))return water.y-4;
+  const data=grid(road),{cells,altitude,water}=data,earth=road.source?.earth,continent=road.source?.continent;
+  if((continent||earth)&&inWater(x,z,water))return water.y-4;
+  if(continent)return continentLand(x,z,data,continent);
   // Long passes climb thousands of metres. Anchor the far terrain to
   // the local contour along the valley, including beyond both ends.
   const summit=road.source?.key,first=road.points[0],last=road.points.at(-1);
@@ -381,7 +551,8 @@ export function terrain(x,z){
 export function cover(x,z,y) {
   const local=noise(x*.0061,z*.0061),regional=noise(x*.0017+5,z*.0017+19);
   if(roads[IMPORTED]){
-    const {key:zone,earth}=roads[IMPORTED].source||{};
+    const {key:zone,earth,continent}=roads[IMPORTED].source||{};
+    if(continent)return continentCover(continent,x,z,y,local,regional);
     if(earth){
       if(earth.id==="mallorca")return [local*.36,.18*regional,.3+.32*regional];
       if(earth.terrain==="coast"||earth.terrain==="hills"){
@@ -447,7 +618,7 @@ function tile(col,row,m) {
     }else{
       const [trees,fields,sand]=cover(x,z,h);
       const rock=smooth((slope-.19)*2.45+(h-700)/2050);
-      const snow=smooth((h-1450-min(slope,1.1)*515)/510);
+      const snow=smooth((h-1450-1400*sand-min(slope,1.1)*515)/510);
       r=157;g=188;b=113;
       const dye=(ar,ag,ab,t)=>{r+=t*(ar-r);g+=t*(ag-g);b+=t*(ab-b);};
       if(fields>.01){
@@ -801,7 +972,7 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
       c.beginPath();c.arc(...xy(p),9,0,TAU);c.fillStyle="#172135";c.fill();c.strokeStyle="white";c.lineWidth=3;c.stroke();
     }
   }
-  const earth=bounds&&roads[IMPORTED].source.earth;
+  const earth=bounds&&(roads[IMPORTED].source.continent||roads[IMPORTED].source.earth);
   const occupied=full?[[...player,21,21],...arrows.map(a=>[a.x,a.y,a.group?18:12,a.group?18:12,a])]:null;
   const font=clamp(max(w,h)*.017,21,26);
   if(full&&arrows.some(a=>a.group)){
@@ -822,7 +993,8 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
       c.fillStyle=priority?"#fff2c0":"white";c.fillText(text,X,Y);
     }
     if(earth){
-      for(const town of earth.towns||[])label(town.name,town,earth.fork.names.includes(town.name));
+      for(const town of earth.towns||[])label(town.name,town,earth.fork?.names?.includes(town.name));
+      for(const peak of earth.climbs||[])label(peak.name,peak,true);
     }else{
     if(level>=2)for(const cafe of cafes){
       const p=at({...cafe,dir:1});

@@ -2,7 +2,7 @@
 // are in metres, including the gallery clearance and the marina waterline.
 import {at,portal,cascades,village,crowds,roads,TAU,PI,boardwalk,IMPORTED,wrap,turnBearing,turnAngles} from "./alpine-course.js";
 export {boardwalk};
-import {cover,cafeAt,earthTown,earthCrossing,inWater,roadLift} from "./alpine-land.js";
+import {cover,biomeAt,railwayNear,cafeAt,earthTown,earthCrossing,inWater,roadLift} from "./alpine-land.js";
 const {sin,cos,abs,floor,hypot,min,max}=Math;
 const UP=[0,1,0],timber=[.429,.287,.171],pale=[.91,.85,.728],metal=[.146,.19,.223];
 export const pointAt=(p,rise,offset)=>[p.x-p.fz*offset,p.y+rise,p.z+p.fx*offset];
@@ -229,16 +229,85 @@ function directionBoard(m,site,ground){
   }
 }
 
+// A raised pavement follows both edges of the actual carriageway. Check
+// the far kerb against the neighbouring road before spanning an opening.
+function promenade(m,a,b,i,side,ground,economy){
+  const edge=(p,d,h)=>pointAt(p,h,d*side);
+  for(const p of [a,b]){
+    const [x,,z]=edge(p,7.34,0);
+    if(ground(x,z).dist<7.1||inWater(x,z))return;
+  }
+  const strip=(d,h,e,y,col,n=UP)=>m.quad(edge(a,d,h),edge(b,d,h),edge(b,e,y),edge(a,e,y),col,n,65);
+  const stone=[.574,.536,.47],kerb=[.72,.705,.652],face=[side*a.fz,0,-side*a.fx];
+  strip(4.58,-.72,4.58,.21,stone,face);
+  strip(4.58,.21,4.83,.21,kerb);
+  strip(4.83,.208,7.34,.208,i%3?stone:[.552,.529,.462]);
+  strip(7.34,.208,7.34,-.72,stone,[-face[0],0,-face[2]]);
+  if(i%9===(side<0?0:5)){
+    const top=edge(a,7.13,4.12);
+    m.tube(edge(a,7.13,.19),top,.069,.044,metal,5);
+    m.tube(top,edge(a,6.24,4.24),.045,.043,metal,4);
+    m.tube(edge(a,6.52,4.25),edge(a,5.96,4.25),.108,.092,metal,6);
+    stripLight(m,edge(a,6.49,4.15),edge(a,5.98,4.15),a);
+  }
+  if(!economy&&i%4===0){
+    const pt=(f,d,h=.1)=>[a.x+a.fx*f-a.fz*d*side,a.y+h+f*a.grade,a.z+a.fz*f+a.fx*d*side];
+    m.quad(pt(.04,4.18),pt(.54,4.18),pt(.54,4.49),pt(.04,4.49),metal,UP);
+    for(let j=0;j<5;j++){
+      const f=.08+j*.09;
+      m.quad(pt(f,4.2,.108),pt(f+.038,4.2,.108),pt(f+.038,4.46,.108),pt(f,4.46,.108),[.076,.084,.095],UP);
+    }
+  }
+}
+function stripLight(m,l,r,a){
+  const edge=(p,f)=>[p[0]+a.fx*f,p[1],p[2]+a.fz*f];
+  m.quad(edge(l,-.063),edge(r,-.063),edge(r,.063),edge(l,.063),[1,.83,.6],[0,-1,0],23);
+}
+
+// Build a batter and coping stones only where the hillside is cut back.
+// Endpoints use the same sample on both sides of a streamed tile boundary.
+function retainingWall(m,a,b,side,ground){
+  const height=p=>{
+    const [x,,z]=pointAt(p,0,side*17),g=ground(x,z);
+    const grade=min(1,max(0,(abs(p.grade)-.034)*48));
+    return g.dist<13?0:min(1.88,max(0,g.y-p.y-.45))*grade;
+  };
+  const l=height(a),r=height(b);
+  if(max(l,r)<.12)return;
+  const pt=(p,d,h)=>pointAt(p,h,d*side);
+  const face=[a.fz*side,.18,-a.fx*side],base=[.481,.441,.394],cap=[.597,.554,.478];
+  // Local chainage and height follow every course of stone around a bend.
+  for(const [p,h,d] of [[a,-1,5.22],[b,-1,5.22],[b,r,5.41],[a,-1,5.22],[b,r,5.41],[a,l,5.41]])
+    m.vertex(pt(p,d,h),face,base,p.s,h,63);
+  m.quad(pt(a,5.37,l),pt(b,5.37,r),pt(b,6.45,r),pt(a,6.45,l),cap,UP);
+  m.quad(pt(a,5.37,l),pt(b,5.37,r),pt(b,5.37,r-.096),pt(a,5.37,l-.096),cap,face);
+}
+
 export function verge(m,grass,seg,ground,surface,rng,economy){
   const {edge,a,b,i}=seg;
   if(earthCrossing(roads[edge],a))return;
   const board=approach(roads[edge],a,b,8);
   const dock=boardwalk(edge,a.s);
-  const inside=portal(edge,a.s)>0;
+  const inside=portal(edge,a.s)>0,road=roads[edge];
+  const settled=road.source?.continent||road.source?.earth?earthTown(road,a):village(edge,a.s);
+  if(settled&&!inside&&!dock&&!seg.joint?.shared&&!cafeAt(edge,a.s,24)){
+    if(!board)for(const side of [-1,1]){
+      promenade(m,a,b,i,side,ground,economy);
+      if(road.source?.continent&&!road.source.loop){
+        const extend=(p,d)=>({...p,x:p.x+d*p.fx,z:p.z+d*p.fz});
+        if(i===1)promenade(m,extend(a,-12),a,-1,side,ground,true);
+        if(b===road.points.at(-1))promenade(m,b,extend(b,12),-1,side,ground,true);
+      }
+    }
+    return;
+  }
   if(inside)gallery(m,a,b,i,edge>IMPORTED);
   else if(!dock&&!board&&!seg.joint?.shared)windMarkers(m,seg,ground,economy);
   if(b.s-a.s<2.45)return;
-  if(a.y>1150)return;
+  if(!inside&&!dock&&!board&&!seg.joint?.shared&&max(abs(a.grade),abs(b.grade))>.034&&a.s>170&&road.length-a.s>170){
+    for(const side of [-1,1])retainingWall(m,a,b,side,ground);
+  }
+  if(a.y>(road.source?.continent?1630:1150))return;
   const [wood,field,sand]=cover(a.x,a.z,a.y);
   if(!economy&&!inside&&!dock&&!board&&a.s>180&&a.s<roads[edge].length-180&&!cafeAt(edge,a.s,25)){
     const side=i%2===0?1:-1;
@@ -246,7 +315,7 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
     else if(i%109===2&&sand<.42&&a.y<780)meadow(m,a,side,ground,surface,false,i);
   }
   const atFork=a.s<184 || roads[edge].length-b.s<184;
-  const beach=edge===28||edge===4 || edge===3 && a.s>1800;
+  const beach=road.source?.continent&&a.y<60&&biomeAt(a.x,a.z,road)==="coast"||edge===28||edge===4 || edge===3 && a.s>1800;
   const port=edge===16||edge===21||edge===0 && a.s<880 || edge===1 && a.s>1280 && a.s<1810 || edge===7 && a.s>2310;
   for(const d of [-1,1]){
     if(cafeAt(edge,a.s)?.side===d||board?.dir===d)continue;
@@ -457,17 +526,22 @@ export function scree(m,shadow,x,y,z,r,angle,surface,rng){
 }
 
 // Faulted slabs with varied footprints, ledges and a lighter weathered cap.
-export function boulder(m,x,y,z,r,sand,rng){
-  const color=sand?[.69,.403,.261]:[.391,.394,.379];
+export function boulder(m,x,y,z,r,sand,rng,formation){
+  const color=formation?.ice?[.61,.808,.936]:sand?[.69,.403,.261]:[.391,.394,.379];
   const ct=6+floor(rng()*3),phase=TAU*rng(),lean=r*(rng()-.5)*.39;
   const footprint=Array.from({length:ct},(_,i)=>{
     const a=i/ct*TAU+phase,rad=r*(.72+.47*rng());
     return [cos(a)*rad,sin(a)*rad*.82,rng()*.26];
   });
-  const height=r*(.53+.61*rng());
-  const layer=(scale,h)=>footprint.map(([dx,dz,dy])=>[x+dx*scale+lean*h,y+height*(h+dy*scale),z+dz*scale]);
+  const height=formation?.high||r*(.53+.61*rng());
+  const layer=(scale,h)=>footprint.map(([dx,dz,dy])=>[x+dx*scale+lean*h,y+height*(h+dy*scale*(formation&&sand?.31:1)),z+dz*scale]);
   let last=layer(1.04,-.62);
-  for(const [w,h] of [[1,.21],[.83,.59],[.44,.79],[0,1.03]]){
+  // Hold the caprock above undercut sandstone layers. A slab of ice
+  // shears nearly vertically, then breaks across an inclined upper face.
+  const profile=!formation?[[1,.21],[.83,.59],[.44,.79],[0,1.03]]:
+    sand?[[1,.14],[.72,.39],[.69,.62],[.54,.68],[.57,.86],[.45,.97],[0,1.01]]:
+      [[.94,.2],[.74,.55],[.58,.79],[.22,.97],[0,1.06]];
+  for(const [w,h] of profile){
     const rim=layer(w,h);
     for(let j=0;j<ct;j++){
       const k=(j+1)%ct;
@@ -519,6 +593,34 @@ function supporter(m,p,offset,phase,rng){
       m.tube(pt(1.016,.265*d,.056),pt(1.178,.103*d,.25),.049,.037,skin,4);
     }
   }
+}
+// Encode the phase and heading once per pedestrian. Signed weights below
+// the hip or shoulder become opposite arm and foot strokes in the shader.
+// The fractional material ID stores the longitudinal grade of the pavement.
+function walker(m,p,side,seed,rng){
+  const index=m.data.length,axis=Math.atan2(p.fz,p.fx)+(1+seed%8)*TAU;
+  const skin=rng()<.41?[.46,.295,.211]:[.864,.62,.444],ink=[.061,.086,.129];
+  const coat=[[.8,.176,.127],[.087,.437,.479],[.93,.649,.123],[.17,.29,.51]][seed%4];
+  const size=.91+rng()*.15;
+  const q=(h,d=0)=>pointAt(p,.21+h*size,side*6.19+d);
+  for(const d of [-1,1]){
+    movingPart(m,62,axis,()=>{
+      m.tube(q(.87,.093*d),q(.46,.121*d),.096,.076,ink,5);
+      m.tube(q(.46,.121*d),q(.085,.123*d),.076,.053,ink,5);
+      m.ball(q(.065,.123*d),[.093,.067,.093],ivory,4);
+    },y=>d*max(0,min(1,(q(.87)[1]-y)/(.78*size))));
+    movingPart(m,62,axis,()=>{
+      m.tube(q(1.32,.15*d),q(1.08,.238*d),.085,.063,coat,5);
+      m.tube(q(1.08,.238*d),q(.86,.237*d),.063,.048,skin,5);
+    },y=>-d*max(0,(q(1.32)[1]-y)/size));
+  }
+  movingPart(m,62,axis,()=>{
+    m.tube(q(.79),q(1.33),.163,.222,coat,7);
+    m.tube(q(1.26),q(1.53),.091,.089,skin,5);
+    m.ball(q(1.513),[.119,.15,.122],skin,6);
+    m.ball(q(1.602),[.13,.094,.127],seed%3?ink:coat,5);
+  },()=>0);
+  for(let k=index+11;k<m.data.length;k+=12)m.data[k]+=p.grade;
 }
 function grazing(m,p,d,rng){
   const wool=[.92,.89,.79],foot=[.19,.154,.13],pt=(h,w=0,x=0)=>pointAt({x:p.x+x*p.fx,y:p.y,z:p.z+x*p.fz},h,d+w);
@@ -674,7 +776,7 @@ export function passFeatures(road){
   const {points,source,length,climb,id:edge}=road;
   const turns=[],sites=new Map(),pack={turns,sites};
   passCache.set(road,pack);
-  if(road.gain<100||edge===IMPORTED&&!source?.key)return pack;
+  if(road.gain<100||edge===IMPORTED&&!source?.key&&!source?.continent)return pack;
   const place=(site)=>{
     // A gallery can cover the usual 46 m sight line. Warn before
     // entering it. A kilometre board, however, must never be moved.
@@ -716,6 +818,21 @@ export function passFeatures(road){
       // The sign is on the outside of the curve. Its chevron points
       // along the actual approach, including for descending riders.
       place({type:"bend",s,dir,side:-Math.sign(p.bend)*dir,number:dir>0?i+1:turns.length-i});
+    }
+    if(source?.continent){
+      // Each col has a local countdown, down to the final kilometre.
+      for(const peak of source.continent.climbs||[]){
+        place({type:"pass",s:peak.s-10*dir,dir,height:Math.round(peak.y)});
+        for(let km=1;km<=3;km++){
+          const s=peak.s-km*1000*dir;
+          if(s<175||s>length-175)break;
+          const low=at({edge,s,dir}),high=at({edge,s:s+dir*1000,dir});
+          const grade=Math.round((high.y-low.y)/10);
+          if(grade<2)break;
+          place({type:"stone",s,dir,km,grade});
+        }
+      }
+      continue;
     }
     for(let km=1;;km++){
       const s=climb-km*1000*dir;
@@ -953,43 +1070,43 @@ export function landmarks(m,{edge,a,b,i,joint},ground,rng,economy){
   const station=bay&&a.s>630&&a.s<900;
   const special=!!road.source?.key;
   if(special&&b===road.points.at(-1))lookout(m,road);
-  const zone=road.source?.key;
+  const zone=road.source?.key,area=biomeAt(a.x,a.z,road);
   // Jointed limestone spires, glacier séracs and stepped sandstone buttes.
-  const limestone=(edge===23||zone==="summit5")&&a.y>550,ice=(edge===22||edge===30||zone==="summit7")&&a.y>1040;
-  const desert=edge===20||zone==="summit8";
-  if((limestone||ice||desert)&&i%(economy?32:19)===1&&abs(a.s-road.climb+385)>29){
-    const side=i%2?-1:1;
-    const d=side*(ice?15+rng()*15:39+rng()*35);
+  const limestone=(edge===23||zone==="summit5"||area==="fjords")&&a.y>550;
+  const ice=(edge===22||edge===30||zone==="summit7"||area==="alpine")&&a.y>1040;
+  const desert=edge===20||zone==="summit8"||area==="desert"&&!earthTown(road,a);
+  // A fractured rock outcrop is tied to its survey station. Both detail
+  // budgets retain its position and silhouette, including on a descent.
+  const seam=floor(a.s/169);
+  if((limestone||ice||desert)&&floor(b.s/169)!==seam&&abs(a.s-road.climb+385)>29&&!earthTown(road,a)){
+    const side=seam%2?-1:1;
+    const d=side*(ice?19+rng()*14:43+rng()*26);
     const [x,,z]=pointAt(a,0,d),g=ground(x,z);
-    const top=(ice?10:limestone?52:28)*(.58+rng());
-    const width=ice?4:limestone?8:12;
-    if(g.dist>width*1.6){
-      for(let j=0;j<3;j++){
-        const base=[x+a.fx*j*width*.68,g.y-5,z+a.fz*j*width*.68];
-        const high=top*(.6+rng()*.6);
-        const stone=ice?[.55,.79,.89]:desert?[.68,.33,.19]:[.645,.602,.557];
-        const peak=ice?[.91,.98,1]:desert?[.9,.59,.36]:[.86,.777,.696];
-        let lower=base;
-        const layers=desert?7:3;
-        for(let k=0;k<layers;k++){
-          const t=(k+1)/layers;
-          const upper=[lower[0]+(rng()-.5)*width*.24,base[1]+t*high,lower[2]+(rng()-.5)*width*.24];
-          const radius=width*(1-(t-1/layers)*(ice?.8:.58));
-          m.tube(lower,upper,radius,radius*(ice?.48:desert?.97:.76),k===layers-1||desert&&k%3===1?peak:stone,6);
-          if(limestone)for(const sign of [-1,1]){
-            const spur=[lower[0]+sign*radius*.74,lower[1]-3,lower[2]+radius*.35];
-            m.tube(spur,[spur[0]+rng()*2,upper[1]+rng()*5,spur[2]-rng()*3],radius*.7,.48,stone,5);
-          }
-          lower=upper;
-        }
-        m.ball(lower,[width*.31,.14*width,width*.31],peak,6);
+    const top=(ice?6:limestone?44:21)*(.58+rng());
+    const width=ice?4:limestone?9:13;
+    if(g.dist>width*1.65&&!inWater(x,z)){
+      for(let j=0;j<(economy?2:3);j++){
+        const X=x+a.fx*j*width*.84,Z=z+a.fz*j*width*.84;
+        const footing=ground(X,Z);
+        if(footing.dist<width*1.65||inWater(X,Z))continue;
+        const high=top*(j===1?1:.47+rng()*.34);
+        boulder(m,X,footing.y-1,Z,width,desert,rng,{high,ice});
       }
     }
   }
+  if(area&&a.y<130&&floor(a.s/298)!==floor(b.s/298)){
+    // The continental sea is inside the ring. Make room for both the
+    // moored hull and the 40 m sailing turn before emitting any rigging.
+    const berth=260/hypot(a.x,a.z),x=a.x*(1-berth),z=a.z*(1-berth);
+    if(inWater(x,z)&&inWater(x-16,z)&&inWater(x+16,z)&&inWater(x,z-16)&&inWater(x,z+16))
+      yacht(m,x,z,rng()*PI,13+7*rng(),false,(u,v)=>inWater(u,v)?-9:1);
+  }
   const crosses=metres=>a.s<=metres&&b.s>metres;
   if(bay&&b.s>944&&a.s<1094)suspension(m,a,b,i,944);
-  if((edge===1||edge===7||edge===21)&&crosses(310))crossing(m,a,false);
-  if(!stop&&(edge>IMPORTED||road.source?.earth))regionalDetail(m,edge,a,b,i,ground,rng,economy);
+  const rail=railwayNear(road,a.s);
+  if(rail&&crosses(rail))crossing(m,at({edge,s:rail,dir:1}),false);
+  if(!stop&&(edge>IMPORTED||road.source?.earth||area))regionalDetail(m,edge,a,b,i,ground,rng,economy,area);
+  if(area&&a.y>930&&road.source.continent.climbs?.some(p=>crosses(p.s-540)))crossing(m,a,true);
   if(cascades(edge).some(crosses))cascade(m,a,rng);
   if(edge===30&&(crosses(10590)||crosses(16210)||crosses(39940)||crosses(46860)))crossing(m,a,true);
   if(special||edge>=17&&edge<IMPORTED&&!bay||edge===30){
@@ -1175,18 +1292,22 @@ function suspension(m,a,b,i,start){
 
 // Windmills, pantile cottages and lakeside villages follow the local road
 // tangent. The terrain query also checks the other side of a switchback.
-function regionalDetail(m,edge,a,b,i,ground,rng,economy){
-  const road=roads[edge],earth=road.source?.earth;
+function regionalDetail(m,edge,a,b,i,ground,rng,economy,area){
+  const road=roads[edge],earth=road.source?.continent||road.source?.earth;
   const town=earth?earthTown(road,a):village(edge,a.s);
-  const marsh=edge===29||earth?.id==="norfolk"||earth?.id==="suffolk";
-  const italy=edge===25||edge===31||earth?.id==="mallorca",alps=edge===30||earth?.terrain==="alpine";
+  const marsh=edge===29||earth?.id==="norfolk"||earth?.id==="suffolk"||area==="plains";
+  const italy=edge===25||edge===31||earth?.id==="mallorca"||area==="coast"||area==="hills";
+  const alps=edge===30||(area||earth?.terrain)==="alpine"||area==="fjords";
+  const nordic=area==="forest"||area==="lakes"||area==="fjords";
   if(portal(edge,a.s)||a.s<130||roads[edge].length-a.s<130)return;
   const frame=d=>{
     const [x,,z]=pointAt(a,0,d),g=ground(x,z);
     if(g.y<1||g.dist<Math.abs(d)*.82||Math.abs(g.y-a.y)>6||earth&&inWater(x,z))return;
     return (f,h,s=0)=>[x+a.fx*f-a.fz*s,g.y+h+f*a.grade,z+a.fz*f+a.fx*s];
   };
-  if(marsh&&!earth&&[194,4010,8810,15100,18910].some(at=>a.s<=at&&b.s>at)){
+  const mill=area==="plains"&&!town?floor((a.s+2170)/3100)!==floor((b.s+2170)/3100):
+    marsh&&!earth&&[194,4010,8810,15100,18910].some(at=>a.s<=at&&b.s>at);
+  if(mill){
     const q=frame(-21);
     if(q){
       const brick=[.51,.24,.14],slate=[.17,.18,.21];
@@ -1211,8 +1332,8 @@ function regionalDetail(m,edge,a,b,i,ground,rng,economy){
     if(q){
       const h=(marsh?4.1:alps?8.4:6.2)+(rng()-.25)*1.45;
       const overhang=alps?5.15:4.16;
-      const wall=alps?(rng()>.54?[.76,.59,.42]:[.98,.923,.851]):marsh?(rng()>.5?[.68,.52,.4]:[.93,.856,.748]):rng()>.5?[.98,.79,.56]:[.94,.85,.74];
-      const roof=alps?[.32,.22,.19]:[.68,.251,.135],shutter=italy?[.06,.32,.24]:metal;
+      const wall=nordic?(rng()<.57?[.59,.156,.134]:[.872,.589,.246]):alps?(rng()>.54?[.76,.59,.42]:[.98,.923,.851]):marsh?(rng()>.5?[.68,.52,.4]:[.93,.856,.748]):rng()>.5?[.98,.79,.56]:[.94,.85,.74];
+      const roof=nordic?[.146,.189,.204]:alps?[.32,.22,.19]:[.68,.251,.135],shutter=italy?[.06,.32,.24]:metal;
       for(const sign of [-1,1]){
         const s=sign*3.75,f=sign*5.8;
         m.quad(q(-5.8,-3,s),q(5.8,-3,s),q(5.8,h,s),q(-5.8,h,s),wall,null,11);
@@ -1231,6 +1352,22 @@ function regionalDetail(m,edge,a,b,i,ground,rng,economy){
         rect(x,y,1.48,1.52,3.87,[.12,.24,.31],12);
         rect(x+.69,y,.1,1.52,3.92,pale);
         if(italy||alps)for(const j of [-.36,1.48])rect(x+j,y,.35,1.52,3.92,shutter);
+      }
+      // Window boxes and awnings break up the repeated shutters. The
+      // furthest awning edge still clears the full width of the pavement.
+      if(!economy&&italy&&i%3!==0){
+        const cloth=i%5?[.124,.42,.327]:[.82,.222,.125];
+        for(let k=0;k<12;k++){
+          const x=1.08+k*.32;
+          const col=k%2?ivory:cloth;
+          m.quad(q(x,2.78,-side*3.8),q(x+.32,2.78,-side*3.8),q(x+.32,2.37,-side*5.12),q(x,2.37,-side*5.12),col,UP);
+          rect(x,2.19,.32,.18,5.12,col);
+        }
+      }
+      if(!economy&&(italy||alps)){
+        rect(-4.9,.72,4.01,.26,4.13,timber);
+        for(let j=0;j<6;j++)
+          m.ball(q(-4.68+j*.62,1.06,-side*4.03),[.39,.19,.23],j%3?[.12,.32,.124]:[.803,.194,.228],4);
       }
       for(const y of [3.23,5.78]){
         if(y>h-1)continue;
@@ -1254,20 +1391,40 @@ function regionalDetail(m,edge,a,b,i,ground,rng,economy){
       if(marsh||alps)m.tube(q(3.3,h),q(3.3,h+3.1),.51,.54,wall,5);
       if(italy||edge===28){
         for(const j of [-5.3,5.3])plant(m,...q(j,-.26,-side*6),9.3,7,[.72,.85,.74],2.4);
-        if(i%12===0){
-          m.tube(q(1,-3,8),q(1,16,8),2.1,1.95,wall,8);
-          m.tube(q(1,16,8),q(1,20,8),2.45,.13,roof,8);
+        if(i%68===0){
+          // A tower always stands behind the villa, whichever side of the
+          // road it occupies. A fixed positive lateral offset used to put
+          // the near wall into the traffic lane on the opposite verge.
+          const tower=frame(side*19.8);
+          if(tower){
+            m.tube(tower(0,-5),tower(0,14),2.1,1.95,wall,8);
+            m.tube(tower(0,13.7),tower(0,14.1),2.2,2.2,pale,8);
+            for(let j=0;j<8;j++){
+              const a=j*PI*.25;
+              const column=h=>tower(1.77*cos(a),h,1.77*sin(a));
+              m.tube(column(14),column(16.3),.21,.21,wall,5);
+            }
+            m.tube(tower(0,14.71),tower(0,16.3),.88,.29,metal,8);
+            m.tube(tower(0,16.1),tower(0,16.5),2.23,2.23,pale,8);
+            m.tube(tower(0,16.5),tower(0,20.8),2.45,.13,roof,8);
+          }
         }
       }
     }
-    if(!economy||i%8===0)supporter(m,a,5.7*side,i,rng);
+    if(!economy||i%8===0){
+      const [x,,z]=pointAt(a,0,side*6.19);
+      if(ground(x,z).dist>6&&!inWater(x,z)&&!approach(road,a,b,16)){
+        if(i%12===0&&abs(a.bend)<.0035&&abs(a.grade)<.068&&!crowds(edge,a.s))walker(m,a,side,i/12,rng);
+        else supporter(m,{...a,y:a.y+.21},5.7*side,i,rng);
+      }
+    }
   }
   // Hedgerows break for the villages and leave the seaward side exposed.
   if(marsh&&!town&&(earth||a.s<8000)&&i%2===0){
     const q=frame(8.2);
     if(q)for(const along of [-2.25,2.25])plant(m,...q(along,-.44),1.94,8,[.68,.79,.54],5.15);
   }
-  if((edge===27||edge===26||earth?.terrain==="lakes")&&i%61===0){
+  if(!town&&(edge===27||edge===26||nordic||earth?.terrain==="lakes")&&i%61===0){
     const q=frame(11);
     if(!q)return;
     const fawn=[.565,.312,.153];
