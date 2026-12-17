@@ -774,7 +774,7 @@ export function draftReadout(){
 }
 
 export function shareScreen(api,current,read,receive,notify){
-  let closed=false,timer,id,ack=0,failed=false;
+  let closed=false,timer,id,ack=0,lastShift=0,failed=false;
   const request=(action,params={})=>api("companion",{id,action,...params});
   const stop=()=>{if(id)request("close").catch(()=>{});};
   async function send(){
@@ -786,9 +786,14 @@ export function shareScreen(api,current,read,receive,notify){
       if(next.id)id=next.id;
       if(closed||!current()){stop();return;}
       if(next.closed){notify("Companion session ended");return;}
-      // A stalled response must never change resistance minutes later.
-      const lateShift=next.command?.kind==="shift"&&performance.now()-start>1000;
-      if(!lateShift&&next.command&&next.seq>ack&&receive(next.command)!==false){
+      // A shift can already be near its 2.2 s deadline when it leaves the
+      // queue. Bound its total age with this request's round trip. Never
+      // retry a refused shift if trainer ownership returns before expiry.
+      const shift=next.command?.kind==="shift";
+      const elapsed=performance.now()-start,age=next.shiftAgeMs??0;
+      const eligible=!shift||next.seq>lastShift&&elapsed<=1000&&Number.isFinite(age)&&age>=0&&age+elapsed<2200;
+      if(shift&&next.seq>lastShift)lastShift=next.seq;
+      if(eligible&&next.command&&next.seq>ack&&receive(next.command)!==false){
         ack=next.seq;
         // Publish the chosen road before the next normal telemetry tick.
         confirmTurn=["turn","earth","shift"].includes(next.command.kind);

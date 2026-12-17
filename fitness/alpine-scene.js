@@ -2036,12 +2036,22 @@ export function bikeFrame({fx,fz,grade,bend},pose,speed,reduced=false){
   const {angle,stand,rpm,yaw=0,bank=0,curvature=0}=pose;
   const rock=reduced?0:(.003+.033*stand)*sin(angle)*smooth(rpm/40);
   const tilt=clamp((pose.lean??Math.atan(bend*speed*speed/9.81))+bank,-.51,.51)+rock;
-  const forward=unit([fx,grade,fz]),side=unit([-fz,0,fx]),normal=cross(side,forward);
-  const along=yaw?add(mul(forward,cos(yaw)),mul(side,sin(yaw))):forward;
-  const right=yaw?add(mul(side,cos(yaw)),mul(forward,-sin(yaw))):side;
-  const roll=add(mul(right,cos(tilt)),mul(normal,-sin(tilt)));
-  const up=add(mul(normal,cos(tilt)),mul(right,sin(tilt)));
-  return {basis:[...roll,...up,...along],normal,steer:Math.atan(1.01*(bend+curvature))};
+  // Assemble the three matrix columns in place. Only the matrix and the
+  // road normal need to survive for the contact, shadow and colour passes.
+  const invLength=1/(hypot(fx,grade,fz)||1),invWidth=1/(hypot(-fz,0,fx)||1);
+  const x=fx*invLength,y=grade*invLength,z=fz*invLength;
+  const sx=-fz*invWidth,sz=fx*invWidth;
+  const normal=[-sz*y,sz*x-sx*z,sx*y];
+  const basis=[sx,0,sz,0,0,0,x,y,z];
+  const cy=cos(yaw),sy=sin(yaw),ct=cos(tilt),st=sin(tilt);
+  for(let i=0;i<3;i++){
+    const side=basis[i],along=basis[i+6];
+    const right=yaw?side*cy-along*sy:side;
+    if(yaw)basis[i+6]=along*cy+side*sy;
+    basis[i]=right*ct-normal[i]*st;
+    basis[i+3]=normal[i]*ct+right*st;
+  }
+  return {basis,normal,steer:Math.atan(1.01*(bend+curvature))};
 }
 
 // Share the final wheel placement across contact, projected shadow and

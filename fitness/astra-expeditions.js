@@ -1063,6 +1063,15 @@ export function livingRoads(me,density,{now,history,seed,epoch}={}){
   // still uses roadGap, so no draft can cross a different branch.
   function approach(r){
     const gap=roadGap(me,r);
+    // An out-and-back reverses the line one wheel at a time. Keep an
+    // already joined club within the usual 125 m along the road via the
+    // endpoint. Opposing wheels still cannot offer a draft or a new join.
+    if(r.club&&r.club===target&&me.edge===IMPORTED&&r.edge===IMPORTED&&
+       r.dir!==me.dir&&!roads[IMPORTED].source.loop){
+      const length=roads[IMPORTED].length;
+      const ahead=left(me)+(length-left(r)),behind=left(r)+(length-left(me));
+      return ahead<behind?ahead:-behind;
+    }
     if(gap!=null||!r.club||r.dir!==me.dir||me.edge===IMPORTED||left(me)>125)return gap;
     if(fork(me).i!==r.edge%8)return null;
     return left(me)+roads[r.edge].length-left(r);
