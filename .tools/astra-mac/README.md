@@ -1,4 +1,4 @@
-# Astra for Mac · 10.0.4 beta
+# Astra for Mac · 10.0.5 beta
 
 This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,7 +7,7 @@ This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. Th
 1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-10.0.4-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
+4. The output is `dist/Astra-10.0.5-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
 
 ## First ride
 
@@ -136,7 +136,7 @@ To prepare a release from the repository, start with a fresh output directory an
 
 ```sh
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
-node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 100005 10.0.4 "Release notes"
+node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 100006 10.0.5 "Release notes"
 ```
 
 Publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.

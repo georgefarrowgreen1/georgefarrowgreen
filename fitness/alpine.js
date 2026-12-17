@@ -1791,7 +1791,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(cohesion&&friends&&!wheel?.active&&(!event||event.kind==="group"))regroup(state,friends,dt);
     state.seconds+=dt;state.metres+=metres;
     if(track?.continent)markJourney(state,oldS,oldDir,metres,approach.length,track.continent);
-    if(event)raceProgress(state,event,manual,input,powerWindow?.age);
+    if(event)raceProgress(state,event,manual,input,powerWindow?.age,powerWindow?.firstAge);
     if(!state.attempt.assisted)trackAttempt(state.attempt,state,oldS,oldDir,dt,metres);
     if(oldDir===1&&approach.gain>=100&&oldS<approach.climb&&oldS+metres>=approach.climb){
       shutter={name:approach.name,height:at({...state,edge:approach.id,s:approach.climb,dir:1}).y,seconds:state.seconds};

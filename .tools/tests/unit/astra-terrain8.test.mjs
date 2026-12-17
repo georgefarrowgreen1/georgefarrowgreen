@@ -42,6 +42,30 @@ test("Summit samples reuse only their four ridge corners and retain fine relief 
   assert(Math.abs(terrain(-110,-80)-first-250)<1e-8,"same grid coordinates on a different pass");
 });
 
+test("Moving horizons reuse exact survey points but rebuild erosion and lighting on the new grid",t=>{
+  t.after(()=>installCourse(null));
+  const pass=y=>({name:"Test pass",key:"summit5",line:[[0,y,0],[30,y+50,-500],[0,y+80,-1000]]});
+  const first=installCourse(pass(1200)).points[0],height=first.y;
+  let reads=0;
+  Object.defineProperty(first,"y",{get(){reads++;return height;}});
+  const horizon=axis=>{
+    const vertices=[];
+    landscape({vertex(...args){vertices.push(args);}},axis,axis);
+    return vertices;
+  };
+  const a=[-768,-384,0,384,768],b=[-384,0,192,384,768];
+  const initial=horizon(a),coldReads=reads;
+  reads=0;
+  assert.deepEqual(horizon(a),initial);
+  assert.equal(reads,0,"no new elevation samples for an unchanged grid");
+  const shifted=horizon(b);
+  assert(reads>0&&reads<coldReads,"only the new row and column need fresh heights");
+  installCourse(pass(1200));
+  assert.deepEqual(horizon(b),shifted,"warm and cold normals, erosion and materials match");
+  installCourse(pass(1450));
+  assert.notEqual(horizon(b)[0][0][1],shifted[0][0][1],"a new road owns its own heights");
+});
+
 test("Runoff cuts converging gullies without lowering road shoulders, flat valleys or ridges",()=>{
   const center=(height,dist=40)=>tile(-80,-80,40,(x,z)=>({y:height(x,z),dist}))(20,20);
   const gully=(x,z)=>1800+.3*x+.95*Math.abs(z);

@@ -208,6 +208,80 @@ test("A pause echo cannot clear a rider's trainer selection or interfere with re
   assert.deepEqual(b.writes,[[0],[7],[8,2],[0],[7]]);
 });
 
+test("An unconfirmed pause cancels a queued resume and stops renewing control",async t=>{
+  const {trainer,hold,writes,alerts,reply}=await bike(t);
+  t.mock.timers.enable({apis:["setTimeout"]});
+  for(const result of [4,5,null]){
+    await trainer.begin();
+    await trainer.set("erg",220);
+    hold.add(8);
+    trainer.stop(true);
+    await Promise.resolve();
+    assert.deepEqual(writes.at(-1),[8,2]);
+    const count=writes.length;
+    const resume=trainer.begin({reading:()=>performance.now()});
+    if(result===null)t.mock.timers.tick(4000);
+    else reply(8,result);
+    await resume;
+    reply(8); // A late pause confirmation cannot restart a ride either.
+    await trainer.set("erg",300);
+    assert.equal(writes.length,count);
+    assert.equal(trainer.owned,false);
+    assert(!trainer.active&&!trainer.starting&&!trainer.pending);
+    assert.match(alerts.pop(),/manually/);
+  }
+  // A fresh, explicit request can still resume normally.
+  await trainer.begin();
+  assert.deepEqual(writes.slice(-2),[[0],[7]]);
+  assert(trainer.active);
+  assert.deepEqual(alerts,[]);
+});
+
+test("A rejected stop cannot start a spin-down waiting behind it",async t=>{
+  const {trainer,hold,writes,alerts,reply}=await bike(t,{spin:true}),reports=[];
+  await trainer.begin();
+  hold.add(8);
+  trainer.stop();
+  await Promise.resolve();
+  trainer.calibrate((text,done)=>{if(done)reports.push(text);});
+  reply(8,4);
+  await trainer.queue;
+  assert.deepEqual(writes,[[0],[7],[8,1]]);
+  assert.equal(trainer.calibrating,false);
+  assert.equal(reports.length,1);
+  assert.deepEqual(reports,alerts);
+});
+
+test("A queued resume honours a confirmed pause, revocation or dropped connection",async t=>{
+  const {trainer,hold,writes,alerts,reply,status}=await bike(t);
+  await trainer.begin();
+  hold.add(8);
+  const resume=async()=>{
+    trainer.stop(true);
+    await Promise.resolve();
+    trainer.begin();
+  };
+  await resume();
+  status(2,2);reply(8);
+  await trainer.queue;
+  assert.deepEqual(writes.slice(-3),[[8,2],[0],[7]]);
+  assert(trainer.active);
+  assert.deepEqual(alerts,[]);
+  await resume();
+  status(255);reply(8);
+  await trainer.queue;
+  assert.equal(alerts.length,1);
+  assert.match(alerts[0],/control lost/i);
+  assert(!trainer.active);
+  await trainer.begin();
+  await resume();
+  window.astraPeripheral({id:"test-trainer"});
+  await trainer.queue;
+  assert.equal(alerts.length,2);
+  assert.match(alerts[1],/disconnected/i);
+  assert(!trainer.active);
+});
+
 test("A revoked spin-down ends once and ignores delayed success",async t=>{
   const b=await bike(t,{spin:true}),reports=[];
   b.trainer.calibrate((text,done)=>{if(done)reports.push(text);});

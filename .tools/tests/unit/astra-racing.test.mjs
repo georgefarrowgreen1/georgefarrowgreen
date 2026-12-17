@@ -5,6 +5,7 @@ import {astra, rideWorld, exportSocialData} from "../../../functions/_fit-social
 import {at, installCourse, spawn, travel, roadGap} from "../../../fitness/alpine-course.js";
 import {classify, championshipTable, venues, eventLength} from "../../../fitness/astra-race-rules.js";
 import {raceCourse, raceSetup, raceProgress, raceHUD, pickLine, raceRows} from "../../../fitness/astra-racing.js";
+import {Sensors} from "../../../fitness/ride-recorder.js";
 
 const alex="alex-internal",maya="maya-internal",leo="leo-internal";
 async function setup(t){
@@ -61,6 +62,50 @@ test("Track and criterium use different closing geometries, continuous laps and 
     assert.match(raceHUD(st,event),/Open · Finish/);
   }
 });
+test("Championship scoring uses the first returning power packet, even across a source change",()=>{
+  const event={kind:"qualifier",course:"lake",series:"series"};
+  for(const gap of [9999,10000,10001,10350]){
+    const st={metres:0,seconds:0},sensors=new Sensors(),meter={values:{}},trainer={values:{}};
+    sensors.devices.set("power",meter);
+    sensors.devices.set("trainer",trainer);
+    const data=(...values)=>new DataView(Uint8Array.from(values).buffer);
+    raceSetup(st,event,false);
+    // Meter wins the power calculation, but the trainer is still reporting.
+    sensors.read(meter,"power",data(0,0,225,0),50);
+    sensors.read(trainer,"trainer",data(65,0,210,0),100);
+    for(let t=500;t<=11000;t+=500){
+      if(t===10500){
+        // The first returning packet is a genuine zero. The meter then
+        // takes priority, but must not move the end of the interruption.
+        sensors.read(trainer,"trainer",data(65,0,0,0),100+gap);
+        sensors.read(meter,"power",data(0,0,230,0),10490);
+      }
+      st.seconds=t/1000;
+      const power=sensors.powerWindow(t-500,t,true);
+      raceProgress(st,event,false,sensors.metrics(t,2100),power?.age,power?.firstAge);
+    }
+    assert.equal(st.raceSensor,gap<=10000,"gap of "+gap+" ms");
+    assert.equal(st.lastRacePower,10.49);
+  }
+});
+
+test("Cooling down or resuming after the finish preserves the round's power classification",()=>{
+  const event={kind:"qualifier",course:"lake",series:"series"};
+  for(const manual of [false,true]){
+    const st={metres:0,seconds:0};
+    raceSetup(st,event,manual);
+    st.metres=1000;st.seconds=90;
+    raceProgress(st,event,manual,{pwr:300});
+    const label=manual?"Open · Finish · Qualifying":"Finish · Qualifying";
+    assert.equal(raceHUD(st,event),label);
+    st.metres+=100;st.seconds+=15;
+    raceProgress(st,event,manual);
+    assert.equal(raceHUD(st,event),label);
+    raceSetup(st,event,true);
+    assert.equal(raceHUD(st,event),label);
+  }
+});
+
 test("Tactical wheel selection follows the lee side without crossing another rider or borrowing their power",()=>{
   const self={...spawn("lake"),speed:9,lane:0,crosswind:2};
   const ahead={...self,s:6,lane:0};

@@ -280,6 +280,32 @@ function erode(xs,zs,heights,verge){
   return out;
 }
 
+// A moving horizon usually overlaps most of the previous survey. Retain
+// one raw grid per road, never the eroded heights or shaded vertices:
+// neighbours can change when a summit moves to a different grid spacing.
+const horizons=new WeakMap();
+function horizonHeights(xs,zs){
+  const road=roads[IMPORTED]||publicRoads,last=horizons.get(road);
+  const heights=new Float64Array(xs.length*zs.length);
+  function overlap(axis,previous){
+    let k=0;
+    return Array.from(axis,x=>{
+      while(k<previous.length&&previous[k]<x)k++;
+      return Object.is(previous[k],x)?k:-1;
+    });
+  }
+  const cols=last&&overlap(xs,last.xs),rows=last&&overlap(zs,last.zs);
+  let cursor=0;
+  for(let j=0;j<zs.length;j++){
+    const row=last&&rows[j]>=0?rows[j]*last.xs.length:-1;
+    for(let i=0;i<xs.length;i++){
+      heights[cursor++]=row>=0&&cols[i]>=0?last.heights[row+cols[i]]:terrain(xs[i],zs[j])-6;
+    }
+  }
+  horizons.set(road,{xs:xs.slice(),zs:zs.slice(),heights});
+  return heights;
+}
+
 // Two extra samples on each side of a local tile. One for erosion, one
 // for normals and sky visibility. Adjacent tiles can arrive in any order
 // and still agree on geometry AND lighting without stitching or new draws.
@@ -291,15 +317,15 @@ export function landscape(mesh,xs,zs,sample){
     return [lo-2*step,lo-step,...a,hi+step,hi+2*step];
   };
   const xx=extend(xs),zz=extend(zs),stride=xx.length;
-  const heights=new Float64Array(stride*stride),verge=sample?new Float32Array(heights.length):null;
-  let cursor=0;
-  for(const z of zz)for(const x of xx){
-    if(sample){
+  const heights=sample?new Float64Array(stride*stride):horizonHeights(xx,zz);
+  const verge=sample?new Float32Array(heights.length):null;
+  if(sample){
+    let cursor=0;
+    for(const z of zz)for(const x of xx){
       const g=sample(x,z);
       heights[cursor]=g.y;
-      verge[cursor]=min(32,g.dist);
-    }else heights[cursor]=terrain(x,z)-6;
-    cursor++;
+      verge[cursor++]=min(32,g.dist);
+    }
   }
   const relief=erode(xx,zz,heights,verge);
   mesh.index=[];mesh.gridCount=n*n;
@@ -320,7 +346,7 @@ export function landscape(mesh,xs,zs,sample){
     const weights=cover(x,z,y);
     const tone=verge&&y>1300?verge[k]:weights[1]>.01?parcel(x,z).tone:0;
     const p=[x,y,z];
-    points.push(p);
+    if(sample)points.push(p);
     mesh.vertex(p,normal,weights,tone,ao,sample?3:4);
   }
   for(let j=1;j<n;j++)for(let k=1;k<n;k++){
