@@ -21,7 +21,10 @@ test("Local traffic is optional, bidirectional, varied, and excluded from closed
   const st=local();
   for(const density of ["off","bogus","__proto__"])assert.equal(roadRiders(st,density),null);
   for(const flag of [{closedRoad:true},{tt:true},{stage:0}])assert.equal(roadRiders({...st,...flag},"busy"),null);
-  const [quiet,regular,busy]=["quiet","regular","busy"].map(level=>roadRiders(st,level,27));
+  // Compare the two profiles on the same form day. The seed alone
+  // doesn't freeze the roster, and a rider can be on a recovery ride.
+  const departure=Date.UTC(2026,11,18,14)/1000;
+  const [quiet,regular,busy]=["quiet","regular","busy"].map(level=>roadRiders(st,level,27,departure));
   assert(quiet.nearby.length<regular.nearby.length&&regular.nearby.length<busy.nearby.length);
   for(const field of [quiet,regular,busy]){
     assert(field.nearby.some(r=>r.dir===-st.dir&&roadViewGap(st,r)>0));
@@ -33,6 +36,7 @@ test("Local traffic is optional, bidirectional, varied, and excluded from closed
   }
   assert.equal(new Set(regular.nearby.map(r=>r.kind)).size,8);
   const climber=regular.nearby.find(r=>r.kind==="Climber"),rouleur=regular.nearby.find(r=>r.kind==="Rouleur");
+  assert(Math.abs(climber.form-rouleur.form)<1e-9);
   assert(climber.cruise<rouleur.cruise&&climber.cruise/climber.body.kg>rouleur.cruise/rouleur.body.kg);
   assert(new Set(busy.all.map(r=>r.edge)).size===publicRoads.length);
   const remote=busy.all.find(r=>r.remote),s=remote.s;
@@ -41,6 +45,18 @@ test("Local traffic is optional, bidirectional, varied, and excluded from closed
   assert.equal(packScreen(st,"solo",busy.nearby),undefined);
   assert.deepEqual(rideScreen(st,{pwr:172},{turns:false,mode:"solo",others:busy.nearby}),
     rideScreen(st,{pwr:172},{turns:false,mode:"solo",others:[]}));
+});
+
+test("Rider specialities persist across four weeks of rotating shifts and recovery days",()=>{
+  const start=Date.UTC(2026,11,17,4,50)/1000;
+  const basePower=r=>r.cruise/(1+r.form);
+  for(let shift=0;shift<28*8;shift++){
+    const field=roadRiders(local(),"regular",27,start+shift*3*3600);
+    const climber=field.nearby.find(r=>r.kind==="Climber");
+    const rouleur=field.nearby.find(r=>r.kind==="Rouleur");
+    assert(climber.cruise<rouleur.cruise);
+    assert(basePower(climber)/climber.body.kg>basePower(rouleur)/rouleur.body.kg);
+  }
 });
 
 test("An approaching cyclist passes independently, then becomes joinable only after our U-turn",()=>{
