@@ -24,7 +24,7 @@ try{
     };
     Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
-      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"10.3.2",nativeHome:true,fanBridge:true};}
+      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"11.0.0",nativeHome:true,fanBridge:true};}
       if(q.action==="begin"){
         if(!window.astraID||q.owner!==window.astraID||q.entry!==window.oneUse)return false;
         window.oneUse=null;
@@ -155,6 +155,13 @@ try{
   assert.equal(await p.getByLabel(/Allow Companion to shift/).count(),0);
   await assert.rejects(p.evaluate(()=>fetch("/api/fitness/astra",{method:"POST",
     headers:{"X-Inflite-Route-Owner":window.astraID},body:JSON.stringify({op:"companion",action:"command",kind:"shift"})})),/Unavailable for Astra/);
+  await button("Ride").click();
+  await button("Change route").click();
+  await button("Plan by time").click();
+  await p.locator(".as-duration").selectOption("90");
+  await p.locator('.as-timed-option[data-route="serra"]').click();
+  await p.locator(".as-time-summary").filter({hasText:"90 min"}).waitFor();
+  await shot("time-map");
   await p.evaluate(()=>{window.verified="true";});
   await button("Start ride").click();
   await p.locator(".rr-note").filter({hasText:/licence|account|connection/i}).waitFor();
@@ -163,6 +170,7 @@ try{
   await p.evaluate(()=>{window.verified=true;});
   await button("Start ride").click();
   await button("Pause").waitFor();
+  await p.locator(".al-home-time").filter({hasText:/Back in ~\d+ min/}).waitFor();
   await p.waitForFunction(()=>["open","update"].includes(window.observed.companion));
   await p.waitForTimeout(2400);
   await button("Pause").click();
@@ -177,6 +185,7 @@ try{
   assert.equal(await p.evaluate(()=>window.observed.checks),3);
   assert(await p.evaluate(()=>!!window.observed.store["ride-in-progress"]));
   await button("Finish").click();
+  await p.locator(".as-time-result").filter({hasText:"90 min"}).waitFor();
   await button("Save FIT on Mac").click();
   await p.locator(".rr").waitFor({state:"detached"});
   const solo=await p.evaluate(()=>window.observed);

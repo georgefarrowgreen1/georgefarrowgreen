@@ -182,7 +182,47 @@ try{
     await layout("race");
     await click("Close");
     await panel.waitFor({state:"detached"});
+    // The north shore's four exits reverse their screen order on the
+    // opposite approach. ETA follows pick, never visual button position.
+    const homeGuide={minutes:48,budget:60,options:[39,88,114,48].map((minutes,pick)=>({pick,minutes}))};
+    const approach={...spawn("lake"),edge:3,s:2670,pick:3,speed:10,seconds:330,metres:2670,homeGuide};
+    frame=()=>rideScreen(approach,{pwr:200},{turns:true,mode:"solo"});
+    ({id}=await request({action:"open",data:frame()}));ack=0;
+    await start();
+    const home=panel.locator(".ac-return"),corniche=panel.locator(".ac-turns button").filter({hasText:"Corniche d’Azur"});
+    await panel.getByText("48 min to return · 12 min spare").waitFor();
+    assert.equal(await corniche.getAttribute("data-return"),"fit");
+    assert.equal(await corniche.locator(".ac-slope").innerText(),"48 min");
+    for(const [width,height] of [[390,844],[320,568],[844,390],[568,320]]){
+      await page.setViewportSize({width,height});
+      await layout("return-"+width);
+      assert(await home.evaluate(el=>{
+        const badge=el.getBoundingClientRect(),map=el.parentElement;
+        return badge.left>=map.getBoundingClientRect().left+30&&badge.bottom<=map.querySelector("button").getBoundingClientRect().top;
+      }),"Keep compass and zoom control clear at "+width);
+    }
+    await page.setViewportSize({width:390,height:844});
+    Object.assign(approach,{dir:-1,edge:5,s:90});
+    homeGuide.budget=50;
+    await panel.getByText("48 min to return · 2 min spare").waitFor();
+    assert.equal(await corniche.getAttribute("data-return"),"tight");
+    assert.equal(await panel.locator(".ac-turns button").last().getAttribute("aria-pressed"),"true");
+    await corniche.focus();
+    homeGuide.budget=44;
+    await panel.getByText("48 min to return · 4 min over").waitFor();
+    assert.equal(await corniche.getAttribute("data-return"),"over");
+    assert.match(await corniche.getAttribute("aria-label"),/48 min to return, over time/);
+    assert(await corniche.evaluate(b=>document.activeElement===b));
+    await corniche.click();
+    await panel.getByText("Turn set · Corniche d’Azur").waitFor();
+    assert.deepEqual(command,{kind:"turn",edge:5,dir:-1,pick:3});
+    delete approach.homeGuide;
+    await home.waitFor({state:"hidden"});
+    assert.equal(await panel.locator(".ac-turns [data-return]").count(),0);
+    assert.match(await corniche.locator(".ac-slope").innerText(),/% max/);
+    await click("Close");
+    await panel.waitFor({state:"detached"});
     assert.deepEqual(err,[]);
-    console.log("PASS Companion screens, settings, haptics, gaps, signals, reconnection and Earth exits");
+    console.log("PASS Companion screens, settings, haptics, gaps, signals, reconnection, Earth exits and return guidance");
   }finally{clearInterval(timer);installCourse(null);}
 }finally{sql.close();await browser.close();}

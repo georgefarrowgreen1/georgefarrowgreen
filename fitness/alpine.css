@@ -2381,3 +2381,90 @@ dialog.as-route-browser,.as-route-browser * {box-sizing:border-box}
   .rr.as-studio .al-route-atlas .al-map-tools button:is(:first-of-type,:last-of-type) {font-size:20px}
   .rr.as-studio .al-route-atlas .al-distance-scale {display:none}
 }
+
+/* Local time planning, in the existing route sheet. */
+.as-route-actions,.as-time-note {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px var(--side)
+}
+.as-route-actions .as-route-count {padding:0;margin:0 4px}
+.as-route-browser :is(button.as-by-time,button.as-back-routes) {
+  display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:670;color:var(--mint);padding:0 6px
+}
+.as-route-browser :is(button.as-by-time,button.as-back-routes):hover {background:var(--fill)}
+dialog.as-route-browser.as-timing[open] {
+  grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto minmax(0,1fr)
+}
+.as-timing :is(.as-route-search,.as-route-actions,.as-route-results,.as-route-filters) {display:none}
+.as-time-controls,.as-timed-options {display:grid;gap:10px;margin:0 var(--side);min-width:0}
+.as-time-controls {grid-template-columns:repeat(2,minmax(0,1fr));margin-top:15px}
+.as-time-controls label {color:var(--muted);font-size:14px;font-weight:570;min-width:0}
+.as-time-controls select {
+  display:block;min-height:46px;width:100%;font:inherit;font-size:16px;font-weight:630;
+  background:var(--fill);color:var(--ink);border:1px solid var(--line);margin-top:5px;padding:7px 12px;border-radius:16px
+}
+.as-time-controls option {background:light-dark(#f1f8ff,#0d2030);color:var(--ink)}
+.as-time-note small,.as-time-hint {color:var(--muted);font-size:13px}
+.as-time-note small {text-align:right}
+.as-time-hint {margin:0 4px 3px;grid-column:1/-1}
+.as-timed-options {
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;align-content:start;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,354px),1fr));grid-auto-rows:max-content;
+  padding:4px;margin-inline:calc(var(--side) - 4px)
+}
+.as-timed-options button.as-timed-option {
+  background:var(--fill);text-align:left;display:flex;align-items:center;justify-content:space-between;
+  padding:14px 16px;gap:12px;min-width:0;min-height:78px;border:1px solid var(--line);border-radius:21px
+}
+.as-timed-option span {display:grid;min-width:0;gap:4px;overflow-wrap:anywhere}
+.as-timed-option strong {font-size:17px;line-height:1.26;letter-spacing:-.025em}
+.as-timed-option small {color:var(--muted);font-size:13px}
+.as-timed-option span:last-child {text-align:right;flex:none;white-space:nowrap}
+.as-timed-option span:last-child small,.as-timed-option small.as-suggestion {color:var(--mint);font-weight:680}
+.as-timed-option small.as-suggestion {display:flex;gap:4px;align-items:center}
+.as-timed-options .as-timed-option[data-recommended=true] {
+  background:linear-gradient(120deg,light-dark(#c7faeb,#174a4f),var(--fill));border-color:var(--mint)
+}
+.as-timed-options .as-timed-option:hover {border-color:var(--mint)}
+.as-timed-option:is([data-margin=tight],[data-margin=over]) span:last-child small {color:light-dark(#914005,#ffbc94)}
+.as-time-summary,.as-time-result {
+  display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:19px;
+  color:light-dark(#083f3f,#a2f8e2);background:light-dark(#dbfcf3eb,#072637ed);border:1px solid #70d8c759
+}
+.as-time-summary span {flex:1;min-width:0}
+.as-time-result {flex-direction:column;align-items:start;gap:4px}
+.as-time-summary small,.as-time-result small {display:block;color:inherit;font-size:13px}
+.rr .as-time-summary button {min-height:44px;padding:4px 9px;font-size:14px;background:transparent;color:inherit}
+.al-home-time {
+  display:flex;justify-content:center;align-items:center;gap:6px;color:#9cf6da;line-height:1.3;
+  font-size:clamp(12px,1vw,16px);font-variant-numeric:tabular-nums;padding:3px 0 5px
+}
+.al-home-time small {color:#e1f2ff;font-size:.94em}
+.al-home-time:is([data-margin=tight],[data-margin=over]) small {color:#ffcb99}
+.al-home-time[hidden] {display:none}
+.rr .al-racing .aw-meet small {overflow-wrap:anywhere}
+.rr .al-racing .aw-meet .aw-rejoin {grid-column:1 / -1;color:#a9ffea;font-variant-numeric:tabular-nums}
+@media(max-height:490px) {
+  .as-route-actions {grid-column:1/-1}
+  .as-time-controls {margin-top:2px}
+  .as-time-controls label {display:flex;align-items:center;gap:6px}
+  .as-time-controls select {min-height:44px;flex:1;margin:0}
+  .al-home-time {font-size:11px;padding-block:1px}
+}
+@media(max-width:375px),(max-height:490px) and (max-width:840px) {
+  .al-home-time small,.al-home-time svg {display:none}
+  .as-timed-options button.as-timed-option {padding:12px}
+  .as-timed-option strong {font-size:16px}
+  .as-timed-option small {font-size:12px}
+}
+@media(max-width:640px) and (orientation:portrait) {
+  .al-hud:has(.al-home-time:not([hidden])) :is(.al-map,.al-sensors,.al-crowd,.al-map-tools,.al-target) {
+    margin-top:32px
+  }
+}
+@media(min-width:641px) and (max-width:879px),(max-height:520px) and (orientation:landscape) {
+  .al-hud:has(.al-home-time:not([hidden])) .al-target {margin-top:24px}
+}
+.al-home-time small {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.al-home-time b {white-space:nowrap}
+.al-hud .ac-road[data-return]:not([aria-pressed=true]) .ac-slope span {color:#a2f8e2}
+.al-hud .ac-road:is([data-return=over],[data-return=tight]):not([aria-pressed=true]) .ac-slope span {color:#ffcb99}

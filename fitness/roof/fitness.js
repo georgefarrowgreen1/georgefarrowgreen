@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "10.3.2";
-export const NEWS = "Astra reconnects your trainer and power meter automatically. Pair your trainer once to use its built-in power. U-turns now carry your speed into the new direction.";
+export const BUILD = "11.0.0";
+export const NEWS = "Astra 11 helps you choose a loop by time and effort. See your route on a detailed map and compare return times at junctions on the ride screen and Companion.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

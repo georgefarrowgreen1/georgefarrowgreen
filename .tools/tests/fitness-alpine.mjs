@@ -557,6 +557,23 @@ async function reconnectRide(kind,width){
   await p.context().close();
   console.log("PASS "+kind+" automatic reconnect, first retry after "+delay+" ms, fresh telemetry, one picker, teardown");
 }
+// Measuring the button alone misses lines of text that spill out of a
+// compressed row and cover the next route. Check the rendered text boxes.
+async function checkRouteText(buttons,width){
+  const overflow=await buttons.evaluateAll(nodes=>nodes.filter(button=>{
+    const box=button.getBoundingClientRect();
+    const walker=document.createTreeWalker(button,NodeFilter.SHOW_TEXT);
+    const range=document.createRange();
+    while(walker.nextNode()){
+      range.selectNodeContents(walker.currentNode);
+      for(const r of range.getClientRects())
+        if(r.width&&r.height&&(r.top<box.top-1||r.bottom>box.bottom+1||r.left<box.left-1||r.right>box.right+1))return true;
+    }
+    return false;
+  }).map(button=>button.dataset.route||button.innerText));
+  assert.deepEqual(overflow,[],"Text fits inside each route button at "+width);
+}
+
 // ASTRA_ROUTES=1. Browse through the same entry point on touch and keyboard.
 // Dismissing a picker must not lose the workout or the chosen starting point.
 async function browseRoutes(){
@@ -571,22 +588,7 @@ async function browseRoutes(){
     const search=picker.getByRole("searchbox",{name:"Search routes"});
     const choice=key=>picker.locator('button[data-route="'+key+'"]');
     const control=name=>picker.getByRole("button",{name,exact:true});
-    // Measuring the button alone misses lines of text that spill out of a
-    // compressed row and cover the next route. Check the rendered text boxes.
-    const checkText=async buttons=>{
-      const overflow=await buttons.evaluateAll(nodes=>nodes.filter(button=>{
-        const box=button.getBoundingClientRect();
-        const walker=document.createTreeWalker(button,NodeFilter.SHOW_TEXT);
-        const range=document.createRange();
-        while(walker.nextNode()){
-          range.selectNodeContents(walker.currentNode);
-          for(const r of range.getClientRects())
-            if(r.width&&r.height&&(r.top<box.top-1||r.bottom>box.bottom+1||r.left<box.left-1||r.right>box.right+1))return true;
-        }
-        return false;
-      }).map(button=>button.dataset.route||button.innerText));
-      assert.deepEqual(overflow,[],"Text fits inside each route button at "+width);
-    };
+    const checkText=buttons=>checkRouteText(buttons,width);
     const rows=picker.locator("button[data-route]");
     const show=async title=>{
       await picker.waitFor();
@@ -790,6 +792,127 @@ async function browseRoutes(){
     assert(!await change.count(),"A paused ride keeps its original course");
     await p.context().close();
     console.log("PASS route discovery, one-step selection, map outlines, preferences and launch at "+width);
+  }
+  assert.deepEqual(errors,[]);
+}
+// ASTRA_PLANNER=1. Choose a real road by time, ride it, recover the draft,
+// then go back the way we came. No sensor or private route is required.
+async function planByTime(){
+  for(const [width,height] of [[390,844],[320,568],[1440,900]]){
+    const hub=width>=1200;
+    const {p,dialog,click,shot,state}=await open(alex,hub,width,width===320?"light":"dark",true);
+    await p.setViewportSize({width,height});
+    // Match Chromium's --disable-webgl fallback in headless WebKit. Explicit
+    // ALPINE_GPU runs still exercise the 3D world on both browsers.
+    if(process.env.WEBKIT&&!gpu)await p.evaluate(()=>{
+      const get=HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext=function(kind,...args){
+        return kind==="webgl2"?null:get.call(this,kind,...args);
+      };
+    });
+    const picker=p.locator("dialog.as-route-browser[open]");
+    const plan=picker.getByRole("button",{name:"Plan by time",exact:true});
+    const time=picker.locator(".as-duration"),effort=picker.locator(".as-effort");
+    const options=picker.locator(".as-timed-options .as-timed-option");
+    const coast=picker.locator('.as-timed-option[data-route="region4"]');
+    const best=picker.locator('.as-timed-option[data-recommended="true"]');
+    const summary=dialog.locator(".as-time-summary");
+    const hud=dialog.locator(".al-home-time");
+    const check=async(el,title)=>{
+      await el.waitFor();
+      assert(await el.evaluate(n=>{
+        const box=n.getBoundingClientRect();
+        return box.left>=-1&&box.right<=innerWidth+1&&n.scrollWidth<=n.clientWidth+1&&
+          !/NaN|Infinity|undefined/.test(n.innerText);
+      }),title+" fits at "+width);
+      await shot("planner-"+width+"-"+title);
+    };
+    await click("Change route");
+    if(hub)await plan.press("Enter");
+    else await plan.tap();
+    await time.selectOption("60");
+    await effort.selectOption("150");
+    const slow=await coast.innerText();
+    await effort.selectOption("200");
+    const estimated=await coast.innerText();
+    assert.match(estimated,/Corniche d’Azur/);
+    assert.match(estimated,/\d+\s*min/);
+    assert.notEqual(estimated,slow,"Changing power updates the coastal estimate");
+    await best.waitFor();
+    const short=await best.getAttribute("data-route");
+    await time.selectOption("120");
+    assert.notEqual(await best.getAttribute("data-route"),short,"A longer ride opens up new roads");
+    await time.selectOption("60");
+    assert.equal(await best.getAttribute("data-route"),short);
+    await check(picker,"options");
+    await checkRouteText(options,width);
+    assert(await options.evaluateAll(rows=>rows.length>=2&&rows.every(r=>
+      r.getBoundingClientRect().height>=44&&r.scrollWidth<=r.clientWidth+1
+    )),"All time suggestions fit and are tappable at "+width);
+    if(width===390){
+      await p.setViewportSize({width:844,height:390});
+      await check(picker,"landscape");
+      await checkRouteText(options,844);
+      await p.setViewportSize({width,height});
+    }
+    if(hub)await coast.press("Enter");
+    else await coast.tap();
+    await picker.waitFor({state:"hidden"});
+    assert.equal(await dialog.locator(".as-route-name h3").innerText(),"Corniche d’Azur");
+    const map=dialog.locator(".al-explore .al-atlas");
+    await map.locator(".al-distance-scale").filter({hasText:/\d/}).waitFor();
+    assert.match(await map.locator("canvas").getAttribute("aria-label"),/Corniche d’Azur/);
+    await check(summary,"map");
+    assert.match(await summary.innerText(),/60\s*min/);
+    await click("Start ride");
+    await dialog.locator(".al-load").waitFor({state:"hidden"});
+    const checkTime=async title=>{
+      await check(hud,title);
+      const blocked=await hud.evaluate(el=>{
+        const top=el.closest(".al-top").getBoundingClientRect();
+        const others=el.closest(".al-hud").querySelectorAll(".al-map,.al-sensors,.al-crowd,.al-target,.al-map-tools");
+        return [...others].filter(n=>{
+          const r=n.getBoundingClientRect();
+          return r.width&&r.height&&Math.min(top.right,r.right)>Math.max(top.left,r.left)+1&&
+            Math.min(top.bottom,r.bottom)>Math.max(top.top,r.top)+1;
+        }).map(n=>n.className);
+      });
+      assert.deepEqual(blocked,[],"Return clock clears ride controls at "+p.viewportSize().width);
+    };
+    await checkTime("ride");
+    assert.match(await hud.innerText(),/\d+\s*min/);
+    if(width===390){
+      await p.setViewportSize({width:844,height:390});
+      await checkTime("landscape-ride");
+      await p.setViewportSize({width,height});
+    }
+    await click("Pause");
+    if(width===390){
+      await click("Keep for later");
+      await dialog.waitFor({state:"hidden"});
+      await p.locator(".rr-launch").click();
+      await dialog.getByText(/Recovered on this device/).waitFor();
+    }
+    await click("Resume");
+    await dialog.locator(".al-load").waitFor({state:"hidden"});
+    await hud.waitFor();
+    assert.match(await hud.innerText(),/\d+\s*min/);
+    await p.waitForFunction(()=>parseFloat(document.querySelector(".al-totals b")?.textContent)>4);
+    await click("U-turn");
+    await hud.filter({hasText:/~1 min|Back at start/}).waitFor();
+    await checkTime("return");
+    await click("Pause");
+    await click("Finish");
+    const result=dialog.locator(".as-time-result");
+    await check(result,"finish");
+    assert.match(await result.innerText(),/Corniche d’Azur.*60\s*min/);
+    assert.match(await result.innerText(),/U-turn/);
+    await click("Save ride");
+    await dialog.waitFor({state:"hidden"});
+    assert.equal(state.uploads.length,1);
+    assert(!/homeGuide|homePlan/.test(JSON.stringify(state.uploads[0])),"Planning data stays off the saved activity");
+    await p.context().close();
+    console.log("PASS route timing, ride guidance, resume, U-turn and save at "+width);
   }
   assert.deepEqual(errors,[]);
 }
@@ -1256,6 +1379,8 @@ try{
     await reconnectRide("trainer",1440);
     await reconnectRide("power",390);
     assert.deepEqual(errors,[]);
+  }else if(process.env.ASTRA_PLANNER){
+    await planByTime();
   }else if(process.env.ASTRA_ROUTES){
     await browseRoutes();
   }else if(process.env.ASTRA_SETUP){
