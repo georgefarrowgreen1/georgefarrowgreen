@@ -863,7 +863,8 @@ async function planByTime(){
     await map.locator(".al-distance-scale").filter({hasText:/\d/}).waitFor();
     assert.match(await map.locator("canvas").getAttribute("aria-label"),/Corniche d’Azur/);
     await check(summary,"map");
-    assert.match(await summary.innerText(),/60\s*min/);
+    assert.match(await summary.innerText(),/60\s*min.*200\s*W/);
+    await checkRouteText(summary.locator("span"),width);
     await click("Start ride");
     await dialog.locator(".al-load").waitFor({state:"hidden"});
     const checkTime=async title=>{

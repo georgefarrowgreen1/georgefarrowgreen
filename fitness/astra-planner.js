@@ -59,7 +59,7 @@ export function planner(dialog,rows,rider,current,far,high,accept){
 
 export function timeSummary(p,clear){
   const text=h("span",{},h("b",{},p.budget+" min ride · "+p.watts+" W"),
-    h("small",{},"Return estimates update as you ride."));
+    h("small",{},"Live return time"));
   return h("div.as-time-summary",{},icon("today",19),text,
     h("button",{type:"button","aria-label":"Remove time plan",onclick:clear},"Remove"));
 }

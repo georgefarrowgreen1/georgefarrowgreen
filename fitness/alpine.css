@@ -2432,7 +2432,7 @@ dialog.as-route-browser.as-timing[open] {
 }
 .as-time-summary span {flex:1;min-width:0}
 .as-time-result {flex-direction:column;align-items:start;gap:4px}
-.as-time-summary small,.as-time-result small {display:block;color:inherit;font-size:13px}
+.rr .as-time-summary small,.rr .as-time-result small {display:block;color:inherit;font-size:13px;white-space:normal;overflow-wrap:anywhere}
 .rr .as-time-summary button {min-height:44px;padding:4px 9px;font-size:14px;background:transparent;color:inherit}
 .al-home-time {
   display:flex;justify-content:center;align-items:center;gap:6px;color:#9cf6da;line-height:1.3;
