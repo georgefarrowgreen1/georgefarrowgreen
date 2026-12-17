@@ -183,10 +183,13 @@ export async function companion(D,owner,b,now=Date.now()){
           OR json_extract(?4,'$.earth.distance')>250
           OR json_extract(?4,'$.dir')<>json_extract(command,'$.dir')) THEN NULL
         ELSE command END
-      WHERE owner=?1 AND id=?2 RETURNING command,seq`,
+      WHERE owner=?1 AND id=?2 RETURNING command,seq,sent`,
       b.id,now,frame(b.data),seq,now-5000).first();
     if(!row)return {closed:true};
-    return {seq:row.seq,command:row.command&&JSON.parse(row.command)};
+    const command=row.command&&JSON.parse(row.command);
+    // The publisher can bound the remaining transit time without comparing
+    // device clocks. Keep the existing command shape for older clients.
+    return {seq:row.seq,command,...(command?.kind==="shift"?{shiftAgeMs:Math.max(0,now-row.sent)}:{})};
   }
   if(b.action==="command"){
     const {kind}=b;
