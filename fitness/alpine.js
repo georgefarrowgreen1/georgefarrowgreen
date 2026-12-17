@@ -11,7 +11,7 @@ import {readPacingCourse} from "./roof/route-files.js";
 import {journeyDesk,recordJourney,markJourney,journeyCue,checkpoint,publicJourney,restoreCourse,recoveryCourse} from "./astra-journeys.js";
 import {earthPicker,earthTurnPanel} from "./astra-earth.js";
 import {worldWind,rainBand,applyEarthChoice,showHandSignal,roadViewGap} from "./alpine-course.js";
-import {garageData,fittingRoom,locker} from "./astra-garage.js";
+import {setupSnapshot,cloudGarage,fittingRoom,locker} from "./astra-garage.js";
 import {visibleStyle} from "./astra-identity.js";
 import {twinForms,twinSetup,spawnTwin,stepTwin,tyreSetup,twinGap} from "./astra-twin.js";
 import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls,rideAnalysis,analysisPanel,relayStart} from "./astra-racing.js";
@@ -585,7 +585,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       result,btn("Refresh",poll),btn("Exit setup",()=>{event=null;mode="solo";broadcast=false;redraw();}));
     poll();return info;
   }
-  const wardrobe=garageData(preferences),view={angle:52,custom:false};
+  const wardrobe=setupSnapshot(preferences),view={angle:52,custom:false};
   let closeGarage=()=>{};
   let kit=outfit(state.outfit||wardrobe.kit),style=visibleStyle(state.style||wardrobe.style);
   const forms=twinForms(history,ftp);
@@ -672,7 +672,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   let group=null,analyse,active=false,scene,frame=0,manual=false,watts=140,pace=27;
   let peers=restored?.ride?.bunch||[],wheel,meetup,pack,input={},rollout=0,clock=0,tag=0,stopDraw=()=>{},refresh=()=>{};
   // Measurements remain local unless the rider asks to update their private profile.
-  const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:"hoods",psi:wardrobe.psi,parts:wardrobe.parts,bike:bikes[kit[3]].mass};
+  const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:wardrobe.position,psi:wardrobe.psi,parts:wardrobe.parts,bike:wardrobe.bike};
   let remember=false,fields=[],rider,explore=false,showFPS=false;
   let endPreview=()=>{};
   const screen=rideDisplay();
@@ -854,6 +854,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const switcher=h("div.as-garage-tabs",{role:"group","aria-label":"Garage sections"});
     const show=next=>{
       fitOpen=next;
+      if(next)fit.append(cloud.panel);
+      else note.after(cloud.panel);
       equipment.hidden=next;fit.hidden=!next;
       switcher.firstChild.setAttribute("aria-pressed",String(!next));
       switcher.lastChild.setAttribute("aria-pressed",String(next));
@@ -870,10 +872,33 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     };
     const room=fittingRoom({kit,style,view,label,select,btn,update,book,settings,metric});
     const {box:fit,refresh}=measurements(room.estimate);
-    closeGarage=room.destroy;
+    const snapshot=(slots=wardrobe.slots)=>setupSnapshot({
+      kit,style,psi:settings.psi,parts:settings.parts,slots,bike:settings.bike??9,position:settings.position
+    });
+    const cloud=cloudGarage({owner,current,offline,view,btn,
+      snapshot:()=>fields[2]?.validity.valid===false?null:snapshot(),
+      async restore(result,live){
+        if(wardrobe.saving||!live())return false;
+        // Commit to this account before changing the preview. Block competing
+        // edits and ride starts only for the duration of the local write.
+        wardrobe.saving=wardrobe.loading=panel.inert=true;
+        try{
+          const saved=setupSnapshot(result.setup);
+          await storage.put(["alpine-kit",owner],saved);
+          if(!live())return false;
+          kit=saved.kit;style=saved.style;wardrobe.slots=saved.slots;
+          const {parts,psi,bike,position}=saved;
+          Object.assign(settings,{parts,psi,bike,position});
+          view.loaded=result;
+          redraw();
+          return true;
+        }catch{return false;}
+        finally{wardrobe.saving=wardrobe.loading=panel.inert=false;}
+      }
+    });
+    closeGarage=()=>{cloud.destroy();room.destroy();};
     room.hero.prepend(title);
     panel.append(room.hero,h("div.rr-panel.ag-shop",{},switcher,fit,equipment));
-    show(fitOpen);
     ["Jersey","Skin tone","Design","Bike","Frame colour","Wheels","Helmet","Shoes"].forEach((name,i)=>{
       const choice=select(list[i].map((v,j)=>[String(j),v]),String(kit[i]),v=>{
         kit[i]=Number(v);
@@ -916,7 +941,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(wardrobe.saving||!current())return false;
       wardrobe.saving=true;
       try{
-        await storage.put(["alpine-kit",owner],{kit:kit.slice(),style:visibleStyle(style),psi:settings.psi||0,parts:settings.parts,slots});
+        await storage.put(["alpine-kit",owner],snapshot(slots));
         note.textContent="Kit saved";return true;
       }catch{note.textContent="Couldn’t save this kit. It’s ready for this ride.";return false;}
       finally{wardrobe.saving=false;}
@@ -956,6 +981,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       equipment.append(label("Trophy room",reward));
     }
     if(room.trophies)equipment.append(room.trophies);
+    show(fitOpen);
     return panel;
   }
   function paceSummary(){
@@ -2422,7 +2448,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     review,destroy(){serial++;clearStudio();stop();summitPhoto?.image.close?.();summitPhoto=shutter=null;installCourse(null);},
     valid:()=>{
       if(event&&!eventReady){selectArea("Ride");refreshEvent();document.querySelector(".ax-meet")?.scrollIntoView({block:"nearest"});return false;}
-      if(busy)return false;
+      if(busy||wardrobe.loading)return false;
       const invalid=fields.find(el=>!el.validity.valid);
       if(!invalid)return true;
       selectArea("Garage");

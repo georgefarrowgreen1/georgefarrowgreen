@@ -392,5 +392,7 @@ export async function dropFitness(env, userId) {
   await dropTimes(env, userId);
   if (await D.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='fx_races'").first())
     await D.prepare("DELETE FROM fx_races WHERE user_id=?").bind(userId).run();
+  if (await D.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='fx_astra_setup'").first())
+    await D.prepare("DELETE FROM fx_astra_setup WHERE user_id=?").bind(userId).run();
   await deleteRouteData(env, userId);
 }

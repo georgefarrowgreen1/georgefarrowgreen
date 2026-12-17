@@ -1,8 +1,10 @@
 import { social, socialImage, rideWorld, astra } from "../../_fit-social.js";
+import { astraSetup, saveAstraSetup } from "../../_astra-setup.js";
 import { schemaContext } from "../../_schema.js";
 import { appearanceOf } from "../../_appearance.js";
 // Fitness's own API, at fitness.inflite.ai only, and only signed in with the site's account (the site's
 // cookie, from Fitness's own pages: functions/_fitness.js has what's kept and how).
+//   GET|POST /api/fitness/astra-setup  private Astra garage, updated against an expected revision
 //   POST   /api/fitness/routes/generate  road, gravel and mountain-bike loops or routes through ordered map pins
 //   GET|PUT|DELETE /api/fitness/routes/plan the account’s planned route and departure
 //   GET    /api/fitness/me            who's signed in, your record (numbers, plan, workouts, choices) and your activities' rows
@@ -141,7 +143,26 @@ const routing = new Map();
 let sweepAt = 0, searchOrder = 0;
 const duplicateSearch = () => new HttpError(409, "This route search is already running.");
 const supersededSearch = () => new HttpError(409, "A newer route search has started.");
+async function privateSetup({ request, env }) {
+  const write = request.method === "POST";
+  // A browser can omit Origin on a same-origin GET. A cross-site request
+  // must never be able to read a setup, even with a valid cookie.
+  if (write || request.headers.has("Origin")) sameOrigin(request);
+  const site = request.headers.get("Sec-Fetch-Site");
+  if (site && site !== "same-origin") throw new HttpError(403, "Open Astra from Fitness.");
+  const user = await signedIn(request, env);
+  routeOwner(request, user, true);
+  await pace(env, "astra:setup:" + (write ? "save:" : "read:") + user.id, write ? 180 : 600, 3600e3);
+  if (!write) return json(await astraSetup(env, user.id));
+  if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    throw new HttpError(415, "Send your setup as JSON.");
+  }
+  const result = await saveAstraSetup(env, user.id, await body(request, 8192));
+  return json(result, result.error ? 409 : 200);
+}
 const ROUTES = {
+  "GET astra-setup": privateSetup,
+  "POST astra-setup": privateSetup,
   "POST ride-weather": async ({ request, env }) => {
     sameOrigin(request);
     const user=await signedIn(request,env);

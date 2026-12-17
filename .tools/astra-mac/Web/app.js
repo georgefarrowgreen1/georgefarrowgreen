@@ -28,6 +28,9 @@ window.fetch=async(path,opts={})=>{
   if(typeof path!=="string"||!path.startsWith("/api/fitness/"))return plain(path,opts);
   const owner=account?.id;
   if(!owner||account.offline)throw Error("Reconnect to InFlite for this feature.");
+  // A delayed Garage save must never be reassigned to the current rider.
+  if(path==="/api/fitness/astra-setup"&&new Headers(opts.headers).get("X-Inflite-Route-Owner")!==owner)
+    throw Error("Rider changed.");
   let body=opts.body||null;
   if(body instanceof FormData)body={meta:body.get("meta"),file:await encode(body.get("file"))};
   if(account?.id!==owner)throw Error("Rider changed.");

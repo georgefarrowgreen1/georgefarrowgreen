@@ -142,6 +142,7 @@ final class RideRelay: NSObject, URLSessionWebSocketDelegate {
 final class InFlite {
   enum Failure: Error { case invalid, offline, signedOut }
   static let origin = "https://fitness.inflite.ai"
+  private static let setupPath = "/api/fitness/astra-setup"
   private let jar: WKHTTPCookieStore
   private var epoch = UUID()
   private static func makeSession() -> URLSession {
@@ -164,6 +165,7 @@ final class InFlite {
     session = Self.makeSession()
   }
   static func permitted(_ path: String, method: String) -> Bool {
+    if path == setupPath { return method == "GET" || method == "POST" }
     if method == "POST" {
       return ["/api/fitness/acts", "/api/fitness/ride-weather", "/api/fitness/ride-world",
         "/api/fitness/astra"].contains(path)
@@ -182,6 +184,7 @@ final class InFlite {
     switch path {
     case "/api/fitness/acts": r.timeoutInterval = 120
     case "/api/fitness/ride-world": r.timeoutInterval = 6
+    case setupPath: r.timeoutInterval = 10
     default: r.timeoutInterval = 30
     }
     r.setValue(origin, forHTTPHeaderField: "Origin")
@@ -199,7 +202,8 @@ final class InFlite {
       data.append(Data("\r\n--\(boundary)--\r\n".utf8))
       r.httpBody = data
     } else if method == "POST" {
-      guard let json = body as? String, json.utf8.count <= 1024 * 1024 else { throw Failure.invalid }
+      let limit = path == setupPath ? 8192 : 1024 * 1024
+      guard let json = body as? String, json.utf8.count <= limit else { throw Failure.invalid }
       r.setValue("application/json", forHTTPHeaderField: "Content-Type")
       r.httpBody = Data(json.utf8)
     }

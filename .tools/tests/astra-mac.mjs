@@ -17,7 +17,7 @@ try{
   await p.addInitScript(()=>{
     const store={},write=[];let online=false;
 
-    window.observed={store,write,home:0,trainerWrites:[]};
+    window.observed={store,write,home:0,trainerWrites:[],setupRequests:[]};
     window.outputs=[];
     window.AudioContext=class extends AudioContext{
       constructor(...args){super(...args);window.outputs.push(this);}
@@ -75,6 +75,16 @@ try{
       }
       if(q.action==="api"){
         if(!online||q.owner!=="test")throw Error("Offline rides must stay local");
+        if(q.path==="/api/fitness/astra-setup"){
+          window.observed.setupRequests.push(q.method);
+          const latest=window.observed.savedSetup||{revision:0,setup:null};
+          if(q.method==="GET")return {status:200,body:JSON.stringify(latest)};
+          if(q.method!=="POST")throw Error("Unexpected setup method");
+          const {revision,setup}=JSON.parse(q.body);
+          if(revision!==latest.revision)return {status:409,body:JSON.stringify({...latest,error:"Setup changed"})};
+          window.observed.savedSetup={revision:revision+1,setup};
+          return {status:200,body:JSON.stringify(window.observed.savedSetup)};
+        }
         if(q.path==="/api/fitness/astra"&&JSON.parse(q.body).op==="companion"){
           window.observed.companion=JSON.parse(q.body).action;
           return {status:200,body:JSON.stringify({id:"test-companion"})};
@@ -125,6 +135,18 @@ try{
       if(destination==="garage"&&gpu)await target.getByRole("slider",{name:"Rotate rider"}).waitFor();
       const box=await target.boundingBox();
       assert(box.y>=0&&box.y+Math.min(42,box.height)<=p.viewportSize().height,destination+" must be in view");
+      if(destination==="garage"){
+        assert.deepEqual(await p.evaluate(()=>window.observed.setupRequests),[]);
+        await p.locator(".ag-cloud summary").click();
+        await button("Save to cloud").click();
+        await p.getByText("Setup saved to InFlite.",{exact:true}).waitFor();
+        await button("Load from cloud").click();
+        await button("Load setup").click();
+        await p.getByText("Setup loaded on this device.",{exact:true}).waitFor();
+        assert.deepEqual(await p.evaluate(()=>window.observed.setupRequests),["GET","POST","GET"]);
+        assert.deepEqual(await p.evaluate(()=>JSON.parse(window.observed.store["alpine-kit"])),
+          await p.evaluate(()=>window.observed.savedSetup.setup));
+      }
       await p.waitForFunction(()=>window.observed.passport?.rides===8&&window.observed.passport.distance===97);
       assert.deepEqual(await p.evaluate(()=>window.observed.trainerWrites),[]);
       await p.reload();
@@ -135,7 +157,16 @@ try{
     if(gpu)await p.evaluate(()=>window.astraMetalEnable(120));
   }
   assert(!await launch({}));
+  const setup={kit:[1,0,0,0,0,0,0,0],style:{},psi:80,slots:[null,null,null],bike:9,position:"hoods"};
+  const requestSetup=(owner,body)=>p.evaluate(async({owner,body})=>{
+    const headers=new Headers({"Content-Type":"application/json"});
+    if(owner)headers.set("X-Inflite-Route-Owner",owner);
+    const res=await fetch("/api/fitness/astra-setup",{headers,method:body?"POST":"GET",body:JSON.stringify(body)});
+    return [res.status,await res.json()];
+  },{owner,body});
+  const update={revision:0,setup},saved={revision:1,setup};
   await p.evaluate(()=>window.astraSignedIn({id:"test",offline:true}));
+  await assert.rejects(requestSetup("test",update),/Reconnect to InFlite/);
   assert(await launch({}));
   assert.equal(await p.locator(".rr-modes,.rr-alpine").count(),0);
   await button("Devices").click();
@@ -249,6 +280,14 @@ try{
   await p.evaluate(()=>window.goOnline());
   await p.waitForFunction(()=>window.observed.store.pending==="[]");
   assert.equal(await p.evaluate(()=>JSON.parse(window.observed.upload.meta).id),JSON.parse(result.store.pending)[0].meta.id);
+  await assert.rejects(requestSetup(),/Rider changed/);
+  await assert.rejects(requestSetup("previous",update),/Rider changed/);
+  assert.deepEqual(await requestSetup("test"),[200,{revision:0,setup:null}]);
+  assert.deepEqual(await requestSetup("test",update),[200,saved]);
+  assert.deepEqual(await requestSetup("test",update),[409,{...saved,error:"Setup changed"}]);
+  assert.deepEqual(await requestSetup("test"),[200,saved]);
+  assert.deepEqual(await p.evaluate(()=>window.observed.setupRequests),["GET","POST","POST","GET"]);
+  console.log("PASS Mac Garage setup transfer, conflict and rider isolation");
   await p.evaluate(()=>{window.observed.upload=null;});
   assert(await launch({companion:true,sensors:{heart:"strap"}}));
   await button("Devices").click();

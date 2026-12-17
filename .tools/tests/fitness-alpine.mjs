@@ -1100,6 +1100,8 @@ try{
     await a.shot("garage");
     await a.click("Save kit on device");
     await a.dialog.getByText("Kit saved",{exact:true}).waitFor();
+    const {checkCloudGarage}=await import("./astra-cloud-garage.mjs");
+    await checkCloudGarage(a,()=>open(alex,mobile,mobile?1280:320,mobile?"light":"dark",true),alex,env);
     await a.click("Ride");
     await a.click("Start ride");
     await a.dialog.locator(".al-heading").getByText(/Marsh Café/).waitFor();

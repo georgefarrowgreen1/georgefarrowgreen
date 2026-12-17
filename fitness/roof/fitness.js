@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "10.0.7";
-export const NEWS = "Fitness clears profile data when your account changes and keeps activity search in focus.";
+export const BUILD = "10.1.0";
+export const NEWS = "Save your Astra Garage to InFlite and load it on another device, including your bike, riding position and three kit slots.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
