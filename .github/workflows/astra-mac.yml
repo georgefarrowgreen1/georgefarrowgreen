@@ -2,7 +2,7 @@ name: Astra Mac beta
 on:
   workflow_dispatch:
   push:
-    branches: [fix/astra-612]
+    branches: [fix/astra-612, release/astra-mac-11.5.1-beta]
     paths:
       - .github/workflows/astra-mac.yml
       - .tools/astra-mac/**
@@ -65,7 +65,7 @@ jobs:
       - name: Verify installed app and bundled ride engine
         run: |
           set -eu
-          disk=.tools/astra-mac/dist/Astra-11.5.0-universal.dmg
+          disk=.tools/astra-mac/dist/Astra-11.5.1-universal.dmg
           mount="$RUNNER_TEMP/astra-check"
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$disk"
           trap 'hdiutil detach "$mount"' EXIT
@@ -74,8 +74,11 @@ jobs:
           codesign -dv "$app" 2>&1 | grep 'Signature=adhoc'
           lipo "$app/Contents/MacOS/Astra" -verify_arch arm64 x86_64
           uname -m
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "11.5.1"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")" = "115101"
           test -s "$app/Contents/Resources/World/index.html"
           node --check "$app/Contents/Resources/World/astra.js"
+          ditto "$app/Contents/Resources/World" "$RUNNER_TEMP/astra-world-from-disk"
           test -L "$mount/Applications"
           installed="$RUNNER_TEMP/Astra.app"
           ditto "$app" "$installed"
@@ -103,8 +106,58 @@ jobs:
           wait "$pid" || true
           cd .tools/astra-mac/dist
           shasum -a 256 *.dmg > SHA256SUMS
+      - name: Exercise the installed renderer with a simulated trainer and live friend
+        if: matrix.os == 'macos-15'
+        run: |
+          set -euo pipefail
+          .tools/tests/node_modules/.bin/playwright install chromium
+          node .tools/tests/astra-mac.mjs "$RUNNER_TEMP/astra-world-from-disk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Astra-11.5.0-universal-${{ matrix.os }}
+          name: Astra-11.5.1-universal-${{ matrix.os }}
           path: .tools/astra-mac/dist/
           if-no-files-found: error
+
+  publish-beta:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-11.5.1-beta'
+    needs: beta
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the tested Universal beta
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=astra-mac-v11.5.1-beta.1
+          disk=Astra-11.5.1-universal.dmg
+          folder="$RUNNER_TEMP/astra-release"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::This release already exists; it was not overwritten."
+            exit 1
+          fi
+          gh run download "$GITHUB_RUN_ID" --name Astra-11.5.1-universal-macos-15 --dir "$folder"
+          cd "$folder"
+          test -s "$disk"
+          sha256sum --check --strict SHA256SUMS
+          cat > notes.md <<'NOTES'
+          Astra 11.5.1 for Mac. Universal beta for Apple silicon and Intel on macOS 14 or later.
+
+          Includes the live Ride with Friends roster and rolling join, optional roll-in assist, regrouping, and the saved Astra route map for rides synced to Fitness.
+
+          Installed and launched on virtual macOS 15 (Apple silicon and Intel) and macOS 26. The ride renderer was tested with simulated trainer and friends; no physical trainer was used.
+
+          This beta is ad hoc signed and not Apple-notarised. It is a manual beta download and does not replace any signed automatic-update feed.
+          NOTES
+          gh release create "$tag" "$disk" SHA256SUMS --target "$GITHUB_SHA" --draft --prerelease --title "Astra for Mac 11.5.1 Beta" --notes-file notes.md
+          gh release download "$tag" --pattern "$disk" --pattern SHA256SUMS --dir "$folder/verified"
+          cd "$folder/verified"
+          sha256sum --check --strict SHA256SUMS
+          cmp "$disk" "../$disk"
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+          gh release view "$tag" --json isDraft,isPrerelease,url,assets
