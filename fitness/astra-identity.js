@@ -1,3 +1,5 @@
+import {validPreferences} from "./astra-preferences.js";
+
 // Only cosmetic settings cross the live ride boundary. Never serialise
 // measurements, training history or the names of a rider's saved builds.
 export function visibleStyle(value) {
@@ -42,7 +44,7 @@ function validParts(parts, frame) {
     && (!Object.hasOwn(parts, "width") || (widths.includes(parts.width) && parts.width <= maxWidth));
 }
 const slotKeys = ["kit", "style", "psi", "parts"];
-const setupKeys = [...slotKeys, "bike", "position", "slots"];
+const setupKeys = [...slotKeys, "bike", "position", "slots", "preferences"];
 function validSlot(value, keys = slotKeys) {
   if (!only(value, keys)) return false;
   const { kit, style, psi, parts } = value;
@@ -57,6 +59,7 @@ export function validSetup(setup) {
   return setup === null || (validSlot(setup, setupKeys)
     && Number.isFinite(setup.bike) && setup.bike >= 4 && setup.bike <= 35
     && ["hoods", "tops", "drops"].includes(setup.position)
+    && (!Object.hasOwn(setup, "preferences") || validPreferences(setup.preferences))
     && Array.isArray(setup.slots) && setup.slots.length === 3
     && setup.slots.every(slot => slot === null || validSlot(slot)));
 }

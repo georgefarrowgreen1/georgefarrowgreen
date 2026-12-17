@@ -4,7 +4,7 @@ import Security
 import SwiftUI
 import WebKit
 
-// Only a dated offline entitlement goes into Keychain. InFlite credentials
+// InFlite stores a dated offline entitlement in Keychain. InFlite credentials
 // stay inside the first-party WebKit sign-in view.
 private enum Offline {
   static var key: [String: Any] {
@@ -54,6 +54,19 @@ struct AstraEntry {
 }
 
 struct SensorLink { let id: String; let name: String }
+
+// Logout invalidates every token issued for this device. A renderer
+// failure must clear the current rider without revoking saved sign-in.
+enum AstraDeparture {
+  case rendererFailure, switchRider, signOut
+  func revokesSession(remembered:Bool) -> Bool {
+    switch self {
+    case .signOut: return true
+    case .rendererFailure, .switchRider: return !remembered
+    }
+  }
+}
+
 enum SensorRole: String, CaseIterable {
   case trainer, power, heart, cadence
   var service: Int {
@@ -94,6 +107,10 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   // Kept only for the native acknowledgement screen. It deliberately
   // survives an engine restart while the rider is copying their code.
   @Published private(set) var issuedRecoveryCode: String?
+  @Published var rememberDevice = false
+  @Published private(set) var profiles:[SavedRider] = []
+  @Published private(set) var remembered = false
+  private var rotations:[String:Task<AstraAccount,Error>] = [:]
   private var standalone: AstraAccount?
   private var entry: AstraEntry?
   @Published private(set) var riding = false
@@ -138,6 +155,8 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       if oldValue != owner { passport = nil; entry = nil }
       if owner == nil {
         standalone = nil
+        remembered = false
+        rememberDevice = false
         astraAccount = false
         companion = false
         pending = ""
@@ -254,7 +273,9 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     cancelSignIn()
     resetRide()
     rider = nil
-    if let session = standalone { Task { await session.logout() } }
+    if let session = standalone, AstraDeparture.rendererFailure.revokesSession(remembered:remembered) {
+      Task { await session.logout() }
+    }
     if !astraAccount { api.reset() }
     if !engineReady && world.canRestore { world.fallback() }
     // Start again at the account selector. Never silently resume a trainer
@@ -312,7 +333,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       self.paired[role] = SensorLink(id: id, name: info["name"] as? String ?? role.label)
     }
   }
-  func launch(_ destination: RideDestination = .ride, watch: Bool = false) {
+  func launch(_ destination: RideDestination = .ride, watch: Bool = false, option:String = "", favorite:Int? = nil) {
     guard ready, owner != nil, !riding, destination.available(online: online), !watch || online else { return }
     if astraAccount {
       guard online, !watch, destination != .clubhouse else { return }
@@ -322,16 +343,18 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       verifyStandalone { [weak self] verified in
         guard let self, self.attempt == ticket else { return }
         self.busy = false
-        if verified { self.enter(destination,watch:false) }
+        if verified { self.enter(destination,watch:false,option:option,favorite:favorite) }
       }
-    } else { enter(destination,watch:watch) }
+    } else { enter(destination,watch:watch,option:option,favorite:favorite) }
   }
-  private func enter(_ destination: RideDestination, watch: Bool) {
+  private func enter(_ destination: RideDestination, watch: Bool, option:String, favorite:Int?) {
     guard ready, let owner, !riding else { return }
     download?.cancel()
     let links = Dictionary(uniqueKeysWithValues: paired.map { ($0.key.rawValue, $0.value.id) })
-    var options: [String: Any] = ["watch":watch, "companion":!astraAccount && online && companion,
+    var options: [String: Any] = ["watch":watch, "companion":online && companion,
       "sensors":links, "autoSync":autoSync, "destination":destination.rawValue]
+    options["option"] = option
+    if let favorite { options["favorite"] = favorite }
     status = ""
     busy = true
     let id = UUID()
@@ -416,7 +439,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
           key:key,recoveryCode:recoveryCode)
         guard attempt == ticket, owner == nil else { await account.logout(); return }
         issuedRecoveryCode = code
-        connect(account.rider, online:true, standalone:account)
+        await openAstra(account,ticket:ticket)
       } catch {
         guard attempt == ticket else { return }
         let denied = recoveryCode != nil ? "Check your username and most recent recovery code."
@@ -427,6 +450,123 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     }
   }
 
+  func finishPhone(_ challenge:PhoneChallenge,handle:String) {
+    guard ready, owner == nil, !riding else { return }
+    rememberDevice = false
+    let ticket = UUID()
+    attempt = ticket
+    busy = true
+    status = ""
+    Task {
+      do {
+        let account = try await AstraAccount.finishPhone(challenge,handle:handle)
+        guard attempt == ticket, owner == nil else { await account.logout(); return }
+        await openAstra(account,ticket:ticket)
+      } catch {
+        guard attempt == ticket else { return }
+        busy = false
+        status = "Couldn’t confirm sign-in. Get a new code and approve it on your phone."
+      }
+    }
+  }
+
+  private func openAstra(_ account:AstraAccount,ticket:UUID) async {
+    let requested = rememberDevice
+    rememberDevice = false
+    var stored = false
+    if requested, let rider = SavedRider(id:account.id,handle:account.handle) {
+      let old = RiderKeychain.read(rider.id)
+      if let token = try? await account.trust() {
+        guard ticket == attempt, owner == nil else { await account.logout(); return }
+        stored = RiderKeychain.store(rider,token:token,replacing:old)
+        if stored, let old, old != token { Task { await AstraAccount.forget(old) } }
+        if !stored { Task { await AstraAccount.forget(token) } }
+        profiles = RiderKeychain.profiles()
+      }
+    }
+    guard ticket == attempt, owner == nil else { await account.logout(); return }
+    connect(account.rider,online:true,standalone:account,remembered:stored,
+      notice:requested && !stored ? "Couldn’t remember this rider. Sign in again next time." : "")
+  }
+
+  func forget(_ rider:SavedRider) {
+    guard ready, owner == nil, !riding else { return }
+    let token = RiderKeychain.read(rider.id)
+    guard RiderKeychain.remove(rider.id) else {
+      status = "Unlock your Mac keychain to forget this rider."
+      return
+    }
+    profiles = RiderKeychain.profiles()
+    if let token { Task { await AstraAccount.forget(token) } }
+  }
+
+  // Device refresh is single-flight. Parallel Companion and ride-start
+  // checks must never present the same one-use token twice.
+  private func rotate(_ rider:SavedRider) async throws -> AstraAccount {
+    if let rotation = rotations[rider.id] { return try await rotation.value }
+    let task = Task<AstraAccount,Error> {
+      guard let old = RiderKeychain.read(rider.id) else { throw AstraAccount.Failure.expired }
+      do {
+        let (fresh,token) = try await AstraAccount.refresh(rider,credential:old)
+        // The server already consumed the old token. Complete its atomic
+        // replacement even after a renderer restart. Forget and sign-out
+        // delete the item, so a late result cannot re-create it. Callers
+        // check their own attempt before exposing a rider to WebKit.
+        guard RiderKeychain.store(rider,token:token,replacing:old) else {
+          await fresh.logout()
+          throw AstraAccount.Failure.expired
+        }
+        return fresh
+      } catch AstraAccount.Failure.expired {
+        RiderKeychain.remove(rider.id,matching:old)
+        profiles = RiderKeychain.profiles()
+        throw AstraAccount.Failure.expired
+      }
+    }
+    rotations[rider.id] = task
+    defer { rotations[rider.id] = nil }
+    return try await task.value
+  }
+
+  func choose(_ rider:SavedRider) {
+    guard ready, owner == nil, !riding, profiles.contains(rider) else { return }
+    let ticket = UUID()
+    attempt = ticket
+    busy = true
+    status = "Checking saved rider…"
+    Task {
+      do {
+        let account = try await rotate(rider)
+        guard attempt == ticket, owner == nil else { return }
+        connect(account.rider,online:true,standalone:account,remembered:true)
+      } catch {
+        guard ticket == attempt else { return }
+        busy = false
+        if case AstraAccount.Failure.expired = error {
+          status = "This saved sign-in has expired. Use your password or phone."
+        } else { status = "Couldn’t reach Astra. Connect to the internet and try again." }
+      }
+    }
+  }
+
+  private func withSession<T>(_ account:AstraAccount,
+                              _ work:(AstraAccount) async throws -> T) async throws -> T {
+    let ticket = attempt
+    do { return try await work(account) }
+    catch AstraAccount.Failure.expired {
+      guard ticket == attempt, owner == account.id, let current = standalone,
+        remembered, let rider = SavedRider(id:account.id,handle:account.handle)
+      else { throw AstraAccount.Failure.expired }
+      let active:AstraAccount
+      if current.sameSession(account) {
+        active = try await rotate(rider)
+        guard ticket == attempt, owner == account.id, standalone != nil else { throw AstraAccount.Failure.invalid }
+        standalone = active
+      } else { active = current }
+      return try await work(active)
+    }
+  }
+
   func renewAstraCode(password:String) {
     guard ready, !riding, astraAccount, let account = standalone, account.id == owner else { return }
     let ticket = attempt
@@ -434,7 +574,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     status = ""
     Task {
       do {
-        let code = try await account.renew(password:password)
+        let code = try await withSession(account) { try await $0.renew(password:password) }
         guard ticket == attempt, account.id == owner else { return }
         issuedRecoveryCode = code
         busy = false
@@ -465,7 +605,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     let ticket = attempt
     Task {
       do {
-        try await account.verify()
+        try await withSession(account) { try await $0.verify() }
         guard ticket == attempt, owner == account.id, standalone != nil else { return complete(false) }
         status = ""
         complete(true)
@@ -522,7 +662,8 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     busy = true
     connect(account, online: false)
   }
-  private func connect(_ account: [String: Any], online active: Bool, standalone: AstraAccount? = nil) {
+  private func connect(_ account: [String: Any], online active: Bool, standalone: AstraAccount? = nil,
+                       remembered:Bool = false, notice:String = "") {
     guard let id = account["id"] as? String else { busy = false; return }
     if owner != id {
       resetRide()
@@ -532,6 +673,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       canExport = false
     }
     owner = id
+    self.remembered = remembered
     self.standalone = standalone
     astraAccount = standalone != nil
     online = active
@@ -541,6 +683,9 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
         guard let self, self.attempt == ticket, self.owner == id else { return }
         self.busy = false
         guard case .success = result else {
+          if let session = self.standalone, AstraDeparture.rendererFailure.revokesSession(remembered:self.remembered) {
+            Task { await session.logout() }
+          }
           self.owner = nil
           self.rider = nil
           self.online = false
@@ -548,7 +693,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
           return
         }
         if active && !self.astraAccount { Offline.grant(id) }
-        self.status = ""
+        self.status = notice
         self.rider = account["name"] as? String ?? "Offline rider"
       }
   }
@@ -615,11 +760,16 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     confirm.addButton(withTitle: "Cancel")
     completionHandler(confirm.runModal() == .alertFirstButtonReturn)
   }
-  func signOut() {
+  func signOut(switching:Bool = false) {
     guard !riding, ready else { return }
     cancelSignIn()
     busy = true
     let wasAstra = astraAccount, session = standalone
+    let departure:AstraDeparture = switching ? .switchRider : .signOut
+    let keep = !departure.revokesSession(remembered:remembered)
+    let prior = session.flatMap { !keep ? RiderKeychain.read($0.id) : nil }
+    let removed = session.map { keep || RiderKeychain.remove($0.id) } ?? true
+    profiles = RiderKeychain.profiles()
     if !wasAstra { api.reset() }
     owner = nil
     rider = nil
@@ -633,7 +783,13 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     send("astraSignedIn", [:])
     if wasAstra {
       busy = false
-      if let session { Task { await session.logout() } }
+      if !removed { status = "Unlock your keychain and forget this rider to remove the saved sign-in." }
+      if let session, !keep {
+        Task {
+          await session.logout()
+          if let prior { await AstraAccount.forget(prior) }
+        }
+      }
       return
     }
     Offline.revoke()
@@ -648,7 +804,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       guard let account = standalone, owner == account.id else { return reply(nil,"Sign in to Astra.") }
       Task {
         do {
-          let result = try await account.setup(p)
+          let result = try await withSession(account) { try await $0.ride(p) }
           guard ticket == attempt, self.owner == owner, standalone != nil else { return reply(nil,"Check account.") }
           reply(result,nil)
         } catch {
@@ -703,6 +859,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     else { return reply(nil, "Open Astra first.") }
     switch action {
     case "ready":
+      profiles = RiderKeychain.profiles()
       available = Offline.read() != nil
       FileHandle.standardError.write(Data("Astra ride engine ready\n".utf8))
       engineReady = true
@@ -819,7 +976,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       }
     case "get", "put", "del":
       guard owner == q["owner"] as? String, let key = q["key"] as? String, !astraAccount || key != "pending",
-        ["ride-in-progress", "astra", "alpine-kit", "rider", "pending", "sensors", "earth"].contains(key)
+        ["ride-in-progress", "astra", "alpine-kit", "rider", "pending", "sensors", "earth", "astra-preferences"].contains(key)
       else { return reply(nil, "Check account.") }
       do {
         let scope = astraAccount ? "astra-account:" + owner : owner

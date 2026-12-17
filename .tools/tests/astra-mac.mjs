@@ -24,7 +24,7 @@ try{
     };
     Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
-      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"10.2.1",nativeHome:true,fanBridge:true};}
+      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"10.3.0",nativeHome:true,fanBridge:true};}
       if(q.action==="begin"){
         if(!window.astraID||q.owner!==window.astraID||q.entry!==window.oneUse)return false;
         window.oneUse=null;
@@ -36,7 +36,8 @@ try{
         return window.verified;
       }
       if(window.astraID&&(q.key==="pending"||q.action==="sync"||q.action==="relay"||
-        (q.action==="api"&&q.path!=="/api/fitness/astra-setup"))){
+        (q.action==="api"&&q.path!=="/api/fitness/astra-setup"&&!(q.path==="/api/fitness/astra"&&
+          ["handoff","companion"].includes(JSON.parse(q.body).op))))){
         window.observed.blocked.push(q.action);
         throw Error("InFlite bridge access from Astra-only rider");
       }
@@ -150,7 +151,10 @@ try{
   await p.getByText("Setup loaded on this device.",{exact:true}).waitFor();
   assert.deepEqual(await p.evaluate(()=>window.observed.setupRequests),["GET","POST","GET"]);
   await button("Devices").click();
-  assert.equal(await p.getByLabel(/Share directions and live readings/).count(),0);
+  assert(await p.getByLabel(/Share directions and live readings/).isChecked());
+  assert.equal(await p.getByLabel(/Allow Companion to shift/).count(),0);
+  await assert.rejects(p.evaluate(()=>fetch("/api/fitness/astra",{method:"POST",
+    headers:{"X-Inflite-Route-Owner":window.astraID},body:JSON.stringify({op:"companion",action:"command",kind:"shift"})})),/Unavailable for Astra/);
   await p.evaluate(()=>{window.verified="true";});
   await button("Start ride").click();
   await p.locator(".rr-note").filter({hasText:/licence|account|connection/i}).waitFor();
@@ -159,6 +163,7 @@ try{
   await p.evaluate(()=>{window.verified=true;});
   await button("Start ride").click();
   await button("Pause").waitFor();
+  await p.waitForFunction(()=>["open","update"].includes(window.observed.companion));
   await p.waitForTimeout(2400);
   await button("Pause").click();
   await button("Keep for later").click();

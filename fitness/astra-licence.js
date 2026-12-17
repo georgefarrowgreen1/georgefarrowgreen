@@ -1,15 +1,17 @@
 // A licence creates a separate Astra rider. Keep the session in this page,
 // never in an InFlite cookie, address, saved ride or browser storage.
+import {passkeysSupported,signInPasskey,addPasskey,listPasskeys,removePasskey} from "./astra-passkeys.js";
 import {h,icon,svg} from "./ui.js";
 
-async function request(data,signal){
+export async function request(data,signal,route="astra-licence",withCookie=false){
   const ctrl=new AbortController(),abort=()=>ctrl.abort();
   if(signal?.aborted)abort();
   signal?.addEventListener("abort",abort,{once:true});
-  const timer=setTimeout(abort,15000);
+  const timer=setTimeout(abort,route==="astra-road"?60000:15000);
   try{
-    const response=await fetch("/api/fitness/astra-licence",{
-      method:"POST",headers:{"Content-Type":"application/json"},credentials:"omit",
+    const response=await fetch("/api/fitness/"+route,{
+      method:"POST",headers:{"Content-Type":"application/json",...(data.action==="passkey-add"&&{"X-Astra-Passkey":"register"})},
+      credentials:(["trust","refresh","forget"].includes(data.action)||withCookie)?"same-origin":"omit",
       cache:"no-store",redirect:"error",signal:ctrl.signal,body:JSON.stringify(data)
     });
     const body=await response.json().catch(()=>null);
@@ -21,23 +23,98 @@ async function request(data,signal){
   }
 }
 
-function session({id,handle,token}){
+// Only an opt-in marker lives in web storage. A rotating, host-only
+// HttpOnly cookie is required to actually obtain an access token.
+const trusted="astra:trusted";
+function trustMarker(){
+  try{return localStorage.getItem(trusted);}catch{return null;}
+}
+export const hasTrust=()=>!!trustMarker();
+function clearTrust(marker){
+  if(marker&&trustMarker()===marker)try{localStorage.removeItem(trusted);}catch{}
+}
+const locked=fn=>navigator.locks?.request?navigator.locks.request("astra-refresh",fn):fn();
+async function refreshToken(marker){
+  return locked(async()=>{
+    if(!marker||trustMarker()!==marker)return null;
+    try{
+      const result=await request({action:"refresh",client:"web"});
+      return trustMarker()===marker?{...result,marker}:null;
+    }catch(e){
+      if(e.status!==401)throw e;
+      if(navigator.locks?.request)clearTrust(marker);
+      return null;
+    }
+  });
+}
+export async function restoreRider(){
+  const saved=await refreshToken(trustMarker());
+  return saved&&session(saved);
+}
+export function session({id,handle,token,marker}){
   if(!/^astra-[0-9a-f]{32}$/.test(id)||!/^[a-z0-9_]{3,24}$/.test(handle)||!/^[0-9a-f]{64}$/.test(token))
     throw Error("Invalid Astra session.");
-  return {
+  let issued=Date.now(),renewing;
+  // Renew before dispatching the first request after a long ride. Retrying
+  // writes after a failure could duplicate a device or a route change.
+  async function authenticated(fields,signal,route){
+    await user.refresh();
+    return request({...fields,token},signal,route);
+  }
+  const user={
     id,handle,
+    async remember(){
+      try{
+        await locked(async()=>{
+          // Keep older tabs from using or clearing a newer rider’s sign-in.
+          const next=crypto.randomUUID();
+          localStorage.setItem(trusted,next);
+          try{await request({action:"trust",client:"web",token});marker=next;}
+          catch(e){clearTrust(next);throw e;}
+        });
+      }catch{user.warning="Signed in for this session. This device couldn’t be remembered.";}
+    },
+    async refresh(){
+      if(!token||!marker||Date.now()-issued<23*3600e3)return;
+      renewing??=refreshToken(marker).then(value=>{
+        // A different tab might have chosen another account.
+        if(!token||value?.id!==id||value.handle!==handle||!/^[0-9a-f]{64}$/.test(value.token)){
+          marker=null;return;
+        }
+        issued=Date.now();token=value.token;
+      }).finally(()=>{renewing=null;});
+      await renewing;
+    },
     async verify(){
-      const account=await request({action:"me",token});
+      const account=await authenticated({action:"me"});
       return account.id===id&&account.handle===handle;
     },
-    setup:(value,signal)=>request({action:"setup",owner:id,token,value},signal),
-    renew:(password,signal)=>request({action:"renew",token,password},signal),
+    qr:fields=>authenticated(fields),
+    link:(action,value,signal)=>authenticated({action,owner:id,value},signal),
+    road:(value,signal)=>authenticated({owner:id,value},signal,"astra-road"),
+    setup:(value,signal)=>authenticated({action:"setup",owner:id,value},signal),
+    renew:(password,signal)=>authenticated({action:"renew",password},signal),
+    async add(password,signal){await user.refresh();return addPasskey(request,token,password,signal);},
+    async remove(password,key,signal){await user.refresh();return removePasskey(request,token,password,key,signal);},
+    async keys(signal){await user.refresh();return listPasskeys(request,token,signal);},
+    devices:signal=>authenticated({action:"devices"},signal),
+    revoke:(id,signal)=>authenticated({action:"revoke-device",id},signal),
+    async password(password,newPassword,signal){
+      await user.refresh();
+      await locked(async()=>{
+        await request({action:"password",token,password,newPassword},signal,"astra-licence",!!marker&&trustMarker()===marker);
+        clearTrust(marker);
+        marker=null;
+      });
+    },
     logout(){
-      const sent=request({action:"logout",token});
-      token=null;
-      return sent;
+      const data={action:"logout",token},owns=!!marker&&trustMarker()===marker;
+      clearTrust(marker);
+      token=marker=null;
+      return locked(()=>request(data,undefined,"astra-licence",owns&&!hasTrust()));
     }
   };
+  return user;
 }
 
 const eye=visible=>svg(`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -48,7 +125,7 @@ const flows={
   check:["Create Astra account","Check your licence","Enter the single-use key from your admin. Checking it won’t use it.","Continue","Checking key…"],
   signup:["Create Astra account","Create account","Choose the login you’ll use on the web and Mac.","Create account","Creating account…"],
   signin:["Sign in to Astra","Welcome back","Sign in with your Astra username and password.","Sign in","Signing in…"],
-  recover:["Reset password","Reset password","Use the code saved at signup or in Account settings. This signs out your other devices.","Reset password","Resetting password…"],
+  recover:["Reset password","Reset password","Use the code saved at signup or in Account settings. This signs out other devices and removes your passkeys.","Reset password","Resetting password…"],
   renew:["Account settings","Recovery code","Generate a code to reset your Astra password if you forget it. Any previous code will stop working.","Generate recovery code","Generating code…"]
 };
 
@@ -113,6 +190,24 @@ export function astraLogin(first,{account,withInFlite}={}){
     const password=h("input",{id:"ax-password",name:"password",type:"password",maxlength:128,required:true,enterkeyhint:"go"});
     const key=h("input",{id:"ax-key",type:"password",autocomplete:"off",spellcheck:"false",autocorrect:"off",
       autocapitalize:"characters",maxlength:96,required:true,enterkeyhint:"go"});
+    const remember=h("input",{type:"checkbox","aria-label":"Remember this device"});
+    const rememberRow=h("label.ax-trust",{},remember,h("span",{},"Remember this device",h("small",{},"30 days · Private devices only")));
+    const passkey=button("Use a passkey",async()=>{
+      if(busy)return;
+      clear();scrub();pending(true);
+      try{
+        const rider=session(await signInPasskey(request,signal));
+        if(signal.aborted)return;
+        if(remember.checked)await rider.remember();
+        close(rider);
+      }catch(error){
+        if(signal.aborted)return;
+        pending(false);
+        status.hidden=false;
+        status.textContent=error.name==="NotAllowedError"?"No passkey selected. Try again or enter your password.":"Couldn’t use that passkey. Sign in with your password.";
+        passkey.focus();
+      }
+    },"ax-key-login");
     const helper=h("small",{id:"ax-format"},"3–24 letters, numbers or underscores");
     const meter=h("span.ax-step");
     const verified=h("div.ax-verified",{},icon("check",17),"Licence verified");
@@ -148,11 +243,11 @@ export function astraLogin(first,{account,withInFlite}={}){
     }
     function pending(value){
       // Never discard the only copy of a code once its request could have committed.
-      dismiss.disabled=value&&["signup","recover","renew"].includes(step);
+      dismiss.disabled=value&&(["signup","recover","renew"].includes(step)||remember.checked);
       busy=value;
       form.setAttribute("aria-busy",String(value));
       for(const input of [handle,password,key])input.readOnly=value;
-      for(const el of [next,back,reveal,toSignIn,toCreate,recover,inflite])el.disabled=value;
+      for(const el of [next,back,reveal,remember,passkey,toSignIn,toCreate,recover,inflite])el.disabled=value;
       next.textContent=flows[step][value?4:3];
     }
     function display(action){
@@ -161,6 +256,7 @@ export function astraLogin(first,{account,withInFlite}={}){
       const [name,heading,hint]=flows[step];
       if(!signup)licence="";
       clear();scrub();pending(false);
+      if(!signup)remember.checked=false;
       dialog.dataset.step=step;
       dialog.setAttribute("aria-label",name);
       back.hidden=!(signup||reset);
@@ -178,11 +274,12 @@ export function astraLogin(first,{account,withInFlite}={}){
       if(signup)parts.push(helper);
       if(reset||check)parts.push(field(reset?"Recovery code":"Licence key",key));
       if(!check)parts.push(field(reset?"New password":"Password",password,reveal));
-      if(login)parts.push(recover);
+      if(login||signup)parts.push(h("div.ax-options",{},rememberRow,login&&recover));
       form.replaceChildren(...parts,status,next);
+      if(login&&passkeysSupported())form.append(passkey);
       if(login)form.append(toCreate);
       if(check||signup)form.append(toSignIn);
-      if(check||login)form.append(h("div.ax-included",{},h("small",{},"Already use InFlite? No key needed."),inflite));
+      if(withInFlite&&(check||login))form.append(h("div.ax-included",{},h("small",{},"Already use InFlite? No key needed."),inflite));
       if(reset)form.append(toSignIn);
       dialog.replaceChildren(top);
       if(check||signup){
@@ -216,6 +313,12 @@ export function astraLogin(first,{account,withInFlite}={}){
     }
     dialog.oncancel=e=>{e.preventDefault();if(!issued&&!dismiss.disabled)cancel();};
     window.addEventListener("pagehide",cancel,{signal});
+    key.addEventListener("paste",event=>{
+      if(step!=="check")return;
+      const code=event.clipboardData?.getData("text/plain").match(/\bASTRA(?:-[A-F0-9]{4}){8}\b/gi);
+      if(code?.length!==1)return;
+      event.preventDefault();key.value=code[0];clear();
+    });
     form.oninput=clear;
     form.onsubmit=async e=>{
       e.preventDefault();
@@ -241,6 +344,8 @@ export function astraLogin(first,{account,withInFlite}={}){
             ...(step==="signup"&&{key:licence}),...(reset&&{recoveryCode:key.value.trim()})},signal);
         if(signal.aborted)return;
         const rider=renew?account:session(result);
+        if(!renew&&!reset&&remember.checked)await rider.remember();
+        if(signal.aborted)return;
         if(codePattern.test(result.recoveryCode))showCode(result.recoveryCode,rider);
         else if(renew)throw Error();
         else close(rider);

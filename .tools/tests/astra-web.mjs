@@ -373,6 +373,7 @@ test("An Astra-only rider can renew a recovery code, reset a password and sign b
   const settings = dialog(page, "Account settings");
   await settings.waitFor();
   await inspect(page, "account");
+  await button(settings, "Recovery code").click();
   await field(settings, "Password").fill(replacement);
   await button(settings, "Generate recovery code").click();
   await settings.getByRole("alert").waitFor();
@@ -532,4 +533,55 @@ test("An Astra-only rider signs up once, returns without the key, and saves a lo
   checkFit(await readFile(await download.path()));
   await ride.waitFor({ state: "detached" });
   await checkStorage(page);
+});
+
+test("Astra invitations lead to a private rider overview with favourites and Quick Ride", async t => {
+  for (const width of [390, 1440]) {
+    const { page, state } = await open(t, width);
+    if(width===1440)state.me = meAnswer();
+    await page.goto("about:blank"); // A fresh navigation from the invitation
+    await page.goto(origin + "/#create");
+    const form = page.getByRole("dialog");
+    await field(form, "Licence key").evaluate((el, key) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "Your Astra invitation\n" + key + "\nhttps://astra.inflite.ai/#create");
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+    }, key);
+    assert.equal(await field(form, "Licence key").inputValue(), key);
+    assert.equal(page.url(), origin + "/");
+    state.me = { signedIn: false };
+    await createAccount(page, form);
+    await button(page, "Guided setup").waitFor();
+    assert.doesNotMatch(await page.locator(".aw-dashboard").innerText(), /undefined|null/);
+    await signOut(page);
+    assert.equal(await page.locator(".aw-dashboard").count(), 0);
+    await page.evaluate(async owner => {
+      const { idb } = await import("/roof/idb.js");
+      const { noteRide } = await import("/astra-home.js");
+      await idb.put(["astra-preferences", owner], { last: { name: "Orchard", route: "orchard", dir: 1 },
+        favorites: [{ name: "Lake Alba", route: "lake", dir: 1 }] });
+      await idb.put(["astra", owner], { records: {}, roads: [], distance: 18750, gain: 100, rides: 4, peaks: ["pass"], honours: ["First ascent"], weeks: { week: "pass" } });
+      const start = Date.UTC(2026, 11, 16, 12);
+      await noteRide(idb, owner, { start }, { dist: 18500, secs: 2700 });
+      await noteRide(idb, owner, { start }, { dist: 18750, secs: 2700 });
+      await noteRide(idb, "another", { start }, { dist: 79700, secs: 4200 });
+    }, guest.id);
+    await button(page, "Sign in to Astra").click();
+    await field(form, "Astra username").fill(guest.handle);
+    await field(form, "Password").fill(password);
+    await button(form, "Sign in").click();
+    await page.locator(".aw-portrait svg").first().waitFor();
+    assert.equal(await page.locator(".aw-home").getAttribute("data-region"), "coast");
+    assert.match(await page.locator(".aw-dashboard").innerText(), /First ascent/);
+    assert.equal(await page.locator(".aw-recent div").count(), 1);
+    assert.equal(await page.locator(".aw-recent strong").innerText(), "18.8 km");
+    await inspect(page, "rider");
+    const sound = button(page, "Ambient sound");
+    await sound.click();
+    await page.locator('.aw-circle[aria-pressed="true"]').waitFor();
+    await button(page, width === 390 ? "Lake Alba" : "Quick Ride").click();
+    await checkSetup(page);
+    assert.equal(await sound.getAttribute("aria-pressed"), "false");
+    assert.equal(await page.getByRole("combobox", { name: "Route", exact: true }).inputValue(), width === 390 ? "lake" : "orchard");
+  }
 });

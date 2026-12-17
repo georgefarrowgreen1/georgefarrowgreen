@@ -75,6 +75,7 @@ import { snapshotOf } from "../../_fittoday.js";
 import { avatarKey } from "../../_profile.js";
 import { sharesOf, offersOf } from "../../_fitshare.js";
 import {trainingRecords} from "../../_fitrhythm2.js";
+import { astraRoad } from "../../_astra-road.js";
 import { astraSetup } from "../../_astra-setup.js";
 import { exportSocialData } from "../../_fit-social.js";
 import { exportRouteData } from "../../_fitroutes.js";
@@ -1138,6 +1139,7 @@ const ROUTES = {
         // (each day's ride time, set in Fitness (Ride At) or by Today)
         plannedRoute: await exportRouteData(env, u.id),
         astraSetup: await astraSetup(env, u.id),
+        astraRoad: await astraRoad(env, u.id),
         social: await exportSocialData(env, u.id),
         trainingSessions: await trainingRecords(env, u.id, {all:true}),
         rideTimes: (await fitnessTimes(env, u.id)).map((x) => ({ day: x.day, start: iso(x.start), stop: iso(x.stop), timeZone: x.tz, sport: x.sport, setBy: x.source })) },

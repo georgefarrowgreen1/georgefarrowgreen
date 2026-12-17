@@ -2,7 +2,10 @@
 // upload as Fitness, without mounting any of the other apps on this origin.
 import {h,icon,svg,macImage,macRelease} from "./ui.js";
 import {me,signInWord,handback,upload,gzip,fileOf} from "./account.js";
-import {astraLogin} from "./astra-licence.js";
+import {approvePhone,phoneLink,signInWithPhone} from "./astra-qr.js";
+import {welcome,riderHome,noteRide} from "./astra-home.js";
+import {accountPanel} from "./astra-access.js";
+import {astraLogin,hasTrust,restoreRider} from "./astra-licence.js";
 import {idb} from "./roof/idb.js";
 import {openRecorder} from "./ride-recorder.js";
 import {summarise} from "./load.js";
@@ -20,9 +23,14 @@ home.querySelector(".aw-install").append(
   h("a",{href:macRelease+macImage,download:macImage,rel:"noreferrer noopener",
     "aria-label":"Download for Mac","aria-describedby":"aw-req"},
     icon("download",18),h("span",{},"Download for Mac"),h("b",{},"Mac beta")));
+const scene=welcome(home,idb,notice);
 const action=(label,onclick)=>h("button.aw-action",{type:"button",onclick},label,arrow());
 const loginKey="astra:sign-in";
-let rider,standalone,recorder,busy=false,redirecting=false,epoch=0;
+let rider,standalone,recorder,busy=false,redirecting=false,epoch=0,cleanupPhone;
+const intent=location.hash;
+const pairing=phoneLink(intent);
+let settings=intent==="#account",switching=false;
+const activating=intent==="#create";
 
 async function signIn(){
   if(redirecting||rider)return;
@@ -41,19 +49,26 @@ async function signIn(){
   }
 }
 async function separate(step){
-  if(busy||redirecting||recorder||(rider&&step!=="renew"))return;
+  if(busy||redirecting||recorder||(rider&&step!=="account"))return;
   busy=true;
   try{
     notice("");
-    const account=await astraLogin(step,{account:standalone,withInFlite:signIn});
+    if(step==="account"){
+      if(!standalone||await accountPanel(standalone)!=="renew")return;
+      step="renew";
+    }
+    const account=step==="phone"?await signInWithPhone():await astraLogin(step,{account:standalone,withInFlite:signIn});
     if(!account)return;
     standalone=rider=account;
     render();
+    if(account.warning)notice(account.warning);
     launch.querySelector(".aw-action").focus({preventScroll:true});
+    if(settings){settings=false;queueMicrotask(()=>separate("account"));}
   }finally{busy=false;}
 }
 function logout(){
   if(!standalone||busy||recorder)return;
+  dismissPhone();
   const old=standalone;
   rider=standalone=null;
   old.logout().catch(()=>{});
@@ -61,15 +76,33 @@ function logout(){
   notice("Signed out of Astra.");
   launch.querySelector(".aw-secondary").focus({preventScroll:true});
 }
+async function phone(event,send){
+  if(!rider||busy||recorder)return;
+  const active=rider,current=()=>rider===active,metric=rider.data?.prefs?.units!=="imperial";
+  const trigger=event.currentTarget;
+  busy=trigger.disabled=true;
+  try{
+    const {openHandoff,openPhone}=await import("./astra-handoff.js");
+    if(!current())return;
+    dismissPhone();
+    cleanupPhone=send?openHandoff(active.id,current,standalone?.link,metric):openPhone(active.id,current,metric,standalone?.link);
+  }catch{notice("Couldn’t open the phone controls. Try again.");}
+  finally{busy=trigger.disabled=false;}
+}
+
 function render(){
+  home.querySelector(".aw-dashboard")?.remove();
   home.classList.toggle("aw-connected",!!rider);
   intro.textContent=slogan;
   if(!rider){
+    scene.set(null);
     const entry=(label,hint,onclick,extra="")=>h("button.aw-action.aw-entry"+extra,
       {type:"button",onclick,"aria-label":label,"aria-description":hint},h("span",{},label,h("small",{},hint)),arrow());
     launch.replaceChildren(entry("Sign in with InFlite","Included with your InFlite account",signIn),
       entry("Sign in to Astra","Use your Astra username",()=>separate("signin"),".aw-secondary"),
-      h("button.aw-register",{type:"button",onclick:()=>separate("check")},keyIcon(),"Create Astra account"));
+      h("div.aw-links",{},
+        h("button.aw-register",{type:"button",onclick:()=>separate("check")},keyIcon(),"Create Astra account"),
+        h("button.aw-register",{type:"button",onclick:()=>separate("phone")},icon("device",18),"Sign in with phone")));
     return;
   }
   const name=rider.name||rider.handle||"InFlite rider";
@@ -77,14 +110,28 @@ function render(){
     h("span.aw-avatar",{"aria-hidden":"true"},Array.from(name)[0].toUpperCase()),
     h("div.aw-details",{},h("span",{},standalone?"Astra account":"InFlite account"),
       standalone?h("strong",{},"@"+name):h("a",{href:"https://inflite.ai/account/"},name)),
-    standalone&&h("button.aw-exit",{type:"button",onclick:logout},"Sign out"));
+    standalone?h("button.aw-exit",{type:"button",onclick:logout},"Sign out"):
+      h("button.aw-exit",{type:"button",onclick:()=>{
+        if(busy||recorder)return;
+        switching=true;rider=null;render();notice("InFlite is still signed in. Choose a separate Astra rider or return to InFlite.");
+      }},"Switch rider"));
   if(standalone)intro.textContent="Your Garage syncs across devices. Rides save as FIT files on this device.";
-  launch.replaceChildren(account,action("Set up ride",ride));
-  if(standalone)launch.append(h("button.aw-register",{type:"button",onclick:()=>separate("renew")},icon("sliders",18),"Account settings"));
+  const primary=h("button.aw-choice",{type:"button",hidden:true});
+  const panel=h("aside.aw-dashboard",{"aria-label":"Rider overview"});
+  launch.replaceChildren(account,action("Set up ride",ride),primary,
+    h("div.aw-tools",{},h("button",{type:"button",onclick:e=>phone(e,true)},icon("upload",18),"Send route"),
+      h("button",{type:"button",onclick:e=>phone(e,false)},icon("device",18),"Companion")));
+  home.append(panel);
+  riderHome({rider,storage:idb,scene,panel,primary,ride}).catch(()=>{
+    panel.remove();
+    if(primary.isConnected)notice("Couldn’t load your local ride history. Ride setup is available.");
+  });
+  if(standalone)launch.append(h("button.aw-register",{type:"button",onclick:()=>separate("account")},icon("sliders",18),"Account settings"));
 }
 async function refresh(code){
   const generation=++epoch;
   rider=null;
+  home.querySelector(".aw-dashboard")?.remove();
   launch.replaceChildren(h("div.aw-progress",{},code?"Finishing sign-in…":"Checking your account…"));
   try{
     let answer;
@@ -95,7 +142,14 @@ async function refresh(code){
     }else if(code)sessionStorage.removeItem(loginKey);
     answer??=await me();
     if(generation!==epoch)return;
-    if(answer.signedIn&&answer.id)rider=answer;
+    if(answer.signedIn&&answer.id&&!settings&&!pairing&&!activating)rider=answer;
+    if(!rider&&!code&&!activating&&hasTrust()){
+      try{
+        const saved=await restoreRider();
+        if(generation!==epoch)return;
+        if(saved)standalone=rider=saved;
+      }catch{notice("Couldn’t restore your saved sign-in. Try again or use your password.");}
+    }
     render();
     if(code&&!rider)notice("Your InFlite sign-in didn’t finish. Try signing in again.");
     if(code&&rider)launch.querySelector(".aw-action").focus({preventScroll:true});
@@ -114,11 +168,14 @@ function download(a,sum){
   setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
 
-async function ride(event){
+function dismissPhone(){
+  cleanupPhone?.();cleanupPhone=null;
+}
+async function ride(event,{quickRide=false,onboarding=false,astraRoute}={}){
   if(!rider||recorder||busy)return;
   const button=event.currentTarget;
   const account=rider,owner=account.id,current=()=>account===rider;
-  busy=button.disabled=true;
+  busy=button.disabled=true;scene.pause(true);
   const exit=launch.querySelector(".aw-exit");
   if(exit)exit.disabled=true;
   notice("");
@@ -145,7 +202,8 @@ async function ride(event){
     const summary=a=>summarise(a,profile);
     recorder=await openRecorder({
       owner,current,storage:idb,metric:data.prefs?.units!=="imperial",profile,ftp:profile.ftp,
-      astra:true,astraOnly:true,astraAccount:!!standalone,verifyAstra:standalone?.verify,accountSetup:standalone?.setup,
+      astra:true,astraOnly:true,astraAccount:!!standalone,verifyAstra:standalone?.verify,accountSetup:standalone?.setup,accountLink:standalone?.link,accountRoad:standalone?.road,
+      quickRide,onboarding,astraRoute,
       loadWorld:()=>import("./alpine.js"),mine:data.workouts||[],
       summary,history:account.acts||[],activities:(account.acts||[]).filter(a=>a.sport==="ride"&&!a.indoor),
       loadActivity:standalone?undefined:async a=>{
@@ -165,6 +223,7 @@ async function ride(event){
         if(standalone){
           if(!current())throw Error("Your account changed.");
           download(a,sum);
+          await noteRide(idb,owner,a,sum).catch(()=>{});
           return {done:[{file}]};
         }
         if(a.astraRoute){
@@ -183,18 +242,36 @@ async function ride(event){
         if(standalone){notice("FIT download started.");return;}
         notice("Ride saved to Fitness.");refresh();
       },
-      done:()=>{recorder=null;}
+      done:()=>{
+        recorder=null;scene.pause(false);
+        if(current())render();
+      }
     });
   }catch{
     if(current())notice("Couldn’t open Astra. Check your connection and try again.");
   }finally{
     busy=button.disabled=false;
     if(exit)exit.disabled=false;
-    if(!recorder&&current())button.focus();
+    if(!recorder){scene.pause(false);if(current())button.focus();}
   }
 }
+
 const code=/^#signin=([A-Za-z0-9_-]{20,64}|shared)(?:&|$)/.exec(location.hash)?.[1];
 if(location.hash||location.search)history.replaceState(null,"","/");
-refresh(code);
+refresh(code).then(async()=>{
+  if(settings){
+    if(standalone){settings=false;return separate("account");}
+    return separate("signin");
+  }
+  if(activating&&!rider)return separate("check");
+  if(!pairing||rider&&!standalone)return;
+  busy=true;
+  try{const account=await approvePhone(pairing,standalone);if(account){standalone=rider=account;render();}}
+  finally{busy=false;}
+});
 window.addEventListener("pageshow",event=>{if(event.persisted)location.reload();});
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!redirecting&&!busy&&!recorder&&!standalone)refresh();});
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden||redirecting||busy||recorder||document.querySelector("dialog[open]"))return;
+  if(standalone)standalone.refresh().catch(()=>{});
+  else if(!switching)refresh();
+});

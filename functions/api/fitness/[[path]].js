@@ -1,12 +1,19 @@
 import { social, socialImage, rideWorld, astra } from "../../_fit-social.js";
 import { isAstra, allowsAstraApi } from "../../_astrahost.js";
-import { astraAccount } from "../../_astra-licence.js";
+import { astraPasskey } from "../../_astra-passkeys.js";
+import { astraQR } from "../../_astra-qr.js";
+import { astraAccess, isAstraAccess } from "../../_astra-access.js";
+import { standaloneCompanion } from "../../_astra-companion.js";
+import { handoff, standaloneHandoff } from "../../_astra-handoff.js";
+import { astraAccount, licenceDB, verifyAstraSession } from "../../_astra-licence.js";
+import { astraRoad, maxRoadBytes } from "../../_astra-road.js";
 import { standaloneSetup } from "../../_astra-only-setup.js";
 import { astraSetup, saveAstraSetup } from "../../_astra-setup.js";
 import { schemaContext } from "../../_schema.js";
 import { appearanceOf } from "../../_appearance.js";
 // The standalone Astra identity route is independent of the InFlite account.
 //   POST /api/fitness/astra-licence   Astra-only accounts and their separate garage
+//   GET|POST /api/fitness/astra-road  optional private road, standalone requests always POST
 // Other Fitness APIs keep using the InFlite session.
 //   GET|POST /api/fitness/astra-setup  private Astra garage, updated against an expected revision
 //   POST   /api/fitness/routes/generate  road, gravel and mountain-bike loops or routes through ordered map pins
@@ -164,14 +171,51 @@ async function privateSetup({ request, env }) {
   const result = await saveAstraSetup(env, user.id, await body(request, 8192));
   return json(result, result.error ? 409 : 200);
 }
+async function privateRoad({ request, env }) {
+  const post = request.method === "POST";
+  if (post || request.headers.has("Origin")) sameOrigin(request);
+  const site = request.headers.get("Sec-Fetch-Site");
+  if (site && site !== "same-origin") throw new HttpError(403, "Open Astra to continue.");
+  if (post && request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json")
+    throw new HttpError(415, "Send the Astra road as JSON.");
+  if (post) await pace(env, "astra:road:net:" + hex(await sha256(clientNet(request))), 240, 3600e3);
+  const data = post ? await body(request, maxRoadBytes) : undefined;
+  const standalone = post && Object.hasOwn(data, "token");
+  const user = standalone ? await verifyAstraSession(env, data.token) : await signedIn(request, env);
+  routeOwner(request, user, !standalone);
+  if (standalone) {
+    if (data.owner !== user.id) throw new HttpError(401, "Check the active rider.", "session");
+    if (Object.keys(data).some(key => !["token", "owner", "value"].includes(key)))
+      throw new HttpError(400, "Check the Astra road request.");
+  }
+  const value = standalone ? data.value : data, write = value !== undefined;
+  await pace(env, "astra:road:" + (write ? "save:" : "read:") + user.id, write ? 60 : 180, 3600e3);
+  const result = await astraRoad(env, user.id, value, standalone ? user.sessionDigest : undefined);
+  return json(result, result.error ? 409 : 200);
+}
+
 async function licence({ request, env }) {
   sameOrigin(request);
   const site = request.headers.get("Sec-Fetch-Site");
   if (site && site !== "same-origin") throw new HttpError(403, "Open Astra to continue.");
   if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json")
     throw new HttpError(415, "Send the Astra request as JSON.");
-  const value = await body(request, 8192);
-  const result = await astraAccount(env, value, clientNet(request));
+  // Attestation objects can be larger than the other account requests.
+  const attestation = request.headers.get("X-Astra-Passkey") === "register";
+  const value = await body(request, attestation ? 24576 : 8192);
+  const { action } = value, ip = clientNet(request);
+  if (attestation && action !== "passkey-add") throw new HttpError(400, "Expected a passkey.");
+  if (typeof action === "string" && action.startsWith("passkey-")) return json(await astraPasskey(env,value,ip,request));
+  if (typeof action === "string" && action.startsWith("qr-")) return json(await astraQR(env,value,ip,request));
+  if (isAstraAccess(action)) return astraAccess(env,value,ip,request);
+  if (action === "companion" || action === "handoff") {
+    const {id} = await verifyAstraSession(env, value.token);
+    if (value.owner !== id) throw new HttpError(401, "Check the active rider.", "session");
+    await pace(env, "astra:only:" + action + ":" + id, action === "companion" ? 7800 : 900, 3600e3);
+    const link = action === "companion" ? standaloneCompanion : standaloneHandoff;
+    return json(await link(await licenceDB(env), id, value.value));
+  }
+  const result = await astraAccount(env, value, ip, request);
   if (value.action !== "setup") return json(result);
   await pace(env, "astra:only:setup:" + result.id, 600, 3600e3);
   const garage = await standaloneSetup(env, result.id, value.value, result.sessionDigest);
@@ -180,6 +224,8 @@ async function licence({ request, env }) {
 
 const ROUTES = {
   "POST astra-licence": licence,
+  "GET astra-road": privateRoad,
+  "POST astra-road": privateRoad,
   "GET astra-setup": privateSetup,
   "POST astra-setup": privateSetup,
   "POST ride-weather": async ({ request, env }) => {
@@ -198,6 +244,10 @@ const ROUTES = {
     const u=await signedIn(request,env);
     routeOwner(request,u,true);
     const b=await body(request,65536);
+    if(b?.op==="handoff"){
+      await pace(env,"astra:handoff:"+u.id,900,3600e3);
+      return json(await handoff(await db(env),u.id,b));
+    }
     if(b?.op==="companion"){
       await pace(env,"astra:companion:"+u.id,7800,3600e3);
       return json(await astra(env,u.id,b));

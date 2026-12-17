@@ -156,13 +156,13 @@ struct AstraAccount {
     handle = value.handle
     self.token = token
   }
-  private static func post(_ fields: [String: Any]) throws -> URLRequest {
+  private static func post(_ fields: [String: Any],road:Bool = false) throws -> URLRequest {
     let data = try JSONSerialization.data(withJSONObject:fields,options:[.withoutEscapingSlashes])
-    guard data.count <= 8192 else { throw Failure.invalid }
-    var request = URLRequest(url:URL(string:InFlite.origin + path)!)
+    guard data.count <= (road ? InFlite.roadLimit : 8192) else { throw Failure.invalid }
+    var request = URLRequest(url:URL(string:InFlite.origin + (road ? InFlite.roadPath : path))!)
     request.httpMethod = "POST"
     request.httpShouldHandleCookies = false
-    request.timeoutInterval = 15
+    request.timeoutInterval = road ? 60 : 15
     request.setValue(InFlite.origin,forHTTPHeaderField:"Origin")
     request.setValue("application/json",forHTTPHeaderField:"Content-Type")
     request.httpBody = data
@@ -175,6 +175,13 @@ struct AstraAccount {
     let value = raw.filter { $0 != "-" && $0 != " " }.uppercased()
     return recovery ? value.wholeMatch(of:#/ASTRAR[A-F0-9]{32}/#) != nil
       : value.wholeMatch(of:#/ASTRA[A-F0-9]{32}/#) != nil
+  }
+  static func invitationKey(_ pasted:String) -> String {
+    let raw = pasted.trimmingCharacters(in:.whitespacesAndNewlines)
+    if validCode(raw,recovery:false) { return raw }
+    guard raw.utf8.count <= 2048, raw.contains("https://astra.inflite.ai/#create") else { return "" }
+    let keys = raw.matches(of:#/ASTRA(?:-[A-F0-9]{4}){8}/#)
+    return keys.count == 1 ? String(keys[0].output) : ""
   }
   static func checkRequest(_ key:String) throws -> URLRequest {
     guard validCode(key,recovery:false) else { throw Failure.invalid }
@@ -242,6 +249,77 @@ struct AstraAccount {
     guard status == 200 else { throw Failure.offline }
     return try Self.issuedCode(bytes)
   }
+  // Trust and phone approval share the cookie-free client. Only fixed
+  // native actions may access these operations, never an api bridge call.
+  private struct Trust:Decodable {
+    let refreshToken:String
+    let expiresAt:Double
+    let trusted:Bool?
+  }
+  static func deviceToken(_ data:Data,grant:Bool) throws -> String {
+    let v = try JSONDecoder().decode(Trust.self,from:data)
+    guard !grant || v.trusted == true, v.refreshToken.wholeMatch(of:#/[a-f0-9]{64}/#) != nil,
+      v.expiresAt > Date().timeIntervalSince1970 * 1000 else { throw Failure.invalid }
+    return v.refreshToken
+  }
+  private static func deviceReply(_ request:URLRequest) async throws -> Data {
+    let (status,bytes) = try await send(request)
+    if [401,403,410].contains(status) { throw Failure.expired }
+    guard status == 200 else { throw Failure.offline }
+    return bytes
+  }
+  func trustRequest() throws -> URLRequest {
+    try Self.post(["action":"trust","client":"mac","token":token])
+  }
+  func trust() async throws -> String {
+    let bytes = try await Self.deviceReply(trustRequest())
+    return try Self.deviceToken(bytes,grant:true)
+  }
+  static func deviceRequest(_ credential:String,forget:Bool) throws -> URLRequest {
+    guard credential.wholeMatch(of:#/[a-f0-9]{64}/#) != nil else { throw Failure.invalid }
+    return try post(["action":forget ? "forget" : "refresh","client":"mac","refreshToken":credential])
+  }
+  static func forget(_ credential:String) async {
+    _ = try? await send(deviceRequest(credential,forget:true))
+  }
+  static func refresh(_ rider:SavedRider,credential:String) async throws -> (Self,String) {
+    let data = try await deviceReply(deviceRequest(credential,forget:false))
+    let account = try Self(data,expected:rider.handle)
+    let rotated = try deviceToken(data,grant:false)
+    guard account.id == rider.id, rotated != credential else { throw Failure.invalid }
+    return (account,rotated)
+  }
+  static func beginPhone() async throws -> PhoneChallenge {
+    let bytes = try await deviceReply(post(["action":"qr-start","device":"mac"]))
+    return try PhoneChallenge.parse(bytes)
+  }
+  static func phoneRequest(_ q:PhoneChallenge,action:String,handle:String? = nil) throws -> URLRequest {
+    guard ["qr-cancel","qr-poll","qr-finish"].contains(action),
+      (action == "qr-finish") == (handle != nil) else { throw Failure.invalid }
+    var payload = ["action":action,"link":q.link,"proof":q.proof]
+    if let handle {
+      guard handle.wholeMatch(of:#/[a-z0-9_]{3,24}/#) != nil else { throw Failure.invalid }
+      payload["handle"] = handle
+    }
+    return try post(payload)
+  }
+  static func pollPhone(_ q:PhoneChallenge) async throws -> String? {
+    struct Approval: Decodable { let pending:Bool; let handle:String? }
+    let bytes = try await deviceReply(phoneRequest(q,action:"qr-poll"))
+    let result = try JSONDecoder().decode(Approval.self,from:bytes)
+    if result.pending { return nil }
+    guard let handle = result.handle, handle.wholeMatch(of:#/[a-z0-9_]{3,24}/#) != nil else { throw Failure.invalid }
+    return handle
+  }
+  static func cancelPhone(_ q:PhoneChallenge) async {
+    _ = try? await send(phoneRequest(q,action:"qr-cancel"))
+  }
+  static func finishPhone(_ q:PhoneChallenge,handle:String) async throws -> Self {
+    let data = try await deviceReply(phoneRequest(q,action:"qr-finish",handle:handle))
+    return try Self(data,expected:handle)
+  }
+  func sameSession(_ other:Self) -> Bool { id == other.id && token == other.token }
+
   func matches(_ bytes: Data) -> Bool {
     guard let me = try? JSONDecoder().decode(Identity.self,from:bytes) else { return false }
     return me.id == id && me.handle == handle
@@ -267,10 +345,42 @@ struct AstraAccount {
     }
     return try Self.post(fields)
   }
-  func setup(_ q: [String:Any]) async throws -> [String:Any] {
-    let (status,bytes) = try await Self.send(setupRequest(q))
-    if status == 401 || status == 403 { throw Failure.expired }
-    guard status == 200 || status == 409, bytes.range(of:Data(token.utf8)) == nil else { throw Failure.offline }
+  func rideRequest(_ q:[String:Any]) throws -> URLRequest {
+    if q["path"] as? String == "/api/fitness/astra-setup" { return try setupRequest(q) }
+    if q["path"] as? String == InFlite.roadPath {
+      guard q["owner"] as? String == id, let method = q["method"] as? String,
+        method == "GET" || method == "POST" else { throw Failure.invalid }
+      var fields:[String:Any] = ["token":token,"owner":id]
+      if method == "POST" {
+        guard let body = q["body"] as? String, body.utf8.count <= InFlite.roadLimit,
+          let value = try JSONSerialization.jsonObject(with:Data(body.utf8)) as? [String:Any],
+          Set(value.keys) == ["revision","road"] else { throw Failure.invalid }
+        fields["value"] = value
+      }
+      return try Self.post(fields,road:true)
+    }
+    guard q["owner"] as? String == id, q["path"] as? String == "/api/fitness/astra",
+      q["method"] as? String == "POST", let body = q["body"] as? String, body.utf8.count <= 8192,
+      var value = try JSONSerialization.jsonObject(with:Data(body.utf8)) as? [String:Any],
+      let op = value.removeValue(forKey:"op") as? String, let action = value["action"] as? String,
+      ["owner","token","refreshToken","password","recoveryCode"].allSatisfy({ value[$0] == nil })
+    else { throw Failure.invalid }
+    switch op {
+    case "companion":
+      guard ["check","open","read","update","close","command"].contains(action),
+        action != "command" || ["turn","earth"].contains(value["kind"] as? String ?? "")
+      else { throw Failure.invalid }
+    case "handoff":
+      guard ["send","read","accept","cancel"].contains(action) else { throw Failure.invalid }
+    default: throw Failure.invalid
+    }
+    return try Self.post(["action":op,"token":token,"owner":id,"value":value])
+  }
+  func ride(_ q: [String:Any]) async throws -> [String:Any] {
+    let (status,bytes) = try await Self.send(rideRequest(q))
+    if status == 401 { throw Failure.expired }
+    guard bytes.count <= InFlite.roadLimit, [200,400,403,404,409,410,422].contains(status),
+      bytes.range(of:Data(token.utf8)) == nil else { throw Failure.offline }
     return ["status":status,"body":String(decoding:bytes,as:UTF8.self)]
   }
 }
@@ -282,6 +392,8 @@ struct AstraAccount {
 final class InFlite {
   enum Failure: Error { case invalid, offline, signedOut }
   static let origin = "https://fitness.inflite.ai"
+  static let roadPath = "/api/fitness/astra-road"
+  static let roadLimit = 4 * 1024 * 1024
   private static let setupPath = "/api/fitness/astra-setup"
   private let jar: WKHTTPCookieStore
   private var epoch = UUID()
@@ -305,7 +417,7 @@ final class InFlite {
     session = Self.makeSession()
   }
   static func permitted(_ path: String, method: String) -> Bool {
-    if path == setupPath { return method == "GET" || method == "POST" }
+    if path == setupPath || path == roadPath { return method == "GET" || method == "POST" }
     if method == "POST" {
       return ["/api/fitness/acts", "/api/fitness/ride-weather", "/api/fitness/ride-world",
         "/api/fitness/astra"].contains(path)
@@ -325,6 +437,7 @@ final class InFlite {
     case "/api/fitness/acts": r.timeoutInterval = 120
     case "/api/fitness/ride-world": r.timeoutInterval = 6
     case setupPath: r.timeoutInterval = 10
+    case roadPath: r.timeoutInterval = 60
     default: r.timeoutInterval = 30
     }
     r.setValue(origin, forHTTPHeaderField: "Origin")
@@ -342,7 +455,7 @@ final class InFlite {
       data.append(Data("\r\n--\(boundary)--\r\n".utf8))
       r.httpBody = data
     } else if method == "POST" {
-      let limit = path == setupPath ? 8192 : 1024 * 1024
+      let limit = path == roadPath ? roadLimit : path == setupPath ? 8192 : 1024 * 1024
       guard let json = body as? String, json.utf8.count <= limit else { throw Failure.invalid }
       r.setValue("application/json", forHTTPHeaderField: "Content-Type")
       r.httpBody = Data(json.utf8)
@@ -415,6 +528,7 @@ final class InFlite {
       let method = q["method"] as? String else { throw Failure.invalid }
     do {
       let (status, bytes) = try await send(Self.request(path: path, method: method, owner: owner, body: q["body"]))
+      if path == Self.roadPath && bytes.count > Self.roadLimit { throw Failure.invalid }
       if (200...299).contains(status) && path.hasPrefix("/api/fitness/acts/") {
         return ["status": status, "binary": true, "body": bytes.base64EncodedString()]
       }

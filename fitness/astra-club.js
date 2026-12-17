@@ -14,7 +14,7 @@ export const astraAPI=owner=>async(op,params={})=>{
   const res=await fetch("/api/fitness/astra",{method:"POST",headers:{"Content-Type":"application/json",
     "X-Inflite-Route-Owner":owner},body:JSON.stringify({op,...params}),signal:AbortSignal.timeout(8500)});
   const data=await res.json();
-  if(!res.ok)throw Error(data.error||"Astra is offline.");
+  if(!res.ok)throw Object.assign(Error(data.error||"Astra is offline."),{status:res.status});
   return data;
 };
 // Only active riders can get a one-use ticket. Browser and native transports
@@ -803,7 +803,14 @@ export function shareScreen(api,current,read,receive,notify){
       }
       if(failed||next.id)notify("Companion ready");
       failed=false;
-    }catch{
+    }catch(error){
+      // A revoked session needs a new sign-in. Never loop authenticated
+      // telemetry writes with a token the service has rejected.
+      if(error?.status===401){
+        if(!closed&&current())notify("Sign in again for Companion");
+        closed=true;id=null;
+        return;
+      }
       if(!closed&&!failed)notify("Companion reconnecting…");
       failed=true;
     }
@@ -1195,7 +1202,7 @@ function clubScreen(distance,unit,metre,locate){
 
 const metricIcons={Power:"bolt",Speed:"gauge",Grade:"trend",Time:"today",Distance:"pin",Ascent:"mountain",
   Cadence:"loop","Heart rate":"heart","Draft saving":"wave","Next turn":"explore",Gear:"ride",Wind:"wave",Surface:"mountain",Temperature:"contrast"};
-function companionStandby(status){
+function companionStandby(status,standalone){
   const signal=svg(`<svg width="74" height="68" viewBox="0 0 74 68" stroke="currentColor" fill="none"
     stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
       <rect x="5" y="16" width="48" height="35" rx="5"/><path d="M2 56h37M15 41l6-8 6 7 7-11 5 7"/>
@@ -1205,10 +1212,11 @@ function companionStandby(status){
   return h("div.ac-wait",{},h("div.ac-handshake",{},signal),h("div.ac-setup",{},status,
     h("strong",{},"Ready for your ride"),
     h("div",{},icon("sliders",22),h("p",{},h("b",{},"Astra → Devices"),"Turn on Share directions and live readings.")),
-    h("div",{},icon("ride",23),h("p",{},h("b",{},"Start a ride"),"Use the same InFlite account on both devices."))));
+    h("div",{},icon("ride",23),h("p",{},h("b",{},"Start a ride"),standalone?
+      "Use the same Astra account on both devices. Pair sensors on the ride screen.":"Use the same InFlite account on both devices."))));
 }
-export function openCompanion(owner,current,metric=true){
-  const api=astraAPI(owner),unit=metric?"km":"mi",metre=metric?1000:1609.344;
+export function openCompanion(owner,current,metric=true,accountLink){
+  const api=accountLink||astraAPI(owner),unit=metric?"km":"mi",metre=metric?1000:1609.344;
   const distance=m=>m>metre*.3?(m/metre).toFixed(1)+" "+unit:Math.round(m*(metric?1:1.09361))+(metric?" m":" yd");
   const gain=m=>Math.round(m*(metric?1:3.28084))+(metric?" m":" ft");
   let data,id,stopped=false,timer,expiry,last=0,signature="",pending=false,reading,waitingFor,wake,clearAt=0;
@@ -1280,8 +1288,9 @@ export function openCompanion(owner,current,metric=true){
   const preview=h("div.ac-profile",{},climb,chart),guidance=h("div.ac-guidance",{},road,instruction);
   const panel=h("section",{hidden:true},
     h("div.ac-directions",{},guidance,h("div.ac-map",{},map,draft.el,mapToggle),turns),
-    h("div.ac-data",{},workout.el,gears,tiles,preview,slopes.el,group.el,peloton.el,settingsPanel,wave,actions,feedback));
-  const waiting=companionStandby(status);
+    h("div.ac-data",{},workout.el,!accountLink&&gears,tiles,preview,slopes.el,group.el,peloton.el,settingsPanel,
+      !accountLink&&[wave,actions],feedback));
+  const waiting=companionStandby(status,!!accountLink);
   const day=getComputedStyle(document.documentElement).colorScheme==="light";
   const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("div.ac-sky",{},alpineBackdrop(day)),
     h("header",{},title,tabs,close),waiting,panel);
@@ -1416,6 +1425,7 @@ export function openCompanion(owner,current,metric=true){
     paintMap();
   }
   async function command(kind,pick){
+    if(accountLink&&kind!=="turn"&&kind!=="earth")return;
     if(!data||stopped||!current()||Date.now()-last>5000)return;
     if(pending&&kind!=="pause")return;
     if(kind==="shift"&&(!data.shifting||waitingFor||Date.now()-last>=2200))return;
@@ -1471,7 +1481,14 @@ export function openCompanion(owner,current,metric=true){
         if(pattern&&settings.buzz)vibrate(pattern);
         else if(alert&&settings.wheelBuzz)vibrate(alert);
       }
-    }catch{if(!stopped&&reading===token)offline("Reconnecting");}
+    }catch(error){
+      if(!stopped&&reading===token){
+        if(accountLink&&error.status===401){
+          offline("Sign in again");
+          reading=null;
+        }else offline("Reconnecting");
+      }
+    }
     finally{
       if(reading===token){
         reading=null;

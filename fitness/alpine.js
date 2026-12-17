@@ -11,7 +11,10 @@ import {readPacingCourse} from "./roof/route-files.js";
 import {journeyDesk,recordJourney,markJourney,journeyCue,checkpoint,publicJourney,restoreCourse,recoveryCourse} from "./astra-journeys.js";
 import {earthPicker,earthTurnPanel} from "./astra-earth.js";
 import {worldWind,rainBand,applyEarthChoice,showHandSignal,roadViewGap} from "./alpine-course.js";
-import {setupSnapshot,cloudGarage,fittingRoom,locker} from "./astra-garage.js";
+import {setupSnapshot,setupRequest,cloudGarage,cloudRoad,fittingRoom,locker} from "./astra-garage.js";
+import {favoriteLimit,publicRoute} from "./astra-preferences.js";
+import {continentCourse,continentRoutes} from "./astra-continent.js";
+import {openHandoff} from "./astra-handoff.js";
 import {visibleStyle} from "./astra-identity.js";
 import {twinForms,twinSetup,spawnTwin,stepTwin,tyreSetup,twinGap} from "./astra-twin.js";
 import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls,rideAnalysis,analysisPanel,relayStart} from "./astra-racing.js";
@@ -520,18 +523,28 @@ function retainRiders(motion,riders,local=false){
   if(local)present.add("self");
   for(const id of motion.keys())if(!present.has(id))motion.delete(id);
 }
-export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,mac,astraOnly,astraAccount,accountSetup,offline:disconnected,shareCompanion=false,activities=[],history=activities,loadActivity}){
+export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,mac,astraOnly,astraAccount,accountSetup,accountRoad,ridePrefs,offline:disconnected,shareCompanion=false,accountLink,activities=[],history=activities,loadActivity}){
   styles();
-  // Astra-only riders have their own cloud Garage, but no InFlite social
-  // identity, Fitness routes, weather history or Companion.
+  // Private device links are independent of InFlite social and Fitness data.
+  // Mac supplies the separate session via its native request bridge.
   const offline=disconnected||astraAccount;
+  const linked=!disconnected&&(!astraAccount||mac||typeof accountLink==="function");
   const unit=metric?"km":"mi", scale=metric?1000:1609.344;
   const high=alt=>Math.round(metric?alt:alt*3.28084)+(metric?" m":" ft");
   const far=m=>display(m/scale,1)+" "+unit;
   const near=m=>Math.round(metric?m:m*1.09361)+(metric?" m":" yd");
-  let track=restoreCourse(restored?.ride?.track)||null, serial=0, busy=false, problem="", broadcast=false,companion=!!shareCompanion&&!offline;
+  const initial=!restored?.ride&&ridePrefs?.route;
+  const picked=initial&&publicRoute(initial.route)?initial.route:null;
+  const summit=summits.findIndex(s=>s.key===picked);
+  const continent=continentRoutes.find(r=>r.id===picked);
+  let track=summit>=0?summitCourse(summit):continent?continentCourse(picked):restoreCourse(restored?.ride?.track)||null;
+  let serial=0,busy=false,problem="",broadcast=false,companion=!!shareCompanion&&linked;
   installCourse(track);
-  let state=restored?.ride?.world||spawn("free"), mode=restored?.ride?.mode||"solo", selected="";
+  let state=restored?.ride?.world||spawn(track?"imported":Object.hasOwn(circuits,picked)?picked:"free",initial?.dir===-1?-1:1), mode=restored?.ride?.mode||"solo", selected="";
+  const routeInfo=()=>{
+    const route=track?track.key||track.continent?.id:state.name;
+    return publicRoute(route)?{route,dir:state.dir,name:circuits[state.name].name}:null;
+  };
   const book=passport||emptyBook(),earned=unlocks(book);
   let ghost=null,ghostBase=null,event=null,cohesion=false,season=state.calendar?"calendar":state.season||"calendar",quality=state.quality||"auto",rate=state.rate||0;
   function chooseCourse(key,entry=null,opponent=null,stage=null){
@@ -677,6 +690,18 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   // Measurements remain local unless the rider asks to update their private profile.
   const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:wardrobe.position,psi:wardrobe.psi,parts:wardrobe.parts,bike:wardrobe.bike};
   let remember=false,fields=[],rider,explore=false,showFPS=false;
+  const displayPrefs=()=>({quality,rate,season,lighting:lightingMode,sky:sky==="forecast"?"live":sky,density,fps:showFPS,
+    distance:chase.distance,height:chase.height,comfort:chase.comfort,hud:[...hud]});
+  function applyDisplay(d){
+    if(!d)return;
+    quality=d.quality;rate=mac||d.rate<=120?d.rate:0;season=d.season;
+    lightingMode=d.lighting;sky=d.sky;density=d.density;showFPS=d.fps;
+    Object.assign(chase,{distance:d.distance,height:d.height,comfort:d.comfort});
+    hud.splice(0,2,...d.hud);
+  }
+  if(!restored?.ride)applyDisplay(ridePrefs?.display);
+  const build=(slots=wardrobe.slots)=>setupSnapshot({kit,style,psi:settings.psi,parts:settings.parts,slots,
+    bike:settings.bike??9,position:settings.position});
   let endPreview=()=>{};
   const screen=rideDisplay();
   const sounds=rideSoundControls();
@@ -774,6 +799,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const box=h("div.al-anywhere",{},h("b",{},icon("explore",20),"Ride anywhere"),file,
       btn("Import GPX",()=>file.click()),!offline&&btn("Use planned route",planned));
     box.append(earthPicker({track,prepare,setTrack,metric,storage,owner,current}));
+    if(!event)box.append(cloudRoad({owner,current,offline:disconnected,track,btn,mac,astraAccount,accountRoad,
+      restore(source){
+        mode="solo";broadcast=false;companion=false;selected="";
+        setTrack(source);redraw();
+      }}));
     if(activities.length){
       const options=[...activities].sort((a,b)=>b.start-a.start);
       const past=select([["","Choose a past ride"],...options.map((a,i)=>[String(i),new Date(a.start).toLocaleDateString()+" · "+a.name])],"",index=>{
@@ -877,9 +907,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     };
     const room=fittingRoom({kit,style,view,label,select,btn,update,book,settings,metric});
     const {box:fit,refresh}=measurements(room.estimate);
-    const snapshot=(slots=wardrobe.slots)=>setupSnapshot({
-      kit,style,psi:settings.psi,parts:settings.parts,slots,bike:settings.bike??9,position:settings.position
-    });
+    const snapshot=(slots=wardrobe.slots)=>({...build(slots),...ridePrefs&&{preferences:{
+      display:displayPrefs(),sensors:ridePrefs.sensorSettings(),
+      favorites:ridePrefs.favorites.map(({route,dir})=>({route,dir}))
+    }}});
     const cloud=cloudGarage({owner,current,offline:disconnected,astraAccount,accountSetup,mac,view,btn,
       snapshot:()=>fields[2]?.validity.valid===false?null:snapshot(),
       async restore(result,live){
@@ -894,6 +925,13 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           kit=saved.kit;style=saved.style;wardrobe.slots=saved.slots;
           const {parts,psi,bike,position}=saved;
           Object.assign(settings,{parts,psi,bike,position});
+          if(ridePrefs&&saved.preferences){
+            const {display,sensors,favorites}=saved.preferences;
+            applyDisplay(display);
+            const named=favorites.map(({route,dir})=>({route,dir,name:circuits[route]?.name||
+              summits.find(r=>r.key===route)?.name||continentRoutes.find(r=>r.id===route)?.name})).filter(r=>r.name);
+            ridePrefs.update({display:displayPrefs(),sensors,favorites:named,last:null});
+          }
           view.loaded=result;
           redraw();
           return true;
@@ -1059,7 +1097,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     raf=requestAnimationFrame(frame);
     return stop;
   }
-  function setup(paused,hasSensor,{workout=[],pairing=[],stats,training,connected=0}={}) {
+  function setup(paused,hasSensor,{workout=[],pairing=[],stats,training,connected=0,guide,step}={}) {
     leave();endPreview();closeGarage();closeWatch();stopEvent();
     const course=h("section.rr-panel.al-course");
     const block=h("section.rr-panel.al-config");
@@ -1099,8 +1137,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const observer=new ResizeObserver(mapView);
     observer.observe(zoom);
     wide.addEventListener("change",expand);
-    let stopScout=()=>{};
-    endPreview=()=>{stopScout();observer.disconnect();wide.removeEventListener("change",expand);};
+    let stopScout=()=>{},closeHandoff;
+    endPreview=()=>{closeHandoff?.();stopScout();observer.disconnect();wide.removeEventListener("change",expand);};
     course.append(trip);
     if(paused&&stats)course.append(stats,training);
     expand();
@@ -1142,6 +1180,20 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         })));
       }
       course.append(routeFields);
+      const selectedRoute=routeInfo();
+      if(ridePrefs&&selectedRoute&&!event){
+        const {route,dir}=selectedRoute;
+        const other=ridePrefs.favorites.filter(f=>f.route!==route||f.dir!==dir);
+        const active=other.length!==ridePrefs.favorites.length;
+        const favorite=btn([icon("bookmark",17),active?"Remove favourite":"Add to favourites"],()=>{
+          if(!active&&other.length>=favoriteLimit)return;
+          ridePrefs.update({favorites:active?other:[selectedRoute,...other]});
+          redraw();
+        },".as-favorite");
+        favorite.setAttribute("aria-pressed",String(active));
+        if(!active&&other.length>=favoriteLimit){favorite.disabled=true;favorite.textContent="Remove a favourite to add another";}
+        course.append(favorite);
+      }
       const record=book.records[courseKey(state)];
       if(record&&state.dir===1&&state.s<1&&!event&&(!ghost||ghost.label==="Personal best")){
         const vs=h("input",{type:"checkbox",checked:!!ghost,onchange:()=>{ghost=vs.checked?{...record,label:"Personal best"}:null;}});
@@ -1259,21 +1311,23 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     const devices=h("div.as-group",{},...pairing);
     const quick=h("div.as-links");
-    if(!offline){
+    if(linked){
       const remote=h("input",{type:"checkbox",disabled:!companion,checked:phoneShift,onchange:()=>phoneShift=remote.checked});
       const share=h("input",{type:"checkbox",checked:companion,onchange:()=>{
         companion=share.checked;remote.disabled=!companion;
         if(!companion)remote.checked=phoneShift=false;
       }});
-      const receiver=()=>btn([icon("device"),"Open Companion"],()=>openCompanion(owner,current,metric));
+      const receiver=()=>btn([icon("device"),"Open Companion"],()=>openCompanion(owner,current,metric,accountLink));
       devices.append(h("section.rr-panel.as-companion",{},h("h3",{},icon("device"),"Companion"),
         h("label.al-remember",{},share,"Share directions and live readings"),
-        h("small",{},"On your phone, open Fitness → Settings → Astra."),
-        h("label.al-remember",{},remote,"Allow Companion to shift virtual gears"),
-        h("small",{},"For this ride only. Requires Terrain and virtual gears on a connected trainer outside a workout."),
+        h("small",{},astraAccount?"On your phone, sign in to astra.inflite.ai with the same Astra account and open Companion. Pair sensors on the ride screen.":"On your phone, open Fitness → Settings → Astra."),
+        !astraAccount&&h("label.al-remember",{},remote,"Allow Companion to shift virtual gears"),
+        !astraAccount&&h("small",{},"For this ride only. Requires Terrain and virtual gears on a connected trainer outside a workout."),
         !mac&&h("div.as-links",{},receiver())));
-      quick.append(btn([icon("pulse"),"Watch live"],()=>watch(),".al-watch"));
-      if(!mac)quick.append(receiver());
+      if(!offline){
+        quick.append(btn([icon("pulse"),"Watch live"],()=>watch(),".al-watch"));
+        if(!mac)quick.append(receiver());
+      }
     }
     displayPanel.append(h("label.al-remember",{},frames,"Show frame rate"));
     const status=btn([icon(connected?"wave":"bolt"),h("span",{},connected?connected+" connected":mac?"Mac Bluetooth":"Devices",
@@ -1298,9 +1352,29 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             mode="solo";cohesion=false;setTrack(source,journey);
           }});
         ride.prepend(desk,earth);
+        if(linked){
+          const handoff=btn([icon("device",22),h("span",{},"Route handoff",h("small",{},"Send or receive a route")),icon("chev",18)],()=>{
+            const here=routeInfo();
+            closeHandoff=openHandoff(owner,()=>current()&&handoff.isConnected,accountLink,metric,{
+              selected:here&&{course:here.route,dir:here.dir},
+              apply({course,dir}){
+                const i=summits.findIndex(s=>s.key===course);
+                setTrack(i>=0?summitCourse(i):continentRoutes.some(r=>r.id===course)?continentCourse(course):null);
+                startPoint(track?"imported":course,dir);
+                mode="solo";broadcast=cohesion=explore=false;
+                redraw();selectArea("Ride");
+              }
+            });
+          },".as-status");
+          handoff.setAttribute("aria-label","Route handoff");
+          handoff.setAttribute("aria-haspopup","dialog");
+          earth.after(handoff);
+        }
       }
       ride.append(imports);
     }
+    if(guide)ride.prepend(guide);
+    if(step!=null){area=step<2?"Garage":"Devices";fitOpen=step===0;}
     const garagePanel=garage();
     const studio=studioNav(course,[
       ["Ride","mountain",ride],["Garage","ride",garagePanel],["Devices","wave",devices],["Display","sliders",displayPanel]
@@ -1719,6 +1793,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     state.draft=state.draftWatts=0;
     state.climbCycle=null;
   }
+  function saveMeasurements(){
+    if(!remember)return;
+    const changed={};
+    for(const k of ["weight","heightCm"])if(settings[k]&&settings[k]!==known[k])changed[k]=known[k]=settings[k];
+    if(Object.keys(changed).length)saveNumbers(changed);
+  }
   function start(ride,hasSensor) {
     area="Ride";explore=false;
     endPreview();closeGarage();stopEvent();
@@ -1739,11 +1819,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     state.metres??=ride.distance||0;state.seconds??=ride.s?.t?.at(-1)||0;
     resetMotion();manual=!hasSensor;
     analyse=rideAnalysis(ride,rider.cp,manual);
-    if(remember){
-      const changed={};
-      for(const k of ["weight","heightCm"])if(settings[k] && settings[k]!==known[k])changed[k]=known[k]=settings[k];
-      saveNumbers(changed);
-    }
+    saveMeasurements();
     ride.track=recoveryCourse(track);ride.sky=sky;replay=ride.replay??=[];
     state.light=lightingMode;
     state.closedRoad=!!event||state.stage!=null||mode==="race";
@@ -2087,9 +2163,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     host.replaceChildren(panel);
     const resize=new ResizeObserver(()=>{if(active&&panel.isConnected)refresh();});
     resize.observe(panel);
-    const shifting=phoneShift&&gearing&&!hasPlan&&control==="terrain"&&!!shift;
-    const unlink=companion&&!offline?shareScreen(api,()=>active&&current()&&panel.isConnected,
+    const shifting=!astraAccount&&phoneShift&&gearing&&!hasPlan&&control==="terrain"&&!!shift;
+    const unlink=companion&&linked?shareScreen(accountLink||api,()=>active&&current()&&panel.isConnected,
       ()=>rideScreen(state,input,{shifting,climbInfo,others:nearby(clock),clubs:traffic?.leaders,wheelGap:wheel?.warning&&!wheel.suspended,mode,eventKind:event?.kind,cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered()}),cmd=>{
+        if(astraAccount&&cmd.kind!=="turn"&&cmd.kind!=="earth")return false;
         if(cmd.kind==="shift")return shifting&&shift(cmd);
         if(cmd.kind==="turn"){
           if(cmd.edge!==state.edge||cmd.dir!==state.dir||track||event||state.stage!=null)return false;
@@ -2443,7 +2520,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     return details=>{status=details;refresh();};
   }
   return {
-    setup,summary,start,step,mount,stop,decorate,
+    setup,summary,start,step,mount,stop,decorate,saveMeasurements,
+    checkCloud:signal=>setupRequest(owner,undefined,{accountSetup,astraAccount,mac,signal}),
+    preferences:()=>({display:displayPrefs(),build:build(),route:routeInfo(),
+      auto:mode==="solo"&&!companion&&!event&&!ghost&&!state.gate&&!state.startCafe&&!state.expedition&&state.stage==null}),
     readiness:()=>({companion,offline,quality,rate,mode,astraAccount}),
     show:key=>selectArea(key),
     saved:async()=>{

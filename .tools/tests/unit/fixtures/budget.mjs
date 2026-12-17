@@ -24,7 +24,7 @@ export const minified = (src, css = false) => {
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:"'`\\])\/\/[^\n]*/g, '$1');
 export const NET = Object.freeze({
   weather: [/^\/weather\/(radar|radarmix|mapstyle|mapgl|mapleaf|rainmap|radarrain)\.js$/, /^\/weather\/vendor\//],
-  fitness: [/^\/fitness\/(map|mapstyle|share|social|formats|fit|reader|alpine|alpine-desktop|alpine-course|alpine-land|alpine-scene|alpine-light|alpine-scenery|astra-club|astra-tv|astra-expeditions|astra-regulars|astra-continent|astra-journeys|astra-peloton|astra-deck|astra-earth|astra-earth-data|astra-identity|astra-garage|astra-race-rules|astra-racing|astra-twin)\.js$/, /^\/weather\/vendor\//],
+  fitness: [/^\/fitness\/(map|mapstyle|share|social|formats|fit|reader|alpine|alpine-desktop|alpine-course|alpine-land|alpine-scene|alpine-light|alpine-scenery|astra-club|astra-tv|astra-expeditions|astra-regulars|astra-continent|astra-journeys|astra-peloton|astra-deck|astra-earth|astra-earth-data|astra-identity|astra-garage|astra-preferences|astra-handoff|astra-race-rules|astra-racing|astra-twin)\.js$/, /^\/weather\/vendor\//],
   markets: [], mail: [],
   // (stage 3, spec §5.3: Chats' flight sheets and their geodata, the QR scan and its decoder: "Needs a connection")
   // (and crypto.js's own Argon2, which runs only on Chat's own page, never under the roof: S3-D8)

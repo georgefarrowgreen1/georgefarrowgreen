@@ -107,6 +107,14 @@ for (const width of [320,1440]) test('Astra licences issue once and revoke only 
   assert.equal(await page.evaluate(()=>window.clipboardTest),oneTime);
   await button(sheet,'Copied').waitFor();
   await checkLayout(sheet,'copied');
+  await button(sheet,'Copy invitation').click();
+  await button(sheet,'Copied invitation').waitFor();
+  const invitation = await page.evaluate(()=>window.clipboardTest);
+  assert.deepEqual(invitation.match(/https?:\/\/\S+/g), ['https://astra.inflite.ai/#create']);
+  assert.equal(invitation.split(oneTime).length,2);
+  assert.ok(invitation.split('\n\n').includes(oneTime), 'single-use key has a separate paragraph');
+  assert.match(invitation,/save your recovery code/);
+  await checkLayout(sheet,'invitation');
   assert.ok(!(await page.evaluate(()=>JSON.stringify([location.href,history.state,localStorage,sessionStorage]))).includes(oneTime));
   await button(sheet,'Done').click();
   await licence(sheet,'D').getByText('Available').waitFor();
@@ -141,6 +149,9 @@ test('empty list, blocked clipboard and pending refresh stay legible on a narrow
   await sheet.getByText(/copy it manually/).waitFor();
   assert.ok(await code.evaluate(el => el === document.activeElement));
   await checkLayout(sheet,'manual');
+  await button(sheet,'Copy invitation').click();
+  await sheet.getByText('Share the key privately with the link https://astra.inflite.ai/#create.').waitFor();
+  assert.ok(await code.evaluate(el => el === document.activeElement));
   let resume;
   const hold = new Promise(resolve => { resume = resolve; });
   const longHandle = 'w'.repeat(24);

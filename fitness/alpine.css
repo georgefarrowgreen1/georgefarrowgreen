@@ -2069,3 +2069,28 @@ dialog.aj-scout {padding:0;margin:auto;position:fixed;inset:0;width:100vw;height
   .rr.as-personal.as-studio .ag-cloud {padding-inline:8px}
   .rr.as-personal.as-studio .ag-cloud summary {gap:5px}
 }
+
+/* The guide uses the actual Garage and Devices controls, with one clear
+   next action. Switching to regular setup never resets entered values. */
+.rr.as-studio .as-walk,.rr.as-studio button.as-favorite {
+  display:flex;align-items:center;gap:8px;justify-content:center;min-height:44px;
+  border:1px solid var(--rr-line);border-radius:26px;background:var(--rr-surface);color:var(--rr-ink);font-size:14px;font-weight:650
+}
+.rr.as-studio button.as-favorite {margin-inline:var(--pad);padding:7px 13px}
+.rr.as-studio button.as-favorite[aria-pressed=true] {background:var(--wash);color:var(--rr-hot)}
+.rr.as-studio .as-private-road {display:block;grid-column:1/-1;min-width:0}
+.rr.as-studio .as-private-road small {display:block;margin-block:6px}
+.rr.as-studio .as-private-road :is(summary,button) {min-height:44px;cursor:pointer}
+.rr.as-studio .as-private-road .ag-cloud-actions {flex-wrap:wrap}
+.rr.as-studio .as-guide {max-width:680px;margin:0 auto 12px}
+.rr.as-studio .as-guide small {color:var(--rr-hot);font-weight:650}
+.rr.as-studio .as-guide h3 {font-size:21px;margin:4px 0}
+.rr.as-studio .as-guide p {font-size:14px;color:var(--rr-soft);margin:0}
+.rr.as-studio .al-options[data-guide] {display:block;max-width:680px;margin:auto}
+.rr.as-studio .al-options[data-guide] :is(.as-nav,.as-garage-tabs,.al-course,.ag-cloud,.as-companion,.ag-hero) {display:none}
+.rr.as-studio .al-options[data-guide] .al-garage:not([hidden]) {display:block}
+.rr.as-studio .al-options[data-guide="1"] .ag-hero {display:block;position:static;margin-bottom:12px}
+.rr.as-studio .al-options[data-guide="1"] .ag-display canvas {max-height:230px}
+.rr.as-studio .al-options[data-guide="2"] .as-ready,.rr.as-studio .al-options[data-guide="3"] #as-Devices>:not(.as-ready) {display:none}
+.rr.as-studio:has([data-guide]) .rr-foot {justify-content:center}
+.rr.as-studio:has([data-guide]) .rr-foot button {flex:1 1 0;max-width:335px;min-width:0}

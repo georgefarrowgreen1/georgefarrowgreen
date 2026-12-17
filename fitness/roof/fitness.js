@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "10.2.1";
-export const NEWS = "Astra now checks your licence key before signup. Save a recovery code to reset your Astra password on web or Mac. InFlite sign-in stays the same.";
+export const BUILD = "10.3.0";
+export const NEWS = "Return to your favourite rides with Quick Ride, send a route from your phone and check your devices before starting. Astra accounts now support passkeys and trusted devices.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
