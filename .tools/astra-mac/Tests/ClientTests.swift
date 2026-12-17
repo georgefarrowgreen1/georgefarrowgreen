@@ -362,6 +362,13 @@ import simd
         width:900,height:610,at:directory.appendingPathComponent("Astra-home-offline.png"))
       try await capture(AstraWindow(host:host).welcome(rider:nil,online:false),
         width:1180,height:720,at:directory.appendingPathComponent("Astra-home-login.png"))
+      try await capture(AstraWindow(host:host).welcome(rider:nil,online:false,page:.constant(.signIn)),
+        width:900,height:610,at:directory.appendingPathComponent("Astra-home-access.png"))
+      try await capture(AstraWindow(host:host).welcome(rider:nil,online:false,page:.constant(.create)),
+        width:900,height:610,at:directory.appendingPathComponent("Astra-home-create.png"))
+      try await capture(AstraWindow(host:host).settings(standalone:true)
+        .frame(maxHeight:.infinity).background(.regularMaterial),
+        width:360,height:390,at:directory.appendingPathComponent("Astra-home-settings.png"))
       let secondary = RideDisplays()
       secondary.values = ["road":"Glacier Ridge","next":"Next summit in 1.8 km",
         "Power":"245 W","Speed":"18.1 km/h","Grade":"+7.5%","Heart rate":"144 bpm",

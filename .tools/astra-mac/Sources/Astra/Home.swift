@@ -1,3 +1,4 @@
+import Accessibility
 import SwiftUI
 import WebKit
 
@@ -375,56 +376,120 @@ private struct GlassPill: ButtonStyle {
   }
 }
 
+enum AstraAccess: Hashable { case entry, signIn, create }
+
 private struct AstraLogin: View {
   @ObservedObject var host: Host
-  let back: () -> Void
-  @State private var creating = false
+  @Binding var access: AstraAccess
+  private enum Field: Hashable { case username, password, licence }
+  @FocusState private var focus: Field?
   @State private var handle = ""
   @State private var password = ""
   @State private var key = ""
+  @State private var issue = ""
+  @Environment(\.colorSchemeContrast) private var contrast
+  private var creating: Bool { access == .create }
+  private var message: String { issue.isEmpty ? host.status : issue }
 
-  private var username: String { handle.trimmingCharacters(in:.whitespacesAndNewlines).lowercased() }
-  private var valid: Bool {
-    username.wholeMatch(of:#/[a-z0-9_]{3,24}/#) != nil && (12...128).contains(password.utf16.count)
-      && (!creating || !key.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+  private func clearSecrets() { password = ""; key = "" }
+  private func resetMessage() {
+    issue = ""
+    host.clearAccessMessage()
   }
-  private func clear() { password = ""; key = "" }
   private func submit() {
-    guard host.ready, valid else { return }
-    host.signInAstra(handle:username,password:password,
-      key:creating ? key.trimmingCharacters(in:.whitespacesAndNewlines) : nil)
-    clear()
+    guard host.ready else { return }
+    let username = handle.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+    let licence = key.trimmingCharacters(in:.whitespacesAndNewlines)
+    if username.wholeMatch(of:#/[a-z0-9_]{3,24}/#) == nil {
+      issue = "Use 3–24 letters, numbers or underscores for your username."
+      focus = .username
+    } else if !(12...128).contains(password.utf16.count) {
+      issue = "Enter a password with 12–128 characters."
+      focus = .password
+    } else if creating && !(1...96).contains(licence.utf8.count) {
+      issue = "Enter the licence key from your admin."
+      focus = .licence
+    } else {
+      issue = ""
+      host.signInAstra(handle:username,password:password,key:creating ? licence : nil)
+      clearSecrets()
+    }
   }
+
+  private func input(_ field:Field, _ label:String, _ icon:String, _ value:Binding<String>,
+                     hint:String = "") -> some View {
+    let active = focus == field
+    // Only edits dismiss an error. Clearing secrets on submit must never
+    // erase a response that arrived before the next SwiftUI render.
+    let text = Binding<String>(get:{ value.wrappedValue },set:{ edited in
+      if host.ready { resetMessage() }
+      value.wrappedValue = edited
+    })
+    let border = active ? pearl : Color.white.opacity(contrast == .increased ? 0.74 : 0.25)
+    let shape = RoundedRectangle(cornerRadius:14,style:.continuous)
+    return VStack(alignment:.leading,spacing:5) {
+      HStack(alignment:.firstTextBaseline) {
+        Text(label).font(.system(size:14,weight:.semibold))
+        Spacer(minLength:4)
+        if !hint.isEmpty { Text(hint).font(.caption).foregroundStyle(.white.opacity(0.9)) }
+      }.accessibilityHidden(true)
+      HStack(spacing:10) {
+        Image(systemName:icon).foregroundStyle(active ? pearl : Color.white)
+          .frame(width:18).accessibilityHidden(true)
+        Group {
+          if field == .username {
+            TextField("",text:text).autocorrectionDisabled()
+          } else {
+            SecureField("",text:text)
+          }
+        }.textFieldStyle(.plain).labelsHidden().focused($focus,equals:field)
+          .accessibilityLabel(label).accessibilityHint(hint)
+      }.font(.system(size:15)).padding(.horizontal,13).frame(minHeight:40)
+        .background(ink.opacity(contrast == .increased ? 1 : 0.64),in:shape)
+        .overlay(shape.strokeBorder(border,lineWidth:active ? 2 : 1).allowsHitTesting(false))
+        .contentShape(shape).onTapGesture { focus = field }
+    }
+  }
+
   var body: some View {
-    VStack(alignment:.leading,spacing:13) {
-      Text("Astra account").font(.system(size:31,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
-      Picker("Account action",selection:$creating) {
-        Text("Sign in").tag(false)
-        Text("Create account").tag(true)
-      }.pickerStyle(.segmented).labelsHidden().onChange(of:creating) { _,_ in clear() }
-      TextField("Username",text:$handle)
-      SecureField("Password",text:$password)
-      if creating {
-        SecureField("Astra licence key",text:$key)
-        Text("Use 3–24 letters, numbers or underscores for your username and 12–128 characters for your password.")
-          .font(.callout).foregroundStyle(pearl)
+    VStack(alignment:.leading,spacing:14) {
+      Picker("Astra account",selection:$access) {
+        Text("Sign in").tag(AstraAccess.signIn)
+        Text("Create account").tag(AstraAccess.create)
+      }.pickerStyle(.segmented).controlSize(.large).labelsHidden()
+      input(.username,"Astra username","person", $handle,
+        hint:creating ? "3–24 letters, numbers or underscores" : "")
+      input(.password,"Password","lock", $password,hint:creating ? "12–128 characters" : "")
+      if creating { input(.licence,"Licence key","key", $key,hint:"From your admin") }
+      if !message.isEmpty && !host.busy {
+        Label(message,systemImage:"exclamationmark.circle.fill")
+          .font(.callout.weight(.medium)).foregroundStyle(dawn)
+          .fixedSize(horizontal:false,vertical:true)
       }
-      Text("Astra accounts require a connection. Rides save as FIT files on this Mac.")
-        .font(.callout).foregroundStyle(pearl)
-      HStack(spacing:12) {
-        Button("Back") { clear(); back() }.buttonStyle(GlassPill())
-        Button(creating ? "Create Astra account" : "Sign in to Astra",action:submit)
-          .buttonStyle(GlassPill(primary:true)).disabled(!valid).keyboardShortcut(.defaultAction)
+      Button(action:submit) {
+        HStack(spacing:10) {
+          if host.busy {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+            Text(creating ? "Creating account…" : "Signing in…")
+          } else {
+            Text(creating ? "Create Astra account" : "Sign in to Astra")
+            Image(systemName:"arrow.right").accessibilityHidden(true)
+          }
+        }.frame(maxWidth:.infinity)
+      }.buttonStyle(GlassPill(primary:true)).keyboardShortcut(.defaultAction)
+    }.padding(22).astraGlass(32).disabled(!host.ready)
+      .onAppear { focus = .username }
+      .onChange(of:access) { _,_ in clearSecrets(); resetMessage(); focus = .username }
+      .onChange(of:message) { _,text in
+        if !text.isEmpty && !host.busy { AccessibilityNotification.Announcement(text).post() }
       }
-    }.textFieldStyle(.roundedBorder).controlSize(.large)
-      .padding(24).frame(maxWidth:520,alignment:.leading).astraGlass(34)
-      .disabled(!host.ready).onDisappear(perform:clear)
+      .onDisappear(perform:clearSecrets)
   }
 }
 
 struct AstraWindow: View {
   @ObservedObject var host: Host
-  @State private var useAstra = false
+  @State private var access: AstraAccess = .entry
   @State private var showAccount = false
   @State private var showUpdates = false
   @Environment(\.colorSchemeContrast) private var contrast
@@ -449,7 +514,7 @@ struct AstraWindow: View {
     }.buttonStyle(SoftPress()).accessibilityLabel(item.label).accessibilityHint(item.detail)
   }
 
-  private func shortcut(_ item:RideDestination,online:Bool) -> some View {
+  private func shortcut(_ item:RideDestination,online:Bool,standalone:Bool) -> some View {
     let available = item.available(online:online)
     let detail = available ? item.detail : "Sign in to join"
     return Button { host.launch(item) } label: {
@@ -457,6 +522,10 @@ struct AstraWindow: View {
         SymbolWell(symbol:item.symbol,color:item.light,size:44)
         Text(item.label).font(.system(size:15,weight:.semibold,design:.rounded))
           .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.82)
+        if standalone {
+          Text(detail).font(.callout).foregroundStyle(.white.opacity(0.86))
+            .lineLimit(1).minimumScaleFactor(0.83)
+        }
       }.frame(maxWidth:.infinity,minHeight:96).contentShape(Rectangle())
     }.buttonStyle(SoftPress()).disabled(!available)
       .accessibilityLabel(item.label).accessibilityHint(detail).help(detail)
@@ -512,7 +581,7 @@ struct AstraWindow: View {
       HStack(spacing:0) {
         ForEach([RideDestination.race,.clubhouse,.garage,.progress].filter { !standalone || $0 != .clubhouse },id:\.rawValue) { item in
           if item != .race { Rectangle().fill(.white.opacity(0.16)).frame(width:1,height:40) }
-          shortcut(item,online:online)
+          shortcut(item,online:online,standalone:standalone)
         }
       }.padding(.horizontal,6).padding(.vertical,8).astraGlass(38)
     }.disabled(!host.ready)
@@ -562,9 +631,9 @@ struct AstraWindow: View {
       ForEach(SensorRole.allCases,id:\.rawValue) { role in sensor(role) }
       Divider().padding(.vertical,6)
       if standalone {
-        Label("Astra account",systemImage:"person.crop.circle").font(.headline)
-        Text("Save rides as FIT files on this Mac. Connect to start or resume.")
-          .font(.callout).foregroundStyle(pearl)
+        Label("Astra account",systemImage:"person.crop.circle").font(.headline).foregroundStyle(pearl)
+        Text("Connect to the internet to start or resume a ride. Your FIT files stay on this Mac.")
+          .font(.callout).fixedSize(horizontal:false,vertical:true)
       } else if online {
         switchRow("Phone Companion",symbol:"iphone",isOn:$host.companion)
           .help("Share live directions and readings with Fitness on your phone.")
@@ -577,7 +646,7 @@ struct AstraWindow: View {
     }.padding(23).astraGlass(40)
   }
 
-  private func account(_ name:String, online:Bool) -> some View {
+  private func account(_ name:String, online:Bool, standalone:Bool) -> some View {
     Button { showAccount.toggle() } label: {
       HStack(spacing:8) {
         Image(systemName:"person.crop.circle.fill").font(.title2).foregroundStyle(pearl)
@@ -589,7 +658,14 @@ struct AstraWindow: View {
     }.buttonStyle(SoftPress()).accessibilityLabel("Account, " + name)
       .popover(isPresented:$showAccount,arrowEdge:.bottom) {
         VStack(alignment:.leading,spacing:13) {
+          if standalone {
+            Text("Astra account").font(.callout.weight(.semibold)).foregroundStyle(pearl)
+          }
           Label(name,systemImage:"person.crop.circle").font(.headline).lineLimit(2)
+          if standalone {
+            Text("Signing out keeps your saved FIT files on this Mac.")
+              .font(.callout).fixedSize(horizontal:false,vertical:true)
+          }
           if !online {
             Button("Sign in with InFlite") { showAccount=false; host.signIn() }.buttonStyle(GlassPill(primary:true))
           }
@@ -598,7 +674,7 @@ struct AstraWindow: View {
       }
   }
 
-  private var updates:some View {
+  private func updates(standalone:Bool) -> some View {
     Button { showUpdates.toggle() } label: {
       Image(systemName:"gearshape").font(.system(size:19,weight:.medium))
         .frame(width:44,height:44).astraCapsule()
@@ -608,14 +684,35 @@ struct AstraWindow: View {
     }.buttonStyle(SoftPress()).accessibilityLabel("Settings and updates")
       .help("Settings and updates")
       .popover(isPresented:$showUpdates,arrowEdge:.bottom) {
-        VStack(alignment:.leading,spacing:16) {
-          Text("Astra " + host.version + " Beta").font(.headline)
-          Toggle("Download world updates in background",isOn:$host.automaticWorld)
-            .toggleStyle(.switch).tint(.mint)
-          Button(host.updateLabel) { showUpdates=false; host.updates() }
-            .buttonStyle(GlassPill(primary:true)).disabled(!host.ready || host.fetching)
-        }.padding(20).frame(width:340)
+        settings(standalone:standalone)
       }
+  }
+
+  private func info(_ symbol:String, _ title:String, _ detail:String) -> some View {
+    HStack(alignment:.top,spacing:12) {
+      SymbolWell(symbol:symbol,color:pearl,size:36)
+      VStack(alignment:.leading,spacing:4) {
+        Text(title).font(.headline)
+        Text(detail).font(.callout).foregroundStyle(.white.opacity(0.9))
+          .fixedSize(horizontal:false,vertical:true)
+      }
+    }.accessibilityElement(children:.combine)
+  }
+
+  func settings(standalone:Bool) -> some View {
+    VStack(alignment:.leading,spacing:16) {
+      if standalone {
+        Text("Astra settings").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        info("doc","Ride files","Choose Save FIT on Mac when you finish a ride.")
+        info("icloud","Bike and kit","Open Cloud setup in Garage, then choose Save to Astra or Load from Astra.")
+        Divider()
+      }
+      Text("Astra " + host.version + " Beta").font(.headline)
+      Toggle("Download world updates in background",isOn:$host.automaticWorld)
+        .toggleStyle(.switch).tint(.mint)
+      Button(host.updateLabel) { showUpdates=false; host.updates() }
+        .buttonStyle(GlassPill(primary:true)).disabled(!host.ready || host.fetching)
+    }.padding(20).frame(width:standalone ? 360 : 340)
   }
 
   private func header(_ rider: String?, online: Bool, standalone: Bool) -> some View {
@@ -633,9 +730,9 @@ struct AstraWindow: View {
         } else if !online {
           Button("Sign in") { host.signIn() }.buttonStyle(GlassPill(primary:true)).disabled(!host.ready)
         }
-        account(name,online:online)
+        account(name,online:online,standalone:standalone)
       }
-      updates
+      updates(standalone:standalone)
     }
   }
 
@@ -659,8 +756,74 @@ struct AstraWindow: View {
           }
         }
         Text("All InFlite accounts include Astra. No licence key needed.").foregroundStyle(pearl)
-        Button("Sign in or create an Astra account") { useAstra = true }
-          .buttonStyle(GlassPill()).disabled(!host.ready)
+      }
+    }
+  }
+
+  private func entry(_ page:Binding<AstraAccess>) -> some View {
+    VStack(alignment:.leading,spacing:16) {
+      HStack(spacing:12) {
+        SymbolWell(symbol:"person.crop.circle",color:pearl)
+        Text("Astra account").font(.system(size:22,weight:.bold,design:.rounded))
+          .accessibilityAddTraits(.isHeader)
+      }
+      Button {
+        host.clearAccessMessage()
+        page.wrappedValue = .signIn
+      } label: {
+        HStack {
+          Text("Sign in to Astra")
+          Spacer()
+          Image(systemName:"arrow.right").accessibilityHidden(true)
+        }
+      }.buttonStyle(GlassPill())
+      Divider()
+      Button {
+        host.clearAccessMessage()
+        page.wrappedValue = .create
+      } label: {
+        HStack {
+          VStack(alignment:.leading,spacing:4) {
+            Text("Have a licence key?").font(.callout)
+            Text("Create Astra account").font(.headline).foregroundStyle(pearl)
+          }
+          Spacer()
+          Image(systemName:"chevron.right").foregroundStyle(pearl).accessibilityHidden(true)
+        }.frame(minHeight:44).contentShape(Rectangle())
+      }.buttonStyle(SoftPress()).accessibilityLabel("Create Astra account with a licence key")
+    }.padding(22).astraGlass(32).disabled(!host.ready)
+  }
+
+  private func signedOut(_ page:Binding<AstraAccess>, compact:Bool) -> some View {
+    HStack(alignment:.bottom,spacing:compact ? 24 : 48) {
+      if page.wrappedValue == .entry {
+        VStack(alignment:.leading,spacing:16) {
+          signIn
+          if !host.status.isEmpty || !host.pending.isEmpty { notices }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+        if host.engineReady { entry(page).frame(width:compact ? 336 : 390) }
+      } else {
+        VStack(alignment:.leading,spacing:18) {
+          Text("Astra account")
+            .font(.system(size:compact ? 44 : 58,weight:.bold,design:.rounded)).tracking(-1.4)
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .shadow(color:.black.opacity(0.55),radius:10,y:3)
+            .accessibilityAddTraits(.isHeader)
+          Text(page.wrappedValue == .create
+            ? "A licence key lets you create one account for Astra on the web and Mac."
+            : "Use your Astra username and password. You only need a licence key when you create an account.")
+            .font(.system(size:16,weight:.medium)).lineSpacing(3)
+            .frame(maxWidth:420,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+          Label("Internet required to start or resume a ride",systemImage:"wifi")
+            .font(.callout.weight(.medium)).foregroundStyle(pearl)
+          Button {
+            host.clearAccessMessage()
+            page.wrappedValue = .entry
+          } label: {
+            Label("Back to sign-in options",systemImage:"chevron.left")
+          }.buttonStyle(GlassPill()).keyboardShortcut(.cancelAction).disabled(!host.ready)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+        AstraLogin(host:host,access:page).frame(width:compact ? 408 : 446)
       }
     }
   }
@@ -677,22 +840,24 @@ struct AstraWindow: View {
     }.padding(16).astraGlass(22)
   }
 
-  func welcome(rider: String?, online: Bool, standalone: Bool = false) -> some View {
+  func welcome(rider: String?, online: Bool, standalone: Bool = false,
+               page:Binding<AstraAccess> = .constant(.entry)) -> some View {
     GeometryReader { box in
       let compact = box.size.width < 1040
       ScrollView {
         VStack(alignment:.leading,spacing:18) {
           header(rider,online:online,standalone:standalone)
           Spacer(minLength:30)
-          HStack(alignment:.bottom,spacing:compact ? 20 : 32) {
-            VStack(alignment:.leading,spacing:16) {
-              if rider == nil {
-                if useAstra { AstraLogin(host:host) { useAstra = false } }
-                else { signIn }
-              } else { launchpad(online:online,standalone:standalone) }
-              if !host.status.isEmpty || !host.pending.isEmpty { notices }
-            }.frame(maxWidth:.infinity,alignment:.leading)
-            if rider != nil { devices(online:online,standalone:standalone).frame(width:compact ? 322 : 363) }
+          if rider == nil {
+            signedOut(page,compact:compact)
+          } else {
+            HStack(alignment:.bottom,spacing:compact ? 20 : 32) {
+              VStack(alignment:.leading,spacing:16) {
+                launchpad(online:online,standalone:standalone)
+                if !host.status.isEmpty || !host.pending.isEmpty { notices }
+              }.frame(maxWidth:.infinity,alignment:.leading)
+              devices(online:online,standalone:standalone).frame(width:compact ? 322 : 363)
+            }
           }
         }
         .padding(.horizontal,compact ? 26 : 52)
@@ -714,9 +879,9 @@ struct AstraWindow: View {
     ZStack {
       RideWindow(host:host).opacity(host.riding ? 1 : 0)
         .allowsHitTesting(host.riding).accessibilityHidden(!host.riding)
-      if !host.riding { welcome(rider:host.rider, online:host.online, standalone:host.astraAccount) }
+      if !host.riding { welcome(rider:host.rider, online:host.online, standalone:host.astraAccount,page:$access) }
     }.onChange(of:host.rider) { _,name in
-      if name != nil { useAstra = false }
+      if name != nil { access = .entry }
     }.sheet(isPresented:$host.showingLogin) {
       VStack(spacing:0) {
         HStack(spacing:10) {

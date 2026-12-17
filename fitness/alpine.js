@@ -857,8 +857,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const switcher=h("div.as-garage-tabs",{role:"group","aria-label":"Garage sections"});
     const show=next=>{
       fitOpen=next;
-      if(next)fit.append(cloud.panel);
-      else note.after(cloud.panel);
+      if(!astraAccount){
+        if(next)fit.append(cloud.panel);
+        else note.after(cloud.panel);
+      }
       equipment.hidden=next;fit.hidden=!next;
       switcher.firstChild.setAttribute("aria-pressed",String(!next));
       switcher.lastChild.setAttribute("aria-pressed",String(next));
@@ -901,6 +903,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     });
     closeGarage=()=>{cloud.destroy();room.destroy();};
     room.hero.prepend(title);
+    // Both Garage tabs share one account backup. Local slots stay with the kit editor.
+    if(astraAccount)room.hero.append(cloud.panel);
     panel.append(room.hero,h("div.rr-panel.ag-shop",{},switcher,fit,equipment));
     ["Jersey","Skin tone","Design","Bike","Frame colour","Wheels","Helmet","Shoes"].forEach((name,i)=>{
       const choice=select(list[i].map((v,j)=>[String(j),v]),String(kit[i]),v=>{
@@ -945,12 +949,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       wardrobe.saving=true;
       try{
         await storage.put(["alpine-kit",owner],snapshot(slots));
-        note.textContent="Kit saved";return true;
+        note.textContent=astraAccount?"Kit saved on this device.":"Kit saved";return true;
       }catch{note.textContent="Couldn’t save this kit. It’s ready for this ride.";return false;}
       finally{wardrobe.saving=false;}
     };
     equipment.append(...room.controls,btn([icon("bookmark",17),"Save kit on device"],()=>store()),note,
-      locker({data:wardrobe,kit,style,settings,store,btn,notice:note,wear(slot){
+      locker({data:wardrobe,kit,style,settings,store,btn,notice:note,astraAccount,wear(slot){
         kit=slot.kit.slice();style=visibleStyle(slot.style);settings.psi=slot.psi;settings.parts=slot.parts;settings.bike=bikes[kit[3]].mass;redraw();
       }}));
     const fair=h("input",{type:"checkbox",checked:settings.equal,onchange:()=>{settings.equal=fair.checked;redraw();}});
@@ -1117,7 +1121,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         })));
       const first=route.list[0];
       if(state.name==="free"&&!event){
-        routeFields.append(label("Meet at",select([["","Usual start"],...cafes.map(c=>[String(c.edge),c.name])],
+        routeFields.append(label(astraAccount?"Start point":"Meet at",select([["","Usual start"],...cafes.map(c=>[String(c.edge),c.name])],
           String(state.startCafe??""),v=>atCafe(Number(v)))));
       }
       if(first.id===16||first.id===21){
@@ -1408,10 +1412,13 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         btn([icon("loop",18),"Replay ride"],()=>watch(replay)),
         btn([icon("sparkle",18),"Highlight reel"],()=>watch(replay,0,true))),
       !peak&&h("small",{},"Replay unavailable for this ride."));
+    const file=astraAccount&&h("section.rr-panel.as-file",{},name,
+      h("div",{id:"as-fit-copy"},icon("download",20),h("div",{},h("b",{},mac?"FIT file on this Mac":"FIT download"),
+        h("small",{},"Saving clears this draft. Choose Keep for later to finish on this device."))));
     return h("div.as-finish",{},
-      h("section.rr-panel.as-report",{},banner(location(),roadName()),stats,averages,routeMap,name,
-        h("small.as-private",{},icon("info",16),offline?"Local FIT file · Virtual distance and elevation":"Private · Virtual distance and elevation")),
-      h("div.as-group",{},detail,analysisPanel(ride.analysis,hasReplay?t=>watch(replay,Math.max(0,t-2)):null),h("div.as-links.as-export",{},
+      h("section.rr-panel.as-report",{},banner(location(),roadName()),stats,averages,routeMap,!astraAccount&&name,
+        !astraAccount&&h("small.as-private",{},icon("info",16),offline?"Local FIT file · Virtual distance and elevation":"Private · Virtual distance and elevation")),
+      h("div.as-group",{},file,detail,analysisPanel(ride.analysis,hasReplay?t=>watch(replay,Math.max(0,t-2)):null),h("div.as-links.as-export",{},
         peak&&btn([icon("download",18),"Download ride card"],card),download),discard));
   }
   function watch(recording,from=0,reel=false){
@@ -2437,7 +2444,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   }
   return {
     setup,summary,start,step,mount,stop,decorate,
-    readiness:()=>({companion,offline,quality,rate,mode}),
+    readiness:()=>({companion,offline,quality,rate,mode,astraAccount}),
     show:key=>selectArea(key),
     saved:async()=>{
       if(mode==="race")await finishField(state,peers,current);

@@ -1,6 +1,6 @@
 // A licence creates a separate Astra rider. Keep the session in this page,
 // never in an InFlite cookie, address, saved ride or browser storage.
-import {h} from "./ui.js";
+import {h,icon,svg} from "./ui.js";
 
 async function request(data,signal){
   const ctrl=new AbortController(),abort=()=>ctrl.abort();
@@ -46,49 +46,83 @@ function message(signup,status){
   return signup?"Couldn’t confirm your account. Try signing in before using another key.":"Couldn’t reach Astra. Check your connection and try again.";
 }
 
+const eye=visible=>svg(`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M2 12C7 2 17 2 22 12c-5 10-15 10-20 0Z"/><circle cx="12" cy="12" r="3"/>
+  ${visible?'<path d="M3 3l18 18"/>':""}</svg>`);
+
 export function astraLogin(signup){
   return new Promise(resolve=>{
-    const title=h("h2",{id:"astra-licence-title"},signup?"Create Astra account":"Sign in to Astra");
-    const text=h("p",{id:"astra-licence-info"},signup?
-      "Use a key from your admin to ride on web and Mac. If you use InFlite, sign in with it instead.":
-      "Use your Astra username and password. You only need a key when you create your account.");
-    const status=h("p.ax-error",{role:"alert",hidden:true});
-    const handle=h("input",{type:"text",autocomplete:"username",autocapitalize:"none",spellcheck:"false",
-      autocorrect:"off",placeholder:"Astra username",maxlength:24,required:true});
-    const password=h("input",{type:"password",autocomplete:signup?"new-password":"current-password",
-      placeholder:signup?"12 characters or more":"Password",maxlength:128,required:true});
-    const key=h("input",{type:"password",autocomplete:"off",spellcheck:"false",autocorrect:"off",
-      placeholder:"ASTRA-…",maxlength:96,required:true});
-    const primary=h("button.ax-activate",{type:"submit"},signup?"Create account":"Sign in");
-    const back=h("button",{type:"button",onclick:()=>close()},"Cancel");
-    const form=h("form",{method:"post"},
-      h("label",{},"Astra username",handle),signup&&h("small",{},"3–24 letters, numbers or underscores"),
-      h("label",{},"Password",password),signup&&h("label",{},"Licence key",key),
-      status,h("div.ax-actions",{},back,primary));
-    const dialog=h("dialog.ax-licence",{"aria-labelledby":title.id,"aria-describedby":text.id},
-      h("img",{src:"/astra.svg",alt:"",width:56,height:56}),title,text,form);
     const scope=new AbortController();
+    const closeButton=h("button.ax-dismiss",{type:"button","aria-label":"Cancel",onclick:()=>close()},icon("x",20));
+    const title=h("h2"),text=h("p",{id:"astra-licence-info"});
+    const status=h("p.ax-error",{id:"ax-error",role:"alert",hidden:true});
+    const handle=h("input",{id:"ax-handle",type:"text",autocomplete:"username",autocapitalize:"none",spellcheck:"false",
+      autocorrect:"off",maxlength:24,required:true,enterkeyhint:"next"});
+    const password=h("input",{id:"ax-password",type:"password",maxlength:128,required:true});
+    const key=h("input",{id:"ax-key",type:"password",autocomplete:"off",spellcheck:"false",autocorrect:"off",
+      placeholder:"ASTRA-…",maxlength:96,required:true,enterkeyhint:"done"});
+    const reveal=h("button.ax-reveal",{type:"button","aria-controls":password.id,onclick:()=>visible(password.type==="password")});
+    const helper=h("small",{id:"ax-format"},"3–24 letters, numbers or underscores");
+    const field=(label,input,...after)=>h("div.ax-field",{},h("label",{for:input.id},label),h("div.ax-control",{},input,after));
+    const keyField=field("Licence key",key);
+    const primary=h("button.ax-submit",{type:"submit"});
+    const alternate=h("button.ax-switch",{type:"button",onclick:()=>display(!signup)});
+    const form=h("form",{method:"post",novalidate:true},field("Astra username",handle),helper,field("Password",password,reveal),
+      keyField,status,primary,alternate);
+    const dialog=h("dialog.ax-licence",{"aria-describedby":text.id},
+      h("div.ax-heading",{},h("img",{src:"/astra.svg",alt:"",width:46,height:46}),"Astra",closeButton),title,text,form);
+    function visible(show){
+      password.type=show?"text":"password";
+      reveal.setAttribute("aria-label",show?"Hide password":"Show password");
+      reveal.replaceChildren(eye(show));
+    }
     function close(rider){
       scope.abort();
       handle.value=password.value=key.value="";
       dialog.close();dialog.remove();
       resolve(rider);
     }
+    function clear(){
+      status.hidden=true;status.textContent="";
+      for(const input of [handle,password,key])input.removeAttribute("aria-invalid");
+    }
+    function display(create){
+      signup=create;
+      clear();visible(false);
+      password.value=key.value="";
+      password.autocomplete=signup?"new-password":"current-password";
+      password.placeholder=signup?"At least 12 characters":"Enter your password";
+      password.enterKeyHint=signup?"next":"go";
+      handle.placeholder=signup?"Choose a username":"Enter your username";
+      key.disabled=keyField.hidden=helper.hidden=!signup;
+      if(signup)handle.setAttribute("aria-describedby",helper.id);
+      else handle.removeAttribute("aria-describedby");
+      dialog.setAttribute("aria-label",signup?"Create Astra account":"Sign in to Astra");
+      title.textContent=signup?"Create account":"Welcome back";
+      text.textContent=signup?"Use your licence key once. Then sign in with the same details on web and Mac.":"Sign in with your Astra account. You won’t need your licence key.";
+      primary.textContent=signup?"Create account":"Sign in";
+      alternate.textContent=signup?"Sign in to Astra":"Create Astra account";
+      if(dialog.open){dialog.scrollTop=0;handle.focus();}
+    }
     function fail(text,input){
       status.textContent=text;status.hidden=false;
+      input.setAttribute("aria-invalid","true");
       input.focus();
+      status.scrollIntoView({block:"nearest"});
     }
     dialog.oncancel=e=>{e.preventDefault();close();};
     window.addEventListener("pagehide",()=>close(),{signal:scope.signal});
+    form.oninput=clear;
     form.onsubmit=async e=>{
       e.preventDefault();
       if(primary.disabled)return;
+      clear();
       const name=handle.value.trim().toLowerCase();
       if(!/^[a-z0-9_]{3,24}$/.test(name))return fail("Use 3–24 letters, numbers or underscores.",handle);
       if(password.value.length<12)return fail("Use at least 12 characters for your password.",password);
       if(signup&&!key.value.trim())return fail("Enter the licence key from your admin.",key);
-      status.hidden=true;
-      primary.disabled=handle.readOnly=password.readOnly=key.readOnly=true;
+      visible(false);
+      primary.disabled=alternate.disabled=reveal.disabled=handle.readOnly=password.readOnly=key.readOnly=true;
       primary.textContent=signup?"Creating…":"Signing in…";
       try{
         const result=await request({action:signup?"signup":"signin",handle:name,password:password.value,
@@ -96,11 +130,12 @@ export function astraLogin(signup){
         if(!scope.signal.aborted)close(session(result));
       }catch(error){
         if(scope.signal.aborted)return;
-        primary.disabled=handle.readOnly=password.readOnly=key.readOnly=false;
+        primary.disabled=alternate.disabled=reveal.disabled=handle.readOnly=password.readOnly=key.readOnly=false;
         primary.textContent=signup?"Create account":"Sign in";
         fail(message(signup,error.status),signup?(error.status===409?handle:key):password);
       }
     };
+    display(signup);
     document.body.append(dialog);dialog.showModal();handle.focus();
   });
 }

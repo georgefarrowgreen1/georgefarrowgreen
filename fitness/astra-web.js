@@ -1,6 +1,6 @@
 // Standalone browser host. Use the same recorder, profile conventions and FIT
 // upload as Fitness, without mounting any of the other apps on this origin.
-import {h,icon,macImage,macRelease} from "./ui.js";
+import {h,icon,svg,macImage,macRelease} from "./ui.js";
 import {me,signInWord,handback,upload,gzip,fileOf} from "./account.js";
 import {astraLogin} from "./astra-licence.js";
 import {idb} from "./roof/idb.js";
@@ -10,11 +10,17 @@ import {readAny,fitFromActivity} from "./formats.js";
 
 const home=document.querySelector(".aw-home"),launch=home.querySelector(".aw-launch");
 const note=home.querySelector(".aw-note"),notice=text=>{note.textContent=text;};
-home.querySelector(".aw-sport").prepend(icon("ride",23));
+const intro=home.querySelector(".aw-intro"),slogan=intro.textContent;
+const glyph=path=>svg(`<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`);
+const arrow=()=>glyph('<path d="M4 12h16m-7-7 7 7-7 7"/>');
+const keyIcon=()=>glyph('<path d="M10 13a6.5 6.5 0 1 1 2 2L5 22H2v-4l2-2h3v-3z"/><circle cx="16.5" cy="7.5" r="1"/>');
+home.querySelector(".aw-sport").prepend(icon("ride",24));
 home.querySelector(".aw-install").append(
-  h("a",{href:macRelease+macImage,download:macImage,rel:"noreferrer noopener"},icon("download",18),"Download for Mac"),
-  h("span",{},"macOS 14+ · Unsigned beta"));
-const action=(label,onclick)=>h("button",{type:"button",onclick},label,icon("chev",19));
+  h("span",{id:"aw-req"},"macOS 14+ · Unsigned beta"),
+  h("a",{href:macRelease+macImage,download:macImage,rel:"noreferrer noopener",
+    "aria-label":"Download for Mac","aria-describedby":"aw-req"},
+    icon("download",18),h("span",{},"Download for Mac"),h("b",{},"Mac beta")));
+const action=(label,onclick)=>h("button.aw-action",{type:"button",onclick},label,arrow());
 const loginKey="astra:sign-in";
 let rider,standalone,recorder,busy=false,epoch=0;
 
@@ -40,7 +46,7 @@ async function separate(signup){
     if(!account)return;
     standalone=rider=account;
     render();
-    launch.querySelector("button").focus();
+    launch.querySelector(".aw-action").focus({preventScroll:true});
   }finally{busy=false;}
 }
 function logout(){
@@ -51,25 +57,28 @@ function logout(){
   notice("");
   render();
 }
-const secondary=(label,onclick)=>h("button.aw-secondary",{type:"button",onclick},label);
 function render(){
+  home.classList.toggle("aw-connected",!!rider);
+  intro.textContent=slogan;
   if(!rider){
-    launch.replaceChildren(action("Sign in with InFlite",signIn),secondary("Sign in to Astra",()=>separate(false)),
-      h("p.aw-hint",{},"Have a licence key? ",h("button.aw-link",{type:"button",onclick:()=>separate(true)},"Create Astra account")));
+    launch.replaceChildren(action("Sign in with InFlite",signIn),
+      h("button.aw-action.aw-secondary",{type:"button",onclick:()=>separate(false)},"Sign in to Astra",arrow()),
+      h("button.aw-register",{type:"button",onclick:()=>separate(true)},keyIcon(),"Create Astra account"));
     return;
   }
-  if(standalone){
-    launch.replaceChildren(action("Set up ride",ride),secondary("Sign out",logout),
-      h("p.aw-user",{},"Astra · @"+rider.handle),h("p.aw-hint",{},"Sync your Garage across devices and save rides as FIT files."));
-    return;
-  }
-  launch.replaceChildren(action("Set up ride",ride),
-    h("p.aw-user",{},"Signed in as ",h("a",{href:"https://inflite.ai/account/"},rider.name||rider.handle||"InFlite rider")));
+  const name=rider.name||rider.handle||"InFlite rider";
+  const account=h("div.aw-profile",{},
+    h("span.aw-avatar",{"aria-hidden":"true"},Array.from(name)[0].toUpperCase()),
+    h("div.aw-details",{},h("span",{},standalone?"Astra account":"InFlite account"),
+      standalone?h("strong",{},"@"+name):h("a",{href:"https://inflite.ai/account/"},name)),
+    standalone&&h("button.aw-exit",{type:"button",onclick:logout},"Sign out"));
+  if(standalone)intro.textContent="Your Garage syncs across devices. Rides save as FIT files on this device.";
+  launch.replaceChildren(account,action("Set up ride",ride));
 }
 async function refresh(code){
   const generation=++epoch;
   rider=null;
-  launch.replaceChildren("Checking your InFlite account…");
+  launch.replaceChildren(h("div.aw-progress",{},"Checking your account…"));
   try{
     let answer;
     if(code&&code!=="shared"){
@@ -84,7 +93,8 @@ async function refresh(code){
   }catch(error){
     if(generation!==epoch)return;
     if(error.status===401){render();return;}
-    launch.replaceChildren(action("Try again",()=>{notice("");refresh();}));
+    launch.replaceChildren(action("Try again",()=>{notice("");refresh();}),
+      h("button.aw-action.aw-secondary",{type:"button",onclick:()=>separate(false)},"Sign in to Astra",arrow()));
     notice("Couldn’t connect to InFlite. Check your connection.");
   }
 }
@@ -100,6 +110,8 @@ async function ride(event){
   const button=event.currentTarget;
   const account=rider,owner=account.id,current=()=>account===rider;
   busy=button.disabled=true;
+  const exit=launch.querySelector(".aw-exit");
+  if(exit)exit.disabled=true;
   notice("");
   try{
     if(standalone){
@@ -168,6 +180,7 @@ async function ride(event){
     if(current())notice("Couldn’t open Astra. Check your connection and try again.");
   }finally{
     busy=button.disabled=false;
+    if(exit)exit.disabled=false;
     if(!recorder&&current())button.focus();
   }
 }
@@ -176,4 +189,3 @@ if(location.hash||location.search)history.replaceState(null,"","/");
 refresh(code);
 window.addEventListener("pageshow",event=>{if(event.persisted)location.reload();});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!busy&&!recorder&&!standalone)refresh();});
-import("./astra-deck.js").then(({alpineBackdrop})=>home.prepend(alpineBackdrop())).catch(()=>{});

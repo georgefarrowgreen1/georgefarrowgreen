@@ -61,10 +61,12 @@ export async function setupRequest(owner,write,{accountSetup,astraAccount,mac}={
 export function cloudGarage({owner,current,offline,view,btn,snapshot,restore,accountSetup,astraAccount,mac}){
   const service=astraAccount?"Astra":"InFlite",destination=astraAccount?"Astra":"cloud";
   const heading=h("summary",{},icon("cloud",18),"Cloud setup");
+  if(astraAccount)heading.append(h("small.ag-scope",{"aria-hidden":"true"},"Astra account"));
   const status=h("small",{role:"status","aria-live":"polite"});
   const actions=h("div.ag-cloud-actions");
   const panel=h("details.ag-tailor.ag-cloud",{open:view.cloud},heading,
-    h("small",{},"Save your rider, bike, riding position and three kit slots privately in "+service+". Height and weight stay separate."),
+    h("small",{},astraAccount?"Back up your rider, bike, riding position and three kit slots for other devices. Height and weight stay on this device.":
+      "Save your rider, bike, riding position and three kit slots privately in InFlite. Height and weight stay separate."),
     status,actions);
   let remote,busy=false,disposed=false;
   const live=()=>!disposed&&panel.isConnected&&current();
@@ -370,7 +372,7 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book,setting
   };
 }
 
-export function locker({data,kit,style,settings,store,wear,btn,notice}){
+export function locker({data,kit,style,settings,store,wear,btn,notice,astraAccount}){
   const list=h("div.ag-locker");
   const render=()=>list.replaceChildren(...data.slots.map((slot,i)=>{
     const row=h("div",{},h("span",{},String(i+1).padStart(2,"0")),h("strong",{},slot?bikes[slot.kit[3]].name:"Empty"));
@@ -393,6 +395,7 @@ export function locker({data,kit,style,settings,store,wear,btn,notice}){
     return row;
   }));
   render();
-  return h("details.ag-tailor",{},h("summary",{},icon("bookmark",16),"Saved kits"),list,
+  return h("details.ag-tailor",{},h("summary",{},icon("bookmark",16),"Saved kits",
+    astraAccount&&h("small.ag-scope",{"aria-hidden":"true"},"This device")),list,
     h("small",{},"Saves your look, bike, components and virtual tyre pressure on this device."));
 }

@@ -1,24 +1,72 @@
-dialog.ax-licence {
-  position:fixed;inset:0;margin:auto;padding:clamp(20px,5vw,32px);border-radius:30px;
-  box-sizing:border-box;width:min(416px,calc(100% - 28px));height:fit-content;max-height:calc(100dvh - 32px);overflow:auto;
-  color:#f8fcff;background:linear-gradient(135deg,#203953fa,#0b2034fc);border:1px solid #d2f6ff50;
-  box-shadow:0 20px 80px #04142773,inset 0 1px #ffffff32;color-scheme:dark;
-  font:400 16px/1.46 system-ui,sans-serif;text-align:left;
+/* One panel for both paths. The user can switch without returning home. */
+body:has(.ax-licence[open]) .aw-home section{opacity:0}
+dialog.ax-licence{
+  --pad:clamp(22px,3vw,34px);
+  position:fixed;inset:0;margin:auto auto auto 6.8vw;
+  width:min(424px,calc(100% - 32px));max-width:none;min-width:0;box-sizing:border-box;
+  max-height:calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  height:fit-content;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  padding:var(--pad) var(--pad) calc(var(--pad) - 10px);
+  color-scheme:dark;border-radius:34px;border:1px solid #e2f9ff50;
+  background:linear-gradient(145deg,#accfff21,transparent 70%),#061b30d9;
+  -webkit-backdrop-filter:saturate(145%) blur(32px);backdrop-filter:saturate(145%) blur(32px);
+  box-shadow:0 25px 85px #0009144f,inset 0 1px 1px #fff3;
 }
-dialog.ax-licence::backdrop{background:#020e20a1;backdrop-filter:blur(9px)}
+.ax-licence::backdrop{background:#03142750}
 .ax-licence [hidden]{display:none!important}
-.ax-licence img{margin:-6px 0 1px -6px;display:block}
-.ax-licence h2{font:700 1.55em/1.2 system-ui;letter-spacing:-.035em;color:inherit;margin:8px 0}
-.ax-licence p{font:inherit;margin:0;color:#d2dfed}
-.ax-licence label{display:block;font-weight:600;margin-top:15px}
-.ax-licence input{box-sizing:border-box;display:block;width:100%;min-height:50px;margin-top:6px;padding:11px 13px;border-radius:15px;background:#06182bc9;color:white;border:1px solid #b0d4e578;font:500 16px/1.3 ui-monospace,monospace}
-.ax-licence input::placeholder{color:#b6c4d3}
-.ax-licence .ax-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
-.ax-licence button{text-align:center;flex:1 0 auto;background:#ffffff14;border:1px solid #ffffff30;font:600 16px system-ui;min-height:48px;border-radius:30px;color:inherit;cursor:pointer;padding:10px 14px}
-.ax-licence button.ax-activate{background:linear-gradient(155deg,#bdffee,#64e9c4);color:#0c3241}
-.ax-licence button:disabled{opacity:.64}
-.ax-licence :focus-visible{outline:3px solid #92fae4;outline-offset:3px}
-.ax-licence .ax-error{margin-top:12px;color:#ffbda8;font-size:.94em}
-.ax-licence small{color:#bdd0e0;display:block;margin-top:4px}
-.ax-licence input{font-family:inherit}
-@media(max-height:700px){.ax-licence img{display:none}.ax-licence label{margin-top:10px}}
+.ax-licence .ax-heading{display:flex;gap:6px;align-items:center;margin:-6px -5px 14px -4px;font-size:21px;letter-spacing:-.045em;font-weight:690}
+.ax-licence h2{font-size:clamp(27px,3.45vw,36px);font-weight:700;line-height:1.13;letter-spacing:-.05em;margin:0}
+.ax-licence p{font-size:15px;line-height:1.42;text-wrap:pretty;margin:10px 0 0;color:#d9e6f3}
+.ax-licence form{display:grid;grid-template-columns:minmax(0,1fr);margin:6px 0 0}
+.ax-licence .ax-field{margin-top:16px;min-width:0}
+.ax-licence label{display:block;font-size:15px;font-weight:580;line-height:1.35;margin:0 0 7px 2px}
+.ax-licence .ax-control{position:relative;border-radius:16px}
+.ax-licence .ax-control:has(.ax-reveal) input{padding-right:54px}
+.ax-licence input{
+  box-sizing:border-box;display:block;width:100%;min-height:50px;
+  margin:0;padding:12px 15px;border-radius:inherit;outline:none;
+  background:#02132690;color:white;border:1px solid #e5f7ff41;
+  box-shadow:inset 0 2px 5px #04122026;font:inherit;font-size:16px;caret-color:var(--aw-mint)
+}
+.ax-licence input::placeholder{color:#b0c2d3;opacity:1}
+.ax-licence input:focus{border-color:var(--aw-mint);box-shadow:0 0 0 3px #7bf5d51a;background:#051829b8}
+.ax-licence input[aria-invalid]{border-color:#ffbba1;box-shadow:0 0 0 3px #ffbba11a}
+.ax-licence small{color:#c2d2e2;display:block;line-height:1.4;font-size:13px;margin:7px 0 0 2px}
+.ax-licence button{
+  font:inherit;line-height:1.25;min-height:44px;display:flex;align-items:center;justify-content:center;
+  border:0;border-radius:40px;cursor:pointer;background:none;color:inherit;padding:0;transition:filter .18s,transform .18s
+}
+.ax-licence .ax-dismiss{width:44px;margin-left:auto;background:#ffffff13;border:1px solid #e7faff3d}
+.ax-licence .ax-reveal{position:absolute;inset:0 3px 0 auto;margin:auto;width:44px;height:44px;color:#d1dfef}
+.ax-licence .ax-reveal:focus-visible{outline-offset:-5px}
+.ax-licence .ax-submit{
+  background:var(--aw-fill);box-shadow:inset 0 2px 2px #ffffff88,0 5px 15px #0122354d;color:var(--aw-ink);
+  margin-top:22px;min-height:54px;padding:11px 15px;font-size:17px;font-weight:680
+}
+.ax-licence .ax-switch{justify-self:center;color:#b2ffeb;font-size:15px;font-weight:600;margin-top:6px;padding-inline:12px}
+.ax-licence .ax-error{margin-top:14px;color:#ffcfbf;background:#5f2a2545;border-radius:14px;padding:11px 13px;font-size:14px}
+@media(max-width:900px){
+  dialog.ax-licence{margin:auto}
+  .ax-licence::backdrop{background:#04132877;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px)}
+}
+@media(max-width:520px){
+  dialog.ax-licence{margin:auto auto max(12px,env(safe-area-inset-bottom));width:calc(100% - 20px);border-radius:30px;background:linear-gradient(155deg,#accfff23,transparent 75%),#061b30e8}
+  .ax-licence h2{font-size:30px}
+  body:has(.ax-licence[open]) .aw-home header{visibility:hidden}
+}
+@media(max-height:710px),(max-width:355px){
+  dialog.ax-licence{--pad:19px}
+  .ax-licence .ax-heading{margin-bottom:10px}
+  .ax-licence h2{font-size:27px}
+  .ax-licence p{font-size:14px;margin-top:6px}
+  .ax-licence .ax-field{margin-top:12px}
+  .ax-licence .ax-submit{min-height:50px;margin-top:18px}
+  .ax-licence input{min-height:46px;padding-block:10px}
+}
+@media(prefers-reduced-transparency:reduce){
+  dialog.ax-licence{background:#11293f}
+}
+@media(forced-colors:active){
+  .ax-licence input:focus{outline:2px solid Highlight}
+  .aw-home button,.ax-licence button{border:1px solid ButtonText}
+}

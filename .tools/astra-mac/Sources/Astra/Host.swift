@@ -354,6 +354,11 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   }
   func exportPending() { send("astraExportPending", true) }
 
+  func clearAccessMessage() {
+    guard ready, owner == nil, !riding, !status.isEmpty else { return }
+    status = ""
+  }
+
   func signInAstra(handle: String, password: String, key: String?) {
     guard ready, owner == nil, !riding else { return }
     let ticket = UUID()
@@ -371,10 +376,11 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
         busy = false
         switch error {
         case AstraAccount.Failure.invalid:
-          status = "Check your username, password and any activation key."
+          status = key == nil ? "Check your Astra username and password."
+            : "Check your username, password and licence key."
         case AstraAccount.Failure.denied:
           status = key == nil ? "Check your Astra username and password."
-            : "Couldn’t create this account. Check your username and key."
+            : "Check your licence key or choose a different Astra username."
         case AstraAccount.Failure.limited:
           status = "Too many attempts. Wait a few minutes and try again."
         default:

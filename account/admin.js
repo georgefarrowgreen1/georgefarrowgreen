@@ -846,10 +846,16 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
       if (keyNode) keyNode.textContent = "";
       keyNode = null;
     }
+    function stage(symbol, title, ...content) {
+      show(h("div.adm-licence-stage", {},
+        h("span.adm-licence-symbol", { "data-icon": symbol }, icon(symbol, 26)), heading(title), ...content));
+    }
+    const serial = item => h("span.adm-licence-id", { text: label(item) });
+    const actions = (...buttons) => h("div.adm-licence-actions", {}, ...buttons);
     function hideKey() {
-      if (keyNode) show(heading("Key hidden"),
+      if (keyNode) stage("lock", "Key hidden",
         hint("The key can’t be shown again. If you didn’t save it, revoke the licence and issue another."),
-        button("Return to licences", () => load()));
+        button("Return to licences", () => load(), "btn"));
     }
     document.addEventListener("visibilitychange", hideKey);
     window.addEventListener("pagehide", hideKey);
@@ -879,7 +885,7 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
         const reason = error.quiet || [401, 403].includes(error.status) ? "Confirm your administrator access and try again."
           : path === "astra-licence" ? "Issuing the key could not be confirmed. Check the newest licences before trying again."
           : "Refresh the list to check the current licence status.";
-        show(heading("Licences unavailable"), hint(reason), button("Refresh licences", () => load()));
+        stage("alert", "Licences unavailable", hint(reason), button("Refresh licences", () => load(), "btn"));
       } finally {
         pending = false;
         panel.removeAttribute("aria-busy");
@@ -890,56 +896,76 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
       if (!/^ASTRA(?:-[A-F0-9]{4}){8}$/.test(key || "") || !/^[a-f0-9]{32}$/.test(licence?.id || "")) throw new Error();
       const code = h("code.adm-code", { text: key, dir: "ltr", tabindex: "0" });
       const message = h("p.hint", { role: "status" });
-      show(heading("Licence " + label(licence) + " issued"),
-        hint("Copy this single-use key and share it privately with one rider to create their Astra-only account. It disappears when you leave this screen or switch apps."),
-        h("div.group", {}, h("div.row.plain", {}, code)),
-        button("Copy key", async () => {
+      const copy = button("Copy key", async () => {
+        if (!current() || keyNode !== code) return;
+        try {
+          await navigator.clipboard.writeText(code.textContent);
           if (!current() || keyNode !== code) return;
-          try { await navigator.clipboard.writeText(code.textContent); message.textContent = "Key copied."; }
-          catch { message.textContent = "Select the key and copy it manually."; code.focus(); }
-        }, "btn"), message, button("Done", () => { clearKey(); load(); }));
+          copy.replaceChildren(icon("check"), "Copied");
+          message.className = "vh";
+          message.textContent = "Key copied.";
+        } catch {
+          if (!current() || keyNode !== code) return;
+          copy.textContent = "Copy key";
+          message.className = "hint";
+          message.textContent = "Select the key and copy it manually.";
+          code.focus();
+        }
+      }, "btn");
+      stage("key", "Licence issued", serial(licence),
+        hint("Share this single-use key privately with one rider."),
+        h("div.group.adm-licence-key", {}, code),
+        hint("Copy the key now. It disappears when you leave this screen or switch apps."),
+        message, actions(copy, button("Done", () => load())));
       keyNode = code;
       if (document.hidden) hideKey();
     }
 
     function confirmRevoke(item) {
       if (!current() || pending) return;
-      show(heading("Revoke licence " + label(item) + "?"),
+      stage("alert", "Revoke licence?", serial(item),
         hint(item.status === "active" ? rider(item) + " will be signed out on every device. Their Astra-only account will be disabled."
           : "This key will stop working. If a rider has already used it, their Astra-only account will be disabled."),
-        hint("This can’t be undone."),
-        button("Revoke licence", () => request("astra-revoke", { id: item.id }, result => {
+        h("strong", { text: "This can’t be undone." }),
+        actions(button("Revoke licence", () => request("astra-revoke", { id: item.id }, result => {
           if (result.ok !== true) throw new Error();
           item.status = "revoked";
           item.revokedAt = Date.now();
           list("Licence " + label(item) + " revoked.", item);
         }), "btn.danger"),
-        button("Cancel", () => list("", item)));
+        button("Cancel", () => list("", item))));
     }
 
     function licenceRow(item) {
-      const title = status[item.status] + " · " + label(item);
       const date = item.revokedAt || item.claimedAt || item.issuedAt;
-      const details = [item.rider && rider(item), date && day(date)].filter(Boolean).join(" · ");
       const action = item.status !== "revoked" && button("Revoke", () => confirmRevoke(item), "mini");
       if (action) action.setAttribute("aria-label", "Revoke licence " + label(item));
-      return h("div.row", { tabindex: "-1" }, h("span.tx", {}, h("b", { text: title }), h("small", { text: details })), action);
+      return h("div.row.plain", { role: "listitem", tabindex: "-1" }, h("span.tx", {},
+        h("span.adm-licence-line", {}, h("b", { "data-status": item.status, text: status[item.status] }),
+          date && h("small", { text: day(date) })),
+        h("small.adm-licence-line", {}, serial(item), item.rider && h("span", { text: rider(item) }))), action);
     }
     let more = false;
     function list(message, returnTo) {
       const rows = records.map(licenceRow);
-      show(heading("Astra-only accounts"),
-        hint("Each key lets one rider create an Astra-only account with a handle and password. Riders with an InFlite account can already ride without a key."),
-        h("div.adm-licence-actions", {},
-          button("Issue licence", () => request("astra-licence", {}, reveal), "btn"),
-          button("Refresh licences", () => load())),
-        h("p.hint", { role: "status", text: message || (records.length ? "Newest first" : "No licences yet.") }),
-        ...(records.length ? [h("div.group", {}, rows)] : []),
+      const issue = button("Issue licence", () => request("astra-licence", {}, reveal), "btn");
+      issue.prepend(icon("key"));
+      const refresh = button("Refresh", () => load(), "link");
+      refresh.setAttribute("aria-label", "Refresh licences");
+      show(h("div.adm-licence-intro", {}, h("div", {}, heading("Astra-only accounts"),
+          hint("Each key creates one Astra-only account. InFlite riders can sign in without a key.")), issue),
+        h("div.adm-licence-meta", {}, h("p.hint", { role: "status", text: message || (records.length ? "Newest first" : "Licences") }), refresh),
+        records.length ? h("div.group", { role: "list", "aria-label": "Astra licences" }, rows)
+          : h("div.group.empty", {}, icon("key", 24), h("b", { text: "No licences yet" }), hint("When a rider uses a key, their Astra username appears here.")),
         ...(more ? [button("Load more licences", () => load(records.at(-1).id))] : []));
       const focusRow = rows[records.indexOf(returnTo)];
       if (focusRow) (focusRow.querySelector("button") || focusRow).focus();
     }
     function load(before) {
+      const note = panel.querySelector(".adm-licence-meta [role=status]");
+      if (note) note.textContent = before ? "Loading more…" : "Refreshing…";
+      else show(h("div.group.adm-wait", {}, h("div.empty", { role: "status" },
+        h("span.spin", { "aria-hidden": "true" }), "Loading licences…")));
       const path = "astra-licences" + (before ? "?before=" + before : "");
       return request(path, undefined, data => {
         if (!Array.isArray(data.licences) || data.licences.some(item => !/^[a-f0-9]{32}$/.test(item?.id || "") ||
@@ -949,7 +975,6 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
         list(before ? records.length + " licences shown." : "", before && data.licences[0]);
       });
     }
-    panel.append(h("p.hint", { role: "status", text: "Checking licence access…" }));
     queueMicrotask(() => load());
     return { title, body: [panel], privateView: view };
   }

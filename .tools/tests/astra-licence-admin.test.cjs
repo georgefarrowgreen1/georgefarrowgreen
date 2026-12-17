@@ -11,13 +11,23 @@ const framework = resolve(root, '../inflite/today/public');
 const oneTime = 'ASTRA' + '-AB12'.repeat(8);
 const row = (digit, status) => ({id:digit.repeat(32), issuedAt:Date.now(), status, source:'key'});
 const button = (scope, name) => scope.getByRole('button', {name, exact:true});
+const licence = (sheet, id) => sheet.getByRole('listitem').filter({hasText:'#'+id.repeat(8)});
+async function checkLayout(sheet, name) {
+  const panel = sheet.locator('.adm-licences');
+  assert.deepEqual(await panel.evaluate(el => [el.closest('.sheet-body'), el, ...el.querySelectorAll('.row,button:not(.mini),code')]
+    .filter(node => node.scrollWidth > node.clientWidth+1).map(node => node.className)), []);
+  if (process.env.LICENCE_SHOTS) {
+    const width = sheet.page().viewportSize().width;
+    await sheet.screenshot({animations:'disabled',path:process.env.LICENCE_SHOTS+'/'+width+'-'+name+'.png'});
+  }
+}
 let browser;
 before(async () => {
   browser = await chromium.launch({executablePath:process.env.CHROMIUM || '/usr/bin/chromium', args:['--no-sandbox']});
 });
 after(async () => browser?.close());
 
-async function open(t, {width=390, direct=false, ready=true, embedded=false} = {}) {
+async function open(t, {width=390, direct=false, ready=true, embedded=false, empty=false} = {}) {
   const ctx = await browser.newContext({viewport:{width,height:800}, colorScheme:width<600?'light':'dark',
     reducedMotion:'reduce', serviceWorkers:'block'});
   t.after(async () => { await ctx.unrouteAll({behavior:'wait'}); await ctx.close(); });
@@ -26,7 +36,7 @@ async function open(t, {width=390, direct=false, ready=true, embedded=false} = {
   const requests = [], errors = [];
   const active = {...row('a','active'), claimedAt:Date.now(), rider:{handle:'example_rider'}};
   const old = row('c','revoked'), available = row('b','available'), issued = row('d','available');
-  const licences = [active,available];
+  const licences = empty ? [] : [active,available];
   await ctx.addInitScript(() => {
     Object.defineProperty(navigator,'clipboard',{value:{writeText: async value => { window.clipboardTest = value; }}});
   });
@@ -45,7 +55,7 @@ async function open(t, {width=390, direct=false, ready=true, embedded=false} = {
     if (path.startsWith('/account/api/account/admin/astra-')) {
       const action = path.split('/').at(-1);
       requests.push({action,owner:req.headers()['x-inflite-owner'], method:req.method(), body:req.postDataJSON(), query:url.search});
-      if (action === 'astra-licences') return route.fulfill({json:url.search?{licences:[old],more:false}:{licences,more:true}});
+      if (action === 'astra-licences') return route.fulfill({json:url.search?{licences:[old],more:false}:{licences,more:!empty}});
       if (action === 'astra-licence') {
         licences.unshift(issued);
         return route.fulfill({json:{key:oneTime,licence:issued}});
@@ -80,23 +90,26 @@ for (const width of [320,1440]) test('Astra licences issue once and revoke only 
   const {page,sheet,requests,errors} = await open(t,{width,direct:width>600});
   const issue = button(sheet,'Issue licence');
   await issue.waitFor();
-  await sheet.getByText(/Riders with an InFlite account can already ride without a key/).waitFor();
+  await sheet.getByText(/InFlite riders can sign in without a key/).waitFor();
   await sheet.getByText(/@example_rider/).waitFor();
   assert.equal(await sheet.getByText(/@testadmin/).count(),0);
   await button(sheet,'Load more licences').click();
-  await sheet.getByText(/Revoked · #CCCCCCCC/).waitFor();
+  await licence(sheet,'C').getByText('Revoked').waitFor();
   assert.equal(requests[1].query,'?before='+'b'.repeat(32));
   assert.equal(await sheet.getByRole('button',{name:/^Revoke licence /}).count(),2);
-  assert.equal(await sheet.evaluate(el => el.scrollWidth<=el.clientWidth+1 && el.querySelector('.sheet-body').scrollWidth<=el.querySelector('.sheet-body').clientWidth+1), true);
-  if (process.env.LICENCE_SHOTS) await page.screenshot({path:process.env.LICENCE_SHOTS+'/'+width+'.png'});
+  assert.ok(await sheet.getByRole('button',{name:/^Revoke licence /}).evaluateAll(nodes => nodes.every(node => node.getBoundingClientRect().height >= 44)));
+  await checkLayout(sheet,'licences');
   await issue.evaluate(b=>{b.click();b.click();});
   await sheet.getByText(oneTime,{exact:true}).waitFor();
   assert.equal(requests.filter(r=>r.action==='astra-licence').length,1);
+  await checkLayout(sheet,'issued');
   await button(sheet,'Copy key').click();
   assert.equal(await page.evaluate(()=>window.clipboardTest),oneTime);
+  await button(sheet,'Copied').waitFor();
+  await checkLayout(sheet,'copied');
   assert.ok(!(await page.evaluate(()=>JSON.stringify([location.href,history.state,localStorage,sessionStorage]))).includes(oneTime));
   await button(sheet,'Done').click();
-  await sheet.getByText('Available · #DDDDDDDD').waitFor();
+  await licence(sheet,'D').getByText('Available').waitFor();
   assert.equal(await page.getByText(oneTime).count(),0);
   const revoke = button(sheet,'Revoke licence #AAAAAAAA');
   await button(sheet,'Revoke licence #BBBBBBBB').click();
@@ -105,12 +118,47 @@ for (const width of [320,1440]) test('Astra licences issue once and revoke only 
   assert.equal(requests.filter(r=>r.action==='astra-revoke').length,0);
   await revoke.click();
   await sheet.getByText(/@example_rider will be signed out on every device. Their Astra-only account will be disabled/).waitFor();
+  await checkLayout(sheet,'revoke');
   await button(sheet,'Revoke licence').click();
-  await sheet.getByText('Revoked · #AAAAAAAA').waitFor();
+  await licence(sheet,'A').getByText('Revoked').waitFor();
   await sheet.getByText(/@example_rider/).waitFor();
   assert.equal(await revoke.count(),0);
   assert.ok(requests.every(r=>r.owner==='fixture-admin'));
   assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.body),[{}, {id:'a'.repeat(32)}]);
+  assert.deepEqual(errors,[]);
+});
+
+test('empty list, blocked clipboard and pending refresh stay legible on a narrow phone', async t => {
+  const {page,sheet,errors} = await open(t,{width:320,empty:true});
+  await sheet.getByText('No licences yet').waitFor();
+  assert.equal(await button(sheet,'Load more licences').count(),0);
+  await checkLayout(sheet,'empty');
+  await button(sheet,'Issue licence').click();
+  const code = sheet.getByText(oneTime,{exact:true});
+  await code.waitFor();
+  await page.evaluate(()=>{navigator.clipboard.writeText = async () => { throw new Error('Denied'); };});
+  await button(sheet,'Copy key').click();
+  await sheet.getByText(/copy it manually/).waitFor();
+  assert.ok(await code.evaluate(el => el === document.activeElement));
+  await checkLayout(sheet,'manual');
+  let resume;
+  const hold = new Promise(resolve => { resume = resolve; });
+  const longHandle = 'w'.repeat(24);
+  await page.route('**/api/account/admin/astra-licences', async route => {
+    await hold;
+    await route.fulfill({json:{licences:[{...row('a','active'),rider:{handle:longHandle}}],more:false}});
+  },{times:1});
+  try {
+    await button(sheet,'Done').click();
+    await sheet.getByText('Loading licences…').waitFor();
+    assert.equal(await code.count(),0);
+    await checkLayout(sheet,'loading');
+  } finally { resume(); }
+  await sheet.getByText('@'+longHandle).waitFor();
+  await checkLayout(sheet,'long-name');
+  await button(sheet,'Revoke licence #AAAAAAAA').click();
+  await sheet.getByText(/will be signed out/).waitFor();
+  await checkLayout(sheet,'long-name-revoke');
   assert.deepEqual(errors,[]);
 });
 

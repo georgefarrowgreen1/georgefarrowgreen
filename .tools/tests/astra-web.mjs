@@ -19,7 +19,7 @@ const guest = { id: "astra-" + "fa".repeat(16), handle: "solo_rider" };
 const password = "SyntheticPass-Only!";
 const tokens = ["47".repeat(32), "58".repeat(32)];
 const secrets = [key, invalid, password, ...tokens];
-const mime = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml" };
+const mime = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".webp": "image/webp" };
 const env = { ASSETS: { async fetch(request) {
   const { pathname } = new URL(request.url);
   const file = pathname === "/fitness/astra/" ? pathname + "index.html" : pathname;
@@ -196,6 +196,83 @@ async function checkStorage(page) {
   });
   assert.ok(secrets.every(secret => !kept.includes(secret)), "No password, key or session token in browser storage");
 }
+
+test("Astra account forms switch by keyboard, keeping the username and clearing secrets", async t => {
+  for (const width of [320, 390, 1440]) {
+    const { page, checks } = await open(t, width);
+    const create = button(page, "Create Astra account");
+    const login = button(page, "Sign in to Astra");
+    const mac = page.getByRole("link", { name: "Download for Mac", exact: true });
+    const form = page.getByRole("dialog");
+    const user = form.getByLabel("Astra username", { exact: true });
+    const pass = form.getByLabel("Password", { exact: true });
+    const code = form.getByLabel("Licence key", { exact: true });
+    const focused = locator => locator.evaluate(el => el === document.activeElement);
+    await create.waitFor();
+    await inspect(page, "signin");
+    const installer = await page.evaluate(async () => (await import("/ui.js")).astraForMac().querySelector("a[download]").href);
+    assert.equal(await mac.getAttribute("href"), installer);
+    await mac.click({ trial: true });
+    await login.press("Enter");
+    await user.waitFor();
+    await inspect(page, "astra-login");
+    assert.ok(await focused(user));
+    await page.keyboard.press("Escape");
+    await form.waitFor({ state: "hidden" });
+    assert.ok(await focused(login), "Escape returns focus to the opener");
+
+    await create.press("Enter");
+    await code.waitFor();
+    await inspect(page, "signup");
+    assert.ok(await focused(user));
+    await user.fill(guest.handle);
+    await page.keyboard.press("Tab");
+    assert.ok(await focused(pass));
+    await pass.fill(password);
+    await code.fill(key);
+    assert.equal(await pass.getAttribute("type"), "password");
+    await button(form, "Show password").press("Enter");
+    assert.equal(await pass.getAttribute("type"), "text");
+    assert.equal(await pass.inputValue(), password);
+    assert.equal(await code.getAttribute("type"), "password");
+    await button(form, "Hide password").press("Enter");
+    assert.equal(await pass.getAttribute("type"), "password");
+    await button(form, "Show password").press("Enter");
+    await button(form, "Sign in to Astra").press("Enter");
+    await button(form, "Sign in").waitFor();
+    assert.equal(await user.inputValue(), guest.handle);
+    assert.equal(await pass.inputValue(), "");
+    assert.equal(await pass.getAttribute("type"), "password");
+    assert.equal(await code.isVisible(), false);
+    await pass.fill(password);
+    await button(form, "Create Astra account").press("Enter");
+    await code.waitFor();
+    assert.equal(await user.inputValue(), guest.handle);
+    assert.equal(await pass.inputValue(), "");
+    assert.equal(await code.inputValue(), "");
+    assert.deepEqual(checks, [], "Changing forms must never sign in or claim a key");
+
+    await pass.fill(password);
+    await code.fill(key);
+    await code.press("Enter");
+    const start = button(page, "Set up ride");
+    await start.waitFor();
+    assert.ok(await focused(start), "The signed-in rider can immediately start setup");
+    await page.getByText(guest.handle).waitFor();
+    await inspect(page, "astra-home");
+    assert.equal(await mac.getAttribute("href"), installer);
+    await mac.click({ trial: true });
+    await start.click({ trial: true });
+    await Promise.all([
+      page.waitForResponse(r => r.url() === licence && r.request().postDataJSON().action === "logout"),
+      button(page, "Sign out").press("Enter"),
+    ]);
+    await login.waitFor();
+    assert.equal(await start.count(), 0);
+    assert.deepEqual(checks.filter(x => x !== "me"), ["signup", "logout"]);
+    await checkStorage(page);
+  }
+});
 
 test("Every InFlite rider can sign in, set up and upload a ride without a key", async t => {
   const { page, checks, state } = await open(t, 1440, { uploads: 1 });
