@@ -431,14 +431,14 @@ async function recoverAccount(env, token, kind) {
     if (undo && String(e).includes("UNIQUE")) throw new HttpError(409, "That email is now used by another account.");
     throw e;
   }
-  return { u: recovered, kept: await keptPasskeys(D, u), reset: reset?.token };
+  return { u: recovered, kept: await keptPasskeys(D, u), reset: reset && { token: reset.token, expiresAt: reset.expiresAt } };
 }
 // A reset link's email (asked for with "Forgot password?", or sent by "This wasn't me" and by undoing a new email),
 // saying where it was asked from
-const resetMail = (env, request, u, token, { to = u.email, line = "someone asked to reset your password. Choose a new one with the button below.",
+const resetMail = (env, request, u, { token, expiresAt }, { to = u.email, line = "someone asked to reset your password. Choose a new one with the button below.",
   after = "Didn’t ask? Ignore this email and your password stays the same." } = {}) => accountMail(env, u, {
   icon: "key", title: "Reset your password", subject: "Reset your password", to, line, after,
-  pill: ["link", "Works once, for 1 hour"], rows: [["Asked from", whereFrom(request), "phone"]],
+  pill: ["link", "Works once, for 1 hour"], expiresAt, rows: [["Asked from", whereFrom(request), "phone"]],
   button: { label: "Choose a new password", url: `${authOf(request, env)}/#reset=${token}` } }, linkOrigin(request));
 // where the page is, for links in emails (this site's, or a test server's: one standing in a site of its own, or local)
 const pageOf = (request, env) => (env.ACCOUNT_SITE || linkOrigin(request) !== SITE ? new URL(request.url).origin.replace("//auth.", "//account.") : publicApp("account", env, request));
@@ -558,7 +558,7 @@ const ROUTES = {
   // ---- a forgotten password: a link to the email (good once, for an hour), then a new one, signed in with it ----
   "POST reset/request": async ({ request, env, waitUntil }) => {
     sameOrigin(request);
-    return json(await requestReset(env, request, (await body(request, 4096)).email, waitUntil, (u, token) => resetMail(env, request, u, token).catch(() => {})));
+    return json(await requestReset(env, request, (await body(request, 4096)).email, waitUntil, (u, link) => resetMail(env, request, u, link).catch(() => {})));
   },
   "POST reset/check": async ({ request, env }) => {
     sameOrigin(request);

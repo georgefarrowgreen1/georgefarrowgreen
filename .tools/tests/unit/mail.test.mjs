@@ -67,7 +67,9 @@ test('every InFlite brand starts with its name and title and supports both colou
   for (const [brand, name] of [['account', 'Account'], ['inflight', 'Chat'], ['weather', 'Weather'], ['status', 'Status']]) {
     const { html } = emailBody({ brand, title: 'Service update', lines: ['What happened'] });
     assert.match(html, /content="light dark"/);
-    assert.match(html, /@media \(prefers-color-scheme:dark\)\{[\s\S]*\.ml-surface\{background:#171b24!important;color:#edf2fa!important/);
+    assert.match(html, /@media \(prefers-color-scheme:dark\)\{[\s\S]*\.ml-surface\{background:#0a1521!important;color:#f6f8fe!important/);
+    assert.match(html, /\.ml-paper\{background:#152334!important;color:#f6f8fe!important/);
+    assert.match(html, /@media \(max-width:480px\)[\s\S]*?\.ml-button\{width:100%!important/);
     assert.match(html, /src="https:\/\/inflite\.ai\/icon-192\.png" width="27" height="27" alt=""/);
     assert.match(html, new RegExp(`>InFlite ${name}</td>[\\s\\S]*<h1[^>]*>Service update</h1>[\\s\\S]*>What happened</p>`));
     assert.doesNotMatch(html, /linear-gradient|radial-gradient|ml-tile/);
@@ -148,4 +150,29 @@ test('an app\'s email is inflite.ai\'s throughout: its pictures from there; the 
   const app = emailBody({ brand: 'weather', title: 'Rain soon', lines: ['x'] }).html, home = emailBody({ brand: 'website', title: 'A message', lines: ['x'] }).html;
   assert.ok(/src="https:\/\/inflite\.ai\/icon-192\.png/.test(app) && !/georgefarrowgreen\.com\/mail\//.test(app), 'Weather\'s');
   assert.ok(/src="https:\/\/georgefarrowgreen\.com\/mail\//.test(home) && !/inflite\.ai\/mail\//.test(home), 'the contact form\'s');
+});
+
+test('the forecast uses only static artwork and keeps the observation readable when images are blocked', () => {
+  for (const clear of [true, false]) {
+    const forecast = { place: 'Cley & <North>', date: 'Thu 17 Dec', temperature: '0°', condition: 'Rime & fog', clear };
+    const { text, html } = emailBody({ brand: 'weather', title: 'Today', forecast, pill: ['pin', 'Cley & <North> · Thursday 17 December'] });
+    const art = clear ? 'coast' : 'coast-overcast';
+    assert.ok(existsSync(`${ROOT}mail/${art}.png`));
+    assert.ok(html.includes(`background="https://inflite.ai/account/mail/${art}.png"`));
+    assert.match(html, />Cley &amp; &lt;North&gt;<\/strong>[\s\S]*>0°<\/div>[\s\S]*>Rime &amp; fog<\/span>/);
+    assert.match(text, /Cley & <North> · Thursday 17 December\n\n0° · Rime & fog/);
+    assert.doesNotMatch(html, /<script|<svg|<North>|\/mail\/[^"]+\.png\?/);
+  }
+});
+
+test('only a private letter gets the envelope and no message content is fetched to decorate it', () => {
+  const letter = { brand: 'inflight', title: 'From <Ada>', lines: ['Open Chat to read your private letter.'], icon: 'landed' };
+  const { html, text } = emailBody(letter);
+  assert.ok(existsSync(`${ROOT}mail/letter.png`));
+  assert.match(html, /https:\/\/inflite\.ai\/account\/mail\/letter\.png"[\s\S]*>From &lt;Ada&gt;<\/h1>/);
+  assert.doesNotMatch(html, /<Ada>|<script|<svg/);
+  assert.equal(text, 'From <Ada>\n\nOpen Chat to read your private letter.');
+  assert.doesNotMatch(emailBody({ ...letter, icon: 'bird' }).html, /letter\.png/);
+  assert.ok(existsSync(`${ROOT}mail/g-account-shield.png`));
+  assert.match(emailBody({ brand: 'account', title: 'Sign-in' }).html, /\/mail\/g-account-shield\.png/);
 });

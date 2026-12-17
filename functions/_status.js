@@ -129,8 +129,9 @@ export function incidentMail(env, e) {
       lines: [e.byHand ? "It’s on the status page now, with what you wrote." : "It’s on the status page as an incident. Add the first update, so people know you’re on it."],
       rows: [...(names ? [["What", names, "grid"]] : []), ["Status page", e.byHand ? "Posted" : "Investigating", "link"]], button: { label: "Open in Incident Desk", url: desk } })
     : emailBody({ brand: "status", icon: "check", title: `${up} working again`, preheader: e.text,
+      incident: { started: e.started, ended: e.ended },
       lines: [e.text, "Add a short write-up while it’s fresh: what went wrong, and what’s changed."],
-      rows: [[monitored ? "Affected for" : "Down for", lasted(e.ended - e.started), "clock"], ["From", `${hm(e.started)} to ${hm(e.ended)}`, "clock"], ["Updates posted", String(e.said || 0), "star"]],
+      rows: [[monitored ? "Affected for" : "Down for", lasted(e.ended - e.started), "clock"], ["Updates posted", String(e.said || 0), "star"]],
       button: { label: "Write it up", url: desk, style: "link" } });
   return { subject: e.open ? `${monitored ? "Alert" : "Down"}: ${e.title}` : `Resolved: ${up} (${monitored ? "affected" : "down"} ${lasted(e.ended - e.started)})`, text, html };
 }

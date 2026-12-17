@@ -198,9 +198,9 @@ export async function passkeyUser(env, request, b, { deleting = false } = {}) {
 // needs no time it happened: confirming, a reset, keeping it)
 // (notice: a box in its own colour, for what mustn't be missed: { tone, lead, text }; footer: a quiet line under it;
 // after: false, no second line)
-export async function accountMail(env, u, { icon = "shield", title, line, after, subject, rows = [], to, button, pill, notice, footer, when = true }, origin, opts) {
+export async function accountMail(env, u, { icon = "shield", title, line, after, subject, rows = [], to, button, pill, notice, footer, expiresAt, when = true }, origin, opts) {
   if (!emailReady(env) || (!to && !u.email_ok)) return false;
-  const { text, html } = emailBody({ origin, icon, brand: "account", title, preheader: line, button, pill, notice, footer,
+  const { text, html } = emailBody({ origin, icon, brand: "account", title, preheader: line, button, pill, notice, footer, expiresAt,
     lines: [`Hi ${String(u.name).trim().split(/\s+/)[0]}, ${line}`, after ?? "If this wasn’t you, tap below straight away."].filter(Boolean),
     rows: [["Account", `@${u.handle}`], ...rows, ...(when ? [["When", ukTime(Date.now())]] : [])] });
   await sendEmail(env, { to: to || u.email, subject, text, html, brand: "account" }, opts);
@@ -267,8 +267,8 @@ export async function tellSignIn(env, u, request, how, origin, inflight = true, 
   const place = placeOf(request), dev = deviceOf(request);
   await accountMail(env, u, { title: dev ? `New sign-in on ${dev}` : "A new sign-in", subject: `New sign-in${dev ? ` on ${dev}` : ""}${place ? ` in ${place.split(",")[0]}` : ""}`,
     ...(place ? { pill: ["pin", place] } : {}),
-    line: "your account was signed in to on a device we haven’t seen before.",
-    after: "If this was you, there’s nothing to do. If not, tap below: we’ll sign out every device and help you choose a new password.",
+    line: "a new device signed in to your InFlite account.",
+    after: "If you don’t recognise this sign-in, use the button below to sign out every device and choose a new password.",
     rows: [["Signed in to", app, "grid"], ["How", how]], footer: "We only email when a device we don’t recognise signs in.",
     button }, origin || linkOrigin(request)).catch(() => {});
   return true;

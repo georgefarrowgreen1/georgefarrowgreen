@@ -9,7 +9,7 @@ import { isOnce, serveOnce, ONCE_AGAIN, drawMystery, MYSTERY,
   HANDLE_EVERY, DAY, HOUR, MIN, PHOTO_TTL, DEFAULT_KM, HttpError, logError, json, chatJson, b64url, fromB64url, sha256, hex, safeEqual, randomToken,
   db, body, readCapped, clientIp, limit, issueSession, requireUser, haversineKm, flightMs, turn,
   TRIPS, swiftState, loft, PIGEONS, LUNAR_LOFTS, spendSwift, refundLoft, msgView, wxOf, claimId, idTaken, RISKY_SPEED, RISKY_LOSS, msgSpeed, REROUTE_KM, MIN_FLIGHT, MAX_FLIGHT, MAX_SCHEDULE, LAYOVER, SPEED_KMH, rpOf, newRpFor, askRp, newChallenge, checkClientData, checkRegistration, verifyAssertion,
-  HANDLE_RE, EMAIL_RE, UUID_RE, cleanPlace, snapApprox, createReset, resetUrl, accountPage, authPage, adminLog, RESET_TTL_EMAIL, RESET_TTL_ADMIN, requireFresh, OTHERS, othersOf, FRESH, pace } from "../../_pigeon.js";
+  HANDLE_RE, EMAIL_RE, UUID_RE, cleanPlace, snapApprox, createReset, createResetLink, resetUrl, accountPage, authPage, adminLog, RESET_TTL_EMAIL, RESET_TTL_ADMIN, requireFresh, OTHERS, othersOf, FRESH, pace } from "../../_pigeon.js";
 import { emailReady, emailFrom, senderName, sendEmail, emailBody, ukTime, linkOrigin } from "../../_email.js";
 import { GROUP_ROUTES, groupQs, groupsFrom, GROUP_QS, rerouteGroups } from "../../_groups.js";
 import { GIF_ROUTES, gifsReady } from "../../_gifs.js";
@@ -1559,11 +1559,11 @@ async function adminReset({ request, env }) {
   const b = await body(request), u = await adminTarget(env, b);
   if (b.mode === "email") {
     if (!emailReady(env)) throw new HttpError(503, "Email isn’t set up yet. Use “Make a reset link” and send it yourself.");
-    const token = await createReset(env, u, "admin-email", RESET_TTL_EMAIL);
-    if (!token) throw new HttpError(409, "That account’s email changed. Refresh and try again.");
+    const link = await createResetLink(env, u, "admin-email", RESET_TTL_EMAIL);
+    if (!link) throw new HttpError(409, "That account’s email changed. Refresh and try again.");
     await accountMail(env, u, { icon: "key", title: "Reset your password", subject: "Reset your password", to: u.email,
       line: "here’s a link to choose a new password for your account.", after: "If you didn’t ask for this, ignore this email: your password won’t change.",
-      pill: ["link", "Works once, for 1 hour"], when: false, button: { label: "Choose a new password", url: resetUrl(request, env, token) } }, linkOrigin(request), { explain: true });
+      pill: ["link", "Works once, for 1 hour"], expiresAt: link.expiresAt, when: false, button: { label: "Choose a new password", url: resetUrl(request, env, link.token) } }, linkOrigin(request), { explain: true });
     await adminLog(env, "reset-emailed", u.id, `@${u.handle}`);
     return json({ message: `Reset link emailed to ${u.email}. It works for one hour.` });
   }
