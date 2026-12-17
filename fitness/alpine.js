@@ -14,7 +14,7 @@ import {worldWind,rainBand,applyEarthChoice,showHandSignal,roadViewGap} from "./
 import {garageData,fittingRoom,locker} from "./astra-garage.js";
 import {visibleStyle} from "./astra-identity.js";
 import {twinForms,twinSetup,spawnTwin,stepTwin,tyreSetup,twinGap} from "./astra-twin.js";
-import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls,rideAnalysis,analysisPanel} from "./astra-racing.js";
+import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls,rideAnalysis,analysisPanel,relayStart} from "./astra-racing.js";
 import {drawMap,cafes,cafeAt,riddenPath,cover,terrain,snowRise} from "./alpine-land.js";
 import {h,icon} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
@@ -566,14 +566,15 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       try{
         const {rows,now,plan}=await api("results",{id:e.id});
         if(paused||!current())return;
-        e.grid=rows.find(r=>r.mine)?.grid;
-        const list=rows.filter(r=>r.team===e.team),leg=list.findIndex(r=>r.mine);
+        const me=rows.find(r=>r.mine);
+        e.grid=me?.grid;
+        const relay=e.kind==="relay"&&me?relayStart(rows,me):null;
         const time=e.start-now;
-        let text=time>0?"Starts "+new Date(e.start).toLocaleString():!rows.some(r=>r.mine)?"Join the event again":rows.some(r=>r.mine&&r.finish!=null)?"Event complete":
-          e.kind==="relay"&&(leg>1||leg===1&&!list[0].finish)?leg>1?"Both legs are filled":"Waiting for the first leg":"";
+        const text=time>0?"Starts "+new Date(e.start).toLocaleString():!me?"Join the event again":
+          me.finish!=null?"Event complete":relay?.message||"";
         eventReady=!text;
         clock.textContent=text||"Ready · "+e.title;
-        if(e.kind==="relay")e.leg=leg;
+        if(relay)e.leg=relay.leg;
         result.replaceChildren(standings(e,rows));
         if(plan)result.prepend(h("p.ax-team-plan",{},"Team plan · "+plan));
       }catch(err){if(!paused){eventReady=false;clock.textContent=err.message;}}
@@ -716,14 +717,23 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     leave();cancelAnimationFrame(frame);stopDraw();stopDraw=refresh=()=>{};
     scene?.destroy();scene=null;
   }
-  let journeyPage="",phoneShift=false;
-  function setTrack(source){
-    journeyPage="";
+  let journeyPage="",pendingStage=null,phoneShift=false;
+  // Reverse previews and rides begin at the far end without earning stage
+  // credit. Keep the selected checkpoint until the rider loads another course.
+  function startPoint(name,dir=1){
+    state=spawn(name,dir);
+    if(name==="imported"&&dir===1&&pendingStage){
+      state.expedition={...pendingStage};
+      state.s=pendingStage.progress;
+    }
+  }
+  function setTrack(source,journey=null){
+    journeyPage="";pendingStage=journey;
     serial++;busy=false;problem="";selected="";event=null;ghost=null;track=source;
     installCourse(track);
     forecastHours=null;
     if(sky==="forecast")sky="live";
-    if(track){state=spawn("imported");explore=true;}
+    if(track){startPoint("imported");explore=true;}
   }
   async function prepare(work){
     const turn=++serial;
@@ -1070,11 +1080,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         label("Route",select([...Object.entries(circuits).filter(([k])=>!track?.key||k!=="imported").map(([k,r])=>[k,k===state.name?r.name:(k.startsWith("region")?region(24+r.start)+" · ":"")+r.name+" · "+r.kind]),...summits.map(s=>[s.key,s.name+" · "+s.peak+" m"])],track?.key||state.name,k=>{
           if(k.startsWith("summit"))return chooseCourse(k);
           ghost=null;event=null;
-          if(k!=="imported")setTrack(null);state=spawn(k,state.dir);selected="";redraw();
+          if(k!=="imported")setTrack(null);startPoint(k,state.dir);selected="";redraw();
         })),
         label("Direction",select(track?[["1","Forward"],["-1","Reverse"]]:[["1","Anticlockwise"],["-1","Clockwise"]],String(state.dir),dir=>{
           if(state.startCafe){state.dir=Number(dir);atCafe(state.startCafe);return;}
-          state=spawn(state.name,Number(dir));ghost=null;event=null;redraw();
+          startPoint(state.name,Number(dir));ghost=null;event=null;redraw();
         })));
       const first=route.list[0];
       if(state.name==="free"&&!event){
@@ -1252,7 +1262,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         earth.setAttribute("aria-controls",imports.id);
         const desk=journeyDesk({book,track,metric,far,high,btn,prepare,current,page:journeyPage,select:key=>journeyPage=key,
           setTrack,depart:(source,journey)=>{
-            mode="solo";cohesion=false;setTrack(source);state.expedition=journey;state.s=journey.progress;
+            mode="solo";cohesion=false;setTrack(source,journey);
           }});
         ride.prepend(desk,earth);
       }

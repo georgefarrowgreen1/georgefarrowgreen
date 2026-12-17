@@ -5,6 +5,7 @@ import {astra,rideWorld,astraCourses} from "../../../functions/_fit-social.js";
 import {summits,summitCourse,ghostAt,scoreRide,beginAttempt,trackAttempt,field,raceStep} from "../../../fitness/astra-expeditions.js";
 import {courseList,distanceOf} from "../../../fitness/astra-deck.js";
 import {teamTimes} from "../../../fitness/astra-club.js";
+import {relayStart} from "../../../fitness/astra-racing.js";
 import {director,highlights} from "../../../fitness/astra-tv.js";
 import {installCourse,spawn,travel,pedalStroke,advance,riderPhysics} from "../../../fitness/alpine-course.js";
 
@@ -144,4 +145,64 @@ test("Only opted-in, mutually approved active friends may exchange call setup",a
   await call(a,"signal",offer);
   await rideWorld(env,a,{op:"leave",session:x.session});
   assert.equal(sql.prepare("SELECT COUNT(*) n FROM fs_astra_signals").get().n,0);
+});
+
+test("A relay reserves exactly two legs per team and reopens a vacated place",async t=>{
+  const {call}=await setup(t);
+  const {id}=await call(a,"create",{scope:"public",course:"lake",kind:"relay",title:"Duo",start:Date.now()});
+  const joins=await Promise.allSettled([b,c].map(rider=>call(rider,"enter",{id,team:1})));
+  assert.equal(joins.filter(j=>j.status==="fulfilled").length,1);
+  const i=joins.findIndex(j=>j.status==="rejected");
+  assert.match(joins[i].reason.message,/Both relay legs/);
+  const waiting=[b,c][i],entered=[c,b][i];
+  await call(entered,"enter",{id,team:1});
+  await call(waiting,"enter",{id,team:2});
+  assert.deepEqual((await call(a,"results",{id})).rows.map(r=>r.team).sort(),[1,1,2]);
+  await call(waiting,"exit",{id});
+  await call(entered,"exit",{id});
+  await call(waiting,"enter",{id,team:1});
+  assert.equal((await call(waiting,"results",{id})).rows.find(r=>r.mine).team,1);
+});
+
+test("Relay riders joining on one clock tick score in handoff order",async t=>{
+  const {env,call}=await setup(t);
+  const start=Date.now();
+  let now=start;
+  t.mock.method(Date,"now",()=>now);
+  const {id}=await call(a,"create",{scope:"public",course:"lake",kind:"relay",title:"Duo",start});
+  await call(b,"enter",{id,team:1});
+  now+=400000;
+  await rideWorld(env,b,{...pos,room:id,progress:500});
+  const first=await call(b,"results",{id});
+  assert.equal(first.rows.find(r=>r.mine).metres,0);
+  assert(!first.rows[0].mine);
+  await rideWorld(env,a,{...pos,room:id,progress:10900});
+  await rideWorld(env,b,{...pos,room:id,progress:500});
+  assert.equal((await call(b,"results",{id})).rows.find(r=>r.mine).metres,500);
+});
+
+test("A private relay start follows the handoff even when the first rider is hidden",async t=>{
+  const {env,call,sql}=await setup(t);
+  const {id}=await call(a,"create",{scope:"public",course:"lake",kind:"relay",title:"Duo",start:Date.now()});
+  await call(b,"enter",{id,team:2});
+  await call(c,"enter",{id,team:2});
+  sql.prepare("UPDATE fs_astra_events SET start=start-400000 WHERE id=?").run(id);
+  sql.prepare("INSERT INTO fs_mutes(src,dst) VALUES(?,?)").run(c,b);
+  const read=async user=>(await call(user,"results",{id})).rows;
+  const before=await read(c);
+  assert.equal(before.filter(r=>r.team===2).length,1);
+  assert.equal(before.find(r=>r.mine).relaySlot,"waiting");
+  assert.deepEqual(relayStart(before,before.find(r=>r.mine)),{leg:null,message:"Waiting for the first leg"});
+  assert.equal((await read(b)).find(r=>r.mine).relaySlot,"first");
+  assert.equal((await read(a)).find(r=>r.mine).relaySlot,"first");
+  assert((await read(a)).every(r=>r.mine||r.relaySlot==null));
+  await rideWorld(env,b,{...pos,room:id,progress:10900});
+  const after=await read(c);
+  assert.equal(after.filter(r=>r.team===2).length,1);
+  assert.equal(after.find(r=>r.mine).relaySlot,"second");
+  assert.deepEqual(relayStart(after,after.find(r=>r.mine)),{leg:1,message:""});
+  const legacy=[{team:1},{team:1,mine:1}];
+  assert.equal(relayStart(legacy,legacy[1]).leg,null);
+  legacy[0].finish=400000;
+  assert.equal(relayStart(legacy,legacy[1]).leg,1);
 });

@@ -281,6 +281,30 @@ async function exercise(engine, hub, width, theme) {
         await click("Devices");
         await trainer.getByRole("button",{name:"Disconnect Smart trainer"}).click();
         await trainer.getByText("Pair",{exact:true}).waitFor();
+        // Simulate one failed recovery write. A second Keep must commit the
+        // current samples before closing, without saving to Fitness.
+        await p.evaluate(()=>{
+          const put=IDBObjectStore.prototype.put;
+          window.draftAttempts=0;
+          IDBObjectStore.prototype.put=function(value,key){
+            if(key?.[0]==="ride-in-progress"){
+              if(++window.draftAttempts===1)throw new DOMException("Quota reached","QuotaExceededError");
+              this.transaction.addEventListener("complete",()=>{window.draftCommitted=!!value.ride.world&&value.ride.s.pwr.includes(231);});
+              IDBObjectStore.prototype.put=put;
+            }
+            return put.apply(this,arguments);
+          };
+        });
+        await click("Keep for later");
+        await modal.getByText(/Couldn’t save a recovery copy/).waitFor();
+        assert.equal(await p.evaluate(()=>window.draftAttempts),1);
+        await click("Keep for later");
+        await modal.waitFor({state:"hidden"});
+        assert.deepEqual(await p.evaluate(()=>[window.draftAttempts,window.draftCommitted]),[2,true]);
+        await launch();
+        await modal.getByText(/Recovered on this device/).waitFor();
+        assert.equal(state.uploads.length,0);
+        assert.equal(await p.evaluate(()=>window.commands.length),stopped);
         assert.deepEqual(errors,[]);
         console.log("PASS",name,"FTMS simulation and pauses, data loss to stop",Math.round(delay),"ms");
         return;

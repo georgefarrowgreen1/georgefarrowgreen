@@ -1105,9 +1105,14 @@ async function startRecorder(opts) {
     if (!ride || !live()) return;
     const snapshot={ride,workout,steps,scale,ftp,wheelMM,name};
     // Start committing before a reload can cancel a pending lap write.
-    lastBackup=storage.put(key,snapshot,{commit:true}).catch(()=>{
-      storeOK=false;
-      if (live()) warn("Keep "+product+" open. Couldn’t save a recovery copy.");
+    const attempt=storage.put(key,snapshot,{commit:true}).then(()=>true,()=>false);
+    lastBackup=attempt;
+    attempt.then(ok=>{
+      // A late reply for an earlier lap must not override a newer checkpoint.
+      if (lastBackup!==attempt || !live()) return;
+      storeOK=ok;
+      if (!ok) warn("Keep "+product+" open. Couldn’t save a recovery copy. Try again before leaving.",0,"draft");
+      else if (disconnected==="draft") warn("");
     });
   }
   async function lockScreen() {
@@ -1261,7 +1266,7 @@ async function startRecorder(opts) {
     if (steps.length && control==="erg" && !ftp) {world?.show("Ride");return warn("Set your FTP to use workout targets.");}
     if (control!=="free" && (!trainer() || !trainer().ranges[control])) return warn("Pair a controllable trainer first.");
     if (elapsed>=86400) return;
-    warn(storeOK?"":"Keep "+product+" open. Ride recovery is unavailable.");
+    warn(storeOK?"":"Keep "+product+" open. Ride recovery is unavailable.",0,storeOK?undefined:"draft");
     if (!ride) {
       ride=newRide(indoor,Date.now());
       name=workout===":intervals"?"Intervals":workout?choices.find(w=>w.id===workout)?.name||"Workout":indoor?"Indoor ride":"Outdoor ride";
@@ -1880,13 +1885,14 @@ async function startRecorder(opts) {
     if (savePending || closing) return;
     if (phase==="recording") return pause();
     if (phase==="discard") {phase=discardFrom;draw();return;}
-    if (ride && !storeOK) return warn("Recovery unavailable. Save or download your ride before leaving.");
     if (!ride) return destroy();
+    // Keep for later retries even after a transient storage failure. Only
+    // the result of this write can release the in-memory recording.
     savePending=true;
     backup();
-    lastBackup.then(()=>{
+    lastBackup.then(committed=>{
       savePending=false;
-      if (!live() || !storeOK) return;
+      if (!live() || !committed) return;
       opts.toast("Ride paused. Open Record ride to resume.");
       destroy();
     });

@@ -692,7 +692,28 @@ try{
       await p.getByRole("button",{name:"Open Astra",exact:true}).click();
       await click("Expedition");
       await click("Resume stage 1");
-      await dialog.getByText(/Grand Crossing · Stage 1/).waitFor();
+      const stage=dialog.getByText(/Grand Crossing · Stage 1/);
+      await stage.waitFor();
+      const remaining=async()=>{
+        await click("Preview ride in 3D");
+        const metres=Number(await p.locator("dialog.aj-scout input[type=range]").getAttribute("max"));
+        await p.locator("dialog.aj-scout").getByRole("button",{name:"Done"}).click();
+        return metres;
+      };
+      const checkpoint=await remaining();
+      await choose("Direction","-1");
+      assert.equal(await stage.count(),0,"Reverse rides cannot advance an expedition");
+      assert.ok(await remaining()>checkpoint,"Reverse starts from the far end");
+      await choose("Direction","1");
+      assert.equal(await stage.count(),1,"Returning to Forward restores the selected expedition");
+      assert.equal(await remaining(),checkpoint,"Forward starts at the saved metre");
+      // Loading the same itinerary through Explore is a fresh standalone ride.
+      await click("Explore");
+      await dialog.locator(".ac-picker .aj-go").click();
+      await choose("Direction","-1");
+      await choose("Direction","1");
+      assert.equal(await stage.count(),0);
+      assert.ok(await remaining()>checkpoint);
       assert.deepEqual(errors,[]);
       await p.context().close();
       console.log("PASS continent, custom instruments, saved map & resume at width "+width);

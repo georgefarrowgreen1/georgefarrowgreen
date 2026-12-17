@@ -1166,7 +1166,14 @@ const boardJoins=`FROM fs_astra_entries e JOIN people p ON p.user_id=e.rider
   LEFT JOIN fs_astra_timing t ON t.event=e.event AND t.rider=e.rider
   LEFT JOIN fs_astra_decisions d ON d.event=e.event AND d.rider=e.rider`;
 async function raceBoard(D,me,race){
-  const {results}=await D.prepare(PEOPLE+` SELECT ${boardFields},capt.rider IS NOT NULL AS captain,o.action AS strategy,CASE WHEN qt.sensor=1 AND qd.event IS NULL THEN q.finish END AS qualifying
+  // A filtered leaderboard cannot determine a rider's leg. Match the
+  // scoring order without returning hidden profiles, distances or times.
+  const slot=race.kind==="relay"?`,CASE WHEN e.rider=?1 THEN (
+    SELECT CASE WHEN COUNT(*)=0 THEN 'first' WHEN COUNT(*)>1 THEN 'full'
+      WHEN COUNT(z.finish)=0 THEN 'waiting' ELSE 'second' END
+    FROM fs_astra_entries z WHERE z.event=e.event AND z.team=e.team AND z.joined<e.joined
+  ) END AS relaySlot`:"";
+  const {results}=await D.prepare(PEOPLE+` SELECT ${boardFields}${slot},capt.rider IS NOT NULL AS captain,o.action AS strategy,CASE WHEN qt.sensor=1 AND qd.event IS NULL THEN q.finish END AS qualifying
     ${boardJoins}
     LEFT JOIN fs_astra_captains capt ON capt.series=?3 AND capt.team=e.team AND capt.rider=e.rider
     LEFT JOIN fs_astra_orders o ON o.event=e.event AND o.rider=capt.rider AND o.team=?4
@@ -1378,6 +1385,17 @@ export async function astra(env,me,b){
       if(b.op==="enter"){
         if(![1,2].includes(b.team))fail(400,"Choose a team.");
         if(race.team)return {};
+        if(race.kind==="relay"){
+          // Reserve the leg and order it in the same write. The handoff
+          // check uses joined strictly, even if two requests share a clock tick.
+          const entry=await stmt(`INSERT OR IGNORE INTO fs_astra_entries(event,rider,team,joined)
+            SELECT ?2,?1,?3,MAX(?4,COALESCE(MAX(joined)+1,?4))
+            FROM fs_astra_entries WHERE event=?2 AND team=?3
+            HAVING COUNT(*)<2 AND EXISTS(SELECT 1 FROM fs_astra_events WHERE id=?2)`,me,set,b.team,now).run();
+          if(!entry.meta.changes&&!(await stmt("SELECT 1 FROM fs_astra_entries WHERE event=? AND rider=?",set,me).first()))
+            fail(409,"Both relay legs on this team are filled.");
+          return {};
+        }
         const result=await stmt(`INSERT OR IGNORE INTO fs_astra_entries(event,rider,team,joined)
           SELECT id,?1,?3,?4 FROM fs_astra_events WHERE id IN (${ids})
           AND (SELECT COUNT(*) FROM fs_astra_entries WHERE event=?2)<100`,me,set,b.team,now).run();
