@@ -1219,6 +1219,19 @@ if (document.querySelector("script[data-account-page]")) startAccount();
 // One controller per visit. Settings supplies its own DOM, signed-in owner and modal manager.
 export function startAccount(host) {
 const IFL = SIGNIN_PAGE || host ? null : standaloneMenu();
+// The dedicated sign-in page shares the hub stylesheet but runs without
+// the hub's navigation hooks. Its handoffs may leave the origin or land
+// on a page which has opted out of cross-document transitions.
+if (SIGNIN_PAGE) {
+  const endHandoff = transition => {
+    if (!transition) return;
+    transition.ready.catch(() => {});
+    transition.skipTransition();
+  };
+  addEventListener("pageswap", event => endHandoff(event.viewTransition));
+  addEventListener("pagereveal", event => endHandoff(event.viewTransition));
+  endHandoff(document.activeViewTransition);
+}
 const scope = host?.root || document;
 const alive = () => !host || (!host.signal.aborted && host.element.isConnected);
 const listen = (target, type, callback, options = {}) =>
@@ -1240,8 +1253,8 @@ const tok = (name) => getComputedStyle(host?.element || document.documentElement
 const ms = (name) => (parseFloat(tok(name)) || 0.3) * 1000;
 const S = { me: null, settled: false, pulled: 0 };
 // Account's major, feature and patch version, and the release note shown on opening the update.
-const BUILD = "2.37.1";
-const NEWS = "Sign in with InFlite and return directly to Astra.";
+const BUILD = "2.38.0";
+const NEWS = "Admins can copy an Astra invitation with setup instructions and a licence key.";
 try { S.invite = sessionStorage.getItem("acct:invite") || null; } catch (_) {}
 // Opened from an app (Chat's profile, Weather's account card): a sign-in handed over by a code in the address's #
 // (good once, for a minute: taken out of the address at once, so it's never in the history or a bookmark), what to open,

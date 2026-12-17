@@ -17,6 +17,10 @@ import simd
 
     let handle = "sample_123", password = "fixture only 123"
     let key = "ASTRA-0000-0000-0000-0000-0000-0000-0000-0000"
+    let invitation = "Open https://astra.inflite.ai/#create\n" + key + "\n"
+    precondition(AstraAccount.invitationKey(invitation) == key)
+    precondition(AstraAccount.invitationKey(invitation+key).isEmpty)
+    precondition(AstraAccount.invitationKey("https://example.com/#create\n"+key).isEmpty)
     let standalonePath = "/api/fitness/astra-licence"
     for method in ["GET","POST"] { precondition(!InFlite.permitted(standalonePath,method:method)) }
     for signingUp in [false,true] {
@@ -108,8 +112,84 @@ import simd
       precondition(rejected == nil)
     }
   }
+  @MainActor static func testDeviceAccess() throws {
+    precondition(!AstraDeparture.rendererFailure.revokesSession(remembered:true))
+    precondition(!AstraDeparture.switchRider.revokesSession(remembered:true))
+    precondition(AstraDeparture.signOut.revokesSession(remembered:true))
+    for event in [AstraDeparture.rendererFailure,.switchRider,.signOut] {
+      precondition(event.revokesSession(remembered:false))
+    }
+    let handle = "sample_test", id = "astra-" + String(repeating:"a",count:32)
+    let access = String(repeating:"c",count:64), credential = String(repeating:"b",count:64)
+    let link = String(repeating:"a",count:32)
+    let qr = try JSONSerialization.data(withJSONObject:["link":link,"proof":credential,"code":"000124","expiresIn":180])
+    let challenge = try PhoneChallenge.parse(qr)
+    precondition(challenge.url == "https://astra.inflite.ai/#astra-phone=" + link)
+    precondition(!challenge.url.contains(credential) && !challenge.url.contains(challenge.code))
+    let malformed = try JSONSerialization.data(withJSONObject:["link":link+"/","proof":credential,"code":"000124","expiresIn":180])
+    let rejected = try? PhoneChallenge.parse(malformed)
+    precondition(rejected == nil)
+    let noConfirmation = try? AstraAccount.phoneRequest(challenge,action:"qr-finish")
+    precondition(noConfirmation == nil)
+    let finish = try AstraAccount.phoneRequest(challenge,action:"qr-finish",handle:handle)
+    let info = try JSONDecoder().decode([String:String].self,from:finish.httpBody!)
+    precondition(info == ["action":"qr-finish","link":link,"proof":credential,"handle":handle])
+    let expiry = Date().addingTimeInterval(180).timeIntervalSince1970 * 1000
+    let session = try JSONSerialization.data(withJSONObject:["id":id,"handle":handle,"token":access,
+      "refreshToken":credential,"expiresAt":expiry,"trusted":true])
+    let account = try AstraAccount(session,expected:handle)
+    precondition(Set(account.rider.keys) == ["id","name","astraAccount"])
+    let rotating = try AstraAccount.deviceToken(session,grant:true)
+    precondition(rotating == credential)
+    let expired = try JSONSerialization.data(withJSONObject:["refreshToken":credential,"expiresAt":10])
+    let invalid = try? AstraAccount.deviceToken(expired,grant:false)
+    precondition(invalid == nil)
+    precondition(SavedRider(id:id,handle:handle) != nil && SavedRider(id:id,handle:"../other") == nil)
+    let grant = try account.trustRequest()
+    let trust = try JSONDecoder().decode([String:String].self,from:grant.httpBody!)
+    precondition(trust == ["action":"trust","token":access,"client":"mac"])
+    for forget in [false,true] {
+      let req = try AstraAccount.deviceRequest(credential,forget:forget)
+      precondition(!req.httpShouldHandleCookies && req.value(forHTTPHeaderField:"Cookie") == nil)
+      precondition(req.url?.absoluteString == InFlite.origin+AstraAccount.path)
+      let data = try JSONDecoder().decode([String:String].self,from:req.httpBody!)
+      precondition(data == ["action":forget ? "forget" : "refresh","client":"mac","refreshToken":credential])
+    }
+    for (op,action) in [("companion","open"),("handoff","read")] {
+      let body = try JSONEncoder().encode(["op":op,"action":action])
+      let req = try account.rideRequest(["path":"/api/fitness/astra","method":"POST","owner":id,
+        "body":String(decoding:body,as:UTF8.self)])
+      let fields = try JSONSerialization.jsonObject(with:req.httpBody!) as! [String:Any]
+      precondition(fields["action"] as? String == op && fields["owner"] as? String == id)
+      precondition(fields["value"] as? [String:String] == ["action":action])
+      precondition(req.url?.absoluteString == InFlite.origin+AstraAccount.path)
+    }
+    for body in [#"{"op":"friends","action":"read"}"#,
+                 #"{"op":"companion","action":"command","kind":"shift"}"#,
+                 #"{"op":"handoff","action":"read","token":"other"}"#] {
+      let invalid = try? account.rideRequest(["owner":id,"method":"POST","path":"/api/fitness/astra","body":body])
+      precondition(invalid == nil)
+    }
+    let road = #"{"revision":2,"road":null}"#
+    for method in ["GET","POST"] {
+      let request = try account.rideRequest(["owner":id,"method":method,"path":InFlite.roadPath,"body":road])
+      precondition(request.url?.absoluteString == InFlite.origin+InFlite.roadPath &&
+        request.httpMethod == "POST" && !request.httpShouldHandleCookies)
+      let data = try JSONSerialization.jsonObject(with:request.httpBody!) as! [String:Any]
+      precondition(data["token"] as? String == access && data["owner"] as? String == id)
+      precondition((data["value"] != nil) == (method == "POST") && data["action"] == nil)
+      let inflite = try InFlite.request(path:InFlite.roadPath,method:method,owner:id,body:road)
+      precondition(inflite.value(forHTTPHeaderField:"X-Inflite-Route-Owner") == id)
+    }
+    let other = try? account.rideRequest(["owner":"other","method":"GET","path":InFlite.roadPath])
+    let oversized = try? InFlite.request(path:InFlite.roadPath,method:"POST",owner:id,
+      body:String(repeating:"x",count:InFlite.roadLimit+1))
+    precondition(other == nil && oversized == nil)
+  }
+
   @MainActor static func main() async throws {
     try testStandalone()
+    try testDeviceAccess()
     precondition(RideDestination.allCases.map { $0.rawValue } == ["ride","explore","race","clubhouse","garage","progress","crossing"])
     precondition(RideDestination.allCases.filter { !$0.available(online:false) } == [.clubhouse])
     precondition(MetalRide.refreshRate(144,visible:true) == 120)
@@ -400,6 +480,15 @@ import simd
       try await capture(AstraWindow(host:host).welcome(rider:"Alex Morgan",online:true),
         width:1180,height:720,at:output)
       let directory = output.deletingLastPathComponent()
+      let phoneData = try JSONSerialization.data(withJSONObject:[
+        "link":String(repeating:"0",count:32),"proof":String(repeating:"0",count:64),
+        "code":"000000","expiresIn":180])
+      let phone = try PhoneChallenge.parse(phoneData)
+      precondition(phone.image != nil)
+      try await capture(VStack(spacing:14) { PhoneScan(challenge:phone) }
+        .padding(24).foregroundStyle(.white).astraGlass(32)
+        .frame(maxWidth:.infinity,maxHeight:.infinity).background(Skyline()),
+        width:900,height:610,at:directory.appendingPathComponent("Astra-home-phone.png"))
       try await capture(AstraWindow(host:host).welcome(rider:"test_rider",online:true,standalone:true),
         width:900,height:610,at:directory.appendingPathComponent("Astra-home-standalone.png"))
       try await capture(AstraWindow(host:host).welcome(rider:"Example offline rider with a long name",online:false),

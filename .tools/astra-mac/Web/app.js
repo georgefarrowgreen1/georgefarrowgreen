@@ -1,4 +1,6 @@
-import {openDestination,passport} from "./launch.js";
+import {openDestination,passport,permitsPersonal} from "./launch.js";
+import {ridePreferences} from "../../../fitness/astra-identity.js";
+import {outfit} from "../../../fitness/alpine-course.js";
 import {installMetal} from "./metal.js";
 import {installRelay} from "./relay.js";
 import {openRecorder} from "../../../fitness/ride-recorder.js";
@@ -28,9 +30,10 @@ window.fetch=async(path,opts={})=>{
   if(typeof path!=="string"||!path.startsWith("/api/fitness/"))return plain(path,opts);
   const owner=account?.id;
   if(!owner||account.offline)throw Error("Reconnect to InFlite for this feature.");
-  if(account.astraAccount&&path!=="/api/fitness/astra-setup")throw Error("Unavailable for Astra accounts.");
+  if(account.astraAccount&&!permitsPersonal(path,opts))throw Error("Unavailable for Astra accounts.");
   // A delayed Garage save must never be reassigned to the current rider.
-  if(path==="/api/fitness/astra-setup"&&new Headers(opts.headers).get("X-Inflite-Route-Owner")!==owner)
+  if(["/api/fitness/astra-setup","/api/fitness/astra-road","/api/fitness/astra"].includes(path)
+     &&new Headers(opts.headers).get("X-Inflite-Route-Owner")!==owner)
     throw Error("Rider changed.");
   let body=opts.body||null;
   if(body instanceof FormData)body={meta:body.get("meta"),file:await encode(body.get("file"))};
@@ -74,10 +77,14 @@ HTMLAnchorElement.prototype.click=function(){
 async function refreshPassport(){
   const owner=account?.id;
   if(!owner)return;
-  const book=await storage.get(["astra",owner]).catch(()=>null);
-  if(account?.id===owner)await native("passport",{owner,...passport(book,account.data?.prefs?.units==="imperial")}).catch(()=>{});
+  const [book,preferences,setup]=await Promise.all([storage.get(["astra",owner]).catch(()=>null),
+    ridePreferences(storage,owner),storage.get(["alpine-kit",owner]).catch(()=>null)]);
+  const kit=outfit(setup?.kit);
+  if(account?.id===owner)await native("passport",{owner,...passport(book,account.data?.prefs?.units==="imperial"),
+    jersey:kit[0],frame:kit[3],last:preferences.last?.name||null,
+    region:preferences.favorites[0]?.route||null,favorites:preferences.favorites.map(f=>f.name)}).catch(()=>{});
 }
-window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors={},autoSync=true,entry}={})=>{
+window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors={},autoSync=true,entry,option="",favorite}={})=>{
   if(!account||active)return false;
   const {id:owner,data,offline,astraAccount=false}=account,profile=data?.profile||{};
   if(astraAccount&&(offline||!entry||watch||destination==="clubhouse"))return false;
@@ -90,9 +97,13 @@ window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors
       active=false;
       return false;
     }
+    const astraRoute=option==="favorite"&&Number.isInteger(favorite)?
+      (await ridePreferences(storage,owner)).favorites[favorite]:null;
+    if(account?.id!==owner||option==="favorite"&&!astraRoute){active=false;return false;}
     const handle=await openRecorder({
       owner,current:()=>account?.id===owner,metric:data?.prefs?.units!=="imperial",profile,ftp:profile.ftp,storage,
-      loadWorld:async()=>world,astra:true,mac:true,astraAccount,offline:!!offline,bluetooth,companion:!astraAccount&&companion,
+      loadWorld:async()=>world,astra:true,mac:true,astraAccount,offline:!!offline,bluetooth,companion:!offline&&companion,
+      quickRide:option==="quick",onboarding:option==="onboarding",astraRoute,
       connected:sensors,mine:data?.workouts||[],summary,toast,
       verifyAstra:async()=>{
         if(!active||account?.id!==owner)return false;
@@ -123,17 +134,20 @@ window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors
     recorder=handle;
     if(!handle)active=false;
     if(watch&&!offline)document.querySelector(".al-watch")?.click();
-    else if(handle)openDestination(document.querySelector("dialog.rr[open]"),destination,offline||astraAccount);
+    else if(handle)openDestination(document.querySelector("dialog.rr[open]"),destination,offline||astraAccount,option);
     return active;
   }catch(e){active=false;toast(e.message);}
 }
 window.astraExportPending=()=>copy?.();
+let loginEpoch=0;
 window.astraSignedIn=async me=>{
   if(active)throw Error("Finish your ride first.");
+  const epoch=++loginEpoch;
   stopRelay?.();
-  copy=null;
-  if(!me.id){account=null;return;}
+  copy=account=null;
+  if(!me.id)return;
   const fit=await storage.get(["rider",me.id]).catch(()=>null);
+  if(loginEpoch!==epoch)throw Error("Rider changed.");
   me.data??={};
   const profile=me.data.profile||{};
   if(profile.set)for(const key of ["heightCm","weight","ftp"])if(!profile.set.includes(key))delete profile[key];

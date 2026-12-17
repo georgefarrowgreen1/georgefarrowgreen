@@ -1,6 +1,6 @@
 import {h,icon} from "./ui.js";
 import {outfit,bikes,clamp,bikeParts,partChoices,clearance,gearRollout,tyreContact} from "./alpine-course.js";
-import {visibleStyle,pressures,validSetup} from "./astra-identity.js";
+import {visibleStyle,pressures,validSetup,validPreferences} from "./astra-identity.js";
 import {garageView,kitColour} from "./alpine-scene.js";
 import {paintKit} from "./astra-deck.js";
 
@@ -27,6 +27,7 @@ export function setupSnapshot(value){
   const data=garageData(value);
   data.bike=Number.isFinite(value?.bike)&&value.bike>=4&&value.bike<=35?value.bike:bikes[data.kit[3]].mass;
   data.position=["tops","drops"].includes(value?.position)?value.position:"hoods";
+  if(validPreferences(value?.preferences))data.preferences=structuredClone(value.preferences);
   return data;
 }
 
@@ -43,12 +44,11 @@ async function fitnessSetup(owner,value,signal){
   return response.json();
 }
 
-export async function setupRequest(owner,write,{accountSetup,astraAccount,mac}={}){
+export async function setupRequest(owner,write,{accountSetup,astraAccount,mac,signal=AbortSignal.timeout(10000)}={}){
   // A standalone web session must never fall back to a signed-in Fitness
   // account. On Mac the native bridge already handles the selected account.
   if(astraAccount&&!mac&&!accountSetup)throw Error("Setup unavailable");
   const value=write?{revision:write.revision,setup:write.setup===null?null:setupSnapshot(write.setup)}:undefined;
-  const signal=AbortSignal.timeout(10000);
   const {revision,setup}=accountSetup?await accountSetup(value,signal):await fitnessSetup(owner,value,signal);
   // Don't let a partial or malformed response turn a local kit into defaults.
   if(!Number.isSafeInteger(revision)||revision<0||!validSetup(setup)||
@@ -65,8 +65,7 @@ export function cloudGarage({owner,current,offline,view,btn,snapshot,restore,acc
   const status=h("small",{role:"status","aria-live":"polite"});
   const actions=h("div.ag-cloud-actions");
   const panel=h("details.ag-tailor.ag-cloud",{open:view.cloud},heading,
-    h("small",{},astraAccount?"Back up your rider, bike, riding position and three kit slots for other devices. Height and weight stay on this device.":
-      "Save your rider, bike, riding position and three kit slots privately in InFlite. Height and weight stay separate."),
+    h("small",{},"Save your kit slots, bike, display, wheel size, gradient strength and favourite Astra routes privately in "+service+". Pairings, measurements and personal roads stay separate."),
     status,actions);
   let remote,busy=false,disposed=false;
   const live=()=>!disposed&&panel.isConnected&&current();
@@ -91,8 +90,8 @@ export function cloudGarage({owner,current,offline,view,btn,snapshot,restore,acc
   }
   function ask(action){
     const [prompt,title]={
-      save:["Replace the setup and all three kit slots saved in "+service+"?","Replace setup"],
-      load:["Replace your current setup and all three kit slots on this device?","Load setup"],
+      save:["Replace the setup, favourites and all three kit slots saved in "+service+"?","Replace setup"],
+      load:["Replace your current setup, favourites and all three kit slots on this device?","Load setup"],
       delete:["Remove the cloud copy? Kits on your devices will stay saved.","Delete setup"]
     }[action];
     status.textContent=prompt;
@@ -398,4 +397,108 @@ export function locker({data,kit,style,settings,store,wear,btn,notice,astraAccou
   return h("details.ag-tailor",{},h("summary",{},icon("bookmark",16),"Saved kits",
     astraAccount&&h("small.ag-scope",{},"This device")),list,
     h("small",{},"Saves your look, bike, components and virtual tyre pressure on this device."));
+}
+
+// A private road is an explicit, independently versioned backup. Only
+// projected offsets (metres), elevation and surface leave this device.
+export function roadCopy(track){
+  const line=track?.line;
+  if(!Array.isArray(line)||track.earth||track.continent||track.key||track.loop||
+      line.length<2||line.length>100102||line[0]?.[0]!==0||line[0]?.[2]!==0||
+      !line.every(p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)&&
+        Math.abs(p[0])<=501000&&Math.abs(p[2])<=501000&&p[1]>=-500&&p[1]<=10000))
+    throw Error("Invalid private road");
+  return {line:line.map(([x,y,z])=>[x,y,z]),flat:!!track.flat,surface:track.surface==="Gravel"?"Gravel":"Asphalt"};
+}
+
+export async function restoreRoad(data){
+  const road=roadCopy(data);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(road.line)));
+  const code=Array.from(new Uint8Array(digest).slice(0,16),v=>v.toString(16).padStart(2,"0")).join("");
+  return {...road,name:"Private road",kind:"Private backup",code};
+}
+
+export async function roadRequest(owner,write,{accountRoad,astraAccount,mac}={}){
+  if(astraAccount&&!mac&&!accountRoad)throw Error("Road unavailable");
+  const signal=AbortSignal.timeout(60000);
+  const value=write?{revision:write.revision,road:write.road===null?null:roadCopy(write.road)}:undefined;
+  let result;
+  if(accountRoad)result=await accountRoad(value,signal);
+  else{
+    const headers={"X-Inflite-Route-Owner":owner};
+    const options={headers,cache:"no-store",signal};
+    if(value){
+      headers["Content-Type"]="application/json";
+      options.method="POST";
+      options.body=JSON.stringify(value);
+    }
+    const response=await fetch("/api/fitness/astra-road",options);
+    if(!response.ok)throw Object.assign(Error("Road unavailable"),{status:response.status});
+    result=await response.json();
+  }
+  const {revision,road}=result;
+  if(!Number.isSafeInteger(revision)||revision<0||write&&(revision!==write.revision+1||
+      (write.road===null)!==(road===null)))throw Error("Invalid road response");
+  return {revision,road:road===null?null:roadCopy(road)};
+}
+
+export function cloudRoad({owner,current,offline,track,restore,btn,...connection}){
+  const status=h("small",{role:"status"});
+  const actions=h("div.ag-cloud-actions");
+  const panel=h("details.ag-tailor.as-private-road",{},h("summary",{},icon("cloud",17),"Private road backup"),
+    h("small",{},"Keep one personal road on your account. Only the route shape, elevation and surface are saved. The shape may still identify places."),status,actions);
+  const live=()=>panel.isConnected&&current();
+  const personal=track&&!track.key&&!track.loop&&!track.earth&&!track.continent;
+  let remote,busy=false;
+  function show(message){
+    status.textContent=message;
+    actions.replaceChildren();
+    if(!remote){actions.append(btn("Check again",()=>run("check")));return;}
+    if(personal)actions.append(btn("Back up this road",()=>ask("save")));
+    if(remote.road)actions.append(btn("Load private road",()=>ask("load")),btn("Delete backup",()=>ask("delete")));
+  }
+  function ask(action){
+    const [prompt,confirm]={
+      save:[remote.road?"Replace the private road on your account?":"Upload this road to your account?","Save road"],
+      load:["Replace the selected course with your private road?","Load road"],
+      delete:["Delete the private road from your account? Local roads will stay on this device.","Delete road"]
+    }[action];
+    status.textContent=prompt;
+    const cancel=btn("Cancel",()=>show(summary()));
+    actions.replaceChildren(cancel,btn(confirm,()=>run(action)));
+    cancel.focus({preventScroll:true});
+  }
+  function summary(){
+    return remote?.road?"One road saved privately.":personal?"No backup yet.":"Import a GPX file to back up a road.";
+  }
+  async function run(action){
+    if(busy||!live())return;
+    busy=true;
+    actions.replaceChildren();
+    status.textContent="Checking your private road…";
+    try{
+      const read=action==="check"||action==="load";
+      const next=await roadRequest(owner,read?undefined:{revision:remote.revision,road:action==="delete"?null:track},connection);
+      if(!live())return;
+      if(action==="load"){
+        if(!next.road||next.revision!==remote.revision)throw Object.assign(Error(),{status:409});
+        const source=await restoreRoad(next.road);
+        if(live()&&panel.open)restore(source);
+      }else {
+        remote=next;
+        show(action==="delete"?"Private backup deleted.":summary());
+      }
+    }catch(error){
+      if(!live())return;
+      remote=null;
+      show(error.status===409?"The backup changed on another device. Check again.":
+        error.status===413?"This road is too large to back up.":"Couldn’t access your private road. Check your account and connection.");
+    }finally{busy=false;}
+  }
+  panel.ontoggle=()=>{
+    if(!panel.open)return;
+    if(offline||navigator.onLine===false){status.textContent="Reconnect to use your private backup.";return;}
+    run("check");
+  };
+  return panel;
 }

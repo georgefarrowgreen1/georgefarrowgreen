@@ -1,4 +1,5 @@
 import {HttpError,hex} from "./_pigeon.js";
+import {tablesOnce} from "./_fitness.js";
 
 // Only the rider's own signed-in screens can exchange data. This is deliberately
 // separate from Fitness + membership, live spectators and shared activity data.
@@ -125,20 +126,42 @@ function frame(f){
   if(f.cue!=null)result.cue=workout(f.cue);
   return JSON.stringify(result);
 }
-export async function companion(D,owner,b,now=Date.now()){
+async function makeDisplay(D){
+  await D.batch([
+    D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_display (
+      owner TEXT PRIMARY KEY REFERENCES fx_astra_riders(id) ON DELETE CASCADE,
+      id TEXT NOT NULL, updated INTEGER NOT NULL, payload TEXT NOT NULL,
+      seq INTEGER DEFAULT 0, command TEXT, sent INTEGER)`),
+    D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_display_age ON fx_astra_display(updated)")
+  ]);
+}
+// Separate owner namespaces. A verified Astra account never needs an InFlite
+// identity. On this channel a phone can choose a junction, never run a trainer.
+export async function standaloneCompanion(D,owner,b,now=Date.now()){
+  if(!b||typeof b!=="object"||b.action==="command"&&!["turn","earth"].includes(b.kind))invalid();
+  if(b.action==="open"||b.action==="update"){
+    b={...b,data:{...b.data,shifting:false,social:false}};
+  }
+  await tablesOnce({DB:D},"astra_display",makeDisplay);
+  return display(D,owner,b,now,"fx_astra_display");
+}
+export function companion(D,owner,b,now=Date.now()){
+  return display(D,owner,b,now,"fs_astra_display");
+}
+async function display(D,owner,b,now,table){
   const query=(sql,...params)=>D.prepare(sql).bind(owner,...params);
   const cutoff=now-12000;
   // Pre-ride service check. A current publisher does not establish that a
   // phone is listening. Never fetch its payload or touch pending commands.
   if(b.action==="check"){
-    const active=await query("SELECT 1 FROM fs_astra_display WHERE owner=? AND updated>?",cutoff).first();
+    const active=await query(`SELECT 1 FROM ${table} WHERE owner=? AND updated>?`,cutoff).first();
     return {ready:true,sharing:!!active};
   }
   if(b.action==="read"){
-    const row=await query("SELECT id,updated,payload,seq,command,sent FROM fs_astra_display WHERE owner=?").first();
+    const row=await query(`SELECT id,updated,payload,seq,command,sent FROM ${table} WHERE owner=?`).first();
     if(!row)return {};
     if(row.updated<=cutoff){
-      if(row.payload!=="{}")await query("UPDATE fs_astra_display SET payload='{}',command=NULL WHERE owner=? AND updated<=?",cutoff).run();
+      if(row.payload!=="{}")await query(`UPDATE ${table} SET payload='{}',command=NULL WHERE owner=? AND updated<=?`,cutoff).run();
       return {};
     }
     // Null command alone can mean a timeout. Only the rider's explicit
@@ -156,21 +179,21 @@ export async function companion(D,owner,b,now=Date.now()){
   if(b.action==="open"){
     const id=hex(crypto.getRandomValues(new Uint8Array(16)));
     await D.batch([
-      D.prepare("DELETE FROM fs_astra_display WHERE updated<?").bind(now-60000),
-      query("INSERT OR REPLACE INTO fs_astra_display(owner,id,updated,payload) VALUES(?,?,?,?)",id,now,frame(b.data))
+      D.prepare(`DELETE FROM ${table} WHERE updated<?`).bind(now-60000),
+      query(`INSERT OR REPLACE INTO ${table}(owner,id,updated,payload) VALUES(?,?,?,?)`,id,now,frame(b.data))
     ]);
     return {id};
   }
   if(typeof b.id!=="string"||!/^[a-f0-9]{32}$/.test(b.id))invalid();
   if(b.action==="close"){
-    await query("DELETE FROM fs_astra_display WHERE owner=? AND id=?",b.id).run();
+    await query(`DELETE FROM ${table} WHERE owner=? AND id=?`,b.id).run();
     return {};
   }
   if(b.action==="update"){
     const seq=number(b.ack??0,0,1e8,true);
     // A queued turn belongs to the junction shown on the phone. If the
     // rider has already crossed or reversed, expire it without an ack.
-    const row=await query(`UPDATE fs_astra_display SET updated=?3,payload=?4,
+    const row=await query(`UPDATE ${table} SET updated=?3,payload=?4,
       sent=CASE WHEN seq=?5 AND command IS NOT NULL THEN NULL ELSE sent END,
       command=CASE WHEN seq=?5 OR sent<?6 THEN NULL
         WHEN json_extract(command,'$.kind')='shift' AND (sent<=?3-2200
@@ -213,7 +236,7 @@ export async function companion(D,owner,b,now=Date.now()){
       cmd.dir=b.dir;
       cmd.pick=number(b.pick,0,1,true);
     }
-    const row=await query(`UPDATE fs_astra_display SET command=?3,seq=seq+1,sent=?4
+    const row=await query(`UPDATE ${table} SET command=?3,seq=seq+1,sent=?4
       WHERE owner=?1 AND id=?2 AND updated>?5 AND (command IS NULL OR sent<?5 OR ?6='pause')
       AND (json_extract(?3,'$.pick') IS NOT 3 OR json_extract(payload,'$.paths')=4)
       AND (?6<>'turn' OR (json_extract(payload,'$.turns')=1 AND json_extract(payload,'$.edge')=?7 AND json_extract(payload,'$.dir')=?8))

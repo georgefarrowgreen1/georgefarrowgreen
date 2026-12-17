@@ -34,6 +34,18 @@ async function make(D) {
       rider TEXT PRIMARY KEY NOT NULL REFERENCES fx_astra_riders(id) ON DELETE CASCADE,
       digest TEXT NOT NULL UNIQUE
     )`),
+    // One row per access session. Tabs restored with the same trusted key share
+    // a public device id, but only the original row holds the rotating digest.
+    D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_clients (
+      access_digest TEXT PRIMARY KEY NOT NULL REFERENCES fx_astra_sessions(digest) ON DELETE CASCADE,
+      id TEXT NOT NULL, client TEXT NOT NULL, label TEXT NOT NULL, seen_at INTEGER NOT NULL,
+      allow_trust INTEGER NOT NULL, refresh_hash TEXT UNIQUE, trusted_until INTEGER
+    )`),
+    D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_client_group ON fx_astra_clients(id)"),
+    D.prepare("CREATE UNIQUE INDEX IF NOT EXISTS fx_astra_client_trust ON fx_astra_clients(id) WHERE refresh_hash IS NOT NULL"),
+    D.prepare(`INSERT INTO fx_astra_clients(access_digest,id,client,label,seen_at,allow_trust)
+      SELECT digest,lower(hex(randomblob(16))),'session','Astra session',expires_at-86400000,0
+      FROM fx_astra_sessions s WHERE NOT EXISTS (SELECT 1 FROM fx_astra_clients c WHERE c.access_digest=s.digest)`),
     D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_expiry ON fx_astra_sessions(expires_at)"),
     D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_devices ON fx_astra_sessions(rider)"),
   ]);
@@ -102,7 +114,7 @@ async function passwordHash(password, salt) {
   return hex(new Uint8Array(bits));
 }
 
-function exactFields(value, fields) {
+export function exactFields(value, fields) {
   if (Object.keys(value).length !== fields.length || !fields.every(k => Object.hasOwn(value, k)))
     throw new HttpError(400, "Check the Astra request.");
 }
@@ -159,7 +171,94 @@ async function renew(env, value) {
   return { recoveryCode };
 }
 
-async function authenticate(env, value) {
+// A trusted device may outlive its original access token. Keep the expired
+// anchor while it holds an unexpired refresh credential. Access checks always
+// inspect the short session expiry independently of device trust.
+function cleanup(D) {
+  const now = Date.now();
+  return D.prepare(`DELETE FROM fx_astra_sessions WHERE digest IN
+    (SELECT s.digest FROM fx_astra_sessions s LEFT JOIN fx_astra_clients c ON c.access_digest=s.digest
+     WHERE s.expires_at<=? AND (c.trusted_until IS NULL OR c.trusted_until<=?)
+     ORDER BY s.expires_at LIMIT 100)`).bind(now, now);
+}
+
+function registerDevice(D, session, request, qr = false) {
+  const ua = request?.headers.get("User-Agent") || "";
+  const platform = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android"
+    : /Windows/.test(ua) ? "Windows" : /Macintosh/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "";
+  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox|FxiOS/.test(ua) ? "Firefox"
+    : /Chrome|CriOS/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : "";
+  const mac = /Astra\/|Astra for Mac/.test(ua) && !browser;
+  const label = qr ? "QR sign-in" : mac ? "Astra for Mac" : [browser, platform].filter(Boolean).join(" on ") || "Astra session";
+  return D.prepare(`INSERT INTO fx_astra_clients(access_digest,id,client,label,seen_at,allow_trust)
+    SELECT digest,?,?,?,?,? FROM fx_astra_sessions WHERE digest=?`)
+    .bind(randomHex(), mac ? "mac" : browser ? "web" : "session", label, Date.now(), qr ? 0 : 1, session);
+}
+
+// The proof must be consumed once, for this rider, immediately before insertion.
+export async function startAstraSession(env, id, claim, maxExpiry, request) {
+  const D = await licenceDB(env), token = randomHex(32), session = await hashAstraSession(token);
+  const now = Date.now(), qr = maxExpiry !== undefined;
+  if (qr && (!Number.isSafeInteger(maxExpiry) || maxExpiry <= now)) throw denied();
+  const results = await D.batch([
+    cleanup(D), claim,
+    D.prepare(`INSERT INTO fx_astra_sessions(digest,rider,expires_at)
+      SELECT ?,r.id,? FROM fx_astra_riders r JOIN fx_astra_licences l ON l.id=r.licence
+      WHERE r.id=? AND l.revoked_at IS NULL AND changes()=1`).bind(session, Math.min(now + day, maxExpiry ?? Infinity), id),
+    registerDevice(D, session, request, qr),
+    D.prepare("SELECT handle FROM fx_astra_riders WHERE id=? AND changes()=1").bind(id),
+  ]);
+  const handle = results.at(-1).results[0]?.handle;
+  if (!handle) throw denied();
+  return { id, handle, token };
+}
+
+export async function verifyAstraSession(env, token) {
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw denied();
+  const D = await licenceDB(env), sessionDigest = await hashAstraSession(token), now = Date.now();
+  const rider = await D.prepare(`SELECT r.id,r.handle,c.seen_at FROM fx_astra_sessions s
+    JOIN fx_astra_riders r ON r.id=s.rider JOIN fx_astra_licences l ON l.id=r.licence
+    LEFT JOIN fx_astra_clients c ON c.access_digest=s.digest
+    WHERE s.digest=? AND s.expires_at>? AND l.revoked_at IS NULL`).bind(sessionDigest, now).first();
+  if (!rider) throw denied();
+  if (rider.seen_at < now - 5 * 60e3)
+    await D.prepare("UPDATE fx_astra_clients SET seen_at=? WHERE access_digest=? AND seen_at<?").bind(now, sessionDigest, now - 5 * 60e3).run();
+  return { id: rider.id, handle: rider.handle, sessionDigest };
+}
+
+export async function verifyAstraPassword(env, token, password, ip) {
+  await limit(env, "astra:auth:net:" + await digest("net", ip), 36, 15 * 60e3);
+  const rider = await verifyAstraSession(env, token);
+  await limitHandle(env, rider.handle);
+  const row = await env.DB.prepare("SELECT salt,password FROM fx_astra_riders WHERE id=?").bind(rider.id).first();
+  if (!row) throw denied();
+  if (!validPassword(password) || !safeEqual(await passwordHash(password, row.salt), row.password))
+    throw new HttpError(400, "Check your current Astra password.");
+  return { ...rider, salt: row.salt };
+}
+
+export async function changeAstraPassword(env, value, ip) {
+  exactFields(value, ["action", "token", "password", "newPassword"]);
+  if (!validPassword(value.newPassword) || value.password === value.newPassword)
+    throw new HttpError(400, "Choose a different password of 12–128 characters.");
+  const rider = await verifyAstraPassword(env, value.token, value.password, ip);
+  const D = await licenceDB(env), salt = randomHex(), hash = await passwordHash(value.newPassword, salt);
+  const [updated] = await D.batch([
+    D.prepare(`UPDATE fx_astra_riders SET salt=?,password=? WHERE id=? AND salt=?
+      AND EXISTS(SELECT 1 FROM fx_astra_sessions WHERE digest=? AND rider=fx_astra_riders.id AND expires_at>?)
+      AND EXISTS(SELECT 1 FROM fx_astra_licences WHERE id=fx_astra_riders.licence AND revoked_at IS NULL)`)
+      .bind(salt, hash, rider.id, rider.salt, rider.sessionDigest, Date.now()),
+    D.prepare(`DELETE FROM fx_astra_sessions WHERE rider=? AND digest<>? AND changes()=1`)
+      .bind(rider.id, rider.sessionDigest),
+    D.prepare(`UPDATE fx_astra_clients SET refresh_hash=NULL,trusted_until=NULL,allow_trust=0
+      WHERE access_digest=? AND EXISTS(SELECT 1 FROM fx_astra_riders WHERE id=? AND salt=?)`)
+      .bind(rider.sessionDigest, rider.id, salt),
+  ]);
+  if (!updated.meta.changes) throw denied();
+  return { ok: true };
+}
+
+async function authenticate(env, value, request) {
   const { handle, password, action } = value, signup = action === "signup", reset = action === "recover";
   exactFields(value, ["action", "handle", "password", ...(signup ? ["key"] : reset ? ["recoveryCode"] : [])]);
   if (typeof handle !== "string" || !/^[a-z0-9_]{3,24}$/.test(handle) || !validPassword(password))
@@ -167,10 +266,7 @@ async function authenticate(env, value) {
       : reset ? badRecovery() : badCredentials();
   await limitHandle(env, handle);
   const D = await licenceDB(env);
-  const commands = [
-    D.prepare(`DELETE FROM fx_astra_sessions WHERE digest IN
-      (SELECT digest FROM fx_astra_sessions WHERE expires_at<=? ORDER BY expires_at LIMIT 100)`).bind(Date.now()),
-  ];
+  const commands = [cleanup(D)];
   let replacement, proof;
   if (signup || reset) {
     const code = reset ? await codeHash(value.recoveryCode, true) : await codeHash(value.key);
@@ -214,35 +310,37 @@ async function authenticate(env, value) {
     RETURNING rider`).bind(session, Date.now() + day, handle, ...(replacement ? [] : [proof])));
   if (reset) commands.push(D.prepare(`DELETE FROM fx_astra_sessions WHERE changes()=1 AND digest<>?
     AND rider=(SELECT rider FROM fx_astra_sessions WHERE digest=?)`).bind(session, session));
+  commands.push(registerDevice(D, session, request));
   const results = await D.batch(commands);
   const id = results[insert].results[0]?.rider;
   if (!id) throw signup ? badSignup() : reset ? badRecovery() : badCredentials();
   return { id, handle, token, ...(replacement && { recoveryCode: replacement.recoveryCode }) };
 }
 
-export async function astraAccount(env, value, ip) {
+export async function astraAccount(env, value, ip, request) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "Check the Astra request.");
   const { action, token } = value;
   if (["signup", "signin", "recover", "renew", "check"].includes(action)) {
     await limit(env, "astra:auth:net:" + await digest("net", ip), 36, 15 * 60e3);
     if (action === "check") return checkKey(env, value);
     if (action === "renew") return renew(env, value);
-    return authenticate(env, value);
+    return authenticate(env, value, request);
   }
   if (!["me", "logout", "setup"].includes(action)) throw new HttpError(400, "Choose an Astra action.");
   exactFields(value, action !== "setup" ? ["action", "token"]
     : Object.hasOwn(value, "value") ? ["action", "token", "owner", "value"] : ["action", "token", "owner"]);
   await pace(env, "astra:session:" + await digest("net", ip), 3600, 3600e3);
   if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw denied();
-  const D = await licenceDB(env), hash = await hashAstraSession(token);
   if (action === "logout") {
-    await D.prepare("DELETE FROM fx_astra_sessions WHERE digest=?").bind(hash).run();
+    const D = await licenceDB(env), hash = await hashAstraSession(token);
+    await D.prepare(`DELETE FROM fx_astra_sessions WHERE digest=? OR digest IN
+      (SELECT access_digest FROM fx_astra_clients WHERE id=(SELECT id FROM fx_astra_clients WHERE access_digest=?))`).bind(hash, hash).run();
     return { ok: true };
   }
-  const rider = await D.prepare(`SELECT r.id,r.handle FROM fx_astra_sessions s
-    JOIN fx_astra_riders r ON r.id=s.rider JOIN fx_astra_licences l ON l.id=r.licence
-    WHERE s.digest=? AND s.expires_at>? AND l.revoked_at IS NULL`).bind(hash, Date.now()).first();
-  if (!rider || (action === "setup" && value.owner !== rider.id)) throw denied();
-  if (action === "setup") return { id: rider.id, sessionDigest: hash };
+  const rider = await verifyAstraSession(env, token);
+  if (action === "setup") {
+    if (value.owner !== rider.id) throw denied();
+    return { id: rider.id, sessionDigest: rider.sessionDigest };
+  }
   return { id: rider.id, handle: rider.handle };
 }

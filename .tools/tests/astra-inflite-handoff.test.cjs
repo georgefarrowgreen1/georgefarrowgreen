@@ -93,6 +93,20 @@ for (const shared of [true,false]) test('Astra keeps the Fitness handoff for '+(
 
 test('only the validated Astra destination receives the Astra label', async t => {
   const {page,visit,errors} = await open(t,{url:entry(fitness)});
+  // A navigation into or out of the standalone gate may come with a
+  // transition even when the destination has opted out of animations.
+  assert.equal(await page.evaluate(() => {
+    let skipped = 0;
+    for (const type of ['pagereveal','pageswap']) {
+      const event = new Event(type);
+      Object.defineProperty(event, 'viewTransition', { value: {
+        ready: Promise.reject(new DOMException('Destination opted out', 'AbortError')),
+        skipTransition() { skipped++; },
+      } });
+      dispatchEvent(event);
+    }
+    return skipped;
+  }), 2);
   for (const back of [fitness,astra+'elsewhere',astra+'?next=x',astra+'#extra','https://astra.inflite.ai.example.test/']) {
     if (back !== fitness) await visit(entry(back));
     assert.equal(await page.locator('.signin-header .backapp').innerText(),'Fitness');
