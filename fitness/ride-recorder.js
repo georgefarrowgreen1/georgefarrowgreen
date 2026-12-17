@@ -1225,7 +1225,7 @@ async function startRecorder(opts) {
     });
   }
   const motionDevice=()=>["power","trainer","cadence"].some(kind=>sensors.devices.has(kind)||reconnect.has(kind));
-  let checkingRide=false,ridePrefs,guideStep,quickUntil=0,astraPrefs;
+  let checkingRide=false,joiningFriend=false,ridePrefs,guideStep,quickUntil=0,astraPrefs;
   async function enableWorld(){
     loadingWorld=true;
     try {
@@ -1485,8 +1485,55 @@ async function startRecorder(opts) {
       !workout&&control==="free"&&!sensors.pending.size&&!trainer()?.calibrating&&
       world?.preferences?.().auto&&astraPrefs.quickReady(ridePrefs.last,sensors.devices,now);
   }
+  function joinCountdown(friend,valid) {
+    return new Promise(resolve=>{
+      const abort=new AbortController();
+      const number=h("strong.as-join-number",{role:"timer","aria-label":"Seconds until joining"},"5");
+      const message=h("p",{role:"status","aria-atomic":"true"},"Astra will use their latest position.");
+      const cancel=button("Cancel join",()=>finish(null));
+      const panel=h("dialog.as-friend-countdown",{"aria-labelledby":"as-join-title"},
+        h("h3",{id:"as-join-title"},"Join "+friend.name),number,message,cancel);
+      let timer,done=false;
+      function finish(result){
+        if(done)return;
+        done=true;clearTimeout(timer);abort.abort();
+        signal.removeEventListener("abort",stop);
+        document.removeEventListener("visibilitychange",hide);
+        if(panel.open)panel.close();
+        panel.remove();
+        resolve(result);
+      }
+      const stop=()=>finish(null);
+      const hide=()=>{if(document.hidden)stop();};
+      signal.addEventListener("abort",stop,{once:true});
+      document.addEventListener("visibilitychange",hide);
+      panel.oncancel=e=>{e.preventDefault();e.stopPropagation();stop();};
+      modal.append(panel);panel.showModal();cancel.focus();
+      const end=performance.now()+5000;
+      async function tick(){
+        if(!valid()||!friend.active())return finish({unavailable:true});
+        const left=Math.max(0,Math.ceil((end-performance.now())/1000));
+        if(left){
+          if(number.textContent!==String(left))number.textContent=String(left);
+          timer=setTimeout(tick,Math.max(30,end-performance.now()-(left-1)*1000));
+          return;
+        }
+        number.textContent="…";
+        number.removeAttribute("role");number.removeAttribute("aria-label");
+        message.textContent="Finding your friend’s latest position…";
+        try{
+          const place=await friend.land(abort.signal);
+          if(!done)finish(place&&valid()?{place}:{unavailable:true});
+        }catch{
+          if(!done)finish({unavailable:true});
+        }
+      }
+      tick();
+    });
+  }
   async function start(automatic) {
-    if(checkingRide||!live()||savePending||(phase!=="setup"&&phase!=="paused"))return;
+    if(checkingRide||joiningFriend||!live()||savePending||(phase!=="setup"&&phase!=="paused"))return;
+    const friend=!ride&&phase==="setup"?world?.friendStart?.():null;
     if(world&&opts.astraAccount){
       const expected=world, initial=phase;
       checkingRide=true;
@@ -1514,6 +1561,20 @@ async function startRecorder(opts) {
     if (steps.length && control==="erg" && !ftp) {world?.show("Ride");return warn("Set your FTP to use workout targets.");}
     if (control!=="free" && (!trainer() || !trainer().ranges[control])) return warn("Pair a controllable trainer first.");
     if (elapsed>=86400) return;
+    let landing;
+    if(friend){
+      const expected=world,expectedTrainer=trainer(),expectedControl=control;
+      const valid=()=>live()&&modal.open&&!document.hidden&&phase==="setup"&&!ride&&!savePending&&world===expected&&
+        !sensors.pending.size&&!trainer()?.calibrating&&trainer()===expectedTrainer&&control===expectedControl;
+      joiningFriend=true;
+      let joined;
+      try{joined=await joinCountdown(friend,valid);}
+      finally{joiningFriend=false;}
+      if(!live()||!modal.open||!joined)return;
+      if(!joined.place||!valid()||!friend.active())
+        return warn("Couldn’t join at a fresh position. Check your friend is still riding, then try again.");
+      landing=joined.place;
+    }
     warn(storeOK?"":"Keep "+product+" open. Ride recovery is unavailable.",0,storeOK?undefined:"draft");
     if (!ride) {
       ride=newRide(indoor,Date.now());
@@ -1527,7 +1588,7 @@ async function startRecorder(opts) {
         if(last&&workout===":intervals")last.intervals={...quick};
         ridePrefs.update({last,display,sensors:ridePrefs.sensorSettings(),onboarded:true});
       }
-      world.start(ride,motionDevice());
+      world.start(ride,motionDevice(),landing);
       if(fresh)name="Astra · "+world.name+(workout?" · "+name:"");
     }
     reviewTrainer=false;recovered=false;

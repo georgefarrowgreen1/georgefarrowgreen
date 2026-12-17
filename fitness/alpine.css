@@ -2593,3 +2593,20 @@ dialog.as-route-browser.as-timing[open] {
   .rr.as-studio .as-kit>details>summary {min-height:40px}
   .rr.as-studio .as-kit>.al-rack {grid-template-columns:repeat(4,minmax(0,1fr));column-gap:10px}
 }
+
+/* A friend join remains cancellable until the rolling start is ready. */
+dialog.as-friend-countdown {
+  box-sizing:border-box;width:min(370px,calc(100% - 32px));max-height:calc(100dvh - 32px);
+  border:1px solid light-dark(#9cbabf,#557c88);border-radius:28px;padding:22px;
+  background:light-dark(#f3fbfc,#10263b);color:light-dark(#173a42,#eafaff);
+  font:550 15px/1.45 system-ui,sans-serif;text-align:center;box-shadow:0 14px 64px #06233666;
+}
+dialog.as-friend-countdown::backdrop {background:#04172599}
+dialog.as-friend-countdown h3 {margin:0;font-size:22px;overflow-wrap:anywhere}
+dialog.as-friend-countdown .as-join-number {display:block;font-size:clamp(40px,12vw,64px);line-height:1.12;font-variant-numeric:tabular-nums;color:light-dark(#12695c,#8effdb);margin:.25em 0}
+dialog.as-friend-countdown p {margin:0 0 16px}
+dialog.as-friend-countdown button {
+  min-height:44px;padding:8px 18px;border-radius:24px;border:1px solid light-dark(#86a8ad,#7197a5);
+  background:transparent;color:inherit;font:inherit;cursor:pointer
+}
+dialog.as-friend-countdown button:focus-visible {outline:3px solid light-dark(#167263,#9affdf);outline-offset:3px}

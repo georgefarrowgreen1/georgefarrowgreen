@@ -21,7 +21,7 @@ import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls
 import {drawMap,cafes,cafeAt,riddenPath,cover,terrain,snowRise} from "./alpine-land.js";
 import {h,icon,svg} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
-import {portal,VOLCANO,volcano,bendPreview,publicRoads,dashboardProfile,packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
+import {portal,VOLCANO,volcano,bendPreview,publicRoads,dashboardProfile,packetRiders,forecast,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
 import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour,skinColour} from "./alpine-scene.js";
 import {summitBend} from "./alpine-scenery.js";
 import {dayCycle,lighting,weatherLayer} from "./alpine-light.js";
@@ -276,10 +276,11 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
     }
     return {transport:"offline",rtt:null};
   }
-  async function send(op,data) {
+  async function send(op,data,abort) {
+    const timeout=AbortSignal.timeout(op==="move"?3200:6000);
     const res=await fetch("/api/fitness/ride-world",{method:"POST",credentials:"same-origin",
       headers:{"Content-Type":"application/json","X-Inflite-Route-Owner":owner},
-      signal:AbortSignal.timeout(op==="move"?3200:6000),keepalive:op==="leave",body:JSON.stringify({op,paths:4,volcano:true,...(room?{room,...(position?{progress:position().progress,sensor:position().raceSensor}: {})}:{}),...data})});
+      signal:abort?AbortSignal.any([timeout,abort]):timeout,keepalive:op==="leave",body:JSON.stringify({op,paths:4,volcano:true,...(room?{room,...(position?{progress:position().progress,sensor:position().raceSensor}: {})}:{}),...data})});
     if(op==="leave")return;
     let result;
     try{result=await res.json();}catch{}
@@ -372,7 +373,21 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
     timer=setTimeout(sync,backoff);
   }
   sync();
-  return {close,health,signal(kind){
+  return {close,health,async freshFriend(id,abort){
+    // Use the same mutually visible, course-scoped list. Do not create a
+    // ride or broadcast presence until the ordinary start consumes the result.
+    if(closed||!active()||position||watch||room)return null;
+    const sent=performance.now();
+    const packet=await send("list",{course},abort);
+    if(closed||!active()||abort?.aborted||!Number.isFinite(packet?.now)||!Array.isArray(packet.riders))return null;
+    const row=packet.riders.find(r=>r.id===id);
+    const now=performance.now(),elapsed=now-sent;
+    if(!row||!Number.isFinite(row.updated)||packet.now-row.updated<0||packet.now-row.updated+elapsed/2>3500||
+       !roads[row.edge]||!Number.isFinite(row.s)||row.s<0||row.s>roads[row.edge].length||
+       ![1,-1].includes(row.dir)||!Number.isInteger(row.pick)||row.pick<0||row.pick>3||
+       !Number.isFinite(row.speed)||row.speed<0||row.speed>35)return null;
+    return forecast(packetRiders([row],[],packet.now,now,elapsed)[0],now);
+  },signal(kind){
     if(!closed&&position&&Object.hasOwn(reactions,kind))signal={kind,expires:performance.now()+2500};
   },tick(watts,coasting){
     stream?.tick(position(),sampledAt?.()??performance.now(),watts,coasting);
@@ -1528,7 +1543,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       let shown=new Map(),signature;
       const update=()=>{
         if(!current()||!group||!box.isConnected)return;
-        const online=group.all().map(r=>[r.id,r.label,roads[r.edge].name]);
+        const online=group.all().map(r=>[r.id,r.label,roads[r.edge].name,r.speed>.5]);
         if(!online.some(([id])=>id===selected))selected="";
         const message=online.length?"":group.message;
         const next=JSON.stringify([online,selected,message]);
@@ -1536,14 +1551,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         if(next===signature)return;
         signature=next;
         const focused=[...shown].find(([,button])=>button===document.activeElement)?.[0];
-        shown=new Map(online.map(([id,name,road])=>{
-          const b=btn([h("span",{},name,h("small",{},road)),h("b",{},id===selected?"Joining ✓":"Ride together")],
+        shown=new Map(online.map(([id,name,road,moving])=>{
+          const b=btn([h("span",{},name,h("small",{},(moving?"Cycling now":"Live · stopped")+" · "+road)),h("b",{},id===selected?"Joining ✓":"Ride together")],
             ()=>{selected=id===selected?"":id;update();},".rr-sensor");
           b.setAttribute("aria-pressed",String(id===selected));
           return [id,b];
         }));
         box.replaceChildren(...(shown.size?shown.values():[h("small",{},message)]));
-        if(selected)box.append(h("small",{},"Start beside your friend in free ride."));
+        if(selected)box.append(h("small",{},"Start ride begins a 5-second countdown, then places you alongside your friend."));
         // Do not silently move to another friend when the focused rider leaves.
         if(focused!=null){
           const button=shown.get(focused);
@@ -2059,14 +2074,24 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     for(const k of ["weight","heightCm"])if(settings[k]&&settings[k]!==known[k])changed[k]=known[k]=settings[k];
     if(Object.keys(changed).length)saveNumbers(changed);
   }
-  function start(ride,hasSensor) {
+  function friendStart(){
+    if(mode!=="friends"||event||!selected||!group)return null;
+    const id=selected,source=group;
+    const active=()=>current()&&mode==="friends"&&!event&&group===source&&selected===id;
+    return {name:source.all().find(r=>r.id===id)?.label||"your friend",active,async land(abort){
+      if(!active())return null;
+      const place=await source.freshFriend(id,abort);
+      return active()?place:null;
+    }};
+  }
+  function start(ride,hasSensor,landing) {
     area="Ride";explore=false;
     endPreview();closeGarage();stopEvent();
     if(state.stage!=null||event&&event.kind!=="group"){settings.equal=true;measurements();cohesion=false;}
     if(event?.kind==="relay"&&event.leg===1&&!ride.world)travel(state,distanceOf(event.course)/2);
-    const other=selected && group?.all().find(r=>r.id===selected);
-    if(other && !ride.world){
-      state={...spawn(track?"imported":"free",other.dir),edge:other.edge,s:other.s,pick:other.pick,lane:(other.lane??1.41)>1.6?.68:2.52};
+    if(landing&&!ride.world){
+      state={...spawn(track?"imported":"free",landing.dir),edge:landing.edge,s:landing.s,pick:landing.pick,
+        lane:(landing.lane??1.41)>1.6?.68:2.52};
     }
     selected="";
     leave();
@@ -2079,7 +2104,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     state.metres??=ride.distance||0;state.seconds??=ride.s?.t?.at(-1)||0;
     // Starting or resuming sets off from rest. A U-turn changes heading
     // at the current speed, then normal forces apply in the new direction.
-    state.speed=0;
+    state.speed=landing?clamp(landing.speed,0,35):0;
     resetHandling();manual=!hasSensor;
     analyse=rideAnalysis(ride,rider.cp,manual);
     saveMeasurements();
@@ -2806,7 +2831,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     return details=>{status=details;refresh();};
   }
   return {
-    setup,summary,start,step,mount,stop,decorate,saveMeasurements,
+    setup,summary,start,friendStart,step,mount,stop,decorate,saveMeasurements,
     checkCloud:signal=>setupRequest(owner,undefined,{accountSetup,astraAccount,mac,signal}),
     preferences:()=>({display:displayPrefs(),build:build(),route:routeInfo(),
       auto:mode==="solo"&&!companion&&!event&&!ghost&&!state.gate&&!state.startCafe&&!state.expedition&&state.stage==null}),

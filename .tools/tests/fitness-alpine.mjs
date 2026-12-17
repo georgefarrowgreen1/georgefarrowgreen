@@ -918,6 +918,74 @@ async function desktopMenus(){
   console.log("PASS desktop and compact setup, kit preview, devices, graphics, guided steps and stacked phone controls");
 }
 
+// ASTRA_JOIN_COUNTDOWN=1. Reuse the normal ride-world route with synthetic
+// responses; prove placement uses the response at Go rather than setup.
+async function joinCountdownFlow(){
+  await Promise.all([[320,568],[390,844],[1440,900]].map(async ([width,height])=>{
+    const {p,dialog,click,choose,shot}=await open(alex,width>=1200,width,width===320?"light":"dark",true);
+    const joins=[];
+    let polls=0,found=0;
+    const member={id:"fixture-join-a",name:"Maya Test",edge:0,s:120,dir:1,pick:0,speed:7,lane:1.3};
+    const rolling={...member,edge:4,s:740,dir:-1,pick:0,speed:9,lane:2.3};
+    await p.route("**/api/fitness/ride-world",async r=>{
+      const req=r.request().postDataJSON();
+      const now=Date.now()+ ++polls;
+      if(req.op==="list"){
+        const go=await p.locator(".as-join-number").textContent({timeout:80}).catch(()=>null)==="…";
+        if(go)found++;
+        const row=go?rolling:member;
+        return r.fulfill({json:{now,riders:[{...row,updated:go&&width===320?now-8000:now},
+          {id:"fixture-join-b",name:"Alex Test",edge:2,s:150,dir:1,pick:0,speed:0,updated:now}]}});
+      }
+      if(req.op==="join")joins.push(req);
+      const peers=["join","move"].includes(req.op)?[{...rolling,updated:now}]:[];
+      return r.fulfill({json:{now,session:"fixture-friend-join",riders:peers}});
+    });
+    try{
+      await p.setViewportSize({width,height});
+      await choose("Ride with","friends");
+      const friend=dialog.getByRole("button",{name:/^Maya Test/});
+      await friend.getByText(/Cycling now/).waitFor();
+      await dialog.getByRole("button",{name:/^Alex Test/}).getByText(/Live · stopped/).waitFor();
+      await friend.click();
+      await shot("join-"+width+"-live-roster");
+      const countdown=p.getByRole("dialog",{name:"Join Maya Test"});
+      if(width===390){
+        await click("Start ride");
+        await countdown.waitFor();
+        await p.keyboard.press("Escape");
+        await countdown.waitFor({state:"detached"});
+        assert.equal(joins.length,0,"cancel must not publish an actual join");
+        await dialog.getByRole("heading",{name:"Set up ride",exact:true}).waitFor();
+      }
+      await click("Start ride");
+      await countdown.waitFor();
+      assert.equal(await countdown.getByRole("button",{name:"Cancel join"}).evaluate(b=>document.activeElement===b),true);
+      assert.equal(joins.length,0,"no ride is published before Go");
+      if(process.env.ALPINE_SHOTS)await p.screenshot({path:process.env.ALPINE_SHOTS+"/join-"+width+"-countdown.png"});
+      await countdown.getByText("4",{exact:true}).waitFor();
+      if(width===320){
+        await dialog.getByText(/Couldn’t join at a fresh position/).waitFor();
+        assert.equal(joins.length,0,"stale rider cannot trigger a join or a solo ride");
+        await dialog.getByRole("heading",{name:"Set up ride",exact:true}).waitFor();
+      }else{
+        await dialog.locator('.rr-body[data-phase="recording"]').waitFor();
+        assert.equal(joins.length,1);
+        assert.equal(joins[0].edge,rolling.edge);
+        assert.equal(joins[0].dir,rolling.dir);
+        assert.equal(joins[0].speed,rolling.speed);
+        assert(Math.abs(joins[0].s-rolling.s)<3,"start at the fresh virtual position");
+        assert(joins[0].lane<1,"start in a different lane");
+        await dialog.locator(".al-load").waitFor({state:"hidden"});
+        await shot("join-"+width+"-alongside");
+      }
+      assert(found>=1,"perform a fresh roster read at Go");
+      console.log("PASS friend join at "+width);
+    }finally{await p.context().close();}
+  }));
+  assert.deepEqual(errors,[]);
+}
+
 // ASTRA_FRIEND_FOCUS=1. Live packets may move or remove test riders but
 // must not interrupt the rider's keyboard navigation or change their choice.
 async function friendListFocus(){
@@ -969,7 +1037,7 @@ async function friendListFocus(){
       await friendAlex.waitFor({state:"detached"});
       check(await pressed(mode),"departing focused rider sends focus to Ride with");
       assert.equal(await maya.getAttribute("aria-pressed"),"false");
-      assert.equal(await dialog.getByText("Start beside your friend in free ride.").count(),0);
+      assert.equal(await dialog.getByText(/Start ride begins a 5-second countdown/).count(),0);
       await start.focus();
       await refresh([]);
       await dialog.getByText("No friends riding yet",{exact:true}).waitFor();
@@ -1742,6 +1810,8 @@ try{
     assert.deepEqual(errors,[]);
   }else if(process.env.ASTRA_DESKTOP_MENUS){
     await desktopMenus();
+  }else if(process.env.ASTRA_JOIN_COUNTDOWN){
+    await joinCountdownFlow();
   }else if(process.env.ASTRA_FRIEND_FOCUS){
     await friendListFocus();
   }else if(process.env.ASTRA_REMOVE_PLAN_FOCUS){
