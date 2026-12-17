@@ -28,7 +28,12 @@ try{
       if(q.action==="fan"){window.observed.fan=q.percent;return true;}
       if(q.action==="telemetry"){window.observed.mirror=q.values;return true;}
       if(q.action==="passport"){window.observed.passport=q;return true;}
-      if(q.action==="metalFrame"){window.observed.packet=q.packet;return true;}
+      if(q.action==="metalFrame"){
+        window.observed.packet=q.packet;
+        // Only the last frame of each 32-frame sweep carries the skyline.
+        if(q.packet.ridge)window.observed.ridge=q.packet.ridge;
+        return true;
+      }
       if(q.action==="metalStop"){window.observed.packet=null;return true;}
       if(q.action==="home"){window.observed.home++;return true;}
       if(q.action==="sync"){window.observed.pending=q.text;return true;}
@@ -100,6 +105,7 @@ try{
   const launch=options=>p.evaluate(opts=>window.astraLaunch(opts),options);
   if(process.env.ASTRA_LAUNCH){
     const destinations={
+      crossing:'button[data-expedition="grand"][aria-expanded=true]',
       ride:".al-options[data-area=Ride] .ax-deck",
       explore:".ae-region select",
       race:'[data-astra-deck="Grand Tour"][aria-expanded=true]',
@@ -115,6 +121,7 @@ try{
       assert(await launch({destination}));
       const target=p.locator(selector);
       await target.waitFor();
+      if(destination==="crossing")await button("Load stage 1").waitFor();
       if(destination==="garage"&&gpu)await target.getByRole("slider",{name:"Rotate rider"}).waitFor();
       const box=await target.boundingBox();
       assert(box.y>=0&&box.y+Math.min(42,box.height)<=p.viewportSize().height,destination+" must be in view");
@@ -124,8 +131,8 @@ try{
       await p.waitForFunction(()=>window.observed.ready);
     }
     assert.deepEqual(errors,[]);
-    console.log("PASS native home navigation, all six Astra destinations and rider passport");
-    if(gpu)await p.evaluate(()=>window.astraMetalEnable(true));
+    console.log("PASS native home navigation, all seven Astra destinations and rider passport");
+    if(gpu)await p.evaluate(()=>window.astraMetalEnable(120));
   }
   assert(!await launch({}));
   await p.evaluate(()=>window.astraSignedIn({id:"test",offline:true}));
@@ -160,9 +167,15 @@ try{
   await p.waitForFunction(()=>window.observed.mirror?.["Heart rate"]==="155 bpm"&&window.observed.mirror.road.includes("Glacier"));
   assert.match(await p.evaluate(()=>window.observed.mirror.profile),/^[0-9]{66}$/);
   if(process.env.ASTRA_LAUNCH&&gpu){
-    await p.waitForFunction(()=>window.observed.packet?.actors.length>1);
-    const packet=await p.evaluate(()=>window.observed.packet);
+    await p.waitForFunction(()=>window.observed.packet?.actors.length>1&&window.observed.ridge);
+    const {packet,ridge}=await p.evaluate(()=>({packet:window.observed.packet,ridge:window.observed.ridge}));
     assert.equal(packet.road.length,268);
+    assert.equal(ridge.length,64);
+    assert(ridge.every(v=>Number.isInteger(v)&&v>=0&&v<=255));
+    assert.equal(packet.air.length,10);
+    assert(packet.air.every(v=>Number.isFinite(v)&&Math.abs(v)<=2));
+    assert.equal(packet.flex.length,packet.actors.length*2);
+    assert(packet.flex.every((v,i)=>Number.isFinite(v)&&(i%2?Math.abs(v)<=1:v>=160&&v<=175)));
     assert.equal(packet.gaze.length,packet.actors.length*2);
     assert.equal(packet.hands.length,packet.actors.length*2);
     assert(packet.hands.every((v,i)=>Number.isFinite(v)&&v>=(i%2?0:-1)&&v<=1));
