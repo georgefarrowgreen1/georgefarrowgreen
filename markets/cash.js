@@ -104,3 +104,15 @@ export function cashNumber(text, { rate = false } = {}) {
   if (!s) return rate ? 0 : NaN;
   return /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(s) ? Number(s.replace(/,/g, "")) : NaN;
 }
+
+// Holdings, trades and ISA payments use UK decimal notation. Only strip separators
+// after validating their position. A quantity has no currency symbol.
+export function marketNumber(text, symbol = "") {
+  let s = text.trim();
+  if (!s) return null;
+  const pence = symbol === "£" && /p$/i.test(s);
+  if (pence) s = s.slice(0, -1).trimEnd();
+  else if (symbol && s.startsWith(symbol)) s = s.slice(symbol.length).trimStart();
+  if (!/^(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)$/.test(s)) return NaN;
+  return Number(s.replace(/,/g, "")) / (pence ? 100 : 1);
+}

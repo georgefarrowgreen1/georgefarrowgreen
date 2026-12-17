@@ -306,8 +306,8 @@ button:disabled { opacity: .6; cursor: wait; }
 .report-code .cpy { border: 0; background: var(--hover); padding: 6px 10px; min-height: 44px; }
 .report-detail .steps { padding-top: 2px; padding-bottom: 6px; }
 
-/* Page zoom is blocked; component gestures are handled by their own controls. */
-html { touch-action: pan-x pan-y; }
+/* Only interactive surfaces own their gestures. */
+html { touch-action: manipulation; }
 /* Keep the whole navigation available and supporting services compact. */
 .page-nav a[aria-current], .jump a[aria-current] { background: var(--card-solid); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
 .jump a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; }

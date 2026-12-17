@@ -1,7 +1,7 @@
 import { connectHours, rainSummary, focusWindows } from "./outlook.js";
 import { requestLocation } from "./location.js";
 // Weather: the page. data.js fetches, insights.js thinks, this draws.
-import { load, due, extrasDue, searchPlaces, nameOf, store, savedPlaces, fallbackPlace, keepSafe, peek, cell, keptWx, hasKept, fetchSolar } from "./data.js";
+import { load, due, extrasDue, searchPlaces, nameOf, store, savedPlaces, approximatePlace, fallbackPlace, keepSafe, peek, cell, keptWx, hasKept, fetchSolar } from "./data.js";
 import { makeFormat, nowWall, dayStart, keyOf, compassWord, beaufort, HOUR, DAY } from "./format.js";
 import * as I from "./insights.js";
 import { codeInfo, iconOf, label, heaviness, LIGHT_MMH, HEAVY_MMH } from "./codes.js";
@@ -1350,18 +1350,20 @@ async function start() {
   let located = false;
   if (!S.places.length) {
     located = await locating;
-    if (!located) try {
-      const r = await fetch("/api/weather/where", { signal: AbortSignal.timeout(4000) });
-      const j = r.ok ? await r.json() : null;
-      if (j && Number.isFinite(j.lat)) addPlace({ name: j.name, region: j.region || "", lat: j.lat, lon: j.lon, approx: true });
-    } catch (_) {}
-    if (!S.places.length) addPlace(fallbackPlace());
+    if (!located && !S.places.length) {
+      let guess;
+      try {
+        const r = await fetch("/api/weather/where", { signal: AbortSignal.timeout(4000) });
+        if (r.ok) guess = await r.json();
+      } catch (_) {}
+      if (!S.places.length) addPlace(approximatePlace(guess));
+    }
   }
   // (found, it's asked for already)
   if (!located) go();
   // and if its name couldn't be found when it was saved, try again from where it is (no need to ask for the location)
   const unnamed = !located && S.places.find((x) => x.gps && x.name === "My Location");
-  if (unnamed) nameOf(unnamed.lat, unnamed.lon, { live: false }).then((n) => { if (n && unnamed.name === "My Location") { Object.assign(unnamed, n); savePlaces(); showPlace(); } });
+  if (unnamed) nameOf(unnamed.lat, unnamed.lon, { live: false }).then((n) => { if (n && S.places.includes(unnamed) && unnamed.name === "My Location") { Object.assign(unnamed, n); savePlaces(); showPlace(); } });
   if ("serviceWorker" in navigator) {
     // a new version's worker, taken over by itself (its files all the new version's): kept in mind, so a part of the
     // app not loaded yet comes from a fresh start on it rather than into this one (later, below); the new version's
@@ -1405,11 +1407,13 @@ function addPlace(p, makeCurrent = true) {
 }
 
 /* ---------- loading ---------- */
-let seq = 0;
+let seq = 0, forecastRequest;
 // (fresh: called once the forecast itself is in, or has failed: the rest comes in behind it)
 async function go(force = false, fresh = null) {
   const p = place(); if (!p) return;
   const my = ++seq;
+  forecastRequest?.abort();
+  forecastRequest = new AbortController();
   S.loading = true; S.error = null; S.asked = force;
   // (busy only while there's nothing on the page yet: a refresh in the background leaves what's there to be read)
   if (!S.wx) $("main").setAttribute("aria-busy", "true");
@@ -1446,7 +1450,7 @@ async function go(force = false, fresh = null) {
       S.base = wx; S.stale = !!how.stale;      // (shaped as it's drawn: render)
       if (!how.stale && !how.partial) snapshotNow(wx);
       paint();
-    }, { force });
+    }, { force, signal: forecastRequest.signal });
     // (a new place: what's kept of it is already showing, drawn once; with nothing kept, placeholders meanwhile)
     if (moved && !S.wx) render();
     radarRain(p, my);
@@ -3322,9 +3326,11 @@ function refreshLocation() {
 async function locate(quiet = false, after = null) {
   if (!navigator.geolocation) { if (!quiet) toast("Location isn't available in this browser."); return false; }
   const btn = $("locate-btn"); btn.classList.add("busy");
+  // A fix can take several seconds. Removing My Location while it is pending wins.
+  const prior = S.places.find((x) => x.gps);
   try {
     const pos = await requestLocation(quiet);
-    if (!pos) return false;
+    if (!pos || (prior && !S.places.includes(prior))) return false;
     // (to three decimal places, about 100 m, from here on: all a forecast needs, the hills and valleys in it included,
     // and nothing nearer than that sent anywhere, or kept)
     const lat = r3(pos.coords.latitude), lon = r3(pos.coords.longitude), before = S.places.find((x) => x.gps), gone = after ? after() : Promise.resolve();
@@ -3351,7 +3357,7 @@ async function locate(quiet = false, after = null) {
     if (was) named(was.name);
     else nameOf(lat, lon).then((nm) => {
       const p = S.places.find((x) => x.gps);
-      if (!p || p.lat !== lat || p.lon !== lon) return;
+      if (!p || p !== here || p.lat !== lat || p.lon !== lon) return;
       if (nm) { Object.assign(p, nm); savePlaces(); showPlace(); }
       named(p.name);
     });
@@ -3772,8 +3778,8 @@ function signedOut() { store.del("wx:acct"); S.acct = null; SE()?.drawAccount();
 // ---- you, your apps and Weather's own few: InFlite's menu, the same in every app, from your photo at the top left
 // (signed in; signed out, Settings' gear, where you sign in) ----
 // (Weather's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "3.0.2";
-const NEWS = "Open a weather tile to see its hourly chart.";
+const BUILD = "3.0.3";
+const NEWS = "Weather ignores old forecasts when a location changes.";
 const photoOf = (a) => a.photoAt ? h("img", { src: A.photoUrl(a.photoAt), alt: "", width: "44", height: "44", decoding: "async" }) : (String(a.name || "").trim()[0] || "?").toUpperCase();
 // (signed out: an outline in its place, that signs in; Settings' gear beside the location, in the same capsule)
 function drawMe() {

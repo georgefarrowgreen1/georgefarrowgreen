@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "10.0.6";
-export const NEWS = "Astra 10.0.6 counts roads and summits in both directions, protects paused rides during storage interruptions and starts replay clips where you paused. Terrain, bikes and riders load faster.";
+export const BUILD = "10.0.7";
+export const NEWS = "Fitness clears profile data when your account changes and keeps activity search in focus.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
@@ -289,7 +289,7 @@ export async function mount(root, fw) {
     if (id === workoutPage || athlete?.matches(id,S)) return;
     clearProfile();
     if (inYou(id)) {
-      athlete = athletePanel(id, {state:S,read:core.sumOf,go:choosePage,social:ctx.openFeed,
+      athlete = athletePanel(id, {state:S,read:core.sumOf,go:choosePage,social:ctx.openFeed,accountChanged,
         activity:key=>ctx.open.act(key),photo:at=>"/api/fitness/me/photo?v="+encodeURIComponent(at),
         settings:()=>fw.settings ? fw.settings() : ctx.open.settings(null),edit:()=>fw.nav.go("/#settings=account")});
     }
@@ -429,8 +429,24 @@ export async function mount(root, fw) {
     }
   }
 
-  return {
+  function accountChanged() {
+    if (!live()) return;
+    // The framework verifies expiry. An owner change may leave a valid
+    // session, so retire the old Fitness instance even if that check passes.
+    fw.session.lost().catch(() => {});
+    fw.search?.clearPrivate?.();
+    fw.header.set({sections:false, title:"Fitness", line:"", acts:[]});
+    instance.unmount();
+    root.replaceChildren(fw.ui.error({
+      title:"Your Fitness session changed",
+      body:"Reload InFlite to open Fitness with your current account.",
+      acts:[{label:"Back to Today",act:"today",primary:true,run:()=>fw.nav.go("/")}],
+    }));
+  }
+
+  const instance = {
     async settingsPanel(host,current,page) {
+      if (!live()) return;
       const panel = await L.set();
       if (current()) return panel.openPreferences({...ctx,fw:host},current,page);
     },
@@ -469,6 +485,7 @@ export async function mount(root, fw) {
 
     },
     hide() {
+      if (!mounted) return;
       recorder?.leave();
       episode++; opening++;
       onScreen = false;
@@ -489,6 +506,7 @@ export async function mount(root, fw) {
     },
     sendable() { try { return shown === "today" || !shown ? loaded.today?.sendableToday?.() || null : null; } catch (e) { console.error(e); return null; } },
     unmount() {
+      if (!mounted) return;
       recorder?.destroy();
       mounted = false; onScreen = false; uploads = []; opening++; episode++;
       workspace?.destroy();
@@ -509,4 +527,5 @@ export async function mount(root, fw) {
       core.stop();
     },
   };
+  return instance;
 }

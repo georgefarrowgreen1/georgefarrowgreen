@@ -1,36 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import vm from 'node:vm';
 
 const root = new URL('../../../', import.meta.url);
-const source = readFileSync(new URL('.tools/inflite/zoom.js', root), 'utf8').trim();
+const read = path => readFileSync(new URL(path,root), 'utf8');
 
-test('page zoom guard cancels pinch gestures once and permits single-finger scrolling', () => {
-  const listeners = new Map();
-  const context = vm.createContext({ document: { addEventListener(type, fn, options) {
-    assert.equal(options.passive, false);
-    const entries = listeners.get(type) || []; entries.push(fn); listeners.set(type, entries);
-  } } });
-  vm.runInContext(source, context); vm.runInContext(source, context);
-  for (const type of ['gesturestart', 'gesturechange', 'gestureend', 'touchmove']) assert.equal(listeners.get(type).length, 1);
-  for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
-    let cancelled = false; listeners.get(type)[0]({ preventDefault() { cancelled = true; } }); assert.equal(cancelled, true);
-  }
-  for (const fingers of [1, 2]) {
-    let cancelled = false;
-    listeners.get('touchmove')[0]({ touches: Array(fingers).fill({}), preventDefault() { cancelled = true; } });
-    assert.equal(cancelled, fingers > 1);
-  }
-});
-
-test('every app and sign-in entry carries the same early zoom guard', () => {
-  for (const path of ['account/theme.js', 'pigeon/theme.js', 'weather/early.js', 'fitness/theme.js', 'markets/theme.js',
-    'status/app.js', 'pigeon/tracker.js', 'fitness/routes-preview.js']) {
-    assert.ok(readFileSync(new URL(path, root), 'utf8').includes(source), path);
-  }
-  for (const path of ['today/public/theme.js', 'email/public/theme.js', 'email/public/body/body.js']) {
-    const file = new URL('../inflite/' + path, root);
-    if (existsSync(file)) assert.ok(readFileSync(file, 'utf8').includes(source), path);
-  }
-});
+for (const [page,early,css] of [
+  ...['account','fitness','markets','pigeon'].map(name=>[name+'/index.html',name+'/theme.js',name+'/styles.css']),
+  ['weather/index.html','weather/early.js','weather/styles.css'],
+  ['status/index.html','status/app.js','status/styles.css'],
+  ['pigeon/tracker.html','pigeon/tracker.js','pigeon/tracker.css'],
+  ['fitness/routes-demo.html','fitness/routes-preview.js','fitness/routes-preview.css'],
+  ...['today/public','email/public','email/public/body'].map(dir=>{
+    const base='../inflite/'+dir+'/';
+    return [base+'index.html',base+(dir.endsWith('body')?'body.js':'theme.js'),base+(dir.endsWith('body')?'body.css':'app.css')];
+  })
+]) {
+  test(page+' allows browser zoom without a document-wide gesture blocker',
+    {skip:page.startsWith('../')&&!existsSync(new URL(page,root))},()=>{
+      const viewport=read(page).match(/<meta name="viewport"[^>]*>/i)?.[0];
+      assert.match(viewport,/width=device-width/);
+      assert.doesNotMatch(viewport,/maximum-scale\s*=|user-scalable\s*=\s*(no|0)/i);
+      assert.doesNotMatch(read(early),/__iflZoomBlocked|document\.addEventListener\(["']gesturestart/);
+      assert.doesNotMatch(read(css),/\bhtml\s*\{[^}]*touch-action:\s*(?:pan-x pan-y|none)\s*;/);
+    });
+}

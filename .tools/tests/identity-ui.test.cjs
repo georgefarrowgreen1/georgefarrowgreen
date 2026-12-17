@@ -104,6 +104,46 @@ for(const width of [390,1440])test(`real canonical auth/account UI: resources, p
   assert.equal(await admin.evaluate(el => el.matches(':modal') && el.ownerDocument === document),true);
   await admin.getByRole('button',{name:'Back',exact:true}).click();
   await admin.getByRole('heading',{name:'Admin',exact:true}).waitFor();
+  const now = Date.now();
+  await page.route('**/api/account/admin/desk', route => route.fulfill({ json: {
+    apps: [], jobs: [], deploys: [], catalogue: [], causes: ['Change', 'Dependency', 'Unknown'],
+    items: [{id:'local', title:'Synthetic incident', bucket:'needs', type:'incident',
+      started:now-60000, ended:now, mins:1, svcs:[], updates:[], notes:[], codes:[], outage:null,
+      deploys:[{what:'Fixture', at:now-30000}]}]
+  } }));
+  await admin.getByRole('button',{name:/^Incident Desk/}).click();
+  await admin.getByRole('button',{name:/Synthetic incident/}).click();
+  await admin.getByRole('button',{name:/Was it a real outage/}).click();
+  const reason = admin.getByRole('radiogroup', {name:'Why'});
+  const chosen = group => group.getByRole('radio',{checked:true});
+  await chosen(reason).focus();
+  // The fixture deliberately has no shell glass variables.
+  const paper = await admin.evaluate(dialog => getComputedStyle(dialog).backgroundColor);
+  assert.doesNotMatch(paper, /^(transparent|rgba\(0, 0, 0, 0\))$/);
+  if (process.env.IDENTITY_PREVIEWS) {
+    await admin.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+    await page.screenshot({path:out+'/'+engine+'-'+width+'-incident.png'});
+  }
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await chosen(reason).textContent(), 'Planned work');
+  assert.match(await admin.getByRole('textbox').inputValue(), /planned work/);
+  await admin.getByRole('button',{name:'Back',exact:true}).click();
+  await admin.getByRole('button',{name:/Write it up/}).click();
+  for (const name of ['What caused it', 'What fixed it']) {
+    const group = admin.getByRole('radiogroup',{name});
+    assert.equal(await group.locator('[tabindex="0"]').count(), 1);
+    await group.getByRole('radio').first().focus();
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await chosen(group).count(), 1);
+    assert.equal(await chosen(group).evaluate(el => el.matches(':focus') && el.tabIndex === 0), true);
+    assert.equal(await group.locator('[tabindex="0"]').count(), 1);
+    await page.keyboard.press('Home');
+    assert.equal(await group.getByRole('radio').first().getAttribute('aria-checked'), 'true');
+  }
+  for (const title of ['Synthetic incident','Incident Desk','Admin']) {
+    await admin.getByRole('button',{name:'Back',exact:true}).click();
+    await admin.getByRole('heading',{name:title,exact:true}).waitFor();
+  }
   if (width===390) {
     await admin.evaluate(el=>Promise.allSettled(el.getAnimations().map(a=>a.finished)));
     const bounds=await admin.boundingBox();

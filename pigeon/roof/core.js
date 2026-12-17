@@ -187,7 +187,7 @@ export const RPC = fz({
   draft: O({ args: fz(["id", "text"]), v: "{ ok }", patches: fz([]) }),
   draftDevice: O({args:fz(["str:32"]),v:"{ ok }",patches:fz([])}),
   draftCopies: O({args:fz(["id"]),v:"DraftCopy[]",patches:fz([])}),
-  restoreDraftCopy: O({args:fz(["str:32","id","text"]),v:"{ text }",patches:fz([])}),
+  restoreDraftCopy: O({args:fz(["str:32","id","text","int","int"]),v:"{ text }",patches:fz([])}),
   share: O({ args: fz(["card", "words"]), v: "Row[]", patches: fz([]) }),
   rank: O({ args: fz(["card"]), v: "{ [id]: { why, score } }", patches: fz([]) }),
   sendRun: O({ args: fz([O({ card: "card", words: "words", pick: "ids", when: "str:20?", ask: B, plan: B, note: "text?" })]), v: "SendResult", patches: fz(["send", "outbox", "rows"]) }),
@@ -1578,11 +1578,11 @@ const methods = {
   },
   async draftDevice(id){needReady();if(!/^[a-f0-9]{32}$/.test(id))throw refuse('no');cloudDevice=id;draftCloud().then(c=>c.resume(id)).catch(()=>{});return {ok:true};},
   async draftCopies(id){needReady();if(!chatOf(id))throw refuse('no');return (await draftCloud()).copies(id,cloudDevice);},
-  async restoreDraftCopy(device, id, expected) {
+  async restoreDraftCopy(device, id, expected, revision, updatedAt) {
     needReady();
     if (!chatOf(id)) throw refuse("no");
     const lease = privacyLease();
-    const text = await (await draftCloud()).restore(device, id);
+    const text = await (await draftCloud()).restore(device, id, revision, updatedAt);
     const pending = S.draftChanges.get(id);
     const storage = draftStorage(lease, () => S.draftChanges.get(id) === pending && (S.drafts.get(id) || "") === expected);
     const saved = await editDrafts("drafts:" + lease.id, storage, (drafts) => {

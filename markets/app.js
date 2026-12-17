@@ -1,6 +1,6 @@
 import { firstSteps, insightPages, listFilter, portfolioAxis } from "./overview.js";
 import { cashSection, cashEditor } from "./cashview.js";
-import { cashTotals, cashSeries, cashRows } from "./cash.js";
+import { cashTotals, cashSeries, cashRows, marketNumber } from "./cash.js";
 import { createCashStore } from "./cash-store.js";
 import { priceStream } from "./live.js";
 import { fromSavedQuotes, quoteSession } from "./session.js";
@@ -1210,8 +1210,8 @@ const IFL = (() => {
 // ==== end of InFlite's menu ====
 
 // (Markets's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "2.48.1";
-const NEWS = "Read your portfolio chart, filter holdings and catch up on unread stories.";
+const BUILD = "2.48.2";
+const NEWS = "Markets checks decimal amounts before saving a transaction.";
 const INDICES = ["^FTSE", "^GSPC", "BTC-USD"];
 const INDEX_NAMES = { "^FTSE": "FTSE 100", "^GSPC": "S&P 500", "BTC-USD": "Bitcoin", "^IXIC": "Nasdaq" };
 // each exchange's market, to say how a holding did against it (the two the app has prices for anyway)
@@ -1280,9 +1280,7 @@ const chgSaid = (q, v = q.chg) => (q.cur === "GBP" && !isIndex(q) && Math.abs(q.
 // A price typed in, in its own currency: London's in pounds, or in pence as its prices are quoted and contract notes
 // give them ("52p"). → the number (in pounds), null where nothing's typed, NaN where it isn't one
 function priceIn(s, q) {
-  const t = s.replace(/[,£$€\s]/g, "");
-  if (t === "") return null;
-  return q?.cur === "GBP" && /^[\d.]+p$/i.test(t) ? Number(t.slice(0, -1)) / 100 : Number(t);
+  return marketNumber(s, SYM[q?.cur]);
 }
 // (pence typed as pounds, by the look of it: twenty times or more today's price, and in reason as pence) → what it may
 // have meant, said ("52p"), to ask; else null
@@ -2389,8 +2387,8 @@ function isaView() {
   const inIsa = owned().filter((x) => x.account === "isa"), worth = inIsa.reduce((a, x) => a + valueOf(x), 0);
   const save = h("button.btn.go.press", { type: "button", style: "width:100%;margin-top:26px", id: "mk-isa-save" }, "Save");
   save.onclick = async () => {
-    const v = paid.value.trim() === "" ? 0 : Number(paid.value.replace(/[,£\s]/g, ""));
-    if (!Number.isFinite(v) || v < 0) return toast("What you've paid in should be a number.", true);
+    const v = priceIn(paid.value, { cur: "GBP" }) ?? 0;
+    if (!Number.isFinite(v) || v < 0) { paid.focus(); return toast("Enter the amount in pounds, for example 1250.50.", true); }
     save.disabled = true;
     try { S.isa = (await A.setIsa(v)).isa; toast("Saved"); if (Sheet.stack.length > 1) backSheet(); else closeSheet(); render(false); }
     catch (e) { toast(e.message, true); save.disabled = false; }
@@ -2827,10 +2825,10 @@ function buyView(sym) {
   };
   price.addEventListener("input", tell);
   save.onclick = async () => {
-    const num = (s) => (s.trim() === "" ? null : Number(s.replace(/[,£$€\s]/g, "")));
-    const n = num(qty.value), p = priceIn(price.value, q), at = day.value ? Date.parse(day.value + "T12:00:00Z") : Date.now();
-    if (!n || !Number.isFinite(n) || n <= 0) return toast("How many should be a number.", true);
-    if (p != null && (!Number.isFinite(p) || p < 0)) return toast("The price should be a number.", true);
+    const n = priceIn(qty.value), p = priceIn(price.value, q), at = day.value ? Date.parse(day.value + "T12:00:00Z") : Date.now();
+    if (!n || !Number.isFinite(n) || n <= 0) { qty.focus(); return toast("Enter a positive quantity, for example 1.25.", true); }
+    if (p != null && (!Number.isFinite(p) || p < 0)) { price.focus(); return toast("Enter the price in the quoted currency, for example 1.25.", true); }
+    if (!day.validity.valid || !Number.isFinite(at)) { day.focus(); return toast("Choose today or an earlier date.", true); }
     const pp = penceMeant(p, q, price.value);
     if (pp && !sure) { sure = true; return toast(`Did you mean ${pp}? Save again to keep ${money(p, q.cur)} a share.`, true); }
     save.disabled = true;
@@ -3052,20 +3050,19 @@ function searchView() {
 // Adding one to your list, or changing how many you own and what you paid
 function editView(sym, o = {}) {
   const held = S.list.find((x) => x.symbol === sym), q = S.q[sym], name = held?.name || o.name || q?.name || sym, cs = SYM[q?.cur] ?? "";
-  const qty = h("input", { type: "text", inputmode: "decimal", id: "mk-qty", placeholder: "0", value: held?.qty ? String(held.qty) : "", "aria-label": "Shares you own" });
-  const cost = h("input", { type: "text", inputmode: "decimal", id: "mk-cost", placeholder: q?.price ? fmt(q.price, 2).replace(/,/g, "") : "", value: held?.cost != null ? String(held.cost) : "", "aria-label": "What you paid per share" });
+  const qty = h("input", { type: "text", inputmode: "decimal", id: "mk-qty", placeholder: "0", value: held?.qty ? held.qty.toLocaleString("en-GB", { useGrouping: false, maximumSignificantDigits: 17 }) : "", "aria-label": "Shares you own" });
+  const cost = h("input", { type: "text", inputmode: "decimal", id: "mk-cost", placeholder: q?.price ? fmt(q.price, 2).replace(/,/g, "") : "", value: held?.cost != null ? held.cost.toLocaleString("en-GB", { useGrouping: false, maximumSignificantDigits: 17 }) : "", "aria-label": "What you paid per share" });
   // (when you bought it: for the dividends it's paid you since)
   const today = new Date().toLocaleDateString("en-CA");
   const since = h("input", { type: "date", id: "mk-since", max: today, value: held?.since ? new Date(held.since).toISOString().slice(0, 10) : "", "aria-label": "When you bought" });
   // (what you paid: for each, or in total, as your broker may say it; and what that comes to, said under it as you type,
   // asking where it looks like pence typed as pounds)
-  const num = (s) => (s.trim() === "" ? null : Number(s.replace(/[,£$€\s]/g, "")));
   const curMoney = (v) => (cs ? money(v, q.cur) : `${fmt(v)} ${q?.cur || ""}`.trim());
   let per = "each", sure = false;
   const echo = h("p.echo", { id: "mk-echo", "aria-live": "polite" });
   const meant = () => (per === "each" ? penceMeant(priceIn(cost.value, q), q, cost.value) : null);
   const tell = () => {
-    const n = num(qty.value) ?? 0, c = priceIn(cost.value, q), p = meant();
+    const n = priceIn(qty.value) ?? 0, c = priceIn(cost.value, q), p = meant();
     sure = false;
     echo.replaceChildren(c == null || !Number.isFinite(c) || !(n > 0) ? "" : per === "each" ? `${curMoney(c * n)} in all, for ${fmt(n, n % 1 ? 2 : 0)} shares` : `${curMoney(c / n)} each`,
       p ? h("button.inline", { type: "button", style: "margin-left:6px", onclick: () => { cost.value = p; tell(); cost.focus(); }, text: `Did you mean ${p}?` }) : "");
@@ -3073,7 +3070,7 @@ function editView(sym, o = {}) {
   const perSeg = h("div.per", { role: "group", "aria-label": "What you paid is" }, [["each", "Each"], ["total", "In total"]].map(([k, label]) => h("button", { type: "button", "data-k": k, "aria-pressed": String(k === per), text: label,
     onclick: () => {
       if (k === per) return;
-      const n = num(qty.value) ?? 0, c = priceIn(cost.value, q);
+      const n = priceIn(qty.value) ?? 0, c = priceIn(cost.value, q);
       if (c != null && Number.isFinite(c) && n > 0) cost.value = String(k === "total" ? +(c * n).toFixed(2) : +(c / n).toFixed(4));
       per = k;
       perSeg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === per)));
@@ -3088,15 +3085,15 @@ function editView(sym, o = {}) {
     onclick: (e) => { acct = acct === k ? null : k; choice.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.a === acct))); } })));
   const save = h("button.btn.go.press", { type: "button", style: "width:100%;margin-top:26px", id: "mk-save" }, held ? "Save" : "Add to Your List");
   save.onclick = async () => {
-    const n = num(qty.value) ?? 0, c0 = priceIn(cost.value, q), t = since.value ? Date.parse(since.value + "T12:00:00Z") : null;
-    if (!Number.isFinite(n) || n < 0) return toast("How many you own should be a number.", true);
-    if (c0 != null && (!Number.isFinite(c0) || c0 < 0)) return toast("What you paid should be a number.", true);
+    const n = priceIn(qty.value) ?? 0, c0 = priceIn(cost.value, q), t = since.value ? Date.parse(since.value + "T12:00:00Z") : null;
+    if (!Number.isFinite(n) || n < 0) { qty.focus(); return toast("Enter a quantity, for example 1.25.", true); }
+    if (c0 != null && (!Number.isFinite(c0) || c0 < 0)) { cost.focus(); return toast("Enter what you paid in the quoted currency, for example 1.25.", true); }
     if (c0 != null && per === "total" && !(n > 0)) return toast("Say how many shares you own, to work out what each cost.", true);
     // (pounds that look like pence: asked once, kept as typed if it's saved again)
     const p = meant();
     if (p && !sure) { sure = true; return toast(`Did you mean ${p}? Save again to keep ${curMoney(c0)} a share.`, true); }
     const c = c0 != null && per === "total" ? +(c0 / n).toPrecision(10) : c0;
-    if (t != null && (!Number.isFinite(t) || t > Date.now() + 864e5)) return toast("Choose the day you bought it, as on a calendar.", true);
+    if (!since.validity.valid || (t != null && !Number.isFinite(t))) { since.focus(); return toast("Choose today or an earlier date.", true); }
     save.disabled = true;
     try {
       const r = await A.putHolding({ symbol: sym, name, qty: n, cost: c, account: acct, ...(held?.buys ? {} : { since: t }) });

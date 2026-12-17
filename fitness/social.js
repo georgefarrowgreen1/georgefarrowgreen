@@ -145,7 +145,7 @@ const activityTime = (p) => {
   return postTime(p.made);
 };
 const duration = (s) =>
-  s
+  Number.isFinite(s)
     ? s >= 3600
       ? Math.floor(s / 3600) + "h " + Math.round((s % 3600) / 60) + "m"
       : Math.floor(s / 60) + "m " + Math.round(s % 60) + "s"
@@ -673,7 +673,7 @@ export function mountSocial(el, opts) {
     const posts = (opts.account?.acts || []).filter(a => !a.sample && a.start <= Date.now())
       .sort((a,b) => b.start - a.start).slice(0, 40).map(a => ({
         personal:true, activity:a.id, recorded:a.start, title:a.name, sport:a.sport, ...localMap(a),
-        distance:a.sum?.dist, seconds:a.sum?.moving || a.sum?.secs, ascent:a.sum?.ascent,
+        distance:a.sum?.dist, seconds:a.sum?.moving ?? a.sum?.secs, ascent:a.sum?.ascent,
       }));
     return { me:null, posts, offline:true };
   }

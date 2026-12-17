@@ -61,6 +61,15 @@ test("Fitness + requires consent, approval, a visible activity and the same owne
   assert.equal((await run(a)).posts.length, 0);
   assert.equal(sql.prepare("SELECT count(*) n FROM fs_messages").get().n, 0);
 });
+test("Activity previews and the private feed distinguish zero moving time from a missing value", async () => {
+  const {run,sql} = await setup();
+  const save = sql.prepare("UPDATE fx_acts SET sum=? WHERE user_id=? AND id=?");
+  for (const [moving,expected] of [[0,0],[undefined,1800],[42,42]]) {
+    save.run(JSON.stringify({secs:1800,moving}),a,post.activity);
+    assert.equal((await run(a,"source",{activity:post.activity})).activity.seconds,expected);
+    assert.equal((await run(a,"read",{home:true})).posts[0].seconds,expected);
+  }
+});
 test("Astra shows a short virtual path to the owner and shares it only by explicit consent", async () => {
   const {run,sql,A,B} = await setup();
   const set = sql.prepare("UPDATE fx_acts SET indoor=1,device=?,sum=? WHERE user_id=? AND id=?");

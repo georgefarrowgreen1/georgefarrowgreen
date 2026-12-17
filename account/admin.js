@@ -432,6 +432,37 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
           catch (err) { if (!err.quiet) say(said, err.message); }
         } }, "Reopen")), h("p.hint", { text: "It stays open until you post an update marked Resolved; the checks won’t close it." }), said] : null] };
   }
+  // Keep focus and unfinished notes in place while a keyboard user changes a choice.
+  function incidentChoices(label, choices, selected, pick) {
+    const group = h("div.adm-kinds", { role: "radiogroup", "aria-label": label });
+    const start = choices.findIndex(([key]) => key === selected);
+    const buttons = choices.map(([key, title], index) => h("button.adm-kind", {
+      type: "button", role: "radio", "aria-checked": String(index === start),
+      tabindex: index === Math.max(start, 0) ? "0" : "-1",
+      onclick() {
+        if (key === selected) return;
+        selected = key;
+        buttons.forEach((button, i) => {
+          button.setAttribute("aria-checked", String(i === index));
+          button.tabIndex = i === index ? 0 : -1;
+        });
+        pick(key);
+      },
+      onkeydown(event) {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const count = choices.length;
+        const next = { ArrowLeft: index - 1, ArrowUp: index - 1, ArrowRight: index + 1, ArrowDown: index + 1,
+          Home: 0, End: count - 1 }[event.key];
+        if (!Number.isInteger(next)) return;
+        event.preventDefault();
+        const choice = buttons[(next + count) % count];
+        choice.focus();
+        choice.click();
+      }
+    }, title));
+    group.append(...buttons);
+    return group;
+  }
   // Was it a real outage? The answer's effect shown before it's made: uptime now and with it, and the status page's line
   const REASONS = [["check", "Our own check was wrong", (x) => `${x.title.replace(/ not (answering|running|working)$/, "")} kept working throughout. A fault in our own check reported it as down.`],
     ["noone", "Nobody was affected", () => "Nobody was affected: it was over before anyone could notice."], ["planned", "Planned work", () => "This was planned work, done without notice."]];
@@ -446,7 +477,10 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
     return { title: "Not an outage?", body: [
       h("p.hint", { text: "Mark it when what the checks saw wasn’t something people went without: it comes out of uptime, and the status page says what happened." }),
       h("h4.app-k", { text: "Why" }),
-      h("div.adm-kinds", { role: "radiogroup" }, REASONS.map(([k, l, f]) => h("button.adm-kind", { type: "button", role: "radio", "aria-checked": String(DK.reason === k), onclick: () => { DK.reason = k; DK.line = f(x); redraw(); } }, l))),
+      incidentChoices("Why", REASONS, DK.reason, key => {
+        DK.reason = key;
+        line.value = DK.line = REASONS.find(([id]) => id === key)[2](x);
+      }),
       h("label.field", {}, h("span", { text: "What the status page will say" }), line),
       u ? [h("h4.app-k", { text: `${d.catalogue.find((c) => c.id === svc)?.name || svc}’s uptime, 90 days` }), h("div.dk-uptime", {}, h("div", {}, h("b", { text: pct(u[0], u[1]) }), h("small", { text: "now" })), icon("chev", 18, 2.4),
         h("div", {}, h("b.ok", { text: pct(u[0], Math.max(0, u[1] - (x.outage === false ? 0 : take))) }), h("small", { text: "with this" })))] : null,
@@ -470,12 +504,12 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
     const fixes = [...x.deploys.map((dp) => `${dp.what}${dp.version ? ` ${dp.version}` : ""} · ${clock(dp.at)}`), "Nothing: it passed by itself"];
     return { title: "Write-up", body: [
       h("h4.app-k", { text: "What caused it" }),
-      h("div.adm-kinds", { role: "radiogroup" }, (d.causes || []).map((c) => h("button.adm-kind", { type: "button", role: "radio", "aria-checked": String(DK.cause === c), onclick: () => { DK.cause = c; redraw(); } }, c))),
+      incidentChoices("What caused it", (d.causes || []).map(c => [c, c]), DK.cause, cause => { DK.cause = cause; }),
       h("h4.app-k", { text: "What fixed it" }),
-      h("div.adm-kinds", { role: "radiogroup" }, fixes.map((f) => h("button.adm-kind", { type: "button", role: "radio", "aria-checked": String(DK.fix === f), onclick: () => { DK.fix = f; redraw(); } }, f))),
+      incidentChoices("What fixed it", fixes.map(f => [f, f]), DK.fix, fix => { DK.fix = fix; }),
       h("label.field", {}, h("span", { text: "What stops it happening again" }), area("prevent", "A test, a check, a change", "3")),
       h("h4.app-k", { text: "On the status page" }),
-      h("div.dk-seg.wide", { role: "group" }, [[true, "Show a summary"], [false, "Keep it private"]].map(([on, l]) => h("button", { type: "button", "aria-pressed": String(DK.sumOn === on), onclick: () => { DK.sumOn = on; redraw(); } }, l))),
+      h("div.dk-seg.wide", { role: "group", "aria-label": "On the status page" }, [[true, "Show a summary"], [false, "Keep it private"]].map(([on, l]) => h("button", { type: "button", "aria-pressed": String(DK.sumOn === on), onclick: () => { DK.sumOn = on; redraw(); } }, l))),
       DK.sumOn ? h("label.field", {}, area("summary", "A sentence or two for anyone to read")) : null,
       h("div.form", {}, h("button.btn", { type: "button", onclick: async (e) => {
         say(said, "");

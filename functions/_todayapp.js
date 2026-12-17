@@ -246,12 +246,14 @@ export const TODAY_ROUTES = {
     const token = await issueSession(env, u.id, request, authAt, row.session);
     return withSession(json(await todayView(env, { ...u, authAt }, request)), request, env, hex(await sha256(token)), true);
   },
-  // { endpoint? }: this device's, taken out of every app's table, as the sign-in's own devices are. Never the account's
+  // { owner?, endpoint? }: this device's, taken out of every app's table, as the sign-in's own devices are. Never the account's
   // word on its notifications (functions/_today.js pushPrefs): signed in again, the device has them again
   "POST today/signout": async ({ request, env }) => {
     changeFromToday(request, env);
     const u = await cookieUser(request, env, false, { deleting: true }), b = await body(request, 4096).catch(() => ({}));
     if (u) {
+      // An older tab must not revoke the session now held by another account.
+      if (b?.owner !== undefined && b.owner !== u.id) throw new HttpError(409, "Your account changed. Refresh before signing out.");
       const D = await db(env);
       if (typeof b?.endpoint === "string" && b.endpoint) await dropEverywhere(env, b.endpoint, { userId: u.id }).catch(() => {});
       await D.prepare("DELETE FROM pg_sessions WHERE hash = ?").bind(u.sessionHash).run();

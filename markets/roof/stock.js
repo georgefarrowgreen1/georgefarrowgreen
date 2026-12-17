@@ -136,10 +136,10 @@ function buyView(sym) {
   };
   price.addEventListener("input", tell);
   save.onclick = async () => {
-    const num = (s) => (s.trim() === "" ? null : Number(s.replace(/[,£$€\s]/g, "")));
-    const n = num(qty.value), p = priceIn(price.value, q), at = day.value ? Date.parse(day.value + "T12:00:00Z") : Date.now();
-    if (!n || !Number.isFinite(n) || n <= 0) return toast("How many should be a number.", true);
-    if (p != null && (!Number.isFinite(p) || p < 0)) return toast("The price should be a number.", true);
+    const n = priceIn(qty.value), p = priceIn(price.value, q), at = day.value ? Date.parse(day.value + "T12:00:00Z") : Date.now();
+    if (!n || !Number.isFinite(n) || n <= 0) { qty.focus(); return toast("Enter a positive quantity, for example 1.25.", true); }
+    if (p != null && (!Number.isFinite(p) || p < 0)) { price.focus(); return toast("Enter the price in the quoted currency, for example 1.25.", true); }
+    if (!day.validity.valid || !Number.isFinite(at)) { day.focus(); return toast("Choose today or an earlier date.", true); }
     const pp = penceMeant(p, q, price.value);
     if (pp && !sure) { sure = true; return toast(`Did you mean ${pp}? Save again to keep ${money(p, q.cur)} a share.`, true); }
     save.disabled = true;

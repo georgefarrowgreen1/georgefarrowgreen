@@ -12,6 +12,14 @@ for(const width of [320,1440])test(`Fitness filters retain keyboard focus and th
   for(const [section,label,choice]of [['Activities','Sport','Rides'],['Progress','Range','Year']]){
    await page.locator('.fx-personal').getByRole('button',{name:section,exact:true}).click();const seg=page.getByRole('group',{name:label,exact:true}),button=seg.getByRole('button',{name:choice,exact:true});await button.waitFor();
    await page.evaluate(label=>{const seg=document.querySelector(`.fx-sec:not([hidden]) > .seg[aria-label="${label}"]`);window.__filter=seg;window.__from=Number(seg.style.getPropertyValue('--at'));window.__chosen=[...seg.querySelectorAll('button')].find(b=>b.textContent===(label==='Sport'?'Rides':'Year'));},label);
+   // Capture the transition when it starts, even if a loaded CI host takes longer
+   // than its duration to return from the keyboard command.
+   await seg.evaluate(el=>el.addEventListener('transitionrun',event=>{
+     if(event.propertyName==='translate'){
+       const animation=el.getAnimations({subtree:true}).find(a=>a.transitionProperty==='translate');
+       animation?.pause();
+     }
+   },{once:true}));
    assert.ok(await button.evaluate(e=>e.getBoundingClientRect().height>=44));await button.focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>__chosen.getAttribute('aria-pressed')==='true');
    const moving=await page.evaluate(()=>{const motion=__filter.getAnimations({subtree:true}).find(a=>a.transitionProperty==='translate');if(!motion)return null;motion.pause();motion.currentTime=motion.effect.getTiming().duration/2;window.__filterMotion=motion;return {position:parseFloat(getComputedStyle(__filter,'::before').translate),at:Number(__filter.style.getPropertyValue('--at')),from:__from,same:__filter===document.querySelector('.fx-sec:not([hidden]) > .seg'),focus:document.activeElement===__chosen};});
    assert.ok(moving,'the retained highlight has a real running CSS transition');assert.equal(moving.same,true);assert.equal(moving.focus,true);assert.ok(moving.position>moving.from*100&&moving.position<moving.at*100,'highlight is between its old and new positions');
@@ -69,4 +77,100 @@ test('the journal compares four local weeks, excludes tomorrow, and keeps units 
   } finally {
     await context.close();
   }
+});
+
+async function fitnessJournal({hub=false,width=390}={}) {
+  const ctx = await browser.newContext({viewport:{width,height:920},reducedMotion:'reduce',serviceWorkers:'block'});
+  const base = hub ? KIT : 'https://fitness.localhost';
+  const me = meAnswer();
+  me.name = 'Fixture Rider';
+  me.offers = [];
+  me.data.prefs = {...me.data.prefs, onboarded:true, ask:false, maps:'tap'};
+  me.acts = me.acts.map((a,i) => ({...a, name:'Ride '+(i+1), sum:{...a.sum, moving:0, secs:3600}}));
+  if (hub) await serveKit(ctx,{main:ROOT+'/',ifl:IFL+'/'});
+  else {
+    await ctx.addInitScript(() => {
+      localStorage.setItem('fitness:welcomed','true');
+      localStorage.setItem('fitness:asked',String(new Date().setHours(0,0,0,0)));
+    });
+    await ctx.route('**/*', r => {
+      const {origin,pathname} = new URL(r.request().url());
+      const path = resolve(ROOT,'fitness',pathname === '/' ? 'index.html' : pathname.slice(1));
+      if (pathname === '/version') return r.fulfill({json:{build:null}});
+      return origin===base && existsSync(path) ? r.fulfill({path}) : r.fulfill({status:404});
+    });
+    await ctx.route(base+'/api/session', r => r.fulfill({json:{signedIn:true,user:{id:me.id,name:me.name}}}));
+  }
+  const state = await routeFitness(ctx,base,{me});
+  let status = 200;
+  const replies = [];
+  await ctx.route(base+'/api/fitness/social',r => {
+    if (r.request().postDataJSON()?.op !== 'athlete') return r.fallback();
+    replies.push(status);
+    return r.fulfill({status,json:status===200 ? {member:false} : {}});
+  });
+  const p = await ctx.newPage(), errors = [];
+  p.on('pageerror',e => errors.push(e.message));
+  p.setDefaultTimeout(12500);
+  try {
+    if (hub) {
+      await p.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');
+      await p.waitForFunction(()=>window.kit?.ready);
+      await p.evaluate(()=>kit.F.nav.go('/fitness/#activities'));
+    } else await p.goto(base+'/#activities');
+    await p.locator('.fa-follow button').waitFor();
+    return {p,ctx,state,replies,errors,expire(code){status=code;}};
+  } catch (error) {await ctx.close();throw error;}
+}
+
+for (const hub of [true,false]) test('Fitness clears the previous rider on a rejected profile check in '+(hub?'InFlite':'standalone'),async()=>{
+  const {p,ctx,state,replies,errors,expire}=await fitnessJournal({hub});
+  try {
+    assert.match(await p.locator('.fa-identity').textContent(),/Fixture Rider/);
+    const code = hub ? 409 : 401;
+    expire(code);
+    await p.locator('.fx-personal').getByRole('button',{name:'Progress',exact:true}).click();
+    await p.waitForFunction(()=>!document.querySelector('.fa-athlete'));
+    assert.equal(replies.at(-1),code);
+    if (hub) {
+      await p.waitForFunction(()=>kit.state.checks>0);
+      await p.getByText(/Reload InFlite/).waitFor();
+      assert.equal(await p.evaluate(()=>kit.state.lost),0,'a changed owner must not sign out a new session');
+    } else await p.locator('.welcome').waitFor();
+    assert.doesNotMatch(await p.locator('body').textContent(),/Fixture Rider|Ride 1\b/);
+    assert.equal(state.puts.length,0);
+    assert.deepEqual(errors,[]);
+  } finally {await ctx.close();}
+});
+
+test('Standalone Fitness keeps keyboard navigation and compact activity results usable',async()=>{
+  const {p,ctx,errors}=await fitnessJournal();
+  try {
+    // A response to a retired panel must not sign out the active rider, even
+    // when a transport delivers the response after an abort.
+    await p.evaluate(()=>{
+      const fetch = window.fetch;
+      window.fetch = (url,init)=>{
+        if(url!=='/api/fitness/social'||JSON.parse(init.body).op!=='athlete') return fetch(url,init);
+        window.fetch = fetch;
+        return new Promise(resolve=>{window.finishOldCheck=()=>resolve(new Response(null,{status:409}));});
+      };
+    });
+    await p.locator('.fx-personal').getByRole('button',{name:'Progress',exact:true}).click();
+    await p.waitForFunction(()=>!!window.finishOldCheck);
+    const tab=p.locator('.tabbar button.tab:not(.side-only)').nth(2);
+    await tab.focus();await p.keyboard.press('Enter');
+    await p.evaluate(()=>window.finishOldCheck());
+    assert.equal(await tab.evaluate(el=>el===document.activeElement),true);
+    await p.keyboard.press('Control+k');
+    const search=p.getByRole('searchbox',{name:'Search your activities'});
+    await p.waitForFunction(()=>document.activeElement?.matches('.fa-find input'));
+    await search.pressSequentially('Ride');
+    assert.equal(await p.locator('.fa-results .fa-row').count(),20);
+    const more=p.getByRole('button',{name:'Show more',exact:true});
+    await more.focus();await p.keyboard.press('Enter');
+    assert.equal(await p.locator('.fa-results .fa-row').nth(20).evaluate(el=>el===document.activeElement),true);
+    assert.match(await p.locator('.fa-results .fa-row').first().textContent(),/0 min/);
+    assert.deepEqual(errors,[]);
+  } finally {await ctx.close();}
 });

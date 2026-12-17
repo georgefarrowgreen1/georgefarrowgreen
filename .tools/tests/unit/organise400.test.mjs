@@ -35,6 +35,20 @@ const note=(title='A private note')=>({title,text:'Remember this\nSecond line',c
 const person=()=>({title:'Test Person',email:'person@example.test',phone:'+44 7700 900000',organisation:'Test',details:'Private details',links:[]});
 const event=()=>({title:'An event',description:'A real event',start:Date.parse('2026-11-16T09:00Z'),end:Date.parse('2026-11-16T10:00Z'),allDay:false,timezone:'Europe/London',links:[]});
 const save=(o,kind,value,extra={})=>api(o,'PUT','record',{kind,id:op(),version:0,operationId:op(),value,deleted:false,...extra});
+test('People searches phone numbers in account records while reference lookups stay title-only',async()=>{
+ const a=await owner(),b=await owner();
+ const saved=await save(a,'people',person());
+ assert.equal(saved.status,200);
+ assert.equal((await save(a,'people',{...person(),phone:'+1 555 555-0100'})).status,200);
+ const request={kind:'people',q:'7700 900',limit:1};
+ const result=await api(a,'POST','list',request);
+ assert.equal(result.status,200);
+ assert.deepEqual(result.value.records.map(record=>record.id),[saved.value.record.id]);
+ assert.match(result.value.records[0].matchPreview,/7700 900/);
+ assert.equal(result.value.cursor,null);
+ assert.deepEqual((await api(b,'POST','list',request)).value.records,[]);
+ assert.deepEqual((await api(a,'POST','list',{...request,projection:'reference'})).value.records,[]);
+});
 test('People can resolve a Chat friend link across pages within the same account',async()=>{
  const a=await owner(),b=await owner(),friend={app:'chats',id:'chat-friend_1'};
  const saved=await save(a,'people',{...person(),links:[friend]});

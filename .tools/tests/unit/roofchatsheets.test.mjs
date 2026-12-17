@@ -423,3 +423,39 @@ test('safety numbers: digits in fives, a QR code of the digits only, trust and v
   assert.deepEqual(Sc.matchCode('inflight-safety:1:999', want), { bad: true });
   assert.equal(Sc.matchCode('https://example.com', want), null);
 });
+
+test('draft recovery distinguishes copies, confirms the reviewed revision and stops if dismissed', { skip }, async () => {
+  await setup();
+  const { openRecovery } = await import(new URL('draft-recovery350.js', CHATS_ROOF).href);
+  const { argsOk } = await import(new URL('core.js', CHATS_ROOF).href);
+  const copies = ['a', 'b'].map((letter, i) => ({ device: letter.repeat(32), revision: i+2, updatedAt: 1000, preview: BAD }));
+  for (const dismiss of [false, true]) {
+    const { ctx, calls, sheets } = await ctxOf({ answers: {
+      draftCopies: copies, draft: { ok: true }, restoreDraftCopy: { text: 'Reviewed copy' },
+    } });
+    ctx.fw.signal = new AbortController().signal;
+    let draft = 'Local', frozen = false;
+    await openRecovery(ctx, IDS.pat, {
+      current: () => true, read: () => draft, apply: text => { draft = text; }, freeze: on => { frozen = on; },
+    });
+    clean('draft recovery');
+    const choices = sheets.top().body.querySelectorAll('button');
+    assert.equal(choices.length, 2);
+    assert.match(choices[1].getAttribute('aria-label'), /Use this draft, copy 2/);
+    choices[1].click();
+    sheets.top().el.querySelector('[data-act=draft-confirm]').click();
+    if (dismiss) sheets.top().now();
+    await settle();
+    assert.equal(frozen, false);
+    const call = calls.find(([method]) => method === 'restoreDraftCopy');
+    if (dismiss) {
+      assert.equal(call, undefined);
+      assert.equal(draft, 'Local');
+    } else {
+      assert.deepEqual(call.slice(1), [copies[1].device, IDS.pat, 'Local', 3, 1000]);
+      assert.ok(argsOk(call[0], call.slice(1)));
+      assert.equal(draft, 'Reviewed copy');
+    }
+    sheets.closeAll();
+  }
+});

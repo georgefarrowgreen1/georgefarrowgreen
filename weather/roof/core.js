@@ -54,7 +54,7 @@ import { requestLocation } from "../location.js";
 //                                false leaves them on this device and clears S.ask (not asked again this page)
 // Added by WX (for weather.js, places.js and the views): shown(on), busy(), glanceAll(), look(p), headerLine(),
 //   SYNC_ERROR, FORECAST_BUSY, FORECAST_FAILED, pinHue(temp), skyOf(code, isDay); setError(v), syncError(on) (sync.js).
-import { load, due, nameOf, store, savedPlaces, fallbackPlace, keepSafe, peek as peekKept, cell } from "../data.js";
+import { load, due, nameOf, store, savedPlaces, approximatePlace, keepSafe, peek as peekKept, cell } from "../data.js";
 import { makeFormat, nowWall, keyOf, HOUR, DAY } from "../format.js";
 import * as I from "../insights.js";
 import { codeInfo, label } from "../codes.js";
@@ -78,7 +78,7 @@ export function on(evt, fn) { const s = subs.get(evt); if (!s) throw new Error(`
 export function emit(evt, detail) { for (const fn of [...(subs.get(evt) || [])]) { try { fn(detail); } catch (e) { console.error(e); } } }
 
 // (what isn't for the views: the forecast as it came, the radar's say, timers, the page's fw)
-const P = { fw: null, base: null, rain: null, rains: new Map(), seq: 0, tries: 0, again: 0, paintT: 0, painted: 0, tick: 0, shown: false, booted: false,
+const P = { fw: null, base: null, rain: null, rains: new Map(), forecastRequest: null, seq: 0, tries: 0, again: 0, paintT: 0, painted: 0, tick: 0, shown: false, booted: false,
   look: null, fcErr: null, syncErr: false, offs: [], checkedAt: 0, pulledAt: 0, glancedAt: 0, glances: new Map(), rainLib: null, locating: false, declined: null, toldFull: false, heroKept: "", heroAt: 0 };
 export const fwOf = () => P.fw;
 
@@ -226,6 +226,8 @@ const runOut = (wx) => I.hoursFrom(wx, nowWall(wx.place.offset), 6).length < 6;
 export async function go(force = false) {
   const p = place(); if (!p) return;
   const my = ++P.seq;
+  P.forecastRequest?.abort();
+  P.forecastRequest = new AbortController();
   setLoading(true);
   setError(null);
   // (a new place far off: the old forecast let go of, its page drawn afresh; a step within ~25 km, as My Location moves
@@ -241,7 +243,7 @@ export async function go(force = false) {
       P.base = wx; S.stale = !!how.stale;
       if (!how.stale && !how.partial) snapshotNow(wx);
       paint();
-    }, { force });
+    }, { force, signal: P.forecastRequest.signal });
     radarRain(p, my);
     await loading;
   } catch (e) {
@@ -314,13 +316,13 @@ async function boot() {
     const found = await locate(true);
     if (P.fw !== owner) return;
     if (!P.shown || !P.fw?.visible?.()) { P.booted = false; return; }
-    if (!found) await firstPlace();
+    if (!found && !S.places.length) await firstPlace(owner);
     if (P.fw !== owner) return;
   } else if (!P.look) locate(true);
   if (!S.wx && !S.loading) go();
   // Find the name if it could not be found when saved.
   const unnamed = S.places.find((x) => x.gps && x.name === "My Location");
-  if (unnamed) nameOf(unnamed.lat, unnamed.lon, { live: false }).then((n) => { if (n && unnamed.name === "My Location") { Object.assign(unnamed, n); savePlaces(); placeChanged(); } }).catch(() => {});
+  if (unnamed) nameOf(unnamed.lat, unnamed.lon, { live: false }).then((n) => { if (n && P.fw === owner && S.places.includes(unnamed) && unnamed.name === "My Location") { Object.assign(unnamed, n); savePlaces(); placeChanged(); } }).catch(() => {});
   P.pulledAt = Date.now();
   sync.pull().catch(() => {});
   tickOn();
@@ -329,13 +331,14 @@ function refreshLocation() {
   if (P.shown && P.fw?.visible?.() && S.places.some((p) => p.gps || p.approx || p.standin)) locate(true);
 }
 // If location is unavailable: roughly where you are from the connection, then London as a stand-in.
-async function firstPlace() {
+async function firstPlace(owner) {
+  let guess;
   try {
     const r = await fetch("/api/weather/where", { signal: AbortSignal.timeout(4000) });
-    const j = r.ok ? await r.json() : null;
-    if (j && Number.isFinite(j.lat) && !S.places.length) addPlace({ name: j.name, region: j.region || "", lat: j.lat, lon: j.lon, approx: true });
+    if (r.ok) guess = await r.json();
   } catch (_) {}
-  if (!S.places.length) addPlace(fallbackPlace());
+  if (P.fw !== owner || S.places.length) return;
+  addPlace(approximatePlace(guess));
   placeChanged();
 }
 
@@ -480,9 +483,11 @@ export async function locate(quiet = false) {
   if (P.locating) return null;
   const owner = P.fw;
   P.locating = true;
+  // A fix can take several seconds. Removing My Location while it is pending wins.
+  const prior = S.places.find((x) => x.gps);
   try {
     const pos = await requestLocation(quiet);
-    if (!pos || P.fw !== owner || !P.shown || !P.fw?.visible?.()) return null;
+    if (!pos || P.fw !== owner || !P.shown || !P.fw?.visible?.() || (prior && !S.places.includes(prior))) return null;
     // (to three decimal places, about 100 m: all a forecast needs, and nothing nearer sent anywhere, or kept)
     const lat = r3(pos.coords.latitude), lon = r3(pos.coords.longitude), before = S.places.find((x) => x.gps);
     const was = S.places.find((x) => x.gps && x.name !== "My Location" && Math.abs(x.lat - lat) < 0.009 && Math.abs(x.lon - lon) < 0.009 / Math.max(0.2, Math.cos(lat * Math.PI / 180)));
@@ -501,15 +506,15 @@ export async function locate(quiet = false) {
     if (was) named(was.name);
     else nameOf(lat, lon).then((nm) => {
       const p = S.places.find((x) => x.gps);
-      if (!p || p.lat !== lat || p.lon !== lon) return;
+      if (P.fw !== owner || p !== here || p.lat !== lat || p.lon !== lon) return;
       if (nm) { Object.assign(p, nm); savePlaces(); placeChanged(); }
       named(p.name);
     }).catch(() => {});
     return here;
   } catch (e) {
-    if (!quiet) P.fw?.toast?.(e?.code === 1 ? "Location is turned off for this site. You can search for a place instead." : "Couldn’t find your location just now.");
+    if (!quiet && P.fw === owner) P.fw?.toast?.(e?.code === 1 ? "Location is turned off for this site. You can search for a place instead." : "Couldn’t find your location just now.");
     return null;
-  } finally { P.locating = false; }
+  } finally { if (P.fw === owner) P.locating = false; }
 }
 
 /* ---------- a link's place (app.js start, 913-931) ---------- */
@@ -587,5 +592,7 @@ export function stop() {
   for (const off of P.offs.splice(0)) { try { off(); } catch (_) {} }
   sync.stop();
   P.seq++;
+  P.forecastRequest?.abort();
+  P.forecastRequest = null;
   Object.assign(P, { fw: null, base: null, shown: false, booted: false, look: null, fcErr: null, syncErr: false, painted: 0, tries: 0, again: 0, paintT: 0, locating: false });
 }
