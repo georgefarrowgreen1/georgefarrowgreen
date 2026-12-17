@@ -1202,9 +1202,13 @@ export async function prepareReset(D, u, by, ttl, guard) {
   const statement = D.prepare(`INSERT INTO pg_resets (hash, user_id, created_by, created_at, expires_at, email, email_change_id)
     SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${guard.sql} RETURNING hash`)
     .bind(hash, u.id, by, t, t + ttl, byLink ? null : u.email, byLink ? null : u.email_change_id ?? null, ...guard.params);
-  return { token, statement };
+  return { token, statement, expiresAt: t + ttl };
 }
 export async function createReset(env, u, by, ttl) {
+  return (await createResetLink(env, u, by, ttl))?.token ?? null;
+}
+// Emails show the expiry saved with the token, even when the delivery job runs late.
+export async function createResetLink(env, u, by, ttl) {
   const D = await db(env), byLink = by === "admin-link";
   const matchAddress = byLink ? "" : " AND email = ? AND email_change_id IS ?";
   const verified = by === "user" ? " AND email_ok > 0" : "";
@@ -1212,12 +1216,12 @@ export async function createReset(env, u, by, ttl) {
     sql: `EXISTS (SELECT 1 FROM pg_users WHERE id = ?${matchAddress}${verified})`,
     params: byLink ? [u.id] : [u.id, u.email, u.email_change_id ?? null],
   };
-  const { token, statement } = await prepareReset(D, u, by, ttl, guard);
+  const { token, statement, expiresAt } = await prepareReset(D, u, by, ttl, guard);
   const [, saved] = await D.batch([
     D.prepare(`DELETE FROM pg_resets WHERE user_id = ? AND used_at IS NULL AND ${guard.sql}`).bind(u.id, ...guard.params),
     statement,
   ]);
-  return (saved?.results || saved)?.length ? token : null;
+  return (saved?.results || saved)?.length ? { token, expiresAt } : null;
 }
 export async function findReset(env, token) {
   if (!/^[A-Za-z0-9_-]{40,50}$/.test(String(token || ""))) throw new HttpError(400, "This reset link isn’t valid. Ask for a new one.");

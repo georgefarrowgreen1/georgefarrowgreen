@@ -10,7 +10,7 @@
 //   with it: functions/_pigeon.js keyProofOk); otherwise the device makes a new key pair.
 
 import { HttpError, db, limit, clientIp, hex, sha256, fromB64url, HANDLE_RE, EMAIL_RE, handleTaken, cleanPub, SWIFT_MAX,
-  createReset, findReset, resetKx, keyProofOk, maskEmail, adminLog, RESET_TTL_EMAIL, RESET_RECIPIENT, prepareSession, randomToken, pace } from "./_pigeon.js";
+  createResetLink, findReset, resetKx, keyProofOk, maskEmail, adminLog, RESET_TTL_EMAIL, RESET_RECIPIENT, prepareSession, randomToken, pace } from "./_pigeon.js";
 import { emailReady } from "./_email.js";
 import { cleanName } from "./_profile.js";
 import { proofHash, lockVault, openVault } from "./_atrest.js";
@@ -103,7 +103,7 @@ export async function makeAccount(env, request, b) {
 
 // ---- a forgotten password ----
 // A link to a verified account email: said the same either way, and in the same time (the link's made and
-// sent after the answer: later(promise) carries on with it). send(u, token) sends it.
+// sent after the answer: later(promise) carries on with it). send(u, link) sends it.
 export async function requestReset(env, request, email, later, send) {
   await limit(env, "resetreq:" + clientIp(request), 5, 60 * 60e3);
   email = String(email || "").trim().toLowerCase();
@@ -116,8 +116,8 @@ export async function requestReset(env, request, email, later, send) {
   const allowed = await limit(env, "resetmail:" + eh + ":" + clientIp(request), 3, 60 * 60e3)
     .then(() => limit(env, "resetmail:" + eh, 3, 60 * 60e3)).then(() => limit(env, "resetmail-day:" + eh, 10, 24 * 60 * 60e3)).then(() => !!u, () => false);
   if (allowed) later((async () => {
-    const token = await createReset(env, u, "user", RESET_TTL_EMAIL);
-    if (token) await send(u, token);
+    const link = await createResetLink(env, u, "user", RESET_TTL_EMAIL);
+    if (link) await send(u, link);
   })().catch((e) => console.error("reset mail", e.message)));
   return { message: "If there’s an account for that email, a reset link is on its way. It works for one hour." };
 }

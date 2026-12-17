@@ -38,6 +38,7 @@ import { pushEndpointOk, pushToSub as pushOne, vapid, unsubToken, prefsOf, isQui
 import { HttpError, fromB64url, logError, MIN } from "./_pigeon.js";
 import { emailBody, emailReady, sendEmail, SITE, accountLink } from "./_email.js";
 import { WEATHER_HOST } from "./_wxapp.js";
+import { codeInfo } from "../weather/codes.js";
 import { shapeForecast, forecastQuery, rainQuery } from "../weather/data.js";
 import { makeFormat, nowWall, keyOf, parseWall, dayStart } from "../weather/format.js";
 import { solarQuery, shapeSolar, zonesSpell, FACES, PITCHES, MAX_ZONES } from "../weather/solar.js";
@@ -753,7 +754,13 @@ async function notify(env, D, s, j, t, out, rain = null, origin = SITE, until = 
     if (await claim(D, s, "last_brief", key, until)) {
       // (an email's: the morning, afternoon and evening drawn with Weather's own pictures, mail/wx-*.png)
       const m = isMail(s) && briefMail(wx, now, f);
-      if (m) m.strip = m.strip.map(([part, icon, temp, chance]) => [part, `wx-${icon}`, temp, chance]);
+      if (m) {
+        m.strip = m.strip.map(([part, icon, temp, chance]) => [part, `wx-${icon}`, temp, chance]);
+        const current = wx.current, sky = Number.isFinite(current?.code) && codeInfo(current.code);
+        m.forecast = { place: wx.place.name, date: `${f.dayShort(now)} ${f.date(now)}`,
+          temperature: Number.isFinite(current?.temp) ? f.temp(current.temp) : null, condition: sky && sky.label,
+          clear: !!(sky && current.isDay && !m.notice && (sky.kind === "clear" || sky.kind === "partly")) };
+      }
       const sp = sun && zonesSpell(sun.zs, now, Infinity);
       const sunny = sp && `${f.time(Math.max(sp.start, now))}–${f.said(sp.end)}${sp.zones.length > 1 ? ` (${sp.zones.map((x, k) => (k ? `${x.zone.name} from ${f.time(x.sp.start)}` : `${x.zone.name} first`)).join(", ")})` : ""}`;
       if (m && sunny) m.rows.splice(m.rows.findIndex((x) => x[0] === "Sun") + 1 || m.rows.length, 0, ["Solar", `Sunny about ${sunny}`, "sunrise"]);

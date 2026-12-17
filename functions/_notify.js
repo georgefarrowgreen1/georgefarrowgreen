@@ -997,12 +997,13 @@ export async function tick(env, origin) {
       const subject = msgs === 0 ? letters : msgs >= u.n ? messages : `${u.n} new messages and letters`;
       try {
         await notifyEmail(env, origin, u, subject, {
-          icon: "landed", title: msgs === 0 ? (u.n > 1 ? `${u.n} pigeons have landed` : p.names ? `A pigeon from ${who[0]} has landed` : "A pigeon has landed") : subject,
+          icon: msgs === 0 && u.n === 1 ? "landed" : "bird",
+          title: msgs === 0 && u.n === 1 ? (p.names ? `From ${who[0]}` : "Your letter has arrived") : subject,
           preheader: p.names ? `From ${list}. Open Chat to read ${u.n > 1 ? "them" : "it"}.` : `Open Chat to read ${u.n > 1 ? "them" : "it"}.`,
-          ...(p.names ? { pill: ["person", `From ${list}`] } : {}),
-          lines: [u.n > 1 ? `They’re waiting for you in Chat.` : "It’s waiting for you in Chat."],
+          ...(p.names && u.n > 1 ? { pill: ["person", `From ${list}`] } : {}),
+          lines: [u.n > 1 ? "They’re waiting for you in Chat." : msgs ? "Your message is waiting in Chat." : "Open Chat to read your private letter."],
           // one sender: straight into their chat; several: the Messages list
-          button: { label: u.n > 1 ? "Read them" : "Read it", url: appLink(origin, String(u.senders || "").includes(",") || !u.senders ? "" : `#open=${u.senders}`) },
+          button: { label: "Read in Chat", url: appLink(origin, String(u.senders || "").includes(",") || !u.senders ? "" : `#open=${u.senders}`) },
         }, msgs > 0 && em.messages ? "messages" : "landed");
         emails++;
       } catch (e) {

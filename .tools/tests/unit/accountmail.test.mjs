@@ -245,6 +245,11 @@ test('password resets require a verified mailbox and legacy emailed links are in
   assert.equal((await onPage('reset/request', { email: u.email }, { ip })).status, 200);
   assert.deepEqual(sent.map(mail => mail.to), [u.email]);
   const valid = tokenIn(sent[0].html, 'reset');
+  const { reset } = await findReset(env, valid);
+  const expiry = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).format(reset.expires_at);
+  assert.ok(sent[0].html.includes(`>Expires</span><br><strong>${expiry}</strong>`));
+  assert.ok(sent[0].text.includes(`Expires: ${expiry}`));
+  assert.match(sent[0].html, /Works once, for 1 hour/);
   const password = await newPassword(valid);
   const results = await Promise.all([onPage('reset/complete', password, { ip }), onPage('reset/complete', password, { ip })]);
   assert.deepEqual(results.map(result => result.status).sort(), [200, 410]);
@@ -298,8 +303,11 @@ test('an unused account: reminders 30 days, 7 days and a day before, then a last
 test('the owner’s incident emails: from InFlite Status, with the Incident Desk’s own page for it', () => {
   const t = Date.UTC(2026, 10, 5, 21, 5), down = incidentMail(env, { open: true, id: 'i42', title: 'Market alerts not running', svcs: ['mkttick'], text: 'Market alerts isn’t running: two checks in a row failed.', started: t });
   assert.equal(down.subject, 'Down: Market alerts not running');
+  assert.doesNotMatch(down.html, /class="ml-incident"|Service restored/);
   assert.match(down.html, /#admin=incident:i42/); assert.match(down.html, /Open in Incident Desk/); assert.match(down.html, /Since 21:05/);
   const up = incidentMail(env, { open: false, id: 'i42', title: 'Market alerts not running', svcs: ['mkttick'], text: 'Market alerts is working again.', started: t, ended: t + 25 * 60e3, said: 2 });
+  assert.match(up.html, /class="ml-incident"[\s\S]*5 Nov, 21:05 GMT[\s\S]*5 Nov, 21:30 GMT/);
+  assert.match(up.text, /From 5 Nov, 21:05 GMT to 5 Nov, 21:30 GMT/);
   assert.equal(up.subject, 'Resolved: Market alerts (down 25 minutes)'); assert.match(up.html, /Write it up/);
   assert.equal(emailFrom({ CF_EMAIL_TOKEN: 't', CF_ACCOUNT_ID: 'a' }, 'status'), 'InFlite Status <status@inflite.ai>');
 });

@@ -230,6 +230,8 @@ test("an account whose morning comes from InFlite Today: its phones' briefing is
   assert.deepEqual(asked.push, ["https://fcm.googleapis.com/fcm/send/wx-plain"], "the other account's phone has its briefing pushed; this one's doesn't");
   assert.equal(asked.mail.length, 1, "this account's briefing email still comes");
   assert.deepEqual(asked.mail[0]?.to, "today@example.com");
+  assert.match(asked.mail[0].html, /Mon 2 Nov<\/td>[\s\S]*?background="https:\/\/inflite\.ai\/account\/mail\/coast(?:-overcast)?\.png"[\s\S]*?>London<\/strong>[\s\S]*?class="ml-temp"/);
+  assert.equal(asked.mail[0].headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
   assert.deepEqual(briefed(), { "mail:today": "2026-11-02", "wx-plain": "2026-11-02", "wx-today": null });
   // Today's morning turned off: its phones' briefing comes again (that day's still in time)
   run("UPDATE td_prefs SET m_on = 0 WHERE user_id = 'today'");
