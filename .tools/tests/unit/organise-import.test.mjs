@@ -5,7 +5,9 @@ import {IFL,roofSkip} from './fixtures/roof.mjs';
 
 let parseContacts;
 if(IFL){
- const source=readFileSync(new URL('today/public/organise/import.js',IFL),'utf8').replace("from '/roof/system-client.js'",'from '+JSON.stringify(new URL('today/public/roof/system-client.js',IFL).href));
+ const source=readFileSync(new URL('today/public/organise/import.js',IFL), 'utf8')
+   .replace("from '/roof/system-client.js'",'from '+JSON.stringify(new URL('today/public/roof/system-client.js',IFL).href))
+   .replace("from './model.js'",'from '+JSON.stringify(new URL('today/public/organise/model.js',IFL).href));
  ({parseContacts}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64')));
 }
 const card=(lines='FN:Example Person',version='4.0')=>`BEGIN:VCARD\r\nVERSION:${version}\r\n${lines}\r\nEND:VCARD`;

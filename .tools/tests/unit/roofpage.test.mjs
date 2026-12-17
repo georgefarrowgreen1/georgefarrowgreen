@@ -176,7 +176,7 @@ test('stages 2–4, app.js sign-out (C10): await module flush and warn about wor
   const flush = so.indexOf('F?.flush?.()'), logout = so.indexOf('/api/logout'), dev = so.indexOf('currentSub()');
   assert.ok(flush > 0 && flush < dev && flush < logout, 'flushed before the device is let go of and before /api/logout');
   // (the device let go of by the logout itself, its subscription kept: signed in again, it has them again, syncPush)
-  assert.match(so, /call\("\/api\/logout",\s*\{\s*method:\s*"POST",\s*body:\s*endpoint \? \{\s*endpoint\s*\} : \{\}\s*\}\)/);
+  assert.match(so, /call\("\/api\/logout",\s*\{\s*method:\s*"POST",\s*body:\s*endpoint \? \{\s*owner,\s*endpoint\s*\} : \{owner\}\s*\}\)/);
   assert.doesNotMatch(so, /unsubscribe\(/);
   if (so.includes('signOutAccount(')) {
     const confirmation = so.indexOf('if (!confirmed) {');

@@ -361,6 +361,11 @@ test("the push routes, try, and signing out: a sign-in's devices go with it", as
   assert.ok(one("SELECT 1 AS y FROM pg_handoff WHERE user_id = 'cy' AND session = 'sCy'"));
   r = await call("POST", "signout", { cookie: cyC, body: {}, site: "cross-site" });
   assert.equal(r.s, 403);
+  r = await call("POST", "signout", { cookie: cyC, body: { owner: "previous-owner", endpoint: sub.endpoint } });
+  assert.equal(r.s, 409);
+  assert.doesNotMatch(r.set || "", /Max-Age=0/);
+  assert.equal(one("SELECT COUNT(*) AS n FROM pg_sessions WHERE hash = 'sCy'").n, 1);
+  assert.equal(one("SELECT COUNT(*) AS n FROM td_push WHERE session = 'sCy'").n, 1);
   r = await call("POST", "signout", { cookie: cyC, body: {} });
   assert.equal(r.s, 200); assert.match(r.set || "", /Max-Age=0/);
   assert.equal(one("SELECT COUNT(*) AS n FROM pg_sessions WHERE hash = 'sCy'").n, 0);
@@ -371,7 +376,7 @@ test("the push routes, try, and signing out: a sign-in's devices go with it", as
   // again without a tap; and the device the page names is let go of with it, whichever sign-in it was handed over with
   const cy2 = await signIn("cy", "sCy2"), phone = await device("cy-later");
   await T.addDevice(env, { id: "cy", sessionHash: "sCyOld" }, phone);
-  r = await call("POST", "signout", { cookie: cy2, body: { endpoint: phone.endpoint } });
+  r = await call("POST", "signout", { cookie: cy2, body: { owner: "cy", endpoint: phone.endpoint } });
   assert.equal(r.s, 200);
   assert.equal(one("SELECT COUNT(*) AS n FROM td_push WHERE endpoint = ?", phone.endpoint).n, 0, "this device's, though handed over with another sign-in");
   r = await call("GET", "me", { cookie: await signIn("cy", "sCy3") });
