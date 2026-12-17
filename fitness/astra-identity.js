@@ -65,7 +65,7 @@ export function validSetup(setup) {
 // Compact, account-scoped ride defaults. This module is also imported by the
 // setup API. Keep the worker independent of the renderer and road geometry.
 const keys=(o,allowed)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).every(k=>allowed.includes(k));
-const routes=new Set("free coastlands classics grandTour rivieraBay north solara dolomites crystal bays divide riviera skyline moor mesa glacier lake orchard cervo lungo pines serra bianca falcon traverse".split(" "));
+const routes=new Set("free volcano coastlands classics grandTour rivieraBay north solara dolomites crystal bays divide riviera skyline moor mesa glacier lake orchard cervo lungo pines serra bianca falcon traverse".split(" "));
 const region=/^(?:aurelia|vittore|dolomira|val|eternel|argent|verde|nordfjord|skeld|downs|lowlands|isles|roja|sol|nieve|lua)-(?:coast|crossing|skyline|bay|ridge|sea|free|(?:double|treble|quad)-[0-2])$/;
 const gauges="distance height work gear temp wind average elevation".split(" ");
 export const publicRoute=id=>typeof id==="string"&&(routes.has(id)||/^(?:region[1-7]|pass[0-7]|summit[0-8])$/.test(id)||region.test(id));

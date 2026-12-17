@@ -1,4 +1,4 @@
-import {validPosition} from "../../functions/_astra-stream.js";
+import {validPosition,usesVolcano} from "../../functions/_astra-stream.js";
 
 const allowedOrigins=new Set(["https://fitness.inflite.ai","https://astra.inflite.ai","https://inflite.ai","https://os.inflite.ai"]);
 const reject=(status=403)=>new Response(null,{status,headers:{"Cache-Control":"no-store"}});
@@ -66,6 +66,7 @@ export class AstraRelay {
       m={id:g.id,session:g.session,course:g.course};
       this.members.set(g.id,m);
     }
+    m.volcano=g.volcano===true;
     m.at=g.now;
     m.until=Math.min(now,g.now)+leaseMs;
     m.peers=new Set(g.peers);
@@ -102,17 +103,20 @@ export class AstraRelay {
       budget--;
       try{
         const p=JSON.parse(data);
-        if(!Number.isSafeInteger(p.seq)||p.seq<=seq||!validPosition(p,m.course)||
+        if(!Number.isSafeInteger(p.seq)||p.seq<=seq||!validPosition(p,m.course,m.volcano)||
            !Number.isFinite(p.lane)||Math.abs(p.lane)>3.45||typeof p.standing!=="boolean"||
            p.coasting!==undefined&&typeof p.coasting!=="boolean"||
            !Number.isInteger(p.sampleMs)||p.sampleMs<0||p.sampleMs>750)return drop();
         seq=p.seq;
         const {edge,s,dir,speed,pick,lane,standing,coasting,sampleMs}=p;
+        const island=usesVolcano(edge,dir,pick);
         const frame=JSON.stringify({id:m.id,updated:time,edge,s,dir,speed,pick,lane,standing,coasting,sampleMs});
         server.send(JSON.stringify({ack:seq,now:time}));
         for(const id of m.peers){
           const other=this.members.get(id);
           if(!other?.ws||other===m||other.until<=time||!other.peers.has(m.id))continue;
+          // A rider may enter the island between two roster updates.
+          if(island&&!other.volcano)continue;
           try{other.ws.send(frame);}catch{disconnect(other.ws);other.ws=null;}
         }
       }catch{drop();}

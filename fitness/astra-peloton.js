@@ -1,7 +1,9 @@
 // A club follows a timetable in road metres, not a stream of network poses.
 // A late arrival, a rider looking the other way and a reconnect all see the
 // same wheels. No identity, location or measurement needs to leave a device.
-import {at,bikes,clamp,earthJunction,IMPORTED,mix,PI,publicRoads,riderPhysics,roads,smooth,windFlow,worldWind,wrap} from "./alpine-course.js";
+import {at,bikes,clamp,earthJunction,IMPORTED,mix,PI,VOLCANO,publicRoads,roadPick,riderPhysics,roads,smooth,windFlow,worldWind,wrap} from "./alpine-course.js";
+
+import {originalRoads,rosterSlot} from "./astra-regulars.js";
 
 // Keep the indices fixed: Companion uses these codes and local encounter
 // history keys a cyclist by club, departure (wave) and slot.
@@ -15,7 +17,7 @@ export const clubs=[
 const routes=[
   [16,1,2,3,4,21,6,7],             // Opal and Sapphire bays
   [0,1,2,3,4,5,6,7],               // shoreline
-  [0,25,26,27,28,29,30,31],        // regional tour
+  [VOLCANO,25,26,27,28,29,30,31],  // island and regional tour
   [16,17,18,19,20,21,22,23],       // high passes
   [8,9,10,11,12,13,14,15]          // rolling foothills
 ];
@@ -107,7 +109,7 @@ function timetable(index,dir,track){
   v[n]=v[0];
   for(const [k,l] of legs.entries()){
     const next=legs[(k+1)%legs.length].edge;
-    l.pick=track?null:Math.floor(next/8);
+    l.pick=track?null:roadPick(next);
     l.exit=track?(track.source.loop?"Next lap":"Turnaround"):roads[next].name;
     for(let i=l.i;i<l.i+l.count;i++)t[i+1]=t[i]+2*l.ds/(v[i]+v[i+1]);
     l.until=t[l.i+l.count];
@@ -347,20 +349,20 @@ export function createRegulars(me,density,time,makeRider){
   // eight shifts available there as on the atlas. Short personal imports
   // retain their smaller cap. Every density is a prefix of the same list.
   const personal=track&&!track.source.continent;
-  const limit=personal?Math.min(36,Math.ceil(track.length/650)):publicRoads.length;
+  const limit=personal?Math.min(36,Math.ceil(track.length/650)):track?originalRoads:publicRoads.length;
   const size=personal?Math.min(64,limit*count):limit*count;
   for(let i=0;i<size;i++){
     const district=i%limit;
     const lake=!track&&district<8,wave=Math.floor(i/limit);
     // Stagger the eight shoreline routes by ability. Within a cohort
     // every rider has the same cruising profile and a distinct phase.
-    const slot=lake?district+limit*wrap(district-wave):i;
+    const slot=track?i:rosterSlot(district,lake?wave:wrap(district-wave));
     const r=makeRider(slot);
     const index=track?0:r.home<8?1:routes.findIndex(list=>list.includes(r.home));
     const dir=(track?i:wave)%2?-1:1;
     const table=timetable(index,dir,track);
     const rate=lake?[.74,.82,.89,.95,.99,1.03,1.07,1.13][wave]:clamp(Math.cbrt(r.cruise/clubs[index].watts),.7,1.28);
-    const offset=wrap(lake?district/8+wave*.046:i*.61803399,1)*table.period;
+    const offset=wrap(lake?district/8+wave*.046:slot*.61803399,1)*table.period;
     all.push(r);
     entries.push({table,r,rate,offset,slot,i,cursor:cursor()});
   }

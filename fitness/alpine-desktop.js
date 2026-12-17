@@ -1,7 +1,7 @@
 // Display, instruments and sound for Astra. The preview follows the course on a
 // separate position so exploring a climb can never move a recorded ride.
 import {h,icon,svg} from "./ui.js";
-import {spawn,at,travel,left,roads,TAU,clamp,smooth,crankRPM,roadViewGap,roadSurface,traffic,crowds,portal,cascades,village,IMPORTED} from "./alpine-course.js";
+import {spawn,at,travel,left,roads,TAU,clamp,smooth,crankRPM,roadViewGap,roadSurface,traffic,crowds,portal,cascades,village,IMPORTED,VOLCANO,volcano,chamber} from "./alpine-course.js";
 import {cover,biomeAt,earthTown,railwayNear} from "./alpine-land.js";
 
 export function survey(name,dir,length,steps=360,start=spawn(name,dir)){
@@ -393,6 +393,7 @@ export function wheelMix(st,others=[]){
     bunch:[rolling*.135*Math.sqrt(Math.min(2,pack)),pack?rollRate/pack:1,pack?balance/pack:0]};
 }
 
+const silentLayer=Object.freeze([0,1,0]);
 // Each layer has gain, playback rate and (for directional sounds) stereo pan.
 // Road recordings are synthesised at 10 m/s, the chain at 90 rpm.
 export function rideMix(st,{cad,pwr,spd},others=[],clock=Date.now()/1000,space=roadAcoustics(st),field=wheelMix(st,others)){
@@ -431,8 +432,24 @@ export function rideMix(st,{cad,pwr,spd},others=[],clock=Date.now()/1000,space=r
   const rollBy=open*.34*viaduct/(1+(range/30)**2);
   let falls=0;
   for(const site of cascades(edge))falls=Math.max(falls,smooth(1-Math.abs(site-s)/106));
+  // The rumble carries over water before the rider reaches the island.
+  // Crust breaking is close and directional. Its pitch stays independent
+  // of the drivetrain, even on the return descent.
+  let rumble=silentLayer,crackle=silentLayer,lava=0;
+  if(edge===VOLCANO&&rolling){
+    const [[shore,west],[east,quay]]=volcano.bridges;
+    const near=smooth((s-shore)/(west-shore))*smooth((quay-s)/(quay-east));
+    const vault=tunnel?chamber(s):0;
+    let river=0,fall=0;
+    for(const [a,b] of volcano.flows)river=Math.max(river,smooth((Math.min(s-a,b-s)+45)/70));
+    if(river)for(const site of volcano.falls)fall=Math.max(fall,smooth(1-Math.abs(site-s)/44));
+    lava=Math.max(river,tunnel*(.33+.67*vault));
+    rumble=[rolling*(.085*near+.07*lava+.055*fall),.34+.042*Math.sin(s*.004)];
+    crackle=[rolling*lava*(.106+.053*fall),.62+.09*Math.cos(s*.026),river?.64*dir:.24*dir*Math.sin(s*.059)];
+  }
   return {
-    birds:[quiet*(woods?.125:!coast&&altitude<700?.057:0),.95+.06*Math.sin(s*.002),.42*Math.sin(s*.008)*dir],
+    rumble,crackle,
+    birds:[quiet*(1-lava)*(woods?.125:!coast&&altitude<700?.057:0),.95+.06*Math.sin(s*.002),.42*Math.sin(s*.008)*dir],
     gulls:[coast?quiet*.087:0,edge===29?.92:1.07,-.43*dir],
     surf:[coast?open*.21*(1-smooth(distance/2600)):0,.88+.06*rush,(edge===29?.46:-.46)*dir],
     falls:[open*.42*falls,.99,.68*dir],
@@ -716,14 +733,15 @@ export function rideMixer(ctx,{shift,...loops},options={}){
     }
     return {level,tune};
   }
-  for(const [key,buffer] of Object.entries(loops)){
-    const {level,tune}=loop(buffer,key==="bunch"?1.37:0);
-    if(["tyre","chain","hub","freewheels","bunch","pass","traffic","rail","brake","cobbles","gravel","scrub","timber"].includes(key))level.connect(reflections);
-    const pan=["wind","freewheels","bunch","pass","rain","rail","thunder","birds","gulls","surf","traffic","fans","falls","scrub"].includes(key)&&panner();
+  function layer(key,buffer,offset=0){
+    const {level,tune}=loop(buffer,offset);
+    if(["tyre","chain","hub","freewheels","bunch","pass","traffic","rail","brake","cobbles","gravel","scrub","timber","crackle"].includes(key))level.connect(reflections);
+    const pan=["wind","freewheels","bunch","pass","rain","rail","thunder","birds","gulls","surf","traffic","fans","falls","scrub","crackle"].includes(key)&&panner();
     if(pan){level.connect(pan);pan.connect(output);}
     else level.connect(output);
     layers[key]={tune,pan};
   }
+  for(const [key,buffer] of Object.entries(loops))layer(key,buffer,key==="bunch"?1.37:0);
   // Allocate only for riders within earshot. The fixed pool reuses local
   // samples at different phases. No new buffers, timers or nodes per pass.
   const voices=[];
@@ -780,6 +798,10 @@ export function rideMixer(ctx,{shift,...loops},options={}){
     update(state,input,others,gear,now=ctx.currentTime){
       const space=roadAcoustics(state),field=wheelMix(state,others);
       const mix=rideMix(state,input,others,undefined,space,field);
+      // Repitch and offset existing turbulence and impact samples. These
+      // voices share the master fader and cost nothing on other routes.
+      if(mix.rumble[0]&&!layers.rumble&&loops.wind)layer("rumble",loops.wind,2.19);
+      if(mix.crackle[0]&&!layers.crackle&&loops.crunch)layer("crackle",loops.crunch,.63);
       position(field.wheels,now);
       // Vary the four existing returns, never retune a running delay.
       // The nearer wall makes a stronger first reflection on its side.

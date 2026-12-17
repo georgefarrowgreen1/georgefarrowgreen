@@ -3,6 +3,78 @@ const assert = require("node:assert/strict");
 const { resolve } = require("node:path");
 const { chromium, webkit } = require("playwright");
 
+test("Monte Fiamma maps show two bridges and a broken tunnel in both directions, only on supported public roads", async () => {
+  const { serveKit, KIT } = await import("./roofkit/serve.mjs");
+  const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch({ executablePath: process.env.CHROMIUM });
+  try {
+    const context = await browser.newContext();
+    await serveKit(context, { ifl:resolve(process.env.ROOF_IFL || __dirname+"/../../../inflite")+"/" });
+    const page = await context.newPage();
+    await page.goto(KIT + "/fitness/");
+    const { maps, legacy, privateMap, flows } = await page.evaluate(async () => {
+      const { drawMap } = await import("/fitness/alpine-land.js");
+      const { spawn, at, plan, installCourse, VOLCANO, volcano } = await import("/fitness/alpine-course.js");
+      const canvas = document.body.appendChild(document.createElement("canvas"));
+      canvas.style.cssText = "width:390px;height:350px";
+      const ctx = canvas.getContext("2d",{ willReadFrequently:true });
+      const names = [], fill = ctx.fillText.bind(ctx);
+      ctx.fillText = (text,...args) => { names.push(text); fill(text,...args); };
+      const render = state => {
+        names.length = 0;
+        const view = { x:0, z:0, fit:.04, metric:true, route:plan(state.name,state.dir) };
+        drawMap(canvas,state,[],"full",view);
+        // Sample the projected centreline, allowing for arrows and distance pins.
+        const { width:w, height:h } = canvas, scale = w/canvas.clientWidth/view.units;
+        const image = ctx.getImageData(0,0,w,h).data;
+        const highlight = ([a,b]) => {
+          let count = 0;
+          for(let i=0;i<100;i++) {
+            const {x,z} = at({edge:VOLCANO,s:a+(b-a)*(.1+i*.008),dir:1});
+            const p = 4*(Math.floor(h/2+z*scale)*w+Math.floor(w/2+x*scale));
+            if(image[p]>230 && image[p+1]>110 && image[p+1]<195 && image[p+2]<120)count++;
+          }
+          return count;
+        };
+        // The vent remains visible on both sides of the highlighted tunnel.
+        let lava = 0;
+        for(let j=-12;j<=12;j++)for(let i=-12;i<=12;i++){
+          const p=4*((Math.floor(h/2+volcano.z*scale)+j)*w+Math.floor(w/2+volcano.x*scale)+i);
+          if(image[p]>220 && image[p+1]<95 && image[p+2]<60)lava++;
+        }
+        return { labels:names.filter(t=>t==="Monte Fiamma").length,lava,
+          spans:volcano.bridges.map(highlight), tunnel:highlight(volcano.tunnel) };
+      };
+      const maps = [1,-1].map(dir=>render(spawn("volcano",dir)));
+      const free = {...spawn("free"),pick:3,paths:4,volcano:true};
+      maps.push(render(free));
+      const legacy = render({...free,volcano:false});
+      const flows = volcano.flows.map(([a,b],i)=>{
+        names.length=0;
+        const {x,z}=at({edge:VOLCANO,s:(a+b)/2,dir:1});
+        drawMap(canvas,spawn("volcano"),[],"full",{x,z,level:3,fit:.04,metric:true,route:plan("volcano")});
+        return names.includes(volcano.flowNames[i]);
+      });
+      installCourse({name:"Private",line:[[-700,12,-900],[0,20,0],[350,15,250]]});
+      const privateMap = render(spawn("imported"));
+      return {maps,legacy,privateMap,flows};
+    });
+    assert.deepEqual(flows,[true,true]);
+    for(const map of maps) {
+      assert.equal(map.labels,1);
+      assert.ok(map.lava>15,JSON.stringify(map));
+      assert.ok(map.spans.every(n=>n>70),JSON.stringify(map));
+      assert.ok(map.tunnel>25 && map.tunnel<85,JSON.stringify(map));
+    }
+    for(const map of [legacy,privateMap]) {
+      assert.equal(map.labels,0);
+      assert.equal(map.lava,0);
+      assert.deepEqual(map.spans,[0,0]);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test("Only public Astra tracks opt into share cards and only valid outlines are saved", async () => {
   const { withActivityRoute } = await import("../../fitness/activity-overview.js");
   const route = [5, 38, 95, 47];

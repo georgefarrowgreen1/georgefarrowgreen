@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {at,clamp,fork,IMPORTED,installCourse,left,publicRoads,travel,turnAngles,turnBearing} from "../../../fitness/alpine-course.js";
+import {at,clamp,fork,IMPORTED,installCourse,left,publicRoads,travel,turnAngles,turnBearing,VOLCANO} from "../../../fitness/alpine-course.js";
 import {destinationAtlas,guideRoad,guideArrows,landmarks} from "../../../fitness/alpine-scenery.js";
 import {tileAhead,tilePatch} from "../../../fitness/alpine-scene.js";
 
@@ -33,7 +33,8 @@ test("Every public entrance has one shared destination sign and uses the riderâ€
       assert(n[0]*p.fx+n[2]*p.fz<-.97);
       if(row>0){
         const cell=Math.floor((u*1024-256)/192)+4*Math.floor((v*1024-768)/32);
-        assert.equal(cell,options[row-1].id);
+        if(cell===IMPORTED)assert(u*1024>=292,"island name leaves space for the turn arrow");
+        assert.equal(cell===IMPORTED?VOLCANO:cell,options[row-1].id);
       }else{
         assert.equal(angle,guideArrows(site)[-row-1]);
         assert(Math.hypot(u,v)<16,"rotating the arrow stays inside its own cell");
@@ -41,7 +42,7 @@ test("Every public entrance has one shared destination sign and uses the riderâ€
     }
     boards.set(key,options);
   }
-  assert.equal(boards.size,42);
+  assert.equal(boards.size,44);
   for(const road of publicRoads)for(const dir of [-1,1]){
     const st=approach(road,dir,56),options=boards.get(dir*(1+guideRoad(st.edge,dir)));
     assert.deepEqual(guideArrows(st),turnAngles(options.map((_,i)=>turnBearing(st,i))));

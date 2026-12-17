@@ -11,13 +11,22 @@ const family=["Reed","Khan","Aziz","Liu","Neri","Mills","Park","Chen","Dubois","
 const frames=[6,0,6,4,0,2,1,1];
 const traits=["Sociable","Competitive","Steady","Cautious"];
 
+// Keep the original 31 × 8 encounter IDs. Assign the eight remaining
+// slots to the island, so every road still has all eight rider abilities.
+export const originalRoads=31;
+export function rosterSlot(district,preference){
+  return district===originalRoads?8*originalRoads+preference:district+originalRoads*((district-preference)&7);
+}
+
 export function regular(index){
   const regularId=index&2047,slot=regularId&255,shift=regularId>>8,preference=regularId%8,frame=frames[preference];
   const n=(regularId*157+17)&255;
   const label=given[n%32+(shift>>2)*32]+" "+family[(n*3+(n>>5)*5+shift*8)%32];
   // Every district has all four temperaments, with different personalities
   // among riders of the same ability in neighbouring districts.
-  const district=slot%publicRoads.length,local=Math.floor(slot/publicRoads.length)+shift;
+  const island=slot>=8*originalRoads;
+  const district=island?originalRoads:slot%originalRoads;
+  const local=(island?preference:Math.floor(slot/originalRoads))+shift;
   const personality=traits[(local+2*district+(district>>2))%traits.length];
   let seed=Math.imul(regularId+1,2654435761);
   seed=Math.imul(seed^seed>>>16,2246822507);

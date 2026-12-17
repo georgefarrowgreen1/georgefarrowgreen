@@ -53,7 +53,11 @@ test("Companion works without social membership, scopes data and commands to one
   const state={...spawn("free"),seconds:2,metres:3};
   const data=rideScreen(state,{pwr:201,hr:142,cad:87},{turns:true,sim:false,social:false});
   const {id}=await call("open",{data:{...data,lat:52.622,device:"strap",raw:"private"}});
-  const r=await call("read");assert.deepEqual(r.data,data);
+  const current={paths:4,volcano:true};
+  assert.deepEqual((await call("read",current)).data,data);
+  const legacy={...data};delete legacy.volcano;
+  assert.deepEqual((await call("read")).data,legacy);
+  assert.deepEqual(await call("read",current,"maya-internal"),{});
   assert.deepEqual(await call("read",{},"maya-internal"),{});
   await assert.rejects(call("command",{id,kind:"lap"},"maya-internal"));
   await assert.rejects(call("command",{id,kind:"resistance"}));

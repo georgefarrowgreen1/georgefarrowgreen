@@ -21,7 +21,7 @@ test("A full virtual world arrives as compact public markers, separate from frie
   assert.deepEqual(sent.pack,{mode:"friends",wheels:[{gap:7,speed:10}],count:1});
   for(const r of [real,...clubs])assert(!JSON.stringify(sent).includes(r.label));
   const {id}=await send({action:"open",data:sent});
-  const read=async()=> (await send({action:"read",paths:4})).data;
+  const read=async()=> (await send({action:"read",paths:4,volcano:true})).data;
   const frame=await read();
   assert.deepEqual(frame.clubs,sent.clubs);
   assert.equal((await send({action:"read"})).data.clubs,undefined);
@@ -54,7 +54,7 @@ test("Invalid markers cannot leak strings, private geometry or event positions",
   const sent=make(),row=sent.clubs[0];
   const {id}=await send({action:"open",data:sent});
   for(const invalid of ["private",[null],[row,row],Array(43).fill(row),[[...row,"private"]],
-     ...[5,-1,24,Infinity,0,3,80,-1,"private"].map((x,i)=>[row.with(i,x)])]){
+     ...[5,-1,24,Infinity,0,4,80,-1,"private"].map((x,i)=>[row.with(i,x)])]){
     await assert.rejects(send({action:"update",id,data:{...sent,clubs:invalid}}));
   }
   for(const data of [make({tt:true}),make({stage:0}),make({closedRoad:true}),make({},{mode:"pace"}),make({},{eventKind:"group"})])

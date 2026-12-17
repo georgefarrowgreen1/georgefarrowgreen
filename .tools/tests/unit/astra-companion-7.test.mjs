@@ -110,9 +110,10 @@ test("Signs and screen arrows follow the incoming road in both directions, inclu
     assert.deepEqual(turnAngles(choices.map(c=>c.bearing).reverse()).reverse(),choices.map(c=>c.angle));
     if(choices.length===4)assert.equal(junctionChoices({...rider,paths:3}).some(c=>c.pick===3),false);
   }
-  const allRight=junctionChoices({...state(),edge:23,dir:1});
+  const allRight=junctionChoices({...state(),edge:23,dir:1,volcano:false});
   assert(allRight.every(c=>c.angle>0));
-  assert.equal(turnBearing({edge:7,dir:1},3),null);
+  const island=turnBearing({edge:7,dir:1},3);
+  assert(island<-.55&&island>-Math.PI/2,"a clear left turn without doubling back");
 });
 
 test("Elevation preview separates climbing metres and reports the steepest 100 m",()=>{

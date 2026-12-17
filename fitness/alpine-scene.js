@@ -1,8 +1,8 @@
 // Astra renderer. WebGL 2, self-contained geometry and materials.
 // Terrain, lanes, buildings, wheels and animated cyclists share metre coordinates.
-import {branch,circuits,wrap,fork,earthJunction,left,portal,traffic,village,publicRoads,installCourse,IMPORTED,roadSurface,markingProfile,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI,partChoices,rearTeeth} from "./alpine-course.js";
+import {VOLCANO,volcano,volcanoBridge,isLavaPass,chamber,branch,circuits,wrap,fork,earthJunction,left,portal,traffic,village,publicRoads,installCourse,IMPORTED,roadSurface,markingProfile,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI,partChoices,rearTeeth} from "./alpine-course.js";
 
-import {terrain,cover,noise,snowRise,parcel,cafeAt,earthWater,inWater,earthTown,earthCrossing,roadLift,roadJunctions} from "./alpine-land.js";
+import {basalt,terrain,cover,noise,snowRise,parcel,cafeAt,earthWater,inWater,earthTown,earthCrossing,roadLift,roadJunctions} from "./alpine-land.js";
 
 import {vertex,fragment,makeProgram,sunlight,driftClouds,frontDrift,contactLimit} from "./alpine-light.js";
 import {pointAt,plant,destinationAtlas,guideRoad,guideArrows,guideAdvance,boardwalk,guardRail,verge,landmarks,waterfront,tuft,boulder,scree} from "./alpine-scenery.js";
@@ -228,6 +228,8 @@ function fitJunction(foot){
     if(s>=0&&t>=0&&s+t<=1){foot[1]=a[1]+s*h+t*k+.006;return;}
   }
 }
+const halfBore=(volcano.tunnel[1]-volcano.tunnel[0])/2;
+const bore=at({edge:VOLCANO,s:volcano.tunnel[0]+halfBore,dir:1});
 let indexed;
 function indexRoads(){
   if(cells.size&&indexed===roads[IMPORTED])return;
@@ -241,30 +243,36 @@ function indexRoads(){
     // Keep tree crowns out of the sightline to each board. Reserve these
     // verges once, alongside café terraces, rather than per terrain sample.
     const edge=road.id;
-    const reserved=!indexed&&abs(min(a.s,road.length-a.s)-guideAdvance)<22||
+    // Bridges and the lava tube are freestanding. Keep the lake bed
+    // and cone intact instead of raising a causeway or digging a trench.
+    const span=edge===VOLCANO&&(volcanoBridge(a.s)||portal(edge,a.s)>0);
+    const reserved=span||!indexed&&abs(min(a.s,road.length-a.s)-guideAdvance)<22||
       !!cafeAt(edge,a.s,24)||edge>24&&(village(edge,a.s)||edge===29||edge===27);
-    cells.get(k).push({a,b,dx,dz,inv:1/(dx*dx+dz*dz),edge,i,joint:joins.spans.get(edge)?.get(i),reserved});
+    cells.get(k).push({a,b,dx,dz,inv:1/(dx*dx+dz*dz),edge,i,span,joint:joins.spans.get(edge)?.get(i),
+      // Keep crowns behind the basalt at the top of each waterfall.
+      clearance:edge===VOLCANO&&isLavaPass(a.s,10)?28:reserved?21:0});
   }
 }
 function nearest(x,z) {
-  let best=1600,y=0,arena=false,settled=false,cut=Infinity;
+  let best=1600,spanHere=false,y=0,arena=false,clearance=0,cut=Infinity;
   const cx=floor(x/grid),cz=floor(z/grid);
   for(let i=cx-1;i<=cx+1;i++)for(let j=cz-1;j<=cz+1;j++){
     const segments=cells.get(id(i,j));
     if (!segments) continue;
-    for(const {a,b,dx,dz,inv,edge,joint,reserved} of segments){
+    for(const {a,b,dx,dz,inv,edge,span,joint,clearance:margin} of segments){
       const vx=x-a.x,vz=z-a.z,t=clamp((vx*dx+vz*dz)*inv);
       const d=(vx-t*dx)**2+(vz-t*dz)**2;
       // Cut below both branches, including the coarser terrain grid.
       // Picking only the higher arm here lets turf poke through the other.
       if(joint?.shared&&d<169)cut=min(cut,mix(a.y,b.y,t)+d*.003-.02);
-      if(d<best){settled=reserved;best=d;y=mix(a.y,b.y,t);arena=(edge===16||edge===21)&&a.s>610&&a.s<920&&d<470;}
+      if(d<best){spanHere=span;clearance=margin;best=d;y=mix(a.y,b.y,t);arena=(edge===16||edge===21)&&a.s>610&&a.s<920&&d<470;}
     }
   }
-  return {dist:sqrt(best),y:min(y,cut),arena,settled};
+  return {dist:sqrt(best),y:min(y,cut),arena,clearance,spanHere};
 }
 function ground(x,z) {
   const near=nearest(x,z);
+  if(near.spanHere)return {...near,y:terrain(x,z)-.53};
   if(near.dist<7.4)return {...near,y:near.y-.13};
   const v=smooth((near.dist-7.4)/29);
   const raw=terrain(x,z);
@@ -357,7 +365,8 @@ export function landscape(mesh,xs,zs,sample){
       ao=clamp(1-bowl*.13,.53,1.075);
     }
     const weights=cover(x,z,y);
-    const tone=verge&&y>1300?verge[k]:weights[1]>.01?parcel(x,z).tone:0;
+    const lava=basalt(x,z,y);
+    const tone=lava>0?-lava:verge&&y>1300?verge[k]:weights[1]>.01?parcel(x,z).tone:0;
     const p=[x,y,z];
     if(sample)points.push(p);
     mesh.vertex(p,normal,weights,tone,ao,sample?3:4);
@@ -366,7 +375,7 @@ export function landscape(mesh,xs,zs,sample){
     const i=j*n+k;
     mesh.index.push(i-n-1,i-1,i,i-n-1,i,i-n);
     if(sample){
-      const skirt=(a,b)=>mesh.quad(a,b,add(b,[0,-75,0]),add(a,[0,-75,0]),[.24,.32,.17],UP);
+      const skirt=(a,b)=>mesh.quad(a,b,add(b,[0,-75,0]),add(a,[0,-75,0]),[.24,.32,.17],UP,69);
       if(k===1)skirt(points[i-n-1],points[i-1]);
       if(k===n-1)skirt(points[i-n],points[i]);
       if(j===1)skirt(points[i-n-1],points[i-n]);
@@ -393,6 +402,21 @@ function skyline(mesh,x,z){
   }
   return strip;
 }
+// Spatter rises from two vents inside the rim and lands back in the
+// caldera. All particles share the distant mesh and move in the shader.
+// The same seed survives horizon rebuilds without a jump or a new draw.
+function eruption(mesh,economy){
+  const rng=random(1150);
+  for(let i=0;i<(economy?68:176);i++){
+    const angle=TAU*rng(),distance=34+170*rng();
+    const launch=[volcano.x+(i%2?48:-41),570,volcano.z+24*rng()-12];
+    const height=115+205*rng()**2;
+    const drift=[cos(angle)*distance,sqrt(9.81/(8*height)),sin(angle)*distance];
+    const particle=[rng(),height,2.2+5*rng()];
+    for(const [u,v] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]])
+      mesh.vertex(launch,drift,particle,u,v,70);
+  }
+}
 function distant(x,z,economy) {
   // Nested spacings on a fixed world grid. Streaming another strip should
   // not resample every summit just because the rider moved a few metres.
@@ -412,7 +436,8 @@ function distant(x,z,economy) {
     return mesh;
   }
   mesh.quad([-25000,0,-25000],[25000,0,-25000],[25000,0,25000],[-25000,0,25000],WHITE,UP,2);
-  waterfront(mesh,terrain);
+  waterfront(mesh,terrain,economy);
+  eruption(mesh,economy);
   return mesh;
 }
 function hubMesh(m,hub){
@@ -465,7 +490,7 @@ function roadway(m,seg,economy){
       }
       continue;
     }
-    if(crossing||a.s<160||road.length-b.s<160||cafeAt(edge,a.s,16)?.side===d||earth&&earthTown(road,a)||village(edge,a.s))continue;
+    if(seg.span||edge===VOLCANO&&d===1&&isLavaPass(a.s)||crossing||a.s<160||road.length-b.s<160||cafeAt(edge,a.s,16)?.side===d||earth&&earthTown(road,a)||village(edge,a.s))continue;
     const rail=(d===-1 && edge<8 && sin(a.s*.012)>-.45) || (edge>=8 && d===Math.sign(a.grade) && abs(a.grade)>.032);
     if(rail){
       guardRail(m,seg,d,economy);
@@ -554,7 +579,7 @@ function terrainTile(tx,tz,economy) {
   for(let i=0;i<housing;i++){
     const x=x0+9+142*rng(),z=z0+9+142*rng(),g=ground(x,z);
     if(water&&(inWater(x,z,water)||earthTown(indexed,{x,z})||i>6))continue;
-    if(g.settled||g.arena||g.dist<15||g.dist>24||!indexed&&Math.atan2(x,z)>PI/4&&Math.atan2(x,z)<PI/2||cover(x,z,g.y)[2]>.38||!indexed&&(g.y<12||g.y>43||hypot(x,z)<shore(Math.atan2(x,z)))||noise(x*.003,z*.003)<.41||homes.some(p=>hypot(p[0]-x,p[1]-z)<21))continue;
+    if(g.clearance||g.arena||g.dist<15||g.dist>24||!indexed&&Math.atan2(x,z)>PI/4&&Math.atan2(x,z)<PI/2||cover(x,z,g.y)[2]>.38||!indexed&&(g.y<12||g.y>43||hypot(x,z)<shore(Math.atan2(x,z)))||noise(x*.003,z*.003)<.41||homes.some(p=>hypot(p[0]-x,p[1]-z)<21))continue;
     homes.push([x,z]);
     chalet(m,x,g.y,z,-Math.atan2(x,z),rng);
     shadow.shadow([x,g.y+.18,z],[11,0,0],[0,0,9],.67);
@@ -564,7 +589,7 @@ function terrainTile(tx,tz,economy) {
     const g=ground(x,z);
     if(water&&(inWater(x,z,water)||g.dist<22&&earthTown(indexed,{x,z})))continue;
     if(refuge&&hypot(x-refuge.x,z-refuge.z)<25)continue;
-    if (g.settled&&g.dist<21||g.arena||g.dist<6 || !indexed&&g.y<2 || homes.some(p=>hypot(p[0]-x,p[1]-z)<9)) continue;
+    if (g.dist<g.clearance||g.arena||g.dist<6 || !indexed&&g.y<2 || homes.some(p=>hypot(p[0]-x,p[1]-z)<9)) continue;
     const [density,field,sand]=cover(x,z,g.y);
     g.y=surface(x,z,g.y);
     if(g.y>1150&&(!continent||density<.12)){
@@ -623,7 +648,7 @@ function terrainTile(tx,tz,economy) {
   for(let i=0;i<(economy?395:870);i++){
     const x=x0+rng()*tileSize,z=z0+rng()*tileSize;
     const g=nearest(x,z);
-    if(g.arena||g.dist<5.8||g.dist>29||g.settled&&g.dist<19||
+    if(g.arena||g.dist<5.8||g.dist>29||g.clearance&&g.dist<19||
       water&&(inWater(x,z,water)||g.dist<19&&earthTown(indexed,{x,z})))continue;
     const y=surface(x,z,g.y);
     if(y>1120||!indexed&&y<2)continue;
@@ -2174,9 +2199,23 @@ export function cameraPose(st,p,was,dt,portrait,reduced,nearby=0) {
     dx:mix(p.fx,look.fx,.09),dz:mix(p.fz,look.fz,.09),
     dir:st.dir,x:p.x,z:p.z
   };
+  // Lower elevated cameras into the bore along the approach, then
+  // restore the original view. This also handles replay seeks and U-turns.
+  const [entry,exit]=volcano.tunnel;
+  const enclosed=st.edge===VOLCANO?smooth((st.s-entry+110)/72)*smooth((exit+110-st.s)/72):0;
+  // Leave room for the crater above the bridge without cutting off the
+  // rear wheel. Ease out before the rider reaches the first island bend.
+  if(st.edge===VOLCANO&&!portrait&&!comfort){
+    const [a,b]=volcano.bridges[st.dir===1?0:1];
+    rig.tilt+=.085*smooth((st.s-a+145)/320)*smooth((b+145-st.s)/320);
+  }
+  const close=enclosed?{...rig}:null;
   if(st.camera==="aerial")Object.assign(rig,{high:15,rear:12,tilt:-.91,fy:1.5,offset:0,bank:0});
   if(st.camera==="wide")Object.assign(rig,{high:3.6,rear:8,tilt:p.grade-.28,fy:1.71,offset:2.1});
   if(st.camera==="heli")Object.assign(rig,{high:21,rear:17,offset:14,fy:1.68,tilt:-.89,bank:0});
+  if(close&&(st.camera==="aerial"||st.camera==="heli"||st.camera==="wide")){
+    for(const k of ["high","rear","offset","fy","tilt","bank"])rig[k]=mix(rig[k],close[k],enclosed);
+  }
   const snap=!was || was.dir!==st.dir || reduced || dt>.5 || hypot(p.x-was.x,p.z-was.z)>10;
   if(!snap){
     for(const key of ["rear","high","offset","tilt","bank","fy","dx","dz"]){
@@ -2370,7 +2409,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
   };
   // Two shared, indexed meshes per detail level. The palette is evaluated
   // once per rider, then reused unmodified by the shadow and colour passes.
-  const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","shelter","opacity","season","snowRise","front","stormBank","detailLevel","ranges","origin","jersey","shoe","paint","equipment","weather","roadFilm","downwind","windTravel","cloudTravel","kitIndex","complexion","helmet","roadNormal","basis","bones","cockpit","groom","hairColor","finish","freehub","shifting","flutter","spin","steer","actor","castShadow"]
+  const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","bore","boreAxis","vent","tube","lavaLight","shelter","opacity","season","snowRise","front","stormBank","detailLevel","ranges","origin","jersey","shoe","paint","equipment","weather","roadFilm","downwind","windTravel","cloudTravel","kitIndex","complexion","helmet","roadNormal","basis","bones","cockpit","groom","hairColor","finish","freehub","shifting","flutter","spin","steer","actor","castShadow"]
     .map(name=>[name,uniform(name)]));
   const bikeSet=uniform("bikeSet"),cogs=uniform("cogs[0]"),brakes=uniform("brakes");
   const chain=uniform("chain[0]"),guide=new Float32Array(32);
@@ -2567,7 +2606,19 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     gl.uniform1f(controls.front,st.conditions?.front||0);
     const storm=st.conditions;
     gl.uniform4f(controls.stormBank,storm?.west??-.8,storm?.south??.6,storm?.range??1500,storm?.incoming||0);
-    gl.uniform1f(controls.shelter,portal(st.edge,st.s));
+    const shelter=portal(st.edge,st.s);
+    gl.uniform1f(controls.shelter,shelter);
+    gl.uniform1f(controls.tube,st.edge===VOLCANO?shelter:0);
+    gl.uniform3f(controls.vent,volcano.x,675,volcano.z);
+    let heat=0;
+    if(st.edge===VOLCANO){
+      heat=.18*shelter+.82*chamber(st.s);
+      for(const [a,b] of volcano.flows)heat=max(heat,smooth((st.s-a+40)/70)*smooth((b+40-st.s)/70));
+    }
+    gl.uniform2f(controls.lavaLight,heat,st.dir);
+    // No matching tunnel on GPX, Earth or continent terrain.
+    gl.uniform4f(controls.bore,bore.x,bore.y,bore.z,roads[IMPORTED]?0:halfBore);
+    gl.uniform3f(controls.boreAxis,bore.fx,bore.grade,bore.fz);
     const seaAir=st.edge===29?smooth(min(st.s,roads[29].length-st.s)/140):0;
     gl.uniform1f(controls.seaAir,seaAir);
     // Do not downshift on tab restores. Drop high-cost distance detail

@@ -1,6 +1,6 @@
 // Ride time to the starting junction, on the original graph only. Imported
 // courses, private GPS tracks, expeditions and locked races keep their own rules.
-import {circuits,plan,branch,roads,wrap,left,IMPORTED,fork,clamp} from "./alpine-course.js";
+import {circuits,plan,branch,roadId,roads,wrap,left,IMPORTED,fork,clamp} from "./alpine-course.js";
 import {createTiming} from "./astra-timing.js";
 
 export const durations=[30,45,60,75,90,120,150,180,240,300,360];
@@ -50,7 +50,7 @@ export function returnEstimate(st,timing,watts,wind){
       const seconds=timing(i,dir,watts,{wind});
       flat+=seconds;
       const pick=branch(route,i);
-      planned+=pick?timing(i+8*pick,dir,watts,{wind}):seconds;
+      planned+=pick?timing(roadId(i,pick),dir,watts,{wind}):seconds;
     }
     for(const [pick,r] of next.options.entries()){
       const duration=first+timing(r.id,dir,watts,{wind})+(pick===next.choice?planned:flat);
@@ -116,7 +116,7 @@ export function guideRide(st,rider){
           st.homeGuide=null;
           return;
         }
-        if(st.edge!==wrap(st.edge)+8*branch(circuits[p.id],wrap(st.edge)))p.detours=(p.detours||0)+1;
+        if(st.edge!==roadId(wrap(st.edge),branch(circuits[p.id],wrap(st.edge))))p.detours=(p.detours||0)+1;
       }
       // A brief sprint or a descent shouldn't rewrite the whole ride. Missing
       // samples leave the recent effort untouched. A real zero counts.

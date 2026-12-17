@@ -36,10 +36,38 @@ export const extensions=[
   ["Col des Neiges","Mont Blanc","Glacier & ski villages",19800,2410],
   ["Valle dei Salti","Lake Garda","Gorges & cascades",-1220,107]
 ];
+// The fourth exit at Harbour belongs to the public island, while edge 24
+// remains the private course slot in recordings and on the wire.
+export const VOLCANO=32;
+export const roadId=(i,pick)=>i===0&&pick===3?VOLCANO:i+8*pick;
+export const roadPick=edge=>edge===VOLCANO?3:Math.floor(edge/8);
+export const volcano={
+  x:-850,z:330,
+  pylonOffset:110,
+  flows:[[3500,3930],[5920,6420]],
+  falls:[3610,3758,3841,6060,6215,6350],
+  flowNames:["Lava falls","Ember gorge"],
+  bridges:[[225,1910],[11720,14105]],
+  tunnel:[7915,9315]
+};
+export function isLavaPass(s,padding=0){
+  return volcano.flows.some(([a,b])=>s>=a-padding&&s<b+padding);
+}
+// Share the shape of the three underground chambers with the sound mix.
+export function chamber(s){
+  const [start,end]=volcano.tunnel;
+  const f=smooth((Math.min(s-start,end-s)-125)/110),t=(s-start)/(end-start);
+  return f*(.626-.374*Math.cos(t*TAU*3))*(.87-.13*Math.cos(t*TAU));
+}
+export function volcanoBridge(s){
+  const [west,east]=volcano.bridges;
+  return s>=west[0]&&s<west[1]||s>=east[0]&&s<east[1];
+}
 export const circuits={
   free:{name:"Free ride",kind:"Choose at junctions",mask:0,start:0},
   ...Object.fromEntries(extensions.slice(1).map(([name,,kind],j)=>["region"+(j+1),
     {name,kind,mask:0,regional:2<<j,start:j+1}])),
+  volcano:{name:"Volcano Circuit",kind:"Monte Fiamma · twin bridges & lava tunnel",mask:0,regional:1,start:0},
   coastlands:{name:"Coast to coast",kind:"Lakes, corniche & marshes",mask:0,regional:178,start:5},
   classics:{name:"Stones & pines",kind:"Cobbles to forest gravel",mask:0,regional:12,start:2},
   grandTour:{name:"Seven regions",kind:"Coast to glacier expedition",mask:0,regional:254,start:5},
@@ -222,6 +250,27 @@ function regionalPath(i){
   }
   return pts;
 }
+// Metres east, elevation, metres south. The crossing leaves the Harbour
+// between the Garda and Opal roads. The north rim climbs to the bore, then
+// a sweeping left brings riders back round the south flank to North quay.
+function islandPath(){
+  const {x,y,z}=roads[0].points.at(-1);
+  return roundBends([
+    [0,16,shore(0)],[56,17,3432],[62,18,3316],[12,22,3090],[-114,29,2580],[-324,26,1730],
+    [-395,29,1550],[-567,35,1460],[-807,47,1438],[-997,53,1500],
+    [-1264,61,1420],[-1470,70,1240],[-1690,78,1180],[-1840,87,984],
+    [-1878,92,769],[-2025,103,606],[-2062,110,360],[-1984,114,190],
+    [-2014,119,-40],[-1855,128,-256],[-1620,137,-359],[-1508,141,-546],
+    [-1286,149,-645],[-1112,158,-782],[-880,167,-787],[-675,171,-686],
+    [-466,177,-713],[-207,187,-590],[-86,197,-382],[121,205,-238],
+    [191,209,-94],[139,212,48],[-55,213,117],
+    [-1550,193,518],[-1636,190,568],[-1668,185,692],[-1550,179,849],
+    [-1382,172,859],[-1190,160,1027],[-1020,153,1130],[-836,144,1087],
+    [-596,133,1143],[-357,119,1065],[-182,110,916],[44,98,882],
+    [298,85,961],[513,73,1125],[724,59,1274],[954,45,1416],
+    [1246,34,1600],[1960,27,2050],[2185,22,2220],[2335,18,2412],[x,y,z]
+  ]);
+}
 function lakePath(i) {
   return Array.from({length:601},(_,k)=>{
     const t=k/600,a=(i+t)*span;
@@ -230,7 +279,7 @@ function lakePath(i) {
   });
 }
 export const regions=["Riviera","Metropolis","Highlands","Highlands","Red desert","Riviera","Alps","Alps"];
-export const region=edge=>edge>24?extensions[edge-24][1]:edge===16||edge===21?"Riviera Bay":edge===18||edge===19?"Northern Highlands":edge===20?"Solara":edge===22?"Crystal Pass":edge===23?"Dolomites":edge===17||edge===IMPORTED?"High Alps":regions[edge%8];
+export const region=edge=>edge===VOLCANO?"Monte Fiamma":edge>24?extensions[edge-24][1]:edge===16||edge===21?"Riviera Bay":edge===18||edge===19?"Northern Highlands":edge===20?"Solara":edge===22?"Crystal Pass":edge===23?"Dolomites":edge===17||edge===IMPORTED?"High Alps":regions[edge%8];
 function road(id,raw=id<8?lakePath(id):highPath(id%8),name=districts[id%8][Number(id>=8)]) {
   let length=0,gain=0,peak=-Infinity,climb=0,up=0,down=0;
   const points=raw.map(([x,y,z],k)=>{
@@ -267,6 +316,7 @@ passes.forEach(([name],i)=>roads.push(road(16+i,outerPath(i),name)));
 // A frame carries only an edge and chainage, never an entire track.
 export const IMPORTED=24;
 for(let i=1;i<extensions.length;i++)roads[24+i]=road(24+i,regionalPath(i),extensions[i][0]);
+roads[VOLCANO]=road(VOLCANO,islandPath(),"Monte Fiamma");
 export const publicRoads=roads.filter(Boolean);
 // Earth loops meet at one surveyed road junction. Keep both paths on the
 // same imported centreline so the renderer, recovery and replay use the
@@ -443,7 +493,7 @@ export function plan(name,dir=1) {
   }
   const c=circuits[name], list=districts.map((_,j)=>{
     const i=wrap(c.start+dir*j);
-    return roads[i+branch(c,i)*8];
+    return roads[roadId(i,branch(c,i))];
   });
   const summit=list[0];
   return {list,length:list.reduce((s,r)=>s+r.length,0),gain:list.reduce((s,r)=>s+r.gain,0),
@@ -460,7 +510,7 @@ export function fork(state) {
   if(state.edge===IMPORTED)return {i:IMPORTED,choice:earthJunction(state)?.pick??0,flat:roads[IMPORTED],high:roads[IMPORTED]};
   const i=wrap(state.edge+state.dir);
   const options=[roads[i],roads[i+8],roads[i+16]];
-  if(i)options.push(roads[24+i]);
+  options.push(roads[roadId(i,3)]);
   const choice=options[state.pick]?state.pick:branch(circuits[state.name],i);
   return {i,choice,flat:options[0],high:options[1],options};
 }
@@ -474,7 +524,7 @@ export function turnBearing(st,pick){
   const {edge,dir}=st;
   if(!Number.isInteger(pick)||pick<0||pick>3||(dir!==1&&dir!==-1))return null;
   if(edge===IMPORTED)return earthJunction(st)?.angles[pick]??null;
-  const path=roads[edge],next=wrap(edge+dir)+8*pick;
+  const path=roads[edge],next=roadId(wrap(edge+dir),pick);
   if(!path||next===IMPORTED||!roads[next])return null;
   const key=dir*(4*edge+pick+1);
   if(bearings.has(key))return bearings.get(key);
@@ -536,7 +586,7 @@ export function roadGap(st,other){
   if(st.edge===other.edge)return (other.s-st.s)*st.dir;
   const nextEdge=r=>{
     const {i,choice}=fork(r);
-    return i+8*choice;
+    return roadId(i,choice);
   };
   const travelled=r=>roads[r.edge].length-left(r);
   if(nextEdge(st)===other.edge)return left(st)+travelled(other);
@@ -577,7 +627,7 @@ export function travel(st,metres) {
       continue;
     }
     const extra=-left(st), {i,choice}=fork(st);
-    st.edge=i+8*choice;
+    st.edge=roadId(i,choice);
     st.s=st.dir>0?extra:roads[st.edge].length-extra;
     st.pick=null;
   }
@@ -740,7 +790,7 @@ export function markingProfile(road,{a,b}){
   if(id===18||id===19||id===12||district==="lakes"||source?.key==="summit6")return markings.doubleWhite;
   if(id===2||id===3||district==="suffolk")return markings.warning;
   // Keep a continuous line through galleries and over the high passes.
-  if(portal(id,(a.s+b.s)*.5)>0||id===30||id===22||id===23||id===14||
+  if(id===VOLCANO&&volcanoBridge((a.s+b.s)*.5)||portal(id,(a.s+b.s)*.5)>0||id===30||id===22||id===23||id===14||
     source?.key||district==="alps"||district==="pyrenees")return markings.solid;
   if(id===1||id===4||id===7||id===16||id===21)return markings.doubleYellow;
   return markings.broken;
@@ -834,6 +884,10 @@ export function bendPreview(st,rider={},conditions=st.conditions||{}){
 // distance along the road keeps a waterfall on the correct side on a U-turn.
 const galleries={10:2300,11:615,12:5810,14:3800,17:13700,19:13200,22:19050,23:15630,28:2210,30:14600,31:2470};
 export function portal(edge,s){
+  if(edge===VOLCANO){
+    const [start,end]=volcano.tunnel;
+    return smooth((s-start)/13)*smooth((end-s)/13);
+  }
   const start=roads[edge]?.source?.key?1920:galleries[edge];
   if(start==null)return 0;
   const length=edge===30?486:edge===28?248:162;
@@ -1612,7 +1666,7 @@ export function riderMotion(){
             if(j.distance+after<95)p.pick=i;
           }
         }
-        else if(p.edge!==IMPORTED&&t.edge!==IMPORTED&&fork(p).i===t.edge%8)p.pick=Math.floor(t.edge/8);
+        else if(p.edge!==IMPORTED&&t.edge!==IMPORTED&&fork(p).i===t.edge%8)p.pick=roadPick(t.edge);
         const gap=roadGap(p,t);
         // A late hard stop can land behind an already stationary drawing.
         // Rejoin there under the same fade as a discontinuous route change

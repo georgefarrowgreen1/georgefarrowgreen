@@ -7,7 +7,7 @@ import {setTimeout as wait} from "node:timers/promises";
 import {build} from "esbuild";
 import {Miniflare,convertV4MiniflareOptions} from "miniflare";
 import {liveGroup} from "../../fitness/alpine.js";
-import {spawn,roads,travel,roadGap} from "../../fitness/alpine-course.js";
+import {spawn,roads,travel,roadGap,VOLCANO} from "../../fitness/alpine-course.js";
 import {rideWorld} from "../../functions/_fit-social.js";
 import {fixture} from "./unit/fixtures/fitness-social.mjs";
 
@@ -94,7 +94,7 @@ test("two riding clients take different turns, fall back to HTTP and rejoin the 
     return ws;
   }
   function join(id){
-    const state={...spawn("free"),edge:0,s:roads[0].length-1,speed:0,lane:0};
+    const state={...spawn("free"),edge:7,s:roads[7].length-1,speed:0,lane:0};
     const group=liveGroup(id,()=>true,()=>state,()=>{},{connect,sampledAt:()=>performance.now()});
     const client={state,group,peer:()=>group.all()[0]};
     clients.push(client);
@@ -109,15 +109,15 @@ test("two riding clients take different turns, fall back to HTTP and rejoin the 
 
   // Hold HTTP moves so only a delivered frame can reveal a new road.
   barrier=Promise.withResolvers();
-  for(const [client,pick] of [[alex,1],[maya,0]]){
+  for(const [client,pick] of [[alex,3],[maya,0]]){
     client.state.pick=pick;
     travel(client.state,5);
     client.state.speed=11+pick;
     client.group.tick();
   }
-  await until("separate exits",()=>alex.peer()?.edge===1&&maya.peer()?.edge===9);
+  await until("separate exits",()=>alex.peer()?.edge===0&&maya.peer()?.edge===VOLCANO);
   assert.equal(roadGap(alex.state,alex.peer()),null);
-  assert.equal(sql.prepare("SELECT count(*) AS n FROM fs_world WHERE edge=0").get().n,2);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM fs_world WHERE edge=7").get().n,2);
 
   // Fail both links while the recorder remains active. The two sessions
   // continue on the normal roster path, then receive fresh one-use tickets.
@@ -126,6 +126,7 @@ test("two riding clients take different turns, fall back to HTTP and rejoin the 
   maya.state.speed=9;
   barrier.resolve();barrier=null;
   await until("fallback positions",()=>maya.peer()?.speed===7&&alex.peer()?.speed===9);
+  assert.equal(maya.peer().edge,VOLCANO);
   await until("reconnected sockets",bothOpen);
   assert.deepEqual(clients.map(c=>c.group.session),sessions);
 

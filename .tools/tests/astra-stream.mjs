@@ -30,8 +30,8 @@ test("Astra relay delivers only current mutual riders' poses over real sockets",
     await mf.dispose();
   });
   const env={ASTRA_RELAY:await mf.getDurableObjectNamespace("ASTRA_RELAY")};
-  const lease=(id,peers,session,ticket=true,room=null)=>
-    leaseRelay(env,"",room,{id,peers,session,ticket,course:"",now:Date.now()});
+  const lease=(id,peers,session,ticket=true,room=null,volcano=false)=>
+    leaseRelay(env,"",room,{id,peers,session,ticket,course:"",now:Date.now(),volcano});
   const upgrade=(token,origin)=>mf.dispatchFetch(endpoint,{headers:{
     Origin:origin,Upgrade:"websocket","Sec-WebSocket-Protocol":"astra-v1, a"+token
   }});
@@ -98,6 +98,17 @@ test("Astra relay delivers only current mutual riders' poses over real sockets",
   await second.send(1);
   await event.send(1);
 
+  // Between roster refreshes a current rider may turn towards the island.
+  // An older peer should next receive the return to a familiar shore road.
+  await wait(250);
+  await lease(a,[b,c],sa,false,null,true);
+  await lease(b,[a],sb,false,null,true);
+  await first.send(13,{edge:7,pick:3});
+  assert.equal((await second.read()).pick,3);
+  await first.send(14,{edge:32});
+  assert.equal((await second.read()).edge,32);
+  const back=await first.send(15,{edge:1});
+  assert.deepEqual(await third.read(),{id:a,updated:back,...pose,edge:1});
   await leaseRelay(env,"",null,{leave:sa,now:Date.now()});
   assert.equal((await first.closed).code,1008,"leave must revoke the open socket");
   assert.equal((await third.closed).code,1008,"unrefreshed leases expire even without another message");

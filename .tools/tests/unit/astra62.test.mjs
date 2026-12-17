@@ -49,21 +49,24 @@ test("Companion keeps only one interval ahead and never accepts private text or 
   const call=(action,extra={},owner="alex-internal")=>astra(env,owner,{op:"companion",action,...extra});
   const cue=guide(30,240),st={...spawn("free"),seconds:30,metres:205};
   const snapshot=info=>JSON.parse(JSON.stringify(rideScreen(st,{pwr:183},{turns:true,social:false,sim:false,...info})));
-  const frame=snapshot({cue});
+  const frame=snapshot({cue}),current={paths:4,volcano:true};
   assert(!JSON.stringify(frame).includes("Private"));
   const {id}=await call("open",{data:{...frame,cue:{...cue,name:"Private",ftp:250,notes:"Private",
     next:{...cue.next,notes:"Private",next:cue.next}}}});
-  assert.deepEqual((await call("read")).data,frame);
+  assert.deepEqual((await call("read",current)).data,frame);
+  const legacy={...frame};delete legacy.volcano;
+  assert.deepEqual((await call("read")).data,legacy);
+  assert.deepEqual(await call("read",current,"maya-internal"),{});
   assert.deepEqual(await call("read",{},"maya-internal"),{});
   await assert.rejects(call("command",{id,kind:"intensity"}));
   for(const bad of [{unit:"rpm"},{left:125},{step:4},{cad:[120,80]},{scale:150},{target:-1},
       {next:{...cue.next,kind:"unsupported"}},{next:null}]){
     await assert.rejects(call("update",{id,data:{...frame,cue:{...cue,...bad}}}));
   }
-  assert.deepEqual((await call("read")).data,frame);
+  assert.deepEqual((await call("read",current)).data,frame);
   const free=snapshot({});
   await call("update",{id,data:free});
-  assert.deepEqual((await call("read")).data,free);
+  assert.deepEqual((await call("read",current)).data,free);
   await call("close",{id});
 });
 

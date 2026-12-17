@@ -51,7 +51,7 @@ else
   rm "$stage/arm64" "$stage/x86_64"
 fi
 lipo "$contents/MacOS/Astra" -verify_arch arm64 x86_64
-plutil -replace CFBundleVersion -string "${ASTRA_BUILD:-110001}" "$contents/Info.plist"
+plutil -replace CFBundleVersion -string "${ASTRA_BUILD:-115001}" "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
 sign=(codesign --force --sign "$identity")
 if [[ "$identity" != "-" ]]; then sign+=(--timestamp --options runtime); fi
@@ -66,7 +66,7 @@ fi
 "${sign[@]}" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 ln -s /Applications "$stage/Applications"
-disk="$PWD/dist/Astra-11.0.0-universal.dmg"
+disk="$PWD/dist/Astra-11.5.0-universal.dmg"
 hdiutil create -ov -volname Astra -srcfolder "$stage" -format UDZO "$disk"
 if [[ "$identity" != "-" ]]; then "${sign[@]}" "$disk"; fi
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then

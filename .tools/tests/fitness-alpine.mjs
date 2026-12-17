@@ -66,7 +66,7 @@ async function open(id,hub,width,theme,astra=false,acts=[],sensor){
     try{
       assert.equal(r.request().headers()["x-inflite-route-owner"],id);
       const payload=r.request().postDataJSON();
-      for(const key of Object.keys(payload))assert(["op","paths","s","edge","dir","speed","session","pick","course","kit","lane","standing","broadcast","scene","room","progress","gesture","style","sensor","meet","sampleMs"].includes(key));
+      for(const key of Object.keys(payload))assert(["op","paths","volcano","s","edge","dir","speed","session","pick","course","kit","lane","standing","broadcast","scene","room","progress","gesture","style","sensor","meet","sampleMs"].includes(key));
       if(payload.sampleMs!=null){
         assert(["join","move"].includes(payload.op));
         assert(Number.isInteger(payload.sampleMs)&&payload.sampleMs>=0&&payload.sampleMs<=750);
@@ -236,7 +236,7 @@ async function desktopSetup({p,dialog,choose,shot}){
   await p.waitForFunction(()=>document.querySelector(".al-map-tools button:not(:disabled)")?.getAttribute("aria-label")==="Zoom out");
   await choose("Route","free");
   const first=dialog.locator(".al-first");
-  assert.equal(await first.locator(".ac-ridge").count(),3);
+  assert.equal(await first.locator(".ac-ridge").count(),4);
   assert.equal(await first.getByRole("button",{name:/^Straight, Alba Marina, 2.8 km, Flat/}).getAttribute("aria-pressed"),"true");
   await dialog.locator(".al-first button").last().click();
   assert.equal(await dialog.locator(".al-first button").last().getAttribute("aria-pressed"),"true");
@@ -756,6 +756,17 @@ async function browseRoutes(){
     assert.equal(await field("Direction").inputValue(),"-1");
     assert.equal(await route.innerText(),"Opal Bay");
 
+    await change.click();
+    await search.fill("lava tunnel");
+    assert.equal(await rows.count(),1);
+    await choice("volcano").click();
+    assert.equal(await route.innerText(),"Volcano Circuit");
+    const island=await checkMap("volcano");
+    assert.notDeepEqual(island.cells,bay.cells,"The island road crosses the lake");
+    await click("View island");
+    await shot("routes-"+width+"-island");
+    await click("Full route");
+    assert.deepEqual((await checkMap()).cells,island.cells,"Return to the same itinerary after looking around the island");
     await change.click();
     await search.fill("Costa Aurelia");
     await choice("aurelia-coast").click();
@@ -1593,13 +1604,15 @@ try{
       await target.fill("140");await target.press("Enter");
     }
     async function chooseTurn(){
-      const pick=panel.locator(".ac-turns button").last();
+      const buttons=panel.locator(".ac-turns button");
+      const pick=intervals?buttons.last():buttons.first();
       const road=await pick.locator("strong").innerText();
-      assert.match(await pick.getAttribute("aria-label"),/^Right, Orchard hills, 3.8 km, 26 m ascent, 5.7% max$/);
-      assert.equal(await panel.locator(".ac-turns .ac-ridge").count(),3);
+      assert.match(await buttons.last().getAttribute("aria-label"),/^Right, Orchard hills, 3.8 km, 26 m ascent, 5.7% max$/);
+      assert.match(await buttons.first().getAttribute("aria-label"),/^Left, Monte Fiamma,/);
+      assert.equal(await panel.locator(".ac-turns .ac-ridge").count(),4);
       assert.equal(await pick.getAttribute("aria-pressed"),"false");
       await pick.click();
-      await panel.locator(".ac-turns button:last-child[aria-pressed=true]").waitFor();
+      await panel.locator(".ac-turns button[aria-pressed=true]").filter({hasText:road}).waitFor();
       await panel.getByText("Turn set · "+road,{exact:true}).waitFor();
     }
     if(intervals){
@@ -2223,13 +2236,13 @@ try{
     await a.dialog.locator(".al-turn").getByText(/Orchard hills/).click();
     const announcement=a.dialog.locator(".al-turn-status");
     assert.match(await announcement.textContent(),/Selected Right, Orchard hills/);
-    const flat=a.dialog.locator(".al-turn button").first();
-    assert.equal(await flat.getAttribute("aria-keyshortcuts"),"1 ArrowLeft");
-    await a.p.keyboard.press("ArrowLeft");assert.equal(await flat.getAttribute("aria-pressed"),"true");
-    assert.match(await announcement.textContent(),/Selected Left, Opal Bay/);
-    await a.p.keyboard.press("ArrowRight");assert.equal(await flat.getAttribute("aria-pressed"),"false");
+    const island=a.dialog.locator(".al-turn button").first();
+    assert.equal(await island.getAttribute("aria-keyshortcuts"),"1 ArrowLeft");
+    await a.p.keyboard.press("ArrowLeft");assert.equal(await island.getAttribute("aria-pressed"),"true");
+    assert.match(await announcement.textContent(),/Selected Left, Monte Fiamma/);
+    await a.p.keyboard.press("ArrowRight");assert.equal(await island.getAttribute("aria-pressed"),"false");
     assert.match(await a.dialog.locator(".al-heading").innerText(),/Next · Orchard hills/);
-    await a.p.keyboard.press("ArrowLeft");
+    await a.p.keyboard.press("2");
     assert.match(await a.dialog.locator(".al-heading").innerText(),/Next · Opal Bay/);
     await a.p.keyboard.press("ArrowUp");
     assert.match(await a.dialog.locator(".al-heading").innerText(),/Next · Alba Marina/);
