@@ -371,31 +371,46 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book,setting
   };
 }
 
-export function locker({data,kit,style,settings,store,wear,btn,notice,astraAccount}){
+export function locker({data,kit,style,settings,store,wear,btn,notice,astraAccount,view}){
   const list=h("div.ag-locker");
-  const render=()=>list.replaceChildren(...data.slots.map((slot,i)=>{
+  const slotRow=(slot,i)=>{
     const row=h("div",{},h("span",{},String(i+1).padStart(2,"0")),h("strong",{},slot?bikes[slot.kit[3]].name:"Empty"));
     if(slot){
       const specs=[slot.parts?.ring&&slot.parts.ring+" T",slot.parts?.width&&slot.parts.width+" mm",slot.psi&&slot.psi+" psi"];
       if(specs.some(Boolean))row.lastChild.append(h("small",{},specs.filter(Boolean).join(" · ")));
       const chip=h("i",{"aria-hidden":"true"});
       chip.style.background=slot.style.primary||kitColour(slot.kit[0]);row.firstChild.prepend(chip);
-      const load=btn("Wear",()=>wear(slot));load.setAttribute("aria-label","Wear kit "+(i+1));
+      const load=btn("Wear",()=>{
+        view.kitsOpen=true;
+        wear(slot,i,document.activeElement===load);
+      });
+      load.setAttribute("aria-label","Wear kit "+(i+1));
+      load.dataset.kitWear=i;
       row.append(load);
     }
     const save=btn(slot?"Replace":"Save",async()=>{
       const next=data.slots.slice();next[i]=slotData({kit,style,psi:settings.psi,parts:settings.parts});
       if(await store(next)){
-        data.slots=next;render();notice.textContent="Kit "+(i+1)+" saved";
+        data.slots=next;
+        if(row.isConnected){
+          // Leave other slots and their focus alone during a save.
+          const focused=document.activeElement===save;
+          const replacement=slotRow(next[i],i);
+          row.replaceWith(replacement);
+          if(focused)replacement.lastElementChild.focus({preventScroll:true});
+          notice.textContent="Kit "+(i+1)+" saved";
+        }
       }
     });
-    save.setAttribute("aria-label","Save to slot "+(i+1));
+    save.setAttribute("aria-label",(slot?"Replace kit ":"Save to slot ")+(i+1));
     row.append(save);
     return row;
-  }));
-  render();
-  return h("details.ag-tailor",{},h("summary",{},icon("bookmark",16),"Saved kits",
-    astraAccount&&h("small.ag-scope",{},"This device")),list,
+  };
+  list.append(...data.slots.map(slotRow));
+  return h("details.ag-tailor",{open:view.kitsOpen,
+    ontoggle:e=>{if(e.currentTarget.isConnected)view.kitsOpen=e.currentTarget.open;}},
+    h("summary",{},icon("bookmark",16),"Saved kits",
+      astraAccount&&h("small.ag-scope",{},"This device")),list,
     h("small",{},"Saves your look, bike, components and virtual tyre pressure on this device."));
 }
 

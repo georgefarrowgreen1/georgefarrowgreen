@@ -1141,8 +1141,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       finally{wardrobe.saving=false;}
     };
     equipment.append(...room.controls,btn([icon("bookmark",17),"Save kit on device"],()=>store()),note,
-      locker({data:wardrobe,kit,style,settings,store,btn,notice:note,astraAccount,wear(slot){
+      locker({data:wardrobe,kit,style,settings,store,btn,notice:note,astraAccount,view,wear(slot,index,focused){
+        const dialog=focused&&panel.closest("dialog");
         kit=slot.kit.slice();style=visibleStyle(slot.style);settings.psi=slot.psi;settings.parts=slot.parts;settings.bike=bikes[kit[3]].mass;redraw();
+        if(dialog)dialog.querySelector(`[data-kit-wear="${index}"]`)?.focus();
       }}));
     const fair=h("input",{type:"checkbox",checked:settings.equal,onchange:()=>{settings.equal=fair.checked;redraw();}});
     fair.disabled=state.stage!=null;
@@ -1431,9 +1433,13 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       actions.append(scoutButton);
       if(guide)actions.append(guide);
     }
-    if(state.homePlan&&!paused)course.append(timeSummary(state.homePlan,()=>{
+    if(state.homePlan&&!paused)course.append(timeSummary(state.homePlan,e=>{
+      const control=e.currentTarget;
+      const dialog=document.activeElement===control&&control.closest("dialog");
       delete state.homePlan;
       redraw();
+      // This action removes its own button, not the chosen route.
+      if(dialog)dialog.querySelector(".as-route-change")?.focus();
     }));
     course.append(details);
     if(event){

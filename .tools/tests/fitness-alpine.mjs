@@ -918,6 +918,73 @@ async function desktopMenus(){
   console.log("PASS desktop and compact setup, kit preview, devices, graphics, guided steps and stacked phone controls");
 }
 
+// ASTRA_REMOVE_PLAN_FOCUS=1. Removing a plan keeps the selected route
+// but takes away the Remove button; return keyboard focus to a useful control.
+async function removePlanFocus(){
+  const failures=[];
+  for(const [width,height] of [[320,568],[390,844],[1440,900]]){
+    const {p,dialog,click,shot}=await open(alex,width>=1200,width,width===320?"light":"dark",true);
+    try{
+      await p.setViewportSize({width,height});
+      const change=dialog.getByRole("button",{name:"Change route",exact:true});
+      await click("Change route");
+      await p.getByRole("button",{name:"Plan by time",exact:true}).click();
+      const first=p.locator(".as-timed-option[data-recommended=true]").first();
+      const course=await first.locator("strong").first().innerText();
+      await first.click();
+      await dialog.getByRole("button",{name:"Remove time plan",exact:true}).press("Enter");
+      assert.equal(await dialog.locator(".as-time-summary").count(),0);
+      assert.equal(await dialog.locator(".as-route-name h3").innerText(),course);
+      if(!await change.evaluate(el=>document.activeElement===el))failures.push(width+" lost focus after removing a time plan");
+      await shot("removed-plan-"+width);
+    }finally{await p.context().close();}
+  }
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(failures,[]);
+  console.log("PASS plan removal preserves the route and returns focus on phone and desktop");
+}
+
+// ASTRA_KIT_FOCUS=1. Saving and wearing a kit should not send keyboard
+// users back to the top or close their current Garage drawer.
+async function savedKitFocus(){
+  const failures=[];
+  for(const [width,height] of [[320,568],[390,844],[1440,900]]){
+    const {p,dialog,click,choose,shot}=await open(alex,width>=1200,width,width===320?"light":"dark",true);
+    try{
+      await p.setViewportSize({width,height});
+      await click("Garage");
+      const summary=dialog.locator("summary").filter({hasText:"Saved kits"});
+      const list=dialog.locator(".ag-locker");
+      const slot=n=>list.locator(":scope > div").nth(n-1);
+      const action=n=>slot(n).getByRole("button",{name:/^(Save to slot|Replace kit) /});
+      const check=(value,reason)=>{if(!value)failures.push(width+" "+reason);};
+      await summary.click();
+      await choose("Jersey","2");
+      await action(1).press("Enter");
+      await dialog.getByText("Kit 1 saved",{exact:true}).waitFor();
+      check(await action(1).evaluate(el=>document.activeElement===el),"focus stays on the saved slot");
+      check(await action(1).getAttribute("aria-label")==="Replace kit 1","replacement names the action");
+      await shot("kits-save-"+width);
+      await list.evaluate(el=>{
+        el.children[1].querySelector("button").click();
+        el.children[2].querySelector("button").focus();
+      });
+      await dialog.getByText("Kit 2 saved",{exact:true}).waitFor();
+      check(await action(3).evaluate(el=>document.activeElement===el),"saving another row does not steal focus");
+      await choose("Jersey","0");
+      const wear=slot(1).locator('[aria-label="Wear kit 1"]');
+      await wear.press("Enter");
+      check(await list.evaluate(el=>el.closest("details").open),"wear keeps the Saved kits drawer open");
+      check(await wear.evaluate(el=>document.activeElement===el),"wear keeps focus on that kit");
+      assert.equal(await dialog.getByRole("combobox",{name:"Jersey",exact:true}).inputValue(),"2");
+      await shot("kits-wear-"+width);
+    }finally{await p.context().close();}
+  }
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(failures,[]);
+  console.log("PASS Saved kits actions and focus on phone and desktop");
+}
+
 // ASTRA_PLANNER_FIT=1. Present time-budget matches before overruns without
 // changing the timing model, the recommendation or the available rides.
 async function plannerFit(){
@@ -1611,6 +1678,10 @@ try{
     assert.deepEqual(errors,[]);
   }else if(process.env.ASTRA_DESKTOP_MENUS){
     await desktopMenus();
+  }else if(process.env.ASTRA_REMOVE_PLAN_FOCUS){
+    await removePlanFocus();
+  }else if(process.env.ASTRA_KIT_FOCUS){
+    await savedKitFocus();
   }else if(process.env.ASTRA_PLANNER_FIT){
     await plannerFit();
   }else if(process.env.ASTRA_PLANNER_NAV){
