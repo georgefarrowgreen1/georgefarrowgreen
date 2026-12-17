@@ -38,3 +38,18 @@ dialog.ah-dialog::backdrop {background:#010919a8;-webkit-backdrop-filter:blur(12
 .ah-dialog footer {justify-content:space-between;margin-top:12px}
 .ah-dialog footer p {font-size:13px}
 .ah-dialog button.ah-retry {padding:6px;flex:none;color:#9af8db;background:none;border:none;font-size:13px}
+@media (min-width:880px) {
+  dialog.ah-dialog[open] {
+    width:min(800px,calc(100vw - 64px));display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:16px
+  }
+  .ah-dialog :is(header,section,footer),.ah-dialog>p {grid-column:1/-1}
+  .ah-dialog h2 {font-size:26px}
+  .ah-dialog .ah-incoming {grid-template-columns:minmax(0,1fr) 180px;gap:6px 24px;padding:18px}
+  .ah-dialog .ah-incoming small {grid-column:1/-1}
+  .ah-dialog .ah-incoming strong {font-size:22px;overflow-wrap:anywhere}
+  .ah-dialog .ah-incoming>div {grid-area:2/2/5/3;flex-direction:column;justify-content:center;align-items:stretch;margin:0}
+  .ah-dialog .ah-incoming button {flex:none}
+  .ah-dialog .ah-change:not([hidden])~footer {grid-column:2;margin:0}
+  .ah-dialog .ah-outgoing {grid-template-columns:1fr 1.65fr 1fr;gap:14px;align-items:center}
+  .ah-dialog .ah-outgoing small {grid-column:1/3}
+}

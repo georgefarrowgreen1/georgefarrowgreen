@@ -795,6 +795,71 @@ async function browseRoutes(){
   }
   assert.deepEqual(errors,[]);
 }
+// ASTRA_DESKTOP_MENUS=1. Check the actual panel geometry, including a
+// compact Mac-size window. The same flow must still stack on a phone.
+async function desktopMenus(){
+  for(const [width,height] of [[1440,900],[900,610],[390,844]]){
+    const wide=width>=880;
+    const {p,dialog,click,choose,shot}=await open(alex,wide,width,width===900?"light":"dark",true);
+    await p.setViewportSize({width,height});
+    const body=dialog.locator(".rr-body");
+    const check=async(name,left,right)=>{
+      // The Garage attaches rotation controls after its first resize.
+      await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+      const [a,b]=await Promise.all([left,right].map(s=>body.locator(s).boundingBox()));
+      assert(a&&b&&a.width>260&&b.width>260,name+" panels have room at "+width);
+      if(wide)assert(a.x+a.width<=b.x&&a.y<b.y+b.height&&b.y<a.y+a.height,name+" in two columns at "+width);
+      else assert(a.y+a.height<=b.y,name+" stacks on the phone");
+      assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1),name+" fits at "+width);
+      if(width===1440)assert(await body.evaluate(el=>el.scrollHeight<=el.clientHeight+1),name+" fits vertically");
+      await shot("menu-"+width+"-"+name);
+    };
+    await click("Devices");
+    await check("devices",wide?".as-devices":".as-ready",wide?".as-ready":".as-devices");
+    await click("Display");
+    await check("display",".as-display",".ax-graphics");
+    await choose("Frame target","90");
+    await click("Garage");
+    await check("garage",".ag-hero",".ag-shop");
+    await click("Display");
+    assert.equal(await dialog.getByRole("combobox",{name:"Frame target"}).inputValue(),"90");
+    await click("Ride");
+    await click("Guided setup");
+    const steps=[".al-fit",".ag-shop",".as-devices",".as-ready"];
+    for(const [i,panel] of steps.entries()){
+      const active=dialog.locator('.as-progress [aria-current="step"]');
+      assert.equal(await active.isVisible(),wide);
+      assert.equal(await active.textContent(),await dialog.locator(".as-guide h3").textContent());
+      await check("guide-"+i,i===1?".ag-hero":".as-guide",panel);
+      if(i<3)await click("Next");
+    }
+    await click("Back");
+    assert(await dialog.locator(".as-devices").isVisible());
+    if(width===1440){
+      await click("Back");
+      await click("Back");
+      await click("Skip guide");
+      await choose("Ride with","race");
+      await click("Start ride");
+      await dialog.locator(".al-load").waitFor({state:"hidden"});
+      const drawer=dialog.locator(".al-buttons button[aria-expanded]");
+      await p.waitForFunction(()=>document.querySelector(".al-crowd")?.childElementCount>=8);
+      await drawer.click();
+      await p.waitForFunction(()=>{
+        const list=document.querySelector(".al-crowd"),panel=document.querySelector(".al-racing");
+        return !panel.hidden&&panel.offsetWidth>480&&list.childElementCount>=3&&
+          getComputedStyle(list).visibility==="visible"&&list.getBoundingClientRect().bottom<=panel.getBoundingClientRect().top;
+      });
+      await shot("menu-1440-peloton");
+      await drawer.click();
+      await p.waitForFunction(()=>document.querySelector(".al-crowd")?.childElementCount>=8);
+    }
+    await p.context().close();
+  }
+  assert.deepEqual(errors,[]);
+  console.log("PASS desktop and compact setup, kit preview, devices, graphics, guided steps and stacked phone controls");
+}
+
 // ASTRA_PLANNER=1. Choose a real road by time, ride it, recover the draft,
 // then go back the way we came. No sensor or private route is required.
 async function planByTime(){
@@ -865,6 +930,12 @@ async function planByTime(){
     await check(summary,"map");
     assert.match(await summary.innerText(),/60\s*min.*200\s*W/);
     await checkRouteText(summary.locator("span"),width);
+    const clear=await summary.evaluate(el=>{
+      const banner=el.closest(".al-course").querySelector(".al-tour");
+      const shade=getComputedStyle(banner,"::after");
+      return shade.content==="none"||banner.getBoundingClientRect().bottom-parseFloat(shade.bottom)<=el.getBoundingClientRect().top+.5;
+    });
+    assert(clear,"The route title shade ends before the return card at "+width);
     await click("Start ride");
     await dialog.locator(".al-load").waitFor({state:"hidden"});
     const checkTime=async title=>{
@@ -1380,6 +1451,8 @@ try{
     await reconnectRide("trainer",1440);
     await reconnectRide("power",390);
     assert.deepEqual(errors,[]);
+  }else if(process.env.ASTRA_DESKTOP_MENUS){
+    await desktopMenus();
   }else if(process.env.ASTRA_PLANNER){
     await planByTime();
   }else if(process.env.ASTRA_ROUTES){

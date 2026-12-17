@@ -158,6 +158,19 @@ dialog.ax-licence{
   .ax-licence .ax-options .ax-forgot{padding:0;font-size:13px}
   .ax-licence label.ax-trust{font-size:13px}
 }
+/* Give the account menu and its subpages a common desktop layout.
+   Keep instructions beside the controls and forms at a readable width. */
+@media(min-width:960px) and (min-aspect-ratio:1/1){
+  dialog.ax-licence[open][data-step=account]{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);
+    grid-template-rows:auto auto auto 1fr;column-gap:34px;align-items:start;
+    width:840px;margin:auto;padding:30px 34px 34px
+  }
+  .ax-licence[data-step=account] .ax-heading{position:static;grid-column:1/-1;font-size:21px;margin-bottom:20px}
+  .ax-licence[open][data-step=account] h2{font-size:30px;margin:0}
+  .ax-licence[data-step=account] .ax-list{grid-column:2;grid-row:2/-1;margin:0;gap:12px}
+  .ax-licence[data-step=account] .ax-list :is(.ax-field:first-of-type,.ax-submit:first-child,p:first-child){margin-top:0}
+}
 @media(prefers-reduced-motion:no-preference){
   .ax-licence[open] :is(form,.ax-list,.ax-safe){animation:ax-enter .21s ease-out}
   @keyframes ax-enter{from{opacity:.25;transform:translateY(6px)}}

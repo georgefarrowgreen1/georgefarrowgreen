@@ -270,6 +270,12 @@ try{
   assert.equal(await p.locator(".rr-modes,.rr-alpine").count(),0);
   await button("Devices").click();
   await p.getByText("Mac Bluetooth",{exact:true}).waitFor();
+  const split=async(left,right)=>{
+    const [a,b]=await Promise.all([left,right].map(selector=>p.locator(selector).boundingBox()));
+    assert(a.width>400&&b.width>400&&a.x+a.width<b.x,left+" and "+right+" should use both Mac columns");
+  };
+  await split(".as-devices",".as-ready");
+  await shot("devices");
   assert(!/compatible browser|Outdoor|Today · Weather/.test(await p.locator("body").innerText()));
   await button("Ride").click();
   await shot("setup");
@@ -284,6 +290,8 @@ try{
   await button("Display").click();
   await p.getByRole("combobox",{name:"Season",exact:true}).selectOption("winter");
   await p.getByRole("combobox",{name:"Frame target",exact:true}).selectOption("90");
+  await split(".as-display",".ax-graphics");
+  await shot("display");
   assert.equal(await p.evaluate(()=>window.outputs.length),0);
   await p.getByRole("slider",{name:"Ride volume"}).fill("0");
   await button("Devices").click();

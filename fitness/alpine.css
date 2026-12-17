@@ -684,7 +684,7 @@ dialog.rr.as-studio {
 .as-studio .as-nav button {display:flex;gap:3px;flex-direction:column;justify-content:center;align-items:center;font-size:12px;font-weight:610;min-height:49px;padding:3px;color:var(--rr-soft);border-radius:13px;background:none}
 .as-studio .as-nav button[aria-pressed=true] {background:var(--wash);color:var(--rr-hot);font-weight:710}
 .as-studio .al-garage canvas {display:block;width:100%;height:auto;background:radial-gradient(ellipse at 57% 54%,#4c8090,#1c4458 51%,#0d2336);border-radius:14px}
-.as-studio .al-garage button,.as-studio .as-display button,.as-studio .al-remember+button {width:100%}
+.as-studio .al-garage button,.as-studio .ax-graphics button,.as-studio .al-remember+button {width:100%}
 .as-studio .al-measures label {font-size:12px}
 .as-studio .al-measures label input {padding:6px}
 .as-studio .al-volume {border-top:1px solid var(--rr-line);padding-top:8px}
@@ -890,14 +890,13 @@ dialog.rr.as-studio:has([data-phase=discard]) {height:auto;border-radius:22px;wi
 .as-studio .al-remember input:checked {background:var(--rr-hot)}
 .as-studio .al-remember input:checked::after {transform:translateX(16px);background:var(--rr-surface)}
 .as-studio .al-remember input:disabled {opacity:.6}
-.as-studio .rr-panel.as-display .ax-graphics {border-block:1px solid var(--rr-line);padding-block:15px;margin-block:6px}
 .as-studio .ax-graphics>.rr-field {display:grid;grid-template-columns:1fr minmax(0,60%);align-items:center}
 .as-studio .as-display {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
 .as-studio .as-display>:not(label.rr-field,.al-weather) {grid-column:1/-1}
 .as-studio .as-display>*+*:not(.rr-sensor) {margin-top:0}
 .as-studio .ax-graphics small:empty {display:none}
 .as-studio .ax-graphics small {margin-top:8px}
-.as-studio .as-plan select,.as-studio .as-display select,.as-studio .al-picker select {text-overflow:ellipsis}
+.as-studio .as-plan select,.as-studio :is(.as-display,.ax-graphics) select,.as-studio .al-picker select {text-overflow:ellipsis}
 @media (max-width:450px) {
   .as-studio .as-display {grid-template-columns:minmax(0,1fr)}
   .as-studio .as-stats,.as-studio .as-report>.as-stats {padding-block:11px}
@@ -1172,7 +1171,7 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 .rr.as-studio .al-remember input:checked::after {transform:translateX(20px);background:light-dark(#fff,#093636)}
 .rr.as-studio .al-anywhere>b {display:flex;align-items:center;gap:9px;letter-spacing:-.02em;font-size:18px}
 .rr.as-studio .al-anywhere>b>svg {color:var(--rr-hot)}
-.rr.as-studio :is(.al-anywhere,.as-kit,.as-display,.as-companion) button:not(.as-garage-tabs button) {border-radius:30px;min-height:44px}
+.rr.as-studio :is(.al-anywhere,.as-kit,.ax-graphics,.as-companion) button:not(.as-garage-tabs button) {border-radius:30px;min-height:44px}
 .rr.as-studio .rr-body .al-course,.rr.as-studio .rr-body .as-report {
   background:none;
   box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;
@@ -1180,7 +1179,10 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 }
 .rr.as-studio .al-tour {background:none;padding:16px 5px 20px;min-height:clamp(132px,19dvh,216px);border:0;overflow:visible}
 .rr.as-studio .al-tour::after {
-  background:radial-gradient(ellipse at 38% 60%,#041326a6 0%,transparent 67%);inset:auto 0 -30% auto;height:155%;width:160%;
+  /* Fade the title shade to zero inside its own bounds. An overhanging
+     layer leaves a hard edge across translucent cards as they scroll. */
+  background:radial-gradient(ellipse closest-side at 45% 50%,#041326b8,#04132680 42%,transparent 100%);
+  inset:auto 0 0 auto;height:100%;width:160%;
 }
 .rr.as-studio .as-place {text-shadow:0 2px 10px #001c3299}
 .rr.as-studio .as-place small {font-size:11px;letter-spacing:.16em;color:#c7ffed}
@@ -2468,3 +2470,116 @@ dialog.as-route-browser.as-timing[open] {
 .al-home-time b {white-space:nowrap}
 .al-hud .ac-road[data-return]:not([aria-pressed=true]) .ac-slope span {color:#a2f8e2}
 .al-hud .ac-road:is([data-return=over],[data-return=tight]):not([aria-pressed=true]) .ac-slope span {color:#ffcb99}
+
+/* Keep times, privacy controls and actions together on larger screens. */
+@media (min-width:880px) {
+  .rr.as-studio dialog.ax-board[open] {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;column-gap:18px;
+    width:min(740px,calc(100vw - 64px));max-height:88dvh;padding:22px
+  }
+  .rr.as-studio .ax-board>div,.rr.as-studio .ax-board>small:last-of-type:not(:first-of-type),
+  .rr.as-studio .ax-board>button:only-of-type {grid-column:1/-1}
+  .rr.as-studio .ax-board>.ax-links b {font-size:24px}
+  .rr.as-studio .ax-board>.rr-field {grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px}
+  .rr.as-studio .ax-board>div:not(.ax-links) {
+    max-height:clamp(156px,88dvh - 336px,480px);overflow:auto;overscroll-behavior:contain;
+    scrollbar-width:thin;scroll-padding-block:4px
+  }
+  .rr.as-studio .ax-board>div:not(.ax-links) button {
+    display:grid;grid-template-columns:minmax(0,1fr) auto 5em;gap:18px;padding-inline:16px;
+    text-align:end;font-size:15px;font-variant-numeric:tabular-nums;outline-offset:-3px
+  }
+}
+
+/* Live ride drawers stay beside the rider on desktop, including when both
+   are open. Leave the wide shortcut row intact for the four fork keys. */
+@media (min-width:1024px) and (min-height:521px) {
+  .rr .al-hud {--ride-drawer:min(37vw,560px)}
+  .rr .al-hud:has(>.al-help:not([hidden])) .al-crowd {visibility:hidden}
+  .rr .al-hud:has(>:is(.al-racing,.al-help):not([hidden])) .al-tip {
+    left:50%;max-width:calc(100% - 2 * (var(--right) + var(--ride-drawer) + 8px));overflow-wrap:anywhere
+  }
+  .rr .al-hud :is(.al-racing,.al-help) {
+    width:var(--ride-drawer);max-width:none;padding:clamp(14px,1.3vw,22px);
+    max-height:calc(100% - var(--top) - var(--base) - .635 * var(--wing) - 82px);
+    font-size:clamp(14px,1.06vw,17px)
+  }
+  .rr .al-hud .al-racing {grid-template-columns:minmax(0,1fr);gap:clamp(8px,1.2dvh,14px)}
+  .rr .al-hud .al-racing button {font-size:inherit;white-space:normal}
+  .rr .al-hud .al-racing b,.rr .al-hud .al-help header {font-size:1.16em}
+  .rr .al-hud .al-racing :is(small,.ar-key),.rr .al-hud .al-racing>div>span {font-size:.94em}
+  .rr .al-hud .ar-riders>button {max-width:none}
+  .rr .al-hud .ar-riders>button:not(.ar-pin):hover {background:#afffe7}
+  .rr .al-hud .al-help:not([hidden]) {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1.6em;
+    left:auto;right:var(--right);transform:none
+  }
+  .rr .al-hud .al-help :is(header,div:first-of-type) {grid-column:1/-1}
+  .rr .al-hud .al-help button {min-width:40px;min-height:40px}
+  .rr .al-racing:not([hidden])~.al-help:not([hidden]) {left:var(--left);right:auto}
+  .rr .al-turn:not([hidden])~.al-racing:not([hidden])~.al-help:not([hidden]) {
+    bottom:calc(var(--base) + 264px);max-height:calc(100% - var(--top) - var(--base) - 274px)
+  }
+}
+@media (min-width:1200px) and (min-height:521px) {
+  .rr .al-hud .ar-riders:has(>.ar-views:first-of-type:not([hidden]))>b {grid-column:1}
+  .rr .al-hud .ar-riders>.ar-views:first-of-type {grid-column:2}
+}
+
+/* Keep the route and ride text from showing through the times sheet on
+   renderers without backdrop blur. */
+.rr.as-studio dialog.ax-board {
+  background:linear-gradient(145deg,var(--rr-surface),transparent),var(--rr-paper)
+}
+
+/* Keep the tab strip in the same place. Use the route column for the
+   settings being edited, leaving the ride controls in the footer. */
+.rr.as-studio .as-progress {display:none}
+@media(min-width:880px) {
+  .rr.as-studio .al-course:has(.as-time-summary) .al-route-atlas.al-atlas {height:clamp(206px,100dvh - 552px,440px)}
+  .rr.as-studio [data-area=Devices]:not([data-guide]):has(.as-split:not([hidden])) {grid-template-rows:auto auto auto 1fr}
+  .rr.as-studio .al-options:not([data-guide]):has(.as-split:not([hidden])) .al-course {display:none}
+  .rr.as-studio .al-options:not([data-guide]) .as-nav {grid-area:1/2}
+  .rr.as-studio .al-options:not([data-guide]) .al-equipment:has(>.as-split:not([hidden])),
+  .rr.as-studio .al-options:not([data-guide]) .as-split:not([hidden]) {display:contents}
+  .rr.as-studio .al-options:not([data-guide]) .as-split>.rr-panel {grid-column:2}
+  .rr.as-studio .al-options:not([data-guide]) .as-split>:is(.as-devices,.as-display) {grid-area:1/1/-1/2}
+  .rr.as-studio .ax-graphics {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end
+  }
+  .rr.as-studio .ax-graphics>:is(h3,small,.al-remember,button:only-of-type) {grid-column:1/-1}
+  .rr.as-studio .rr-body .ax-graphics>* {margin:0}
+  .rr.as-studio .rr-body .ax-graphics>.rr-field {grid-template-columns:minmax(0,1fr)}
+  .rr.as-studio .ax-graphics select {width:100%;min-width:0}
+  .rr.as-studio .ax-graphics>small+.rr-field+.al-remember {grid-column:2}
+  .rr.as-studio .rr-body:has(>.as-guide) {
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);grid-template-rows:auto 1fr;
+    align-items:start;gap:16px clamp(20px,3vw,48px)
+  }
+  .rr.as-studio .as-guide {grid-area:1/1;max-width:none;margin:0}
+  .rr.as-studio .as-guide h3 {font-size:clamp(24px,2.2vw,32px);letter-spacing:-.03em}
+  .rr.as-studio .as-guide p {font-size:16px;line-height:1.45;text-wrap:pretty}
+  .rr.as-studio .as-progress {
+    display:flex;gap:8px;text-align:center;list-style:none;margin:20px 0 0;padding:0;
+    font-size:13px;font-weight:600;line-height:1.25;color:var(--rr-hot)
+  }
+  .rr.as-studio .as-progress li {flex:1;text-wrap:balance}
+  .rr.as-studio .as-progress li::before {content:"";display:block;margin-bottom:8px;height:4px;border-radius:4px;background:currentColor}
+  .rr.as-studio .as-progress [aria-current]~li {color:var(--rr-soft)}
+  .rr.as-studio .as-progress [aria-current]~li::before {background:var(--rr-line)}
+  .rr.as-studio .al-options[data-guide],.rr.as-studio .al-options[data-guide] :is(.al-equipment,.al-garage:not([hidden])) {display:contents}
+  .rr.as-studio .al-options[data-guide] :is(.ag-shop,#as-Devices) {grid-area:1/2/3/3}
+  .rr.as-studio .al-options[data-guide="1"] .ag-hero {grid-area:2/1;margin:0}
+  .rr.as-studio .al-options[data-guide="1"] .ag-display canvas[role=img] {height:clamp(190px,100dvh - 620px,370px);max-height:none}
+  .rr.as-studio:has([data-guide]) .rr-foot {justify-content:flex-end}
+  .rr.as-studio:has([data-guide]) .rr-foot button {max-width:min(26%,330px)}
+}
+@media(min-width:1180px) {
+  .rr.as-studio .ag-camera:not([hidden]) {
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(235px,1.25fr);gap:12px;align-items:center;padding-top:9px
+  }
+  .rr.as-studio .as-kit {row-gap:4px}
+  .rr.as-studio .as-kit>.ag-tailor {padding-top:0}
+  .rr.as-studio .as-kit>details>summary {min-height:40px}
+  .rr.as-studio .as-kit>.al-rack {grid-template-columns:repeat(4,minmax(0,1fr));column-gap:10px}
+}

@@ -1413,7 +1413,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const schedule=meet();block.append(schedule);
       requestAnimationFrame(()=>{if(schedule.isConnected)schedule.scrollIntoView({block:"nearest"});});
     }
-    const displayPanel=h("section.rr-panel.as-display",{},h("h3",{},icon("contrast"),"World & sound"),
+    const environment=h("section.rr-panel.as-display",{},h("h3",{},icon("contrast"),"World & sound"),
       label("Lighting",select([["cycle","Day to night"],...Object.entries(lighting).map(([k,v])=>[k,v.name])],lightingMode,k=>{lightingMode=k;})),weatherPicker(),sounds.setup());
     block.append(label("Ride with",select(state.stage!=null?[["race","Grand Tour"]]:event?[["friends","Event riders"]]:groupSelect().filter(([k])=>!offline||k!=="friends"),mode,k=>{mode=k;selected="";event=null;broadcast=false;redraw();})));
     if((mode==="solo"||mode==="friends")&&!event&&state.stage==null&&!state.tt){
@@ -1427,7 +1427,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       })),hint);
       describe();
     }
-    const graphics=h("div.ax-graphics",{},h("h3",{},icon("sliders"),"Graphics & display"),
+    const graphics=h("section.rr-panel.ax-graphics",{},h("h3",{},icon("sliders"),"Graphics & display"),
       label("Season",select([["calendar","Seasonal snow line"],["summer","Summer"],["autumn","Autumn"],["winter","Winter"],["spring","Spring"]],season,k=>{season=k;})),
       label("Graphics",select([["auto","Adaptive"],["cinematic","Cinematic · up to 4K"],["ultra","Ultra"],["high","High"],["balanced","Balanced"],["performance","Performance"]],quality,k=>{quality=k;})),
       label("Frame target",select([["0",mac?"Adaptive · 60–120 fps":"Display refresh"],["60","60 fps"],["90","90 fps"],["120","120 fps"],...(mac?[["144","144 fps"],["165","165 fps"],["240","240 fps"]]:[])],String(rate),k=>rate=Number(k))));
@@ -1470,7 +1470,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       graphics.append(h("small",{},s?s.name+" · "+s.width+" × "+s.height+" · "+s.hz+" Hz":"Use the Ride menu to select a display or show live data."));
       graphics.append(label("Render resolution",select([["0","Adaptive"],["1080","Up to 1080p"],["1440","Up to 1440p"],["2160","Up to 4K"],["2880","Up to 5K"],["3384","Up to 6K"],["4320","Up to 8K"]],String(state.pixels||0),v=>state.pixels=Number(v))));
     }
-    displayPanel.append(graphics);
+    const displayPanel=h("div.as-group.as-split",{},environment,graphics);
     if(mode==="twin")block.append(twinSetup(forms,settings,paused,peers[0]));
     if(mode==="race")block.append(h("small",{},"Virtual field · "+category(book.rating)+" · "+(book.rating||1000)+" rating"));
     if(mode==="race"&&!paused&&state.stage==null&&!event)block.append(virtualFormat(state,book));
@@ -1527,7 +1527,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         if(!mac)quick.append(receiver());
       }
     }
-    displayPanel.append(h("label.al-remember",{},frames,"Show frame rate"));
+    // During recovery the pairing panel can already be above the tabs.
+    if(devices.children.length>1&&devices.querySelector(".as-devices"))devices.classList.add("as-split");
+    graphics.append(h("label.al-remember",{},frames,"Show frame rate"));
     const status=btn([icon(connected?"wave":"bolt"),h("span",{},connected?connected+" connected":mac?"Mac Bluetooth":"Devices",
       h("small",{},hasSensor?"Sensor input":"Simulated watts won’t be saved")),icon("chev",17)],()=>selectArea("Devices"),".as-status");
     status.setAttribute("aria-label","Manage devices");
@@ -2616,10 +2618,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         const wide=desktop.wide.matches;
         const height=panel.clientHeight;
         const limit=!wide?8:height<605?3:height<=740?4:7;
-        // Reserve the space above the open controls for the chosen rider.
-        // Allow for the extra rider-type line on tall displays.
-        const room=traffic&&wide&&!racing.hidden?racing.offsetTop-crowd.offsetTop:Infinity;
-        const rows=traffic?clamp(Math.floor((room-90)/60),1,4):limit;
+        // Keep the roster above both Riders and Race controls. Budget for
+        // the heading and our own row, plus the extra line on virtual riders.
+        const room=wide&&!racing.hidden?racing.offsetTop-crowd.offsetTop:Infinity;
+        const rows=clamp(Math.floor((room-90)/(traffic?60:44)),1,traffic?4:limit);
         crowd.classList.toggle("ar-compact",room<150);
         // Friends keep priority in the live roster, even in a large pack.
         const visible=mode==="friends"?others.filter(q=>!q.ambient):others;

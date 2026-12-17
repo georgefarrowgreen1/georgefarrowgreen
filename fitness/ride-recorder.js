@@ -2015,15 +2015,18 @@ async function startRecorder(opts) {
     (main.querySelector(".as-guide h3")||main.querySelector(".as-nav button")).focus({preventScroll:true});
   }
   function walkthrough(studio){
-    const [title,note]=[
+    const steps=[
       ["Rider fit","Set your height and weight for realistic climbs, or leave the estimates in place."],
       ["Bike & kit","Choose your bike and equipment. Save more outfits in Garage at any time."],
       ["Connect sensors","Wake your trainer and pair nearby sensors. You can also ride with simulated power."],
       ["Ride readiness","Check live readings, cloud access and graphics. Save your setup on this device when ready."]
-    ][guideStep];
+    ];
+    const [title,note]=steps[guideStep];
     studio.dataset.guide=guideStep;
-    const intro=h("section.rr-panel.as-guide",{},h("small",{},"Step "+(guideStep+1)+" of 4"),
-      h("h3",{tabindex:-1},title),h("p",{},note));
+    const intro=h("section.rr-panel.as-guide",{},h("small",{},"Step "+(guideStep+1)+" of "+steps.length),
+      h("h3",{tabindex:-1},title),h("p",{},note),
+      h("ol.as-progress",{"aria-label":"Setup progress"},...steps.map(([name],index)=>
+        h("li",index===guideStep?{"aria-current":"step"}:{},name))));
     main.prepend(intro);
     const back=button(guideStep?"Back":"Skip guide",()=>guideTo(guideStep?guideStep-1:undefined));
     const next=button(guideStep===3?"Save setup":"Next",()=>guideTo(guideStep+1),".rr-main");
