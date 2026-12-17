@@ -23,7 +23,7 @@ try{
     await page.goto("https://fitness.localhost/");
     const result=await page.evaluate(async worker=>{
       const {createScene}=await import("/alpine-scene.js");
-      const {spawn,roads}=await import("/alpine-course.js");
+      const {spawn,roads,VOLCANO,volcano}=await import("/alpine-course.js");
       const canvas=document.querySelector("canvas");
       if(!worker)canvas.transferControlToOffscreen=undefined;
       const st={...spawn("free"),edge:7,s:roads[7].climb-3,speed:8,capture:true,
@@ -47,12 +47,39 @@ try{
         const colours=new Set();
         for(let i=0;i<rgba.length;i+=64)colours.add(rgba[i+1]);
         if(scene.takePhoto())throw Error("Replayed old snapshot");
+        // Verify the material survives both render paths and the calm
+        // setting. Avoid exact readbacks across colour spaces and GPUs.
+        const frames=[];
+        for(const [s,calm] of [[volcano.falls[1]-28,false],[volcano.tunnel[0]+735,true]]){
+          const ride={...st,...spawn("volcano"),edge:VOLCANO,s,speed:9};
+          // Yield between frames so the previous WebGL fence can signal.
+          // Like the ride loop, retry a skipped frame under GPU load.
+          let frame;
+          for(let tries=0;tries<8&&!frame;tries++){
+            await new Promise(requestAnimationFrame);
+            scene.render(ride,[],"day",performance.now(),"hoods",16.67,calm);
+            while(scene.waiting)await new Promise(resolve=>setTimeout(resolve,10));
+            frame=scene.takePhoto();
+          }
+          if(!frame)throw Error("Missing island capture at "+s);
+          const photo=document.createElement("canvas");
+          photo.width=frame.width;photo.height=frame.height;
+          const pen=photo.getContext("2d");
+          pen.drawImage(frame,0,0);frame.close?.();
+          const data=pen.getImageData(0,0,photo.width,photo.height).data;
+          let hot=0;
+          for(let i=0;i<data.length;i+=16){
+            if(data[i]>220&&data[i+1]>55&&data[i+2]<65)hot++;
+          }
+          frames.push(hot*16/data.length);
+        }
         document.body.replaceChildren(out);
-        return {asyncFrame,fallback,colours:colours.size,width:out.width};
+        return {asyncFrame,fallback,colours:colours.size,width:out.width,frames};
       }finally{scene.destroy();}
     },worker);
     assert.equal(result.asyncFrame,worker);
     assert.equal(result.fallback,false);
+    assert(result.frames.every(share=>share>.003&&share<.4),"lava is visible without flooding the frame "+result.frames);
     assert(result.colours>45&&result.width<=1440);
     if(process.env.ALPINE_SHOTS)await page.screenshot({path:process.env.ALPINE_SHOTS+"/summit-"+(worker?"worker":"main")+".png"});
     assert.deepEqual(errors,[]);

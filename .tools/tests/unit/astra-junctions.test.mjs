@@ -12,9 +12,9 @@ test("Astra shows the road riders will actually take in each direction at all ei
   for(let i=0;i<8;i++){
     const forward=junctionChoices(approach(i,1));
     const reverse=junctionChoices(approach(i,-1));
-    assert.deepEqual(forward.map(r=>r.pick),i===0?[2,0,1]:i===5?[2,0,1,3]:[1,4,7].includes(i)?[3,0,1,2]:[0,1,2,3]);
+    assert.deepEqual(forward.map(r=>r.pick),i===0?[3,2,0,1]:i===5?[2,0,1,3]:[1,4,7].includes(i)?[3,0,1,2]:[0,1,2,3]);
     for(const [index,r] of forward.entries()){
-      const back=reverse.at(-1-index),road=roads[i+8*r.pick];
+      const back=reverse.at(-1-index),road=roads[i===0&&r.pick===3?32:i+8*r.pick];
       assert.equal(r.name,road.name);
       assert.equal(back.name,r.name);
       for(const dir of [1,-1]){

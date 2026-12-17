@@ -14,7 +14,7 @@ void main(){
   vec3 q=sunView*(p-anchor);
   if(leaf==1)q.x+=n.x/64.;
   if(kind==29 || kind==30 || kind==32 || kind==5 || kind==9 || kind==13 || kind==16 || kind==20 ||
-    kind==39 || kind==25 || kind==26 || kind==62 || kind==65 || (kind>=48 && kind<=51))q.z=2.;
+    kind==39 || kind==25 || kind==26 || kind==62 || kind==65 || kind==70 || (kind>=48 && kind<=51))q.z=2.;
   gl_Position=vec4(q,1.);
 }`,depthFragment=`#version 300 es
 precision highp float;
@@ -543,6 +543,17 @@ void main(){
     point.y+=5.*sin(3.*drift)+1.46*sin(heat);
     uv.x=smoothstep(.77,.95,cos(heat));
   }
+  if(kind==70){
+    // A parabola in world metres. The carrier contracts continuously to
+    // zero at launch and landing. A reduced-motion scene has no embers.
+    float a=fract(rgb.r+n.y*time);
+    float arc=4.*a*(1.-a);
+    if(time<=0.){gl_Position=vec4(0.,0.,2.,1.);return;}
+    point+=vec3(n.x*a,rgb.g*arc,n.z*a);
+    float radius=rgb.b*min(1.,arc*3.);
+    point+=radius*(right*uv.x+up*uv.y*(1.+.85*abs(2.*a-1.)));
+    tint=vec3(1.,.22+.49*(1.-a),.027);
+  }
   if(kind==66){
     bool here=rgb.r==guidePanel.x;
     int pick=int(abs(rgb.g)-1.);
@@ -567,7 +578,10 @@ uniform sampler2D grain,forest,ridge;
 uniform highp sampler2DShadow occlusion;
 uniform bool shadows;
 uniform float time,twilight,kitIndex,season,front,detailLevel,opacity,shelter,seaAir,snowRise;
-uniform vec3 roadFilm;
+uniform vec3 roadFilm,boreAxis,vent;
+uniform float tube;
+uniform vec2 lavaLight;
+uniform vec4 bore; // tunnel centre and half length, in metres
 uniform vec2 cloudTravel;
 uniform vec4 stormBank; // upwind normal, incoming range in metres, precipitation
 uniform vec2 finish;
@@ -695,6 +709,32 @@ vec4 cloudVolume(vec3 v,float sun,vec2 q,float wall,vec3 low,vec3 high){
   return vec4(colour,1.-trans);
 }
 #endif
+// Sample a column of steam above the lip in world space. Depth keeps the
+// plume behind the crater, foreground ridges, bridge cables and riders.
+vec3 plume(vec3 c,vec3 v,float depth){
+  if(bore.w==0.||tube>.0||depth<230.)return c;
+  vec3 centre=vent-eye;
+  float t=dot(centre.xz,v.xz)/max(.01,dot(v.xz,v.xz));
+  if(t<=0.||t>=depth||t>9800.)return c;
+  vec3 q=t*v-centre;
+  if(q.y< -115.||q.y>625.||dot(q.xz,q.xz)>540.*540.)return c;
+  float h=clamp(q.y/625.,0.,1.);
+  vec2 drift=vec2(176.,38.)*h;
+  float radius=58.+206.*h;
+  float crosswind=dot(q.xz-drift,vec2(-v.z,v.x));
+  vec2 p=vec2(crosswind,q.y-4.*time)*.00105;
+  float curl=noise2(.56*p+.002*time);
+  float haze=.54*curl+.31*noise2(p*1.79+.04*curl)+.15*noise2(p*3.4);
+  float r=abs(crosswind+radius*1.51*(curl-.5))/radius;
+  float density=(1.-smoothstep(.12,1.44,r+.48-1.23*haze))
+    *smoothstep(-115.,-24.,q.y)*(1.-smoothstep(.25,1.,h))
+    *(1.-smoothstep(4200.,9800.,t))*smoothstep(.09,.62,haze);
+  vec3 steam=(fill+.44*beam)*(.14+.77*haze);
+  float fountain=1.-smoothstep(-25.,185.+52.*haze,q.y);
+  float flare=fountain*(1.-smoothstep(.25,1.7,r));
+  steam+=vec3(1.62,.36,.055)*flare*(.78+.22*sin(.94*time+4.*haze));
+  return mix(c,steam,density)+vec3(.31,.072,.012)*flare*max(0.,1.-t/8100.);
+}
 vec3 skyColour(vec3 v,float sun,vec3 haze){
   float h=max(0.,v.y);
   vec3 c=mix(haze,sky,1.-exp(-4.6*h));
@@ -815,7 +855,7 @@ vec2 mineral(float ice,float wet,float grit){
 vec3 land(inout vec3 normal,float d,out vec2 material){
   material=vec2(.94,.03);
   float fields=tint.g*(1.-smoothstep(960.,1240.,point.y));
-  float cropTone=min(1.,uv.x);
+  float cropTone=clamp(uv.x,0.,1.);
 #ifdef SOFTWARE
   vec4 a=texture(grain,point.xz*.0029+point.y*vec2(.00078,.0021));
   vec4 b=texture(grain,point.xz*.042);
@@ -826,6 +866,7 @@ vec3 land(inout vec3 normal,float d,out vec2 material){
   c=mix(c,vec3(.912,.796,.56),tint.b);
   float cliff=smoothstep(.09,.326,1.-normal.y+.00021*point.y+.23*(n-.5));
   c=mix(c,vec3(.411,.396,.389),cliff);
+  c=mix(c,vec3(.203,.168,.16)*(.76+.53*n),max(-uv.x,0.));
   // Wind scours steep faces even above the snowline. Preserve blue
   // shadows and visible stone seams on the lower resolution path too.
   float snow=smoothstep(1420.,1950.,min(point.y-snowRise,2290.)+1020.*(n-.5)-3300.*(1.-normal.y));
@@ -894,6 +935,7 @@ vec3 land(inout vec3 normal,float d,out vec2 material){
   float seep=gully*smoothstep(.18,.62,steep)*(1.-smoothstep(.31,.5,fracture));
   stone*=1.-.31*seam-seep*(.12+.28*roadFilm.x);
   vec3 c=mix(grass,stone,cliff);
+  c=mix(c,stone*vec3(.66,.57,.56),max(-uv.x,0.));
   c=mix(vec3(.71,.66,.47),c,smoothstep(1.,6.,y));
   float line=min(y-snowRise,2290.)-1490.+(broad.r-.5)*1080.+(fracture-.5)*785.-3340.*steep;
   // Sheltered gullies and north faces keep snow below the main snowline.
@@ -1156,7 +1198,25 @@ void main(){
 #ifndef SOFTWARE
     air+=shafts(v,29.,sun);
 #endif
-    pixel=vec4(film(air),1.);return;
+    pixel=vec4(film(plume(air,v,30000.)),1.);return;
+  }
+  // Cut only terrain, including tile skirts and the distant mesh. The
+  // road and basalt vault conceal this cut at either end of the tunnel.
+  if(bore.w>0.&&(kind==3||kind==4||kind==69)&&abs(point.y-bore.y)<60.){
+    vec3 q=point-bore.xyz;
+    float along=dot(q.xz,boreAxis.xz);
+    float crossRoad=abs(dot(q.xz,vec2(-boreAxis.z,boreAxis.x)));
+    float reach=bore.w-abs(along);
+    float radius=mix(6.,22.,smoothstep(45.,115.,reach));
+    float height=q.y-along*boreAxis.y;
+    // Match the arched collar rather than cutting a rectangle above it.
+    if(kind==69&&d<96.&&crossRoad<32.&&reach> -30.)discard;
+    if(reach>0.&&height> -2.&&sq(crossRoad)+sq(max(0.,height-2.4))<sq(radius))discard;
+  }
+  if(kind==70){
+    float radius=dot(uv,uv);
+    if(radius>1.)discard;
+    pixel=vec4(film(tint*(1.45-.72*radius)),1.);return;
   }
   if(kind==60){
     float axle=min(abs(uv.y+.428),abs(uv.y-.582));
@@ -1211,6 +1271,26 @@ void main(){
       c=mix(c,vec3(.785,.857,.93)*(.27+fill),frostLine*smoothstep(.23,.6,c.g)*.92);
     }
     if(season==3.)c*=vec3(1.17,1.13,.88);
+  }else if(kind==67){
+    // Meter-scale rock strata, fine fractures and reflected molten light.
+    vec2 wall=uv*vec2(.048,.087);
+    float macro=noise2(wall*.16);
+    float grainy=noise2(wall+.061*macro);
+    float fault=smoothstep(.012,.087,abs(grainy-.485));
+    float grains=noise2(wall*3.14);
+    float ledge=sin(1.5*uv.y+.38*uv.x+12.*macro);
+    c=tint*vec3(.65,.8,1.03)*(.14+.31*grainy+.18*macro+.47*grains+.084*ledge)*(.62+.38*fault);
+    float bounce=1.-smoothstep(.4,10.,uv.y);
+    c+=vec3(.26,.065,.011)*bounce*(.25+.92*grainy);
+  }else if(kind==68){
+    // Slow shear between incandescent seams and cooler plates of crust.
+    vec2 flow=uv*vec2(.036,.083);
+    float n=noise2(flow*.33+vec2(-time*.008,0.));
+    float magma=noise2(flow+vec2(.18*n-time*.025,n*.12));
+    float veins=1.-smoothstep(.012,.125,abs(magma-.48));
+    float breakup=noise2(2.8*flow+vec2(-time*.082,magma*.27));
+    float heat=smoothstep(.27,.68,n*.41+magma*.42+.17*breakup);
+    c=mix(vec3(.105,.035,.032),tint*1.27,heat)+vec3(.9,.55,.11)*veins;
   }else if(kind==66){
     // Retroreflective lettering. The selected road alone gets a bright
     // mint panel and a black arrow, even after a last-second turn change.
@@ -1528,6 +1608,52 @@ void main(){
       c*=cavity();
     }
   }
+  // The same eight sinuous channels as the map. Anchor to world metres
+  // so a new terrain tile, camera cut or lower detail never moves a flow.
+  if((kind==3||kind==4)&&uv.x<0.&&point.y>150.){
+    vec2 offset=point.xz-vent.xz;
+    float r=length(offset);
+    if(r<900.){
+      float phase=(r-280.)*.012;
+      float bend=.16+.043*sin(phase)+.024*sin(phase*2.7);
+      float angle=atan(offset.y,offset.x+.00001)-bend;
+      float across=(fract(angle*1.273239545+.5)-.5)*.785398163*r;
+      float rock=noise2(.004*offset);
+      float channel=abs(across+16.*(rock-.5));
+      float width=(9.+17.*rock)*(1.-smoothstep(300.,825.,r));
+      float hot=1.-smoothstep(width*.46,width+1.,channel);
+      float split=abs(channel-24.-14.*sin(phase*1.73+rock));
+      hot=max(hot,(1.-smoothstep(0.,5.,split))*smoothstep(.32,.61,rock));
+      float margin=1.-smoothstep(width,width*2.7+12.,channel);
+      float rim=1.-smoothstep(257.,368.,r+32.*rock);
+      float vein=noise2(vec2(r*.005-time*.014,across*.012+rock*.06));
+      float core=smoothstep(.29,.68,vein*.79+rock*.21);
+      float heat=max(rim,hot)*(1.-smoothstep(700.,842.,r));
+      c*=mix(vec3(1.),vec3(.77,.54,.47),smoothstep(190.,595.,point.y));
+      c+=vec3(.45,.076,.009)*(margin+.55*rim)*(1.-smoothstep(480.,864.,r));
+      c=mix(c,vec3(1.35,.12,.01)+vec3(.8,.64,.095)*core,heat*(.48+.52*core));
+    }
+  }
+  // Hearth light spills over the road edge, bike and kit. Mist rises on
+  // the hot side of the road. Keep headlight and paint contrast intact.
+  if(lavaLight.x>0.&&kind!=68&&d<138.){
+    float spread=1.-smoothstep(18.,138.,d);
+    vec2 delta=point.xz-headlamp.xy;
+    float side=dot(delta,vec2(-headlamp.w,headlamp.z))*lavaLight.y;
+    float facing=mix(smoothstep(-4.,6.,side),smoothstep(0.,7.,abs(side)),tube);
+    float warm=lavaLight.x*spread*(.34+.66*facing);
+    c+=vec3(.25,.061,.009)*warm*(.76+.24*sin(.73*time+point.y));
+    if(d>5.&&facing>.36){
+      float veil=noise2(point.xz*.014+vec2(0.,-.013*time));
+      c+=vec3(.183,.1,.053)*warm*smoothstep(.35,.72,veil)*smoothstep(5.,35.,d);
+    }
+  }
+  // The underground air absorbs daylight. Leave the returning light at
+  // the exit visible.
+  if(tube>0.&&kind!=67&&kind!=68){
+    float lit=tube*(1.-smoothstep(54.,225.,d));
+    c=mix(c,c*vec3(.93,.72,.68)+vec3(.047,.019,.011),lit);
+  }
   // Lower contrast at the valley floor than above the inversion layer.
   float air=.000118+.000226*exp(-max(0.,point.y)/462.)+.000075*twilight+.0026*weather.y;
   float valleyMist=clamp(.65-.0011*(point.y-eye.y),0.,1.);
@@ -1538,6 +1664,8 @@ void main(){
     fog+=veil*(1.-fog)*.75;
     haze=mix(haze,haze*vec3(.61,.68,.77),veil);
   }
+  fog=mix(fog,1.-exp(-.007*d),tube);
+  haze=mix(haze,vec3(.094,.057,.062),tube);
   c=mix(c,haze,clamp(fog,0.,.946));
   // Trace the lower cloud bank only for distant valley pixels below a high pass.
   if(eye.y>1190. && point.y<1250. && d>210. && detailLevel>.5){
@@ -1553,7 +1681,7 @@ void main(){
   c+=shafts(v,d,sun);
 #endif
   if(marine>0.)c=mix(c,skyColour(v,sun,haze),marine);
-  pixel=vec4(film(c),opacity);
+  pixel=vec4(film(plume(c,v,d)),opacity);
 }`;const precipitationShader=`
 @group(0) @binding(0) var<uniform> storm: vec4f;
 struct Particle {

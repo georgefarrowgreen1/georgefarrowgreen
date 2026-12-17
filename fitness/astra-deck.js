@@ -1,7 +1,7 @@
 import {stages,teams,standings,category,jerseys} from "./astra-expeditions.js";
 import {h,icon} from "./ui.js";
 import {continentProfile,continentRegions,continentRoutes} from "./astra-continent.js";
-import {circuits,plan,publicRoads,region,roadHeight} from "./alpine-course.js";
+import {circuits,plan,publicRoads,VOLCANO,volcano,region,roadHeight} from "./alpine-course.js";
 import {summits,tours,challenge,unlocks} from "./astra-expeditions.js";
 
 export const titleOf=key=>summits.find(s=>s.key===key)?.name||circuits[key]?.name;
@@ -10,6 +10,18 @@ export const courseList=()=>[
   ...summits.map(s=>[s.key,s.name]),
   ...Object.entries(circuits).filter(([key])=>key!=="free"&&key!=="imported").map(([key,c])=>[key,c.name])
 ];
+// Landmarks stay attached to the same road metres when a ride reverses.
+const islandSites=[
+  [volcano.bridges[0],"Harbour bridge"],
+  ...volcano.flows.map((span,i)=>[span,volcano.flowNames[i]]),
+  [volcano.tunnel,"Lava tunnel"],
+  [volcano.bridges[1],"North bridge"]
+];
+export function islandFeature({edge,s}){
+  if(edge!==VOLCANO)return;
+  for(const [[a,b],name] of islandSites)if(s>=a&&s<b)return name;
+}
+
 // Search includes accents, punctuation variants and the regions a route
 // crosses. Only the currently installed private course can appear here.
 function routeText(value){
@@ -56,9 +68,10 @@ export function routeChoices(current="free",direction=1,favorites=[]){
       add(id,c.name,"Lago Alba",c.kind,direction,()=>({length:0,gain:0}));
       continue;
     }
-    const place=id==="imported"?"Your route":id.startsWith("region")?region(24+c.start):
+    const place=id==="imported"?"Your route":id==="volcano"?region(VOLCANO):id.startsWith("region")?region(24+c.start):
       c.regional?"Regions":region(plan(id).list[0].id);
-    const keywords=id!=="imported"&&!c.regional?"Lago Alba "+c.kind:c.kind;
+    const keywords=id==="volcano"?["Lago Alba island crater flows",c.kind,...islandSites.map(([,name])=>name)].join(" "):
+      id!=="imported"&&!c.regional?"Lago Alba "+c.kind:c.kind;
     add(id,c.name,place,keywords,direction,dir=>{
       const route=plan(id,dir);
       return {...route,profile:circuitProfile(route,dir)};
@@ -80,9 +93,9 @@ export function routeChoices(current="free",direction=1,favorites=[]){
       return {length,gain:gain+profile[0][1]-profile.at(-1)[1],profile:profile.reverse().map(([x,y])=>[1-x,y])};
     });
   }
-  // Offer an easy bay loop, a rolling coast and one summit before sorting
+  // Offer an easy bay loop, the rolling island and one summit before sorting
   // by distance. The shortest roads in the catalogue are all hard climbs.
-  const first=["free","pass0","region4","summit1"];
+  const first=["free","pass0","volcano","summit1","region4"];
   const priority=r=>r.selected?-2:r.favorite?-1:first.includes(r.id)?first.indexOf(r.id):first.length;
   return rows.sort((a,b)=>priority(a)-priority(b)||a.length-b.length||a.gain-b.gain);
 }

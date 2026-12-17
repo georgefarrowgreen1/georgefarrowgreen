@@ -166,6 +166,6 @@ test("A fourth exit reaches Companion and live friends without exposing unknown 
   assert.equal((await rideWorld(env,b,{op:"list",paths:4})).riders[0].edge,29);
   assert.equal((await rideWorld(env,b,{op:"list"})).riders.length,0);
   for(const edge of [7,24,31,32])await assert.rejects(rideWorld(env,a,{...position,edge}));
-  await assert.rejects(call("update",{id,data:{...frame(),edge:31,pick:3}}));
+  await assert.rejects(call("update",{id,data:{...frame(),volcano:false,edge:31,pick:3}}));
   await assert.rejects(call("command",{id,...cmd,edge:24}));
 });

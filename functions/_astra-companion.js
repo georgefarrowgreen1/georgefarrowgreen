@@ -1,5 +1,6 @@
 import {HttpError,hex} from "./_pigeon.js";
 import {tablesOnce} from "./_fitness.js";
+import {supportsVolcano,usesVolcano} from "./_astra-stream.js";
 
 // Only the rider's own signed-in screens can exchange data. This is deliberately
 // separate from Fitness + membership, live spectators and shared activity data.
@@ -56,16 +57,16 @@ function pack(g){
 
 // Virtual club captains are public simulation markers, separate from
 // friends' anonymous gaps. No strings, rider IDs, private tracks or commands.
-function captains(rows){
+function captains(rows,volcano){
   if(!Array.isArray(rows)||rows.length>42)invalid();
   const seen=new Set();
   return rows.map(row=>{
     if(!Array.isArray(row)||row.length!==9)invalid();
     const [index,wave,edge,s,dir,pick,speed,eta,joined]=row;
     const id=number(index,0,4,true)*64+number(wave,0,63,true);
-    number(edge,0,31,true);
+    number(edge,0,32,true);
     number(pick,0,3,true);
-    if(seen.has(id)||edge===24||![1,-1].includes(dir)||pick===3&&(edge+dir)%8===0)invalid();
+    if(seen.has(id)||edge===24||![1,-1].includes(dir)||!volcano&&usesVolcano(edge,dir,pick))invalid();
     seen.add(id);
     return [index,wave,edge,number(s,0,61000,true),dir,pick,number(speed,0,50),number(eta,0,86400,true),number(joined,0,1,true)];
   });
@@ -85,7 +86,7 @@ function earth(e){
 // The public junction is already on the display. Only its current estimates
 // need to travel to the phone, never the route plan, rider model or power goal.
 function homeGuide(guide,frame){
-  const count=(frame.edge+frame.dir)%8===0?3:4;
+  const count=!frame.volcano&&(frame.edge+frame.dir)%8===0?3:4;
   if(!Array.isArray(guide.options)||guide.options.length>count)invalid();
   const seen=new Set();
   return {minutes:number(guide.minutes,1,1440,true),budget:number(guide.budget,-1440,1440,true),
@@ -98,10 +99,10 @@ function homeGuide(guide,frame){
 }
 function frame(f){
   if(!f||![1,-1].includes(f.dir)||!Array.isArray(f.ahead)||f.ahead.length!==41)invalid();
-  if(f.pick===3&&(f.edge===24||(f.edge+f.dir)%8===0))invalid();
+  const volcano=supportsVolcano(f);
   const result={
-    ...(f.paths===4?{paths:4}:{}),
-    dir:f.dir,edge:number(f.edge,0,31,true),pick:number(f.pick,0,3,true),
+    ...(f.paths===4?{paths:4}:{}),...(volcano?{volcano:true}:{}),
+    dir:f.dir,edge:number(f.edge,0,32,true),pick:number(f.pick,0,3,true),
     seconds:number(f.seconds,0,86410),metres:number(f.metres,0,3600000),
     speed:number(f.speed,0,50),climb:number(f.climb,0,500000),
     remaining:number(f.remaining,0,560000),grade:number(f.grade,-40,40),
@@ -109,6 +110,7 @@ function frame(f){
     ahead:f.ahead.map(a=>Array.isArray(a)&&a.length===3?
       [number(a[0],-1100,1100),number(a[1],-1100,1100),number(a[2],-500,500)]:invalid())
   };
+  if(f.pick===3&&f.edge===24||!volcano&&usesVolcano(f.edge,f.dir,f.pick))invalid();
   for(const [key,max] of [["pwr",5000],["hr",260],["cad",300]])if(f[key]!=null)result[key]=number(f[key],0,max);
   if(f.draftWatts!=null)result.draftWatts=number(f.draftWatts,0,32767,true);
   if(result.social&&f.wheelGap===true)result.wheelGap=true;
@@ -132,7 +134,7 @@ function frame(f){
      (!result.pack||["friends","pace","partner","race","twin"].includes(result.pack.mode)))
     result.homeGuide=homeGuide(f.homeGuide,result);
   if(f.clubs!=null&&result.edge!==24&&(!result.pack||result.pack.mode==="friends"))
-    result.clubs=captains(f.clubs);
+    result.clubs=captains(f.clubs,volcano);
   if(f.pacing!=null){
     const {remaining,gap,ramp}=f.pacing;
     const pacing={remaining:number(remaining,0,61000,true)};
@@ -186,9 +188,16 @@ async function display(D,owner,b,now,table){
     const expired=row.command==null&&row.sent!=null;
     const data=JSON.parse(row.payload);
     // Older Companions can still display the relative profile and telemetry.
-    if(b.paths!==4){delete data.clubs;delete data.homeGuide;}
-    if(b.paths!==4&&(data.edge>24||data.pick===3)){
+    const volcano=supportsVolcano(b);
+    if(!volcano)delete data.volcano;
+    if((!volcano&&usesVolcano(data.edge,data.dir,data.pick))||(b.paths!==4&&(data.edge>24||data.pick===3))){
       data.edge=24;data.pick=0;data.turns=false;delete data.s;
+    }
+    if(b.paths!==4||data.edge===24){delete data.clubs;delete data.homeGuide;}
+    else if(!volcano){
+      if(data.clubs)data.clubs=data.clubs.filter(([,,edge,,dir,pick])=>!usesVolcano(edge,dir,pick));
+      if(data.homeGuide&&(data.edge+data.dir)%8===0)
+        data.homeGuide.options=data.homeGuide.options.filter(exit=>exit.pick!==3);
     }
     return {id:row.id,age:Math.max(0,now-row.updated),ack:row.seq-Number(row.command!=null||expired),
       ...(expired?{expired:row.seq}:{}),data};
@@ -241,12 +250,11 @@ async function display(D,owner,b,now,table){
       if(![-1,1].includes(b.delta)||cmd.gear+b.delta<1||cmd.gear+b.delta>12)invalid();
       cmd.delta=b.delta;
     }else if(kind==="turn"){
-      cmd.edge=number(b.edge,0,31,true);
+      cmd.edge=number(b.edge,0,32,true);
       if(cmd.edge===24)invalid();
       if(![1,-1].includes(b.dir))invalid();
       cmd.dir=b.dir;
       cmd.pick=number(b.pick,0,3,true);
-      if(cmd.pick===3&&(cmd.edge+cmd.dir)%8===0)invalid();
     }else if(kind==="earth"){
       cmd.junction=number(b.junction,1,99,true);
       if(![1,-1].includes(b.dir))invalid();
@@ -255,7 +263,8 @@ async function display(D,owner,b,now,table){
     }
     const row=await query(`UPDATE ${table} SET command=?3,seq=seq+1,sent=?4
       WHERE owner=?1 AND id=?2 AND updated>?5 AND (command IS NULL OR sent<?5 OR ?6='pause')
-      AND (json_extract(?3,'$.pick') IS NOT 3 OR json_extract(payload,'$.paths')=4)
+      AND (json_extract(?3,'$.pick') IS NOT 3 OR (json_extract(payload,'$.paths')=4
+        AND ((?7+?8)%8<>0 OR json_extract(payload,'$.volcano')=1)))
       AND (?6<>'turn' OR (json_extract(payload,'$.turns')=1 AND json_extract(payload,'$.edge')=?7 AND json_extract(payload,'$.dir')=?8))
       AND (?6<>'earth' OR (json_extract(payload,'$.earth.id')=?9 AND json_extract(payload,'$.earth.distance')<=250
         AND json_extract(payload,'$.dir')=?8))

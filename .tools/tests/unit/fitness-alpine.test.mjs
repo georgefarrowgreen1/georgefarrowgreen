@@ -35,7 +35,7 @@ test("Astra setup fits the chosen route to the map and starts free rides at the 
 });
 
 test("All tours join continuously in both directions, with flat roads, long climbs and hairpins",()=>{
-  assert.equal(publicRoads.length,31);
+  assert.equal(publicRoads.length,32);
   assert(roads.slice(0,8).every(r=>r.points.every(p=>p.grade===0 && p.y===16)));
   assert(plan("traverse").gain>2200 && plan("lake").length>21000);
   assert(plan("bianca").climb>7000 && plan("lungo").climb>6500);

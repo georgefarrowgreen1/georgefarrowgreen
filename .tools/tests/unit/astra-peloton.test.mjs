@@ -21,7 +21,7 @@ test("Five recognisable clubs roll out alongside solo riders in either direction
   for(const key of ["off","invalid","constructor"])assert.equal(createPeloton(spawn("lake"),key),null);
   assert.deepEqual(clubs.map(c=>c.size).sort((a,b)=>a-b),[4,8,12,14,30]);
   assert.equal(new Set(clubs.map(c=>c.kit)).size,5);
-  for(const dir of [1,-1])for(const route of ["lake","free","pass0","pass6","region6","cervo"]){
+  for(const dir of [1,-1])for(const route of ["lake","free","pass0","pass6","region6","cervo","volcano"]){
     const me=Object.freeze(spawn(route,dir)),field=createPeloton(me,"regular");
     const target=field.nearby.find(r=>r.dir===dir&&r.edge===me.edge&&r.captain);
     assert(target);
@@ -61,7 +61,7 @@ test("The server clock fixes identities and positions regardless of join time, c
   const now=()=>epoch;
   const one=livingRoads(me,"quiet",{now}),two=livingRoads({...me,dir:-1},"busy",{now});
   const rows=new Map(two.all.filter(r=>!r.club).map(r=>[r.id,r]));
-  assert.equal(rows.size,248);
+  assert.equal(rows.size,256);
   for(const r of one.all.filter(r=>!r.club)){
     valid(r);
     assert.deepEqual(signature(r),signature(rows.get(r.id)));

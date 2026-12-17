@@ -56,8 +56,8 @@ function inspect(network,arms){
   return spans;
 }
 
-test("A single continuous road surface meets all 62 approaches to the eight world junctions",()=>{
-  const spans=inspect(publicRoads,62);
+test("A single continuous road surface meets all 64 approaches to the eight world junctions",()=>{
+  const spans=inspect(publicRoads,64);
   for(const r of publicRoads){
     const mask=spans.get(r.id);
     assert.ok(mask.get(1).shared&&mask.get(r.points.length-1).shared);

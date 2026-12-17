@@ -2276,6 +2276,16 @@ dialog.as-route-browser,.as-route-browser * {box-sizing:border-box}
 .as-route-region svg {flex:none;fill:var(--mint);color:var(--mint)}
 .as-route-profile,.as-route-grade {flex:none;width:clamp(60px,25%,116px);color:light-dark(#1763a6,#90c9ff)}
 .as-route-choice[data-terrain=flat] .as-route-profile,.as-route-free {color:var(--mint)}
+.as-route-choice[data-route=volcano] .as-route-profile {color:light-dark(#aa430f,#ffb178)}
+.rr.as-studio .as-island-guide {
+  display:flex;align-items:center;gap:12px;padding:10px 14px;border-top:1px solid #fff2;
+  color:#f5ffff;background:linear-gradient(115deg,#302d37,#112b41)
+}
+.rr.as-studio .as-island-guide p {margin:0;flex:1;font-size:13px;line-height:1.4;text-wrap:pretty}
+.rr.as-studio .as-island-guide button {
+  flex:none;min-height:44px;width:auto;padding:8px 13px;font-size:14px;font-weight:660;
+  background:#ffba841f;color:#ffd6ae;border:1px solid #ffbf8547;border-radius:24px
+}
 .as-route-grade {display:grid;justify-items:center;gap:2px;font-size:13px;font-weight:610}
 .as-route-profile {height:34px;overflow:visible}
 .as-route-fill {fill:currentColor;opacity:.15}

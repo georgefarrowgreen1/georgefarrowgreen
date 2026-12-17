@@ -61,7 +61,7 @@ test("Every public approach has one correctly oriented board with clear shoulder
   for(const r of publicRoads)for(const dir of [-1,1]){
     const next=wrap(r.id+dir);
     junctions.add(next);
-    checkSite(r,dir,dir>0?r.length-145:145,publicRoads,next?4:3);
+    checkSite(r,dir,dir>0?r.length-145:145,publicRoads,4);
   }
   assert.equal(junctions.size,8);
 });

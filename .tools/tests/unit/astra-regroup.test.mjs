@@ -47,7 +47,7 @@ test("A regroup pin exists only for current riding friends, never spectators, pr
   for(const [src,dst,id,who] of [[a,b,B,A],[b,a,A,B]]){
     await run(src,"follow",{id});await run(dst,"approve",{id:who});
   }
-  const pos={op:"join",edge:7,dir:1,s:984,pick:0,speed:7};
+  const pos={op:"join",paths:4,volcano:true,edge:7,dir:1,s:984,pick:0,speed:7};
   const pin={...pos,meet:-7,broadcast:{metres:94,seconds:15}};
   for(const meet of [0,5,"-7",24,-30.1,{name:"Café"},1000]){
     await assert.rejects(rideWorld(env,a,{...pos,meet}),{status:400});

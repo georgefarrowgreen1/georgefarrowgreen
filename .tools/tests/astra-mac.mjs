@@ -24,7 +24,7 @@ try{
     };
     Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
-      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"11.0.0",nativeHome:true,fanBridge:true};}
+      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"11.5.0",nativeHome:true,fanBridge:true};}
       if(q.action==="begin"){
         if(!window.astraID||q.owner!==window.astraID||q.entry!==window.oneUse)return false;
         window.oneUse=null;
@@ -418,7 +418,9 @@ try{
   await p.locator(".al-load").waitFor({state:"hidden"});
   const turns=p.locator(".al-turn");
   await turns.waitFor();
-  assert.equal(await turns.locator(".ac-ridge").count(),3);
+  assert.equal(await turns.locator(".ac-ridge").count(),4);
+  await p.keyboard.press("ArrowLeft");
+  assert.equal(await turns.getByRole("button",{name:/^Left, Monte Fiamma/}).getAttribute("aria-pressed"),"true");
   await p.keyboard.press("ArrowRight");
   const chosen=turns.getByRole("button",{name:/^Right, Orchard hills/});
   assert.equal(await chosen.getAttribute("aria-pressed"),"true");

@@ -1,7 +1,7 @@
 // Fitness + is opt-in. Only the account and its owner see source activity IDs.
 // The public projection never includes a file, coordinates, heart rate, power or start time.
 import {visibleStyle} from "../fitness/astra-identity.js";
-import {validPosition,leaseRelay} from "./_astra-stream.js";
+import {validPosition,leaseRelay,supportsVolcano} from "./_astra-stream.js";
 import {companion} from "./_astra-companion.js";
 import {championship,championshipTable,formats,reviews,plans,venueOf,eligibleCourse,eventLength,raceCalls} from "../fitness/astra-race-rules.js";
 import { HttpError, hex, sha256 } from "./_pigeon.js";
@@ -947,7 +947,7 @@ export async function exportSocialData(env, me) {
 }
 
 const cafeRoads=[7,3,29,25,30,31];
-const summitRoads=[9,10,11,12,14,15,17,18,19,20,22,23,26,27,28,30,31];
+const summitRoads=[9,10,11,12,14,15,17,18,19,20,22,23,26,27,28,30,31,32];
 const summitPrefix="a57a600000000000000000000000000";
 function validRegroup(point,course,dir){
   if(course)return point===24&&dir===1&&course===summitPrefix+course.at(-1)&&Object.hasOwn(astraCourses,"summit"+course.at(-1));
@@ -966,7 +966,7 @@ export async function rideWorld(env, me, b) {
     return {};
   }
   const join=b?.op==="join", pulse=b?.op==="move";
-  const watch=b?.op==="watch";
+  const watch=b?.op==="watch",volcano=supportsVolcano(b);
   if (!join && !pulse && !watch && b?.op!=="list") fail(400,"Choose a ride action.");
   const course=b.course==null?"":key(b.course);
   const member=await D.prepare(PEOPLE+" SELECT id FROM people WHERE user_id=?1").bind(me).first();
@@ -981,7 +981,7 @@ export async function rideWorld(env, me, b) {
   let session;
   if (join || pulse) {
     const {edge,s,dir,speed,pick}=b;
-    if (!validPosition(b,course)) fail(400,"Check the virtual position.");
+    if (!validPosition(b,course,volcano)) fail(400,"Check the virtual position.");
     // Only an explicit join can create a session. A late pulse cannot undo leave.
     session=join?uid():key(b.session);
     queries.push(join ?
@@ -1007,7 +1007,7 @@ export async function rideWorld(env, me, b) {
     // Optional, session-only reference to a fixed public landmark. Never
     // accept a rider's own label, position, personal track or event pin.
     const meet=b.meet??undefined;
-    if(meet!=null&&(race||!validRegroup(meet,course,dir)))
+    if(meet!=null&&(race||meet===32&&!volcano||!validRegroup(meet,course,dir)))
       fail(400,"Choose an Astra summit or café.");
     // Only a bounded relative age travels with the ephemeral pose. Server
     // timestamps, session expiry and timed event distances stay authoritative.
@@ -1041,7 +1041,7 @@ export async function rideWorld(env, me, b) {
     LEFT JOIN fs_world_view v ON v.rider=w.rider
     LEFT JOIN fs_astra_wave gst ON gst.rider=w.rider AND gst.sent>?2+5500
     WHERE ${race?"h.event=?5 AND w.rider<>?1":"f.src=?1 AND f.approved=1 AND g.approved=1 AND NOT EXISTS(SELECT 1 FROM fs_astra_here WHERE rider=w.rider)"} AND w.updated>=?2
-    ${b.paths===4?"":"AND w.edge<=24 AND w.fork<3"}
+    ${volcano?"":b.paths===4?"AND w.edge<32 AND (w.fork<3 OR (w.edge+w.direction)%8<>0)":"AND w.edge<=24 AND w.fork<3"}
     AND COALESCE(v.course,'')=?3 AND (?4=0 OR v.metres IS NOT NULL)
     AND NOT EXISTS(SELECT 1 FROM fs_mutes m WHERE
       (m.src=?1 AND m.dst=w.rider) OR (m.src=w.rider AND m.dst=?1))
@@ -1050,7 +1050,7 @@ export async function rideWorld(env, me, b) {
   if (pulse && !result[1].meta.changes) fail(409,"Live ride expired. Reconnect from the pause screen.");
   const riders=result.at(-1).results.map(({kit,lane,metres,seconds,scene,gesture,sent,...row})=>{
     const {light,weather,standing,style,meet,sampleMs}=scene?JSON.parse(scene):{};
-    return {...row,...(!race&&(join||pulse)&&meet!=null?{meet}:{}),
+    return {...row,...(!race&&(join||pulse)&&meet!=null&&(volcano||meet!==32)?{meet}:{}),
       ...((join||pulse||watch)&&sampleMs!=null?{sampleMs}:{}),
       ...(style?{style}:{}),...(gesture?{gesture,sent}:{}),...(kit?{outfit:JSON.parse(kit)}:{}),...(lane!=null?{lane}:{}),
       ...(standing!=null?{standing}:{}),...(light?{scene:{light,weather}}:{}),...(metres!=null?{broadcast:{metres,seconds}}:{})};
@@ -1060,7 +1060,7 @@ export async function rideWorld(env, me, b) {
   const resultPacket={session,now,riders};
   if(session && (b.relay===1||b.relay===2) && (riders.length||b.relay===2)){
     const token=await leaseRelay(env,course,race?.id,{
-      id:member.id,session,now,course,peers:riders.map(r=>r.id),ticket:b.relay===1
+      id:member.id,session,now,course,peers:riders.map(r=>r.id),ticket:b.relay===1,...(volcano?{volcano:true}:{})
     });
     if(token)resultPacket.relay=token;
   }
@@ -1071,7 +1071,7 @@ export async function rideWorld(env, me, b) {
 // the event calendar, the challenge board or a shared ghost.
 export const astraCourses={
   region1:22645,region2:59731,region3:66233,region4:23731,region5:38660,region6:76704,region7:22772,
-  coastlands:42408,classics:104164,grandTour:179676,
+  volcano:33349,coastlands:42408,classics:104164,grandTour:179676,
   pass0:21914,pass1:55166,pass2:47305,pass3:58829,pass4:44981,pass5:22145,pass6:76335,pass7:63490,
   bays:22259,divide:188420,riviera:22727,skyline:21800,moor:36743,mesa:22864,glacier:40795,lake:21800,
   orchard:23791,cervo:31838,lungo:32994,pines:25549,serra:36542,bianca:34490,falcon:28105,traverse:82509,
@@ -1316,7 +1316,8 @@ export async function astra(env,me,b){
     case "events":{
       const [races,clubs,series]=await D.batch([
         stmt(visibleRaces+` SELECT r.id,r.title,r.kind,r.scope,r.start,r.creator,r.course,r.host=?1 AS mine,r.club,e.team,r.series,r.round
-          FROM races r LEFT JOIN fs_astra_entries e ON e.event=r.id AND e.rider=?1 WHERE r.start>?2 ORDER BY r.start LIMIT 80`,me,now-12*3600000),
+          FROM races r LEFT JOIN fs_astra_entries e ON e.event=r.id AND e.rider=?1 WHERE r.start>?2
+          AND (?3 OR r.course<>'volcano') ORDER BY r.start LIMIT 80`,me,now-12*3600000,Number(b.volcano===true)),
         stmt(PEOPLE+" SELECT c.id,c.name FROM clubs c JOIN fs_members m ON m.club=c.id WHERE member=?1",me),
         stmt(visibleRaces+` SELECT r.id,r.title,r.start,r.host=?1 AS mine,e.team
           FROM races r LEFT JOIN fs_astra_entries e ON e.event=r.id AND e.rider=?1

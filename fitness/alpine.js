@@ -8,7 +8,7 @@ import {encounterBook} from "./astra-regulars.js";
 import {director,rideMoments,highlights,replayTravel,instantReplay,clipWriter} from "./astra-tv.js";
 import {rideStream,wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,
   openHandoff,astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
-import {routeChoices,matchRoutes,alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading} from "./astra-deck.js";
+import {routeChoices,matchRoutes,islandFeature,alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
 import {journeyDesk,recordJourney,markJourney,journeyCue,checkpoint,publicJourney,restoreCourse,recoveryCourse} from "./astra-journeys.js";
 import {earthPicker,earthTurnPanel} from "./astra-earth.js";
@@ -21,7 +21,7 @@ import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls
 import {drawMap,cafes,cafeAt,riddenPath,cover,terrain,snowRise} from "./alpine-land.js";
 import {h,icon,svg} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
-import {portal,bendPreview,publicRoads,dashboardProfile,packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
+import {portal,VOLCANO,volcano,bendPreview,publicRoads,dashboardProfile,packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
 import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour,skinColour} from "./alpine-scene.js";
 import {summitBend} from "./alpine-scenery.js";
 import {dayCycle,lighting,weatherLayer} from "./alpine-light.js";
@@ -277,7 +277,7 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
   async function send(op,data) {
     const res=await fetch("/api/fitness/ride-world",{method:"POST",credentials:"same-origin",
       headers:{"Content-Type":"application/json","X-Inflite-Route-Owner":owner},
-      signal:AbortSignal.timeout(op==="move"?3200:6000),keepalive:op==="leave",body:JSON.stringify({op,paths:4,...(room?{room,...(position?{progress:position().progress,sensor:position().raceSensor}: {})}:{}),...data})});
+      signal:AbortSignal.timeout(op==="move"?3200:6000),keepalive:op==="leave",body:JSON.stringify({op,paths:4,volcano:true,...(room?{room,...(position?{progress:position().progress,sensor:position().raceSensor}: {})}:{}),...data})});
     if(op==="leave")return;
     let result;
     try{result=await res.json();}catch{}
@@ -398,7 +398,7 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
   const cart={level:0},bound=state.edge===IMPORTED?501000:24500;
   const atlas=!!framing?.list;
   const ruler=atlas?h("span.al-distance-scale",{"aria-hidden":"true"}):null;
-  let drag,home;
+  let drag,home,islandView;
   const mapView=()=>{
     if(zoom.hidden||!zoom.isConnected||!zoom.clientWidth||!zoom.clientHeight)return;
     const width=zoom.clientWidth,height=zoom.clientHeight;
@@ -413,6 +413,7 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
       framing=null;
     }
     drawMap(zoom,state,others(),"full",cart);
+    if(islandView)islandView.textContent=cart.level?"Full route":"View island";
     plus.disabled=cart.level===5;
     minus.disabled=!cart.level;
     reset.textContent=cart.level && cart.x==null?(atlas?"Fit route":"World"):"Locate";
@@ -475,7 +476,19 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
       if(zoom.isConnected)mapView();
     });
   };
-  return {zoom,tools,cart,mapView,reset};
+  function islandGuide(){
+    islandView=btn("View island",()=>{
+      if(cart.level)zoomBy(-cart.level);
+      else {
+        Object.assign(cart,{x:volcano.x,z:volcano.z,level:1});
+        mapView();
+      }
+      zoom.closest(".al-atlas").scrollIntoView({block:"nearest"});
+    });
+    return h("div.as-island-guide",{},
+      h("p",{},"Cross the twin bridges, circle Monte Fiamma and ride through its lava tunnel."),islandView);
+  }
+  return {zoom,tools,cart,mapView,reset,islandGuide};
 }
 
 function profile(canvas,st) {
@@ -805,7 +818,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     h("div.as-place",{},h("small",{},icon("pin",14),place),h("h3",{title},title),detail&&h("span",{},detail)),action);
   const roadName=()=>state.name==="free"?roads[state.edge].name:circuits[state.name].name;
   const location=()=>state.expedition?(state.expedition.id==="grand"?"Grand Crossing":"High passes")+" · "+state.expedition.stage+"/16":
-    track?.continent?"Continent":track?.key?"Summits":track?"Ride anywhere":circuits[state.name].regional?
+    track?.continent?"Continent":track?.key?"Summits":track?"Ride anywhere":state.name==="volcano"?region(VOLCANO):circuits[state.name].regional?
     (state.name.startsWith("region")?region(24+circuits[state.name].start):"Regions"):"Lago Alba";
   if(sky==="forecast")sky="live";
   const savedLight=restored?.ride?.lighting;
@@ -1274,7 +1287,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const wide=matchMedia("(min-width:880px), (min-width:740px) and (max-height:550px)");
     const atlas=h(previewRoute?"div.al-atlas.al-route-atlas":"div.al-atlas",{},zoom,tools);
     details.append(atlas);
-    if(previewRoute)details.append(elevation(state,route,controls,far,high));
+    if(previewRoute){
+      details.append(elevation(state,route,controls,far,high));
+      if(state.name==="volcano")details.append(controls.islandGuide());
+    }
     else details.append(h("div.al-key",{},
       (track?["Forest","Fields","Rock"]:["Forest","Fields","Sand","Rock","Water"]).map(label=>h("span",{"data-land":label},label))));
     if(!paused && state.name==="free"){
@@ -2524,7 +2540,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const peak=state.dir>0?r.climb-state.s:state.s-r.climb;
       const remain=left(state),guidedRoad=guidance(remain);
       if(road.title)road.removeAttribute("title");
-      road.textContent=guidedRoad||(track?r.name:region(state.edge)+" · "+(cafe?.name||r.name));
+      const site=islandFeature(state);
+      road.textContent=guidedRoad||(track||state.edge===VOLCANO&&!site?r.name:region(state.edge)+" · "+(cafe?.name||site||r.name));
       if(guidedRoad)ascent.textContent=r.name;
       else if(track?.continent&&!track.earth){
         const cue=journeyCue(state,track,remain<1000?near:far);
@@ -2542,6 +2559,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       else if(remain<=220){
         const next=fork(state);
         ascent.textContent="Next · "+next.options[next.choice].name;
+      }else if(state.edge===VOLCANO&&portal(state.edge,state.s)>0){
+        const end=volcano.tunnel[state.dir===1?1:0],distance=Math.abs(end-state.s);
+        ascent.textContent=(distance<1000?near(distance):far(distance))+" to tunnel exit";
       }else if(r.gain>60 && peak>0)ascent.textContent=(peak<1000?near(peak):far(peak))+" to summit";
       else ascent.textContent=(remain<1000?near(remain):far(remain))+" to fork";
       // Keep turn choices, stage directions and the existing race readouts
@@ -2569,8 +2589,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       }else if(climb){
         const left=climbInfo.remaining;
         const distance=left>=1000?far(left):near(left);
-        road.textContent=desktop.wide.matches?distance+" to summit · "+r.name:distance+" ↑";
-        road.title=r.name+" · "+distance+" to summit";
+        road.textContent=desktop.wide.matches?distance+" to summit · "+(site||r.name):distance+" ↑";
+        road.title=(site||r.name)+" · "+distance+" to summit";
         ascent.textContent=climb;
       }
       if(openRoad&&meetup?.label){

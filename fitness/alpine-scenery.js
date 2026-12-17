@@ -1,6 +1,6 @@
 // Static detail lives in the same streamed tiles as the road. All positions
 // are in metres, including the gallery clearance and the marina waterline.
-import {at,publicRoads,fork,portal,cascades,village,crowds,roads,TAU,PI,boardwalk,IMPORTED,wrap,turnBearing,turnAngles} from "./alpine-course.js";
+import {at,publicRoads,fork,portal,cascades,village,crowds,roads,TAU,PI,boardwalk,IMPORTED,wrap,turnBearing,turnAngles,VOLCANO,volcano,volcanoBridge,smooth,mix,isLavaPass,chamber} from "./alpine-course.js";
 export {boardwalk};
 import {cover,biomeAt,railwayNear,cafeAt,earthTown,earthCrossing,inWater,roadLift} from "./alpine-land.js";
 const {sin,cos,abs,floor,hypot,min,max}=Math;
@@ -117,6 +117,325 @@ function gallery(m,a,b,i,enclosed){
   }
 }
 
+// A single horizon mesh carries the load-bearing structure over the lake.
+// The local tiles add a fine parapet under the rider, so towers, stays and
+// the far bank never appear one road tile at a time. All distances follow
+// the surveyed road, including the descent off the east side of the island.
+const islandPoint=s=>at({edge:VOLCANO,s,dir:1});
+const atPortal=(a,b)=>a.s<volcano.tunnel[1]+28&&b.s>volcano.tunnel[0]-28;
+const pearl=[.844,.851,.819],slate=[.201,.254,.289],copper=[.82,.282,.108];
+function islandBridges(m,economy){
+  for(const [start,end] of volcano.bridges){
+    const middle=(start+end)/2;
+    let a=islandPoint(start);
+    const count=Math.ceil((end-start)/(economy?29:20));
+    for(let j=1;j<=count;j++){
+      const b=islandPoint(mix(start,end,j/count));
+      const deck=(p,d,h=-.29)=>pointAt(p,h,d*5.68);
+      m.quad(deck(a,-1),deck(b,-1),deck(b,1),deck(a,1),slate,UP);
+      for(const d of [-1,1]){
+        m.quad(deck(a,d),deck(b,d),deck(b,d,-2.23),deck(a,d,-2.23),
+          [.413,.496,.529],[-a.fz*d,0,a.fx*d]);
+      }
+      a=b;
+    }
+    // The two cable fans clear the navigation channel. On the approaches
+    // slimmer concrete piers fork out to support the box girder.
+    for(const dir of [-1,1]){
+      for(let s=middle+dir*(volcano.pylonOffset+109);s>start&&s<end;s+=dir*77){
+        const p=islandPoint(s),q=(h,d=0)=>pointAt(p,h,d);
+        m.tube(q(-p.y-1),q(-2),2.2,1.5,zinc,economy?5:7);
+        for(const d of [-1,1])m.tube(q(-8),q(-1.7,d*4.2),1.14,1.16,zinc,4);
+      }
+      const anchor=middle+dir*volcano.pylonOffset,p=islandPoint(anchor);
+      const q=(h,d=0)=>pointAt(p,h,d);
+      m.tube(q(-p.y-1),q(-4),3.38,2.67,zinc,8);
+      m.tube(q(-3.53,-7.52),q(-3.53,7.52),2.22,2.22,zinc,6);
+      // The mast legs splay beyond both verges, then converge above
+      // the lane. Stays cross a straight 210 m span on each approach.
+      const stays=economy?6:10;
+      for(const side of [-1,1]){
+        const mast=t=>q(-4+59*t,side*mix(7.76,.32,t));
+        m.tube(mast(0),mast(1),1.32,.68,pearl,8);
+        m.tube(mast(.19),mast(.217),1.24,1.22,copper,8);
+        for(let j=1;j<=stays;j++)for(const sign of [-1,1]){
+          const t=j/stays,foot=islandPoint(anchor+sign*(8+97*t));
+          m.tube(mast(.49+.47*t),pointAt(foot,-.47,5.4*side),.104,.104,pearl,4);
+        }
+      }
+      m.tube(q(54.1),q(55.5),1.13,.96,copper,8);
+      for(const d of [-1,1]){
+        const tip=(u,h)=>[p.x-p.fz*u+p.fx*d*.7,p.y+h,p.z+p.fx*u+p.fz*d*.7];
+        m.quad(tip(-.29,55.48),tip(.29,55.48),tip(.29,56.2),tip(-.29,56.2),
+          [1,.055,.013],[p.fx*d,0,p.fz*d],23);
+      }
+    }
+  }
+}
+
+// The narrow ledge and handrail are common to the bridges and lava tube.
+// Meet exactly at the surveyed cross-section to keep seams out of bends.
+function parapet(m,a,b,inside,economy,sides=[-1,1]){
+  for(const side of sides){
+    const n=[a.fz*side,0,-a.fx*side];
+    const pt=(p,h,d=4.54)=>pointAt(p,h,d*side);
+    const strip=(h,y,d,r,c,k=0)=>m.quad(pt(a,h,d),pt(b,h,d),pt(b,y,r),pt(a,y,r),c,h===y?UP:n,k);
+    strip(-.34,.32,4.48,4.48,metal);
+    strip(.32,.32,4.48,4.83,under);
+    strip(1.216,1.316,4.51,4.51,inside?under:pearl);
+    strip(1.316,1.316,4.51,4.65,inside?zinc:pearl);
+    strip(.619,.67,4.55,4.55,zinc);
+    if(!economy)strip(.891,.942,4.55,4.55,zinc);
+    m.tube(pt(a,.24),pt(a,1.3),.061,.061,metal,4);
+    if(inside)strip(.18,.231,4.469,4.469,[.93,.46,.18],23);
+    else if(floor(a.s/28)!==floor(b.s/28)){
+      m.tube(pt(a,.26),pt(a,1.44),.112,.099,slate,6);
+      for(const dir of [-1,1]){
+        const face=(h,u)=>[a.x+a.fx*dir*.11-a.fz*(4.54*side+u),a.y+h,a.z+a.fz*dir*.11+a.fx*(4.54*side+u)];
+        m.quad(face(.91,-.054),face(.91,.054),face(1.18,.054),face(1.18,-.054),
+          [.22,.86,.84],[a.fx*dir,0,a.fz*dir],23);
+      }
+    }
+  }
+}
+
+const lava=[1,.22,.035],basalt=[.24,.22,.23];
+// Use the surveyed uphill side on both passes, even riding in reverse.
+// Warm rock rises from the channel to a craggy lip, then returns below
+// terrain. Every cross-section is a pure function of chainage so the
+// molten surface, ledges and river banks join across tile boundaries.
+function flowSection(p,start,end,gorge){
+  const s=p.s,depth=min(s-start,end-s);
+  const bank=smooth((depth-5)/24);
+  let nearest=Infinity;
+  for(const f of volcano.falls)nearest=min(nearest,abs(f-s));
+  const cone=1-smooth(nearest/68),ridge=.5+.5*sin(s*.106+sin(s*.35));
+  const height=(gorge?9:4)+cone*(gorge?11:17)+ridge*3.6+sin(s*.49);
+  const ledge=height*(.28+.083*cos(s*.075));
+  const far=(gorge?10.8:13.1)+1.27*sin(s*.069)+.42*sin(s*1.23);
+  const near=5.12+.32*ridge;
+  const bed=.31+.09*cos(.34*s)+.063*sin(s*1.68);
+  const pt=(d,y)=>{
+    const h=mix(-2.4,y,bank);
+    return {xyz:pointAt(p,h,d),s,h,d};
+  };
+  return [
+    pt(4.7,-1.1),pt(4.81,.45),pt(near,.55+.17*ridge),pt(near+.11,bed),
+    pt(near*.46+far*.54,bed+.11*sin(.8*s)),pt(far,bed+.08),
+    pt(far+.49,1.11+.65*ridge),pt(far+1.18,ledge),
+    // Recess the upper wall to clear the elevated reverse camera.
+    pt(far+3.1+.33*cos(s),ledge+.81),pt(far+3.66,min(15.2,height*.77)),
+    pt(max(17.2,far+5.13),height),pt(max(19,far+7.6),height+.86*ridge),
+    pt(far+12,ledge),pt(far+17,-6)
+  ];
+}
+
+function spatter(m,p,h,d,economy,blast){
+  const origin=pointAt(p,h,d);
+  for(let j=0;j<(economy?4:10);j++){
+    const phase=p.s*5.26+j*2.4;
+    const motion=[sin(phase)*2.26,.36+.47*(.5+.5*cos(phase*1.92)),cos(phase)*2.26];
+    const heat=[wrap(phase*.27,1),(.8+.67*sin(phase*5.3))*blast,.066+.048*cos(phase*3.7)];
+    for(const [u,v] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]])
+      m.vertex(origin,motion,heat,u,v,70);
+  }
+}
+
+function basaltColumn(m,p,off,top,phase,economy){
+  const r=.69+.14*cos(phase*1.23),lean=r*.38*sin(phase*.83);
+  const pt=(angle,high)=>{
+    const h=high?top+.31*sin(angle+phase): -1.5;
+    const u=r*cos(angle),v=(high?.87:1.08)*r*sin(angle)+(high?lean:0);
+    const xyz=pointAt(p,h,off+v);
+    xyz[0]+=u*p.fx;xyz[2]+=u*p.fz;
+    return {xyz,u:p.s+u,v:h};
+  };
+  const peak={xyz:pointAt(p,top+.22,off+lean),u:p.s,v:top+.22};
+  const sides=economy?5:6;
+  let base=pt(phase,false),cap=pt(phase,true);
+  for(let k=1;k<=sides;k++){
+    const angle=phase+TAU*k/sides,face=angle-PI/sides,s=sin(face),c=cos(face);
+    const normal=[p.fx*c-p.fz*s,.07,p.fz*c+p.fx*s];
+    const q=pt(angle,false),t=pt(angle,true),light=.15+.08*cos(2*face);
+    const ash=[light,light*.8,light*.79],glow=[.73+light,.185,.083];
+    for(const v of [base,cap,t,base,t,q])m.vertex(v.xyz,normal,v.v<0?glow:ash,v.u,v.v,67);
+    for(const v of [cap,t,peak])m.vertex(v.xyz,UP,under,v.u,v.v,67);
+    base=q;cap=t;
+  }
+}
+
+function lavaPass(m,a,b,economy){
+  const zone=volcano.flows.find(([s,e])=>a.s>=s&&a.s<e);
+  const [start,end]=zone,gorge=zone===volcano.flows[1];
+  const section=p=>flowSection(p,start,end,gorge);
+  const n=[a.fz,0,-a.fx],steps=economy?1:2;
+  const mid={...a,s:(a.s+b.s)/2,x:(a.x+b.x)/2,z:(a.z+b.z)/2,y:(a.y+b.y)/2};
+  let A=section(a);
+  for(let j=1;j<=steps;j++){
+    const p=j===steps?b:mid;
+    const B=section(p),s=(A[0].s+B[0].s)/2;
+    const span=min(s-start,end-s);
+    let fall=Infinity;
+    for(const centre of volcano.falls)fall=min(fall,abs(centre-s));
+    for(let k=1;k<B.length;k++){
+      const river=k===4||k===5,crest=k>=6&&k<=11;
+      // A broad spill divides into fingers where the terrace recedes.
+      // Shift the hot edge against the rock seams on successive shelves.
+      const width=(gorge?7:11)+4*sin(s*.73)+1.74*cos(k*.85+s*.36)+2*max(0,8-k);
+      const hot=span>14&&(river||crest&&fall<width);
+      const normal=river||k===2||k===8||k===11?UP:n;
+      const tone=k<=4?basalt:k<8?[.389,.211,.186]:[.278,.257,.258];
+      const tint=river?lava:[1.35,.35,.047];
+      for(const v of [A[k-1],B[k-1],B[k],A[k-1],B[k],A[k]]){
+        if(hot)m.vertex(v.xyz,normal,tint,river?-v.s:-v.h,river?v.d:v.s,68);
+        else m.vertex(v.xyz,normal,tone,v.s,v.h,67);
+      }
+    }
+    A=B;
+  }
+  if(min(a.s-start,end-a.s)>27){
+    const nearFall=volcano.falls.some(c=>abs(a.s-c)<14);
+    const vent=gorge&&sin(a.s*.155)>.74;
+    if(nearFall||vent||sin(a.s*4.72)>.77){
+      spatter(m,a,.39,8.36+sin(a.s*.33),economy,vent?9:nearFall?4.2:1.7);
+      if(nearFall&&!economy)spatter(m,b,A[8].h,A[8].d,false,3.4);
+    }
+    const phase=.72*a.s;
+    if(!nearFall&&sin(a.s*.207)>.1){
+      const top=(gorge?6.7:3.6)*(1+.46*cos(phase*.32));
+      basaltColumn(m,mid,A[5].d-.81,top,phase,economy);
+      if(!economy)basaltColumn(m,mid,A[5].d-2.01,top*.62,phase+2,false);
+    }
+    if(cos(phase)>.62)basaltColumn(m,mid,6.28+.39*sin(phase),.8+.41*sin(phase*5),phase,economy);
+  }
+  parapet(m,a,b,true,economy,[1]);
+}
+
+// The two dressed portal arches open into three natural chambers.
+function lavaFalls(m,p,d,w,economy){
+  // Sheets from fissures in the vaulted ceiling fan out over the lower
+  // shelves. UVs run downhill so the molten crust flows into the channel.
+  const phase=p.s*2.48+d;
+  const span=.42+.63*(1+cos(phase*.93)),offset=5.85+w*(4.53+sin(phase)*1.64);
+  const n=[p.fz*d,0,-p.fx*d];
+  spatter(m,p,-1.35,offset*d,economy,3.36);
+  for(let j=0;j<(economy?1:3);j++){
+    const split=j===0?0:j===1?1:-1;
+    const stream=phase+j*9;
+    const band=(h,k,width,shift)=>{
+      const lateral=offset+k*w+.24*sin(stream+h);
+      const centre=span*split*.92+shift*sin(stream);
+      const rim=width*span*(j?.088:.45);
+      return [-1,1].map(sign=>{
+        const u=centre+sign*rim;
+        const v=pointAt(p,h,(lateral+sign*rim*.85)*d);
+        return {xyz:[v[0]+p.fx*u,v[1],v[2]+p.fz*u],h,u};
+      });
+    };
+    let lo=band(-1.43,0,1.23,.32);
+    const spill=1.5+2.6*w+sin(stream*1.37);
+    for(const hi of [band(.3,.31,.75,.14),band(spill,1.14,.53,.39),
+      band(spill+.86,2,1.1,.24),band(6+3*w,2.27,.79,.32),band(10+10*w,2.67,.32,.35)]){
+      for(const v of [lo[0],lo[1],hi[1],lo[0],hi[1],hi[0]])
+        m.vertex(v.xyz,n,j?lava:[1.29,.367,.045],p.s-v.h,2.3*v.u,68);
+      lo=hi;
+    }
+  }
+}
+
+function lavaTube(m,a,b,i,economy){
+  const [start,end]=volcano.tunnel,steps=economy?10:16;
+  const depth=p=>min(p.s-start,end-p.s);
+  const entry=!portal(VOLCANO,roads[VOLCANO].points[i-2].s),exit=!portal(VOLCANO,b.s);
+  const collar=entry?a:exit?b:null;
+  const openA=chamber(a.s),openB=chamber(b.s);
+  const rock=(p,d,h,v=h)=>({xyz:pointAt(p,h,d),u:p.s,v});
+  function panel(l,r,s,t,n,col=basalt,material=67){
+    for(const v of [l,r,s,l,s,t])m.vertex(v.xyz,n,col,v.u,v.v,material);
+  }
+  // At the edge of the tube the side channels descend below the road.
+  // An offset joint at mid-height breaks up the angular basalt walls.
+  const wall=(p,w,side,j)=>{
+    const r=5.65+w*(9+2*sin(.059*p.s+side)+.92*cos(.44*p.s+.85*j));
+    return rock(p,side*(r+(j===1?w*.91:0)),[-1.35,.93+w*sin(p.s*.173),2.4][j]);
+  };
+  for(const d of [-1,1]){
+    const n=[a.fz*d,0,-a.fx*d];
+    const u=j=>wall(a,openA,d,j),v=j=>wall(b,openB,d,j);
+    panel(u(0),v(0),v(1),u(1),n,[.33+.19*openA,.159,.102]);
+    panel(u(1),v(1),v(2),u(2),n,[.29,.184,.163]);
+    const foot=(p,w)=>{
+      const q=wall(p,w,d,0);
+      q.v=d*hypot(q.xyz[0]-p.x,q.xyz[2]-p.z);
+      return q;
+    };
+    panel(rock(a,d*4.43,-1.35,d*4.43),rock(b,d*4.43,-1.35,d*4.43),
+      foot(b,openB),foot(a,openA),UP,lava,68);
+    if(!openA&&!openB){
+      const q=(p,h,r=5.42)=>pointAt(p,h,d*r);
+      m.quad(q(a,3.19),q(b,3.19),q(b,3.46),q(a,3.46),metal,n);
+      if(i%5!==0)m.quad(q(a,3.29,5.4),q(b,3.29,5.4),q(b,3.395,5.4),q(a,3.395,5.4),[1,.668,.39],n,23);
+    }else if(openA>.28&&floor(a.s/36+d*.27)!==floor(b.s/36+d*.27)){
+      lavaFalls(m,a,d,openA,economy);
+    }else if(openA>.3&&sin(a.s*.27+d*1.7)>.18){
+      // Cooling basalt fractures into vertical columns with stepped
+      // heads. Cluster them in the shallows, leaving an open lava flow.
+      const count=economy?1:3;
+      for(let j=0;j<count;j++){
+        const phase=.76*a.s+d*5+j*8,f=(j+.5)/count;
+        const p={...a,x:mix(a.x,b.x,f),y:mix(a.y,b.y,f),z:mix(a.z,b.z,f),s:mix(a.s,b.s,f)};
+        const off=(5.86+openA*(5.26+1.58*cos(phase)))*d;
+        const top=(1.35+openA*(3.1+1.9*sin(phase)))*(.89+.16*cos(a.s*.167));
+        basaltColumn(m,p,off,top,phase,economy);
+      }
+    }
+  }
+  const crown=(p,j,r)=>pointAt(p,2.4+r*sin(j*PI/steps),r*cos(j*PI/steps));
+  const ring=(p,w)=>Array.from({length:steps+1},(_,j)=>{
+    if(!j||j===steps)return wall(p,w,j?-1:1,2);
+    const angle=j*PI/steps;
+    const r=5.65+w*(8.1+1.6*sin(.139*p.s+3*angle)+1.5*cos(11*angle-.47*p.s));
+    return rock(p,cos(angle)*r,2.4+sin(angle)*r,2.4+5.65*min(angle,PI-angle));
+  });
+  const A=ring(a,openA),B=ring(b,openB);
+  for(let j=0;j<steps;j++){
+    const t=(j+.5)*PI/steps,n=[a.fz*cos(t),-sin(t),-a.fx*cos(t)];
+    const dark=.204+.036*sin(a.s*.29+j*1.7);
+    panel(A[j],B[j],B[j+1],A[j+1],n,[dark+.025,dark,dark]);
+    if(min(depth(a),depth(b))<125){
+      m.quad(crown(a,j,6.5),crown(b,j,6.5),crown(b,j+1,6.5),crown(a,j+1,6.5),slate,n.map(x=>-x));
+    }
+    if(collar){
+      const sign=entry?-1:1,face=[sign*collar.fx,0,sign*collar.fz];
+      const band=(lo,hi,col,k)=>m.quad(crown(collar,j,lo),crown(collar,j,hi),
+        crown(collar,j+1,hi),crown(collar,j+1,lo),col,face,k);
+      band(5.65,5.83,metal);band(5.83,5.94,[1,.457,.151],23);
+      band(5.94,6.5,j%2?under:slate);
+    }
+  }
+  if(min(depth(a),depth(b))<125)for(const side of [-1,1]){
+    const foot=(p,d,h)=>pointAt(p,h,d*side);
+    m.quad(foot(a,6.5,-2),foot(b,6.5,-2),foot(b,6.5,2.4),foot(a,6.5,2.4),
+      slate,[-a.fz*side,0,a.fx*side]);
+    if(collar){
+      const d=entry?-1:1,n=[collar.fx*d,0,collar.fz*d];
+      m.quad(foot(collar,5.65,-2),foot(collar,6.5,-2),foot(collar,6.5,2.4),foot(collar,5.65,2.4),slate,n);
+      m.tube(foot(collar,6.38,-2),foot(collar,6.38,2.44),.72,.49,under,6);
+      // Overlap the cutout in the coarse terrain grid with the apron and
+      // splayed wing walls. Their inside corners stay off the shoulder.
+      const toe=(u,h,r)=>{
+        const p=foot(collar,r,h+d*collar.grade*u);
+        return [p[0]+u*n[0],p[1],p[2]+u*n[2]];
+      };
+      m.quad(toe(-2,0,4.42),toe(11,0,4.42),toe(11,-.36,11.7),toe(-2,-.36,11.7),slate,UP);
+      const wing=(k,h)=>toe(k*9,h,6.31+k*4.61);
+      for(const [t,h] of [[0,-2],[1,-2],[1,.81],[0,-2],[1,.81],[0,4.3]])
+        m.vertex(wing(t,h),[collar.fz*side,.08,-collar.fx*side],under,10*t,h,63);
+      m.quad(wing(0,4.3),wing(1,.81),toe(9,.81,11.68),toe(0,4.3,7.07),zinc,UP);
+    }
+  }
+}
+
 // Fixed chainage keeps the same post in both directions and in streamed
 // tiles. Put one at exposed crests, bay approaches and the open lakeshore.
 const windAnchor=(road,bay)=>bay?595:road.gain>=100?min(road.climb+45,road.length-45):road.length-80;
@@ -200,17 +519,19 @@ function approach(road,a,b,margin=0){
   for(const site of sites)if(a.s<=site.s+margin&&b.s>site.s-margin)return site;
 }
 
-// The empty 768 × 256 strip of the tree atlas holds all 31 public road
-// names. Reserve the imported slot for an arrow, never a private label.
-const nameCell=id=>[256+192*(id%4),768+32*floor(id/4)];
+// The 768 × 256 atlas strip has 32 name slots. The arrow uses the
+// first 32 px of the private slot. The rest fits the new island road.
+// Private course names must never be drawn into this shared texture.
+const nameCell=id=>id===VOLCANO?[292,960,156]:[256+192*(id%4),768+32*floor(id/4),192];
 export function destinationAtlas(c){
   c.save();
   c.fillStyle="#fff";c.font="bold 24px sans-serif";c.textBaseline="middle";
   for(const {id,name} of publicRoads){
-    const [x,y]=nameCell(id);
-    c.fillText(name,x+5,y+17,182);
+    const [x,y,w]=nameCell(id);
+    c.fillText(name,x+5,y+17,w-10);
   }
-  c.translate(...nameCell(IMPORTED));c.translate(4.8,4.8);c.scale(.7,.7);c.beginPath();
+  const [x,y]=nameCell(IMPORTED);
+  c.translate(x+4.8,y+4.8);c.scale(.7,.7);c.beginPath();
   for(const [x,y] of [[16,3],[28,14],[25,17],[18.5,11],[18.5,28],[13.5,28],[13.5,11],[7,17],[4,14]])
     c.lineTo(x,y);
   c.closePath();c.fill();c.restore();
@@ -259,12 +580,12 @@ function destinationBoard(m,site,ground){
     }
     m.quad(pt(0,.084),pt(1,.084),pt(2,.084),pt(3,.084),metal,[-n[0],0,-n[2]]);
     m.quad(pt(0,0),pt(1,0),pt(2,0),pt(3,0),alloy,n);
-    const key=site.dir*(site.edge+1),[x,y]=nameCell(road.id);
+    const key=site.dir*(site.edge+1),[x,y,w]=nameCell(road.id);
     // Signed row number distinguishes lettering from the rotating arrow.
     // An inactive board still points along its own lane's bearings.
     const face=[[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]];
     for(const [u,t] of face)
-      m.vertex(v(-1.752+4.314*u,hi-.036-.812*t,-.009),n,[key,pick+1,0],(x+2+188*u)/1024,(y+1+30*t)/1024,66);
+      m.vertex(v(-1.752+4.314*u,hi-.036-.812*t,-.009),n,[key,pick+1,0],(x+2+(w-4)*u)/1024,(y+1+30*t)/1024,66);
     for(const [u,t] of face)
       m.vertex(v(-2.562+.81*u,hi-.036-.812*t,-.009),n,[key,-pick-1,angle],(u-.5)*21,(t-.5)*21,66);
   }
@@ -371,6 +692,16 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
   const board=approach(roads[edge],a,b,8);
   const dock=boardwalk(edge,a.s);
   const inside=portal(edge,a.s)>0,road=roads[edge];
+  if(edge===VOLCANO&&(inside||volcanoBridge(a.s))){
+    if(inside)lavaTube(m,a,b,i,economy);
+    parapet(m,a,b,inside,economy);
+    return;
+  }
+  if(edge===VOLCANO&&atPortal(a,b))return;
+  if(edge===VOLCANO&&isLavaPass(a.s)){
+    lavaPass(m,a,b,economy);
+    return;
+  }
   const settled=road.source?.continent||road.source?.earth?earthTown(road,a):village(edge,a.s);
   if(settled&&!inside&&!dock&&!seg.joint?.shared&&!cafeAt(edge,a.s,24)){
     if(!board)for(const side of [-1,1]){
@@ -451,9 +782,14 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
   }
 }
 
+// A tall mast needs room for the whole moving yacht, even when the
+// lakebed is clear. Sample the two navigation lanes once, in world space.
+const bridgeAxis=volcano.bridges.flatMap(([s,e])=>
+  Array.from({length:1+Math.ceil((e-s)/24)},(_,i)=>islandPoint(min(e,s+24*i))));
 // Place boats on the water, independently of the local terrain tile edges.
 // The furled and full sails alternate along the shore.
 function yacht(m,x,z,angle,length,moored,terrain){
+  if(!roads[IMPORTED]&&bridgeAxis.some(p=>(p.x-x)**2+(p.z-z)**2<(moored?27:69)**2))return;
   const first=m.data?.length;
   // Only sail a full turn when both the hull and the boom clear the
   // shoreline. The boats inside narrow marinas swing on their moorings.
@@ -513,7 +849,8 @@ function balloon(m,x,y,z,phase,hue){
   },h=>h-y);
 }
 
-export function waterfront(m,terrain) {
+export function waterfront(m,terrain,economy=false) {
+  islandBridges(m,economy);
   if(m.data)for(const [s,offset,h,phase,hue] of [
     [65,-83,34,.9,[.984,.238,.047]],[154,-154,55,3.1,[.103,.608,.606]],
     [257,-94,39,5.3,[.982,.518,.102]]
@@ -1135,6 +1472,9 @@ function meadow(m,a,side,ground,surface,forest,i){
 }
 
 export function landmarks(m,{edge,a,b,i,joint},ground,rng,economy){
+  // Leave both arch faces and their splayed approach walls clear of
+  // summit pennants, spectators and kilometre stones.
+  if(edge===VOLCANO&&(volcanoBridge(a.s)||atPortal(a,b)||isLavaPass(a.s)))return;
   const road=roads[edge],bay=edge===16||edge===21;
   const sign=approach(road,a,b);
   if(!joint?.shared&&road.gain>=100&&!earthCrossing(road,a)){

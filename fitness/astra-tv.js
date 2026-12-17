@@ -1,4 +1,4 @@
-import {at,roadGap,travel,mix,clamp,fork,earthJunction,IMPORTED,roads,wrap} from "./alpine-course.js";
+import {at,roadGap,travel,mix,clamp,fork,earthJunction,IMPORTED,VOLCANO,volcano,roads,wrap} from "./alpine-course.js";
 
 // Chapters come from the route samples alone. Never infer a power record or
 // a race result from speed. Stance and finish-line shots are optional fields.
@@ -19,6 +19,14 @@ export function rideMoments(samples){
     take(time,"High point","heli",y,-Infinity);
     take(time,"Top speed","roadside",v,1);
     if(v<1||!prev)continue;
+    if(edge===VOLCANO){
+      for(const [start,end] of volcano.bridges)if(s>=start&&s<end)
+        take(time,"Island crossing","wide",Math.min(s-start,end-s)/(end-start),0);
+      for(const [start,end] of volcano.flows)if(s>=start&&s<end)
+        take(time,"Lava flows","wide",Math.min(s-start,end-s)/(end-start),0);
+      const [a,b]=volcano.tunnel;
+      if(s>=a&&s<b)take(time,"Lava tunnel","chase",Math.min(s-a,b-s),0);
+    }
     take(time,"Steepest climb","wide",grade,.04);
     take(time,"Cornering","aerial",v*v*Math.abs(bend),1.4);
     if(standing&&!prev[9])take(time,"Out of the saddle","chase",v,1);
@@ -34,7 +42,7 @@ export function rideMoments(samples){
   // Keep each caption on screen long enough to read. Prioritise a pass or
   // a summit over minor acceleration when several events coincide.
   const moments=[start,finish];
-  for(const label of ["Overtake","High point","Top speed","Out of the saddle","Steepest climb","Cornering","Acceleration"]){
+  for(const label of ["Overtake","Lava tunnel","Lava flows","High point","Top speed","Island crossing","Out of the saddle","Steepest climb","Cornering","Acceleration"]){
     const m=best.get(label);
     if(!m||label==="High point"&&m.score-low<10||moments.some(c=>Math.abs(c.time-m.time)<5))continue;
     moments.push(m);

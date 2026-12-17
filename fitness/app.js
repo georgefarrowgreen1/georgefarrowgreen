@@ -1859,8 +1859,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.0.0";
-const NEWS = "Astra 11 helps you choose a loop by time and effort. See your route on a detailed map and compare return times at junctions on the ride screen and Companion.";
+const BUILD = "11.5.0";
+const NEWS = "Ride the new Volcano Circuit in Astra 11.5. Cross Lago Alba, ride past lava falls and dive into a 1.4 km tunnel through Monte Fiamma.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

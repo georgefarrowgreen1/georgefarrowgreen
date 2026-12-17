@@ -60,7 +60,7 @@ test("Private, invalid or stalled legs cannot supply a misleading arrival time",
   const time=createTiming(body);
   installCourse({name:"Local test",line:[[0,0,0],[100,0,0]]});
   try{assert.equal(time(IMPORTED,1,200),Infinity);}finally{installCourse(null);}
-  for(const args of [[0,0,200],[0,1,NaN],[0,1,Infinity],[0,1,-200],[0,1,0],[32,-1,200],
+  for(const args of [[0,0,200],[0,1,NaN],[0,1,Infinity],[0,1,-200],[0,1,0],[roads.length,-1,200],
     [0,-1,200,{from:100,to:200}],[0,1,200,{from:NaN}],[12,1,75]])assert.equal(time(...args),Infinity);
   assert(Number.isFinite(time(12,1,75,{from:roads[12].climb})));
   assert.equal(time(0,1,4000),time(0,1,2000));

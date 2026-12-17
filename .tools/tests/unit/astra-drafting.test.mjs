@@ -60,7 +60,7 @@ test("Companion forwards the rounded saving only to the current rider and clears
   const data=screen();
   assert(data.draftWatts>0);
   const {id}=await call("open",{data:{...data,wind:13,cda:.27,wheelOwner:"private"}});
-  const live=(await call("read")).data;
+  const live=(await call("read",{paths:4,volcano:true})).data;
   assert.deepEqual(live,JSON.parse(JSON.stringify(data)));
   assert.equal(live.pwr,181);
   assert.deepEqual(await call("read",{},"maya-internal"),{});

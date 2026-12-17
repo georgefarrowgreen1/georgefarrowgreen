@@ -1,8 +1,8 @@
 // Summit runs use the same course slot as a personal road. Only the stable
 // public course ID is shared. All distances are road metres, times in seconds.
 import {at,advance,clamp,mix,travel,bikes,riderPhysics,airflow,roadGap,lineClear,roads,plan,spawn,IMPORTED,
-  fork,left,publicRoads,roadViewGap} from "./alpine-course.js";
-import {regular,departure,rosterShift,reactionsOnRoad,scheduledGesture} from "./astra-regulars.js";
+  fork,left,publicRoads,roadViewGap,roadPick} from "./alpine-course.js";
+import {regular,departure,rosterShift,rosterSlot,reactionsOnRoad,scheduledGesture} from "./astra-regulars.js";
 import {createPeloton,createRegulars} from "./astra-peloton.js";
 
 export const summits=[
@@ -923,9 +923,7 @@ export function roadRiders(me,density,seed=Math.random()*4294967296,epoch=Date.n
     let home=imported?(visiting+i)%publicRoads.length:publicRoads.findIndex(road=>road.id===point.edge);
     let identity,best=Infinity;
     for(let n=0;n<publicRoads.length;n++){
-      const candidate=rosterShift(home+publicRoads.length*((home-preference)&7),epoch+time);
-      // There are 31 home roads and eight abilities, with consecutive
-      // districts rotating through those abilities on each roster pass.
+      const candidate=rosterShift(rosterSlot(home,preference),epoch+time);
       const available=retired.get(candidate)??0;
       if(available<best&&!all.some(r=>r.regularId===candidate)){
         identity=candidate;best=available;
@@ -962,7 +960,7 @@ export function roadRiders(me,density,seed=Math.random()*4294967296,epoch=Date.n
     if(imported&&!roads[IMPORTED].source.loop&&left(point)<Math.abs(gap))return;
     travel(point,Math.abs(gap));
     point.dir=me.dir;
-    if(!imported&&point.edge!==me.edge&&(gap>0)===opposite)point.pick=Math.floor(me.edge/8);
+    if(!imported&&point.edge!==me.edge&&(gap>0)===opposite)point.pick=roadPick(me.edge);
     else if(opposite)point.pick=null;
     if(all.some(r=>r.edge===point.edge&&Math.abs(r.s-point.s)<7))return;
     add(point,opposite,start);
@@ -1092,7 +1090,7 @@ export function livingRoads(me,density,{now,history,seed,epoch}={}){
     const i=fork(me).i;
     for(const r of pack){
       if(r.edge===me.edge)return r.pick;
-      if(r.edge%8===i)return Math.floor(r.edge/8);
+      if(r.edge%8===i)return roadPick(r.edge);
     }
     return null;
   }

@@ -1,5 +1,5 @@
 // The map and the WebGL landscape sample the same continuous, seeded world.
-import {publicRoads,branch,IMPORTED,boardwalk,portal,village,at,fork,roads,circuits,span,shore,wrap,rise,districts,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
+import {publicRoads,branch,roadId,roadPick,VOLCANO,volcano,volcanoBridge,IMPORTED,boardwalk,portal,village,at,fork,roads,circuits,span,shore,wrap,rise,districts,clamp,smooth,mix,TAU,PI} from "./alpine-course.js";
 const {floor,abs,hypot,sin,max,min}=Math;
 // Stable public positions. The free-ride selector, atlas and 3D terraces
 // use the exact same metre on the same edge, in either riding direction.
@@ -447,7 +447,8 @@ let highlands;
 // grid can blend two different valleys. Pin the inner cut to the nearest
 // road and hand off to the broad relief before the next ridge.
 const cuts=new Map(),waterSide=new WeakMap();
-for(const r of publicRoads.slice(16)){
+const passes=publicRoads.slice(16).filter(r=>r.id!==VOLCANO);
+for(const r of passes){
   const lake=r.id===25||r.id===28||r.id===31;
   if(lake||r.id===29){
     // Project the shoreline from the road normal, not from the rider's
@@ -485,7 +486,7 @@ function passHeight(base,x,z){
   return mix(mix(shelf,-6,water),broad,fade);
 }
 function wideShelf(base,x,z){
-  if(!highlands)highlands=grid({points:publicRoads.slice(16).flatMap(r=>r.points)},90);
+  if(!highlands)highlands=grid({points:passes.flatMap(r=>r.points)},90);
   const u=x/90,v=z/90,a=floor(u),b=floor(v);
   // Project onto the local road tangent at each grid corner. Weight the
   // closest projections more heavily so a hairpin on another contour
@@ -512,24 +513,110 @@ function wideShelf(base,x,z){
     (noise(x*.041,z*.041)-.5)*min(10,d*.12);
   return mix(base,mix(shelf,-16,smooth(water/weight)),smooth(weight*420)*(1-smooth((d-180)/320)));
 }
+// The crater and its fluted slopes are one continuous surface. Sample the
+// gullies on a ring, retaining the same valleys from rim to shoreline.
+function cone(x,z) {
+  const dx=x-volcano.x,dz=z-volcano.z,r=Math.sqrt(dx*dx+dz*dz);
+  if(r>=1780)return -28;
+  const u=dx/max(1,r),v=dz/max(1,r);
+  const spur=noise(3*u+18,3*v);
+  const bend=(noise(x*.002,z*.002)-.5)*.85;
+  const flute=abs(2*noise(7*u+v*bend,7*v-u*bend)-1);
+  const crags=noise(x*.007,z*.007)-.5,stone=noise(x*.031,z*.031)-.5;
+  const rim=292+36*(spur-.5)+24*crags;
+  const apron=smooth((r-rim)/900);
+  const reach=1550+188*(spur-.5)+106*bend+62*flute+34*crags;
+  const flank=clamp((reach-r)/(reach-rim));
+  const lip=438+270*smooth((r-91)/(rim-91));
+  const ridges=(1-apron)*(91*(spur-.5)+74*(flute-.36));
+  // Keep distant views of the lip broad and low. The deepest ravines
+  // are on the flanks, where runoff has had further to gather.
+  const erosion=.24+.76*smooth((r-315)/325);
+  return max(-28,min(lip,708*flank**1.54)-28+
+    (ridges+32*crags+9*stone)*erosion*smooth((r-76)/183)*(1-smooth((r-1210)/405)));
+}
+
+// Charcoal basalt breaks through the forest in tongues on the lower
+// slopes. Reuse the same mask in both cartographic palettes and WebGL.
+export function basalt(x,z,y) {
+  if(roads[IMPORTED])return 0;
+  const r2=(x-volcano.x)**2+(z-volcano.z)**2;
+  if(r2>=1450**2)return 0;
+  const vein=noise(x*.004,z*.004);
+  return (1-smooth((r2-1170**2)/(1450**2-1170**2)))*
+    smooth((y-125+315*(vein-.5))/160);
+}
+
+// Sparse, overlapping tangents form the cut on the outside of the
+// island. Keep this survey out of the ordinary 540 m pass shelf, which
+// would fill in the two sea crossings and level the crater over the bore.
+const islandCuts=new Map();
+{
+  let next=0;
+  for(const p of roads[VOLCANO].points){
+    if(p.s<next)continue;
+    next=p.s+21;
+    const u=floor(p.x/168),v=floor(p.z/168);
+    for(let i=u-1;i<=u+1;i++)for(let j=v-1;j<=v+1;j++){
+      const k=i*10000+j;
+      if(!islandCuts.has(k))islandCuts.set(k,[]);
+      islandCuts.get(k).push(p);
+    }
+  }
+}
+function islandShelf(h,x,z,coast=1){
+  const points=islandCuts.get(floor(x/168)*10000+floor(z/168));
+  if(!points)return h;
+  let height=0,distance=0,chain=0,weight=0;
+  for(const p of points){
+    const dx=x-p.x,dz=z-p.z,d=dx*dx+dz*dz;
+    if(d>=168**2)continue;
+    const along=dx*p.fx+dz*p.fz,side=dz*p.fx-dx*p.fz;
+    const w=(1-d/168**2)**2/(1+d/1200)**2;
+    height+=w*(p.y+along*p.grade);
+    chain+=w*(p.s+along);
+    distance+=w*abs(side);
+    weight+=w;
+  }
+  if(!weight)return h;
+  const y=height/weight,s=chain/weight,d=distance/weight;
+  const [a,b]=volcano.tunnel;
+  const roof=smooth(min(s-a,b-s)/110);
+  if(roof===1)return h;
+  const [[west,land],[sea,east]]=volcano.bridges;
+  const span=max(min(s-west,land-s),min(s-sea,east-s));
+  const channel=smooth(span/49);
+  const shelf=y+(noise(x*.024,z*.024)-.5)*min(d*.1,7);
+  const influence=coast*smooth(weight*100000)*(1-smooth((d-21)/139));
+  return mix(h,mix(shelf,min(-23,h),channel),influence*(1-roof));
+}
+
+// A warm vent floor gives both maps a landmark at any heading. Oxidised
+// cinders soften to charcoal as the slopes cool.
+function basaltColour(x,z) {
+  const r=hypot(x-volcano.x,z-volcano.z)+38*(noise(x*.008,z*.008)-.5);
+  const scoria=1-smooth((r-201)/380),vent=1-smooth((r-98)/133);
+  return [82+67*scoria+106*vent,83+13*scoria+34*vent,91-17*scoria-44*vent];
+}
 export function terrain(x,z){
   if(roads[IMPORTED])return valley(x,z,roads[IMPORTED]);
   const a=wrap(Math.atan2(x,z),TAU), i=floor(a/span)%8;
   const r=hypot(x,z),d=r-shore(a);
-  // Glaciated granite massifs beyond the cols and a rocky island in the lake.
-  const island=1-hypot((x+850)/1700,(z-330)/1800);
   const t=a/span%1;
   // The bays continue around a junction. A hard sector boundary used to
   // leave a vertical cut in the beach at the exact bearing of each fork.
   const adj=wrap(i+(t<.5?-1:1)),blend=.5*smooth(1-min(t,1-t)/.11);
   const bay=i===1||i===4||i===7?1:adj===1||adj===4||adj===7?1-smooth(min(t,1-t)*r*span/90):0;
-  if(d < -100 && island<0)return bay?mix(-28,passHeight(-28,x,z),bay):-28;
+  if(d < -100){
+    const h=cone(x,z);
+    return islandShelf(bay?mix(h,passHeight(h,x,z),bay):h,x,z);
+  }
   const waterline=d+sin(t*PI)**2*(24+30*sin(5*PI*t)+10*sin(13*PI*t));
   // Keep the gently contoured valleys distinct from the high granite skyline.
   const edge=1-smooth((t-.015)/.075)*smooth((.985-t)/.075);
   const setback=mix(districts[i][2],districts[adj][2],blend);
   const high=smooth((d-setback-280)/2750);
-  const ridge=max(high,edge*smooth(d/2300)*.55,smooth((d-6900)/3300),clamp(island*1.37));
+  const ridge=max(high,edge*smooth(d/2300)*.55,smooth((d-6900)/3300));
   // Warp the mountain ridges away from the noise grid. Leave the road
   // corridor and beach relief continuous with the original map.
   const wx=x+ridge*(noise(x*.00082+3,z*.00082)*692-346);
@@ -544,7 +631,7 @@ export function terrain(x,z){
     (rough-1.08)*(7+min(27,max(0,d*.01)))+noise(x*.026,z*.026)*1.6;
   if(d<0 && bay){
     // Let the peninsulas taper into open water between successive coves.
-    return mix(natural,passHeight(natural,x,z),smooth(-d/39)*bay);
+    return islandShelf(mix(natural,passHeight(natural,x,z),smooth(-d/39)*bay),x,z,smooth(-d/28));
   }
   let basin=natural;
   if(i===5 && d>190){
@@ -554,7 +641,7 @@ export function terrain(x,z){
     basin=mix(natural,marsh,smooth((d-190)/810)*smooth(min(t,1-t)/.023));
   }
   if(i===2 && d>10500)basin=mix(natural,60+rough*58,smooth((d-10500)/2250)*smooth(min(t,1-t)/.048));
-  return mix(basin,passHeight(basin,x,z),smooth(d/175));
+  return d<0?islandShelf(basin,x,z,smooth(-d/28)):mix(basin,passHeight(basin,x,z),smooth(d/175));
 }
 
 // Irregular treelines, a leeward sandy basin and rotated parcels of cropland.
@@ -581,6 +668,11 @@ export function cover(x,z,y) {
     if(zone==="summit7"&&y>1580)return [0,0,0];
     const wood=smooth((regional*.56+local*.44-.33)*4.1)*(1-smooth((y-1700)/610));
     return [wood,(1-wood)*smooth((regional-.32)*5),0];
+  }
+  if((x-volcano.x)**2+(z-volcano.z)**2<1450**2){
+    const beach=1-smooth((y-2)/7);
+    const grove=smooth((regional*.54+local*.46-.34)*5);
+    return [grove*(1-basalt(x,z,y))*(1-beach),0,.36*beach];
   }
   if(x<-2180&&z<0&&x<z&&y<50&&hypot(x+4200,z+610)>410){
     const beach=1-smooth((y-3)/8);
@@ -642,6 +734,8 @@ function tile(col,row,m) {
       dye(231+ripple*8,201+ripple*8,143+ripple*8,sand);
       dye(149,149,139,rock);
       dye(206,221,228,snow);
+      const lava=basalt(x,z,h);
+      if(lava)dye(...basaltColour(x,z),lava);
     }
     const contour=h>65 && h%max(25,m*2)<min(9,slope*m*.85);
     const light=clamp(.97+(dx*.31+dz*.24)/Math.sqrt(1+.88*slope*slope),.67,1.19)
@@ -715,7 +809,12 @@ function atlasTile(col,row,m) {
     const r=mix(mix(137-94*wood+42*field+68*sand,130,granite),204,snow);
     const g=mix(mix(169-71*wood+18*field+12*sand,151,granite),218,snow);
     const b=mix(mix(130-45*wood-14*field+2*sand,157,granite),224,snow);
+    const x=(left+i)*m,z=(top+j)*m,lava=basalt(x,z,h);
     red[k]=r+light*195;green[k]=g+light*168;blue[k]=b+light*134;
+    if(lava){
+      const [R,G,B]=basaltColour(x,z);
+      red[k]+=lava*(R-r);green[k]+=lava*(G-g);blue[k]+=lava*(B-b);
+    }
   }
   // Interpolate colour and altitude separately. Fine contour lines and
   // the littoral bands then stay crisp without resampling the 3D terrain.
@@ -1055,6 +1154,77 @@ function traceRide(c,xy,paths,w,h){
   }
 }
 
+// A paired phone must not offer roads its host cannot enter.
+const visibleRoad=(st,id)=>id<=IMPORTED||st.paths!==3&&(id!==VOLCANO||st.volcano!==false);
+
+// Draw molten rock below roads and wayfinding. Cache the paths in metres
+// so zoom, heading and camera motion never change the fissure positions.
+let lavaPaths;
+function lavaSurvey(){
+  const seams=new Path2D(),heat=new Path2D(),cracks=new Path2D(),falls=new Path2D();
+  const {x,z,flows}=volcano;
+  // Cooled plates with yellow seams across the vent, sampled once at
+  // two metres per pixel even when viewing the entire lake.
+  const pool=document.createElement("canvas");
+  pool.width=pool.height=180;
+  const ctx=pool.getContext("2d"),img=ctx.createImageData(180,180);
+  for(let j=0;j<180;j++)for(let i=0;i<180;i++){
+    const k=(j*180+i)*4,r=hypot(i-90,j-90)+14*noise(i*.05,j*.05);
+    const n=noise(i*.085,j*.085)+.27*noise(i*.21,j*.21)+.09*hash(i,j);
+    const core=1-smooth(abs(n-.63)*7);
+    img.data[k]=184+86*n+85*core;img.data[k+1]=22+64*n+137*core;
+    img.data[k+2]=9+58*core;img.data[k+3]=255*(1-smooth((r-70)/13));
+  }
+  ctx.putImageData(img,0,0);
+  for(let k=0;k<8;k++){
+    const split=11+floor(11*hash(k,7)),side=k%2?1:-1;
+    for(let j=0;j<=32+hash(k,3)*8;j++){
+      // Match the eight lava channels in the terrain shader. Bright runs
+      // break up as the surface cools on the lower flank.
+      const r=140+j*17,phase=(r-280)*.012;
+      const a=k*PI/4+.16+.043*sin(phase)+.024*sin(phase*2.7)+.036*(hash(k,j)-.5);
+      const X=x+r*Math.cos(a),Z=z+r*sin(a);
+      if(j>=split&&j<split+14){
+        const b=a+side*(j-split)*.016;
+        if(j===split)cracks.moveTo(X,Z);
+        else cracks.lineTo(x+r*Math.cos(b),z+r*sin(b));
+      }
+      if(!j)seams.moveTo(X,Z);else seams.lineTo(X,Z);
+      if(!j||noise(j*.16,k+3)<j/49)heat.moveTo(X,Z);else heat.lineTo(X,Z);
+    }
+  }
+  for(const [a,b] of flows)for(let j=0;j<=112;j++){
+    const p=at({edge:VOLCANO,s:mix(a,b,j/112),dir:1}),d=11+sin(j*.6)+4*hash(j,a);
+    const X=p.x-d*p.fz,Z=p.z+d*p.fx;
+    if(!j)falls.moveTo(X,Z);else falls.lineTo(X,Z);
+  }
+  for(const s of volcano.falls){
+    const p=at({edge:VOLCANO,s,dir:1});
+    falls.moveTo(p.x-12*p.fz,p.z+12*p.fx);
+    falls.lineTo(p.x-23*p.fz,p.z+23*p.fx);
+  }
+  return {seams,heat,cracks,pool,falls};
+}
+function lavaLayer(c,units) {
+  const {seams,heat,cracks,pool,falls}=lavaPaths??=lavaSurvey();
+  const {x,z}=volcano;
+  c.save();c.lineJoin=c.lineCap="round";
+  const glow=c.createRadialGradient(x,z,0,x,z,385);
+  glow.addColorStop(0,"#fff78e");glow.addColorStop(.29,"#ff6822");
+  glow.addColorStop(.52,"#ff3604a0");glow.addColorStop(1,"#ff180000");
+  c.fillStyle=glow;c.fillRect(x-385,z-385,770,770);
+  const stroke=(path,width,ink)=>{c.lineWidth=width;c.strokeStyle=ink;c.stroke(path);};
+  const fine=clamp(4,.55*units,1.75*units);
+  stroke(cracks,fine*2,"#ff2e173c");stroke(cracks,fine,"#ff69339e");
+  stroke(seams,fine*4.5,"#ff26082e");stroke(seams,fine*1.85,"#ff4216bf");
+  stroke(heat,fine,"#ffcf66");
+  c.drawImage(pool,x-180,z-180,360,360);
+  if(units<10){
+    stroke(falls,19,"#ff28005c");stroke(falls,9,"#ff3218");stroke(falls,3,"#ffcd53");
+  }
+  c.restore();
+}
+
 // Project only the structures in the visible road sections of the setup
 // atlas. Their positions and dimensions follow landmarks() in alpine-scenery.
 function atlasFeatures(c,st,xy,scale,ratio,w,h,level){
@@ -1069,6 +1239,7 @@ function atlasFeatures(c,st,xy,scale,ratio,w,h,level){
   const left=(-pad-x)/scale,right=(w+pad-x)/scale,top=(-pad-z)/scale,bottom=(h+pad-z)/scale;
   for(const road of imported?[roads[IMPORTED]]:publicRoads){
     const edge=road.id,bay=edge===16||edge===21;
+    if(edge===VOLCANO||!visibleRoad(st,edge))continue; // Island spans are drawn at every zoom.
     const ski=road.source?.key||edge>=17&&edge<IMPORTED&&!bay||edge===30;
     let previous,strip;
     for(const box of sections(road)){
@@ -1133,6 +1304,37 @@ function atlasFeatures(c,st,xy,scale,ratio,w,h,level){
     stroke(path,"#344448a8",.8);
   }
   c.fillStyle="#67413270";c.fill(shade);
+  c.restore();
+}
+
+// Transport symbols share the projected road samples, even on the rotating
+// mini map. Keep the caldera visible through the broken underground stroke.
+function islandCrossings(c,xy,{decks,bore,picked,offset},scale,unit,width){
+  c.save();c.lineCap="butt";
+  function stroke(path,ink,size){
+    c.strokeStyle=ink;c.lineWidth=size;c.stroke(path);
+  }
+  stroke(decks,"#122c3b",width+4*unit);
+  stroke(decks,"#ddf9f9",width+2.3*unit);
+  const bars=new Path2D();
+  function bar(s){
+    const p=at({edge:VOLCANO,s,dir:1});
+    const d=(width*.5+3*unit)/scale;
+    bars.moveTo(...xy({x:p.x+d*p.fz,z:p.z-d*p.fx}));
+    bars.lineTo(...xy({x:p.x-d*p.fz,z:p.z+d*p.fx}));
+  }
+  if(scale*volcano.pylonOffset*2>unit*4.5){
+    for(const [a,b] of volcano.bridges){
+      bar((a+b)*.5-volcano.pylonOffset);bar((a+b)*.5+volcano.pylonOffset);
+    }
+    for(const s of volcano.tunnel)bar(s);
+    stroke(bars,"#142936",3.2*unit);
+    stroke(bars,"#fff3d6",1.5*unit);
+  }
+  stroke(bore,"#251c29bd",width*.86+unit);
+  c.setLineDash([4*unit,2.5*unit]);
+  c.lineDashOffset=offset*scale; // Anchor dashes when the moving map clips the approach.
+  stroke(bore,picked?"#ffac52":"#fff3d6",width*.5);
   c.restore();
 }
 
@@ -1201,13 +1403,20 @@ function routeAtlas(c,st,view,xy,paths,samples,ratio,w,h) {
   c.textBaseline="middle";c.textAlign="center";
   c.font="bold "+11.5*ratio+"px system-ui";
   function label(q,text,kind="place"){
-    const pin=kind==="pin",distance=kind==="distance";
+    const pin=kind==="pin",distance=kind==="distance",peak=kind==="volcano",lava=kind==="lava";
     const [x,y]=xy(q);
     if(x<0||x>w||y<0||y>h)return;
-    const a=c.measureText(text).width/(2*ratio)+(distance?4:7),b=distance?8:10;
+    const a=c.measureText(text).width/(2*ratio)+(distance||lava?4:7),b=distance||lava?8:10;
     const d=pin?19:10,e=pin?29:20;
     if(distance&&(hypot(x-startXY[0],y-startXY[1])<21*ratio||endXY&&hypot(x-endXY[0],y-endXY[1])<21*ratio))return;
-    for(const [dx,dy] of [[a+d,0],[-a-d,0],[0,-e],[0,e],[a+d,-18],[-a-d,-18],[a+d,18],[-a-d,18],[a+32,0],[-a-32,0]]){
+    // Try the rim, then the lake just beyond the north flank when the
+    // selected circuit leaves too little room between its two hairpins.
+    const offsets=peak?[[0,-max(23,260/view.units+13)],[0,-max(36,340/view.units+14)],
+      [0,-1240/view.units-16],[a+1150/view.units+10,0]]:
+      [[a+d,0],[-a-d,0],[0,-e],[0,e],[a+d,-18],[-a-d,-18],[a+d,18],[-a-d,18],[a+32,0],[-a-32,0]];
+    if(pin&&!imported)offsets.push([a+d,15],[-a-d,15]);
+    if(lava)offsets.push([0,26],[0,-26],[a+10,28],[-a-10,28]);
+    for(const [dx,dy] of offsets){
       const u=x+dx*ratio,v=y+dy*ratio;
       if(!clear(u,v,a,b))continue;
       spots.push([u,v,a+9,b+6]);
@@ -1221,10 +1430,10 @@ function routeAtlas(c,st,view,xy,paths,samples,ratio,w,h) {
         c.fillStyle=distance?"#fff9e8f2":"#082339e8";c.fill();
         if(distance){c.lineWidth=ratio;c.strokeStyle="#0c284d87";c.stroke();}
       }else{
-        c.lineWidth=3*ratio;c.strokeStyle="#153530bf";c.strokeText(text,u,v);
+        c.lineWidth=3*ratio;c.strokeStyle=lava?"#461619de":"#153530bf";c.strokeText(text,u,v);
       }
-      c.fillStyle=distance?"#08283c":"#fff";c.fillText(text,u,v);
-      return;
+      c.fillStyle=distance?"#08283c":peak||lava?"#fff0cb":"#fff";c.fillText(text,u,v);
+      return true;
     }
   }
   function pin(q,end=false){
@@ -1243,13 +1452,42 @@ function routeAtlas(c,st,view,xy,paths,samples,ratio,w,h) {
     const height=source?.key?(" · "+Math.round(view.metric?q.y:q.y*3.28084)+(view.metric?" m":" ft")):"";
     label(q,(end?"Finish":"Start")+height,"pin");
   }
+  const island=!imported&&visibleRoad(st,VOLCANO)&&view.units<65;
+  if(island){
+    spots.push([...xy(volcano),9,9]);
+    for(const [a,b] of volcano.bridges)spots.push([...xy(at({edge:VOLCANO,s:(a+b)*.5,dir:1})),10,10]);
+  }
   pin(start);
   if(endXY&&hypot(startXY[0]-endXY[0],startXY[1]-endXY[1])>22*ratio)pin(finish,true);
+  if(island)label(volcano,roads[VOLCANO].name,"volcano");
+  if(island&&view.units<17)volcano.flows.forEach(([a,b],i)=>{
+    const p=at({edge:VOLCANO,s:(a+b)/2,dir:1}),d=max(14,15*view.units);
+    c.save();c.font="bold "+10.5*ratio+"px system-ui";
+    let site;
+    for(const side of [d,-d]){
+      const spot={x:p.x-p.fz*side,z:p.z+p.fx*side},point=xy(spot);
+      if(!clear(...point,5,5))continue;
+      site??=point;
+      if(label(spot,volcano.flowNames[i],"lava")){site=point;break;}
+    }
+    c.restore();
+    if(!site)return;
+    // Keep the map key attached to its roadside location, even when the
+    // only room for a label is out over the lake.
+    const [x,y]=site,[u,v]=xy(p);
+    c.beginPath();c.moveTo(x,y);c.lineTo(u,v);
+    c.lineWidth=2.4*ratio;c.strokeStyle="#512017";c.stroke();
+    c.lineWidth=ratio;c.strokeStyle="#ffe58f";c.stroke();
+    c.beginPath();c.arc(x,y,4*ratio,0,TAU);c.lineWidth=2*ratio;c.strokeStyle="#4a1910";c.stroke();
+    c.fillStyle="#ff5021";c.fill();
+    c.beginPath();c.arc(x,y,2*ratio,0,TAU);c.fillStyle="#fff5a0";c.fill();
+    spots.push([x,y,5,5]);
+  });
   const area=source?.continent||source?.earth;
   const summitName=(name,point)=>point.y>=190?
     name+" · "+Math.round(view.metric?point.y:point.y*3.28084)+(view.metric?" m":" ft"):name;
   if(view.route){
-    for(const r of view.route.list)if(r.id>=8&&r.id!==IMPORTED){
+    for(const r of view.route.list)if(r.id>=8&&r.id!==IMPORTED&&r.id!==VOLCANO){
       const top=at({edge:r.id,s:r.climb||r.length/2,dir:1});
       label(top,summitName(r.name,top));
     }
@@ -1261,16 +1499,16 @@ function routeAtlas(c,st,view,xy,paths,samples,ratio,w,h) {
   if(imported){
     for(const town of area?.towns||[])label(town,town.name);
   }else{
-    const lake={x:1020,z:-1570};
-    if(clear(...xy(lake),39,12)){
+    for(const lake of [{x:1020,z:-1570},{x:1650,z:-500}]){
+      if(!clear(...xy(lake),39,12))continue;
       const [x,y]=xy(lake);
       spots.push([x,y,45,15]);
       c.save();
       c.font="italic 600 "+12*ratio+"px system-ui";
       c.lineWidth=2.5*ratio;c.strokeStyle="#123c52c4";c.strokeText("Lago Alba",x,y);
-      c.fillStyle="#bbf5ff";c.fillText("Lago Alba",x,y);c.restore();
+      c.fillStyle="#bbf5ff";c.fillText("Lago Alba",x,y);c.restore();break;
     }
-    for(const cafe of cafes)label(at({...cafe,dir:1}),cafe.name);
+    for(const cafe of cafes)if(visibleRoad(st,cafe.edge))label(at({...cafe,dir:1}),cafe.name);
     if(view.level)for(const r of publicRoads.slice(0,8))label(at({edge:r.id,s:r.length/2,dir:1}),r.name);
   }
   if(view.probe){
@@ -1302,23 +1540,42 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
   if(full)view.units=canvas.width/canvas.clientWidth/scale;
   c.save();c.translate(w/2,h/2);c.rotate(rotation);c.scale(scale,scale);c.translate(-x,-z);
   reliefLayer(c,x,z,w,h,scale,mini,atlas);
+  if(!bounds&&!preview&&visibleRoad(st,VOLCANO)&&scale>=.015*ratio&&
+    hypot(x-volcano.x,z-volcano.z)<1240+hypot(w,h)*.5/scale)lavaLayer(c,ratio/scale);
   c.restore();
   if(!preview)symbols(c,xy,scale,x,z,w,h,atlas);
   if(atlas)atlasFeatures(c,st,xy,scale,ratio,w,h,level);
   const next=fork(st),paths=[new Path2D(),new Path2D()];
   const samples=atlas?[]:null;
   const radius=hypot(w,h)/scale*.55+60;
+  const width=trail?6:mini?10:preview?1.7:clamp(4+level*1.6,4,14);
+  let crossings;
   for(const r of bounds?[roads[IMPORTED]]:publicRoads){
-    const picked=trail?false:bounds?true:mini?r.id===st.edge||r.id===next.i+next.choice*8:
-      (st.name==="free"?r.id===st.edge||r.id===next.i+next.choice*8:branch(circuits[st.name],r.id%8)===floor(r.id/8));
+    if(!visibleRoad(st,r.id))continue;
+    const picked=trail?false:bounds?true:mini||st.name==="free"?r.id===st.edge||r.id===roadId(next.i,next.choice):
+      branch(circuits[st.name],r.id%8)===roadPick(r.id);
     const path=paths[Number(picked)],stride=scale<.05?6:scale<.2?3:1;
-    let pen=false;
+    const island=r.id===VOLCANO&&!preview&&scale>=.015*ratio;
+    let pen=false,prior,strip;
     for(const box of sections(r)){
       if(box.l>x+radius||box.r<x-radius||box.t>z+radius||box.b<z-radius){pen=false;continue;}
       for(let i=box.start;i<box.end;i+=stride){
         const q=r.points[i];
         if(abs(q.x-x)>radius||abs(q.z-z)>radius){pen=false;continue;}
         const point=xy(q);
+        if(island){
+          if(!crossings)crossings={picked,decks:new Path2D(),bore:new Path2D(),offset:0};
+          const section=volcanoBridge(q.s)?crossings.decks:portal(VOLCANO,q.s)?crossings.bore:null;
+          if(section&&pen){
+            if(section!==strip){
+              section.moveTo(...prior);
+              if(section===crossings.bore)crossings.offset=r.points[i-stride].s;
+            }
+            section.lineTo(...point);
+          }
+          prior=point;strip=pen?section:null;
+          if(section===crossings.bore)pen=false;
+        }
         if(pen)path.lineTo(...point);else path.moveTo(...point);
         if(samples&&picked){
           const [px,py]=point,last=samples.at(-1);
@@ -1331,9 +1588,9 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
     if(pen)path.lineTo(...xy(r.points.at(-1)));
   }
   c.lineCap="round";c.lineJoin="round";
+  if(crossings)islandCrossings(c,xy,crossings,scale,ratio,atlas?(crossings.picked?7:2.7)*ratio:width+3);
   if(atlas)return routeAtlas(c,st,view,xy,paths,samples,ratio,w,h);
   for(const k of [0,1]){
-    const width=trail?6:mini?10:preview?1.7:clamp(4+level*1.6,4,14);
     c.strokeStyle=k?"#91401c":"#354331cf";c.lineWidth=width+(preview?1.6:3);c.stroke(paths[k]);
     c.strokeStyle=k?"#ff902e":"#fff8e8";c.lineWidth=width;c.stroke(paths[k]);
   }
@@ -1373,11 +1630,18 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
       for(const peak of earth.climbs||[])label(peak.name,peak,true);
     }else{
     if(level>=2)for(const cafe of cafes){
+      if(!visibleRoad(st,cafe.edge))continue;
       const p=at({...cafe,dir:1});
       label(cafe.name,{x:p.x,z:p.z-36/scale},true);
     }
     label("LAGO ALBA",{x:1020,z:-1570},true);
+    if(visibleRoad(st,VOLCANO)&&level)label(roads[VOLCANO].name,{x:volcano.x,z:volcano.z-36/scale},true);
+    if(visibleRoad(st,VOLCANO)&&view.units<10)volcano.flows.forEach(([a,b],i)=>{
+      const p=at({edge:VOLCANO,s:(a+b)*.5,dir:1});
+      label(volcano.flowNames[i],{x:p.x,z:p.z-36/scale},true);
+    });
     for(const r of publicRoads.slice(8).sort((a,b)=>Number(b.id===st.edge)-Number(a.id===st.edge))){
+      if(r.id===VOLCANO||!visibleRoad(st,r.id))continue;
       const peak=r.points.find(p=>p.s===r.climb);
       if(r.id===16||r.id===21||r.id>24&&r.peak<190){label(r.name,peak,true);continue;}
       const [px,py]=xy(peak);
@@ -1394,6 +1658,7 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
     }
   }
   if(!bounds&&!preview&&(mini||level>=1))for(const cafe of cafes){
+    if(!visibleRoad(st,cafe.edge))continue;
     const q=at({...cafe,dir:1}),[mx,my]=xy(q);
     // A visible pin can still have its anchor just outside the viewport.
     const pad=mini?76:16;

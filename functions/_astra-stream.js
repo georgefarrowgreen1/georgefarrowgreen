@@ -1,9 +1,14 @@
+// The first regional expansion used the fourth exit everywhere except
+// junction zero. Older clients with paths=4 cannot draw this turn or road.
+export const supportsVolcano=b=>b?.paths===4&&b.volcano===true;
+export const usesVolcano=(edge,dir,pick)=>edge===32||pick===3&&(edge+dir)%8===0;
+
 // Both transports accept only positions on Astra's virtual roads.
-export function validPosition({edge,s,dir,speed,pick},course) {
-  return Number.isInteger(edge) && (course?edge===24:edge>=0&&edge!==24&&edge<=31) &&
+export function validPosition({edge,s,dir,speed,pick},course,volcano=false) {
+  return Number.isInteger(edge) && (course?edge===24:edge>=0&&edge!==24&&edge<=32) &&
     Number.isFinite(s) && s>=0 && s<=(course?550000:61000) &&
     Number.isFinite(speed) && speed>=0 && speed<=35 && [-1,1].includes(dir) &&
-    [0,1,2,3].includes(pick) && !(pick===3&&(course||(edge+dir)%8===0));
+    [0,1,2,3].includes(pick) && !(pick===3&&course) && (volcano||!usesVolcano(edge,dir,pick));
 }
 
 // A signed, owner-checked ride-world request is the only source of membership.

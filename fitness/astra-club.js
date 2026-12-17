@@ -1,11 +1,11 @@
 import {h,svg,icon} from "./ui.js";
 import {continentRegions,continentRoutes} from "./astra-continent.js";
-import {alpineBackdrop,courseList,distanceOf,duration,titleOf} from "./astra-deck.js";
+import {alpineBackdrop,courseList,islandFeature,distanceOf,duration,titleOf} from "./astra-deck.js";
 import {drawMap,cafes} from "./alpine-land.js";
 import {summits} from "./astra-expeditions.js";
 import {climbLabel} from "./astra-expeditions.js";
 import {clubs as roadClubs} from "./astra-peloton.js";
-import {roadGap,lineClear,airflow,clamp,at,travel,roads,fork,left,IMPORTED,earthJunction,turnBearing,turnAngles,turnHint} from "./alpine-course.js";
+import {roadGap,lineClear,airflow,clamp,at,travel,roads,fork,left,IMPORTED,roadPick,earthJunction,turnBearing,turnAngles,turnHint} from "./alpine-course.js";
 import {earthLabels} from "./astra-earth-data.js";
 
 import {formats,formatName,venueOf,eligibleCourse,eventLength,raceCalls} from "./astra-race-rules.js";
@@ -62,7 +62,7 @@ export function rideStream(owner,active,connect=rideTransport()){
     if(!history||!Number.isInteger(p.updated)||p.updated<=(history.at(-1)?.updated??0)||
        !Number.isInteger(p.edge)||!roads[p.edge]||!Number.isFinite(p.s)||p.s<0||p.s>roads[p.edge].length||
        ![-1,1].includes(p.dir)||!Number.isFinite(p.speed)||p.speed<0||p.speed>35||
-       ![0,1,2,3].includes(p.pick)||p.pick===3&&(p.edge===IMPORTED||(p.edge+p.dir)%8===0)||
+       ![0,1,2,3].includes(p.pick)||p.pick===3&&p.edge===IMPORTED||
        !Number.isFinite(p.lane)||Math.abs(p.lane)>3.45||
        typeof p.standing!=="boolean"||!Number.isInteger(p.sampleMs)||p.sampleMs<0||p.sampleMs>750)return;
     const age=now+offset-p.updated;
@@ -157,7 +157,7 @@ export function eventBrowser(api,current,enter){
     status.textContent="Loading…";
     try{
       if(op!=="events")await api(op,params);
-      const {events,clubs,now,series=[]}=await api("events");
+      const {events,clubs,now,series=[]}=await api("events",{volcano:true});
       if(!current()||tick!==serial)return;
       status.textContent="";
       const course=options(courseList()),courseField=field("Course",course),kind=options(Object.entries(formats)),title=h("input",{placeholder:"Sunday spin",maxLength:60});
@@ -716,9 +716,9 @@ export function rollingRegroup(st,getRiders,notice,metric){
 }
 
 // Bay arenas are inside the lake loop. The other passes are beyond the hills.
-export function turnOrder(i,dir,paths=4){
-  const order=i===0?[2,0,1]:i===5?[2,0,1,3]:[1,4,7].includes(i)?[3,0,1,2]:[0,1,2,3];
-  if(paths===3&&i)order.splice(order.indexOf(3),1);
+export function turnOrder(i,dir,paths=4,volcano=true){
+  const order=i===0?[3,2,0,1]:i===5?[2,0,1,3]:[1,4,7].includes(i)?[3,0,1,2]:[0,1,2,3];
+  if(paths===3||i===0&&!volcano)order.splice(order.indexOf(3),1);
   return dir>0?order:order.reverse();
 }
 const round=n=>Math.round(n*10)/10;
@@ -800,7 +800,7 @@ export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eve
   // Public fork only. The phone knows the roads' names and elevation,
   // so no route plan, measurements or target power need to leave this screen.
   const guide=turns&&!eventKind&&st.stage==null&&st.edge!==IMPORTED&&!st.tt&&st.homeGuide;
-  return {paths:4,edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
+  return {paths:4,volcano:true,edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
     ...(guide?{homeGuide:{minutes:guide.minutes,budget:guide.budget,
       options:guide.options.map(({pick,minutes})=>({pick,minutes}))}}:{}),
     // A fixed circuit crosses the line in the same direction. Only share
@@ -924,7 +924,7 @@ export function intervalPanel(){
 const arrow=angle=>svg(`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <path d="M12 21V12"/><path transform="rotate(${Math.round(angle*180/Math.PI)} 12 12)" d="M12 12V2m-5 5 5-5 5 5"/></svg>`);
 function turnGuides(st,i){
-  const order=turnOrder(i,st.dir,st.paths);
+  const order=turnOrder(i,st.dir,st.paths,st.volcano);
   const bearings=order.map(pick=>turnBearing(st,pick)),angles=turnAngles(bearings);
   return order.map((pick,k)=>({pick,bearing:bearings[k],angle:angles[k],hint:turnHint(angles[k])}));
 }
@@ -934,8 +934,9 @@ function turnGuides(st,i){
 export function junctionChoices(st,metric=true){
   if(st.edge===IMPORTED)return [];
   const {i,options}=fork(st),dir=st.dir;
-  const height=Math.max(1,...options.map(r=>r.peak-r.points[0].y));
-  return turnGuides(st,i).map(guide=>{
+  const guides=turnGuides(st,i);
+  const height=Math.max(1,...guides.map(({pick})=>options[pick].peak-options[pick].points[0].y));
+  return guides.map(guide=>{
     const r=options[guide.pick],base=r.points[0].y;
     const profile=Array.from({length:49},(_,k)=>{
       const s=r.length*((dir>0?k:48-k)/48);
@@ -1218,7 +1219,7 @@ export function clubMeeting(st,leaders){
       kind="near";score=Math.abs(gap);
     }else if(same){
       const delta=st.speed-rider.speed;
-      const pick=Math.floor(rider.edge/8),next=rider.edge%8===i&&canTake(pick);
+      const pick=roadPick(rider.edge),next=rider.edge%8===i&&canTake(pick);
       const metres=here?gap:next?toFork+roads[rider.edge].length-left(rider):null;
       const meet=metres!=null&&Math.abs(delta)>.2?metres/delta:Infinity;
       if(st.speed>=1&&meet>0&&meet<=300&&meet<rider.eta&&(!here||meet<arrival)){
@@ -1420,7 +1421,7 @@ export function openCompanion(owner,current,metric=true,accountLink){
       const p=at(peloton.selected);
       view.x=p.x;view.z=p.z;
     }
-    drawMap(map,{...data,name:"free",paths:data.paths||3},markers,zoom?"full":"mini",view);
+    drawMap(map,{...data,name:"free"},markers,zoom?"full":"mini",view);
   }
   const resize=new ResizeObserver(paintMap);
   resize.observe(map);
@@ -1433,12 +1434,12 @@ export function openCompanion(owner,current,metric=true,accountLink){
   }
   function paint(){
     if(!data)return;
-    const st={...data,paths:data.paths||3,name:"free"},imported=st.edge===IMPORTED;
+    const st={...data,name:"free"},imported=st.edge===IMPORTED;
     const junction=imported?null:fork(st);
     const venue=venueOf(st.pack?.mode);
     const remaining=st.earth?.distance??st.remaining;
     guidance.classList.toggle("ac-near",remaining<=150&&!venue);
-    road.textContent=st.earth?st.earth.id>=20?"Astra":"Astra Earth":imported?(venue?.name||"Follow the route"):roads[st.edge].name;
+    road.textContent=st.earth?st.earth.id>=20?"Astra":"Astra Earth":imported?(venue?.name||"Follow the route"):islandFeature(st)||roads[st.edge].name;
     gears.hidden=!st.shifting||!st.gear||page==="Customise"||page==="Clubs";
     if(!gears.hidden){
       gearLabel.textContent="Gear "+st.gear;
@@ -1460,7 +1461,7 @@ export function openCompanion(owner,current,metric=true,accountLink){
     else navigate(turnGuides(st,junction.i).find(c=>c.pick===st.pick)?.angle,remaining,junction.options[st.pick].name);
     mapToggle.hidden=imported;
     const show=st.earth?remaining<=250:data.turns&&!imported;
-    const layout=show?[st.edge,st.dir,st.earth?.id,st.earth?.angles,st.paths].join("/"):"off";
+    const layout=show?[st.edge,st.dir,st.earth?.id,st.earth?.angles,st.paths,st.volcano].join("/"):"off";
     if(signature!==layout){
       signature=layout;
       choices=!show?null:st.earth?earthButtons(st.earth,distance,gain,n=>command("earth",n)):turnButtons(st,metric,n=>command("turn",n));
@@ -1535,7 +1536,7 @@ export function openCompanion(owner,current,metric=true,accountLink){
     const token=reading=Symbol();
     try{
       const started=performance.now();
-      const r=await api("companion",{action:"read",paths:4});
+      const r=await api("companion",{action:"read",paths:4,volcano:true});
       if(reading!==token||stopped||!current()||document.hidden)return;
       const age=r.age+performance.now()-started;
       if(!r.data||!Number.isFinite(age)||age>=5000)offline("Waiting");
@@ -1552,7 +1553,10 @@ export function openCompanion(owner,current,metric=true,accountLink){
           feedback.textContent=steer?"Turn expired. Check your route.":"Command expired. Try again.";
           waitingFor=null;
         }
-        data=r.data;id=r.id;last=Date.now()-age;
+        // A newer phone may be steering a Mac with the original three exits
+        // at Harbour. Its map and turn buttons must agree with that host.
+        data={...r.data,paths:r.data.paths||3,volcano:r.data.volcano===true};
+        id=r.id;last=Date.now()-age;
         markers=clubMarkers(data);clubsTab.hidden=!markers.length;
         if(page==="Clubs"&&clubsTab.hidden)select("Ride");
         clearTimeout(expiry);expiry=setTimeout(()=>offline("Reconnecting"),5000-age);

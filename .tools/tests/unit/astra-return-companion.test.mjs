@@ -45,8 +45,9 @@ test("Companion rejects malformed or ambiguous return estimates without losing a
     {options:[{pick:0,minutes:0}]},{options:Array(5).fill(exit)}]){
     await assert.rejects(update({...screen(),homeGuide:{...guide,...invalid}}),{status:400});
   }
-  // Three-way junctions have no fourth branch, even when the ride has reversed.
-  await assert.rejects(update(screen({edge:1,pick:0,dir:-1})),{status:400});
+  // A pre-island ride screen has no fourth branch here, even in reverse.
+  const reversed=screen({edge:1,pick:0,dir:-1});
+  await assert.rejects(update({...reversed,volcano:false}),{status:400});
   assert.deepEqual((await read()).homeGuide,guide);
 });
 test("A U-turn back to the start clears the phone's outgoing branches and keeps its new ETA",async t=>{
