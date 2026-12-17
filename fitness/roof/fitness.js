@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "10.0.2";
-export const NEWS = "Astra 10.0.2 restores expedition progress when you switch back to Forward, lets you retry a failed recovery save and keeps relay handoffs in order.";
+export const BUILD = "10.0.3";
+export const NEWS = "Astra 10.0.3 follows your chosen turns in replay, shows lap distances on Companion and eases resistance back in after brief trainer dropouts. Terrain maps draw faster.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

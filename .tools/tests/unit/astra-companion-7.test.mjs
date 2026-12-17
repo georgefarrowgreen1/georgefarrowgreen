@@ -4,6 +4,7 @@ import {fixture} from "./fixtures/fitness-social.mjs";
 import {astra} from "../../../functions/_fit-social.js";
 import {rideScreen,packScreen,turnAlerts,roadPreview,turnFeedback,junctionChoices} from "../../../fitness/astra-club.js";
 import {spawn,installCourse,applyEarthChoice,travel,publicRoads,at,turnBearing,turnAngles,turnHint} from "../../../fitness/alpine-course.js";
+import {continentCourse} from "../../../fitness/astra-continent.js";
 
 const state=()=>({...spawn("free"),speed:8,seconds:23,metres:200});
 const remote=async t=>{
@@ -45,6 +46,25 @@ test("Companion separates local field placings from live events and previews spr
   assert.equal(packScreen({...state(),raceGoal:1540},"friends",[],"hill").left,1340);
   assert.equal(packScreen({...st,metres:280},"race",riders).gate.active,true);
   assert.equal(packScreen({...st,metres:560},"race",riders).gate,undefined);
+});
+
+test("Companion distinguishes laps from turnarounds in both directions without sending the route",async t=>{
+  t.after(()=>installCourse(null));
+  const call=await remote(t);
+  for(const name of ["aurelia-bay","aurelia-coast","aurelia-free"]){
+    const course=continentCourse(name),road=installCourse(course);
+    for(const dir of [1,-1]){
+      const st=travel({...spawn("imported",dir),seconds:40,metres:road.length-23},road.length-23);
+      const data=rideScreen(st,{pwr:200},{turns:false});
+      await call("open",{data});
+      const frame=(await call("read",{paths:4})).data;
+      assert.equal(frame.circuit,name==="aurelia-bay"?true:undefined);
+      assert.equal(!!frame.earth,name==="aurelia-free");
+      assert.equal(frame.remaining,23);
+      assert.equal(travel(st,38).dir,course.loop?dir:-dir);
+      for(const key of ["s","name","code","line","place","continent"])assert(!(key in frame));
+    }
+  }
 });
 
 test("Junction alerts fire once per distance band, even across repeated telemetry frames",()=>{

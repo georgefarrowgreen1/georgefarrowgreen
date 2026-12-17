@@ -1,4 +1,4 @@
-import {at,roadGap,travel,mix,clamp} from "./alpine-course.js";
+import {at,roadGap,travel,mix,clamp,fork,earthJunction,IMPORTED,roads,wrap} from "./alpine-course.js";
 
 // Chapters come from the route samples alone. Never infer a power record or
 // a race result from speed. Stance and finish-line shots are optional fields.
@@ -56,6 +56,34 @@ export function highlights(samples,moments=rideMoments(samples)){
   return windows;
 }
 
+// A planned turn may have no explicit pick, and a rider can change exits
+// between samples. Use the road actually reached, never the next fork's pick.
+function recordedExit(row,edge,s,range){
+  if(row.edge!==IMPORTED){
+    if(row.edge!==edge){
+      const pick=fork(row).options.findIndex(r=>r.id===edge);
+      if(pick>=0)row.pick=pick;
+    }
+    return;
+  }
+  // Both Earth exits share one edge. Only a reachable forward offset from
+  // the crossing identifies the exit, including an exact junction sample.
+  const j=earthJunction(row);
+  if(!j||j.distance>range+1e-6)return;
+  for(const [i,q] of j.options.entries()){
+    const after=wrap((s-q.s)*row.dir,roads[IMPORTED].length);
+    if(j.distance+after<=range+1e-6){row.pick=i;return;}
+  }
+}
+
+// Both rider and photo-finish samples store edge and position in columns
+// 1–2. A manual turnaround records the new direction at the end of this
+// interval, so follow the arrival road in the original direction.
+export function replayTravel(row,next,metres,portion){
+  if(next)recordedExit(row,next[1],next[2],metres);
+  return travel(row,metres*portion);
+}
+
 // The viewer keeps at most ten seconds of numeric road poses at 10 Hz,
 // matching the server's 32-rider limit. Never cache names, kit, weather,
 // sensor data, profile fields or pixels. Identity comes from the current
@@ -92,8 +120,10 @@ export function instantReplay(){
       const x=a.rows[i],y=b.rows[i],row={...current,...x};
       // Interpolate along the road, never straight across a switchback or a
       // U-turn. Hold one sample for a relocation without inventing speed.
+      const range=(b.time-a.time)*.04+1;
+      if(x.dir===y.dir)recordedExit(row,y.edge,y.s,range);
       const gap=roadGap(row,x.edge===y.edge?y:{...y,name:current.name});
-      if(gap!=null&&gap>=0&&gap<=(b.time-a.time)*.04+1){
+      if(gap!=null&&gap>=0&&gap<=range){
         travel(row,gap*t);
         row.lane=mix(x.lane,y.lane,t);row.speed=mix(x.speed,y.speed,t);
       }

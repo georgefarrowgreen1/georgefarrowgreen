@@ -744,6 +744,9 @@ export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eve
   const earth=j&&{id:j.id,pick:j.pick,distance:Math.ceil(j.distance),angles:j.angles,options:j.options.map(o=>({
     length:Math.round(o.length),gain:Math.round(o.gain),grade:round(o.grade*100)}))};
   return {paths:4,edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
+    // A fixed circuit crosses the line in the same direction. Only share
+    // this distinction, never the course or a rider's position on it.
+    ...(st.edge===IMPORTED&&roads[IMPORTED].source.loop&&!j?{circuit:true}:{}),
     ...(pack?{pack}:{}),...(markers?{clubs:markers}:{}),...(earth?{earth}:{}),...(pacing?{pacing}:{}),
     ...(Number.isFinite(st.conditions?.temp)?{temperature:Math.round(clamp(st.conditions.temp,-80,70)),
       grip:st.conditions.ice>.1?"Ice":st.conditions.snow?"Snow":st.conditions.damp>.24?"Wet":"Dry"}:{}),
@@ -1362,7 +1365,7 @@ export function openCompanion(owner,current,metric=true){
       const lap=Math.min(venue.laps,1+Math.floor(st.metres/venue.lap));
       const toGo=st.pack.left??Math.max(0,venue.lap*venue.laps-st.metres);
       instruction.textContent=toGo?"Lap "+lap+"/"+venue.laps+" · "+distance(toGo)+" to go":"Finished";
-    }else if(imported)instruction.textContent=distance(remaining)+" to turnaround";
+    }else if(imported)instruction.textContent=distance(remaining)+(st.circuit?" to next lap":" to turnaround");
     else navigate(turnGuides(st,junction.i).find(c=>c.pick===st.pick)?.angle,remaining,junction.options[st.pick].name);
     mapToggle.hidden=imported;
     const show=st.earth?remaining<=250:data.turns&&!imported;
@@ -1390,9 +1393,10 @@ export function openCompanion(owner,current,metric=true){
       k==="Heart / ascent"?(seen.has("Heart rate")||settings.slots.includes("Ascent")?"Heart rate":"Ascent"):k);
     labels.forEach((name,i)=>{
       const field=metrics[i].previousElementSibling;
-      if(field.dataset.unit!==name){
-        field.dataset.unit=name;
-        field.replaceChildren(icon(metricIcons[name],16),name);
+      const label=name==="Next turn"&&st.circuit?"Next lap":name;
+      if(field.dataset.unit!==label){
+        field.dataset.unit=label;
+        field.replaceChildren(icon(metricIcons[name],16),label);
       }
       if(metrics[i].textContent!==readings[name]){
         const [value,...parts]=readings[name].split(" ");

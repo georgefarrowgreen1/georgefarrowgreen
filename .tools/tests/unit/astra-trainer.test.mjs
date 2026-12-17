@@ -361,3 +361,82 @@ test("A command waiting for a previous reply cannot cross the stale deadline or 
   await trainer.set("erg",380);
   assert.equal(trainer.target,60);
 });
+
+test("A trainer returning between recorder ticks drops queued ERG and ignores the old acknowledgement",async t=>{
+  const {trainer,writes,hold,reply,sensors,emit}=await bike(t);
+  let now=0;
+  t.mock.method(performance,"now",()=>now);
+  await trainer.begin({reading:()=>sensors.devices.get("trainer").received});
+  emit(0x2ad2,65,0,180,0);
+  hold.add(5);
+  now=3700;
+  const sending=trainer.set("erg",210);
+  await Promise.resolve();
+  now=3950;
+  trainer.set("erg",540);
+  now=4010;
+  emit(0x2ad2,65,0,0,0); // A valid zero arrives before the next 100 ms tick.
+  now=4050;
+  assert.equal(trainer.fresh(now),true);
+  hold.clear();
+  reply(5);
+  await sending;
+  assert.deepEqual(writes,[[0],[7],[5,210,0]],"The old 540 W target must not cross the data gap");
+  assert.equal(trainer.target,null,"A late reply cannot restore the previous target");
+  await trainer.set("erg",280);
+  assert.equal(trainer.target,60);
+  now+=500;
+  await trainer.set("erg",280);
+  assert.equal(trainer.target,70);
+});
+
+test("Terrain restarts on flat tarmac when a full timeout falls between trainer notifications",async t=>{
+  const {trainer,sensors,emit,writes}=await bike(t);
+  let now=0;
+  t.mock.method(performance,"now",()=>now);
+  await trainer.begin({reading:()=>sensors.devices.get("trainer").received});
+  const road={grade:.16,strength:100,surface:"Gravel"};
+  emit(0x2ad2,5,0,180,0);
+  await trainer.follow(road,now);
+  now=3999;
+  emit(0x2ad2,5,0,180,0);
+  await trainer.follow(road,now);
+  assert.equal(trainer.target,1.2,"A sub-timeout gap preserves the ramp");
+  now+=4000;
+  emit(0x2ad2,5,0,180,0);
+  await trainer.follow(road,now);
+  assert.deepEqual(writes.at(-1),[17,0,0,0,0,45,34]);
+});
+
+test("A late trainer packet cannot erase the stop deadline before a delayed recorder tick",async t=>{
+  const {trainer,sensors,emit,writes}=await bike(t);
+  let now=0;
+  t.mock.method(performance,"now",()=>now);
+  const reading=()=>sensors.devices.get("trainer").received;
+  const pedal=()=>emit(0x2ad2,65,0,180,0);
+  await trainer.begin({reading});
+  pedal();
+  await trainer.set("erg",250);
+  now=9999;
+  pedal();
+  await trainer.set("erg",250);
+  assert.equal(trainer.target,60,"A gap shorter than the stop timeout can still recover");
+  now+=9990;
+  assert.equal(trainer.fresh(now),false);
+  const count=writes.length;
+  now+=10;
+  pedal();
+  now+=50;
+  pedal(); // Repeated values on a live link must not clear a missed deadline.
+  await trainer.set("erg",300);
+  assert.equal(writes.length,count);
+  assert.equal(trainer.fresh(now),false);
+  assert.equal(trainer.dataExpired,true);
+  await trainer.stop();
+  assert.deepEqual(writes.at(-1),[8,1]);
+  now+=15000;
+  await trainer.begin({reading,recover:true});
+  pedal();
+  await trainer.set("erg",250);
+  assert.equal(trainer.target,60,"A new session does not count the time paused");
+});

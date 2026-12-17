@@ -111,6 +111,7 @@ function frame(f){
   }
   if(result.edge!==24)result.s=number(f.s,0,61000);
   else if(f.earth!=null)result.earth=earth(f.earth);
+  else if(f.circuit===true&&!result.expedition)result.circuit=true;
   if(f.pack!=null)result.pack=pack(f.pack);
   if(f.clubs!=null&&result.edge!==24&&(!result.pack||result.pack.mode==="friends"))
     result.clubs=captains(f.clubs);

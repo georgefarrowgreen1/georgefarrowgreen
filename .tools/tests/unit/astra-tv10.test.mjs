@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {rideMoments,highlights,instantReplay} from "../../../fitness/astra-tv.js";
-import {installCourse,spawn,travel,roads} from "../../../fitness/alpine-course.js";
+import {rideMoments,highlights,instantReplay,replayTravel} from "../../../fitness/astra-tv.js";
+import {earthJunction,installCourse,spawn,travel,roads} from "../../../fitness/alpine-course.js";
+import {earthCourse} from "../../../fitness/astra-earth.js";
 
 const broadcast=(ms,id="rider")=>({...spawn("free"),edge:0,s:ms/100,speed:10,lane:1.4,id,
   label:"Test rider",standing:ms>2500,broadcast:{metres:ms/100,seconds:Math.floor(ms/1000)}});
@@ -80,4 +81,54 @@ test("Live rewind follows the signposted road at a junction and never bridges a 
   assert(Math.abs(corner.s-.25)<1e-6);
   assert(sample(4950).s<30);
   assert(sample(5050).s>800);
+});
+
+function checkTurn(start,pick,metres=20){
+  const ride=d=>travel({...start,pick},d),end=ride(metres);
+  // A U-turn just after a fork records the new heading, but the approach
+  // still needs the original direction to identify the exit.
+  for(const reversed of [false,true])for(const portion of [0,.05,.1,.5,.9999,1]){
+    const next=Object.freeze([2,end.edge,end.s,reversed?-end.dir:end.dir,reversed?0:10,metres,1.4,end.pick]);
+    const actual=replayTravel({...start,name:start.name==="imported"?"imported":"free"},next,metres,portion);
+    const expected=ride(metres*portion);
+    assert.equal(actual.edge,expected.edge);
+    assert.equal(actual.dir,expected.dir);
+    assert(Math.abs(actual.s-expected.s)<1e-6);
+  }
+}
+
+test("Replay follows the ridden exit even after a route change or a last-second turn",()=>{
+  for(const dir of [-1,1]){
+    const start=spawn("classics",dir);
+    start.edge=dir===1?26:27;
+    start.s=dir===1?roads[start.edge].length-1:1;
+    checkTurn(start,null); // No explicit pick on Stones & pines.
+    checkTurn({...start,name:"free",pick:1},2);
+  }
+});
+
+test("Replay follows Earth forks on both approaches, loop seams and out-and-back turnarounds",async t=>{
+  t.after(()=>installCourse(null));
+  const road=installCourse(await earthCourse("norfolk"));
+  for(const dir of [-1,1]){
+    for(const {s} of road.exits[0].options){
+      const st={...spawn("imported",dir),s:s-dir};
+      checkTurn(st,1-earthJunction(st).pick);
+    }
+    checkTurn({...spawn("imported",dir),s:dir===1?road.length-1:1},null);
+  }
+  const line=installCourse({name:"Out and back",line:[[0,0,0],[0,0,500]]});
+  checkTurn({...spawn("imported"),s:line.length-1},null);
+});
+
+test("Instant replay interpolates through an exit changed between live frames",()=>{
+  const buffer=instantReplay(),start={...broadcast(0),s:roads[0].length-.5};
+  for(let ms=0;ms<=3000;ms+=100){
+    const rider=travel({...start,pick:ms?2:1},ms/100);
+    buffer.sample([rider],ms);
+  }
+  assert(buffer.rewind(3000));
+  const [corner]=buffer.sample([broadcast(3075)],3075);
+  assert.equal(corner.edge,17);
+  assert(Math.abs(corner.s-.25)<1e-6);
 });
