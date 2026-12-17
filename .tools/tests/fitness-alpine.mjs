@@ -649,7 +649,48 @@ async function sharedClubs(){
   console.log("PASS two Friends riders and one Companion, matching departures and isolated presence");
 }
 try{
-  if(process.env.ASTRA_CROSSING){
+  if(process.env.ASTRA_REPLAY){
+    assert(gpu,"Run with ALPINE_GPU=1");
+    const {p,shot}=await open(alex,false,884,"dark",true);
+    // A one-minute ride with a known midpoint. Inspect the progress actually
+    // painted into the recording, independently of the theatre's seek slider.
+    await p.evaluate(async()=>{
+      const {createWorld}=await import("/alpine.js"),{spawn}=await import("/alpine-course.js");
+      const state={...spawn("lake"),seconds:60,s:600,metres:600,speed:10};
+      const replay=Array.from({length:31},(_,i)=>[i*2,state.edge,i*20,1,10,i*20,1,null,null,false]);
+      const ride={world:state,replay,mode:"solo",distance:600};
+      const world=createWorld({current:()=>true,metric:true,offline:true,profile:{},restored:{ride}});
+      window.endReplayTest=()=>world.destroy();
+      const panel=world.review(ride);
+      [...panel.querySelectorAll("button")].find(b=>b.textContent==="Replay ride").click();
+      const fill=CanvasRenderingContext2D.prototype.fillRect;
+      CanvasRenderingContext2D.prototype.fillRect=function(x,y,w,h){
+        if(this.canvas.width===1280&&y===714&&h===6)window.firstProgress??=w/1280;
+        return fill.call(this,x,y,w,h);
+      };
+    });
+    const theatre=p.locator("dialog.al-theatre"),button=name=>theatre.getByRole("button",{name,exact:true});
+    await theatre.locator("canvas.al-video[data-ready]").waitFor();
+    await button("Pause replay").click();
+    await theatre.getByLabel("Replay time").fill("30");
+    await theatre.getByText(/0:30$/).waitFor();
+    await shot("midpoint");
+    await button("Export clip").click();
+    await p.waitForFunction(()=>window.firstProgress!=null);
+    const first=await p.evaluate(()=>window.firstProgress);
+    assert(first>=.5&&first<.51,"Export from a paused replay began at "+first*60+" s instead of 30 s");
+    // Let the encoder receive a full second of frames before ending the clip.
+    await p.waitForFunction(()=>document.querySelector(".al-theatre input[type=range]").valueAsNumber>=31);
+    await button("Pause replay").click();
+    const file=theatre.getByText("Download video",{exact:true});
+    await file.or(button("Try again")).waitFor();
+    assert(await file.isVisible(),"The video encoder did not deliver a clip");
+    assert(await file.evaluate(async link=>(await (await fetch(link.href)).blob()).size>0));
+    await button("Close").click();
+    await p.evaluate(()=>window.endReplayTest());
+    assert.deepEqual(errors,[]);
+    console.log("PASS paused seek, clip starts at",first*60,"s, pause completes video");
+  }else if(process.env.ASTRA_CROSSING){
     for(const width of gpu?[1152]:[375,1360]){
       const {p,dialog,click,choose,state,shot}=await open(alex,false,width,width===375?"light":"dark",true);
       p.setDefaultTimeout(gpu?60000:25000);

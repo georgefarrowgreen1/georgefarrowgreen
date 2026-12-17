@@ -1055,7 +1055,13 @@ async function startRecorder(opts) {
   // Array keys are distinct from both account snapshots and the activity file LRU.
   const key=["ride-in-progress",owner];
   let restored,storeOK=true;
-  try { restored=await storage.get(key); } catch { storeOK=false; }
+  try { restored=await storage.get(key); } catch {
+    // A failed read does not mean the rider has no paused ride. Retry once
+    // before offering setup, in case the first transaction was interrupted.
+    if (!current()) return;
+    try { restored=await storage.get(key); } catch { storeOK=false; }
+  }
+  let draftChecked=storeOK, draftOccupied=false, backupPending=false;
   const sensorKey=["sensors",owner];
   let saved=opts.mac?await storage.get(sensorKey).catch(()=>null):null;
   let remember=!!saved;
@@ -1134,14 +1140,30 @@ async function startRecorder(opts) {
   function backup() {
     if (!ride || !live()) return;
     const snapshot={ride,workout,steps,scale,ftp,wheelMM,name};
-    // Start committing before a reload can cancel a pending lap write.
-    const attempt=storage.put(key,snapshot,{commit:true}).then(()=>true,()=>false);
+    async function commit() {
+      // If storage came back after setup, only claim an empty slot. A late
+      // check must never write after a newer checkpoint or a closed editor.
+      if (!draftChecked) {
+        if (draftOccupied) return false;
+        const previous=await storage.get(key);
+        if (!live() || lastBackup!==attempt) return false;
+        if (previous!=null) {draftOccupied=true;return false;}
+        draftChecked=true;
+      }
+      // Start a normal lap write immediately, before a reload can cancel it.
+      await storage.put(key,snapshot,{commit:true});
+      return true;
+    }
+    backupPending=true;
+    const attempt=commit().catch(()=>false);
     lastBackup=attempt;
     attempt.then(ok=>{
       // A late reply for an earlier lap must not override a newer checkpoint.
       if (lastBackup!==attempt || !live()) return;
+      backupPending=false;
       storeOK=ok;
-      if (!ok) warn("Keep "+product+" open. Couldn’t save a recovery copy. Try again before leaving.",0,"draft");
+      if (draftOccupied) warn("Another paused ride is on this device. Save this ride or download its FIT file before leaving.",0,"draft");
+      else if (!ok) warn("Keep "+product+" open. Couldn’t save a recovery copy. Try again before leaving.",0,"draft");
       else if (disconnected==="draft") warn("");
     });
   }
@@ -1881,7 +1903,7 @@ async function startRecorder(opts) {
   }
   async function clearDraft() {
     await lastBackup;
-    if (live()) {
+    if (live() && draftChecked) {
       try { await storage.del(key); }
       catch { opts.toast("Couldn’t remove the recovery copy from this device."); }
     }
@@ -2013,7 +2035,7 @@ async function startRecorder(opts) {
     destroy();
   });
   on(window,"beforeunload",e=>{
-    if (phase==="recording" || savePending) {e.preventDefault(); e.returnValue=true;}
+    if (phase==="recording" || savePending || (ride && (backupPending || !storeOK))) {e.preventDefault(); e.returnValue=true;}
   });
   if (ride?.world||!ride&&opts.astra){
     await enableWorld();

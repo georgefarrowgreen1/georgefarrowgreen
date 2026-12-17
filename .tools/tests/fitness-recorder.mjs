@@ -325,11 +325,41 @@ async function exercise(engine, hub, width, theme) {
         await click("Keep for later");
         await modal.getByText(/Couldn’t save a recovery copy/).waitFor();
         assert.equal(await p.evaluate(()=>window.draftAttempts),1);
+        const unloadBlocked=()=>p.evaluate(()=>!window.dispatchEvent(new Event("beforeunload",{cancelable:true})));
+        assert(await unloadBlocked(),"An unsaved paused ride needs a reload warning");
         await click("Keep for later");
         await modal.waitFor({state:"hidden"});
         assert.deepEqual(await p.evaluate(()=>[window.draftAttempts,window.draftCommitted]),[2,true]);
+        // A read failure must not turn this paused Astra ride into a free
+        // storage slot for another recording, even if that ride is discarded.
+        const failDraftReads=count=>p.evaluate(left=>{
+          const get=IDBObjectStore.prototype.get;
+          IDBObjectStore.prototype.get=function(key){
+            if(key?.[0]==="ride-in-progress"){
+              if(!--left)IDBObjectStore.prototype.get=get;
+              throw new DOMException("Temporary read failure","AbortError");
+            }
+            return get.apply(this,arguments);
+          };
+        },count);
+        await failDraftReads(2);
+        await launch();
+        await click("Indoor");
+        await click("Start ride");
+        await modal.getByText(/Another paused ride/).waitFor();
+        await click("Pause");
+        await click("Keep for later");
+        assert(await unloadBlocked());
+        await click("Finish");
+        if(await modal.getByText("Finish ride",{exact:true}).count())await click("Discard ride");
+        await click("Discard");
+        await modal.waitFor({state:"hidden"});
+        // A single failed read should recover the original on retry.
+        await failDraftReads(1);
         await launch();
         await modal.getByText(/Recovered on this device/).waitFor();
+        assert(await modal.evaluate(node=>node.classList.contains("as-studio")));
+        assert(!await unloadBlocked(),"A committed, restored ride can reload");
         assert.equal(state.uploads.length,0);
         assert.equal(await p.evaluate(()=>window.commands.length),stopped);
         assert.deepEqual(errors,[]);

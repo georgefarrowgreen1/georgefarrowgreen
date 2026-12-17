@@ -90,6 +90,43 @@ const fw = (over = {}) => {
 };
 const settle = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
+for (const shell of ["standalone", "roof"]) for (const failure of ["throw", "error"]) {
+  test(`${shell} can retry a paused ride after an IndexedDB open ${failure}`, async t => {
+    const db = FX.fakeIndexedDB(), key = ["ride-in-progress", "test-rider"], draft = { name: "Lake" };
+    db.dbs.set("fitness", new Map([["files", new Map([[key, draft]])]]));
+    const idb = shell === "standalone" ? new Function(sourceOf("idb") + "\nreturn idb;")()
+      : (await import(new URL("roof/idb.js?" + failure, FIT))).idb;
+    let opens = 0;
+    t.mock.method(globalThis.indexedDB, "open", (...args) => {
+      if (++opens > 1) return db.indexedDB.open(...args);
+      const request = { error: new Error("Interrupted") };
+      if (failure === "throw") throw request.error;
+      queueMicrotask(() => request.onerror());
+      return request;
+    });
+    await assert.rejects(idb.get(key), /Interrupted/);
+    assert.deepEqual(await Promise.all([idb.get(key), idb.get(key)]), [draft, draft]);
+    assert.equal(opens, 2, "both retries share the new handle");
+  });
+}
+
+test("a late open failure cannot evict the next Fitness session’s database", async t => {
+  const roof = await import(new URL("roof/idb.js?late", FIT));
+  const db = FX.fakeIndexedDB(), first = { error: new Error("Interrupted") };
+  let opens = 0;
+  t.mock.method(globalThis.indexedDB, "open", (...args) => ++opens === 1 ? first : db.indexedDB.open(...args));
+  const late = roof.idb.get("before");
+  roof.close();
+  await assert.rejects(roof.idb.put("late", 1), /closed/);
+  roof.reopen();
+  await roof.idb.put("after", 2);
+  first.onerror();
+  await assert.rejects(late, /Interrupted/);
+  assert.equal(await roof.idb.get("after"), 2);
+  assert.equal(opens, 2);
+  roof.close();
+});
+
 test("adopt and record: the same record, taken up and given back, as fitness/app.js's (damaged parts too)", () => {
   const cases = [FX.record(), FX.record({ units: "imperial", ftp: 280 }), FX.record({ rhythm: false }), null, { profile: [], plan: { id: "nope", start: 1 }, rhythm: { days: "x" }, swaps: [], feel: 3, workouts: {}, prefs: { units: "furlongs", ask: false, nights: "apple", onboarded: true } }];
   for (const d of cases) {
