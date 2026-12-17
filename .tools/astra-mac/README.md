@@ -1,4 +1,4 @@
-# Astra for Mac · 10.3.0 beta
+# Astra for Mac · 10.3.1 beta
 
 This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,7 +7,7 @@ This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. Th
 1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-10.3.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
+4. The output is `dist/Astra-10.3.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
 
 ## First ride
 
@@ -31,7 +31,7 @@ Use **Guided setup** for your first ride. **Quick Ride** recalls your last setup
 
 The InFlite home screen opens seven sections. **Grand Crossing** opens your next stage. **Ride** opens the route and workout picker. **Explore** offers Earth routes and GPX files. **Race** opens Grand Tour. **Clubhouse** opens online events. **Garage** opens bike and rider settings. **Progress** shows your passport. An unfinished ride takes priority over shortcuts. The counters on the home screen show this rider’s saved Astra totals on this Mac.
 
-Pair sensors under **Devices**, switch on **Phone Companion** if needed, then choose **Ride**. Pick a course and workout in **Ride**. Set your weight and height in **Garage → Rider setup**. Choose a smart trainer explicitly to control resistance. ANT+ requires a separate Bluetooth bridge. The macOS window supports full screen. Use **Ride → Move ride to** for an external monitor and **Show live ride data on** for a separate dashboard. The app follows changes to the attached displays and offers interface sizes from 85 to 125 percent. Command–Shift–F toggles full screen. Command–Period pauses and releases the trainer. The display stays awake while telemetry is arriving.
+Pair sensors under **Devices**, switch on **Phone Companion** if needed, then choose **Ride**. Click the route name to switch courses. Choose **Route options** to change direction or your start point. For a free ride, leave **Workout** set to **None** and click **Start ride**. Find saved rides and imports in **Routes & GPX**. Set your weight and height in **Garage → Rider setup**. Choose a smart trainer explicitly to control resistance. ANT+ requires a separate Bluetooth bridge. The macOS window supports full screen. Use **Ride → Move ride to** for an external monitor and **Show live ride data on** for a separate dashboard. The app follows changes to the attached displays and offers interface sizes from 85 to 125 percent. Command–Shift–F toggles full screen. Command–Period pauses and releases the trainer. The display stays awake while telemetry is arriving.
 
 The ride engine can render at adaptive resolution or target 1080p, 1440p, 4K, 5K, 6K or 8K, subject to the GPU’s buffer limits. Display refresh and GPU load affect the achievable rate. Use Adaptive on integrated Intel graphics.
 
@@ -47,11 +47,11 @@ Use **Garage → Cloud setup → Save to cloud** to save one private setup in In
 
 Sign in on another device with the same account. Choose **Load from cloud** and confirm to replace that device’s setup and kit slots. If a different device has saved changes, check the latest copy before replacing it. Deleting the cloud copy keeps local kits. Offline, use **Save kit on device**.
 
-Install the Universal 10.3.0 app for native phone sign-in, saved riders and ride options. World patches from 10.3.0 require native build 103001 or later.
+Install the Universal 10.3.1 app for native phone sign-in, saved riders and ride options. World patches from 10.3.0 require native build 103001 or later.
 
 ### The Grand Crossing in 10.0
 
-Open **Ride → Explore** on the continent card and choose a region. Each has a shore road, a crossing, a high road, circuits, an interactive two-bay junction and longer traverses. Select **Load route**, **Load circuit** or **Load free ride**. Use **Preview ride in 3D** to inspect the grade and scenery from behind your cyclist. Drag the distance slider to sample the route. Done returns you to setup without recording or applying trainer load.
+Open **Ride → Challenges & events → Explore** on the continent card and choose a region. Each has a shore road, a crossing, a high road, circuits, an interactive two-bay junction and longer traverses. Select **Load route**, **Load circuit** or **Load free ride**. Use **Preview ride in 3D** to inspect the grade and scenery from behind your cyclist. Drag the distance slider to sample the route. Done returns you to setup without recording or applying trainer load.
 
 Use **Expedition** for the 850 km Grand Crossing or **High passes** for the 1,374 km tour. Each has 16 stages. Load a stage and start a ride as usual. Save a partial stage to resume from the furthest connected point you reached. Save a completed stage to open the next one. Returning over roads already covered adds to ride distance but does not advance the stage. A draft remains available on the original device until saved or discarded. The two tours have separate checkpoints. **Career** shows your local riding year, including days, distance, ascent, region stamps, routes and summits. Annual totals start with Astra 10.
 
@@ -63,7 +63,7 @@ In a live broadcast, the replay control can revisit up to the last ten seconds. 
 
 ### Open roads in 8.2
 
-In **Ride**, choose **Solo** or **Friends · live**. Set **Road riders** to Quiet, Regular, Busy or Off. Regular is the default. InFlite riders can use the offline grant for solo rides. In Friends, use the same density to see the same public departures. Astra uses the server clock for virtual riders. Joining a virtual group is a personal choice and never adds a cyclist to the live friends list. Events, races, pace groups, time trials, adaptive partners and digital twins keep their own fields.
+In **Ride**, choose **Solo** or **Friends · live**. Open **Route options** and set **Road riders** to Quiet, Regular, Busy or Off. Regular is the default. InFlite riders can use the offline grant for solo rides. In Friends, use the same density to see the same public departures. Astra uses the server clock for virtual riders. Joining a virtual group is a personal choice and never adds a cyclist to the live friends list. Events, races, pace groups, time trials, adaptive partners and digital twins keep their own fields.
 
 - Open **Riders** or press **R**. In Friends, expand **Virtual riders & clubs**. **Cyclists** lists individuals within 100 m travelling your way. **Ride together** pairs you with a cyclist. In Solo, that rider adjusts their pace and follows your turns when possible. In Friends, each virtual cyclist follows their own route so friends see them in the same place.
 - Open **Clubs** to browse departures from Alba Café, Vela Tempo, Nova Academy, Summit CC and Dusk Chain. The groups range from four to thirty riders. **Show on map** locates a group. The coloured ring identifies its kit, the arrow shows its heading and labels estimate its speed and arrival at the next junction.
@@ -161,7 +161,7 @@ To prepare a release from the repository, start with a fresh output directory an
 
 ```sh
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
-node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 103001 10.3.0 "Release notes"
+node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 103011 10.3.1 "Release notes"
 ```
 
 Publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.

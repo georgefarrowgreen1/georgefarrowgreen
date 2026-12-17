@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "10.3.0";
-export const NEWS = "Return to your favourite rides with Quick Ride, send a route from your phone and check your devices before starting. Astra accounts now support passkeys and trusted devices.";
+export const BUILD = "10.3.1";
+export const NEWS = "Tap the route name to change course. Choose who to ride with, pick a workout and check your devices on one screen. Direction and starting point are in Route options.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
