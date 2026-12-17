@@ -25,12 +25,21 @@ export function connect({owner,idb,locked,live,seal,open,read}){
    if(!live())return;await request('draft','PUT',value);if(live())await idb.del(key);
   })}catch(_){/* The acknowledged local encrypted draft remains available. */}finally{busy=false;const next=again;again=null;if(next&&live())save(next)}
  }
+ const validVersion=(revision,updatedAt)=>Number.isSafeInteger(revision)&&revision>0&&Number.isSafeInteger(updatedAt)&&updatedAt>=0;
  async function copies(chat,device){
   const list=await request('drafts'),out=[],here=new Map(await read());
   for(const meta of (list.backups||[]).filter(entry=>entry.id!==device).slice(0,6)){
-   try{const copy=await request('draft?device='+encodeURIComponent(meta.id));const values=await open(copy.cipher),text=values.find(([id])=>id===chat)?.[1];if(live()&&text?.trim()&&text!==here.get(chat))out.push({device:meta.id,updatedAt:copy.updatedAt,preview:text.slice(0,180)})}catch(e){if(!live())throw e}
+   try{const copy=await request('draft?device='+encodeURIComponent(meta.id));const values=await open(copy.cipher),text=values.find(([id])=>id===chat)?.[1];if(live()&&validVersion(copy.revision,copy.updatedAt)&&text?.trim()&&text!==here.get(chat))out.push({device:meta.id,revision:copy.revision,updatedAt:copy.updatedAt,preview:text.slice(0,180)})}catch(e){if(!live())throw e}
   }return live()?out:[];
  }
- async function restore(device,chat){if(!/^[a-f0-9]{32}$/.test(device))throw Error('Invalid device.');const value=await request('draft?device='+device),values=await open(value.cipher),text=values.find(([id])=>id===chat)?.[1];if(!live()||typeof text!=='string'||text.length>4000)throw Error('That draft copy is unavailable.');return text}
+ async function restore(device,chat,revision,updatedAt){
+  if(!/^[a-f0-9]{32}$/.test(device)||!validVersion(revision,updatedAt))throw Error('Invalid draft copy.');
+  const value=await request('draft?device='+device);
+  // A different device can edit or recreate a copy while the review sheet is open.
+  if(!live()||value.revision!==revision||value.updatedAt!==updatedAt)throw Error('Review the latest draft copy.');
+  const values=await open(value.cipher),text=values.find(([id])=>id===chat)?.[1];
+  if(!live()||typeof text!=='string'||!text.trim()||text.length>4000)throw Error('That draft copy is unavailable.');
+  return text;
+ }
  return {save,copies,restore,async resume(device){if(live()&&(await idb.get(key))?.id===device)return save(device)}};
 }

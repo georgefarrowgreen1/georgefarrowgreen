@@ -280,7 +280,7 @@ export async function openAct(ctx, id) {
 // A ride as a picture to share (share.js): its route, its figures, and its efforts where it was a session
 function rideCard(a, x, s) {
   const sum = sumOf(a) || s, e = effortsSeen.get(a.id), hd = e ? e.held : sum.held, n = e ? e.n : sum.efforts;
-  const stats = [s.dist > 100 && ["Distance", dist(s.dist)], ["Time", dur(s.moving || s.secs)], s.ascent > 20 && ["Climbing", height(s.ascent).join(" ")],
+  const stats = [s.dist > 100 && ["Distance", dist(s.dist)], ["Time", dur(s.moving ?? s.secs ?? 0)], s.ascent > 20 && ["Climbing", height(s.ascent).join(" ")],
     s.avgPwr && ["Power", `${s.np || s.avgPwr} W`], s.tss != null && ["Stress", String(s.tss)], s.avgHr && ["Heart rate", `${s.avgHr} bpm`], s.avgSpd && !s.avgPwr && ["Speed", speed(s.avgSpd).join(" ")]].filter(Boolean);
   return { name: a.name, when: `${dayLong(a.start)} · ${timeOf(a.start)}`, sport: a.sport,
     coords: !astraActivity(a) && x.s.lat ? routeOf(x.s).coords : null,

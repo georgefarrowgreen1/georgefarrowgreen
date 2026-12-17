@@ -63,7 +63,7 @@ test('its page is a public one: title, description, og tags, canonical, robots a
   assert.equal(meta('og:url'), 'https://inflite.ai/');
   assert.equal(meta('twitter:card'), 'summary_large_image');
   assert.match(html, /<link rel="canonical" href="https:\/\/inflite\.ai\/">/);
-  assert.match(html, /maximum-scale=1, user-scalable=no/, 'page zoom is blocked consistently across apps');
+  assert.doesNotMatch(html, /maximum-scale\s*=|user-scalable\s*=\s*(no|0)/i, 'allow browser zoom');
   // (the hub's pages are copies of the apps' own addresses, which stay the ones indexed)
   assert.equal(String(pub('robots.txt')), 'User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /chats/\nDisallow: /weather/\nDisallow: /fitness/\nDisallow: /markets/\nDisallow: /mail/\nSitemap: https://inflite.ai/sitemap.xml\n');
   assert.match(String(pub('sitemap.xml')), /<loc>https:\/\/inflite\.ai\/<\/loc>/);

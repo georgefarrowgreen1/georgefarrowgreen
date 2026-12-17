@@ -210,10 +210,17 @@ export function shapeAir(j) {
 
 /* ---------- asking ---------- */
 const r4 = (v) => Math.round(v * 1e4) / 1e4;
-async function getJSON(url, ms = 12000, tries = 2) {
+// Switching places or leaving the account supersedes a load, including retries.
+// Older browsers still time out and discard late results without AbortSignal.any.
+function requestSignal(ms, signal) {
+  const timeout = AbortSignal.timeout(ms);
+  return signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout;
+}
+async function getJSON(url, ms = 12000, tries = 2, signal) {
   for (let k = 1; ; k++) {
+    if (signal?.aborted) throw signal.reason;
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(ms), headers: { Accept: "application/json" } });
+      const res = await fetch(url, { signal: requestSignal(ms, signal), headers: { Accept: "application/json" } });
       if (!res.ok) { const e = new Error(`HTTP ${res.status}`); e.status = res.status; e.after = Number(res.headers.get("Retry-After")) || 0; throw e; }
       return await res.json();
     } catch (e) {
@@ -221,8 +228,12 @@ async function getJSON(url, ms = 12000, tries = 2) {
       // carrier's network share an address with many others) two more, a little later each time, or when it says;
       // being turned away otherwise (4xx) isn't
       const busy = e.status === 429 || e.status === 408;
-      if (k >= (busy ? Math.max(tries, 3) : tries) || (e.status && e.status < 500 && !busy)) throw e;
-      await new Promise((ok) => setTimeout(ok, busy ? Math.min(8000, e.after * 1000 || (k === 1 ? 2000 : 6000)) : 1200));
+      if (signal?.aborted || k >= (busy ? Math.max(tries, 3) : tries) || (e.status && e.status < 500 && !busy)) throw e;
+      await new Promise((ok) => {
+        const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", done); ok(); };
+        const timer = setTimeout(done, busy ? Math.min(8000, e.after * 1000 || (k === 1 ? 2000 : 6000)) : 1200);
+        signal?.addEventListener("abort", done, { once: true });
+      });
     }
   }
 }
@@ -233,20 +244,20 @@ export const forecastQuery = (lat, lon, days = 16) => qs({ latitude: [].concat(l
 // just what a rain alert needs: the next four hours of rain, by the quarter hour (the server asks this every ten minutes)
 // (both ask for 17 quarters: the first is the one just gone)
 export const rainQuery = (lat, lon) => qs({ latitude: [].concat(lat).map(r4).join(","), longitude: [].concat(lon).map(r4).join(","), current: "precipitation,weather_code", minutely_15: "precipitation,weather_code", forecast_minutely_15: 17, timezone: "auto" });
-export const fetchForecast = (lat, lon) => getJSON(`${API.forecast}?${forecastQuery(lat, lon)}`);
+export const fetchForecast = (lat, lon, signal) => getJSON(`${API.forecast}?${forecastQuery(lat, lon)}`, 12000, 2, signal);
 // (the sunlight on your roof, for the Solar card: solar.js)
 export const fetchSolar = (lat, lon, faces, pitch) => getJSON(`${API.forecast}?${solarQuery(lat, lon, faces, pitch)}`).then((j) => shapeSolar(j, parseWall));
-export const fetchModels = (lat, lon) => getJSON(`${API.forecast}?${qs({ latitude: r4(lat), longitude: r4(lon), models: MODELS.map((m) => m[0]).join(","), daily: MODEL_DAILY, forecast_days: 10, timezone: "auto" })}`);
-export const fetchMarine = (lat, lon) => getJSON(`${API.marine}?${qs({ latitude: r4(lat), longitude: r4(lon), hourly: "wave_height,wave_direction,wave_period,sea_surface_temperature,sea_level_height_msl", forecast_days: 7, timezone: "auto", cell_selection: "sea" })}`);
-export const fetchEnsemble = (lat, lon) => getJSON(`${API.ensemble}?${qs({ latitude: r4(lat), longitude: r4(lon), models: ENSEMBLES, hourly: "temperature_2m,precipitation", forecast_days: 10, timezone: "auto" })}`, 20000);
-export const fetchAir = (lat, lon) => getJSON(`${API.air}?${qs({ latitude: r4(lat), longitude: r4(lon), current: "european_aqi,us_aqi,pm2_5,pm10,ozone,nitrogen_dioxide", hourly: "european_aqi,us_aqi,pm2_5,pm10,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen", forecast_days: 5, timezone: "auto" })}`);
+export const fetchModels = (lat, lon, signal) => getJSON(`${API.forecast}?${qs({ latitude: r4(lat), longitude: r4(lon), models: MODELS.map((m) => m[0]).join(","), daily: MODEL_DAILY, forecast_days: 10, timezone: "auto" })}`, 12000, 2, signal);
+export const fetchMarine = (lat, lon, signal) => getJSON(`${API.marine}?${qs({ latitude: r4(lat), longitude: r4(lon), hourly: "wave_height,wave_direction,wave_period,sea_surface_temperature,sea_level_height_msl", forecast_days: 7, timezone: "auto", cell_selection: "sea" })}`, 12000, 2, signal);
+export const fetchEnsemble = (lat, lon, signal) => getJSON(`${API.ensemble}?${qs({ latitude: r4(lat), longitude: r4(lon), models: ENSEMBLES, hourly: "temperature_2m,precipitation", forecast_days: 10, timezone: "auto" })}`, 20000, 2, signal);
+export const fetchAir = (lat, lon, signal) => getJSON(`${API.air}?${qs({ latitude: r4(lat), longitude: r4(lon), current: "european_aqi,us_aqi,pm2_5,pm10,ozone,nitrogen_dioxide", hourly: "european_aqi,us_aqi,pm2_5,pm10,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen", forecast_days: 5, timezone: "auto" })}`, 12000, 2, signal);
 // (ERA5-Land's temperatures, with ERA5 where it has none: one consistent record over the 30 years, rather than the
 // archive's best match, which splices ERA5, ERA5-Land and the 9 km model from 2017 and shifts normals and records)
-export const fetchClimate = (lat, lon, nowW) => { const s = climateSpan(nowW); return getJSON(`${API.archive}?${qs({ latitude: r4(lat), longitude: r4(lon), start_date: s.start, end_date: s.end, daily: "temperature_2m_max,temperature_2m_min,precipitation_sum", models: "era5_seamless", timezone: "auto" })}`, 30000, 1); };
+export const fetchClimate = (lat, lon, nowW, signal) => { const s = climateSpan(nowW); return getJSON(`${API.archive}?${qs({ latitude: r4(lat), longitude: r4(lon), start_date: s.start, end_date: s.end, daily: "temperature_2m_max,temperature_2m_min,precipitation_sum", models: "era5_seamless", timezone: "auto" })}`, 30000, 1, signal); };
 
 // Official warnings for a place (this site's server asks its weather service: functions/_wxwarn.js)
-export async function fetchWarnings(lat, lon) {
-  const r = await fetch(`/api/weather/warnings?${qs({ lat: (Math.round(lat * 100) / 100).toFixed(2), lon: (Math.round(lon * 100) / 100).toFixed(2) })}`, { signal: AbortSignal.timeout(15000) });
+export async function fetchWarnings(lat, lon, signal) {
+  const r = await fetch(`/api/weather/warnings?${qs({ lat: (Math.round(lat * 100) / 100).toFixed(2), lon: (Math.round(lon * 100) / 100).toFixed(2) })}`, { signal: requestSignal(15000, signal) });
   if (!r.ok) throw new Error(`warnings ${r.status}`);
   return r.json();
 }
@@ -299,10 +310,14 @@ export async function nameOf(lat, lon, { live = true } = {}) {
 
 /* ---------- kept on the phone ---------- */
 export const fallbackPlace = () => ({ name: "London", region: "England, United Kingdom", lat: 51.5072, lon: -0.1276, standin: true });
+const validCoords = (p) => Number.isFinite(p?.lat) && Math.abs(p.lat) <= 90 && Number.isFinite(p.lon) && Math.abs(p.lon) <= 180;
+export function approximatePlace(p) {
+  if (!validCoords(p) || typeof p.name !== "string" || !p.name.trim()) return fallbackPlace();
+  return { name: p.name, region: typeof p.region === "string" ? p.region : "", lat: p.lat, lon: p.lon, approx: true };
+}
 export function savedPlaces() {
   const places = store.get("wx:places");
-  return Array.isArray(places) ? places.filter(p => Number.isFinite(p?.lat) && Math.abs(p.lat) <= 90 &&
-    Number.isFinite(p.lon) && Math.abs(p.lon) <= 180) : [];
+  return Array.isArray(places) ? places.filter(validCoords) : [];
 }
 const store = {
   get(k) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (_) { return null; } },
@@ -386,7 +401,8 @@ function buildWx(raw, place) {
 // shown, readied to swipe to (app.js pager): all of it, how the models have done there and its climate too, though
 // what changes only with the models' runs not as often (BESIDE); only its forecast and warnings with the phone saving
 // data
-export async function load(place, onUpdate, { force = false, quiet = false } = {}) {
+export async function load(place, onUpdate, { force = false, quiet = false, signal } = {}) {
+  if (signal?.aborted) return null;
   const id = cell(place.lat, place.lon), key = `wx:${id}`, kept = keptRaw(id) || {};
   const raw = { ...kept };
   // (an ensemble summary from before the ensembles were pooled is asked for again)
@@ -423,12 +439,13 @@ export async function load(place, onUpdate, { force = false, quiet = false } = {
     // warnings)
     if (wait(k) || (quiet && saving() && k !== "forecast" && k !== "warnings")) return;
     try {
-      const j = await fn(place.lat, place.lon);
+      const j = await fn(place.lat, place.lon, signal);
+      if (signal?.aborted) return;
       // the ensembles are big (143 runs): only their summary is kept
       raw[k] = k === "ensemble" ? { at: Date.now(), s: shapeEnsemble(j) } : { at: Date.now(), j: k === "warnings" ? keptWarnings(j, raw.warnings?.j) : j };
       failed.delete(`${id}|${k}`);
     }
-    catch (e) { failed.set(`${id}|${k}`, Date.now()); if (k === "forecast") throw e; return; }
+    catch (e) { if (signal?.aborted) return; failed.set(`${id}|${k}`, Date.now()); if (k === "forecast") throw e; return; }
     keptMemo.set(id, raw); unsaved = true;
     if (k === "forecast") {
       forecastUpdated = true;
@@ -440,17 +457,18 @@ export async function load(place, onUpdate, { force = false, quiet = false } = {
   // the forecast first (the page needs it); the rest alongside
   const main = get("forecast", fetchForecast);
   const extras = Promise.all([get("models", fetchModels), get("ensemble", fetchEnsemble), get("air", fetchAir), get("marine", fetchMarine), get("warnings", fetchWarnings)])
-    .then(() => { if (unsaved) save(); });
+    .then(() => { if (unsaved && !signal?.aborted) save(); });
   try { await main; } catch (e) { if (!raw.forecast) throw e; if (!quiet) onUpdate(build(), { partial: false, stale: true, error: e }); }
   await extras;
+  if (signal?.aborted) return null;
   // (and, beside the one shown, how the models have done there and its climate, so it's drawn there as it will be when
   // it's shown, not changing a moment after: not with the phone saving data)
   // (nor drawn from here: its page beside the one shown is made from what's kept, when the page is idle)
   if (quiet) { if (!saving()) await Promise.all([loadSkill(place).catch(() => null), climateBeside(place).catch(() => null)]); return null; }
   // the climate, once a year per place, in the background (it's a lot to ask for)
-  climateSoon(place, (c) => { if (c !== null && raw.forecast) try { onUpdate(build(), { partial: false, stale: forecastStale() }); } catch (e) { console.error(e); } });
+  climateSoon(place, signal, (c) => { if (c !== null && raw.forecast) try { onUpdate(build(), { partial: false, stale: forecastStale() }); } catch (e) { console.error(e); } });
   // how the models have done here, twice a day per place, in the background too
-  if (raw.forecast) loadSkill(place).then((k) => { if (k) onUpdate(build(), { partial: false, stale: forecastStale() }); }).catch((e) => console.error(e));
+  if (raw.forecast) loadSkill(place, signal).then((k) => { if (k) onUpdate(build(), { partial: false, stale: forecastStale() }); }).catch((e) => console.error(e));
   return build();
 }
 // What mustn't be lost (your places, your settings): written, and where the phone's storage is full, room made for it
@@ -505,14 +523,14 @@ function climateFigures(place, days) {
 // each phone), so it's asked for once a place has been on screen a few seconds, and only one in any 70 seconds
 // (looking through several new places can't use up the minute and stop the forecasts coming)
 let climateAt = 0, climateWait = null;
-function climateSoon(place, then) {
+function climateSoon(place, signal, then) {
   clearTimeout(climateWait);
   // (asked of the figures, if they're kept, which say when the climate they came from was had: not by reading the climate)
   const id = cell(place.lat, place.lon), of = (figuresMemo.get(id) || store.get(`climf:${id}`))?.of;
   if (of && Date.now() - of < 365 * 864e5) return;
   const kept = store.get(`clim2:${id}`);
   if (kept?.data && Date.now() - kept.at < 365 * 864e5) return;
-  climateWait = setTimeout(() => { climateWait = null; climateAt = Date.now(); loadClimate(place).then(then); }, Math.max(3000, climateAt + 70e3 - Date.now()));
+  climateWait = setTimeout(() => { climateWait = null; if (signal?.aborted) return; climateAt = Date.now(); loadClimate(place, signal).then(then); }, Math.max(3000, climateAt + 70e3 - Date.now()));
 }
 // (a place beside the one shown: its climate too, once, if none's been asked for in the last 70 seconds and the shown
 // one's isn't waiting to be; tried again for one that couldn't be had after a few hours)
@@ -533,12 +551,13 @@ export function extrasDue(place, now = Date.now()) {
 }
 // (the phone set to save data)
 const saving = () => !!globalThis.navigator?.connection?.saveData;
-async function loadClimate(place) {
+async function loadClimate(place, signal) {
   const id = cell(place.lat, place.lon), k = `clim2:${id}`, kept = store.get(k);
   if (kept?.data && Date.now() - kept.at < 365 * 864e5) return null;
   if (kept?.failedAt && Date.now() - kept.failedAt < 6 * 3600e3) return null;   // asked recently and turned away: wait
   try {
-    const data = compactClimate(await fetchClimate(place.lat, place.lon, Date.now()));
+    const data = compactClimate(await fetchClimate(place.lat, place.lon, Date.now(), signal));
+    if (signal?.aborted) return null;
     if (!data) throw new Error("empty");
     climateMemo.set(id, data); climateWhen.set(id, Date.now());
     // (and the figures from it worked out afresh)
@@ -550,6 +569,7 @@ async function loadClimate(place) {
     }
     return data;
   } catch (_) {
+    if (signal?.aborted) return null;
     store.set(k, { ...(kept || {}), failedAt: Date.now() });
     return false;       // (so the page can say it'll try later)
   }
@@ -559,12 +579,12 @@ async function loadClimate(place) {
 // { at, station: { id, name, km } | null, obsDays, skill | null } — kept for 12 hours per place
 const SKILL_TTL = 12 * 3600e3;
 export const skillKept = (place) => store.get(`skill4:${cell(place.lat, place.lon)}`);
-async function loadSkill(place) {
+async function loadSkill(place, signal) {
   const k = `skill4:${cell(place.lat, place.lon)}`, kept = store.get(k);
   if (kept && Date.now() - kept.at < (kept.failed ? 3 * 3600e3 : SKILL_TTL)) return null;
   try {
     // what happened, at the nearest airport (the server collects and keeps these)
-    const r = await fetch(`/api/weather/obs?${qs({ lat: (Math.round(place.lat * 100) / 100).toFixed(2), lon: (Math.round(place.lon * 100) / 100).toFixed(2) })}`, { signal: AbortSignal.timeout(15000) });
+    const r = await fetch(`/api/weather/obs?${qs({ lat: (Math.round(place.lat * 100) / 100).toFixed(2), lon: (Math.round(place.lon * 100) / 100).toFixed(2) })}`, { signal: requestSignal(15000, signal) });
     if (!r.ok) throw new Error(`obs ${r.status}`);
     const o = await r.json(), n = Object.keys(o.days || {}).length;
     let skill = null, local = null;
@@ -573,16 +593,18 @@ async function loadSkill(place) {
       // forecast the page shows said, hour by hour, of the temperature, dew point, wind and gusts (localSkill)
       const back = Math.min(60, Math.ceil((Date.now() - Date.parse(Object.keys(o.days).sort()[0])) / 864e5) + 2), at = { latitude: r4(o.station.lat), longitude: r4(o.station.lon), past_days: back, forecast_days: 1, timezone: "auto" };
       const [j, b] = await Promise.all([
-        getJSON(`${API.previous}?${qs({ ...at, hourly: "temperature_2m_previous_day1,temperature_2m_previous_day3", models: MODELS.map((m) => m[0]).join(",") })}`, 20000, 1),
-        getJSON(`${API.previous}?${qs({ ...at, hourly: "temperature_2m_previous_day1,dew_point_2m_previous_day1,wind_speed_10m_previous_day1,wind_gusts_10m_previous_day1" })}`, 20000, 1).catch(() => null),
+        getJSON(`${API.previous}?${qs({ ...at, hourly: "temperature_2m_previous_day1,temperature_2m_previous_day3", models: MODELS.map((m) => m[0]).join(",") })}`, 20000, 1, signal),
+        getJSON(`${API.previous}?${qs({ ...at, hourly: "temperature_2m_previous_day1,dew_point_2m_previous_day1,wind_speed_10m_previous_day1,wind_gusts_10m_previous_day1" })}`, 20000, 1, signal).catch(() => null),
       ]);
       skill = skillFrom(shapePrevious(j), o.days);
       local = localSkill(b, o.days);
     }
+    if (signal?.aborted) return null;
     const v = { at: Date.now(), station: o.station || null, obsDays: n, skill, local };
     store.set(k, v);
     return v;
   } catch (_) {
+    if (signal?.aborted) return null;
     store.set(k, { ...(kept || {}), at: Date.now(), failed: true });
     return null;
   }

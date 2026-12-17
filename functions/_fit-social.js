@@ -137,7 +137,7 @@ function stats(r, personal = false) {
   return {
     sport: r.sport,
     distance: num(s.dist),
-    seconds: num(s.moving) || num(s.secs),
+    seconds: num(s.moving) ?? num(s.secs),
     ascent: num(s.ascent),
     ...(astra && trace ? { astraMap: true } : {}),
     shape: points.length >= (astra ? 2 : 3) ? points : null,

@@ -560,3 +560,87 @@ test("saved places belong to the account that kept them, in Weather and cross-ap
     assert.equal(core.S.acct, null);
   } finally { core.stop(); }
 });
+
+test("a delayed location fix cannot restore My Location after removal in the hub or standalone", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const places = [{ name: "Here", lat: 51.5, lon: -0.1, gps: true }, { name: "York", lat: 53.96, lon: -1.08 }];
+  const pos = { coords: { latitude: 52.05, longitude: 1.16 } };
+  reset({ "wx:places": places, "wx:cur": 1 });
+  try {
+    core.start({ ...fw(), visible: () => true });
+    core.shown(true);
+    let respond;
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
+      geolocation: { getCurrentPosition(ok) { respond = ok; } },
+    } });
+    const locating = core.locate();
+    await tick();
+    core.removePlace(0);
+    respond(pos);
+    assert.equal(await locating, null);
+    assert.deepEqual(core.S.places, [places[1]]);
+    assert.deepEqual(JSON.parse(mem.get("wx:places")), [places[1]]);
+    const S = { places: structuredClone(places) };
+    const fix = new Promise(resolve => { respond = resolve; });
+    const locate = new Function("S", "requestLocation", `
+      const $ = () => ({classList:{add(){}}}), stopSpin = () => {};
+      ${sourceOf("locate")}
+      return locate;
+    `)(S, () => fix);
+    const retry = locate(false);
+    S.places.shift();
+    respond(pos);
+    assert.equal(await retry, false);
+  } finally {
+    core.stop();
+    if (original) Object.defineProperty(globalThis, "navigator", original); else delete globalThis.navigator;
+  }
+});
+
+test("a previous Weather session cannot seed the next account with its fallback location", async () => {
+  reset();
+  const asks = heldNet();
+  try {
+    core.start({ ...fw(), visible: () => true });
+    core.shown(true);
+    await tick();
+    const where = asks.find(a => a.url === "/api/weather/where");
+    assert.ok(where);
+    core.stop();
+    core.start({ ...fw(), session: { user: { id: "next" } } });
+    where.answer(200, { name: "York", lat: 53.96, lon: -1.08 });
+    await tick();
+    assert.deepEqual(core.S.places, []);
+    assert.equal(mem.has("wx:places"), false);
+  } finally { offline(); core.stop(); }
+});
+
+test("unmounting Weather cancels active forecasts and ignores even a late success", async () => {
+  const place = { name: "Keswick", lat: 54.6, lon: -3.1 }, id = cell(place.lat, place.lon);
+  reset({ "wx:places": [place] });
+  forgetKept(id);
+  const requests = [];
+  globalThis.fetch = (url, { signal }) => new Promise(resolve => requests.push({ url: String(url), signal, resolve }));
+  try {
+    core.start(fw());
+    const loading = core.go(true);
+    const main = requests.find(r => r.url.includes("forecast_minutely_15"));
+    assert.ok(main);
+    assert.equal(main.signal.aborted, false);
+    core.stop();
+    assert.equal(main.signal.aborted, true);
+    for (const request of requests) request.resolve(Response.json(request === main ? forecast(Date.now()) : {}));
+    await loading;
+    assert.equal(mem.has("wx:" + id), false);
+    assert.equal(core.S.wx, null);
+  } finally { offline(); core.stop(); forgetKept(id); }
+});
+
+test("a missing or out-of-range approximate location uses the labelled fallback", async () => {
+  const { approximatePlace } = await import(new URL("data.js", WX));
+  const place = { name: "York", lat: 53.96, lon: -1.08 };
+  for (const p of [null, { ...place, lon: undefined }, { ...place, lon: 203 }, { ...place, lat: 95 }, { ...place, name: " " }]) {
+    assert.deepEqual(approximatePlace(p), fallbackPlace());
+  }
+  assert.deepEqual(approximatePlace(place), { ...place, region: "", approx: true });
+});

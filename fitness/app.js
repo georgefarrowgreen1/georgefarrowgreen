@@ -1358,6 +1358,7 @@ function endPrivateWork() {
   socialView?.controller?.destroy();
   socialView = null;
   S.socialRequest = null;
+  S.actQ = ""; S.actSel = null; S.actShow = 0;
   routeView?.planner?.destroy();
   routeView?.forget?.();
   routeView = null;
@@ -1631,12 +1632,14 @@ function fitnessSeriesNow() {
 const TABS = FITNESS_TABS;
 const primaryTab = () => mainDestination(S.tab);
 function drawTabs() {
+  const focused = tabsEl.contains(document.activeElement) && document.activeElement.matches(".tab:not(.side-only)");
   tabsEl.replaceChildren(
     h("div.side-brand.side-only", {}, h("img", { src: "icon.svg", alt: "", width: 30, height: 30 }), h("span.tl", { text: "Fitness" })),
-    ...TABS.map(([id, name, ic], i) => h("button.tab", { type: "button", title: name, "aria-keyshortcuts": String(i + 1), "aria-current": primaryTab() === id ? "page" : null, onclick: () => go(id) }, icon(ic, 24, 1.9), h("span.tl", { text: name }), h("kbd", { text: String(i + 1) }))),
-    h("button.tab.side-only", { type: "button", title: "Upload files", "aria-keyshortcuts": "U", onclick: () => openSheet(uploadFilesView) }, icon("upload", 22, 1.9), h("span.tl", { text: "Upload files" }), h("kbd", { text: "U" })),
+    ...TABS.map(([id, name, ic], i) => h("button.tab", { type: "button", title: name, "aria-keyshortcuts": String(i + 1), "aria-current": primaryTab() === id ? "page" : null, onclick: () => go(id) }, icon(ic, 24, 1.9), h("span.tl", { text: name }), h("kbd", { text: String(i + 1), "aria-hidden": "true" }))),
+    h("button.tab.side-only", { type: "button", title: "Upload files", "aria-keyshortcuts": "U", onclick: () => openSheet(uploadFilesView) }, icon("upload", 22, 1.9), h("span.tl", { text: "Upload files" }), h("kbd", { text: "U", "aria-hidden": "true" })),
     h("button.side-me.side-only", { type: "button", title: "You and your apps", onclick: (e) => youMenu(e.currentTarget) }, h("span.round.me", {}, face()), h("span.tl", {}, h("b", { text: S.me?.name?.split(" ")[0] || "You" }), h("small", { text: "You and your apps" }))));
   tabsEl.style.setProperty("--tab", TABS.findIndex(([id]) => id === primaryTab()));
+  if (focused) tabsEl.querySelector("[aria-current]")?.focus({ preventScroll: true });
 }
 // ---- on a computer: wider than a phone, the sidebar; wider still (1100px), each screen laid out across it ----
 const wideQ = matchMedia("(min-width: 1100px)"), sideQ = matchMedia("(min-width: 760px)");
@@ -1653,9 +1656,10 @@ addEventListener("resize", () => { clearTimeout(sizeT); sizeT = setTimeout(() =>
 // Keys, as a computer's apps have them: 1 to 5 for the tabs, U to upload, ← and → through the days on Today, ↑ and
 // ↓ (or J and K) through the activities beside the one that's open, and ⌘K or / to find one
 addEventListener("keydown", (e) => {
-  if (recorder) return;
+  if (recorder || e.isComposing || e.composedPath().some(el => el.matches?.("dialog[open]"))) return;
   if (e.defaultPrevented || sheetEl.open || socialView?.controller?.inSheet() || !S.me || document.body.classList.contains("out")) return;
-  if (e.target.closest?.("input, textarea, select, [contenteditable]")) { if (e.key === "Escape") e.target.blur(); return; }
+  const field = e.composedPath().find(el => el.matches?.("input, textarea, select, [contenteditable]"));
+  if (field) { if (e.key === "Escape") field.blur(); return; }
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if ((e.metaKey || e.ctrlKey) && k === "k") { e.preventDefault(); return findAct(); }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1666,9 +1670,8 @@ addEventListener("keydown", (e) => {
   if (S.tab === "activities" && wide() && (k === "ArrowUp" || k === "ArrowDown" || k === "j" || k === "k")) { e.preventDefault(); return stepAct(k === "ArrowUp" || k === "k" ? -1 : 1); }
 });
 function findAct() {
-  if (!wide()) return;
   if (S.tab !== "activities") go("activities");
-  requestAnimationFrame(() => document.getElementById("act-find")?.focus());
+  requestAnimationFrame(() => main.querySelector("#act-find, .fa-find input")?.focus());
 }
 // A change shown as iOS shows it: what moves glides to where it goes, the rest dissolving (View Transitions, where the
 // browser has them, and not with Reduce Motion: else simply done)
@@ -1781,7 +1784,7 @@ function render(fresh = false) {
   const views = { today: todayView, training: planView, plan: planView, activities: activitiesView, progress: progressView, gallery:()=>[], more:()=>[] };
   const screen = h("div.screen.t-" + S.tab + (fresh ? ".in" : ""), {}, views[S.tab]());
   if (inYou(S.tab) && !athlete) athlete = athletePanel(S.tab, {state:S,read:sumOf,go,social:openSocial,
-    photo:A.photoUrl,desktopList:wide(),activity:id=>openTo("#act="+id),
+    photo:A.photoUrl,desktopList:wide(),accountChanged:signedOutHere,activity:id=>openTo("#act="+id),
     settings:()=>openSheet(settingsView),edit:()=>openAccount(),account:el=>youMenu(el)});
   const personal = athlete?.panel || youTabs(S.tab, go), title = screen.querySelector(".fhead");
   if (athlete && !HUB.on) {
@@ -1793,6 +1796,7 @@ function render(fresh = false) {
     }
     title?.remove();
     screen.prepend(personal);
+    if (personal.querySelector(".fa-find input")?.value.trim()) screen.classList.add("fa-searching");
   }
   else if (title) title.after(personal);
   else screen.prepend(personal);
@@ -2917,6 +2921,7 @@ function welcome(note = null, { again = !!welcome.shown } = {}) {
   coach.reset();
   endPrivateWork();
   S.me = null;
+  tabsEl.replaceChildren();
   document.body.classList.add("out");
   IFL.warm();                    // (Sign in's connection to the sign-in page made ahead, while it's on the screen)
   const page = A.accountPage();

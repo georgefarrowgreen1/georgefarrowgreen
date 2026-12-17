@@ -8,7 +8,7 @@ import * as core from "./core.js";
 import { project, csv } from "../income.js";
 import { h, C, el, M, ring, toast, openSheet, pushSheet, backSheet, closeSheet, drawSheet, closeBtn, backBtn, incomeBars, allowBar, topView, Sheet } from "./mkui.js";
 
-const { S, A, ACCOUNT_NAME, BENCHES, DIVIDEND_ALLOWANCE, fmt, money, pct, tone, plural, and2, rate, owned, valueOf, paidFor, totals, income, received, taxMonths, growthOf, gotAll, divHistory,
+const { S, A, ACCOUNT_NAME, BENCHES, DIVIDEND_ALLOWANCE, fmt, money, priceIn, pct, tone, plural, and2, rate, owned, valueOf, paidFor, totals, income, received, taxMonths, growthOf, gotAll, divHistory,
   monthSaid, aroundDay, isaYear, store, dayKey, loadYears, loadIncome, markDivs, health, taxYearOf, yearDivs, yearOn } = core;
 
 // Your income: what's coming, month by month; what's paid you; the tax year, with its allowance; what it pays on what
@@ -261,8 +261,8 @@ function isaView() {
   const inIsa = owned().filter((x) => x.account === "isa"), worth = inIsa.reduce((a, x) => a + valueOf(x), 0);
   const save = h("button.btn.go.press.mk-save", { type: "button", id: "mk-isa-save" }, "Save");
   save.onclick = async () => {
-    const v = paid.value.trim() === "" ? 0 : Number(paid.value.replace(/[,£\s]/g, ""));
-    if (!Number.isFinite(v) || v < 0) return toast("What you've paid in should be a number.", true);
+    const v = priceIn(paid.value, { cur: "GBP" }) ?? 0;
+    if (!Number.isFinite(v) || v < 0) { paid.focus(); return toast("Enter the amount in pounds, for example 1250.50.", true); }
     save.disabled = true;
     try { const g = core.genNow(), r = await A.setIsa(v); if (!core.mine(g)) return; S.isa = r.isa; toast("Saved"); if (Sheet.stack.length > 1) backSheet(); else closeSheet(); core.changed(); }
     catch (e) { toast(e.message, true); save.disabled = false; }

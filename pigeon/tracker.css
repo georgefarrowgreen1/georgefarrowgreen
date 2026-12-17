@@ -102,5 +102,5 @@ html[data-motion-paused] .tk-live { animation-play-state: paused; }
 .tk-moon svg { width: 18px; height: 18px; flex: none; fill: var(--fg-2); }
 .tk-moon b { color: var(--fg); font-variant-numeric: tabular-nums; }
 
-/* Page zoom is blocked; component gestures are handled by their own controls. */
-html { touch-action: pan-x pan-y; }
+/* Only interactive surfaces own their gestures. */
+html { touch-action: manipulation; }

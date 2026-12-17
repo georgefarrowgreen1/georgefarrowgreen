@@ -1,4 +1,4 @@
-import { cashTotals, cashSeries } from "../../../markets/cash.js";
+import { cashTotals, cashSeries, marketNumber } from "../../../markets/cash.js";
 // Markets' core under the roof keeps in step with Markets' own page (One roof stage 2, spec S2-D1, S2-D2, S2-D4, S2-D9,
 // §4.2, §9.1 MK): app.js's sums (formatters, your money, income, the ISA, the day's series, the markets' state, what's
 // worth knowing, the news' groups) are taken out of markets/app.js by their own lines and run beside
@@ -45,9 +45,9 @@ function appOwn(S) {
     "taxMonths", "growthOf", "monthSaid", "aroundDay", "aroundMonth", "isaYear", "tracksIsa", "daySeries", "marketSaid", "clock", "oldSaid", "lineSaid", "pricesAtSaid", "insights", "newsKey", "aboutIt",
     "sansStop", "newsSeen", "newsGroups", "rangeSeries", "dayKey"];
   const stub = () => null;
-  const f = new Function("S", "C", "A", "h", "markDivs", "health", "project", "taxYearOf", "csv", "yearDivs", "yearOn", "storiesOf", "openSheet", "incomeView", "isaView", "go", "cashTotals", "cashSeries",
+  const f = new Function("S", "C", "A", "h", "markDivs", "health", "project", "taxYearOf", "csv", "yearDivs", "yearOn", "storiesOf", "openSheet", "incomeView", "isaView", "go", "cashTotals", "cashSeries", "marketNumber",
     `${src}\nreturn { ${names.join(", ")} };`);
-  return f(S, C, core.A, stub, INC.marked, INC.health, INC.project, INC.taxYearOf, INC.csv, INC.yearDivs, INC.yearOn, storiesOf, stub, stub, stub, stub, cashTotals, cashSeries);
+  return f(S, C, core.A, stub, INC.marked, INC.health, INC.project, INC.taxYearOf, INC.csv, INC.yearDivs, INC.yearOn, storiesOf, stub, stub, stub, stub, cashTotals, cashSeries, marketNumber);
 }
 // both on the same account: core.S filled in place, app.js's S a copy
 function both(acc = account()) {
@@ -394,4 +394,21 @@ test("the hosted Markets view waits for its own account after a session change",
     assert.equal(core.S.me, null);
     assert.equal(localStorage.getItem("markets:last"), null);
   } finally { core.stop(); NET.acc = account(); }
+});
+
+test("typed prices and quantities never turn malformed decimal separators into larger holdings", () => {
+  for (const { priceIn } of [both().app, core]) {
+    const pounds = { cur: "GBP" };
+    for (const s of ["1,25", "£1,25", "1 2", "5£0", "1,23,456", "0x10", "2e5", "£", "£52p", "€12", "2.5.1"]) {
+      assert.ok(Number.isNaN(priceIn(s, pounds)), s);
+    }
+    for (const s of ["12,34", "£12", "13p", "1 0"]) assert.ok(Number.isNaN(priceIn(s)), s);
+    assert.equal(priceIn("    ", pounds), null);
+    assert.equal(priceIn("£ 1,234.50", pounds), 1234.5);
+    assert.equal(priceIn("52.5p", pounds), .525);
+    assert.equal(priceIn("€0.05", { cur: "EUR" }), .05);
+    assert.equal(priceIn("$1.20", { cur: "USD" }), 1.2);
+    assert.equal(priceIn("1,234.125"), 1234.125);
+    assert.equal(priceIn(".005"), .005);
+  }
 });

@@ -52,10 +52,11 @@ for (const width of [320, 390, 768, 1440]) for (const theme of ['light', 'dark']
         else assert.ok(Math.abs(probe.width - 600) <= 1, 'the sheet uses the wider desktop layout');
       }
       if (width === 390 || width === 1440) {
-        mkdirSync('/tmp/inflite-security-module/screenshots', {recursive: true});
+        const previews = process.env.SECURITY_PREVIEWS || '/tmp/inflite-security-module/screenshots';
+        mkdirSync(previews, {recursive: true});
         await sheet.getByRole('radio', {name: 'Overview', exact: true}).click();
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        await page.screenshot({path: '/tmp/inflite-security-module/screenshots/security-' + width + '-' + theme + '.png'});
+        await page.screenshot({path: previews + '/security-' + width + '-' + theme + '.png'});
       }
       assert.deepEqual(errors, []);
     } finally { await ctx.close(); }
@@ -163,4 +164,64 @@ test('reauthentication opens inside Security and backing out leaves permission u
     assert.equal(rows[0].mode, 'block');
     assert.deepEqual(errors, []);
   } finally { await ctx.close(); await reset(); }
+});
+
+test('the Security overview catches up when an App access edit closes during a write', async () => {
+  const {ctx, page, errors} = await open();
+  let resume;
+  const hold = new Promise(resolve => { resume = resolve; });
+  try {
+    const url = '**/api/security/permission';
+    await page.route(url, async route => { await hold; await route.fallback(); });
+    const sent = page.waitForRequest(url);
+    await mode(page, 'Search inside documents', 'Ask each time');
+    await sent;
+    await H.close(page, 'App access');
+    await H.dialog(page, 'App access').waitFor({state:'detached'});
+    const reply = page.waitForResponse(url);
+    resume();
+    assert.equal((await reply).status(), 200);
+    await card(page, 'Search inside documents').getByText('Ask each time', {exact:true}).waitFor({timeout:3000});
+    assert.deepEqual(errors, []);
+  } finally {
+    resume();
+    await ctx.close();
+  }
+});
+
+test('closing a confirmation before its ticket arrives never grants persistent access', async () => {
+  const {ctx, page, errors} = await open();
+  let resume;
+  const hold = new Promise(resolve => { resume = resolve; });
+  try {
+    await mode(page, 'Search inside documents', 'Blocked');
+    const connection = card(page, 'Search inside documents');
+    await connection.getByText('Blocked', {exact:true}).waitFor();
+    await connection.getByRole('button', {name:'Change', exact:true}).click();
+    await H.dialog(page, 'App access').getByRole('button', {name:'Allowed', exact:true}).click();
+    const prompt = H.dialog(page, 'Allow search inside documents?');
+    const url = '**/api/security/confirmation';
+    const writes = [];
+    await page.route('**/api/security/permission', route => {
+      writes.push(route.request().method());
+      return route.abort();
+    });
+    await page.route(url, async route => { await hold; await route.fallback(); });
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    const sent = page.waitForRequest(url);
+    await prompt.getByRole('button', {name:'Confirm', exact:true}).click();
+    await sent;
+    await prompt.getByRole('button', {name:'Close', exact:true}).click();
+    const reply = page.waitForResponse(url);
+    resume();
+    assert.equal((await reply).status(), 200);
+    await prompt.waitFor({state:'detached'});
+    await H.close(page, 'App access');
+    await connection.getByText('Blocked', {exact:true}).waitFor();
+    assert.deepEqual(writes, []);
+    assert.deepEqual(errors, []);
+  } finally {
+    resume();
+    await ctx.close();
+  }
 });

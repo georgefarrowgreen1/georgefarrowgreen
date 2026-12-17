@@ -1,4 +1,4 @@
-import { cashTotals, cashSeries, cashRows } from "../cash.js";
+import { cashTotals, cashSeries, cashRows, marketNumber } from "../cash.js";
 import { createCashStore } from "../cash-store.js";
 import { priceStream } from "../live.js";
 import { fromSavedQuotes, quoteSession, quoteFreshness } from "../session.js";
@@ -118,9 +118,7 @@ const chgSaid = (q, v = q.chg) => (q.cur === "GBP" && !isIndex(q) && Math.abs(q.
 // A price typed in, in its own currency: London's in pounds, or in pence as its prices are quoted and contract notes
 // give them ("52p"). → the number (in pounds), null where nothing's typed, NaN where it isn't one
 function priceIn(s, q) {
-  const t = s.replace(/[,£$€\s]/g, "");
-  if (t === "") return null;
-  return q?.cur === "GBP" && /^[\d.]+p$/i.test(t) ? Number(t.slice(0, -1)) / 100 : Number(t);
+  return marketNumber(s, SYM[q?.cur]);
 }
 // (pence typed as pounds, by the look of it: twenty times or more today's price, and in reason as pence) → what it may
 // have meant, said ("52p"), to ask; else null

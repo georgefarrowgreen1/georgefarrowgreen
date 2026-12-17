@@ -1442,8 +1442,8 @@ input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:foc
 .app-head .ic.big { display: grid; place-items: center; color: #fff; width: 64px; height: 64px; border-radius: 15px; margin-bottom: 8px; }
 
 /* ==== InFlite's menu, shared: from .tools/inflite/menu.css by node .tools/iflmenu.mjs (change it there) ==== */
-/* InFlite pages scroll without browser pinch or double-tap zoom. */
-html { touch-action: pan-x pan-y; }
+/* Allow browser pinch zoom while keeping single taps responsive. */
+html { touch-action: manipulation; }
 /* InFlite's menu, the same in every app (.tools/inflite/menu.js): its own colours, type and shapes, whatever the
    app's, light or dark as the app is (data-theme, else the device) */
 .ifm-layer, .ifm-note, .ifa-layer, .ifl-tabs, .ifl-back, .ifb-layer {
@@ -1572,7 +1572,7 @@ html { touch-action: pan-x pan-y; }
    shrinks: else the page's height, and so how far it can scroll, changes with it, and the two chase each other) */
 /* (an app, not a page: no text picked up and copied by a long press or a drag, no callout, no double-tap zoom; what you
    type in stays yours to select and paste) */
-html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: pan-x pan-y; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; }
 body, body *:not(input):not(textarea):not(select):not([contenteditable]):not([contenteditable] *) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 img, svg, a { -webkit-user-drag: none; }
 /* (--p animated as a number: the header's height, title size and band all move together, smoothly, as it goes compact) */
@@ -2310,7 +2310,7 @@ html[data-motion-paused] .avatar::before, html[data-motion-paused] .sk::after {
   --glass-ctl: var(--ifl-glass-control, var(--ifl-surface-2));
   --line: var(--ifl-glass-line, var(--ifl-line));
   --field: var(--ifl-surface-2);
-  --dk-solid: var(--ifl-surface);
+  --dk-solid: var(--ifl-surface, Canvas);
   --edge: inset 0 0 0 1px var(--line);
 }
 .sky {
@@ -2334,10 +2334,10 @@ html[data-motion-paused] .avatar::before, html[data-motion-paused] .sk::after {
   box-shadow: inset 0 0 0 1px var(--line);
 }
 dialog.sheet {
-  background: var(--ifl-surface);
+  background: var(--dk-solid);
   box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 var(--ifl-glass-highlight, transparent), var(--ifl-glass-shadow, var(--lift));
 }
-dialog.sheet.pane { background: var(--ifl-surface); }
+dialog.sheet.pane { background: var(--dk-solid); }
 .sheet-head { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .sheet-body { padding-top: 16px; gap: 18px; scrollbar-gutter: stable; }
 .sheet-head h2 { min-width: 0; overflow-wrap: anywhere; }
@@ -2482,10 +2482,21 @@ button.mini, .row .val button.mini, .seg button, .seg.mini button, .dk-seg butto
 /* Translucent windows: backdrop detail stays in the frame; content keeps static inset layers. */
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
 @media (prefers-contrast: no-preference) and (forced-colors: none) {
-dialog.sheet:not(.pane), dialog.sheet.pane, .toast { --text: var(--ifl-glass-text, var(--ifl-text)); --text-2: var(--ifl-glass-muted, var(--ifl-muted)); --text-3: var(--text-2); --tint-text: var(--ifl-glass-accent, var(--ifl-accent-ink)); color: var(--text); --glass: var(--ifl-glass-inset, var(--ifl-glass-control)); background: var(--ifl-glass-window, var(--ifl-glass-strong)); -webkit-backdrop-filter: var(--ifl-glass-window-blur, var(--ifl-glass-blur)); backdrop-filter: var(--ifl-glass-window-blur, var(--ifl-glass-blur)); }
+/* The Settings shadow root can load before the shared glass tokens. */
+dialog.sheet:not(.pane), dialog.sheet.pane, .toast {
+  --text: var(--ifl-glass-text, var(--ifl-text, CanvasText));
+  --text-2: var(--ifl-glass-muted, var(--ifl-muted, var(--text)));
+  --text-3: var(--text-2);
+  --tint-text: var(--ifl-glass-accent, var(--ifl-accent-ink, var(--tint)));
+  color: var(--text);
+  --glass: var(--ifl-glass-inset, var(--ifl-glass-control, var(--field)));
+  background: var(--ifl-glass-window, var(--ifl-glass-strong, var(--dk-solid)));
+  -webkit-backdrop-filter: var(--ifl-glass-window-blur, var(--ifl-glass-blur, none));
+  backdrop-filter: var(--ifl-glass-window-blur, var(--ifl-glass-blur, none));
+}
 .status { --text: var(--ifl-glass-text, var(--ifl-text)); --text-2: var(--ifl-glass-muted, var(--ifl-muted)); --text-3: var(--text-2); --tint-text: var(--ifl-glass-accent, var(--ifl-accent-ink)); color: var(--text); background: var(--ifl-glass); -webkit-backdrop-filter: var(--ifl-glass-blur); backdrop-filter: var(--ifl-glass-blur); }
 dialog.sheet :is(.row.danger, .mini:not(.sure)) { background: color-mix(in srgb, var(--danger) 7%, var(--ifl-surface)); border-radius: var(--ifl-radius-row); }
-dialog.sheet .group { background-color: var(--ifl-glass-inset, var(--ifl-glass-control)); }
+dialog.sheet .group { background-color: var(--glass); }
 dialog.sheet .sheet-head .link { background: color-mix(in srgb, var(--tint-text) 7%, var(--ifl-surface)); }
 dialog.sheet .mini { border-radius: var(--ifl-radius-pill); }
 }

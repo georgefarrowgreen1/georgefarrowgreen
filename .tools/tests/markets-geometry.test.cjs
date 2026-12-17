@@ -206,3 +206,74 @@ for (const hosted of [true, false]) test(`Markets price history stays readable a
     assert.deepEqual(errors, []);
   } finally { await ctx.close(); }
 });
+
+for (const hosted of [true, false]) test(`Markets rejects ambiguous amounts and future dates before writing ${hosted ? 'in InFlite' : 'standalone'}`, async () => {
+  const { p, ctx, errors } = await world({ hosted, width: 390, theme: 'dark', touch: true });
+  const writes = [];
+  try {
+    await ctx.route('**/api/markets/holding', async route => {
+      writes.push(route.request().postDataJSON());
+      return route.fallback();
+    });
+    if (hosted) await p.evaluate(() => kit.F.nav.go('/markets/#s=TSCO.L'));
+    else {
+      await p.locator('[data-tab=holdings]').click();
+      await p.locator('.item[data-sym="TSCO.L"]').click();
+    }
+    await p.getByRole('button', { name: 'Edit Holding' }).click();
+    const qty = p.locator('#mk-qty'), cost = p.locator('#mk-cost'), since = p.locator('#mk-since'), save = p.locator('#mk-save');
+    for (const [field, invalid, corrected] of [[qty, '1,25', '1.25'], [cost, '£1,25', '125p'], [since, '2099-01-01', '2024-01-01']]) {
+      await field.fill(invalid);
+      await save.click();
+      assert.equal(await field.inputValue(), invalid);
+      assert.ok(await field.evaluate(node => document.activeElement === node));
+      assert.equal(writes.length, 0);
+      await field.fill(corrected);
+    }
+    await Promise.all([p.waitForRequest('**/api/markets/holding'), save.click()]);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].qty, 1.25);
+    assert.equal(writes[0].cost, 1.25);
+    assert.equal(writes[0].since, Date.parse('2024-01-01T12:00:00Z'));
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+});
+
+test('Markets deep links restore a usable sheet and the ISA rejects a decimal comma', async () => {
+  const { p, ctx, errors } = await world({ hosted: true, width: 320, theme: 'light' });
+  const writes = [];
+  try {
+    p.on('request', req => {
+      if (req.method() !== 'GET' && req.url().endsWith('/api/markets/isa')) writes.push(req.postData());
+    });
+    const show = async key => {
+      await p.evaluate(k => kit.F.nav.go('/markets/#' + k), key);
+    };
+    const checkSheet = async name => {
+      const sheet = p.locator(`[data-app=markets][data-sheet="${name}"][open]`);
+      await sheet.waitFor();
+      assert.doesNotMatch(await sheet.textContent(), /NaN|undefined|Infinity/);
+      assert.ok(await sheet.evaluate(node => node.scrollWidth <= node.clientWidth + 1), name);
+      if (name === 'isa') {
+        const amount = p.locator('#mk-isa');
+        await amount.fill('20,50');
+        await p.locator('#mk-isa-save').click();
+        assert.equal(await amount.inputValue(), '20,50');
+        assert.ok(await amount.evaluate(node => document.activeElement === node));
+        assert.equal(writes.length, 0);
+      }
+      await p.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'hidden' });
+    };
+    for (const key of ['isa', 'income', 'vs', 'about']) {
+      await show(key);
+      await checkSheet(key === 'about' ? 'mk-about' : key);
+    }
+    await show('holdings');
+    await p.locator('button[data-acct=isa]').click();
+    await checkSheet('mk-account');
+    await p.locator('.m-markets .links button').filter({ hasText: 'Add a Stock' }).first().click();
+    await checkSheet('add-stock');
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+});

@@ -58,7 +58,7 @@ const sum=(list,read)=>list.reduce((out,a)=>{
   const s=read(a)||a.sum;
   if (s) {
     out.distance+=s.dist||0;
-    out.time+=s.moving||s.secs||0;
+    out.time+=s.moving??s.secs??0;
     out.ascent+=s.ascent||0;
   }
   return out;
@@ -177,9 +177,14 @@ function find(acts,o){
     live.textContent=found.length===1?"1 activity":found.length+" activities";
     for(const a of found.slice(0,limit)){
       const s=o.read(a)||a.sum;
-      results.append(button([sportIcon(a.sport),h("span",{},h("b",{text:a.name}),h("small",{text:dateShort(a.start)+(s?" · "+dist(s.dist||0)+" · "+dur(s.moving||s.secs||0):"")})),icon("chev")],()=>o.activity(a.id),".fa-row"));
+      results.append(button([sportIcon(a.sport),h("span",{},h("b",{text:a.name}),h("small",{text:dateShort(a.start)+(s?" · "+dist(s.dist||0)+" · "+dur(s.moving??s.secs??0):"")})),icon("chev")],()=>o.activity(a.id),".fa-row"));
     }
-    if(found.length>limit)results.append(button("Show more",()=>{limit+=20;draw();},".fa-pill"));
+    if(found.length>limit)results.append(button("Show more",()=>{
+      const firstNew=limit;
+      limit+=20;
+      draw();
+      results.children[firstNew]?.focus();
+    },".fa-pill"));
   };
   field.oninput=()=>{limit=20;draw();};
   return box;
@@ -234,8 +239,11 @@ export function athletePanel(page,o) {
         panel.querySelector("dialog")?.close();
         photos.replaceChildren();
         follows.replaceChildren();
-        end.textContent="Reopen Fitness to refresh your account.";
+        // A different owner is still signed in on a 409. Drop this rider's
+        // visible details and let each host handle local session recovery.
         scope.abort();
+        panel.replaceChildren(h("p",{role:"alert",text:"Reopen Fitness to refresh your account."}));
+        o.accountChanged?.();
         return;
       }
       if(!res.ok)throw Error();
@@ -345,6 +353,6 @@ export function journalCard(a,s,source,media,props) {
     s && h("span.fa-record-stats",{},
       stat("Distance",s.dist==null?"–":dist(s.dist)),
       stat("Elevation",s.ascent==null?"–":height(s.ascent).join(" ")),
-      stat("Time",dur(s.moving||s.secs||0))),
+      stat("Time",dur(s.moving??s.secs??0))),
     media, s?.tss!=null && h("small.fa-stress",{text:"TSS "+Math.round(s.tss)}));
 }
