@@ -53,6 +53,52 @@ test("Old Mac hosts, stop indications, control replies and disconnects remain co
   assert.equal(device.gatt.connected,false);
 });
 
+test("Rapid Mac reconnect isolates the previous link's disconnect, measurements and trainer commands",async t=>{
+  const original=globalThis.window;
+  globalThis.window={};
+  t.after(()=>{if(original===undefined)delete globalThis.window;else globalThis.window=original;});
+  const id="combo",calls=[];
+  let link="first";
+  const ble=attachBluetooth(async q=>{
+    calls.push(q);
+    if(q.action==="reconnect")return {id,name:"Combo trainer",link};
+    return true;
+  });
+  const reconnect=service=>ble.requestDevice({filters:[{services:[service]}],remembered:id});
+  const old=await reconnect(0x1826);
+  const control=await (await old.gatt.getPrimaryService()).getCharacteristic(0x2ad9);
+  old.gatt.disconnect();
+  link="second";
+  const current=await reconnect(0x1826);
+  assert.equal(await reconnect(0x1818),current);
+  const ch=await (await current.gatt.getPrimaryService(0x1818)).getCharacteristic(0x2a63);
+  const watts=[];
+  ch.addEventListener("characteristicvaluechanged",e=>watts.push(e.target.value.getUint16(2,true)));
+  await ch.startNotifications();
+  window.astraPeripheral({id,link:"first",uuid:0x2a63,bytes:[0,0,220,0]});
+  window.astraPeripheral({id,link:"first"});
+  window.astraPeripheral({id,link,uuid:0x2a63,bytes:[0,0,187,0]});
+  assert.deepEqual(watts,[187]);
+  assert(current.gatt.connected);
+  await assert.rejects(control.writeValueWithResponse(Uint8Array.of(0)),/disconnected/);
+  await assert.rejects(old.heartbeat(),/disconnected/);
+  assert.deepEqual(calls.map(q=>[q.action,q.link]),[
+    ["reconnect",undefined],["disconnect","first"],["reconnect",undefined],
+    ["reconnect",undefined],["notify","second"]
+  ]);
+  // A new link reply can also arrive ahead of a queued disconnect.
+  let dropped=0;
+  current.addEventListener("gattserverdisconnected",()=>dropped++);
+  link="third";
+  const fresh=await reconnect(0x1818);
+  window.astraPeripheral({id,link:"second"});
+  assert(!current.gatt.connected);
+  assert.equal(dropped,1);
+  assert(fresh.gatt.connected);
+  window.astraPeripheral({id,link});
+  assert(!fresh.gatt.connected);
+});
+
 test("Mac meter takeover during a delayed frame preserves trainer work up to the captured zero",async t=>{
   const {ble,device}=await fixture(t);
   const sensors=new Sensors(ble);

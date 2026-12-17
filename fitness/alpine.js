@@ -1839,10 +1839,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     state.scene={light:lightingMode,weather:sky==="forecast"?snow?"snow":wet?"rain":"clear":sky==="thunder"?"rain":sky};
     state.broadcast={metres:Math.round(state.metres),seconds:Math.floor(state.seconds)};
   }
-  function resetMotion(){
-    state.speed=state.stand=state.tuck=state.sprintHold=0;
+  function resetHandling(){
+    state.stand=state.tuck=state.sprintHold=0;
     state.brakeHold=0;state.autoBraking=false;
-    state.draft=state.draftWatts=0;
+    state.draft=state.draftWatts=state.draftSaving=0;
     state.climbCycle=null;
   }
   function saveMeasurements(){
@@ -1869,7 +1869,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     state.lane??=1.41;state.brake=false;delete state.targetLane;
     state.metres??=ride.distance||0;state.seconds??=ride.s?.t?.at(-1)||0;
-    resetMotion();manual=!hasSensor;
+    // Starting or resuming sets off from rest. A U-turn changes heading
+    // at the current speed, then normal forces apply in the new direction.
+    state.speed=0;
+    resetHandling();manual=!hasSensor;
     analyse=rideAnalysis(ride,rider.cp,manual);
     saveMeasurements();
     ride.track=recoveryCourse(track);ride.sky=sky;replay=ride.replay??=[];
@@ -2028,7 +2031,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     power.className="al-power";
     const ring=h("span.al-effort",{role:"img"},icon("bolt",22));
     power.prepend(ring);
-    const source=h("span.al-source");
+    // Only announce link changes. Frame rate, control targets and stale age
+    // can update on every refresh and belong outside the live region.
+    const linkStatus=h("span",{role:"status","aria-atomic":"true"}),sourceInfo=h("span");
+    const source=h("span.al-source",{},linkStatus,sourceInfo);
     const gauges=instruments(),draft=draftReadout();
     const sensors=h("section.al-card.al-sensors",{},power,stat("kg","W/kg"),stat("cad","RPM"),stat("hr","BPM"),source,gauges.history,gauges.split,draft.el);
     // A simulated ride may still have a heart strap. Once a reading has
@@ -2058,7 +2064,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(traffic?.partner){traffic.leave();notice(traffic.shared?"Left the virtual ride":"Riding solo");}
       state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
       state.dir*=-1;state.pick=null;state.name=track?"imported":"free";
-      resetMotion();
+      resetHandling();
       // Split the replay at the exact turnaround. Repeated taps before
       // the next physics tick replace the point instead of stacking it.
       if(replay.at(-1)?.[0]===state.seconds)replay.pop();
@@ -2324,8 +2330,17 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       data.cad.textContent=display(values.cad);
       data.hr.textContent=display(values.hr);
       gauges.update(status,wattsShown,desktop.wide.matches&&!panel.classList.contains("al-minimal"));
-      const rate=showFPS && riding()?" · "+(scene?.fps||"…")+" fps":"";
-      source.textContent=(state.broadcast?(group?.publishing?"● Live · ":"Off air · "):"")+(manual?"Simulated":light||"Live sensors")+rate;
+      const link=manual?null:values.sensorStatus;
+      const label=link?.label||"";
+      if(linkStatus.textContent!==label)linkStatus.textContent=label;
+      if(source.dataset.link!==link?.state){
+        if(link)source.dataset.link=link.state;
+        else delete source.dataset.link;
+      }
+      const info=[manual?"Simulated":light||(link?"":"Live sensors"),
+        state.broadcast&&(group?.publishing?"On air":"Off air"),
+        showFPS&&riding()&&(scene?.fps||"…")+" fps"].filter(Boolean).join(" · ");
+      if(sourceInfo.textContent!==info)sourceInfo.textContent=info;
       source.classList.toggle("al-stale",!!values.trainerStale);
       data.speed.textContent=display(state.speed*3600/scale,1);
       const distanceText=display(distance/scale,2),heightText=display(state.ascent*(metric?1:3.28084));

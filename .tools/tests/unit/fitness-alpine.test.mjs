@@ -430,8 +430,10 @@ test("Imported courses handle dateline, climbs, missing heights and automatic tu
   const s=spawn("imported");
   assert.equal(s.edge,IMPORTED);
   assert(Math.abs(at(s).grade-.061)<.005);
+  s.speed=4.5;
   travel(s,r.length+14);
   assert.equal(s.dir,-1);
+  assert.equal(s.speed,4.5,"The automatic turn itself preserves approach speed");
   assert(Math.abs(left(s)-(r.length-14))<.001);
   assert(Number.isFinite(terrain(at(s).x,at(s).z)));
   assert.equal((await projectCourse(input.map(v=>v.slice(0,2)),"Flat")).flat,true);

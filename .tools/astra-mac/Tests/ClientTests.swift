@@ -309,6 +309,11 @@ import simd
     precondition(RouteProfile.decode(String(repeating: "0x", count: 33)) == nil)
     precondition(RouteProfile.decode("99") == nil)
     if MTLCreateSystemDefaultDevice() != nil { precondition(TerrainPass.shared != nil) }
+    // A cache miss must never reopen the picker or pair a nearby trainer.
+    let trainerID = UUID(), nearbyID = UUID()
+    precondition(Devices.scanAction(for: nearbyID, remembered: trainerID) == .ignore)
+    precondition(Devices.scanAction(for: trainerID, remembered: trainerID) == .connect)
+    precondition(Devices.scanAction(for: nearbyID, remembered: nil) == .offer)
     for status: [UInt8] in [[1], [2, 1], [2, 2], [3], [255]] {
       precondition(Devices.endsTrainerControl(0x2ADA, status))
       precondition(!Devices.endsTrainerControl(0x2AD2, status))

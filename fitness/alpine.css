@@ -265,11 +265,7 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
   .al-sensors .al-power b {font-size:clamp(36px,3.85vw,64px);font-weight:820;line-height:.95;}
   .al-sensors .al-power span {font-size:clamp(17px,1.6vw,26px);font-weight:700;}
   .al-power::before {height:clamp(23px,2.3vw,40px);width:clamp(16px,1.55vw,26px);}
-  .al-sensors .al-source {
-    grid-row:1;display:flex;align-items:center;justify-content:center;gap:7px;
-    font-weight:650;color:#e1eee9;font-size:var(--rail);line-height:1.2;
-  }
-  .al-source::before {content:"";width:7px;height:7px;border-radius:50%;background:#6df8c5;box-shadow:0 0 0 3px #6df8c524;}
+  .al-sensors .al-source {grid-row:1;font-size:var(--rail)}
   .al-sensors>div:nth-child(3) {border-inline:1px solid #ffffff30;}
   .al-sensors>div:nth-child(4) b {color:#ffa29f;}
   .al-sensors b {font-size:clamp(19px,1.65vw,29px);margin:0 0 2px;}
@@ -1584,8 +1580,26 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 }
 .al-hud .al-effort svg {width:60%;height:60%;fill:currentColor}
 .al-hud .al-sensors span,.al-hud .al-totals span {color:var(--frost)}
-.al-hud .al-sensors .al-source {display:flex;align-items:center;justify-content:center;gap:7px;font-weight:610;color:#f2ffff}
-.al-hud .al-source::before {content:"";width:6px;height:6px;background:#78fbd0;border-radius:50%;box-shadow:0 0 0 3px #6cf9d11e}
+.al-hud .al-sensors .al-source {display:block;text-wrap:balance;font-weight:610;color:#f2ffff}
+.al-hud .al-source::before {
+  content:"";display:inline-block;vertical-align:.12em;margin-right:7px;
+  width:6px;height:6px;background:#78fbd0;border-radius:50%;box-shadow:0 0 0 3px #6cf9d11e
+}
+.al-hud .al-sensors .al-source span {display:inline;color:inherit;font:inherit}
+.al-hud .al-sensors .al-source[data-link] span+span:not(:empty) {display:block;margin-top:2px;color:var(--frost)}
+.al-hud .al-sensors .al-source[data-link] {color:#ffdc9b}
+.al-hud .al-sensors .al-source[data-link=restored] {color:var(--aqua)}
+.al-hud .al-sensors .al-source[data-link=unavailable] {color:#ffb3b3}
+.al-hud .al-sensors .al-source.al-stale::before {background:#ffb05f;box-shadow:0 0 0 3px #ffb05f32}
+.al-hud .al-sensors .al-source[data-link=unavailable]::before {background:currentColor;box-shadow:0 0 0 3px #ffb3b324}
+.al-hud .al-sensors .al-source:is([data-link=waiting],[data-link=reconnecting])::before {
+  width:.85em;height:.85em;box-sizing:border-box;background:none;box-shadow:none;
+  vertical-align:-.05em;border:.16em solid currentColor;border-right-color:transparent
+}
+@media (prefers-reduced-motion:no-preference) {
+  .al-hud .al-source[data-link=reconnecting]::before {animation:al-reconnect 1.15s linear infinite}
+}
+@keyframes al-reconnect {to{transform:rotate(1turn)}}
 .al-hud .al-sensors>div:nth-child(4) b {color:#ffb3bc}
 .al-hud .al-sensors>div:nth-child(2):has(+[hidden]+[hidden]) {
   grid-column:1/-1;display:flex;justify-content:center;align-items:baseline;gap:4px
@@ -1839,7 +1853,6 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 .rr .al-racing .aw-meet small {min-width:0;font-size:13px;color:#d6f2f4}
 .rr .al-racing .aw-meet button {min-height:44px}
 .rr .al-racing .aw-meet[hidden] {display:none}
-.al-hud .al-sensors .al-source.al-stale::before {background:#ffb05f;box-shadow:0 0 0 3px #ffb05f32}
 
 .al-turn .ac-road .al-outlook {font-size:max(10px,.83em);color:var(--ridge);font-weight:640}
 @media(max-height:620px){

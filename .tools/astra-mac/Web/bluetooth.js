@@ -3,9 +3,13 @@
 export function attachBluetooth(native){
   const active=new Map();
   class Device extends EventTarget {
-    constructor({id,name},service){
-      super();this.id=id;this.name=name;this.chars=new Map();
-      const send=(action,extra)=>native({action,id,service,...extra});
+    constructor({id,name,link},service){
+      super();this.id=id;this.name=name;this.link=link;this.chars=new Map();
+      // One peripheral UUID can span many connections. Never let a delayed
+      // read, control write or heartbeat target the replacement connection.
+      const target=link===undefined?{id,service}:{id,service,link};
+      const send=(action,extra)=>active.get(id)===this
+        ?native({action,...target,...extra}):Promise.reject(Error("Sensor disconnected."));
       this.diagnostics=()=>send("diagnostics");
       this.heartbeat=()=>send("heartbeat",{service:0x1826});
       const characteristic=(profile,uuid,properties)=>{
@@ -33,18 +37,23 @@ export function attachBluetooth(native){
       this.gatt={
         connected:true,connect:async()=>this.gatt,
         disconnect:()=>{
-          if(!this.gatt.connected)return;
-          this.gatt.connected=false;active.delete(id);send("disconnect").catch(()=>{});
+          if(active.get(id)!==this)return;
+          this.gatt.connected=false;active.delete(id);native({action:"disconnect",...target}).catch(()=>{});
         },
         getPrimaryService:async(profile=service)=>primary(profile),
         getPrimaryServices:async()=>(await send("profiles")).map(s=>primary(s.uuid,s.characteristics))
       };
     }
   }
+  function disconnected(d){
+    active.delete(d.id);
+    d.gatt.connected=false;
+    d.dispatchEvent(new Event("gattserverdisconnected"));
+  }
   const measurements=new Set([0x2a37,0x2a63,0x2a5b,0x2ad2]);
-  window.astraPeripheral=({id,uuid,bytes,capturedAtMs})=>{
-    const d=active.get(id);if(!d)return;
-    if(!bytes){active.delete(id);d.gatt.connected=false;d.dispatchEvent(new Event("gattserverdisconnected"));return;}
+  window.astraPeripheral=({id,link,uuid,bytes,capturedAtMs})=>{
+    const d=active.get(id);if(!d||d.link!==link)return;
+    if(!bytes)return disconnected(d);
     const c=d.chars.get(uuid);if(!c)return;
     const event=new Event("characteristicvaluechanged");
     // Older hosts have no timestamp. Never age out a control indication,
@@ -65,7 +74,11 @@ export function attachBluetooth(native){
   };
   return {requestDevice:async({filters,remembered})=>{
     const service=filters[0].services[0],info=await native(remembered?{action:"reconnect",service,id:remembered}:{action:"pair",service});
-    if(active.has(info.id))return active.get(info.id);
+    const prior=active.get(info.id);
+    if(prior){
+      if(prior.link===info.link)return prior;
+      disconnected(prior);
+    }
     const device=new Device(info,service);active.set(info.id,device);return device;
   }};
 }

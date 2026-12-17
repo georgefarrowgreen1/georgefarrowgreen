@@ -1,4 +1,4 @@
-# Astra for Mac · 10.3.1 beta
+# Astra for Mac · 10.3.2 beta
 
 This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,7 +7,7 @@ This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. Th
 1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-10.3.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
+4. The output is `dist/Astra-10.3.2-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
 
 ## First ride
 
@@ -47,7 +47,7 @@ Use **Garage → Cloud setup → Save to cloud** to save one private setup in In
 
 Sign in on another device with the same account. Choose **Load from cloud** and confirm to replace that device’s setup and kit slots. If a different device has saved changes, check the latest copy before replacing it. Deleting the cloud copy keeps local kits. Offline, use **Save kit on device**.
 
-Install the Universal 10.3.1 app for native phone sign-in, saved riders and ride options. World patches from 10.3.0 require native build 103001 or later.
+Install the Universal 10.3.2 app for native phone sign-in, saved riders and ride options. World patches from 10.3.0 require native build 103001 or later.
 
 ### The Grand Crossing in 10.0
 
@@ -109,9 +109,9 @@ Adjust **Intensity** on the Mac. The phone follows the recorder clock and waits 
 
 ### Sensors and racing
 
-During a ride, disconnected sensors retry with a delay rising to 30 seconds. A lost controlled trainer pauses the ride. Review resistance before resuming. Use **Forget** to end retries. Choose **Remember and reconnect sensors on this Mac** to reconnect by device identifier. Disable it to clear remembered devices. A trainer that provides separate power and control profiles can fill both roles on one connection. Choose it again from the devices marked **Connected**.
+During a ride, Astra retries a dropped sensor after 0.2 seconds, then waits up to five seconds between attempts. The power panel shows when Astra is reconnecting and when it is waiting for fresh data. Choose **Stop retrying** in Devices to cancel recovery. A lost controlled trainer pauses the ride. Review resistance before resuming. Use **Forget** to end retries. Choose **Remember and reconnect sensors on this Mac** to reconnect by device identifier. Disable it to clear remembered devices. A trainer that provides separate power and control profiles can fill both roles on one connection. Choose it again from the devices marked **Connected**.
 
-If a controlled trainer reports a stop, reset or loss of control over Bluetooth, Astra pauses the ride and switches to **Ride only**. Connected sensors can keep reporting readings. Check the trainer, then use **Trainer control on resume** to choose a mode or leave it on **Ride only**. Press **Resume** when ready. If the trainer disconnected, pair it again first. Some trainers do not report physical stops.
+If a controlled trainer reports a stop, reset or loss of control over Bluetooth, Astra pauses the ride and switches to **Ride only**. Connected sensors can keep reporting readings. Check the trainer, then use **Trainer control on resume** to choose a mode or leave it on **Ride only**. Press **Resume** when ready. If the trainer disconnected, wait for fresh readings or pair it again first. Some trainers do not report physical stops.
 
 If the recorder stops responding for eight seconds during control, the native app requests a stop and disconnects. This cannot guarantee a physical stop if the Mac or Bluetooth radio fails. Trainers advertising FTMS spin-down and machine status can calibrate in setup. The trainer must confirm success.
 
@@ -161,7 +161,7 @@ To prepare a release from the repository, start with a fresh output directory an
 
 ```sh
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
-node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 103011 10.3.1 "Release notes"
+node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 103021 10.3.2 "Release notes"
 ```
 
 Publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.
