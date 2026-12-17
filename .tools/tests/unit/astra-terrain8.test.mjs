@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {landscape} from "../../../fitness/alpine-scene.js";
 import {driftClouds} from "../../../fitness/alpine-light.js";
-import {windFlow} from "../../../fitness/alpine-course.js";
+import {terrain} from "../../../fitness/alpine-land.js";
+import {installCourse,windFlow} from "../../../fitness/alpine-course.js";
 
 // Capture exactly the grid attributes transferred to WebGL. The skirt
 // draws are independent of the indexed surface.
@@ -20,6 +21,26 @@ function tile(x,z,count,sample){
   assert.equal(mesh.index.length,count*count*6);
   return (i,j)=>grid[j*(count+1)+i];
 }
+
+test("Summit samples reuse only their four ridge corners and retain fine relief when the course changes",t=>{
+  t.after(()=>installCourse(null));
+  const pass=y=>({name:"Test pass",key:"summit5",line:[[0,y,0],[30,y+50,-500],[0,y+80,-1000]]});
+  const road=installCourse(pass(1200));
+  // Count endpoint reads rather than relying on a wall-clock budget.
+  let reads=0;
+  const start=road.points[0],height=start.y;
+  Object.defineProperty(start,"y",{get(){reads++;return height;}});
+  const first=terrain(-110,-80);
+  reads=0;
+  assert.notEqual(terrain(-103,-73),first);
+  assert.equal(reads,0,"no ridge reconstruction within the same 180 m cell");
+  const east=terrain(25,-80),south=terrain(25,-250);
+  assert.notEqual(east,south);
+  assert.equal(terrain(25,-80),east);
+  assert.equal(terrain(-110,-80),first);
+  installCourse(pass(1450));
+  assert(Math.abs(terrain(-110,-80)-first-250)<1e-8,"same grid coordinates on a different pass");
+});
 
 test("Runoff cuts converging gullies without lowering road shoulders, flat valleys or ridges",()=>{
   const center=(height,dist=40)=>tile(-80,-80,40,(x,z)=>({y:height(x,z),dist}))(20,20);

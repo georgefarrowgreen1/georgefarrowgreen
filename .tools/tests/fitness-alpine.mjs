@@ -235,6 +235,27 @@ async function desktopSetup({p,dialog,choose,shot}){
 }
 // Put a local restored ride at a junction without waiting for an entire climb.
 async function plannedTurn(p){
+  const reversal=await p.evaluate(async()=>{
+    const {createWorld}=await import("/fitness/alpine.js");
+    const {spawn,travel}=await import("/fitness/alpine-course.js");
+    const state={...spawn("lake"),s:230},ride={world:state,mode:"solo"};
+    const world=createWorld({current:()=>true,metric:true,offline:true,profile:{},restored:{ride}});
+    const host=document.createElement("div");
+    try{
+      world.setup(true,false);
+      world.start(ride,false);
+      world.mount(host,{control:"free",pause(){},lap(){}});
+      const turn=[...host.querySelectorAll("button")].find(b=>b.textContent==="U-turn");
+      travel(state,2);
+      Object.assign(state,{seconds:.2,metres:2,speed:10});
+      turn.click();turn.click();turn.click(); // One position for this physics tick.
+      travel(state,18);
+      Object.assign(state,{seconds:2,metres:20,speed:10});
+    }finally{world.stop();}
+    return ride.replay.map(([time,,s,dir,speed,metres])=>[time,s,dir,speed,metres]);
+  });
+  assert.deepEqual(reversal,[[0,230,1,0,0],[.2,232,-1,0,2],[2,214,-1,10,20]],
+    "A replay turns at the real wheel position instead of jumping back at the next sample");
   const result=await p.evaluate(async()=>{
     const {createWorld}=await import("/fitness/alpine.js");
     const {spawn,roads,travel,fork}=await import("/fitness/alpine-course.js");

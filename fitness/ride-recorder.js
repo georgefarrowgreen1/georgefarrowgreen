@@ -3,7 +3,7 @@ import { h, icon } from "./ui.js";
 import { flatten, WORKOUTS } from "./workouts.js";
 
 const clamp = (x,min,max) => Math.min(max,Math.max(min,x));
-const staleAfter=4000;
+const staleAfter=4000,stopAfter=10000;
 const sensorNames = { heart:"Heart rate", power:"Power meter", cadence:"Speed & cadence", trainer:"Smart trainer" };
 const sensorIcons = { heart:"heart", power:"bolt", cadence:"gauge", trainer:"ride" };
 const services = { heart:[0x180d,0x2a37], power:[0x1818,0x2a63], cadence:[0x1816,0x2a5b], trainer:[0x1826,0x2ad2] };
@@ -239,6 +239,7 @@ export class Trainer {
     this.ranges=ranges;
     this.lost=lost;
     this.session=0;
+    this.dataGaps=0;
     this.queue=Promise.resolve();
     this.response=e=>{
       const v=e.target.value;
@@ -340,6 +341,7 @@ export class Trainer {
     this.change=null;
     this.reading=reading;
     this.started=performance.now();
+    this.dataExpired=false;
     this.ramp=recover?{}:null;
     this.waiting=false;
     this.starting=true;
@@ -363,13 +365,17 @@ export class Trainer {
   fresh(now=performance.now()){
     if(!this.reading)return true;
     const last=this.reading();
-    if(Number.isFinite(last)&&now-last<staleAfter){
+    // Once the stop deadline is crossed, block every write until the
+    // recorder can pause. A late measurement cannot cancel that stop.
+    if(now-Math.max(this.started,last??0)>=stopAfter)this.dataExpired=true;
+    if(!this.dataExpired&&Number.isFinite(last)&&now-last<staleAfter){
       this.waiting=false;
       return true;
     }
     this.want=null;
     if(!this.waiting&&(Number.isFinite(last)||now-this.started>=staleAfter)){
       this.waiting=true;
+      this.dataGaps++;
       this.change=null;
       // The bike may have shed its load. Re-enter on flat tarmac or at a
       // low setpoint, even if the previous command would be identical.
@@ -411,9 +417,10 @@ export class Trainer {
         this.want=null;
         if (this.lastCommand && next.bytes.every((b,i)=>b===this.lastCommand[i])) continue;
         this.change=null;
-        const sent=performance.now();
+        const sent=performance.now(),gaps=this.dataGaps;
         await this.call(next.bytes);
-        if (id===this.session && !this.waiting && this.fresh()) {
+        // Readings can resume before a pre-dropout command is acknowledged.
+        if (id===this.session && gaps===this.dataGaps && !this.waiting && this.fresh()) {
           const replies=this.replies??=[];
           replies.push(performance.now()-sent);
           if(replies.length>9)replies.shift();
@@ -434,6 +441,7 @@ export class Trainer {
   stop(pause=false) {
     ++this.session;
     this.change=null;
+    this.dataExpired=false;
     this.starting=this.active=false;
     this.ramp=this.terrain=this.reading=null;
     this.waiting=false;
@@ -566,6 +574,10 @@ export class Sensors {
     const packet=decodeSensor(kind,value);
     if (!packet) return;
     item.lastNotification=now;
+    // A packet can arrive just after the timeout but before the next tick.
+    // Check the old timestamp before a fresh report overwrites it.
+    if (kind==="trainer" && item.control?.reading && now-(item.received??item.control.started)>=staleAfter)
+      item.control.fresh(now);
     if (kind==="heart" && !packet.hr) delete item.values.hr;
     for (const key of ["wheel","crank"]) {
       const raw=packet[key];
@@ -1220,7 +1232,7 @@ async function startRecorder(opts) {
       }else if(disconnected==="trainer-stale"){
         warn(control==="free"?"Trainer readings restored.":"Trainer readings restored. Easing resistance back in.",2800);
       }
-      if (control!=="free" && now-Math.max(since,lastData??0)>=10000) {
+      if (control!=="free" && (t?.dataExpired||now-Math.max(since,lastData??0)>=stopAfter)) {
         // The link may still accept commands. Stop once, discard queued
         // targets and leave control off until the rider opts back in.
         t?.stop();

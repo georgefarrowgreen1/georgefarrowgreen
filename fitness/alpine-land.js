@@ -386,19 +386,20 @@ function grid(road,spacing=180){
     }
   }
   const data={x:(left+right)*.5,z:(top+bottom)*.5,w:right-left,h:bottom-top,
+    corners:{a:NaN,b:NaN,y00:0,y10:0,y01:0,y11:0},
     altitude:(high+low)*.5,cells,relief:new Map(),contours,peaks:continent?new Map():null,
     water:shorelines(continent||road.source?.earth,low,!!continent)};
   grids.set(road,data);
   return data;
 }
-function valley(x,z,road){
-  const data=grid(road),{cells,altitude,water}=data,earth=road.source?.earth,continent=road.source?.continent;
-  if((continent||earth)&&inWater(x,z,water))return water.y-4;
-  if(continent)return continentLand(x,z,data,continent);
+// Map pixels and terrain vertices traverse the same 180 m cell in runs.
+// Keep just its four corner heights per road. Interpolation, water and
+// fine relief still use each sample's exact coordinates.
+function sampleRidge(data,road,a,b){
+  const {cells,altitude,water,corners}=data,earth=road.source?.earth;
   // Long passes climb thousands of metres. Anchor the far terrain to
   // the local contour along the valley, including beyond both ends.
   const summit=road.source?.key,first=road.points[0],last=road.points.at(-1);
-  const u=x/180,v=z/180,a=floor(u),b=floor(v);
   const node=(i,j)=>{
     const g=cells.get(i*10000+j);
     const rough=abs(noise(i*.31,j*.31)-.5);
@@ -427,8 +428,18 @@ function valley(x,z,road){
     const ridge=altitude+370+rough*720+noise(i*.08,j*.08)*720;
     return g?mix(g.sum/g.n+g.d*(7+15*rough),ridge,smooth((g.d-3)/6)):ridge;
   };
+  corners.a=a;corners.b=b;
+  corners.y00=node(a,b);corners.y10=node(a+1,b);
+  corners.y01=node(a,b+1);corners.y11=node(a+1,b+1);
+}
+function valley(x,z,road){
+  const data=grid(road),{water,corners}=data,earth=road.source?.earth,continent=road.source?.continent;
+  if((continent||earth)&&inWater(x,z,water))return water.y-4;
+  if(continent)return continentLand(x,z,data,continent);
+  const u=x/180,v=z/180,a=floor(u),b=floor(v);
+  if(corners.a!==a||corners.b!==b)sampleRidge(data,road,a,b);
   const k=smooth(u-a);
-  return mix(mix(node(a,b),node(a+1,b),k),mix(node(a,b+1),node(a+1,b+1),k),smooth(v-b))
+  return mix(mix(corners.y00,corners.y10,k),mix(corners.y01,corners.y11,k),smooth(v-b))
     +(earth&&earth.terrain!=="alpine"?.23:1)*(12*(noise(x*.009,z*.009)-.5)+2*noise(x*.04,z*.04));
 }
 let highlands;

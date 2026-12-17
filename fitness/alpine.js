@@ -3,7 +3,7 @@ import {stages,sector,jerseys,raceResult,standings as tourTable,category,
   summits,summitCourse,climbPacing,climbLabel,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,livingRoads,roadDensities,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
 import {clubTurns,virtualFormat,virtualFinish,virtualPosition} from "./astra-racing.js";
 import {encounterBook} from "./astra-regulars.js";
-import {director,rideMoments,highlights,instantReplay,clipWriter} from "./astra-tv.js";
+import {director,rideMoments,highlights,replayTravel,instantReplay,clipWriter} from "./astra-tv.js";
 import {rideStream,wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,
   astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
 import {alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading} from "./astra-deck.js";
@@ -1521,15 +1521,15 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const a=recording[index],b=recording[index+1]||a;
       const [t,edge,s,dir,speed,distance,lane,pick]=a;
       const portion=clamp((cursor-t)/Math.max(.001,b[0]-t));
-      const ds=(b[5]-distance)*portion;
+      const ds=b[5]-distance;
       const rivals=(a[8]||[]).map(([id,edge,s,dir,lane,speed,metres,kit,label,standing])=>{
         const next=b[8]?.find(r=>r[0]===id);
-        const delta=next?(next[6]-metres)*portion:0;
-        return travel({id,edge,s,dir,kit,label,standing,name:state.name,speed,lane:lane+((next?.[4]??lane)-lane)*portion,
-          broadcast:{metres:metres+delta,seconds:cursor}},delta);
+        const delta=next?next[6]-metres:0;
+        return replayTravel({id,edge,s,dir,kit,label,standing,name:state.name,speed,lane:lane+((next?.[4]??lane)-lane)*portion,
+          broadcast:{metres:metres+delta*portion,seconds:cursor}},next,delta,portion);
       });
-      return [travel({...state,id:"replay",edge,s,dir,pick,lane:lane+(b[6]-lane)*portion,speed:speed+(b[4]-speed)*portion,
-        stand:undefined,standing:a[9],label:"You",name:track?"imported":"free",broadcast:{metres:distance+ds,seconds:cursor}},ds),...rivals];
+      return [replayTravel({...state,id:"replay",edge,s,dir,pick,lane:lane+(b[6]-lane)*portion,speed:speed+(b[4]-speed)*portion,
+        stand:undefined,standing:a[9],label:"You",broadcast:{metres:distance+ds*portion,seconds:cursor}},b,ds,portion),...rivals];
     }
     function update(riders,now){
       const sorted=riders.slice().sort((a,b)=>b.broadcast.metres-a.broadcast.metres);
@@ -1884,6 +1884,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
       state.dir*=-1;state.pick=null;state.name=track?"imported":"free";
       resetMotion();
+      // Split the replay at the exact turnaround. Repeated taps before
+      // the next physics tick replace the point instead of stacking it.
+      if(replay.at(-1)?.[0]===state.seconds)replay.pop();
+      sample(true);
       turnKey="";refresh();
     });
     if(state.stage!=null)reverse.disabled=true;
