@@ -1,7 +1,6 @@
 import {h,icon} from "./ui.js";
 import {outfit,bikes,clamp,bikeParts,partChoices,clearance,gearRollout,tyreContact} from "./alpine-course.js";
-import {visibleStyle,pressures,validSetup} from "./astra-identity.js";
-import {validPreferences} from "./astra-preferences.js";
+import {visibleStyle,pressures,validSetup,validPreferences} from "./astra-identity.js";
 import {garageView,kitColour} from "./alpine-scene.js";
 import {paintKit} from "./astra-deck.js";
 

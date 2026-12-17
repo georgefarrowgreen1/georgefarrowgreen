@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { publicRoute, quickReady, ridePreferences, validPreferences } from "../../../fitness/astra-preferences.js";
+import { publicRoute, quickReady, ridePreferences, validPreferences } from "../../../fitness/astra-identity.js";
 import { setupSnapshot, roadCopy, restoreRoad, roadRequest } from "../../../fitness/astra-garage.js";
 import { Sensors, readinessRows } from "../../../fitness/ride-recorder.js";
 import { circuits, projectCourse } from "../../../fitness/alpine-course.js";

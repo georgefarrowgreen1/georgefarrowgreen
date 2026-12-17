@@ -82,7 +82,7 @@ async function phone(event,send){
   const trigger=event.currentTarget;
   busy=trigger.disabled=true;
   try{
-    const {openHandoff,openPhone}=await import("./astra-handoff.js");
+    const {openHandoff,openPhone}=await import("./astra-club.js");
     if(!current())return;
     dismissPhone();
     cleanupPhone=send?openHandoff(active.id,current,standalone?.link,metric):openPhone(active.id,current,metric,standalone?.link);

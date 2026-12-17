@@ -1,5 +1,5 @@
 import {openDestination,passport,permitsPersonal} from "./launch.js";
-import {ridePreferences} from "../../../fitness/astra-preferences.js";
+import {ridePreferences} from "../../../fitness/astra-identity.js";
 import {outfit} from "../../../fitness/alpine-course.js";
 import {installMetal} from "./metal.js";
 import {installRelay} from "./relay.js";

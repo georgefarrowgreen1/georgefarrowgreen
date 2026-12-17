@@ -1135,7 +1135,7 @@ async function startRecorder(opts) {
       // Keep the offline recorder usable without downloading the Astra world.
       const [{createWorld},kit,passport,helpers]=await Promise.all([opts.loadWorld(),
         storage.get(["alpine-kit",owner]).catch(()=>null),storage.get(["astra",owner]).catch(()=>null),
-        import("./astra-preferences.js")]);
+        import("./astra-identity.js")]);
       astraPrefs=helpers;
       const prefs=await helpers.ridePreferences(storage,owner);
       if (!live()||!indoor||ride&&!ride.world)return;

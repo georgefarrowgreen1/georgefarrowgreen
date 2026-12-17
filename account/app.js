@@ -1219,6 +1219,19 @@ if (document.querySelector("script[data-account-page]")) startAccount();
 // One controller per visit. Settings supplies its own DOM, signed-in owner and modal manager.
 export function startAccount(host) {
 const IFL = SIGNIN_PAGE || host ? null : standaloneMenu();
+// The dedicated sign-in page shares the hub stylesheet but runs without
+// the hub's navigation hooks. Its handoffs may leave the origin or land
+// on a page which has opted out of cross-document transitions.
+if (SIGNIN_PAGE) {
+  const endHandoff = transition => {
+    if (!transition) return;
+    transition.ready.catch(() => {});
+    transition.skipTransition();
+  };
+  addEventListener("pageswap", event => endHandoff(event.viewTransition));
+  addEventListener("pagereveal", event => endHandoff(event.viewTransition));
+  endHandoff(document.activeViewTransition);
+}
 const scope = host?.root || document;
 const alive = () => !host || (!host.signal.aborted && host.element.isConnected);
 const listen = (target, type, callback, options = {}) =>

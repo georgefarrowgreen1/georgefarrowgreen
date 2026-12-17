@@ -1,6 +1,6 @@
 // This screen can load before WebGL, bluetooth or a world download.
 import {h, icon, svg} from "./ui.js";
-import {ridePreferences} from "./astra-preferences.js";
+import {ridePreferences} from "./astra-identity.js";
 import {riderPortrait} from "./astra-portrait.js";
 
 const listenIcon=on=>svg(`<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path d="${on?"M16 8q4 4 0 8m3-11q6 7 0 14":"M16 10l5 5m0-5-5 5"}"/></svg>`);

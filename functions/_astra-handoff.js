@@ -1,7 +1,7 @@
 // Only bundled route IDs and direction move between signed-in screens. A
 // handoff can never carry location data, a workout, a ride or device settings.
 import {tablesOnce} from "./_fitness.js";
-import {publicRoute} from "../fitness/astra-preferences.js";
+import {publicRoute} from "../fitness/astra-identity.js";
 import {HttpError,hex} from "./_pigeon.js";
 
 const lifetime=10*60*1000;

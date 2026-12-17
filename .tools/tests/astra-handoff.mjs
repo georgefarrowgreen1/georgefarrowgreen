@@ -50,7 +50,7 @@ async function device(width,token){
   await page.goto(origin);
   await page.evaluate(async account=>{
     const {session}=await import("./astra-licence.js");
-    const {openPhone,openHandoff}=await import("./astra-handoff.js");
+    const {openPhone,openHandoff}=await import("./astra-club.js");
     const {id,link,verify}=session(account),current=()=>true;
     window.phone=()=>{openPhone(id,current,true,link);};
     window.handoff=()=>{openHandoff(id,current,link);};

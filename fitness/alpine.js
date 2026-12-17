@@ -5,17 +5,15 @@ import {clubTurns,virtualFormat,virtualFinish,virtualPosition} from "./astra-rac
 import {encounterBook} from "./astra-regulars.js";
 import {director,rideMoments,highlights,replayTravel,instantReplay,clipWriter} from "./astra-tv.js";
 import {rideStream,wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,
-  astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
+  openHandoff,astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
 import {alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
 import {journeyDesk,recordJourney,markJourney,journeyCue,checkpoint,publicJourney,restoreCourse,recoveryCourse} from "./astra-journeys.js";
 import {earthPicker,earthTurnPanel} from "./astra-earth.js";
 import {worldWind,rainBand,applyEarthChoice,showHandSignal,roadViewGap} from "./alpine-course.js";
 import {setupSnapshot,setupRequest,cloudGarage,cloudRoad,fittingRoom,locker} from "./astra-garage.js";
-import {favoriteLimit,publicRoute} from "./astra-preferences.js";
 import {continentCourse,continentRoutes} from "./astra-continent.js";
-import {openHandoff} from "./astra-handoff.js";
-import {visibleStyle} from "./astra-identity.js";
+import {favoriteLimit,publicRoute,visibleStyle} from "./astra-identity.js";
 import {twinForms,twinSetup,spawnTwin,stepTwin,tyreSetup,twinGap} from "./astra-twin.js";
 import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls,rideAnalysis,analysisPanel,relayStart} from "./astra-racing.js";
 import {drawMap,cafes,cafeAt,riddenPath,cover,terrain,snowRise} from "./alpine-land.js";
