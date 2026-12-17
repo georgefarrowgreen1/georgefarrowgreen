@@ -194,7 +194,9 @@ export function trainerReports(item,now) {
   const lastPower=power?.at(-1)?.now??-Infinity;
   const watts=now-lastPower<staleAfter;
   const times=watts?power:item.motionTimes;
-  const fresh=now-lastRidingData(item)<staleAfter;
+  // Report the FTMS feed independently. A still-live meter, even one
+  // inside this turbo, does not mean it is safe to resume resistance.
+  const fresh=Number.isFinite(item.received)&&now-item.received<staleAfter;
   let count=0,gap=0,latest=watts?lastPower:times?.at(-1),first=latest;
   if(fresh&&times)for(let i=times.length-2;i>=0;i--){
     const at=watts?times[i].now:times[i];
@@ -211,7 +213,7 @@ export function trainerReports(item,now) {
 export function trainerDetails(item,now) {
   const t=item.control,r=t?.ranges||{},lines=[];
   const {fresh,rate,watts,irregular}=trainerReports(item,now);
-  if(lastRidingData(item)==null)lines.push("Pedal to check the reporting rate.");
+  if(item.received==null)lines.push("Pedal to check the reporting rate.");
   else if(!fresh)lines.push("Ride data stopped. Check the trainer connection.");
   else if(!rate)lines.push("Measuring the reporting rate…");
   else {
@@ -631,7 +633,7 @@ export class Sensors {
   // frame through. This is part of the trainer, never a second saved role.
   async checkTrainerPower(now){
     const item=this.devices.get("trainer");
-    if(!item?.server||item.probedPower||item.values.pwr&&now-item.values.pwr.now<staleAfter||this.pending.size||
+    if(!item?.server||item.probedPower||item.values.pwr||this.pending.size||
       now-item.connectedAt<500||item.control?.pending||item.control?.calibrating||
       this.devices.get("power")?.device===item.device)return;
     item.probedPower=true;
@@ -640,7 +642,7 @@ export class Sensors {
       const [serviceID,uuid]=services.power;
       const service=await item.server.getPrimaryService(serviceID);
       const ch=await service.getCharacteristic(uuid);
-      if(!stillHere()||item.values.pwr&&now-item.values.pwr.now<staleAfter||ch===item.ch||
+      if(!stillHere()||item.values.pwr||ch===item.ch||
         ch.properties?.notify===false&&!ch.properties.indicate||
         this.devices.get("power")?.device===item.device)return;
       const read=e=>{
@@ -983,7 +985,7 @@ export function readinessRows(sensors,setup,check,now){
   if(!trainer)rows.push(["Trainer","Optional",sensors.bluetooth?.requestDevice?"Pair a smart trainer for automatic resistance.":"Simulated rides work without a trainer."]);
   else if(!report.fresh)rows.push(["Trainer","No data","Pedal to wake it. Reconnect if data stays blank.",true]);
   else {
-    const slow=rate&&rate<1.5,age=now-lastRidingData(trainer),late=age>Math.max(1300,2000/(rate||1));
+    const slow=rate&&rate<1.5,age=now-trainer.received,late=age>Math.max(1300,2000/(rate||1));
     const missing=trainer.powerSamples?.length&&!report.watts;
     rows.push(["Trainer",late?(age/1000).toFixed(1)+" s ago":rate?rate.toFixed(1)+" Hz":"Receiving",
       late?"Delayed readings. Keep pedalling and check the signal.":missing?"Power data stopped. Check the trainer or pair a meter.":
@@ -993,7 +995,7 @@ export function readinessRows(sensors,setup,check,now){
   }
   let weakest,weakRole,stale;
   for(const [role,item] of sensors.devices){
-    if(now-lastRidingData(item)>=staleAfter)stale=role;
+    if(now-item.received>=staleAfter)stale=role;
     const db=item.info?.rssi;
     if(Number.isFinite(db)&&db<0&&db>=-127&&now-item.infoAt<12000&&db<(weakest??0)){
       weakest=db;weakRole=role;
@@ -1642,7 +1644,7 @@ async function startRecorder(opts) {
     for(const [kind,item] of sensors.devices){
       const line=main.querySelector('[data-sensor="'+kind+'"] small');
       if(!line)continue;
-      const now=performance.now(),last=lastRidingData(item),age=Math.floor((now-last)/1000);
+      const now=performance.now(),last=item.received,age=Math.floor((now-last)/1000);
       if(item.device.diagnostics&&(!item.checked||now-item.checked>=6000)){
         item.checked=now;
         item.device.diagnostics().then(info=>{item.info=info;item.infoAt=performance.now();}).catch(()=>{});

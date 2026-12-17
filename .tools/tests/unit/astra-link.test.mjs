@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {Sensors,sensorLink} from "../../../fitness/ride-recorder.js";
+import {Sensors,sensorLink,trainerReports} from "../../../fitness/ride-recorder.js";
 
 const bytes=(...values)=>new DataView(Uint8Array.from(values).buffer);
 
@@ -116,7 +116,8 @@ test("An FTMS trainer signals built-in power without a target-setting profile, p
   emit(bike,10,65,0,0,0);
   await sensors.checkTrainerPower(start+600);
   assert.equal(sensors.metrics(start+600).pwr,0);
-  assert.equal(probes(),0);
+  await sensors.checkTrainerPower(start+8000);
+  assert.equal(probes(),0,"A loss of known FTMS power must not start a duplicate meter subscription");
   assert.equal(sensors.devices.size,1);
   sensors.close();
 });
@@ -136,6 +137,7 @@ test("A turbo with only CPS watts fills one trainer stream and never covers up a
   assert.equal(sensors.metrics(start+1600).pwr,0,"No duplicate or double-counted watts");
   emit(meter,12000,0,0,210,0);
   assert.equal(item.received,start+1501,"Only trainer FTMS messages can keep control alive");
+  assert.equal(trainerReports(item,start+12010).fresh,false,"Devices must show a stale trainer even as the meter reports watts");
   assert.equal(sensorLink("trainer",item,start+12010),"live","The rider can still use the built-in meter");
   sensors.devices.set("power",{values:{pwr:{n:190,now:start+12000}}});
   assert.equal(sensors.metrics(start+12001).pwr,190,"A separate meter has priority");
