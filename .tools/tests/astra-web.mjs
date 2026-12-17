@@ -582,6 +582,6 @@ test("Astra invitations lead to a private rider overview with favourites and Qui
     await button(page, width === 390 ? "Lake Alba" : "Quick Ride").click();
     await checkSetup(page);
     assert.equal(await sound.getAttribute("aria-pressed"), "false");
-    assert.equal(await page.getByRole("combobox", { name: "Route", exact: true }).inputValue(), width === 390 ? "lake" : "orchard");
+    assert.equal(await page.locator(".as-route-name h3").innerText(), width === 390 ? "Lake Alba" : "Orchards & meadows");
   }
 });

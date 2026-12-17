@@ -194,13 +194,20 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 .al-key span::before { content:"";display:inline-block;width:9px;height:9px;border-radius:3px;background:#327953;margin-inline-end:4px; }
 .al-key span:nth-child(2)::before { background:#abc354; }
 .al-key span:nth-child(3)::before { background:#e6c885; }
-.al-key span:nth-child(4)::before { background:#969791; }
-.al-key span:nth-child(5)::before { background:#3289ad; }
+.al-key span[data-land="Rock"]::before { background:#a1acbc; }
+.al-key span[data-land="Water"]::before { background:#3289ad; }
 
 /* Ride setup. Keep the route in view while configuring the rider and trainer. */
 .al-options,.al-equipment,.al-picker { display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr); }
 .al-options>* {min-width:0;}
-.al-summary,.al-survey {display:none;}
+.al-summary {display:none;}
+.al-survey {display:block;background:linear-gradient(110deg,#112435,#123841);color:#f5ffff;padding:12px 16px;}
+.al-survey>div:first-child {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;line-height:19px;}
+.al-survey span {font-variant-numeric:tabular-nums;color:#9affde;flex:none;}
+.al-seek {position:relative;height:clamp(44px,5.5dvh,60px);margin-top:6px;}
+.al-seek canvas,.rr .al-seek input {position:absolute;inset:0;width:100%;height:100%;min-height:0;}
+.rr .al-seek input {margin:0;opacity:0;cursor:ew-resize;}
+.al-seek:focus-within {outline:2px solid #90fbe1;outline-offset:4px;}
 .al-first {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:10px;gap:6px;font-size:14px;background:#112837;color:white;}
 .al-turn>div:has(> .ac-road:nth-child(4)),.al-first:has(> .ac-road:nth-child(6)) {grid-template-columns:repeat(4,minmax(0,1fr))}
 .al-first:has(> .ac-road:nth-child(6))>b {grid-column:1/4}
@@ -226,13 +233,6 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
   .al-atlas .al-map-tools {left:auto;right:12px;transform:none;bottom:12px;background:#112436ee;}
   .rr .al-atlas .al-map-tools button {min-width:36px;min-height:36px;}
   .al-key {order:2;margin:12px 16px 0;justify-content:center;gap:18px;color:var(--rr-soft);font-weight:550;}
-  .al-survey {display:block;background:linear-gradient(110deg,#112435,#123841);color:#f5ffff;padding:12px 16px;}
-  .al-survey>div:first-child {display:flex;justify-content:space-between;font-size:13px;line-height:19px;}
-  .al-survey span {font-variant-numeric:tabular-nums;color:#9affde;}
-  .al-seek {position:relative;height:clamp(38px,5.5dvh,60px);margin-top:6px;}
-  .al-seek canvas,.rr .al-seek input {position:absolute;inset:0;width:100%;height:100%;min-height:0;}
-  .rr .al-seek input {margin:0;opacity:0;cursor:ew-resize;}
-  .al-seek:focus-within {outline:2px solid #90fbe1;outline-offset:4px;}
   .al-first {padding:12px 14px;gap:8px;}
   .rr .al-first button:hover {box-shadow:inset 0 0 0 2px #fff;}
   .al-options .al-fit {gap:8px;}
@@ -2093,7 +2093,7 @@ dialog.aj-scout {padding:0;margin:auto;position:fixed;inset:0;width:100vw;height
 .rr.as-studio:has([data-guide]) .rr-foot {justify-content:center}
 .rr.as-studio:has([data-guide]) .rr-foot button {flex:1 1 0;max-width:335px;min-width:0}
 
-/* Ride setup. The current route doubles as its native picker. */
+/* Ride setup. Keep the native route picker available as a fallback. */
 .rr.as-studio [data-phase=setup] .al-tour {align-items:center;min-height:clamp(108px,15dvh,156px);padding:14px 4px 6px;gap:8px}
 .rr.as-studio .al-course .al-picker.as-route-name {
   position:relative;display:flex;align-items:center;gap:9px;width:fit-content;max-width:100%;min-height:44px;padding:0;
@@ -2169,4 +2169,215 @@ dialog.aj-scout {padding:0;margin:auto;position:fixed;inset:0;width:100vw;height
   .rr.as-studio .rr-body .as-basics>.as-status {gap:8px;font-size:15px}
   .rr.as-studio [data-phase=setup] .as-place h3 {font-size:26px}
   .rr.as-studio .as-links>button {font-size:13px;padding-inline:3px;gap:5px}
+}
+
+/* Route selection. Keep the title and its visible action one touch target. */
+.rr.as-studio .al-picker.as-route-name:has(.as-route-change) {width:100%;justify-content:space-between}
+.rr.as-studio .as-route-name:has(.as-route-change) .rr-field {pointer-events:none}
+.rr.as-studio .as-route-name:has(.as-route-change:focus) {outline:0}
+.rr.as-studio .al-tour .as-route-name button.as-route-change {
+  display:flex;flex:none;align-items:center;justify-content:center;gap:5px;width:auto;min-height:44px;
+  padding:8px 13px;margin:0;background:linear-gradient(150deg,#ffffff20,transparent),#09293ecf;
+  border:1px solid #cfffee80;border-radius:40px;box-shadow:var(--as-depth);color:#a2ffe6;transform:none
+}
+.rr.as-studio .al-tour .as-route-name button.as-route-change::before {content:"";position:absolute;inset:0}
+.rr.as-studio .al-tour .as-route-change span {color:inherit;font-size:14px;font-weight:660}
+.rr.as-studio .al-tour .as-route-change svg {width:16px;height:16px;transform:rotate(90deg)}
+.rr.as-studio .al-tour .as-route-change:focus-visible {outline:3px solid #a2ffe6;outline-offset:2px}
+@media(max-width:510px) {
+  /* Stack the map and bookmark under the route action, without squeezing
+     the route name into the space between three buttons. */
+  .rr.as-studio .al-tour:has(.as-route-change) .as-place {
+    position:relative;display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 126px;
+    grid-template-rows:auto auto auto;gap:3px 9px;min-height:95px
+  }
+  .rr.as-studio .al-course .al-picker.as-route-name:has(.as-route-change) {display:contents}
+  .rr.as-studio .as-place:has(.as-route-change)>small {align-self:end}
+  .rr.as-studio .as-place:has(.as-route-change)>span {align-self:start;text-wrap:balance;font-size:13px}
+  .rr.as-studio .al-tour .as-route-name button.as-route-change {grid-area:1/2/4/3;padding:5px;margin-bottom:51px;gap:3px}
+  .rr.as-studio .al-tour .as-route-change span {font-size:13px}
+  .rr.as-studio .al-tour .as-route-change svg {width:14px}
+  .rr.as-studio .al-tour:has(.as-route-change) :is(button.al-preview,button.as-favorite) {
+    position:absolute;right:19px;top:calc(50% + 4px)
+  }
+  .rr.as-studio .al-tour:has(.as-route-change) button.al-preview {right:71px}
+}
+
+/* Route chooser. Only the list scrolls, keeping filters and close in reach. */
+dialog.as-route-browser {
+  --ink:light-dark(#0d2336,#f9fdff);--muted:light-dark(#405c71,#c2d9e7);
+  --mint:light-dark(#006357,#90f6da);--line:light-dark(#163f601f,#dcf6ff2b);
+  --fill:light-dark(#ffffffa8,#d3eeff0e);--edge:light-dark(#ffffffed,#dcf6ff3d);
+  --side:clamp(14px,4vw,26px);
+  position:fixed;inset:0;margin:auto;padding:18px 0 var(--side);width:min(924px,calc(100vw - 48px));
+  height:min(840px,90dvh);max-width:100vw;max-height:100dvh;overflow:hidden;
+  border:1px solid var(--edge);border-radius:32px;
+  background:radial-gradient(ellipse at top right,#68dab51c,transparent 52%),linear-gradient(150deg,#ffffff0d,transparent 60%),light-dark(#edf6ff,#0c2034);
+  box-shadow:inset 0 1px #ffffff45,0 20px 75px #00112259;color:var(--ink);text-align:left;
+  font:500 15px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased
+}
+dialog.as-route-browser[open] {display:grid;grid-template-rows:auto auto auto auto minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+dialog.as-route-browser::backdrop {background:#0214288f;-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px)}
+dialog.as-route-browser,.as-route-browser * {box-sizing:border-box}
+.as-route-browser button {
+  color:inherit;cursor:pointer;font:inherit;min-width:44px;min-height:44px;
+  text-align:center;border:0;border-radius:28px;background:none;padding:0
+}
+.as-route-top,.as-route-search,.as-route-filters,.as-route-count {margin:0 var(--side)}
+.as-route-top {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.as-route-top h2 {font-size:clamp(23px,4vw,29px);line-height:1.12;font-weight:720;letter-spacing:-.04em;margin:0}
+.as-route-top button.as-route-close {
+  display:grid;place-items:center;flex:none;border:1px solid var(--line);background:var(--fill)
+}
+.as-route-search {
+  display:flex;align-items:center;gap:9px;border-radius:25px;padding:0 14px;margin-block:15px 11px;
+  color:var(--muted);background:light-dark(#ffffffcc,#0515288c);border:1px solid var(--line)
+}
+.as-route-search input[type=search] {
+  width:100%;height:46px;min-width:0;padding:0;background:none;color:var(--ink);
+  font:inherit;font-size:16px;outline:0;box-shadow:none;border:0
+}
+.as-route-search input::placeholder {color:var(--muted);opacity:1}
+.as-route-filters {display:flex;gap:3px;align-items:center;flex-wrap:wrap;padding:3px;background:light-dark(#0b325610,#06162b66);border-radius:28px}
+.as-route-filters button {
+  flex:1 0 auto;padding:6px 8px;font-size:14px;letter-spacing:-.016em;
+  color:var(--muted);font-weight:630;border:1px solid transparent
+}
+.as-route-filters button[aria-pressed=true] {
+  background:linear-gradient(165deg,#ffffff28,transparent),light-dark(#fff,#284d59);
+  border-color:var(--edge);box-shadow:inset 0 1px #fff3,0 2px 6px #011f3714;color:var(--mint)
+}
+.as-route-count {color:var(--muted);font-size:13px;font-weight:590;padding:16px 4px 9px}
+.as-route-results {
+  display:grid;align-content:start;grid-auto-rows:max-content;grid-template-columns:minmax(0,1fr);
+  overflow:auto;overscroll-behavior:contain;scroll-padding-block:12px;scrollbar-width:thin;
+  margin:0 var(--side);align-self:start;max-height:100%;border-radius:22px;scrollbar-color:var(--line) transparent
+}
+.as-route-results button.as-route-choice {
+  position:relative;display:flex;align-items:center;gap:12px;min-width:0;min-height:78px;
+  background:var(--fill);border-radius:0;text-align:left;padding:14px 18px
+}
+.as-route-choice:not(:last-child)::after {
+  content:"";position:absolute;inset:auto 16px 0;height:1px;background:var(--line)
+}
+.as-route-results .as-route-choice[aria-current=true] {
+  background:linear-gradient(110deg,light-dark(#d3fcf0,#234954),var(--fill))
+}
+.as-route-copy {flex:1;min-width:0;display:grid;gap:3px;overflow-wrap:anywhere}
+.as-route-copy strong {font-weight:675;font-size:18px;letter-spacing:-.025em;line-height:1.18}
+.as-route-stats {color:var(--muted);font-size:14px;font-weight:515;font-variant-numeric:tabular-nums}
+.as-route-region {
+  display:flex;align-items:center;gap:5px;color:light-dark(#4f687a,#a9bfcd);
+  font-size:12px;font-weight:510
+}
+.as-route-region svg {flex:none;fill:var(--mint);color:var(--mint)}
+.as-route-profile,.as-route-grade {flex:none;width:clamp(60px,25%,116px);color:light-dark(#1763a6,#90c9ff)}
+.as-route-choice[data-terrain=flat] .as-route-profile,.as-route-free {color:var(--mint)}
+.as-route-grade {display:grid;justify-items:center;gap:2px;font-size:13px;font-weight:610}
+.as-route-profile {height:34px;overflow:visible}
+.as-route-fill {fill:currentColor;opacity:.15}
+.as-route-line {fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.as-route-mark {display:grid;flex:none;place-items:center;color:var(--muted);width:24px;height:24px;border-radius:50%}
+.as-route-choice[aria-current=true] .as-route-mark {background:var(--mint);color:light-dark(white,#062c2a)}
+.as-route-empty {grid-column:1/-1;display:grid;justify-items:center;text-align:center;gap:14px;padding:clamp(15px,8dvh,78px) 10px}
+.as-route-empty p {margin:0;color:var(--muted);text-wrap:balance}
+.as-route-empty button,.as-route-results button.as-route-more {
+  grid-column:1/-1;justify-self:center;padding:10px 20px;color:var(--mint);font-weight:640;
+  border:1px solid var(--line);background:var(--fill)
+}
+.as-route-browser button:focus-visible,.as-route-search:focus-within {outline:3px solid var(--mint);outline-offset:1px}
+.as-route-filters button:focus-visible,.as-route-results button:focus-visible {outline-offset:-3px}
+@media(min-width:824px) {
+  .as-route-results {grid-template-columns:repeat(auto-fit,minmax(min(100%,355px),1fr))}
+  .as-route-results .as-route-choice:nth-child(even) {border-left:1px solid var(--line)}
+}
+@media(hover:hover) {
+  .as-route-browser button:hover {box-shadow:inset 0 0 0 1.5px var(--mint)}
+}
+@media(max-width:610px) {
+  dialog.as-route-browser {
+    width:100%;height:min(90dvh,900px);margin:auto auto 0;padding-top:12px;border-radius:28px 28px 0 0;border-bottom:0;
+    max-height:calc(100dvh - max(8px,env(safe-area-inset-top)));padding-bottom:max(10px,env(safe-area-inset-bottom))
+  }
+  .as-route-search {margin-block:10px 8px}
+  .as-route-filters {gap:0}
+  .as-route-filters button {font-size:13px;padding-inline:5px}
+  .as-route-results button.as-route-choice {gap:9px;padding:13px 14px;min-height:74px}
+  .as-route-copy strong {font-size:17px}
+  .as-route-profile {height:30px}
+}
+@media(max-width:372px) {
+  .as-route-filters button {font-size:12px;padding-inline:1px}
+  .as-route-results button.as-route-choice {gap:6px;padding:12px;min-height:70px}
+  .as-route-stats {font-size:13px}
+}
+@media(max-height:490px) {
+  dialog.as-route-browser {
+    --side:max(14px,env(safe-area-inset-left),env(safe-area-inset-right));
+    width:100%;height:100dvh;max-height:100dvh;border-radius:0;
+    padding:max(6px,env(safe-area-inset-top)) 0 max(8px,env(safe-area-inset-bottom))
+  }
+  .as-route-count {padding-block:6px}
+  .as-route-search {margin-block:6px}
+}
+@media(max-height:490px) and (min-width:500px) {
+  dialog.as-route-browser[open] {grid-template-columns:1fr auto;grid-template-rows:auto auto auto minmax(0,1fr)}
+  .as-route-top {grid-column:1/-1;margin-block:0 6px}
+  .as-route-top h2 {font-size:21px}
+  .as-route-search {position:absolute;left:calc(190px + var(--side));right:calc(52px + var(--side));top:max(6px,env(safe-area-inset-top));margin:0}
+  .as-route-search input[type=search] {height:42px}
+  .as-route-filters {grid-column:1/-1}
+  .as-route-results {grid-column:1/-1}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+  dialog.as-route-browser {--muted:var(--ink);--line:light-dark(#51677a,#9bbaca)}
+  dialog.as-route-browser::backdrop {backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+
+/* A fitted route has its own strip for scale and navigation. Controls
+   never mask the southern edge of a course or a start/finish marker. */
+.rr.as-studio .al-route-atlas.al-atlas {
+  height:clamp(255px,43dvh,380px);background:#0d293e;
+}
+.rr.as-studio .al-route-atlas .al-overview {height:calc(100% - 51px)}
+.rr.as-studio .al-route-atlas .al-map-tools {
+  inset:auto 0 0;transform:none;justify-content:flex-end;gap:4px;height:51px;padding:0 8px;
+  border:0;border-radius:0;background:linear-gradient(110deg,#183d4c,#0c223a)
+}
+.rr.as-studio .al-route-atlas .al-map-tools button {background:#ffffff10;padding:5px 12px;font-weight:600}
+.rr.as-studio .al-route-atlas .al-map-tools button:hover {background:#ffffff25}
+.rr.as-studio .al-route-atlas .al-map-tools button:first-of-type {font-size:22px}
+.rr.as-studio .al-route-atlas .al-distance-scale {
+  overflow:visible;text-align:center;white-space:nowrap;color:#e1f8ff;font:600 11px/19px system-ui;
+  margin:0 auto 3px 10px;position:relative
+}
+.al-distance-scale::after {content:"";display:block;height:4px;border:solid currentColor;border-width:0 1.5px 1.5px}
+@media(min-width:880px),(min-width:740px) and (max-height:550px) {
+  .rr.as-studio .al-route-atlas.al-atlas {height:clamp(241px,100dvh - 483px,500px)}
+}
+
+@media(max-width:510px) and (max-height:680px) {
+  .rr.as-studio [data-phase=setup] .as-place h3 {font-size:22px}
+  .rr.as-studio .al-route-atlas.al-atlas {height:clamp(197px,100dvh - 358px,260px);scroll-margin-bottom:6px}
+}
+
+@media(max-width:879px) and (min-height:551px),(max-width:739px) {
+  .rr.as-studio .al-survey {padding:9px 14px}
+  .rr.as-studio .al-survey>div:first-child {font-size:12px;line-height:18px}
+  .rr.as-studio .al-seek {height:44px;margin-top:3px}
+}
+@media(min-width:740px) and (max-height:550px) {
+  /* A portrait toolbar would take a third of the visible route here. */
+  .rr.as-studio [data-phase=setup] .al-tour {min-height:66px;padding:1px 3px}
+  .rr.as-studio [data-phase=setup] .as-place h3 {font-size:22px;padding:0}
+  .rr.as-studio [data-phase=setup] .as-place>span {font-size:12px}
+  .rr.as-studio [data-phase=setup] .al-course .al-picker.as-route-name {min-height:32px}
+  .rr.as-studio .al-course>.al-explore {margin-top:6px}
+  .rr.as-studio .al-route-atlas.al-atlas {height:clamp(156px,100dvh - 207px,290px)}
+  .rr.as-studio .al-route-atlas .al-overview {height:100%;width:calc(100% - 74px)}
+  .rr.as-studio .al-route-atlas .al-map-tools {left:auto;right:0;top:0;height:100%;width:74px;flex-direction:column;justify-content:center;padding:0 4px}
+  .rr.as-studio .al-route-atlas .al-map-tools button {width:100%;padding:4px;font-size:12px}
+  .rr.as-studio .al-route-atlas .al-map-tools button:is(:first-of-type,:last-of-type) {font-size:20px}
+  .rr.as-studio .al-route-atlas .al-distance-scale {display:none}
 }

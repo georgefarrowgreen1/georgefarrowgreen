@@ -160,6 +160,21 @@ for(const [i,r] of continentRegions.entries()){
 }
 
 const roads=new Map(graph.flat().map(g=>[g.id,g]));
+// The picker only needs relative distance and altitude at each pass and
+// valley. Avoid allocating the full 5 m centreline until a rider chooses.
+export function continentProfile(route){
+  const points=[];
+  for(const section of route.sections){
+    const {profile}=roads.get(section.id);
+    const forward=section.dir===1;
+    for(let j=points.length?1:0;j<profile.length;j++){
+      const {s,y}=profile[forward?j:profile.length-1-j];
+      points.push([(forward?section.start+s:section.end-s)/route.length,y]);
+    }
+  }
+  return points;
+}
+
 // Short ramps at both ends ease into and out of the grade. Small changes of
 // pitch within each climb leave its altitude, prominence and length intact.
 function ease(t){

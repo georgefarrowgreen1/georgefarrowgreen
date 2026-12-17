@@ -195,7 +195,7 @@ try{
   if(process.env.ASTRA_LAUNCH){
     const destinations={
       crossing:'button[data-expedition="grand"][aria-expanded=true]',
-      ride:".al-options[data-area=Ride] .as-route-name select",
+      ride:".al-options[data-area=Ride] .as-route-change",
       explore:".ae-region select",
       race:'[data-astra-deck="Grand Tour"][aria-expanded=true]',
       clubhouse:'[data-astra-deck="Events"][aria-expanded=true]',
@@ -214,6 +214,17 @@ try{
       if(destination==="garage"&&gpu)await target.getByRole("slider",{name:"Rotate rider"}).waitFor();
       const box=await target.boundingBox();
       assert(box.y>=0&&box.y+Math.min(42,box.height)<=p.viewportSize().height,destination+" must be in view");
+      if(destination==="ride"){
+        await button("Change route").press("Enter");
+        const picker=p.getByRole("dialog",{name:"Choose a route"});
+        await picker.getByRole("searchbox",{name:"Search routes"}).fill("lumiere");
+        const summit=picker.locator('button[data-route="summit1"]');
+        await summit.waitFor();
+        await shot("route-picker");
+        await picker.getByRole("searchbox",{name:"Search routes"}).press("Enter");
+        await picker.waitFor({state:"hidden"});
+        assert.equal(await p.locator(".as-route-name h3").innerText(),"Col de Lumière");
+      }
       if(destination==="garage"){
         assert.deepEqual(await p.evaluate(()=>window.observed.setupRequests),[]);
         await p.locator(".ag-cloud summary").click();

@@ -92,7 +92,10 @@ test("Guided rider setup, private preferences, cloud road and Quick Ride remain 
   await tap(page,"Save setup");
   assert.equal((await page.evaluate(()=>window.prefs())).onboarded,true);
   assert.deepEqual(await page.evaluate(()=>window.numbers),{weight:71});
-  await page.getByRole("combobox",{name:"Route",exact:true}).selectOption("lake");
+  await tap(page,"Change route");
+  const routes=page.getByRole("dialog",{name:"Choose a route"});
+  await routes.getByRole("searchbox",{name:"Search routes"}).fill("Lake Alba");
+  await routes.getByRole("button",{name:/Lake Alba/}).click();
   await tap(page,"Add to favourites");
   await tap(page,"Display");
   await page.getByRole("combobox",{name:"Graphics",exact:true}).selectOption("balanced");
@@ -126,7 +129,9 @@ test("Guided rider setup, private preferences, cloud road and Quick Ride remain 
   await tap(page,"Delete road");
   await page.getByText("Private backup deleted.").waitFor();
   assert.deepEqual(await page.evaluate(()=>window.privateRoad),{revision:2,road:null});
-  await page.getByRole("combobox",{name:"Route",exact:true}).selectOption("lake");
+  await tap(page,"Change route");
+  await tap(routes,"Favourites");
+  await routes.getByRole("button",{name:/Lake Alba/}).click();
   await tap(page,"Start ride");
   await page.getByRole("button",{name:"Pause"}).waitFor();
   const last=(await page.evaluate(()=>window.prefs())).last;
@@ -134,7 +139,7 @@ test("Guided rider setup, private preferences, cloud road and Quick Ride remain 
   assert.equal(last.auto,false,"No automatic launch with simulated power");
   await page.evaluate(async()=>{await window.closeFixture();await window.openRide({quickRide:true});});
   await page.getByRole("button",{name:"Start ride"}).waitFor();
-  assert.equal(await page.getByRole("combobox",{name:"Route",exact:true}).inputValue(),"lake");
+  assert.equal(await page.locator(".as-route-name h3").innerText(),"Lake Alba");
   await page.evaluate(async()=>{await window.closeFixture();await window.approveMeter();await window.openRide({quickRide:true});});
   await page.getByRole("button",{name:"Pause"}).waitFor();
   assert.equal(await page.evaluate(()=>window.pickers),0);

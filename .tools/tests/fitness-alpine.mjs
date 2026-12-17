@@ -1,5 +1,5 @@
 // Two isolated browser contexts, two signed-in riders, one real SQLite presence store.
-import {chromium} from "playwright";
+import {chromium,webkit} from "playwright";
 import {existsSync} from "node:fs";
 import assert from "node:assert/strict";
 import {routeFitness,meAnswer} from "./mocks/fitnessmock.mjs";
@@ -15,7 +15,7 @@ for(const [a,b] of [[alex,maya],[maya,alex]]){
   await run(a,"follow",{id:(await run(b)).me.id});
   await run(b,"approve",{id:(await run(a)).me.id});
 }
-const browser=await chromium.launch({executablePath:process.env.CHROMIUM,args:gpu?["--enable-unsafe-swiftshader","--use-angle=swiftshader"]:["--disable-webgl"]});
+const browser=process.env.WEBKIT?await webkit.launch():await chromium.launch({executablePath:process.env.CHROMIUM,args:gpu?["--enable-unsafe-swiftshader","--use-angle=swiftshader"]:["--disable-webgl"]});
 const errors=[];
 async function open(id,hub,width,theme,astra=false,acts=[],sensor){
   const base = hub ? KIT : "https://fitness.localhost";
@@ -94,7 +94,14 @@ async function open(id,hub,width,theme,astra=false,acts=[],sensor){
   } else await p.goto(base+"/");
   const dialog=p.locator("dialog.rr[open]");
   const click=name=>dialog.getByRole("button",{name,exact:true}).click();
-  const choose=(name,value)=>dialog.getByRole("combobox",{name,exact:true}).selectOption(value);
+  const choose=async(name,value)=>{
+    if(name!=="Route")return dialog.getByRole("combobox",{name,exact:true}).selectOption(value);
+    await click("Change route");
+    const picker=p.getByRole("dialog",{name:"Choose a route"});
+    const {titleOf}=await import("../../fitness/astra-deck.js");
+    await picker.getByRole("searchbox",{name:"Search routes"}).fill(titleOf(value));
+    await picker.locator('button[data-route="'+value+'"]').click();
+  };
   await p.locator(hub?".fx-main-nav button":".tabbar button.tab:not(.side-only)").nth(2).click();
   if(astra)await p.getByRole("button",{name:"Open Astra",exact:true}).click();
   else {
@@ -550,6 +557,242 @@ async function reconnectRide(kind,width){
   await p.context().close();
   console.log("PASS "+kind+" automatic reconnect, first retry after "+delay+" ms, fresh telemetry, one picker, teardown");
 }
+// ASTRA_ROUTES=1. Browse through the same entry point on touch and keyboard.
+// Dismissing a picker must not lose the workout or the chosen starting point.
+async function browseRoutes(){
+  for(const [width,height] of [[390,844],[320,568],[1440,900]]){
+    const hub=width>=1200;
+    const {p,dialog,click,choose,shot}=await open(alex,hub,width,width===320?"light":"dark",true);
+    await p.setViewportSize({width,height});
+    const field=name=>dialog.getByRole("combobox",{name,exact:true});
+    const change=dialog.getByRole("button",{name:"Change route",exact:true});
+    const route=dialog.locator(".as-route-name h3");
+    const picker=p.getByRole("dialog",{name:"Choose a route",exact:true});
+    const search=picker.getByRole("searchbox",{name:"Search routes"});
+    const choice=key=>picker.locator('button[data-route="'+key+'"]');
+    const control=name=>picker.getByRole("button",{name,exact:true});
+    // Measuring the button alone misses lines of text that spill out of a
+    // compressed row and cover the next route. Check the rendered text boxes.
+    const checkText=async buttons=>{
+      const overflow=await buttons.evaluateAll(nodes=>nodes.filter(button=>{
+        const box=button.getBoundingClientRect();
+        const walker=document.createTreeWalker(button,NodeFilter.SHOW_TEXT);
+        const range=document.createRange();
+        while(walker.nextNode()){
+          range.selectNodeContents(walker.currentNode);
+          for(const r of range.getClientRects())
+            if(r.width&&r.height&&(r.top<box.top-1||r.bottom>box.bottom+1||r.left<box.left-1||r.right>box.right+1))return true;
+        }
+        return false;
+      }).map(button=>button.dataset.route||button.innerText));
+      assert.deepEqual(overflow,[],"Text fits inside each route button at "+width);
+    };
+    const rows=picker.locator("button[data-route]");
+    const show=async title=>{
+      await picker.waitFor();
+      await shot("routes-"+width+"-"+title);
+      await checkText(rows);
+      assert(await picker.evaluate(root=>{
+        const box=root.getBoundingClientRect();
+        const fits=el=>el.scrollWidth<=el.clientWidth+1;
+        return box.left>=-1&&box.right<=innerWidth+1&&box.top>=-1&&box.bottom<=innerHeight+1&&
+          fits(root)&&fits(root.querySelector(".as-route-results"))&&
+          [...root.querySelectorAll("button[data-route]")].every(b=>fits(b)&&b.getBoundingClientRect().height>=44);
+      }),"Route list and touch targets fit at "+width);
+    };
+    const atlas=dialog.locator(".al-explore .al-atlas canvas");
+    const hideMap=dialog.getByRole("button",{name:"Hide map",exact:true});
+    const openMap=dialog.getByRole("button",{name:"Explore route map",exact:true});
+    const checkMap=async(title,compact=!hub)=>{
+      const size=p.viewportSize().width;
+      await picker.waitFor({state:"hidden"});
+      assert(await atlas.isVisible(),"Choosing a route opens its map at "+size);
+      // Let ResizeObserver paint the new course. Compare coarse outlines,
+      // ignoring antialiasing and scenery, to catch blank or stale maps.
+      assert((await atlas.getAttribute("aria-label"))?.includes(await route.innerText()),"Name the selected course on the map");
+      const {cells,span,start,pinY,point}=await atlas.evaluate(async canvas=>{
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const {width:w,height:h}=canvas;
+        const pixels=canvas.getContext("2d").getImageData(0,0,w,h).data;
+        const coverage=new Set();
+        let left=w,top=h,right=0,bottom=0,start=0,totalY=0,nearest=Infinity,point;
+        for(let y=0;y<h;y+=2)for(let x=0;x<w;x+=2){
+          const i=4*(y*w+x);
+          if(Math.abs(pixels[i]-84)<10&&pixels[i+1]>245&&Math.abs(pixels[i+2]-208)<10){start++;totalY+=y;}
+          if(pixels[i]>235&&Math.abs(pixels[i+1]-144)<20&&Math.abs(pixels[i+2]-46)<20){
+            coverage.add(Math.floor(y*16/h)*16+Math.floor(x*16/w));
+            const distance=(x-w/2)**2+(y-h/2)**2;
+            if(distance<nearest){
+              nearest=distance;
+              point={x:(x+.5)*canvas.clientWidth/w,y:(y+.5)*canvas.clientHeight/h};
+            }
+            left=Math.min(left,x);right=Math.max(right,x);
+            top=Math.min(top,y);bottom=Math.max(bottom,y);
+          }
+        }
+        return {cells:[...coverage].sort((a,b)=>a-b),span:Math.max(right-left,bottom-top)/Math.min(w,h),start,pinY:totalY/(h*start),point};
+      });
+      if(title)await shot("routes-"+width+"-map-"+title);
+      assert(cells.length>=4&&span>.45,"The route is traced and fitted to the map at "+size);
+      assert(start>10,"The green start pin is visible at "+size);
+      assert(await dialog.locator(".al-atlas .al-map-tools button").evaluateAll(buttons=>buttons.length===3&&buttons.every(button=>{
+        const r=button.getBoundingClientRect();
+        return r.width>=44&&r.height>=44&&button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      })),"All map controls remain accessible above Start ride at "+size);
+      assert(await atlas.evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        return r.left>=-1&&r.right<=innerWidth+1&&el.closest(".al-atlas").contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      }),"The selected map is in view without scrolling at "+size);
+      if(compact)assert.equal(await hideMap.getAttribute("aria-expanded"),"true");
+      return {cells,pinY,point};
+    };
+    await change.waitFor();
+    await shot("routes-"+width+"-setup");
+    assert.equal(await field("Route").count(),0,"Only one route control is exposed to assistive technology");
+    await checkText(change);
+    assert(await change.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return r.height>=44&&r.left>=0&&r.right<=innerWidth&&el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    }),"Change route is reachable at "+width);
+    await change.click();
+    await show("all");
+    assert.equal(await choice("free").getAttribute("aria-current"),"true");
+    const initial=await rows.count();
+    assert(initial>1);
+    // Touch scrolling loads the next page before the fallback button can
+    // be tapped. Keyboard users can request it directly.
+    if(hub)await control("Show more routes").press("Enter");
+    else await rows.nth(initial-1).scrollIntoViewIfNeeded();
+    await rows.nth(initial).waitFor();
+    assert(await rows.count()>initial,"The remainder of the catalogue is reachable");
+    await control("Flat").click();
+    assert.equal(await control("Flat").getAttribute("aria-pressed"),"true");
+    await search.fill("lake alba");
+    await choice("lake").waitFor();
+    assert(await choice("lake").locator("svg.as-route-profile").isVisible());
+    await control("Climbs").click();
+    assert(!await choice("lake").count(),"Filters and search both apply");
+    await search.fill("lumiere");
+    await choice("summit1").waitFor();
+    assert.match(await choice("summit1").innerText(),/Col de Lumière/);
+    assert.match(await choice("summit1").innerText(),/21\.6\s*km/);
+    assert.match(await choice("summit1").locator(".as-route-grade").innerText(),/7\.4%/);
+    await show("search");
+    await search.fill("route-that-does-not-exist");
+    await control("Reset filters").waitFor();
+    await show("empty");
+    await control("Reset filters").click();
+    assert.equal(await search.inputValue(),"");
+    assert.equal(await rows.count(),initial);
+    await control("Close route picker").click();
+    await picker.waitFor({state:"hidden"});
+    assert(await change.evaluate(el=>document.activeElement===el));
+    assert.equal(await dialog.locator(".as-route-name h3").innerText(),"Free ride");
+
+    const options=dialog.locator(".as-route-options");
+    await options.click();
+    await choose("Direction","-1");
+    await choose("Road riders","quiet");
+    await choose("Meet at","29");
+    await choose("Ride with","pace");
+    await choose("Workout",":intervals");
+    await change.press("Enter");
+    await search.fill("opal bay");
+    await choice("pass0").waitFor();
+    await choice("pass0").press("Escape");
+    await picker.waitFor({state:"hidden"});
+    assert(await change.evaluate(el=>document.activeElement===el));
+    assert.equal(await field("Meet at").inputValue(),"29");
+    await change.click();
+    await search.fill("opal bay");
+    if(hub)await choice("pass0").press("Enter");
+    else await choice("pass0").tap();
+    await picker.waitFor({state:"hidden"});
+    assert.equal(await route.innerText(),"Opal Bay");
+    const bay=await checkMap("circuit");
+    if(width===390){
+      await click("Locate");
+      await click("Fit route");
+      assert.deepEqual(await checkMap(),bay,"Fit route restores the complete course");
+    }
+    if(!hub){
+      await hideMap.click();
+      assert(await atlas.isHidden());
+      assert.equal(await openMap.getAttribute("aria-expanded"),"false");
+      await openMap.click();
+      await checkMap();
+      await hideMap.click();
+    }
+    // Selecting the current course again should restore its map too.
+    await change.press("Enter");
+    await choice("pass0").press("Enter");
+    await checkMap();
+    assert.equal(await field("Direction").inputValue(),"-1");
+    assert.equal(await field("Workout").inputValue(),":intervals");
+    assert.equal(await field("Ride with").inputValue(),"pace");
+    await choose("Ride with","solo");
+    assert.equal(await field("Road riders").inputValue(),"quiet");
+    await choose("Workout","");
+    await options.click();
+    await click("Add to favourites");
+    await shot("routes-"+width+"-selected");
+    await checkText(change);
+
+    // A saved circuit should recall the exact direction, even after a
+    // different ride was selected and its direction changed.
+    await change.click();
+    await search.fill("alta serra");
+    await choice("serra").click();
+    assert.notDeepEqual((await checkMap("pass")).cells,bay.cells,"Switching routes redraws the outline");
+    await options.click();
+    await choose("Direction","1");
+    await change.click();
+    await control("Favourites").click();
+    await choice("pass0").waitFor();
+    assert.equal(await rows.count(),1);
+    await choice("pass0").click();
+    assert.equal(await field("Direction").inputValue(),"-1");
+    assert.equal(await route.innerText(),"Opal Bay");
+
+    await change.click();
+    await search.fill("Costa Aurelia");
+    await choice("aurelia-coast").click();
+    await picker.waitFor({state:"hidden"});
+    await dialog.locator(".as-route-name h3").filter({hasText:"Costa Aurelia"}).waitFor();
+    const coast=await checkMap("continent");
+    await change.click();
+    assert.equal(await choice("aurelia-coast").getAttribute("aria-current"),"true");
+    await search.fill("lumiere");
+    await choice("summit1").click();
+    assert.equal(await route.innerText(),"Col de Lumière");
+    const ascent=await checkMap("summit");
+    assert.notDeepEqual(ascent.cells,coast.cells,"A summit replaces the continental outline");
+    if(width===390){
+      // Tap the painted road nearest the centre of the switchbacks.
+      const elevation=dialog.getByRole("slider",{name:"Explore elevation along the route",exact:true});
+      const before=await elevation.getAttribute("aria-valuetext");
+      await atlas.tap({position:ascent.point});
+      const fraction=await elevation.evaluate(el=>el.valueAsNumber/Number(el.max));
+      assert(fraction>.4&&fraction<.6,"Tapping the middle of the climb moves its elevation reading");
+      assert.notEqual(await elevation.getAttribute("aria-valuetext"),before);
+      await shot("routes-"+width+"-map-probe");
+      await choose("Direction","-1");
+      const descent=await checkMap("reverse");
+      assert(ascent.pinY>.6&&descent.pinY<.4,"Reversing Col de Lumière starts at the summit");
+      await choose("Route","pass0");
+      await p.setViewportSize({width:844,height:390});
+      await checkMap("landscape",false);
+      await p.setViewportSize({width,height});
+      await checkMap();
+    }
+    await click("Start ride");
+    await click("Pause");
+    assert(!await change.count(),"A paused ride keeps its original course");
+    await p.context().close();
+    console.log("PASS route discovery, one-step selection, map outlines, preferences and launch at "+width);
+  }
+  assert.deepEqual(errors,[]);
+}
 // Keep the default ride one tap away. Secondary choices must survive the
 // full studio redraw triggered by changing direction or choosing a workout.
 async function setupFlow(){
@@ -566,15 +809,14 @@ async function setupFlow(){
       assert.equal(await control.getAttribute("aria-expanded"),"false");
       assert(await control.evaluate(b=>document.getElementById(b.getAttribute("aria-controls"))?.hidden));
     }
-    assert.equal(await field("Route").inputValue(),"free");
+    assert.equal(await dialog.locator(".as-route-name h3").innerText(),"Free ride");
     assert.equal(await field("Ride with").inputValue(),"solo");
     assert.equal(await field("Workout").inputValue(),"");
     for(const name of ["Direction","Meet at","Road riders","Earth region"])assert(await field(name).isHidden());
     assert(await button("Events").isHidden());
     assert(await button("Route handoff").isHidden());
-    // The route heading doubles as the native picker. Its centre and the
-    // pinned Start button must hit their controls without first scrolling.
-    const primary=[field("Route"),button("Start ride")];
+    // The route trigger and pinned Start button must respond immediately.
+    const primary=[button("Change route"),button("Start ride")];
     if(width>=390)primary.push(field("Ride with"),field("Workout"),button("Manage devices"));
     for(const control of primary)assert(await control.evaluate(el=>{
       const box=el.getBoundingClientRect();
@@ -1014,6 +1256,8 @@ try{
     await reconnectRide("trainer",1440);
     await reconnectRide("power",390);
     assert.deepEqual(errors,[]);
+  }else if(process.env.ASTRA_ROUTES){
+    await browseRoutes();
   }else if(process.env.ASTRA_SETUP){
     await setupFlow();
   }else if(process.env.ASTRA_STUDIO){
@@ -1351,6 +1595,13 @@ try{
         const gpx=(a,b)=>({name:"Seabreeze.gpx",mimeType:"application/gpx+xml",buffer:Buffer.from('<gpx version="1.1"><trk><name>Seabreeze</name><trkseg><trkpt lat="52.943456" lon="'+a+'"><ele>14</ele></trkpt><trkpt lat="52.943456" lon="'+b+'"><ele>28</ele></trkpt></trkseg></trk></gpx>')});
         await dialog.getByLabel("GPX course").setInputFiles(gpx(1.01,1.02));
         await dialog.getByText("Seabreeze",{exact:true}).first().waitFor();
+        await dialog.getByRole("button",{name:"Change route"}).click();
+        const picker=p.getByRole("dialog",{name:"Choose a route"});
+        await picker.locator('button[aria-current=true]').filter({hasText:"Seabreeze"}).waitFor();
+        await picker.getByRole("searchbox",{name:"Search routes"}).fill("Lumiere");
+        await picker.locator('[data-route="summit1"]').press("Escape");
+        await picker.waitFor({state:"hidden"});
+        // Browsing another course must leave the original personal road editable.
         await dialog.getByLabel("Connecting GPX").setInputFiles(gpx(1.038492,1.02));
         await click("Add Blakeney loop");
         await dialog.getByRole("button",{name:"Add Glandford loop"}).waitFor();
@@ -1663,7 +1914,7 @@ try{
     assert.equal(await a.dialog.getByRole("combobox",{name:"Jersey",exact:true}).inputValue(),"3");
     assert.equal(await a.dialog.getByLabel("Wheels").inputValue(),"2");
     await a.click("Ride");
-    assert.equal(await a.dialog.getByRole("combobox",{name:"Route",exact:true}).inputValue(),"free");
+    assert.equal(await a.dialog.locator(".as-route-name h3").innerText(),"Free ride");
     assert.deepEqual(errors,[]);
     console.log("PASS Astra launch, import, garage, broadcast privacy, spectating, replay and ride card");
   }else if(gpu || desktop) {
@@ -1741,8 +1992,8 @@ try{
     await a.dialog.getByText(/83.5 kg total/).waitFor();
     await a.click("Ride");
     await a.shot("pass");
-    await a.click("Explore route map");
-    await a.dialog.getByText("Sand",{exact:true}).waitFor();
+    await a.dialog.getByRole("button",{name:"Hide map",exact:true}).waitFor();
+    await a.dialog.getByRole("slider",{name:"Explore elevation along the route",exact:true}).waitFor();
     const atlas=a.dialog.locator(".al-atlas canvas");
     await atlas.scrollIntoViewIfNeeded();
     assert(await a.dialog.locator(".al-atlas .al-map-tools button").evaluateAll(keys=>keys.length===3&&keys.every(key=>{
@@ -1760,7 +2011,8 @@ try{
     await pan();
     await a.dialog.getByRole("button",{name:"Locate"}).waitFor();
     await a.shot("detail");
-    await a.click("Explore route map");
+    await a.click("Hide map");
+    assert(await atlas.isHidden());
     await a.choose("Route","free");
     await a.choose("Ride with","friends");
     await a.click("Start ride");

@@ -179,7 +179,10 @@ async function exercise(engine, hub, width, theme) {
         assert.equal(await mode.locator('option[value="terrain"]').count(),0,"Intervals keep their targets");
         await click("Ride");
         await modal.getByRole("combobox",{name:"Workout",exact:true}).selectOption("");
-        await modal.getByRole("combobox",{name:"Route",exact:true}).selectOption("bianca");
+        await click("Change route");
+        const routes=p.getByRole("dialog",{name:"Choose a route"});
+        await routes.getByRole("searchbox",{name:"Search routes"}).fill("Forca Bianca");
+        await routes.getByRole("button",{name:/Forca Bianca/}).click();
         await click("Devices");
         await mode.selectOption("terrain");
         const shifting=modal.getByRole("checkbox",{name:"Virtual gears",exact:true});

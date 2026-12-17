@@ -91,11 +91,11 @@ try{
   await button(setup,"Route handoff").click();
   await button(host,"Use route").waitFor();
   await check(host,"handoff-received");
-  assert.equal(await setup.locator(".al-picker select").first().inputValue(),"free");
+  assert.equal(await setup.locator(".as-route-name h3").innerText(),"Free ride");
   assert.equal(operations.some(([,op,action])=>op==="handoff"&&action==="accept"),false);
   await button(host,"Use route").click();
   await host.locator(".ah-dialog").waitFor({state:"detached"});
-  assert.equal(await select(setup,"Route").inputValue(),"lake");
+  assert.equal(await setup.locator(".as-route-name h3").innerText(),"Lake Alba");
   await setup.locator(".as-route-options").click();
   assert.equal(await select(setup,"Direction").inputValue(),"-1");
   await button(setup,"Devices").click();

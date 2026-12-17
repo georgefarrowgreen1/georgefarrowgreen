@@ -17,15 +17,18 @@ import { fitFromActivity, activityFromFit } from "../../../fitness/formats.js";
 test("Astra setup fits the chosen route to the map and starts free rides at the junction",()=>{
   const position=at(spawn("free"));
   assert.deepEqual(initialView({position},350,300),{level:3,x:position.x,z:position.z});
-  for(const name of ["lake","serra","grandTour","region5"]){
-    const route=plan(name);
-    for(const [w,h] of [[320,355],[533,190],[840,330]]){
-      const {level,x=0,z=0}=initialView(route,w,h);
-      const scale=Math.min(w/50500,h/43000)*2**level;
-      if(name==="grandTour")assert.equal(level,0,"Seven regions need the full world view");
-      else assert(level>0&&level<=5);
-      for(const road of route.list){
-        assert(road.points.every(p=>Math.abs(p.x-x)*scale<w/2&&Math.abs(p.z-z)*scale<h/2),name);
+  for(const name of Object.keys(circuits).filter(id=>id!=="free")){
+    for(const dir of [1,-1]){
+      const route=plan(name,dir);
+      for(const [w,h] of [[288,159],[320,355],[533,170],[840,330]]){
+        const {level,x,z,fit}=initialView(route,w,h);
+        assert.equal(level,0,"Zoom out always returns to the full itinerary");
+        assert(fit>0);
+        let extent=0;
+        for(const road of route.list)for(const p of road.points){
+          extent=Math.max(extent,Math.abs(p.x-x)*fit/(w/2-28),Math.abs(p.z-z)*fit/(h/2-27));
+        }
+        assert(Math.abs(extent-1)<1e-6,name+" uses the available space without clipping the road or pins");
       }
     }
   }

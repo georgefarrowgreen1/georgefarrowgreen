@@ -902,7 +902,7 @@ export function windFlow(weather){
   return {dx:-Math.sin(angle),dz:Math.cos(angle),speed:Math.max(0,weather.wind||0)/3.6};
 }
 // As at(), but without allocating a frame for each potential lead rider.
-function roadHeight(edge,s){
+export function roadHeight(edge,s){
   const points=roads[edge].points;
   let lo=0,hi=points.length-1;
   while(hi-lo>1){

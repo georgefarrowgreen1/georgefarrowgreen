@@ -1,6 +1,7 @@
 import {stages,teams,standings,category,jerseys} from "./astra-expeditions.js";
 import {h,icon} from "./ui.js";
-import {circuits,plan,publicRoads} from "./alpine-course.js";
+import {continentProfile,continentRegions,continentRoutes} from "./astra-continent.js";
+import {circuits,plan,publicRoads,region,roadHeight} from "./alpine-course.js";
 import {summits,tours,challenge,unlocks} from "./astra-expeditions.js";
 
 export const titleOf=key=>summits.find(s=>s.key===key)?.name||circuits[key]?.name;
@@ -9,6 +10,83 @@ export const courseList=()=>[
   ...summits.map(s=>[s.key,s.name]),
   ...Object.entries(circuits).filter(([key])=>key!=="free"&&key!=="imported").map(([key,c])=>[key,c.name])
 ];
+// Search includes accents, punctuation variants and the regions a route
+// crosses. Only the currently installed private course can appear here.
+function routeText(value){
+  return value.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().replace(/['’]/g,"").replace(/[^\p{L}\d]+/gu," ").trim();
+}
+export function matchRoutes(routes,query,filter="all"){
+  const words=routeText(query).split(" ");
+  return routes.filter(row=>(filter==="all"||filter===row.terrain||filter==="favorites"&&row.favorite)
+    &&words.every(word=>row.search.includes(word)));
+}
+
+// Sample by metres along the actual itinerary. No travel(), rider-state
+// changes or new GPX/summit installations while browsing.
+function circuitProfile(route,dir){
+  let index=0,start=0;
+  return Array.from({length:65},(_,j)=>{
+    const fraction=j/64,s=fraction*route.length;
+    while(index+1<route.list.length&&s>start+route.list[index].length){
+      start+=route.list[index++].length;
+    }
+    const road=route.list[index],offset=s-start;
+    return [fraction,roadHeight(road.id,dir===1?offset:road.length-offset)];
+  });
+}
+export function routeChoices(current="free",direction=1,favorites=[]){
+  const rows=[];
+  function add(id,name,place,keywords,defaultDir,describe){
+    const saved=favorites.filter(f=>f.route===id).map(f=>f.dir);
+    const dirs=new Set(saved);
+    if(id===current)dirs.add(direction);
+    if(!dirs.size)dirs.add(defaultDir);
+    for(const dir of dirs){
+      const {length,gain,profile,steepest=0,grade}=describe(dir);
+      const terrain=id==="free"?"free":grade||gain>=length*.015||steepest>=.1&&gain>200?"climb":
+        gain<=length*.004&&steepest<=.05?"flat":"rolling";
+      const selected=current===id&&dir===direction,favorite=saved.includes(dir);
+      rows.push({id,name,place,dir,length,gain,terrain,profile,grade,selected,favorite,
+        search:routeText([name,place,keywords,terrain].join(" "))});
+    }
+  }
+  for(const [id,c] of Object.entries(circuits)){
+    if(id==="imported"&&current!==id)continue;
+    if(id==="free"){
+      add(id,c.name,"Lago Alba",c.kind,direction,()=>({length:0,gain:0}));
+      continue;
+    }
+    const place=id==="imported"?"Your route":id.startsWith("region")?region(24+c.start):
+      c.regional?"Regions":region(plan(id).list[0].id);
+    const keywords=id!=="imported"&&!c.regional?"Lago Alba "+c.kind:c.kind;
+    add(id,c.name,place,keywords,direction,dir=>{
+      const route=plan(id,dir);
+      return {...route,profile:circuitProfile(route,dir)};
+    });
+  }
+  for(const {key,name,length,grade} of summits){
+    // On sustained climbs show average gradient instead of a straight sparkline.
+    add(key,name,"Summits","summit mountain pass",1,dir=>({
+      length,gain:dir===1?length*grade:0,grade:dir*grade
+    }));
+  }
+  for(const route of continentRoutes){
+    const {id,name,length,gain,sections}=route;
+    const regions=sections.map(s=>continentRegions.find(r=>r.id===s.region).name);
+    const keywords=[route.kind,...regions,...sections.flatMap(s=>[s.name,s.from,s.to])].join(" ");
+    add(id,name,regions[0],keywords,1,dir=>{
+      const profile=continentProfile(route);
+      if(dir===1)return {length,gain,profile};
+      return {length,gain:gain+profile[0][1]-profile.at(-1)[1],profile:profile.reverse().map(([x,y])=>[1-x,y])};
+    });
+  }
+  // Offer an easy bay loop, a rolling coast and one summit before sorting
+  // by distance. The shortest roads in the catalogue are all hard climbs.
+  const first=["free","pass0","region4","summit1"];
+  const priority=r=>r.selected?-2:r.favorite?-1:first.includes(r.id)?first.indexOf(r.id):first.length;
+  return rows.sort((a,b)=>priority(a)-priority(b)||a.length-b.length||a.gain-b.gain);
+}
+
 export function duration(t){
   const s=Math.round(t);
   return (s>=3600?Math.floor(s/3600)+"h ":"")+Math.floor(s%3600/60)+"m "+s%60+"s";
