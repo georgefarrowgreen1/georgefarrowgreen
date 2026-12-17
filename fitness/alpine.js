@@ -72,10 +72,11 @@ function browseRoutes(trigger,rows,far,high,rider,current,done){
   const filters=h("div.as-route-filters",{role:"group","aria-label":"Filter routes"});
   const count=h("div.as-route-count",{role:"status"});
   const results=h("div.as-route-results");
-  const dialog=h("dialog.as-route-browser",{"aria-label":"Choose a route"},
-    h("header.as-route-top",{},h("h2",{},"Choose a route"),close),
+  const dialog=h("dialog.as-route-browser",{"aria-labelledby":"astra-route-title"},
+    h("header.as-route-top",{},h("h2",{id:"astra-route-title"},"Choose a route"),close),
     h("label.as-route-search",{},icon("lookup"),search),filters,h("div.as-route-actions",{},count),results);
-  count.after(planner(dialog,rows,rider,current,far,high,dismiss));
+  const timePlanner=planner(dialog,rows,rider,current,far,high,dismiss);
+  count.after(timePlanner.button);
   let filter="all",matches=[],shown=0;
   function dismiss(row){
     if(!dialog.open)return;
@@ -135,14 +136,15 @@ function browseRoutes(trigger,rows,far,high,rider,current,done){
     if(shown<matches.length&&results.scrollHeight-results.scrollTop-results.clientHeight<150&&document.activeElement!==more)append();
   };
   search.oninput=update;
+  const backOrDismiss=()=>{if(!timePlanner.back())dismiss();};
   dialog.onkeydown=e=>{
     e.stopPropagation();
-    if(e.key==="Escape"){e.preventDefault();dismiss();}
+    if(e.key==="Escape"&&!e.isComposing){e.preventDefault();backOrDismiss();}
     if(e.target===search&&!e.isComposing&&e.key==="Enter"&&matches.length===1){
       e.preventDefault();dismiss(matches[0]);
     }
   };
-  dialog.oncancel=e=>{e.preventDefault();dismiss();};
+  dialog.oncancel=e=>{e.preventDefault();backOrDismiss();};
   dialog.onclick=e=>{
     if(e.target!==dialog)return;
     const rect=dialog.getBoundingClientRect();

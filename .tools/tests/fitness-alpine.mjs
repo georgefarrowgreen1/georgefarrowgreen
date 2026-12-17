@@ -918,6 +918,65 @@ async function desktopMenus(){
   console.log("PASS desktop and compact setup, kit preview, devices, graphics, guided steps and stacked phone controls");
 }
 
+// ASTRA_PLANNER_NAV=1. Back from time suggestions without losing the
+// current route search, and leave focus on the control that opened the view.
+async function plannerNavigation(){
+  const failures=[];
+  for(const [width,height] of [[320,568],[390,844],[1440,900]]){
+    const {p,dialog,click,shot}=await open(alex,width>=1200,width,width===320?"light":"dark",true);
+    try{
+      await p.setViewportSize({width,height});
+      const picker=p.locator("dialog.as-route-browser[open]");
+      const button=name=>picker.getByRole("button",{name,exact:true});
+      const search=picker.getByRole("searchbox",{name:"Search routes"});
+      const time=picker.locator(".as-duration"),effort=picker.locator(".as-effort");
+      const plan=button("Plan by time");
+      const expectAt=(got,wanted,label)=>{
+        if(got!==wanted)failures.push(width+" "+label+": expected "+wanted+", got "+got);
+      };
+      const openSearch=async()=>{
+        await click("Change route");
+        await button("Climbs").click();
+        await search.fill("lumiere");
+        await picker.locator('button[data-route="summit1"]').waitFor();
+      };
+      await openSearch();
+      await plan.press("Enter");
+      await time.selectOption("75");
+      await effort.selectOption("175");
+      expectAt(await p.getByRole("dialog",{name:"Plan by time",exact:true}).count(),1,"accessible planner title");
+      await shot("planner-"+width);
+      expectAt(await button("Back to routes").count(),1,"clear back label");
+      await time.press("Escape");
+      expectAt(await picker.isVisible(),true,"Escape goes back rather than closing the picker");
+      if(await picker.isVisible()){
+        expectAt(await search.inputValue(),"lumiere","search survives Escape");
+        expectAt(await button("Climbs").getAttribute("aria-pressed"),"true","filter survives Escape");
+        expectAt(await plan.evaluate(el=>document.activeElement===el),true,"focus returns to Plan by time");
+      }else await openSearch();
+      await plan.click();
+      await time.selectOption("90");
+      await effort.selectOption("225");
+      await picker.getByRole("button",{name:/^(All routes|Back to routes)$/}).click();
+      expectAt(await search.inputValue(),"lumiere","search survives the back button");
+      expectAt(await button("Climbs").getAttribute("aria-pressed"),"true","filter survives the back button");
+      await plan.click();
+      expectAt(await time.inputValue(),"90","planner keeps duration on return");
+      expectAt(await effort.inputValue(),"225","planner keeps power on return");
+      await picker.dispatchEvent("cancel",{cancelable:true});
+      expectAt(await picker.isVisible(),true,"native dismissal backs out one level");
+      if(await picker.isVisible())await plan.click();
+      else {await openSearch();await plan.click();}
+      await button("Close route picker").click();
+      expectAt(await picker.isVisible(),false,"close button still dismisses the picker");
+      expectAt(await dialog.getByRole("button",{name:"Change route",exact:true}).evaluate(el=>document.activeElement===el),true,"closing restores Change route focus");
+      console.log("Checked time planner navigation at "+width);
+    }finally{await p.context().close();}
+  }
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(failures,[]);
+}
+
 // ASTRA_PLANNER=1. Choose a real road by time, ride it, recover the draft,
 // then go back the way we came. No sensor or private route is required.
 async function planByTime(){
@@ -1511,6 +1570,8 @@ try{
     assert.deepEqual(errors,[]);
   }else if(process.env.ASTRA_DESKTOP_MENUS){
     await desktopMenus();
+  }else if(process.env.ASTRA_PLANNER_NAV){
+    await plannerNavigation();
   }else if(process.env.ASTRA_PLANNER){
     await planByTime();
   }else if(process.env.ASTRA_ISLAND_UI){

@@ -11,7 +11,7 @@ const status=spare=>spare<0?"over":spare<5?"tight":"fit";
 export function planner(dialog,rows,rider,current,far,high,accept){
   const timing=createTiming(rider);
   const title=dialog.querySelector("h2");
-  const back=h("button.as-back-routes",{type:"button",onclick:close},icon("back",17),"All routes");
+  const back=h("button.as-back-routes",{type:"button",onclick:close},icon("back",17),"Back to routes");
   const open=h("button.as-by-time",{type:"button",onclick:show},icon("today",17),"Plan by time");
   const count=h("small",{role:"status"});
   const options=h("div.as-timed-options",{"aria-label":"Loops by time"});
@@ -33,9 +33,11 @@ export function planner(dialog,rows,rider,current,far,high,accept){
     refresh();duration.focus();
   }
   function close(){
+    if(!dialog.classList.contains("as-timing"))return false;
     dialog.classList.remove("as-timing");
     controls.remove();note.remove();options.remove();
-    title.textContent="Choose a route";open.focus();
+    title.textContent="Choose a route";open.focus({preventScroll:true});
+    return true;
   }
   function refresh(){
     const loops=timedLoops(rows,timing,+effort.value,+duration.value);
@@ -54,7 +56,7 @@ export function planner(dialog,rows,rider,current,far,high,accept){
     if(!loops.length)options.append(h("p",{},"No estimate for this effort. Try another power or browse all routes."));
     options.scrollTop=0;
   }
-  return open;
+  return {button:open,back:close};
 }
 
 export function timeSummary(p,clear){
