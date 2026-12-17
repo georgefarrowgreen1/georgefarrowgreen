@@ -973,6 +973,11 @@ dialog.rr.as-studio:has([data-phase=discard]) {height:auto;border-radius:22px;wi
 .as-studio .ag-tailor .rr-field input[type=color] {padding:5px;border-radius:10px;width:100%;cursor:pointer}
 .as-studio .ag-tailor .rr-field {min-width:0}
 .as-studio .ag-colours>button {grid-column:1/-1;font-size:14px}
+.ag-cloud-actions {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(150px,45%)),1fr));gap:8px;margin-top:8px}
+.ag-cloud-actions:empty {display:none}
+.rr.as-studio .al-garage .ag-cloud-actions button {display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;min-width:0;font-size:14px;line-height:1.25;padding:8px;white-space:normal}
+.rr.as-studio .al-garage .ag-cloud-actions button.ag-remove {grid-column:1/-1;background:transparent;color:light-dark(#982919,#ffb7aa)}
+.ag-cloud [role=status] {font-weight:650;color:inherit}
 .ag-locker {display:grid;gap:9px}
 .ag-locker>div {display:flex;gap:8px;align-items:center;min-width:0}
 .ag-locker span,.ag-awards span {display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums;font-size:13px;color:var(--rr-soft)}

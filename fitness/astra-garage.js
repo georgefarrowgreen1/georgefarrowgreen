@@ -1,6 +1,6 @@
 import {h,icon} from "./ui.js";
 import {outfit,bikes,clamp,bikeParts,partChoices,clearance,gearRollout,tyreContact} from "./alpine-course.js";
-import {visibleStyle,pressures} from "./astra-identity.js";
+import {visibleStyle,pressures,validSetup} from "./astra-identity.js";
 import {garageView,kitColour} from "./alpine-scene.js";
 import {paintKit} from "./astra-deck.js";
 
@@ -19,6 +19,121 @@ function slotData(value){
 }
 export function garageData(saved){
   return {...slotData(saved),slots:Array.from({length:3},(_,i)=>saved?.slots?.[i]?slotData(saved.slots[i]):null)};
+}
+
+// A private Garage backup is a separate choice from publishing an outfit or
+// saving body measurements to Fitness. Never spread the ride's physics object.
+export function setupSnapshot(value){
+  const data=garageData(value);
+  data.bike=Number.isFinite(value?.bike)&&value.bike>=4&&value.bike<=35?value.bike:bikes[data.kit[3]].mass;
+  data.position=["tops","drops"].includes(value?.position)?value.position:"hoods";
+  return data;
+}
+
+export async function setupRequest(owner,write){
+  const headers={"X-Inflite-Route-Owner":owner};
+  const options={headers,cache:"no-store",signal:AbortSignal.timeout(10000)};
+  if(write){
+    headers["Content-Type"]="application/json";
+    options.method="POST";
+    options.body=JSON.stringify({revision:write.revision,setup:write.setup===null?null:setupSnapshot(write.setup)});
+  }
+  const response=await fetch("/api/fitness/astra-setup",options);
+  if(!response.ok)throw Object.assign(Error("Setup unavailable"),{status:response.status});
+  const {revision,setup}=await response.json();
+  // Don't let a partial or malformed response turn a local kit into defaults.
+  if(!Number.isSafeInteger(revision)||revision<0||!validSetup(setup)||
+    write&&(revision!==write.revision+1||(write.setup===null)!==(setup===null)))throw Error("Invalid setup response");
+  return {revision,setup:setup&&setupSnapshot(setup)};
+}
+
+// Read only when the rider opens the disclosure. All replacements are explicit.
+// A redraw, account switch or ride start invalidates pending restores.
+export function cloudGarage({owner,current,offline,view,btn,snapshot,restore}){
+  const heading=h("summary",{},icon("cloud",18),"Cloud setup");
+  const status=h("small",{role:"status","aria-live":"polite"});
+  const actions=h("div.ag-cloud-actions");
+  const panel=h("details.ag-tailor.ag-cloud",{open:view.cloud},heading,
+    h("small",{},"Save your rider, bike, riding position and three kit slots privately in InFlite. Height and weight stay separate."),
+    status,actions);
+  let remote,busy=false,disposed=false;
+  const live=()=>!disposed&&panel.isConnected&&current();
+  const focus=node=>{if(panel.open&&live())node.focus({preventScroll:true});};
+  const conflict="Your cloud setup changed on another device.";
+  function show(message){
+    status.textContent=message;
+    actions.replaceChildren();
+    if(!remote){
+      if(!offline)actions.append(btn("Check again",()=>run("check")));
+      return;
+    }
+    actions.append(btn([icon("upload",16),"Save to cloud"],()=>remote.setup?ask("save"):run("save")));
+    if(remote.setup)actions.append(
+      btn([icon("download",16),"Load from cloud"],()=>ask("load")),
+      btn([icon("trash",16),"Delete from cloud"],()=>ask("delete"),".ag-remove"));
+  }
+  function summary(){
+    if(!remote.setup)return "No setup saved in InFlite yet.";
+    const count=remote.setup.slots.filter(Boolean).length;
+    return bikes[remote.setup.kit[3]].name+" · "+count+" saved kit"+(count===1?"":"s");
+  }
+  function ask(action){
+    const [prompt,title]={
+      save:["Replace the setup and all three kit slots saved in InFlite?","Replace setup"],
+      load:["Replace your current setup and all three kit slots on this device?","Load setup"],
+      delete:["Remove the cloud copy? Kits on your devices will stay saved.","Delete setup"]
+    }[action];
+    status.textContent=prompt;
+    const cancel=btn("Cancel",()=>{show(summary());focus(actions.firstChild);});
+    actions.replaceChildren(cancel,btn(title,()=>run(action),action==="delete"?".ag-remove":""));
+    focus(cancel);
+  }
+  async function run(action){
+    if(!live()||busy)return;
+    if(offline||navigator.onLine===false){
+      remote=null;show("Reconnect to InFlite to use your cloud setup.");return;
+    }
+    const checking=action==="check",loading=action==="load";
+    const before=checking||action==="delete"?null:snapshot();
+    if(!before&&(loading||action==="save")){show("Check the bike weight in Rider setup.");return;}
+    busy=true;
+    const focused=actions.contains(document.activeElement);
+    actions.replaceChildren();
+    status.textContent=checking?"Checking InFlite…":loading?"Loading setup…":action==="delete"?"Deleting setup…":"Saving setup…";
+    try{
+      const result=await setupRequest(owner,checking||loading?undefined:
+        {revision:remote.revision,setup:action==="delete"?null:before});
+      if(!live())return;
+      if(loading){
+        if(!panel.open||JSON.stringify(before)!==JSON.stringify(snapshot())){
+          show("Your setup changed. Load again to replace it.");return;
+        }
+        if(!result.setup||result.revision!==remote.revision){remote=null;show(conflict);return;}
+        if(!await restore(result,live)&&live())show("Couldn’t save the setup on this device. Your current kit is unchanged.");
+        return;
+      }
+      remote=result;
+      show(checking?summary():action==="save"?"Setup saved to InFlite.":"Cloud setup deleted.");
+    }catch(error){
+      if(!live())return;
+      remote=null;
+      show(error.status===409?conflict:error.status===401?"Sign in again to use your cloud setup.":
+        "Couldn’t reach your cloud setup. Check your connection and try again.");
+    }finally{
+      busy=false;
+      if(focused&&actions.firstChild&&document.activeElement===document.body)focus(actions.firstChild);
+    }
+  }
+  panel.ontoggle=()=>{
+    if(!live())return;
+    view.cloud=panel.open;
+    if(!panel.open||busy)return;
+    if(view.loaded){
+      remote=view.loaded;delete view.loaded;
+      show("Setup loaded on this device.");focus(heading);
+    }else run("check");
+  };
+  return {panel,destroy(){disposed=true;}};
 }
 
 // Applied once, on request. Only two categorical visual presets can leave

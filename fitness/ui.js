@@ -17,13 +17,13 @@ export function h(spec, props, ...kids) {
   return el;
 }
 // The same installer, requirements and first-launch guidance in both Fitness settings sheets.
-const macImage = "Astra-10.0.6-universal.dmg";
-const macRelease = "https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v10.0.6-beta.1/";
+const macImage = "Astra-10.1.0-universal.dmg";
+const macRelease = "https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v10.1.0-beta.1/";
 export function astraForMac(companion) {
   return h("div.m-fitness.fx-mac", {},
     h("div.fx-mac-hero", {},
       h("img", {src:new URL("astra.svg", import.meta.url).href, width:76, height:76, alt:""}),
-      h("div", {}, h("strong", {}, "Astra for Mac"),h("span", {}, "10.0.6 · Unsigned beta"))),
+      h("div", {}, h("strong", {}, "Astra for Mac"),h("span", {}, "10.1.0 · Unsigned beta"))),
     h("div.fx-mac-spec", {}, "Intel and Apple silicon · macOS 14 or later"),
     h("a.fx-mac-download", {href:macRelease+macImage, download:macImage, rel:"noreferrer noopener"},
       icon("download",20,2.2), "Download for Mac"),
@@ -55,6 +55,7 @@ const ICONS = {
   minus: '<path d="M5 12h14"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   download: '<path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14"/>',
+  cloud: '<path d="M6 18a5 5 0 0 1-.6-9.96A6.8 6.8 0 0 1 18.3 10a4 4 0 0 1-.3 8Z"/>',
   upload: '<path d="M12 15.5V4.5M7.5 9 12 4.5 16.5 9"/><path d="M4.5 14.5v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3"/>',
   pin: '<path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.25"/>',
   loop: '<path d="M6 8a7 7 0 1 1-1 7M6 3v5h5"/>',

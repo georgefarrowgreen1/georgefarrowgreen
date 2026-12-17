@@ -199,8 +199,30 @@ import simd
     precondition(r.value(forHTTPHeaderField:"X-Inflite-Route-Owner") == owner)
     precondition(r.value(forHTTPHeaderField:"Origin") == "https://fitness.inflite.ai")
     precondition(r.httpBody == Data(json.utf8))
+    let setupPath = "/api/fitness/astra-setup"
+    let setupBody = #"{"revision":0,"setup":{"kit":[1,0,0,0,0,0,0,0],"style":{},"psi":80,"slots":[null,null,null],"bike":9,"position":"hoods"}}"#
+    for method in ["GET","POST"] {
+      let body: String? = method == "POST" ? setupBody : nil
+      let req = try InFlite.request(path:setupPath,method:method,owner:owner,body:body)
+      precondition(req.url?.absoluteString == "https://fitness.inflite.ai/api/fitness/astra-setup")
+      precondition(req.httpMethod == method)
+      precondition(req.timeoutInterval == 10)
+      precondition(req.value(forHTTPHeaderField:"X-Inflite-Route-Owner") == owner)
+      precondition(req.value(forHTTPHeaderField:"Origin") == InFlite.origin)
+      precondition(req.httpBody == body.map { Data($0.utf8) })
+      if body != nil { precondition(req.value(forHTTPHeaderField:"Content-Type") == "application/json") }
+      do {
+        _ = try InFlite.request(path:setupPath,method:method,owner:nil,body:body)
+        fatalError("Setup request without a rider")
+      } catch InFlite.Failure.invalid {}
+    }
+    for method in ["PUT","PATCH","DELETE"] { precondition(!InFlite.permitted(setupPath,method:method)) }
+    do {
+      _ = try InFlite.request(path:setupPath,method:"POST",owner:owner,body:String(repeating:"é",count:4097))
+      fatalError("Oversized setup allowed")
+    } catch InFlite.Failure.invalid {}
     precondition(InFlite.permitted("/api/fitness/acts/ride-1_5",method:"GET"))
-    for path in ["/api/fitness/me","/api/account/me","/api/fitness/acts/../me","/api/fitness/ride-stream",
+    for path in [setupPath+"?x",setupPath+"/other","/api/fitness/me","/api/account/me","/api/fitness/acts/../me","/api/fitness/ride-stream",
       "/api/fitness/astra?x","https://example.com/api/fitness/astra","/api/fitness/acts/a/extra"] {
       for method in ["GET","POST"] { precondition(!InFlite.permitted(path,method:method)) }
     }

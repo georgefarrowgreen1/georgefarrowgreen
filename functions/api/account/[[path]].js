@@ -75,6 +75,7 @@ import { snapshotOf } from "../../_fittoday.js";
 import { avatarKey } from "../../_profile.js";
 import { sharesOf, offersOf } from "../../_fitshare.js";
 import {trainingRecords} from "../../_fitrhythm2.js";
+import { astraSetup } from "../../_astra-setup.js";
 import { exportSocialData } from "../../_fit-social.js";
 import { exportRouteData } from "../../_fitroutes.js";
 import { timesExport as fitnessTimes } from "../../_fittimes.js";
@@ -1136,6 +1137,7 @@ const ROUTES = {
         plansWaiting: fxOffers.map((x) => ({ start: iso(x.start), name: x.name, who: x.who, state: x.state })),
         // (each day's ride time, set in Fitness (Ride At) or by Today)
         plannedRoute: await exportRouteData(env, u.id),
+        astraSetup: await astraSetup(env, u.id),
         social: await exportSocialData(env, u.id),
         trainingSessions: await trainingRecords(env, u.id, {all:true}),
         rideTimes: (await fitnessTimes(env, u.id)).map((x) => ({ day: x.day, start: iso(x.start), stop: iso(x.stop), timeZone: x.tz, sport: x.sport, setBy: x.source })) },
