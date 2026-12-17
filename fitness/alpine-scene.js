@@ -620,19 +620,39 @@ function bone(out,i,p,x,y,z){
   out[j+8]=z[0];out[j+9]=z[1];out[j+10]=z[2];
   out[j+12]=p[0];out[j+13]=p[1];out[j+14]=p[2];out[j+15]=1;
 }
+// Eight segments per visible rider. Write the axes directly into the
+// palette to avoid temporary vectors. Y retains the stretch of the fitted
+// limb, while X and Z scale with the rider's build.
+function limb(out,i,base,tip,invRest,build){
+  const j=i*16;
+  const x=(base[0]-tip[0])*invRest,y=(base[1]-tip[1])*invRest,z=(base[2]-tip[2])*invRest;
+  // Z is perpendicular to the bike's lateral axis and the segment.
+  const nx=across[1]*z-across[2]*y,ny=across[2]*x-across[0]*z,nz=across[0]*y-across[1]*x;
+  const inv=1/(hypot(nx,ny,nz)||1),zx=nx*inv,zy=ny*inv,zz=nz*inv;
+  const xx=y*zz-z*zy,xy=z*zx-x*zz,xz=x*zy-y*zx;
+  const scale=1/(hypot(xx,xy,xz)||1);
+  out[j]=xx*scale*build;out[j+1]=xy*scale*build;out[j+2]=xz*scale*build;
+  out[j+4]=x;out[j+5]=y;out[j+6]=z;
+  out[j+8]=zx*build;out[j+9]=zy*build;out[j+10]=zz*build;
+  out[j+12]=base[0];out[j+13]=base[1];out[j+14]=base[2];out[j+15]=1;
+}
 function hinge(out,i,a,b,length,lower,pole,build){
   // The elbow or knee lies on the circle where the limb spheres meet.
   // Project its bend direction into that plane before solving both links.
-  const span=sub(b,a),l=max(.001,hypot(...span)),axis=mul(span,1/l);
-  const plane=unit(cross(axis,pole)),bend=cross(plane,axis);
+  const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2];
+  const l=max(.001,hypot(dx,dy,dz)),inv=1/l;
+  const x=dx*inv,y=dy*inv,z=dz*inv;
+  const nx=y*pole[2]-z*pole[1],ny=z*pole[0]-x*pole[2],nz=x*pole[1]-y*pole[0];
+  const scale=1/(hypot(nx,ny,nz)||1),px=nx*scale,py=ny*scale,pz=nz*scale;
   const along=(length*length-lower*lower+l*l)/(2*l);
-  const joint=add(a,add(mul(axis,along),mul(bend,sqrt(max(0,length*length-along*along)))));
-  const link=(k,base,tip,rest)=>{
-    const y=mul(sub(base,tip),1/rest),z=unit(cross(across,y));
-    bone(out,k,base,mul(unit(cross(y,z)),build),y,mul(z,build));
-  };
-  link(i,a,joint,.31);
-  link(i+1,joint,b,.29);
+  const radius=sqrt(max(0,length*length-along*along));
+  const joint=[
+    a[0]+(x*along+(py*z-pz*y)*radius),
+    a[1]+(y*along+(pz*x-px*z)*radius),
+    a[2]+(z*along+(px*y-py*x)*radius)
+  ];
+  limb(out,i,a,joint,1/.31,build);
+  limb(out,i+1,joint,b,1/.29,build);
 }
 // Only five cassette stacks exist. Upload each profile once on change, not
 // twelve separate uniforms for every rider and every pass through the pack.

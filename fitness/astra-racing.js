@@ -290,6 +290,17 @@ export function raceRows(event,rows){
 }
 
 const teamName=t=>t===1?"Jade":"Coral";
+export function relayStart(rows,me){
+  let slot=me.relaySlot;
+  if(!slot){
+    // Older servers return the visible board only.
+    const team=rows.filter(r=>r.team===me.team),index=team.indexOf(me);
+    slot=index===0?"first":index!==1?"full":team[0].finish==null?"waiting":"second";
+  }
+  if(slot==="first")return {leg:0,message:""};
+  if(slot==="second")return {leg:1,message:""};
+  return {leg:null,message:slot==="waiting"?"Waiting for the first leg":"Both legs are filled"};
+}
 export function teamTimes(kind,rows){
   return [1,2].map(team=>{
     const members=rows.filter(p=>p.team===team&&!p.ruling);
