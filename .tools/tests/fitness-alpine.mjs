@@ -918,6 +918,70 @@ async function desktopMenus(){
   console.log("PASS desktop and compact setup, kit preview, devices, graphics, guided steps and stacked phone controls");
 }
 
+// ASTRA_FRIEND_FOCUS=1. Live packets may move or remove test riders but
+// must not interrupt the rider's keyboard navigation or change their choice.
+async function friendListFocus(){
+  const reports=await Promise.all([[320,568],[390,844],[1440,900]].map(async ([width,height])=>{
+    const {p,dialog,choose,shot}=await open(alex,width>=1200,width,width===320?"light":"dark",true);
+    const bad=[];
+    const check=(ok,label)=>{if(!ok)bad.push(width+" "+label);};
+    const road=(await import("../../fitness/alpine-course.js")).roads[1].name;
+    const alpha={id:"synthetic-a11fa",name:"Alex Test",edge:0,s:100,dir:1,pick:0,speed:3};
+    const beta={id:"synthetic-b11fa",name:"Maya Test",edge:0,s:130,dir:1,pick:0,speed:3};
+    let riders=[alpha,beta],sample=0;
+    const endpoint="**/api/fitness/ride-world";
+    await p.route(endpoint,async route=>{
+      if(route.request().postDataJSON().op!=="list")return route.fallback();
+      const now=1700000000000+ ++sample*5500;
+      await route.fulfill({json:{now,riders:riders.map(r=>({...r,updated:now,s:r.s+sample}))}});
+    });
+    const refresh=async(it)=>{
+      const after=p.waitForResponse(r=>r.url().endsWith("/api/fitness/ride-world")&&r.request().postDataJSON().op==="list");
+      if(it)riders=it;
+      await (await after).finished();
+      await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    };
+    try{
+      await p.setViewportSize({width,height});
+      await choose("Ride with","friends");
+      const friendAlex=dialog.getByRole("button",{name:/^Alex Test/});
+      const maya=dialog.getByRole("button",{name:/^Maya Test/});
+      const mode=dialog.getByRole("combobox",{name:"Ride with"});
+      const start=dialog.getByRole("button",{name:"Start ride",exact:true});
+      const pressed=loc=>loc.evaluate(el=>document.activeElement===el);
+      await friendAlex.waitFor();
+      await friendAlex.press("Enter");
+      check(await pressed(friendAlex),"choosing a friend keeps focus");
+      assert.equal(await friendAlex.getAttribute("aria-pressed"),"true");
+      await friendAlex.focus();
+      const identity=await friendAlex.elementHandle();
+      await refresh();
+      check(await identity.evaluate(el=>el.isConnected&&document.activeElement===el),"identical displayed roster leaves the same focused button mounted");
+      assert.equal(await friendAlex.getAttribute("aria-pressed"),"true");
+      await friendAlex.focus();
+      await refresh([beta,{...alpha,edge:1}]);
+      await friendAlex.filter({hasText:road}).waitFor();
+      check(await pressed(friendAlex),"road or order changes keep focus on the same friend");
+      assert.equal(await friendAlex.getAttribute("aria-pressed"),"true");
+      await shot("friend-refresh-"+width);
+      await friendAlex.focus();
+      await refresh([beta]);
+      await friendAlex.waitFor({state:"detached"});
+      check(await pressed(mode),"departing focused rider sends focus to Ride with");
+      assert.equal(await maya.getAttribute("aria-pressed"),"false");
+      assert.equal(await dialog.getByText("Start beside your friend in free ride.").count(),0);
+      await start.focus();
+      await refresh([]);
+      await dialog.getByText("No friends riding yet",{exact:true}).waitFor();
+      check(await pressed(start),"refresh does not steal focus from Start ride");
+    }finally{await p.context().close();}
+    return bad;
+  }));
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(reports.flat(),[]);
+  console.log("PASS live friend list preserves focus and selection on phone and desktop");
+}
+
 // ASTRA_REMOVE_PLAN_FOCUS=1. Removing a plan keeps the selected route
 // but takes away the Remove button; return keyboard focus to a useful control.
 async function removePlanFocus(){
@@ -1678,6 +1742,8 @@ try{
     assert.deepEqual(errors,[]);
   }else if(process.env.ASTRA_DESKTOP_MENUS){
     await desktopMenus();
+  }else if(process.env.ASTRA_FRIEND_FOCUS){
+    await friendListFocus();
   }else if(process.env.ASTRA_REMOVE_PLAN_FOCUS){
     await removePlanFocus();
   }else if(process.env.ASTRA_KIT_FOCUS){

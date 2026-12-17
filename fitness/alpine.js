@@ -1448,7 +1448,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     const environment=h("section.rr-panel.as-display",{},h("h3",{},icon("contrast"),"World & sound"),
       label("Lighting",select([["cycle","Day to night"],...Object.entries(lighting).map(([k,v])=>[k,v.name])],lightingMode,k=>{lightingMode=k;})),weatherPicker(),sounds.setup());
-    block.append(label("Ride with",select(state.stage!=null?[["race","Grand Tour"]]:event?[["friends","Event riders"]]:groupSelect().filter(([k])=>!offline||k!=="friends"),mode,k=>{mode=k;selected="";event=null;broadcast=false;redraw();})));
+    const rideWith=select(state.stage!=null?[["race","Grand Tour"]]:event?[["friends","Event riders"]]:groupSelect().filter(([k])=>!offline||k!=="friends"),mode,k=>{mode=k;selected="";event=null;broadcast=false;redraw();});
+    block.append(label("Ride with",rideWith));
     if((mode==="solo"||mode==="friends")&&!event&&state.stage==null&&!state.tt){
       const hint=h("small");
       const describe=()=>hint.textContent=density==="off"?"Ride on empty roads.":
@@ -1524,16 +1525,31 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if(mode==="friends" && !paused&&!event){
       const box=h("div.al-list",{role:"status"},"Checking friends…");
       block.append(h("small",{},"Mutual Fitness + followers riding live see your virtual position and speed while you ride."),box);
+      let shown=new Map(),signature;
       const update=()=>{
-        if(!current()||!group)return;
-        const online=group.all();
-        if(!online.some(r=>r.id===selected))selected="";
-        box.replaceChildren(...(online.length?online.map(r=>{
-          const b=btn([h("span",{},r.label,h("small",{},roads[r.edge].name)),h("b",{},r.id===selected?"Joining ✓":"Ride together")],
-            ()=>{selected=r.id===selected?"":r.id;update();},".rr-sensor");
-          b.setAttribute("aria-pressed",String(r.id===selected));return b;
-        }):[h("small",{},group.message)]));
+        if(!current()||!group||!box.isConnected)return;
+        const online=group.all().map(r=>[r.id,r.label,roads[r.edge].name]);
+        if(!online.some(([id])=>id===selected))selected="";
+        const message=online.length?"":group.message;
+        const next=JSON.stringify([online,selected,message]);
+        // Position samples alone should not redraw the pre-ride choices.
+        if(next===signature)return;
+        signature=next;
+        const focused=[...shown].find(([,button])=>button===document.activeElement)?.[0];
+        shown=new Map(online.map(([id,name,road])=>{
+          const b=btn([h("span",{},name,h("small",{},road)),h("b",{},id===selected?"Joining ✓":"Ride together")],
+            ()=>{selected=id===selected?"":id;update();},".rr-sensor");
+          b.setAttribute("aria-pressed",String(id===selected));
+          return [id,b];
+        }));
+        box.replaceChildren(...(shown.size?shown.values():[h("small",{},message)]));
         if(selected)box.append(h("small",{},"Start beside your friend in free ride."));
+        // Do not silently move to another friend when the focused rider leaves.
+        if(focused!=null){
+          const button=shown.get(focused);
+          if(button)button.focus({preventScroll:true});
+          else rideWith.focus();
+        }
       };
       if(sky==="live")block.append(h("small",{},"Changing weather uses the shared season and road conditions."));
       block.append(h("small",{},"When a friend is just ahead, open Race controls to hold their wheel. Steer or brake to release."));
