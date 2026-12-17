@@ -918,6 +918,47 @@ async function desktopMenus(){
   console.log("PASS desktop and compact setup, kit preview, devices, graphics, guided steps and stacked phone controls");
 }
 
+// ASTRA_PLANNER_FIT=1. Present time-budget matches before overruns without
+// changing the timing model, the recommendation or the available rides.
+async function plannerFit(){
+  const failures=[];
+  for(const [width,height] of [[320,568],[390,844],[1440,900]]){
+    const {p,click,shot}=await open(alex,width>=1200,width,width===320?"light":"dark",true);
+    try{
+      await p.setViewportSize({width,height});
+      const picker=p.getByRole("dialog",{name:"Plan by time",exact:true});
+      await click("Change route");
+      await p.getByRole("button",{name:"Plan by time",exact:true}).click();
+      const time=picker.locator(".as-duration"),effort=picker.locator(".as-effort");
+      const options=picker.locator(".as-timed-option");
+      const rows=()=>options.evaluateAll(nodes=>nodes.map(n=>({
+        id:n.dataset.route,grade:n.dataset.margin,best:n.dataset.recommended,
+        minutes:parseInt(n.querySelector("span:last-child strong").textContent),
+        label:n.querySelector("span:last-child small").textContent
+      })));
+      const expectAt=(ok,label)=>{if(!ok)failures.push(width+" "+label);};
+      await time.selectOption("75");
+      await effort.selectOption("175");
+      const mixed=await rows(),safe=mixed.filter(r=>r.grade==="fit"),tight=mixed.filter(r=>r.grade==="tight"),over=mixed.filter(r=>r.grade==="over");
+      assert(safe.length&&tight.length&&over.length,"Fixture covers all three timing categories");
+      expectAt(mixed[0].id==="volcano"&&mixed.filter(r=>r.best==="true").length===1,"same best-fit route");
+      expectAt(mixed.every((r,i)=>r===[...safe,...tight,...over][i]),"fits with buffer, then tight fits, then overruns");
+      expectAt(tight.every(r=>r.label===(r.minutes===75?"No buffer":(75-r.minutes)+" min spare")),"exact margin for tight fits");
+      expectAt(over.every(r=>r.label===(r.minutes-75)+" min over"),"exact margin for overruns");
+      expectAt((await picker.locator(".as-time-note [role=status]").innerText())===safe.length+" with 5+ min spare","summary states its five-minute threshold");
+      await checkRouteText(options,width);
+      await shot("time-fit-"+width);
+      await time.selectOption("30");await effort.selectOption("75");
+      const none=await rows();
+      expectAt(none.length>0&&none.every(r=>r.grade==="over"&&r.best==="false"),"all-over options remain available without a recommendation");
+      expectAt((await picker.locator(".as-time-note [role=status]").innerText())==="No routes fit","all-over state is explicit");
+    }finally{await p.context().close();}
+  }
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(failures,[]);
+  console.log("PASS fit order, margin labels and no-fit status at phone and desktop widths");
+}
+
 // ASTRA_PLANNER_NAV=1. Back from time suggestions without losing the
 // current route search, and leave focus on the control that opened the view.
 async function plannerNavigation(){
@@ -1570,6 +1611,8 @@ try{
     assert.deepEqual(errors,[]);
   }else if(process.env.ASTRA_DESKTOP_MENUS){
     await desktopMenus();
+  }else if(process.env.ASTRA_PLANNER_FIT){
+    await plannerFit();
   }else if(process.env.ASTRA_PLANNER_NAV){
     await plannerNavigation();
   }else if(process.env.ASTRA_PLANNER){
