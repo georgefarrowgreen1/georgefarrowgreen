@@ -96,10 +96,6 @@ function surfaceDrag(surface,position,texture){
   return 45;
 }
 
-// Virtual speed still comes from measured power alone. Preview only unloads
-// a climb, never applies an uphill or downhill load ahead of the rider.
-// Start every session on flat tarmac. Even a steep start, U-turn or many
-// rapid shifts cannot jump the pending target past the elapsed-time limit.
 export function phoneGear(control,hasPlan,gear,t,cmd){
   if(control!=="terrain"||hasPlan||!Number.isInteger(gear)||gear!==cmd.gear||gear<1||gear>12||
      ![-1,1].includes(cmd.delta)||!t?.active||!t.owned||t.waiting||!t.ranges.terrain||
@@ -107,22 +103,37 @@ export function phoneGear(control,hasPlan,gear,t,cmd){
   const next=gear+cmd.delta;
   return next>=1&&next<=12?next:null;
 }
+// Virtual speed still comes from measured power alone. Start every session
+// on flat tarmac. Grade preview can only ease an existing uphill load.
 export function terrainLoad(last,now,{grade,ahead,strength=50,gear,surface,position,texture}){
   const dt=last?clamp((now-last.time)/1000,0,1):0;
   const scale=Number.isFinite(strength)?clamp(strength,0,100):0;
   const slope=Number.isFinite(grade)?clamp(grade,-.4,.4)*scale:0;
-  const next=Number.isFinite(ahead)?clamp(ahead,-.4,.4)*scale:slope;
   const shift=Number.isInteger(gear)?clamp(gear,1,12)-6:0;
   const load=g=>clamp(g+shift*(.35+.055*Math.abs(g)),-8,10);
   const current=load(slope);
-  const crest=clamp((current-load(next))*.5,0,Math.max(0,Math.min(1.2,current,slope)));
+  // Weight the next four half-second samples towards the front wheel.
+  // Cap relief per sample so a steep dip two seconds away cannot trigger
+  // the entire crest correction, even just before a fork or U-turn.
+  const limit=Math.max(0,Math.min(1.2,current,slope));
+  const relief=g=>Number.isFinite(g)?clamp((current-load(clamp(g,-.4,.4)*scale))*.5,0,limit):0;
+  let crest=0;
+  if(limit>0&&dt>0){
+    if(typeof ahead==="function"){
+      for(let i=1;i<=4;i++)crest+=relief(ahead(i*.5))*(5-i)/10;
+    }else crest=relief(ahead);
+  }
   const target=current-crest;
   const drag=surfaceDrag(surface,position,texture);
   const previous=last?.grade??0,rolling=last?.rolling??45;
   // Ease into the final fraction of a slope without chasing sensor-sized
   // fluctuations. Snap only within half a transmitted gradient step.
   const eased=Math.abs(target-previous)<.05?target:target+(previous-target)*Math.exp(-dt/.55);
-  return {time:now,grade:clamp(eased,previous-1.8*dt,previous+1.2*dt),
+  // Ease into a new uphill ramp from a steady load. Limit the increase
+  // in rise rate to 1.2 percentage points/s² without delaying unloading.
+  const rise=slope>previous&&last?.rise!=null?Math.min(1.2,last.rise+1.2*dt):1.2;
+  const next=clamp(eased,previous-1.8*dt,previous+rise*dt);
+  return {time:now,grade:next,rise:dt>0?Math.max(0,next-previous)/dt:null,
     rolling:clamp(drag,rolling-20*dt,rolling+20*dt)};
 }
 
@@ -1375,7 +1386,7 @@ async function startRecorder(opts) {
       draw();
       return;
     }
-    if (control==="terrain") t.follow({grade:world.grade(),ahead:world.grade(2),strength:terrainScale,gear,
+    if (control==="terrain") t.follow({grade:world.grade(),ahead:world.grade,strength:terrainScale,gear,
       surface:roadFeel?world.surface():"Asphalt",position:ride.world.s,texture},performance.now());
     else if (control==="erg") t.set("erg",target?.watts??manualWatts);
     else t.set("level",level*(target?.fraction??1));
@@ -2004,15 +2015,18 @@ async function startRecorder(opts) {
     (main.querySelector(".as-guide h3")||main.querySelector(".as-nav button")).focus({preventScroll:true});
   }
   function walkthrough(studio){
-    const [title,note]=[
+    const steps=[
       ["Rider fit","Set your height and weight for realistic climbs, or leave the estimates in place."],
       ["Bike & kit","Choose your bike and equipment. Save more outfits in Garage at any time."],
       ["Connect sensors","Wake your trainer and pair nearby sensors. You can also ride with simulated power."],
       ["Ride readiness","Check live readings, cloud access and graphics. Save your setup on this device when ready."]
-    ][guideStep];
+    ];
+    const [title,note]=steps[guideStep];
     studio.dataset.guide=guideStep;
-    const intro=h("section.rr-panel.as-guide",{},h("small",{},"Step "+(guideStep+1)+" of 4"),
-      h("h3",{tabindex:-1},title),h("p",{},note));
+    const intro=h("section.rr-panel.as-guide",{},h("small",{},"Step "+(guideStep+1)+" of "+steps.length),
+      h("h3",{tabindex:-1},title),h("p",{},note),
+      h("ol.as-progress",{"aria-label":"Setup progress"},...steps.map(([name],index)=>
+        h("li",index===guideStep?{"aria-current":"step"}:{},name))));
     main.prepend(intro);
     const back=button(guideStep?"Back":"Skip guide",()=>guideTo(guideStep?guideStep-1:undefined));
     const next=button(guideStep===3?"Save setup":"Next",()=>guideTo(guideStep+1),".rr-main");

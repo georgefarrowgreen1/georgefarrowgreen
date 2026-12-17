@@ -1,12 +1,14 @@
 // Indoor ride surface shared by Fitness and InFlite. Only loaded on request.
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,crossesSummit,
   summits,summitCourse,climbPacing,climbLabel,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,livingRoads,roadDensities,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
+import {guideRide,timePlan} from "./astra-return.js";
+import {planner,timeSummary,timeResult,homeClock} from "./astra-planner.js";
 import {clubTurns,virtualFormat,virtualFinish,virtualPosition} from "./astra-racing.js";
 import {encounterBook} from "./astra-regulars.js";
 import {director,rideMoments,highlights,replayTravel,instantReplay,clipWriter} from "./astra-tv.js";
 import {rideStream,wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,
   openHandoff,astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
-import {alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading} from "./astra-deck.js";
+import {routeChoices,matchRoutes,alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
 import {journeyDesk,recordJourney,markJourney,journeyCue,checkpoint,publicJourney,restoreCourse,recoveryCourse} from "./astra-journeys.js";
 import {earthPicker,earthTurnPanel} from "./astra-earth.js";
@@ -17,7 +19,7 @@ import {favoriteLimit,publicRoute,visibleStyle} from "./astra-identity.js";
 import {twinForms,twinSetup,spawnTwin,stepTwin,tyreSetup,twinGap} from "./astra-twin.js";
 import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls,rideAnalysis,analysisPanel,relayStart} from "./astra-racing.js";
 import {drawMap,cafes,cafeAt,riddenPath,cover,terrain,snowRise} from "./alpine-land.js";
-import {h,icon} from "./ui.js";
+import {h,icon,svg} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
 import {portal,bendPreview,publicRoads,dashboardProfile,packetRiders,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
 import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour,skinColour} from "./alpine-scene.js";
@@ -45,6 +47,113 @@ function select(options,key,change) {
   };
   return sel;
 }
+function profileIcon(row){
+  if(row.grade){
+    const grade=display(100*row.grade,1)+"%";
+    return h("span.as-route-grade",{title:"Average gradient"},icon("mountain",22),grade);
+  }
+  if(!row.profile){
+    const map=icon("explore",26);
+    map.classList.add("as-route-free");
+    return map;
+  }
+  const heights=row.profile.map(([,y])=>y),low=Math.min(...heights);
+  // Retain a meaningful vertical scale for nearly level coastal circuits.
+  const span=Math.max(100,Math.max(...heights)-low);
+  const path=row.profile.map(([x,y])=>(100*x).toFixed(1)+" "+(27-24*(y-low)/span).toFixed(1)).join("L");
+  return svg(`<svg class="as-route-profile" aria-hidden="true" viewBox="0 0 100 30" preserveAspectRatio="none">
+    <path class="as-route-fill" d="M${path}V30H0Z"/><path class="as-route-line" d="M${path}"/></svg>`);
+}
+function browseRoutes(trigger,rows,far,high,rider,current,done){
+  const host=trigger.closest("dialog");
+  const close=btn(icon("x"),()=>dismiss(),".as-route-close");
+  close.setAttribute("aria-label","Close route picker");
+  const search=h("input",{type:"search","aria-label":"Search routes",placeholder:"Route or region",autocomplete:"off"});
+  const filters=h("div.as-route-filters",{role:"group","aria-label":"Filter routes"});
+  const count=h("div.as-route-count",{role:"status"});
+  const results=h("div.as-route-results");
+  const dialog=h("dialog.as-route-browser",{"aria-label":"Choose a route"},
+    h("header.as-route-top",{},h("h2",{},"Choose a route"),close),
+    h("label.as-route-search",{},icon("lookup"),search),filters,h("div.as-route-actions",{},count),results);
+  count.after(planner(dialog,rows,rider,current,far,high,dismiss));
+  let filter="all",matches=[],shown=0;
+  function dismiss(row){
+    if(!dialog.open)return;
+    dialog.close();dialog.remove();
+    done(row);
+    // Selection may have rebuilt the entire setup.
+    host?.querySelector(".as-route-change")?.focus({preventScroll:true});
+    if(row)host?.querySelector(".al-course .al-atlas")?.scrollIntoView({block:"nearest"});
+  }
+  function choice(row){
+    const {id,dir,selected,place,length,gain,terrain,favorite}=row;
+    const loop=circuits[id]&&id!=="imported";
+    const direction=loop?(dir===1?"Anticlockwise":"Clockwise"):(dir===1?"Forward":"Reverse");
+    const region=place&&!row.name.startsWith(place)&&place!=="Summits"&&place!=="Regions"?place:"";
+    const info=[region,favorite&&direction].filter(Boolean).join(" · ");
+    const stats=id==="free"?"Choose at each junction":far(length)+" · "+high(gain)+" ascent";
+    const copy=h("span.as-route-copy",{},
+      h("strong",{},row.name),h("span.as-route-stats",{},stats),
+      info&&h("small.as-route-region",{},favorite&&icon("bookmark",14),info));
+    const button=btn([copy,profileIcon(row),h("span.as-route-mark",{},icon(selected?"check":"chev",18))],()=>dismiss(row),".as-route-choice");
+    const gradient=row.grade&&display(row.grade*100,1)+"% average gradient";
+    const detail=[row.name,stats,info,terrain!=="free"&&terrain,gradient,favorite&&"Favourite"];
+    button.setAttribute("aria-label",detail.filter(Boolean).join(", "));
+    button.dataset.route=id;
+    button.dataset.terrain=terrain;
+    if(selected)button.setAttribute("aria-current","true");
+    return button;
+  }
+  // Build short batches. Searching always covers the entire catalogue.
+  const more=btn("Show more routes",()=>append(true),".as-route-more");
+  function append(focus=false){
+    more.remove();
+    const batch=matches.slice(shown,shown+30).map(choice);
+    results.append(...batch);shown+=batch.length;
+    if(shown<matches.length)results.append(more);
+    if(focus)batch[0]?.focus();
+  }
+  function update(){
+    for(const button of filters.children)
+      button.setAttribute("aria-pressed",String(button.dataset.filter===filter));
+    matches=matchRoutes(rows,search.value,filter);
+    count.textContent=matches.length+(matches.length===1?" route":" routes");
+    results.replaceChildren();shown=0;results.scrollTop=0;
+    if(matches.length)return append();
+    const empty=filter==="favorites"&&!rows.some(r=>r.favorite);
+    const message=empty?"Use the bookmark beside a route to save it here.":"No matching routes. Try a different name or terrain.";
+    results.append(h("div.as-route-empty",{},h("p",{},message),btn("Reset filters",()=>{
+      search.value="";filter="all";update();search.focus();
+    })));
+  }
+  for(const [key,text] of [["all","All"],["flat","Flat"],["rolling","Rolling"],["climb","Climbs"],["favorites","Favourites"]]){
+    const button=btn(text,()=>{filter=key;update();});
+    button.dataset.filter=key;
+    filters.append(button);
+  }
+  results.onscroll=()=>{
+    if(shown<matches.length&&results.scrollHeight-results.scrollTop-results.clientHeight<150&&document.activeElement!==more)append();
+  };
+  search.oninput=update;
+  dialog.onkeydown=e=>{
+    e.stopPropagation();
+    if(e.key==="Escape"){e.preventDefault();dismiss();}
+    if(e.target===search&&!e.isComposing&&e.key==="Enter"&&matches.length===1){
+      e.preventDefault();dismiss(matches[0]);
+    }
+  };
+  dialog.oncancel=e=>{e.preventDefault();dismiss();};
+  dialog.onclick=e=>{
+    if(e.target!==dialog)return;
+    const rect=dialog.getBoundingClientRect();
+    if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)dismiss();
+  };
+  update();
+  document.body.append(dialog);
+  dialog.showModal();
+  return ()=>dismiss();
+}
+
 // The same drawer works by touch, keyboard and gamepad. Keep each picker
 // stable across overtakes, including a change of the closest wheel in a club.
 function roadPanel(st,traffic,history,notice,range,pace,locate,nearby,release){
@@ -277,29 +386,45 @@ export function initialView({list,position},w,h){
     l=Math.min(l,p.x);t=Math.min(t,p.z);
     r=Math.max(r,p.x);b=Math.max(b,p.z);
   }
-  const world=Math.min(w/50500,h/43000);
-  const fit=.86*Math.min(w/(r-l),h/(b-t));
-  const level=clamp(Math.floor(Math.log2(fit/world)),0,5);
-  return level?{level,x:(l+r)/2,z:(t+b)/2}:{level:0};
+  // Fit the geometry once in CSS pixels. Leave room for both end pins
+  // even on a tall pass, a very short import or an ultrawide display.
+  const fit=Math.min(Math.max(1,w-56)/Math.max(10,r-l),Math.max(1,h-54)/Math.max(10,b-t));
+  return {level:0,x:(l+r)/2,z:(t+b)/2,fit};
 }
 
 // The setup map and the ride map use the same pan and zoom behaviour.
-function mapControls(state,others=()=>[],framing=null) {
+function mapControls(state,others=()=>[],framing=null,metric=true) {
   const zoom=h("canvas.al-overview",{width:900,height:720,hidden:true});
   const cart={level:0},bound=state.edge===IMPORTED?501000:24500;
-  let drag;
+  const atlas=!!framing?.list;
+  const ruler=atlas?h("span.al-distance-scale",{"aria-hidden":"true"}):null;
+  let drag,home;
   const mapView=()=>{
-    if(zoom.hidden||!zoom.isConnected||!zoom.clientWidth)return;
-    if(framing){
-      // Start close to the next turn in free ride. Fit named routes to
-      // the actual map aspect ratio, then leave pan and zoom to the rider.
-      Object.assign(cart,initialView(framing,zoom.clientWidth,zoom.clientHeight));
+    if(zoom.hidden||!zoom.isConnected||!zoom.clientWidth||!zoom.clientHeight)return;
+    const width=zoom.clientWidth,height=zoom.clientHeight;
+    if(atlas){
+      if(home?.width!==width||home.height!==height){
+        home={...initialView(framing,width,height),width,height};
+        cart.fit=home.fit;cart.metric=metric;cart.route=framing;
+        if(!cart.level){cart.x=home.x;cart.z=home.z;}
+      }
+    }else if(framing){
+      Object.assign(cart,initialView(framing,width,height));
       framing=null;
     }
     drawMap(zoom,state,others(),"full",cart);
     plus.disabled=cart.level===5;
     minus.disabled=!cart.level;
-    reset.textContent=cart.level && cart.x==null?"World":"Locate";
+    reset.textContent=cart.level && cart.x==null?(atlas?"Fit route":"World"):"Locate";
+    if(atlas){
+      zoom.style.touchAction=cart.level?"none":"pan-y";
+      const unit=metric?1000:1609.344;
+      const span=cart.units*68/unit;
+      const step=10**Math.floor(Math.log10(span));
+      const size=step*(span>=5*step?5:span>=2*step?2:1);
+      ruler.style.width=(size*unit/cart.units)+"px";
+      ruler.textContent=metric&&size<1?Math.round(size*1000)+" m":Number(size.toPrecision(2))+(metric?" km":" mi");
+    }
   };
   const zoomBy=(n,pointer)=>{
     const level=clamp(cart.level+n,0,5);
@@ -312,17 +437,19 @@ function mapControls(state,others=()=>[],framing=null) {
       cart.z=clamp((cart.z??(cart.level?centre.z:cart.originZ||0))+(pointer.clientY-rect.top-rect.height/2)*shift,-bound,bound);
     }
     cart.level=level;
-    if(!cart.level)cart.x=cart.z=null;
+    if(!cart.level){cart.x=home?.x;cart.z=home?.z;}
     mapView();
   };
   const minus=btn("−",()=>zoomBy(-1)),plus=btn("+",()=>zoomBy(1));
   minus.setAttribute("aria-label","Zoom out");plus.setAttribute("aria-label","Zoom in");
   const reset=btn("Locate",()=>{
     cart.level=cart.level && cart.x==null?0:4;
-    cart.x=cart.z=null;mapView();
+    cart.x=cart.level?null:home?.x;
+    cart.z=cart.level?null:home?.z;
+    mapView();
   });
-  const tools=h("div.al-map-tools",{hidden:true},minus,reset,plus);
-  zoom.setAttribute("aria-label","Route terrain and roads. Drag to explore.");
+  const tools=h("div.al-map-tools",{hidden:true},ruler,minus,reset,plus);
+  zoom.setAttribute("aria-label",atlas?circuits[state.name].name+" route in orange. Start marked in green. Select the route or move the elevation slider for distance, height and gradient.":"Route terrain and roads. Drag to explore.");
   let wheelAt=-Infinity;
   zoom.addEventListener("wheel",e=>{
     if(e.ctrlKey||e.metaKey||e.altKey||!e.deltaY)return;
@@ -561,7 +688,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       settings.equal=true;settings.rivals=book.tourStrength||0;
     }
     if(opponent)ghost=opponent;
-    explore=false;redraw();
+    explore=!entry;redraw();
   }
   const api=astraAPI(owner);
   let eventReady=false,refreshEvent=()=>{},stopEvent=()=>{};
@@ -683,11 +810,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   if(sky==="forecast")sky="live";
   const savedLight=restored?.ride?.lighting;
   let lightingMode=savedLight==="cycle"||Object.hasOwn(lighting,savedLight)?savedLight:"day";
-  let group=null,analyse,active=false,scene,frame=0,manual=false,watts=140,pace=27;
+  let group=null,analyse,returning,active=false,scene,frame=0,manual=false,watts=140,pace=27;
   let peers=restored?.ride?.bunch||[],wheel,meetup,pack,input={},rollout=0,clock=0,tag=0,stopDraw=()=>{},refresh=()=>{};
   // Measurements remain local unless the rider asks to update their private profile.
   const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:wardrobe.position,psi:wardrobe.psi,parts:wardrobe.parts,bike:wardrobe.bike};
-  let remember=false,fields=[],rider,explore=false,showFPS=false;
+  let remember=false,fields=[],rider,explore=!!picked&&picked!=="free",showFPS=false;
   const displayPrefs=()=>({quality,rate,season,lighting:lightingMode,sky:sky==="forecast"?"live":sky,density,fps:showFPS,
     distance:chase.distance,height:chase.height,comfort:chase.comfort,hud:[...hud]});
   function applyDisplay(d){
@@ -1133,21 +1260,23 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const tour=circuits[state.name];
     const preview=btn([icon("explore",18),h("span",{},"Map")],()=>{
       explore=!explore;expand();
-      if(explore)details.scrollIntoView({block:"nearest"});
+      if(explore)atlas.scrollIntoView({block:"nearest"});
     },".al-preview");
     preview.setAttribute("aria-label","Explore route map");
     const trip=banner(location(),paused?roadName():tour.name,
       paused?null:state.name==="free"?far(publicRoads.reduce((s,r)=>s+r.length,0))+" of roads":
         event&&track?.loop?track.kind:far(route.length)+" · "+high(route.gain)+" ascent · "+display(route.steepest*100,1)+"% max",preview);
     const details=h("div.al-explore");
-    const framing=track?null:paused||state.name==="free"?{position:at(state)}:route;
-    const controls=mapControls(state,undefined,framing);
+    const previewRoute=!paused&&state.name!=="free";
+    const framing=previewRoute?route:track?null:{position:at(state)};
+    const controls=mapControls(state,undefined,framing,metric);
     const {zoom,tools,mapView}=controls;
     const wide=matchMedia("(min-width:880px), (min-width:740px) and (max-height:550px)");
-    const atlas=h("div.al-atlas",{},zoom,tools);
-    details.append(atlas,h("div.al-key",{},
-      (track?["Forest","Fields","Rock"]:["Forest","Fields","Sand","Rock","Water"]).map(label=>h("span",{},label))));
-    if(!paused && state.name!=="free")details.append(elevation(state,route,controls,far,high));
+    const atlas=h(previewRoute?"div.al-atlas.al-route-atlas":"div.al-atlas",{},zoom,tools);
+    details.append(atlas);
+    if(previewRoute)details.append(elevation(state,route,controls,far,high));
+    else details.append(h("div.al-key",{},
+      (track?["Forest","Fields","Rock"]:["Forest","Fields","Sand","Rock","Water"]).map(label=>h("span",{"data-land":label},label))));
     if(!paused && state.name==="free"){
       const first=h("div.al-first",{role:"group","aria-label":"First junction"},h("b",{},"First junction"),h("span",{},near(left(state))));
       const choices=turnButtons(state,metric,k=>{
@@ -1159,14 +1288,15 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     const expand=()=>{
       preview.setAttribute("aria-expanded",String(explore));
+      preview.setAttribute("aria-label",explore?"Hide map":"Explore route map");
       preview.lastChild.textContent=explore?"Hide map":"Map";
       tools.hidden=zoom.hidden=details.hidden=!wide.matches&&!explore;
     };
     const observer=new ResizeObserver(mapView);
     observer.observe(zoom);
     wide.addEventListener("change",expand);
-    let stopScout=()=>{},closeHandoff;
-    endPreview=()=>{closeHandoff?.();stopScout();observer.disconnect();wide.removeEventListener("change",expand);};
+    let stopScout=()=>{},closeHandoff,closeRoutes;
+    endPreview=()=>{closeHandoff?.();closeRoutes?.();stopScout();observer.disconnect();wide.removeEventListener("change",expand);};
     course.append(trip);
     if(paused&&stats)course.append(stats,training);
     expand();
@@ -1175,15 +1305,24 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         h("div",{},h("strong",{},"Grand Tour"),h("small",{},stages[state.stage][1]+" · "+(state.tt?"No drafting":"Equal equipment"))),
         !paused&&btn("Leave stage",()=>chooseCourse(stages[state.stage][0]))));
     }else if(!paused&&!event) {
-      const picker=label("Route",select([...Object.entries(circuits).filter(([k])=>!track?.key||k!=="imported").map(([k,r])=>[k,k===state.name?r.name:(k.startsWith("region")?region(24+r.start)+" · ":"")+r.name+" · "+r.kind]),...summits.map(s=>[s.key,s.name+" · "+s.peak+" m"])],track?.key||state.name,k=>{
-          if(k.startsWith("summit"))return chooseCourse(k);
-          ghost=null;event=null;
-          if(k!=="imported")setTrack(null);startPoint(k,state.dir);selected="";redraw();
-        }));
+      function pickRoute(id,dir,choice){
+        const climb=summits.findIndex(s=>s.key===id);
+        const continent=continentRoutes.find(r=>r.id===id);
+        ghost=null;event=null;selected="";
+        if(id!=="imported")setTrack(climb>=0?summitCourse(climb):continent?continentCourse(id):null);
+        startPoint(track?"imported":id,dir??(track?1:state.dir));
+        if(choice)state.homePlan=choice;
+        explore=true;
+        redraw();
+      }
+      const picker=label("Route",select([...Object.entries(circuits).filter(([k])=>!track?.key||k!=="imported").map(([k,r])=>[k,k===state.name?r.name:(k.startsWith("region")?region(24+r.start)+" · ":"")+r.name+" · "+r.kind]),...summits.map(s=>[s.key,s.name+" · "+s.peak+" m"])],track?.key||state.name,k=>pickRoute(k)));
       const routeFields=h("div.al-picker",{},
         label("Direction",select(track?[["1","Forward"],["-1","Reverse"]]:[["1","Anticlockwise"],["-1","Clockwise"]],String(state.dir),dir=>{
           if(state.startCafe){state.dir=Number(dir);atCafe(state.startCafe);return;}
-          startPoint(state.name,Number(dir));ghost=null;event=null;redraw();
+          const p=state.homePlan;
+          startPoint(state.name,Number(dir));
+          if(p)state.homePlan=timePlan(state.name,state.dir,p.budget,p.watts);
+          ghost=null;event=null;redraw();
         })));
       const first=route.list[0];
       if(state.name==="free"&&!event){
@@ -1207,10 +1346,24 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           redraw();
         })));
       }
-      // The title itself is the native route picker. Keep the visible name
-      // and map accessible even with the optional start controls folded away.
+      // Keep the native route select for clients without modal support.
       const place=trip.querySelector(".as-place"),title=place.querySelector("h3");
-      const name=h("div.al-picker.as-route-name",{},title,icon("chev",18),picker);
+      const name=h("div.al-picker.as-route-name",{},title,picker);
+      if(globalThis.HTMLDialogElement?.prototype.showModal){
+        picker.setAttribute("aria-hidden","true");
+        picker.querySelector("select").tabIndex=-1;
+        const change=btn([h("span",{},"Change route"),icon("chev",16)],()=>{
+          const rows=routeChoices(routeInfo()?.route||state.name,state.dir,ridePrefs?.favorites);
+          closeRoutes=browseRoutes(change,rows,far,high,rider,state.homePlan,row=>{
+            closeRoutes=null;
+            if(!row)return;
+            if(row.selected&&!row.choice){explore=true;expand();}
+            else pickRoute(row.id,row.dir,row.choice);
+          });
+        },".as-route-change");
+        change.setAttribute("aria-haspopup","dialog");
+        name.append(change);
+      }else name.append(icon("chev",18));
       place.querySelector("small").after(name);
       const startChoices=[...routeFields.querySelectorAll("select")];
       routeSummary=startChoices.map(el=>el.selectedOptions[0]?.textContent).filter(Boolean).join(" · ");
@@ -1251,12 +1404,16 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       actions.append(scoutButton);
       if(guide)actions.append(guide);
     }
+    if(state.homePlan&&!paused)course.append(timeSummary(state.homePlan,()=>{
+      delete state.homePlan;
+      redraw();
+    }));
     course.append(details);
     if(event){
       const schedule=meet();block.append(schedule);
       requestAnimationFrame(()=>{if(schedule.isConnected)schedule.scrollIntoView({block:"nearest"});});
     }
-    const displayPanel=h("section.rr-panel.as-display",{},h("h3",{},icon("contrast"),"World & sound"),
+    const environment=h("section.rr-panel.as-display",{},h("h3",{},icon("contrast"),"World & sound"),
       label("Lighting",select([["cycle","Day to night"],...Object.entries(lighting).map(([k,v])=>[k,v.name])],lightingMode,k=>{lightingMode=k;})),weatherPicker(),sounds.setup());
     block.append(label("Ride with",select(state.stage!=null?[["race","Grand Tour"]]:event?[["friends","Event riders"]]:groupSelect().filter(([k])=>!offline||k!=="friends"),mode,k=>{mode=k;selected="";event=null;broadcast=false;redraw();})));
     if((mode==="solo"||mode==="friends")&&!event&&state.stage==null&&!state.tt){
@@ -1270,7 +1427,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       })),hint);
       describe();
     }
-    const graphics=h("div.ax-graphics",{},h("h3",{},icon("sliders"),"Graphics & display"),
+    const graphics=h("section.rr-panel.ax-graphics",{},h("h3",{},icon("sliders"),"Graphics & display"),
       label("Season",select([["calendar","Seasonal snow line"],["summer","Summer"],["autumn","Autumn"],["winter","Winter"],["spring","Spring"]],season,k=>{season=k;})),
       label("Graphics",select([["auto","Adaptive"],["cinematic","Cinematic · up to 4K"],["ultra","Ultra"],["high","High"],["balanced","Balanced"],["performance","Performance"]],quality,k=>{quality=k;})),
       label("Frame target",select([["0",mac?"Adaptive · 60–120 fps":"Display refresh"],["60","60 fps"],["90","90 fps"],["120","120 fps"],...(mac?[["144","144 fps"],["165","165 fps"],["240","240 fps"]]:[])],String(rate),k=>rate=Number(k))));
@@ -1313,7 +1470,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       graphics.append(h("small",{},s?s.name+" · "+s.width+" × "+s.height+" · "+s.hz+" Hz":"Use the Ride menu to select a display or show live data."));
       graphics.append(label("Render resolution",select([["0","Adaptive"],["1080","Up to 1080p"],["1440","Up to 1440p"],["2160","Up to 4K"],["2880","Up to 5K"],["3384","Up to 6K"],["4320","Up to 8K"]],String(state.pixels||0),v=>state.pixels=Number(v))));
     }
-    displayPanel.append(graphics);
+    const displayPanel=h("div.as-group.as-split",{},environment,graphics);
     if(mode==="twin")block.append(twinSetup(forms,settings,paused,peers[0]));
     if(mode==="race")block.append(h("small",{},"Virtual field · "+category(book.rating)+" · "+(book.rating||1000)+" rating"));
     if(mode==="race"&&!paused&&state.stage==null&&!event)block.append(virtualFormat(state,book));
@@ -1370,7 +1527,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         if(!mac)quick.append(receiver());
       }
     }
-    displayPanel.append(h("label.al-remember",{},frames,"Show frame rate"));
+    // During recovery the pairing panel can already be above the tabs.
+    if(devices.children.length>1&&devices.querySelector(".as-devices"))devices.classList.add("as-split");
+    graphics.append(h("label.al-remember",{},frames,"Show frame rate"));
     const status=btn([icon(connected?"wave":"bolt"),h("span",{},connected?connected+" connected":mac?"Mac Bluetooth":"Devices",
       h("small",{},hasSensor?"Sensor input":"Simulated watts won’t be saved")),icon("chev",17)],()=>selectArea("Devices"),".as-status");
     status.setAttribute("aria-label","Manage devices");
@@ -1410,7 +1569,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
                 const i=summits.findIndex(s=>s.key===course);
                 setTrack(i>=0?summitCourse(i):continentRoutes.some(r=>r.id===course)?continentCourse(course):null);
                 startPoint(track?"imported":course,dir);
-                mode="solo";broadcast=cohesion=explore=false;
+                mode="solo";broadcast=cohesion=false;explore=true;
                 redraw();selectArea("Ride");
               }
             });
@@ -1542,7 +1701,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       h("div",{id:"as-fit-copy"},icon("download",20),h("div",{},h("b",{},mac?"FIT file on this Mac":"FIT download"),
         h("small",{},"Saving clears this draft. Choose Keep for later to finish on this device."))));
     return h("div.as-finish",{},
-      h("section.rr-panel.as-report",{},banner(location(),roadName()),stats,averages,routeMap,!astraAccount&&name,
+      h("section.rr-panel.as-report",{},banner(location(),roadName()),stats,averages,routeMap,timeResult(state.homePlan,state.seconds),!astraAccount&&name,
         h("small.as-private",{},icon("info",16),astraAccount?"Virtual distance and elevation":offline?"Local FIT file · Virtual distance and elevation":"Private · Virtual distance and elevation")),
       h("div.as-group",{},file,detail,analysisPanel(ride.analysis,hasReplay?t=>watch(replay,Math.max(0,t-2)):null),h("div.as-links.as-export",{},
         peak&&btn([icon("download",18),"Download ride card"],card),download),discard));
@@ -1883,6 +2042,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     state.chase={...chase};
     state.cp=rider.cp;state.parts=rider.parts;
     climate(0);
+    returning=guideRide(state,rider);
     raceSetup(state,event,manual);
     if(mode!=="race"||state.stage!=null||event)delete state.virtualFormat;
     state.attempt??=beginAttempt(state);
@@ -1984,6 +2144,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     // Score only measured power or explicitly simulated efforts. Wheel and
     // cadence estimates can move the bike but never qualify as an attack.
     const power=manual&&dt>0?(state.joules-startWork)/dt:effortInput.pwr;
+    returning?.step(dt,power,approach.id,metres);
     analyse(state,dt,power,friends??(traffic?.partner?traffic.shelter:peers),group?.health(clock),trainer);
     sample();
     rollout+=dt;
@@ -2046,9 +2207,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const [,name,units,symbol]=gaugeChoices.find(([k])=>k===key);
       const node=stat(key,units,symbol);node.title=name;return node;
     });
+    const home=homeClock();
     const top=h("section.al-card.al-top",{},
       h("div.al-totals",{},stat("speed",unit+"/h","gauge"),...centre,stat("time","Time","today")),
-      h("div.al-heading",{},icon("mountain",18),automatic,road,ascent),art);
+      h("div.al-heading",{},icon("mountain",18),automatic,road,ascent),art,home.el);
     const crowd=h("div.al-crowd");
     const names=h("div.al-names");
     const forkBox=h("div.al-turn",{hidden:true}),tip=h("div.al-tip",{hidden:true,role:"status"});
@@ -2064,6 +2226,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(traffic?.partner){traffic.leave();notice(traffic.shared?"Left the virtual ride":"Riding solo");}
       state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
       state.dir*=-1;state.pick=null;state.name=track?"imported":"free";
+      if(state.homePlan&&state.homePlan.arrived==null)state.homePlan.turned=true;
+      returning?.update();
       resetHandling();
       // Split the replay at the exact turnaround. Repeated taps before
       // the next physics tick replace the point instead of stacking it.
@@ -2159,6 +2323,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       wheel?.release();
       state.attempt.valid=false;ghostBase=null;
       state.pick=n;state.name="free";
+      returning?.update();
       for(const q of peers)if(q.edge===state.edge){q.pick=n;q.name="free";}
       if(mode==="pace" && pack.edge===state.edge && pack.dir===state.dir){
         pack.pick=n;pack.name="free";
@@ -2290,6 +2455,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         }
         options.replaceChildren(...junction.buttons);
       }
+      junction.returnTimes(state.homeGuide);
       const selectedExit=junction.choices.find(q=>q.pick===n.choice);
       const range=turnInfo.update(remain,selectedExit);
       // Announce the incoming junction and changed choices, never every metre.
@@ -2311,7 +2477,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         (state.draftWatts?" · ≈"+state.draftWatts+" W saved":"");
       draft.update(state.draftWatts);
       reserve.textContent="Reserve "+display((state.reserve??20000)/200)+"% · "+(ftp?"FTP ":"Est. FTP ")+rider.cp+" W · Line "+display(state.lane,1)+" m"+(values.gear?" · Gear "+values.gear:motion.get("self")?.gear?" · Est. gear "+motion.get("self").gear:"");
-      wheel?.refresh();meetup?.refresh();
+      wheel?.refresh();meetup?.refresh();home.update(state);
       if(splitNotice){notice(splitNotice);splitNotice="";}
       if(!racing.hidden&&roadControls&&!roadControls.el.hidden)roadControls.update();
       race.textContent=state.brake?"Braking":wheel?.suspended?"Wheel paused":wheel?.warning?"Gap opening":wheel?.active?"On wheel":traffic?"Riders":state.autoBraking?"Cornering":state.draft>.005?display(state.draft*100)+"% draft":"Race";
@@ -2452,10 +2618,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         const wide=desktop.wide.matches;
         const height=panel.clientHeight;
         const limit=!wide?8:height<605?3:height<=740?4:7;
-        // Reserve the space above the open controls for the chosen rider.
-        // Allow for the extra rider-type line on tall displays.
-        const room=traffic&&wide&&!racing.hidden?racing.offsetTop-crowd.offsetTop:Infinity;
-        const rows=traffic?clamp(Math.floor((room-90)/60),1,4):limit;
+        // Keep the roster above both Riders and Race controls. Budget for
+        // the heading and our own row, plus the extra line on virtual riders.
+        const room=wide&&!racing.hidden?racing.offsetTop-crowd.offsetTop:Infinity;
+        const rows=clamp(Math.floor((room-90)/(traffic?60:44)),1,traffic?4:limit);
         crowd.classList.toggle("ar-compact",room<150);
         // Friends keep priority in the live roster, even in a large pack.
         const visible=mode==="friends"?others.filter(q=>!q.ambient):others;

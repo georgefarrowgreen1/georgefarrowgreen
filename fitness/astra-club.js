@@ -612,10 +612,47 @@ export function nextRegroup(st,point){
   }
 }
 
+// Parallel legs of one district end at the same junction. Only call it
+// a rejoin if both riders are heading onto the same road from there.
+// Compare the remaining metres on each leg, never the distance through
+// the valley. Friend presence supplies speed, not power or body data.
+export function forkRejoin(st,riders,now){
+  if(st.tt||st.edge===IMPORTED||!riders.length)return;
+  const distance=left(st),next=fork(st);
+  let best,score=Infinity;
+  for(const r of riders){
+    if(!r.id||r.ghost||r.ambient||r.dir!==st.dir||r.edge===st.edge||r.edge===IMPORTED||
+       !roads[r.edge]||r.edge%8!==st.edge%8||!Number.isFinite(r.s)||r.s<0||r.s>roads[r.edge].length||
+       !Number.isFinite(r.speed)||r.speed<0||r.speed>35||
+       !Number.isFinite(r.received)||r.received>now||wheelStale(r,now)||fork(r).choice!==next.choice)continue;
+    const remaining=left(r);
+    // A speed on a descent says little about a distant climb. Show
+    // distances until both riders are within ten minutes at this pace.
+    const timed=st.speed>=1&&r.speed>=1&&distance/st.speed<=600&&remaining/r.speed<=600;
+    const gap=timed?remaining/r.speed-distance/st.speed:null;
+    const rank=timed?Math.abs(gap):600+Math.abs(remaining-distance);
+    if(rank<score||rank===score&&r.id<best.friend.id){
+      score=rank;
+      best={road:next.options[next.choice].name,distance,remaining,gap,friend:r};
+    }
+  }
+  return best;
+}
+
+// Prefer a stop beyond the merge over a summit on only one branch.
+// Check both itineraries from the current position to exclude a missed
+// pin on the next lap. The actual invitation still needs a button press.
+function sharedStop(st,merge){
+  const {edge,s,dir,name,pick}=st;
+  const after=travel({edge,s,dir,name,pick},merge.distance+.01);
+  const stop=nextRegroup(after);
+  if(stop&&nextRegroup(merge.friend,stop.point))return nextRegroup(st,stop.point);
+}
+
 // Opting in keeps a private reminder even if the rider ahead has already
 // crested. Never relay a friend's invitation to our other contacts.
 export function rollingRegroup(st,getRiders,notice,metric){
-  let chosen,offered,lastOffer,joined=false,near=false,direction;
+  let chosen,offered,lastOffer,joined=false,near=false,direction,rejoin="";
   const distance=m=>metric?m>=1000?round(m/1000)+" km":Math.round(m)+" m":
     m>=1609?round(m/1609)+" mi":Math.round(m/.3048)+" ft";
   const status=h("small");
@@ -629,8 +666,24 @@ export function rollingRegroup(st,getRiders,notice,metric){
     }
     refresh();
   });
-  const el=h("div.aw-meet",{hidden:true},status,toggle);
+  const arrival=h("small.aw-rejoin",{hidden:true});
+  const el=h("div.aw-meet",{hidden:true},status,toggle,arrival);
   function refresh(){
+    const now=performance.now(),riders=getRiders(now);
+    const merge=forkRejoin(st,riders,now);
+    let hint="";
+    rejoin="";
+    if(merge){
+      const {road,friend,gap,remaining}=merge;
+      const who=friend.label||"Friend",delta=Math.abs(gap);
+      const wait=delta<90?Math.round(delta/5)*5+" s":Math.round(delta/60)+" min";
+      const when=gap==null?who+" has "+distance(remaining)+" to go":
+        delta<5?"Together at this pace":who+" arrives about "+wait+(gap>0?" later":" earlier")+" at this pace";
+      hint="Rejoin on "+road+" in "+distance(merge.distance)+" · "+when;
+      if(gap!=null&&delta<=120&&merge.distance<=2000)rejoin="Rejoin · "+distance(merge.distance);
+    }
+    arrival.hidden=!hint;
+    if(arrival.textContent!==hint)arrival.textContent=hint;
     if(chosen){
       const next=direction===st.dir&&nextRegroup(st,chosen.point);
       if(!next)notice(chosen.distance<50?"Regroup here · Roll easy together":"Regroup off route");
@@ -641,25 +694,25 @@ export function rollingRegroup(st,getRiders,notice,metric){
       chosen=next;
     }
     if(!chosen){
-      const now=performance.now();
       let invite;
-      for(const r of getRiders(now)){
+      for(const r of riders){
         if(r.meet==null||r.dir!==st.dir||now-r.received>=5000)continue;
         const next=nextRegroup(st,r.meet);
         if(next&&(!invite||next.distance<invite.distance))invite={...next,from:r.label||"Friend"};
       }
       if(invite&&lastOffer!==invite.point)notice(invite.from+" · Regroup at "+invite.name+" · Join in Race controls");
       lastOffer=invite?.point;
-      offered=invite||nextRegroup(st);
+      offered=invite||(merge&&sharedStop(st,merge))||nextRegroup(st);
     }
     const target=chosen||offered;
-    el.hidden=!target;
-    if(!target)return;
+    el.hidden=!target&&!merge;
+    status.hidden=toggle.hidden=!target;
+    if(!target){status.textContent="";return;}
     status.textContent=(target.from?target.from+" · ":"")+target.name+" · "+distance(target.distance);
     toggle.textContent=chosen?(joined?"Leave regroup":"Cancel regroup"):target.from?"Join regroup":"Set regroup";
   }
   return {el,refresh,get point(){return joined||direction!==st.dir?undefined:chosen?.point;},
-    get label(){return chosen?"Regroup · "+distance(chosen.distance):"";}};
+    get label(){return chosen?"Regroup · "+distance(chosen.distance):rejoin;}};
 }
 
 // Bay arenas are inside the lake loop. The other passes are beyond the hills.
@@ -744,7 +797,12 @@ export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eve
   const j=!eventKind&&st.stage==null&&earthJunction(st);
   const earth=j&&{id:j.id,pick:j.pick,distance:Math.ceil(j.distance),angles:j.angles,options:j.options.map(o=>({
     length:Math.round(o.length),gain:Math.round(o.gain),grade:round(o.grade*100)}))};
+  // Public fork only. The phone knows the roads' names and elevation,
+  // so no route plan, measurements or target power need to leave this screen.
+  const guide=turns&&!eventKind&&st.stage==null&&st.edge!==IMPORTED&&!st.tt&&st.homeGuide;
   return {paths:4,edge:st.edge,...(st.edge!==IMPORTED?{s:st.s}:{}),dir:st.dir,pick:fork(st).choice,turns,social,sim,
+    ...(guide?{homeGuide:{minutes:guide.minutes,budget:guide.budget,
+      options:guide.options.map(({pick,minutes})=>({pick,minutes}))}}:{}),
     // A fixed circuit crosses the line in the same direction. Only share
     // this distinction, never the course or a rider's position on it.
     ...(st.edge===IMPORTED&&roads[IMPORTED].source.loop&&!j?{circuit:true}:{}),
@@ -894,17 +952,21 @@ export function turnButtons(st,metric,choose,shortcuts=false){
   const choices=junctionChoices(st,metric);
   const forward=Math.min(...choices.map(c=>Math.abs(c.bearing)));
   const straight=choices.findIndex(c=>Math.abs(c.bearing)===forward);
+  const readings=[];
   const buttons=choices.map(({pick,name,profile,grade,distance,gain,angle,hint},i)=>{
     const path="M"+profile.map((y,x)=>2*x+" "+(20-18*y).toFixed(1)).join("L");
     const strip=svg(`<svg class="ac-ridge" viewBox="0 0 96 24" preserveAspectRatio="none" aria-hidden="true">
       <path d="${path}V24H0Z" fill="currentColor" opacity=".22"/>
       <path d="${path}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`);
     const max=grade?(100*grade).toFixed(1)+"% max":"Flat";
-    const btn=key([h("span.ac-slope",{},arrow(angle),max),h("strong",{},name),strip,
+    const reading=h("span",{},max);
+    const btn=key([h("span.ac-slope",{},arrow(angle),reading),h("strong",{},name),strip,
       h("span.ac-length",{},distance,grade>0&&h("span",{},"↑"+gain))],()=>choose(pick));
     btn.className="ac-road";
     btn.dataset.slope=grade>=.08?"steep":grade>=.03?"hill":"easy";
-    btn.setAttribute("aria-label",[hint,name,distance,grade?gain+" ascent":null,max].filter(Boolean).join(", "));
+    const label=[hint,name,distance,grade?gain+" ascent":null,max].filter(Boolean).join(", ");
+    btn.setAttribute("aria-label",label);
+    readings.push({pick,reading,btn,max,label});
     if(shortcuts){
       const keys=[String(i+1)];
       if(i===0)keys.push("ArrowLeft");
@@ -927,7 +989,21 @@ export function turnButtons(st,metric,choose,shortcuts=false){
     });
     return label;
   }
-  return {buttons,select,choices};
+  // Picks are stable across travel directions, visual indices are not.
+  function returnTimes(guide){
+    for(const row of readings){
+      const minutes=guide?.options.find(o=>o.pick===row.pick)?.minutes;
+      const spare=guide?.budget-minutes;
+      const status=minutes?(spare<0?"over":spare<5?"tight":"fit"):undefined;
+      if(row.minutes===minutes&&row.status===status)continue;
+      row.minutes=minutes;row.status=status;
+      row.reading.textContent=minutes?minutes+" min":row.max;
+      if(status)row.btn.dataset.return=status;else delete row.btn.dataset.return;
+      row.btn.setAttribute("aria-label",row.label+(minutes?", "+minutes+" min to return"+
+        (status==="over"?", over time":status==="tight"?", tight for time":""):""));
+    }
+  }
+  return {buttons,select,choices,returnTimes};
 }
 
 function profile(canvas,points){
@@ -1248,6 +1324,7 @@ export function openCompanion(owner,current,metric=true,accountLink){
   let choices;
   const chart=h("canvas",{width:680,height:92,"aria-label":"Elevation ahead"});
   const map=h("canvas",{width:680,height:334,"aria-label":"Ride map"});
+  const home=h("span.ac-return",{hidden:true});
   const mapToggle=key("Overview",()=>{zoom=(zoom+1)%3;view={level:zoom===2?4:0,metric};drag=null;paint();});
   const metrics=defaultTiles.map(()=>h("b",{},"—"));
   const tiles=h("div.ac-metrics",{},metrics.map(value=>h("div",{},h("small"),value)));
@@ -1288,7 +1365,7 @@ export function openCompanion(owner,current,metric=true,accountLink){
   peloton.menu.onchange=paint;
   const preview=h("div.ac-profile",{},climb,chart),guidance=h("div.ac-guidance",{},road,instruction);
   const panel=h("section",{hidden:true},
-    h("div.ac-directions",{},guidance,h("div.ac-map",{},map,draft.el,mapToggle),turns),
+    h("div.ac-directions",{},guidance,h("div.ac-map",{},map,home,draft.el,mapToggle),turns),
     h("div.ac-data",{},workout.el,!accountLink&&gears,tiles,preview,slopes.el,group.el,peloton.el,settingsPanel,
       !accountLink&&[wave,actions],feedback));
   const waiting=companionStandby(status,!!accountLink);
@@ -1391,6 +1468,15 @@ export function openCompanion(owner,current,metric=true,accountLink){
     }
     turns.hidden=!show;
     choices?.select(st.earth?.pick??st.pick);
+    const guide=!imported&&show&&st.homeGuide;
+    choices?.returnTimes?.(guide||null);
+    home.hidden=!guide;
+    if(guide){
+      const spare=guide.budget-guide.minutes;
+      const text=guide.minutes+" min to return · "+(spare<0?-spare+" min over":spare===0?"No spare time":spare+" min spare");
+      if(home.textContent!==text)home.textContent=text;
+      home.classList.toggle("ac-tight",spare<5);
+    }
     workout.update(st.cue,null,Date.now()-last);
     draft.update(st.draftWatts);
     if(Number.isFinite(st.cad))seen.add("Cadence");

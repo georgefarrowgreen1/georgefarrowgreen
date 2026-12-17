@@ -1,6 +1,6 @@
 // Static detail lives in the same streamed tiles as the road. All positions
 // are in metres, including the gallery clearance and the marina waterline.
-import {at,portal,cascades,village,crowds,roads,TAU,PI,boardwalk,IMPORTED,wrap,turnBearing,turnAngles} from "./alpine-course.js";
+import {at,publicRoads,fork,portal,cascades,village,crowds,roads,TAU,PI,boardwalk,IMPORTED,wrap,turnBearing,turnAngles} from "./alpine-course.js";
 export {boardwalk};
 import {cover,biomeAt,railwayNear,cafeAt,earthTown,earthCrossing,inWater,roadLift} from "./alpine-land.js";
 const {sin,cos,abs,floor,hypot,min,max}=Math;
@@ -170,6 +170,15 @@ function windMarkers(m,{edge,a,b},ground,economy){
 // A private GPX, a track or a summit road has no exits to advertise.
 const boardSites=new WeakMap();
 const worldAdvance=145,earthAdvance=46;
+// The lakeside and inner mountain lanes share one apron as they merge.
+// The Opal and Sapphire bay lanes join the same apron from the other
+// side. Mount one board on the outer left verge of each shared entrance.
+export const guideAdvance=56;
+export function guideRoad(edge,dir){
+  if(edge>16&&edge!==21)return edge;
+  const i=edge%8;
+  return dir<0?i+8:i===0||i===5?i+16:i;
+}
 function approach(road,a,b,margin=0){
   if(road.id===IMPORTED){
     if(!road.exits)return;
@@ -181,11 +190,84 @@ function approach(road,a,b,margin=0){
       if(road.exits){
         for(const exit of road.exits[0].options)
           sites.push({edge:road.id,s:wrap(exit.s-earthAdvance*dir,road.length),dir});
-      }else sites.push({edge:road.id,s:dir===1?road.length-worldAdvance:worldAdvance,dir});
+      }else{
+        sites.push({edge:road.id,s:dir===1?road.length-worldAdvance:worldAdvance,dir});
+        sites.push({edge:road.id,s:dir===1?road.length-guideAdvance:guideAdvance,dir,guide:true});
+      }
     }
     boardSites.set(road,sites);
   }
   for(const site of sites)if(a.s<=site.s+margin&&b.s>site.s-margin)return site;
+}
+
+// The empty 768 × 256 strip of the tree atlas holds all 31 public road
+// names. Reserve the imported slot for an arrow, never a private label.
+const nameCell=id=>[256+192*(id%4),768+32*floor(id/4)];
+export function destinationAtlas(c){
+  c.save();
+  c.fillStyle="#fff";c.font="bold 24px sans-serif";c.textBaseline="middle";
+  for(const {id,name} of publicRoads){
+    const [x,y]=nameCell(id);
+    c.fillText(name,x+5,y+17,182);
+  }
+  c.translate(...nameCell(IMPORTED));c.translate(4.8,4.8);c.scale(.7,.7);c.beginPath();
+  for(const [x,y] of [[16,3],[28,14],[25,17],[18.5,11],[18.5,28],[13.5,28],[13.5,11],[7,17],[4,14]])
+    c.lineTo(x,y);
+  c.closePath();c.fill();c.restore();
+}
+// Cache all the real bearings on a public entrance. Two adjacent lanes
+// can share a sign but approach it from slightly different directions.
+const arrows=new Map();
+export function guideArrows(st){
+  if(st.edge===IMPORTED)return;
+  const key=st.dir*(1+st.edge);
+  if(!arrows.has(key)){
+    const angles=turnAngles(fork({edge:st.edge,dir:st.dir,pick:0}).options.map((_,i)=>turnBearing(st,i)));
+    arrows.set(key,angles);
+  }
+  return arrows.get(key);
+}
+function destinationBoard(m,site,ground){
+  const p=at(site),n=[-p.fx,0,-p.fz];
+  // Prefer the riding side, checking against every neighbouring road.
+  // The small tilt towards the lane keeps the lettering legible up close.
+  const side=[-1,1].find(sign=>[5.6,6.9,8.2,9.5,10.8].every(d=>{
+    const [x,,z]=pointAt(p,0,d*sign),g=ground(x,z);
+    return g.dist>5.2&&abs(g.y-p.y)<1.4&&!inWater(x,z);
+  }));
+  if(!side)return;
+  const v=(u,h,d=0)=>{
+    const [x,y,z]=pointAt(p,h,8.2*side+u);
+    d-=side*u*.13;
+    return [x+p.fx*d,y,z+p.fz*d];
+  };
+  const options=fork({...site,pick:0}).options;
+  const angles=guideArrows(site);
+  const rows=options.map((road,pick)=>({road,pick,angle:angles[pick]})).sort((a,b)=>a.angle-b.angle);
+  const alloy=[.49,.56,.58],top=.99+rows.length*.92;
+  for(const u of [-1.88,1.88]){
+    m.tube(v(u,-1.52,.17),v(u,top-.11,.17),.088,.076,alloy,6);
+    m.tube(v(u,-.68,.17),v(u,.32,.17),.132,.132,metal,6);
+  }
+  for(const [j,{road,pick,angle}] of rows.entries()){
+    const hi=top-j*.92,lo=hi-.884;
+    const corner=[[-2.6,lo],[2.6,lo],[2.6,hi],[-2.6,hi]];
+    const pt=(i,d)=>v(...corner[i],d);
+    for(let i=0;i<4;i++){
+      const k=(i+1)%4;
+      m.quad(pt(i,0),pt(k,0),pt(k,.084),pt(i,.084),alloy);
+    }
+    m.quad(pt(0,.084),pt(1,.084),pt(2,.084),pt(3,.084),metal,[-n[0],0,-n[2]]);
+    m.quad(pt(0,0),pt(1,0),pt(2,0),pt(3,0),alloy,n);
+    const key=site.dir*(site.edge+1),[x,y]=nameCell(road.id);
+    // Signed row number distinguishes lettering from the rotating arrow.
+    // An inactive board still points along its own lane's bearings.
+    const face=[[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]];
+    for(const [u,t] of face)
+      m.vertex(v(-1.752+4.314*u,hi-.036-.812*t,-.009),n,[key,pick+1,0],(x+2+188*u)/1024,(y+1+30*t)/1024,66);
+    for(const [u,t] of face)
+      m.vertex(v(-2.562+.81*u,hi-.036-.812*t,-.009),n,[key,-pick-1,angle],(u-.5)*21,(t-.5)*21,66);
+  }
 }
 
 function directionBoard(m,site,ground){
@@ -216,8 +298,8 @@ function directionBoard(m,site,ground){
     m.quad(plate(l,.07),plate(k,.07),plate(j,.07),plate(i,.07),metal,back);
   }
   // Match the bearings and minimum arrow separation on the rider's HUD.
-  // All exits are white. Only the HUD knows the rider's chosen route.
-  const angles=turnAngles([0,1,2,3].map(i=>turnBearing(site,i)).filter(Number.isFinite));
+  // The more distant warning board shows every exit in white.
+  const angles=guideArrows(site)||turnAngles([0,1,2,3].map(i=>turnBearing(site,i)).filter(Number.isFinite));
   const centre=2.16;
   m.quad(v(-.058,1.44,-.02),v(.058,1.44,-.02),v(.058,centre,-.02),v(-.058,centre,-.02),white,front,23);
   for(const angle of angles){
@@ -318,7 +400,7 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
   const beach=road.source?.continent&&a.y<60&&biomeAt(a.x,a.z,road)==="coast"||edge===28||edge===4 || edge===3 && a.s>1800;
   const port=edge===16||edge===21||edge===0 && a.s<880 || edge===1 && a.s>1280 && a.s<1810 || edge===7 && a.s>2310;
   for(const d of [-1,1]){
-    if(cafeAt(edge,a.s)?.side===d||board?.dir===d)continue;
+    if(cafeAt(edge,a.s)?.side===d||board?.guide||board?.dir===d)continue;
     if((edge===16||edge===21)&&a.s>609&&a.s<917&&d===1)continue;
     // The branches share a shoulder for the first and last few metres.
     if(atFork && (edge<8?d>0:d<0)){
@@ -1059,7 +1141,10 @@ export function landmarks(m,{edge,a,b,i,joint},ground,rng,economy){
     const placements=passFeatures(road).sites.get(i);
     if(placements)for(const site of placements)ascentDetail(m,road,site,ground,economy);
   }
-  if(sign)directionBoard(m,sign,ground);
+  if(sign?.guide){
+    if(guideRoad(edge,sign.dir)===edge)destinationBoard(m,sign,ground);
+  }
+  else if(sign)directionBoard(m,sign,ground);
   const stop=cafeAt(edge,a.s,24);
   if(stop){
     if(a.s<=stop.s&&stop.s<b.s)coffeeHouse(m,stop,economy,rng);
@@ -1126,7 +1211,7 @@ export function landmarks(m,{edge,a,b,i,joint},ground,rng,economy){
   if(fan&&i%(economy?3:2)===0){
     const board=approach(road,a,b,4);
     for(const side of [-1,1]){
-      if(board?.dir===side||summit&&abs(a.s-road.climb)<24&&(side===1||!special))continue;
+      if(board?.guide||board?.dir===side||summit&&abs(a.s-road.climb)<24&&(side===1||!special))continue;
       const offset=side*5.11,[x,,z]=pointAt(a,0,offset);
       if(ground(x,z).dist>4.76){
         supporter(m,a,offset,i+side,rng);

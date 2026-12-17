@@ -27,7 +27,7 @@ const files = new Set([
   "alpine.js", "alpine-course.js", "alpine-desktop.js", "alpine-land.js", "alpine-light.js", "alpine-scene.js", "alpine-scenery.js",
   "astra-web.js", "astra-licence.js", "astra-club.js", "astra-continent.js", "astra-deck.js", "astra-earth.js", "astra-earth-data.js",
   "astra-expeditions.js", "astra-garage.js", "astra-identity.js", "astra-journeys.js", "astra-peloton.js", "astra-race-rules.js",
-  "astra-racing.js", "astra-regulars.js", "astra-tv.js", "astra-twin.js",
+  "astra-racing.js", "astra-regulars.js", "astra-planner.js", "astra-return.js", "astra-timing.js", "astra-tv.js", "astra-twin.js",
 ]);
 
 export async function astraHost(ctx, url) {

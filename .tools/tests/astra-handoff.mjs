@@ -2,7 +2,7 @@
 // synthetic Astra account. No sign-in cookies, real devices or external calls.
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {chromium} from "playwright";
+import {chromium,webkit} from "playwright";
 import {fixture} from "./unit/fixtures/fitness-social.mjs";
 import {licenceDB,hashAstraSession} from "../../functions/_astra-licence.js";
 import {onRequest} from "../../functions/api/fitness/[[path]].js";
@@ -18,7 +18,7 @@ await licenceDB(env);
 sql.prepare("INSERT INTO fx_astra_licences(id,issued_at,claimed_at) VALUES(?,?,?)").run("fixture",1,2);
 sql.prepare("INSERT INTO fx_astra_riders(id,handle,licence,salt,password,created_at) VALUES(?,?,?,?,?,?)")
   .run(id,handle,"fixture","salt","fixture",2);
-const browser=await chromium.launch({executablePath:process.env.CHROMIUM,
+const browser=process.env.WEBKIT?await webkit.launch():await chromium.launch({executablePath:process.env.CHROMIUM,
   args:["--disable-webgl","--host-resolver-rules=MAP * ~NOTFOUND"]});
 const errors=[],operations=[];
 async function device(width,token){
@@ -70,6 +70,42 @@ async function check(page,label){
   assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),label+" fits on screen");
   if(process.env.ALPINE_SHOTS)await page.screenshot({path:process.env.ALPINE_SHOTS+"/"+label+".png"});
 }
+async function checkHandoff(page,desktop){
+  const sheet=page.locator(".ah-dialog");
+  const fields=await sheet.locator(".ah-outgoing select").evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top));
+  assert.equal(fields.length,3);
+  assert.equal(new Set(fields).size,desktop?1:3,"Route controls fit one row on desktop and stack on phones");
+  assert.equal((await sheet.boundingBox()).width>=650,desktop);
+}
+async function checkLeaderboard(page){
+  // Exercise the real sheet with local results only. Include long names, a
+  // personal best and enough times to scroll beyond the first screen.
+  await page.evaluate(async()=>{
+    const {timesBoard}=await import("./astra-club.js");
+    const times=Array.from({length:18},(_,i)=>({
+      name:i?"Test rider "+(i+1):"NorthCoastEnduranceCyclingClub",seconds:2700+i*12
+    }));
+    timesBoard(document.querySelector("dialog.rr[open]"),async()=>({times}),"lake",{seconds:3100});
+  });
+  const board=page.locator("dialog.ax-board");
+  await board.getByText("Test rider 18",{exact:false}).waitFor();
+  const original=page.viewportSize();
+  for(const [width,height] of [[1280,870],[900,610],[390,740]]){
+    await page.setViewportSize({width,height});
+    await check(page,"leaderboard-"+width);
+    assert.equal((await board.boundingBox()).width>=650,width>=880);
+    const rows=board.getByRole("button",{name:/Race →/});
+    assert.ok(await rows.evaluateAll(nodes=>nodes.length===18&&nodes.every(row=>row.scrollWidth<=row.clientWidth+1)));
+    if(width>=880){
+      await rows.last().scrollIntoViewIfNeeded();
+      assert.ok(await board.evaluate(el=>el.scrollTop===0&&el.scrollHeight<=el.clientHeight+1),
+        "Leaderboard results scroll without pushing sharing controls or Close out of view");
+      await rows.first().scrollIntoViewIfNeeded();
+    }
+  }
+  await page.setViewportSize(original);
+  await button(board,"Close").click();
+}
 try{
   const phone=await device(320,"73".repeat(32)),host=await device(1280,"41".repeat(32));
   await phone.evaluate(()=>window.phone());
@@ -81,6 +117,7 @@ try{
   await phone.evaluate(()=>window.handoff());
   await select(phone,"Route").selectOption("lake");
   await select(phone,"Direction").selectOption("-1");
+  await checkHandoff(phone,false);
   await button(phone,"Send route").click();
   await phone.getByText("Route sent.").waitFor();
   await check(phone,"handoff-sent");
@@ -91,11 +128,15 @@ try{
   await button(setup,"Route handoff").click();
   await button(host,"Use route").waitFor();
   await check(host,"handoff-received");
-  assert.equal(await setup.locator(".al-picker select").first().inputValue(),"free");
+  await button(host,"Choose a different route").click();
+  await checkHandoff(host,true);
+  await check(host,"handoff-choose");
+  assert.equal(await setup.locator(".as-route-name h3").innerText(),"Free ride");
   assert.equal(operations.some(([,op,action])=>op==="handoff"&&action==="accept"),false);
   await button(host,"Use route").click();
   await host.locator(".ah-dialog").waitFor({state:"detached"});
-  assert.equal(await select(setup,"Route").inputValue(),"lake");
+  assert.equal(await setup.locator(".as-route-name h3").innerText(),"Lake Alba");
+  await checkLeaderboard(host);
   await setup.locator(".as-route-options").click();
   assert.equal(await select(setup,"Direction").inputValue(),"-1");
   await button(setup,"Devices").click();
@@ -112,5 +153,5 @@ try{
   await button(setup,"Pause").click();
   await phone.locator(".ac-wait:visible").waitFor();
   assert.deepEqual(errors,[]);
-  console.log("Phone handoff, explicit desktop acceptance and private Companion passed");
+  console.log("Phone handoff, desktop acceptance, leaderboard layout and private Companion passed");
 }finally{await browser.close();sql.close();}

@@ -1,11 +1,11 @@
 // Astra renderer. WebGL 2, self-contained geometry and materials.
 // Terrain, lanes, buildings, wheels and animated cyclists share metre coordinates.
-import {fork,earthJunction,left,portal,traffic,village,publicRoads,installCourse,IMPORTED,roadSurface,markingProfile,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI,partChoices,rearTeeth} from "./alpine-course.js";
+import {branch,circuits,wrap,fork,earthJunction,left,portal,traffic,village,publicRoads,installCourse,IMPORTED,roadSurface,markingProfile,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI,partChoices,rearTeeth} from "./alpine-course.js";
 
 import {terrain,cover,noise,snowRise,parcel,cafeAt,earthWater,inWater,earthTown,earthCrossing,roadLift,roadJunctions} from "./alpine-land.js";
 
 import {vertex,fragment,makeProgram,sunlight,driftClouds,frontDrift,contactLimit} from "./alpine-light.js";
-import {pointAt,plant,boardwalk,guardRail,verge,landmarks,waterfront,tuft,boulder,scree} from "./alpine-scenery.js";
+import {pointAt,plant,destinationAtlas,guideRoad,guideArrows,guideAdvance,boardwalk,guardRail,verge,landmarks,waterfront,tuft,boulder,scree} from "./alpine-scenery.js";
 
 const {sin,cos,sqrt,abs,floor,hypot,min,max,exp}=Math;
 function random(seed){
@@ -98,6 +98,7 @@ function textures(gl,economy,atlasBytes){
     }
     c.restore();
   }
+  if(!roads[IMPORTED])destinationAtlas(c);
   const tree=setup(1);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,atlas);
@@ -237,7 +238,12 @@ function indexRoads(){
     const a=road.points[i-1],b=road.points[i];
     const dx=b.x-a.x,dz=b.z-a.z,k=id(floor(a.x/grid),floor(a.z/grid));
     if (!cells.has(k)) cells.set(k,[]);
-    cells.get(k).push({a,b,dx,dz,inv:1/(dx*dx+dz*dz),edge:road.id,i,joint:joins.spans.get(road.id)?.get(i)});
+    // Keep tree crowns out of the sightline to each board. Reserve these
+    // verges once, alongside café terraces, rather than per terrain sample.
+    const edge=road.id;
+    const reserved=!indexed&&abs(min(a.s,road.length-a.s)-guideAdvance)<22||
+      !!cafeAt(edge,a.s,24)||edge>24&&(village(edge,a.s)||edge===29||edge===27);
+    cells.get(k).push({a,b,dx,dz,inv:1/(dx*dx+dz*dz),edge,i,joint:joins.spans.get(edge)?.get(i),reserved});
   }
 }
 function nearest(x,z) {
@@ -246,13 +252,13 @@ function nearest(x,z) {
   for(let i=cx-1;i<=cx+1;i++)for(let j=cz-1;j<=cz+1;j++){
     const segments=cells.get(id(i,j));
     if (!segments) continue;
-    for(const {a,b,dx,dz,inv,edge,joint} of segments){
+    for(const {a,b,dx,dz,inv,edge,joint,reserved} of segments){
       const vx=x-a.x,vz=z-a.z,t=clamp((vx*dx+vz*dz)*inv);
       const d=(vx-t*dx)**2+(vz-t*dz)**2;
       // Cut below both branches, including the coarser terrain grid.
       // Picking only the higher arm here lets turf poke through the other.
       if(joint?.shared&&d<169)cut=min(cut,mix(a.y,b.y,t)+d*.003-.02);
-      if(d<best){settled=!!cafeAt(edge,a.s,24)||edge>24&&(village(edge,a.s)||edge===29||edge===27);best=d;y=mix(a.y,b.y,t);arena=(edge===16||edge===21)&&a.s>610&&a.s<920&&d<470;}
+      if(d<best){settled=reserved;best=d;y=mix(a.y,b.y,t);arena=(edge===16||edge===21)&&a.s>610&&a.s<920&&d<470;}
     }
   }
   return {dist:sqrt(best),y:min(y,cut),arena,settled};
@@ -2200,13 +2206,14 @@ export function cameraPose(st,p,was,dt,portrait,reduced,nearby=0) {
 
 // Use exactly the drawing frustum for both the current patch and the views
 // around the next bend. A tile at the road centre precedes the distant verge.
-export function tilePatch(p,fx,fz,rx,rz,lens,margin=0){
+export function tilePatch(p,fx,fz,rx,rz,lens,margin=0,radius=2,seen){
   const tx=floor(p.x/tileSize),tz=floor(p.z/tileSize),rows=[];
-  for(let x=tx-2;x<=tx+2;x++)for(let z=tz-2;z<=tz+2;z++){
+  for(let x=tx-radius;x<=tx+radius;x++)for(let z=tz-radius;z<=tz+radius;z++){
     const dx=(x+.5)*tileSize-p.x,dz=(z+.5)*tileSize-p.z;
     const along=dx*fx+dz*fz,across=dx*rx+dz*rz;
     if(along< -126-margin||abs(across)>max(0,along)/lens+180+margin)continue;
-    rows.push({key:id(x,z),x,z,d:dx*dx+dz*dz});
+    const key=id(x,z);
+    if(!seen?.has(key))rows.push({key,x,z,d:dx*dx+dz*dz});
   }
   return rows;
 }
@@ -2214,26 +2221,34 @@ export function tilePatch(p,fx,fz,rx,rz,lens,margin=0){
 // Follow the selected road through hairpins, turns and summit turnarounds.
 // Use a short probe beyond the other exits as insurance against a late pick.
 export function tileAhead(st,lens=1){
-  const route=[],scenery=[],exits=[];
-  const view=(r,d)=>{
-    const q=at(travel({edge:r.edge,s:r.s,dir:r.dir,pick:r.pick,name:r.name},d));
-    return tilePatch(q,q.fx,q.fz,-q.fz,q.fx,lens,42).sort((a,b)=>a.d-b.d);
-  };
+  const route=[],scenery=new Map(),exits=new Map();
   const reach=clamp((st.speed||0)*7,96,240);
-  // Include the next tile boundary even on very tight switchbacks.
-  scenery.push(...view(st,10));
-  for(const d of [reach*.25,reach*.55,reach]){
-    const rows=view(st,d);
-    route.push(rows[0]);
-    scenery.push(...rows);
+  const probe=(d,pick=st.pick)=>at(travel({edge:st.edge,s:st.s,dir:st.dir,pick,name:st.name},d));
+  const byRange=(a,b)=>a.d-b.d;
+  // The frusta overlap heavily, especially when braking for a fork.
+  // Keep each scenery tile in its first probe's distance order. Preserve
+  // the three road samples at the head even if they share a tile.
+  for(const d of [10,reach*.25,reach*.55,reach]){
+    const p=probe(d);
+    const fresh=tilePatch(p,p.fx,p.fz,-p.fz,p.fx,lens,42,2,scenery);
+    for(const row of fresh.sort(byRange))scenery.set(row.key,row);
+    if(d!==10)route.push(scenery.get(id(floor(p.x/tileSize),floor(p.z/tileSize))));
   }
   const junction=st.edge===IMPORTED?earthJunction(st):left(st)<=reach?fork(st):null;
   const distance=junction?.distance??left(st);
   if(junction&&distance<=reach)for(let i=0;i<junction.options.length;i++){
     if(i===(junction.pick??junction.choice))continue;
-    exits.push(...view({...st,pick:i},distance+70).slice(0,4));
+    // Only the closest four tiles of an alternative exit are wanted.
+    // At a 42 m margin they always fall in its immediate 3 × 3 patch.
+    const p=probe(distance+70,i);
+    const rows=tilePatch(p,p.fx,p.fz,-p.fz,p.fx,lens,42,1).sort(byRange);
+    for(const row of rows.slice(0,4)){
+      exits.set(row.key,row);
+      scenery.delete(row.key);
+    }
   }
-  return [...route,...exits,...scenery];
+  for(const row of route){exits.delete(row.key);scenery.delete(row.key);}
+  return [...route,...exits.values(),...scenery.values()];
 }
 
 // Only one task is queued to the landscape worker. New steering decisions
@@ -2328,6 +2343,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
   gl.useProgram(program);
   const uniform=name=>gl.getUniformLocation(program,name);
   const camera=["eye","forward","right","up","lens","time"].map(uniform);
+  const guidePanel=uniform("guidePanel"),guideAngles=uniform("guideAngles");
   const transport=uniform("transport"),headlamp=uniform("headlamp");
   gl.uniform1i(uniform("grain"),0);gl.uniform1i(uniform("forest"),1);
   gl.uniform1i(uniform("ridge"),3);
@@ -2581,6 +2597,13 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     // epoch, so a late joiner sees the same vehicles, boats and cable cars.
     const epoch=reduced?0:Date.now()/1000;
     gl.uniform1f(transport,epoch%2640);
+    if(st.edge!==IMPORTED&&left(st)<500){
+      const angles=guideArrows(st);
+      gl.uniform4f(guideAngles,angles[0],angles[1],angles[2],angles[3]||0);
+      // A spectated rider may supply only a position, without a plan.
+      const pick=Number.isInteger(st.pick)?st.pick:st.name&&circuits[st.name]?branch(circuits[st.name],wrap(st.edge+st.dir)):-1;
+      gl.uniform2f(guidePanel,st.dir*(guideRoad(st.edge,st.dir)+1),pick);
+    }else gl.uniform2f(guidePanel,0,0);
     const lamp=pointAt(p,.92,riderLine(st));
     gl.uniform4f(headlamp,lamp[0],lamp[2],p.fx,p.fz);
     for(const [k,v] of [eye,forward,right,up].entries())gl.uniform3fv(camera[k],v);

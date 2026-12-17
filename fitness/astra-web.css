@@ -241,4 +241,15 @@ body:has(.ax-licence[open]) .aw-dashboard{display:none}
   .aw-home.aw-connected section{padding-top:22px}
   .aw-home.aw-connected::after{background:linear-gradient(#03112475,#051226aa 18svh,#051226 77svh)}
 }
+/* Keep the two ride choices above the phone controls on desktop. */
+@media(min-width:960px) and (min-aspect-ratio:1/1){
+  .aw-home.aw-connected section{width:clamp(420px,35vw,500px);padding-block:clamp(12px,3svh,38px)}
+  .aw-home.aw-connected .aw-scene{object-position:72% 52%}
+  .aw-home.aw-connected .aw-launch{width:100%}
+  .aw-home .aw-launch:has(.aw-choice:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .aw-home.aw-connected .aw-launch :is(.aw-profile,.aw-tools,.aw-register){grid-column:1/-1}
+  .aw-home .aw-choice{border-radius:29px}
+  .aw-home .aw-choice svg{flex:none}
+  .aw-home .aw-dashboard{width:clamp(271px,24vw,410px);max-height:calc(100% - 150px);top:calc(50% + 24px)}
+}
 @media(prefers-reduced-transparency:reduce){.aw-home .aw-dashboard,.aw-home .aw-profile,.aw-home .aw-tools button,.aw-home .aw-choice{background:#11293f}}

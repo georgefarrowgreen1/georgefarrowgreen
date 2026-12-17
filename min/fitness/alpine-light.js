@@ -37,6 +37,8 @@ layout(location=3) in vec3 st;
 uniform mat4 bones[15];
 uniform vec4 tyrePlane[${3*contactLimit}];
 uniform vec4 cockpit;
+uniform vec2 guidePanel;
+uniform vec4 guideAngles;
 uniform vec3 hairColor;
 uniform vec2 groom;
 uniform vec4 bikeSet; // crank & ring scales, tyre radius delta, frame size delta
@@ -540,6 +542,16 @@ void main(){
     point.xz+=vec2(28.*sin(drift),23.*cos(drift))+downwind*weather.w*11.;
     point.y+=5.*sin(3.*drift)+1.46*sin(heat);
     uv.x=smoothstep(.77,.95,cos(heat));
+  }
+  if(kind==66){
+    bool here=rgb.r==guidePanel.x;
+    int pick=int(abs(rgb.g)-1.);
+    tint.r=here&&pick==int(guidePanel.y)?1.:0.;
+    if(rgb.g<0.){
+      float a=here?guideAngles[pick]:rgb.b;
+      // Rotate around the arrow cell. All four corners fit its 32 px row.
+      uv=(vec2(272.,976.)+mat2(cos(a),-sin(a),sin(a),cos(a))*uv)/1024.;
+    }
   }
   vec3 d=point-eye;
   float z=dot(d,forward);
@@ -1199,6 +1211,14 @@ void main(){
       c=mix(c,vec3(.785,.857,.93)*(.27+fill),frostLine*smoothstep(.23,.6,c.g)*.92);
     }
     if(season==3.)c*=vec3(1.17,1.13,.88);
+  }else if(kind==66){
+    // Retroreflective lettering. The selected road alone gets a bright
+    // mint panel and a black arrow, even after a last-second turn change.
+    float ink=texture(forest,uv,-.65).a;
+    bool selected=tint.r>.5;
+    vec3 panel=selected?vec3(.37,.99,.82):vec3(.017,.15,.214);
+    vec3 text=selected?vec3(.006,.074,.096):vec3(.93,.97,.98);
+    c=mix(panel,text,ink)*(.88+.17*fill+.16*beam*sunlight);
   }else if(kind==27){
     float foam=texture(grain,vec2(.15*(point.x+point.z),.026*point.y+time*.17)).r;
     c=mix(vec3(.17,.46,.6),vec3(.96,.99,1.),smoothstep(.28,.72,foam))*(fill+.37*beam);

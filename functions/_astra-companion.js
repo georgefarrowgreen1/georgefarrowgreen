@@ -82,6 +82,20 @@ function earth(e){
     ...(e.angles?{angles:e.angles.map(a=>number(a,-Math.PI,Math.PI))}:{}),
     options:e.options.map(o=>({length:number(o?.length,0,100000,true),gain:number(o.gain,0,6000,true),grade:number(o.grade,0,35)}))};
 }
+// The public junction is already on the display. Only its current estimates
+// need to travel to the phone, never the route plan, rider model or power goal.
+function homeGuide(guide,frame){
+  const count=(frame.edge+frame.dir)%8===0?3:4;
+  if(!Array.isArray(guide.options)||guide.options.length>count)invalid();
+  const seen=new Set();
+  return {minutes:number(guide.minutes,1,1440,true),budget:number(guide.budget,-1440,1440,true),
+    options:guide.options.map(exit=>{
+      const pick=number(exit?.pick,0,count-1,true);
+      if(seen.has(pick))invalid();
+      seen.add(pick);
+      return {pick,minutes:number(exit.minutes,1,1440,true)};
+    })};
+}
 function frame(f){
   if(!f||![1,-1].includes(f.dir)||!Array.isArray(f.ahead)||f.ahead.length!==41)invalid();
   if(f.pick===3&&(f.edge===24||(f.edge+f.dir)%8===0))invalid();
@@ -114,6 +128,9 @@ function frame(f){
   else if(f.earth!=null)result.earth=earth(f.earth);
   else if(f.circuit===true&&!result.expedition)result.circuit=true;
   if(f.pack!=null)result.pack=pack(f.pack);
+  if(f.homeGuide!=null&&result.turns&&result.paths===4&&
+     (!result.pack||["friends","pace","partner","race","twin"].includes(result.pack.mode)))
+    result.homeGuide=homeGuide(f.homeGuide,result);
   if(f.clubs!=null&&result.edge!==24&&(!result.pack||result.pack.mode==="friends"))
     result.clubs=captains(f.clubs);
   if(f.pacing!=null){
@@ -169,7 +186,7 @@ async function display(D,owner,b,now,table){
     const expired=row.command==null&&row.sent!=null;
     const data=JSON.parse(row.payload);
     // Older Companions can still display the relative profile and telemetry.
-    if(b.paths!==4)delete data.clubs;
+    if(b.paths!==4){delete data.clubs;delete data.homeGuide;}
     if(b.paths!==4&&(data.edge>24||data.pick===3)){
       data.edge=24;data.pick=0;data.turns=false;delete data.s;
     }

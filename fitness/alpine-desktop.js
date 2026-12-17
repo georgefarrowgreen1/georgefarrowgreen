@@ -1,19 +1,23 @@
 // Display, instruments and sound for Astra. The preview follows the course on a
 // separate position so exploring a climb can never move a recorded ride.
 import {h,icon,svg} from "./ui.js";
-import {spawn,at,travel,roads,TAU,clamp,smooth,crankRPM,roadViewGap,roadSurface,traffic,crowds,portal,cascades,village,IMPORTED} from "./alpine-course.js";
+import {spawn,at,travel,left,roads,TAU,clamp,smooth,crankRPM,roadViewGap,roadSurface,traffic,crowds,portal,cascades,village,IMPORTED} from "./alpine-course.js";
 import {cover,biomeAt,earthTown,railwayNear} from "./alpine-land.js";
 
-export function survey(name,dir,length,steps=360){
-  const position=spawn(name,dir);
+export function survey(name,dir,length,steps=360,start=spawn(name,dir)){
+  const position={...start};
+  // A summit checkpoint previews only the remaining distance to the finish.
+  const open=position.edge===IMPORTED&&!roads[IMPORTED].source.loop;
+  if(open)length=left(position);
   return Array.from({length:steps+1},(_,i)=>{
-    if(i)travel(position,length/steps);
+    if(open)position.s=start.s+dir*length*i/steps;
+    else if(i)travel(position,length/steps);
     return {...at(position),road:roads[position.edge].name,distance:i*length/steps};
   });
 }
 
-export function elevation(state,route,{cart,mapView},far,high){
-  const points=survey(state.name,state.dir,route.length);
+export function elevation(state,route,{cart,mapView,zoom},far,high){
+  const points=survey(state.name,state.dir,route.length,360,state);
   const peak=Math.max(...points.map(p=>p.y));
   const base=Math.min(...points.map(p=>p.y));
   const canvas=h("canvas",{width:900,height:112,"aria-hidden":"true"});
@@ -28,7 +32,7 @@ export function elevation(state,route,{cart,mapView},far,high){
   points.forEach((p,i)=>line.lineTo(x(i),y(p)));
   const area=new Path2D(line);
   area.lineTo(w-8,height);area.lineTo(8,height);area.closePath();
-  const update=()=>{
+  const update=(follow=true)=>{
     const i=slider.valueAsNumber,p=points[i];
     const grade=(100*p.grade).toFixed(1)+"%";
     summary.textContent=p.road;
@@ -42,12 +46,30 @@ export function elevation(state,route,{cart,mapView},far,high){
     c.fillStyle="#fff";c.fillRect(x(i)-1,0,2,height);
     c.beginPath();c.arc(x(i),y(p),7,0,Math.PI*2);c.fill();
     cart.probe=i?p:null;
-    if(cart.level) {
+    if(follow&&cart.level) {
       cart.x=i?p.x:null;cart.z=i?p.z:null;
     }
     mapView();
   };
-  slider.oninput=update;
+  // A tap inspects the same course sample as the accessible slider.
+  // Keep the current map framing and ignore the click after a pan.
+  let down;
+  zoom.addEventListener("pointerdown",e=>{down=[e.clientX,e.clientY];});
+  zoom.addEventListener("click",e=>{
+    if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6||!cart.units)return;
+    down=null;
+    const rect=zoom.getBoundingClientRect(),start=at(state);
+    const x=(cart.x??start.x)+(e.clientX-rect.left-rect.width/2)*cart.units;
+    const z=(cart.z??start.z)+(e.clientY-rect.top-rect.height/2)*cart.units;
+    let nearest=-1,best=22*cart.units;
+    points.forEach((p,i)=>{
+      const d=Math.hypot(p.x-x,p.z-z);
+      if(d<best){nearest=i;best=d;}
+    });
+    if(nearest<0)return;
+    slider.value=nearest;update(false);
+  });
+  slider.oninput=()=>update();
   update();
   return h("div.al-survey",{},h("div",{},summary,detail),h("div.al-seek",{},canvas,slider));
 }
