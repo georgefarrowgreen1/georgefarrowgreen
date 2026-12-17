@@ -28,6 +28,7 @@ window.fetch=async(path,opts={})=>{
   if(typeof path!=="string"||!path.startsWith("/api/fitness/"))return plain(path,opts);
   const owner=account?.id;
   if(!owner||account.offline)throw Error("Reconnect to InFlite for this feature.");
+  if(account.astraAccount&&path!=="/api/fitness/astra-setup")throw Error("Unavailable for Astra accounts.");
   // A delayed Garage save must never be reassigned to the current rider.
   if(path==="/api/fitness/astra-setup"&&new Headers(opts.headers).get("X-Inflite-Route-Owner")!==owner)
     throw Error("Rider changed.");
@@ -44,7 +45,7 @@ const writeFile=async(name,bytes)=>native("export",{name,base64:await encode(byt
 const sync=rideQueue({storage,account:()=>account,read:fileOf,
   send:async(meta,bytes,owner)=>{
     const file=await gzip(bytes);
-    if(account?.id!==owner||account.offline)throw Error("Rider changed.");
+    if(account?.id!==owner||account.offline||account.astraAccount)throw Error("Rider changed.");
     return upload(meta,meta.file,file,owner);
   },
   report:(n,conflict,first)=>{
@@ -54,7 +55,7 @@ const sync=rideQueue({storage,account:()=>account,read:fileOf,
     native("sync",{owner:id,text,canExport:!!copy}).catch(()=>{});
   }});
 function flush(){
-  if(account&&!active)sync(account.id).catch(()=>toast("Couldn’t read unsynced rides."));
+  if(account&&!account.astraAccount&&!active)sync(account.id).catch(()=>toast("Couldn’t read unsynced rides."));
 }
 window.addEventListener("online",flush);
 setInterval(flush,60000);
@@ -76,15 +77,27 @@ async function refreshPassport(){
   const book=await storage.get(["astra",owner]).catch(()=>null);
   if(account?.id===owner)await native("passport",{owner,...passport(book,account.data?.prefs?.units==="imperial")}).catch(()=>{});
 }
-window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors={},autoSync=true}={})=>{
-  if(!account||active)return;
+window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors={},autoSync=true,entry}={})=>{
+  if(!account||active)return false;
+  const {id:owner,data,offline,astraAccount=false}=account,profile=data?.profile||{};
+  if(astraAccount&&(offline||!entry||watch||destination==="clubhouse"))return false;
   active=true;
-  const {id:owner,data,offline}=account,profile=data?.profile||{};
   const summary=a=>summarise(a,profile);
   try{
+    // The native home performs the live check before issuing this single-use
+    // entry. Recorder start and resume each require another online check.
+    if(astraAccount&&(await native("begin",{owner,entry})!==true||account?.id!==owner)){
+      active=false;
+      return false;
+    }
     const handle=await openRecorder({
       owner,current:()=>account?.id===owner,metric:data?.prefs?.units!=="imperial",profile,ftp:profile.ftp,storage,
-      loadWorld:async()=>world,astra:true,mac:true,offline,bluetooth,companion,connected:sensors,mine:data?.workouts||[],summary,toast,
+      loadWorld:async()=>world,astra:true,mac:true,astraAccount,offline:!!offline,bluetooth,companion:!astraAccount&&companion,
+      connected:sensors,mine:data?.workouts||[],summary,toast,
+      verifyAstra:async()=>{
+        if(!active||account?.id!==owner)return false;
+        return !astraAccount||await native("verifyAstra",{owner})===true&&active&&account?.id===owner;
+      },
       fan:fanBridge?percent=>native("fan",{owner,percent}):null,
       history:account.history,activities:(account.acts||[]).filter(a=>!a.indoor&&a.sport==="ride"),
       loadActivity:async a=>{
@@ -100,9 +113,9 @@ window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors
           if(a.astraMap===true)sum.astraMap=true;
         }
         const meta={id:"i"+a.start,start:a.start,sport:"ride",indoor:true,name:a.name,device:"Astra for Mac",file,type:"fit",sum};
-        if(offline)await writeFile(file,bytes);
-        if(!offline||autoSync)meta.pending=await sync(owner,{meta:{...meta},body:await encode(bytes)});
-        if(!offline&&!meta.pending)meta.synced=true;
+        if(offline||astraAccount)await writeFile(file,bytes);
+        if(!astraAccount&&(!offline||autoSync))meta.pending=await sync(owner,{meta:{...meta},body:await encode(bytes)});
+        if(!offline&&!astraAccount&&!meta.pending)meta.synced=true;
         return {done:[meta]};
       },
       done:()=>{stopRelay?.();active=false;recorder=null;window.astraMetalStop?.();native("home").catch(()=>{});refreshPassport();},open:entry=>toast(entry.pending?"Saved on this Mac · Waiting to sync.":entry.synced?"Ride saved to Fitness.":"FIT saved on this Mac.")
@@ -110,7 +123,7 @@ window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors
     recorder=handle;
     if(!handle)active=false;
     if(watch&&!offline)document.querySelector(".al-watch")?.click();
-    else if(handle)openDestination(document.querySelector("dialog.rr[open]"),destination,offline);
+    else if(handle)openDestination(document.querySelector("dialog.rr[open]"),destination,offline||astraAccount);
     return active;
   }catch(e){active=false;toast(e.message);}
 }
@@ -133,6 +146,6 @@ window.astraDisplayChanged=descriptor=>{window.astraCurrentDisplay=descriptor;};
 window.astraScreens=()=>native("screens");
 native("ready").then(me=>{
   fanBridge=me.fanBridge===true;
-  if(me.rideRelay===true)stopRelay=installRelay(native,owner=>active&&!!account&&account.id===owner&&!account.offline);
+  if(me.rideRelay===true)stopRelay=installRelay(native,owner=>active&&!!account&&account.id===owner&&!account.offline&&!account.astraAccount);
   if(me.display)window.astraDisplayChanged(me.display);
 }).catch(e=>toast(e.message));

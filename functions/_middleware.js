@@ -22,6 +22,7 @@ import { cookieToken } from "./_account.js";
 import { HttpError } from "./_http.js";
 import { isWeather, weatherHost } from "./_wxapp.js";
 import { isFitness, fitnessHost } from "./_fitapp.js";
+import { isAstra, astraHost } from "./_astrahost.js";
 import { isMarkets, marketsHost } from "./_mktapp.js";
 import { isAccount, isAuth, accountHost } from "./_acctapp.js";
 import { isFitting, fittingHost } from "./_fitstudio.js";
@@ -54,6 +55,8 @@ async function route(ctx0) {
   const moved = canonicalDocument(ctx.request, ctx.env);
   if (moved) return moved;
   const url = new URL(ctx.request.url);
+  // Astra has a closed route list, including for APIs shared on other hosts.
+  if (isAstra(url, ctx.env)) return astraHost(ctx, url);
   if (url.pathname === "/api/inflite-contact") return infliteContact(ctx);
   // (bug reports, at every address, each app's own: functions/_bugs.js)
   if (url.pathname.startsWith("/api/bugs") || url.pathname === "/api/account/bugs") { const r = await bugsRoute(ctx, url); if (r) return r; }

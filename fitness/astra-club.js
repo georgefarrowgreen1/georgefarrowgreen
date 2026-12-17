@@ -21,7 +21,7 @@ export const astraAPI=owner=>async(op,params={})=>{
 // share the same lifecycle. Older hosts and spectators keep HTTP snapshots.
 function rideTransport(){
   if(typeof globalThis.astraRelay==="function")return globalThis.astraRelay;
-  if(typeof WebSocket==="function"&&["https://fitness.inflite.ai","https://inflite.ai","https://os.inflite.ai"].includes(globalThis.location?.origin))
+  if(typeof WebSocket==="function"&&["https://fitness.inflite.ai","https://astra.inflite.ai","https://inflite.ai","https://os.inflite.ai"].includes(globalThis.location?.origin))
     return (_,token)=>new WebSocket("wss://fitness.inflite.ai/api/fitness/ride-stream",["astra-v1","a"+token]);
 }
 

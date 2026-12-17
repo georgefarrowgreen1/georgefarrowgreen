@@ -65,12 +65,14 @@ test("only the exact socket upgrade reaches the object and it gets no account he
   }};
   const attempt=(endpoint,patch={},extra={})=>upgrade(new Request(endpoint,{headers:{...headers,...patch}}),{ASTRA_RELAY:ns,...extra});
   for(const [endpoint,change] of [[url+"?ticket="+ticket,{}],[url.replace("fitness.",""),{}],[url,{Origin:"null"}],
+    [url,{Origin:"https://astra.inflite.ai.example"}],[url.replace("fitness.","astra."),{Origin:"https://astra.inflite.ai"}],
     [url,{Origin:"https://example.com"}],[url,{Upgrade:"h2c"}],[url,{"Sec-WebSocket-Protocol":"astra-v1"}]]){
     assert.equal((await attempt(endpoint,change)).status,403);
   }
   assert.equal((await attempt(url,{}, {RL40:{limit:async()=>({success:false})}})).status,429);
   assert.equal((await attempt(url,{}, {ASTRA_RELAY_OFF:"1"})).status,503);
   assert.equal(sent,undefined);
+  assert.equal((await attempt(url,{Origin:"https://astra.inflite.ai"})).status,204);
   assert.equal((await attempt(url)).status,204);
   assert.deepEqual(sent,{path:"https://astra/connect",id:ticket.slice(0,64),headers:{
     Upgrade:"websocket","Sec-WebSocket-Protocol":"astra-v1","X-Astra-Ticket":ticket.slice(64)

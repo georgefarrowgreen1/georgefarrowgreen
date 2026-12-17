@@ -520,8 +520,11 @@ function retainRiders(motion,riders,local=false){
   if(local)present.add("self");
   for(const id of motion.keys())if(!present.has(id))motion.delete(id);
 }
-export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,mac,offline,shareCompanion=false,activities=[],history=activities,loadActivity}){
+export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,mac,astraOnly,astraAccount,accountSetup,offline:disconnected,shareCompanion=false,activities=[],history=activities,loadActivity}){
   styles();
+  // Astra-only riders have their own cloud Garage, but no InFlite social
+  // identity, Fitness routes, weather history or Companion.
+  const offline=disconnected||astraAccount;
   const unit=metric?"km":"mi", scale=metric?1000:1609.344;
   const high=alt=>Math.round(metric?alt:alt*3.28084)+(metric?" m":" ft");
   const far=m=>display(m/scale,1)+" "+unit;
@@ -703,7 +706,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const save=h("input",{type:"checkbox",checked:remember,onchange:()=>remember=save.checked});
     const box=h("div.al-fit",{},row,
       label("Riding position",select([["hoods","Hoods"],["tops","Upright"],["drops","Drops"]],settings.position,k=>{settings.position=k;text();})),
-      output,h("label.al-remember",{},save,mac?"Remember height and weight on this Mac":"Save height and weight to Fitness"));
+      output,h("label.al-remember",{},save,mac?"Remember height and weight on this Mac":astraOnly?"Remember height and weight on this device":"Save height and weight to Fitness"));
     box.append(tyreSetup(settings,text));
     if(!settings.weight || !settings.heightCm) box.append(h("small",{},"Blank fields use the estimates shown."));
     text();return {box,refresh:text};
@@ -875,7 +878,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const snapshot=(slots=wardrobe.slots)=>setupSnapshot({
       kit,style,psi:settings.psi,parts:settings.parts,slots,bike:settings.bike??9,position:settings.position
     });
-    const cloud=cloudGarage({owner,current,offline,view,btn,
+    const cloud=cloudGarage({owner,current,offline:disconnected,astraAccount,accountSetup,mac,view,btn,
       snapshot:()=>fields[2]?.validity.valid===false?null:snapshot(),
       async restore(result,live){
         if(wardrobe.saving||!live())return false;

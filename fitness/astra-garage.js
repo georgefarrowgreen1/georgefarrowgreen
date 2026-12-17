@@ -30,17 +30,26 @@ export function setupSnapshot(value){
   return data;
 }
 
-export async function setupRequest(owner,write){
+async function fitnessSetup(owner,value,signal){
   const headers={"X-Inflite-Route-Owner":owner};
-  const options={headers,cache:"no-store",signal:AbortSignal.timeout(10000)};
-  if(write){
+  const options={headers,cache:"no-store",signal};
+  if(value){
     headers["Content-Type"]="application/json";
     options.method="POST";
-    options.body=JSON.stringify({revision:write.revision,setup:write.setup===null?null:setupSnapshot(write.setup)});
+    options.body=JSON.stringify(value);
   }
   const response=await fetch("/api/fitness/astra-setup",options);
   if(!response.ok)throw Object.assign(Error("Setup unavailable"),{status:response.status});
-  const {revision,setup}=await response.json();
+  return response.json();
+}
+
+export async function setupRequest(owner,write,{accountSetup,astraAccount,mac}={}){
+  // A standalone web session must never fall back to a signed-in Fitness
+  // account. On Mac the native bridge already handles the selected account.
+  if(astraAccount&&!mac&&!accountSetup)throw Error("Setup unavailable");
+  const value=write?{revision:write.revision,setup:write.setup===null?null:setupSnapshot(write.setup)}:undefined;
+  const signal=AbortSignal.timeout(10000);
+  const {revision,setup}=accountSetup?await accountSetup(value,signal):await fitnessSetup(owner,value,signal);
   // Don't let a partial or malformed response turn a local kit into defaults.
   if(!Number.isSafeInteger(revision)||revision<0||!validSetup(setup)||
     write&&(revision!==write.revision+1||(write.setup===null)!==(setup===null)))throw Error("Invalid setup response");
@@ -49,12 +58,13 @@ export async function setupRequest(owner,write){
 
 // Read only when the rider opens the disclosure. All replacements are explicit.
 // A redraw, account switch or ride start invalidates pending restores.
-export function cloudGarage({owner,current,offline,view,btn,snapshot,restore}){
+export function cloudGarage({owner,current,offline,view,btn,snapshot,restore,accountSetup,astraAccount,mac}){
+  const service=astraAccount?"Astra":"InFlite",destination=astraAccount?"Astra":"cloud";
   const heading=h("summary",{},icon("cloud",18),"Cloud setup");
   const status=h("small",{role:"status","aria-live":"polite"});
   const actions=h("div.ag-cloud-actions");
   const panel=h("details.ag-tailor.ag-cloud",{open:view.cloud},heading,
-    h("small",{},"Save your rider, bike, riding position and three kit slots privately in InFlite. Height and weight stay separate."),
+    h("small",{},"Save your rider, bike, riding position and three kit slots privately in "+service+". Height and weight stay separate."),
     status,actions);
   let remote,busy=false,disposed=false;
   const live=()=>!disposed&&panel.isConnected&&current();
@@ -67,19 +77,19 @@ export function cloudGarage({owner,current,offline,view,btn,snapshot,restore}){
       if(!offline)actions.append(btn("Check again",()=>run("check")));
       return;
     }
-    actions.append(btn([icon("upload",16),"Save to cloud"],()=>remote.setup?ask("save"):run("save")));
+    actions.append(btn([icon("upload",16),"Save to "+destination],()=>remote.setup?ask("save"):run("save")));
     if(remote.setup)actions.append(
-      btn([icon("download",16),"Load from cloud"],()=>ask("load")),
-      btn([icon("trash",16),"Delete from cloud"],()=>ask("delete"),".ag-remove"));
+      btn([icon("download",16),"Load from "+destination],()=>ask("load")),
+      btn([icon("trash",16),"Delete from "+destination],()=>ask("delete"),".ag-remove"));
   }
   function summary(){
-    if(!remote.setup)return "No setup saved in InFlite yet.";
+    if(!remote.setup)return "No setup saved in "+service+" yet.";
     const count=remote.setup.slots.filter(Boolean).length;
     return bikes[remote.setup.kit[3]].name+" · "+count+" saved kit"+(count===1?"":"s");
   }
   function ask(action){
     const [prompt,title]={
-      save:["Replace the setup and all three kit slots saved in InFlite?","Replace setup"],
+      save:["Replace the setup and all three kit slots saved in "+service+"?","Replace setup"],
       load:["Replace your current setup and all three kit slots on this device?","Load setup"],
       delete:["Remove the cloud copy? Kits on your devices will stay saved.","Delete setup"]
     }[action];
@@ -91,7 +101,7 @@ export function cloudGarage({owner,current,offline,view,btn,snapshot,restore}){
   async function run(action){
     if(!live()||busy)return;
     if(offline||navigator.onLine===false){
-      remote=null;show("Reconnect to InFlite to use your cloud setup.");return;
+      remote=null;show("Reconnect to "+service+" to use your cloud setup.");return;
     }
     const checking=action==="check",loading=action==="load";
     const before=checking||action==="delete"?null:snapshot();
@@ -99,10 +109,10 @@ export function cloudGarage({owner,current,offline,view,btn,snapshot,restore}){
     busy=true;
     const focused=actions.contains(document.activeElement);
     actions.replaceChildren();
-    status.textContent=checking?"Checking InFlite…":loading?"Loading setup…":action==="delete"?"Deleting setup…":"Saving setup…";
+    status.textContent=checking?"Checking "+service+"…":loading?"Loading setup…":action==="delete"?"Deleting setup…":"Saving setup…";
     try{
       const result=await setupRequest(owner,checking||loading?undefined:
-        {revision:remote.revision,setup:action==="delete"?null:before});
+        {revision:remote.revision,setup:action==="delete"?null:before},{accountSetup,astraAccount,mac});
       if(!live())return;
       if(loading){
         if(!panel.open||JSON.stringify(before)!==JSON.stringify(snapshot())){
@@ -113,7 +123,7 @@ export function cloudGarage({owner,current,offline,view,btn,snapshot,restore}){
         return;
       }
       remote=result;
-      show(checking?summary():action==="save"?"Setup saved to InFlite.":"Cloud setup deleted.");
+      show(checking?summary():action==="save"?"Setup saved to "+service+".":"Cloud setup deleted.");
     }catch(error){
       if(!live())return;
       remote=null;

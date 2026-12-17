@@ -17,14 +17,29 @@ try{
   await p.addInitScript(()=>{
     const store={},write=[];let online=false;
 
-    window.observed={store,write,home:0,trainerWrites:[],setupRequests:[]};
+    window.observed={store,write,home:0,trainerWrites:[],setupRequests:[],blocked:[],checks:0};
     window.outputs=[];
     window.AudioContext=class extends AudioContext{
       constructor(...args){super(...args);window.outputs.push(this);}
     };
     Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
-      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"6.1.1",nativeHome:true,fanBridge:true};}
+      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"10.2.0",nativeHome:true,fanBridge:true};}
+      if(q.action==="begin"){
+        if(!window.astraID||q.owner!==window.astraID||q.entry!==window.oneUse)return false;
+        window.oneUse=null;
+        return true;
+      }
+      if(q.action==="verifyAstra"){
+        if(!window.astraID||q.owner!==window.astraID)throw Error("Unexpected standalone check");
+        window.observed.checks++;
+        return window.verified;
+      }
+      if(window.astraID&&(q.key==="pending"||q.action==="sync"||q.action==="relay"||
+        (q.action==="api"&&q.path!=="/api/fitness/astra-setup"))){
+        window.observed.blocked.push(q.action);
+        throw Error("InFlite bridge access from Astra-only rider");
+      }
       if(q.action==="fan"){window.observed.fan=q.percent;return true;}
       if(q.action==="telemetry"){window.observed.mirror=q.values;return true;}
       if(q.action==="passport"){window.observed.passport=q;return true;}
@@ -74,7 +89,7 @@ try{
         if(params.action==="notify")setInterval(()=>window.astraPeripheral({id:"strap",uuid:0x2a37,bytes:[0,155]}),400);
       }
       if(q.action==="api"){
-        if(!online||q.owner!=="test")throw Error("Offline rides must stay local");
+        if(!online||q.owner!==(window.astraID||"test"))throw Error("Offline rides must stay local");
         if(q.path==="/api/fitness/astra-setup"){
           window.observed.setupRequests.push(q.method);
           const latest=window.observed.savedSetup||{revision:0,setup:null};
@@ -99,7 +114,15 @@ try{
     }};
     window.goOnline=async()=>{
       online=true;
+      window.astraID=null;
       await window.astraSignedIn({id:"test",name:"Alex Jones",data:{profile:{weight:71,heightCm:181,ftp:260}}});
+    };
+    window.goStandalone=async()=>{
+      online=true;
+      window.astraID="astra-"+"a".repeat(32);
+      window.oneUse=crypto.randomUUID();
+      await window.astraSignedIn({id:window.astraID,name:"test_rider",astraAccount:true});
+      return window.oneUse;
     };
     Object.defineProperty(window,"webkit",{value:{messageHandlers:{astra:shim}},configurable:true});
   });
@@ -113,6 +136,57 @@ try{
   const button=name=>p.getByRole("button",{name,exact:true});
   await p.waitForFunction(()=>window.observed.ready);
   const launch=options=>p.evaluate(opts=>window.astraLaunch(opts),options);
+  const entry=await p.evaluate(()=>window.goStandalone());
+  assert(!await launch({}));
+  assert(!await launch({entry:"stale"}));
+  assert(!await launch({entry,watch:true}));
+  assert(!await launch({entry,destination:"clubhouse"}));
+  await assert.rejects(p.evaluate(()=>fetch("/api/fitness/me")),/Unavailable for Astra/);
+  assert(await launch({entry,destination:"garage",companion:true}));
+  await p.locator(".ag-cloud summary").click();
+  await button("Save to Astra").click();
+  await button("Load from Astra").click();
+  await button("Load setup").click();
+  await p.getByText("Setup loaded on this device.",{exact:true}).waitFor();
+  assert.deepEqual(await p.evaluate(()=>window.observed.setupRequests),["GET","POST","GET"]);
+  await button("Devices").click();
+  assert.equal(await p.getByLabel(/Share directions and live readings/).count(),0);
+  await p.evaluate(()=>{window.verified="true";});
+  await button("Start ride").click();
+  await p.locator(".rr-note").filter({hasText:/licence|account|connection/i}).waitFor();
+  assert.equal(await p.evaluate(()=>window.observed.checks),1);
+  assert.deepEqual(await p.evaluate(()=>window.observed.trainerWrites),[]);
+  await p.evaluate(()=>{window.verified=true;});
+  await button("Start ride").click();
+  await button("Pause").waitFor();
+  await p.waitForTimeout(2400);
+  await button("Pause").click();
+  await button("Keep for later").click();
+  await p.locator(".rr").waitFor({state:"detached"});
+  assert(!await launch({entry}),"Entry cannot be replayed");
+  const next=await p.evaluate(()=>window.oneUse=crypto.randomUUID());
+  assert(await launch({entry:next}));
+  await p.evaluate(()=>{window.verified=false;});
+  await button("Resume").click();
+  await p.locator(".rr-note").filter({hasText:/licence|account|connection/i}).waitFor();
+  assert.equal(await p.evaluate(()=>window.observed.checks),3);
+  assert(await p.evaluate(()=>!!window.observed.store["ride-in-progress"]));
+  await button("Finish").click();
+  await button("Save FIT on Mac").click();
+  await p.locator(".rr").waitFor({state:"detached"});
+  const solo=await p.evaluate(()=>window.observed);
+  assert(solo.write.some(r=>r.name.endsWith(".fit")&&r.base64.length>70));
+  assert(!solo.upload&&!solo.store.pending&&!solo.store["ride-in-progress"]);
+  assert.deepEqual(solo.blocked,[]);
+  await p.evaluate(()=>window.astraSignedIn({}));
+  assert(!await launch({entry:next}));
+  await p.evaluate(()=>window.goOnline());
+  assert(await launch({}),"InFlite sign-in must never need an Astra key or entry check");
+  assert.equal(await p.evaluate(()=>window.observed.checks),3);
+  assert.deepEqual(errors,[]);
+  console.log("PASS Mac Astra account, native entry, start/resume, private setup, FIT-only save and InFlite switch");
+  await p.reload();
+  await p.waitForFunction(()=>window.observed.ready);
   if(process.env.ASTRA_LAUNCH){
     const destinations={
       crossing:'button[data-expedition="grand"][aria-expanded=true]',
@@ -309,6 +383,7 @@ try{
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
   const turns=p.locator(".al-turn");
+  await turns.waitFor();
   assert.equal(await turns.locator(".ac-ridge").count(),3);
   await p.keyboard.press("ArrowRight");
   const chosen=turns.getByRole("button",{name:/^Right, Orchard hills/});

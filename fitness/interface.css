@@ -661,7 +661,7 @@ dialog.rr::backdrop { background: #06081199; backdrop-filter: blur(6px); }
 .fx-mac p {margin:0 3px;color:var(--journal-soft);font:400 14px/1.5 system-ui}
 
 /* Companion prioritises one-handed navigation on a handlebar mount. */
-.fx-mac .fx-open-companion {border:1px solid #61988e8c;background:#4acaad1c;color:inherit;font:650 16px system-ui;border-radius:16px;min-height:50px}
+.fx-mac .fx-open-web,.fx-mac .fx-open-companion {display:flex;align-items:center;justify-content:center;box-sizing:border-box;text-decoration:none;padding:10px 12px;border:1px solid #61988e8c;background:#4acaad1c;color:inherit;font:650 16px system-ui;border-radius:16px;min-height:50px}
 
 /* The phone runs directly from Fitness settings as well as inside the recorder.
    Keep the mountain landscape still and put live data on its own glass layers. */
