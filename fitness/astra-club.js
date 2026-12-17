@@ -1013,12 +1013,16 @@ export function roadPreview(points){
   return {rise,loss,steepest,start,sections};
 }
 
+// A reading can still be useful on screen after it is too late to buzz.
+// Ignore delayed frames before changing any of the alert state.
+const freshAlert=age=>Number.isFinite(age)&&age>=0&&age<2500;
+
 // Keep haptics opt-in and bound to a particular approach. A repaint, new
 // sample or updated choice at the same junction must not buzz again.
 export function turnAlerts(){
   let junction,phase=0;
-  return (session,st)=>{
-    if(!st.earth&&st.edge===IMPORTED)return;
+  return (session,st,age=0)=>{
+    if(!freshAlert(age)||(!st.earth&&st.edge===IMPORTED))return;
     const key=[session,st.edge,st.dir,st.earth?.id].join("-");
     const d=st.earth?.distance??st.remaining;
     if(key!==junction||d>200){junction=key;phase=0;}
@@ -1034,7 +1038,7 @@ export function turnAlerts(){
 export function wheelAlerts(){
   let session,open=false,next=0;
   return (id,st,age,now)=>{
-    if(age>=2500||!Number.isFinite(age))return;
+    if(!freshAlert(age))return;
     if(session!==id){session=id;open=false;next=0;}
     const gap=st.social===true&&st.wheelGap===true;
     if(open===gap)return;
@@ -1458,12 +1462,12 @@ export function openCompanion(owner,current,metric=true){
         if(!status.classList.contains("online")){
           guidance.append(status);status.classList.add("online");
         }
-        const gap=data.social&&data.wheelGap&&age<2500;
+        const gap=data.social&&data.wheelGap&&freshAlert(age);
         const label=gap?"Gap opening":"Live";
         if(status.textContent!==label)status.textContent=label;
         status.classList.toggle("ac-gap",!!gap);
         waiting.hidden=title.hidden=true;tabs.hidden=panel.hidden=false;paint();
-        const pattern=alertPattern(id,data),alert=gapPattern(id,data,age,performance.now());
+        const pattern=alertPattern(id,data,age),alert=gapPattern(id,data,age,performance.now());
         if(pattern&&settings.buzz)vibrate(pattern);
         else if(alert&&settings.wheelBuzz)vibrate(alert);
       }

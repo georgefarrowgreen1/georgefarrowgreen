@@ -79,6 +79,20 @@ test("Junction alerts fire once per distance band, even across repeated telemetr
   assert.equal(send(2000,{edge:24,earth:{distance:130,id:1}}),70);
 });
 
+test("Delayed turn frames neither buzz nor consume or reset a fresh approach",()=>{
+  for(const earth of [false,true]){
+    const signal=turnAlerts();
+    const send=(distance,age)=>signal("ride",earth?
+      {edge:24,dir:-1,earth:{id:2,distance}}:{edge:7,dir:1,remaining:distance},age);
+    for(const age of [2500,4900,NaN,-1])assert.equal(send(120,age),undefined);
+    assert.equal(send(120,2499),70);
+    assert.equal(send(28,3100),undefined);
+    assert.deepEqual(send(23,40),[60,70,90]);
+    assert.equal(send(210,3100),undefined);
+    assert.equal(send(20,40),undefined);
+  }
+});
+
 test("Signs and screen arrows follow the incoming road in both directions, including all-right forks",()=>{
   for(const path of publicRoads)for(const dir of [-1,1]){
     const rider={...spawn("free",dir),edge:path.id,s:dir>0?path.length-35:35};

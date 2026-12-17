@@ -48,10 +48,12 @@ try{
     if(!/^\/[a-z0-9-]+\.(?:js|css)$/.test(pathname))return r.abort();
     return r.fulfill({path:new URL("../../"+dir+pathname.slice(1),import.meta.url).pathname});
   });
+  let delayed=false;
   await page.route(root+"/api/fitness/astra",async r=>{
     assert.equal(r.request().headers()["x-inflite-route-owner"],owner);
     const b=r.request().postDataJSON();assert.equal(b.op,"companion");
     const json=await request(b);
+    if(delayed&&b.action==="read")json.age=3100;
     await r.fulfill({json});
   });
   const state={...spawn("free"),metres:3200,speed:8.3,seconds:493};
@@ -83,7 +85,14 @@ try{
     await panel.getByLabel("Vibrate before turns").check();
     await click("Ride");
     await panel.locator(".ac-metrics > div").first().getByText("3.20 km",{exact:true}).waitFor();
+    // A delayed frame still displays readings but must not consume the
+    // final turn alert. A fresh update on that approach should buzz once.
+    delayed=true;
     travel(state,95);
+    state.seconds=494;
+    await panel.locator(".ac-metrics").getByText("00:08:14",{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.alerts),[70]);
+    delayed=false;
     await page.waitForFunction(()=>window.alerts.length>=2);
     for(const [width,height] of [[390,844],[320,568],[844,390],[667,375],[568,320]]){
       await page.setViewportSize({width,height});

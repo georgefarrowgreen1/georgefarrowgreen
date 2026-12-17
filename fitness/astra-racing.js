@@ -156,18 +156,23 @@ export function raceSetup(st,event,manual){
   st.tt=event.kind==="tt"||event.kind==="qualifier";
   st.raceGoal=eventLength(event.kind,Math.round(distanceOf(event.course)));
   st.raceRoom=true;
-  if(event.series)st.raceSensor=(st.raceSensor??true)&&!manual;
+  if(event.series&&(st.progress??0)<st.raceGoal)st.raceSensor=(st.raceSensor??true)&&!manual;
   if(!st.metres&&event.grid){
     st.lane=st.targetLane=[0,-1.12,1.12,-2.24,2.24][(event.grid-1)%5];
   }
 }
-export function raceProgress(st,event,manual,input={},powerAge=0){
+export function raceProgress(st,event,manual,input={},powerAge=0,firstAge=powerAge){
   if(!event)return;
   // Report no measured values. Loss of actual power for more than ten
   // seconds moves a series ride to the open classification for the round.
-  if(event.series){
-    if(Number.isFinite(input.pwr))st.lastRacePower=Math.max(st.lastRacePower??0,st.seconds-powerAge);
-    if(manual||st.seconds-(st.lastRacePower??0)>10)st.raceSensor=false;
+  // Like the server, lock classification once the line has been crossed.
+  if(event.series&&(st.progress??0)<st.raceGoal){
+    const measured=Number.isFinite(input.pwr);
+    const latest=measured?Math.max(0,st.seconds-powerAge):0;
+    const last=st.lastRacePower??latest;
+    const gap=st.seconds-(measured?firstAge:0)-last;
+    if(manual||gap>10+1e-9)st.raceSensor=false;
+    st.lastRacePower=Math.max(last,latest);
   }
   const timed=event.series||venueOf(event.kind)||["tt","hill","endurance"].includes(event.kind);
   const cap=timed?st.raceGoal+200:Math.round(distanceOf(event.course));

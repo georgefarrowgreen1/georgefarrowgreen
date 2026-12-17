@@ -270,7 +270,7 @@ export class Trainer {
       if(!interrupted)return;
       // Invalidate the session before a late reply can advance the queue.
       // Neither a stop nor a spin-down cancel belongs on a revoked link.
-      this.pending?.finish(0);
+      this.pending?.abort();
       if(this.calibrating)this.endSpin(reason);
       else this.stop();
       this.lost(reason);
@@ -285,10 +285,11 @@ export class Trainer {
         this.pending=null;
         if(code===5)this.owned=false;
         if (code===1) resolve(reply);
+        else if(code==null)reject(new DOMException("Trainer interrupted.","AbortError"));
         else reject(Error(code===5?"Trainer control denied. Check whether another app is connected.":code===0?"Trainer did not respond.":"The trainer refused the command."));
       };
       const timeout=setTimeout(()=>finish(0),4000);
-      this.pending={op:bytes[0],finish};
+      this.pending={op:bytes[0],finish,abort:()=>finish(null)};
       const write=this.point.writeValueWithResponse || this.point.writeValue;
       try { Promise.resolve(write.call(this.point,new Uint8Array(bytes))).catch(()=>finish(0)); }
       catch { finish(0); }
@@ -450,7 +451,17 @@ export class Trainer {
     this.queue=this.queue.then(async()=>{
       if (!this.owned) return;
       try { await this.call([8,pause?2:1]); }
-      catch { this.lost("Check the trainer. Stop it manually if needed."); }
+      catch(e) {
+        // Disconnect or revocation already cancelled the queue and reported why.
+        if(e.name==="AbortError")return;
+        // A quick Resume or spin-down may already be queued behind this
+        // stop. Cancel it and let the Mac watchdog expire if still armed.
+        this.owned=false;
+        const reason="Check the trainer. Stop it manually if needed.";
+        if(this.calibrating)this.endSpin(reason);
+        else if(this.starting)this.stop();
+        this.lost(reason);
+      }
       if (!pause) this.owned=false;
     });
     return this.queue;
@@ -464,7 +475,7 @@ export class Trainer {
     this.ramp=this.terrain=this.reading=null;
     this.waiting=false;
     this.want=this.target=null;
-    this.pending?.finish(0);
+    this.pending?.abort();
     this.point.removeEventListener("characteristicvaluechanged",this.response);
     this.machine?.removeEventListener("characteristicvaluechanged",this.status);
   }
@@ -633,30 +644,37 @@ export class Sensors {
       if(times.length>64)times.shift();
     }
   }
-  // Integrate measured work between physics ticks. Freshness and race
-  // timing use the current source, but a handoff cannot rewrite earlier work.
-  powerWindow(start,now) {
+  // Integrate measured work between physics ticks. A handoff cannot
+  // rewrite earlier work. Either sensor can maintain race eligibility.
+  powerWindow(start,now,series=false) {
     if(!(now>start))return null;
     const meter=this.devices.get("power")?.powerSamples;
     const trainer=this.devices.get("trainer")?.powerSamples;
     const live=sample=>sample&&sample.now<=now&&now-sample.now<staleAfter?sample:null;
-    const current=live(meter?.at(-1))??live(trainer?.at(-1));
+    const mLive=live(meter?.at(-1)),tLive=live(trainer?.at(-1));
+    const current=mLive??tLive;
     if(!current)return null;
+    const latest=series&&mLive&&tLive?Math.max(mLive.now,tLive.now):current.now;
     // Walk both short histories backwards once. Between packet times the
     // meter wins (including 0 W) until expiry, then only the trainer can
     // cover the remaining time. A packet at end belongs to the next span.
-    let i=meter?.length??0,j=trainer?.length??0,end=now,total=0;
+    let i=meter?.length??0,j=trainer?.length??0,end=now,total=0,first=latest;
     while(end>start){
       while(i&&meter[i-1].now>=end)i--;
       while(j&&trainer[j-1].now>=end)j--;
       const m=i?meter[i-1]:null,t=j?trainer[j-1]:null;
       const from=Math.max(start,m?.now??start,t?.now??start);
+      // A burst can span the championship cutoff. The first notification
+      // on either source ends the outage, even if a later meter wins.
+      if(series&&(from>start||m?.now===start||t?.now===start))first=from;
       const split=m?clamp(m.now+staleAfter,from,end):from;
       if(m)total+=(split-from)*m.n;
       if(t)total+=Math.max(0,Math.min(end,t.now+staleAfter)-split)*t.n;
       end=from;
     }
-    return {watts:total/(now-start),age:(now-current.now)*.001};
+    const result={watts:total/(now-start),age:(now-latest)*.001};
+    if(series)result.firstAge=(now-first)*.001;
+    return result;
   }
   metrics(now,wheelMM) {
     const get=(key,...sources)=>{
@@ -1247,7 +1265,7 @@ async function startRecorder(opts) {
       elapsed=base+(now-since)/1000;
       const sec=Math.floor(elapsed), values=snapshot(now);
       // A wheel sensor can also provide distance where location permission is unavailable.
-      if (world) ride.distance+=world.step(gap,values,now,sensors.powerWindow(lastTick,now),trainerReports(device,now));
+      if (world) ride.distance+=world.step(gap,values,now,sensors.powerWindow(lastTick,now,ride.world?.raceSensor),trainerReports(device,now));
       else if ((indoor || gpsError==="Location blocked" || gpsError==="GPS unavailable") && gap<=4 && values.spd!=null)
         ride.distance+=values.spd*gap;
       lastTick=now;
