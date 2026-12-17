@@ -48,6 +48,9 @@ function member(index,wave,slot){
 // by the road's braking envelope, then carry momentum across changes in grade.
 // The same cached timeline serves every departure in this direction.
 const schedules=new WeakMap();
+// The timetable is shared, but each single rider and each delayed line
+// in a club has a different clock. Keep cursors off the public rider poses.
+const cursor=()=>({leg:null,index:0});
 function timetable(index,dir,track){
   const key=track||publicRoads;
   const cache=schedules.get(key)??new Map();
@@ -133,12 +136,18 @@ function timetable(index,dir,track){
     return {edge:l.edge,dir:l.dir,s:l.dir===1?s:roads[l.edge].length-s,pick:l.pick,exit:l.exit,
       eta:(l.until-time)/scale,time:time/scale,speed:speed*scale,strain:mix(strain[i],strain[i+1],f),stretch:mix(stretch[i],stretch[i+1],f)};
   }
-  function distance(seconds){
+  function distance(seconds,last){
     const when=wrap(seconds,period)*scale;
-    let l=legs[0];
-    for(let k=1;when>=l.until&&k<legs.length;k++)l=legs[k];
-    let a=l.i,b=a+l.count;
-    while(b-a>1){const m=(a+b)>>1;if(t[m]>when)b=m;else a=m;}
+    // Reuse the bracket, never the position. A lap seam, backwards clock
+    // correction or seek outside this interval uses the original lookup.
+    let l=last.leg,a=last.index,b=a+1;
+    if(!l||when<t[a]||when>=t[b]){
+      l=legs[0];
+      for(let k=1;when>=l.until&&k<legs.length;k++)l=legs[k];
+      a=l.i;b=a+l.count;
+      while(b-a>1){const m=(a+b)>>1;if(t[m]>when)b=m;else a=m;}
+      last.leg=l;last.index=a;
+    }
     const dt=when-t[a],speed=mix(v[a],v[b],dt/(t[b]-t[a]));
     return l.start+(a-l.i)*l.ds+dt*(v[a]+speed)/2;
   }
@@ -202,10 +211,10 @@ function position(r,loc,table){
 // groups split into strings. Fatigue opens the seam between them on a
 // climb, and on the descent those behind bridge as the front eases up.
 function formation(group,seconds){
-  const {table,offset,club}=group;
+  const {table,offset,club,cursors}=group;
   // The first local departure rolls away from a standing start.
   if(group.rollout!=null)seconds-=8*(1-Math.exp(-Math.max(0,seconds-group.rollout)/10));
-  const clock=seconds+offset,d=table.distance(clock),head=table.sample(d);
+  const clock=seconds+offset,d=table.distance(clock,cursors[0]),head=table.sample(d);
   const phase=wrap(seconds,club.line*club.pull)/club.pull;
   const arc=.58,half=(3.85+1.4*head.stretch)*club.line/2;
   const run=half-PI*arc;
@@ -216,7 +225,7 @@ function formation(group,seconds){
   const ripple=[0];
   for(let k=1;k<club.size/club.line;k++){
     const delay=.38*k;
-    ripple.push(wrap(d-table.distance(clock-delay),table.length)-8*delay);
+    ripple.push(wrap(d-table.distance(clock-delay,cursors[k]),table.length)-8*delay);
   }
   return {d,phase,arc,half,run,train,split,head,ripple};
 }
@@ -296,7 +305,8 @@ export function createPeloton(me,density,{shared=false,time=0}={}){
         offset=table.sample(s+(wave?(density==="quiet"?-530:-196):rear+20)).time-time;
       }
       const members=[member(index,wave,0)];
-      groups.push({index,wave,club,table,offset,members,rollout:start&&!wave?time:null});
+      const cursors=Array.from({length:club.size/club.line},cursor);
+      groups.push({index,wave,club,table,offset,members,cursors,rollout:start&&!wave?time:null});
       leaders.push(members[0]);
     }
   }
@@ -352,7 +362,7 @@ export function createRegulars(me,density,time,makeRider){
     const rate=lake?[.74,.82,.89,.95,.99,1.03,1.07,1.13][wave]:clamp(Math.cbrt(r.cruise/clubs[index].watts),.7,1.28);
     const offset=wrap(lake?district/8+wave*.046:i*.61803399,1)*table.period;
     all.push(r);
-    entries.push({table,r,rate,offset,slot,i});
+    entries.push({table,r,rate,offset,slot,i,cursor:cursor()});
   }
   function step(seconds){
     if(!Number.isFinite(seconds))return;
@@ -369,7 +379,7 @@ export function createRegulars(me,density,time,makeRider){
       }
       const r=entry.r;
       const phase=seconds*.07+r.angle;
-      const d=table.distance(seconds*rate+offset+.8*Math.sin(phase));
+      const d=table.distance(seconds*rate+offset+.8*Math.sin(phase),entry.cursor);
       const loc=table.sample(d);
       position(r,loc,table);
       r.eta/=rate;

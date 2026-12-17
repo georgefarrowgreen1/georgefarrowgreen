@@ -68,6 +68,24 @@ test("The server clock fixes identities and positions regardless of join time, c
   }
 });
 
+test("Timetable cursors match a fresh join across turnarounds, lap seams and clock corrections",t=>{
+  t.after(()=>installCourse(null));
+  installCourse({name:"Shuttle",loop:false,line:[[0,0,0],[360,0,0]]});
+  const me={...spawn("imported"),s:180,speed:9,lane:1.5};
+  let time=epoch;
+  const join=()=>livingRoads(me,"busy",{now:()=>time});
+  const field=join(),headings=new Set();
+  for(const start of [epoch,epoch+10000,epoch-3600]){
+    for(let tick=1;tick<=960;tick++){
+      time=start+tick/8;
+      field.step(.125);
+      headings.add(field.leaders[0].dir);
+      if(tick===1||tick%53===0)assert.deepEqual(field.all.map(signature),join().all.map(signature));
+    }
+  }
+  assert.equal(headings.size,2);
+});
+
 test("Pacelines trade pulls, shear with the wind, look back and keep wheels apart even through a junction",()=>{
   const me={...spawn("lake"),conditions:{wind:35,dir:90}};
   const field=createPeloton(me,"quiet");

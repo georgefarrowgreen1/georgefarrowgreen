@@ -314,9 +314,10 @@ export function earthJunction(st){
   const i=d[0]<d[1]?0:1;
   return {id,options,distance:d[i],angles:angles[i],pick:st.pick===0||st.pick===1?st.pick:i};
 }
+const earthChoiceRange=250;
 export function applyEarthChoice(st,id,pick){
   const next=earthJunction(st);
-  if(!next||next.id!==id||next.distance>250||(pick!==0&&pick!==1))return false;
+  if(!next||next.id!==id||next.distance>earthChoiceRange||(pick!==0&&pick!==1))return false;
   st.pick=pick;
   return true;
 }
@@ -518,14 +519,17 @@ export function roadGap(st,other){
   if(st.edge===IMPORTED&&other.edge===IMPORTED&&roads[IMPORTED]?.source.loop){
     const length=roads[IMPORTED].length;
     let gap=wrap((other.s-st.s)*st.dir+length/2,length)-length/2;
-    // Include the exit selected by the following rider across a junction.
-    // Once both riders have taken different branches, compare neither lane
-    // nor draft until they converge on the same road again.
+    // Use the selected exit as soon as steering opens. Measuring around
+    // the whole figure eight until the last 100 m drops friends from
+    // Companion and voice even when they are just across the junction.
     for(const [behind,ahead,sign] of [[st,other,1],[other,st,-1]]){
       const j=earthJunction(behind);
-      if(!j||j.distance>100)continue;
-      const after=wrap((ahead.s-j.options[j.pick].s)*st.dir,length);
-      if(gap*sign>=j.distance||j.distance+after<Math.abs(gap))gap=sign*(j.distance+after);
+      if(!j||j.distance>earthChoiceRange)continue;
+      // Match travel's arrival tolerance. Loop wrapping can round the
+      // gap just below the fork even when the lead has taken an exit.
+      const delta=(ahead.s-j.options[j.pick].s)*st.dir;
+      const after=Math.abs(delta)<1e-6?0:wrap(delta,length);
+      if(gap*sign+1e-6>=j.distance||j.distance+after<Math.abs(gap))gap=sign*(j.distance+after);
     }
     return gap;
   }
@@ -919,10 +923,11 @@ export function airflow(st,p,weather={},peers=[],elapsed=0){
   let wake=0;
   if(!st.tt&&apparent>1)for(const other of peers){
     if(!Number.isFinite(other.speed)||other.speed<1)continue;
-    // Predict virtual leads from the same instant. Only clone a rider when
-    // crossing a road boundary or a selected exit during this substep.
+    // Predict virtual leads from the same instant. A lead keeping the
+    // default exit can still cross a fork where the follower turns away.
     let offset=other.speed*elapsed,lead=other;
-    if(offset>0&&(offset>left(other)||other.edge===IMPORTED&&roads[IMPORTED].exits&&other.pick!=null)){
+    if(offset>0&&(offset>left(other)||
+      other.edge===IMPORTED&&roads[IMPORTED].exits&&(other.pick!=null||st.pick!=null))){
       lead=travel({...other},offset);
       offset=0;
     }
