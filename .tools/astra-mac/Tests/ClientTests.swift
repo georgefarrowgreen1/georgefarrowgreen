@@ -6,7 +6,66 @@ import SwiftUI
 import simd
 
 @main struct ClientTests {
+  @MainActor static func testStandalone() throws {
+    let session = UUID()
+    var permit = AstraEntry(owner:"fixture", id:session)
+    precondition(!permit.consume(owner:"other",id:session.uuidString))
+    precondition(!permit.consume(owner:"fixture",id:nil))
+    precondition(!permit.consume(owner:"fixture",id:UUID().uuidString))
+    precondition(permit.consume(owner:"fixture",id:session.uuidString))
+    precondition(!permit.consume(owner:"fixture",id:session.uuidString))
+
+    let handle = "sample_123", password = "fixture only 123"
+    let key = "ASTRA-0000-0000-0000-0000-0000-0000-0000-0000"
+    let standalonePath = "/api/fitness/astra-licence"
+    for method in ["GET","POST"] { precondition(!InFlite.permitted(standalonePath,method:method)) }
+    for signingUp in [false,true] {
+      let req = try AstraAccount.loginRequest(handle:handle,password:password,key:signingUp ? key : nil)
+      precondition(req.url?.absoluteString == InFlite.origin + standalonePath && req.httpMethod == "POST")
+      precondition(req.value(forHTTPHeaderField:"Cookie") == nil && !req.httpShouldHandleCookies)
+      precondition(req.value(forHTTPHeaderField:"Origin") == InFlite.origin)
+      precondition(req.value(forHTTPHeaderField:"X-Inflite-Route-Owner") == nil)
+      precondition(req.value(forHTTPHeaderField:"Content-Type") == "application/json")
+      let fields = try JSONDecoder().decode([String:String].self,from:req.httpBody!)
+      precondition(fields["action"] == (signingUp ? "signup" : "signin"))
+      precondition(fields["key"] == (signingUp ? key : nil))
+      precondition(fields["handle"] == handle && fields["password"] == password)
+    }
+    for bad in ["x","a/b","not a handle",String(repeating:"a",count:25)] {
+      let invalid = try? AstraAccount.loginRequest(handle:bad,password:password,key:nil)
+      precondition(invalid == nil)
+    }
+    let short = try? AstraAccount.loginRequest(handle:handle,password:"short",key:nil)
+    precondition(short == nil)
+    let id = "astra-" + String(repeating:"a",count:32), token = String(repeating:"b",count:64)
+    let login = try JSONEncoder().encode(["id":id,"handle":handle,"token":token])
+    let account = try AstraAccount(login,expected:handle)
+    precondition(Set(account.rider.keys) == ["id","name","astraAccount"])
+    precondition(account.rider["astraAccount"] as? Bool == true)
+    let valid = try JSONEncoder().encode(["id":id,"handle":handle])
+    let stale = try JSONEncoder().encode(["id":id,"handle":"other"])
+    precondition(account.matches(valid) && !account.matches(stale))
+    let missingToken = try? AstraAccount(valid,expected:handle)
+    let differentRider = try? AstraAccount(login,expected:"other")
+    precondition(missingToken == nil && differentRider == nil)
+    let path = "/api/fitness/astra-setup"
+    for method in ["GET","POST"] {
+      let req = try account.setupRequest(["owner":id,"path":path,"method":method,"body":#"{"revision":1,"setup":null}"#])
+      precondition(req.url?.absoluteString == InFlite.origin + standalonePath && req.httpMethod == "POST")
+      precondition(!req.httpShouldHandleCookies && req.value(forHTTPHeaderField:"Cookie") == nil)
+      let fields = try JSONSerialization.jsonObject(with:req.httpBody!) as! [String:Any]
+      precondition(fields["token"] as? String == token && fields["owner"] as? String == id)
+      precondition(fields["action"] as? String == "setup" && (fields["value"] != nil) == (method == "POST"))
+    }
+    for q in [["owner":"other","path":path,"method":"GET"],["owner":id,"path":path,"method":"DELETE"],
+      ["owner":id,"path":"/api/fitness/acts","method":"POST"],["owner":id,"path":standalonePath,"method":"POST"],
+      ["owner":id,"path":path,"method":"POST","body":#"{"action":"logout"}"#]] {
+      let rejected = try? account.setupRequest(q)
+      precondition(rejected == nil)
+    }
+  }
   @MainActor static func main() async throws {
+    try testStandalone()
     precondition(RideDestination.allCases.map { $0.rawValue } == ["ride","explore","race","clubhouse","garage","progress","crossing"])
     precondition(RideDestination.allCases.filter { !$0.available(online:false) } == [.clubhouse])
     precondition(MetalRide.refreshRate(144,visible:true) == 120)
@@ -297,10 +356,19 @@ import simd
       try await capture(AstraWindow(host:host).welcome(rider:"Alex Morgan",online:true),
         width:1180,height:720,at:output)
       let directory = output.deletingLastPathComponent()
+      try await capture(AstraWindow(host:host).welcome(rider:"test_rider",online:true,standalone:true),
+        width:900,height:610,at:directory.appendingPathComponent("Astra-home-standalone.png"))
       try await capture(AstraWindow(host:host).welcome(rider:"Example offline rider with a long name",online:false),
         width:900,height:610,at:directory.appendingPathComponent("Astra-home-offline.png"))
       try await capture(AstraWindow(host:host).welcome(rider:nil,online:false),
         width:1180,height:720,at:directory.appendingPathComponent("Astra-home-login.png"))
+      try await capture(AstraWindow(host:host).welcome(rider:nil,online:false,page:.constant(.signIn)),
+        width:900,height:610,at:directory.appendingPathComponent("Astra-home-access.png"))
+      try await capture(AstraWindow(host:host).welcome(rider:nil,online:false,page:.constant(.create)),
+        width:900,height:610,at:directory.appendingPathComponent("Astra-home-create.png"))
+      try await capture(AstraWindow(host:host).settings(standalone:true)
+        .frame(maxHeight:.infinity).background(.regularMaterial),
+        width:360,height:390,at:directory.appendingPathComponent("Astra-home-settings.png"))
       let secondary = RideDisplays()
       secondary.values = ["road":"Glacier Ridge","next":"Next summit in 1.8 km",
         "Power":"245 W","Speed":"18.1 km/h","Grade":"+7.5%","Heart rate":"144 bpm",
@@ -308,7 +376,7 @@ import simd
       try await capture(RideData(displays:secondary),width:840,height:530,
         at:directory.appendingPathComponent("Astra-home-data.png"))
     }
-    print("PASS Astra sign-in returns, network allowlist, Companion, upload and rider data")
+    print("PASS Astra-only and InFlite sign-in, network isolation, Companion, upload and rider data")
   }
 
   @MainActor private static func capture<V:View>(_ frame:V,width:CGFloat,height:CGFloat,at output:URL) async throws {

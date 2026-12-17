@@ -1,6 +1,6 @@
 import {validPosition} from "../../functions/_astra-stream.js";
 
-const allowedOrigins=new Set(["https://fitness.inflite.ai","https://inflite.ai","https://os.inflite.ai"]);
+const allowedOrigins=new Set(["https://fitness.inflite.ai","https://astra.inflite.ai","https://inflite.ai","https://os.inflite.ai"]);
 const reject=(status=403)=>new Response(null,{status,headers:{"Cache-Control":"no-store"}});
 
 // A single-use grant travels in the protocol offer, never a URL, cookie or

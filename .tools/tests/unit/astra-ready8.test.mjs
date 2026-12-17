@@ -52,6 +52,17 @@ test("Review the weakest recent signal only, distinguish a reachable service fro
   assert.equal(byName(readinessRows(sensors,setup,{},1000)).Graphics[0],"Unavailable");
 });
 
+test("Astra-only pre-ride checks do not report unavailable group services as connection faults",()=>{
+  const sensors=new Sensors({requestDevice:assert.fail});
+  const setup={astraAccount:true,offline:true,rate:60};
+  const rows=byName(readinessRows(sensors,setup,{fps:60},1000));
+  assert.deepEqual(Object.keys(rows),["Trainer","Bluetooth","Graphics"]);
+  assert.equal(rows.Graphics[0],"60 fps");
+  assert.equal(rows.Trainer[0],"Optional");
+  assert.equal(rows.Bluetooth[0],"No sensors");
+  assert.doesNotMatch(JSON.stringify(rows),/offline|reconnect|companion/i);
+});
+
 test("A Companion service check cannot publish, reveal telemetry, alter a command or inspect another account",async t=>{
   const {sql,env}=await fixture();
   t.after(()=>sql.close());

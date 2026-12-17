@@ -1,4 +1,4 @@
-# Astra for Mac · 10.1.0 beta
+# Astra for Mac · 10.2.0 beta
 
 This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,13 +7,17 @@ This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. Th
 1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-10.1.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
+4. The output is `dist/Astra-10.2.0-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The manual **Astra Mac beta** workflow can build the same artifact on a macOS runner.
 
 ## First ride
 
-Sign in with InFlite in the app. The SwiftUI home opens a dedicated InFlite sign-in sheet. The app closes it on return and checks the account over HTTPS. The native client handles syncing and Companion. WebKit renders the bundled ride engine separately. To leave sign-in use Shift–Command–W.
+**Sign in with InFlite** works for all existing and new InFlite accounts. No licence key is required. The sign-in sheet closes on return and the Mac checks the account over HTTPS. Use Shift–Command–W to close the sheet.
 
-The home screen opens seven sections. **Grand Crossing** opens your next stage. **Ride** opens the route and workout picker. **Explore** offers Earth routes and GPX files. **Race** opens Grand Tour. **Clubhouse** opens online events. **Garage** opens bike and rider settings. **Progress** shows your passport. An unfinished ride takes priority over shortcuts. The counters on the home screen show this rider’s saved Astra totals on this Mac.
+If you don’t have an InFlite account, choose **Sign in or create an Astra account**. Choose **Create account** and enter a username, password and licence key once. Next time, use just the username and password. Connect to the internet to sign in, open a session, start or resume. You can still save an interrupted ride as a FIT file locally.
+
+Astra accounts have their own private **Garage → Cloud setup → Save to Astra** and **Load from Astra** controls. The Mac pairs with sensors and trainers as usual. **Save FIT on Mac** exports your ride locally. Fitness syncing, Companion, live friends, Clubhouse and broadcasts require an InFlite account.
+
+The InFlite home screen opens seven sections. **Grand Crossing** opens your next stage. **Ride** opens the route and workout picker. **Explore** offers Earth routes and GPX files. **Race** opens Grand Tour. **Clubhouse** opens online events. **Garage** opens bike and rider settings. **Progress** shows your passport. An unfinished ride takes priority over shortcuts. The counters on the home screen show this rider’s saved Astra totals on this Mac.
 
 Pair sensors under **Devices**, switch on **Phone Companion** if needed, then choose **Ride**. Pick a course and workout in **Ride**. Set your weight and height in **Garage → Rider setup**. Choose a smart trainer explicitly to control resistance. ANT+ requires a separate Bluetooth bridge. The macOS window supports full screen. Use **Ride → Move ride to** for an external monitor and **Show live ride data on** for a separate dashboard. The app follows changes to the attached displays and offers interface sizes from 85 to 125 percent. Command–Shift–F toggles full screen. Command–Period pauses and releases the trainer. The display stays awake while telemetry is arriving.
 
@@ -31,7 +35,7 @@ Use **Garage → Cloud setup → Save to cloud** to save one private setup in In
 
 Sign in on another device with the same account. Choose **Load from cloud** and confirm to replace that device’s setup and kit slots. If a different device has saved changes, check the latest copy before replacing it. Deleting the cloud copy keeps local kits. Offline, use **Save kit on device**.
 
-Older Mac builds need the new Universal app once to support the private setup endpoint. World updates that use this endpoint require native build 101001 or later.
+Install the Universal 10.2 app once to add standalone account support. World patches from 10.2 require native build 102001 or later.
 
 ### The Grand Crossing in 10.0
 
@@ -47,7 +51,7 @@ In a live broadcast, the replay control can revisit up to the last ten seconds. 
 
 ### Open roads in 8.2
 
-In **Ride**, choose **Solo** or **Friends · live**. Set **Road riders** to Quiet, Regular, Busy or Off. Regular is the default. Solo works offline. In Friends, use the same density to see the same public departures. Astra uses the server clock for virtual riders. Joining a virtual group is a personal choice and never adds a cyclist to the live friends list. Events, races, pace groups, time trials, adaptive partners and digital twins keep their own fields.
+In **Ride**, choose **Solo** or **Friends · live**. Set **Road riders** to Quiet, Regular, Busy or Off. Regular is the default. InFlite riders can use the offline grant for solo rides. In Friends, use the same density to see the same public departures. Astra uses the server clock for virtual riders. Joining a virtual group is a personal choice and never adds a cyclist to the live friends list. Events, races, pace groups, time trials, adaptive partners and digital twins keep their own fields.
 
 - Open **Riders** or press **R**. In Friends, expand **Virtual riders & clubs**. **Cyclists** lists individuals within 100 m travelling your way. **Ride together** pairs you with a cyclist. In Solo, that rider adjusts their pace and follows your turns when possible. In Friends, each virtual cyclist follows their own route so friends see them in the same place.
 - Open **Clubs** to browse departures from Alba Café, Vela Tempo, Nova Academy, Summit CC and Dusk Chain. The groups range from four to thirty riders. **Show on map** locates a group. The coloured ring identifies its kit, the arrow shows its heading and labels estimate its speed and arrival at the next junction.
@@ -125,8 +129,9 @@ The app writes only a 20–100% request to `~/Library/Application Support/Astra/
 
 ## Privacy and recovery
 
-- After a successful sign-in, Keychain holds a seven-day offline grant for that account. Choose **Ride offline** to start a solo ride. Save exports a FIT file on the Mac. **Sync saved rides when I sign back in** also queues a copy for Fitness. Untick it before starting to keep the ride on the Mac. The queue retries when signed into the same account and retains conflicting files for export.
-- On a shared Mac, use **Sign out** before handing over the Mac. This removes the grant and clears this app’s WebKit website data. Each account has a separate folder for local drafts, saved personal roads, rider measurements, kit, remembered sensor identifiers, unsynced rides and passport in Application Support/Astra. Sign-out retains these files so the same rider can recover them.
+- After an InFlite sign-in, Keychain holds a seven-day offline grant for that InFlite account. Choose **Ride offline** to start a solo ride. Save exports a FIT file on the Mac. **Sync saved rides when I sign back in** also queues a copy for Fitness. Untick it before starting to keep the ride on the Mac. The queue retries when signed into the same account and retains conflicting files for export.
+- A standalone Astra session lives only in native app memory. Signing out or closing Astra clears it. Astra sign-in and Garage requests use a separate connection without InFlite cookies. The Mac keeps local drafts and kits separate for each account.
+- On a shared Mac, use **Sign out** before handing over the Mac. Signing out of InFlite removes the grant and clears this app’s WebKit website data. Each account has a separate folder for local drafts, saved personal roads, rider measurements, kit, remembered sensor identifiers, unsynced rides and passport in Application Support/Astra. Sign-out retains these files so the same rider can recover them.
 - A ride saved online goes to the rider’s Fitness account. Event entries, live position, audio, broadcasting and shared ghost splits have separate controls. Live services require a connection and the corresponding InFlite server release. Direct voice is limited to consenting nearby mutual friends and can fail across networks that require a relay.
 - The trainer controls use standard Core Bluetooth services and FTMS. Pairing and the operating system’s permission prompts require the real hardware. Use the trainer’s own stop control if the connection drops.
 
@@ -136,7 +141,7 @@ Build the 8.0.0 development app for visible hand signals on the Metal display. O
 
 Enable **Download world updates in background** to check while the home screen is idle. Starting a ride cancels an unfinished check. Only verified patches are staged, and they take effect at relaunch. The default is manual.
 
-Use **Ride updates** on the home screen or **Astra → Check for Ride Updates** while idle. The app displays release notes and the size of changed files before downloading. A patch takes effect when you quit and reopen Astra. Offline riding continues with the last installed version. **Restore Bundled Ride Engine** selects the original version on the next launch. A missing release channel means there is no published patch yet.
+Use **Ride updates** on the home screen or **Astra → Check for Ride Updates** while idle. The app displays release notes and the size of changed files before downloading. A patch takes effect when you quit and reopen Astra. InFlite offline riding continues with the last installed version. **Restore Bundled Ride Engine** selects the original version on the next launch. A missing release channel means there is no published patch yet.
 
 The native shell only accepts a complete Ed25519-signed manifest for bridge version 1. A patch can replace the seven web resources in the World directory, including the bundled ride logic. Each file is checked against its signed SHA-256 hash and length. Unchanged files are reused. The install is staged under Application Support/Astra/World-v1 outside the application bundle. The previous engine is retained for the trial launch. A failed boot or an integrity failure restores a working version. Older builds are refused, including the same build after a rollback.
 
@@ -144,7 +149,7 @@ To prepare a release from the repository, start with a fresh output directory an
 
 ```sh
 node .tools/astra-mac/bundle.mjs /tmp/astra-world
-node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 101001 10.1.0 "Release notes"
+node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 102001 10.2.0 "Release notes"
 ```
 
 Publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.
@@ -159,7 +164,7 @@ For native app updates, allow Swift Package Manager to fetch Sparkle and configu
 
 ## Test interval guidance from the repository
 
-Run these with the Playwright browsers installed. The first test connects a simulated ride and phone to a temporary database. The others exercise the built ride engine with a simulated native bridge, including offline recovery and a second display. The 6.1.0 host supports this ride update through its existing bridge.
+Run these with the Playwright browsers installed. The first test connects a simulated ride and phone to a temporary database. The others exercise the built ride engine with a simulated native bridge, including offline recovery and a second display. Use native build 102001 or later for Astra account support.
 
 ```sh
 node --test .tools/astra-mac/Tests/Launch.test.mjs
@@ -171,7 +176,7 @@ LP_NUM_THREADS=4 WEBKIT=1 ASTRA_LAUNCH=1 ASTRA_INTERVALS=1 ALPINE_GPU=1 node .to
 
 ## Mac validation before release
 
-- Build and launch on a clean Intel and Apple silicon Mac. Verify online and offline launches, the seven-day expiry, account switching and a cancelled file export.
+- Build and launch on a clean Intel and Apple silicon Mac. Verify InFlite online and offline launches, the seven-day expiry, separate Astra sign-in and creation, account switching and a cancelled file export.
 - Ride a full climb and descent on a base M1 and a newer Mac with a high-refresh external display. Measure frame pacing, memory, heat and input latency at each graphics setting.
 - Open the Metal 3D view before and during a ride. Check bends, climbing out of the saddle, group positions and the road at junctions. Confirm that pausing, switching accounts and disconnecting the display clear the scene. Compare frame times and GPU load with the window closed.
 - Check heart rate, power, cadence and trainer control with real devices. Test pairing cancellation, unplugging, sleep, wake, pause, quit and loss of control during an interval.

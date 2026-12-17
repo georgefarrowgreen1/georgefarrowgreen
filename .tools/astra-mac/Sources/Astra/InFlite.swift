@@ -135,6 +135,98 @@ final class RideRelay: NSObject, URLSessionWebSocketDelegate {
   }
 }
 
+// Standalone accounts never use the InFlite cookie jar. The only WebKit
+// account projection is rider. Neither password, key nor token leaves Swift.
+@MainActor
+struct AstraAccount {
+  let id: String
+  let handle: String
+  private let token: String
+  var rider: [String: Any] { ["id":id, "name":handle, "astraAccount":true] }
+  private struct Identity: Decodable { let id, handle: String; let token: String? }
+  enum Failure: Error { case invalid, denied, expired, limited, offline }
+  static let path = "/api/fitness/astra-licence"
+  init(_ bytes: Data, expected: String) throws {
+    let value = try JSONDecoder().decode(Identity.self,from:bytes)
+    guard value.handle == expected, value.handle.wholeMatch(of:#/[a-z0-9_]{3,24}/#) != nil,
+      value.id.wholeMatch(of:#/astra-[a-f0-9]{32}/#) != nil,
+      let token = value.token, token.wholeMatch(of:#/[a-f0-9]{64}/#) != nil
+    else { throw Failure.invalid }
+    id = value.id
+    handle = value.handle
+    self.token = token
+  }
+  private static func post(_ fields: [String: Any]) throws -> URLRequest {
+    let data = try JSONSerialization.data(withJSONObject:fields,options:[.withoutEscapingSlashes])
+    guard data.count <= 8192 else { throw Failure.invalid }
+    var request = URLRequest(url:URL(string:InFlite.origin + path)!)
+    request.httpMethod = "POST"
+    request.httpShouldHandleCookies = false
+    request.timeoutInterval = 15
+    request.setValue(InFlite.origin,forHTTPHeaderField:"Origin")
+    request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+    request.httpBody = data
+    return request
+  }
+  static func loginRequest(handle: String, password: String, key: String?) throws -> URLRequest {
+    guard handle.wholeMatch(of:#/[a-z0-9_]{3,24}/#) != nil, (12...128).contains(password.utf16.count)
+    else { throw Failure.invalid }
+    var fields = ["action":key == nil ? "signin" : "signup", "handle":handle, "password":password]
+    if let key {
+      guard (1...96).contains(key.utf8.count) else { throw Failure.invalid }
+      fields["key"] = key
+    }
+    return try post(fields)
+  }
+  private static func send(_ request: URLRequest) async throws -> (Int, Data) {
+    let session = InFlite.makeSession()
+    defer { session.invalidateAndCancel() }
+    let (data,response) = try await session.data(for:request)
+    guard let http = response as? HTTPURLResponse, http.url == request.url,
+          !(300...399).contains(http.statusCode) else { throw Failure.offline }
+    if http.statusCode == 429 { throw Failure.limited }
+    return (http.statusCode,data)
+  }
+  static func signIn(handle: String, password: String, key: String?) async throws -> Self {
+    let request = try loginRequest(handle:handle,password:password,key:key)
+    let (status,bytes) = try await send(request)
+    if [400,401,403,409].contains(status) { throw Failure.denied }
+    guard status == 200 else { throw Failure.offline }
+    return try Self(bytes,expected:handle)
+  }
+  func matches(_ bytes: Data) -> Bool {
+    guard let me = try? JSONDecoder().decode(Identity.self,from:bytes) else { return false }
+    return me.id == id && me.handle == handle
+  }
+  func verify() async throws {
+    let (status,bytes) = try await Self.send(Self.post(["action":"me","token":token]))
+    if status == 401 || status == 403 { throw Failure.expired }
+    guard status == 200, matches(bytes) else { throw Failure.offline }
+  }
+  func logout() async {
+    _ = try? await Self.send(Self.post(["action":"logout","token":token]))
+  }
+  func setupRequest(_ q: [String:Any]) throws -> URLRequest {
+    guard q["owner"] as? String == id, q["path"] as? String == "/api/fitness/astra-setup",
+      let method = q["method"] as? String, method == "GET" || method == "POST"
+    else { throw Failure.invalid }
+    var fields: [String:Any] = ["action":"setup","token":token,"owner":id]
+    if method == "POST" {
+      guard let body = q["body"] as? String, body.utf8.count <= 8192,
+            let value = try? JSONSerialization.jsonObject(with:Data(body.utf8)) as? [String:Any],
+            Set(value.keys) == ["revision","setup"] else { throw Failure.invalid }
+      fields["value"] = value
+    }
+    return try Self.post(fields)
+  }
+  func setup(_ q: [String:Any]) async throws -> [String:Any] {
+    let (status,bytes) = try await Self.send(setupRequest(q))
+    if status == 401 || status == 403 { throw Failure.expired }
+    guard status == 200 || status == 409, bytes.range(of:Data(token.utf8)) == nil else { throw Failure.offline }
+    return ["status":status,"body":String(decoding:bytes,as:UTF8.self)]
+  }
+}
+
 // Account, activity sync, multiplayer and Companion use the same native client.
 // Only the exact ride endpoints are accepted. Neither the world nor a patch
 // gets a session cookie, an arbitrary network proxy or an account browser.
@@ -145,7 +237,7 @@ final class InFlite {
   private static let setupPath = "/api/fitness/astra-setup"
   private let jar: WKHTTPCookieStore
   private var epoch = UUID()
-  private static func makeSession() -> URLSession {
+  fileprivate static func makeSession() -> URLSession {
     let config = URLSessionConfiguration.ephemeral
     config.urlCache = nil
     config.httpShouldSetCookies = false

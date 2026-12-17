@@ -1240,8 +1240,8 @@ const tok = (name) => getComputedStyle(host?.element || document.documentElement
 const ms = (name) => (parseFloat(tok(name)) || 0.3) * 1000;
 const S = { me: null, settled: false, pulled: 0 };
 // Account's major, feature and patch version, and the release note shown on opening the update.
-const BUILD = "2.36.3";
-const NEWS = "Clearer account dialogs and more reliable keyboard controls.";
+const BUILD = "2.37.0";
+const NEWS = "Site admins can issue and revoke licences for riders who need an Astra-only account.";
 try { S.invite = sessionStorage.getItem("acct:invite") || null; } catch (_) {}
 // Opened from an app (Chat's profile, Weather's account card): a sign-in handed over by a code in the address's #
 // (good once, for a minute: taken out of the address at once, so it's never in the history or a bookmark), what to open,
@@ -2098,7 +2098,7 @@ const FINDS = () => [
   ["Emails", "emails"], ["Edit profile", "profile"],
   ...(S.me?.admin ? ADMIN_PARTS.map(([k, t]) => [`Admin: ${t}`, k]) : []),
 ];
-const ADMIN_PARTS = [["admin/accounts", "Accounts"], ["admin/invites", "Invites"], ["admin/messages", "Messages"], ["admin/insights", "Insights"], ["admin/storage", "Storage"],
+const ADMIN_PARTS = [["admin/accounts", "Accounts"], ["admin/invites", "Invites"], ["admin/astra-licences", "Astra licences"], ["admin/messages", "Messages"], ["admin/insights", "Insights"], ["admin/storage", "Storage"],
   ["admin/email", "Email"], ["admin/desk", "Incident Desk"], ["admin/log", "Admin log"], ["admin/jobs", "Scheduled jobs"]];
 function findGo([, part, sub]) {
   const r = openPart(part);
@@ -3916,6 +3916,7 @@ function openSheet(view) {
   if (host) {
     Sheet.closed = new Promise(resolve => {
       shellSheet = host.sheets.openEl(sheetEl, {onClose() {
+        releaseSheetView();
         const cancel = Sheet.cancel;
         Sheet.stack = []; Sheet.cancel = Sheet.ask = null;
         shellSheet = null; sheetEl.replaceChildren(); cancel?.(); resolve();
@@ -3976,10 +3977,17 @@ const redraw = () => sheetEl.open && Sheet.stack.length && !sheetEl.classList.co
 // new, in place (where it was scrolled to, and what had the focus, kept, and its coming in carrying on); or none, a
 // sheet just opened. (What a view's drawn for, so it can tell: Sheet.mode, and Sheet.waited, after a spinner.) The
 // sheet fits its new height by itself: below.
+// Drop sensitive view state before the outgoing DOM is retained for a slide animation.
+function releaseSheetView() {
+  Sheet.privateView?.clear();
+  Sheet.privateView = null;
+}
 function draw(mode) {
+  if (mode !== "same") releaseSheetView();
   const body0 = $(".sheet-body:not(.going)", sheetEl), head0 = $(".sheet-head:not(.going)", sheetEl);
   Sheet.mode = mode; Sheet.waited = !!body0?.querySelector(".adm-wait, [aria-busy='true']");
   const v = Sheet.stack.at(-1)(), deep = Sheet.stack.length > 1;
+  Sheet.privateView = v.privateView;
   const left = v.left || (deep || host?.action ? h("button.link.back", { type: "button", onclick: () => (v.onBack || popSheet)() }, h("span.vh", { text: "Back" }), icon("back", 22, 2.4)) : null);
   const right = v.right || h("button.x", { type: "button", "aria-label": "Close", onclick: closeSheet }, icon("x", 17, 2.6));
   if (mode === "same" && body0 && head0) return again(v, left, right, body0, head0);
@@ -4042,6 +4050,7 @@ function grow(el) {
 const swapped = () => Promise.all(($(".sheet-body:not(.going)", sheetEl)?.getAnimations() || []).map((a) => a.finished.catch(() => {})));
 // (done once it's gone: Sheet.closed, for what waits on that)
 function closeSheet() {
+  releaseSheetView();
   if (shellSheet) { shellSheet.close(); return Sheet.closed; }
   if (!sheetEl.open) return Promise.resolve();
   if (sheetEl.classList.contains("closing")) return Sheet.closed;
@@ -5842,6 +5851,7 @@ async function refreshAccount() {
   let m;
   try { m = await call("me"); } catch (_) { return; }
   if (S.me?.id !== ownerBefore || S.me?.signedIn !== signedInBefore) return;
+  if (!SIGNIN_PAGE && Sheet.privateView && !Sheet.privateView.matches(m)) closeSheet();
   if (embeddedAccount && !matchesSettingsOwner(m)) return;
   if (!embeddedAccount && signedInBefore && (!m.signedIn || m.id !== ownerBefore)) {
     // Discard private sheets, cached admin data and in-flight editor callbacks together.

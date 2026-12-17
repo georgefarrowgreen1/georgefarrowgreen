@@ -2024,3 +2024,48 @@ dialog.aj-scout {padding:0;margin:auto;position:fixed;inset:0;width:100vw;height
   }
 }
 .rr.as-studio .aj-log .aj-map {width:100%;display:block;border-radius:19px;background:#09263d}
+
+/* Astra-only accounts can back up a Garage, while ride files stay on the device. */
+.rr.as-personal.as-studio .rr-body {scroll-padding-block-start:76px}
+.rr.as-personal.as-studio .ag-data {gap:3px}
+.rr.as-personal.as-studio .ag-data div {padding-inline:3px}
+.rr.as-personal.as-studio .ag-hero:has(.ag-cloud[open]) {position:static}
+.rr.as-personal.as-studio .ag-cloud {
+  padding:4px 12px;margin-top:14px;border:1px solid var(--rr-line);border-radius:20px;
+  background:var(--field);color:var(--rr-ink)
+}
+.rr.as-personal.as-studio .ag-cloud[open] {padding-bottom:12px}
+.rr.as-personal.as-studio .ag-tailor summary {gap:7px;line-height:1.3}
+.rr.as-personal.as-studio .ag-tailor summary :is(svg,.ag-scope) {flex:none}
+.rr.as-personal.as-studio .ag-tailor summary .ag-scope {
+  margin:0 0 0 auto;color:var(--rr-soft);font-size:12px;font-weight:520
+}
+.rr.as-personal.as-studio .ag-cloud summary svg {color:var(--rr-hot)}
+.rr.as-personal.as-studio .ag-cloud>small {margin:0;color:var(--rr-soft);font-size:13px}
+.rr.as-personal.as-studio .ag-cloud>[role=status] {margin-top:10px;color:var(--rr-ink)}
+.rr.as-personal.as-studio .al-garage .ag-cloud-actions button {border-radius:24px}
+.rr.as-personal.as-studio .al-garage .ag-cloud-actions button.ag-remove {background:transparent}
+.rr.as-personal.as-studio .rr-body .as-pace {
+  background:linear-gradient(130deg,#104358,#0b2539);color:#f5fcff;border:1px solid #adf6ed50
+}
+.rr.as-personal.as-studio .as-pace span {color:#ffbf92}
+.rr.as-personal.as-studio :is(.as-file>div,.as-simulated,.as-recovered) {
+  display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.4;color:var(--rr-ink)
+}
+.rr.as-personal.as-studio .as-file>div {margin-top:14px}
+.rr.as-personal.as-studio :is(.as-simulated,.as-recovered) {
+  border:none;padding:12px;background:var(--field);border-radius:16px
+}
+.rr.as-personal.as-studio :is(.as-file,.as-simulated,.as-recovered) svg {color:var(--rr-hot);flex:none}
+.rr.as-personal.as-studio :is(.as-file,.as-simulated,.as-recovered) small {
+  display:block;margin-top:3px;font-size:13px;color:var(--rr-soft);text-wrap:pretty
+}
+.rr.as-personal.as-studio .as-simulated+p {margin-block:12px}
+.rr.as-personal.as-studio .as-recovered {flex-wrap:wrap;align-items:center}
+.rr.as-personal.as-studio .as-recovered>div {flex:1 1 165px}
+.rr.as-personal.as-studio .as-recovered button {border-radius:22px}
+.rr.as-personal.as-studio .as-finish button.rr-danger {width:auto;min-height:44px;background:#470d21cc}
+@media(max-width:365px) {
+  .rr.as-personal.as-studio .ag-cloud {padding-inline:8px}
+  .rr.as-personal.as-studio .ag-cloud summary {gap:5px}
+}

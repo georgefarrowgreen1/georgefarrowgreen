@@ -56,3 +56,45 @@ test("Garage refuses partial responses, mismatched writes and stale revisions wi
   await assert.rejects(setupRequest("test-rider", { revision: 1, setup }), { status: 409 });
   assert.equal(calls, 7);
 });
+
+test("Astra web Garage sends only the private setup to its own account and preserves conflicts", async t => {
+  const fitness = t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected Fitness request"));
+  const local = { ...build, position: "tops", bike: 8, ftp: 250, heightCm: 175, weight: 68,
+    slots: [{ ...build, trainer: "test-device" }, null, build] };
+  const saved = { revision: 5, setup: setupSnapshot(local) };
+  let remote = { revision: 4, setup: null };
+  const calls = [];
+  const account = { astraAccount: true, async accountSetup(value, signal) {
+    assert(signal instanceof AbortSignal);
+    calls.push(value);
+    if (value !== undefined) {
+      if (value.revision !== remote.revision) throw Object.assign(Error("Conflict"), { status: 409, body: remote });
+      remote = { revision: remote.revision + 1, setup: value.setup };
+    }
+    return remote;
+  } };
+  const request = write => setupRequest("astra-rider", write, account);
+  assert.deepEqual(await request(), remote);
+  const result = await request({ revision: 4, setup: local, owner: "private" });
+  assert.deepEqual(result, saved);
+  result.setup.kit[0] = 7;
+  assert.deepEqual(await request(), saved);
+  await assert.rejects(request({ revision: 4, setup: null }), { status: 409, body: saved });
+  assert.deepEqual(await request({ revision: 5, setup: null }), { revision: 6, setup: null });
+  assert.deepEqual(calls, [undefined, { revision: 4, setup: saved.setup }, undefined,
+    { revision: 4, setup: null }, { revision: 5, setup: null }]);
+  remote = { revision: 7, setup: { ...saved.setup, heightCm: 180 } };
+  await assert.rejects(request(), /Invalid setup response/);
+  await assert.rejects(setupRequest("astra-rider", undefined, { astraAccount: true }), /Setup unavailable/);
+  assert.equal(fitness.mock.callCount(), 0);
+});
+
+test("Astra Garage on Mac keeps the native account transport", async t => {
+  t.mock.method(globalThis, "fetch", async (path, { headers }) => {
+    assert.equal(path, "/api/fitness/astra-setup");
+    assert.equal(headers["X-Inflite-Route-Owner"], "native-rider");
+    return Response.json({ revision: 2, setup: null });
+  });
+  assert.deepEqual(await setupRequest("native-rider", undefined, { astraAccount: true, mac: true }),
+    { revision: 2, setup: null });
+});

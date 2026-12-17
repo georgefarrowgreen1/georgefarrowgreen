@@ -631,6 +631,7 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
         h("div.row-plus", {},
           row({ icon: "link", tint: "indigo", title: "Invites", value: s.invites ? `${num(s.invites)} waiting` : "None waiting", onclick: () => { AD.invite = null; pushSheet(admInvitesView); } }),
           h("button.plus", { type: "button", "aria-label": "Make an invite", onclick: (e) => admQuickInvite(e.currentTarget) }, icon("plus", 18, 2.6))),
+        row({ icon: "key", tint: "green", title: "Astra licences", sub: "Manage keys for Astra-only accounts", onclick: () => pushSheet(astraLicencesView) }),
         row({ icon: "bubble", tint: "teal", title: "Messages", sub: s.lastMessage ? `${s.lastMessage.name} · ${seenAt(s.lastMessage.at)}` : "None yet",
           value: s.unread ? newCount(s.unread) : s.messages ? num(s.messages) : null,
           onclick: () => { AD.data.messages = null; AD.err.messages = null; AD.fresh = new Set(); AD.msgOpen = null; pushSheet(admMessagesView); } }))],
@@ -809,6 +810,173 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
         } catch (err) { if (!err.quiet) say(said, err.message); }
       } }, field(`Type ${u.handle} to confirm`, h("div.at", {}, "@", sure)), go),
       said] };
+  }
+
+  // A key lives only in the current sheet. Never put it in AD, navigation,
+  // notifications, storage or a list label. A redraw of this view reuses its DOM.
+  function astraLicencesView() {
+    const title = "Astra licences";
+    if (!S.me?.admin?.ready) return { title, body: [h("p.hint", { text: "A linked administrator with a passkey is required." })] };
+    if (Sheet.privateView) return { title, body: [Sheet.privateView.panel], privateView: Sheet.privateView };
+
+    const owner = S.me.id, panel = h("div.adm-licences");
+    const matches = me => !!(me?.signedIn && me.id === owner && me.admin?.ready && !me.deleting);
+    const current = () => matches(S.me) && Sheet.privateView === view && sheetEl.open &&
+      !sheetEl.classList.contains("closing") && panel.isConnected;
+    const view = { panel, matches, clear() {
+      document.removeEventListener("visibilitychange", hideKey);
+      window.removeEventListener("pagehide", hideKey);
+      clearKey();
+      panel.replaceChildren();
+    } };
+    let keyNode, pending = false, records = [];
+    const button = (text, onclick, style = "btn.ghost") => h("button." + style, { type: "button", onclick }, text);
+    const hint = text => h("p.hint", { text });
+    const heading = text => h("h3", { text, tabindex: "-1" });
+    const label = item => "#" + item.id.slice(-8).toUpperCase();
+    const rider = item => /^[\w.-]{1,40}$/.test(item.rider?.handle || "") ? "@" + item.rider.handle : "This rider";
+    const status = { available: "Available", active: "Active", revoked: "Revoked" };
+    function show(...nodes) {
+      clearKey();
+      panel.replaceChildren(...nodes);
+      panel.closest(".sheet-body")?.scrollTo(0, 0);
+      panel.querySelector("h3")?.focus({ preventScroll: true });
+    }
+    function clearKey() {
+      if (keyNode) keyNode.textContent = "";
+      keyNode = null;
+    }
+    function stage(symbol, title, ...content) {
+      show(h("div.adm-licence-stage", {},
+        h("span.adm-licence-symbol", { "data-icon": symbol }, icon(symbol, 26)), heading(title), ...content));
+    }
+    const serial = item => h("span.adm-licence-id", { text: label(item) });
+    const actions = (...buttons) => h("div.adm-licence-actions", {}, ...buttons);
+    function hideKey() {
+      if (keyNode) stage("lock", "Key hidden",
+        hint("The key can’t be shown again. If you didn’t save it, revoke the licence and issue another."),
+        button("Return to licences", () => load(), "btn"));
+    }
+    document.addEventListener("visibilitychange", hideKey);
+    window.addEventListener("pagehide", hideKey);
+
+    // Check both sides of the inline identity challenge. Never retry uncertain
+    // writes or allow an old response to open a prompt in a different sheet.
+    async function request(path, body, apply) {
+      if (!current() || pending) return;
+      pending = true;
+      panel.setAttribute("aria-busy", "true");
+      for (const b of panel.querySelectorAll("button")) b.disabled = true;
+      if (body) panel.querySelector(".btn").textContent = path === "astra-licence" ? "Issuing…" : "Revoking…";
+      try {
+        const data = await freshly(async () => {
+          if (!current()) throw new Error();
+          try {
+            return await call("admin/" + path, { owner, method: body ? "POST" : "GET", body });
+          } catch (error) {
+            if (!current()) throw new Error();
+            throw error;
+          }
+        }, panel);
+        if (body) AD.data.log = AD.err.log = null;
+        if (current()) apply(data);
+      } catch (error) {
+        if (!current()) return;
+        const reason = error.quiet || [401, 403].includes(error.status) ? "Confirm your administrator access and try again."
+          : path === "astra-licence" ? "Issuing the key could not be confirmed. Check the newest licences before trying again."
+          : "Refresh the list to check the current licence status.";
+        stage("alert", "Licences unavailable", hint(reason), button("Refresh licences", () => load(), "btn"));
+      } finally {
+        pending = false;
+        panel.removeAttribute("aria-busy");
+      }
+    }
+
+    function reveal({ key, licence }) {
+      if (!/^ASTRA(?:-[A-F0-9]{4}){8}$/.test(key || "") || !/^[a-f0-9]{32}$/.test(licence?.id || "")) throw new Error();
+      const code = h("code.adm-code", { text: key, dir: "ltr", tabindex: "0" });
+      const message = h("p.hint", { role: "status" });
+      const copy = button("Copy key", async () => {
+        if (!current() || keyNode !== code) return;
+        try {
+          await navigator.clipboard.writeText(code.textContent);
+          if (!current() || keyNode !== code) return;
+          copy.replaceChildren(icon("check"), "Copied");
+          message.className = "vh";
+          message.textContent = "Key copied.";
+        } catch {
+          if (!current() || keyNode !== code) return;
+          copy.textContent = "Copy key";
+          message.className = "hint";
+          message.textContent = "Select the key and copy it manually.";
+          code.focus();
+        }
+      }, "btn");
+      stage("key", "Licence issued", serial(licence),
+        hint("Share this single-use key privately with one rider."),
+        h("div.group.adm-licence-key", {}, code),
+        hint("Copy the key now. It disappears when you leave this screen or switch apps."),
+        message, actions(copy, button("Done", () => load())));
+      keyNode = code;
+      if (document.hidden) hideKey();
+    }
+
+    function confirmRevoke(item) {
+      if (!current() || pending) return;
+      stage("alert", "Revoke licence?", serial(item),
+        hint(item.status === "active" ? rider(item) + " will be signed out on every device. Their Astra-only account will be disabled."
+          : "This key will stop working. If a rider has already used it, their Astra-only account will be disabled."),
+        h("strong", { text: "This can’t be undone." }),
+        actions(button("Revoke licence", () => request("astra-revoke", { id: item.id }, result => {
+          if (result.ok !== true) throw new Error();
+          item.status = "revoked";
+          item.revokedAt = Date.now();
+          list("Licence " + label(item) + " revoked.", item);
+        }), "btn.danger"),
+        button("Cancel", () => list("", item))));
+    }
+
+    function licenceRow(item) {
+      const date = item.revokedAt || item.claimedAt || item.issuedAt;
+      const action = item.status !== "revoked" && button("Revoke", () => confirmRevoke(item), "mini");
+      if (action) action.setAttribute("aria-label", "Revoke licence " + label(item));
+      return h("div.row.plain", { role: "listitem", tabindex: "-1" }, h("span.tx", {},
+        h("span.adm-licence-line", {}, h("b", { "data-status": item.status, text: status[item.status] }),
+          date && h("small", { text: day(date) })),
+        h("small.adm-licence-line", {}, serial(item), item.rider && h("span", { text: rider(item) }))), action);
+    }
+    let more = false;
+    function list(message, returnTo) {
+      const rows = records.map(licenceRow);
+      const issue = button("Issue licence", () => request("astra-licence", {}, reveal), "btn");
+      issue.prepend(icon("key"));
+      const refresh = button("Refresh", () => load(), "link");
+      refresh.setAttribute("aria-label", "Refresh licences");
+      show(h("div.adm-licence-intro", {}, h("div", {}, heading("Astra-only accounts"),
+          hint("Each key creates one Astra-only account. InFlite riders can sign in without a key.")), issue),
+        h("div.adm-licence-meta", {}, h("p.hint", { role: "status", text: message || (records.length ? "Newest first" : "Licences") }), refresh),
+        records.length ? h("div.group", { role: "list", "aria-label": "Astra licences" }, rows)
+          : h("div.group.empty", {}, icon("key", 24), h("b", { text: "No licences yet" }), hint("When a rider uses a key, their Astra username appears here.")),
+        ...(more ? [button("Load more licences", () => load(records.at(-1).id))] : []));
+      const focusRow = rows[records.indexOf(returnTo)];
+      if (focusRow) (focusRow.querySelector("button") || focusRow).focus();
+    }
+    function load(before) {
+      const note = panel.querySelector(".adm-licence-meta [role=status]");
+      if (note) note.textContent = before ? "Loading more…" : "Refreshing…";
+      else show(h("div.group.adm-wait", {}, h("div.empty", { role: "status" },
+        h("span.spin", { "aria-hidden": "true" }), "Loading licences…")));
+      const path = "astra-licences" + (before ? "?before=" + before : "");
+      return request(path, undefined, data => {
+        if (!Array.isArray(data.licences) || data.licences.some(item => !/^[a-f0-9]{32}$/.test(item?.id || "") ||
+          !Object.hasOwn(status, item.status))) throw new Error();
+        records = before ? records.concat(data.licences) : data.licences;
+        more = !!data.more && data.licences.length > 0;
+        list(before ? records.length + " licences shown." : "", before && data.licences[0]);
+      });
+    }
+    queueMicrotask(() => load());
+    return { title, body: [panel], privateView: view };
   }
 
   // Invites: sign-up is by a link made here, good for one account (shown once: only its fingerprint's kept)
@@ -1133,6 +1301,7 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
 
   // The admin log: what's been done here (and by the site itself: unused accounts warned and deleted)
   const LOG = { "status-update": ["Status page updated", "wave", "green"], "status-incident": ["Incident started", "alert", "red"], "status-maint": ["Maintenance planned", "clock", "indigo"], "status-maint-off": ["Maintenance called off", "clock", "grey"], "pigeons-added": ["Pigeons given", "gift", "amber"], "test-email": ["Email delivery test", "mail", "blue"], "reset-emailed": ["Reset link emailed", "mail", "blue"],
+    "astra-issued": ["Astra licence issued", "key", "green"], "astra-revoked": ["Astra licence revoked", "key", "grey"],
     "reset-link": ["Reset link made", "link", "indigo"], "reset-used": ["Password reset", "key", "green"], "signed-out": ["Signed out everywhere", "signout", "grey"],
     deleted: ["Account deleted", "trash", "red"], "idle-warned": ["Unused account warned", "mail", "grey"], "idle-deleted": ["Unused account deleted", "trash", "grey"],
     "invite-made": ["Invite made", "link", "blue"], "invite-cancelled": ["Invite cancelled", "link", "grey"], linked: ["Admin linked to your account", "shield", "green"] };
@@ -1152,7 +1321,7 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
     }) : h("div.empty", { text: "Nothing yet." }))] };
   }
 
-  const parts = { admin: adminView, "admin/accounts": admAccountsView, "admin/invites": admInvitesView, "admin/messages": admMessagesView, "admin/insights": admInsightsView,
+  const parts = { admin: adminView, "admin/accounts": admAccountsView, "admin/invites": admInvitesView, "admin/astra-licences": astraLicencesView, "admin/messages": admMessagesView, "admin/insights": admInsightsView,
     "admin/storage": admStorageView, "admin/email": admEmailView, "admin/desk": admDeskView, "admin/log": admLogView, "admin/jobs": admJobsView };
   return { adminRow, adminView, openTo, parts };
 }

@@ -3,6 +3,7 @@ import { appearanceOf } from "../../_appearance.js";
 import { tickHost } from "../../_sites.js";
 import { adminIncidents, adminMaint, noteIncident, openIncidents, jobsNow, startIncident, planMaint, cancelMaint, alertPrefs, setAlertPrefs, NOTE_KINDS, CATALOGUE } from "../../_status.js";
 import { deskView, deskHiveRepairs, deskNeeds, codeState, incidentOutage, incidentWriteup, incidentReopen, incidentNote, incidentUnnote, incidentAffects, CAUSES } from "../../_desk.js";
+import { issueAstra, listAstra, revokeAstra } from "../../_astra-licence.js";
 import { isChat } from "../../_app.js";
 import { isOnce, serveOnce, ONCE_AGAIN, drawMystery, MYSTERY,
   HANDLE_EVERY, DAY, HOUR, MIN, PHOTO_TTL, DEFAULT_KM, HttpError, logError, json, chatJson, b64url, fromB64url, sha256, hex, safeEqual, randomToken,
@@ -1663,6 +1664,32 @@ async function adminTestEmail({ request, env }) {
   const failed = results.filter(result => result.status === "failed").length;
   return json({ to, results, message: failed ? `${failed} of ${EACH.length} test emails failed.` : `Providers accepted all ${EACH.length} test emails.` });
 }
+async function adminAstraList({ request, env }) {
+  if (request.headers.has("Origin")) sameOrigin(request);
+  const site = request.headers.get("Sec-Fetch-Site");
+  if (site && site !== "same-origin") throw new HttpError(403, "Open the account page.");
+  const admin = await requireAdmin(request, env, false);
+  await pace(env, "astra:admin:list:" + admin.id, 600, HOUR);
+  return json(await listAstra(env, new URL(request.url).searchParams.get("before")));
+}
+async function adminAstraIssue({ request, env, waitUntil }) {
+  const admin = await requireAdmin(request, env, true);
+  await limit(env, "astra:admin:issue:" + admin.id, 120, HOUR);
+  const data = await body(request, 512);
+  if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).length) throw new HttpError(400, "Check the licence request.");
+  const grant = await issueAstra(env);
+  waitUntil(logEvent(env, admin.id, "admin", request, "Issued an Astra licence"));
+  return json(grant);
+}
+async function adminAstraRevoke({ request, env, waitUntil }) {
+  const admin = await requireAdmin(request, env, true);
+  await limit(env, "astra:admin:revoke:" + admin.id, 120, HOUR);
+  const data = await body(request, 512);
+  if (!data || Object.keys(data).length !== 1) throw new HttpError(400, "Choose an Astra licence.");
+  await revokeAstra(env, data.id);
+  waitUntil(logEvent(env, admin.id, "admin", request, "Revoked an Astra licence"));
+  return json({ ok: true });
+}
 async function adminInvite({ request, env }) {
   await requireAdmin(request, env, true);
   const note = String((await body(request)).note || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 60) || null;
@@ -1757,6 +1784,8 @@ const deskChange = (fn, what, detail) => async ({ request, env }) => {
 };
 // on the admin's own page (functions/api/account: admin/…)
 export const ADMIN_ROUTES = {
+  "GET admin/astra-licences": adminAstraList, "POST admin/astra-licence": adminAstraIssue,
+  "POST admin/astra-revoke": adminAstraRevoke,
   "GET admin/desk": adminDesk,
   "POST admin/desk-code": deskChange(codeState, "desk-code", (b) => b.state),
   "POST admin/status-outage": deskChange(incidentOutage, "status-outage", (b) => (b.outage === false ? "not an outage" : "an outage")),

@@ -912,7 +912,7 @@ export function readinessRows(sensors,setup,check,now){
   const offline=setup.offline,run=check?.running,service=!offline&&check?.service;
   const waiting=run?"Checking…":"Not tested";
   const slow=service&&service.ms>250;
-  rows.push(["Internet",offline?"Offline":service?service.ms+" ms":!check||run?waiting:"No reply",
+  if(!setup.astraAccount)rows.push(["Internet",offline?"Offline":service?service.ms+" ms":!check||run?waiting:"No reply",
     slow?"Slow Astra reply. Use a stable connection for group rides.":service?"One round trip to Astra, including server time.":
     offline||check&&!run?"Reconnect before riding with friends.":"Test the connection for live riding.",!!(slow||offline||check&&!run&&!service)]);
   const fps=check?.fps,limited=fps&&fps<(setup.rate||60)*.8;
@@ -921,7 +921,7 @@ export function readinessRows(sensors,setup,check,now){
     limited?"Low test frame rate. "+tip:fps?"Light WebGL test. Ride frame rates vary.":
     check&&!run?"Couldn’t measure WebGL 2. The course map is available.":"Test WebGL 2 at 640 × 360.",!!(limited||check&&!run&&!fps)]);
   const busy=setup.companion&&service?.sharing;
-  rows.push(["Companion",offline?"Offline":!setup.companion?"Sharing off":busy?"In use":service?"Service online":!check||run?waiting:"No reply",
+  if(!setup.astraAccount)rows.push(["Companion",offline?"Offline":!setup.companion?"Sharing off":busy?"In use":service?"Service online":!check||run?waiting:"No reply",
     offline?"Reconnect to share directions.":!setup.companion?"Enable sharing below for directions on your phone.":
     busy?"Starting this ride will replace the current feed.":service?"Open Companion on your phone. Linking starts with the ride.":
     "Check the service before sharing directions.",!!busy]);
@@ -1051,7 +1051,7 @@ function routeTrace(s) {
 
 async function startRecorder(opts) {
   const {owner,current,storage,metric}=opts;
-  const product=opts.mac?"Astra":"Fitness";
+  const product=opts.mac||opts.astraOnly?"Astra":"Fitness";
   // Array keys are distinct from both account snapshots and the activity file LRU.
   const key=["ride-in-progress",owner];
   let restored,storeOK=true;
@@ -1070,6 +1070,7 @@ async function startRecorder(opts) {
   if (!current()) return;
   const sensors=new Sensors(opts.mac?(opts.bluetooth??null):undefined), scope=new AbortController(), signal=scope.signal;
   const modal=h("dialog.rr",{ "aria-labelledby":"rr-title" });
+  if(opts.astraAccount)modal.classList.add("as-personal");
   const bar=h("header.rr-bar"), main=h("div.rr-body"), foot=h("footer.rr-foot");
   const status=h("p.rr-note",{role:"status",tabindex:0,hidden:true});
   modal.append(bar,main,status,foot);
@@ -1100,12 +1101,13 @@ async function startRecorder(opts) {
     });
   }
   const motionDevice=()=>["power","trainer","cadence"].some(kind=>sensors.devices.has(kind));
+  let checkingRide=false;
   async function enableWorld(){
     loadingWorld=true;
     try {
       const [ {createWorld},preferences,passport ]=await Promise.all([opts.loadWorld(),storage.get(["alpine-kit",owner]).catch(()=>null),storage.get(["astra",owner]).catch(()=>null)]);
       if (live() && indoor && (!ride || ride.world))
-        world=createWorld({owner,metric,profile:opts.profile,shareCompanion:opts.companion,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,passport,storage,ftp,mac:opts.mac,offline:opts.offline,activities:opts.activities,history:opts.history,loadActivity:opts.loadActivity});
+        world=createWorld({owner,metric,profile:opts.profile,shareCompanion:opts.companion,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,passport,storage,ftp,mac:opts.mac,astraOnly:opts.astraOnly,astraAccount:opts.astraAccount,accountSetup:opts.accountSetup,offline:opts.offline,activities:opts.activities,history:opts.history,loadActivity:opts.loadActivity});
     } catch (e) {
       if (live()) warn("Couldn’t load Astra. Reconnect to the internet and try again.");
     } finally { loadingWorld=false; }
@@ -1307,7 +1309,20 @@ async function startRecorder(opts) {
     }
     if (service&&(phase==="recording" || phase==="paused")) renderLive();
   }
-  function start() {
+  async function start() {
+    if(checkingRide||!live()||savePending||(phase!=="setup"&&phase!=="paused"))return;
+    if(world&&opts.astraAccount){
+      const expected=world, initial=phase;
+      checkingRide=true;
+      let allowed=false;
+      try{
+        allowed=await opts.verifyAstra?.();
+      }catch{ /* No start without a current decision. */ }
+      finally{checkingRide=false;}
+      if(!live()||expected!==world||initial!==phase)return;
+      if(allowed!==true)return warn(ride?"Check your Astra licence and connection. You can still finish and save this ride.":"Check your Astra licence and connection before starting.");
+    }
+    // Check the sensors, visibility and trainer state again after the request.
     if (!live() || savePending || (phase!=="setup" && phase!=="paused")) return;
     if (trainer()?.calibrating)return warn("Finish or cancel calibration before starting.");
     if (loadingWorld || (world && !world.valid())) return;
@@ -1546,7 +1561,11 @@ async function startRecorder(opts) {
     const section=h("section.rr-panel",{},h("h3",{},world&&icon("wave"),opts.mac?"Mac Bluetooth":"Sensors"));
     if(world)section.classList.add("as-devices");
     if (!sensors.bluetooth?.requestDevice) {
-      section.append(h("p",{text:opts.mac?"The Astra Bluetooth connection is unavailable. Reopen Astra and check Bluetooth access in System Settings.":world?
+      if(opts.astraAccount&&!opts.mac){
+        section.append(h("div.as-simulated",{},icon("bolt",19),h("div",{},h("b",{},"Simulated power"),
+          h("small",{},"You can ride here. Only measured power is saved in the FIT file."))),
+          h("p",{},"To record sensor data, pair in Astra for Mac or in Chrome on desktop or Android."));
+      }else section.append(h("p",{text:opts.mac?"The Astra Bluetooth connection is unavailable. Reopen Astra and check Bluetooth access in System Settings.":world?
         "Pair sensors in Astra on Mac or Chrome on desktop or Android. You can ride here with simulated power.":"Bluetooth pairing needs a compatible browser, such as Chrome on Android or desktop. You can still record here."}));
       if(world&&navigator.getGamepads)section.append(accessories());
       return section;
@@ -1690,7 +1709,7 @@ async function startRecorder(opts) {
       b.setAttribute("aria-pressed",String(indoor===k));
       modes.append(b);
     }
-    if(world&&!opts.mac){
+    if(world&&!opts.mac&&!opts.astraOnly){
       const type=select([["astra","3D ride"],["indoor","Indoor"],["outdoor","Outdoor"]],"astra",v=>{if(v!=="astra")switchMode(v==="indoor");});
       type.setAttribute("aria-label","Ride type");
       type.disabled=!!sensors.pending.size;
@@ -1795,8 +1814,12 @@ async function startRecorder(opts) {
       const gear=[power,mode,pairing].filter(item=>item&&item!==first);
       if(world){
         const savedSensors=["hr","cad","pwr"].some(key=>ride.s[key]?.some(Number.isFinite));
-        const recovery=recovered&&h("small.as-recovered",{},icon("check",16),"Recovered on this device"+
-          (savedSensors&&!sensors.devices.size?" · Reconnect sensors":""));
+        const needsSensors=savedSensors&&!sensors.devices.size;
+        const recovery=recovered&&(opts.astraAccount?
+          h("div.as-recovered",{role:"status"},icon("bookmark",18),h("div",{},h("b",{},"Recovered on this device"),
+            h("small",{},needsSensors?"Reconnect your sensors before resuming.":"Resume your ride or choose Finish to save a FIT file.")),
+            needsSensors&&button("Check devices",()=>world.show("Devices"))):
+          h("small.as-recovered",{},icon("check",16),"Recovered on this device"+(needsSensors?" · Reconnect sensors":"")));
         const training=h("div.as-session",{},info,steps.length?[progress,meter]:null,mapLine,recovery);
         main.append(world.setup(true,motionDevice(),{
           workout:[power].filter(Boolean),pairing:gear.filter(item=>item!==power),
@@ -1876,7 +1899,7 @@ async function startRecorder(opts) {
     if (savePending || !live()) return;
     savePending=true;
     for (const node of modal.querySelectorAll("input,button")) node.disabled=true;
-    warn(exportOnly?"Preparing file…":"Saving ride…");
+    warn(exportOnly||opts.astraAccount?"Preparing file…":"Saving ride…");
     try {
       const a=asActivity(ride,name);
       if (exportOnly) {
@@ -1895,7 +1918,7 @@ async function startRecorder(opts) {
         opts.open(entry);
       }
     } catch (e) {
-      if (live()) warn(message(e)+" You can retry or download the ride.");
+      if (live()) warn(message(e)+(opts.astraAccount?" Try saving again or choose Keep for later.":" You can retry or download the ride."));
     } finally {
       savePending=false;
       if (live()) draw();
@@ -1913,13 +1936,14 @@ async function startRecorder(opts) {
     const title=h("input",{value:name,maxlength:80,oninput:()=>{name=title.value;},onchange:backup});
     const download=button([world&&icon("download",18),"Download FIT"],()=>save(true),".rr-release");
     const discard=button([world&&icon("trash",18),"Discard ride"],()=>{discardFrom=world?"review":"paused";phase="discard";draw();},".rr-danger");
-    foot.replaceChildren(button("Back",()=>{phase="paused";warn("");draw();}),button(opts.offline?"Save FIT on Mac":"Save ride",()=>save(),".rr-main"));
+    foot.replaceChildren(button("Back",()=>{phase="paused";warn("");draw();}),button(opts.astraAccount?(opts.mac?"Save FIT on Mac":"Save FIT"):opts.offline?"Save FIT on Mac":"Save ride",()=>save(),".rr-main"));
     if(world){
+      if(opts.astraAccount)foot.lastChild.setAttribute("aria-describedby","as-fit-copy");
       const average=(title,n,u)=>Number.isFinite(n)&&h("div",{},h("dt",{},title),h("dd",{},n+" "+u));
       const averages=h("dl.as-averages",{},
         average("Avg speed",Math.round(distance()*36000/elapsed)/10,unit+"/h"),
         average("Avg power",Math.round(s.avgPwr??NaN),"W"),average("Avg heart rate",Math.round(s.avgHr??NaN),"bpm"));
-      main.replaceChildren(world.review(ride,astraStats(),averages,label("Ride name",title),download,discard));
+      main.replaceChildren(world.review(ride,astraStats(),averages,label("Ride name",title),!opts.astraAccount&&download,discard));
       return;
     }
     const summary=h("dl.rr-grid");
@@ -1982,7 +2006,7 @@ async function startRecorder(opts) {
     } else rideScreen();
     if(world&&phase!=="recording"){
       const go=foot.querySelector(".rr-main");
-      if(go)go.prepend(icon(phase==="review"?"check":"ride",21));
+      if(go)go.prepend(icon(phase==="review"?(opts.astraAccount?"download":"check"):"ride",21));
     }
     if(world&&changed&&phase!=="recording"&&modal.open){
       heading.tabIndex=-1;
@@ -2040,8 +2064,9 @@ async function startRecorder(opts) {
   if (ride?.world||!ride&&opts.astra){
     await enableWorld();
     if (!live()) {destroy();return;}
+    if(ride?.world&&!world)warn("The ride engine couldn’t load. You can still finish or export this ride.");
   }
-  if (opts.mac && !world) {
+  if ((opts.mac||opts.astraOnly) && !world && !ride?.world) {
     opts.toast("Astra couldn’t load the ride engine. Check for ride updates and reopen Astra.");
     destroy();
     return null;

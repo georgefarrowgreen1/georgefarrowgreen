@@ -17,6 +17,12 @@ export async function astraSetup(env, owner) {
   const row = await D.prepare(`SELECT a.revision, a.setup FROM pg_users u
     LEFT JOIN fx_astra_setup a ON a.user_id=u.id WHERE u.id=? AND u.delete_at IS NULL`).bind(owner).first();
   if (!row) throw new HttpError(401, "Your account changed. Reopen Fitness.");
+  return decodeGarage(row);
+}
+
+// Both account types share the same private wire format, but never the same
+// owner lookup, session or storage table.
+export function decodeGarage(row) {
   let setup;
   try { setup = row.setup === null ? null : JSON.parse(row.setup); }
   catch { throw new HttpError(503, "Your Astra setup is unavailable."); }
@@ -24,12 +30,16 @@ export async function astraSetup(env, owner) {
   return { revision: row.revision ?? 0, setup };
 }
 
-export async function saveAstraSetup(env, owner, value) {
+export function checkGarageUpdate(value) {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 2
       || !Object.hasOwn(value, "setup") || !Object.hasOwn(value, "revision") || !Number.isSafeInteger(value.revision)
       || value.revision < 0 || value.revision >= Number.MAX_SAFE_INTEGER || !validSetup(value.setup)) {
     throw new HttpError(400, "Check your Astra setup and try again.");
   }
+}
+
+export async function saveAstraSetup(env, owner, value) {
+  checkGarageUpdate(value);
   const { revision, setup } = value;
   const D = await ready(env), data = setup === null ? null : JSON.stringify(setup);
   // One conditional write per save. A clear retains the revision so a stale

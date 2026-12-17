@@ -1,9 +1,13 @@
 import { social, socialImage, rideWorld, astra } from "../../_fit-social.js";
+import { isAstra, allowsAstraApi } from "../../_astrahost.js";
+import { astraAccount } from "../../_astra-licence.js";
+import { standaloneSetup } from "../../_astra-only-setup.js";
 import { astraSetup, saveAstraSetup } from "../../_astra-setup.js";
 import { schemaContext } from "../../_schema.js";
 import { appearanceOf } from "../../_appearance.js";
-// Fitness's own API, at fitness.inflite.ai only, and only signed in with the site's account (the site's
-// cookie, from Fitness's own pages: functions/_fitness.js has what's kept and how).
+// The standalone Astra identity route is independent of the InFlite account.
+//   POST /api/fitness/astra-licence   Astra-only accounts and their separate garage
+// Other Fitness APIs keep using the InFlite session.
 //   GET|POST /api/fitness/astra-setup  private Astra garage, updated against an expected revision
 //   POST   /api/fitness/routes/generate  road, gravel and mountain-bike loops or routes through ordered map pins
 //   GET|PUT|DELETE /api/fitness/routes/plan the account’s planned route and departure
@@ -160,7 +164,22 @@ async function privateSetup({ request, env }) {
   const result = await saveAstraSetup(env, user.id, await body(request, 8192));
   return json(result, result.error ? 409 : 200);
 }
+async function licence({ request, env }) {
+  sameOrigin(request);
+  const site = request.headers.get("Sec-Fetch-Site");
+  if (site && site !== "same-origin") throw new HttpError(403, "Open Astra to continue.");
+  if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json")
+    throw new HttpError(415, "Send the Astra request as JSON.");
+  const value = await body(request, 8192);
+  const result = await astraAccount(env, value, clientNet(request));
+  if (value.action !== "setup") return json(result);
+  await pace(env, "astra:only:setup:" + result.id, 600, 3600e3);
+  const garage = await standaloneSetup(env, result.id, value.value, result.sessionDigest);
+  return json(garage, garage.error ? 409 : 200);
+}
+
 const ROUTES = {
+  "POST astra-licence": licence,
   "GET astra-setup": privateSetup,
   "POST astra-setup": privateSetup,
   "POST ride-weather": async ({ request, env }) => {
@@ -654,9 +673,9 @@ export async function onRequest(context) {
     : parts[0] === "offers" && parts.length === 2 && UUID_RE.test(parts[1]) ? parts[1] : null;
   const path = review ? "acts/:id/review" : id ? parts.slice(0, -1).join("/") + "/:id" : parts.join("/");
   const route = ROUTES[`${ctx.request.method} ${path}`];
-  // (only at Fitness's own address; the scheduler's turn at the site's own, as Chat's and Weather's are)
+  // The standalone Astra host gets only the recorder API subset.
   const tick = parts[0] === "garmin-tick" && tickHost(url.hostname, ctx.env);
-  if (!route || !(isFitness(url, ctx.env) || tick)) return json({ error: "Not found." }, 404);
+  if (!route || !(isAstra(url, ctx.env) ? allowsAstraApi(ctx.request) : isFitness(url, ctx.env) || tick)) return json({ error: "Not found." }, 404);
   try { return await route({ ...ctx, id }); }
   catch (e) {
     if (e instanceof HttpError) return json({ error: e.message, field: e.field }, e.status);

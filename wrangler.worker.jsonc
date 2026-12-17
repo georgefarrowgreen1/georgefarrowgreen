@@ -35,6 +35,7 @@
   "routes": [
     { "pattern": "finance.inflite.ai", "custom_domain": true },
     { "pattern": "fitness.inflite.ai", "custom_domain": true },
+    { "pattern": "astra.inflite.ai", "custom_domain": true },
     { "pattern": "weather.inflite.ai", "custom_domain": true },
     { "pattern": "account.inflite.ai", "custom_domain": true },
     { "pattern": "auth.inflite.ai", "custom_domain": true },

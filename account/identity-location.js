@@ -14,6 +14,8 @@ export function returnFor(where, sub, back) {
   try {
     const u = new URL(back), site = where.hostname.replace(/^(account|auth)\./, ''), home = new URL(siteUrlFor(where, '')).hostname;
     if (u.protocol !== where.protocol || u.port !== where.port || u.search || u.username || u.password) return usual;
+    // Astra reuses Fitness's sign-in, with its own exact return address.
+    if (production(where) && sub === "fitness" && u.href === "https://astra.inflite.ai/") return u.href;
     const path = u.pathname.endsWith('/') ? u.pathname : u.pathname + '/';
     const known = sub === '@' ? [`${site}/`, `next.${site}/`, `os.${site}/`] : sub === '' ? [`${home}/`] : [`${sub}.${site}/`, `${site}${PATHS[sub] || '/'}`, `next.${site}${PATHS[sub] || '/'}`, `os.${site}${PATHS[sub] || '/'}`, ...(sub === 'chat' && home === site ? [`${site}/pigeon/`] : [])];
     if (sub === "email") known.push(`${site}/mail/standalone/`);
