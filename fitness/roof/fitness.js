@@ -28,7 +28,7 @@ import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js
 
 export const CONTRACT = 1;
 export const BUILD = "10.3.2";
-export const NEWS = "Astra reconnects your trainer and power meter during a ride. Follow the signal above your watts. U-turns now carry your speed into the new direction.";
+export const NEWS = "Astra reconnects your trainer and power meter automatically. Pair your trainer once to use its built-in power. U-turns now carry your speed into the new direction.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

@@ -1,11 +1,45 @@
 import SceneKit
 import Foundation
+import CoreBluetooth
 import WebKit
 import MetalKit
 import SwiftUI
 import simd
 
 @main struct ClientTests {
+  static func testTrainerPower() {
+    precondition(Devices.reportsPower([0, 0x40, 0, 0, 0, 0, 0, 0]))
+    precondition(!Devices.reportsPower([0, 0x40]))
+    precondition(!Devices.reportsPower([0, 0, 0, 0, 8, 0, 0, 0]))
+    let power = CBMutableService(type: CBUUID(string: "1818"), primary: true)
+    let watts = CBUUID(string: "2A63")
+    power.characteristics = [CBMutableCharacteristic(type: watts, properties: .read,
+      value: nil, permissions: .readable)]
+    precondition(!Devices.offersCyclingPower(power))
+    power.characteristics = [CBMutableCharacteristic(type: watts, properties: .notify,
+      value: nil, permissions: [])]
+    precondition(Devices.offersCyclingPower(power))
+
+    let combo = SensorLink(id: "combo", name: "Trainer")
+    let external = SensorLink(id: "meter", name: "Pedals")
+    var paired: [SensorRole: SensorLink] = [:]
+    paired.selectSensor(combo, as: .trainer)
+    precondition(!paired.powerViaTrainer)
+    paired[.trainer]?.offersPower = true
+    precondition(paired.powerViaTrainer && paired.count == 1)
+    paired.selectSensor(external, as: .power)
+    precondition(!paired.powerViaTrainer && paired[.power]?.id == external.id)
+    paired.removeValue(forKey: .power)
+    precondition(paired.powerViaTrainer)
+    paired.removeValue(forKey: .trainer)
+    precondition(!paired.powerViaTrainer)
+    for first in [SensorRole.trainer, .power] {
+      paired = [:]
+      paired.selectSensor(combo, as: first)
+      paired.selectSensor(combo, as: first == .trainer ? .power : .trainer)
+      precondition(paired.count == 1 && paired.powerViaTrainer)
+    }
+  }
   @MainActor static func testStandalone() throws {
     let session = UUID()
     var permit = AstraEntry(owner:"fixture", id:session)
@@ -309,6 +343,7 @@ import simd
     precondition(RouteProfile.decode(String(repeating: "0x", count: 33)) == nil)
     precondition(RouteProfile.decode("99") == nil)
     if MTLCreateSystemDefaultDevice() != nil { precondition(TerrainPass.shared != nil) }
+    testTrainerPower()
     // A cache miss must never reopen the picker or pair a nearby trainer.
     let trainerID = UUID(), nearbyID = UUID()
     precondition(Devices.scanAction(for: nearbyID, remembered: trainerID) == .ignore)

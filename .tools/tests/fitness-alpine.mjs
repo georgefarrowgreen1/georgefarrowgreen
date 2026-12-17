@@ -420,7 +420,7 @@ function fakeSensor(kind){
   const trainer=kind==="trainer";
   const device=Object.assign(new EventTarget(),{id:kind,name:"Test "+kind});
   const radio=window.radio={
-    pickers:0,attempts:[],watts:215,
+    pickers:0,attempts:[],watts:trainer?null:215,
     drop(){this.droppedAt=performance.now();device.gatt.disconnect();}
   };
   device.gatt={
@@ -436,7 +436,10 @@ function fakeSensor(kind){
       this.connected=true;
       return this;
     },
-    async getPrimaryService(){return this;},
+    async getPrimaryService(id){
+      if(id!==(trainer?0x1826:0x1818))throw new DOMException("No other services","NotFoundError");
+      return this;
+    },
     async getCharacteristic(id){
       if(id!==(trainer?0x2ad2:0x2a63))throw new DOMException("Data only","NotFoundError");
       const ch=new EventTarget();
@@ -470,8 +473,20 @@ async function reconnectRide(kind,width){
   await click("Devices");
   if(kind==="trainer")assert(!await dialog.getByRole("checkbox",{name:/approved sensors|remember.*sensors/i}).isChecked());
   const row=dialog.locator('[data-sensor="'+kind+'"]');
+  const meter=dialog.locator('[data-sensor="power"]');
+  const integrated=meter.getByText(/From smart trainer/i);
   await row.click();
   await row.getByText("Disconnect").waitFor();
+  if(kind==="trainer"){
+    // The first watts can arrive well after service discovery and pairing.
+    await meter.getByText("Pair",{exact:true}).waitFor();
+    assert(!await integrated.isVisible(),"Speed alone is not a power measurement");
+    await p.evaluate(()=>radio.watts=215);
+    await integrated.filter({hasText:"215 W"}).waitFor();
+    await meter.getByText("Change",{exact:true}).waitFor();
+    assert.equal(await p.evaluate(()=>radio.pickers),1,"Trainer power needs no second picker");
+    await shot("trainer-power");
+  }
   await click("Start ride");
   const power=dialog.locator(".al-power b"),source=dialog.locator(".al-source");
   // Radio retries run on timers even while a software renderer is busy.
@@ -514,10 +529,16 @@ async function reconnectRide(kind,width){
     // Allow the first and second retry deadlines to pass while paused.
     await p.waitForTimeout(1100);
   }else{
-    // Closing the ride before a delayed connect returns must release it.
-    await p.evaluate(()=>radio.drop());
-    await waitRadio(()=>!!radio.release);
     await click("Pause");
+    await click("Devices");
+    await integrated.filter({hasText:"231 W"}).waitFor();
+    // The trainer is the only source. Its power must disappear with it.
+    await p.evaluate(()=>radio.drop());
+    await row.getByText("Stop retrying").waitFor();
+    await meter.getByText("Pair",{exact:true}).waitFor();
+    assert(!await integrated.isVisible(),"Disconnected trainer cannot supply power");
+    // Closing the ride before a delayed connect returns must release it.
+    await waitRadio(()=>!!radio.release);
   }
   await click("Keep for later");
   await dialog.waitFor({state:"hidden"});

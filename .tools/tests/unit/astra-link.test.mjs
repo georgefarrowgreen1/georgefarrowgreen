@@ -73,3 +73,88 @@ test("Stopping recovery while notifications start cannot requeue the device or d
   assert.equal(sensors.devices.size,0);
   assert.equal(sensors.pending.size,0);
 });
+
+async function turbo({ftmsPower=false,cps=true}={}){
+  const sensors=new Sensors({requestDevice:async options=>{
+    assert.deepEqual(options.filters,[{services:[0x1826]}]);
+    assert.deepEqual(options.optionalServices,[0x1818]);
+    return device;
+  }},true);
+  const device=Object.assign(new EventTarget(),{id:"turbo"}),bike=new EventTarget(),meter=new EventTarget();
+  let subscriptions=0,probes=0;
+  bike.startNotifications=async()=>{};
+  meter.startNotifications=async()=>{subscriptions++;};
+  device.gatt={
+    connected:true,async connect(){return this;},disconnect(){this.connected=false;},
+    async getPrimaryService(service){
+      if(service===0x1818){
+        probes++;
+        if(!cps)throw new DOMException("Original grant only","SecurityError");
+        return {async getCharacteristic(id){assert.equal(id,0x2a63);return meter;}};
+      }
+      return {async getCharacteristic(id){
+        if(id===0x2ad2)return bike;
+        if(id===0x2acc)return {async readValue(){return bytes(0,ftmsPower?64:0,0,0,0,0,0,0);}};
+        throw Error("No resistance control");
+      }};
+    }
+  };
+  await sensors.pair("trainer",assert.fail,assert.fail);
+  const item=sensors.devices.get("trainer"),start=item.connectedAt;
+  const emit=(ch,ms,...packet)=>{
+    ch.value=bytes(...packet);
+    ch.dispatchEvent(Object.assign(new Event("characteristicvaluechanged"),{astraCapturedAt:start+ms}));
+  };
+  return {sensors,item,start,emit,bike,meter,probes:()=>probes,subscriptions:()=>subscriptions};
+}
+
+test("An FTMS trainer signals built-in power without a target-setting profile, picker or second subscription",async()=>{
+  const {sensors,item,start,emit,bike,probes}=await turbo({ftmsPower:true});
+  assert.equal(item.supportsPower,true);
+  assert.equal(item.control,null);
+  assert.equal(sensors.metrics(start).pwr,null,"Capability alone is not a measurement");
+  emit(bike,10,65,0,0,0);
+  await sensors.checkTrainerPower(start+600);
+  assert.equal(sensors.metrics(start+600).pwr,0);
+  assert.equal(probes(),0);
+  assert.equal(sensors.devices.size,1);
+  sensors.close();
+});
+
+test("A turbo with only CPS watts fills one trainer stream and never covers up a control dropout",async()=>{
+  const {sensors,item,start,emit,bike,meter,subscriptions}=await turbo();
+  emit(bike,1,0,0,0,0);
+  await sensors.checkTrainerPower(start+600);
+  await sensors.checkTrainerPower(start+1200);
+  assert.equal(subscriptions(),1);
+  assert.equal(item.supportsPower,true);
+  emit(meter,1300,0,0,216,0);
+  assert.equal(sensors.metrics(start+1500).pwr,216);
+  assert.equal(sensors.powerWindow(start+1300,start+1500).watts,216);
+  emit(bike,1501,65,0,0,0);
+  emit(meter,1600,0,0,230,0);
+  assert.equal(sensors.metrics(start+1600).pwr,0,"No duplicate or double-counted watts");
+  emit(meter,12000,0,0,210,0);
+  assert.equal(item.received,start+1501,"Only trainer FTMS messages can keep control alive");
+  assert.equal(sensorLink("trainer",item,start+12010),"live","The rider can still use the built-in meter");
+  sensors.devices.set("power",{values:{pwr:{n:190,now:start+12000}}});
+  assert.equal(sensors.metrics(start+12001).pwr,190,"A separate meter has priority");
+  sensors.devices.delete("power");
+  assert.equal(sensors.metrics(start+12002).pwr,210);
+  sensors.remove("trainer");
+  emit(meter,13000,0,0,240,0);
+  assert.equal(item.values.pwr.n,210,"Departed trainer cannot update the ride");
+  assert.equal(sensors.metrics(start+13000).pwr,null);
+});
+
+test("Older grants and speed-only trainers keep working without claiming to be a power meter",async()=>{
+  const {sensors,item,start,emit,bike,probes}=await turbo({cps:false});
+  await sensors.checkTrainerPower(start+600);
+  await sensors.checkTrainerPower(start+1200);
+  assert.equal(probes(),1);
+  assert.equal(item.supportsPower,false);
+  emit(bike,1500,0,0,16,14);
+  assert.equal(sensors.metrics(start+1600).spd,10);
+  assert.equal(sensors.metrics(start+1600).pwr,null);
+  sensors.close();
+});

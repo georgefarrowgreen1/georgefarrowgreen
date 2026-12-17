@@ -179,6 +179,13 @@ function observeErg(control,samples) {
   }
 }
 
+// CPS on a trainer can supply useful riding data on its own. Control
+// safety uses item.received, which only FTMS motion reports can advance.
+function lastRidingData(item){
+  const power=item?.values?.pwr?.now;
+  return power==null?item?.received:Math.max(power,item.received??power);
+}
+
 // Use the same valid, gap-delimited sample window in setup and during a
 // ride. Don't copy the notification history into the live recorder loop.
 export function trainerReports(item,now) {
@@ -187,7 +194,7 @@ export function trainerReports(item,now) {
   const lastPower=power?.at(-1)?.now??-Infinity;
   const watts=now-lastPower<staleAfter;
   const times=watts?power:item.motionTimes;
-  const fresh=Number.isFinite(item.received)&&now-item.received<staleAfter;
+  const fresh=now-lastRidingData(item)<staleAfter;
   let count=0,gap=0,latest=watts?lastPower:times?.at(-1),first=latest;
   if(fresh&&times)for(let i=times.length-2;i>=0;i--){
     const at=watts?times[i].now:times[i];
@@ -204,7 +211,7 @@ export function trainerReports(item,now) {
 export function trainerDetails(item,now) {
   const t=item.control,r=t?.ranges||{},lines=[];
   const {fresh,rate,watts,irregular}=trainerReports(item,now);
-  if(item.received==null)lines.push("Pedal to check the reporting rate.");
+  if(lastRidingData(item)==null)lines.push("Pedal to check the reporting rate.");
   else if(!fresh)lines.push("Ride data stopped. Check the trainer connection.");
   else if(!rate)lines.push("Measuring the reporting rate…");
   else {
@@ -483,8 +490,11 @@ export class Trainer {
   }
 }
 
-async function controlFor(service,lost) {
+async function controlFor(service,lost,item) {
   const features=await (await service.getCharacteristic(0x2acc)).readValue();
+  // Fitness Machine Features bit 14 advertises measured power. The
+  // separate target-setting bits describe resistance control only.
+  item.supportsPower=!!(features.getUint32(0,true)&(1<<14));
   const flags=features.getUint32(4,true), ranges={};
   for(const [mode,flag,uuid] of [["erg",8,0x2ad8],["level",4,0x2ad6]]) {
     if (!(flags&flag)) continue;
@@ -548,7 +558,7 @@ async function approvedDevice(bluetooth,id){
 // Use the measurement clock, not the GATT connection flag. A trainer can
 // supply speed/cadence without watts, or continue sending only heart rate.
 export function sensorLink(kind,item,now) {
-  const reading=kind==="power"?item.values.pwr?.now:item.received;
+  const reading=kind==="power"?item.values.pwr?.now:lastRidingData(item);
   const age=now-(reading??item.connectedAt);
   if(reading!=null&&age<staleAfter)return "live";
   if(age>=6000)return "silent";
@@ -573,14 +583,15 @@ export class Sensors {
         device=sessionDevice;
       else if(remembered&&(this.grantsOnly||this.bluetooth.getDevices))
         device=await approvedDevice(this.bluetooth,remembered);
-      else device=await this.bluetooth.requestDevice({filters:[{services:[serviceID]}],...(remembered?{remembered}:{})});
+      else device=await this.bluetooth.requestDevice({filters:[{services:[serviceID]}],
+        ...(kind==="trainer"?{optionalServices:[services.power[0]]}:{}),...(remembered?{remembered}:{})});
       if (this.disposed||!valid()) throw new DOMException("Pairing cancelled.","AbortError");
       const server=await device.gatt.connect();
       if(this.disposed||!valid())throw new DOMException("Pairing cancelled.","AbortError");
       const service=await server.getPrimaryService(serviceID);
       const ch=await service.getCharacteristic(measurement);
-      const control=kind==="trainer"?await controlFor(service,lost).catch(()=>null):null;
-      item={ch,device,control,values:{}};
+      item={ch,device,server,values:{}};
+      item.control=kind==="trainer"?await controlFor(service,lost,item).catch(()=>null):null;
       if(kind==="power"&&device.diagnostics){
         try{
           const features=await (await service.getCharacteristic(0x2a65)).readValue();
@@ -614,6 +625,51 @@ export class Sensors {
       if (device && ![...this.devices.values()].some(i=>i.device===device)) device.gatt?.disconnect();
       throw err;
     } finally { this.pending.delete(kind); }
+  }
+  // Some turbos supply speed via FTMS but watts on the same device's
+  // Cycling Power Service. Probe it once after allowing the first FTMS
+  // frame through. This is part of the trainer, never a second saved role.
+  async checkTrainerPower(now){
+    const item=this.devices.get("trainer");
+    if(!item?.server||item.probedPower||item.values.pwr&&now-item.values.pwr.now<staleAfter||this.pending.size||
+      now-item.connectedAt<500||item.control?.pending||item.control?.calibrating||
+      this.devices.get("power")?.device===item.device)return;
+    item.probedPower=true;
+    const stillHere=()=>this.devices.get("trainer")===item;
+    try{
+      const [serviceID,uuid]=services.power;
+      const service=await item.server.getPrimaryService(serviceID);
+      const ch=await service.getCharacteristic(uuid);
+      if(!stillHere()||item.values.pwr&&now-item.values.pwr.now<staleAfter||ch===item.ch||
+        ch.properties?.notify===false&&!ch.properties.indicate||
+        this.devices.get("power")?.device===item.device)return;
+      const read=e=>{
+        if(!stillHere())return;
+        const at=Number.isFinite(e.astraCapturedAt)?e.astraCapturedAt:performance.now();
+        // Prefer fresh FTMS watts (including zero). A CPS packet must
+        // never extend the trainer-control heartbeat or mask FTMS loss.
+        if(at<0||at<item.values.pwr?.now||at-item.ftmsPowerAt<staleAfter)return;
+        const n=decodeSensor("power",e.target.value)?.pwr;
+        if(Number.isFinite(n)&&n>=0&&n<=4000)this.power(item,n,at);
+      };
+      item.cps={ch,read};
+      ch.addEventListener("characteristicvaluechanged",read);
+      await ch.startNotifications();
+      if(stillHere())item.supportsPower=true;
+    }catch{
+      // Older grants and measurement-only FTMS devices need no new prompt.
+      if(item.cps)item.cps.ch.removeEventListener("characteristicvaluechanged",item.cps.read);
+      delete item.cps;
+    }
+  }
+  power(item,n,now){
+    // Keep only a short, device-local history. No raw radio stream in
+    // the recording, shared presence, Companion or recovery data.
+    const samples=item.powerSamples??=[];
+    if(samples.at(-1)?.now===now)samples.pop();
+    item.values.pwr={n,now};
+    samples.push(item.values.pwr);
+    while(samples.length>128||samples[0].now<now-9000)samples.shift();
   }
   read(item,kind,value,now) {
     if(!Number.isFinite(now)||now<item.lastNotification)return;
@@ -659,16 +715,14 @@ export class Sensors {
     for (const [key,max] of Object.entries({hr:250,cad:250,pwr:4000,spd:45,rps:24})) {
       const n=packet[key];
       if (!Number.isFinite(n) || n<0 || n>max || (key==="hr" && !n)) continue;
-      item.values[key]={n,now};
       if(key==="pwr"){
-        // Keep only a short, device-local history. No raw radio stream in
-        // the recording, shared presence, Companion or recovery data.
-        const samples=item.powerSamples??=[];
-        if(samples.at(-1)?.now===now)samples.pop();
-        samples.push(item.values[key]);
-        while(samples.length>128||samples[0].now<now-9000)samples.shift();
-        if(kind==="trainer"&&item.control?.change)observeErg(item.control,samples);
-      }
+        if(now<item.values.pwr?.now)continue;
+        this.power(item,n,now);
+        if(kind==="trainer"){
+          item.ftmsPowerAt=now;
+          if(item.control?.change)observeErg(item.control,item.powerSamples);
+        }
+      }else item.values[key]={n,now};
       // A trainer can keep sending heart rate or empty FTMS fragments
       // after its ride data stops. Zero speed, cadence or watts is valid.
       if (kind!=="trainer" || key==="spd" || key==="cad" || key==="pwr") item.received=now;
@@ -732,9 +786,16 @@ export class Sensors {
     this.devices.delete(kind);
     item.control?.disconnect();
     item.ch.removeEventListener("characteristicvaluechanged",item.read);
-    if ([...this.devices.values()].some(i=>i.device===item.device)) item.ch.stopNotifications?.().catch(()=>{});
+    item.cps?.ch.removeEventListener("characteristicvaluechanged",item.cps.read);
+    const shared=[...this.devices.values()].some(i=>i.device===item.device);
+    if(shared){
+      const trainer=this.devices.get("trainer");
+      const sameProfile=kind==="power"&&trainer?.device===item.device&&trainer.cps;
+      if(!sameProfile)item.ch.stopNotifications?.().catch(()=>{});
+      if(item.cps&&this.devices.get("power")?.device!==item.device)item.cps.ch.stopNotifications?.().catch(()=>{});
+    }
     item.device.removeEventListener("gattserverdisconnected",item.gone);
-    if (![...this.devices.values()].some(i=>i.device===item.device)) item.device.gatt?.disconnect();
+    if (!shared) item.device.gatt?.disconnect();
   }
   close() {
     this.disposed=true;
@@ -922,7 +983,7 @@ export function readinessRows(sensors,setup,check,now){
   if(!trainer)rows.push(["Trainer","Optional",sensors.bluetooth?.requestDevice?"Pair a smart trainer for automatic resistance.":"Simulated rides work without a trainer."]);
   else if(!report.fresh)rows.push(["Trainer","No data","Pedal to wake it. Reconnect if data stays blank.",true]);
   else {
-    const slow=rate&&rate<1.5,age=now-trainer.received,late=age>Math.max(1300,2000/(rate||1));
+    const slow=rate&&rate<1.5,age=now-lastRidingData(trainer),late=age>Math.max(1300,2000/(rate||1));
     const missing=trainer.powerSamples?.length&&!report.watts;
     rows.push(["Trainer",late?(age/1000).toFixed(1)+" s ago":rate?rate.toFixed(1)+" Hz":"Receiving",
       late?"Delayed readings. Keep pedalling and check the signal.":missing?"Power data stopped. Check the trainer or pair a meter.":
@@ -932,7 +993,7 @@ export function readinessRows(sensors,setup,check,now){
   }
   let weakest,weakRole,stale;
   for(const [role,item] of sensors.devices){
-    if(now-item.received>=staleAfter)stale=role;
+    if(now-lastRidingData(item)>=staleAfter)stale=role;
     const db=item.info?.rssi;
     if(Number.isFinite(db)&&db<0&&db>=-127&&now-item.infoAt<12000&&db<(weakest??0)){
       weakest=db;weakRole=role;
@@ -1329,6 +1390,7 @@ async function startRecorder(opts) {
     const now=performance.now();
     const service=!intermediate||now-lastService>=480;
     if(service)lastService=now;
+    if(service&&indoor&&["paused","setup","recording"].includes(phase))sensors.checkTrainerPower(now);
     if(phase==="paused"||phase==="setup")diagnostics();
     if(quickUntil){
       if(now>=quickUntil||document.hidden||document.querySelectorAll("dialog[open]").length!==1)cancelQuick();
@@ -1342,7 +1404,7 @@ async function startRecorder(opts) {
     }
     if (phase==="recording") {
       const gap=(now-lastTick)/1000;
-      const device=sensors.devices.get("trainer"),lastData=device?.received;
+      const device=sensors.devices.get("trainer"),lastData=control==="free"?lastRidingData(device):device?.received;
       const age=now-(lastData??Math.max(since,device?.connectedAt??0));
       if(t?.active)t.fresh(now);
       if(device&&age>=staleAfter){
@@ -1553,18 +1615,40 @@ async function startRecorder(opts) {
       else if(panel.children[i].textContent!==text)panel.children[i].textContent=text;
     });
   }
+  function showTrainerPower(row){
+    const item=sensors.devices.get("trainer");
+    const line=row.querySelector("[data-trainer-power]");
+    if(!line)return;
+    const power=item?.values.pwr;
+    const live=power!=null&&performance.now()-power.now<staleAfter;
+    const fromTrainer=!!(power||item?.supportsPower||item?.hadPower);
+    const signal=live?"live":power?"stale":"waiting";
+    const text=fromTrainer?"From smart trainer · "+(live?Math.round(power.n)+" W":"Waiting for power"):"";
+    if(line.textContent!==text)line.textContent=text;
+    if(line.hidden===fromTrainer)line.hidden=!fromTrainer;
+    if(line.dataset.signal!==signal)line.dataset.signal=signal;
+    const action=fromTrainer?"Change":"Pair";
+    const badge=row.querySelector("b");
+    if(badge.textContent!==action){
+      badge.textContent=action;
+      if(fromTrainer)row.setAttribute("aria-label","Change power meter. From smart trainer. Pair a separate meter.");
+      else row.removeAttribute("aria-label");
+    }
+  }
   function diagnostics(){
     readiness?.refresh();
+    const row=main.querySelector('[data-sensor="power"]');
+    if(row)showTrainerPower(row);
     for(const [kind,item] of sensors.devices){
       const line=main.querySelector('[data-sensor="'+kind+'"] small');
       if(!line)continue;
-      const now=performance.now(),age=Math.floor((now-item.received)/1000);
+      const now=performance.now(),last=lastRidingData(item),age=Math.floor((now-last)/1000);
       if(item.device.diagnostics&&(!item.checked||now-item.checked>=6000)){
         item.checked=now;
         item.device.diagnostics().then(info=>{item.info=info;item.infoAt=performance.now();}).catch(()=>{});
       }
       const info=item.info||{};
-      const signal=item.received==null?"waiting":now-item.received<staleAfter?"live":"stale";
+      const signal=last==null?"waiting":now-last<staleAfter?"live":"stale";
       const state=signal==="waiting"?"Awaiting data":signal==="live"?"Live":age+" s since data";
       const name=item.device.name||"Connected";
       const data=[world&&signal!=="live"?name+" ("+state+")":name+" · "+state];
@@ -1718,7 +1802,7 @@ async function startRecorder(opts) {
         }
         if (kind==="trainer") {
           const t=trainer();
-          if (!t&&(!link||!world)) warn("Connected for ride data only. This trainer didn’t offer FTMS control.");
+          if (!t&&(!link||!world)) warn("Ride data only · No resistance control");
           if (t?.ranges.level) {
             const {min,max}=t.ranges.level;
             level=(min+Math.round((max-min)*0.2))/10;
@@ -1772,6 +1856,8 @@ async function startRecorder(opts) {
       const label=h("span",{},sensorNames[kind],item && h("small",{text:item.device.name||"Connected"}));
       const glyph=world&&icon(sensorIcons[kind],21);
       const retrying=reconnect.has(kind);
+      const autoPower=kind==="power"&&indoor&&!item&&!retrying&&!sensors.pending.has(kind);
+      if(autoPower)label.append(h("small",{"data-trainer-power":true,hidden:true}));
       const action=retrying?"Stop retrying":item?"Disconnect":sensors.pending.has(kind)?"Pairing…":"Pair";
       // The whole empty slot can pair a device. Once connected, only the
       // explicit button can disconnect it while checking the readings.
@@ -1787,6 +1873,7 @@ async function startRecorder(opts) {
       if(separate)btn.setAttribute("aria-label",action+" "+sensorNames[kind]);
       btn.disabled=!retrying&&!!sensors.pending.size;
       row.dataset.sensor=kind;
+      if(autoPower)showTrainerPower(row);
       section.append(row);
       if(item&&(opts.mac||world&&kind==="trainer")){
         const details=h("details",{},h("summary",{},sensorNames[kind]+" details"),
@@ -2089,7 +2176,8 @@ async function startRecorder(opts) {
   function renderLive() {
     const now=performance.now(), values=snapshot(now), interval=selected(), t=trainer();
     if (updateWorld && phase==="recording") {
-      const item=sensors.devices.get("trainer"),age=Math.floor((now-(item?.received??Math.max(since,item?.connectedAt??0)))/1000);
+      const item=sensors.devices.get("trainer"),lastData=control==="free"?lastRidingData(item):item?.received;
+      const age=Math.floor((now-(lastData??Math.max(since,item?.connectedAt??0)))/1000);
       values.trainerStale=!!item&&age>=staleAfter/1000;
       values.sensorStatus=rideSignal(now,values.pwr);
       const light=values.trainerStale?"Trainer stale · "+age+"s":control==="terrain"?"Slope "+(t?.target??"…")+"%":control==="free"?"":control==="erg"?"ERG "+(t?.target??"…")+" W":"Level "+(t?.target??"…");

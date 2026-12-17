@@ -812,7 +812,8 @@ struct AstraWindow: View {
 
   private func sensor(_ role:SensorRole) -> some View {
     let link = host.paired[role]
-    let action = link == nil ? "Pair" : "Disconnect"
+    let integrated = role == .power && host.paired.powerViaTrainer
+    let action = integrated ? "Change" : link == nil ? "Pair" : "Disconnect"
     return HStack(spacing:11) {
       SymbolWell(symbol:role.symbol,color:role.light,size:37)
       VStack(alignment:.leading,spacing:3) {
@@ -821,6 +822,9 @@ struct AstraWindow: View {
         if let link {
           Label(link.name,systemImage:"checkmark.circle.fill").font(.caption).foregroundStyle(pearl)
             .lineLimit(1).help(link.name)
+        } else if integrated {
+          Label("Via trainer",systemImage:"checkmark.circle.fill").font(.caption).foregroundStyle(pearl)
+            .help("Your smart trainer supports power. Choose Change to pair a separate meter.")
         }
       }
       Spacer(minLength:0)

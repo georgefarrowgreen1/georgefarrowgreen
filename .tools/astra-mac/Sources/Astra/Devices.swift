@@ -57,6 +57,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private var connecting: CBPeripheral?
   private var timer: Timer?
   var emit: (([String: Any]) -> Void)?
+  var trainerPowerAvailable: ((String) -> Void)?
   // Standard SIG services only. A ride patch can add decoders for any
   // characteristic exposed here without gaining access to arbitrary devices.
   private let supported = [0x180D, 0x1818, 0x1816, 0x1826, 0x1814, 0x181A]
@@ -70,6 +71,27 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   static func scanAction(for discovered: UUID, remembered: UUID?) -> ScanAction {
     guard let remembered else { return .offer }
     return discovered == remembered ? .connect : .ignore
+  }
+  // The first FTMS feature word describes measurements. A power target
+  // in the second word only indicates resistance control.
+  static func reportsPower(_ features: [UInt8]) -> Bool {
+    features.count >= 8 && features[1] & 0x40 != 0
+  }
+  static func offersCyclingPower(_ service: CBService) -> Bool {
+    service.uuid == CBUUID(string: "1818") && service.characteristics?.contains(where: {
+      $0.uuid == CBUUID(string: "2A63") && ($0.properties.contains(.notify) || $0.properties.contains(.indicate))
+    }) == true
+  }
+  // Home only needs capability, so leave subscriptions and control to the
+  // recorder. An optional feature read must never gate or release the link.
+  func inspectTrainerPower(_ id: String) {
+    guard let p = selected[id]?.peripheral, matches(p, number(0x1826)) else { return }
+    if p.services?.contains(where: Self.offersCyclingPower) == true {
+      trainerPowerAvailable?(id)
+    } else if let ftms = p.services?.first(where: { $0.uuid == number(0x1826) }),
+      let features = ftms.characteristics?.first(where: { $0.uuid == number(0x2ACC) && $0.properties.contains(.read) }) {
+      p.readValue(for: features)
+    }
   }
   static func validWrite(_ bytes: [Int], _ uuid: Int, _ service: Int) -> Bool {
     guard let opcode = bytes.first, bytes.allSatisfy({ (0...255).contains($0) }) else { return false }
@@ -375,7 +397,12 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       return finish(nil, "Unsupported sensor.")
     }
     p.discoverCharacteristics(nil, for: s)
-    for service in p.services ?? [] where service.uuid != s.uuid {
+    // Queue a trainer's separate power profile before optional metadata.
+    var others = (p.services ?? []).filter { $0.uuid != s.uuid }
+    if s.uuid == number(0x1826), let index = others.firstIndex(where: { $0.uuid == number(0x1818) }) {
+      others.swapAt(0, index)
+    }
+    for service in others {
       let aux = auxiliary.contains(Int(service.uuid.uuidString, radix: 16) ?? -1)
       p.discoverCharacteristics(aux ? metadata.keys.map { number($0) } : nil, for: service)
     }
@@ -383,6 +410,11 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
     guard connecting === p || selected[p.identifier.uuidString]?.peripheral === p else { return }
     guard connecting === p && request?.service == s.uuid else {
+      // Secondary discovery may finish after the trainer is already paired.
+      if error == nil, selected[p.identifier.uuidString]?.peripheral === p,
+        p.services?.contains(where: { $0 === s }) == true, Self.offersCyclingPower(s) {
+        trainerPowerAvailable?(p.identifier.uuidString)
+      }
       for c in s.characteristics ?? [] where c.properties.contains(.read) {
         if let code = Int(c.uuid.uuidString, radix: 16), metadata[code] != nil { p.readValue(for: c) }
       }
@@ -416,8 +448,11 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     let capturedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
     guard current(p, c), let link = selected[p.identifier.uuidString] else { return }
     let bytes = Array(c.value ?? Data())
-    if error == nil, let uuid = Int(c.uuid.uuidString, radix: 16), Self.endsTrainerControl(uuid, bytes) {
-      disarm(p)
+    if error == nil, let uuid = Int(c.uuid.uuidString, radix: 16) {
+      if uuid == 0x2ACC, c.service?.uuid == number(0x1826), Self.reportsPower(bytes) {
+        trainerPowerAvailable?(p.identifier.uuidString)
+      }
+      if Self.endsTrainerControl(uuid, bytes) { disarm(p) }
     }
     if error == nil, let code = Int(c.uuid.uuidString, radix: 16), let name = metadata[code] {
       if name == "battery" {
