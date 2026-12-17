@@ -233,7 +233,7 @@ async function desktopSetup({p,dialog,choose,shot}){
   const atlas=dialog.locator(".al-atlas canvas");
   await atlas.hover();
   await p.mouse.wheel(0,-90);
-  await p.waitForFunction(()=>document.querySelector(".al-map-tools button:not(:disabled)")?.getAttribute("aria-label")==="Zoom out");
+  await p.waitForFunction(()=>document.querySelector(".al-map-tools button:not(:disabled):not([aria-disabled=true])")?.getAttribute("aria-label")==="Zoom out");
   await choose("Route","free");
   const first=dialog.locator(".al-first");
   assert.equal(await first.locator(".ac-ridge").count(),4);
@@ -572,6 +572,53 @@ async function checkRouteText(buttons,width){
     return false;
   }).map(button=>button.dataset.route||button.innerText));
   assert.deepEqual(overflow,[],"Text fits inside each route button at "+width);
+}
+
+// ASTRA_ISLAND_UI=1. The island shortcut is independent of ordinary map
+// zoom, and keyboard zoom does not throw focus away at either limit.
+async function islandMapUi(){
+  const failures=[];
+  for(const [width,height] of [[320,568],[390,844],[1440,900]]){
+    const {p,dialog,choose,shot}=await open(alex,width>=1200,width,width===320?"light":"dark",true);
+    try{
+      await p.setViewportSize({width,height});
+      await choose("Route","volcano");
+      const atlas=dialog.locator(".al-explore .al-atlas");
+      const button=name=>atlas.getByRole("button",{name,exact:true});
+      const guide=dialog.locator(".as-island-guide button");
+      const zoomIn=button("Zoom in"),zoomOut=button("Zoom out");
+      await zoomIn.click();
+      await guide.scrollIntoViewIfNeeded();
+      await shot("island-"+width+"-manual-zoom");
+      const expectAt=(received,wanted,label)=>{
+        if(received!==wanted)failures.push(width+" "+label+": expected "+wanted+", got "+received);
+      };
+      expectAt(await guide.innerText(),"View island","shortcut after ordinary zoom");
+      // Reset the baseline so both implementations can demonstrate the bounds.
+      if((await guide.innerText())!=="View island")await guide.click();
+      await guide.click();
+      expectAt(await guide.innerText(),"Full route","shortcut from island view");
+      await zoomIn.focus();
+      for(let i=0;i<4;i++)await p.keyboard.press("Enter");
+      expectAt(await zoomIn.isDisabled(),true,"zoom-in bound is announced");
+      expectAt(await zoomIn.evaluate(el=>document.activeElement===el),true,"zoom-in retains keyboard focus");
+      await p.keyboard.press("Enter");
+      expectAt(await zoomIn.isDisabled(),true,"extra zoom-in has no effect");
+      await zoomOut.focus();
+      for(let i=0;i<5;i++)await p.keyboard.press("Enter");
+      expectAt(await zoomOut.isDisabled(),true,"zoom-out bound is announced");
+      expectAt(await zoomOut.evaluate(el=>document.activeElement===el),true,"zoom-out retains keyboard focus");
+      expectAt(await guide.innerText(),"View island","zooming all the way out resets shortcut");
+      await guide.click();
+      await button("Locate").click();
+      expectAt(await guide.innerText(),"View island","locating the start leaves island view");
+      await button("Fit route").click();
+      expectAt(await guide.innerText(),"View island","fitting the route leaves island view");
+      console.log("Checked Volcano Circuit map at "+width);
+    }finally{await p.context().close();}
+  }
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(failures,[]);
 }
 
 // ASTRA_ROUTES=1. Browse through the same entry point on touch and keyboard.
@@ -1466,6 +1513,8 @@ try{
     await desktopMenus();
   }else if(process.env.ASTRA_PLANNER){
     await planByTime();
+  }else if(process.env.ASTRA_ISLAND_UI){
+    await islandMapUi();
   }else if(process.env.ASTRA_ROUTES){
     await browseRoutes();
   }else if(process.env.ASTRA_SETUP){

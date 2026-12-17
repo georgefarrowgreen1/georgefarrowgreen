@@ -398,7 +398,7 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
   const cart={level:0},bound=state.edge===IMPORTED?501000:24500;
   const atlas=!!framing?.list;
   const ruler=atlas?h("span.al-distance-scale",{"aria-hidden":"true"}):null;
-  let drag,home,islandView;
+  let drag,home,islandView,islandFocused=false;
   const mapView=()=>{
     if(zoom.hidden||!zoom.isConnected||!zoom.clientWidth||!zoom.clientHeight)return;
     const width=zoom.clientWidth,height=zoom.clientHeight;
@@ -413,9 +413,16 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
       framing=null;
     }
     drawMap(zoom,state,others(),"full",cart);
-    if(islandView)islandView.textContent=cart.level?"Full route":"View island";
-    plus.disabled=cart.level===5;
-    minus.disabled=!cart.level;
+    if(islandView){
+      const label=islandFocused?"Full route":"View island";
+      if(islandView.textContent!==label)islandView.textContent=label;
+    }
+    // Keep keyboard focus on the setup map's control at its zoom limit.
+    // zoomBy already ignores requests beyond either end.
+    for(const [button,atLimit] of [[plus,cart.level===5],[minus,!cart.level]]){
+      if(atlas)button.setAttribute("aria-disabled",String(atLimit));
+      else button.disabled=atLimit;
+    }
     reset.textContent=cart.level && cart.x==null?(atlas?"Fit route":"World"):"Locate";
     if(atlas){
       zoom.style.touchAction=cart.level?"none":"pan-y";
@@ -438,12 +445,13 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
       cart.z=clamp((cart.z??(cart.level?centre.z:cart.originZ||0))+(pointer.clientY-rect.top-rect.height/2)*shift,-bound,bound);
     }
     cart.level=level;
-    if(!cart.level){cart.x=home?.x;cart.z=home?.z;}
+    if(!cart.level){cart.x=home?.x;cart.z=home?.z;islandFocused=false;}
     mapView();
   };
   const minus=btn("−",()=>zoomBy(-1)),plus=btn("+",()=>zoomBy(1));
   minus.setAttribute("aria-label","Zoom out");plus.setAttribute("aria-label","Zoom in");
   const reset=btn("Locate",()=>{
+    islandFocused=false;
     cart.level=cart.level && cart.x==null?0:4;
     cart.x=cart.level?null:home?.x;
     cart.z=cart.level?null:home?.z;
@@ -478,8 +486,9 @@ function mapControls(state,others=()=>[],framing=null,metric=true) {
   };
   function islandGuide(){
     islandView=btn("View island",()=>{
-      if(cart.level)zoomBy(-cart.level);
+      if(islandFocused)zoomBy(-cart.level);
       else {
+        islandFocused=true;
         Object.assign(cart,{x:volcano.x,z:volcano.z,level:1});
         mapView();
       }
