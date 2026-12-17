@@ -92,7 +92,13 @@ jobs:
             kill "$pid" 2>/dev/null || true
             exit 1
           fi
-          echo "Astra launched and WebKit reached the native bridge"
+          # The bridge may be ready before the first animated home frame.
+          sleep 3
+          if ! kill -0 "$pid" 2>/dev/null; then
+            tail -20 "$log"
+            exit 1
+          fi
+          echo "Astra reached the native bridge and stayed open through launch"
           kill "$pid"
           wait "$pid" || true
           cd .tools/astra-mac/dist

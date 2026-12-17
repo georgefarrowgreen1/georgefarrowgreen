@@ -95,7 +95,7 @@ struct PhoneChallenge: Decodable {
     filter.setValue(Data(url.utf8),forKey:"inputMessage")
     filter.setValue("M",forKey:"inputCorrectionLevel")
     guard let frame = filter.outputImage?.transformed(by:CGAffineTransform(scaleX:8,y:8)),
-      let cg = CIContext().createCGImage(frame,from:frame.extent) else { return nil }
+      let cg = CIContext(options:[.useSoftwareRenderer:true]).createCGImage(frame,from:frame.extent) else { return nil }
     return NSImage(cgImage:cg,size:frame.extent.size)
   }
 }
@@ -253,38 +253,46 @@ struct SkyLight:View {
   let region:String?
   @Environment(\.accessibilityReduceMotion) private var still
   @Environment(\.scenePhase) private var phase
+  // Use the same lightweight view layers on physical Macs and virtual
+  // displays. Opening sign-in must not require a Metal shader library.
+  private func stars(_ size:CGSize) -> some View {
+    ForEach(0..<46,id:\.self) { n in
+      let x = CGFloat((n * 431) % 971) / 971 * size.width
+      let y = CGFloat((n * 199) % 263) / 263 * size.height * 0.2
+      Circle().fill(Color.white.opacity(0.7)).frame(width:1.6,height:1.6)
+        .position(x:x,y:y)
+    }
+  }
+  private func clouds(_ size:CGSize,progress:Double,night:Bool) -> some View {
+    let mist = Color.white.opacity(night ? 0.044 : 0.11)
+    let light = LinearGradient(colors:[.clear,mist,.clear],startPoint:.leading,endPoint:.trailing)
+    return ForEach(0..<8,id:\.self) { n in
+      let t = (Double(n)*0.23 + progress).truncatingRemainder(dividingBy:1)
+      let x = CGFloat(1.8*t - 0.4) * size.width
+      let y = (0.07 + CGFloat(n%5)*0.034) * size.height
+      Ellipse().fill(light).frame(width:size.width*0.48,height:size.height*0.036)
+        .position(x:x,y:y)
+    }
+  }
   var body:some View {
     TimelineView(.animation(minimumInterval:1.0/15,paused:still || phase != .active)) { tick in
-      Canvas { ctx,size in
-        let hour = Calendar.current.component(.hour,from:tick.date)
-        let night = hour < 6 || hour >= 21
-        let twilight = hour < 9 || hour >= 17
-        let tone = night ? Color(red:0.01,green:0.05,blue:0.16).opacity(0.62)
-          : twilight ? Color.orange.opacity(0.07) : Color.cyan.opacity(0.09)
-        ctx.fill(Path(CGRect(origin:.zero,size:size)),with:.color(tone))
-        if let region {
-          let coast = ["bay","coast","lake","sea","riviera"].contains { region.contains($0) }
-          let glow = coast ? Color.cyan : Color.orange
-          let rect = CGRect(x:0,y:0,width:size.width,height:size.height*0.7)
-          ctx.fill(Path(rect),with:.linearGradient(Gradient(colors:[.clear,glow.opacity(0.12),.clear]),
-            startPoint:.zero,endPoint:CGPoint(x:0,y:rect.maxY)))
-        }
-        let progress = still ? 0.3 : tick.date.timeIntervalSinceReferenceDate/150
-        let w = Double(size.width), h = Double(size.height)
-        if night {
-          for n in 0..<46 {
-            let x = Double((n * 431) % 971) / 971 * w
-            let y = Double((n * 199) % 263) / 263 * h * 0.2
-            ctx.fill(Path(ellipseIn:CGRect(x:x,y:y,width:1.6,height:1.6)),with:.color(.white.opacity(0.7)))
+      let hour = Calendar.current.component(.hour,from:tick.date)
+      let night = hour < 6 || hour >= 21
+      let twilight = hour < 9 || hour >= 17
+      let tone = night ? Color(red:0.01,green:0.05,blue:0.16).opacity(0.62)
+        : twilight ? Color.orange.opacity(0.07) : Color.cyan.opacity(0.09)
+      let progress = still ? 0.3 : tick.date.timeIntervalSinceReferenceDate/150
+      GeometryReader { box in
+        ZStack(alignment:.topLeading) {
+          tone
+          if let region {
+            let coast = ["bay","coast","lake","sea","riviera"].contains { region.contains($0) }
+            let glow = coast ? Color.cyan : Color.orange
+            LinearGradient(colors:[.clear,glow.opacity(0.12),.clear],startPoint:.top,endPoint:.bottom)
+              .frame(height:box.size.height*0.7)
           }
-        }
-        for n in 0..<8 {
-          let t = (Double(n)*0.23 + progress).truncatingRemainder(dividingBy:1)
-          let x = (1.8 * t - 0.4) * w, y = (0.07 + Double(n%5)*0.034) * h
-          let rect = CGRect(x:x-0.24*w,y:y-0.018*h,width:0.48*w,height:0.036*h)
-          ctx.fill(Path(ellipseIn:rect),with:.linearGradient(
-            Gradient(colors:[.clear,.white.opacity(night ? 0.044 : 0.11),.clear]),
-            startPoint:CGPoint(x:rect.minX,y:y),endPoint:CGPoint(x:rect.maxX,y:y)))
+          if night { stars(box.size) }
+          clouds(box.size,progress:progress,night:night)
         }
       }
     }.allowsHitTesting(false).accessibilityHidden(true)

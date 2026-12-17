@@ -1,3 +1,4 @@
+import {readFile} from "node:fs/promises";
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {openDestination,passport,permitsPersonal} from "../Web/launch.js";
@@ -5,6 +6,16 @@ import {installMetal,metalPacket} from "../Web/metal.js";
 import {installRelay} from "../Web/relay.js";
 import {spawn,travel,installCourse,roads,IMPORTED} from "../../../fitness/alpine-course.js";
 import {itinerary} from "../../../fitness/astra-journeys.js";
+
+test("Mac sign-in and QR rendering do not require a Metal device",async()=>{
+  const [home,access]=await Promise.all(["Home","Access"].map(name=>
+    readFile(new URL("../Sources/Astra/"+name+".swift",import.meta.url),"utf8")));
+  for(const source of [home,access]){
+    assert.doesNotMatch(source,/\bCanvas\s*[{(]|\.drawingGroup\s*\(|\bMTLCreateSystemDefaultDevice\s*\(/);
+  }
+  assert.match(access,/CIContext\(options:\[\s*\.useSoftwareRenderer:\s*true\s*\]\)/);
+  assert.match(access,/paused:\s*still\s*\|\|\s*phase\s*!=\s*\.active/);
+});
 
 test("Personal Mac sessions allow only directions, readings and route handoff",()=>{
   const request=(op,action,kind)=>permitsPersonal("/api/fitness/astra",{method:"POST",body:JSON.stringify({op,action,kind})});
