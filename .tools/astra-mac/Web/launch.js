@@ -1,9 +1,32 @@
 import {itinerary} from "../../../fitness/astra-journeys.js";
 
+// Swift independently validates and wraps each operation before sending
+// it to the personal account service. Never open general Fitness access.
+export function permitsPersonal(path,opts){
+  if(path==="/api/fitness/astra-setup"||path==="/api/fitness/astra-road")return true;
+  if(path!=="/api/fitness/astra"||opts.method!=="POST"||typeof opts.body!=="string")return false;
+  let value;
+  try{value=JSON.parse(opts.body);}catch{return false;}
+  if(value?.op==="handoff")return ["send","read","accept","cancel"].includes(value.action);
+  return value?.op==="companion"&&(["check","open","read","update","close"].includes(value.action)||
+    value.action==="command"&&["turn","earth"].includes(value.kind));
+}
+
 // Destinations only navigate the existing ride setup. The recorder owns its
 // recovery flow, starting a ride and every change to trainer resistance.
-export function openDestination(dialog,destination,offline){
+export function openDestination(dialog,destination,offline,option=""){
   if(!dialog?.querySelector(".ax-deck"))return;
+  if(option==="checks"||option==="handoff"){
+    const checks=option==="checks";
+    dialog.querySelector(checks?'.as-nav button[aria-controls="as-Devices"]':'.as-nav button[aria-controls="as-Ride"]')?.click();
+    const reveal=dialog.querySelector(checks?".as-ready details":'button[aria-label="Route handoff"]');
+    if(!reveal)return;
+    if(!checks){reveal.click();return;}
+    reveal.open=true;
+    reveal.querySelector("summary")?.focus({preventScroll:true});
+    reveal.scrollIntoView({block:"nearest"});
+    return;
+  }
   let target;
   if(destination==="crossing")target=dialog.querySelector('button[data-expedition="grand"]');
   if(destination==="explore")target=dialog.querySelector("button.as-explore-earth");

@@ -912,11 +912,29 @@ export function setup({ $, sheetEl, API, S, Sheet, again, ago, avatar, busy, cal
           code.focus();
         }
       }, "btn");
+      const invite = button("Copy invitation", async () => {
+        if (!current() || keyNode !== code) return;
+        // No key in the URL, history, query string, or link previews.
+        const body = ["You’re invited to ride in Astra.", "Open https://astra.inflite.ai/#create and paste this single-use licence key.",
+          code.textContent, "Choose a username and password, then save your recovery code. Keep this invitation private."].join("\n\n");
+        try {
+          await navigator.clipboard.writeText(body);
+          if (!current() || keyNode !== code) return;
+          invite.replaceChildren(icon("check"), "Copied invitation");
+          message.className = "hint";
+          message.textContent = "Send the invitation privately to one rider.";
+        } catch {
+          if (!current() || keyNode !== code) return;
+          message.className = "hint";
+          message.textContent = "Share the key privately with the link https://astra.inflite.ai/#create.";
+          code.focus();
+        }
+      });
       stage("key", "Licence issued", serial(licence),
         hint("Share this single-use key privately with one rider."),
         h("div.group.adm-licence-key", {}, code),
         hint("Copy the key now. It disappears when you leave this screen or switch apps."),
-        message, actions(copy, button("Done", () => load())));
+        message, actions(copy, invite), actions(button("Done", () => load())));
       keyNode = code;
       if (document.hidden) hideKey();
     }

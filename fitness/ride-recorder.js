@@ -534,8 +534,17 @@ export async function zeroOffset(point) {
     await point.stopNotifications().catch(()=>{});
   }
 }
+// getDevices returns only previously granted origins. Never retry a stale
+// permission through requestDevice, which would reopen the browser picker.
+async function approvedDevice(bluetooth,id){
+  if(typeof id!=="string"||!id||!bluetooth?.getDevices)throw Error("Pair this sensor again.");
+  const found=(await bluetooth.getDevices()).find(device=>device.id===id);
+  if(!found)throw Error("Pair this sensor again.");
+  return found;
+}
+
 export class Sensors {
-  constructor(bluetooth=globalThis.navigator?.bluetooth){this.bluetooth=bluetooth;}
+  constructor(bluetooth=globalThis.navigator?.bluetooth,grantsOnly=false){this.bluetooth=bluetooth;this.grantsOnly=grantsOnly;}
   devices=new Map();
   pending=new Set();
   disposed=false;
@@ -545,7 +554,11 @@ export class Sensors {
     const [serviceID,measurement]=services[kind];
     let device, item;
     try {
-      device=await this.bluetooth.requestDevice({filters:[{services:[serviceID]}],...(remembered?{remembered}:{})});
+      // The native bridge resolves remembered peripheral UUIDs itself. Web
+      // Bluetooth may only reconnect grants still present in getDevices().
+      device=remembered&&(this.grantsOnly||this.bluetooth.getDevices)
+        ?await approvedDevice(this.bluetooth,remembered)
+        :await this.bluetooth.requestDevice({filters:[{services:[serviceID]}],...(remembered?{remembered}:{})});
       if (this.disposed) {device.gatt.disconnect();return;}
       const server=await device.gatt.connect();
       const service=await server.getPrimaryService(serviceID);
@@ -911,6 +924,13 @@ export function readinessRows(sensors,setup,check,now){
     weakest!=null?sensorNames[weakRole]+" · last reported signal.":"Signal strength unavailable on this device.",!!(weak||stale)]);
   const offline=setup.offline,run=check?.running,service=!offline&&check?.service;
   const waiting=run?"Checking…":"Not tested";
+  if(setup.cloud){
+    const cloud=check?.cloud;
+    rows.push(["Cloud setup",setup.localOnly?"Offline":cloud?cloud.ms+" ms":!check||run?waiting:"No reply",
+      cloud?cloud.saved?"A saved setup is available in Garage.":"Connected. No setup saved yet.":
+        setup.localOnly||check&&!run?"Reconnect to use your saved setup.":"Checks your account without changing your setup.",
+      !!(setup.localOnly||check&&!run&&!cloud)]);
+  }
   const slow=service&&service.ms>250;
   if(!setup.astraAccount)rows.push(["Internet",offline?"Offline":service?service.ms+" ms":!check||run?waiting:"No reply",
     slow?"Slow Astra reply. Use a stable connection for group rides.":service?"One round trip to Astra, including server time.":
@@ -928,7 +948,7 @@ export function readinessRows(sensors,setup,check,now){
   return rows;
 }
 
-function readinessPanel(owner,sensors,settings){
+function readinessPanel(owner,sensors,settings,cloud){
   let check,timeout,scope;
   const state=h("small",{role:"status"},"Optional");
   const run=button("Test internet & graphics",start);
@@ -937,7 +957,7 @@ function readinessPanel(owner,sensors,settings){
   const panel=h("section.rr-panel.as-ready",{},details);
   const setup=()=>{
     const value=settings();
-    return {...value,offline:value.offline||navigator.onLine===false};
+    return {...value,cloud:!!cloud,localOnly:value.localOnly||navigator.onLine===false,offline:value.offline||navigator.onLine===false};
   };
   function cancel(){
     if(!scope)return;
@@ -953,7 +973,7 @@ function readinessPanel(owner,sensors,settings){
     if(state.textContent!==summary)state.textContent=summary;
     if(!details.open)return;
     const options=setup();
-    const title=check?.running?"Testing…":check?"Test again":options.offline?"Test graphics":"Test internet & graphics";
+    const title=check?.running?"Testing…":check?"Test again":options.localOnly?"Test graphics":"Test internet & graphics";
     if(run.textContent!==title)run.textContent=title;
     run.disabled=!!check?.running;
     readinessRows(sensors,options,check,now).forEach(([name,value,hint,warn],i)=>{
@@ -979,10 +999,14 @@ function readinessPanel(owner,sensors,settings){
     };
     timeout=setTimeout(done,4500);
     const online=setup().offline?Promise.resolve(null):checkCompanion(owner,signal).catch(()=>null);
-    Promise.all([online.then(v=>result.service=v),graphicsCheck(signal).then(v=>result.fps=v)]).then(done,done);
+    const begin=performance.now();
+    const remote=cloud&&!setup().localOnly?cloud(signal).then(({setup})=>{
+      if(!signal.aborted)result.cloud={ms:Math.round(performance.now()-begin),saved:!!setup};
+    }).catch(()=>{}):null;
+    Promise.all([online.then(v=>result.service=v),remote,graphicsCheck(signal).then(v=>result.fps=v)]).then(done,done);
   }
   details.addEventListener("toggle",refresh);
-  return {panel,refresh,cancel};
+  return {panel,refresh,cancel,open(){details.open=true;refresh();if(!check)start();}};
 }
 
 const select=(choices,value,change)=>{
@@ -1063,12 +1087,13 @@ async function startRecorder(opts) {
   }
   let draftChecked=storeOK, draftOccupied=false, backupPending=false;
   const sensorKey=["sensors",owner];
-  let saved=opts.mac?await storage.get(sensorKey).catch(()=>null):null;
+  const canRemember=opts.mac||opts.astra&&typeof navigator.bluetooth?.getDevices==="function";
+  let saved=canRemember?await storage.get(sensorKey).catch(()=>null):null;
   let remember=!!saved;
   saved??={};
   const reconnect=new Map();
   if (!current()) return;
-  const sensors=new Sensors(opts.mac?(opts.bluetooth??null):undefined), scope=new AbortController(), signal=scope.signal;
+  const sensors=new Sensors(opts.mac?(opts.bluetooth??null):undefined,!opts.mac), scope=new AbortController(), signal=scope.signal;
   const modal=h("dialog.rr",{ "aria-labelledby":"rr-title" });
   if(opts.astraAccount)modal.classList.add("as-personal");
   const bar=h("header.rr-bar"), main=h("div.rr-body"), foot=h("footer.rr-foot");
@@ -1079,6 +1104,8 @@ async function startRecorder(opts) {
   let ride=restored?.ride||null, indoor=ride?.indoor??!!opts.astra, phase=ride?"paused":"setup";
   let workout=restored?.workout||"", steps=restored?.steps||[], ftp=restored?.ftp??opts.ftp;
   const quick={count:5,work:60,recovery:120,intensity:105,easy:50};
+  const intervalFields=[["count","Repeats",1,40],["work","Work (s)",5,1800],["recovery","Recovery (s)",5,1800],
+    ["intensity","Work (% FTP)",20,200],["easy","Recovery (% FTP)",20,100]];
   let control="free", manualWatts=120, level=1, scale=restored?.scale||100, wheelMM=restored?.wheelMM||2105;
   let reviewTrainer=false,recovered=!!ride,easeTrainer=!!ride,discardFrom="paused";
   let name=restored?.name||"", elapsed=ride?.s.t.at(-1)||0, base=0, since=0;
@@ -1101,13 +1128,43 @@ async function startRecorder(opts) {
     });
   }
   const motionDevice=()=>["power","trainer","cadence"].some(kind=>sensors.devices.has(kind));
-  let checkingRide=false;
+  let checkingRide=false,ridePrefs,guideStep,quickUntil=0,astraPrefs;
   async function enableWorld(){
     loadingWorld=true;
     try {
-      const [ {createWorld},preferences,passport ]=await Promise.all([opts.loadWorld(),storage.get(["alpine-kit",owner]).catch(()=>null),storage.get(["astra",owner]).catch(()=>null)]);
-      if (live() && indoor && (!ride || ride.world))
-        world=createWorld({owner,metric,profile:opts.profile,shareCompanion:opts.companion,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,passport,storage,ftp,mac:opts.mac,astraOnly:opts.astraOnly,astraAccount:opts.astraAccount,accountSetup:opts.accountSetup,offline:opts.offline,activities:opts.activities,history:opts.history,loadActivity:opts.loadActivity});
+      // Keep the offline recorder usable without downloading the Astra world.
+      const [{createWorld},kit,passport,helpers]=await Promise.all([opts.loadWorld(),
+        storage.get(["alpine-kit",owner]).catch(()=>null),storage.get(["astra",owner]).catch(()=>null),
+        import("./astra-identity.js")]);
+      astraPrefs=helpers;
+      const prefs=await helpers.ridePreferences(storage,owner);
+      if (!live()||!indoor||ride&&!ride.world)return;
+      const last=!ride&&opts.quickRide&&prefs.last;
+      const preferences=last?.build?{...last.build,slots:kit?.slots??last.build.slots}:kit;
+      const sensorSettings=()=>({wheelMM,terrainScale});
+      const apply=s=>{if(s){wheelMM=s.wheelMM;terrainScale=s.terrainScale;}};
+      if(!ride)apply(prefs.sensors);
+      ridePrefs={
+        ...prefs,route:opts.astraRoute||last,sensorSettings,
+        update(changes){
+          if(!live())return;
+          apply(changes.sensors);
+          Object.assign(prefs,changes);
+          Object.assign(ridePrefs,changes);
+          storage.put(["astra-preferences",owner],{...prefs}).catch(()=>{
+            if(live()&&status.hidden)warn("Couldn’t save your ride preferences on this device.");
+          });
+        }
+      };
+      if(!ride&&opts.onboarding)guideStep=0;
+      if(last?.workout===":intervals"&&intervalFields.every(([k,,min,max])=>{
+        const n=last.intervals?.[k];
+        return Number.isInteger(n)&&n>=min&&n<=max;
+      })){
+        for(const [k] of intervalFields)quick[k]=last.intervals[k];
+        changePlan(last.workout,false);
+      }else if(last?.workout&&choices.some(w=>w.id===last.workout))changePlan(last.workout,false);
+      world=createWorld({owner,metric,profile:opts.profile,shareCompanion:opts.companion,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,passport,storage,ftp,mac:opts.mac,astraOnly:opts.astraOnly,astraAccount:opts.astraAccount,accountSetup:opts.accountSetup,accountLink:opts.accountLink,accountRoad:opts.accountRoad,ridePrefs,offline:opts.offline,activities:opts.activities,history:opts.history,loadActivity:opts.loadActivity});
     } catch (e) {
       if (live()) warn("Couldn’t load Astra. Reconnect to the internet and try again.");
     } finally { loadingWorld=false; }
@@ -1250,6 +1307,10 @@ async function startRecorder(opts) {
     const service=!intermediate||now-lastService>=480;
     if(service)lastService=now;
     if(phase==="paused"||phase==="setup")diagnostics();
+    if(quickUntil){
+      if(now>=quickUntil||document.hidden||document.querySelectorAll("dialog[open]").length!==1)cancelQuick();
+      else if(!checkingRide&&canLaunch(now)){start(true);return;}
+    }
     // Keep the native trainer deadline tied to the recorder itself. A
     // stalled recorder must release resistance even if the HUD still draws.
     const t=trainer();
@@ -1309,7 +1370,17 @@ async function startRecorder(opts) {
     }
     if (service&&(phase==="recording" || phase==="paused")) renderLive();
   }
-  async function start() {
+  function cancelQuick(){
+    quickUntil=0;
+    if(disconnected==="quick")warn("");
+  }
+  function canLaunch(now){
+    return quickUntil>now&&phase==="setup"&&!ride&&storeOK&&modal.open&&!document.hidden&&
+      document.querySelectorAll("dialog[open]").length===1&&!opts.offline&&navigator.onLine!==false&&
+      !workout&&control==="free"&&!sensors.pending.size&&!trainer()?.calibrating&&
+      world?.preferences?.().auto&&astraPrefs.quickReady(ridePrefs.last,sensors.devices,now);
+  }
+  async function start(automatic) {
     if(checkingRide||!live()||savePending||(phase!=="setup"&&phase!=="paused"))return;
     if(world&&opts.astraAccount){
       const expected=world, initial=phase;
@@ -1320,9 +1391,14 @@ async function startRecorder(opts) {
       }catch{ /* No start without a current decision. */ }
       finally{checkingRide=false;}
       if(!live()||expected!==world||initial!==phase)return;
-      if(allowed!==true)return warn(ride?"Check your Astra licence and connection. You can still finish and save this ride.":"Check your Astra licence and connection before starting.");
+      if(allowed!==true){
+        cancelQuick();
+        return warn(ride?"Check your Astra licence and connection. You can still finish and save this ride.":"Check your Astra licence and connection before starting.");
+      }
     }
     // Check the sensors, visibility and trainer state again after the request.
+    if(automatic===true&&!canLaunch(performance.now()))return cancelQuick();
+    cancelQuick();
     if (!live() || savePending || (phase!=="setup" && phase!=="paused")) return;
     if (trainer()?.calibrating)return warn("Finish or cancel calibration before starting.");
     if (loadingWorld || (world && !world.valid())) return;
@@ -1340,6 +1416,12 @@ async function startRecorder(opts) {
     }
     if(world) {
       const fresh=!ride.world;
+      if(fresh&&world.preferences){
+        const {route,build,display,auto}=world.preferences();
+        const last=route&&{...route,at:Date.now(),build,workout,auto:auto&&control==="free"&&!workout&&motionDevice()};
+        if(last&&workout===":intervals")last.intervals={...quick};
+        ridePrefs.update({last,display,sensors:ridePrefs.sensorSettings(),onboarded:true});
+      }
       world.start(ride,motionDevice());
       if(fresh)name="Astra · "+world.name+(workout?" · "+name:"");
     }
@@ -1381,7 +1463,7 @@ async function startRecorder(opts) {
   }
 
 
-  function changePlan(id) {
+  function changePlan(id,redraw=true) {
     workout=id;
     if (id && control==="terrain") setControl("free");
     const w=choices.find(w=>w.id===id);
@@ -1389,12 +1471,11 @@ async function startRecorder(opts) {
     if (w?.targetFtp) ftp=w.targetFtp;
     else ftp=opts.ftp;
     scale=100;
-    draw();
+    if(redraw)draw();
   }
   function quickSettings() {
     const settings=h("div.rr-quick");
-    for(const [k,title,min,max] of [["count","Repeats",1,40],["work","Work (s)",5,1800],
-      ["recovery","Recovery (s)",5,1800],["intensity","Work (% FTP)",20,200],["easy","Recovery (% FTP)",20,100]]) {
+    for(const [k,title,min,max] of intervalFields) {
       settings.append(numberField(title,quick[k],min,max,n=>{
         quick[k]=n;
         steps=quickIntervals(quick);
@@ -1475,19 +1556,20 @@ async function startRecorder(opts) {
     }
   }
   function persistSensors(){
-    if(!opts.mac)return;
+    if(!canRemember)return;
     (remember?storage.put(sensorKey,saved):storage.del(sensorKey)).catch(()=>warn("Couldn’t update remembered sensors."));
   }
   // The current Mac session may recover a dropped connection even without
   // persisting a device ID. Only the Remember choice survives closing it.
   function retry(kind,n=0){
     const id=saved[kind];
-    if(!live()||!opts.mac||!id)return;
+    if(!live()||!id||(!opts.mac&&(!remember||!world||n>=3)))return;
     clearTimeout(reconnect.get(kind));
     reconnect.set(kind,setTimeout(async()=>{
       reconnect.delete(kind);
+      if(!opts.mac&&(!world||!remember))return;
       if(!live()||saved[kind]!==id||sensors.devices.has(kind)||!["paused","setup","recording"].includes(phase))return;
-      if(sensors.pending.size||savePending||trainer()?.calibrating)return retry(kind,n);
+      if(document.hidden||sensors.pending.size||savePending||trainer()?.calibrating)return retry(kind,n);
       await pair(kind,id,true);
       if(saved[kind]===id&&!sensors.devices.has(kind))retry(kind,Math.min(n+1,5));
     },1000*Math.min(30,2**n)));
@@ -1507,7 +1589,7 @@ async function startRecorder(opts) {
         const pairing=sensors.pair(kind,()=>{
           if (!live()) return;
           retry(kind);
-          warn(sensorNames[kind]+(opts.mac&&saved[kind]?" disconnected. Reconnecting…":" disconnected. Pair again when ready."),0,kind);
+          warn(sensorNames[kind]+(saved[kind]?" disconnected. Reconnecting…":" disconnected. Pair again when ready."),0,kind);
           if (phase!=="recording") draw();
         },reason=>{
           trainerLost(reason);
@@ -1517,11 +1599,11 @@ async function startRecorder(opts) {
         await pairing;
         if (!live()) return;
         if(recovering&&saved[kind]!==remembered){sensors.remove(kind);if(phase!=="recording")draw();return;}
-        if(opts.mac&&sensors.devices.get(kind)?.device.id){
+        if((opts.mac||remember)&&sensors.devices.get(kind)?.device.id){
           saved[kind]=sensors.devices.get(kind).device.id;
           if(remember)persistSensors();
         }
-        if(remembered&&sensors.devices.has(kind)){
+        if(remembered&&sensors.devices.has(kind)&&!quickUntil){
           if(kind==="trainer")warn(sensorNames[kind]+" reconnected. Check resistance before resuming.");
           else if(status.hidden||status.classList.contains("rr-confirm")||disconnected===kind)
             warn(sensorNames[kind]+" reconnected.",3200);
@@ -1603,18 +1685,19 @@ async function startRecorder(opts) {
           finally{sensors.pending.delete("power");if(live())draw();}
         }));
       }
-      if(!item&&opts.mac&&saved[kind])section.append(button("Forget "+sensorNames[kind].toLowerCase(),()=>{
+      if(!item&&canRemember&&saved[kind])section.append(button("Forget "+sensorNames[kind].toLowerCase(),()=>{
         clearTimeout(reconnect.get(kind));delete saved[kind];persistSensors();draw();
       }));
     }
-    if(opts.mac){
+    if(canRemember&&(opts.mac||world)){
       const check=h("input",{type:"checkbox",checked:remember,onchange:()=>{
         for(const timer of reconnect.values())clearTimeout(timer);
         reconnect.clear();remember=check.checked;saved={};
         if(remember)for(const [role,item] of sensors.devices)saved[role]=item.device.id;
         persistSensors();draw();
       }});
-      section.append(h("label.al-remember",{},check,"Remember and reconnect sensors on this Mac"));
+      section.append(h("label.al-remember",{},check,opts.mac?"Remember and reconnect sensors on this Mac":"Reconnect approved sensors on this device"),
+        h("small",{},"Applies only to this device. Trainer control always starts off."));
     }
     const t=trainer();
     if(t?.spin){
@@ -1692,6 +1775,40 @@ async function startRecorder(opts) {
     return [steps.length && !opts.ftp && !choices.find(w=>w.id===workout)?.targetFtp ?
       numberField("FTP (W)",ftp||"",40,800,n=>{ftp=n;draw();}) : null,controlSettings(),devices()];
   }
+  function guideTo(index){
+    if(!live()||phase!=="setup"||sensors.pending.size)return;
+    if(index===1&&!world.valid())return;
+    if(index===4){
+      const {display,build}=world.preferences();
+      world.saveMeasurements();
+      storage.put(["alpine-kit",owner],build).catch(()=>{if(live())warn("Couldn’t save your kit on this device.");});
+      ridePrefs.update({onboarded:true,display,sensors:ridePrefs.sensorSettings(),
+        last:ridePrefs.last&&{...ridePrefs.last,build,auto:false}});
+      index=undefined;
+    }
+    if(index==null)world.show("Ride");
+    guideStep=index;
+    draw();
+    main.scrollTop=0;
+    (main.querySelector(".as-guide h3")||main.querySelector(".as-nav button")).focus({preventScroll:true});
+  }
+  function walkthrough(studio){
+    const [title,note]=[
+      ["Rider fit","Set your height and weight for realistic climbs, or leave the estimates in place."],
+      ["Bike & kit","Choose your bike and equipment. Save more outfits in Garage at any time."],
+      ["Connect sensors","Wake your trainer and pair nearby sensors. You can also ride with simulated power."],
+      ["Ride readiness","Check live readings, cloud access and graphics. Save your setup on this device when ready."]
+    ][guideStep];
+    studio.dataset.guide=guideStep;
+    const intro=h("section.rr-panel.as-guide",{},h("small",{},"Step "+(guideStep+1)+" of 4"),
+      h("h3",{tabindex:-1},title),h("p",{},note));
+    main.prepend(intro);
+    const back=button(guideStep?"Back":"Skip guide",()=>guideTo(guideStep?guideStep-1:undefined));
+    const next=button(guideStep===3?"Save setup":"Next",()=>guideTo(guideStep+1),".rr-main");
+    back.disabled=next.disabled=!!sensors.pending.size;
+    foot.replaceChildren(back,next);
+    if(guideStep===3)readiness.open();
+  }
   function setup() {
     function switchMode(k){
       if(sensors.pending.size)return;
@@ -1722,10 +1839,14 @@ async function startRecorder(opts) {
     const hint=h("p.rr-hint",{text:indoor?"GPS off · pair a trainer for interval control":"GPS starts with your ride · keep Fitness on screen"});
     const [power,mode,pairing]=config();
     if(world){
-      readiness??=readinessPanel(owner,sensors,world.readiness);
-      main.replaceChildren(world.setup(false,motionDevice(),{
-        workout:[plan,power].filter(Boolean),pairing:[mode,readiness.panel,pairing].filter(Boolean),connected:sensors.devices.size
-      }));
+      readiness??=readinessPanel(owner,sensors,()=>({...world.readiness(),localOnly:!!opts.offline}),world.checkCloud);
+      const guide=button([icon("sliders",18),"Guided setup"],()=>guideTo(0),".as-walk");
+      const studio=world.setup(false,motionDevice(),{
+        workout:[plan,power].filter(Boolean),pairing:[mode,readiness.panel,pairing].filter(Boolean),connected:sensors.devices.size,
+        guide,step:guideStep
+      });
+      main.replaceChildren(studio);
+      if(guideStep!=null)return walkthrough(studio);
     }else main.replaceChildren(modes,hint,...(indoor?[worldToggle()]:[]),plan,...[power,mode,pairing].filter(Boolean));
     updatePreview(false);
     const startButton=button("Start ride",start,".rr-main");
@@ -2039,11 +2160,14 @@ async function startRecorder(opts) {
     opts.done();
   }
   const on=(target,event,fn)=>target.addEventListener(event,fn,{signal});
+  on(modal,"pointerdown",cancelQuick);
+  on(modal,"keydown",cancelQuick);
   on(modal,"cancel",e=>{e.preventDefault();close();});
   on(modal,"keydown",e=>e.stopPropagation());
   on(document,"visibilitychange",()=>{
     if (!live()) return;
     if (document.hidden) {
+      cancelQuick();
       readiness?.cancel();
       trainer()?.cancelSpin?.();
       if ((world || control!=="free") && phase==="recording") {
@@ -2076,6 +2200,11 @@ async function startRecorder(opts) {
   draw();
   modal.showModal();
   cadence(false);
+  if(opts.quickRide&&!restored&&storeOK&&world&&guideStep==null&&ridePrefs.last?.auto&&
+     (!opts.astraRoute||astraPrefs.publicRoute(opts.astraRoute.route))&&(remember||opts.connected)){
+    quickUntil=performance.now()+6000;
+    warn("Pedal to start. Tap anywhere to stay in setup.",0,"quick");
+  }
   const roles=["trainer","power","heart","cadence"];
   if(opts.mac&&opts.connected)for(const kind of roles){
     if(!live()||phase==="recording")break;

@@ -1,10 +1,40 @@
+import {readFile} from "node:fs/promises";
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {openDestination,passport} from "../Web/launch.js";
+import {openDestination,passport,permitsPersonal} from "../Web/launch.js";
 import {installMetal,metalPacket} from "../Web/metal.js";
 import {installRelay} from "../Web/relay.js";
 import {spawn,travel,installCourse,roads,IMPORTED} from "../../../fitness/alpine-course.js";
 import {itinerary} from "../../../fitness/astra-journeys.js";
+
+test("Mac sign-in and QR rendering do not require a Metal device",async()=>{
+  const [home,access]=await Promise.all(["Home","Access"].map(name=>
+    readFile(new URL("../Sources/Astra/"+name+".swift",import.meta.url),"utf8")));
+  for(const source of [home,access]){
+    assert.doesNotMatch(source,/\bCanvas\s*[{(]|\.drawingGroup\s*\(|\bMTLCreateSystemDefaultDevice\s*\(/);
+  }
+  assert.match(access,/CIContext\(options:\[\s*\.useSoftwareRenderer:\s*true\s*\]\)/);
+  assert.match(access,/paused:\s*still\s*\|\|\s*phase\s*!=\s*\.active/);
+});
+
+test("Personal Mac sessions allow only directions, readings and route handoff",()=>{
+  const request=(op,action,kind)=>permitsPersonal("/api/fitness/astra",{method:"POST",body:JSON.stringify({op,action,kind})});
+  for(const op of ["handoff","companion"])assert(request(op,"read"));
+  for(const kind of ["turn","earth"])assert(request("companion","command",kind));
+  for(const kind of ["trainer","shift",null])assert(!request("companion","command",kind));
+  for(const op of ["friends","events","setup","qr-start","trust"])assert(!request(op,"read"));
+  assert(!permitsPersonal("/api/fitness/astra-licence",{method:"POST",body:"{}"}));
+  assert(!permitsPersonal("/api/fitness/astra",{method:"POST",body:"{"}));
+});
+
+test("Native readiness and handoff target setup without auto-starting a ride",()=>{
+  const actions=[],details={querySelector:()=>null,scrollIntoView(){}};
+  const dialog={querySelector:key=>key===".as-ready details"?details:{click:()=>actions.push(key)}};
+  openDestination(dialog,"ride",false,"checks");
+  openDestination(dialog,"ride",true,"handoff");
+  assert.equal(details.open,true);
+  assert.deepEqual(actions,['.as-nav button[aria-controls="as-Devices"]','.as-nav button[aria-controls="as-Ride"]','button[aria-label="Route handoff"]']);
+});
 
 test("The Mac ride stream is owner-bound and will not queue poses, pass oversized frames or revive a closed ride",async()=>{
   const calls=[],events=[],host={},token="0123456789abcdef".repeat(6);

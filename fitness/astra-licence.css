@@ -127,3 +127,38 @@ dialog.ax-licence{
   .ax-licence .ax-step~h2{margin-top:8px}
   .ax-licence .ax-step .ax-verified{font-size:13px}
 }
+.ax-licence .ax-options{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:3px 6px;margin-top:8px}
+.ax-licence label.ax-trust{display:flex;gap:9px;font-size:14px;align-items:center;margin:0;min-height:44px;cursor:pointer}
+.ax-licence .ax-trust small{font-size:12px;margin:1px 0 0}
+.ax-licence .ax-trust input{appearance:auto;width:19px;height:19px;min-height:0;padding:0;accent-color:var(--aw-mint)}
+.ax-licence .ax-trust input:focus-visible{outline:2px solid var(--aw-mint);outline-offset:3px}
+.ax-licence .ax-options+.ax-error[hidden]+.ax-submit{margin-top:10px}
+.ax-licence .ax-key-login{border:1px solid #c4e7ff42;margin-top:10px;font-weight:620;background:#a9dcff12}
+.ax-licence .ax-list{display:grid;gap:8px;margin:19px 0 15px}
+.ax-licence .ax-list:has(form){margin-top:0}
+.ax-licence .ax-list form{margin-top:0}
+.ax-licence .ax-list .ax-control{margin-top:7px}
+.ax-licence .ax-list input{font-weight:400}
+.ax-licence .ax-item,.ax-licence .ax-device{background:#aed8ff0b;border:1px solid #b8dbf42e;border-radius:19px;display:flex;align-items:center;gap:12px;padding:15px;justify-content:space-between;overflow-wrap:anywhere}
+.ax-licence .ax-item{font-weight:570;text-align:left;min-height:58px}
+.ax-licence .ax-item span{flex:1}
+.ax-licence .ax-item svg{color:#95f7dc;flex:none}
+.ax-licence .ax-item:hover,.ax-licence .ax-key-login:hover{background:#afe5ff1d}
+.ax-licence .ax-item small,.ax-licence .ax-device small{margin:3px 0 0;font-weight:400}
+.ax-licence .ax-device .ax-switch{margin:0;flex-shrink:0;padding:0 4px}
+.ax-licence[data-step=account] .ax-feedback{color:#9afce4}
+.ax-licence[data-step=account] p{overflow-wrap:anywhere}
+.ax-licence[data-step=account] h2:focus{outline:0}
+@media(max-height:610px){
+  .ax-licence[data-step=account] h2{margin-right:97px;font-size:21px}
+  .ax-licence[data-step=account] .ax-heading:has(.ax-back[hidden])~h2{margin-right:45px}
+  .ax-licence .ax-item{padding:11px}
+}
+@media(max-width:390px){
+  .ax-licence .ax-options .ax-forgot{padding:0;font-size:13px}
+  .ax-licence label.ax-trust{font-size:13px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .ax-licence[open] :is(form,.ax-list,.ax-safe){animation:ax-enter .21s ease-out}
+  @keyframes ax-enter{from{opacity:.25;transform:translateY(6px)}}
+}

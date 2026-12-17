@@ -10,7 +10,7 @@ export const isAstra = (url, env) => url.hostname === "astra." + appsSite(env);
 
 const api = new Set([
   "GET me", "POST handback", "POST acts", "GET routes/plan", "GET weather", "POST ride-weather",
-  "POST astra-licence", "GET astra-setup", "POST astra-setup", "POST ride-world", "POST astra",
+  "POST astra-licence", "GET astra-setup", "POST astra-setup", "GET astra-road", "POST astra-road", "POST ride-world", "POST astra",
 ]);
 export function allowsAstraApi(request) {
   const path = new URL(request.url).pathname;
@@ -20,7 +20,8 @@ export function allowsAstraApi(request) {
 }
 
 const files = new Set([
-  "astra.svg", "astra-pass.webp", "styles.css", "interface.css", "alpine.css", "astra-web.css", "astra-licence.css",
+  "astra-access.js", "astra-home.js", "astra-portrait.js", "astra-handoff.css", "astra-passkeys.js", "astra-qr.js", "astra-qr.css", "qr.js",
+  "astra.svg", "astra-pass.webp", "astra-coast.webp", "styles.css", "interface.css", "alpine.css", "astra-web.css", "astra-licence.css",
   "account.js", "fit.js", "formats.js", "load.js", "reader.js", "rhythm.js", "ride-recorder.js",
   "roof/idb.js", "roof/route-files.js", "routes-geometry.js", "ui.js", "workouts.js",
   "alpine.js", "alpine-course.js", "alpine-desktop.js", "alpine-land.js", "alpine-light.js", "alpine-scene.js", "alpine-scenery.js",
@@ -41,11 +42,17 @@ export async function astraHost(ctx, url) {
   }
   const page = url.pathname === "/" || url.pathname === "/index.html";
   if (!page && !files.has(url.pathname.slice(1))) return notFound();
-  const path = page ? "/fitness/astra/" : "/fitness" + url.pathname;
-  const res = await assets(env).fetch(new Request(new URL(path + url.search, url), request));
+  const path = page ? "/fitness/astra/" : url.pathname === "/qr.js" ? "/pigeon/qr.js" : "/fitness" + url.pathname;
+  // The immutable asset binding needs no sign-in cookies, auth headers,
+  // referrer or query string. Keep conditional requests working.
+  const headers = new Headers();
+  for (const name of ["If-None-Match", "If-Modified-Since", "Accept-Encoding"])
+    if (request.headers.has(name)) headers.set(name, request.headers.get(name));
+  const res = await assets(env).fetch(new Request(new URL(path, url), { method: request.method, headers }));
   // Don't expose a static fallback page or follow asset redirects to a different app.
   if (res.status !== 304 && (res.status !== 200 || page !== /^text\/html\b/i.test(res.headers.get("Content-Type") || ""))) return notFound();
   const out = new Response(res.body, res);
+  out.headers.delete("Set-Cookie");
   for (const [key, value] of Object.entries(FIT_SECURITY)) out.headers.set(key, value);
   out.headers.set("Cache-Control", "no-cache");
   return out;

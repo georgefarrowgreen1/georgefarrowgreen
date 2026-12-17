@@ -207,6 +207,11 @@ struct RidePassport {
     }
   }
   let crossing: Crossing?
+  let bike:String
+  let jersey:Color
+  let last:String?
+  let favorites:[String]
+  let region:String?
   let rides, distance, peaks: Int
   let imperial: Bool
   init?(_ q: [String: Any]) {
@@ -218,6 +223,14 @@ struct RidePassport {
     self.peaks = peaks
     self.imperial = imperial
     crossing = Crossing(q["crossing"])
+    let choices = ["Road","Aero","Climbing","Time trial","Gravel","Aurora","Endurance"]
+    let palette:[Color] = [.orange,.mint,.purple,.yellow,.blue,.pink,.gray,.green,.white,.cyan]
+    let frame = q["frame"] as? Int ?? 0, shade = q["jersey"] as? Int ?? 0
+    bike = choices[choices.indices.contains(frame) ? frame : 0]
+    jersey = palette[palette.indices.contains(shade) ? shade : 0]
+    last = (q["last"] as? String).map { String($0.prefix(100)) }
+    region = (q["region"] as? String).map { String($0.prefix(48)) }
+    favorites = ((q["favorites"] as? [String]) ?? []).prefix(8).map { String($0.prefix(100)) }
   }
 }
 
@@ -361,7 +374,7 @@ private struct SoftPress: ButtonStyle {
   }
 }
 
-private struct GlassPill: ButtonStyle {
+struct GlassPill: ButtonStyle {
   var primary = false
   var compact = false
   @Environment(\.isEnabled) var enabled
@@ -377,10 +390,11 @@ private struct GlassPill: ButtonStyle {
 }
 
 enum AstraAccess: Hashable {
-  case entry, signIn, licence, create, recover, renew
+  case entry, signIn, licence, create, recover, renew, phone
 
   var title:String {
     switch self {
+    case .phone: return "Use your phone"
     case .entry, .signIn: return "Welcome back"
     case .licence: return "Your licence"
     case .create: return "Your account"
@@ -390,10 +404,12 @@ enum AstraAccess: Hashable {
   }
   var detail:String {
     switch self {
+    case .phone:
+      return "Scan with your phone camera. Sign in to Astra with your passkey or password and enter the six digits shown here. Approve on your phone, then confirm your username on this Mac."
     case .entry, .signIn:
       return "Use your Astra username and password. InFlite riders can go back and choose Sign in with InFlite."
     case .licence:
-      return "Enter the licence key from your admin. Checking it won’t use it up. InFlite accounts already include Astra."
+      return "Paste your invitation or licence key. Checking it won’t use it up. InFlite accounts already include Astra."
     case .create:
       return "Choose the username and password you’ll use on Mac and web. Next, save your personal recovery code."
     case .recover:
@@ -404,6 +420,7 @@ enum AstraAccess: Hashable {
   }
   var action:String {
     switch self {
+    case .phone: return "Use your phone"
     case .entry, .signIn: return "Sign in to Astra"
     case .licence: return "Check licence key"
     case .create: return "Create Astra account"
@@ -413,7 +430,7 @@ enum AstraAccess: Hashable {
   }
   var progress:String {
     switch self {
-    case .entry, .signIn: return "Signing in…"
+    case .phone, .entry, .signIn: return "Signing in…"
     case .licence: return "Checking key…"
     case .create: return "Creating account…"
     case .recover: return "Resetting password…"
@@ -509,6 +526,7 @@ private struct AstraLogin: View {
   private func startStep() {
     clearCredentials()
     if access != .create { key = "" }
+    if access == .recover { host.rememberDevice = false }
     resetMessage()
     focus = access == .licence ? .licence : access == .renew ? .password : .username
   }
@@ -519,7 +537,7 @@ private struct AstraLogin: View {
   private func submit() {
     guard host.ready, access != .entry else { return }
     let username = handle.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
-    let licence = key.trimmingCharacters(in:.whitespacesAndNewlines)
+    let licence = AstraAccount.invitationKey(key)
     let saved = recoveryCode.trimmingCharacters(in:.whitespacesAndNewlines)
     if access == .licence {
       guard AstraAccount.validCode(licence,recovery:false) else {
@@ -527,6 +545,7 @@ private struct AstraLogin: View {
         focus = .licence
         return
       }
+      key = licence
       host.checkAstraKey(licence) { access = .create }
       return
     }
@@ -617,6 +636,7 @@ private struct AstraLogin: View {
   var body: some View {
     VStack(alignment:.leading,spacing:12) {
       fields
+      if access == .signIn || access == .create { TrustChoice(host:host) }
       if !message.isEmpty && !host.busy {
         Label(message,systemImage:"exclamationmark.circle.fill")
           .font(.callout.weight(.medium)).foregroundStyle(dawn)
@@ -654,6 +674,8 @@ struct AstraWindow: View {
   @State private var access: AstraAccess = .entry
   @State private var showAccount = false
   @State private var showUpdates = false
+  @StateObject private var sound = WelcomeAudio()
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
   private var opaque:Bool { contrast == .increased }
 
@@ -718,14 +740,52 @@ struct AstraWindow: View {
     }.buttonStyle(SoftPress()).accessibilityLabel(item.label).accessibilityValue(detail)
   }
 
+  private func rideChoices(online:Bool) -> some View {
+    let p = host.passport
+    let recent = p?.last
+    return HStack(spacing:12) {
+      Button { host.launch(option:recent == nil ? "onboarding" : "quick") } label: {
+        HStack(spacing:8) {
+          Image(systemName:recent == nil ? "checklist" : "bolt.fill").foregroundStyle(pearl)
+          Text(recent == nil ? "Guided setup" : "Quick Ride").font(.headline)
+          if let recent { Text(recent).lineLimit(1).foregroundStyle(.white.opacity(0.88)) }
+          Spacer(minLength:0)
+        }.padding(.horizontal,16).frame(minHeight:44).astraCapsule()
+      }.buttonStyle(SoftPress()).help(recent == nil ? "Set up your rider, bike and devices." :
+        "Reuse your last setup. A recent solo ride can start once you pedal with a paired power source.")
+      Menu {
+        if let p, !p.favorites.isEmpty {
+          Section("Favourite routes") {
+            ForEach(p.favorites.indices,id:\.self) { i in
+              Button(p.favorites[i]) { host.launch(option:"favorite",favorite:i) }
+            }
+          }
+        }
+        Button("Pre-ride check") { host.launch(option:"checks") }
+        if online { Button("Route from phone") { host.launch(option:"handoff") } }
+        if recent != nil { Button("Guided setup") { host.launch(option:"onboarding") } }
+      } label: {
+        Label("Ride options",systemImage:"star").font(.headline)
+          .padding(.horizontal,14).frame(minHeight:44).astraCapsule()
+      }.menuStyle(.borderlessButton).fixedSize()
+    }
+  }
+
   private func launchpad(online:Bool, standalone:Bool) -> some View {
-    VStack(alignment:.leading,spacing:16) {
-      VStack(alignment:.leading,spacing:10) {
-        Text("Ready to ride?")
-          .font(.system(size:52,weight:.bold,design:.rounded)).tracking(-1.4)
+    VStack(alignment:.leading,spacing:12) {
+      VStack(alignment:.leading,spacing:8) {
+        HStack(spacing:10) {
+          Text("Ready to ride?")
+          .font(.system(size:42,weight:.bold,design:.rounded)).tracking(-1.4)
           .lineLimit(1).minimumScaleFactor(0.76)
           .shadow(color:.black.opacity(0.62),radius:10,y:3)
           .accessibilityAddTraits(.isHeader)
+          if let p = host.passport {
+            Spacer(minLength:2)
+            Label(p.bike,systemImage:"bicycle").font(.headline)
+              .lineLimit(1).padding(.horizontal,12).frame(height:34).astraCapsule()
+          }
+        }
         if let p = host.passport, p.rides > 0 {
           HStack(spacing:17) {
             Label(p.distance.formatted() + (p.imperial ? " mi" : " km"), systemImage:"road.lanes")
@@ -739,6 +799,7 @@ struct AstraWindow: View {
         feature(.ride)
         feature(.explore)
       }
+      rideChoices(online:online)
       expedition
       HStack(spacing:0) {
         ForEach([RideDestination.race,.clubhouse,.garage,.progress].filter { !standalone || $0 != .clubhouse },id:\.rawValue) { item in
@@ -792,15 +853,15 @@ struct AstraWindow: View {
       }.padding(.bottom,7)
       ForEach(SensorRole.allCases,id:\.rawValue) { role in sensor(role) }
       Divider().padding(.vertical,6)
-      if standalone {
-        Label("Astra account",systemImage:"person.crop.circle").font(.headline).foregroundStyle(pearl)
-        Text("Connect to the internet to start or resume a ride. Your FIT files stay on this Mac.")
-          .font(.callout).fixedSize(horizontal:false,vertical:true)
-      } else if online {
+      Button { host.launch(option:"checks") } label: {
+        Label("Pre-ride check",systemImage:"checkmark.circle").frame(maxWidth:.infinity)
+      }.buttonStyle(GlassPill(compact:true)).disabled(!host.ready)
+      if online {
         switchRow("Phone Companion",symbol:"iphone",isOn:$host.companion)
-          .help("Share live directions and readings with Fitness on your phone.")
+          .help("Share live directions and readings with your phone.")
         if host.companion {
-          Text("Fitness → Settings → Astra → Open Companion").font(.caption).foregroundStyle(pearl)
+          Text(standalone ? "Open Companion at astra.inflite.ai with this Astra account." :
+            "Fitness → Settings → Astra → Open Companion").font(.caption).foregroundStyle(pearl)
         }
       } else {
         switchRow("Sync rides on sign-in",symbol:"arrow.triangle.2.circlepath",isOn:$host.autoSync)
@@ -811,7 +872,10 @@ struct AstraWindow: View {
   private func account(_ name:String, online:Bool, standalone:Bool) -> some View {
     Button { showAccount.toggle() } label: {
       HStack(spacing:8) {
-        Image(systemName:"person.crop.circle.fill").font(.title2).foregroundStyle(pearl)
+        if let p = host.passport {
+          Image(systemName:"tshirt.fill").font(.title2).foregroundStyle(p.jersey)
+            .shadow(color:.white.opacity(0.38),radius:2)
+        } else { Image(systemName:"person.crop.circle.fill").font(.title2).foregroundStyle(pearl) }
         Text(name).font(.system(size:14,weight:.semibold)).lineLimit(1)
           .frame(maxWidth:online ? 203 : 164,alignment:.leading).fixedSize(horizontal:true,vertical:false)
         if !online { Text("Offline").foregroundStyle(pearl).font(.caption).fixedSize().layoutPriority(2) }
@@ -833,6 +897,15 @@ struct AstraWindow: View {
             }.buttonStyle(GlassPill(primary:true))
               .accessibilityHint("Generate a new recovery code with your current password.")
             Divider()
+            Button("Account settings in browser") {
+              showAccount = false
+              NSWorkspace.shared.open(URL(string:"https://astra.inflite.ai/#account")!)
+            }.buttonStyle(GlassPill())
+            if host.remembered {
+              Button("Switch rider") { showAccount=false; host.signOut(switching:true) }
+                .buttonStyle(GlassPill())
+              Text("Switching keeps your sign-in in Keychain. Signing out removes it.").font(.caption)
+            }
             Text("Signing out keeps your saved FIT files on this Mac.")
               .font(.callout).fixedSize(horizontal:false,vertical:true)
           }
@@ -902,6 +975,13 @@ struct AstraWindow: View {
         }
         account(name,online:online,standalone:standalone)
       }
+      if rider == nil && host.issuedRecoveryCode == nil {
+        Button { sound.toggle() } label: {
+          Image(systemName:sound.playing ? "speaker.wave.2" : "speaker.slash")
+            .font(.system(size:17)).frame(width:44,height:44).astraCapsule()
+        }.buttonStyle(SoftPress()).accessibilityLabel(sound.playing ? "Mute mountain wind" : "Play mountain wind")
+          .help(sound.playing ? "Mute mountain wind" : "Play mountain wind")
+      }
       updates(standalone:standalone)
     }
   }
@@ -940,6 +1020,10 @@ struct AstraWindow: View {
           Text("Use your Astra username and password.").font(.callout)
         }
       }
+      if !host.profiles.isEmpty {
+        RiderPicker(host:host)
+        Divider()
+      }
       Button {
         host.clearAccessMessage()
         page.wrappedValue = .signIn
@@ -949,6 +1033,12 @@ struct AstraWindow: View {
           Spacer()
           Image(systemName:"arrow.right").accessibilityHidden(true)
         }
+      }.buttonStyle(GlassPill())
+      Button {
+        host.clearAccessMessage()
+        page.wrappedValue = .phone
+      } label: {
+        Label("Sign in with phone",systemImage:"qrcode").frame(maxWidth:.infinity)
       }.buttonStyle(GlassPill())
       Divider()
       Button {
@@ -991,12 +1081,17 @@ struct AstraWindow: View {
           }
           Button {
             host.clearAccessMessage()
+            if page.wrappedValue.back == .entry { host.rememberDevice = false }
             page.wrappedValue = page.wrappedValue.back
           } label: {
             Label(page.wrappedValue.backLabel,systemImage:"chevron.left")
           }.buttonStyle(GlassPill()).keyboardShortcut(.cancelAction).disabled(!host.ready)
         }.frame(maxWidth:.infinity,alignment:.leading)
-        AstraLogin(host:host,access:page).frame(width:compact ? 408 : 446)
+        if page.wrappedValue == .phone {
+          PhoneAccess(host:host).frame(width:compact ? 408 : 446)
+        } else {
+          AstraLogin(host:host,access:page).frame(width:compact ? 408 : 446)
+        }
       }
     }
   }
@@ -1021,7 +1116,7 @@ struct AstraWindow: View {
         VStack(alignment:.leading,spacing:18) {
           header(page.wrappedValue == .renew || host.issuedRecoveryCode != nil ? nil : rider,
             online:online,standalone:standalone).disabled(host.issuedRecoveryCode != nil)
-          Spacer(minLength:30)
+          Spacer(minLength:compact ? 4 : 22)
           if let code = host.issuedRecoveryCode {
             AstraRecoveryReceipt(code:code) {
               page.wrappedValue = .entry
@@ -1047,11 +1142,13 @@ struct AstraWindow: View {
     }
     .foregroundStyle(.white)
     .background {
-      Skyline().overlay {
+      Skyline().overlay { SkyLight(region:host.passport?.region) }.overlay {
         LinearGradient(colors:[.clear,.clear,ink.opacity(opaque ? 0.89 : 0.36),
           ink.opacity(opaque ? 1 : 0.31)],startPoint:.top,endPoint:.bottom)
       }
     }.preferredColorScheme(.dark)
+      .animation(reduceMotion ? nil : .easeInOut(duration:0.24),value:page.wrappedValue)
+      .onDisappear { sound.stop() }
   }
 
   var body: some View {
@@ -1060,6 +1157,7 @@ struct AstraWindow: View {
         .allowsHitTesting(host.riding).accessibilityHidden(!host.riding)
       if !host.riding { welcome(rider:host.rider, online:host.online, standalone:host.astraAccount,page:$access) }
     }.onChange(of:host.rider) { _,_ in
+      sound.stop()
       access = .entry
     }.sheet(isPresented:$host.showingLogin) {
       VStack(spacing:0) {
