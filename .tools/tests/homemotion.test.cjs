@@ -573,7 +573,9 @@ for(const assets of ['', 'min/'])test(`${assets||'source/'}keyboard viewport fra
 test('dismissing with the keyboard raised holds the sheet above it until the fade finishes', async () => {
  const f = await fixture('', {viewportEvents:true});
  try {
-  await open(f);
+  // Dismissing at frame zero closes synchronously. Let the sheet settle
+  // so the keyboard test always has an exit animation to pause.
+  await openForSenderMeasurement(f);
   await f.p.locator('#c-message').fill('Keep my draft');
   await f.p.evaluate(() => setTestViewport({height:innerHeight - 290}));
   await f.p.waitForFunction(() => document.documentElement.style.getPropertyValue('--kb') === '290px');

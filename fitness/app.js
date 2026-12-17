@@ -1849,8 +1849,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "10.0.3";
-const NEWS = "Astra 10.0.3 follows your chosen turns in replay, shows lap distances on Companion and eases resistance back in after brief trainer dropouts. Terrain maps draw faster.";
+const BUILD = "10.0.4";
+const NEWS = "Astra 10.0.4 keeps group gaps and drafting accurate at forks. Virtual riders reuse route calculations. Held controls reset on return and a conflicting Mac ride no longer blocks later uploads.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

@@ -192,6 +192,14 @@ async function exercise(engine, hub, width, theme) {
         assert(await phone.isDisabled()&&!await phone.isChecked(),"Stopping sharing withdraws shifting permission");
         assert(!await shifting.isChecked());
         await shifting.check();
+        await p.evaluate(()=>{
+          window.polls=0;
+          window.pad={index:0,axes:[0],connected:true,mapping:"standard",
+            buttons:Array.from({length:16},()=>({pressed:false}))};
+          Object.defineProperty(navigator,"getGamepads",{value:()=>{window.polls++;return [window.pad];}});
+        });
+        await modal.getByText("Ride accessories",{exact:true}).click();
+        await modal.getByRole("checkbox",{name:"Gamepad steering"}).check();
         const texture=modal.getByRole("combobox",{name:"Road feel"});
         assert(await texture.isHidden());
         await modal.getByRole("checkbox",{name:"Road surface resistance"}).check();
@@ -206,6 +214,25 @@ async function exercise(engine, hub, width, theme) {
         await modal.getByText("Gear 7",{exact:true}).waitFor();
         await p.keyboard.press("-");
         await modal.getByText("Gear 6",{exact:true}).waitFor();
+        // A suspended window may not poll at all between losing and
+        // regaining focus. A replacement controller can reuse the slot too.
+        for(const cause of ["blur","visibilitychange","gamepaddisconnected"]){
+          await p.waitForFunction(()=>window.polls>=2);
+          await p.evaluate(cause=>{
+            (cause==="visibilitychange"?document:window).dispatchEvent(new Event(cause));
+            window.pad.buttons[5].pressed=true;
+            window.polls=0;
+          },cause);
+          await p.waitForFunction(()=>window.polls>=5);
+          assert.equal(await modal.locator(".al-gear").innerText(),"Gear 6","Held shift after "+cause);
+          await p.evaluate(()=>{window.pad.buttons[5].pressed=false;window.polls=0;});
+          await p.waitForFunction(()=>window.polls>=2);
+          await p.evaluate(()=>window.pad.buttons[5].pressed=true);
+          await modal.getByText("Gear 7",{exact:true}).waitFor();
+          await p.evaluate(()=>{window.pad.buttons[5].pressed=false;window.polls=0;});
+          await p.keyboard.press("-");
+          await modal.getByText("Gear 6",{exact:true}).waitFor();
+        }
         await shot("virtual-gears");
         await modal.getByText("231",{exact:true}).waitFor();
         await modal.getByText("142",{exact:true}).waitFor();

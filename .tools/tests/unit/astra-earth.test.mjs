@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {regions,earthLabels} from "../../../fitness/astra-earth-data.js";
 import {earthCourse,earthConnections,offlineRoad} from "../../../fitness/astra-earth.js";
-import {spawn,travel,at,roadGap,earthJunction,applyEarthChoice,installCourse,projectCourse,
+import {packScreen,voiceField} from "../../../fitness/astra-club.js";
+import {continentCourse} from "../../../fitness/astra-continent.js";
+import {spawn,travel,at,roadGap,airflow,earthJunction,applyEarthChoice,installCourse,projectCourse,
   canExtendCourse,connectingLoop,extendCourse,dashboardProfile,fork} from "../../../fitness/alpine-course.js";
 
 const near=(a,b)=>assert.ok(Math.abs(a-b)<.001,`${a} differs from ${b}`);
@@ -69,6 +71,46 @@ test("Earth steering works in both directions, keeps overshoot and follows the s
     travel(st,6);
     near(st.s,ahead.s);
     near(roadGap({...st,s:r.length-2},{...st,s:3}),5*dir);
+  }
+});
+
+test("A friend's gap follows the chosen road from selection through the entire Earth approach",async t=>{
+  t.after(()=>installCourse(null));
+  for(const source of [await earthCourse("norfolk"),continentCourse("aurelia-free")]){
+    const r=installCourse(source);
+    for(const dir of [-1,1])for(const node of r.exits[0].options){
+      const rider={...spawn("imported",dir),speed:10,s:(node.s-249*dir+r.length)%r.length};
+      const {id,pick}=earthJunction(rider);
+      assert(applyEarthChoice(rider,id,1-pick));
+      const lead=travel({...rider,id:"friend",received:0},253);
+      for(const moved of [0,148,150]){
+        const me=travel({...rider},moved),gap=253-moved;
+        near(roadGap(me,lead),gap);
+        near(roadGap(lead,me),-gap);
+        assert.equal(packScreen(me,"friends",[lead]).wheels[0].gap,gap);
+        const audible=voiceField(me,[lead],["friend"],0);
+        if(gap<120)near(audible[0].distance,gap);
+        else assert.deepEqual(audible,[]);
+        assert.deepEqual(voiceField({...me,pick},[lead],["friend"],0),[]);
+      }
+    }
+  }
+});
+
+test("Draft stops at the fork when the lead keeps straight and the follower turns",async t=>{
+  t.after(()=>installCourse(null));
+  const r=installCourse(await earthCourse("norfolk"));
+  for(const dir of [-1,1])for(const node of r.exits[0].options){
+    const me={...spawn("imported",dir),speed:10,s:(node.s-2*dir+r.length)%r.length};
+    const turn={...me,pick:1-earthJunction(me).pick};
+    const lead=travel({...me},1.8);
+    const draft=(rider,elapsed)=>airflow(rider,at(rider),{},[lead],elapsed).draft;
+    assert.ok(draft(turn,0)>0);
+    assert.ok(draft(me,.04)>0);
+    assert.equal(draft(turn,.04),0);
+    travel(lead,.2);
+    assert.ok(draft(me,0)>0);
+    assert.equal(draft(turn,0),0);
   }
 });
 

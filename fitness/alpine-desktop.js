@@ -235,8 +235,14 @@ export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effor
   document.addEventListener("keydown",keys,{capture:true,signal});
   if(gamepad&&navigator.getGamepads){
     const poll=ridePad({steer,turn,shiftGear});
+    // Browsers can suspend polling for the entire time a window is away.
+    // Forget held inputs immediately, even if a new pad reuses the same slot.
+    const disarm=()=>poll(null);
+    window.addEventListener("blur",disarm,{signal});
+    document.addEventListener("visibilitychange",disarm,{signal});
+    window.addEventListener("gamepaddisconnected",disarm,{signal});
     const interval=setInterval(()=>{
-      if(document.hidden||!document.hasFocus()||!help.hidden||!panel.isConnected)return poll(null);
+      if(document.hidden||!document.hasFocus()||!help.hidden||!panel.isConnected)return disarm();
       let pad;
       try{pad=Array.from(navigator.getGamepads()).find(p=>p?.connected&&p.mapping==="standard");}
       catch{clearInterval(interval);notice("Gamepad unavailable. Use the ride controls.");return;}
