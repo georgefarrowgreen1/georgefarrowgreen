@@ -24,7 +24,7 @@ try{
     };
     Object.defineProperty(navigator,"bluetooth",{get(){throw Error("Mac requested browser Bluetooth");}});
     const shim={postMessage:async q=>{
-      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"11.5.0",nativeHome:true,fanBridge:true};}
+      if(q.action==="ready"){window.observed.ready=true;return {available:true,engine:"11.5.1",nativeHome:true,fanBridge:true};}
       if(q.action==="begin"){
         if(!window.astraID||q.owner!==window.astraID||q.entry!==window.oneUse)return false;
         window.oneUse=null;
@@ -104,6 +104,13 @@ try{
         if(q.path==="/api/fitness/astra"&&JSON.parse(q.body).op==="companion"){
           window.observed.companion=JSON.parse(q.body).action;
           return {status:200,body:JSON.stringify({id:"test-companion"})};
+        }
+        if(q.path==="/api/fitness/ride-world"){
+          const req=JSON.parse(q.body),now=Date.now();
+          const posts=window.observed.friendRequests??=[];
+          posts.push(req);
+          const group=[{id:"fixture-maya",name:"Maya Test",edge:4,s:740,dir:-1,pick:0,speed:9,lane:2.3,updated:now}];
+          return {status:200,body:JSON.stringify({now,session:"mock-friend-ride",riders:group})};
         }
         if(q.path==="/api/fitness/acts"&&q.method==="POST"){
           window.observed.upload=q.body;
@@ -478,6 +485,32 @@ try{
   assert.equal(meta.type,"fit");assert.equal(meta.indoor,true);
   assert.equal(meta.sum.astraMap,true);
   assert(meta.sum.route.length>=4&&meta.sum.route.length<=96);
+  assert.equal(meta.sum.astraRidden.v,1);
+  assert(meta.sum.astraRidden.native&&meta.sum.astraRidden.paths.length);
+  assert(await launch({}));
+  await p.getByRole("combobox",{name:"Ride with",exact:true}).selectOption("friends");
+  const maya=p.getByRole("button",{name:/^Maya Test/});
+  await maya.getByText(/Cycling now/).waitFor();
+  await maya.click();
+  await p.getByRole("checkbox",{name:"10-second roll-in assist"}).check();
+  await button("Start ride").click();
+  const countdown=p.getByRole("dialog",{name:"Join Maya Test"});
+  await countdown.waitFor();
+  await shot("live-friend-countdown");
+  await p.keyboard.press("Escape");
+  await countdown.waitFor({state:"detached"});
+  const requests=()=>p.evaluate(()=>window.observed.friendRequests);
+  assert(!(await requests()).some(r=>r.op==="join"),"Cancel must not publish a ride");
+  await button("Start ride").click();
+  await p.locator(".rr-body[data-phase=recording]").waitFor();
+  await p.waitForFunction(()=>window.observed.friendRequests.some(r=>r.op==="join"));
+  const joined=(await requests()).find(r=>r.op==="join");
+  assert.equal(joined.edge,4);
+  assert.equal(joined.dir,-1);
+  assert.equal(joined.speed,9);
+  assert(Math.abs(joined.s-740)<5);
+  await p.locator(".al-load").waitFor({state:"hidden"});
+  await shot("joined-friend");
   assert.equal(gunzipSync(Buffer.from(upload.file,"base64")).subarray(8,12).toString(),".FIT");
   assert.deepEqual(errors,[]);
   console.log("PASS bundled Astra, offline access, simulated BLE, race, recovery, highlights, saved FIT and mock online upload");
