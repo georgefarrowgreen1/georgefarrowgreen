@@ -86,8 +86,12 @@ else
   elif [[ "$requested" == "both" ]]; then
     lipo -create "$stage/arm64" "$stage/x86_64" -output "$contents/MacOS/Astra"
   else
-    cp "$stage/$requested" "$contents/MacOS/Astra"
+    cp -p "$stage/$requested" "$contents/MacOS/Astra"
   fi
+  # lipo writes a new file without the execute bit. The disk then launches
+  # with "Permission denied".
+  chmod 755 "$contents/MacOS/Astra"
+  ls -l "$contents/MacOS/Astra"
   rm -f "$stage/arm64" "$stage/x86_64"
 fi
 if [[ -n "${ASTRA_LIPO_WITH:-}" || "${ASTRA_ARCH:-both}" == "both" ]]; then
