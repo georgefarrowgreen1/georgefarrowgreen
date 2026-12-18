@@ -1,6 +1,6 @@
 {
-  "version": "12.0.0",
-  "build": "120000",
-  "beta": true,
+  "version": "12.0.1",
+  "build": "120100",
+  "beta": false,
   "minimumSystem": "14.0"
 }

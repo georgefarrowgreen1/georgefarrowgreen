@@ -39,14 +39,15 @@ test("no published installer is not reported as a download", () => {
   assert.equal(chooseMacDownload([{ tag_name: "notes", draft: false, assets: [] }], pinnedMacDownload()), null);
 });
 
-test("the Mac build is 12.0.0 and the public download stays on the published installer", () => {
+test("the Mac build is 12.0.1 and the public download stays on the published installer", () => {
   const release = JSON.parse(readFileSync(new URL("../../astra-mac/release.json", import.meta.url), "utf8"));
   const notes = readFileSync(new URL("../../astra-mac/CHANGELOG.md", import.meta.url), "utf8");
-  assert.equal(release.version, "12.0.0");
-  assert.equal(release.build, "120000");
-  assert.equal(release.beta, true);
-  assert.equal(macBeta, release.beta);
-  assert.equal(macVersion, "12.0.0", "the site names the published 12.0.0 installer");
-  assert.match(notes, /^## 12\.0\.0$/m);
+  assert.equal(release.version, "12.0.1");
+  assert.equal(release.build, "120100");
+  assert.equal(release.beta, false);
+  // The site moves to this asset once the universal disk is published.
+  assert.equal(macBeta, true);
+  assert.equal(macVersion, "12.0.0", "the site still names the published 12.0.0 installer");
+  assert.match(notes, /^## 12\.0\.1$/m);
   assert.match(notes, /geo@inflite\.ai|georgefarrowgreen\.com\/contact/);
 });

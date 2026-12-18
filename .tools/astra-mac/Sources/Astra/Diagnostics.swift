@@ -25,7 +25,7 @@ final class AstraDiagnostics: NSObject, MXMetricManagerSubscriber {
   }
 
   func releaseTitle(_ version: String) -> String {
-    let beta = Bundle.main.object(forInfoDictionaryKey: "AstraBeta") as? Bool ?? true
+    let beta = Bundle.main.object(forInfoDictionaryKey: "AstraBeta") as? Bool ?? false
     return beta ? "Astra " + version + " · Unsigned beta" : "Astra " + version
   }
 

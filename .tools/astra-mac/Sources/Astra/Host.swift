@@ -39,6 +39,25 @@ private enum Offline {
   }
 }
 
+// Swift 6.3.3's optimiser exits with no diagnostic on `Result.get()` and on
+// `case .success` when the failure is `any Error`. That is the WebKit
+// completion used to hand a ride packet to the page. Mirror reads the payload
+// through the standard library, so this file never switches on that Result.
+private enum RelayHandoff {
+  static func packet(_ event: [String: String]) -> [String: Any] {
+    var copy: [String: Any] = [:]
+    copy.reserveCapacity(event.count)
+    for (key, value) in event { copy[String(key)] = String(value) }
+    return copy
+  }
+  static func accepted(_ result: Result<Any, any Error>) -> Bool {
+    let reflected = Mirror(reflecting: result)
+    guard reflected.children.first?.label == "success" else { return false }
+    let value = reflected.children.first?.value
+    return (value as? Bool) == true
+  }
+}
+
 // A positive check authorises a single WebKit entry for the current rider.
 // This exists only in memory until the native launch callback completes.
 struct AstraEntry {
@@ -393,7 +412,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
         self.busy = false
         defer { self.entry = nil }
         guard (!self.astraAccount || self.entry?.consumed == true),
-          case .success(let active) = result, active as? Bool == true else {
+          RelayHandoff.accepted(result) else {
           self.resetRide()
           if self.status.isEmpty { self.status = "Couldn’t open the ride. Please try again." }
           return
@@ -706,7 +725,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       arguments: ["account":account], in: nil, in: .page) { [weak self] result in
         guard let self, self.attempt == ticket, self.owner == id else { return }
         self.busy = false
-        guard case .success = result else {
+        guard RelayHandoff.accepted(result) else {
           if let session = self.standalone, AstraDeparture.rendererFailure.revokesSession(remembered:self.remembered) {
             Task { await session.logout() }
           }
@@ -940,13 +959,14 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       return reply(true, nil)
     case "surface":
       DispatchQueue.global(qos: .userInitiated).async {
-        let result = Result { try Surface.make().base64EncodedString() }
-        DispatchQueue.main.async {
-          switch result {
-          case .success(let value): reply(value, nil)
-          case .failure(let error): reply(nil, error.localizedDescription)
-          }
+        let encoded: String
+        do { encoded = try Surface.make().base64EncodedString() }
+        catch {
+          let message = error.localizedDescription
+          DispatchQueue.main.async { reply(nil, message) }
+          return
         }
+        DispatchQueue.main.async { reply(encoded, nil) }
       }
     case "api": request(q, reply)
     case "relay":
@@ -962,17 +982,18 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
             self.game.url?.standardizedFileURL == self.index.standardizedFileURL else { return false }
           // The completion-handler overload defaults its handler to nil and returns Void.
           // `try? await` binds that overload, so the result is always () and a Bool cast
-          // never succeeds. Ask for the script result explicitly.
+          // never succeeds. Ask for the script result explicitly, and copy the packet
+          // before it crosses into WebKit.
           let game = self.game
+          let packet = RelayHandoff.packet(event)
           return await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
             game.callAsyncJavaScript(
               "return window.astraRelayEvent?.(packet)",
-              arguments: ["packet": event],
+              arguments: ["packet": packet],
               in: nil,
               in: .page
             ) { result in
-              let value = try? result.get()
-              done.resume(returning: (value as? Bool) == true)
+              done.resume(returning: RelayHandoff.accepted(result))
             }
           }
         }

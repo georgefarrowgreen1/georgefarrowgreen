@@ -1,8 +1,8 @@
-name: Astra Mac beta
+name: Astra Mac
 on:
   workflow_dispatch:
   push:
-    branches: [fix/astra-612, release/astra-mac-12.0.0]
+    branches: [release/astra-mac-12.0.1]
     paths:
       - .github/workflows/astra-mac.yml
       - .tools/astra-mac/**
@@ -137,10 +137,10 @@ jobs:
     timeout-minutes: 45
     steps: *intel
 
-  publish-beta:
+  publish:
     needs: [silicon-primary, silicon-fallback, intel, intel-retry]
     if: >-
-      ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-12.0.0' &&
+      ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-12.0.1' &&
           (needs.intel.result == 'success' || needs.intel-retry.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -219,5 +219,6 @@ jobs:
           cd "$folder/verified"
           sha256sum --check --strict SHA256SUMS
           cmp "$disk" "../$disk"
-          gh release edit "$tag" --draft=false "${channel[@]}" --latest=false
+          if [[ "$beta" == 1 ]]; then latest=(--latest=false); else latest=(--latest=true); fi
+          gh release edit "$tag" --draft=false "${channel[@]}" "${latest[@]}"
           gh release view "$tag" --json isDraft,isPrerelease,url,assets

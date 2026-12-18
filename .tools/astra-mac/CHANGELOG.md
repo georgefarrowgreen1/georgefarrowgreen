@@ -4,6 +4,11 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.0.1
+
+- Astra for Mac is now version 12.0.1. This is the first release that is not a beta.
+- Intel and Apple silicon are both compiled with optimisation. The disk is still the universal one, and it is still ad hoc signed, so macOS can say Apple has not verified it.
+
 ## 12.0.0
 
 - Astra for Mac is now version 12.0.0. The ride is the 11.5.1 one: friends, the Monte Fiamma circuit, and pinch zoom on a phone.
