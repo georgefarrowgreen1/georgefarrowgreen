@@ -299,7 +299,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       Task { await session.logout() }
     }
     if !astraAccount { api.reset() }
-    AstraDiagnostics.shared.record("ride-view", "The ride view closed unexpectedly. The ride was not resumed.")
+    AstraDiagnostics.shared.report("ride-view", "The ride view closed unexpectedly. The ride was not resumed.", place: "WKWebView")
     if !engineReady && world.canRestore { world.fallback() }
     // Start again at the account selector. Never silently resume a trainer
     // target or transfer the interrupted ride to another account.

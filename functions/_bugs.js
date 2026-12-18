@@ -18,7 +18,7 @@ import { tickAuthOk } from "./_notify.js";
 import { diagnosticsOrigin } from "./_diagnostics-origin.js";
 
 // (each app's letter; S, the site's own servers)
-export const APP_LETTER = { chat: "C", chats: "C", weather: "W", fitness: "F", markets: "M", finance: "M", account: "A", auth: "A", today: "T", mail: "E", email: "E", home: "H", fitting: "P", server: "S" };
+export const APP_LETTER = { chat: "C", chats: "C", weather: "W", fitness: "F", markets: "M", finance: "M", account: "A", auth: "A", today: "T", mail: "E", email: "E", home: "H", fitting: "P", astra: "R", server: "S" };
 const ALPHA = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";   // (Crockford's: no I, L, O or U to misread)
 // (what went wrong, without what differs from one time to the next: addresses, numbers, ids, quoted words)
 export const sameness = (s) => String(s || "").toLowerCase()

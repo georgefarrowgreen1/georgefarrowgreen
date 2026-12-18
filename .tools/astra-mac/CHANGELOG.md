@@ -4,6 +4,11 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.0.0
+
+- Astra for Mac is now version 12.0.0. The ride is the 11.5.1 one: friends, the Monte Fiamma circuit, and pinch zoom on a phone.
+- A crash is filed with InFlite and can be looked up on the status page. The report is a short line only: no ride, account or location.
+
 ## 11.5.1
 
 - Ride with friends: see who is out, join a rolling start, take the optional ten-second roll-in, and regroup when you want to.

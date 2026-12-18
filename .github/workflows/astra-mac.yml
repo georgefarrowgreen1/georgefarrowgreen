@@ -2,7 +2,7 @@ name: Astra Mac beta
 on:
   workflow_dispatch:
   push:
-    branches: [fix/astra-612, release/astra-mac-11.5.1-beta]
+    branches: [fix/astra-612, release/astra-mac-12.0.0]
     paths:
       - .github/workflows/astra-mac.yml
       - .tools/astra-mac/**
@@ -132,7 +132,7 @@ jobs:
   publish-beta:
     needs: [silicon-primary, silicon-fallback, intel, intel-retry]
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-11.5.1-beta' &&
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-12.0.0' &&
           (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') &&
           (needs.intel.result == 'success' || needs.intel-retry.result == 'success' ||
            (needs.intel.result == 'cancelled' && needs.intel-retry.result == 'cancelled')) }}

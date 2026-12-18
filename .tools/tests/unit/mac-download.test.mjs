@@ -39,11 +39,14 @@ test("no published installer is not reported as a download", () => {
   assert.equal(chooseMacDownload([{ tag_name: "notes", draft: false, assets: [] }], pinnedMacDownload()), null);
 });
 
-test("the site, the changelog and the Mac release flag describe the same version", () => {
+test("the Mac build is 12.0.0 and the public download stays on the published installer", () => {
   const release = JSON.parse(readFileSync(new URL("../../astra-mac/release.json", import.meta.url), "utf8"));
   const notes = readFileSync(new URL("../../astra-mac/CHANGELOG.md", import.meta.url), "utf8");
-  assert.equal(macVersion, release.version);
+  assert.equal(release.version, "12.0.0");
+  assert.equal(release.build, "120000");
+  assert.equal(release.beta, true);
   assert.equal(macBeta, release.beta);
-  assert.match(notes, new RegExp("^## " + release.version + "$", "m"));
+  assert.equal(macVersion, "11.5.1", "the site still names the installer that is actually published");
+  assert.match(notes, /^## 12\.0\.0$/m);
   assert.match(notes, /geo@inflite\.ai|georgefarrowgreen\.com\/contact/);
 });

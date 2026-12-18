@@ -363,7 +363,7 @@ const forget = async (env) => {
 // once. Reports from the window could be anyone's, sent over and over: only from three places or more (each report's
 // reporter, its network's key; the site counts as one), and then held, the owner's alone, off the page and its
 // banners, no one else told, until they post an update on it (noteIncident)
-const BUG_SVC = { chat: "chat", chats: "chat", weather: "weather", fitness: "fitness", markets: "markets", finance: "markets", mail: "mail", email: "mail", account: "account", auth: "auth", today: "today", hub: "today", home: "home" };
+const BUG_SVC = { chat: "chat", chats: "chat", weather: "weather", fitness: "fitness", astra: "fitness", markets: "markets", finance: "markets", mail: "mail", email: "mail", account: "account", auth: "auth", today: "today", hub: "today", home: "home" };
 export async function burstCheck(env, code, app, t = Date.now()) {
   if (!/^IF-[A-Z]-[0-9A-Z]{4,6}$/.test(String(code || ""))) return null;
   const D = await table(env);

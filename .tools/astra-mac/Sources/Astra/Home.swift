@@ -955,7 +955,7 @@ struct AstraWindow: View {
         Divider()
       }
       Text(AstraDiagnostics.shared.releaseTitle(host.version)).font(.headline)
-      Text("Diagnostics stay on this Mac. They are sent only if you attach them to a support email.")
+      Text("A crash is sent to InFlite’s status page. The fuller log stays on this Mac until you attach it to a support email.")
         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
       HStack {
         Button("Contact support") { AstraDiagnostics.shared.contact() }
