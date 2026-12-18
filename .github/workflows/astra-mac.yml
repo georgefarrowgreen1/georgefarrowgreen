@@ -7,6 +7,7 @@ on:
       - .github/workflows/astra-mac.yml
       - .tools/astra-mac/**
       - fitness/**
+# A push publishes only when it changes one of the paths above. beta stays on in release.json.
 permissions:
   contents: read
 # GitHub cancels a hosted macOS job that is still waiting for a runner after
