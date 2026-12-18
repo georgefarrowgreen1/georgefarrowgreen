@@ -51,7 +51,10 @@ else
   rm "$stage/arm64" "$stage/x86_64"
 fi
 lipo "$contents/MacOS/Astra" -verify_arch arm64 x86_64
-plutil -replace CFBundleVersion -string "${ASTRA_BUILD:-115101}" "$contents/Info.plist"
+read -r version build beta < <(node -e 'const r=require("./release.json"); if(!/^\d+\.\d+\.\d+$/.test(r.version)||!/^\d+$/.test(String(r.build))) process.exit(1); process.stdout.write([r.version,r.build,r.beta===false?"0":"1"].join(" "))')
+plutil -replace CFBundleShortVersionString -string "${ASTRA_VERSION:-$version}" "$contents/Info.plist"
+plutil -replace CFBundleVersion -string "${ASTRA_BUILD:-$build}" "$contents/Info.plist"
+plutil -replace AstraBeta -bool "$([[ ${ASTRA_BETA:-$beta} == 1 ]] && echo true || echo false)" "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
 sign=(codesign --force --sign "$identity")
 if [[ "$identity" != "-" ]]; then sign+=(--timestamp --options runtime); fi
@@ -66,7 +69,7 @@ fi
 "${sign[@]}" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 ln -s /Applications "$stage/Applications"
-disk="$PWD/dist/Astra-11.5.1-universal.dmg"
+disk="$PWD/dist/Astra-${ASTRA_VERSION:-$version}-universal.dmg"
 hdiutil create -ov -volname Astra -srcfolder "$stage" -format UDZO "$disk"
 if [[ "$identity" != "-" ]]; then "${sign[@]}" "$disk"; fi
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then

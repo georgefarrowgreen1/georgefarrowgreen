@@ -192,6 +192,9 @@ jobs:
       - name: Unit tests
         working-directory: georgefarrowgreen
         run: node --test .tools/tests/unit/*.test.mjs
+      - name: The Fitness Mac download names a published release asset
+        working-directory: georgefarrowgreen
+        run: node .tools/tests/mac-download.mjs
 
   iphone:
     # The locked Playwright browser build supports Ubuntu 24.04, not 26.04.

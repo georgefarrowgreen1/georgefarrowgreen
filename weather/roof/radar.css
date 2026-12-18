@@ -67,7 +67,9 @@
 .m-weather .wx-radar .rl-switch { flex: none; display: inline-flex; margin-top: -4px; padding: 2px; border-radius: 999px; background-color: var(--rd-sel); box-shadow: inset 0 0 0 0.5px var(--rd-line); }
 .m-weather .wx-radar .rl-switch button { position: relative; font: inherit; font-weight: 600; color: inherit; min-height: 28px; padding: 0 11px; border: 0; border-radius: 999px; background: none; cursor: pointer;
   transition: background-color var(--ifl-motion-fast, .16s), color var(--ifl-motion-fast, .16s), transform var(--ifl-motion-release, .42s) var(--ifl-motion-spring, ease); }
-.m-weather .wx-radar .rl-switch button:active { transform: scale(var(--ifl-press-scale, .97)); transition-duration: var(--ifl-motion-press, .09s); }
+/* Press is immediate. Overriding only the duration leaves the long release spring in
+   force, and a sample during that spring can still read as scale 1. */
+.m-weather .wx-radar .rl-switch button:active { transform: scale(var(--ifl-press-scale, .97)); transition: none; }
 .m-weather .wx-radar .rl-switch button::after { content: ""; position: absolute; inset: -8px 0; }
 .m-weather .wx-radar .rl-switch button[aria-pressed="true"] { background-color: var(--rd-press); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18); }
 .m-weather .wx-radar .rl-switch button:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
@@ -138,7 +140,7 @@
   transition: background-color var(--ifl-motion-fast, .16s), transform var(--ifl-motion-release, .42s) var(--ifl-motion-spring, ease), color var(--ifl-motion-fast, .16s); }
 .m-weather .wx-radar .map-zoom button + button { box-shadow: inset 0 1px 0 var(--rd-line); }
 .m-weather .wx-radar .map-zoom button:disabled { color: var(--rd-ink-off); cursor: default; }
-.m-weather .wx-radar .map-zoom button:not(:disabled):active { background: var(--rd-press); transform: scale(var(--ifl-press-icon, .94)); transition-duration: var(--ifl-motion-press, .09s); }
+.m-weather .wx-radar .map-zoom button:not(:disabled):active { background: var(--rd-press); transform: scale(var(--ifl-press-icon, .94)); transition: none; }
 @media (hover: hover) { .m-weather .wx-radar .map-zoom button:not(:disabled):hover { background: var(--rd-hover); } }
 .m-weather .wx-radar :is(.radar-centre, .map-layers) { position: relative; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; color: var(--rd-ink); background-color: var(--rd-glass-2); cursor: pointer; }
 .m-weather .wx-radar :is(.radar-centre, .map-layers) svg { position: relative; z-index: 3; }

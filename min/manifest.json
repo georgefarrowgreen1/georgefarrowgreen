@@ -255,7 +255,7 @@
  "weather/roof/forecast-detail.css": "80cc80dd64ab0f07a0d7df2f55e80493747bfd184e200873ea6c8ab4c79cae34",
  "weather/roof/now.js": "76de0e83421ba6dec3979234291512f6da8a87c055807da248105672b27007c4",
  "weather/roof/places.js": "9f87764816535c590b2aa0401f8033768cf42c83342ae237e96d8c8cf166daae",
- "weather/roof/radar.css": "9dfa3211e676b9c401d1c2296e6a6cb061d6c35e537cec180c2e93a54dcc9417",
+ "weather/roof/radar.css": "5fe2ed24522ba46c44805e5d6c101a7f82485310656b96f336d080d43638dd5c",
  "weather/roof/radarview.js": "b453ad5a4f7cea4e5cbaf0f529a93f114a7577b2f2e44d152ae13f28b4c6e5c6",
  "weather/roof/sync.js": "e16cfc3ee14a63772961c9f9e20b463cf28986db0a9fc408552338f4b903d627",
  "weather/roof/warnings.js": "a202278a4cf3e9ef905282bc0ad10270b37fb6afd2d0d40ffdb6b1af879c2905",
@@ -274,6 +274,6 @@
  "weather/skill.js": "54b19ce34d579cf3596f96a990dfd0f8441760e71b8c31fd8a0aa0661fa1d354",
  "weather/sky.js": "128215c544ac0acf2f86120988c8b2317b006430747d7f43baea5711735bd44e",
  "weather/solar.js": "ae7af6fecaf6f75dda1e05efce5c07c71571f4f48a7fdac889840cf46e860cfb",
- "weather/styles.css": "b141fb8eb89e637340c96912b697f1a4094f5012730271649e13530443dbe767",
+ "weather/styles.css": "95949a3efa23d1aa6803d1387380791d32d46106e7dc8bf57905f1aa583598ae",
  "account/signin.js": "49a3c283d39ddb98d5fa58ec26d34aad9de2ca347624011e2cde0681cf68ca2c"
 }

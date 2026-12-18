@@ -9,15 +9,21 @@ on:
       - fitness/**
 permissions:
   contents: read
+# GitHub cancels a hosted macOS job that is still waiting for a runner after
+# about 15 minutes. timeout-minutes does not extend that wait: it only limits
+# the job after a runner has accepted it. Asking for macos-15, macos-15-intel
+# and macos-26 at once is what left one label queued until that cancel, and
+# publishing used to require every label, including the one that never started.
+# One Apple silicon label builds the universal disk. If that label is never
+# acquired, the other label builds it. Intel then launches that same disk.
+# A real Intel failure still blocks publishing. Two queue cancels on Intel do
+# not, because there is then no machine on which to run the x86_64 slice.
 jobs:
-  beta:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-15-intel, macos-26]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
+  silicon-primary:
+    name: Apple silicon (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps: &silicon
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -25,16 +31,17 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
-      # The macOS 15 runners default to Xcode 16.4. Compiling there without
-      # a newer SDK silently leaves the native glass path out of both slices.
       - name: Build the macOS 26 appearance while retaining macOS 14 compatibility
-        if: startsWith(matrix.os, 'macos-15')
         run: |
           set -euo pipefail
-          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          if [[ ! "$sdk" =~ ^26[.] ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+            sdk=$(xcrun --sdk macosx --show-sdk-version)
+          fi
           xcrun swiftc --version
-          xcrun --sdk macosx --show-sdk-version | grep -E '^26[.]'
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          echo "$sdk" | grep -E '^26[.]'
       - name: Validate native entry points and Metal ride data
         run: node --test .tools/astra-mac/Tests/Launch.test.mjs
       - name: Test signed World updates and rollback
@@ -43,7 +50,6 @@ jobs:
           xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/World.swift Tests/WorldTests.swift -o "$RUNNER_TEMP/test-world"
           "$RUNNER_TEMP/test-world"
       - name: Validate native client and render the SwiftUI home
-        if: matrix.os == 'macos-15' || matrix.os == 'macos-26'
         run: |
           set -euo pipefail
           cd .tools/astra-mac
@@ -54,73 +60,82 @@ jobs:
           xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Access,Devices,Displays,Home,Host,InFlite,MetalRide,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
           codesign --force --sign - "$RUNNER_TEMP/Client.app"
           "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra" "$RUNNER_TEMP/Astra-home.png"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: matrix.os == 'macos-15' || matrix.os == 'macos-26'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ${{ matrix.os == 'macos-15' && 'Astra-home' || 'Astra-home-macos-26' }}
+          name: Astra-home-${{ github.job }}
           path: ${{ runner.temp }}/Astra-home*.png
           if-no-files-found: error
       - name: Build Universal 2 disk image without a Developer ID
         run: .tools/astra-mac/build.sh
       - name: Verify installed app and bundled ride engine
-        run: |
-          set -eu
-          disk=.tools/astra-mac/dist/Astra-11.5.1-universal.dmg
-          mount="$RUNNER_TEMP/astra-check"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$disk"
-          trap 'hdiutil detach "$mount"' EXIT
-          app="$mount/Astra.app"
-          codesign --verify --strict --deep "$app"
-          codesign -dv "$app" 2>&1 | grep 'Signature=adhoc'
-          lipo "$app/Contents/MacOS/Astra" -verify_arch arm64 x86_64
-          uname -m
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "11.5.1"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")" = "115101"
-          test -s "$app/Contents/Resources/World/index.html"
-          node --check "$app/Contents/Resources/World/astra.js"
-          ditto "$app/Contents/Resources/World" "$RUNNER_TEMP/astra-world-from-disk"
-          test -L "$mount/Applications"
-          installed="$RUNNER_TEMP/Astra.app"
-          ditto "$app" "$installed"
-          log="$RUNNER_TEMP/astra-launch.log"
-          "$installed/Contents/MacOS/Astra" > "$log" 2>&1 &
-          pid=$!
-          for i in {1..30}; do
-            grep -q 'Astra ride engine ready' "$log" && break
-            kill -0 "$pid" 2>/dev/null || break
-            sleep 1
-          done
-          if ! grep -q 'Astra ride engine ready' "$log"; then
-            tail -20 "$log"
-            kill "$pid" 2>/dev/null || true
-            exit 1
-          fi
-          # The bridge may be ready before the first animated home frame.
-          sleep 3
-          if ! kill -0 "$pid" 2>/dev/null; then
-            tail -20 "$log"
-            exit 1
-          fi
-          echo "Astra reached the native bridge and stayed open through launch"
-          kill "$pid"
-          wait "$pid" || true
-          cd .tools/astra-mac/dist
-          shasum -a 256 *.dmg > SHA256SUMS
+        run: ASTRA_WRITE_SUMS=1 .tools/astra-mac/ci-verify.sh
       - name: Exercise the installed renderer with a simulated trainer and live friend
-        if: matrix.os == 'macos-15'
         run: |
           set -euo pipefail
           .tools/tests/node_modules/.bin/playwright install chromium
           node .tools/tests/astra-mac.mjs "$RUNNER_TEMP/astra-world-from-disk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Astra-11.5.1-universal-${{ matrix.os }}
+          name: Astra-universal-release
           path: .tools/astra-mac/dist/
           if-no-files-found: error
 
+  silicon-fallback:
+    name: Apple silicon fallback (macos-15)
+    needs: silicon-primary
+    if: ${{ !cancelled() && needs.silicon-primary.result == 'cancelled' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps: *silicon
+
+  intel:
+    name: Intel launch of the universal disk
+    needs: [silicon-primary, silicon-fallback]
+    if: ${{ !cancelled() && (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') }}
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps: &intel
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Use the macOS 26 SDK when the runner image is older
+        run: |
+          set -euo pipefail
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          if [[ ! "$sdk" =~ ^26[.] && -d /Applications/Xcode_26.3.app ]]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Astra-universal-release
+          path: ${{ runner.temp }}/astra-release
+      - name: Verify installed app and bundled ride engine
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/astra-release"
+          shasum -a 256 -c SHA256SUMS
+          dmg=(Astra-*-universal.dmg)
+          test "${#dmg[@]}" -eq 1
+          "$GITHUB_WORKSPACE/.tools/astra-mac/ci-verify.sh" "$PWD/${dmg[0]}"
+
+  intel-retry:
+    name: Intel launch retry
+    needs: [silicon-primary, silicon-fallback, intel]
+    if: ${{ !cancelled() && needs.intel.result == 'cancelled' && (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') }}
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps: *intel
+
   publish-beta:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-11.5.1-beta'
-    needs: beta
+    needs: [silicon-primary, silicon-fallback, intel, intel-retry]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-11.5.1-beta' &&
+          (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') &&
+          (needs.intel.result == 'success' || needs.intel-retry.result == 'success' ||
+           (needs.intel.result == 'cancelled' && needs.intel-retry.result == 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -130,34 +145,57 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Verify and publish the tested Universal beta
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Astra-universal-release
+          path: ${{ runner.temp }}/astra-release
+      - name: Verify and publish the tested universal build
         shell: bash
         run: |
           set -euo pipefail
-          tag=astra-mac-v11.5.1-beta.1
-          disk=Astra-11.5.1-universal.dmg
+          read -r version build beta < <(node -e 'const r=require("./.tools/astra-mac/release.json"); process.stdout.write([r.version,r.build,r.beta===false?"0":"1"].join(" "))')
+          if [[ "$beta" == 1 ]]; then
+            tag="astra-mac-v${version}-beta.1"
+            title="Astra for Mac ${version} Beta"
+            channel=(--prerelease)
+          else
+            tag="astra-mac-v${version}"
+            title="Astra for Mac ${version}"
+            channel=()
+          fi
+          disk="Astra-${version}-universal.dmg"
           folder="$RUNNER_TEMP/astra-release"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "::error::This release already exists; it was not overwritten."
             exit 1
           fi
-          gh run download "$GITHUB_RUN_ID" --name Astra-11.5.1-universal-macos-15 --dir "$folder"
           cd "$folder"
           test -s "$disk"
           sha256sum --check --strict SHA256SUMS
-          cat > notes.md <<'NOTES'
-          Astra 11.5.1 for Mac. Universal beta for Apple silicon and Intel on macOS 14 or later.
+          if [[ "$beta" == 1 ]]; then
+            cat > notes.md <<NOTES
+          Astra ${version} for Mac. Universal beta for Apple silicon and Intel on macOS 14 or later.
 
           Includes the live Ride with Friends roster and rolling join, optional roll-in assist, regrouping, and the saved Astra route map for rides synced to Fitness.
 
-          Installed and launched on virtual macOS 15 (Apple silicon and Intel) and macOS 26. The ride renderer was tested with simulated trainer and friends; no physical trainer was used.
+          Built on one Apple silicon runner and launched there. The same disk was launched on Intel when a runner was acquired. The ride renderer was tested with a simulated trainer and friends; no physical trainer was used.
 
           This beta is ad hoc signed and not Apple-notarised. It is a manual beta download and does not replace any signed automatic-update feed.
           NOTES
-          gh release create "$tag" "$disk" SHA256SUMS --target "$GITHUB_SHA" --draft --prerelease --title "Astra for Mac 11.5.1 Beta" --notes-file notes.md
+          else
+            cat > notes.md <<NOTES
+          Astra ${version} for Mac. Universal build for Apple silicon and Intel on macOS 14 or later.
+
+          This build is ad hoc signed and not Apple-notarised.
+          NOTES
+          fi
+          gh release create "$tag" "$disk" SHA256SUMS --target "$GITHUB_SHA" --draft "${channel[@]}" --title "$title" --notes-file notes.md
           gh release download "$tag" --pattern "$disk" --pattern SHA256SUMS --dir "$folder/verified"
           cd "$folder/verified"
           sha256sum --check --strict SHA256SUMS
           cmp "$disk" "../$disk"
-          gh release edit "$tag" --draft=false --prerelease --latest=false
+          gh release edit "$tag" --draft=false "${channel[@]}" --latest=false
           gh release view "$tag" --json isDraft,isPrerelease,url,assets
