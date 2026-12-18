@@ -1,6 +1,6 @@
 # Astra for Mac · 11.5.1 beta
 
-This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
+This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. `"beta": true` in `release.json` keeps the unsigned-beta wording and the prerelease flag. Set it to false for a stable label. That does not sign or notarise the app. Support is [geo@inflite.ai](mailto:geo@inflite.ai). The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
 ## Build
 

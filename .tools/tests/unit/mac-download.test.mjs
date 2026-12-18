@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { chooseMacDownload, macAssetUrl, pinnedMacDownload } from "../mac-download.mjs";
+import { macBeta, macVersion } from "../../../fitness/ui.js";
 
 const asset = (name) => ({ name, browser_download_url: `https://example.test/${name}` });
 const release = (tag, names, extra = {}) => ({ tag_name: tag, draft: false, prerelease: true, assets: names.map(asset), ...extra });
@@ -35,4 +37,13 @@ test("an unpublished preferred release falls back to the newest published instal
 
 test("no published installer is not reported as a download", () => {
   assert.equal(chooseMacDownload([{ tag_name: "notes", draft: false, assets: [] }], pinnedMacDownload()), null);
+});
+
+test("the site, the changelog and the Mac release flag describe the same version", () => {
+  const release = JSON.parse(readFileSync(new URL("../../astra-mac/release.json", import.meta.url), "utf8"));
+  const notes = readFileSync(new URL("../../astra-mac/CHANGELOG.md", import.meta.url), "utf8");
+  assert.equal(macVersion, release.version);
+  assert.equal(macBeta, release.beta);
+  assert.match(notes, new RegExp("^## " + release.version + "$", "m"));
+  assert.match(notes, /geo@inflite\.ai|georgefarrowgreen\.com\/contact/);
 });

@@ -13,7 +13,8 @@
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-  <key>NSBluetoothAlwaysUsageDescription</key><string>Pair cycling sensors and control your smart trainer during a ride.</string>
-  <key>NSMicrophoneUsageDescription</key><string>Talk to nearby mutual friends when you turn on ride voice chat.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Astra uses Bluetooth to find your trainer, power meter, cadence sensor and heart-rate monitor, and to set the trainer's resistance during a ride. Bluetooth is only used while you are pairing or riding.</string>
+  <key>NSBluetoothPeripheralUsageDescription</key><string>Astra uses Bluetooth to find your trainer, power meter, cadence sensor and heart-rate monitor, and to set the trainer's resistance during a ride. Bluetooth is only used while you are pairing or riding.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Astra uses the microphone only while voice chat with people you are riding with is switched on. You can turn voice chat off at any time.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>

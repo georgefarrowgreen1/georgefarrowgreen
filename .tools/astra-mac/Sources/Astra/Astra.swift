@@ -8,6 +8,7 @@ import SwiftUI
   #if canImport(Sparkle)
   var updater: SPUStandardUpdaterController?
   func applicationDidFinishLaunching(_ notification: Notification) {
+    AstraDiagnostics.shared.start()
     if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil {
       updater = SPUStandardUpdaterController(
         startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
@@ -42,6 +43,10 @@ import SwiftUI
           .disabled(Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") == nil)
       }
       #endif
+      CommandGroup(after: .help) {
+        Button("Contact support…") { AstraDiagnostics.shared.contact() }
+        Button("Save diagnostics…") { AstraDiagnostics.shared.export() }
+      }
       CommandMenu("Ride") {
         Button("Pause and release trainer") { app.host.sleep() }.keyboardShortcut(
           ".", modifiers: .command)

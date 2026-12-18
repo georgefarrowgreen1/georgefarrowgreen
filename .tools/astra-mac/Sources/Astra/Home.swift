@@ -954,7 +954,13 @@ struct AstraWindow: View {
         info("icloud","Bike and kit","Open Cloud setup in Garage, then choose Save to Astra or Load from Astra.")
         Divider()
       }
-      Text("Astra " + host.version + " Beta").font(.headline)
+      Text(AstraDiagnostics.shared.releaseTitle(host.version)).font(.headline)
+      Text("Diagnostics stay on this Mac. They are sent only if you attach them to a support email.")
+        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+      HStack {
+        Button("Contact support") { AstraDiagnostics.shared.contact() }
+        Button("Save diagnostics") { AstraDiagnostics.shared.export() }
+      }
       Toggle("Download world updates in background",isOn:$host.automaticWorld)
         .toggleStyle(.switch).tint(.mint)
       Button(host.updateLabel) { showUpdates=false; host.updates() }

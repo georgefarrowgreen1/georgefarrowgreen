@@ -184,7 +184,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       if radio.state == .unknown {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: remembered == nil ? 20 : 2, repeats: false) { [weak self] _ in
-          self?.finish(nil, "Bluetooth is not ready. Check Bluetooth access in System Settings and try again.")
+          self?.finish(nil, "Bluetooth is not ready yet. Allow Astra in System Settings, under Privacy & Security, then Bluetooth, and try again.")
         }
       } else { centralManagerDidUpdateState(radio) }
       return
@@ -283,9 +283,9 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       for link in Array(selected.values) { disconnected(link.peripheral) }
       if request != nil {
         switch central.state {
-        case .unauthorized: finish(nil, "Allow Astra in System Settings → Privacy & Security → Bluetooth.")
-        case .unsupported: finish(nil, "Bluetooth Low Energy is unavailable on this Mac.")
-        case .poweredOff: finish(nil, "Turn on Bluetooth in System Settings, then pair again.")
+        case .unauthorized: finish(nil, "Allow Astra in System Settings, under Privacy & Security, then Bluetooth.")
+        case .unsupported: finish(nil, "This Mac does not offer Bluetooth Low Energy, so sensors cannot be paired.")
+        case .poweredOff: finish(nil, "Turn Bluetooth on in System Settings, then pair again.")
         default: finish(nil, "Bluetooth is restarting. Try again in a moment.")
         }
       }
@@ -374,6 +374,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     request = nil
     offered.removeAll()
     guard let p = p else {
+      if let error { AstraDiagnostics.shared.record("bluetooth", error) }
       cb?(nil, error)
       return
     }

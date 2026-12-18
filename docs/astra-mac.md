@@ -38,3 +38,7 @@ A downloadable cycling app for people with an InFlite account. Install Astra on 
 3. **Public download** after the feature matrix matches Astra in Fitness, the signed installer opens on a clean Mac and upgrade and rollback pass. Publish tested device, operating system and display limits alongside the download.
 
 The source beta and a manual macOS build workflow are now available. Distribution still requires a native build, testing on physical devices, signing and notarisation.
+
+## Support
+
+Write to [geo@inflite.ai](mailto:geo@inflite.ai) or use the [contact form](https://georgefarrowgreen.com/contact/). In the Mac app, choose Astra → Contact support, or Settings → Contact support. Save diagnostics first if you want to attach the local log. Astra keeps crash and error notes on the Mac and does not send them anywhere until you do. Set `"beta": false` in `.tools/astra-mac/release.json`, and the matching `macBeta` flag in `fitness/ui.js`, when a build should drop the unsigned-beta wording. The default remains a beta. Signing and notarisation are still separate: this flag does not sign the app.
