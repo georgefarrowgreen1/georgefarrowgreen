@@ -103,7 +103,11 @@ async function openFitness(t, standalone, admin = true, fixture = false) {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
+  page.on('pageerror', error => {
+    // WebKit reports this benign loop as a page error. It is not an app failure.
+    if (/ResizeObserver loop/i.test(error.message)) return;
+    errors.push(error.message);
+  });
   if (standalone) {
     await page.route(KIT + '/fitness/', route => route.fulfill({
       contentType: 'text/html', body: readFileSync(resolve(root, 'fitness/index.html')),
