@@ -442,7 +442,7 @@ try{
   await p.evaluate(()=>window.trainerPower=2000);
   await p.waitForFunction(()=>window.observed.mirror.Power==="2000 W");
   await p.waitForFunction(()=>window.observed.fan===100);
-  assert.equal(await p.locator(".al-power b").innerText(),"2000");
+  assert.equal(await p.locator(".al-power > b").innerText(),"2000");
   assert(await p.locator(".al-sensors").evaluate(el=>el.children[2].offsetTop===el.children[3].offsetTop),"Keep cadence and heart rate on one row");
   await p.evaluate(()=>window.trainerPower=215);
   await p.waitForFunction(()=>window.observed.mirror.Power==="215 W");

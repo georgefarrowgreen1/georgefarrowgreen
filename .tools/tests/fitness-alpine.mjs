@@ -372,7 +372,7 @@ async function desktopRide({p,dialog,shot,click}){
   await level.press("ArrowRight");
   assert.equal(await level.inputValue(),"39");
   await click("Race controls");
-  const watts=dialog.locator(".al-power b");
+  const watts=dialog.locator(".al-power > b");
   await key("+");assert.equal(await watts.innerText(),"150");
   await key("-");assert.equal(await watts.innerText(),"140");
   await dialog.locator(".al-power-history").waitFor();
@@ -495,7 +495,7 @@ async function reconnectRide(kind,width){
     await shot("trainer-power");
   }
   await click("Start ride");
-  const power=dialog.locator(".al-power b"),source=dialog.locator(".al-source");
+  const power=dialog.locator(".al-power > b"),source=dialog.locator(".al-source");
   // Radio retries run on timers even while a software renderer is busy.
   const waitRadio=fn=>p.waitForFunction(fn,null,{polling:50,timeout:6000});
   const check=async(status,pattern,watts)=>{
@@ -2214,7 +2214,7 @@ try{
       await saving.waitFor();
       assert.match(await saving.textContent(),/≈[1-9]\d* W/);
       assert(await mac.dialog.locator(".al-sensors .ac-draft").isVisible());
-      assert.equal(await mac.dialog.locator(".al-power b").innerText(),"140");
+      assert.equal(await mac.dialog.locator(".al-power > b").innerText(),"140");
       for(const [width,height] of [[320,568],[390,844]]){
         await phone.p.setViewportSize({width,height});
         assert(await saving.evaluate(el=>{
@@ -2598,7 +2598,7 @@ try{
     await riders.waitFor();
     const option=riders.locator("option").filter({hasText:"Maya Ellis"});
     await riders.selectOption(await option.getAttribute("value"));
-    const power=a.dialog.locator(".al-power b"),initial=await power.innerText();
+    const power=a.dialog.locator(".al-power > b"),initial=await power.innerText();
     await a.click("Hold a wheel");
     const release=a.dialog.getByRole("button",{name:"Release wheel"});
     await release.waitFor();
@@ -2795,7 +2795,7 @@ try{
     assert.equal(await road.isVisible(),gpu,(await a.dialog.innerText()).slice(-350));
     assert.equal(await a.dialog.getByRole("button",{name:/^(Camera|Vista|Rider)$/}).count(),0);
     await a.shot(process.env.ASTRA_ROUTE||"road");
-    const target=a.dialog.getByLabel("Simulated power in watts"),power=a.dialog.locator(".al-power b");
+    const target=a.dialog.getByLabel("Simulated power in watts"),power=a.dialog.locator(".al-power > b");
     await target.fill("1990");await target.press("Enter");
     await a.click("Increase Sim watts");await a.click("Increase Sim watts");
     assert.equal(await power.innerText(),"2000");
