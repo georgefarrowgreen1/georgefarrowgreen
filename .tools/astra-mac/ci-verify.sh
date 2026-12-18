@@ -15,7 +15,11 @@ hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
 app="$mount/Astra.app"
 codesign --verify --strict --deep "$app"
 codesign -dv "$app" 2>&1 | grep 'Signature=adhoc'
-lipo "$app/Contents/MacOS/Astra" -verify_arch arm64 x86_64
+if [[ "${ASTRA_ARCH:-both}" == "arm64" || "${ASTRA_ARCH:-both}" == "x86_64" ]]; then
+  lipo "$app/Contents/MacOS/Astra" -verify_arch "$ASTRA_ARCH"
+else
+  lipo "$app/Contents/MacOS/Astra" -verify_arch arm64 x86_64
+fi
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")" = "$build"
 test -s "$app/Contents/Resources/World/index.html"
