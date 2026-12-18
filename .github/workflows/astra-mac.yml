@@ -14,10 +14,10 @@ permissions:
 # the job after a runner has accepted it. Asking for macos-15, macos-15-intel
 # and macos-26 at once is what left one label queued until that cancel, and
 # publishing used to require every label, including the one that never started.
-# One Apple silicon label builds the universal disk. If that label is never
-# acquired, the other label builds it. Intel then launches that same disk.
-# A real Intel failure still blocks publishing. Two queue cancels on Intel do
-# not, because there is then no machine on which to run the x86_64 slice.
+# Apple silicon builds the arm64 slice. Swift 6.3.3 exits with no diagnostic
+# when that slice is cross-compiled to x86_64, so Intel compiles x86_64
+# natively, joins the two, and launches the universal disk. Publishing needs
+# both slices. A missing Intel runner blocks the disk.
 jobs:
   silicon-primary:
     name: Apple silicon (macos-26)
@@ -65,10 +65,10 @@ jobs:
           name: Astra-home-${{ github.job }}
           path: ${{ runner.temp }}/Astra-home*.png
           if-no-files-found: error
-      - name: Build Universal 2 disk image without a Developer ID
-        run: .tools/astra-mac/build.sh
-      - name: Verify installed app and bundled ride engine
-        run: ASTRA_WRITE_SUMS=1 .tools/astra-mac/ci-verify.sh
+      - name: Build the arm64 app
+        run: ASTRA_ARCH=arm64 .tools/astra-mac/build.sh
+      - name: Verify the arm64 app and bundled ride engine
+        run: ASTRA_ARCH=arm64 .tools/astra-mac/ci-verify.sh
       - name: Exercise the installed renderer with a simulated trainer and live friend
         run: |
           set -euo pipefail
@@ -76,8 +76,8 @@ jobs:
           node .tools/tests/astra-mac.mjs "$RUNNER_TEMP/astra-world-from-disk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Astra-universal-release
-          path: .tools/astra-mac/dist/
+          name: Astra-arm64-slice
+          path: .tools/astra-mac/dist/Astra-arm64
           if-no-files-found: error
 
   silicon-fallback:
@@ -101,6 +101,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
+      - run: npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
       - name: Use the macOS 26 SDK when the runner image is older
         run: |
           set -euo pipefail
@@ -110,16 +111,17 @@ jobs:
           fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: Astra-universal-release
-          path: ${{ runner.temp }}/astra-release
+          name: Astra-arm64-slice
+          path: ${{ runner.temp }}/astra-slice
+      - name: Compile x86_64 and join the universal disk
+        run: ASTRA_ARCH=x86_64 ASTRA_LIPO_WITH="${{ runner.temp }}/astra-slice/Astra-arm64" .tools/astra-mac/build.sh
       - name: Verify installed app and bundled ride engine
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/astra-release"
-          shasum -a 256 -c SHA256SUMS
-          dmg=(Astra-*-universal.dmg)
-          test "${#dmg[@]}" -eq 1
-          "$GITHUB_WORKSPACE/.tools/astra-mac/ci-verify.sh" "$PWD/${dmg[0]}"
+        run: ASTRA_WRITE_SUMS=1 .tools/astra-mac/ci-verify.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Astra-universal-release
+          path: .tools/astra-mac/dist/
+          if-no-files-found: error
 
   intel-retry:
     name: Intel launch retry
@@ -134,8 +136,7 @@ jobs:
     if: >-
       ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-12.0.0' &&
           (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') &&
-          (needs.intel.result == 'success' || needs.intel-retry.result == 'success' ||
-           (needs.intel.result == 'cancelled' && needs.intel-retry.result == 'cancelled')) }}
+          (needs.intel.result == 'success' || needs.intel-retry.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
