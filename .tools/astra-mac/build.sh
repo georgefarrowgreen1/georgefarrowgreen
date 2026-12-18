@@ -43,25 +43,47 @@ if [[ -n "${ASTRA_UPDATE_FEED:-}${ASTRA_UPDATE_PUBLIC_KEY:-}" ]]; then
   plutil -insert SUPublicEDKey -string "$ASTRA_UPDATE_PUBLIC_KEY" "$contents/Info.plist"
 else
   # Keep the unsigned beta self-contained, without a third-party updater.
-  for arch in arm64 x86_64; do
+  # Swift 6.3.3 exits, and prints nothing, when this module is cross-compiled
+  # to x86_64. The Intel slice is compiled on an Intel Mac and joined here.
+  requested="${ASTRA_ARCH:-both}"
+  case "$requested" in
+    both|arm64|x86_64) ;;
+    *) echo "ASTRA_ARCH must be both, arm64, or x86_64." >&2; exit 1 ;;
+  esac
+  compile_one() {
+    local arch=$1
+    if [[ "$arch" == "x86_64" && "$(uname -m)" != "x86_64" ]]; then
+      echo "Refusing to cross-compile x86_64 on $(uname -m)." >&2
+      exit 1
+    fi
     echo "Compiling Astra for $arch"
-    # Swift 6.3.3's optimizer exits 1 and prints nothing when this module is
-    # cross-compiled for x86_64. The Intel slice still runs; it is unoptimised.
-    opt=(-O)
-    if [[ "$arch" == "x86_64" ]]; then opt=(-Onone); fi
-    log="$stage/$arch-swiftc.log"
-    if ! xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library "${opt[@]}" -module-name Astra \
+    local log="${RUNNER_TEMP:-$stage}/$arch-swiftc.log"
+    if ! xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O -module-name Astra \
       -target "$arch-apple-macosx14.0" Sources/Astra/*.swift -o "$stage/$arch" >"$log" 2>&1; then
       echo "swiftc failed for $arch" >&2
-      tail -n 80 "$log" >&2
+      tail -n 80 "$log" >&2 || true
       exit 1
     fi
     if [[ -s "$log" ]]; then tail -n 20 "$log"; fi
-  done
-  lipo -create "$stage/arm64" "$stage/x86_64" -output "$contents/MacOS/Astra"
-  rm "$stage/arm64" "$stage/x86_64"
+    cp "$stage/$arch" "$PWD/dist/Astra-$arch"
+  }
+  if [[ "$requested" == "both" || "$requested" == "arm64" ]]; then compile_one arm64; fi
+  if [[ "$requested" == "both" || "$requested" == "x86_64" ]]; then compile_one x86_64; fi
+  if [[ -n "${ASTRA_LIPO_WITH:-}" ]]; then
+    [[ "$requested" != "both" && -f "$ASTRA_LIPO_WITH" ]] || { echo "ASTRA_LIPO_WITH must be the other slice." >&2; exit 1; }
+    lipo -create "$stage/$requested" "$ASTRA_LIPO_WITH" -output "$contents/MacOS/Astra"
+  elif [[ "$requested" == "both" ]]; then
+    lipo -create "$stage/arm64" "$stage/x86_64" -output "$contents/MacOS/Astra"
+  else
+    cp "$stage/$requested" "$contents/MacOS/Astra"
+  fi
+  rm -f "$stage/arm64" "$stage/x86_64"
 fi
-lipo "$contents/MacOS/Astra" -verify_arch arm64 x86_64
+if [[ -n "${ASTRA_LIPO_WITH:-}" || "${ASTRA_ARCH:-both}" == "both" ]]; then
+  lipo "$contents/MacOS/Astra" -verify_arch arm64 x86_64
+else
+  lipo "$contents/MacOS/Astra" -verify_arch "$ASTRA_ARCH"
+fi
 read -r version build beta < <(node -e 'const r=require("./release.json"); if(!/^\d+\.\d+\.\d+$/.test(r.version)||!/^\d+$/.test(String(r.build))) process.exit(1); process.stdout.write([r.version,r.build,r.beta===false?"0":"1"].join(" "))')
 plutil -replace CFBundleShortVersionString -string "${ASTRA_VERSION:-$version}" "$contents/Info.plist"
 plutil -replace CFBundleVersion -string "${ASTRA_BUILD:-$build}" "$contents/Info.plist"
