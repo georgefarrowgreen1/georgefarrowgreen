@@ -19,6 +19,7 @@ if [[ "${ASTRA_ARCH:-both}" == "arm64" || "${ASTRA_ARCH:-both}" == "x86_64" ]]; 
   lipo "$app/Contents/MacOS/Astra" -verify_arch "$ASTRA_ARCH"
 else
   lipo "$app/Contents/MacOS/Astra" -verify_arch arm64 x86_64
+  lipo -archs "$app/Contents/MacOS/Astra"
 fi
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")" = "$build"
@@ -32,6 +33,7 @@ test -L "$mount/Applications"
 installed="${RUNNER_TEMP:-/tmp}/Astra.app"
 rm -rf "$installed"
 ditto "$app" "$installed"
+chmod 755 "$installed/Contents/MacOS/Astra"
 launch_once() {
   local log=$1 pid
   : >"$log"
