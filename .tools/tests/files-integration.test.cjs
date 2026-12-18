@@ -42,6 +42,13 @@ before(async()=>{
   downloadServer=createServer({key:readFileSync(resolve(certificateDir,'key.pem')),cert:readFileSync(resolve(certificateDir,'cert.pem'))},async(req,res)=>{
     const nativeRecord={url:req.url,cookie:!!req.headers.cookie};nativeRequests.push(nativeRecord);
     const state=stateForCookie(req.headers.cookie);
+    const pathOnly=(req.url||'').split('?')[0];
+    if(req.method==='GET'&&pathOnly==='/version'){
+      nativeRecord.status=200;
+      res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':ORIGIN,'Access-Control-Allow-Credentials':'true'});
+      res.end(JSON.stringify({build:null,min:null}));
+      return;
+    }
     if(!(req.url.startsWith('/api/security/')||req.url.startsWith('/api/files/')||req.url==='/api/workspaces')||!state){nativeRecord.status=404;res.writeHead(404);res.end();return;}
     const controller=new AbortController(),url=new URL(req.url,ORIGIN);
     const record={url:url.href,action:url.pathname==='/api/workspaces'?'workspaces':url.pathname.slice('/api/files/'.length),method:req.method,owner:req.headers.cookie?.includes(accounts.b.cookie)?accounts.b.owner:accounts.a.owner,expectedOwner:req.headers['x-inflite-files-owner']||null,controller,status:null,cookiePresent:!!req.headers.cookie,bytes:0};state.fileRequests.push(record);state.fileControllers.set(req,controller);
@@ -98,6 +105,30 @@ async function augmentFiles(ctx,state){
     {name:'fixture_context',value:state.fixtureClient,url:ORIGIN,secure:true,httpOnly:true,sameSite:'Lax'},
     {name:accounts.a.cookie.slice(0,split),value:accounts.a.cookie.slice(split+1),url:ORIGIN,secure:true,httpOnly:true,sameSite:'Lax'}
   ]);
+  // WebKit, with this CONNECT proxy, does not always let Playwright answer
+  // fetch('/version'). The private listener then fails the load and WebKit
+  // reports it as an uncaught access-control error. Answer that one request
+  // in the page, with the same credentialed headers the route uses.
+  if (typeof ctx.addInitScript === 'function') await ctx.addInitScript(() => {
+    const native = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      try {
+        const raw = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input || '');
+        if (new URL(raw, location.href).pathname === '/version') {
+          return Promise.resolve(new Response(JSON.stringify({ build: null, min: null }), {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-store',
+              'Access-Control-Allow-Origin': location.origin,
+              'Access-Control-Allow-Credentials': 'true',
+            },
+          }));
+        }
+      } catch (_) {}
+      return native(input, init);
+    };
+  });
   await ctx.route(ORIGIN+'/api/workspaces',route=>route.continue());
   const workerAsset=request=>/\/(?:chats\/roof\/core\.js|kit\/fixtures\/chats\.mjs)/.test(request.url());
   ctx.on('request',request=>{if(workerAsset(request))state.workerTransport.push({event:'request',url:request.url(),headers:{origin:request.headers().origin,site:request.headers()['sec-fetch-site'],mode:request.headers()['sec-fetch-mode']},type:request.resourceType()});});

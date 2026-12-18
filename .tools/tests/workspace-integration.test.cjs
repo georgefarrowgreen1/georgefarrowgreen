@@ -83,7 +83,21 @@ async function open({ width = 1440, mode = {}, initialPath = '/?os=1#workspace=r
     // Report it as unavailable transport, never install a fake app/engine.
     if (p === '/chats/') return r.fulfill({ status: 503, contentType: 'text/html', headers: { 'Content-Security-Policy': policy }, body: '<!doctype html><title>Chat is unavailable in this local transport fixture</title>' });
     if (p === '/roof/workspace.js' && mode.delayWorkspace) { state.workspaceRequested = true; await workspaceGate; }
-    if (p === '/version') return j(r, { build });
+    // WebKit reports "access control checks" when a credentialed same-origin
+    // fetch is answered with Access-Control-Allow-Origin: *. Echo the origin.
+    if (p === '/version') {
+      const origin = r.request().headers().origin || url.origin;
+      return r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: {
+          'Access-Control-Allow-Origin': origin,
+          'Access-Control-Allow-Credentials': 'true',
+          'Cache-Control': 'no-store',
+        },
+        body: JSON.stringify({ build, min: null }),
+      });
+    }
     const app = /^\/(weather|fitness)\//.exec(p)?.[1];
     if (app && p === `/${app}/version`) return j(r, { build: /^export const BUILD = "([^"]+)"/m.exec(readFileSync(resolve(ROOT, app, 'roof/' + app + '.js'), 'utf8'))?.[1] || null });
     const documentPath = p === '/' || /^\/(?:weather|fitness)\/(?:index\.html)?$/.test(p);

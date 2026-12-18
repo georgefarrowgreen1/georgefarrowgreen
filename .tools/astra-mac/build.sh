@@ -42,7 +42,7 @@ if [[ -n "${ASTRA_UPDATE_FEED:-}${ASTRA_UPDATE_PUBLIC_KEY:-}" ]]; then
   plutil -insert SUFeedURL -string "$ASTRA_UPDATE_FEED" "$contents/Info.plist"
   plutil -insert SUPublicEDKey -string "$ASTRA_UPDATE_PUBLIC_KEY" "$contents/Info.plist"
 else
-  # Keep the unsigned beta self-contained, without a third-party updater.
+  # The ad hoc build stays self-contained, without a third-party updater.
   # Swift 6.3.3 exits with no diagnostic when this module is cross-compiled
   # to x86_64, so that slice is compiled on an Intel Mac and joined here.
   # Leave swiftc's own output on the terminal. A redirected log hid the
@@ -62,12 +62,10 @@ else
   fi
   for arch in arm64 x86_64; do
     if [[ "$requested" != "both" && "$requested" != "$arch" ]]; then continue; fi
-    # -O makes Swift 6.3.3 exit 1. On arm64 that can happen before a diagnostic
-    # is flushed. -Onone matches the client test compile, which passes here.
-    # stderr is not redirected, so it stays on the job log.
-    echo "Compiling Astra for $arch (-Onone)"
+    # stderr is not redirected, so a compiler crash stays on the job log.
+    echo "Compiling Astra for $arch (-O)"
     set +e
-    xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -Onone -module-name Astra \
+    xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O -module-name Astra \
       -target "$arch-apple-macosx14.0" Sources/Astra/*.swift -o "$stage/$arch"
     code=$?
     set -e
