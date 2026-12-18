@@ -1,6 +1,6 @@
-# Astra for Mac · 11.5.1 beta
+# Astra for Mac · 12.0.0 beta
 
-This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
+This developer kit targets Intel and Apple silicon Macs on macOS 14 or later. `"beta": true` in `release.json` keeps the unsigned-beta wording and the prerelease flag. Set it to false for a stable label. That does not sign or notarise the app. Support is [geo@inflite.ai](mailto:geo@inflite.ai). The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The beta uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
 ## Build
 
@@ -49,7 +49,7 @@ Use **Garage → Cloud setup → Save to cloud** to save one private setup in In
 
 Sign in on another device with the same account. Choose **Load from cloud** and confirm to replace that device’s setup and kit slots. If a different device has saved changes, check the latest copy before replacing it. Deleting the cloud copy keeps local kits. Offline, use **Save kit on device**.
 
-Install the Universal 11.5.1 app for native phone sign-in, saved riders and ride options. World patches from 10.3.0 require native build 103001 or later.
+Install the Universal 12.0.0 app for native phone sign-in, saved riders and ride options. World patches from 10.3.0 require native build 103001 or later.
 
 ### The Grand Crossing in 10.0
 

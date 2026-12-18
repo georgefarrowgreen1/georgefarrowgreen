@@ -1,0 +1,37 @@
+# Astra for Mac
+
+User-facing notes for the Mac build. The release workflow copies the section whose heading is the version in `release.json`. Older installers remain on the GitHub releases page.
+
+Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
+
+## 12.0.0
+
+- Astra for Mac is now version 12.0.0. The ride is the 11.5.1 one: friends, the Monte Fiamma circuit, and pinch zoom on a phone.
+- A crash is filed with InFlite and can be looked up on the status page. The report is a short line only: no ride, account or location.
+
+## 11.5.1
+
+- Ride with friends: see who is out, join a rolling start, take the optional ten-second roll-in, and regroup when you want to.
+- A ride saved to Fitness keeps its Astra route, including on your private Today card.
+- The Monte Fiamma volcano circuit is in this ride: twin bridges, lava falls and the crater tunnel, with reverse-direction guidance.
+- On a phone, pinch to zoom the live course map and the setup atlas.
+
+## 11.0.0
+
+- Plan a ride around the time you have. Choose a route to see it on the terrain map, then look at the profile, climbs and junctions.
+- Plan by time on a Lago Alba circuit. Set the time you have and a steady power. The return estimate updates as you ride.
+- New signs at junctions, and a way to see where you can rejoin friends after taking different roads.
+- A wider setup on a desktop, a preview of your bike with your kit, and race controls beside the road.
+- Terrain resistance changes more gradually on approaches and crests.
+
+## 10.3.2
+
+- A U-turn keeps your speed through the change of direction.
+- Pair a smart trainer once. Astra notices its built-in power meter. Choose Change if you want a separate meter.
+- Astra retries a trainer or power meter during the ride. A controlled trainer disconnecting pauses the ride so you can check resistance before you resume.
+
+## 10.3.0
+
+- A rider home, guided setup, Quick Ride and phone sign-in.
+- InFlite riders can sign in without a licence key. Keep a recovery code private.
+- Check the trainer and sensors before the start. The phone Companion can show directions while the Mac keeps Bluetooth.

@@ -2,7 +2,7 @@ name: Astra Mac beta
 on:
   workflow_dispatch:
   push:
-    branches: [fix/astra-612, release/astra-mac-11.5.1-beta]
+    branches: [fix/astra-612, release/astra-mac-12.0.0]
     paths:
       - .github/workflows/astra-mac.yml
       - .tools/astra-mac/**
@@ -57,7 +57,7 @@ jobs:
           cp Info.plist "$RUNNER_TEMP/Client.app/Contents/"
           cp Astra.icns "$RUNNER_TEMP/Client.app/Contents/Resources/"
           node bundle.mjs "$RUNNER_TEMP/Client.app/Contents/Resources/World"
-          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Access,Devices,Displays,Home,Host,InFlite,MetalRide,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
+          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Access,Devices,Diagnostics,Displays,Home,Host,InFlite,MetalRide,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
           codesign --force --sign - "$RUNNER_TEMP/Client.app"
           "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra" "$RUNNER_TEMP/Astra-home.png"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -132,7 +132,7 @@ jobs:
   publish-beta:
     needs: [silicon-primary, silicon-fallback, intel, intel-retry]
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-11.5.1-beta' &&
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-12.0.0' &&
           (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') &&
           (needs.intel.result == 'success' || needs.intel-retry.result == 'success' ||
            (needs.intel.result == 'cancelled' && needs.intel-retry.result == 'cancelled')) }}
@@ -172,22 +172,32 @@ jobs:
             echo "::error::This release already exists; it was not overwritten."
             exit 1
           fi
+          cd "$GITHUB_WORKSPACE"
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const version = process.argv[1];
+            const lines = readFileSync(".tools/astra-mac/CHANGELOG.md", "utf8").split(/\n/);
+            const at = lines.findIndex((line) => line === "## " + version);
+            if (at < 0) { console.error("No changelog section for " + version); process.exit(1); }
+            const body = [];
+            for (let i = at + 1; i < lines.length; i++) {
+              if (lines[i].startsWith("## ")) break;
+              body.push(lines[i]);
+            }
+            const notes = body.join("\n").trim();
+            if (!notes) { console.error("Changelog section for " + version + " is empty"); process.exit(1); }
+            process.stdout.write(notes + "\n");
+          ' "$version" > "$folder/notes.md"
           cd "$folder"
           test -s "$disk"
           sha256sum --check --strict SHA256SUMS
           if [[ "$beta" == 1 ]]; then
-            cat > notes.md <<NOTES
-          Astra ${version} for Mac. Universal beta for Apple silicon and Intel on macOS 14 or later.
+            cat >> notes.md <<'NOTES'
 
-          Includes the live Ride with Friends roster and rolling join, optional roll-in assist, regrouping, and the saved Astra route map for rides synced to Fitness.
-
-          Built on one Apple silicon runner and launched there. The same disk was launched on Intel when a runner was acquired. The ride renderer was tested with a simulated trainer and friends; no physical trainer was used.
-
-          This beta is ad hoc signed and not Apple-notarised. It is a manual beta download and does not replace any signed automatic-update feed.
+          This beta is ad hoc signed and not Apple-notarised. It is a manual download and does not replace a signed update feed.
           NOTES
           else
-            cat > notes.md <<NOTES
-          Astra ${version} for Mac. Universal build for Apple silicon and Intel on macOS 14 or later.
+            cat >> notes.md <<'NOTES'
 
           This build is ad hoc signed and not Apple-notarised.
           NOTES

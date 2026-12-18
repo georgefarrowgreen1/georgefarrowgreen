@@ -19,18 +19,26 @@ export function h(spec, props, ...kids) {
 // The same installer, requirements and first-launch guidance in both Fitness settings sheets.
 export const macImage = "Astra-11.5.1-universal.dmg";
 export const macRelease = "https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v11.5.1-beta.1/";
+// Keep in step with .tools/astra-mac/release.json. beta stays on until that file says otherwise.
+export const macBeta = true;
+export const macVersion = macImage.match(/^Astra-(\d+\.\d+\.\d+)-universal\.dmg$/)?.[1] || "";
 export function astraForMac(companion) {
   return h("div.m-fitness.fx-mac", {},
     h("div.fx-mac-hero", {},
       h("img", {src:new URL("astra.svg", import.meta.url).href, width:76, height:76, alt:""}),
-      h("div", {}, h("strong", {}, "Astra for Mac"),h("span", {}, "11.5.1 · Unsigned beta"))),
+      h("div", {}, h("strong", {}, "Astra for Mac"),h("span", {}, macBeta ? `${macVersion} · Unsigned beta` : macVersion))),
     h("div.fx-mac-spec", {}, "Intel and Apple silicon · macOS 14 or later"),
     h("a.fx-mac-download", {href:macRelease+macImage, download:macImage, rel:"noreferrer noopener"},
       icon("download",20,2.2), "Download for Mac"),
     h("a.fx-open-web",{href:"https://astra.inflite.ai/",target:"_blank",rel:"noreferrer noopener"},"Open Astra on the web"),
     companion&&h("button.fx-open-companion",{type:"button",onclick:companion},"Open Companion"),
     h("p", {}, "Replace the previous app in Applications, sign in with InFlite or Astra and pair sensors in Devices. Ride updates are in the Astra menu."),
-    h("p", {}, "Apple hasn’t verified this beta. If macOS blocks it, review the warning in System Settings → Privacy & Security."));
+    macBeta
+      ? h("p", {}, "Apple hasn’t verified this beta. If macOS blocks it, review the warning in System Settings → Privacy & Security.")
+      : h("p", {}, "Drag Astra to Applications and open it. The app is not yet notarised by Apple."),
+    h("p", {}, h("a.fx-mac-support", {href:"mailto:geo@inflite.ai?subject=Astra%20for%20Mac"}, "Contact support"),
+      " · ",
+      h("a", {href:"https://georgefarrowgreen.com/contact/", target:"_blank", rel:"noreferrer noopener"}, "Contact form")));
 }
 
 // an SVG drawn from its markup (attributes only: the page's rules allow no style written in it)

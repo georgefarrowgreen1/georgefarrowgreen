@@ -46,6 +46,21 @@ test("browser reports require same-origin evidence and authenticated proxy repor
   assert.equal(proxy.status, 200);
 });
 
+test("an Astra Mac crash is filed and the status page is where it stands", async () => {
+  const words = "NSException: the ride view closed", where = "WKWebView";
+  const r = await call("POST", "https://fitness.inflite.ai/api/bugs", JSON.stringify({
+    app: "astra", kind: "crash", version: "12.0.0", words, where, path: "/?ride=1", device: "Mac · macOS 15",
+  }));
+  assert.equal(r.status, 200);
+  assert.equal(r.json.code, issueCode("astra", "crash", words, where));
+  assert.match(r.json.code, /^IF-R-[0-9A-HJKMNP-TV-Z]{5}$/);
+  assert.equal(r.json.status, `https://status.inflite.ai/#${r.json.code}`);
+  const row = DB.sql.prepare("SELECT app, path, version FROM pg_bugs WHERE id = ?").get(r.json.id);
+  assert.equal(row.app, "astra");
+  assert.equal(row.path, "/");
+  assert.equal(row.version, "12.0.0");
+});
+
 test("a report from the window: kept under its code, the page's path alone, a few an hour from one address", async () => {
   const r = await call("POST", "https://chat.inflite.ai/api/bugs", JSON.stringify({ code: CHAT, app: "chat", kind: "crash", version: "1.79", words: "TypeError: x of bob@example.com", where: "/pigeon/app.js:12", path: "/chats/x?with=1#secret", device: "iPhone · Safari 18", note: "Tapped send" }));
   assert.equal(r.status, 200); assert.equal(r.json.code, CHAT);
