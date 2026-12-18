@@ -62,9 +62,17 @@ else
   fi
   for arch in arm64 x86_64; do
     if [[ "$requested" != "both" && "$requested" != "$arch" ]]; then continue; fi
-    echo "Compiling Astra for $arch"
-    xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O -module-name Astra \
+    # -O makes Swift 6.3.3 exit 1. On arm64 that can happen before a diagnostic
+    # is flushed. -Onone matches the client test compile, which passes here.
+    # stderr is not redirected, so it stays on the job log.
+    echo "Compiling Astra for $arch (-Onone)"
+    set +e
+    xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -Onone -module-name Astra \
       -target "$arch-apple-macosx14.0" Sources/Astra/*.swift -o "$stage/$arch"
+    code=$?
+    set -e
+    echo "swiftc $arch exit $code"
+    if [[ "$code" -ne 0 ]]; then exit "$code"; fi
     cp "$stage/$arch" "$PWD/dist/Astra-$arch"
   done
   if [[ -n "${ASTRA_LIPO_WITH:-}" ]]; then
