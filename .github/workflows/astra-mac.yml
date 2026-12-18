@@ -21,8 +21,8 @@ permissions:
 # If that label is also never acquired, macos-26 is the fallback. A queue
 # cancel is not a manual cancel of the workflow, so later jobs must not require
 # !cancelled(). A skipped fallback must not skip Intel or publish either:
-# those ifs use always(). Publish ships the Apple silicon disk. Intel joins
-# and launches when a runner exists, and does not hold the release.
+# those ifs use always(). Intel joins the slices, launches the universal disk,
+# and publish ships that disk. An existing release has its disk replaced.
 jobs:
   silicon-primary:
     name: Apple silicon (macos-15)
@@ -84,13 +84,6 @@ jobs:
           name: Astra-arm64-slice
           path: .tools/astra-mac/dist/Astra-arm64
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: Astra-universal-release
-          path: |
-            .tools/astra-mac/dist/*.dmg
-            .tools/astra-mac/dist/SHA256SUMS
-          if-no-files-found: error
 
   silicon-fallback:
     name: Apple silicon fallback (macos-26)
@@ -129,6 +122,13 @@ jobs:
         run: ASTRA_ARCH=x86_64 ASTRA_LIPO_WITH="${{ runner.temp }}/astra-slice/Astra-arm64" .tools/astra-mac/build.sh
       - name: Verify installed app and bundled ride engine
         run: ASTRA_WRITE_SUMS=1 .tools/astra-mac/ci-verify.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Astra-universal-release
+          path: |
+            .tools/astra-mac/dist/*.dmg
+            .tools/astra-mac/dist/SHA256SUMS
+          if-no-files-found: error
 
   intel-retry:
     name: Intel launch retry
@@ -139,10 +139,10 @@ jobs:
     steps: *intel
 
   publish-beta:
-    needs: [silicon-primary, silicon-fallback]
+    needs: [silicon-primary, silicon-fallback, intel, intel-retry]
     if: >-
       ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-12.0.0' &&
-          (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') }}
+          (needs.intel.result == 'success' || needs.intel-retry.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -176,9 +176,10 @@ jobs:
           fi
           disk="Astra-${version}-universal.dmg"
           folder="$RUNNER_TEMP/astra-release"
+          replace=0
           if gh release view "$tag" >/dev/null 2>&1; then
-            echo "::error::This release already exists; it was not overwritten."
-            exit 1
+            echo "Replacing the disk already published as $tag"
+            replace=1
           fi
           cd "$GITHUB_WORKSPACE"
           node --input-type=module -e '
@@ -210,7 +211,11 @@ jobs:
           This build is ad hoc signed and not Apple-notarised.
           NOTES
           fi
-          gh release create "$tag" "$disk" SHA256SUMS --target "$GITHUB_SHA" --draft "${channel[@]}" --title "$title" --notes-file notes.md
+          if [[ "$replace" == 1 ]]; then
+            gh release upload "$tag" "$disk" SHA256SUMS --clobber
+          else
+            gh release create "$tag" "$disk" SHA256SUMS --target "$GITHUB_SHA" --draft "${channel[@]}" --title "$title" --notes-file notes.md
+          fi
           gh release download "$tag" --pattern "$disk" --pattern SHA256SUMS --dir "$folder/verified"
           cd "$folder/verified"
           sha256sum --check --strict SHA256SUMS

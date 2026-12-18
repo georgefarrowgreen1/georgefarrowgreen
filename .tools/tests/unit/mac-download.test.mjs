@@ -9,8 +9,8 @@ const release = (tag, names, extra = {}) => ({ tag_name: tag, draft: false, prer
 
 test("the pinned Mac download is the version Fitness names", () => {
   const pinned = pinnedMacDownload();
-  assert.equal(pinned.version, "11.5.1");
-  assert.equal(pinned.url, macAssetUrl("astra-mac-v11.5.1-beta.1", "Astra-11.5.1-universal.dmg"));
+  assert.equal(pinned.version, "12.0.0");
+  assert.equal(pinned.url, macAssetUrl("astra-mac-v12.0.0-beta.1", "Astra-12.0.0-universal.dmg"));
   assert.equal(pinned.beta, true);
 });
 
@@ -21,7 +21,7 @@ test("a published preferred asset is the one the page should offer", () => {
     release(preferred.tag, [preferred.image]),
   ], preferred);
   assert.equal(chosen.url, `https://example.test/${preferred.image}`);
-  assert.equal(chosen.version, "11.5.1");
+  assert.equal(chosen.version, "12.0.0");
 });
 
 test("an unpublished preferred release falls back to the newest published installer", () => {
@@ -46,7 +46,7 @@ test("the Mac build is 12.0.0 and the public download stays on the published ins
   assert.equal(release.build, "120000");
   assert.equal(release.beta, true);
   assert.equal(macBeta, release.beta);
-  assert.equal(macVersion, "11.5.1", "the site still names the installer that is actually published");
+  assert.equal(macVersion, "12.0.0", "the site names the published 12.0.0 installer");
   assert.match(notes, /^## 12\.0\.0$/m);
   assert.match(notes, /geo@inflite\.ai|georgefarrowgreen\.com\/contact/);
 });
