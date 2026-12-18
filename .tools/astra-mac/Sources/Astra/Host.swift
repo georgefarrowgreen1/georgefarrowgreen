@@ -960,9 +960,24 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
         let started = relay.start(id, token: token) { [weak self] event in
           guard let self, self.riding, self.online, self.launchID == ride, self.owner == owner,
             self.game.url?.standardizedFileURL == self.index.standardizedFileURL else { return false }
-          let accepted = try? await self.game.callAsyncJavaScript(
-            "return window.astraRelayEvent?.(packet)", arguments: ["packet":event], in: nil, in: .page)
-          return accepted as? Bool == true
+          // The completion-handler overload defaults its handler to nil and returns Void.
+          // `try? await` binds that overload, so the result is always () and a Bool cast
+          // never succeeds. Ask for the script result explicitly.
+          let game = self.game
+          return await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            game.callAsyncJavaScript(
+              "return window.astraRelayEvent?.(packet)",
+              arguments: ["packet": event],
+              in: nil,
+              in: .page
+            ) { result in
+              if case .success(let value) = result {
+                done.resume(returning: (value as? Bool) == true)
+              } else {
+                done.resume(returning: false)
+              }
+            }
+          }
         }
         reply(started, nil)
       case "send":

@@ -36,6 +36,13 @@ test("Native readiness and handoff target setup without auto-starting a ride",()
   assert.deepEqual(actions,['.as-nav button[aria-controls="as-Devices"]','.as-nav button[aria-controls="as-Ride"]','button[aria-label="Route handoff"]']);
 });
 
+test("The Mac host reads the relay page result instead of a Void JavaScript call",async()=>{
+  const host=await readFile(new URL("../Sources/Astra/Host.swift",import.meta.url),"utf8");
+  assert.match(host,/return window\.astraRelayEvent\?\.\(packet\)/);
+  assert.match(host,/\(value as\? Bool\) == true/);
+  assert.doesNotMatch(host,/try\? await self\.game\.callAsyncJavaScript/);
+});
+
 test("The Mac ride stream is owner-bound and will not queue poses, pass oversized frames or revive a closed ride",async()=>{
   const calls=[],events=[],host={},token="0123456789abcdef".repeat(6);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));

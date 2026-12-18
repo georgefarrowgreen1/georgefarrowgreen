@@ -44,6 +44,7 @@ if [[ -n "${ASTRA_UPDATE_FEED:-}${ASTRA_UPDATE_PUBLIC_KEY:-}" ]]; then
 else
   # Keep the unsigned beta self-contained, without a third-party updater.
   for arch in arm64 x86_64; do
+    echo "Compiling Astra for $arch"
     xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O -module-name Astra \
       -target "$arch-apple-macosx14.0" Sources/Astra/*.swift -o "$stage/$arch"
   done
