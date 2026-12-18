@@ -4,6 +4,10 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.0.2
+
+- A Zwift Click, Play or Ride controller changes the virtual gear by one step. The Cog stays on one sprocket. The gear number sits on the right of the watts.
+
 ## 12.0.1
 
 - Astra for Mac is now version 12.0.1. This is the first release that is not a beta.

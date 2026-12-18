@@ -157,6 +157,7 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
   .al-crowd,.al-totals span,.al-heading span,.al-tune span { display:none; }
   .al-top { width:calc(100vw - 226px); }
   .al-hud .al-map,.al-sensors { width:92px; }
+  .al-hud .al-gear-live {display:none}
   .al-sensors .al-power { grid-column:1/-1; }
   .al-sensors>div:nth-child(2) { display:none; }
   .al-sensors { grid-template-columns:1fr 1fr; }
@@ -1566,7 +1567,11 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
 .al-hud .al-sensors .al-power {gap:.27em;border:0;padding:0;align-items:center}
 .al-hud .al-power::before {display:none}
 .al-hud .al-power b {font-variant-numeric:tabular-nums;letter-spacing:-.055em;line-height:1;margin:0}
-.al-hud .al-power span:last-child {align-self:end;margin-bottom:.12em;color:#fff6cc}
+.al-hud .al-power span.al-unit {align-self:end;margin-bottom:.12em;color:#fff6cc}
+.al-hud .al-power {position:relative}
+.al-hud .al-gear-live:not([hidden]) {position:absolute;right:0;top:50%;transform:translateY(-54%);display:flex;flex-direction:column;align-items:center;gap:1px;min-width:1.7em;padding-left:12px;border-left:1px solid #ffffff2e}
+.al-hud .al-gear-live b {font-size:clamp(18px,1.7vw,26px);font-weight:780;letter-spacing:-.045em;line-height:1;color:#f4fbff}
+.al-hud .al-gear-live span {font-size:11px;font-weight:650;color:#c0d2df;align-self:center;margin:0}
 .al-hud .al-power .al-effort {
   --tone:#ffe585;
   position:relative;display:grid;place-items:center;flex:none;margin-right:.14em;
@@ -1684,7 +1689,9 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
   .al-hud .al-effort svg {width:62%;height:62%}
   .al-hud .al-power .al-effort {width:24px}
   .al-hud .al-sensors .al-power b {font-size:24px}
-  .al-hud .al-sensors .al-power span:last-child {font-size:13px}
+  .al-hud .al-sensors .al-power span.al-unit {font-size:13px}
+  .al-hud .al-gear-live b {font-size:16px}
+  .al-hud .al-gear-live span {font-size:9px}
   .al-hud .al-sensors .al-source {line-height:1.2;grid-row:1}
   .al-hud .al-sensors .al-source::before {width:5px;height:5px}
   .al-hud .al-sensors .al-power {gap:3px}
@@ -1695,7 +1702,7 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
   .al-hud .al-totals span {font-size:10px}
   .al-hud .al-sensors {width:min(42vw,158px);padding:9px}
   .al-hud .al-sensors .al-power b {font-size:clamp(25px,7.8vw,33px)}
-  .al-hud .al-sensors .al-power span:last-child {font-size:15px}
+  .al-hud .al-sensors .al-power span.al-unit {font-size:15px}
   .al-hud .al-sensors .al-source {font-size:10px}
   .al-hud .al-power .al-effort {width:clamp(24px,7.2vw,30px)}
   .al-hud .al-crowd {width:132px}

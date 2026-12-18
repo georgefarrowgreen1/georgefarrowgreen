@@ -60,8 +60,16 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   var trainerPowerAvailable: ((String) -> Void)?
   // Standard SIG services only. A ride patch can add decoders for any
   // characteristic exposed here without gaining access to arbitrary devices.
-  private let supported = [0x180D, 0x1818, 0x1816, 0x1826, 0x1814, 0x181A]
+  private let supported = [0x180D, 0x1818, 0x1816, 0x1826, 0x1814, 0x181A, 0xFC82]
   private let auxiliary = [0x180F, 0x180A]
+  // Zwift Click v2 advertises FC82. Click v1, Play and Ride advertise the
+  // longer service. Both speak on the same two characteristics. The web
+  // bridge knows them as FC02 (buttons) and FC03 (the RideOn handshake).
+  private let playService = CBUUID(string: "00000001-19CA-4651-86E5-FA29DCDD09D1")
+  private let shifterNotify = CBUUID(string: "00000002-19CA-4651-86E5-FA29DCDD09D1")
+  private let shifterWrite = CBUUID(string: "00000003-19CA-4651-86E5-FA29DCDD09D1")
+  private let rideOn = Data([0x52, 0x69, 0x64, 0x65, 0x4F, 0x6E])
+  private var shifterService: [UUID: CBService] = [:]
   private let metadata = [0x2A19: "battery", 0x2A29: "manufacturer", 0x2A24: "model", 0x2A26: "firmware"]
   private var signal: [UUID: Int] = [:]
   private var details: [UUID: [String: Any]] = [:]
@@ -108,6 +116,13 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     return ![8,19].contains(opcode) || [1,2].contains(bytes[1])
   }
   private func number(_ n: Int) -> CBUUID { CBUUID(string: String(format: "%04X", n)) }
+  private func isShifter(_ uuid: CBUUID) -> Bool { uuid == number(0xFC82) || uuid == playService }
+  private func shifterCharacteristic(_ p: CBPeripheral, _ uuid: Int) -> CBCharacteristic? {
+    guard let service = shifterService[p.identifier] else { return nil }
+    let wanted = uuid == 0xFC02 ? shifterNotify : uuid == 0xFC03 ? shifterWrite : nil
+    guard let wanted else { return nil }
+    return service.characteristics?.first { $0.uuid == wanted }
+  }
   private func key(_ p: CBPeripheral, _ c: CBCharacteristic, _ op: String) -> String {
     p.identifier.uuidString + "/" + c.uuid.uuidString + "/" + op
   }
@@ -146,7 +161,13 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       p.services?.contains(where: { $0.uuid == service }) == true
   }
   private func profiles(_ p: CBPeripheral) -> [[String: Any]] {
-    (p.services ?? []).compactMap { s -> [String: Any]? in
+    if shifterService[p.identifier] != nil {
+      return [["uuid": 0xFC82, "characteristics": [
+        ["uuid": 0xFC02, "read": false, "notify": true, "indicate": false, "write": false],
+        ["uuid": 0xFC03, "read": false, "notify": false, "indicate": false, "write": true],
+      ]]]
+    }
+    return (p.services ?? []).compactMap { s -> [String: Any]? in
       guard let service = Int(s.uuid.uuidString, radix: 16), supported.contains(service) else { return nil }
       let traits = (s.characteristics ?? []).compactMap { c -> [String: Any]? in
         guard let uuid = Int(c.uuid.uuidString, radix: 16) else { return nil }
@@ -223,9 +244,10 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       return reply(true, nil)
     }
     guard let u = q["uuid"] as? Int, (0...65535).contains(u),
-      let c = p.services?.first(where: { $0.uuid == service })?.characteristics?.first(where: {
-        $0.uuid == number(u)
-      })
+      let c = (code == 0xFC82 ? shifterCharacteristic(p, u) : nil) ??
+        p.services?.first(where: { $0.uuid == service })?.characteristics?.first(where: {
+          $0.uuid == number(u)
+        })
     else {
       return reply(nil, "Characteristic unavailable.")
     }
@@ -258,7 +280,11 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
     switch op {
     case "read": p.readValue(for: c)
-    case "notify", "unsubscribe": p.setNotifyValue(op == "notify", for: c)
+    case "notify", "unsubscribe":
+      if op == "notify", code == 0xFC82, let rx = shifterCharacteristic(p, 0xFC03) {
+        p.writeValue(rideOn, for: rx, type: .withoutResponse)
+      }
+      p.setNotifyValue(op == "notify", for: c)
     case "write":
       guard let bytes = q["bytes"] as? [Int], Self.validWrite(bytes, u, code)
       else {
@@ -300,7 +326,8 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
     // A radio reset can empty the system cache. Accept only the remembered
     // UUID during a brief service scan, without prompting or selecting by name.
-    radio.scanForPeripherals(withServices: [current.service])
+    let wanted = current.service == number(0xFC82) ? [number(0xFC82), playService] : [current.service]
+    radio.scanForPeripherals(withServices: wanted)
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: remembered == nil ? 5 : 2, repeats: false) { [weak self] _ in
       guard let self else { return }
@@ -387,13 +414,16 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       if selected[p.identifier.uuidString]?.peripheral !== p { radio.cancelPeripheralConnection(p) }
       return
     }
-    p.discoverServices((supported + auxiliary).map { number($0) })
+    if request?.service == number(0xFC82) { p.discoverServices([number(0xFC82), playService]) }
+    else { p.discoverServices((supported + auxiliary).map { number($0) }) }
   }
   func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?)
   { if connecting === p { finish(nil, "Could not connect.") } }
   func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
     guard connecting === p else { return }
-    guard let r = request, let s = p.services?.first(where: { $0.uuid == r.service }) else {
+    guard let r = request, let s = p.services?.first(where: {
+      $0.uuid == r.service || (r.service == number(0xFC82) && isShifter($0.uuid))
+    }) else {
       radio.cancelPeripheralConnection(p)
       return finish(nil, "Unsupported sensor.")
     }
@@ -410,7 +440,9 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   }
   func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
     guard connecting === p || selected[p.identifier.uuidString]?.peripheral === p else { return }
-    guard connecting === p && request?.service == s.uuid else {
+    let pairingShifter = connecting === p && request?.service == number(0xFC82) && isShifter(s.uuid)
+    if pairingShifter { shifterService[p.identifier] = s }
+    guard connecting === p && (request?.service == s.uuid || pairingShifter) else {
       // Secondary discovery may finish after the trainer is already paired.
       if error == nil, selected[p.identifier.uuidString]?.peripheral === p,
         p.services?.contains(where: { $0 === s }) == true, Self.offersCyclingPower(s) {
@@ -420,6 +452,16 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         if let code = Int(c.uuid.uuidString, radix: 16), metadata[code] != nil { p.readValue(for: c) }
       }
       return
+    }
+    if pairingShifter {
+      let ready = s.characteristics?.contains { $0.uuid == shifterNotify } == true
+        && s.characteristics?.contains { $0.uuid == shifterWrite } == true
+      if error != nil || !ready {
+        shifterService.removeValue(forKey: p.identifier)
+        radio.cancelPeripheralConnection(p)
+        return finish(nil, "Shifter buttons unavailable.")
+      }
+      return finish(p, nil)
     }
     let measurements = [0x180D:0x2A37, 0x1818:0x2A63, 0x1816:0x2A5B, 0x1826:0x2AD2]
     let required = measurements[Int(s.uuid.uuidString,radix:16) ?? -1]
@@ -466,7 +508,9 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       reply(bytes, error?.localizedDescription)
       return
     }
-    if let code = Int(c.uuid.uuidString, radix: 16), error == nil {
+    if error == nil, c.uuid == shifterNotify {
+      emit?(["id": p.identifier.uuidString, "link": link.token, "uuid": 0xFC02, "bytes": bytes])
+    } else if let code = Int(c.uuid.uuidString, radix: 16), error == nil {
       emit?(["id": p.identifier.uuidString, "link": link.token, "uuid": code, "bytes": bytes, "capturedAtMs": capturedAtMs])
     }
   }
@@ -484,6 +528,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard connecting === p || selected[id]?.peripheral === p else { return }
     disarm(p)
     releasing.remove(p.identifier)
+    shifterService.removeValue(forKey: p.identifier)
     details.removeValue(forKey: p.identifier)
     lastRead.removeValue(forKey: p.identifier)
     lastBattery.removeValue(forKey: p.identifier)

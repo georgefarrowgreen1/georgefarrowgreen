@@ -95,7 +95,7 @@ export function instruments(){
   const split=h("div.al-split",{},index,timer);
   const sample=powerWindow();
   let last,previous,start;
-  function update({seconds=0,lap=1,split="00:00"},watts,visible){
+  function update({seconds=0,lap=1,split="00:00"}={},watts,visible){
     start??=seconds;
     index.textContent="Lap "+lap;timer.textContent=split;
     const {readings,avg}=sample(seconds,watts);

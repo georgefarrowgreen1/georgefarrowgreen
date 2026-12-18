@@ -2430,8 +2430,12 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       h("span",{},symbol&&icon(symbol,16),unit));
     const power=stat("power","W");
     power.className="al-power";
+    power.querySelector("span").classList.add("al-unit");
     const ring=h("span.al-effort",{role:"img"},icon("bolt",22));
     power.prepend(ring);
+    const gearLiveNumber=h("b",{text:"6"});
+    const gearLive=h("span.al-gear-live",{hidden:true,role:"status","aria-live":"polite","aria-label":"Virtual gear"},gearLiveNumber,h("span",{text:"Gear"}));
+    power.append(gearLive);
     // Only announce link changes. Frame rate, control targets and stale age
     // can update on every refresh and belong outside the live region.
     const linkStatus=h("span",{role:"status","aria-atomic":"true"}),sourceInfo=h("span");
@@ -2541,7 +2545,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       dial("Sim watts",effort,h("label.al-sim",{},setpoint,"W"));
     }
     const intensity=hasPlan?dial("Intensity",adjust):null;
-    const gearReadout=gearing?h("b.al-gear",{role:"status","aria-live":"polite"}):null;
+    const gearReadout=gearing?h("b.al-gear",{role:"status","aria-live":"polite",text:"Gear 6"}):null;
     if(gearing)dial("gear",adjust,gearReadout);
     if(!hasPlan&&control!=="free"&&control!=="terrain")dial("Target",adjust);
     if(control!=="free"){
@@ -2761,7 +2765,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(data.distance)data.distance.textContent=distanceText;
       if(data.height)data.height.textContent=heightText;
       if(data.temp)data.temp.textContent=display(state.conditions?.temp);
-      if(data.gear)data.gear.textContent=display(state.virtualGear);
+      const shownGear=values.gear??state.virtualGear;
+      if(data.gear)data.gear.textContent=display(state.virtualGear??shownGear);
+      if(shownGear){
+        gearLive.hidden=false;
+        const text=String(shownGear);
+        if(gearLiveNumber.textContent!==text)gearLiveNumber.textContent=text;
+        gearLive.setAttribute("aria-label","Gear "+text);
+      }else if(!gearLive.hidden)gearLive.hidden=true;
       if(data.wind)data.wind.textContent=display(state.headwind*3600/scale);
       if(data.average)data.average.textContent=display(state.metres*3600/scale/state.seconds,1);
       if(data.work)data.work.textContent=display(state.joules/1000);

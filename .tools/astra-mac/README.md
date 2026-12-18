@@ -1,4 +1,4 @@
-# Astra for Mac · 12.0.1
+# Astra for Mac · 12.0.2
 
 This kit targets Intel and Apple silicon Macs on macOS 14 or later. `"beta": false` in `release.json` is the stable label: the About window does not say beta, and the GitHub release is not a prerelease. That does not sign or notarise the app. Support is [geo@inflite.ai](mailto:geo@inflite.ai). The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The build uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,7 +7,7 @@ This kit targets Intel and Apple silicon Macs on macOS 14 or later. `"beta": fal
 1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-12.0.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The **Astra Mac** workflow builds the same artifact on a macOS runner and publishes it from `release/astra-mac-12.0.1` after the Intel launch passes.
+4. The output is `dist/Astra-12.0.2-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The **Astra Mac** workflow builds the same artifact on a macOS runner and publishes it from `release/astra-mac-12.0.2` after the Intel launch passes.
 
 ## First ride
 
@@ -49,7 +49,7 @@ Use **Garage → Cloud setup → Save to cloud** to save one private setup in In
 
 Sign in on another device with the same account. Choose **Load from cloud** and confirm to replace that device’s setup and kit slots. If a different device has saved changes, check the latest copy before replacing it. Deleting the cloud copy keeps local kits. Offline, use **Save kit on device**.
 
-Install the Universal 12.0.1 app for native phone sign-in, saved riders and ride options. World patches from 10.3.0 require native build 103001 or later.
+Install the Universal 12.0.2 app for native phone sign-in, saved riders and ride options. A Zwift Click, Play or Ride controller shifts the virtual gear, and the current gear is shown beside the watts. World patches from 10.3.0 require native build 103001 or later.
 
 ### The Grand Crossing in 10.0
 
@@ -123,7 +123,7 @@ If the recorder stops responding for eight seconds during control, the native ap
 
 In **Devices → Trainer control**, choose **Follow terrain** on a trainer that supports FTMS bike simulation. Pair any compatible physical gradient accessory with its trainer using the manufacturer's app first. Astra sends the trainer a gradual incline from −8% to +10%. The trainer decides whether to relay it to an accessory. **Gradient strength** scales the road incline independently of the virtual speed calculation.
 
-* **Virtual gears** adds 12 steps of resistance through the trainer's simulation mode. Gear 6 is neutral. Use the on-screen controls or − and + to shift. Keep the physical drivetrain in a comfortable gear. Measured cadence always wins over animation estimates.
+* **Virtual gears** adds 12 steps of resistance through the trainer's simulation mode. Gear 6 is neutral, and the ride shows the current gear. Use the on-screen controls, − and +, a gamepad, or a Zwift Click, Play or Ride controller. The controller only sends the step. Leave the chain on the Cog, or in any comfortable physical gear. Measured cadence always wins over animation estimates.
 * **Road surface resistance** gradually increases rolling resistance on timber, gravel and cobbles. It uses standard FTMS simulation parameters. The feel depends on the trainer's firmware.
 * For **Gamepad steering**, connect a standard controller in system settings, open **Devices → Ride accessories** and enable steering. Press a button and release all controls after the ride starts. The left stick changes riding line, the D-pad selects junction exits and the shoulder buttons shift when virtual gears are on.
 
