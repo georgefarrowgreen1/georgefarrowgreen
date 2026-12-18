@@ -123,7 +123,7 @@ If the recorder stops responding for eight seconds during control, the native ap
 
 In **Devices → Trainer control**, choose **Follow terrain** on a trainer that supports FTMS bike simulation. Pair any compatible physical gradient accessory with its trainer using the manufacturer's app first. Astra sends the trainer a gradual incline from −8% to +10%. The trainer decides whether to relay it to an accessory. **Gradient strength** scales the road incline independently of the virtual speed calculation.
 
-* **Virtual gears** adds 12 steps of resistance through the trainer's simulation mode. Gear 6 is neutral. Use the on-screen controls or − and + to shift. Keep the physical drivetrain in a comfortable gear. Measured cadence always wins over animation estimates.
+* **Virtual gears** adds 12 steps of resistance through the trainer's simulation mode. Gear 6 is neutral, and the ride shows the current gear. Use the on-screen controls, − and +, a gamepad, or a Zwift Click, Play or Ride controller. The controller only sends the step. Leave the chain on the Cog, or in any comfortable physical gear. Measured cadence always wins over animation estimates.
 * **Road surface resistance** gradually increases rolling resistance on timber, gravel and cobbles. It uses standard FTMS simulation parameters. The feel depends on the trainer's firmware.
 * For **Gamepad steering**, connect a standard controller in system settings, open **Devices → Ride accessories** and enable steering. Press a button and release all controls after the ride starts. The left stick changes riding line, the D-pad selects junction exits and the shoulder buttons shift when virtual gears are on.
 

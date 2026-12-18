@@ -1,6 +1,7 @@
 // Shared by the Workout page in Fitness and in InFlite. No device access on import.
 import { h, icon } from "./ui.js";
 import { flatten, WORKOUTS } from "./workouts.js";
+import { openZwiftShifter } from "./zwift-shifter.js";
 
 const clamp = (x,min,max) => Math.min(max,Math.max(min,x));
 const staleAfter=4000,stopAfter=10000;
@@ -1210,7 +1211,7 @@ async function startRecorder(opts) {
   let timer, trace, intervalIndex=-1, metrics, liveTitle, liveDetail, leftLabel, progress, meter, mapLine;
   let lastBackup=Promise.resolve();
   let world=null,loadingWorld=false,updateWorld=null,terrainScale=50,readiness;
-  let gear=null,roadFeel=false,texture=.5,gamepad=false,fan=false;
+  let gear=null,roadFeel=false,texture=.5,gamepad=false,fan=false,shifter=null;
   function setControl(mode){
     control=mode;
     if(mode!=="terrain"){
@@ -2031,6 +2032,42 @@ async function startRecorder(opts) {
       }});
     return label(title,input);
   }
+  function controllerShift(delta){
+    if(phase!=="recording"||!live()||document.hidden)return;
+    if(control!=="terrain"||steps.length)return;
+    if(gear==null)gear=6;
+    const next=phoneGear(control,steps.length,gear,trainer(),{gear,delta});
+    if(next==null)return;
+    gear=next;
+    if(ride.world)ride.world.virtualGear=next;
+    adjust();
+    renderLive();
+  }
+  async function pairShifter(){
+    if(shifter||sensors.pending.has("shifter")||!sensors.bluetooth?.requestDevice)return;
+    sensors.pending.add("shifter");
+    if(live()&&phase!=="recording")draw();
+    try{
+      const link=await openZwiftShifter(sensors.bluetooth,{
+        mac:!!opts.mac,
+        onShift:controllerShift,
+        onGone:()=>{
+          if(shifter!==link)return;
+          shifter=null;
+          if(!closing)warn("Shifter disconnected.");
+          if(live()&&phase!=="recording")draw();
+        }
+      });
+      shifter=link;
+      if(control==="terrain"&&gear==null)gear=6;
+      warn("Shifter connected. Gear "+(gear??6)+".",2400);
+    }catch(e){
+      if(e?.name!=="NotFoundError")warn(e?.message||"Couldn’t pair the shifter. Wake it and close other training apps.");
+    }finally{
+      sensors.pending.delete("shifter");
+      if(live()&&phase!=="recording")draw();
+    }
+  }
   function controlSettings() {
     const t=trainer();
     if (!indoor || !t) return null;
@@ -2047,7 +2084,12 @@ async function startRecorder(opts) {
       settings.append(label("Gradient strength",select([["0","Flat"],["25","25%"],["50","50%"],["75","75%"],["100","100%"]],String(terrainScale),v=>terrainScale=Number(v))),
         toggle("Virtual gears",gear!==null,on=>gear=on?6:null),
         toggle("Road surface resistance",roadFeel,on=>{roadFeel=on;feel.hidden=!on;}),feel,
-        h("small",{},"Shift with − and +. Slopes ease over crests within −8% to +10%. Compatible trainers vary resistance on gravel, cobbles and timber."));
+        h("small",{},"Shift with − and +, a gamepad, or a Zwift Click, Play or Ride controller. The Cog stays in one physical gear. Slopes ease over crests within −8% to +10%."));
+      if(sensors.bluetooth?.requestDevice){
+        const pair=button(shifter?"Shifter connected":"Pair Zwift shifter",()=>pairShifter());
+        pair.disabled=!!shifter||sensors.pending.has("shifter");
+        settings.append(pair);
+      }
       return settings;
     }
     if (control==="erg" && !steps.length) {
@@ -2272,7 +2314,8 @@ async function startRecorder(opts) {
       const age=Math.floor((now-(lastData??Math.max(since,item?.connectedAt??0)))/1000);
       values.trainerStale=!!item&&age>=staleAfter/1000;
       values.sensorStatus=rideSignal(now,values.pwr);
-      const light=values.trainerStale?"Trainer stale · "+age+"s":control==="terrain"?"Slope "+(t?.target??"…")+"%":control==="free"?"":control==="erg"?"ERG "+(t?.target??"…")+" W":"Level "+(t?.target??"…");
+      const slope=control==="terrain"?"Slope "+(t?.target??"…")+"%"+(gear?" · Gear "+gear:""):control==="free"?"":control==="erg"?"ERG "+(t?.target??"…")+" W":"Level "+(t?.target??"…");
+      const light=values.trainerStale?"Trainer stale · "+age+"s":slope;
       const cue=workoutGuide(steps,interval,ftp,scale,control==="erg"?t?.ranges.erg:null);
       const last=ride.laps.at(-1);
       updateWorld({values,elapsed:secondsText(elapsed),seconds:Math.floor(elapsed),distance:ride.distance,cue,intervalName:interval?.name,light,
@@ -2458,6 +2501,8 @@ async function startRecorder(opts) {
     closing=true;
     readiness?.cancel();
     sendFan(0);
+    shifter?.stop()?.catch(()=>{});
+    shifter=null;
     clearInterval(timer);clearTimeout(noticeTimer);
     world?.destroy();
     signal.aborted || scope.abort();

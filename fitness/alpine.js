@@ -2448,8 +2448,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const node=stat(key,units,symbol);node.title=name;return node;
     });
     const home=homeClock();
+    const gearFigure=gearing?stat("vgear","Gear","ride"):null;
+    if(gearFigure){gearFigure.title="Virtual gear";data.vgear.textContent="6";}
     const top=h("section.al-card.al-top",{},
-      h("div.al-totals",{},stat("speed",unit+"/h","gauge"),...centre,stat("time","Time","today")),
+      h("div.al-totals",{},stat("speed",unit+"/h","gauge"),...centre,gearFigure,stat("time","Time","today")),
       h("div.al-heading",{},icon("mountain",18),automatic,road,ascent),art,home.el);
     const crowdRows=h("section");
     const rollStatus=h("span",{role:"status",hidden:true},"Roll-in assist active");
@@ -2541,7 +2543,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       dial("Sim watts",effort,h("label.al-sim",{},setpoint,"W"));
     }
     const intensity=hasPlan?dial("Intensity",adjust):null;
-    const gearReadout=gearing?h("b.al-gear",{role:"status","aria-live":"polite"}):null;
+    const gearReadout=gearing?h("b.al-gear",{role:"status","aria-live":"polite",text:"Gear 6"}):null;
     if(gearing)dial("gear",adjust,gearReadout);
     if(!hasPlan&&control!=="free"&&control!=="terrain")dial("Target",adjust);
     if(control!=="free"){
@@ -2761,7 +2763,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(data.distance)data.distance.textContent=distanceText;
       if(data.height)data.height.textContent=heightText;
       if(data.temp)data.temp.textContent=display(state.conditions?.temp);
-      if(data.gear)data.gear.textContent=display(state.virtualGear);
+      const shownGear=values.gear??state.virtualGear;
+      if(data.gear)data.gear.textContent=display(state.virtualGear??shownGear);
+      if(data.vgear)data.vgear.textContent=display(shownGear);
       if(data.wind)data.wind.textContent=display(state.headwind*3600/scale);
       if(data.average)data.average.textContent=display(state.metres*3600/scale/state.seconds,1);
       if(data.work)data.work.textContent=display(state.joules/1000);
