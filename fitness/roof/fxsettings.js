@@ -18,7 +18,7 @@
 //   account is asked again (core.pull) and the page redrawn from it.
 // Not here (S2-D7): the account hand-off (openAccount) and Appearance: You has them; notifications are You's.
 import { A, P, S, TODAY, U, ZONES, addDays, isSet, pace, plural, setActs, dropFile, fileKey, sumOf, weight, dayShort, estimate } from "./x.js";
-import { astraForMac, macBeta, paceOf } from "../ui.js";
+import { astraForMac, paceOf } from "../ui.js";
 import { createExperimentalControl, experimentalLogo } from "../rhythm2-view.js";
 
 export const PAGES = Object.freeze(["numbers", "units", "nights", "devices", "astra"]);
@@ -61,7 +61,7 @@ export function summary(page, u = U) {
     case "numbers": return `FTP ${p.ftp} W · ${weight(p.weight)}`;
     case "units": return `${u.metric ? "Kilometres" : "Miles"} · Maps ${S.maps === "always" ? "always" : "on tap"}`;
     case "nights": return `${S.ask !== false ? "Asked each morning" : "Not asked"} · ${{ apple: "Apple Watch", garmin: "Garmin" }[S.nightsFrom] || "Nights from either"}`;
-    case "astra": return macBeta ? "Mac beta" : "Mac";
+    case "astra": return "Mac";
     case "devices": { if (stopped()) return `${stopped()}: reconnect`; const on = [S.garmin?.on && "Garmin", S.strava?.on && "Strava", S.health?.on && "Apple Health"].filter(Boolean); return on.length ? on.join(", ") : "None connected"; }
   }
   return "";

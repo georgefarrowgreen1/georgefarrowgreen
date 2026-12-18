@@ -26,7 +26,7 @@ export function astraForMac(companion) {
   return h("div.m-fitness.fx-mac", {},
     h("div.fx-mac-hero", {},
       h("img", {src:new URL("astra.svg", import.meta.url).href, width:76, height:76, alt:""}),
-      h("div", {}, h("strong", {}, "Astra for Mac"),h("span", {}, macBeta ? `${macVersion} · Unsigned beta` : macVersion))),
+      h("div", {}, h("strong", {}, "Astra for Mac"),h("span", {}, macBeta ? `${macVersion} · Unsigned` : macVersion))),
     h("div.fx-mac-spec", {}, "Intel and Apple silicon · macOS 14 or later"),
     h("a.fx-mac-download", {href:macRelease+macImage, download:macImage, rel:"noreferrer noopener"},
       icon("download",20,2.2), "Download for Mac"),
@@ -34,7 +34,7 @@ export function astraForMac(companion) {
     companion&&h("button.fx-open-companion",{type:"button",onclick:companion},"Open Companion"),
     h("p", {}, "Replace the previous app in Applications, sign in with InFlite or Astra and pair sensors in Devices. Ride updates are in the Astra menu."),
     macBeta
-      ? h("p", {}, "Apple hasn’t verified this beta. If macOS blocks it, review the warning in System Settings → Privacy & Security.")
+      ? h("p", {}, "Apple hasn’t verified this app. If macOS blocks it, review the warning in System Settings → Privacy & Security.")
       : h("p", {}, "Drag Astra to Applications and open it. The app is not yet notarised by Apple."),
     h("p", {}, h("a.fx-mac-support", {href:"mailto:geo@inflite.ai?subject=Astra%20for%20Mac"}, "Contact support"),
       " · ",
