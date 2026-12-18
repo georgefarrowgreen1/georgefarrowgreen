@@ -17,8 +17,8 @@ export function h(spec, props, ...kids) {
   return el;
 }
 // The same installer, requirements and first-launch guidance in both Fitness settings sheets.
-export const macImage = "Astra-11.5.1-universal.dmg";
-export const macRelease = "https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v11.5.1-beta.1/";
+export const macImage = "Astra-12.0.0-universal.dmg";
+export const macRelease = "https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v12.0.0-beta.1/";
 // Keep in step with .tools/astra-mac/release.json. beta stays on until that file says otherwise.
 export const macBeta = true;
 export const macVersion = macImage.match(/^Astra-(\d+\.\d+\.\d+)-universal\.dmg$/)?.[1] || "";
