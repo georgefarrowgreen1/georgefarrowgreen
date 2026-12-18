@@ -1386,7 +1386,9 @@ a.acct-btn { text-decoration: none; }
 /* the wind's: the wind or its gusts (radar.js gustSwitch), a small segmented choice beside its colours */
 .rl-switch { flex: none; display: inline-flex; margin-top: -4px; padding: 2px; border-radius: 999px; background-color: var(--ifl-surface-2); box-shadow: none; }
 .rl-switch button { font: inherit; font-weight: 600; color: inherit; min-height: 28px; padding: 0 11px; border: 0; border-radius: 999px; background: none; cursor: pointer; transition: background-color var(--dur-fast), color var(--dur-fast), transform var(--dur-release) var(--spring); }
-.rl-switch button:active { transform: scale(var(--ifl-press-scale, .97)); transition-duration: var(--dur-press); }
+/* Press is immediate. A 90ms duration on top of the 420ms release spring can still
+   be the identity matrix when a busy renderer is sampled, so the control looks unpressed. */
+.rl-switch button:active { transform: scale(var(--ifl-press-scale, .97)); transition: none; }
 .rl-switch button[aria-pressed="true"] { background-color: var(--ifl-raised); color: var(--text); box-shadow: var(--ifl-shadow-control); }
 /* (small to look at, larger to tap: the wind's switch, the map's zoom, an insight's way in) */
 .rl-switch button { position: relative; }
@@ -1467,7 +1469,7 @@ body.no-scroll { overflow: hidden; }
 .map-zoom button:disabled { color: rgba(255, 255, 255, 0.35); cursor: default; }
 /* the map's buttons give under a finger and spring back, as the rest do */
 .map-zoom button { transition: background-color var(--dur-fast), transform var(--dur-release) var(--spring), color var(--dur-fast);  color: var(--map-ink); }
-.map-zoom button:not(:disabled):active { background: rgba(255, 255, 255, 0.22); transform: scale(var(--ifl-press-icon, .94)); transition-duration: var(--dur-press); }
+.map-zoom button:not(:disabled):active { background: rgba(255, 255, 255, 0.22); transform: scale(var(--ifl-press-icon, .94)); transition: none; }
 @media (hover: hover) { .map-zoom button:not(:disabled):hover { background: rgba(255, 255, 255, 0.12); } }
 .map-in, .map-out { position: relative; }
 .map-in::after, .map-out::after, :is(.radar-centre, .map-layers)::after { content: ""; position: absolute; inset: -4px; border-radius: inherit; }
