@@ -971,11 +971,8 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
               in: nil,
               in: .page
             ) { result in
-              if case .success(let value) = result {
-                done.resume(returning: (value as? Bool) == true)
-              } else {
-                done.resume(returning: false)
-              }
+              let value = try? result.get()
+              done.resume(returning: (value as? Bool) == true)
             }
           }
         }

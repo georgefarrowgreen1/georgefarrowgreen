@@ -43,34 +43,43 @@ if [[ -n "${ASTRA_UPDATE_FEED:-}${ASTRA_UPDATE_PUBLIC_KEY:-}" ]]; then
   plutil -insert SUPublicEDKey -string "$ASTRA_UPDATE_PUBLIC_KEY" "$contents/Info.plist"
 else
   # Keep the unsigned beta self-contained, without a third-party updater.
-  # Swift 6.3.3 exits, and prints nothing, when this module is cross-compiled
-  # to x86_64. The Intel slice is compiled on an Intel Mac and joined here.
+  # Swift 6.3.3 exits with no diagnostic when this module is cross-compiled
+  # to x86_64, so that slice is compiled on an Intel Mac and joined here.
+  # Leave swiftc's own output on the terminal. A redirected log hid the
+  # failure and the shell then exited before the message could be printed.
   requested="${ASTRA_ARCH:-both}"
   case "$requested" in
     both|arm64|x86_64) ;;
     *) echo "ASTRA_ARCH must be both, arm64, or x86_64." >&2; exit 1 ;;
   esac
-  compile_one() {
-    local arch=$1
-    if [[ "$arch" == "x86_64" && "$(uname -m)" != "x86_64" ]]; then
-      echo "Refusing to cross-compile x86_64 on $(uname -m)." >&2
-      exit 1
-    fi
-    echo "Compiling Astra for $arch"
-    local log="${RUNNER_TEMP:-$stage}/$arch-swiftc.log"
-    if ! xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O -module-name Astra \
-      -target "$arch-apple-macosx14.0" Sources/Astra/*.swift -o "$stage/$arch" >"$log" 2>&1; then
-      echo "swiftc failed for $arch" >&2
-      tail -n 80 "$log" >&2 || true
-      exit 1
-    fi
-    if [[ -s "$log" ]]; then tail -n 20 "$log"; fi
+  if [[ "$requested" == "both" && "$(uname -m)" != "x86_64" ]]; then
+    echo "This Mac cannot cross-compile the Intel slice. Set ASTRA_ARCH=arm64 here and compile x86_64 on Intel." >&2
+    exit 1
+  fi
+  if [[ "$requested" == "x86_64" && "$(uname -m)" != "x86_64" ]]; then
+    echo "Refusing to cross-compile x86_64 on $(uname -m)." >&2
+    exit 1
+  fi
+  for arch in arm64 x86_64; do
+    if [[ "$requested" != "both" && "$requested" != "$arch" ]]; then continue; fi
+    # -O makes Swift 6.3.3 exit 1. On arm64 that can happen before a diagnostic
+    # is flushed. -Onone matches the client test compile, which passes here.
+    # stderr is not redirected, so it stays on the job log.
+    echo "Compiling Astra for $arch (-Onone)"
+    set +e
+    xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -Onone -module-name Astra \
+      -target "$arch-apple-macosx14.0" Sources/Astra/*.swift -o "$stage/$arch"
+    code=$?
+    set -e
+    echo "swiftc $arch exit $code"
+    if [[ "$code" -ne 0 ]]; then exit "$code"; fi
     cp "$stage/$arch" "$PWD/dist/Astra-$arch"
-  }
-  if [[ "$requested" == "both" || "$requested" == "arm64" ]]; then compile_one arm64; fi
-  if [[ "$requested" == "both" || "$requested" == "x86_64" ]]; then compile_one x86_64; fi
+  done
   if [[ -n "${ASTRA_LIPO_WITH:-}" ]]; then
-    [[ "$requested" != "both" && -f "$ASTRA_LIPO_WITH" ]] || { echo "ASTRA_LIPO_WITH must be the other slice." >&2; exit 1; }
+    if [[ "$requested" == "both" || ! -f "$ASTRA_LIPO_WITH" ]]; then
+      echo "ASTRA_LIPO_WITH must be the other slice." >&2
+      exit 1
+    fi
     lipo -create "$stage/$requested" "$ASTRA_LIPO_WITH" -output "$contents/MacOS/Astra"
   elif [[ "$requested" == "both" ]]; then
     lipo -create "$stage/arm64" "$stage/x86_64" -output "$contents/MacOS/Astra"
