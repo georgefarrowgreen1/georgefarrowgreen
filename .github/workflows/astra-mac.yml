@@ -161,3 +161,4 @@ jobs:
           cmp "$disk" "../$disk"
           gh release edit "$tag" --draft=false --prerelease --latest=false
           gh release view "$tag" --json isDraft,isPrerelease,url,assets
+# Path match so this push rebuilds the 11.5.1 beta after the cancelled Apple silicon job. The jobs are unchanged.
