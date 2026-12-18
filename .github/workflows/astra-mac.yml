@@ -20,8 +20,9 @@ permissions:
 # true for the rest of the run. Start on macos-15, which has the macOS 26 SDK.
 # If that label is also never acquired, macos-26 is the fallback. A queue
 # cancel is not a manual cancel of the workflow, so later jobs must not require
-# !cancelled(). Swift 6.3.3 cannot cross-compile this module to x86_64, so
-# Intel compiles that slice, joins the disk, and launches it.
+# !cancelled(). A skipped fallback must not skip Intel or publish either:
+# those ifs use always(). Publish ships the Apple silicon disk. Intel joins
+# and launches when a runner exists, and does not hold the release.
 jobs:
   silicon-primary:
     name: Apple silicon (macos-15)
@@ -72,7 +73,7 @@ jobs:
       - name: Build the arm64 app
         run: ASTRA_ARCH=arm64 .tools/astra-mac/build.sh
       - name: Verify the arm64 app and bundled ride engine
-        run: ASTRA_ARCH=arm64 .tools/astra-mac/ci-verify.sh
+        run: ASTRA_ARCH=arm64 ASTRA_WRITE_SUMS=1 .tools/astra-mac/ci-verify.sh
       - name: Exercise the installed renderer with a simulated trainer and live friend
         run: |
           set -euo pipefail
@@ -82,6 +83,13 @@ jobs:
         with:
           name: Astra-arm64-slice
           path: .tools/astra-mac/dist/Astra-arm64
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Astra-universal-release
+          path: |
+            .tools/astra-mac/dist/*.dmg
+            .tools/astra-mac/dist/SHA256SUMS
           if-no-files-found: error
 
   silicon-fallback:
@@ -95,7 +103,7 @@ jobs:
   intel:
     name: Intel launch of the universal disk
     needs: [silicon-primary, silicon-fallback]
-    if: ${{ needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success' }}
+    if: ${{ always() && (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') }}
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: &intel
@@ -121,26 +129,20 @@ jobs:
         run: ASTRA_ARCH=x86_64 ASTRA_LIPO_WITH="${{ runner.temp }}/astra-slice/Astra-arm64" .tools/astra-mac/build.sh
       - name: Verify installed app and bundled ride engine
         run: ASTRA_WRITE_SUMS=1 .tools/astra-mac/ci-verify.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: Astra-universal-release
-          path: .tools/astra-mac/dist/
-          if-no-files-found: error
 
   intel-retry:
     name: Intel launch retry
     needs: [silicon-primary, silicon-fallback, intel]
-    if: ${{ needs.intel.result == 'cancelled' && (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') }}
+    if: ${{ always() && needs.intel.result == 'cancelled' && (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') }}
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: *intel
 
   publish-beta:
-    needs: [silicon-primary, silicon-fallback, intel, intel-retry]
+    needs: [silicon-primary, silicon-fallback]
     if: >-
-      ${{ github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-12.0.0' &&
-          (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') &&
-          (needs.intel.result == 'success' || needs.intel-retry.result == 'success') }}
+      ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-12.0.0' &&
+          (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
