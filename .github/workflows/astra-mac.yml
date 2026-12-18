@@ -15,14 +15,17 @@ permissions:
 # the job after a runner has accepted it. Asking for macos-15, macos-15-intel
 # and macos-26 at once is what left one label queued until that cancel, and
 # publishing used to require every label, including the one that never started.
-# Apple silicon builds the arm64 slice. Swift 6.3.3 exits with no diagnostic
-# when that slice is cross-compiled to x86_64, so Intel compiles x86_64
-# natively, joins the two, and launches the universal disk. Publishing needs
-# both slices. A missing Intel runner blocks the disk.
+# Apple silicon builds the arm64 slice. macos-26 is often held for the whole
+# 15-minute queue, which cancels the job with no runner and makes cancelled()
+# true for the rest of the run. Start on macos-15, which has the macOS 26 SDK.
+# If that label is also never acquired, macos-26 is the fallback. A queue
+# cancel is not a manual cancel of the workflow, so later jobs must not require
+# !cancelled(). Swift 6.3.3 cannot cross-compile this module to x86_64, so
+# Intel compiles that slice, joins the disk, and launches it.
 jobs:
   silicon-primary:
-    name: Apple silicon (macos-26)
-    runs-on: macos-26
+    name: Apple silicon (macos-15)
+    runs-on: macos-15
     timeout-minutes: 45
     steps: &silicon
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -82,17 +85,17 @@ jobs:
           if-no-files-found: error
 
   silicon-fallback:
-    name: Apple silicon fallback (macos-15)
+    name: Apple silicon fallback (macos-26)
     needs: silicon-primary
-    if: ${{ !cancelled() && needs.silicon-primary.result == 'cancelled' }}
-    runs-on: macos-15
+    if: ${{ needs.silicon-primary.result == 'cancelled' }}
+    runs-on: macos-26
     timeout-minutes: 45
     steps: *silicon
 
   intel:
     name: Intel launch of the universal disk
     needs: [silicon-primary, silicon-fallback]
-    if: ${{ !cancelled() && (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') }}
+    if: ${{ needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success' }}
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: &intel
@@ -127,7 +130,7 @@ jobs:
   intel-retry:
     name: Intel launch retry
     needs: [silicon-primary, silicon-fallback, intel]
-    if: ${{ !cancelled() && needs.intel.result == 'cancelled' && (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') }}
+    if: ${{ needs.intel.result == 'cancelled' && (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') }}
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: *intel
@@ -135,7 +138,7 @@ jobs:
   publish-beta:
     needs: [silicon-primary, silicon-fallback, intel, intel-retry]
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-12.0.0' &&
+      ${{ github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-12.0.0' &&
           (needs.silicon-primary.result == 'success' || needs.silicon-fallback.result == 'success') &&
           (needs.intel.result == 'success' || needs.intel-retry.result == 'success') }}
     runs-on: ubuntu-latest
