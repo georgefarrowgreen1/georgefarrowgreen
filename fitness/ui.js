@@ -17,10 +17,10 @@ export function h(spec, props, ...kids) {
   return el;
 }
 // The same installer, requirements and first-launch guidance in both Fitness settings sheets.
-export const macImage = "Astra-12.0.0-universal.dmg";
-export const macRelease = "https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v12.0.0-beta.1/";
-// Keep in step with .tools/astra-mac/release.json. beta stays on until that file says otherwise.
-export const macBeta = true;
+export const macImage = "Astra-12.0.1-universal.dmg";
+export const macRelease = "https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v12.0.1/";
+// Keep in step with .tools/astra-mac/release.json. The app is no longer a beta.
+export const macBeta = false;
 export const macVersion = macImage.match(/^Astra-(\d+\.\d+\.\d+)-universal\.dmg$/)?.[1] || "";
 export function astraForMac(companion) {
   return h("div.m-fitness.fx-mac", {},
@@ -33,9 +33,7 @@ export function astraForMac(companion) {
     h("a.fx-open-web",{href:"https://astra.inflite.ai/",target:"_blank",rel:"noreferrer noopener"},"Open Astra on the web"),
     companion&&h("button.fx-open-companion",{type:"button",onclick:companion},"Open Companion"),
     h("p", {}, "Replace the previous app in Applications, sign in with InFlite or Astra and pair sensors in Devices. Ride updates are in the Astra menu."),
-    macBeta
-      ? h("p", {}, "Apple hasn’t verified this app. If macOS blocks it, review the warning in System Settings → Privacy & Security.")
-      : h("p", {}, "Drag Astra to Applications and open it. The app is not yet notarised by Apple."),
+    h("p", {}, "Apple hasn’t verified this app. If macOS blocks it, review the warning in System Settings → Privacy & Security."),
     h("p", {}, h("a.fx-mac-support", {href:"mailto:geo@inflite.ai?subject=Astra%20for%20Mac"}, "Contact support"),
       " · ",
       h("a", {href:"https://georgefarrowgreen.com/contact/", target:"_blank", rel:"noreferrer noopener"}, "Contact form")));
