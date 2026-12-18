@@ -9,6 +9,7 @@ on:
       - fitness/**
 permissions:
   contents: read
+# 12.0.2 publishes from release/astra-mac-12.0.2 after the Intel launch passes.
 # GitHub cancels a hosted macOS job that is still waiting for a runner after
 # about 15 minutes. timeout-minutes does not extend that wait: it only limits
 # the job after a runner has accepted it. Asking for macos-15, macos-15-intel
