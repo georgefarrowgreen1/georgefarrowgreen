@@ -45,8 +45,18 @@ else
   # Keep the unsigned beta self-contained, without a third-party updater.
   for arch in arm64 x86_64; do
     echo "Compiling Astra for $arch"
-    xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O -module-name Astra \
-      -target "$arch-apple-macosx14.0" Sources/Astra/*.swift -o "$stage/$arch"
+    # Swift 6.3.3's optimizer exits 1 and prints nothing when this module is
+    # cross-compiled for x86_64. The Intel slice still runs; it is unoptimised.
+    opt=(-O)
+    if [[ "$arch" == "x86_64" ]]; then opt=(-Onone); fi
+    log="$stage/$arch-swiftc.log"
+    if ! xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library "${opt[@]}" -module-name Astra \
+      -target "$arch-apple-macosx14.0" Sources/Astra/*.swift -o "$stage/$arch" >"$log" 2>&1; then
+      echo "swiftc failed for $arch" >&2
+      tail -n 80 "$log" >&2
+      exit 1
+    fi
+    if [[ -s "$log" ]]; then tail -n 20 "$log"; fi
   done
   lipo -create "$stage/arm64" "$stage/x86_64" -output "$contents/MacOS/Astra"
   rm "$stage/arm64" "$stage/x86_64"
