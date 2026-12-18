@@ -1,4 +1,5 @@
 name: Astra Mac
+# Publishes 12.0.1 from release/astra-mac-12.0.1 after the Intel launch passes.
 on:
   workflow_dispatch:
   push:
