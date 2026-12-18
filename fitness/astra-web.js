@@ -19,10 +19,10 @@ const arrow=()=>glyph('<path d="M4 12h16m-7-7 7 7-7 7"/>');
 const keyIcon=()=>glyph('<path d="M10 13a6.5 6.5 0 1 1 2 2L5 22H2v-4l2-2h3v-3z"/><circle cx="16.5" cy="7.5" r="1"/>');
 home.querySelector(".aw-sport").prepend(icon("ride",24));
 home.querySelector(".aw-install").append(
-  h("span",{id:"aw-req"}, macBeta ? "macOS 14+ · Unsigned beta" : "macOS 14 or later"),
+  h("span",{id:"aw-req"}, macBeta ? "macOS 14+ · Unsigned" : "macOS 14 or later"),
   h("a",{href:macRelease+macImage,download:macImage,rel:"noreferrer noopener",
     "aria-label":"Download for Mac","aria-describedby":"aw-req"},
-    icon("download",18),h("span",{},"Download for Mac"),h("b",{}, macBeta ? "Mac beta" : "Mac")),
+    icon("download",18),h("span",{},"Download for Mac"),h("b",{}, "Mac")),
   h("a",{href:"mailto:geo@inflite.ai?subject=Astra%20for%20Mac"},"Contact support"));
 const scene=welcome(home,idb,notice);
 const action=(label,onclick)=>h("button.aw-action",{type:"button",onclick},label,arrow());
