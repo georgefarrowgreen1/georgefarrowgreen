@@ -74,7 +74,9 @@ else
     echo "swiftc $arch exit $code"
     if [[ "$code" -ne 0 ]]; then exit "$code"; fi
     cp "$stage/$arch" "$PWD/dist/Astra-$arch"
+    echo "saved dist/Astra-$arch"
   done
+  echo "placing the executable"
   if [[ -n "${ASTRA_LIPO_WITH:-}" ]]; then
     if [[ "$requested" == "both" || ! -f "$ASTRA_LIPO_WITH" ]]; then
       echo "ASTRA_LIPO_WITH must be the other slice." >&2
@@ -93,7 +95,8 @@ if [[ -n "${ASTRA_LIPO_WITH:-}" || "${ASTRA_ARCH:-both}" == "both" ]]; then
 else
   lipo "$contents/MacOS/Astra" -verify_arch "$ASTRA_ARCH"
 fi
-read -r version build beta < <(node -e 'const r=require("./release.json"); if(!/^\d+\.\d+\.\d+$/.test(r.version)||!/^\d+$/.test(String(r.build))) process.exit(1); process.stdout.write([r.version,r.build,r.beta===false?"0":"1"].join(" "))')
+read -r version build beta < <(node -e 'const r=require("./release.json"); if(!/^\d+\.\d+\.\d+$/.test(r.version)||!/^\d+$/.test(String(r.build))) process.exit(1); process.stdout.write([r.version,r.build,r.beta===false?"0":"1"].join(" ")+"\n")')
+echo "Astra $version ($build) beta=$beta"
 plutil -replace CFBundleShortVersionString -string "${ASTRA_VERSION:-$version}" "$contents/Info.plist"
 plutil -replace CFBundleVersion -string "${ASTRA_BUILD:-$build}" "$contents/Info.plist"
 plutil -replace AstraBeta -bool "$([[ ${ASTRA_BETA:-$beta} == 1 ]] && echo true || echo false)" "$contents/Info.plist"
