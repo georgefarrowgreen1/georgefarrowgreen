@@ -20,13 +20,13 @@
  "fitness/activities.js": "1a40c5f5360aaa62d47fdb7a65fb05e81dc37942d42c50205f51fd01594613ea",
  "fitness/activity-overview.js": "5d62bd34925ee9d45298f7ff3ba912eeed895b4fcdc139fd67c5da00f6cf4d1c",
  "fitness/alpine-course.js": "55bd6749359af5ba992a26d8c474ebdad1c8f31c5e7bd3f08f472fb15140daa4",
- "fitness/alpine-desktop.js": "2d3af37c2bbad4bf4fe79cd76154cb3559a71986c5bc59534ad77a76914159c9",
+ "fitness/alpine-desktop.js": "492ac892efebdbf82a3f8d509252ce2586a782478f47e28b223728fc75260d02",
  "fitness/alpine-land.js": "21d25bcf36955f70c511f12fb92f53bc65284abb01f16b7578088c8024129824",
  "fitness/alpine-light.js": "eb68749d6757e729127bc55047809eabcb2e3f06e677e56bafbc23640d0327a8",
  "fitness/alpine-scene.js": "490a9c60b00478f6638f152ef3cfc2cb9a2f7f3dc6a36a0348f2d52b1f9ef4d8",
  "fitness/alpine-scenery.js": "ad51e7e15c969309be560bd5db9576507e693e148ac17969b270ef89b5347cdc",
- "fitness/alpine.css": "3dcc76b10b24aa8517ff0d81fa2c4ca367d44a91aa8009d166a619862762ad94",
- "fitness/alpine.js": "92c79c48250057b3404acf0e612e38c0203ec3d25d126ab1610c36d5fa2cc065",
+ "fitness/alpine.css": "25afa5df904a779bec5b4255f36154cf77dc426040a0274d7c8959857e9fae42",
+ "fitness/alpine.js": "992b4ef0dffdc22be6d1a00716319c799cdae7c2b8db6c3a7e8fde85ec86cea9",
  "fitness/app.js": "b2cd717065b1b3056dbeb89e9942850b908aef289e371031eade14dc2a275e72",
  "fitness/astra-access.js": "ee8f4ecb51796569f05825614ceac9ec2bf772e2a909cd12c1e8b2962b4caf2c",
  "fitness/astra-club.js": "617ad886f32494e3185c904ef9fbc34cdada377ca8cd037caec806c4ef30b33d",
@@ -79,7 +79,7 @@
  "fitness/rhythm2-standalone.js": "6016c90916f1dc8bd0a0fdef3e9f2db9e25c14a099b09e223b6d2ed15dbf7928",
  "fitness/rhythm2-view.js": "b0ee53dedc78807299d27d30022db9847f8ce0adf089e772ee5711bc78337234",
  "fitness/rhythm2.js": "2ea7b0ab3f0804359940b785b23c2342a162f8c1e4e82d9a1644a2dd8d62cc26",
- "fitness/ride-recorder.js": "1e36c41991df294c21bdd549e0037a5bd9d5c705c5b1ac9e0ef85d31219286f4",
+ "fitness/ride-recorder.js": "28834d3e630d50b25d8271a62fb691c3788ce7cdef6f6a7b50cb5d8a77916072",
  "fitness/roof/actsview.js": "5afa03f3c37167a1b3d5354dd5e8e75825f69c64cf95266ae1f7ae924b322950",
  "fitness/roof/connector.js": "0eb6d47a99b8944f6fc83f18f580e91f04df118c34230517bf128abaad331160",
  "fitness/roof/core.js": "6cf4db7cfd43de7223e1494bed3f2bf4fc9336898f2201015a87a1345899ad0e",
@@ -275,6 +275,5 @@
  "weather/sky.js": "128215c544ac0acf2f86120988c8b2317b006430747d7f43baea5711735bd44e",
  "weather/solar.js": "ae7af6fecaf6f75dda1e05efce5c07c71571f4f48a7fdac889840cf46e860cfb",
  "weather/styles.css": "95949a3efa23d1aa6803d1387380791d32d46106e7dc8bf57905f1aa583598ae",
- "account/signin.js": "49a3c283d39ddb98d5fa58ec26d34aad9de2ca347624011e2cde0681cf68ca2c",
- "fitness/zwift-shifter.js": "20abe16204d636c2ef9125c9b4387e3d3ba51645d0dce5934f49ad25b0c4476e"
+ "account/signin.js": "49a3c283d39ddb98d5fa58ec26d34aad9de2ca347624011e2cde0681cf68ca2c"
 }

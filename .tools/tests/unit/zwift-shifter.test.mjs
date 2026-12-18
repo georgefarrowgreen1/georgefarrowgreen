@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RIDE_ON, zwiftButtons, zwiftShift } from "../../../fitness/zwift-shifter.js";
+import { RIDE_ON, zwiftButtons, zwiftShift } from "../../../fitness/ride-recorder.js";
 
 const view = bytes => new DataView(Uint8Array.from(bytes).buffer);
 
