@@ -162,7 +162,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          read -r version build beta < <(node -e 'const r=require("./.tools/astra-mac/release.json"); process.stdout.write([r.version,r.build,r.beta===false?"0":"1"].join(" "))')
+          read -r version build beta < <(node -e 'const r=require("./.tools/astra-mac/release.json"); process.stdout.write([r.version,r.build,r.beta===false?"0":"1"].join(" ")+"\n")')
+          echo "Publishing Astra $version ($build) beta=$beta"
           if [[ "$beta" == 1 ]]; then
             tag="astra-mac-v${version}-beta.1"
             title="Astra for Mac ${version} Beta"
