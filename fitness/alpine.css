@@ -2759,3 +2759,93 @@ dialog.rr.as-studio::backdrop {background:#03080fd9;backdrop-filter:none}
   .rr.as-studio .rr-body :is(.rr-panel,.as-status,.as-pace,.as-nav),.rr.as-studio .as-links>button,
   .rr.as-studio :is(.rr-bar,.rr-foot) button,.rr.as-studio .al-course>.al-explore {border:1px solid #ffffffaa}
 }
+
+/* Finish (Astra 11.7): the ride name and one strip of figures on the left,
+   then the map, highlights and power; saving stands alone on the right. */
+.rr.as-studio .as-report>.as-stats {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:0;
+  border-radius:var(--as-radius);background:var(--rr-surface);padding:16px 4px;
+}
+.rr.as-studio .as-report>.as-stats>div {padding:2px clamp(10px,1.6vw,20px);min-width:0}
+.rr.as-studio .as-report>.as-stats>div+div {box-shadow:inset 1px 0 var(--rr-line)}
+.rr.as-studio .as-report>.as-stats dt {color:var(--rr-soft);font-weight:520}
+.rr.as-studio .as-report>.as-stats dd {white-space:nowrap}
+.rr.as-studio .as-stats>.as-average:nth-child(n) svg {color:var(--rr-hot)}
+.rr.as-studio .as-report .as-place>span {color:var(--rr-soft);font-size:15px}
+.rr.as-studio .as-review-grid {display:grid;gap:12px;margin-top:12px;grid-template-columns:minmax(0,1fr)}
+.rr.as-studio .as-review-grid>.as-effort {display:contents}
+.rr.as-studio .as-review-grid>* {margin:0;min-width:0}
+.rr.as-studio .as-review-grid>.as-map {padding:0;overflow:hidden;background:var(--rr-surface)}
+.rr.as-studio .as-review-grid>.as-map>.as-ridden {margin:0;border-radius:0}
+.rr.as-studio .as-review-grid h3 {display:flex;align-items:center;gap:8px}
+.rr.as-studio .as-review-grid h3>:is(span,small) {margin-left:auto;font-size:13px;font-weight:500;letter-spacing:0;color:var(--rr-soft);font-variant-numeric:tabular-nums}
+.rr.as-studio .as-power-chart {position:relative;margin-top:12px;border-radius:12px;overflow:hidden;touch-action:pan-y}
+.rr.as-studio .as-power-chart svg {display:block;width:100%;height:clamp(120px,18dvh,180px)}
+.rr.as-studio .as-power-fill {fill:#7cc4ff24}
+.rr.as-studio .as-power-line {fill:none;stroke:#7cc4ff;stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.rr.as-studio .as-power-ftp {stroke:var(--rr-soft);stroke-width:1;stroke-dasharray:4 4;vector-effect:non-scaling-stroke;opacity:.7}
+.rr.as-studio .as-power-mark {stroke:var(--rr-ink);stroke-width:1;vector-effect:non-scaling-stroke;opacity:0}
+.rr.as-studio .as-reading .as-power-mark {opacity:.8}
+.rr.as-studio .as-power-ftp-label {position:absolute;right:4px;top:calc(var(--y) - 18px);font-size:11px;color:var(--rr-soft)}
+.rr.as-studio .as-zones dl {display:grid;gap:9px;margin:14px 0 0}
+.rr.as-studio .as-zones dl>div {display:grid;grid-template-columns:30px minmax(0,1fr);align-items:center;gap:10px}
+.rr.as-studio .as-zones dt {font-size:13px;font-weight:650;color:var(--rr-ink)}
+.rr.as-studio .as-zones dd {display:flex;align-items:center;gap:12px;margin:0;font-size:13px;color:var(--rr-soft);font-variant-numeric:tabular-nums}
+.rr.as-studio .as-zones dd i {display:block;height:8px;min-width:4px;border-radius:4px;width:calc(var(--share) * (100% - 56px));background:#6c829b}
+.rr.as-studio .as-zones dd span {margin-left:auto}
+.rr.as-studio .as-zones div:nth-child(2) i {background:#7cc4ff}
+.rr.as-studio .as-zones div:nth-child(3) i {background:#8ff7d9}
+.rr.as-studio .as-zones div:nth-child(4) i {background:#ffd479}
+.rr.as-studio .as-zones div:nth-child(5) i {background:#ffb381}
+.rr.as-studio .as-zones div:nth-child(6) i {background:#ff8a8a}
+.rr.as-studio .as-save h3 {font-size:19px;letter-spacing:-.02em}
+.rr.as-studio .as-save>p {margin:6px 0 14px;color:var(--rr-soft);font-size:14px;line-height:1.45}
+.rr.as-studio .as-save>.rr-field {margin:0}
+.rr.as-studio .as-group>.as-export {display:grid;grid-template-columns:minmax(0,1fr);gap:0;padding:4px 18px;background:var(--rr-surface);border-radius:var(--as-radius)}
+.rr.as-studio .as-group>.as-export>button {
+  display:flex;align-items:center;justify-content:flex-start;gap:12px;width:100%;min-height:56px;padding:0;
+  background:none;border:0;border-radius:0;box-shadow:none;color:var(--rr-ink);font-size:16px;font-weight:600;
+}
+.rr.as-studio .as-group>.as-export>button+button {box-shadow:inset 0 1px var(--rr-line)}
+.rr.as-studio .as-group>.as-export>button>svg:first-child {color:var(--rr-hot)}
+.rr.as-studio .as-group>.as-export>button>svg:last-child {margin-left:auto;color:var(--rr-soft)}
+.rr.as-studio .as-group>.as-export>button:hover {color:white}
+.rr.as-studio .as-group>.as-export>button:focus-visible {outline:2px solid var(--rr-hot);outline-offset:2px;border-radius:10px}
+@media (min-width:880px){
+  .rr.as-studio .as-finish {grid-template-columns:minmax(0,1fr) minmax(300px,380px)}
+  .rr.as-studio .as-review-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+  .rr.as-studio .as-review-grid>.as-map:only-child {grid-column:1/-1}
+  .rr.as-studio .as-finish>.as-group {position:sticky;top:0}
+}
+@media (prefers-contrast:more){
+  .rr.as-studio :is(.as-report>.as-stats,.as-group>.as-export,.as-review-grid>.as-map) {border:1px solid #ffffffaa}
+}
+.rr.as-studio .rr-body .rr-panel.as-report {background:none;border:0;box-shadow:none;padding:0;overflow:visible}
+.rr.as-studio .as-report>.as-stats {border:0;box-shadow:none}
+.rr.as-studio .as-review-grid {align-items:start}
+@media (max-width:879.98px){
+  .rr.as-studio .as-report>.as-stats {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px;padding:14px 2px}
+  .rr.as-studio .as-report>.as-stats>div+div {box-shadow:none}
+  .rr.as-studio .as-report>.as-stats>div:nth-child(even) {box-shadow:inset 1px 0 var(--rr-line)}
+}
+.rr.as-studio #as-device-status small[data-signal=live] {color:var(--rr-hot);font-variant-numeric:tabular-nums}
+.rr.as-studio #as-device-status small[data-signal=live]::before {content:"";display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:currentColor;vertical-align:1px}
+/* Phone setup: the map leads, and the route sits on a sheet beneath it. */
+@media (max-width:879.98px){
+  .rr.as-studio [data-phase=setup] .rr-body .rr-panel.al-course,
+  .rr.as-studio .rr-body[data-phase=setup] .rr-panel.al-course {display:flex;flex-direction:column}
+  .rr.as-studio [data-phase=setup] .al-course>.al-explore:not([hidden]),
+  .rr.as-studio .rr-body[data-phase=setup] .al-course>.al-explore:not([hidden]) {order:-1;margin:0 0 12px}
+  .rr.as-studio .rr-body[data-phase=setup] .al-course>.al-explore:not([hidden])+.al-tour,
+  .rr.as-studio .rr-body[data-phase=setup] .al-course:has(>.al-explore:not([hidden]))>.al-tour {
+    position:relative;z-index:1;min-height:0;padding:18px 18px 16px;background:var(--rr-surface);border-radius:var(--as-radius)
+  }
+  .rr.as-studio .rr-body[data-phase=setup] .al-course:has(>.al-explore:not([hidden]))>.al-tour::after {display:none}
+}
+
+/* Ride screen (Astra 11.7, web and Mac): the same solid, outline-free panels as
+   setup and finish, slightly see-through so the road stays in view. */
+.rr .al-hud {--glass:#0f1e31e6;--rim:transparent;--lip:0 0 #0000;--float:0 10px 28px -10px #000a;--curve:22px;--pearl:#8ff7d9;--tint:#ffffff10}
+.rr .al-hud .al-names span {background:#0f1e31e6}
+@media (prefers-contrast:more){.rr .al-hud {--glass:#0f1e31;--rim:#ffffffaa}}
+@media (prefers-reduced-transparency:reduce){.rr .al-hud {--glass:#0f1e31}}

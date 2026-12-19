@@ -199,6 +199,7 @@ async function record(page, checks) {
     const clock = document.querySelector(".al-totals > div:last-child b")?.textContent;
     return /^00:(0[3-9]|[1-5]\d)$/.test(clock);
   });
+  if (process.env.ASTRA_WEB_SHOTS) await page.screenshot({ path: process.env.ASTRA_WEB_SHOTS + "/ride-" + page.viewportSize().width + ".png" });
   await button(ride, "Pause").click();
   await dialog(page, "Ride paused").waitFor();
   if (checks) {
@@ -260,6 +261,8 @@ async function acknowledge(page, expected, stage, { denyClipboard = false } = {}
 }
 
 async function signOut(page) {
+  const menu = button(page, "Account menu");
+  if (await menu.getAttribute("aria-expanded") !== "true") await menu.click();
   const [response] = await Promise.all([
     page.waitForResponse(r => r.url() === licence && r.request().postDataJSON().action === "logout"),
     button(page, "Sign out").press("Enter"),
@@ -341,11 +344,12 @@ test("Astra account forms switch by keyboard, keeping the username and clearing 
     const start = button(page, "Set up ride");
     await start.waitFor();
     assert.ok(await focused(start), "The signed-in rider can immediately start setup");
+    await start.click({ trial: true });
+    await button(page, "Account menu").click();
     await page.getByText(guest.handle).waitFor();
     await inspect(page, "astra-home");
     assert.equal(await mac.getAttribute("href"), installer);
     await mac.click({ trial: true });
-    await start.click({ trial: true });
     await signOut(page);
     assert.deepEqual(checks.filter(x => x !== "me"), ["check", "check", "signup", "logout"]);
   }
@@ -369,6 +373,7 @@ test("An Astra-only rider can renew a recovery code, reset a password and sign b
   await button(page, "Create Astra account").click();
   await createAccount(page, form);
 
+  await button(page, "Account menu").click();
   await button(page, "Account settings").click();
   const settings = dialog(page, "Account settings");
   await settings.waitFor();
@@ -448,6 +453,7 @@ test("Every InFlite rider can sign in, set up and upload a ride without a key", 
   await page.goto(origin + "/#signin=shared");
   await button(page, "Set up ride").waitFor();
   assert.equal(page.url(), origin + "/");
+  await button(page, "Account menu").click();
   const download = page.getByRole("link", { name: "Download for Mac", exact: true });
   const href = await download.getAttribute("href");
   assert.match(href, /^https:\/\/github\.com\/georgefarrowgreen1\/georgefarrowgreen\/releases\/download\/astra-mac-v[\w.-]+\/Astra-[\w.-]+-universal\.dmg$/);

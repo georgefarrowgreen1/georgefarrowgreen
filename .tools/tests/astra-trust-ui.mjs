@@ -97,7 +97,8 @@ async function start(t, width) {
 
 for (const width of [320, 1440]) test("Astra trusted web session and passkey sign-in at " + width, async t => {
   const { page, sql, calls, trust, inspect, secondDevice, dialog } = await start(t, width);
-  const signIn = button(page, "Sign in to Astra"), settings = button(page, "Account settings");
+  const signIn = button(page, "Sign in to Astra"), settings = button(page, "Account menu");
+  const openSettings = async () => { await settings.click(); await button(page, "Account settings").click(); };
   await signIn.click();
   const remember = dialog.getByRole("checkbox", { name: "Remember this device" });
   assert.equal(await remember.isChecked(), false);
@@ -117,7 +118,7 @@ for (const width of [320, 1440]) test("Astra trusted web session and passkey sig
   assert.ok(renewed && saved.value !== renewed.value, "reload rotates the opaque refresh credential");
   assert.ok(calls.some(c => c.action === "refresh" && c.status === 200));
   await secondDevice();
-  await settings.click();
+  await openSettings();
   for (const section of ["Passkeys", "Devices", "Change password", "Recovery code"]) await button(dialog, section).waitFor();
   await inspect("settings");
   const refreshes = calls.filter(c => c.action === "refresh").length;
@@ -151,6 +152,7 @@ for (const width of [320, 1440]) test("Astra trusted web session and passkey sig
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   const logout = page.waitForResponse(r => r.url() === origin + endpoint && r.request().postDataJSON().action === "logout");
+  await button(page, "Account menu").click();
   await button(page, "Sign out").click();
   await (await logout).finished();
   await signIn.waitFor();
@@ -165,7 +167,7 @@ for (const width of [320, 1440]) test("Astra trusted web session and passkey sig
   assert.ok(!(await trust()), "passkey sign-in does not silently remember a device");
   assert.equal(sql.prepare("SELECT COUNT(*) n FROM pg_sessions").get().n, 0);
   await inspect("passkey");
-  await settings.click();
+  await openSettings();
   await button(dialog, "Change password").click();
   await field(dialog, "Current password").fill(creds.password);
   await field(dialog, "New password").fill(creds.password + " updated");
@@ -189,15 +191,16 @@ test("Signing out an older Astra tab leaves the newer remembered profile usable"
     await field(modal, "Password").fill(creds.password);
     await modal.getByRole("checkbox", { name: "Remember this device" }).check();
     await button(modal, "Sign in").click();
-    await button(tab, "Account settings").waitFor();
+    await button(tab, "Account menu").waitFor();
   }
   const saved = await trust();
   assert.ok(saved);
   const logout = page.waitForResponse(r => r.url() === origin + endpoint && r.request().postDataJSON().action === "logout");
+  await button(page, "Account menu").click();
   await button(page, "Sign out").click();
   await (await logout).finished();
   assert.ok((await trust())?.value === saved.value);
   await next.reload();
-  await button(next, "Account settings").waitFor();
+  await button(next, "Account menu").waitFor();
   assert.ok(calls.some(c => c.action === "refresh" && c.status === 200));
 });

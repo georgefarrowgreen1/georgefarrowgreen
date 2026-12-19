@@ -1011,6 +1011,55 @@ export function markLap(ride) {
   const distance=ride.laps.reduce((n,l)=>n+l.dist,0);
   ride.laps.push({start,secs:end-start,dist:Math.max(0,ride.distance-distance)});
 }
+const zones=[["Z1",0,.55],["Z2",.55,.75],["Z3",.75,.9],["Z4",.9,1.05],["Z5",1.05,1.2],["Z6",1.2,Infinity]];
+const clock=t=>Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0");
+// Power through the ride, with time in each zone when the threshold is known.
+// Only recorded watts count: a ride on simulated power shows nothing here.
+export function powerReview(s,ftp){
+  const t=s?.t||[],w=s?.pwr||[];
+  const points=[];
+  for(let i=0;i<t.length;i++)if(Number.isFinite(w[i])&&Number.isFinite(t[i]))points.push([t[i]-t[0],w[i]]);
+  if(points.length<10)return null;
+  const end=points.at(-1)[0]||1,bins=Math.min(240,points.length),sums=new Float64Array(bins),counts=new Uint32Array(bins);
+  for(const [at,watts] of points){const b=Math.min(bins-1,Math.floor(at/end*bins));sums[b]+=watts;counts[b]++;}
+  const series=[];
+  for(let b=0;b<bins;b++)if(counts[b])series.push([b/(bins-1),sums[b]/counts[b]]);
+  const threshold=Number.isFinite(ftp)&&ftp>=40&&ftp<=800?ftp:null;
+  const top=Math.max(...series.map(p=>p[1]),threshold?threshold*1.25:0)*1.08||1;
+  const W=600,H=170,x=f=>(f*W).toFixed(1),y=v=>(H-v/top*H).toFixed(1);
+  const line=series.map((p,i)=>(i?"L":"M")+x(p[0])+" "+y(p[1])).join("");
+  const ns="http://www.w3.org/2000/svg",make=(tag,attrs)=>{const n=document.createElementNS(ns,tag);for(const k in attrs)n.setAttribute(k,attrs[k]);return n;};
+  const chart=make("svg",{viewBox:"0 0 "+W+" "+H,preserveAspectRatio:"none",role:"img",
+    "aria-label":"Power through the ride, peak "+Math.round(Math.max(...series.map(p=>p[1])))+" watts"});
+  chart.append(make("path",{d:line+"L"+W+" "+H+"L0 "+H+"Z",class:"as-power-fill"}),make("path",{d:line,class:"as-power-line"}));
+  if(threshold)chart.append(make("line",{x1:0,x2:W,y1:y(threshold),y2:y(threshold),class:"as-power-ftp"}));
+  const mark=make("line",{x1:0,x2:0,y1:0,y2:H,class:"as-power-mark"});chart.append(mark);
+  const read=h("span",{},threshold?"Threshold "+threshold+" W":"Move along the chart to read it");
+  const figure=h("div.as-power-chart",{},chart,threshold&&h("small.as-power-ftp-label",{vars:{"--y":(y(threshold)/H*100)+"%"}},"FTP"));
+  const at=e=>{
+    const box=chart.getBoundingClientRect(),f=Math.min(1,Math.max(0,(e.clientX-box.left)/box.width));
+    const p=series.reduce((a,b)=>Math.abs(b[0]-f)<Math.abs(a[0]-f)?b:a);
+    mark.setAttribute("x1",x(p[0]));mark.setAttribute("x2",x(p[0]));figure.classList.add("as-reading");
+    read.textContent=clock(p[0]*end)+" · "+Math.round(p[1])+" W";
+  };
+  figure.addEventListener("pointermove",at);
+  figure.addEventListener("pointerleave",()=>{figure.classList.remove("as-reading");read.textContent=threshold?"Threshold "+threshold+" W":"Move along the chart to read it";});
+  let spread=null;
+  if(threshold){
+    const time=new Float64Array(zones.length);
+    for(let i=1;i<points.length;i++){
+      const dt=Math.min(5,points[i][0]-points[i-1][0]),f=points[i][1]/threshold;
+      if(dt>0)time[zones.findIndex(z=>f>=z[1]&&f<z[2])]+=dt;
+    }
+    const most=Math.max(...time)||1;
+    spread=h("section.rr-panel.as-zones",{},h("h3",{},icon("gauge",19),"Time in zone",h("small",{},"FTP "+threshold+" W")),
+      h("dl",{},zones.map(([name],i)=>h("div",{vars:{"--share":String(time[i]/most),"--step":String(i)}},
+        h("dt",{},name),h("dd",{},h("i",{"aria-hidden":"true"}),h("span",{},clock(time[i])))))));
+  }
+  const power=h("section.rr-panel.as-power",{},h("h3",{},icon("bolt",19),"Power",read),figure);
+  return h("div.as-effort",{},power,spread);
+}
+
 export function asActivity(ride,name) {
   const s={...ride.s};
   if (s.t.length<2) throw Error("Record at least one second before saving.");
@@ -1845,6 +1894,15 @@ async function startRecorder(opts) {
   }
   function diagnostics(){
     readiness?.refresh();
+    // Setup shows what the sensors read right now, beside the Devices row.
+    const reading=world&&sensors.devices.size&&main.querySelector("#as-device-status small");
+    if(reading){
+      const m=sensors.metrics(performance.now(),wheelMM);
+      const parts=[m.pwr!=null&&Math.round(m.pwr)+" W",m.hr!=null&&Math.round(m.hr)+" bpm",m.cad!=null&&Math.round(m.cad)+" rpm"].filter(Boolean);
+      const text=parts.length?parts.join(" · "):"Waiting for data";
+      if(reading.textContent!==text)reading.textContent=text;
+      reading.dataset.signal=parts.length?"live":"waiting";
+    }
     const row=main.querySelector('[data-sensor="power"]');
     if(row)showTrainerPower(row);
     for(const [kind,item] of sensors.devices){
@@ -2530,11 +2588,12 @@ async function startRecorder(opts) {
     foot.replaceChildren(button("Back",()=>{phase="paused";warn("");draw();}),button(opts.astraAccount?(opts.mac?"Save FIT on Mac":"Save FIT"):opts.offline?"Save FIT on Mac":"Save ride",()=>save(),".rr-main"));
     if(world){
       if(opts.astraAccount)foot.lastChild.setAttribute("aria-describedby","as-fit-copy");
-      const average=(title,n,u)=>Number.isFinite(n)&&h("div",{},h("dt",{},title),h("dd",{},n+" "+u));
-      const averages=h("dl.as-averages",{},
-        average("Avg speed",Math.round(distance()*36000/elapsed)/10,unit+"/h"),
-        average("Avg power",Math.round(s.avgPwr??NaN),"W"),average("Avg heart rate",Math.round(s.avgHr??NaN),"bpm"));
-      main.replaceChildren(world.review(ride,astraStats(),averages,label("Ride name",title),!opts.astraAccount&&download,discard));
+      // One strip of figures: the averages sit beside time, distance and ascent.
+      const stats=astraStats();
+      const cell=(key,n,units,glyph)=>Number.isFinite(n)&&h("div.as-average",{},h("dt",{},icon(glyph,16),key),h("dd",{},h("b",{},String(n)),h("small",{},units)));
+      stats.append(...[cell("Avg speed",Math.round(distance()*36000/elapsed)/10,unit+"/h","gauge"),
+        cell("Avg power",Math.round(s.avgPwr??NaN),"W","bolt"),cell("Avg heart rate",Math.round(s.avgHr??NaN),"bpm","heart")].filter(Boolean));
+      main.replaceChildren(world.review(ride,stats,powerReview(ride.s,ftp),label("Ride name",title),!opts.astraAccount&&download,discard));
       return;
     }
     const summary=h("dl.rr-grid");

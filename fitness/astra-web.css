@@ -284,3 +284,26 @@ body:has(.ax-licence[open]) .aw-dashboard{display:none}
 .aw-home .aw-tools button,.aw-home .aw-dashboard,.aw-dashboard .aw-routes button,.aw-home .aw-browser.aw-ready{border-color:transparent}
 .aw-home .aw-exit{box-shadow:none}
 @media(prefers-contrast:more){.aw-home .aw-install a,.aw-home .aw-profile,.aw-home .aw-choice,.aw-home .aw-tools button,.aw-home .aw-dashboard{border-color:#ffffffaa}}
+
+/* Account menu (Astra 11.7): the rider's initial opens the account, the Mac app,
+   support and sign out. The header links stay for riders who aren't signed in. */
+.aw-home.aw-connected .aw-install>:is(a,#aw-req){display:none}
+.aw-home .aw-account{position:relative;display:flex;align-items:center;gap:12px;margin-left:auto}
+.aw-home .aw-account>.aw-browser{margin:0;min-height:36px;padding:0 14px;border-radius:30px;background:#0f1e31;font-size:13px}
+.aw-home button.aw-me{padding:0;min-height:44px;min-width:44px;background:none;box-shadow:none;border:0;border-radius:50%;justify-content:center}
+.aw-home .aw-me .aw-avatar{width:40px;height:40px;background:#ffb381;color:#3a1606;border:0;font-size:17px}
+.aw-home .aw-me[aria-expanded=true] .aw-avatar{box-shadow:0 0 0 3px #8ff7d9}
+.aw-home .aw-menu{position:absolute;z-index:20;top:calc(100% + 8px);right:0;width:min(300px,calc(100vw - 24px));
+  display:grid;padding:8px;border-radius:22px;background:#0f1e31;box-shadow:0 18px 50px #000a}
+.aw-home .aw-menu[hidden]{display:none}
+.aw-home .aw-menu .aw-profile{padding:10px 10px 12px;margin-bottom:4px;background:none;border:0;box-shadow:inset 0 -1px #ffffff1a;border-radius:0}
+.aw-home .aw-menu .aw-item,.aw-home .aw-menu .aw-exit{
+  display:flex;align-items:center;justify-content:flex-start;gap:12px;width:100%;min-height:46px;padding:0 12px;
+  border-radius:14px;background:none;box-shadow:none;border:0;color:#eef4fb;font-size:15px;font-weight:560;text-decoration:none;text-shadow:none}
+.aw-home .aw-menu .aw-item svg{width:18px;height:18px;color:#8ff7d9;flex:none}
+.aw-home .aw-menu .aw-item span{display:inline}
+.aw-home .aw-menu .aw-exit{color:#ffb4bf;margin-top:4px;box-shadow:inset 0 1px #ffffff1a;border-radius:0 0 14px 14px}
+.aw-home .aw-menu :is(.aw-item,.aw-exit):hover{background:#15283f}
+.aw-home .aw-menu :is(.aw-item,.aw-exit):focus-visible{outline:2px solid #8ff7d9;outline-offset:-2px}
+@media(max-width:560px){.aw-home .aw-account>.aw-browser{display:none}}
+@media(prefers-contrast:more){.aw-home .aw-menu{border:1px solid #ffffffaa}}

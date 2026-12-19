@@ -1878,14 +1878,20 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         btn([icon("loop",18),"Replay ride"],()=>watch(replay)),
         btn([icon("sparkle",18),"Highlight reel"],()=>watch(replay,0,true))),
       !peak&&h("small",{},"Replay unavailable for this ride."));
-    const file=astraAccount&&h("section.rr-panel.as-file",{},name,
-      h("div",{id:"as-fit-copy"},icon("download",20),h("div",{},h("b",{},mac?"FIT file on this Mac":"FIT download"),
-        h("small",{},"Saving clears this draft. Choose Keep for later to finish on this device."))));
+    // Save sits on its own beside the ride: the name, where it goes, then the other ways to keep it.
+    const where=astraAccount?(mac?"Saves a FIT file on this Mac and clears this draft.":"Downloads a FIT file and clears this draft.")+" Choose Keep for later to finish on this device."
+      :offline?"Saves a FIT file on this Mac. Virtual distance and elevation.":"Saved privately to your Fitness log. Virtual distance and elevation.";
+    const keep=h("section.rr-panel.as-save",{},h("h3",{},"Save this ride"),h("p",{id:"as-fit-copy"},where),name);
+    const exports=[peak&&btn([icon("download",18),h("span",{},"Download ride card"),icon("chev",16)],card),download].filter(Boolean);
+    for(const b of exports)if(b===download)b.append(icon("chev",16));
+    const started=new Date(ride.start||Date.now());
+    const when=started.toLocaleDateString(undefined,{weekday:"long",day:"numeric",month:"short"})+" · "+started.toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"});
+    const head=banner("Ride complete · "+location(),roadName(),when);
     return h("div.as-finish",{},
-      h("section.rr-panel.as-report",{},banner(location(),roadName()),stats,averages,routeMap,timeResult(state.homePlan,state.seconds),!astraAccount&&name,
-        h("small.as-private",{},icon("info",16),astraAccount?"Virtual distance and elevation":offline?"Local FIT file · Virtual distance and elevation":"Private · Virtual distance and elevation")),
-      h("div.as-group",{},file,detail,analysisPanel(ride.analysis,hasReplay?t=>watch(replay,Math.max(0,t-2)):null),h("div.as-links.as-export",{},
-        peak&&btn([icon("download",18),"Download ride card"],card),download),discard));
+      h("section.rr-panel.as-report",{},head,stats,
+        h("div.as-review-grid",{},routeMap&&h("section.rr-panel.as-map",{},routeMap),detail,averages,
+          analysisPanel(ride.analysis,hasReplay?t=>watch(replay,Math.max(0,t-2)):null),timeResult(state.homePlan,state.seconds))),
+      h("div.as-group",{},keep,exports.length>0&&h("div.as-links.as-export",{},exports),discard));
   }
   function watch(recording,from=0,reel=false){
     closeWatch();

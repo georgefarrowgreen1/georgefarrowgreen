@@ -27,6 +27,7 @@ home.querySelector(".aw-install").append(
 const scene=welcome(home,idb,notice);
 const action=(label,onclick)=>h("button.aw-action",{type:"button",onclick},label,arrow());
 const loginKey="astra:sign-in";
+let session=new AbortController();
 let rider,standalone,recorder,busy=false,redirecting=false,epoch=0,cleanupPhone;
 const intent=location.hash;
 const pairing=phoneLink(intent);
@@ -92,13 +93,17 @@ async function phone(event,send){
 }
 
 // Say what this browser can do before the ride, not after it starts.
-function browserNote(){
-  if(navigator.bluetooth?.requestDevice)return h("p.aw-browser.aw-ready",{},h("span",{"aria-hidden":"true"}),"Trainer pairing ready in this browser");
+function browserNote(header=false){
+  const ready=!!navigator.bluetooth?.requestDevice;
+  if(header)return ready&&h("p.aw-browser.aw-ready",{},h("span",{"aria-hidden":"true"}),"Trainer pairing ready");
+  if(ready)return null;
   return h("p.aw-browser",{},icon("info",18),h("span",{},h("b",{},"This browser can’t pair trainers. "),
     "You can ride with simulated power, or use Chrome on desktop or Android, or Astra for Mac, to ride with your trainer."));
 }
 function render(){
+  session.abort();session=new AbortController();
   home.querySelector(".aw-dashboard")?.remove();
+  home.querySelector(".aw-account")?.remove();
   home.classList.toggle("aw-connected",!!rider);
   intro.textContent=slogan;
   if(!rider){
@@ -113,28 +118,45 @@ function render(){
     return;
   }
   const name=rider.name||rider.handle||"InFlite rider";
-  const account=h("div.aw-profile",{},
-    h("span.aw-avatar",{"aria-hidden":"true"},Array.from(name)[0].toUpperCase()),
-    h("div.aw-details",{},h("span",{},standalone?"Astra account":"InFlite account"),
-      standalone?h("strong",{},"@"+name):h("a",{href:"https://inflite.ai/account/"},name)),
-    standalone?h("button.aw-exit",{type:"button",onclick:logout},"Sign out"):
-      h("button.aw-exit",{type:"button",onclick:()=>{
-        if(busy||recorder)return;
-        switching=true;rider=null;render();notice("InFlite is still signed in. Choose a separate Astra rider or return to InFlite.");
-      }},"Switch rider"));
+  // The account, the Mac app and support live in one menu behind the rider's initial.
+  const leave=standalone?h("button.aw-exit",{type:"button",onclick:logout},"Sign out"):
+    h("button.aw-exit",{type:"button",onclick:()=>{
+      if(busy||recorder)return;
+      switching=true;rider=null;render();notice("InFlite is still signed in. Choose a separate Astra rider or return to InFlite.");
+    }},"Switch rider");
+  const mac=home.querySelector(".aw-install a[download]").cloneNode(true);
+  mac.removeAttribute("aria-describedby");mac.querySelector("b")?.remove();
+  const menu=h("div.aw-menu",{id:"aw-menu",hidden:true},
+    h("div.aw-profile",{},h("span.aw-avatar",{"aria-hidden":"true"},Array.from(name)[0].toUpperCase()),
+      h("div.aw-details",{},h("span",{},standalone?"Astra account":"InFlite account"),
+        standalone?h("strong",{},"@"+name):h("a",{href:"https://inflite.ai/account/"},name))),
+    standalone&&h("button.aw-item",{type:"button",onclick:()=>{toggle(false);separate("account");}},icon("sliders",18),"Account settings"),
+    mac,h("a.aw-item",{href:"mailto:geo@inflite.ai?subject=Astra"},icon("info",18),"Contact support"),leave);
+  for(const link of menu.querySelectorAll("a"))link.classList.add("aw-item");
+  const me=h("button.aw-me",{type:"button","aria-label":"Account menu","aria-expanded":"false","aria-controls":"aw-menu"},
+    h("span.aw-avatar",{"aria-hidden":"true"},Array.from(name)[0].toUpperCase()));
+  const holder=h("div.aw-account",{},browserNote(true),me,menu);
+  function toggle(open=menu.hidden){
+    menu.hidden=!open;me.setAttribute("aria-expanded",String(open));
+    if(open)menu.querySelector("button,a")?.focus({preventScroll:true});
+  }
+  me.onclick=()=>toggle();
+  holder.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){toggle(false);me.focus();}});
+  document.addEventListener("pointerdown",e=>{if(!holder.contains(e.target)&&!menu.hidden)toggle(false);},{signal:session.signal});
+  home.querySelector("header").append(holder);
   if(standalone)intro.textContent="Your Garage syncs across devices. Rides save as FIT files on this device.";
   const primary=h("button.aw-choice",{type:"button",hidden:true});
   const panel=h("aside.aw-dashboard",{"aria-label":"Rider overview"});
-  launch.replaceChildren(account,action("Set up ride",ride),primary,
+  launch.replaceChildren(action("Set up ride",ride),primary,
     h("div.aw-tools",{},h("button",{type:"button",onclick:e=>phone(e,true)},icon("upload",18),"Send route"),
       h("button",{type:"button",onclick:e=>phone(e,false)},icon("device",18),"Companion")));
-  launch.append(browserNote());
+  const warning=browserNote();
+  if(warning)launch.append(warning);
   home.append(panel);
   riderHome({rider,storage:idb,scene,panel,primary,ride}).catch(()=>{
     panel.remove();
     if(primary.isConnected)notice("Couldn’t load your local ride history. Ride setup is available.");
   });
-  if(standalone)launch.append(h("button.aw-register",{type:"button",onclick:()=>separate("account")},icon("sliders",18),"Account settings"));
 }
 async function refresh(code){
   const generation=++epoch;
