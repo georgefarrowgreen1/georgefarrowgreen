@@ -1,0 +1,69 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="design.css">
+<style>
+body{width:1440px;height:900px;overflow:hidden;position:relative}
+.bg{position:absolute;inset:0;background:url(../../../fitness/astra-coast.webp) center/cover}
+.bg::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#060e1af2 0%,#060e1ad0 38%,#060e1a40 70%,#060e1a10),linear-gradient(0deg,#060e1a 2%,#060e1a00 45%)}
+.top{position:relative;display:flex;align-items:center;height:76px;padding:0 48px;gap:36px}
+nav{display:flex;gap:4px} nav a{display:flex;align-items:center;gap:8px;height:38px;padding:0 15px;border-radius:999px;font-weight:580;color:var(--soft);font-size:14.5px}
+nav a.on{background:#ffffff14;color:var(--ink)}
+.right .chip{background:#060e1ad9;color:var(--ink)}
+.right{margin-left:auto;display:flex;align-items:center;gap:14px}
+main{position:relative;display:grid;grid-template-columns:560px 1fr;gap:40px;padding:34px 48px 0}
+h1{font:700 46px/1.05 var(--display);letter-spacing:-.03em;margin:10px 0 26px}
+.next{padding:0;overflow:hidden}
+.next .mapwrap{height:190px;position:relative}
+.next .mapwrap .tag{position:absolute;left:16px;top:14px}
+.next .body{padding:20px 22px 22px}
+.next h2{font:650 24px/1.15 var(--display);letter-spacing:-.02em}
+.stats{display:flex;gap:26px;margin:12px 0 16px}
+.stats div{display:flex;flex-direction:column;gap:2px}.stats b{font:650 19px/1 var(--display)}.stats span{font-size:12.5px;color:var(--mute)}
+.workout{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:var(--r-md);background:#ffffff08;border:1px solid var(--line);margin-bottom:18px}
+.workout .bars{display:flex;align-items:flex-end;gap:2px;height:26px;margin-left:auto}
+.workout .bars i{width:5px;border-radius:2px;background:var(--sky)}
+.actions{display:flex;gap:10px}
+.actions .primary{flex:1}
+.ready{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+.side{display:flex;flex-direction:column;gap:14px;align-self:end;width:400px;justify-self:end}
+.mini{padding:18px 20px}
+.mini h3{font:620 15px/1 "Inter";display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;align-items:end;height:54px}
+.week i{border-radius:4px;width:22px;justify-self:center;background:#ffffff14}.week i.d{background:var(--mint)}
+.row{display:flex;align-items:center;gap:12px;padding:8px 0}
+.face{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:12px;color:#081321}
+.live{margin-left:auto;font-size:12px;font-weight:650;color:#ff8f8f;display:flex;align-items:center;gap:6px}.live::before{content:"";width:7px;height:7px;border-radius:50%;background:#ff6b6b}
+.progressbar{height:6px;border-radius:9px;background:#ffffff14;margin:10px 0 6px}.progressbar i{display:block;height:100%;width:28%;border-radius:9px;background:var(--sun)}
+</style></head><body>
+<div class="bg"></div>
+<header class="top">
+  <div class="brand"><img src="../../../fitness/astra.svg">Astra</div>
+  <nav><a class="on"><i data-i="home"></i>Home</a><a><i data-i="explore"></i>Explore</a><a><i data-i="race"></i>Race</a><a><i data-i="club"></i>Clubhouse</a><a><i data-i="garage"></i>Garage</a></nav>
+  <div class="right"><span class="chip"><span class="dot"></span>Chrome · trainer pairing ready</span><div class="avatar">S</div></div>
+</header>
+<main>
+  <section>
+    <p class="eyebrow">Friday evening · 14°C on Lago Alba</p>
+    <h1>Ready when you are,<br>Sam.</h1>
+    <article class="card next">
+      <div class="mapwrap"><svg class="map" data-w="560" data-h="190" data-r=".4" data-cx=".66" data-cy=".52" data-labels="0"></svg><span class="chip tag" style="background:#060e1acc">Next stage · Grand Crossing 4/16</span></div>
+      <div class="body">
+        <p class="eyebrow" style="color:var(--mint)">Lago Alba</p>
+        <h2>Orchards &amp; meadows</h2>
+        <div class="stats"><div><b class="num">23.8 km</b><span>Distance</span></div><div><b class="num">72 m</b><span>Ascent</span></div><div><b class="num">~48 min</b><span>At your pace</span></div><div><b class="num">7.2%</b><span>Max grade</span></div></div>
+        <div class="workout"><i data-i="power"></i><div><b style="font-weight:620">Sweet spot 3×8</b><div class="faint" style="font-size:13px">From your Fitness plan · 252–268 W</div></div>
+          <div class="bars"><i style="height:30%"></i><i style="height:45%"></i><i style="height:85%"></i><i style="height:85%"></i><i style="height:40%"></i><i style="height:85%"></i><i style="height:85%"></i><i style="height:40%"></i><i style="height:85%"></i><i style="height:85%"></i><i style="height:30%"></i></div></div>
+        <div class="actions"><a class="btn primary big">Ride now<i data-i="arrow"></i></a><a class="btn big">Change</a></div>
+      </div>
+    </article>
+    <div class="ready"><span class="chip"><span class="dot"></span>Kickr Core</span><span class="chip"><span class="dot"></span>HRM-Pro</span><span class="chip off"><span class="dot"></span>Cadence — optional</span></div>
+  </section>
+  <aside class="side">
+    <div class="card mini"><h3><i data-i="progress"></i>This week<span class="faint num" style="margin-left:auto;font-weight:500">3 rides · 2 h 41 m</span></h3>
+      <div class="week"><i class="d" style="height:60%"></i><i style="height:12%"></i><i class="d" style="height:95%"></i><i style="height:12%"></i><i class="d" style="height:45%"></i><i style="height:12%"></i><i style="height:12%"></i></div><div class="week" style="height:auto;margin-top:6px;color:var(--mute);font-size:11.5px;text-align:center"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div></div>
+    <div class="card mini"><h3><i data-i="users"></i>Friends riding now</h3>
+      <div class="row"><div class="face" style="background:#7cc4ff">AL</div><div><b style="font-weight:600">Alex</b><div class="faint" style="font-size:13px">Volcano Circuit · 14 km in</div></div><span class="live">Live</span></div>
+      <div class="row"><div class="face" style="background:#c6a8ff">PK</div><div><b style="font-weight:600">Priya</b><div class="faint" style="font-size:13px">Summit CC group ride</div></div><span class="live">Live</span></div></div>
+    <div class="card mini"><h3><i data-i="race"></i>Grand Crossing<span class="faint" style="margin-left:auto;font-weight:500">Stage 4 of 16</span></h3>
+      <div class="progressbar"><i></i></div><div class="faint num" style="font-size:13px">238 of 850 km · next: Harbour to North quay</div></div>
+  </aside>
+</main>
+<script src="design.js"></script></body></html>

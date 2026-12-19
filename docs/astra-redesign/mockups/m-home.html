@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="design.css">
+<style>
+body{width:390px;height:844px;overflow:hidden;position:relative}
+.bg{position:absolute;inset:0 0 auto;height:420px;background:url(../../../fitness/astra-coast.webp) 58% center/cover}
+.bg::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#060e1a99,#060e1a10 30%,#060e1a 96%)}
+.status{position:relative;height:47px;display:flex;justify-content:space-between;align-items:center;padding:0 30px;font-weight:650;font-size:15px}
+.top{position:relative;display:flex;align-items:center;padding:6px 20px}
+.top .avatar{margin-left:auto}
+.c{position:relative;padding:0 20px}
+h1{font:700 32px/1.05 var(--display);letter-spacing:-.03em;margin:150px 0 16px}
+.next{padding:16px}
+.next h2{font:650 20px/1.15 var(--display);letter-spacing:-.02em;margin-top:4px}
+.stats{display:flex;gap:18px;margin:8px 0 14px;font-size:13px;color:var(--soft)}.stats b{color:var(--ink);font-weight:620}
+.next .primary{width:100%}
+.banner{margin:12px 0}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:4px}
+.tiles div{display:flex;flex-direction:column;align-items:center;gap:7px;padding:13px 0;border-radius:16px;background:var(--surface);border:1px solid var(--line);font-size:12px;font-weight:580;color:var(--soft)}
+.tiles svg{color:var(--ink)}
+.home-ind{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:134px;height:5px;border-radius:3px;background:#fff}
+</style></head><body>
+<div class="bg"></div>
+<div class="status"><span>9:41</span><span>●●● ▮</span></div>
+<div class="top"><div class="brand" style="font-size:17px"><img src="../../../fitness/astra.svg" style="width:28px;height:28px">Astra</div><div class="avatar">S</div></div>
+<div class="c">
+  <h1>Ready when you are, Sam.</h1>
+  <div class="card next">
+    <p class="eyebrow" style="color:var(--mint)">Next stage · Grand Crossing 4/16</p>
+    <h2>Orchards &amp; meadows</h2>
+    <div class="stats"><span><b class="num">23.8</b> km</span><span><b class="num">72</b> m up</span><span><b class="num">~48</b> min</span></div>
+    <a class="btn primary big">Ride now<i data-i="arrow"></i></a>
+  </div>
+  <div class="banner"><i data-i="warn"></i><div><b>Safari can't pair trainers.</b> You can ride with simulated power, or open Astra in Chrome or the Mac app to use your trainer.</div></div>
+  <div class="tiles"><div><i data-i="explore"></i>Explore</div><div><i data-i="race"></i>Race</div><div><i data-i="club"></i>Clubhouse</div><div><i data-i="garage"></i>Garage</div></div>
+</div>
+<div class="home-ind"></div>
+<script src="design.js"></script></body></html>

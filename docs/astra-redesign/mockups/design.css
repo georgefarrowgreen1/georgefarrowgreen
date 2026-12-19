@@ -1,0 +1,43 @@
+/* Astra 13 proposal: "ride first". One accent, solid surfaces, one primary action per screen. */
+:root{
+  --night:#060e1a; --deep:#0a1626; --surface:#0f1e31; --raised:#15283f; --line:#ffffff14; --line2:#ffffff22;
+  --ink:#eef4fb; --soft:#a9b8cb; --mute:#71839a;
+  --mint:#8ff7d9; --mint-ink:#03261f; --sun:#ffb381; --sky:#7cc4ff; --warn:#ffd27a;
+  --r-lg:22px; --r-md:16px; --r-sm:11px;
+  --display:"Inter Display","Inter",system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--night);color:var(--ink);font:15px/1.4 "Inter",system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-feature-settings:"cv11","ss01"}
+.num{font-family:var(--display);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.eyebrow{font-size:11.5px;font-weight:650;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
+.muted{color:var(--soft)} .faint{color:var(--mute)}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* buttons: exactly one .primary per view */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;height:46px;padding:0 20px;border-radius:999px;
+  font:600 15px/1 "Inter";color:var(--ink);background:var(--raised);border:1px solid var(--line2);white-space:nowrap}
+.btn.primary{background:var(--mint);color:var(--mint-ink);border:0;box-shadow:0 8px 26px #8ff7d933}
+.btn.big{height:56px;font-size:17px;padding:0 28px}
+.btn.ghost{background:transparent}
+.btn.link{background:none;border:0;height:auto;padding:0;color:var(--soft);font-weight:550}
+.btn.sm{height:36px;padding:0 14px;font-size:13.5px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg)}
+.chip{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:999px;background:#ffffff0d;border:1px solid var(--line);font-size:13px;font-weight:560;color:var(--soft)}
+.chip .dot{width:7px;height:7px;border-radius:50%;background:var(--mint)}
+.chip.off .dot{background:var(--mute)}
+.chip.warn{color:var(--warn);border-color:#ffd27a40;background:#ffd27a12}
+.seg{display:flex;background:#ffffff0a;border:1px solid var(--line);border-radius:999px;padding:3px}
+.seg b{flex:1;text-align:center;height:34px;line-height:34px;border-radius:999px;font-weight:600;font-size:13.5px;color:var(--soft)}
+.seg b.on{background:var(--raised);color:var(--ink);box-shadow:0 1px 0 #ffffff1a inset}
+.avatar{width:36px;height:36px;border-radius:50%;background:linear-gradient(140deg,#ffb381,#e46a6a);display:grid;place-items:center;font-weight:700;color:#2a0d08;font-size:14px}
+.brand{display:flex;align-items:center;gap:10px;font:700 18px/1 var(--display);letter-spacing:-.01em}
+.brand img{width:30px;height:30px;border-radius:8px}
+
+/* data viz pieces drawn by design.js */
+.profile{display:block;width:100%}
+.map{display:block;width:100%;height:100%}
+
+/* banners */
+.banner{display:flex;gap:12px;align-items:flex-start;padding:13px 16px;border-radius:var(--r-md);background:#ffd27a14;border:1px solid #ffd27a3a;color:#ffe7b5;font-size:14px}
+.banner b{color:#fff1d2}
+.banner .i{color:var(--warn);margin-top:1px}

@@ -1,0 +1,74 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="design.css">
+<style>
+html,body{background:linear-gradient(135deg,#1b2a44,#3b2a4a 55%,#6b3f3a)}
+body{width:1600px;height:1000px;overflow:hidden;display:grid;place-items:center;font-family:-apple-system,"Inter",sans-serif}
+.win{width:1480px;height:900px;border-radius:16px;overflow:hidden;display:grid;grid-template-columns:240px 1fr;background:var(--deep);box-shadow:0 40px 90px #0009,0 0 0 1px #ffffff1f}
+.sb{background:linear-gradient(180deg,#13233acc,#0d1a2bcc);backdrop-filter:blur(30px);border-right:1px solid var(--line);padding:14px 12px;display:flex;flex-direction:column}
+.lights{display:flex;gap:8px;padding:4px 8px 22px}.lights i{width:12px;height:12px;border-radius:50%}
+.sb .grp{font-size:11px;font-weight:650;color:var(--mute);padding:14px 10px 6px}
+.sb a{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:8px;font-size:13.5px;font-weight:520;color:#d8e2ee}
+.sb a svg{width:16px;height:16px;color:var(--mint)}
+.sb a.on{background:#ffffff17}
+.sb .dev{margin-top:auto;border-top:1px solid var(--line);padding-top:10px}
+.sb .dev a{font-size:12.5px;height:28px}.sb .dev b{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
+.dotg{width:7px;height:7px;border-radius:50%;background:var(--mint);margin:0 4px}
+.main{display:flex;flex-direction:column;min-width:0}
+.tb{height:52px;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid var(--line)}
+.tb h2{font-size:15px;font-weight:650}
+.tb .r{margin-left:auto;display:flex;gap:8px;align-items:center}
+.tbb{height:30px;padding:0 12px;border-radius:8px;background:#ffffff0e;border:1px solid var(--line);display:flex;align-items:center;gap:7px;font-size:13px;color:var(--soft)}
+.tbb svg{width:15px;height:15px}
+.content{flex:1;display:grid;grid-template-columns:1fr 340px;gap:20px;padding:22px}
+.hero{position:relative;border-radius:18px;overflow:hidden;background:url(../../../fitness/astra-pass.webp) center/cover;display:flex;flex-direction:column;justify-content:flex-end;padding:28px}
+.hero::before{content:"";position:absolute;inset:0;background:linear-gradient(0deg,#060e1af7 18%,#060e1a00 70%)}
+.hero > *{position:relative}
+.hero h1{font:700 40px/1.05 var(--display);letter-spacing:-.03em;margin:6px 0 10px}
+.hero .stats{display:flex;gap:24px;color:var(--soft);margin-bottom:20px}.hero .stats b{color:var(--ink);font-weight:620}
+.hero .row{display:flex;gap:10px;align-items:center}
+kbd{font:600 11.5px/1 -apple-system,"Inter";color:var(--mint-ink);background:#03261f22;border-radius:5px;padding:3px 6px;margin-left:4px}
+.hero .prof{margin-top:22px;background:#060e1a99;border:1px solid var(--line);border-radius:14px;padding:12px 14px 4px}
+.col{display:flex;flex-direction:column;gap:14px}
+.col .card{padding:16px 18px}
+.col h3{font:620 14px/1 "Inter";display:flex;justify-content:space-between;margin-bottom:12px}.col h3 span{color:var(--mute);font-weight:500;font-size:13px}
+.it{display:flex;align-items:center;gap:12px;padding:8px 0}.it + .it{border-top:1px solid var(--line)}
+.thumb{width:46px;height:34px;border-radius:8px;overflow:hidden;flex:none}
+.it .s{font-size:12.5px;color:var(--mute)}
+.face{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:11.5px;color:#081321}
+.live{margin-left:auto;font-size:12px;font-weight:650;color:#ff8f8f}
+</style></head><body>
+<div class="win">
+  <aside class="sb">
+    <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+    <a class="on"><i data-i="home"></i>Home</a><a><i data-i="ride"></i>Ride</a><a><i data-i="explore"></i>Explore</a>
+    <div class="grp">Compete</div><a><i data-i="race"></i>Grand Tour</a><a><i data-i="club"></i>Clubhouse</a><a><i data-i="mountain"></i>Grand Crossing</a>
+    <div class="grp">You</div><a><i data-i="garage"></i>Garage</a><a><i data-i="progress"></i>Progress</a>
+    <div class="dev"><div class="grp" style="padding-top:4px">Devices</div>
+      <a><span class="dotg"></span>Kickr Core<b>212 W</b></a><a><span class="dotg"></span>HRM-Pro<b>96</b></a><a><span class="dotg" style="background:#71839a"></span>Zwift Click<b style="color:var(--mute)">Gear 6</b></a></div>
+  </aside>
+  <section class="main">
+    <div class="tb"><i data-i="sidebar" style="color:var(--soft)"></i><h2>Home</h2>
+      <div class="r"><span class="tbb"><i data-i="search"></i>Search routes</span><span class="tbb"><i data-i="phone"></i>Companion</span><span class="tbb"><i data-i="cloud"></i>14°C</span><div class="avatar" style="width:28px;height:28px;font-size:12px">S</div></div></div>
+    <div class="content">
+      <div class="hero">
+        <p class="eyebrow" style="color:var(--mint)">Next stage · Grand Crossing 4/16</p>
+        <h1>Orchards &amp; meadows</h1>
+        <div class="stats"><span><b class="num">23.8</b> km</span><span><b class="num">72</b> m up</span><span><b class="num">~48</b> min</span><span>Sweet spot 3×8 planned</span></div>
+        <div class="row"><a class="btn primary big">Ride now<kbd>⌘R</kbd></a><a class="btn big">Set up ride…</a><a class="btn big ghost"><i data-i="mountain"></i>Preview in 3D</a></div>
+        <div class="prof"><svg class="profile" data-w="820" data-h="80" style="height:80px"></svg></div>
+      </div>
+      <div class="col">
+        <div class="card"><h3>Friends riding now<span>2 live</span></h3>
+          <div class="it"><div class="face" style="background:#7cc4ff">AL</div><div>Alex<div class="s">Volcano Circuit · 14 km</div></div><span class="live">● Watch</span></div>
+          <div class="it"><div class="face" style="background:#c6a8ff">PK</div><div>Priya<div class="s">Summit CC group ride</div></div><span class="live">● Watch</span></div></div>
+        <div class="card"><h3>Recent rides<span>See all</span></h3>
+          <div class="it"><div class="thumb"><svg class="map" data-w="46" data-h="34" data-r=".3" data-labels="0"></svg></div><div>Lake Alba<div class="s">Tue · 21.8 km · 44 min</div></div></div>
+          <div class="it"><div class="thumb"><svg class="map" data-w="46" data-h="34" data-r=".3" data-labels="0"></svg></div><div>Volcano Circuit<div class="s">Sun · 33.3 km · 1 h 12</div></div></div>
+          <div class="it"><div class="thumb"><svg class="map" data-w="46" data-h="34" data-r=".3" data-labels="0"></svg></div><div>Old harbour<div class="s">Sat · 12.1 km · 26 min</div></div></div></div>
+        <div class="card"><h3>This week<span class="num">2 h 41 m · 3 rides</span></h3>
+          <div style="height:8px;border-radius:6px;background:#ffffff14;overflow:hidden"><div style="width:67%;height:100%;background:var(--mint)"></div></div>
+          <div class="s faint" style="font-size:12.5px;margin-top:8px">67% of your 4 h plan target</div></div>
+      </div>
+    </div>
+  </section>
+</div>
+<script src="design.js"></script></body></html>

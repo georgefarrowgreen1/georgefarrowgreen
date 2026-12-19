@@ -1,0 +1,33 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="design.css">
+<style>
+body{width:390px;height:844px;overflow:hidden;position:relative}
+.mapbox{position:absolute;inset:0 0 auto;height:430px}
+.mapbox::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#060e1ad9,#060e1a00 26%)}
+.status{position:relative;z-index:2;height:47px;display:flex;justify-content:space-between;align-items:center;padding:0 30px;font-weight:650;font-size:15px}
+.head{position:relative;z-index:2;display:flex;gap:10px;align-items:center;padding:4px 16px}
+.round{width:40px;height:40px;border-radius:50%;background:#060e1acc;border:1px solid var(--line2);display:grid;place-items:center}
+.head .btn{margin-left:auto;background:#060e1acc}
+.sheet{position:absolute;left:0;right:0;bottom:0;top:330px;background:var(--deep);border-radius:26px 26px 0 0;border-top:1px solid var(--line2);padding:8px 18px 0;box-shadow:0 -20px 40px #0008}
+.grab{width:38px;height:5px;border-radius:3px;background:#ffffff30;margin:0 auto 12px}
+.sheet h1{font:700 25px/1.1 var(--display);letter-spacing:-.02em}
+.meta{display:flex;gap:14px;font-size:13px;color:var(--soft);margin:6px 0 10px}.meta b{color:var(--ink);font-weight:620}
+.opt{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--surface);border:1px solid var(--line);margin-top:8px;font-size:14px}
+.opt .s{font-size:12px;color:var(--mute)}.opt .v{margin-left:auto;color:var(--soft);display:flex;align-items:center;gap:4px;font-size:13.5px}
+.cta{position:absolute;left:18px;right:18px;bottom:30px}.cta .primary{width:100%}
+.home-ind{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:134px;height:5px;border-radius:3px;background:#fff}
+</style></head><body>
+<div class="mapbox"><svg class="map" data-w="390" data-h="430" data-r=".33" data-cy=".44" data-labels="0"></svg></div>
+<div class="status"><span>9:41</span><span>●●● ▮</span></div>
+<div class="head"><span class="round"><i data-i="chev" style="transform:scaleX(-1)"></i></span><a class="btn sm">Change route<i data-i="down"></i></a><span class="round"><i data-i="mountain"></i></span></div>
+<div class="sheet"><div class="grab"></div>
+  <p class="eyebrow" style="color:var(--mint)">Lago Alba</p>
+  <h1>Orchards &amp; meadows</h1>
+  <div class="meta"><span><b class="num">23.8</b> km</span><span><b class="num">72</b> m up</span><span><b class="num">7.2%</b> max</span><span>14°C</span></div>
+  <svg class="profile" data-w="354" data-h="62" data-labels="0" style="height:62px"></svg>
+  <div class="seg" style="margin-top:12px"><b class="on">Solo</b><b>Group</b><b>Friends</b></div>
+  <div class="opt"><i data-i="power" style="color:var(--sky)"></i><div>Sweet spot 3×8<div class="s">Planned today</div></div><span class="v">Change<i data-i="chev"></i></span></div>
+  <div class="opt"><i data-i="bt"></i><div>Devices<div class="s">Simulated power in Safari</div></div><span class="v" style="color:var(--warn)">Why?<i data-i="chev"></i></span></div>
+</div>
+<div class="cta"><a class="btn primary big">Start ride<i data-i="arrow"></i></a></div>
+<div class="home-ind"></div>
+<script src="design.js"></script></body></html>

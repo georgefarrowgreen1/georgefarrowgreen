@@ -1,0 +1,69 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="design.css">
+<style>
+body{width:1440px;height:900px;overflow:hidden;display:grid;grid-template-columns:1fr 440px;background:var(--night)}
+.stage{position:relative;overflow:hidden}
+.stage .map{position:absolute;inset:0}
+.stage::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,#060e1ae6 0%,#060e1a00 24%,#060e1a00 62%,#060e1af5 92%)}
+.over{position:absolute;z-index:2}
+.head{left:40px;top:28px;right:40px;display:flex;align-items:flex-start;gap:14px}
+.back{width:42px;height:42px;border-radius:50%;background:#ffffff12;border:1px solid var(--line2);display:grid;place-items:center}
+h1{font:700 40px/1.05 var(--display);letter-spacing:-.03em;margin-top:6px}
+.head .meta{display:flex;gap:18px;margin-top:10px;color:var(--soft)} .head .meta b{color:var(--ink);font-weight:620}
+.head .tools{margin-left:auto;display:flex;gap:8px}
+.zoom{right:40px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px}
+.zoom span{width:42px;height:42px;border-radius:12px;background:#060e1acc;border:1px solid var(--line2);display:grid;place-items:center}
+.prof{left:40px;right:40px;bottom:28px}
+.prof .lbl{display:flex;justify-content:space-between;margin-bottom:8px;font-size:13px;color:var(--soft)}
+.prof .lbl b{color:var(--ink);font-weight:600}
+.climb{position:absolute;bottom:62px;font-size:12px;font-weight:600;color:var(--sun);background:#060e1acc;border:1px solid #ffb38140;border-radius:8px;padding:4px 8px;white-space:nowrap}
+.panel{background:var(--deep);border-left:1px solid var(--line);display:flex;flex-direction:column;padding:28px 28px 24px}
+.checks{display:flex;gap:6px;margin-bottom:24px}.steps{display:flex;gap:6px;margin-bottom:22px}
+.steps i{flex:1;height:4px;border-radius:4px;background:var(--mint)} .steps i.off{background:#ffffff18}
+.panel h2{font:650 13px/1 "Inter";letter-spacing:.12em;text-transform:uppercase;color:var(--mute);margin:22px 0 12px}
+.panel h2:first-of-type{margin-top:0}
+.opt{display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:var(--r-md);background:var(--surface);border:1px solid var(--line);margin-bottom:8px}
+.opt .t{font-weight:600}.opt .s{font-size:13px;color:var(--mute)}
+.opt .v{margin-left:auto;color:var(--soft);font-size:14px;display:flex;align-items:center;gap:6px}
+.dev{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.dev div{padding:12px;border-radius:var(--r-md);background:var(--surface);border:1px solid var(--line)}
+.dev b{display:block;font:650 20px/1.1 var(--display);margin:8px 0 2px}.dev span{font-size:12px;color:var(--mute)}
+.dev .ok{color:var(--mint)} .dev .no{color:var(--mute)}
+.foot{margin-top:auto;padding-top:18px;border-top:1px solid var(--line)}
+.sum{display:flex;justify-content:space-between;font-size:13.5px;color:var(--soft);margin-bottom:14px}
+.foot .primary{width:100%}
+</style></head><body>
+<section class="stage">
+  <svg class="map" data-w="1000" data-h="900" data-r=".33" data-cx=".5" data-cy=".47"></svg>
+  <div class="over head"><span class="back"><i data-i="chev" style="transform:scaleX(-1)"></i></span>
+    <div><p class="eyebrow" style="color:var(--mint)">Lago Alba · Anticlockwise</p><h1>Orchards &amp; meadows</h1>
+      <div class="meta"><span><b class="num">23.8</b> km</span><span><b class="num">72</b> m up</span><span><b class="num">7.2%</b> max</span><span><i data-i="cloud" style="vertical-align:-4px"></i> 14°C, light tailwind</span></div></div>
+    <div class="tools"><a class="btn sm">Change route<i data-i="down"></i></a><a class="btn sm"><i data-i="mountain"></i>3D preview</a></div></div>
+  <div class="over zoom"><span><i data-i="plus"></i></span><span><i data-i="minus"></i></span></div>
+  <div class="over prof">
+    <div class="lbl"><span><b>Elevation</b> · two climbs</span><span>Highest 312 m</span></div>
+    <div style="position:relative"><svg class="profile" data-w="920" data-h="120" style="height:120px"></svg>
+      <span class="climb" style="left:11%;bottom:74px">Orchard hills · 1.8 km · 4.1%</span>
+      <span class="climb" style="left:47%;bottom:104px">Meadow ridge · 3.2 km · 5.6%</span></div>
+  </div>
+</section>
+<aside class="panel">
+  <div class="checks"><span class="chip"><i data-i="check" style="color:var(--mint);width:15px"></i>Route</span><span class="chip"><i data-i="check" style="color:var(--mint);width:15px"></i>Devices paired</span><span class="chip"><i data-i="check" style="color:var(--mint);width:15px"></i>Pre-ride check</span></div>
+  <h2>Ride with</h2>
+  <div class="seg"><b class="on">Solo</b><b>Group ride</b><b>Friends</b></div>
+  <div class="opt" style="margin-top:10px"><i data-i="users"></i><div><div class="t">Road riders</div><div class="s">Virtual cyclists on the road</div></div><span class="v">Regular<i data-i="down"></i></span></div>
+  <h2>Workout</h2>
+  <div class="opt"><i data-i="power" style="color:var(--sky)"></i><div><div class="t">Sweet spot 3×8</div><div class="s">Planned today · ERG 252–268 W</div></div><span class="v">Change<i data-i="chev"></i></span></div>
+  <h2>Devices</h2>
+  <div class="dev">
+    <div><i data-i="trainer" class="ok"></i><b class="num">212<small style="font-size:12px;color:var(--mute)"> W</small></b><span>Kickr Core</span></div>
+    <div><i data-i="heart" class="ok"></i><b class="num">96<small style="font-size:12px;color:var(--mute)"> bpm</small></b><span>HRM-Pro</span></div>
+    <div><i data-i="cadence" class="no"></i><b class="num" style="color:var(--mute)">—</b><span>Cadence · optional</span></div>
+  </div>
+  <div class="opt" style="margin-top:8px"><i data-i="mountain"></i><div><div class="t">Trainer feel</div><div class="s">Follows terrain · virtual gears on</div></div><span class="v"><i data-i="chev"></i></span></div>
+  <h2>Companion</h2><div class="opt"><i data-i="phone"></i><div><div class="t">Phone as second screen</div><div class="s">Scan to show turns and readings</div></div><span class="v">Off<i data-i="chev"></i></span></div>
+  <div class="foot">
+    <div class="sum"><span>Solo · Sweet spot 3×8</span><span class="num">~48 min</span></div>
+    <a class="btn primary big">Start ride<i data-i="arrow"></i></a>
+  </div>
+</aside>
+<script src="design.js"></script></body></html>
