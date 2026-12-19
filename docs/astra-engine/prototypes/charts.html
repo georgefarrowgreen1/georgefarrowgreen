@@ -1,0 +1,78 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>
+body{margin:0;background:#0b0f16;font:14px/1.4 Inter,sans-serif;color:#efefef}
+.fig{width:1400px;padding:34px 40px 30px;box-sizing:border-box;background:#0f1e31}
+h2{font:650 22px/1.2 "Inter Display",Inter;margin:0 0 6px;letter-spacing:-.01em}
+.sub{color:#9c9c9c;margin:0 0 18px;font-size:14.5px}
+.legend{display:flex;gap:22px;margin:0 0 10px;color:#c9d2dc;font-size:13.5px}
+.legend span{display:flex;align-items:center;gap:8px}.legend i{width:22px;height:3px;border-radius:2px;display:inline-block}
+.note{color:#9c9c9c;font-size:12.5px;margin-top:10px}
+svg text{font-family:Inter;fill:#9c9c9c;font-size:12px}
+</style></head><body>
+<div class="fig" id="f1">
+  <h2>What your legs feel vs what the road on screen asks for</h2>
+  <p class="sub">Resistance at the wheel during a 150 s ride: flat in a group, a 4% roller, then a 9% wall. Same rider, 84 kg, 260–320 W.</p>
+  <svg id="g1" width="1320" height="120"></svg>
+  <div class="legend" style="margin-top:14px"><span><i style="background:#efefef"></i>A real bike on this road</span><span><i style="background:#e76624"></i>Astra today (default 50% gradient)</span><span><i style="background:#338ced"></i>Proposed trainer control</span></div>
+  <svg id="g2" width="1320" height="390"></svg>
+  <p class="note">Simulated. "Astra today" runs Astra's real terrainLoad() (ride-recorder.js) through a model trainer: 0.35 s link delay, 0.7 s motor response, 22 kg-equivalent flywheel, and the Cw 0.34 that Astra sends. Root-mean-square error against the real bike: today 24.7 N at 50% gradient (14.5 N at 100%), proposed 2.3 N.</p>
+</div>
+<div class="fig" id="f3" style="margin-top:20px">
+  <h2>Air resistance on the flat: trainer vs the virtual road</h2>
+  <p class="sub">Force from air at each speed. Astra's physics uses this rider's own drag area; the trainer is sent a fixed coefficient and never hears about drafting.</p>
+  <div class="legend"><span><i style="background:#e76624"></i>Sent to the trainer today (Cw 0.34, no draft)</span><span><i style="background:#efefef"></i>Astra physics, solo (CdA 0.335 m²)</span><span><i style="background:#338ced"></i>Astra physics, in a group (30% draft)</span></div>
+  <svg id="g3" width="1320" height="330"></svg>
+  <p class="note">Cw is half the air density times the drag area. 0.34 kg/m corresponds to a drag area of about 0.62 m², nearly twice this rider's. Proposed: send Cw = ½ρ·CdA·(1 − draft) and the real headwind, both of which FTMS already supports.</p>
+</div>
+<div class="fig" id="f4" style="margin-top:20px">
+  <h2>Shadow sharpness by distance from the camera</h2>
+  <p class="sub">Approximate size of one shadow-map texel on the ground. Smaller is sharper; a bike is about 170 cm long.</p>
+  <div class="legend"><span><i style="background:#e76624"></i>Today: one 1024² map over ~420 m, sampled to 43 m</span><span><i style="background:#338ced"></i>Proposed: three 2048² cascades to 400 m</span></div>
+  <svg id="g4" width="1320" height="300"></svg>
+  <p class="note">Estimates from map size and coverage (alpine-light.js). Today, beyond 43 m nothing casts a shadow on the terrain; riders use separate projected shadows.</p>
+</div>
+<script src="data.js"></script>
+<script>
+const NS="http://www.w3.org/2000/svg";
+function el(svg,tag,attrs,text){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;svg.appendChild(e);return e;}
+function frame(svg,{x0,x1,y0,y1,L=56,R=40,T=10,B=30,yt,xt,yfmt=v=>v,xfmt=v=>v,ylab,xlab,logy}){
+  const W=+svg.getAttribute("width"),H=+svg.getAttribute("height");
+  const ly=v=>logy?Math.log10(v):v;
+  const X=v=>L+(v-x0)/(x1-x0)*(W-L-R),Y=v=>T+(1-(ly(v)-ly(y0))/(ly(y1)-ly(y0)))*(H-T-B);
+  for(const v of yt){el(svg,"line",{x1:L,x2:W-R,y1:Y(v),y2:Y(v),stroke:v===0?"#474747":"#2a3a50","stroke-width":1});el(svg,"text",{x:L-8,y:Y(v)+4,"text-anchor":"end"},yfmt(v));}
+  for(const v of xt)el(svg,"text",{x:X(v),y:H-B+18,"text-anchor":"middle"},xfmt(v));
+  if(ylab)el(svg,"text",{x:L,y:T-0+0,"text-anchor":"start",dy:-2,style:"fill:#c9d2dc;font-weight:600"},"");
+  return {X,Y,W,H,L,R,T,B};
+}
+function line(svg,pts,color,w=2,dash){el(svg,"path",{d:pts.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join(""),fill:"none",stroke:color,"stroke-width":w,"stroke-linejoin":"round","stroke-linecap":"round",...(dash?{"stroke-dasharray":dash}:{})});}
+// --- figure 1: grade strip + force
+{const s=document.getElementById("g1"),f=frame(s,{x0:0,x1:150,y0:-4,y1:10,yt:[-3,0,5,9],xt:[],yfmt:v=>v+"%",B:6,T:14});
+ el(s,"rect",{x:f.X(14),y:f.T-12,width:f.X(46)-f.X(14),height:f.H-f.T-f.B+12,fill:"#338ced",opacity:.10});
+ el(s,"text",{x:f.X(30),y:f.T,"text-anchor":"middle",style:"fill:#c9d2dc"},"In a group · 30% draft");
+ line(s,D.prop.map(r=>[f.X(r[0]),f.Y(r[1])]),"#c9d2dc",2);
+ el(s,"text",{x:f.L,y:f.T-2,style:"fill:#c9d2dc;font-weight:600"},"Road grade");}
+{const s=document.getElementById("g2"),f=frame(s,{x0:0,x1:150,y0:0,y1:100,yt:[0,20,40,60,80,100],xt:[0,30,60,90,120,150],xfmt:v=>v+" s",yfmt:v=>v+" N"});
+ el(s,"rect",{x:f.X(14),y:f.T,width:f.X(46)-f.X(14),height:f.H-f.T-f.B,fill:"#338ced",opacity:.07});
+ line(s,D.cur50.map(r=>[f.X(r[0]),f.Y(Math.max(0,r[4]))]),"#e76624",2);
+ line(s,D.prop.map(r=>[f.X(r[0]),f.Y(Math.max(0,r[4]))]),"#338ced",2);
+ line(s,D.prop.map(r=>[f.X(r[0]),f.Y(Math.max(0,r[3]))]),"#efefef",2,"5 4");
+ const ann=(t,y,txt,anchor="start")=>el(s,"text",{x:f.X(t),y:f.Y(y),"text-anchor":anchor,style:"fill:#c9d2dc"},txt);
+ ann(16,56,"Drafting: the trainer stays heavy");
+ ann(55,58,"Downhill roller: the trainer is still loading up");
+ ann(100,38,"9% wall: half the resistance at the default setting");}
+// --- figure 3: drag vs speed
+{const s=document.getElementById("g3"),f=frame(s,{x0:0,x1:50,y0:0,y1:70,yt:[0,10,20,30,40,50,60,70],xt:[0,10,20,30,40,50],xfmt:v=>v+" km/h",yfmt:v=>v+" N"});
+ const air=1.225*Math.exp(-880/8500),cda=.335,pts=k=>{const a=[];for(let v=0;v<=50;v+=1){const ms=v/3.6;a.push([f.X(v),f.Y(k*ms*ms)]);}return a;};
+ line(s,pts(.34),"#e76624",2);line(s,pts(.5*air*cda),"#efefef",2);line(s,pts(.5*air*cda*.7),"#338ced",2);
+ const lab=(k,txt,c)=>{const v=46,ms=v/3.6;el(s,"text",{x:f.X(v)-6,y:f.Y(k*ms*ms)-8,"text-anchor":"end",style:"fill:#efefef"},txt);};
+ lab(.34,"56 N at 46 km/h");lab(.5*air*cda,"30 N");lab(.5*air*cda*.7,"21 N");}
+// --- figure 4: shadow texel size
+{const s=document.getElementById("g4"),f=frame(s,{x0:0,x1:400,y0:1,y1:100,logy:true,yt:[1,3,10,30,100],xt:[0,50,100,150,200,250,300,350,400],xfmt:v=>v+" m",yfmt:v=>v+" cm"});
+ const cur=[[0,41],[43,41]];line(s,cur.map(p=>[f.X(p[0]),f.Y(p[1])]),"#e76624",3);
+ el(s,"text",{x:f.X(46),y:f.Y(41)+4,style:"fill:#c9d2dc"},"≈41 cm per texel, then no terrain shadows at all");
+ const casc=[[0,30,60],[30,110,200],[110,400,700]];
+ for(const [a,b,w] of casc){const cm=w/2048*100;line(s,[[f.X(a),f.Y(cm)],[f.X(b),f.Y(cm)]],"#338ced",3);
+   el(s,"text",{x:f.X((a+b)/2),y:f.Y(cm)-9,"text-anchor":"middle",style:"fill:#c9d2dc"},cm.toFixed(cm<10?1:0)+" cm");}
+}
+document.title="done";
+</script></body></html>
