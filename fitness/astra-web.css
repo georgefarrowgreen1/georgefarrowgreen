@@ -279,3 +279,8 @@ body:has(.ax-licence[open]) .aw-dashboard{display:none}
   background:#ffffff0d;border-color:var(--aw-line);color:#d3e2f2;font-size:13px;border-radius:100px}
 .aw-home .aw-browser.aw-ready span{width:7px;height:7px;border-radius:50%;background:var(--aw-mint);flex:none}
 .aw-home .aw-launch>.aw-browser{grid-column:1/-1}
+/* No outlines on Home either; increased contrast keeps them. */
+.aw-home .aw-install a,.aw-home button.aw-secondary,.aw-home .aw-profile,.aw-home button.aw-circle,.aw-home .aw-choice,
+.aw-home .aw-tools button,.aw-home .aw-dashboard,.aw-dashboard .aw-routes button,.aw-home .aw-browser.aw-ready{border-color:transparent}
+.aw-home .aw-exit{box-shadow:none}
+@media(prefers-contrast:more){.aw-home .aw-install a,.aw-home .aw-profile,.aw-home .aw-choice,.aw-home .aw-tools button,.aw-home .aw-dashboard{border-color:#ffffffaa}}

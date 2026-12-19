@@ -1713,6 +1713,13 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       ride.append(paceSummary(),h("div.as-plan",{},block,...workout),status,quick);
     }else{
       const choices=h("div.as-plan.rr-panel.as-basics");
+      // Choosing the route is the first decision in the Ride panel, beside the other choices.
+      const change=trip.querySelector(".as-route-change"),saved=trip.querySelector(".as-favorite");
+      if(change){
+        const routeName=trip.querySelector(".as-place h3")?.textContent||"";
+        choices.append(h("div.as-route-row",{},icon("pin"),
+          h("span",{},"Route",h("small",{},routeName)),change,...(saved?[saved]:[])));
+      }
       if(options.childElementCount)choices.append(setupSection("as-route-options","loop","Route options",routeSummary,options));
       // Keep the native pickers and their existing event, power and workout logic.
       for(const [panel,glyph] of [[block,"team"],[workout[0],"workout"]]){

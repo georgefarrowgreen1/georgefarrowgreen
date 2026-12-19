@@ -254,8 +254,9 @@ private struct Surface: ViewModifier {
   @Environment(\.colorSchemeContrast) private var contrast
   func body(content: Content) -> some View {
     let plate = RoundedRectangle(cornerRadius:radius,style:.continuous)
+    // No outline: the solid fill separates the surface. Increased contrast adds an edge.
     content.background(fill,in:plate)
-      .overlay(plate.strokeBorder(Color.white.opacity(contrast == .increased ? 0.6 : 0.08),lineWidth:1)
+      .overlay(plate.strokeBorder(Color.white.opacity(contrast == .increased ? 0.6 : 0),lineWidth:1)
         .allowsHitTesting(false))
   }
 }
@@ -289,7 +290,6 @@ private struct QuietButton: ButtonStyle {
       .foregroundStyle(Color.white)
       .padding(.horizontal,22).frame(minHeight:52)
       .background(outlined ? Color.clear : raised,in:Capsule(style:.circular))
-      .overlay(Capsule(style:.circular).strokeBorder(Color.white.opacity(0.14),lineWidth:1))
       .opacity(enabled ? configuration.isPressed ? 0.78 : 1 : 0.5)
   }
 }
@@ -1340,8 +1340,6 @@ struct AstraWindow: View {
             startPoint:.top,endPoint:.bottom)
         }.clipShape(RoundedRectangle(cornerRadius:22,style:.continuous))
       }
-      .overlay(RoundedRectangle(cornerRadius:22,style:.continuous)
-        .strokeBorder(Color.white.opacity(0.08),lineWidth:1).allowsHitTesting(false))
   }
 
   private func rideOptions(online:Bool) -> some View {
@@ -1360,7 +1358,7 @@ struct AstraWindow: View {
     } label: {
       Label("Ride options",systemImage:"star").font(.system(size:16,weight:.semibold,design:.rounded))
         .padding(.horizontal,18).frame(minHeight:52)
-        .overlay(Capsule(style:.circular).strokeBorder(Color.white.opacity(0.14),lineWidth:1))
+        .background(raised,in:Capsule(style:.circular))
     }.menuStyle(.borderlessButton).fixedSize()
   }
 

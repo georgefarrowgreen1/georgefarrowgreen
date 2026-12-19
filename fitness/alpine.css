@@ -2718,3 +2718,44 @@ dialog.rr.as-studio::backdrop {background:#03080fd9;backdrop-filter:none}
   .rr.as-studio .al-route-atlas.al-atlas {height:clamp(220px,100dvh - 535px,380px)}
 }
 .rr.as-studio .rr-body :is(.al-course,.as-report,.al-options>.rr-panel) {border-radius:var(--as-radius)}
+/* Route choice opens the Ride panel and reads like the rows below it: icon, title with
+   the current route beneath, and the action in mint on the right. The whole row opens the
+   route browser; only the bookmark sits above it. */
+.rr.as-studio .as-route-row {
+  position:relative;display:flex;align-items:center;gap:12px;min-height:62px;padding:9px 0;
+  color:var(--rr-ink);font-size:16px;letter-spacing:-.016em;font-weight:620;
+}
+.rr.as-studio .as-route-row>svg {width:21px;height:21px;flex:none;color:var(--rr-hot)}
+.rr.as-studio .as-route-row>span {flex:1;min-width:0;display:block}
+.rr.as-studio .as-route-row small {display:block;margin:2px 0 0;color:var(--rr-soft);font-size:13px;font-weight:490;
+  line-height:1.28;letter-spacing:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rr.as-studio .rr-body .as-route-row .as-route-change {
+  position:static;flex:none;display:inline-flex;align-items:center;gap:4px;min-height:44px;padding:0;
+  background:none;border:0;box-shadow:none;color:var(--rr-hot);font-size:16px;font-weight:570;
+}
+.rr.as-studio .as-route-row .as-route-change::before {content:"";position:absolute;inset:0}
+.rr.as-studio .as-route-row .as-route-change svg {color:var(--rr-soft)}
+.rr.as-studio .as-route-row .as-route-change:focus-visible {outline:0}
+.rr.as-studio .as-route-row:has(.as-route-change:focus-visible) {outline:3px solid var(--rr-hot);outline-offset:-3px;border-radius:14px}
+.rr.as-studio .rr-body .as-route-row .as-favorite {
+  position:relative;z-index:1;order:1;flex:none;width:40px;margin-left:auto;height:40px;min-height:40px;padding:0;
+  display:grid;place-items:center;background:none;border:0;box-shadow:none;color:var(--rr-soft);
+}
+.rr.as-studio .rr-body .as-route-row .as-route-change {order:2}
+.rr.as-studio .as-route-row .as-favorite[aria-pressed=true] {color:var(--rr-hot)}
+.rr.as-studio .as-route-row .as-favorite:hover {color:var(--rr-ink)}
+
+/* No outlines: solid surfaces separate themselves from the scene. Increased contrast keeps an edge. */
+.rr.as-studio .rr-body :is(.rr-panel,.as-status,.as-pace,.al-anywhere,.as-nav),
+.rr.as-studio .as-links>button,.rr.as-studio :is(.rr-bar,.rr-foot) :is(button,select),.as-studio button.al-preview,
+.rr.as-studio .al-course>.al-explore,.rr.as-studio .as-speed,.rr.as-studio .as-ridden,
+.rr.as-studio .rr-body .rr-field :is(input,select),.rr.as-studio .rr-body .al-anywhere select,
+.rr.as-studio .al-atlas .al-map-tools {border-color:transparent;box-shadow:none}
+/* The route title and map stand on the scene, without a box behind them. */
+.rr.as-studio .rr-body .rr-panel.al-course {background:none;border:0;box-shadow:none;overflow:visible}
+.rr.as-studio .al-course>.al-explore {background:#0f1e31;border-radius:var(--as-radius);overflow:hidden}
+.rr.as-studio .al-course .al-tour {padding-inline:2px}
+@media (prefers-contrast:more) {
+  .rr.as-studio .rr-body :is(.rr-panel,.as-status,.as-pace,.as-nav),.rr.as-studio .as-links>button,
+  .rr.as-studio :is(.rr-bar,.rr-foot) button,.rr.as-studio .al-course>.al-explore {border:1px solid #ffffffaa}
+}
