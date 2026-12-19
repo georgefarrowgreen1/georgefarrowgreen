@@ -22,7 +22,7 @@ import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls
 import {drawMap,cafes,cafeAt,riddenPath,cover,terrain,snowRise} from "./alpine-land.js";
 import {h,icon,svg} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
-import {portal,VOLCANO,volcano,bendPreview,publicRoads,dashboardProfile,packetRiders,forecast,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup} from "./alpine-course.js";
+import {portal,VOLCANO,volcano,bendPreview,publicRoads,dashboardProfile,packetRiders,forecast,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup,roadHeight} from "./alpine-course.js";
 import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour,skinColour} from "./alpine-scene.js";
 import {summitBend} from "./alpine-scenery.js";
 import {dayCycle,lighting,weatherLayer} from "./alpine-light.js";
@@ -1786,6 +1786,36 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       .map(r=>[r.id,r.edge,r.s,r.dir,r.lane,r.speed,r.metres,r.kit,r.label,r.stand>=.5]):null;
     replay.push([state.seconds,state.edge,state.s,state.dir,state.speed,state.metres,state.lane,state.pick,shot,standing,...(discontinuity?[true]:[])]);
   }
+  // Height along the ride from its replay. Scrub to read it; let go to replay from there.
+  function elevationReplay(samples,play){
+    const points=[];
+    for(const p of samples){
+      let y;try{y=roadHeight(p[1],p[2]);}catch{continue;}
+      if(Number.isFinite(y)&&Number.isFinite(p[5]))points.push([p[5],y,p[0]]);
+    }
+    if(points.length<4)return null;
+    const start=points[0][0],end=points.at(-1)[0];
+    if(!(end-start>200))return null;
+    const step=Math.max(1,Math.floor(points.length/300)),line=points.filter((p,i)=>i%step===0||i===points.length-1);
+    const low=Math.min(...line.map(p=>p[1])),top=Math.max(...line.map(p=>p[1])),span=Math.max(8,top-low);
+    const W=600,H=150,x=m=>((m-start)/(end-start)*W).toFixed(1),y=v=>(H-6-(v-low)/span*(H-18)).toFixed(1);
+    const d=line.map((p,i)=>(i?"L":"M")+x(p[0])+" "+y(p[1])).join("");
+    const chart=svg(`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path class="as-climb-fill" d="${d}L${W} ${H}L0 ${H}Z"/><path class="as-climb-line" d="${d}"/><line class="as-climb-mark" x1="0" x2="0" y1="0" y2="${H}"/></svg>`);
+    const mark=chart.querySelector("line");
+    const read=h("span",{},far(end-start)+" · "+(top-low<2?"Flat":high(top-low)+" range"));
+    const scrub=h("input",{type:"range",min:0,max:line.length-1,step:1,value:0,"aria-label":"Replay from a point on the ride"});
+    const show=()=>{
+      const p=line[+scrub.value];
+      mark.setAttribute("x1",x(p[0]));mark.setAttribute("x2",x(p[0]));figure.classList.add("as-reading");
+      read.textContent=far(p[0]-start)+" · "+high(p[1]);
+      scrub.setAttribute("aria-valuetext",read.textContent);
+    };
+    scrub.addEventListener("input",show);
+    scrub.addEventListener("change",()=>play(line[+scrub.value][2]));
+    const figure=h("div.as-climb-chart",{},chart,scrub);
+    return h("section.rr-panel.as-climb",{},h("h3",{},icon("mountain",19),"Elevation",read),figure,
+      h("small.as-climb-hint",{},"Drag along the profile and let go to replay from there"));
+  }
   function review(ride,stats,averages,name,download,discard){
     area="Ride";
     replay=ride.replay||[];
@@ -1886,10 +1916,30 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     for(const b of exports)if(b===download)b.append(icon("chev",16));
     const started=new Date(ride.start||Date.now());
     const when=started.toLocaleDateString(undefined,{weekday:"long",day:"numeric",month:"short"})+" · "+started.toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"});
-    const head=banner("Ride complete · "+location(),roadName(),when);
+    // The ride's own name is the title; the pencil edits it in the save panel.
+    const field=name.querySelector?.("input")||name;
+    const head=banner("Ride complete · "+location(),field.value||roadName(),when+" · "+roadName(),
+      btn(icon("edit",18),()=>{field.focus();field.select?.();},".as-rename"));
+    head.querySelector(".as-rename").setAttribute("aria-label","Rename ride");
+    const heading=head.querySelector("h3");
+    const titleRow=h("div.as-title");
+    heading.before(titleRow);titleRow.append(heading,head.querySelector(".as-rename"));
+    field.addEventListener("input",()=>{heading.textContent=field.value.trim()||roadName();heading.title=heading.textContent;});
+    // Personal bests only where this ride beat a time already in the record book.
+    const bests=[];
+    if(run&&!run.assisted){
+      const course=run.finish&&book.records?.[run.key];
+      if(course&&run.finish<course.seconds)bests.push("Course PB · "+duration(run.finish));
+      for(const [key,effort] of Object.entries(run.climbs||{})){
+        const before=book.climbs?.[key];
+        if(before&&effort.seconds<before.seconds)bests.push("Climb PB · "+duration(effort.seconds));
+      }
+    }
+    if(bests.length)head.querySelector(".as-place").append(h("div.as-bests",{},bests.map(b=>h("span.as-best",{},icon("mountain",14),b))));
+    const climb=hasReplay&&elevationReplay(replay,t=>watch(replay,Math.max(0,t-2)));
     return h("div.as-finish",{},
       h("section.rr-panel.as-report",{},head,stats,
-        h("div.as-review-grid",{},routeMap&&h("section.rr-panel.as-map",{},routeMap),detail,averages,
+        h("div.as-review-grid",{},routeMap&&h("section.rr-panel.as-map",{},routeMap),climb,detail,averages,
           analysisPanel(ride.analysis,hasReplay?t=>watch(replay,Math.max(0,t-2)):null),timeResult(state.homePlan,state.seconds))),
       h("div.as-group",{},keep,exports.length>0&&h("div.as-links.as-export",{},exports),discard));
   }

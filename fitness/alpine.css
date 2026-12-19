@@ -2849,3 +2849,22 @@ dialog.rr.as-studio::backdrop {background:#03080fd9;backdrop-filter:none}
 .rr .al-hud .al-names span {background:#0f1e31e6}
 @media (prefers-contrast:more){.rr .al-hud {--glass:#0f1e31;--rim:#ffffffaa}}
 @media (prefers-reduced-transparency:reduce){.rr .al-hud {--glass:#0f1e31}}
+/* Finish title, personal bests and the elevation replay. */
+.rr.as-studio .as-report .al-tour {display:flex;align-items:flex-end;gap:12px}
+.rr.as-studio .as-report .al-tour>.as-place {flex:1;min-width:0}
+.rr.as-studio .as-report .as-place h3 {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rr.as-studio .rr-body button.as-rename {flex:none;width:44px;height:44px;min-height:44px;padding:0;display:grid;place-items:center;border-radius:50%;background:var(--as-raised);border:0;box-shadow:none;color:var(--rr-ink);margin-bottom:6px}
+.rr.as-studio .as-bests {display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.rr.as-studio .as-best {display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:30px;background:#ffb3811f;color:var(--as-sun);font-size:13px;font-weight:650;text-shadow:none}
+.rr.as-studio .as-climb-chart {position:relative;margin-top:12px;border-radius:12px;overflow:hidden}
+.rr.as-studio .as-climb-chart svg {display:block;width:100%;height:clamp(110px,15dvh,150px)}
+.rr.as-studio .as-climb-fill {fill:#8ff7d926}
+.rr.as-studio .as-climb-line {fill:none;stroke:var(--rr-hot);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.rr.as-studio .as-climb-mark {stroke:var(--rr-ink);stroke-width:1;vector-effect:non-scaling-stroke;opacity:0}
+.rr.as-studio .as-reading .as-climb-mark {opacity:.8}
+.rr.as-studio .as-climb-chart input {position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
+.rr.as-studio .as-climb-chart:has(input:focus-visible) {outline:2px solid var(--rr-hot);outline-offset:2px}
+.rr.as-studio .as-climb-hint {display:block;margin-top:8px;color:var(--rr-soft);font-size:12px}
+.rr.as-studio .as-report .as-title {display:flex;align-items:center;gap:12px;min-width:0}
+.rr.as-studio .as-report .as-title h3 {min-width:0}
+.rr.as-studio .rr-body .as-title button.as-rename {margin:0}
