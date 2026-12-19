@@ -240,6 +240,59 @@ private let iris = Color(red:0.81,green:0.73,blue:1)
 private let dawn = Color(red:1,green:0.78,blue:0.62)
 private let sky = Color(red:0.59,green:0.88,blue:1)
 private let bloom = Color(red:1,green:0.64,blue:0.72)
+// Ride-first home: opaque surfaces and one mint accent for the primary action.
+private let night = Color(red:0.024,green:0.055,blue:0.102)
+private let panel = Color(red:0.059,green:0.118,blue:0.192)
+private let raised = Color(red:0.082,green:0.157,blue:0.247)
+private let mint = Color(red:0.56,green:0.97,blue:0.85)
+private let mintInk = Color(red:0.012,green:0.149,blue:0.122)
+private let soft = Color(red:0.66,green:0.72,blue:0.80)
+
+private struct Surface: ViewModifier {
+  let radius:CGFloat
+  var fill:Color = panel
+  @Environment(\.colorSchemeContrast) private var contrast
+  func body(content: Content) -> some View {
+    let plate = RoundedRectangle(cornerRadius:radius,style:.continuous)
+    content.background(fill,in:plate)
+      .overlay(plate.strokeBorder(Color.white.opacity(contrast == .increased ? 0.6 : 0.08),lineWidth:1)
+        .allowsHitTesting(false))
+  }
+}
+
+extension View {
+  fileprivate func astraSurface(_ radius:CGFloat,fill:Color = panel) -> some View {
+    modifier(Surface(radius:radius,fill:fill))
+  }
+}
+
+/// Exactly one per screen: Ride now on Home.
+private struct MintButton: ButtonStyle {
+  @Environment(\.isEnabled) var enabled
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.system(size:17,weight:.semibold,design:.rounded))
+      .foregroundStyle(mintInk)
+      .padding(.horizontal,26).frame(minHeight:52)
+      .background(mint,in:Capsule(style:.circular))
+      .shadow(color:mint.opacity(0.22),radius:14,y:6)
+      .opacity(enabled ? configuration.isPressed ? 0.82 : 1 : 0.5)
+  }
+}
+
+private struct QuietButton: ButtonStyle {
+  var outlined = false
+  @Environment(\.isEnabled) var enabled
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.system(size:16,weight:.semibold,design:.rounded))
+      .foregroundStyle(Color.white)
+      .padding(.horizontal,22).frame(minHeight:52)
+      .background(outlined ? Color.clear : raised,in:Capsule(style:.circular))
+      .overlay(Capsule(style:.circular).strokeBorder(Color.white.opacity(0.14),lineWidth:1))
+      .opacity(enabled ? configuration.isPressed ? 0.78 : 1 : 0.5)
+  }
+}
 
 private extension RideDestination {
   var light: Color {
@@ -975,6 +1028,22 @@ struct AstraWindow: View {
       Text("Astra").font(.system(size:32,weight:.bold,design:.rounded)).tracking(-0.7)
         .shadow(color:.black.opacity(0.35),radius:8,y:2)
       Spacer()
+      headerControls(rider,online:online,standalone:standalone)
+    }
+  }
+
+  private func toolbar(_ rider:String, online:Bool, standalone:Bool) -> some View {
+    HStack(spacing:10) {
+      Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:30,height:30)
+        .accessibilityHidden(true)
+      Text("Home").font(.system(size:20,weight:.semibold,design:.rounded)).accessibilityAddTraits(.isHeader)
+      Spacer()
+      headerControls(rider,online:online,standalone:standalone)
+    }
+  }
+
+  @ViewBuilder private func headerControls(_ rider: String?, online: Bool, standalone: Bool) -> some View {
+    HStack(spacing:12) {
       if let name = rider {
         if online && !standalone {
           Button { host.launch(watch:true) } label: {
@@ -1118,36 +1187,286 @@ struct AstraWindow: View {
     }.padding(16).astraGlass(22)
   }
 
+  // MARK: Ride-first home: sidebar, one hero and a quiet column beside it.
+
+  private func sideItem(_ item:RideDestination,online:Bool) -> some View {
+    let available = item.available(online:online)
+    return Button { host.launch(item) } label: {
+      HStack(spacing:11) {
+        Image(systemName:item.symbol).font(.system(size:14,weight:.semibold))
+          .foregroundStyle(item == .ride ? mint : soft).frame(width:20)
+        Text(item.label).font(.system(size:14,weight:.medium)).foregroundStyle(.white)
+        Spacer(minLength:0)
+      }.padding(.horizontal,10).frame(height:32).contentShape(Rectangle())
+    }.buttonStyle(SoftPress()).disabled(!available)
+      .accessibilityLabel(item.label).accessibilityHint(available ? item.detail : "Sign in to join")
+      .help(available ? item.detail : "Sign in to join")
+  }
+
+  private func sideTitle(_ title:String) -> some View {
+    Text(title).font(.system(size:11,weight:.semibold)).foregroundStyle(soft.opacity(0.8))
+      .padding(.horizontal,10).padding(.top,14).padding(.bottom,3)
+      .accessibilityAddTraits(.isHeader)
+  }
+
+  private func sideSensor(_ role:SensorRole) -> some View {
+    let link = host.paired[role]
+    let integrated = role == .power && host.paired.powerViaTrainer
+    let connected = link != nil || integrated
+    // A tap pairs. Disconnecting asks for the context menu, so a stray click mid-warm-up
+    // never drops the trainer.
+    return Button { if !connected { host.pair(role) } } label: {
+      HStack(spacing:9) {
+        Circle().fill(connected ? mint : soft.opacity(0.5)).frame(width:7,height:7)
+        Text(role.label).font(.system(size:13,weight:.medium)).foregroundStyle(.white)
+          .lineLimit(1).minimumScaleFactor(0.85)
+        Spacer(minLength:4)
+        if host.pairing == role {
+          ProgressView().controlSize(.mini).accessibilityLabel("Pairing " + role.label)
+        } else {
+          Text(link?.name ?? (integrated ? "Via trainer" : "Pair"))
+            .font(.system(size:12,weight:.medium)).foregroundStyle(connected ? soft : mint)
+            .lineLimit(1).truncationMode(.middle).frame(maxWidth:92,alignment:.trailing)
+        }
+      }.frame(height:26).contentShape(Rectangle())
+    }.buttonStyle(SoftPress()).disabled(!host.ready)
+      .contextMenu {
+        if link != nil { Button("Disconnect " + role.label) { host.pair(role) } }
+        if integrated { Button("Pair a separate " + role.label.lowercased()) { host.pair(role) } }
+      }
+      .accessibilityLabel(role.label + (connected ? ", connected" : ", not paired"))
+      .help(link.map { $0.name + ". Control-click to disconnect." } ??
+        (integrated ? "Your smart trainer reports power. Control-click to pair a separate meter." : "Pair " + role.label))
+  }
+
+  private func sidebar(online:Bool, standalone:Bool) -> some View {
+    VStack(alignment:.leading,spacing:1) {
+      sideItem(.ride,online:online)
+      sideItem(.explore,online:online)
+      sideTitle("Compete")
+      sideItem(.race,online:online)
+      if !standalone { sideItem(.clubhouse,online:online) }
+      sideItem(.crossing,online:online)
+      sideTitle("You")
+      sideItem(.garage,online:online)
+      sideItem(.progress,online:online)
+      Spacer(minLength:18)
+      Divider().overlay(Color.white.opacity(0.08)).padding(.bottom,8)
+      HStack {
+        Text("Devices").font(.system(size:11,weight:.semibold)).foregroundStyle(soft.opacity(0.8))
+          .accessibilityAddTraits(.isHeader)
+        Spacer()
+        Image(systemName:"antenna.radiowaves.left.and.right").font(.system(size:10,weight:.semibold))
+          .foregroundStyle(soft.opacity(0.8)).help("Mac Bluetooth")
+      }.padding(.horizontal,10).padding(.bottom,4)
+      ForEach(SensorRole.allCases,id:\.rawValue) { role in sideSensor(role).padding(.horizontal,10) }
+      Button { host.launch(option:"checks") } label: {
+        Label("Pre-ride check",systemImage:"checkmark.circle").font(.system(size:13,weight:.medium))
+          .foregroundStyle(soft).frame(maxWidth:.infinity,alignment:.leading)
+          .padding(.horizontal,10).frame(height:30).contentShape(Rectangle())
+      }.buttonStyle(SoftPress()).disabled(!host.ready)
+      if online {
+        HStack {
+          Label("Phone Companion",systemImage:"iphone").font(.system(size:13,weight:.medium))
+            .foregroundStyle(soft).accessibilityHidden(true)
+          Spacer()
+          Toggle("Phone Companion",isOn:$host.companion).labelsHidden().toggleStyle(.switch)
+            .controlSize(.mini).tint(mint)
+        }.padding(.horizontal,10).frame(height:30)
+          .help(standalone ? "Open Companion at astra.inflite.ai with this Astra account." :
+            "Share live directions and readings with your phone.")
+      } else {
+        HStack {
+          Label("Sync on sign-in",systemImage:"arrow.triangle.2.circlepath").font(.system(size:13,weight:.medium))
+            .foregroundStyle(soft).accessibilityHidden(true)
+          Spacer()
+          Toggle("Sync rides on sign-in",isOn:$host.autoSync).labelsHidden().toggleStyle(.switch)
+            .controlSize(.mini).tint(mint)
+        }.padding(.horizontal,10).frame(height:30)
+      }
+    }.padding(12).frame(width:236).frame(maxHeight:.infinity,alignment:.top)
+      .astraSurface(20,fill:night.opacity(0.94))
+  }
+
+  private func stat(_ value:String,_ unit:String) -> some View {
+    HStack(alignment:.firstTextBaseline,spacing:4) {
+      Text(value).font(.system(size:17,weight:.semibold,design:.rounded)).monospacedDigit()
+      Text(unit).font(.system(size:15,weight:.medium)).foregroundStyle(soft)
+    }
+  }
+
+  private func hero(online:Bool) -> some View {
+    let p = host.passport
+    let recent = p?.last
+    let stage = p?.crossing.flatMap { $0.complete < $0.total ? $0 : nil }
+    return VStack(alignment:.leading,spacing:14) {
+      Spacer(minLength:0)
+      Text(stage.map { "Next stage · Grand Crossing \($0.complete + 1)/\($0.total)" } ??
+        (recent == nil ? "Your first ride" : "Ride again"))
+        .font(.system(size:12,weight:.bold)).tracking(1.6).textCase(.uppercase).foregroundStyle(mint)
+      Text(recent ?? "Ready to ride?")
+        .font(.system(size:44,weight:.bold,design:.rounded)).tracking(-1.4)
+        .lineLimit(2).minimumScaleFactor(0.7)
+        .shadow(color:.black.opacity(0.5),radius:12,y:3)
+        .accessibilityAddTraits(.isHeader)
+      if let p, p.rides > 0 {
+        HStack(spacing:22) {
+          stat(p.distance.formatted(),p.imperial ? "mi ridden" : "km ridden")
+          stat(p.rides.formatted(),p.rides == 1 ? "ride" : "rides")
+          stat(p.peaks.formatted(),p.peaks == 1 ? "summit" : "summits")
+          Label(p.bike,systemImage:"bicycle").font(.system(size:15,weight:.medium)).foregroundStyle(soft)
+        }.lineLimit(1).minimumScaleFactor(0.8).accessibilityElement(children:.combine)
+      }
+      HStack(spacing:12) {
+        Button { host.launch(option:recent == nil ? "onboarding" : "quick") } label: {
+          HStack(spacing:12) {
+            Text(recent == nil ? "Start guided setup" : "Ride now")
+            Text("⌘R").font(.system(size:11,weight:.bold,design:.rounded))
+              .padding(.horizontal,6).padding(.vertical,3)
+              .background(mintInk.opacity(0.12),in:RoundedRectangle(cornerRadius:5))
+              .accessibilityHidden(true)
+          }
+        }.buttonStyle(MintButton()).keyboardShortcut("r",modifiers:.command)
+          .help(recent == nil ? "Set up your rider, bike and devices." :
+            "Reuse your last setup. A recent solo ride can start once you pedal with a paired power source.")
+        Button("Set up ride…") { host.launch(.ride) }.buttonStyle(QuietButton())
+        rideOptions(online:online)
+      }
+    }.padding(30).frame(maxWidth:.infinity,minHeight:430,alignment:.bottomLeading)
+      .background {
+        ZStack(alignment:.bottom) {
+          Skyline().overlay { SkyLight(region:host.passport?.region) }
+          LinearGradient(colors:[.clear,night.opacity(0.35),night.opacity(0.92)],
+            startPoint:.top,endPoint:.bottom)
+        }.clipShape(RoundedRectangle(cornerRadius:22,style:.continuous))
+      }
+      .overlay(RoundedRectangle(cornerRadius:22,style:.continuous)
+        .strokeBorder(Color.white.opacity(0.08),lineWidth:1).allowsHitTesting(false))
+  }
+
+  private func rideOptions(online:Bool) -> some View {
+    let p = host.passport
+    return Menu {
+      if let p, !p.favorites.isEmpty {
+        Section("Favourite routes") {
+          ForEach(p.favorites.indices,id:\.self) { i in
+            Button(p.favorites[i]) { host.launch(option:"favorite",favorite:i) }
+          }
+        }
+      }
+      Button("Pre-ride check") { host.launch(option:"checks") }
+      if online { Button("Route from phone") { host.launch(option:"handoff") } }
+      if p?.last != nil { Button("Guided setup") { host.launch(option:"onboarding") } }
+    } label: {
+      Label("Ride options",systemImage:"star").font(.system(size:16,weight:.semibold,design:.rounded))
+        .padding(.horizontal,18).frame(minHeight:52)
+        .overlay(Capsule(style:.circular).strokeBorder(Color.white.opacity(0.14),lineWidth:1))
+    }.menuStyle(.borderlessButton).fixedSize()
+  }
+
+  private func crossingCard() -> some View {
+    let item = RideDestination.crossing
+    let crossing = host.passport?.crossing
+    return Button { host.launch(item) } label: {
+      VStack(alignment:.leading,spacing:10) {
+        HStack {
+          Label(item.label,systemImage:"flag").font(.system(size:15,weight:.semibold))
+          Spacer()
+          if let crossing {
+            Text("Stage \(min(crossing.complete + 1,crossing.total)) of \(crossing.total)")
+              .font(.system(size:13,weight:.medium)).foregroundStyle(soft).monospacedDigit()
+          }
+        }
+        ProgressView(value:Double(crossing?.percent ?? 0),total:100)
+          .progressViewStyle(.linear).tint(dawn).accessibilityHidden(true)
+        Text(crossing?.detail ?? item.detail).font(.system(size:13)).foregroundStyle(soft)
+      }.foregroundStyle(.white).padding(18).frame(maxWidth:.infinity,alignment:.leading)
+        .astraSurface(18).contentShape(Rectangle())
+    }.buttonStyle(SoftPress()).accessibilityLabel(item.label)
+      .accessibilityValue(crossing?.detail ?? item.detail)
+  }
+
+  private func shortcutCard(_ item:RideDestination,online:Bool) -> some View {
+    let available = item.available(online:online)
+    return Button { host.launch(item) } label: {
+      HStack(spacing:12) {
+        Image(systemName:item.symbol).font(.system(size:15,weight:.semibold)).foregroundStyle(item.light)
+          .frame(width:34,height:34).background(raised,in:Circle())
+        VStack(alignment:.leading,spacing:2) {
+          Text(item.label).font(.system(size:15,weight:.semibold))
+          Text(available ? item.detail : "Sign in to join").font(.system(size:13)).foregroundStyle(soft)
+        }.lineLimit(1)
+        Spacer(minLength:0)
+        Image(systemName:"chevron.right").font(.system(size:12,weight:.bold)).foregroundStyle(soft)
+      }.foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:58).contentShape(Rectangle())
+    }.buttonStyle(SoftPress()).disabled(!available).accessibilityLabel(item.label)
+  }
+
+  private func homeColumn(online:Bool, standalone:Bool) -> some View {
+    VStack(spacing:14) {
+      crossingCard()
+      VStack(spacing:0) {
+        shortcutCard(.explore,online:online)
+        Divider().overlay(Color.white.opacity(0.06)).padding(.leading,60)
+        shortcutCard(.race,online:online)
+        if !standalone {
+          Divider().overlay(Color.white.opacity(0.06)).padding(.leading,60)
+          shortcutCard(.clubhouse,online:online)
+        }
+        Divider().overlay(Color.white.opacity(0.06)).padding(.leading,60)
+        shortcutCard(.garage,online:online)
+      }.padding(.vertical,4).astraSurface(18)
+      if !host.status.isEmpty || !host.pending.isEmpty { notices }
+      Spacer(minLength:0)
+    }
+  }
+
+  private func home(rider:String, online:Bool, standalone:Bool, compact:Bool) -> some View {
+    HStack(alignment:.top,spacing:18) {
+      sidebar(online:online,standalone:standalone)
+      VStack(alignment:.leading,spacing:16) {
+        toolbar(rider,online:online,standalone:standalone)
+        HStack(alignment:.top,spacing:18) {
+          hero(online:online)
+          if !compact { homeColumn(online:online,standalone:standalone).frame(width:320) }
+        }
+        if compact { homeColumn(online:online,standalone:standalone) }
+      }.frame(maxWidth:.infinity,alignment:.topLeading)
+    }.disabled(!host.ready)
+  }
+
   func welcome(rider: String?, online: Bool, standalone: Bool = false,
                page:Binding<AstraAccess> = .constant(.entry)) -> some View {
     GeometryReader { box in
       let compact = box.size.width < 1040
-      ScrollView {
-        VStack(alignment:.leading,spacing:18) {
-          header(page.wrappedValue == .renew || host.issuedRecoveryCode != nil ? nil : rider,
-            online:online,standalone:standalone).disabled(host.issuedRecoveryCode != nil)
-          Spacer(minLength:compact ? 4 : 22)
-          if let code = host.issuedRecoveryCode {
-            AstraRecoveryReceipt(code:code) {
-              page.wrappedValue = .entry
-              host.dismissRecoveryCode()
-            }.frame(maxWidth:.infinity)
-          } else if rider == nil || (standalone && page.wrappedValue == .renew) {
-            accountAccess(page,compact:compact)
-          } else {
-            HStack(alignment:.bottom,spacing:compact ? 20 : 32) {
-              VStack(alignment:.leading,spacing:16) {
-                launchpad(online:online,standalone:standalone)
-                if !host.status.isEmpty || !host.pending.isEmpty { notices }
-              }.frame(maxWidth:.infinity,alignment:.leading)
-              devices(online:online,standalone:standalone).frame(width:compact ? 322 : 363)
+      let signedIn = host.issuedRecoveryCode == nil && rider != nil && !(standalone && page.wrappedValue == .renew)
+      if signedIn, let rider {
+        ScrollView {
+          home(rider:rider,online:online,standalone:standalone,compact:compact)
+            .padding(compact ? 14 : 18)
+            .frame(maxWidth:1500,minHeight:box.size.height - (compact ? 28 : 36),alignment:.top)
+            .frame(maxWidth:.infinity)
+        }.background(night)
+      } else {
+        ScrollView {
+          VStack(alignment:.leading,spacing:18) {
+            header(page.wrappedValue == .renew || host.issuedRecoveryCode != nil ? nil : rider,
+              online:online,standalone:standalone).disabled(host.issuedRecoveryCode != nil)
+            Spacer(minLength:compact ? 4 : 22)
+            if let code = host.issuedRecoveryCode {
+              AstraRecoveryReceipt(code:code) {
+                page.wrappedValue = .entry
+                host.dismissRecoveryCode()
+              }.frame(maxWidth:.infinity)
+            } else {
+              accountAccess(page,compact:compact)
             }
           }
+          .padding(.horizontal,compact ? 26 : 52)
+          .padding(.top,24).padding(.bottom,compact ? 34 : 56)
+          .frame(maxWidth:1340,minHeight:box.size.height)
+          .frame(maxWidth:.infinity)
         }
-        .padding(.horizontal,compact ? 26 : 52)
-        .padding(.top,24).padding(.bottom,compact ? 34 : 56)
-        .frame(maxWidth:1340,minHeight:box.size.height)
-        .frame(maxWidth:.infinity)
       }
     }
     .foregroundStyle(.white)

@@ -253,3 +253,29 @@ body:has(.ax-licence[open]) .aw-dashboard{display:none}
   .aw-home .aw-dashboard{width:clamp(271px,24vw,410px);max-height:calc(100% - 150px);top:calc(50% + 24px)}
 }
 @media(prefers-reduced-transparency:reduce){.aw-home .aw-dashboard,.aw-home .aw-profile,.aw-home .aw-tools button,.aw-home .aw-choice{background:#11293f}}
+/* Ride first (Astra 11.7): opaque surfaces, one mint action, plain secondary controls. */
+.aw-home,.ax-licence{--aw-glass:#0f1e31eb;--aw-line:#ffffff1f;--aw-top:0 10px 28px #0008143d;--aw-fill:#8ff7d9;--aw-ink:#03261f}
+.aw-home::after{
+  background:linear-gradient(90deg,#060e1ae6,#060e1a99 34%,#060e1a1f 62%),
+    linear-gradient(#060e1a80,transparent 22%,transparent 60%,#060e1ad9);
+}
+.aw-home .aw-install a,.aw-home button.aw-secondary,.aw-home .aw-profile,
+.aw-home button.aw-circle,.aw-home .aw-choice,.aw-home .aw-tools button,.aw-home .aw-dashboard{
+  background:var(--aw-glass);border:1px solid var(--aw-line);box-shadow:var(--aw-top);
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}
+.aw-home .aw-choice,.aw-home .aw-tools button,.aw-home .aw-install a,.aw-home button.aw-secondary{background:#15283f}
+.aw-home .aw-action{background:var(--aw-fill);box-shadow:0 8px 26px #8ff7d933}
+.aw-home .aw-action:hover{filter:brightness(1.05)}
+.aw-home .aw-dashboard{border-radius:22px}
+.aw-home .aw-profile{border-radius:22px}
+.aw-dashboard .aw-routes button{background:#15283f;border-color:#ffffff14}
+.aw-home .aw-exit{background:#15283f;box-shadow:0 0 0 1px #ffffff22}
+.aw-home .aw-browser{display:flex;gap:10px;align-items:flex-start;margin:2px 0 0;padding:11px 14px;border-radius:16px;
+  font-size:14px;line-height:1.4;background:#ffd27a14;border:1px solid #ffd27a3a;color:#ffe7b5;text-wrap:pretty}
+.aw-home .aw-browser b{color:#fff1d2;font-weight:640}
+.aw-home .aw-browser svg{flex:none;color:#ffd27a;margin-top:1px}
+.aw-home .aw-browser.aw-ready{align-items:center;padding:7px 13px;width:max-content;max-width:100%;box-sizing:border-box;
+  background:#ffffff0d;border-color:var(--aw-line);color:#d3e2f2;font-size:13px;border-radius:100px}
+.aw-home .aw-browser.aw-ready span{width:7px;height:7px;border-radius:50%;background:var(--aw-mint);flex:none}
+.aw-home .aw-launch>.aw-browser{grid-column:1/-1}

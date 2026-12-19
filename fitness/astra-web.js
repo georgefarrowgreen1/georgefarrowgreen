@@ -91,6 +91,12 @@ async function phone(event,send){
   finally{busy=trigger.disabled=false;}
 }
 
+// Say what this browser can do before the ride, not after it starts.
+function browserNote(){
+  if(navigator.bluetooth?.requestDevice)return h("p.aw-browser.aw-ready",{},h("span",{"aria-hidden":"true"}),"Trainer pairing ready in this browser");
+  return h("p.aw-browser",{},icon("info",18),h("span",{},h("b",{},"This browser can’t pair trainers. "),
+    "You can ride with simulated power, or use Chrome on desktop or Android, or Astra for Mac, to ride with your trainer."));
+}
 function render(){
   home.querySelector(".aw-dashboard")?.remove();
   home.classList.toggle("aw-connected",!!rider);
@@ -122,6 +128,7 @@ function render(){
   launch.replaceChildren(account,action("Set up ride",ride),primary,
     h("div.aw-tools",{},h("button",{type:"button",onclick:e=>phone(e,true)},icon("upload",18),"Send route"),
       h("button",{type:"button",onclick:e=>phone(e,false)},icon("device",18),"Companion")));
+  launch.append(browserNote());
   home.append(panel);
   riderHome({rider,storage:idb,scene,panel,primary,ride}).catch(()=>{
     panel.remove();
