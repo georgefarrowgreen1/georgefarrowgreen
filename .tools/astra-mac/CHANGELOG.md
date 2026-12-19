@@ -4,6 +4,11 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.1.1
+
+- A new home: a sidebar with Ride, Explore, Race, the Clubhouse, Grand Crossing, your Garage and progress, and your devices at its foot. Press ⌘R to ride.
+- The ride is Astra 11.8: a cleaner look; a finish screen with power, time in zone, personal bests and an elevation replay; and live sensor readings in setup.
+
 ## 12.0.2
 
 - A Zwift Click, Play or Ride controller changes the virtual gear by one step. The Cog stays on one sprocket. The gear number sits on the right of the watts.
