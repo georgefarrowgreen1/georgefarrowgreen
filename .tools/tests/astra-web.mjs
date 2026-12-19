@@ -25,7 +25,7 @@ const accountFields = {
   recover: ["handle", "password", "recoveryCode"], renew: ["token", "password"],
   me: ["token"], logout: ["token"], setup: ["token", "owner", "value"],
 };
-const mime = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".webp": "image/webp" };
+const mime = { ".webmanifest": "application/manifest+json", ".png": "image/png", ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".webp": "image/webp" };
 const env = { ASSETS: { async fetch(request) {
   const { pathname } = new URL(request.url);
   const file = pathname === "/fitness/astra/" ? pathname + "index.html" : pathname;
@@ -459,6 +459,16 @@ test("Every InFlite rider can sign in, set up and upload a ride without a key", 
   assert.match(href, /^https:\/\/github\.com\/georgefarrowgreen1\/georgefarrowgreen\/releases\/download\/astra-mac-v[\w.-]+\/Astra-[\w.-]+-universal\.dmg$/);
   assert.equal(href, await page.evaluate(async () => (await import("/ui.js")).astraForMac().querySelector("a[download]").href));
   await inspect(page, "home");
+  // The page links a manifest that a browser can install from.
+  assert.equal(await page.locator('link[rel="manifest"]').getAttribute("href"), "/astra.webmanifest");
+  const app = await page.evaluate(async () => (await fetch("/astra.webmanifest")).json());
+  assert.equal(app.name, "Astra");
+  assert.equal(app.display, "standalone");
+  for (const size of ["192x192", "512x512"]) assert.ok(app.icons.some(i => i.sizes === size && i.type === "image/png"), "A " + size + " icon");
+  for (const icon of [...app.icons.map(i => i.src), "/astra-touch-180.png"]) {
+    const loaded = await page.evaluate(async src => (await fetch(src)).status, icon);
+    assert.equal(loaded, 200, icon + " loads");
+  }
   await button(page, "Account menu").click();
   // The Home tiles open setup on their own tab.
   await button(page, "Garage").click();

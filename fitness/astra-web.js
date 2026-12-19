@@ -27,7 +27,10 @@ home.querySelector(".aw-install").append(
 const scene=welcome(home,idb,notice);
 const action=(label,onclick)=>h("button.aw-action",{type:"button",onclick},label,arrow());
 const loginKey="astra:sign-in";
-let session=new AbortController();
+let session=new AbortController(),installPrompt=null;
+// Chrome and Edge offer installation; keep the offer for the account menu.
+addEventListener("beforeinstallprompt",e=>{e.preventDefault();installPrompt=e;if(rider)render();});
+addEventListener("appinstalled",()=>{installPrompt=null;if(rider)render();});
 let rider,standalone,recorder,busy=false,redirecting=false,epoch=0,cleanupPhone;
 const intent=location.hash;
 const pairing=phoneLink(intent);
@@ -131,6 +134,10 @@ function render(){
       h("div.aw-details",{},h("span",{},standalone?"Astra account":"InFlite account"),
         standalone?h("strong",{},"@"+name):h("a",{href:"https://inflite.ai/account/"},name))),
     standalone&&h("button.aw-item",{type:"button",onclick:()=>{toggle(false);separate("account");}},icon("sliders",18),"Account settings"),
+    installPrompt&&h("button.aw-item",{type:"button",onclick:async()=>{
+      const offer=installPrompt;installPrompt=null;toggle(false);
+      await offer.prompt();render();
+    }},icon("download",18),"Install Astra"),
     mac,h("a.aw-item",{href:"mailto:geo@inflite.ai?subject=Astra"},icon("info",18),"Contact support"),leave);
   for(const link of menu.querySelectorAll("a"))link.classList.add("aw-item");
   const me=h("button.aw-me",{type:"button","aria-label":"Account menu","aria-expanded":"false","aria-controls":"aw-menu"},
