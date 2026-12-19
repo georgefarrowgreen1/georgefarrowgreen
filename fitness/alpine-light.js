@@ -1071,7 +1071,16 @@ vec3 land(inout vec3 normal,float d,out vec2 material){
     speckle=mix(.5,texture(grain,pos*.151).g,fine);
   }
   float mixin=.47*broad.r+.32*mid.r+.21*closeup.r;
-  vec3 grass=mix(vec3(.097,.212,.105),vec3(.638,.691,.31),smoothstep(.22,.735,mixin));
+  // Meadow colour: lush green in hollows, olive on open ground, and straw
+  // where it dries out on knolls. Field-scale patches, never a single lawn.
+  vec3 grass=mix(vec3(.075,.168,.055),vec3(.27,.355,.12),smoothstep(.2,.8,mixin));
+  // Clover-dark swales and sun-bleached knolls, tens of metres across.
+  float dry=smoothstep(.52,.8,.6*mid.g+.4*broad.g)*(1.-tint.g);
+  grass=mix(grass,vec3(.4,.38,.22),dry*.6);
+  grass=mix(grass,grass*vec3(.84,.98,.9),smoothstep(.55,.25,mid.g)*.6);
+  // Tussocks: metre-scale clumps that sit a little darker in their own shade.
+  float tussock=smoothstep(.55,.78,turf.r);
+  grass*=1.-.22*tussock*fine;
   float trees=smoothstep(26.,146.,d)*tint.r;
   grass=mix(grass,vec3(.06,.19,.138)*(.65+mid.r*.73),trees);
   grass=mix(grass,vec3(.526,.485,.274),smoothstep(535.,1220.,y));
@@ -1096,7 +1105,38 @@ vec3 land(inout vec3 normal,float d,out vec2 material){
   // Small stems and flowers break up large patches seen at shallow angles.
   float flecks=smoothstep(.69,.825,turf.g)*smoothstep(.495,.65,closeup.r)*(1.-tint.b);
   grass*=.53+.35*closeup.r+.18*speckle+.46*turf.g;
-  grass=mix(grass,vec3(.982,.656,.35),.7*flecks);
+  // Blades seen side-on: short streaks along four fixed ground directions,
+  // weighted towards whichever runs closest to the line of sight, so they
+  // stand up on screen without swimming as the camera turns.
+  float meadow=(1.-tint.b)*(1.-trees)*(1.-fields*.6);
+  float nearBlades=(1.-smoothstep(6.,38.,d))*meadow*fine;
+  if(nearBlades>.01){
+    vec3 v=normalize(point-eye);
+    vec2 look=normalize(v.xz+1e-4);
+    // Four axes 45 degrees apart: the nearest is never far off the line
+    // of sight, and blades stay short enough not to read as motion blur.
+    const vec2 a0=vec2(1.,0.),a1=vec2(.7071,.7071),a2=vec2(0.,1.),a3=vec2(-.7071,.7071);
+    vec4 w=pow(abs(vec4(dot(look,a0),dot(look,a1),dot(look,a2),dot(look,a3))),vec4(10.));
+    w/=w.x+w.y+w.z+w.w;
+    // One texel of white noise is a blade about 1.5 cm wide, 6 cm long.
+    vec2 k=vec2(.032,.13);
+    float s0=texture(grain,vec2(dot(pos,a0),dot(pos,vec2(-a0.y,a0.x)))*k).g;
+    float s1=texture(grain,vec2(dot(pos,a1),dot(pos,vec2(-a1.y,a1.x)))*k+.37).g;
+    float s2=texture(grain,vec2(dot(pos,a2),dot(pos,vec2(-a2.y,a2.x)))*k+.71).g;
+    float s3=texture(grain,vec2(dot(pos,a3),dot(pos,vec2(-a3.y,a3.x)))*k+.19).g;
+    float blade=dot(w,vec4(s0,s1,s2,s3));
+    // Dark gaps between blades, bright tips: skewed, not symmetric noise.
+    grass*=1.+nearBlades*(.9*smoothstep(.35,.95,blade)-.42*(1.-smoothstep(.05,.4,blade)));
+  }
+  // Across a field you see the lit sides of blades; looking down, the dark
+  // gaps and soil between them.
+  vec3 view=normalize(point-eye);
+  float across=1.-smoothstep(.05,.55,abs(view.y));
+  grass=mix(grass*vec3(.86,.85,.8),grass*vec3(1.08,1.1,.94),across*meadow+(1.-meadow)*.5);
+  // Thin blades glow when the sun is behind them.
+  float back=pow(max(dot(view,light),0.),4.)*meadow*(1.-smoothstep(40.,260.,d));
+  grass*=1.+.55*back*vec3(.9,1.,.55);
+  grass=mix(grass,vec3(.78,.66,.42),.55*flecks);
   float steep=1.-normal.y;
   float cliff=smoothstep(.055,.3,steep+.27*(mixin-.58)+smoothstep(425.,1310.,y)*.17);
   vec4 strata=texture(grain,face*vec2(.0046,.0021)+.079*mid.r);
@@ -1578,7 +1618,26 @@ void main(){
       vec4 grainRock=texture(grain,rock*.016);
       vec4 grit=texture(grain,rock*.19+grainRock.r*.063);
       float cleft=abs(fract(rock.y*.81+grainRock.r*1.71+.23*grit.r)-.5);
+      vec3 bare=c;
       c*=.41+.86*grainRock.g+.57*grit.r-.23*(1.-smoothstep(.01,.11,cleft));
+#ifndef SOFTWARE
+      // Sandstone: thin sediment beds of varied tone that wander a little
+      // across the face, ledges bleached by the sun, and dark desert
+      // varnish streaked down the walls below each ledge.
+      float sandstone=smoothstep(.12,.26,c.r-c.b);
+      if(sandstone>0.){
+        float h=point.y+.9*(grainRock.r-.5);
+        float bed=noise2(vec2(h*.36,3.7+.004*point.x)),thin=noise2(vec2(h*2.3,7.1+.01*point.z));
+        vec3 tone=mix(vec3(1.14,.98,.86),vec3(.8,.56,.46),smoothstep(.3,.7,bed));
+        tone*=.92+.16*mix(thin,.5,smoothstep(.15,.6,fwidth(h*2.3)));
+        tone*=.66+.62*grit.r*(.6+.8*grainRock.g);
+        float wall=1.-smoothstep(.35,.8,n.y);
+        float varnish=smoothstep(.5,.78,texture(grain,vec2(dot(point.xz,vec2(.71,.71))*.021,h*.0011)).r);
+        tone*=1.-.42*varnish*wall;
+        tone=mix(tone,vec3(1.16,1.06,.92),smoothstep(.75,.95,n.y)*.6);
+        c=mix(c,bare*tone,sandstone);
+      }
+#endif
       float adhesion=n.y+.76*(grainRock.r-.5)+.4*(grit.g-.5);
       float cap=smoothstep(.46,.92,adhesion)*smoothstep(1310.,1910.,point.y-snowRise+230.*(grainRock.g-.5));
       c=mix(c,vec3(.717,.797,.895)*(.77+.48*grit.r),cap);
@@ -1609,7 +1668,11 @@ void main(){
       }
       if(style==0.)c*=.79+.27*smoothstep(-.14,.12,uv.y);
     }else if(kind==9){
-      c*=.59+.55*uv.y;
+      // Blades are shaded where they meet the turf, paler towards the
+      // tips, and glow when the low sun is behind them.
+      float tip=uv.y*uv.y;
+      c=mix(c*.42,c*vec3(1.12,1.08,.9),tip)*(.9+.2*uv.y);
+      c*=1.+.6*tip*pow(max(dot(normalize(point-eye),light),0.),3.);
     }
     vec3 indirect=fill*(.77+.23*n.y)+vec3(.081,.049,.018)*(1.-n.y);
     float diffuse=facing;

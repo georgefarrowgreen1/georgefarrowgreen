@@ -888,7 +888,7 @@ export function waterfront(m,terrain,economy=false) {
 // Footprints sit on the exact two triangles the GPU draws. Narrow blades
 // and petals have real depth, unlike a rectangular patch on a steep hillside.
 export function tuft(m,x,y,z,h,sand,rng,sparse=false){
-  const hue=sand?[.713,.555,.29]:rng()<.34?[.474,.542,.162]:[.277,.408,.108];
+  const pick=sand?0:rng(),hue=sand?[.713,.555,.29]:pick<.18?[.46,.43,.25]:pick<.5?[.33,.41,.15]:[.2,.32,.1];
   const petals=sand?[.916,.76,.416]:rng()<.42?[1,.415,.238]:rng()<.52?[1,.868,.292]:[.977,.94,.901];
   const flowers=rng()<.32;
   for(let j=0;j<(sparse?5:11);j++){
@@ -1601,9 +1601,14 @@ export function landmarks(m,{edge,a,b,i,joint},ground,rng,economy){
   if((edge===4||edge===20)&&i%29===1){
     const [x,,z]=pointAt(a,0,22),g=ground(x,z);
     if(g.dist>12){
+      // An eroded sandstone butte with a fallen block at its foot. Its own
+      // seed leaves every later placement on the tile where it was.
       const h=9+24*rng();
-      for(let j=0;j<4;j++)m.tube([x,g.y-1+j*h*.25,z],[x,g.y+(j+1)*h*.25,z],
-        7.8-j*1.2,6.6-j*1.2,j%2?[.72,.362,.206]:[.86,.51,.31],7);
+      let seed=floor(abs(x*73.1+z*19.7))%2147483646+1;
+      const own=()=>(seed=seed*16807%2147483647)/2147483647;
+      boulder(m,x,g.y-1,z,7.4,true,own,{high:h});
+      const a2=own()*TAU,[u,w]=[x+cos(a2)*11,z+sin(a2)*11],f=ground(u,w);
+      if(f.dist>8)boulder(m,u,f.y-1,w,3.6,true,own,{high:h*(.25+.2*own())});
     }
   }
   if((edge>=17&&edge<IMPORTED||edge===30)&&a.y>900&&i%35===2){

@@ -5,7 +5,8 @@ roads, terrain and scenery are unchanged. What changes is how the frame is
 lit and finished, and how trees, water, sky, roads and glass are shaded.
 
 The code is live on this branch: `fitness/alpine-post.js` (new), plus changes
-to `fitness/alpine-scene.js` and `fitness/alpine-light.js`.
+to `fitness/alpine-scene.js`, `fitness/alpine-light.js` and
+`fitness/alpine-scenery.js`.
 
 Every image below pairs today's renderer (left) with the new one (right). Both
 come from the same course position, the same frame time and the same
@@ -97,6 +98,46 @@ falls into shade.
 their form. Skin keeps its softer wrap. The models were already good, and
 ambient occlusion now grounds them.
 
+## Grass and terrain
+
+The second round makes the ground itself more convincing. Here, the left image is the
+Astra Next renderer above, before this round. The right image is after it. Placement of every tree,
+tuft and rock is unchanged; only the desert buttes have new shapes.
+
+![Meadow](images/meadow.webp)
+![Verge close-up](images/verge-close-up.webp)
+![Forest floor](images/forest-floor.webp)
+![Desert buttes](images/desert-buttes.webp)
+![Evening meadow](images/evening-meadow.webp)
+
+**Meadow colour.** The old grass ran from dark green to a bright lime. It now
+runs from lush green in hollows to olive on open ground, with sun-bleached straw
+on knolls and cooler, clover-dark swales, each tens of metres across. Tussocks
+a metre or so across sit a little darker. Fields, forest floor, sand, rock and
+snow keep their own colours.
+
+**Blades up close.** Within about 40 m, the ground shows short blades: white
+noise stretched along four fixed ground directions. Whichever direction runs closest to the line of
+sight wins, so blades stand upright on screen without swimming as the road
+turns. Gaps between blades are dark and tips are bright. The detail fades out
+with distance and with the existing detail budget, so it never shimmers.
+
+**Viewing angle and light.** Seen across a field, grass shows the lit sides of
+its blades and reads brighter. Looking down, it shows the darker gaps
+between them. With the sun ahead, thin blades glow.
+
+**Tufts.** The 3D grass tufts lose their lime tint and come in three
+colours: green, olive and dry straw. Each blade is shaded at the
+root, paler towards the tip, and backlit by a low sun.
+
+**Desert buttes.** The four stacked cones are replaced by stepped sandstone
+buttes, using the existing rock builder, each with a smaller fallen block at its
+foot. The block uses its own seed, so nothing else on the tile moves. Sandstone
+rock now has horizontal sediment beds of varied tone, sun-bleached ledges and
+dark varnish streaking down the walls.
+
+All of this is in the GPU tier only. The software tier is unchanged.
+
 ## Cost
 
 - **Software and low-end GPUs are unchanged.** The software tier
@@ -144,7 +185,7 @@ machine mean nothing for a real GPU.
 - **Mac app.** The Metal window uses SceneKit and does not get these
   changes. The WKWebView ride does.
 - **Still to do:**
-  - grass and terrain shading, which is still flat;
+  - distant mountain faces, which are still mostly haze and strata;
   - building types other than glass towers;
   - temporal antialiasing, which needs motion vectors;
   - a proper occlusion term inside the materials, instead of in the composite.
