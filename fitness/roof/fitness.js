@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.6.1";
-export const NEWS = "Astra looks more real: softer light and shadow, new trees, water, skies and roads, natural grass and sandstone buttes.";
+export const BUILD = "11.7.1";
+export const NEWS = "Astra has a cleaner look: a new finish screen with power and time in zone, live sensor readings in setup, and an account menu.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
