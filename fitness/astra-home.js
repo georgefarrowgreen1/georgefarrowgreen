@@ -131,7 +131,11 @@ export async function riderHome({rider,storage,scene,panel,primary,ride}){
     ...(book?.honours?.length?[h("div.aw-award",{},icon("medal",17),String(book.honours.at(-1)))]:[]),
     history,favourites);
   if(prefs.last){
-    primary.replaceChildren(h("span",{},"Quick Ride",h("small",{},prefs.last.name)),icon("chev",21));
+    // The next ride leads Home: the last route set up, ready to go again.
+    const when=Number.isFinite(prefs.last.at)?"Last set up "+recentDate(prefs.last.at):"Your last setup";
+    primary.classList.add("aw-next");
+    primary.replaceChildren(h("span",{},h("small.aw-next-eyebrow",{},icon("loop",14),"Next ride · Quick Ride"),
+      h("strong",{},prefs.last.name),h("small",{},when+(prefs.last.workout?" · with your workout":""))),icon("chev",21));
     primary.setAttribute("aria-label","Quick Ride");
     primary.onclick=e=>ride(e,{quickRide:true});
     primary.title="Use your last setup. Pedalling with live power can start a recent solo ride automatically.";

@@ -311,3 +311,12 @@ body:has(.ax-licence[open]) .aw-dashboard{display:none}
 .aw-home nav.aw-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .aw-home nav.aw-tools button{flex-direction:column;justify-content:center;gap:6px;min-height:74px;padding:8px 4px;border-radius:18px;font-size:13px;font-weight:600;text-align:center;line-height:1.15}
 .aw-home nav.aw-tools button svg{width:20px;height:20px;color:#8ff7d9}
+/* Next ride: the last route set up, first on Home. */
+.aw-home .aw-launch .aw-choice.aw-next{grid-column:1/-1;order:-1;justify-content:space-between;text-align:left;min-height:96px;padding:16px 20px;border-radius:22px;background:#0f1e31}
+.aw-home .aw-next>span{display:grid;gap:3px;min-width:0}
+.aw-home .aw-next strong{font-size:clamp(20px,2.2vw,26px);letter-spacing:-.03em;font-weight:700;color:#eef4fb}
+.aw-home .aw-next small{color:#a9b8cb;font-size:13px}
+.aw-home .aw-next .aw-next-eyebrow{display:flex;align-items:center;gap:6px;color:#8ff7d9;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+.aw-home .aw-next>svg{color:#a9b8cb}
+.aw-home .aw-next:hover strong{color:white}
+.aw-home .aw-launch:has(.aw-next)>.aw-action{grid-column:1/-1}
