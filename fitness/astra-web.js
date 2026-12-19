@@ -148,7 +148,10 @@ function render(){
   const primary=h("button.aw-choice",{type:"button",hidden:true});
   const panel=h("aside.aw-dashboard",{"aria-label":"Rider overview"});
   launch.replaceChildren(action("Set up ride",ride),primary,
-    h("div.aw-tools",{},h("button",{type:"button",onclick:e=>phone(e,true)},icon("upload",18),"Send route"),
+    h("nav.aw-tools",{"aria-label":"Astra"},
+      h("button",{type:"button",onclick:e=>ride(e,{area:"Garage"})},icon("ride",18),"Garage"),
+      h("button",{type:"button",onclick:e=>ride(e,{area:"Devices"})},icon("wave",18),"Devices"),
+      h("button",{type:"button",onclick:e=>phone(e,true)},icon("upload",18),"Send route"),
       h("button",{type:"button",onclick:e=>phone(e,false)},icon("device",18),"Companion")));
   const warning=browserNote();
   if(warning)launch.append(warning);
@@ -201,7 +204,7 @@ function download(a,sum){
 function dismissPhone(){
   cleanupPhone?.();cleanupPhone=null;
 }
-async function ride(event,{quickRide=false,onboarding=false,astraRoute}={}){
+async function ride(event,{quickRide=false,onboarding=false,astraRoute,area}={}){
   if(!rider||recorder||busy)return;
   const button=event.currentTarget;
   const account=rider,owner=account.id,current=()=>account===rider;
@@ -233,7 +236,7 @@ async function ride(event,{quickRide=false,onboarding=false,astraRoute}={}){
     recorder=await openRecorder({
       owner,current,storage:idb,metric:data.prefs?.units!=="imperial",profile,ftp:profile.ftp,
       astra:true,astraOnly:true,astraAccount:!!standalone,verifyAstra:standalone?.verify,accountSetup:standalone?.setup,accountLink:standalone?.link,accountRoad:standalone?.road,
-      quickRide,onboarding,astraRoute,
+      quickRide,onboarding,astraRoute,area,
       loadWorld:()=>import("./alpine.js"),mine:data.workouts||[],
       summary,history:account.acts||[],activities:(account.acts||[]).filter(a=>a.sport==="ride"&&!a.indoor),
       loadActivity:standalone?undefined:async a=>{

@@ -749,7 +749,7 @@ function retainRiders(motion,riders,local=false){
   if(local)present.add("self");
   for(const id of motion.keys())if(!present.has(id))motion.delete(id);
 }
-export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,mac,astraOnly,astraAccount,accountSetup,accountRoad,ridePrefs,offline:disconnected,shareCompanion=false,accountLink,activities=[],history=activities,loadActivity}){
+export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,mac,astraOnly,astraAccount,accountSetup,accountRoad,ridePrefs,offline:disconnected,shareCompanion=false,accountLink,activities=[],history=activities,loadActivity,area:opening}){
   styles();
   // Private device links are independent of InFlite social and Fitness data.
   // Mac supplies the separate session via its native request bridge.
@@ -869,7 +869,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     state.damp=state.conditions.damp;
   }
   let sky=restored?.ride?.sky||"live",forecastHours=null;
-  let area="Ride",selectArea=()=>{},closeWatch=()=>{},replay=restored?.ride?.replay||[],fitOpen=false;
+  let area=["Garage","Devices","Display"].includes(opening)?opening:"Ride",selectArea=()=>{},closeWatch=()=>{},replay=restored?.ride?.replay||[],fitOpen=false;
   // One wallpaper for the studio. Release it for the 3D ride and regenerate
   // only when the device rotates or the colour scheme changes.
   let mural,backgroundFrame=0,viewport,scheme="";

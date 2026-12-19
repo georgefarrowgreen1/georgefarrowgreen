@@ -248,7 +248,7 @@ private let mint = Color(red:0.56,green:0.97,blue:0.85)
 private let mintInk = Color(red:0.012,green:0.149,blue:0.122)
 private let soft = Color(red:0.66,green:0.72,blue:0.80)
 
-private struct Surface: ViewModifier {
+private struct PlateSurface: ViewModifier {
   let radius:CGFloat
   var fill:Color = panel
   @Environment(\.colorSchemeContrast) private var contrast
@@ -263,7 +263,7 @@ private struct Surface: ViewModifier {
 
 extension View {
   fileprivate func astraSurface(_ radius:CGFloat,fill:Color = panel) -> some View {
-    modifier(Surface(radius:radius,fill:fill))
+    modifier(PlateSurface(radius:radius,fill:fill))
   }
 }
 

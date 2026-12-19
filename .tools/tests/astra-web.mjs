@@ -459,6 +459,13 @@ test("Every InFlite rider can sign in, set up and upload a ride without a key", 
   assert.match(href, /^https:\/\/github\.com\/georgefarrowgreen1\/georgefarrowgreen\/releases\/download\/astra-mac-v[\w.-]+\/Astra-[\w.-]+-universal\.dmg$/);
   assert.equal(href, await page.evaluate(async () => (await import("/ui.js")).astraForMac().querySelector("a[download]").href));
   await inspect(page, "home");
+  await button(page, "Account menu").click();
+  // The Home tiles open setup on their own tab.
+  await button(page, "Garage").click();
+  const garage = dialog(page, "Set up ride");
+  await garage.getByRole("button", { name: "Garage", pressed: true }).waitFor();
+  await button(garage, "Close").click();
+  await garage.waitFor({ state: "hidden" });
   await enter(page);
   await checkSetup(page);
   assert.deepEqual(checks, [], "An InFlite session needs no licence");

@@ -307,3 +307,7 @@ body:has(.ax-licence[open]) .aw-dashboard{display:none}
 .aw-home .aw-menu :is(.aw-item,.aw-exit):focus-visible{outline:2px solid #8ff7d9;outline-offset:-2px}
 @media(max-width:560px){.aw-home .aw-account>.aw-browser{display:none}}
 @media(prefers-contrast:more){.aw-home .aw-menu{border:1px solid #ffffffaa}}
+/* Four tiles under the primary action: two open setup on a tab, two use the phone. */
+.aw-home nav.aw-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.aw-home nav.aw-tools button{flex-direction:column;justify-content:center;gap:6px;min-height:74px;padding:8px 4px;border-radius:18px;font-size:13px;font-weight:600;text-align:center;line-height:1.15}
+.aw-home nav.aw-tools button svg{width:20px;height:20px;color:#8ff7d9}
