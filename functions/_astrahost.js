@@ -24,7 +24,7 @@ const files = new Set([
   "astra.svg", "astra-pass.webp", "astra-coast.webp", "styles.css", "interface.css", "alpine.css", "astra-web.css", "astra-licence.css",
   "account.js", "fit.js", "formats.js", "load.js", "reader.js", "rhythm.js", "ride-recorder.js",
   "roof/idb.js", "roof/route-files.js", "routes-geometry.js", "ui.js", "workouts.js",
-  "alpine.js", "alpine-course.js", "alpine-desktop.js", "alpine-land.js", "alpine-light.js", "alpine-scene.js", "alpine-scenery.js",
+  "alpine.js", "alpine-course.js", "alpine-desktop.js", "alpine-land.js", "alpine-light.js", "alpine-post.js", "alpine-scene.js", "alpine-scenery.js",
   "astra-web.js", "astra-licence.js", "astra-club.js", "astra-continent.js", "astra-deck.js", "astra-earth.js", "astra-earth-data.js",
   "astra-expeditions.js", "astra-garage.js", "astra-identity.js", "astra-journeys.js", "astra-peloton.js", "astra-race-rules.js",
   "astra-racing.js", "astra-regulars.js", "astra-planner.js", "astra-return.js", "astra-timing.js", "astra-tv.js", "astra-twin.js",

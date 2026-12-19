@@ -4,12 +4,168 @@ import {VOLCANO,volcano,volcanoBridge,isLavaPass,chamber,branch,circuits,wrap,fo
 
 import {basalt,terrain,cover,noise,snowRise,parcel,cafeAt,earthWater,inWater,earthTown,earthCrossing,roadLift,roadJunctions} from "./alpine-land.js";
 
-import {vertex,fragment,makeProgram,sunlight,driftClouds,frontDrift,contactLimit} from "./alpine-light.js";
+import {vertex,fragment,makeProgram,sunlight,driftClouds,frontDrift,contactLimit,lighting,dayCycle} from "./alpine-light.js";
+import {postProcess} from "./alpine-post.js";
 import {pointAt,plant,destinationAtlas,guideRoad,guideArrows,guideAdvance,boardwalk,guardRail,verge,landmarks,waterfront,tuft,boulder,scree} from "./alpine-scenery.js";
 
 const {sin,cos,sqrt,abs,floor,hypot,min,max,exp}=Math;
 function random(seed){
   return ()=>{seed=Math.imul(1664525,seed)+1013904223|0;return (seed>>>0)/4294967296;};
+}
+// A conifer in a 256 × 512 cell: whorls of drooping, needled branches on a
+// straight trunk. Each branch is lit on its upper surface and dark beneath,
+// the core near the trunk is in deep shade, and the tips are fresher green.
+export function conifer(c,k,rng,economy){
+  c.save();c.translate(k*256+128,0);c.beginPath();c.rect(-125,3,250,506);c.clip();
+  const larch=k===1,pine=k===2,fir=k===3;
+  const hue=larch?86:pine?90:fir?128:138,sat=larch?30:pine?20:fir?22:20;
+  const top=10,bottom=larch?400:pine?380:466,span=bottom-top;
+  // Trunk, visible between the whorls and under a pine's high crown.
+  c.fillStyle="#3a2e25";
+  c.beginPath();c.moveTo(-1.5,top+8);c.lineTo(1.5,top+8);c.lineTo(5,512);c.lineTo(-5,512);c.fill();
+  c.fillStyle="#5a4838";c.fillRect(-3.5,top+60,1.6,452-top);
+  const needles=[];
+  const whorls=pine?16:larch?22:30;
+  for(let w=0;w<whorls;w++){
+    const t=(w+.3*rng())/whorls,y=top+span*(pine?.08+.6*t:t);
+    // Cone profile: narrow tip, widest near the base, pines flat-topped.
+    const reach=(pine?30+70*sqrt(t)*(1.1-.5*t):(6+104*t**.85))*(.82+.3*rng());
+    const arms=pine?7:larch?6:9;
+    for(let i=0;i<arms;i++){
+      const a=(i/arms)*TAU+w*1.7+rng()*.6,side=cos(a),depth=sin(a);
+      const len=reach*(.55+.5*rng())*(.55+.45*abs(side)+.2)*(rng()<.12?.4:1);
+      const droop=(fir?.12:larch?.42:pine?.08:.3)*len,lift=(pine?.18:.08)*len;
+      const steps=economy?6:11;
+      for(let m=1;m<=steps;m++){
+        const f=m/steps,x=side*len*f,yy=y+droop*f*f-lift*f+(depth>0?4:-4)*f;
+        const tuft=(pine?14:larch?8:12)*(.45+.55*f)*(1-.2*f);
+        for(let j=0;j<(economy?3:6);j++){
+          const u=rng()*2-1,v=rng()*2-1;
+          const px=x+u*tuft,py=yy+v*tuft*.55-abs(u)*1.5;
+          // Upper surface catches the sky, underside and core fall into shade.
+          const lit=.5-.5*v,core=min(1,abs(px)/(reach+1)*1.4);
+          const l=(.08+.72*lit**1.4)*(.35+.65*core)*(.7+.3*(depth*.5+.5))*(.8+.35*f);
+          needles.push({x:px,y:py,z:depth*40+f*5,l,a:(side>0?-.35:.35)+(rng()-.5)*.9});
+        }
+      }
+    }
+  }
+  needles.sort((a,b)=>a.z-b.z);
+  for(const n of needles){
+    const v=rng(),L=4+40*n.l+5*v,H=hue+(n.l-.35)*24+(v-.5)*10;
+    c.strokeStyle=`hsl(${H},${sat+12*(1-n.l)+8*v}%,${L}%)`;
+    c.lineWidth=pine?2:1.6;
+    const len=pine?6.5:4.6;
+    c.beginPath();c.moveTo(n.x-cos(n.a)*len,n.y-sin(n.a)*len);c.lineTo(n.x+cos(n.a)*len,n.y+sin(n.a)*len);c.stroke();
+  }
+  c.restore();
+}
+// One crown in a 256 × 256 atlas cell, ground at the bottom edge.
+export function broadleaf(c,k,rng,economy){
+  const bush=k===8,column=k===7,wide=k===6;
+  const ox=256*(k%4),oy=k===8?768:512;
+  c.save();c.translate(ox,oy);c.beginPath();c.rect(2,2,252,252);c.clip();
+  const hue=[84,92,74,112,80][k-4];
+  // Crown envelope: centre, half width and half height in pixels.
+  const cx=128,cy=bush?172:column?116:wide?100:106;
+  const rx=bush?114:column?58:wide?118:98,ry=bush?112:column?110:wide?76:92;
+  // Clumps of foliage cluster around limb tips and leave sky between them.
+  const tips=[],lobes=[];
+  const limbs=bush?5:column?7:wide?7:6;
+  for(let j=0;j<limbs;j++){
+    const a=-PI/2+(j/(limbs-1)-.5)*(column?1.2:wide?2.9:2.5)+(rng()-.5)*.35;
+    const r=.58+.38*rng();
+    tips.push([cx+cos(a)*r*rx,cy+sin(a)*r*ry*.9+(bush?0:ry*.2)]);
+  }
+  if(bush){
+    // A hedge shrub is a low, dense mound that sits on the ground.
+    tips.length=0;
+    for(let j=0;j<12;j++){
+      const t=(j+.5)/12,x=cx+(t*2-1)*rx*.78,hump=1-(t*2-1)**2;
+      lobes.push({x:x+(rng()-.5)*14,y:226-ry*(.3+.9*hump)*rng(),z:rng()*2-1,r:26+14*rng()});
+      lobes.push({x:x+(rng()-.5)*14,y:228-ry*.45*hump,z:rng()*2-1,r:24+10*rng()});
+    }
+  }
+  for(const [x,y] of tips){
+    const n=bush?3:column?3:4;
+    for(let i=0;i<n;i++){
+      const a=rng()*TAU,d=rng()*(column?.35:.55);
+      lobes.push({x:x+cos(a)*d*rx*.5,y:y+sin(a)*d*ry*.45,z:rng()*2-1,r:(bush?22:column?17:wide?24:22)*(.7+.6*rng())});
+    }
+  }
+  if(!bush)lobes.push({x:cx,y:cy-ry*.1,z:0,r:column?22:34});
+  if(column){
+    // A cypress is one tall, dense spindle from near the ground to the tip.
+    lobes.length=0;tips.length=0;
+    for(let i=0;i<16;i++){
+      const t=i/15,y=cy+ry*(.95-1.9*t),w=rx*(1-.85*t**1.6)*(.65+.35*min(1,t*4));
+      lobes.push({x:cx+(rng()-.5)*w*.5,y,z:rng()*2-1,r:w*(.55+.25*rng())});
+    }
+    tips.push([cx,cy]);
+  }else if(!bush){
+    // Fill the lower crown so round trees are not lollipops on a pole.
+    for(let i=0;i<(wide?3:4);i++){
+      const a=PI*(.15+.7*rng());
+      lobes.push({x:cx+cos(a)*rx*.62*(rng()>.5?1:-1),y:cy+ry*(.18+.28*rng()),z:rng()*2-1,r:(wide?20:21)*(.75+.5*rng())});
+    }
+  }
+  const leaves=[];
+  const per=economy?140:380;
+  for(const t of lobes)for(let i=0;i<per*(t.r/26)**2;i++){
+    // A rough shell: leaves gather on the outside of every clump.
+    const u=rng()*2-1,a=rng()*TAU,r=t.r*Math.cbrt(.18+.82*rng());
+    const sx=sqrt(1-u*u)*cos(a),sy=sqrt(1-u*u)*sin(a),sz=u;
+    const jag=1+.34*(noise(a*2+t.x*.1,u*2+t.y*.1,64)-.5);
+    const x=t.x+sx*r*jag,y=t.y+sy*r*.88*jag;
+    const gx=(x-cx)/rx,gy=(y-cy)/ry;
+    const ny=-(.68*sy+.32*gy),nz=.6*sz+.4*(t.z*.5+.5);
+    const up=max(0,ny+.12),depth=r/t.r,outer=min(1,gx*gx+gy*gy);
+    // Sky light from above, a deep core, and the far side of the crown darker.
+    const light=.16+.84*up**1.3*(.5+.5*depth)+.12*max(0,nz)*depth;
+    const shade=(.38+.62*depth**1.5)*(.55+.45*outer**.5)*(.7+.3*(t.z*.5+.5));
+    leaves.push({x,y,z:t.z*30+sz*t.r,l:light*shade,rot:rng()*PI,size:1.3+1.9*rng()});
+  }
+  leaves.sort((a,b)=>a.z-b.z);
+  const paint=f=>{
+    const l=f.l,v=rng();
+    const L=5+44*l+5*v,S=24+16*(1-l)+10*v,H=hue+(l-.4)*22+(v-.5)*12;
+    c.fillStyle=`hsl(${H},${S}%,${L}%)`;
+    c.beginPath();c.ellipse(f.x,f.y,f.size,f.size*.6,f.rot,0,TAU);c.fill();
+  };
+  // Far leaves, then the wood, then the near leaves: limbs show through gaps.
+  const back=leaves.filter(f=>f.z<-6),front=leaves.filter(f=>f.z>=-6);
+  back.forEach(paint);
+  if(!bush){
+    const limb=(a,b,w0,w1,shade)=>{
+      const dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy)||1,nx=-dy/l,ny=dx/l,bow=(rng()-.5)*12;
+      c.beginPath();c.moveTo(a[0]+nx*w0,a[1]+ny*w0);
+      c.quadraticCurveTo((a[0]+b[0])/2+nx*(w0+w1)*.5+bow,(a[1]+b[1])/2,b[0]+nx*w1,b[1]+ny*w1);
+      c.lineTo(b[0]-nx*w1,b[1]-ny*w1);
+      c.quadraticCurveTo((a[0]+b[0])/2-nx*(w0+w1)*.5+bow,(a[1]+b[1])/2,a[0]-nx*w0,a[1]-ny*w0);
+      // Bark: lit on the sky side, dark on the other, with vertical furrows.
+      const g=c.createLinearGradient(a[0]-nx*w0,a[1],a[0]+nx*w0,a[1]);
+      g.addColorStop(0,"#57493c");g.addColorStop(.45,shade);g.addColorStop(1,"#1c1612");
+      c.fillStyle=w0>2?g:shade;c.fill();
+      if(w0>3){
+        c.save();c.clip();c.strokeStyle="rgba(15,11,8,.45)";c.lineWidth=.8;
+        for(let i=0;i<w0*3;i++){
+          const o=(rng()*2-1)*w0,t0=rng()*.6,t1=t0+.2+rng()*.4;
+          c.beginPath();c.moveTo(a[0]+dx*t0+nx*o,a[1]+dy*t0);c.lineTo(a[0]+dx*t1+nx*o*(1-.4*t1),a[1]+dy*t1);c.stroke();
+        }
+        c.restore();
+      }
+    };
+    const base=[cx+(rng()-.5)*4,258],fork=[cx+(rng()-.5)*8,column?226:cy+ry*(wide?.62:.5)];
+    limb(base,fork,column?4.5:7,column?3.5:5,"#342a22");
+    for(const t of tips){
+      const mid=[(fork[0]+t[0])/2+(rng()-.5)*14,(fork[1]+t[1])/2+(rng()-.5)*10];
+      limb(fork,mid,column?2.4:4.2,column?1.6:2.6,"#362b23");
+      limb(mid,t,column?1.6:2.6,.8,"#3b2f26");
+      for(let i=0;i<2;i++){const a=rng()*TAU;limb(t,[t[0]+cos(a)*18,t[1]+sin(a)*14],.8,.3,"#40342a");}
+    }
+  }
+  front.forEach(paint);
+  c.restore();
 }
 function textures(gl,economy,atlasBytes){
   function setup(index) {
@@ -44,60 +200,15 @@ function textures(gl,economy,atlasBytes){
   // Build the static texture on the CPU. Forwarding thousands of tiny
   // brush strokes to the compositor can stall the first ride frame.
   const c=atlas.getContext("2d",{willReadFrequently:true});
-  for(let k=0;k<4;k++){
-    c.save();c.translate(k*256+128,0);c.beginPath();c.rect(-125,3,250,506);c.clip();c.fillStyle="#493927";
-    c.fillRect(-3,66,6,446);
-    for(let j=0;j<254;j++){
-      const t=1-j/254,a=j*2.4;
-      const reach=(5+105*t**.78)*(.46+rng()*.54),x=sin(a)*reach,y=12+t*(k===1?397:460);
-      const drop=t*(25+rng()*32),l=19+floor(17*rng()+9*sin(a)+12*(1-t));
-      for(let m=0;m<30;m+=economy?2:1){
-        const f=m/30, xx=x*f, yy=y+drop*(f*.85+sin(f*PI)*.6);
-        c.fillStyle=`hsl(${k===2?82:k===1?104:129},${29+floor(20*rng())}%,${l+floor(rng()*13)-13}%)`;
-        c.beginPath();c.moveTo(xx-6,yy+4);c.lineTo(xx+7,yy+3);
-        c.lineTo(xx+rng()*20-10,yy-(1-f*.7)*(5+18*rng()));c.fill();
-      }
-    }
-    c.restore();
-  }
-  // Lower half of the atlas. Rounded fruit trees, cypresses and hedgerows
-  // share a branching canopy with warm sunward leaves and cool interiors.
-  for(let k=4;k<=8;k++){
-    c.save();
-    c.translate(256*(k%4),k===8?768:512);
-    c.beginPath();c.rect(2,2,252,252);c.clip();
-    if(k!==8){
-      c.fillStyle="#402f26";
-      c.beginPath();c.moveTo(120,256);c.lineTo(137,256);c.lineTo(128,56);c.fill();
-      c.fillStyle="#896647";c.fillRect(123,121,3,132);
-    }
-    const broad=k===6,bush=k===8;
-    const clusters=[];
-    for(let j=0;j<(k===7?142:96);j++){
-      const a=j*2.4,t=rng(),v=2*t-1;
-      const r=sqrt(rng()*(1-v*v))*(k===7?.66+.4*t:1);
-      const x=128+90*cos(a)*r,y=bush?150+84*v:(broad?100+74*v:117+90*v);
-      const rad=13+15*rng();
-      clusters.push({x,y,z:sin(a)*r,rad});
-      if(j<26 && !bush){
-        c.beginPath();c.moveTo(128,178+35*rng());c.quadraticCurveTo(.65*x+45,y+68,x,y);
-        c.lineWidth=3;c.strokeStyle="#4c3c2e";c.stroke();
-      }
-    }
-    for(const {x,y,z,rad} of clusters.sort((a,b)=>a.z-b.z)){
-      const hue=[89,106,79,133,93][k-4]+floor(12*rng());
-      const value=(k===7?13:20)+9*z+(130-y)*.076+(136-x)*.056+5*rng();
-      c.fillStyle=`hsl(${hue+8},38%,${max(8,value-7)}%)`;
-      c.beginPath();c.arc(x,y,rad*.73,0,TAU);c.fill();
-      for(let i=0;i<(economy?34:110);i++){
-        const a=i*2.4,r=rad*sqrt(rng());
-        const dx=cos(a)*r,dy=sin(a)*r,l=max(8,value+15*rng()-.37*dy-.22*dx);
-        c.fillStyle=`hsl(${hue},${37+floor(21*rng())}%,${floor(l)}%)`;
-        c.beginPath();c.ellipse(x+dx,y+dy,1.22+2.04*rng(),.79+1.34*rng(),a,0,TAU);c.fill();
-      }
-    }
-    c.restore();
-  }
+  // Upper half: spruce (0), larch (1), pine (2) and fir (3), 256 × 512 each.
+  for(let k=0;k<4;k++)conifer(c,k,rng,economy);
+  // Lower half of the atlas: broadleaf crowns (4–6), cypresses (7) and
+  // hedgerow shrubs (8). Each crown is a trunk forking into a few limbs,
+  // with a leaf mass at every limb tip built from thousands of small leaves.
+  // Light comes from above: tops are warm and bright, undersides and the
+  // interior fall into deep shade, and the outline stays ragged with gaps
+  // where the branches show. The shader adds the sun's side at run time.
+  for(let k=4;k<=8;k++)broadleaf(c,k,rng,economy);
   if(!roads[IMPORTED])destinationAtlas(c);
   const tree=setup(1);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
@@ -2369,7 +2480,9 @@ function pigment(hex,fallback){
 }
 
 function renderer(canvas,atlasBytes,studio=false,progressive=false){
-  const gl=canvas.getContext("webgl2",{antialias:true,alpha:studio,stencil:true,powerPreference:"high-performance"});
+  // The ride draws into its own multisampled target (alpine-post.js), so the
+  // canvas itself needs no antialiasing buffer. The garage draws directly.
+  const gl=canvas.getContext("webgl2",{antialias:studio,alpha:studio,stencil:true,powerPreference:"high-performance"});
   if(!gl)throw Error("3D needs WebGL 2.");
   if(!studio)indexRoads();
   const [maxWidth,maxHeight]=gl.getParameter(gl.MAX_VIEWPORT_DIMS);
@@ -2378,7 +2491,8 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
   // terrain and physics identical, with a coarser mesh and smaller buffer.
   const info=gl.getExtension("WEBGL_debug_renderer_info");
   const economy=!!info && /swiftshader|llvmpipe|softpipe|software rasterizer/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
-  const program=makeProgram(gl,vertex,economy?fragment.replace("#version 300 es","#version 300 es\n#define SOFTWARE"):fragment);
+  const post=studio?null:postProcess(gl,economy);
+  const program=makeProgram(gl,vertex,economy?fragment.replace("#version 300 es","#version 300 es\n#define SOFTWARE"):post?.hdr?fragment.replace("#version 300 es","#version 300 es\n#define HDR"):fragment);
   gl.useProgram(program);
   const uniform=name=>gl.getUniformLocation(program,name);
   const camera=["eye","forward","right","up","lens","time"].map(uniform);
@@ -2723,6 +2837,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
       if(ahead)upload(ahead,ahead.x,ahead.z);
     }
     sun.update(p,lightMode,visible,t=>draw(t.mesh,true));
+    post.begin(canvas.width,canvas.height);
     gl.clear(gl.DEPTH_BUFFER_BIT|gl.STENCIL_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -2837,6 +2952,8 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
       gl.depthMask(true);gl.disable(gl.BLEND);
     }
     gl.uniform1i(controls.actor,0);
+    const set=lightMode==="cycle"?dayCycle():lighting[lightMode]||lighting.day;
+    post.finish({lens:[fx,fy],program,glow:set.glow});
     fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
     gl.flush();
     // Count submitted 3D frames, excluding callbacks skipped while the GPU
@@ -2864,7 +2981,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     markers=labels;return labels;
   }
   function destroy(){
-    photo?.close?.();stream?.close();sun.destroy();
+    photo?.close?.();stream?.close();sun.destroy();post?.destroy();
     if(fence)gl.deleteSync(fence);
     for(const t of tiles.values()){drop(t.mesh);drop(t.shadow);drop(t.grass);}
     tiles.clear();

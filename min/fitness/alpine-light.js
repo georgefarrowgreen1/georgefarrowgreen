@@ -614,6 +614,10 @@ float numberInk(vec2 p){
   return cell>=0&&cell<count?1.-smoothstep(.083-aa,.094+aa,d):0.;
 }
 vec3 film(vec3 c){
+#ifdef HDR
+  // Keep light above paper white: alpine-post.js rolls it off and blooms it.
+  return max(c,0.);
+#endif
   // A soft shoulder preserves the colour of snow and the sunlit jersey.
   vec3 hi=max(c-.79,0.);
   return min(c,vec3(.79))+hi/(1.+hi*4.2);
@@ -694,15 +698,16 @@ vec4 cloudVolume(vec3 v,float sun,vec2 q,float wall,vec3 low,vec3 high){
     float broad=textureLod(grain,p,mip).r;
     float billow=textureLod(grain,p*3.+(h-.5)*vec2(.11,-.087),mip+1.35).r;
     float wisp=textureLod(grain,p*9.+h*vec2(-.31,.19),mip+2.54).r;
-    float density=.72*broad+.28*billow+.12*(wisp-.5)+.115*weather.x+.054*front+.15*wall;
+    float density=.64*broad+.36*billow+.2*(wisp-.5)+.115*weather.x+.054*front+.15*wall;
     density-=.15*sq(h)+.056*(1.-smoothstep(.0,.21,h));
-    float water=smoothstep(.432,.641,density);
+    float water=smoothstep(.47,.6,density);
     float absorb=1.-exp2(-water*stepSize*(.65+.7*t)*min(10.,3.3/max(v.y,.04)));
     vec2 ahead=p+light.xz*(depth*(1.-h)*.58/max(.12,light.y));
     float shadow=smoothstep(.38,.68,textureLod(grain,ahead,mip).r+.11*weather.x+.14*wall);
     float direct=exp2(-shadow*(1.-h)*2.8/max(.3,light.y));
-    vec3 scattering=mix(low,high,.22+.26*h+.52*direct);
-    scattering+=glow*phase*direct*(1.-water*.61);
+    // Flat grey-blue bases, bright tops, and a silver edge towards the sun.
+    vec3 scattering=mix(low*.86,high*1.16,.2+.25*h+.55*direct);
+    scattering+=glow*phase*direct*(1.-water*.5)*(1.+1.6*pow(sun,12.)*(1.-water));
     colour+=trans*absorb*scattering;
     trans*=1.-absorb;
   }
@@ -743,7 +748,7 @@ vec3 skyColour(vec3 v,float sun,vec3 haze){
   float wall=front*smoothstep(-.33,.82,facing)*(1.-smoothstep(.11,.56,h));
   float fade=smoothstep(.038,.19,h);
   float night=1.-smoothstep(.03,.19,sky.r+sky.g);
-  vec3 low=mix(vec3(.595,.676,.778),sky*.79+.055,twilight);
+  vec3 low=mix(vec3(.54,.6,.69),sky*.79+.055,twilight);
   vec3 high=mix(vec3(1.04,1.025,1.01),glow*(.96-.69*night),twilight);
   vec2 k=cloudUV(eye,v);
   float mask=0.;
@@ -821,30 +826,60 @@ vec3 environment(vec3 r,float roughness,vec3 haze){
   return mix(reflection,fill*.13,shelter);
 }
 vec3 lake(vec3 v,float d,vec3 haze){
-  // Intersect the reflected ray with the distant terrain's azimuth profile.
-  // The profile comes from the same mesh as the visible mountains.
-  vec2 wind=point.xz*vec2(.018,.053);
-  vec2 a=texture(grain,wind+time*vec2(.006,.009)).ba-.5;
-  vec2 b=vec2(0.);
-  if(ranges.w<1.)b=(texture(grain,wind.yx*1.82-time*vec2(.016,.009)).ba-.5)*(1.-ranges.w);
-  vec3 n=normalize(vec3(.33*a.x+.19*b.y,1.,.54*a.y+.31*b.x));
-  vec3 r=reflect(v,n);
+  // Four wave octaves crossing at different angles and speeds. Near the
+  // camera the surface is choppy; with distance the fine octaves average
+  // out and the water turns into a mirror, as it does from a shore.
+  vec2 q=point.xz;
+  vec2 s=vec2(0.);
+  s+=(texture(grain,q*vec2(.011,.016)+time*vec2(.004,.006)).ba-.5)*1.;
+  s+=(texture(grain,mat2(.8,.6,-.6,.8)*q*.031-time*vec2(.011,.004)).ba-.5)*.62;
+  float calm=1.-smoothstep(40.,900.,d);
+  if(ranges.w<1.){
+    s+=(texture(grain,mat2(.3,-.95,.95,.3)*q*.083+time*vec2(.019,-.012)).ba-.5)*.42*calm;
+#ifndef SOFTWARE
+    s+=(texture(grain,q*.21+time*vec2(-.031,.027)).ba-.5)*.26*calm*calm;
+#endif
+  }
+  float chop=mix(.16,.62,calm)*(1.+.8*weather.w);
+  vec3 n=normalize(vec3(s.x*chop,1.,s.y*chop));
+  vec3 r=reflect(v,n);r.y=abs(r.y);
+  // Reflected skyline, sky gradient and the cloud deck.
   vec2 band=texture(ridge,vec2(atan(r.x,r.z)/6.2831853,.5)).rg;
   float line=band.r*1.3;
-  float mount=smoothstep(-.036,.036,line-r.y);
-  vec3 reflection=mix(mix(haze,sky,smoothstep(.012,.59,r.y)),mix(sky*.62,fill,band.g),mount);
-  float f=pow(1.-clamp(dot(-v,n),0.,1.),4.);
-  vec3 base=mix(vec3(.062,.47,.485),vec3(.026,.253,.359),smoothstep(16.,115.,d))*(fill+.53*beam);
+  float mount=smoothstep(-.03,.03,line-r.y);
+  vec3 above=mix(haze,sky*.92,smoothstep(.0,.55,r.y));
 #ifndef SOFTWARE
-  if(detailLevel>1.5&&ranges.w<1.){
+  if(detailLevel>.5&&ranges.w<1.){
     float clouds=smoothstep(.45,.66,cloudCover(cloudUV(point,r)));
-    reflection=mix(reflection,haze,clouds*(1.-mount)*smoothstep(.06,.32,r.y)*(1.-ranges.w));
+    vec3 lit=mix(vec3(.62,.67,.74)*(.5+fill*.6),glow*.95,.35);
+    above=mix(above,lit,clouds*(1.-mount)*smoothstep(.04,.3,r.y)*(1.-ranges.w));
   }
 #endif
+  vec3 reflection=mix(above,mix(sky*.5,fill*.8,band.g)*.85,mount);
   reflection*=1.-.27*front*smoothstep(-.2,.75,dot(r.xz,stormBank.xy));
-  vec3 c=mix(base,reflection,.15+.69*f);
-  float spec=max(0.,dot(r,light));
-  return c+glow*(.14*pow(spec,28.)+2.1*pow(spec,560.))+.055*(a.y+b.x);
+  // Schlick Fresnel for water (F0 = 0.02).
+  float nv=clamp(dot(-v,n),0.,1.);
+  float f=.02+.98*pow(1.-nv,5.);
+  // Light leaving the water body: deep blue offshore, green-teal where the
+  // waves are thin and lit from behind, and darker with depth of view.
+  vec3 deep=vec3(.012,.07,.11),shallow=vec3(.04,.2,.19);
+  vec3 body=mix(shallow,deep,smoothstep(8.,140.,d))*(fill*.9+beam*.55*max(light.y,0.));
+  float crest=max(0.,s.x*light.x+s.y*light.z)*calm;
+  body+=vec3(.02,.09,.07)*crest*beam*.6;
+  vec3 c=mix(body,reflection,f);
+  // Sun glitter: a GGX lobe whose width follows the wave slopes, plus
+  // sparkle on the steepest facets close to the camera.
+  vec3 h=normalize(light-v);
+  float nh=max(dot(n,h),0.),rough=mix(.05,.16,calm)*(1.+.6*weather.w);
+  float a2=rough*rough*rough*rough;
+  float lobe=a2/(3.14159*sq(nh*nh*(a2-1.)+1.));
+  float lit=max(light.y,0.)>0.?1.:0.;
+  vec3 glint=glow*lobe*f*.25*(1.-.9*weather.x)*lit;
+#ifndef SOFTWARE
+  float spark=texture(grain,q*.9+time*vec2(.05,-.03)).g;
+  glint+=glow*smoothstep(.93,.99,spark)*pow(nh,300.)*3.*calm*lit;
+#endif
+  return c+glint;
 }
 // Roughness and normal-incidence reflectance for dry stone, ice and
 // water. Fractures stay wet as the exposed slabs dry in the wind.
@@ -988,8 +1023,12 @@ vec3 asphalt(vec3 v,vec3 normal,out float worn){
   // Overlapping fork surfaces share one continuous patch of aggregate.
   // Only the exposed verge and the seam between diverging lanes get paint.
   if(kind==39){
-    vec4 g=texture(grain,point.xz*.051);
-    vec3 sharedRoad=mix(vec3(.132,.151,.184),vec3(.391,.399,.409),g.r*.47+g.g*.53);
+    vec4 g=texture(grain,point.xz*.051),fine=texture(grain,point.xz*.17);
+    float repair=noise2(point.xz*.011);
+    vec3 sharedRoad=mix(vec3(.15,.155,.165),vec3(.405,.4,.392),g.r*.4+g.g*.42+repair*.18);
+    // Junction aprons carry the same grit and patching as the lanes.
+    sharedRoad+=.075*(fine.g-.5);
+    sharedRoad*=1.-.12*smoothstep(.55,.62,repair);
     float x=abs(uv.x);
     // Shared seams collapse to x=0. Only exposed shoulders get an edge.
     float line=band(x-3.54,.079,max(.008,fwidth(uv.x)*.58));
@@ -1009,7 +1048,8 @@ vec3 asphalt(vec3 v,vec3 normal,out float worn){
   // up the repeat on straights and keeps opposite lanes from mirroring.
   float patches=noise2(uv*vec2(.127,.0083)+point.xz*.0019);
   float coarse=stone.g*.47+stone.r*.27+patches*.26;
-  vec3 c=mix(vec3(.132,.151,.184),vec3(.391,.399,.409),coarse);
+  // Aged binder greys in the sun; the colour is a neutral, slightly warm grey.
+  vec3 c=mix(vec3(.15,.155,.165),vec3(.405,.4,.392),coarse);
   // Polished tyre tracks, centre seam, fine aggregate and eroded paint.
   float rut=abs(x-1.84+.13*(patches-.5))-.755;
   worn=exp(-8.*sq(rut));
@@ -1024,6 +1064,9 @@ vec3 asphalt(vec3 v,vec3 normal,out float worn){
   c*=1.-fade*(bitumen*(.105+.066*aggregate.r)+.14*seal)*(1.-.45*worn);
 #endif
   c+=.027*worn-.018*exp(-24.*x)+.082*(aggregate.g-.5);
+  // Engines drip down the middle of each lane, between the wheel paths.
+  float drip=exp(-7.*sq(x-1.84))*(.55+.45*noise2(uv*vec2(.9,.06)));
+  c*=1.-.15*drip;
   vec3 micro=normalize(normal+vec3(stone.b-.5,0.,stone.a-.5)*.29);
   c+=vec3(.88,.908,.984)*pow(max(0.,dot(reflect(v,micro),light)),23.)*(.056+.063*worn);
   float w=max(.008,fwidth(uv.x)*.58);
@@ -1263,6 +1306,10 @@ void main(){
     float scatter=.61+.43*sun+.23*N.y;
     float frost=smoothstep(.3,.92,N.y)*(1.-smoothstep(-1.,3.,roadFilm.z));
     c=leaf.rgb*tint*(fill*.82+beam*scatter*sunlight)/max(.51,leaf.a);
+    // The card always faces the camera, so light the half of the crown
+    // that faces the sun and let the other half fall into its own shade.
+    float across=(fract(uv.x*4.)-.5)*2.,key=dot(light.xz,normalize(vec2(-v.z,v.x)))*(1.-.6*twilight);
+    c*=1.+.36*across*key*sunlight-.08*abs(key);
     c+=glow*sunlight*(.071+.13*weather.z)*pow(sun,5.)*smoothstep(.23,.85,leaf.a);
     c=mix(c,vec3(.79,.86,.92)*(.3+fill),weather.z*frost*.8);
     if(season==1.)c=mix(c,vec3(c.g*1.99,c.g*.84,c.b*.64),.55+.33*sin(point.x*.8));
@@ -1422,7 +1469,9 @@ void main(){
     vec3 indirect=fill*(.77+.23*n.y)+vec3(.081,.049,.018)*(1.-n.y);
     float diffuse=facing;
     // Fabric and skin use a wrapped diffuse lobe instead of a plastic sheen.
-    if(kind==14 || kind==15 || kind==17)diffuse=max(0.,(dotL+.24)/1.24);
+    if(kind==15)diffuse=max(0.,(dotL+.24)/1.24);
+    // Lycra hugs the body: a tighter wrap keeps the form of the torso and legs.
+    else if(kind==14 || kind==17)diffuse=max(0.,(dotL+.12)/1.12);
     lit*=1.-weather.x*.69;
     c*=indirect+lit*diffuse*beam;
 #ifndef SOFTWARE
@@ -1527,12 +1576,34 @@ void main(){
     }
     if(kind==28)c+=tint*(.16+.22*twilight);
     if(kind==24){
+      // Curtain wall: one tile per bay (2.6 m) and storey (3.1 m). Thin
+      // mullions, an opaque spandrel at each floor slab, and glass that
+      // reflects the sky at grazing angles and shows the rooms head on.
       vec2 tile=vec2(dot(point.xz,vec2(n.z,-n.x))*.38,point.y*.32);
-      vec2 f=abs(fract(tile)-.5);
-      float pane=(1.-smoothstep(.33,.38,max(f.x,f.y)));
-      float enabled=step(.52,texture(grain,(floor(tile)+.5)/512.).g);
-      vec3 glass=environment(reflect(v,n),.27,haze)*(.55+.35*fresnel)+.056;
-      c=mix(c,mix(glass,vec3(1.,.76,.42),twilight*enabled),pane);
+      vec2 cell=floor(tile),f=fract(tile);
+      vec4 seed=texture(grain,(cell+.5)/512.,-8.);
+      vec2 aa=fwidth(tile)+.002;
+      float mullion=smoothstep(.035,.035+aa.x,min(f.x,1.-f.x));
+      float spandrel=smoothstep(.22,.22+aa.y,f.y)*smoothstep(.02,.02+aa.y,1.-f.y);
+      float pane=mullion*spandrel;
+      // Real panes are never perfectly coplanar: reflections break per pane.
+      vec3 along=normalize(vec3(n.z,0.,-n.x));
+      vec3 gn=normalize(n+along*(seed.r-.5)*.05+vec3(0.,1.,0.)*(seed.b-.5)*.03);
+      vec3 r=reflect(v,gn);
+      float fr=.04+.96*pow(1.-clamp(dot(-v,gn),0.,1.),5.);
+      vec3 reflection=environment(r,.04,haze)*vec3(.55,.66,.7);
+      reflection+=glow*lit*pow(max(dot(r,light),0.),600.)*6.;
+      // Interiors: dark rooms, ceilings near the top, blinds at random heights.
+      float blind=1.-seed.g*seed.g*.9;
+      vec3 room=vec3(.028,.032,.036)*(.6+.8*seed.a)+fill*.05*smoothstep(.7,1.,f.y);
+      room=mix(room,vec3(.36,.35,.33)*(fill*.7+.25),smoothstep(blind,blind+aa.y,f.y)*step(.35,seed.r));
+      float enabled=step(.52,seed.g);
+      room=mix(room,vec3(1.,.78,.48)*(.6+.5*seed.a),twilight*enabled*.85);
+      vec3 glass=mix(room,reflection,clamp(.18+fr*1.3,0.,1.));
+      // Frames and spandrels: anodised aluminium and dark glass panels.
+      vec3 frame=c*1.35+vec3(.03,.032,.035)+fill*.04;
+      frame=mix(frame,mix(frame*.55,reflection*.35,.5),smoothstep(.06,.1,f.y)*(1.-smoothstep(.18,.22,f.y)));
+      c=mix(frame,glass,pane);
     }
     if(kind==12){
       vec3 r=reflect(v,n);
