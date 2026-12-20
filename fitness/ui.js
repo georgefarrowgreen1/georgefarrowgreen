@@ -47,6 +47,8 @@ export function svg(markup) {
 }
 
 const ICONS = {
+  lab: '<path d="M9 3h6M10 3v6.2L4.6 18.4A1.7 1.7 0 0 0 6.1 21h11.8a1.7 1.7 0 0 0 1.5-2.6L14 9.2V3"/><path d="M7.2 14h9.6"/>',
+  record: '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none"/>',
   home: '<path d="M3 10 12 2.8 21 10v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2z"/>',
   explore: '<path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/>',
   workout: '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>',
