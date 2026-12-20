@@ -6,14 +6,22 @@ import {cover,biomeAt,railwayNear,cafeAt,earthTown,earthCrossing,inWater,roadLif
 const {sin,cos,abs,floor,hypot,min,max}=Math;
 const UP=[0,1,0],timber=[.429,.287,.171],pale=[.91,.85,.728],metal=[.146,.19,.223];
 // A banked bend pivots on its inside edge. Beyond the outside edge the
-// shoulder eases back down to the ground over a few metres.
-export const camber=(bank,offset)=>{
+// shoulder eases back down to the ground over a few metres. A widened
+// inside edge (see road() in alpine-course.js) moves the pivot with it.
+export const camber=(bank,offset,widen=0)=>{
   if(!bank)return 0;
-  const side=offset*Math.sign(bank),over=Math.abs(offset)-4.5;
-  const ease=over>0?Math.max(0,1-over/5.5):1;
-  return Math.abs(bank)*(Math.max(-4.5,Math.min(4.5,side))+4.5)*ease*ease*(3-2*ease);
+  const side=offset*Math.sign(bank),inner=4.5+(widen*bank<0?Math.abs(widen):0);
+  const over=side-4.5,ease=over>0?Math.max(0,1-over/5.5):1;
+  return Math.abs(bank)*(Math.max(-inner,Math.min(4.5,side))+inner)*ease*ease*(3-2*ease);
 };
-export const pointAt=(p,rise,offset)=>[p.x-p.fz*offset,p.y+rise+camber(p.bank,offset),p.z+p.fx*offset];
+// Tight bends are wider on the inside. The lanes share the extra width and
+// everything at or beyond the edge (verge, rails, posts) moves out with it.
+export const spread=(widen,offset)=>!widen||offset*widen<=0?offset:
+  offset+widen*Math.min(1,Math.abs(offset)/4.5);
+export const pointAt=(p,rise,offset)=>{
+  const o=spread(p.widen,offset);
+  return [p.x-p.fz*o,p.y+rise+camber(p.bank,o,p.widen),p.z+p.fx*o];
+};
 export function plant(m,x,y,z,h,index,tint,width=h*.5) {
   const top=index<4?0:index<8?.5:.75,span=index<4?.5:.25;
   const bend=min(1,max(.26,h*.16));
