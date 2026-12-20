@@ -1900,7 +1900,7 @@ const meFace = () => { const f = face(); return typeof f === "string" ? document
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
 const BUILD = "11.23.1";
-const NEWS = "Astra rides on through a trainer dropout: if the Bluetooth link, a reply or the readings are lost, the ride no longer pauses. Astra reconnects in the background and eases resistance back in. Leaving the window or a stalled screen no longer pauses the ride either.";
+const NEWS = "Astra rides on through a trainer dropout: if the Bluetooth link, a reply or the readings are lost, the ride no longer pauses. Astra reconnects in the background and eases resistance back in. Leaving the window no longer pauses the ride, and if the 3D view is lost it rebuilds itself while you ride.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

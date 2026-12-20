@@ -28,7 +28,7 @@ import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js
 
 export const CONTRACT = 1;
 export const BUILD = "11.23.1";
-export const NEWS = "Astra rides on through a trainer dropout: if the Bluetooth link, a reply or the readings are lost, the ride no longer pauses. Astra reconnects in the background and eases resistance back in. Leaving the window or a stalled screen no longer pauses the ride either.";
+export const NEWS = "Astra rides on through a trainer dropout: if the Bluetooth link, a reply or the readings are lost, the ride no longer pauses. Astra reconnects in the background and eases resistance back in. Leaving the window no longer pauses the ride, and if the 3D view is lost it rebuilds itself while you ride.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
