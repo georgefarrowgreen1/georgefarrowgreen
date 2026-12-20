@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.27.2";
-export const NEWS = "Send to Strava says so plainly when Strava has switched off Fitness’s link, rather than asking you to connect Strava again, which wouldn’t help.";
+export const BUILD = "11.27.3";
+export const NEWS = "Astra fills the whole screen on an iPhone’s Home Screen: the ride, its setup, the live view and the route chooser now run to the bottom edge, with no strip of colour left under them.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

@@ -3187,3 +3187,24 @@ dialog.as-route-browser {
 :root[data-glass=off] dialog.rr.as-studio {--as-glass:#0f1e31f2;--rr-surface:#0f1e31;--as-raised:#15283f;--field:#0a1626;--as-blur:none;--as-lit:inset 0 1px 0 #ffffff12}
 :root[data-glass=off] .rr.as-studio::before {background:linear-gradient(180deg,#060e1acc,#060e1a8c 26%,#060e1ab3 60%,#060e1af5)}
 :root[data-glass=off] dialog.as-route-browser {background:light-dark(#edf6ff,#0c2034);-webkit-backdrop-filter:none;backdrop-filter:none}
+/* The screen's foot on an iPhone's Home Screen (Fitness 11.27.3): iOS can lay the page out short of the screen by about the
+   status bar's height (100dvh short with it), and a full-screen ride stopped that much above the bottom, the backdrop's
+   teal showing under it. app.js measures that gap against the screen as --fix-gap on html (0 everywhere else), and every
+   full-screen view runs on under it to the screen's bottom edge. */
+:is(dialog.rr.rr-world, dialog.rr.rr-hud, dialog.al-theatre, dialog.aj-scout) {inset:0 0 calc(0px - var(--fix-gap,0px));margin:0;width:auto;height:auto;max-width:none;max-height:none}
+:is(dialog.rr, dialog.al-theatre, dialog.aj-scout, dialog.as-route-browser, dialog.ac-screen)::backdrop {inset:0 0 calc(0px - var(--fix-gap,0px))}
+@media (max-width:550px) {
+  :root dialog.rr:modal {inset:0 0 calc(0px - var(--fix-gap,0px));margin:0;width:auto;height:auto;max-height:none}
+}
+@media (min-width:740px) and (max-height:550px) {
+  dialog.rr.as-studio:has(.al-options,.as-finish) {inset:0 0 calc(0px - var(--fix-gap,0px));margin:0;width:auto;height:auto;max-height:none}
+}
+@media (max-width:610px) {
+  dialog.as-route-browser {bottom:calc(0px - var(--fix-gap,0px))}
+}
+@media (max-height:904px) {
+  dialog.ac-screen {inset:0 0 calc(0px - var(--fix-gap,0px));margin-block:0;height:auto;max-height:none}
+}
+@media (max-height:490px) {
+  dialog.as-route-browser {inset:0 0 calc(0px - var(--fix-gap,0px));margin:0;height:auto;max-height:none}
+}
