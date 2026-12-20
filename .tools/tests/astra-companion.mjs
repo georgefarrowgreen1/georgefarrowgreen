@@ -73,11 +73,11 @@ try{
     await page.goto(root+"/");
     await start();
     await panel.locator(".online").waitFor();
-    // A suggestion arrives like a notification. Taking it steers at the junction ahead.
-    const notes=panel.getByRole("region",{name:"Suggestions"});
+    // A suggestion arrives as a Pulse. Taking it steers at the junction ahead.
+    const notes=panel.getByRole("region",{name:"Ride insights"});
     await notes.getByText("Try Monte Fiamma").waitFor();
     await notes.getByRole("button",{name:"Take it"}).click();
-    await notes.locator(".ac-note").waitFor({state:"detached"});
+    await notes.getByText("Try Monte Fiamma").waitFor({state:"detached"});
     for(let i=0;i<60&&command?.kind!=="turn";i++)await page.waitForTimeout(100);
     assert.equal(command?.kind,"turn","the suggestion's turn reached Astra");
     // Arriving from Passo Aurora, even the leftmost exit bends right.
@@ -99,13 +99,13 @@ try{
     await click("Customise");
     await panel.getByLabel("Large numbers").uncheck();
     await click("Ride");
-    await panel.locator(".ac-metrics > div").first().getByText("3.20 km",{exact:true}).waitFor();
+    await panel.locator(".rh-bar .rh-cell").first().getByText("3.20 km",{exact:true}).waitFor();
     // A delayed frame still displays readings but must not consume the
     // final turn alert. A fresh update on that approach should buzz once.
     delayed=true;
     travel(state,95);
     state.seconds=494;
-    await panel.locator(".ac-metrics").getByText("00:08:14",{exact:true}).waitFor();
+    await panel.locator(".rh-bar").getByText("8:14",{exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(()=>window.alerts),[70]);
     delayed=false;
     await page.waitForFunction(()=>window.alerts.length>=2);
@@ -161,7 +161,7 @@ try{
     };
     ({id}=await request({action:"open",data:frame()}));ack=0;
     await start();
-    await panel.locator(".ac-metrics > div").first().getByText("3.20 km",{exact:true}).waitFor();
+    await panel.locator(".rh-bar .rh-cell").first().getByText("3.20 km",{exact:true}).waitFor();
     await panel.getByText("Veyrier-du-Lac",{exact:true}).waitFor();
     assert.equal(await panel.locator(".ac-turns svg").count(),0);
     legacy=false;
@@ -183,7 +183,7 @@ try{
     await click("Customise");
     await panel.getByLabel("Field 1").selectOption("Next turn");
     await click("Ride");
-    await panel.locator(".ac-metrics").getByText("Next lap",{exact:true}).waitFor();
+    await panel.locator(".rh-bar").getByText("Next lap",{exact:true}).waitFor();
     await layout("circuit");
     travel(rider,38);
     await page.waitForFunction(()=>document.querySelector(".ac-instruction").textContent.includes("km to next lap"));

@@ -1899,7 +1899,7 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.24.1";
+const BUILD = "11.25.1";
 const NEWS = "Send any of your rides to Strava from the ride itself: tap Send to Strava, and once Strava has it the same button opens it there. Connected Strava before? Connect it again once, with Upload your activities ticked, to send rides.";
 function youMenu(at) {
   IFL.menu(at, {

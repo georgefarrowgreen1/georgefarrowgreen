@@ -631,6 +631,58 @@ dialog.rr::backdrop { background: #06081199; backdrop-filter: blur(6px); }
   .rr .rr-grid div { padding-block: 4px; border: none; }
 }
 
+/* The live ride screen without Astra: the shared glass bar along the bottom
+   (ride-hud.js), the interval in the middle, and controls that rest above the bar. */
+dialog.rr.rr-hud {
+  color-scheme: dark; --rr-hot: #ff956d; --rh-top: calc(78px + env(safe-area-inset-top));
+  width: 100%; height: 100dvh; max-width: 100vw; max-height: 100dvh; border-radius: 0; color: #f2f6ff;
+  background: radial-gradient(120% 75% at 50% -10%,#21336a 0%,transparent 62%),radial-gradient(80% 60% at 90% 110%,#3b1f4f 0%,transparent 60%),linear-gradient(180deg,#0b1126,#05070f);
+}
+.rr-hud .rr-bar { background: transparent; padding: calc(16px + env(safe-area-inset-top)) 24px 8px; }
+.rr-hud .rr-body { flex: 1; display: grid; align-content: center; justify-items: center; padding: 8px 20px; }
+.rr-hud .rr-now { width: min(100%,620px); display: grid; gap: 14px; text-align: center; }
+.rr-hud .rr-now > * + * { margin: 0; }
+.rr-hud .rr-now .rr-data { flex-direction: column; gap: 8px; }
+.rr-hud .rr-now strong { display: block; font-size: clamp(26px,4.2vw,42px); font-weight: 760; letter-spacing: -.03em; color: #f2f6ff; }
+.rr-hud .rr-now small { color: #aab8d3; font-size: 14px; }
+.rr-hud .rr-now .rr-data > b { font-size: clamp(18px,2.4vw,26px); color: #ffd36b; }
+.rr-hud .rr-now .rr-data > b:empty { display: none; }
+.rr-hud .rr-profile svg { height: clamp(48px,9vh,88px); }
+.rr-hud progress { height: 6px; }
+.rr-hud .rr-laps { color: #aab8d3; }
+.rr-hud .rr-trace { width: min(100%,620px); }
+.rr-hud .rr-trace svg { background: #ffffff0d; }
+.rr-hud .rr-note { align-self: center; width: min(calc(100% - 24px),640px); margin: 0 0 10px; border-radius: 16px; text-align: center;
+  color: #ffe6d6; background: #3a2216e6; border: 1px solid #ffffff24; }
+.rr-hud .rr-foot:empty { display: none; }
+.rr-hudfoot { flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 0 10px calc(16px + env(safe-area-inset-bottom)); }
+.rr-hudfoot .rh-bar { position: relative; left: auto; right: auto; bottom: auto; transform: none; }
+.rr-dock { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; max-width: 100%; padding: 6px; border-radius: 30px;
+  background: linear-gradient(180deg,#1a223ab0,#090d1cc4); -webkit-backdrop-filter: blur(22px) saturate(1.4); backdrop-filter: blur(22px) saturate(1.4);
+  border: 1px solid #ffffff24; box-shadow: 0 14px 40px #0006,inset 0 1px 0 #ffffff2e; }
+.rr-dock button { min-height: 46px; min-width: 46px; padding: 8px 22px; border-radius: 24px; color: #f2f6ff; background: #ffffff1a; }
+.rr-dock button.rr-main { color: #1a0d07; background: #ff956d; }
+.rr-dock .rr-release { display: inline-block; width: auto; border: 1px solid #ffffff33; background: transparent; }
+.rr-dock .rr-adjust { gap: 6px; padding-inline: 2px 6px; }
+.rr-dock .rr-adjust button { width: 46px; padding: 0; border-radius: 50%; font-size: 22px; background: #ffffff1a; }
+.rr-dock .rr-adjust span { display: grid; min-width: 96px; text-align: center; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.rr-dock .rr-adjust small { font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #aab8d3; }
+.rr-dock .rr-adjust b { font-size: 17px; }
+@media (max-width: 600px) {
+  .rr-hudfoot { padding-inline: 8px; gap: 10px; }
+  .rr-hudfoot .rh-bar { width: 100%; }
+  .rr-dock button { padding-inline: 16px; }
+  .rr-hud .rr-bar { padding-inline: 18px; }
+  /* Pulses arrive at the top: keep the interval low, just above the controls. */
+  .rr-hud .rr-body { align-content: end; padding-bottom: 14px; }
+  .rr-hud .rr-now { gap: 10px; }
+  .rr-hud .rr-profile svg { height: 44px; }
+}
+@media (max-height: 560px) {
+  .rr-hud .rr-profile svg { height: 36px; }
+  .rr-hud .rr-now { gap: 8px; }
+}
+
 .rr button.rr-alpine {
   display:flex;align-items:center;gap:12px;width:100%;min-height:64px;text-align:start;
   color:white;background:linear-gradient(118deg,#0b3a44,#226458 72%,#306b5c);padding:13px 15px;
@@ -1263,6 +1315,56 @@ dialog.ac-screen {--ac-note-top:calc(max(env(safe-area-inset-top),14px) + 58px)}
 .ac-screen .ac-instruction:has(.ac-onto) {flex-wrap:nowrap}
 .ac-screen .ac-instruction .ac-onto {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ac-screen .ac-instruction .ac-dist {white-space:nowrap;flex:none}
+/* Companion 3: the ride bar of every ride screen (ride-hud.js) at the foot of the Ride page,
+   power in the middle on its own row and the rider's four fields beneath; Pulses over the
+   headline. The Companion is always phone-sized, so the bar keeps its phone layout. */
+.ac-screen .ac-bar {flex:none;margin-top:auto}
+.ac-screen .ac-bar:not(:has(.rh-bar:not([hidden]))) {display:none}
+.ac-screen .ac-bar .rh-bar {position:relative;inset:auto;transform:none;scale:none;max-width:none;width:100%;box-sizing:border-box;
+  display:flex;flex-direction:row;flex-wrap:wrap;gap:0;padding:0;border-radius:var(--ac-r)}
+.ac-screen .ac-bar .rh-cell {width:auto;min-width:0;flex:1 1 25%;padding:8px 2px 20px}
+.ac-screen .ac-bar .rh-cell.rh-wide {display:none}
+.ac-screen .ac-bar .rh-cell .rh-v b {font-size:clamp(20px,6.2vw,25px)}
+.ac-screen .ac-bar .rh-cell .rh-v em {font-size:10px}
+.ac-screen .ac-bar .rh-cell small {font-size:9px;letter-spacing:.08em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.ac-screen .ac-bar .rh-cell p {font-size:10px;margin-top:4px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.ac-screen .ac-bar .rh-cell.rh-main {order:-1;flex:1 1 100%;padding:10px 12px 4px}
+.ac-screen .ac-bar .rh-cell.rh-main .rh-v b {font-size:clamp(46px,15vw,60px)}
+.ac-screen .ac-bar .rh-cell.rh-main .rh-v em {font-size:15px}
+.ac-screen .ac-bar .rh-cell.rh-main p {font-size:11.5px}
+.ac-screen .ac-bar .rh-cell.rh-main+.rh-cell:before {display:block}
+.ac-screen .ac-bar .rh-meter {width:min(50px,80%)}
+.ac-screen .ac-bar .rh-prof {height:15%}
+@media (max-height:700px) and (orientation:portrait),(orientation:landscape) and (max-height:500px) {
+  .ac-screen .ac-bar .rh-cell {padding:5px 2px 14px}
+  .ac-screen .ac-bar .rh-cell.rh-main {padding:5px 12px 0}
+  .ac-screen .ac-bar .rh-cell.rh-main .rh-v b {font-size:40px}
+  .ac-screen .ac-bar .rh-cell .rh-v b {font-size:19px}
+  .ac-screen .ac-bar .rh-cell p {margin-top:2px}
+}
+/* the gradient now, beside the road's name (when it is not one of the bar's fields) */
+.ac-screen .ac-guidance:has(> .ac-slope-now:not([hidden])) > strong {grid-column:1}
+.ac-screen .ac-slope-now {grid-row:2;grid-column:2;justify-self:end;white-space:nowrap;padding:4px 10px;border-radius:999px;
+  font:700 13px/1.2 var(--font);color:var(--ac-mint);background:var(--ac-glass);box-shadow:var(--ac-rim)}
+.ac-screen .ac-slope-now[data-slope=rise] {color:var(--ac-amber)}
+.ac-screen .ac-slope-now[data-slope=steep] {color:var(--ac-pink)}
+.ac-screen .ac-slope-now[data-slope=down] {color:var(--ac-blue)}
+@media (max-height:700px) {.ac-screen .ac-slope-now {padding:1px 8px;font-size:12px}}
+@media (orientation:landscape) and (max-height:360px) {.ac-screen .ac-guidance .ac-slope-now {display:none}}
+/* Pulses: where the suggestions arrived before, over the headline, the full width of the phone */
+.ac-screen .rh-pulses {position:fixed;top:var(--ac-note-top);width:min(466px,calc(100vw - 20px));max-width:none;gap:8px}
+.ac-screen .rh-pulse {min-width:0;width:100%;max-width:none;box-sizing:border-box;padding:8px 10px 8px 8px;gap:11px;border-radius:20px;
+  background:linear-gradient(180deg,#1e2846f2,#0b1124f7)}
+.ac-screen .rh-pulse .rh-ic {width:38px;height:38px;border-radius:12px}
+.ac-screen .rh-pulse .rh-tx {min-width:0}
+.ac-screen .rh-pulse b {font-size:14.5px}
+.ac-screen .rh-pulse span {font-size:12.5px}
+.ac-screen .rh-pulse button {min-height:40px;padding:0 14px;font-size:14px;background:var(--ac-pearl);color:#052e31;
+  box-shadow:inset 0 1px 1px #fff,0 3px 10px #01291826;-webkit-backdrop-filter:none;backdrop-filter:none}
+@media (orientation:landscape) {
+  .ac-screen .rh-pulses {left:auto;right:max(10px,env(safe-area-inset-right));transform:none;width:min(420px,46vw)}
+}
+@media (orientation:landscape) and (max-height:500px) {.ac-screen .rh-pulses {top:calc(max(env(safe-area-inset-top),5px) + 52px)}}
 
 /* Fitness+ group rides in Astra, on Today: the next one, joined here, ridden in Astra (today-layout.js groupRideCard) */
 :is(.fitness-app,.m-fitness) .group-ride {display:grid;gap:4px;margin-block-end:16px}
@@ -1278,3 +1380,17 @@ dialog.ac-screen {--ac-note-top:calc(max(env(safe-area-inset-top),14px) + 58px)}
 :is(.fitness-app,.m-fitness) .fa-record .tile.route.s-astra {color:#61ffdb}
 @keyframes fa-map-in {from{opacity:0}}
 @media (prefers-reduced-motion:reduce) {:is(.fitness-app,.m-fitness) .fa-record .tile.route .fa-ride-map {animation:none}}
+/* Liquid Glass on the live ride screen: InFlite's orbs show through, blurred, and the dock
+   wears the same glass as the bar and Pulses (ride-hud.js tokens). */
+html[data-midnight-lava] dialog.rr.rr-hud { background: linear-gradient(180deg,#05081452,#050814a8); }
+html[data-midnight-lava] dialog.rr.rr-hud::backdrop { background: #0508142e; -webkit-backdrop-filter: blur(34px) saturate(1.5); backdrop-filter: blur(34px) saturate(1.5); }
+.rr-dock { gap: 4px; padding: 6px; border-radius: 999px; background: var(--rh-lg-fill); -webkit-backdrop-filter: var(--rh-lg-blur); backdrop-filter: var(--rh-lg-blur);
+  border: 1px solid var(--rh-lg-rim); box-shadow: var(--rh-lg-shadow); }
+.rr-dock > * + * { border-left: 1px solid #ffffff1f; padding-left: 6px; margin-left: 2px; }
+.rr-dock button { min-height: 44px; border: 0; border-radius: 999px; background: #ffffff14; box-shadow: inset 0 1px 0 #ffffff47, inset 0 0 0 .5px #ffffff1c; }
+.rr-dock button:hover { background: #ffffff26; }
+.rr-dock button.rr-main { color: #2a1206; background: linear-gradient(180deg,#ffc3a6,#ff956d 55%,#f77d52);
+  box-shadow: inset 0 1px 0 #ffffffb0, inset 0 -1px 2px #a3401f55, 0 6px 16px -6px #ff7a4a99; }
+.rr-dock .rr-release { border: 0; background: #ffffff14; }
+.rr-dock .rr-adjust button { width: 44px; background: #ffffff14; }
+@media (max-width: 600px) { .rr-dock { border-radius: 28px; } .rr-dock > * + * { border-left: 0; padding-left: 0; margin-left: 0; } }

@@ -22,7 +22,7 @@ export function allowsAstraApi(request) {
 const files = new Set([
   "astra-access.js", "astra-home.js", "astra-portrait.js", "astra-handoff.css", "astra-passkeys.js", "astra-qr.js", "astra-qr.css", "qr.js",
   "astra.svg", "astra.webmanifest", "astra-192.png", "astra-512.png", "astra-maskable-512.png", "astra-touch-180.png", "astra-pass.webp", "astra-coast.webp", "styles.css", "interface.css", "alpine.css", "astra-web.css", "astra-licence.css",
-  "account.js", "fit.js", "formats.js", "load.js", "reader.js", "rhythm.js", "ride-recorder.js",
+  "account.js", "fit.js", "formats.js", "load.js", "reader.js", "rhythm.js", "ride-recorder.js", "ride-hud.js",
   "roof/idb.js", "roof/route-files.js", "routes-geometry.js", "ui.js", "workouts.js",
   "alpine.js", "alpine-course.js", "alpine-desktop.js", "alpine-land.js", "alpine-light.js", "alpine-post.js", "alpine-scene.js", "alpine-mesh.js", "alpine-rider.js", "alpine-scenery.js",
   "astra-web.js", "astra-licence.js", "astra-club.js", "astra-continent.js", "astra-deck.js", "astra-earth.js", "astra-earth-data.js",

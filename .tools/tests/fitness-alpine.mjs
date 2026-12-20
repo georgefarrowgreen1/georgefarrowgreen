@@ -372,7 +372,7 @@ async function desktopRide({p,dialog,shot,click}){
   await level.press("ArrowRight");
   assert.equal(await level.inputValue(),"39");
   await click("Race controls");
-  const watts=dialog.locator(".al-power > b");
+  const watts=dialog.locator(".rh-cell[data-k=power] b");
   await key("+");assert.equal(await watts.innerText(),"150");
   await key("-");assert.equal(await watts.innerText(),"140");
   await dialog.locator(".al-power-history").waitFor();
@@ -495,7 +495,7 @@ async function reconnectRide(kind,width){
     await shot("trainer-power");
   }
   await click("Start ride");
-  const power=dialog.locator(".al-power > b"),source=dialog.locator(".al-source");
+  const power=dialog.locator(".rh-cell[data-k=power] b"),source=dialog.locator(".al-source");
   // Radio retries run on timers even while a software renderer is busy.
   const waitRadio=fn=>p.waitForFunction(fn,null,{polling:50,timeout:6000});
   const check=async(status,pattern,watts)=>{
@@ -1536,7 +1536,7 @@ async function planByTime(){
     await dialog.locator(".al-load").waitFor({state:"hidden"});
     await hud.waitFor();
     assert.match(await hud.innerText(),/\d+\s*min/);
-    await p.waitForFunction(()=>parseFloat(document.querySelector(".al-totals b")?.textContent)>4);
+    await p.waitForFunction(()=>parseFloat(document.querySelector(".rh-cell[data-k=speed] b")?.textContent)>4);
     await click("U-turn");
     await hud.filter({hasText:/~1 min|Back at start/}).waitFor();
     await checkTime("return");
@@ -1818,9 +1818,9 @@ async function roadRiders(){
       assert(box.y+box.height<=drawer.y+1,"Roster clears the Riders drawer at "+width);
     }
     if(width===960){
-      const hint=await dialog.locator(".al-tip").boundingBox();
+      const hint=await dialog.locator(".rh-pulse").first().boundingBox();
       const drawer=await panel.boundingBox();
-      assert(hint&&hint.x+hint.width<=drawer.x,"The group hint must clear the open drawer");
+      assert(hint&&(hint.x+hint.width<=drawer.x||hint.y+hint.height<=drawer.y),"The group hint must clear the open drawer");
     }
     await shot("road-together-"+width);
     await click("Leave rider");
@@ -2010,8 +2010,8 @@ try{
       await click("Start ride");
       await dialog.locator(".al-load").waitFor({state:"hidden"});
       await p.waitForTimeout(3200);
-      if(!await dialog.locator(".al-totals").count())console.log((await dialog.innerText()).slice(-260));
-      assert.match(await dialog.locator(".al-totals").innerText(),/kJ/);
+      assert.match(await dialog.locator(".rh-cell[data-k=work]").textContent(),/kJ/);
+      assert.match(await dialog.locator(".rh-cell[data-k=average]").textContent(),/Average speed/i);
       await shot("crossing-ride-"+width);
       await click("Pause");
       if(width===375){
@@ -2207,14 +2207,14 @@ try{
     await mac.dialog.getByLabel(/Share directions and live readings/).check();
     await mac.click("Start ride");
     await panel.locator(".online").waitFor();
-    assert.match(await panel.locator(".ac-metrics").innerText(),/140 W/);
-    assert.match(await panel.locator(".ac-metrics").innerText(),/Distance/);
+    assert.match(await panel.locator(".rh-bar").textContent(),/140 W/);
+    assert.match(await panel.locator(".rh-bar").textContent(),/Distance/);
     if(!intervals){
       const saving=panel.locator(".ac-draft");
       await saving.waitFor();
       assert.match(await saving.textContent(),/≈[1-9]\d* W/);
       assert(await mac.dialog.locator(".al-sensors .ac-draft").isVisible());
-      assert.equal(await mac.dialog.locator(".al-power > b").innerText(),"140");
+      assert.equal(await mac.dialog.locator(".rh-cell[data-k=power] b").innerText(),"140");
       for(const [width,height] of [[320,568],[390,844]]){
         await phone.p.setViewportSize({width,height});
         assert(await saving.evaluate(el=>{
@@ -2325,7 +2325,7 @@ try{
       const {id}=await send({action:"open",data:frame()});
       const turn=panel.locator(".ac-turns button").nth(3);
       await turn.waitFor();
-      await panel.locator(".ac-metrics").getByText("127 bpm").waitFor();
+      await panel.locator(".rh-bar").getByText("127 bpm").waitFor();
       await phone.p.setViewportSize({width:844,height:390});
       await phone.shot("landscape");
       for(const [width,height] of [[844,390],[667,375],[320,568],[375,667],[390,844]]){
@@ -2598,7 +2598,7 @@ try{
     await riders.waitFor();
     const option=riders.locator("option").filter({hasText:"Maya Ellis"});
     await riders.selectOption(await option.getAttribute("value"));
-    const power=a.dialog.locator(".al-power > b"),initial=await power.innerText();
+    const power=a.dialog.locator(".rh-cell[data-k=power] b"),initial=await power.innerText();
     await a.click("Hold a wheel");
     const release=a.dialog.getByRole("button",{name:"Release wheel"});
     await release.waitFor();
@@ -2795,7 +2795,7 @@ try{
     assert.equal(await road.isVisible(),gpu,(await a.dialog.innerText()).slice(-350));
     assert.equal(await a.dialog.getByRole("button",{name:/^(Camera|Vista|Rider)$/}).count(),0);
     await a.shot(process.env.ASTRA_ROUTE||"road");
-    const target=a.dialog.getByLabel("Simulated power in watts"),power=a.dialog.locator(".al-power > b");
+    const target=a.dialog.getByLabel("Simulated power in watts"),power=a.dialog.locator(".rh-cell[data-k=power] b");
     await target.fill("1990");await target.press("Enter");
     await a.click("Increase Sim watts");await a.click("Increase Sim watts");
     assert.equal(await power.innerText(),"2000");

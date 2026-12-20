@@ -2929,3 +2929,195 @@ dialog.rr.as-studio::backdrop {background:#03080fd9;backdrop-filter:none}
 .as-studio .al-garage .ag-builds button small {font-size:12px;color:var(--rr-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .as-studio .al-garage .ag-builds button[aria-pressed=true] {background:color-mix(in srgb,var(--rr-hot) 22%,var(--field));box-shadow:inset 0 0 0 1.5px var(--rr-hot)}
 @media (max-width:560px){.as-studio .ag-builds {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ---- Glass ride screen (11.24): the world fills the screen. The route
+   title floats top-left, Pulses top-centre, a round map with the grade
+   top-right, and one instrument bar along the bottom. Everything else
+   appears only when it is needed, or when the pointer moves. ---- */
+.al-hud.al-glass {--rh-floor:var(--base,14px);--rh-lift:calc(var(--rh-h,96px) + 12px);}
+.al-hud.al-glass > :not(.rh-bar,.al-road,.al-load,.al-names,.rh-pulses) {--base:calc(var(--rh-floor) + var(--rh-lift));}
+.al-hud.al-glass .rh-bar {--rh-base:var(--rh-floor);z-index:2;}
+.al-hud.al-glass .rh-pulses {z-index:7;}
+/* Route title: plain text over the scene, no card. */
+dialog.rr .al-hud.al-glass .al-top {left:var(--left);top:var(--top);transform:none;width:max-content;max-width:min(40vw,560px);background:none;border:0;box-shadow:none;padding:0;overflow:visible;}
+dialog.rr .al-hud.al-glass .al-top .al-profile {display:none;}
+dialog.rr .al-hud.al-glass .al-top {-webkit-backdrop-filter:none;backdrop-filter:none;}
+dialog.rr .al-hud.al-glass .al-heading {display:grid;grid-template-columns:auto auto;justify-content:start;column-gap:14px;row-gap:3px;align-items:center;border:0;margin:0;padding:0;text-shadow:0 1px 10px #000a;}
+dialog.rr .al-hud.al-glass .al-heading svg {display:block;box-sizing:content-box;grid-row:1/4;width:22px;height:22px;padding:10px;border-radius:13px;background:#8ef5cf24;color:#8ef5cf;box-shadow:inset 0 0 0 1px #8ef5cf66;}
+dialog.rr .al-hud.al-glass .al-heading b {grid-column:2;font-size:clamp(17px,1.45vw,23px);font-weight:760;color:#fff;letter-spacing:-.01em;}
+dialog.rr .al-hud.al-glass .al-heading span {grid-column:2;margin:0;max-width:none;font-size:clamp(12px,1vw,15px);font-weight:520;color:#dbe4ef;white-space:nowrap;overflow:visible;text-overflow:clip;}
+dialog.rr .al-hud.al-glass .al-heading .al-automatic {grid-column:2;justify-self:start;}
+dialog.rr .al-hud.al-glass .al-home-time {background:none;border:0;padding:6px 0 0 64px;text-shadow:0 1px 8px #000a;}
+/* Round map with the grade chip beneath it. */
+dialog.rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-map {width:clamp(120px,13vw,180px);aspect-ratio:1;min-height:0;border-radius:50%;padding:0;overflow:visible;background:none;border:0;box-shadow:none;}
+dialog.rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-map canvas {width:100%;height:100%;object-fit:cover;border-radius:50%;box-shadow:0 0 0 2px #ffffff38,0 12px 34px #0007;}
+dialog.rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-grade {top:calc(100% + 12px);left:50%;right:auto;transform:translateX(-50%);white-space:nowrap;padding:5px 13px;border-radius:999px;font-size:14px;font-weight:700;color:#fff;background:#0b1322d9;box-shadow:inset 0 0 0 1px #ffffff26;}
+.al-glass .al-grade::before {content:"▲ ";font-size:.8em;}
+.al-glass .al-grade[data-climb=down]::before {content:"▼ ";}
+.al-glass .al-grade[data-climb=flat]::before {content:"";}
+.al-glass .al-grade[data-climb=up]::after {content:" · rising";font-weight:560;color:#dbe4ef;}
+.al-glass .al-grade[data-climb=steep]::after {content:" · steep";font-weight:560;color:#ffc58a;}
+.al-glass .al-grade[data-climb=down]::after {content:" · falling";font-weight:560;color:#dbe4ef;}
+/* Sensors only appear for the draft or a dropped link, as one small chip. */
+dialog.rr .al-hud.al-glass .al-sensors {display:none;}
+dialog.rr .al-hud.al-glass .al-sensors:has(.ac-draft:not([hidden]),.al-source[data-link=reconnecting],.al-source[data-link=waiting]) {display:flex;flex-direction:column;gap:4px;top:calc(var(--top) + 74px);left:var(--left);width:auto;max-width:260px;padding:6px 12px;border-radius:999px;text-align:left;background:#0b1322c9;}
+dialog.rr .al-hud.al-glass .al-sensors :is(.al-power-history,.al-split) {display:none;}
+dialog.rr .al-hud.al-glass .al-sensors .al-source:not([data-link=reconnecting],[data-link=waiting]) {display:none;}
+dialog.rr .al-hud.al-glass .al-sensors .ac-draft {background:none;padding:0;}
+/* Riders list only with the Riders drawer open. */
+dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .al-crowd {display:none;}
+@media (max-width:600px) {
+  .al-hud.al-glass {--rh-lift:calc(var(--rh-h,150px) + 10px);}
+  dialog.rr .al-hud.al-glass .al-top {max-width:calc(100% - var(--left) - var(--right) - 130px);}
+  dialog.rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-map {width:104px;}
+  dialog.rr .al-hud.al-glass .al-heading svg {padding:7px;width:18px;height:18px;}
+  dialog.rr .al-hud.al-glass .al-top {max-width:calc(100vw - var(--left) - var(--right) - 130px);}
+}
+@media (max-height:520px) and (min-width:601px) {
+  .al-hud.al-glass .rh-bar {scale:.8;transform-origin:50% 100%;}
+  .al-hud.al-glass {--rh-lift:calc(var(--rh-h,96px) * .8 + 8px);}
+}
+@media (min-width:880px) and (min-height:521px) {
+  dialog.rr .al-hud.al-glass .al-navigation {left:var(--left);transform:none;justify-items:start;width:min(40vw,560px);}
+  dialog.rr .al-hud.al-glass.al-reading .al-navigation {left:var(--left);}
+}
+
+/* ---- Liquid Glass (InFlite) across the whole ride screen, and one dock:
+   power dial · view tools · ride controls, centred above the bar, with the
+   junction chooser above it. ---- */
+.rr .al-hud.al-glass {
+  --glass:var(--rh-lg-fill);--rim:var(--rh-lg-rim);--float:var(--rh-lg-shadow);
+  --lip:inset 0 1px 0 #ffffff47,inset 0 0 0 .5px #ffffff1c;--tint:#ffffff14;
+  --pearl:linear-gradient(180deg,#b9fde9,#8ef5cf 55%,#6fe3c0);--ink:#06302c;--curve:24px;
+}
+.rr .al-hud.al-glass :is(.al-card:not(.al-top),.al-map-tools,.al-crowd,.al-target,.al-turn,.al-tools,.al-help,.al-racing,.al-actions,.al-sensors) {
+  -webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);
+}
+.rr .al-hud.al-glass :is(.al-racing,.al-help) {background:var(--glass);}
+.rr .al-hud.al-glass .al-names span {background:#0b1324b3;-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);box-shadow:var(--lip);border-radius:999px;}
+/* The dock: one pill, its groups split by hairlines. */
+.rr .al-hud.al-glass .al-actions {
+  position:absolute;left:50%;right:auto;bottom:var(--base);transform:translateX(-50%);z-index:3;
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px 0;padding:6px;max-width:calc(100% - 2 * var(--edge,14px));
+  background:var(--glass);border:1px solid var(--rim);border-radius:999px;box-shadow:var(--float);
+}
+.rr .al-hud.al-glass .al-actions>:is(div,.al-tools) {
+  position:static;transform:none;display:flex;align-items:center;gap:4px;padding:0 6px;margin:0;
+  background:none;border:0;border-radius:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;
+}
+.rr .al-hud.al-glass .al-actions>:is(div,.al-tools):empty {display:none;}
+.rr .al-hud.al-glass .al-actions>:not(:empty)~:not(:empty) {border-left:1px solid #ffffff1f;}
+.rr .al-hud.al-glass .al-actions .al-tune>div {gap:4px;}
+.rr .al-hud.al-glass .al-actions button {
+  min-height:44px;padding:0 16px;border:0;border-radius:999px;color:#f4f8ff;font-weight:650;
+  background:var(--tint);box-shadow:var(--lip);
+}
+.rr .al-hud.al-glass .al-actions .al-tune div>button {width:44px;padding:0;font-size:20px;font-weight:500;}
+.rr .al-hud.al-glass .al-actions button:hover {background:#ffffff26;}
+.rr .al-hud.al-glass .al-actions .al-pause,.rr .al-hud.al-glass .al-actions button:is([aria-pressed=true],[aria-expanded=true]) {
+  background:var(--pearl);color:var(--ink);box-shadow:inset 0 1px 0 #ffffffb0,inset 0 -1px 2px #0d6b5a55,0 6px 16px -6px #2fd3a880;
+}
+.rr .al-hud.al-glass .al-sim input.al-sim-watts {background:#0000002e;border:0;box-shadow:inset 0 1px 3px #0006,inset 0 0 0 .5px #ffffff26;border-radius:999px;color:#fff;}
+/* Junction chooser: centred above the dock, light glass tiles. */
+.rr .al-hud.al-glass .al-turn {
+  left:50%;right:auto;transform:translateX(-50%);bottom:calc(var(--base) + 72px);
+  width:min(640px,calc(100% - 2 * var(--edge,14px)));padding:12px;border-radius:26px;text-align:left;
+}
+.rr .al-hud.al-glass .al-turn>b {padding:0 4px 10px;font-size:14px;}
+.rr .al-hud.al-glass .al-turn button.ac-road {border-radius:18px;}
+.rr .al-hud.al-glass .al-turn button.ac-road:not([aria-pressed=true]) {background:#ffffff0f;border:0;box-shadow:inset 0 1px 0 #ffffff2e,inset 0 0 0 .5px #ffffff1f;}
+.rr .al-hud.al-glass .al-turn button.ac-road[aria-pressed=true] {
+  background:linear-gradient(180deg,#8ef5cf38,#8ef5cf14);color:#fff;border:0;
+  box-shadow:inset 0 1px 0 #ffffff4d,inset 0 0 0 1.5px #8ef5cf,0 8px 22px -10px #2fd3a8aa;
+}
+.rr .al-hud.al-glass .al-turn button.ac-road[aria-pressed=true] :is(.ac-slope,.ac-length) {color:#c9fff0;}
+@media (max-width:880px), (max-height:520px) {
+  .rr .al-hud.al-glass .al-actions {border-radius:28px;}
+  .rr .al-hud.al-glass .al-actions button {min-height:40px;padding:0 12px;}
+  .rr .al-hud.al-glass .al-turn {bottom:calc(var(--base) + 64px);}
+}
+@media (max-width:640px) and (orientation:portrait) {
+  .rr .al-hud.al-glass .al-actions>:not(:empty)~:not(:empty) {border-left:0;}
+  .rr .al-hud.al-glass .al-turn {bottom:calc(var(--base) + 118px);}
+}
+.rr .al-hud.al-glass .al-actions .al-tools span {display:none;}
+.rr .al-hud.al-glass .al-actions .al-tools button {width:44px;min-width:44px;padding:0;display:grid;place-items:center;}
+@media (min-width:881px) and (min-height:521px) {
+  .rr .al-hud.al-glass .al-actions {flex-wrap:nowrap;width:max-content;}
+}
+.rr .al-hud.al-glass .al-turn button.ac-road[aria-pressed=true] .al-outlook {color:#c9fff0;}
+@media (max-width:880px), (max-height:520px) {
+  .rr .al-hud.al-glass .al-actions .al-tools {display:none;}
+}
+@media (max-width:640px) and (orientation:portrait) {
+  .rr .al-hud.al-glass .al-turn {bottom:calc(var(--base) + 128px);}
+}
+/* Junction chooser at the top centre, between the route title and the map; Pulses
+   queue beneath it while it shows (alpine.js sets --rh-top). */
+.rr .al-hud.al-glass .al-turn {top:var(--top);bottom:auto;width:min(640px,calc(100% - 620px));}
+@media (max-width:1100px), (max-height:520px) {
+  .rr .al-hud.al-glass .al-turn {top:calc(var(--top) + 64px);width:min(640px,calc(100% - 2 * var(--edge,14px) - 200px));left:calc(var(--left) + 0px);transform:none;}
+}
+@media (max-width:640px) and (orientation:portrait) {
+  .rr .al-hud.al-glass .al-turn {top:calc(var(--top) + 150px);bottom:auto;left:50%;transform:translateX(-50%);width:calc(100% - 2 * var(--edge,14px));}
+}
+@media (max-width:640px) and (orientation:portrait) {
+  .rr .al-hud.al-glass .al-turn {top:calc(var(--top) + 60px);}
+}
+
+/* ---- Ride controls behind a settings button beside the round map: a
+   Liquid Glass panel that opens beneath it, grouped dial · view · ride. ---- */
+.rr .al-hud.al-glass {--map-d:clamp(120px,13vw,180px);}
+.rr .al-hud.al-glass .al-gear-dock {position:absolute;z-index:4;top:var(--top);right:calc(var(--right) + var(--map-d) + 12px);}
+.rr .al-hud.al-glass .al-gear-button {
+  width:44px;height:44px;min-height:44px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;color:#f4f8ff;
+  background:var(--glass);-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);box-shadow:var(--float);
+}
+.rr .al-hud.al-glass .al-gear-button svg {display:block;transition:rotate .35s cubic-bezier(.2,.9,.3,1);}
+.rr .al-hud.al-glass .al-gear-button[aria-expanded=true] {background:var(--pearl);color:var(--ink);}
+.rr .al-hud.al-glass .al-gear-button[aria-expanded=true] svg {rotate:90deg;}
+.rr .al-hud.al-glass .al-actions {
+  top:calc(var(--top) + 54px);bottom:auto;left:auto;right:calc(var(--right) + var(--map-d) + 12px);transform:none;
+  flex-direction:column;align-items:stretch;flex-wrap:nowrap;width:max-content;max-width:min(400px,calc(100% - 2 * var(--edge,14px)));
+  gap:6px;padding:10px;border-radius:26px;transform-origin:100% 0;
+}
+.rr .al-hud.al-glass .al-actions:not(.al-open) {display:none;}
+.rr .al-hud.al-glass .al-actions>:is(div,.al-tools) {justify-content:center;flex-wrap:wrap;padding:0;}
+.rr .al-hud.al-glass .al-actions>:not(:empty)~:not(:empty) {border-left:0;padding-left:0;margin-left:0;border-top:1px solid #ffffff1f;padding-top:6px;}
+@media (prefers-reduced-motion:no-preference) {
+  .rr .al-hud.al-glass .al-actions.al-open {animation:al-menu-in .32s cubic-bezier(.2,1.1,.3,1);}
+  @keyframes al-menu-in {from {opacity:0;scale:.92;translate:0 -8px;filter:blur(4px);}}
+}
+@media (max-width:880px), (max-height:520px) {
+  .rr .al-hud.al-glass .al-actions .al-tools {display:none;}
+}
+@media (max-width:640px) and (orientation:portrait) {
+  .rr .al-hud.al-glass {--map-d:104px;}
+  .rr .al-hud.al-glass .al-gear-dock {top:calc(var(--top) + 108px);}
+  .rr .al-hud.al-glass .al-actions {top:calc(var(--top) + 160px);left:var(--left);right:var(--right);width:auto;max-width:none;}
+}
+
+/* Phones: the round map and settings step aside, smoothly, while a junction is chosen. */
+.rr .al-hud.al-glass :is(.al-map,.al-gear-dock) {transition:opacity .38s ease,scale .5s cubic-bezier(.2,.9,.3,1),filter .38s ease;}
+@media (max-width:640px) and (orientation:portrait) {
+  .rr .al-hud.al-glass.al-choosing:not(.al-tucks.al-controls-open) :is(.al-map,.al-gear-dock) {opacity:0;scale:.82;filter:blur(6px);pointer-events:none;}
+}
+@media (prefers-reduced-motion:reduce) {
+  .rr .al-hud.al-glass :is(.al-map,.al-gear-dock) {transition:opacity .2s;}
+  .rr .al-hud.al-glass.al-choosing:not(.al-tucks.al-controls-open) :is(.al-map,.al-gear-dock) {scale:1;filter:none;}
+}
+/* Opening the ride controls tucks the junction chooser away; closing them
+   brings it back. (Automated browsers keep it out, as their controls start open.) */
+.rr .al-hud.al-glass .al-turn {transition:opacity .34s ease,translate .42s cubic-bezier(.2,.9,.3,1),scale .42s cubic-bezier(.2,.9,.3,1),filter .34s ease,visibility 0s;}
+.rr .al-hud.al-glass.al-tucks.al-controls-open .al-turn {opacity:0;translate:0 -12px;scale:.97;filter:blur(6px);visibility:hidden;pointer-events:none;
+  transition:opacity .26s ease,translate .3s ease,scale .3s ease,filter .26s ease,visibility 0s .3s;}
+.rr .al-hud.al-glass.al-controls-open:not(.al-tucks) .al-turn {top:calc(var(--top) + 250px);}
+@media (max-width:640px) and (orientation:portrait) {
+  .rr .al-hud.al-glass.al-controls-open:not(.al-tucks) .al-turn {top:calc(var(--top) + 340px);}
+}
+@media (prefers-reduced-motion:reduce) {
+  .rr .al-hud.al-glass .al-turn,.rr .al-hud.al-glass.al-tucks.al-controls-open .al-turn {translate:none;scale:1;filter:none;}
+}
+/* With the map expanded (or standing in for the 3D view) the settings move to the left. */
+.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-gear-dock {right:auto;left:var(--left);top:calc(var(--top) + 64px);}
+.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-actions {right:auto;left:var(--left);top:calc(var(--top) + 118px);transform-origin:0 0;}
