@@ -1304,3 +1304,240 @@ export function riderGeometry(low=false,ride=false){
   return m;
 }
 
+
+// ---------------------------------------------------------------------------
+// Instanced peloton: one per-rider record shared by WebGL uniforms and WebGPU.
+// Every value actor() sets per rider lives in one std430 / WGSL storage record,
+// so a WebGPU frame can draw the whole pack with one instanced draw per mesh.
+// Fields are ordered largest alignment first. A scalar may fill the last four
+// bytes of a vec3 (WGSL and std430 both place it there); every other vec3 is
+// padded to 16 bytes. mat3x3 is three vec4 columns. The 12 cassette teeth are
+// three vec4s: cogs[i] is record.cogs[i>>2][i&3]. bib is an i32. Offsets and
+// sizes are in floats (4 bytes). `actor` (bike 1, rider 2) is not per rider:
+// it is per draw and travels with each batch (pelotonBatches().kind).
+const wgslTypes={f32:[1,1],i32:[1,1],"vec2<f32>":[2,2],"vec3<f32>":[3,4],"vec4<f32>":[4,4],
+  "mat3x3<f32>":[12,4],"mat4x4<f32>":[16,4]};
+// [size, alignment] in floats, after the WGSL memory layout rules.
+export function wgslSize(type){
+  const array=/^array<(.+),\s*(\d+)>$/.exec(type);
+  if(array){
+    const [size,align]=wgslSize(array[1]);
+    return [Math.ceil(size/align)*align*Number(array[2]),align];
+  }
+  const known=wgslTypes[type];
+  if(!known)throw Error("Unknown WGSL type "+type);
+  return known;
+}
+const actorFields=[
+  ["bones","array<mat4x4<f32>,15>"],// cyclingRig() bone palette, column-major
+  ["chain","array<vec4<f32>,8>"],   // chainPath(): pitch circles and tangency arcs
+  ["cogs","array<vec4<f32>,3>"],    // cassette teeth, largest to smallest
+  ["basis","mat3x3<f32>"],          // bike frame, columns
+  ["cockpit","vec4<f32>"],["bikeSet","vec4<f32>"],["trim","vec4<f32>"],
+  ["origin","vec3<f32>"],["opacity","f32"],     // colour-pass fade
+  ["roadNormal","vec3<f32>"],["shade","f32"],   // projected-shadow strength
+  ["fit","vec3<f32>"],["kitIndex","f32"],
+  ["drive","vec3<f32>"],["shifting","f32"],
+  ["accessory","vec3<f32>"],["bib","i32"],
+  ["flutter","vec3<f32>"],["hairColor","vec3<f32>"],["shades","vec3<f32>"],["jersey","vec3<f32>"],
+  ["complexion","vec3<f32>"],["helmet","vec3<f32>"],["shoe","vec3<f32>"],["paint","vec3<f32>"],
+  ["brakes","vec2<f32>"],["groom","vec2<f32>"],["equipment","vec2<f32>"],["finish","vec2<f32>"],
+  ["freehub","vec2<f32>"],["spin","vec2<f32>"],["steer","vec2<f32>"],["chassis","vec2<f32>"]];
+export const ACTOR_LAYOUT=(()=>{
+  let offset=0;
+  return Object.freeze(actorFields.map(([name,type])=>{
+    const [size,align]=wgslSize(type);
+    offset=Math.ceil(offset/align)*align;
+    const field=Object.freeze({name,type,offset,size,align});
+    offset+=size;
+    return field;
+  }));
+})();
+// The struct is padded to its 16-byte alignment, which is also the array stride.
+export const ACTOR_STRIDE=Math.ceil((ACTOR_LAYOUT.at(-1).offset+ACTOR_LAYOUT.at(-1).size)/4)*4;
+export const ACTOR_BYTES=ACTOR_STRIDE*4;
+// Range capacity is at most contactLimit (22) riders, plus the garage's one.
+export const ACTOR_MAX=64;
+const actorField=Object.fromEntries(ACTOR_LAYOUT.map(f=>[f.name,f]));
+export function actorWGSL(){
+  return "struct Actor {\n"+ACTOR_LAYOUT.map(f=>`  ${f.name}: ${f.type}, // @offset(${f.offset*4})`).join("\n")+"\n};\n";
+}
+export function actorStorageWGSL(group=0,binding=0){
+  return `@group(${group}) @binding(${binding}) var<storage, read> actors: array<Actor>;\n`+
+    "fn actorData(i: u32) -> Actor { return actors[i]; }\n";
+}
+const intViews=new WeakMap();
+function intView(out){
+  let view=intViews.get(out);
+  if(!view){view=new Int32Array(out.buffer,out.byteOffset,out.length);intViews.set(out,view);}
+  return view;
+}
+// Write one record. values holds the arrays WebGL would upload: basis as nine
+// column-major floats (the mat3 uniform), cogs as twelve teeth, bones as 240.
+export function packActor(out,index,values){
+  const base=index*ACTOR_STRIDE;
+  if(base+ACTOR_STRIDE>out.length)throw RangeError("Actor record "+index+" is past the buffer");
+  out.fill(0,base,base+ACTOR_STRIDE);
+  for(const f of ACTOR_LAYOUT){
+    const v=values[f.name];
+    if(v==null)continue;
+    const at=base+f.offset;
+    if(f.type==="i32")intView(out)[at]=v|0;
+    else if(f.type==="f32")out[at]=v;
+    else if(f.type==="mat3x3<f32>")for(let c=0;c<3;c++)for(let r=0;r<3;r++)out[at+c*4+r]=v[c*3+r];
+    else for(let i=0,n=f.type==="vec3<f32>"?3:f.size;i<n&&i<v.length;i++)out[at+i]=v[i];
+  }
+  return out;
+}
+// Read a record back in packActor's input form (tests and debugging).
+export function unpackActor(data,index){
+  const base=index*ACTOR_STRIDE,values={};
+  for(const f of ACTOR_LAYOUT){
+    const at=base+f.offset;
+    if(f.type==="i32")values[f.name]=intView(data)[at];
+    else if(f.type==="f32")values[f.name]=data[at];
+    else if(f.type==="mat3x3<f32>"){
+      const m=new Float32Array(9);
+      for(let c=0;c<3;c++)for(let r=0;r<3;r++)m[c*3+r]=data[at+c*4+r];
+      values[f.name]=m;
+    }else values[f.name]=data.slice(at,at+(f.type==="vec3<f32>"?3:f.size));
+  }
+  return values;
+}
+export function actorOffset(name){return actorField[name]?.offset;}
+
+// Palette lookups shared with the WebGL renderer (alpine-scene.js keeps an
+// identical copy until the WebGPU path lands; a unit test compares them).
+export const hairTones=[[.145,.082,.061],[.608,.427,.222],[.422,.408,.397]];
+export const visors=[[.048,.142,.207],[.78,.243,.026],[.074,.082,.104]];
+export function pigment(hex,fallback){
+  if(typeof hex!=="string"||!/^#[a-f0-9]{6}$/i.test(hex))return fallback;
+  const n=parseInt(hex.slice(1),16);
+  return [(n>>16)/255,((n>>8)&255)/255,(n&255)/255];
+}
+// Everything actor() uploads for one person, as packActor input. person.frame
+// and person.foot must already be placed (placeBike). The rig is solved once
+// and kept on person.palette, exactly as actor() does. Unlike WebGL, all
+// fields are always written: the same record serves the shadow pass (low
+// mesh, no materials) and the colour pass, so nothing may be left stale.
+// opts: time, reduced, shadeRange (range.shade), suspension (alpine-scene's).
+export function actorValues(person,{time=0,reduced=false,shadeRange,suspension,palette}={}){
+  const {r,kit,tuck,depth=0}=person;
+  const {angle,stand,spin}=r.pose;
+  const {basis,normal,steer}=person.frame;
+  const [,skinTone=kit%complexions.length,pattern=kit,frame=0,tint=kit,rim=0,helmetIndex=kit%3,shoe=0]=r.outfit||[];
+  const style=r.style||{},parts=r.parts??style.parts,ring=parts?.ring??48;
+  const width=parts?.width??(frame===4?38:frame===6?32:28);
+  const gear=clamp(r.pose.sprocket??(r.pose.gear??6)-1,0,11);
+  const brake=reduced||frame===3||tuck>0?0:r.pose.brace||0;
+  const trim=pigment(style.secondary,null),jersey=pigment(style.primary,kits[kit]||kits[0]);
+  const accents=[WHITE,carbon,jersey];
+  const profile=parts&&cogProfiles.find(t=>t[0]===parts.large&&t[11]===parts.small)||cogProfiles[0];
+  const cassette=r.pose.cassette||0;
+  const look=reduced?0:(r.pose.gaze||0)+.021*(1-smooth(r.speed/10))*sin(time*1.39+kit);
+  if(!person.palette){
+    const rig=palette??{bones:new Float32Array(15*16),cockpit:new Float32Array(4)};
+    cyclingRig(r.pose,style,frame,{time,kit,tuck:tuck*(1-stand),look,steer,reduced,speed:r.speed,parts,rider:r},rig.bones,rig.cockpit);
+    person.palette=rig;
+  }
+  const inhale=reduced?0:sin(r.pose.breath||0)*(.19+.81*(r.pose.ventilation||0));
+  const opacity=person.opacity??1;
+  return {
+    bones:person.palette.bones,cockpit:person.palette.cockpit,
+    chain:chainPath(gear+1,parts),cogs:profile,basis,origin:person.foot,roadNormal:normal,
+    bikeSet:[(parts?.crank??172)/172,ring/48,(width-28)*.001,(parts?.size??54)-54],
+    brakes:[brake,Number(tuck<0)],
+    fit:[r.pose.load??0,[0,.12,-.065][style.face]||0,style.beard===1||style.beard===2?style.beard:0],
+    groom:[style.hair||0,style.ageLook||0],
+    drive:[cos(angle),sin(angle),angle*ring/TAU],
+    equipment:[frame,rim],
+    trim:[...(trim||carbon),Number(!!trim)],
+    bib:Number.isInteger(style.number)?clamp(style.number,0,999):0,
+    finish:[style.finish||0,parts?.material??0],
+    accessory:[style.decals||0,style.tyres||0,style.tape||0],
+    hairColor:hairTones[style.hairTint]||hairTones[0],
+    shades:visors[style.glasses]||visors[0],
+    jersey,kitIndex:pattern,
+    complexion:complexions[skinTone]||complexions[0],
+    helmet:pigment(style.helmetPaint,accents[helmetIndex]||WHITE),
+    shoe:accents[shoe]||WHITE,
+    paint:pigment(style.framePaint,kits[tint]||jersey),
+    freehub:[cos(cassette),sin(cassette)],
+    spin:[cos(spin),sin(spin)],steer:[cos(steer),sin(steer)],
+    shifting:r.pose.shift||0,
+    chassis:suspension?suspension(r,frame,reduced):[0,0],
+    flutter:[reduced?0:Math.min(1,r.speed/12),reduced?0:r.pose.greeting||0,inhale],
+    opacity,shade:shadeRange==null?opacity:opacity*smooth((shadeRange-depth)/5),
+  };
+}
+
+// Group one frame's riders into instanced draws. people is the renderer's
+// sorted list. The colour pass mesh is actor()'s choice: high (0) for the
+// rider and fine neighbours, low (1) beyond the detail range. Opaque riders
+// are drawn first, grouped by mesh, bike then rider, each group one
+// drawIndexed(indices, instanceCount, 0, 0, firstInstance). Faded riders
+// (opacity < 1) blend, so each keeps its own bike-then-rider pair, in the
+// list's order, after every opaque rider. The garage (studio) is one rider
+// drawn singly, and only there does bikeOnly leave the body out.
+// order maps record index -> people index: pack people[order[i]] at record i.
+// The projected-shadow pass reuses the same records with the low meshes, as
+// one bike and one rider draw over every record; its shader discards records
+// whose shade is under .01 (they are skipped on WebGL) so the stencil stays clear.
+export function pelotonBatches(people,{studio=false,lods=2}={}){
+  const lodOf=p=>studio||lods<2?0:Number((p.depth||0)>0&&!p.fine);
+  const faded=p=>!studio&&p.opacity<1;
+  const order=[],color=[],shadow=[];
+  const pair=(lod,firstInstance,instanceCount,blend,single,person)=>{
+    color.push({lod,kind:1,mesh:"bike",firstInstance,instanceCount,blend,single});
+    if(!(studio&&person?.r?.bikeOnly))color.push({lod,kind:2,mesh:"rider",firstInstance,instanceCount,blend,single});
+  };
+  if(studio){
+    people.forEach((p,i)=>{order.push(i);pair(0,i,1,false,true,p);});
+    return {order,count:order.length,color,shadow};
+  }
+  for(let lod=0;lod<lods;lod++){
+    const first=order.length;
+    people.forEach((p,i)=>{if(!faded(p)&&lodOf(p)===lod)order.push(i);});
+    if(order.length>first)pair(lod,first,order.length-first,false,false);
+  }
+  people.forEach((p,i)=>{
+    if(!faded(p))return;
+    pair(lodOf(p),order.length,1,true,true,p);
+    order.push(i);
+  });
+  if(order.length){
+    const low=lods-1;
+    shadow.push({lod:low,kind:1,mesh:"bike",firstInstance:0,instanceCount:order.length,blend:true,single:false},
+      {lod:low,kind:2,mesh:"rider",firstInstance:0,instanceCount:order.length,blend:true,single:false});
+  }
+  return {order,count:order.length,color,shadow};
+}
+
+// Growable storage for the records. Capacity doubles from 32 riders (48 KiB)
+// and never shrinks during a ride; each frame uploads only the used records.
+// device is a GPUDevice. A grown buffer needs a new bind group: ensure()
+// returns true when that happens.
+export function actorCapacity(count,current=0){
+  let capacity=Math.max(current,32);
+  while(capacity<count)capacity*=2;
+  return capacity;
+}
+export function actorStore(device,{label="astra actors"}={}){
+  const usage=(globalThis.GPUBufferUsage?.STORAGE??0x80)|(globalThis.GPUBufferUsage?.COPY_DST??0x8);
+  const store={capacity:0,buffer:null,data:new Float32Array(0),
+    ensure(count){
+      const capacity=actorCapacity(count,store.capacity);
+      if(capacity===store.capacity&&store.buffer)return false;
+      store.buffer?.destroy();
+      store.buffer=device.createBuffer({label,size:capacity*ACTOR_BYTES,usage});
+      const data=new Float32Array(capacity*ACTOR_STRIDE);
+      data.set(store.data);
+      store.data=data;store.capacity=capacity;
+      return true;
+    },
+    upload(count){
+      if(count>0)device.queue.writeBuffer(store.buffer,0,store.data.buffer,store.data.byteOffset,count*ACTOR_BYTES);
+    },
+    destroy(){store.buffer?.destroy();store.buffer=null;store.capacity=0;}};
+  return store;
+}
