@@ -313,7 +313,7 @@
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .mkey i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .mkey span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.2; }
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .mkey b { font-weight: 500; color: var(--text); }
-:is(.m-markets[class], .ifl-sheet[data-app=markets]) .mkey[aria-pressed="true"] { background: var(--ctl); color: var(--text); }
+:is(.m-markets[class], .ifl-sheet[data-app=markets]) .mkey[aria-pressed="true"] { background: var(--ctl); color: var(--text); box-shadow: var(--edge); }
 @container (max-width: 290px) {
   .m-markets[class] .dial { grid-template-columns: 100%; }
   .m-markets[class] .dialw { width: 150px; }
@@ -328,7 +328,7 @@
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .per { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--field); }
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .per button { position: relative; margin: 0; padding: 6px 10px; min-height: 36px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--text-3); transition: background-color var(--ifl-motion-fast), color var(--ifl-motion-fast), transform var(--ifl-motion-release) var(--ease-spring); }
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .per button::after { content: ""; position: absolute; inset: -4px 0; }
-:is(.m-markets[class], .ifl-sheet[data-app=markets]) .per button[aria-pressed="true"] { background: var(--thumb); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 2px 8px -3px rgba(0, 0, 0, 0.24); }
+:is(.m-markets[class], .ifl-sheet[data-app=markets]) .per button[aria-pressed="true"] { background: var(--thumb); color: var(--text); box-shadow: var(--edge), 0 1px 2px rgba(0, 0, 0, 0.12), 0 2px 8px -3px rgba(0, 0, 0, 0.24); }
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .echo { margin: 8px 4px 0; min-height: 1.4em; font-size: 13.5px; color: var(--text-3); }
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .choice button[aria-pressed="true"] { background: var(--tint); color: var(--tint-ink); }
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .flash-up { animation: mk-flash-up 0.65s ease-out; }
@@ -576,7 +576,7 @@
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .portfolio-overview b { font-size: clamp(16px, 5.4cqi, 22px); font-weight: 650; }
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .range-controls { padding: 4px; gap: 3px; min-height: 44px; border-radius: 999px; background: var(--field); }
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .range-controls button { flex: 1; min-height: 44px; min-width: 0; border-radius: 999px; transition: background-color var(--ifl-motion-fast), color var(--ifl-motion-fast), transform var(--ifl-motion-release) var(--ease-spring); }
-:is(.m-markets[class], .ifl-sheet[data-app=markets]) .range-controls button[aria-pressed=true] { background: var(--thumb); box-shadow: var(--ifl-shadow-control, 0 2px 6px #0001); color: var(--text); }
+:is(.m-markets[class], .ifl-sheet[data-app=markets]) .range-controls button[aria-pressed=true] { background: var(--thumb); box-shadow: var(--edge), var(--ifl-shadow-control, 0 2px 6px #0001); color: var(--text); }
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .range-controls button:focus-visible { outline: 2px solid var(--tint-text); outline-offset: -2px; }
 
 :is(.m-markets[class], .ifl-sheet[data-app=markets]) .range-controls button::after { inset: 0; }
@@ -651,7 +651,7 @@
 
 /* Liquid Glass materials share the existing surface aliases; content never samples the backdrop. */
 :is(.m-markets, .ifl-sheet[data-app=markets]) :is(.list:not(.flush), .plan, .ystat, .ryou, .field, .tool:not(.on), .range-controls, .per) { background-image: none; }
-:is(.m-markets, .ifl-sheet[data-app=markets]) :is(.plan, .ystat, .ryou, .tool:not(.on), .mv, .addb, .nmore, .del, .rtwo button) { box-shadow: inset 0 0 0 1px var(--line); }
+:is(.m-markets, .ifl-sheet[data-app=markets]) :is(.plan, .ystat, .ryou) { box-shadow: inset 0 0 0 1px var(--line); }
 :is(.m-markets, .ifl-sheet[data-app=markets]) :is(.btn, .readit, .choice button, .chip) { box-shadow: var(--edge), var(--ifl-shadow-control, none); }
 :is(.m-markets, .ifl-sheet[data-app=markets]) .field input::placeholder { color: var(--text-2); opacity: 1; }
 :is(.m-markets, .ifl-sheet[data-app=markets]) .del::after { inset: 0; }
@@ -699,7 +699,7 @@
   box-shadow: var(--ifl-pane-shadow, var(--ifl-shadow-card));
 }
 .m-markets[class] :is(.glass, .list, .bcard) :is(.list, .glass) { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
-.m-markets[class] :is(.per, .seg.ways) button[aria-pressed="true"], .m-markets[class] .seg.ways .sl { color: var(--ifl-nav-tint, var(--text)); box-shadow: none; }
+.m-markets[class] :is(.per, .seg.ways) button[aria-pressed="true"], .m-markets[class] .seg.ways .sl { color: var(--ifl-nav-tint, var(--text)); box-shadow: var(--edge); }
 @media (prefers-contrast: more) {
   .m-markets[class] :is(.glass, .list:not(.flush), .bcard) { background-image: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 55%, var(--ifl-surface)); }
 }
@@ -710,3 +710,9 @@
   --thumb: color-mix(in srgb, var(--ifl-nav-tint, var(--ifl-raised)) 16%, transparent);
 }
 .ifl-sheet[data-app=markets] .sbar { -webkit-backdrop-filter: var(--ifl-glass-blur, none); backdrop-filter: var(--ifl-glass-blur, none); }
+/* (every button Liquid Glass, as InFlite's are: the glass control lit along its top edge with a hairline rim, Markets' --edge;
+   a chosen one the accent gradient lit the same way; a chosen range or key a lens on its wash. (Forced colours
+   keep their Highlight for a chosen one)) */
+:is(.m-markets, .ifl-sheet[data-app=markets]) :is(.mv, .del, .tool, .nfilter button, .addb, .pager button, .nmore, .links > button, .label > button, .rtwo button) { box-shadow: var(--edge); }
+:is(.m-markets, .ifl-sheet[data-app=markets]) :is(.nmore, .links > button, .label > button) { background-color: var(--ctl); }
+@media (forced-colors: none) { :is(.m-markets, .ifl-sheet[data-app=markets]) :is(.tool.on, .nfilter button[aria-pressed="true"], .addb.on) { background: var(--ifl-button-prominent); color: var(--tint-ink); box-shadow: var(--ifl-button-prominent-shadow); } }

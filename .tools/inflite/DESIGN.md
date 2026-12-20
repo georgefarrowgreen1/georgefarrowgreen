@@ -20,6 +20,8 @@ Clear windows must scope primary/secondary legacy aliases to `--ifl-glass-text` 
 
 Primary and selected controls use `--ifl-accent-gradient` with `--ifl-on-accent`, a dark foreground. Links, focus rings and unfilled actions use `--ifl-accent-ink`, which has separate light and dark values. Never put white text over the bright action gradient. Secondary controls use neutral surfaces and dark/light text. Charcoal contrast cards can carry voice messages or outgoing chat bubbles.
 
+Every button is Liquid Glass (Today 8.2). A neutral button is the glass control (`--ifl-glass-control`, or `--ifl-pane-control` on a pane) lit along its top edge with a hairline rim: `box-shadow: var(--ifl-button-edge)`, or `var(--ifl-button-shadow)` where it also floats. A filled, primary or chosen button is `background: var(--ifl-button-prominent)` (the accent gradient with the same lit top) and `box-shadow: var(--ifl-button-prominent-shadow)`. A chosen segment or range is a lens: the edge alone over its wash. Text links, disclosure rows, list rows, tiles, avatars and icons inside a capsule stay unfilled. Glass off, reduced transparency and more contrast drop the light (the tokens' highlight goes transparent and the rim strengthens); forced colours keep the system colours, so put an accent rule that outranks a forced-colours one under `@media (forced-colors: none)`.
+
 Actual InFlite/app icons remain unchanged. Weather warnings, map layers, training zones, sport identities, financial gains/losses and system status keep meaningful colours. Exported maps and story artwork retain their data presentation.
 
 ## Geometry and motion

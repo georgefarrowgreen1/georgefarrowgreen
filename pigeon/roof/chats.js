@@ -26,8 +26,8 @@ import { view as lockView, watch as lockWatch } from "./lock.js";
 import { readShareHash } from "../cards.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.20.1";
-export const NEWS = "Chats sits over InFlite's orbs, in the same glass as Fitness.";
+export const BUILD = "2.21.1";
+export const NEWS = "Every button is Liquid Glass now: Send and Sign in the accent, lit along their top edge.";
 export const PROTOCOL = 1;
 export const SECTIONS = [["chats", "Chats"], ["friends", "Friends"]];
 

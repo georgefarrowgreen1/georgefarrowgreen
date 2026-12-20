@@ -1841,6 +1841,13 @@ html.ifl-colour-change::view-transition-new(inflite-dock) { animation: none; mix
   --ifl-pane-shadow: var(--ifl-glass-shadow, var(--ifl-shadow-card));
   --ifl-pane-control: var(--ifl-glass-control, var(--ifl-surface-2));
   --ifl-nav-tint: var(--ifl-accent-ink);
+  /* (a button is Liquid Glass too: filled with the glass control of what it's on (var(--ifl-glass-control), which a
+     sheet makes its own), lit along its top edge, with a hairline rim; the prominent one the accent gradient, lit the
+     same way. With the glass off, reduced or in more contrast the light goes and the rim strengthens, as the glass's) */
+  --ifl-button-edge: inset 0 1px 0 var(--ifl-glass-highlight, transparent), inset 0 0 0 .5px var(--ifl-glass-line, var(--ifl-line));
+  --ifl-button-shadow: var(--ifl-button-edge), var(--ifl-shadow-control);
+  --ifl-button-prominent: linear-gradient(175deg, color-mix(in srgb, var(--ifl-glass-highlight, transparent) 60%, transparent), transparent 72%), var(--ifl-accent-gradient, var(--ifl-accent-fill));
+  --ifl-button-prominent-shadow: inset 0 1px 0 var(--ifl-glass-highlight, transparent), inset 0 0 0 1px color-mix(in srgb, var(--ifl-accent-ink) 18%, transparent), var(--ifl-shadow-control);
 }
 :root, [data-ifl-pointer] { --ifl-glass-shine: radial-gradient(180px circle at var(--ifl-pointer-x, 50%) var(--ifl-pointer-y, 0%), color-mix(in srgb, white calc(3% * var(--ifl-glass-strength)), transparent), transparent 72%); }
 :root[data-glass="off"] { --ifl-glass: var(--ifl-surface); --ifl-glass-window: var(--ifl-surface); --ifl-glass-inset: var(--ifl-surface-2); --ifl-glass-strong: var(--ifl-surface); --ifl-glass-control: var(--ifl-surface-2); --ifl-glass-highlight: transparent; --ifl-glass-shadow: var(--ifl-shadow-control); --ifl-glass-blur: none; --ifl-glass-window-blur: none; --ifl-glass-shine: none; }
@@ -2646,4 +2653,11 @@ html[data-midnight-lava] .sky > canvas { position: absolute; inset: 0; display: 
 .glass .glass:not(.poster-card) { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 @media (prefers-contrast: more) {
   .glass:not(.poster-card) { background-image: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 55%, var(--ifl-surface)); }
+}
+/* (every button Liquid Glass (Account): the filled button the accent lit along its top, a quiet one the glass control
+   with the glass's lit hairline rim; the shared --ifl-button tokens) */
+@media (forced-colors: none) {
+  .btn:not(.quiet, .ghost, .danger) { background: var(--ifl-button-prominent, var(--ifl-accent-gradient)); box-shadow: var(--ifl-button-prominent-shadow, var(--ifl-shadow-control)); }
+  .btn:is(.quiet, .ghost) { box-shadow: var(--ifl-button-shadow, 0 0 0 .5px var(--line)); }
+  .btn.danger { box-shadow: inset 0 1px 0 var(--ifl-glass-highlight, transparent), var(--ifl-shadow-control); }
 }
