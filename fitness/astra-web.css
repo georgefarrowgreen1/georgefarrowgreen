@@ -320,3 +320,37 @@ body:has(.ax-licence[open]) .aw-dashboard{display:none}
 .aw-home .aw-next>svg{color:#a9b8cb}
 .aw-home .aw-next:hover strong{color:white}
 .aw-home .aw-launch:has(.aw-next)>.aw-action{grid-column:1/-1}
+/* Liquid Glass (Astra 11.25): Astra's own glass, as in the ride studio. A pane is translucent and blurs the photo
+   behind it, lit along its top with a hairline rim; a button is a glass capsule lit the same way, dark enough to read
+   over the brightest sky; the one mint action is mint glass. Reduced transparency, more contrast and InFlite's Glass
+   off go back to the solid surfaces. */
+.aw-home,.ax-licence{
+  --aw-glass:linear-gradient(180deg,#ffffff17,#ffffff00 48%),#0d1c2eb8;--aw-line:#ffffff24;
+  --aw-top:inset 0 1px 0 #ffffff38,inset 0 0 0 .5px #ffffff1f,0 14px 34px -14px #00081470;
+  --aw-fill:linear-gradient(175deg,#ffffffa6,#ffffff00 58%),#8ff7d9;
+  --aw-btn:linear-gradient(180deg,#ffffff1a,#ffffff00 60%),#0d1c2e8f;
+  --aw-lit:inset 0 1px 0 #ffffff38,inset 0 0 0 .5px #ffffff1f;
+  --aw-mint-lit:inset 0 1px 0 #ffffffd9,inset 0 0 0 .5px #ffffff8c,0 8px 26px #8ff7d93d;
+  --aw-blur:saturate(165%) blur(24px);
+}
+.aw-home .aw-install a,.aw-home button.aw-secondary,.aw-home .aw-profile,
+.aw-home button.aw-circle,.aw-home .aw-choice,.aw-home .aw-tools button,.aw-home .aw-dashboard,
+.aw-home .aw-account>.aw-browser,.aw-home .aw-menu,.aw-home .aw-launch .aw-choice.aw-next{
+  border-color:transparent;box-shadow:var(--aw-top);-webkit-backdrop-filter:var(--aw-blur);backdrop-filter:var(--aw-blur);
+}
+.aw-home .aw-choice,.aw-home .aw-tools button,.aw-home .aw-install a,.aw-home button.aw-secondary,.aw-home button.aw-circle{
+  background:var(--aw-btn);box-shadow:var(--aw-lit),0 8px 22px -12px #00081480;
+}
+.aw-home .aw-account>.aw-browser,.aw-home .aw-launch .aw-choice.aw-next{background:var(--aw-glass)}
+.aw-home .aw-menu{background:linear-gradient(180deg,#ffffff17,#ffffff00 40%),#0d1c2ed9;box-shadow:var(--aw-lit),0 18px 50px #000a}
+.aw-home .aw-menu .aw-profile{-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:inset 0 -1px #ffffff1a}
+.aw-home .aw-menu :is(.aw-item,.aw-exit):hover{background:#ffffff14}
+.aw-dashboard .aw-routes button{background:#ffffff12;border-color:transparent;box-shadow:var(--aw-lit)}
+.aw-home .aw-action,.ax-licence .ax-submit{background:var(--aw-fill);box-shadow:var(--aw-mint-lit)}
+.ax-licence :is(.ax-dismiss,.ax-back,.ax-key-login,.ax-copy){box-shadow:var(--aw-lit)}
+dialog.ax-licence{box-shadow:0 25px 85px #0009144f,inset 0 1px 0 #ffffff47,inset 0 0 0 .5px #ffffff1f}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
+  .aw-home,.ax-licence{--aw-glass:#0f1e31eb;--aw-btn:#15283f;--aw-fill:#8ff7d9;--aw-blur:none}
+  .aw-home .aw-menu{background:#0f1e31}
+}
+:root[data-glass=off] :is(.aw-home,.ax-licence){--aw-glass:#0f1e31eb;--aw-btn:#15283f;--aw-blur:none}

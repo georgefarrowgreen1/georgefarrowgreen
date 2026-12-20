@@ -1899,8 +1899,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.24.1";
-const NEWS = "Astra’s ride screen is new: a Liquid Glass instrument bar with power at its centre and cadence and heart-rate bands, an elevation strip of the last kilometre and the next three, insights that float in and fade away, the route chooser at the top, and the ride controls tucked behind a settings button by the round map. Indoor rides get the same bar.";
+const BUILD = "11.25.1";
+const NEWS = "Astra is Liquid Glass throughout: ride setup, the Garage, the route chooser and the finish screen are glass panes over the landscape, every button is a glass capsule lit along its top, and Astra’s website, sign-in and phone handoff match.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

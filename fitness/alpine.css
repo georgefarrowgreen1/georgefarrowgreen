@@ -3121,3 +3121,69 @@ dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .
 /* With the map expanded (or standing in for the 3D view) the settings move to the left. */
 .rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-gear-dock {right:auto;left:var(--left);top:calc(var(--top) + 64px);}
 .rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-actions {right:auto;left:var(--left);top:calc(var(--top) + 118px);transform-origin:0 0;}
+
+/* Liquid Glass (Astra 11.25, web and Mac). The studio's panels are glass over the still landscape again: a translucent
+   pane that blurs the scene behind it, lit along its top edge with a hairline rim, rather than 11.7's opaque navy; one
+   pane samples the scene and what sits on it stays clear. Buttons are glass capsules lit the same way; the one mint
+   action is mint glass, its top edge catching the light; a chosen tab is a lens. The ride screen has its own glass (the
+   Glass ride screen, above). Reduced transparency, more contrast and InFlite's Glass off go back to the solid panels; forced colours keep the system's. */
+dialog.rr.as-studio {
+  --as-glass:linear-gradient(180deg,#ffffff17,#ffffff00 48%),#0d1c2eb8;
+  --rr-surface:#0e1d30b8;
+  --as-raised:#ffffff14;
+  --field:#04101d73;
+  --as-blur:saturate(165%) blur(24px);
+  --as-lit:inset 0 1px 0 #ffffff38,inset 0 0 0 .5px #ffffff1f;
+  --as-lift:0 14px 34px -14px #00081470;
+  --as-mint:linear-gradient(175deg,#ffffffa6,#ffffff00 58%),#8ff7d9;
+  --as-mint-lit:inset 0 1px 0 #ffffffd9,inset 0 0 0 .5px #ffffff8c,0 8px 26px #8ff7d93d;
+}
+.rr.as-studio::before {background:linear-gradient(180deg,#060e1aa8,#060e1a5c 26%,#060e1a85 60%,#060e1ae6)}
+.rr.as-studio .rr-body :is(.rr-panel:not(.al-course,.as-report),.as-status,.as-pace,.al-anywhere,.as-nav),
+.rr.as-studio .as-report>.as-stats,.rr.as-studio .as-review-grid>.as-map,.rr.as-studio .as-group>.as-export {
+  -webkit-backdrop-filter:var(--as-blur);backdrop-filter:var(--as-blur);box-shadow:var(--as-lit),var(--as-lift);
+}
+@media (max-width:879.98px) {
+  .rr.as-studio .rr-body[data-phase=setup] .al-course:has(>.al-explore:not([hidden]))>.al-tour {
+    -webkit-backdrop-filter:var(--as-blur);backdrop-filter:var(--as-blur);box-shadow:var(--as-lit),var(--as-lift);
+  }
+}
+/* (a panel within a pane is the pane's own glass: clear, with no filter or edge of its own) */
+.rr.as-studio .rr-body :is(.rr-panel:not(.al-course,.as-report),.as-pace,.al-anywhere) :is(.rr-panel,.as-status,.as-pace,.al-anywhere) {
+  background:transparent;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;
+}
+.rr.as-studio .rr-body .as-nav {background:var(--as-glass)}
+.rr.as-studio .al-course>.al-explore {box-shadow:var(--as-lit),var(--as-lift)}
+/* Buttons: glass capsules over the scene, lit along the top; on a pane they're the pane's clear glass, lit the same way. */
+.rr.as-studio :is(.rr-bar,.rr-foot) :is(button,select),.rr.as-studio .as-links>button {
+  background-color:var(--as-raised);box-shadow:var(--as-lit);
+  -webkit-backdrop-filter:var(--as-blur);backdrop-filter:var(--as-blur);
+}
+.as-studio button.al-preview,.rr.as-studio .rr-body button.as-rename,.rr.as-studio .al-map-tools,
+.rr.as-studio .al-garage .ag-builds button:not([aria-pressed=true]) {background-color:var(--as-raised);box-shadow:var(--as-lit)}
+.rr.as-studio .as-nav button[aria-pressed=true],.rr.as-studio .as-garage-tabs button[aria-pressed=true] {
+  background:#ffffff1f;box-shadow:var(--as-lit),0 4px 12px -6px #00081480;
+}
+.rr.as-studio .al-garage .ag-builds button[aria-pressed=true] {box-shadow:inset 0 1px 0 #ffffff38,inset 0 0 0 1.5px var(--rr-hot)}
+.rr.as-studio .rr-foot button.rr-main,.as-lobby button:last-child {background:var(--as-mint,#8ff7d9);box-shadow:var(--as-mint-lit,0 8px 26px #8ff7d933)}
+.rr.as-studio .rr-foot button.rr-main:not(:disabled):hover {background:linear-gradient(175deg,#ffffffb8,#ffffff00 58%),#a6fae2}
+.rr.as-studio .al-garage .ag-cloud .ag-cloud-actions button.ag-primary {background:var(--as-mint);box-shadow:var(--as-mint-lit)}
+.rr.as-studio .rr-foot .rr-danger {box-shadow:inset 0 1px 0 #ffffff40,0 8px 22px -10px #a3243d99}
+.rr.as-studio .rr-body .rr-field :is(input,select),.rr.as-studio .rr-body .al-anywhere select {
+  background-color:var(--field);box-shadow:inset 0 0 0 .5px #ffffff1c;
+}
+.as-studio .al-remember input:checked::after {background:#0f1e31}
+/* The route chooser: one sheet of glass over the dimmed studio. */
+dialog.as-route-browser {
+  background:radial-gradient(ellipse at top right,#68dab51c,transparent 52%),linear-gradient(180deg,#ffffff17,#ffffff00 40%),light-dark(#edf6ffc4,#0c2034c4);
+  -webkit-backdrop-filter:saturate(165%) blur(28px);backdrop-filter:saturate(165%) blur(28px);
+  box-shadow:inset 0 1px #ffffff45,inset 0 0 0 .5px #ffffff26,0 20px 75px #00112259;
+}
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+  dialog.rr.as-studio {--as-glass:#0f1e31f2;--rr-surface:#0f1e31;--as-raised:#15283f;--field:#0a1626;--as-blur:none;--as-lit:inset 0 1px 0 #ffffff12;--as-mint:#8ff7d9}
+  .rr.as-studio::before {background:linear-gradient(180deg,#060e1acc,#060e1a8c 26%,#060e1ab3 60%,#060e1af5)}
+  dialog.as-route-browser {background:light-dark(#edf6ff,#0c2034);-webkit-backdrop-filter:none;backdrop-filter:none}
+}
+:root[data-glass=off] dialog.rr.as-studio {--as-glass:#0f1e31f2;--rr-surface:#0f1e31;--as-raised:#15283f;--field:#0a1626;--as-blur:none;--as-lit:inset 0 1px 0 #ffffff12}
+:root[data-glass=off] .rr.as-studio::before {background:linear-gradient(180deg,#060e1acc,#060e1a8c 26%,#060e1ab3 60%,#060e1af5)}
+:root[data-glass=off] dialog.as-route-browser {background:light-dark(#edf6ff,#0c2034);-webkit-backdrop-filter:none;backdrop-filter:none}
