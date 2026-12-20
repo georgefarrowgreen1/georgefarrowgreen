@@ -170,6 +170,8 @@ export async function stopDevice(env, u, id) {
   if (mk.meta?.changes) tables.push("mk_push");
   if (await dropSession(env, u.id, hash)) tables.push("wx_devs");
   if ((await maybe(D.prepare("DELETE FROM fx_push WHERE session = ?1 AND user_id = ?2").bind(hash, u.id))).meta?.changes) tables.push("fx_push");
+  // (Astra's ride alerts on that device go with it; not a listed app, so not reported)
+  await maybe(D.prepare("DELETE FROM fx_ride_push WHERE session = ?1 AND user_id = ?2").bind(hash, u.id));
   return tables;
 }
 // (this device, by the page's hash of its endpoint: the tables it's in, for this account)

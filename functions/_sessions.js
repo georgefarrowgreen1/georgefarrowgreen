@@ -10,7 +10,8 @@
 //   (a table not made yet, or made before its column was added, has no rows to move, so it's left out; with no old
 //   sign-in, or the same one, there's nothing to move: [])
 export const SESSION_COLUMNS = { pg_handback: "session", pg_handoff: "session", pg_push: "session", pg_hops: "session",
-  pg_qrsign: "session", td_push: "session", mk_push: "session", fx_push: "session", wx_devs: "sess" };
+  pg_qrsign: "session", td_push: "session", mk_push: "session", fx_push: "session", fx_ride_push: "session",
+  wx_devs: "sess" };
 
 export async function repointSession(D, from, to) {
   if (typeof from !== "string" || !from || typeof to !== "string" || !to || from === to) return [];
