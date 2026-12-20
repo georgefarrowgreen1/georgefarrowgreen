@@ -157,16 +157,37 @@ Enable **Download world updates in background** to check while the home screen i
 
 Use **Ride updates** on the home screen or **Astra → Check for Ride Updates** while idle. The app displays release notes and the size of changed files before downloading. A patch takes effect when you quit and reopen Astra. InFlite offline riding continues with the last installed version. **Restore Bundled Ride Engine** selects the original version on the next launch. A missing release channel means there is no published patch yet.
 
-The native shell only accepts a complete Ed25519-signed manifest for bridge version 1. A patch can replace the seven web resources in the World directory, including the bundled ride logic. Each file is checked against its signed SHA-256 hash and length. Unchanged files are reused. The install is staged under Application Support/Astra/World-v1 outside the application bundle. The previous engine is retained for the trial launch. A failed boot or an integrity failure restores a working version. Older builds are refused, including the same build after a rollback.
+The native shell only accepts a complete manifest for bridge version 1 that is signed keylessly with [Sigstore](https://www.sigstore.dev/) by the **Astra World patch** workflow (`.github/workflows/astra-world.yml`) on `refs/heads/main` of this repository. There is no signing key and no secret to store or lose: the workflow's GitHub Actions OIDC token gets a ten-minute Fulcio certificate, cosign signs the manifest with it and records the signature in Rekor. A patch can replace the seven web resources in the World directory, including the bundled ride logic. Each file is checked against its signed SHA-256 hash and length. Unchanged files are reused. The install is staged under Application Support/Astra/World-v1 outside the application bundle. The previous engine is retained for the trial launch. A failed boot or an integrity failure restores a working version. Older builds are refused, including the same build after a rollback.
 
-To prepare a release from the repository, start with a fresh output directory and use the operator’s signing key at `~/.config/astra/world-signing.pem` or a private path specified by `ASTRA_PATCH_KEY`. Keep an encrypted backup of that key outside the repository and the build runner. Only the public key belongs in Info.plist. Losing the key requires shipping a new host before future patches can be accepted.
+`world.json` is `{"payload": <manifest bytes, base64>, "bundle": <Sigstore bundle v0.3>}`. `Sources/Astra/Sigstore.swift` (Foundation and CryptoKit only) accepts it when, in this order:
+
+1. the manifest's SHA-256 matches the bundle's digest and the certificate's ECDSA P-256 key signed its exact bytes;
+2. the bundle has one Rekor v1 entry from a log in `SigstoreTrust.swift`; its signed entry timestamp verifies over the canonical `{body, integratedTime, logID, logIndex}`; its inclusion proof (RFC 9162) leads to the root hash of a checkpoint the same log signed; and its `hashedrekord` body names this digest, signature and certificate;
+3. Rekor's integrated time lies within the certificate's validity and the log's, and is not in the future;
+4. at that time the certificate chains to the embedded Fulcio intermediate and root (ECDSA P-384), within the authority's validity;
+5. the certificate is for code signing, has no critical extension the app does not understand, and names exactly `https://github.com/georgefarrowgreen1/georgefarrowgreen/.github/workflows/astra-world.yml@refs/heads/main` (SAN URI), issuer `https://token.actions.githubusercontent.com` (Fulcio extensions 1.3.6.1.4.1.57264.1.1 and .1.8), repository `https://github.com/georgefarrowgreen1/georgefarrowgreen` (.1.12) and ref `refs/heads/main` (.1.14).
+
+The check runs on every manifest that is downloaded and again at every launch for a staged patch. The certificate's validity is checked at Rekor's time, not the Mac's (the Mac's clock only refuses a log time in the future), so a patch stays valid after its certificate expires. Embedded certificate transparency timestamps (SCTs) are not checked; the Rekor entry is. Rekor v2 entries, which carry no signed entry timestamp, are refused, which is why the workflow asks cosign for Rekor v1.
+
+**Trust material.** `Sources/Astra/SigstoreTrust.swift` holds the Fulcio intermediate and root and the Rekor v1 public key and log ID. It is generated from `sigstore/trusted_root.json`, an unmodified copy of Sigstore's public-good trusted root. To refresh it, for example when Sigstore announces a new Fulcio intermediate or Rekor shard key, run:
 
 ```sh
-node .tools/astra-mac/bundle.mjs /tmp/astra-world
-node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 115101 11.5.1 "Release notes"
+node .tools/astra-mac/trust.mjs --fetch   # downloads https://raw.githubusercontent.com/sigstore/root-signing/main/targets/trusted_root.json
+node --test .tools/tests/unit/astra-mac-world-sigstore.test.mjs
 ```
 
-The **Astra World patch** workflow does all of this on every change to the ride on `main`, once the signing key is stored as the `ASTRA_WORLD_KEY` repository secret: it bundles the World, rides it once in a browser, numbers the patch above the current Mac build with `feed.mjs`, signs it and publishes it. Without the secret it stops before signing. To publish by hand instead: publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.
+and review the diff of both files. The root-signing repository is the TUF repository behind `tuf-repo-cdn.sigstore.dev`; compare the file there if in doubt. The unit test fails while the Swift file is stale (`node .tools/astra-mac/trust.mjs --check`). New trust material reaches riders only with the next Mac build, so ship one before Sigstore retires the keys it replaces.
+
+**Publishing.** The workflow runs on every change to the ride on `main`: it bundles the World, numbers the patch above the current Mac build with `feed.mjs`, rides it once in a browser, writes the blobs and the unsigned `manifest.json` with `patch.mjs`, signs it with `cosign sign-blob` (pinned `sigstore/cosign-installer`), checks the bundle with `cosign verify-blob` and with `patch.mjs --seal`, which joins the manifest and the bundle into `world.json` and verifies it with `sigstore.mjs`, step for step the same as the app. It then uploads the content-addressed `.bin` files, then `manifest.json` and `manifest.json.sigstore.json`, and `world.json` last to the GitHub release tagged `astra-world-v1`. Only the job that does this has `id-token: write`. A patch cannot be signed by hand: to publish, merge the ride change to `main` or run the workflow there. Keep blobs available while older downloads are running. Anyone can check a published patch:
+
+```sh
+cosign verify-blob --bundle manifest.json.sigstore.json manifest.json \
+  --certificate-identity https://github.com/georgefarrowgreen1/georgefarrowgreen/.github/workflows/astra-world.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+node .tools/astra-mac/sigstore.mjs world.json
+```
+
+To prepare the files locally without signing: `node .tools/astra-mac/bundle.mjs /tmp/astra-world` then `node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 126201 12.8.2 "Release notes"`.
 
 Standard Bluetooth services include cycling power, speed and cadence, heart rate, FTMS, battery and device details. The bridge can also discover standard running speed and cadence and environmental measurements for future decoders. Device availability, wireless signal and battery readings depend on the peripheral. A supported power meter offers zero offset. Only the selected device can receive the supported FTMS and power calibration commands. Proprietary protocols and changes to native code can require a new application build.
 

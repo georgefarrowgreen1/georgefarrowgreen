@@ -15,7 +15,19 @@ final class WorldStore {
     let version, notes: String
     let files: [String: File]
   }
-  struct Envelope: Codable { let payload, signature: Data }
+  // world.json is {payload, bundle}: the manifest's exact bytes, and the
+  // Sigstore bundle that the Astra World patch workflow made for them.
+  struct Envelope: Decodable { let payload: Data; let bundle: SigstoreBundle }
+  static let limit = 65536
+  // The manifest bytes, only when the envelope is a keyless signature by the
+  // Astra World workflow on main (see Sigstore.swift).
+  static func signed(_ raw: Data, identity: SigstoreIdentity = .astraWorld, trust: SigstoreTrust = .publicGood,
+                     now: Date = Date()) -> Data? {
+    guard let envelope = try? JSONDecoder().decode(Envelope.self, from: raw),
+      (try? Sigstore.verify(envelope.payload, envelope.bundle, identity: identity, trust: trust, now: now)) != nil
+    else { return nil }
+    return envelope.payload
+  }
   struct Candidate {
     let envelope: Data
     let manifest: Manifest
@@ -37,7 +49,7 @@ final class WorldStore {
   }
   private let manager = FileManager.default
   private let root, bundled: URL
-  private let key: Data
+  private let verify: (Data) -> Data?
   private let host: Int
   private var state: Selection
   private(set) var running: Int
@@ -54,14 +66,16 @@ final class WorldStore {
     let app = Bundle.main
     self.init(bundled: app.resourceURL!.appendingPathComponent("World"),
       root: URL.applicationSupportDirectory.appendingPathComponent("Astra/World-v1"),
-      key: Data(base64Encoded: app.object(forInfoDictionaryKey: "AstraWorldKey") as? String ?? "") ?? Data(),
+      verify: { WorldStore.signed($0) },
       host: Int(app.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 126200,
       version: app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "12.8.1")
   }
-  init(bundled: URL, root: URL, key: Data, host: Int, version: String) {
+  // verify returns the manifest bytes of a world.json it accepts. The app
+  // passes the Sigstore check above; tests may pass their own.
+  init(bundled: URL, root: URL, verify: @escaping (Data) -> Data?, host: Int, version: String) {
     self.root = root
     self.bundled = bundled
-    self.key = key
+    self.verify = verify
     self.host = host
     self.shipped = version
     self.version = version
@@ -88,11 +102,8 @@ final class WorldStore {
     build == host ? bundled : root.appendingPathComponent(String(build), isDirectory: true)
   }
   private func decode(_ raw: Data) throws -> Manifest {
-    guard raw.count < 32768,
-      let envelope = try? JSONDecoder().decode(Envelope.self, from: raw),
-      let trusted = try? Curve25519.Signing.PublicKey(rawRepresentation: key),
-      trusted.isValidSignature(envelope.signature, for: envelope.payload),
-      let manifest = try? JSONDecoder().decode(Manifest.self, from: envelope.payload),
+    guard raw.count < Self.limit, let payload = verify(raw),
+      let manifest = try? JSONDecoder().decode(Manifest.self, from: payload),
       manifest.product == "ai.inflite.astra.world", manifest.notes.count <= 300,
       manifest.version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil
     else { throw Fault.invalid }

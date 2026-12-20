@@ -53,8 +53,8 @@ jobs:
       - name: World updates and rollback
         run: |
           cd .tools/astra-mac
-          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/World.swift Tests/WorldTests.swift -o "$RUNNER_TEMP/test-world"
+          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/World.swift Sources/Astra/Sigstore.swift Sources/Astra/SigstoreTrust.swift Tests/WorldTests.swift -o "$RUNNER_TEMP/test-world"
           "$RUNNER_TEMP/test-world"
       - run: npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
-      - name: Native entry points, Metal ride data and the contract
-        run: node --test .tools/astra-mac/Tests/Launch.test.mjs .tools/tests/unit/astra-contract.test.mjs
+      - name: Native entry points, Metal ride data, the contract and keyless World signing
+        run: node --test .tools/astra-mac/Tests/Launch.test.mjs .tools/tests/unit/astra-contract.test.mjs .tools/tests/unit/astra-mac-world-sigstore.test.mjs

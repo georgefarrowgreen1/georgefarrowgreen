@@ -1,10 +1,12 @@
 name: Astra World patch
 # Keeps installed Mac apps on the current ride without a new installer. Each
 # change to the ride on main is bundled exactly as the Mac build bundles it,
-# ridden once in a browser, signed, and published to the astra-world-v1
-# release the app checks. The Ed25519 signing key is the ASTRA_WORLD_KEY
-# secret (the PEM that patch.mjs --init wrote); its public half is in
-# Info.plist. Without the secret the run stops before signing and passes.
+# ridden once in a browser, signed and published to the astra-world-v1
+# release the app checks. Signing is keyless: cosign gets a ten-minute Fulcio
+# certificate for this workflow's GitHub Actions identity and records the
+# signature in Rekor, so there is no signing key or secret. The app accepts
+# only a bundle naming this file on refs/heads/main of this repository
+# (Sources/Astra/Sigstore.swift).
 on:
   workflow_dispatch:
   push:
@@ -26,6 +28,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+      # Only for the keyless signature: the OIDC token Fulcio certifies.
+      id-token: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -53,26 +57,47 @@ jobs:
           set -euo pipefail
           .tools/tests/node_modules/.bin/playwright install --with-deps chromium
           node .tools/tests/astra-mac.mjs "$RUNNER_TEMP/world"
-      - name: Sign and publish
+      - name: Prepare the unsigned manifest
         if: steps.plan.outputs.next != 'current'
         env:
-          ASTRA_WORLD_KEY: ${{ secrets.ASTRA_WORLD_KEY }}
           NEXT: ${{ steps.plan.outputs.next }}
         run: |
           set -euo pipefail
-          if [ -z "$ASTRA_WORLD_KEY" ]; then
-            echo "::notice::No ASTRA_WORLD_KEY secret, so nothing was signed or published."
-            exit 0
-          fi
-          umask 077
-          export ASTRA_PATCH_KEY="$RUNNER_TEMP/world-signing.pem"
-          printf '%s\n' "$ASTRA_WORLD_KEY" > "$ASTRA_PATCH_KEY"
           field() { node -p "JSON.parse(process.env.NEXT).$1"; }
           node .tools/astra-mac/patch.mjs "$RUNNER_TEMP/world" "$RUNNER_TEMP/feed" "$(field build)" "$(field version)" "$(field notes)"
-          rm -f "$ASTRA_PATCH_KEY"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: steps.plan.outputs.next != 'current'
+        with:
+          cosign-release: v3.1.5
+      - name: Sign keylessly and check it as the app will
+        if: steps.plan.outputs.next != 'current'
+        env:
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/astra-world.yml@refs/heads/main
+          ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/feed"
+          # Rekor v1 explicitly: the app checks its signed entry timestamp.
+          cosign sign-blob --yes --new-bundle-format --use-signing-config=false \
+            --fulcio-url https://fulcio.sigstore.dev --rekor-url https://rekor.sigstore.dev \
+            --bundle manifest.json.sigstore.json manifest.json
+          cosign verify-blob --trusted-root "$GITHUB_WORKSPACE/.tools/astra-mac/sigstore/trusted_root.json" \
+            --bundle manifest.json.sigstore.json \
+            --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" manifest.json
+          # The same checks as Sigstore.swift, with the same trust material.
+          node "$GITHUB_WORKSPACE/.tools/astra-mac/patch.mjs" --seal "$RUNNER_TEMP/feed"
+      - name: Publish
+        if: steps.plan.outputs.next != 'current'
+        env:
+          NEXT: ${{ steps.plan.outputs.next }}
+        run: |
+          set -euo pipefail
+          field() { node -p "JSON.parse(process.env.NEXT).$1"; }
           gh release view astra-world-v1 >/dev/null 2>&1 ||
-            gh release create astra-world-v1 --title "Astra World patches" --notes "Signed ride updates for Astra for Mac. The app downloads these itself." --latest=false
-          # Blobs first: the manifest must never name a file that is not there yet.
+            gh release create astra-world-v1 --title "Astra World patches" --notes "Keyless Sigstore-signed ride updates for Astra for Mac. The app downloads these itself." --latest=false
+          # Blobs first, then the signed manifest and its bundle, and world.json
+          # last: the manifest must never name a file that is not there yet.
           gh release upload astra-world-v1 "$RUNNER_TEMP"/feed/*.bin --clobber
+          gh release upload astra-world-v1 "$RUNNER_TEMP/feed/manifest.json" "$RUNNER_TEMP/feed/manifest.json.sigstore.json" --clobber
           gh release upload astra-world-v1 "$RUNNER_TEMP/feed/world.json" --clobber
           echo "::notice::Published World $(field version), build $(field build)."

@@ -29,7 +29,7 @@ A downloadable cycling app for people with an InFlite account. Install Astra on 
 
 - Require a valid InFlite session to enter Astra. Use a system sign-in sheet and a short-lived, single-use authorisation code bound to the requesting Mac app with PKCE. Add a native client registration and callback to InFlite.
 - Keep refresh credentials in Keychain. The signed app should broker only the account operations the bundled ride code needs. Sign-out should end live sharing, disconnect hardware and remove local access to that account's private files.
-- Publish a Developer ID signed, notarised and stapled DMG through InFlite. Verify signed updates, defer them during a ride and retain a working previous build.
+- Publish a Developer ID signed, notarised and stapled DMG through InFlite. Verify signed updates, defer them during a ride and retain a working previous build. Ride-engine (World) patches are already signed keylessly with Sigstore by a GitHub Actions workflow, so no signing key has to be kept; see "World patches" in the build guide.
 
 ## Release gates
 
