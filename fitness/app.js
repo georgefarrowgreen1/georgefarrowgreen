@@ -18,7 +18,7 @@ import {createExperimentalControl,experimentalLogo} from "./rhythm2-view.js";
 // here goes to it a moment later, put together with any another device made meanwhile (account.js merge).
 
 import { athletePanel } from "./activity-overview.js";
-import { astraForMac, FITNESS_TABS, mainDestination, h, inYou, youTabs, svg as svgOf, icon, sportIcon, U, dur, hm, clock, stepLen, dist, distNum, height, speed, pace, paceOf, weight, dayLong, dayShort, dayName, dayLetter, dateShort, timeOf, plural, pct } from "./ui.js";
+import { astraForMac, rideButton, FITNESS_TABS, mainDestination, h, inYou, youTabs, svg as svgOf, icon, sportIcon, U, dur, hm, clock, stepLen, dist, distNum, height, speed, pace, paceOf, weight, dayLong, dayShort, dayName, dayLetter, dateShort, timeOf, plural, pct } from "./ui.js";
 import { WORKOUTS, PLANS, SPORTS, ZONES, HR_ZONES, zoneOf, flatten, measure, layOut, workoutById, DAY, startOfDay, addDays, mondayOf } from "./workouts.js";
 import { summarise, fitness, formSaid, perSecond, rescale, tssOf } from "./load.js";
 import { demo, samples, rng } from "./sample.js";
@@ -1317,7 +1317,7 @@ class Watched extends Map { set(k, v) { dataV++; return super.set(k, v); } delet
 // (a declaration, so the screens' modules can make theirs as they load, before this one has run)
 function once(f) { let at = null, v; return () => { const k = `${dataV}@${TODAY}`; if (k !== at) { v = f(); at = k; } return v; }; }
 const S = {
-  tab: "feed", me: null, ver: 0, dirty: new Set(), inStepWorkouts: [], pulledAt: 0,
+  tab: "today", me: null, ver: 0, dirty: new Set(), inStepWorkouts: [], pulledAt: 0,
   profile: { ...START, set: [] }, examples: false, chosen: null, rhythm: null, swaps: {}, feel: {}, mine: [],
   sport: "ride", actSport: "all", formDays: 42,
   own: [], acts: [], garmin: { on: false },
@@ -1704,7 +1704,7 @@ const busyControl = () => !!recorder || openingRecorder || !!socialView?.busy ||
 function renderStandaloneRoutes() {
   if (!routeView) {
     const lease = privateLease(), host = h("section", { "aria-label": "Cycling routes" });
-    const screen = h("div.screen.t-routes.m-fitness", {}, head("Routes"), host);
+    const screen = h("div.screen.t-routes.m-fitness", {}, head("Ride"), rideButton(recordRide), host);
     routeView = { lease, host, screen };
   }
   const view = routeView;
@@ -1775,12 +1775,12 @@ function render(fresh = false) {
   if(!S.groups && S.tab!=="feed" && socialView?.screen.isConnected) socialView.controller?.hide();
   if (S.tab === "routes") {
     renderStandaloneRoutes();
-    document.title = "Routes · Fitness";
+    document.title = "Ride · Fitness";
     main.removeAttribute("aria-busy");
     return;
   }
   if (routeView?.screen.isConnected) routeView.planner?.hide();
-  if (S.tab === "feed" || S.groups) { renderSocial(); document.title = S.groups ? "Groups · Fitness +" : "Fitness +"; main.removeAttribute("aria-busy"); return; }
+  if (S.tab === "feed" || S.groups) { renderSocial(); document.title = "Club · Fitness"; main.removeAttribute("aria-busy"); return; }
   const views = { today: todayView, training: planView, plan: planView, activities: activitiesView, progress: progressView, gallery:()=>[], more:()=>[] };
   const screen = h("div.screen.t-" + S.tab + (fresh ? ".in" : ""), {}, views[S.tab]());
   if (inYou(S.tab) && !athlete) athlete = athletePanel(S.tab, {state:S,read:sumOf,go,social:openSocial,
@@ -1859,8 +1859,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.15.1";
-const NEWS = "Liquid Glass: InFlite’s orbs now drift behind Fitness on its own, as they do inside InFlite, and every card is a pane of InFlite’s glass over them. Glass, its strength and Reduce transparency in Appearance apply here too.";
+const BUILD = "11.16.1";
+const NEWS = "Five new tabs: Today (your day, readiness and today’s session), Train (the plan and its calendar), Ride (Record ride, Astra, routes and maps), Club (Fitness+: the feed, clubs and events) and You. Fitness opens on Today.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

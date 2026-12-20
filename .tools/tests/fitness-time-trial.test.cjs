@@ -113,7 +113,7 @@ async function openFitness(t, standalone, admin = true, fixture = false) {
       contentType: 'text/html', body: readFileSync(resolve(root, 'fitness/index.html')),
     }));
     await page.goto(KIT + '/fitness/');
-    await page.locator('button.tab').getByText('Maps', { exact: true }).click();
+    await page.locator('button.tab').getByText('Ride', { exact: true }).click();
   } else {
     await page.goto(KIT + '/?module=/fitness/roof/fitness.js&apps=weather,fitness');
     await page.waitForFunction(() => window.kit?.ready);
@@ -435,9 +435,8 @@ for(const standalone of [false,true]){
     const shot=async label=>{
       if(process.env.FITNESS_4_SHOTS)await page.screenshot({path:resolve(process.env.FITNESS_4_SHOTS,label+(standalone?"-standalone":"-inflite")+".png")});
     };
-    await tab('Workout').click();
+    await tab('Train').click();
     const personal = name => page.locator('.fx-personal').getByRole('button',{ name, exact:true });
-    await personal('Training').click();
     await page.locator('.t-training:visible').waitFor();
     if(!standalone){
       assert.equal(await page.locator('.f4-day').count(),7);

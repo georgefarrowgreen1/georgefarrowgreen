@@ -40,9 +40,9 @@ import{trainingWeeks,watchFriends}from"./ui.js";const glyphs={flame:'<path fill=
         ${days.map(({date,done},i)=>html`<div class="weekday" ${date.toDateString()===now.toDateString()&&html`aria-current="date"`}>
           <small>${"MTWTFSS"[i]}</small><span class="${done?"done":""}" aria-label="${date.toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"})+(done?", active":"")}">${date.getDate()}</span>
         </div>`)}
-      </div></section>`}function tabs(){return tab==="feed"?week():html`<nav class="tabs" aria-label="Groups">${[["clubs","Clubs"],["events","Events"]].map(([id,label])=>button("tab "+id,label,"tab "+(tab===id?"active":""),"",tab===id&&html`aria-current="page"`))}
-      ${tab==="clubs"?data.clubs.length>0&&simple("newClub","Create club"):data.clubs.some(c=>c.mine)&&simple("newEvent","Create event")}</nav>`}function dashboard(){const requests=data.people.filter(p=>p.follower===0),unread=requests.length||self().notices&&data.notices.some(x=>x.made>self().seen),tools=html`<div class="top">
-      <div class="grow">${!opts.integrated&&html`<h1>${tab==="feed"?"Fitness +":"Groups"}</h1>`}
+      </div></section>`}function tabs(){const nav=html`<nav class="tabs" aria-label="Club">${[["feed","Feed"],["clubs","Clubs"],["events","Events"]].map(([id,label])=>button("tab "+id,label,"tab "+(tab===id?"active":""),"",tab===id&&html`aria-current="page"`))}
+      ${tab==="clubs"?data.clubs.length>0&&simple("newClub","Create club"):tab==="events"&&data.clubs.some(c=>c.mine)&&simple("newEvent","Create event")}</nav>`;return tab==="feed"?[nav,week()]:nav}function dashboard(){const requests=data.people.filter(p=>p.follower===0),unread=requests.length||self().notices&&data.notices.some(x=>x.made>self().seen),tools=html`<div class="top">
+      <div class="grow">${!opts.integrated&&html`<h1>Club</h1>`}
       ${tab==="feed"?button("filter",[sources[feed.source],icon("down",15)],"feedChoice","Filter feed · "+sources[feed.source]):button("profile "+self().id,[person(self()),"Profile"],"headSelf","Your profile")}</div>
       <div class="tools">${round("search","search","Find people and clubs")}
       ${button("notifications",[icon("bell",21),unread&&html`<i class="dot"></i>`],"round",unread?"Notifications, unread":"Notifications")}
@@ -51,7 +51,7 @@ import{trainingWeeks,watchFriends}from"./ui.js";const glyphs={flame:'<path fill=
       ${joined&&tab!=="clubs"&&challengeCard(joined)}
       ${suggestion.length>0&&html`<section class="card suggestions">${line(html`<h3>People to follow</h3>`,simple("search","See all"))}${suggestion.map(profileRow)}</section>`}
       <section class="card suggestions">${row("saved","save","Saved routes")}${row("profile "+self().id,"user","Your profile")}</section></aside>`;return html`${tools}<div class="columns"><section class="timeline">${tabs()}${tab==="feed"&&html`<div id="updates" role="status"></div>`}<div class="feed" ${tab==="feed"&&html`role="region" aria-label="Activity feed"`}>${content}</div></section>${rail}</div>`}const book=new Map,rides=new Map,people=new Map,community=new Map;function index(result){for(const c of result.clubs||[])community.set(c.id,c);for(const p of result.people||[])people.set(p.id,p);for(const p of result.posts||[])p.personal||(book.set(p.id,p),people.has(p.author.id)||people.set(p.author.id,p.author));for(const e of result.events||[])rides.set(e.id,e)}function clearData(){book.clear(),rides.clear(),people.clear(),community.clear(),drafts.clear(),forms.clear(),replies.clear(),swapped.clear()}function privateFeed(){if(opts.state.groups)return empty("Train with friends","Join Fitness + to follow friends, find clubs and plan group workouts.",button("joinPlus","Get started","primary"));const posts=data.posts||[];return html`<div class="personalFeed">
-      <div class="top"><div class="grow">${opts.integrated?html`<b class="profileName">Your activities</b>`:html`<h1>Fitness +</h1>`}</div>
+      <div class="top"><div class="grow">${opts.integrated?html`<b class="profileName">Your activities</b>`:html`<h1>Club</h1>`}</div>
         <div class="tools">${button("joinPlus",[icon("social",18),"Find friends"],"soft friends")}${round("upload","plus","Add activity")}</div></div>
       ${week()}
       <div class="feed" role="region" aria-label="Activity feed">

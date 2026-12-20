@@ -92,9 +92,9 @@ const offerId = meAnswer().offers[0].id;
   const { p, st, seen, ctx } = await phone();
   ok(await openFitness(p), 'the module mounts in #m-fitness and Today shows its day card');
   ok(await p.locator(`${H.M_FITNESS} .m-fitness > ${H.FX_SEC}`).count() === 3, 'three sections: Feed, Routes, You');
-  ok(await p.locator('.fx-personal [data-personal]').count() === 2, 'Workout has Today and Training');
+  ok(await p.locator('.fx-personal [data-personal]').count() === 0, 'Today and Train are tabs of their own: no switch between them');
   ok(await visible(p, `${H.M_FITNESS} ${H.fxSec('today')}`), 'Today is the one showing');
-  ok((await text(p, H.HD_TITLE)).trim() === 'Workout', 'the header’s title: Workout', await text(p, H.HD_TITLE));
+  ok((await text(p, H.HD_TITLE)).trim() === 'Today', 'the header’s title: Today', await text(p, H.HD_TITLE));
   ok(await until(async () => (await text(p, H.HD_LINE)).trim().length > 0), 'the header’s line: today’s plan', await text(p, H.HD_LINE));
   ok(await visible(p, H.hdAct('upload')) && await visible(p, H.hdAct('settings')), 'the header’s acts: Add Files and Fitness Settings');
   // (Today's own ride for tomorrow, agreed: Keep and Undo on the first paint, no lazy file asked for)
@@ -118,7 +118,7 @@ const offerId = meAnswer().offers[0].id;
     // Returning to the saved scroll position uses the compact workout summary.
     // Move to the top to verify the section title in the expanded header.
     await p.evaluate(() => window.scrollTo({top:0,behavior:"instant"}));
-    ok(await until(async () => (await text(p, H.HD_TITLE)).trim() === (id==='today'?'Workout':'You') && await p.locator('.fx-personal [aria-current]').getAttribute('data-personal') === id), `You highlights: ${id}`);
+    ok(await until(async () => (await text(p, H.HD_TITLE)).trim() === (id==='today'?'Today':'You') && (id==='today' || await p.locator('.fx-personal [aria-current]').getAttribute('data-personal') === id)), `You highlights: ${id}`);
   }
   await shot(p, '1-today-390-dark');
   ok(seen.errors.length === 0, 'no page errors', seen.errors.slice(0, 3).join(' | '));

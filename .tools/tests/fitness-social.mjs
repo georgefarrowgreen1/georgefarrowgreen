@@ -165,8 +165,9 @@ async function exercise(engine, hub, width, theme) {
     const feed = p.getByRole("region", { name: "Activity feed" });
     const tabs = p.locator(hub ? '.fx-main-nav button' : '.tabbar button.tab:not(.side-only)');
     const primary = (i) => tabs.nth(i).click();
+    await primary(3);
     await feed.locator('[data-recording="alex-act"]').waitFor();
-    assert.deepEqual(await tabs.evaluateAll(nodes => nodes.map(n => n.title || n.textContent.trim())), ["Home","Maps","Workout","Groups","You"]);
+    assert.deepEqual(await tabs.evaluateAll(nodes => nodes.map(n => n.title || n.textContent.trim())), ["Today","Train","Ride","Club","You"]);
     assert.equal((await run(b)).me, null);
     await noOverflow();
     await p.locator(".week .weekday").last().waitFor();
@@ -190,9 +191,12 @@ async function exercise(engine, hub, width, theme) {
     await noOverflow();
     await shot("more");
     for (const section of ["activities","training","today"]) {
-      if (section==="training") await primary(2);
-      await p.locator('.fx-personal [data-personal="' + section + '"]').click();
-      await p.locator('.fx-personal [data-personal="' + section + '"][aria-current]').waitFor();
+      // (Today and Train are tabs of their own; Activities is a page of You)
+      if (section !== "activities") await primary(section === "training" ? 1 : 0);
+      else {
+        await p.locator('.fx-personal [data-personal="' + section + '"]').click();
+        await p.locator('.fx-personal [data-personal="' + section + '"][aria-current]').waitFor();
+      }
       await screen(section).first().waitFor();
       assert.equal(new URL(p.url()).hash, "#" + section);
       await noOverflow();
@@ -214,7 +218,7 @@ async function exercise(engine, hub, width, theme) {
         assert.match(await metrics.textContent(), /Ascent268/);
       }
     }
-    await primary(0);
+    await primary(3);
     await click("joinPlus");
     await noOverflow();
     await shot("welcome");
@@ -228,6 +232,7 @@ async function exercise(engine, hub, width, theme) {
     await p.locator("dialog#sheet").getByText("Unfollow",{exact:true}).waitFor();
     await click("close");
     await primary(3);
+    await click("tab clubs");
     await shot("clubs");
     await click("joinClub " + club);
     await click("club " + club);
@@ -255,7 +260,7 @@ async function exercise(engine, hub, width, theme) {
     await click("undo");
     assert.equal((await run(a, "thread", { id: event, event: true })).messages.length, 1);
     await click("close");
-    await primary(0);
+    await primary(3);
     await feed.locator('[data-post="' + post + '"]').waitFor();
     assert.equal(await feed.locator(".postSource").first().innerText(), "Norfolk Velo");
     await click("heart " + post);
@@ -302,7 +307,7 @@ async function exercise(engine, hub, width, theme) {
     assert.equal(new URL(href).hash,"#feed=profile-"+alex);
     await photo.click();
     await p.locator('.fa-lightbox[open] button').first().click();
-    await primary(0);
+    await primary(3);
     await feed.locator('[data-post="' + own.id + '"]').waitFor();
     await shot("feed");
     if(hub) await p.evaluate(id=>window.kit.F.nav.section("fitness","feed",{arg:"profile-"+id}),maya);
@@ -360,6 +365,7 @@ async function exercise(engine, hub, width, theme) {
     assert.equal(await feed.locator('[data-recording="alex-act"]').count(), 1);
     assert.equal((await run(b, "feed", { person: alex })).posts.find((x) => x.id === own.id).scope, "private");
     await primary(3);
+    await click("tab clubs");
     await click("newClub");
     await p.locator("#clubForm [name=name]").fill("City Striders");
     await p.locator("#clubForm [name=place]").fill("Norwich");
@@ -381,7 +387,7 @@ async function exercise(engine, hub, width, theme) {
     await click("cancel " + planned.id);
     await click("doCancel " + planned.id);
     assert.equal((await run(a)).events.length, 1);
-    await primary(1);
+    await primary(2);
     const saved = p.getByRole("button", { name: "Saved Fitness + routes" });
     await saved.waitFor();
     await noOverflow();
@@ -397,7 +403,7 @@ async function exercise(engine, hub, width, theme) {
     await saved.click();
     await p.locator("dialog#sheet").getByText("Back on the lanes", { exact: true }).waitFor();
     await click("close");
-    if (await p.locator('[data-do="tab feed"]').count()) await primary(0);
+    if (await p.locator('[data-do="tab feed"]').count()) await click("tab feed");
     await click("filter");
     await p.getByRole("radio", { name: "Runs" }).check();
     await click("applyFeed");

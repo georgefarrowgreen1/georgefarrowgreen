@@ -1,11 +1,14 @@
 // Map pins, generated loops, account route plans and GPX.
 import { createLiveRoutes } from '../routes-live.js';
 import { routeTraining } from '../routes-training.js';
-export function view(el, ctx) {
-  let owner = null, real = null;
+import { rideButton } from '../ui.js';
+export function view(section, ctx) {
+  let owner = null, real = null, el = null;
   const make = () => {
     const id = ctx.fw.session.user.id;
     if (real && owner === id) return real;
+    // (Ride: recording and Astra first, then the routes and maps under them)
+    if (!el) { el = section.ownerDocument.createElement('div'); section.replaceChildren(rideButton(ctx.recordRide), el); }
     real?.destroy(); owner = id;
     const c = ctx.core;
     const hold = Symbol("route-save");

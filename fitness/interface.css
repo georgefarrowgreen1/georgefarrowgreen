@@ -532,6 +532,8 @@
 .rr-astra-copy small {font-size:.78em;color:#c6fff0;font-weight:500}
 @container (max-width:380px) {.rr-astra-copy small {display:none}}
 .rr-astra:focus-visible {outline:2px solid #ff8851;outline-offset:2px;}
+/* (Ride: the same row over the maps, sized by its own width there, since the maps' page is no container) */
+:is(.t-routes, [data-sec="routes"]) > .rr-entry {container-type:inline-size;}
 @container (max-width:600px) {.rr-entry .rr-launch small {display:none;}}
 @container (max-width:330px) {
   :is(.fitness-app,.m-fitness) .rr-entry > button {padding-inline:12px;gap:6px;}

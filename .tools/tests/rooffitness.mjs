@@ -166,7 +166,7 @@ await part(1, 'Today’s card and Apps’ tile open Fitness in the page; the hea
   await shot(p, '1-today-from-card');
 
   ok(/Fitness/.test((await textOf(p, H.HD_CRUMB)) || ''), '1. header crumb: Fitness (S2-D18)', await textOf(p, H.HD_CRUMB));
-  ok(await titleIs(p, 'Workout'), '1. header title: Workout (S2-D18)', await textOf(p, H.HD_TITLE));
+  ok(await titleIs(p, 'Today'), '1. header title: Today (S2-D18)', await textOf(p, H.HD_TITLE));
   ok(((await textOf(p, H.HD_LINE)) || '').length > 0, '1. the line: today’s plan (“Endurance · 1 h 30”, “Rest day”, S2-D18)', await textOf(p, H.HD_LINE));
   ok((await count(p, H.HD_PICK)) === 0, '1. no ▾ pick for Fitness (S2-D18)');
   const lab = async (icon) => (await attrOf(p, H.hdAct(icon), 'aria-label')) || (await textOf(p, H.hdAct(icon))) || '';
@@ -174,8 +174,8 @@ await part(1, 'Today’s card and Apps’ tile open Fitness in the page; the hea
     '1. two acts beside Search: Add Files (upload) and Fitness Settings (settings), S2-D18', js({ up: await lab('upload'), set: await lab('settings') }));
   ok((await attrOf(p, H.HD_BACK, 'aria-label')) === 'Back to Today', '1. Back: “Back to Today” (S2-D18)', await attrOf(p, H.HD_BACK, 'aria-label'));
   const secs = await sections(p);
-  ok(js(secs.map(s => s.id)) === js(['feed', 'routes', 'today', 'groups', 'you']) && js(secs.map(s => s.label)) === js(['Home', 'Maps', 'Workout', 'Groups', 'You']) && secs[2]?.on === 'page',
-    '1. five destinations with Workout selected for Today', js(secs));
+  ok(js(secs.map(s => s.id)) === js(['today', 'training', 'routes', 'feed', 'you']) && js(secs.map(s => s.label)) === js(['Today', 'Train', 'Ride', 'Club', 'You']) && secs[0]?.on === 'page',
+    '1. five destinations with Today selected', js(secs));
   ok((await count(p, H.htmlApp(APP))) === 1 && (await attrOf(p, H.tab('apps'), 'aria-current')) === 'true', '1. html[data-app=fitness]; the tab bar’s Apps current');
   await p.evaluate(() => scrollTo(0, 600));
   ok(await p.waitForFunction((s) => /^Workout$/.test(document.querySelector(s)?.textContent.trim() || ''), H.HD_TITLE, { timeout: 5000 }).then(() => true, () => false), '1. scrolled, the compact title “Workout” (S2-D18)', await textOf(p, H.HD_TITLE));
@@ -493,7 +493,7 @@ await part(14, 'axe, 320/390 light and dark, the 1280 layout', '§2.2, S2-D8, S2
     if (width === 320) {
       await X.p.click(dest('today')); await wait(500);
       const fit = await X.p.evaluate(([t, b]) => { const h = document.querySelector(t), r = document.createRange(); r.selectNodeContents(h); const x = r.getBoundingClientRect(), bk = document.querySelector(b)?.getBoundingClientRect(); return { title: h.textContent.trim(), right: Math.round(x.right), left: Math.round(x.left), backRight: Math.round(bk?.right ?? 0), w: innerWidth }; }, [H.HD_TITLE, H.HD_BACK]);
-      ok((await attrOf(X.p, H.HD_BACK, 'aria-label')) === 'Back to Today' && fit.title === 'Workout' && fit.left >= fit.backRight && fit.right <= fit.w, `14. 320 ${scheme}: “Back to Today” over Today, the title whole (BI15)`, js(fit));
+      ok((await attrOf(X.p, H.HD_BACK, 'aria-label')) === 'Back to Today' && fit.title === 'Today' && fit.left >= fit.backRight && fit.right <= fit.w, `14. 320 ${scheme}: “Back to Today” over Today, the title whole (BI15)`, js(fit));
     }
     await X.ctx.close();
   }

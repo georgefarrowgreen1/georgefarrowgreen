@@ -542,17 +542,18 @@ export function mountSocial(el, opts) {
       </div></section>`;
   }
   function tabs() {
-    if (tab === "feed") return week();
-    return html`<nav class="tabs" aria-label="Groups">${[["clubs","Clubs"],["events","Events"]].map(([id,label]) =>
+    // (Club: the feed, its clubs and their events, one switch between them; the week's streak under the feed)
+    const nav = html`<nav class="tabs" aria-label="Club">${[["feed","Feed"],["clubs","Clubs"],["events","Events"]].map(([id,label]) =>
       button("tab " + id,label,"tab " + (tab === id ? "active" : ""),"",tab===id && html`aria-current="page"`))}
       ${tab === "clubs" ? data.clubs.length > 0 && simple("newClub", "Create club")
-        : data.clubs.some((c) => c.mine) && simple("newEvent", "Create event")}</nav>`;
+        : tab === "events" && data.clubs.some((c) => c.mine) && simple("newEvent", "Create event")}</nav>`;
+    return tab === "feed" ? [nav, week()] : nav;
   }
   function dashboard() {
     const requests = data.people.filter((p) => p.follower === 0),
       unread = requests.length || (self().notices && data.notices.some((x) => x.made > self().seen));
     const tools = html`<div class="top">
-      <div class="grow">${!opts.integrated && html`<h1>${tab==="feed"?"Fitness +":"Groups"}</h1>`}
+      <div class="grow">${!opts.integrated && html`<h1>Club</h1>`}
       ${tab==="feed" ? button("filter", [sources[feed.source], icon("down", 15)], "feedChoice", "Filter feed · " + sources[feed.source])
         : button("profile "+self().id,[person(self()),"Profile"],"headSelf","Your profile")}</div>
       <div class="tools">${round("search", "search", "Find people and clubs")}
@@ -663,7 +664,7 @@ export function mountSocial(el, opts) {
     if (opts.state.groups) return empty("Train with friends", "Join Fitness + to follow friends, find clubs and plan group workouts.", button("joinPlus","Get started","primary"));
     const posts = data.posts || [];
     return html`<div class="personalFeed">
-      <div class="top"><div class="grow">${opts.integrated ? html`<b class="profileName">Your activities</b>` : html`<h1>Fitness +</h1>`}</div>
+      <div class="top"><div class="grow">${opts.integrated ? html`<b class="profileName">Your activities</b>` : html`<h1>Club</h1>`}</div>
         <div class="tools">${button("joinPlus", [icon("social",18),"Find friends"],"soft friends")}${round("upload","plus","Add activity")}</div></div>
       ${week()}
       <div class="feed" role="region" aria-label="Activity feed">

@@ -152,11 +152,13 @@ export const plural = (n, one, many = one + "s") => `${n.toLocaleString("en-GB")
 export const pct = (x) => `${Math.round(x * 100)}%`;
 
 // Keep existing links and the account's workout state when changing destinations.
-export const FITNESS_TABS = [["feed","Home","home"],["routes","Maps","explore"],["today","Workout","workout"],["groups","Groups","team"],["you","You","person"]];
+// Fitness 11.16: Today (the day: readiness, the session, what Fitness suggests), Train (the plan and its calendar), Ride
+// (Astra, recording, routes and maps), Club (Fitness+: the feed, clubs and events) and You.
+export const FITNESS_TABS = [["today","Today","today"],["training","Train","plan"],["routes","Ride","ride"],["feed","Club","team"],["you","You","person"]];
 export const YOU_PAGES = [["progress","Progress","trend"],["activities","Activities","pulse"],["gallery","Gallery","gallery"],["more","More","more"]];
 export const WORKOUT_PAGES = [["today","Today","today"],["training","Training","plan"]];
 export const inYou = id => YOU_PAGES.some(([key]) => key === id);
-export const mainDestination = id => inYou(id) ? "you" : id === "training" ? "today" : id;
+export const mainDestination = id => inYou(id) ? "you" : id === "groups" ? "feed" : id === "plan" ? "training" : id;
 export function fitnessNav(id, open) {
   return h("nav.fx-main-nav", { "aria-label":"Fitness" }, FITNESS_TABS.map(([key, title, glyph]) =>
     h("button", { type:"button", title, "data-destination":key, "aria-current":key===mainDestination(id)?"page":null,
@@ -164,6 +166,8 @@ export function fitnessNav(id, open) {
 }
 export function youTabs(active, open) {
   const profile=inYou(active), items=profile?YOU_PAGES:WORKOUT_PAGES;
+  // (Today and Train are tabs of their own now: no switch between them)
+  if (!profile) return h("nav.fx-personal.fx-workout-switch", { "aria-label":"Workout", hidden:true });
   return h(profile?"nav.fx-personal":"nav.fx-personal.fx-workout-switch", { "aria-label":profile?"You":"Workout" }, items.map(([id,label,glyph]) =>
     h("button", { type:"button", "data-personal":id, "aria-current":active===id?"page":null,
       onclick:event=>{

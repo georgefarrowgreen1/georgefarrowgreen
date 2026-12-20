@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.15.1";
-export const NEWS = "Liquid Glass: InFlite’s orbs now drift behind Fitness on its own, as they do inside InFlite, and every card is a pane of InFlite’s glass over them. Glass, its strength and Reduce transparency in Appearance apply here too.";
+export const BUILD = "11.16.1";
+export const NEWS = "Five new tabs: Today (your day, readiness and today’s session), Train (the plan and its calendar), Ride (Record ride, Astra, routes and maps), Club (Fitness+: the feed, clubs and events) and You. Fitness opens on Today.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
@@ -273,7 +273,8 @@ export async function mount(root, fw) {
   const isPage = id => pages.some(([key]) => key === id);
   const choosePage = ctx.goFitness = id => {
     if (id === "groups") return fw.nav.section("feed", {arg:"groups"});
-    if (id === "feed") return fw.nav.section("feed", ctx.groups ? {arg:"home"} : {});
+    // (Club is the feed with an argument: the feed's section alone, Fitness's home address, opens on Today)
+    if (id === "feed") return fw.nav.section("feed", {arg:"club"});
     if (id === "routes") return fw.nav.section("routes");
     fw.nav.section("you", {arg:id === "you" ? "progress" : id});
   };
@@ -304,7 +305,8 @@ export async function mount(root, fw) {
     if (["plan","day","offer","settings"].includes(key)) return "today";
     if (isPage(key)) return key;
     if (route?.section === "you") return isPage(route.arg) ? route.arg : "progress";
-    return route?.section === "routes" ? "routes" : "feed";
+    if (route?.section === "routes") return "routes";
+    return route?.arg ? "feed" : "today";
   }
   let shown = null, zoomed = false, opening = 0;
   ctx.openFeed = request => {
@@ -364,7 +366,7 @@ export async function mount(root, fw) {
   };
   const header = ctx.header = () => {
     if (!onScreen) return;
-    const name = shown === "feed" ? (ctx.groups ? "Groups" : "Fitness +") : shown === "routes" ? "Maps" : inYou(shown) ? "You" : "Workout";
+    const name = shown === "feed" ? "Club" : shown === "routes" ? "Ride" : inYou(shown) ? "You" : shown === "training" ? "Train" : "Today";
     fw.header.set({
       sections:false, title:name, compactTitle:name, pick:null, line:lineOf(shown),
       acts: [{ icon: "upload", label: "Add Files", run: () => {

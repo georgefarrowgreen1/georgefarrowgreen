@@ -1765,7 +1765,7 @@ async function savedAstraMap(){
     await screenshot(map,"saved-route");
     await screenshot(map.locator(".."),"saved-ride");
     await p.keyboard.press("Escape");
-    await p.getByRole("button",{name:"Workout",exact:true}).click();
+    await p.getByRole("button",{name:"Today",exact:true}).click();
     const card=p.getByRole("region",{name:"Activity details"});
     const preview=card.getByRole("button",{name:"Open Astra ride"});
     const previewCanvas=preview.locator("canvas");

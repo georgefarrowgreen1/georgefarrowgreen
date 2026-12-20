@@ -89,7 +89,7 @@ async function open(t, { standalone = false, noWebGL = false } = {}) {
       contentType: 'text/html', body: readFileSync(resolve(ROOT, 'fitness/index.html')),
     }));
     await page.goto(KIT + '/fitness/');
-    await page.locator('button.tab').getByText('Maps', { exact: true }).click();
+    await page.locator('button.tab').getByText('Ride', { exact: true }).click();
   } else {
     await page.goto(KIT + '/?module=/fitness/roof/fitness.js&apps=weather,fitness');
     await page.waitForFunction(() => window.kit?.ready);
