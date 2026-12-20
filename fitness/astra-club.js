@@ -1,4 +1,5 @@
 import {h,svg,icon} from "./ui.js";
+import {hudBar,pulses} from "./ride-hud.js";
 import {continentRegions,continentRoutes} from "./astra-continent.js";
 import {alpineBackdrop,courseList,islandFeature,distanceOf,duration,titleOf} from "./astra-deck.js";
 import {drawMap,cafes} from "./alpine-land.js";
@@ -1137,13 +1138,16 @@ export function wheelAlerts(){
 // Data choices are the only state saved on the phone. Keep owner, routes,
 // messages, readings and the live session out of the preference.
 const defaultTiles=["Power","Speed","Grade","Cadence / distance","Heart / ascent","Time"];
+// The ride bar keeps power in the middle; these four sit either side of it.
+const defaultBar=["Speed","Cadence / distance","Heart / ascent","Time"];
 const tileTypes=[...defaultTiles,"Power 3s","Distance","Ascent","Cadence","Heart rate","Draft saving","Next turn","Gear","Wind","Surface","Temperature"];
 function phonePreferences(){
   const key="astra:companion-display";
   let prefs;
   try{prefs=JSON.parse(localStorage.getItem(key));}catch{}
   const settings={buzz:prefs?.buzz===true,wheelBuzz:prefs?.wheelBuzz===true,large:prefs?.large===true,smart:prefs?.smart!==false,
-    slots:defaultTiles.map((v,i)=>tileTypes.includes(prefs?.slots?.[i])?prefs.slots[i]:v)};
+    slots:defaultTiles.map((v,i)=>tileTypes.includes(prefs?.slots?.[i])?prefs.slots[i]:v),
+    bar:defaultBar.map((v,i)=>tileTypes.includes(prefs?.bar?.[i])&&!/^Power/.test(prefs.bar[i])?prefs.bar[i]:v)};
   return {settings,save(){try{localStorage.setItem(key,JSON.stringify(settings));}catch{}}};
 }
 const asGrade=n=>(n>0?"+":"")+n.toFixed(1)+"%";
@@ -1316,74 +1320,78 @@ export function smartSuggestions(st,{choices=[],distance=m=>Math.round(m)+" m",w
   }
   const ramp=st.pacing?.ramp;
   if(ramp&&ramp.distance<=400&&ramp.grade>=.06)out.push({id:"ramp:"+at+":"+Math.round(ramp.grade*1000),tone:"warn",icon:"trend",
-    title:"Steep ramp in "+distance(ramp.distance),body:(ramp.grade*100).toFixed(1)+"% · "+(st.shifting?"shift down early":"ease into it"),
+    title:"Steep ramp in "+distance(ramp.distance),cell:"Cadence",body:(ramp.grade*100).toFixed(1)+"% · "+(st.shifting?"shift down early":"ease into it"),
     action:st.shifting&&st.gear>1?{label:"Shift easier",kind:"shift",pick:-1}:null});
   const pace=st.pacing;
   if(Number.isFinite(pace?.gap)&&pace.gap<0&&pace.remaining<=1500)out.push({id:"pb:"+at,tone:"good",icon:"sparkle",
-    title:"On for a personal best",body:-pace.gap+" s up, "+distance(pace.remaining)+" to the top",action:null});
-  if(st.social&&st.wheelGap)out.push({id:"gap",tone:"warn",icon:"team",title:"Losing the wheel",body:"The group is pulling away.",
+    title:"On for a personal best",cell:"Power",body:-pace.gap+" s up, "+distance(pace.remaining)+" to the top",action:null});
+  if(st.social&&st.wheelGap)out.push({id:"gap",tone:"alert",icon:"team",title:"Losing the wheel",body:"The group is pulling away.",
     action:{label:"Ask to wait",kind:"wait"},again:120});
-  if(st.draftWatts>=40)out.push({id:"draft",tone:"good",icon:"wave",title:"Saving "+st.draftWatts+" W on the wheel",
+  if(st.draftWatts>=40)out.push({id:"draft",tone:"good",icon:"wave",title:"Saving "+st.draftWatts+" W on the wheel",cell:"Power",
     body:"Stay tucked in behind them.",action:null,again:600});
   if(st.grip&&st.grip!=="Dry")out.push({id:"grip:"+st.grip,tone:"warn",icon:"info",title:st.grip+" roads",
     body:"Brake earlier and take the corners wide.",action:null,again:900});
-  if(Number.isFinite(st.headwind)&&st.headwind>=5)out.push({id:"wind",tone:"info",icon:"wave",title:"Headwind "+windSpeed(st.headwind),
+  if(Number.isFinite(st.headwind)&&st.headwind>=5)out.push({id:"wind",tone:"info",icon:"wave",title:"Headwind "+windSpeed(st.headwind),cell:"Speed",
     body:st.social?"Tuck in behind a rider.":"Stay low on the drops.",action:null,again:900});
   return out;
 }
 
-// The lane of notifications: one at a time over the headline, the rest queued, each shown once
-// (or again after its own pause), gone on a tap, a swipe or after 14 s.
-// A route suggestion also leaves once its junction is behind.
-export function suggestionLane({act,buzz}={}){
-  const el=h("div.ac-notes",{role:"region","aria-label":"Suggestions","aria-live":"polite"});
+// The lane of notifications, shown as the ride screens' Pulses (ride-hud.js): they
+// arrive over the headline, count down and leave by themselves, two at most. Each is
+// shown once (or again after its own pause); one with an action keeps it as its button.
+// A route suggestion also leaves once its junction is behind: it waits here, not in
+// the Pulses' own queue, so a passed junction's offer is never shown late.
+const pulseTones={warn:"amber",good:"mint",info:"sky",route:"mint",alert:"rose"};
+const pulseIcons={mountain:"climb",trend:"climb",today:"clock",level:"descend",sparkle:"clock",team:"draft",wave:"draft",
+  info:"info",explore:"fork",ride:"gear"};
+export function suggestionLane({act,buzz,glow}={}){
+  const el=h("div.ac-pulse-host");
+  const lane=pulses(el,{glow:(k,ink)=>glow?.(k,ink)});
   const shown=new Map(),live=new Map();let queue=[];
-  function remove(id,how="out"){
+  function remove(id){
     queue=queue.filter(n=>n.id!==id);
-    const note=live.get(id);if(!note)return;
-    live.delete(id);clearTimeout(note.timer);
-    setTimeout(next,320);
-    note.el.classList.add("ac-note-"+how);
-    setTimeout(()=>note.el.remove(),matchMedia("(prefers-reduced-motion: reduce)").matches?0:260);
-  }
-  function card(n){
-    const go=n.action&&key(n.action.label,()=>{act?.(n.action);remove(n.id,"done");});
-    const close=key(icon("x",16),()=>remove(n.id));
-    close.className="ac-note-x";close.setAttribute("aria-label","Dismiss "+n.title);
-    if(go)go.className="ac-note-go";
-    const el=h("article.ac-note",{"data-tone":n.tone||"info"},h("span.ac-note-icon",{},icon(n.icon||"info",19)),
-      h("div.ac-note-text",{},h("b",{},n.title),h("p",{},n.body)),go||null,close);
-    let x0=null;
-    el.addEventListener("pointerdown",e=>{if(e.target.closest("button"))return;x0=e.clientX;el.setPointerCapture(e.pointerId);});
-    el.addEventListener("pointermove",e=>{if(x0!=null)el.style.translate=Math.max(0,e.clientX-x0)+"px 0";});
-    const up=e=>{if(x0==null)return;const dx=e.clientX-x0;x0=null;el.style.translate="";if(dx>70)remove(n.id,"swipe");};
-    el.addEventListener("pointerup",up);el.addEventListener("pointercancel",up);
-    return el;
+    if(live.delete(id))lane.dismiss(id);
   }
   function next(){
-    if(live.size||!queue.length)return;
-    const n=queue.shift(),node=card(n);
-    shown.set(n.id,Date.now());
-    live.set(n.id,{el:node,junction:n.junction,timer:setTimeout(()=>remove(n.id),14000)});
-    el.prepend(node);buzz?.();
+    while(queue.length&&lane.count<2){
+      const n=queue.shift();
+      shown.set(n.id,Date.now());
+      live.set(n.id,{junction:n.junction});
+      lane.show({key:n.id,tone:pulseTones[n.tone]||n.tone||"sky",icon:n.pulse||pulseIcons[n.icon]||"info",title:n.title,text:n.body,
+        cell:n.cell,ttl:n.ttl||(n.action?14000:8000),
+        ...(n.action?{action:n.action.label,onAction:()=>{live.delete(n.id);act?.(n.action);}}:{})});
+      buzz?.();
+    }
   }
+  // (a pulse that has left by itself no longer counts as live)
+  const settle=()=>{if(!lane.count)live.clear();};
   function update(list,now=Date.now()){
+    settle();
     const ids=new Set(list.map(n=>n.id));
     // A route offer is only good until its junction: drop it, shown or queued, once passed.
     queue=queue.filter(n=>!n.junction||ids.has(n.id));
     for(const [id,note] of live)if(note.junction&&!ids.has(id))remove(id);
     for(const n of list){
-      if(live.has(n.id)||queue.some(q=>q.id===n.id))continue;
+      if(queue.some(q=>q.id===n.id))continue;
       const last=shown.get(n.id);
       if(last!=null&&(n.again==null||now-last<n.again*1000))continue;
-      // Routes jump the queue: their junction won't wait.
-      if(n.junction)queue.unshift(n);else queue.push(n);
+      // Routes jump the queue (their junction won't wait), then anything asking for a decision.
+      if(n.junction)queue.unshift(n);
+      else if(n.action){const at=queue.findIndex(q=>!q.junction&&!q.action);at<0?queue.push(n):queue.splice(at,0,n);}
+      else queue.push(n);
     }
     queue=queue.slice(0,4);
     next();
   }
-  function clear(){queue=[];for(const id of [...live.keys()])remove(id);shown.clear();}
-  return {el,update,clear,get count(){return live.size;}};
+  // An alert of the ride's own (a turn coming up): shown now, replacing its last.
+  function alert(n){
+    settle();
+    if(live.has(n.id)||lane.count<2){live.set(n.id,{});shown.set(n.id,Date.now());
+      lane.show({key:n.id,tone:pulseTones[n.tone]||n.tone||"sky",icon:n.pulse||"info",title:n.title,text:n.body,ttl:n.ttl||6000,cell:n.cell});}
+    else queue.unshift(n);
+  }
+  function clear(){queue=[];live.clear();lane.clear();shown.clear();}
+  return {el,update,alert,clear,get count(){return lane.count;}};
 }
 // Power over the frames that reached the phone: a 3 s mean for the field, and
 // the time, distance and mean power since the last lap press for its summary.
@@ -1407,6 +1415,41 @@ export function lapTally(){
       return "Lap "+laps+" · "+elapsed(Math.round(secs))+" · "+distance(metres)+(watts!=null?" · "+watts+" W avg":"");
     },
   };
+}
+// The ride bar's profile: the last kilometre the phone has seen, then the one ahead.
+// Frames carry heights relative to the rider, 25 m apart; each frame's height is
+// read off the previous frame's road ahead, so the climb behind needs no extra data.
+export function rideProfile(span=1000){
+  let past=[],prev=null;
+  const height=(ahead,d)=>{
+    const i=d/25,a=Math.floor(i);
+    if(!ahead||a+1>=ahead.length)return null;
+    return ahead[a][2]+(ahead[a+1][2]-ahead[a][2])*(i-a);
+  };
+  return st=>{
+    const ahead=st?.ahead||[],m=st?.metres;
+    if(!Number.isFinite(m)||!ahead.length){past=[];prev=null;return {heights:[],done:0};}
+    let y=0;
+    const step=prev?m-prev.m:NaN,rel=prev&&step>=0?height(prev.ahead,step):null;
+    if(rel==null){if(!prev||step!==0)past=[];}else y=prev.y+rel;
+    if(!past.length||m>past[past.length-1][0])past.push([m,y]);
+    past=past.filter(([x])=>x>=m-span);
+    prev={m,y,ahead};
+    const heights=[];
+    const start=past[0][0];
+    for(let x=start;x<m;x+=25){
+      const k=past.findIndex(([q])=>q>=x),[x1,y1]=past[k],[x0,y0]=past[Math.max(0,k-1)];
+      heights.push(x1===x0?y1:y0+(y1-y0)*(x-x0)/(x1-x0));
+    }
+    const behind=heights.length;
+    for(const p of ahead)heights.push(y+p[2]);
+    return {heights,done:heights.length>1?behind/(heights.length-1):0};
+  };
+}
+// Mean gradient (%) over the next 200 m of road ahead.
+export function gradeAhead(ahead){
+  if(!ahead||ahead.length<9)return null;
+  return (ahead[8][2]-ahead[0][2])/2;
 }
 function companionStandby(status,standalone){
   const signal=svg(`<svg width="74" height="68" viewBox="0 0 74 68" stroke="currentColor" fill="none"
@@ -1445,7 +1488,8 @@ export function openCompanion(owner,current,metric=true,accountLink){
     if(page==="Clubs"&&name!==page){zoom=0;view={level:0,metric};drag=null;}
     page=name;panel.dataset.page=page;
     for(const btn of tabs.children)btn.setAttribute("aria-pressed",String(btn.getAttribute("aria-label")===page));
-    tiles.hidden=preview.hidden=page!=="Ride";
+    tiles.hidden=page!=="Ride"||!settings.large;
+    bar.el.hidden=page!=="Ride"||settings.large;
     slopes.el.hidden=page!=="Climb";
     group.el.hidden=page!=="Group";
     peloton.el.hidden=page!=="Clubs";
@@ -1453,9 +1497,9 @@ export function openCompanion(owner,current,metric=true,accountLink){
     dialog.scrollTop=0;
     paint();
   }
-  const road=h("strong"),instruction=h("span.ac-instruction"),turns=h("div.ac-turns",{role:"group","aria-label":"Choose the next road"}),climb=h("span");
-  let choices;
-  const chart=h("canvas",{width:680,height:92,"aria-label":"Elevation ahead"});
+  const road=h("strong"),instruction=h("span.ac-instruction"),turns=h("div.ac-turns",{role:"group","aria-label":"Choose the next road"});
+  const slope=h("span.ac-slope-now",{hidden:true});
+  let choices,nextTurn;
   const map=h("canvas",{width:680,height:334,"aria-label":"Ride map"});
   const home=h("span.ac-return",{hidden:true});
   const mapToggle=key("Overview",()=>{zoom=(zoom+1)%3;view={level:zoom===2?4:0,metric};drag=null;paint();});
@@ -1463,13 +1507,39 @@ export function openCompanion(owner,current,metric=true,accountLink){
   const tiles=h("div.ac-metrics",{},metrics.map(value=>h("div",{},h("small"),value)));
   const shortNames={"Power 3s":"3s power","Cadence / distance":"RPM / "+unit,"Heart / ascent":"HR / "+(metric?"m":"ft"),
     "Draft saving":"Draft","Next turn":"Turn",Temperature:"Temp"};
-  const fields=settings.slots.map((name,i)=>{
-    const pick=options(tileTypes.map(k=>[k,shortNames[k]||k]));
-    for(const opt of pick.options)opt.setAttribute("aria-label",opt.value);
-    pick.value=name;
-    pick.onchange=()=>{settings.slots[i]=pick.value;save();};
-    return h("label",{},"Field "+(i+1),pick);
-  });
+  // Large numbers keep the grid of six; otherwise four fields either side of power, in the bar.
+  const fieldList=h("div.ac-fields");
+  const slotList=()=>settings.large?settings.slots:settings.bar;
+  function fields(){
+    const list=slotList(),types=settings.large?tileTypes:tileTypes.filter(k=>!/^Power/.test(k));
+    fieldList.replaceChildren(...list.map((name,i)=>{
+      const pick=options(types.map(k=>[k,shortNames[k]||k]));
+      for(const opt of pick.options)opt.setAttribute("aria-label",opt.value);
+      pick.value=name;
+      pick.onchange=()=>{list[i]=pick.value;save();};
+      return h("label",{},"Field "+(i+1),pick);
+    }));
+    fieldList.dataset.mode=settings.large?"grid":"bar";
+  }
+  fields();
+  // The ride bar: power in the middle, larger; the rider's four fields around it.
+  // (rebuilt only when the fields change: a cadence field carries its 80–95 band)
+  let bar=hudBar([]),barShape="";
+  const barHost=h("div.ac-bar",{},bar.el);
+  const barNames={"Heart rate":"Heart","Draft saving":"Draft",Temperature:"Temp"};
+  const barKey=name=>"f"+barShape.split("|").indexOf(name);
+  function barCells(labels){
+    const shape=labels.join("|");
+    if(shape===barShape)return;
+    barShape=shape;
+    const cell=(name,i)=>({k:"f"+i,label:barNames[name]||name,...(name==="Cadence"?{meter:"band",band:[30/70,45/70]}:{})});
+    const list=labels.map(cell);
+    const hidden=bar.el.hidden;
+    bar=hudBar([...list.slice(0,2),{k:"pwr",label:"Power",unit:" W",main:true},...list.slice(2)]);
+    bar.el.hidden=hidden;
+    barHost.replaceChildren(bar.el);
+  }
+  const ridden=rideProfile();
   const vibrate=pattern=>{try{navigator.vibrate?.(pattern);}catch{}};
   const buzz=h("input",{type:"checkbox",checked:settings.buzz,onchange:()=>{
     settings.buzz=buzz.checked;save();vibrate(settings.buzz?70:0);
@@ -1481,14 +1551,17 @@ export function openCompanion(owner,current,metric=true,accountLink){
     settings.smart=smart.checked;save();if(!settings.smart)lane.clear();
   }});
   // (seen, not felt: the turn and gap buzzes keep their own patterns)
-  const lane=suggestionLane({act:a=>command(a.kind,a.pick)});
+  const lane=suggestionLane({act:a=>command(a.kind,a.pick),glow:(name,ink)=>{
+    if(name==="Power")bar.glow("pwr",ink);else if(barShape.split("|").includes(name))bar.glow(barKey(name),ink);
+  }});
   const large=h("input",{type:"checkbox",checked:settings.large,onchange:()=>{
-    settings.large=large.checked;save();dialog.classList.toggle("ac-large",settings.large);paintMap();
+    settings.large=large.checked;save();dialog.classList.toggle("ac-large",settings.large);fields();select(page);
   }});
   const settingsPanel=h("div.ac-custom",{},h("div.ac-score",{},h("b",{},icon("gallery",18),"Ride display"),
     key([icon("loop",16),"Reset fields"],()=>{
-      settings.slots=defaultTiles.slice();fields.forEach((f,i)=>f.lastChild.value=settings.slots[i]);save();
-    })),h("div.ac-fields",{},fields),
+      if(settings.large)settings.slots=defaultTiles.slice();else settings.bar=defaultBar.slice();
+      fields();save();
+    })),fieldList,
     h("label.ac-haptic",{},smart,"Smart suggestions"),
     h("label.ac-haptic",{},large,"Large numbers"),
     typeof navigator.vibrate==="function"?[
@@ -1506,11 +1579,11 @@ export function openCompanion(owner,current,metric=true,accountLink){
     zoom=2;view={level:4,locate:true,metric};drag=null;paint();
   });
   peloton.menu.onchange=paint;
-  const preview=h("div.ac-profile",{},climb,chart),guidance=h("div.ac-guidance",{},road,instruction);
+  const guidance=h("div.ac-guidance",{},road,instruction,slope);
   const panel=h("section",{hidden:true},
     h("div.ac-directions",{},guidance,h("div.ac-map",{},map,home,draft.el,mapToggle),turns),
-    h("div.ac-data",{},workout.el,!accountLink&&gears,tiles,preview,slopes.el,group.el,peloton.el,settingsPanel,
-      !accountLink&&[wave,actions],feedback));
+    h("div.ac-data",{},workout.el,!accountLink&&gears,tiles,slopes.el,group.el,peloton.el,settingsPanel,
+      barHost,!accountLink&&[wave,actions],feedback));
   const waiting=companionStandby(status,!!accountLink);
   const day=getComputedStyle(document.documentElement).colorScheme==="light";
   const dialog=h("dialog.ac-screen"+(settings.large?".ac-large":""),{"aria-label":"Astra Companion"},h("div.ac-sky",{},alpineBackdrop(day)),
@@ -1569,6 +1642,7 @@ export function openCompanion(owner,current,metric=true,accountLink){
   resize.observe(map);
   function navigate(angle,remaining,name){
     const message=[h("b.ac-dist",{},distance(remaining)),h("span.ac-onto",{}," · "+name)];
+    nextTurn={hint:angle==null?null:turnHint(angle),name,remaining};
     if(angle==null){instruction.replaceChildren(...message);return;}
     const sign=arrow(angle);
     sign.removeAttribute("aria-hidden");sign.setAttribute("role","img");sign.setAttribute("aria-label",turnHint(angle));
@@ -1579,6 +1653,7 @@ export function openCompanion(owner,current,metric=true,accountLink){
     const st={...data,name:"free"},imported=st.edge===IMPORTED;
     const junction=imported?null:fork(st);
     const venue=venueOf(st.pack?.mode);
+    nextTurn=null;
     const remaining=st.earth?.distance??st.remaining;
     guidance.classList.toggle("ac-near",remaining<=150&&!venue);
     road.textContent=st.earth?st.earth.id>=20?"Astra":"Astra Earth":imported?(venue?.name||"Follow the route"):islandFeature(st)||roads[st.edge].name;
@@ -1632,22 +1707,50 @@ export function openCompanion(owner,current,metric=true,accountLink){
       "Next turn":distance(remaining),Gear:st.gear?String(st.gear):"—",Surface:st.grip||"—",
       Wind:Number.isFinite(st.headwind)?Math.round(Math.abs(st.headwind)*3600/metre)+" "+unit+"/h"+(st.headwind===0?"":st.headwind<0?" tail":" head"):"—",
       Temperature:Number.isFinite(st.temperature)?(metric?st.temperature+" °C":Math.round(st.temperature*1.8+32)+" °F"):"—"};
-    const labels=settings.slots.map(k=>k==="Cadence / distance"?(seen.has("Cadence")||settings.slots.includes("Distance")?"Cadence":"Distance"):
-      k==="Heart / ascent"?(seen.has("Heart rate")||settings.slots.includes("Ascent")?"Heart rate":"Ascent"):k);
-    labels.forEach((name,i)=>{
-      const field=metrics[i].previousElementSibling;
-      const label=name==="Next turn"&&st.circuit?"Next lap":name;
-      if(field.dataset.unit!==label){
-        field.dataset.unit=label;
-        field.replaceChildren(icon(metricIcons[name],16),label);
-      }
-      if(metrics[i].textContent!==readings[name]){
-        const [value,...parts]=readings[name].split(" ");
-        metrics[i].replaceChildren(value,...(parts.length?[h("span",{}," "+parts.join(" "))]:[]));
-      }
-    });
-    climb.textContent=[!labels.includes("Distance")&&travelled,!labels.includes("Ascent")&&ascent+" ↑","Next "+distance(1000)].filter(Boolean).join(" · ");
-    if(page==="Ride")profile(chart,data.ahead);
+    const resolve=list=>list.map(k=>k==="Cadence / distance"?(seen.has("Cadence")||list.includes("Distance")?"Cadence":"Distance"):
+      k==="Heart / ascent"?(seen.has("Heart rate")||list.includes("Ascent")?"Heart rate":"Ascent"):k);
+    const shown=name=>name==="Next turn"&&st.circuit?"Next lap":name;
+    if(settings.large){
+      resolve(settings.slots).forEach((name,i)=>{
+        const field=metrics[i].previousElementSibling;
+        const label=shown(name);
+        if(field.dataset.unit!==label){
+          field.dataset.unit=label;
+          field.replaceChildren(icon(metricIcons[name],16),label);
+        }
+        if(metrics[i].textContent!==readings[name]){
+          const [value,...parts]=readings[name].split(" ");
+          metrics[i].replaceChildren(value,...(parts.length?[h("span",{}," "+parts.join(" "))]:[]));
+        }
+      });
+    }else{
+      const names=resolve(settings.bar);
+      barCells(names.map(shown));
+      const has=name=>names.includes(name);
+      // (a unit keeps its space in the text, so it reads "29.9 km/h", not "29.9km/h")
+      const subs={Speed:st.seconds>0?"avg "+(st.metres/st.seconds*3600/metre).toFixed(1):"",
+        Time:has("Distance")?"":travelled,Distance:has("Ascent")?"":"↑ "+ascent,
+        Cadence:"",Grade:"","Next turn":nextTurn?.hint||""};
+      names.forEach((name,i)=>{
+        // (the clock without leading zeros, to fit beside the others)
+        const [value,...parts]=name==="Time"?[elapsed(st.seconds).replace(/^00:0?/,"")]:readings[name].split(" ");
+        bar.set("f"+i,value,{unit:parts.length?" "+parts.join(" "):"",sub:subs[name]??"",
+          at:name==="Cadence"&&Number.isFinite(st.cad)?(st.cad-50)/70:null});
+      });
+      const smooth=tally.smooth();
+      bar.set("pwr",num(st.pwr),{unit:st.sim?" W · sim":" W",sub:Number.isFinite(smooth)?"3 s avg · "+Math.round(smooth)+" W":""});
+      const {heights,done}=ridden(data);
+      bar.profile(heights,done);
+    }
+    // The gradient now, and how it changes over the next 200 m (not when it is one of the bar's fields).
+    const grade=Number(st.grade)||0,rise=gradeAhead(data.ahead);
+    slope.hidden=page!=="Ride"||settings.large||settings.bar.includes("Grade")||st.expedition!=null;
+    if(!slope.hidden){
+      const trend=rise==null||Math.abs(rise-grade)<1.5?"":rise>grade?" · rising":" · easing";
+      const text=(Math.abs(grade)<.5?"Flat":(grade>0?"▲ ":"▼ ")+Math.abs(grade).toFixed(1)+"%")+trend;
+      if(slope.textContent!==text)slope.textContent=text;
+      slope.dataset.slope=grade>=6?"steep":grade>=2?"rise":grade<=-2?"down":"flat";
+    }
     if(page==="Climb")slopes.update(data.ahead,data.pacing);
     if(page==="Group")group.update(st.pack);
     if(page==="Clubs")peloton.update(st,markers);
@@ -1723,6 +1826,14 @@ export function openCompanion(owner,current,metric=true,accountLink){
         const pattern=alertPattern(id,data,age),alert=gapPattern(id,data,age,performance.now());
         if(pattern&&settings.buzz)vibrate(pattern);
         else if(alert&&settings.wheelBuzz)vibrate(alert);
+        // The same moments, seen: a turn coming up (and again on it), or a gap
+        // opening when the smart suggestion that offers help with it is off.
+        if(pattern&&nextTurn){
+          const now=Array.isArray(pattern);
+          lane.alert({id:"turn:"+[data.edge,data.dir,data.earth?.id].join("/"),tone:now?"amber":"sky",pulse:"fork",
+            title:(nextTurn.hint==="Straight"?"Straight on":nextTurn.hint||"Next junction")+" in "+distance(nextTurn.remaining),body:"Onto "+nextTurn.name});
+        }
+        if(alert&&!settings.smart)lane.alert({id:"gap-alert",tone:"alert",pulse:"draft",title:"Gap opening",body:"The group is pulling away."});
       }
     }catch(error){
       if(!stopped&&reading===token){
