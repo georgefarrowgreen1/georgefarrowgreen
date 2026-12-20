@@ -2194,6 +2194,13 @@ html.ifl-colour-change::view-transition-new(inflite-dock) { animation: none; mix
   --ifl-pane-shadow: var(--ifl-glass-shadow, var(--ifl-shadow-card));
   --ifl-pane-control: var(--ifl-glass-control, var(--ifl-surface-2));
   --ifl-nav-tint: var(--ifl-accent-ink);
+  /* (a button is Liquid Glass too: filled with the glass control of what it's on (var(--ifl-glass-control), which a
+     sheet makes its own), lit along its top edge, with a hairline rim; the prominent one the accent gradient, lit the
+     same way. With the glass off, reduced or in more contrast the light goes and the rim strengthens, as the glass's) */
+  --ifl-button-edge: inset 0 1px 0 var(--ifl-glass-highlight, transparent), inset 0 0 0 .5px var(--ifl-glass-line, var(--ifl-line));
+  --ifl-button-shadow: var(--ifl-button-edge), var(--ifl-shadow-control);
+  --ifl-button-prominent: linear-gradient(175deg, color-mix(in srgb, var(--ifl-glass-highlight, transparent) 60%, transparent), transparent 72%), var(--ifl-accent-gradient, var(--ifl-accent-fill));
+  --ifl-button-prominent-shadow: inset 0 1px 0 var(--ifl-glass-highlight, transparent), inset 0 0 0 1px color-mix(in srgb, var(--ifl-accent-ink) 18%, transparent), var(--ifl-shadow-control);
 }
 :root, [data-ifl-pointer] { --ifl-glass-shine: radial-gradient(180px circle at var(--ifl-pointer-x, 50%) var(--ifl-pointer-y, 0%), color-mix(in srgb, white calc(3% * var(--ifl-glass-strength)), transparent), transparent 72%); }
 :root[data-glass="off"] { --ifl-glass: var(--ifl-surface); --ifl-glass-window: var(--ifl-surface); --ifl-glass-inset: var(--ifl-surface-2); --ifl-glass-strong: var(--ifl-surface); --ifl-glass-control: var(--ifl-surface-2); --ifl-glass-highlight: transparent; --ifl-glass-shadow: var(--ifl-shadow-control); --ifl-glass-blur: none; --ifl-glass-window-blur: none; --ifl-glass-shine: none; }
@@ -2493,10 +2500,7 @@ dialog.sheet { --text: var(--ifl-glass-text, var(--ifl-text)); --text-2: var(--i
 :is(.map-zoom, .radar-centre, .map-layers), .radar.light-map :is(.map-zoom, .radar-centre, .map-layers), .radar .layer-menu, .radar.light-map .layer-menu { --text: var(--ifl-glass-text, var(--ifl-text)); --text-2: var(--ifl-glass-muted, var(--ifl-muted)); --text-3: var(--text-2); --tint-blue: var(--ifl-glass-accent, var(--ifl-accent-ink)); color: var(--text); background: var(--ifl-glass-window, var(--ifl-glass-strong)); -webkit-backdrop-filter: var(--ifl-glass-window-blur, var(--ifl-glass-blur)); backdrop-filter: var(--ifl-glass-window-blur, var(--ifl-glass-blur)); }
 .radar :is(.map-zoom button, .radar-centre, .map-layers, .layer-menu button), .radar.light-map :is(.map-zoom button, .radar-centre, .map-layers, .layer-menu button) { color: var(--ifl-glass-text, var(--ifl-text)); }
 dialog.sheet .link { background: color-mix(in srgb, var(--tint-blue) 7%, var(--ifl-surface)); }
-@media (forced-colors: none) {
-  dialog#credits { background: var(--ifl-surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  #credits .sheet-head, #credits .credits { background: var(--ifl-surface); }
-}
+/* (Credits too: on the glass window, as every sheet) */
 }
 }
 
@@ -2610,3 +2614,8 @@ dialog.sheet .link { background: color-mix(in srgb, var(--tint-blue) 7%, var(--i
 @media (max-width: 560px) { .outlook-nav button { padding: 6px 2px; font-size: clamp(11px, 3vw, 14px); } }
 @media (prefers-contrast: more) { .outlook-nav { background-image: none; box-shadow: inset 0 0 0 1px var(--line); } .outlook-nav button[aria-current] { outline: 2px solid currentColor; outline-offset: -3px; } }
 @media (forced-colors: active) { .outlook-nav { border: 1px solid CanvasText; } .outlook-nav button[aria-current] { color: Highlight; } }
+/* (every button Liquid Glass (Weather 3.2): the radar's buttons and its credit lit along the top with a hairline rim, as
+   the rest of Weather's controls are, the shared --ifl-button tokens) */
+@media (forced-colors: none) {
+  .radar.radar :is(.radar-centre, .map-layers, .map-zoom, .radar-play, .radar-full, .radar-credit) { box-shadow: var(--ifl-button-edge, none), var(--ifl-shadow-control); }
+}

@@ -286,3 +286,10 @@
 @media (prefers-contrast: more) {
   .m-chats :is(.ch-list, .ch-req, .ch-news, .ch-airp, .ch-b.sealed) { background-image: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 55%, var(--ifl-surface)); }
 }
+/* (its buttons Liquid Glass, as every InFlite button is, with the shared --ifl-button tokens: Send the accent gradient
+   lit along its top edge; the chosen filter a lens on its wash; reactions lit as the rest) */
+@media (forced-colors: none) {
+  .m-chats .ch-send { background: var(--ifl-button-prominent, var(--ifl-accent-gradient, var(--acc-fill))); box-shadow: var(--ifl-button-prominent-shadow, var(--ch-rim)); }
+  .m-chats .ch-filters button[aria-pressed=true], .m-chats .ch-r { box-shadow: var(--ifl-button-edge, var(--ch-rim)); }
+  .m-chats .ch-r.mine { box-shadow: var(--ifl-button-edge, none), inset 0 0 0 1px var(--acc-ink); }
+}
