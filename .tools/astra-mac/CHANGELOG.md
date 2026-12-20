@@ -4,6 +4,12 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.5.1
+
+- Gears are automatic: Astra shifts for you to keep your cadence between 80 and 95 rpm, on climbs and descents.
+- Astra follows the terrain as soon as a supporting trainer is connected.
+- The ride is Astra 11.22.1.
+
 ## 12.4.2
 
 - The painted edge line sweeps smoothly round each curved junction corner.
