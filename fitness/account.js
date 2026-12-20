@@ -148,6 +148,9 @@ export const garminDone = (id) => call(`garmin/new/${encodeURIComponent(id)}`, {
 export const stravaConnect = () => call("strava/connect", { method: "POST", body: {} });
 export const stravaDisconnect = (acts = false) => call(`strava${acts ? "?acts=1" : ""}`, { method: "DELETE" });
 export const stravaFetch = (force = false) => call("strava/fetch", { method: "POST", body: { force }, wait: 120000 });
+// one of yours sent to Strava, and how it's going (functions/_strava.js stravaUpload)
+export const stravaSend = (id) => call(`strava/up/${encodeURIComponent(id)}`, { method: "POST", body: {}, wait: 60000 });
+export const stravaSent = (id) => call(`strava/up/${encodeURIComponent(id)}`);
 export const stravaAll = () => call("strava/all", { method: "POST", body: {}, wait: 120000 });
 export const stravaFile = (id) => call(`strava/new/${encodeURIComponent(id)}`, { raw: true, wait: 60000 });
 export const stravaDone = (id) => call(`strava/new/${encodeURIComponent(id)}`, { method: "DELETE" });

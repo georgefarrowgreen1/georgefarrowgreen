@@ -320,7 +320,7 @@ body:has(.ax-licence[open]) .aw-dashboard{display:none}
 .aw-home .aw-next>svg{color:#a9b8cb}
 .aw-home .aw-next:hover strong{color:white}
 .aw-home .aw-launch:has(.aw-next)>.aw-action{grid-column:1/-1}
-/* Liquid Glass (Astra 11.25): Astra's own glass, as in the ride studio. A pane is translucent and blurs the photo
+/* Liquid Glass (Astra 11.26): Astra's own glass, as in the ride studio. A pane is translucent and blurs the photo
    behind it, lit along its top with a hairline rim; a button is a glass capsule lit the same way, dark enough to read
    over the brightest sky; the one mint action is mint glass. Reduced transparency, more contrast and InFlite's Glass
    off go back to the solid surfaces. */

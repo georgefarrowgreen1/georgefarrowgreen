@@ -82,7 +82,7 @@ import { rideDepartures } from "../../_ride-departures.js";
 import { hasHivePasskey } from "../../_hive-service.js";
 import { adminOf } from "../pigeon/[[path]].js";
 import { setSnapshot } from "../../_fittoday.js";
-import { connectUrl, connectBack, fetchStrava, stravaAll, stravaOf, sWaitingFile, sDone, disconnectStrava, hookCheck, hookEvent, stravaTick, stravaShare } from "../../_strava.js";
+import { connectUrl, connectBack, fetchStrava, stravaAll, stravaOf, sWaitingFile, sDone, disconnectStrava, hookCheck, hookEvent, stravaTick, stravaShare, stravaUpload, stravaUpState } from "../../_strava.js";
 import { offersFor, answerOffer } from "../../_fitshare.js";
 import { timesOf, setTime, dropTime } from "../../_fittimes.js";
 import { zoneOk } from "../../../pigeon/cards.js";
@@ -579,6 +579,12 @@ const ROUTES = {
     await sDone(env, (await signedIn(request, env)).id, id);
     return json({ ok: true });
   },
+  // (one of yours sent to Strava, as you ask on the ride, and how it's going: functions/_strava.js stravaUpload)
+  "POST strava/up/:id": async ({ request, env, id }) => {
+    sameOrigin(request);
+    return json(await stravaUpload(env, (await signedIn(request, env)).id, id));
+  },
+  "GET strava/up/:id": async ({ request, env, id }) => json(await stravaUpState(env, (await signedIn(request, env)).id, id)),
   // (Strava's word, from Strava: its check as the subscription's made, and each event after; answered at once)
   "GET strava/hook": async ({ request, env }) => json(await hookCheck(env, new URL(request.url).searchParams)),
   "POST strava/hook": async ({ request, env }) => {
@@ -719,6 +725,7 @@ export async function onRequest(context) {
   const review = parts[0] === "acts" && parts.length === 3 && parts[2] === "review" && ID.test(parts[1]);
   const id = review || (parts[0] === "acts" && parts.length === 2 && ID.test(parts[1])) ? parts[1]
     : (parts[0] === "garmin" || parts[0] === "strava") && parts[1] === "new" && parts.length === 3 && /^\d{1,20}$/.test(parts[2]) ? parts[2]
+    : parts[0] === "strava" && parts[1] === "up" && parts.length === 3 && ID.test(parts[2]) ? parts[2]
     : parts[0] === "health" && parts.length === 2 && /^fxh_[A-Za-z0-9_-]{20,80}$/.test(parts[1]) ? parts[1]
     : parts[0] === "offers" && parts.length === 2 && UUID_RE.test(parts[1]) ? parts[1] : null;
   const path = review ? "acts/:id/review" : id ? parts.slice(0, -1).join("/") + "/:id" : parts.join("/");

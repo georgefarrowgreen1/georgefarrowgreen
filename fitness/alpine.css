@@ -3122,7 +3122,7 @@ dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .
 .rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-gear-dock {right:auto;left:var(--left);top:calc(var(--top) + 64px);}
 .rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-actions {right:auto;left:var(--left);top:calc(var(--top) + 118px);transform-origin:0 0;}
 
-/* Liquid Glass (Astra 11.25, web and Mac). The studio's panels are glass over the still landscape again: a translucent
+/* Liquid Glass (Astra 11.26, web and Mac). The studio's panels are glass over the still landscape again: a translucent
    pane that blurs the scene behind it, lit along its top edge with a hairline rim, rather than 11.7's opaque navy; one
    pane samples the scene and what sits on it stays clear. Buttons are glass capsules lit the same way; the one mint
    action is mint glass, its top edge catching the light; a chosen tab is a lens. The ride screen has its own glass (the

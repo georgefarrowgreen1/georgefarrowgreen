@@ -27,7 +27,7 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.25.1";
+export const BUILD = "11.26.1";
 export const NEWS = "Astra is Liquid Glass throughout: ride setup, the Garage, the route chooser and the finish screen are glass panes over the landscape, every button is a glass capsule lit along its top, and Astra’s website, sign-in and phone handoff match.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 

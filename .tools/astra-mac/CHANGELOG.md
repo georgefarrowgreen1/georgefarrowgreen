@@ -4,6 +4,13 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.7.1
+
+- A new ride screen: a Liquid Glass instrument bar with power at its centre, cadence and heart-rate bands, and the time to go.
+- Insights float in above the ride and fade away on their own.
+- The bar's elevation strip shows the last kilometre and the next three, with the climb to come.
+- The ride is Astra 11.24.1.
+
 ## 12.6.2
 
 - Automatic gears are steadier: a climb is never easier than the flat, they no longer hunt on rolling roads or shift when you sprint, and resistance never fades away.

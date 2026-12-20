@@ -1981,6 +1981,9 @@ dialog.sheet.full .sheet-body:has(> .onb-hero) { align-content: safe center; }
 .welcome.dawn > .w-back { position: absolute; top: calc(var(--top) + 6px); left: 16px; z-index: 3; }
 @media (min-width: 760px) { .ifh .hub-more { display: none; } }
 .hub-strava { margin: 10px 4px 0; text-align: center; }
+/* Send to Strava, on a ride (send.js stravaPill): the pill alone in the row, its own box none */
+.strava-send { display: contents; }
+.strava-send > .pill:disabled { opacity: 0.6; cursor: progress; }
 /* ==== InFlite's menu, shared: from .tools/inflite/menu.css by node .tools/iflmenu.mjs (change it there) ==== */
 /* Allow browser pinch zoom while keeping single taps responsive. */
 html { touch-action: manipulation; }

@@ -1899,7 +1899,7 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.25.1";
+const BUILD = "11.26.1";
 const NEWS = "Astra is Liquid Glass throughout: ride setup, the Garage, the route chooser and the finish screen are glass panes over the landscape, every button is a glass capsule lit along its top, and Astra’s website, sign-in and phone handoff match.";
 function youMenu(at) {
   IFL.menu(at, {
@@ -2615,12 +2615,12 @@ function stravaView() {
   if (!g?.on) return { title: "Strava", body: [
     h("div.sheet-top", {}, h("h1", { text: "Strava" }), h("div.sub", { text: "Your rides, runs and swims from Strava, in Fitness by themselves." })),
     section("How", h("div.group", {},
-      h("div.row.plain", {}, h("span.ic.strava", {}, h("b", { text: "1" })), h("span.tx", {}, h("b", { text: "Say yes on Strava’s page" }), h("small", { text: "Fitness asks to read your activities, the private ones too" }))),
+      h("div.row.plain", {}, h("span.ic.strava", {}, h("b", { text: "1" })), h("span.tx", {}, h("b", { text: "Say yes on Strava’s page" }), h("small", { text: "Fitness asks to read your activities, the private ones too, and to send Strava the ones you choose" }))),
       h("div.row.plain", {}, h("span.ic.strava", {}, h("b", { text: "2" })), h("span.tx", {}, h("b", { text: "Back here, they come in" }), h("small", { text: "The last six months, then each new one" }))))),
     connectBtn,
     // (at InFlite's hub, Strava's page is a window of its own, which ends on Fitness's own address: spec §3.2)
     HUB.on && h("p.foot.hub-strava", { text: "Strava opens on its own; come back here when it says you’re connected." }),
-    section(null, h("p.foot", { text: "Fitness only reads: it never posts to Strava or changes anything there. Strava has no files to hand over, so each activity’s written for Fitness from its figures, second by second. Disconnect here or on Strava at any time; what’s already in Fitness stays." })),
+    section(null, h("p.foot", { text: "Fitness only sends Strava the rides you choose, with Send to Strava on each one, and never changes anything else there. Strava has no files to hand over, so each activity’s written for Fitness from its figures, second by second. Disconnect here or on Strava at any time; what’s already in Fitness stays." })),
     leaving("strava", false),
   ] };
 
@@ -2647,6 +2647,8 @@ function stravaView() {
     g.ok ? checkBtn : connectBtn,
     !g.ok && HUB.on && h("p.foot.hub-strava", { text: "Strava opens on its own; come back here when it says you’re connected." }),
     section(null, h("p.foot", { text: "Strava tells Fitness as each new activity’s saved, so it shows up a minute or two after it’s on Strava." })),
+    // (connected before Fitness asked to send, or with Upload your activities unticked: once more, to send rides too)
+    g.ok && !g.up && section("Sending rides to Strava", h("p.foot", { text: "To send your rides to Strava, connect again and leave Upload your activities ticked. What’s in Fitness stays as it is." }), connectBtn),
     g.ok && section("All your rides", bringIn.busy ? h("p.foot", { text: "Coming in now: Activities shows how far back it’s got." }) : allBtn,
       h("p.foot", { text: g.back ? `Part way${backTo ? `: back to ${backTo}` : ""}. It carries on by itself; this brings the rest in now.` : "Everything on Strava, not just the last six months, skipping what’s here already (from Garmin, or uploaded). Carries on by itself if you close Fitness." })),
     leaving("strava", true),

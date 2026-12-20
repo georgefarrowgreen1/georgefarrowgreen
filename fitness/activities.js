@@ -9,6 +9,7 @@ import { openWorkoutReviewMove, paceOfSpeed } from "./plan.js";
 import { stayingOf } from "./load.js";
 import { shareView, mapsAlways, wide, mainW, stravaView, stopped } from "./app.js";
 import * as SH from "./share.js";
+import { stravaPill } from "./send.js";
 
 export function openRecordedReview(activity, trigger, workoutId) {
   return openReview(activity, null, trigger, openSheet, workoutId);
@@ -296,7 +297,8 @@ function actView(a) {
     h("div.sub.act-links", {}, h("button.pill.small", { type: "button", "data-k": "workout-review", onclick: (e) => openReview(a, x, e.currentTarget, sub) }, "Workout review"),
       !a.sample && h("button.pill.small", { type: "button", onclick: () => sub(() => renameView(a)) }, "Rename"),
       h("button.pill.small", { type: "button", onclick: () => sub(shareView(() => SH.rideImage(rideCard(a, x, s)), { name: `${new Date(a.start).toISOString().slice(0, 10)} ${a.name}.png`.replace(/[\\/:*?"<>|]/g, ""), title: a.name, activity: a })) }, icon("upload", 14, 2.4), "Share"),
-      /^s\d{1,20}$/.test(a.id) && h("a.pill.small.strava", { href: `https://www.strava.com/activities/${a.id.slice(1)}`, target: "_blank", rel: "noopener noreferrer" }, "View on Strava")),
+      /^s\d{1,20}$/.test(a.id) && h("a.pill.small.strava", { href: `https://www.strava.com/activities/${a.id.slice(1)}`, target: "_blank", rel: "noopener noreferrer" }, "View on Strava"),
+      stravaPill(a, { A, S, h, toast, lost: signedOutHere, connect: () => sub(stravaView) })),
     planned && planned.sport === a.sport && h("div.sub", {}, h("span.tick-badge", {}, icon("check", 14, 3)), `From your plan: ${planned.name}`)));
   // the route, coloured by the power there (30 seconds' average) or plain
   const replay=analysisToggle(a,x,S.own,load,P().ftp,U.metric!==false);
