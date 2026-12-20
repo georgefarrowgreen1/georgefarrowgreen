@@ -1,9 +1,20 @@
 // Fitness's service worker: its morning notification (functions/_fitpush.js), and the app's own files, kept so it opens
 // at once and offline (below).
+// Astra's ride alerts (a climb, a junction: tag astra-ride) are for a phone whose screen is off: one that's open and
+// on screen is told in the page instead, and one past its use (expires) isn't shown at all.
 self.addEventListener("push", (e) => {
   let n;
   try { n = e.data ? e.data.json() : {}; } catch (_) { n = { body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(n.title || "Fitness", { body: n.body || "", tag: n.tag || undefined, icon: "./icon-192.png", badge: "./icon-192.png", data: { url: n.url || "./" } }));
+  e.waitUntil((async () => {
+    if (n.tag === "astra-ride") {
+      const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const seen = open.filter((c) => c.visibilityState === "visible");
+      if (seen.length) { for (const c of seen) c.postMessage({ type: "astra:ride-alert", title: n.title, body: n.body }); return; }
+      if (Number.isFinite(n.expires) && Date.now() > n.expires) return;
+    }
+    await self.registration.showNotification(n.title || "Fitness", { body: n.body || "", tag: n.tag || undefined, renotify: n.tag === "astra-ride" || undefined,
+      icon: "./icon-192.png", badge: "./icon-192.png", data: { url: n.url || "./" } });
+  })());
 });
 // the browser renewed this phone's subscription by itself: the morning notification moves to the new one, so it carries
 // on without Fitness being opened first (signed in: the page's cookie goes with it)
@@ -20,7 +31,7 @@ self.addEventListener("pushsubscriptionchange", (e) => {
     await fetch("/api/fitness/push-move", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ was, sub: sub.toJSON() }) });
   })().catch(() => {}));
 });
-// a tap opens the app on Today (or brings an open copy forward)
+// a tap opens the app on Today (or brings an open copy forward); a ride alert's, on the Companion (#companion)
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   let url = new URL(e.notification.data?.url || "./", self.registration.scope).href;
@@ -37,7 +48,7 @@ self.addEventListener("notificationclick", (e) => {
 // changed, the whole set's fetched again together (never a mix of two versions), and the app's told: it opens afresh
 // (app.js). Only the app's files: never the API, nothing of yours (your record and files are the app's own copies,
 // gone as you sign out).
-const SHELL = "fitness-app-12.1.3";
+const SHELL = "fitness-app-12.2.2";
 const FILES = ["astra-home.js", "astra-portrait.js", "astra-access.js", "astra-qr.css", "astra-qr.js", "astra-passkeys.js", "astra-handoff.css", "astra-licence.js", "astra-licence.css", "astra-web.js", "astra-web.css", "astra-identity.js", "astra-contract.js", "astra-ride-core.js", "astra-review.js", "astra-garage.js", "astra-earth.js", "astra-earth-data.js", "astra-twin.js", "astra-race-rules.js", "astra-racing.js", "ride-recorder.js", "ride-hud.js", "alpine.js", "astra-club.js", "astra-tv.js", "astra-expeditions.js", "astra-regulars.js", "astra-planner.js", "astra-return.js", "astra-timing.js", "astra-continent.js", "astra-journeys.js", "astra-peloton.js", "astra-deck.js", "alpine-desktop.js", "alpine-scene.js", "alpine-mesh.js", "alpine-rider.js", "alpine-light.js", "alpine-post.js", "alpine-wgsl.js", "alpine-scenery.js", "alpine-land.js", "alpine-course.js", "alpine.css", "social.js", "social.css", "rhythm2-client.js", "rhythm2-view.js", "rhythm2-standalone.js", "rhythm2.js", "routes-live.js", "routes-pins.js", "routes-pin-map.js", "routes-training.js", "routes-standalone.js", "routes-account.js", "routes-geometry.js", "route-plan.js", "routes-data.js", "routes-catalog.js", "routes-store.js", "routes-model.js", "routes-demo.js", "routes-plan.js", "routes-preview.js", "routes.css", "routes-preview.css", "routes-demo", "./", "theme.js", "styles.css", "max.css", "app.js", "max-shell.js", "max-host.js", "max-model.js", "max-charts.js", "max-today.js", "max-train.js", "max-lab.js", "max-you.js", "max-ride.js", "max-club.js", "ui.js", "charts.js", "workouts.js", "load.js", "sample.js", "formats.js", "fit.js", "account.js", "rhythm.js",
   "progress.js", "map.js", "mapstyle.js", "besttime.js", "efforts.js", "today.js", "today-layout.js", "plan.js", "progressview.js", "activities.js", "todaycalc.js", "reader.js", "share.js", "send.js", "invites.js",
   "interface.css", "activity-overview.js", "roof/route-files.js", "performance-model.js", "performance-view.js", "race-centre.js", "tt-pacing-view.js", "tt-race-view.js", "route-sampling.js", "tt-pacing.css",

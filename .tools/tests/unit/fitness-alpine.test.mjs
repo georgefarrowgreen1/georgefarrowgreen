@@ -40,8 +40,9 @@ test("All tours join continuously in both directions, with flat roads, long clim
   assert(plan("traverse").gain>2200 && plan("lake").length>21000);
   assert(plan("bianca").climb>7000 && plan("lungo").climb>6500);
   const pass=roads[12].points;
-  assert(pass.some(p=>p.forward<7 && p.bend<-.05));
-  assert(pass.some(p=>p.forward<7 && p.bend>.05));
+  // Switchbacks are spiral-arc-spiral bends of about 25 m radius.
+  assert(pass.some(p=>p.forward<11 && p.bend<-.035));
+  assert(pass.some(p=>p.forward<11 && p.bend>.035));
   for(const name of Object.keys(circuits))for(const dir of [-1,1]){
     const st=spawn(name,dir), start=at(st);
     if(name==="free"){

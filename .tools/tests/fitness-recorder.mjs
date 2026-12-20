@@ -116,8 +116,8 @@ async function exercise(engine, hub, width, theme) {
     await modal.getByRole("button",{name,exact:true}).click();
   };
   const launch=async()=>{
-    await tabs.nth(2).click();
-    await p.locator(".rr-launch:visible").click();
+    await tabs.filter({hasText:"Ride"}).first().click();
+    await p.locator(".mx-pad.mx-primary:visible").click();
     await modal.waitFor();
   };
   const shot=async part=>{

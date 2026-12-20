@@ -249,7 +249,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
         try await Task.sleep(nanoseconds: 3_000_000_000)
         guard ready, !riding, automaticWorld, !world.waiting else { return }
         fetching = true
-        let raw = try await WorldFeed.fetch("world.json", 32768)
+        let raw = try await WorldFeed.fetch("world.json", WorldStore.limit)
         try Task.checkCancellation()
         guard !raw.isEmpty, !riding, let update = try world.candidate(raw) else { return }
         try await world.stage(update, fetch: WorldFeed.fetch)
@@ -290,7 +290,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
           _ = alert("Your patch is ready", "Quit and reopen Astra to use it.")
           return
         }
-        let raw = try await WorldFeed.fetch("world.json", 32768)
+        let raw = try await WorldFeed.fetch("world.json", WorldStore.limit)
         let update = raw.isEmpty ? nil : try world.candidate(raw)
         guard let update else {
           _ = alert("Astra " + world.version, "No newer ride patch is available.")

@@ -39,7 +39,7 @@ import { maxYou, openDive } from "./max-you.js";
 import { rideScreen } from "./max-ride.js";
 import { clubScreen } from "./max-club.js";
 import { setHost, sync as syncMax, hosted } from "./max-host.js";
-import { dayStamp, download as sendWorkout, openDay, openWorkout, planView, rhythmSaid, rhythmSetup, workoutsView } from "./plan.js";
+import { dayStamp, openDay, openWorkout, planView, rhythmSaid, rhythmSetup, workoutsView } from "./plan.js";
 import { activitiesView, figuresOf, openAct, routes, stepAct, uploadFilesView } from "./activities.js";
 import { todaySwaps, openOffer } from "./invites.js";
 // (this module's own exports, as the screens' modules are handed them: invites.js openOffer)
@@ -1889,7 +1889,7 @@ function hostMax() {
     rh, rhDay, rhythmOn, rhythmSaid, plannedOn, wkById, addDays, mondayOf, startOfDay, actsOn, sumOf, load, perSecond,
     nightsSeries, dayShort, dayLetter, dayName, dist, store, redraw, keep, toast, wide, sheetW, openSheet, FEEL, setFeel,
     go, recordRide, openWorkout, openDay, rhythmSetup, openAct,
-    openWorkouts: () => openSheet(workoutsView), download: (w, day) => sendWorkout(w, day), upload: () => openSheet(uploadFilesView), youMenu, numbers: () => openSheet(numbersView),
+    openWorkouts: () => openSheet(workoutsView), upload: () => openSheet(uploadFilesView), youMenu, numbers: () => openSheet(numbersView),
   });
 }
 function renderMax(fresh) {
@@ -1947,8 +1947,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "12.1.3";
-const NEWS = "Every screen now has one job. Today is today’s session and whether you’re ready for it. Train is the week ahead and your workouts. The Lab holds all the analysis. Ride gets you out of the door or plans a route. Club is your club’s standings and the feed. You has your totals, streak, rides and numbers. InFlite’s Fitness draws the same screens. Train shows the week ahead a tile a day, each session’s shape on one scale; a ride done today shows its time in each zone; You has your photo and one span’s totals at a time; a ride’s sheet lays out what you can do with it as even tiles; and the Lab’s power curve shows your bests over the durations you have, with the model, the 90 days before and your critical power marked, and the offer to take the model’s FTP sits with the figures.";
+const BUILD = "12.2.2";
+const NEWS = "Clearer screens. Train shows the week ahead a tile a day, each session’s shape on one scale. A ride done today shows its time in each zone. You has your photo and one span’s totals at a time, and in InFlite leaves Upload and Settings to InFlite’s header. A ride’s sheet lays out what you can do with it as even tiles, and buttons are rounded as InFlite’s. The Lab’s power curve shows your bests over the durations you have, with the model, the 90 days before and your critical power marked, and the offer to take the model’s FTP sits with the figures.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
@@ -2023,14 +2023,15 @@ function bigMapView(name, route) {
 function openPreferences() {
     return openSheet(settingsView);
   }
+async function openCompanionHere() {
+  const id=S.me?.id;
+  try{
+    const mod=await import("./astra-club.js");
+    if(id&&id===S.me?.id&&!document.querySelector("dialog.ac-screen[open]"))mod.openCompanion(id,()=>S.me?.id===id,U.metric);
+  }catch{toast("Couldn’t load Companion. Reconnect and try again.");}
+}
 function astraSettings() {
-  return { title: "Astra", body: [astraForMac(async()=>{
-    const id=S.me?.id;
-    try{
-      const mod=await import("./astra-club.js");
-      if(id&&id===S.me?.id)mod.openCompanion(id,()=>S.me?.id===id,U.metric);
-    }catch{toast("Couldn’t load Companion. Reconnect and try again.");}
-  })] };
+  return { title: "Astra", body: [astraForMac(openCompanionHere)] };
 }
 function settingsView() {
   const experimental=createExperimentalControl({coach,state:()=>({rhythm:S.rhythm,swaps:S.swaps}),owner:()=>S.me?.id,today:()=>TODAY,save:patch=>{if(patch.rhythm)S.rhythm=patch.rhythm;if(patch.swaps)S.swaps=patch.swaps;keep(...Object.keys(patch));changed();redraw();todayRefresh();},refresh:()=>Sheet.redraw?.(),notify:toast});
@@ -3446,6 +3447,8 @@ const dayOfKey = (k) => { const [y, mo, d] = k.split("-").map(Number), t = new D
 // → whether it was a section Fitness knows
 function openTo(hash) {
   if (hash === "#settings" && S.me) { openSheet(settingsView); return true; }
+  // (a ride alert tapped on the lock screen: Astra's Companion, on this phone)
+  if (hash === "#companion" && S.me) { openCompanionHere(); return true; }
   const m = SECTION.exec(hash || "");
   if (!m || !S.me) return false;
   if(m[1].startsWith("feed=profile-")) {
@@ -3530,7 +3533,7 @@ addEventListener("hashchange", () => { if (S.me) openTo(location.hash); });
   if (early) takeUp(m); else { arrive(m); document.body.dataset.fresh = "1"; }
   arv?.in();
   // (the section the address asked for: one ride, a day, a plan; the tab's already drawn)
-  if ((wantTab || want === "#settings") && !fromStrava) openTo(want);
+  if ((wantTab || want === "#settings" || want === "#companion") && !fromStrava) openTo(want);
   if (fromStrava === "on") { if (!store.get(ONB, null)) go("activities"); bringIn({ src: "strava" }); }
   else if (fromStrava === "taken") toast("That Strava account is connected to another Fitness account. On Strava’s page, sign in as yourself, or disconnect it from the other account first.", true, 9000);
   else if (fromStrava) toast(fromStrava === "no" ? "Strava wasn’t connected: Fitness needs to see your activities. Try again, and leave the activities box ticked on Strava’s page." : "Strava didn’t connect. Try again in a moment.", true, 7000);

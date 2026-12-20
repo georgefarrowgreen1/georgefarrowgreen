@@ -136,3 +136,44 @@ export async function morningTick(env, t = Date.now()) {
   }
   return { phones: results.length, sent };
 }
+
+// ---- Astra's ride alerts on the rider's phone: a climb, a junction, while its screen's off ----
+// Turned on in the phone's Astra Companion (fitness/astra-club.js); the ride sends the words with its Companion frames,
+// and functions/_astra-companion.js says when one's due (the phone away, a new one, not too often). Only the words go:
+// no position, route or rider data. fx_ride_push: one row a phone, as fx_push's, with the sign-in it was turned on with.
+// (fx_ride_push: made by migrations/0003_astra_ride_alerts.sql)
+export async function setRideAlerts(env, userId, b, session = null) {
+  const sub = b?.sub, keys = await keysOk(sub);
+  if (!sub || !pushEndpointOk(sub.endpoint) || !keys) throw new HttpError(400, "That isn’t a push subscription this server can send to.");
+  const D = await tables(env);
+  await pace(env, `fxridepush:${userId}`, 60, 3600e3);
+  await D.prepare(`INSERT INTO fx_ride_push (endpoint, user_id, p256dh, auth, session, added) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+    ON CONFLICT(endpoint) DO UPDATE SET user_id = ?2, p256dh = ?3, auth = ?4, session = ?5
+    WHERE fx_ride_push.user_id = ?2 OR fx_ride_push.session IS NULL OR NOT EXISTS (SELECT 1 FROM pg_sessions WHERE hash = fx_ride_push.session)`)
+    .bind(sub.endpoint, userId, keys.p256dh, keys.auth, session, Date.now()).run();
+  await D.prepare("DELETE FROM fx_ride_push WHERE user_id = ?1 AND endpoint NOT IN (SELECT endpoint FROM fx_ride_push WHERE user_id = ?1 ORDER BY added DESC LIMIT ?2)").bind(userId, PHONES).run();
+  return { on: true };
+}
+export async function stopRideAlerts(env, userId, endpoint) {
+  const D = await tables(env);
+  await D.prepare("DELETE FROM fx_ride_push WHERE endpoint = ? AND user_id = ?").bind(String(endpoint || ""), userId).run();
+  return { on: false };
+}
+// The words of one alert, as they're sent: a title, a body, the tag the phone's service worker knows them by (a newer
+// one takes an older's place), and the Companion to open on a tap. Nothing else.
+export const ridePayload = (a) => ({ title: clean(a?.title, 60), body: clean(String(a?.body ?? "").replace(/\n/g, " · "), 200), tag: "astra-ride", url: "./#companion" });
+// …sent to each phone of the account's that has them on (and whose sign-in still lasts): how many it went to
+export async function rideAlertPush(env, userId, alert) {
+  const note = ridePayload(alert);
+  if (!note.title) return 0;
+  const D = await tables(env);
+  const { results } = await D.prepare("SELECT endpoint, user_id, p256dh, auth, session FROM fx_ride_push WHERE user_id = ? AND (session IS NULL OR session IN (SELECT hash FROM pg_sessions))").bind(userId).all();
+  let sent = 0;
+  for (const r of results) {
+    // (a minute to arrive, or not at all: a junction's alert is no use once it's passed)
+    const out = await pushToSub(env, r, { ...note, app: "fitness", ttl: 60, urgency: "high", validUntil: Date.now() + 90e3 }).catch(() => "error");
+    if (out === "gone") await D.prepare("DELETE FROM fx_ride_push WHERE endpoint = ?").bind(r.endpoint).run();
+    else if (out === "sent") sent++;
+  }
+  return sent;
+}

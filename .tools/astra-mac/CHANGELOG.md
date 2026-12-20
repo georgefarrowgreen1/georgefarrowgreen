@@ -4,6 +4,14 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.9.1
+
+- Roads bend like real ones: bends ease in and out, hairpins bank into the turn and are wider on the inside, and every junction kerb is rounded.
+- Zwift Click, Play and Ride buttons pick the road at a junction, change the camera, mark a lap, pause or U-turn. Set what each does in ride settings.
+- At a junction, the road that fits today's workout is marked Plan, with the reason.
+- World updates are now signed by GitHub's own workflow identity through Sigstore and checked by the app, with no signing key to keep.
+- The ride is Astra 12.2.1.
+
 ## 12.8.1
 
 - The 3D ride draws with WebGPU on Metal where macOS supports it, and switches to WebGL by itself if it can’t.

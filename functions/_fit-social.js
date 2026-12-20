@@ -3,6 +3,7 @@
 import {visibleStyle} from "../fitness/astra-identity.js";
 import {validPosition,leaseRelay,supportsVolcano} from "./_astra-stream.js";
 import {companion} from "./_astra-companion.js";
+import {rideAlertPush} from "./_fitpush.js";
 import {championship,championshipTable,formats,reviews,plans,venueOf,eligibleCourse,eventLength,raceCalls} from "../fitness/astra-race-rules.js";
 import { HttpError, hex, sha256 } from "./_pigeon.js";
 import { fitdb, cleanRoute } from "./_fitness.js";
@@ -1187,7 +1188,7 @@ async function voiceExchange(D,me,b,now,member){
 export async function astra(env,me,b){
   const D=await database(env),now=Date.now();
   const stmt=(sql,...params)=>D.prepare(sql).bind(...params);
-  if(b?.op==="companion")return companion(D,me,b,now);
+  if(b?.op==="companion")return companion(D,me,b,now,{push:alert=>rideAlertPush(env,me,alert)});
   const member=await stmt(PEOPLE+" SELECT id FROM people WHERE user_id=?1",me).first();
   if(!member)fail(403,"Join Fitness + in Groups to use live events.");
   if(b?.op==="voice"||b?.op==="signal")return voiceExchange(D,me,b,now,member);

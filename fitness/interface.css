@@ -1402,3 +1402,20 @@ html[data-midnight-lava] dialog.rr.rr-hud::backdrop { background: #0508142e; -we
   box-shadow:var(--ifl-button-edge, none), var(--ifl-glass-shadow, none);
 }
 .m-fitness .fx-main-nav [aria-current] { box-shadow:var(--ifl-button-edge, none); }
+/* Today's plan on a junction's road (astra-club.js turnButtons planFit), and a controller's pick (flash). */
+.ac-road .ac-plan-fit {
+  display:inline-flex;align-items:center;gap:3px;justify-self:start;padding:1px 6px 1px 4px;border-radius:9px;
+  background:#2b1f5c;color:#d9ccff;font-size:max(10px,.78em);font-weight:720;letter-spacing:0
+}
+.ac-road .ac-plan-fit svg {width:1.1em;height:1.1em;flex:none}
+:is(.ac-screen,.rr) button.ac-road[aria-pressed=true] .ac-plan-fit {background:#3a2a7a;color:#f1ecff}
+:is(.ac-screen,.rr) button.ac-road[data-plan=fit]:not([aria-pressed=true]) {border-color:#b9a6ff8c}
+:is(.ac-screen,.rr) button.ac-road[data-button=picked] {box-shadow:0 0 0 3px #ffd875,0 0 22px 4px #ffd87599}
+@media (prefers-reduced-motion:no-preference) {
+  :is(.ac-screen,.rr) button.ac-road[data-button=picked] {animation:ac-picked .9s ease-out}
+}
+@keyframes ac-picked {
+  0% {transform:scale(1.08);box-shadow:0 0 0 6px #ffd875,0 0 34px 10px #ffd875cc}
+  100% {transform:scale(1);box-shadow:0 0 0 3px #ffd875,0 0 22px 4px #ffd87599}
+}
+.ac-lock-note {display:block;margin:-4px 0 8px 30px;color:#bcd3df;font-size:12px}

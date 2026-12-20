@@ -1,16 +1,21 @@
-// Prepare a signed World release. This command never publishes a release.
-// The private signing key stays with the operator, outside the repository.
-import {createHash,generateKeyPairSync,createPrivateKey,createPublicKey,sign,verify} from "node:crypto";
-import {homedir} from "node:os";
+// Prepare a World release. This command never signs or publishes anything:
+// there is no signing key. The Astra World patch workflow signs the manifest
+// keylessly with Sigstore (cosign, GitHub Actions OIDC) and publishes it.
+//   node patch.mjs World out build version 'Release notes'
+//     writes out/<sha256>.bin for each file and out/manifest.json, unsigned
+//   node patch.mjs --seal out
+//     joins out/manifest.json and the bundle cosign wrote,
+//     out/manifest.json.sigstore.json, into out/world.json, and refuses unless
+//     that verifies exactly as the Mac app will (sigstore.mjs)
+import {createHash} from "node:crypto";
 import {readFile,mkdir,writeFile} from "node:fs/promises";
-import {dirname,join,resolve} from "node:path";
+import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
+import {verifyWorld} from "./sigstore.mjs";
 
 const files=["alpine.css","astra.js","astra.svg","index.html","interface.css","mac.css","styles.css"];
-const signingPath=process.env.ASTRA_PATCH_KEY||join(homedir(),".config/astra/world-signing.pem");
-const rawPublic=key=>createPublicKey(key).export({type:"spki",format:"der"}).subarray(-32).toString("base64");
 // 10.3.0 requires the new owner-scoped preferences, private road and phone bridges.
-export async function pack(input,out,build,version,notes,key,host=103001){
+export async function pack(input,out,build,version,notes,host=103001){
   if(!Number.isSafeInteger(build)||build<host||!/^\d+\.\d+\.\d+$/.test(version)||!notes||notes.length>300)
     throw Error("Choose a numeric build, a version and a release note up to 300 characters.");
   const manifest={product:"ai.inflite.astra.world",bridge:1,minimumHost:host,build,version,notes,files:{}};
@@ -23,22 +28,30 @@ export async function pack(input,out,build,version,notes,key,host=103001){
     manifest.files[name]={sha256,bytes:content.length};
   }
   const payload=Buffer.from(JSON.stringify(manifest));
-  const signature=sign(null,payload,key);
-  if(!verify(null,payload,createPublicKey(key),signature))throw Error("Signing failed.");
-  await writeFile(join(out,"world.json"),JSON.stringify({payload:payload.toString("base64"),signature:signature.toString("base64")}));
+  await writeFile(join(out,"manifest.json"),payload);
+  return payload;
+}
+// world.json: the manifest's exact bytes and the Sigstore bundle for them.
+export function envelope(payload,bundle){
+  return JSON.stringify({payload:Buffer.from(payload).toString("base64"),bundle});
+}
+export async function seal(out,options){
+  const payload=await readFile(join(out,"manifest.json"));
+  const bundle=JSON.parse(await readFile(join(out,"manifest.json.sigstore.json"),"utf8"));
+  const world=envelope(payload,bundle);
+  if(Buffer.byteLength(world)>=65536)throw Error("world.json is over the app's 64 KiB limit.");
+  const manifest=await verifyWorld(world,options);
+  await writeFile(join(out,"world.json"),world);
+  return manifest;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const [src,out,build,version,notes]=process.argv.slice(2);
-  if(src==="--init"){
-    const {privateKey}=generateKeyPairSync("ed25519");
-    await mkdir(dirname(signingPath),{mode:0o700,recursive:true});
-    await writeFile(signingPath,privateKey.export({format:"pem",type:"pkcs8"}),{mode:0o600,flag:"wx"});
-    console.log(rawPublic(privateKey));
+  if(src==="--seal"){
+    if(!out)throw Error("Usage: patch.mjs --seal output");
+    const manifest=await seal(out);
+    console.log("Sealed World "+manifest.version+", build "+manifest.build);
   }else{
     if(!src||!out||resolve(src)===resolve(out))throw Error("Usage: patch.mjs World output build version 'Release notes'");
-    const key=createPrivateKey(await readFile(signingPath));
-    const plist=await readFile(new URL("Info.plist",import.meta.url),"utf8");
-    if(!plist.includes("<key>AstraWorldKey</key><string>"+rawPublic(key)+"</string>"))throw Error("Key does not match Astra.");
-    await pack(src,out,Number(build),version,notes,key);
+    await pack(src,out,Number(build),version,notes);
   }
 }

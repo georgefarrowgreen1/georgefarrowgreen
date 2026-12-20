@@ -29,7 +29,7 @@ A downloadable cycling app for people with an InFlite account. Install Astra on 
 
 - Require a valid InFlite session to enter Astra. Use a system sign-in sheet and a short-lived, single-use authorisation code bound to the requesting Mac app with PKCE. Add a native client registration and callback to InFlite.
 - Keep refresh credentials in Keychain. The signed app should broker only the account operations the bundled ride code needs. Sign-out should end live sharing, disconnect hardware and remove local access to that account's private files.
-- Publish a Developer ID signed, notarised and stapled DMG through InFlite. Verify signed updates, defer them during a ride and retain a working previous build.
+- Publish a Developer ID signed, notarised and stapled DMG through InFlite. Verify signed updates, defer them during a ride and retain a working previous build. Ride-engine (World) patches are already signed keylessly with Sigstore by a GitHub Actions workflow, so no signing key has to be kept; see "World patches" in the build guide.
 
 ## Release gates
 
@@ -41,4 +41,4 @@ The source beta and a manual macOS build workflow are now available. Distributio
 
 ## Support
 
-Write to [geo@inflite.ai](mailto:geo@inflite.ai) or use the [contact form](https://georgefarrowgreen.com/contact/). In the Mac app, choose Astra → Contact support, or Settings → Contact support. Save diagnostics first if you want to attach the local log. A crash is filed with InFlite and can be looked up on the [status page](https://status.inflite.ai/). The fuller log stays on the Mac until you attach it. 12.0.1 is the first release with `"beta": false` in `.tools/astra-mac/release.json`. 12.0.2 keeps that and adds virtual gears from a Zwift Click, Play or Ride controller; 12.8.1 brings the new home and ride screens, with the gear number beside the watts. The GitHub release is not a prerelease. The app is still ad hoc signed, so the Fitness download keeps the warning that Apple has not verified it. Signing and notarisation are still separate.
+Write to [geo@inflite.ai](mailto:geo@inflite.ai) or use the [contact form](https://georgefarrowgreen.com/contact/). In the Mac app, choose Astra → Contact support, or Settings → Contact support. Save diagnostics first if you want to attach the local log. A crash is filed with InFlite and can be looked up on the [status page](https://status.inflite.ai/). The fuller log stays on the Mac until you attach it. 12.0.1 is the first release with `"beta": false` in `.tools/astra-mac/release.json`. 12.0.2 keeps that and adds virtual gears from a Zwift Click, Play or Ride controller; 12.9.1 brings the new home and ride screens, with the gear number beside the watts. The GitHub release is not a prerelease. The app is still ad hoc signed, so the Fitness download keeps the warning that Apple has not verified it. Signing and notarisation are still separate.
