@@ -15,7 +15,12 @@ for(const [a,b] of [[alex,maya],[maya,alex]]){
   await run(a,"follow",{id:(await run(b)).me.id});
   await run(b,"approve",{id:(await run(a)).me.id});
 }
-const browser=process.env.WEBKIT?await webkit.launch():await chromium.launch({executablePath:process.env.CHROMIUM,args:gpu?["--enable-unsafe-swiftshader","--use-angle=swiftshader"]:["--disable-webgl"]});
+// ALPINE_RENDERER=webgpu|webgl picks the 3D backend (Automatic otherwise). Headless WebGPU presents only through
+// ANGLE on SwiftShader's Vulkan; with plain --use-angle=swiftshader its canvas is lost and the ride falls back to WebGL.
+const renderer=process.env.ALPINE_RENDERER;
+const gpuArgs=renderer==="webgl"?["--enable-unsafe-swiftshader","--use-angle=swiftshader"]:
+  ["--enable-unsafe-swiftshader","--enable-unsafe-webgpu","--use-angle=vulkan","--enable-features=Vulkan","--use-vulkan=swiftshader","--ignore-gpu-blocklist"];
+const browser=process.env.WEBKIT?await webkit.launch():await chromium.launch({executablePath:process.env.CHROMIUM,args:gpu?gpuArgs:["--disable-webgl","--disable-features=WebGPU"]});
 const errors=[];
 async function open(id,hub,width,theme,astra=false,acts=[],sensor){
   const base = hub ? KIT : "https://fitness.localhost";
@@ -32,6 +37,7 @@ async function open(id,hub,width,theme,astra=false,acts=[],sensor){
     localStorage.setItem("fitness:asked", String(new Date().setHours(0, 0, 0, 0)));
   });
   if(sensor)await ctx.addInitScript(fakeSensor,sensor);
+  if(gpu&&renderer)await ctx.addInitScript(r=>localStorage.setItem("astra:renderer",r),renderer);
   if(!gpu)await ctx.addInitScript(()=>{
     // Chromium may enable acceleration on transferred canvases despite
     // --disable-webgl. Exercise the no-3D browser path deterministically.
@@ -2805,7 +2811,8 @@ try{
     assert.equal(await target.inputValue(),"2000");
     await target.fill("140");await target.press("Enter");
     assert.equal(await power.innerText(),"140");
-    if(gpu)assert.match(await a.dialog.locator(".al-source").innerText(),/fps/);
+    if(gpu)assert.match(await a.dialog.locator(".al-source").innerText(),
+      renderer==="webgl"?/WebGL · [\d.…]+ fps/:renderer==="webgpu"?/WebGPU · [\d.…]+ fps/:/(WebGPU|WebGL) · [\d.…]+ fps/);
     assert.equal(await road.isVisible(),gpu,(await a.dialog.innerText()).slice(-260));
     if(desktop){
       await desktopRide(a);
