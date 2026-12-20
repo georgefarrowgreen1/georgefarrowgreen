@@ -4,6 +4,12 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.5.2
+
+- Automatic gears respond faster and no longer overcorrect: they shift as the slope arrives, make one sized shift, then wait for the trainer to answer.
+- A single missed Bluetooth reply from the trainer no longer pauses the ride.
+- The ride is Astra 11.22.2.
+
 ## 12.5.1
 
 - Gears are automatic: Astra shifts for you to keep your cadence between 80 and 95 rpm, on climbs and descents.
