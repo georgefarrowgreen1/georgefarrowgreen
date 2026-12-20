@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.26.1";
-export const NEWS = "Astra is Liquid Glass throughout: ride setup, the Garage, the route chooser and the finish screen are glass panes over the landscape, every button is a glass capsule lit along its top, and Astra’s website, sign-in and phone handoff match.";
+export const BUILD = "11.26.2";
+export const NEWS = "Send to Strava works straight after connecting Strava again: a ride no longer remembers that uploads weren’t allowed, and a tap always checks. If Strava still refuses, Fitness now shows Strava’s own reason.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

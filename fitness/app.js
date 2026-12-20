@@ -1899,8 +1899,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.26.1";
-const NEWS = "Astra is Liquid Glass throughout: ride setup, the Garage, the route chooser and the finish screen are glass panes over the landscape, every button is a glass capsule lit along its top, and Astra’s website, sign-in and phone handoff match.";
+const BUILD = "11.26.2";
+const NEWS = "Send to Strava works straight after connecting Strava again: a ride no longer remembers that uploads weren’t allowed, and a tap always checks. If Strava still refuses, Fitness now shows Strava’s own reason.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

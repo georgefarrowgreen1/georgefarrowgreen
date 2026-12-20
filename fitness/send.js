@@ -105,7 +105,9 @@ export const sendable = (a, strava) => !!a && !a.sample && !/^s\d{1,20}$/.test(a
 
 // how long the pill waits between asks while Strava works it through: about a minute in all
 const WAITS = [2000, 2000, 3000, 4000, 6000, 8000, 10000, 12000, 15000];
-// each ride's last word, so it reads right again as soon as it's opened again
+// each ride Strava has (its activity's id), so it opens there again at once. Only those: anything else is asked again as
+// the ride opens, and each tap asks the server, so a Strava connected again since (upload allowed now) is never answered
+// from here with what was true before
 const known = new Map();
 
 // The pill: { A, S, h, toast, connect (to Strava's settings: not connected, or connected before Fitness asked to send),
@@ -113,7 +115,7 @@ const known = new Map();
 export function stravaPill(a, { A, S, h, toast, connect, lost }) {
   if (!sendable(a, S.strava)) return null;
   const wrap = h("span.strava-send", {});
-  let seen = false, state = !S.strava.on ? "off" : known.get(a.id)?.state || null, strava = known.get(a.id)?.strava || null, timer = null, tries = 0;
+  let seen = false, state = !S.strava.on ? "off" : known.get(a.id)?.state || null, strava = known.get(a.id)?.strava || null, timer = null, tries = 0, why = null;
   const draw = () => {
     const p = pillOf(state, strava);
     wrap.replaceChildren(...(!p ? []
@@ -121,8 +123,8 @@ export function stravaPill(a, { A, S, h, toast, connect, lost }) {
       : [h("button.pill.small", { type: "button", "data-k": "strava-send", disabled: !!p.busy, "aria-busy": p.busy ? "true" : null, onclick: tap }, p.label)]));
   };
   const take = (r) => {
-    state = r?.state || "none"; strava = r?.strava || null;
-    if (state !== "sending") known.set(a.id, { state, strava }); else known.delete(a.id);
+    state = r?.state || "none"; strava = r?.strava || null; why = r?.said || null;
+    if ((state === "done" || state === "dup") && strava) known.set(a.id, { state, strava }); else known.delete(a.id);
     if (S.strava && (state === "allow") !== !S.strava.up) S.strava = { ...S.strava, up: state !== "allow" };
   };
   // (the ride closed: no more asks)
@@ -141,29 +143,29 @@ export function stravaPill(a, { A, S, h, toast, connect, lost }) {
       draw(); wait();
     }, WAITS[tries]);
   };
-  const said = () => `Strava couldn’t take it${known.get(a.id)?.said ? `: ${known.get(a.id).said}` : ""}`;
+  const said = () => `Strava couldn’t take it${why ? `: ${why}` : ""}`;
+  // (Strava won't take rides from Fitness: connect again, with the box ticked; and what Strava said, where it said)
+  const allowSaid = () => `Connect Strava again, with Upload your activities ticked, to send it rides${why ? ` (Strava said: ${why})` : ""}`;
   async function tap() {
-    if (state === "off" || state === "allow") {
-      if (state === "allow") toast("Connect Strava again, with Upload your activities ticked, to send it rides");
-      return connect?.();
-    }
+    if (state === "off") return connect?.();
     if (state === "sent") { state = "sending"; tries = WAITS.length - 1; draw(); return wait(); }
+    // (anything else, "allow" too, asks the server: it knows whether Strava's been connected again since)
+    const before = state;
     state = "sending"; tries = 0; draw();
     let r;
     try { r = await A.stravaSend(a.id); }
-    catch (e) { state = known.get(a.id)?.state || "none"; draw(); if (e?.status === 401) return lost?.(); return toast(e?.message || "That didn’t reach Strava. Try again.", true); }
+    catch (e) { state = before === "allow" ? "allow" : "none"; draw(); if (e?.status === 401) return lost?.(); return toast(e?.message || "That didn’t reach Strava. Try again.", true); }
     take(r);
-    if (r?.said) known.set(a.id, { ...known.get(a.id), said: r.said });
-    if (state === "allow" || state === "off") { draw(); return tap(); }
+    if (state === "allow" || state === "off") { draw(); if (state === "allow") toast(allowSaid(), true); return connect?.(); }
     if (state === "done") toast("On Strava");
     else if (state === "dup") toast("Strava had this one already");
     else if (state === "failed") toast(said(), true);
     draw(); wait();
   }
   draw();
-  // (what it is now, asked as the ride opens: where it's connected and not known here already)
+  // (what it is now, asked as the ride opens: where it's connected and Strava hasn't it already)
   if (state == null) {
-    A.stravaSent(a.id).then((r) => { take(r); if (r?.said) known.set(a.id, { ...known.get(a.id), said: r.said }); draw(); wait(); },
+    A.stravaSent(a.id).then((r) => { take(r); draw(); wait(); },
       (e) => { if (e?.status === 401) return lost?.(); state = "none"; draw(); });
   }
   return wrap;

@@ -306,7 +306,15 @@ async function keepUp(D, userId, actId, up, o) {
     ON CONFLICT(user_id, act) DO UPDATE SET up = COALESCE(?3, up), strava = ?4, state = ?5, said = ?6, checked = ?7`).bind(userId, actId, up, o.strava || null, o.state, o.said || null, now).run();
   return upOut(o);
 }
-const refused = async (D, userId) => { await D.prepare("UPDATE fx_strava SET can_up = 0 WHERE user_id = ?").bind(userId).run(); return { state: "allow" }; };
+// (Strava refusing the token: no more tries till it's connected again; and Strava's words for why, to the app and the
+// Worker's log, as "Authorization Error: activity:write_permission missing". Never the token)
+const whyOf = (u) => words([u?.message, ...(Array.isArray(u?.errors) ? u.errors.map((e) => [e?.field, e?.code].filter(Boolean).join(" ")) : [])].filter(Boolean).join(": "));
+const refused = async (D, userId, status, u) => {
+  await D.prepare("UPDATE fx_strava SET can_up = 0 WHERE user_id = ?").bind(userId).run();
+  const said = whyOf(u);
+  console.error(`strava upload refused: ${status}${said ? ` ${said}` : ""}`);
+  return { state: "allow", ...(said ? { said } : {}) };
+};
 export async function stravaUpload(env, userId, actId) {
   if (!stravaOn(env)) throw new HttpError(503, "Strava isn’t set up here yet.");
   if (/^s\d/.test(actId)) throw new HttpError(400, "That one came from Strava.");
@@ -338,12 +346,13 @@ export async function stravaUpload(env, userId, actId) {
   const r = await fetch(`${base(env)}/api/v3/uploads`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form, signal: AbortSignal.timeout(45000) }).catch(() => null);
   if (!r) throw new HttpError(502, "Strava isn’t answering. Try again in a moment.");
   // (a token that can't send: the box left unticked on Strava's page, or Strava's taken it back since)
-  if (r.status === 401 || r.status === 403) return refused(D, userId);
+  if (r.status === 401 || r.status === 403) return refused(D, userId, r.status, await r.json().catch(() => null));
   if (r.status === 429) throw new HttpError(429, "Strava’s busy just now. Try again in a few minutes.");
   const u = await r.json().catch(() => null);
   if (r.status >= 500 || !u || typeof u !== "object") throw new HttpError(502, "Strava couldn’t take it just now. Try again in a moment.");
   const up = /^\d{1,20}$/.test(String(u.id_str ?? u.id ?? "")) ? String(u.id_str ?? u.id) : null;
-  const o = r.ok ? upOf(u) : { state: "failed", said: words(u.message) || "Strava couldn’t take it." };
+  if (!r.ok) console.error(`strava upload failed: ${r.status} ${whyOf(u)}`);
+  const o = r.ok ? upOf(u) : { state: "failed", said: whyOf(u) || "Strava couldn’t take it." };
   return keepUp(D, userId, actId, up, !up && o.state === "sending" ? { state: "failed", said: "Strava didn’t say it had it." } : o);
 }
 // How one's going: as it's kept; still sending, Strava asked (no more than every two seconds)
@@ -358,7 +367,7 @@ export async function stravaUpState(env, userId, actId) {
   let u;
   try { u = await get(env, await accessFor(env, D, g), `/uploads/${row.up}`); }
   catch (e) {
-    if (e.status === 401 || e.status === 403) { await refused(D, userId); return upOut(row); }
+    if (e.status === 401 || e.status === 403) { await refused(D, userId, e.status, null); return upOut(row); }
     if (e.status === 404) return keepUp(D, userId, actId, null, { state: "failed", said: "Strava lost it. Send it again." });
     return upOut(row);
   }
