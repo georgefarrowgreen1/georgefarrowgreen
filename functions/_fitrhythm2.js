@@ -1,13 +1,11 @@
 // Account-owned, immutable workout prescriptions. Subjective feedback is a separate,
 // versioned update; changing a plan or FTP cannot alter a recorded prescription.
 import {HttpError,pace} from './_pigeon.js';
-import {tablesOnce,cleanWorkout} from './_fitness.js';
+import {fitdb,cleanWorkout} from './_fitness.js';
 import {measure} from '../fitness/workouts.js';
 const DAYS=180*86400e3;
-const table=env=>tablesOnce(env,'rhythm2',D=>D.batch([
- D.prepare('CREATE TABLE IF NOT EXISTS fx_rhythm2 (user_id TEXT NOT NULL,id TEXT NOT NULL,day TEXT NOT NULL,payload TEXT NOT NULL,feedback TEXT,revision INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(user_id,id))'),
- D.prepare('CREATE INDEX IF NOT EXISTS fx_rhythm2_day ON fx_rhythm2(user_id,day,created)')
-]));
+// (made by the database's migrations: migrations/)
+const table=env=>fitdb(env);
 const bad=()=>{throw new HttpError(400,'Check the session details and try again.');};
 const n=(x,a,b)=>typeof x==='number'&&Number.isFinite(x)&&x>=a&&x<=b;
 const unpack=r=>({id:r.id,...JSON.parse(r.payload),feedback:r.feedback?JSON.parse(r.feedback):null,revision:r.revision,created:r.created});

@@ -7,6 +7,7 @@ import { postmarksFor } from "./_landmarks.js";
 import { SEASONS, SEASON_GOAL, seasonAt, seasonCounts, seasonOpen } from "./_seasons.js";
 import { json, db, requireUser } from "./_pigeon.js";
 import { SUPERMOON_KM, eclipseBetween, spaceLegs } from "../pigeon/space.js";
+import { chatRoute } from "./_chatroute.js";
 
 // Rare pigeons: a look for your pigeons, each unlocked by an achievement.
 // Only the look changes; the colour still says what kind it is.
@@ -20,8 +21,7 @@ export const SKINS = {
   // seasonal: anyone's while the season lasts, yours to keep after ten pigeons in it
   ...Object.fromEntries(SEASONS.map((s) => [s[0], { name: s[1], badge: s[2], season: true }])),
 };
-async function flightLog({ request, env }) {
-  const u = await requireUser(request, env);
+async function flightLog({ request, env, user: u }) {
   const D = await db(env), t = Date.now();
   await stampPassports(D, t, u.id, 20);                     // any of yours that landed since: stamped first
   const log = await logFor(D, u.id, t);
@@ -128,4 +128,4 @@ export async function logFor(D, uid, t) {
   };
 }
 
-export const STATS_ROUTES = { "GET flight-log": flightLog };
+export const STATS_ROUTES = { "GET flight-log": chatRoute({ access: "session" }, flightLog) };

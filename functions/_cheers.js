@@ -12,6 +12,7 @@ import { posAt, renear } from "./_moments.js";
 import { squeeze, passed } from "./_route.js";
 import { cheeredNote } from "./_notify.js";
 import { refly, reflyGroup } from "./_flyover.js";
+import { chatRoute } from "./_chatroute.js";
 
 export const CHEER_CUT = 0.04, CHEER_MOST = 15 * MIN, CHEER_EACH = 3, CHEER_MAX = 12;
 const coarse = (x) => (x == null ? x : Math.round(x * 2) / 2);
@@ -41,11 +42,10 @@ function check(row, by, me, t, sentAt) {
 
 // (cheering is a pigeon's: with pigeons off, there's none to cheer on)
 const pigeonsOn = (u) => { if (!u.pigeons) throw new HttpError(409, "Turn on pigeons to do that."); };
-async function cheer({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
+async function cheer({ request, env, waitUntil, user: u, readBody }) {
   pigeonsOn(u);
   await pace(env, "cheer:" + u.id, 120, HOUR);
-  const b = await body(request), id = String(b.id || ""), D = await db(env);
+  const b = await readBody(), id = String(b.id || ""), D = await db(env);
   if (!UUID_RE.test(id)) throw new HttpError(400, "That pigeon wasn’t found.");
   for (let k = 0; k < 4; k++) {
     const t = Date.now(), m = await D.prepare("SELECT * FROM pg_msgs WHERE id = ?").bind(id).first();
@@ -68,11 +68,10 @@ async function cheer({ request, env, waitUntil }) {
   throw new HttpError(409, "Lots of cheering at once. Try again.");
 }
 
-async function groupCheer({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
+async function groupCheer({ request, env, waitUntil, user: u, readBody }) {
   pigeonsOn(u);
   await pace(env, "cheer:" + u.id, 120, HOUR);
-  const b = await body(request), id = String(b.id || ""), D = await db(env);
+  const b = await readBody(), id = String(b.id || ""), D = await db(env);
   if (!UUID_RE.test(id)) throw new HttpError(400, "That pigeon wasn’t found.");
   const m = await D.prepare("SELECT m.* FROM pg_gmsgs m JOIN pg_group_members gm ON gm.group_id = m.group_id AND gm.user_id = ? WHERE m.id = ?").bind(u.id, id).first();
   if (!m) throw new HttpError(404, "That pigeon wasn’t found.");
@@ -109,4 +108,4 @@ async function groupCheer({ request, env, waitUntil }) {
   return json({ ok: true, cut, n: done.length });
 }
 
-export const CHEER_ROUTES = { "POST cheer": cheer, "POST group-cheer": groupCheer };
+export const CHEER_ROUTES = { "POST cheer": chatRoute({ access: "session", body: { lazy: true } }, cheer), "POST group-cheer": chatRoute({ access: "session", body: { lazy: true } }, groupCheer) };

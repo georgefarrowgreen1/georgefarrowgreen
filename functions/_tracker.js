@@ -22,6 +22,7 @@ import { stopsOf, posAt } from "./_moments.js";
 import { placeName } from "./_where.js";
 import { placeAt } from "./_placegrid.js";
 import { isSea } from "./_passport.js";
+import { chatRoute } from "./_chatroute.js";
 
 export const NEAR_HOME = 150, SHORT = 300, GRID = 0.5, FRESH = 60e3;
 const KINDS = new Set(["standard", "swift", "turbo", "rocket"]);
@@ -149,4 +150,5 @@ async function tracker({ request, env, waitUntil }) {
   return res;
 }
 
-export const TRACKER_ROUTES = { "GET tracker": tracker };
+// (anyone: the same answer for everyone, with nothing in it of anyone's)
+export const TRACKER_ROUTES = { "GET tracker": chatRoute({ access: "public" }, tracker) };

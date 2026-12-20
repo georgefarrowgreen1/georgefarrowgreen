@@ -13,14 +13,13 @@ import { reminderTick } from "../../_actiontick.js";
 import { wakeNotices } from "../../_notice-state.js";
 import { morningTick } from "../../_todaymorning.js";
 import { rideWatchTick } from "../../_hive-ride-watchdog.js";
+import { routes } from "../../_routes.js";
 
-export async function onRequest(context) {
-  const ctx = schemaContext(context);
-  const { request, env } = ctx, url = new URL(request.url), parts = [].concat(ctx.params?.path || []);
-  const here = tickHost(url.hostname, env) || (url.hostname === "localhost" && !!env.APPS_SITE);
-  if (!here || request.method !== "POST" || parts.join("/") !== "tick") return json({ error: "Not found." }, 404);
-  try {
-    tickAuthOk(request, env);
+// (the scheduler's, by its secret)
+const route = routes({ server: ({ request, env }) => tickAuthOk(request, env) });
+export const ROUTES = {
+  "POST tick": route({ access: "server" }, async (ctx) => {
+    const { env } = ctx;
     // (what Markets fetches for everyone is written down after the answer's gone, and the dividends it asks for in the
     // background aren't dropped: its waitUntil, carried with the environment, as Markets' own router does)
     const use={...env,waitUntil:p=>ctx.waitUntil(p)},t=Date.now();
@@ -32,6 +31,17 @@ export async function onRequest(context) {
     ]);
     if (rides.errors) console.error("Hive ride watch could not complete a check.");
     return json({...morning,reminders,rides});
+  }),
+};
+
+export async function onRequest(context) {
+  const ctx = schemaContext(context);
+  const { request, env } = ctx, url = new URL(request.url), parts = [].concat(ctx.params?.path || []);
+  const here = tickHost(url.hostname, env) || (url.hostname === "localhost" && !!env.APPS_SITE);
+  const route = ROUTES[`${request.method} ${parts.join("/")}`];
+  if (!here || !route) return json({ error: "Not found." }, 404);
+  try {
+    return await route(ctx);
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
     const code = await logError(env, "today tick", e);

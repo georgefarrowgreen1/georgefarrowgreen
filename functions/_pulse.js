@@ -10,6 +10,7 @@
 // a later live line (a socket) need only change pokes() itself.
 
 import { HttpError, json, db, body, requireUser, UUID_RE, chunks } from "./_pigeon.js";
+import { chatRoute } from "./_chatroute.js";
 
 export const TYPING_WAIT = 1500;          // how long a call to the typing object may take before it's taken as "no typing"
 const FAST = 1000;                        // a pulse closer than this to the last from the same sign-in is refused, unread
@@ -101,9 +102,8 @@ export function tooFast(auth, t, clears = false) {
 }
 export const pulsesKept = () => lastPulse.size;
 const isKey = (v) => typeof v === "string" && UUID_RE.test(v);
-async function pulse({ request, env }) {
+async function pulse({ request, env, body: b }) {
   const t = Date.now(), auth = request.headers.get("Authorization") || "";
-  const b = await body(request, 1024);
   if (!b || typeof b !== "object" || Array.isArray(b)) throw new HttpError(400, "Bad request.");
   const has = (k) => b[k] !== undefined && b[k] !== null;
   if (has("open") && b.open !== "" && !isKey(b.open)) throw new HttpError(400, "Bad request.");
@@ -153,4 +153,5 @@ async function pulse({ request, env }) {
   return json({ now: t, next, changed, unread, typing: said });
 }
 
-export const PULSE_ROUTES = { "POST pulse": pulse };
+// (signed in, checked here: after the body's checked and its own too-fast answer (429), as it's asked every few seconds)
+export const PULSE_ROUTES = { "POST pulse": chatRoute({ access: "session", own: "requireUser after the body and the too-fast check (429)", body: { limit: 1024 } }, pulse) };

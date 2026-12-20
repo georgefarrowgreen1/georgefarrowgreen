@@ -1,12 +1,12 @@
 // A saved Fitness route and its private Calendar reservation share the account DB.
 // The watch is the compare-and-swap gate for a single D1 transaction across all three.
 import { HttpError, hex, sha256 } from './_pigeon.js';
-import { tablesOnce } from './_fitness.js';
+import { fitdb } from './_fitness.js';
 import { routePlan } from './_fitroutes.js';
 import { organisedb } from './_organise400.js';
 import { lifedb } from './_life410.js';
 import {
-  HIVE_RIDE_WATCH_TABLE as watchTable, HIVE_RIDE_RECEIPTS_TABLE as receiptTable, HIVE_RIDE_DUE_INDEX as dueIndex,
+  HIVE_RIDE_WATCH_TABLE as watchTable, HIVE_RIDE_RECEIPTS_TABLE as receiptTable,
 } from './_hive-compat.js';
 
 const MIN = 60000, DAY = 86400000;
@@ -19,13 +19,7 @@ const dayAt = (stamp, timezone) => new Intl.DateTimeFormat('en-CA', { timeZone: 
 const timeAt = (stamp, timezone) => new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(stamp);
 
 async function store(env) {
-  const db = await tablesOnce(env, watchTable, async D => {
-    await D.batch([
-      D.prepare(`CREATE TABLE IF NOT EXISTS ${watchTable}(user_id TEXT PRIMARY KEY REFERENCES pg_users(id) ON DELETE CASCADE, data TEXT NOT NULL, write_token TEXT NOT NULL)`),
-      D.prepare(`CREATE INDEX IF NOT EXISTS ${dueIndex} ON ${watchTable}(json_extract(data,'$.nextCheck'))`),
-      D.prepare(`CREATE TABLE IF NOT EXISTS ${receiptTable}(user_id TEXT NOT NULL REFERENCES pg_users(id) ON DELETE CASCADE, operation TEXT NOT NULL, signature TEXT NOT NULL, receipt TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(user_id,operation))`)
-    ]);
-  });
+  const db = await fitdb(env); // (made by the database's migrations: migrations/)
   return db.withSession ? db.withSession('first-primary') : db;
 }
 

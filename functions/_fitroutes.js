@@ -1,6 +1,6 @@
 // Account persistence and routing for cycling loops and ordered map pins.
 import { HttpError } from "./_http.js";
-import { tablesOnce, fitdb } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
 import { cleanRoute } from "../fitness/routes-geometry.js";
 import { validDay } from "../fitness/routes-store.js";
 import { ROUTE_SEARCH_MS, ROUTER_URL, cleanQuery as cleanLoopQuery, generateRoutes as generateLoops, waypoints } from "./_fitloops.js";
@@ -13,10 +13,8 @@ function cleanQuery(body) {
 function generateRoutes(body, options) {
   return body?.mode === "pins" ? generatePinnedRoute(body, options) : generateLoops(body, options);
 }
-async function make(D) {
-  await D.prepare("CREATE TABLE IF NOT EXISTS fx_route_plan (user_id TEXT PRIMARY KEY, plan TEXT NOT NULL, updated INTEGER NOT NULL)").run();
-}
-const ready = (env) => tablesOnce(env, "route_plan", make);
+// (made by the database's migrations: migrations/)
+const ready = (env) => fitdb(env);
 function cleanRoutePlan(b, { now = Date.now() } = {}) {
   const route = cleanRoute(b?.route);
   if (!route || !validDay(b.day) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time || "") || typeof b.tz !== "string" || b.tz.length > 80) throw new HttpError(400, "Choose a valid route, day and departure time.");

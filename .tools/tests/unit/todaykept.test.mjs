@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { chatSource } from './fixtures/chatsource.mjs';
 
 const root = new URL('../../../', import.meta.url);
 const TODAY = new URL('../inflite/today/public/app.js', root);
@@ -52,7 +53,7 @@ test('Weather’s own Sign Out (signedOut) lets go of keys APP_KEPT has, each on
 });
 
 test('Chat’s own Sign Out (forget) lets go of localStorage keys APP_KEPT has, each one', { skip }, () => {
-  const src = read('pigeon/app.js');
+  const src = chatSource();
   const consts = Object.fromEntries([...src.matchAll(/(?:const|,) ([A-Z_]+_KEY) = "([^"]+)"/g)].map((m) => [m[1], m[2]]));
   const keys = [...body(src, '\nasync function forget(').matchAll(/localStorage\.removeItem\(([A-Z_]+|"[^"]+")\)/g)].map((m) => (m[1].startsWith('"') ? m[1].slice(1, -1) : consts[m[1]]));
   assert.ok(keys.length >= 4 && keys.every(Boolean), `read Chat’s list: ${keys}`);

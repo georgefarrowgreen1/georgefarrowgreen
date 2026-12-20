@@ -1,6 +1,6 @@
 import { galleryCollections } from "../_gallery.js";
-import { requireOwner, failed, json } from "../_auth.js";
-import { body as readBody } from "../_accountapi.js";
+import { failed, json } from "../_auth.js";
+import { siteRoute } from "../_siteroute.js";
 
 // Background photos for the home page's slideshow (its owner changes them there: functions/_auth.js).
 //   Image bytes live in R2 (env.BIO_R2) when bound; otherwise KV. A photo never changes under its id, so it's kept
@@ -72,7 +72,7 @@ function sanitizeFocus(f) {
   return `${x}% ${y}%`;
 }
 
-export async function onRequestGet(ctx) {
+export const onRequestGet = siteRoute({ access: "public" }, async (ctx) => {
   const { request, env } = ctx, url = new URL(request.url);
   let id = url.searchParams.get("id");
   if (!id) {
@@ -124,18 +124,17 @@ export async function onRequestGet(ctx) {
     if (parsed) return send(parsed.type, parsed.bytes);
   }
   return new Response(null, { status: 404 });
-}
+});
 // (a link preview's first look: the same answer, without the photo)
-export async function onRequestHead(ctx) {
+export const onRequestHead = siteRoute({ access: "public" }, async (ctx) => {
   const res = await onRequestGet(ctx);
   return new Response(null, { status: res.status, headers: res.headers });
-}
+});
 
-export async function onRequestPut({ request, env }) {
-  try { await requireOwner(request, env); } catch (e) { return failed(e); }
+export const onRequestPut = siteRoute({ access: "owner", body: { limit: MAX_IMAGE_LENGTH + MAX_SMALL_LENGTH + 65536, lazy: true } }, async ({ request, env, readBody }) => {
   if (!env.BIO_KV) return json({ error: "Storage not configured (BIO_KV)." }, 503);
   let body = {};
-  try { body = await readBody(request, MAX_IMAGE_LENGTH + MAX_SMALL_LENGTH + 65536); } catch (e) { return failed(e); }
+  try { body = await readBody(); } catch (e) { return failed(e); }
   const a = String(body.image || "");
   if (!/^data:image\/(png|jpeg|jpg|webp);base64,/.test(a) || a.length > MAX_IMAGE_LENGTH) {
     return json({ error: "Invalid or oversized image." }, 400);
@@ -168,15 +167,14 @@ export async function onRequestPut({ request, env }) {
   }
   if (!list) { await discard(); return full(); }
   return json({ ok: true, id, images: list });
-}
+});
 
 // Update a photo's focal point and/or device target:
 //   { id, focus?: "x% y%", device?: "both"|"desktop"|"mobile" }
-export async function onRequestPost({ request, env }) {
-  try { await requireOwner(request, env); } catch (e) { return failed(e); }
+export const onRequestPost = siteRoute({ access: "owner", body: { lazy: true } }, async ({ request, env, readBody }) => {
   if (!env.BIO_KV) return json({ error: "Storage not configured (BIO_KV)." }, 503);
   let body = {};
-  try { body = await readBody(request); } catch (e) { return failed(e); }
+  try { body = await readBody(); } catch (e) { return failed(e); }
   if (typeof body.id !== "string" || !photoId.test(body.id)) return json({error: "Choose a photo."}, 400);
   let list;
   try {
@@ -191,13 +189,12 @@ export async function onRequestPost({ request, env }) {
   } catch (_) { return unsaved(); }
   if (!list) return json({ error: "Not found." }, 404);
   return json({ ok: true, images: list });
-}
+});
 
-export async function onRequestDelete({ request, env }) {
-  try { await requireOwner(request, env); } catch (e) { return failed(e); }
+export const onRequestDelete = siteRoute({ access: "owner", body: { lazy: true } }, async ({ request, env, readBody }) => {
   if (!env.BIO_KV) return json({ error: "Storage not configured (BIO_KV)." }, 503);
   let body = {};
-  try { body = await readBody(request); } catch (e) { return failed(e); }
+  try { body = await readBody(); } catch (e) { return failed(e); }
   const id = body.id;
   if (typeof id !== "string" || !photoId.test(id)) return json({error: "Choose a photo."}, 400);
   let list;
@@ -213,4 +210,4 @@ export async function onRequestDelete({ request, env }) {
   } catch (_) { return json({error: "Couldn’t finish removing the photo. Please try again."}, 503); }
   if (typeof caches !== "undefined") for (const s of ["", "&s=m"]) await caches.default.delete(new Request(`${new URL(request.url).origin}/api/background?id=${encodeURIComponent(id)}${s}&edge=1`)).catch(() => {});
   return json({ ok: true, images: list });
-}
+});

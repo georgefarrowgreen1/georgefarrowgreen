@@ -10,6 +10,7 @@ import vm from 'node:vm';
 import { returnFor } from '../../../account/identity-location.js';
 import { E2E } from '../../../pigeon/crypto.js';
 import { signInWord } from '../../../weather/account.js';
+import { chatSource } from './fixtures/chatsource.mjs';
 
 const read = (p) => readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8');
 const hashOf = (w) => createHash('sha256').update(w).digest('base64url');
@@ -67,7 +68,7 @@ test('the account’s page takes Today’s sign-in and sign-out, and names it', 
 });
 
 test('no app signs in by itself any more: the account’s page does, and hands it back', () => {
-  const inflight = read('pigeon/app.js'), weather = read('weather/account.js') + read('weather/app.js');
+  const inflight = chatSource(), weather = read('weather/account.js') + read('weather/app.js');
   const inflightApi = read('functions/api/pigeon/[[path]].js'), weatherApi = read('functions/_wxacct.js');
   assert.doesNotMatch(inflight, /api\("(login|passkey-login)"/, 'Chat asks nothing of its old sign-in');
   assert.doesNotMatch(weather, /signin\//, 'nor Weather of its own');

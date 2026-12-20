@@ -8,6 +8,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db } from "../../../functions/_pigeon.js";
 import { wxdb, OM_KEEP, COST_FULL } from "../../../functions/_wxpush.js";
 import { fitdb } from "../../../functions/_fitness.js";
@@ -34,7 +35,7 @@ const FIX = (n) => JSON.parse(readFileSync(new URL(`../mocks/today/${n}.json`, i
 const CARDS = FIX("cards"), EMPTY = FIX("cards.empty"), ERROR = FIX("cards.error"), QUIET = FIX("cards.quiet");
 
 // ---- the database, and the stand-ins ----
-const sql = new DatabaseSync(":memory:");
+const sql = migrate(new DatabaseSync(":memory:"));
 const val = (a) => a.map((x) => (typeof x === "boolean" ? +x : x === undefined ? null : x));
 let beforeRun = null, chatDown = false;
 const st = (q, a = []) => ({ bind: (...b) => st(q, b), first: async () => sql.prepare(q).get(...val(a)) ?? null,

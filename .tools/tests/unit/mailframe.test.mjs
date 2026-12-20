@@ -14,13 +14,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { IFL } from './fixtures/roof.mjs';
 import { MAIL, mailWorkerSkip, legacyMailContract } from './fixtures/mail.mjs';
+import { mailSource } from './fixtures/mailsource.mjs';
 
 // (and skipped, not failed, where the inflite repo beside is from before Today First: its live branch, as CI has it beside
 // main while this repo goes live first, has no framed Mail yet)
 const skip = mailWorkerSkip || (!IFL || !existsSync(new URL('today/src/hub.js', IFL))) &&
   'the inflite repo beside is from before Today First (its live branch, while this repo goes live first)';
 const worker = skip ? null : (await import(new URL('src/index.js', MAIL).href)).default;
-const src = skip ? '' : readFileSync(new URL('public/app.js', MAIL), 'utf8');
+const src = skip ? '' : mailSource(new URL('public/', MAIL));
 const ownerBound = src.includes('accountOwner');
 
 // (Mail's policy as public/_headers gives every file: its /* rule)

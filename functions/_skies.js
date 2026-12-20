@@ -4,9 +4,9 @@
 
 import { json, db, requireUser, msgView } from "./_pigeon.js";
 import { groupSkies } from "./_groups.js";
+import { chatRoute } from "./_chatroute.js";
 
-async function skies({ request, env }) {
-  const u = await requireUser(request, env);
+async function skies({ request, env, user: u }) {
   const D = await db(env), t = Date.now();
   // (theirs only once they've taken off; a scheduled one of yours is still in the loft. One in the air hasn't been
   // told of yet, landed or lost: notified_at picks out those few by index)
@@ -17,4 +17,4 @@ async function skies({ request, env }) {
   return json({ now: t, pigeons: results.map((m) => msgView(u.id, m, t)), groups: await groupSkies(D, u.id, t) });
 }
 
-export const SKIES_ROUTES = { "GET skies": skies };
+export const SKIES_ROUTES = { "GET skies": chatRoute({ access: "session" }, skies) };

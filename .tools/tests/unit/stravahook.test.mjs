@@ -5,11 +5,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db } from "../../../functions/_pigeon.js";
 import { hookEvent, stravaOf } from "../../../functions/_strava.js";
 
 test("made-up events for an athlete ask Strava a few times in a few minutes, not once each", async () => {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const st = (sql, args = []) => ({ sql, bind: (...a) => st(sql, a), first: async () => s.prepare(sql).get(...args) ?? null, all: async () => ({ results: s.prepare(sql).all(...args) }),
     run: async () => ({ meta: { changes: Number(s.prepare(sql).run(...args).changes) } }), now: () => (/^\s*SELECT|\bRETURNING\b/i.test(sql) ? { results: s.prepare(sql).all(...args) } : { meta: { changes: Number(s.prepare(sql).run(...args).changes) } }) });
   const now = Date.now(), env = { DB: { prepare: (q) => st(q), batch: async (l) => l.map((x) => x.now()) }, STRAVA_API: "http://strava.test", STRAVA_CLIENT_ID: "1", STRAVA_CLIENT_SECRET: "s" };

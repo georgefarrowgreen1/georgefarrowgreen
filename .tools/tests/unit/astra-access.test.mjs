@@ -212,7 +212,8 @@ test("Replacing a browser's saved rider invalidates the old credential without c
 test("A pre-upgrade session appears as an ordinary session, requiring a fresh sign-in for trust", async t => {
   const { env, sql, signup, api } = await start(t);
   const { token } = await signup();
-  sql.exec("DROP TABLE fx_astra_clients; DELETE FROM fx_meta WHERE k='schema_astra_licences'");
+  // (a session from before devices were kept: no row for it, until a new copy of the server's setup fills it in)
+  sql.exec("DELETE FROM fx_astra_clients");
   env.DB = { ...env.DB };
   const before = (await api(list(token))).data.devices;
   assert.equal(before.length, 1);

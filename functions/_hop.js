@@ -20,15 +20,9 @@ import { siteOf, appOrigin, homeOrigin, APP_NAMES, appsSite, homeSite, oldApp } 
 import { count } from "./_signincount.js";
 
 const NOTE = "hop", TTL = 2 * 60e3;
-// (made here when it's first wanted)
-let made = false;
+// (pg_hops is made by the database's migrations: migrations/)
 async function ready(env) {
-  const D = await db(env);
-  if (!made) {
-    await D.prepare("CREATE TABLE IF NOT EXISTS pg_hops (hash TEXT PRIMARY KEY, note TEXT NOT NULL, user_id TEXT NOT NULL, session TEXT NOT NULL, auth_at INTEGER, held INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL)").run();
-    made = true;
-  }
-  return D;
+  return db(env);
 }
 // `to`, if it's one of the given site's own addresses ("apps": an app's; "home": the home page, or an app's old
 // address there), over https (or the tests' own, over what they use): never any other host under either name, so it

@@ -5,6 +5,7 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { migrate } from './fixtures/migrations.mjs';
 import { db, msgView, refundLoft, loft } from '../../../functions/_pigeon.js';
 import { noteSeason } from '../../../functions/_seasons.js';
 import { vanishSweep } from '../../../functions/_vanish.js';
@@ -15,7 +16,7 @@ import { settleBirds, birdQs, birdsFrom } from '../../../functions/_birds.js';
 import { friendRequested, friendAccepted, groupAdded, heldTick, oneTick, TICK_WAIT } from '../../../functions/_notify.js';
 import { idleDue } from '../../../functions/_retention.js';
 
-const sql = new DatabaseSync(':memory:'), asked = [];
+const sql = migrate(new DatabaseSync(':memory:')), asked = [];
 const val = (a) => a.map((x) => (typeof x === 'boolean' ? +x : x === undefined ? null : x));
 const st = (q, a = []) => ({ bind: (...b) => st(q, b), first: async () => sql.prepare(q).get(...val(a)) ?? null,
   all: async () => ({ results: sql.prepare(q).all(...val(a)), meta: {} }), run: async () => ({ meta: { changes: Number(sql.prepare(q).run(...val(a)).changes) } }) });

@@ -1,7 +1,7 @@
 // Private Calendar, Notes and People. One versioned record contract; no copied
 // app messages, external URLs, public reads or implicit invitations.
 import {HttpError,sha256,hex,DAY} from './_pigeon.js';
-import {tablesOnce} from './_fitness.js';
+import {fitdb} from './_fitness.js';
 import {getFile} from './_files.js';
 const fail=(n,s)=>{throw new HttpError(n,s)},ID=/^[a-f0-9]{32}$/;
 const owned="EXISTS(SELECT 1 FROM pg_users WHERE id=?1 AND delete_at IS NULL)";
@@ -13,11 +13,8 @@ const kind=v=>['calendar','notes','people'].includes(v)?v:fail(400,'Choose an In
 const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v?v:fail(400,'Choose a valid date.');
 const stamp=v=>Number.isSafeInteger(v)&&v>=0&&v<=Date.parse('2100-01-01')?v:fail(400,'Choose a valid time.');
 export async function organisedb(env){
- const D=await tablesOnce(env,'organise-400-v1',async D=>D.batch([
-  D.prepare("CREATE TABLE IF NOT EXISTS ifl_records(user_id TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,title TEXT NOT NULL,payload TEXT NOT NULL,version INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL,modified INTEGER NOT NULL,PRIMARY KEY(user_id,kind,id),CHECK(kind IN('calendar','notes','people')))"),
-  D.prepare('CREATE INDEX IF NOT EXISTS ifl_records_list ON ifl_records(user_id,kind,deleted,modified DESC,id DESC)'),
-  D.prepare('CREATE TABLE IF NOT EXISTS ifl_record_operations(user_id TEXT NOT NULL,id TEXT NOT NULL,signature TEXT NOT NULL,result TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(user_id,id))')
- ]));return D.withSession?D.withSession('first-primary'):D;
+ const D=await fitdb(env); // (made by the database's migrations: migrations/)
+ return D.withSession?D.withSession('first-primary'):D;
 }
 const record=r=>({id:r.id,kind:r.kind,title:r.title,...JSON.parse(r.payload),version:r.version,deleted:!!r.deleted,createdAt:r.created,updatedAt:r.modified});
 const find=(D,o,k,i)=>D.prepare(`SELECT * FROM ifl_records WHERE user_id=?1 AND kind=?2 AND id=?3 AND ${owned}`).bind(o,k,i).first();

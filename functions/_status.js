@@ -27,7 +27,6 @@ import { HttpError, db, pace, clientIp, fromB64url, body as readJson } from "./_
 import { appsSite, homeSite, tickHost, siteFetch } from "./_sites.js";
 import { tickAuthOk, pushTo, pushToSub, pushEndpointOk, vapid } from "./_notify.js";
 import { emailReady, sendEmail, emailBody } from "./_email.js";
-import { ignoreDuplicateColumn, schemaSetup } from "./_schema.js";
 import { buildOf } from "./_version.js";
 import { assets } from "./_min.js";
 import { notFound } from "./_app.js";
@@ -71,32 +70,8 @@ export function dayState(r) {
 const and = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`);
 const words = (v, n) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
 
-const ensureStatusSchema = schemaSetup(async (env) => {
-  const D = await db(env);
-  await D.batch([
-    D.prepare("CREATE TABLE IF NOT EXISTS status_checks (svc TEXT NOT NULL, at INTEGER NOT NULL, s INTEGER NOT NULL, ms INTEGER, PRIMARY KEY (svc, at))"),
-    D.prepare("CREATE INDEX IF NOT EXISTS status_checks_at ON status_checks(at)"),
-    D.prepare("CREATE TABLE IF NOT EXISTS status_days (day TEXT NOT NULL, svc TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, slow INTEGER NOT NULL DEFAULT 0, down INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, svc))"),
-    D.prepare("CREATE TABLE IF NOT EXISTS status_now (svc TEXT PRIMARY KEY, s INTEGER NOT NULL, ms INTEGER, version TEXT, why TEXT, at INTEGER NOT NULL, bad INTEGER NOT NULL DEFAULT 0, good INTEGER NOT NULL DEFAULT 0)"),
-    D.prepare("CREATE TABLE IF NOT EXISTS status_report_cursor (id INTEGER PRIMARY KEY, at INTEGER NOT NULL CONSTRAINT status_report_fresh CHECK (at >= 0))"),
-    D.prepare("CREATE TABLE IF NOT EXISTS status_incidents (id TEXT PRIMARY KEY, title TEXT NOT NULL, svcs TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER, updates TEXT NOT NULL)"),
-    D.prepare("CREATE INDEX IF NOT EXISTS status_incidents_started ON status_incidents(started)"),
-    D.prepare("CREATE TABLE IF NOT EXISTS status_maint (id TEXT PRIMARY KEY, title TEXT NOT NULL, text TEXT, svcs TEXT NOT NULL, starts INTEGER NOT NULL, ends INTEGER NOT NULL, created INTEGER NOT NULL, cancelled INTEGER)"),
-    // (each deploy: the site's Worker as its workflow says (recordDeploy), and any app whose version the checks see change)
-    D.prepare("CREATE TABLE IF NOT EXISTS status_deploys (id TEXT PRIMARY KEY, at INTEGER NOT NULL, what TEXT NOT NULL, version TEXT, note TEXT)"),
-    D.prepare("CREATE INDEX IF NOT EXISTS status_deploys_at ON status_deploys(at)"),
-    // (the Incident Desk's word on a bug code: fixed (at, and it's back if it's seen after), or muted until a time)
-    D.prepare("CREATE TABLE IF NOT EXISTS desk_codes (code TEXT PRIMARY KEY, state TEXT NOT NULL, at INTEGER NOT NULL, until INTEGER)"),
-    // (anyone's device asking to be told, no account: which apps, whether maintenance too)
-    D.prepare("CREATE TABLE IF NOT EXISTS status_subs (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, apps TEXT NOT NULL, maint INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)"),
-  ]);
-  // (what kind of incident, and a burst's bug code: added to a table made before them; and the Incident Desk's: whether it
-  // was a real outage (null: not said), the uptime taken back for one that wasn't, the write-up, the owner's own notes)
-  // (and held: a burst of people's reports, not shown until the owner says so)
-  for (const col of ["kind TEXT", "code TEXT", "outage INTEGER", "fixup TEXT", "writeup TEXT", "notes TEXT", "held INTEGER"]) await D.prepare(`ALTER TABLE status_incidents ADD COLUMN ${col}`).run().catch(ignoreDuplicateColumn);
-});
+// (the status_ and desk_codes tables are made by the database's migrations: migrations/)
 async function table(env) {
-  await ensureStatusSchema(env);
   return db(env);
 }
 

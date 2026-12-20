@@ -8,13 +8,13 @@
 // the app hides its GIF button. GIPHY_API_URL / GIPHY_MEDIA_URL: tests only.
 
 import { HttpError, json, requireUser, pace } from "./_pigeon.js";
+import { chatRoute } from "./_chatroute.js";
 
 const GIF_ID = /^[A-Za-z0-9]{5,40}$/;
 const MAX_GIF = 8 * 1024 * 1024;
 export const gifsReady = (env) => !!env.GIPHY_API_KEY;
 
-async function search({ request, env }) {
-  const u = await requireUser(request, env);
+async function search({ request, env, user: u }) {
   if (!gifsReady(env)) throw new HttpError(503, "GIF search isn’t set up yet.");
   await pace(env, "gifq:" + u.id, 300, 60 * 60e3);
   const q = new URL(request.url).searchParams;
@@ -45,8 +45,7 @@ async function search({ request, env }) {
 // through rather than being held in memory, which keeps each request well
 // inside Cloudflare's per-request CPU limit.
 const FILES = { p: ["200w_d.webp", "200w.webp"], f: ["giphy-downsized.gif", "200w.gif"] };
-async function file({ request, env }, id) {
-  const u = await requireUser(request, env);
+async function file({ request, env, user: u }, id) {
   if (!gifsReady(env)) throw new HttpError(503, "GIF search isn’t set up yet.");
   if (!GIF_ID.test(String(id || ""))) throw new HttpError(404, "No such GIF.");
   await pace(env, "giff:" + u.id, 1500, 60 * 60e3);
@@ -65,4 +64,4 @@ async function file({ request, env }, id) {
   throw new HttpError(502, "That GIF didn’t load. Try another.");
 }
 
-export const GIF_ROUTES = { "GET gif-search": search, "GET gif": file };
+export const GIF_ROUTES = { "GET gif-search": chatRoute({ access: "session" }, search), "GET gif": chatRoute({ access: "session" }, file) };

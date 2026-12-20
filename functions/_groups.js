@@ -23,6 +23,7 @@ import { findGroupFly, dropFly, reflyGroup } from "./_flyover.js";
 import { claimBird, freeBird } from "./_birds.js";
 import { reactsFor, dropReacts } from "./_reacts.js";
 import { endOf, spaceFlight, spaceKinds, isSpace } from "./_moon.js";
+import { chatRoute } from "./_chatroute.js";
 
 export const GROUP_MAX = 12;
 const GROUPS_EACH = 50;            // groups one person can be in
@@ -237,10 +238,9 @@ function event(D, gid, t, kind, actor, target = null, joined = false) {
 // (a new name, how long messages last, or how someone's messages go: words, not someone)
 const said = (kind) => kind === "rename" || kind === "vanish" || kind === "way";
 // Disappearing messages for the group: anyone in it can set it, and everyone sees who did.
-async function setVanish({ request, env }) {
-  const u = await requireUser(request, env);
+async function setVanish({ request, env, user: u, readBody }) {
   await limit(env, "gvanish:" + u.id, 30, 24 * 3600e3);
-  const b = await body(request), D = await db(env), g = await groupFor(D, u, b.id), ms = Number(b.ms);
+  const b = await readBody(), D = await db(env), g = await groupFor(D, u, b.id), ms = Number(b.ms);
   if (!vanishOk(ms)) throw new HttpError(400, "Choose off, 1 day, 7 days or 30 days.");
   if ((g.vanish || 0) !== ms) await D.batch([D.prepare("UPDATE pg_groups SET vanish = ?, vanish_by = ? WHERE id = ?").bind(ms || null, u.id, g.id), event(D, g.id, Date.now(), "vanish", u, String(ms)),
     ...pokes(D, (await membersOf(D, g.id)).map((m) => [m.user_id, g.id]))]);
@@ -280,10 +280,9 @@ async function groupView(env, u, gid) {
   return (await groupsForSync(env, u, Date.now())).find((g) => g.id === gid);
 }
 
-async function createGroup({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
+async function createGroup({ request, env, waitUntil, user: u, readBody }) {
   await limit(env, "group:" + u.id, 20, 24 * 3600e3);
-  const b = await body(request), D = await db(env), t = Date.now();
+  const b = await readBody(), D = await db(env), t = Date.now();
   const name = cleanGroupName(b.name), ids = await cleanMembers(D, u, b.members, []);
   const id = crypto.randomUUID();
   await D.batch([
@@ -299,10 +298,9 @@ async function createGroup({ request, env, waitUntil }) {
   waitUntil(groupAdded(env, u, got, { id, name }).catch(() => {}));
   return json({ group: await groupView(env, u, id) });
 }
-async function addMembers({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
+async function addMembers({ request, env, waitUntil, user: u, readBody }) {
   await limit(env, "groupadd:" + u.id, 60, 24 * 3600e3);
-  const b = await body(request), D = await db(env), g = await groupFor(D, u, b.id), t = Date.now();
+  const b = await readBody(), D = await db(env), g = await groupFor(D, u, b.id), t = Date.now();
   const ids = await cleanMembers(D, u, b.members, await membersOf(D, g.id));
   await D.batch(ids.flatMap((m) => [joinQ(D, g.id, m, u.id, t), event(D, g.id, t, "add", u, m, true)]));
   // (someone else filled it first: as many as there was room for, else none, and said why)
@@ -329,31 +327,28 @@ export async function leaveGroup(env, uid, gid) {
     D.prepare("DELETE FROM pg_gevents WHERE group_id = ?").bind(gid),
   ]);
 }
-async function leave({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
-  const D = await db(env), g = await groupFor(D, u, (await body(request)).id);
+async function leave({ request, env, waitUntil, user: u, readBody }) {
+  const D = await db(env), g = await groupFor(D, u, (await readBody()).id);
   await leaveGroup(env, u.id, g.id);
   waitUntil(typingClear(env, [["g:" + g.id, u.id]]));       // (no dots of theirs there for a moment longer)
   return json({ ok: true });
 }
-async function mute({ request, env }) {
-  const u = await requireUser(request, env);
-  const b = await body(request), D = await db(env), g = await groupFor(D, u, b.id);
+async function mute({ request, env, user: u, body: b }) {
+  const D = await db(env), g = await groupFor(D, u, b.id);
   await D.prepare("UPDATE pg_group_members SET muted = ? WHERE group_id = ? AND user_id = ?").bind(b.muted ? 1 : 0, g.id, u.id).run();
   return json({ ok: true, muted: !!b.muted });
 }
-async function rename({ request, env }) {
-  const u = await requireUser(request, env);
+async function rename({ request, env, user: u, readBody }) {
   await limit(env, "grename:" + u.id, 30, 24 * 3600e3);
-  const b = await body(request), D = await db(env), g = await groupFor(D, u, b.id);
+  const b = await readBody(), D = await db(env), g = await groupFor(D, u, b.id);
   const name = cleanGroupName(b.name);
   if (name !== g.name) await D.batch([D.prepare("UPDATE pg_groups SET name = ? WHERE id = ?").bind(name, g.id), event(D, g.id, Date.now(), "rename", u, name)]);
   return json({ group: await groupView(env, u, g.id) });
 }
-async function listMessages({ request, env }) {
-  // (?quiet=1: Today's engine reading who's waiting: not you seen, nor a day you used Chat on, as sync's)
+// (?quiet=1: Today's engine reading who's waiting: not you seen, nor a day you used Chat on, as sync's)
+const quietly = ({ request }) => ({ inflight: new URL(request.url).searchParams.get("quiet") !== "1" });
+async function listMessages({ request, env, user: u }) {
   const sp = new URL(request.url).searchParams;
-  const u = await requireUser(request, env, { inflight: sp.get("quiet") !== "1" });
   const D = await db(env), gid = String(sp.get("id") || ""), t = Date.now();
   if (!UUID_RE.test(gid)) throw new HttpError(404, "That group isn’t there any more.");
   // (the app asks every 15 s while a chat's open: the group, your friends, what you can see in it and its changes since
@@ -397,8 +392,7 @@ async function listMessages({ request, env }) {
   return chatJson(request, t, { messages: vs, events, reacts, turn: tn });
 }
 
-async function send({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
+async function send({ request, env, waitUntil, user: u, readBody }) {
   let meta, photo = null;
   if ((request.headers.get("Content-Type") || "").startsWith("multipart/form-data")) {
     const f = await new Response(await readCapped(request, MAX_PHOTO + MAX_BODY * 2 + GROUP_MAX * 4096, "That photo is too large. Try a smaller one."),
@@ -406,7 +400,7 @@ async function send({ request, env, waitUntil }) {
     try { meta = JSON.parse(f.get("meta")); } catch (_) { throw new HttpError(400, "That message was malformed."); }
     const p = f.get("photo");
     if (p && typeof p !== "string") photo = p;
-  } else meta = await body(request);
+  } else meta = await readBody();
   const id = String(meta.id || ""), sealed = String(meta.body || ""), keys = meta.keys && typeof meta.keys === "object" ? meta.keys : {};
   if (!UUID_RE.test(id)) throw new HttpError(400, "That message was malformed.");
   if (sealed.length < 20 || sealed.length > MAX_BODY) throw new HttpError(400, "That message is too long.");
@@ -559,10 +553,9 @@ export async function groupWay(D, u, gid, way, t = Date.now()) {
 
 // Call back a group message: every pigeon of it still in the air turns for home
 // (ones that already landed stay). If none had landed, its contents go too.
-async function recall({ request, env }) {
-  const u = await requireUser(request, env);
+async function recall({ request, env, user: u, readBody }) {
   await pace(env, "recall:" + u.id, 30, 60 * 60e3);
-  const id = String((await body(request)).id || ""), D = await db(env), t = Date.now();
+  const id = String((await readBody()).id || ""), D = await db(env), t = Date.now();
   const m = UUID_RE.test(id) && await D.prepare("SELECT * FROM pg_gmsgs WHERE id = ? AND sender = ?").bind(id, u.id).first();
   if (!m) throw new HttpError(404, "That pigeon isn’t yours to call back.");
   await groupFor(D, u, m.group_id);
@@ -587,9 +580,8 @@ async function recall({ request, env }) {
 
 // (my other phones told, and, unless I've read receipts off or hide when I'm online, the senders of what I've read: only
 // when something was waiting to be read)
-async function markRead({ request, env }) {
-  const u = await requireUser(request, env);
-  const D = await db(env), g = await groupFor(D, u, (await body(request)).id), t = Date.now(), now = Date.now();
+async function markRead({ request, env, user: u, readBody }) {
+  const D = await db(env), g = await groupFor(D, u, (await readBody()).id), t = Date.now(), now = Date.now();
   const waiting = "FROM pg_gdeliv d JOIN pg_gmsgs m ON m.id = d.msg_id WHERE d.user_id = ?1 AND m.group_id = ?2 AND d.read_at IS NULL AND d.deliver_at <= ?3 AND d.lost_at IS NULL";
   await D.batch([
     D.prepare(`INSERT INTO pg_pulse (user_id, chat, at) SELECT ?1, ?2, ?4 WHERE EXISTS (SELECT 1 ${waiting}) ON CONFLICT(user_id, chat) DO UPDATE SET at = MAX(at, excluded.at)`).bind(u.id, g.id, t, now),
@@ -601,8 +593,7 @@ async function markRead({ request, env }) {
   return json({ ok: true });
 }
 
-async function getPhoto({ request, env }, id) {
-  const u = await requireUser(request, env);
+async function getPhoto({ request, env, user: u }, id) {
   if (!UUID_RE.test(id || "")) throw new HttpError(404, "No such photo.");
   const D = await db(env), t = Date.now();
   const m = await D.prepare("SELECT * FROM pg_gmsgs WHERE id = ?").bind(id).first();
@@ -706,6 +697,6 @@ export async function removeFromGroups(env, uid) {
 }
 
 export const GROUP_ROUTES = {
-  "POST groups": createGroup, "POST group-add": addMembers, "POST group-leave": leave, "POST group-mute": mute, "POST group-name": rename, "POST group-vanish": setVanish,
-  "GET group-messages": listMessages, "POST group-messages": send, "POST group-read": markRead, "GET group-photo": getPhoto, "POST group-recall": recall,
+  "POST groups": chatRoute({ access: "session", body: { lazy: true } }, createGroup), "POST group-add": chatRoute({ access: "session", body: { lazy: true } }, addMembers), "POST group-leave": chatRoute({ access: "session", body: { lazy: true } }, leave), "POST group-mute": chatRoute({ access: "session", body: {} }, mute), "POST group-name": chatRoute({ access: "session", body: { lazy: true } }, rename), "POST group-vanish": chatRoute({ access: "session", body: { lazy: true } }, setVanish),
+  "GET group-messages": chatRoute({ access: "session", with: quietly }, listMessages), "POST group-messages": chatRoute({ access: "session", body: { lazy: true } }, send), "POST group-read": chatRoute({ access: "session", body: { lazy: true } }, markRead), "GET group-photo": chatRoute({ access: "session" }, getPhoto), "POST group-recall": chatRoute({ access: "session", body: { lazy: true } }, recall),
 };

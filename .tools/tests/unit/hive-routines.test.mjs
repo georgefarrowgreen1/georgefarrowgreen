@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { migrateAround } from './fixtures/migrations.mjs';
 import {routines,routineTick} from '../../../functions/_hive-routines.js';
 async function setup(t) {
   const sql = new DatabaseSync(':memory:');
   t.after(()=>sql.close());
   sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE pg_users(id TEXT PRIMARY KEY,delete_at INTEGER); INSERT INTO pg_users VALUES ('rider',NULL),('other',NULL)");
+  migrateAround(sql);   // (the rest of the schema, around that smaller pg_users)
   const statement = (query,args=[])=>({
     query,bind:(...next)=>statement(query,next),
     first:async()=>sql.prepare(query).get(...args) ?? null, all:async()=>({results:sql.prepare(query).all(...args)}),

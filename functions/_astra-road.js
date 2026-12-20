@@ -1,24 +1,11 @@
 // A private, explicitly backed up road. A garage save must never add, replace
 // or clear this data. No file, activity id, timestamps, title or GPS origin.
-import { tablesOnce } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
 import { licenceDB } from "./_astra-licence.js";
 import { HttpError, readCapped } from "./_pigeon.js";
 
 export const maxRoadBytes = 4 * 1024 * 1024;
 const invalid = () => new HttpError(400, "Choose a valid projected Astra road.");
-
-async function make(D) {
-  await D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_road (
-    user_id TEXT PRIMARY KEY NOT NULL REFERENCES pg_users(id) ON DELETE CASCADE,
-    revision INTEGER NOT NULL CHECK(revision>0), road BLOB
-  )`).run();
-}
-async function makeOnly(D) {
-  await D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_only_road (
-    user_id TEXT PRIMARY KEY NOT NULL REFERENCES fx_astra_riders(id) ON DELETE CASCADE,
-    revision INTEGER NOT NULL CHECK(revision>0), road BLOB
-  )`).run();
-}
 
 function valid(road) {
   if (!road || !Array.isArray(road.line) || typeof road.flat !== "boolean" ||
@@ -57,7 +44,7 @@ async function decode(blob) {
 export async function astraRoad(env, owner, value, sessionDigest) {
   const standalone = sessionDigest !== undefined;
   if (standalone) await licenceDB(env);
-  const D = standalone ? await tablesOnce(env, "astra_only_road", makeOnly) : await tablesOnce(env, "astra_road", make);
+  const D = await fitdb(env); // (made by the database's migrations: migrations/)
   const table = standalone ? "fx_astra_only_road" : "fx_astra_road";
   const live = standalone ? `SELECT r.id FROM fx_astra_riders r
     JOIN fx_astra_sessions s ON s.rider=r.id JOIN fx_astra_licences l ON l.id=r.licence

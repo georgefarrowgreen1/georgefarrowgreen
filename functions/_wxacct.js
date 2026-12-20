@@ -16,7 +16,7 @@ import { appearanceOf } from "./_appearance.js";
 import { HttpError, limit, deviceOf, db, randomToken, hex, sha256, clientNet, issueSession, pace } from "./_pigeon.js";
 import { cookieUser, sameOrigin, withCookie, withSession, cookieToken } from "./_account.js";
 import { takeHandback } from "./_handback.js";
-import { accountRoutes, json, body, signedIn } from "./_accountapi.js";
+import { accountRoutes, json, body, signedIn, route } from "./_accountapi.js";
 import { wxdb, wantOf, applyAccount, devicesOf, subscribe, leaveAccount, unitsForAccount } from "./_wxpush.js";
 import { isWeather } from "./_wxapp.js";
 
@@ -57,15 +57,13 @@ async function view(env, u) {
 }
 export const ACCOUNT_ROUTES = {
   // who's signed in (and what's kept), or { signedIn: false }; the cookie's life renewed while it's used
-  "GET me": async ({ request, env }) => {
+  "GET me": route({ access: "public" }, async ({ request, env }) => {
     const u = await cookieUser(request, env);
     if (!u) return json({ signedIn: false });
     return withCookie(json(await view(env, u)), request, env, u.token);
-  },
+  }),
   // a change: { base (the version it was made from), data }; 409 with what's kept now if that's moved on
-  "PUT me": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
+  "PUT me": route({ access: "session", origin: true, body: {} }, async ({ env, user: u, body: b }) => {
     if (b.owner != null && b.owner !== u.id) throw new HttpError(401, "Your account has changed. Reopen Weather.");
     await pace(env, `wxacct:${u.id}`, 240, 3600e3);
     const data = cleanData(b.data), base = Number.isInteger(b.base) ? b.base : -1, D = await wxdb(env), t = Date.now();
@@ -83,30 +81,28 @@ export const ACCOUNT_ROUTES = {
     // (new units: every device's notifications say them from now on, as when they're set on the account's page)
     if (newUnits) await unitsForAccount(env, u.id, data.settings);
     return json({ ver: base + 1, data });
-  },
+  }),
   // The account's own page, opened signed in as you (from the account's card): a code good once, for a minute, for this
   // sign-in, which the page swaps for one of its own (functions/api/account handoff), in whichever browser it opens in
-  "POST account-link": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), D = await db(env), t = Date.now();
+  "POST account-link": route({ access: "session", origin: true }, async ({ env, user: u }) => {
+    const D = await db(env), t = Date.now();
     await limit(env, "handoff:" + u.id, 30, 15 * 60e3);
     const code = randomToken(24);
     await D.batch([D.prepare("DELETE FROM pg_handoff WHERE expires < ?").bind(t),
       D.prepare("INSERT INTO pg_handoff (hash, user_id, session, expires) VALUES (?, ?, ?, ?)").bind(hex(await sha256(code)), u.id, u.sessionHash, t + 60e3)]);
     return json({ code });
-  },
+  }),
   // Signed in on the account's page, for Weather (functions/_handback.js): the code it was handed back with, and the
   // word Weather kept for it. Where the browser shares the site's sign-in, it's the one the page just made, and that's
   // all; where it doesn't (a test server's separate addresses), Weather's own, given to the browser, and no fresher
   // than the page's (Weather's asked for with no password: it mustn't count as having shown it's you when that didn't)
-  "POST handback": async ({ request, env }) => {
-    sameOrigin(request);
-    const { row, u, authAt } = await takeHandback(env, request, "weather", await body(request));
+  "POST handback": route({ access: "public", origin: true, body: {} }, async ({ request, env, body: b }) => {
+    const { row, u, authAt } = await takeHandback(env, request, "weather", b);
     const c = await cookieUser(request, env).catch(() => null);
     if (c && c.sessionHash === row.session) return withCookie(json(await view(env, c)), request, env, c.token);
     const token = await issueSession(env, u.id, request, authAt, row.session);
     return withSession(json(await view(env, u)), request, env, hex(await sha256(token)), true);
-  },
+  }),
   // signing out, and the profile, as on every such page on the site (functions/_accountapi.js: signing in is the
   // account's page's); signed out here, this device's notifications stay, as its own
   ...accountRoutes(view, { onSignOut: (env, u, b) => (b.endpoint ? leaveAccount(env, b.endpoint, u.id) : null), signIn: false }),

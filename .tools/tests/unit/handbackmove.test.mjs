@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db, issueSession, sha256, hex, b64url } from "../../../functions/_pigeon.js";
 import { onRequest } from "../../../functions/api/pigeon/[[path]].js";
 import { SESSION_COLUMNS } from "../../../functions/_sessions.js";
@@ -19,7 +20,7 @@ import { morningOf } from "../../../functions/_fitpush.js";
 // ---- D1 (as instant.test.mjs has it: a PRAGMA answered with its rows), every batch's statements noted ----
 const batches = [];
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => {
     const p = s.prepare(sql);

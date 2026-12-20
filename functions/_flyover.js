@@ -8,6 +8,7 @@
 import { HOUR, HttpError, json, db, body, requireUser, UUID_RE, haversineKm, chunks, pace } from "./_pigeon.js";
 import { stopsOf } from "./_moments.js";
 import { wavedNote } from "./_notify.js";
+import { chatRoute } from "./_chatroute.js";
 
 export const OVER_KM = 40;            // this close to where they are: over them
 const ENDS_KM = 100;                  // and well away from where it set off and where it lands: flying past, not leaving or arriving
@@ -108,11 +109,10 @@ export async function flyOnMine(D, me, ids) {
 }
 
 // Wave at a pigeon that flew over you: its sender hears of it.
-async function wave({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
+async function wave({ request, env, waitUntil, user: u, readBody }) {
   if (!u.pigeons) throw new HttpError(409, "Turn on pigeons to do that.");
   await pace(env, "wave:" + u.id, 60, HOUR);
-  const b = await body(request), id = String(b.id || ""), D = await db(env), t = Date.now();
+  const b = await readBody(), id = String(b.id || ""), D = await db(env), t = Date.now();
   if (!UUID_RE.test(id)) throw new HttpError(400, "That pigeon wasn’t found.");
   const r = await D.prepare("SELECT * FROM pg_flyover WHERE msg_id = ? AND user_id = ? AND told IS NOT NULL").bind(id, u.id).first();
   if (!r) throw new HttpError(404, "That pigeon hasn’t flown over you.");
@@ -125,4 +125,4 @@ async function wave({ request, env, waitUntil }) {
   return json({ ok: true, waved: t });
 }
 
-export const FLY_ROUTES = { "POST wave": wave };
+export const FLY_ROUTES = { "POST wave": chatRoute({ access: "session", body: { lazy: true } }, wave) };

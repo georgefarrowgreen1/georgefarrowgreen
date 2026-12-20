@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { IFL } from './fixtures/roof.mjs';
+import { chatSource } from './fixtures/chatsource.mjs';
+import { mailSource } from './fixtures/mailsource.mjs';
 
 const main = new URL('../../../', import.meta.url);
-const chat = readFileSync(new URL('pigeon/app.js', main), 'utf8');
-const mail = IFL && readFileSync(new URL('email/public/app.js', IFL), 'utf8');
+const chat = chatSource();
+const mail = IFL && mailSource(new URL('email/public/', IFL));
 const api = IFL && readFileSync(new URL('email/public/roof/api.js', IFL), 'utf8');
 const signin = IFL && readFileSync(new URL('email/public/roof/signin.js', IFL), 'utf8');
 const take = (source, pattern) => { const found = pattern.exec(source); assert.ok(found, String(pattern)); return found[0].replace(/^export /, ''); };

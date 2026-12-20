@@ -1,7 +1,7 @@
 // Private workspace metadata. No document, file, message or browser history is
 // accepted here. A conditional D1 write fences concurrent devices and deletion.
 import { HttpError } from "./_pigeon.js";
-import { tablesOnce } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
 
 const fail = (status, words) => { throw new HttpError(status, words); };
 const object = v => v && typeof v === "object" && !Array.isArray(v);
@@ -40,12 +40,9 @@ export function workspaceMetadata(value, owner) {
   if (new TextEncoder().encode(JSON.stringify(state)).length > WORKSPACE_BYTES) return fail(413, "That workspace layout is too large.");
   return state;
 }
-async function make(D) {
-  await D.prepare("CREATE TABLE IF NOT EXISTS ifl_workspaces (user_id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0, state TEXT, operation_id TEXT, modified INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0)").run();
-}
 export async function workspacesdb(env) {
   if (!env.DB) return fail(503, "Workspace sync is unavailable. Try again later.");
-  const D = await tablesOnce(env, "workspaces", make);
+  const D = await fitdb(env); // (made by the database's migrations: migrations/)
   return D.withSession ? D.withSession("first-primary") : D;
 }
 const live = "EXISTS (SELECT 1 FROM pg_users WHERE id = ?1 AND delete_at IS NULL)";

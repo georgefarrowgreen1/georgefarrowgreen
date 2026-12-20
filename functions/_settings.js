@@ -1,8 +1,7 @@
 // Settings 2. A single compare-and-swap updates both the inherited choice and
 // the effective value consumed by existing clients. No copying user profiles.
 import { HttpError, pace } from "./_pigeon.js";
-import { signedIn, body, json } from "./_accountapi.js";
-import { sameOrigin } from "./_account.js";
+import { json, route } from "./_accountapi.js";
 import { wxdb, unitsForAccount } from "./_wxpush.js";
 import { fitdb } from "./_fitness.js";
 
@@ -89,14 +88,15 @@ export async function changeSettings(db, app, id, change) {
 }
 
 export const settingsRoutes = Object.fromEntries(Object.keys(fields).flatMap(app =>
-  ["GET","PATCH"].map(method => [method+" settings/"+app, async ({request,env})=>{
-    if (method==="PATCH") sameOrigin(request);
-    const {id}=await signedIn(request,env);
-    if (request.headers.get("X-Inflite-Owner")!==id) throw new HttpError(401,"Your account changed. Reopen Settings.");
+  // (signed in, as the account Settings was opened for: its X-Inflite-Owner; a change from Settings' own page)
+  ["GET","PATCH"].map(method => [method+" settings/"+app, route({access:"session",origin:method==="PATCH",guard:({request,user})=>{
+    if (request.headers.get("X-Inflite-Owner")!==user.id) throw new HttpError(401,"Your account changed. Reopen Settings.");
+  },...(method==="PATCH"?{body:{limit:1024,lazy:true}}:{})}, async ({env,user,readBody})=>{
+    const {id}=user;
     let change;
     if (method==="PATCH") {
       await pace(env,"prefs:"+id,120,3600e3);
-      change=await body(request,1024);
+      change=await readBody();
     }
     const db=await (app==="weather"?wxdb(env):fitdb(env));
     const result=await changeSettings(db,app,id,change);
@@ -105,5 +105,5 @@ export const settingsRoutes = Object.fromEntries(Object.keys(fields).flatMap(app
       await unitsForAccount(env,id,current.data.settings||{});
     }
     return json({id,...result});
-  }])
+  })])
 ));

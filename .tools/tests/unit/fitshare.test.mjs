@@ -12,6 +12,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db } from "../../../functions/_pigeon.js";
 import { fitdb } from "../../../functions/_fitness.js";
 import { shareFor, dropShare, doneIn, donesIn, addOffer, offersFor, answerOffer, sharesOf, offersOf, dropShares, daySpan, fitNow, OFFER_KEEP,
@@ -21,7 +22,7 @@ import { onRequest as fitnessApi } from "../../../functions/api/fitness/[[path]]
 import { issueSession, hex, sha256 } from "../../../functions/_pigeon.js";
 import { timesFor, timesAround } from "../../../functions/_times.js";
 
-const sql = new DatabaseSync(":memory:");
+const sql = migrate(new DatabaseSync(":memory:"));
 const val = (a) => a.map((x) => (typeof x === "boolean" ? +x : x === undefined ? null : x));
 const st = (q, a = []) => ({ bind: (...b) => st(q, b), first: async () => sql.prepare(q).get(...val(a)) ?? null,
   all: async () => ({ results: sql.prepare(q).all(...val(a)), meta: {} }), run: async () => ({ meta: { changes: Number(sql.prepare(q).run(...val(a)).changes) } }) });
@@ -31,6 +32,9 @@ const env = { DB: { prepare: (q) => st(q),
 const prep = env.DB.prepare;
 env.DB.prepare = (q) => { const s = prep(q); const wrap = (x) => ({ ...x, sql: q, bind: (...b) => wrap(x.bind(...b)) }); return wrap(s); };
 await db(env); await fitdb(env);
+// (Garmin's and Strava's waiting tables not there yet, as on a database from before them: the tests make them as they
+// first were, then add their figures, to see doneIn read around each)
+sql.exec("DROP TABLE fx_garmin_new; DROP TABLE fx_strava_new");
 const put = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`).run(...val(Object.values(row)));
 const H = 3600e3, now = Date.now();
 const count = (t) => sql.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;

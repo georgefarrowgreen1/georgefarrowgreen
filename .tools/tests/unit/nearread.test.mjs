@@ -2,10 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db, issueSession, sessionUser, sha256, hex } from "../../../functions/_pigeon.js";
 import { withCookie } from "../../../functions/_account.js";
 
-function d1(s = new DatabaseSync(":memory:"), seen = []) {
+function d1(s = migrate(new DatabaseSync(":memory:")), seen = []) {
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => {
     const p = s.prepare(sql);

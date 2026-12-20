@@ -17,7 +17,7 @@
 // and says only done or not, with the time, distance and stress where they're known. Never when it was started.
 
 import { HttpError, db, randomToken, UUID_RE } from "./_pigeon.js";
-import { fitdb, tablesOnce, cleanRoute } from "./_fitness.js";
+import { fitdb, cleanRoute } from "./_fitness.js";
 import { cleanAstraRidden } from "../fitness/routes-geometry.js";
 import { normPlan, zoneOk } from "../pigeon/cards.js";
 
@@ -32,30 +32,9 @@ export const SHARE_SPORTS = ["ride", "run", "swim", "walk", "row", "strength"];
 export const SHARE_ID = /^[A-Za-z0-9_-]{22}$/;
 const DAYKEY = /^\d{4}-\d\d-\d\d$/;
 
-async function makeShares(D) {
-  await D.batch([
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_shares (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, day TEXT NOT NULL, tz TEXT NOT NULL, sport TEXT NOT NULL,
-      made INTEGER NOT NULL, until INTEGER NOT NULL)`),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_shares_user ON fx_shares (user_id)"),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_shares_until ON fx_shares (until)"),
-  ]);
-}
-async function makeOffers(D) {
-  await D.batch([
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_offers (user_id TEXT NOT NULL, id TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, tz TEXT NOT NULL,
-      sport TEXT NOT NULL, wid TEXT NOT NULL, name TEXT NOT NULL, secs INTEGER NOT NULL, who TEXT NOT NULL, role TEXT NOT NULL,
-      far INTEGER NOT NULL DEFAULT 0, dry INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'new', made INTEGER NOT NULL, until INTEGER NOT NULL,
-      PRIMARY KEY (user_id, id))`),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_offers_until ON fx_offers (until)"),
-  ]);
-  // (Today First: the friend's id; whether a person's tap kept it; an invite's other times, JSON [[start, stop], …], at
-  // most 3, pending rows only. Each added once, to a table made before them)
-  await D.prepare("ALTER TABLE fx_offers ADD COLUMN with_id TEXT").run().catch(() => {});
-  await D.prepare("ALTER TABLE fx_offers ADD COLUMN taken INTEGER NOT NULL DEFAULT 0").run().catch(() => {});
-  await D.prepare("ALTER TABLE fx_offers ADD COLUMN opts TEXT").run().catch(() => {});
-}
-const sharesDb = (env) => tablesOnce(env, "shares", makeShares);
-const offersDb = (env) => tablesOnce(env, "offers", makeOffers);
+// (made by the database's migrations: migrations/)
+const sharesDb = (env) => fitdb(env);
+const offersDb = (env) => fitdb(env);
 
 // ---- days in a zone ----
 const WALL = new Map();

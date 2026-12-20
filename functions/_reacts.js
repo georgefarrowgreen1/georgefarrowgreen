@@ -6,6 +6,7 @@
 
 import { HttpError, json, body, db, requireUser, haversineKm, flightMs, UUID_RE, claimId, idTaken, pace } from "./_pigeon.js";
 import { pokes } from "./_pulse.js";
+import { chatRoute } from "./_chatroute.js";
 
 const SPEED = 9;                     // as fast as a rocket pigeon
 const lostBy = (x, t) => x.lost_at != null && t >= x.lost_at;
@@ -35,10 +36,9 @@ async function target(D, u, msgId, group) {
   return { other: m.sender === u.id ? null : m.sender, msg: m, group: m.group_id };
 }
 
-async function react({ request, env }) {
-  const u = await requireUser(request, env);
+async function react({ request, env, user: u, readBody }) {
   await pace(env, "react:" + u.id, 240, 60 * 60e3);
-  const b = await body(request), D = await db(env), t = Date.now();
+  const b = await readBody(), D = await db(env), t = Date.now();
   const id = String(b.id || ""), msgId = String(b.msg || ""), group = !!b.group;
   if (!UUID_RE.test(id) || !UUID_RE.test(msgId)) throw new HttpError(400, "That reaction was malformed.");
   if (await idTaken(D, id)) throw new HttpError(409, "That reaction was already sent.");
@@ -70,9 +70,8 @@ async function react({ request, env }) {
   const row = await D.prepare("SELECT * FROM pg_reacts WHERE id = ?").bind(id).first();
   return json({ react: reactView(u.id, row, t) });
 }
-async function unreact({ request, env }) {
-  const u = await requireUser(request, env);
-  const msgId = String((await body(request)).msg || ""), D = await db(env);
+async function unreact({ request, env, user: u, readBody }) {
+  const msgId = String((await readBody()).msg || ""), D = await db(env);
   const [{ results: [m] }, { results: [g] }] = await D.batch([D.prepare("SELECT sender, recipient FROM pg_msgs WHERE id = ?").bind(msgId),
     D.prepare("SELECT group_id FROM pg_gmsgs WHERE id = ?").bind(msgId)]);
   const members = g ? (await D.prepare("SELECT user_id FROM pg_group_members WHERE group_id = ?").bind(g.group_id).all()).results.map((r) => r.user_id) : [];
@@ -115,4 +114,4 @@ export async function dropReacts(env, { user, group }) {
   if (group) await D.prepare("DELETE FROM pg_reacts WHERE group_id = ?").bind(group).run();
 }
 
-export const REACT_ROUTES = { "POST react": react, "DELETE react": unreact };
+export const REACT_ROUTES = { "POST react": chatRoute({ access: "session", body: { lazy: true } }, react), "DELETE react": chatRoute({ access: "session", body: { lazy: true } }, unreact) };

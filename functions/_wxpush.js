@@ -91,61 +91,22 @@ export const LEASE = 3 * 60e3;
 const MAIL_DAY = 60, MAIL = "mail:";
 // roofs looked at for the sun coming out a tick, at most; and how long before a sunny spell it's told of
 const SUN_PLACES = 20, SUN_AHEAD = 90 * 60e3;
-const ensureSchema = schemaSetup(async (env) => {
-  // (the tables made as setup() makes them already, by this or another copy of the server: one look, not a dozen trips)
-  if ((await env.DB.prepare("SELECT v FROM wx_meta WHERE k = 'schema_fp'").first().catch(() => null))?.v === SCHEMA_FP) return;
-  await setup(env);
-  await env.DB.prepare("INSERT OR REPLACE INTO wx_meta (k, v) VALUES ('schema_fp', ?)").bind(SCHEMA_FP).run();
+// Weather's tables are made by the database's migrations (migrations/). What's left here is data, not schema: a device
+// from before devices (one place, its row's id its own) becomes one, once (wx_meta devs_v1), checked once per database
+// a copy of the server uses.
+const ensureDevices = schemaSetup(async (env) => {
+  if (!(await env.DB.prepare("SELECT 1 FROM wx_meta WHERE k = 'devs_v1'").first())) await env.DB.batch([
+    env.DB.prepare("UPDATE wx_subs SET dev = id WHERE dev IS NULL"),
+    env.DB.prepare(`INSERT OR IGNORE INTO wx_devs (dev, endpoint, p256dh, auth, units, brief_at, created, updated)
+      SELECT dev, endpoint, p256dh, auth, units, brief_at, created, updated FROM wx_subs`),
+    env.DB.prepare("INSERT OR IGNORE INTO wx_meta (k, v) VALUES ('devs_v1', '1')"),
+  ]);
 });
 export async function wxdb(env) {
   if (!env.DB) throw new HttpError(503, "Not set up.");
-  await ensureSchema(env);
+  await ensureDevices(env);
   return env.DB;
 }
-// The tables and their columns (each step safe to run again). SCHEMA_FP is its own text's fingerprint, so any change
-// here has every copy of the server run it once more.
-async function setup(env) {
-    await env.DB.batch([
-      env.DB.prepare(`CREATE TABLE IF NOT EXISTS wx_subs (id TEXT PRIMARY KEY, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
-        lat REAL NOT NULL, lon REAL NOT NULL, name TEXT, rain INTEGER NOT NULL DEFAULT 0, brief INTEGER NOT NULL DEFAULT 0, brief_at TEXT,
-        units TEXT, tz_off INTEGER, last_rain INTEGER, last_brief TEXT, created INTEGER, updated INTEGER, fails INTEGER NOT NULL DEFAULT 0, last_ok INTEGER)`),
-      env.DB.prepare("CREATE TABLE IF NOT EXISTS wx_obs (station TEXT NOT NULL, day TEXT NOT NULL, tmax REAL, tmin REAL, n INTEGER, PRIMARY KEY (station, day))"),
-      env.DB.prepare("CREATE INDEX IF NOT EXISTS wx_obs_day ON wx_obs (day)"),
-      env.DB.prepare("CREATE TABLE IF NOT EXISTS wx_meta (k TEXT PRIMARY KEY, v TEXT)"),
-    ]);
-    // columns added since the table was first made (an older table gains them and keeps its rows)
-    // (warn: official warnings wanted; told: those already told of, alerts.js warningAlert)
-    // (dev: the device's, a row for each of its places)
-    // (solar: the roof there, for the sun coming out on its panels, { faces, pitch, alert }; last_sun: when that was last
-    // told of, { day, n, start })
-    for (const col of ["fails INTEGER NOT NULL DEFAULT 0", "last_ok INTEGER", "warn INTEGER NOT NULL DEFAULT 0", "told TEXT", "dev TEXT", "solar TEXT", "last_sun TEXT"]) await env.DB.prepare(`ALTER TABLE wx_subs ADD COLUMN ${col}`).run().catch(() => {});
-    // The devices: each one's push address and keys, its units, its briefing's time, and the account it's signed in to
-    // (if it is: user_id). A device from before (one place, its row's id its own) becomes one here, once.
-    await env.DB.batch([
-      env.DB.prepare(`CREATE TABLE IF NOT EXISTS wx_devs (dev TEXT PRIMARY KEY, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, user_id TEXT,
-        label TEXT, units TEXT, brief_at TEXT, created INTEGER, updated INTEGER)`),
-      env.DB.prepare("CREATE INDEX IF NOT EXISTS wx_devs_user ON wx_devs (user_id)"),
-      env.DB.prepare("CREATE INDEX IF NOT EXISTS wx_subs_dev ON wx_subs (dev)"),
-      env.DB.prepare("CREATE TABLE IF NOT EXISTS wx_accts (user_id TEXT PRIMARY KEY, data TEXT NOT NULL, ver INTEGER NOT NULL, updated INTEGER)"),
-    ]);
-    // (net: a hash of the network a device not signed in was turned on from, so one network can only turn on so many)
-    await env.DB.prepare("ALTER TABLE wx_devs ADD COLUMN net TEXT").run().catch(() => {});
-    // (sess: the sign-in a signed-in device was made one of the account's with; once that's ended, from anywhere, the
-    // device is no longer the account's: unlinkEnded)
-    await env.DB.prepare("ALTER TABLE wx_devs ADD COLUMN sess TEXT").run().catch(() => {});
-    // (via: "hub" for a device InFlite's one device route made (functions/_devices.js, deviceFor below), so a rollback can
-    // take back exactly those, and one whose sign-in has ended is deleted rather than kept as a device of its own)
-    await env.DB.prepare("ALTER TABLE wx_devs ADD COLUMN via TEXT").run().catch(() => {});
-    if (!(await env.DB.prepare("SELECT 1 FROM wx_meta WHERE k = 'devs_v1'").first())) await env.DB.batch([
-      env.DB.prepare("UPDATE wx_subs SET dev = id WHERE dev IS NULL"),
-      env.DB.prepare(`INSERT OR IGNORE INTO wx_devs (dev, endpoint, p256dh, auth, units, brief_at, created, updated)
-        SELECT dev, endpoint, p256dh, auth, units, brief_at, created, updated FROM wx_subs`),
-      env.DB.prepare("INSERT OR IGNORE INTO wx_meta (k, v) VALUES ('devs_v1', '1')"),
-    ]);
-    // (each day's hours at the airport: temperature, dew point, wind and gusts, for tuning more than the highs and lows)
-    await env.DB.prepare("ALTER TABLE wx_obs ADD COLUMN hours TEXT").run().catch(() => {});
-}
-const SCHEMA_FP = (() => { let h = 2166136261; for (const c of setup.toString()) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return "w" + h.toString(36); })();
 const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 const idOf = async (endpoint) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint))).slice(0, 32);
 const r2 = (v) => Math.round(v * 100) / 100;

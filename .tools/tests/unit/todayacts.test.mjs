@@ -12,6 +12,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db } from "../../../functions/_pigeon.js";
 import { tddb, todayExport, dropToday } from "../../../functions/_today.js";
 import { wxdb } from "../../../functions/_wxpush.js";
@@ -24,7 +25,7 @@ import { countedDb } from "../../../functions/_todaymorning.js";
 import * as A from "../../../functions/_todayacts.js";
 
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((x) => (typeof x === "boolean" ? +x : x === undefined ? null : x));
   const st = (sql, args = []) => ({
     bind: (...a) => st(sql, a),

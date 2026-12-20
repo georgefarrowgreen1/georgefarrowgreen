@@ -26,8 +26,8 @@ import { view as lockView, watch as lockWatch } from "./lock.js";
 import { readShareHash } from "../cards.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.21.1";
-export const NEWS = "Every button is Liquid Glass now: Send and Sign in the accent, lit along their top edge.";
+export const BUILD = "2.21.2";
+export const NEWS = "No visible change: Chat now loads in smaller parts, and its QR reader only when a scan needs it.";
 export const PROTOCOL = 1;
 export const SECTIONS = [["chats", "Chats"], ["friends", "Friends"]];
 

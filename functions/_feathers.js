@@ -10,6 +10,7 @@
    reference, so nothing is ever counted twice. Everyone started with feathers
    for what their pigeons had already done. */
 import { json, db, body, requireUser, HttpError, UUID_RE, pace } from "./_pigeon.js";
+import { chatRoute } from "./_chatroute.js";
 
 // [id, name, feathers, emoji]
 export const ITEMS = [
@@ -60,14 +61,12 @@ async function walletFor(D, uid, t) {
     recent: recent.results.map((r) => ({ n: r.n, at: r.at, why: r.why === "buy" ? `Bought ${ITEM.get(r.ref.slice(4))?.[1] || "something"}` : r.why.startsWith("streak") ? `A ${r.why.slice(7)}-day streak` : WHY[r.why] || r.why })),
   };
 }
-async function wallet({ request, env }) {
-  const u = await requireUser(request, env);
+async function wallet({ request, env, user: u }) {
   return json(await walletFor(await db(env), u.id, Date.now()));
 }
-async function buy({ request, env }) {
-  const u = await requireUser(request, env);
+async function buy({ request, env, user: u, readBody }) {
   await pace(env, "feathers:" + u.id, 60, 3600e3);
-  const id = String((await body(request)).item || ""), it = ITEM.get(id), D = await db(env), t = Date.now();
+  const id = String((await readBody()).item || ""), it = ITEM.get(id), D = await db(env), t = Date.now();
   if (!it) throw new HttpError(404, "That isn’t in the shop.");
   await ensureFeathers(D);
   if (await D.prepare("SELECT 1 FROM pg_kit WHERE user_id = ? AND item = ?").bind(u.id, id).first()) throw new HttpError(409, `You already have the ${it[1].toLowerCase()}.`);
@@ -84,9 +83,8 @@ async function buy({ request, env }) {
   return json(await walletFor(D, u.id, t));
 }
 // Put something you own on one of your pigeons (it comes off any other), or take it off (item: null)
-async function wear({ request, env }) {
-  const u = await requireUser(request, env);
-  const b = await body(request), bird = String(b.bird || ""), item = b.item == null ? null : String(b.item), D = await db(env), t = Date.now();
+async function wear({ request, env, user: u, body: b }) {
+  const bird = String(b.bird || ""), item = b.item == null ? null : String(b.item), D = await db(env), t = Date.now();
   if (!UUID_RE.test(bird)) throw new HttpError(404, "That pigeon wasn’t found.");
   if (item && (!isItem(item) || !(await D.prepare("SELECT 1 FROM pg_kit WHERE user_id = ? AND item = ?").bind(u.id, item).first()))) throw new HttpError(403, "Buy it first.");
   const own = await D.prepare("SELECT 1 FROM pg_birds WHERE id = ? AND owner = ? AND retired_at IS NULL AND lost_at IS NULL").bind(bird, u.id).first();
@@ -98,4 +96,4 @@ async function wear({ request, env }) {
   return json(await walletFor(D, u.id, t));
 }
 export const itemView = (id) => { const it = ITEM.get(id); return it ? { id, name: it[1], emoji: it[3] } : null; };
-export const FEATHER_ROUTES = { "GET feathers": wallet, "POST feathers-buy": buy, "POST bird-wear": wear };
+export const FEATHER_ROUTES = { "GET feathers": chatRoute({ access: "session" }, wallet), "POST feathers-buy": chatRoute({ access: "session", body: { lazy: true } }, buy), "POST bird-wear": chatRoute({ access: "session", body: {} }, wear) };

@@ -17,6 +17,7 @@
    before), so its going says nothing of when, or whether, it was read. */
 import { json, db, requireUser, body, HttpError, DAY } from "./_pigeon.js";
 import { pokes } from "./_pulse.js";
+import { chatRoute } from "./_chatroute.js";
 
 export const VANISH = [DAY, 7 * DAY, 30 * DAY];
 export const vanishOk = (ms) => ms === 0 || VANISH.includes(ms);
@@ -35,9 +36,8 @@ export async function vanishFor(D, uid) {
   return new Map(results.map((r) => [r.a === uid ? r.b : r.a, { ms: r.ms, by: r.by, at: r.at }]));
 }
 
-async function setPair({ request, env }) {
-  const u = await requireUser(request, env);
-  const b = await body(request), ms = Number(b.ms), other = String(b.with || "");
+async function setPair({ request, env, user: u, body: b }) {
+  const ms = Number(b.ms), other = String(b.with || "");
   if (!vanishOk(ms)) throw new HttpError(400, "Choose off, 1 day, 7 days or 30 days.");
   const D = await db(env);
   const ok = await D.prepare("SELECT 1 FROM pg_links WHERE status = 'ok' AND ((a = ?1 AND b = ?2) OR (a = ?2 AND b = ?1))").bind(u.id, other).first();
@@ -97,4 +97,4 @@ export async function vanishSweep(env) {
   return ms.length + gs.length;
 }
 
-export const VANISH_ROUTES = { "POST vanish": setPair };
+export const VANISH_ROUTES = { "POST vanish": chatRoute({ access: "session", body: {} }, setPair) };

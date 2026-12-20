@@ -1,6 +1,7 @@
 // Independent Astra identities. These records and bearer tokens never create
 // an InFlite identity, session or cookie, or grant access to InFlite data.
-import { tablesOnce } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
+import { schemaSetup } from "./_schema.js";
 import { HttpError, hex, limit, pace, safeEqual, sha256 } from "./_pigeon.js";
 
 const randomHex = (bytes = 16) => hex(crypto.getRandomValues(new Uint8Array(bytes)));
@@ -14,43 +15,14 @@ const badKey = () => new HttpError(400, "Check your Astra licence key.");
 const badRecovery = () => new HttpError(400, "Check your Astra handle and recovery code.");
 const day = 24 * 3600e3;
 
-async function make(D) {
-  await D.batch([
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_licences (
-      id TEXT PRIMARY KEY NOT NULL, digest TEXT UNIQUE, issued_at INTEGER NOT NULL,
-      claimed_at INTEGER, revoked_at INTEGER
-    )`),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_issued ON fx_astra_licences(issued_at DESC, id DESC)"),
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_riders (
-      id TEXT PRIMARY KEY NOT NULL, handle TEXT UNIQUE NOT NULL,
-      licence TEXT NOT NULL UNIQUE REFERENCES fx_astra_licences(id) ON DELETE CASCADE,
-      salt TEXT NOT NULL, password TEXT NOT NULL, created_at INTEGER NOT NULL
-    )`),
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_sessions (
-      digest TEXT PRIMARY KEY NOT NULL, rider TEXT NOT NULL REFERENCES fx_astra_riders(id) ON DELETE CASCADE,
-      expires_at INTEGER NOT NULL
-    )`),
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_recovery (
-      rider TEXT PRIMARY KEY NOT NULL REFERENCES fx_astra_riders(id) ON DELETE CASCADE,
-      digest TEXT NOT NULL UNIQUE
-    )`),
-    // One row per access session. Tabs restored with the same trusted key share
-    // a public device id, but only the original row holds the rotating digest.
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_clients (
-      access_digest TEXT PRIMARY KEY NOT NULL REFERENCES fx_astra_sessions(digest) ON DELETE CASCADE,
-      id TEXT NOT NULL, client TEXT NOT NULL, label TEXT NOT NULL, seen_at INTEGER NOT NULL,
-      allow_trust INTEGER NOT NULL, refresh_hash TEXT UNIQUE, trusted_until INTEGER
-    )`),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_client_group ON fx_astra_clients(id)"),
-    D.prepare("CREATE UNIQUE INDEX IF NOT EXISTS fx_astra_client_trust ON fx_astra_clients(id) WHERE refresh_hash IS NOT NULL"),
-    D.prepare(`INSERT INTO fx_astra_clients(access_digest,id,client,label,seen_at,allow_trust)
+// The tables are made by the database's migrations (migrations/). One row per access session in fx_astra_clients:
+// tabs restored with the same trusted key share a public device id, but only the original row holds the rotating
+// digest. (A data fix kept from when fx_astra_clients was made, not schema: sessions from before it get their row.
+// Safe to run again; once per database a copy of the server uses.)
+const sessionClients = schemaSetup(env => env.DB.prepare(`INSERT INTO fx_astra_clients(access_digest,id,client,label,seen_at,allow_trust)
       SELECT digest,lower(hex(randomblob(16))),'session','Astra session',expires_at-86400000,0
-      FROM fx_astra_sessions s WHERE NOT EXISTS (SELECT 1 FROM fx_astra_clients c WHERE c.access_digest=s.digest)`),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_expiry ON fx_astra_sessions(expires_at)"),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_devices ON fx_astra_sessions(rider)"),
-  ]);
-}
-export const licenceDB = env => tablesOnce(env, "astra_licences", make);
+      FROM fx_astra_sessions s WHERE NOT EXISTS (SELECT 1 FROM fx_astra_clients c WHERE c.access_digest=s.digest)`).run());
+export const licenceDB = async env => { const D = await fitdb(env); await sessionClients(env); return D; };
 
 function publicRow(row) {
   return {

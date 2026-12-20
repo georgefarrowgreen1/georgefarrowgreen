@@ -9,13 +9,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db, issueSession, hex, sha256 } from "../../../functions/_pigeon.js";
 import { fitdb, dropFitness } from "../../../functions/_fitness.js";
 import { onRequest as fitnessApi } from "../../../functions/api/fitness/[[path]].js";
 import { addTodayOffer, addOffer, daySpan } from "../../../functions/_fitshare.js";
 import { setTime, timesExport, dropTimes, timeFor } from "../../../functions/_fittimes.js";
 
-const sql = new DatabaseSync(":memory:");
+const sql = migrate(new DatabaseSync(":memory:"));
 const val = (a) => a.map((x) => (typeof x === "boolean" ? +x : x === undefined ? null : x));
 const st = (q, a = []) => ({ sql: q, bind: (...b) => st(q, b), first: async () => sql.prepare(q).get(...val(a)) ?? null,
   all: async () => ({ results: sql.prepare(q).all(...val(a)), meta: {} }), run: async () => ({ meta: { changes: Number(sql.prepare(q).run(...val(a)).changes) } }) });

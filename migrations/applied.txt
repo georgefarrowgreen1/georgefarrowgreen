@@ -1,0 +1,6 @@
+# The migrations production's bio-db has (its d1_migrations table), one file name a line. The deploy's own
+# `wrangler d1 migrations apply` records them there itself; this list is for a deploy whose token can't reach D1
+# (Cloudflare's code 7403), which goes ahead only when every migration here is on this list, so new code never meets a
+# database without its tables. Add a migration's name here once it's applied to production by hand.
+0001_baseline.sql
+0002_astra_and_races.sql

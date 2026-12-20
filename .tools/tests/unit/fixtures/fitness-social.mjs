@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./migrations.mjs";
 import { db } from "../../../../functions/_pigeon.js";
 import { fitdb } from "../../../../functions/_fitness.js";
 import { social } from "../../../../functions/_fit-social.js";
@@ -6,6 +7,7 @@ import { social } from "../../../../functions/_fit-social.js";
 export async function fixture(alexId = "alex-internal") {
   const sql = new DatabaseSync(":memory:");
   sql.exec("PRAGMA foreign_keys=ON");
+  migrate(sql);
   const statement = (q, values = []) => {
     const stmt = () => sql.prepare(q);
     return {

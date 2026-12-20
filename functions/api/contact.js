@@ -1,6 +1,7 @@
-import { json } from "../_auth.js";
+import { json, failed } from "../_auth.js";
 import { HttpError, EMAIL_RE, clientIp, clientNet, limit } from "../_pigeon.js";
 import { body as readBody } from "../_accountapi.js";
+import { routes } from "../_routes.js";
 import { saveMessage } from "../_messages.js";
 import { emailReady, emailBody, sendEmail, linkOrigin, ukTime } from "../_email.js";
 
@@ -40,12 +41,19 @@ async function notifyOwner(env, request, { name, email, message }) {
   return true;
 }
 
-export async function onRequestPost({ request, env, waitUntil }) {
-  // (a page on another site can't send one: the site's own page says where it's from, and a tool says nothing)
-  const from = request.headers.get("Origin");
-  if (from && from !== new URL(request.url).origin) return json({ error: "Invalid request." }, 403);
-  let body = {};
-  try { body = await readBody(request, 16 * 1024); } catch (_) { return json({ error: "Invalid request." }, 400); }
+// Anyone may send one (functions/_routes.js), from the site's own page: a page on another site can't send one (the
+// site's own page says where it's from, and a tool says nothing). A body that isn't a small JSON object, of whatever
+// kind, is "Invalid request." too.
+const route = routes({
+  origin: (request) => {
+    const from = request.headers.get("Origin");
+    if (from && from !== new URL(request.url).origin) throw new HttpError(403, "Invalid request.");
+  },
+  read: (request, max) => readBody(request, max).catch(() => { throw new HttpError(400, "Invalid request."); }),
+  fail: failed,
+});
+
+export const onRequestPost = route({ access: "public", origin: true, body: { limit: 16 * 1024 } }, async ({ request, env, waitUntil, body }) => {
 
   // Honeypot: real users never fill this. Pretend success to waste bot time.
   if (clip(body.website, 100)) return json({ ok: true });
@@ -100,5 +108,5 @@ export async function onRequestPost({ request, env, waitUntil }) {
   }
   const delivered = await delivery;
   return delivered || saved ? json({ ok: true }) : json({ error: "Couldn’t send right now. Please try again later." }, 502);
-}
+});
 
