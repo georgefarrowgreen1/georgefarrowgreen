@@ -44,10 +44,18 @@ test("0001 applied twice, or on production's own schema, changes nothing", () =>
   assert.equal(dump(prod), before);
 });
 
+// (migrations/applied.txt: those production has, for a deploy whose token can't reach D1: .github/workflows/worker-deploy.yml)
+test("applied.txt names only migrations there are, in order, from the first", () => {
+  const files = migrationFiles();
+  const listed = readFileSync(new URL("applied.txt", MIGRATIONS), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  assert.deepEqual(listed, files.slice(0, listed.length));
+  assert.ok(listed.length >= 1);
+});
+
 test("the migrations are numbered in order, with no gaps, and all apply to a fresh database (twice harmlessly)", () => {
   const files = migrationFiles();
   assert.deepEqual(files.map((f) => Number(f.slice(0, 4))), files.map((_, i) => i + 1));
-  assert.deepEqual(readdirSync(MIGRATIONS).filter((f) => !files.includes(f)), [], "only numbered .sql files in migrations/");
+  assert.deepEqual(readdirSync(MIGRATIONS).filter((f) => !files.includes(f) && f !== "applied.txt"), [], "only numbered .sql files in migrations/ (and applied.txt)");
   const s = migrate(new DatabaseSync(":memory:")), once = dump(s);
   migrate(s);
   assert.equal(dump(s), once);
