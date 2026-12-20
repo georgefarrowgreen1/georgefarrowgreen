@@ -28,7 +28,7 @@ import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js
 
 export const CONTRACT = 1;
 export const BUILD = "11.20.3";
-export const NEWS = "Astra riders look more like real cyclists: a naturally rounded back that arches over the shoulder blades, a slimmer, athletic build through the hips and thighs, and natural skin tones.";
+export const NEWS = "Astra riders look more natural: the back follows a gentle curve from the saddle to the shoulders, and skin tones no longer turn orange in warm light.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
