@@ -2493,10 +2493,7 @@ dialog.sheet { --text: var(--ifl-glass-text, var(--ifl-text)); --text-2: var(--i
 :is(.map-zoom, .radar-centre, .map-layers), .radar.light-map :is(.map-zoom, .radar-centre, .map-layers), .radar .layer-menu, .radar.light-map .layer-menu { --text: var(--ifl-glass-text, var(--ifl-text)); --text-2: var(--ifl-glass-muted, var(--ifl-muted)); --text-3: var(--text-2); --tint-blue: var(--ifl-glass-accent, var(--ifl-accent-ink)); color: var(--text); background: var(--ifl-glass-window, var(--ifl-glass-strong)); -webkit-backdrop-filter: var(--ifl-glass-window-blur, var(--ifl-glass-blur)); backdrop-filter: var(--ifl-glass-window-blur, var(--ifl-glass-blur)); }
 .radar :is(.map-zoom button, .radar-centre, .map-layers, .layer-menu button), .radar.light-map :is(.map-zoom button, .radar-centre, .map-layers, .layer-menu button) { color: var(--ifl-glass-text, var(--ifl-text)); }
 dialog.sheet .link { background: color-mix(in srgb, var(--tint-blue) 7%, var(--ifl-surface)); }
-@media (forced-colors: none) {
-  dialog#credits { background: var(--ifl-surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  #credits .sheet-head, #credits .credits { background: var(--ifl-surface); }
-}
+/* (Credits too: on the glass window, as every sheet) */
 }
 }
 

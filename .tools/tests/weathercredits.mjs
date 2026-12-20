@@ -37,8 +37,11 @@ try{for(const mode of ['standalone','module'])for(const scheme of ['light','dark
    const background=getComputedStyle(dialog).backgroundColor;
    const header=dialog.querySelector('.sheet-head,.ifs-head');
    const head=getComputedStyle(header,dialog.classList.contains('ifl-sheet')?'::before':null).backgroundColor;
-   return background==='rgb(255, 255, 255)'&&head===background;
- }),'sheet and header use the same white surface');
+   // (Credits is on the glass every sheet is: its window; in InFlite its header the stronger glass, and in Weather's own
+   // page, the window's own, with nothing of its own over it)
+   const probe=(v)=>{const i=dialog.appendChild(document.createElement('i'));i.style.backgroundColor=`var(${v})`;const c=getComputedStyle(i).backgroundColor;i.remove();return c;};
+   return background===probe('--ifl-glass-window')&&(dialog.classList.contains('ifl-sheet')?head===probe('--ifl-glass-strong'):head==='rgba(0, 0, 0, 0)');
+ }),'sheet and header use InFlite\'s sheet glass');
  ok(await brand.getAttribute('href')==='https://inflite.ai/','branding links to InFlite');
  ok(await details.getAttribute('open')===null,'full attributions collapsed by default');
  ok(await page.locator('a[href="https://open-meteo.com/"]').count()===1,'Open-Meteo appears once in the source list');
