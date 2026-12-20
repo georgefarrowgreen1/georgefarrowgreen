@@ -55,8 +55,8 @@ import { moveIn, notAvailable, OLD_HOME, textSize } from "./app-start.js";
 
 // Pigeon kinds: [id, name, speed, loft size]. Standard is free on your turn;
 // swift, turbo and rocket fly any time and come from lofts that refill through the day.
-const APP_VERSION = "2.21.2";            // shown in InFlite's menu
-const APP_NEWS = "No visible change: Chat now loads in smaller parts, and its QR reader only when a scan needs it.";
+const APP_VERSION = "2.21.3";            // shown in InFlite's menu
+const APP_NEWS = "The on-device assistant is now just Hive: “Review with Hive” in a chat’s menu.";
 // A private read/decrypt must never complete into a later account or sign-in lifetime.
 let privacyEpoch = 0;
 const privacyLease = () => ({ id: S.me?.id, token: S.token, priv: S.priv, pub: S.myPub, epoch: privacyEpoch });

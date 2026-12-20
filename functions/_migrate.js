@@ -16,7 +16,10 @@ const TABLE = `CREATE TABLE IF NOT EXISTS "d1_migrations"(
 		applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
 );`;
 
-/** @type {WeakMap<object, Promise<string[]>>} */
+// (the answer, once a check has finished; never the check itself. A Worker's promise settles only in the request that
+// made it, so a check shared with later requests fails all of them when its own request is cancelled, as a phone on a
+// weak signal cancels them; each request before the first answer runs its own check, which two copies already survive)
+/** @type {WeakMap<object, string[]>} */
 const ready = new WeakMap();
 
 /**
@@ -26,15 +29,13 @@ const ready = new WeakMap();
  * @param {{ name: string, statements: string[] }[] | null} [list]
  * @returns {Promise<string[]>}
  */
-export function migrated(env, list = MIGRATIONS) {
-  if (!list?.length || !env?.DB) return Promise.resolve([]);
-  let p = ready.get(env.DB);
-  if (!p) {
-    p = apply(env, list);
-    ready.set(env.DB, p);
-    p.catch(() => ready.delete(env.DB));
-  }
-  return p;
+export async function migrated(env, list = MIGRATIONS) {
+  if (!list?.length || !env?.DB) return [];
+  const known = ready.get(env.DB);
+  if (known) return known;
+  const applied = await apply(env, list);
+  if (!ready.has(env.DB)) ready.set(env.DB, applied);
+  return /** @type {string[]} */ (ready.get(env.DB));
 }
 
 /**

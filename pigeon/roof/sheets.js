@@ -456,7 +456,7 @@ export function holdItems(ctx, target = {}) {
       !value.flight?.flying && !value.flight?.lost && k.get('state')?.state==='ready';
     const local=k.fw.workspace?.local;
     if (local?.enabled() && eligible(m) && x.chat.id===chatId) items.push({
-      label:'Review with Hive Local',act:'local-review',run:()=>local.review({
+      label:'Review with Hive',act:'local-review',run:()=>local.review({
         single:true,insert:target.insert,
         rows:[{id:chatId,item:msgId,title:m.from==='me'?'You':k.person(m.from==='them'?chatId:m.from)?.name||'Message',text:m.text}],
         current:()=>{const next=k.msgOf(msgId);return next?.chat.id===chatId && eligible(next.m) && next.m.text===m.text}

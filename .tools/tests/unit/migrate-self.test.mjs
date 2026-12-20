@@ -97,3 +97,20 @@ test("none bundled (the repository, tests, the local stack) or no database: noth
   assert.deepEqual(await migrated({ DB: d1() }), []);
   assert.deepEqual(await migrated({}, LIST), []);
 });
+
+test("a check cut short with its request (a phone dropping it) never fails the requests alongside it", async () => {
+  const DB = d1(), BIO_KV = kv(), real = DB.prepare;
+  let first = true;
+  // (the cancelled request's first database read never comes back to it; the others' do)
+  const env = { DB: { ...DB, prepare: (q) => {
+    const s = real(q);
+    if (!first) return s;
+    first = false;
+    return { ...s, run: async () => { throw new Error("This promise was created by a request that has since ended"); } };
+  } }, BIO_KV };
+  const [cut, other] = await Promise.allSettled([migrated(env, LIST), migrated(env, LIST)]);
+  assert.equal(cut.status, "rejected");
+  assert.equal(other.status, "fulfilled");
+  assert.deepEqual(names(DB), LIST.map((m) => m.name));
+  assert.deepEqual(await migrated(env, LIST), other.value, "the next request has the answer");
+});
