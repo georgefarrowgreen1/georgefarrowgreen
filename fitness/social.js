@@ -212,6 +212,7 @@ export function view(el, ctx) {
     theme: () => ctx.fw.theme(),
     busy: (on) => ctx.core.hold(hold, on),
     go: ctx.goFitness,
+    rideMap: (id, o) => ctx.core.rideMapPicture?.(id, o),
     integrated: true,
   });
 }
@@ -408,23 +409,64 @@ export function mountSocial(el, opts) {
         ? "All current and future members of " + scope(p) + " can see this post."
         : "Only you can see this on your profile.";
   const stat = (k, v) => html`<div><small>${k}</small><b>${v}</b></div>`;
+  // Your own rides on a real map (outdoors: the map's tiles; Astra: its land), from the host's rideMap(activity, { light })
+  // → an image URL: asked for as a card comes near the screen, kept by activity and look, so a card drawn again has it at
+  // once; the route's outline meanwhile, and where there's no map to be had
+  const maps = new Map(), asked = new Set();
+  const look = () => host.dataset.mode === "dark" ? "dark" : "light";
+  const mapUrl = (id) => id && opts.rideMap ? maps.get(id + "|" + look()) : null;
+  const rideMap = (p, id) => {
+    const url = mapUrl(id);
+    if (url) return html`<img class="rideMap" alt="${p.astra ? "Astra map of the ride" : "Map of the ride"}" src="${url}">`;
+    return html`<span class="rideMapSlot" ${id && opts.rideMap ? html`data-ride-map="${id}"` : ""}>${trace(p.shape, false, p.astraMap)}</span>`;
+  };
+  const putMap = (slot, url) => {
+    const img = doc.createElement("img");
+    img.className = "rideMap"; img.alt = "Map of the ride"; img.src = url;
+    const show = () => { if (slot.isConnected) slot.replaceWith(img); };
+    img.decode ? img.decode().then(show, show) : show();
+  };
+  const askMap = (slot) => {
+    const id = slot.dataset.rideMap, k = id + "|" + look();
+    if (maps.has(k)) return putMap(slot, maps.get(k));
+    if (asked.has(k)) return;
+    asked.add(k);
+    Promise.resolve(opts.rideMap(id, { light: look() === "light" })).then((url) => {
+      if (!url || stop.signal.aborted) return;
+      maps.set(k, url);
+      for (const el of shell.querySelectorAll("[data-ride-map]")) if (el.dataset.rideMap === id) putMap(el, url);
+    }).catch(() => {});
+  };
+  const near = "IntersectionObserver" in globalThis ? new IntersectionObserver((es) => {
+    for (const e of es) if (e.isIntersecting) { near.unobserve(e.target); askMap(e.target); }
+  }, { rootMargin: "500px 0px" }) : null;
+  let mapsT = 0;
+  const watchMaps = () => {
+    cancelAnimationFrame(mapsT);
+    mapsT = requestAnimationFrame(() => { for (const el of shell.querySelectorAll("[data-ride-map]")) near ? near.observe(el) : askMap(el); });
+  };
+  if (opts.rideMap) {
+    const cards = new MutationObserver(watchMaps);
+    cards.observe(shell, { childList: true, subtree: true });
+    stop.signal.addEventListener("abort", () => { cards.disconnect(); near?.disconnect(); cancelAnimationFrame(mapsT); });
+  }
   const stats = (p) =>
     p.sport === "strength" ? html`<div class="stats">${stat("Duration", duration(p.seconds))}</div>` :
     html`<div class="stats">${stat("Distance", distance(p.distance))}${stat("Moving time", duration(p.seconds))}${p.sport === "run" ? stat("Avg pace", pace(p)) : p.ascent == null && p.distance && p.seconds ? stat("Avg speed", speed(p)) : stat("Elevation", climb(p.ascent))}</div>`;
   const eventTime = (e) => when(e.start) + "–" + time(e.end);
   function personalCard(p) {
     const author = self() || { id:"local", name:opts.account?.me?.name || "You" };
-    const label = { ride:"Ride", run:"Run", swim:"Swim", walk:"Walk", row:"Row", strength:"Strength" }[p.sport] || "Activity";
+    const label = p.astra ? "Astra" : { ride:"Ride", run:"Run", swim:"Swim", walk:"Walk", row:"Row", strength:"Strength" }[p.sport] || "Activity";
     const canPost = p.sport === "ride" || p.sport === "run";
     const action = "recording " + p.activity;
     return html`<article class="post card personalRide" data-slot="${p.slot}" data-recording="${p.activity}">
       <div class="posttop"><div class="author">${person(author)}
         <span class="by"><span class="postName"><b>${author.name}</b><span class="activityTime">${when(p.recorded)}</span></span>
-          <small>${icon(canPost ? p.sport : "activities", 16)}${label}${!data.offline && html`<i></i><span class="privateLabel">${icon("lock", 13)}Only you</span>`}</small>
+          <small>${icon(p.astra ? "mountain" : canPost ? p.sport : "activities", 16)}${label}${!data.offline && html`<i></i><span class="privateLabel">${icon("lock", 13)}Only you</span>`}</small>
         </span></div></div>
       <div class="postintro"><h2>${p.title}</h2></div>
       ${stats(p)}
-      ${p.shape && html`<div class="media showmap">${button(action, trace(p.shape, false, p.astraMap), "visual", "Open " + p.title)}</div>`}
+      ${(p.shape || mapUrl(p.activity)) && html`<div class="media showmap">${button(action, rideMap(p, p.activity), "visual", "Open " + p.title)}</div>`}
       <div class="actions">${button(action, [icon("activities", 19), "View activity"], "action")}
       <span class="grow"></span>${!data.offline && canPost && button("shareRecording " + p.activity, [icon("share",18),"Share"], "action")}</div>
     </article>`;
@@ -440,10 +482,10 @@ export function mountSocial(el, opts) {
     const audience = own || p.scope === "club" ? scope(p) : "";
     const by = [
       person(p.author),
-      html`<span class="by"><span class="postName"><b>${p.author.name}</b>${!preview && html`<span class="activityTime">${activityTime(p)}</span>`}</span><small>${icon(p.sport, 16)}${p.sport === "run" ? "Run" : "Ride"}${audience && html`<i></i><span class="postSource">${audience}</span>`}</small></span>`,
+      html`<span class="by"><span class="postName"><b>${p.author.name}</b>${!preview && html`<span class="activityTime">${activityTime(p)}</span>`}</span><small>${icon(p.astra ? "mountain" : p.sport, 16)}${p.astra ? "Astra" : p.sport === "run" ? "Run" : "Ride"}${audience && html`<i></i><span class="postSource">${audience}</span>`}</small></span>`,
     ];
     const media = asMap
-      ? trace(p.shape, false, p.astraMap)
+      ? rideMap(p, own ? p.activity : null)
       : photo &&
         html`<img class="cover" loading="lazy" alt="Activity photo" src="${photo}">${trace(p.shape, true, p.astraMap)}`;
     return html`<article class="post card" data-slot="${p.slot}" data-post="${p.id}">
@@ -674,9 +716,10 @@ export function mountSocial(el, opts) {
         ${data.more && button("morePosts", "Load earlier activities")}
       </div></div>`;
   }
+  const astraRide = (a) => !!a.indoor && a.sport === "ride" && ["InFlite · Astra", "Astra for Mac"].includes(a.device);
   function localMap(a) {
     const r = a.sum?.route;
-    if (!a.indoor || !["InFlite · Astra", "Astra for Mac"].includes(a.device) || a.sport !== "ride" ||
+    if (!astraRide(a) ||
         !Array.isArray(r) || r.length < 4 || r.length > 96 || r.length % 2 ||
         !r.every(v => Number.isFinite(v) && v >= 0 && v <= 100)) return {};
     return { astraMap:true, shape:Array.from({ length:r.length/2 }, (_,i) => [r[2*i],r[2*i+1]]) };
@@ -684,7 +727,7 @@ export function mountSocial(el, opts) {
   function localFeed() {
     const posts = (opts.account?.acts || []).filter(a => !a.sample && a.start <= Date.now())
       .sort((a,b) => b.start - a.start).slice(0, 40).map(a => ({
-        personal:true, activity:a.id, recorded:a.start, title:a.name, sport:a.sport, ...localMap(a),
+        personal:true, activity:a.id, recorded:a.start, title:a.name, sport:a.sport, ...localMap(a), ...(astraRide(a) ? { astra:true } : {}),
         distance:a.sum?.dist, seconds:a.sum?.moving ?? a.sum?.secs, ascent:a.sum?.ascent,
       }));
     return { me:null, posts, offline:true };

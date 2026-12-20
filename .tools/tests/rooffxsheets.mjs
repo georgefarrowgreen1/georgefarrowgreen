@@ -185,7 +185,7 @@ for (const pg of ['numbers', 'units', 'nights', 'devices']) {
     await p.locator(`${H.fxSettingsPage('units')} [data-key=units] button[data-value=imperial]`).click();
     ok(await until(() => st.puts.length > n, 6000), 'a Units choice is saved (PUT /api/fitness/me, a moment later)');
     const put = st.puts.at(-1)?.data || {};
-    ok(put.prefs?.units === 'imperial' && put.prefs?.maps === undefined && put.prefs?.onboarded === true, 'only prefs.units changed in the record sent', JSON.stringify(put.prefs));
+    ok(put.prefs?.units === 'imperial' && put.prefs?.maps === 'tap' && put.prefs?.onboarded === true, 'only prefs.units changed in the record sent (maps on tap, as chosen, kept)', JSON.stringify(put.prefs));
     ok(JSON.stringify(put.prefs?.zzz) === '{"kept":1}' && JSON.stringify(put.extra) === '{"kept":true}', 'a key this build doesn’t know sent back as it came', JSON.stringify({ zzz: put.prefs?.zzz, extra: put.extra }));
     ok(put.profile?.ftp === 240 && put.rhythm?.days?.length === 7, 'the rest of the record as it was (numbers, Rhythm)');
   }

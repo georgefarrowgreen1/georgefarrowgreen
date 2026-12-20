@@ -69,15 +69,15 @@ function trend(acts,read) {
   const chart=h("section.fa-chart",{"aria-label":"Weekly progress"});
   const {weeks}=trainingWeeks(acts);
   const select=h("select",{"aria-label":"Sport for weekly progress"},
-    [["all","All sports"],["ride","Ride"],["run","Run"],["swim","Swim"],["walk","Walk"],["strength","Strength"],["row","Rowing"]]
-      .filter(([k])=>k==="all"||acts.some(a=>a.sport===k)).map(([value,text])=>h("option",{value,text})));
+    [["all","All sports"],["ride","Ride"],["astra","Astra"],["run","Run"],["swim","Swim"],["walk","Walk"],["strength","Strength"],["row","Rowing"]]
+      .filter(([k])=>k==="all"||acts.some(a=>kindMatches(a,k))).map(([value,text])=>h("option",{value,text})));
   const title=h("h2",{"aria-live":"polite"}), stats=h("dl.fa-stats"), graph=h("div.fa-graph"), caption=h("div.fa-caption");
   const head=h("header",{},title,select);
   const id="fitness-area-"+(++plotId);
   let selected=11, field="distance";
   const fields={distance:["Distance",dist],ascent:["Elevation",v=>height(v).join(" ")],time:["Time",dur]};
   function draw(){
-    const points=weeks.map(w=>sum(w.items.filter(a=>select.value==="all"||a.sport===select.value),read));
+    const points=weeks.map(w=>sum(w.items.filter(a=>kindMatches(a,select.value)),read));
     const total=points[selected];
     title.textContent=selected===11?"This week":selected===10?"Last week":"From "+dateShort(+weeks[selected].date);
     stats.replaceChildren(...Object.entries(fields).map(([key,[label,format]])=>{
@@ -178,7 +178,7 @@ function find(acts,o){
     live.textContent=found.length===1?"1 activity":found.length+" activities";
     for(const a of found.slice(0,limit)){
       const s=o.read(a)||a.sum;
-      results.append(button([sportIcon(a.sport),h("span",{},h("b",{text:a.name}),h("small",{text:dateShort(a.start)+(s?" · "+dist(s.dist||0)+" · "+dur(s.moving??s.secs??0):"")})),icon("chev")],()=>o.activity(a.id),".fa-row"));
+      results.append(button([sportIcon(rideKind(a)),h("span",{},h("b",{text:a.name}),h("small",{text:dateShort(a.start)+(s?" · "+dist(s.dist||0)+" · "+dur(s.moving??s.secs??0):"")})),icon("chev")],()=>o.activity(a.id),".fa-row"));
     }
     if(found.length>limit)results.append(button("Show more",()=>{
       const firstNew=limit;
@@ -305,6 +305,11 @@ export function journalSummary(list,day,ready,read) {
 // to a GPS map, or discard it when the FIT has no position samples.
 export const astraActivity = a => a.indoor && a.sport === "ride" &&
   (a.device === "InFlite · Astra" || a.device === "Astra for Mac");
+// Rides come in two kinds: Ride (on the road, or a trainer) and Astra (ridden in Astra's world). → "astra" | its sport
+export const rideKind = a => (a && astraActivity(a) ? "astra" : a?.sport);
+// (a list's sport filter: all, Rides (not Astra's), Astra, Runs, Other)
+export const kindMatches = (a, k) => k === "all" || (k === "astra" ? rideKind(a) === "astra" : k === "ride" ? a.sport === "ride" && rideKind(a) !== "astra" :
+  k === "other" ? a.sport !== "ride" && a.sport !== "run" : a.sport === k);
 const outline = r => Array.isArray(r) && r.length >= 4 && r.length <= 96 && !(r.length % 2) &&
   r.every(v => Number.isFinite(v) && v >= 0 && v <= 100);
 
@@ -387,11 +392,69 @@ export function journalCard(a,s,source,media,props) {
   const stat = (title,value)=>h("span",{},h("small",{text:title}),h("b",{text:value}));
   const when = dayShort(a.start)+" · "+timeOf(a.start);
   return h("button.row.fa-record", {type:"button",...props},
-    h("span.fa-meta",{},h("span.fa-sport",{},sportIcon(a.sport,18)),h("span",{text:when+(source?" · "+source:"")})),
+    h("span.fa-meta",{},h("span.fa-sport",{},sportIcon(rideKind(a),18)),h("span",{text:when+(source?" · "+source:"")})),
     h("b",{text:a.name}),
     s && h("span.fa-record-stats",{},
       stat("Distance",s.dist==null?"–":dist(s.dist)),
       stat("Elevation",s.ascent==null?"–":height(s.ascent).join(" ")),
       stat("Time",dur(s.moving??s.secs??0))),
     media, s?.tss!=null && h("small.fa-stress",{text:"TSS "+Math.round(s.tss)}));
+}
+
+// An Astra ride's map as a picture, for a card in a list (Fitness +'s feed): Astra's own land under the route ridden,
+// where the ride kept it (drawSavedAstraMap, as the ride's page draws it), else the route's own drawing.
+// → Promise of an image URL, or null (no route kept)
+export async function astraPicture(sum) {
+  const fig = savedAstraActivityMap(sum);
+  if (!fig) return null;
+  const data = cleanAstraRidden(sum?.astraRidden), trail = data && unpackAstraRidden(data);
+  if (data?.native) {
+    try {
+      const { drawSavedAstraMap } = await import("./alpine-land.js");
+      const canvas = document.createElement("canvas"); canvas.width = 960; canvas.height = 424;
+      if (drawSavedAstraMap(canvas, trail, data.native[3]))
+        return await new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(URL.createObjectURL(b)) : no()), "image/jpeg", 0.88));
+    } catch (_) {} // (the drawing below instead)
+  }
+  const drawing = fig.querySelector("svg");
+  if (!drawing) return null;
+  drawing.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  // (on the ride page's Astra green)
+  const box = drawing.getAttribute("viewBox") || "0 0 960 424", [, , w, hgt] = box.split(/\s+/);
+  drawing.insertAdjacentHTML("afterbegin", `<defs><linearGradient id="fa-astra-ground" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#284941"/><stop offset="1" stop-color="#112824"/></linearGradient></defs><rect width="${w}" height="${hgt}" fill="url(#fa-astra-ground)"/>`);
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(drawing.outerHTML);
+}
+
+// A list's card (Activities) with its ride's real map: the route's outline in the tile till the card comes near the
+// screen, then the picture (picture() → Promise of an image URL, or null: the outline kept). Pictures kept by key, so a
+// list drawn again shows each at once, not the outline first.
+const listPics = new Map(), listDone = new Map();
+let listSeen = null;
+const showPic = (tile, url) => {
+  const img = h("img.fa-ride-map", { alt: "", src: url });
+  const put = () => tile.replaceChildren(img);
+  img.decode ? img.decode().then(put, put) : put();
+};
+export function listMap(tile, key, picture) {
+  if (!tile || !key || typeof picture !== "function") return tile;
+  if (listDone.has(key)) { tile.replaceChildren(h("img.fa-ride-map", { alt: "", src: listDone.get(key) })); return tile; }
+  const ask = () => {
+    if (!listPics.has(key)) {
+      const p = Promise.resolve().then(picture).then((url) => { if (url) listDone.set(key, url); else listPics.delete(key); return url; }, () => { listPics.delete(key); return null; });
+      listPics.set(key, p);
+    }
+    listPics.get(key).then((url) => url && showPic(tile, url));
+  };
+  if (!("IntersectionObserver" in globalThis)) { ask(); return tile; }
+  listSeen ||= new IntersectionObserver((es) => {
+    for (const e of es) if (e.isIntersecting) { listSeen.unobserve(e.target); e.target.__ask?.(); delete e.target.__ask; }
+  }, { rootMargin: "500px 0px" });
+  tile.__ask = ask;
+  listSeen.observe(tile);
+  return tile;
+}
+// (signed out: the pictures let go)
+export function forgetListMaps() {
+  for (const url of listDone.values()) if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+  listDone.clear(); listPics.clear();
 }

@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.18.1";
-export const NEWS = "Local first: a change you make in Fitness is kept on this device until it’s saved, so one made offline, or with the app closed before it went, isn’t lost: it’s put back as Fitness opens and saved. Progress now loads when it’s first opened, so Fitness starts faster.";
+export const BUILD = "11.19.1";
+export const NEWS = "Ride maps are always on: your rides show on a real map in Activities and in Club’s feed, and Astra rides on Astra’s own map (On Tap is still in Settings). Rides now come in two kinds: Ride, on the road, and Astra, ridden in Astra, each with its own label, icon and filter.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

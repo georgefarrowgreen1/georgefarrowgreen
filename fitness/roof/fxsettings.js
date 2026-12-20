@@ -49,7 +49,7 @@ export const PATCH = {
 // what the record says now (as fitness/app.js adopt() reads it into S)
 const prefsNow = () => ({
   units: U.metric ? "metric" : "imperial",
-  maps: S.maps === "always" ? "always" : "tap",
+  maps: S.maps === "tap" ? "tap" : "always",
   ask: S.ask !== false,
   nights: ["apple", "garmin"].includes(S.nightsFrom) ? S.nightsFrom : "auto",
 });
@@ -59,7 +59,7 @@ export function summary(page, u = U) {
   const p = P() || {};
   switch (page) {
     case "numbers": return `FTP ${p.ftp} W · ${weight(p.weight)}`;
-    case "units": return `${u.metric ? "Kilometres" : "Miles"} · Maps ${S.maps === "always" ? "always" : "on tap"}`;
+    case "units": return `${u.metric ? "Kilometres" : "Miles"} · Maps ${S.maps === "tap" ? "on tap" : "always"}`;
     case "nights": return `${S.ask !== false ? "Asked each morning" : "Not asked"} · ${{ apple: "Apple Watch", garmin: "Garmin" }[S.nightsFrom] || "Nights from either"}`;
     case "astra": return "Mac";
     case "devices": { if (stopped()) return `${stopped()}: reconnect`; const on = [S.garmin?.on && "Garmin", S.strava?.on && "Strava", S.health?.on && "Apple Health"].filter(Boolean); return on.length ? on.join(", ") : "None connected"; }

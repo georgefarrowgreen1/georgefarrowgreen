@@ -117,3 +117,40 @@ export async function routeSnapshot(coords,{top=100,bottom=160,timeout=12000}={}
  try{return await Promise.race([render,deadline]);}
  finally{cancelled=true;clearTimeout(timer);g?.remove();el.remove();}
 }
+
+// A ride's route on the map as a picture, for a card in a list (Fitness +'s feed), where a live map a card would be too
+// many WebGL maps at once: drawn off screen, one at a time, and kept for the session by key and look, so a card drawn
+// again (or scrolled back to) shows it at once. → Promise of an image URL (a blob's)
+const pictures = new Map();
+let lane = Promise.resolve();
+export function routePicture(key, coords, { light = true, width = 420, height = 236, tint = "#ff5f2e", timeout = 15000 } = {}) {
+  const k = `${key}|${light ? "light" : "dark"}|${width}x${height}`;
+  if (pictures.has(k)) return pictures.get(k);
+  const draw = async () => {
+    if (globalThis.navigator?.onLine === false || !able() || !Array.isArray(coords) || coords.length < 2) throw Error("Map unavailable");
+    const el = document.createElement("div"); el.setAttribute("aria-hidden", "true");
+    Object.assign(el.style, { position: "fixed", left: "0", top: "0", width: width + "px", height: height + "px", opacity: "0", pointerEvents: "none", zIndex: "-1" });
+    document.body.append(el);
+    let g, timer;
+    try {
+      const done = (async () => {
+        g = await routeMap(el, { coords, light, tint, capture: true, padding: 26 });
+        // (a tile that didn't come is the map's own to say, not a reason for no picture: drawn once all's settled)
+        await new Promise((ok) => { g.map.once("idle", ok); g.map.triggerRepaint(); });
+        const c = g.map.getCanvas();
+        return await new Promise((ok, no) => c.toBlob((b) => (b ? ok(URL.createObjectURL(b)) : no(Error("Map unavailable"))), "image/jpeg", 0.86));
+      })();
+      return await Promise.race([done, new Promise((_, no) => { timer = setTimeout(() => no(Error("Map unavailable")), timeout); })]);
+    } finally { clearTimeout(timer); g?.remove(); el.remove(); }
+  };
+  const p = lane.then(draw, draw);
+  lane = p.catch(() => {});
+  pictures.set(k, p);
+  p.catch(() => pictures.delete(k));
+  return p;
+}
+// (signed out, or another account's: the pictures let go)
+export function forgetPictures() {
+  for (const p of pictures.values()) p.then((url) => URL.revokeObjectURL(url), () => {});
+  pictures.clear();
+}

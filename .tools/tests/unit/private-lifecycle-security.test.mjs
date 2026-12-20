@@ -24,7 +24,7 @@ function fit({get=async()=>null,file=async()=>new Uint8Array([7]),read=async()=>
  const routeView={planner:{destroy:()=>releases.push('planner')},forget:()=>releases.push('plans')};
  const deps={S,held,recorder:{destroy:()=>releases.push('recorder')},athlete:{destroy:()=>releases.push('athlete')},socialView:{controller:{destroy:()=>releases.push("social")}},routeView,store,FILES:50,filesUsed:()=>values.get('files')||[],idb:{get,put:async(k,v)=>files.set(k,v),del:async k=>files.delete(k),clear:async()=>files.clear()},
  A:{fileOf:async id=>{requests.push(id);return file(id);},healthKey:health},full:a=>held.get(a.id),fileKey:a=>`${S.me?.id}:${a.id}`,readOff:read,remember:(id,v)=>{held.set(id,v);return v;},
- healthView:()=>{},heldKey:()=>null,h:(tag,attrs,...children)=>{const node={tag,...attrs,children};nodes.push(node);return node;},section:(...a)=>a,Sheet:{redraw(){}},toast(){}};
+ healthView:()=>{},heldKey:()=>null,M:{forgetPictures(){}},forgetListMaps(){},h:(tag,attrs,...children)=>{const node={tag,...attrs,children};nodes.push(node);return node;},section:(...a)=>a,Sheet:{redraw(){}},toast(){}};
  const api=run(fitness,['privateLease','privateLive','privateCheck','endPrivateWork','keepFile','load','forgetCopies','healthView'],deps,'let privateEpoch=0, meBase=null;');
  return{...api,S,held,values,files,requests,nodes,releases};
 }

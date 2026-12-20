@@ -119,8 +119,9 @@ function stats(r, personal = false) {
   const num = (v) => (Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
   // Only built-in Astra courses can opt in to a shared outline. Personal
   // imports stay on the owner's timeline, even if the post supplies plot.
-  const astra = r.indoor && r.sport === "ride" && ["InFlite · Astra", "Astra for Mac"].includes(r.device) &&
-    (personal || s.astraMap === true);
+  // (ridden in Astra: its own kind of ride, Astra, on every post, whether its route is shown or not)
+  const astraRide = !!r.indoor && r.sport === "ride" && ["InFlite · Astra", "Astra for Mac"].includes(r.device);
+  const astra = astraRide && (personal || s.astraMap === true);
   const trace = (!r.indoor || astra) && cleanRoute(s.route);
   // Only normalised outlines leave here. Outdoor activities exclude both
   // ends and any intermediate samples near either endpoint.
@@ -140,6 +141,7 @@ function stats(r, personal = false) {
     seconds: num(s.moving) ?? num(s.secs),
     ascent: num(s.ascent),
     ...(astra && trace ? { astraMap: true } : {}),
+    ...(astraRide ? { astra: true } : {}),
     shape: points.length >= (astra ? 2 : 3) ? points : null,
   };
 }

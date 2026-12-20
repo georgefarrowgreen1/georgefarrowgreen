@@ -17,7 +17,7 @@ import {createExperimentalControl,experimentalLogo} from "./rhythm2-view.js";
 // and your workouts are kept with the account, so they're the same on every phone and computer you sign in on; a change
 // here goes to it a moment later, put together with any another device made meanwhile (account.js merge).
 
-import { athletePanel } from "./activity-overview.js";
+import { athletePanel, astraActivity, astraPicture, forgetListMaps } from "./activity-overview.js";
 import { astraForMac, rideButton, FITNESS_TABS, mainDestination, h, inYou, youTabs, svg as svgOf, icon, sportIcon, U, dur, hm, clock, stepLen, dist, distNum, height, speed, pace, paceOf, weight, dayLong, dayShort, dayName, dayLetter, dateShort, timeOf, plural, pct } from "./ui.js";
 import { WORKOUTS, PLANS, SPORTS, ZONES, HR_ZONES, zoneOf, flatten, measure, layOut, workoutById, DAY, startOfDay, addDays, mondayOf } from "./workouts.js";
 import { summarise, fitness, formSaid, perSecond, rescale, tssOf } from "./load.js";
@@ -1357,6 +1357,7 @@ function endPrivateWork() {
   privateEpoch++;
   athlete?.destroy(); athlete = null;
   socialView?.controller?.destroy();
+  M.forgetPictures(); forgetListMaps();
   socialView = null;
   S.socialRequest = null;
   S.actQ = ""; S.actSel = null; S.actShow = 0;
@@ -1384,7 +1385,8 @@ function adopt(d) {
   S.ask = d?.prefs?.ask !== false;
   S.nightsFrom = ["apple", "garmin"].includes(d?.prefs?.nights) ? d.prefs.nights : "auto";
   S.onboarded = d?.prefs?.onboarded === true;
-  S.maps = d?.prefs?.maps === "always" ? "always" : "tap";
+  // (ride maps: on a real map always, unless you've chosen them on tap)
+  S.maps = d?.prefs?.maps === "tap" ? "tap" : "always";
   S.examples = false;   // (the example rides are gone: your own alone)
   setActs();
   // (new numbers, from another device: every ride's stress worked out again for them)
@@ -1393,7 +1395,7 @@ function adopt(d) {
 const numbers = () => [P().ftp, P().lthr, P().runPace, P().css].join("/");
 // what's kept with the account, as this device has it now
 const record = () => ({ profile: (({ name, ...p }) => p)(S.profile), plan: S.chosen, rhythm: S.rhythm, swaps: S.swaps, feel: S.feel, workouts: S.mine,
-  prefs: { ...(S.unitsSet ? { units: U.metric ? "metric" : "imperial" } : {}), examples: S.examples, ...(S.ask === false ? { ask: false } : {}), ...(S.nightsFrom && S.nightsFrom !== "auto" ? { nights: S.nightsFrom } : {}), ...(S.maps === "always" ? { maps: "always" } : {}), ...(S.onboarded ? { onboarded: true } : {}) } });
+  prefs: { ...(S.unitsSet ? { units: U.metric ? "metric" : "imperial" } : {}), examples: S.examples, ...(S.ask === false ? { ask: false } : {}), ...(S.nightsFrom && S.nightsFrom !== "auto" ? { nights: S.nightsFrom } : {}), maps: S.maps, ...(S.onboarded ? { onboarded: true } : {}) } });
 // Your numbers from your rides, for those you haven't set: FTP from your best 20 minutes of the last 90 days (95% of
 // it), max heart rate the highest in any of them (and threshold heart rate 90% of that, unless you've set it)
 const isSet = (k) => (P().set || []).includes(k);
@@ -1785,11 +1787,22 @@ function renderSocial() {
         const activity = S.acts.find(a => a.id === id);
         if (activity) openAct(activity);
         else openTo("#act=" + id);
-      }, upload:()=>openSheet(uploadFilesView) });
+      }, upload:()=>openSheet(uploadFilesView), rideMap:rideMapPicture });
     v.controller.draw();
   }).catch(() => {
     if(current()) v.screen.replaceChildren(h("button.pill", { type:"button",text:"Retry loading Fitness +",onclick:renderSocial }));
   }).finally(() => {v.loading=false;});
+}
+// A ride of yours on its map, as a picture for Fitness +'s feed (social.js rideMap): Astra's land for an Astra ride,
+// the map's own for one outdoors (its file read, as its page does); none where maps are on tap, or there's no route
+async function rideMapPicture(id, { light = lightNow() } = {}) {
+  const a = S.acts.find((x) => x.id === id), me = S.me?.id;
+  if (!a || a.sample || !me || S.maps === "tap") return null;
+  if (astraActivity(a)) return astraPicture(a.sum || sumOf(a));
+  if (!M.able()) return null;
+  const x = await load(a);
+  if (S.me?.id !== me || !x?.s?.lat?.some((v) => v != null)) return null;
+  return M.routePicture(`${me}:${a.id}`, routeOf(x.s).coords, { light });
 }
 function render(fresh = false) {
   if (!inYou(S.tab) || !athlete?.matches(S.tab, S, wide())) {
@@ -1886,8 +1899,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.18.1";
-const NEWS = "Local first: a change you make in Fitness is kept on this device until it’s saved, so one made offline, or with the app closed before it went, isn’t lost: it’s put back as Fitness opens and saved. Progress now loads when it’s first opened, so Fitness starts faster.";
+const BUILD = "11.19.1";
+const NEWS = "Ride maps are always on: your rides show on a real map in Activities and in Club’s feed, and Astra rides on Astra’s own map (On Tap is still in Settings). Rides now come in two kinds: Ride, on the road, and Astra, ridden in Astra, each with its own label, icon and filter.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
@@ -3474,7 +3487,7 @@ addEventListener("hashchange", () => { if (S.me) openTo(location.hash); });
 })();
 
 // (what the screens, each its own module, take from here)
-export { progActs, coach, changed, todayRefresh, wellByDay, setNumber, resum, nightsFrom, nightsSeries, shareView };
+export { rideMapPicture, progActs, coach, changed, todayRefresh, wellByDay, setNumber, resum, nightsFrom, nightsSeries, shareView };
 export { mapsAlways, wide, mainW, partW };
 // (the sheets your connections are set up on, as the welcome uses them; and for the tests, to open them by themselves)
 export { stravaView, healthView, stopped };

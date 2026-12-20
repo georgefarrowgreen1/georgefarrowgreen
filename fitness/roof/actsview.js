@@ -21,8 +21,8 @@ import { analysisToggle } from "../performance-view.js";
 // Map) and [data-k=share].
 // Not carried (S2-D8): the two-pane Activities and its right-click menu (fitness/activities.js actsWide, actMenu): at
 // any width a ride opens as a sheet, which the framework centres on a wide screen.
-import { astraActivity, savedAstraActivityMap, journalCard, journalSummary, emptyActivityResults } from "../activity-overview.js";
-import { emit, A, C, F, HR_ZONES, M, P, S, SPORTS, Sheet, TODAY, U, XV, ZONES, actsOn, addDays, card, chooseFiles, clock, closeSheet, dateShort, dayLong, dayShort, dist, distNum, drawSheet, dropFile, dur, effortFigs, effortsOf, fileKey, fitnessSeries, formSaid, full, h, height, held, hm, icon, lightNow, load, mapCredit, mapsAlways, measure, mondayOf, needF, openSheet, pace, paceFor, pct, perSecond, plannedOn, plural, pushSheet, redraw, rh, rollAvg, routeOf, row, saveFile, section, setActs, sheetBack, sheetEl, sheetW, signed, speed, sportIcon, sportTile, startOfDay, stat, staying, stopped, store, sumOf, summarise, svgOf, timeOf, toast, upload as keepUploads, wait, wkById, zoneBars, zoneOf } from "./x.js";
+import { listMap, kindMatches, rideKind, astraActivity, savedAstraActivityMap, journalCard, journalSummary, emptyActivityResults } from "../activity-overview.js";
+import { rideMapPicture, emit, A, C, F, HR_ZONES, M, P, S, SPORTS, Sheet, TODAY, U, XV, ZONES, actsOn, addDays, card, chooseFiles, clock, closeSheet, dateShort, dayLong, dayShort, dist, distNum, drawSheet, dropFile, dur, effortFigs, effortsOf, fileKey, fitnessSeries, formSaid, full, h, height, held, hm, icon, lightNow, load, mapCredit, mapsAlways, measure, mondayOf, needF, openSheet, pace, paceFor, pct, perSecond, plannedOn, plural, pushSheet, redraw, rh, rollAvg, routeOf, row, saveFile, section, setActs, sheetBack, sheetEl, sheetW, signed, speed, sportIcon, sportTile, startOfDay, stat, staying, stopped, store, sumOf, summarise, svgOf, timeOf, toast, upload as keepUploads, wait, wkById, zoneBars, zoneOf } from "./x.js";
 import { effortsSaid } from "../efforts.js";
 import { effortsSeen } from "./todayview.js";
 
@@ -95,9 +95,9 @@ function whenSeen(btn) {
   setTimeout(() => btn.isConnected && moreSeen?.observe(btn), 0);
 }
 function activitiesView() {
-  const sports = [["all", "All"], ["ride", "Rides"], ["run", "Runs"], ["other", "Other"]], at = Math.max(0, sports.findIndex(([k]) => k === S.actSport));
+  const sports = [["all", "All"], ["ride", "Rides"], ...(S.acts.some(astraActivity) ? [["astra", "Astra"]] : []), ["run", "Runs"], ["other", "Other"]], at = Math.max(0, sports.findIndex(([k]) => k === S.actSport));
   const sport = sports[at][0];
-  const list = S.acts.filter((a) => sport === "all" || a.sport === sport || (sport === "other" && a.sport !== "ride" && a.sport !== "run"));
+  const list = S.acts.filter((a) => kindMatches(a, sport));
   const out = [];
   // Garmin's six months coming in
   if (S.bringing) out.push(bringingCard());
@@ -107,7 +107,7 @@ function activitiesView() {
   if (stopped()) out.push(stoppedRow());
   // the last four weeks, at a glance
   out.push(journalSummary(list, TODAY, S.summed, sumOf));
-  out.push(h("div.seg.wide", { vars: { "--n": 4, "--at": at }, role: "group", "aria-label": "Sport" }, sports.map(([k, label]) => h("button", { type: "button", "data-sport": k, "aria-pressed": String(sport === k), onclick: () => { S.actSport = k; S.actShow = 0; redraw("acts"); } }, label))));
+  out.push(h("div.seg.wide", { vars: { "--n": sports.length, "--at": at }, role: "group", "aria-label": "Sport" }, sports.map(([k, label]) => h("button", { type: "button", "data-sport": k, "aria-pressed": String(sport === k), onclick: () => { S.actSport = k; S.actShow = 0; redraw("acts"); } }, label))));
   // by week, newest first: the first weeks drawn, more as you come to the end of them (a long history isn't drawn at once)
   const show = S.actShow || PAGE, shown = list.slice(0, show);
   const byWeek = new Map();
@@ -205,7 +205,7 @@ function routeTile(r, sport) {
 function actRow(a) {
   const s = sumOf(a), r = s?.route, pid = a.sample ? null : plannedOn(startOfDay(a.start)), pw = pid && pid !== "event" ? wkById(pid) : null;
   const source = pw && pw.sport === a.sport ? pw.name : a.device || (a.sample ? "Example" : "");
-  const media = r?.length ? routeTile(r,a.sport) : null;
+  const media = r?.length ? listMap(routeTile(r, rideKind(a)), !a.sample && `${S.me?.id}:${a.id}:${lightNow() ? "l" : "d"}`, () => rideMapPicture(a.id)) : null;
   return journalCard(a,s,source,media,{"data-k":"act","data-id":a.id,onclick:()=>openAct(X,a.id)});
 }
 // (a ride's staying power, and its figures as the reader or this phone worked them out: core's staying, figuresOf and
@@ -257,7 +257,7 @@ function findAct(id) { return S.acts.find((x) => x.id === id) || null; }
 // its file read first, where it isn't here yet (from this device's copy, or the account's)
 async function openActNow(a) {
   if (full(a)) return sheetOf(() => actView(a), "act");
-  sheetOf(() => ({ title: a.name, body: [h("div.sheet-top", {}, h("div.sub", {}, sportTile(a.sport, true), `${dayLong(a.start)}, ${timeOf(a.start)}`),
+  sheetOf(() => ({ title: a.name, body: [h("div.sheet-top", {}, h("div.sub", {}, sportTile(rideKind(a), true), `${dayLong(a.start)}, ${timeOf(a.start)}`),
     h("div.sub", { text: "Opening its file…" })), wait(220), wait(160)] }), "act");
   try {
     await load(a);
@@ -301,7 +301,7 @@ function actView(a) {
   const x = full(a), s = a.sample ? sumOf(a) || summarise(x, P()) : summarise(x, P()), ps = perSecond(x), plannedId = plannedOn(startOfDay(a.start));
   const planned = plannedId && plannedId !== "event" ? wkById(plannedId) : null;
   const SW = sheetW(), body = [];
-  body.push(h("div.sheet-top", {}, h("div.sub", {}, sportTile(a.sport, true), `${dayLong(a.start)}, ${timeOf(a.start)}`),
+  body.push(h("div.sheet-top", {}, h("div.sub", {}, sportTile(rideKind(a), true), `${dayLong(a.start)}, ${timeOf(a.start)}`),
     h("div.sub.act-links", {}, h("button.pill.small", { type: "button", "data-k": "workout-review", onclick: (e) => openReview(a, x, e.currentTarget) }, "Workout review"),
       !a.sample && h("button.pill.small", { type: "button", "data-k": "rename", onclick: () => push(() => renameView(a), "rename") }, "Rename"),
       h("button.pill.small", { type: "button", "data-k": "share", onclick: () => push(rideShare(a, x, s), "share") }, icon("upload", 14, 2.4), "Share"),

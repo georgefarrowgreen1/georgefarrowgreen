@@ -16,7 +16,7 @@
 // busy(): a save pending (S.dirty, saveT), a file read or upload in flight, or a hold (hold(key, on): Rhythm's setup).
 // F and M (formats.js, map.js) are NET files (C4), never imported statically: F is filled by needF() (fw.lazy), M's
 // able/lost/sweep answer at once and routeMap loads map.js through fw.lazy.
-import { withActivityRoute } from "../activity-overview.js";
+import { withActivityRoute, astraActivity, astraPicture, forgetListMaps } from "../activity-overview.js";
 import { U, dur } from "../ui.js";
 export { U, clock, dateShort, dayLetter, dayLong, dayName, dayShort, dist, distNum, dur, hm, pace, pct, plural, speed, stepLen, timeOf, weight } from "../ui.js";
 import { WORKOUTS, PLANS, measure, layOut, DAY, startOfDay, addDays, mondayOf } from "../workouts.js";
@@ -95,14 +95,15 @@ export function adopt(d) {
   S.ask = d?.prefs?.ask !== false;
   S.nightsFrom = ["apple", "garmin"].includes(d?.prefs?.nights) ? d.prefs.nights : "auto";
   S.onboarded = d?.prefs?.onboarded === true;
-  S.maps = d?.prefs?.maps === "always" ? "always" : "tap";
+  // (ride maps: on a real map always, unless you've chosen them on tap)
+  S.maps = d?.prefs?.maps === "tap" ? "tap" : "always";
   S.examples = false;
   setActs();
   if (numbers() !== was) resum();
 }
 export const numbers = () => [P().ftp, P().lthr, P().runPace, P().css].join("/");
 export const record = () => ({ profile: (({ name, ...p }) => p)(S.profile), plan: S.chosen, rhythm: S.rhythm, swaps: S.swaps, feel: S.feel, workouts: S.mine,
-  prefs: { ...(S.unitsSet ? { units: U.metric ? "metric" : "imperial" } : {}), examples: S.examples, ...(S.ask === false ? { ask: false } : {}), ...(S.nightsFrom && S.nightsFrom !== "auto" ? { nights: S.nightsFrom } : {}), ...(S.maps === "always" ? { maps: "always" } : {}), ...(S.onboarded ? { onboarded: true } : {}) } });
+  prefs: { ...(S.unitsSet ? { units: U.metric ? "metric" : "imperial" } : {}), examples: S.examples, ...(S.ask === false ? { ask: false } : {}), ...(S.nightsFrom && S.nightsFrom !== "auto" ? { nights: S.nightsFrom } : {}), maps: S.maps, ...(S.onboarded ? { onboarded: true } : {}) } });
 // (what's saved: record(), over every key of the record as it came that this build doesn't draw, its prefs' too)
 const PREFS = ["units", "examples", "ask", "nights", "maps", "onboarded"];
 export function saved() {
@@ -394,7 +395,23 @@ export const M = {
     if (!Q.M) Q.M = Q.fw.lazy((q) => import("../map.js" + (q || ""))).catch((e) => { Q.M = null; throw e; });
     return (await Q.M).routeMap(el, o);
   },
+  async routePicture(key, coords, o) {
+    if (!Q.M) Q.M = Q.fw.lazy((q) => import("../map.js" + (q || ""))).catch((e) => { Q.M = null; throw e; });
+    return (await Q.M).routePicture(key, coords, o);
+  },
+  forgetPictures() { Q.M?.then((m) => m.forgetPictures(), () => {}); },
 };
+// A ride of yours on its map, as a picture for Fitness +'s feed (social.js rideMap; app.js rideMapPicture): Astra's land
+// for an Astra ride, the map's own for one outdoors; none where maps are on tap, or there's no route
+export async function rideMapPicture(id, { light = lightNow() } = {}) {
+  const a = S.acts.find((x) => x.id === id), me = S.me?.id, t = mark();
+  if (!a || a.sample || !me || S.maps === "tap") return null;
+  if (astraActivity(a)) return astraPicture(a.sum || sumOf(a));
+  if (!M.able()) return null;
+  const x = await load(a);
+  if (!still(t) || S.me?.id !== me || !x?.s?.lat?.some((v) => v != null)) return null;
+  return M.routePicture(`${me}:${a.id}`, routeOf(x.s).coords, { light });
+}
 // a repeatable random number, from a seed (sample.js rng: the module never imports the demo's file)
 export function rng(seed) {
   let x = 0;
@@ -783,6 +800,7 @@ export async function signedOutHere() {
   return out;
 }
 export function forgetCopies() {
+  M.forgetPictures(); forgetListMaps();
   for (const k of ["meAt", "files", "hk", "today-sent", "today-swaps"]) store.set(k, null);
   return idb.clear().catch(() => {});
 }

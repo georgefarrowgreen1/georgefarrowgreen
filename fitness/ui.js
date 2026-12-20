@@ -108,7 +108,7 @@ const ICONS = {
 export function icon(name, size = 20, width = 2) {
   return svg(`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`);
 }
-export const sportIcon = (sport, size = 20) => icon({ ride: "ride", run: "run", swim: "swim", strength: "strength", walk: "walk", row: "wave" }[sport] || "bolt", size, 1.9);
+export const sportIcon = (sport, size = 20) => icon({ astra: "mountain", ride: "ride", run: "run", swim: "swim", strength: "strength", walk: "walk", row: "wave" }[sport] || "bolt", size, 1.9);
 
 // ---- numbers in words ----
 export const U = { metric: true };
