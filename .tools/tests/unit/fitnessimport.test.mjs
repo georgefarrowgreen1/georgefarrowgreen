@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { readAny, routeShape } from "../../../fitness/formats.js";
 import { tcxOf } from "../../../functions/_strava.js";
 import { addActivity, fileKey } from "../../../functions/_fitness.js";
@@ -15,7 +16,7 @@ import { stravaShare } from "../../../functions/_strava.js";
 
 // D1, as much of it as the server uses: prepare, bind, first, all, run, and batch (all or nothing)
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const st = (sql, args = []) => ({
     bind: (...a) => st(sql, a),
     first: async () => s.prepare(sql).get(...args) ?? null,

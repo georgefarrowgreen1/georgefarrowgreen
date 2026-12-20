@@ -39,7 +39,8 @@ import { appearanceOf } from "./_appearance.js";
 import { HttpError, db, hex, sha256, issueSession, limit, randomToken, logError, pace } from "./_pigeon.js";
 import { cookieUser, withCookie, withSession, withoutSession } from "./_account.js";
 import { takeHandback } from "./_handback.js";
-import { json, body, signedIn } from "./_accountapi.js";
+import { json, cookieGuards } from "./_accountapi.js";
+import { routes } from "./_routes.js";
 import { todayOrigin, todayLinks, siteFetch } from "./_sites.js";
 import { prefsOf, vapid, notificationEpoch } from "./_notify.js";
 import { todayPrefs, savePrefs, saveMorning, morningTz, deviceHash, todayDevices, addDevice, moveDevice, removeDevice, pushPrefs } from "./_today.js";
@@ -193,38 +194,36 @@ async function morningView(env, u, row, { t, device = null, cards = null, reques
 // (the morning never turned on yet: no row, or one only Edit has made)
 const firstTime = (row) => row.updated == null || (!row.m_on && row.m_at === 420 && row.m_tz == null && row.m_sent == null && row.m_last == null);
 
+// (signed in with the site's cookie, from Today's page: fromToday; a change, changeFromToday. Routes declared public
+// look for a sign-in themselves: signed out is an answer too)
+const route = routes({ ...cookieGuards(), origin: fromToday });
 // The routes, spread into the account's API beside Mail's: "GET today/me", "POST today/handback", and so on
 export const TODAY_ROUTES = {
-  "POST today/notification-state": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const user = await signedIn(request, env);
-    const data = await body(request, 24000);
+  "POST today/notification-state": route({ access: "session", origin: changeFromToday, body: { limit: 24000, lazy: true } }, async ({ request, env, user: user, readBody }) => {
+    const data = await readBody();
     if (data.owner !== user.id || data.epoch !== await notificationEpoch(user.sessionHash))
       throw new HttpError(409, "Refresh notifications for your current sign-in.");
     await pace(env, "notice:" + user.id, 120, 60000);
     return json(await notificationState(env, user, data));
-  },
-  "GET today/notification-session": async ({ request, env }) => {
-    fromToday(request, env);
+  }),
+  "GET today/notification-session": route({ access: "public", origin: true }, async ({ request, env }) => {
     const u = await cookieUser(request, env);
     if (!u) return json({ signedIn: false });
     return json({ signedIn: true, owner: u.id, epoch: await notificationEpoch(u.sessionHash) });
-  },
+  }),
   // (signed out, or a sign-in handed over that's the account's page's alone, or an account being deleted: signed out
   // here, with the apps' addresses for its links; signed in, the cookie's life renewed while it's used)
-  "GET today/me": async ({ request, env, waitUntil }) => {
-    fromToday(request, env);
+  "GET today/me": route({ access: "public", origin: true }, async ({ request, env, waitUntil }) => {
     const u = await cookieUser(request, env);
     if (!u) return json({ signedIn: false, links: todayLinks(env, request) });
     prepareCards(env, u, request, waitUntil);
     return withCookie(json(await todayView(env, u, request)), request, env, u.token);
-  },
+  }),
   // Today's way in, in one trip, as its page opens where someone was signed in last time: who (as today/me, the cookie's
   // life renewed with it) and, signed in, the day (as today/cards?v=2&with=morning, with ?device= where the page knew it
   // in time), so the account's asked once and the sign-in looked up once. A day that can't be had is left out (cards:
   // null: the page asks for it on its own); who's signed in is never held up by it
-  "GET today/boot": async ({ request, env, waitUntil }) => {
-    fromToday(request, env);
+  "GET today/boot": route({ access: "public", origin: true }, async ({ request, env, waitUntil }) => {
     const u = await cookieUser(request, env);
     if (!u) return json({ view: { signedIn: false, links: todayLinks(env, request) }, cards: null });
     const q = new URL(request.url).searchParams, envW = withWait(env, waitUntil), t = momentOf(request, env);
@@ -235,22 +234,20 @@ export const TODAY_ROUTES = {
     })().catch(() => null);
     const [view, cards] = await Promise.all([todayView(env, u, request), day]);
     return withCookie(json({ view, cards }), request, env, u.token);
-  },
+  }),
   // (as Mail's: where the browser shares the site's sign-in, it's the one the page just made; where it doesn't (a Home
   // Screen app, with cookies of its own), one of Today's own, no fresher than the page's)
-  "POST today/handback": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const { row, u, authAt } = await takeHandback(env, request, "today", await body(request, 8192));
+  "POST today/handback": route({ access: "public", origin: changeFromToday, body: { limit: 8192, lazy: true } }, async ({ request, env, readBody }) => {
+    const { row, u, authAt } = await takeHandback(env, request, "today", await readBody());
     const c = await cookieUser(request, env).catch(() => null);
     if (c && c.sessionHash === row.session) return withCookie(json(await todayView(env, c, request)), request, env, c.token);
     const token = await issueSession(env, u.id, request, authAt, row.session);
     return withSession(json(await todayView(env, { ...u, authAt }, request)), request, env, hex(await sha256(token)), true);
-  },
+  }),
   // { owner?, endpoint? }: this device's, taken out of every app's table, as the sign-in's own devices are. Never the account's
   // word on its notifications (functions/_today.js pushPrefs): signed in again, the device has them again
-  "POST today/signout": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await cookieUser(request, env, false, { deleting: true }), b = await body(request, 4096).catch(() => ({}));
+  "POST today/signout": route({ access: "public", origin: changeFromToday, body: { limit: 4096, lazy: true, optional: true } }, async ({ request, env, readBody }) => {
+    const u = await cookieUser(request, env, false, { deleting: true }), b = await readBody();
     if (u) {
       // An older tab must not revoke the session now held by another account.
       if (b?.owner !== undefined && b.owner !== u.id) throw new HttpError(409, "Your account changed. Refresh before signing out.");
@@ -261,13 +258,12 @@ export const TODAY_ROUTES = {
       await D.prepare("DELETE FROM td_push WHERE session = ?").bind(u.sessionHash).run().catch(() => {});
     }
     return withoutSession(json({ ok: true }), request, env);
-  },
+  }),
   // The cards (?only=: those asked for, a list; none, all four), and, for them all, the Morning section composed from
   // the same cards (?with=morning, and ?device=: this device's hash); ?v=2: Today First's day with them (its phase, top
   // cards, Waiting for You, Coming Up, acts, ride), where a page that knows it asks
-  "GET today/cards": async ({ request, env, waitUntil }) => {
-    fromToday(request, env);
-    const u = await signedIn(request, env), q = new URL(request.url).searchParams;
+  "GET today/cards": route({ access: "session", origin: true }, async ({ request, env, waitUntil, user: u }) => {
+    const q = new URL(request.url).searchParams;
     await pace(env, "today:" + u.id, 600, 3600e3);
     const asked = String(q.get("only") || "").split(",").filter((k) => CARD_KEYS.includes(k)), only = asked.length ? [...new Set(asked)] : null;
     const row = await todayPrefs(env, u.id), envW = withWait(env, waitUntil), t = momentOf(request, env), v = q.get("v") === "2" ? 2 : 1;
@@ -286,197 +282,155 @@ export const TODAY_ROUTES = {
       cardChanges(answer, cardRev), morningView(envW, u, row, { t, device: q.get("device"), cards: answer.cards, request }),
     ]);
     return json({ ...result, morning });
-  },
+  }),
   // Edit's: { order, hidden } → { prefs: { order, hidden } }
-  "PUT today/prefs": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env), b = await body(request, 4096);
+  "PUT today/prefs": route({ access: "session", origin: changeFromToday, body: { limit: 4096 } }, async ({ request, env, body: b, user: u }) => {
     await pace(env, "todayprefs:" + u.id, 240, 3600e3);
     return json({ prefs: (await savePrefs(env, u.id, { order: b.order, hidden: b.hidden })).cards });
-  },
-  "GET today/morning": async ({ request, env, waitUntil }) => {
-    fromToday(request, env);
-    const u = await signedIn(request, env);
+  }),
+  "GET today/morning": route({ access: "session", origin: true }, async ({ request, env, waitUntil, user: u }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
     const row = await todayPrefs(env, u.id);
     return json(await morningView(withWait(env, waitUntil), u, row, { t: Date.now(), device: new URL(request.url).searchParams.get("device"), request }));
-  },
+  }),
   // { on?, at?, lines?, tz? (the browser's zone, with every change), device? } → the Morning section. Turned on for the
   // first time, at the time Weather's briefing or Fitness's reminder already comes, unless one's chosen.
-  "PUT today/morning": async ({ request, env, waitUntil }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env), b = await body(request, 4096);
+  "PUT today/morning": route({ access: "session", origin: changeFromToday, body: { limit: 4096 } }, async ({ request, env, waitUntil, body: b, user: u }) => {
     await pace(env, "todayprefs:" + u.id, 240, 3600e3);
     let at = b.at;
     if (b.on === true && at === undefined && firstTime(await todayPrefs(env, u.id))) at = await firstMorningAt(env, u);
     const row = await saveMorning(env, u.id, { on: b.on, at, lines: b.lines, tz: b.tz });
     return json(await morningView(withWait(env, waitUntil), u, row, { t: Date.now(), device: typeof b.device === "string" ? b.device : null, request }));
-  },
+  }),
   // "Show it on this phone": { endpoint } (this device's, which must be one the morning goes to) → { sent }. Never
   // counts as the day's.
-  "POST today/morning/try": async ({ request, env, waitUntil }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env), b = await body(request, 4096);
+  "POST today/morning/try": route({ access: "session", origin: changeFromToday, body: { limit: 4096 } }, async ({ request, env, waitUntil, body: b, user: u }) => {
     await limit(env, "todaytry:" + u.id, 10, 3600e3);
     const endpoint = typeof b.endpoint === "string" ? b.endpoint : "";
     if (!endpoint || !(await todayDevices(env, u.id)).some((d) => d.endpoint === endpoint)) throw new HttpError(400, "Turn the morning notification on on this device first.");
     const r = await sendMorningNow(withWait(env, waitUntil), u, { endpoint });
     return json({ sent: r?.sent ? 1 : 0 });
-  },
+  }),
   // (the site's one key, as every app's notifications are signed with: functions/_notify.js)
-  "GET today/push-key": async ({ request, env }) => {
-    fromToday(request, env);
+  "GET today/push-key": route({ access: "public", origin: true }, async ({ request, env }) => {
     return json({ key: (await vapid(env)).pub });
-  },
+  }),
   // { sub: the browser's subscription } → { ok, devices }
-  "POST today/push": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env), b = await body(request, 8192);
+  "POST today/push": route({ access: "session", origin: changeFromToday, body: { limit: 8192 } }, async ({ request, env, body: b, user: u }) => {
     await pace(env, "todaypush:" + u.id, 60, 3600e3);
     return json(await addDevice(env, u, b.sub));
-  },
+  }),
   // { sub, was: the endpoint before } → { moved }
-  "POST today/push-move": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env), b = await body(request, 8192);
+  "POST today/push-move": route({ access: "session", origin: changeFromToday, body: { limit: 8192 } }, async ({ request, env, body: b, user: u }) => {
     await pace(env, "todaypush:" + u.id, 60, 3600e3);
     return json(await moveDevice(env, u, { sub: b.sub, was: b.was }));
-  },
+  }),
   // { endpoint } → { ok, devices }
-  "DELETE today/push": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env), b = await body(request, 4096);
+  "DELETE today/push": route({ access: "session", origin: changeFromToday, body: { limit: 4096 } }, async ({ request, env, body: b, user: u }) => {
     return json(await removeDevice(env, u.id, b.endpoint));
-  },
+  }),
   // a code that signs the account's page in as this account (good once, for a minute), for the menu's way there from a
   // Home Screen Today, as Markets' is
-  "POST today/account-link": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env), D = await db(env), t = Date.now();
+  "POST today/account-link": route({ access: "session", origin: changeFromToday }, async ({ request, env, user: u }) => {
+    const D = await db(env), t = Date.now();
     await limit(env, "handoff:" + u.id, 30, 15 * 60e3);
     const code = randomToken(24);
     await D.batch([D.prepare("DELETE FROM pg_handoff WHERE expires < ?").bind(t),
       D.prepare("INSERT INTO pg_handoff (hash, user_id, session, expires) VALUES (?, ?, ?, ?)").bind(hex(await sha256(code)), u.id, u.sessionHash, t + 60e3)]);
     return json({ code });
-  },
+  }),
   // ?id=: your own photo (the header's), or a friend's, as Chat would show it (functions/_todaycards.js avatarFor)
-  "GET today/avatar": async ({ request, env }) => {
-    fromToday(request, env);
-    const u = await signedIn(request, env), id = new URL(request.url).searchParams.get("id") || "";
+  "GET today/avatar": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
+    const id = new URL(request.url).searchParams.get("id") || "";
     await pace(env, "todayav:" + u.id, 1200, 3600e3);
     const res = /^[A-Za-z0-9-]{1,64}$/.test(id) ? await avatarFor(env, u.id, id) : null;
     return res || json({ error: "No picture." }, 404);
-  },
+  }),
 
   // ---- Today First's (spec §6.1): each checked here as every route above is, then its module's, with plain
   // arguments, its answer sent as it is (an HttpError it throws is the error's answer, as everywhere) ----
   // { id } → { act, rule: { rule, level, line } }: an offered act taken, or a done add kept
-  "POST today/act": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env);
+  "POST today/act": route({ access: "session", origin: changeFromToday, body: { limit: 8 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
-    const b = await body(request, 8 * 1024), t = Date.now();
+    const b = await readBody(), t = Date.now();
     return json(await actTake(env, u, b, { t }));
-  },
+  }),
   // { id } → { act, rule, said }: undone, where nothing's changed it by hand since
-  "POST today/act/undo": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env);
+  "POST today/act/undo": route({ access: "session", origin: changeFromToday, body: { limit: 8 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
-    const b = await body(request, 8 * 1024), t = Date.now();
+    const b = await readBody(), t = Date.now();
     return json(await actUndo(env, u, b, { t }));
-  },
+  }),
   // { act: "rest" | "move", day } → { ok, said, undo }; { act: "undo", undo } → { ok, said }: today's session rested or
   // moved to tomorrow from Today's card, in Fitness's own plan (functions/_todayfit.js planChange)
-  "POST today/plan": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env);
+  "POST today/plan": route({ access: "session", origin: changeFromToday, body: { limit: 4 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
-    const b = await body(request, 4 * 1024), t = Date.now();
+    const b = await readBody(), t = Date.now();
     return json(await planChange(env, u, b, { t }));
-  },
+  }),
   // → { rules: [{ rule, name, level, setBy, record, line, soon? }] }
-  "GET today/rules": async ({ request, env }) => {
-    fromToday(request, env);
-    const u = await signedIn(request, env);
+  "GET today/rules": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
     const t = Date.now();
     return json(await rulesGet(env, u, { t }));
-  },
+  }),
   // { rule, level } → { rule, level, setBy: "you", line }
-  "PUT today/rules": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env);
+  "PUT today/rules": route({ access: "session", origin: changeFromToday, body: { limit: 8 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
-    const b = await body(request, 8 * 1024), t = Date.now();
+    const b = await readBody(), t = Date.now();
     return json(await rulesPut(env, u, b, { t }));
-  },
+  }),
   // → the account's notifications, as its own page has them
-  "GET today/notify": async ({ request, env }) => {
-    fromToday(request, env);
-    const u = await signedIn(request, env);
+  "GET today/notify": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
     return json(await notifyGet(env, u));
-  },
+  }),
   // a change, as the account's page sends it → the same, after
-  "PATCH today/notify": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env);
+  "PATCH today/notify": route({ access: "session", origin: changeFromToday, body: { limit: 8 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
-    const b = await body(request, 8 * 1024);
+    const b = await readBody();
     return json(await notifyPatch(env, u, b));
-  },
+  }),
   // { sub, was?, fan?, tz } → { ok, tables }
-  "POST today/device": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env);
+  "POST today/device": route({ access: "session", origin: changeFromToday, body: { limit: 8 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
-    const b = await body(request, 8 * 1024);
+    const b = await readBody();
     return json(await deviceAdd(env, u, b, { request }));
-  },
+  }),
   // { endpoint } → { ok }
-  "DELETE today/device": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env);
+  "DELETE today/device": route({ access: "session", origin: changeFromToday, body: { limit: 8 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
-    const b = await body(request, 8 * 1024);
+    const b = await readBody();
     return json(await deviceDrop(env, u, b));
-  },
+  }),
   // ?device=: this device's hash → { fan, here, devices }
-  "GET today/devices": async ({ request, env }) => {
-    fromToday(request, env);
-    const u = await signedIn(request, env), q = new URL(request.url).searchParams;
+  "GET today/devices": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
+    const q = new URL(request.url).searchParams;
     await pace(env, "today:" + u.id, 600, 3600e3);
     return json(await devicesList(env, u, { device: q.get("device") }, { request }));
-  },
+  }),
   // Mail on Your Day (stage 1): { id } (a booking's, from Mail's card) → { ok }: hidden in Mail, Today's Hide, for Mail's
   // owner alone (Mail's POST /api/connector/hide, with the key the two share: functions/_todaymail.js mailHide). The page
   // sends it once its Undo's had its time
-  "POST today/mail/hide": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env);
+  "POST today/mail/hide": route({ access: "session", origin: changeFromToday, body: { limit: 4 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
-    const b = await body(request, 4 * 1024);
+    const b = await readBody();
     return json(await mailHide(env, u, b.id, request));
-  },
+  }),
   // Mail on Your Day (stage 3): { id } (a hidden booking's, from the trip's hidden) → { ok }: put back in Mail, Today's
   // Put back, for Mail's owner alone (Mail's POST /api/connector/unhide, with the key the two share: functions/_todaymail.js
   // mailUnhide). Sent at once, Undo-free
-  "POST today/mail/unhide": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env);
+  "POST today/mail/unhide": route({ access: "session", origin: changeFromToday, body: { limit: 4 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
-    const b = await body(request, 4 * 1024);
+    const b = await readBody();
     return json(await mailUnhide(env, u, b.id, request));
-  },
+  }),
   // { id } → { ok }
-  "DELETE today/devices": async ({ request, env }) => {
-    changeFromToday(request, env);
-    const u = await signedIn(request, env);
+  "DELETE today/devices": route({ access: "session", origin: changeFromToday, body: { limit: 8 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, "today:" + u.id, 600, 3600e3);
-    const b = await body(request, 8 * 1024);
+    const b = await readBody();
     return json(await devicesStop(env, u, b));
-  },
+  }),
 };
 
 // Today's build as inflite.ai/version has it ("1.01"), for the account page's About sheet: asked of it only then

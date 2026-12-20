@@ -13,6 +13,7 @@ import { passportFor, stampPassports } from "./_passport.js";
 import { logFor, SKINS } from "./_stats.js";
 import { itemView, ITEMS } from "./_feathers.js";
 import { SEASONS, skinNow } from "./_seasons.js";
+import { chatRoute } from "./_chatroute.js";
 
 const day = (t) => (t == null ? null : Math.floor(t / DAY) * DAY);         // dates to the day
 const MILES_STEP = 100 * 1.609344;                                          // total miles, to the hundred
@@ -43,8 +44,8 @@ export async function loftFor(D, uid, t) {
     landed: log.landed, countries: pass.countries, seas: pass.seas, postmarks: marks?.n || 0,
   };
 }
-async function loft({ request, env }) {
-  const u = await requireUser(request, env), t = Date.now();
+async function loft({ request, env, user: u }) {
+  const t = Date.now();
   await pace(env, "loft:" + u.id, 120, 3600e3);
   const id = new URL(request.url).searchParams.get("id") || "", D = await db(env);
   if (!UUID_RE.test(id) || id === u.id) throw new HttpError(404, "That loft wasn’t found.");
@@ -55,4 +56,4 @@ async function loft({ request, env }) {
   if (u.hide_news) return json({ private: true, self: true });          // like news, it works both ways
   return json({ loft: await loftFor(D, id, t) });
 }
-export const LOFT_ROUTES = { "GET loft": loft };
+export const LOFT_ROUTES = { "GET loft": chatRoute({ access: "session" }, loft) };

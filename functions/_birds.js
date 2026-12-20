@@ -10,6 +10,7 @@
 import { HttpError, json, db, body, requireUser, UUID_RE, HOUR, pace } from "./_pigeon.js";
 import { stopsOf, posAt } from "./_moments.js";
 import { placeName } from "./_where.js";
+import { chatRoute } from "./_chatroute.js";
 
 export const BIRDS_MAX = 5;
 // rank: from how far it has flown (km); a Legend has flown once around the world
@@ -108,20 +109,18 @@ async function settle(D, t, table, m) {
   if (after !== before) await D.prepare(`UPDATE ${table} SET bird_up = ? WHERE id = ?`).bind(after, m.id).run();
 }
 
-async function create({ request, env }) {
-  const u = await requireUser(request, env);
+async function create({ request, env, user: u, readBody }) {
   await pace(env, "birds:" + u.id, 30, HOUR);
-  const name = cleanName((await body(request)).name), D = await db(env), t = Date.now();
+  const name = cleanName((await readBody()).name), D = await db(env), t = Date.now();
   const { results } = await D.prepare("SELECT name FROM pg_birds WHERE owner = ? AND retired_at IS NULL AND lost_at IS NULL").bind(u.id).all();
   if (results.length >= BIRDS_MAX) throw new HttpError(409, `You can have ${BIRDS_MAX} named pigeons at once. Retire a Legend to make room.`);
   if (results.some((b) => b.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `You already have a pigeon called ${name}.`);
   await D.prepare("INSERT INTO pg_birds (id, owner, name, created_at) VALUES (?, ?, ?, ?)").bind(crypto.randomUUID(), u.id, name, t).run();
   return json(await birdsFor(D, u.id, t));
 }
-async function rename({ request, env }) {
-  const u = await requireUser(request, env);
+async function rename({ request, env, user: u, readBody }) {
   await pace(env, "birds:" + u.id, 30, HOUR);
-  const b = await body(request), id = String(b.id || ""), name = cleanName(b.name), D = await db(env), t = Date.now();
+  const b = await readBody(), id = String(b.id || ""), name = cleanName(b.name), D = await db(env), t = Date.now();
   if (!UUID_RE.test(id)) throw new HttpError(404, "That pigeon wasn’t found.");
   const dup = await D.prepare("SELECT 1 FROM pg_birds WHERE owner = ? AND id != ? AND LOWER(name) = LOWER(?) AND retired_at IS NULL AND lost_at IS NULL").bind(u.id, id, name).first();
   if (dup) throw new HttpError(409, `You already have a pigeon called ${name}.`);
@@ -129,9 +128,8 @@ async function rename({ request, env }) {
   if (!r.meta.changes) throw new HttpError(404, "That pigeon wasn’t found.");
   return json(await birdsFor(D, u.id, t));
 }
-async function retire({ request, env }) {
-  const u = await requireUser(request, env);
-  const id = String((await body(request)).id || ""), D = await db(env), t = Date.now();
+async function retire({ request, env, user: u, readBody }) {
+  const id = String((await readBody()).id || ""), D = await db(env), t = Date.now();
   const all = await birdsFor(D, u.id, t), b = all.birds.find((x) => x.id === id);
   if (!b) throw new HttpError(404, "That pigeon wasn’t found.");
   if (b.rank !== "Legend") throw new HttpError(409, `Only Legends retire. ${b.name} has ${Math.ceil((40075 - b.km) * 0.621371).toLocaleString("en-GB")} miles to go.`);
@@ -139,9 +137,8 @@ async function retire({ request, env }) {
   await D.prepare("UPDATE pg_birds SET retired_at = ? WHERE id = ? AND owner = ? AND retired_at IS NULL").bind(t, id, u.id).run();
   return json(await birdsFor(D, u.id, t));
 }
-async function list({ request, env }) {
-  const u = await requireUser(request, env);
+async function list({ request, env, user: u }) {
   return json(await birdsFor(await db(env), u.id, Date.now()));
 }
 
-export const BIRD_ROUTES = { "GET birds": list, "POST birds": create, "POST bird-name": rename, "POST bird-retire": retire };
+export const BIRD_ROUTES = { "GET birds": chatRoute({ access: "session" }, list), "POST birds": chatRoute({ access: "session", body: { lazy: true } }, create), "POST bird-name": chatRoute({ access: "session", body: { lazy: true } }, rename), "POST bird-retire": chatRoute({ access: "session", body: { lazy: true } }, retire) };

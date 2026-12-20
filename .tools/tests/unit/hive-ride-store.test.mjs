@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { migrateAround } from './fixtures/migrations.mjs';
 import { readFileSync } from 'node:fs';
 import { saveRoutePlan, routePlan } from '../../../functions/_fitroutes.js';
 import { saveRecord, getRecord, organisedb } from '../../../functions/_organise400.js';
@@ -13,6 +14,7 @@ async function setup(t) {
   const sql = new DatabaseSync(':memory:');
   t.after(()=>sql.close());
   sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE pg_users(id TEXT PRIMARY KEY,delete_at INTEGER); INSERT INTO pg_users VALUES ('rider',NULL),('other',NULL)");
+  migrateAround(sql);   // (the rest of the schema, around that smaller pg_users)
   let inject;
   const statement = (query,args=[])=>({
     query,bind:(...next)=>statement(query,next),

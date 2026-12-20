@@ -7,11 +7,12 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { chatSource } from './fixtures/chatsource.mjs';
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const IFL = join(ROOT, "../inflite");
 // (Chat's page code: app.js, and later.js, the part it loads once the first screen is up)
-const APP = readFileSync(join(ROOT, "pigeon/app.js"), "utf8") + "\n" + readFileSync(join(ROOT, "pigeon/later.js"), "utf8");
+const APP = chatSource() + "\n" + readFileSync(join(ROOT, "pigeon/later.js"), "utf8");
 const walk = (dir, out = []) => {
   for (const f of readdirSync(dir)) {
     if (f === "node_modules" || f.startsWith(".")) continue;

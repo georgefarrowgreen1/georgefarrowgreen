@@ -12,7 +12,6 @@
 // The cards themselves are worked out by functions/_todaycards.js, and the morning composed and sent by
 // functions/_todaymorning.js. (This never imports those, nor Weather's or Fitness's: they import it.)
 
-import { schemaSetup } from "./_schema.js";
 import { HttpError, sha256, b64url, fromB64url } from "./_pigeon.js";
 import { pushEndpointOk } from "./_notify.js";
 import { timesExport, dropTimes } from "./_times.js";
@@ -28,64 +27,11 @@ export const LINES = ["weather", "chat", "fitness", "markets"];
 // never one in use)
 const DEVICES = 10;
 
-const ensureSchema = schemaSetup(async (env) => {
-  // (the tables made as setup() makes them already, by this or another copy of the server: one look, not a few trips)
-  if ((await env.DB.prepare("SELECT v FROM td_meta WHERE k = 'schema_fp'").first().catch(() => null))?.v === SCHEMA_FP) return;
-  await setup(env);
-  await env.DB.prepare("INSERT OR REPLACE INTO td_meta (k, v) VALUES ('schema_fp', ?)").bind(SCHEMA_FP).run();
-});
+// Today's tables are made by the database's migrations (migrations/).
 export async function tddb(env) {
   if (!env.DB) throw new HttpError(503, "Not set up.");
-  await ensureSchema(env);
   return env.DB;
 }
-// The tables (each step safe to run again; a column added later is an ALTER TABLE here, its failure ignored).
-// SCHEMA_FP is its own text's fingerprint, so any change here has every copy of the server run it once more.
-async function setup(env) {
-  await env.DB.batch([
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS td_meta (k TEXT PRIMARY KEY, v TEXT)"),
-    // Shared delivery state only. The push content stays on each receiving device.
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS td_notice (
-      user_id TEXT NOT NULL, event TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL,
-      wake INTEGER, device TEXT, changed INTEGER NOT NULL, PRIMARY KEY(user_id,event))`),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS td_notice_age ON td_notice(changed)"),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS td_notice_due ON td_notice(wake) WHERE device IS NOT NULL"),
-    // (cards: { order, hidden }, Edit's; m_at: minutes after local midnight; m_tz: the browser's zone, sent with each
-    // change from Today's page; m_lines: { chat: false, … }, false turning a line off, one not there on; m_sent: the
-    // local day ("YYYY-MM-DD") it was last sent, its claim; m_last: what that said, { title, lines, out, at })
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS td_prefs (user_id TEXT PRIMARY KEY, cards TEXT NOT NULL DEFAULT '{}', m_on INTEGER NOT NULL DEFAULT 0,
-      m_at INTEGER NOT NULL DEFAULT 420, m_tz TEXT, m_lines TEXT NOT NULL DEFAULT '{}', m_sent TEXT, m_last TEXT, updated INTEGER NOT NULL)`),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS td_prefs_on ON td_prefs (m_on) WHERE m_on = 1"),
-    // (session: the sign-in it was made with, so it's gone with that)
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS td_push (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
-      session TEXT, added INTEGER NOT NULL, fails INTEGER NOT NULL DEFAULT 0, ok_at INTEGER)`),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS td_push_user ON td_push (user_id)"),
-    // (Today First, functions/_todayacts.js: what Today did or offered, kept for Undo. rule: moveRide | addRide | rideThen;
-    // day: YYYY-MM-DD in the account's zone; kind: move | add | time; state: done | offered | taken | undone | kept |
-    // ignored; was, now: JSON, the target before and after; one a rule, day and target)
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS td_acts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, rule TEXT NOT NULL, day TEXT NOT NULL,
-      target TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, state TEXT NOT NULL, level TEXT NOT NULL, was TEXT, now TEXT, said TEXT NOT NULL,
-      made INTEGER NOT NULL, undo_until INTEGER NOT NULL, UNIQUE (user_id, rule, day, target))`),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS td_acts_user ON td_acts (user_id, day)"),
-    // (one a day once its plan has run: claimed first with INSERT OR IGNORE, so the morning's tick and a page never both act)
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS td_plans (user_id TEXT NOT NULL, day TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, day))"),
-    // (each rule's level and record, on the account. level: do | suggest | quiet; set_by: auto | you; kept_since: kept since
-    // the last level change)
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS td_rules (user_id TEXT NOT NULL, rule TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'do',
-      set_by TEXT NOT NULL DEFAULT 'auto', done INTEGER NOT NULL DEFAULT 0, kept INTEGER NOT NULL DEFAULT 0, undone INTEGER NOT NULL DEFAULT 0,
-      ignored INTEGER NOT NULL DEFAULT 0, held INTEGER NOT NULL DEFAULT 0, kept_since INTEGER NOT NULL DEFAULT 0, level_at INTEGER NOT NULL DEFAULT 0,
-      PRIMARY KEY (user_id, rule))`),
-  ]);
-  // (the account's word on its notifications, added later: push_on, wanted, said on any device, and unsaid only by
-  // turning off the last one that has them; push_every, Get Every App's Notifications Here chosen, on any device)
-  for (const c of ["push_on", "push_every"]) await env.DB.prepare(`ALTER TABLE td_prefs ADD COLUMN ${c} INTEGER NOT NULL DEFAULT 0`).run().catch(() => {});
-  // (said already, before it was kept: by a device that has them, and by every app's rows made from the tap)
-  await env.DB.prepare(`INSERT INTO td_prefs (user_id, push_on, updated) SELECT DISTINCT user_id, 1, ?1 FROM td_push WHERE true
-    ON CONFLICT(user_id) DO UPDATE SET push_on = 1`).bind(Date.now()).run().catch(() => {});
-  await env.DB.prepare("UPDATE td_prefs SET push_every = 1 WHERE push_on = 1 AND user_id IN (SELECT user_id FROM pg_push WHERE via = 'hub')").run().catch(() => {});
-}
-const fingerprint = (text) => { let h = 2166136261; for (const c of text) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return "t" + h.toString(36); };
-const SCHEMA_FP = fingerprint(setup.toString());
 
 
 // (a zone the clocks know, by its IANA name)

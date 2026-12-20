@@ -3,7 +3,7 @@ import { tddb as noticeDB } from "./_today.js";
 // InFlite 3.50: account-owned actions and encrypted draft backup envelopes.
 // App content is never copied automatically. Sources are opaque, curated links.
 import {HttpError,randomToken,sha256,hex,DAY} from './_pigeon.js';
-import {tablesOnce} from './_fitness.js';
+import {fitdb} from './_fitness.js';
 import {getFile} from './_files.js';
 import {continuitydb,continuationTarget} from './_continuity.js';
 const fail=(s,m)=>{throw new HttpError(s,m)};
@@ -25,15 +25,8 @@ export function actionSource(v){
 }
 export async function systemdb(env){
  if(!env.DB)fail(503,'InFlite could not reach your account.');
- const D=await tablesOnce(env,'system-350-v1',async X=>{await X.batch([
-  X.prepare("CREATE TABLE IF NOT EXISTS ifl_actions(user_id TEXT NOT NULL,id TEXT NOT NULL,title TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '',due_at INTEGER,notify INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'open',source TEXT,files TEXT NOT NULL DEFAULT '[]',version INTEGER NOT NULL DEFAULT 1,created INTEGER NOT NULL,modified INTEGER NOT NULL,completed INTEGER,notified INTEGER,operation_id TEXT NOT NULL,signature TEXT NOT NULL,PRIMARY KEY(user_id,id),UNIQUE(user_id,operation_id),CHECK(status IN('open','done','deleted')))"),
-  X.prepare('CREATE INDEX IF NOT EXISTS ifl_actions_due ON ifl_actions(status,notify,due_at,notified)'),
-  X.prepare('CREATE INDEX IF NOT EXISTS ifl_actions_owner ON ifl_actions(user_id,status,created DESC,id)'),
-  X.prepare('CREATE TABLE IF NOT EXISTS ifl_action_repeats(user_id TEXT NOT NULL,action_id TEXT NOT NULL,rule TEXT NOT NULL,completed INTEGER NOT NULL DEFAULT 0,last_completed INTEGER,PRIMARY KEY(user_id,action_id))'),
-  X.prepare('CREATE TABLE IF NOT EXISTS ifl_action_operations(user_id TEXT NOT NULL,operation_id TEXT NOT NULL,action_id TEXT NOT NULL,signature TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(user_id,operation_id))'),
-  X.prepare('CREATE TABLE IF NOT EXISTS ifl_focus_dismissals(user_id TEXT NOT NULL,id TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(user_id,id))'),
-  X.prepare("CREATE TABLE IF NOT EXISTS ifl_draft_backups(user_id TEXT NOT NULL,device_id TEXT NOT NULL,revision INTEGER NOT NULL,cipher TEXT NOT NULL,modified INTEGER NOT NULL,operation_id TEXT NOT NULL,PRIMARY KEY(user_id,device_id))"),
- ])});return D.withSession?D.withSession('first-primary'):D;
+ const D=await fitdb(env); // (made by the database's migrations: migrations/)
+ return D.withSession?D.withSession('first-primary'):D;
 }
 const repeatSQL="(SELECT rule FROM ifl_action_repeats r WHERE r.user_id=ifl_actions.user_id AND r.action_id=ifl_actions.id) AS recurrence,(SELECT completed FROM ifl_action_repeats r WHERE r.user_id=ifl_actions.user_id AND r.action_id=ifl_actions.id) AS repetitions";
 const row=(D,o,id)=>D.prepare('SELECT *, '+repeatSQL+' FROM ifl_actions WHERE user_id=? AND id=?').bind(o,id).first();

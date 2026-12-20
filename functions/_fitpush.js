@@ -7,23 +7,14 @@
 // time zone), the days' words ({ "2026-10-26": { title, body } }, a week or so ahead), and the last day it was sent.
 import { HttpError, fromB64url, pace } from "./_pigeon.js";
 import { pushEndpointOk, pushToSub, vapid } from "./_notify.js";
-import { tablesOnce } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
 import { morningUsers } from "./_today.js";
 
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const LATE = 3 * 60;   // (a tick missed by more than three hours: that day's left unsaid, not sent mid-morning)
 
-// (made once for each change to them, as Fitness's own are: functions/_fitness.js tablesOnce)
-const tables = (env) => tablesOnce(env, "push", async (D) => {
-  await D.prepare(`CREATE TABLE IF NOT EXISTS fx_push (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, at INTEGER NOT NULL,
-    tz TEXT NOT NULL, days TEXT NOT NULL DEFAULT '{}', sent TEXT, added INTEGER NOT NULL)`).run();
-  await D.prepare("CREATE INDEX IF NOT EXISTS fx_push_user ON fx_push (user_id)").run();
-  // (the account's own choice, from its Notifications page: on or off, and the time, for every phone it's on)
-  await D.prepare("CREATE TABLE IF NOT EXISTS fx_morning (user_id TEXT PRIMARY KEY, off INTEGER NOT NULL DEFAULT 0, at INTEGER)").run();
-  // (the sign-in each phone turned it on with, as Markets' phones have theirs: signed out there (from Signed-in
-  // devices, a new password, an account being deleted), and it's sent no more)
-  await D.prepare("ALTER TABLE fx_push ADD COLUMN session TEXT").run().catch(() => {});
-});
+// (made by the database's migrations: migrations/)
+const tables = (env) => fitdb(env);
 export const pushKey = async (env) => (await vapid(env)).pub;
 
 // a phone's keys, as the push standard has them: a P-256 public key (65 bytes, uncompressed) and a 16-byte secret
@@ -150,15 +141,11 @@ export async function morningTick(env, t = Date.now()) {
 // Turned on in the phone's Astra Companion (fitness/astra-club.js); the ride sends the words with its Companion frames,
 // and functions/_astra-companion.js says when one's due (the phone away, a new one, not too often). Only the words go:
 // no position, route or rider data. fx_ride_push: one row a phone, as fx_push's, with the sign-in it was turned on with.
-const rideTables = (env) => tablesOnce(env, "ride-push", async (D) => {
-  await D.prepare(`CREATE TABLE IF NOT EXISTS fx_ride_push (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
-    session TEXT, added INTEGER NOT NULL)`).run();
-  await D.prepare("CREATE INDEX IF NOT EXISTS fx_ride_push_user ON fx_ride_push (user_id)").run();
-});
+// (fx_ride_push: made by migrations/0003_astra_ride_alerts.sql)
 export async function setRideAlerts(env, userId, b, session = null) {
   const sub = b?.sub, keys = await keysOk(sub);
   if (!sub || !pushEndpointOk(sub.endpoint) || !keys) throw new HttpError(400, "That isn’t a push subscription this server can send to.");
-  const D = await rideTables(env);
+  const D = await tables(env);
   await pace(env, `fxridepush:${userId}`, 60, 3600e3);
   await D.prepare(`INSERT INTO fx_ride_push (endpoint, user_id, p256dh, auth, session, added) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
     ON CONFLICT(endpoint) DO UPDATE SET user_id = ?2, p256dh = ?3, auth = ?4, session = ?5
@@ -168,7 +155,7 @@ export async function setRideAlerts(env, userId, b, session = null) {
   return { on: true };
 }
 export async function stopRideAlerts(env, userId, endpoint) {
-  const D = await rideTables(env);
+  const D = await tables(env);
   await D.prepare("DELETE FROM fx_ride_push WHERE endpoint = ? AND user_id = ?").bind(String(endpoint || ""), userId).run();
   return { on: false };
 }
@@ -179,7 +166,7 @@ export const ridePayload = (a) => ({ title: clean(a?.title, 60), body: clean(Str
 export async function rideAlertPush(env, userId, alert) {
   const note = ridePayload(alert);
   if (!note.title) return 0;
-  const D = await rideTables(env);
+  const D = await tables(env);
   const { results } = await D.prepare("SELECT endpoint, user_id, p256dh, auth, session FROM fx_ride_push WHERE user_id = ? AND (session IS NULL OR session IN (SELECT hash FROM pg_sessions))").bind(userId).all();
   let sent = 0;
   for (const r of results) {

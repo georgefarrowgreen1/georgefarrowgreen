@@ -1,6 +1,7 @@
 import { body, json } from "./_accountapi.js";
 import { clientIp, clientNet, EMAIL_RE, hex, HttpError, limit } from "./_pigeon.js";
 import { hasMessageReceipt, saveMessage } from "./_messages.js";
+import { routes } from "./_routes.js";
 
 const invalid = () => json({ error: "Invalid contact message." }, 400);
 const busy = () => json({ error: "Contact is unavailable." }, 503);
@@ -18,16 +19,24 @@ async function countNetwork(env, request) {
   await limit(env, "ifl-contact:store", 150, DAY);
 }
 
-// The middleware strips any unauthenticated hub headers before dispatch.
-export async function infliteContact({ request, env }) {
-  if (new URL(request.url).origin !== "https://account.inflite.ai" || request.headers.get("X-Hub-Ok") !== "1") return json({ error: "Not found." }, 404);
+// The middleware strips any unauthenticated hub headers before dispatch: X-Hub-Ok is only ever the hub's (its key,
+// functions/_middleware.js), and only at the account's address. Anything else hasn't found it.
+const route = routes({
+  hub: ({ request }) => {
+    if (new URL(request.url).origin !== "https://account.inflite.ai" || request.headers.get("X-Hub-Ok") !== "1") throw new HttpError(404, "Not found.");
+  },
+  read: body,
+  fail: (e) => { if (e instanceof HttpError) return json({ error: e.message }, e.status); throw e; },
+});
+
+export const infliteContact = route({ access: "hub", body: { limit: 24 * 1024, lazy: true } }, async ({ request, env, readBody }) => {
   if (request.method !== "POST") return json({ error: "Method unavailable." }, 405);
   if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") return json({ error: "Use JSON." }, 415);
   const attempt = request.headers.get("Idempotency-Key");
   if (attempt !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(attempt)) return invalid();
   if (!env.DB || !env.HUB_KEY || !request.headers.get("X-Hub-IP")) return busy();
   let input;
-  try { input = await body(request, 24 * 1024); } catch (error) {
+  try { input = await readBody(); } catch (error) {
     return error?.status === 413 ? json({ error: "Message too large." }, 413) : invalid();
   }
   if (Object.keys(input).some(key => !["name", "email", "message", "website"].includes(key)) ||
@@ -49,4 +58,4 @@ export async function infliteContact({ request, env }) {
     if (error instanceof HttpError && error.status === 429) return json({ error: "Please try again later." }, 429);
     return busy();
   }
-}
+});

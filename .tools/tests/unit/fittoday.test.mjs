@@ -6,11 +6,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { cleanSnapshot, setSnapshot, snapshotOf } from "../../../functions/_fittoday.js";
 import { dropFitness } from "../../../functions/_fitness.js";
 
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const st = (sql, args = []) => ({
     bind: (...a) => st(sql, a),
     first: async () => s.prepare(sql).get(...args) ?? null,
@@ -127,9 +128,10 @@ test("kept one row an account, read back as it was kept; a later one takes its p
 
 test("the route: from Fitness's own page, signed in, a limit an hour, a body of 32 KB at most", () => {
   const src = readFileSync(new URL("../../../functions/api/fitness/[[path]].js", import.meta.url), "utf8");
-  const route = /"POST today": async \(\{ request, env \}\) => \{([\s\S]*?)\n  \},/.exec(src)?.[1] || "";
-  assert.match(route, /sameOrigin\(request\);\s*const u = await signedIn\(request, env\);\s*await pace\(env, `fxtoday:\$\{u\.id\}`, 120, 3600e3\);/);      // (pace: counted where Cloudflare serves it, functions/_pigeon.js)
-  assert.match(route, /setSnapshot\(env, u\.id, await body\(request, 32 \* 1024\)\)/);
+  // (declared: from Fitness's own page, signed in, its body read after the pace, functions/_routes.js)
+  const route = /"POST today": route\(\{ access: "session", origin: true, body: \{ limit: 32 \* 1024, lazy: true \} \}, async \(\{ request, env, user: u, readBody \}\) => \{([\s\S]*?)\n  \}\),/.exec(src)?.[1] || "";
+  assert.match(route, /^\s*await pace\(env, `fxtoday:\$\{u\.id\}`, 120, 3600e3\);/);      // (pace: counted where Cloudflare serves it, functions/_pigeon.js)
+  assert.match(route, /setSnapshot\(env, u\.id, await readBody\(\)\)/);
 });
 
 test("Fitness sends the coming days itself, as it opens and after a change, only where they've changed", () => {

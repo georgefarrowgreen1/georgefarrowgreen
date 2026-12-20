@@ -505,12 +505,13 @@ test('markets: the connector’s search answers only for the account whose copy 
 // sets: the page's (every pigeon/roof/*.js but the core's graph) and the Worker's (core.js, idb.js). A file that still
 // exports STUB is B0's: its names, graph and greps are checked all the same.
 import { chatsSkip, CHATS_ROOF } from './fixtures/roof.mjs';
+import { chatSource } from './fixtures/chatsource.mjs';
 const CH = CHATS_ROOF;
 const chRead = (f) => read(new URL(f, CH));
 const chFiles = () => existsSync(CH) ? readdirSync(CH).filter((f) => f.endsWith('.js')) : [];
 const WORKER_FILES = ['core.js', 'idb.js', 'draft-cloud350.js'];
 // (with later.js, the part of app.js loaded once the first screen is up)
-const PIGEON_APP = read(new URL('pigeon/app.js', MAIN)) + '\n' + read(new URL('pigeon/later.js', MAIN));
+const PIGEON_APP = chatSource() + '\n' + read(new URL('pigeon/later.js', MAIN));
 // (the frozen names of each file, spec §2.2, §3.1, §5.4; the openers' first parameter: ctx, or (ui, svc) for openSend)
 const CH_FROZEN = {
   'chats.js': ['CONTRACT', 'BUILD', 'NEWS', 'PROTOCOL', 'SECTIONS', 'mount', 'deviceOf'],

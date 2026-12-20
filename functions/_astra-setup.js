@@ -1,16 +1,10 @@
 // Private garage state, separate from profile measurements and live rider data.
 import { validSetup } from "../fitness/astra-identity.js";
-import { tablesOnce } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
 import { HttpError } from "./_http.js";
 
-async function make(D) {
-  await D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_setup (
-    user_id TEXT PRIMARY KEY NOT NULL REFERENCES pg_users(id) ON DELETE CASCADE,
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    setup TEXT
-  )`).run();
-}
-const ready = env => tablesOnce(env, "astra_setup", make);
+// (made by the database's migrations: migrations/)
+const ready = env => fitdb(env);
 
 export async function astraSetup(env, owner) {
   const D = await ready(env);

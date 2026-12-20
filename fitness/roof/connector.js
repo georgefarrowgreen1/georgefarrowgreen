@@ -27,8 +27,8 @@ export const connector = {
   lazy: [
     "/fitness/roof/todayview.js", "/fitness/todaycalc.js", "/fitness/today-layout.js", "/fitness/send.js",
     "/fitness/rhythm2-client.js", "/fitness/ride-recorder.js", "/fitness/ride-hud.js", "/fitness/rhythm2.js", "/fitness/rhythm2-view.js",
-    "/fitness/roof/actsview.js", "/fitness/roof/progview.js", "/fitness/roof/planview.js", "/fitness/roof/fxsettings.js",
-    "/fitness/roof/routesview.js", "/fitness/roof/route-files.js", "/fitness/roof/workspace.js", "/fitness/roof/workspace.css",
+    "/fitness/roof/actsview.js", "/fitness/roof/planview.js", "/fitness/roof/fxsettings.js", "/fitness/roof/maxview.js", "/fitness/max.css",
+    "/fitness/roof/route-files.js", "/fitness/roof/workspace.js", "/fitness/roof/workspace.css",
     "/fitness/routes-live.js", "/fitness/routes-pins.js", "/fitness/routes-pin-map.js", "/fitness/routes-training.js", "/fitness/routes.css", "/fitness/route-plan.js", "/fitness/routes-account.js",
     "/fitness/interface.css",
     "/fitness/performance-model.js", "/fitness/performance-view.js", "/fitness/race-centre.js", "/fitness/tt-pacing-view.js", "/fitness/tt-race-view.js", "/fitness/route-sampling.js", "/fitness/tt-pacing.css",

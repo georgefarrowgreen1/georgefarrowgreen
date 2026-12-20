@@ -4,15 +4,13 @@
 // rest day, an event, or nothing planned. Kept one row an account (fx_today), with its zone and units.
 
 import { HttpError } from "./_pigeon.js";
-import { tablesOnce, SPORTS } from "./_fitness.js";
+import { fitdb, SPORTS } from "./_fitness.js";
 
 const MAX_BODY = 32 * 1024, MAX_DAYS = 10, MAX_STEPS = 80;
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
-// (made once for each change to it, as Fitness's own are: functions/_fitness.js tablesOnce)
-const tables = (env) => tablesOnce(env, "today", async (D) => {
-  await D.prepare("CREATE TABLE IF NOT EXISTS fx_today (user_id TEXT PRIMARY KEY, tz TEXT NOT NULL, units TEXT NOT NULL, days TEXT NOT NULL, at INTEGER NOT NULL)").run();
-});
+// (made by the database's migrations: migrations/)
+const tables = (env) => fitdb(env);
 
 // ---- what Fitness sent, made safe ----
 const bad = () => new HttpError(400, "Bad request.");

@@ -17,6 +17,10 @@
     "../../functions/_auth.js",
     "../../functions/_account.js",
     "../../functions/_accountapi.js",
-    "../../functions/_accounts.js"
+    "../../functions/_accounts.js",
+    "../../functions/_validate.js",
+    "../../functions/_routes.js", "../../functions/_migrate.js",
+    "../../functions/_chatroute.js",
+    "../../functions/_siteroute.js"
   ]
 }

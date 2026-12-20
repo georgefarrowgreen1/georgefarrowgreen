@@ -5,10 +5,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { mailSource } from './fixtures/mailsource.mjs';
 
 const APP = new URL('../../../../inflite/email/public/app.js', import.meta.url);
 const skip = !existsSync(APP) && 'the inflite repo isn’t beside this one';
-const src = skip ? '' : readFileSync(APP, 'utf8');
+const src = skip ? '' : mailSource();
 const fn = (name) => new RegExp(`\\n {2}function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n {2}\\}\\n`).exec(src)?.[0] || assert.fail(`app.js: ${name}`);
 const page = () => vm.runInNewContext(`${fn('parseAddress')}; const EMAIL_RE = ${/\n {2}const EMAIL_RE = (.+);\n/.exec(src)[1]}; ${fn('mailtoDraft')}; ${fn('linkify')};
   ({ mailtoDraft, linkify })`, {});

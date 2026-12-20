@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { IFL, mailSkip } from './fixtures/roof.mjs';
+import { mailSource } from './fixtures/mailsource.mjs';
 
 const EMAIL = IFL && new URL('email/', IFL);
 const PUB = EMAIL && new URL('public/', EMAIL);
@@ -22,7 +23,7 @@ const skip = !IFL ? 'the inflite repo isn’t beside this one'
   : false;
 const frameSkip = skip || mailSkip;
 const read = (rel) => readFileSync(new URL(rel, PUB), 'utf8');
-const APP = skip ? '' : read('app.js');
+const APP = skip ? '' : mailSource(PUB);
 const SHELL_JS = skip ? '' : read('body/body.js');
 const BUILD = skip ? null : /\n\s*const BUILD = "([\d.]+)";/.exec(APP)[1];
 

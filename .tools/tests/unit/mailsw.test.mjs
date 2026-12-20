@@ -170,10 +170,17 @@ test('every file Mail’s page loads as it opens is one the worker keeps for ope
   want.add(own(JSON.parse(read(manifest.slice(1))).start_url || '/', manifest));
   // (what each script brings in, a module's imports among them, and the pictures and files Mail's script names by their
   // place; never the worker itself, which the browser keeps)
-  const scripts = [...want].filter((f) => f?.endsWith('.js'));
+  // (app.js, and the modules it imports, are sent as one: Mail's build makes them one script (tools/build-assets.mjs), so
+  // those modules aren't loaded on their own; what they bring in and name is, as app.js's own)
+  const bundled = /\bbundle: true\b/.test(readFileSync(new URL('../tools/build-assets.mjs', pub), 'utf8'));
+  const scripts = [...want].filter((f) => f?.endsWith('.js')), one = new Set(bundled ? ['/app.js'] : []);
   for (const s of scripts) {
     const src = read(s.slice(1));
-    for (const [, a, b] of src.matchAll(/^\s*import\b[^'"]*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/gm)) want.add(own(a || b, s));
+    for (const [, a, b] of src.matchAll(/^\s*import\b[^'"]*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/gm)) {
+      const f = own(a || b, s);
+      if (a && one.has(s) && f) { if (!one.has(f)) one.add(f), scripts.push(f); continue; }
+      want.add(f);
+    }
     for (const [, u] of src.matchAll(/["'`](\/[\w.-]+\.(?:svg|png|jpe?g|webp|gif|ico|css|js|mjs|json|webmanifest|woff2?))["'`?]/g)) if (u !== '/sw.js') want.add(u);
   }
   // (and what each stylesheet brings in: another stylesheet, a font, a picture)

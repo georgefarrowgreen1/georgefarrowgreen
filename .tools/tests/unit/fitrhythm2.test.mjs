@@ -1,9 +1,10 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';
+import { migrate } from './fixtures/migrations.mjs';
 import {trainingRecords,prescribe,sessionFeedback,cleanPrescription,deleteTrainingRecords} from '../../../functions/_fitrhythm2.js';
 import {cleanState,fitdb} from '../../../functions/_fitness.js';
 import {compose,dayKey} from '../../../fitness/rhythm2.js';
 import {db} from '../../../functions/_pigeon.js';
-const sql=new DatabaseSync(':memory:'),val=a=>a.map(x=>x===undefined?null:x);
+const sql=migrate(new DatabaseSync(':memory:')),val=a=>a.map(x=>x===undefined?null:x);
 const st=(q,a=[])=>({bind:(...b)=>st(q,b),first:async()=>sql.prepare(q).get(...val(a))??null,all:async()=>({results:sql.prepare(q).all(...val(a))}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...val(a)).changes)}})});
 const env={DB:{prepare:q=>st(q),batch:async a=>{const out=[];for(const s of a)out.push(await s.run());return out;}}};await db(env);await fitdb(env);
 const now=Date.now(),payload={day:dayKey(now),ftp:250,objective:'threshold',workout:compose('threshold',60,{ftp:250})};

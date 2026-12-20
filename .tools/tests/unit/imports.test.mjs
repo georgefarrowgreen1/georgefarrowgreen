@@ -147,7 +147,7 @@ const SHARED = {
     },
   },
   "functions/_sessions.js": {
-    SESSION_COLUMNS: isList({ pg_handback: "session", pg_handoff: "session", pg_push: "session", pg_hops: "session", pg_qrsign: "session", td_push: "session", mk_push: "session", fx_push: "session", wx_devs: "sess" }),
+    SESSION_COLUMNS: isList({ pg_handback: "session", pg_handoff: "session", pg_push: "session", pg_hops: "session", pg_qrsign: "session", td_push: "session", mk_push: "session", fx_push: "session", fx_ride_push: "session", wx_devs: "sess" }),
     repointSession: "D, from, to",
   },
   // (the Worker calls one of these for the scheduler's turn)

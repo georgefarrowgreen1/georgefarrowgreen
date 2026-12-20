@@ -29,6 +29,7 @@ import { normCard, zoneOk, ASK_KINDS } from "../pigeon/cards.js";
 import { bestTogether } from "../fitness/besttime.js";
 import { workoutById, measure } from "../fitness/workouts.js";
 import { stockSendCard } from "../markets/send.js";
+import { chatRoute } from "./_chatroute.js";
 
 const MIN = 60e3, HOUR = 60 * MIN;
 const QUIET = Object.freeze({ quiet: true });
@@ -68,10 +69,9 @@ const wxNow = (n) => ({ temp: n.temp, feels: n.feels, code: n.code, isDay: !!n.i
 const rainOut = (r) => (r && typeof r === "object" ? { now: !!r.now, ...(Number.isFinite(r.at) ? { at: r.at } : {}), ...(Number.isFinite(r.end) ? { end: r.end } : {}) } : null);
 const quietly = (env, where) => (e) => { if (!(e instanceof Quiet)) logError(env, where, e); return null; };
 
-async function cardNow({ request, env }) {
-  const u = await requireUser(request, env);
+async function cardNow({ request, env, user: u, readBody }) {
   await pace(env, `cardnow:${u.id}`, 240, HOUR);
-  const b = await body(request, 16 * 1024), t = Date.now();
+  const b = await readBody(), t = Date.now();
   const items = Array.isArray(b?.items) ? b.items.slice(0, 12) : [];
   const out = items.map(() => QUIET);
   // weather: 3 cells at most, each re-snapped here
@@ -123,10 +123,9 @@ async function cardNow({ request, env }) {
   return json({ now: out });
 }
 
-async function shareRank({ request, env }) {
-  const u = await requireUser(request, env);
+async function shareRank({ request, env, user: u, readBody }) {
   await limit(env, `sharerank:${u.id}`, 10, HOUR);
-  const b = await body(request, 8 * 1024), t = Date.now();
+  const b = await readBody(), t = Date.now();
   if (b?.kind !== "weather" || !Array.isArray(b.ids)) throw new HttpError(400, "Bad request.");
   const ids = [...new Set(b.ids.filter((x) => typeof x === "string" && x && x.length <= 64))].slice(0, 6);
   const D = await db(env), ok = await friendsOf(D, u.id, ids);
@@ -161,8 +160,7 @@ const EMPTY = {
 const NONE = { fitness: "There’s no session today to send back.", markets: "Nothing’s traded today yet, so there’s no move to send back." };
 const COULDNT = "Couldn’t get yours just now. Try again in a moment.";
 const APP = { weather: "weather", fitness: "fitness", markets: "finance" };
-async function myCard({ request, env }) {
-  const u = await requireUser(request, env);
+async function myCard({ request, env, user: u }) {
   await pace(env, `mycard:${u.id}`, 60, HOUR);
   const q = new URL(request.url).searchParams, kind = q.get("kind"), tz = zoneOk(q.get("tz")) ? q.get("tz") : "Europe/London";
   if (!ASK_KINDS.includes(kind)) throw new HttpError(400, "Bad request.");
@@ -202,10 +200,9 @@ async function stockCard(env, u, sym, t, href, answer) {
   return answer(stockSendCard(sym, mine.name, { chgPct: x.chgPct, tz: x.tz, time: x.time }, t)) || json({ card: null, said: COULDNT, href });
 }
 
-async function fitShare({ request, env }) {
-  const u = await requireUser(request, env);
+async function fitShare({ request, env, user: u, readBody }) {
   await pace(env, `fitshare:${u.id}`, 60, HOUR);
-  const b = await body(request, 4 * 1024);
+  const b = await readBody();
   if (b && b.drop != null) {
     if (typeof b.drop !== "string" || !SHARE_ID.test(b.drop)) throw new HttpError(400, "Bad request.");
     await dropShare(env, u.id, b.drop);
@@ -223,8 +220,7 @@ export function workoutFor(wid, sport) {
   return { wid: w.id, name: w.name, secs: Math.round(measure(w).secs) };
 }
 const TOGETHER_S = 1800;
-async function together({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
+async function together({ request, env, waitUntil, user: u }) {
   await limit(env, `together:${u.id}`, 10, HOUR);
   const q = new URL(request.url).searchParams, other = q.get("with") || "", sport = q.get("sport"), t = Date.now();
   if (!["ride", "run"].includes(sport) || !other || other.length > 64 || other === u.id) throw new HttpError(400, "Bad request.");
@@ -277,10 +273,9 @@ async function together({ request, env, waitUntil }) {
 // where their answered plan with the inviter is there at one of the times it offered (answeredFirst). With a friend,
 // who is always their first name as the server has it (as time-offer's is), so an older Chat's later call, which
 // sends no with, still finds the same ride by it.
-async function fitOffer({ request, env }) {
-  const u = await requireUser(request, env);
+async function fitOffer({ request, env, user: u, readBody }) {
   await pace(env, `fitoffer:${u.id}`, 30, HOUR);
-  const b = await body(request, 4 * 1024), t = Date.now(), x = b && typeof b === "object" && !Array.isArray(b) ? b : {};
+  const b = await readBody(), t = Date.now(), x = b && typeof b === "object" && !Array.isArray(b) ? b : {};
   if (x.with != null && (typeof x.with !== "string" || !x.with || x.with.length > 64)) throw new HttpError(400, "Bad request.");
   if (x.re != null && (typeof x.re !== "string" || !UUID_RE.test(x.re.toLowerCase()))) throw new HttpError(400, "Bad request.");
   const name = x.with != null ? await friendName(await db(env), u.id, x.with) : null, withId = name ? x.with : null, pending = x.state === "pending";
@@ -316,10 +311,9 @@ async function answeredFirst(env, me, withId, x, t) {
 // goes), opts? (its other times, [[start, stop]], at most 3) }. Your own row only, with your friend's first name looked up
 // here; the friend's Yes also makes the inviter's pending row agreed at the time chosen, in the same batch, with the
 // inviter's phone shut. Says only { ok: true }: never whether the other side had a row. (functions/_times.js addTime)
-async function timeOffer({ request, env }) {
-  const u = await requireUser(request, env);
+async function timeOffer({ request, env, user: u, readBody }) {
   await pace(env, `timeoffer:${u.id}`, 30, HOUR);
-  const b = await body(request, 4 * 1024), t = Date.now(), x = b && typeof b === "object" && !Array.isArray(b) ? b : {};
+  const b = await readBody(), t = Date.now(), x = b && typeof b === "object" && !Array.isArray(b) ? b : {};
   if (typeof x.with !== "string" || !x.with || x.with.length > 64 || x.with === u.id) throw new HttpError(400, "Bad request.");
   const who = await friendName(await db(env), u.id, x.with);
   if (!who) throw new HttpError(403, FLOCK);
@@ -328,7 +322,7 @@ async function timeOffer({ request, env }) {
 }
 
 export const SHARE_ROUTES = {
-  "POST card-now": cardNow, "POST share-rank": shareRank, "GET my-card": myCard, "POST fit-share": fitShare, "GET together": together, "POST fit-offer": fitOffer,
+  "POST card-now": chatRoute({ access: "session", body: { limit: 16 * 1024, lazy: true } }, cardNow), "POST share-rank": chatRoute({ access: "session", body: { limit: 8 * 1024, lazy: true } }, shareRank), "GET my-card": chatRoute({ access: "session" }, myCard), "POST fit-share": chatRoute({ access: "session", body: { limit: 4 * 1024, lazy: true } }, fitShare), "GET together": chatRoute({ access: "session" }, together), "POST fit-offer": chatRoute({ access: "session", body: { limit: 4 * 1024, lazy: true } }, fitOffer),
 };
 // (Today First's, beside them in Chat's API: functions/api/pigeon. Its own list, as SHARE_ROUTES' keys are pinned)
-export const TIME_ROUTES = { "POST time-offer": timeOffer };
+export const TIME_ROUTES = { "POST time-offer": chatRoute({ access: "session", body: { limit: 4 * 1024, lazy: true } }, timeOffer) };

@@ -8,6 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { migrate } from './fixtures/migrations.mjs';
 import { db, hex, sha256, b64url, issueSession, createReset, findReset } from '../../../functions/_pigeon.js';
 import { tellSignIn, withKnown, withSession, oneLink, whereFrom } from '../../../functions/_account.js';
 import { onRequest as accountApi } from '../../../functions/api/account/[[path]].js';
@@ -19,7 +20,7 @@ import { emailFrom } from '../../../functions/_email.js';
 import { E2E } from '../../../pigeon/crypto.js';
 
 function d1() {
-  const s = new DatabaseSync(':memory:');
+  const s = migrate(new DatabaseSync(':memory:'));
   const st = (sql, args = []) => ({
     sql,
     bind: (...a) => st(sql, a),

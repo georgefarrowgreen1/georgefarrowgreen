@@ -13,6 +13,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db, issueSession } from "../../../functions/_pigeon.js";
 import { onRequest, quietEnd, holdOf } from "../../../functions/api/pigeon/[[path]].js";
 import { isQuiet, prefsOf } from "../../../functions/_notify.js";
@@ -25,7 +26,7 @@ import { tddb } from "../../../functions/_today.js";
 // ---- D1, as much of it as the server uses (as instant.test.mjs has it), every batch's statements noted ----
 const batches = [];
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => {
     const p = s.prepare(sql);

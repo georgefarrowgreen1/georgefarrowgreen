@@ -32,6 +32,7 @@ import { HOME_FILES } from "./_minfresh.js";
 import { assets } from "./_min.js";
 import { versionResponse } from "./_version.js";
 import { fillSecrets } from "./_kept.js";
+import { migrated } from "./_migrate.js";
 import { bugsRoute } from "./_bugs.js";
 import { infliteContact } from "./_inflite-contact.js";
 import { vitalsRoute } from "./_vitals.js";
@@ -47,6 +48,13 @@ export async function onRequest(ctx0) {
 }
 
 async function route(ctx0) {
+  // (any of the database's migrations this version brings that production hasn't had yet, applied before anything reads
+  // it: functions/_migrate.js; one that fails is a moment's wait, tried again on the next request)
+  try { await migrated(ctx0.env); }
+  catch (e) {
+    console.error(JSON.stringify({ migrations: "failed", error: String(e?.message || e).slice(0, 300) }));
+    return new Response("Updating. Try again in a moment.", { status: 503, headers: { "Retry-After": "5", "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" } });
+  }
   // (the variables and secrets the source environment kept in the database at the move off it, for any the Worker hasn't
   // got set of its own, opened before anything reads one: functions/_kept.js)
   await fillSecrets(ctx0.env).catch(() => {});
@@ -232,7 +240,7 @@ function hubRequest(ctx) {
 }
 
 const APP_ICONS = { "/apps/inflight.png": "/pigeon/icon-180.png", "/apps/weather.png": "/weather/icon-180.png", "/apps/fitness.png": "/fitness/icon-180.png", "/apps/markets.png": "/markets/icon-180.png" };
-const PRIVATE = /^\/(\.(?!well-known\/)|(?:blokk|block|workers|rust|min|private-assets|functions|docs|tests|node_modules)(\/|$)|readme\.md$|package(?:-lock)?\.json$|pnpm-lock\.yaml$|yarn\.lock$|wrangler\.toml$|wrangler\.(worker|gfg)\.jsonc$)/i;
+const PRIVATE = /^\/(\.(?!well-known\/)|(?:blokk|block|workers|rust|min|private-assets|functions|docs|migrations|tests|node_modules)(\/|$)|readme\.md$|package(?:-lock)?\.json$|pnpm-lock\.yaml$|yarn\.lock$|wrangler\.toml$|wrangler\.(worker|gfg)\.jsonc$)/i;
 function plainPath(p) {
   for (let i = 0; i < 4; i++) { let d; try { d = decodeURIComponent(p); } catch (_) { break; } if (d === p) break; p = d; }
   p = p.replace(/\\/g, "/").replace(/\/{2,}/g, "/");

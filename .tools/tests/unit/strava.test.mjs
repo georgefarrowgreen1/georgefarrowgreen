@@ -38,6 +38,7 @@ test("Strava's sports, as Fitness's", () => {
 // said them (functions/_strava.js fetchStrava, as Strava's hook marks it due), so Today can show a ride before Fitness has
 // read it; null where Strava said nothing that could be one; and read back as Today reads them (donesIn)
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { figuresOf, fetchStrava, stravaOf } from "../../../functions/_strava.js";
 import { donesIn } from "../../../functions/_fitshare.js";
 
@@ -48,7 +49,7 @@ test("Strava's moving time and distance, only where they're numbers that could b
 });
 
 test("what's new from Strava: each waiting row with its moving time and distance; read back as Today reads them", async () => {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const st = (sql, args = []) => ({ sql, bind: (...a) => st(sql, a), first: async () => s.prepare(sql).get(...args) ?? null, all: async () => ({ results: s.prepare(sql).all(...args) }),
     run: async () => ({ meta: { changes: Number(s.prepare(sql).run(...args).changes) } }), now: () => (/^\s*SELECT/i.test(sql) ? { results: s.prepare(sql).all(...args) } : { meta: { changes: Number(s.prepare(sql).run(...args).changes) } }) });
   const files = new Map(), now = Date.now(), start = now - 2 * 3600e3;

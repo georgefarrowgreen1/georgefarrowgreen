@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { atRoot, HUB_SECURITY } from '../../../functions/_app.js';
 import { onRequest } from '../../../functions/_middleware.js';
 import { assets as minAssets } from '../../../functions/_min.js';
+import { chatSource } from './fixtures/chatsource.mjs';
 
 const ROOT = new URL('../../../', import.meta.url);
 const KEY = 'hub-key-0123456789abcdef', HUB = { 'X-Hub-Key': KEY, 'X-Hub-IP': '203.0.113.9' };
@@ -177,7 +178,7 @@ test('/_hub/in/ is Chat’s page as /_hub/’s, and every file under it /_hub/�
 });
 
 // ---- the /pigeon/in/ block (pigeon/app.js, S3-D8): at Chat's page at /chats/in/ alone ----
-const APP = readFileSync(new URL('pigeon/app.js', ROOT), 'utf8');
+const APP = chatSource();
 const between = (a, b) => { const i = APP.indexOf(a), j = APP.indexOf(b, i); assert.ok(i >= 0 && j > i, `${a} … ${b}`); return APP.slice(i, j); };
 const IN_LINE = /\nconst IN_PAGE = [^\n]+\n/.exec(APP)?.[0];
 

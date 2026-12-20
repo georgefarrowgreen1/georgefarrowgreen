@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { toLook, allowance, warningsFor, claim, LEASE, MAX_PLACES } from "../../../functions/_wxpush.js";
 import { warningAlert } from "../../../weather/alerts.js";
 import { makeFormat } from "../../../weather/format.js";
@@ -156,7 +157,7 @@ test("a notification claimed once, and only while the tick's still beginning thi
 // ---- the whole tick, against a database of its own (Node's own SQLite in memory, standing in for D1, with the site's
 // schema), with Open-Meteo, the push services and the email service stood in for ----
 function d1() {
-  const s = new DatabaseSync(":memory:"), after = [];
+  const s = migrate(new DatabaseSync(":memory:")), after = [];
   const exec = (sql, args) => {
     const p = s.prepare(sql);
     if (p.columns().length) return { results: p.all(...args), success: true, meta: { changes: 0 } };

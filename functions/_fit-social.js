@@ -6,7 +6,7 @@ import {companion} from "./_astra-companion.js";
 import {rideAlertPush} from "./_fitpush.js";
 import {championship,championshipTable,formats,reviews,plans,venueOf,eligibleCourse,eventLength,raceCalls} from "../fitness/astra-race-rules.js";
 import { HttpError, hex, sha256 } from "./_pigeon.js";
-import { tablesOnce, cleanRoute } from "./_fitness.js";
+import { fitdb, cleanRoute } from "./_fitness.js";
 import { organisedb } from "./_organise400.js";
 import { routePlan } from "./_fitroutes.js";
 import { hoursAt } from "./_fitwx.js";
@@ -36,62 +36,10 @@ const changed = (outcome) => {
 };
 const DAY = 86400000;
 
-// D1 enforces these cascades on removal of a profile, source activity or account.
-// Keep photos separate so scrolling a feed never materialises image data in a query.
-async function create(D) {
-  const user = "TEXT NOT NULL REFERENCES fs_people(user_id) ON DELETE CASCADE";
-  const club = "TEXT NOT NULL REFERENCES fs_clubs(id) ON DELETE CASCADE";
-  const post = "TEXT REFERENCES fs_posts(id) ON DELETE CASCADE";
-  const outing = "TEXT REFERENCES fs_outings(id) ON DELETE CASCADE";
-  await D.batch(
-    [
-      "TABLE fs_people (user_id TEXT PRIMARY KEY REFERENCES pg_users(id) ON DELETE CASCADE, id TEXT UNIQUE NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0, notices INTEGER NOT NULL DEFAULT 1)",
-      `TABLE fs_follows (src ${user}, dst ${user}, approved INTEGER NOT NULL DEFAULT 0, made INTEGER NOT NULL, PRIMARY KEY(src,dst), CHECK(src<>dst))`,
-      "INDEX fs_incoming ON fs_follows(dst,approved,made)",
-      `TABLE fs_world (rider ${user} PRIMARY KEY, session TEXT NOT NULL, updated INTEGER NOT NULL, edge INTEGER NOT NULL, metres REAL NOT NULL, direction INTEGER NOT NULL, speed REAL NOT NULL, fork INTEGER NOT NULL)`,
-      "TABLE fs_astra_display (owner TEXT PRIMARY KEY REFERENCES pg_users(id) ON DELETE CASCADE,id TEXT NOT NULL,updated INTEGER NOT NULL,payload TEXT NOT NULL,seq INTEGER DEFAULT 0,command TEXT,sent INTEGER)",
-      "TABLE fs_astra_wave (rider TEXT PRIMARY KEY REFERENCES fs_world(rider) ON DELETE CASCADE,gesture TEXT NOT NULL,sent INTEGER NOT NULL)",
-      "INDEX fs_world_seen ON fs_world(updated)",
-      // One optional extension per active ride. Removing or replacing a
-      // presence also revokes the broadcast and discards its metrics.
-      "TABLE fs_world_view (rider TEXT PRIMARY KEY REFERENCES fs_world(rider) ON DELETE CASCADE, course TEXT NOT NULL, kit TEXT, lane REAL, metres INTEGER, seconds INTEGER, scene TEXT)",
-      `TABLE fs_mutes (src ${user}, dst ${user}, PRIMARY KEY(src,dst))`,
-      `TABLE fs_clubs (id TEXT PRIMARY KEY, owner ${user}, name TEXT NOT NULL COLLATE NOCASE UNIQUE, place TEXT NOT NULL, sport TEXT NOT NULL, about TEXT NOT NULL, goal INTEGER NOT NULL, made INTEGER NOT NULL)`,
-      `TABLE fs_members (club ${club}, member ${user}, month TEXT, joined INTEGER NOT NULL, PRIMARY KEY(club,member))`,
-      "INDEX fs_member ON fs_members(member,club)",
-      `TABLE fs_astra_bases (club ${club} PRIMARY KEY, cafe INTEGER NOT NULL)`,
-      `TABLE fs_astra_events (id TEXT PRIMARY KEY, host ${user}, club TEXT REFERENCES fs_clubs(id) ON DELETE CASCADE, scope TEXT NOT NULL, title TEXT NOT NULL, course TEXT NOT NULL, kind TEXT NOT NULL, start INTEGER NOT NULL)`,
-      "INDEX fs_astra_soon ON fs_astra_events(start)",
-      `TABLE fs_astra_entries (event TEXT NOT NULL REFERENCES fs_astra_events(id) ON DELETE CASCADE, rider ${user}, team INTEGER NOT NULL, joined INTEGER NOT NULL, metres INTEGER DEFAULT 0, finish INTEGER, PRIMARY KEY(event,rider))`,
-      "TABLE fs_astra_rounds (event TEXT PRIMARY KEY REFERENCES fs_astra_events(id) ON DELETE CASCADE, series TEXT NOT NULL, round INTEGER NOT NULL, UNIQUE(series,round))",
-      "TABLE fs_astra_captains (series TEXT, team INTEGER, rider TEXT, PRIMARY KEY(series,team), UNIQUE(series,team,rider), FOREIGN KEY(series,rider) REFERENCES fs_astra_entries(event,rider) ON DELETE CASCADE)",
-      "TABLE fs_astra_orders (event TEXT REFERENCES fs_astra_events(id) ON DELETE CASCADE, series TEXT, team INTEGER, rider TEXT, action TEXT NOT NULL, PRIMARY KEY(event,team), FOREIGN KEY(series,team,rider) REFERENCES fs_astra_captains(series,team,rider) ON DELETE CASCADE)",
-      "TABLE fs_astra_timing (event TEXT, rider TEXT, stamp INTEGER NOT NULL, sensor INTEGER, PRIMARY KEY(event,rider), FOREIGN KEY(event,rider) REFERENCES fs_astra_entries(event,rider) ON DELETE CASCADE)",
-      "TABLE fs_astra_decisions (event TEXT, rider TEXT, reason TEXT NOT NULL, stamp INTEGER NOT NULL, PRIMARY KEY(event,rider), FOREIGN KEY(event,rider) REFERENCES fs_astra_entries(event,rider) ON DELETE CASCADE)",
-      "TABLE fs_astra_here (rider TEXT PRIMARY KEY REFERENCES fs_world(rider) ON DELETE CASCADE, event TEXT NOT NULL)",
-      `TABLE fs_astra_times (rider ${user}, course TEXT NOT NULL, seconds REAL NOT NULL, trace TEXT NOT NULL, scope TEXT NOT NULL, made INTEGER NOT NULL, PRIMARY KEY(rider,course))`,
-      "TABLE fs_astra_mic (rider TEXT PRIMARY KEY REFERENCES fs_world(rider) ON DELETE CASCADE, until_ms INTEGER NOT NULL)",
-      "TABLE fs_astra_signals (src TEXT NOT NULL REFERENCES fs_astra_mic(rider) ON DELETE CASCADE, dst TEXT NOT NULL REFERENCES fs_astra_mic(rider) ON DELETE CASCADE, made INTEGER NOT NULL, packet TEXT NOT NULL, PRIMARY KEY(src,dst))",
-      `TABLE fs_posts (id TEXT PRIMARY KEY, owner ${user}, activity TEXT NOT NULL, title TEXT NOT NULL, caption TEXT NOT NULL, scope TEXT NOT NULL, club TEXT REFERENCES fs_clubs(id) ON DELETE SET NULL, plot INTEGER NOT NULL, made INTEGER NOT NULL, version INTEGER NOT NULL, UNIQUE(owner,activity), FOREIGN KEY(owner,activity) REFERENCES fx_acts(user_id,id) ON DELETE CASCADE)`,
-      "INDEX fs_recent ON fs_posts(made DESC,id)",
-      "INDEX fs_club_posts ON fs_posts(club,made DESC)",
-      `TABLE fs_photos (post ${post} PRIMARY KEY, data BLOB NOT NULL)`,
-      `TABLE fs_outings (id TEXT PRIMARY KEY, owner ${user}, club ${club}, title TEXT NOT NULL, place TEXT NOT NULL, description TEXT NOT NULL, sport TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, distance INTEGER NOT NULL, pace TEXT NOT NULL, ascent INTEGER, shape TEXT, made INTEGER NOT NULL)`,
-      "INDEX fs_soon ON fs_outings(start)",
-      `TABLE fs_tracks (outing ${outing} PRIMARY KEY, coords TEXT NOT NULL)`,
-      `TABLE fs_rsvp (outing ${outing} NOT NULL, member ${user}, cal TEXT, made INTEGER NOT NULL, PRIMARY KEY(outing,member))`,
-      "INDEX fs_going ON fs_rsvp(member,outing)",
-      `TABLE fs_marks (member ${user}, kind TEXT NOT NULL, post ${post}, outing ${outing}, made INTEGER NOT NULL, CHECK((post IS NULL)<>(outing IS NULL)), UNIQUE(member,kind,post), UNIQUE(member,kind,outing))`,
-      "INDEX fs_post_marks ON fs_marks(post,kind)",
-      `TABLE fs_messages (id TEXT PRIMARY KEY, author ${user}, post ${post}, outing ${outing}, body TEXT NOT NULL, made INTEGER NOT NULL, CHECK((post IS NULL)<>(outing IS NULL)))`,
-      "INDEX fs_by_post ON fs_messages(post,made)",
-      "INDEX fs_by_outing ON fs_messages(outing,made)",
-      `TABLE fs_reports (member ${user}, post ${post} NOT NULL, made INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(member,post))`,
-    ].map((sql) => D.prepare("CREATE " + sql.replace(" ", " IF NOT EXISTS "))),
-  );
-}
+// D1 enforces the tables' cascades on removal of a profile, source activity or account; photos are kept apart so
+// scrolling a feed never materialises image data in a query (the fs_ tables: migrations/).
 async function database(env) {
-  const D = await tablesOnce(env, "social-v1", create);
+  const D = await fitdb(env);
   return D.withSession ? D.withSession("first-primary") : D;
 }
 

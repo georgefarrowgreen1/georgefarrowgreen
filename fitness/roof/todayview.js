@@ -770,6 +770,8 @@ export function view(el, ctx) {
 }
 
 export { askToday, effortsSeen, lookAt, stepDay, todayView, rhythmIntro, dlFor };
+// (how you feel, for the new Today: max-today.js through maxhost.js)
+export { FEEL, setFeel };
 export { weekCard, planRows, rhythmSays, headingCard };
 
 // ---- your nights in full and the morning check-in (once today-details.js; here so the ride's

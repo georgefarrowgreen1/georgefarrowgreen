@@ -1,15 +1,13 @@
 // Private preferences and read-only external calendars. Fetching is deliberately
 // limited to reviewed calendar-provider paths; credentials never leave InFlite.
 import {HttpError,DAY,sha256,hex,pace} from './_pigeon.js';
-import {tablesOnce} from './_fitness.js';
+import {fitdb} from './_fitness.js';
 import {parseCalendar} from './_calendar410.js';
 const fail=(s,m)=>{throw new HttpError(s,m)},ID=/^[a-f0-9]{32}$/,owned='EXISTS(SELECT 1 FROM pg_users WHERE id=?1 AND delete_at IS NULL)';
 const text=(v,n)=>typeof v==='string'&&v.length<=n&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(v)?v.trim():fail(400,'Check the calendar details.');
 const identifier=v=>ID.test(v||'')?v:fail(400,'Choose a valid calendar.');
-export async function lifedb(env){const D=await tablesOnce(env,'life-410-v1',X=>X.batch([
- X.prepare("CREATE TABLE IF NOT EXISTS ifl_life_prefs(user_id TEXT PRIMARY KEY,value TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1,modified INTEGER NOT NULL)"),
- X.prepare("CREATE TABLE IF NOT EXISTS ifl_calendars(user_id TEXT NOT NULL,id TEXT NOT NULL,name TEXT NOT NULL,url TEXT NOT NULL,contents TEXT NOT NULL,version INTEGER NOT NULL,modified INTEGER NOT NULL,synced INTEGER NOT NULL,timezone TEXT NOT NULL DEFAULT 'UTC',PRIMARY KEY(user_id,id))")
- ]));return D.withSession?D.withSession('first-primary'):D}
+// (made by the database's migrations: migrations/)
+export async function lifedb(env){const D=await fitdb(env);return D.withSession?D.withSession('first-primary'):D}
 export function calendarURL(value){let u;try{u=new URL(value)}catch(_){fail(400,'Paste an HTTPS calendar subscription link from Google Calendar or Outlook.')}
  const allowed=u.hostname==='calendar.google.com'&&/^\/calendar\/ical\/[^/]+\/(?:private-[A-Za-z0-9]+|public)\/[^/]+\.ics$/.test(u.pathname)||['outlook.live.com','outlook.office365.com','outlook.office.com'].includes(u.hostname)&&/^\/owa\/calendar\/[A-Za-z0-9@._~%/-]+\.ics$/.test(u.pathname);
  if(u.protocol!=='https:'||u.username||u.password||u.port||u.hash||u.href.length>2048||!allowed)fail(400,'Use a Google Calendar or Outlook iCalendar subscription link.');return u.href;

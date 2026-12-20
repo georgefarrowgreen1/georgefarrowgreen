@@ -30,8 +30,16 @@ import * as G from "./progress.js";
 import * as M from "./map.js";
 import * as BT from "./besttime.js";
 import * as E from "./efforts.js";
-import { askToday, lookAt, stepDay, todayView } from "./today.js";
-import { dayStamp, openDay, planView, rhythmSetup } from "./plan.js";
+import { askToday, lookAt, stepDay, todayView, FEEL, setFeel } from "./today.js";
+// Fitness Max (12): the new screens, the navigation and what they share
+import { MAX_TABS, maxDestination, forgetAnalysis } from "./max-shell.js";
+import { maxToday } from "./max-today.js";
+import { maxTrain } from "./max-train.js";
+import { maxYou, openDive } from "./max-you.js";
+import { rideScreen } from "./max-ride.js";
+import { clubScreen } from "./max-club.js";
+import { setHost, sync as syncMax, hosted } from "./max-host.js";
+import { dayStamp, openDay, openWorkout, planView, rhythmSaid, rhythmSetup, workoutsView } from "./plan.js";
 import { activitiesView, figuresOf, openAct, routes, stepAct, uploadFilesView } from "./activities.js";
 import { todaySwaps, openOffer } from "./invites.js";
 // (this module's own exports, as the screens' modules are handed them: invites.js openOffer)
@@ -1387,6 +1395,8 @@ function adopt(d) {
   S.onboarded = d?.prefs?.onboarded === true;
   // (ride maps: on a real map always, unless you've chosen them on tap)
   S.maps = d?.prefs?.maps === "tap" ? "tap" : "always";
+  // (the Lab's goal: an FTP or W/kg to reach, by a day or open-ended)
+  S.goal = ok(d?.prefs?.goal) && ["ftp", "wkg"].includes(d.prefs.goal.kind) && Number.isFinite(d.prefs.goal.value) ? d.prefs.goal : null;
   S.examples = false;   // (the example rides are gone: your own alone)
   setActs();
   // (new numbers, from another device: every ride's stress worked out again for them)
@@ -1395,7 +1405,7 @@ function adopt(d) {
 const numbers = () => [P().ftp, P().lthr, P().runPace, P().css].join("/");
 // what's kept with the account, as this device has it now
 const record = () => ({ profile: (({ name, ...p }) => p)(S.profile), plan: S.chosen, rhythm: S.rhythm, swaps: S.swaps, feel: S.feel, workouts: S.mine,
-  prefs: { ...(S.unitsSet ? { units: U.metric ? "metric" : "imperial" } : {}), examples: S.examples, ...(S.ask === false ? { ask: false } : {}), ...(S.nightsFrom && S.nightsFrom !== "auto" ? { nights: S.nightsFrom } : {}), maps: S.maps, ...(S.onboarded ? { onboarded: true } : {}) } });
+  prefs: { ...(S.unitsSet ? { units: U.metric ? "metric" : "imperial" } : {}), examples: S.examples, ...(S.ask === false ? { ask: false } : {}), ...(S.nightsFrom && S.nightsFrom !== "auto" ? { nights: S.nightsFrom } : {}), maps: S.maps, ...(S.onboarded ? { onboarded: true } : {}), ...(S.goal ? { goal: S.goal } : {}) } });
 // Your numbers from your rides, for those you haven't set: FTP from your best 20 minutes of the last 90 days (95% of
 // it), max heart rate the highest in any of them (and threshold heart rate 90% of that, unless you've set it)
 const isSet = (k) => (P().set || []).includes(k);
@@ -1651,21 +1661,28 @@ function fitnessSeriesNow() {
 }
 
 // ---- the page ----
-const TABS = FITNESS_TABS;
+const TABS = MAX_TABS;
 // Per-tab code: Progress's page (progressview.js) is fetched when it's first wanted, not with the app (a failed fetch
 // let go, so the next try fetches it again)
 function progressMod(quiet = false) {
   return progressMod.p ||= import("./progressview.js").then((m) => (progressMod.view = m.progressView), (e) => { progressMod.p = null; if (!quiet) toast("Progress couldn’t load. Try again.", true); throw e; });
 }
-const primaryTab = () => mainDestination(S.tab);
+// (the Lab, likewise: fetched as it's first opened, and once Today's drawn)
+function labMod(quiet = false) {
+  return labMod.p ||= import("./max-lab.js").then((m) => (labMod.view = m.labView), (e) => { labMod.p = null; if (!quiet) toast("The Lab couldn’t load. Try again.", true); throw e; });
+}
+const primaryTab = () => maxDestination(S.tab);
 function drawTabs() {
+  // InFlite's glass capsule on a phone, its sidebar on a computer; You (your rides, numbers and records) lives behind your face
   const focused = tabsEl.contains(document.activeElement) && document.activeElement.matches(".tab:not(.side-only)");
+  const at = TABS.findIndex(([id]) => id === primaryTab());
   tabsEl.replaceChildren(
     h("div.side-brand.side-only", {}, h("img", { src: "icon.svg", alt: "", width: 30, height: 30 }), h("span.tl", { text: "Fitness" })),
     ...TABS.map(([id, name, ic], i) => h("button.tab", { type: "button", title: name, "aria-keyshortcuts": String(i + 1), "aria-current": primaryTab() === id ? "page" : null, onclick: () => go(id) }, icon(ic, 24, 1.9), h("span.tl", { text: name }), h("kbd", { text: String(i + 1), "aria-hidden": "true" }))),
     h("button.tab.side-only", { type: "button", title: "Upload files", "aria-keyshortcuts": "U", onclick: () => openSheet(uploadFilesView) }, icon("upload", 22, 1.9), h("span.tl", { text: "Upload files" }), h("kbd", { text: "U", "aria-hidden": "true" })),
-    h("button.side-me.side-only", { type: "button", title: "You and your apps", onclick: (e) => youMenu(e.currentTarget) }, h("span.round.me", {}, face()), h("span.tl", {}, h("b", { text: S.me?.name?.split(" ")[0] || "You" }), h("small", { text: "You and your apps" }))));
-  tabsEl.style.setProperty("--tab", TABS.findIndex(([id]) => id === primaryTab()));
+    h("button.side-me.side-only", { type: "button", title: "You", "aria-current": primaryTab() === "you" ? "page" : null, onclick: () => go("you") }, h("span.round.me", {}, face()), h("span.tl", {}, h("b", { text: S.me?.name?.split(" ")[0] || "You" }), h("small", { text: "Rides, numbers and records" }))));
+  tabsEl.style.setProperty("--tab", Math.max(0, at));
+  tabsEl.classList.toggle("mx-none", at < 0);
   if (focused) tabsEl.querySelector("[aria-current]")?.focus({ preventScroll: true });
 }
 // ---- on a computer: wider than a phone, the sidebar; wider still (1100px), each screen laid out across it ----
@@ -1712,7 +1729,8 @@ function morph(kind, fn) {
   t.finished.catch(() => {}).finally(() => { if (document.documentElement.dataset.vt === kind) delete document.documentElement.dataset.vt; });
 }
 function go(tab) {
-  if (tab === "you") tab = "progress";
+  if (tab === "progress") tab = "lab";
+  if (tab === "activities" || tab === "gallery" || tab === "more") tab = "you";
   if (tab === S.tab) {
     // (Today, tapped again while looking at another day: back to today)
     if (tab === "today" && (S.dayAt != null || S.agenda)) { S.dayAt = null; S.agenda = false; render(true); }
@@ -1730,8 +1748,9 @@ let routeView = null;
 const busyControl = () => !!recorder || openingRecorder || !!socialView?.busy || !!routeView?.busy || !!document.querySelector(".btn[disabled]:not(.fr-routes *)");
 function renderStandaloneRoutes() {
   if (!routeView) {
-    const lease = privateLease(), host = h("section", { "aria-label": "Cycling routes" });
-    const screen = h("div.screen.t-routes.m-fitness", {}, head("Ride"), rideButton(recordRide), host);
+    const lease = privateLease(), host = h("section.mx-host", { "aria-label": "Cycling routes" });
+    hostMax();
+    const screen = h("div.screen.mx-screen.t-routes.m-fitness", {}, rideScreen({ record: recordRide, host, openRide: openDive }));
     routeView = { lease, host, screen };
   }
   const view = routeView;
@@ -1769,8 +1788,9 @@ function openSocial(request) {
 }
 function renderSocial() {
   if (!socialView) {
-    const lease = privateLease(), screen = h("div.screen.t-social");
-    socialView = { lease, screen };
+    hostMax();
+    const lease = privateLease(), host = h("div.mx-host"), screen = h("div.screen.mx-screen.t-social", {}, clubScreen({ host }));
+    socialView = { lease, screen, host };
   }
   const v = socialView;
   const current = () => v === socialView && privateLive(v.lease);
@@ -1778,19 +1798,19 @@ function renderSocial() {
   if (v.controller) return v.controller.resume();
   if (v.loading) return;
   v.loading = true;
-  v.screen.replaceChildren(h("p.foot", { role:"status",text:"Loading Fitness +…" }));
+  v.host.replaceChildren(h("p.foot", { role:"status",text:"Loading Fitness +…" }));
   import("./social.js").then(({mountSocial}) => {
     if (!current() || !v.screen.isConnected) return;
-    v.controller = mountSocial(v.screen, { owner:v.lease.owner, current,
+    v.controller = mountSocial(v.host, { owner:v.lease.owner, current,
       busy:on=>{ v.busy=on; }, metric:U.metric!==false, go, state:S, account:S,
       openActivity:id=>{
         const activity = S.acts.find(a => a.id === id);
         if (activity) openAct(activity);
         else openTo("#act=" + id);
-      }, upload:()=>openSheet(uploadFilesView), rideMap:rideMapPicture });
+      }, upload:()=>openSheet(uploadFilesView), rideMap:rideMapPicture, noStreak:true, noTitle:true });
     v.controller.draw();
   }).catch(() => {
-    if(current()) v.screen.replaceChildren(h("button.pill", { type:"button",text:"Retry loading Fitness +",onclick:renderSocial }));
+    if(current()) v.host.replaceChildren(h("button.mx-btn.mx-quiet", { type:"button",text:"Retry loading Fitness +",onclick:renderSocial }));
   }).finally(() => {v.loading=false;});
 }
 // A ride of yours on its map, as a picture for Fitness +'s feed (social.js rideMap): Astra's land for an Astra ride,
@@ -1819,6 +1839,8 @@ function render(fresh = false) {
   }
   if (routeView?.screen.isConnected) routeView.planner?.hide();
   if (S.tab === "feed" || S.groups) { renderSocial(); document.title = "Club · Fitness"; main.removeAttribute("aria-busy"); return; }
+  // Fitness Max: Today, Train, Lab and You are its own screens
+  if (["today", "training", "plan", "lab", "you"].includes(S.tab) || inYou(S.tab)) return renderMax(fresh);
   // (Progress, the one page only its tab needs, comes with it: fetched as it's first opened, and once Today's drawn)
   if (S.tab === "progress" && !progressMod.view) { main.setAttribute("aria-busy", "true"); progressMod().then(() => S.tab === "progress" && render(fresh), () => main.removeAttribute("aria-busy")); return; }
   const views = { today: todayView, training: planView, plan: planView, activities: activitiesView, progress: () => progressMod.view(), gallery:()=>[], more:()=>[] };
@@ -1857,6 +1879,32 @@ function render(fresh = false) {
   main.removeAttribute("aria-busy");
   requestAnimationFrame(() => IFL.settle(window));
   document.title = { activities: "Activities · Fitness", progress: "Progress · Fitness",gallery:"Gallery · Fitness",more:"More · Fitness" }[S.tab] || "Fitness";
+}
+// The new screens' host (max-host.js): this app's state, sheets and openers under the names they use; set once, read
+// again (today's date) before each draw.
+function hostMax() {
+  if (hosted()) return syncMax();
+  setHost({
+    S, P, get TODAY() { return TODAY; }, U, WORKOUTS, h, icon, face, sportIcon, flatten, zoneOf, paceFor, measure, progActs, fitnessSeries,
+    rh, rhDay, rhythmOn, rhythmSaid, plannedOn, wkById, addDays, mondayOf, startOfDay, actsOn, sumOf, load, perSecond,
+    nightsSeries, dayShort, dayLetter, dayName, dist, store, redraw, keep, toast, wide, sheetW, openSheet, FEEL, setFeel,
+    go, recordRide, openWorkout, openDay, rhythmSetup, openAct,
+    openWorkouts: () => openSheet(workoutsView), upload: () => openSheet(uploadFilesView), youMenu, numbers: () => openSheet(numbersView),
+  });
+}
+function renderMax(fresh) {
+  hostMax();
+  athlete?.destroy(); athlete = null;
+  const tab = maxDestination(S.tab);
+  if (tab === "lab" && !labMod.view) { main.setAttribute("aria-busy", "true"); labMod().then(() => S.tab === "lab" && render(fresh), () => main.removeAttribute("aria-busy")); return; }
+  const views = { today: maxToday, training: maxTrain, lab: () => labMod.view(), you: maxYou };
+  let kids;
+  try { kids = views[tab](); }
+  catch (e) { console.error(e); kids = [h("section.mx-empty", {}, h("h2", { text: "This screen couldn’t be drawn" }), h("p", { text: String(e?.message || e) }))]; }
+  main.replaceChildren(h("div.screen.mx-screen.t-" + tab + (fresh ? ".in" : ""), {}, kids));
+  main.removeAttribute("aria-busy");
+  requestAnimationFrame(() => IFL.settle(window));
+  document.title = { training: "Train · Fitness", lab: "Lab · Fitness", you: "You · Fitness" }[tab] || "Fitness";
 }
 // drawn again in place (what changed behind the scenes), keeping where you'd scrolled to; a sheet that's up stays as it
 // is unless it's asked for too (what's in it is drawn afresh, charts and all)
@@ -1899,8 +1947,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.28.1";
-const NEWS = "Astra’s 3D ride now draws with WebGPU where your browser supports it, and switches to WebGL by itself if it can’t. On WebGPU the whole peloton is drawn in a handful of draws. You can choose the renderer in Graphics & display, and the frame rate shows which one is drawing.";
+const BUILD = "12.1.1";
+const NEWS = "Every screen now has one job. Today is today’s session and whether you’re ready for it. Train is the week ahead and your workouts. The Lab holds all the analysis. Ride gets you out of the door or plans a route. Club is your club’s standings and the feed. You has your totals, streak, rides and numbers. InFlite’s Fitness draws the same screens.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
@@ -3384,12 +3432,12 @@ function hubKeptIs(id) {
 // page told again: InFlite's links, or a notification tapped while it's open at the hub), then the address left saying
 // the tab you're on, so the way back to this page (Back, Chats' back=) comes back to it, and the same link again is told
 // again ----
-const SECTION = /^#(feed|feed=profile-[a-f0-9]{32}|groups|gallery|more|you|you=(?:today|training|activities|progress|gallery|more)|today|training|activities|social|routes|progress|plan|act=([A-Za-z0-9_-]{1,40})|day=(\d{4}-\d\d-\d\d)|offer=([0-9a-fA-F-]{36}))$/;
+const SECTION = /^#(feed|feed=profile-[a-f0-9]{32}|groups|gallery|more|you|you=(?:today|training|activities|progress|gallery|more)|today|training|lab|activities|social|routes|progress|plan|act=([A-Za-z0-9_-]{1,40})|day=(\d{4}-\d\d-\d\d)|offer=([0-9a-fA-F-]{36}))$/;
 // (the tab a section's on: before anything's drawn, as Fitness opens)
 function tabOf(hash) {
   const m = SECTION.exec(hash || "");
   if (!m) return null;
-  if (m[1] === "you") return "progress";
+  if (m[1] === "you") return "you";
   if (m[1].startsWith("you=")) return m[1].slice(4);
   if (m[1] === "social" || m[1].startsWith("feed=")) return "feed";
   return m[2] ? "activities" : m[3] || m[4] || m[1] === "plan" ? "today" : m[1];
@@ -3497,6 +3545,6 @@ export { mapsAlways, wide, mainW, partW };
 // (the sheets your connections are set up on, as the welcome uses them; and for the tests, to open them by themselves)
 export { stravaView, healthView, stopped };
 // (and signing out, which at the hub is You's: for the tests, to try it there)
-export { signOutHere };
+export { signOutHere, youMenu, openAccount, numbersView, openPreferences, renderSocial, openSocial, BUILD };
 export { IFL, HUB, todayRides };
 export { A, BT, C, DAY, E, F, G, HR_ZONES, M, P, PLANS, R, S, SPORTS, Sheet, TODAY, U, WORKOUTS, ZONES, actsOn, addDays, bigMapView, calendar, canMorph, card, cardW, chooseFiles, choosePlan, clock, closeSheet, dateShort, dayLetter, dayLong, dayName, dayShort, dist, distNum, drawSheet, dropFile, dur, eventDay, face, fileKey, fitness, fitnessSeries, flatten, formSaid, full, garminView, go, h, head, height, held, hm, icon, idb, isSet, keep, layOut, lightNow, load, mapCredit, measure, missed, mondayOf, morph, myPlan, numbers, once, openSheet, pace, paceFor, pct, perSecond, plan, planStart, plannedOn, plural, pushSheet, record, redraw, rh, rhDay, rhythmOn, rng, routeOf, row, runSpeed, saveFile, section, setActs, setExamples, settingsView, sheetBack, sheetEl, sheetW, signed, signedOutHere, speed, sportIcon, sportTile, startOfDay, stat, stepLen, stepper, store, sumOf, summarise, svgOf, swimSpeed, timeOf, toast, upload, wait, weekIndex, weekZip, weeks, weight, wkById, workoutById, zoneOf };

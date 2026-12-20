@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrateAround } from "./fixtures/migrations.mjs";
 import { rideWatchTick } from "../../../functions/_hive-ride-watchdog.js";
 import { tddb } from "../../../functions/_today.js";
 
@@ -169,8 +170,9 @@ test("production recipient lookup selects only opted-in, live owner sessions, in
     first:async()=>sql.prepare(query).get(...args), all:async()=>({results:sql.prepare(query).all(...args)}),
   });
   const env = {DB:{prepare,batch:statements=>Promise.all(statements.map(x=>x.run()))}};
+  sql.exec("CREATE TABLE pg_users(id TEXT PRIMARY KEY, notify_prefs TEXT, delete_at INTEGER); CREATE TABLE pg_sessions(hash TEXT PRIMARY KEY, user_id TEXT, created_at INTEGER, seen_at INTEGER, parent TEXT);");
+  migrateAround(sql);   // (the rest of the schema, around those smaller two)
   await tddb(env);
-  sql.exec("CREATE TABLE pg_users(id TEXT, notify_prefs TEXT, delete_at INTEGER); CREATE TABLE pg_sessions(hash TEXT, user_id TEXT, created_at INTEGER, seen_at INTEGER, parent TEXT);");
   sql.exec(`INSERT INTO pg_users VALUES('owner','{"names":true}',NULL),('other','{}',NULL);
     INSERT INTO td_prefs(user_id,updated,push_on,push_every) VALUES('owner',0,1,0),('other',0,1,1);`);
   const session = sql.prepare("INSERT INTO pg_sessions VALUES(?,?,?,?,?)"), device=sql.prepare("INSERT INTO td_push(endpoint,user_id,p256dh,auth,session,added) VALUES(?,?,'test','test',?,0)");

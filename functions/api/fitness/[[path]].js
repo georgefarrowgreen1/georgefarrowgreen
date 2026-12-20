@@ -72,7 +72,8 @@ import { tickHost } from "../../_sites.js";
 import { HttpError, db, hex, sha256, limit, randomToken, issueSession, logError, clientNet, UUID_RE, pace, readCapped } from "../../_pigeon.js";
 import { cookieUser, sameOrigin, withCookie, withSession } from "../../_account.js";
 import { takeHandback } from "../../_handback.js";
-import { accountRoutes, json, body, signedIn } from "../../_accountapi.js";
+import { accountRoutes, json, body, signedIn, cookieGuards } from "../../_accountapi.js";
+import { routes } from "../../_routes.js";
 import { isFitness } from "../../_fitapp.js";
 import { tickAuthOk } from "../../_notify.js";
 import { connect, disconnect, fetchNew, garminOf, waitingFile, done, garminTick, allHistory, bringingBack } from "../../_garmin.js";
@@ -118,6 +119,7 @@ async function view(env, u, since = null, { today = false, tz = null, t = Date.n
 }
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 
+// (the site's admin: the time trial's, declared access "admin", fitness's admin guard)
 async function timeTrialAdmin(request, env) {
   const user = await signedIn(request, env);
   const admin = await adminOf(env);
@@ -126,7 +128,6 @@ async function timeTrialAdmin(request, env) {
 }
 
 async function trialModule({ request, env }, name) {
-  await timeTrialAdmin(request, env);
   const asset = await env.ASSETS.fetch(new Request(new URL("/private-assets/fitness/time-trial/" + name, request.url)));
   if (asset.status !== 200 || !/javascript/i.test(asset.headers.get("Content-Type") || "")) {
     throw new HttpError(503, "The time trial planner could not load.");
@@ -156,21 +157,21 @@ const routing = new Map();
 let sweepAt = 0, searchOrder = 0;
 const duplicateSearch = () => new HttpError(409, "This route search is already running.");
 const supersededSearch = () => new HttpError(409, "A newer route search has started.");
-async function privateSetup({ request, env }) {
-  const write = request.method === "POST";
-  // A browser can omit Origin on a same-origin GET. A cross-site request
-  // must never be able to read a setup, even with a valid cookie.
-  if (write || request.headers.has("Origin")) sameOrigin(request);
+// A browser can omit Origin on a same-origin GET. A cross-site request
+// must never be able to read a setup, even with a valid cookie.
+function astraPageOnly(request) {
+  if (request.method === "POST" || request.headers.has("Origin")) sameOrigin(request);
   const site = request.headers.get("Sec-Fetch-Site");
   if (site && site !== "same-origin") throw new HttpError(403, "Open Astra from Fitness.");
-  const user = await signedIn(request, env);
-  routeOwner(request, user, true);
+}
+async function privateSetup({ request, env, user, readBody }) {
+  const write = request.method === "POST";
   await pace(env, "astra:setup:" + (write ? "save:" : "read:") + user.id, write ? 180 : 600, 3600e3);
   if (!write) return json(await astraSetup(env, user.id));
   if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     throw new HttpError(415, "Send your setup as JSON.");
   }
-  const result = await saveAstraSetup(env, user.id, await body(request, 8192));
+  const result = await saveAstraSetup(env, user.id, await readBody());
   return json(result, result.error ? 409 : 200);
 }
 async function privateRoad({ request, env }) {
@@ -224,28 +225,31 @@ async function licence({ request, env }) {
   return json(garage, garage.error ? 409 : 200);
 }
 
-const ROUTES = {
-  "POST astra-licence": licence,
-  "GET astra-road": privateRoad,
-  "POST astra-road": privateRoad,
-  "GET astra-setup": privateSetup,
-  "POST astra-setup": privateSetup,
-  "POST ride-weather": async ({ request, env }) => {
-    sameOrigin(request);
-    const user=await signedIn(request,env);
-    routeOwner(request,user,true);
+// Fitness's routes: the site's cookie, its admin (the time trial's), and the scheduler's secret
+const route = routes({
+  ...cookieGuards(),
+  admin: ({ request, env }) => timeTrialAdmin(request, env),
+  server: ({ request, env }) => tickAuthOk(request, env)
+});
+
+export const ROUTES = {
+  // (anyone: Astra's own accounts, each action checking its own token or passkey; from Astra's page, as JSON: licence)
+  "POST astra-licence": route({ access: "public" }, licence),
+  // (signed in either with the site's cookie or, from standalone Astra, an Astra session's token in the body: so checked
+  // in privateRoad, after the body's read)
+  "GET astra-road": route({ access: "session", own: "the site's cookie, or a standalone Astra session's token in the body" }, privateRoad),
+  "POST astra-road": route({ access: "session", own: "the site's cookie, or a standalone Astra session's token in the body" }, privateRoad),
+  "GET astra-setup": route({ access: "session", origin: astraPageOnly, guard: ({ request, user }) => routeOwner(request, user, true) }, privateSetup),
+  "POST astra-setup": route({ access: "session", origin: astraPageOnly, guard: ({ request, user }) => routeOwner(request, user, true), body: { limit: 8192, lazy: true } }, privateSetup),
+  "POST ride-weather": route({ access: "session", origin: true, guard: ({ request, user }) => routeOwner(request, user, true), body: { limit: 256, lazy: true } }, async ({ env, user: user, readBody }) => {
     await pace(env,"fitness:ride-weather:"+user.id,60,3600e3);
-    const b=await body(request,256);
+    const b=await readBody();
     if(!Number.isFinite(b?.lat)||!Number.isFinite(b.lon)||Math.abs(b.lat)>90||Math.abs(b.lon)>180)
       throw new HttpError(400,"Choose a valid route start.");
     const {hours}=await hoursAt(env,b.lat,b.lon);
     return json({hours:hours.filter(h=>h.t<=Date.now()+36e5 && h.t>Date.now()-36e5)});
-  },
-  "POST astra": async ({ request, env }) => {
-    sameOrigin(request);
-    const u=await signedIn(request,env);
-    routeOwner(request,u,true);
-    const b=await body(request,65536);
+  }),
+  "POST astra": route({ access: "session", origin: true, guard: ({ request, user }) => routeOwner(request, user, true), body: { limit: 65536 } }, async ({ env, user: u, body: b }) => {
     if(b?.op==="handoff"){
       await pace(env,"astra:handoff:"+u.id,900,3600e3);
       return json(await handoff(await db(env),u.id,b));
@@ -257,36 +261,26 @@ const ROUTES = {
     const limit=b?.op==="create"?12:b?.op==="voice"?2400:b?.op==="signal"?300:600;
     await pace(env,"astra:"+(["create","voice","signal"].includes(b?.op)?b.op:"access")+":"+u.id,limit,3600e3);
     return json(await astra(env,u.id,b));
-  },
-  "POST ride-world": async ({ request, env }) => {
-    sameOrigin(request);
-    const user = await signedIn(request, env);
-    routeOwner(request, user, true);
+  }),
+  "POST ride-world": route({ access: "session", origin: true, guard: ({ request, user }) => routeOwner(request, user, true), body: { limit: 1024, lazy: true } }, async ({ request, env, user: user, readBody }) => {
     await pace(env, "fitness:ride-world:" + user.id, 2700, 3600e3);
-    return json(await rideWorld(env, user.id, await body(request, 1024)));
-  },
-  "POST social": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 256 * 1024);
+    return json(await rideWorld(env, user.id, await readBody()));
+  }),
+  "POST social": route({ access: "session", origin: true, body: { limit: 256 * 1024 } }, async ({ request, env, body: b, user: u }) => {
     if (!b || typeof b.op !== "string") throw new HttpError(400, "Choose a Fitness + action.");
     const read = ["read", "athlete", "thread", "feed", "source", "saved", "search", "plan", "board", "forecast", "track"].includes(b.op);
     await pace(env, "fitness-social:" + (read ? "read:" : "write:") + u.id, read ? 1800 : 300, 3600e3);
     if (["createClub", "createEvent", "follow", "forecast"].includes(b.op))
       await pace(env, "fitness-social:" + b.op + ":" + u.id, b.op === "createClub" ? 5 : 60, 3600e3);
     return json(await social(env, u, b));
-  },
-  "GET social/photo": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  }),
+  "GET social/photo": route({ access: "session" }, async ({ request, env, user: u }) => {
     return socialImage(env, u.id, new URL(request.url).searchParams.get("id"));
-  },
-  "GET rhythm2": async ({request,env}) => {const u=await signedIn(request,env);return json({records:await trainingRecords(env,u.id)});},
-  "POST rhythm2/prescriptions": async ({request,env}) => {sameOrigin(request);const u=await signedIn(request,env);return json({record:await prescribe(env,u.id,await body(request,24000))});},
-  "POST rhythm2/feedback": async ({request,env}) => {sameOrigin(request);const u=await signedIn(request,env);return json({record:await sessionFeedback(env,u.id,await body(request,4000))});},
-  "POST routes/places": async ({request,env}) => {
-    sameOrigin(request);
-    const user = await signedIn(request,env);
-    routeOwner(request,user,true);
-    const data = await body(request,512);
+  }),
+  "GET rhythm2": route({access:"session"}, async ({env,user:u}) => json({records:await trainingRecords(env,u.id)})),
+  "POST rhythm2/prescriptions": route({access:"session",origin:true,body:{limit:24000}}, async ({env,user:u,body:b}) => json({record:await prescribe(env,u.id,b)})),
+  "POST rhythm2/feedback": route({access:"session",origin:true,body:{limit:4000}}, async ({env,user:u,body:b}) => json({record:await sessionFeedback(env,u.id,b)})),
+  "POST routes/places": route({ access: "session", origin: true, guard: ({ request, user }) => routeOwner(request, user, true), body: { limit: 512 } }, async ({ env, user: user, body: data }) => {
     const name = typeof data?.name === "string" ? data.name.trim() : "";
     if (name.length < 2 || name.length > 60) throw new HttpError(400,"Enter a UK town or city.");
     await pace(env,"fxplaces:"+user.id,120,3600e3);
@@ -304,12 +298,9 @@ const ROUTES = {
       point:[p.longitude,p.latitude],
     }));
     return json({places});
-  },
-  "POST routes/generate": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    routeOwner(request, u);
-    const query = cleanQuery(await body(request, 1024));
+  }),
+  "POST routes/generate": route({ access: "session", origin: true, guard: ({ request, user }) => routeOwner(request, user), body: { limit: 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
+    const query = cleanQuery(await readBody());
     if (!env.ROUTING_APP?.fetch) throw new HttpError(503, "InFlite’s UK router is not ready yet. Please try again shortly.");
     const order = ++searchOrder, key = hex(await sha256(JSON.stringify(query))), now = Date.now();
     if (now >= sweepAt) {
@@ -349,86 +340,66 @@ const ROUTES = {
       clearInterval(watcher);
       if (routing.get(u.id) === job) routing.delete(u.id);
     }
-  },
+  }),
   // The worker runs on the rider's device. This request contains no course or rider data.
-  "POST time-trial/library": async ({request,env})=>{
-    sameOrigin(request);
-    const user=await timeTrialAdmin(request,env);
-    routeOwner(request,user,true);
+  "POST time-trial/library": route({access:"admin",origin:true,guard:({request,user})=>routeOwner(request,user,true),body:{limit:1500000,lazy:true}}, async ({env,user,readBody})=>{
     await pace(env,"fxrace:"+user.id,480,3600e3);
-    const result=await raceRecords(env.DB,user.id,await body(request,1500000));
+    const result=await raceRecords(env.DB,user.id,await readBody());
     const response=json({owner:user.id,...result});
     response.headers.set("Cache-Control","private, no-store");
     return response;
-  },
-  "GET time-trial/model": ctx => trialModule(ctx, "model.js"),
-  "GET time-trial/simulation.js": ctx => trialModule(ctx, "simulation.js"),
-  "GET time-trial/comparison.js": ctx => trialModule(ctx, "comparison.js"),
-  "POST time-trial/wind": async ({ request, env }) => {
-    sameOrigin(request);
-    const user = await timeTrialAdmin(request, env);
-    const input = await body(request, 1024);
+  }),
+  "GET time-trial/model": route({ access: "admin" }, ctx => trialModule(ctx, "model.js")),
+  "GET time-trial/simulation.js": route({ access: "admin" }, ctx => trialModule(ctx, "simulation.js")),
+  "GET time-trial/comparison.js": route({ access: "admin" }, ctx => trialModule(ctx, "comparison.js")),
+  "POST time-trial/wind": route({ access: "admin", origin: true, body: { limit: 1024 } }, async ({ env, user, body: input }) => {
     await pace(env, `fxttwind:${user.id}`, 60, 3600e3);
     const response = json(await timeTrialWind(env, input));
     response.headers.set("Cache-Control", "private, no-store");
     return response;
-  },
-  "GET routes/plan": async ({ request, env }) => {
-    const u = await signedIn(request, env);
-    routeOwner(request, u);
+  }),
+  "GET routes/plan": route({ access: "session", guard: ({ request, user }) => routeOwner(request, user) }, async ({ request, env, user: u }) => {
     return planResponse(env, u.id, await routePlan(env, u.id));
-  },
-  "GET routes/departures": async ({ request, env }) => {
-    const u = await signedIn(request, env);
-    routeOwner(request, u);
+  }),
+  "GET routes/departures": route({ access: "session", guard: ({ request, user }) => routeOwner(request, user) }, async ({ request, env, user: u }) => {
     await pace(env, `fxdepartures:${u.id}`, 30, 3600e3);
     const minutes = Number(new URL(request.url).searchParams.get("minutes"));
     const response = json(await rideDepartures(env, await routePlan(env, u.id), { minutes }));
     response.headers.set("Cache-Control", "private, no-store");
     return response;
-  },
-  "PUT routes/plan": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    routeOwner(request, u);
-    const b = await body(request, 768 * 1024);
+  }),
+  "PUT routes/plan": route({ access: "session", origin: true, guard: ({ request, user }) => routeOwner(request, user), body: { limit: 768 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
+    const b = await readBody();
     await pace(env, `fxrouteplan:${u.id}`, 60, 3600e3);
     return planResponse(env, u.id, await saveRoutePlan(env, u.id, b));
-  },
-  "DELETE routes/plan": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    routeOwner(request, u);
-    const b = await body(request, 1024);
+  }),
+  "DELETE routes/plan": route({ access: "session", origin: true, guard: ({ request, user }) => routeOwner(request, user), body: { limit: 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
+    const b = await readBody();
     if (typeof b.id !== 'string' || !/^r-[a-zA-Z0-9_-]{8,64}$/.test(b.id) || !UUID_RE.test(b.version || '')) throw new HttpError(400, "Choose the route to remove.");
     await pace(env, `fxrouteplan:${u.id}`, 60, 3600e3);
     await dropRoutePlan(env, u.id, { expected: b.id, version: b.version });
     return json({ plan: await routePlan(env, u.id) });
-  },
-  "GET me": async ({ request, env }) => {
+  }),
+  // (anyone: signed out is an answer too)
+  "GET me": route({ access: "public" }, async ({ request, env }) => {
     const u = await cookieUser(request, env);
     if (!u) return json({ signedIn: false });
     const q = new URL(request.url).searchParams, since = Number(q.get("since")), t = Date.now();
     return withCookie(json(await view(env, u, Number.isFinite(since) && since > 0 ? since : null, { today: q.get("today") === "1", tz: q.get("tz"), t })), request, env, u.token);
-  },
+  }),
   // (the rest of your activities, older than one the phone has: a page at a time, after the newest came with me)
-  "GET me/older": async ({ request, env }) => {
-    const u = await signedIn(request, env), q = new URL(request.url).searchParams, start = Number(q.get("start")), id = q.get("id") || "";
+  "GET me/older": route({ access: "session" }, async ({ request, env, user: u }) => {
+    const q = new URL(request.url).searchParams, start = Number(q.get("start")), id = q.get("id") || "";
     if (!Number.isFinite(start) || !ID.test(id)) throw new HttpError(400, "Bad request.");
     return json(await olderActs(env, u.id, start, id));
-  },
-  "PUT me": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 512 * 1024);
+  }),
+  "PUT me": route({ access: "session", origin: true, body: { limit: 512 * 1024 } }, async ({ request, env, body: b, user: u }) => {
     await pace(env, `fxstate:${u.id}`, 600, 3600e3);
     const r = await saveState(env, u.id, Number.isInteger(b.base) ? b.base : -1, cleanState(b.data));
     return json(r, r.conflict ? 409 : 200);
-  },
+  }),
   // (a form: meta, the activity's figures as JSON, and file)
-  "POST acts": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    routeOwner(request, u);
+  "POST acts": route({ access: "session", origin: true, guard: ({ request, user }) => routeOwner(request, user) }, async ({ request, env, user: u }) => {
     const said = Number(request.headers.get("Content-Length"));
     // (its size said up front, and no more than that: one that doesn't say isn't read)
     if (!(said > 0)) throw new HttpError(411, "Bad request.");
@@ -449,19 +420,15 @@ const ROUTES = {
     const sv = /^s(\d{1,20})(-\d+)?$/.exec(meta.id);
     if (sv) await sDone(env, u.id, sv[1]);
     return json(r);
-  },
-  "GET acts/:id": async ({ request, env, id }) => {
-    const u = await signedIn(request, env);
-    routeOwner(request, u);
+  }),
+  "GET acts/:id": route({ access: "session", guard: ({ request, user }) => routeOwner(request, user) }, async ({ request, env, id, user: u }) => {
     const f = await activityFile(env, u.id, id);
     // (not kept by the browser: a shared computer's next account mustn't find it there; the app keeps its own copy,
     // cleared as you sign out)
     return new Response(f.body, { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" } });
-  },
-  "PUT acts/:id": async ({ request, env, id }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  }),
+  "PUT acts/:id": route({ access: "session", origin: true }, async ({ request, env, id, user: u }) => {
     const said = Number(request.headers.get("Content-Length"));
     if (!(said > 0)) throw new HttpError(411, "Bad request.");
     if (!(said <= MAX_FILE + 16 * 1024)) throw new HttpError(413, "That file is too big to keep (25 MB at most).");
@@ -474,198 +441,155 @@ const ROUTES = {
     if (!file || typeof file === "string" || typeof metaText !== "string" || metaText.length > 4096) throw new HttpError(400, "Bad request.");
     let meta; try { meta = JSON.parse(metaText); } catch (_) { throw new HttpError(400, "Bad request."); }
     return json(await replaceFile(env, u.id, id, { type: meta?.type, file: meta?.file }, new Uint8Array(await file.arrayBuffer())));
-  },
-  "PATCH acts/:id": async ({ request, env, id }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
+  }),
+  "PATCH acts/:id": route({ access: "session", origin: true, body: {} }, async ({ request, env, id, body: b, user: u }) => {
     if (b.name === undefined) await addFigures(env, u.id, id, b);
     else await renameActivity(env, u.id, id, b.name);
     return json({ ok: true });
-  },
-  "DELETE acts/:id": async ({ request, env, id }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  }),
+  "DELETE acts/:id": route({ access: "session", origin: true }, async ({ request, env, id, user: u }) => {
     await deleteActivity(env, u.id, id);
     return json({ ok: true });
-  },
-  "GET acts/:id/review": async ({ request, env, id }) => {
-    const u = await signedIn(request, env);
-    routeOwner(request, u, true);
+  }),
+  "GET acts/:id/review": route({ access: "session", guard: ({ request, user }) => routeOwner(request, user, true) }, async ({ request, env, id, user: u }) => {
     return json(await activityReview(env, u.id, id));
-  },
-  "PUT acts/:id/review": async ({ request, env, id }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    routeOwner(request, u, true);
-    const { base, review } = await body(request, 8 * 1024);
+  }),
+  "PUT acts/:id/review": route({ access: "session", origin: true, guard: ({ request, user }) => routeOwner(request, user, true), body: { limit: 8 * 1024, lazy: true } }, async ({ request, env, id, user: u, readBody }) => {
+    const { base, review } = await readBody();
     const saved = await saveActivityReview(env, u.id, id, base, review);
     return json(saved, saved.conflict ? 409 : 200);
-  },
-  "GET garmin": async ({ request, env }) => json(await garminOf(env, (await signedIn(request, env)).id)),
-  "POST garmin": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 8 * 1024);
+  }),
+  "GET garmin": route({ access: "session" }, async ({ env, user }) => json(await garminOf(env, user.id))),
+  "POST garmin": route({ access: "session", origin: true, body: { limit: 8 * 1024 } }, async ({ request, env, body: b, user: u }) => {
     return json(await connect(env, u.id, b.key));
-  },
-  "DELETE garmin": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  }),
+  "DELETE garmin": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
     await disconnect(env, u.id);
     // (and, where asked, every activity it brought in)
     const gone = new URL(request.url).searchParams.get("acts") === "1" ? await dropFrom(env, u.id, "g") : 0;
     return json({ on: false, gone });
-  },
-  "POST garmin/fetch": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
+  }),
+  "POST garmin/fetch": route({ access: "session", origin: true, body: {} }, async ({ request, env, body: b, user: u }) => {
     // (all your history coming in: a batch a time, so many more)
     // (the bigger budget only while the server has all your history coming in: not for the asking)
     const all = b.all === true && (await bringingBack(env, u.id));
     if (b.force) await limit(env, all ? `fxgarminallnow:${u.id}` : `fxgarminnow:${u.id}`, all ? 600 : 30, 3600e3);
     return json(await fetchNew(env, u.id, { force: b.force === true }));
-  },
-  "POST garmin/all": async ({ request, env }) => {
-    sameOrigin(request);
-    return json(await allHistory(env, (await signedIn(request, env)).id));
-  },
-  "GET garmin/new/:id": async ({ request, env, id }) => {
-    const u = await signedIn(request, env);
+  }),
+  "POST garmin/all": route({ access: "session", origin: true }, async ({ request, env, user }) => {
+    return json(await allHistory(env, user.id));
+  }),
+  "GET garmin/new/:id": route({ access: "session" }, async ({ request, env, id, user: u }) => {
     return new Response(await waitingFile(env, u.id, id), { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" } });
-  },
-  "DELETE garmin/new/:id": async ({ request, env, id }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  }),
+  "DELETE garmin/new/:id": route({ access: "session", origin: true }, async ({ request, env, id, user: u }) => {
     await done(env, u.id, id);
     return json({ ok: true });
-  },
+  }),
   // ---- Strava: connected by Strava's own sign-in (functions/_strava.js) ----
-  "GET strava": async ({ request, env }) => json(await stravaOf(env, (await signedIn(request, env)).id)),
-  "POST strava/connect": async ({ request, env }) => {
-    sameOrigin(request);
-    return json(await connectUrl(env, (await signedIn(request, env)).id, new URL(request.url).origin));
-  },
+  "GET strava": route({ access: "session" }, async ({ env, user }) => json(await stravaOf(env, user.id))),
+  "POST strava/connect": route({ access: "session", origin: true }, async ({ request, env, user }) => {
+    return json(await connectUrl(env, user.id, new URL(request.url).origin));
+  }),
   // (back from Strava's page, a whole page's visit: to the app, saying how it went)
-  "GET strava/back": async ({ request, env }) => {
+  // (anyone: Strava's page sends the browser back here; signed in, it's connected)
+  "GET strava/back": route({ access: "public" }, async ({ request, env }) => {
     const url = new URL(request.url), u = await cookieUser(request, env).catch(() => null);
     const said = u ? await connectBack(env, u.id, url.searchParams) : "error";
     return new Response(null, { status: 302, headers: { Location: `${url.origin}/#strava=${said}`, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
-  },
-  "DELETE strava": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  }),
+  "DELETE strava": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
     await disconnectStrava(env, u.id);
     const gone = new URL(request.url).searchParams.get("acts") === "1" ? await dropFrom(env, u.id, "s") : 0;
     return json({ on: false, ready: true, gone });
-  },
-  "POST strava/fetch": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
+  }),
+  "POST strava/fetch": route({ access: "session", origin: true, body: {} }, async ({ request, env, body: b, user: u }) => {
     if (b.force) await limit(env, `fxstravanow:${u.id}`, 30, 3600e3);
     // (Strava's allowance is the whole app's, not each person's: asks made now take no more than their share of it
     // (functions/_strava.js stravaShare); past that, the scheduler's turns carry on, and the app's told Strava's busy)
     if (b.force === true && !(await stravaShare(env))) return json({ ...(await fetchStrava(env, u.id)), said: "busy" });
     return json(await fetchStrava(env, u.id, { force: b.force === true }));
-  },
-  "POST strava/all": async ({ request, env }) => {
-    sameOrigin(request);
-    return json(await stravaAll(env, (await signedIn(request, env)).id));
-  },
-  "GET strava/new/:id": async ({ request, env, id }) => {
-    const u = await signedIn(request, env);
+  }),
+  "POST strava/all": route({ access: "session", origin: true }, async ({ request, env, user }) => {
+    return json(await stravaAll(env, user.id));
+  }),
+  "GET strava/new/:id": route({ access: "session" }, async ({ request, env, id, user: u }) => {
     return new Response(await sWaitingFile(env, u.id, id), { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" } });
-  },
-  "DELETE strava/new/:id": async ({ request, env, id }) => {
-    sameOrigin(request);
-    await sDone(env, (await signedIn(request, env)).id, id);
+  }),
+  "DELETE strava/new/:id": route({ access: "session", origin: true }, async ({ request, env, id, user }) => {
+    await sDone(env, user.id, id);
     return json({ ok: true });
-  },
+  }),
   // (one of yours sent to Strava, as you ask on the ride, and how it's going: functions/_strava.js stravaUpload)
-  "POST strava/up/:id": async ({ request, env, id }) => {
-    sameOrigin(request);
-    return json(await stravaUpload(env, (await signedIn(request, env)).id, id));
-  },
-  "GET strava/up/:id": async ({ request, env, id }) => json(await stravaUpState(env, (await signedIn(request, env)).id, id)),
+  "POST strava/up/:id": route({ access: "session", origin: true }, async ({ request, env, id, user }) => {
+    return json(await stravaUpload(env, user.id, id));
+  }),
+  "GET strava/up/:id": route({ access: "session" }, async ({ env, id, user }) => json(await stravaUpState(env, user.id, id))),
   // (Strava's word, from Strava: its check as the subscription's made, and each event after; answered at once)
-  "GET strava/hook": async ({ request, env }) => json(await hookCheck(env, new URL(request.url).searchParams)),
-  "POST strava/hook": async ({ request, env }) => {
+  // (Strava itself: its check carries the token it was given, hookCheck; its events are only a word to look again)
+  "GET strava/hook": route({ access: "public" }, async ({ request, env }) => json(await hookCheck(env, new URL(request.url).searchParams))),
+  "POST strava/hook": route({ access: "public", body: { limit: 16 * 1024, lazy: true } }, async ({ request, env, readBody }) => {
     await pace(env, `fxstravahook:${clientNet(request)}`, 300, 3600e3);
-    await hookEvent(env, await body(request, 16 * 1024).catch(() => null)).catch((e) => console.error("strava hook", e.message));
+    await hookEvent(env, await readBody().catch(() => null)).catch((e) => console.error("strava hook", e.message));
     return json({ ok: true });
-  },
-  "GET health": async ({ request, env }) => json(await healthOf(env, (await signedIn(request, env)).id)),
-  "POST health/key": async ({ request, env }) => {
-    sameOrigin(request);
-    return json(await healthKey(env, (await signedIn(request, env)).id));
-  },
-  "DELETE health": async ({ request, env }) => {
-    sameOrigin(request);
-    return json(await healthOff(env, (await signedIn(request, env)).id));
-  },
+  }),
+  "GET health": route({ access: "session" }, async ({ env, user }) => json(await healthOf(env, user.id))),
+  "POST health/key": route({ access: "session", origin: true }, async ({ request, env, user }) => {
+    return json(await healthKey(env, user.id));
+  }),
+  "DELETE health": route({ access: "session", origin: true }, async ({ request, env, user }) => {
+    return json(await healthOff(env, user.id));
+  }),
   // (from Shortcuts on the phone, not the page: its key, not the site's cookie, says whose it is)
-  "POST health": async ({ request, env }) => { keyFirst(request); return json(await takeNight(env, request, await healthBody(request))); },
-  "POST health/:id": async ({ request, env, id }) => { keyFirst(request, id); return json(await takeNight(env, request, await healthBody(request), id)); },
+  // (the Shortcut's, by the account's Health key, in the address or the header: keyFirst, then takeNight. Its body's read
+  // by Health's own reader)
+  "POST health": route({ access: "public", own: "the account's Health key (keyFirst)" }, async ({ request, env }) => { keyFirst(request); return json(await takeNight(env, request, await healthBody(request))); }),
+  "POST health/:id": route({ access: "public", own: "the account's Health key (keyFirst)" }, async ({ request, env, id }) => { keyFirst(request, id); return json(await takeNight(env, request, await healthBody(request), id)); }),
   // (the weather for a ride today: functions/_fitwx.js; none, where it can't be had)
-  "GET weather": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  "GET weather": route({ access: "session" }, async ({ request, env, user: u }) => {
     await pace(env, `fxwx:${u.id}`, 120, 3600e3);
     try { return json(await rideWeather(env, u.id, request)); } catch (e) { return json({ place: null, error: "The forecast isn’t available right now." }); }
-  },
-  "GET push-key": async ({ env }) => json({ key: await pushKey(env) }),
-  "POST push": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    return json(await setMorning(env, u.id, await body(request, 16 * 1024), u.sessionHash || null));
-  },
-  "POST push-move": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    return json(await moveMorning(env, u.id, await body(request, 8 * 1024), u.sessionHash || null));
-  },
-  "POST ride-push": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    return json(await setRideAlerts(env, u.id, await body(request, 8 * 1024), u.sessionHash || null));
-  },
-  "DELETE ride-push": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
+  }),
+  "GET push-key": route({ access: "public" }, async ({ env }) => json({ key: await pushKey(env) })),
+  "POST push": route({ access: "session", origin: true, body: { limit: 16 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
+    return json(await setMorning(env, u.id, await readBody(), u.sessionHash || null));
+  }),
+  "POST push-move": route({ access: "session", origin: true, body: { limit: 8 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
+    return json(await moveMorning(env, u.id, await readBody(), u.sessionHash || null));
+  }),
+  "POST ride-push": route({ access: "session", origin: true, body: { limit: 8 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
+    return json(await setRideAlerts(env, u.id, await readBody(), u.sessionHash || null));
+  }),
+  "DELETE ride-push": route({ access: "session", origin: true, body: {} }, async ({ request, env, body: b, user: u }) => {
     return json(await stopRideAlerts(env, u.id, b.endpoint));
-  },
-  "DELETE push": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
+  }),
+  "DELETE push": route({ access: "session", origin: true, body: {} }, async ({ request, env, body: b, user: u }) => {
     await stopMorning(env, u.id, b.endpoint);
     return json({ on: false });
-  },
+  }),
   // (the coming days, for InFlite Today: what's planned each, as this phone has it, kept in place of the last)
-  "POST today": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  "POST today": route({ access: "session", origin: true, body: { limit: 32 * 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, `fxtoday:${u.id}`, 120, 3600e3);
-    return json(await setSnapshot(env, u.id, await body(request, 32 * 1024)));
-  },
+    return json(await setSnapshot(env, u.id, await readBody()));
+  }),
   // (a plan from Chat: added to your plan here, so yes, or not wanted, no; the plan itself is the phone's to change. And
   // one of Today's own rides: yes as it's added or kept here (a tap, so it's taken), no as it's undone, from added too)
-  "POST offers/:id": async ({ request, env, id }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 4 * 1024), t = Date.now();
+  "POST offers/:id": route({ access: "session", origin: true, body: { limit: 4 * 1024 } }, async ({ request, env, id, body: b, user: u }) => {
+    const t = Date.now();
     await pace(env, `fxoffer:${u.id}`, 120, 3600e3);
     if (!(await answerOffer(env, u.id, id, b.answer, { t }))) throw new HttpError(404, "That plan isn’t there any more.");
     return json({ ok: true });
-  },
+  }),
   // (a ride's time of day, set here: Ride At on today's session, or any of the coming week's; one a day, in place of
   // any other that day, Today's included; and cleared. functions/_fittimes.js checks the time: five-minute steps, 15
   // minutes to 6 hours, on the day it says in the zone it says)
   // Today can only move the exact solo ride that was reviewed. The reverse
   // change uses the same conditional update, even after another tab has edited it.
-  "PUT reviewed-time": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    routeOwner(request, u, true);
+  "PUT reviewed-time": route({ access: "session", origin: true, guard: ({ request, user }) => routeOwner(request, user, true), body: { limit: 1024, lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, "fxtime:" + u.id, 120, 3600e3);
-    const { day, tz, start, stop, expect } = (await body(request, 1024)) || {};
+    const { day, tz, start, stop, expect } = (await readBody()) || {};
     const t = Date.now();
     if (![start, stop, expect?.start, expect?.stop].every(Number.isSafeInteger) ||
         !zoneOk(tz) || expect.source !== "set" || stop-start !== expect.stop-expect.start ||
@@ -676,57 +600,51 @@ const ROUTES = {
     const time = await setTime(env, u.id, {day,tz,start,stop,sport:"ride",source:"set"}, {t,expect});
     if (!time) throw new HttpError(409, "Your ride changed. Check Fitness for the latest time.");
     return json({time});
-  },
-  "PUT time": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 1024), t = Date.now();
+  }),
+  "PUT time": route({ access: "session", origin: true, body: { limit: 1024 } }, async ({ request, env, body: b, user: u }) => {
+    const t = Date.now();
     await pace(env, `fxtime:${u.id}`, 120, 3600e3);
     const row = { day: b?.day, start: b?.start, stop: b?.stop, tz: b?.tz, sport: "ride", source: "set" };
     if (Number.isSafeInteger(row.stop) && row.stop <= t) throw new HttpError(409, "That time has passed.");
     if (Number.isSafeInteger(row.start) && row.start > t + WEEK + 86400e3) throw new HttpError(400, "Choose a time in the coming week.");
     const x = await setTime(env, u.id, row, { t });
     return json({ time: { day: x.day, start: x.start, stop: x.stop, source: x.source } });
-  },
-  "DELETE time": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 1024);
+  }),
+  "DELETE time": route({ access: "session", origin: true, body: { limit: 1024 } }, async ({ request, env, body: b, user: u }) => {
     await pace(env, `fxtime:${u.id}`, 120, 3600e3);
     if (typeof b?.day !== "string" || !/^\d{4}-\d\d-\d\d$/.test(b.day)) throw new HttpError(400, "Bad request.");
     await dropTime(env, u.id, b.day);
     return json({ ok: true });
-  },
-  "POST garmin-tick": async ({ request, env }) => {
-    tickAuthOk(request, env);
+  }),
+  "POST garmin-tick": route({ access: "server" }, async ({ request, env }) => {
     // (the morning's notices first, quick and due now, so a slow Garmin or Strava can't hold them past the tick's time)
     const morning = await morningTick(env).catch(() => null);
     const [garmin, strava] = await Promise.all([garminTick(env), stravaTick(env).catch(() => null)]);
     return json({ ...garmin, morning, strava });
-  },
+  }),
   // Signed in on the account's page, for Fitness (functions/_handback.js): the code it was handed back with, and the
   // word Fitness kept for it; where the browser shares the site's sign-in, it's the one the page just made, and that's
   // all; where it doesn't (a Home Screen app, or a test server's separate addresses), Fitness's own, given to the browser
   // and no fresher than the page's
   // (answered as GET me is: with today: 1 and tz, InFlite Today's own rides and the week's times, by the phone's zone)
-  "POST handback": async ({ request, env }) => {
-    sameOrigin(request);
-    const b = await body(request), t = Date.now(), how = { today: b?.today === 1 || b?.today === true, tz: typeof b?.tz === "string" ? b.tz : null, t };
+  "POST handback": route({ access: "public", origin: true, body: { lazy: true } }, async ({ request, env, readBody }) => {
+    const b = await readBody(), t = Date.now(), how = { today: b?.today === 1 || b?.today === true, tz: typeof b?.tz === "string" ? b.tz : null, t };
     const { row, u, authAt } = await takeHandback(env, request, "fitness", b);
     const c = await cookieUser(request, env).catch(() => null);
     if (c && c.sessionHash === row.session) return withCookie(json(await view(env, c, null, how)), request, env, c.token);
     const token = await issueSession(env, u.id, request, authAt, row.session);
     return withSession(json(await view(env, u, null, how)), request, env, hex(await sha256(token)), true);
-  },
+  }),
   // The account's own page, opened signed in as you (Fitness's account card): a code good once, for a minute, for this
   // sign-in, which the page swaps for one of its own, in whichever browser it opens in
-  "POST account-link": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), D = await db(env), t = Date.now();
+  "POST account-link": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
+    const D = await db(env), t = Date.now();
     await limit(env, "handoff:" + u.id, 30, 15 * 60e3);
     const code = randomToken(24);
     await D.batch([D.prepare("DELETE FROM pg_handoff WHERE expires < ?").bind(t),
       D.prepare("INSERT INTO pg_handoff (hash, user_id, session, expires) VALUES (?, ?, ?, ?)").bind(hex(await sha256(code)), u.id, u.sessionHash, t + 60e3)]);
     return json({ code });
-  },
+  }),
   // signing out, and the profile, as on every such page on the site (signing in is the account's page's)
   ...accountRoutes(view, { signIn: false }),
 };

@@ -1,7 +1,7 @@
 // A camera sees only a random rendezvous address. The display keeps a
 // separate proof, and the user types the display's six digits on the phone.
 import { HttpError, hex, limit, pace, sha256 } from "./_pigeon.js";
-import { tablesOnce } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
 import { licenceDB, verifyAstraSession, startAstraSession } from "./_astra-licence.js";
 
 const seconds = 180, ttl = seconds * 1000;
@@ -14,18 +14,6 @@ const actions = {
   "qr-finish": ["link","proof","handle"], "qr-review": ["link","token"],
   "qr-approve": ["link","token","code","confirmed"], "qr-decline": ["link","token"],
 };
-
-async function make(D) {
-  await D.batch([
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_qr (
-      link TEXT PRIMARY KEY NOT NULL, proof TEXT NOT NULL, digits TEXT NOT NULL,
-      device TEXT NOT NULL, expires_at INTEGER NOT NULL,
-      reviewer TEXT REFERENCES fx_astra_sessions(digest) ON DELETE CASCADE,
-      approved INTEGER NOT NULL DEFAULT 0)`),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_qr_expiry ON fx_astra_qr(expires_at)"),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_qr_reviewer ON fx_astra_qr(reviewer)"),
-  ]);
-}
 
 async function begin(D, device) {
   const link = random(16), proof = random(32);
@@ -107,7 +95,7 @@ export async function astraQR(env, value, ip, request) {
     await pace(env,"astra:qr:access:" + key,7200,3600e3);
   }
   await licenceDB(env);
-  const D = await tablesOnce(env,"astra_qr",make);
+  const D = await fitdb(env); // (made by the database's migrations: migrations/)
   if (action === "qr-start") return begin(D,value.device);
   const link = await digest("link",value.link);
   return Object.hasOwn(value,"token") ? phone(env,D,link,value) : desktop(env,D,link,value,request);

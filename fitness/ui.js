@@ -47,6 +47,8 @@ export function svg(markup) {
 }
 
 const ICONS = {
+  lab: '<path d="M9 3h6M10 3v6.2L4.6 18.4A1.7 1.7 0 0 0 6.1 21h11.8a1.7 1.7 0 0 0 1.5-2.6L14 9.2V3"/><path d="M7.2 14h9.6"/>',
+  record: '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none"/>',
   home: '<path d="M3 10 12 2.8 21 10v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2z"/>',
   explore: '<path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/>',
   workout: '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>',
@@ -154,11 +156,12 @@ export const pct = (x) => `${Math.round(x * 100)}%`;
 // Keep existing links and the account's workout state when changing destinations.
 // Fitness 11.16: Today (the day: readiness, the session, what Fitness suggests), Train (the plan and its calendar), Ride
 // (Astra, recording, routes and maps), Club (Fitness+: the feed, clubs and events) and You.
-export const FITNESS_TABS = [["today","Today","today"],["training","Train","plan"],["routes","Ride","ride"],["feed","Club","team"],["you","You","person"]];
+// (InFlite's Fitness module: the same six places as the standalone app, Lab on Progress's page and You on Activities')
+export const FITNESS_TABS = [["today","Today","today"],["training","Train","plan"],["progress","Lab","lab"],["routes","Ride","ride"],["feed","Club","team"],["activities","You","person"]];
 export const YOU_PAGES = [["progress","Progress","trend"],["activities","Activities","pulse"],["gallery","Gallery","gallery"],["more","More","more"]];
 export const WORKOUT_PAGES = [["today","Today","today"],["training","Training","plan"]];
 export const inYou = id => YOU_PAGES.some(([key]) => key === id);
-export const mainDestination = id => inYou(id) ? "you" : id === "groups" ? "feed" : id === "plan" ? "training" : id;
+export const mainDestination = id => id === "progress" ? "progress" : inYou(id) || id === "you" ? "activities" : id === "groups" ? "feed" : id === "plan" ? "training" : id;
 export function fitnessNav(id, open) {
   return h("nav.fx-main-nav", { "aria-label":"Fitness" }, FITNESS_TABS.map(([key, title, glyph]) =>
     h("button", { type:"button", title, "data-destination":key, "aria-current":key===mainDestination(id)?"page":null,

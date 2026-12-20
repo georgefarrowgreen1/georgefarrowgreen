@@ -6,8 +6,8 @@
 // what's counted; and the new setUp over a database from before this release, and a fresh one.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db, issueSession, msgView, hex, sha256 } from "../../../functions/_pigeon.js";
 import { onRequest, ADMIN_ROUTES } from "../../../functions/api/pigeon/[[path]].js";
 import { tick, pushBurst, openOn, friendRequested } from "../../../functions/_notify.js";
@@ -26,7 +26,7 @@ const TYPING_MS = 6000;               // (an entry lives 6 s after its last word
 
 // ---- D1, as much of it as the server uses: prepare, bind, first, all, run, raw, and batch (all or nothing) ----
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => {
     const p = s.prepare(sql);
@@ -976,13 +976,10 @@ test("delete: ways, way lines and pulse rows go with the account", async () => {
 });
 
 // ================================ the schema ================================
-test("schema: the new setUp runs over a pre-release database and a fresh one", async () => {
-  const { schema, migrations } = JSON.parse(readFileSync(new URL("./fixtures/schema-e564113.json", import.meta.url), "utf8"));
-  // a database as the release before this left it: its SCHEMA in one batch, its MIGRATIONS one at a time, its one-time
-  // blocks done, and a user, a friendship, a group and a letter that's landed in it
+test("schema: the instant-messages data fix runs once over a database from before it, and a fresh one has the tables", async () => {
+  // a database whose data is as the release before instant messages left it (its tables the migrations'): its other
+  // one-time blocks done, and a user, a friendship, a group and a letter that's landed in it
   const old = { DB: d1() };
-  old.DB.sql.exec("BEGIN"); for (const s of schema) old.DB.sql.exec(s); old.DB.sql.exec("COMMIT");
-  for (const m of migrations) { try { old.DB.sql.exec(m); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; } }
   const os = old.DB.sql, t = Date.now();
   for (const k of ["ids_v1", "emailok_v1", "pwat_v1"]) os.prepare("INSERT INTO pg_meta (k, v) VALUES (?, '1')").run(k);
   os.prepare("INSERT INTO pg_meta (k, v) VALUES ('schema_fp', 'old')").run();
@@ -992,7 +989,7 @@ test("schema: the new setUp runs over a pre-release database and a fresh one", a
   os.prepare("INSERT INTO pg_group_members (group_id, user_id, added_by, joined_at) VALUES ('g1', 'u1', 'u1', 0)").run();
   os.prepare("INSERT INTO pg_msgs (id, sender, recipient, ct, km, sent_at, deliver_at, pigeon) VALUES ('m1', 'u1', 'u2', 'x', 300, ?, ?, 'standard')").run(t - 7200e3, t - 3600e3);
   os.prepare("INSERT INTO pg_msgs (id, sender, recipient, ct, km, sent_at, deliver_at, pigeon) VALUES ('m2', 'u2', 'u1', 'x', 300, ?, ?, 'standard')").run(t - 600e3, t + 3600e3);
-  // the new setUp over it (a fresh copy of the server each time, as a deploy is), twice: the second time from scratch
+  // setUp over it (a fresh copy of the server each time, as a deploy is), twice: the second time from scratch
   const fresh = (k) => import(`../../../functions/_pigeon.js?setup=${k}-${t}`);
   await (await fresh("a")).db(old);
   os.prepare("DELETE FROM pg_meta WHERE k = 'schema_fp'").run();

@@ -476,6 +476,7 @@ test("Fitness 4 dated prediction, goal, race sync and export",async t=>{
   const {DatabaseSync}=require('node:sqlite');
   const {raceRecords}=await import('../../functions/_fitness-races.js');
   const db=new DatabaseSync(':memory:');
+  (await import('./unit/fixtures/migrations.mjs')).migrate(db);   // (fx_races, as the database's migrations make it)
   t.after(()=>db.close());
   const statement=(sql,args=[])=>({
     bind:(...a)=>statement(sql,a),run:async()=>({meta:{changes:db.prepare(sql).run(...args).changes}}),

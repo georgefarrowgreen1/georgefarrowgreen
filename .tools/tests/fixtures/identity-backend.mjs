@@ -1,11 +1,12 @@
 // Real identity middleware/API and SQLite session store behind the canonical proxy.
 import { DatabaseSync } from 'node:sqlite';
+import { migrate } from '../unit/fixtures/migrations.mjs';
 import { readFile } from 'node:fs/promises';
 import { onRequest as middleware } from '../../../functions/_middleware.js';
 import { onRequest as accountAPI } from '../../../functions/api/account/[[path]].js';
 import { IFL, MAIN } from '../unit/fixtures/roof.mjs';
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => {
     const p = s.prepare(sql);

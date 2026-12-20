@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { keepReport, summary, bannerFor, startIncident, noteIncident, statusTable } from "../../../functions/_status.js";
 import { deskView, deskNeeds, codeState, incidentOutage, incidentWriteup, incidentReopen, incidentNote, incidentUnnote, incidentAffects, recordDeploy, titleOf, appOfCode } from "../../../functions/_desk.js";
 import { fileServerBug, detailOf } from "../../../functions/_bugs.js";
@@ -15,7 +16,7 @@ import { withDeadline, stepTimer, Quiet } from "../../../functions/_todaycards.j
 import { STATUS_SERVICES, STATUS_JOBS } from "../../../functions/_statuslist.js";
 
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => { const p = s.prepare(sql); if (p.columns().length) return { results: p.all(...val(args)), success: true, meta: { changes: 0 } }; const r = p.run(...val(args)); return { results: [], success: true, meta: { changes: Number(r.changes) } }; };
   const st = (sql, args = []) => ({ bind: (...a) => st(sql, a), first: async (col) => { const row = s.prepare(sql).get(...val(args)) ?? null; return col && row ? row[col] ?? null : row; },

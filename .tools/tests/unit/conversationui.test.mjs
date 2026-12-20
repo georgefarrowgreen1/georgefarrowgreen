@@ -1,10 +1,8 @@
 // Standalone renderer regressions: grouped recalls and sealed envelopes, on the real source functions.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-const src = readFileSync(new URL('../../../pigeon/app.js', import.meta.url), 'utf8');
-const between = (start, end) => src.slice(src.indexOf(start), src.indexOf(end, src.indexOf(start)));
-const realBubble = between('function bubble(', "\n// A friend's pigeon");
+import { chatDecl } from './fixtures/chatsource.mjs';
+const realBubble = chatDecl('bubble');
 const me = { id: 'me' }, f = { id: 'friend', name: 'Reuben' }, HOUR = 3600000, t = Date.UTC(2026,10,8,9);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function env(list) {
@@ -19,7 +17,7 @@ function env(list) {
   wasVerified:()=>false,flockCount:()=>({landed:0}),member:()=>f,airTrack:()=>'<span class="trk"></span>' };
 }
 function run(code,E,expression){return new Function('E',`with(E){let runN=0,tsN=0,ltagOn=false;${code};return ${expression};}`)(E);}
-const recalls = between('const recallOnly =', 'const letterTimeHtml =');
+const recalls = chatDecl('recallOnly') + chatDecl('recallRun');
 test('standalone sealed letter returns before touching readable contents',()=>{
  const E=env([]), m={id:'sealed',from:'friend',sentAt:t-HOUR,deliverAt:t+HOUR,flying:true};
  E.S.plain.get=()=>{throw Error('sealed contents must never be read');};
@@ -32,7 +30,7 @@ test('consecutive recalls collapse together with every original time retained; d
  const list=[1,2,3].map((n)=>({id:'r'+n,from:'me',sentAt:t-(5-n)*24*HOUR,deliverAt:t-(5-n)*24*HOUR,recalled:true}));
  list.push({id:'text1',from:'friend',sentAt:t-60000,deliverAt:t-60000,instant:true},{id:'text2',from:'friend',sentAt:t,deliverAt:t,instant:true});
  const E=env(list);E.bubble=(f,m)=>`<div data-id="${m.id}">Called back</div>`;
- const code=recalls+between('const letterTimeHtml =','function bubble(')+between('function vChat()', '\nconst ferr =');
+ const code=recalls+chatDecl('letterTimeHtml')+chatDecl('statusLine')+chatDecl('vChat');
  const html=run(code,E,'vChat()');
  assert.match(html,/3 messages called back/);
  for(const m of list.slice(0,3)) assert.ok(html.includes(`data-id="${m.id}"`));

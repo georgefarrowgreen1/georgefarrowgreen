@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db, issueSession, sha256, hex, b64url } from "../../../functions/_pigeon.js";
 import { onRequest } from "../../../functions/api/pigeon/[[path]].js";
 import { SESSION_COLUMNS } from "../../../functions/_sessions.js";
@@ -19,7 +20,7 @@ import { morningOf } from "../../../functions/_fitpush.js";
 // ---- D1 (as instant.test.mjs has it: a PRAGMA answered with its rows), every batch's statements noted ----
 const batches = [];
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => {
     const p = s.prepare(sql);
@@ -66,10 +67,11 @@ function rowsFor(sess, tag, user = ANN) {
   put("td_push", { endpoint: `https://fcm.googleapis.com/fcm/send/td-${tag}`, user_id: user, p256dh: "k", auth: "a", session: sess, added: t });
   put("mk_push", { endpoint: `https://fcm.googleapis.com/fcm/send/mk-${tag}`, user_id: user, p256dh: "k", auth: "a", added: t, session: sess });
   put("fx_push", { endpoint: `https://fcm.googleapis.com/fcm/send/fx-${tag}`, user_id: user, p256dh: "k", auth: "a", at: 420, tz: "Europe/London", added: t, session: sess });
+  put("fx_ride_push", { endpoint: `https://fcm.googleapis.com/fcm/send/fr-${tag}`, user_id: user, p256dh: "k", auth: "a", added: t, session: sess });
   put("wx_devs", { dev: `dev-${tag}`, endpoint: `https://fcm.googleapis.com/fcm/send/wx-${tag}`, p256dh: "k", auth: "a", user_id: user, created: t, updated: t, sess });
 }
 // (each table's rows by tag: the column SESSION_COLUMNS names for it)
-const KEY = { pg_handback: "hash", pg_handoff: "hash", pg_push: "endpoint", pg_hops: "hash", pg_qrsign: "hash", td_push: "endpoint", mk_push: "endpoint", fx_push: "endpoint", wx_devs: "dev" };
+const KEY = { pg_handback: "hash", pg_handoff: "hash", pg_push: "endpoint", pg_hops: "hash", pg_qrsign: "hash", td_push: "endpoint", mk_push: "endpoint", fx_push: "endpoint", fx_ride_push: "endpoint", wx_devs: "dev" };
 const sessOf = (table, tag) => one(`SELECT ${SESSION_COLUMNS[table]} AS s FROM ${table} WHERE ${KEY[table]} LIKE ?`, `%-${tag}`)?.s;
 
 // the account's page made a sign-in (the browser's cookie, for the site), and a code handing it back to Chat

@@ -8,8 +8,10 @@ import { appFigures } from "../account/[[path]].js";
 import { accountPage, authPage } from "../../_pigeon.js";
 import { publicApp } from "../../_canonical.js";
 import { withCookie } from "../../_account.js";
+import { siteRoute } from "../../_siteroute.js";
 
-export async function onRequestGet({ request, env }) {
+// (anyone: signed out is an answer too)
+export const onRequestGet = siteRoute({ access: "public" }, async ({ request, env }) => {
   const headers = { "Cache-Control": "private, no-store" }, account = accountPage(request, env), auth = authPage(request, env);
   // (and the apps' addresses, on their own site: inflite.ai, or the tests')
   const links = Object.fromEntries([["inflight", "chat"], ["weather", "weather"], ["fitness", "fitness"], ["markets", "finance"]].map(([k, a]) => [k, publicApp(a, env, request) + "/"]));
@@ -21,4 +23,4 @@ export async function onRequestGet({ request, env }) {
     // the hop that made it, however often it's used, while the session itself carries on)
     return withCookie(json({ signedIn: true, account, auth, links, name: u.name, email: u.email, photoAt: u.avatar_at || null, owner, ...(owner ? { fresh: ownerFresh(u) } : {}), apps: await appFigures(env, u.id) }, 200, headers), request, env, u.token);
   } catch (e) { return failed(e); }
-}
+});

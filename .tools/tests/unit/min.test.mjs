@@ -27,6 +27,7 @@ test('which copies are current: worked out at the Workers’ build, "not known" 
   const at = (p) => readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8');
   assert.match(at('functions/_minfresh.js'), /^export const FRESH = null;$/m, 'kept as null: the build writes the list, then puts this back');
   const b = at('.tools/workers/build.mjs');
-  assert.match(b, /finally \{ writeFileSync\(FRESH_JS, was\); \}/, 'the build puts it back whatever happens');
+  assert.match(b, /finally \{ writeFileSync\(FRESH_JS, was\); writeFileSync\(MIGRATIONS_JS, wasMigrations\); \}/, 'the build puts both back whatever happens');
+  assert.match(at('functions/_migrations.js'), /^export const MIGRATIONS = null;$/m, 'kept as null: the build bundles migrations/, then puts this back');
   assert.match(at('functions/_min.js'), /if \(FRESH\) return FRESH\.has\(path\.slice\(1\)\);/);
 });

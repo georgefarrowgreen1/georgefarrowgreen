@@ -12,6 +12,7 @@ import { countryNear } from "./_where.js";
 import { landmark } from "./_landmarks.js";
 import { itemView } from "./_feathers.js";
 import { SEASONS } from "./_seasons.js";
+import { chatRoute } from "./_chatroute.js";
 
 const SPAN = 14 * DAY, MAX = 40;
 const STREAK_MARKS = [7, 30, 100];
@@ -89,9 +90,9 @@ async function flightsOf(D, ids) {
   }
   return out;
 }
-async function news({ request, env }) {
-  const u = await requireUser(request, env), t = Date.now();
+async function news({ request, env, user: u }) {
+  const t = Date.now();
   await pace(env, "news:" + u.id, 120, 3600e3);
   return json({ news: await newsFor(await db(env), u, t), sharing: !u.hide_news });
 }
-export const NEWS_ROUTES = { "GET news": news };
+export const NEWS_ROUTES = { "GET news": chatRoute({ access: "session" }, news) };

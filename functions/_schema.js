@@ -1,5 +1,6 @@
-// A Worker can serve overlapping requests in one isolate. Cache completed setup by
-// database binding. Only callers inside the same request may await its pending I/O.
+// Once-per-database data setup (the tables themselves are the database's migrations': migrations/). A Worker can
+// serve overlapping requests in one isolate. Cache completed setup by database binding. Only callers inside the same
+// request may await its pending I/O.
 const requestSchema = Symbol("request schema setup");
 
 export function schemaContext(ctx) {
@@ -27,9 +28,4 @@ export function schemaSetup(setup) {
       pending?.delete(setup);
     }
   };
-}
-
-// Re-running a column migration is safe. A different database error must leave setup retryable.
-export function ignoreDuplicateColumn(error) {
-  if (!/duplicate column name/i.test(error?.cause?.message || error?.message || "")) throw error;
 }

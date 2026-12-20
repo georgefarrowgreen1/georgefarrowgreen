@@ -1,5 +1,4 @@
 import {HttpError,hex} from "./_pigeon.js";
-import {tablesOnce} from "./_fitness.js";
 import {supportsVolcano,usesVolcano} from "./_astra-stream.js";
 
 // Only the rider's own signed-in screens can exchange data. This is deliberately
@@ -156,15 +155,10 @@ export function rideAlert(a){
   if(!title)invalid();
   return {id:a.id,kind:a.kind,title,body};
 }
-async function makeAlerts(D){
-  await D.prepare(`CREATE TABLE IF NOT EXISTS fs_astra_alerts (owner TEXT PRIMARY KEY, away INTEGER NOT NULL DEFAULT 0,
-    last_id TEXT, last_at INTEGER, hour_at INTEGER, hour_n INTEGER NOT NULL DEFAULT 0)`).run();
-}
 // One alert's turn: the phone's away (its screen off), it's a new one, the
 // last was at least ALERT_GAP ago, and fewer than ALERT_HOURLY this hour.
 export const ALERT_GAP=30000,ALERT_HOURLY=30;
 async function alertDue(D,owner,alert,now){
-  await tablesOnce({DB:D},"astra_alerts",makeAlerts);
   const row=await D.prepare(`UPDATE fs_astra_alerts SET last_id=?2,last_at=?3,
       hour_n=CASE WHEN hour_at IS NULL OR hour_at<=?3-3600000 THEN 1 ELSE hour_n+1 END,
       hour_at=CASE WHEN hour_at IS NULL OR hour_at<=?3-3600000 THEN ?3 ELSE hour_at END
@@ -173,15 +167,6 @@ async function alertDue(D,owner,alert,now){
     .bind(owner,alert.id,now,ALERT_GAP,ALERT_HOURLY).first();
   return !!row;
 }
-async function makeDisplay(D){
-  await D.batch([
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_display (
-      owner TEXT PRIMARY KEY REFERENCES fx_astra_riders(id) ON DELETE CASCADE,
-      id TEXT NOT NULL, updated INTEGER NOT NULL, payload TEXT NOT NULL,
-      seq INTEGER DEFAULT 0, command TEXT, sent INTEGER)`),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_display_age ON fx_astra_display(updated)")
-  ]);
-}
 // Separate owner namespaces. A verified Astra account never needs an InFlite
 // identity. On this channel a phone can choose a junction, never run a trainer.
 export async function standaloneCompanion(D,owner,b,now=Date.now()){
@@ -189,7 +174,6 @@ export async function standaloneCompanion(D,owner,b,now=Date.now()){
   if(b.action==="open"||b.action==="update"){
     b={...b,data:{...b.data,shifting:false,social:false}};
   }
-  await tablesOnce({DB:D},"astra_display",makeDisplay);
   return display(D,owner,b,now,"fx_astra_display");
 }
 // `push`, where the account's phones can be sent the ride's alerts
@@ -203,7 +187,6 @@ async function display(D,owner,b,now,table,push){
   // only meanwhile. Only the account's own Companion, never the standalone one.
   if(b.action==="away"){
     if(!push)return {};
-    await tablesOnce({DB:D},"astra_alerts",makeAlerts);
     await query(`INSERT INTO fs_astra_alerts(owner,away) VALUES(?1,?2) ON CONFLICT(owner) DO UPDATE SET away=?2`,b.away===true?1:0).run();
     return {away:b.away===true};
   }

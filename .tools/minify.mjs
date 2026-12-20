@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 const ROOT = new URL("../", import.meta.url).pathname;
 // (every app's own scripts and styles, and the home page's: not the service workers, nor the libraries kept as they came)
 export function sources() {
-  return execSync("git ls-files -co --exclude-standard 'pigeon/*.js' 'pigeon/*.css' 'weather/*.js' 'weather/*.css' 'fitness/*.js' 'fitness/*.css' 'markets/*.js' 'markets/*.css' 'account/*.js' 'account/*.css' 'status/*.js' 'status/*.css' 'contact/*.js' 'contact/*.css' app.js styles.css loader.js loader-portrait.js 404.js signedin.js", { cwd: ROOT })
+  return execSync("git ls-files -co --exclude-standard 'pigeon/*.js' 'pigeon/*.css' 'weather/*.js' 'weather/*.css' 'fitness/*.js' 'fitness/*.css' 'markets/*.js' 'markets/*.css' 'account/*.js' 'account/*.css' 'status/*.js' 'status/*.css' 'contact/*.js' 'contact/*.css' 'shared/*.js' app.js styles.css loader.js loader-portrait.js 404.js signedin.js", { cwd: ROOT })
     .toString().split("\n").filter((f) => f && !/\/sw\.js$|\/vendor\/|\.min\./.test(f) && existsSync(ROOT + f));
 }
 export const sha = (buf) => createHash("sha256").update(buf).digest("hex");
@@ -33,6 +33,8 @@ export function signinPage(src, transformSync) {
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop())) {
+  // (Fitness's screens for InFlite's roof, bundled first, so the copy minified is the one made now: .tools/maxbundle.mjs)
+  writeFileSync(ROOT + "fitness/roof/maxview.js", await (await import("./maxbundle.mjs")).maxBundle());
   const { transformSync } = createRequire(ROOT + ".tools/tests/package.json")("esbuild");
   const list = sources(), manifest = {};
   let before = 0, after = 0;

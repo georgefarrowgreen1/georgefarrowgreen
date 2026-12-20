@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db } from "../../../functions/_pigeon.js";
 import { pushTo, pushToSub, notificationEpoch } from "../../../functions/_notify.js";
 import { setMorning, morningTick } from "../../../functions/_fitpush.js";
@@ -14,7 +15,7 @@ import { tellSignIn } from "../../../functions/_account.js";
 
 const ROOT = new URL("../../../", import.meta.url);
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => {
     const p = s.prepare(sql);

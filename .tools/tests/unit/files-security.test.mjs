@@ -76,6 +76,8 @@ before(async () => {
   const options = { modules: true, script: bundled.outputFiles[0].text, compatibilityDate: '2026-10-01', d1Databases: ['DB'], r2Buckets: { FILES_R2: 'private-files-test', BIO_R2: 'native-media-test' }, kvNamespaces: ['BIO_KV'] };
   mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
   await mf.ready;
+  // (the schema, as the database's migrations make it; imported by URL, so the composed backend that reads this file can too)
+  await (await import(new URL('./fixtures/migrations.mjs', import.meta.url))).migrateD1(await mf.getD1Database('DB'));
 });
 after(async () => mf?.dispose());
 
@@ -100,10 +102,8 @@ async function reserve(f, name, size, { parentId = null, mime = 'text/plain', op
 async function uploaded(f, name = 'file.txt', content = 'hello', options = {}) { const item = await reserve(f, name, new TextEncoder().encode(content).length, options), r = await api(f, 'PUT', 'content', content, { query: '?id=' + item.id, headers: { 'Content-Type': 'application/octet-stream' } }); assert.equal(r.status, 200, JSON.stringify(r.value)); return r.value.item; }
 const metadata = value => assert.doesNotMatch(JSON.stringify(value), /storage_key|storageKey|upload_nonce|uploadNonce|operation_id|user_id|files\/files_test_/);
 
-test('an existing v1 drive migrates Trash/favourite fields without replacing owned files or quota',async()=>{
+test('a drive from before Trash and favourites (those fields empty) lists as it was, owned files and quota kept',async()=>{
  const D=await mf.getD1Database('DB');
- await D.exec("CREATE TABLE ifl_files_accounts (user_id TEXT PRIMARY KEY,used INTEGER NOT NULL DEFAULT 0,reserved INTEGER NOT NULL DEFAULT 0,nodes INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 1,closed INTEGER NOT NULL DEFAULT 0)");
- await D.exec("CREATE TABLE ifl_files_nodes (user_id TEXT NOT NULL,id TEXT NOT NULL,parent_id TEXT NOT NULL DEFAULT '',kind TEXT NOT NULL,name TEXT NOT NULL,name_key TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL DEFAULT 0,state TEXT NOT NULL,created INTEGER NOT NULL,modified INTEGER NOT NULL,version INTEGER NOT NULL DEFAULT 1,operation_id TEXT NOT NULL,storage_key TEXT,upload_nonce TEXT,expires INTEGER,PRIMARY KEY(user_id,id),UNIQUE(user_id,parent_id,name_key),UNIQUE(user_id,operation_id))");
  const f=await fixture(),id='L'.repeat(32);await D.prepare('INSERT INTO ifl_files_accounts (user_id,nodes) VALUES (?,1)').bind(f.owner).run();
  await D.prepare("INSERT INTO ifl_files_nodes (user_id,id,kind,name,name_key,mime,state,created,modified,operation_id) VALUES (?,?,'folder','Legacy folder','legacy folder','inode/directory','ready',1,1,'legacy_operation_0001')").bind(f.owner,id).run();
  const list=await api(f,'GET','list');assert.equal(list.status,200,JSON.stringify(list.value));assert.equal(list.value.items[0].id,id);assert.equal(list.value.items[0].name,'Legacy folder');assert.equal(list.value.usage.nodes,1);

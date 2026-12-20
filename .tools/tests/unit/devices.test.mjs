@@ -14,6 +14,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db } from "../../../functions/_pigeon.js";
 import { deviceAdd, deviceDrop, devicesList, devicesStop, otherDevices, stopDevice, ready } from "../../../functions/_devices.js";
 import { deviceHash, todayDevices, tidyDevices, pushPrefs } from "../../../functions/_today.js";
@@ -22,7 +23,7 @@ import { tick, keepSub } from "../../../functions/_notify.js";
 import { unlinkEnded, subscribe } from "../../../functions/_wxpush.js";
 
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => {
     const p = s.prepare(sql);

@@ -113,10 +113,11 @@ test("the app turns notifications on for no more places than the server takes", 
 
 // ---- a device InFlite made one of the account's (Today First, spec §11.3: functions/_devices.js, _wxpush.js deviceFor)
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db } from "../../../functions/_pigeon.js";
 import { wxdb, deviceFor, devicesOf, applyAccount, subscribe } from "../../../functions/_wxpush.js";
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => {
     const p = s.prepare(sql);

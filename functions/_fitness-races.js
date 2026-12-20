@@ -76,11 +76,7 @@ function valid(kind, v) {
 }
 export async function raceRecords(db, owner, input) {
   const { key, op, revision, value } = input || {};
-  await db
-    .prepare(
-      "CREATE TABLE IF NOT EXISTS fx_races (user_id TEXT NOT NULL, rid TEXT NOT NULL, rev INTEGER NOT NULL, data TEXT, PRIMARY KEY(user_id,rid))",
-    )
-    .run();
+  // (fx_races is made by the database's migrations: migrations/0002_astra_and_races.sql)
   if (op === "list") {
     const { results } = await db
       .prepare("SELECT rid,rev,data IS NULL AS gone FROM fx_races WHERE user_id=? ORDER BY rid LIMIT 1000")

@@ -8,6 +8,7 @@
 // WEATHER_URL: tests only.
 
 import { HOUR, HttpError, requireUser, limit, pace } from "./_pigeon.js";
+import { chatRoute } from "./_chatroute.js";
 
 const STEPS = [0.25, 0.5, 1, 2, 3, 5, 8, 10, 15, 20, 24, 30, 36, 45];
 // Open-Meteo counts every point as a call (10,000 a day), so the grid is
@@ -18,8 +19,7 @@ const KEEP = 3 * HOUR;
 const DAY_POINTS = 2000;
 const r = Math.PI / 180;
 
-async function windGrid({ request, env }) {
-  const u = await requireUser(request, env);
+async function windGrid({ request, env, user: u }) {
   await pace(env, "windmap:" + u.id, 300, 60 * 60e3);
   const q = new URL(request.url).searchParams, num = (k) => Number(q.get(k));
   let [s, n, w, e] = ["s", "n", "w", "e"].map(num);
@@ -64,4 +64,4 @@ async function windGrid({ request, env }) {
   return new Response(body, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }
 
-export const WINDMAP_ROUTES = { "GET wind-grid": windGrid };
+export const WINDMAP_ROUTES = { "GET wind-grid": chatRoute({ access: "session" }, windGrid) };

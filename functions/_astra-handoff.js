@@ -1,6 +1,5 @@
 // Only bundled route IDs and direction move between signed-in screens. A
 // handoff can never carry location data, a workout, a ride or device settings.
-import {tablesOnce} from "./_fitness.js";
 import {publicRoute} from "../fitness/astra-identity.js";
 import {HttpError,hex} from "./_pigeon.js";
 
@@ -9,23 +8,11 @@ const invalid=()=>{throw new HttpError(400,"Choose an Astra route and direction.
 const conflict=()=>{throw new HttpError(409,"This handoff changed or expired. Check again.");};
 const validID=id=>typeof id==="string"&&/^[a-f0-9]{32}$/.test(id);
 
-// Distinct foreign keys ensure account deletion clears any pending handoff.
-function create(D,table,parent){
-  return D.batch([
-    D.prepare(`CREATE TABLE IF NOT EXISTS ${table} (
-      owner TEXT PRIMARY KEY NOT NULL REFERENCES ${parent}(id) ON DELETE CASCADE,
-      id TEXT NOT NULL, course TEXT NOT NULL, dir INTEGER NOT NULL, expires INTEGER NOT NULL)`),
-    D.prepare(`CREATE INDEX IF NOT EXISTS ${table}_expiry ON ${table}(expires)`)
-  ]);
-}
-const fitnessTable=D=>create(D,"fs_astra_handoff","pg_users");
-const separateTable=D=>create(D,"fx_astra_handoff","fx_astra_riders");
+// Distinct foreign keys ensure account deletion clears any pending handoff (made by the database's migrations: migrations/).
 export async function handoff(D,owner,b,now=Date.now()){
-  await tablesOnce({DB:D},"fitness_handoff",fitnessTable);
   return exchange(D,"fs_astra_handoff",owner,b,now);
 }
 export async function standaloneHandoff(D,owner,b,now=Date.now()){
-  await tablesOnce({DB:D},"astra_handoff",separateTable);
   return exchange(D,"fx_astra_handoff",owner,b,now);
 }
 async function exchange(D,table,owner,b,now){

@@ -18,6 +18,7 @@ import { ensureFeathers, earn, flightFeathers } from "./_feathers.js";
 import { SEAS } from "../pigeon/countries.js";
 import { spaceMarks } from "../pigeon/space.js";
 import { spacePlace } from "./_moon.js";
+import { chatRoute } from "./_chatroute.js";
 
 const EVERY_KM = 20;
 // the seas and oceans (the rest are countries)
@@ -143,9 +144,9 @@ export async function newStamps(D, uid, ids) {
   return out;
 }
 
-async function passport({ request, env }) {
-  const u = await requireUser(request, env), D = await db(env), t = Date.now();
+async function passport({ request, env, user: u }) {
+  const D = await db(env), t = Date.now();
   await stampPassports(D, t, u.id, 20);
   return json(await passportFor(D, u.id, t));
 }
-export const PASSPORT_ROUTES = { "GET passport": passport };
+export const PASSPORT_ROUTES = { "GET passport": chatRoute({ access: "session" }, passport) };

@@ -20,14 +20,13 @@
 //   otherDevices(env, u, { device }) → [{ id, label, home, apps, at }]: this account's other sign-ins with a push row
 //     anywhere, and each of its devices getting Today's whose sign-in has ended (not this one: device, its hash)
 //   stopDevice(env, u, id) → the tables it was dropped from, or null when id names none of this account's
-//   ready(env) → the database, with every table this reads and writes made, and their via column
+//   ready(env) → the database (every table this reads and writes is made by its migrations: migrations/)
 // The five tables, and the app each is: pg_push (Chat, by session), td_push (Today's morning, by session), mk_push
 // (Markets, by session), fx_push (Fitness's morning, by session; never fanned out: Today's morning carries Fitness's line)
 // and wx_devs (Weather, by sess; its places in wx_subs). Each fanned-out row with that table's own rules: one a sign-in
 // and ten an account (Chat's), ten an account (Markets'), and a push address another account's still signed in with
 // never taken over (all three, Weather's too). A device turned off here (deviceDrop) or stopped there (devicesStop) is
 // only ever this account's.
-import { schemaSetup } from "./_schema.js";
 import { HttpError, db, serverSecret, b64url, logError, OTHERS, othersOf } from "./_pigeon.js";
 import { keepSub } from "./_notify.js";
 import { mkdb, keepPush } from "./_markets.js";
@@ -46,16 +45,10 @@ const NAMES = { inflight: "Chat", chat: "Chat", weather: "Weather", fitness: "Fi
 const MAIL = "mail:";
 
 // ---- the tables ----
-// Chat's, Markets', Weather's and Today's made (each its own setup, as they always are), and the via column on the three
-// that are fanned out into (its failure ignored: it's there already), once per database a copy of the server uses
-const ensureSchema = schemaSetup(async (env) => {
-  const D = await db(env);
-  await mkdb(env); await wxdb(env); await tddb(env);
-  for (const tb of ["pg_push", "mk_push", "wx_devs"]) await D.prepare(`ALTER TABLE ${tb} ADD COLUMN via TEXT`).run().catch(() => {});
-});
+// Chat's, Markets', Weather's and Today's own setup first (each as it always is: their data, not schema, now)
 export async function ready(env) {
   if (!env?.DB) throw new HttpError(503, "Not set up.");
-  await ensureSchema(env);
+  await mkdb(env); await wxdb(env); await tddb(env);
   return db(env);
 }
 // (a statement on a table that may not be made yet, Fitness's fx_push: nothing, rather than a failure)

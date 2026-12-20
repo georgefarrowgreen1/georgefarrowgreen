@@ -2,7 +2,7 @@
 // Every mutation serializes through one account revision. Storage keys and
 // ownership are server-owned; names never form an R2 path.
 import { HttpError, randomToken, DAY, hex, sha256 } from "./_pigeon.js";
-import { tablesOnce } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
 
 export const FILE_LIMITS = Object.freeze({ file: 25 * 1024 * 1024, storage: 1024 * 1024 * 1024, nodes: 5000, depth: 16, page: 100, uploadMs: 60 * 60e3 });
 const ID = /^[A-Za-z0-9_-]{32}$/;
@@ -27,40 +27,9 @@ const liveSQL = "EXISTS (SELECT 1 FROM pg_users WHERE id = ?1 AND delete_at IS N
 const columns = "id, parent_id, kind, name, mime, size, state, created, modified, version, trash_at, trash_root, trash_parent, favourite";
 export const itemOf = row => row ? { id: row.id, parentId: (row.trash_root === row.id ? row.trash_parent : row.parent_id) || null, kind: row.kind, name: row.name, ...(row.folder_name ? { folderName: row.folder_name } : {}), mime: row.kind === "folder" ? "inode/directory" : row.mime, size: row.kind === "folder" ? 0 : row.size, createdAt: row.created, modifiedAt: row.modified, version: row.version, status: row.state === "ready" ? "ready" : "pending", ...(row.trash_at ? { trashedAt: row.trash_at, trashRoot: row.trash_root } : {}), ...(row.favourite ? { favourite: true } : {}) } : null;
 
-async function make(D) {
-  await D.batch([
-    D.prepare(`CREATE TABLE IF NOT EXISTS ifl_files_accounts (user_id TEXT PRIMARY KEY, used INTEGER NOT NULL DEFAULT 0, reserved INTEGER NOT NULL DEFAULT 0, nodes INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 1, closed INTEGER NOT NULL DEFAULT 0, CHECK(used >= 0 AND reserved >= 0 AND nodes >= 0))`),
-    D.prepare(`CREATE TABLE IF NOT EXISTS ifl_files_nodes (user_id TEXT NOT NULL, id TEXT NOT NULL, parent_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, created INTEGER NOT NULL, modified INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1, operation_id TEXT NOT NULL, storage_key TEXT, upload_nonce TEXT, expires INTEGER, PRIMARY KEY(user_id,id), UNIQUE(user_id,parent_id,name_key), UNIQUE(user_id,operation_id), CHECK(kind IN ('file','folder')), CHECK(state IN ('pending','uploading','ready'))) `),
-    D.prepare("CREATE INDEX IF NOT EXISTS ifl_files_parent ON ifl_files_nodes (user_id,parent_id,kind DESC,name_key,id)"),
-    D.prepare("CREATE INDEX IF NOT EXISTS ifl_files_expiry ON ifl_files_nodes (state,expires)"),
-    D.prepare("CREATE INDEX IF NOT EXISTS ifl_files_recent ON ifl_files_nodes (user_id,modified DESC,id)"),
-    D.prepare("CREATE UNIQUE INDEX IF NOT EXISTS ifl_files_object ON ifl_files_nodes (storage_key) WHERE storage_key IS NOT NULL"),
-    D.prepare("CREATE TABLE IF NOT EXISTS ifl_files_operations (user_id TEXT NOT NULL, operation_id TEXT NOT NULL, node_id TEXT NOT NULL, signature TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(user_id,operation_id))"),
-    D.prepare("CREATE INDEX IF NOT EXISTS ifl_files_operations_age ON ifl_files_operations (created)"),
-    D.prepare("CREATE INDEX IF NOT EXISTS ifl_files_operations_owner_age ON ifl_files_operations (user_id,created)"),
-  ]);
-  await D.batch([
-    D.prepare("CREATE TABLE IF NOT EXISTS ifl_files_history (user_id TEXT NOT NULL,file_id TEXT NOT NULL,id TEXT NOT NULL,storage_key TEXT NOT NULL,size INTEGER NOT NULL,mime TEXT NOT NULL,created INTEGER NOT NULL,version INTEGER NOT NULL,PRIMARY KEY(user_id,file_id,id))"),
-    D.prepare("CREATE INDEX IF NOT EXISTS ifl_history_object ON ifl_files_history(storage_key)"),
-    D.prepare("CREATE TABLE IF NOT EXISTS ifl_files_replacements (user_id TEXT NOT NULL,operation_id TEXT NOT NULL,file_id TEXT NOT NULL,expected INTEGER NOT NULL,size INTEGER NOT NULL,mime TEXT NOT NULL,storage_key TEXT,state TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(user_id,operation_id))"),
-  ]);
-  const { results } = await D.prepare("PRAGMA table_info(ifl_files_nodes)").all();
-  const replacements = await D.prepare("PRAGMA table_info(ifl_files_replacements)").all();
-  if (!replacements.results.some(column => column.name === "parts_token")) {
-    try { await D.prepare("ALTER TABLE ifl_files_replacements ADD COLUMN parts_token TEXT").run(); }
-    catch (error) {
-      if (!(await D.prepare("PRAGMA table_info(ifl_files_replacements)").all()).results.some(column => column.name === "parts_token")) throw error;
-    }
-  }
-  const known = new Set(results.map(column => column.name));
-  for (const [name, definition] of [["trash_at", "INTEGER NOT NULL DEFAULT 0"], ["trash_root", "TEXT"], ["trash_parent", "TEXT"], ["favourite", "INTEGER NOT NULL DEFAULT 0"]]) {
-    if (!known.has(name)) try { await D.prepare(`ALTER TABLE ifl_files_nodes ADD COLUMN ${name} ${definition}`).run(); }
-    catch (error) { const current = await D.prepare("PRAGMA table_info(ifl_files_nodes)").all(); if (!current.results.some(column => column.name === name)) throw error; }
-  }
-}
 export async function filesdb(env, { requireStorage = true } = {}) {
   if (!env.DB || requireStorage && !env.FILES_R2) return failure(503, "Files storage is unavailable. Try again later.");
-  const D = await tablesOnce(env, "files-v4", make);
+  const D = await fitdb(env); // (made by the database's migrations: migrations/)
   return D.withSession ? D.withSession("first-primary") : D;
 }
 const rowOf = (D, owner, id) => D.prepare("SELECT * FROM ifl_files_nodes WHERE user_id = ?1 AND id = ?2").bind(owner, id).first();

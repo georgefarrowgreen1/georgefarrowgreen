@@ -33,7 +33,8 @@ import { tickHost } from "../../_sites.js";
 import { HttpError, db, hex, sha256, limit, randomToken, issueSession, logError, pace } from "../../_pigeon.js";
 import { cookieUser, sameOrigin, withCookie, withSession } from "../../_account.js";
 import { takeHandback } from "../../_handback.js";
-import { accountRoutes, json, body, signedIn } from "../../_accountapi.js";
+import { accountRoutes, json, body, signedIn, cookieGuards } from "../../_accountapi.js";
+import { routes } from "../../_routes.js";
 import { isMarkets } from "../../_mktapp.js";
 import { tickAuthOk, vapid } from "../../_notify.js";
 import { holdings, putHolding, dropHolding, orderHoldings, setAlert, quotes, chart, yearOf, news, search, rates, INDICES, RANGE_NAMES, cleanSymbol, keepPush, dropPhone, movePhone, alertTick, wrapTick, alertsOf, mkdb, isaOf, setIsa, setWrap, buysOf, addBuy, dropBuy, paidOf, incomeOf, dividends, story, storyKey, storyKeyOk, picture, fewAtATime } from "../../_markets.js";
@@ -67,195 +68,161 @@ const yahoo = (env, u) => ({ ask: () => pace(env, `mkyahoo:${u.id}`, 18000, 3600
 // (the markets' answers: kept by the browser a little, as they're the same for everyone for 15 seconds)
 const shared = (o, secs) => { const r = json(o); r.headers.set("Cache-Control", `private, max-age=${secs}`); return r; };
 
-const ROUTES = {
-  "GET me": async ({ request, env }) => {
+// Markets' routes: the site's cookie, and the scheduler's secret
+const route = routes({ ...cookieGuards(), server: ({ request, env }) => tickAuthOk(request, env) });
+
+export const ROUTES = {
+  // (anyone: signed out is an answer too)
+  "GET me": route({ access: "public" }, async ({ request, env }) => {
     const u = await cookieUser(request, env);
     if (!u) return json({ signedIn: false });
     return withCookie(json(await view(env, u)), request, env, u.token);
-  },
-  "GET quotes": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  }),
+  "GET quotes": route({ access: "session" }, async ({ request, env, user: u }) => {
     await pace(env, `mkquotes:${u.id}`, 600, 3600e3);
     const by = Date.now() + ANSWER_BY, q = await quotes(env, symbolsOf(request, 64), by, yahoo(env, u));
     return shared({ quotes: q, rates: await rates(env, Object.values(q).map((x) => x.cur), by), at: Date.now() }, 10);
-  },
-  "GET chart": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  }),
+  "GET chart": route({ access: "session" }, async ({ request, env, user: u }) => {
     await pace(env, `mkchart:${u.id}`, 600, 3600e3);
     const p = new URL(request.url).searchParams, [s] = symbolsOf(request, 1), r = p.get("r") || "1d";
     if (!RANGE_NAMES.includes(r)) throw new HttpError(400, "Bad request.");
     const c = await chart(env, s, r);
     if (!c) throw new HttpError(404, "Couldn’t find that one.");
     return shared({ symbol: s, range: r, t: c.t, c: c.c, base: c.base, prev: c.prev, price: c.price, cur: c.cur, tz: c.tz, divs: c.divs, v: c.v, o: c.o, h: c.h, l: c.l }, r === "1d" ? 10 : 300);
-  },
-  "GET years": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  }),
+  "GET years": route({ access: "session" }, async ({ request, env, user: u }) => {
     await pace(env, `mkyears:${u.id}`, 120, 3600e3);
     const list = symbolsOf(request, 64), out = {}, opt = yahoo(env, u);
     (await fewAtATime(list, (s) => yearOf(env, s, opt))).forEach((y, i) => { if (y) out[list[i]] = y; });
     return shared({ years: out }, 600);
-  },
-  "GET news": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  }),
+  "GET news": route({ access: "session" }, async ({ request, env, user: u }) => {
     await pace(env, `mknews:${u.id}`, 240, 3600e3);
     // (m=0: only what's about these, not the markets' too; each story with its key, to read it by: storyKey)
     const r = await news(env, symbolsOf(request, 12), { markets: new URL(request.url).searchParams.get("m") !== "0" });
     return shared({ ...r, news: await Promise.all(r.news.map(async (n) => ({ ...n, k: await storyKey(env, n.link) }))) }, 120);
-  },
-  "GET search": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  }),
+  "GET search": route({ access: "session" }, async ({ request, env, user: u }) => {
     await pace(env, `mksearch:${u.id}`, 300, 3600e3);
     return shared({ results: await search(env, new URL(request.url).searchParams.get("q")) }, 600);
-  },
+  }),
   // a story's preview, from its page (its title, summary and picture, as it gives them for link previews): only one
   // the news gave, with its key (k)
-  "GET story": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  "GET story": route({ access: "session" }, async ({ request, env, user: u }) => {
     await pace(env, `mkstory:${u.id}`, 300, 3600e3);
     const p = new URL(request.url).searchParams, link = p.get("u") || "";
     if (!/^https?:\/\//.test(link) || link.length > 2048 || !(await storyKeyOk(env, link, p.get("k")))) throw new HttpError(400, "Bad request.");
     return json({ story: await story(env, link) });
-  },
+  }),
   // its picture, passed through: one of the search's own, or the one its preview gave (its story's key with it, k)
-  "GET pic": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  "GET pic": route({ access: "session" }, async ({ request, env, user: u }) => {
     await pace(env, `mkpic:${u.id}`, 900, 3600e3);
     const p = new URL(request.url).searchParams, src = p.get("u") || "", link = p.get("s") || "";
     if (!/^https?:\/\//.test(src) || src.length > 2048 || link.length > 2048) throw new HttpError(400, "Bad request.");
     const pic = await picture(env, src, link && (await storyKeyOk(env, link, p.get("k"))) ? link : "");
     if (!pic) return new Response(null, { status: 404, headers: { "Cache-Control": "private, max-age=3600" } });
     return new Response(pic.body, { headers: { "Content-Type": pic.type, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox", "Cross-Origin-Resource-Policy": "same-origin" } });
-  },
-  "GET cash": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  }),
+  "GET cash": route({ access: "session" }, async ({ request, env, user: u }) => {
     await pace(env, `mkcash:${u.id}`, 600, 3600e3);
     return json({ cash: await cashHoldings(env, u.id) });
-  },
-  "PUT cash": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  }),
+  "PUT cash": route({ access: "session", origin: true, body: { lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, `mkcashwrite:${u.id}`, 300, 3600e3);
-    return json({ cash: await putCash(env, u.id, await body(request)) });
-  },
-  "DELETE cash": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+    return json({ cash: await putCash(env, u.id, await readBody()) });
+  }),
+  "DELETE cash": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
     await pace(env, `mkcashwrite:${u.id}`, 300, 3600e3);
     return json({ cash: await dropCash(env, u.id, new URL(request.url).searchParams.get("id")) });
-  },
-  "PUT holding": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  }),
+  "PUT holding": route({ access: "session", origin: true, body: { lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, `mkput:${u.id}`, 600, 3600e3);
-    return json({ holdings: await putHolding(env, u.id, await body(request)) });
-  },
-  "DELETE holding": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), [s] = symbolsOf(request, 1);
+    return json({ holdings: await putHolding(env, u.id, await readBody()) });
+  }),
+  "DELETE holding": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
+    const [s] = symbolsOf(request, 1);
     return json({ holdings: await dropHolding(env, u.id, s) });
-  },
-  "PUT order": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    return json({ holdings: await orderHoldings(env, u.id, (await body(request)).symbols) });
-  },
-  "GET buys": async ({ request, env }) => {
-    const u = await signedIn(request, env), [s] = symbolsOf(request, 1);
+  }),
+  "PUT order": route({ access: "session", origin: true, body: { lazy: true } }, async ({ request, env, user: u, readBody }) => {
+    return json({ holdings: await orderHoldings(env, u.id, (await readBody()).symbols) });
+  }),
+  "GET buys": route({ access: "session" }, async ({ request, env, user: u }) => {
+    const [s] = symbolsOf(request, 1);
     return json(await buysOf(env, u.id, s));
-  },
+  }),
   // every dividend one has paid, as far back as they go
-  "GET divs": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  "GET divs": route({ access: "session" }, async ({ request, env, user: u }) => {
     await pace(env, `mkdivs:${u.id}`, 240, 3600e3);
     const [s] = symbolsOf(request, 1);
     return shared({ symbol: s, divs: (await dividends(env, s)) || [] }, 3600);
-  },
+  }),
   // what each holding's paid you since you bought it (its dividends)
-  "GET paid": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  "GET paid": route({ access: "session" }, async ({ request, env, user: u }) => {
     await pace(env, `mkpaid:${u.id}`, 120, 3600e3);
     return json({ paid: await paidOf(env, u.id) });
-  },
+  }),
   // your income's history: each holding's dividends over the years, and each that's paid you (the Income sheet)
-  "GET income": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  "GET income": route({ access: "session" }, async ({ request, env, user: u }) => {
     await pace(env, `mkincome:${u.id}`, 120, 3600e3);
     return json({ income: await incomeOf(env, u.id) });
-  },
-  "POST buy": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  }),
+  "POST buy": route({ access: "session", origin: true, body: { lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, `mkbuy:${u.id}`, 300, 3600e3);
-    const b = await addBuy(env, u.id, await body(request));
+    const b = await addBuy(env, u.id, await readBody());
     return json({ ...b, holdings: await holdings(env, u.id) });
-  },
-  "DELETE buy": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await dropBuy(env, u.id, new URL(request.url).searchParams.get("id"));
+  }),
+  "DELETE buy": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
+    const b = await dropBuy(env, u.id, new URL(request.url).searchParams.get("id"));
     return json({ ...b, holdings: await holdings(env, u.id) });
-  },
-  "PUT wrap": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    return json(await setWrap(env, u.id, !!(await body(request)).on));
-  },
-  "PUT isa": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    return json({ isa: await setIsa(env, u.id, (await body(request)).paid) });
-  },
-  "PUT alert": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
+  }),
+  "PUT wrap": route({ access: "session", origin: true, body: { lazy: true } }, async ({ request, env, user: u, readBody }) => {
+    return json(await setWrap(env, u.id, !!(await readBody()).on));
+  }),
+  "PUT isa": route({ access: "session", origin: true, body: { lazy: true } }, async ({ request, env, user: u, readBody }) => {
+    return json({ isa: await setIsa(env, u.id, (await readBody()).paid) });
+  }),
+  "PUT alert": route({ access: "session", origin: true, body: {} }, async ({ request, env, body: b, user: u }) => {
     return json({ holdings: await setAlert(env, u.id, b.symbol, !!b.on, b.pct ?? 3) });
-  },
-  "GET push-key": async ({ env }) => json({ key: (await vapid(env)).pub }),
-  "POST push": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  }),
+  "GET push-key": route({ access: "public" }, async ({ env }) => json({ key: (await vapid(env)).pub })),
+  "POST push": route({ access: "session", origin: true, body: { lazy: true } }, async ({ request, env, user: u, readBody }) => {
     await pace(env, `mkpush:${u.id}`, 60, 3600e3);
     // (as InFlite's one device route keeps one too: functions/_devices.js; the answer as it always was)
-    await keepPush(env, u, (await body(request)).sub);
+    await keepPush(env, u, (await readBody()).sub);
     return json({ on: true });
-  },
-  "POST push-move": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    return json(await movePhone(env, u, await body(request)));
-  },
-  "DELETE push": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    await dropPhone(env, u.id, (await body(request)).endpoint);
+  }),
+  "POST push-move": route({ access: "session", origin: true, body: { lazy: true } }, async ({ request, env, user: u, readBody }) => {
+    return json(await movePhone(env, u, await readBody()));
+  }),
+  "DELETE push": route({ access: "session", origin: true, body: { lazy: true } }, async ({ request, env, user: u, readBody }) => {
+    await dropPhone(env, u.id, (await readBody()).endpoint);
     return json({ on: false });
-  },
-  "GET alerts": async ({ request, env }) => json(await alertsOf(env, (await signedIn(request, env)).id)),
-  "POST tick": async ({ request, env }) => {
-    tickAuthOk(request, env);
+  }),
+  "GET alerts": route({ access: "session" }, async ({ env, user }) => json(await alertsOf(env, user.id))),
+  "POST tick": route({ access: "server" }, async ({ env }) => {
     // (the wraps have their turn even where the alerts' fails: that failure's the answer then, once they've had it)
     let failed = null;
     const a = await alertTick(env).catch((e) => { failed = e; return { alerts: 0, sent: 0 }; }), w = await wrapTick(env).catch((e) => ({ wraps: 0, error: String(e?.message || e) }));
     if (failed) throw failed;
     return json({ ...a, ...w });
-  },
+  }),
   // Signed in on the account's page, for Markets (functions/_handback.js): as Fitness's
-  "POST handback": async ({ request, env }) => {
-    sameOrigin(request);
-    const { row, u, authAt } = await takeHandback(env, request, "markets", await body(request));
+  "POST handback": route({ access: "public", origin: true, body: { lazy: true } }, async ({ request, env, readBody }) => {
+    const { row, u, authAt } = await takeHandback(env, request, "markets", await readBody());
     const c = await cookieUser(request, env).catch(() => null);
     if (c && c.sessionHash === row.session) return withCookie(json(await view(env, c)), request, env, c.token);
     const token = await issueSession(env, u.id, request, authAt, row.session);
     return withSession(json(await view(env, u)), request, env, hex(await sha256(token)), true);
-  },
-  "POST account-link": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), D = await db(env), t = Date.now();
+  }),
+  "POST account-link": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
+    const D = await db(env), t = Date.now();
     await limit(env, "handoff:" + u.id, 30, 15 * 60e3);
     const code = randomToken(24);
     await D.batch([D.prepare("DELETE FROM pg_handoff WHERE expires < ?").bind(t),
       D.prepare("INSERT INTO pg_handoff (hash, user_id, session, expires) VALUES (?, ?, ?, ?)").bind(hex(await sha256(code)), u.id, u.sessionHash, t + 60e3)]);
     return json({ code });
-  },
+  }),
   ...accountRoutes(view, { signIn: false }),
 };
 
