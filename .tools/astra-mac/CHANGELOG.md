@@ -4,6 +4,12 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.3.1
+
+- Riders are rebuilt from a real riding position: the back slopes forward from the hips to the shoulders, the arms reach long to the hoods, and the ankles keep a natural angle through the pedal stroke.
+- Garage adds Quick builds, three new wheelsets, three new jersey designs, and choices for logos, tyre walls and bar tape. Rims and spokes look more like the real thing.
+- The ride is Astra 11.20, with a clearer Cloud setup panel and natural skin tones.
+
 ## 12.2.1
 
 - Pair two Zwift controllers: a Zwift Play set, or a Click for each hand. Either one shifts, and if one drops the other keeps working.
