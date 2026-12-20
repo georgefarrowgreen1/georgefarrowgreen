@@ -3112,3 +3112,6 @@ dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .
 @media (max-width:640px) and (orientation:portrait) {
   .rr .al-hud.al-glass.al-controls-open .al-turn {top:calc(var(--top) + 340px);}
 }
+/* With the map expanded (or standing in for the 3D view) the settings move to the left. */
+.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-gear-dock {right:auto;left:var(--left);top:calc(var(--top) + 64px);}
+.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-actions {right:auto;left:var(--left);top:calc(var(--top) + 118px);transform-origin:0 0;}

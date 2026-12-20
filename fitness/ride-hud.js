@@ -21,8 +21,10 @@ const GLYPHS = {
 const glyph = name => svg(`<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${GLYPHS[name] || GLYPHS.info}"/></svg>`);
 
 export const HUD_CSS = `
-:root{--rh-lg-fill:linear-gradient(180deg,#ffffff1a,#ffffff05 42%,#ffffff00),#0b1324a8;--rh-lg-blur:var(--ifl-glass-window-blur,blur(24px) saturate(1.7) brightness(1.06));--rh-lg-rim:#ffffff2e;
- --rh-lg-shadow:inset 0 1px 0 #ffffff5e,inset 0 0 0 .5px #ffffff1f,inset 0 -1px 0 #0000004d,0 24px 54px -26px #000e}
+:root{--rh-lg-fill:linear-gradient(180deg,#ffffff2b,#ffffff0d 38%,#ffffff05 70%,#ffffff12),#1a243a4d;
+ --rh-lg-blur:blur(20px) saturate(1.9) brightness(1.08) contrast(.94);--rh-lg-rim:#ffffff40;
+ --rh-lg-shadow:inset 0 1.5px 0 #ffffff80,inset 0 -1px 0 #ffffff1a,inset 0 0 0 .5px #ffffff2e,inset 0 0 24px #ffffff0d,0 22px 50px -24px #000b}
+.rh-bar,.rh-pulse{text-shadow:0 1px 8px #00000070}
 :root[data-glass="off"]{--rh-lg-fill:#0d1526;--rh-lg-blur:none}
 @media (prefers-reduced-transparency:reduce){:root{--rh-lg-fill:#0d1526;--rh-lg-blur:none}}
 @media (prefers-contrast:more){:root{--rh-lg-fill:#0a1020;--rh-lg-rim:#ffffffaa;--rh-lg-blur:none}}
@@ -36,10 +38,12 @@ export const HUD_CSS = `
 .rh-pulse i.rh-t{position:absolute;left:0;right:0;bottom:0;height:3px;transform-origin:0 50%}
 .rh-bar{position:absolute;left:50%;bottom:var(--rh-base,18px);transform:translateX(-50%);z-index:4;display:flex;align-items:stretch;padding:0 8px;border-radius:26px;color:#f2f6ff;max-width:calc(100% - 20px);
  background:var(--rh-lg-fill);-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);border:1px solid var(--rh-lg-rim);box-shadow:var(--rh-lg-shadow);font-variant-numeric:tabular-nums}
-.rh-bar .rh-prof{position:absolute;inset:auto 0 0;height:30%;width:100%;border-radius:0 0 26px 26px;overflow:hidden;pointer-events:none}
-.rh-bar .rh-prof svg{display:block;width:100%;height:100%}
-.rh-cell{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;width:150px;padding:14px 10px 28px;box-sizing:border-box;text-align:center}
-.rh-cell+.rh-cell:before{content:"";position:absolute;left:0;top:24%;bottom:30%;width:1px;background:linear-gradient(transparent,#ffffff29,transparent)}
+.rh-bar .rh-prof{position:absolute;left:18px;right:18px;bottom:8px;height:34px;pointer-events:none}
+.rh-bar .rh-prof svg{display:block;width:100%;height:100%;overflow:visible}
+.rh-prof span{position:absolute;bottom:100%;margin-bottom:1px;font-size:10px;font-weight:700;letter-spacing:.04em;color:#aab8d3;white-space:nowrap}
+.rh-prof .rh-past{left:0}.rh-prof .rh-next{right:0;color:#dce6f8}.rh-prof .rh-next:empty,.rh-prof .rh-past:empty{display:none}
+.rh-cell{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;width:150px;padding:14px 10px 56px;box-sizing:border-box;text-align:center}
+.rh-cell+.rh-cell:before{content:"";position:absolute;left:0;top:18%;bottom:46%;width:1px;background:linear-gradient(transparent,#ffffff29,transparent)}
 .rh-cell.rh-main:before,.rh-cell.rh-main+.rh-cell:before{display:none}
 .rh-cell small{font-size:10.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#aab8d3}
 .rh-cell .rh-v{display:flex;align-items:baseline;gap:3px;margin-top:3px;line-height:1}.rh-cell .rh-v b{font-size:40px;font-weight:780;letter-spacing:-.025em}.rh-cell .rh-v em{font-style:normal;font-size:12.5px;font-weight:650;color:#aab8d3}
@@ -50,16 +54,16 @@ export const HUD_CSS = `
 .rh-meter.rh-zones{background:linear-gradient(90deg,#5fb2ff 0 20%,#6fe3c0 20% 40%,#ffd36b 40% 62%,#ff9d5c 62% 82%,#ff6b7d 82%)}
 .rh-meter .rh-band{position:absolute;top:0;bottom:0;border-radius:4px;background:#8ef5cf}
 .rh-meter .rh-at{position:absolute;top:-4px;width:3px;height:12px;margin-left:-1.5px;border-radius:2px;background:#fff;transition:left .5s cubic-bezier(.2,.9,.3,1)}
-.rh-cell .rh-glow{position:absolute;inset:6px 4px 24px;border-radius:20px;opacity:0;pointer-events:none}
+.rh-cell .rh-glow{position:absolute;inset:6px 4px 50px;border-radius:20px;opacity:0;pointer-events:none}
 .rh-cell[hidden]{display:none}
 .rh-dock{transition:opacity .45s ease,translate .5s cubic-bezier(.2,.9,.3,1)}
 .rh-sleep .rh-dock{opacity:0;translate:0 14px;pointer-events:none}
 .rh-sleep .rh-dock:focus-within{opacity:1;translate:0;pointer-events:auto}
 @media (max-width:600px){
  .rh-bar{flex-wrap:wrap;left:10px;right:10px;transform:none;max-width:none;padding:0;border-radius:26px}
- .rh-cell{width:auto;flex:1 1 25%;padding:9px 2px 22px}.rh-cell .rh-v b{font-size:24px}.rh-cell .rh-v em{font-size:10px}.rh-cell small{font-size:8.5px;letter-spacing:.08em}.rh-cell p{font-size:9.5px;margin-top:4px}
+ .rh-cell{width:auto;flex:1 1 25%;padding:9px 2px 10px}.rh-cell .rh-v b{font-size:24px}.rh-cell .rh-v em{font-size:10px}.rh-cell small{font-size:8.5px;letter-spacing:.08em}.rh-cell p{font-size:9.5px;margin-top:4px}
  .rh-cell.rh-main{order:-1;flex:1 1 100%;padding-top:12px}.rh-cell.rh-main .rh-v b{font-size:60px}.rh-cell.rh-main+.rh-cell:before{display:none}
- .rh-meter{width:50px}.rh-main .rh-meter{width:190px}.rh-cell.rh-wide{display:none}.rh-bar .rh-prof{height:14%}
+ .rh-meter{width:50px}.rh-main .rh-meter{width:190px}.rh-cell.rh-wide{display:none}.rh-bar{padding-bottom:50px}.rh-bar .rh-prof{left:14px;right:14px;height:24px}
  .rh-pulse{min-width:0;width:calc(100vw - 24px);padding:9px 13px 9px 9px}.rh-pulse b{font-size:14px}.rh-pulse span{font-size:12px}.rh-pulse .rh-ic{width:38px;height:38px}
 }
 @media (min-width:600px) and (max-width:1100px){.rh-cell{width:120px}.rh-cell .rh-v b{font-size:32px}.rh-cell.rh-main .rh-v b{font-size:54px}.rh-cell.rh-wide{display:none}}
@@ -240,19 +244,25 @@ export function hudBar(cells) {
       if (p.at && at != null && Number.isFinite(at)) p.at.style.left = (Math.max(0, Math.min(1, at)) * 100).toFixed(1) + "%";
       if (hidden != null && p.cell.hidden !== hidden) p.cell.hidden = hidden;
     },
-    // heights: elevations along the whole route; done: 0..1 of it ridden.
-    profile(heights, done) {
+    // heights: elevations sampled evenly along the road, past then ahead;
+    // done: 0..1 where the rider is. past/next: short captions for each end.
+    profile(heights, done, { past = "", next = "" } = {}) {
       if (!heights?.length) { if (shape) { prof.replaceChildren(); shape = ""; } return; }
-      const top = Math.max(...heights), bottom = Math.min(...heights), span = Math.max(40, top - bottom), n = heights.length - 1;
-      const lo = (top + bottom - span) / 2, hi = lo + span; // a flat road draws mid-strip
-      const key = heights.map(Math.round).join(",") + ":" + Math.round((done || 0) * 400);
+      const top = Math.max(...heights), bottom = Math.min(...heights), span = Math.max(12, top - bottom), n = heights.length - 1;
+      const lo = (top + bottom - span) / 2; // a flat road draws mid-strip
+      const key = heights.map(v => Math.round(v * 2)).join(",") + ":" + Math.round((done || 0) * 400) + past + next;
       if (key === shape) return;
       shape = key;
-      const pts = heights.map((y, i) => `${(i / Math.max(1, n) * 1000).toFixed(1)} ${(92 - (y - lo) / span * 70).toFixed(1)}`);
-      const cut = Math.max(0, Math.min(1, done || 0)) * 1000;
-      prof.replaceChildren(svg(`<svg viewBox="0 0 1000 100" preserveAspectRatio="none"><defs><clipPath id="rh-done"><rect width="${cut.toFixed(1)}" height="100"/></clipPath><linearGradient id="rh-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#8ef5cf" stop-opacity=".34"/><stop offset="1" stop-color="#8ef5cf" stop-opacity="0"/></linearGradient></defs>
-<path d="M${pts.join("L")}V100H0Z" fill="#ffffff0e"/><path d="M${pts.join("L")}" fill="none" stroke="#ffffff38" stroke-width="1.2" vector-effect="non-scaling-stroke"/><g clip-path="url(#rh-done)"><path d="M${pts.join("L")}V100H0Z" fill="url(#rh-fill)"/><path d="M${pts.join("L")}" fill="none" stroke="#8ef5cf" stroke-width="1.6" vector-effect="non-scaling-stroke"/></g>
-<rect x="${(cut - 1).toFixed(1)}" y="40" width="2" height="60" fill="#fff" opacity=".9"/></svg>`));
+      const pts = heights.map((y, i) => `${(i / Math.max(1, n) * 1000).toFixed(1)} ${(94 - (y - lo) / span * 80).toFixed(1)}`);
+      const cut = Math.max(0, Math.min(1, done || 0)) * 1000, line = "M" + pts.join("L"), fill = line + "V100H0Z";
+      const here = pts[Math.round(Math.max(0, Math.min(1, done || 0)) * n)].split(" ")[1];
+      prof.replaceChildren(svg(`<svg viewBox="0 0 1000 100" preserveAspectRatio="none"><defs><clipPath id="rh-done"><rect width="${cut.toFixed(1)}" height="100"/></clipPath><clipPath id="rh-todo"><rect x="${cut.toFixed(1)}" width="1000" height="100"/></clipPath>
+<linearGradient id="rh-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#8ef5cf" stop-opacity=".5"/><stop offset="1" stop-color="#8ef5cf" stop-opacity=".04"/></linearGradient>
+<linearGradient id="rh-ahead" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset="1" stop-color="#fff" stop-opacity=".03"/></linearGradient></defs>
+<g clip-path="url(#rh-todo)"><path d="${fill}" fill="url(#rh-ahead)"/><path d="${line}" fill="none" stroke="#ffffffb0" stroke-width="1.6" vector-effect="non-scaling-stroke"/></g>
+<g clip-path="url(#rh-done)"><path d="${fill}" fill="url(#rh-fill)"/><path d="${line}" fill="none" stroke="#8ef5cf" stroke-width="2" vector-effect="non-scaling-stroke"/></g>
+<line x1="${cut.toFixed(1)}" x2="${cut.toFixed(1)}" y1="${here}" y2="100" stroke="#fff" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`),
+        h("span.rh-past", { text: past }), h("span.rh-next", { text: next }));
     },
   };
 }

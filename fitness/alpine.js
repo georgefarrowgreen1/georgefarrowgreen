@@ -2615,7 +2615,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     };
     const gear=h("button.al-gear-button",{type:"button","aria-label":"Ride controls","aria-controls":"al-controls","aria-expanded":"false",title:"Ride controls",
       onclick:()=>openControls(!foot.classList.contains("al-open"))},icon("sliders",20));
-    foot.addEventListener("keydown",e=>{if(e.key==="Escape"&&foot.classList.contains("al-open")){e.stopPropagation();openControls(false);gear.focus();}});
+    foot.addEventListener("keydown",e=>{if(e.key==="Escape"&&!e.defaultPrevented&&foot.classList.contains("al-open")){e.stopPropagation();openControls(false);gear.focus();}});
     const gearDock=h("div.al-gear-dock.rh-dock",{},gear);
     // Automated browsers start with the controls out, as they never sleep either.
     if(globalThis.navigator?.webdriver)openControls(true);
@@ -2961,19 +2961,21 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         Distance:distanceText+" "+unit,Climb:heightText+(metric?" m":" ft")
       });
       gradient.dataset.climb=g>6?"steep":g>2?"up":g< -1?"down":"flat";
-      // The road ahead runs faintly along the bar's base, refreshed each second.
-      // A quarter is road already ridden, lit up to the rider's marker.
+      // The bar's base is an elevation profile: the last kilometre lit in mint
+      // up to the rider's marker, then the next three kilometres in white.
       const here=at(state).y;
       if(!(Math.abs(state.metres-seen.trailAt)<25)){
         seen.trailAt=state.metres;seen.trail.push(here);
-        if(seen.trail.length>11)seen.trail.shift();
+        if(seen.trail.length>41)seen.trail.shift();
       }
       if(clock-seen.ahead>1000){
         seen.ahead=clock;
         const probe={...state},ahead=[];
-        for(let i=0;i<32;i++){travel(probe,25);ahead.push(at(probe).y);}
-        const behind=[...seen.trail.slice(0,-1),here];
-        bar.profile([...behind,...ahead],(behind.length-1)/(behind.length+ahead.length-1));
+        for(let i=0;i<120;i++){travel(probe,25);ahead.push(at(probe).y);}
+        const ridden=[...seen.trail.slice(0,-1),here],behind=[...Array(41-ridden.length).fill(ridden[0]),...ridden];
+        const rise=ahead.reduce((sum,y,i)=>sum+Math.max(0,y-(i?ahead[i-1]:here)),0),feet=!metric;
+        const climbText=rise<3?"Flat next 3 km":"↑ "+Math.round(feet?rise*3.281:rise)+(feet?" ft":" m")+" in next "+(metric?"3 km":"1.9 mi");
+        bar.profile([...behind,...ahead],40/160,{past:metric?"Last 1 km":"Last 0.6 mi",next:climbText});
       }
       // Ride insights: each fires on a change, never on every refresh.
       if(values.gear&&seen.gear&&values.gear!==seen.gear)bar.glow("cad","#8ef5cf");
