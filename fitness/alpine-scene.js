@@ -880,11 +880,33 @@ export function chainPath(gear,parts,out=new Float32Array(32)){
   wrapChain(out,teeth*.002,lateral,swing);
   return out;
 }
+// The trunk is not a straight tube. Measured from riders on the hoods: the
+// pelvis sits steeply on the saddle, the thoracic spine rounds forward over
+// 36 cm, then the neck extends back to lift the eyes to the road. Each entry
+// is the arc length where a section ends and the angle it turns through.
+// The mesh and the rig share this curve, so the shoulders, collar and head
+// always sit on the same back.
+const spine=[[.158,0],[.24,.5],[.56,-.15],[.66,-.5]];
+export function spinePoint(s,offset=0){
+  let y=min(s,0),z=0,a=0,from=0;
+  for(const [end,turn] of spine){
+    const length=min(s,end)-from;
+    if(length<=0)break;
+    const k=turn/(end-from);
+    if(k){y+=(sin(a+k*length)-sin(a))/k;z+=(cos(a)-cos(a+k*length))/k;a+=k*length;}
+    else{y+=length;}
+    from=end;
+  }
+  if(s>from){y+=(s-from)*cos(a);z+=(s-from)*sin(a);}
+  return [y-offset*sin(a),z+offset*cos(a),a];
+}
+// Rolled forward around the rib cage, as they are with weight on the hands.
+const shoulderSet=.02;
 function equipmentFit(style,frame,out,parts){
   const height=style.stature===1?-.043:style.stature===2?.048:0;
   const delta=(parts?.size??54)-54;
   out[0]=height+(style.saddle===1?-.02:style.saddle===2?.02:0);
-  out[1]=.10+(style.geometry===1?-.027:style.geometry===2?.026:0)+height*.34+delta*.003+((parts?.stem??100)-100)*.001;
+  out[1]=(style.geometry===1?-.027:style.geometry===2?.026:0)+height*.34+delta*.003+((parts?.stem??100)-100)*.001;
   out[2]=style.bars===1?.9:style.bars===2?1.1:1;
   out[3]=(frame===6?.043:frame===4?.024:frame===3?-.025:0)+height*.44+delta*.006;
   return height;
@@ -936,9 +958,9 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
   const lift=cos(angle*2)*drive*(.003+.007*stand)+.083*smooth(stand*1.14);
   const pelvis=[sway,1.016+seat+lift,-.164+.145*riseFromSeat-.012*brace];
   const tt=frame===3?(1-stand):0;
-  const pitch=1.02-1.84*tuck+.095*(pose.tuck||0)*(1-stand)+.17*tt-.066*stretch-.059*abs(shift)-.048*abs(greeting)+
+  const pitch=.51-1.84*tuck+.095*(pose.tuck||0)*(1-stand)+.17*tt-.066*stretch-.059*abs(shift)-.048*abs(greeting)+
     .115*stand-.05*(frame===6?1:0)+fatigue*.067-pulse+.009*sin(angle*2)*drive-.056*brace;
-  const lean=mix(pitch,1.31,dip);
+  const lean=mix(pitch,.87,dip);
   // The shoulders counter the loaded hip. Rotate the entire rib cage
   // and solve both arms again so the rider never loses the grips.
   const roll=reduced?0:drive*sin(angle)*(.002+.005*stand+.002*load);
@@ -956,10 +978,13 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
     chest=add(mul(sz,c),mul(crossBody,s));
   }
   shoulderLine=mul(shoulderLine,build);
-  const spine=mul(add(mul(sy,cos(roll)),mul(sideways,sin(roll))),size);
-  const post=(y,z)=>add(pelvis,add(mul(spine,y),mul(chest,z)));
-  bone(out,0,pelvis,shoulderLine,spine,mul(chest,build+pulse*2));
-  const face=add(post(.612,-.046),[.045*shoulderCheck,.074,.055-.027*abs(shoulderCheck)]);
+  const trunk=mul(add(mul(sy,cos(roll)),mul(sideways,sin(roll))),size);
+  const post=(y,z)=>{
+    const [along,ahead]=spinePoint(y,z);
+    return add(pelvis,add(mul(trunk,along),mul(chest,ahead*size)));
+  };
+  bone(out,0,pelvis,shoulderLine,trunk,mul(chest,build+pulse*2));
+  const face=add(post(.715,.022),[.045*shoulderCheck,0,-.027*abs(shoulderCheck)]);
   const glance=mix(.74*(pose.glance||0),Math.sign(greeting)*.5,abs(greeting));
   const heading=reduced?0:clamp(look+glance*(1-abs(shoulderCheck))+1.43*shoulderCheck,-1.48,1.48);
   const nod=.085+check*.32+fatigue*(.125-pulse*2.5)-drink*.205-.08*abs(shoulderCheck)+(reduced?0:pose.sight||0);
@@ -981,7 +1006,7 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
   const glassX=unit(cross(axis,[0,sin(tip),cos(tip)]));
   bone(out,14,flask,glassX,axis,cross(glassX,axis));
   for(let i=2,d=-1;i<=8;i+=6,d+=2){
-    const shoulder=add(post(.489,.003),mul(shoulderLine,d*.162));
+    const shoulder=add(post(.5,shoulderSet),mul(shoulderLine,d*.158));
     // Unweight one wrist at a time, tracing the taped bend onto the
     // tops. Keep the selected drops and aero extensions undisturbed.
     const slide=max(0,d*shift),liftHand=4*slide*(1-slide);
@@ -1001,7 +1026,7 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
       }
     }
     const wave=max(0,d*signal),lower=min(1,(pose.hazard||0)+(pose.slow||0));
-    if(wave)hand=between(hand,add(shoulder,[d*(.58-.26*lower),-.131-.36*lower,.035]),wave);
+    if(wave)hand=between(hand,add(shoulder,[d*(.58-.26*lower),-.131-.42*lower,.035]),wave);
     // A friendly raised palm is deliberately distinct from a turn signal.
     // Keep the elbow bent and face the approaching cyclist with the wrist.
     const hello=max(0,d*greeting),beat=pose.salute||0;
@@ -1010,7 +1035,7 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
     // instead of folding the forearm across the chest.
     const raised=max(hello,d>0?max(adjust,drink):0);
     const flick=max(0,d*peel)*(1-max(raised,wave,slide,brace,stand));
-    const pole=[d*(.14+.23*stand+.28*wave+.5*raised+.64*flick),-.75+.14*flick,-.82+.83*raised];
+    const pole=[d*(.14+.23*stand+.28*wave+.5*raised+2.6*flick),-.75+.14*flick,-.82+.83*raised];
     hinge(out,i,shoulder,hand,.315*size,.311*size,pole,build);
     const twist=d*wave*1.46+tops*1.57*d+steer+d*hello*(.3+.2*beat);
     const wrist=hello*d*(1.48-.26*beat);
@@ -1024,7 +1049,7 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
     bone(out,i+2,hand,gripAxis,palm,cross(gripAxis,palm));
     const hip=add(pelvis,[d*.083*build,0,0]);
     const pedal=[d*.103,.277-crank*d*sin(angle),crank*d*cos(angle)];
-    const toe=.06+.072*drive*d*sin(angle)+.27*stand;
+    const toe=.3-.15*d*cos(angle)+.05*drive*d*sin(angle)+.1*stand;
     const bootY=[0,cos(toe),sin(toe)],bootZ=[0,-bootY[2],bootY[1]];
     const ankle=add(pedal,add(mul(bootY,.087),mul(bootZ,-.094)));
     const leg=.442+.5*height;
@@ -1700,17 +1725,22 @@ export function riderGeometry(low=false,ride=false){
     [.534,.169,.087,-.021,paint],[.551,.127,.073,-.027,paint],
     [.562,.083,.066,-.033,paint],[.571,.076,.063,-.036,carbon]
   ];
-  // A rider's spine is not straight: above the taut bib panel the whole
-  // rib cage curves (thoracic kyphosis), easing back to the neck. Bend
-  // the section centres so chest and back curve together.
-  const spineCurve=y=>{const t=(y-.158)/.442;return t>0&&t<1?-.036*Math.sin(PI*t)**1.2*(.55+.75*t):0;};
-  for(const row of torso)row[3]+=spineCurve(row[0]);
-  contour(m,torso,28);
+  // Bend the whole trunk along the shared spine. The bib panel below the
+  // first arc stays flat and taut. Around the shoulder sockets the sides of
+  // the rib cage roll forward, leaving the upper back broad and round.
+  const roll=(y,side)=>shoulderSet*smooth((y-.34)/.1)*smooth((.565-y)/.035)*abs(side)**1.6;
+  const curl=p=>{
+    const [y,z]=spinePoint(p[1],p[2]);
+    p[1]=y;p[2]=z;
+    return p;
+  };
+  contour(m,torso,28,(p,x)=>{p[2]+=roll(p[1],x);curl(p);});
   if(!m.low){
     // Lay the pockets and race number directly on the curved back.
     const panel=(j,t,proud=.003)=>{
       const [y,w,r,z]=torso[j];
-      return [[(w+proud)*sin(t),y,z-(r+proud)*cos(t)],unit([sin(t),0,-cos(t)])];
+      const a=spinePoint(y)[2],c=cos(a),e=sin(a),n=[sin(t),0,-cos(t)];
+      return [curl([(w+proud)*sin(t),y,z-(r+proud)*cos(t)+roll(y,sin(t))]),unit([n[0],-n[2]*e,n[2]*c])];
     };
     for(let i=0;i<14;i++)for(let j=12;j<15;j++){
       const v=(k,l)=>m.vertex(...panel(l,(k/14-.5)*1.18,.005),[-2,k/14,(torso[l][0]-.29)/.151]);
@@ -1732,8 +1762,8 @@ export function riderGeometry(low=false,ride=false){
       }
     }
   }
-  contour(m,[[.527,.077,.065,-.026+spineCurve(.527)],[.569,.072,.065,-.036+spineCurve(.569),skin],
-    [.617,.058,.062,-.059,skin],[.671,.056,.054,-.066,skin]],16);
+  contour(m,[[.527,.077,.065,-.026],[.569,.07,.064,-.03,skin],
+    [.617,.057,.059,-.022,skin],[.665,.055,.056,-.016,skin],[.71,.054,.053,-.012,skin]],16,curl);
   attach(0);
 
   // Head rotates as a unit, including helmet, eyewear, hair and straps.

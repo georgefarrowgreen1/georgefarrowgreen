@@ -15,7 +15,7 @@ test("Cleats, articulated ankles and wrists remain attached through the full ped
   const bones=new Float32Array(15*16),cockpit=new Float32Array(4);
   for(let k=0;k<36;k++)for(const stand of [0,.46,1])for(const stature of [0,1,2]){
     const angle=k*Math.PI/18;
-    const calf=.06+.27*stand;
+    const calf=.3+.1*stand;
     const style={stature,saddle:stature,bars:stature,geometry:stature};
     const steer=.14*Math.sin(angle);
     const rig=cyclingRig({...ride,angle,stand},style,0,{steer},bones,cockpit);
@@ -31,7 +31,7 @@ test("Cleats, articulated ankles and wrists remain attached through the full ped
       contact(point(rig,i+5),[d*.103,.277-.172*d*Math.sin(angle),.172*d*Math.cos(angle)]);
       const dx=d*.201*cockpit[2],dz=.18+cockpit[1];
       contact(point(rig,i+2),[Math.cos(steer)*dx+Math.sin(steer)*dz,.89+cockpit[3],.42+Math.cos(steer)*dz-Math.sin(steer)*dx]);
-      assert(Math.abs(rig[(i+5)*16+6]-Math.sin(calf+.072*d*Math.sin(angle)))<1e-6);
+      assert(Math.abs(rig[(i+5)*16+6]-Math.sin(calf-.15*d*Math.cos(angle)+.05*d*Math.sin(angle)))<1e-6);
     }
   }
 });
