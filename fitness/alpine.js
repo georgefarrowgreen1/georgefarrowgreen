@@ -2946,9 +2946,30 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       panel.classList.remove("al-reading");
       panel.classList.add("al-fallback");
       mapBtn.setAttribute("aria-expanded","true");names.hidden=true;
-      cart.level=3;
-      notice("3D unavailable · riding on the course map");
+      mapLevel=cart.level;cart.level=3;
+      // A lost graphics context or one bad frame is usually temporary.
+      // Rebuild the world while the ride carries on, at widening intervals.
+      clearTimeout(reviveTimer);
+      // Only a view that has drawn before can come back: without WebGL at all, the map is the ride.
+      const wait=drawn?[1500,3000,6000,12000,20000,30000][revives++]:0;
+      notice(wait?"3D view lost · rebuilding it while you ride":"3D unavailable · riding on the course map");
+      if(wait)reviveTimer=setTimeout(restore,wait);
       refresh();
+    }
+    let revives=0,reviveTimer,revivedAt=0,mapLevel=1,drawn=false;
+    function restore(){
+      if(!active||!current()||tag!==instance||!lost)return;
+      // Nothing draws while hidden. Wait without spending an attempt.
+      if(document.hidden){reviveTimer=setTimeout(restore,1000);return;}
+      const fresh=h("canvas.al-road",{"aria-label":"Third-person ride through Astra"});
+      canvas.replaceWith(fresh);canvas=fresh;rain=weatherLayer(canvas);
+      lost=false;zoom.hidden=tools.hidden=true;
+      panel.classList.remove("al-fallback");
+      mapBtn.setAttribute("aria-expanded","false");names.hidden=false;
+      cart.level=mapLevel;
+      last=undefined;revivedAt=performance.now();
+      refresh();
+      frame=requestAnimationFrame(animate);
     }
     let last;
     const present=framePacer(rate),measure=displayBudget(rate);
@@ -3012,7 +3033,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             }
           }
           if(!labels){frame=requestAnimationFrame(animate);return;}
-          loading.remove();
+          loading.remove();drawn=true;
+          if(revivedAt){
+            if(revivedAt>0){notice("3D view restored");revivedAt=-now;}
+            else if(now+revivedAt>20000){revives=0;revivedAt=0;}
+          }
           if(labels.length||names.childElementCount){
             while(names.childElementCount>labels.length)names.lastChild.remove();
             const w=panel.clientWidth,hgt=panel.clientHeight,occupied=[];

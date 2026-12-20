@@ -1731,10 +1731,20 @@ async function startRecorder(opts) {
     }
     return values;
   }
+  // A dropped link, a missed reply or a gap in readings is the radio, not
+  // the rider. Ride on, and take control back once the trainer answers.
+  let regain=null;
   function trainerLost(reason,interrupted=false) {
     if (!live()) return;
     const wasControlled=control!=="free";
+    const soft=wasControlled&&phase==="recording"&&!!(world||opts.mac)&&/disconnected|did not respond|data stopped/i.test(reason);
+    if(soft)regain={mode:control,gear,roadFeel,texture,next:performance.now()+1500};
     setControl("free");
+    if(soft){
+      warn(reason.replace(/\s*(Check|Reconnecting).*$/,"")+" Riding on · resistance returns with the trainer.",0,"trainer-regain");
+      renderLive();
+      return;
+    }
     if(wasControlled&&(phase==="recording"||phase==="paused"))reviewTrainer=easeTrainer=true;
     if (phase==="recording" && wasControlled) pause(interrupted);
     else if (phase==="setup" || phase==="paused") draw();
@@ -1794,6 +1804,28 @@ async function startRecorder(opts) {
     }
     if (phase==="recording") {
       const gap=(now-lastTick)/1000;
+      // The clock stalled (a hidden tab, a sleeping screen). Leave the gap
+      // out of the ride and carry on, easing the trainer back in.
+      if ((gap>10 && control!=="free") || (world && gap>5)) {
+        base=elapsed;since=lastTick=now;
+        if(t?.active){t.terrain=null;t.started=now;}
+        warn("Picked up after an interruption.",3200);
+        return;
+      }
+      if(regain&&service&&now>=regain.next){
+        const item=sensors.devices.get("trainer"),link=item?.control;
+        if(link&&!link.active&&!link.starting&&!link.calibrating&&link.ranges[regain.mode]&&
+           Number.isFinite(item.received)&&now-item.received<1500&&!(steps.length&&regain.mode==="terrain")){
+          const back=regain;regain=null;
+          setControl(back.mode);
+          if(back.mode==="terrain"){gear=back.gear??6;roadFeel=back.roadFeel;texture=back.texture;}
+          gearHold=null;reviewTrainer=false;
+          link.begin({reading:()=>item.received,recover:true}).then(()=>{
+            if(live()&&phase==="recording"&&trainer()===link)adjust();
+          });
+          warn("Trainer back. Easing resistance in.",3200);
+        }else regain.next=now+1000;
+      }
       const device=sensors.devices.get("trainer"),lastData=control==="free"?lastRidingData(device):device?.received;
       const age=now-(lastData??Math.max(since,device?.connectedAt??0));
       if(t?.active)t.fresh(now);
@@ -1817,12 +1849,7 @@ async function startRecorder(opts) {
         trainerLost("Trainer data stopped. Check resistance before resuming.",true);
         // A controlled link is only eligible for repair after the safety
         // stop has completed. Never reissue an ERG/grade target on reconnect.
-        stopped?.then(confirmed=>{if(confirmed&&phase==="paused")repairSilent("trainer",device,performance.now());});
-        return;
-      }
-      if ((gap>10 && control!=="free") || (world && gap>5)) {
-        pause(true);
-        warn("Recording paused after an interruption. Check your setup before resuming.");
+        stopped?.then(confirmed=>{if(confirmed&&(phase==="paused"||phase==="recording"))repairSilent("trainer",device,performance.now());});
         return;
       }
       if(service&&world){
@@ -2010,6 +2037,7 @@ async function startRecorder(opts) {
     world?.stop();updateWorld=null;
     // Keep the final distance consistent with the review and the file between one-second ticks.
     if (ride.s.t.length>1) ride.s.dist[ride.s.t.length-1]=ride.distance;
+    if(regain){regain=null;reviewTrainer=easeTrainer=true;}
     if (control!=="free"){
       easeTrainer=!!(trainer()?.ramp||trainer()?.waiting);
       trainer()?.stop(true);
@@ -2171,11 +2199,11 @@ async function startRecorder(opts) {
     return true;
   }
   function schedule(link,delay){
-    if(link.busy||document.hidden)return;
+    if(link.busy||document.hidden&&!link.device)return;
     clearTimeout(link.timer);
     link.timer=setTimeout(async()=>{
       const {kind,id}=link;
-      if(!live()||document.hidden||reconnect.get(kind)!==link||(!opts.mac&&!world))return;
+      if(!live()||document.hidden&&!link.device||reconnect.get(kind)!==link||(!opts.mac&&!world))return;
       if(!["paused","setup","recording"].includes(phase)||savePending)return;
       // CoreBluetooth resolves one peripheral at a time. Busy time does
       // not consume an attempt or lengthen the other sensor's backoff.
@@ -2188,7 +2216,7 @@ async function startRecorder(opts) {
     },delay);
   }
   function repairSilent(kind,item,now){
-    if(!item||!world||!live()||document.hidden||!item.device.id||sensors.pending.size||
+    if(!item||!world||!live()||!item.device.id||sensors.pending.size||
       reconnect.has(kind)||trainer()?.calibrating||sensors.devices.get(kind)!==item||
       sensorLink(kind,item,now)!=="silent")return;
     const t=item.control;
@@ -2911,10 +2939,6 @@ async function startRecorder(opts) {
       cancelQuick();
       readiness?.cancel();
       trainer()?.cancelSpin?.();
-      if ((world || control!=="free") && phase==="recording") {
-        pause();
-        warn("Paused because "+product+" left the screen. Check your setup before resuming.");
-      }
       if (!savePending) backup();
     } else {
       for(const link of reconnect.values())schedule(link,0);

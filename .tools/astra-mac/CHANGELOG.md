@@ -4,6 +4,13 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.6.1
+
+- Astra rides on through a trainer dropout: it reconnects in the background and eases resistance back in, without pausing.
+- Leaving the window no longer pauses the ride.
+- If the 3D view is lost, it rebuilds itself while you ride.
+- The ride is Astra 11.23.1.
+
 ## 12.5.2
 
 - Automatic gears respond faster and no longer overcorrect: they shift as the slope arrives, make one sized shift, then wait for the trainer to answer.
