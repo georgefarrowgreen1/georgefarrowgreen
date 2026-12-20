@@ -114,7 +114,7 @@ test("JavaScript's numeric semantics, as the Rust implements them, match V8 bit 
 test("every call the existing route tests make gives the same result in Rust", (t) => {
   const folder = mkdtempSync(join(tmpdir(), "routenet-capture-"));
   try {
-    const run = spawnSync(process.execPath, ["--import", "./rust/routenet/node/capture.mjs", "--test", ...EXISTING],
+    const run = spawnSync(process.execPath, ["--import", "./rust/routenet/node/capture.mjs", "--test", "--test-reporter=tap", ...EXISTING],
       { cwd: ROOT, env: childEnv({ ROUTENET_CAPTURE: folder }), encoding: "utf8" });
     assert.equal(run.status, 0, run.stdout.slice(-2000) + run.stderr.slice(-2000));
     const calls = readdirSync(folder).flatMap((f) => deserialize(readFileSync(join(folder, f))));
@@ -134,12 +134,12 @@ test("every call the existing route tests make gives the same result in Rust", (
 test("the existing route tests pass with the Rust module in place of the JS one", (t) => {
   const folder = mkdtempSync(join(tmpdir(), "routenet-swap-")), log = join(folder, "log");
   try {
-    const run = spawnSync(process.execPath, ["--import", "./rust/routenet/node/swap.mjs", "--test", ...EXISTING],
+    const run = spawnSync(process.execPath, ["--import", "./rust/routenet/node/swap.mjs", "--test", "--test-reporter=tap", ...EXISTING],
       { cwd: ROOT, env: childEnv({ ROUTENET_SWAP_LOG: log }), encoding: "utf8" });
     assert.equal(run.status, 0, run.stdout.slice(-3000) + run.stderr.slice(-2000));
     const swapped = readFileSync(log, "utf8");
     for (const parent of ["functions/_fitloops.js", ...EXISTING]) assert.match(swapped, new RegExp(parent.replace(/\./g, "\\.")));
-    t.diagnostic(run.stdout.match(/^# (tests|pass|fail) \d+$/gm).join(", ") + " (Rust in place of functions/_fitroutenetwork.js)");
+    t.diagnostic((run.stdout.match(/^# (tests|pass|fail) \d+$/gm) || []).join(", ") + " (Rust in place of functions/_fitroutenetwork.js)");
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
