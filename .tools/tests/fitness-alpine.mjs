@@ -91,7 +91,10 @@ async function open(id,hub,width,theme,astra=false,acts=[],sensor){
   const p=await ctx.newPage();
   p.on("pageerror",e=>{errors.push(e.message);console.log(e.stack);});
   p.on("console",m=>{if(m.text().includes("3D view")||process.env.ALPINE_DEBUG)console.log(m.text().slice(0,220));});
-  if(process.env.ALPINE_DEBUG)p.on("worker",w=>console.log("worker",w.url()));
+  p.on("worker",w=>{
+    if(process.env.ALPINE_DEBUG)console.log("worker",w.url());
+    w.on?.("console",m=>{if(m.text().includes("3D view")||process.env.ALPINE_DEBUG)console.log("worker:",m.text().slice(0,220));});
+  });
   p.setDefaultTimeout(gpu?45000:16500);
   if(hub){
     await p.goto(KIT+"/?module=/fitness/roof/fitness.js&apps=weather,fitness");
