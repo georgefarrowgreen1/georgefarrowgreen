@@ -16,6 +16,7 @@ pnpm-lock.yaml
 yarn.lock
 **/*.map
 workers
+rust
 README.md
 wrangler.toml
 wrangler.worker.jsonc
