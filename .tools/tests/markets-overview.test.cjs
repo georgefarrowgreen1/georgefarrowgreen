@@ -16,10 +16,16 @@ for(const width of [320,390,1440])test(`Markets comparisons and chart ranges wor
      await surface.waitFor();
      const style = await surface.evaluate(node => {
        const { backgroundImage, boxShadow } = getComputedStyle(node);
-       return { backgroundImage, boxShadow };
+       const probe = node.parentNode.appendChild(document.createElement('i'));
+       probe.style.boxShadow = 'var(--ifl-pane-shadow)';
+       const pane = getComputedStyle(probe).boxShadow;
+       probe.remove();
+       return { backgroundImage, boxShadow, pane };
      });
-     assert.equal(style.backgroundImage, 'none', selector);
-     assert.doesNotMatch(style.boxShadow, /0px 1px 0px 0px inset/, selector);
+     // (a pane in Fitness's glass: its still top light, never a pointer sheen)
+     assert.doesNotMatch(style.backgroundImage, /radial-gradient|--ifl-pointer/, selector);
+     // (the cards have the shared pane's shadow; the range control, a control on them, none)
+     assert.equal(style.boxShadow, selector === '.pseg.range-controls' ? 'none' : style.pane, selector);
    }
  }
  await p.locator('.pseg button[data-r="1mo"]').click();await p.waitForFunction(()=>document.querySelector('[data-el=ps]')?.textContent==='this month');assert.equal(await p.locator('.pseg [aria-pressed=true]').getAttribute('data-r'),'1mo');
