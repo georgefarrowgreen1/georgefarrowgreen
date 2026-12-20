@@ -147,7 +147,11 @@ export function roadJunctions(network){
     while(rows.length>1&&rows.at(-1).d>d-1.5)rows.pop();
     rows.push(row(arm,pts[i],d));
     // Inside a rounded corner the paint follows the curve, not the lane.
-    for(const q of rows)for(const key of ["l","r"])if(arm["trim"+key]>=q.d-2&&q[key].u)q[key].u=Math.sign(q[key].u)*3.2;
+    // The edge line keeps its distance from the kerb as the kerb curves away.
+    for(const q of rows)for(const key of ["l","r"]){
+      const trim=arm["trim"+key];
+      if(trim&&q[key].u)q[key].u=Math.sign(q[key].u)*max(.01,4.5-trim(q.d));
+    }
     for(let j=1;j<rows.length;j++)connect(rows[j-1],rows[j]);
     // Keep the sign fixed within each individual triangle, including
     // across an Earth course's arbitrary start/finish chainage.
@@ -226,8 +230,7 @@ export function roadJunctions(network){
       if(hypot(x[0]-corner[0],x[2]-corner[2])<30)corner=x;
     }
     corner[1]=(left[0][1]+right[0][1])*.5;
-    a.trimr=b.triml=from+4*K;
-    a.round=max(a.round||0,a.trimr);b.round=max(b.round||0,b.triml);
+    a.round=max(a.round||0,from+4*K);b.round=max(b.round||0,from+4*K);
     const curve=t=>{
       const pos=p.map((w,k)=>(1-t)*(1-t)*w+2*t*(1-t)*corner[k]+t*t*q[k]);
       const vtx=vertex(...pos,12,4.5);
@@ -242,6 +245,16 @@ export function roadJunctions(network){
     };
     const arc=Array.from({length:2*K+1},(_,k)=>curve(k/(2*K)));
     const L=left.map(kerb),R=right.map(kerb),mid=arc[K];
+    const gap=(v,w)=>hypot(v.pos[0]-w.pos[0],v.pos[2]-w.pos[2]);
+    const widths=(side,step)=>{
+      const w=side.map((v,k)=>gap(v,arc[K+step*k]));
+      side.forEach((v,k)=>{v.u=max(0,4.5-w[k]);});
+      return d=>{
+        const x=clamp((d-from)/4,0,K),k=min(K-1,floor(x));
+        return mix(w[k],w[k+1],x-k);
+      };
+    };
+    a.trimr=widths(L,-1);b.triml=widths(R,1);
     for(let k=0;k<K;k++){
       face(L[k],arc[K-k],arc[K-k-1]);face(L[k],arc[K-k-1],L[k+1]);
       face(R[k],arc[K+k],arc[K+k+1]);face(R[k],arc[K+k+1],R[k+1]);

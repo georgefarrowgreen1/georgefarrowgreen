@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.21.1";
-export const NEWS = "Astra roads look more like real ones: bends are banked, with the outside edge raised through switchbacks, and junction corners sweep round on a curve with the kerb line following them.";
+export const BUILD = "11.21.2";
+export const NEWS = "Astra junctions are tidier: the painted edge line now sweeps smoothly round each curved corner. Bends stay banked, with the outside edge raised through switchbacks.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
