@@ -89,7 +89,8 @@ export function guardRail(m,{a,b,i,joint},side,economy){
   }
   // A rolled steel upright has a flange and a web. Two thin plates are
   // enough to provide both silhouettes behind each four-metre beam.
-  const pt=(u,h,d)=>[a.x+a.fx*u-a.fz*d*side,a.y+h,a.z+a.fz*u+a.fx*d*side];
+  // Measured from the banked, widened edge, so each post stays under its beam.
+  const pt=(u,h,d)=>{const q=pointAt(a,h,d*side);return [q[0]+a.fx*u,q[1],q[2]+a.fz*u];};
   const face=[a.fz*side,0,-a.fx*side],along=[a.fx,0,a.fz];
   m.quad(pt(-.07,-.56,4.51),pt(.07,-.56,4.51),pt(.07,.707,4.51),pt(-.07,.707,4.51),under,face);
   m.quad(pt(0,-.56,4.51),pt(0,-.56,4.63),pt(0,.707,4.63),pt(0,.707,4.51),metal,along);
@@ -685,14 +686,17 @@ function stripLight(m,l,r,a){
 
 // Build a batter and coping stones only where the hillside is cut back.
 // Endpoints use the same sample on both sides of a streamed tile boundary.
-function retainingWall(m,a,b,side,ground){
-  const height=p=>{
+function retainingWall(m,a,b,side,ground,edge){
+  const raw=p=>{
     const [x,,z]=pointAt(p,0,side*17),g=ground(x,z);
     const grade=min(1,max(0,(abs(p.grade)-.034)*48));
     return g.dist<13?0:min(1.88,max(0,g.y-p.y-.45))*grade;
   };
+  // Hold the bank back over a run of road, never as a lone kerb-high slab:
+  // take the lowest bank within 6 m either side of each end.
+  const height=p=>min(raw(p),...[-6,6].map(d=>raw(at({edge,s:p.s+d,dir:1}))));
   const l=height(a),r=height(b);
-  if(max(l,r)<.12)return;
+  if(max(l,r)<.45)return;
   const pt=(p,d,h)=>pointAt(p,h,d*side);
   const face=[a.fz*side,.18,-a.fx*side],base=[.481,.441,.394],cap=[.597,.554,.478];
   // Local chainage and height follow every course of stone around a bend.
@@ -734,7 +738,7 @@ export function verge(m,grass,seg,ground,surface,rng,economy){
   else if(!dock&&!board&&!seg.joint?.shared)windMarkers(m,seg,ground,economy);
   if(b.s-a.s<2.45)return;
   if(!inside&&!dock&&!board&&!seg.joint?.shared&&max(abs(a.grade),abs(b.grade))>.034&&a.s>170&&road.length-a.s>170){
-    for(const side of [-1,1])retainingWall(m,a,b,side,ground);
+    for(const side of [-1,1])retainingWall(m,a,b,side,ground,edge);
   }
   if(a.y>(road.source?.continent?1630:1150))return;
   const [wood,field,sand]=cover(a.x,a.z,a.y);

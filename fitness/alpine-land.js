@@ -214,9 +214,12 @@ export function roadJunctions(network){
     };
     const first=a.apex?[a.apex.pos[0],a.apex.pos[1]-.008,a.apex.pos[2]]:null;
     const left=[first||side(a,"r",from)],right=[first||side(b,"l",from)];
-    for(let k=1;k<=4;k++){
-      left.push(side(a,"r",from+4*k));right.push(side(b,"l",from+4*k));
-      if(k>1&&hypot(left[k][0]-right[k][0],left[k][2]-right[k][2])>=10)break;
+    // Sample both kerbs every 2.5 m until they are 12 m apart, so the
+    // corner is swept on a radius that suits a bike or a car turning in.
+    const step=2.5;
+    for(let k=1;k<=8;k++){
+      left.push(side(a,"r",from+step*k));right.push(side(b,"l",from+step*k));
+      if(k>2&&hypot(left[k][0]-right[k][0],left[k][2]-right[k][2])>=12)break;
     }
     const K=left.length-1,p=left[K],q=right[K];
     const u=[p[0]-left[K-1][0],p[2]-left[K-1][2]],v=[q[0]-right[K-1][0],q[2]-right[K-1][2]];
@@ -230,7 +233,7 @@ export function roadJunctions(network){
       if(hypot(x[0]-corner[0],x[2]-corner[2])<30)corner=x;
     }
     corner[1]=(left[0][1]+right[0][1])*.5;
-    a.round=max(a.round||0,from+4*K);b.round=max(b.round||0,from+4*K);
+    a.round=max(a.round||0,from+step*K);b.round=max(b.round||0,from+step*K);
     const curve=t=>{
       const pos=p.map((w,k)=>(1-t)*(1-t)*w+2*t*(1-t)*corner[k]+t*t*q[k]);
       const vtx=vertex(...pos,12,4.5);
@@ -246,23 +249,91 @@ export function roadJunctions(network){
     const arc=Array.from({length:2*K+1},(_,k)=>curve(k/(2*K)));
     const L=left.map(kerb),R=right.map(kerb),mid=arc[K];
     const gap=(v,w)=>hypot(v.pos[0]-w.pos[0],v.pos[2]-w.pos[2]);
-    const widths=(side,step)=>{
-      const w=side.map((v,k)=>gap(v,arc[K+step*k]));
-      side.forEach((v,k)=>{v.u=max(0,4.5-w[k]);});
+    const widths=side=>{
+      // Distance to the nearest point of the new kerb, not to one sample.
+      const reach=v=>{
+        let best=Infinity;
+        for(let j=1;j<arc.length;j++){
+          const [x,,z]=arc[j-1].pos,[X,,Z]=arc[j].pos,dx=X-x,dz=Z-z;
+          const t=clamp(((v.pos[0]-x)*dx+(v.pos[2]-z)*dz)/(dx*dx+dz*dz||1));
+          best=min(best,hypot(v.pos[0]-x-t*dx,v.pos[2]-z-t*dz));
+        }
+        return best;
+      };
+      const w=side.map(reach);
+      // Paint stays 0.96 m inside the new kerb, also at a broad nose.
+      side.forEach((v,k)=>{v.u=max(-3,4.5-w[k]);});
       return d=>{
-        const x=clamp((d-from)/4,0,K),k=min(K-1,floor(x));
+        const x=clamp((d-from)/step,0,K),k=min(K-1,floor(x));
         return mix(w[k],w[k+1],x-k);
       };
     };
-    a.trimr=widths(L,-1);b.triml=widths(R,1);
-    for(let k=0;k<K;k++){
-      face(L[k],arc[K-k],arc[K-k-1]);face(L[k],arc[K-k-1],L[k+1]);
-      face(R[k],arc[K+k],arc[K+k+1]);face(R[k],arc[K+k+1],R[k+1]);
+    a.trimr=widths(L);b.triml=widths(R);
+    // Pave the corner in two bands. A narrow strip follows the new kerb, so
+    // the edge line keeps its distance from it all the way round; the rest
+    // reaches back to both arms' original kerbs from the new kerb to the nose.
+    const chain=[...L.slice().reverse(),...(first?R.slice(1):R)];
+    const toChain=v=>{
+      let best=Infinity;
+      for(let j=1;j<chain.length;j++){
+        const [x,,z]=chain[j-1].pos,[X,,Z]=chain[j].pos,dx=X-x,dz=Z-z;
+        const t=clamp(((v[0]-x)*dx+(v[2]-z)*dz)/(dx*dx+dz*dz||1));
+        best=min(best,hypot(v[0]-x-t*dx,v[2]-z-t*dz));
+      }
+      return best;
+    };
+    const nose=L[0].pos;
+    const inner=arc.map((v,j)=>{
+      const prev=arc[max(0,j-1)].pos,next=arc[min(arc.length-1,j+1)].pos;
+      let nx=-(next[2]-prev[2]),nz=next[0]-prev[0];
+      const l=hypot(nx,nz)||1;nx/=l;nz/=l;
+      if(nx*(nose[0]-v.pos[0])+nz*(nose[2]-v.pos[2])<0){nx=-nx;nz=-nz;}
+      const d=min(1.6,.85*toChain(v.pos));
+      const w=vertex(v.pos[0]+nx*d,v.pos[1],v.pos[2]+nz*d,12,4.5-d);
+      w.seam=4.5;
+      return w;
+    });
+    for(let j=1;j<arc.length;j++){face(arc[j-1],arc[j],inner[j]);face(arc[j-1],inner[j],inner[j-1]);}
+    // Zip the inner band to the old kerbs, always taking the shorter diagonal.
+    for(let i=0,j=0;i<inner.length-1||j<chain.length-1;){
+      const a=inner[i],b=chain[j];
+      const nextInner=i<inner.length-1?gap(inner[i+1],b):Infinity,nextChain=j<chain.length-1?gap(a,chain[j+1]):Infinity;
+      if(nextInner<=nextChain){face(a,inner[i+1],b);i++;}
+      else{face(a,chain[j+1],b);j++;}
     }
-    if(!first)face(L[0],R[0],mid);
     for(let k=0;k<2*K;k++)kerbs.push([arc[k],arc[k+1]]);
   }
-  return {spans,faces,skirts,corners,kerbs};
+  // A verge belongs only on an exposed edge. Where a neighbouring arm or a
+  // rounded corner already paves the ground beyond it, its skirt would
+  // poke through that surface as a dark seam across the junction.
+  const cells=new Map(),cell=(x,z)=>Math.floor(x/12)*100003+Math.floor(z/12);
+  for(const face of [...faces,...corners]){
+    const [a,b,c]=face.map(v=>v.pos);
+    for(let i=Math.floor(min(a[0],b[0],c[0])/12);i<=Math.floor(max(a[0],b[0],c[0])/12);i++)
+      for(let j=Math.floor(min(a[2],b[2],c[2])/12);j<=Math.floor(max(a[2],b[2],c[2])/12);j++){
+        const key=i*100003+j;
+        if(!cells.has(key))cells.set(key,[]);
+        cells.get(key).push(face);
+      }
+  }
+  const paved=(x,z,skip)=>(cells.get(cell(x,z))||[]).some(face=>{
+    if(face.includes(skip[0])&&face.includes(skip[1]))return false;
+    const [a,b,c]=face.map(v=>v.pos);
+    const d=(b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]);
+    if(abs(d)<1e-9)return false;
+    const u=((x-a[0])*(c[2]-a[2])-(z-a[2])*(c[0]-a[0]))/d,v=((b[0]-a[0])*(z-a[2])-(b[2]-a[2])*(x-a[0]))/d;
+    return u>-1e-6&&v>-1e-6&&u+v<1+1e-6;
+  });
+  const exposed=edge=>{
+    const [a,b]=edge,dx=b.pos[0]-a.pos[0],dz=b.pos[2]-a.pos[2],l=hypot(dx,dz);
+    if(l<1e-6)return false;
+    return ![.2,.5,.8].every(t=>{
+      const x=mix(a.pos[0],b.pos[0],t)+dz/l*.6,z=mix(a.pos[2],b.pos[2],t)-dx/l*.6;
+      return paved(x,z,edge);
+    });
+  };
+  // Buried edges stay listed: they are borders of the arms, under a corner.
+  return {spans,faces,skirts:skirts.filter(exposed),buried:skirts.filter(e=>!exposed(e)),corners,kerbs:kerbs.filter(exposed)};
 }
 
 // The continent is divided into sixteen sectors around the sea. Select
