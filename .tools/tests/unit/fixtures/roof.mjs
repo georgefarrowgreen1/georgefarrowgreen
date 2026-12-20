@@ -43,7 +43,8 @@ export const hasRoutines = hiveMajor >= 7;
 export const hasRideWatch = hiveMajor > 2 || hiveMajor === 2 && (hiveFeature > 7 || hiveFeature === 7 && hivePatch >= 1);
 export const hasFollowThrough = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 8;
 export const hasUnifiedHive = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 9;
-const hasRepositoryDiscovery = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 10;
+// (Hive 8 runs on its device model alone: repository sources went with the hosted coding tasks)
+const hasRepositoryDiscovery = (hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 10) && hiveMajor < 8;
 const hasLocalAppReads = hiveMajor > 4 || hiveMajor === 4 && hiveFeature >= 2;
 export const hasDayInsights = hiveMajor > 4 || hiveMajor === 4 && hiveFeature >= 3;
 const hasLocalActions = hiveMajor > 4 || hiveMajor === 4 && hiveFeature >= 5;
