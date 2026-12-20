@@ -103,17 +103,19 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   }
   static func validWrite(_ bytes: [Int], _ uuid: Int, _ service: Int) -> Bool {
     guard let opcode = bytes.first, bytes.allSatisfy({ (0...255).contains($0) }) else { return false }
-    if uuid == 0x2A66 && service == 0x1818 { return bytes == [12] }
-    guard uuid == 0x2AD9 && service == 0x1826 else { return false }
-    let sizes = [0: 1, 1: 1, 2: 3, 3: 3, 4: 3, 5: 3, 6: 2, 7: 1, 8: 2,
-                 17: 7, 18: 3, 19: 2, 20: 3]
-    guard sizes[opcode] == bytes.count else { return false }
+    // Every bound comes from the shared contract (Contract.swift).
+    typealias C = Contract.FTMS
+    if uuid == C.powerControl && service == C.powerService { return bytes == C.powerBytes }
+    guard uuid == C.control && service == C.service else { return false }
+    guard C.sizes[opcode] == bytes.count else { return false }
     if opcode == 17 {
-      let grade = Int16(bitPattern: UInt16(bytes[3] | (bytes[4] << 8)))
-      return bytes[1] == 0 && bytes[2] == 0 && (-800...1000).contains(grade)
-        && (45...110).contains(bytes[5]) && bytes[6] == 34
+      let wind = Int(Int16(bitPattern: UInt16(bytes[1] | (bytes[2] << 8))))
+      let grade = Int(Int16(bitPattern: UInt16(bytes[3] | (bytes[4] << 8))))
+      return C.wind.contains(wind) && C.grade.contains(grade)
+        && C.crr.contains(bytes[5]) && C.cw.contains(bytes[6])
     }
-    return ![8,19].contains(opcode) || [1,2].contains(bytes[1])
+    guard let allowed = C.parameters[opcode] else { return true }
+    return allowed.contains(bytes[1])
   }
   private func number(_ n: Int) -> CBUUID { CBUUID(string: String(format: "%04X", n)) }
   private func isShifter(_ uuid: CBUUID) -> Bool { uuid == number(0xFC82) || uuid == playService }
@@ -180,6 +182,9 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
   }
   func perform(_ q: [String: Any], _ reply: @escaping Reply) {
+    // The engine asks once what this host accepts. Older hosts answer this
+    // with an invalid-service error, and the engine keeps contract 1.
+    if q["action"] as? String == "contract" { return reply(Contract.FTMS.statement, nil) }
     guard let op = q["action"] as? String, let code = q["service"] as? Int, (supported + auxiliary).contains(code)
     else {
       return reply(nil, "Invalid cycling service.")

@@ -1,4 +1,5 @@
 {
+ "fitness/astra-contract.js": "34b5108f446d028ca8a23ce8dc75a485839d933c3ff8aaa3a59969b090a3fe3c",
  "404.js": "4c1880d5f7a695c5efbc36c0134fb1ff8faff9fc10212c6bef6806a12433f4b2",
  "account/admin.js": "d661c8ca59d3c759121fae488db76c038e7aab147e04b0e16a8b735a684578b0",
  "account/app.js": "49a3c283d39ddb98d5fa58ec26d34aad9de2ca347624011e2cde0681cf68ca2c",
@@ -80,7 +81,7 @@
  "fitness/rhythm2-standalone.js": "6016c90916f1dc8bd0a0fdef3e9f2db9e25c14a099b09e223b6d2ed15dbf7928",
  "fitness/rhythm2-view.js": "b0ee53dedc78807299d27d30022db9847f8ce0adf089e772ee5711bc78337234",
  "fitness/rhythm2.js": "2ea7b0ab3f0804359940b785b23c2342a162f8c1e4e82d9a1644a2dd8d62cc26",
- "fitness/ride-recorder.js": "1bca1d5bf712affc8bde6bffa058d7cc021871c5a997e05b6bc1dd668e9b8d72",
+ "fitness/ride-recorder.js": "02f1c6664644f6b96e89b2878c18cb5e0f535acc8ba3ca3faad2aa9fc892a79d",
  "fitness/roof/actsview.js": "5afa03f3c37167a1b3d5354dd5e8e75825f69c64cf95266ae1f7ae924b322950",
  "fitness/roof/connector.js": "0eb6d47a99b8944f6fc83f18f580e91f04df118c34230517bf128abaad331160",
  "fitness/roof/core.js": "6cf4db7cfd43de7223e1494bed3f2bf4fc9336898f2201015a87a1345899ad0e",

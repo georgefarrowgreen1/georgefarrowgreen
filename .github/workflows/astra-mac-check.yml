@@ -1,0 +1,60 @@
+name: Astra Mac check
+# Compile the Mac app on every change that can break it: its Swift, its
+# bundled web bridge, and the contract its checks are generated from. This
+# builds nothing for release (the Astra Mac workflow does that): it only
+# type-checks every source file, runs the World and launch tests, and makes
+# sure Contract.swift matches fitness/astra-contract.js.
+on:
+  push:
+    branches-ignore: ["release/**"]
+    paths:
+      - .github/workflows/astra-mac-check.yml
+      - .tools/astra-mac/**
+      - fitness/astra-contract.js
+      - fitness/ride-recorder.js
+  pull_request:
+    paths:
+      - .tools/astra-mac/**
+      - fitness/astra-contract.js
+permissions:
+  contents: read
+concurrency:
+  group: astra-mac-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compile:
+    name: Compile and test (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: The Swift contract matches the engine's
+        run: node .tools/astra-mac/contract.mjs --check
+      - name: Choose the macOS 26 SDK
+        run: |
+          set -euo pipefail
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          if [[ ! "$sdk" =~ ^26[.] ]]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+      - name: Type-check every Swift source
+        run: |
+          set -euo pipefail
+          cd .tools/astra-mac
+          for arch in arm64 x86_64; do
+            xcrun --sdk macosx swiftc -typecheck -swift-version 5 -parse-as-library -module-name Astra \
+              -target "$arch-apple-macosx14.0" Sources/Astra/*.swift
+          done
+      - name: World updates and rollback
+        run: |
+          cd .tools/astra-mac
+          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/World.swift Tests/WorldTests.swift -o "$RUNNER_TEMP/test-world"
+          "$RUNNER_TEMP/test-world"
+      - run: npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
+      - name: Native entry points, Metal ride data and the contract
+        run: node --test .tools/astra-mac/Tests/Launch.test.mjs .tools/tests/unit/astra-contract.test.mjs

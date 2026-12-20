@@ -72,7 +72,9 @@ export function attachBluetooth(native){
     c.value=new DataView(new Uint8Array(bytes).buffer);
     c.dispatchEvent(event);
   };
-  return {requestDevice:async({filters,remembered})=>{
+  // The gateway's handshake: what this Mac host accepts. Hosts before
+  // contract 1 refuse the request, and the engine keeps contract 1.
+  return {describe:()=>native({action:"contract",service:0x1826}),requestDevice:async({filters,remembered})=>{
     const service=filters[0].services[0],info=await native(remembered?{action:"reconnect",service,id:remembered}:{action:"pair",service});
     const prior=active.get(info.id);
     if(prior){

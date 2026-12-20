@@ -1,6 +1,7 @@
 // Shared by the Workout page in Fitness and in InFlite. No device access on import.
 import { h, icon } from "./ui.js";
 import { flatten, WORKOUTS } from "./workouts.js";
+import { hostContract, simulationBytes } from "./astra-contract.js";
 
 const clamp = (x,min,max) => Math.min(max,Math.max(min,x));
 const staleAfter=4000,stopAfter=10000;
@@ -287,11 +288,8 @@ export function trainerCommand(mode, value, range, rolling=45) {
   if (!range || !Number.isFinite(value)) throw Error("Choose a valid trainer target.");
   // FTMS Set Indoor Bike Simulation Parameters. Signed hundredths of a percent,
   // still air, Crr in .0001 units and wind resistance .34. Never combined with ERG.
-  if (mode==="terrain") {
-    const grade=Math.round(clamp(value,-8,10)*10)*10;
-    const crr=Number.isFinite(rolling)?clamp(Math.round(rolling),45,110):45;
-    return {target:grade/100,bytes:new Uint8Array([0x11,0,0,grade&255,(grade>>8)&255,crr,34])};
-  }
+  // A trainer reached through a host takes that host's stated ranges.
+  if (mode==="terrain") return simulationBytes(value,rolling,range?.grade?range:undefined);
   const {min,max,step}=range;
   if (!["level","erg"].includes(mode) || ![min,max,step].every(Number.isFinite) || step<=0 || min>=max)
     throw Error("Invalid trainer settings.");
@@ -652,7 +650,7 @@ export class Trainer {
   }
 }
 
-async function controlFor(service,lost,item) {
+async function controlFor(service,lost,item,simulation) {
   const features=await (await service.getCharacteristic(0x2acc)).readValue();
   // Fitness Machine Features bit 14 advertises measured power. The
   // separate target-setting bits describe resistance control only.
@@ -672,7 +670,7 @@ async function controlFor(service,lost,item) {
       if (min<max) ranges[mode]={min,max,step};
     } catch { /* Measurement-only trainers can omit either target range. */ }
   }
-  if (flags & (1<<13)) ranges.terrain=true;
+  if (flags & (1<<13)) ranges.terrain=simulation||true;
   if (!Object.keys(ranges).length&&!(flags&(1<<15))) return null;
   const point=await service.getCharacteristic(0x2ad9);
   await point.startNotifications();
@@ -729,6 +727,9 @@ export function sensorLink(kind,item,now) {
 
 export class Sensors {
   constructor(bluetooth=globalThis.navigator?.bluetooth,grantsOnly=false){this.bluetooth=bluetooth;this.grantsOnly=grantsOnly;}
+  // Ask the host once what it accepts (the device gateway's handshake).
+  contract(){return this.stated??=Promise.resolve(this.bluetooth?.describe?.()).catch(()=>null)
+    .then(stated=>hostContract(stated?{contract:stated}:this.bluetooth));}
   devices=new Map();
   pending=new Set();
   disposed=false;
@@ -753,7 +754,7 @@ export class Sensors {
       const service=await server.getPrimaryService(serviceID);
       const ch=await service.getCharacteristic(measurement);
       item={ch,device,server,values:{}};
-      item.control=kind==="trainer"?await controlFor(service,lost,item).catch(()=>null):null;
+      item.control=kind==="trainer"?await controlFor(service,lost,item,(await this.contract()).simulation).catch(()=>null):null;
       if(kind==="power"&&device.diagnostics){
         try{
           const features=await (await service.getCharacteristic(0x2a65)).readValue();

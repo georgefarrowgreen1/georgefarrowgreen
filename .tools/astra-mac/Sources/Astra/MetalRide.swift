@@ -89,17 +89,18 @@ struct ChasePacket {
       let row = words.map { $0.floatValue }
       return row.allSatisfy { $0.isFinite && abs($0) <= limit } ? row : nil
     }
-    guard let track = values(packet["road"], 67 * 4, 350),
-      let illumination = values(packet["light"], 6, 4),
-      let distance = (packet["metres"] as? NSNumber)?.floatValue, (0...4096).contains(distance),
+    typealias C = Contract.Chase
+    guard let track = values(packet["road"], C.roadPoints * C.roadStride, C.roadLimit),
+      let illumination = values(packet["light"], C.lightCount, C.lightLimit),
+      let distance = (packet["metres"] as? NSNumber)?.floatValue, C.metres.contains(distance),
       let rain = (packet["wet"] as? NSNumber)?.floatValue, (0...1).contains(rain),
-      let rows = packet["actors"] as? [Any], (1...12).contains(rows.count)
+      let rows = packet["actors"] as? [Any], C.actors.contains(rows.count)
     else { return nil }
     if let raw = packet["air"] {
-      guard let words = raw as? [NSNumber], words.count == 10,
+      guard let words = raw as? [NSNumber], words.count == C.airCount,
             words.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() }),
-            let sky = values(words,10,2),
-            [0,1,2,4,6,7,8,9].allSatisfy({ (0...1).contains(sky[$0]) })
+            let sky = values(words,C.airCount,C.airLimit),
+            C.airUnit.allSatisfy({ (0...1).contains(sky[$0]) })
       else { return nil }
       air = sky
     } else { air = [0.16,0.44,0.74,-0.6,1,0.5,0,0.55,0,0] }
@@ -109,10 +110,10 @@ struct ChasePacket {
       turn = word.floatValue
     } else { turn = 0 }
     if let raw = packet["ridge"] {
-      guard let words = raw as? [NSNumber], words.count == 64,
+      guard let words = raw as? [NSNumber], words.count == C.ridge,
             words.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() }) else { return nil }
       let heights = words.compactMap { UInt8(exactly:$0.doubleValue) }
-      guard heights.count == 64 else { return nil }
+      guard heights.count == C.ridge else { return nil }
       ridge = heights
     } else { ridge = nil }
     if let raw = packet["flex"] {
@@ -121,14 +122,14 @@ struct ChasePacket {
       var pairs: [SIMD2<Float>] = []
       for i in rows.indices {
         let length = words[i*2].doubleValue, flick = words[i*2+1].doubleValue
-        guard (160...175).contains(length), abs(flick) <= 1 else { return nil }
+        guard C.flexLength.contains(length), abs(flick) <= C.flexFlick else { return nil }
         pairs.append(SIMD2<Float>(Float(length/1000),Float(flick)))
       }
       flex = pairs
     } else { flex = Array(repeating:SIMD2<Float>(0.17,0),count:rows.count) }
     if let raw = packet["bike"] {
       guard let words = raw as? [NSNumber], words.count == 3 else { return nil }
-      let bounds = [-1...0xffffff, 0...6, 0...3]
+      let bounds = C.bike
       for (i,word) in words.enumerated() {
         guard CFGetTypeID(word) != CFBooleanGetTypeID(),
               let value = Int(exactly:word.doubleValue), bounds[i].contains(value) else { return nil }
@@ -136,13 +137,13 @@ struct ChasePacket {
       bike = Bike(rgb:words[0].intValue,frame:words[1].intValue,rim:words[2].intValue)
     } else { bike = .standard }
     if let raw = packet["view"] {
-      guard let controls = values(raw,3,2), (-0.4...2).contains(controls[0]),
-            (-0.21...0.8).contains(controls[1]), (0...1).contains(controls[2]) else { return nil }
+      guard let controls = values(raw,3,2), C.viewDistance.contains(controls[0]),
+            C.viewHeight.contains(controls[1]), C.viewComfort.contains(controls[2]) else { return nil }
       view = controls
     } else { view = [0,0,0] }
     var people: [[Float]] = []
     for row in rows {
-      guard let point = values(row, 13, 150) else { return nil }
+      guard let point = values(row, C.actorFields, C.actorLimit) else { return nil }
       people.append(point)
     }
     if let raw = packet["gaze"] {
@@ -152,7 +153,7 @@ struct ChasePacket {
       angles.reserveCapacity(rows.count)
       for i in rows.indices {
         let yaw = words[2*i].doubleValue, pitch = words[2*i+1].doubleValue
-        guard abs(yaw) <= 0.82, abs(pitch) <= 0.08 else { return nil }
+        guard abs(yaw) <= C.gazeYaw, abs(pitch) <= C.gazePitch else { return nil }
         angles.append(SIMD2<Float>(Float(yaw),Float(pitch)))
       }
       gaze = angles
@@ -173,15 +174,15 @@ struct ChasePacket {
       hands = moves
     } else { hands = Array(repeating:.zero,count:rows.count) }
     if let raw = packet["paint"] {
-      guard let words = values(raw,66,14400) else { return nil }
+      guard let words = values(raw,C.paintCount,C.paintLimit) else { return nil }
       let parsed = words.compactMap { LaneSpan($0) }
-      guard parsed.count == 66 else { return nil }
+      guard parsed.count == C.paintCount else { return nil }
       paint = parsed
     } else {
       // Earlier World bundles only described the current surface.
       let fallback:Float = packet["gravel"] as? Bool == true ? 0 : 3
       guard let span = LaneSpan(fallback) else { return nil }
-      paint = Array(repeating:span,count:66)
+      paint = Array(repeating:span,count:C.paintCount)
     }
     road = track
     actors = people

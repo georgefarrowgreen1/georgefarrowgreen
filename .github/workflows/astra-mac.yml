@@ -61,7 +61,7 @@ jobs:
           cp Info.plist "$RUNNER_TEMP/Client.app/Contents/"
           cp Astra.icns "$RUNNER_TEMP/Client.app/Contents/Resources/"
           node bundle.mjs "$RUNNER_TEMP/Client.app/Contents/Resources/World"
-          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Access,Devices,Diagnostics,Displays,Home,Host,InFlite,MetalRide,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
+          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Access,Contract,Devices,Diagnostics,Displays,Home,Host,InFlite,MetalRide,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
           codesign --force --sign - "$RUNNER_TEMP/Client.app"
           "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra" "$RUNNER_TEMP/Astra-home.png"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
