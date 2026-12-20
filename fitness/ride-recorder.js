@@ -1,6 +1,7 @@
 // Shared by the Workout page in Fitness and in InFlite. No device access on import.
 import { h, icon } from "./ui.js";
 import { flatten, WORKOUTS } from "./workouts.js";
+import { hudBar, pulses, idleControls, zoneAt, zoneName } from "./ride-hud.js";
 
 const clamp = (x,min,max) => Math.min(max,Math.max(min,x));
 const staleAfter=4000,stopAfter=10000;
@@ -1295,6 +1296,59 @@ const secondsText=sec=>{
 const label=(text,input)=>h("label.rr-field",{},h("span",{text}),input);
 const button=(text,click,cls="")=>h("button"+cls,{type:"button",onclick:click},text);
 
+// The live ride screen's insights. Pure, so each wording is testable.
+// Heart rate zones as a share of threshold heart rate (Friel's bands).
+export function heartAt(ratio){
+  if(!Number.isFinite(ratio))return null;
+  const edges=[[.6,0],[.81,.2],[.89,.4],[.94,.62],[1,.82],[1.06,1]];
+  if(ratio<=edges[0][0])return 0;
+  for(let i=1;i<edges.length;i++)if(ratio<=edges[i][0]){
+    const [a,x]=edges[i-1],[b,y]=edges[i];
+    return x+(y-x)*(ratio-a)/(b-a);
+  }
+  return 1;
+}
+export function heartZone(ratio){
+  if(!Number.isFinite(ratio))return null;
+  return ratio<.81?["Z1 easy","#5fb2ff"]:ratio<.89?["Z2 aerobic","#6fe3c0"]:ratio<.94?["Z3 tempo","#ffd36b"]:
+    ratio<1?["Z4 threshold","#ff9d5c"]:["Z5 max","#ff6b7d"];
+}
+const WORDS=["","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten"];
+const span=secs=>{
+  const m=secs/60;
+  return Number.isInteger(m)&&m>=1&&m<=10?WORDS[m]+(m===1?" minute":" minutes"):clock(secs);
+};
+const isEasy=s=>s.kind==="rest"||(s.kind!=="warmup"&&s.kind!=="cooldown"&&Math.max(s.from,s.to)<.6);
+const isWork=s=>s.kind==="work"||(!s.kind||s.kind==="steady")&&Math.max(s.from,s.to)>=.75;
+// What to say as a workout step begins.
+export function stepInsight(steps,index,ftp,scale=100){
+  const s=steps[index];
+  if(!s)return null;
+  const watts=f=>ftp?Math.round(ftp*f*scale/100)+" W":Math.round(f*scale)+"%";
+  const at=s.from===s.to?watts(s.from):watts(s.from).replace(/\s*(W|%)$/,"")+"–"+watts(s.to);
+  const next=steps.slice(index+1).find(isWork);
+  if(isEasy(s))return {key:"step",tone:"sky",icon:"cafe",cell:"pwr",title:span(s.secs)+" easy",
+    text:(next?"Spin at "+at+" · next "+clock(next.secs)+" at "+watts(next.from):"Spin at "+at)};
+  const work=steps.filter(isWork);
+  if(isWork(s)){
+    const n=work.indexOf(s)+1;
+    return {key:"step",tone:"amber",icon:"bolt",cell:"pwr",title:"Interval "+n+" of "+work.length,text:clock(s.secs)+" at "+at};
+  }
+  const name=s.kind==="warmup"?"Warm up":s.kind==="cooldown"?"Cool down":s.name||"Interval "+(index+1);
+  return {key:"step",tone:"mint",icon:s.kind==="cooldown"?"descend":"clock",cell:"pwr",title:name.replace(/\s*·.*$/,""),text:clock(s.secs)+" at "+at};
+}
+// Mean recorded power between two ride seconds (null without readings).
+export function averagePower(s,from,to=Infinity){
+  let sum=0,n=0;
+  for(let i=s.t.length-1;i>=0&&s.t[i]>=from;i--){
+    if(s.t[i]>=to)continue;
+    const w=s.pwr[i];
+    if(Number.isFinite(w)){sum+=w;n++;}
+  }
+  return n?Math.round(sum/n):null;
+}
+const SENSOR_SHORT={heart:"Heart strap",power:"Power meter",cadence:"Cadence sensor",trainer:"Trainer"};
+
 // A short WebGL 2 throughput check, not a prediction of full-scene FPS.
 // Only one GPU submission at a time. Never block a Bluetooth callback
 // waiting for the GPU or create a renderer while the rider is setting up.
@@ -1647,12 +1701,21 @@ async function startRecorder(opts) {
   const distance=()=>ride.distance/unitSize;
   const plans=[opts.planned,...(opts.mine||[]),...WORKOUTS].filter(w=>w?.sport==="ride" && w.steps?.length);
   const choices=[...new Map(plans.slice().reverse().map(w=>[w.id,w])).values()].reverse();
-  let noticeTimer,disconnected;
+  let noticeTimer,disconnected,hud=null;
   const warn=(text,timeout=0,sensor)=>{
     // A lap or a recovered sensor should clear on its own. Never let an
     // old timer dismiss a trainer interruption or a later save warning.
     clearTimeout(noticeTimer);
     disconnected=sensor;
+    // On the live ride screen a passing note is a Pulse. Notices that
+    // need the rider stay in the status line above the controls.
+    if(text&&timeout&&hud?.on){
+      status.hidden=true;status.textContent="";status.classList.remove("rr-confirm");
+      const [title,...rest]=text.replace(/\.$/,"").split(/\.\s+/);
+      hud.pulses.show({key:"note",tone:/back|restored|reconnected|Picked up/i.test(text)?"mint":"sky",
+        icon:/back|restored|reconnected/i.test(text)?"link":"info",title,text:rest.join(". "),ttl:Math.max(4000,timeout+1500)});
+      return;
+    }
     status.hidden=!text;
     status.classList.toggle("rr-confirm",timeout>0);
     status.textContent=text||"";
@@ -1750,6 +1813,13 @@ async function startRecorder(opts) {
       renderLive();
       return;
     }
+    if(!wasControlled&&phase==="recording"&&hud?.on){
+      // Ride data only: nothing to decide, the ride carries on.
+      if(disconnected==="trainer-stale")warn("");
+      hud.pulses.show({key:"sensor-trainer",tone:"rose",icon:"link",cell:"pwr",title:"Trainer dropped · riding on",
+        text:/Reconnecting/.test(reason)?"Reconnecting…":"Pair it again after you pause",ttl:9000});
+      return;
+    }
     if(wasControlled&&(phase==="recording"||phase==="paused"))reviewTrainer=easeTrainer=true;
     if (phase==="recording" && wasControlled) pause(interrupted);
     else if (phase==="setup" || phase==="paused") draw();
@@ -1761,7 +1831,8 @@ async function startRecorder(opts) {
     if (steps.length && !target) {
       setControl("free");
       t.stop();
-      warn("Workout complete. Trainer control is off.");
+      if(hud?.on){hud.doneSaid=true;hud.pulses.show({key:"done",tone:"mint",icon:"flag",title:"Workout complete",text:"Trainer control is off · ride on freely",ttl:9000});}
+      else warn("Workout complete. Trainer control is off.");
       draw();
       return;
     }
@@ -2291,6 +2362,12 @@ async function startRecorder(opts) {
           if (!live()) return;
           const again=retry(kind,device);
           if(phase==="recording"&&world&&kind==="power")renderLive();
+          else if(phase==="recording"&&hud?.on){
+            disconnected=kind;
+            hud.pulses.show({key:"sensor-"+kind,tone:"rose",icon:kind==="heart"?"heart":"link",
+              cell:{heart:"hr",power:"pwr",cadence:"cad",trainer:"pwr"}[kind],title:SENSOR_SHORT[kind]+" dropped · riding on",
+              text:again?"Reconnecting…":"Pair it again after you pause",ttl:9000});
+          }
           else warn(sensorNames[kind]+(again?" disconnected. Reconnecting…":" disconnected. Pair again when ready."),0,kind);
           if (phase!=="recording") draw();
         },(reason,device,previous)=>{
@@ -2319,6 +2396,11 @@ async function startRecorder(opts) {
         }
         if(remembered&&item&&!quickUntil&&!(world&&phase==="recording"&&(kind==="trainer"||kind==="power"))){
           if(kind==="trainer")warn("Smart trainer connected. Check resistance before resuming.");
+          else if(phase==="recording"&&hud?.on){
+            if(disconnected===kind)disconnected=undefined;
+            hud.pulses.show({key:"sensor-"+kind,tone:"mint",icon:kind==="heart"?"heart":"check",
+              cell:{heart:"hr",power:"pwr",cadence:"cad"}[kind],title:SENSOR_SHORT[kind]+" back",ttl:4500});
+          }
           else if(status.hidden||status.classList.contains("rr-confirm")||disconnected===kind)
             warn(sensorNames[kind]+" reconnected.",3200);
         }
@@ -2679,6 +2761,7 @@ async function startRecorder(opts) {
       renderLive();
       return;
     }
+    if(!world&&phase==="recording")return liveHud();
     metrics={};
     const grid=h("dl.rr-grid");
     if(!world)for (const [key,title,units] of [["time","Ride time",""],["distance","Distance",unit],["speed","Speed",unit+"/h"],["power","Power","W"],["hr","Heart rate","bpm"],["cad","Cadence","rpm"]]) {
@@ -2737,6 +2820,158 @@ async function startRecorder(opts) {
     }
     renderLive();
   }
+  // The live ride screen without the Astra world: the shared glass bar,
+  // Pulses for passing insights, and controls that rest while you ride.
+  const CAD_LO=50,CAD_SPAN=70;
+  function makeHud(){
+    const lthr=Number.isFinite(opts.lthr)&&opts.lthr>=100&&opts.lthr<=230?opts.lthr:null;
+    const bar=hudBar([
+      {k:"dist",label:"Distance",unit,wide:true},
+      {k:"spd",label:"Speed",unit:unit+"/h"},
+      {k:"cad",label:"Cadence",unit:"rpm",meter:"band",band:[(80-CAD_LO)/CAD_SPAN,(95-CAD_LO)/CAD_SPAN]},
+      {k:"pwr",label:"Power",unit:"W",main:true,...(ftp?{meter:"zones"}:{})},
+      {k:"hr",label:"Heart",unit:"bpm",...(lthr?{meter:"zones"}:{})},
+      {k:"time",label:"Time"},
+      {k:"kj",label:"Energy",unit:"kJ",wide:true},
+    ]);
+    const dock=h("div.rr-dock.rh-dock",{role:"group","aria-label":"Ride controls"});
+    const stack=h("div.rr-hudfoot",{},dock,bar.el);
+    return {bar,dock,stack,lthr,pulses:pulses(modal,{glow:bar.glow}),on:false,index:null,target:null,
+      cad:{since:0,shown:-Infinity},kj:{n:0,sum:0},p5:{n:0,sum:0,best:0,said:0,at:-Infinity,ready:false}};
+  }
+  function liveHud(){
+    hud??=makeHud();
+    hud.on=true;
+    modal.classList.add("rr-hud");
+    hud.idle??=idleControls(modal);
+    liveTitle=h("strong");
+    liveDetail=h("small");
+    leftLabel=h("b");
+    progress=h("progress",{max:1,value:0});
+    meter=h("div.rr-graph");
+    mapLine=h("div.rr-laps");
+    trace=h("div.rr-trace");
+    const now=h("section.rr-now",{},h("div.rr-data",{},h("div",{},liveTitle,liveDetail),leftLabel),
+      steps.length?progress:null,steps.length?meter:null,mapLine);
+    main.replaceChildren(now);
+    if(!indoor)main.append(trace);
+    const items=[];
+    hud.target=null;
+    if(control!=="free"||steps.length){
+      const less=button("−",()=>changeValue(-1)), more=button("+",()=>changeValue(1));
+      less.setAttribute("aria-label","Decrease target");
+      more.setAttribute("aria-label","Increase target");
+      hud.target=h("b");
+      items.push(h("div.rr-adjust",{},less,h("span",{},h("small",{text:steps.length?"Workout intensity":control==="erg"?"Target power":"Resistance"}),hud.target),more));
+      if(control!=="free")items.push(button("Release trainer",()=>{
+        setControl("free");trainer()?.stop();draw();
+      },".rr-release"));
+    }
+    items.push(button("Lap",lapNow),button("Pause",()=>pause(),".rr-main"));
+    hud.dock.replaceChildren(...items);
+    if(hud.stack.parentNode!==modal)modal.insertBefore(hud.stack,foot);
+    foot.replaceChildren();
+    renderLive();
+  }
+  function hudOff(){
+    if(!hud?.on)return;
+    hud.on=false;
+    hud.idle?.stop();hud.idle=null;
+    hud.pulses.clear();
+    hud.stack.remove();
+    modal.classList.remove("rr-hud");
+  }
+  function lapNow(){
+    tick();
+    const count=ride.laps.length;
+    markLap(ride);backup();renderLive();
+    if(ride.laps.length===count||!hud?.on)return;
+    const lap=ride.laps.at(-1),avg=averagePower(ride.s,lap.start,lap.start+lap.secs+1);
+    // The rider asked for this one: it goes ahead of an older insight.
+    hud.pulses.dismiss("step-done");hud.pulses.dismiss("note");
+    hud.pulses.show({key:"lap",tone:"sky",icon:"flag",cell:"time",ttl:5000,
+      title:"Lap "+ride.laps.length+" · "+clock(lap.secs)+(avg!=null?" · "+avg+" W":""),
+      text:lap.dist>0?reading(lap.dist/unitSize,2)+" "+unit:""});
+  }
+  const stepStart=i=>steps.slice(0,i).reduce((n,s)=>n+s.secs,0);
+  function hudRender(now,values,interval,t){
+    const {bar}=hud, s=ride.s, perHour=v=>v*3600/unitSize;
+    bar.set("dist",reading(distance(),2));
+    bar.set("spd",reading(values.spd==null?null:perHour(values.spd),1),
+      {sub:elapsed>10&&ride.distance>0?"avg "+reading(perHour(ride.distance/elapsed),1):""});
+    bar.set("cad",reading(values.cad),{at:Number.isFinite(values.cad)?(values.cad-CAD_LO)/CAD_SPAN:null});
+    const w=values.pwr, share=ftp&&Number.isFinite(w)?w/ftp:NaN, zone=zoneName(share);
+    const weight=opts.profile?.weight, wkg=Number.isFinite(w)&&weight>0?(w/weight).toFixed(1)+" W/kg":"";
+    bar.set("pwr",reading(w),{at:zoneAt(share),sub:[zone?.[0],wkg].filter(Boolean).join(" · "),tone:zone?.[1]});
+    const heart=hud.lthr&&Number.isFinite(values.hr)?values.hr/hud.lthr:NaN, hz=heartZone(heart);
+    bar.set("hr",reading(values.hr),{at:heartAt(heart),sub:hz?hz[0]+" · "+Math.round(heart*100)+"% LTHR":"",tone:hz?.[1]});
+    const total=steps.reduce((n,x)=>n+x.secs,0), left=total-elapsed, last=ride.laps.at(-1);
+    bar.set("time",secondsText(elapsed),{sub:steps.length&&left>0?(left>=120?Math.ceil(left/60)+" min to go":Math.ceil(left)+" s to go"):
+      "lap "+clock(Math.max(0,elapsed-(last?last.start+last.secs:0)))});
+    for(;hud.kj.n<s.pwr.length;hud.kj.n++)if(Number.isFinite(s.pwr[hud.kj.n]))hud.kj.sum+=s.pwr[hud.kj.n];
+    bar.set("kj",Math.round(hud.kj.sum/1000));
+    if(steps.length&&total>0){
+      if(hud.shapeOf!==steps){
+        hud.shapeOf=steps;
+        hud.shape=Array.from({length:161},(_,i)=>{
+          let at=i/160*total;
+          for(const x of steps){if(at<x.secs||x===steps.at(-1))return x.from+(x.to-x.from)*clamp(at/x.secs,0,1);at-=x.secs;}
+          return 0;
+        });
+      }
+      bar.profile(hud.shape,clamp(elapsed/total,0,1));
+    }else bar.profile(null);
+    if(hud.target)hud.target.textContent=steps.length?scale+"%":control==="erg"?(t?.target??manualWatts)+" W":
+      control==="level"?"Level "+(t?.target??"…"):"";
+    hudInsights(now,values,interval);
+  }
+  function hudInsights(now,values,interval){
+    const say=hud.pulses.show;
+    const index=interval?.index??(steps.length?steps.length:-1);
+    if(hud.index!==index){
+      const was=hud.index;
+      hud.index=index;
+      const st=was!=null&&steps[was];
+      if(st&&isWork(st)){
+        const from=stepStart(was),avg=averagePower(ride.s,from,from+st.secs);
+        const target=ftp?Math.round(ftp*(st.from+st.to)/2*scale/100):null;
+        say({key:"step-done",tone:"mint",icon:"check",cell:"pwr",title:"Interval done",ttl:6500,
+          text:avg!=null?"avg "+avg+" W"+(target?", target "+target:""):clock(st.secs)+" ridden"});
+      }
+      if(interval)say({...stepInsight(steps,index,ftp,scale),ttl:7000});
+      else if(st&&!hud.doneSaid){
+        const avg=averagePower(ride.s,0);
+        say({key:"done",tone:"mint",icon:"flag",title:"Workout complete",text:avg!=null?"avg "+avg+" W · "+clock(stepStart(steps.length)):"",ttl:9000});
+      }
+      if(st&&!interval)hud.doneSaid=true;
+    }
+    // Cadence out of the 80–95 band for over ten seconds, when the rider picks the effort.
+    const cad=values.cad, off=(control==="free"||control==="terrain")&&Number.isFinite(cad)&&cad>=30&&(cad<80||cad>95);
+    if(!off)hud.cad.since=0;
+    else if(!hud.cad.since)hud.cad.since=now;
+    else if(now-hud.cad.since>10000&&now-hud.cad.shown>120000){
+      hud.cad.shown=now;
+      say({key:"cad",tone:"amber",icon:"gear",cell:"cad",ttl:6000,
+        title:(cad<80?"Cadence low":"Cadence high")+" · "+Math.round(cad)+" rpm",
+        text:cad<80?"Shift easier and spin at 80–95 rpm":"Shift harder and settle at 80–95 rpm"});
+    }
+    // Best five minutes: against earlier rides when known, else this ride's after ten minutes.
+    const p=hud.p5, w=ride.s.pwr, prior=Number.isFinite(opts.best5)&&opts.best5>0?opts.best5:0;
+    for(;p.n<w.length;p.n++){
+      p.sum+=Number.isFinite(w[p.n])?w[p.n]:0;
+      if(p.n>=300)p.sum-=Number.isFinite(w[p.n-300])?w[p.n-300]:0;
+      if(p.n>=299)p.best=Math.max(p.best,p.sum/300);
+    }
+    if(!p.ready){p.ready=true;p.said=Math.max(prior,p.best);return;}
+    if(!prior&&elapsed<600){p.said=p.best;return;}
+    if(p.best>p.said*(prior&&p.said===prior?1:1.03)&&p.best>p.said+2&&now-p.at>180000){
+      const before=p.said;
+      p.at=now;
+      say({key:"best5",tone:"amber",icon:"bolt",cell:"pwr",ttl:7000,title:"New best 5-min power · "+Math.round(p.best)+" W",
+        text:prior?"Up from "+Math.round(before)+" W, your best until now":"Your best five minutes this ride"});
+      p.said=p.best;
+    }
+  }
   function renderLive() {
     const now=performance.now(), values=snapshot(now), interval=selected(), t=trainer();
     if (updateWorld && phase==="recording") {
@@ -2760,7 +2995,8 @@ async function startRecorder(opts) {
         if (svg) trace.replaceChildren(svg);
       }
     }
-    if(!world){
+    if(hud?.on)hudRender(now,values,interval,t);
+    else if(!world){
       metrics.time.textContent=secondsText(elapsed);
       metrics.distance.textContent=reading(distance(),2);
       metrics.speed.textContent=reading(values.spd==null?null:values.spd*3600/unitSize,1);
@@ -2881,6 +3117,7 @@ async function startRecorder(opts) {
     if (!live()) return;
     if(backgroundPair)backgroundPair.refresh=true;
     if(!world||phase!=="setup"){readiness?.cancel();readiness=null;}
+    if(world||phase!=="recording")hudOff();
     modal.classList.toggle("rr-world",!!world && phase==="recording");
     modal.classList.toggle("as-studio",!!world && phase!=="recording");
     world?.decorate?.(modal);
@@ -3034,6 +3271,9 @@ export async function recordWithLibrary({app,astra,owner,current,open,done,loadW
       for(const [key,value] of Object.entries(changes)) app.setNumber(key,value);
     },
     mine:S.mine,planned:id && id!=="event" ? wkById(id) : null,ftp:isSet("ftp")?P().ftp:null,
+    // The live screen's heart zones and best-five-minutes insight. Not shared with Astra.
+    lthr:isSet("lthr")||isSet("maxHr")?P().lthr:null,
+    best5:Math.max(0,...(S.own||[]).filter(a=>a.sport==="ride").map(a=>(S.sums?.get?.(a.id)||a.sum)?.curve?.[300]||0)),
     async download(a) {
       const fit=await needF();
       if (current()) await saveFile(a.raw.name,fit.fitFromActivity(a,summary(a)));

@@ -110,7 +110,11 @@ async function exercise(engine, hub, width, theme) {
   p.setDefaultTimeout(9000);
   const tabs=p.locator(hub?'.fx-main-nav button':'.tabbar button.tab:not(.side-only)');
   const modal=p.locator("dialog.rr[open]");
-  const click=name=>modal.getByRole("button",{name,exact:true}).click();
+  // The live ride screen rests its controls while you ride: any movement wakes them.
+  const click=async name=>{
+    await modal.dispatchEvent("pointermove").catch(()=>{});
+    await modal.getByRole("button",{name,exact:true}).click();
+  };
   const launch=async()=>{
     await tabs.nth(2).click();
     await p.locator(".rr-launch:visible").click();
@@ -357,6 +361,9 @@ async function exercise(engine, hub, width, theme) {
       await modal.getByText("231",{exact:true}).waitFor();
       assert(!await p.evaluate(()=>window.watch));
       await click("Increase target");
+      // The shared ride bar, with the controls in a dock above it.
+      await modal.locator(".rh-bar .rh-main").getByText("231",{exact:true}).waitFor();
+      assert.equal(await modal.locator(".rr-dock").getByRole("button",{name:"Pause",exact:true}).count(),1);
       await shot("live");
       if (hub) {
         await modal.getByText("Recovery · 1/5").waitFor();
@@ -365,7 +372,10 @@ async function exercise(engine, hub, width, theme) {
           return targets.length>=2 && targets.at(-1)<targets[0];
         });
       } else await p.waitForTimeout(1500);
+      if(hub)await modal.locator(".rh-pulse").getByText(/^(Interval \d of 5|Two minutes easy|\d:\d\d easy|Interval done)$/).first().waitFor();
       await click("Lap");
+      // (On the hub this Lap lands in the second an interval already marked one, so adds none.)
+      if(!hub)await modal.locator(".rh-pulse").getByText(/^Lap 1 · \d+:\d\d · 231 W$/).waitFor();
       await click("Pause");
       await p.waitForFunction(()=>window.commands.some(c=>c[0]===8&&c[1]===2));
       await modal.getByRole("combobox",{name:"Trainer control"}).selectOption("level");
