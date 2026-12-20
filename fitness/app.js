@@ -1947,8 +1947,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "12.1.1";
-const NEWS = "Every screen now has one job. Today is today’s session and whether you’re ready for it. Train is the week ahead and your workouts. The Lab holds all the analysis. Ride gets you out of the door or plans a route. Club is your club’s standings and the feed. You has your totals, streak, rides and numbers. InFlite’s Fitness draws the same screens.";
+const BUILD = "12.2.1";
+const NEWS = "Astra’s roads now bend like real ones: bends ease in and out, hairpins are wider on the inside and bank into the turn, and every junction kerb is rounded. Your Zwift Click, Play or Ride now picks the road at a junction, changes the camera or pauses, and you can set what each button does. Astra suggests the road that fits today’s workout, and can tell your lock screen about a junction or climb ahead.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

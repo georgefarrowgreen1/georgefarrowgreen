@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "12.1.1";
-export const NEWS = "Every screen now has one job. Today is today’s session and whether you’re ready for it. Train is the week ahead and your workouts. The Lab holds all the analysis. Ride gets you out of the door or plans a route. Club is your club’s standings and the feed. You has your totals, streak, rides and numbers. InFlite’s Fitness draws the same screens.";
+export const BUILD = "12.2.1";
+export const NEWS = "Astra’s roads now bend like real ones: bends ease in and out, hairpins are wider on the inside and bank into the turn, and every junction kerb is rounded. Your Zwift Click, Play or Ride now picks the road at a junction, changes the camera or pauses, and you can set what each button does. Astra suggests the road that fits today’s workout, and can tell your lock screen about a junction or climb ahead.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
