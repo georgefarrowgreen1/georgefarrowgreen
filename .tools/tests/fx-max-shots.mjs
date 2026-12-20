@@ -2,6 +2,7 @@
 // riding with power (a rider whose fitness builds through the year), recent rides readable second by second, and a
 // club with its month's standings.
 //   SHOTS=dir node .tools/tests/fx-max-shots.mjs        (THEMES=dark,light  SIZES=phone,desktop  SCREENS=today,lab,...)
+//   ROOF=1 draws them as InFlite's Fitness module, on the framework's kit page (roofkit/serve.mjs, the inflite repo beside)
 import { chromium } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
 import { routeFitness, meAnswer } from "./mocks/fitnessmock.mjs";
@@ -10,7 +11,10 @@ import { startOfDay, addDays, mondayOf } from "../../fitness/workouts.js";
 
 const out = process.env.SHOTS || "/tmp/fx-max";
 mkdirSync(out, { recursive: true });
-const base = "https://fitness.localhost";
+const ROOF = !!process.env.ROOF;
+const kitServe = ROOF ? await import("./roofkit/serve.mjs") : null;
+const base = ROOF ? kitServe.KIT : "https://fitness.localhost";
+const SEC = { today: "today", training: "training", lab: "progress", routes: "routes", feed: "feed", you: "activities" };
 const DAY = 86400000;
 
 // ---- a year of riding ----
@@ -104,7 +108,8 @@ const screens = (process.env.SCREENS || "today,training,lab,routes,feed,you,dive
 for (const [label, width, height] of sizes) for (const theme of (process.env.THEMES || "dark").split(",")) {
   const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: "en-GB", timezoneId: "Europe/London", isMobile: width < 700, hasTouch: width < 700, serviceWorkers: "block", reducedMotion: "reduce", deviceScaleFactor: Number(process.env.DPR || 1) });
   await ctx.addInitScript(() => { localStorage.setItem("fitness:welcomed", "true"); localStorage.setItem("fitness:asked", String(new Date().setHours(0, 0, 0, 0))); });
-  await ctx.route("**/*", (r) => {
+  if (ROOF) await kitServe.serveKit(ctx, { main: new URL("../../", import.meta.url).pathname, ifl: new URL("../../../inflite/", import.meta.url).pathname });
+  else await ctx.route("**/*", (r) => {
     const { pathname, origin } = new URL(r.request().url());
     const path = new URL("../../fitness/" + (pathname === "/" ? "index.html" : pathname.slice(1)), import.meta.url).pathname;
     if (pathname === "/version") return r.fulfill({ json: { build: null } });
@@ -124,11 +129,24 @@ for (const [label, width, height] of sizes) for (const theme of (process.env.THE
   const p = await ctx.newPage();
   p.on("pageerror", (e) => console.log("pageerror", e.message));
   p.on("console", (m) => { if (m.type() === "error") console.log("console", m.text().slice(0, 200)); });
-  await p.goto(base + "/#today");
+  if (ROOF) {
+    await p.goto(`${base}/?module=/fitness/roof/fitness.js&apps=weather,fitness`);
+    await p.waitForFunction(() => !!window.kit?.ready, null, { timeout: 15000 });
+    await p.evaluate(() => window.kit.F.nav.go("/fitness/#today"));
+  } else await p.goto(base + "/#today");
   await p.waitForSelector(".mx-screen", { timeout: 20000 }).catch(() => console.log("no mx-screen"));
   await p.waitForTimeout(1500);
   for (const sc of screens) {
     const tag = `${label}-${theme}-${sc}`;
+    if (ROOF && sc === "dive") continue;
+    if (ROOF) {
+      await p.locator(`[data-destination=${SEC[sc]}]`).first().click();
+      await p.waitForTimeout(sc === "lab" ? 2600 : 1800);
+      await p.evaluate(() => scrollTo(0, 0));
+      await p.screenshot({ path: `${out}/${tag}.png` });
+      if (process.env.FULL !== "0") await p.screenshot({ path: `${out}/${tag}-full.png`, fullPage: true });
+      continue;
+    }
     if (sc === "dive") {
       await p.evaluate(() => { location.hash = "#you"; });
       await p.waitForTimeout(800);
