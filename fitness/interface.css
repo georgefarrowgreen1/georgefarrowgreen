@@ -1119,12 +1119,22 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--journal-ink) 55%, var(--journal-paper));
   }
 }
+/* Liquid Glass (Fitness 11.15): InFlite's orbs behind, each card a pane of InFlite's own glass over them, so Glass,
+   its strength, Reduce transparency and more contrast in Appearance all apply here as they do in InFlite (the tokens
+   turn solid for each of those). */
+:is(.fitness-app, .m-fitness) :is(.card.glass, .group.glass, .glass.round, .p-tile, .p-card, .p-month, .p-record, .a-pane, .training-calendar, .card.p-hero, .fa-chart, .fa-recap, .rr-launch, .fr-mode.glass) {
+  background-color: var(--ifl-glass, var(--ifl-surface));
+  -webkit-backdrop-filter: var(--ifl-glass-blur, none); backdrop-filter: var(--ifl-glass-blur, none);
+  box-shadow: var(--ifl-glass-shadow, var(--fx-glass-lift));
+}
+/* (rows inside a glass group, and controls on a glass card: a lighter pane of the same glass, not a solid block) */
+:is(.fitness-app, .m-fitness) :is(.glass, .p-tile, .a-pane) :is(.row, .p-mini, .seg, .chip-btn) { background-color: var(--ifl-glass-control, var(--ifl-surface-2)); }
 /* The phone's dock: frosted, so what scrolls under it blurs out of the way */
 @media (max-width: 759px) {
   .fitness-app .tabbar .tabs {
-    background: color-mix(in srgb, var(--ifl-surface, #1b1c1e) 74%, transparent);
-    -webkit-backdrop-filter: blur(22px) saturate(1.7); backdrop-filter: blur(22px) saturate(1.7);
-    box-shadow: var(--fx-glass-lift), inset 0 0 0 .5px var(--journal-rule);
+    background: var(--ifl-glass-window, color-mix(in srgb, var(--ifl-surface, #1b1c1e) 74%, transparent));
+    -webkit-backdrop-filter: var(--ifl-glass-window-blur, blur(22px)); backdrop-filter: var(--ifl-glass-window-blur, blur(22px));
+    box-shadow: var(--ifl-glass-shadow, var(--fx-glass-lift));
   }
   .fitness-app .tabbar::before { background: linear-gradient(transparent, color-mix(in srgb, var(--sky-c) 88%, transparent)); }
   :root[data-glass="off"] .fitness-app .tabbar .tabs { background: var(--ifl-surface); -webkit-backdrop-filter: none; backdrop-filter: none; }

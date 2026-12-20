@@ -609,3 +609,7 @@ form .checklabel{margin-top:9px;border-top:1px solid var(--hair)}
  :host .personalFeed .weekday span{width:34px}
 }
 @media(prefers-reduced-transparency:reduce){:host .card{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--surface)}}
+/* Liquid Glass (Fitness 11.15): InFlite's glass, its tokens inherited through this shadow root, over InFlite's orbs; solid wherever InFlite's are */
+:host{--accent:var(--ifl-accent-ink,#b5ef48);--glassFill:var(--ifl-glass,var(--surface))}
+.card,.rail .railHead+.block,.segment{background:var(--ifl-glass,var(--surface));-webkit-backdrop-filter:var(--ifl-glass-blur,none);backdrop-filter:var(--ifl-glass-blur,none);box-shadow:var(--ifl-glass-shadow,var(--shadow));border-color:transparent}
+@media(prefers-reduced-transparency:reduce){:host .card{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--surface)}}

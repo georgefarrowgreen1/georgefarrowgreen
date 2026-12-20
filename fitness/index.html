@@ -31,6 +31,7 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="interface.css" data-fitness-interface />
   <script type="module" src="app.js"></script>
+  <script type="module" src="wallpaper/wallpaper.js"></script>
   <link rel="modulepreload" href="ui.js" />
   <link rel="modulepreload" href="charts.js" />
   <link rel="modulepreload" href="workouts.js" />
@@ -53,8 +54,8 @@
   <link rel="modulepreload" href="share.js" />
 </head>
 <body class="fitness-app">
-  <!-- the sky behind it all: the account page's gradient, with slow light drifting over it -->
-  <div class="sky" aria-hidden="true"><i class="aura a1"></i><i class="aura a2"></i><i class="aura a3"></i></div>
+  <!-- behind it all: InFlite's orbs (wallpaper/, copied from InFlite), the glass over them -->
+  <div class="sky" aria-hidden="true"><canvas></canvas></div>
   <!-- behind the status bar, glass once the page has scrolled under it -->
   <div class="status" aria-hidden="true"></div>
   <div class="page" id="page">
