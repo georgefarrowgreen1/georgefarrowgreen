@@ -1101,3 +1101,36 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
 
 :is(.fitness-app,.m-fitness) button.done-map.fa-astra-ridden > :is(svg,canvas) {max-height:none;filter:none}
 :is(.fitness-app,.m-fitness) button.done-map.fa-astra-ridden:focus-visible {outline-offset:3px}
+
+/* Overhaul (Fitness 12): one glass for every card. A lit top edge and a soft drop shadow
+   instead of an outline ring; the ring comes back only for those who ask for more contrast. */
+:is(.fitness-app, .m-fitness) {
+  --fx-glass-top: light-dark(#ffffffc2, #ffffff10);
+  --fx-glass-lift: light-dark(0 1px 0 #fff inset, 0 1px 0 #ffffff14 inset), light-dark(0 14px 34px -20px #2c3a1a40, 0 18px 40px -20px #000a);
+}
+:is(.fitness-app, .m-fitness) :is(.card.glass, .group.glass, .p-tile, .a-pane, .training-calendar, .card.p-hero, .fa-chart, .fa-recap, .rr-launch, .fr-mode.glass) {
+  background-image: linear-gradient(180deg, var(--fx-glass-top), transparent 42%);
+  box-shadow: var(--fx-glass-lift);
+  border-color: transparent;
+}
+@media (prefers-contrast: more) {
+  :is(.fitness-app, .m-fitness) :is(.card.glass, .group.glass, .p-tile, .a-pane, .training-calendar, .card.p-hero, .fa-chart, .fa-recap, .rr-launch, .fr-mode.glass) {
+    background-image: none;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--journal-ink) 55%, var(--journal-paper));
+  }
+}
+/* The phone's dock: frosted, so what scrolls under it blurs out of the way */
+@media (max-width: 759px) {
+  .fitness-app .tabbar .tabs {
+    background: color-mix(in srgb, var(--ifl-surface, #1b1c1e) 74%, transparent);
+    -webkit-backdrop-filter: blur(22px) saturate(1.7); backdrop-filter: blur(22px) saturate(1.7);
+    box-shadow: var(--fx-glass-lift), inset 0 0 0 .5px var(--journal-rule);
+  }
+  .fitness-app .tabbar::before { background: linear-gradient(transparent, color-mix(in srgb, var(--sky-c) 88%, transparent)); }
+  :root[data-glass="off"] .fitness-app .tabbar .tabs { background: var(--ifl-surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (prefers-reduced-transparency: reduce) and (max-width: 759px) {
+  .fitness-app .tabbar .tabs { background: var(--ifl-surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+/* A session's little shape sits on its own track, so a steady spin reads as a ride, not a placeholder */
+:is(.fitness-app, .m-fitness) :is(.next-up, .row, .ag-row) .mini svg { border-radius: 8px; background: color-mix(in srgb, var(--journal-ink) 6%, transparent); }

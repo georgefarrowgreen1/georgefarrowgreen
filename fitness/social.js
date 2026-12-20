@@ -258,6 +258,8 @@ export function mountSocial(el, opts) {
   const distance = (m) => (m == null ? "—" : Number((m / metres).toFixed(2)) + " " + unit);
   const climb = (m) =>
     m == null ? "—" : Math.round(metric ? m : m * 3.28084).toLocaleString("en-GB") + (metric ? " m" : " ft");
+  // (a ride without a recorded climb says how quick it was, not a dash)
+  const speed = (p) => (p.distance / metres / (p.seconds / 3600)).toFixed(1) + (metric ? " km/h" : " mph");
   const pace = (p) =>
     p.distance && p.seconds
       ? new Date(Math.round((p.seconds * metres) / p.distance) * 1000)
@@ -408,7 +410,7 @@ export function mountSocial(el, opts) {
   const stat = (k, v) => html`<div><small>${k}</small><b>${v}</b></div>`;
   const stats = (p) =>
     p.sport === "strength" ? html`<div class="stats">${stat("Duration", duration(p.seconds))}</div>` :
-    html`<div class="stats">${stat("Distance", distance(p.distance))}${stat("Moving time", duration(p.seconds))}${p.sport === "run" ? stat("Avg pace", pace(p)) : stat("Elevation", climb(p.ascent))}</div>`;
+    html`<div class="stats">${stat("Distance", distance(p.distance))}${stat("Moving time", duration(p.seconds))}${p.sport === "run" ? stat("Avg pace", pace(p)) : p.ascent == null && p.distance && p.seconds ? stat("Avg speed", speed(p)) : stat("Elevation", climb(p.ascent))}</div>`;
   const eventTime = (e) => when(e.start) + "–" + time(e.end);
   function personalCard(p) {
     const author = self() || { id:"local", name:opts.account?.me?.name || "You" };
@@ -518,11 +520,20 @@ export function mountSocial(el, opts) {
       "@" + p.handle,
       p.following === 1 ? icon("check") : p.following === 0 ? "Requested" : icon("chev", 16),
     );
+  // This week so far, in three figures: what the streak's dots are made of.
+  function weekTotals(days) {
+    const from = +days[0].date, acts = (opts.account?.acts || []).filter(a => !a.sample && a.start >= from && a.start <= Date.now());
+    if (!acts.length) return null;
+    const dist = acts.reduce((t, a) => t + (a.sum?.dist || 0), 0), secs = acts.reduce((t, a) => t + (a.sum?.moving ?? a.sum?.secs ?? 0), 0);
+    const fig = (v, k) => html`<div><b>${v}</b><small>${k}</small></div>`;
+    return html`<div class="weekTotals" aria-label="This week">${fig(acts.length, acts.length === 1 ? "activity" : "activities")}${dist > 0 && fig(Math.round(dist / metres).toLocaleString("en-GB") + " " + unit, "distance")}${secs > 0 && fig(duration(secs), "moving")}</div>`;
+  }
   function week() {
     const now = new Date(), { days, streak } = trainingWeeks(opts.account.acts, now, 1);
     return html`<section class="streak card" aria-label="Weekly streak">
       <header>${button("progress", ["Your streak",icon("chev",16)], "streakLink", "View your weekly progress")}
         ${self() && round("reloadFeed","refresh","Refresh feed")}</header>
+      ${weekTotals(days)}
       <div class="week">
         <div class="count">${icon("flame",35)}<strong>${streak}</strong><small>${streak===1?"week":"weeks"}</small></div>
         ${days.map(({date,done},i)=>html`<div class="weekday" ${date.toDateString()===now.toDateString() && html`aria-current="date"`}>

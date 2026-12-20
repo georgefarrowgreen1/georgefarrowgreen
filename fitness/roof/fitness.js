@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.11.1";
-export const NEWS = "A ride planned in Fitness now shows in Astra: the Astra button offers routes for your plan, and Choose a route leads with loops that take about as long at the plan’s average power.";
+export const BUILD = "11.12.1";
+export const NEWS = "A fresh look across Fitness: frosted glass cards without outline rings, a frosted dock on phones, and on wider screens Home shows your week beside the feed, with this week’s activities, distance and time. Rides without a recorded climb now show average speed.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
