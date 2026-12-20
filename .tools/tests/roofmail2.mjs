@@ -191,7 +191,7 @@ await part(9, 'storage: using Mail adds only mail:* and the framework’s own; n
   const s0 = await storage(p);
   await p.click(H.tab('apps')); await shown(p, H.appTile('mail'), 20000);
   await tapTile(p); await mailUp(p);
-  for (const id of ['updates', 'later', 'done', 'people']) { await p.click(H.hdSec(id)); await wait(700); }
+  for (const id of ['later', 'done', 'sent', 'trash', 'inbox']) { await p.click(H.hdSec(id)); await wait(700); }
   await p.click(row(T[SUBJECTS[0]])); await readerUp(p); await wait(1500);
   await p.click(H.HD_BACK); await mailUp(p); await wait(1500);
   const s1 = await storage(p), d = changed(s0, s1);

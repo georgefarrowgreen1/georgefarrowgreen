@@ -221,8 +221,9 @@ await part('B', 'every address of §2.3 with the switch on', '§2.3, S4-D5, S4-D
   const cold = async (path) => { await q.goto(`${HUB}/robots.txt`); await q.goto(`${HUB}${path}`); };
   const r301 = await hostCall('ifl.test:8788', '/mail');
   ok(r301.status === 301 && /\/mail\/$/.test(r301.headers.location || ''), 'B. /mail: 301 → /mail/ (§2.3)', js({ s: r301.status, l: r301.headers.location }));
-  for (const [path, want, sec] of [['/mail/', '/mail/', 'people'], ['/mail/index.html', null, 'people'], ['/mail/#people', '/mail/', 'people'], ['/mail/#updates', '/mail/#updates', 'updates'],
-    ['/mail/#later', '/mail/#later', 'later'], ['/mail/#done', '/mail/#done', 'done'], ['/mail/#nothing-here', '/mail/', 'people'], ['/mail/?demo', '/mail/', 'people']]) {
+  for (const [path, want, sec] of [['/mail/', '/mail/', 'inbox'], ['/mail/index.html', null, 'inbox'], ['/mail/#people', '/mail/#people', 'inbox'], ['/mail/#updates', '/mail/#updates', 'inbox'],
+    ['/mail/#later', '/mail/#later', 'later'], ['/mail/#done', '/mail/#done', 'done'], ['/mail/#sent', '/mail/#sent', 'sent'], ['/mail/#drafts', '/mail/#drafts', 'sent'], ['/mail/#trash', '/mail/#trash', 'trash'],
+    ['/mail/#nothing-here', '/mail/', 'inbox'], ['/mail/?demo', '/mail/', 'inbox']]) {
     await cold(path);
     const up = await shown(q, M_MAIL, 30000);
     const tidy = want ? await at(q, want, 10000) : true;
@@ -371,7 +372,7 @@ await part('D', 'signed out elsewhere: no mail:* key left', 'C10, S4-D16', async
   await q.goto(`${HUB}/mail/`);
   await mailUp(q);
   await q.click(H.hdSec('later')); await wait(800);
-  await q.click(H.hdSec('people')); await wait(500);
+  await q.click(H.hdSec('inbox')); await wait(500);
   await q.click(H.HD_COMPOSE); await sheetUp(q, 'mail-compose');
   await q.locator(COMPOSE).getByRole('textbox', { name: /^Subject/i }).first().fill('Roof remote sign out').catch(() => {});
   await q.keyboard.press('Escape'); await wait(1500);

@@ -4,7 +4,7 @@
 // Mail's API stood in at http://email.kit.test by mocks/mailmock.mjs (its demo mailbox, the hub gate's refusals kept).
 // Selectors only from roofhooks.mjs (and, inside the module, MM's own rows: .ml-row). Checked:
 //   the module mounts at /mail/; the header: crumb, the view as title with ▾, "N unread", one act (Write), People's
-//   badge; the remembered lens (mail:lens) on the first show only; lenses by the switcher, the address following
+//   badge; the remembered place (mail:place) on the first show only; lenses by the switcher, the address following
 //   (/mail/#updates by replaceState), the list asked for by GET with no q; the Views sheet: a filter (Unread), an
 //   address, Drafts, Trash, Mail Settings last; rows by day with their words; a swipe right = Done with Undo (the inverse
 //   sent), a swipe left = the Later sheet (a choice snoozes), never one that starts in the left 20 px; the row menu (the
@@ -79,24 +79,24 @@ async function swipe(page, sel, x0, dx) {
 
 // ======== a phone ========
 {
-  const { ctx, page, mail, urls, errors, bytes } = await open({ init: () => { try { localStorage.setItem('mail:lens', JSON.stringify('updates')); } catch {} } });
+  const { ctx, page, mail, urls, errors, bytes } = await open({ init: () => { try { localStorage.setItem('mail:place', JSON.stringify('later')); } catch {} } });
   ok(await page.evaluate(() => window.kit.F.session.apps?.mail === true), 'the kit’s session has Mail on (?apps=weather,mail)');
   await go(page, '/mail/');
   await page.waitForSelector(ROW, { timeout: 15000 }).catch(() => {});
   ok(await page.$(M_MAIL), 'the module mounted in #m-mail');
-  // (the remembered lens, on the first show: Updates)
-  await page.waitForFunction(() => document.documentElement.dataset.route === '/mail/#updates', null, { timeout: 5000 }).catch(() => {});
-  ok(await page.evaluate(() => location.hash === '#updates'), 'the first show of a bare /mail/ goes to the remembered lens (mail:lens = updates, S4-D25)', await page.evaluate(() => location.href));
-  ok(await page.$eval(H.hdSec('updates'), (t) => t.getAttribute('aria-selected')) === 'true', 'the switcher shows Updates');
-  ok(mail.log.some((x) => x.path === '/api/threads' && qs(x).get('category') === 'updates'), 'Updates asked for by GET /api/threads?category=updates');
+  // (the remembered place, on the first show: Later)
+  await page.waitForFunction(() => document.documentElement.dataset.route === '/mail/#later', null, { timeout: 5000 }).catch(() => {});
+  ok(await page.evaluate(() => location.hash === '#later'), 'the first show of a bare /mail/ goes to the remembered place (mail:place = later, S4-D25)', await page.evaluate(() => location.href));
+  ok(await page.$eval(H.hdSec('later'), (t) => t.getAttribute('aria-selected')) === 'true', 'the switcher shows Later');
+  ok(mail.log.some((x) => x.path === '/api/threads' && qs(x).get('view') === 'later'), 'Later asked for by GET /api/threads?view=later');
   ok(mail.log.filter((x) => x.path === '/api/threads').every((x) => !qs(x).has('q')), 'no q in a GET, ever');
-  // People by the switcher
-  await page.click(H.hdSec('people'));
+  // Inbox by the switcher
+  await page.click(H.hdSec('inbox'));
   await page.waitForFunction(() => location.pathname === '/mail/' && !location.hash, null, { timeout: 5000 }).catch(() => {});
   await page.waitForSelector(ROW, { timeout: 8000 }).catch(() => {});
-  ok(await page.evaluate(() => location.pathname + location.hash) === '/mail/', 'People is /mail/ (by replaceState)');
-  await page.waitForFunction(() => localStorage.getItem('mail:lens') === '"people"', null, { timeout: 5000 }).catch(() => {});
-  ok(await page.evaluate(() => JSON.parse(localStorage.getItem('mail:lens'))) === 'people', 'the lens remembered: mail:lens');
+  ok(await page.evaluate(() => location.pathname + location.hash) === '/mail/', 'Inbox is /mail/ (by replaceState)');
+  await page.waitForFunction(() => localStorage.getItem('mail:place') === '"inbox"', null, { timeout: 5000 }).catch(() => {});
+  ok(await page.evaluate(() => JSON.parse(localStorage.getItem('mail:place'))) === 'inbox', 'the place remembered: mail:place');
   // the header
   const head = await page.evaluate(({ T, C, L, P }) => ({ title: document.querySelector(T)?.getAttribute('aria-label'), crumb: document.querySelector(C)?.textContent.trim(), line: document.querySelector(L)?.textContent.trim(), pick: !!document.querySelector(P) }), { T: H.HD_TITLE, C: H.HD_CRUMB, L: H.HD_LINE, P: H.HD_PICK });
   // Mail shows the active lens and unread count on the tab.
@@ -106,9 +106,9 @@ async function swipe(page, sel, x0, dx) {
   ok(head.pick, 'the title has its ▾');
   const acts = await page.$$eval('#hd [data-act]', (bs) => bs.map((b) => b.dataset.act));
   ok(JSON.stringify(acts) === JSON.stringify(['search', 'compose']), 'one act besides search: Write (data-act=compose, S4-D26)', JSON.stringify(acts));
-  const badge = await page.$eval(H.hdSec('people'), (t) => ({ n: t.querySelector('.ifl-sec-badge')?.textContent, label: t.getAttribute('aria-label') })).catch(() => null);
-  ok(badge?.n && /^People, \d+ unread$/.test(badge.label || ''), 'People’s badge, said “People, N unread”', JSON.stringify(badge));
-  ok(!(await page.$(`${H.hdSec('updates')} ${H.SEC_BADGE}`)), 'no red badge on Updates');
+  const badge = await page.$eval(H.hdSec('inbox'), (t) => ({ n: t.querySelector('.ifl-sec-badge')?.textContent, label: t.getAttribute('aria-label') })).catch(() => null);
+  ok(badge?.n && /^Inbox, \d+ unread from people$/.test(badge.label || ''), 'Inbox’s badge, said “Inbox, N unread from people”', JSON.stringify(badge));
+  ok(!(await page.$(`${H.hdSec('later')} ${H.SEC_BADGE}`)), 'no red badge on Later');
   // rows
   await page.waitForFunction((s) => [...document.querySelectorAll(s)].some((r) => /Maya Chen/.test(r.getAttribute('aria-label'))), ROW, { timeout: 5000 }).catch(() => {});
   const rows = await rowsText(page);

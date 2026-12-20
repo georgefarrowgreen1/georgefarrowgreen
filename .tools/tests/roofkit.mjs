@@ -540,7 +540,7 @@ try {
     await p2.evaluate(() => kitMod.fw.nav.go('/weather/#warnings')); await settle(p2);
     same([(await at(p2)).d, await p2.evaluate(() => kitMod.fw.nav.depth())], [d0 + 1, d0 + 1], 'without it, a new entry; fw.nav.depth() says how deep');
     await p2.evaluate(() => kit.F.nav.go('/mail/#thread=t-abc123')); await mounted(p2, 'mail'); await settle(p2, 600);
-    same([(await at(p2)).url, await p2.evaluate(() => kitMods.mail.shows.at(-1))], ['/mail/#thread=t-abc123', { section: 'people', key: 'thread', arg: 't-abc123', query: '', hint: null }], 'a stay key (Mail’s thread): shown, and the address left as it is');
+    same([(await at(p2)).url, await p2.evaluate(() => kitMods.mail.shows.at(-1))], ['/mail/#thread=t-abc123', { section: 'inbox', key: 'thread', arg: 't-abc123', query: '', hint: null }], 'a stay key (Mail’s thread): shown, and the address left as it is');
     await p2.evaluate(() => kit.F.nav.go('/mail/#settings')); await settle(p2, 600);
     same((await at(p2)).url, '/mail/', 'a key that isn’t one: tidied to the section’s own address');
     await clean(k2, 'C9');

@@ -285,11 +285,11 @@ test('fw.nav.go: kind push | tab | zoom | section passed on; "pop" (or anything 
 test('header: back { label } as given, sections: false (and null) hide the switcher, any other shows it', { skip }, timed(async (_, keep) => {
   const { F } = await boot('/mail/'); keep(F);
   const fw = kit.inst.mail.fw, last = () => kit.heads.at(-1);
-  assert.equal(last().back.label, 'Back to Apps'); assert.equal(last().sections.length, 4);
+  assert.equal(last().back.label, 'Back to Apps'); assert.equal(last().sections.length, 5);
   fw.header.set({ sections: false, back: { label: 'Back to Mail' } });
   assert.equal(last().sections, null); assert.equal(last().back.label, 'Back to Mail');
   fw.header.set({ sections: null }); assert.equal(last().sections, null);
-  fw.header.set({ sections: true }); assert.equal(last().sections.length, 4);
+  fw.header.set({ sections: true }); assert.equal(last().sections.length, 5);
 }));
 
 test('a stay key (Mail’s #thread): push → focus to the title and the key kept in the address; Back → focus back and the saved scroll again after show() resolves', { skip }, timed(async (_, keep) => {

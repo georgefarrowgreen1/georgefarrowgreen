@@ -211,7 +211,7 @@ test('stages 2–4, app.js sign-out (C10): await module flush and warn about wor
   assert.match(js, /if \(r\.status === 401 && S\.view(?: && path !== "\/api\/logout")?\) signedOutNow\((?:path === "\/api\/session")?\);/, 'only the authoritative session endpoint may confirm a request’s 401');
   assert.match(js, /const APP_SESSION_KEPT = \["mail:signin-verifier"\];/);
   assert.match(js, /for \(const k of APP_SESSION_KEPT\) sessionStorage\.removeItem\(k\)/);
-  for (const k of ['mail:replies', 'mail:unsent', 'mail:outbox', 'mail:remote-images', 'mail:lens']) assert.ok(js.includes(`"${k}"`), `APP_KEPT: ${k}`);
+  for (const k of ['mail:replies', 'mail:unsent', 'mail:outbox', 'mail:remote-images', 'mail:lens', 'mail:place']) assert.ok(js.includes(`"${k}"`), `APP_KEPT: ${k}`);
 });
 
 test('stages 2–4, app.js: fw.changed() marks Today’s cards, which are asked again as Today is next shown; preload per module where used here', { skip: s24 }, () => {
