@@ -884,7 +884,7 @@ function equipmentFit(style,frame,out,parts){
   const height=style.stature===1?-.043:style.stature===2?.048:0;
   const delta=(parts?.size??54)-54;
   out[0]=height+(style.saddle===1?-.02:style.saddle===2?.02:0);
-  out[1]=(style.geometry===1?-.027:style.geometry===2?.026:0)+height*.34+delta*.003+((parts?.stem??100)-100)*.001;
+  out[1]=.10+(style.geometry===1?-.027:style.geometry===2?.026:0)+height*.34+delta*.003+((parts?.stem??100)-100)*.001;
   out[2]=style.bars===1?.9:style.bars===2?1.1:1;
   out[3]=(frame===6?.043:frame===4?.024:frame===3?-.025:0)+height*.44+delta*.006;
   return height;
@@ -936,7 +936,7 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
   const lift=cos(angle*2)*drive*(.003+.007*stand)+.083*smooth(stand*1.14);
   const pelvis=[sway,1.016+seat+lift,-.164+.145*riseFromSeat-.012*brace];
   const tt=frame===3?(1-stand):0;
-  const pitch=.947-1.84*tuck+.095*(pose.tuck||0)*(1-stand)+.17*tt-.066*stretch-.059*abs(shift)-.048*abs(greeting)+
+  const pitch=1.02-1.84*tuck+.095*(pose.tuck||0)*(1-stand)+.17*tt-.066*stretch-.059*abs(shift)-.048*abs(greeting)+
     .115*stand-.05*(frame===6?1:0)+fatigue*.067-pulse+.009*sin(angle*2)*drive-.056*brace;
   const lean=mix(pitch,1.31,dip);
   // The shoulders counter the loaded hip. Rotate the entire rib cage
@@ -1703,7 +1703,7 @@ export function riderGeometry(low=false,ride=false){
   // A rider's spine is not straight: above the taut bib panel the whole
   // rib cage curves (thoracic kyphosis), easing back to the neck. Bend
   // the section centres so chest and back curve together.
-  const spineCurve=y=>{const t=(y-.158)/.442;return t>0&&t<1?-.058*Math.sin(PI*t)**1.2*(.55+.75*t):0;};
+  const spineCurve=y=>{const t=(y-.158)/.442;return t>0&&t<1?-.036*Math.sin(PI*t)**1.2*(.55+.75*t):0;};
   for(const row of torso)row[3]+=spineCurve(row[0]);
   contour(m,torso,28);
   if(!m.low){
