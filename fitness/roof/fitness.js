@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.27.2";
-export const NEWS = "Send to Strava says so plainly when Strava has switched off Fitness’s link, rather than asking you to connect Strava again, which wouldn’t help.";
+export const BUILD = "11.28.1";
+export const NEWS = "Astra’s 3D ride now draws with WebGPU where your browser supports it, and switches to WebGL by itself if it can’t. On WebGPU the whole peloton is drawn in a handful of draws. You can choose the renderer in Graphics & display, and the frame rate shows which one is drawing.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
