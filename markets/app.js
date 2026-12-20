@@ -1210,8 +1210,8 @@ const IFL = (() => {
 // ==== end of InFlite's menu ====
 
 // (Markets's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "2.49.1";
-const NEWS = "Markets sits over InFlite's orbs in Fitness's glass, with icons on its tabs.";
+const BUILD = "2.50.1";
+const NEWS = "Every button is Liquid Glass now: lit along its top edge, and a chosen one the accent, lit the same way.";
 const INDICES = ["^FTSE", "^GSPC", "BTC-USD"];
 const INDEX_NAMES = { "^FTSE": "FTSE 100", "^GSPC": "S&P 500", "BTC-USD": "Bitcoin", "^IXIC": "Nasdaq" };
 // each exchange's market, to say how a holding did against it (the two the app has prices for anyway)

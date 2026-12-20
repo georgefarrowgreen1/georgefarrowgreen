@@ -39,8 +39,8 @@ import { nowWall } from "../format.js";
 import * as I from "../insights.js";
 
 export const CONTRACT = 1;
-export const BUILD = "3.1.1";
-export const NEWS = "Weather looks like Fitness: glass cards, and its sections with their own icons.";
+export const BUILD = "3.2.1";
+export const NEWS = "Every button is Liquid Glass now, lit along its top edge, the radar's and its credit included.";
 export const SECTIONS = [["now", "Now"], ["days", "16 Days"], ["radar", "Radar"], ["warnings", "Warnings"]];
 export const deferRadarStyles = true;
 

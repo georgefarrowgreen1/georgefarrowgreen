@@ -42,7 +42,7 @@
   .m-weather .wx-day .ifl-tx b { font-size: 14px; }
 }
 
-.wx-sheet .wx-detail-now { display: grid; gap: 6px; padding: 12px 14px; border-radius: var(--ifl-radius-row, 16px); background: var(--ifl-surface-2, var(--glass-ctl)); }
+.wx-sheet .wx-detail-now { display: grid; gap: 6px; padding: 12px 14px; border-radius: var(--ifl-radius-row, 16px); background: var(--ifl-glass-control, var(--ifl-surface-2)); }
 .wx-sheet .big { font-size: 34px; font-weight: 300; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .wx-sheet .big small { margin-left: 6px; font-size: 16px; font-weight: 600; color: var(--text-2); }
 .wx-sheet .sub { font-size: 14.5px; color: var(--text-2); }
@@ -90,7 +90,7 @@
 .wx-sheet .wx-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px; }
 /* The forecast scrolls inside the shared sheet. Keep both day controls reachable. */
 .wx-day-step .ifl-btn.small { min-height: 44px; }
-.wx-sheet .part { display: grid; justify-items: center; gap: 2px; padding: 8px 4px; border-radius: var(--ifl-radius-row, 16px); background: var(--ifl-surface-2, var(--glass-ctl)); font-variant-numeric: tabular-nums; }
+.wx-sheet .part { display: grid; justify-items: center; gap: 2px; padding: 8px 4px; border-radius: var(--ifl-radius-row, 16px); background: var(--ifl-glass-control, var(--ifl-surface-2)); font-variant-numeric: tabular-nums; }
 .wx-sheet .p-name { font-size: 12.5px; color: var(--text-2); }
 .wx-sheet .p-temp { font-weight: 650; }
 .wx-sheet .p-pop { font-size: 12px; color: var(--wx-rain-text); min-height: 15px; }
@@ -122,14 +122,4 @@
 .wx-sheet.wx-credits-sheet { gap:8px; }
 .wx-credits-sheet .wx-credits-lead { margin-bottom:0; }
 .wx-credits-sheet .wx-sub { margin-top:16px; }
-@media (forced-colors: none) {
-  dialog.ifl-sheet[data-app="weather"][data-sheet="credits"] {
-    background: var(--ifl-surface);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-  dialog.ifl-sheet[data-app="weather"][data-sheet="credits"] .ifs-head::before,
-  dialog.ifl-sheet[data-app="weather"][data-sheet="credits"] .ifl-list {
-    background: var(--ifl-surface);
-  }
-}
+/* (Credits on InFlite's glass window, as every sheet: its lists a lighter pane of it) */

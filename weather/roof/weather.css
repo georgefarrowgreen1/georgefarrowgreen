@@ -313,7 +313,6 @@
  .m-weather .wx-hero .wx-now .d b{font-size:17px}
  .m-weather .wx-hero .wx-now .d small{font-size:13px}
 }
-[data-glass=on] dialog.ifl-sheet[open]:has(.wx-sheet){--ifl-glass-window:color-mix(in srgb,var(--ifl-surface) 97%,transparent)}
 @media (prefers-contrast:more),(prefers-reduced-transparency:reduce){
   dialog.ifl-sheet[open]:has(.wx-sheet){background:var(--ifl-surface)}
 }
