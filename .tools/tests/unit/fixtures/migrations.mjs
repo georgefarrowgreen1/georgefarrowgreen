@@ -20,22 +20,8 @@ export function migrate(sql) {
 }
 export const migrated = () => migrate(new DatabaseSync(":memory:"));
 
-// (one statement per line ending in ";", a trigger's running on to its END;, as Wrangler splits them)
-export function statements(sqlText) {
-  const out = [];
-  let cur = [];
-  for (const line of sqlText.split("\n")) {
-    if (!cur.length && (!line.trim() || /^\s*--/.test(line))) continue;
-    cur.push(line);
-    const s = cur.join("\n");
-    if (!/;\s*$/.test(line)) continue;
-    if (/^\s*CREATE\s+TRIGGER\b/i.test(s) && !/\bEND\s*;\s*$/i.test(s)) continue;
-    out.push(s.trim());
-    cur = [];
-  }
-  if (cur.join("").trim()) throw new Error("A migration ends mid-statement: " + cur.join("\n").slice(0, 80));
-  return out;
-}
+export { statements } from "../../../db/statements.mjs";
+import { statements } from "../../../db/statements.mjs";
 export const migrationStatements = () => migrationFiles().flatMap((f) => statements(text(f)));
 
 // (the table a statement makes, or the one its index or trigger is on)

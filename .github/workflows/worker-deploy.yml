@@ -71,9 +71,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node .tools/workers/prepare-files-storage.mjs
       # The database's schema first (migrations/: any not yet applied, each recorded in its d1_migrations table), so the
-      # new code never meets tables it doesn't know. A migration that fails stops the deploy. A token that can't reach
-      # D1 at all (Cloudflare's code 7403: it needs D1 Edit) stops it too, unless every migration is one production
-      # already has (migrations/applied.txt), when it goes ahead with a warning.
+      # new code never meets tables it doesn't know. A migration that fails stops the deploy. Where the token can't reach
+      # D1 at all (Cloudflare's code 7403: it has no D1 permission), the new code applies any missing migration itself
+      # before its first request (functions/_migrate.js, the same files, recorded in the same d1_migrations table).
       - name: Apply the database's migrations
         if: steps.ready.outputs.go == '1'
         env:
@@ -88,12 +88,8 @@ jobs:
           echo "$out"
           [ "$code" -eq 0 ] && exit 0
           if printf '%s' "$out" | grep -q 'code: 7403'; then
-            missing=$(for f in migrations/*.sql; do n=$(basename "$f"); grep -qxF "$n" migrations/applied.txt || echo "$n"; done)
-            if [ -z "$missing" ]; then
-              echo "::warning::The deploy's Cloudflare token can't reach D1 (7403), so migrations weren't checked; every migration is one production already has (migrations/applied.txt). Give the token D1 Edit."
-              exit 0
-            fi
-            echo "::error::The deploy's Cloudflare token can't reach D1 (7403), and these migrations aren't on migrations/applied.txt: $missing. Give the token D1 Edit, or apply them by hand and list them there."
+            echo "::notice::The deploy's Cloudflare token can't reach D1 (7403): the new Worker applies any migration production hasn't had itself, before its first request."
+            exit 0
           fi
           exit "$code"
       - name: Build the Worker and deploy
