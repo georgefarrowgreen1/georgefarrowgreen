@@ -45,8 +45,7 @@ test("An exit, U-turn or shift cannot preview a future uphill or exceed the FTMS
       const next=terrainLoad(state,time,{...road,ahead:s=>s===1?NaN:-road.grade});
       assert(next.grade<=terrainLoad(state,time,road).grade+1e-9);
       assert(next.grade-state.grade<=1.2*dt+1e-9);
-      // An easier gear may drop the load at once, by at most two points.
-      assert(state.grade-next.grade<=1.8*dt+2+1e-9);
+      assert(state.grade-next.grade<=1.8*dt+1e-9);
       assert(packet(next)>=-8&&packet(next)<=10);
       state=next;
     }

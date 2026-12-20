@@ -4,6 +4,12 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.6.2
+
+- Automatic gears are steadier: a climb is never easier than the flat, they no longer hunt on rolling roads or shift when you sprint, and resistance never fades away.
+- Trainer recovery gives up after four failed tries and respects Release.
+- The ride is Astra 11.23.2.
+
 ## 12.6.1
 
 - Astra rides on through a trainer dropout: it reconnects in the background and eases resistance back in, without pausing.
