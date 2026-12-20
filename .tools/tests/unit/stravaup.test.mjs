@@ -85,7 +85,7 @@ test("not sent where Strava hasn't said Fitness may: connected before it asked, 
   w.s.prepare("UPDATE fx_strava SET can_up = 1").run();
   const refused = await withStrava((url) => url.pathname === "/api/v3/uploads" && Response.json({ message: "Authorization Error", errors: [{ field: "activity:write", code: "missing" }] }, { status: 401 }),
     () => stravaUpload(w.env, "sue", "a1734600000000"));
-  assert.deepEqual(refused.out, { state: "allow" });
+  assert.deepEqual(refused.out, { state: "allow", said: "Authorization Error: activity:write missing" }, "with Strava's words for why");
   assert.equal(w.s.prepare("SELECT can_up FROM fx_strava WHERE user_id = 'sue'").get().can_up, 0);
   // (not connected at all, and not one of yours)
   assert.deepEqual(await stravaUpState(w.env, "tom", "a1"), { state: "off" });
