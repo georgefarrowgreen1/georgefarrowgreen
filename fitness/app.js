@@ -1899,8 +1899,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.23.1";
-const NEWS = "Astra rides on through a trainer dropout: if the Bluetooth link, a reply or the readings are lost, the ride no longer pauses. Astra reconnects in the background and eases resistance back in. Leaving the window no longer pauses the ride, and if the 3D view is lost it rebuilds itself while you ride.";
+const BUILD = "11.23.2";
+const NEWS = "Astra’s automatic gears are steadier: they no longer make a climb easier than the flat, hunt on rolling roads, or shift when you sprint, and resistance never fades away if you prefer a different cadence. Trainer recovery gives up after four failed tries, respects Release, and a long stall now stops the trainer.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
