@@ -11,21 +11,30 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { mailSource } from './fixtures/mailsource.mjs';
 
 const MAIL = new URL('../../../../inflite/email/', import.meta.url);
 const PUB = new URL('public/', MAIL);
 const skip = !existsSync(new URL('parts/', PUB)) && 'the inflite repo beside isn’t there, or its Mail isn’t in parts';
 const read = (f) => readFileSync(new URL(f, PUB), 'utf8');
-const app = skip ? '' : read('app.js');
+const app = skip ? '' : mailSource(PUB);
 const names = skip ? [] : readdirSync(new URL('parts/', PUB)).filter((f) => f.endsWith('.js')).map((f) => f.slice(0, -3)).sort();
 
 // Mail's app.js was 389,554 bytes, 115,058 gzipped, before its later parts went to parts/ (the compose sheet, the viewer,
 // search's help, Settings, Notifications turned on and Unsubscribe, the demo): 280,800 or so, 84,700 gzipped, of which
 // InFlite's menu, shared and left in it, is 98,000, 29,600 gzipped. Its budget: that, and a little room
-const BUDGET_GZ = 87000;
-test('Mail’s app.js, what Mail opens to, stays within its budget, gzipped (its later parts in parts/)', { skip }, () => {
-  const gz = gzipSync(app, { level: 9 }).length;
-  assert.ok(gz <= BUDGET_GZ, `app.js is ${gz} bytes gzipped, over its budget of ${BUDGET_GZ}: what isn't needed as Mail opens belongs in a part (email/public/parts/)`);
+// Mail's app.js is now itself in modules (public/app/, and the menu, public/shared/menu.js), which Mail's build makes
+// into the one script it sends, minified (tools/build-assets.mjs), so its budget is of that: 158,374 bytes, 53,053
+// gzipped, as one file; 157,181, 53,301 gzipped, in modules made into one. Its budget: that, and a little room
+const BUDGET_GZ = 54000;
+const require = createRequire(new URL('../package.json', import.meta.url));
+const esbuild = (() => { try { return require('esbuild'); } catch { return null; } })();
+test('Mail’s app.js, what Mail opens to, stays within its budget, gzipped (its later parts in parts/)', { skip: skip || (!esbuild && 'esbuild isn’t installed (npm ci in .tools/tests)') }, () => {
+  const sent = esbuild.buildSync({ entryPoints: [fileURLToPath(new URL('app.js', PUB))], bundle: true, format: 'esm', minify: true, legalComments: 'none', charset: 'utf8', write: false }).outputFiles[0].text;
+  const gz = gzipSync(sent, { level: 9 }).length;
+  assert.ok(gz <= BUDGET_GZ, `app.js, as Mail sends it, is ${gz} bytes gzipped, over its budget of ${BUDGET_GZ}: what isn't needed as Mail opens belongs in a part (email/public/parts/)`);
   // (and the parts together aren't app.js again: each its own, for what it's for)
   for (const n of names) assert.ok(gzipSync(read(`parts/${n}.js`), { level: 9 }).length < 16000, `parts/${n}.js`);
 });
@@ -36,7 +45,10 @@ test('every part app.js asks for is there, given what it uses of Mail’s own, a
   // (one way in: part(), the one import(), as this Mail's own; nothing on the page loads a part as it opens)
   assert.equal([...app.matchAll(/\bimport\(/g)].length, 1);
   assert.match(app, /import\(`\/parts\/\$\{name\}\.js\?b=\$\{encodeURIComponent\(BUILD\)\}/);
-  assert.doesNotMatch(read('index.html'), /parts\/|modulepreload|type="module"/);
+  assert.doesNotMatch(read('index.html'), /parts\/|modulepreload/);
+  // (app.js a module, the page's one, and its own modules one with it as it's sent: Mail's build makes them one)
+  assert.deepEqual([...read('index.html').matchAll(/<script\b[^>]*type="module"[^>]*>/g)].map(([t]) => t), ['<script type="module" src="/app.js">']);
+  assert.match(readFileSync(new URL('../tools/build-assets.mjs', PUB), 'utf8'), /\bbundle: true\b/);
   // (what app.js gives them: its own names, each one there; what changes, read and set as it is now)
   const ctx = /partsCtx \|\|= \{([\s\S]*?)\n {4}\}\);/.exec(app)?.[1] || assert.fail('app.js: partsContext');
   const given = new Set(ctx.replace(/(?:get|set) (\w+)\([^)]*\) \{[^}]*\},?/g, '$1,').split(/[\s,]+/).filter(Boolean));

@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "fs";
 import { START, END, STYLES, MARKS, block } from "../../signin.mjs";
+import { chatSource } from './fixtures/chatsource.mjs';
 const ROOT = new URL("../../../", import.meta.url).pathname;
 
 test("every app's copy of InFlite's way in is the template's", () => {
@@ -21,7 +22,8 @@ test("InFlite's mark is the same in every app", () => {
 
 test("each app's way in is made of the template's parts", () => {
   for (const f of ["pigeon/app.js", "fitness/app.js"]) {
-    const js = readFileSync(ROOT + f, "utf8");
+    // (Chat's script with its own parts, pigeon/app-*.js)
+    const js = f === "pigeon/app.js" ? chatSource() : readFileSync(ROOT + f, "utf8");
     for (const part of ["ifl-in", "ifl-top", "ifl-logo", "ifl-cta", "ifl-brand", "ifl-go", "ifl-new", "Powered by InFlite"]) assert.ok(js.includes(part), `${f} has no ${part}`);
   }
 });

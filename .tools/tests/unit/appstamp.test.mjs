@@ -47,8 +47,12 @@ test('each file comes stamped as the page names it: kept for good only then', as
   const page = await get('/pigeon/');
   const app = await get(`/pigeon/app.js?v=${stampIn(page.text, 'app.js')}`);
   assert.match(app.cache, /immutable/);
-  const space = stampIn(app.text, 'space.js');
+  // (space.js is brought in by one of app.js's own parts, pigeon/app-views.js, each stamped as app.js names it)
+  const views = await get(`/pigeon/app-views.js?v=${stampIn(app.text, 'app-views.js')}`);
+  assert.match(views.cache, /immutable/, "app.js's own parts kept for good, as it names them");
+  const space = stampIn(views.text, 'space.js');
   assert.ok(space && stampIn(app.text, 'crypto.js') && stampIn(app.text, 'later.js'), 'its modules stamped (and the one it loads later)');
+  assert.ok(stampIn(app.text, 'shared/menu.js') && stampIn(app.text, 'app-state.js'), "InFlite's menu and app.js's parts stamped too");
   if (stampIn(page.text, 'space.js')) assert.equal(stampIn(page.text, 'space.js'), space, 'the same stamp from the page and from app.js');
   assert.equal(stampIn(page.text, 'later.js'), stampIn(app.text, 'later.js'), 'and later.js the same, named by the page and loaded by app.js');
   assert.match((await get(`/pigeon/space.js?v=${space}`)).cache, /immutable/);

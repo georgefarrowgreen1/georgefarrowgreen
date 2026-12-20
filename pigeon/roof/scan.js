@@ -1,11 +1,10 @@
 // Scanning a friend's safety number under the roof (stage 3 spec §2.2; Chat's startScan, pigeon/app.js): the camera in
-// the page, the browser's own QR reader where there is one, else jsQR (../jsqr.js, which comes with this file);
+// the page, the browser's own QR reader where there is one, else jsQR (../jsqr.js, brought in only then, as it's needed);
 // network-only (not kept offline). Only the code's digits are compared, here; a match is the core's verify (public keys
 // only). Frozen opener: openScan(ctx) → sheet Handle (data-sheet=scan).
 //   Added (optional): openScan(ctx, { id, digits }) checks against that one friend's number (from their Safety Number);
 //   with none, it's "Verify a Friend": whichever friend's number it is (each asked of the core's safety()).
 //   A changed key is never trusted from here: that friend's Safety Number opens instead.
-import jsQR from "../jsqr.js";
 
 // (a sheet of another of these files, opened straight from its own file through fw.lazy: never through ctx.open, whose
 // names are the view's)
@@ -59,13 +58,14 @@ export function openScan(ctx, one = null) {
     await video.play?.().catch?.(() => {});
     let det = null;
     try { if ("BarcodeDetector" in globalThis && (await globalThis.BarcodeDetector.getSupportedFormats()).includes("qr_code")) det = new globalThis.BarcodeDetector({ formats: ["qr_code"] }); } catch (_) {}
+    const jsQR = det ? null : (await fw.lazy((q) => import("../jsqr.js" + q)).catch(() => null))?.default;
     const c = el("canvas"), g = c.getContext?.("2d", { willReadFrequently: true });
     const look = async () => {
       if (!on || h.closed) return;
       let text = null;
       if (video.readyState >= 2 && video.videoWidth) {
         if (det) text = (await det.detect(video).catch(() => []))[0]?.rawValue || null;
-        else if (g) { const w = c.width = Math.min(640, video.videoWidth), hh = c.height = Math.round((w * video.videoHeight) / video.videoWidth); g.drawImage(video, 0, 0, w, hh); text = jsQR(g.getImageData(0, 0, w, hh).data, w, hh, { inversionAttempts: "attemptBoth" })?.data || null; }
+        else if (g && jsQR) { const w = c.width = Math.min(640, video.videoWidth), hh = c.height = Math.round((w * video.videoHeight) / video.videoWidth); g.drawImage(video, 0, 0, w, hh); text = jsQR(g.getImageData(0, 0, w, hh).data, w, hh, { inversionAttempts: "attemptBoth" })?.data || null; }
       }
       const r = matchCode(text, want);
       if (r) return found(r);

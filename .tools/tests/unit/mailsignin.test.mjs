@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createHash } from 'node:crypto';
 import { START, END, block } from '../../signin.mjs';
+import { mailSource } from './fixtures/mailsource.mjs';
 
 const PUB = new URL('../../../../inflite/email/public/', import.meta.url);
 const skip = !existsSync(new URL('app.css', PUB)) && 'the inflite repo isn’t beside this one';
@@ -28,7 +29,7 @@ test('Mail’s copy of InFlite’s way in is the template’s, and its mark the 
 // Today First: its live branch, as CI has it beside main while this repo goes live first, has no framed Mail yet.)
 const tfSkip = skip || (!existsSync(new URL('../../../../inflite/today/src/hub.js', import.meta.url)) && 'the inflite repo beside is from before Today First (its live branch, while this repo goes live first)');
 const APP = new URL('app.js', PUB);
-const app = tfSkip ? '' : readFileSync(APP, 'utf8');
+const app = tfSkip ? '' : mailSource(PUB);
 const fn = (name) => new RegExp(`\\n {2}(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n {2}\\}\\n`).exec(app)?.[0] || assert.fail(`app.js: ${name}`);
 const part = (re, what) => re.exec(app)?.[0] || assert.fail(`app.js: ${what}`);
 // (Mail's sign-in parts, at an address, in the frame or not, the hub there having answered its hello or not: what it
