@@ -1,15 +1,16 @@
-// Astra renderer. WebGL 2, self-contained geometry and materials.
+// Astra renderer. WebGPU, with WebGL 2 as the fallback; self-contained geometry and materials.
 // Terrain, lanes, buildings, wheels and animated cyclists share metre coordinates.
 import {VOLCANO,volcano,volcanoBridge,isLavaPass,chamber,branch,circuits,wrap,fork,earthJunction,left,portal,traffic,village,publicRoads,installCourse,IMPORTED,roadSurface,markingProfile,windFlow,at,travel,roads,shore,clamp,smooth,mix,TAU,PI,partChoices,rearTeeth} from "./alpine-course.js";
 
 import {basalt,terrain,cover,noise,snowRise,parcel,cafeAt,earthWater,inWater,earthTown,earthCrossing,roadLift,roadJunctions} from "./alpine-land.js";
 
-import {vertex,fragment,makeProgram,sunlight,driftClouds,frontDrift,contactLimit,lighting,dayCycle} from "./alpine-light.js";
+import {vertex,fragment,depthVertex,depthFragment,makeProgram,sunlight,glShadowMap,uniformList,uniformBlocks,driftClouds,frontDrift,contactLimit,lighting,dayCycle} from "./alpine-light.js";
 import {postProcess} from "./alpine-post.js";
 import {pointAt,plant,destinationAtlas,guideRoad,guideArrows,guideAdvance,boardwalk,guardRail,verge,landmarks,waterfront,tuft,boulder,scree} from "./alpine-scenery.js";
 
 import {add,sub,mul,unit,cross,UP,WHITE,Mesh} from "./alpine-mesh.js";
-import {carbon,alloy,skin,paint,helmet,kits,complexions,between,across,limb,cogProfiles,chainPath,cyclingRig,bikeGeometry,riderGeometry} from "./alpine-rider.js";
+import {carbon,alloy,skin,paint,helmet,kits,complexions,between,across,limb,cogProfiles,chainPath,cyclingRig,bikeGeometry,riderGeometry,
+  ACTOR_LAYOUT,ACTOR_STRIDE,actorStore,actorValues,packActor,pelotonBatches} from "./alpine-rider.js";
 export {kitColour,skinColour,chainPath,spinePoint,elbowCue,cyclingRig,bikeGeometry,riderGeometry} from "./alpine-rider.js";
 
 const {sin,cos,sqrt,abs,floor,hypot,min,max,exp}=Math;
@@ -171,14 +172,9 @@ export function broadleaf(c,k,rng,economy){
   front.forEach(paint);
   c.restore();
 }
-function textures(gl,economy,atlasBytes){
-  function setup(index) {
-    const t=gl.createTexture();
-    gl.activeTexture(gl.TEXTURE0+index);gl.bindTexture(gl.TEXTURE_2D,t);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-    return t;
-  }
+// The surface grain (noise, random and signed slopes) and the tree atlas,
+// built once on the CPU and uploaded by either backend.
+function textureData(economy,atlasBytes){
   const size=atlasBytes?2048:512,pixels=atlasBytes||new Uint8Array(size*size*4),rng=random(95);
   if(!atlasBytes)for(let k=0;k<size*size;k++){
     const x=k%size/size,y=floor(k/size)/size;
@@ -195,9 +191,6 @@ function textures(gl,economy,atlasBytes){
     pixels[k+2]=clamp(128+(h(x+1,y)-h(x-1,y))*4,0,255);
     pixels[k+3]=clamp(128+(h(x,y+1)-h(x,y-1))*4,0,255);
   }
-  const grain=setup(0);
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,size,size,0,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
-  gl.generateMipmap(gl.TEXTURE_2D);
   // Alpha-cut pine and larch crowns. A stable branching pattern at every LOD.
   const atlas=typeof document==="undefined"?new OffscreenCanvas(1024,1024):document.createElement("canvas");
   atlas.width=1024;atlas.height=1024;
@@ -214,6 +207,20 @@ function textures(gl,economy,atlasBytes){
   // where the branches show. The shader adds the sun's side at run time.
   for(let k=4;k<=8;k++)broadleaf(c,k,rng,economy);
   if(!roads[IMPORTED])destinationAtlas(c);
+  return {size,pixels,atlas,context:c};
+}
+function textures(gl,economy,atlasBytes){
+  function setup(index) {
+    const t=gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0+index);gl.bindTexture(gl.TEXTURE_2D,t);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    return t;
+  }
+  const {size,pixels,atlas}=textureData(economy,atlasBytes);
+  const grain=setup(0);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,size,size,0,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+  gl.generateMipmap(gl.TEXTURE_2D);
   const tree=setup(1);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,atlas);
@@ -1145,30 +1152,53 @@ function pigment(hex,fallback){
   return [(n>>16)/255,((n>>8)&255)/255,(n&255)/255];
 }
 
-function renderer(canvas,atlasBytes,studio=false,progressive=false){
+// Two backends behind one small device interface. The renderer sets every
+// shader value by name (the schema in alpine-light.js), uploads meshes and
+// issues draws in exactly the same order on both. WebGL 2 keeps its state
+// machine; WebGPU snapshots the two uniform blocks into ring buffers at each
+// draw and picks a pipeline for the current blend, depth and stencil state.
+const softwareRenderer=/swiftshader|llvmpipe|softpipe|software rasterizer/i;
+function glDevice(canvas,studio,forced={}){
   // The ride draws into its own multisampled target (alpine-post.js), so the
   // canvas itself needs no antialiasing buffer. The garage draws directly.
   const gl=canvas.getContext("webgl2",{antialias:studio,alpha:studio,stencil:true,powerPreference:"high-performance"});
   if(!gl)throw Error("3D needs WebGL 2.");
-  if(!studio)indexRoads();
   const [maxWidth,maxHeight]=gl.getParameter(gl.MAX_VIEWPORT_DIMS);
   const maxBuffer=gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
   // A software rasteriser can block compositing even in a worker. Keep the
   // terrain and physics identical, with a coarser mesh and smaller buffer.
   const info=gl.getExtension("WEBGL_debug_renderer_info");
-  const economy=!!info && /swiftshader|llvmpipe|softpipe|software rasterizer/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
+  const economy=forced.economy??(!!info && softwareRenderer.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)));
   const post=studio?null:postProcess(gl,economy);
   const program=makeProgram(gl,vertex,economy?fragment.replace("#version 300 es","#version 300 es\n#define SOFTWARE"):post?.hdr?fragment.replace("#version 300 es","#version 300 es\n#define HDR"):fragment);
   gl.useProgram(program);
-  const uniform=name=>gl.getUniformLocation(program,name);
-  const camera=["eye","forward","right","up","lens","time"].map(uniform);
-  const guidePanel=uniform("guidePanel"),guideAngles=uniform("guideAngles");
-  const transport=uniform("transport"),headlamp=uniform("headlamp");
-  gl.uniform1i(uniform("grain"),0);gl.uniform1i(uniform("forest"),1);
-  gl.uniform1i(uniform("ridge"),3);
-  const tex=studio?[]:textures(gl,economy,atlasBytes);
-  const sun=studio?null:sunlight(gl,program,economy);
-  const put=mesh=>{
+  const table=new Map(uniformList(vertex,fragment).filter(u=>!u.sampler)
+    .map(u=>[u.name,{type:u.type,loc:gl.getUniformLocation(program,u.len?u.name+"[0]":u.name)}]));
+  gl.uniform1i(gl.getUniformLocation(program,"grain"),0);gl.uniform1i(gl.getUniformLocation(program,"forest"),1);
+  gl.uniform1i(gl.getUniformLocation(program,"ridge"),3);
+  let tex=[],fence;
+  function set(name,a,b,c,d){
+    const u=table.get(name);
+    if(!u||u.loc===null)return;
+    const l=u.loc;
+    if(typeof a!=="number")switch(u.type){
+      case "float":gl.uniform1fv(l,a);return;
+      case "vec2":gl.uniform2fv(l,a);return;
+      case "vec3":gl.uniform3fv(l,a);return;
+      case "vec4":gl.uniform4fv(l,a);return;
+      case "mat3":gl.uniformMatrix3fv(l,false,a);return;
+      case "mat4":gl.uniformMatrix4fv(l,false,a);return;
+      default:gl.uniform1iv(l,a);return;
+    }
+    switch(u.type){
+      case "float":gl.uniform1f(l,a);return;
+      case "vec2":gl.uniform2f(l,a,b);return;
+      case "vec3":gl.uniform3f(l,a,b,c);return;
+      case "vec4":gl.uniform4f(l,a,b,c,d);return;
+      default:gl.uniform1i(l,a);
+    }
+  }
+  function mesh(mesh){
     // Record the layout once per mesh. Colour and shadow passes reuse
     // the VAO, including the element buffer, across the entire peloton.
     const obj={buffer:gl.createBuffer(),layout:gl.createVertexArray()};
@@ -1186,13 +1216,436 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
       obj.indices=mesh.index.length;obj.offset=mesh.gridCount||obj.count;
     }
     return obj;
+  }
+  return {
+    kind:"webgl",economy,hdr:!!post?.hdr,maxWidth:min(maxWidth,maxBuffer),maxHeight:min(maxHeight,maxBuffer),set,mesh,
+    drop(o){gl.deleteVertexArray(o.layout);gl.deleteBuffer(o.buffer);if(o.index)gl.deleteBuffer(o.index);},
+    draw(obj,sceneryOnly=false){
+      if(!obj.count)return;
+      gl.bindVertexArray(obj.layout);
+      if(obj.index && !sceneryOnly){
+        gl.drawElements(gl.TRIANGLES,obj.indices,gl.UNSIGNED_SHORT,0);
+      }
+      const start=obj.offset||0;
+      if(obj.count>start)gl.drawArrays(gl.TRIANGLES,start,obj.count-start);
+    },
+    // Procedural corners. Reuse a bound effect layout so WebGL has
+    // a divisor-zero attribute even though only gl_VertexID is needed.
+    procedural(obj,count,instances){
+      gl.bindVertexArray(obj.layout);
+      if(instances)gl.drawArraysInstanced(gl.TRIANGLES,0,count,instances);
+      else gl.drawArrays(gl.TRIANGLES,0,count);
+    },
+    blend(mode){
+      if(!mode){gl.disable(gl.BLEND);return;}
+      gl.enable(gl.BLEND);
+      if(mode==="over")gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+      else if(mode==="alpha")gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    },
+    depthMask(on){gl.depthMask(on);},
+    stencil(on){
+      if(!on){gl.disable(gl.STENCIL_TEST);return;}
+      gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,255);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);
+    },
+    textures(atlasBytes){tex=textures(gl,economy,atlasBytes);},
+    ridge(bytes){
+      gl.activeTexture(gl.TEXTURE3);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,256,1,gl.RG,gl.UNSIGNED_BYTE,bytes);
+    },
+    shadowMap(size){return glShadowMap(gl,program,size);},
+    // A single neutral texel replaces the road atlas for studio lighting.
+    studioTextures(){
+      gl.uniform1i(gl.getUniformLocation(program,"occlusion"),2);
+      const flat=gl.createTexture(),depth=gl.createTexture();tex.push(flat,depth);
+      for(const slot of [0,1,3]){
+        gl.activeTexture(gl.TEXTURE0+slot);gl.bindTexture(gl.TEXTURE_2D,flat);
+      }
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([78,128,128,128]));
+      gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,depth);
+      gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT16,1,1);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);
+      gl.enable(gl.DEPTH_TEST);
+    },
+    studioBegin(w,h){gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);},
+    studioEnd(){},
+    lost(){return gl.isContextLost()?"Graphics interrupted.":null;},
+    // Do not queue multiple full scenes when a phone is still drawing the
+    // last one. Sensor collection, trainer commands and DOM controls keep running.
+    busy(){
+      if(fence){
+        if(gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED)return true;
+        gl.deleteSync(fence);fence=null;
+      }
+      return false;
+    },
+    begin(w,h){
+      gl.viewport(0,0,w,h);
+      post.begin(w,h);
+      gl.clear(gl.DEPTH_BUFFER_BIT|gl.STENCIL_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+    },
+    finish(options){
+      post.finish({...options,program});
+      fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+      gl.flush();
+    },
+    destroy(){
+      post?.destroy();
+      if(fence)gl.deleteSync(fence);
+      for(const t of tex)gl.deleteTexture(t);
+      gl.deleteProgram(program);
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
   };
+}
+
+// WebGPU. Everything that can fail (adapter, device, shader compilation and
+// pipelines) is tried before the canvas gives out its context, so a failure
+// there still leaves this canvas free for WebGL. Later failures are marked
+// `fresh`: the scene is rebuilt on WebGL in a replacement canvas.
+const GPUFail=(message,fresh)=>Object.assign(Error(message),{fallback:true,fresh});
+const align=(n,a)=>Math.ceil(n/a)*a;
+async function gpuDevice(canvas,studio,forced={}){
+  const gpu=globalThis.navigator?.gpu;
+  if(!gpu)throw GPUFail("WebGPU is not available.");
+  const adapter=await gpu.requestAdapter({powerPreference:"high-performance"});
+  if(!adapter)throw GPUFail("No WebGPU adapter.");
+  const info=adapter.info||{};
+  const economy=forced.economy??!!(adapter.isFallbackAdapter||info.isFallbackAdapter||
+    softwareRenderer.test([info.vendor,info.architecture,info.device,info.description].join(" ")));
+  const device=await adapter.requestDevice();
+  let failure=null,started=false;
+  device.lost.then(i=>{failure??="WebGPU device lost ("+i?.reason+")"+(i?.message?": "+i.message:"");});
+  device.onuncapturederror=e=>{failure??="WebGPU: "+(e.error?.message||"error");};
+  try{
+    const wgsl=await import("./alpine-wgsl.js");
+    const {makeGpuPost}=await import("./alpine-post.js");
+    device.pushErrorScope("validation");device.pushErrorScope("out-of-memory");
+    const hdr=!studio&&!economy;
+    const format=gpu.getPreferredCanvasFormat();
+    const sceneFormat=hdr?"rgba16float":"rgba8unorm",samples=4;
+    const list=uniformList(vertex,fragment,depthVertex,depthFragment);
+    const blocks=uniformBlocks(list,[{name:"hdr",type:"int",len:0}]);
+    // Scene values (group 1); per draw (group 2): the actor kind, the scenery's opacity, which record
+    // a single draw reads and whether the draw is instanced (1 colour, 2 projected shadow).
+    const drawBlock={name:"Draw",size:16,fields:[["actor","int"],["opacity","float"],["record","int"],["instanced","int"]]
+      .map(([name,type],i)=>({name,type,len:0,offset:4*i}))};
+    const view=size=>{const buffer=new ArrayBuffer(size);return {f:new Float32Array(buffer),i:new Int32Array(buffer),u:new Uint8Array(buffer)};};
+    const cpu=[blocks.scene,drawBlock].map(b=>({b,...view(b.size)}));
+    // Everything else a rider or vehicle owns is one Actor record (alpine-rider.js's layout) in a storage
+    // buffer: instanced riders first, then a record for each other draw that changed actor values.
+    const pending=view(ACTOR_STRIDE*4);
+    const fields=new Map(),glsl=new Map(list.map(u=>[u.name,u]));
+    const field=(k,name,o,u)=>fields.set(name,{k,o,type:u.type,int:u.type==="int"||u.type==="bool",
+      max:u.len?(u.type==="float"?u.len:u.len*(u.type==="mat4"?16:4)):0});
+    cpu.forEach(({b},k)=>{for(const f of b.fields)field(k,f.name,f.offset>>2,f);});
+    for(const f of ACTOR_LAYOUT)if(glsl.has(f.name)&&f.name!=="opacity")field(2,f.name,f.offset,glsl.get(f.name));
+    const dirty=[true,true,true];
+    function set(name,a,b,c,d){
+      const f=fields.get(name);
+      if(!f)return;
+      const {f:fv,i:iv}=f.k===2?pending:cpu[f.k],view=f.int?iv:fv,o=f.o;
+      dirty[f.k]=true;
+      if(typeof a==="number"){
+        view[o]=a;
+        if(b!==undefined){view[o+1]=b;if(c!==undefined){view[o+2]=c;if(d!==undefined)view[o+3]=d;}}
+      }else if(f.type==="mat3"){
+        for(let i=0;i<3;i++){view[o+4*i]=a[3*i];view[o+4*i+1]=a[3*i+1];view[o+4*i+2]=a[3*i+2];}
+      }else if(f.max&&a.length>f.max)for(let i=0;i<f.max;i++)view[o+i]=a[i];
+      else view.set(a,o);
+    }
+    set("hdr",Number(hdr));
+    const U=GPUBufferUsage,S=GPUShaderStage,T=GPUTextureUsage;
+    const both=S.VERTEX|S.FRAGMENT;
+    const uniformLayout=device.createBindGroupLayout({entries:[{binding:0,visibility:both,buffer:{type:"uniform",hasDynamicOffset:true}}]});
+    // Per-draw uniforms: a frame's snapshots are packed into chunks, written once before submit.
+    function ring(size){
+      const stride=align(size,256),per=64,chunks=[];let at=0;
+      return {
+        take(src){
+          let chunk=chunks[at];
+          if(chunk&&chunk.used>=per)chunk=chunks[++at];
+          if(!chunk){
+            const buffer=device.createBuffer({size:stride*per,usage:U.UNIFORM|U.COPY_DST});
+            chunk={buffer,used:0,data:new Uint8Array(stride*per),
+              group:device.createBindGroup({layout:uniformLayout,entries:[{binding:0,resource:{buffer,size}}]})};
+            chunks[at]=chunk;
+          }
+          const offset=chunk.used++*stride;
+          chunk.data.set(src,offset);
+          return [chunk.group,offset];
+        },
+        flush(){
+          for(const c of chunks)if(c.used){device.queue.writeBuffer(c.buffer,0,c.data,0,c.used*stride);c.used=0;}
+          at=0;
+        },
+        destroy(){for(const c of chunks)c.buffer.destroy();}
+      };
+    }
+    const rings=cpu.map(c=>ring(c.b.size));
+    const textureEntry=(binding,sampleType="float")=>({binding,visibility:both,texture:{sampleType}});
+    const samplerEntry=(binding,type="filtering")=>({binding,visibility:both,sampler:{type}});
+    // grain, forest, ridge and the sun's depth map, as the generated WGSL binds them.
+    const mainTextures=device.createBindGroupLayout({entries:wgsl.textures.flatMap((name,i)=>name==="occlusion"?
+      [textureEntry(2*i,"depth"),samplerEntry(2*i+1,"comparison")]:[textureEntry(2*i),samplerEntry(2*i+1)])});
+    const depthTextures=device.createBindGroupLayout({entries:[textureEntry(0),samplerEntry(1)]});
+    const actorLayout=device.createBindGroupLayout({entries:[{binding:0,visibility:both,buffer:{type:"read-only-storage"}}]});
+    const mainLayout=device.createPipelineLayout({bindGroupLayouts:[mainTextures,uniformLayout,uniformLayout,actorLayout]});
+    const depthLayout=device.createPipelineLayout({bindGroupLayouts:[depthTextures,uniformLayout]});
+    // Room for the road's riders and a record for each vehicle, spray and breath draw. It only grows
+    // between frames, never while a frame's draws still use it.
+    const store=actorStore(device);
+    let actorGroup=null,records=0,wanted=studio?32:128;
+    function grow(){
+      if(store.ensure(wanted)||!actorGroup)actorGroup=device.createBindGroup({layout:actorLayout,entries:[{binding:0,resource:{buffer:store.buffer}}]});
+      records=0;dirty[2]=true;
+    }
+    grow();
+    // A draw that changed actor values reads them from a record of its own.
+    function record(){
+      if(!dirty[2])return;
+      dirty[2]=false;
+      const at=Math.min(records,store.capacity-1);
+      if(records<store.capacity)records++;else wanted=store.capacity*2;
+      store.data.set(pending.f,at*ACTOR_STRIDE);
+      cpu[1].i[2]=at;dirty[1]=true;
+    }
+    async function module(code,label){
+      const m=device.createShaderModule({code,label});
+      const errors=(await m.getCompilationInfo()).messages.filter(x=>x.type==="error");
+      if(errors.length)throw GPUFail(`${label}: ${errors[0].lineNum}:${errors[0].linePos} ${errors[0].message}`);
+      return m;
+    }
+    const [vs,fs,dvs,dfs]=await Promise.all([module(wgsl.scene.vertex,"scene vertex"),
+      module(economy?wgsl.scene.software:wgsl.scene.fragment,"scene fragment"),
+      module(wgsl.scene.depthVertex,"depth vertex"),module(wgsl.scene.depthFragment,"depth fragment")]);
+    const buffers=[{arrayStride:48,attributes:[0,1,2,3].map(i=>({shaderLocation:i,offset:12*i,format:"float32x3"}))}];
+    const alpha={srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha"};
+    const blends={alpha:{color:alpha,alpha},over:{color:alpha,alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}}};
+    const stencilOn={compare:"equal",failOp:"keep",depthFailOp:"keep",passOp:"increment-clamp"};
+    const stencilOff={compare:"always",failOp:"keep",depthFailOp:"keep",passOp:"keep"};
+    const compare=studio?"less":"less-equal";
+    const describe=(blend,write,stencil)=>({layout:mainLayout,
+      vertex:{module:vs,entryPoint:"main",buffers},
+      fragment:{module:fs,entryPoint:"main",targets:[{format:sceneFormat,...(blend&&{blend:blends[blend]})}]},
+      primitive:{topology:"triangle-list"},multisample:{count:samples},
+      depthStencil:{format:"depth24plus-stencil8",depthWriteEnabled:write,depthCompare:compare,
+        stencilFront:stencil?stencilOn:stencilOff,stencilBack:stencil?stencilOn:stencilOff,stencilReadMask:255,stencilWriteMask:255}});
+    const pipelines=new Map();
+    const pipeline=(blend,write,stencil)=>{
+      const key=(blend||"")+(write?1:0)+(stencil?1:0);
+      let p=pipelines.get(key);
+      if(!p)pipelines.set(key,p=device.createRenderPipeline(describe(blend,write,stencil)));
+      return p;
+    };
+    // Compile the states every frame uses before the first frame, so a
+    // driver that cannot build them falls back before the ride starts.
+    const warm=studio?[[false,true,false],["over",false,false]]:
+      [[false,true,false],["alpha",false,false],["alpha",false,true],["alpha",true,false]];
+    await Promise.all(warm.map(async ([b,w,s])=>{
+      pipelines.set((b||"")+(w?1:0)+(s?1:0),await device.createRenderPipelineAsync(describe(b,w,s)));
+    })).catch(e=>{throw GPUFail("WebGPU pipeline: "+e.message);});
+    const depthPipeline=studio?null:await device.createRenderPipelineAsync({layout:depthLayout,
+      vertex:{module:dvs,entryPoint:"main",buffers},fragment:{module:dfs,entryPoint:"main",targets:[]},
+      primitive:{topology:"triangle-list"},depthStencil:{format:"depth24plus",depthWriteEnabled:true,depthCompare:"less-equal"}})
+      .catch(e=>{throw GPUFail("WebGPU shadow pipeline: "+e.message);});
+    const post=await makeGpuPost(device,{format,sceneFormat,hdr,samples,studio,post:wgsl.post,module})
+      .catch(e=>{throw e.fallback?e:GPUFail("WebGPU post: "+e.message);});
+    const linear=device.createSampler({magFilter:"linear",minFilter:"linear",mipmapFilter:"linear",addressModeU:"repeat",addressModeV:"repeat"});
+    const tree=device.createSampler({magFilter:"linear",minFilter:"linear",mipmapFilter:"linear",addressModeU:"repeat",addressModeV:"clamp-to-edge"});
+    const flatSampler=device.createSampler({magFilter:"linear",minFilter:"linear",addressModeU:"repeat",addressModeV:"repeat"});
+    const comparison=device.createSampler({compare:"less-equal",magFilter:"linear",minFilter:"linear"});
+    const fault=[device.popErrorScope(),device.popErrorScope()];
+    for(const e of await Promise.all(fault))if(e)throw GPUFail("WebGPU: "+e.message);
+    if(failure)throw GPUFail(failure);
+    // From here the canvas belongs to WebGPU.
+    const context=canvas.getContext("webgpu");
+    if(!context)throw GPUFail("No WebGPU canvas context.");
+    try{context.configure({device,format,alphaMode:studio?"premultiplied":"opaque"});}
+    catch(e){throw GPUFail("WebGPU canvas: "+e.message,true);}
+    const owned=[];
+    const texture=(desc)=>{const t=device.createTexture(desc);owned.push(t);return t;};
+    let grain,forest,ridge,shadow,groups={},encoder=null,pass=null,shadowing=false,inFlight=0;
+    let state={blend:false,write:true,stencil:false},current=null,bound=[null,null],offsets=[0,0];
+    const views={};
+    function mainGroup(){
+      const samplers=views.flat?{grain:flatSampler,forest:flatSampler,ridge:flatSampler,occlusion:comparison}:
+        {grain:linear,forest:tree,ridge:flatSampler,occlusion:comparison};
+      groups.main=device.createBindGroup({layout:mainTextures,entries:wgsl.textures.flatMap((n,i)=>[
+        {binding:2*i,resource:views[n]},{binding:2*i+1,resource:samplers[n]}])});
+    }
+    function commands(){return encoder??=device.createCommandEncoder();}
+    function uniforms(p){
+      for(let k=0;k<(shadowing?1:2);k++){
+        if(dirty[k]||!rings[k].last){rings[k].last=rings[k].take(cpu[k].u);dirty[k]=false;}
+        const [group,offset]=rings[k].last;
+        if(bound[k]!==group||offsets[k]!==offset){p.setBindGroup(k+1,group,[offset]);bound[k]=group;offsets[k]=offset;}
+      }
+    }
+    function startPass(p,textures){
+      pass=p;current=null;bound=[null,null];
+      p.setBindGroup(0,textures);
+      if(!shadowing)p.setBindGroup(3,actorGroup);
+    }
+    function submit(){
+      for(const r of rings){r.flush();r.last=null;}
+      store.upload(records);
+      device.queue.submit([encoder.finish()]);encoder=null;
+      inFlight++;
+      device.queue.onSubmittedWorkDone().then(()=>inFlight--,()=>inFlight--);
+    }
+    const mips=(size)=>Math.floor(Math.log2(size))+1;
+    return {
+      kind:"webgpu",economy,hdr,maxWidth:device.limits.maxTextureDimension2D,maxHeight:device.limits.maxTextureDimension2D,set,
+      mesh(mesh){
+        const data=mesh.data instanceof Float32Array?mesh.data:new Float32Array(mesh.data);
+        const obj={count:data.length/12};
+        if(!obj.count)return obj;
+        obj.buffer=device.createBuffer({size:align(data.byteLength,4),usage:U.VERTEX|U.COPY_DST});
+        device.queue.writeBuffer(obj.buffer,0,data);
+        if(mesh.index){
+          let index=mesh.index instanceof Uint16Array?mesh.index:new Uint16Array(mesh.index);
+          if(index.length%2){const padded=new Uint16Array(index.length+1);padded.set(index);index=padded;}
+          obj.index=device.createBuffer({size:Math.max(4,index.byteLength),usage:U.INDEX|U.COPY_DST});
+          device.queue.writeBuffer(obj.index,0,index);
+          obj.indices=mesh.index.length;obj.offset=mesh.gridCount||obj.count;
+        }
+        return obj;
+      },
+      drop(o){o.buffer?.destroy();o.index?.destroy();},
+      draw(obj,sceneryOnly=false){
+        if(!obj.count||!pass)return;
+        const p=shadowing?depthPipeline:pipeline(state.blend,state.write,state.stencil);
+        if(p!==current){pass.setPipeline(p);current=p;}
+        if(!shadowing)record();
+        uniforms(pass);
+        pass.setVertexBuffer(0,obj.buffer);
+        if(obj.index&&!sceneryOnly){pass.setIndexBuffer(obj.index,"uint16");pass.drawIndexed(obj.indices);}
+        const start=obj.offset||0;
+        if(obj.count>start)pass.draw(obj.count-start,1,start);
+      },
+      procedural(obj,count,instances){
+        if(!pass)return;
+        const p=pipeline(state.blend,state.write,state.stencil);
+        if(p!==current){pass.setPipeline(p);current=p;}
+        record();
+        uniforms(pass);
+        pass.setVertexBuffer(0,obj.buffer);
+        pass.draw(count,instances||1);
+      },
+      // The peloton: records [0, count) for this frame, packed by the renderer before any rider draw.
+      actorRecords(count,extra){
+        records=count;dirty[2]=true;
+        if(count+extra>store.capacity)wanted=align(count+extra,32);
+        return store.data;
+      },
+      // One instanced draw of a rider mesh: kind 1 bike, 2 body; mode 1 colour, 2 projected shadow.
+      instances(obj,kind,first,count,mode){
+        if(!obj.count||!pass||!count)return;
+        const p=pipeline(state.blend,state.write,state.stencil);
+        if(p!==current){pass.setPipeline(p);current=p;}
+        const di=cpu[1].i;
+        di[0]=kind;di[3]=mode;dirty[1]=true;
+        uniforms(pass);
+        di[3]=0;dirty[1]=true;
+        pass.setVertexBuffer(0,obj.buffer);pass.setIndexBuffer(obj.index,"uint16");
+        pass.drawIndexed(obj.indices,count,0,0,first);
+      },
+      blend(mode){state.blend=mode||false;},
+      depthMask(on){state.write=on;},
+      stencil(on){state.stencil=on;},
+      textures(atlasBytes){
+        const {size,pixels,atlas,context:c}=textureData(economy,atlasBytes);
+        const usage=T.TEXTURE_BINDING|T.COPY_DST|T.RENDER_ATTACHMENT;
+        grain=texture({size:[size,size],format:"rgba8unorm",mipLevelCount:mips(size),usage});
+        device.queue.writeTexture({texture:grain},pixels,{bytesPerRow:size*4},[size,size]);
+        post.mipmaps(grain);
+        forest=texture({size:[1024,1024],format:"rgba8unorm",mipLevelCount:mips(1024),usage});
+        device.queue.writeTexture({texture:forest},c.getImageData(0,0,1024,1024).data,{bytesPerRow:4096},[1024,1024]);
+        post.mipmaps(forest);
+        ridge=texture({size:[256,1],format:"rg8unorm",usage:T.TEXTURE_BINDING|T.COPY_DST});
+        Object.assign(views,{grain:grain.createView(),forest:forest.createView(),ridge:ridge.createView()});
+        groups.depth=device.createBindGroup({layout:depthTextures,entries:[{binding:0,resource:views.forest},{binding:1,resource:tree}]});
+        atlas.width=atlas.height=1;
+      },
+      ridge(bytes){device.queue.writeTexture({texture:ridge},bytes,{bytesPerRow:512},[256,1]);},
+      shadowMap(size){
+        shadow=texture({size:[size,size],format:"depth24plus",usage:T.RENDER_ATTACHMENT|T.TEXTURE_BINDING});
+        views.occlusion=shadow.createView();
+        mainGroup();
+        return {available:true,pass(center,matrix,draw){
+          set("anchor",center);set("sunView",matrix);
+          const p=commands().beginRenderPass({colorAttachments:[],
+            depthStencilAttachment:{view:views.occlusion,depthClearValue:1,depthLoadOp:"clear",depthStoreOp:"store"}});
+          shadowing=true;startPass(p,groups.depth);
+          draw();
+          shadowing=false;p.end();pass=null;
+        },destroy(){}};
+      },
+      studioTextures(){
+        const flat=texture({size:[1,1],format:"rgba8unorm",usage:T.TEXTURE_BINDING|T.COPY_DST});
+        device.queue.writeTexture({texture:flat},new Uint8Array([78,128,128,128]),{bytesPerRow:4},[1,1]);
+        const depth=texture({size:[1,1],format:"depth24plus",usage:T.TEXTURE_BINDING|T.RENDER_ATTACHMENT});
+        // The garage has no shadow map: an uncleared 1 × 1 depth reads as lit.
+        const e=device.createCommandEncoder();
+        e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthClearValue:1,depthLoadOp:"clear",depthStoreOp:"store"}}).end();
+        device.queue.submit([e.finish()]);
+        views.flat=flat.createView();
+        Object.assign(views,{grain:views.flat,forest:views.flat,ridge:views.flat,occlusion:depth.createView()});
+        mainGroup();
+      },
+      studioBegin(w,h){
+        grow();
+        const targets=post.begin(w,h);
+        const p=commands().beginRenderPass(targets);
+        startPass(p,groups.main);
+      },
+      studioEnd(){
+        pass.end();pass=null;
+        post.finish(commands(),context.getCurrentTexture(),{});
+        submit();
+      },
+      lost(){return failure;},
+      busy(){return inFlight>0;},
+      begin(w,h){
+        grow();
+        const p=commands().beginRenderPass(post.begin(w,h));
+        startPass(p,groups.main);
+        p.setStencilReference(0);
+      },
+      finish(options){
+        pass.end();pass=null;
+        post.finish(commands(),context.getCurrentTexture(),options);
+        submit();
+        started=true;
+        // Tests only: lose the device after this many frames.
+        if(forced.loseDevice&&--forced.loseDevice===0)device.destroy();
+      },
+      get started(){return started;},
+      destroy(){
+        for(const r of rings)r.destroy();
+        store.destroy();post.destroy();for(const t of owned)t.destroy();
+        try{context.unconfigure();}catch{/* already gone */}
+        device.destroy();
+      }
+    };
+  }catch(e){
+    device.destroy();
+    throw e.fallback?e:GPUFail(e.message);
+  }
+}
+
+function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(canvas,studio)){
+  if(!studio)indexRoads();
+  const {economy,set}=D;
+  const camera=["eye","forward","right","up","lens","time"];
+  const guide=new Float32Array(32);
+  if(!studio)D.textures(atlasBytes);
+  const sun=studio?null:sunlight(D,economy);
+  const put=D.mesh,draw=D.draw,drop=D.drop;
   // Two shared, indexed meshes per detail level. The palette is evaluated
   // once per rider, then reused unmodified by the shadow and colour passes.
-  const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","bore","boreAxis","vent","tube","lavaLight","shelter","opacity","season","snowRise","front","stormBank","detailLevel","ranges","origin","jersey","shoe","paint","equipment","weather","roadFilm","downwind","windTravel","cloudTravel","kitIndex","complexion","helmet","roadNormal","basis","bones","cockpit","groom","hairColor","finish","accessory","freehub","shifting","flutter","spin","steer","actor","castShadow"]
-    .map(name=>[name,uniform(name)]));
-  const bikeSet=uniform("bikeSet"),cogs=uniform("cogs[0]"),brakes=uniform("brakes");
-  const chain=uniform("chain[0]"),guide=new Float32Array(32);
   let cogProfile,lastRing,lastGear;
   const models=(studio?[false]:[false,true]).map(low=>{
     const frame=bikeGeometry(low,!studio),body=riderGeometry(low,!studio);
@@ -1203,15 +1656,15 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
   function vehicle(row,shadow){
     const p=at(row);
     const {basis,normal}=bikeFrame(p,{angle:0,rpm:0,stand:0,lean:0},0);
-    gl.uniform3fv(controls.origin,pointAt(p,.09,2.22));
-    gl.uniform3fv(controls.roadNormal,normal);
-    gl.uniformMatrix3fv(controls.basis,false,basis);
-    gl.uniform1i(controls.actor,3);
-    gl.uniform1f(controls.opacity,row.fade);
-    if(!shadow)gl.enable(gl.BLEND);
+    set("origin",pointAt(p,.09,2.22));
+    set("roadNormal",normal);
+    set("basis",basis);
+    set("actor",3);
+    set("opacity",row.fade);
+    if(!shadow)D.blend("alpha");
     draw(car);
-    if(!shadow)gl.disable(gl.BLEND);
-    gl.uniform1f(controls.opacity,1);
+    if(!shadow)D.blend(false);
+    set("opacity",1);
   }
   function actor(person,time,detail,reduced){
     const {r,kit,tuck,depth,fine}=person;
@@ -1220,50 +1673,50 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     if(!person.frame)placeBike(person,reduced,studio);
     const {basis,normal,steer}=person.frame;
     const wheel=spin;
-    gl.uniform3fv(controls.origin,person.foot);gl.uniform3fv(controls.roadNormal,normal);
-    gl.uniformMatrix3fv(controls.basis,false,basis);
+    set("origin",person.foot);set("roadNormal",normal);
+    set("basis",basis);
     const [,skin=kit%complexions.length,pattern=kit,frame=0,tint=kit,rim=0,helmet=kit%3,shoe=0]=r.outfit||[];
     const style=r.style||{},parts=r.parts??style.parts,ring=parts?.ring??48;
     const width=parts?.width??(frame===4?38:frame===6?32:28);
     const gear=clamp(r.pose.sprocket??(r.pose.gear??6)-1,0,11);
-    gl.uniform4f(bikeSet,(parts?.crank??172)/172,ring/48,(width-28)*.001,(parts?.size??54)-54);
+    set("bikeSet",(parts?.crank??172)/172,ring/48,(width-28)*.001,(parts?.size??54)-54);
     const brake=reduced||frame===3||tuck>0?0:r.pose.brace||0;
-    gl.uniform2f(brakes,brake,Number(tuck<0));
-    gl.uniform3f(controls.fit,r.pose.load??0,[0,.12,-.065][style.face]||0,
+    set("brakes",brake,Number(tuck<0));
+    set("fit",r.pose.load??0,[0,.12,-.065][style.face]||0,
       style.beard===1||style.beard===2?style.beard:0);
-    gl.uniform2f(controls.groom,style.hair||0,style.ageLook||0);
-    gl.uniform3f(controls.drive,cos(angle),sin(angle),angle*ring/TAU);
-    gl.uniform2f(controls.equipment,frame,rim);
+    set("groom",style.hair||0,style.ageLook||0);
+    set("drive",cos(angle),sin(angle),angle*ring/TAU);
+    set("equipment",frame,rim);
     // The silhouette pass uses low meshes without decals, race numbers
     // or a rear gear stack. Skip all the parsing and material uploads.
     if(detail!==0){
       const trim=pigment(style.secondary,null),jersey=pigment(style.primary,kits[kit]||kits[0]);
       const accents=[WHITE,carbon,jersey];
-      gl.uniform4f(controls.trim,...(trim||carbon),Number(!!trim));
-      gl.uniform1i(controls.bib,Number.isInteger(style.number)?clamp(style.number,0,999):0);
-      gl.uniform2f(controls.finish,style.finish||0,parts?.material??0);
+      set("trim",...(trim||carbon),Number(!!trim));
+      set("bib",Number.isInteger(style.number)?clamp(style.number,0,999):0);
+      set("finish",style.finish||0,parts?.material??0);
       // Transfers, tyre sidewalls and bar tape: three-way presets like finish.
-      gl.uniform3f(controls.accessory,style.decals||0,style.tyres||0,style.tape||0);
-      gl.uniform3fv(controls.hairColor,hairTones[style.hairTint]||hairTones[0]);
-      gl.uniform3fv(controls.shades,visors[style.glasses]||visors[0]);
-      gl.uniform3fv(controls.jersey,jersey);gl.uniform1f(controls.kitIndex,pattern);
-      gl.uniform3fv(controls.complexion,complexions[skin]||complexions[0]);
-      gl.uniform3fv(controls.helmet,pigment(style.helmetPaint,accents[helmet]||WHITE));
-      gl.uniform3fv(controls.shoe,accents[shoe]||WHITE);
-      gl.uniform3fv(controls.paint,pigment(style.framePaint,kits[tint]||jersey));
+      set("accessory",style.decals||0,style.tyres||0,style.tape||0);
+      set("hairColor",hairTones[style.hairTint]||hairTones[0]);
+      set("shades",visors[style.glasses]||visors[0]);
+      set("jersey",jersey);set("kitIndex",pattern);
+      set("complexion",complexions[skin]||complexions[0]);
+      set("helmet",pigment(style.helmetPaint,accents[helmet]||WHITE));
+      set("shoe",accents[shoe]||WHITE);
+      set("paint",pigment(style.framePaint,kits[tint]||jersey));
       if(!depth||fine){
         const profile=parts&&cogProfiles.find(t=>t[0]===parts.large&&t[11]===parts.small)||cogProfiles[0];
         if(profile!==cogProfile||gear!==lastGear||ring!==lastRing){
-          if(profile!==cogProfile)gl.uniform1fv(cogs,profile);
-          gl.uniform4fv(chain,chainPath(gear+1,parts,guide));
+          if(profile!==cogProfile)set("cogs",profile);
+          set("chain",chainPath(gear+1,parts,guide));
           cogProfile=profile;lastGear=gear;lastRing=ring;
         }
         const cassette=r.pose.cassette||0;
-        gl.uniform2f(controls.freehub,cos(cassette),sin(cassette));
+        set("freehub",cos(cassette),sin(cassette));
       }
     }
-    gl.uniform2f(controls.spin,cos(wheel),sin(wheel));
-    gl.uniform2f(controls.steer,cos(steer),sin(steer));
+    set("spin",cos(wheel),sin(wheel));
+    set("steer",cos(steer),sin(steer));
     const look=reduced?0:(r.pose.gaze||0)+.021*(1-smooth(r.speed/10))*sin(time*1.39+kit);
     if(!person.palette){
       const slot=studio?0:actorIndex++;
@@ -1271,66 +1724,64 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
       cyclingRig(r.pose,style,frame,{time,kit,tuck:tuck*(1-stand),look,steer,reduced,speed:r.speed,parts,rider:r},rig.bones,rig.cockpit);
       person.palette=rig;
     }
-    gl.uniform4fv(controls.cockpit,person.palette.cockpit);
-    gl.uniformMatrix4fv(controls.bones,false,person.palette.bones);
-    gl.uniform1f(controls.shifting,r.pose.shift||0);
-    gl.uniform2fv(controls.chassis,suspension(r,frame,reduced));
+    set("cockpit",person.palette.cockpit);
+    set("bones",person.palette.bones);
+    set("shifting",r.pose.shift||0);
+    set("chassis",suspension(r,frame,reduced));
     const inhale=reduced?0:sin(r.pose.breath||0)*(.19+.81*(r.pose.ventilation||0));
-    gl.uniform3f(controls.flutter,reduced?0:Math.min(1,r.speed/12),reduced?0:r.pose.greeting||0,inhale);
-    gl.uniform1i(controls.actor,1);
+    set("flutter",reduced?0:Math.min(1,r.speed/12),reduced?0:r.pose.greeting||0,inhale);
+    set("actor",1);
     draw(bike);
     if(studio&&r.bikeOnly)return;
-    gl.uniform1i(controls.actor,2);
+    set("actor",2);
     draw(rider);
   }
-  function draw(obj,sceneryOnly=false) {
-    if(!obj.count)return;
-    gl.bindVertexArray(obj.layout);
-    if(obj.index && !sceneryOnly){
-      gl.drawElements(gl.TRIANGLES,obj.indices,gl.UNSIGNED_SHORT,0);
-    }
-    const start=obj.offset||0;
-    if(obj.count>start)gl.drawArrays(gl.TRIANGLES,start,obj.count-start);
+  // WebGPU: every rider is one Actor record, drawn by mesh in instanced batches (pelotonBatches).
+  // WebGL keeps actor(): its uniforms, one draw pair per rider.
+  const rigs=[];
+  function peloton(people,time,reduced,shadeRange){
+    for(const a of people)if(!a.frame)placeBike(a,reduced,studio);
+    const batches=pelotonBatches(people,{studio,lods:models.length});
+    const data=D.actorRecords(batches.count,2*people.length+4);
+    batches.order.forEach((k,i)=>{
+      const palette=rigs[i]??={bones:new Float32Array(15*16),cockpit:new Float32Array(4)};
+      packActor(data,i,actorValues(people[k],{time,reduced,shadeRange,suspension,palette}));
+    });
+    return batches;
   }
-  const drop=o=>{gl.deleteVertexArray(o.layout);gl.deleteBuffer(o.buffer);if(o.index)gl.deleteBuffer(o.index);};
+  function drawPeloton(batches,shadow){
+    for(const b of shadow?batches.shadow:batches.color){
+      if(!shadow)D.blend(b.blend?"alpha":false);
+      D.instances(models[b.lod][b.mesh],b.kind,b.firstInstance,b.instanceCount,shadow?2:1);
+    }
+    if(!shadow)D.blend(false);
+  }
   function disposeModels(){
-    for(const t of tex)gl.deleteTexture(t);
     for(const model of models){drop(model.rider);drop(model.bike);}
-    gl.deleteProgram(program);
-    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    D.destroy();
   }
   // The garage shares the full rider, bike, pose and material shaders but
-  // allocates no terrain, worker, weather or animation loop. A neutral
-  // single texel replaces the road atlas for studio lighting.
+  // allocates no terrain, worker, weather or animation loop.
   if(studio){
-    gl.uniform1i(uniform("occlusion"),2);
-    const flat=gl.createTexture(),depth=gl.createTexture();tex.push(flat,depth);
-    for(const slot of [0,1,3]){
-      gl.activeTexture(gl.TEXTURE0+slot);gl.bindTexture(gl.TEXTURE_2D,flat);
-    }
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([78,128,128,128]));
-    gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,depth);
-    gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT16,1,1);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);
-    gl.uniform1f(controls.opacity,1);
-    gl.uniform3f(uniform("sky"),.16,.39,.58);gl.uniform3f(uniform("horizon"),.6,.68,.75);
-    gl.uniform3f(uniform("fill"),.68,.75,.84);gl.uniform3f(uniform("beam"),.73,.68,.62);
-    gl.uniform3f(uniform("glow"),1,.88,.71);
-    gl.enable(gl.DEPTH_TEST);
+    D.studioTextures();
+    set("opacity",1);
+    set("sky",.16,.39,.58);set("horizon",.6,.68,.75);
+    set("fill",.68,.75,.84);set("beam",.73,.68,.62);
+    set("glow",1,.88,.71);
     const p={x:0,y:0,z:0,fx:0,fz:-1,grade:0,bend:0};
     const pose={angle:PI*.25,rpm:0,stand:0,spin:0,tuck:0};
     const floorMesh=new Mesh();
     floorMesh.shadow([0,.04,-.076],[.5,0,0],[0,0,1.08],.51);
     for(const z of [.428,-.582])floorMesh.shadow([0,.04,z],[.132,0,0],[0,0,.24],.85);
     const shadow=put(floorMesh);
-    return {destroy(){drop(shadow);disposeModels();},update(kit,style,degrees=35,focus="all"){
+    return {backend:D.kind,destroy(){drop(shadow);disposeModels();},update(kit,style,degrees=35,focus="all"){
       // Cap both dimensions at the same scale. Independent caps distort
       // tyre and body proportions on a wide Retina display.
       const dpi=min(2,globalThis.devicePixelRatio||1,1600/canvas.clientWidth,960/canvas.clientHeight);
       const w=Math.round(canvas.clientWidth*dpi),h=Math.round(canvas.clientHeight*dpi);
-      if(!w||!h||gl.isContextLost())return;
+      if(!w||!h||D.lost())return;
       if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
-      gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+      D.studioBegin(w,h);
       // Orbit the selected part in world space. Keeping the orbit centre
       // independent of yaw lets the user inspect both sides at a fixed scale.
       const bikeOnly=focus==="bike",face=focus==="rider",overhead=focus==="fit";
@@ -1338,40 +1789,41 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
       const a=degrees*PI/180,radius=face?1.72:overhead?1.48:3.3;
       const eye=add(target,[sin(a)*radius,overhead?3.15:face?.12:.47,cos(a)*radius]);
       const forward=unit(sub(target,eye)),right=unit(cross(forward,UP));
-      for(const [k,v] of [eye,forward,right,cross(right,forward)].entries())gl.uniform3fv(camera[k],v);
+      for(const [k,v] of [eye,forward,right,cross(right,forward)].entries())set(camera[k],v);
       const fy=bikeOnly?min(5.1,3.1*w/h):overhead?min(3.14,3.05*w/h):min(2.91,2.93*w/h);
-      gl.uniform2f(camera[4],fy*h/w,fy);
-      gl.uniform3fv(uniform("light"),unit([sin(a+.64),1.2,cos(a+.64)]));
-      gl.uniform1i(controls.actor,0);
-      gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-      gl.depthMask(false);draw(shadow);gl.depthMask(true);gl.disable(gl.BLEND);
-      actor({p,r:{edge:0,speed:0,s:0,outfit:kit,pose,style,bikeOnly},kit:kit[0],tuck:0,lane:0,depth:0},0,1,true);
+      set(camera[4],fy*h/w,fy);
+      set("light",unit([sin(a+.64),1.2,cos(a+.64)]));
+      set("actor",0);
+      D.blend("over");
+      D.depthMask(false);draw(shadow);D.depthMask(true);D.blend(false);
+      const person={p,r:{edge:0,speed:0,s:0,outfit:kit,pose,style,bikeOnly},kit:kit[0],tuck:0,lane:0,depth:0};
+      if(D.instances)drawPeloton(peloton([person],0,true),false);
+      else actor(person,0,1,true);
+      D.studioEnd();
     }};
   }
-  const car=put(passingVehicle()),spray=put(droplets()),breath=uniform("breath");
+  const car=put(passingVehicle()),spray=put(droplets());
   const sky=new Mesh();sky.quad([-1,-1,0],[-1,1,0],[1,1,0],[1,-1,0],WHITE,UP,1);
   const backdrop=put(sky),tiles=new Map();
   const quality=frameQuality(economy);
   // Give a visible rider priority over an almost-equidistant newcomer.
   // Separate enter/leave thresholds avoid flipping meshes mid-stroke.
   const retained=new Map();
-  const tyrePlane=uniform("tyrePlane[0]"),contacts=new Float32Array(contactLimit*12);
+  const contacts=new Float32Array(contactLimit*12);
   let stream;
   function upload(tile,x,z){
     tiles.set(id(x,z),{x,z,cx:(x+.5)*tileSize,cz:(z+.5)*tileSize,
       mesh:put(tile.m),shadow:put(tile.shadow),grass:put(tile.grass)});
   }
   const clouds=[0,0];
-  let hills,origin,fence,markers=[],previous=0,rig,photo,windX=0,windZ=0;
+  let hills,origin,markers=[],previous=0,rig,photo,windX=0,windZ=0;
   let frameStart=0,drawn=0,fps=0;
   function render(st,riders,lightMode,now,position,budget,reduced,w=canvas.clientWidth,h=canvas.clientHeight,dpi=globalThis.devicePixelRatio||1){
-    if (gl.isContextLost()) throw Error("Graphics interrupted.");
+    const failure=D.lost();
+    if(failure)throw D.kind==="webgpu"?GPUFail(failure,true):Error("Graphics interrupted.");
     // Do not queue multiple full scenes when a phone is still drawing the
     // last one. Sensor collection, trainer commands and DOM controls keep running.
-    if(fence){
-      if(gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED)return markers;
-      gl.deleteSync(fence);fence=null;
-    }
+    if(D.busy())return markers;
     if(!w || !h)return [];
     const elapsed=previous?now-previous:0;
     // Start on the same conservative budget at every size. On a wide display
@@ -1382,42 +1834,41 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     const target=requested?requested*requested*16/9:setting==="cinematic"?8294400:[720000,1120000,1680000,3686400][level]*(budget<10&&setting==="auto"?.78:1);
     const base=min(dpi*(level===3&&!requested?1.33:1),2,sqrt((economy?level===0?100000:141000:target)/pixels));
     const cap=!requested&&!economy && w>=880 && h>520 && w>h && setting==="auto" ? min(dpi,1.7,sqrt(3686400/pixels)) : base;
-    gl.uniform1f(controls.opacity,1);
-    gl.uniform1f(controls.detailLevel,economy?0:level);
-    gl.uniform1f(controls.season,{autumn:1,winter:2,spring:3}[st.season]||0);
-    gl.uniform1f(controls.front,st.conditions?.front||0);
+    set("opacity",1);
+    set("detailLevel",economy?0:level);
+    set("season",{autumn:1,winter:2,spring:3}[st.season]||0);
+    set("front",st.conditions?.front||0);
     const storm=st.conditions;
-    gl.uniform4f(controls.stormBank,storm?.west??-.8,storm?.south??.6,storm?.range??1500,storm?.incoming||0);
+    set("stormBank",storm?.west??-.8,storm?.south??.6,storm?.range??1500,storm?.incoming||0);
     const shelter=portal(st.edge,st.s);
-    gl.uniform1f(controls.shelter,shelter);
-    gl.uniform1f(controls.tube,st.edge===VOLCANO?shelter:0);
-    gl.uniform3f(controls.vent,volcano.x,675,volcano.z);
+    set("shelter",shelter);
+    set("tube",st.edge===VOLCANO?shelter:0);
+    set("vent",volcano.x,675,volcano.z);
     let heat=0;
     if(st.edge===VOLCANO){
       heat=.18*shelter+.82*chamber(st.s);
       for(const [a,b] of volcano.flows)heat=max(heat,smooth((st.s-a+40)/70)*smooth((b+40-st.s)/70));
     }
-    gl.uniform2f(controls.lavaLight,heat,st.dir);
+    set("lavaLight",heat,st.dir);
     // No matching tunnel on GPX, Earth or continent terrain.
-    gl.uniform4f(controls.bore,bore.x,bore.y,bore.z,roads[IMPORTED]?0:halfBore);
-    gl.uniform3f(controls.boreAxis,bore.fx,bore.grade,bore.fz);
+    set("bore",bore.x,bore.y,bore.z,roads[IMPORTED]?0:halfBore);
+    set("boreAxis",bore.fx,bore.grade,bore.fz);
     const seaAir=st.edge===29?smooth(min(st.s,roads[29].length-st.s)/140):0;
-    gl.uniform1f(controls.seaAir,seaAir);
+    set("seaAir",seaAir);
     // Do not downshift on tab restores. Drop high-cost distance detail
     // first on a busy display and allow the pixel budget to recover gradually.
     const scale=quality.sample(!frameStart?0:elapsed,budget,cap/base,reduced);
     const range=renderRanges(setting,quality.stress,economy);
     const {detail}=range;
-    gl.uniform4f(controls.ranges,range.grass,range.ground,range.shadows,range.reflections);
+    set("ranges",range.grass,range.ground,range.shadows,range.reflections);
     // Respect the actual GPU limits even on wide, high-DPI and tiled displays.
-    const ratio=min(base*scale,min(maxWidth,maxBuffer)/w,min(maxHeight,maxBuffer)/h);
+    const ratio=min(base*scale,D.maxWidth/w,D.maxHeight/h);
     if(canvas.width!==floor(w*ratio)||canvas.height!==floor(h*ratio)){
       canvas.width=floor(w*ratio);canvas.height=floor(h*ratio);
     }
     previous=now;
-    gl.viewport(0,0,canvas.width,canvas.height);
     const p=at(st);
-    gl.uniform1f(controls.snowRise,snowRise(roads[st.edge],p));
+    set("snowRise",snowRise(roads[st.edge],p));
     let nearby=0;
     if(!reduced&&!st.chase?.comfort)for(const r of riders){
       if(!r.ghost&&r.edge===st.edge&&r.dir===st.dir&&abs(r.s-st.s)<16&&++nearby===8)break;
@@ -1429,23 +1880,23 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     // Local pedalling follows monotonic frame time. Scenery uses a shared
     // epoch, so a late joiner sees the same vehicles, boats and cable cars.
     const epoch=reduced?0:Date.now()/1000;
-    gl.uniform1f(transport,epoch%2640);
+    set("transport",epoch%2640);
     if(st.edge!==IMPORTED&&left(st)<500){
       const angles=guideArrows(st);
-      gl.uniform4f(guideAngles,angles[0],angles[1],angles[2],angles[3]||0);
+      set("guideAngles",angles[0],angles[1],angles[2],angles[3]||0);
       // A spectated rider may supply only a position, without a plan.
       const pick=Number.isInteger(st.pick)?st.pick:st.name&&circuits[st.name]?branch(circuits[st.name],wrap(st.edge+st.dir)):-1;
-      gl.uniform2f(guidePanel,st.dir*(guideRoad(st.edge,st.dir)+1),pick);
-    }else gl.uniform2f(guidePanel,0,0);
+      set("guidePanel",st.dir*(guideRoad(st.edge,st.dir)+1),pick);
+    }else set("guidePanel",0,0);
     const lamp=pointAt(p,.92,riderLine(st));
-    gl.uniform4f(headlamp,lamp[0],lamp[2],p.fx,p.fz);
-    for(const [k,v] of [eye,forward,right,up].entries())gl.uniform3fv(camera[k],v);
+    set("headlamp",lamp[0],lamp[2],p.fx,p.fz);
+    for(const [k,v] of [eye,forward,right,up].entries())set(camera[k],v);
     const weather=st.conditions||{},wind=windFlow(weather);
     // A windsock stretches out at about 15 knots. Bound the visual load
     // independently of drag so even extreme forecasts cannot distort plants.
-    gl.uniform4f(controls.weather,weather.wet||0,weather.mist||0,weather.snow?weather.wet:0,min(1,wind.speed/7.72));
-    gl.uniform3f(controls.roadFilm,weather.damp??weather.wet??0,weather.ice||0,weather.temp??18);
-    gl.uniform2f(controls.downwind,wind.dx,wind.dz);
+    set("weather",weather.wet||0,weather.mist||0,weather.snow?weather.wet:0,min(1,wind.speed/7.72));
+    set("roadFilm",weather.damp??weather.wet??0,weather.ice||0,weather.temp??18);
+    set("downwind",wind.dx,wind.dz);
     // Advect gusts in metres. A direction change must not rotate the
     // whole field around the world origin, especially on distant passes.
     if(!reduced&&elapsed>0&&elapsed<900){
@@ -1454,10 +1905,10 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
       windX=(windX+wind.dx*drift)%(64*TAU);
       windZ=(windZ+wind.dz*drift)%(64*TAU);
     }
-    gl.uniform2f(controls.windTravel,windX,windZ);
+    set("windTravel",windX,windZ);
     if(!reduced&&storm?.west!=null)frontDrift(clouds,epoch);
-    gl.uniform2fv(controls.cloudTravel,clouds);
-    gl.uniform2f(camera[4],fx,fy);gl.uniform1f(camera[5],time);
+    set("cloudTravel",clouds);
+    set(camera[4],fx,fy);set(camera[5],time);
     const moved=origin?hypot(eye[0]-origin[0],eye[2]-origin[2]):0;
     const tx=floor(p.x/tileSize),tz=floor(p.z/tileSize);
     for(const [key,t] of tiles)if(abs(t.x-tx)>2 || abs(t.z-tz)>2){
@@ -1479,8 +1930,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
       origin=valid?[prepared.x,0,prepared.z]:eye;
       if(hills)drop(hills);
       const geometry=valid?prepared.m:distant(p.x,p.z,economy);
-      gl.activeTexture(gl.TEXTURE3);
-      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,256,1,gl.RG,gl.UNSIGNED_BYTE,geometry.ridge);
+      D.ridge(geometry.ridge);
       hills=put(geometry);
     }
     let uploads=0;
@@ -1505,10 +1955,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
       if(ahead)upload(ahead,ahead.x,ahead.z);
     }
     sun.update(p,lightMode,visible,t=>draw(t.mesh,true));
-    post.begin(canvas.width,canvas.height);
-    gl.clear(gl.DEPTH_BUFFER_BIT|gl.STENCIL_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthFunc(gl.LEQUAL);
+    D.begin(canvas.width,canvas.height);
     for(const t of visible){
       draw(t.mesh);
       // Verge plants may extend beyond the tile owning their road segment.
@@ -1553,77 +2000,74 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
       if(a.label&&a.opacity>.5)labels.push(a.label);
     }
     people.length=count;
-    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
-    gl.depthMask(false);
+    const batches=D.instances?peloton(people,time,reduced,range.shade):null;
+    D.blend("alpha");
+    D.depthMask(false);
     for(const t of visible)draw(t.shadow);
     const instances=packRoadContacts(contacts,people,range,weather,reduced);
     if(instances){
-      gl.uniform1i(controls.actor,6);
-      gl.uniform4fv(tyrePlane,contacts,0,instances*12);
-      // Procedural corners. Reuse a bound effect layout so WebGL has
-      // a divisor-zero attribute even though only gl_VertexID is needed.
-      gl.bindVertexArray(spray.layout);
+      set("actor",6);
+      set("tyrePlane",contacts.subarray(0,instances*12));
       const damp=(weather.damp??weather.wet??0)>.01&&range.reflections<1;
-      gl.drawArraysInstanced(gl.TRIANGLES,0,damp?12:6,instances);
+      D.procedural(spray,damp?12:6,instances);
     }
-    gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,255);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);
-    gl.uniform1i(controls.castShadow,1);
+    D.stencil(true);
+    set("castShadow",1);
     const vehicleRow=reduced?null:traffic(st,epoch,riders);
     if(vehicleRow&&vehicleRow.fade>.5)vehicle(vehicleRow,true);
-    for(const a of people){
+    if(batches)drawPeloton(batches,true);
+    else for(const a of people){
       const shade=(a.opacity??1)*smooth((range.shade-a.depth)/5);
       if(shade<.01)continue;
-      gl.uniform1f(controls.opacity,shade);
+      set("opacity",shade);
       actor(a,time,0,reduced);
     }
-    gl.uniform1f(controls.opacity,1);
-    gl.disable(gl.STENCIL_TEST);gl.depthMask(true);gl.disable(gl.BLEND);
-    gl.uniform1i(controls.castShadow,0);
+    set("opacity",1);
+    D.stencil(false);D.depthMask(true);D.blend(false);
+    set("castShadow",0);
     if(vehicleRow)vehicle(vehicleRow,false);
-    for(const a of people){
+    if(batches)drawPeloton(batches,false);
+    else for(const a of people){
       if(!(a.opacity<1)){actor(a,time,detail,reduced);continue;}
-      gl.enable(gl.BLEND);
-      gl.uniform1f(controls.opacity,a.opacity);
+      D.blend("alpha");
+      set("opacity",a.opacity);
       actor(a,time,detail,reduced);
-      gl.uniform1f(controls.opacity,1);
-      gl.disable(gl.BLEND);
+      set("opacity",1);
+      D.blend(false);
     }
     if(!reduced&&(weather.damp??weather.wet)>.05&&!weather.snow){
-      gl.enable(gl.BLEND);gl.depthMask(false);
-      gl.uniform1i(controls.actor,4);
+      D.blend("alpha");D.depthMask(false);
+      set("actor",4);
       for(const {r,p,lane,depth,frame,opacity=1} of people){
         if(depth>(economy?7:17)||r.speed<2||portal(r.edge,r.s)>.5)continue;
-        gl.uniform3fv(controls.origin,pointAt(p,.12,lane));
-        gl.uniformMatrix3fv(controls.basis,false,frame.basis);
-        gl.uniform1f(controls.spraySpeed,min(1,r.speed/17));
-        gl.uniform1f(controls.opacity,opacity);
+        set("origin",pointAt(p,.12,lane));
+        set("basis",frame.basis);
+        set("spraySpeed",min(1,r.speed/17));
+        set("opacity",opacity);
         draw(spray);
       }
-      gl.depthMask(true);gl.disable(gl.BLEND);
+      D.depthMask(true);D.blend(false);
     }
     if(!reduced&&weather.temp<6){
       const cold=smooth((6-weather.temp)/9);
       // Share the spray buffer and already solved head transform. Limit
       // condensation to nearby riders where a breath is still visible.
-      gl.enable(gl.BLEND);gl.depthMask(false);
-      gl.uniform1i(controls.actor,5);
-      gl.bindVertexArray(spray.layout);
+      D.blend("alpha");D.depthMask(false);
+      set("actor",5);
       for(const {r,foot,frame,depth,palette,opacity=1} of people){
         if(depth>(economy?7:12)||!Number.isFinite(r.pose.breath))continue;
-        gl.uniform3fv(controls.origin,foot);
-        gl.uniformMatrix3fv(controls.basis,false,frame.basis);
-        gl.uniformMatrix4fv(controls.bones,false,palette.bones);
-        gl.uniform3f(breath,r.pose.breath,r.pose.ventilation??r.pose.load??0,min(r.speed,23));
-        gl.uniform1f(controls.opacity,cold*opacity);
-        gl.drawArrays(gl.TRIANGLES,0,72);
+        set("origin",foot);
+        set("basis",frame.basis);
+        set("bones",palette.bones);
+        set("breath",r.pose.breath,r.pose.ventilation??r.pose.load??0,min(r.speed,23));
+        set("opacity",cold*opacity);
+        D.procedural(spray,72,0);
       }
-      gl.depthMask(true);gl.disable(gl.BLEND);
+      D.depthMask(true);D.blend(false);
     }
-    gl.uniform1i(controls.actor,0);
-    const set=lightMode==="cycle"?dayCycle():lighting[lightMode]||lighting.day;
-    post.finish({lens:[fx,fy],program,glow:set.glow});
-    fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
-    gl.flush();
+    set("actor",0);
+    const lit=lightMode==="cycle"?dayCycle():lighting[lightMode]||lighting.day;
+    D.finish({lens:[fx,fy],glow:lit.glow});
     // Count submitted 3D frames, excluding callbacks skipped while the GPU
     // was busy. The display compositor may present fewer than this.
     if(!frameStart || elapsed>15000){frameStart=now;drawn=fps=0;}
@@ -1635,8 +2079,8 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
         drawn=0;frameStart=now;
       }
     }
-    // Capture immediately after submission, before WebGL discards the
-    // buffer. Only the scene is copied, never the name labels or live HUD.
+    // Capture immediately after submission, before the canvas presents.
+    // Only the scene is copied, never the name labels or live HUD.
     if(st.capture){
       try{
         const size=min(1,1440/max(canvas.width,canvas.height));
@@ -1649,8 +2093,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     markers=labels;return labels;
   }
   function destroy(){
-    photo?.close?.();stream?.close();sun.destroy();post?.destroy();
-    if(fence)gl.deleteSync(fence);
+    photo?.close?.();stream?.close();sun.destroy();
     for(const t of tiles.values()){drop(t.mesh);drop(t.shadow);drop(t.grass);}
     tiles.clear();
     if(hills)drop(hills);
@@ -1658,13 +2101,39 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
     if(indexed){cells.clear();indexed=null;}
     disposeModels();
   }
-  return {render,destroy,takePhoto(){const shot=photo;photo=null;return shot;},get fps(){return fps;}};
+  return {backend:D.kind,render,destroy,takePhoto(){const shot=photo;photo=null;return shot;},get fps(){return fps;}};
 }
 
-export function garageView(canvas,kit,style={},angle=35,focus="all"){
+// Which renderer to try first: a ?renderer= query (for tests and support),
+// else the rider's choice in Display settings, kept on this device.
+export const rendererNames={auto:"Automatic",webgpu:"WebGPU",webgl:"WebGL"};
+export function rendererSetting(){
+  try{const v=localStorage.getItem("astra:renderer");return Object.hasOwn(rendererNames,v)?v:"auto";}catch{return "auto";}
+}
+export function rendererChoice(setting=rendererSetting()){
+  let v;
+  try{v=new URLSearchParams(globalThis.location?.search||"").get("renderer");}catch{/* no location */}
+  return Object.hasOwn(rendererNames,v)?v:Object.hasOwn(rendererNames,setting)?setting:"auto";
+}
+// WebGPU first unless WebGL is chosen; WebGL whenever WebGPU cannot start.
+// A failure after the canvas gave WebGPU its context is thrown with `fresh`.
+async function startRenderer(canvas,atlasBytes,studio,progressive,choice,forced={}){
+  if(choice!=="webgl"&&globalThis.navigator?.gpu){
+    let D;
+    try{D=await gpuDevice(canvas,studio,forced);}
+    catch(e){if(e.fresh)throw e;D=null;console.warn("3D view: WebGPU unavailable, using WebGL.",e.message);}
+    if(D){
+      try{return renderer(canvas,atlasBytes,studio,progressive,D);}
+      catch(e){D.destroy();throw GPUFail(e.message,true);}
+    }
+  }
+  return renderer(canvas,atlasBytes,studio,progressive,glDevice(canvas,studio,forced));
+}
+
+export function garageView(canvas,kit,style={},angle=35,focus="all",options={}){
   let studio,observer,closed=false,frame;
   function draw(){
-    if(!closed)studio.update(kit,style,angle,focus);
+    if(!closed&&studio)try{studio.update(kit,style,angle,focus);}catch{lost();}
   }
   function destroy(){
     if(closed)return;
@@ -1676,60 +2145,142 @@ export function garageView(canvas,kit,style={},angle=35,focus="all"){
   function lost(){
     canvas.hidden=true;destroy();
   }
-  try{
-    studio=renderer(canvas,null,true);
-    canvas.addEventListener("webglcontextlost",lost);
+  const view={destroy,get backend(){return studio?.backend;},update(next,custom={},yaw=angle,part=focus){
+    if(closed)return;
+    kit=next;style=custom;angle=yaw;focus=part;
+    if(!frame)frame=requestAnimationFrame(()=>{frame=null;draw();});
+  }};
+  const ready=s=>{
+    if(closed){s.destroy();return;}
+    studio=s;
     observer=new ResizeObserver(draw);observer.observe(canvas);
     draw();
-    return {destroy,update(next,custom={},yaw=angle,part=focus){
+  };
+  const choice=rendererChoice(options.renderer);
+  try{
+    if(choice==="webgl"||!globalThis.navigator?.gpu){
+      ready(renderer(canvas,null,true));
+      canvas.addEventListener("webglcontextlost",lost);
+      return view;
+    }
+    // WebGPU starts asynchronously; the first frame follows when it is ready.
+    startRenderer(canvas,null,true,false,choice).then(s=>{
+      if(s.backend==="webgl")canvas.addEventListener("webglcontextlost",lost);
+      ready(s);
+    },e=>{
       if(closed)return;
-      kit=next;style=custom;angle=yaw;focus=part;
-      if(!frame)frame=requestAnimationFrame(()=>{frame=null;draw();});
-    }};
+      try{
+        if(e.fresh){const fresh=canvas.cloneNode(false);canvas.replaceWith(fresh);canvas=fresh;}
+        ready(renderer(canvas,null,true));
+        canvas.addEventListener("webglcontextlost",lost);
+      }catch{lost();}
+    });
+    return view;
   }catch{destroy();return null;}
 }
 
 // Large geometry builds and slow graphics drivers must not hold up the
 // recorder, Bluetooth control or live presence. Keep only one frame in flight.
 if(typeof WorkerGlobalScope!=="undefined" && self instanceof WorkerGlobalScope){
-  let scene;
-  self.onmessage=({data})=>{
+  let scene,ready;
+  self.onmessage=async({data})=>{
     try{
       if(data.key!=null)buildLandscape(data);
-      else if(data.canvas||data.course){installCourse(data.course);if(data.canvas)scene=renderer(data.canvas,data.atlasBytes,false,data.progressive);}
+      else if(data.canvas||data.course){
+        installCourse(data.course);
+        if(data.canvas){
+          ready=startRenderer(data.canvas,data.atlasBytes,false,data.progressive,data.renderer,data.forced);
+          scene=await ready;
+          self.postMessage({backend:scene.backend});
+        }
+      }
       else {
+        scene=await ready;
         const labels=scene.render(...data);
         const photo=data[0].capture?scene.takePhoto():null;
-        self.postMessage({labels,fps:scene.fps,photo},photo?[photo]:[]);
+        self.postMessage({labels,fps:scene.fps,backend:scene.backend,photo},photo?[photo]:[]);
       }
-    }catch(error){self.postMessage({error:error.message});}
+    }catch(error){self.postMessage({error:error.message,fallback:!!error.fallback});}
   };
 }
 
-export function createScene(canvas,atlasBytes,replace){
-  if(!canvas.transferControlToOffscreen || typeof Worker==="undefined")return renderer(canvas,atlasBytes,false,!!replace);
-  let worker,local,failed=false,pending=false,labels=null,fps=0,sent=0,closed=false,photo;
+// The scene on this thread. WebGL starts at once; WebGPU answers null
+// (still loading) until it is ready, and rebuilds itself on WebGL in a
+// fresh canvas if it fails.
+function localScene(canvas,atlasBytes,progressive,choice,replace,forced){
+  if(choice==="webgl"||!globalThis.navigator?.gpu)return renderer(canvas,atlasBytes,false,progressive,glDevice(canvas,false,forced));
+  let scene=null,problem=null,closed=false,photo;
+  function begin(kind){
+    startRenderer(canvas,atlasBytes,false,progressive,kind,forced).then(s=>{if(closed)s.destroy();else scene=s;},e=>{
+      if(closed)return;
+      if(e.fallback&&kind!=="webgl"){console.warn("3D view: WebGPU stopped, rebuilding on WebGL.",e.message);fallback();}else problem=e;
+    });
+  }
+  function fallback(){
+    scene?.destroy();scene=null;
+    const fresh=canvas.cloneNode(false);canvas.replaceWith(fresh);canvas=fresh;replace?.(fresh);
+    begin("webgl");
+  }
+  begin(choice);
+  return {
+    get backend(){return scene?.backend;},
+    render(...args){
+      if(closed)return null;
+      if(problem)throw problem;
+      if(!scene)return null;
+      try{return scene.render(...args);}
+      catch(e){if(e.fallback&&scene.backend==="webgpu"){console.warn("3D view: WebGPU stopped, rebuilding on WebGL.",e.message);fallback();return null;}throw e;}
+    },
+    takePhoto(){return scene?.takePhoto()??photo;},
+    get fps(){return scene?.fps||0;},
+    destroy(){if(closed)return;closed=true;scene?.destroy();}
+  };
+}
+
+export function createScene(canvas,atlasBytes,replace,options={}){
+  const choice=rendererChoice(options.renderer),forced=options.forced||{};
+  if(!canvas.transferControlToOffscreen || typeof Worker==="undefined")return localScene(canvas,atlasBytes,!!replace,choice,replace,forced);
+  let worker,local,failed=false,pending=false,labels=null,fps=0,sent=0,closed=false,photo,backend=null;
   // Never build a queue of unpresented frames. A wedged worker must still
   // hand control back to WebGL on the main thread or the course map.
   const waiting=()=>pending&&!failed&&performance.now()-sent<12000;
-  try{
-    worker=new Worker(new URL("./alpine-scene.js",import.meta.url),{type:"module"});
-    const offscreen=canvas.transferControlToOffscreen();
-    worker.onmessage=({data})=>{
-      if(closed||local){data.photo?.close?.();return;}
-      if(data.photo){photo?.close?.();photo=data.photo;}
-      if(data.error)failed=true;
-      else {labels=data.labels;fps=data.fps;}
-      pending=false;
-    };
-    worker.onerror=()=>{if(!closed&&!local)failed=true;};
-    worker.onmessageerror=worker.onerror;
-    worker.postMessage({canvas:offscreen,atlasBytes,course:roads[IMPORTED]?.source,progressive:!!replace},[offscreen]);
-  }catch{
-    worker?.terminate();failed=true;
+  const fresh=()=>{
+    const next=canvas.cloneNode(false);
+    canvas.replaceWith(next);canvas=next;
+    replace?.(next);
+    return next;
+  };
+  function spawn(target,kind){
+    try{
+      worker=new Worker(new URL("./alpine-scene.js",import.meta.url),{type:"module"});
+      const offscreen=target.transferControlToOffscreen();
+      const self=worker;
+      worker.onmessage=({data})=>{
+        if(closed||local||self!==worker){data.photo?.close?.();return;}
+        if(data.photo){photo?.close?.();photo=data.photo;}
+        if(data.backend)backend=data.backend;
+        // WebGPU could not start or was lost: the same ride on WebGL 2,
+        // in a new canvas and worker, without leaving the 3D view.
+        if(data.fallback&&kind!=="webgl"){
+          console.warn("3D view: WebGPU stopped, rebuilding on WebGL.",data.error);
+          worker.terminate();pending=false;labels=null;
+          spawn(fresh(),"webgl");return;
+        }
+        if(data.error)failed=true;
+        else if(data.labels!==undefined){labels=data.labels;fps=data.fps;}
+        if(data.error||data.labels!==undefined)pending=false;
+      };
+      worker.onerror=()=>{if(!closed&&!local&&self===worker)failed=true;};
+      worker.onmessageerror=worker.onerror;
+      worker.postMessage({canvas:offscreen,atlasBytes,course:roads[IMPORTED]?.source,progressive:!!replace,renderer:kind,forced},[offscreen]);
+    }catch{
+      worker?.terminate();failed=true;
+    }
   }
+  spawn(canvas,choice);
   return {
     get waiting(){return waiting();},
+    get backend(){return local?local.backend:backend;},
     render(...args){
       if(closed)return null;
       if(failed||pending&&!waiting()){
@@ -1737,10 +2288,7 @@ export function createScene(canvas,atlasBytes,replace){
         worker?.terminate();worker=null;failed=false;
         // Some engines expose OffscreenCanvas but only support WebGL on
         // the main thread. A transferred canvas cannot be reclaimed.
-        const fresh=canvas.cloneNode(false);
-        canvas.replaceWith(fresh);
-        replace?.(fresh);
-        local=renderer(fresh,atlasBytes,false,!!replace);
+        local=renderer(fresh(),atlasBytes,false,!!replace);
       }
       if(local)return local.render(...args);
       if(!pending){

@@ -27,7 +27,7 @@ import {h,icon,svg} from "./ui.js";
 import {hudBar,pulses,idleControls,zoneAt,zoneName} from "./ride-hud.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
 import {portal,VOLCANO,volcano,bendPreview,publicRoads,dashboardProfile,packetRiders,forecast,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,bikeParts,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup,roadHeight} from "./alpine-course.js";
-import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour,skinColour} from "./alpine-scene.js";
+import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour,skinColour,rendererNames,rendererSetting} from "./alpine-scene.js";
 import {summitBend} from "./alpine-scenery.js";
 import {dayCycle,lighting,weatherLayer} from "./alpine-light.js";
 
@@ -960,7 +960,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   const savedLight=restored?.ride?.lighting;
   let lightingMode=savedLight==="cycle"||Object.hasOwn(lighting,savedLight)?savedLight:"day";
   let group=null,analyse,returning,active=false,scene,frame=0,manual=false,watts=140,pace=27;
-  let peers=restored?.ride?.bunch||[],wheel,meetup,pack,input={},rollout=0,clock=0,tag=0,stopDraw=()=>{},refresh=()=>{};
+  let peers=restored?.ride?.bunch||[],wheel,meetup,pack,input={},rollout=0,clock=0,tag=0,stopDraw=()=>{},refresh=()=>{},rebuild=()=>{};
   // Measurements remain local unless the rider asks to update their private profile.
   const settings=restored?.ride?.physics ? {...restored.ride.physics} : {weight:known.weight,heightCm:known.heightCm,position:wardrobe.position,psi:wardrobe.psi,parts:wardrobe.parts,bike:wardrobe.bike};
   let remember=false,fields=[],rider,explore=!!picked&&picked!=="free",showFPS=false;
@@ -1016,7 +1016,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   function stop(){
     if(active&&state.seconds>replay.at(-1)?.[0])sample(true);
     active=false;rollInUntil=0;stopEvent();endPreview();closeGarage();if(mac)window.astraMetalStop?.();screen.leave();closeWatch();
-    leave();cancelAnimationFrame(frame);stopDraw();stopDraw=refresh=()=>{};
+    leave();cancelAnimationFrame(frame);stopDraw();stopDraw=refresh=rebuild=()=>{};
     scene?.destroy();scene=null;
   }
   let journeyPage="",pendingStage=null,phoneShift=false;
@@ -1613,6 +1613,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       label("Season",select([["calendar","Seasonal snow line"],["summer","Summer"],["autumn","Autumn"],["winter","Winter"],["spring","Spring"]],season,k=>{season=k;})),
       label("Graphics",select([["auto","Adaptive"],["cinematic","Cinematic · up to 4K"],["ultra","Ultra"],["high","High"],["balanced","Balanced"],["performance","Performance"]],quality,k=>{quality=k;})),
       label("Frame target",select([["0",mac?"Adaptive · 60–120 fps":"Display refresh"],["60","60 fps"],["90","90 fps"],["120","120 fps"],...(mac?[["144","144 fps"],["165","165 fps"],["240","240 fps"]]:[])],String(rate),k=>rate=Number(k))));
+    // WebGPU where the browser has it, else WebGL. The ride's 3D view is rebuilt on the new one.
+    graphics.append(label("Renderer",select(Object.entries(rendererNames),rendererSetting(),k=>{
+      try{localStorage.setItem("astra:renderer",k);}catch{}
+      rebuild();
+    })));
     graphics.append(
       label("Chase distance",select([["-0.4","Near"],["0","Standard"],["1.6","Far"]],String(chase.distance),v=>adjust("distance",+v))),
       label("Camera height",select([["-0.2","Low"],["0","Standard"],["0.62","High"]],String(chase.height),v=>adjust("height",+v))),
@@ -2866,7 +2871,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       }
       const info=[manual?"Simulated":light||(link?"":"Live sensors"),
         state.broadcast&&(group?.publishing?"On air":"Off air"),
-        showFPS&&riding()&&(scene?.fps||"…")+" fps"].filter(Boolean).join(" · ");
+        showFPS&&riding()&&[rendererNames[scene?.backend],(scene?.fps||"…")+" fps"].filter(Boolean).join(" · ")].filter(Boolean).join(" · ");
       if(sourceInfo.textContent!==info)sourceInfo.textContent=info;
       source.classList.toggle("al-stale",!!values.trainerStale);
       data.speed.textContent=display(state.speed*3600/scale,1);
@@ -3093,6 +3098,13 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       refresh();
     }
     let revives=0,reviveTimer,revivedAt=0,mapLevel=1,drawn=false;
+    // A new renderer choice: the next frame builds the view on a new canvas.
+    rebuild=()=>{
+      if(!scene)return;
+      scene.destroy();scene=null;
+      const fresh=canvas.cloneNode(false);
+      canvas.replaceWith(fresh);canvas=fresh;rain.destroy();rain=weatherLayer(canvas);
+    };
     function restore(){
       if(!active||!current()||tag!==instance||!lost)return;
       // Nothing draws while hidden. Wait without spending an attempt.

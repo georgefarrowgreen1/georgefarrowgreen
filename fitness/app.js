@@ -1899,8 +1899,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.27.2";
-const NEWS = "Send to Strava says so plainly when Strava has switched off Fitness’s link, rather than asking you to connect Strava again, which wouldn’t help.";
+const BUILD = "11.28.1";
+const NEWS = "Astra’s 3D ride now draws with WebGPU where your browser supports it, and switches to WebGL by itself if it can’t. On WebGPU the whole peloton is drawn in a handful of draws. You can choose the renderer in Graphics & display, and the frame rate shows which one is drawing.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
