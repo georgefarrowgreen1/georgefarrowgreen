@@ -48,7 +48,7 @@ for t in $TESTS; do
     for i in $(seq 1 150); do [ -f "$S/hubstack.up" ] && break; kill -0 "$HUB" 2>/dev/null || break; sleep 1; done
     [ -f "$S/hubstack.up" ] || { echo "$t: FAILS hub-not-up" | tee -a "$S/results.log"; bad=$((bad + 1)); tail -5 "$S/hubstack.log"; hubstop; continue; }
   fi
-  (cd "$HERE" && timeout 900 node --import ./mapopen.mjs "$t.mjs" "$S" "$S/out/$t" > "$S/$t.log" 2>&1)
+  (cd "$HERE" && timeout "${TEST_TIMEOUT:-900}" node --import ./mapopen.mjs "$t.mjs" "$S" "$S/out/$t" > "$S/$t.log" 2>&1)
   hubstop
   n=$(grep -E '^FAILS' "$S/$t.log" | tail -1 | awk '{print $2}')
   echo "$t: FAILS ${n:-crashed}" | tee -a "$S/results.log"

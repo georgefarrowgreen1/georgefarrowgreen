@@ -499,6 +499,9 @@ export function paintKit(canvas,kit,colour,style={}){
   if(design===1)c.fillRect(0,76,222,29);
   if(design===2)c.fillRect(111,0,111,210);
   if(design===3){c.save();c.rotate(-.53);for(let i=0;i<310;i+=27)c.fillRect(-140,i,350,10);c.restore();}
+  if(design===5)for(let y=60;y<210;y+=34)c.fillRect(0,y,222,15);
+  if(design===6){const fade=c.createLinearGradient(0,70,0,200);fade.addColorStop(0,primary);fade.addColorStop(1,stripe);c.fillStyle=fade;c.fillRect(0,70,222,145);c.fillStyle=stripe;}
+  if(design===7){c.fillRect(0,0,72,215);c.fillRect(150,0,72,215);}
   if(design===4){
     path(c,"M38 154L111 89L190 152V215H38Z",stripe);
     path(c,"M38 135L111 70L190 133V140L111 77L38 142Z","#ffd576");
@@ -519,7 +522,7 @@ export function paintKit(canvas,kit,colour,style={}){
   }
   path(c,"M89 18Q110 13 133 18Q112 36 89 18",dark);
   // Hubs, spokes and rims sit behind the frame.
-  const depth=[4,13,13,10][rim]||4;
+  const depth=[4,11,11,13,8,3][rim]||4;
   const carbon=gradient(c,0,32,0,58,"#596475","#131a23","#020810","#1e2630");
   const mark=(size,ink)=>{
     c.save();c.transform(1,0,-.22,1,0,0);
@@ -534,10 +537,10 @@ export function paintKit(canvas,kit,colour,style={}){
     else for(let i=0;i<20;i++){c.rotate(Math.PI/10);line("M3 1L0 59","#0e1622",.85);}
     disc(c,0,0,60,"#070a0f",model===4?10:7);
     disc(c,0,0,60,model===4?"#be9260":"#303742",.9);
-    disc(c,0,0,57-depth/2,rim===3?"#e9ad45":weave,depth);
+    disc(c,0,0,57-depth/2,rim===3?"#e9ad45":rim===5?"#b9c2cb":weave,depth);
     disc(c,0,0,57-depth,"#71828e",.7);
     disc(c,0,0,63.5,"#8a9eae",.6);
-    if(rim===1||rim===2)for(let i=0;i<3;i++){
+    if(rim===1||rim===2||rim===4)for(let i=0;i<3;i++){
       c.rotate(2*Math.PI/3);c.save();c.translate(0,-50);
       mark(7.4,"#fcfeff");c.restore();
     }

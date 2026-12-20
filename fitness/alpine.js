@@ -25,7 +25,7 @@ import {personalBests,elevationReplay,downloadRideCard,summitCard,finishHeading,
 import {createTiming} from "./astra-timing.js";
 import {h,icon,svg} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
-import {portal,VOLCANO,volcano,bendPreview,publicRoads,dashboardProfile,packetRiders,forecast,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup,roadHeight} from "./alpine-course.js";
+import {portal,VOLCANO,volcano,bendPreview,publicRoads,dashboardProfile,packetRiders,forecast,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,bikeParts,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup,roadHeight} from "./alpine-course.js";
 import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour,skinColour} from "./alpine-scene.js";
 import {summitBend} from "./alpine-scenery.js";
 import {dayCycle,lighting,weatherLayer} from "./alpine-light.js";
@@ -1125,8 +1125,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   }
   function garage(){
     const names=["Ember","Lagoon","Iris","Gold","Sky","Rose","Carbon","Lime","Frost","Glacier"];
-    const list=[names,["Warm","Umber","Peach","Bronze","Deep","Amber"],["Classic","Band","Split","Club stripes","Summit"],
-      bikes.map(b=>b.name),names,["Shallow","Deep section","Aero disc","Gold aero"],["White","Carbon","Matching"],["White","Carbon","Matching"]];
+    const list=[names,["Warm","Umber","Peach","Bronze","Deep","Amber"],["Classic","Band","Split","Club stripes","Summit","Hoops","Fade","Side panels"],
+      bikes.map(b=>b.name),names,["Shallow","Deep section","Aero disc","Gold aero","Mid depth","Alloy classic"],["White","Carbon","Matching"],["White","Carbon","Matching"]];
     const note=h("small",{role:"status"});
     const rack=h("div.al-rack");
     const title=h("h3");
@@ -1137,7 +1137,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       fitOpen=next;
       if(!astraAccount){
         if(next)fit.append(cloud.panel);
-        else note.after(cloud.panel);
+        // (after the kits kept on this device: device first, then the cloud copy of them all)
+        else (equipment.querySelector(".ag-locker")?.closest("details")||note).after(cloud.panel);
       }
       equipment.hidden=next;fit.hidden=!next;
       switcher.firstChild.setAttribute("aria-pressed",String(!next));
@@ -1205,7 +1206,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(i===0&&activities.length<5&&kit[0]!==9){
         choice.lastChild.disabled=true;choice.lastChild.textContent="Glacier · 5 outdoor rides";
       }
-      if(i===2&&!earned.jersey&&kit[2]!==4){choice.lastChild.disabled=true;choice.lastChild.textContent+=" · first summit";}
+      if(i===2&&!earned.jersey&&kit[2]!==4){choice.options[4].disabled=true;choice.options[4].textContent+=" · first summit";}
       if(i===3&&!earned.bike&&kit[3]!==5||i===5&&!earned.wheels&&kit[5]!==3){
         const locked=choice.options[i===3?5:3];
         locked.disabled=true;locked.textContent+=i===3?" · 3 summits":" · 50 km";
@@ -1229,6 +1230,27 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       }
       rack.append(field);
     });
+    // Complete, coherent builds in one tap: frame, wheels, gearing, tyres
+    // and finishing touches. Fit, crank and stem stay as the rider set them.
+    const builds=h("div.ag-builds",{role:"group","aria-label":"Quick builds"});
+    for(const [name,detail,frame,wheels,ring,[large,small],width,look] of [
+      ["Race day","Aero · 60 mm deep",1,1,52,[30,11],28,{}],
+      ["Mountains","Climbing · 34 T",2,4,46,[34,11],28,{decals:1}],
+      ["Time trial","Disc · 56 T",3,2,56,[30,11],25,{}],
+      ["Gravel","42 mm · tan walls",4,5,40,[44,10],42,{tyres:1}],
+      ["Endurance","32 mm · mid depth",6,4,46,[36,11],32,{}],
+      ["Classic","Alloy · cream walls",0,5,50,[30,11],25,{tyres:2,tape:1}]
+    ]){
+      const choose=btn([h("strong",{},name),h("small",{},detail)],()=>{
+        kit[3]=frame;kit[5]=wheels;settings.bike=bikes[frame].mass;
+        settings.parts={...bikeParts(settings.parts,frame),ring,large,small,width};
+        for(const key of ["decals","tyres","tape"])if(look[key])style[key]=look[key];else delete style[key];
+        note.textContent=name+" build fitted.";redraw();
+      });
+      choose.setAttribute("aria-pressed",String(kit[3]===frame&&kit[5]===wheels&&settings.parts?.ring===ring&&settings.parts?.width===width));
+      builds.append(choose);
+    }
+    rack.before(h("p.ag-builds-title",{},"Quick builds"),builds);
     update();
     const store=async(slots=wardrobe.slots)=>{
       if(wardrobe.saving||!current())return false;

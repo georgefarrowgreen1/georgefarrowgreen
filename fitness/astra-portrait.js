@@ -14,7 +14,7 @@ export async function riderPortrait(storage, owner) {
     if (owner) saved = await storage.get(["alpine-kit", owner]);
   } catch { /* The default kit also works when local storage is unavailable. */ }
   const kit = saved?.kit ?? saved;
-  const [colour,tone,pattern,frame,tint,rim,lid,boots] = [10,6,5,7,10,4,3,3].map((limit,i) =>
+  const [colour,tone,pattern,frame,tint,rim,lid,boots] = [10,6,8,7,10,6,3,3].map((limit,i) =>
     Number.isInteger(kit?.[i]) && kit[i] >= 0 && kit[i] < limit ? kit[i] : 0);
   const style = visibleStyle(saved?.style);
   const jersey = style.primary || paints[colour], trim = style.secondary || "#0c1122";
@@ -40,7 +40,7 @@ export async function riderPortrait(storage, owner) {
   // Wheelbase 1.01 m. The tyre contact points, hoods, saddle and both
   // pedal spindles are fixed, even when the build or kit changes.
   function wheel(x,rear) {
-    const rubber = tyre * .086, depth = [1.9,4.9,5.5,4.9][rim], r = 29-rubber;
+    const rubber = tyre * .086, depth = [1.9,4.9,5.5,5.5,3.6,1.6][rim], r = 29-rubber;
     const disc = rear && rim === 2;
     const spokes = Array.from({length:10},(_,i)=>
       `<path transform="rotate(${i*18})" d="M-1 -27L1 27"/>`).join("");
@@ -51,7 +51,7 @@ export async function riderPortrait(storage, owner) {
       ${disc ? `<circle r="${r}" fill="${dark}"/>` :
         `<g stroke="#aec4d8" stroke-width=".21" opacity=".78">${spokes}</g>`}
       <circle r="${r-depth/2}" fill="none" stroke="${dark}" stroke-width="${depth+.25}"/>
-      <circle r="${r}" fill="none" stroke="${rim===3 ? "#ffd375" : "#67778e"}" stroke-width=".56"/>
+      <circle r="${r}" fill="none" stroke="${rim===3 ? "#ffd375" : rim===5 ? "#c7cfd8" : "#67778e"}" stroke-width=".56"/>
       <circle r="${r-depth}" fill="none" stroke="#a2b9d2" stroke-width=".32"/>
       <circle r="${r-depth/2}" fill="none" stroke="${rim===3 ? "#e0ae60" : "#c9d6e8"}" opacity=".86"
         stroke-width="${depth*.53}" pathLength="90" stroke-dasharray="4 1 1 24" transform="rotate(-40)"/>
@@ -158,7 +158,10 @@ export async function riderPortrait(storage, owner) {
       path("M108 14L120 40L127 38L116 12Z",trim),
       path("M102 32L141 16L142 40L109 42Z",trim),
       line("M101 19L121 41M108 16L128 38M115 13L135 35M122 10L142 32",trim,3,.84),
-      path("M97 13L121 22L117 44H96Z",trim)+line("M104 13L124 20L120 39","#ffa82b",1.5)
+      path("M97 13L121 22L117 44H96Z",trim)+line("M104 13L124 20L120 39","#ffa82b",1.5),
+      line("M96 20L140 20M96 28L140 28M96 36L140 36",trim,3.2,.9),
+      path("M94 33L142 25L142 44H94Z",trim,.9),
+      path("M94 14L101 14L103 44H94ZM132 8L142 8L142 44L134 44Z",trim)
     ];
     return `
       ${path("M131 27L140 27L146 44L161 51L160 54L140 49Z",skin)}

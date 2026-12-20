@@ -173,6 +173,7 @@ uniform vec3 fit,shades,drive;
 uniform vec4 trim;
 uniform highp int bib;
 uniform vec2 equipment,downwind;
+uniform vec3 accessory; // transfers, tyre sidewalls, bar tape
 uniform vec4 weather;
 uniform mat3 basis;
 uniform float time,transport,season;
@@ -393,12 +394,26 @@ void main(){
       }else if(part==8||part==55){
         // Place the transfers on deep carbon only. Share wheel spin,
         // steering and motion filtering with the rim beneath them.
-        if(part==55&&(equipment.y==0.||castShadow==1)){gl_Position=vec4(0.,0.,2.,1.);return;}
+        if(part==55&&(equipment.y==0.||equipment.y==5.||castShadow==1)){gl_Position=vec4(0.,0.,2.,1.);return;}
         vec2 axle=vec2(.342,st.x);
         float radius=length(pos.yz-axle);
-        if(st.y>0.&&equipment.y>0.)
-          pos.yz=axle+(pos.yz-axle)*(1.-(equipment.y==2.&&st.x<0.?.94:.14)*st.y);
+        // Rim depth below the bead seat at 327 mm: shallow 34, deep 60,
+        // gold aero 68, mid 45 and a 30 mm alloy box section. Rear disc.
+        float inner=equipment.y==4.?.282:equipment.y==3.?.259:equipment.y==5.?.297:.267;
+        float sink=equipment.y==2.&&st.x<0.?.94:equipment.y==0.?0.:1.-inner/.293;
+        if(st.y>0.)pos.yz=axle+(pos.yz-axle)*(1.-sink*st.y);
         if(st.y>0.&&equipment.y==3.)tint=vec3(.99,.68,.106);
+        if(part==55){
+          // Letters sit centred in the visible rim band at about 40% of its depth.
+          float mid=.5*(inner+.323),tall=.4*(.323-inner);
+          pos.yz=axle+(pos.yz-axle)/max(radius,.001)*(mid+(radius-.287)/.041*tall);
+          if(accessory.x==1.)tint=vec3(.15,.16,.185);
+          if(accessory.x==2.)tint=vec3(.86,.64,.27);
+        }else{
+          if(equipment.y==5.&&radius>.285&&radius<.328&&rgb.r>.03&&rgb.r<.06){tint=vec3(.69,.71,.74);kind=43;}
+          if(rgb.r>.063&&rgb.r<.065&&equipment.y==5.){tint=vec3(.62,.65,.69);kind=43;}
+          if(rgb.r>.11&&rgb.r<.116&&accessory.y>0.)tint=accessory.y==1.?vec3(.62,.43,.24):vec3(.84,.77,.6);
+        }
         // Grow only the inflated casing, keeping the bead on the rim.
         if(radius>.327){
           pos.x*=1.+bikeSet.z/.028*smoothstep(.327,.333,radius);
@@ -464,6 +479,7 @@ void main(){
         }
         if(part==56||part==57){
           kind=part;
+          if(part==56&&rgb.r>.1)tint=accessory.z==1.?vec3(.86,.85,.82):accessory.z==2.?paint:tint;
           uv.x=part==57?p.z*246.+p.y*102.:st.x;
         }
         // The entire bar, including the drops, follows stem reach and
@@ -484,6 +500,9 @@ void main(){
           kind=46;uv.y=1.;
           tint=paint.g>.7&&paint.b>.62&&paint.r<.51?vec3(1.,.073,.52):
             dot(paint,vec3(.25,.65,.1))>.68?vec3(.035,.064,.097):vec3(.97,.99,1.);
+          // Stealth: gloss tone-on-tone. Gold leaf for the special editions.
+          if(accessory.x==1.)tint=paint*.62+vec3(.055,.058,.066);
+          if(accessory.x==2.)tint=vec3(.86,.64,.27);
         }
         float profile=equipment.x==3.?1.51:equipment.x==1.?1.35:equipment.x==2.?.72:equipment.x==6.?1.12:1.;
         pos.yz=st.xy+profile*(p.yz-st.xy);
@@ -1666,6 +1685,9 @@ void main(){
         c=mix(ink,c,smoothstep(.092,.098,chevron));
         c=mix(c,vec3(1.,.66,.17),1.-smoothstep(.009,.013,abs(chevron-.124)));
       }
+      if(style==5.)c=mix(c,ink,.92*(1.-smoothstep(.19,.23,abs(fract(uv.y*7.+.35)-.5))));
+      if(style==6.)c=mix(c,ink,.94*smoothstep(.32,-.02,uv.y));
+      if(style==7.)c=mix(c,ink,.92*smoothstep(.088,.1,abs(uv.x)));
       if(style==0.)c*=.79+.27*smoothstep(-.14,.12,uv.y);
     }else if(kind==9){
       // Blades are shaded where they meet the turf, paler towards the

@@ -5,7 +5,7 @@ export function visibleStyle(value) {
   const result={};
   // Every rider, paint and fit option is a three-way visual preset. Numeric
   // measurements, age in years and raw profile data are never accepted.
-  for(const key of ["build","stature","face","ageLook","beard","glasses","hair","hairTint","finish","bars","geometry","saddle","number"]){
+  for(const key of ["build","stature","face","ageLook","beard","glasses","hair","hairTint","finish","bars","geometry","saddle","decals","tyres","tape","number"]){
     const n=value[key];
     if(Number.isInteger(n)&&n>0&&n<=(key==="number"?999:2))result[key]=n;
   }
@@ -21,7 +21,7 @@ export const pressures=Array.from({length:10},(_,i)=>30+i*10);
 
 // Do not initialise the 3D road network in a Worker. The contract tests check
 // these limits against the garage's actual component and frame catalogues.
-const kitSizes = [10, 6, 5, 7, 10, 4, 3, 3];
+const kitSizes = [10, 6, 8, 7, 10, 6, 3, 3];
 const choices = {
   size: [48, 50, 52, 54, 56, 58, 60],
   stem: [80, 90, 100, 110, 120, 130],

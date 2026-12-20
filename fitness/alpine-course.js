@@ -675,7 +675,7 @@ export const bikes=[
   {name:"Endurance",mass:9.5,drag:.005,roll:1.025}
 ];
 // Compact fixed palette IDs are the only appearance values sent to friends.
-export const kitSizes=[10,6,5,7,10,4,3,3];
+export const kitSizes=[10,6,8,7,10,6,3,3];
 export function outfit(value){
   return kitSizes.map((limit,i)=>Number.isInteger(value?.[i])&&value[i]>=0&&value[i]<limit?value[i]:0);
 }
@@ -735,7 +735,7 @@ export function riderPhysics(weight, heightCm, position="hoods", bike=9, equipme
   const roadCdA=.007184*height**.725*kg**.425*.174;
   const index=equipment.equal?0:outfitFrame(equipment.frame);
   const frame=bikes[index];
-  const wheel=equipment.equal?0:[0,1,2,1][equipment.wheel]??0;
+  const wheel=equipment.equal?0:[0,1,2,1,1,0][equipment.wheel]??0;
   const parts=bikeParts(equipment.equal?null:equipment.parts,index);
   // Approximate the extra casing as 11 grams per mm, at the rim. The rider's
   // entered bike + kit mass is all-inclusive, so don't add it a second time.

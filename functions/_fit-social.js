@@ -991,7 +991,7 @@ export async function rideWorld(env, me, b) {
         .bind(me,session,now,edge,s,dir,speed,pick):
       D.prepare(`UPDATE fs_world SET updated=?3,edge=?4,metres=?5,direction=?6,speed=?7,fork=?8 WHERE rider=?1 AND session=?2
         AND COALESCE((SELECT event FROM fs_astra_here WHERE rider=?1),'')=?9`).bind(me,session,now,edge,s,dir,speed,pick,race?.id||""));
-    const sizes=[10,6,5,7,10,4,3,3];
+    const sizes=[10,6,8,7,10,6,3,3];
     if(b.kit!=null && (!Array.isArray(b.kit)||b.kit.length!==sizes.length ||
         sizes.some((limit,i)=>!Number.isInteger(b.kit[i])||b.kit[i]<0||b.kit[i]>=limit)))
       fail(400,"Choose a valid rider kit.");

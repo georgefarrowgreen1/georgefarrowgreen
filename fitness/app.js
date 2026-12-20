@@ -1899,8 +1899,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.19.1";
-const NEWS = "Ride maps are always on: your rides show on a real map in Activities and in Club’s feed, and Astra rides on Astra’s own map (On Tap is still in Settings). Rides now come in two kinds: Ride, on the road, and Astra, ridden in Astra, each with its own label, icon and filter.";
+const BUILD = "11.20.1";
+const NEWS = "Astra’s Garage has Quick builds (Race day, Mountains, Time trial, Gravel, Endurance and Classic), new Mid depth and Alloy classic wheels, Hoops, Fade and Side panels jerseys, and logo, tyre wall and bar tape choices. Bikes look more like the real thing, with true rim depths, neater rim logos and black bladed spokes. Cloud setup now shows at a glance whether your setup is backed up.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

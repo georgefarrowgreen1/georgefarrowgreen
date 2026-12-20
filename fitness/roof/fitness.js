@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.19.1";
-export const NEWS = "Ride maps are always on: your rides show on a real map in Activities and in Club’s feed, and Astra rides on Astra’s own map (On Tap is still in Settings). Rides now come in two kinds: Ride, on the road, and Astra, ridden in Astra, each with its own label, icon and filter.";
+export const BUILD = "11.20.1";
+export const NEWS = "Astra’s Garage has Quick builds (Race day, Mountains, Time trial, Gravel, Endurance and Classic), new Mid depth and Alloy classic wheels, Hoops, Fade and Side panels jerseys, and logo, tyre wall and bar tape choices. Bikes look more like the real thing, with true rim depths, neater rim logos and black bladed spokes. Cloud setup now shows at a glance whether your setup is backed up.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

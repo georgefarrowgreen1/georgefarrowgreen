@@ -1070,7 +1070,7 @@ function bikeDecals(m){
     });
     for(const axle of [-.428,.582])for(let i=0;i<3;i++){
       stamp(d,55,(x,y)=>{
-        const a=i*TAU/3+x*.145,r=.287+y*.041;
+        const a=i*TAU/3+x*.082,r=.287+y*.041;
         return [.342+r*cos(a),axle+r*sin(a),axle,0];
       });
     }
@@ -1228,7 +1228,7 @@ function forkBlades(m){
 function bicycle(m) {
   const rear=[0,.342,-.428],front=[0,.342,.582],bb=[0,.277,0];
   const tube=(a,b,r,color=paint)=>m.tube(a,b,r,r,color,6);
-  const dark=[.031,.036,.051],rubber=[.026,.027,.038];
+  const dark=[.031,.036,.051],rubber=[.026,.027,.038],spoke=[.064,.067,.076];
   let first=0;
   const group=(kind,x=0,y=0)=>{
     for(let i=first;i<m.data.length;i+=12){m.data[i+9]=x;m.data[i+10]=y;m.data[i+11]=kind;}
@@ -1275,7 +1275,7 @@ function bicycle(m) {
     if(!m.low)for(let i=0;i<sides;i++){
       if(i%2===0){
         const x=i%4?.03:-.03;
-        m.tube(p(i+(i%8<4?6:-6),.019,x),p(i,.314),.0011,.0009,alloy,3);
+        m.tube(p(i+(i%8<4?6:-6),.019,x),p(i,.314),.0012,.001,spoke,3);
       }
       m.quad(p(i,.079,-.037),p(i+1,.079,-.037),p(i+1,.065,-.037),p(i,.065,-.037),alloy,[-1,0,0]);
       if(i%8===0)m.tube(p(i,0,-.037),p(i+2,.068,-.037),.004,.004,alloy,3);
@@ -2523,7 +2523,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
   };
   // Two shared, indexed meshes per detail level. The palette is evaluated
   // once per rider, then reused unmodified by the shadow and colour passes.
-  const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","bore","boreAxis","vent","tube","lavaLight","shelter","opacity","season","snowRise","front","stormBank","detailLevel","ranges","origin","jersey","shoe","paint","equipment","weather","roadFilm","downwind","windTravel","cloudTravel","kitIndex","complexion","helmet","roadNormal","basis","bones","cockpit","groom","hairColor","finish","freehub","shifting","flutter","spin","steer","actor","castShadow"]
+  const controls=Object.fromEntries(["fit","trim","shades","bib","drive","seaAir","chassis","spraySpeed","bore","boreAxis","vent","tube","lavaLight","shelter","opacity","season","snowRise","front","stormBank","detailLevel","ranges","origin","jersey","shoe","paint","equipment","weather","roadFilm","downwind","windTravel","cloudTravel","kitIndex","complexion","helmet","roadNormal","basis","bones","cockpit","groom","hairColor","finish","accessory","freehub","shifting","flutter","spin","steer","actor","castShadow"]
     .map(name=>[name,uniform(name)]));
   const bikeSet=uniform("bikeSet"),cogs=uniform("cogs[0]"),brakes=uniform("brakes");
   const chain=uniform("chain[0]"),guide=new Float32Array(32);
@@ -2576,6 +2576,8 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false){
       gl.uniform4f(controls.trim,...(trim||carbon),Number(!!trim));
       gl.uniform1i(controls.bib,Number.isInteger(style.number)?clamp(style.number,0,999):0);
       gl.uniform2f(controls.finish,style.finish||0,parts?.material??0);
+      // Transfers, tyre sidewalls and bar tape: three-way presets like finish.
+      gl.uniform3f(controls.accessory,style.decals||0,style.tyres||0,style.tape||0);
       gl.uniform3fv(controls.hairColor,hairTones[style.hairTint]||hairTones[0]);
       gl.uniform3fv(controls.shades,visors[style.glasses]||visors[0]);
       gl.uniform3fv(controls.jersey,jersey);gl.uniform1f(controls.kitIndex,pattern);

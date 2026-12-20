@@ -58,35 +58,75 @@ export async function setupRequest(owner,write,{accountSetup,astraAccount,mac,si
 
 // Read only when the rider opens the disclosure. All replacements are explicit.
 // A redraw, account switch or ride start invalidates pending restores.
+// The panel says first whether the cloud copy matches this device (Up to date,
+// Changes to save, Not backed up), then offers the one action that state needs
+// most as the primary button; replacing or deleting is always asked first.
+const setupWords=setup=>{
+  if(!setup)return "";
+  const bike=bikes[setup.kit?.[3]]?.name||"Road",kits=setup.slots?.filter(Boolean).length||0,
+    routes=setup.preferences?.favorites?.length||0;
+  return [bike+(/bike$/i.test(bike)?"":" bike"),kits?kits+" saved kit"+(kits===1?"":"s"):"no saved kits",
+    routes?routes+" favourite route"+(routes===1?"":"s"):""].filter(Boolean).join(" · ");
+};
+const sameSetup=(a,b)=>{
+  try{return !!a&&!!b&&JSON.stringify(setupSnapshot(a))===JSON.stringify(setupSnapshot(b));}catch{return false;}
+};
 export function cloudGarage({owner,current,offline,view,btn,snapshot,restore,accountSetup,astraAccount,mac}){
   const service=astraAccount?"Astra":"InFlite",destination=astraAccount?"Astra":"cloud";
-  const heading=h("summary",{},icon("cloud",18),"Cloud setup");
+  const pill=h("span.ag-sync-pill",{hidden:true});
+  const heading=h("summary",{},icon("cloud",18),"Cloud setup",pill);
   if(astraAccount)heading.append(h("small.ag-scope",{},"Astra account"));
-  const status=h("small",{role:"status","aria-live":"polite"});
+  const glyph=h("span.ag-sync-icon",{"aria-hidden":"true"}),headline=h("b"),detail=h("small");
+  const card=h("div.ag-sync-card",{hidden:true},glyph,h("span",{},headline,detail));
+  const status=h("small.ag-sync-status",{role:"status","aria-live":"polite"});
   const actions=h("div.ag-cloud-actions");
+  const more=h("div.ag-cloud-more");
+  const what=h("details.ag-what",{},h("summary",{},"What’s saved"),
+    h("ul",{},h("li",{},"Your bike, kit and all three kit slots"),h("li",{},"Display, wheel size and gradient strength"),
+      h("li",{},"Favourite Astra routes")),
+    h("p",{},"Not saved: device pairings, body measurements and personal roads."));
   const panel=h("details.ag-tailor.ag-cloud",{open:view.cloud},heading,
-    h("small",{},"Save your kit slots, bike, display, wheel size, gradient strength and favourite Astra routes privately in "+service+". Pairings, measurements and personal roads stay separate."),
-    status,actions);
+    h("small.ag-cloud-lede",{},"Keep this setup privately in "+service+" and use it on your other devices."),
+    card,status,actions,more,what);
   let remote,busy=false,disposed=false;
   const live=()=>!disposed&&panel.isConnected&&current();
-  const focus=node=>{if(panel.open&&live())node.focus({preventScroll:true});};
+  const focus=node=>{if(node&&panel.open&&live())node.focus({preventScroll:true});};
   const conflict="Your cloud setup changed on another device.";
+  // → "none" (not backed up), "same", "changed" (this device differs), or null (unknown)
+  const state=()=>{
+    if(!remote)return null;
+    if(!remote.setup)return "none";
+    const mine=snapshot();
+    return mine&&sameSetup(mine,remote.setup)?"same":"changed";
+  };
+  function paintState(){
+    const now=state();
+    const [word,title,text,ic]={
+      none:["Not backed up","Not backed up yet","Save to "+destination+" to use this setup on your other devices.","cloud"],
+      same:["Up to date","Up to date",setupWords(remote?.setup),"check"],
+      changed:["Changes to save","This device has changes",service+" has: "+setupWords(remote?.setup),"upload"]
+    }[now]||[];
+    pill.hidden=card.hidden=!now;
+    if(!now)return now;
+    pill.textContent=word;pill.dataset.state=card.dataset.state=now;
+    glyph.replaceChildren(icon(ic,18));headline.textContent=title;detail.textContent=text;
+    view.cloudState=now;
+    return now;
+  }
   function show(message){
-    status.textContent=message;
-    actions.replaceChildren();
+    status.textContent=message||"";
+    actions.replaceChildren();more.replaceChildren();
+    const now=paintState();
     if(!remote){
       if(!offline)actions.append(btn("Check again",()=>run("check")));
       return;
     }
-    actions.append(btn([icon("upload",16),"Save to "+destination],()=>remote.setup?ask("save"):run("save")));
-    if(remote.setup)actions.append(
-      btn([icon("download",16),"Load from "+destination],()=>ask("load")),
-      btn([icon("trash",16),"Delete from "+destination],()=>ask("delete"),".ag-remove"));
-  }
-  function summary(){
-    if(!remote.setup)return "No setup saved in "+service+" yet.";
-    const count=remote.setup.slots.filter(Boolean).length;
-    return bikes[remote.setup.kit[3]].name+" · "+count+" saved kit"+(count===1?"":"s");
+    const save=btn([icon("upload",16),"Save to "+destination],()=>remote.setup?ask("save"):run("save"),now==="same"?"":".ag-primary");
+    if(remote.setup){
+      const load=btn([icon("download",16),"Load from "+destination],()=>ask("load"));
+      actions.append(save,load);
+      more.append(btn([icon("trash",15),"Delete from "+destination],()=>ask("delete"),".ag-remove"));
+    }else actions.append(save);
   }
   function ask(action){
     const [prompt,title]={
@@ -94,9 +134,11 @@ export function cloudGarage({owner,current,offline,view,btn,snapshot,restore,acc
       load:["Replace your current setup, favourites and all three kit slots on this device?","Load setup"],
       delete:["Remove the cloud copy? Kits on your devices will stay saved.","Delete setup"]
     }[action];
-    status.textContent=prompt;
-    const cancel=btn("Cancel",()=>{show(summary());focus(actions.firstChild);});
-    actions.replaceChildren(cancel,btn(title,()=>run(action),action==="delete"?".ag-remove":""));
+    status.textContent="";
+    more.replaceChildren();
+    const cancel=btn("Cancel",()=>{show();focus(actions.firstChild);});
+    const ok=btn(title,()=>run(action),action==="delete"?".ag-remove.ag-danger":".ag-primary");
+    actions.replaceChildren(h("p.ag-confirm",{},prompt),cancel,ok);
     focus(cancel);
   }
   async function run(action){
@@ -109,7 +151,8 @@ export function cloudGarage({owner,current,offline,view,btn,snapshot,restore,acc
     if(!before&&(loading||action==="save")){show("Check the bike weight in Rider setup.");return;}
     busy=true;
     const focused=actions.contains(document.activeElement);
-    actions.replaceChildren();
+    actions.replaceChildren();more.replaceChildren();
+    panel.setAttribute("aria-busy","true");
     status.textContent=checking?"Checking "+service+"…":loading?"Loading setup…":action==="delete"?"Deleting setup…":"Saving setup…";
     try{
       const result=await setupRequest(owner,checking||loading?undefined:
@@ -124,7 +167,7 @@ export function cloudGarage({owner,current,offline,view,btn,snapshot,restore,acc
         return;
       }
       remote=result;
-      show(checking?summary():action==="save"?"Setup saved to "+service+".":"Cloud setup deleted.");
+      show(checking?"":action==="save"?"Setup saved to "+service+".":"Cloud setup deleted.");
     }catch(error){
       if(!live())return;
       remote=null;
@@ -132,9 +175,13 @@ export function cloudGarage({owner,current,offline,view,btn,snapshot,restore,acc
         "Couldn’t reach your cloud setup. Check your connection and try again.");
     }finally{
       busy=false;
+      panel.removeAttribute("aria-busy");
       if(focused&&actions.firstChild&&document.activeElement===document.body)focus(actions.firstChild);
     }
   }
+  // (edits made with the panel open: its state said again as you come back to it)
+  panel.addEventListener("focusin",()=>{if(remote&&!busy&&!actions.querySelector(".ag-confirm"))paintState();});
+  panel.addEventListener("pointerenter",()=>{if(remote&&!busy&&!actions.querySelector(".ag-confirm"))paintState();});
   panel.ontoggle=()=>{
     if(!live())return;
     view.cloud=panel.open;
@@ -312,7 +359,9 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book,setting
   ]);
   choices(chassis,[
     ["finish","Finish",["Gloss","Satin","Matte"]],["geometry","Reach",["Balanced","Compact","Long"]],
-    ["bars","Bar width",["40 cm","36 cm","44 cm"]],["saddle","Saddle height",["Neutral","−2 cm","+2 cm"]]
+    ["bars","Bar width",["40 cm","36 cm","44 cm"]],["saddle","Saddle height",["Neutral","−2 cm","+2 cm"]],
+    ["decals","Logos",["White","Stealth","Gold"]],["tyres","Tyre walls",["Black","Tan","Cream"]],
+    ["tape","Bar tape",["Black","White","Frame colour"]]
   ]);
   const build=components({chassis,kit,settings,label,select,btn,update,metric});
   const fitNote=h("small",{role:"status"});
