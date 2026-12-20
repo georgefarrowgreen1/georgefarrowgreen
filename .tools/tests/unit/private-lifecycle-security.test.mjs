@@ -132,7 +132,7 @@ test('Fitness warm cached-profile adoption keeps its already pending validation 
  const job=deferred(),S={me:null,sums:new Map()},writes=[],noop=()=>{};
  const api=run(fitness,['privateLease','privateLive','privateCheck','endPrivateWork','arrive','fetchMe'],{
   S,recorder:null,held:new Map(),healthView:()=>{},A:{me:()=>job.promise,workoutIds:()=>[]},lastMe:{put:m=>writes.push(m)},lookOf:noop,adopt:noop,rescale:x=>x,P:()=>({}),
-  document:{body:{classList:{remove:noop}}},drawTabs:noop,sumUp:noop,render:noop,estimate:noop,background:noop,
+  document:{body:{classList:{remove:noop}}},drawTabs:noop,sumUp:noop,render:noop,estimate:noop,background:noop,unsent:noop,
  },'let privateEpoch=0,meBase=null,routeView=null;');
  const pending=api.fetchMe({id:'ann',at:1});api.arrive({id:'ann',acts:[],signedIn:true},true);
  job.resolve({id:'ann',signedIn:true,acts:[],at:2});assert.equal((await pending).id,'ann');assert.equal(writes.length,1);
