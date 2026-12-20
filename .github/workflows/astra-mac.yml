@@ -22,6 +22,8 @@ permissions:
 # !cancelled(). A skipped fallback must not skip Intel or publish either:
 # those ifs use always(). Intel joins the slices, launches the universal disk,
 # and publish ships that disk. An existing release has its disk replaced.
+# Creating a release branch does not start this workflow (its first push has
+# nothing to compare paths with), so a manual run on that branch publishes too.
 jobs:
   silicon-primary:
     name: Apple silicon (macos-15)
@@ -140,7 +142,7 @@ jobs:
   publish:
     needs: [silicon-primary, silicon-fallback, intel, intel-retry]
     if: >-
-      ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/release/astra-mac-12.2.1' &&
+      ${{ always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/release/astra-mac-12.2.1' &&
           (needs.intel.result == 'success' || needs.intel-retry.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
