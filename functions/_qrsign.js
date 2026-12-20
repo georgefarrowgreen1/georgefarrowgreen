@@ -26,13 +26,9 @@ import { HttpError, db, hex, sha256, randomToken, limit, clientIp, clientNet, de
 import { cfOf } from "./_sites.js";
 
 const TTL = 2 * 60e3, CODE = /^[A-Za-z0-9_-]{32}$/, WORD = /^[A-Za-z0-9_-]{43}$/;
-// (the phone's sign-in its yes came from, kept with the code (session): a column added after the table, here as it's
-// first wanted)
-let made = false;
+// (the phone's sign-in its yes came from, kept with the code (session): made by the database's migrations: migrations/)
 async function ready(env) {
-  const D = await db(env);
-  if (!made) { await D.prepare("ALTER TABLE pg_qrsign ADD COLUMN session TEXT").run().catch(() => {}); made = true; }
-  return D;
+  return db(env);
 }
 const GONE = "That code has run out. The computer makes a new one by itself: scan that instead.";
 // (looking at a code, or answering one: only from a phone that's just shown it's you, and not one handed over from an app)

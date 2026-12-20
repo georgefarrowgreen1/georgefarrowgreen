@@ -1,5 +1,5 @@
 import { HttpError } from './_pigeon.js';
-import { tablesOnce } from './_fitness.js';
+import { fitdb } from './_fitness.js';
 import { hiveOwner } from './_hive-service.js';
 import { recipients } from './_hive-ride-watchdog.js';
 import { pushToSub } from './_notify.js';
@@ -10,9 +10,7 @@ import { cyclingSummary } from './_hive-fitness.js';
 const names = {morning:'Morning briefing',inbox:'Inbox review',training:'Training week',markets:'Portfolio review',race:'Race preparation'};
 const invalid = () => { throw new HttpError(400,'Check the routine, day and time.'); };
 async function store(env) {
-  const db = await tablesOnce(env,'hive_routines', async D => {
-    await D.batch([D.prepare('CREATE TABLE IF NOT EXISTS hive_routines(user_id TEXT NOT NULL REFERENCES pg_users(id) ON DELETE CASCADE, kind TEXT NOT NULL, weekday INTEGER NOT NULL, minute INTEGER NOT NULL, zone TEXT NOT NULL, version TEXT NOT NULL, last_day TEXT, expires INTEGER NOT NULL, PRIMARY KEY(user_id,kind))')]);
-  });
+  const db = await fitdb(env); // (made by the database's migrations: migrations/)
   return db.withSession ? db.withSession('first-primary') : db;
 }
 

@@ -1,5 +1,5 @@
 import {HttpError,DAY,randomToken,hex,sha256,requireFresh} from './_pigeon.js';
-import {tablesOnce} from './_fitness.js';
+import {fitdb} from './_fitness.js';
 export const CAPABILITIES=Object.freeze({
  'files.content-search':{title:'Search inside documents',detail:'Read owned text documents to return matching excerpts.'},
  'calendar.subscription':{title:'Calendar subscriptions',detail:'Fetch read-only Google Calendar or Outlook feeds you choose.'},
@@ -8,12 +8,8 @@ export const CAPABILITIES=Object.freeze({
  'files.transfer.fitness':{title:'Files to Fitness',detail:'Prepare a chosen training or route file for import.'},
 });
 export const ownerExists='EXISTS(SELECT 1 FROM pg_users WHERE id=?1 AND delete_at IS NULL)';
-export async function securitydb(env){const D=await tablesOnce(env,'security-module-v1',X=>X.batch([
- X.prepare('CREATE TABLE IF NOT EXISTS ifl_security_permissions(user_id TEXT NOT NULL,capability TEXT NOT NULL,mode TEXT NOT NULL,version INTEGER NOT NULL,modified INTEGER NOT NULL,PRIMARY KEY(user_id,capability))'),
- // Approvals use session_hash and deliberately never follow session hand-back/repointing.
- X.prepare('CREATE TABLE IF NOT EXISTS ifl_security_tickets(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,session_hash TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,expires INTEGER NOT NULL,remaining INTEGER NOT NULL DEFAULT 1,policy_version INTEGER NOT NULL DEFAULT -1)'),
- X.prepare('CREATE INDEX IF NOT EXISTS ifl_security_tickets_owner ON ifl_security_tickets(user_id,expires)')
- ]));return D.withSession?D.withSession('first-primary'):D;}
+// (made by the database's migrations: migrations/)
+export async function securitydb(env){const D=await fitdb(env);return D.withSession?D.withSession('first-primary'):D;}
 export function fields(b,allowed){if(!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).some(k=>!allowed.includes(k)))throw new HttpError(400,'Check the Security Module request.');}
 export function capability(key){if(typeof key!=='string'||!Object.hasOwn(CAPABILITIES,key))throw new HttpError(400,'Choose a supported permission.');return key;}
 export function targetFor(key,value=''){capability(key);if(typeof value!=='string')throw new HttpError(400,'Choose a valid resource.');if(key.startsWith('files.transfer.')){if(!/^[A-Za-z0-9_-]{1,80}$/.test(value))throw new HttpError(400,'Choose a valid file.');return value;}if(key==='calendar.subscription'){if(!/^(?:[a-f0-9]{32}|[a-f0-9]{64})$/.test(value))throw new HttpError(400,'Choose a calendar connection.');return value;}if(value!=='')throw new HttpError(400,'That permission does not take a file.');return '';}

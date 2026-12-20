@@ -10,6 +10,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db } from "../../../functions/_pigeon.js";
 import { wxdb } from "../../../functions/_wxpush.js";
 import { fitdb } from "../../../functions/_fitness.js";
@@ -29,7 +30,7 @@ const MIN = 60e3, H = 60 * MIN, DAY = 24 * H, LON = "Europe/London";
 const at = (h, m = 0, d = 2) => Date.UTC(2026, 10, d, h, m);                // (Monday 2 November 2026: London on GMT)
 
 // ---- the database ----
-const sql = new DatabaseSync(":memory:");
+const sql = migrate(new DatabaseSync(":memory:"));
 const val = (a) => a.map((x) => (typeof x === "boolean" ? +x : x === undefined ? null : x));
 const st = (q, a = []) => ({ q, bind: (...b) => st(q, b), first: async () => sql.prepare(q).get(...val(a)) ?? null,
   all: async () => ({ results: sql.prepare(q).all(...val(a)), meta: {} }), run: async () => ({ meta: { changes: Number(sql.prepare(q).run(...val(a)).changes) } }) });

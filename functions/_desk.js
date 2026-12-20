@@ -139,7 +139,6 @@ export async function tellFixed(env, code, t = Date.now()) {
   let told = 0;
   try {
     const D = await bugsTable(env);
-    await D.prepare("CREATE TABLE IF NOT EXISTS desk_told (code TEXT NOT NULL, user_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (code, user_id))").run();
     const { results } = await D.prepare(`SELECT b.user_id, MIN(b.at) AS first, MAX(b.app) AS app, MAX(b.version) AS version, u.name, u.handle, u.email, u.email_ok, u.delete_at, u.notify_prefs
       FROM pg_bugs b JOIN pg_users u ON u.id = b.user_id WHERE b.code = ?1 AND b.user_id IS NOT NULL AND b.at > ?2
         AND NOT EXISTS (SELECT 1 FROM desk_told d WHERE d.code = b.code AND d.user_id = b.user_id) GROUP BY b.user_id LIMIT 50`).bind(code, t - 60 * DAY).all();

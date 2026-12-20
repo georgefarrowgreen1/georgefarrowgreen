@@ -1,12 +1,12 @@
-// Fitness's tables (functions/_fitness.js fitdb and tablesOnce), against a database of their own (Node's own SQLite in
-// memory, standing in for D1): each part's tables made once for each change to them, so a new copy of the server,
-// with everything made already, makes one look and no more before it can answer
+// Fitness's API over its tables (functions/_fitness.js fitdb; the tables are the database's migrations'), against a
+// database of its own (Node's own SQLite in memory, standing in for D1)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 
 function d1(said) {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const st = (sql, args = []) => ({
     bind: (...a) => st(sql, a),
     first: async () => { said.push(sql); return s.prepare(sql).get(...args) ?? null; },
@@ -20,34 +20,6 @@ function d1(said) {
 let copies = 0;
 const server = () => import(`../../../functions/_fitness.js?copy=${++copies}`);
 
-test("a part's tables: made once, then known from fitdb's one look, even by a new copy of the server", async () => {
-  const said = [], env = { DB: d1(said) };
-  let made = 0;
-  const make = async (D) => { made++; await D.prepare("CREATE TABLE IF NOT EXISTS fx_try (id TEXT PRIMARY KEY)").run(); };
-  // (the first: everything made, and kept as made)
-  const first = await server();
-  await first.tablesOnce(env, "try", make);
-  assert.equal(made, 1);
-  await first.tablesOnce(env, "try", make);
-  assert.equal(made, 1, "not made again by the same copy");
-  // (a new copy, everything made already: one look, nothing made)
-  said.length = 0;
-  const second = await server();
-  const D = await second.tablesOnce(env, "try", make);
-  assert.equal(made, 1, "not made again by a new copy");
-  assert.equal(said.length, 1, `one look, not ${said.length}: ${said.join(" | ")}`);
-  assert.match(said[0], /^SELECT k, v FROM fx_meta/);
-  assert.ok(await D.prepare("SELECT id FROM fx_try").all(), "and the table there");
-});
-test("a change to a part's tables: made again, once", async () => {
-  const env = { DB: d1([]) };
-  let runs = 0;
-  await (await server()).tablesOnce(env, "try", async () => { runs++; });
-  await (await server()).tablesOnce(env, "try", async () => { runs++; /* changed: a column added, say */ });
-  await (await server()).tablesOnce(env, "try", async () => { runs++; /* changed: a column added, say */ });
-  assert.equal(runs, 2);
-});
-
 test("workout reviews preserve uploaded activity data and stay private to the captured account", async () => {
   const { activities, activityReviews, deleteActivity, dropFitness } = await server();
   const { db, issueSession, hex, sha256 } = await import("../../../functions/_pigeon.js");
@@ -55,10 +27,7 @@ test("workout reviews preserve uploaded activity data and stay private to the ca
   const env = { DB: d1([]), FITNESS_HOST: "fitness.localhost" };
   const origin = "http://fitness.localhost", cookies = {};
   await db(env);
-  // A database from before the review columns existed, with activity IDs scoped per owner.
-  await env.DB.prepare(`CREATE TABLE fx_acts (user_id TEXT NOT NULL, id TEXT NOT NULL, start INTEGER NOT NULL, sport TEXT NOT NULL,
-    indoor INTEGER DEFAULT 0, name TEXT, device TEXT, file TEXT, type TEXT NOT NULL, size INTEGER NOT NULL, sum TEXT,
-    added INTEGER NOT NULL, PRIMARY KEY (user_id, id))`).run();
+  // Activities from before reviews (none kept for them), with activity IDs scoped per owner.
   for (const owner of ["ann", "bo"]) {
     await env.DB.prepare("INSERT INTO pg_users (id,handle,name,email,pub,salt,proof_hash,vault,swift,swift_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
       .bind(owner, owner, owner, `${owner}@example.com`, "{}", "s", "p", "v", 9, 0, 0).run();

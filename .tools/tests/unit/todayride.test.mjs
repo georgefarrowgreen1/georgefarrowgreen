@@ -5,6 +5,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { rideWx, rideWxOf } from "../../../functions/_todayride.js";
 import { wxdb } from "../../../functions/_wxpush.js";
 import { LIMITS } from "../../../fitness/besttime.js";
@@ -65,7 +66,7 @@ test("the words across the ride: dry, wet then clearing, dry then wet, wet throu
 });
 
 // ---- rideWx: the week at your first Weather place, through hoursAt ----
-const sql = new DatabaseSync(":memory:");
+const sql = migrate(new DatabaseSync(":memory:"));
 const val = (a) => a.map((x) => (typeof x === "boolean" ? +x : x === undefined ? null : x));
 const st = (q, a = []) => ({ bind: (...b) => st(q, b), first: async () => sql.prepare(q).get(...val(a)) ?? null, all: async () => ({ results: sql.prepare(q).all(...val(a)), meta: {} }),
   run: async () => ({ meta: { changes: Number(sql.prepare(q).run(...val(a)).changes) } }) });

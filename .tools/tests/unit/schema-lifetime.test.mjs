@@ -1,10 +1,12 @@
-// Return an HTTP response while its first schema batch is suspended, then use the
-// same Worker and D1 database from a new request. The new read must finish.
+// Return an HTTP response while its first setup batch (Chat's one-time data fixes: the tables themselves are the
+// database's migrations') is suspended, then use the same Worker and D1 database from a new request. The new read must
+// finish.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { schemaContext, schemaSetup } from '../../../functions/_schema.js';
+import { migrateD1 } from './fixtures/migrations.mjs';
 
 const require = createRequire(new URL('../package.json', import.meta.url));
 const { build } = require('esbuild');
@@ -38,9 +40,12 @@ test('Markets, Fitness and account devices recover after the request starting se
       fitness: env => timesOf(env, 'reader', '2026-11-16', '2026-11-17'),
       devices: env => devicesList(env, { id: 'reader', sessionHash: 'test-session' }),
     };
-    let database, onBatch;
+    // (one binding for each area, used by both its requests, as one isolate's would be)
+    const databases = {};
+    let onBatch;
     export default { async fetch(request, bindings) {
-      database ??= {
+      const [, action, area] = new URL(request.url).pathname.split('/');
+      const database = databases[area] ??= {
         prepare: sql => bindings.DB.prepare(sql),
         batch: statements => {
           if (!onBatch) return bindings.DB.batch(statements);
@@ -51,19 +56,17 @@ test('Markets, Fitness and account devices recover after the request starting se
         },
       };
       const { env } = schemaContext({ env: { DB: database } });
-      await db(env);
-      const [, action, area] = new URL(request.url).pathname.split('/');
       if (action === 'abandon') {
         const started = new Promise(resolve => { onBatch = resolve; });
         // Respond as soon as the batch starts, leaving its promise in the old request.
-        await Promise.race([started, read[area](env).then(() => { throw Error('expected a cold schema'); })]);
+        await Promise.race([started, db(env).then(() => read[area](env)).then(() => { throw Error('expected a cold setup'); })]);
         return new Response('suspended');
       }
       let timer;
       const deadline = new Promise((_, reject) => {
         timer = setTimeout(() => reject(Error(area + ' still waiting after the first request ended')), 5000);
       });
-      try { return Response.json(await Promise.race([read[area](env), deadline])); }
+      try { return Response.json(await Promise.race([db(env).then(() => read[area](env)), deadline])); }
       finally { clearTimeout(timer); }
     } };
   `;
@@ -71,7 +74,11 @@ test('Markets, Fitness and account devices recover after the request starting se
   const opts = { modules: true, script: compiled.outputFiles[0].text, d1Databases: ['DB'], compatibilityDate: '2026-06-17' };
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(opts) : opts);
   t.after(() => mf.dispose());
+  await migrateD1(await mf.getD1Database('DB'));
+  let fresh = 0;
   for (const [area, expected] of Object.entries({ markets: [], fitness: [], devices: { fan: false, here: [], devices: [] } })) {
+    // (each a new database for the setup: its one-time fixes' marks taken off again)
+    if (fresh++) await (await mf.getD1Database('DB')).prepare("DELETE FROM pg_meta").run();
     const first = await mf.dispatchFetch('http://local/abandon/' + area);
     assert.equal(await first.text(), 'suspended', area);
     const next = await mf.dispatchFetch('http://local/read/' + area);

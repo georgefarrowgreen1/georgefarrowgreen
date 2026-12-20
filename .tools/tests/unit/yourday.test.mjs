@@ -17,6 +17,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { randomBytes } from "node:crypto";
 import { db, hex, sha256 } from "../../../functions/_pigeon.js";
 import { onRequest } from "../../../functions/api/account/[[path]].js";
@@ -35,7 +36,7 @@ import { forecast as omForecast } from "../mocks/wxappdata.mjs";
 
 // ---- the database, the two accounts (gf, the site's admin, and bo) ----
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((x) => (typeof x === "boolean" ? +x : x === undefined ? null : x));
   const st = (sql, args = []) => ({
     bind: (...a) => st(sql, a),

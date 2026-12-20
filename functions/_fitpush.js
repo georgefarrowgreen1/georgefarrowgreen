@@ -7,23 +7,14 @@
 // time zone), the days' words ({ "2026-10-26": { title, body } }, a week or so ahead), and the last day it was sent.
 import { HttpError, fromB64url, pace } from "./_pigeon.js";
 import { pushEndpointOk, pushToSub, vapid } from "./_notify.js";
-import { tablesOnce } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
 import { morningUsers } from "./_today.js";
 
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const LATE = 3 * 60;   // (a tick missed by more than three hours: that day's left unsaid, not sent mid-morning)
 
-// (made once for each change to them, as Fitness's own are: functions/_fitness.js tablesOnce)
-const tables = (env) => tablesOnce(env, "push", async (D) => {
-  await D.prepare(`CREATE TABLE IF NOT EXISTS fx_push (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, at INTEGER NOT NULL,
-    tz TEXT NOT NULL, days TEXT NOT NULL DEFAULT '{}', sent TEXT, added INTEGER NOT NULL)`).run();
-  await D.prepare("CREATE INDEX IF NOT EXISTS fx_push_user ON fx_push (user_id)").run();
-  // (the account's own choice, from its Notifications page: on or off, and the time, for every phone it's on)
-  await D.prepare("CREATE TABLE IF NOT EXISTS fx_morning (user_id TEXT PRIMARY KEY, off INTEGER NOT NULL DEFAULT 0, at INTEGER)").run();
-  // (the sign-in each phone turned it on with, as Markets' phones have theirs: signed out there (from Signed-in
-  // devices, a new password, an account being deleted), and it's sent no more)
-  await D.prepare("ALTER TABLE fx_push ADD COLUMN session TEXT").run().catch(() => {});
-});
+// (made by the database's migrations: migrations/)
+const tables = (env) => fitdb(env);
 export const pushKey = async (env) => (await vapid(env)).pub;
 
 // a phone's keys, as the push standard has them: a P-256 public key (65 bytes, uncompressed) and a 16-byte secret

@@ -11,6 +11,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { busyMap, busyNow, heldCount, heldAdd, holdsFor, holdsAt, heldMark, rideHoldOn, HOLD_EARLY, HOLD_DONE } from "../../../functions/_busy.js";
 import { db } from "../../../functions/_pigeon.js";
 import { fitdb } from "../../../functions/_fitness.js";
@@ -23,8 +24,9 @@ import { forecast } from "../mocks/wxappdata.mjs";
 import { ukFeed } from "../mocks/wxwarnings.mjs";
 
 // ---- D1, as much of it as the server uses ----
-function d1() {
+function d1(bare = false) {
   const s = new DatabaseSync(":memory:");
+  if (!bare) migrate(s);
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => {
     const p = s.prepare(sql);
@@ -134,7 +136,7 @@ test("the account's level: do holds friends and apps, suggest apps only, quiet n
 });
 
 test("tables not made yet: nothing held and no failure; then each part read as it's there (try, then narrow), from the first call after it's made", async () => {
-  const bare = d1();
+  const bare = d1(true);
   assert.deepEqual(await busyMap(bare, ["a"], T), new Map(), "no Fitness tables at all");
   // (ride times alone: no offers, no activities, no rules: level do)
   bare.sql.exec("CREATE TABLE fx_times (user_id TEXT NOT NULL, day TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, tz TEXT NOT NULL, sport TEXT NOT NULL DEFAULT 'ride', source TEXT NOT NULL, made INTEGER NOT NULL, PRIMARY KEY (user_id, day))");
@@ -164,7 +166,7 @@ function counted(d) {
   return { c, D: { ...d, prepare: (q) => wrap(d.prepare(q)), batch: (l) => (c.n++, d.batch(l)) } };
 }
 test("what's found is kept for the database: the whole statement, once it's worked, for good, one trip; else one trip that also looks again for what's missing", async () => {
-  const { c, D: bare } = counted(d1()), sql = (q) => bare.sql.exec(q);
+  const { c, D: bare } = counted(d1(true)), sql = (q) => bare.sql.exec(q);
   const trips = async (t, ids = ["a"]) => { const was = c.n; await busyMap(bare, ids, t); return c.n - was; };
   assert.equal(await trips(T), 2, "nothing there: the whole statement tried, then the six tables looked up (nothing to read)");
   assert.equal(await trips(T + 1), 1, "then one: the tables looked for again");

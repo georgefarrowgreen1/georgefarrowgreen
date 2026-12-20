@@ -9,13 +9,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { pace, PACES } from "../../../functions/_pigeon.js";
 
 const ROOT = new URL("../../../", import.meta.url).pathname;
 const limiter = (answer) => { const asked = []; return { asked, limit: async ({ key }) => { asked.push(key); if (answer instanceof Error) throw answer; return { success: answer }; } }; };
 const envWith = (answer, more = {}) => { const e = { ...more }; for (const n of PACES) e[`RL${n}`] = limiter(answer); return e; };
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => { const p = s.prepare(sql); if (p.columns().length) return { results: p.all(...val(args)), success: true, meta: { changes: 0 } }; const r = p.run(...val(args)); return { results: [], success: true, meta: { changes: Number(r.changes) } }; };
   const st = (sql, args = []) => ({ bind: (...a) => st(sql, a), first: async (col) => { const row = s.prepare(sql).get(...val(args)) ?? null; return col && row ? row[col] ?? null : row; },

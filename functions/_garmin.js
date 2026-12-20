@@ -11,7 +11,7 @@
 // which clears it. Nothing here reads a file: the phone does that, as with every upload.
 import { HttpError, limit, hex, sha256 } from "./_pigeon.js";
 import { lockVault, openVault } from "./_atrest.js";
-import { tablesOnce, MAX_FILE, MAX_STORE } from "./_fitness.js";
+import { fitdb, MAX_FILE, MAX_STORE } from "./_fitness.js";
 
 const API = "https://personal.connectapi.garmin.com";
 const TOKEN = "/personalapitoken-service/personal-api/personal-api-key/token";
@@ -25,33 +25,8 @@ export const newKey = (userId, id) => `fitness/${userId}/garmin/${id}`;
 const base = (env) => (env.GARMIN_API || API).replace(/\/$/, "");
 const owner = (userId) => "fitness/garmin|" + userId;
 
-// (made once for each change to them, as Fitness's own are: functions/_fitness.js tablesOnce)
-const tables = (env) => tablesOnce(env, "garmin", async (D) => {
-  await D.batch([
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_garmin (user_id TEXT PRIMARY KEY, apikey TEXT NOT NULL, token TEXT, token_exp INTEGER, since INTEGER, seen TEXT,
-      last INTEGER, ok INTEGER NOT NULL DEFAULT 1, said TEXT, added INTEGER NOT NULL)`),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_garmin_last ON fx_garmin (ok, last)"),
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_garmin_new (user_id TEXT NOT NULL, id TEXT NOT NULL, start INTEGER, name TEXT, added INTEGER NOT NULL, PRIMARY KEY (user_id, id))`),
-  ]);
-  // (each waiting file's size, counted with your activities' against the space there is: a table made before it had none)
-  await D.prepare("ALTER TABLE fx_garmin_new ADD COLUMN size INTEGER NOT NULL DEFAULT 0").run().catch(() => {});
-  // (your nights, as Garmin has them: fx_well; and when they were last asked for)
-  await D.prepare(`CREATE TABLE IF NOT EXISTS fx_well (user_id TEXT NOT NULL, day TEXT NOT NULL, hrv REAL, hrv_lo REAL, hrv_hi REAL, rhr INTEGER, sleep INTEGER, score INTEGER, PRIMARY KEY (user_id, day))`).run();
-  await D.prepare("ALTER TABLE fx_garmin ADD COLUMN well_at INTEGER").run().catch(() => {});
-  // (and all your history, asked for: being walked through, oldest first, from since)
-  await D.prepare("ALTER TABLE fx_garmin ADD COLUMN back INTEGER NOT NULL DEFAULT 0").run().catch(() => {});
-  // (whose Garmin it is, as a hash: one Garmin account, one Fitness account)
-  await D.prepare("ALTER TABLE fx_garmin ADD COLUMN who TEXT").run().catch(() => {});
-  await D.prepare("CREATE INDEX IF NOT EXISTS fx_garmin_who ON fx_garmin (who)").run().catch(() => {});
-  // (the files Garmin hasn't handed over when asked, how many times and since when: { id: [tries, first] }, so one that
-  // never comes is passed over in the end, not asked for first, and failed on, every time)
-  await D.prepare("ALTER TABLE fx_garmin ADD COLUMN missed TEXT").run().catch(() => {});
-  // (each waiting activity's sport, time and distance, where Garmin's list said them, so InFlite Today can show a ride
-  // before the app has read its file: functions/_fitshare.js donesIn)
-  await D.prepare("ALTER TABLE fx_garmin_new ADD COLUMN sport TEXT").run().catch(() => {});
-  await D.prepare("ALTER TABLE fx_garmin_new ADD COLUMN secs INTEGER").run().catch(() => {});
-  await D.prepare("ALTER TABLE fx_garmin_new ADD COLUMN dist REAL").run().catch(() => {});
-});
+// (made by the database's migrations: migrations/)
+const tables = (env) => fitdb(env);
 
 // ---- asking Garmin ----
 const garminSaid = (status) => Object.assign(new Error(`Garmin said ${status}`), { status });

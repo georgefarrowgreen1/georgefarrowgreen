@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { migrate } from './fixtures/migrations.mjs';
 import { record, speed, vitalsRoute, band, bandValue, APPS, METRICS, DAY_CAP } from '../../../functions/_vitals.js';
 
 const fakeDb = (sent) => ({
@@ -88,10 +89,8 @@ test('the route: a page’s own, a few a minute; never anything back but 204', a
 });
 
 function d1() {
-  const s = new DatabaseSync(':memory:');
-  // (the site's own tables, as functions/_pigeon.js makes them: its setup's run once in these tests, on the stand-in above)
-  s.exec('CREATE TABLE pg_vitals (day INTEGER NOT NULL, app TEXT NOT NULL, dev TEXT NOT NULL, metric TEXT NOT NULL, b INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, app, dev, metric, b))');
-  s.exec('CREATE TABLE pg_limits (key TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at INTEGER NOT NULL)');
+  // (the site's own tables, as the database's migrations make them)
+  const s = migrate(new DatabaseSync(':memory:'));
   const exec = (sql, args) => { const p = s.prepare(sql); if (p.columns().length) return { results: p.all(...args), success: true, meta: { changes: 0 } }; const r = p.run(...args); return { results: [], success: true, meta: { changes: Number(r.changes) } }; };
   const st = (sql, args = []) => ({ sql, a: args, bind: (...a) => st(sql, a), first: async () => s.prepare(sql).get(...args) ?? null, all: async () => exec(sql, args), run: async () => exec(sql, args), now: () => exec(sql, args) });
   return { sql: s, prepare: (q) => st(q), async batch(list) { s.exec('BEGIN'); try { const r = list.map((x) => x.now()); s.exec('COMMIT'); return r; } catch (e) { s.exec('ROLLBACK'); throw e; } }, exec: async (q) => s.exec(q) };

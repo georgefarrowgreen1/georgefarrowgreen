@@ -1,29 +1,27 @@
 // Every column that ties a row to a sign-in is in one list (functions/_sessions.js SESSION_COLUMNS), so Chat's
 // hand-back moves them all when it moves a sign-in into its own (spec §11.3): each CREATE TABLE and ALTER TABLE … ADD
-// COLUMN written in the server's code (functions/, the minified copies left out) that makes a column named session or
-// sess is checked against the list, and every table the list names is one the code makes with that column. Then, on a
+// COLUMN in the database's migrations (migrations/*.sql) that makes a column named session or sess is checked against
+// the list, and every table the list names is one the migrations make with that column. Then, on a
 // real database (node:sqlite, made to look like D1), repointSession hands back statements without running any; run in
 // the caller's batch, they move exactly the rows that pointed at the old sign-in, in every listed table that's there,
 // and leave out the tables not made yet and those made before their column was added.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { SESSION_COLUMNS, repointSession } from "../../../functions/_sessions.js";
+import { MIGRATIONS, migrationFiles } from "./fixtures/migrations.mjs";
 
-const FUNCTIONS = new URL("../../../functions/", import.meta.url);
 const SESSIONISH = /^(session|sess)$/i;
+// columns so named that aren't a sign-in (pg_sessions.hash), each with what it is instead
+const NOT_SIGNINS = {
+  // (the shared world's own ride: an id made when you join it, functions/_fit-social.js; made by a statement the scan of
+  // functions/ didn't read, so first seen here)
+  "fs_world.session": "a ride in Fitness's shared world",
+};
 
-// every .js under functions/ (not the minified copies)
-function filesUnder(dir) {
-  const out = [];
-  for (const f of readdirSync(dir)) {
-    const p = new URL(f, dir);
-    if (statSync(p).isDirectory()) out.push(...filesUnder(new URL(f + "/", dir)));
-    else if (f.endsWith(".js") && !f.startsWith("_min")) out.push(p);
-  }
-  return out;
-}
+// every migration, in order
+const filesUnder = (dir) => migrationFiles().map((f) => new URL(f, dir));
 // a CREATE TABLE's columns, from the text between its brackets (comments out, split at the top level's commas)
 function columnsOf(body) {
   const parts = [];
@@ -39,8 +37,8 @@ function columnsOf(body) {
 // [{ file, table, column }] for every column each file's statements make (a table named by a ${…} is null: unknown)
 function columnsMade() {
   const found = [];
-  for (const url of filesUnder(FUNCTIONS)) {
-    const file = url.pathname.slice(FUNCTIONS.pathname.length), s = readFileSync(url, "utf8");
+  for (const url of filesUnder(MIGRATIONS)) {
+    const file = url.pathname.slice(MIGRATIONS.pathname.length), s = readFileSync(url, "utf8");
     const create = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:["`]?([A-Za-z_]\w*)["`]?|\$\{[^}]*\})\s*\(/gi;
     for (let m; (m = create.exec(s));) {
       let i = m.index + m[0].length, depth = 1;
@@ -53,22 +51,22 @@ function columnsMade() {
   return found;
 }
 
-test("every session or sess column the server's code makes is in SESSION_COLUMNS, and every one listed is made", () => {
+test("every session or sess column the migrations make is in SESSION_COLUMNS, and every one listed is made", () => {
   const made = columnsMade();
   assert.ok(made.length > 100, `the scan found the schema (${made.length} columns)`);
-  const sessionish = made.filter((x) => SESSIONISH.test(x.column));
+  const sessionish = made.filter((x) => SESSIONISH.test(x.column) && !Object.hasOwn(NOT_SIGNINS, `${x.table}.${x.column}`));
   const missing = sessionish.filter((x) => x.table === null || SESSION_COLUMNS[x.table] !== x.column)
     .map((x) => `${x.file}: ${x.table ?? "a table named by ${…}"}.${x.column}`);
   assert.deepEqual(missing, [], "a column tying rows to a sign-in that Chat's hand-back wouldn't move (add it to SESSION_COLUMNS)");
   for (const [table, column] of Object.entries(SESSION_COLUMNS))
-    assert.ok(sessionish.some((x) => x.table === table && x.column === column), `${table}.${column} is made somewhere in functions/`);
+    assert.ok(sessionish.some((x) => x.table === table && x.column === column), `${table}.${column} is made somewhere in migrations/`);
 });
 
-test("the scan reads a CREATE TABLE across lines, with comments, and an ALTER TABLE, as the server writes them", () => {
+test("the scan reads a CREATE TABLE across lines, with comments, as the migrations write them", () => {
   assert.deepEqual(columnsOf(`a TEXT NOT NULL /* x, y */, session TEXT,
     b INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (a, b), UNIQUE (a, session)`), ["a", "session", "b"]);
-  assert.ok(columnsMade().some((x) => x.table === "td_push" && x.column === "session"), "td_push's, over two lines");
-  assert.ok(columnsMade().some((x) => x.table === "wx_devs" && x.column === "sess"), "wx_devs', added later");
+  assert.ok(columnsMade().some((x) => x.table === "td_push" && x.column === "session"), "td_push's");
+  assert.ok(columnsMade().some((x) => x.table === "wx_devs" && x.column === "sess"), "wx_devs', added after the table was");
 });
 
 // ---- on a real database ----

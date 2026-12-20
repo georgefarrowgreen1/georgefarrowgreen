@@ -335,9 +335,10 @@ test("a currency's rate never had before isn't left out where the prices took al
 // ---- a phone to tell (Today First, spec §11.3): keepPush, carved from POST push, which calls it, its answer unchanged;
 // InFlite's one device route keeps the same row with via "hub" (functions/_devices.js) ----
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { mkdb, holdings, buysOf, keepPush, addPhone } from "../../../functions/_markets.js";
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => {
     const p = s.prepare(sql);
@@ -376,9 +377,6 @@ test("holdings and trade history recover a legacy pool without changing recorded
 test("keepPush: a phone kept with its sign-in (via, for InFlite's), ten an account, another account's live one never taken; POST push's answer as it was", async () => {
   const env = { DB: d1() };
   const run = (q, ...a) => env.DB.sql.prepare(q).run(...a), all = (q, ...a) => env.DB.sql.prepare(q).all(...a).map((r) => ({ ...r })), t = Date.now();
-  // (the tables as their setups make them: this file's other cases have had Markets' setup run already, on a stand-in)
-  run("CREATE TABLE pg_sessions (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)");
-  run("CREATE TABLE mk_push (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, added INTEGER NOT NULL, session TEXT, fails INTEGER NOT NULL DEFAULT 0, via TEXT)");
   for (const h of ["s-ana", "s-ana2", "s-ben"]) run("INSERT INTO pg_sessions (hash, user_id, created_at, seen_at) VALUES (?, ?, ?, ?)", h, h.startsWith("s-ana") ? "ana" : "ben", t, t);
   const sub = async (name) => { const k = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
     return { endpoint: `https://fcm.googleapis.com/fcm/send/mk-${name}`, keys: { p256dh: Buffer.from(await crypto.subtle.exportKey("raw", k.publicKey)).toString("base64url"), auth: Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url") } }; };
@@ -407,8 +405,6 @@ test("keepPush: a phone kept with its sign-in (via, for InFlite's), ten an accou
 test('keepPush keeps the ten most recently inserted phones when their timestamps share one millisecond', async t => {
   const env = { DB: d1() }, fixed = 1794696000000;
   t.mock.method(Date, 'now', () => fixed);
-  env.DB.sql.exec("CREATE TABLE pg_sessions (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)");
-  env.DB.sql.exec("CREATE TABLE mk_push (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, added INTEGER NOT NULL, session TEXT, fails INTEGER NOT NULL DEFAULT 0, via TEXT)");
   env.DB.sql.prepare('INSERT INTO pg_sessions (hash,user_id,created_at,seen_at) VALUES (?,?,?,?)').run('same-ms-session','same-ms-owner',fixed,fixed);
   const key = await crypto.subtle.generateKey({ name:'ECDH', namedCurve:'P-256' },true,['deriveBits']);
   const keys = { p256dh:Buffer.from(await crypto.subtle.exportKey('raw',key.publicKey)).toString('base64url'),auth:Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url') };

@@ -9,6 +9,7 @@
 node_modules
 functions
 docs
+migrations
 tests
 package.json
 package-lock.json

@@ -307,8 +307,8 @@ test("Pre-existing accounts can issue a first code, rotate it without ending rid
   const { env, sql, auth } = await start(t);
   const { key, licence } = await issueAstra(env);
   const { token } = (await auth(signup(key))).data;
-  // Model an existing 10.2.0 database before the new table and fingerprint.
-  sql.exec("DROP TABLE fx_astra_recovery; DELETE FROM fx_meta WHERE k='schema_astra_licences'");
+  // Model an existing 10.2.0 account, from before recovery codes: none kept for it.
+  sql.exec("DELETE FROM fx_astra_recovery");
   env.DB = { ...env.DB };
   const original = sql.prepare("SELECT * FROM fx_astra_riders").get();
   assert.equal((await auth({ ...renew(token), password: password + "x" })).status, 400);

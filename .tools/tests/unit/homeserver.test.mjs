@@ -16,9 +16,10 @@ import { db, sha256, hex } from '../../../functions/_pigeon.js';
 import { readFileSync } from 'node:fs';
 
 const sqlite = await import('node:sqlite').catch(() => null);
+const { migrate } = sqlite ? await import('./fixtures/migrations.mjs') : {};
 // D1, as the server asks it
 function d1() {
-  const s = new sqlite.DatabaseSync(':memory:');
+  const s = migrate(new sqlite.DatabaseSync(':memory:'));
   const st = (sql, args = []) => ({
     bind: (...a) => st(sql, a),
     first: async () => s.prepare(sql).get(...args) ?? null,
@@ -297,21 +298,3 @@ test('retrying a bio save keeps just one undo snapshot', async () => {
   assert.deepEqual((await getHistory(env)).map(entry => entry.content), [previous]);
 });
 
-test('contact storage retries a failed migration and keeps separate database bindings isolated', { skip: !sqlite }, async () => {
-  const first = d1(), second = d1();
-  first.s.exec('CREATE TABLE messages (id INTEGER PRIMARY KEY, name TEXT, email TEXT, body TEXT, created_at INTEGER)');
-  const prepare = first.prepare;
-  let interrupted = false;
-  first.prepare = sql => {
-    if (!interrupted && sql.startsWith('ALTER TABLE')) {
-      interrupted = true;
-      return { run: async () => { throw new Error('database temporarily unavailable'); } };
-    }
-    return prepare(sql);
-  };
-  const message = { name: 'Sender', email: 'sender@example.test', body: 'hello' };
-  await assert.rejects(saveMessage({ DB: first }, message), /temporarily unavailable/);
-  await saveMessage({ DB: first }, message);
-  assert.equal((await listMessages({ DB: first })).length, 1);
-  assert.deepEqual(await listMessages({ DB: second }), []);
-});

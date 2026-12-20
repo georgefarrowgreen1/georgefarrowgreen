@@ -10,6 +10,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db, issueSession, hex, sha256 } from "../../../functions/_pigeon.js";
 import { wxdb, OM_KEEP } from "../../../functions/_wxpush.js";
 import { fitdb } from "../../../functions/_fitness.js";
@@ -24,7 +25,7 @@ import { normCard } from "../../../pigeon/cards.js";
 import { forecast as omForecast } from "../mocks/wxappdata.mjs";
 
 // ---- the database ----
-const sql = new DatabaseSync(":memory:");
+const sql = migrate(new DatabaseSync(":memory:"));
 const val = (a) => a.map((x) => (typeof x === "boolean" ? +x : x === undefined ? null : x));
 const st = (q, a = []) => {
   const all = () => ({ results: sql.prepare(q).all(...val(a)), meta: {} });

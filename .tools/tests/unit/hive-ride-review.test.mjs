@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { migrate } from './fixtures/migrations.mjs';
 import { fitdb } from '../../../functions/_fitness.js';
 import { rideComparison, reviewRecordedRide } from '../../../functions/_hive-ride-review.js';
 
@@ -22,7 +23,7 @@ test('the review uses elapsed time for finish and only reports recorded measures
 });
 
 test('recording selection uses the route time zone, signed-in owner and outdoor cycling sport', async () => {
-  const sqlite = new DatabaseSync(':memory:');
+  const sqlite = migrate(new DatabaseSync(':memory:'));
   const statement = (sql, values = []) => ({sql,bind:(...args)=>statement(sql,args),
     first:async()=>sqlite.prepare(sql).get(...values)??null,all:async()=>({results:sqlite.prepare(sql).all(...values)}),
     run:async()=>({meta:{changes:sqlite.prepare(sql).run(...values).changes}})});

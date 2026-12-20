@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { migrate } from './fixtures/migrations.mjs';
 import { onRequest } from '../../../functions/_middleware.js';
 import { onRequest as weatherApi } from '../../../functions/api/weather/[[path]].js';
 import { clientIp, originOk, homeOf, placeOf } from '../../../functions/_pigeon.js';
@@ -22,7 +23,7 @@ const HUB_CF = { country: 'US', region: 'Virginia', city: 'Ashburn', latitude: '
 
 // D1, as much of it as the server uses: prepare, bind, first, all, run, and batch (all or nothing)
 function d1() {
-  const s = new DatabaseSync(':memory:');
+  const s = migrate(new DatabaseSync(':memory:'));
   const st = (sql, args = []) => ({
     bind: (...a) => st(sql, a),
     first: async () => s.prepare(sql).get(...args) ?? null,
