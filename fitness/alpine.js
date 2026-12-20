@@ -3,11 +3,11 @@ import { saveAstraRidden } from "./routes-geometry.js";
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,crossesSummit,
   summits,summitCourse,climbPacing,climbLabel,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,livingRoads,roadDensities,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
 import {guideRide,timePlan} from "./astra-return.js";
-import {planner,timeSummary,timeResult,homeClock,planTarget,suggestRoutes} from "./astra-planner.js";
+import {planner,timeSummary,timeResult,homeClock,planTarget,suggestRoutes,junctionFit} from "./astra-planner.js";
 import {clubTurns,virtualFormat,virtualFinish,virtualPosition} from "./astra-racing.js";
 import {encounterBook} from "./astra-regulars.js";
 import {director,rideMoments,highlights,replayTravel,instantReplay,clipWriter} from "./astra-tv.js";
-import {rideStream,wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,
+import {rideStream,wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,stepChoice,climbAhead,rideAlerts,alertGate,
   openHandoff,astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
 import {routeChoices,matchRoutes,islandFeature,alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
@@ -156,7 +156,8 @@ function browseRoutes(trigger,rows,far,high,rider,current,done,target=null){
         const button=choice(row);
         button.classList.add("as-plan-route");
         button.querySelector(".as-route-stats").textContent="About "+row.estimate+" min · "+far(row.length)+" · "+high(row.gain)+" ascent";
-        button.setAttribute("aria-label",row.name+", about "+row.estimate+" minutes at "+target.watts+" watts, "+far(row.length));
+        if(row.reason)button.querySelector(".as-route-copy").append(h("small.as-plan-why",{},icon("check",13),row.reason));
+        button.setAttribute("aria-label",row.name+", about "+row.estimate+" minutes at "+target.watts+" watts, "+far(row.length)+(row.reason?", "+row.reason:""));
         return button;
       }));
   }
@@ -907,6 +908,22 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     chase[key]=value;
     try{localStorage.setItem("astra:camera",JSON.stringify(chase));}catch{}
   }
+  // Climb and junction alerts on this device's lock screen, for riding
+  // with the screen off (a phone on the bars). The Companion has its own.
+  function lockAlertSetting(){
+    if(!("Notification" in globalThis))return null;
+    let on=false;
+    try{on=localStorage.getItem("astra:ride-alerts")==="on";}catch{}
+    const note=h("small.al-lock-note",{},"A climb about 500 m ahead and a junction about 250 m ahead, while Astra is out of sight. One at a time, at most one every 45 seconds.");
+    const box=h("input",{type:"checkbox",checked:on&&Notification.permission==="granted",onchange:async()=>{
+      let want=box.checked;
+      if(want&&Notification.permission!=="granted")want=(await Notification.requestPermission().catch(()=>"denied"))==="granted";
+      box.checked=want;
+      if(!want&&Notification.permission==="denied")note.textContent="Notifications are blocked for this site in the browser’s settings.";
+      try{want?localStorage.setItem("astra:ride-alerts","on"):localStorage.removeItem("astra:ride-alerts");}catch{}
+    }});
+    return h("div.al-lock-alerts",{},h("label.al-remember",{},box,"Lock-screen alerts · climbs & junctions"),note);
+  }
   let summitPhoto=null,shutter=null;
   function climate(dt){
     const utc=group?.utc()??Date.now();
@@ -1595,7 +1612,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       requestAnimationFrame(()=>{if(schedule.isConnected)schedule.scrollIntoView({block:"nearest"});});
     }
     const environment=h("section.rr-panel.as-display",{},h("h3",{},icon("contrast"),"World & sound"),
-      label("Lighting",select([["cycle","Day to night"],...Object.entries(lighting).map(([k,v])=>[k,v.name])],lightingMode,k=>{lightingMode=k;})),weatherPicker(),sounds.setup());
+      label("Lighting",select([["cycle","Day to night"],...Object.entries(lighting).map(([k,v])=>[k,v.name])],lightingMode,k=>{lightingMode=k;})),weatherPicker(),sounds.setup(),lockAlertSetting());
     const rideWith=select(state.stage!=null?[["race","Grand Tour"]]:event?[["friends","Event riders"]]:groupSelect().filter(([k])=>!offline||k!=="friends"),mode,k=>{mode=k;selected="";event=null;broadcast=false;redraw();});
     block.append(label("Ride with",rideWith));
     if((mode==="solo"||mode==="friends")&&!event&&state.stage==null&&!state.tt){
@@ -2453,7 +2470,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     return metres;
   }
 
-  function mount(host,{pause,lap,adjust,shift,release,hasPlan,control,gearing,gamepad,rejoin}){
+  function mount(host,{pause,lap,adjust,shift,release,hasPlan,control,gearing,gamepad,rejoin,buttons}){
     stopDraw(); cancelAnimationFrame(frame);
     scene?.destroy();scene=null;
     let canvas=h("canvas.al-road",{"aria-label":"Third-person ride through Astra"});
@@ -2527,7 +2544,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const turnInfo=junctionHeading(metric),options=h("div",{role:"group","aria-label":"Choose the next road"});
     const brakeStatus=h("span.al-brake-status",{role:"status","aria-atomic":"true"});
     const turnStatus=h("span.al-turn-status",{role:"status","aria-atomic":"true"});
-    forkBox.append(turnInfo.el,options);
+    // Today's plan: the road that fits it, and why, under the roads.
+    const planWhy=h("p.al-plan-why",{hidden:true});
+    forkBox.append(turnInfo.el,options,planWhy);
     const workout=intervalPanel(),target=workout.el;
     target.classList.add("al-target");
     const reverse=btn("U-turn",()=>{
@@ -2706,6 +2725,119 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         choose(junction.choices[index].pick);
         return true;
       }});
+    // Zwift controller buttons (ride-recorder.js: what each one does, chosen
+    // in Devices). At a junction left and right step through the roads, and
+    // the road taken lights up; elsewhere they shift, where gears are manual,
+    // or move the riding line. Long presses turn round or pause.
+    const cameras=[["Standard",0,0],["Near",-.4,-.2],["Far",1.6,.62],["High",0,.62]];
+    function nextCamera(){
+      const now=cameras.findIndex(([,d,y])=>d===chase.distance&&y===chase.height);
+      const [name,d,y]=cameras[(now+1)%cameras.length];
+      // (the mount's own adjust is the recorder's; the camera's saved as Display saves it)
+      chase.distance=d;chase.height=y;state.chase={...chase};
+      try{localStorage.setItem("astra:camera",JSON.stringify(chase));}catch{}
+      notice("Camera · "+name);
+    }
+    function takeRoad(pick,how){
+      if(pick==null||!junction)return false;
+      choose(pick);
+      if(fork(state).choice!==pick)return false;
+      junction.flash(pick);
+      const road=junction.choices.find(q=>q.pick===pick);
+      if(road)notice(how+" · "+road.name);
+      return true;
+    }
+    function controllerAction(kind){
+      if(kind==="left"||kind==="right"){
+        const dir=kind==="left"?-1:1;
+        if(track?.earth&&earthTurns?.choose(dir>0))return true;
+        if(!forkBox.hidden&&junction){
+          const pick=stepChoice(junction.choices,fork(state).choice,dir);
+          if(pick===fork(state).choice){junction.flash(pick);return true;}
+          return takeRoad(pick,dir<0?"Left":"Right");
+        }
+        if(shift?.({kind:"shift",delta:dir}))return true;
+        steer(dir);return true;
+      }
+      if(kind==="confirm"){
+        if(forkBox.hidden||!junction)return false;
+        const ahead=junction.buttons.findIndex(b=>(b.getAttribute("aria-keyshortcuts")||"").split(" ").includes("ArrowUp"));
+        const pick=junction.fit?.pick??junction.choices[ahead]?.pick??fork(state).choice;
+        if(pick===fork(state).choice){junction.flash(pick);notice("Taking · "+(junction.choices.find(q=>q.pick===pick)?.name||""));return true;}
+        return takeRoad(pick,"Taking");
+      }
+      if(kind==="camera"){nextCamera();return true;}
+      if(kind==="uturn"){if(!reverse.disabled)reverse.click();return true;}
+      if(kind==="pause"){pause?.();return true;}
+      if(kind==="lap"){lap?.();return true;}
+      if(kind==="easier"||kind==="harder"){
+        if(!shift?.({kind:"shift",delta:kind==="easier"?-1:1}))notice("Gears are automatic · Astra shifts for you");
+        return true;
+      }
+      return false;
+    }
+    const unbutton=buttons?.(controllerAction)||(()=>{});
+    // The road today's plan wants at this junction (astra-planner.js).
+    const goal=planTarget(plannedRide,ftp||rider?.cp);
+    let goalTiming=null,goalKey="",goalRoads=new Map();
+    function planPick(choices){
+      if(!goal||!choices?.length)return null;
+      const key=state.edge+":"+state.dir;
+      if(key!==goalKey){goalKey=key;goalRoads=new Map();}
+      const roadMinutes=pick=>{
+        if(!goalRoads.has(pick)){
+          let minutes;
+          try{
+            goalTiming??=createTiming(rider);
+            const seconds=goalTiming(fork(state).options[pick].id,state.dir,goal.watts);
+            minutes=Number.isFinite(seconds)&&seconds>0?seconds/60:undefined;
+          }catch{minutes=undefined;}
+          goalRoads.set(pick,minutes);
+        }
+        return goalRoads.get(pick);
+      };
+      const back=state.homeGuide;
+      return junctionFit(choices,goal,{remaining:goal.minutes-(state.seconds||0)/60,roadMinutes,cue:status.cue,
+        minutes:back?pick=>back.options?.find(o=>o.pick===pick)?.minutes:undefined});
+    }
+    // Lock-screen alerts (astra-club.js rideAlerts): a climb in about 500 m,
+    // a junction in about 250 m. To the rider's phone by push, through the
+    // Companion; or here, while this page is out of sight (a phone riding
+    // with its screen off). At most one every 45 s, each said once.
+    const gate=alertGate();
+    let alertCheck=-Infinity,shared=null,sharedUntil=0;
+    const localAlerts=()=>{try{return localStorage.getItem("astra:ride-alerts")==="on";}catch{return false;}};
+    function heightsAhead(){
+      const probe={...state},out=[at(state).y];
+      for(let i=0;i<60;i++)out.push(at(travel(probe,50)).y);
+      return out;
+    }
+    async function showHere(a){
+      try{
+        if(globalThis.Notification?.permission!=="granted")return;
+        const reg=await navigator.serviceWorker?.getRegistration?.();
+        const options={body:a.body,tag:"astra-ride",renotify:true,icon:"./icon-192.png",data:{url:"./"}};
+        if(reg?.showNotification)await reg.showNotification(a.title,options);
+        else new Notification(a.title,options);
+      }catch{}
+    }
+    function alertsNow(now){
+      if(now-alertCheck<1000)return;
+      alertCheck=now;
+      const here=document.hidden&&localAlerts(),phone=!!(companion&&linked);
+      if(!here&&!phone)return;
+      const turnsOn=!track&&!event&&state.stage==null&&state.edge!==IMPORTED;
+      const remaining=left(state);
+      const choices=turnsOn&&remaining<=300?junctionChoices(state,metric):[];
+      let climb=null;
+      try{climb=climbAhead(heightsAhead());}catch{}
+      const list=rideAlerts({...state,turns:turnsOn},{climb,choices,remaining,fit:choices.length?junction?.fit||planPick(choices):null,
+        distance:m=>m<1000?near(m):far(m),gain:high});
+      const next=gate.take(list);
+      if(!next)return;
+      if(phone){shared=next;sharedUntil=now+12000;}
+      if(here)showHere(next);
+    }
     const navigation=h("div.al-navigation",{},top,target);
     // One dock: the power dial, the view tools and the ride controls.
     controls.before(desktop.strip);
@@ -2732,7 +2864,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     resize.observe(panel);resize.observe(bar.el);resize.observe(navigation);resize.observe(forkBox);
     const shifting=false; // gears are automatic
     const unlink=companion&&linked?shareScreen(accountLink||api,()=>active&&current()&&panel.isConnected,
-      ()=>rideScreen(state,input,{shifting,climbInfo,others:nearby(clock),clubs:traffic?.leaders,wheelGap:wheel?.warning&&!wheel.suspended,mode,eventKind:event?.kind,cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered()}),cmd=>{
+      ()=>rideScreen(state,input,{shifting,climbInfo,others:nearby(clock),clubs:traffic?.leaders,wheelGap:wheel?.warning&&!wheel.suspended,mode,eventKind:event?.kind,cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered(),
+        alert:performance.now()<sharedUntil?shared:null}),cmd=>{
         if(astraAccount&&cmd.kind!=="turn"&&cmd.kind!=="earth")return false;
         if(cmd.kind==="shift")return shifting&&shift(cmd);
         if(cmd.kind==="turn"){
@@ -2747,7 +2880,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         else if(cmd.kind==="lap")lap();
         else if(mode==="friends"&&Object.hasOwn(reactions,cmd.kind))react(cmd.kind);
       },notice):()=>{};
-    stopDraw=()=>{wheel?.release();wheel=null;meetup=null;sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);idle.stop();insight.clear();};
+    stopDraw=()=>{unbutton();wheel?.release();wheel=null;meetup=null;sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);idle.stop();insight.clear();};
     const riding=()=>zoom.hidden||desktop.wide.matches&&!lost;
     let guided;
     // Locked races and automatic turnarounds use the road-name row. Never
@@ -2820,6 +2953,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         options.replaceChildren(...junction.buttons);
       }
       junction.returnTimes(state.homeGuide);
+      const fit=planPick(junction.choices);
+      junction.planFit(fit);
+      const why=fit?"Plan · "+fit.reason:"";
+      if(planWhy.textContent!==why)planWhy.textContent=why;
+      planWhy.hidden=!fit;
       const selectedExit=junction.choices.find(q=>q.pick===n.choice);
       const range=turnInfo.update(remain,selectedExit);
       // Announce the incoming junction and changed choices, never every metre.
@@ -3033,6 +3171,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       names.hidden=!riding();
       profile(art,state);
       turns();
+      alertsNow(performance.now());
       if(!target.hidden&&!cue)notice("Workout complete · Free ride");
       workout.update(cue,intervalName);
       if(intensity&&!cue&&status.seconds!=null)intensity.remove();

@@ -145,6 +145,34 @@ function frame(f){
   if(f.cue!=null)result.cue=workout(f.cue);
   return JSON.stringify(result);
 }
+// A lock-screen alert from the ride: its id (the place it's about), what it's
+// about, and its words. Words only, capped: never a position, route or rider.
+const ALERT_ID=/^(climb|junction):\d{1,7}$/;
+const words=(v,n)=>String(v??"").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g," ").trim().slice(0,n);
+export function rideAlert(a){
+  if(a==null)return null;
+  if(typeof a!=="object"||typeof a.id!=="string"||!ALERT_ID.test(a.id)||!["climb","junction"].includes(a.kind)||!a.id.startsWith(a.kind+":"))invalid();
+  const title=words(a.title,60),body=words(a.body,200);
+  if(!title)invalid();
+  return {id:a.id,kind:a.kind,title,body};
+}
+async function makeAlerts(D){
+  await D.prepare(`CREATE TABLE IF NOT EXISTS fs_astra_alerts (owner TEXT PRIMARY KEY, away INTEGER NOT NULL DEFAULT 0,
+    last_id TEXT, last_at INTEGER, hour_at INTEGER, hour_n INTEGER NOT NULL DEFAULT 0)`).run();
+}
+// One alert's turn: the phone's away (its screen off), it's a new one, the
+// last was at least ALERT_GAP ago, and fewer than ALERT_HOURLY this hour.
+export const ALERT_GAP=30000,ALERT_HOURLY=30;
+async function alertDue(D,owner,alert,now){
+  await tablesOnce({DB:D},"astra_alerts",makeAlerts);
+  const row=await D.prepare(`UPDATE fs_astra_alerts SET last_id=?2,last_at=?3,
+      hour_n=CASE WHEN hour_at IS NULL OR hour_at<=?3-3600000 THEN 1 ELSE hour_n+1 END,
+      hour_at=CASE WHEN hour_at IS NULL OR hour_at<=?3-3600000 THEN ?3 ELSE hour_at END
+    WHERE owner=?1 AND away=1 AND (last_id IS NULL OR last_id<>?2) AND (last_at IS NULL OR last_at<=?3-?4)
+      AND (hour_at IS NULL OR hour_at<=?3-3600000 OR hour_n<?5) RETURNING owner`)
+    .bind(owner,alert.id,now,ALERT_GAP,ALERT_HOURLY).first();
+  return !!row;
+}
 async function makeDisplay(D){
   await D.batch([
     D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_display (
@@ -164,11 +192,21 @@ export async function standaloneCompanion(D,owner,b,now=Date.now()){
   await tablesOnce({DB:D},"astra_display",makeDisplay);
   return display(D,owner,b,now,"fx_astra_display");
 }
-export function companion(D,owner,b,now=Date.now()){
-  return display(D,owner,b,now,"fs_astra_display");
+// `push`, where the account's phones can be sent the ride's alerts
+// (functions/_fitpush.js rideAlertPush): called with one when it's due.
+export function companion(D,owner,b,now=Date.now(),{push}={}){
+  return display(D,owner,b,now,"fs_astra_display",push);
 }
-async function display(D,owner,b,now,table){
+async function display(D,owner,b,now,table,push){
   const query=(sql,...params)=>D.prepare(sql).bind(owner,...params);
+  // The phone's screen went off (or came back): alerts go to its lock screen
+  // only meanwhile. Only the account's own Companion, never the standalone one.
+  if(b.action==="away"){
+    if(!push)return {};
+    await tablesOnce({DB:D},"astra_alerts",makeAlerts);
+    await query(`INSERT INTO fs_astra_alerts(owner,away) VALUES(?1,?2) ON CONFLICT(owner) DO UPDATE SET away=?2`,b.away===true?1:0).run();
+    return {away:b.away===true};
+  }
   const cutoff=now-12000;
   // Pre-ride service check. A current publisher does not establish that a
   // phone is listening. Never fetch its payload or touch pending commands.
@@ -236,6 +274,8 @@ async function display(D,owner,b,now,table){
       WHERE owner=?1 AND id=?2 RETURNING command,seq,sent`,
       b.id,now,frame(b.data),seq,now-5000).first();
     if(!row)return {closed:true};
+    const alert=push&&rideAlert(b.data?.alert);
+    if(alert&&await alertDue(D,owner,alert,now))await push(alert).catch(()=>0);
     const command=row.command&&JSON.parse(row.command);
     // The publisher can bound the remaining transit time without comparing
     // device clocks. Keep the existing command shape for older clients.

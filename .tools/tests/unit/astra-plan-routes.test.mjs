@@ -10,7 +10,7 @@ const rider={...riderPhysics(75,178),cp:250},timing=createTiming(rider),rows=rou
 
 test("A planned ride becomes its time and average power",()=>{
   const steady={sport:"ride",name:"Steady",steps:[{secs:3600,from:.7}]};
-  assert.deepEqual(planTarget(steady,250),{name:"Steady",minutes:60,watts:175});
+  assert.deepEqual(planTarget(steady,250),{name:"Steady",minutes:60,watts:175,style:"endurance"});
   const blocks={sport:"ride",name:"Blocks",steps:[{secs:600,from:.5,to:.7},{repeat:2,steps:[{secs:600,from:1},{secs:300,from:.5}]},{secs:600,kind:"free"}]};
   const t=planTarget(blocks,200);
   assert.equal(t.minutes,50);
@@ -29,7 +29,9 @@ test("Astra suggests loops that take about the planned time at the planned power
       assert(Math.abs(r.estimate-target.minutes)<=target.minutes*.2,`${w.name}: ${r.name} ${r.estimate}`);
       assert.notEqual(r.id,"free");
     }
-    for(let i=1;i<fits.length;i++)assert(fits[i].off>=fits[i-1].off);
+    // Ranked by plan fit: the time first, then the roads the session wants.
+    for(let i=1;i<fits.length;i++)assert(fits[i].score>=fits[i-1].score);
+    for(const r of fits)assert(r.score>=r.off-.2&&r.score<=r.off+.3&&typeof r.reason==="string");
   }
   // Harder riding covers more road in the same time.
   const easy=suggestRoutes(rows,timing,{name:"x",minutes:90,watts:150},1)[0];

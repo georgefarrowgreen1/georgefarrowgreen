@@ -54,6 +54,8 @@ import { appearanceOf } from "../../_appearance.js";
 //   POST   /api/fitness/push         the morning notification on this phone: { sub, at, tz, days } (functions/_fitpush.js)
 //   POST   /api/fitness/push-move    the browser renewed its subscription: { was, sub } (fitness/sw.js)
 //   DELETE /api/fitness/push         and off again: { endpoint }
+//   POST   /api/fitness/ride-push    Astra's ride alerts (climbs, junctions) on this phone's lock screen: { sub }
+//   DELETE /api/fitness/ride-push    and off again: { endpoint }
 //   POST   /api/fitness/today        the coming days as this phone has them planned, for InFlite Today: { tz, units, days }
 //                                    (functions/_fittoday.js), sent by the app as it opens
 //   POST   /api/fitness/offers/<id>  a plan from Chat (GET me's offers: functions/_fitshare.js) answered: { answer: "yes" }
@@ -74,7 +76,7 @@ import { accountRoutes, json, body, signedIn } from "../../_accountapi.js";
 import { isFitness } from "../../_fitapp.js";
 import { tickAuthOk } from "../../_notify.js";
 import { connect, disconnect, fetchNew, garminOf, waitingFile, done, garminTick, allHistory, bringingBack } from "../../_garmin.js";
-import { pushKey, setMorning, moveMorning, stopMorning, morningTick } from "../../_fitpush.js";
+import { pushKey, setMorning, moveMorning, stopMorning, morningTick, setRideAlerts, stopRideAlerts } from "../../_fitpush.js";
 import { newKey as healthKey, forget as healthOff, healthOf, takeNight, keyFirst, readBody as healthBody } from "../../_health.js";
 import { timeTrialWind } from "../../_fit-tt-wind.js";
 import { rideWeather, hoursAt } from "../../_fitwx.js";
@@ -620,6 +622,16 @@ const ROUTES = {
     sameOrigin(request);
     const u = await signedIn(request, env);
     return json(await moveMorning(env, u.id, await body(request, 8 * 1024), u.sessionHash || null));
+  },
+  "POST ride-push": async ({ request, env }) => {
+    sameOrigin(request);
+    const u = await signedIn(request, env);
+    return json(await setRideAlerts(env, u.id, await body(request, 8 * 1024), u.sessionHash || null));
+  },
+  "DELETE ride-push": async ({ request, env }) => {
+    sameOrigin(request);
+    const u = await signedIn(request, env), b = await body(request);
+    return json(await stopRideAlerts(env, u.id, b.endpoint));
   },
   "DELETE push": async ({ request, env }) => {
     sameOrigin(request);

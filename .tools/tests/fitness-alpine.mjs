@@ -22,6 +22,18 @@ const gpuArgs=renderer==="webgl"?["--enable-unsafe-swiftshader","--use-angle=swi
   ["--enable-unsafe-swiftshader","--enable-unsafe-webgpu","--use-angle=vulkan","--enable-features=Vulkan","--use-vulkan=swiftshader","--ignore-gpu-blocklist"];
 const browser=process.env.WEBKIT?await webkit.launch():await chromium.launch({executablePath:process.env.CHROMIUM,args:gpu?gpuArgs:["--disable-webgl","--disable-features=WebGPU"]});
 const errors=[];
+// (a test's own changes to the account as the app first loads it: ASTRA_FEATURES's plan for today)
+let mePatch=null;
+// A Zwift Play controller, by Web Bluetooth: window.zwift.press(bytes) sends a button report.
+function fakeZwift(){
+  const listeners=new Set();
+  window.zwift={press(bytes){const value=new DataView(Uint8Array.from(bytes).buffer);for(const f of listeners)f({target:{value}});}};
+  const ch={addEventListener:(_,f)=>listeners.add(f),removeEventListener:(_,f)=>listeners.delete(f),startNotifications:async()=>{},writeValueWithoutResponse:async()=>{}};
+  const device=new EventTarget();
+  Object.assign(device,{id:"zwift-play-left",name:"Zwift Play"});
+  device.gatt={connected:false,async connect(){this.connected=true;return this;},async getPrimaryService(){return {getCharacteristic:async()=>ch};},disconnect(){this.connected=false;}};
+  Object.defineProperty(navigator,"bluetooth",{value:{async requestDevice(){return device;}}});
+}
 async function open(id,hub,width,theme,astra=false,acts=[],sensor){
   const base = hub ? KIT : "https://fitness.localhost";
   const ctx = await browser.newContext({
@@ -36,7 +48,8 @@ async function open(id,hub,width,theme,astra=false,acts=[],sensor){
     localStorage.setItem("fitness:welcomed", "true");
     localStorage.setItem("fitness:asked", String(new Date().setHours(0, 0, 0, 0)));
   });
-  if(sensor)await ctx.addInitScript(fakeSensor,sensor);
+  if(sensor==="zwift")await ctx.addInitScript(fakeZwift);
+  else if(sensor)await ctx.addInitScript(fakeSensor,sensor);
   if(gpu&&renderer)await ctx.addInitScript(r=>localStorage.setItem("astra:renderer",r),renderer);
   if(!gpu)await ctx.addInitScript(()=>{
     // Chromium may enable acceleration on transferred canvases despite
@@ -66,7 +79,8 @@ async function open(id,hub,width,theme,astra=false,acts=[],sensor){
       return r.fulfill({ path: built });
     });
   }
-  const state=await routeFitness(ctx,base,{me:{...meAnswer(),acts,name:names[id],id}});
+  const known=meAnswer();
+  const state=await routeFitness(ctx,base,{me:{...known,acts,name:names[id],id,...(mePatch?.(known)||{})}});
   await ctx.route(base+"/api/session",r=>r.fulfill({json:{signedIn:true,user:{id,name:names[id]}}}));
   await ctx.route(base+"/api/fitness/ride-world",async r=>{
     try{
@@ -124,6 +138,186 @@ async function open(id,hub,width,theme,astra=false,acts=[],sensor){
     assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   };
   return {p,dialog,click,choose,state,shot};
+}
+
+// Zwift controller buttons, plan-fit turns and lock-screen alerts on a ride
+// mounted in the page: the controller's own bytes go through the decoder and
+// press timing into the ride's button handler, which picks a junction's road;
+// today's hill session marks the climb; with the page hidden, the junction
+// ahead is shown as a notification (its words only).
+async function controllerTurn(p){
+  const result=await p.evaluate(async()=>{
+    const {createWorld}=await import("/fitness/alpine.js");
+    const {spawn,roads,fork}=await import("/fitness/alpine-course.js");
+    const {zwiftKeys,buttonPresses,buttonMap}=await import("/fitness/ride-recorder.js");
+    const {WORKOUTS}=await import("/fitness/workouts.js");
+    const state=spawn("free"),ride={world:state,mode:"solo"};
+    const plannedRide=WORKOUTS.find(w=>w.id==="hill-6x3");
+    const world=createWorld({current:()=>true,metric:true,offline:true,profile:{},restored:{ride},plannedRide,ftp:250});
+    const host=document.createElement("div");
+    const shown=[],acts={pause:0,lap:0};
+    let sink=null;
+    const hidden=Object.getOwnPropertyDescriptor(Document.prototype,"hidden");
+    const reg=navigator.serviceWorker?.getRegistration;
+    try{
+      world.setup(true,false);
+      world.start(ride,false);
+      const update=world.mount(host,{control:"free",pause(){acts.pause++;},lap(){acts.lap++;},buttons:fn=>{sink=fn;return()=>{sink=null;};}});
+      state.s=roads[state.edge].length-200;
+      update({});
+      const roadsShown=[...host.querySelectorAll(".al-turn button.ac-road")];
+      const names=roadsShown.map(b=>b.querySelector("strong").textContent);
+      const plan=host.querySelector('.al-turn button[data-plan="fit"]');
+      const fit={road:plan?.querySelector("strong").textContent,badge:plan?.querySelector(".ac-plan-fit")?.textContent,
+        why:host.querySelector(".al-plan-why").textContent,said:plan?.getAttribute("aria-description")};
+      const presses=buttonPresses(()=>buttonMap(null));
+      let t=0;
+      const report=bytes=>{t+=120;for(const e of presses.feed(zwiftKeys(new DataView(Uint8Array.from(bytes).buffer)),t))sink?.(e.action,e);};
+      const chosen=()=>fork(state).options[fork(state).choice].name;
+      const picked=()=>host.querySelector('.al-turn button[data-button="picked"] strong')?.textContent;
+      const start=chosen();
+      // Click −: a short press (it has a long press) steps one road left.
+      report([0x37,8,1,0x10,0]);report([0x37,8,1,0x10,1]);
+      const left={road:chosen(),lit:picked()};
+      // Play's right pad: A takes the suggested road (the plan's).
+      const right=a=>[0x07,8,0,0x10,1,0x18,1,0x20,a?0:1,0x28,1,0x30,1,0x38,1,0x40,0];
+      report(right(true));report(right(false));
+      const confirmed={road:chosen(),lit:picked()};
+      // Y: the next camera.
+      const chase=()=>JSON.stringify(state.chase);
+      const camera=chase();
+      report([0x07,8,0,0x10,0,0x18,1,0x20,1,0x28,1,0x30,1,0x38,1,0x40,0]);report(right(false));
+      const cameraChanged=chase()!==camera;
+      // Click + held: a U-turn, as the hold passes.
+      const dir=state.dir;
+      report([0x37,8,0,0x10,1]);
+      t+=700;for(const e of presses.tick(t))sink?.(e.action,e);
+      report([0x37,8,1,0x10,1]);
+      const turned=state.dir===-dir;
+      // Lock-screen alert while the page is hidden: the junction ahead.
+      localStorage.setItem("astra:ride-alerts","on");
+      Object.defineProperty(document,"hidden",{configurable:true,get:()=>true});
+      const fake={showNotification:async(title,o)=>shown.push({title,body:o.body,tag:o.tag})};
+      if(navigator.serviceWorker)navigator.serviceWorker.getRegistration=async()=>fake;
+      else Object.defineProperty(navigator,"serviceWorker",{configurable:true,value:{getRegistration:async()=>fake}});
+      const permission=Object.getOwnPropertyDescriptor(Notification,"permission");
+      Object.defineProperty(Notification,"permission",{configurable:true,get:()=>"granted"});
+      state.dir=dir;state.s=roads[state.edge].length-230;
+      // (the ride looks ahead once a second)
+      await new Promise(r=>setTimeout(r,1100));
+      update({});
+      await new Promise(r=>setTimeout(r,1100));
+      update({});
+      await new Promise(r=>setTimeout(r,50));
+      if(permission)Object.defineProperty(Notification,"permission",permission);else delete Notification.permission;
+      return {names,fit,start,left,confirmed,cameraChanged,turned,shown,acts};
+    }finally{
+      world.stop();
+      localStorage.removeItem("astra:ride-alerts");
+      delete document.hidden;
+      if(navigator.serviceWorker&&reg)navigator.serviceWorker.getRegistration=reg;
+      else if(!reg)delete navigator.serviceWorker;
+    }
+  });
+  assert.deepEqual(result.names,["Monte Fiamma","Opal Bay","Alba Marina","Orchard hills"]);
+  assert.match(result.fit.said,/(^|\. )Plan: Climbs 199 m for your Hill repeats 6 × 3$/);
+  assert.deepEqual({...result.fit,said:undefined},{road:"Monte Fiamma",badge:"Plan",why:"Plan · Climbs 199 m for your Hill repeats 6 × 3",said:undefined});
+  const order=result.names,step=order[Math.max(0,order.indexOf(result.start)-1)];
+  assert.deepEqual(result.left,{road:step,lit:step},"Click − takes the road to the left and lights it up");
+  assert.deepEqual(result.confirmed,{road:"Monte Fiamma",lit:"Monte Fiamma"},"A takes the plan's road");
+  assert(result.cameraChanged,"Y changes camera");
+  assert(result.turned,"holding + turns round");
+  assert.equal(result.shown.length,1,"one notification while hidden");
+  assert.equal(result.shown[0].tag,"astra-ride");
+  assert.match(result.shown[0].title,/^Junction in \d+ m$/);
+  assert.match(result.shown[0].body,/Monte Fiamma.*\nSuggested: Monte Fiamma · Climbs 199 m/s);
+  assert.doesNotMatch(JSON.stringify(result.shown),/"x"|"z"|lat|lon/);
+  console.log("PASS controller buttons pick a junction's road, plan-fit badge, hidden-page junction alert");
+}
+
+// ASTRA_FEATURES=<folder>: the controller, plan and alert features in the
+// real ride, with screenshots: the remap settings, a road picked by a
+// controller button, the plan-fit badge and a lock-screen alert's preview.
+async function featureShots(dir){
+  const {mkdirSync}=await import("node:fs");
+  const {ridePayload}=await import("../../functions/_fitpush.js");
+  mkdirSync(dir,{recursive:true});
+  mePatch=m=>({data:{...m.data,swaps:{...m.data.swaps,[m.at]:"hill-6x3"}}});
+  const {p,dialog,click}=await open(alex,false,1280,"dark",true,[],"zwift");
+  try{
+    await p.context().grantPermissions(["notifications"]);
+    await click("Devices");
+    const pads=dialog.locator("details.rr-buttons");
+    await pads.locator("summary").click();
+    await click("Pair Zwift controller");
+    await pads.getByText(/Connected: Zwift Play/).waitFor();
+    // Remap: Y's long press marks a lap; kept as the ride's other options are.
+    await pads.getByRole("combobox",{name:"Y · long press",exact:true}).selectOption("lap");
+    assert.deepEqual(JSON.parse(await p.evaluate(()=>localStorage.getItem("astra:buttons"))),{y:["camera","lap"]});
+    await pads.scrollIntoViewIfNeeded();
+    await pads.screenshot({path:dir+"/remap-settings.png"});
+    await p.screenshot({path:dir+"/remap-settings-page.png"});
+    await click("Start ride");
+    await dialog.locator(".al-load").waitFor({state:"hidden"});
+    const watts=dialog.getByLabel("Simulated power in watts");
+    if(await watts.count()){await watts.fill("0");await watts.press("Enter");}
+    const turn=dialog.locator(".al-turn");
+    await turn.waitFor();
+    // The page hidden, lock-screen alerts on: the junction ahead, as a notification.
+    const shown=await p.evaluate(async()=>{
+      localStorage.setItem("astra:ride-alerts","on");
+      const got=[];
+      const fake={showNotification:async(title,o)=>got.push({title,body:o.body,tag:o.tag})};
+      if(navigator.serviceWorker)navigator.serviceWorker.getRegistration=async()=>fake;
+      else Object.defineProperty(navigator,"serviceWorker",{configurable:true,value:{getRegistration:async()=>fake}});
+      Object.defineProperty(document,"hidden",{configurable:true,get:()=>true});
+      for(let i=0;i<40&&!got.length;i++)await new Promise(r=>setTimeout(r,150));
+      delete document.hidden;
+      return got;
+    });
+    assert.equal(shown.length,1,"one alert while hidden");
+    assert.match(shown[0].title,/^Junction in \d+ m$/);
+    const fit=turn.locator('button[data-plan="fit"]');
+    await fit.waitFor();
+    assert.equal(await fit.locator("strong").innerText(),"Monte Fiamma");
+    assert.match(await turn.locator(".al-plan-why").innerText(),/Plan · Climbs 199 m for your Hill repeats 6 × 3/);
+    await turn.screenshot({path:dir+"/plan-fit-badge.png"});
+    await p.screenshot({path:dir+"/plan-fit-ride.png"});
+    // The left pad's ◀: one road to the left, lit as it's taken.
+    const pad=held=>[0x07,8,1,0x10,1,0x18,held?0:1,0x20,1,0x28,1,0x30,1,0x38,1,0x40,0];
+    const before=await turn.locator('button[aria-pressed="true"] strong').innerText();
+    await p.evaluate(b=>window.zwift.press(b),pad(true));
+    await p.evaluate(b=>window.zwift.press(b),pad(false));
+    const lit=turn.locator('button[data-button="picked"]');
+    await lit.waitFor();
+    const picked=await lit.locator("strong").innerText();
+    assert.equal(await lit.getAttribute("aria-pressed"),"true");
+    assert.notEqual(picked,before,"◀ chose another road");
+    await p.screenshot({path:dir+"/chooser-button-pick.png"});
+    await turn.screenshot({path:dir+"/chooser-button-pick-close.png"});
+    // The right pad's A: the plan's road.
+    const right=a=>[0x07,8,0,0x10,1,0x18,1,0x20,a?0:1,0x28,1,0x30,1,0x38,1,0x40,0];
+    await p.evaluate(b=>window.zwift.press(b),right(true));
+    await p.evaluate(b=>window.zwift.press(b),right(false));
+    await turn.locator('button[data-button="picked"][data-plan="fit"][aria-pressed="true"]').waitFor();
+    await p.screenshot({path:dir+"/chooser-plan-confirm.png"});
+    const push=ridePayload(shown[0]);
+    const page=await p.context().newPage();
+    await page.setViewportSize({width:430,height:400});
+    const esc=t=>t.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+    await page.setContent(`<body style="margin:0;background:linear-gradient(160deg,#1b2b4a,#0b1220);font:15px system-ui;color:#fff;height:100vh">
+      <div style="text-align:center;padding-top:26px;font-size:54px;font-weight:300">9:41</div>
+      <div style="margin:22px 14px;padding:12px 14px;border-radius:18px;background:#ffffff2e;backdrop-filter:blur(18px)">
+        <div style="display:flex;gap:8px;align-items:center;font-size:12px;opacity:.85"><span style="width:20px;height:20px;border-radius:5px;background:#2fd3a7;display:inline-block"></span>FITNESS · now</div>
+        <div style="font-weight:700;margin-top:6px">${esc(push.title)}</div>
+        <div style="margin-top:3px;line-height:1.3">${esc(push.body)}</div>
+      </div>
+      <div style="margin:0 14px;font:11px ui-monospace,monospace;opacity:.7">push payload: ${esc(JSON.stringify(push))}</div></body>`);
+    await page.screenshot({path:dir+"/notification-preview.png"});
+    console.log("notification",JSON.stringify(push));
+    assert.deepEqual(errors,[]);
+    console.log("PASS controller pairing and remap, button pick at a junction, plan-fit badge, lock-screen alert");
+  }finally{await p.context().close();mePatch=null;}
 }
 
 // Read world positions straight from the ride vertex shader. This catches
@@ -1939,7 +2133,9 @@ async function sharedClubs(){
   console.log("PASS two Friends riders and one Companion, matching departures and isolated presence");
 }
 try{
-  if(process.env.ASTRA_REPLAY){
+  if(process.env.ASTRA_FEATURES){
+    await featureShots(process.env.ASTRA_FEATURES);
+  }else if(process.env.ASTRA_REPLAY){
     assert(gpu,"Run with ALPINE_GPU=1");
     const {p,shot}=await open(alex,false,884,"dark",true);
     // A one-minute ride with a known midpoint. Inspect the progress actually
@@ -2826,6 +3022,7 @@ try{
     console.log("PASS",gpu?"3D view":"Course map",desktop?"desktop setup, display and keyboard controls":"");
   } else {
     const [a,b]=await Promise.all([open(maya,false,390,"dark"),open(alex,true,1120,"light")]);
+    await controllerTurn(b.p);
     await a.click("Garage");await a.click("Rider setup");
     const weight=a.dialog.getByLabel("Weight (kg)"),height=a.dialog.getByLabel("Height (cm)");
     assert.equal(await weight.inputValue(),"72");
