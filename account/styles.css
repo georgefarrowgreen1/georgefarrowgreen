@@ -1829,6 +1829,19 @@ html.ifl-colour-change::view-transition-new(inflite-dock) { animation: none; mix
   --ease-glide: var(--ifl-motion-glide); --ease-spring: var(--ifl-motion-spring);
   --dur-press: var(--ifl-motion-press); --dur-release: var(--ifl-motion-release);
 }
+/* Panes (Liquid Glass, Fitness's glass for every app): a card, tile or list is InFlite's glass over the orbs, with a lit
+   top edge (--ifl-pane-fill), its blur and the glass's own rim and lift. Controls on a pane use --ifl-pane-control.
+   Every token turns solid with the glass's own (Glass off, Reduce transparency, more contrast, forced colours). */
+:root {
+  --ifl-pane-top: color-mix(in srgb, white 76%, transparent);
+  --ifl-pane-fill: linear-gradient(180deg, var(--ifl-pane-top), transparent 42%);
+  /* (half the content glass, half its surface: text on a pane keeps 4.5:1 over any backdrop, at any intensity) */
+  --ifl-pane: color-mix(in srgb, var(--ifl-glass-strong, var(--ifl-surface)) 50%, var(--ifl-surface));
+  --ifl-pane-blur: var(--ifl-glass-blur, none);
+  --ifl-pane-shadow: var(--ifl-glass-shadow, var(--ifl-shadow-card));
+  --ifl-pane-control: var(--ifl-glass-control, var(--ifl-surface-2));
+  --ifl-nav-tint: var(--ifl-accent-ink);
+}
 :root, [data-ifl-pointer] { --ifl-glass-shine: radial-gradient(180px circle at var(--ifl-pointer-x, 50%) var(--ifl-pointer-y, 0%), color-mix(in srgb, white calc(3% * var(--ifl-glass-strength)), transparent), transparent 72%); }
 :root[data-glass="off"] { --ifl-glass: var(--ifl-surface); --ifl-glass-window: var(--ifl-surface); --ifl-glass-inset: var(--ifl-surface-2); --ifl-glass-strong: var(--ifl-surface); --ifl-glass-control: var(--ifl-surface-2); --ifl-glass-highlight: transparent; --ifl-glass-shadow: var(--ifl-shadow-control); --ifl-glass-blur: none; --ifl-glass-window-blur: none; --ifl-glass-shine: none; }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -1845,6 +1858,7 @@ html.ifl-colour-change::view-transition-new(inflite-dock) { animation: none; mix
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    --ifl-pane-top: color-mix(in srgb, white 6%, transparent);
     --ifl-glass-brightness: .77; --ifl-glass-tint: color-mix(in srgb, var(--ifl-surface) 25%, black);
     --ifl-page: #101210; --ifl-surface: #1b1b1b; --ifl-surface-2: #262626; --ifl-raised: #303030;
     --ifl-text: #f4f7f2; --ifl-muted: #bac2b9; --ifl-subtle: #a2aba1;
@@ -1856,6 +1870,7 @@ html.ifl-colour-change::view-transition-new(inflite-dock) { animation: none; mix
   }
 }
 :root[data-theme="dark"] {
+  --ifl-pane-top: color-mix(in srgb, white 6%, transparent);
   --ifl-glass-brightness: .77; --ifl-glass-tint: color-mix(in srgb, var(--ifl-surface) 25%, black);
   --ifl-page: #101210; --ifl-surface: #1b1b1b; --ifl-surface-2: #262626; --ifl-raised: #303030;
   --ifl-text: #f4f7f2; --ifl-muted: #bac2b9; --ifl-subtle: #a2aba1;
@@ -1873,6 +1888,12 @@ html.ifl-colour-change::view-transition-new(inflite-dock) { animation: none; mix
   :root[data-ifl-pointer-focus] :is(.settings-search, .wsl-search-field, .org-search-box, .org-date-picker, .row.pick):focus-within {
     outline: none !important;
   }
+}
+
+/* (no lit edge on a solid pane: after the modes, so it holds in either) */
+:root[data-glass="off"], :root[data-glass="off"]:not([data-theme="light"]) { --ifl-pane-top: transparent; }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :root, :root:not([data-theme="light"]), :root[data-theme="dark"] { --ifl-pane-top: transparent; }
 }
 /* Concentric surfaces: the inset is subtracted from the outer corner. */
 .ifm-pop { padding: var(--ifl-space-2); border-radius: var(--ifl-radius-card);
@@ -2606,3 +2627,23 @@ html.account-embedded { touch-action: pan-x pan-y pinch-zoom; }
 :is(.signin-panel,.auth-panel,.sheet-body) :is(button,a,input,select,textarea) { scroll-margin-block: 16px; }
 :is(.signin-panel,.auth-panel,.sheet-body) :is(.pill,.btn,.link):focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 .sheet-body .row .tx { min-width: 0; overflow-wrap: anywhere; }
+
+/* Liquid Glass (Account, Fitness's glass): InFlite's orbs behind (wallpaper/, copied from InFlite by
+   .tools/wallpaper.mjs; wallpaper.js marks the page data-midnight-lava while they show), and every card and group a
+   pane of InFlite's glass over them (its --ifl-pane tokens: solid for Glass off, Reduce transparency and more
+   contrast). Dawn and dusk still light and dim the sky over the orbs. */
+.sky > canvas { display: none; }
+html[data-midnight-lava] body { background: var(--orb-ground); }
+html[data-midnight-lava] .sky { inset: 0; height: 100lvh; -webkit-mask-image: none; mask-image: none; pointer-events: none; background: var(--orb-ground); }
+html[data-midnight-lava] .sky > canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.sky.lit > canvas { filter: brightness(1.15) saturate(1.1); transition: filter 1.2s var(--ease-out); }
+.sky.dim > canvas { filter: brightness(0.8) saturate(0.9); transition: filter 1.2s var(--ease-out); }
+.glass:not(.poster-card) {
+  background-color: var(--ifl-pane); background-image: var(--ifl-pane-fill);
+  -webkit-backdrop-filter: var(--ifl-pane-blur); backdrop-filter: var(--ifl-pane-blur);
+  box-shadow: var(--ifl-pane-shadow);
+}
+.glass .glass:not(.poster-card) { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+@media (prefers-contrast: more) {
+  .glass:not(.poster-card) { background-image: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 55%, var(--ifl-surface)); }
+}

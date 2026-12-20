@@ -30,14 +30,15 @@
   <script src="theme.js"></script>
   <link rel="stylesheet" href="styles.css" />
   <script type="module" src="app.js"></script>
+  <script type="module" src="wallpaper/wallpaper.js"></script>
   <link rel="modulepreload" href="account.js" />
   <link rel="modulepreload" href="charts.js" />
   <link rel="modulepreload" href="income.js" />
   <link rel="modulepreload" href="stories.js" />
 </head>
 <body>
-  <!-- the sky behind it all: the account page's night, with slow light drifting over it -->
-  <div class="sky" aria-hidden="true"><i class="aura a1"></i><i class="aura a2"></i></div>
+  <!-- behind it all: InFlite's orbs (wallpaper/, copied from InFlite), the glass over them -->
+  <div class="sky" aria-hidden="true"><canvas></canvas></div>
   <div class="page" id="page">
     <main id="main" aria-busy="true"></main>
   </div>
