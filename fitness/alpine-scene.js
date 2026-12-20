@@ -9,7 +9,8 @@ import {postProcess} from "./alpine-post.js";
 import {pointAt,plant,destinationAtlas,guideRoad,guideArrows,guideAdvance,boardwalk,guardRail,verge,landmarks,waterfront,tuft,boulder,scree} from "./alpine-scenery.js";
 
 import {add,sub,mul,unit,cross,UP,WHITE,Mesh} from "./alpine-mesh.js";
-import {carbon,alloy,skin,paint,helmet,kits,complexions,between,across,limb,cogProfiles,chainPath,cyclingRig,bikeGeometry,riderGeometry} from "./alpine-rider.js";
+import {carbon,alloy,skin,paint,helmet,kits,complexions,between,across,limb,cogProfiles,chainPath,cyclingRig,bikeGeometry,riderGeometry,
+  ACTOR_LAYOUT,ACTOR_STRIDE,actorStore,actorValues,packActor,pelotonBatches} from "./alpine-rider.js";
 export {kitColour,skinColour,chainPath,spinePoint,elbowCue,cyclingRig,bikeGeometry,riderGeometry} from "./alpine-rider.js";
 
 const {sin,cos,sqrt,abs,floor,hypot,min,max,exp}=Math;
@@ -1324,15 +1325,27 @@ async function gpuDevice(canvas,studio,forced={}){
     const hdr=!studio&&!economy;
     const format=gpu.getPreferredCanvasFormat();
     const sceneFormat=hdr?"rgba16float":"rgba8unorm",samples=4;
-    const blocks=uniformBlocks(uniformList(vertex,fragment,depthVertex,depthFragment),[{name:"hdr",type:"int",len:0}]);
-    const fields=new Map();
-    const cpu=[blocks.scene,blocks.actor].map(b=>{const buffer=new ArrayBuffer(b.size);return {b,f:new Float32Array(buffer),i:new Int32Array(buffer),u:new Uint8Array(buffer)};});
-    cpu.forEach(({b},k)=>{for(const f of b.fields)fields.set(f.name,{k,o:f.offset>>2,type:f.type,int:f.type==="int"||f.type==="bool",max:f.len?(f.type==="float"?f.len:f.len*(f.type==="mat4"?16:4)):0});});
-    const dirty=[true,true];
+    const list=uniformList(vertex,fragment,depthVertex,depthFragment);
+    const blocks=uniformBlocks(list,[{name:"hdr",type:"int",len:0}]);
+    // Scene values (group 1); per draw (group 2): the actor kind, the scenery's opacity, which record
+    // a single draw reads and whether the draw is instanced (1 colour, 2 projected shadow).
+    const drawBlock={name:"Draw",size:16,fields:[["actor","int"],["opacity","float"],["record","int"],["instanced","int"]]
+      .map(([name,type],i)=>({name,type,len:0,offset:4*i}))};
+    const view=size=>{const buffer=new ArrayBuffer(size);return {f:new Float32Array(buffer),i:new Int32Array(buffer),u:new Uint8Array(buffer)};};
+    const cpu=[blocks.scene,drawBlock].map(b=>({b,...view(b.size)}));
+    // Everything else a rider or vehicle owns is one Actor record (alpine-rider.js's layout) in a storage
+    // buffer: instanced riders first, then a record for each other draw that changed actor values.
+    const pending=view(ACTOR_STRIDE*4);
+    const fields=new Map(),glsl=new Map(list.map(u=>[u.name,u]));
+    const field=(k,name,o,u)=>fields.set(name,{k,o,type:u.type,int:u.type==="int"||u.type==="bool",
+      max:u.len?(u.type==="float"?u.len:u.len*(u.type==="mat4"?16:4)):0});
+    cpu.forEach(({b},k)=>{for(const f of b.fields)field(k,f.name,f.offset>>2,f);});
+    for(const f of ACTOR_LAYOUT)if(glsl.has(f.name)&&f.name!=="opacity")field(2,f.name,f.offset,glsl.get(f.name));
+    const dirty=[true,true,true];
     function set(name,a,b,c,d){
       const f=fields.get(name);
       if(!f)return;
-      const {f:fv,i:iv}=cpu[f.k],view=f.int?iv:fv,o=f.o;
+      const {f:fv,i:iv}=f.k===2?pending:cpu[f.k],view=f.int?iv:fv,o=f.o;
       dirty[f.k]=true;
       if(typeof a==="number"){
         view[o]=a;
@@ -1377,8 +1390,27 @@ async function gpuDevice(canvas,studio,forced={}){
     const mainTextures=device.createBindGroupLayout({entries:wgsl.textures.flatMap((name,i)=>name==="occlusion"?
       [textureEntry(2*i,"depth"),samplerEntry(2*i+1,"comparison")]:[textureEntry(2*i),samplerEntry(2*i+1)])});
     const depthTextures=device.createBindGroupLayout({entries:[textureEntry(0),samplerEntry(1)]});
-    const mainLayout=device.createPipelineLayout({bindGroupLayouts:[mainTextures,uniformLayout,uniformLayout]});
-    const depthLayout=device.createPipelineLayout({bindGroupLayouts:[depthTextures,uniformLayout,uniformLayout]});
+    const actorLayout=device.createBindGroupLayout({entries:[{binding:0,visibility:both,buffer:{type:"read-only-storage"}}]});
+    const mainLayout=device.createPipelineLayout({bindGroupLayouts:[mainTextures,uniformLayout,uniformLayout,actorLayout]});
+    const depthLayout=device.createPipelineLayout({bindGroupLayouts:[depthTextures,uniformLayout]});
+    // Room for the road's riders and a record for each vehicle, spray and breath draw. It only grows
+    // between frames, never while a frame's draws still use it.
+    const store=actorStore(device);
+    let actorGroup=null,records=0,wanted=studio?32:128;
+    function grow(){
+      if(store.ensure(wanted)||!actorGroup)actorGroup=device.createBindGroup({layout:actorLayout,entries:[{binding:0,resource:{buffer:store.buffer}}]});
+      records=0;dirty[2]=true;
+    }
+    grow();
+    // A draw that changed actor values reads them from a record of its own.
+    function record(){
+      if(!dirty[2])return;
+      dirty[2]=false;
+      const at=Math.min(records,store.capacity-1);
+      if(records<store.capacity)records++;else wanted=store.capacity*2;
+      store.data.set(pending.f,at*ACTOR_STRIDE);
+      cpu[1].i[2]=at;dirty[1]=true;
+    }
     async function module(code,label){
       const m=device.createShaderModule({code,label});
       const errors=(await m.getCompilationInfo()).messages.filter(x=>x.type==="error");
@@ -1445,7 +1477,7 @@ async function gpuDevice(canvas,studio,forced={}){
     }
     function commands(){return encoder??=device.createCommandEncoder();}
     function uniforms(p){
-      for(let k=0;k<2;k++){
+      for(let k=0;k<(shadowing?1:2);k++){
         if(dirty[k]||!rings[k].last){rings[k].last=rings[k].take(cpu[k].u);dirty[k]=false;}
         const [group,offset]=rings[k].last;
         if(bound[k]!==group||offsets[k]!==offset){p.setBindGroup(k+1,group,[offset]);bound[k]=group;offsets[k]=offset;}
@@ -1454,9 +1486,11 @@ async function gpuDevice(canvas,studio,forced={}){
     function startPass(p,textures){
       pass=p;current=null;bound=[null,null];
       p.setBindGroup(0,textures);
+      if(!shadowing)p.setBindGroup(3,actorGroup);
     }
     function submit(){
       for(const r of rings){r.flush();r.last=null;}
+      store.upload(records);
       device.queue.submit([encoder.finish()]);encoder=null;
       inFlight++;
       device.queue.onSubmittedWorkDone().then(()=>inFlight--,()=>inFlight--);
@@ -1484,6 +1518,7 @@ async function gpuDevice(canvas,studio,forced={}){
         if(!obj.count||!pass)return;
         const p=shadowing?depthPipeline:pipeline(state.blend,state.write,state.stencil);
         if(p!==current){pass.setPipeline(p);current=p;}
+        if(!shadowing)record();
         uniforms(pass);
         pass.setVertexBuffer(0,obj.buffer);
         if(obj.index&&!sceneryOnly){pass.setIndexBuffer(obj.index,"uint16");pass.drawIndexed(obj.indices);}
@@ -1494,9 +1529,28 @@ async function gpuDevice(canvas,studio,forced={}){
         if(!pass)return;
         const p=pipeline(state.blend,state.write,state.stencil);
         if(p!==current){pass.setPipeline(p);current=p;}
+        record();
         uniforms(pass);
         pass.setVertexBuffer(0,obj.buffer);
         pass.draw(count,instances||1);
+      },
+      // The peloton: records [0, count) for this frame, packed by the renderer before any rider draw.
+      actorRecords(count,extra){
+        records=count;dirty[2]=true;
+        if(count+extra>store.capacity)wanted=align(count+extra,32);
+        return store.data;
+      },
+      // One instanced draw of a rider mesh: kind 1 bike, 2 body; mode 1 colour, 2 projected shadow.
+      instances(obj,kind,first,count,mode){
+        if(!obj.count||!pass||!count)return;
+        const p=pipeline(state.blend,state.write,state.stencil);
+        if(p!==current){pass.setPipeline(p);current=p;}
+        const di=cpu[1].i;
+        di[0]=kind;di[3]=mode;dirty[1]=true;
+        uniforms(pass);
+        di[3]=0;dirty[1]=true;
+        pass.setVertexBuffer(0,obj.buffer);pass.setIndexBuffer(obj.index,"uint16");
+        pass.drawIndexed(obj.indices,count,0,0,first);
       },
       blend(mode){state.blend=mode||false;},
       depthMask(on){state.write=on;},
@@ -1524,7 +1578,7 @@ async function gpuDevice(canvas,studio,forced={}){
           set("anchor",center);set("sunView",matrix);
           const p=commands().beginRenderPass({colorAttachments:[],
             depthStencilAttachment:{view:views.occlusion,depthClearValue:1,depthLoadOp:"clear",depthStoreOp:"store"}});
-          startPass(p,groups.depth);shadowing=true;
+          shadowing=true;startPass(p,groups.depth);
           draw();
           shadowing=false;p.end();pass=null;
         },destroy(){}};
@@ -1542,6 +1596,7 @@ async function gpuDevice(canvas,studio,forced={}){
         mainGroup();
       },
       studioBegin(w,h){
+        grow();
         const targets=post.begin(w,h);
         const p=commands().beginRenderPass(targets);
         startPass(p,groups.main);
@@ -1554,6 +1609,7 @@ async function gpuDevice(canvas,studio,forced={}){
       lost(){return failure;},
       busy(){return inFlight>0;},
       begin(w,h){
+        grow();
         const p=commands().beginRenderPass(post.begin(w,h));
         startPass(p,groups.main);
         p.setStencilReference(0);
@@ -1569,7 +1625,7 @@ async function gpuDevice(canvas,studio,forced={}){
       get started(){return started;},
       destroy(){
         for(const r of rings)r.destroy();
-        post.destroy();for(const t of owned)t.destroy();
+        store.destroy();post.destroy();for(const t of owned)t.destroy();
         try{context.unconfigure();}catch{/* already gone */}
         device.destroy();
       }
@@ -1680,6 +1736,26 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
     set("actor",2);
     draw(rider);
   }
+  // WebGPU: every rider is one Actor record, drawn by mesh in instanced batches (pelotonBatches).
+  // WebGL keeps actor(): its uniforms, one draw pair per rider.
+  const rigs=[];
+  function peloton(people,time,reduced,shadeRange){
+    for(const a of people)if(!a.frame)placeBike(a,reduced,studio);
+    const batches=pelotonBatches(people,{studio,lods:models.length});
+    const data=D.actorRecords(batches.count,2*people.length+4);
+    batches.order.forEach((k,i)=>{
+      const palette=rigs[i]??={bones:new Float32Array(15*16),cockpit:new Float32Array(4)};
+      packActor(data,i,actorValues(people[k],{time,reduced,shadeRange,suspension,palette}));
+    });
+    return batches;
+  }
+  function drawPeloton(batches,shadow){
+    for(const b of shadow?batches.shadow:batches.color){
+      if(!shadow)D.blend(b.blend?"alpha":false);
+      D.instances(models[b.lod][b.mesh],b.kind,b.firstInstance,b.instanceCount,shadow?2:1);
+    }
+    if(!shadow)D.blend(false);
+  }
   function disposeModels(){
     for(const model of models){drop(model.rider);drop(model.bike);}
     D.destroy();
@@ -1720,7 +1796,9 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
       set("actor",0);
       D.blend("over");
       D.depthMask(false);draw(shadow);D.depthMask(true);D.blend(false);
-      actor({p,r:{edge:0,speed:0,s:0,outfit:kit,pose,style,bikeOnly},kit:kit[0],tuck:0,lane:0,depth:0},0,1,true);
+      const person={p,r:{edge:0,speed:0,s:0,outfit:kit,pose,style,bikeOnly},kit:kit[0],tuck:0,lane:0,depth:0};
+      if(D.instances)drawPeloton(peloton([person],0,true),false);
+      else actor(person,0,1,true);
       D.studioEnd();
     }};
   }
@@ -1922,6 +2000,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
       if(a.label&&a.opacity>.5)labels.push(a.label);
     }
     people.length=count;
+    const batches=D.instances?peloton(people,time,reduced,range.shade):null;
     D.blend("alpha");
     D.depthMask(false);
     for(const t of visible)draw(t.shadow);
@@ -1936,7 +2015,8 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
     set("castShadow",1);
     const vehicleRow=reduced?null:traffic(st,epoch,riders);
     if(vehicleRow&&vehicleRow.fade>.5)vehicle(vehicleRow,true);
-    for(const a of people){
+    if(batches)drawPeloton(batches,true);
+    else for(const a of people){
       const shade=(a.opacity??1)*smooth((range.shade-a.depth)/5);
       if(shade<.01)continue;
       set("opacity",shade);
@@ -1946,7 +2026,8 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
     D.stencil(false);D.depthMask(true);D.blend(false);
     set("castShadow",0);
     if(vehicleRow)vehicle(vehicleRow,false);
-    for(const a of people){
+    if(batches)drawPeloton(batches,false);
+    else for(const a of people){
       if(!(a.opacity<1)){actor(a,time,detail,reduced);continue;}
       D.blend("alpha");
       set("opacity",a.opacity);

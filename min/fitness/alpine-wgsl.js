@@ -1,16 +1,31 @@
-export const source="a47a8c3238b9fac1",textures=["grain","forest","ridge","occlusion"],scene={vertex:`diagnostic(off,derivative_uniformity);
+export const source="7c0b3996b297504c",textures=["grain","forest","ridge","occlusion"],scene={vertex:`diagnostic(off,derivative_uniformity);
 struct Scene{
 tyrePlane:array<vec4f,66>,guidePanel:vec2f,guideAngles:vec4f,eye:vec3f,forward:vec3f,right:vec3f,up:vec3f,light:vec3f,downwind:vec2f,weather:vec4f,time:f32,transport:f32,season:f32,spraySpeed:f32,breath:vec3f,castShadow:i32,lens:vec2f,windTravel:vec2f,ranges:vec4f,sky:vec3f,horizon:vec3f,fill:vec3f,beam:vec3f,glow:vec3f,anchor:vec3f,sunView:mat3x3f,shadows:i32,twilight:f32,front:f32,detailLevel:f32,shelter:f32,seaAir:f32,snowRise:f32,roadFilm:vec3f,boreAxis:vec3f,vent:vec3f,tube:f32,lavaLight:vec2f,bore:vec4f,cloudTravel:vec2f,stormBank:vec4f,headlamp:vec4f,hdr:i32,}
 struct Actor{
-bones:array<mat4x4f,15>,cockpit:vec4f,bikeSet:vec4f,brakes:vec2f,fit:vec3f,groom:vec2f,drive:vec3f,equipment:vec2f,trim:vec4f,bib:i32,finish:vec2f,accessory:vec3f,hairColor:vec3f,shades:vec3f,jersey:vec3f,kitIndex:f32,complexion:vec3f,helmet:vec3f,shoe:vec3f,paint:vec3f,freehub:vec2f,spin:vec2f,steer:vec2f,shifting:f32,chassis:vec2f,flutter:vec3f,origin:vec3f,roadNormal:vec3f,basis:mat3x3f,opacity:f32,actor:i32,chain:array<vec4f,8>,cogs:array<vec4f,3>,}
-struct VertexOutput{
-@location(0)point:vec3f,@location(1)N:vec3f,@location(2)tint:vec3f,@location(3)localPos:vec3f,@location(4)uv:vec2f,@location(5)@interpolate(flat)kind:i32,@builtin(position)gl_Position:vec4f,}
-@group(1)@binding(0)var<uniform>global:Scene;
-@group(2)@binding(0)var<uniform>actorBlock:Actor;
-var<private>actorNow:Actor;
+bones:array<mat4x4f,15>,chain:array<vec4f,8>,cogs:array<vec4f,3>,basis:mat3x3f,cockpit:vec4f,bikeSet:vec4f,trim:vec4f,origin:vec3f,opacity:f32,roadNormal:vec3f,shade:f32,fit:vec3f,kitIndex:f32,drive:vec3f,shifting:f32,accessory:vec3f,bib:i32,flutter:vec3f,hairColor:vec3f,shades:vec3f,jersey:vec3f,complexion:vec3f,helmet:vec3f,shoe:vec3f,paint:vec3f,brakes:vec2f,groom:vec2f,equipment:vec2f,finish:vec2f,freehub:vec2f,spin:vec2f,steer:vec2f,chassis:vec2f,}
+;
+struct Draw{
+actor:i32,opacity:f32,record:u32,instanced:u32,}
+@group(2)@binding(0)var<uniform>draw:Draw;
+@group(3)@binding(0)var<storage,read>actors:array<Actor>;
 fn actorData(i:u32)->Actor{
-return actorBlock;
+return actors[i];
 }
+fn actorSlot()->u32{
+return select(draw.record,actorVarying,draw.instanced!=0u);
+}
+fn actorFade()->f32{
+if(draw.instanced==1u){
+return actors[actorSlot()].opacity;
+}
+if(draw.instanced==2u){
+return actors[actorSlot()].shade;
+}
+return draw.opacity;
+}
+struct VertexOutput{
+@location(0)point:vec3f,@location(1)N:vec3f,@location(2)tint:vec3f,@location(3)localPos:vec3f,@location(4)uv:vec2f,@location(5)@interpolate(flat)kind:i32,@builtin(position)gl_Position:vec4f,@location(6)@interpolate(flat)actorVarying:u32,}
+@group(1)@binding(0)var<uniform>global:Scene;
 var<private>p_1:vec3f;
 var<private>n_1:vec3f;
 var<private>rgb_1:vec3f;
@@ -24,6 +39,7 @@ var<private>kind:i32;
 var<private>gl_InstanceIndex_1:u32;
 var<private>gl_VertexIndex_1:u32;
 var<private>gl_Position:vec4f;
+var<private>actorVarying:u32;
 fn gust(pos:vec2f)->f32{
 var pos_1:vec2f;
 var q:vec2f;
@@ -243,7 +259,7 @@ let _e171=p_1;
 point=_e171;
 let _e172=p_1;
 localPos=_e172;
-let _e173=actorNow.actor;
+let _e173=draw.actor;
 if(_e173==6i){
 {
 let _e178=gl_InstanceIndex_1;
@@ -357,7 +373,7 @@ tint.x=(_e376.x*_e378);
 }
 }
 else{
-let _e380=actorNow.actor;
+let _e380=draw.actor;
 if(_e380==5i){
 {
 let _e383=global.time;
@@ -371,10 +387,10 @@ let _e408=global.breath;
 let _e410=elapsed;
 let _e413=global.breath;
 exhale=smoothstep(-0.12f,0.73f,-(cos((_e408.x-(_e410*(1.61f+(3.82f*_e413.y)))))));
-let _e425=actorNow.bones[1];
+let _e425=actors[actorSlot()].bones[1];
 let _e427=n_1;
 mouth=(_e425*vec4f((0.024f*(_e427.z-0.5f)),-0.051f,0.118f,1f)).xyz;
-let _e444=actorNow.bones[1][2];
+let _e444=actors[actorSlot()].bones[1][2];
 let _e446=elapsed;
 let _e450=global.breath;
 puff=((_e444.xyz*_e446)*(0.41f+(0.44f*_e450.y)));
@@ -393,8 +409,8 @@ let _e486=global.breath;
 puff.z=(_e481.z-(((_e483*_e484)*_e486.z)*0.33f));
 let _e492=st_1;
 uv=(_e492.xy*2.17f);
-let _e496=actorNow.origin;
-let _e497=actorNow.basis;
+let _e496=actors[actorSlot()].origin;
+let _e497=actors[actorSlot()].basis;
 let _e498=mouth;
 let _e499=puff;
 let _e503=global.right;
@@ -420,13 +436,13 @@ kind=52i;
 }
 }
 else{
-let _e552=actorNow.actor;
+let _e552=draw.actor;
 if(_e552==4i){
 {
 let _e555=global.time;
 let _e557=n_1;
 let _e561=n_1;
-let _e564=actorNow.origin;
+let _e564=actors[actorSlot()].origin;
 age_1=fract((((_e555*(2.1f+_e557.z))+_e561.x)+(_e564.x*0.0002f)));
 let _e572=age_1;
 let _e575=age_1;
@@ -440,8 +456,8 @@ let _e597=p_1;
 let _e601=age_1;
 let _e604=global.spraySpeed;
 spray=vec3f((((_e588.y-0.5f)*_e592)*0.67f),_e596,((_e597.z-0.15f)-(_e601*(0.31f+(1.32f*_e604)))));
-let _e611=actorNow.origin;
-let _e612=actorNow.basis;
+let _e611=actors[actorSlot()].origin;
+let _e612=actors[actorSlot()].basis;
 let _e613=spray;
 let _e616=global.right;
 let _e617=uv;
@@ -464,25 +480,25 @@ tint.x=((1f-_e653)*_e655);
 }
 }
 else{
-let _e657=actorNow.actor;
+let _e657=draw.actor;
 if(_e657>0i){
 {
 let _e660=p_1;
 pos_2=_e660;
 uv=vec2(0f);
-let _e664=actorNow.actor;
+let _e664=draw.actor;
 if(_e664==2i){
 {
 let _e667=st_1;
 joint=i32((_e667.x+0.5f));
 let _e673=rgb_1;
-let _e678=actorNow.bib;
+let _e678=actors[actorSlot()].bib;
 let _e682=rgb_1;
-let _e687=actorNow.fit;
+let _e687=actors[actorSlot()].fit;
 let _e693=joint;
 let _e696=st_1;
 let _e701=st_1;
-let _e703=actorNow.groom;
+let _e703=actors[actorSlot()].groom;
 if((((_e673.x== -2f)&&(_e678==0i))||((_e682.x== -3f)&&(_e687.z==0f)))||(((_e693==1i)&&(_e696.y>0f))&&(_e701.y!=_e703.x))){
 {
 gl_Position=vec4f(0f,0f,2f,1f);
@@ -493,7 +509,7 @@ let _e713=joint;
 if(_e713==1i){
 {
 let _e716=rgb_1;
-let _e721=actorNow.fit;
+let _e721=actors[actorSlot()].fit;
 if((_e716.x== -3f)&&(_e721.z==2f)){
 {
 let _e727=pos_2;
@@ -509,16 +525,16 @@ let _e756=rgb_1;
 if(((_e746.x== -1f)&&(_e751.y>0f))||(_e756.x== -3f)){
 {
 let _e763=pos_2;
-let _e766=actorNow.fit;
+let _e766=actors[actorSlot()].fit;
 let _e772=p_1;
 pos_2.x=(_e763.x*(1f+(_e766.y*(1f-smoothstep(-0.08f,0.014f,_e772.y)))));
 let _e780=pos_2;
-let _e782=actorNow.groom;
+let _e782=actors[actorSlot()].groom;
 if(_e782.y==2f){
 local_3=0.91f;
 }
 else{
-let _e787=actorNow.groom;
+let _e787=actors[actorSlot()].groom;
 if(_e787.y==1f){
 local_2=1.043f;
 }
@@ -530,8 +546,8 @@ local_3=_e794;
 }
 let _e796=local_3;
 pos_2.y=(_e780.y*_e796);
-let _e798=actorNow.fit;
-let _e802=actorNow.flutter;
+let _e798=actors[actorSlot()].fit;
+let _e802=actors[actorSlot()].flutter;
 let _e809=p_1;
 jaw=((_e798.x*(0.0036f-(0.0014f*_e802.z)))*smoothstep(0.02f,0.08f,_e809.z));
 let _e815=pos_2;
@@ -543,7 +559,7 @@ pos_2.y=(_e815.y-(_e817*(1f-smoothstep(-0.061f,-0.054f,_e823.y))));
 let _e829=st_1;
 if(_e829.y==2f){
 let _e834=pos_2;
-let _e837=actorNow.flutter;
+let _e837=actors[actorSlot()].flutter;
 let _e840=global.time;
 let _e847=p_1;
 pos_2.x=(_e834.x+(((0.012f*_e837.x)*sin((_e840*5.7f)))*smoothstep(0.01f,0.13f,-(_e847.y))));
@@ -573,12 +589,12 @@ side_1=_e885;
 let _e888=side_1;
 let _e889=upper;
 if _e889{
-let _e890=actorNow.drive;
+let _e890=actors[actorSlot()].drive;
 local_5=_e890.x;
 }
 else{
-let _e893=actorNow.drive;
-let _e897=actorNow.drive;
+let _e893=actors[actorSlot()].drive;
+let _e897=actors[actorSlot()].drive;
 local_5=((0.46f*_e893.x)+(0.89f*_e897.y));
 }
 let _e902=local_5;
@@ -594,7 +610,7 @@ local_6=0.176f;
 let _e918=local_6;
 let _e919=p_1;
 recruitment=(smoothstep(0.02f,0.082f,-(_e908.y))*(1f-smoothstep(0.125f,_e918,-(_e919.y))));
-let _e926=actorNow.fit;
+let _e926=actors[actorSlot()].fit;
 let _e928=power;
 let _e930=recruitment;
 strain=((_e926.x*_e928)*_e930);
@@ -617,7 +633,7 @@ pos_2.x=(_e946.x*(1f+(0.011f*_e950)));
 let _e954=joint;
 if(_e954==10i){
 let _e958=pos_2;
-let _e960=actorNow.shifting;
+let _e960=actors[actorSlot()].shifting;
 let _e965=p_1;
 pos_2.x=(_e958.x-((_e960*0.009f)*smoothstep(0.01f,0.035f,_e965.z)));
 }
@@ -628,11 +644,11 @@ if(((_e970==4i)||(_e973==10i))&&(_e977.y!=0f)){
 {
 let _e983=joint;
 if(_e983==4i){
-let _e986=actorNow.flutter;
+let _e986=actors[actorSlot()].flutter;
 local_8= -(_e986.y);
 }
 else{
-let _e989=actorNow.flutter;
+let _e989=actors[actorSlot()].flutter;
 local_8=_e989.y;
 }
 let _e992=local_8;
@@ -644,25 +660,25 @@ let _e1001=release;
 let _e1003=mix(_e997.xy,_e999.yz,vec2(_e1001));
 pos_2.x=_e1003.x;
 pos_2.y=_e1003.y;
-let _e1008=actorNow.brakes;
+let _e1008=actors[actorSlot()].brakes;
 let _e1012=p_1;
 if((_e1008.x>0f)&&(_e1012.z> -0.003f)){
 {
 let _e1020=st_1;
 reach=smoothstep(0.014f,0.084f,abs(_e1020.y));
 let _e1028=p_1;
-let _e1031=actorNow.brakes;
+let _e1031=actors[actorSlot()].brakes;
 let _e1035=release;
 cover=((smoothstep(-0.003f,0.006f,_e1028.z)*_e1031.x)*(1f-_e1035));
 let _e1040=pos_2;
 let _e1042=cover;
 let _e1043=reach;
-let _e1047=actorNow.brakes;
+let _e1047=actors[actorSlot()].brakes;
 pos_2.z=(_e1040.z+((_e1042*_e1043)*(0.033f+(0.013f*_e1047.y))));
 let _e1054=pos_2;
 let _e1056=cover;
 let _e1057=reach;
-let _e1060=actorNow.brakes;
+let _e1060=actors[actorSlot()].brakes;
 pos_2.y=(_e1054.y+((_e1056*_e1057)*((0.043f*_e1060.y)-0.008f)));
 }
 }
@@ -689,17 +705,17 @@ slack=_e1117;
 let _e1119=pos_2;
 let _e1123=pos_2;
 let _e1128=global.time;
-let _e1132=actorNow.drive;
+let _e1132=actors[actorSlot()].drive;
 let _e1137=pos_2;
 let _e1141=global.time;
 ripple=(sin(((((_e1119.x*87f)+(_e1123.y*51f))+(_e1128*17f))+_e1132.x))+(0.46f*sin(((_e1137.z*102f)-(_e1141*24f)))));
 let _e1149=slack;
-let _e1152=actorNow.flutter;
+let _e1152=actors[actorSlot()].flutter;
 let _e1159=global.weather;
 cloth=((_e1149*(1f-(0.41f*_e1152.z)))*(1f-(0.62f*_e1159.x)));
 let _e1165=pos_2;
 let _e1166=N;
-let _e1167=actorNow.flutter;
+let _e1167=actors[actorSlot()].flutter;
 let _e1171=cloth;
 let _e1173=ripple;
 pos_2=(_e1165+(_e1166*(((_e1167.x*0.00175f)*_e1171)*_e1173)));
@@ -708,7 +724,7 @@ if(_e1177==0i){
 {
 let _e1180=p_1;
 let _e1185=p_1;
-let _e1191=actorNow.drive;
+let _e1191=actors[actorSlot()].drive;
 let _e1194=p_1;
 fold=(((_e1180.y-0.255f)-(0.47f*abs(_e1185.x)))+((0.008f*_e1191.x)*_e1194.x));
 let _e1202=fold;
@@ -728,7 +744,7 @@ N.y=(_e1224.y+(_e1226*clamp((_e1227*123f),-0.14f,0.14f)));
 }
 }
 let _e1236=joint;
-let _e1238=actorNow.bones[_e1236];
+let _e1238=actors[actorSlot()].bones[_e1236];
 b=_e1238;
 let _e1240=b;
 let _e1241=pos_2;
@@ -770,7 +786,7 @@ else{
 local_10=8i;
 }
 let _e1351=local_10;
-let _e1354=actorNow.bones[_e1351][3];
+let _e1354=actors[actorSlot()].bones[_e1351][3];
 pivot=_e1354.xyz;
 let _e1357=pos_2;
 let _e1358=pivot;
@@ -778,7 +794,7 @@ q_1=(_e1357-_e1358);
 let _e1364=q_1;
 t=(1f-smoothstep(0.065f,0.128f,length(_e1364)));
 let _e1369=q_1;
-let _e1374=actorNow.bones[0][1];
+let _e1374=actors[actorSlot()].bones[0][1];
 cap=(_e1369+(_e1374.xyz*0.036f));
 let _e1381=cap;
 cap.x=(_e1381.x*0.79f);
@@ -819,7 +835,7 @@ let _e1431=local_12;
 lower=(_e1426+_e1431);
 let _e1434=pos_2;
 let _e1436=lower;
-let _e1439=actorNow.bones[_e1436][3];
+let _e1439=actors[actorSlot()].bones[_e1436][3];
 q_2=(_e1434-_e1439.xyz);
 let _e1443=q_2;
 dist=length(_e1443);
@@ -827,10 +843,10 @@ let _e1446=dist;
 if(_e1446<0.114f){
 {
 let _e1450=lower;
-let _e1455=actorNow.bones[(_e1450-1i)][1];
+let _e1455=actors[actorSlot()].bones[(_e1450-1i)][1];
 a=normalize(_e1455.xyz);
 let _e1460=lower;
-let _e1463=actorNow.bones[_e1460][1];
+let _e1463=actors[actorSlot()].bones[_e1460][1];
 b_1= -(normalize(_e1463.xyz));
 let _e1468=q_2;
 let _e1469=a;
@@ -884,7 +900,7 @@ let _e1550=rgb_1;
 if((((((_e1529==0i)||(_e1532==5i))||(_e1536==11i))&&(_e1540.z>0.1f))&&(_e1545.x<0.1f))&&(_e1550.x>0f)){
 {
 let _e1555=pos_2;
-let _e1560=actorNow.bones[0][3];
+let _e1560=actors[actorSlot()].bones[0][3];
 hip=(_e1555-_e1560.xyz);
 let _e1564=hip;
 let _e1565=hip;
@@ -920,7 +936,7 @@ let _e1625=rgb_1;
 if(_e1625.y>0f){
 {
 kind=15i;
-let _e1630=actorNow.complexion;
+let _e1630=actors[actorSlot()].complexion;
 let _e1631=rgb_1;
 let _e1635=rgb_1;
 let _e1640=rgb_1;
@@ -980,7 +996,7 @@ let _e1762=rgb_1;
 if(_e1762.z>1f){
 {
 kind=44i;
-let _e1767=actorNow.shoe;
+let _e1767=actors[actorSlot()].shoe;
 tint=_e1767;
 }
 }
@@ -989,14 +1005,14 @@ let _e1768=rgb_1;
 if(_e1768.z>0f){
 {
 kind=47i;
-let _e1773=actorNow.helmet;
+let _e1773=actors[actorSlot()].helmet;
 tint=_e1773;
 }
 }
 else{
 {
 kind=17i;
-let _e1775=actorNow.jersey;
+let _e1775=actors[actorSlot()].jersey;
 tint=_e1775;
 let _e1776=p_1;
 let _e1778=p_1;
@@ -1029,10 +1045,10 @@ let _e1798=rgb_1;
 let _e1803=rgb_1;
 if((_e1798.x== -3f)||(_e1803.x== -5f)){
 {
-let _e1809=actorNow.hairColor;
-let _e1810=actorNow.complexion;
+let _e1809=actors[actorSlot()].hairColor;
+let _e1810=actors[actorSlot()].complexion;
 let _e1811=rgb_1;
-let _e1816=actorNow.fit;
+let _e1816=actors[actorSlot()].fit;
 if((_e1811.x== -3f)&&(_e1816.z==1f)){
 local_17=0.45f;
 }
@@ -1053,19 +1069,19 @@ let _e1838=rgb_1;
 if(_e1838.x== -4f){
 {
 kind=42i;
-let _e1844=actorNow.shades;
+let _e1844=actors[actorSlot()].shades;
 tint=_e1844;
 }
 }
 }
 }
 }
-let _e1845=actorNow.trim;
+let _e1845=actors[actorSlot()].trim;
 let _e1849=rgb_1;
 let _e1854=rgb_1;
 let _e1859=joint;
 if((((_e1845.w>0f)&&(_e1849.x==1f))&&(_e1854.z==1f))&&(_e1859!=1i)){
-let _e1863=actorNow.trim;
+let _e1863=actors[actorSlot()].trim;
 tint=_e1863.xyz;
 }
 let _e1865=leg;
@@ -1094,7 +1110,7 @@ let _e1900=kind;
 if(_e1900==17i){
 {
 let _e1903=pos_2;
-let _e1906=actorNow.bones[0];
+let _e1906=actors[actorSlot()].bones[0];
 let _e1907=pos_2;
 pit=(_e1903-(_e1906*vec4f((sign(_e1907.x)*0.144f),0.41f,0.003f,1f)).xyz);
 let _e1923=pit;
@@ -1110,7 +1126,7 @@ tint=(_e1929*(1f-(0.29f*_e1932)));
 }
 }
 else{
-let _e1936=actorNow.actor;
+let _e1936=draw.actor;
 if(_e1936==1i){
 {
 let _e1939=kind;
@@ -1135,28 +1151,28 @@ let _e1960=local_20;
 kind=_e1960;
 let _e1961=rgb_1;
 if(_e1961.x<0f){
-let _e1965=actorNow.paint;
+let _e1965=actors[actorSlot()].paint;
 tint=_e1965;
 }
 let _e1966=part;
 if(_e1966==35i){
 {
-let _e1969=actorNow.drive;
-let _e1971=actorNow.drive;
-let _e1973=actorNow.drive;
-let _e1976=actorNow.drive;
+let _e1969=actors[actorSlot()].drive;
+let _e1971=actors[actorSlot()].drive;
+let _e1973=actors[actorSlot()].drive;
+let _e1976=actors[actorSlot()].drive;
 crank=mat2x2f(vec2f(_e1969.x,_e1971.y),vec2f(-(_e1973.y),_e1976.x));
 let _e1982=p_1;
 section=(_e1982.yz-vec2f(0.277f,0f));
 let _e1989=st_1;
 if(_e1989.x>0f){
 let _e1994=section;
-let _e1996=actorNow.bikeSet;
+let _e1996=actors[actorSlot()].bikeSet;
 section.y=(_e1994.y*_e1996.x);
 }
 else{
 let _e1999=section;
-let _e2001=actorNow.bikeSet;
+let _e2001=actors[actorSlot()].bikeSet;
 let _e2007=section;
 section=(_e1999*(1f+((_e2001.y-1f)*smoothstep(0.019f,0.044f,length(_e2007)))));
 }
@@ -1180,8 +1196,8 @@ let _e2039=part;
 if((_e2036==8i)||(_e2039==55i)){
 {
 let _e2043=part;
-let _e2046=actorNow.equipment;
-let _e2050=actorNow.equipment;
+let _e2046=actors[actorSlot()].equipment;
+let _e2050=actors[actorSlot()].equipment;
 let _e2055=global.castShadow;
 if((_e2043==55i)&&(((_e2046.y==0f)||(_e2050.y==5f))||(_e2055==1i))){
 {
@@ -1194,17 +1210,17 @@ axle=vec2f(0.342f,_e2066.x);
 let _e2070=pos_2;
 let _e2072=axle;
 radius=length((_e2070.yz-_e2072));
-let _e2076=actorNow.equipment;
+let _e2076=actors[actorSlot()].equipment;
 if(_e2076.y==4f){
 local_23=0.282f;
 }
 else{
-let _e2081=actorNow.equipment;
+let _e2081=actors[actorSlot()].equipment;
 if(_e2081.y==3f){
 local_22=0.259f;
 }
 else{
-let _e2086=actorNow.equipment;
+let _e2086=actors[actorSlot()].equipment;
 if(_e2086.y==5f){
 local_21=0.297f;
 }
@@ -1219,13 +1235,13 @@ local_23=_e2095;
 }
 let _e2097=local_23;
 inner=_e2097;
-let _e2099=actorNow.equipment;
+let _e2099=actors[actorSlot()].equipment;
 let _e2103=st_1;
 if((_e2099.y==2f)&&(_e2103.x<0f)){
 local_25=0.94f;
 }
 else{
-let _e2109=actorNow.equipment;
+let _e2109=actors[actorSlot()].equipment;
 if(_e2109.y==0f){
 local_24=0f;
 }
@@ -1251,7 +1267,7 @@ pos_2.y=_e2142.x;
 pos_2.z=_e2142.y;
 }
 let _e2147=st_1;
-let _e2151=actorNow.equipment;
+let _e2151=actors[actorSlot()].equipment;
 if((_e2147.y>0f)&&(_e2151.y==3f)){
 tint=vec3f(0.99f,0.68f,0.106f);
 }
@@ -1273,11 +1289,11 @@ let _e2193=tall;
 let _e2197=(_e2177+(((_e2178.yz-_e2180)/vec2(max(_e2182,0.001f)))*(_e2187+(((_e2188-0.287f)/0.041f)*_e2193))));
 pos_2.y=_e2197.x;
 pos_2.z=_e2197.y;
-let _e2202=actorNow.accessory;
+let _e2202=actors[actorSlot()].accessory;
 if(_e2202.x==1f){
 tint=vec3f(0.15f,0.16f,0.185f);
 }
-let _e2210=actorNow.accessory;
+let _e2210=actors[actorSlot()].accessory;
 if(_e2210.x==2f){
 tint=vec3f(0.86f,0.64f,0.27f);
 }
@@ -1285,7 +1301,7 @@ tint=vec3f(0.86f,0.64f,0.27f);
 }
 else{
 {
-let _e2218=actorNow.equipment;
+let _e2218=actors[actorSlot()].equipment;
 let _e2222=radius;
 let _e2226=radius;
 let _e2230=rgb_1;
@@ -1298,7 +1314,7 @@ kind=43i;
 }
 let _e2245=rgb_1;
 let _e2249=rgb_1;
-let _e2254=actorNow.equipment;
+let _e2254=actors[actorSlot()].equipment;
 if(((_e2245.x>0.063f)&&(_e2249.x<0.065f))&&(_e2254.y==5f)){
 {
 tint=vec3f(0.62f,0.65f,0.69f);
@@ -1307,9 +1323,9 @@ kind=43i;
 }
 let _e2264=rgb_1;
 let _e2268=rgb_1;
-let _e2273=actorNow.accessory;
+let _e2273=actors[actorSlot()].accessory;
 if(((_e2264.x>0.11f)&&(_e2268.x<0.116f))&&(_e2273.y>0f)){
-let _e2278=actorNow.accessory;
+let _e2278=actors[actorSlot()].accessory;
 if(_e2278.y==1f){
 local_26=vec3f(0.62f,0.43f,0.24f);
 }
@@ -1325,14 +1341,14 @@ let _e2292=radius;
 if(_e2292>0.327f){
 {
 let _e2296=pos_2;
-let _e2299=actorNow.bikeSet;
+let _e2299=actors[actorSlot()].bikeSet;
 let _e2305=radius;
 pos_2.x=(_e2296.x*(1f+((_e2299.z/0.028f)*smoothstep(0.327f,0.333f,_e2305))));
 let _e2310=pos_2;
 let _e2312=pos_2;
 let _e2314=pos_2;
 let _e2316=axle;
-let _e2318=actorNow.bikeSet;
+let _e2318=actors[actorSlot()].bikeSet;
 let _e2322=radius;
 let _e2325=radius;
 let _e2328=(_e2312.yz+((_e2314.yz-_e2316)*((_e2318.z*smoothstep(0.327f,0.345f,_e2322))/_e2325)));
@@ -1340,10 +1356,10 @@ pos_2.y=_e2328.x;
 pos_2.z=_e2328.y;
 }
 }
-let _e2333=actorNow.spin;
-let _e2335=actorNow.spin;
-let _e2337=actorNow.spin;
-let _e2340=actorNow.spin;
+let _e2333=actors[actorSlot()].spin;
+let _e2335=actors[actorSlot()].spin;
+let _e2337=actors[actorSlot()].spin;
+let _e2340=actors[actorSlot()].spin;
 rolling=mat2x2f(vec2f(_e2333.x,_e2335.y),vec2f(-(_e2337.y),_e2340.x));
 let _e2346=pos_2;
 let _e2348=axle;
@@ -1377,22 +1393,22 @@ let _e2389=rgb_1;
 if(_e2389.x<0.03f){
 {
 kind=45i;
-let _e2395=actorNow.bikeSet;
+let _e2395=actors[actorSlot()].bikeSet;
 let _e2398=pos_2;
 pos_2.y=max(-(_e2395.z),_e2398.y);
 let _e2402=pos_2;
 let _e2409=pos_2;
-let _e2411=actorNow.bikeSet;
+let _e2411=actors[actorSlot()].bikeSet;
 pos_2.x=(_e2402.x*(1f+(0.12f*(1f-smoothstep(0f,0.016f,(_e2409.y+_e2411.z))))));
 }
 }
 let _e2419=st_1;
 if(_e2419.x>0f){
 {
-let _e2423=actorNow.steer;
-let _e2425=actorNow.steer;
-let _e2428=actorNow.steer;
-let _e2430=actorNow.steer;
+let _e2423=actors[actorSlot()].steer;
+let _e2425=actors[actorSlot()].steer;
+let _e2428=actors[actorSlot()].steer;
+let _e2430=actors[actorSlot()].steer;
 steering=mat2x2f(vec2f(_e2423.x,-(_e2425.y)),vec2f(_e2428.y,_e2430.x));
 let _e2436=pos_2;
 let _e2438=steering;
@@ -1424,17 +1440,17 @@ if(_e2477==37i){
 kind=43i;
 let _e2481=p_1;
 k=i32(clamp(floor((((_e2481.x-0.025f)/0.0033f)+0.5f)),0f,11f));
-let _e2495=actorNow.freehub;
-let _e2497=actorNow.freehub;
-let _e2499=actorNow.freehub;
-let _e2502=actorNow.freehub;
+let _e2495=actors[actorSlot()].freehub;
+let _e2497=actors[actorSlot()].freehub;
+let _e2499=actors[actorSlot()].freehub;
+let _e2502=actors[actorSlot()].freehub;
 cassette=mat2x2f(vec2f(_e2495.x,_e2497.y),vec2f(-(_e2499.y),_e2502.x));
 let _e2508=pos_2;
 let _e2510=cassette;
 let _e2511=pos_2;
 let _e2519=k;
 let _e2522=k;
-let _e2527=actorNow.cogs[(_e2522/4i)][(_e2519%4i)];
+let _e2527=actors[actorSlot()].cogs[(_e2522/4i)][(_e2519%4i)];
 let _e2530=k;
 let _e2540=(((_e2510*(_e2511.yz-vec2f(0.342f,-0.428f)))*(_e2527/(34f-(2f*f32(_e2530)))))+vec2f(0.342f,-0.428f));
 pos_2.y=_e2540.x;
@@ -1455,7 +1471,7 @@ kind=36i;
 let _e2559=st_1;
 k_1=(i32(_e2559.x)%4i);
 let _e2566=k_1;
-let _e2569=actorNow.chain[(4i+_e2566)];
+let _e2569=actors[actorSlot()].chain[(4i+_e2566)];
 arc=_e2569;
 let _e2571=arc;
 let _e2573=arc;
@@ -1465,11 +1481,11 @@ let _e2580=angle;
 let _e2582=angle;
 normal=vec2f(cos(_e2580),sin(_e2582));
 let _e2586=k_1;
-let _e2588=actorNow.chain[_e2586];
+let _e2588=actors[actorSlot()].chain[_e2586];
 let _e2590=p_1;
 let _e2592=normal;
 let _e2593=k_1;
-let _e2595=actorNow.chain[_e2593];
+let _e2595=actors[actorSlot()].chain[_e2593];
 let _e2597=p_1;
 let _e2600=(_e2592*(_e2595.w+_e2597.y));
 pos_2=(_e2588.xyz+vec3f(_e2590.x,_e2600.x,_e2600.y));
@@ -1482,25 +1498,25 @@ let _e2614=arc;
 let _e2616=arc;
 let _e2618=st_1;
 let _e2621=k_1;
-let _e2623=actorNow.chain[_e2621];
+let _e2623=actors[actorSlot()].chain[_e2621];
 run=(_e2614.z+((_e2616.y*_e2618.y)*_e2623.w));
 let _e2628=st_1;
 if(_e2628.x==4f){
-let _e2634=actorNow.chain[7];
-let _e2638=actorNow.chain[7];
-let _e2642=actorNow.chain[3];
-let _e2648=actorNow.chain[7];
+let _e2634=actors[actorSlot()].chain[7];
+let _e2638=actors[actorSlot()].chain[7];
+let _e2642=actors[actorSlot()].chain[3];
+let _e2648=actors[actorSlot()].chain[7];
 run=((_e2634.z+(_e2638.y*_e2642.w))+_e2648.w);
 }
 let _e2652=run;
-let _e2655=actorNow.drive;
+let _e2655=actors[actorSlot()].drive;
 uv.x=((_e2652/0.0127f)-_e2655.z);
 }
 }
 else{
 {
-let _e2660=actorNow.chain[1];
-let _e2664=actorNow.chain[2];
+let _e2660=actors[actorSlot()].chain[1];
+let _e2664=actors[actorSlot()].chain[2];
 axis_1=(_e2660.yz-_e2664.yz);
 let _e2668=axis_1;
 let _e2674=axis_1;
@@ -1513,12 +1529,12 @@ swing=mat2x2f(vec2f(_e2686.x,_e2688.y),vec2f(-(_e2690.y),_e2693.x));
 let _e2702=p_1;
 weight=(1f-smoothstep(0.041f,0.056f,_e2702.x));
 let _e2708=pos_2;
-let _e2712=actorNow.chain[2];
+let _e2712=actors[actorSlot()].chain[2];
 let _e2716=weight;
 pos_2.x=(_e2708.x+((_e2712.x-0.025f)*_e2716));
 let _e2719=pos_2;
 let _e2721=p_1;
-let _e2725=actorNow.chain[2];
+let _e2725=actors[actorSlot()].chain[2];
 let _e2727=swing;
 let _e2728=p_1;
 let _e2737=weight;
@@ -1542,10 +1558,10 @@ else{
 let _e2759=part;
 if(_e2759==39i){
 {
-let _e2764=actorNow.bones[14];
+let _e2764=actors[actorSlot()].bones[14];
 let _e2765=p_1;
 pos_2=(_e2764*vec4f(_e2765.x,_e2765.y,_e2765.z,1f)).xyz;
-let _e2775=actorNow.bones[14];
+let _e2775=actors[actorSlot()].bones[14];
 let _e2785=N;
 N=(mat3x3f(_e2775[0].xyz,_e2775[1].xyz,_e2775[2].xyz)*_e2785);
 }
@@ -1564,8 +1580,8 @@ uv=_e2798.xz;
 }
 }
 let _e2801=pos_2;
-let _e2804=actorNow.bikeSet;
-let _e2807=actorNow.cockpit;
+let _e2804=actors[actorSlot()].bikeSet;
+let _e2807=actors[actorSlot()].cockpit;
 let _e2811=p_1;
 pos_2.y=(_e2801.y+mix((0.006f*_e2804.w),_e2807.x,smoothstep(0.78f,0.894f,_e2811.y)));
 }
@@ -1579,7 +1595,7 @@ let _e2831=part;
 if(((((_e2816==51i)||(_e2819==52i))||(_e2823==56i))||(_e2827==57i))||(_e2831==59i)){
 {
 let _e2835=part;
-let _e2838=actorNow.equipment;
+let _e2838=actors[actorSlot()].equipment;
 if((_e2835==52i)&&(_e2838.x!=3f)){
 {
 gl_Position=vec4f(0f,0f,2f,1f);
@@ -1590,14 +1606,14 @@ let _e2848=part;
 let _e2851=part;
 if((_e2848!=52i)&&(_e2851!=59i)){
 let _e2856=pos_2;
-let _e2858=actorNow.cockpit;
+let _e2858=actors[actorSlot()].cockpit;
 pos_2.x=(_e2856.x*_e2858.z);
 }
 let _e2861=part;
 let _e2864=st_1;
 if((_e2861==51i)&&(_e2864.x<0f)){
 {
-let _e2870=actorNow.brakes;
+let _e2870=actors[actorSlot()].brakes;
 angle_1=(0.17f*_e2870.x);
 let _e2874=angle_1;
 let _e2876=angle_1;
@@ -1627,14 +1643,14 @@ kind=_e2922;
 let _e2923=part;
 let _e2926=rgb_1;
 if((_e2923==56i)&&(_e2926.x>0.1f)){
-let _e2931=actorNow.accessory;
+let _e2931=actors[actorSlot()].accessory;
 if(_e2931.z==1f){
 local_29=vec3f(0.86f,0.85f,0.82f);
 }
 else{
-let _e2939=actorNow.accessory;
+let _e2939=actors[actorSlot()].accessory;
 if(_e2939.z==2f){
-let _e2943=actorNow.paint;
+let _e2943=actors[actorSlot()].paint;
 local_28=_e2943;
 }
 else{
@@ -1665,33 +1681,33 @@ let _e2966=part;
 if(_e2966==59i){
 {
 let _e2970=pos_2;
-let _e2973=actorNow.bikeSet;
-let _e2976=actorNow.cockpit;
+let _e2973=actors[actorSlot()].bikeSet;
+let _e2976=actors[actorSlot()].cockpit;
 let _e2978=p_1;
 pos_2.y=(_e2970.y+mix((0.006f*_e2973.w),_e2976.w,clamp(((_e2978.y-0.815f)/0.046f),0f,1f)));
 let _e2990=pos_2;
-let _e2993=actorNow.bikeSet;
+let _e2993=actors[actorSlot()].bikeSet;
 pos_2.z=(_e2990.z+(0.003f*_e2993.w));
 }
 }
 else{
 {
 let _e2998=pos_2;
-let _e3001=actorNow.bikeSet;
-let _e3004=actorNow.cockpit;
+let _e3001=actors[actorSlot()].bikeSet;
+let _e3004=actors[actorSlot()].cockpit;
 let _e3008=p_1;
 pos_2.z=(_e2998.z+mix((0.003f*_e3001.w),_e3004.y,smoothstep(0.416f,0.493f,_e3008.z)));
 let _e3014=pos_2;
-let _e3016=actorNow.cockpit;
+let _e3016=actors[actorSlot()].cockpit;
 let _e3020=p_1;
 let _e3025=p_1;
 pos_2.y=(_e3014.y+(_e3016.w*max(smoothstep(0.43f,0.49f,_e3020.z),smoothstep(0.79f,0.86f,_e3025.y))));
 }
 }
-let _e3031=actorNow.steer;
-let _e3033=actorNow.steer;
-let _e3036=actorNow.steer;
-let _e3038=actorNow.steer;
+let _e3031=actors[actorSlot()].steer;
+let _e3033=actors[actorSlot()].steer;
+let _e3036=actors[actorSlot()].steer;
+let _e3038=actors[actorSlot()].steer;
 steering_1=mat2x2f(vec2f(_e3031.x,-(_e3033.y)),vec2f(_e3036.y,_e3038.x));
 let _e3044=pos_2;
 let _e3046=steering_1;
@@ -1724,14 +1740,14 @@ return;
 }
 kind=46i;
 uv.y=1f;
-let _e3093=actorNow.paint;
-let _e3097=actorNow.paint;
-let _e3102=actorNow.paint;
+let _e3093=actors[actorSlot()].paint;
+let _e3097=actors[actorSlot()].paint;
+let _e3102=actors[actorSlot()].paint;
 if(((_e3093.y>0.7f)&&(_e3097.z>0.62f))&&(_e3102.x<0.51f)){
 local_32=vec3f(1f,0.073f,0.52f);
 }
 else{
-let _e3111=actorNow.paint;
+let _e3111=actors[actorSlot()].paint;
 if(dot(_e3111,vec3f(0.25f,0.65f,0.1f))>0.68f){
 local_31=vec3f(0.035f,0.064f,0.097f);
 }
@@ -1743,33 +1759,33 @@ local_32=_e3128;
 }
 let _e3130=local_32;
 tint=_e3130;
-let _e3131=actorNow.accessory;
+let _e3131=actors[actorSlot()].accessory;
 if(_e3131.x==1f){
-let _e3135=actorNow.paint;
+let _e3135=actors[actorSlot()].paint;
 tint=((_e3135*0.62f)+vec3f(0.055f,0.058f,0.066f));
 }
-let _e3143=actorNow.accessory;
+let _e3143=actors[actorSlot()].accessory;
 if(_e3143.x==2f){
 tint=vec3f(0.86f,0.64f,0.27f);
 }
 }
 }
-let _e3151=actorNow.equipment;
+let _e3151=actors[actorSlot()].equipment;
 if(_e3151.x==3f){
 local_36=1.51f;
 }
 else{
-let _e3156=actorNow.equipment;
+let _e3156=actors[actorSlot()].equipment;
 if(_e3156.x==1f){
 local_35=1.35f;
 }
 else{
-let _e3161=actorNow.equipment;
+let _e3161=actors[actorSlot()].equipment;
 if(_e3161.x==2f){
 local_34=0.72f;
 }
 else{
-let _e3166=actorNow.equipment;
+let _e3166=actors[actorSlot()].equipment;
 if(_e3166.x==6f){
 local_33=1.12f;
 }
@@ -1820,7 +1836,7 @@ let _e3239=head;
 stack=mix(smoothstep(0.51f,0.767f,_e3232.y),smoothstep(0.708f,0.794f,_e3237),_e3239);
 let _e3242=pos_2;
 let _e3244=pos_2;
-let _e3246=actorNow.bikeSet;
+let _e3246=actors[actorSlot()].bikeSet;
 let _e3248=stack;
 let _e3252=head;
 let _e3256=(_e3244.yz+((_e3246.w*_e3248)*vec2f(0.006f,(0.003f*_e3252))));
@@ -1830,7 +1846,7 @@ pos_2.z=_e3256.y;
 }
 let _e3261=part;
 let _e3264=part;
-let _e3268=actorNow.bikeSet;
+let _e3268=actors[actorSlot()].bikeSet;
 if(((_e3261==53i)||(_e3264==60i))&&(_e3268.z>0f)){
 {
 let _e3273=pos_2;
@@ -1851,13 +1867,13 @@ arch=(smoothstep(0.26f,0.326f,_e3293)*(1f-smoothstep(0.351f,0.416f,_e3298)));
 let _e3304=pos_2;
 let _e3306=pos_2;
 let _e3314=arch;
-let _e3316=actorNow.bikeSet;
+let _e3316=actors[actorSlot()].bikeSet;
 pos_2.x=(_e3304.x+(((clamp((_e3306.x/0.015f),-1f,1f)*_e3314)*_e3316.z)*0.5f));
 let _e3322=pos_2;
 let _e3324=pos_2;
 let _e3326=radial;
 let _e3327=arch;
-let _e3328=actorNow.bikeSet;
+let _e3328=actors[actorSlot()].bikeSet;
 let _e3332=radius_1;
 let _e3336=(_e3324.yz+(_e3326*((_e3327*_e3328.z)/max(0.001f,_e3332))));
 pos_2.y=_e3336.x;
@@ -1870,27 +1886,27 @@ else{
 kind=8i;
 }
 }
-let _e3342=actorNow.actor;
-let _e3345=actorNow.actor;
+let _e3342=draw.actor;
+let _e3345=draw.actor;
 if((_e3342==1i)||(_e3345==2i)){
 let _e3350=pos_2;
-let _e3352=actorNow.bikeSet;
+let _e3352=actors[actorSlot()].bikeSet;
 pos_2.y=(_e3350.y+_e3352.z);
 }
-let _e3355=actorNow.actor;
-let _e3358=actorNow.actor;
+let _e3355=draw.actor;
+let _e3358=draw.actor;
 let _e3361=st_1;
 let _e3369=st_1;
 if((_e3355==2i)||(((_e3358==1i)&&(i32((_e3361.z+0.5f))!=8i))&&(i32((_e3369.z+0.5f))!=55i))){
 {
-let _e3378=actorNow.chassis;
-let _e3380=actorNow.chassis;
+let _e3378=actors[actorSlot()].chassis;
+let _e3380=actors[actorSlot()].chassis;
 let _e3385=pos_2;
 flex=mix(_e3378.x,_e3380.y,smoothstep(-0.428f,0.582f,_e3385.z));
 let _e3391=pos_2;
 let _e3393=flex;
 let _e3396=pos_2;
-let _e3400=actorNow.actor;
+let _e3400=draw.actor;
 if(_e3400==2i){
 let _e3407=pos_2;
 local_38=(1f-(0.52f*smoothstep(1f,1.4f,_e3407.y)));
@@ -1904,11 +1920,11 @@ pos_2.y=(_e3391.y+((_e3393*smoothstep(0.34f,0.83f,_e3396.y))*_e3414));
 }
 let _e3417=pos_2;
 localPos=_e3417;
-let _e3418=actorNow.origin;
-let _e3419=actorNow.basis;
+let _e3418=actors[actorSlot()].origin;
+let _e3419=actors[actorSlot()].basis;
 let _e3420=pos_2;
 point=(_e3418+(_e3419*_e3420));
-let _e3423=actorNow.basis;
+let _e3423=actors[actorSlot()].basis;
 let _e3424=N;
 N=(_e3423*_e3424);
 let _e3426=global.castShadow;
@@ -1920,11 +1936,11 @@ let _e3437=global.light;
 ray_1=vec3f(-(_e3429.x),-(max(0.222f,_e3433.y)),-(_e3437.z));
 let _e3442=point;
 let _e3443=ray_1;
-let _e3444=actorNow.origin;
+let _e3444=actors[actorSlot()].origin;
 let _e3445=point;
-let _e3447=actorNow.roadNormal;
+let _e3447=actors[actorSlot()].roadNormal;
 let _e3453=ray_1;
-let _e3454=actorNow.roadNormal;
+let _e3454=actors[actorSlot()].roadNormal;
 point=(_e3442+(_e3443*((dot((_e3444-_e3445),_e3447)+0.009f)/min(-0.11f,dot(_e3453,_e3454)))));
 kind=7i;
 uv=vec2(0f);
@@ -2633,16 +2649,17 @@ gl_Position=vec4f((dot(_e4950,_e4951)*_e4953.x),(dot(_e4956,_e4957)*_e4959.y),((
 return;
 }
 fn main_1(){
+let _e166=gl_InstanceIndex_1;
+actorVarying=u32(_e166);
 body();
-let _e166=gl_Position;
-let _e168=gl_Position;
-gl_Position.z=((_e166.z+_e168.w)*0.5f);
-let _e174=gl_Position;
-gl_Position.y= -(_e174.y);
+let _e169=gl_Position;
+let _e171=gl_Position;
+gl_Position.z=((_e169.z+_e171.w)*0.5f);
+let _e177=gl_Position;
+gl_Position.y= -(_e177.y);
 return;
 }
 @vertex fn main(@location(0)p:vec3f,@location(1)n:vec3f,@location(2)rgb:vec3f,@location(3)st:vec3f,@builtin(instance_index)gl_InstanceIndex:u32,@builtin(vertex_index)gl_VertexIndex:u32)->VertexOutput{
-actorNow=actorData(0u);
 p_1=p;
 n_1=n;
 rgb_1=rgb;
@@ -2650,30 +2667,49 @@ st_1=st;
 gl_InstanceIndex_1=gl_InstanceIndex;
 gl_VertexIndex_1=gl_VertexIndex;
 main_1();
-let _e185=point;
-let _e187=N;
-let _e189=tint;
-let _e191=localPos;
-let _e193=uv;
-let _e195=kind;
-let _e197=gl_Position;
-return VertexOutput(_e185,_e187,_e189,_e191,_e193,_e195,_e197);
+if(draw.instanced==2u&&actors[actorSlot()].shade<0.01f){
+gl_Position=vec4f(0f,0f,2f,1f);
+}
+let _e187=point;
+let _e189=N;
+let _e191=tint;
+let _e193=localPos;
+let _e195=uv;
+let _e197=kind;
+let _e199=gl_Position;
+let _e201=actorVarying;
+return VertexOutput(_e187,_e189,_e191,_e193,_e195,_e197,_e199,_e201);
 }
 `,fragment:`diagnostic(off,derivative_uniformity);
 struct Scene{
 tyrePlane:array<vec4f,66>,guidePanel:vec2f,guideAngles:vec4f,eye:vec3f,forward:vec3f,right:vec3f,up:vec3f,light:vec3f,downwind:vec2f,weather:vec4f,time:f32,transport:f32,season:f32,spraySpeed:f32,breath:vec3f,castShadow:i32,lens:vec2f,windTravel:vec2f,ranges:vec4f,sky:vec3f,horizon:vec3f,fill:vec3f,beam:vec3f,glow:vec3f,anchor:vec3f,sunView:mat3x3f,shadows:i32,twilight:f32,front:f32,detailLevel:f32,shelter:f32,seaAir:f32,snowRise:f32,roadFilm:vec3f,boreAxis:vec3f,vent:vec3f,tube:f32,lavaLight:vec2f,bore:vec4f,cloudTravel:vec2f,stormBank:vec4f,headlamp:vec4f,hdr:i32,}
 struct Actor{
-bones:array<mat4x4f,15>,cockpit:vec4f,bikeSet:vec4f,brakes:vec2f,fit:vec3f,groom:vec2f,drive:vec3f,equipment:vec2f,trim:vec4f,bib:i32,finish:vec2f,accessory:vec3f,hairColor:vec3f,shades:vec3f,jersey:vec3f,kitIndex:f32,complexion:vec3f,helmet:vec3f,shoe:vec3f,paint:vec3f,freehub:vec2f,spin:vec2f,steer:vec2f,shifting:f32,chassis:vec2f,flutter:vec3f,origin:vec3f,roadNormal:vec3f,basis:mat3x3f,opacity:f32,actor:i32,chain:array<vec4f,8>,cogs:array<vec4f,3>,}
+bones:array<mat4x4f,15>,chain:array<vec4f,8>,cogs:array<vec4f,3>,basis:mat3x3f,cockpit:vec4f,bikeSet:vec4f,trim:vec4f,origin:vec3f,opacity:f32,roadNormal:vec3f,shade:f32,fit:vec3f,kitIndex:f32,drive:vec3f,shifting:f32,accessory:vec3f,bib:i32,flutter:vec3f,hairColor:vec3f,shades:vec3f,jersey:vec3f,complexion:vec3f,helmet:vec3f,shoe:vec3f,paint:vec3f,brakes:vec2f,groom:vec2f,equipment:vec2f,finish:vec2f,freehub:vec2f,spin:vec2f,steer:vec2f,chassis:vec2f,}
+;
+struct Draw{
+actor:i32,opacity:f32,record:u32,instanced:u32,}
+@group(2)@binding(0)var<uniform>draw:Draw;
+@group(3)@binding(0)var<storage,read>actors:array<Actor>;
+fn actorData(i:u32)->Actor{
+return actors[i];
+}
+fn actorSlot()->u32{
+return select(draw.record,actorVarying_1,draw.instanced!=0u);
+}
+fn actorFade()->f32{
+if(draw.instanced==1u){
+return actors[actorSlot()].opacity;
+}
+if(draw.instanced==2u){
+return actors[actorSlot()].shade;
+}
+return draw.opacity;
+}
 struct FragmentOutput{
 @location(0)pixel:vec4f,}
 const span:f32=24576f;
 const thickness:f32=740f;
 @group(1)@binding(0)var<uniform>global:Scene;
-@group(2)@binding(0)var<uniform>actorBlock:Actor;
-var<private>actorNow:Actor;
-fn actorData(i:u32)->Actor{
-return actorBlock;
-}
 @group(0)@binding(0)var grain_t:texture_2d<f32>;
 @group(0)@binding(1)var grain_s:sampler;
 @group(0)@binding(2)var forest_t:texture_2d<f32>;
@@ -2689,6 +2725,7 @@ var<private>localPos_1:vec3f;
 var<private>uv_1:vec2f;
 var<private>kind_1:i32;
 var<private>pixel:vec4f;
+var<private>actorVarying_1:u32;
 fn gust(pos:vec2f)->f32{
 var pos_1:vec2f;
 var q:vec2f;
@@ -2740,12 +2777,12 @@ var local_9:f32;
 var aa:f32;
 var local_10:f32;
 p_3=p_2;
-let _e181=actorNow.bib;
+let _e181=actors[actorSlot()].bib;
 if(_e181>=100i){
 local_1=3i;
 }
 else{
-let _e185=actorNow.bib;
+let _e185=actors[actorSlot()].bib;
 if(_e185>=10i){
 local=2i;
 }
@@ -2781,7 +2818,7 @@ local_3=_e225;
 }
 let _e227=local_3;
 factor=_e227;
-let _e229=actorNow.bib;
+let _e229=actors[actorSlot()].bib;
 let _e230=factor;
 let _e235=mask[((_e229/_e230)%10i)];
 bits=_e235;
@@ -5072,10 +5109,10 @@ let _e197=kind_1;
 let _e200=uv_1;
 frame=((_e197==46i)&&(_e200.y<0.5f));
 let _e206=frame;
-let _e207=actorNow.finish;
+let _e207=actors[actorSlot()].finish;
 flake=(_e206&&(_e207.y==1f));
 let _e213=frame;
-let _e214=actorNow.finish;
+let _e214=actors[actorSlot()].finish;
 laminate=(_e213&&(_e214.y==2f));
 let _e220=lens;
 if _e220{
@@ -5102,7 +5139,7 @@ else{
 local_22=0.14f;
 }
 let _e233=local_22;
-let _e235=actorNow.finish;
+let _e235=actors[actorSlot()].finish;
 local_23=(_e233+(0.255f*_e235.x));
 }
 else{
@@ -5130,7 +5167,7 @@ let _e264=v_16;
 nv_4=clamp(abs(dot(_e263,_e264)),0.04f,1f);
 let _e271=kind_1;
 if(_e271==46i){
-let _e275=actorNow.finish;
+let _e275=actors[actorSlot()].finish;
 local_27=(1f-(_e275.x*0.33f));
 }
 else{
@@ -5689,7 +5726,7 @@ let _e497=global.glow;
 let _e500=film(((0.72f*_e494)+(0.36f*_e497)));
 let _e502=tint_1;
 let _e505=density_2;
-let _e507=actorNow.opacity;
+let _e507=actorFade();
 pixel=vec4f(_e500.x,_e500.y,_e500.z,(((0.19f*_e502.x)*_e505)*_e507));
 return;
 }
@@ -5706,7 +5743,7 @@ let _e532=global.fill;
 let _e535=global.glow;
 let _e538=film(((0.68f*_e532)+(0.4f*_e535)));
 let _e539=alpha;
-let _e542=actorNow.opacity;
+let _e542=actorFade();
 pixel=vec4f(_e538.x,_e538.y,_e538.z,((_e539*0.48f)*_e542));
 return;
 }
@@ -5734,7 +5771,7 @@ alpha_1=(_e576*((0.23f+(0.77f*_e581))*(1f-(0.87f*smoothstep(0.06f,0.97f,_e588)))
 let _e597=alpha_1;
 let _e598=tint_1;
 let _e603=global.twilight;
-let _e607=actorNow.opacity;
+let _e607=actorFade();
 pixel=vec4f(0.026f,0.043f,0.082f,(((_e597*_e598.x)*(1f-(0.32f*_e603)))*_e607));
 return;
 }
@@ -6360,7 +6397,7 @@ else{
 let _e2149=kind_1;
 if(_e2149==17i){
 {
-let _e2152=actorNow.kitIndex;
+let _e2152=actors[actorSlot()].kitIndex;
 style_1=_e2152;
 let _e2154=uv_1;
 let _e2157=uv_1;
@@ -6368,8 +6405,8 @@ diagonal=(_e2154.y+(0.55f*_e2157.x));
 let _e2162=uv_1;
 let _e2165=uv_1;
 chevron=(_e2162.y+(0.68f*abs(_e2165.x)));
-let _e2175=actorNow.trim;
-let _e2177=actorNow.trim;
+let _e2175=actors[actorSlot()].trim;
+let _e2177=actors[actorSlot()].trim;
 ink_2=mix(vec3f(0.049f,0.068f,0.133f),_e2175.xyz,vec3(_e2177.w));
 let _e2182=style_1;
 if(_e2182==1f){
@@ -7078,7 +7115,7 @@ if(_e3911==45i){
 let _e3914=uv_1;
 let _e3918=localPos_1;
 tread=((_e3914.y*141f)+(abs(_e3918.x)*520f));
-let _e3925=actorNow.flutter;
+let _e3925=actors[actorSlot()].flutter;
 let _e3929=tread;
 let _e3930=fwidth(_e3929);
 motion=max(_e3925.x,smoothstep(0.8f,3.14f,_e3930));
@@ -7111,7 +7148,7 @@ let _e3976=kind_1;
 if((_e3973==43i)||(_e3976==44i)){
 {
 let _e3982=uv_1;
-let _e3984=actorNow.flutter;
+let _e3984=actors[actorSlot()].flutter;
 moving=smoothstep(0.03f,0.25f,(_e3982.x*_e3984.x));
 let _e3989=c_8;
 let _e3990=global.fill;
@@ -7239,7 +7276,7 @@ let _e4214=uv_1;
 let _e4217=uv_1;
 let _e4224=uv_1;
 let _e4228=uv_1;
-let _e4236=actorNow.flutter;
+let _e4236=actors[actorSlot()].flutter;
 crease_1=(((_e4214.y-(0.32f*abs(_e4217.x)))+(0.013f*sin(((28f*_e4224.x)+(13f*_e4228.y)))))+(0.0026f*_e4236.z));
 let _e4241=uv_1;
 let _e4251=uv_1;
@@ -7258,7 +7295,7 @@ let _e4300=weave;
 let _e4302=fibre;
 let _e4307=fold;
 let _e4309=tension;
-let _e4313=actorNow.flutter;
+let _e4313=actors[actorSlot()].flutter;
 let _e4318=filtered;
 c_8=(_e4297*((0.987f+((0.039f*_e4300)*cos(_e4302)))+((((0.094f*_e4307)*_e4309)*(1f-(0.32f*_e4313.z)))*_e4318)));
 let _e4322=c_8;
@@ -7544,37 +7581,52 @@ let _e5032=v_17;
 let _e5033=d_10;
 let _e5034=plume(_e5031,_e5032,_e5033);
 let _e5035=film(_e5034);
-let _e5036=actorNow.opacity;
+let _e5036=actorFade();
 pixel=vec4f(_e5035.x,_e5035.y,_e5035.z,_e5036);
 return;
 }
-@fragment fn main(@location(0)point:vec3f,@location(1)N:vec3f,@location(2)tint:vec3f,@location(3)localPos:vec3f,@location(4)uv:vec2f,@location(5)@interpolate(flat)kind:i32)->FragmentOutput{
-actorNow=actorData(0u);
+@fragment fn main(@location(0)point:vec3f,@location(1)N:vec3f,@location(2)tint:vec3f,@location(3)localPos:vec3f,@location(4)uv:vec2f,@location(5)@interpolate(flat)kind:i32,@location(6)@interpolate(flat)actorVarying:u32)->FragmentOutput{
 point_1=point;
 N_1=N;
 tint_1=tint;
 localPos_1=localPos;
 uv_1=uv;
 kind_1=kind;
+actorVarying_1=actorVarying;
 main_1();
-let _e199=pixel;
-return FragmentOutput(_e199);
+let _e203=pixel;
+return FragmentOutput(_e203);
 }
 `,software:`diagnostic(off,derivative_uniformity);
 struct Scene{
 tyrePlane:array<vec4f,66>,guidePanel:vec2f,guideAngles:vec4f,eye:vec3f,forward:vec3f,right:vec3f,up:vec3f,light:vec3f,downwind:vec2f,weather:vec4f,time:f32,transport:f32,season:f32,spraySpeed:f32,breath:vec3f,castShadow:i32,lens:vec2f,windTravel:vec2f,ranges:vec4f,sky:vec3f,horizon:vec3f,fill:vec3f,beam:vec3f,glow:vec3f,anchor:vec3f,sunView:mat3x3f,shadows:i32,twilight:f32,front:f32,detailLevel:f32,shelter:f32,seaAir:f32,snowRise:f32,roadFilm:vec3f,boreAxis:vec3f,vent:vec3f,tube:f32,lavaLight:vec2f,bore:vec4f,cloudTravel:vec2f,stormBank:vec4f,headlamp:vec4f,hdr:i32,}
 struct Actor{
-bones:array<mat4x4f,15>,cockpit:vec4f,bikeSet:vec4f,brakes:vec2f,fit:vec3f,groom:vec2f,drive:vec3f,equipment:vec2f,trim:vec4f,bib:i32,finish:vec2f,accessory:vec3f,hairColor:vec3f,shades:vec3f,jersey:vec3f,kitIndex:f32,complexion:vec3f,helmet:vec3f,shoe:vec3f,paint:vec3f,freehub:vec2f,spin:vec2f,steer:vec2f,shifting:f32,chassis:vec2f,flutter:vec3f,origin:vec3f,roadNormal:vec3f,basis:mat3x3f,opacity:f32,actor:i32,chain:array<vec4f,8>,cogs:array<vec4f,3>,}
+bones:array<mat4x4f,15>,chain:array<vec4f,8>,cogs:array<vec4f,3>,basis:mat3x3f,cockpit:vec4f,bikeSet:vec4f,trim:vec4f,origin:vec3f,opacity:f32,roadNormal:vec3f,shade:f32,fit:vec3f,kitIndex:f32,drive:vec3f,shifting:f32,accessory:vec3f,bib:i32,flutter:vec3f,hairColor:vec3f,shades:vec3f,jersey:vec3f,complexion:vec3f,helmet:vec3f,shoe:vec3f,paint:vec3f,brakes:vec2f,groom:vec2f,equipment:vec2f,finish:vec2f,freehub:vec2f,spin:vec2f,steer:vec2f,chassis:vec2f,}
+;
+struct Draw{
+actor:i32,opacity:f32,record:u32,instanced:u32,}
+@group(2)@binding(0)var<uniform>draw:Draw;
+@group(3)@binding(0)var<storage,read>actors:array<Actor>;
+fn actorData(i:u32)->Actor{
+return actors[i];
+}
+fn actorSlot()->u32{
+return select(draw.record,actorVarying_1,draw.instanced!=0u);
+}
+fn actorFade()->f32{
+if(draw.instanced==1u){
+return actors[actorSlot()].opacity;
+}
+if(draw.instanced==2u){
+return actors[actorSlot()].shade;
+}
+return draw.opacity;
+}
 struct FragmentOutput{
 @location(0)pixel:vec4f,}
 const span:f32=24576f;
 const thickness:f32=740f;
 @group(1)@binding(0)var<uniform>global:Scene;
-@group(2)@binding(0)var<uniform>actorBlock:Actor;
-var<private>actorNow:Actor;
-fn actorData(i:u32)->Actor{
-return actorBlock;
-}
 @group(0)@binding(0)var grain_t:texture_2d<f32>;
 @group(0)@binding(1)var grain_s:sampler;
 @group(0)@binding(2)var forest_t:texture_2d<f32>;
@@ -7590,6 +7642,7 @@ var<private>localPos_1:vec3f;
 var<private>uv_1:vec2f;
 var<private>kind_1:i32;
 var<private>pixel:vec4f;
+var<private>actorVarying_1:u32;
 fn gust(pos:vec2f)->f32{
 var pos_1:vec2f;
 var q:vec2f;
@@ -7641,12 +7694,12 @@ var local_9:f32;
 var aa:f32;
 var local_10:f32;
 p_3=p_2;
-let _e181=actorNow.bib;
+let _e181=actors[actorSlot()].bib;
 if(_e181>=100i){
 local_1=3i;
 }
 else{
-let _e185=actorNow.bib;
+let _e185=actors[actorSlot()].bib;
 if(_e185>=10i){
 local=2i;
 }
@@ -7682,7 +7735,7 @@ local_3=_e225;
 }
 let _e227=local_3;
 factor=_e227;
-let _e229=actorNow.bib;
+let _e229=actors[actorSlot()].bib;
 let _e230=factor;
 let _e235=mask[((_e229/_e230)%10i)];
 bits=_e235;
@@ -9067,10 +9120,10 @@ let _e197=kind_1;
 let _e200=uv_1;
 frame=((_e197==46i)&&(_e200.y<0.5f));
 let _e206=frame;
-let _e207=actorNow.finish;
+let _e207=actors[actorSlot()].finish;
 flake=(_e206&&(_e207.y==1f));
 let _e213=frame;
-let _e214=actorNow.finish;
+let _e214=actors[actorSlot()].finish;
 laminate=(_e213&&(_e214.y==2f));
 let _e220=lens;
 if _e220{
@@ -9097,7 +9150,7 @@ else{
 local_21=0.14f;
 }
 let _e233=local_21;
-let _e235=actorNow.finish;
+let _e235=actors[actorSlot()].finish;
 local_22=(_e233+(0.255f*_e235.x));
 }
 else{
@@ -9125,7 +9178,7 @@ let _e264=v_9;
 nv_3=clamp(abs(dot(_e263,_e264)),0.04f,1f);
 let _e271=kind_1;
 if(_e271==46i){
-let _e275=actorNow.finish;
+let _e275=actors[actorSlot()].finish;
 local_26=(1f-(_e275.x*0.33f));
 }
 else{
@@ -9671,7 +9724,7 @@ let _e491=global.glow;
 let _e494=film(((0.72f*_e488)+(0.36f*_e491)));
 let _e496=tint_1;
 let _e499=density_1;
-let _e501=actorNow.opacity;
+let _e501=actorFade();
 pixel=vec4f(_e494.x,_e494.y,_e494.z,(((0.19f*_e496.x)*_e499)*_e501));
 return;
 }
@@ -9688,7 +9741,7 @@ let _e526=global.fill;
 let _e529=global.glow;
 let _e532=film(((0.68f*_e526)+(0.4f*_e529)));
 let _e533=alpha;
-let _e536=actorNow.opacity;
+let _e536=actorFade();
 pixel=vec4f(_e532.x,_e532.y,_e532.z,((_e533*0.48f)*_e536));
 return;
 }
@@ -9716,7 +9769,7 @@ alpha_1=(_e570*((0.23f+(0.77f*_e575))*(1f-(0.87f*smoothstep(0.06f,0.97f,_e582)))
 let _e591=alpha_1;
 let _e592=tint_1;
 let _e597=global.twilight;
-let _e601=actorNow.opacity;
+let _e601=actorFade();
 pixel=vec4f(0.026f,0.043f,0.082f,(((_e591*_e592.x)*(1f-(0.32f*_e597)))*_e601));
 return;
 }
@@ -10294,7 +10347,7 @@ else{
 let _e1995=kind_1;
 if(_e1995==17i){
 {
-let _e1998=actorNow.kitIndex;
+let _e1998=actors[actorSlot()].kitIndex;
 style_1=_e1998;
 let _e2000=uv_1;
 let _e2003=uv_1;
@@ -10302,8 +10355,8 @@ diagonal=(_e2000.y+(0.55f*_e2003.x));
 let _e2008=uv_1;
 let _e2011=uv_1;
 chevron=(_e2008.y+(0.68f*abs(_e2011.x)));
-let _e2021=actorNow.trim;
-let _e2023=actorNow.trim;
+let _e2021=actors[actorSlot()].trim;
+let _e2023=actors[actorSlot()].trim;
 ink_2=mix(vec3f(0.049f,0.068f,0.133f),_e2021.xyz,vec3(_e2023.w));
 let _e2028=style_1;
 if(_e2028==1f){
@@ -10987,7 +11040,7 @@ if(_e3717==45i){
 let _e3720=uv_1;
 let _e3724=localPos_1;
 tread=((_e3720.y*141f)+(abs(_e3724.x)*520f));
-let _e3731=actorNow.flutter;
+let _e3731=actors[actorSlot()].flutter;
 let _e3735=tread;
 let _e3736=fwidth(_e3735);
 motion=max(_e3731.x,smoothstep(0.8f,3.14f,_e3736));
@@ -11020,7 +11073,7 @@ let _e3782=kind_1;
 if((_e3779==43i)||(_e3782==44i)){
 {
 let _e3788=uv_1;
-let _e3790=actorNow.flutter;
+let _e3790=actors[actorSlot()].flutter;
 moving=smoothstep(0.03f,0.25f,(_e3788.x*_e3790.x));
 let _e3795=c_8;
 let _e3796=global.fill;
@@ -11148,7 +11201,7 @@ let _e4020=uv_1;
 let _e4023=uv_1;
 let _e4030=uv_1;
 let _e4034=uv_1;
-let _e4042=actorNow.flutter;
+let _e4042=actors[actorSlot()].flutter;
 crease=(((_e4020.y-(0.32f*abs(_e4023.x)))+(0.013f*sin(((28f*_e4030.x)+(13f*_e4034.y)))))+(0.0026f*_e4042.z));
 let _e4047=uv_1;
 let _e4057=uv_1;
@@ -11167,7 +11220,7 @@ let _e4106=weave;
 let _e4108=fibre;
 let _e4113=fold;
 let _e4115=tension;
-let _e4119=actorNow.flutter;
+let _e4119=actors[actorSlot()].flutter;
 let _e4124=filtered;
 c_8=(_e4103*((0.987f+((0.039f*_e4106)*cos(_e4108)))+((((0.094f*_e4113)*_e4115)*(1f-(0.32f*_e4119.z)))*_e4124)));
 let _e4128=c_8;
@@ -11447,35 +11500,28 @@ let _e4832=v_10;
 let _e4833=d_8;
 let _e4834=plume(_e4831,_e4832,_e4833);
 let _e4835=film(_e4834);
-let _e4836=actorNow.opacity;
+let _e4836=actorFade();
 pixel=vec4f(_e4835.x,_e4835.y,_e4835.z,_e4836);
 return;
 }
-@fragment fn main(@location(0)point:vec3f,@location(1)N:vec3f,@location(2)tint:vec3f,@location(3)localPos:vec3f,@location(4)uv:vec2f,@location(5)@interpolate(flat)kind:i32)->FragmentOutput{
-actorNow=actorData(0u);
+@fragment fn main(@location(0)point:vec3f,@location(1)N:vec3f,@location(2)tint:vec3f,@location(3)localPos:vec3f,@location(4)uv:vec2f,@location(5)@interpolate(flat)kind:i32,@location(6)@interpolate(flat)actorVarying:u32)->FragmentOutput{
 point_1=point;
 N_1=N;
 tint_1=tint;
 localPos_1=localPos;
 uv_1=uv;
 kind_1=kind;
+actorVarying_1=actorVarying;
 main_1();
-let _e199=pixel;
-return FragmentOutput(_e199);
+let _e203=pixel;
+return FragmentOutput(_e203);
 }
 `,depthVertex:`diagnostic(off,derivative_uniformity);
 struct Scene{
 tyrePlane:array<vec4f,66>,guidePanel:vec2f,guideAngles:vec4f,eye:vec3f,forward:vec3f,right:vec3f,up:vec3f,light:vec3f,downwind:vec2f,weather:vec4f,time:f32,transport:f32,season:f32,spraySpeed:f32,breath:vec3f,castShadow:i32,lens:vec2f,windTravel:vec2f,ranges:vec4f,sky:vec3f,horizon:vec3f,fill:vec3f,beam:vec3f,glow:vec3f,anchor:vec3f,sunView:mat3x3f,shadows:i32,twilight:f32,front:f32,detailLevel:f32,shelter:f32,seaAir:f32,snowRise:f32,roadFilm:vec3f,boreAxis:vec3f,vent:vec3f,tube:f32,lavaLight:vec2f,bore:vec4f,cloudTravel:vec2f,stormBank:vec4f,headlamp:vec4f,hdr:i32,}
-struct Actor{
-bones:array<mat4x4f,15>,cockpit:vec4f,bikeSet:vec4f,brakes:vec2f,fit:vec3f,groom:vec2f,drive:vec3f,equipment:vec2f,trim:vec4f,bib:i32,finish:vec2f,accessory:vec3f,hairColor:vec3f,shades:vec3f,jersey:vec3f,kitIndex:f32,complexion:vec3f,helmet:vec3f,shoe:vec3f,paint:vec3f,freehub:vec2f,spin:vec2f,steer:vec2f,shifting:f32,chassis:vec2f,flutter:vec3f,origin:vec3f,roadNormal:vec3f,basis:mat3x3f,opacity:f32,actor:i32,chain:array<vec4f,8>,cogs:array<vec4f,3>,}
 struct VertexOutput{
 @location(0)uv:vec2f,@location(1)@interpolate(flat)leaf:i32,@builtin(position)gl_Position:vec4f,}
 @group(1)@binding(0)var<uniform>global:Scene;
-@group(2)@binding(0)var<uniform>actorBlock:Actor;
-var<private>actorNow:Actor;
-fn actorData(i:u32)->Actor{
-return actorBlock;
-}
 var<private>p_1:vec3f;
 var<private>n_1:vec3f;
 var<private>st_1:vec3f;
@@ -11486,92 +11532,84 @@ fn body(){
 var kind:i32;
 var local:i32;
 var q:vec3f;
-let _e157=st_1;
-kind=i32((_e157.z+0.5f));
-let _e163=kind;
-if(_e163==6i){
+let _e91=st_1;
+kind=i32((_e91.z+0.5f));
+let _e97=kind;
+if(_e97==6i){
 local=1i;
 }
 else{
 local=0i;
 }
-let _e169=local;
-leaf=_e169;
-let _e170=st_1;
-uv=_e170.xy;
-let _e172=global.sunView;
-let _e173=p_1;
-let _e174=global.anchor;
-q=(_e172*(_e173-_e174));
-let _e178=leaf;
-if(_e178==1i){
-let _e182=q;
-let _e184=n_1;
-q.x=(_e182.x+(_e184.x/64f));
+let _e103=local;
+leaf=_e103;
+let _e104=st_1;
+uv=_e104.xy;
+let _e106=global.sunView;
+let _e107=p_1;
+let _e108=global.anchor;
+q=(_e106*(_e107-_e108));
+let _e112=leaf;
+if(_e112==1i){
+let _e116=q;
+let _e118=n_1;
+q.x=(_e116.x+(_e118.x/64f));
 }
-let _e189=kind;
-let _e192=kind;
-let _e196=kind;
-let _e200=kind;
-let _e204=kind;
-let _e208=kind;
-let _e212=kind;
-let _e216=kind;
-let _e220=kind;
-let _e224=kind;
-let _e228=kind;
-let _e232=kind;
-let _e236=kind;
-let _e240=kind;
-let _e244=kind;
-let _e247=kind;
-if(((((((((((((((_e189==29i)||(_e192==30i))||(_e196==32i))||(_e200==5i))||(_e204==9i))||(_e208==13i))||(_e212==16i))||(_e216==20i))||(_e220==39i))||(_e224==25i))||(_e228==26i))||(_e232==62i))||(_e236==65i))||(_e240==70i))||((_e244>=48i)&&(_e247<=51i))){
+let _e123=kind;
+let _e126=kind;
+let _e130=kind;
+let _e134=kind;
+let _e138=kind;
+let _e142=kind;
+let _e146=kind;
+let _e150=kind;
+let _e154=kind;
+let _e158=kind;
+let _e162=kind;
+let _e166=kind;
+let _e170=kind;
+let _e174=kind;
+let _e178=kind;
+let _e181=kind;
+if(((((((((((((((_e123==29i)||(_e126==30i))||(_e130==32i))||(_e134==5i))||(_e138==9i))||(_e142==13i))||(_e146==16i))||(_e150==20i))||(_e154==39i))||(_e158==25i))||(_e162==26i))||(_e166==62i))||(_e170==65i))||(_e174==70i))||((_e178>=48i)&&(_e181<=51i))){
 q.z=2f;
 }
-let _e255=q;
-gl_Position=vec4f(_e255.x,_e255.y,_e255.z,1f);
+let _e189=q;
+gl_Position=vec4f(_e189.x,_e189.y,_e189.z,1f);
 return;
 }
 fn main_1(){
 body();
-let _e159=gl_Position;
-let _e161=gl_Position;
-gl_Position.z=((_e159.z+_e161.w)*0.5f);
-let _e167=gl_Position;
-gl_Position.y= -(_e167.y);
+let _e93=gl_Position;
+let _e95=gl_Position;
+gl_Position.z=((_e93.z+_e95.w)*0.5f);
+let _e101=gl_Position;
+gl_Position.y= -(_e101.y);
 return;
 }
 @vertex fn main(@location(0)p:vec3f,@location(1)n:vec3f,@location(3)st:vec3f)->VertexOutput{
-actorNow=actorData(0u);
 p_1=p;
 n_1=n;
 st_1=st;
 main_1();
-let _e169=uv;
-let _e171=leaf;
-let _e173=gl_Position;
-return VertexOutput(_e169,_e171,_e173);
+let _e103=uv;
+let _e105=leaf;
+let _e107=gl_Position;
+return VertexOutput(_e103,_e105,_e107);
 }
 `,depthFragment:`diagnostic(off,derivative_uniformity);
 struct Scene{
 tyrePlane:array<vec4f,66>,guidePanel:vec2f,guideAngles:vec4f,eye:vec3f,forward:vec3f,right:vec3f,up:vec3f,light:vec3f,downwind:vec2f,weather:vec4f,time:f32,transport:f32,season:f32,spraySpeed:f32,breath:vec3f,castShadow:i32,lens:vec2f,windTravel:vec2f,ranges:vec4f,sky:vec3f,horizon:vec3f,fill:vec3f,beam:vec3f,glow:vec3f,anchor:vec3f,sunView:mat3x3f,shadows:i32,twilight:f32,front:f32,detailLevel:f32,shelter:f32,seaAir:f32,snowRise:f32,roadFilm:vec3f,boreAxis:vec3f,vent:vec3f,tube:f32,lavaLight:vec2f,bore:vec4f,cloudTravel:vec2f,stormBank:vec4f,headlamp:vec4f,hdr:i32,}
-struct Actor{
-bones:array<mat4x4f,15>,cockpit:vec4f,bikeSet:vec4f,brakes:vec2f,fit:vec3f,groom:vec2f,drive:vec3f,equipment:vec2f,trim:vec4f,bib:i32,finish:vec2f,accessory:vec3f,hairColor:vec3f,shades:vec3f,jersey:vec3f,kitIndex:f32,complexion:vec3f,helmet:vec3f,shoe:vec3f,paint:vec3f,freehub:vec2f,spin:vec2f,steer:vec2f,shifting:f32,chassis:vec2f,flutter:vec3f,origin:vec3f,roadNormal:vec3f,basis:mat3x3f,opacity:f32,actor:i32,chain:array<vec4f,8>,cogs:array<vec4f,3>,}
 @group(1)@binding(0)var<uniform>global:Scene;
-@group(2)@binding(0)var<uniform>actorBlock:Actor;
-var<private>actorNow:Actor;
-fn actorData(i:u32)->Actor{
-return actorBlock;
-}
 @group(0)@binding(0)var forest_t:texture_2d<f32>;
 @group(0)@binding(1)var forest_s:sampler;
 var<private>uv_1:vec2f;
 var<private>leaf_1:i32;
 fn main_1(){
-let _e156=leaf_1;
-let _e159=uv_1;
-let _e160=textureSample(forest_t,forest_s,_e159);
-if((_e156==1i)&&(_e160.w<0.45f)){
+let _e90=leaf_1;
+let _e93=uv_1;
+let _e94=textureSample(forest_t,forest_s,_e93);
+if((_e90==1i)&&(_e94.w<0.45f)){
 discard;
 }
 else{
@@ -11579,7 +11617,6 @@ return;
 }
 }
 @fragment fn main(@location(0)uv:vec2f,@location(1)@interpolate(flat)leaf:i32){
-actorNow=actorData(0u);
 uv_1=uv;
 leaf_1=leaf;
 main_1();

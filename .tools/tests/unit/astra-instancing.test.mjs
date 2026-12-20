@@ -171,23 +171,19 @@ function slice(start, end) {
 }
 function webglActor() {
   const helpers = slice("const hairTones=", "function renderer(");
-  const body = slice("  function actor(person,time,detail,reduced){", "  function draw(obj,sceneryOnly=false)");
+  const body = slice("  function actor(person,time,detail,reduced){", "  function disposeModels(){");
+  // actor() sets every value by name through the backend-neutral set(name, ...values).
   const set = new Map();
-  const keep = (loc, v) => set.set(loc, Array.from(v));
-  const gl = {
-    uniform1f: (l, a) => keep(l, [a]), uniform2f: (l, ...a) => keep(l, a), uniform3f: (l, ...a) => keep(l, a),
-    uniform4f: (l, ...a) => keep(l, a), uniform1i: (l, a) => keep(l, [a]), uniform1fv: keep, uniform2fv: keep,
-    uniform3fv: keep, uniform4fv: keep, uniformMatrix3fv: (l, t, v) => keep(l, v), uniformMatrix4fv: (l, t, v) => keep(l, v),
-  };
+  const record = (name, ...a) => set.set(name, a.length === 1 && typeof a[0] === "object" ? Array.from(a[0]) : a.flat());
   const controls = new Proxy({}, { get: (_, k) => k });
-  const make = new Function("gl", "controls", "models", "studio", "placeBike", "suspension", "draw", "clamp", "smooth", "TAU",
+  const make = new Function("set", "controls", "models", "studio", "placeBike", "suspension", "draw", "clamp", "smooth", "TAU",
     "WHITE", "carbon", "kits", "complexions", "cogProfiles", "chainPath", "cyclingRig", "cos", "sin",
     `${helpers}
     const bikeSet="bikeSet",cogs="cogs",brakes="brakes",chain="chain",guide=new Float32Array(32);
     let cogProfile,lastRing,lastGear,actorIndex=0;const palette=[];
     ${body}
     return actor;`);
-  const actor = make(gl, controls, [{ bike: {}, rider: {} }, { bike: {}, rider: {} }], false, () => assert.fail("placed"),
+  const actor = make(record, controls, [{ bike: {}, rider: {} }, { bike: {}, rider: {} }], false, () => assert.fail("placed"),
     suspension, () => {}, clamp, smooth, TAU, WHITE, rider.carbon, rider.kits, rider.complexions, rider.cogProfiles,
     rider.chainPath, rider.cyclingRig, Math.cos, Math.sin);
   return { actor, set };

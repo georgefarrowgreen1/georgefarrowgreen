@@ -10,6 +10,22 @@ This note is the plan for wiring that in once the WebGPU backend (WGSL ports, un
 WebGL fallback) has landed in `alpine-scene.js`, `alpine-light.js` and `alpine-post.js`. The
 groundwork is already in `fitness/alpine-rider.js` and tested; nothing here changes the WebGL path.
 
+**Status: wired in.** As built (`renderer()`'s `peloton()` and `drawPeloton()`, `gpuDevice()`'s
+`actorRecords()` and `instances()`, and `.tools/wgsl.mjs`'s `actorAccess()`), with these differences
+from the plan below:
+
+* Bind groups: 0 textures, 1 Scene, 2 `Draw {actor, opacity, record, instanced}` (per draw, dynamic
+  offset), 3 the `actors` storage buffer. The WGSL is still generated from the GLSL: every per-rider
+  uniform read becomes `actors[actorSlot()].name`; the slot is the instance, passed flat to the
+  fragment as `actorVarying` (location 6).
+* Every other draw that sets actor values (the vehicle, spray, breath, the garage's floor) gets a
+  record of its own after the riders' (`draw.record`), so there is one way to read them.
+* `instanced` is 1 for colour draws (fade `a.opacity`), 2 for the projected-shadow pass (fade
+  `a.shade`, records under .01 clipped in the vertex shader), 0 otherwise (`draw.opacity`).
+* The buffer is sized for the road (128 records) and only grows between frames.
+* A full peloton (22 riders, headless SwiftShader): 56 draw calls a frame on WebGPU, 135 on WebGL
+  (`PERF=1 node .tools/tests/astra-webgpu.mjs`). The parity test's pack includes a fading rider.
+
 ## What is in `alpine-rider.js`
 
 | Export | What it is |

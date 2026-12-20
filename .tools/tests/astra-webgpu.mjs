@@ -24,7 +24,8 @@ function world(pack){
   travel(st,40);st.pose=pose(st,0);
   const riders=[];
   for(let i=1;i<=pack;i++){
-    const r={...st,id:"r"+i,kit:i%9,outfit:[i%9,i%6,i%9,i%5,(i*3)%9,i%4,i%3,i%2],lane:1.41+(i%3-1)*.55,speed:9,opacity:1};
+    // One rider fading in, so the blended (single) draws are compared too.
+    const r={...st,id:"r"+i,kit:i%9,outfit:[i%9,i%6,i%9,i%5,(i*3)%9,i%4,i%3,i%2],lane:1.41+(i%3-1)*.55,speed:9,opacity:i===4?.55:1};
     travel(r,2.2*Math.ceil(i/3)+.4*(i%3));r.pose=pose(r,i);riders.push(r);
   }
   return {st,riders};
@@ -53,6 +54,33 @@ window.frame=async({renderer,economy,pack=7,lose=false,local=false,width=640,hei
   const backend=scene.backend;scene.destroy();
   return {backend,backends,png:c.toDataURL("image/png"),replaced:first!==document.querySelector("canvas"),
     road:document.querySelectorAll("canvas.al-road").length};
+};
+// Draw calls and CPU time of render() per frame, on the main thread (no worker), once the backend has drawn.
+window.perf=async({renderer,pack=21,frames=40,economy})=>{
+  let canvas=document.querySelector("canvas");
+  {const fresh=canvas.cloneNode(false);fresh.style.cssText="width:640px;height:360px;display:block";canvas.replaceWith(fresh);canvas=fresh;}
+  canvas.transferControlToOffscreen=undefined;
+  const count=(proto,names)=>{for(const n of names){const f=proto?.[n];if(f&&!f.counted){proto[n]=function(...a){window.draws++;return f.apply(this,a);};proto[n].counted=true;}}};
+  count(globalThis.GPURenderPassEncoder?.prototype,["draw","drawIndexed"]);
+  count(WebGL2RenderingContext.prototype,["drawArrays","drawElements","drawArraysInstanced","drawElementsInstanced"]);
+  const scene=createScene(canvas,null,fresh=>{canvas=fresh;},{renderer,forced:economy==null?{}:{economy}});
+  const {st,riders}=world(pack);
+  const go=()=>scene.render(st,riders,"day",1000,"hoods",16,true,640,360,1);
+  for(let i=0;i<300&&!go();i++)await new Promise(r=>setTimeout(r,50));
+  for(let i=0;i<5;i++){go();await new Promise(r=>setTimeout(r,30));}
+  // Only calls that drew a frame count (the others found the GPU still busy with the last one).
+  let n=0,total=0;const times=[];
+  for(const end=performance.now()+120000;n<frames&&performance.now()<end;){
+    window.draws=0;
+    const t=performance.now();
+    go();
+    const spent=performance.now()-t;
+    if(window.draws){n++;times.push(spent);total+=window.draws;}
+    await new Promise(r=>setTimeout(r,20));
+  }
+  const backend=scene.backend;scene.destroy();
+  times.sort((a,b)=>a-b);
+  return {backend,frames:n,draws:total/n,ms:times[n>>1]};
 };
 // The garage (studio) view: a rider and bike on the floor, drawn once.
 window.garage=async({renderer})=>{
@@ -135,6 +163,12 @@ await check("A WebGPU device lost mid-ride rebuilds the ride on WebGL in a fresh
   assert.equal(r.road,1,"exactly one canvas.al-road");
   save("lost-webgl.png",r.png);
 });
+if(process.env.PERF){
+  for(const renderer of ["webgpu","webgl"]){
+    const r=await p.evaluate(o=>window.perf(o),{renderer,economy:false});
+    console.log(`  ${renderer}: ${r.backend}, a full peloton (22 riders): ${r.draws.toFixed(0)} draw calls a frame, render() ${r.ms.toFixed(2)} ms CPU (median of ${r.frames} frames)`);
+  }
+}
 // Pairs at 1440 × 900 to look at (and the garage), when SHOTS names a folder.
 if(process.env.SHOTS){
   const dir=process.env.SHOTS.replace(/\/?$/,"/");mkdirSync(dir,{recursive:true});
