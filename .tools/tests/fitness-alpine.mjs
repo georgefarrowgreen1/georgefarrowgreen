@@ -125,10 +125,11 @@ async function open(id,hub,width,theme,astra=false,acts=[],sensor){
     await picker.getByRole("searchbox",{name:"Search routes"}).fill(titleOf(value));
     await picker.locator('button[data-route="'+value+'"]').click();
   };
-  await p.locator(hub?".fx-main-nav button":".tabbar button.tab:not(.side-only)").nth(2).click();
-  if(astra)await p.getByRole("button",{name:"Open Astra",exact:true}).click();
+  await p.locator(hub?".fx-main-nav button":".tabbar button.tab:not(.side-only)").filter({hasText:"Ride"}).first().click();
+  // (Fitness 12's Ride: "Record a ride" and "Astra", fitness/max-ride.js)
+  if(astra)await p.locator(".mx-pad:visible").filter({hasText:"Astra"}).first().click();
   else {
-  await p.locator(".rr-launch:visible").click().catch(async e=>{console.log(hub,(await p.locator("body").innerText()).slice(-360));throw e});
+  await p.locator(".mx-pad.mx-primary:visible").click().catch(async e=>{console.log(hub,(await p.locator("body").innerText()).slice(-360));throw e});
   await click("Indoor");
   await dialog.locator(".rr-alpine").click();
   }
@@ -1732,7 +1733,7 @@ async function planByTime(){
     if(width===390){
       await click("Keep for later");
       await dialog.waitFor({state:"hidden"});
-      await p.locator(".rr-launch:visible").click();
+      await p.locator(".mx-pad.mx-primary:visible").click();
       await dialog.getByText(/Recovered on this device/).waitFor();
     }
     await click("Resume");
@@ -2222,7 +2223,7 @@ try{
       if(width===375){
         await click("Keep for later");
         await dialog.waitFor({state:"hidden"});
-        await p.locator(".rr-launch:visible").click();
+        await p.locator(".mx-pad.mx-primary:visible").click();
         await dialog.getByText(/Recovered on this device/).waitFor();
         await click("Resume");
         await dialog.locator(".al-load").waitFor({state:"hidden"});
@@ -3115,7 +3116,7 @@ try{
     await b.click("Pause");
     await a.click("Keep for later");
     await a.dialog.waitFor({state:"hidden"});
-    await a.p.locator(".rr-launch:visible").click();
+    await a.p.locator(".mx-pad.mx-primary:visible").click();
     await a.dialog.getByText(/Recovered on this device/).waitFor();
     await a.click("Garage");await a.click("Rider setup");
     assert.equal(await height.inputValue(),"181");
