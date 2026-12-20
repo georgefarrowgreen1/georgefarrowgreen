@@ -734,4 +734,4 @@ function askToday() {
   setTimeout(() => { if (!sheetEl.open && !S.feel[TODAY]) openCheckIn(); }, 700);
 }
 
-export { askToday, effortFigs, effortsCard, effortsOf, effortsSeen, lookAt, nightsView, stepDay, todayView };
+export { FEEL, setFeel, askToday, effortFigs, effortsCard, effortsOf, effortsSeen, lookAt, nightsView, stepDay, todayView };

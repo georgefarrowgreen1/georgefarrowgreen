@@ -86,7 +86,9 @@ export function cleanState(d) {
     // (and once its first-use welcome's been seen, on any phone: not shown again)
     ...(d.prefs?.onboarded === true ? { onboarded: true } : {}),
     // (and maps shown by themselves, where you've chosen that: the account's page, Fitness)
-    ...(d.prefs?.maps === "always" ? { maps: "always" } : {}) };
+    ...(d.prefs?.maps === "always" ? { maps: "always" } : {}),
+    // (and a goal for the Lab: an FTP in watts, or W/kg, by a day or open-ended)
+    ...(obj(d.prefs?.goal) && ["ftp", "wkg"].includes(d.prefs.goal.kind) && num(d.prefs.goal.value, 0.5, 2000) != null ? { goal: { kind: d.prefs.goal.kind, value: Math.round(d.prefs.goal.value * 100) / 100, ...(num(d.prefs.goal.by, 0, 9e12) != null ? { by: d.prefs.goal.by } : {}) } } : {}) };
   // Rhythm: minutes each day of the week (Monday first, none a rest day), a run and a swim, its lean, build or hold, the
   // Monday it began and the day it was set up, and an event you're riding towards
   const r = d.rhythm, rhythm = obj(r) && Array.isArray(r.days) && r.days.length === 7 ? { days: r.days.map((x) => Math.round(num(x, 0, 600) ?? 0)), run: r.run === true, swim: r.swim === true,

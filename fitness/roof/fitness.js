@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.28.1";
-export const NEWS = "Astra’s 3D ride now draws with WebGPU where your browser supports it, and switches to WebGL by itself if it can’t. On WebGPU the whole peloton is drawn in a handful of draws. You can choose the renderer in Graphics & display, and the frame rate shows which one is drawing.";
+export const BUILD = "12.0.1";
+export const NEWS = "Fitness 12 is rebuilt from the ground up in Liquid Glass. Today opens on the session’s profile with a readiness score and a three-week form forecast, Train draws the whole block, and the new Lab models your power curve (critical power, W′, modelled FTP), your rider profile, load warnings, intensity, efficiency and a goal with its projected date. Every ride now opens into a deep dive with W′ balance and the matches you burned.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
