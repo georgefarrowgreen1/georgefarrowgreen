@@ -98,11 +98,11 @@ function account() {
 }
 const STANDINGS = [["Alex Morgan", "alex", 1312], ["Sam Taylor", "sam", 1188], ["Priya Shah", "priya", 1104], ["Jonny Okafor", "jonny", 962], ["Megan Hart", "megan", 811], ["Tom Reilly", "tom", 645], ["Chloe Evans", "chloe", 503], ["Ben Ward", "ben", 377]];
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
 const sizes = [["phone", 390, 844], ["desktop", 1440, 960]].filter(([l]) => (process.env.SIZES || "phone,desktop").split(",").includes(l));
 const screens = (process.env.SCREENS || "today,training,lab,routes,feed,you,dive").split(",");
 for (const [label, width, height] of sizes) for (const theme of (process.env.THEMES || "dark").split(",")) {
-  const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: "en-GB", timezoneId: "Europe/London", isMobile: width < 700, hasTouch: width < 700, serviceWorkers: "block", deviceScaleFactor: Number(process.env.DPR || 1) });
+  const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: "en-GB", timezoneId: "Europe/London", isMobile: width < 700, hasTouch: width < 700, serviceWorkers: "block", reducedMotion: "reduce", deviceScaleFactor: Number(process.env.DPR || 1) });
   await ctx.addInitScript(() => { localStorage.setItem("fitness:welcomed", "true"); localStorage.setItem("fitness:asked", String(new Date().setHours(0, 0, 0, 0))); });
   await ctx.route("**/*", (r) => {
     const { pathname, origin } = new URL(r.request().url());
@@ -119,7 +119,7 @@ for (const [label, width, height] of sizes) for (const theme of (process.env.THE
   await ctx.route(base + "/api/fitness/social", (r) => {
     const b = JSON.parse(r.request().postData() || "{}");
     if (b.op === "board") return r.fulfill({ json: { month: "2026-12", standings: STANDINGS.map(([name, handle, km], i) => ({ name, handle, id: "p" + i, metres: km * 1000 })) } });
-    return r.fulfill({ json: { me: { id: "p1", name: "Sam Taylor", handle: "sam", notices: false }, clubs: [{ id: "c1", name: "Bristol Road Club", joined: true, mine: false, sport: "ride", members: 48 }], events: [], posts: [], people: [], more: false } });
+    return r.fulfill({ json: { me: { id: "p1", name: "Sam Taylor", handle: "sam", notices: false }, clubs: [{ id: "c1", name: "Bristol Road Club", joined: true, mine: false, sport: "ride", members: 48, goal: 1500, month: "2026-12" }], events: [], posts: [], people: [], more: false } });
   });
   const p = await ctx.newPage();
   p.on("pageerror", (e) => console.log("pageerror", e.message));

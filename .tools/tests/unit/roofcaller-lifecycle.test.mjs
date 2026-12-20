@@ -67,7 +67,7 @@ function chats(e, service) {
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'iPhone', maxTouchPoints: 5, onLine: true, connection: { saveData: true } } });
 globalThis.addEventListener = noop; globalThis.removeEventListener = noop;
 
-for (const [name, factory, section, file] of [['Fitness', fitness, 'activities', 'actsview.js'], ['Markets', markets, 'holdings', 'holdings.js']]) {
+for (const [name, factory, section, file] of [['Fitness', fitness, 'activities', 'maxview.js'], ['Markets', markets, 'holdings', 'holdings.js']]) {
   test(`${name}: a delayed view is never constructed after unmount or signal abort`, async () => {
     for (const abort of [false, true]) {
       const job = deferred(), e = env(new Map([[file, job]])); let made = 0;
@@ -88,13 +88,15 @@ for (const [name, factory, section, file] of [['Fitness', fitness, 'activities',
 }
 
 test('Fitness: dropping a section invalidates its pending constructor, and a current load still works', async () => {
-  const first = deferred(), lazy = new Map([['actsview.js', first]]), e = env(lazy); let made = 0;
+  const first = deferred(), lazy = new Map([['maxview.js', first]]), e = env(lazy); let made = 0;
   const app = await fitness(e); await app.show({ section: 'activities' }); await app.show({ section: 'progress' }); app.hide();
   const realNow = Date.now; Date.now = () => realNow() + 6 * 60e3;
   try { await app.show({ section: 'today' }); } finally { Date.now = realNow; }
-  first.resolve({ view: () => { made++; return view(); } }); await tick(); assert.equal(made, 0);
-  const second = deferred(); lazy.set('actsview.js', second); await app.show({ section: 'activities' });
-  second.resolve({ view: () => { made++; return view(); } }); await tick(); assert.equal(made, 1); app.unmount();
+  // (Today, Lab and You share one file now: only Activities' own constructions are counted)
+  const mine = (el) => { if (el.dataset.sec === 'activities') made++; return view(); };
+  first.resolve({ view: mine }); await tick(); assert.equal(made, 0);
+  const second = deferred(); lazy.set('maxview.js', second); await app.show({ section: 'activities' });
+  second.resolve({ view: mine }); await tick(); assert.equal(made, 1); app.unmount();
 });
 
 const pickRide = (e) => {
