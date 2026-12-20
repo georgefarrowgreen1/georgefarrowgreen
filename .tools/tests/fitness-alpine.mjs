@@ -2207,8 +2207,8 @@ try{
     await mac.dialog.getByLabel(/Share directions and live readings/).check();
     await mac.click("Start ride");
     await panel.locator(".online").waitFor();
-    assert.match(await panel.locator(".ac-metrics").innerText(),/140 W/);
-    assert.match(await panel.locator(".ac-metrics").innerText(),/Distance/);
+    assert.match(await panel.locator(".rh-bar").textContent(),/140 W/);
+    assert.match(await panel.locator(".rh-bar").textContent(),/Distance/);
     if(!intervals){
       const saving=panel.locator(".ac-draft");
       await saving.waitFor();
@@ -2325,7 +2325,7 @@ try{
       const {id}=await send({action:"open",data:frame()});
       const turn=panel.locator(".ac-turns button").nth(3);
       await turn.waitFor();
-      await panel.locator(".ac-metrics").getByText("127 bpm").waitFor();
+      await panel.locator(".rh-bar").getByText("127 bpm").waitFor();
       await phone.p.setViewportSize({width:844,height:390});
       await phone.shot("landscape");
       for(const [width,height] of [[844,390],[667,375],[320,568],[375,667],[390,844]]){
