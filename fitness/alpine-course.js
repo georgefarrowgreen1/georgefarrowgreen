@@ -302,6 +302,16 @@ function road(id,raw=id<8?lakePath(id):highPath(id%8),name=districts[id%8][Numbe
     p.bend=(a.fx*b.fz-a.fz*b.fx)/(b.s-a.s);
     p.forward=p.reverse=Math.min(32,Math.sqrt(4.3/Math.abs(p.bend)));
   }
+  // Superelevation: the outside of a bend is raised, easing in and out
+  // over the approach. The ends stay level where roads share a junction.
+  let from=0,to=0,sum=0;
+  for(const p of points){
+    while(to<points.length&&points[to].s<p.s+24)sum+=points[to++].bend;
+    while(points[from].s<p.s-24)sum-=points[from++].bend;
+    const k=sum/(to-from),tight=Math.abs(k);
+    const level=clamp((Math.min(p.s,length-p.s)-300)/90);
+    p.bank=-Math.sign(k)*(.07*clamp(tight/.012)+.025*clamp((tight-.02)/.04))*level*level*(3-2*level);
+  }
   for(const [key,step] of [["forward",-1],["reverse",1]]){
     for(let j=step>0?1:points.length-2;points[j];j+=step){
       const p=points[j],q=points[j-step];
@@ -376,6 +386,13 @@ export function installCourse(source){
   const r=road(IMPORTED,source.line,source.name);
   r.source=source;
   r.drop=r.gain+r.points[0].y-r.points.at(-1).y;
+  if(source.earth?.fork){
+    // Arms of the surveyed junction meet level, as the built-in ends do.
+    for(const i of source.earth.fork.indices)for(const p of r.points){
+      const level=clamp((Math.abs(p.s-r.points[i].s)-300)/90);
+      p.bank*=level*level*(3-2*level);
+    }
+  }
   if(source.earth?.fork)r.exits=earthExits(r,source);
   roads[IMPORTED]=r;
   circuits.imported={name:source.name,kind:source.flat?"No elevation · flat":source.kind};
@@ -651,7 +668,7 @@ export function at(st) {
     }
   }
   return {x:v("x"),y:v("y"),z:v("z"),fx:v("fx")*st.dir,fz:v("fz")*st.dir,grade:v("grade")*st.dir,
-    bend:v("bend")*st.dir,limit};
+    bend:v("bend")*st.dir,bank:v("bank")*st.dir,limit};
 }
 // A bounded local-only elevation strip for the Mac dashboard, including the
 // selected exit. Two digits per sample and a 25 m minimum range for flats.

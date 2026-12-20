@@ -298,7 +298,8 @@ class Mesh {
 const tileSize=160, grid=40, cells=new Map();
 const id=(x,z)=>x*100000+z;
 const hubs=new Map(),contact=new Map();
-function indexJunctions({faces,skirts}){
+function indexJunctions(joins){
+  const faces=[...joins.faces,...joins.corners],skirts=[...joins.skirts,...joins.kerbs];
   hubs.clear();contact.clear();
   function tile([x,,z]){
     const key=id(floor(x/tileSize),floor(z/tileSize));
@@ -588,7 +589,7 @@ function roadway(m,seg,economy){
   for(const [p,d] of [[a,-1],[b,-1],[b,1],[a,-1],[b,1],[a,1]]){
     const c=shade(p);
     const distance=joint?(p===a?joint.start:joint.end):250;
-    m.vertex(pointAt(p,lift,4.5*d),[-p.fx*p.grade,1,-p.fz*p.grade],
+    m.vertex(pointAt(p,lift,4.5*d),[-p.fx*p.grade+p.fz*(p.bank||0),1,-p.fz*p.grade-p.fx*(p.bank||0)],
       profile==null?[c,c,c]:[c,profile,distance],4.5*d,p.s,kind);
   }
   for(const d of [-1,1]){

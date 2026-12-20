@@ -87,7 +87,7 @@ test("Private routes and dedicated circuits do not acquire false junctions",asyn
   const course=await projectCourse([[1,51,15],[1,51.01,17],[1.01,51,17],[1,51,15]],"Fixture");
   for(const loop of [true,false]){
     const r=installCourse({...course,loop});
-    assert.deepEqual(roadJunctions([r]),{spans:new Map(),faces:[],skirts:[]});
+    assert.deepEqual(roadJunctions([r]),{spans:new Map(),faces:[],skirts:[],corners:[],kerbs:[]});
   }
 });
 

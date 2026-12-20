@@ -5,7 +5,15 @@ export {boardwalk};
 import {cover,biomeAt,railwayNear,cafeAt,earthTown,earthCrossing,inWater,roadLift} from "./alpine-land.js";
 const {sin,cos,abs,floor,hypot,min,max}=Math;
 const UP=[0,1,0],timber=[.429,.287,.171],pale=[.91,.85,.728],metal=[.146,.19,.223];
-export const pointAt=(p,rise,offset)=>[p.x-p.fz*offset,p.y+rise,p.z+p.fx*offset];
+// A banked bend pivots on its inside edge. Beyond the outside edge the
+// shoulder eases back down to the ground over a few metres.
+export const camber=(bank,offset)=>{
+  if(!bank)return 0;
+  const side=offset*Math.sign(bank),over=Math.abs(offset)-4.5;
+  const ease=over>0?Math.max(0,1-over/5.5):1;
+  return Math.abs(bank)*(Math.max(-4.5,Math.min(4.5,side))+4.5)*ease*ease*(3-2*ease);
+};
+export const pointAt=(p,rise,offset)=>[p.x-p.fz*offset,p.y+rise+camber(p.bank,offset),p.z+p.fx*offset];
 export function plant(m,x,y,z,h,index,tint,width=h*.5) {
   const top=index<4?0:index<8?.5:.75,span=index<4?.5:.25;
   const bend=min(1,max(.26,h*.16));

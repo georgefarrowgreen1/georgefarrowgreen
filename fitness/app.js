@@ -1899,8 +1899,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.20.3";
-const NEWS = "Astra riders are rebuilt from a real riding position: the back slopes forward from the hips to the shoulders, the arms reach long to the hoods, and the ankles keep a natural angle through the pedal stroke.";
+const BUILD = "11.21.1";
+const NEWS = "Astra roads look more like real ones: bends are banked, with the outside edge raised through switchbacks, and junction corners sweep round on a curve with the kerb line following them.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

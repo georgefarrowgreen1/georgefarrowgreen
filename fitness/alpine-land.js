@@ -89,7 +89,7 @@ export function earthCrossing(road,p){
 // share a vertex until there's room for two full-width roads.
 export const roadLift=edge=>edge>=8?.085:.036;
 export function roadJunctions(network){
-  const groups=new Map(),spans=new Map(),faces=[],skirts=[];
+  const groups=new Map(),spans=new Map(),faces=[],skirts=[],corners=[],kerbs=[];
   function arm(key,r,i,dir){
     if(!groups.has(key))groups.set(key,[]);
     const p=r.points[i],q=r.points[i+dir*min(12,dir===1?r.points.length-i-1:i)];
@@ -139,13 +139,15 @@ export function roadJunctions(network){
   function finish(arm){
     const {r,dir,p,rows}=arm,pts=r.points,last=pts.length-1;
     let i=arm.i;
-    while(pts[i+dir]&&dir*(pts[i].s-p.s)<max(13,arm.join+6)){
+    while(pts[i+dir]&&dir*(pts[i].s-p.s)<max(13,arm.join+6,(arm.round||0)+1)){
       mark(r,max(i,i+dir),{shared:true});
       i+=dir;
     }
     const d=dir*(pts[i].s-p.s);
     while(rows.length>1&&rows.at(-1).d>d-1.5)rows.pop();
     rows.push(row(arm,pts[i],d));
+    // Inside a rounded corner the paint follows the curve, not the lane.
+    for(const q of rows)for(const key of ["l","r"])if(arm["trim"+key]>=q.d-2&&q[key].u)q[key].u=Math.sign(q[key].u)*3.2;
     for(let j=1;j<rows.length;j++)connect(rows[j-1],rows[j]);
     // Keep the sign fixed within each individual triangle, including
     // across an Earth course's arbitrary start/finish chainage.
@@ -171,6 +173,7 @@ export function roadJunctions(network){
         a.r=b.l=vertex((u[0]+v[0])*.5,(u[1]+v[1])*.5,(u[2]+v[2])*.5,d-9);
         a.r.seam=0;
         arms[i].join=arms[j].join=d;
+        arms[i].apex={d,pos:a.r.pos};
         joined=true;
       }
       for(let i=0;i<n;i++){
@@ -193,10 +196,60 @@ export function roadJunctions(network){
         faces.push([centre,q.r,next.l]);
         skirts.push([q.r,next.l]);
       }
-      finish(arms[i]);
     }
+    for(let i=0;n>2&&i<n;i++)fillet(arms[i],arms[(i+1)%n]);
+    for(const arm of arms)finish(arm);
   }
-  return {spans,faces,skirts};
+  // Kerb lines sweep round each corner on a radius, as a road crew would
+  // lay them, in place of two straight edges meeting at a point.
+  function fillet(a,b){
+    const from=a.apex?.d||9,inset=4.3/4.5;
+    const side=(arm,key,d)=>{
+      const q=sample(arm,d);
+      return q.c.pos.map((v,k)=>mix(v,q[key].pos[k],inset)-(k===1?.008:0));
+    };
+    const first=a.apex?[a.apex.pos[0],a.apex.pos[1]-.008,a.apex.pos[2]]:null;
+    const left=[first||side(a,"r",from)],right=[first||side(b,"l",from)];
+    for(let k=1;k<=4;k++){
+      left.push(side(a,"r",from+4*k));right.push(side(b,"l",from+4*k));
+      if(k>1&&hypot(left[k][0]-right[k][0],left[k][2]-right[k][2])>=10)break;
+    }
+    const K=left.length-1,p=left[K],q=right[K];
+    const u=[p[0]-left[K-1][0],p[2]-left[K-1][2]],v=[q[0]-right[K-1][0],q[2]-right[K-1][2]];
+    const cross=u[0]*v[1]-u[1]*v[0],dot=(u[0]*v[0]+u[1]*v[1])/(hypot(...u)*hypot(...v));
+    if(dot<-.86||hypot(p[0]-q[0],p[2]-q[2])<2.5)return;
+    // The control point is where the two kerbs would have met.
+    let corner=[(left[0][0]+right[0][0])*.5,0,(left[0][2]+right[0][2])*.5];
+    if(abs(cross)>.02){
+      const t=((q[0]-p[0])*v[1]-(q[2]-p[2])*v[0])/cross;
+      const x=[p[0]+u[0]*t,0,p[2]+u[1]*t];
+      if(hypot(x[0]-corner[0],x[2]-corner[2])<30)corner=x;
+    }
+    corner[1]=(left[0][1]+right[0][1])*.5;
+    a.trimr=b.triml=from+4*K;
+    a.round=max(a.round||0,a.trimr);b.round=max(b.round||0,b.triml);
+    const curve=t=>{
+      const pos=p.map((w,k)=>(1-t)*(1-t)*w+2*t*(1-t)*corner[k]+t*t*q[k]);
+      const vtx=vertex(...pos,12,4.5);
+      vtx.seam=4.5;
+      return vtx;
+    };
+    const kerb=pos=>{const vtx=vertex(...pos,12,0);vtx.seam=4.5;return vtx;};
+    const face=(x,y,z)=>{
+      const [i,j,k]=[x,y,z].map(w=>w.pos);
+      const up=(j[2]-i[2])*(k[0]-i[0])-(j[0]-i[0])*(k[2]-i[2]);
+      if(abs(up)>1e-4)corners.push(up>0?[x,y,z]:[x,z,y]);
+    };
+    const arc=Array.from({length:2*K+1},(_,k)=>curve(k/(2*K)));
+    const L=left.map(kerb),R=right.map(kerb),mid=arc[K];
+    for(let k=0;k<K;k++){
+      face(L[k],arc[K-k],arc[K-k-1]);face(L[k],arc[K-k-1],L[k+1]);
+      face(R[k],arc[K+k],arc[K+k+1]);face(R[k],arc[K+k+1],R[k+1]);
+    }
+    if(!first)face(L[0],R[0],mid);
+    for(let k=0;k<2*K;k++)kerbs.push([arc[k],arc[k+1]]);
+  }
+  return {spans,faces,skirts,corners,kerbs};
 }
 
 // The continent is divided into sixteen sectors around the sea. Select

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { initialView } from "../../../fitness/alpine.js";
-import { boardwalk, verge, waterfront } from "../../../fitness/alpine-scenery.js";
+import { boardwalk, camber, verge, waterfront } from "../../../fitness/alpine-scenery.js";
 import { lighting } from "../../../fitness/alpine-light.js";
 import { frameQuality, cameraPose } from "../../../fitness/alpine-scene.js";
 import { cover, terrain } from "../../../fitness/alpine-land.js";
@@ -253,7 +253,7 @@ test("The chase camera stays behind the complete bike on climbs, hairpins and re
         if(was && Math.hypot(p.x-was.x,p.z-was.z)>10)
           assert.deepEqual(v.rig,cameraPose(st,p,null,0,portrait,reduced).rig);
         for(const [z,y] of [[-.77,.1],[.35,1.77]]){
-          const a=[offset[0]+p.fx*z-1.41*p.fz,offset[1]+y+z*p.grade,offset[2]+p.fz*z+1.41*p.fx];
+          const a=[offset[0]+p.fx*z-1.41*p.fz,offset[1]+y+z*p.grade+camber(p.bank,1.41),offset[2]+p.fz*z+1.41*p.fx];
           const depth=dot(a,frame.forward);
           assert(depth>2.9);
           assert(Math.abs(dot(a,frame.up)*frame.fy/depth)<.93);

@@ -18,6 +18,7 @@ function rider(offset,lane,kit,speed=9.2){
   return r;
 }
 const me=rider(0,1.41,0);
+if(q.get("camera"))me.camera=q.get("camera");
 me.seconds=metres/9;me.metres=metres;me.quality=q.get("quality")||"ultra";
 me.conditions={wet:+(q.get("wet")||0),mist:+(q.get("mist")||0),temp:16};
 const others=[[3.2,.55,3],[6.5,1.9,1],[9.8,.9,5],[-2.6,.5,2],[14,1.5,4],[20,.7,6],[28,1.6,7]].map(([o,l,k])=>{
