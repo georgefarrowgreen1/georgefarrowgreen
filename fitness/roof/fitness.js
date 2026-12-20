@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.17.1";
-export const NEWS = "Fitness+ adapts your plan: on a low-readiness day Today offers to swap a hard session with an easy day later in the week, in one tap. Today also shows your next group ride in Astra, from your clubs, friends or the public, to join here and ride in Astra.";
+export const BUILD = "11.18.1";
+export const NEWS = "Local first: a change you make in Fitness is kept on this device until it’s saved, so one made offline, or with the app closed before it went, isn’t lost: it’s put back as Fitness opens and saved. Progress now loads when it’s first opened, so Fitness starts faster.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

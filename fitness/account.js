@@ -184,3 +184,22 @@ export function createCoach({owner,create}){
  const proxy=key=>(...args)=>client?client[key](...args):Promise.reject(Error('Open Rhythm 2.0 first.'));
  return {ready,state,load,plan:(...args)=>client?.plan(...args)||null,workout:id=>client?.workout(id)||null,record:proxy('record'),feedback:proxy('feedback'),reset(){version++;client?.reset();client=null;pending=null;error=null;}};
 }
+
+// ---- the outbox: changes this device hasn't saved to the account yet, kept on it (IndexedDB, app.js) so that one made
+// offline, or the app closed before it went, isn't lost: put back over the account's record as the app opens, and sent ----
+const PARTS = new Set(["profile", "plan", "rhythm", "swaps", "feel", "workouts", "prefs"]);
+// → what to keep: the account's id, the parts changed, the record as this device has it, and the workouts it last had in step
+export function outboxEntry(id, dirty, record, base = []) {
+  const parts = [...dirty].filter((k) => PARTS.has(k));
+  return id && parts.length ? { v: 1, id, parts, data: record, base: [...base], at: Date.now() } : null;
+}
+// (kept as text) → the outbox, for this account only, or null (another account's, unreadable, or empty)
+export function outboxFor(raw, id) {
+  let box = raw;
+  if (typeof raw === "string") { try { box = JSON.parse(raw); } catch (_) { return null; } }
+  if (!box || box.v !== 1 || !id || box.id !== id || !box.data || typeof box.data !== "object") return null;
+  const parts = (Array.isArray(box.parts) ? box.parts : []).filter((k) => PARTS.has(k));
+  return parts.length ? { ...box, parts, base: Array.isArray(box.base) ? box.base : [] } : null;
+}
+// → the account's record with the outbox's changes put back over it (as when they're sent: merge)
+export const withOutbox = (theirs, box) => merge(theirs, box.data, new Set(box.parts), box.base);

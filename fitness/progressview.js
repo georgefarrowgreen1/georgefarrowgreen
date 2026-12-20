@@ -5,14 +5,13 @@ import { insights as cyclingInsights } from "./performance-view.js";
 import { nightsFrom, nightsSeries, U, distNum, stat, shareView, pushSheet, wide } from "./app.js";
 import * as SH from "./share.js";
 import { nightsView } from "./today.js";
-import { C, DAY, G, P, S, Sheet, TODAY, addDays, card, cardW, dayName, dayShort, dist, dur, fitnessSeries, formSaid, garminView, h, head, height, hm, icon, isSet, mondayOf, once, openSheet, plural, redraw, rh, rhythmOn, row, section, sheetW, signed, startOfDay, store, sumOf, svgOf } from "./app.js";
+import { progActs, C, DAY, G, P, S, Sheet, TODAY, addDays, card, cardW, dayName, dayShort, dist, dur, fitnessSeries, formSaid, garminView, h, head, height, hm, icon, isSet, mondayOf, once, openSheet, plural, redraw, rh, rhythmOn, row, section, sheetW, signed, startOfDay, store, sumOf, svgOf } from "./app.js";
 import { formView, openAct, uploadFilesView } from "./activities.js";
 
 // ---- Progress: how you're coming on, the story first (progress.js has the figures) ----
 const RANGES = [[42, "6 wk"], [91, "3 mo"], [182, "6 mo"], [365, "Year"]];
 // (each with its figures as now; its time in zones as worked out when it came in, where a new FTP has cleared them since)
 // (your activities as Progress takes them: made once a change)
-const progActs = once(() => S.own.map((a) => { const s = sumOf(a) || a.sum; return { id: a.id, name: a.name, start: a.start, sport: a.sport, sum: s && { ...s, zones: s.zones || a.sum?.zones, hrZones: s.hrZones || a.sum?.hrZones } }; }).filter((a) => a.sum));
 const monthOf = (t, len = "long") => new Date(t).toLocaleDateString("en-GB", { month: len });
 const pRange = () => { const d = store.get("prange", 182); return RANGES.some(([v]) => v === d) ? d : 182; };
 const f1n = (v) => (Math.round(v * 10) / 10).toFixed(1);
@@ -332,4 +331,4 @@ function engineView() {
   ] };
 }
 
-export { progActs, progressView };
+export { progressView };

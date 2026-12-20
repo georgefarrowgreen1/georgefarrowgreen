@@ -1,7 +1,7 @@
 // What Today needs on its first paint from Fitness's view files (One roof stage 2, §4.3), so Today never waits for a lazy
 // file: ported under their own names and checked against them by rooffxcore.test (parity):
 //   rhythmSaid() · dayStamp(day) · dayChanges(day, open) (fitness/plan.js :71, :557, :235; open = ctx.open, for "Another
-//   day": open.move(day)) · progActs() (progressview.js :14) · rollAvg(arr, n, at) (activities.js :357) ·
+//   day": open.move(day)) · progActs() (app.js) · rollAvg(arr, n, at) (activities.js :357) ·
 //   sessionOf(a) · effortsOf(a, x) · effortFigs(a, x) · FAM (today.js 503-517, which activities.js reads as well).
 import { plural, dur, dayName } from "../ui.js";
 import { flatten, measure, startOfDay } from "../workouts.js";

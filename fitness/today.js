@@ -9,7 +9,7 @@ import {coach} from "./app.js";
 import * as TC from "./todaycalc.js";
 import { A, BT, C, DAY, isSet, resum, setNumber, wellByDay, nightsFrom, nightsSeries, sheetW, E, G, M, P, R, S, SPORTS, Sheet, TODAY, U, actsOn, addDays, card, cardW, chooseFiles, closeSheet, dayLong, dayName, dayShort, dist, dur, fitnessSeries, flatten, formSaid, h, head, height, icon, keep, lightNow, load, mapCredit, measure, mondayOf, morph, myPlan, openSheet, paceFor, perSecond, plan, planStart, plannedOn, plural, redraw, rh, rhDay, rhythmOn, rng, routeOf, row, section, setExamples, sheetEl, signed, sportIcon, startOfDay, sumOf, svgOf, timeOf, toast, weeks, wkById, workoutById, zoneOf } from "./app.js";
 import { dayChanges, dayStamp, dlFor, download, moveView, openDay, openWorkout, rhythmIntro, rhythmSaid, rhythmSetup, sessionView, workoutsView } from "./plan.js";
-import { progActs } from "./progressview.js";
+import { progActs } from "./app.js";
 import { mapsAlways, wide } from "./app.js";
 import { openAct, openRecordedReview, rollAvg } from "./activities.js";
 import * as X from "./app.js";

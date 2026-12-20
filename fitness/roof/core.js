@@ -154,7 +154,26 @@ export function saveSettings(patch = {}) {
 // device's where it moved on meanwhile ----
 let saveT = null;
 const notSaved = (e) => (e?.slow ? "Fitness is slow to answer: your changes will be saved in a moment" : "You’re offline: your changes will be saved when you’re back");
-export function keep(...parts) { changed(); if (!S.me) return; for (const x of parts) S.dirty.add(x); inStep.said = false; clearTimeout(saveT); saveT = setTimeout(inStep, 700); todayRefresh(); }
+export function keep(...parts) { changed(); if (!S.me) return; for (const x of parts) S.dirty.add(x); outbox(); inStep.said = false; clearTimeout(saveT); saveT = setTimeout(inStep, 700); todayRefresh(); }
+// Local first (app.js's outbox): what's changed and not yet saved, kept on this device as it's changed, so it isn't lost
+// to a closed app or a phone offline; put back as Fitness opens (arrive → unsent) and sent; let go once saved
+function outbox() {
+  const box = S.me?.id && A.outboxEntry(S.me.id, S.dirty, saved(), S.inStepWorkouts);
+  (box ? idb.put("me:outbox", JSON.stringify(box)) : idb.del("me:outbox")).catch(() => {});
+}
+function unsent(id) {
+  idb.get("me:outbox").catch(() => null).then((raw) => {
+    const box = A.outboxFor(raw, id);
+    if (!box || S.me?.id !== id) return;
+    const mine = S.dirty.size ? saved() : null, dirty = new Set(S.dirty);
+    let d = A.withOutbox(saved(), box);
+    if (mine) d = A.merge(d, mine, dirty, A.workoutIds(mine));
+    adopt(d);
+    for (const k of box.parts) S.dirty.add(k);
+    resum(); redraw();
+    clearTimeout(saveT); saveT = setTimeout(inStep, 700);
+  });
+}
 // (→ a promise: the save in flight, if one is (inStep.p, which flush() waits for), else this one, else nothing to do)
 export function inStep() {
   clearTimeout(saveT); saveT = null;
@@ -184,6 +203,7 @@ async function saveNow() {
     if (!still(t)) return;
     if (r.conflict) throw new Error("Your changes didn’t save. Try again.");
     S.ver = r.ver; S.inStepWorkouts = A.workoutIds(r.data || mine);
+    outbox();
     if (merged) redraw();
   } catch (e) {
     if (!still(t)) return;
@@ -471,6 +491,7 @@ export function arrive(m, kept = false) {
   adopt(m.data);
   if(S.rhythm?.engine===2)coach.load().catch(()=>{});
   for (const a of S.own) S.sums.set(a.id, rescale(a.sum, P(), a.sport));
+  unsent(m.id);
   sumUp();
   redraw();
   if (kept) return;

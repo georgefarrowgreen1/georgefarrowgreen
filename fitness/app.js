@@ -32,7 +32,6 @@ import * as BT from "./besttime.js";
 import * as E from "./efforts.js";
 import { askToday, lookAt, stepDay, todayView } from "./today.js";
 import { dayStamp, openDay, planView, rhythmSetup } from "./plan.js";
-import { progressView } from "./progressview.js";
 import { activitiesView, figuresOf, openAct, routes, stepAct, uploadFilesView } from "./activities.js";
 import { todaySwaps, openOffer } from "./invites.js";
 // (this module's own exports, as the screens' modules are handed them: invites.js openOffer)
@@ -1316,6 +1315,8 @@ class Watched extends Map { set(k, v) { dataV++; return super.set(k, v); } delet
 // a value worked out once a change (and a day: a new day, worked out afresh)
 // (a declaration, so the screens' modules can make theirs as they load, before this one has run)
 function once(f) { let at = null, v; return () => { const k = `${dataV}@${TODAY}`; if (k !== at) { v = f(); at = k; } return v; }; }
+// your own rides with their figures, for Progress and for a ride's bests on Today
+const progActs = once(() => S.own.map((a) => { const s = sumOf(a) || a.sum; return { id: a.id, name: a.name, start: a.start, sport: a.sport, sum: s && { ...s, zones: s.zones || a.sum?.zones, hrZones: s.hrZones || a.sum?.hrZones } }; }).filter((a) => a.sum));
 const S = {
   tab: "today", me: null, ver: 0, dirty: new Set(), inStepWorkouts: [], pulledAt: 0,
   profile: { ...START, set: [] }, examples: false, chosen: null, rhythm: null, swaps: {}, feel: {}, mine: [],
@@ -1426,7 +1427,25 @@ function setNumber(k, v) {
 let saveT = null;
 // (not saved yet: offline, or the account slow to answer, said as which, account.js)
 const notSaved = (e) => (e?.slow ? "Fitness is slow to answer: your changes will be saved in a moment" : "You’re offline: your changes will be saved when you’re back");
-function keep(...parts) { changed(); if (!S.me) return; for (const x of parts) S.dirty.add(x); inStep.said = false; clearTimeout(saveT); saveT = setTimeout(inStep, 700); morningRefresh(); todayRefresh(); }
+function keep(...parts) { changed(); if (!S.me) return; for (const x of parts) S.dirty.add(x); outbox.write(); inStep.said = false; clearTimeout(saveT); saveT = setTimeout(inStep, 700); morningRefresh(); todayRefresh(); }
+// Local first: what's changed and not yet saved, kept on this device as it's changed (account.js outboxEntry), so it
+// isn't lost to a closed app or a phone offline for days; put back as the app opens (arrive) and sent; let go once saved.
+// (written a moment after the last change, a few changes as one; and at once as the app's put away)
+const outbox = {
+  t: null,
+  write() { clearTimeout(this.t); this.t = setTimeout(() => this.now(), 150); },
+  now() {
+    clearTimeout(this.t); this.t = null;
+    const me = S.me?.id, box = me && A.outboxEntry(me, S.dirty, record(), S.inStepWorkouts);
+    (box ? idb.put("me:outbox", JSON.stringify(box)) : idb.del("me:outbox")).catch(() => {});
+  },
+  // (sent: let go, unless more has changed meanwhile, which is written instead)
+  sent() { if (S.dirty.size) this.write(); else { clearTimeout(this.t); this.t = null; idb.del("me:outbox").catch(() => {}); } },
+  // → this account's, as kept here, or null
+  read: async (id) => A.outboxFor(await idb.get("me:outbox").catch(() => null), id),
+};
+addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && outbox.t) outbox.now(); });
+addEventListener("pagehide", () => { if (outbox.t) outbox.now(); });
 async function inStep() {
   if (!S.me || !S.dirty.size || inStep.busy) return;
   // (nothing kept till the account's said who's signed in: the copy on the screen may be another's; opened offline from
@@ -1446,6 +1465,7 @@ async function inStep() {
     }
     if (r.conflict) throw new Error("Your changes didn’t save. Try again.");
     S.ver = r.ver; S.inStepWorkouts = A.workoutIds(r.data || mine);
+    outbox.sent();
     if (merged) redraw();
   } catch (e) {
     for (const x of dirty) S.dirty.add(x);
@@ -1630,6 +1650,11 @@ function fitnessSeriesNow() {
 
 // ---- the page ----
 const TABS = FITNESS_TABS;
+// Per-tab code: Progress's page (progressview.js) is fetched when it's first wanted, not with the app (a failed fetch
+// let go, so the next try fetches it again)
+function progressMod(quiet = false) {
+  return progressMod.p ||= import("./progressview.js").then((m) => (progressMod.view = m.progressView), (e) => { progressMod.p = null; if (!quiet) toast("Progress couldn’t load. Try again.", true); throw e; });
+}
 const primaryTab = () => mainDestination(S.tab);
 function drawTabs() {
   const focused = tabsEl.contains(document.activeElement) && document.activeElement.matches(".tab:not(.side-only)");
@@ -1781,7 +1806,9 @@ function render(fresh = false) {
   }
   if (routeView?.screen.isConnected) routeView.planner?.hide();
   if (S.tab === "feed" || S.groups) { renderSocial(); document.title = "Club · Fitness"; main.removeAttribute("aria-busy"); return; }
-  const views = { today: todayView, training: planView, plan: planView, activities: activitiesView, progress: progressView, gallery:()=>[], more:()=>[] };
+  // (Progress, the one page only its tab needs, comes with it: fetched as it's first opened, and once Today's drawn)
+  if (S.tab === "progress" && !progressMod.view) { main.setAttribute("aria-busy", "true"); progressMod().then(() => S.tab === "progress" && render(fresh), () => main.removeAttribute("aria-busy")); return; }
+  const views = { today: todayView, training: planView, plan: planView, activities: activitiesView, progress: () => progressMod.view(), gallery:()=>[], more:()=>[] };
   const screen = h("div.screen.t-" + S.tab + (fresh ? ".in" : ""), {}, views[S.tab]());
   if (inYou(S.tab) && !athlete) athlete = athletePanel(S.tab, {state:S,read:sumOf,go,social:openSocial,
     photo:A.photoUrl,desktopList:wide(),accountChanged:signedOutHere,activity:id=>openTo("#act="+id),
@@ -1859,8 +1886,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.17.1";
-const NEWS = "Fitness+ adapts your plan: on a low-readiness day Today offers to swap a hard session with an easy day later in the week, in one tap. Today also shows your next group ride in Astra, from your clubs, friends or the public, to join here and ride in Astra.";
+const BUILD = "11.18.1";
+const NEWS = "Local first: a change you make in Fitness is kept on this device until it’s saved, so one made offline, or with the app closed before it went, isn’t lost: it’s put back as Fitness opens and saved. Progress now loads when it’s first opened, so Fitness starts faster.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
@@ -3157,6 +3184,7 @@ function arrive(m, kept = false) {
   S.sums.clear();
   adopt(m.data);
   for (const a of S.own) S.sums.set(a.id, rescale(a.sum, P(), a.sport));
+  unsent(m);
   document.body.classList.remove("out");
   drawTabs();
   // (the figures first, so the screen's drawn once, not drawn and then drawn again)
@@ -3165,6 +3193,21 @@ function arrive(m, kept = false) {
   if (kept) return;
   estimate();
   background(m);
+}
+// The outbox kept here (keep, outbox), this account's: put back over the record just drawn, and sent once the account's
+// answered. Read after the copy's drawn, never holding it up; a change made in between wins over the outbox's.
+function unsent(m) {
+  const id = m.id;
+  outbox.read(id).then((box) => {
+    if (!box || S.me?.id !== id) return;
+    const mine = S.dirty.size ? record() : null, dirty = new Set(S.dirty);
+    let d = A.withOutbox(record(), box);
+    if (mine) d = A.merge(d, mine, dirty, A.workoutIds(mine));
+    adopt(d);
+    for (const k of box.parts) S.dirty.add(k);
+    resum(); redraw();
+    clearTimeout(saveT); saveT = setTimeout(inStep, 700);
+  });
 }
 function background(m) {
   background.done = true;
@@ -3179,6 +3222,7 @@ function background(m) {
   setTimeout(squash, 4000);
   setTimeout(routes, 6000);
   setTimeout(tidyFiles, 8000);
+  setTimeout(() => progressMod(true).catch(() => {}), 5000);
   morningRefresh();
   todayRefresh();
   todayRides();
@@ -3430,7 +3474,7 @@ addEventListener("hashchange", () => { if (S.me) openTo(location.hash); });
 })();
 
 // (what the screens, each its own module, take from here)
-export { coach, changed, todayRefresh, wellByDay, setNumber, resum, nightsFrom, nightsSeries, shareView };
+export { progActs, coach, changed, todayRefresh, wellByDay, setNumber, resum, nightsFrom, nightsSeries, shareView };
 export { mapsAlways, wide, mainW, partW };
 // (the sheets your connections are set up on, as the welcome uses them; and for the tests, to open them by themselves)
 export { stravaView, healthView, stopped };
