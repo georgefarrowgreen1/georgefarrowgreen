@@ -1134,3 +1134,31 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
 }
 /* A session's little shape sits on its own track, so a steady spin reads as a ride, not a placeholder */
 :is(.fitness-app, .m-fitness) :is(.next-up, .row, .ag-row) .mini svg { border-radius: 8px; background: color-mix(in srgb, var(--journal-ink) 6%, transparent); }
+
+/* Companion, large numbers: two big fields a row, read at arm's length on a bar mount. The map gives way. */
+.ac-screen.ac-large .ac-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+.ac-screen.ac-large .ac-metrics div {padding:12px 0 14px}
+.ac-screen.ac-large .ac-metrics div:nth-child(-n+3)::after {display:none}
+.ac-screen.ac-large .ac-metrics div:nth-child(-n+4)::after {content:"";display:block;position:absolute;inset:auto 10px 0;height:1px;background:var(--ac-line)}
+.ac-screen.ac-large .ac-metrics small {font-size:14px}
+.ac-screen.ac-large .ac-metrics b {font-size:clamp(34px,12vw,52px);letter-spacing:-.06em}
+.ac-screen.ac-large .ac-metrics b span {font-size:.42em;letter-spacing:-.02em}
+.ac-screen.ac-large .ac-map {max-height:24vh}
+@media (orientation:landscape) {.ac-screen.ac-large .ac-metrics {grid-template-columns:repeat(3,minmax(0,1fr))} .ac-screen.ac-large .ac-metrics b {font-size:clamp(30px,6vw,46px)}}
+/* (three switches: two to a row, so Customise is no taller than it was with two) */
+.ac-screen .ac-custom {grid-template-columns:repeat(2,minmax(0,1fr))}
+.ac-screen .ac-custom > :is(.ac-fields,.ac-score) {grid-column:1/-1}
+.ac-screen .ac-custom .ac-haptic {gap:8px;font-size:14px;line-height:1.2}
+.ac-screen .ac-custom .ac-haptic input {flex:none}
+.ac-screen.ac-large .ac-metrics div {container-type:inline-size}
+.ac-screen.ac-large .ac-metrics b {font-size:min(52px,21cqi);white-space:nowrap}
+.ac-screen.ac-large .ac-profile {display:none}
+@media (max-height:700px) and (orientation:portrait) {
+  .ac-screen.ac-large .ac-map {display:none}
+  .ac-screen.ac-large .ac-metrics {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ac-screen.ac-large .ac-metrics div {padding:8px 0 10px}
+  .ac-screen.ac-large .ac-metrics div:nth-child(-n+4)::after {display:none}
+  .ac-screen.ac-large .ac-metrics div:nth-child(-n+3)::after {content:"";display:block;position:absolute;inset:auto 10px 0;height:1px;background:var(--ac-line)}
+  .ac-screen.ac-large .ac-metrics b {font-size:min(40px,26cqi)}
+  .ac-screen.ac-large .ac-metrics small {font-size:12px}
+}

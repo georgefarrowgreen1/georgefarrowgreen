@@ -1137,12 +1137,12 @@ export function wheelAlerts(){
 // Data choices are the only state saved on the phone. Keep owner, routes,
 // messages, readings and the live session out of the preference.
 const defaultTiles=["Power","Speed","Grade","Cadence / distance","Heart / ascent","Time"];
-const tileTypes=[...defaultTiles,"Distance","Ascent","Cadence","Heart rate","Draft saving","Next turn","Gear","Wind","Surface","Temperature"];
+const tileTypes=[...defaultTiles,"Power 3s","Distance","Ascent","Cadence","Heart rate","Draft saving","Next turn","Gear","Wind","Surface","Temperature"];
 function phonePreferences(){
   const key="astra:companion-display";
   let prefs;
   try{prefs=JSON.parse(localStorage.getItem(key));}catch{}
-  const settings={buzz:prefs?.buzz===true,wheelBuzz:prefs?.wheelBuzz===true,
+  const settings={buzz:prefs?.buzz===true,wheelBuzz:prefs?.wheelBuzz===true,large:prefs?.large===true,
     slots:defaultTiles.map((v,i)=>tileTypes.includes(prefs?.slots?.[i])?prefs.slots[i]:v)};
   return {settings,save(){try{localStorage.setItem(key,JSON.stringify(settings));}catch{}}};
 }
@@ -1278,8 +1278,31 @@ function clubScreen(distance,unit,metre,locate){
   return {el,menu,update,get selected(){return selected;}};
 }
 
-const metricIcons={Power:"bolt",Speed:"gauge",Grade:"trend",Time:"today",Distance:"pin",Ascent:"mountain",
+const metricIcons={Power:"bolt","Power 3s":"bolt",Speed:"gauge",Grade:"trend",Time:"today",Distance:"pin",Ascent:"mountain",
   Cadence:"loop","Heart rate":"heart","Draft saving":"wave","Next turn":"explore",Gear:"ride",Wind:"wave",Surface:"mountain",Temperature:"contrast"};
+// Power over the frames that reached the phone: a 3 s mean for the field, and
+// the time, distance and mean power since the last lap press for its summary.
+export function lapTally(){
+  let at=null,energy=0,timed=0,recent=[],laps=0,start=null;
+  return {
+    add(st){
+      const t=st?.seconds;
+      if(!Number.isFinite(t))return;
+      if(start==null)start={seconds:t,metres:st.metres||0,energy:0,timed:0};
+      if(at!=null&&t>at&&Number.isFinite(st.pwr)){const dt=Math.min(t-at,5);energy+=st.pwr*dt;timed+=dt;}
+      if(at==null||t>at){at=t;if(Number.isFinite(st.pwr))recent.push([t,st.pwr]);}
+      recent=recent.filter(([s])=>s>at-3);
+    },
+    smooth(){return recent.length?recent.reduce((a,[,p])=>a+p,0)/recent.length:null;},
+    lap(st,distance){
+      if(start==null||!Number.isFinite(st?.seconds))return null;
+      const secs=Math.max(0,st.seconds-start.seconds),metres=Math.max(0,(st.metres||0)-start.metres);
+      const watts=timed>start.timed?Math.round((energy-start.energy)/(timed-start.timed)):null;
+      start={seconds:st.seconds,metres:st.metres||0,energy,timed};laps++;
+      return "Lap "+laps+" · "+elapsed(Math.round(secs))+" · "+distance(metres)+(watts!=null?" · "+watts+" W avg":"");
+    },
+  };
+}
 function companionStandby(status,standalone){
   const signal=svg(`<svg width="74" height="68" viewBox="0 0 74 68" stroke="currentColor" fill="none"
     stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
@@ -1299,6 +1322,10 @@ export function openCompanion(owner,current,metric=true,accountLink){
   const gain=m=>Math.round(m*(metric?1:3.28084))+(metric?" m":" ft");
   let data,id,stopped=false,timer,expiry,last=0,signature="",pending=false,reading,waitingFor,wake,clearAt=0;
   let page="Ride",zoom=0,view={level:0,metric},drag,markers=[],clubsTab;
+  // What the phone has seen of this ride: its power, smoothed over 3 s, and the
+  // energy and time since the last lap, for the lap's summary. (The host sends
+  // no lap figures; these come from the frames that reached this phone.)
+  let tally=lapTally();
   const status=h("span.ac-connection",{role:"status"},"Connecting"),close=key([icon("x",24),"Close"],()=>dialog.close());
   close.className="ac-close";
   const title=h("b",{tabindex:-1,autofocus:true},icon("mountain",27),"Astra Companion"),tabs=h("div.ac-tabs",{hidden:true,role:"group","aria-label":"Companion screens"});
@@ -1329,7 +1356,7 @@ export function openCompanion(owner,current,metric=true,accountLink){
   const mapToggle=key("Overview",()=>{zoom=(zoom+1)%3;view={level:zoom===2?4:0,metric};drag=null;paint();});
   const metrics=defaultTiles.map(()=>h("b",{},"—"));
   const tiles=h("div.ac-metrics",{},metrics.map(value=>h("div",{},h("small"),value)));
-  const shortNames={"Cadence / distance":"RPM / "+unit,"Heart / ascent":"HR / "+(metric?"m":"ft"),
+  const shortNames={"Power 3s":"3s power","Cadence / distance":"RPM / "+unit,"Heart / ascent":"HR / "+(metric?"m":"ft"),
     "Draft saving":"Draft","Next turn":"Turn",Temperature:"Temp"};
   const fields=settings.slots.map((name,i)=>{
     const pick=options(tileTypes.map(k=>[k,shortNames[k]||k]));
@@ -1345,10 +1372,14 @@ export function openCompanion(owner,current,metric=true,accountLink){
   const wheelBuzz=h("input",{type:"checkbox",checked:settings.wheelBuzz,onchange:()=>{
     settings.wheelBuzz=wheelBuzz.checked;save();vibrate(settings.wheelBuzz?[140,80,140]:0);
   }});
+  const large=h("input",{type:"checkbox",checked:settings.large,onchange:()=>{
+    settings.large=large.checked;save();dialog.classList.toggle("ac-large",settings.large);paintMap();
+  }});
   const settingsPanel=h("div.ac-custom",{},h("div.ac-score",{},h("b",{},icon("gallery",18),"Ride display"),
     key([icon("loop",16),"Reset fields"],()=>{
       settings.slots=defaultTiles.slice();fields.forEach((f,i)=>f.lastChild.value=settings.slots[i]);save();
     })),h("div.ac-fields",{},fields),
+    h("label.ac-haptic",{},large,"Large numbers"),
     typeof navigator.vibrate==="function"?[
       h("label.ac-haptic",{},buzz,"Vibrate before turns"),
       h("label.ac-haptic",{},wheelBuzz,"Vibrate when a gap opens")]:null);
@@ -1371,7 +1402,7 @@ export function openCompanion(owner,current,metric=true,accountLink){
       !accountLink&&[wave,actions],feedback));
   const waiting=companionStandby(status,!!accountLink);
   const day=getComputedStyle(document.documentElement).colorScheme==="light";
-  const dialog=h("dialog.ac-screen",{"aria-label":"Astra Companion"},h("div.ac-sky",{},alpineBackdrop(day)),
+  const dialog=h("dialog.ac-screen"+(settings.large?".ac-large":""),{"aria-label":"Astra Companion"},h("div.ac-sky",{},alpineBackdrop(day)),
     h("header",{},title,tabs,close),waiting,panel);
   select(page);
   document.body.append(dialog);
@@ -1484,7 +1515,7 @@ export function openCompanion(owner,current,metric=true,accountLink){
     if(Number.isFinite(st.hr))seen.add("Heart rate");
     const travelled=(st.metres/metre).toFixed(2)+" "+unit;
     const ascent=gain(st.climb);
-    const readings={Power:num(st.pwr)+(st.sim?" W · sim":" W"),Speed:(st.speed*3600/metre).toFixed(1)+" "+unit+"/h",
+    const readings={Power:num(st.pwr)+(st.sim?" W · sim":" W"),"Power 3s":num(tally.smooth())+" W",Speed:(st.speed*3600/metre).toFixed(1)+" "+unit+"/h",
       Grade:(st.grade>0?"+":"")+st.grade+"%",Time:elapsed(st.seconds),Distance:travelled,Ascent:ascent,
       Cadence:num(st.cad)+" rpm","Heart rate":num(st.hr)+" bpm","Draft saving":"≈"+(st.draftWatts||0)+" W",
       "Next turn":distance(remaining),Gear:st.gear?String(st.gear):"—",Surface:st.grip||"—",
@@ -1546,9 +1577,12 @@ export function openCompanion(owner,current,metric=true,accountLink){
           signature="";zoom=0;view={level:0,metric};drag=null;peloton.menu.value="";
         }
         const steer=waitingFor?.kind==="turn"||waitingFor?.kind==="earth";
+        if(id!==r.id)tally=lapTally();
+        tally.add(r.data);
         if(waitingFor&&r.ack===waitingFor.seq){
-          feedback.textContent=steer?turnFeedback(waitingFor,r.data):"Received by Astra";
-          clearAt=Date.now()+4500;waitingFor=null;
+          const lap=waitingFor.kind==="lap"&&tally.lap(r.data,distance);
+          feedback.textContent=steer?turnFeedback(waitingFor,r.data):lap||"Received by Astra";
+          clearAt=Date.now()+(lap?9000:4500);waitingFor=null;
         }else if(waitingFor&&(r.expired>=waitingFor.seq||r.ack>waitingFor.seq)){
           feedback.textContent=steer?"Turn expired. Check your route.":"Command expired. Try again.";
           waitingFor=null;

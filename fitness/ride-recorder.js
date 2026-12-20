@@ -80,9 +80,16 @@ export function zwiftShift(held, view) {
   return { held: now, delta: plus === minus ? 0 : plus ? 1 : -1 };
 }
 
-export async function openZwiftShifter(bluetooth, { mac = false, onShift, onGone } = {}) {
+// A Zwift Play set, or a Click for each hand, is two devices: `paired` holds
+// the ids already linked, so the second pairing can't take the first again.
+export const MAX_SHIFTERS = 2;
+function fresh(device, paired) {
+  if (paired?.has?.(device.id)) throw Error("That controller is already paired. Wake the other one and choose it.");
+  return device;
+}
+export async function openZwiftShifter(bluetooth, { mac = false, onShift, onGone, paired } = {}) {
   if (mac) {
-    const device = await bluetooth.requestDevice({ filters: [{ services: [MAC_SERVICE] }] });
+    const device = fresh(await bluetooth.requestDevice({ filters: [{ services: [MAC_SERVICE] }] }), paired);
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(MAC_SERVICE);
     const notify = await service.getCharacteristic(MAC_NOTIFY);
@@ -97,9 +104,9 @@ export async function openZwiftShifter(bluetooth, { mac = false, onShift, onGone
     await notify.startNotifications();
     return { device, async stop() { notify.removeEventListener("characteristicvaluechanged", hear); device.gatt.disconnect(); } };
   }
-  const device = await bluetooth.requestDevice({
+  const device = fresh(await bluetooth.requestDevice({
     filters: [{ services: [CLICK_SERVICE] }, { services: [PLAY_SERVICE] }],
-  });
+  }), paired);
   const server = await device.gatt.connect();
   let service;
   for (const id of [CLICK_SERVICE, PLAY_SERVICE]) {
@@ -1503,7 +1510,7 @@ async function startRecorder(opts) {
   let timer, trace, intervalIndex=-1, metrics, liveTitle, liveDetail, leftLabel, progress, meter, mapLine;
   let lastBackup=Promise.resolve();
   let world=null,loadingWorld=false,updateWorld=null,terrainScale=100,readiness;
-  let gear=null,roadFeel=false,texture=.5,gamepad=false,fan=false,shifter=null;
+  let gear=null,roadFeel=false,texture=.5,gamepad=false,fan=false,shifters=[];
   function setControl(mode){
     control=mode;
     if(mode!=="terrain"){
@@ -2353,23 +2360,25 @@ async function startRecorder(opts) {
     renderLive();
   }
   async function pairShifter(){
-    if(shifter||sensors.pending.has("shifter")||!sensors.bluetooth?.requestDevice)return;
+    if(shifters.length>=MAX_SHIFTERS||sensors.pending.has("shifter")||!sensors.bluetooth?.requestDevice)return;
     sensors.pending.add("shifter");
     if(live()&&phase!=="recording")draw();
     try{
       const link=await openZwiftShifter(sensors.bluetooth,{
         mac:!!opts.mac,
         onShift:controllerShift,
+        paired:new Set(shifters.map(s=>s.device?.id).filter(Boolean)),
         onGone:()=>{
-          if(shifter!==link)return;
-          shifter=null;
-          if(!closing)warn("Shifter disconnected.");
+          if(!shifters.includes(link))return;
+          shifters=shifters.filter(s=>s!==link);
+          if(!closing)warn(shifters.length?"One controller disconnected. The other still shifts.":"Shifter disconnected.");
           if(live()&&phase!=="recording")draw();
         }
       });
-      shifter=link;
+      if(closing){link.stop().catch(()=>{});return;}
+      shifters=[...shifters,link];
       if(control==="terrain"&&gear==null)gear=6;
-      warn("Shifter connected. Gear "+(gear??6)+".",2400);
+      warn((shifters.length>1?"Both controllers connected":"Shifter connected")+". Gear "+(gear??6)+".",2400);
     }catch(e){
       if(e?.name!=="NotFoundError")warn(e?.message||"Couldn’t pair the shifter. Wake it and close other training apps.");
     }finally{
@@ -2395,9 +2404,12 @@ async function startRecorder(opts) {
         toggle("Road surface resistance",roadFeel,on=>{roadFeel=on;feel.hidden=!on;}),feel,
         h("small",{},"Shift with − and +, a gamepad, or a Zwift Click, Play or Ride controller. The Cog stays in one physical gear. Slopes ease over crests within −8% to +10%."));
       if(sensors.bluetooth?.requestDevice){
-        const pair=button(shifter?"Shifter connected":"Pair Zwift shifter",()=>pairShifter());
-        pair.disabled=!!shifter||sensors.pending.has("shifter");
+        const n=shifters.length,full=n>=MAX_SHIFTERS;
+        const pair=button(full?"Both controllers connected":n?"Pair second controller":"Pair Zwift shifter",()=>pairShifter());
+        pair.disabled=full||sensors.pending.has("shifter");
         settings.append(pair);
+        if(n)settings.append(h("small.rr-shifters",{text:(n===1?"Connected: ":"Connected, either shifts: ")+shifters.map(s=>s.device?.name||"Zwift controller").join(" and ")+
+          (full?".":". A Zwift Play set or a Click for each hand pairs as two.")}));
       }
       return settings;
     }
@@ -2811,8 +2823,8 @@ async function startRecorder(opts) {
     closing=true;
     readiness?.cancel();
     sendFan(0);
-    shifter?.stop()?.catch(()=>{});
-    shifter=null;
+    for(const s of shifters)s.stop()?.catch(()=>{});
+    shifters=[];
     clearInterval(timer);clearTimeout(noticeTimer);
     world?.destroy();
     signal.aborted || scope.abort();

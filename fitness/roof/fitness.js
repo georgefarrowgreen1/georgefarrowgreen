@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.12.1";
-export const NEWS = "A fresh look across Fitness: frosted glass cards without outline rings, a frosted dock on phones, and on wider screens Home shows your week beside the feed, with this week’s activities, distance and time. Rides without a recorded climb now show average speed.";
+export const BUILD = "11.13.1";
+export const NEWS = "Pair two Zwift controllers, such as a Play set or a Click for each hand: either one shifts. Astra Companion gains a large-numbers layout for bar mounts, a 3-second power field and a summary when you press Lap.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

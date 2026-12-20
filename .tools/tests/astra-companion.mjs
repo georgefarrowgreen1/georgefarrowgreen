@@ -79,10 +79,18 @@ try{
       const {turnButtons}=await import("/astra-club.js");
       const {buttons}=turnButtons({edge:23,dir:1,name:"free"},true,()=>{},true);
       return buttons.map(b=>b.getAttribute("aria-keyshortcuts"));
-    }),["1 ArrowLeft ArrowUp","2","3 ArrowRight"]);
+    }),["1 ArrowLeft ArrowUp","2","3","4 ArrowRight"]);
     await click("Customise");
     await panel.getByLabel("Field 1").selectOption("Distance");
     await panel.getByLabel("Vibrate before turns").check();
+    // Large numbers: two fields a row, and the layout still fits every phone.
+    await panel.getByLabel("Large numbers").check();
+    await click("Ride");
+    assert.equal(await panel.locator(".ac-metrics").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),2);
+    for(const [w,hgt] of [[390,844],[320,568]]){await page.setViewportSize({width:w,height:hgt});await layout("large-"+w);}
+    await page.setViewportSize({width:390,height:844});
+    await click("Customise");
+    await panel.getByLabel("Large numbers").uncheck();
     await click("Ride");
     await panel.locator(".ac-metrics > div").first().getByText("3.20 km",{exact:true}).waitFor();
     // A delayed frame still displays readings but must not consume the

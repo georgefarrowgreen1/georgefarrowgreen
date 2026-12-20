@@ -4,6 +4,11 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.2.1
+
+- Pair two Zwift controllers: a Zwift Play set, or a Click for each hand. Either one shifts, and if one drops the other keeps working.
+- The ride is Astra 11.13, with the new Fitness look, and the app tells Astra which trainer commands it supports before the ride takes control.
+
 ## 12.1.1
 
 - A new home: a sidebar with Ride, Explore, Race, the Clubhouse, Grand Crossing, your Garage and progress, and your devices at its foot. Press ⌘R to ride.
