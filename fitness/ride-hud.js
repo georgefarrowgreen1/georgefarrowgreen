@@ -21,17 +21,22 @@ const GLYPHS = {
 const glyph = name => svg(`<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${GLYPHS[name] || GLYPHS.info}"/></svg>`);
 
 export const HUD_CSS = `
+:root{--rh-lg-fill:linear-gradient(180deg,#ffffff1a,#ffffff05 42%,#ffffff00),#0b1324a8;--rh-lg-blur:var(--ifl-glass-window-blur,blur(24px) saturate(1.7) brightness(1.06));--rh-lg-rim:#ffffff2e;
+ --rh-lg-shadow:inset 0 1px 0 #ffffff5e,inset 0 0 0 .5px #ffffff1f,inset 0 -1px 0 #0000004d,0 24px 54px -26px #000e}
+:root[data-glass="off"]{--rh-lg-fill:#0d1526;--rh-lg-blur:none}
+@media (prefers-reduced-transparency:reduce){:root{--rh-lg-fill:#0d1526;--rh-lg-blur:none}}
+@media (prefers-contrast:more){:root{--rh-lg-fill:#0a1020;--rh-lg-rim:#ffffffaa;--rh-lg-blur:none}}
 .rh-pulses{position:absolute;left:50%;top:var(--rh-top,20px);transform:translateX(-50%);z-index:6;display:flex;flex-direction:column;align-items:center;gap:10px;width:max-content;max-width:calc(100% - 24px);pointer-events:none}
 .rh-pulse{pointer-events:auto;position:relative;overflow:hidden;display:flex;align-items:center;gap:13px;min-width:min(420px,calc(100vw - 24px));max-width:560px;padding:11px 18px 11px 11px;border-radius:22px;color:#f2f6ff;
- background:linear-gradient(180deg,#1e2846c4,#0b1124d6);-webkit-backdrop-filter:blur(24px) saturate(1.5);backdrop-filter:blur(24px) saturate(1.5);border:1px solid #ffffff24;box-shadow:0 18px 50px #0000005c,inset 0 1px 0 #ffffff2e;transform-origin:50% 0;will-change:transform,opacity}
+ background:var(--rh-lg-fill);-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);border:1px solid var(--rh-lg-rim);box-shadow:var(--rh-lg-shadow);transform-origin:50% 0;will-change:transform,opacity}
 .rh-pulse .rh-ic{flex:none;width:44px;height:44px;border-radius:14px;display:grid;place-items:center}
 .rh-pulse b{display:block;font-size:15px;font-weight:720;letter-spacing:-.01em}.rh-pulse span{display:block;font-size:13px;color:#c6d3ea;margin-top:2px}
-.rh-pulse button{margin-left:auto;flex:none;border:0;padding:8px 14px;border-radius:12px;font:700 13px/1 inherit;color:inherit;background:#ffffff24;cursor:pointer}
+.rh-pulse button{margin-left:auto;flex:none;border:0;padding:8px 14px;border-radius:999px;font:700 13px/1 inherit;color:inherit;background:#ffffff1f;box-shadow:inset 0 1px 0 #ffffff40,inset 0 0 0 .5px #ffffff26;cursor:pointer}
 .rh-pulse button:focus-visible{outline:2px solid #8ef5cf;outline-offset:2px}
 .rh-pulse i.rh-t{position:absolute;left:0;right:0;bottom:0;height:3px;transform-origin:0 50%}
-.rh-bar{position:absolute;left:50%;bottom:var(--rh-base,18px);transform:translateX(-50%);z-index:4;display:flex;align-items:stretch;padding:0 8px;border-radius:32px;color:#f2f6ff;max-width:calc(100% - 20px);
- background:linear-gradient(180deg,#1a223ab0,#090d1cc4);-webkit-backdrop-filter:blur(26px) saturate(1.5);backdrop-filter:blur(26px) saturate(1.5);border:1px solid #ffffff24;box-shadow:0 24px 60px #00000070,inset 0 1px 0 #ffffff38,inset 0 -1px 0 #0000004d;font-variant-numeric:tabular-nums}
-.rh-bar .rh-prof{position:absolute;inset:auto 0 0;height:30%;width:100%;border-radius:0 0 32px 32px;overflow:hidden;pointer-events:none}
+.rh-bar{position:absolute;left:50%;bottom:var(--rh-base,18px);transform:translateX(-50%);z-index:4;display:flex;align-items:stretch;padding:0 8px;border-radius:26px;color:#f2f6ff;max-width:calc(100% - 20px);
+ background:var(--rh-lg-fill);-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);border:1px solid var(--rh-lg-rim);box-shadow:var(--rh-lg-shadow);font-variant-numeric:tabular-nums}
+.rh-bar .rh-prof{position:absolute;inset:auto 0 0;height:30%;width:100%;border-radius:0 0 26px 26px;overflow:hidden;pointer-events:none}
 .rh-bar .rh-prof svg{display:block;width:100%;height:100%}
 .rh-cell{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;width:150px;padding:14px 10px 28px;box-sizing:border-box;text-align:center}
 .rh-cell+.rh-cell:before{content:"";position:absolute;left:0;top:24%;bottom:30%;width:1px;background:linear-gradient(transparent,#ffffff29,transparent)}
@@ -39,7 +44,7 @@ export const HUD_CSS = `
 .rh-cell small{font-size:10.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#aab8d3}
 .rh-cell .rh-v{display:flex;align-items:baseline;gap:3px;margin-top:3px;line-height:1}.rh-cell .rh-v b{font-size:40px;font-weight:780;letter-spacing:-.025em}.rh-cell .rh-v em{font-style:normal;font-size:12.5px;font-weight:650;color:#aab8d3}
 .rh-cell p{margin:7px 0 0;font-size:11.5px;font-weight:620;color:#aab8d3;white-space:nowrap}.rh-cell p strong{font-weight:720}
-.rh-cell.rh-main{width:auto;min-width:220px;padding-inline:34px;padding-top:10px}.rh-cell.rh-main .rh-v b{font-size:64px;line-height:.95}.rh-cell.rh-main .rh-v em{font-size:16px}
+.rh-cell.rh-main{width:auto;min-width:220px;padding-inline:34px;padding-top:10px;background:radial-gradient(60% 55% at 50% 45%,#ffffff0d,transparent)}.rh-cell.rh-main .rh-v b{font-size:64px;line-height:.95}.rh-cell.rh-main .rh-v em{font-size:16px}
 .rh-meter{position:relative;width:92px;height:4px;border-radius:4px;margin-top:9px;background:#ffffff24}
 .rh-main .rh-meter{width:170px;height:5px}
 .rh-meter.rh-zones{background:linear-gradient(90deg,#5fb2ff 0 20%,#6fe3c0 20% 40%,#ffd36b 40% 62%,#ff9d5c 62% 82%,#ff6b7d 82%)}
@@ -238,14 +243,15 @@ export function hudBar(cells) {
     // heights: elevations along the whole route; done: 0..1 of it ridden.
     profile(heights, done) {
       if (!heights?.length) { if (shape) { prof.replaceChildren(); shape = ""; } return; }
-      const lo = Math.min(...heights), hi = Math.max(...heights), span = Math.max(1, hi - lo), n = heights.length - 1;
-      const key = n + ":" + lo + ":" + hi + ":" + Math.round((done || 0) * 400);
+      const top = Math.max(...heights), bottom = Math.min(...heights), span = Math.max(40, top - bottom), n = heights.length - 1;
+      const lo = (top + bottom - span) / 2, hi = lo + span; // a flat road draws mid-strip
+      const key = heights.map(Math.round).join(",") + ":" + Math.round((done || 0) * 400);
       if (key === shape) return;
       shape = key;
       const pts = heights.map((y, i) => `${(i / Math.max(1, n) * 1000).toFixed(1)} ${(92 - (y - lo) / span * 70).toFixed(1)}`);
       const cut = Math.max(0, Math.min(1, done || 0)) * 1000;
       prof.replaceChildren(svg(`<svg viewBox="0 0 1000 100" preserveAspectRatio="none"><defs><clipPath id="rh-done"><rect width="${cut.toFixed(1)}" height="100"/></clipPath><linearGradient id="rh-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#8ef5cf" stop-opacity=".34"/><stop offset="1" stop-color="#8ef5cf" stop-opacity="0"/></linearGradient></defs>
-<path d="M${pts.join("L")}V100H0Z" fill="#ffffff0e"/><g clip-path="url(#rh-done)"><path d="M${pts.join("L")}V100H0Z" fill="url(#rh-fill)"/><path d="M${pts.join("L")}" fill="none" stroke="#8ef5cf" stroke-width="1.6" vector-effect="non-scaling-stroke"/></g>
+<path d="M${pts.join("L")}V100H0Z" fill="#ffffff0e"/><path d="M${pts.join("L")}" fill="none" stroke="#ffffff38" stroke-width="1.2" vector-effect="non-scaling-stroke"/><g clip-path="url(#rh-done)"><path d="M${pts.join("L")}V100H0Z" fill="url(#rh-fill)"/><path d="M${pts.join("L")}" fill="none" stroke="#8ef5cf" stroke-width="1.6" vector-effect="non-scaling-stroke"/></g>
 <rect x="${(cut - 1).toFixed(1)}" y="40" width="2" height="60" fill="#fff" opacity=".9"/></svg>`));
     },
   };

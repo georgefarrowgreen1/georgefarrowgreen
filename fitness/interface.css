@@ -1380,3 +1380,17 @@ dialog.ac-screen {--ac-note-top:calc(max(env(safe-area-inset-top),14px) + 58px)}
 :is(.fitness-app,.m-fitness) .fa-record .tile.route.s-astra {color:#61ffdb}
 @keyframes fa-map-in {from{opacity:0}}
 @media (prefers-reduced-motion:reduce) {:is(.fitness-app,.m-fitness) .fa-record .tile.route .fa-ride-map {animation:none}}
+/* Liquid Glass on the live ride screen: InFlite's orbs show through, blurred, and the dock
+   wears the same glass as the bar and Pulses (ride-hud.js tokens). */
+html[data-midnight-lava] dialog.rr.rr-hud { background: linear-gradient(180deg,#05081452,#050814a8); }
+html[data-midnight-lava] dialog.rr.rr-hud::backdrop { background: #0508142e; -webkit-backdrop-filter: blur(34px) saturate(1.5); backdrop-filter: blur(34px) saturate(1.5); }
+.rr-dock { gap: 4px; padding: 6px; border-radius: 999px; background: var(--rh-lg-fill); -webkit-backdrop-filter: var(--rh-lg-blur); backdrop-filter: var(--rh-lg-blur);
+  border: 1px solid var(--rh-lg-rim); box-shadow: var(--rh-lg-shadow); }
+.rr-dock > * + * { border-left: 1px solid #ffffff1f; padding-left: 6px; margin-left: 2px; }
+.rr-dock button { min-height: 44px; border: 0; border-radius: 999px; background: #ffffff14; box-shadow: inset 0 1px 0 #ffffff47, inset 0 0 0 .5px #ffffff1c; }
+.rr-dock button:hover { background: #ffffff26; }
+.rr-dock button.rr-main { color: #2a1206; background: linear-gradient(180deg,#ffc3a6,#ff956d 55%,#f77d52);
+  box-shadow: inset 0 1px 0 #ffffffb0, inset 0 -1px 2px #a3401f55, 0 6px 16px -6px #ff7a4a99; }
+.rr-dock .rr-release { border: 0; background: #ffffff14; }
+.rr-dock .rr-adjust button { width: 44px; background: #ffffff14; }
+@media (max-width: 600px) { .rr-dock { border-radius: 28px; } .rr-dock > * + * { border-left: 0; padding-left: 0; margin-left: 0; } }

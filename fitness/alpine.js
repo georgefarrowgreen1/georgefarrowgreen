@@ -2606,7 +2606,19 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       stopControl.setAttribute("aria-label","Release trainer control");
       tune.append(stopControl);
     }
-    const foot=h("div.al-actions.rh-dock",{},tune,controls);
+    const foot=h("div.al-actions",{id:"al-controls",role:"group","aria-label":"Ride controls"},tune,controls);
+    // Ride controls live behind a small settings button beside the round map.
+    const openControls=open=>{
+      foot.classList.toggle("al-open",open);
+      gear.setAttribute("aria-expanded",String(open));
+      panel.classList.toggle("al-controls-open",open);
+    };
+    const gear=h("button.al-gear-button",{type:"button","aria-label":"Ride controls","aria-controls":"al-controls","aria-expanded":"false",title:"Ride controls",
+      onclick:()=>openControls(!foot.classList.contains("al-open"))},icon("sliders",20));
+    foot.addEventListener("keydown",e=>{if(e.key==="Escape"&&foot.classList.contains("al-open")){e.stopPropagation();openControls(false);gear.focus();}});
+    const gearDock=h("div.al-gear-dock.rh-dock",{},gear);
+    // Automated browsers start with the controls out, as they never sleep either.
+    if(globalThis.navigator?.webdriver)openControls(true);
     const loading=h("div.al-load",{role:"status"},"Building Astra…");
     let status={},turnKey="",junction,lost=false,lastAudio=-Infinity;
     function listen(now,bike,others){
@@ -2689,11 +2701,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         return true;
       }});
     const navigation=h("div.al-navigation",{},top,target);
-    desktop.strip.classList.add("rh-dock");
-    panel.append(canvas,zoom,tools,names,sensors,navigation,mapBtn,crowd,forkBox,turnStatus,brakeStatus,foot,bar.el,racing,desktop.strip,desktop.help,loading);
+    // One dock: the power dial, the view tools and the ride controls.
+    controls.before(desktop.strip);
+    panel.append(canvas,zoom,tools,names,sensors,navigation,mapBtn,crowd,forkBox,turnStatus,brakeStatus,foot,gearDock,bar.el,racing,desktop.help,loading);
     panel.classList.add("al-glass");
+    // Group rides, races and events keep their roster on screen.
+    panel.classList.toggle("al-social",mode==="friends"||mode==="race"||mode==="twin"||!!event);
     const idle=idleControls(panel);
-    const seen={gear:0,link:"",climb:"",draft:-Infinity,band:0,zone:"",ahead:-Infinity};
+    const seen={gear:0,link:"",climb:"",draft:-Infinity,band:0,zone:"",ahead:-Infinity,trail:[],trailAt:-Infinity};
     const earthTurns=track?.earth?earthTurnPanel(panel,state,metric,turnStatus,()=>refresh()):null;
     host.replaceChildren(panel);
     // The bar's height lifts the bottom controls; Pulses float just under
@@ -2701,10 +2716,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const place=()=>{
       const box=panel.getBoundingClientRect(),under=navigation.getBoundingClientRect();
       panel.style.setProperty("--rh-h",bar.el.offsetHeight+"px");
-      if(under.height)panel.style.setProperty("--rh-top",Math.round(under.bottom-box.top+12)+"px");
+      // Pulses share the top edge with the route title on wide screens and
+      // sit under it on phones.
+      const turn=forkBox.hidden?null:forkBox.getBoundingClientRect();
+      const below=turn?.height?turn.bottom+10:box.width>600?under.top:under.bottom+10;
+      if(under.height||turn)panel.style.setProperty("--rh-top",Math.round(below-box.top)+"px");
     };
     const resize=new ResizeObserver(()=>{place();if(active&&panel.isConnected)refresh();});
-    resize.observe(panel);resize.observe(bar.el);resize.observe(navigation);
+    resize.observe(panel);resize.observe(bar.el);resize.observe(navigation);resize.observe(forkBox);
     const shifting=false; // gears are automatic
     const unlink=companion&&linked?shareScreen(accountLink||api,()=>active&&current()&&panel.isConnected,
       ()=>rideScreen(state,input,{shifting,climbInfo,others:nearby(clock),clubs:traffic?.leaders,wheelGap:wheel?.warning&&!wheel.suspended,mode,eventKind:event?.kind,cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered()}),cmd=>{
@@ -2743,15 +2762,36 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       }
       return near(remain)+" · "+guided.label;
     }
+    // The junction chooser glides in and out; on phones the round map and
+    // settings step aside while it shows and return once the turn is made.
+    let forkOut=null;
+    const still=()=>!!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    function showFork(on){
+      panel.classList.toggle("al-choosing",on);
+      if(on){
+        if(forkOut){forkOut.cancel();forkOut=null;}
+        if(!forkBox.hidden)return;
+        forkBox.hidden=false;
+        if(panel.clientWidth<=640&&!globalThis.navigator?.webdriver&&foot.classList.contains("al-open"))openControls(false);
+        if(!still()&&forkBox.animate)forkBox.animate([{opacity:0,translate:"0 -14px",scale:.96,filter:"blur(6px)"},{opacity:1,translate:"0 0",scale:1,filter:"blur(0)"}],
+          {duration:440,easing:"cubic-bezier(.2,1.1,.3,1)"});
+        return;
+      }
+      if(forkBox.hidden||forkOut)return;
+      if(still()||!forkBox.animate){forkBox.hidden=true;return;}
+      forkOut=forkBox.animate([{opacity:1,translate:"0 0",scale:1,filter:"blur(0)"},{opacity:0,translate:"0 -12px",scale:.97,filter:"blur(6px)"}],
+        {duration:320,easing:"cubic-bezier(.4,0,.6,1)",fill:"forwards"});
+      forkOut.onfinish=()=>{forkBox.hidden=true;forkOut.cancel();forkOut=null;};
+    }
     function turns(){
       const remain=left(state);
       if(track||event||state.stage!=null||remain>220){
-        if(!forkBox.hidden){
-          forkBox.hidden=true;turnKey="";turnStatus.textContent="";
+        if(!forkBox.hidden&&!forkOut){
+          showFork(false);turnKey="";turnStatus.textContent="";
         }
         return;
       }
-      forkBox.hidden=false;
+      showFork(true);
       const buddy=traffic?.partner;
       const clubExit=traffic?.exit();
       const n=fork(state),key=state.edge+":"+state.dir+":"+clubExit;
@@ -2922,10 +2962,18 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       });
       gradient.dataset.climb=g>6?"steep":g>2?"up":g< -1?"down":"flat";
       // The road ahead runs faintly along the bar's base, refreshed each second.
+      // A quarter is road already ridden, lit up to the rider's marker.
+      const here=at(state).y;
+      if(!(Math.abs(state.metres-seen.trailAt)<25)){
+        seen.trailAt=state.metres;seen.trail.push(here);
+        if(seen.trail.length>11)seen.trail.shift();
+      }
       if(clock-seen.ahead>1000){
         seen.ahead=clock;
-        const ahead=dashboardProfile(state).match(/../g).map(Number);
-        bar.profile(ahead,.03);
+        const probe={...state},ahead=[];
+        for(let i=0;i<32;i++){travel(probe,25);ahead.push(at(probe).y);}
+        const behind=[...seen.trail.slice(0,-1),here];
+        bar.profile([...behind,...ahead],(behind.length-1)/(behind.length+ahead.length-1));
       }
       // Ride insights: each fires on a change, never on every refresh.
       if(values.gear&&seen.gear&&values.gear!==seen.gear)bar.glow("cad","#8ef5cf");
