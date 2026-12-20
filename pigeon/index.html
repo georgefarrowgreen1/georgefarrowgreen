@@ -32,6 +32,7 @@
   <link rel="stylesheet" href="/pigeon/styles.css" />
   <link rel="stylesheet" href="/pigeon/cards.css" />
   <script type="module" src="/pigeon/app.js"></script>
+  <script type="module" src="/pigeon/wallpaper/wallpaper.js"></script>
   <link rel="modulepreload" href="/pigeon/crypto.js" />
   <link rel="modulepreload" href="/pigeon/places.js" />
   <link rel="modulepreload" href="/pigeon/countries.js" />
@@ -61,7 +62,7 @@
   </main>
   <div class="page">
     <div class="app" id="app">
-      <div class="sky" aria-hidden="true"><span class="aura a1"></span><span class="aura a2"></span><span class="aura a3"></span></div>
+      <div class="sky" aria-hidden="true"><canvas></canvas></div>
       <div class="screen" id="screen"><div class="loading">Opening Chat…</div></div>
     </div>
   </div>

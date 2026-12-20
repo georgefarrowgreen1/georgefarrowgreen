@@ -1390,6 +1390,19 @@ html.ifl-colour-change::view-transition-new(inflite-dock) { animation: none; mix
   --ease-glide: var(--ifl-motion-glide); --ease-spring: var(--ifl-motion-spring);
   --dur-press: var(--ifl-motion-press); --dur-release: var(--ifl-motion-release);
 }
+/* Panes (Liquid Glass, Fitness's glass for every app): a card, tile or list is InFlite's glass over the orbs, with a lit
+   top edge (--ifl-pane-fill), its blur and the glass's own rim and lift. Controls on a pane use --ifl-pane-control.
+   Every token turns solid with the glass's own (Glass off, Reduce transparency, more contrast, forced colours). */
+:root {
+  --ifl-pane-top: color-mix(in srgb, white 76%, transparent);
+  --ifl-pane-fill: linear-gradient(180deg, var(--ifl-pane-top), transparent 42%);
+  /* (half the content glass, half its surface: text on a pane keeps 4.5:1 over any backdrop, at any intensity) */
+  --ifl-pane: color-mix(in srgb, var(--ifl-glass-strong, var(--ifl-surface)) 50%, var(--ifl-surface));
+  --ifl-pane-blur: var(--ifl-glass-blur, none);
+  --ifl-pane-shadow: var(--ifl-glass-shadow, var(--ifl-shadow-card));
+  --ifl-pane-control: var(--ifl-glass-control, var(--ifl-surface-2));
+  --ifl-nav-tint: var(--ifl-accent-ink);
+}
 :root, [data-ifl-pointer] { --ifl-glass-shine: radial-gradient(180px circle at var(--ifl-pointer-x, 50%) var(--ifl-pointer-y, 0%), color-mix(in srgb, white calc(3% * var(--ifl-glass-strength)), transparent), transparent 72%); }
 :root[data-glass="off"] { --ifl-glass: var(--ifl-surface); --ifl-glass-window: var(--ifl-surface); --ifl-glass-inset: var(--ifl-surface-2); --ifl-glass-strong: var(--ifl-surface); --ifl-glass-control: var(--ifl-surface-2); --ifl-glass-highlight: transparent; --ifl-glass-shadow: var(--ifl-shadow-control); --ifl-glass-blur: none; --ifl-glass-window-blur: none; --ifl-glass-shine: none; }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -1406,6 +1419,7 @@ html.ifl-colour-change::view-transition-new(inflite-dock) { animation: none; mix
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    --ifl-pane-top: color-mix(in srgb, white 6%, transparent);
     --ifl-glass-brightness: .77; --ifl-glass-tint: color-mix(in srgb, var(--ifl-surface) 25%, black);
     --ifl-page: #101210; --ifl-surface: #1b1b1b; --ifl-surface-2: #262626; --ifl-raised: #303030;
     --ifl-text: #f4f7f2; --ifl-muted: #bac2b9; --ifl-subtle: #a2aba1;
@@ -1417,6 +1431,7 @@ html.ifl-colour-change::view-transition-new(inflite-dock) { animation: none; mix
   }
 }
 :root[data-theme="dark"] {
+  --ifl-pane-top: color-mix(in srgb, white 6%, transparent);
   --ifl-glass-brightness: .77; --ifl-glass-tint: color-mix(in srgb, var(--ifl-surface) 25%, black);
   --ifl-page: #101210; --ifl-surface: #1b1b1b; --ifl-surface-2: #262626; --ifl-raised: #303030;
   --ifl-text: #f4f7f2; --ifl-muted: #bac2b9; --ifl-subtle: #a2aba1;
@@ -1434,6 +1449,12 @@ html.ifl-colour-change::view-transition-new(inflite-dock) { animation: none; mix
   :root[data-ifl-pointer-focus] :is(.settings-search, .wsl-search-field, .org-search-box, .org-date-picker, .row.pick):focus-within {
     outline: none !important;
   }
+}
+
+/* (no lit edge on a solid pane: after the modes, so it holds in either) */
+:root[data-glass="off"], :root[data-glass="off"]:not([data-theme="light"]) { --ifl-pane-top: transparent; }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :root, :root:not([data-theme="light"]), :root[data-theme="dark"] { --ifl-pane-top: transparent; }
 }
 /* Concentric surfaces: the inset is subtracted from the outer corner. */
 .ifm-pop { padding: var(--ifl-space-2); border-radius: var(--ifl-radius-card);
@@ -1859,3 +1880,33 @@ html.bio-arrival.bio-arrived::before, html.bio-arrival.bio-arrived::after { anim
 .item .num, .fact .num, .ystat { font-variant-numeric: tabular-nums; }
 .seg button[aria-pressed=true] { font-weight: 700; }
 @media (hover:hover) { .item:hover { background-color: color-mix(in srgb, currentColor 5%, transparent); } }
+
+/* Liquid Glass (Markets 2.49, Fitness's glass): InFlite's orbs behind (wallpaper/, copied from InFlite by
+   .tools/wallpaper.mjs; wallpaper.js marks the page data-midnight-lava while they show), and every card and list a pane
+   of InFlite's glass over them (its --ifl-pane tokens: solid for Glass off, Reduce transparency and more contrast). */
+.sky > canvas { display: none; }
+html[data-midnight-lava] body { background: var(--orb-ground); }
+html[data-midnight-lava] .sky { inset: 0; height: 100lvh; pointer-events: none; background: var(--orb-ground); }
+html[data-midnight-lava] .sky > canvas { display: block; width: 100%; height: 100%; }
+body {
+  --ifl-nav-tint: #14744a; --ctl: var(--ifl-pane-control); --field: var(--ctl);
+  --thumb: color-mix(in srgb, var(--ifl-nav-tint) 16%, transparent);
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) body { --ifl-nav-tint: #7fe0a6; } }
+:root[data-theme="dark"] body { --ifl-nav-tint: #7fe0a6; }
+:is(.glass, .list:not(.flush), .bcard) {
+  background-color: var(--ifl-pane); background-image: var(--ifl-pane-fill);
+  -webkit-backdrop-filter: var(--ifl-pane-blur); backdrop-filter: var(--ifl-pane-blur);
+  box-shadow: var(--ifl-pane-shadow);
+}
+:is(.glass, .list, .bcard) :is(.list, .glass) { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.tabs { background: var(--ifl-glass-window, var(--ifl-glass)); -webkit-backdrop-filter: var(--ifl-glass-window-blur, var(--ifl-glass-blur)); backdrop-filter: var(--ifl-glass-window-blur, var(--ifl-glass-blur)); box-shadow: var(--ifl-pane-shadow); }
+:is(.per, .seg.ways) button[aria-pressed="true"], .seg.ways .sl { color: var(--ifl-nav-tint); box-shadow: none; }
+@media (prefers-contrast: more) {
+  :is(.glass, .list:not(.flush), .bcard) { background-image: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 55%, var(--ifl-surface)); }
+}
+/* (each tab its glyph over its name, as Fitness's nav: Today 8.1) */
+.tab { grid-template-rows: auto auto; align-content: center; row-gap: 2px; font-size: 12px; font-weight: 650; letter-spacing: -.01em; }
+.tab > svg { justify-self: center; }
+.tab[aria-current="page"] { font-weight: 750; }
+.tabn { top: 3px; left: calc(50% + 6px); }

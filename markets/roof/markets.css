@@ -684,3 +684,22 @@
 .m-markets[class] .item .num, .m-markets[class] .fact .num, .m-markets[class] .ystat { font-variant-numeric: tabular-nums; }
 .m-markets[class] .seg button[aria-pressed=true] { font-weight: 700; }
 @media (hover:hover) { .m-markets[class] .item:hover { background-color: color-mix(in srgb, currentColor 5%, transparent); } }
+
+/* Liquid Glass (Markets, with Today 8.1): every card and list a pane of InFlite's glass over its orbs, as Fitness's
+   are (InFlite's --ifl-pane tokens, roof.css: solid wherever its glass is); controls on them a lighter pane of the
+   same glass; the chosen range or filter in Markets' own green, as the section switcher shows it. */
+.m-markets[class] {
+  --ctl: var(--ifl-pane-control, var(--ifl-surface-2)); --field: var(--ctl);
+  --thumb: color-mix(in srgb, var(--ifl-nav-tint, var(--ifl-raised)) 16%, transparent);
+}
+.m-markets[class] :is(.glass, .list:not(.flush), .bcard) {
+  background-color: var(--ifl-pane, var(--glass));
+  background-image: var(--ifl-pane-fill, none);
+  -webkit-backdrop-filter: var(--ifl-pane-blur, none); backdrop-filter: var(--ifl-pane-blur, none);
+  box-shadow: var(--ifl-pane-shadow, var(--ifl-shadow-card));
+}
+.m-markets[class] :is(.glass, .list, .bcard) :is(.list, .glass) { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.m-markets[class] :is(.per, .seg.ways) button[aria-pressed="true"], .m-markets[class] .seg.ways .sl { color: var(--ifl-nav-tint, var(--text)); box-shadow: none; }
+@media (prefers-contrast: more) {
+  .m-markets[class] :is(.glass, .list:not(.flush), .bcard) { background-image: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 55%, var(--ifl-surface)); }
+}

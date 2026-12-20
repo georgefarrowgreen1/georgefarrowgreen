@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.22.1";
-export const NEWS = "Astra gears are now automatic: when the trainer follows the terrain, Astra shifts for you to keep your cadence between 80 and 95 rpm, easing the steepest ramps and adding resistance on fast descents. The Virtual gears switch is gone.";
+export const BUILD = "11.23.2";
+export const NEWS = "Astra’s automatic gears are steadier: they no longer make a climb easier than the flat, hunt on rolling roads, or shift when you sprint, and resistance never fades away if you prefer a different cadence. Trainer recovery gives up after four failed tries, respects Release, and a long stall now stops the trainer.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

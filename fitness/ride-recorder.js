@@ -251,23 +251,49 @@ export function feelGrade(feel){
 // a ramp the lowest gear cannot manage, harder when the top gear spins
 // out downhill. The trim is given back before the next shift. A rider who
 // has stopped pedalling or is rolling to a halt is left alone.
-export function holdCadence(last,{cad,gear,now,low=80,high=95}){
-  const state={gear:Number.isInteger(gear)?clamp(gear,1,12):6,trim:last?.trim||0,under:last?.under||0,over:last?.over||0,at:now};
+// The road's share of the trainer load, in grade points, as terrainLoad
+// scales it: descents at half strength where the bike has a feel model.
+export const roadSlope=(grade,strength,feel)=>{
+  const road=Number.isFinite(grade)?clamp(grade,-.4,.4):0;
+  return (road<0&&feel?road*.5:road)*(Number.isFinite(strength)?clamp(strength,0,100):0);
+};
+export function holdCadence(last,{cad,gear,now,slope,low=80,high=95}){
+  const state={gear:Number.isInteger(gear)?clamp(gear,1,12):6,trim:last?.trim||0,wait:last?.wait||0,
+    load:last?.load,cad:Number.isFinite(cad)?cad:null,at:now};
+  if(!Number.isFinite(slope))return state;
+  const size=.35+.055*Math.abs(slope);
+  // One number is learned: the load at which this rider spins inside the
+  // band. It starts as whatever they are riding now, so nothing jumps.
+  if(!Number.isFinite(state.load))state.load=slope+(state.gear-6)*size+state.trim;
   const dt=last?clamp((now-last.at)/1000,0,1):0;
-  if(!Number.isFinite(cad)||cad<35){state.under=state.over=0;return state;}
-  if(cad<low){
-    state.over=0;state.under+=dt;
-    if(state.trim>0)state.trim=Math.max(0,state.trim-dt*(low-cad)*.06);
-    else if(state.gear>1){
-      if(state.under>=(cad<low-12?.6:1.2)){state.gear--;state.under=0;}
-    }else state.trim=Math.max(-6,state.trim-dt*(low-cad)*.06);
-  }else if(cad>high){
-    state.under=0;state.over+=dt;
-    if(state.trim<0)state.trim=Math.min(0,state.trim+dt*(cad-high)*.06);
-    else if(state.gear<12){
-      if(state.over>=(cad>high+12?.6:1.2)){state.gear++;state.over=0;}
-    }else state.trim=Math.min(6,state.trim+dt*(cad-high)*.06);
-  }else state.under=state.over=0;
+  if(Number.isFinite(cad)&&cad>=35&&now>=state.wait){
+    // Predict: judge the cadence where its trend will have it in a second
+    // and a half. One already on its way back into the band needs no help.
+    const rate=dt>0&&Number.isFinite(last?.cad)?clamp((cad-last.cad)/dt,-8,8):0;
+    const soon=cad+rate*1.5;
+    const settled=cad>=low&&cad<=high&&soon>=low-3&&soon<=high+3;
+    const returning=cad<low&&soon>=low+2||cad>high&&soon<=high-2;
+    if(!settled&&!returning){
+      const far=cad<low-18||cad>high+18;
+      const seen=cad<low?Math.min(cad,soon):cad>high?Math.max(cad,soon):soon;
+      // One sized correction, then time for the trainer and the cadence
+      // sensor to answer. Correcting on while they lag is what overshoots.
+      // The load keeps to a rideable range, so resistance never vanishes
+      // for a rider who simply prefers a slower or faster cadence.
+      const next=state.load-clamp(((low+high)/2-seen)*.07,-1.2,1.2);
+      state.load=state.load<-1.5||state.load>7?next:clamp(next,-1.5,7);
+      state.wait=now+(far?1500:2500);
+    }
+  }
+  // Feed forward, with no memory: choose the gear, and past the last gear
+  // the trim, that turn the road arriving now into that load. The same
+  // road always gives the same gear, whatever came before it.
+  const offset=clamp(state.load-slope,-5*size-6,6*size+6),ideal=offset/size,held=state.gear-6;
+  // The trim covers up to two gears' worth before a shift, so rolling
+  // roads change gear in clear steps and not at every ripple.
+  const shift=Math.abs(ideal-held)<2&&held>=-5&&held<=6?held:clamp(Math.round(ideal),-5,6);
+  state.gear=shift+6;
+  state.trim=clamp(offset-shift*size,-6,6);
   return state;
 }
 export function terrainLoad(last,now,{grade,ahead,strength=50,gear,trim=0,surface,position,texture,feel,lead=0}){
@@ -708,7 +734,20 @@ export class Trainer {
         if (this.lastCommand && next.bytes.every((b,i)=>b===this.lastCommand[i])) continue;
         this.change=null;
         const sent=performance.now(),gaps=this.dataGaps;
-        await this.call(next.bytes);
+        // One missed reply is a Bluetooth hiccup, not a lost trainer: ask
+        // again, twice, before giving up control and pausing the ride.
+        let stale=false;
+        for(let tries=0;;tries++){
+          try{await this.call(next.bytes);break;}
+          catch(e){
+            if(e.name==="AbortError"||!this.owned||tries>=2||id!==this.session||!this.active)throw e;
+            await new Promise(done=>setTimeout(done,300));
+            if(id!==this.session||!this.active)throw e;
+            // Readings lapsed meanwhile: that target is from before the gap.
+            if(gaps!==this.dataGaps||this.waiting||!this.fresh()){stale=true;break;}
+          }
+        }
+        if(stale)continue;
         // Readings can resume before a pre-dropout command is acknowledged.
         if (id===this.session && gaps===this.dataGaps && !this.waiting && this.fresh()) {
           const replies=this.replies??=[];
@@ -1693,10 +1732,24 @@ async function startRecorder(opts) {
     }
     return values;
   }
+  // A dropped link, a missed reply or a gap in readings is the radio, not
+  // the rider. Ride on, and take control back once the trainer answers.
+  let regain=null,regains=0,regainedAt=0,proven=false,skipped=false;
+  function dropRegain(){
+    regain=null;
+    if(disconnected==="trainer-regain")warn("");
+  }
   function trainerLost(reason,interrupted=false) {
     if (!live()) return;
     const wasControlled=control!=="free";
+    const soft=wasControlled&&phase==="recording"&&!!(world||opts.mac)&&proven&&regains<4&&/disconnected|did not respond|data stopped/i.test(reason);
+    if(soft)regain={mode:control,gear,roadFeel,texture,next:performance.now()+1500};
     setControl("free");
+    if(soft){
+      warn(reason.replace(/\s*(Check|Reconnecting).*$/,"")+" Riding on · resistance returns with the trainer.",0,"trainer-regain");
+      renderLive();
+      return;
+    }
     if(wasControlled&&(phase==="recording"||phase==="paused"))reviewTrainer=easeTrainer=true;
     if (phase==="recording" && wasControlled) pause(interrupted);
     else if (phase==="setup" || phase==="paused") draw();
@@ -1714,7 +1767,7 @@ async function startRecorder(opts) {
     }
     if (control==="terrain") {
       const now=performance.now();
-      gearHold=holdCadence(gearHold,{cad:sensors.metrics(now,wheelMM).cad,gear:gear??6,now});
+      gearHold=holdCadence(gearHold,{cad:sensors.metrics(now,wheelMM).cad,gear:gear??6,now,slope:roadSlope(world.grade(),terrainScale,!!world.feel)});
       gear=gearHold.gear;
       if(ride.world)ride.world.virtualGear=gear;
       t.follow({grade:world.grade(),ahead:world.grade,strength:terrainScale,gear,trim:gearHold?.trim,
@@ -1756,6 +1809,41 @@ async function startRecorder(opts) {
     }
     if (phase==="recording") {
       const gap=(now-lastTick)/1000;
+      // The clock stalled (a hidden tab, a sleeping screen). Leave the gap
+      // out of the ride and carry on, easing the trainer back in.
+      if ((gap>10 && control!=="free") || (world && gap>5)) {
+        if(skipped){
+          // Still stalled: nothing is supervising the trainer. Stop it.
+          skipped=false;pause(true);
+          warn("Recording paused after a long interruption. Check your setup before resuming.");
+          return;
+        }
+        skipped=true;
+        base=elapsed;since=lastTick=now;
+        if(t?.active)t.terrain=null;
+        warn("Picked up after an interruption.",3200);
+        return;
+      }
+      skipped=false;
+      if(control!=="free"&&t?.active){
+        proven=true;
+        if(regains&&now-regainedAt>15000)regains=0;
+      }
+      if(regain&&service&&now>=regain.next){
+        const item=sensors.devices.get("trainer"),link=item?.control;
+        if(link&&!link.active&&!link.starting&&!link.calibrating&&link.ranges[regain.mode]&&
+           Number.isFinite(item.received)&&now-item.received<1500&&!(steps.length&&regain.mode==="terrain")){
+          const back=regain;regain=null;
+          regains++;regainedAt=now;
+          setControl(back.mode);
+          if(back.mode==="terrain"){gear=back.gear??6;roadFeel=back.roadFeel;texture=back.texture;}
+          gearHold=null;reviewTrainer=false;
+          link.begin({reading:()=>item.received,recover:true}).then(()=>{
+            if(live()&&phase==="recording"&&trainer()===link)adjust();
+          });
+          warn("Trainer back. Easing resistance in.",3200);
+        }else regain.next=now+1000;
+      }
       const device=sensors.devices.get("trainer"),lastData=control==="free"?lastRidingData(device):device?.received;
       const age=now-(lastData??Math.max(since,device?.connectedAt??0));
       if(t?.active)t.fresh(now);
@@ -1779,12 +1867,7 @@ async function startRecorder(opts) {
         trainerLost("Trainer data stopped. Check resistance before resuming.",true);
         // A controlled link is only eligible for repair after the safety
         // stop has completed. Never reissue an ERG/grade target on reconnect.
-        stopped?.then(confirmed=>{if(confirmed&&phase==="paused")repairSilent("trainer",device,performance.now());});
-        return;
-      }
-      if ((gap>10 && control!=="free") || (world && gap>5)) {
-        pause(true);
-        warn("Recording paused after an interruption. Check your setup before resuming.");
+        stopped?.then(confirmed=>{if(confirmed&&(phase==="paused"||phase==="recording"))repairSilent("trainer",device,performance.now());});
         return;
       }
       if(service&&world){
@@ -1821,7 +1904,7 @@ async function startRecorder(opts) {
   function canLaunch(now){
     return quickUntil>now&&phase==="setup"&&!ride&&storeOK&&modal.open&&!document.hidden&&
       document.querySelectorAll("dialog[open]").length===1&&!opts.offline&&navigator.onLine!==false&&
-      !workout&&control==="free"&&!sensors.pending.size&&!trainer()?.calibrating&&
+      !workout&&(control==="free"||control==="terrain")&&!sensors.pending.size&&!trainer()?.calibrating&&
       world?.preferences?.().auto&&astraPrefs.quickReady(ridePrefs.last,sensors.devices,now);
   }
   function joinCountdown(friend,valid,{again=false}={}) {
@@ -1938,7 +2021,7 @@ async function startRecorder(opts) {
       const fresh=!ride.world;
       if(fresh&&world.preferences){
         const {route,build,display,auto}=world.preferences();
-        const last=route&&{...route,at:Date.now(),build,workout,auto:auto&&control==="free"&&!workout&&motionDevice()};
+        const last=route&&{...route,at:Date.now(),build,workout,auto:auto&&(control==="free"||control==="terrain")&&!workout&&motionDevice()};
         if(last&&workout===":intervals")last.intervals={...quick};
         ridePrefs.update({last,display,sensors:ridePrefs.sensorSettings(),onboarded:true});
       }
@@ -1972,6 +2055,7 @@ async function startRecorder(opts) {
     world?.stop();updateWorld=null;
     // Keep the final distance consistent with the review and the file between one-second ticks.
     if (ride.s.t.length>1) ride.s.dist[ride.s.t.length-1]=ride.distance;
+    if(regain){dropRegain();reviewTrainer=easeTrainer=true;}
     if (control!=="free"){
       easeTrainer=!!(trainer()?.ramp||trainer()?.waiting);
       trainer()?.stop(true);
@@ -2133,11 +2217,11 @@ async function startRecorder(opts) {
     return true;
   }
   function schedule(link,delay){
-    if(link.busy||document.hidden)return;
+    if(link.busy||document.hidden&&!link.device)return;
     clearTimeout(link.timer);
     link.timer=setTimeout(async()=>{
       const {kind,id}=link;
-      if(!live()||document.hidden||reconnect.get(kind)!==link||(!opts.mac&&!world))return;
+      if(!live()||document.hidden&&!link.device||reconnect.get(kind)!==link||(!opts.mac&&!world))return;
       if(!["paused","setup","recording"].includes(phase)||savePending)return;
       // CoreBluetooth resolves one peripheral at a time. Busy time does
       // not consume an attempt or lengthen the other sensor's backoff.
@@ -2150,7 +2234,7 @@ async function startRecorder(opts) {
     },delay);
   }
   function repairSilent(kind,item,now){
-    if(!item||!world||!live()||document.hidden||!item.device.id||sensors.pending.size||
+    if(!item||!world||!live()||!item.device.id||sensors.pending.size||
       reconnect.has(kind)||trainer()?.calibrating||sensors.devices.get(kind)!==item||
       sensorLink(kind,item,now)!=="silent")return;
     const t=item.control;
@@ -2194,6 +2278,7 @@ async function startRecorder(opts) {
     if (sensors.devices.has(kind)) {
       if(link){cancelRetry(kind);return;}
       if (kind==="trainer") {
+        dropRegain();
         setControl("free");
         await trainer()?.stop();
         cancelRetry(kind);
@@ -2431,7 +2516,7 @@ async function startRecorder(opts) {
     if (world && !steps.length && t.ranges.terrain) modes.push(["terrain","Follow terrain"]);
     if (t.ranges.level) modes.push(["level","Resistance"]);
     const title=reviewTrainer?"Trainer control on resume":"Trainer control";
-    const settings=h("section.rr-panel.rr-control",{},label(title,select(modes,control,k=>{if(k==="free" && control!=="free")t.stop();setControl(k);draw();})));
+    const settings=h("section.rr-panel.rr-control",{},label(title,select(modes,control,k=>{dropRegain();terrainDefault=true;if(k==="free" && control!=="free")t.stop();setControl(k);draw();})));
     if (control==="terrain") {
       const feel=label("Road feel",select([["0","Steady resistance"],["0.5","Light texture"],["1","Full texture"]],
         String(texture),v=>texture=Number(v)));
@@ -2589,7 +2674,7 @@ async function startRecorder(opts) {
           if(ride.laps.length===count)return;
           backup();renderLive();
           if(status.hidden||status.classList.contains("rr-confirm"))warn("Lap "+ride.laps.length+" saved",1800);},
-        release:()=>{setControl("free");trainer()?.stop();draw();}
+        release:()=>{dropRegain();terrainDefault=true;setControl("free");trainer()?.stop();draw();}
       });
       renderLive();
       return;
@@ -2873,10 +2958,6 @@ async function startRecorder(opts) {
       cancelQuick();
       readiness?.cancel();
       trainer()?.cancelSpin?.();
-      if ((world || control!=="free") && phase==="recording") {
-        pause();
-        warn("Paused because "+product+" left the screen. Check your setup before resuming.");
-      }
       if (!savePending) backup();
     } else {
       for(const link of reconnect.values())schedule(link,0);

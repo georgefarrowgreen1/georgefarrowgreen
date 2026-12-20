@@ -268,29 +268,28 @@ async function exercise(engine, hub, width, theme) {
           return now;
         });
         await modal.getByText(/Trainer data stopped/).waitFor({timeout:15000});
-        await modal.getByText("Ride paused",{exact:true}).waitFor();
+        // Lost readings no longer pause the ride: resistance is released,
+        // the ride carries on, and control returns with the readings.
         await p.waitForFunction(()=>window.commands.at(-1)[0]===8);
         assert.deepEqual(await p.evaluate(n=>window.commands.slice(n).filter(c=>c[0]===8),resumeAt),[[8,1]]);
         const delay=await p.evaluate(()=>window.trainerStoppedAt)-lastReading;
         assert(delay>=10000 && delay<15000,"Trainer stop after "+delay+" ms");
-        assert.equal(await mode.inputValue(),"free");
-        await click("Devices");
-        const trainer=modal.locator('[data-sensor="trainer"]');
-        await trainer.getByText(/s since data/).waitFor();
-        await checkDevices();
+        assert.equal(await modal.getByText("Ride paused",{exact:true}).count(),0,"The ride carries on through lost readings");
+        await modal.getByText(/Riding on/).waitFor();
         await shot("trainer-stale");
-        const stopped=await p.evaluate(()=>{
-          window.setTrainerData([68,0,0,0,0,0,0,0]);
-          return window.commands.length;
-        });
-        await trainer.getByText(/Live/).waitFor();
-        await click("Resume");
-        await modal.getByText("231",{exact:true}).waitFor();
+        const stopped=await p.evaluate(()=>window.commands.length);
+        const feed=setInterval(()=>p.evaluate(()=>window.setTrainerData([68,0,0,0,0,0,0,0])).catch(()=>{}),400);
+        try{
+          await p.waitForFunction(n=>window.commands.slice(n).some(c=>c[0]===17),stopped,{timeout:20000});
+        }finally{clearInterval(feed);}
+        assert.deepEqual(await p.evaluate(n=>window.commands.slice(n,n+2),stopped),[[0],[7]],"Control is taken back once readings return");
+        assert.equal(await modal.getByText("Ride paused",{exact:true}).count(),0);
         await click("Pause");
-        assert.equal(await p.evaluate(()=>window.commands.length),stopped,"Resume leaves resistance off after data loss");
+        const trainer=modal.locator('[data-sensor="trainer"]');
         await click("Devices");
         await trainer.getByRole("button",{name:"Disconnect Smart trainer"}).click();
         await trainer.getByText("Pair",{exact:true}).waitFor();
+        const settled=await p.evaluate(()=>window.commands.length);
         // Simulate one failed recovery write. A second Keep must commit the
         // current samples before closing, without saving to Fitness.
         await p.evaluate(()=>{
@@ -344,7 +343,7 @@ async function exercise(engine, hub, width, theme) {
         assert(await modal.evaluate(node=>node.classList.contains("as-studio")));
         assert(!await unloadBlocked(),"A committed, restored ride can reload");
         assert.equal(state.uploads.length,0);
-        assert.equal(await p.evaluate(()=>window.commands.length),stopped);
+        assert.equal(await p.evaluate(()=>window.commands.length),settled);
         assert.deepEqual(errors,[]);
         console.log("PASS",name,"FTMS simulation and pauses, data loss to stop",Math.round(delay),"ms");
         return;
