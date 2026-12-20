@@ -11,6 +11,12 @@ compatibility_date = "2026-09-01"
 [vars]
 TICK_SITE = "https://inflite-apps.georgefarrowgreen.workers.dev"
 
+# (the site, asked through a service binding: a fetch of the inflite-apps Worker's workers.dev address from this Worker,
+# on the same account, is answered 404 by Cloudflare and never reaches it (index.js))
+[[services]]
+binding = "APPS"
+service = "inflite-apps"
+
 [triggers]
 crons = ["*/5 * * * *"]
 
