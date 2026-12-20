@@ -2619,6 +2619,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const gearDock=h("div.al-gear-dock.rh-dock",{},gear);
     // Automated browsers start with the controls out, as they never sleep either.
     if(globalThis.navigator?.webdriver)openControls(true);
+    else panel.classList.add("al-tucks");
     const loading=h("div.al-load",{role:"status"},"Building Astra…");
     let status={},turnKey="",junction,lost=false,lastAudio=-Infinity;
     function listen(now,bike,others){
@@ -2772,7 +2773,6 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         if(forkOut){forkOut.cancel();forkOut=null;}
         if(!forkBox.hidden)return;
         forkBox.hidden=false;
-        if(panel.clientWidth<=640&&!globalThis.navigator?.webdriver&&foot.classList.contains("al-open"))openControls(false);
         if(!still()&&forkBox.animate)forkBox.animate([{opacity:0,translate:"0 -14px",scale:.96,filter:"blur(6px)"},{opacity:1,translate:"0 0",scale:1,filter:"blur(0)"}],
           {duration:440,easing:"cubic-bezier(.2,1.1,.3,1)"});
         return;
