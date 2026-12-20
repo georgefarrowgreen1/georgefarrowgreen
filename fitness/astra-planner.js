@@ -3,7 +3,8 @@
 import {h,icon} from "./ui.js";
 import {createTiming} from "./astra-timing.js";
 import {durations,efforts,timedLoops,shortcut} from "./astra-return.js";
-import {circuits} from "./alpine-course.js";
+import {circuits,plan} from "./alpine-course.js";
+import {flatten} from "./workouts.js";
 
 const hint=spare=>spare<0?(-spare)+" min over":spare<5?"Tight fit":spare+" min spare";
 const planHint=spare=>spare<0?hint(spare):spare===0?"No buffer":spare+" min spare";
@@ -103,4 +104,59 @@ export function timeResult(p,elapsed){
   return h("div.as-time-result",{},h("b",{},circuits[p.id].name+" · "+p.budget+" min plan"),
     h("small",{},(p.arrived!=null?"Back in ":"Rode ")+duration+" · "+detail+
       (changes.length?" · "+changes.join(" · "):"")));
+}
+
+// Fitness and Astra, talking: a ride planned in Fitness becomes a target in
+// Astra (its time and its average power), and Astra suggests the loops that
+// take about that long at that power for this rider and bike. The estimate
+// is the same route timing behind "Plan by time".
+/**
+ * @typedef {{name:string, minutes:number, watts:number}} PlanTarget
+ * @typedef {{id:string, dir:number, name:string, length:number, gain:number, [key:string]:any}} RouteRow
+ */
+
+/**
+ * A planned ride's time and average power. Free-ride steps count as easy
+ * endurance (55% of FTP). Not a ride, no FTP or no steps: null.
+ * @param {any} workout a Fitness workout ({sport, name, steps})
+ * @param {number|null|undefined} ftp
+ * @returns {PlanTarget|null}
+ */
+export function planTarget(workout, ftp) {
+  if (workout?.sport!=="ride" || !Array.isArray(workout.steps) || !(Number(ftp)>=40)) return null;
+  let secs=0, work=0;
+  for (const s of flatten(workout)) {
+    if (!(s.secs>0)) continue;
+    const share = s.kind==="free" || !Number.isFinite(s.from) ? .55 : (s.from+(s.to??s.from))/2;
+    secs += s.secs; work += share*s.secs;
+  }
+  if (secs<600) return null;
+  return {name:String(workout.name||"Planned ride"), minutes:Math.round(secs/60), watts:Math.round(work/secs*Number(ftp))};
+}
+
+/**
+ * The loops that take closest to the plan's time at its power, best first:
+ * each row gains `estimate` (minutes). Within a fifth of the planned time,
+ * at most `limit` of them. Summits and imported tracks have no loop timing.
+ * @param {RouteRow[]} rows from routeChoices
+ * @param {(edge:number, dir:number, watts:number)=>number} timing createTiming(rider)
+ * @param {PlanTarget} target
+ * @param {number} [limit]
+ */
+export function suggestRoutes(rows, timing, target, limit=3) {
+  if (!target || !(target.minutes>0) || !(target.watts>0)) return [];
+  /** @type {Array<RouteRow & {estimate:number, off:number}>} */
+  const out = [];
+  const seen = new Set();
+  for (const row of rows) {
+    const key = row.id+"/"+row.dir;
+    if (row.id==="free" || row.id==="imported" || !Object.hasOwn(circuits,row.id) || seen.has(key)) continue;
+    seen.add(key);
+    let seconds = 0;
+    for (const leg of plan(row.id,row.dir).list) seconds += timing(leg.id,row.dir,target.watts);
+    if (!Number.isFinite(seconds) || seconds<=0) continue;
+    const estimate = Math.max(1,Math.round(seconds/60)), off = Math.abs(estimate-target.minutes)/target.minutes;
+    if (off<=.2) out.push({...row, estimate, off});
+  }
+  return out.sort((a,b)=>a.off-b.off||a.gain-b.gain).slice(0,limit);
 }

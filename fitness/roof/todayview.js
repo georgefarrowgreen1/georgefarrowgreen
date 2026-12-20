@@ -37,7 +37,7 @@ function todayView() {
   if (rhythmOn()) rideWx();
   if(S.rhythm?.engine===2&&!coach.ready())return [rideButton(ctx.recordRide),card(null,"Fitness",coach.state().error||"Loading…",h("button.pill",{onclick:()=>coach.load({refresh:true}).catch(e=>toast(e.message))},"Retry"))];
   const id = plannedOn(TODAY), done = actsOn(TODAY), w = id && id !== "event" ? wkById(id) : null;
-  const out = [rideButton(ctx.recordRide)];
+  const out = [rideButton(ctx.recordRide, isToday && !done.length ? w : null)];
   const planned = rhythmOn() || myPlan();
   const showCalendar = planned || S.acts.length > 0;
   const extras = [];

@@ -528,6 +528,9 @@
   border-radius:var(--journal-radius);gap:8px;padding:12px 18px;font:inherit;cursor:pointer;
 }
 .rr-astra svg {color:#99ffdb;}
+.rr-astra-copy {display:grid;text-align:start;line-height:1.15}
+.rr-astra-copy small {font-size:.78em;color:#c6fff0;font-weight:500}
+@container (max-width:380px) {.rr-astra-copy small {display:none}}
 .rr-astra:focus-visible {outline:2px solid #ff8851;outline-offset:2px;}
 @container (max-width:600px) {.rr-entry .rr-launch small {display:none;}}
 @container (max-width:330px) {

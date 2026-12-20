@@ -29,7 +29,7 @@ function todayView() {
   const id = plannedOn(TODAY), done = actsOn(TODAY), w = id && id !== "event" ? wkById(id) : null;
   const title = isToday ? "Today" : sel === addDays(TODAY, 1) ? "Tomorrow" : sel === addDays(TODAY, -1) ? "Yesterday" : new Date(sel).toLocaleDateString("en-GB", { weekday: "long" });
   // (the date over the title, as Apple's own apps have Today; with Rhythm, where you are in its block)
-  const out = [head(title, rhythmOn() ? rhythmSaid() : dayLong(sel)), rideButton(X.recordRide)];
+  const out = [head(title, rhythmOn() ? rhythmSaid() : dayLong(sel)), rideButton(X.recordRide, isToday && !done.length ? w : null)];
   if (S.examples) {
     out.push(h("div.note.glass", {}, h("span.ic", {}, icon("sparkle", 16, 2.2)), h("div", {},
       h("b", { text: "Example rides are on. " }), "They’re made up, for a rider five weeks into a sportive plan, so there’s something to see. Import your own from a Garmin or a Wahoo, then turn the examples off to see only yours.",

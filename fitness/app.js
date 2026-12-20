@@ -1859,8 +1859,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.10.1";
-const NEWS = "Astra’s web and Mac apps now share one set of trainer rules, so the Mac app checks exactly what the ride sends. The ride engine and finish screen are rebuilt as their own parts.";
+const BUILD = "11.11.1";
+const NEWS = "A ride planned in Fitness now shows in Astra: the Astra button offers routes for your plan, and Choose a route leads with loops that take about as long at the plan’s average power.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

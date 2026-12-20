@@ -1554,7 +1554,7 @@ async function startRecorder(opts) {
         for(const [k] of intervalFields)quick[k]=last.intervals[k];
         changePlan(last.workout,false);
       }else if(last?.workout&&choices.some(w=>w.id===last.workout))changePlan(last.workout,false);
-      world=createWorld({owner,metric,profile:opts.profile,shareCompanion:opts.companion,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,passport,storage,ftp,mac:opts.mac,astraOnly:opts.astraOnly,astraAccount:opts.astraAccount,accountSetup:opts.accountSetup,accountLink:opts.accountLink,accountRoad:opts.accountRoad,ridePrefs,offline:opts.offline,activities:opts.activities,history:opts.history,loadActivity:opts.loadActivity,area:opts.area});
+      world=createWorld({owner,metric,profile:opts.profile,shareCompanion:opts.companion,saveNumbers:opts.saveNumbers,current:live,redraw:draw,restored,preferences,passport,storage,ftp,plannedRide:opts.planned,mac:opts.mac,astraOnly:opts.astraOnly,astraAccount:opts.astraAccount,accountSetup:opts.accountSetup,accountLink:opts.accountLink,accountRoad:opts.accountRoad,ridePrefs,offline:opts.offline,activities:opts.activities,history:opts.history,loadActivity:opts.loadActivity,area:opts.area});
     } catch (e) {
       if (live()) warn("Couldn’t load Astra. Reconnect to the internet and try again.");
     } finally { loadingWorld=false; }

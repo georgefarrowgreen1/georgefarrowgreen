@@ -2868,3 +2868,16 @@ dialog.rr.as-studio::backdrop {background:#03080fd9;backdrop-filter:none}
 .rr.as-studio .as-report .as-title {display:flex;align-items:center;gap:12px;min-width:0}
 .rr.as-studio .as-report .as-title h3 {min-width:0}
 .rr.as-studio .rr-body .as-title button.as-rename {margin:0}
+
+/* Today's planned ride from Fitness, at the top of the route browser. */
+.as-route-results .as-plan-fit {
+  grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));
+  margin:4px 0 12px;border-radius:20px;overflow:hidden;
+  background:linear-gradient(135deg,light-dark(#e6fbf3,#0f3b3a),light-dark(#f4fffb,#0b2a33));
+}
+.as-plan-fit header {grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:14px 18px 6px;color:var(--mint)}
+.as-plan-fit header span {display:grid;gap:2px;color:inherit}
+.as-plan-fit header b {font-size:15px;color:light-dark(#0b2a33,#eafff7)}
+.as-plan-fit header small {font-size:13px;color:light-dark(#3b5a63,#a8d9cd)}
+.as-route-results .as-plan-fit button.as-route-choice {background:transparent;min-height:68px}
+.as-plan-fit .as-route-choice::after {display:none}

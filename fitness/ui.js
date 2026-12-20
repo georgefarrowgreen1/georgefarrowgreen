@@ -238,10 +238,12 @@ export function watchFriends(owner, signal, check) {
   };
 }
 
-export function rideButton(open) {
+// With a ride planned for the day, Astra offers routes that fit it.
+export function rideButton(open, planned=null) {
+  const fit=planned?.sport==="ride";
   return h("div.rr-entry",{},
     h("button.rr-launch",{type:"button",onclick:()=>open()},
       icon("workout",26), h("b",{},"Record ride"), h("small",{},"Outdoor · Indoor"), icon("chev",16)),
-    h("button.rr-astra",{type:"button",onclick:()=>open("astra"),"aria-label":"Open Astra"},
-      icon("mountain",24),h("b",{},"Astra")));
+    h("button.rr-astra",{type:"button",onclick:()=>open("astra"),"aria-label":fit?"Open Astra, with routes for "+planned.name:"Open Astra"},
+      icon("mountain",24),fit?h("span.rr-astra-copy",{},h("b",{},"Astra"),h("small",{},"Routes for your plan")):h("b",{},"Astra")));
 }

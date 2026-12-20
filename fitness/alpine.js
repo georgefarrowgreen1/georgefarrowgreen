@@ -3,7 +3,7 @@ import { saveAstraRidden } from "./routes-geometry.js";
 import {stages,sector,jerseys,raceResult,standings as tourTable,category,crossesSummit,
   summits,summitCourse,climbPacing,climbLabel,beginAttempt,trackAttempt,scoreRide,finishField,emptyBook,courseKey,field,raceStep,livingRoads,roadDensities,regroup,ghostAt,ghostOrigin,unlocks} from "./astra-expeditions.js";
 import {guideRide,timePlan} from "./astra-return.js";
-import {planner,timeSummary,timeResult,homeClock} from "./astra-planner.js";
+import {planner,timeSummary,timeResult,homeClock,planTarget,suggestRoutes} from "./astra-planner.js";
 import {clubTurns,virtualFormat,virtualFinish,virtualPosition} from "./astra-racing.js";
 import {encounterBook} from "./astra-regulars.js";
 import {director,rideMoments,highlights,replayTravel,instantReplay,clipWriter} from "./astra-tv.js";
@@ -22,6 +22,7 @@ import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls
 import {drawMap,cafes,cafeAt,riddenPath,cover,terrain,snowRise} from "./alpine-land.js";
 import {rideStep,trainerFeel} from "./astra-ride-core.js";
 import {personalBests,elevationReplay,downloadRideCard,summitCard,finishHeading,finishLayout} from "./astra-review.js";
+import {createTiming} from "./astra-timing.js";
 import {h,icon,svg} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
 import {portal,VOLCANO,volcano,bendPreview,publicRoads,dashboardProfile,packetRiders,forecast,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup,roadHeight} from "./alpine-course.js";
@@ -67,7 +68,7 @@ function profileIcon(row){
   return svg(`<svg class="as-route-profile" aria-hidden="true" viewBox="0 0 100 30" preserveAspectRatio="none">
     <path class="as-route-fill" d="M${path}V30H0Z"/><path class="as-route-line" d="M${path}"/></svg>`);
 }
-function browseRoutes(trigger,rows,far,high,rider,current,done){
+function browseRoutes(trigger,rows,far,high,rider,current,done,target=null){
   const host=trigger.closest("dialog");
   const close=btn(icon("x"),()=>dismiss(),".as-route-close");
   close.setAttribute("aria-label","Close route picker");
@@ -117,12 +118,30 @@ function browseRoutes(trigger,rows,far,high,rider,current,done){
     if(shown<matches.length)results.append(more);
     if(focus)batch[0]?.focus();
   }
+  // Today's planned ride from Fitness: the loops that take about as long at its average power.
+  let fits=[];
+  try{fits=target&&rider?suggestRoutes(rows,createTiming(rider),target):[];}catch{fits=[];}
+  function planned(){
+    if(!fits.length||search.value||filter!=="all")return null;
+    return h("section.as-plan-fit",{"aria-label":"Routes for today's plan"},
+      h("header",{},icon("today",18),h("span",{},h("b",{},"For today's plan"),
+        h("small",{},target.name+" · "+target.minutes+" min at "+target.watts+" W"))),
+      fits.map(row=>{
+        const button=choice(row);
+        button.classList.add("as-plan-route");
+        button.querySelector(".as-route-stats").textContent="About "+row.estimate+" min · "+far(row.length)+" · "+high(row.gain)+" ascent";
+        button.setAttribute("aria-label",row.name+", about "+row.estimate+" minutes at "+target.watts+" watts, "+far(row.length));
+        return button;
+      }));
+  }
   function update(){
     for(const button of filters.children)
       button.setAttribute("aria-pressed",String(button.dataset.filter===filter));
     matches=matchRoutes(rows,search.value,filter);
     count.textContent=matches.length+(matches.length===1?" route":" routes");
     results.replaceChildren();shown=0;results.scrollTop=0;
+    const fitting=planned();
+    if(fitting)results.append(fitting);
     if(matches.length)return append();
     const empty=filter==="favorites"&&!rows.some(r=>r.favorite);
     const message=empty?"Use the bookmark beside a route to save it here.":"No matching routes. Try a different name or terrain.";
@@ -751,7 +770,7 @@ function retainRiders(motion,riders,local=false){
   if(local)present.add("self");
   for(const id of motion.keys())if(!present.has(id))motion.delete(id);
 }
-export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,mac,astraOnly,astraAccount,accountSetup,accountRoad,ridePrefs,offline:disconnected,shareCompanion=false,accountLink,activities=[],history=activities,loadActivity,area:opening}){
+export function createWorld({owner,current,metric,profile:known,saveNumbers,redraw,restored,preferences,passport,storage,ftp,plannedRide=null,mac,astraOnly,astraAccount,accountSetup,accountRoad,ridePrefs,offline:disconnected,shareCompanion=false,accountLink,activities=[],history=activities,loadActivity,area:opening}){
   styles();
   // Private device links are independent of InFlite social and Fitness data.
   // Mac supplies the separate session via its native request bridge.
@@ -1469,7 +1488,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             if(!row)return;
             if(row.selected&&!row.choice){explore=true;expand();}
             else pickRoute(row.id,row.dir,row.choice);
-          });
+          },planTarget(plannedRide,ftp||rider?.cp));
         },".as-route-change");
         change.setAttribute("aria-haspopup","dialog");
         name.append(change);
