@@ -1703,7 +1703,7 @@ export function riderGeometry(low=false,ride=false){
   // A rider's spine is not straight: above the taut bib panel the whole
   // rib cage curves (thoracic kyphosis), easing back to the neck. Bend
   // the section centres so chest and back curve together.
-  const spineCurve=y=>y>.158&&y<.6?-.03*Math.sin(PI*(y-.158)/.442)**1.3:0;
+  const spineCurve=y=>{const t=(y-.158)/.442;return t>0&&t<1?-.058*Math.sin(PI*t)**1.2*(.55+.75*t):0;};
   for(const row of torso)row[3]+=spineCurve(row[0]);
   contour(m,torso,28);
   if(!m.low){
