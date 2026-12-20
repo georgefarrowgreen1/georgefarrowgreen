@@ -1,0 +1,22 @@
+{
+  "//": "Type-checks the server's request-checking modules (sign-in, the account's routes, the owner's check) that start with // @ts-check, from their JSDoc, with no build step and no change to what runs. Run: npx tsc -p tsconfig.server.json (unit test server-types.test.mjs).",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": true,
+    "target": "es2022",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "webworker"],
+    "types": [],
+    "skipLibCheck": true
+  },
+  "files": [
+    "../../functions/_identity.js",
+    "../../functions/_auth.js",
+    "../../functions/_account.js",
+    "../../functions/_accountapi.js",
+    "../../functions/_accounts.js"
+  ]
+}
