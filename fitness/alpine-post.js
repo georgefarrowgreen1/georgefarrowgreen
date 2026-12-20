@@ -128,6 +128,9 @@ void main(){
   pixel=vec4(o,1.);
 }`;
 
+// The same passes for WebGPU are generated from these sources (.tools/wgsl.mjs).
+export const postShaders={quad,occlusion,prefilter,down,up,composite};
+
 export function postProcess(gl,economy){
   const float=!economy&&!!gl.getExtension("EXT_color_buffer_float");
   const hdr=float;
@@ -203,6 +206,11 @@ export function postProcess(gl,economy){
       const w=width,h=height;
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER,scene);
       if(!hdr){
+        // Resolve first: a multisampled blit straight to the canvas needs the
+        // canvas's exact format, and an opaque canvas has no alpha channel.
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
+        gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER,resolved);
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);
         gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
         gl.bindFramebuffer(gl.FRAMEBUFFER,null);return;
@@ -227,5 +235,137 @@ export function postProcess(gl,economy){
       gl.bindVertexArray(null);gl.useProgram(program);
     },
     destroy(){release();for(const p of Object.values(programs))gl.deleteProgram(p);gl.deleteVertexArray(empty);}
+  };
+}
+
+// WebGPU: the same frame. The passes' WGSL is generated from the shaders above
+// (alpine-wgsl.js); these few are WebGPU's own. Offscreen passes flip y, so
+// every render target keeps WebGL's orientation and the maths above holds;
+// only the passes that write the canvas draw upright.
+const quadWGSL=`override flip:f32=1.;
+struct Q{@builtin(position)p:vec4f,@location(0)uv:vec2f}
+@vertex fn main(@builtin(vertex_index)i:u32)->Q{let p=vec2f(f32((i<<1u)&2u),f32(i&2u));return Q(vec4f((p*2.-1.)*vec2f(1.,flip),0.,1.),p);}`;
+// One mip level from the one above: a bilinear tap at the centre of each 2 × 2 block.
+const halveWGSL=`@group(0)@binding(0)var t:texture_2d<f32>;@group(0)@binding(1)var s:sampler;
+@fragment fn main(@location(0)uv:vec2f)->@location(0)vec4f{return textureSample(t,s,uv);}`;
+// The finished scene onto the canvas, as WebGL's blitFramebuffer does.
+const blitWGSL=`@group(0)@binding(0)var t:texture_2d<f32>;
+@fragment fn main(@builtin(position)p:vec4f)->@location(0)vec4f{let s=vec2i(textureDimensions(t));return textureLoad(t,vec2i(i32(p.x),s.y-1-i32(p.y)),0);}`;
+// One sample of the multisampled depth, as WebGL's depth blit takes it.
+const depthWGSL=`@group(0)@binding(0)var d:texture_depth_multisampled_2d;
+@fragment fn main(@builtin(position)p:vec4f)->@location(0)vec4f{return vec4f(textureLoad(d,vec2i(p.xy),0),0.,0.,1.);}`;
+
+export async function makeGpuPost(device,{format,sceneFormat,hdr,samples,post,module}){
+  const T=GPUTextureUsage,S=GPUShaderStage.FRAGMENT;
+  const quad=await module(quadWGSL,"quad");
+  const linear=device.createSampler({magFilter:"linear",minFilter:"linear"});
+  const nearest=device.createSampler({magFilter:"nearest",minFilter:"nearest"});
+  const layouts=new Map();
+  function layout(entries){
+    const key=JSON.stringify(entries);
+    if(!layouts.has(key))layouts.set(key,device.createBindGroupLayout({entries:entries.map((e,binding)=>({binding,visibility:S,...e}))}));
+    return layouts.get(key);
+  }
+  const textureEntry=(sampleType="float",multisampled=false)=>({texture:{sampleType,multisampled}});
+  async function pipeline(code,label,target,{flip=-1,blend,groups}){
+    const fs=await module(code,label);
+    return device.createRenderPipelineAsync({label,layout:device.createPipelineLayout({bindGroupLayouts:groups}),
+      vertex:{module:quad,entryPoint:"main",constants:{flip}},
+      fragment:{module:fs,entryPoint:"main",targets:[{format:target,...(blend&&{blend})}]},primitive:{topology:"triangle-list"}});
+  }
+  const halveLayout=layout([textureEntry(),{sampler:{type:"filtering"}}]);
+  const halve=await pipeline(halveWGSL,"mipmap","rgba8unorm",{groups:[halveLayout]});
+  const blitLayout=layout([textureEntry()]);
+  const blit=await pipeline(blitWGSL,"blit",format,{flip:1,groups:[blitLayout]});
+  const passes={};
+  let depthCopy;
+  if(hdr){
+    depthCopy=await pipeline(depthWGSL,"depth copy","r32float",{groups:[layout([textureEntry("depth",true)])]});
+    const targets={occlusion:"r8unorm",prefilter:"rgba16float",down:"rgba16float",up:"rgba16float",composite:format};
+    const add={color:{srcFactor:"one",dstFactor:"one"},alpha:{srcFactor:"one",dstFactor:"one"}};
+    await Promise.all(Object.entries(targets).map(async ([name,target])=>{
+      const {code,textures,uniforms}=post[name];
+      const inputs=layout(textures.flatMap(t=>t==="depth"?[textureEntry("unfilterable-float"),{sampler:{type:"non-filtering"}}]:[textureEntry(),{sampler:{type:"filtering"}}]));
+      const values=uniforms.fields.length?layout([{buffer:{type:"uniform"}}]):null;
+      const buffer=values&&device.createBuffer({size:uniforms.size,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      passes[name]={textures,uniforms,inputs,buffer,data:buffer&&new Float32Array(uniforms.size/4),
+        group:values&&device.createBindGroup({layout:values,entries:[{binding:0,resource:{buffer}}]}),
+        pipeline:await pipeline(code,name,target,{flip:name==="composite"?1:-1,blend:name==="up"?add:null,groups:values?[inputs,values]:[inputs]})};
+    }));
+  }
+  let width=0,height=0,owned=[],views={},groups={};
+  const make=(w,h,format,usage,sampleCount=1)=>{const t=device.createTexture({size:[w,h],format,usage,sampleCount});owned.push(t);return t;};
+  function bind(name,inputs){
+    const p=passes[name];
+    return device.createBindGroup({layout:p.inputs,entries:p.textures.flatMap((t,i)=>[
+      {binding:2*i,resource:inputs[t]},{binding:2*i+1,resource:t==="depth"?nearest:linear}])});
+  }
+  function resize(w,h){
+    for(const t of owned)t.destroy();
+    owned=[];width=w;height=h;
+    const target=T.RENDER_ATTACHMENT,sampled=T.RENDER_ATTACHMENT|T.TEXTURE_BINDING;
+    views.ms=make(w,h,sceneFormat,target,samples).createView();
+    views.colour=make(w,h,sceneFormat,sampled).createView();
+    const depth=make(w,h,"depth24plus-stencil8",hdr?sampled:target,samples);
+    views.msDepth=depth.createView();
+    groups.blit=device.createBindGroup({layout:blitLayout,entries:[{binding:0,resource:views.colour}]});
+    if(!hdr)return;
+    groups.depthCopy=device.createBindGroup({layout:depthCopy.getBindGroupLayout(0),entries:[{binding:0,resource:depth.createView({aspect:"depth-only"})}]});
+    views.depth=make(w,h,"r32float",sampled).createView();
+    views.ao=make(Math.max(1,w>>1),Math.max(1,h>>1),"r8unorm",sampled).createView();
+    views.mips=[];
+    for(let i=0,bw=w>>1,bh=h>>1;i<5;i++,bw>>=1,bh>>=1)views.mips.push(make(Math.max(1,bw),Math.max(1,bh),"rgba16float",sampled).createView());
+    groups.occlusion=bind("occlusion",{depth:views.depth});
+    groups.prefilter=bind("prefilter",{colour:views.colour});
+    groups.down=views.mips.map((m,i)=>i&&bind("down",{colour:views.mips[i-1]}));
+    groups.up=views.mips.map((m,i)=>i<4&&bind("up",{colour:views.mips[i+1]}));
+    groups.composite=bind("composite",{colour:views.colour,bloom:views.mips[0],shade:views.ao,depth:views.depth});
+  }
+  function values(name,set){
+    const p=passes[name];
+    for(const f of p.uniforms.fields){
+      const v=set[f.name];
+      if(typeof v==="number")p.data[f.offset>>2]=v;else p.data.set(v,f.offset>>2);
+    }
+    device.queue.writeBuffer(p.buffer,0,p.data);
+  }
+  function run(encoder,view,pipeline,inputs,uniforms,load="clear"){
+    const pass=encoder.beginRenderPass({colorAttachments:[{view,loadOp:load,clearValue:[0,0,0,1],storeOp:"store"}]});
+    pass.setPipeline(pipeline);pass.setBindGroup(0,inputs);
+    if(uniforms)pass.setBindGroup(1,uniforms);
+    pass.draw(3);pass.end();
+  }
+  return {
+    begin(w,h){
+      if(w!==width||h!==height)resize(w,h);
+      return {colorAttachments:[{view:views.ms,resolveTarget:views.colour,loadOp:"clear",clearValue:[0,0,0,0],storeOp:"discard"}],
+        depthStencilAttachment:{view:views.msDepth,depthClearValue:1,depthLoadOp:"clear",depthStoreOp:hdr?"store":"discard",
+          stencilClearValue:0,stencilLoadOp:"clear",stencilStoreOp:"discard"}};
+    },
+    finish(encoder,canvas,{lens,glow=[1,1,1],exposure=1,bloom=.06,shade=.85,sharpen=.5}){
+      const screen=canvas.createView();
+      if(!hdr){run(encoder,screen,blit,groups.blit);return;}
+      run(encoder,views.depth,depthCopy,groups.depthCopy);
+      values("occlusion",{lens,radius:.55});
+      run(encoder,views.ao,passes.occlusion.pipeline,groups.occlusion,passes.occlusion.group);
+      values("prefilter",{threshold:1.05});
+      run(encoder,views.mips[0],passes.prefilter.pipeline,groups.prefilter,passes.prefilter.group);
+      for(let i=1;i<views.mips.length;i++)run(encoder,views.mips[i],passes.down.pipeline,groups.down[i]);
+      for(let i=views.mips.length-2;i>=0;i--)run(encoder,views.mips[i],passes.up.pipeline,groups.up[i],null,"load");
+      const m=Math.max(...glow);
+      values("composite",{lens,grade:[bloom,shade,sharpen,exposure],warm:glow.map(x=>x/m)});
+      run(encoder,screen,passes.composite.pipeline,groups.composite,passes.composite.group);
+    },
+    // WebGPU has no generateMipmap: halve each level into the next.
+    mipmaps(texture){
+      const encoder=device.createCommandEncoder();
+      for(let level=1;level<texture.mipLevelCount;level++){
+        const group=device.createBindGroup({layout:halveLayout,entries:[
+          {binding:0,resource:texture.createView({baseMipLevel:level-1,mipLevelCount:1})},{binding:1,resource:linear}]});
+        run(encoder,texture.createView({baseMipLevel:level,mipLevelCount:1}),halve,group);
+      }
+      device.queue.submit([encoder.finish()]);
+    },
+    destroy(){for(const t of owned)t.destroy();for(const p of Object.values(passes))p.buffer?.destroy();}
   };
 }
