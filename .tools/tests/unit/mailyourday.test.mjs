@@ -28,7 +28,7 @@ const fill = (s, { mailDate = new Date(), messageId } = {}) => {
   return out.replace(/\r?\n/g, '\r\n');
 };
 const fixture = (name, o) => fill(readFileSync(new URL(name, FIX), 'utf8'), o);
-const parse = async (raw) => { const { default: PostalMime } = await import(new URL('node_modules/postal-mime/src/postal-mime.js', MAIL).href); return PostalMime.parse(raw); };
+const parse = async (raw) => { const { default: PostalMime } = await import(new URL('node_modules/postal-mime/dist/esm/postal-mime.js', MAIL).href); return PostalMime.parse(raw); };
 const spotted = async (name, zone = 'Europe/London') => {
   const { spotEmail } = await load('src/spot.js');
   const e = await parse(fixture(name));

@@ -39,12 +39,16 @@ export async function probe(svc) {
 export default {
   async scheduled(event, env) {
     const SITE = env.TICK_SITE || APPS_SITE;
+    // (the site asked through the APPS service binding (wrangler.toml), straight to the inflite-apps Worker: a plain
+    // fetch of its workers.dev address from a Worker on the same account is answered 404 by Cloudflare before it gets
+    // there, so every job and every report went nowhere. The same address in the URL, so its TICK_HOST check still holds)
+    const site = env.APPS?.fetch ? (url, init) => env.APPS.fetch(url, init) : (url, init) => fetch(url, init);
     // (each job: { path, ok, ms }, having said why in the log where it didn't go (wrangler.toml's [observability]))
     const ask = async (path, secret) => {
       if (!secret) { console.error(path, "no secret set"); return { path, ok: false, ms: null }; }
       const t0 = Date.now();
       try {
-        const r = await fetch(SITE + path, { method: "POST", redirect: "manual", headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(55000) });
+        const r = await site(SITE + path, { method: "POST", redirect: "manual", headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(55000) });
         await r.body?.cancel();
         if (r.ok) return { path, ok: true, ms: Date.now() - t0 };
         console.error(path, r.status);
@@ -66,7 +70,7 @@ export default {
     // (status.inflite.ai's: what was found, kept by the site)
     if (env.INFLIGHT_TICK_SECRET) {
       try {
-        const r = await fetch(SITE + "/api/status/report", { method: "POST", redirect: "manual", headers: { Authorization: `Bearer ${env.INFLIGHT_TICK_SECRET}`, "Content-Type": "application/json" },
+        const r = await site(SITE + "/api/status/report", { method: "POST", redirect: "manual", headers: { Authorization: `Bearer ${env.INFLIGHT_TICK_SECRET}`, "Content-Type": "application/json" },
           body: JSON.stringify({ checks, jobs, apis }), signal: AbortSignal.timeout(20000) });
         await r.body?.cancel();
         if (!r.ok) { console.error("/api/status/report", r.status); failed.push("/api/status/report"); }

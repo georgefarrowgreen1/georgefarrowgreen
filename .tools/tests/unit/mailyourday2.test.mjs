@@ -40,7 +40,7 @@ const fill = (s, { mailDate = new Date(), messageId } = {}) => {
 };
 const raw = (name) => readFileSync(new URL(name, FIX), 'utf8');
 const fixture = (name, o) => fill(raw(name), o);
-const parse = async (r) => { const { default: PostalMime } = await import(new URL('node_modules/postal-mime/src/postal-mime.js', MAIL).href); return PostalMime.parse(r); };
+const parse = async (r) => { const { default: PostalMime } = await import(new URL('node_modules/postal-mime/dist/esm/postal-mime.js', MAIL).href); return PostalMime.parse(r); };
 const read = async (name, what) => {
   const e = await parse(fixture(name));
   const o = { html: e.html || '', text: e.text || '', subject: e.subject || '', sender: e.from.address, fromName: e.from.name, mailDate: Date.now(), zone: Z };

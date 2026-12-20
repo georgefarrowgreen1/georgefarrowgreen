@@ -1,3 +1,4 @@
+// @ts-check
 // Accounts going: "Delete my account", the admin's delete, and one nobody has used for a year (functions/_retention.js).
 import { db, DAY } from "./_pigeon.js";
 import { removeFromGroups } from "./_groups.js";
@@ -18,6 +19,19 @@ import { closeWorkspaces } from "./_workspaces.js";
 import { avatarKey, posterKey } from "./_profile.js";
 export { avatarKey };
 
+/** @typedef {import("./_account.js").Env} Env */
+/** @typedef {import("./_account.js").D1Database} D1Database */
+/**
+ * (functions/_reacts.js dropReacts: its own file isn't checked, and it's inferred to need both a user and a group)
+ * @typedef {(env: Env, which: { user?: string, group?: string }) => Promise<void>} DropReactsFn
+ */
+
+/**
+ * Everything kept with the account id, and the account itself, gone.
+ * @param {Env} env
+ * @param {string} id
+ * @returns {Promise<void>}
+ */
 export async function removeAccount(env, id) {
   await closeWorkspaces(env, id);
   await continuitydb(env);
@@ -31,9 +45,9 @@ export async function removeAccount(env, id) {
   await dropMarkets(env, id);
   await dropToday(env, id);
   await dropFiles(env, id);
-  await dropReacts(env, { user: id });
+  await /** @type {DropReactsFn} */ (dropReacts)(env, { user: id });
   await removeFromGroups(env, id);
-  const D = await db(env);
+  const D = /** @type {D1Database} */ (await db(env));
   if (env.BIO_R2) await env.BIO_R2.delete([avatarKey(id), posterKey(id)]);
   const { results } = await D.prepare("SELECT id FROM pg_msgs WHERE photo = 1 AND (sender = ?1 OR recipient = ?1)").bind(id).all();
   if (env.BIO_R2 && results.length) await env.BIO_R2.delete(results.map((r) => `pigeon/${r.id}`));
