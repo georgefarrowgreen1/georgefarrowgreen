@@ -1162,3 +1162,92 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
   .ac-screen.ac-large .ac-metrics b {font-size:min(40px,26cqi)}
   .ac-screen.ac-large .ac-metrics small {font-size:12px}
 }
+
+/* Companion 2: suggestions arrive like notifications, over the top of the ride,
+   and the ride reads as the next move first, then one big number, then the rest. */
+dialog.ac-screen {--ac-note-top:calc(max(env(safe-area-inset-top),14px) + 58px)}
+.ac-screen .ac-notes {position:fixed;z-index:6;top:var(--ac-note-top);inset-inline:max(10px,env(safe-area-inset-left));
+  display:grid;gap:8px;pointer-events:none;max-width:520px;margin-inline:auto}
+.ac-screen .ac-note {pointer-events:auto;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px 11px;
+  padding:11px 8px 11px 12px;border-radius:24px;touch-action:pan-y;user-select:none;
+  background:light-dark(#fbfffff2,#0c2238f0);color:var(--ac-ink);
+  box-shadow:inset 0 1px 1px light-dark(#fff,#ffffff2a),inset 0 0 0 1px light-dark(#0b2b4617,#ffffff1a),0 14px 34px -10px #021a2e8c;
+  -webkit-backdrop-filter:blur(28px) saturate(160%);backdrop-filter:blur(28px) saturate(160%);
+  transition:opacity .24s,translate .24s,scale .24s}
+.ac-screen .ac-note-icon {grid-row:1/3;display:grid;place-items:center;width:38px;height:38px;border-radius:14px;color:var(--ac-mint);background:light-dark(#42c5aa2b,#71ffdb20)}
+.ac-screen .ac-note[data-tone=warn] .ac-note-icon {color:var(--ac-amber);background:light-dark(#f0864a2b,#ffb07a22)}
+.ac-screen .ac-note[data-tone=good] .ac-note-icon {color:var(--ac-pink);background:light-dark(#e04f7b22,#ff9ab622)}
+.ac-screen .ac-note[data-tone=info] .ac-note-icon {color:var(--ac-blue);background:light-dark(#449ed52e,#68b3ef22)}
+.ac-screen .ac-note-text {grid-row:1/3;min-width:0}
+.ac-screen .ac-note-text b {display:block;font:700 15.5px/1.2 var(--font-d,system-ui);letter-spacing:-.03em}
+.ac-screen .ac-note-text p {margin:2px 0 0;font-size:13px;line-height:1.3;color:var(--ac-soft)}
+.ac-screen .ac-note:not(:has(.ac-note-go)) .ac-note-text {grid-column:2}
+.ac-screen .ac-note button {min-height:40px;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+.ac-screen .ac-note .ac-note-go {grid-row:1/3;padding-inline:14px;font-size:14px;background:var(--ac-pearl);color:#052e31;box-shadow:inset 0 1px 1px #fff,0 3px 10px #01291826}
+.ac-screen .ac-note .ac-note-x {grid-row:1/3;width:40px;padding:0;background:none;color:var(--ac-soft)}
+.ac-screen .ac-note:has(.ac-note-go) {grid-template-columns:auto minmax(0,1fr) auto auto}
+.ac-screen .ac-note:has(.ac-note-go) .ac-note-x {grid-column:4}
+.ac-screen .ac-note-out,.ac-screen .ac-note-done {opacity:0;scale:.96;translate:0 -12px}
+.ac-screen .ac-note-swipe {opacity:0;translate:110% 0}
+@media (prefers-reduced-motion:no-preference) {
+  .ac-screen .ac-note {animation:ac-note-in .42s cubic-bezier(.2,.9,.25,1.15)}
+  @keyframes ac-note-in {from {opacity:0;translate:0 -26px;scale:.94}}
+}
+/* the next move, first: how far, which way, onto what; the road you're on beneath it */
+.ac-screen .ac-guidance {grid-template-columns:minmax(0,1fr) auto;row-gap:2px}
+.ac-screen .ac-guidance > strong {grid-row:2;grid-column:1/-1;font:600 14px/1.25 var(--font);letter-spacing:-.01em;color:var(--ac-soft)}
+.ac-screen .ac-guidance > strong::before {content:"On ";}
+.ac-screen .ac-instruction {grid-row:1;grid-column:1;font:700 clamp(19px,5.6vw,24px)/1.15 var(--font-d,system-ui);letter-spacing:-.035em;color:var(--ac-ink);flex-wrap:wrap;column-gap:7px}
+.ac-screen .ac-instruction svg {width:34px;height:34px;padding:5px;border-radius:12px;color:#052e31;background:var(--ac-pearl);box-shadow:inset 0 1px 1px #fff,0 3px 9px #01291826}
+.ac-screen .ac-instruction .ac-dist {font-size:1.3em;letter-spacing:-.05em;color:var(--ac-mint)}
+.ac-screen .ac-near .ac-instruction svg {background:linear-gradient(160deg,#ffe2c6,#ffb07a)}
+.ac-screen .ac-near .ac-instruction .ac-dist {color:var(--ac-amber)}
+.ac-screen .ac-guidance > .online {grid-row:1;grid-column:2}
+/* one big number, then three, then two */
+.ac-screen:not(.ac-large) .ac-metrics {grid-template-columns:repeat(6,minmax(0,1fr))}
+.ac-screen:not(.ac-large) .ac-metrics div {grid-column:span 2}
+.ac-screen:not(.ac-large) .ac-metrics div:first-child {grid-column:1/-1;padding-block:8px 10px}
+.ac-screen:not(.ac-large) .ac-metrics div:nth-child(n+5) {grid-column:span 3}
+.ac-screen:not(.ac-large) .ac-metrics div:first-child b {font-size:clamp(38px,12vw,54px);letter-spacing:-.06em}
+.ac-screen:not(.ac-large) .ac-metrics div:first-child b span {font-size:.42em}
+.ac-screen:not(.ac-large) .ac-metrics div:nth-child(-n+3)::after {display:none}
+.ac-screen:not(.ac-large) .ac-metrics div:nth-child(-n+4)::after {content:"";display:block;position:absolute;inset:auto 10px 0;height:1px;background:var(--ac-line)}
+@media (max-height:700px) and (orientation:portrait) {
+  .ac-screen:not(.ac-large) .ac-metrics div:first-child {padding-block:4px 6px}
+  .ac-screen:not(.ac-large) .ac-metrics div:first-child b {font-size:34px}
+  .ac-screen:not(.ac-large) .ac-metrics div {padding-block:5px}
+}
+@media (orientation:landscape) {
+  .ac-screen .ac-notes {inset-inline:auto max(10px,env(safe-area-inset-right));width:min(420px,46vw)}
+  .ac-screen:not(.ac-large) .ac-metrics div:first-child b {font-size:clamp(28px,5vw,40px)}
+}
+/* (compact: two lines, over the headline rather than the turn choices) */
+.ac-screen .ac-note {padding:7px 6px 7px 9px;gap:2px 9px;border-radius:20px}
+.ac-screen .ac-note-icon {width:32px;height:32px;border-radius:11px}
+.ac-screen .ac-note-text :is(b,p) {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ac-screen .ac-note-text b {font-size:14.5px}
+.ac-screen .ac-note-text p {font-size:12.5px;margin-top:1px}
+.ac-screen .ac-note .ac-note-go {min-height:36px;padding-inline:12px;font-size:13.5px}
+.ac-screen .ac-note .ac-note-x {width:34px;min-height:36px}
+@media (max-height:640px) and (orientation:portrait) {
+  .ac-screen:not(.ac-large) .ac-metrics {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ac-screen:not(.ac-large) .ac-metrics div,.ac-screen:not(.ac-large) .ac-metrics div:first-child,.ac-screen:not(.ac-large) .ac-metrics div:nth-child(n+5) {grid-column:auto;padding-block:5px}
+  .ac-screen:not(.ac-large) .ac-metrics div:first-child b {font-size:inherit}
+  .ac-screen:not(.ac-large) .ac-metrics div:nth-child(-n+4)::after {display:none}
+  .ac-screen:not(.ac-large) .ac-metrics div:nth-child(-n+3)::after {content:"";display:block;position:absolute;inset:auto 10px 0;height:1px;background:var(--ac-line)}
+}
+@media (orientation:landscape) and (max-height:500px) {
+  .ac-screen .ac-guidance > strong {font-size:13px}
+  .ac-screen .ac-instruction {font-size:16px;flex-wrap:nowrap;white-space:nowrap;min-width:0}
+  .ac-screen .ac-instruction svg {width:24px;height:24px;padding:3px;border-radius:8px}
+  .ac-screen .ac-instruction .ac-dist {font-size:1.1em}
+  .ac-screen:not(.ac-large) .ac-metrics {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ac-screen:not(.ac-large) .ac-metrics div,.ac-screen:not(.ac-large) .ac-metrics div:first-child,.ac-screen:not(.ac-large) .ac-metrics div:nth-child(n+5) {grid-column:auto;padding-block:5px}
+  .ac-screen:not(.ac-large) .ac-metrics div:first-child b {font-size:inherit}
+  .ac-screen:not(.ac-large) .ac-metrics div:nth-child(-n+4)::after {display:none}
+  .ac-screen:not(.ac-large) .ac-metrics div:nth-child(-n+3)::after {content:"";display:block;position:absolute;inset:auto 10px 0;height:1px;background:var(--ac-line)}
+  .ac-screen .ac-notes {top:calc(max(env(safe-area-inset-top),5px) + 52px)}
+}
+.ac-screen .ac-instruction:has(.ac-onto) {flex-wrap:nowrap}
+.ac-screen .ac-instruction .ac-onto {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ac-screen .ac-instruction .ac-dist {white-space:nowrap;flex:none}

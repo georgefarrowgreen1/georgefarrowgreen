@@ -73,6 +73,13 @@ try{
     await page.goto(root+"/");
     await start();
     await panel.locator(".online").waitFor();
+    // A suggestion arrives like a notification. Taking it steers at the junction ahead.
+    const notes=panel.getByRole("region",{name:"Suggestions"});
+    await notes.getByText("Try Monte Fiamma").waitFor();
+    await notes.getByRole("button",{name:"Take it"}).click();
+    await notes.locator(".ac-note").waitFor({state:"detached"});
+    for(let i=0;i<60&&command?.kind!=="turn";i++)await page.waitForTimeout(100);
+    assert.equal(command?.kind,"turn","the suggestion's turn reached Astra");
     // Arriving from Passo Aurora, even the leftmost exit bends right.
     // The straight-ahead key must follow the shallower branch.
     assert.deepEqual(await page.evaluate(async()=>{
@@ -135,6 +142,10 @@ try{
     await click("Hazard");
     await panel.getByText("Received by Astra").waitFor();
     assert.equal(command.kind,"hazard");
+    await notes.getByText("Losing the wheel").waitFor();
+    await notes.getByRole("button",{name:"Ask to wait"}).click();
+    for(let i=0;i<60&&command?.kind!=="wait";i++)await page.waitForTimeout(100);
+    assert.equal(command?.kind,"wait","the suggestion asked the group to ease up");
     wheelGap=false;
     await panel.getByText("Live",{exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(()=>window.alerts),[70,[60,70,90],[140,80,140],[140,80,140]]);

@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.13.1";
-export const NEWS = "Pair two Zwift controllers, such as a Play set or a Click for each hand: either one shifts. Astra Companion gains a large-numbers layout for bar mounts, a 3-second power field and a summary when you press Lap.";
+export const BUILD = "11.14.1";
+export const NEWS = "Astra Companion, rethought: smart suggestions arrive like notifications, such as a road that gets you home on time, a climb for a hard interval, a steep ramp ahead or a gap opening in the group, each with one tap to act. The ride now leads with your next move and one big number.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
