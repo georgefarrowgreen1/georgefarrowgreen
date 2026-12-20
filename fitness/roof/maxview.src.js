@@ -38,6 +38,7 @@ function host(ctx) {
     openDay: (day) => ctx.open.day(day),
     rhythmSetup: () => ctx.open.rhythmSetup(),
     openWorkouts: () => ctx.open.workouts(),
+    download: (w, day) => ctx.open.sendDevice(w.id, day),
     openAct: (a) => ctx.open.act(a?.id ?? a),
     upload: () => ctx.upload(),
     youMenu: () => (ctx.fw.settings ? ctx.fw.settings() : ctx.open.settings(null)),

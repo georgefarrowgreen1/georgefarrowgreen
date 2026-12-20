@@ -765,7 +765,7 @@ export function mountSocial(el, opts) {
     }
     for (const selector of [".top", ".streak", ".rail"]) {
       const node = shell.querySelector(selector), next = template.content.querySelector(selector);
-      if (!node.isEqualNode(next)) node.replaceWith(next);
+      if (node && next && !node.isEqualNode(next)) node.replaceWith(next); // (no streak where it's left out: opts.noStreak)
     }
     for (const node of [...list.children]) if (!old.has(node.dataset.slot)) node.remove();
     const fresh = new Map();

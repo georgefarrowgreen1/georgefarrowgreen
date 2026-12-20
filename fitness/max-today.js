@@ -5,8 +5,10 @@
 import { cw, analysis, top, fig, figs, btn, seg, sessionChart, zoneBlocks, num, hm, X } from "./max-shell.js";
 import { dial, profile as profileChart } from "./max-charts.js";
 import { openDive } from "./max-you.js";
-import { S, TODAY, h, rhDay, rhythmOn, plannedOn, wkById, measure, paceFor, actsOn, sumOf, dist, recordRide, nightsSeries, FEEL, setFeel, openWorkout, openDay, rhythmSaid, rhythmSetup } from "./max-host.js";
+import { S, TODAY, h, rhDay, rhythmOn, plannedOn, wkById, measure, paceFor, actsOn, sumOf, dist, recordRide, nightsSeries, FEEL, setFeel, openWorkout, openDay, rhythmSaid, rhythmSetup, download } from "./max-host.js";
 
+// (the hero is the day's card: a route planned for today goes beneath it, route-plan.js; its day as the plan keys it)
+const dayKey = (d) => { const t = new Date(d); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
 const dateSaid = (d) => new Date(d).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
 
 export function maxToday() {
@@ -22,7 +24,7 @@ function hero(w, id, done, r, A) {
   if (done.length) {
     const a = done[0], s = sumOf(a) || a.sum || {};
     const blocks = zoneBlocks(s.zones);
-    return h("section.mx-hero", { "aria-label": "Today's ride" },
+    return h("section.mx-hero", { "aria-label": "Today's ride", "data-k": "daycard", "data-session-day": dayKey(TODAY) },
       h("div.mx-hero-top", {},
         h("div.mx-hero-t", {}, h("p.mx-kicker", { text: `${dateSaid(TODAY)}, done` }), h("h2", { text: a.name || "Today's ride" }),
           h("p.mx-hero-why", { text: X.rideVerdict(s, null, A.ftp)?.kind + (w ? `, for ${w.name}` : "") })),
@@ -31,20 +33,21 @@ function hero(w, id, done, r, A) {
       h("div.mx-hero-acts", {}, btn("Open the ride", () => openDive(a), { ic: "pulse" })));
   }
   if (!w) {
-    return h("section.mx-hero.mx-rest", { "aria-label": "Today" },
+    return h("section.mx-hero.mx-rest", { "aria-label": "Today", "data-k": "daycard", "data-session-day": dayKey(TODAY) },
       h("div.mx-hero-top", {}, h("div.mx-hero-t", {}, h("p.mx-kicker", { text: dateSaid(TODAY) }), h("h2", { text: id === "event" ? "Event day" : "Rest day" }),
         h("p.mx-hero-why", { text: r?.why || (rhythmOn() ? "Recovery is where the training lands. Eat well, sleep long, keep the legs moving." : "No plan yet: set one up and Today tells you what to ride.") }))),
       !rhythmOn() && h("div.mx-hero-acts", {}, btn("Set up your plan", () => rhythmSetup({ first: true }), { ic: "plan" })));
   }
   const m = measure(w, paceFor(w.sport));
-  return h("section.mx-hero", { "aria-label": "Today's session" },
+  return h("section.mx-hero", { "aria-label": "Today's session", "data-k": "daycard", "data-session-day": dayKey(TODAY) },
     h("div.mx-hero-top", {},
       h("div.mx-hero-t", {}, h("p.mx-kicker", { text: dateSaid(TODAY) }), h("h2", { text: w.name }), r?.why && h("p.mx-hero-why", { text: r.why })),
       figs(3, fig("Time", hm(m.secs)), fig("Stress", num(m.tss), "TSS"), fig("Intensity", num(m.iF, 2), "IF"))),
     h("div.mx-hero-chart", {}, sessionChart(w, { w: cw(12, { bleed: true }), h: 190 })),
     h("div.mx-hero-acts", {},
       btn("Start this session", () => recordRide(), { ic: "record" }),
-      btn("Steps and files", () => openWorkout(w), { kind: "quiet", ic: "download" }),
+      w.sport !== "strength" && btn("Download", () => download(w, TODAY), { kind: "quiet", ic: "download" }),
+      btn("Steps", () => openWorkout(w), { kind: "quiet", ic: "list" }),
       btn("Change", () => openDay(TODAY), { kind: "quiet", ic: "swap" }),
       r?.fuel && h("span.mx-chip", { text: typeof r.fuel === "string" ? r.fuel : r.fuel.said || "Fuel the ride" })));
 }
