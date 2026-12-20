@@ -320,11 +320,11 @@ export function openSettings(ctx, page = null) {
       const g = S.strava;
       if (!g?.on) {
         box.replaceChildren(el("p", { class: "fxs-lead", text: "Your rides, runs and swims from Strava, in Fitness by themselves." }),
-          ui.list([ui.row({ lead: el("b", { class: "fxs-num", text: "1" }), title: "Say yes on Strava’s page", sub: "Fitness asks to read your activities, the private ones too" }),
+          ui.list([ui.row({ lead: el("b", { class: "fxs-num", text: "1" }), title: "Say yes on Strava’s page", sub: "Fitness asks to read your activities, the private ones too, and to send Strava the ones you choose" }),
             ui.row({ lead: el("b", { class: "fxs-num", text: "2" }), title: "Back here, they come in", sub: "The last six months, then each new one" })], { label: "How" }),
           stravaLink(() => "Connect Strava"),
           foot("Strava opens on its own; come back here when it says you’re connected."),
-          foot("Fitness only reads: it never posts to Strava or changes anything there. Disconnect here or on Strava at any time; what’s already in Fitness stays."),
+          foot("Fitness only sends Strava the rides you choose, with Send to Strava on each one, and never changes anything else there. Disconnect here or on Strava at any time; what’s already in Fitness stays."),
           leaving("strava", false) || "");
         return;
       }
@@ -344,6 +344,9 @@ export function openSettings(ctx, page = null) {
         g.ok ? ui.btn("Check Now", { act: "check", run: (e) => check(e.currentTarget) }) : stravaLink(() => "Connect Strava Again"),
         !g.ok ? foot("Strava opens on its own; come back here when it says you’re connected.") : "",
         foot("Strava tells Fitness as each new activity’s saved, so it shows up a minute or two after it’s on Strava."),
+        // (connected before Fitness asked to send, or with Upload your activities unticked: once more, to send rides too)
+        g.ok && !g.up ? foot("To send your rides to Strava, connect again and leave Upload your activities ticked. What’s in Fitness stays as it is.") : "",
+        g.ok && !g.up ? stravaLink(() => "Connect Strava Again") : "",
         g.ok ? ui.btn(g.back ? "Carry On Bringing Them In" : "Bring In All Your Rides", { act: "all", run: (e) => all(e.currentTarget) }) : "",
         leaving("strava", true) || "",
         el("p", { class: "fxs-foot fxs-powered", text: "Powered by Strava" }));
@@ -427,7 +430,7 @@ export function openSettings(ctx, page = null) {
     };
     draw();
     track(box, draw);
-    if (S.strava?.ready !== false && !S.strava?.on) askStrava();
+    if (S.strava?.ready !== false && (!S.strava?.on || (S.strava.ok && !S.strava.up))) askStrava();
     return box;
   }
 
@@ -438,7 +441,7 @@ export function openSettings(ctx, page = null) {
     }catch{if(current())toast("Couldn’t load Companion. Reconnect and try again.");}
   }), numbers: numbersPage, units: unitsPage, nights: nightsPage, devices: devicesPage, garmin: garminPage, strava: stravaPage, health: healthPage };
   function go(p) { prune(); h.push({ page: p, title: TITLES[p], body: BUILD[p]() }); }
-  function push(p) { if (p === "strava" && !S.strava?.on) askStrava(); go(p); }
+  function push(p) { if (p === "strava" && (!S.strava?.on || (S.strava.ok && !S.strava.up))) askStrava(); go(p); }
 
   const hero = { app: "fitness", name: "Fitness", line: "Your numbers, units and devices, kept with your account." };
   h = fw.sheet.open({ sheet: "fxsettings", title: "Fitness Settings", hero, body: root, app: "fitness",

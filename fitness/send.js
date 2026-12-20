@@ -82,3 +82,89 @@ export function sendWay(words, card, { hub = null, loc = globalThis.location } =
   const chat = chatPage(loc);
   return chat ? { url: chat + chatHash(words, card) } : null;
 }
+
+// ---- Send to Strava ----
+// Send to Strava, on each of your rides (functions/_strava.js stravaUpload): one tap sends its file as it's kept, and the
+// pill says how it's going till Strava says which activity it made, then opens it there. Both ride views use it (the
+// app's, activities.js, and InFlite's, roof/actsview.js), each with its own way to Strava's settings and to signing in.
+
+// What's said for each state Strava's in for a ride (the server's, or "sent" once Strava's taken it but not said which
+// activity it is after a minute) → { label, href } (a link to Strava), { label, busy } (waiting) or { label } (a tap):
+// null for none (one from Strava already, an example ride, or Strava not set up here)
+export const stravaHref = (id) => `https://www.strava.com/activities/${id}`;
+export function pillOf(state, strava) {
+  if ((state === "done" || state === "dup") && /^\d{1,20}$/.test(String(strava || ""))) return { label: "View on Strava", href: stravaHref(strava) };
+  if (state === "sending") return { label: "Sending to Strava…", busy: true };
+  if (state === "sent") return { label: "Strava’s still on it" };
+  if (state === "failed") return { label: "Send to Strava Again" };
+  if (state === "none" || state === "off" || state === "allow") return { label: "Send to Strava" };
+  return null;
+}
+// whether a ride can be sent at all: yours (not an example), not from Strava, and Strava set up here
+export const sendable = (a, strava) => !!a && !a.sample && !/^s\d{1,20}$/.test(a.id) && !!strava && strava.ready !== false;
+
+// how long the pill waits between asks while Strava works it through: about a minute in all
+const WAITS = [2000, 2000, 3000, 4000, 6000, 8000, 10000, 12000, 15000];
+// each ride's last word, so it reads right again as soon as it's opened again
+const known = new Map();
+
+// The pill: { A, S, h, toast, connect (to Strava's settings: not connected, or connected before Fitness asked to send),
+// lost (signed out) } → an element (span.strava-send, laid out as its pill alone: its pill swapped as the state moves on), or null
+export function stravaPill(a, { A, S, h, toast, connect, lost }) {
+  if (!sendable(a, S.strava)) return null;
+  const wrap = h("span.strava-send", {});
+  let seen = false, state = !S.strava.on ? "off" : known.get(a.id)?.state || null, strava = known.get(a.id)?.strava || null, timer = null, tries = 0;
+  const draw = () => {
+    const p = pillOf(state, strava);
+    wrap.replaceChildren(...(!p ? []
+      : p.href ? [h("a.pill.small.strava", { href: p.href, target: "_blank", rel: "noopener noreferrer", "data-k": "strava-view" }, p.label)]
+      : [h("button.pill.small", { type: "button", "data-k": "strava-send", disabled: !!p.busy, "aria-busy": p.busy ? "true" : null, onclick: tap }, p.label)]));
+  };
+  const take = (r) => {
+    state = r?.state || "none"; strava = r?.strava || null;
+    if (state !== "sending") known.set(a.id, { state, strava }); else known.delete(a.id);
+    if (S.strava && (state === "allow") !== !S.strava.up) S.strava = { ...S.strava, up: state !== "allow" };
+  };
+  // (the ride closed: no more asks)
+  const gone = () => { if (wrap.isConnected) seen = true; return seen && !wrap.isConnected; };
+  const wait = () => {
+    clearTimeout(timer);
+    if (state !== "sending") return;
+    if (tries >= WAITS.length) { state = "sent"; draw(); return; }
+    timer = setTimeout(async () => {
+      tries++;
+      if (gone()) return;
+      try { take(await A.stravaSent(a.id)); } catch (e) { if (e?.status === 401) return lost?.(); }
+      if (state === "done") toast("On Strava");
+      else if (state === "dup") toast("Strava had this one already");
+      else if (state === "failed") toast(said(), true);
+      draw(); wait();
+    }, WAITS[tries]);
+  };
+  const said = () => `Strava couldn’t take it${known.get(a.id)?.said ? `: ${known.get(a.id).said}` : ""}`;
+  async function tap() {
+    if (state === "off" || state === "allow") {
+      if (state === "allow") toast("Connect Strava again, with Upload your activities ticked, to send it rides");
+      return connect?.();
+    }
+    if (state === "sent") { state = "sending"; tries = WAITS.length - 1; draw(); return wait(); }
+    state = "sending"; tries = 0; draw();
+    let r;
+    try { r = await A.stravaSend(a.id); }
+    catch (e) { state = known.get(a.id)?.state || "none"; draw(); if (e?.status === 401) return lost?.(); return toast(e?.message || "That didn’t reach Strava. Try again.", true); }
+    take(r);
+    if (r?.said) known.set(a.id, { ...known.get(a.id), said: r.said });
+    if (state === "allow" || state === "off") { draw(); return tap(); }
+    if (state === "done") toast("On Strava");
+    else if (state === "dup") toast("Strava had this one already");
+    else if (state === "failed") toast(said(), true);
+    draw(); wait();
+  }
+  draw();
+  // (what it is now, asked as the ride opens: where it's connected and not known here already)
+  if (state == null) {
+    A.stravaSent(a.id).then((r) => { take(r); if (r?.said) known.set(a.id, { ...known.get(a.id), said: r.said }); draw(); wait(); },
+      (e) => { if (e?.status === 401) return lost?.(); state = "none"; draw(); });
+  }
+  return wrap;
+}

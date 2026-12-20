@@ -24,6 +24,7 @@ import { analysisToggle } from "../performance-view.js";
 import { listMap, kindMatches, rideKind, astraActivity, savedAstraActivityMap, journalCard, journalSummary, emptyActivityResults } from "../activity-overview.js";
 import { rideMapPicture, emit, A, C, F, HR_ZONES, M, P, S, SPORTS, Sheet, TODAY, U, XV, ZONES, actsOn, addDays, card, chooseFiles, clock, closeSheet, dateShort, dayLong, dayShort, dist, distNum, drawSheet, dropFile, dur, effortFigs, effortsOf, fileKey, fitnessSeries, formSaid, full, h, height, held, hm, icon, lightNow, load, mapCredit, mapsAlways, measure, mondayOf, needF, openSheet, pace, paceFor, pct, perSecond, plannedOn, plural, pushSheet, redraw, rh, rollAvg, routeOf, row, saveFile, section, setActs, sheetBack, sheetEl, sheetW, signed, speed, sportIcon, sportTile, startOfDay, stat, staying, stopped, store, sumOf, summarise, svgOf, timeOf, toast, upload as keepUploads, wait, wkById, zoneBars, zoneOf } from "./x.js";
 import { effortsSaid } from "../efforts.js";
+import { stravaPill } from "../send.js";
 import { effortsSeen } from "./todayview.js";
 
 // ---- the module's handle: the ctx the entry gave the last view or opener (its fw, core and open) ----
@@ -305,7 +306,8 @@ function actView(a) {
     h("div.sub.act-links", {}, h("button.pill.small", { type: "button", "data-k": "workout-review", onclick: (e) => openReview(a, x, e.currentTarget) }, "Workout review"),
       !a.sample && h("button.pill.small", { type: "button", "data-k": "rename", onclick: () => push(() => renameView(a), "rename") }, "Rename"),
       h("button.pill.small", { type: "button", "data-k": "share", onclick: () => push(rideShare(a, x, s), "share") }, icon("upload", 14, 2.4), "Share"),
-      /^s\d{1,20}$/.test(a.id) && h("a.pill.small.strava", { href: `https://www.strava.com/activities/${a.id.slice(1)}`, target: "_blank", rel: "noopener noreferrer" }, "View on Strava")),
+      /^s\d{1,20}$/.test(a.id) && h("a.pill.small.strava", { href: `https://www.strava.com/activities/${a.id.slice(1)}`, target: "_blank", rel: "noopener noreferrer" }, "View on Strava"),
+      stravaPill(a, { A, S, h, toast, lost, connect: () => { closeSheet(); X.open.settings("devices"); } })),
     planned && planned.sport === a.sport && h("div.sub", {}, h("span.tick-badge", {}, icon("check", 14, 3)), `From your plan: ${planned.name}`)));
   // the route, coloured by the power there (30 seconds' average) or plain
   const replay=analysisToggle(a,x,S.own,load,P().ftp,U.metric!==false);

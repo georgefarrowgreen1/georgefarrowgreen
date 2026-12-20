@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.23.2";
-export const NEWS = "Astra’s automatic gears are steadier: they no longer make a climb easier than the flat, hunt on rolling roads, or shift when you sprint, and resistance never fades away if you prefer a different cadence. Trainer recovery gives up after four failed tries, respects Release, and a long stall now stops the trainer.";
+export const BUILD = "11.24.1";
+export const NEWS = "Send any of your rides to Strava from the ride itself: tap Send to Strava, and once Strava has it the same button opens it there. Connected Strava before? Connect it again once, with Upload your activities ticked, to send rides.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

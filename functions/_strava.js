@@ -7,14 +7,16 @@
 //
 // What's kept (fx_strava): your Strava athlete's id; its tokens (six hours' access, and the refresh for the next),
 // locked as the site locks its secrets (functions/_atrest.js, bound to the account) and never sent to the page; the
-// newest start fetched, those already fetched, and how the last ask went. Disconnected (here, or on Strava, which tells
-// us): the tokens and the files still waiting go; the activities already in Fitness are yours, and stay.
+// newest start fetched, those already fetched, and how the last ask went; and whether Strava's let Fitness send it
+// activities (can_up: the "Upload your activities" box, ticked on Strava's page). Each activity you've sent it, and how
+// that went, is kept too (fx_strava_up: stravaUpload, below). Disconnected (here, or on Strava, which tells us): the
+// tokens, the files still waiting and what's been sent go; the activities already in Fitness are yours, and stay.
 //
 // Set up (the site's Cloudflare settings): STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET, from strava.com/settings/api,
 // whose Authorization Callback Domain is fitness.inflite.ai. STRAVA_API stands in for Strava in tests.
 import { HttpError, limit, hex, sha256, serverSecret } from "./_pigeon.js";
 import { lockVault, openVault } from "./_atrest.js";
-import { fitdb, tablesOnce, MAX_STORE } from "./_fitness.js";
+import { fitdb, tablesOnce, MAX_STORE, fileKey } from "./_fitness.js";
 
 const SITE = "https://www.strava.com";
 const base = (env) => (env.STRAVA_API || SITE).replace(/\/$/, "");
@@ -25,7 +27,7 @@ const SEEN = 600;                  // activities remembered as fetched
 const EVERY = 6 * 3600e3;          // asked anyway, now and then, should Strava's word of a new one go astray
 export const sNewKey = (userId, id) => `fitness/${userId}/strava/${id}`;
 const owner = (userId) => "fitness/strava|" + userId;
-const SCOPE = "read,activity:read_all";
+const SCOPE = "read,activity:read_all,activity:write";
 
 // (made once for each change to them, as Fitness's own are: functions/_fitness.js tablesOnce)
 const tables = (env) => tablesOnce(env, "strava", async (D) => {
@@ -45,6 +47,11 @@ const tables = (env) => tablesOnce(env, "strava", async (D) => {
   // before the app has read it: functions/_fitshare.js donesIn)
   await D.prepare("ALTER TABLE fx_strava_new ADD COLUMN secs INTEGER").run().catch(() => {});
   await D.prepare("ALTER TABLE fx_strava_new ADD COLUMN dist REAL").run().catch(() => {});
+  // (whether Strava takes activities from Fitness: those connected before it asked, not till they connect again)
+  await D.prepare("ALTER TABLE fx_strava ADD COLUMN can_up INTEGER NOT NULL DEFAULT 0").run().catch(() => {});
+  // (each of yours sent to Strava: Strava's upload, then its activity, and how it went: stravaUpload, below)
+  await D.prepare(`CREATE TABLE IF NOT EXISTS fx_strava_up (user_id TEXT NOT NULL, act TEXT NOT NULL, up TEXT, strava TEXT, state TEXT NOT NULL, said TEXT,
+    at INTEGER NOT NULL, checked INTEGER, PRIMARY KEY (user_id, act))`).run();
 });
 
 // ---- the way in: to Strava's page, and back, the state signed so the answer's only taken for the one who asked ----
@@ -87,10 +94,11 @@ export async function connectBack(env, userId, q) {
     await fetch(`${base(env)}/oauth/deauthorize`, { method: "POST", headers: { Authorization: `Bearer ${t.access_token}` }, signal: AbortSignal.timeout(15000) }).catch(() => {});
     return "taken";
   }
+  const canUp = /(^|,)activity:write(,|$)/.test(scope) ? 1 : 0;
   const name = [t.athlete?.firstname, t.athlete?.lastname].filter((x) => typeof x === "string" && x.trim()).join(" ").slice(0, 80) || null;
-  await D.prepare(`INSERT INTO fx_strava (user_id, athlete, access, refresh, exp, since, seen, last, due, back, ok, said, added, name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', NULL, 1, 0, 1, NULL, ?7, ?8)
-    ON CONFLICT(user_id) DO UPDATE SET athlete = ?2, access = ?3, refresh = ?4, exp = ?5, ok = 1, said = NULL, due = 1, name = ?8`)
-    .bind(userId, athlete, await lockVault(env, owner(userId), t.access_token), await lockVault(env, owner(userId), t.refresh_token), Number(t.expires_at) * 1000, now - FIRST * 86400e3, now, name).run();
+  await D.prepare(`INSERT INTO fx_strava (user_id, athlete, access, refresh, exp, since, seen, last, due, back, ok, said, added, name, can_up) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', NULL, 1, 0, 1, NULL, ?7, ?8, ?9)
+    ON CONFLICT(user_id) DO UPDATE SET athlete = ?2, access = ?3, refresh = ?4, exp = ?5, ok = 1, said = NULL, due = 1, name = ?8, can_up = ?9`)
+    .bind(userId, athlete, await lockVault(env, owner(userId), t.access_token), await lockVault(env, owner(userId), t.refresh_token), Number(t.expires_at) * 1000, now - FIRST * 86400e3, now, name, canUp).run();
   await ensureHook(env).catch((e) => console.error("strava webhook setup failed"));
   return "on";
 }
@@ -170,7 +178,10 @@ export async function fetchStrava(env, userId, { force = false } = {}) {
     try { token = await accessFor(env, D, g); } catch (e) { return e.status === 400 || e.status === 401 ? fail("revoked", 0) : fail("unreachable"); }
     const seen = new Set(JSON.parse(g.seen || "[]")), waiting = new Set((await D.prepare("SELECT id FROM fx_strava_new WHERE user_id = ?").bind(userId).all()).results.map((r) => r.id));
     for (const r of (await D.prepare("SELECT id FROM fx_acts WHERE user_id = ? AND id LIKE 's%'").bind(userId).all()).results) seen.add(r.id.slice(1));
-    const fresh = (xs) => xs.filter((a) => /^\d{1,20}$/.test(String(a.id)) && !a.manual && !seen.has(String(a.id)) && !waiting.has(String(a.id)));
+    // (and those Fitness sent Strava, or Strava had already: they're here already, as they were sent. By what's kept of
+    // them, and by the mark each is sent with, should Strava have made it before Fitness heard which it is)
+    for (const r of (await D.prepare("SELECT strava FROM fx_strava_up WHERE user_id = ? AND strava IS NOT NULL").bind(userId).all()).results) seen.add(r.strava);
+    const fresh = (xs) => xs.filter((a) => /^\d{1,20}$/.test(String(a.id)) && !a.manual && !seen.has(String(a.id)) && !waiting.has(String(a.id)) && !String(a.external_id || "").startsWith(SENT));
     let found = [], back = !!g.back, backAt = g.back_at || now, pageEnd = null;
     if (back) {
       // (all your history: back from where it's got to, a page at a time, till there's none older)
@@ -247,10 +258,10 @@ export async function stravaAll(env, userId) {
 // what the app's told: connected or not, how the last ask went, the files waiting
 export async function stravaOf(env, userId) {
   if (!stravaOn(env)) return { on: false, ready: false };
-  const D = await tables(env), g = await D.prepare("SELECT last, ok, said, added, back, back_at, name FROM fx_strava WHERE user_id = ?").bind(userId).first();
+  const D = await tables(env), g = await D.prepare("SELECT last, ok, said, added, back, back_at, name, can_up FROM fx_strava WHERE user_id = ?").bind(userId).first();
   if (!g) return { on: false, ready: true };
   const { results } = await D.prepare("SELECT id, start, name, sport, indoor, device FROM fx_strava_new WHERE user_id = ? ORDER BY start LIMIT 50").bind(userId).all();
-  return { on: true, ready: true, name: g.name || null, ok: !!g.ok, said: g.said || null, last: g.last || null, since: g.added, waiting: results.map((w) => ({ ...w, indoor: !!w.indoor })), ...(g.back ? { back: true, backAt: g.back_at } : {}) };
+  return { on: true, ready: true, up: !!g.can_up, name: g.name || null, ok: !!g.ok, said: g.said || null, last: g.last || null, since: g.added, waiting: results.map((w) => ({ ...w, indoor: !!w.indoor })), ...(g.back ? { back: true, backAt: g.back_at } : {}) };
 }
 export async function sWaitingFile(env, userId, id) {
   const D = await tables(env), row = await D.prepare("SELECT id FROM fx_strava_new WHERE user_id = ? AND id = ?").bind(userId, id).first();
@@ -263,11 +274,102 @@ export async function sDone(env, userId, id) {
   await D.prepare("DELETE FROM fx_strava_new WHERE user_id = ? AND id = ?").bind(userId, id).run();
   if (env.BIO_R2) await env.BIO_R2.delete(sNewKey(userId, id));
 }
+// ---- one of yours sent to Strava, as you ask on the ride: its file as it's kept here (Strava takes FIT, GPX and TCX,
+// gzipped or not), so nothing's made afresh and the phone needn't stay open ----
+// Strava works a file through in a few seconds, then says which activity it made (or that it had it already: a ride
+// your Garmin sent it too, say, and which that is). The app asks after it till it says (stravaUpState); each ask is
+// Strava's only while it's still working, and the app's share of Strava's allowance is kept to, as fetching's is.
+// What the ride's told: { state } — "off" (Strava not connected), "allow" (connected before Fitness asked to send, or
+// without the box ticked: connect again), "none" (not sent), "sending", "done" or "dup" (with strava: its activity's
+// id), "failed" (with said: Strava's words)
+const SENT = "inflite-";
+const DATA_TYPES = new Set(["fit", "gpx", "tcx"]);
+const upOut = (r) => ({ state: r.state, ...(r.strava ? { strava: r.strava } : {}), ...(r.said ? { said: r.said } : {}) });
+const words = (v) => String(v ?? "").replace(/<[^>]*>/g, " ").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+// (Strava's upload, as it says it → how it's gone: its activity, the one it had already, its error, gone, or still going)
+export function upOf(u) {
+  const aid = String(u?.activity_id ?? ""), err = words(u?.error);
+  if (/^\d{1,20}$/.test(aid)) return { state: "done", strava: aid };
+  if (err) {
+    const dup = /duplicate of\D{0,80}?(\d{1,20})/i.exec(err);
+    return dup ? { state: "dup", strava: dup[1] } : { state: "failed", said: err.replace(/^\S+\.(fit|gpx|tcx)(\.gz)?:?\s+/i, "") || "Strava couldn’t read it." };
+  }
+  if (/deleted/i.test(String(u?.status || ""))) return { state: "gone" };
+  return { state: "sending" };
+}
+// (an upload now, or a look at how one's going: within the app's share of Strava's allowance, uploads and looks apart)
+const upShare = (env, what) => limit(env, `fxstrava${what}`, what === "up" ? 30 : 90, 15 * 60e3).then(() => true, () => false);
+async function keepUp(D, userId, actId, up, o) {
+  if (o.state === "gone") { await D.prepare("DELETE FROM fx_strava_up WHERE user_id = ? AND act = ?").bind(userId, actId).run(); return { state: "none" }; }
+  const now = Date.now();
+  await D.prepare(`INSERT INTO fx_strava_up (user_id, act, up, strava, state, said, at, checked) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+    ON CONFLICT(user_id, act) DO UPDATE SET up = COALESCE(?3, up), strava = ?4, state = ?5, said = ?6, checked = ?7`).bind(userId, actId, up, o.strava || null, o.state, o.said || null, now).run();
+  return upOut(o);
+}
+const refused = async (D, userId) => { await D.prepare("UPDATE fx_strava SET can_up = 0 WHERE user_id = ?").bind(userId).run(); return { state: "allow" }; };
+export async function stravaUpload(env, userId, actId) {
+  if (!stravaOn(env)) throw new HttpError(503, "Strava isn’t set up here yet.");
+  if (/^s\d/.test(actId)) throw new HttpError(400, "That one came from Strava.");
+  const D = await tables(env), g = await D.prepare("SELECT * FROM fx_strava WHERE user_id = ?").bind(userId).first();
+  if (!g) return { state: "off" };
+  // (sent, or on its way: not again. Failed: again, as you ask)
+  const had = await D.prepare("SELECT * FROM fx_strava_up WHERE user_id = ? AND act = ?").bind(userId, actId).first();
+  if (had && had.state !== "failed") return upOut(had);
+  if (!g.can_up) return { state: "allow" };
+  const a = await (await fitdb(env)).prepare("SELECT name, type, gz, indoor FROM fx_acts WHERE user_id = ? AND id = ?").bind(userId, actId).first();
+  const obj = a && env.BIO_R2 ? await env.BIO_R2.get(fileKey(userId, actId)) : null;
+  if (!obj) throw new HttpError(404, "That activity isn’t here any more.");
+  await limit(env, `fxstravaup:${userId}`, 30, 3600e3);
+  if (!(await upShare(env, "up"))) throw new HttpError(429, "Strava’s busy just now. Try again in a few minutes.");
+  let token;
+  try { token = await accessFor(env, D, g); }
+  catch (e) {
+    if (e.status !== 400 && e.status !== 401) throw new HttpError(502, "Strava isn’t answering. Try again in a moment.");
+    await D.prepare("UPDATE fx_strava SET ok = 0, said = 'revoked' WHERE user_id = ?").bind(userId).run();
+    return { state: "allow" };
+  }
+  const type = DATA_TYPES.has(a.type) ? a.type : "fit", dataType = type + (a.gz ? ".gz" : "");
+  const form = new FormData();
+  form.append("file", new Blob([await obj.arrayBuffer()], { type: "application/octet-stream" }), `${actId}.${dataType}`);
+  form.append("data_type", dataType);
+  form.append("name", String(a.name || "").slice(0, 80) || "Activity");
+  form.append("external_id", SENT + actId);
+  if (a.indoor) form.append("trainer", "1");
+  const r = await fetch(`${base(env)}/api/v3/uploads`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form, signal: AbortSignal.timeout(45000) }).catch(() => null);
+  if (!r) throw new HttpError(502, "Strava isn’t answering. Try again in a moment.");
+  // (a token that can't send: the box left unticked on Strava's page, or Strava's taken it back since)
+  if (r.status === 401 || r.status === 403) return refused(D, userId);
+  if (r.status === 429) throw new HttpError(429, "Strava’s busy just now. Try again in a few minutes.");
+  const u = await r.json().catch(() => null);
+  if (r.status >= 500 || !u || typeof u !== "object") throw new HttpError(502, "Strava couldn’t take it just now. Try again in a moment.");
+  const up = /^\d{1,20}$/.test(String(u.id_str ?? u.id ?? "")) ? String(u.id_str ?? u.id) : null;
+  const o = r.ok ? upOf(u) : { state: "failed", said: words(u.message) || "Strava couldn’t take it." };
+  return keepUp(D, userId, actId, up, !up && o.state === "sending" ? { state: "failed", said: "Strava didn’t say it had it." } : o);
+}
+// How one's going: as it's kept; still sending, Strava asked (no more than every two seconds)
+export async function stravaUpState(env, userId, actId) {
+  if (!stravaOn(env)) return { state: "off" };
+  const D = await tables(env), row = await D.prepare("SELECT * FROM fx_strava_up WHERE user_id = ? AND act = ?").bind(userId, actId).first();
+  const g = await D.prepare("SELECT * FROM fx_strava WHERE user_id = ?").bind(userId).first();
+  if (!g) return { state: "off" };
+  if (!row) return { state: g.can_up ? "none" : "allow" };
+  if (row.state !== "sending" || !row.up || (row.checked && Date.now() - row.checked < 2000)) return upOut(row);
+  if (!(await upShare(env, "look"))) return upOut(row);
+  let u;
+  try { u = await get(env, await accessFor(env, D, g), `/uploads/${row.up}`); }
+  catch (e) {
+    if (e.status === 401 || e.status === 403) { await refused(D, userId); return upOut(row); }
+    if (e.status === 404) return keepUp(D, userId, actId, null, { state: "failed", said: "Strava lost it. Send it again." });
+    return upOut(row);
+  }
+  return keepUp(D, userId, actId, null, upOf(u));
+}
 // Gone: the tokens and the files still waiting (Strava told too, where it's asked here)
 export async function forget(env, userId) {
   const D = await tables(env), { results } = await D.prepare("SELECT id FROM fx_strava_new WHERE user_id = ?").bind(userId).all();
   if (env.BIO_R2 && results.length) await env.BIO_R2.delete(results.map((r) => sNewKey(userId, r.id)));
-  await D.batch([D.prepare("DELETE FROM fx_strava WHERE user_id = ?").bind(userId), D.prepare("DELETE FROM fx_strava_new WHERE user_id = ?").bind(userId)]);
+  await D.batch([D.prepare("DELETE FROM fx_strava WHERE user_id = ?").bind(userId), D.prepare("DELETE FROM fx_strava_new WHERE user_id = ?").bind(userId),
+    D.prepare("DELETE FROM fx_strava_up WHERE user_id = ?").bind(userId)]);
 }
 export async function disconnectStrava(env, userId) {
   const D = await tables(env), g = await D.prepare("SELECT * FROM fx_strava WHERE user_id = ?").bind(userId).first();
@@ -326,6 +428,9 @@ export async function hookEvent(env, e) {
   }
   if (e.object_type !== "activity" || !/^\d{1,20}$/.test(String(e.object_id))) return;
   if (e.aspect_type === "create") await D.prepare("UPDATE fx_strava SET due = 1 WHERE user_id = ?").bind(g.user_id).run();
+  // (one Fitness sent, deleted on Strava: it can be sent again. Nothing's asked of Strava for it, so it's not checked:
+  // made up, it's only that the ride offers Send to Strava again, and Strava says it has it)
+  if (e.aspect_type === "delete") await D.prepare("DELETE FROM fx_strava_up WHERE user_id = ? AND strava = ?").bind(g.user_id, String(e.object_id)).run();
   // (renamed on Strava: renamed here, where it's in already and still has Strava's name)
   if (e.aspect_type === "update" && typeof e.updates?.title === "string") {
     const known = await D.prepare("SELECT 1 FROM fx_acts WHERE user_id = ? AND id = ? UNION ALL SELECT 1 FROM fx_strava_new WHERE user_id = ? AND id = ?").bind(g.user_id, `s${e.object_id}`, g.user_id, String(e.object_id)).first();
