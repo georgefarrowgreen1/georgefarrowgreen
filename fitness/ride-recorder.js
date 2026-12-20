@@ -251,23 +251,47 @@ export function feelGrade(feel){
 // a ramp the lowest gear cannot manage, harder when the top gear spins
 // out downhill. The trim is given back before the next shift. A rider who
 // has stopped pedalling or is rolling to a halt is left alone.
-export function holdCadence(last,{cad,gear,now,low=80,high=95}){
-  const state={gear:Number.isInteger(gear)?clamp(gear,1,12):6,trim:last?.trim||0,under:last?.under||0,over:last?.over||0,at:now};
+export function holdCadence(last,{cad,gear,now,slope,low=80,high=95}){
+  const state={gear:Number.isInteger(gear)?clamp(gear,1,12):6,trim:last?.trim||0,wait:last?.wait||0,ref:last?.ref,cad:Number.isFinite(cad)?cad:null,at:now};
+  // Feed forward: the road about to arrive is known, so shift for it as it
+  // comes instead of waiting for the cadence to suffer first.
+  if(Number.isFinite(slope)){
+    if(!Number.isFinite(state.ref))state.ref=slope;
+    const size=.35+.055*Math.abs(slope),gears=Math.trunc((slope-state.ref)/size);
+    if(gears){
+      const next=clamp(state.gear-gears,1,12);
+      // Past the last gear, the rest comes off (or goes onto) the slope itself.
+      const left=gears-(state.gear-next);
+      if(left)state.trim=clamp(state.trim-left*size,-6,6);
+      state.ref+=gears*size;
+      state.gear=next;state.wait=Math.max(state.wait,now+1200);
+    }
+  }
   const dt=last?clamp((now-last.at)/1000,0,1):0;
-  if(!Number.isFinite(cad)||cad<35){state.under=state.over=0;return state;}
-  if(cad<low){
-    state.over=0;state.under+=dt;
-    if(state.trim>0)state.trim=Math.max(0,state.trim-dt*(low-cad)*.06);
-    else if(state.gear>1){
-      if(state.under>=(cad<low-12?.6:1.2)){state.gear--;state.under=0;}
-    }else state.trim=Math.max(-6,state.trim-dt*(low-cad)*.06);
-  }else if(cad>high){
-    state.under=0;state.over+=dt;
-    if(state.trim<0)state.trim=Math.min(0,state.trim+dt*(cad-high)*.06);
-    else if(state.gear<12){
-      if(state.over>=(cad>high+12?.6:1.2)){state.gear++;state.over=0;}
-    }else state.trim=Math.min(6,state.trim+dt*(cad-high)*.06);
-  }else state.under=state.over=0;
+  if(!Number.isFinite(cad)||cad<35)return state;
+  // Act on the first reading outside the band with one shift sized to the
+  // error, then give the trainer and the cadence sensor time to answer
+  // before judging again. Shifting on while they lag is what overshoots.
+  if(now<state.wait)return state;
+  // Predict: judge the cadence where its trend will have it in a second and
+  // a half. One already on its way back into the band needs no more help.
+  const rate=dt>0&&Number.isFinite(last?.cad)?clamp((cad-last.cad)/dt,-8,8):0;
+  const soon=cad+rate*1.5;
+  if(cad>=low&&cad<=high&&soon>=low-3&&soon<=high+3)return state;
+  if(cad<low&&soon>=low+2||cad>high&&soon<=high-2)return state;
+  const far=cad<low-18||cad>high+18;
+  cad=cad<low?Math.min(cad,soon):cad>high?Math.max(cad,soon):soon;
+  const error=(low+high)/2-cad;
+  const gears=clamp(Math.round(Math.abs(error)/7),1,3)*Math.sign(error);
+  // Positive error: cadence too low, so an easier gear (or relief).
+  if(error>0?state.trim>0:state.trim<0){
+    state.trim=error>0?Math.max(0,state.trim-.8):Math.min(0,state.trim+.8);
+  }else{
+    const next=clamp(state.gear-gears,1,12);
+    if(next!==state.gear)state.gear=next;
+    else state.trim=clamp(state.trim-Math.sign(error)*Math.min(1.5,Math.abs(error)*.08),-6,6);
+  }
+  state.wait=now+(far?1500:2500);
   return state;
 }
 export function terrainLoad(last,now,{grade,ahead,strength=50,gear,trim=0,surface,position,texture,feel,lead=0}){
@@ -301,8 +325,13 @@ export function terrainLoad(last,now,{grade,ahead,strength=50,gear,trim=0,surfac
   // Ease into a new uphill ramp from a steady load. Limit the increase
   // in rise rate to 1.2 percentage points/s² without delaying unloading.
   const rise=slope>previous&&last?.rise!=null?Math.min(1.2,last.rise+1.2*dt):1.2;
-  const next=clamp(eased,previous-1.8*dt,previous+rise*dt);
-  return {time:now,grade:next,rise:dt>0?Math.max(0,next-previous)/dt:null,
+  // An easier gear lands at once, as a real one does. A harder one still
+  // builds within the rise limit, so the load can never jump upwards.
+  const assist=current-clamp(slope,-8,10);
+  const step=last&&Number.isFinite(last.assist)?clamp(assist-last.assist,-2,0):0;
+  const from=clamp(previous+step,-8,10);
+  const next=step?clamp(target+(from-target)*Math.exp(-dt/.55),from-1.8*dt,from+rise*dt):clamp(eased,previous-1.8*dt,previous+rise*dt);
+  return {time:now,grade:next,assist,rise:dt>0?Math.max(0,next-previous)/dt:null,
     rolling:clamp(drag,rolling-20*dt,rolling+20*dt)};
 }
 
@@ -708,7 +737,16 @@ export class Trainer {
         if (this.lastCommand && next.bytes.every((b,i)=>b===this.lastCommand[i])) continue;
         this.change=null;
         const sent=performance.now(),gaps=this.dataGaps;
-        await this.call(next.bytes);
+        // One missed reply is a Bluetooth hiccup, not a lost trainer: ask
+        // again, twice, before giving up control and pausing the ride.
+        for(let tries=0;;tries++){
+          try{await this.call(next.bytes);break;}
+          catch(e){
+            if(e.name==="AbortError"||!this.owned||tries>=2||id!==this.session||!this.active)throw e;
+            await new Promise(done=>setTimeout(done,300));
+            if(id!==this.session||!this.active)throw e;
+          }
+        }
         // Readings can resume before a pre-dropout command is acknowledged.
         if (id===this.session && gaps===this.dataGaps && !this.waiting && this.fresh()) {
           const replies=this.replies??=[];
@@ -1714,7 +1752,7 @@ async function startRecorder(opts) {
     }
     if (control==="terrain") {
       const now=performance.now();
-      gearHold=holdCadence(gearHold,{cad:sensors.metrics(now,wheelMM).cad,gear:gear??6,now});
+      gearHold=holdCadence(gearHold,{cad:sensors.metrics(now,wheelMM).cad,gear:gear??6,now,slope:t.terrain?t.terrain.grade-t.terrain.assist+(t.terrain.rise||0)*.5:undefined});
       gear=gearHold.gear;
       if(ride.world)ride.world.virtualGear=gear;
       t.follow({grade:world.grade(),ahead:world.grade,strength:terrainScale,gear,trim:gearHold?.trim,
