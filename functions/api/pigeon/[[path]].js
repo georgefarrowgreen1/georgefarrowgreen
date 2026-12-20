@@ -170,7 +170,7 @@ async function logout({ request, env, user: u }) {
 async function resume({ request, env, readBody }) {
   const u = await cookieUser(request, env, true), b = await readBody();
   if (!u) return json({ signedIn: false });
-  if (b.proof) return elsewhere("Sign in")();
+  if (b.proof) throw new HttpError(410, "Sign in at account.inflite.ai.", "moved");
   return json({ signedIn: true, name: u.name, handle: u.handle });
 }
 
