@@ -1700,12 +1700,11 @@ export function riderGeometry(low=false,ride=false){
     [.534,.169,.087,-.021,paint],[.551,.127,.073,-.027,paint],
     [.562,.083,.066,-.033,paint],[.571,.076,.063,-.036,carbon]
   ];
-  // An athletic build: narrower through the seat and waist than across the
-  // shoulders, with a shallower, flatter back. Joints and seams stay put.
-  for(const row of torso){
-    const [y]=row,seat=1-smooth((y-.17)/.12),chest=smooth((y-.2)/.08)*smooth((.5-y)/.06);
-    row[1]*=1-.1*seat-.04*chest*(1-seat);row[2]*=1-.1*seat-.085*chest;
-  }
+  // A rider's spine is not straight: above the taut bib panel the whole
+  // rib cage curves (thoracic kyphosis), easing back to the neck. Bend
+  // the section centres so chest and back curve together.
+  const spineCurve=y=>y>.158&&y<.6?-.03*Math.sin(PI*(y-.158)/.442)**1.3:0;
+  for(const row of torso)row[3]+=spineCurve(row[0]);
   contour(m,torso,28);
   if(!m.low){
     // Lay the pockets and race number directly on the curved back.
@@ -1733,7 +1732,7 @@ export function riderGeometry(low=false,ride=false){
       }
     }
   }
-  contour(m,[[.527,.077,.065,-.026],[.569,.072,.065,-.036,skin],
+  contour(m,[[.527,.077,.065,-.026+spineCurve(.527)],[.569,.072,.065,-.036+spineCurve(.569),skin],
     [.617,.058,.062,-.059,skin],[.671,.056,.054,-.066,skin]],16);
   attach(0);
 
@@ -1964,8 +1963,6 @@ export function riderGeometry(low=false,ride=false){
       [-.323,.046,.043,.007,skin],[-.336,.037,.033,.008,skin],
       [-.344,.022,.022,.008,skin],[-.348,.006,.007,.008,skin]
     ];
-    // Lean quadriceps: slimmer at the hip, unchanged at the knee.
-    for(const row of thigh){const k=1-.13*smooth((row[0]+.2)/.2);row[1]*=k;row[2]*=k;}
     contour(m,thigh,20,(p,x,f,t)=>{
       const lower=smooth((t-.136)/.1)*smooth((.308-t)/.053);
       const inner=max(0,-d*x);
