@@ -5,11 +5,17 @@
 // Every app's files are read through this (assets(env).fetch, in place of env.ASSETS.fetch).
 import { FRESH } from "./_minfresh.js";
 
-export const MINIFIED = /^\/(?:(?:pigeon|weather|fitness|markets|account|status|contact)\/(?!vendor\/)(?:[\w.-]+\/)*[\w.-]+|app|styles|404|signedin|loader(?:-portrait)?)\.(?:js|css)$/;
+export const MINIFIED = /^\/(?:(?:pigeon|weather|fitness|markets|account|status|contact|shared)\/(?!vendor\/)(?:[\w.-]+\/)*[\w.-]+|app|styles|404|signedin|loader(?:-portrait)?)\.(?:js|css)$/;
 const SKIP = /\/sw\.js$/;
 // (copies made from another file: the sign-in page's script, from the account's (.tools/minify.mjs signinPage), current
 // while that file is as it was made from, and that file itself sent while it isn't)
 export const MADE_FROM = { "account/signin.js": "account/app.js" };
+
+// What every app shares, one copy at the site's shared/ (InFlite's menu, shared/menu.js, by .tools/iflmenu.mjs; its orbs,
+// shared/wallpaper/, by .tools/wallpaper.mjs), which each app asks for at its own address (its shared/menu.js, its
+// wallpaper/bubbles.js, …), as it did when each had a copy of its own: so its pages, service worker and headers are as they were
+export const SHARED_AT = /^\/(?:pigeon|weather|fitness|markets|account|status)\/(?:shared\/([\w.-]+\.js)|(wallpaper\/[\w.-]+\.js))$/;
+export const sharedOf = (path) => { const m = SHARED_AT.exec(path); return m ? "/shared/" + (m[1] || m[2]) : null; };
 
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 // (per copy of the server, and its store of files: a deploy starts fresh ones, with the new files)
@@ -45,6 +51,8 @@ export function assets(env) {
     async fetch(input, init) {
       const req = input instanceof Request && !init ? input : new Request(input, init);
       const url = new URL(req.url);
+      const one = sharedOf(url.pathname);
+      if (one) { const to = new URL(url); to.pathname = one; return me.fetch(new Request(to, req)); }
       if ((req.method === "GET" || req.method === "HEAD") && MINIFIED.test(url.pathname) && !SKIP.test(url.pathname) && (await current(env, url, url.pathname))) {
         const min = new URL(url); min.pathname = "/min" + url.pathname;
         const r = await env.ASSETS.fetch(new Request(min, req));

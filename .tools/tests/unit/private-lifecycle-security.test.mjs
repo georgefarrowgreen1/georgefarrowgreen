@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {IFL} from './fixtures/roof.mjs';
 import {draftEntries,mergeDrafts,swapDraftEnvelope} from '../../../pigeon/roof/idb.js';
+import { chatSource } from './fixtures/chatsource.mjs';
 const fitness=readFileSync(new URL('../../../fitness/app.js',import.meta.url),'utf8');
-const chat=readFileSync(new URL('../../../pigeon/app.js',import.meta.url),'utf8');
+const chat=chatSource();
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{promise,resolve};};
 const tick=async()=>{for(let n=0;n<12;n++)await Promise.resolve();};
 function decl(source,name){

@@ -15,8 +15,9 @@ import { MAIN } from './fixtures/roof.mjs';
 import { WORLD, ONE, shapeOf } from './fixtures/chats.mjs';
 import { E2E } from '../../../pigeon/crypto.js';
 import { padPayload } from '../../../pigeon/cards.js';
+import { chatSource } from './fixtures/chatsource.mjs';
 
-const APP = readFileSync(new URL('pigeon/app.js', MAIN), 'utf8');
+const APP = chatSource();
 const SVC = readFileSync(new URL('pigeon/roof/service.js', MAIN), 'utf8');
 
 // ---- the page's globals a service reads: navigator (its tap, its device), localStorage, Worker

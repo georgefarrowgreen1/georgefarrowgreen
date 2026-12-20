@@ -16,7 +16,9 @@ const APP = read("pigeon/app.js"), LATER = read("pigeon/later.js"), PAGE = read(
 const gz = (f) => gzipSync(readFileSync(ROOT + "min/pigeon/" + f), { level: 9 }).length;
 const LIMIT = 133_000;
 // a file's own imports, not those loaded later with import()
-const importsOf = (f) => [...read("pigeon/" + f).matchAll(/^import\s[^;]*?from\s*"\.\/([\w.-]+\.js)";/gm)].map((m) => m[1]);
+// (by their paths under pigeon/; InFlite's menu, shared/menu.js, is the site's one copy, at shared/: functions/_min.js)
+const file = (f) => (f.startsWith("shared/") ? f : "pigeon/" + f);
+const importsOf = (f) => [...read(file(f)).matchAll(/^import\s[^;]*?from\s*"\.\/([\w./-]+\.js)";/gm)].map((m) => m[1]);
 const closure = (f, seen = new Set()) => { for (const x of importsOf(f)) if (!seen.has(x)) { seen.add(x); closure(x, seen); } return seen; };
 
 test("app.js, minified and gzipped, stays as small as the split made it", () => {
@@ -30,14 +32,14 @@ test("the first screen's files: none of later.js, nor what only it uses", () => 
   assert.match(APP, /import\("\.\/later\.js"\)/, "app.js loads later.js later");
   assert.equal([...APP.matchAll(/["']\.\/later\.js["']/g)].length, 1, "and only that way");
   assert.ok(!/from\s*"\.\/app\.js"|import\("\.\/app\.js"\)/.test(LATER), "later.js imports nothing of app.js (no import going round in a circle)");
-  for (const f of first) assert.ok(!/later\.js/.test(read("pigeon/" + f)), `${f} (on the first screen) names later.js`);
+  for (const f of first) assert.ok(!/later\.js/.test(read(file(f))), `${f} (on the first screen) names later.js`);
 });
 
 test("the page preloads only the first screen's files, and names later.js's (unfetched) for the worker to keep", () => {
   const first = closure("app.js"), later = [...closure("later.js"), "later.js"].filter((f) => !first.has(f) && f !== "app.js");
-  const pre = [...PAGE.matchAll(/<link rel="modulepreload" href="\/pigeon\/([\w.-]+)"/g)].map((m) => m[1]);
+  const pre = [...PAGE.matchAll(/<link rel="modulepreload" href="\/pigeon\/([\w./-]+)"/g)].map((m) => m[1]);
   for (const f of pre) assert.ok(first.has(f), `index.html preloads ${f}, which the first screen doesn't use`);
-  const named = [...PAGE.matchAll(/<link rel="inflight-later" href="\/pigeon\/([\w.-]+)"/g)].map((m) => m[1]);
+  const named = [...PAGE.matchAll(/<link rel="inflight-later" href="\/pigeon\/([\w./-]+)"/g)].map((m) => m[1]);
   assert.deepEqual(named.sort(), later.sort(), "index.html names each of later.js's own files, and only those");
 });
 
