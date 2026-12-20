@@ -618,3 +618,15 @@ form .checklabel{margin-top:9px;border-top:1px solid var(--hair)}
 .rideMap{display:block;width:100%;height:100%;object-fit:cover;animation:rideMapIn .35s ease both}
 @keyframes rideMapIn{from{opacity:0}}
 @media (prefers-reduced-motion:reduce){.rideMap{animation:none}}
+/* Liquid Glass for Club's own controls (Fitness 11.27): the round tools (search, notifications, find friends) are glass
+   controls lit along their top, a filled button is lit the same way over its lime, and Feed · Clubs · Events is a glass
+   capsule whose chosen tab is a lens tinted with Club's colour, as in Fitness's own sections above it. The tokens are
+   InFlite's, so Glass off, Reduce transparency and more contrast turn all of it solid as they do everywhere else. */
+:host .top :is(.round,.soft){background:var(--ifl-glass-control,var(--surface));border-color:transparent;-webkit-backdrop-filter:var(--ifl-glass-blur,none);backdrop-filter:var(--ifl-glass-blur,none);box-shadow:var(--ifl-button-shadow,none)}
+:host .primary{background-image:linear-gradient(175deg,color-mix(in srgb,var(--ifl-glass-highlight,#fff0) 60%,transparent),transparent 72%);box-shadow:var(--ifl-button-prominent-shadow,0 1px 0 #fff3 inset)}
+:host .tabs{height:auto;min-height:52px;gap:2px;margin:0 0 16px;padding:4px;border:0;border-radius:26px;background:var(--ifl-glass,var(--frost));-webkit-backdrop-filter:var(--ifl-glass-blur,blur(28px) saturate(1.25));backdrop-filter:var(--ifl-glass-blur,blur(28px) saturate(1.25));box-shadow:var(--ifl-button-edge,none),var(--ifl-glass-shadow,none)}
+:host .tabs .tab{height:auto;padding:0 clamp(12px,4vw,18px);border-radius:22px}
+:host .tabs .tab.active{color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent);box-shadow:var(--ifl-button-edge,none)}
+:host .tabs .tab.active:after{content:none}
+:host .tabs>.textbtn{margin-left:auto;padding-inline:12px}
+:host .rail .railHead{margin-bottom:10px;padding-inline:16px 12px;border-radius:26px;background:var(--ifl-glass,var(--frost));-webkit-backdrop-filter:var(--ifl-glass-blur,blur(26px));backdrop-filter:var(--ifl-glass-blur,blur(26px));box-shadow:var(--ifl-button-edge,none),var(--ifl-glass-shadow,none)}
