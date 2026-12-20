@@ -21,6 +21,7 @@
 import { schemaContext } from "../../_schema.js";
 import { HttpError, clientIp, HOUR, db, safeEqual, UUID_RE, logError, readCapped, pace } from "../../_pigeon.js";
 import { tickAuthOk } from "../../_notify.js";
+import { routes, wrapRoute } from "../../_routes.js";
 import { linkOrigin } from "../../_email.js";
 import { unsubscribe, moveSub, wxTick, maybeWxTick, publicKey, leaveAny } from "../../_wxpush.js";
 import { ACCOUNT_ROUTES, subscribeHere, setMail } from "../../_wxacct.js";
@@ -93,28 +94,38 @@ const OFF_GONE = "This link doesn’t work any more. You can choose which emails
 // (which kind the email was: warnings or the briefing, its link turning off just those; none named, both)
 const OFF_SAID = { warn: "warning", brief: "morning briefing" };
 const offKind = (request) => { const k = new URL(request.url).searchParams.get("k"); return Object.hasOwn(OFF_SAID, k || "") ? k : null; };
-const ROUTES = {
-  "GET where": ({ request }) => where(request),
-  "GET obs": async ({ request, env }) => {
+// Weather's routes: its own pages' check and reader (above), and the scheduler's secret (Weather's own, else the
+// site's). Signed in or not, a phone's notifications are its own: so all of these are anyone's, the account's own
+// routes (_wxacct.js) checking the site's cookie
+const route = routes({
+  origin: sameOrigin,
+  read: body,
+  server: ({ request, env }) => tickAuthOk(request, env, env.WEATHER_TICK_SECRET || env.PIGEON_TICK_SECRET)
+});
+
+export const ROUTES = {
+  "GET where": route({ access: "public" }, ({ request }) => where(request)),
+  "GET obs": route({ access: "public" }, async ({ request, env }) => {
     const [lat, lon] = placeOf(request);
     await pace(env, `wxobs:${clientIp(request)}`, 60, HOUR);
     return json(await obsFor(env, lat, lon));
-  },
-  "GET warnings": async ({ request, env }) => {
+  }),
+  "GET warnings": route({ access: "public" }, async ({ request, env }) => {
     const [lat, lon] = placeOf(request);
     await pace(env, `wxwarn:${clientIp(request)}`, 120, HOUR);
     // (the feeds are taken a few minutes at a time anyway: the phone keeps its answer as long, rather than asking again,
     // and this server writing down each ask, as it opens and comes back to the app; a minute, with one of its sources
     // not heard from, as a source that's failed is let be for a minute: functions/_wxwarn.js shaped)
     const w = await warningsAt(env, lat, lon), r = json(w); r.headers.set("Cache-Control", `private, max-age=${w.missing ? 60 : 180}`); return r;
-  },
-  "GET key": async ({ env }) => json({ key: await publicKey(env) }),
-  "POST subscribe": async ({ request, env }) => { sameOrigin(request); await pace(env, `wxsub:${clientIp(request)}`, 30, HOUR); return json(await subscribeHere(request, env, await body(request))); },
-  "POST unsubscribe": async ({ request, env }) => { sameOrigin(request); return json(await unsubscribe(env, (await body(request)).endpoint)); },
-  "POST leave": async ({ request, env }) => { sameOrigin(request); await pace(env, `wxsub:${clientIp(request)}`, 30, HOUR); return json(await leaveAny(env, (await body(request)).endpoint)); },
-  "POST move": async ({ request, env }) => { sameOrigin(request); await pace(env, `wxsub:${clientIp(request)}`, 30, HOUR); return json(await moveSub(env, await body(request))); },
-  "POST tick": async ({ request, env }) => { tickAuthOk(request, env, env.WEATHER_TICK_SECRET || env.PIGEON_TICK_SECRET); return json(await wxTick(env, Date.now(), linkOrigin(request))); },
-  "GET email-off": async ({ request, env }) => {
+  }),
+  "GET key": route({ access: "public" }, async ({ env }) => json({ key: await publicKey(env) })),
+  "POST subscribe": route({ access: "public", origin: true, body: { lazy: true } }, async ({ request, env, readBody }) => { await pace(env, `wxsub:${clientIp(request)}`, 30, HOUR); return json(await subscribeHere(request, env, await readBody())); }),
+  "POST unsubscribe": route({ access: "public", origin: true, body: {} }, async ({ env, body: b }) => json(await unsubscribe(env, b.endpoint))),
+  "POST leave": route({ access: "public", origin: true, body: { lazy: true } }, async ({ request, env, readBody }) => { await pace(env, `wxsub:${clientIp(request)}`, 30, HOUR); return json(await leaveAny(env, (await readBody()).endpoint)); }),
+  "POST move": route({ access: "public", origin: true, body: { lazy: true } }, async ({ request, env, readBody }) => { await pace(env, `wxsub:${clientIp(request)}`, 30, HOUR); return json(await moveSub(env, await readBody())); }),
+  "POST tick": route({ access: "server" }, async ({ request, env }) => json(await wxTick(env, Date.now(), linkOrigin(request)))),
+  // (an email's own link: the account's own token in it, offUser)
+  "GET email-off": route({ access: "public" }, async ({ request, env }) => {
     await pace(env, `wxoff:${clientIp(request)}`, 60, HOUR);
     if (!(await offUser(env, request))) return offPage(request, env, "Link expired", OFF_GONE);
     const url = new URL(request.url), k = offKind(request), q = url.search.replace(/"/g, ""), all = new URLSearchParams(url.search);
@@ -125,17 +136,17 @@ const ROUTES = {
         `<form method="post" action="/api/weather/email-off${q}"><button class="btn">Turn Off These Emails</button></form><form method="post" action="/api/weather/email-off?${all.toString().replace(/"/g, "")}"><button class="btn plain">Turn Off All Weather Emails</button></form>`)
       : offPage(request, env, "Turn off Weather’s emails?", "You won’t get warnings or the morning briefing by email. Notifications on your phone aren’t affected.",
         `<form method="post" action="/api/weather/email-off${q}"><button class="btn">Turn Off Emails</button></form>${back}`);
-  },
-  "POST email-off": async ({ request, env }) => {
+  }),
+  "POST email-off": route({ access: "public" }, async ({ request, env }) => {
     await pace(env, `wxoff:${clientIp(request)}`, 60, HOUR);
     const u = await offUser(env, request);
     if (!u) return offPage(request, env, "Link expired", OFF_GONE);
     const k = offKind(request);
     await setMail(env, u.id, k ? { [k]: false } : { warn: false, brief: false });
     return offPage(request, env, "Emails turned off", `${k ? `Weather won’t email you ${OFF_SAID[k]}s any more.` : "Weather won’t email you any more."} You can turn them back on any time on your account page, under Notifications → Emails.`);
-  },
+  }),
   // (the account's only at Weather's own address: not the site's, nor a preview's)
-  ...Object.fromEntries(Object.entries(ACCOUNT_ROUTES).map(([k, fn]) => [k, (ctx) => (isWeather(new URL(ctx.request.url), ctx.env) ? fn(ctx) : json({ error: "Not found." }, 404))])),
+  ...Object.fromEntries(Object.entries(ACCOUNT_ROUTES).map(([k, fn]) => [k, wrapRoute(fn, (ctx) => (isWeather(new URL(ctx.request.url), ctx.env) ? fn(ctx) : json({ error: "Not found." }, 404)))])),
 };
 
 export async function onRequest(context) {

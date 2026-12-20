@@ -1,5 +1,6 @@
 import { routines } from "./_hive-routines.js";
-import { body, json, signedIn } from './_accountapi.js';
+import { json, signedIn, cookieGuards } from './_accountapi.js';
+import { routes } from './_routes.js';
 import { hiveOwner } from './_hive-service.js';
 import { hiveRideLimitKey } from './_hive-compat.js';
 import { hex, HttpError, pace, sha256 } from './_pigeon.js';
@@ -75,13 +76,18 @@ async function confirmRide(env, owner, input) {
   })};
 }
 
+// Hive's administrators only: from InFlite's page, signed in with the site's cookie, as the account the page has
+// (X-Inflite-Ride-Owner), and that's the site's admin, with a passkey (hiveOwner); paced, then a body where one's taken
+const route = routes({ ...cookieGuards(), origin: securityOrigin, admin: async (ctx) => {
+  const user = await signedIn(ctx.request, ctx.env), owner = String(user.id);
+  if (ctx.request.headers.get('X-Inflite-Ride-Owner') !== owner) throw new HttpError(409, 'Your account changed. Reopen Hive.');
+  if (!await hiveOwner(ctx.env, owner)) throw new HttpError(403, 'Hive is available to InFlite administrators.');
+  return user;
+} });
 function handle(action) {
-  return async ({request, env}) => {
-    securityOrigin(request, env);
-    const user = await signedIn(request, env);
+  const reads = action === 'performance' || action === 'read';
+  return route({ access: 'admin', origin: true, ...(reads ? {} : { body: { limit: 4096, lazy: true } }) }, async ({request, env, user, readBody}) => {
     const owner = String(user.id);
-    if (request.headers.get('X-Inflite-Ride-Owner') !== owner) throw new HttpError(409, 'Your account changed. Reopen Hive.');
-    if (!await hiveOwner(env, owner)) throw new HttpError(403, 'Hive is available to InFlite administrators.');
     await pace(env, hiveRideLimitKey(owner), 120, 60000);
     if (action === 'performance') {
       const race = new URL(request.url).searchParams.get("race") === "1";
@@ -89,7 +95,7 @@ function handle(action) {
       return privateResponse(json(await cyclingSummary(env,owner,{race,week})));
     }
     if (action === 'read') return privateResponse(json({watch: await readRideWatch(env, owner)}));
-    const input = await body(request, 4096);
+    const input = await readBody();
     if (action === "routines") return privateResponse(json(await routines(env, owner, input)));
     if (action === 'preview' || action === 'confirm') {
       await pace(env, hiveRideLimitKey(owner, 'forecast'), 40, 3600000);
@@ -104,7 +110,7 @@ function handle(action) {
     }
     const change = action === 'stop' ? stopRideWatch : keepRideWatch;
     return privateResponse(json({watch: await change(env, owner, input.expectedRevision)}));
-  };
+  });
 }
 
 export const HIVE_RIDE_ROUTES = {

@@ -24,6 +24,8 @@ import { HttpError, db, hex, sha256, issueSession, safeEqual } from "./_pigeon.j
 import { cookieUser, withCookie, withSession, withoutSession } from "./_account.js";
 import { takeHandback } from "./_handback.js";
 import { json, body } from "./_accountapi.js";
+import { routes } from "./_routes.js";
+import { v } from "./_validate.js";
 import { appOrigin, hubOrigins } from "./_sites.js";
 import { adminOf, ADMIN_LOOK } from "./api/pigeon/[[path]].js";
 import { prefsOf, isQuiet, pushToSub } from "./_notify.js";
@@ -98,37 +100,38 @@ async function mailView(env, u) {
   };
 }
 
+// (from Mail's pages, or Mail's own Worker by its key; a body as the account's routes read it)
+const route = routes({ origin: fromMail, server: ({ request, env }) => mailKeyed(request, env), read: body });
+const NOTICE = v.object({ kind: v.oneOf(Object.keys(MAIL_WORDS)), thread: v.string({ pattern: THREAD }) });
 export const MAIL_ROUTES = {
-  "GET mail/me": async ({ request, env }) => {
+  // (anyone: signed out is an answer too)
+  "GET mail/me": route({ access: "public" }, async ({ request, env }) => {
     const u = await cookieUser(request, env);
     return json(u ? await mailView(env, u) : { signedIn: false });
-  },
+  }),
   // (as Fitness's: where the browser shares the site's sign-in, it's the one the page just made; where it doesn't (a
   // Home Screen app), one of Mail's own, no fresher than the page's)
-  "POST mail/handback": async ({ request, env }) => {
-    fromMail(request, env, { hub: true });
-    const { row, u, authAt } = await takeHandback(env, request, "mail", await body(request));
+  // (anyone: the code's the proof)
+  "POST mail/handback": route({ access: "public", origin: (request, env) => fromMail(request, env, { hub: true }), body: {} }, async ({ request, env, body: b }) => {
+    const { row, u, authAt } = await takeHandback(env, request, "mail", b);
     const c = await cookieUser(request, env).catch(() => null);
     if (c && c.sessionHash === row.session) return withCookie(json(await mailView(env, c)), request, env, c.token);
     const token = await issueSession(env, u.id, request, authAt, row.session);
     return withSession(json(await mailView(env, { ...u, authAt })), request, env, hex(await sha256(token)), true);
-  },
+  }),
   // (Mail's Worker's word, its key first; answered before anyone's told, the telling left to run after the answer)
-  "POST mail/notice": async ({ request, env, waitUntil }) => {
-    await mailKeyed(request, env);
-    const b = await body(request, 1024);
-    if (!Object.hasOwn(MAIL_WORDS, b.kind) || typeof b.thread !== "string" || !THREAD.test(b.thread)) throw new HttpError(400, "Bad request.");
+  "POST mail/notice": route({ access: "server", body: { limit: 1024, schema: NOTICE } }, async ({ env, waitUntil, body: b }) => {
     const { answer, push } = await mailNotice(env, { kind: b.kind, thread: b.thread });
     if (push) {
       const went = Promise.resolve().then(push).catch((e) => console.error("mail notice", e && e.message));
       if (typeof waitUntil === "function") waitUntil(went);
     }
     return json(answer);
-  },
-  "POST mail/signout": async ({ request, env }) => {
-    fromMail(request, env);
+  }),
+  // (anyone: the browser's own sign-in, if any, ended)
+  "POST mail/signout": route({ access: "public", origin: true }, async ({ request, env }) => {
     const u = await cookieUser(request, env, false, { deleting: true });
     if (u) await (await db(env)).prepare("DELETE FROM pg_sessions WHERE hash = ?").bind(u.sessionHash).run();
     return withoutSession(json({ ok: true }), request, env);
-  },
+  }),
 };

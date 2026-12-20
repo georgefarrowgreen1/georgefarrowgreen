@@ -39,7 +39,8 @@ import { publicApp } from "../../_canonical.js";
 import { HttpError, logError, db, limit, clientIp, requireFresh, FRESH, newChallenge, passkeySites, rpOf, newRpFor, checkClientData, checkRegistration, verifyAssertion, b64url, fromB64url, deviceOf, EMAIL_RE, randomToken, hex, sha256, DAY, issueSession, OTHERS, othersOf, pace } from "../../_pigeon.js";
 import { linkOrigin, emailReady, SITE } from "../../_email.js";
 import { cookieUser, withCookie, withoutSession, sameOrigin, withSession, withKnown, accountMail, markWrote, whereFrom, secureButton, oneLink, recoveryLink } from "../../_account.js";
-import { accountRoutes, json, body, signedIn } from "../../_accountapi.js";
+import { accountRoutes, json, body, signedIn, route } from "../../_accountapi.js";
+import { wrapRoute } from "../../_routes.js";
 import { proofHash, proofOk, lockVault, openVault } from "../../_atrest.js";
 import { isAccount, isAuth } from "../../_acctapp.js";
 import { siteOf } from "../../_sites.js";
@@ -468,7 +469,7 @@ async function sendConfirm(env, u, request) {
   return at;
 }
 
-const ROUTES = {
+export const ROUTES = {
   ...settingsRoutes,
   // Mail's and InFlite Today's, asked by their servers (functions/_mailapp.js, functions/_todayapp.js)
   ...MAIL_ROUTES,
@@ -479,10 +480,9 @@ const ROUTES = {
   ...HIVE_RIDE_ROUTES,
   ...WORKSPACE_ROUTES,
   // InFlite Today's version, for its About sheet here: asked of inflite.ai as the sheet opens, never as the page loads
-  "GET apps/today-build": async ({ request, env }) => {
-    await signedIn(request, env);
+  "GET apps/today-build": route({ access: "session" }, async ({ env }) => {
     return json({ build: await todayBuild(env) });
-  },
+  }),
   // a sign-in handed over from Chat: the code used up (good once, for a minute, and only while the sign-in it came from
   // lasts), and this browser signed in as that account, as a sign-in of its own (seen in Signed-in devices). It doesn't
   // count as showing it's you: what needs that asks here, as ever. (Already signed in as the same account: just that.)
@@ -490,23 +490,22 @@ const ROUTES = {
   // used only once that's said yes to; nor does it ever take the place of a different account's sign-in here. And one
   // that signs in a browser signed in to nothing is this page's alone (handed): the rest of the site, and every app,
   // treat the browser as signed out until it's shown it's you here, as the name said yes to is whatever its owner chose)
-  "POST handoff/who": async ({ request, env }) => {
-    sameOrigin(request);
+  "POST handoff/who": route({ access: "public", origin: true, body: { lazy: true } }, async ({ request, env, readBody }) => {
     await limit(env, "handoff-ip:" + clientIp(request), 30, 15 * 60e3);
     const source = await db(env), D = source.withSession ? source.withSession("first-primary") : source;
-    const code = String((await body(request)).code || "");
+    const code = String((await readBody()).code || "");
     const h = /^[A-Za-z0-9_-]{20,64}$/.test(code) ? hex(await sha256(code)) : "";
     const row = h && await D.prepare("SELECT user_id, session FROM pg_handoff WHERE hash = ? AND expires >= ?").bind(h, Date.now()).first();
     const from = row && await transferSession(D, row.session, row.user_id, Date.now());
     const u = from && await D.prepare("SELECT id, name, handle FROM pg_users WHERE id = ? AND delete_at IS NULL").bind(row.user_id).first();
     if (!u) throw new HttpError(400, "That link has run out. Sign in here instead.", "handoff");
     return json({ id: u.id, name: u.name, handle: u.handle });
-  },
-  "POST handoff": async ({ request, env }) => {
-    sameOrigin(request);
+  }),
+  // (anyone: the code's the proof; a sign-in here already, looked for, decides what it does)
+  "POST handoff": route({ access: "public", origin: true, body: { lazy: true } }, async ({ request, env, readBody }) => {
     await limit(env, "handoff-ip:" + clientIp(request), 30, 15 * 60e3);
     const source = await db(env), D = source.withSession ? source.withSession("first-primary") : source;
-    const code = String((await body(request)).code || "");
+    const code = String((await readBody()).code || "");
     const h = /^[A-Za-z0-9_-]{20,64}$/.test(code) ? hex(await sha256(code)) : "";
     const now = await cookieUser(request, env);
     const peek = h && await D.prepare("SELECT user_id FROM pg_handoff WHERE hash = ? AND expires >= ?").bind(h, Date.now()).first();
@@ -531,22 +530,17 @@ const ROUTES = {
       D.prepare("DELETE FROM pg_sessions WHERE parent = ? AND hash != ?").bind(row.session, hash)]);
     const u = await D.prepare("SELECT * FROM pg_users WHERE id = ?").bind(row.user_id).first();
     return withSession(json(await view(env, { ...u, sessionHash: hash, parent: row.session, authAt: 0, handed: true })), request, env, hash);
-  },
+  }),
   // an app that sent you here to sign in, handed the sign-in back (functions/_handback.js): { code }, for the address
   // the page goes back to it with
-  "POST handback": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    // (one handed over from an app goes on to none until it's shown it's you here)
-    return json(await makeHandback(env, unhanded(u), await body(request, 8192)));
-  },
+  // (one handed over from an app goes on to none until it's shown it's you here: unhanded)
+  "POST handback": route({ access: "session", origin: true, guard: ({ user }) => unhanded(user), body: { limit: 8192 } }, async ({ env, user: u, body: b }) => json(await makeHandback(env, u, b))),
   // ---- joining: a new account, made here (by invite: functions/_join.js) and signed in at once ----
   // (the invite in the body, never the address: an address ends up in logs)
-  "POST join": async ({ request, env }) => { sameOrigin(request); return json(await inviteState(env, request, (await body(request, 4096)).invite)); },
-  "GET handle": async ({ request, env }) => json(await handleFree(env, request, new URL(request.url).searchParams.get("h"))),
-  "POST signup": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
-    const u = await makeAccount(env, request, await body(request));
+  "POST join": route({ access: "public", origin: true, body: { limit: 4096 } }, async ({ request, env, body: b }) => json(await inviteState(env, request, b.invite))),
+  "GET handle": route({ access: "public" }, async ({ request, env }) => json(await handleFree(env, request, new URL(request.url).searchParams.get("h")))),
+  "POST signup": route({ access: "public", origin: true, body: {} }, async ({ request, env, waitUntil, body: b }) => {
+    const u = await makeAccount(env, request, b);
     // (the confirm link, sent as it's made, and said in what the page's shown only if it went: one that couldn't be sent,
     // Resend not answering in time among them (functions/_email.js sendEmail), is offered again there, which says why if
     // it still can't)
@@ -554,45 +548,40 @@ const ROUTES = {
     waitUntil(logEvent(env, u.id, "signup", request));
     const token = await issueSession(env, u.id, request), hash = hex(await sha256(token));
     return withKnown(await withSession(json(await view(env, { ...u, email_sent: sent, sessionHash: hash, authAt: Date.now() }), 201), request, env, hash), request, env, u);
-  },
+  }),
   // ---- a forgotten password: a link to the email (good once, for an hour), then a new one, signed in with it ----
-  "POST reset/request": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
-    return json(await requestReset(env, request, (await body(request, 4096)).email, waitUntil, (u, link) => resetMail(env, request, u, link).catch(() => {})));
-  },
-  "POST reset/check": async ({ request, env }) => {
-    sameOrigin(request);
-    const b = await body(request, 4096), r = await checkReset(env, request, b.token);
+  "POST reset/request": route({ access: "public", origin: true, body: { limit: 4096 } }, async ({ request, env, waitUntil, body: b }) => json(await requestReset(env, request, b.email, waitUntil, (u, link) => resetMail(env, request, u, link).catch(() => {})))),
+  "POST reset/check": route({ access: "public", origin: true, body: { limit: 4096 } }, async ({ request, env, body: b }) => {
+    const r = await checkReset(env, request, b.token);
     // (the site the passkeys that can keep the key belong to: inflite.ai's where they're all its own)
     const s = passkeySites(request, env), rps = new Set(r.passkeys.map((p) => (p.rp = rpOf(p, request, env))));
     const rpId = rps.size === 1 ? [...rps][0] : rps.has(s.apps) && b.ror === false ? s.apps : s.home;
     return json({ ...r, rpId });
-  },
-  "POST reset/complete": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
-    const { u, kept, sessionHash, authAt } = await completeReset(env, request, await body(request));
+  }),
+  "POST reset/complete": route({ access: "public", origin: true, body: {} }, async ({ request, env, waitUntil, body: b }) => {
+    const { u, kept, sessionHash, authAt } = await completeReset(env, request, b);
     waitUntil(logEvent(env, u.id, "reset", request));
     waitUntil(tellSecure(env, u, request, { icon: "key", title: "Your password was changed", subject: "Your password was changed", line: "your password was changed with a reset link, and every other device was signed out.",
       notice: { tone: "yellow", lead: "Passkeys were removed.", text: "Add one again in Sign-in and security to sign in without your password." },
       rows: [["Your messages", kept ? "Kept" : "A new key: older ones can’t be opened", "lock"], ["Changed on", whereFrom(request), "phone"]] }, linkOrigin(request)));
     return withKnown(await withSession(json({ ...(await view(env, { ...u, sessionHash, authAt })), kept }), request, env, sessionHash), request, env, u);
-  },
-  "GET appearance": async ({ request, env }) => {
+  }),
+  // (anyone: signed out is an answer too)
+  "GET appearance": route({ access: "public" }, async ({ request, env }) => {
     const u = await cookieUser(request, env, false, { deleting: true });
     if (!u) return json({ signedIn: false });
     return json({ signedIn: true, id: u.id, ...appearanceOf(u) });
-  },
-  "GET me": async ({ request, env }) => {
+  }),
+  "GET me": route({ access: "public" }, async ({ request, env }) => {
     const u = await cookieUser(request, env, false, { deleting: true });
     if (!u) return json({ signedIn: false });
     return withCookie(json(await view(env, u)), request, env, u.token);
-  },
+  }),
   ...accountRoutes(view, { deleting: true }),
   ...SECURITY_ROUTES,
-  "POST security/confirmation":async({request,env})=>{sameOrigin(request);const u=await signedIn(request,env);await pace(env,"security-confirmation:"+u.id,30,60000);return json(await securityConfirmation(env,u,await body(request,1024)));},
-  "POST reauth": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request), D = await db(env);
+  "POST security/confirmation":route({access:"session",origin:true,body:{limit:1024,lazy:true}},async({env,user:u,readBody})=>{await pace(env,"security-confirmation:"+u.id,30,60000);return json(await securityConfirmation(env,u,await readBody()));}),
+  "POST reauth": route({ access: "session", origin: true, body: {} }, async ({ request, env, user: u, body: b }) => {
+    const D = await db(env);
     await limit(env, "reauth:" + u.id, 10, 15 * 60e3);
     let ok = false;
     if (b.proof) ok = await proofOk(env, b.proof, u.proof_hash);
@@ -605,23 +594,19 @@ const ROUTES = {
     // (and one handed over from an app, shown to be yours, is the browser's own from now on)
     await D.prepare("UPDATE pg_sessions SET auth_at = ?, handed = NULL WHERE hash = ?").bind(Date.now(), u.sessionHash).run();
     return markWrote(json({ ok: true }), request, env);
-  },
+  }),
   // the password-locked key, for the password itself (its proof is the check): the page unlocks it, to lock it anew
-  "POST password/vault": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
+  "POST password/vault": route({ access: "session", origin: true, body: {} }, async ({ env, user: u, body: b }) => {
     await limit(env, "reauth:" + u.id, 10, 15 * 60e3);
     if (!(await proofOk(env, b.proof, u.proof_hash))) throw new HttpError(401, "Your current password isn’t right.", "current");
     await (await db(env)).prepare("UPDATE pg_sessions SET auth_at = ? WHERE hash = ?").bind(Date.now(), u.sessionHash).run();
     return json({ vault: await openVault(env, u.id, u.vault), salt: u.salt });
-  },
+  }),
   // An account from before Argon2id, signed in to here with its password: stretched again the new way (the same
   // password and key, a new salt, and the key locked anew with what it gives), as Chat did when it signed in itself.
   // Nothing else changes; but as the server can't tell it's the same password, it's noted in Recent activity and
   // emailed, so it's never a quiet way to change one (at most once an account).
-  "POST password/upgrade": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
+  "POST password/upgrade": route({ access: "session", origin: true, body: {} }, async ({ request, env, waitUntil, user: u, body: b }) => {
     await limit(env, "pwupgrade:" + u.id, 5, 60 * 60e3);
     if (String(u.salt).startsWith("a2:")) return json({ ok: true });              // (already)
     if (!(await proofOk(env, b.oldProof, u.proof_hash))) throw new HttpError(401, "That password isn’t right.", "password");
@@ -634,13 +619,11 @@ const ROUTES = {
       // (no email: it's housekeeping the person didn't do, and a sign-in from a device we don't know has its own)
     }
     return json({ ok: true, salt: b.salt });
-  },
+  }),
   // a new password: the old one's proof, the new one's salt and proof, and the key locked with it. Every other sign-in
   // ends (this one stays), as anywhere a password's changed. (Checked against data breaches on the page as it was typed,
   // and kept as checked only if that got an answer (checked: true): one that didn't is left for the check-up to ask.)
-  "POST password": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
+  "POST password": route({ access: "session", origin: true, body: {} }, async ({ request, env, waitUntil, user: u, body: b }) => {
     await limit(env, "pwchange:" + u.id, 10, 60 * 60e3);
     if (!(await proofOk(env, b.oldProof, u.proof_hash))) throw new HttpError(401, "Your current password isn’t right.", "current");
     const vault = String(b.vault || "");
@@ -658,12 +641,11 @@ const ROUTES = {
     // before, as the one it had counts for nothing with the new password: functions/_account.js withKnown)
     const now = { ...u, salt: b.salt, pw_at: t, pw_leaked: 0, pw_checked_at: ck, email_new: null, email_new_at: null };
     return withKnown(json(await view(env, now)), request, env, now);
-  },
+  }),
   // How the password did against data breaches, checked on the page (which has it as you type it): kept with its proof,
   // so only someone who knows it can say. (It's shown it's you, too.)
-  "POST password/checked": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request), t = Date.now();
+  "POST password/checked": route({ access: "session", origin: true, body: {} }, async ({ env, user: u, body: b }) => {
+    const t = Date.now();
     await limit(env, "reauth:" + u.id, 10, 15 * 60e3);
     if (!(await proofOk(env, b.proof, u.proof_hash))) throw new HttpError(401, "That password isn’t right.", "password");
     const D = await db(env);
@@ -672,28 +654,22 @@ const ROUTES = {
       D.prepare("UPDATE pg_sessions SET auth_at = ? WHERE hash = ?").bind(t, u.sessionHash),
     ]);
     return json(await view(env, { ...u, pw_leaked: b.leaked ? 1 : 0, pw_checked_at: t, authAt: t }));
-  },
+  }),
   // Has a password turned up in a data breach? Only the first 5 characters of its SHA-1 are asked (k-anonymity), padded
-  "GET pwned": async ({ request, env }) => {
+  "GET pwned": route({ access: "public" }, async ({ request, env }) => {
     await limit(env, "pwned:" + clientIp(request), 40, 15 * 60e3);
     const p = new URL(request.url).searchParams.get("p") || "";
     if (!/^[0-9A-F]{5}$/.test(p)) throw new HttpError(400, "Send the first 5 characters of the hash.");
     const r = await fetch(`${env.PWNED_URL || "https://api.pwnedpasswords.com"}/range/${p}`, { headers: { "Add-Padding": "true", "User-Agent": "inflite.ai account" } }).catch(() => null);
     return new Response(r?.ok ? await r.text() : "", { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin" } });
-  },
+  }),
   // passkeys: a new one (for signing in everywhere on the site, with where it's saved), its name, and taking one away
-  "POST passkeys/options": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    requireFresh(u);
+  "POST passkeys/options": route({ access: "fresh", origin: true }, async ({ request, env, user: u }) => {
     const { results } = await (await db(env)).prepare("SELECT id FROM pg_passkeys WHERE user_id = ?").bind(u.id).all();
     return json({ challenge: await newChallenge(env, "register", u.id), rpId: newRpFor(request, env),
       user: { id: b64url(new TextEncoder().encode(u.id)), name: u.email, displayName: u.name }, exclude: results.map((r) => r.id) });
-  },
-  "POST passkeys": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
-    requireFresh(u);
+  }),
+  "POST passkeys": route({ access: "fresh", origin: true, body: {} }, async ({ request, env, waitUntil, user: u, body: b }) => {
     await checkClientData(env, request, b, "webauthn.create", "register", u.id);
     if (b.alg !== -7 && b.alg !== -257) throw new HttpError(400, "This passkey uses a key type that isn’t supported.");
     if (!/^[A-Za-z0-9_-]{16,1400}$/.test(String(b.id || "")) || !/^[A-Za-z0-9_-]{60,1200}$/.test(String(b.publicKey || ""))) throw new HttpError(400, "The passkey response was incomplete.");
@@ -704,24 +680,19 @@ const ROUTES = {
     waitUntil(logEvent(env, u.id, "passkey-add", request, provider || label));
     waitUntil(tellSecure(env, u, request, { icon: "passkey", pill: ["passkey", provider || label], title: "A passkey was added", line: `a new passkey (“${provider || label}”) can now sign in to your account.`, subject: "A passkey was added to your account", rows: [["Added on", whereFrom(request), "phone"]] }, linkOrigin(request)));
     return json(await view(env, u));
-  },
+  }),
   // a passkey's own copy of the key to Chat's messages, locked with what only that passkey can work out (its PRF
   // secret), made on this page from the password-locked key: so on a new phone it opens them by itself, as one added in
   // Chat does. (The page sends it locked: the key itself never leaves the device.)
-  "POST passkeys/vault": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
-    requireFresh(u);
+  "POST passkeys/vault": route({ access: "fresh", origin: true, body: {} }, async ({ env, user: u, body: b }) => {
     const v = String(b.vault || "");
     if (v.length < 20 || v.length > 4000) throw new HttpError(400, "That key copy wasn’t valid.");
     const r = await (await db(env)).prepare("UPDATE pg_passkeys SET vault = ? WHERE id = ? AND user_id = ?").bind(await lockVault(env, u.id, v), String(b.id || ""), u.id).run();
     if (!r.meta.changes) throw new HttpError(404, "That passkey isn’t on your account.");
     return json(await view(env, u));
-  },
-  "POST passkeys/remove": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request), D = await db(env);
-    requireFresh(u);
+  }),
+  "POST passkeys/remove": route({ access: "fresh", origin: true, body: {} }, async ({ request, env, waitUntil, user: u, body: b }) => {
+    const D = await db(env);
     const pk = await D.prepare("SELECT label, provider FROM pg_passkeys WHERE id = ? AND user_id = ?").bind(String(b.id || ""), u.id).first();
     if (pk) {
       await D.prepare("DELETE FROM pg_passkeys WHERE id = ? AND user_id = ?").bind(String(b.id || ""), u.id).run();
@@ -731,20 +702,17 @@ const ROUTES = {
         line: `the passkey “${name}” was removed, so it can’t sign in to your account any more.`, rows: [["Removed on", whereFrom(request), "phone"]] }, linkOrigin(request)));
     }
     return json(await view(env, u));
-  },
+  }),
   // (a name of your own for one: nothing's at stake, so no need to show it's you)
-  "POST passkeys/rename": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 4096), label = cleanLabel(b.label);
+  "POST passkeys/rename": route({ access: "session", origin: true, body: { limit: 4096 } }, async ({ env, user: u, body: b }) => {
+    const label = cleanLabel(b.label);
     if (!label) throw new HttpError(400, "Give it a name.", "label");
     await (await db(env)).prepare("UPDATE pg_passkeys SET label = ? WHERE id = ? AND user_id = ?").bind(label, String(b.id || ""), u.id).run();
     return json(await view(env, u));
-  },
+  }),
   // signing out a device (by the start of its session's id), every one but this, or those unused for 90 days
-  "POST devices/end": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request), D = await db(env);
-    requireFresh(u);
+  "POST devices/end": route({ access: "fresh", origin: true, body: {} }, async ({ request, env, waitUntil, user: u, body: b }) => {
+    const D = await db(env);
     await consumeConfirmation(env,u,b.securityTicket,"account-devices",b.others?"others":b.stale?"stale":typeof b.id==="string"?b.id:"");
     if (b.others) {
       // (and an email change still waiting called off: if a device here wasn't yours, nor might that be)
@@ -764,27 +732,23 @@ const ROUTES = {
       if (s) waitUntil(logEvent(env, u.id, "signout-device", request, s.label || "A phone or browser"));
     }
     return json(await view(env, b.others ? { ...u, email_new: null, email_new_at: null } : u));
-  },
-  "GET activity": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  }),
+  "GET activity": route({ access: "session" }, async ({ env, user: u }) => {
     return json({ events: await activityOf(env, u.id) });
-  },
+  }),
 
   // ---- your email ----
-  "POST email/confirm-send": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  "POST email/confirm-send": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
     if (u.email_ok) return json({ ok: true, already: true });
     if (!emailReady(env)) throw new HttpError(503, "Email isn’t switched on yet.");
     await limit(env, "confirmsend:" + u.id, 3, DAY);
     await sendConfirm(env, u, request);
     return json({ ok: true });
-  },
+  }),
   // (the link's token is the proof: no sign-in needed, so it works in whichever browser the email opens it in)
-  "POST email/confirm": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
+  "POST email/confirm": route({ access: "public", origin: true, body: { lazy: true } }, async ({ request, env, waitUntil, readBody }) => {
     await limit(env, "confirm:" + clientIp(request), 20, 15 * 60e3);
-    const token = String((await body(request)).token || "");
+    const token = String((await readBody()).token || "");
     if (!tokenOk(token)) throw new HttpError(400, "This confirm link isn’t valid.");
     const D = await db(env), u = await D.prepare("SELECT * FROM pg_users WHERE email_code = ?").bind(hex(await sha256(token))).first();
     if (!u) throw new HttpError(400, "This confirm link has already been used, or a newer one was sent.");
@@ -794,12 +758,9 @@ const ROUTES = {
     if (!confirmed.meta?.changes) throw new HttpError(400, "This confirm link has already been used, or a newer one was sent.");
     waitUntil(logEvent(env, u.id, "email-confirmed", request));
     return json({ ok: true, email: u.email });
-  },
+  }),
   // A new email: a link to it (good for 2 days), and a word to the old one. Nothing changes until the link's opened.
-  "POST email/change": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 4096);
-    requireFresh(u);
+  "POST email/change": route({ access: "fresh", origin: true, body: { limit: 4096 } }, async ({ request, env, waitUntil, user: u, body: b }) => {
     const email = String(b.email || "").trim().toLowerCase();
     if (!EMAIL_RE.test(email)) throw new HttpError(400, "That doesn’t look like an email address.", "email");
     if (email === u.email) throw new HttpError(400, "That’s your email already.", "email");
@@ -826,11 +787,10 @@ const ROUTES = {
       after: "If this wasn’t you, tap below: that calls the change off, signs out every device and sends you a reset link.", pill: ["mail", hide(email)] }, origin));
     waitUntil(logEvent(env, u.id, "email-change-asked", request, hide(email)));
     return json(await view(env, { ...u, email_new: email, email_new_at: t }));
-  },
-  "POST email/change-confirm": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
+  }),
+  "POST email/change-confirm": route({ access: "public", origin: true, body: { lazy: true } }, async ({ request, env, waitUntil, readBody }) => {
     await limit(env, "confirm:" + clientIp(request), 20, 15 * 60e3);
-    const token = String((await body(request)).token || "");
+    const token = String((await readBody()).token || "");
     if (!tokenOk(token)) throw new HttpError(400, "This link isn’t valid.");
     const D = await db(env), revision = hex(await sha256(token));
     const u = await D.prepare("SELECT * FROM pg_users WHERE email_new_code = ?").bind(revision).first();
@@ -863,19 +823,16 @@ const ROUTES = {
     // address, as the one it had is named by the old: functions/_account.js withKnown)
     const res = json({ ok: true, email: u.email_new });
     return (await cookieUser(request, env).catch(() => null))?.id === u.id ? withKnown(res, request, env, { ...u, email: u.email_new }) : res;
-  },
-  "POST email/cancel": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  }),
+  "POST email/cancel": route({ access: "session", origin: true }, async ({ env, user: u }) => {
     await (await db(env)).prepare("UPDATE pg_users SET email_new = NULL, email_new_code = NULL, email_new_at = NULL WHERE id = ?").bind(u.id).run();
     return json(await view(env, { ...u, email_new: null }));
-  },
+  }),
 
   // ---- preferences, for every app on the site that has them: appearance (Chat's own, and this page's), and units
   // (Weather's, in its record for the account, which every device it's signed in on takes up) ----
-  "PUT prefs": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 4096), now = { ...u };
+  "PUT prefs": route({ access: "session", origin: true, body: { limit: 4096 } }, async ({ env, user: u, body: b }) => {
+    const now = { ...u };
     await pace(env, "prefs:" + u.id, 120, 3600e3);
     if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some(k => !["appearance", "palette", "glass", "glassStrength", "emails", "units"].includes(k))) throw new HttpError(400, "Choose one of the preferences shown.");
     if (b.appearance !== undefined && !["auto", "light", "dark"].includes(b.appearance)) throw new HttpError(400, "Choose System, Light or Dark.");
@@ -909,31 +866,26 @@ const ROUTES = {
       await setWeather(env, u.id, set);
     }
     return json(await view(env, now));
-  },
+  }),
 
   // ---- Notifications, every app's (notifySettings) ----
-  "GET notify": async ({ request, env }) => json(await notifySettings(env, await signedIn(request, env))),
-  "PATCH notify": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 4096);
+  "GET notify": route({ access: "session" }, async ({ env, user: u }) => json(await notifySettings(env, u))),
+  "PATCH notify": route({ access: "session", origin: true, body: { limit: 4096 } }, async ({ env, user: u, body: b }) => {
     await pace(env, "prefs:" + u.id, 120, 3600e3);
     await setNotify(env, u, b);
     return json(await notifySettings(env, await (await db(env)).prepare("SELECT * FROM pg_users WHERE id = ?").bind(u.id).first()));
-  },
+  }),
   // (a test, to every device Chat's on, from the Chat folder)
-  "POST notify/test": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  "POST notify/test": route({ access: "session", origin: true }, async ({ env, user: u }) => {
     await limit(env, "pushtest:" + u.id, 10, 60 * 60e3);
     return json({ sent: await pushTo(env, u.id, { title: "Chat", body: u.pigeons ? "Notifications are on. You’ll hear when a message comes or a pigeon lands." : "Notifications are on. You’ll hear when a message comes.", tag: "test", url: "/pigeon/" }) });
-  },
+  }),
 
   // ---- Chat's settings (inflightSettings), as its Settings sends you here for them: each change by the app's own
   // rules (functions/_notify.js cleanPrefs, functions/api/pigeon setPrivacy), and the app takes it up as it next syncs ----
-  "GET inflight": async ({ request, env }) => json(await inflightSettings(env, await signedIn(request, env))),
-  "PATCH inflight": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 4096), D = await db(env);
+  "GET inflight": route({ access: "session" }, async ({ env, user: u }) => json(await inflightSettings(env, u))),
+  "PATCH inflight": route({ access: "session", origin: true, body: { limit: 4096 } }, async ({ env, user: u, body: b }) => {
+    const D = await db(env);
     await pace(env, "prefs:" + u.id, 120, 3600e3);
     // (checked before anything changes)
     if (b.pigeons !== undefined && typeof b.pigeons !== "boolean") throw new HttpError(400, "Choose on or off.");
@@ -954,12 +906,11 @@ const ROUTES = {
     // pigeons on or off, and how new chats start (by Chat's own rules: checked there before anything changes)
     if (b.pigeons !== undefined || b.newChats !== undefined) await setChatPrefs(D, u, { pigeons: b.pigeons, newChats: b.newChats }, Date.now(), env);
     return json(await inflightSettings(env, await D.prepare("SELECT * FROM pg_users WHERE id = ?").bind(u.id).first()));
-  },
+  }),
   // ---- Weather's settings (weatherSettings), as its Settings sends you here for them (signed in, kept with the account) ----
-  "GET weather": async ({ request, env }) => json(await weatherSettings(env, await signedIn(request, env))),
-  "PATCH weather": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 1024), set = {};
+  "GET weather": route({ access: "session" }, async ({ env, user: u }) => json(await weatherSettings(env, u))),
+  "PATCH weather": route({ access: "session", origin: true, body: { limit: 1024 } }, async ({ env, user: u, body: b }) => {
+    const set = {};
     await pace(env, "prefs:" + u.id, 120, 3600e3);
     if (b.tune !== undefined) { if (typeof b.tune !== "boolean") throw new HttpError(400, "Choose on or off."); set.tune = b.tune; }
     if (b.commute !== undefined) {
@@ -969,14 +920,13 @@ const ROUTES = {
     }
     if (Object.keys(set).length) await setWeather(env, u.id, set);
     return json(await weatherSettings(env, u));
-  },
+  }),
 
   // ---- Fitness's settings (fitnessSettings), as its Settings sends you here for them: a change to its record from the
   // version that's kept (tried again on one made meanwhile on a phone), taken up by the app as it next opens ----
-  "GET fitness": async ({ request, env }) => json(await fitnessSettings(env, await signedIn(request, env))),
-  "PATCH fitness": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request, 1024), set = {};
+  "GET fitness": route({ access: "session" }, async ({ env, user: u }) => json(await fitnessSettings(env, u))),
+  "PATCH fitness": route({ access: "session", origin: true, body: { limit: 1024 } }, async ({ env, user: u, body: b }) => {
+    const set = {};
     await pace(env, "prefs:" + u.id, 120, 3600e3);
     if (b.units !== undefined) { if (b.units !== "metric" && b.units !== "imperial") throw new HttpError(400, "Choose kilometres or miles."); set.units = b.units; }
     if (b.ask !== undefined) { if (typeof b.ask !== "boolean") throw new HttpError(400, "Choose on or off."); set.ask = b.ask; }
@@ -989,91 +939,72 @@ const ROUTES = {
       if (!r.conflict) return json(await fitnessSettings(env, u));
     }
     throw new HttpError(409, "Fitness was changing that on another device. Try again.");
-  },
+  }),
   // ---- where Fitness's rides and nights come from, connected here as in the app (functions/_garmin.js, _strava.js,
   // _health.js); the app reads what each brings in as it next opens. (Connecting one: never from a sign-in handed over
   // from an app, until it's shown it's you here: unhanded) ----
-  "POST fitness/garmin": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = unhanded(await signedIn(request, env)), b = await body(request, 8 * 1024);
+  "POST fitness/garmin": route({ access: "session", origin: true, guard: ({ user }) => unhanded(user), body: { limit: 8 * 1024 } }, async ({ env, user: u, body: b }) => {
     await garminConnect(env, u.id, b.key);
     return json(await fitnessSettings(env, u));
-  },
-  "POST fitness/garmin/all": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  }),
+  "POST fitness/garmin/all": route({ access: "session", origin: true }, async ({ env, user: u }) => {
     await garminAll(env, u.id);
     return json(await fitnessSettings(env, u));
-  },
+  }),
   // (acts=1: and every activity it brought in, removed)
-  "DELETE fitness/garmin": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), acts = new URL(request.url).searchParams.get("acts") === "1";
+  "DELETE fitness/garmin": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
+    const acts = new URL(request.url).searchParams.get("acts") === "1";
     await garminOff(env, u.id);
     const gone = acts ? await fitnessDrop(env, u.id, "g") : 0;
     return json({ ...(await fitnessSettings(env, u)), gone });
-  },
+  }),
   // (Strava's page to say yes on, which sends you back to Fitness: its address is the one Strava knows)
-  "POST fitness/strava": async ({ request, env }) => {
-    sameOrigin(request);
-    return json(await stravaUrl(env, unhanded(await signedIn(request, env)).id, fitnessOrigin(request)));
-  },
-  "POST fitness/strava/all": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  "POST fitness/strava": route({ access: "session", origin: true, guard: ({ user }) => unhanded(user) }, async ({ request, env, user: u }) => json(await stravaUrl(env, u.id, fitnessOrigin(request)))),
+  "POST fitness/strava/all": route({ access: "session", origin: true }, async ({ env, user: u }) => {
     await stravaAll(env, u.id);
     return json(await fitnessSettings(env, u));
-  },
-  "DELETE fitness/strava": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), acts = new URL(request.url).searchParams.get("acts") === "1";
+  }),
+  "DELETE fitness/strava": route({ access: "session", origin: true }, async ({ request, env, user: u }) => {
+    const acts = new URL(request.url).searchParams.get("acts") === "1";
     await disconnectStrava(env, u.id);
     const gone = acts ? await fitnessDrop(env, u.id, "s") : 0;
     return json({ ...(await fitnessSettings(env, u)), gone });
-  },
+  }),
   // (a new key for the Shortcut, shown this once, with the address it goes in: Fitness's)
-  "POST fitness/health": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = unhanded(await signedIn(request, env)), r = await healthKey(env, u.id);
+  "POST fitness/health": route({ access: "session", origin: true, guard: ({ user }) => unhanded(user) }, async ({ request, env, user: u }) => {
+    const r = await healthKey(env, u.id);
     return json({ ...(await fitnessSettings(env, u)), key: r.key, address: `${fitnessOrigin(request)}/api/fitness/health/${r.key}` });
-  },
-  "DELETE fitness/health": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
+  }),
+  "DELETE fitness/health": route({ access: "session", origin: true }, async ({ env, user: u }) => {
     await healthOff(env, u.id);
     return json(await fitnessSettings(env, u));
-  },
+  }),
   // what's needed to export everything: each activity's name and kind, your workouts, and the paces they're drawn at
-  "GET fitness/export": async ({ request, env }) => {
-    const u = await signedIn(request, env);
+  "GET fitness/export": route({ access: "session" }, async ({ env, user: u }) => {
     await limit(env, "fxexport:" + u.id, 30, DAY);
     const d = (await fitnessKept(env, u.id)).data || {}, p = d.profile || {};
     const acts = (await allActs(env, u.id)).map((a) => ({ id: a.id, start: a.start, name: a.name, type: a.type, file: a.file }));
     return json({ acts, workouts: Array.isArray(d.workouts) ? d.workouts : [], pace: { run: 1000 / (p.runPace || 330), swim: 100 / (p.css || 120) } });
-  },
+  }),
   // one activity's file, as it came (gzipped, if it was kept so: the page unpacks it)
-  "GET fitness/file": async ({ request, env }) => {
-    const u = await signedIn(request, env), id = new URL(request.url).searchParams.get("id") || "";
+  "GET fitness/file": route({ access: "session" }, async ({ request, env, user: u }) => {
+    const id = new URL(request.url).searchParams.get("id") || "";
     if (!id || id.length > 200) throw new HttpError(400, "Bad request.");
     const f = await fitnessFile(env, u.id, id);
     return new Response(f.body, { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" } });
-  },
+  }),
   // someone blocked in Chat, unblocked (only lifted: they aren't told, as they weren't told of the block)
-  "DELETE inflight/block": async ({ request, env }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), id = String((await body(request)).id || ""), D = await db(env);
+  "DELETE inflight/block": route({ access: "session", origin: true, body: {} }, async ({ env, user: u, body: b }) => {
+    const id = String(b.id || ""), D = await db(env);
     await D.prepare("DELETE FROM pg_links WHERE a = ? AND b = ? AND status = 'blocked'").bind(u.id, id).run();
     return json(await inflightSettings(env, u));
-  },
+  }),
 
   // ---- your data: everything kept with the account that can be read (Chat's letters can't: they're encrypted on
   // the phones, with keys the server never has) ----
-  "POST export": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env);
-    requireFresh(u);
-    await consumeConfirmation(env,u,(await body(request,1024)).securityTicket,"account-export",u.id);
+  "POST export": route({ access: "fresh", origin: true, body: { limit: 1024, lazy: true } }, async ({ request, env, waitUntil, user: u, readBody }) => {
+    await consumeConfirmation(env,u,(await readBody()).securityTicket,"account-export",u.id);
     await limit(env, "export:" + u.id, 10, DAY);
     const D = await db(env), all = (q, ...a) => D.prepare(q).bind(...a).all().then((r) => r.results).catch(() => []);
     const one = (q, ...a) => D.prepare(q).bind(...a).first().catch(() => null);
@@ -1164,14 +1095,11 @@ const ROUTES = {
     const res = json({});
     res.headers.set("Content-Disposition", `attachment; filename="inflite-account-${u.handle}.json"`);
     return new Response(await streamOrganiseExport(env,u.id,out),{status:res.status,headers:res.headers});
-  },
+  }),
 
   // ---- deleting the account: in 7 days, unless it's kept. Signed out everywhere now; signing in again is only here,
   // to keep it; or the email's link keeps it ----
-  "POST delete": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env), b = await body(request);
-    requireFresh(u);
+  "POST delete": route({ access: "fresh", origin: true, body: {} }, async ({ request, env, waitUntil, user: u, body: b }) => {
     if ((typeof b.confirm==="string"?b.confirm:"").trim().replace(/^@/, "").toLowerCase() !== u.handle) throw new HttpError(400, `Type ${u.handle} to confirm.`, "confirm");
     await consumeConfirmation(env,u,b.securityTicket,"account-delete",u.id);
     const token = randomToken(32), at = Date.now() + GRACE, D = await db(env);
@@ -1186,36 +1114,32 @@ const ROUTES = {
       after: "Changed your mind? Keep it with the button, or sign in at account.inflite.ai before then.",
       pill: ["clock", `On ${onDay(at)}`], when: false, button: { label: "Keep my account", url: `${pageOf(request, env)}/#keep=${token}` } }, linkOrigin(request)));
     return withoutSession(json({ ok: true, deleteAt: at }), request, env);
-  },
-  "POST delete/cancel": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
-    const u = await signedIn(request, env, { deleting: true });
+  }),
+  "POST delete/cancel": route({ access: "session", deleting: true, origin: true }, async ({ request, env, waitUntil, user: u }) => {
     if (u.delete_at) {
       await (await db(env)).prepare("UPDATE pg_users SET delete_at = NULL, delete_code = NULL WHERE id = ?").bind(u.id).run();
       waitUntil(logEvent(env, u.id, "delete-cancelled", request));
     }
     return json(await view(env, { ...u, delete_at: null }));
-  },
-  "POST delete/keep": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
+  }),
+  "POST delete/keep": route({ access: "public", origin: true, body: { lazy: true } }, async ({ request, env, waitUntil, readBody }) => {
     await limit(env, "confirm:" + clientIp(request), 20, 15 * 60e3);
-    const token = String((await body(request)).token || "");
+    const token = String((await readBody()).token || "");
     if (!tokenOk(token)) throw new HttpError(400, "This link isn’t valid.");
     const D = await db(env), u = await D.prepare("SELECT id, handle, delete_at FROM pg_users WHERE delete_code = ?").bind(hex(await sha256(token))).first();
     if (!u) throw new HttpError(400, "This link has already been used, or the account’s gone.");
     await D.prepare("UPDATE pg_users SET delete_at = NULL, delete_code = NULL WHERE id = ?").bind(u.id).run();
     waitUntil(logEvent(env, u.id, "delete-cancelled", request));
     return json({ ok: true, handle: u.handle });
-  },
+  }),
 
   // ---- "This wasn't me", from an email about a change to the account (functions/_account.js secureButton): every
   // device signed out, a new email waiting called off, any passkey added since the owner last showed the password before
   // it removed (ownerSince), and a reset link sent to the account's email, saying which stay. Only the link's needed: all
   // it does is lock the account down for its owner ----
-  "POST secure": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
+  "POST secure": route({ access: "public", origin: true, body: { lazy: true } }, async ({ request, env, waitUntil, readBody }) => {
     await limit(env, "confirm:" + clientIp(request), 20, 15 * 60e3);
-    const token = String((await body(request)).token || "");
+    const token = String((await readBody()).token || "");
     if (!tokenOk(token)) throw new HttpError(400, "This link isn’t valid.");
     const recovered = await recoverAccount(env, token, "secure");
     if (!recovered) throw new HttpError(400, "This security link is no longer valid. To secure your account, use “Forgot password?” on the sign-in page.");
@@ -1225,14 +1149,13 @@ const ROUTES = {
       line: "you told us a change to your account wasn’t you, so every device was signed out. Choose a new password to sign in again.",
       after: "Anything added since you last used your password, like a passkey, was removed too." + keptLine(kept) }).then(() => true, () => false) : false;
     return withoutSession(json({ ok: true, email: sent ? hide(u.email) : null, kept }), request, env);
-  },
+  }),
   // ---- an email change undone, from the old address's link (good for 7 days): the old address back, every device signed
   // out, any passkey added since the owner last showed the password (before the hour before the change: ownerSince)
   // removed, and a reset link sent to it, saying which stay ----
-  "POST email/undo": async ({ request, env, waitUntil }) => {
-    sameOrigin(request);
+  "POST email/undo": route({ access: "public", origin: true, body: { lazy: true } }, async ({ request, env, waitUntil, readBody }) => {
     await limit(env, "confirm:" + clientIp(request), 20, 15 * 60e3);
-    const token = String((await body(request)).token || "");
+    const token = String((await readBody()).token || "");
     if (!tokenOk(token)) throw new HttpError(400, "This link isn’t valid.");
     const recovered = await recoverAccount(env, token, "undo");
     if (!recovered) throw new HttpError(400, "This undo link is no longer valid. Ask the person who runs the site for help.");
@@ -1242,7 +1165,7 @@ const ROUTES = {
       line: "your account’s email is back to this address, and every device was signed out. Choose a new password to sign in again.",
       after: "Any passkey added since you last used your password was removed too." + keptLine(kept) }).then(() => true, () => false) : false;
     return withoutSession(json({ ok: true, email: hide(u.email), sent, kept }), request, env);
-  },
+  }),
 };
 
 // The site's admin (the linked account's, here: functions/api/pigeon), each change noted in its Recent activity too
@@ -1251,11 +1174,11 @@ const ADMIN_DID = { "admin/reset": "Made a password reset", "admin/signout": "Si
   "admin/message-delete": "Deleted a message" };
 for (const [k, fn] of Object.entries(ADMIN_ROUTES)) {
   const did = ADMIN_DID[k.split(" ")[1]];
-  ROUTES[k] = did ? async (ctx) => {
+  ROUTES[k] = did ? wrapRoute(fn, async (ctx) => {
     const res = await fn(ctx), u = res.ok && await cookieUser(ctx.request, ctx.env);
     if (u) ctx.waitUntil(logEvent(ctx.env, u.id, "admin", ctx.request, did));
     return res;
-  } : fn;
+  }) : fn;
 }
 
 // The sign-in page's half (auth.<site>: functions/_acctapp.js): signing in, a computer signed in by phone, making an

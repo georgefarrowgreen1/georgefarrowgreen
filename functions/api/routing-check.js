@@ -2,10 +2,11 @@
 import { tickHost } from '../_sites.js';
 import { tickAuthOk } from '../_notify.js';
 import { generateRoutes } from '../_fitroutes.js';
+import { routes } from "../_routes.js";
 
 const start = [-.296178, 51.450117];
 const pins = [[-.256625, 51.441439], [-.266024, 51.451899]];
-export async function onRequest({ request, env }) {
+export const onRequest = routes({})({ access: "server", own: "the scheduler’s secret (tickAuthOk), on the scheduler’s own address only, refused as a check ({ ready: false, error })" }, async ({ request, env }) => {
   const json = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
   if (request.method !== 'POST' || !tickHost(new URL(request.url).hostname, env)) return json({ error: 'Not found.' }, 404);
   try {
@@ -23,4 +24,4 @@ export async function onRequest({ request, env }) {
   } catch (e) {
     return json({ ready: false, error: e.status ? e.message : 'Routing check failed.' }, e.status || 503);
   }
-}
+});

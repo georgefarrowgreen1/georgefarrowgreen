@@ -56,6 +56,13 @@ import { repointSession } from "../../_sessions.js";
 import { busyNow, holdsFor } from "../../_busy.js";
 import { timesForQ, timeView } from "../../_times.js";
 import { offersReady } from "../../_fitshare.js";
+import { chatGuards } from "../../_chatroute.js";
+import { routes } from "../../_routes.js";
+// (each route declared: functions/_routes.js. Signed in by Chat's bearer token, functions/_chatroute.js; the site's
+// admin by the cookie, requireAdmin: write, a change, from the page's own address and shown it's you in the last 10
+// minutes; look, figures only, as signed in; else shown it's you in the last 12 hours. The notify job by its secret)
+const route = routes({ ...chatGuards(), admin: ({ request, env }, spec) => requireAdmin(request, env, !!spec.write, { look: !!spec.look }),
+  server: ({ request, env }) => tickAuthOk(request, env) });
 
 // All of Chat's API lives under /api/pigeon/*. One router keeps the
 // auth, error handling and schema setup in one place.
@@ -80,7 +87,8 @@ async function meOf(D, u, t) { return { ...meView(u, t), skin: await skinNow(D, 
    invite; forgotten passwords are reset there too; and you sign in there, Chat being handed the sign-in back, with
    what unlocks its key (handback: functions/_handback.js). (A copy of the app from before that still asks here is
    told where to go.) */
-const elsewhere = (what) => async () => { throw new HttpError(410, `${what} at account.inflite.ai.`, "moved"); };
+// (anyone: each only says where it's done now)
+const elsewhere = (what) => route({ access: "public" }, async () => { throw new HttpError(410, `${what} at account.inflite.ai.`, "moved"); });
 
 // Confirming the email address: a link to it, good for 7 days. Until then it gets
 // nothing but this (and password resets, which prove the same thing). The email is the
@@ -96,9 +104,9 @@ async function sendConfirm(env, u, request) {
     after: "It’s where password resets, security notes and any notifications you turn on go. If you didn’t ask for this, ignore it: nothing more will be sent.",
     button: { label: "Confirm email", url: `${accountPage(request, env)}/#confirm=${token}` } }, linkOrigin(request));
 }
-async function confirmEmail({ request, env, waitUntil }) {
+async function confirmEmail({ request, env, waitUntil, readBody }) {
   await limit(env, "confirm:" + clientIp(request), 20, 15 * 60e3);
-  const token = String((await body(request)).token || "");
+  const token = String((await readBody()).token || "");
   if (!/^[A-Za-z0-9_-]{40,50}$/.test(token)) throw new HttpError(400, "This confirm link isn’t valid.");
   const D = await db(env), u = await D.prepare("SELECT * FROM pg_users WHERE email_code = ?").bind(hex(await sha256(token))).first();
   if (!u) throw new HttpError(400, "This confirm link has already been used, or a newer one was sent.");
@@ -107,8 +115,7 @@ async function confirmEmail({ request, env, waitUntil }) {
   waitUntil(logEvent(env, u.id, "email-confirmed", request));
   return json({ ok: true, handle: u.handle });
 }
-async function confirmResend({ request, env }) {
-  const u = await requireUser(request, env);
+async function confirmResend({ request, env, user: u }) {
   if (u.email_ok) return json({ ok: true, already: true });
   if (!emailReady(env)) throw new HttpError(503, "Email isn’t switched on yet.");
   await limit(env, "confirmsend:" + u.id, 3, DAY);
@@ -118,8 +125,8 @@ async function confirmResend({ request, env }) {
 
 // The salt is public input to the phone's password stretching. Unknown emails
 // get a stable made-up salt, so this can't be used to test who has an account.
-async function salt({ request, env }) {
-  return json({ salt: await saltFor(env, request, (await body(request)).email) });
+async function salt({ request, env, body: b }) {
+  return json({ salt: await saltFor(env, request, b.email) });
 }
 
 // Signed in on the account's page, for Chat (functions/_handback.js): the code it was handed back with, and the
@@ -128,9 +135,8 @@ async function salt({ request, env }) {
 // the app to unlock (box). Where the browser shares the site's sign-in, it's the one the page just made, moved to this
 // one (as Continue as did), with all that was the page's; where it doesn't (a test server's separate addresses), this
 // one's given to the browser as well.
-async function handback({ request, env }) {
-  sameOrigin(request);
-  const { row, u, siteHash, authAt } = await takeHandback(env, request, "inflight", await body(request));
+async function handback({ request, env, body: b }) {
+  const { row, u, siteHash, authAt } = await takeHandback(env, request, "inflight", b);
   const token = await issueSession(env, u.id, request, authAt, row.session), hash = await hashOf(token), D = await db(env);
   const pk = row.pk && await D.prepare("SELECT vault FROM pg_passkeys WHERE id = ? AND user_id = ?").bind(row.pk, u.id).first();
   const res = json({ token, me: await meOf(D, u, Date.now()), vault: await openVault(env, u.id, u.vault), pkVault: pk?.vault ? await openVault(env, u.id, pk.vault) : null, box: row.box });
@@ -148,8 +154,7 @@ async function handback({ request, env }) {
   return withSession(res, request, env, hash, true);
 }
 
-async function logout({ request, env }) {
-  const u = await requireUser(request, env);
+async function logout({ request, env, user: u }) {
   const D = await db(env);
   await D.batch([
     D.prepare("DELETE FROM pg_push WHERE session = ? AND user_id = ?").bind(u.sessionHash, u.id),
@@ -162,9 +167,8 @@ async function logout({ request, env }) {
 // Signed in elsewhere on the site, in this browser, and not here (functions/_account.js): who, to carry on as (on the
 // account's page, which hands the sign-in back with what unlocks the key: handback). The cookie alone gets no more.
 // (Carrying on with the password's proof, here, as a copy of the app from before did: on the account's page now.)
-async function resume({ request, env }) {
-  sameOrigin(request);
-  const u = await cookieUser(request, env, true), b = await body(request).catch(() => ({}));
+async function resume({ request, env, readBody }) {
+  const u = await cookieUser(request, env, true), b = await readBody();
   if (!u) return json({ signedIn: false });
   if (b.proof) return elsewhere("Sign in")();
   return json({ signedIn: true, name: u.name, handle: u.handle });
@@ -172,17 +176,14 @@ async function resume({ request, env }) {
 
 // The password-locked key, for a signed-in phone that needs to unlock it again
 // (after a passkey sign-in on a phone without PRF support).
-async function vault({ request, env }) {
-  const u = await requireUser(request, env);
-  requireFresh(u);
+async function vault({ request, env, user: u }) {
   return json({ vault: await openVault(env, u.id, u.vault), salt: u.salt });
 }
 // The same, for a phone that has just been given the password (change
 // password, linking a passkey): the password's proof is the check.
-async function vaultByProof({ request, env }) {
-  const u = await requireUser(request, env);
+async function vaultByProof({ request, env, user: u, readBody }) {
   await limit(env, "reauth:" + u.id, 10, 15 * 60e3);
-  const b = await body(request);
+  const b = await readBody();
   if (!(await proofOk(env, b.proof, u.proof_hash))) throw new HttpError(401, "That password isn’t right.", "password");
   await (await db(env)).prepare("UPDATE pg_sessions SET auth_at = ? WHERE hash = ?").bind(Date.now(), u.sessionHash).run();
   return json({ vault: await openVault(env, u.id, u.vault), salt: u.salt });
@@ -271,9 +272,8 @@ async function reroute(env, u, p, t, waitUntil) {
     if (r.meta.changes) waitUntil(pigeonRerouted(env, m.sender, { ...u, place: p.place }, deliver).catch(() => {}));
   }
 }
-async function updateMe({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
-  const b = await body(request), D = await db(env), t = Date.now();
+async function updateMe({ request, env, waitUntil, user: u, body: b }) {
+  const D = await db(env), t = Date.now();
   // (the profile's rules are the site's, the same in every app: functions/_profile.js)
   if (b.handle !== undefined) await setHandle(env, u, b.handle);
   if (b.name !== undefined) await setName(env, u, b.name);
@@ -323,17 +323,15 @@ async function updateMe({ request, env, waitUntil }) {
    they're only served to the owner, their friends, people in a group with
    them, and people they've sent a friend request to. Asking to be someone's friend shows you nothing of
    them until they say yes. */
-async function putAvatar({ request, env }) {
-  const u = await requireUser(request, env), t = await putPhoto(env, u, request);
+async function putAvatar({ request, env, user: u }) {
+  const t = await putPhoto(env, u, request);
   return json({ me: await meOf(await db(env), { ...u, avatar_at: t }, t) });
 }
-async function deleteAvatar({ request, env }) {
-  const u = await requireUser(request, env);
+async function deleteAvatar({ request, env, user: u }) {
   await dropPhoto(env, u);
   return json({ me: await meOf(await db(env), { ...u, avatar_at: null }, Date.now()) });
 }
-async function getAvatar({ request, env }, id) {
-  const u = await requireUser(request, env);
+async function getAvatar({ request, env, user: u }, id) {
   id = String(id || "");
   if (id !== u.id) {
     // or someone in a group with you
@@ -349,8 +347,9 @@ async function getAvatar({ request, env }, id) {
 
 
 /* ---------------- passkeys ---------------- */
-async function passkeyOptions({ request, env }) {
-  const b = await body(request);
+// (anyone: a new passkey's options, though, only for someone signed in who's just shown it's them, checked here, in that
+// branch; signing in, a sign-in's looked for to say which site's passkeys it has)
+async function passkeyOptions({ request, env, body: b }) {
   if (b.mode === "register") {
     const rpId = newRpFor(request, env);
     const u = await requireUser(request, env);
@@ -366,10 +365,8 @@ async function passkeyOptions({ request, env }) {
   return json({ challenge: await newChallenge(env, "login"), rpId: await askRp(env, request, b, user) });
 }
 
-async function passkeyRegister({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
-  requireFresh(u);
-  const b = await body(request);
+async function passkeyRegister({ request, env, waitUntil, user: u, readBody }) {
+  const b = await readBody();
   await checkClientData(env, request, b, "webauthn.create", "register", u.id);
   if (b.alg !== -7 && b.alg !== -257) throw new HttpError(400, "This passkey uses a key type Chat doesn’t support.");
   if (!/^[A-Za-z0-9_-]{16,1400}$/.test(String(b.id || "")) || !/^[A-Za-z0-9_-]{60,1200}$/.test(String(b.publicKey || ""))) throw new HttpError(400, "The passkey response was incomplete.");
@@ -383,8 +380,7 @@ async function passkeyRegister({ request, env, waitUntil }) {
   return json({ ok: true });
 }
 // Where you're signed in, and signing the others out.
-async function sessionsList({ request, env }) {
-  const u = await requireUser(request, env);
+async function sessionsList({ request, env, user: u }) {
   // (the account's page opened from an app is part of that app's sign-in, not a phone of its own)
   const { results } = await (await db(env)).prepare(`SELECT hash, label, place, created_at, MAX(seen_at, COALESCE((SELECT MAX(c.seen_at) FROM pg_sessions c WHERE c.parent = s.hash), 0)) AS seen_at
     FROM pg_sessions s WHERE user_id = ? AND parent IS NULL ORDER BY hash = ? DESC, seen_at DESC`).bind(u.id, u.sessionHash).all();
@@ -393,14 +389,12 @@ async function sessionsList({ request, env }) {
 // The keys you've trusted, sealed on your phone to your own key (the server can't
 // read or change them): kept so a new phone still notices a key that was swapped,
 // as long as it's given them back (a server could always say there are none).
-async function pinsGet({ request, env }) {
-  const u = await requireUser(request, env);
+async function pinsGet({ request, env, user: u }) {
   return json({ pins: u.pins || null });
 }
-async function pinsPut({ request, env }) {
-  const u = await requireUser(request, env);
+async function pinsPut({ request, env, user: u, readBody }) {
   await pace(env, "pins:" + u.id, 240, 60 * 60e3);
-  const s = String((await body(request)).pins || "");
+  const s = String((await readBody()).pins || "");
   if (s.length < 20 || s.length > 200000) throw new HttpError(400, "That was malformed.");
   await (await db(env)).prepare("UPDATE pg_users SET pins = ? WHERE id = ?").bind(s, u.id).run();
   return json({ ok: true });
@@ -409,18 +403,17 @@ async function pinsPut({ request, env }) {
 // sign-in over with a code good once, for a minute, so the page opens signed in as you, in whatever browser it opens in
 // (a Home Screen app's links open in the browser, which has its own cookies). The code goes in the address's #, never
 // to a server, and the page swaps it straight away (functions/api/account handoff).
-async function accountLink({ request, env }) {
-  const u = await requireUser(request, env), D = await db(env), t = Date.now();
+async function accountLink({ request, env, user: u }) {
+  const D = await db(env), t = Date.now();
   await limit(env, "handoff:" + u.id, 30, 15 * 60e3);
   const code = randomToken(24);
   await D.batch([D.prepare("DELETE FROM pg_handoff WHERE expires < ?").bind(t),
     D.prepare("INSERT INTO pg_handoff (hash, user_id, session, expires) VALUES (?, ?, ?, ?)").bind(await hashOf(code), u.id, u.sessionHash, t + 60e3)]);
   return json({ code });
 }
-async function sessionsEnd({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
-  const b = await body(request), D = await db(env);
-  requireFresh(u);                 // a stolen sign-in mustn't be able to throw the real one out
+async function sessionsEnd({ request, env, waitUntil, user: u, body: b }) {
+  const D = await db(env);
+  // a stolen sign-in mustn't be able to throw the real one out
   if (b.others) {
     // (and an email change still waiting called off: if a phone here wasn't yours, nor might that be)
     await D.batch([D.prepare(`DELETE FROM pg_sessions WHERE user_id = ? AND ${OTHERS}`).bind(u.id, ...othersOf(u)),
@@ -437,10 +430,9 @@ async function sessionsEnd({ request, env, waitUntil }) {
   return json({ ok: true });
 }
 // Showing it's you again (password proof, or a passkey) for the few things that need it.
-async function reauth({ request, env }) {
-  const u = await requireUser(request, env);
+async function reauth({ request, env, user: u, readBody }) {
   await limit(env, "reauth:" + u.id, 10, 15 * 60e3);
-  const b = await body(request), D = await db(env);
+  const b = await readBody(), D = await db(env);
   let ok = false;
   if (b.proof) ok = await proofOk(env, b.proof, u.proof_hash);
   else if (b.authenticatorData) {
@@ -454,10 +446,8 @@ async function reauth({ request, env }) {
 }
 
 // A passkey's own copy of the private key, locked with that passkey's PRF secret.
-async function passkeyVault({ request, env }) {
-  const u = await requireUser(request, env);
-  requireFresh(u);
-  const b = await body(request);
+async function passkeyVault({ request, env, user: u, readBody }) {
+  const b = await readBody();
   const v = String(b.vault || "");
   if (v.length < 20 || v.length > 4000) throw new HttpError(400, "That key copy wasn’t valid.");
   const r = await (await db(env)).prepare("UPDATE pg_passkeys SET vault = ? WHERE id = ? AND user_id = ?").bind(await lockVault(env, u.id, v), String(b.id), u.id).run();
@@ -465,10 +455,8 @@ async function passkeyVault({ request, env }) {
   return json({ ok: true });
 }
 
-async function passkeyDelete({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
-  requireFresh(u);
-  const b = await body(request), D = await db(env);
+async function passkeyDelete({ request, env, waitUntil, user: u, readBody }) {
+  const b = await readBody(), D = await db(env);
   const pk = await D.prepare("SELECT label, provider FROM pg_passkeys WHERE id = ? AND user_id = ?").bind(String(b.id), u.id).first();
   await D.prepare("DELETE FROM pg_passkeys WHERE id = ? AND user_id = ?").bind(String(b.id), u.id).run();
   if (pk) waitUntil(logEvent(env, u.id, "passkey-remove", request, pk.label || pk.provider || "Passkey"));
@@ -478,8 +466,7 @@ async function passkeyDelete({ request, env, waitUntil }) {
 /* ---------------- friends ---------------- */
 // Add Friend, as you type: is there someone with this handle, and where do you stand?
 // Only the handle comes back (no name or photo until they say yes).
-async function friendStatus({ request, env }) {
-  const u = await requireUser(request, env);
+async function friendStatus({ request, env, user: u }) {
   await pace(env, "fstat:" + u.id, 400, 60 * 60e3);
   const h = String(new URL(request.url).searchParams.get("h") || "").trim().replace(/^@/, "").toLowerCase();
   if (!HANDLE_RE.test(h)) return json({ state: "invalid" });
@@ -499,10 +486,9 @@ function linkState(l, me) {
   return l.a === me ? "sent" : "incoming";
 }
 const PENDING_MAX = 50;                  // friend requests waiting for one person (older than 30 days go)
-async function addFriend({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
+async function addFriend({ request, env, waitUntil, user: u, readBody }) {
   await pace(env, "friend:" + u.id, 40, 60 * 60e3);
-  const handle = String((await body(request)).handle || "").trim().replace(/^@/, "").toLowerCase();
+  const handle = String((await readBody()).handle || "").trim().replace(/^@/, "").toLowerCase();
   const D = await db(env);
   const t = await D.prepare("SELECT id, handle FROM pg_users WHERE handle = ?").bind(handle).first();
   if (!t) return json({ message: "No one has that handle. Check the spelling." });
@@ -543,9 +529,8 @@ async function addFriend({ request, env, waitUntil }) {
   waitUntil(friendAsked(env, linkOrigin(request), u, t.id).catch(() => {}));
   return json({ message: `Request sent to @${t.handle}.` });
 }
-async function respondFriend({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
-  const b = await body(request), D = await db(env);
+async function respondFriend({ request, env, waitUntil, user: u, body: b }) {
+  const D = await db(env);
   if (b.accept) {
     const r = await D.prepare("UPDATE pg_links SET status = 'ok' WHERE a = ? AND b = ? AND status = 'pending'").bind(String(b.id), u.id).run();
     if (r.meta.changes) { await D.batch([restampPair(D, u.id, String(b.id)), ...startWays(D, u.id, String(b.id), Date.now())]); waitUntil(friendAccepted(env, u, String(b.id)).catch(() => {})); }
@@ -557,10 +542,9 @@ async function respondFriend({ request, env, waitUntil }) {
   ]);
   return json({ ok: true });
 }
-async function removeFriend({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
+async function removeFriend({ request, env, waitUntil, user: u, readBody }) {
   await pace(env, "unfriend:" + u.id, 40, 60 * 60e3);
-  const id = String((await body(request)).id), D = await db(env);
+  const id = String((await readBody()).id), D = await db(env);
   await groundPhotos(env, D, u.id, id);
   const res = await D.batch([
     D.prepare("DELETE FROM pg_links WHERE ((a = ?1 AND b = ?2) OR (a = ?2 AND b = ?1)) AND status IN ('ok', 'pending')").bind(u.id, id),
@@ -663,11 +647,10 @@ async function allChats(D, u, way, t) {
   ]);
 }
 // A chat's usual way, mine to a friend ({ with }) or in a group ({ group }): set, with a line the others see
-async function setWay({ request, env }) {
-  const u = await requireUser(request, env);
+async function setWay({ request, env, user: u, readBody }) {
   await pace(env, "way:" + u.id, 20, HOUR);
   if (!u.pigeons) throw new HttpError(409, "Turn on pigeons to do that.");
-  const b = await body(request), D = await db(env), t = Date.now();
+  const b = await readBody(), D = await db(env), t = Date.now();
   const w = b.with != null && b.with !== "", g = b.group != null && b.group !== "";
   if (w === g) throw new HttpError(400, "Bad request.");
   if (g) return json(await groupWay(D, u, String(b.group), b.way, t));
@@ -700,10 +683,9 @@ const endWays = (D, a, b) => [
 ];
 // Blocking: no friendship, no requests (theirs look like they're still waiting), no
 // picture or place. They aren't told. Unblocking just lifts it.
-async function block({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
+async function block({ request, env, waitUntil, user: u, readBody }) {
   await pace(env, "block:" + u.id, 60, 60 * 60e3);
-  const id = String((await body(request)).id || ""), D = await db(env);
+  const id = String((await readBody()).id || ""), D = await db(env);
   if (id === u.id || !(await D.prepare("SELECT 1 FROM pg_users WHERE id = ?").bind(id).first())) throw new HttpError(404, "There’s no one like that to block.");
   const l = await D.prepare("SELECT * FROM pg_links WHERE (a = ?1 AND b = ?2) OR (a = ?2 AND b = ?1)").bind(u.id, id).first();
   if (l?.status === "blocked" && l.a === id) return json({ ok: true });        // they blocked you first: already apart
@@ -719,9 +701,8 @@ async function block({ request, env, waitUntil }) {
   waitUntil(typingClear(env, [["u:" + id, u.id], ["u:" + u.id, id]]));
   return json({ ok: true });
 }
-async function unblock({ request, env }) {
-  const u = await requireUser(request, env);
-  const id = String((await body(request)).id || "");
+async function unblock({ request, env, user: u, readBody }) {
+  const id = String((await readBody()).id || "");
   await (await db(env)).prepare("DELETE FROM pg_links WHERE a = ? AND b = ? AND status = 'blocked'").bind(u.id, id).run();
   return json({ ok: true });
 }
@@ -729,8 +710,8 @@ async function unblock({ request, env }) {
 // (Handles are how friends find each other, so they're not secret.)
 async function handleFree({ request, env }) { return json(await handleFreeOf(env, request, new URL(request.url).searchParams.get("h"))); }
 // Friends you share with someone: where a pigeon to them could stop over.
-async function mutuals({ request, env }) {
-  const u = await requireUser(request, env), D = await db(env), other = new URL(request.url).searchParams.get("with") || "";
+async function mutuals({ request, env, user: u }) {
+  const D = await db(env), other = new URL(request.url).searchParams.get("with") || "";
   if (!(await areFriends(D, u.id, other))) throw new HttpError(403, "You can only send pigeons to your flock.");
   // (not a friend with pigeons off: they'd never see a pigeon resting with them)
   const { results } = await D.prepare(`SELECT id FROM (SELECT CASE WHEN a = ?1 THEN b ELSE a END AS id FROM pg_links WHERE status = 'ok' AND (a = ?1 OR b = ?1)
@@ -794,11 +775,11 @@ export function quietEnd(p, t) {
   for (let x = Math.ceil((t + 1) / Q) * Q; x <= t + 26 * HOUR; x += Q) if (!isQuiet(p, x)) return x;
   return null;
 }
-async function sync({ request, env }) {
-  // (?quiet=1: Today's copy of Chat, its engine, asking: what's delivered is still marked so, but you aren't shown to your
-  // friends as just seen, nor is the day noted as one you used Chat on, as Today being open isn't you using Chat)
+// (?quiet=1: Today's copy of Chat, its engine, asking: what's delivered is still marked so, but you aren't shown to your
+// friends as just seen, nor is the day noted as one you used Chat on, as Today being open isn't you using Chat)
+const quietly = ({ request }) => ({ inflight: new URL(request.url).searchParams.get("quiet") !== "1" });
+async function sync({ request, env, user: u }) {
   const quiet = new URL(request.url).searchParams.get("quiet") === "1";
-  const u = await requireUser(request, env, { inflight: !quiet });
   const D = await db(env), t = Date.now();
   await ensureStreaks(D).catch((e) => console.error("pigeon streaks", e && e.message));   // (once per copy of the server)
   const plans = await plansQs(env, D, u.id, t), busyP = busyNow(env, u.id, t).catch((e) => { logError(env, "sync hold", e); return null; });
@@ -906,10 +887,9 @@ const waysOf = (u, them, rows) => {
 const linesQ = (D, a, b) => D.prepare("SELECT a AS by, way, at FROM pg_wayev WHERE (a = ?1 AND b = ?2) OR (a = ?2 AND b = ?1) ORDER BY at DESC LIMIT 50").bind(a, b);
 const pairWaysQ = (D, a, b) => D.prepare("SELECT a, b, way FROM pg_ways WHERE (a = ?1 AND b = ?2) OR (a = ?2 AND b = ?1)").bind(a, b);
 const CHAT_MAX = 300, DELTA_FOR = 10 * MIN, DELTA_DAYS = 2 * DAY, OVERLAP = 5000;
-async function listMessages({ request, env }) {
-  // (?quiet=1: Today's engine reading who's waiting, as sync's: not you seen, nor a day you used Chat on)
+// (?quiet=1: Today's engine reading who's waiting, as sync's: not you seen, nor a day you used Chat on: quietly)
+async function listMessages({ request, env, user: u }) {
   const q = new URL(request.url).searchParams, other = q.get("with") || "";
-  const u = await requireUser(request, env, { inflight: q.get("quiet") !== "1" });
   const D = await db(env), t = Date.now();
   // only what's changed since the last answer (its now), when that was lately: the open chat asks this whenever the
   // pulse says the chat changed, and the whole chat (tagged) on opening and every minute
@@ -1011,8 +991,7 @@ async function chatDelta(env, D, u, other, t, after) {
     swift: swiftState(u, t).count, turbo: loft(u, "turbo", t).count, rocket: loft(u, "rocket", t).count, ...waysOf(u, them, wayRows) });
 }
 
-async function sendMessage({ request, env, waitUntil }) {
-  const u = await requireUser(request, env);
+async function sendMessage({ request, env, waitUntil, user: u, readBody }) {
   let meta, photo = null;
   if ((request.headers.get("Content-Type") || "").startsWith("multipart/form-data")) {
     const f = await new Response(await readCapped(request, MAX_PHOTO + MAX_CT + 4096, "That photo is too large. Try a smaller one."),
@@ -1020,7 +999,7 @@ async function sendMessage({ request, env, waitUntil }) {
     try { meta = JSON.parse(f.get("meta")); } catch (_) { throw new HttpError(400, "That scroll was malformed."); }
     const p = f.get("photo");
     if (p && typeof p !== "string") photo = p;
-  } else meta = await body(request);
+  } else meta = await readBody();
   const id = String(meta.id || ""), to = String(meta.to || ""), ct = String(meta.ct || "");
   if (!UUID_RE.test(id)) throw new HttpError(400, "That scroll was malformed.");
   if (ct.length < 20 || ct.length > MAX_CT) throw new HttpError(400, "That scroll is too long.");
@@ -1246,8 +1225,7 @@ async function sendSpace({ env, waitUntil, D, u, to, r, t, id, ct, photo, meta }
 // Before sending: the weather along the way now, and for the next day hour by
 // hour (how much faster or slower a pigeon would fly, and the worst of it), so
 // the phone can say whether it's worth waiting for the skies to clear.
-async function wxPlan({ request, env }) {
-  const u = await requireUser(request, env);
+async function wxPlan({ request, env, user: u }) {
   await pace(env, "wxplan:" + u.id, 120, 60 * 60e3);
   const other = new URL(request.url).searchParams.get("with") || "", D = await db(env);
   if (!(await areFriends(D, u.id, other))) throw new HttpError(403, "You can only plan pigeons to friends.");
@@ -1262,8 +1240,8 @@ async function wxPlan({ request, env }) {
 // Flies shows it before you send): for each route style, its way (timed from
 // now), how far, and when it would land. Planned as sending would plan it, so
 // it's what would happen, weather and all, if nothing changes.
-async function routePlan({ request, env }) {
-  const u = await requireUser(request, env), q = new URL(request.url).searchParams, t = Date.now();
+async function routePlan({ request, env, user: u }) {
+  const q = new URL(request.url).searchParams, t = Date.now();
   await pace(env, "routeplan:" + u.id, 60, 60 * 60e3);
   const other = q.get("with") || "", kind = Object.hasOwn(PIGEONS, q.get("pigeon")) ? q.get("pigeon") : "standard", D = await db(env);
   const carrier = await carrierOf(D, u.id, q.get("bird"), t);              // (the named pigeon that would carry it: its rests)
@@ -1325,11 +1303,10 @@ async function stopover(D, u, to, r, viaId, viaCt, landAt) {
   return { ...v, ct: viaCt };
 }
 // The friend it stops with adds a line, sealed for the recipient, while it rests with them.
-async function stopoverNote({ request, env }) {
-  const u = await requireUser(request, env);
+async function stopoverNote({ request, env, user: u, readBody }) {
   if (!u.pigeons) throw new HttpError(409, "Turn on pigeons to do that.");
   await pace(env, "note:" + u.id, 60, 60 * 60e3);
-  const b = await body(request), id = String(b.id || ""), ct = String(b.ct || ""), D = await db(env), t = Date.now();
+  const b = await readBody(), id = String(b.id || ""), ct = String(b.ct || ""), D = await db(env), t = Date.now();
   if (!UUID_RE.test(id) || ct.length < 20 || ct.length > 4000) throw new HttpError(400, "That line was malformed.");
   const m = await D.prepare("SELECT * FROM pg_msgs WHERE id = ? AND via = ?").bind(id, u.id).first();
   if (!m || !(await areFriends(D, u.id, m.recipient))) throw new HttpError(404, "That pigeon isn’t stopping with you.");
@@ -1348,10 +1325,9 @@ function stopView(me, m, t) {
 
 // Call a pigeon back while it's still in the air: a swift pigeon flies after it.
 // It never arrives, what it carried is deleted, and it's the sender's turn again.
-async function recallMessage({ request, env }) {
-  const u = await requireUser(request, env);
+async function recallMessage({ request, env, user: u, readBody }) {
   await pace(env, "recall:" + u.id, 30, 60 * 60e3);
-  const id = String((await body(request)).id || ""), D = await db(env), t = Date.now();
+  const id = String((await readBody()).id || ""), D = await db(env), t = Date.now();
   const m = UUID_RE.test(id) && await D.prepare("SELECT * FROM pg_msgs WHERE id = ? AND sender = ?").bind(id, u.id).first();
   if (!m) throw new HttpError(404, "That pigeon isn’t yours to call back.");
   // (anything not yet sent can be cancelled, a message or a letter, pigeons on or off: it never leaves, and its pigeon
@@ -1378,9 +1354,8 @@ async function recallMessage({ request, env }) {
 
 // Read: your other phones told (and the sender, so their ticks turn blue, unless you've read receipts off or hide when
 // you're online), only when something was waiting to be read
-async function markRead({ request, env }) {
-  const u = await requireUser(request, env);
-  const other = String((await body(request)).with || ""), D = await db(env), t = Date.now(), now = Date.now();
+async function markRead({ request, env, user: u, readBody }) {
+  const other = String((await readBody()).with || ""), D = await db(env), t = Date.now(), now = Date.now();
   const unread = "EXISTS (SELECT 1 FROM pg_msgs WHERE recipient = ?1 AND sender = ?2 AND read_at IS NULL AND deliver_at <= ?3 AND lost_at IS NULL)";
   const poke = (who, chat, also = "") => D.prepare(`INSERT INTO pg_pulse (user_id, chat, at) SELECT ?${who}, ?${chat}, ?4 WHERE ${unread}${also}
     ON CONFLICT(user_id, chat) DO UPDATE SET at = MAX(at, excluded.at)`).bind(u.id, other, t, now);
@@ -1391,8 +1366,7 @@ async function markRead({ request, env }) {
   return json({ ok: true });
 }
 
-async function getPhoto({ request, env }, id) {
-  const u = await requireUser(request, env);
+async function getPhoto({ request, env, user: u }, id) {
   if (!UUID_RE.test(id || "")) throw new HttpError(404, "No such photo.");
   const D = await db(env);
   const m = await D.prepare("SELECT sender, recipient, photo, once, viewed_at, deliver_at, expires_at, lost_at FROM pg_msgs WHERE id = ?").bind(id).first();
@@ -1479,7 +1453,6 @@ const FILES_STALE = 12 * HOUR;
 // (the home page's photos: functions/api/background.js keeps their list in KV)
 const homePhotos = async (env) => (env.BIO_KV ? JSON.parse((await env.BIO_KV.get("bg_list")) || "[]") : []);
 async function adminSummary({ request, env, waitUntil }) {
-  await requireAdmin(request, env, false, { look: true });     // (figures only: no one's details)
   const t = Date.now(), D = await db(env);
   const [main, people, late, meta] = await D.batch([
     D.prepare(`SELECT (SELECT COUNT(*) FROM pg_users) AS accounts, (SELECT COUNT(*) FROM pg_users WHERE created_at > ?1) AS newWeek,
@@ -1518,16 +1491,13 @@ async function adminSummary({ request, env, waitUntil }) {
 }
 // What's kept, and how much (functions/_retention.js): rows per table, the database's size, files in storage
 async function adminStorage({ request, env }) {
-  await requireAdmin(request, env, false, { look: true });     // (figures only: no one's details)
   return json(await storageReport(env, await db(env), Date.now()));
 }
 // How Chat is used, in totals (functions/_insights.js)
 async function adminInsights({ request, env }) {
-  await requireAdmin(request, env, false, { look: true });     // (figures only: no one's details)
   return json(await insights(env, await db(env), Date.now()));
 }
 async function adminUsers({ request, env }) {
-  await requireAdmin(request, env);
   const D = await db(env), t = Date.now();
   const { results } = await D.prepare(`
     SELECT u.id, u.name, u.handle, u.email, u.created_at, u.avatar_at, u.swift, u.swift_at, u.turbo, u.turbo_at, u.rocket, u.rocket_at,
@@ -1554,9 +1524,8 @@ async function adminTarget(env, b) {
   if (!u) throw new HttpError(404, "That account doesn’t exist any more.");
   return u;
 }
-async function adminReset({ request, env }) {
-  await requireAdmin(request, env, true);
-  const b = await body(request), u = await adminTarget(env, b);
+async function adminReset({ request, env, body: b }) {
+  const u = await adminTarget(env, b);
   if (b.mode === "email") {
     if (!emailReady(env)) throw new HttpError(503, "Email isn’t set up yet. Use “Make a reset link” and send it yourself.");
     const link = await createResetLink(env, u, "admin-email", RESET_TTL_EMAIL);
@@ -1574,7 +1543,6 @@ async function adminReset({ request, env }) {
 }
 // Someone's profile picture, for the admin's account list.
 async function adminAvatar({ request, env }, id) {
-  await requireAdmin(request, env, false, { look: true });
   const obj = env.BIO_R2 && (await env.BIO_R2.get(avatarKey(String(id || ""))));
   if (!obj) throw new HttpError(404, "No picture.");
   return new Response(obj.body, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
@@ -1582,9 +1550,8 @@ async function adminAvatar({ request, env }, id) {
 // Give someone extra swift, turbo or rocket pigeons, even past a full loft.
 // (Standard and dumb pigeons are unlimited: they just wait their turn.)
 const GIFTABLE = ["swift", "turbo", "rocket"], GIFT_CAP = 99;
-async function adminPigeons({ request, env }) {
-  await requireAdmin(request, env, true);
-  const b = await body(request), u = await adminTarget(env, b), t = Date.now();
+async function adminPigeons({ request, env, body: b }) {
+  const u = await adminTarget(env, b), t = Date.now();
   const kind = String(b.kind || ""), add = Math.floor(Number(b.add));
   if (!GIFTABLE.includes(kind)) throw new HttpError(400, "Choose swift, turbo or rocket.");
   if (!(add >= 1 && add <= GIFT_CAP)) throw new HttpError(400, `Add between 1 and ${GIFT_CAP}.`);
@@ -1595,16 +1562,14 @@ async function adminPigeons({ request, env }) {
   await adminLog(env, "pigeons-added", u.id, `@${u.handle} · +${n - l.count} ${kind} (now ${n})`);
   return json({ count: n, message: n - l.count ? `@${u.handle} now has ${n} ${kind} pigeon${n === 1 ? "" : "s"}.` : `@${u.handle} already has the most ${kind} pigeons (${GIFT_CAP}).` });
 }
-async function adminSignOut({ request, env }) {
-  await requireAdmin(request, env, true);
-  const u = await adminTarget(env, await body(request));
+async function adminSignOut({ request, env, readBody }) {
+  const u = await adminTarget(env, await readBody());
   const r = await (await db(env)).prepare("DELETE FROM pg_sessions WHERE user_id = ?").bind(u.id).run();
   await adminLog(env, "signed-out", u.id, `@${u.handle} · ${r.meta.changes} device(s)`);
   return json({ message: `@${u.handle} was signed out on ${r.meta.changes} device${r.meta.changes === 1 ? "" : "s"}.` });
 }
-async function adminDelete({ request, env }) {
-  const me = await requireAdmin(request, env, true);
-  const b = await body(request), u = await adminTarget(env, b);
+async function adminDelete({ request, env, user: me, body: b }) {
+  const u = await adminTarget(env, b);
   if (me?.id === u.id) throw new HttpError(400, "That’s your own account: delete it from Your data.");
   if (String(b.confirm || "").trim().replace(/^@/, "").toLowerCase() !== u.handle) throw new HttpError(400, `Type ${u.handle} to confirm.`);
   await removeAccount(env, u.id);
@@ -1617,10 +1582,9 @@ function testInboxes(env) {
   return [...new Set(addresses.map(address => address.trim()).filter(address => EMAIL_RE.test(address)))].slice(0, 8);
 }
 // Send the branded batch or a single plain-text Account check to an operator-controlled inbox.
-async function adminTestEmail({ request, env }) {
-  await requireAdmin(request, env, true);
+async function adminTestEmail({ request, env, readBody }) {
   if (!emailReady(env)) throw new HttpError(503, "Email sending isn’t configured.");
-  const inboxes = testInboxes(env), data = request.body ? await body(request, 1024) : {};
+  const inboxes = testInboxes(env), data = request.body ? await readBody() : {};
   const to = data?.to === undefined ? inboxes[0] : data.to;
   if (!inboxes.includes(to)) throw new HttpError(400, "Choose a configured test inbox.");
   const kind = data?.kind ?? "branded";
@@ -1664,49 +1628,46 @@ async function adminTestEmail({ request, env }) {
   const failed = results.filter(result => result.status === "failed").length;
   return json({ to, results, message: failed ? `${failed} of ${EACH.length} test emails failed.` : `Providers accepted all ${EACH.length} test emails.` });
 }
-async function adminAstraList({ request, env }) {
+// (the Astra licences' list: from the account's page only, where a browser says where it's from)
+function adminPageOnly(request) {
   if (request.headers.has("Origin")) sameOrigin(request);
   const site = request.headers.get("Sec-Fetch-Site");
   if (site && site !== "same-origin") throw new HttpError(403, "Open the account page.");
-  const admin = await requireAdmin(request, env, false);
+}
+async function adminAstraList({ request, env, user: admin }) {
   await pace(env, "astra:admin:list:" + admin.id, 600, HOUR);
   return json(await listAstra(env, new URL(request.url).searchParams.get("before")));
 }
-async function adminAstraIssue({ request, env, waitUntil }) {
-  const admin = await requireAdmin(request, env, true);
+async function adminAstraIssue({ request, env, waitUntil, user: admin, readBody }) {
   await limit(env, "astra:admin:issue:" + admin.id, 120, HOUR);
-  const data = await body(request, 512);
+  const data = await readBody();
   if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).length) throw new HttpError(400, "Check the licence request.");
   const grant = await issueAstra(env);
   waitUntil(logEvent(env, admin.id, "admin", request, "Issued an Astra licence"));
   return json(grant);
 }
-async function adminAstraRevoke({ request, env, waitUntil }) {
-  const admin = await requireAdmin(request, env, true);
+async function adminAstraRevoke({ request, env, waitUntil, user: admin, readBody }) {
   await limit(env, "astra:admin:revoke:" + admin.id, 120, HOUR);
-  const data = await body(request, 512);
+  const data = await readBody();
   if (!data || Object.keys(data).length !== 1) throw new HttpError(400, "Choose an Astra licence.");
   await revokeAstra(env, data.id);
   waitUntil(logEvent(env, admin.id, "admin", request, "Revoked an Astra licence"));
   return json({ ok: true });
 }
-async function adminInvite({ request, env }) {
-  await requireAdmin(request, env, true);
-  const note = String((await body(request)).note || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 60) || null;
+async function adminInvite({ request, env, readBody }) {
+  const note = String((await readBody()).note || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 60) || null;
   const token = randomToken(32), D = await db(env), t = Date.now(), hash = hex(await sha256(token));
   await D.prepare("INSERT INTO pg_invites (hash, id, note, created_at) VALUES (?, ?, ?, ?)").bind(hash, hash.slice(0, 16), note, t).run();
   await adminLog(env, "invite-made", null, note || "");
   return json({ url: `${authPage(request, env)}/#invite=${token}`, message: "Invite link made. Copy it now: it isn’t shown again." });
 }
 async function adminInvites({ request, env }) {
-  await requireAdmin(request, env, false, { look: true });     // (notes and who used them: the folder's own count)
   const { results } = await (await db(env)).prepare(`SELECT i.id, i.note, i.created_at, i.used_at, i.revoked_at, u.handle, u.name FROM pg_invites i
     LEFT JOIN pg_users u ON u.id = i.used_by ORDER BY (i.used_at IS NULL AND i.revoked_at IS NULL) DESC, i.created_at DESC LIMIT 200`).all();
   return json({ invites: results.map((r) => ({ id: r.id, note: r.note, createdAt: r.created_at, usedAt: r.used_at, revokedAt: r.revoked_at, by: r.used_at ? { handle: r.handle || null, name: r.name || null } : null })) });
 }
-async function adminInviteRevoke({ request, env }) {
-  await requireAdmin(request, env, true);
-  const id = String((await body(request)).id || "");
+async function adminInviteRevoke({ request, env, readBody }) {
+  const id = String((await readBody()).id || "");
   const r = await (await db(env)).prepare("UPDATE pg_invites SET revoked_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL").bind(Date.now(), id).run();
   if (!r.meta.changes) throw new HttpError(409, "That invite was already used or cancelled.");
   await adminLog(env, "invite-cancelled", null, id);
@@ -1714,24 +1675,20 @@ async function adminInviteRevoke({ request, env }) {
 }
 // The site's messages, from its home page's Get in touch (functions/_messages.js), newest first; and one deleted
 async function adminMessages({ request, env }) {
-  await requireAdmin(request, env);
   return json({ messages: (await siteMessages(env)).map((m) => ({ id: m.id, name: m.name, email: m.email, body: m.body, at: m.created_at, new: !m.read_at })) });
 }
 // (seen, once they're shown: no need to confirm it's you, as it changes nothing but what's new)
-async function adminMessagesRead({ request, env }) {
-  await requireAdmin(request, env, false, { look: true });
+async function adminMessagesRead({ request, env, readBody }) {
   sameOrigin(request);
-  const ids = (await body(request)).ids;
+  const ids = (await readBody()).ids;
   return json({ read: await markSiteRead(env, Array.isArray(ids) ? ids.map(Number) : []) });
 }
-async function adminMessageDelete({ request, env }) {
-  await requireAdmin(request, env, true);
-  const id = Number((await body(request)).id);
+async function adminMessageDelete({ request, env, readBody }) {
+  const id = Number((await readBody()).id);
   if (!Number.isSafeInteger(id) || !(await dropSiteMessage(env, id))) throw new HttpError(404, "That message was already deleted.");
   return json({ message: "Message deleted." });
 }
 async function adminLogList({ request, env }) {
-  await requireAdmin(request, env);
   const { results } = await (await db(env)).prepare("SELECT * FROM pg_admin_log ORDER BY id DESC LIMIT 100").all();
   return json({ log: results });
 }
@@ -1739,53 +1696,45 @@ async function adminLogList({ request, env }) {
 // status.inflite.ai's incidents, and a written update on one, shown there as it's written (functions/_status.js): the
 // incidents are public anyway; an update, as any change, needs it shown it's you in the last 10 minutes
 async function adminStatus({ request, env }) {
-  await requireAdmin(request, env, false, { look: true });
   const [incidents, maint, prefs] = await Promise.all([adminIncidents(env), adminMaint(env), alertPrefs(env)]);
   return json({ incidents, maint, prefs, kinds: NOTE_KINDS, catalogue: CATALOGUE });
 }
 // (an incident started by hand, for what the checks can't see; maintenance planned ahead, or called off; how you're told)
-async function adminStatusIncident({ request, env }) {
-  await requireAdmin(request, env, true);
-  const x = await startIncident(env, await body(request));
+async function adminStatusIncident({ request, env, readBody }) {
+  const x = await startIncident(env, await readBody());
   await adminLog(env, "status-incident", x.id, x.title);
   return json({ ok: true, incident: x });
 }
-async function adminStatusMaint({ request, env }) {
-  await requireAdmin(request, env, true);
-  const b = await body(request);
+async function adminStatusMaint({ request, env, body: b }) {
   if (b.cancel) { await cancelMaint(env, b.cancel); await adminLog(env, "status-maint-off", String(b.cancel), null); return json({ ok: true }); }
   const m = await planMaint(env, b);
   await adminLog(env, "status-maint", m.id, m.title);
   return json({ ok: true, maint: m });
 }
-async function adminStatusPrefs({ request, env }) {
-  await requireAdmin(request, env, true);
-  return json({ ok: true, prefs: await setAlertPrefs(env, await body(request)) });
+async function adminStatusPrefs({ request, env, readBody }) {
+  return json({ ok: true, prefs: await setAlertPrefs(env, await readBody()) });
 }
-async function adminStatusNote({ request, env }) {
-  await requireAdmin(request, env, true);
-  const b = await body(request), x = await noteIncident(env, b);
+async function adminStatusNote({ request, env, body: b }) {
+  const x = await noteIncident(env, b);
   await adminLog(env, "status-update", x.id, `${b.kind} · ${x.title}`);
   return json({ ok: true, incident: x });
 }
 // The Incident Desk (functions/_desk.js): looking needs it shown it's you in the last 12 hours, any change the last 10
 // minutes; each change in the admin log
-async function adminDesk({ request, env }) {
-  await requireAdmin(request, env, false, { look: true });
+async function adminDesk({ env }) {
   const [desk, incidents, maint, prefs] = await Promise.all([deskView(env), adminIncidents(env), adminMaint(env), alertPrefs(env)]);
   return json({ ...desk, maint, prefs, kinds: NOTE_KINDS, catalogue: CATALOGUE, causes: CAUSES, open: incidents.filter((x) => !x.ended).length });
 }
-const deskChange = (fn, what, detail) => async ({ request, env }) => {
-  await requireAdmin(request, env, true);
-  const b = await body(request), r = await fn(env, b);
+const deskChange = (fn, what, detail) => route({ access: "admin", write: true, body: {} }, async ({ request, env, body: b }) => {
+  const r = await fn(env, b);
   await adminLog(env, what, String(b.id || b.code || ""), detail(b, r));
   return json(r);
-};
+});
 // on the admin's own page (functions/api/account: admin/…)
 export const ADMIN_ROUTES = {
-  "GET admin/astra-licences": adminAstraList, "POST admin/astra-licence": adminAstraIssue,
-  "POST admin/astra-revoke": adminAstraRevoke,
-  "GET admin/desk": adminDesk,
+  "GET admin/astra-licences": route({ access: "admin", origin: adminPageOnly }, adminAstraList), "POST admin/astra-licence": route({ access: "admin", write: true, body: { limit: 512, lazy: true } }, adminAstraIssue),
+  "POST admin/astra-revoke": route({ access: "admin", write: true, body: { limit: 512, lazy: true } }, adminAstraRevoke),
+  "GET admin/desk": route({ access: "admin", look: true }, adminDesk),
   "POST admin/desk-code": deskChange(codeState, "desk-code", (b) => b.state),
   "POST admin/status-outage": deskChange(incidentOutage, "status-outage", (b) => (b.outage === false ? "not an outage" : "an outage")),
   "POST admin/status-writeup": deskChange(incidentWriteup, "status-writeup", (b) => b.cause),
@@ -1793,24 +1742,22 @@ export const ADMIN_ROUTES = {
   "POST admin/status-private": deskChange(incidentNote, "status-private", (b) => (b.remove != null ? "taken back" : "added")),
   "POST admin/status-unnote": deskChange(incidentUnnote, "status-unnote", () => null),
   "POST admin/status-affects": deskChange(incidentAffects, "status-affects", (b) => (Array.isArray(b.svcs) ? b.svcs.join(", ").slice(0, 80) : null)),
-  "GET admin/status": adminStatus, "POST admin/status-note": adminStatusNote, "POST admin/status-incident": adminStatusIncident,
-  "POST admin/status-maint": adminStatusMaint, "POST admin/status-prefs": adminStatusPrefs,
-  "GET admin/summary": adminSummary, "GET admin/users": adminUsers, "GET admin/avatar": (ctx) => adminAvatar(ctx, new URL(ctx.request.url).searchParams.get("id")),
-  "GET admin/invites": adminInvites, "GET admin/insights": adminInsights, "GET admin/storage": adminStorage, "GET admin/log": adminLogList,
-  "POST admin/reset": adminReset, "POST admin/signout": adminSignOut, "POST admin/pigeons": adminPigeons, "POST admin/delete": adminDelete,
-  "POST admin/invite": adminInvite, "POST admin/invite-revoke": adminInviteRevoke, "POST admin/test-email": adminTestEmail,
-  "GET admin/messages": adminMessages, "POST admin/messages-read": adminMessagesRead, "POST admin/message-delete": adminMessageDelete,
+  "GET admin/status": route({ access: "admin", look: true }, adminStatus), "POST admin/status-note": route({ access: "admin", write: true, body: {} }, adminStatusNote), "POST admin/status-incident": route({ access: "admin", write: true, body: { lazy: true } }, adminStatusIncident),
+  "POST admin/status-maint": route({ access: "admin", write: true, body: {} }, adminStatusMaint), "POST admin/status-prefs": route({ access: "admin", write: true, body: { lazy: true } }, adminStatusPrefs),
+  "GET admin/summary": route({ access: "admin", look: true }, adminSummary), "GET admin/users": route({ access: "admin" }, adminUsers), "GET admin/avatar": route({ access: "admin", look: true }, (ctx) => adminAvatar(ctx, new URL(ctx.request.url).searchParams.get("id"))),
+  "GET admin/invites": route({ access: "admin", look: true }, adminInvites), "GET admin/insights": route({ access: "admin", look: true }, adminInsights), "GET admin/storage": route({ access: "admin", look: true }, adminStorage), "GET admin/log": route({ access: "admin" }, adminLogList),
+  "POST admin/reset": route({ access: "admin", write: true, body: {} }, adminReset), "POST admin/signout": route({ access: "admin", write: true, body: { lazy: true } }, adminSignOut), "POST admin/pigeons": route({ access: "admin", write: true, body: {} }, adminPigeons), "POST admin/delete": route({ access: "admin", write: true, body: {} }, adminDelete),
+  "POST admin/invite": route({ access: "admin", write: true, body: { lazy: true } }, adminInvite), "POST admin/invite-revoke": route({ access: "admin", write: true, body: { lazy: true } }, adminInviteRevoke), "POST admin/test-email": route({ access: "admin", write: true, body: { limit: 1024, lazy: true } }, adminTestEmail),
+  "GET admin/messages": route({ access: "admin" }, adminMessages), "POST admin/messages-read": route({ access: "admin", look: true, body: { lazy: true } }, adminMessagesRead), "POST admin/message-delete": route({ access: "admin", write: true, body: { lazy: true } }, adminMessageDelete),
 };
 
 /* ---------------- router ---------------- */
 /* ---------------- notifications ---------------- */
 async function pushKey({ request, env }) {
-  await requireUser(request, env);
   return json({ key: (await vapid(env)).pub });
 }
-async function pushSubscribe({ request, env }) {
-  const u = await requireUser(request, env);
-  const b = await body(request), endpoint = String(b.endpoint || ""), p256dh = String(b.keys?.p256dh || ""), auth = String(b.keys?.auth || "");
+async function pushSubscribe({ request, env, user: u, body: b }) {
+  const endpoint = String(b.endpoint || ""), p256dh = String(b.keys?.p256dh || ""), auth = String(b.keys?.auth || "");
   if (!pushEndpointOk(endpoint) || endpoint.length > 1000) throw new HttpError(400, "This browser’s push service isn’t supported.");
   if (fromB64url(p256dh).length !== 65 || fromB64url(auth).length !== 16) throw new HttpError(400, "That push subscription was malformed.");
   // (one row for this sign-in, ten for the person at most; a push address another account here is still signed in with
@@ -1818,21 +1765,18 @@ async function pushSubscribe({ request, env }) {
   await keepSub(await db(env), u.id, u.sessionHash, { endpoint, keys: { p256dh, auth } });
   return json({ ok: true });
 }
-async function pushUnsubscribe({ request, env }) {
-  const u = await requireUser(request, env);
-  const endpoint = String((await body(request)).endpoint || "");
+async function pushUnsubscribe({ request, env, user: u, readBody }) {
+  const endpoint = String((await readBody()).endpoint || "");
   // (this browser's, and this sign-in's own; the hub's (via 'hub') is the hub's to undo, from You)
   await (await db(env)).prepare("DELETE FROM pg_push WHERE user_id = ? AND (endpoint = ? OR (session = ? AND via IS NULL))").bind(u.id, endpoint, u.sessionHash).run();
   return json({ ok: true });
 }
-async function pushTest({ request, env }) {
-  const u = await requireUser(request, env);
+async function pushTest({ request, env, user: u }) {
   await limit(env, "pushtest:" + u.id, 10, 60 * 60e3);
   const n = await pushTo(env, u.id, { title: "Chat", body: u.pigeons ? "Notifications are on. You’ll hear when a message comes or a pigeon lands." : "Notifications are on. You’ll hear when a message comes.", tag: "test", url: "/pigeon/" });
   return json({ sent: n });
 }
 async function notifyTick({ request, env }) {
-  tickAuthOk(request, env);
   // (not alongside one the site's traffic asked for: that one's waited for, up to 20 s, and this one runs after it)
   return json(await oneTick(await db(env), () => tick(env, linkOrigin(request)), TICK_WAIT));
 }
@@ -1882,22 +1826,22 @@ async function unsubscribePost({ request, env }) {
   return unsubPage("Emails turned off", `${k ? `Chat won’t email you about ${k === "weekly" ? "your week in flight" : `${KIND_SAID[k]}s`} any more.` : "Chat won’t email you any more."} You can turn them back on any time ${EMAILS_AT}.`);
 }
 
-const ROUTES = {
-  "POST signup": elsewhere("New accounts are made"), "POST confirm-email": confirmEmail, "POST confirm-resend": confirmResend, "GET handle-free": handleFree, "POST salt": salt, "POST login": elsewhere("Sign in"), "POST handback": handback, "POST logout": logout, "POST resume": resume, "GET vault": vault, "POST vault": vaultByProof,
-  "PATCH me": updateMe, "DELETE me": elsewhere("Delete your account"),   // (on the account's page: a week's grace, and an email to keep it)
-  "POST passkey-options": passkeyOptions, "POST passkey-register": passkeyRegister, "POST passkey-vault": passkeyVault,
-  "POST passkey-login": elsewhere("Sign in"), "DELETE passkey": passkeyDelete, "POST reauth": reauth,
-  "GET sessions": sessionsList, "POST sessions-end": sessionsEnd, "POST account-link": accountLink, "GET pins": pinsGet, "POST pins": pinsPut,
-  "GET sync": sync,
-  "POST friends": addFriend, "GET friend-status": friendStatus, "POST friends-respond": respondFriend, "DELETE friends": removeFriend,
-  "POST block": block, "DELETE block": unblock,
-  "GET messages": listMessages, "POST messages": sendMessage, "POST read": markRead, "POST way": setWay, "POST recall": recallMessage, "POST stopover-note": stopoverNote, "GET mutuals": mutuals, "GET wx-plan": wxPlan, "GET route-plan": routePlan,
-  "GET photo": getPhoto,
-  "POST avatar": putAvatar, "DELETE avatar": deleteAvatar, "GET avatar": getAvatar,
-  "POST password": elsewhere("Change your password"), "GET pwned": pwned, "POST reset-request": elsewhere("Reset your password"), "POST reset-check": elsewhere("Reset your password"), "POST reset-complete": elsewhere("Reset your password"),
+export const ROUTES = {
+  "POST signup": elsewhere("New accounts are made"), "POST confirm-email": route({ access: "public", body: { lazy: true } }, confirmEmail), "POST confirm-resend": route({ access: "session" }, confirmResend), "GET handle-free": route({ access: "public" }, handleFree), "POST salt": route({ access: "public", body: {} }, salt), "POST login": elsewhere("Sign in"), "POST handback": route({ access: "public", origin: true, body: {} }, handback), "POST logout": route({ access: "session" }, logout), "POST resume": route({ access: "public", origin: true, body: { lazy: true, optional: true } }, resume), "GET vault": route({ access: "fresh" }, vault), "POST vault": route({ access: "session", body: { lazy: true } }, vaultByProof),
+  "PATCH me": route({ access: "session", body: {} }, updateMe), "DELETE me": elsewhere("Delete your account"),   // (on the account's page: a week's grace, and an email to keep it)
+  "POST passkey-options": route({ access: "public", body: {} }, passkeyOptions), "POST passkey-register": route({ access: "fresh", body: { lazy: true } }, passkeyRegister), "POST passkey-vault": route({ access: "fresh", body: { lazy: true } }, passkeyVault),
+  "POST passkey-login": elsewhere("Sign in"), "DELETE passkey": route({ access: "fresh", body: { lazy: true } }, passkeyDelete), "POST reauth": route({ access: "session", body: { lazy: true } }, reauth),
+  "GET sessions": route({ access: "session" }, sessionsList), "POST sessions-end": route({ access: "fresh", body: {} }, sessionsEnd), "POST account-link": route({ access: "session" }, accountLink), "GET pins": route({ access: "session" }, pinsGet), "POST pins": route({ access: "session", body: { lazy: true } }, pinsPut),
+  "GET sync": route({ access: "session", with: quietly }, sync),
+  "POST friends": route({ access: "session", body: { lazy: true } }, addFriend), "GET friend-status": route({ access: "session" }, friendStatus), "POST friends-respond": route({ access: "session", body: {} }, respondFriend), "DELETE friends": route({ access: "session", body: { lazy: true } }, removeFriend),
+  "POST block": route({ access: "session", body: { lazy: true } }, block), "DELETE block": route({ access: "session", body: { lazy: true } }, unblock),
+  "GET messages": route({ access: "session", with: quietly }, listMessages), "POST messages": route({ access: "session", body: { lazy: true } }, sendMessage), "POST read": route({ access: "session", body: { lazy: true } }, markRead), "POST way": route({ access: "session", body: { lazy: true } }, setWay), "POST recall": route({ access: "session", body: { lazy: true } }, recallMessage), "POST stopover-note": route({ access: "session", body: { lazy: true } }, stopoverNote), "GET mutuals": route({ access: "session" }, mutuals), "GET wx-plan": route({ access: "session" }, wxPlan), "GET route-plan": route({ access: "session" }, routePlan),
+  "GET photo": route({ access: "session" }, getPhoto),
+  "POST avatar": route({ access: "session" }, putAvatar), "DELETE avatar": route({ access: "session" }, deleteAvatar), "GET avatar": route({ access: "session" }, getAvatar),
+  "POST password": elsewhere("Change your password"), "GET pwned": route({ access: "public" }, pwned), "POST reset-request": elsewhere("Reset your password"), "POST reset-check": elsewhere("Reset your password"), "POST reset-complete": elsewhere("Reset your password"),
   "POST password-upgrade": elsewhere("Sign in"),   // (an older password moved on: on the account's page, as you sign in there)
-  "GET push-key": pushKey, "POST push-sub": pushSubscribe, "DELETE push-sub": pushUnsubscribe, "POST push-test": pushTest,
-  "POST notify-tick": notifyTick, "GET unsubscribe": unsubscribeGet, "POST unsubscribe": unsubscribePost,
+  "GET push-key": route({ access: "session" }, pushKey), "POST push-sub": route({ access: "session", body: {} }, pushSubscribe), "DELETE push-sub": route({ access: "session", body: { lazy: true } }, pushUnsubscribe), "POST push-test": route({ access: "session" }, pushTest),
+  "POST notify-tick": route({ access: "server" }, notifyTick), "GET unsubscribe": route({ access: "public" }, unsubscribeGet), "POST unsubscribe": route({ access: "public" }, unsubscribePost),
   ...GROUP_ROUTES, ...GIF_ROUTES, ...REACT_ROUTES, ...STATS_ROUTES, ...SKIES_ROUTES, ...TRACKER_ROUTES, ...VANISH_ROUTES, ...WINDMAP_ROUTES, ...CHEER_ROUTES, ...FLY_ROUTES, ...BIRD_ROUTES, ...PASSPORT_ROUTES, ...FEATHER_ROUTES, ...NEWS_ROUTES, ...LOFT_ROUTES, ...SHARE_ROUTES, ...TIME_ROUTES, ...PULSE_ROUTES,
 };
 
