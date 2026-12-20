@@ -4,6 +4,11 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.4.2
+
+- The painted edge line sweeps smoothly round each curved junction corner.
+- The ride is Astra 11.21.2.
+
 ## 12.4.1
 
 - Roads look more like real ones: bends are banked, with the outside edge raised through switchbacks, and junction corners sweep round on a curve with the kerb line following them.
