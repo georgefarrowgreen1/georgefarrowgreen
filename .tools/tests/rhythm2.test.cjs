@@ -16,7 +16,7 @@ async function open(width=390,theme='dark',options={}){
   else if(path==='routes/plan')out={plan:null};
   await r.fulfill({json:out});
  });
- const page=await context.newPage();page.on('pageerror',e=>state.errors.push(e.message));await page.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');await page.waitForFunction(()=>window.kit?.ready);await page.evaluate(()=>window.kit.F.nav.go('/fitness/#today'));await page.getByRole('button',{name:/Your week/}).waitFor();return {context,page,state,kit};
+ const page=await context.newPage();page.on('pageerror',e=>state.errors.push(e.message));await page.goto(KIT+'/?module=/fitness/roof/fitness.js&apps=weather,fitness');await page.waitForFunction(()=>window.kit?.ready);await page.evaluate(()=>window.kit.F.nav.go('/fitness/#today'));await page.locator('[data-sec="today"] [data-k="daycard"]').waitFor();return {context,page,state,kit};
 }
 async function settings(page){await page.getByRole('button',{name:'Fitness Settings',exact:true}).click();const dialog=page.locator('dialog[data-sheet="fxsettings"]');await dialog.waitFor();await page.waitForFunction(()=>document.querySelector('dialog[data-sheet="fxsettings"]')?.getAnimations().every(a=>a.playState==='finished'));return dialog;}
 async function toggle(page,on){
@@ -29,7 +29,7 @@ test('Experimental is one Settings switch; its saved state survives reload and d
   let sheet=await settings(page);assert.equal(state.trainingRequests,0);assert.ok(!kit.log.some(p=>/\/rhythm2\.js(?:\?|$)/.test(p)),'opening Settings leaves classic training lazy');
   assert.equal(await sheet.locator('[data-logo="experimental"]').count(),1);const row=sheet.locator('.ifl-row').filter({has:page.getByRole('switch',{name:'Experimental',exact:true})});assert.equal(await row.locator('small').count(),0);assert.equal(await sheet.getByText('Your training profile',{exact:true}).count(),0);
   await toggle(page,true);await page.getByRole('button',{name:'Close',exact:true}).click();
-  await page.reload();await page.getByRole('button',{name:/Your week/}).waitFor();sheet=await settings(page);assert.equal(await page.getByRole('switch',{name:'Experimental',exact:true}).isChecked(),true);await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.reload();await page.locator('[data-sec="today"] [data-k="daycard"]').waitFor();sheet=await settings(page);assert.equal(await page.getByRole('switch',{name:'Experimental',exact:true}).isChecked(),true);await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Download',exact:true}).click();const download=page.waitForEvent('download');await page.getByRole('button',{name:/^Garmin/}).click();await download;await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(state.records.length,1);assert.equal(state.records[0].ftp,250);const steps=JSON.stringify(state.records[0].workout.steps);
   sheet=await settings(page);await toggle(page,false);assert.equal(JSON.stringify(state.records[0].workout.steps),steps);assert.deepEqual(state.errors,[]);
   if(process.env.RHYTHM2_SCREENSHOTS){await mkdir(process.env.RHYTHM2_SCREENSHOTS,{recursive:true});await page.screenshot({path:process.env.RHYTHM2_SCREENSHOTS+'/experimental-settings.png'});}
@@ -48,7 +48,7 @@ test('an unavailable planner leaves Experimental off without changing the saved 
 
 test('the Experimental week preview and saved plan both use the declared ten-hour riding goal',async()=>{
  const days=[270,0,0,0,0,60,270],{context,page,state}=await open(390,'dark',{beta:true,days});try{
-  await page.getByRole('button',{name:/Your week/}).click();
+  await page.locator('[data-destination=training]').click();await page.getByRole('button',{name:'Change your week',exact:true}).click(); // (your week is Train's)
   const dialog=page.locator('dialog[data-sheet="rhythm-setup"]');await dialog.waitFor();
   for(let i=0;i<8&&!await dialog.getByRole('button',{name:'Save',exact:true}).count();i++){
    await dialog.getByRole('button',{name:/^(Next|See your first week)$/}).click();

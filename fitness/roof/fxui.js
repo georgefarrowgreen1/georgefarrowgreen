@@ -136,7 +136,8 @@ export function openSheet(view, o = {}) {
     return Sheet.handle;
   }
   const cont = h("div.m-fitness.fx-sheet");
-  Sheet.stack = [view]; Sheet.conts = [cont];
+  // (a new sheet: whatever close was pending was the last one's, never this one's)
+  Sheet.stack = [view]; Sheet.conts = [cont]; Sheet.closing = null;
   const handle = Q.fw.sheet.open({
     sheet: v.sheet || o.sheet || "fitness", title: v.title || "", label: v.title || "Fitness", app: "fitness",
     body: (bodyEl) => { bodyEl.append(cont); },

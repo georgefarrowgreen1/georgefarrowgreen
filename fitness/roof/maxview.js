@@ -64,6 +64,7 @@ var openAct;
 var upload;
 var youMenu;
 var numbers;
+var download;
 var src = null;
 function sync() {
   if (!src) return;
@@ -119,7 +120,8 @@ function sync() {
     openAct,
     upload,
     youMenu,
-    numbers
+    numbers,
+    download
   } = src);
 }
 function setHost(o) {
@@ -1198,6 +1200,10 @@ async function fill(a, body) {
 }
 
 // fitness/max-today.js
+var dayKey = (d) => {
+  const t = new Date(d);
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+};
 var dateSaid = (d) => new Date(d).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
 function maxToday() {
   const A = analysis(), id = plannedOn(TODAY), w = id && id !== "event" ? wkById(id) : null, done = actsOn(TODAY), r = rhythmOn() ? rhDay(TODAY) : null;
@@ -1215,7 +1221,7 @@ function hero(w, id, done, r, A) {
     const blocks = zoneBlocks(s2.zones);
     return h(
       "section.mx-hero",
-      { "aria-label": "Today's ride" },
+      { "aria-label": "Today's ride", "data-k": "daycard", "data-session-day": dayKey(TODAY) },
       h(
         "div.mx-hero-top",
         {},
@@ -1235,7 +1241,7 @@ function hero(w, id, done, r, A) {
   if (!w) {
     return h(
       "section.mx-hero.mx-rest",
-      { "aria-label": "Today" },
+      { "aria-label": "Today", "data-k": "daycard", "data-session-day": dayKey(TODAY) },
       h("div.mx-hero-top", {}, h(
         "div.mx-hero-t",
         {},
@@ -1249,7 +1255,7 @@ function hero(w, id, done, r, A) {
   const m = measure(w, paceFor(w.sport));
   return h(
     "section.mx-hero",
-    { "aria-label": "Today's session" },
+    { "aria-label": "Today's session", "data-k": "daycard", "data-session-day": dayKey(TODAY) },
     h(
       "div.mx-hero-top",
       {},
@@ -1261,7 +1267,8 @@ function hero(w, id, done, r, A) {
       "div.mx-hero-acts",
       {},
       btn("Start this session", () => recordRide(), { ic: "record" }),
-      btn("Steps and files", () => openWorkout(w), { kind: "quiet", ic: "download" }),
+      w.sport !== "strength" && btn("Download", () => download(w, TODAY), { kind: "quiet", ic: "download" }),
+      btn("Steps", () => openWorkout(w), { kind: "quiet", ic: "list" }),
       btn("Change", () => openDay(TODAY), { kind: "quiet", ic: "swap" }),
       r?.fuel && h("span.mx-chip", { text: typeof r.fuel === "string" ? r.fuel : r.fuel.said || "Fuel the ride" })
     )
@@ -1919,6 +1926,7 @@ function host(ctx) {
     openDay: (day) => ctx.open.day(day),
     rhythmSetup: () => ctx.open.rhythmSetup(),
     openWorkouts: () => ctx.open.workouts(),
+    download: (w, day) => ctx.open.sendDevice(w.id, day),
     openAct: (a) => ctx.open.act(a?.id ?? a),
     upload: () => ctx.upload(),
     youMenu: () => ctx.fw.settings ? ctx.fw.settings() : ctx.open.settings(null),
