@@ -13,9 +13,10 @@ const edge=(a,b)=>[key(a.pos),key(b.pos)].sort().join(" ");
 // Every triangle edge must be shared, be part of a visible verge or match
 // a cross-section of an unmodified road exactly.
 function inspect(network,arms){
-  const {spans,faces,skirts}=roadJunctions(network);
+  const {spans,faces,skirts,buried}=roadJunctions(network);
   const open=new Set(),counts=new Map();
-  for(const [a,b] of skirts)open.add(edge(a,b));
+  // A buried border is paved over by a rounded corner instead of a verge.
+  for(const [a,b] of [...skirts,...buried])open.add(edge(a,b));
   let entries=0;
   for(const r of network){
     const mask=spans.get(r.id);
@@ -87,7 +88,7 @@ test("Private routes and dedicated circuits do not acquire false junctions",asyn
   const course=await projectCourse([[1,51,15],[1,51.01,17],[1.01,51,17],[1,51,15]],"Fixture");
   for(const loop of [true,false]){
     const r=installCourse({...course,loop});
-    assert.deepEqual(roadJunctions([r]),{spans:new Map(),faces:[],skirts:[],corners:[],kerbs:[]});
+    assert.deepEqual(roadJunctions([r]),{spans:new Map(),faces:[],skirts:[],buried:[],corners:[],kerbs:[]});
   }
 });
 
