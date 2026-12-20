@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.20.1";
-export const NEWS = "Astra’s Garage has Quick builds (Race day, Mountains, Time trial, Gravel, Endurance and Classic), new Mid depth and Alloy classic wheels, Hoops, Fade and Side panels jerseys, and logo, tyre wall and bar tape choices. Bikes look more like the real thing, with true rim depths, neater rim logos and black bladed spokes. Cloud setup now shows at a glance whether your setup is backed up.";
+export const BUILD = "11.20.2";
+export const NEWS = "Astra riders look more like real cyclists: a slimmer, athletic build through the hips, seat and thighs, and natural skin tones that no longer turn orange in warm light.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

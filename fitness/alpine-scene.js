@@ -781,7 +781,9 @@ const kits=[[1,.256,.058],[.064,.718,.697],[.52,.32,.92],[.957,.742,.133],[.12,.
 const rgb=col=>"rgb("+col.map(v=>Math.round(v*255)).join(",")+")";
 const swatches=kits.map(rgb);
 export const kitColour=kit=>swatches[kit]||swatches[0];
-const complexions=[[.805,.514,.323],[.433,.229,.135],[.858,.618,.472],[.636,.359,.212],[.302,.156,.109],[.73,.473,.264]];
+// Measured skin is less saturated than paint: keep a little rose in the
+// lighter tones so studio and low sun don't turn them orange.
+const complexions=[[.772,.527,.386],[.414,.239,.176],[.833,.629,.524],[.606,.372,.267],[.293,.164,.138],[.701,.484,.329]];
 export const skinColour=tone=>rgb(complexions[tone]||complexions[0]);
 const between=(a,b,t)=>add(mul(a,1-t),mul(b,t));
 // Metres. Matrices 0 and 1 are the spine and head, then six bones per
@@ -1698,6 +1700,12 @@ export function riderGeometry(low=false,ride=false){
     [.534,.169,.087,-.021,paint],[.551,.127,.073,-.027,paint],
     [.562,.083,.066,-.033,paint],[.571,.076,.063,-.036,carbon]
   ];
+  // An athletic build: narrower through the seat and waist than across the
+  // shoulders, with a shallower, flatter back. Joints and seams stay put.
+  for(const row of torso){
+    const [y]=row,seat=1-smooth((y-.17)/.12),chest=smooth((y-.2)/.08)*smooth((.5-y)/.06);
+    row[1]*=1-.1*seat-.04*chest*(1-seat);row[2]*=1-.1*seat-.085*chest;
+  }
   contour(m,torso,28);
   if(!m.low){
     // Lay the pockets and race number directly on the curved back.
@@ -1956,6 +1964,8 @@ export function riderGeometry(low=false,ride=false){
       [-.323,.046,.043,.007,skin],[-.336,.037,.033,.008,skin],
       [-.344,.022,.022,.008,skin],[-.348,.006,.007,.008,skin]
     ];
+    // Lean quadriceps: slimmer at the hip, unchanged at the knee.
+    for(const row of thigh){const k=1-.13*smooth((row[0]+.2)/.2);row[1]*=k;row[2]*=k;}
     contour(m,thigh,20,(p,x,f,t)=>{
       const lower=smooth((t-.136)/.1)*smooth((.308-t)/.053);
       const inner=max(0,-d*x);

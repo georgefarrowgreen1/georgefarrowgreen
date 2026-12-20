@@ -4,7 +4,7 @@ import { svg } from "./ui.js";
 import { visibleStyle } from "./astra-identity.js";
 
 const paints = ["#ff410f","#10b7b2","#8552eb","#f4bd22","#1f80ff","#f42e5d","#202534","#d6f524","#e3ecfd","#0891da"];
-const skinTones = ["#cd8352","#6e3a22","#db9e78","#a25c36","#4d281c","#ba7943"];
+const skinTones = ["#c58662","#6a3d2d","#d4a086","#9b5f44","#4b2a23","#b37b54"];
 const carbon = "#111827", white = "#f5faff";
 let serial = 0;
 

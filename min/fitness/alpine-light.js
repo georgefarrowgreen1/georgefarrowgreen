@@ -1742,7 +1742,7 @@ void main(){
       c+=fresnel*(.098*fill+.184*edge*glow);
       if(kind==15){
         // Broad, warm transmission around calves, forearms and ears.
-        c+=vec3(.153,.061,.033)*(1.-facing)*sun*lit;
+        c+=vec3(.124,.05,.036)*(1.-facing)*sun*lit;
         c+=glow*lit*(.029+.058*weather.x)*pow(spec,17.);
       }else{
         c+=(kind==14?.028:.052)*glow*lit*pow(spec,9.);

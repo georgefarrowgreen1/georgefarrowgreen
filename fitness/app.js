@@ -1899,8 +1899,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.20.1";
-const NEWS = "Astra’s Garage has Quick builds (Race day, Mountains, Time trial, Gravel, Endurance and Classic), new Mid depth and Alloy classic wheels, Hoops, Fade and Side panels jerseys, and logo, tyre wall and bar tape choices. Bikes look more like the real thing, with true rim depths, neater rim logos and black bladed spokes. Cloud setup now shows at a glance whether your setup is backed up.";
+const BUILD = "11.20.2";
+const NEWS = "Astra riders look more like real cyclists: a slimmer, athletic build through the hips, seat and thighs, and natural skin tones that no longer turn orange in warm light.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
