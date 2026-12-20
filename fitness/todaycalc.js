@@ -27,3 +27,16 @@ export function dayKindOf({ day, today, began = -Infinity, id = null, did = 0 })
 }
 // A ride's ring in the colour of how hard it is, by its intensity factor: zone 2, 3, 4 or 6
 export const toneOfIF = (iF) => (iF >= 0.95 ? "z6" : iF >= 0.84 ? "z4" : iF >= 0.76 ? "z3" : "z2");
+
+// The adaptive plan: a hard day met with low readiness (under 58), not yet ridden or changed, moved to the first day in
+// the next three that's easy or rest and not changed either, that day's session (or rest) coming to today instead.
+// Only ever offered: today.js asks before anything moves. days: Rhythm's days ({ date, id, hard, missed }), dates the
+// start of each day. → { day, give, take } (give: what today rides instead, null for rest; take: today's hard session)
+export function adaptiveMove(ready, days, today, swaps = {}, ridden = false) {
+  if (!ready || !(ready.v < 58) || ridden || !Array.isArray(days)) return null;
+  const now = days.find(d => d.date === today);
+  if (!now?.hard || !now.id || swaps[today] !== undefined) return null;
+  const to = days.find(d => d.date > today && d.date - today < 3.5 * 864e5 && !d.hard && !d.missed && swaps[d.date] === undefined);
+  return to ? { day: to.date, give: to.id ?? null, take: now.id } : null;
+}
+

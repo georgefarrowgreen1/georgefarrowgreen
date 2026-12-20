@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.16.1";
-export const NEWS = "Five new tabs: Today (your day, readiness and today’s session), Train (the plan and its calendar), Ride (Record ride, Astra, routes and maps), Club (Fitness+: the feed, clubs and events) and You. Fitness opens on Today.";
+export const BUILD = "11.17.1";
+export const NEWS = "Fitness+ adapts your plan: on a low-readiness day Today offers to swap a hard session with an easy day later in the week, in one tap. Today also shows your next group ride in Astra, from your clubs, friends or the public, to join here and ride in Astra.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

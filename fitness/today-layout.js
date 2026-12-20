@@ -84,3 +84,63 @@ export function dayAction(label, day, open, scope, key) {
   }}, label, icon("chev", 15)), h("small", {text:dayName(day).slice(0,3) + " " + shortDate(day)}));
   return row;
 }
+
+// ——— Fitness+ group rides in Astra ———
+// Fitness+ group rides in Astra, on Today: the next one you could ride with others (your clubs', your friends', the
+// public's), joined from here, and ridden in Astra. Astra's own Clubhouse (astra-club.js eventBrowser) schedules them;
+// this only shows the next one. Asked for at most every two minutes however often Today is drawn, and drawn from what
+// was last heard in between, so a redraw never waits on it. Nothing shown when Astra can't be reached.
+
+const STALE = 120e3, SOON = 7 * 864e5;
+const FORMATS = { group: "Group ride", friends: "Friends", race: "Race", team: "Team time trial", relay: "Relay", tt: "Time trial", hill: "Hill climb", endurance: "Endurance", series: "Championship" };
+const SCOPES = { friends: "Mutual friends", club: "Club", public: "Public" };
+let heard = null, asking = null;
+
+const ask = (owner, op, params = {}) => fetch("/api/fitness/astra", {
+  method: "POST", headers: { "Content-Type": "application/json", "X-Inflite-Route-Owner": owner },
+  body: JSON.stringify({ op, ...params }), signal: AbortSignal.timeout(8500),
+}).then(async res => { const data = await res.json(); if (!res.ok) throw Error(data.error || "Astra is offline."); return data; });
+
+// The next ride: one you've joined first, else the soonest; started up to half an hour ago still counts. → event | null
+export function nextRide(events, now) {
+  const soon = (Array.isArray(events) ? events : []).filter(e => e && Number.isFinite(e.start) && e.start > now - 30 * 60e3 && e.start < now + SOON)
+    .sort((a, b) => a.start - b.start);
+  return soon.find(e => e.team) || soon[0] || null;
+}
+
+function refresh(owner) {
+  if (asking || (heard?.owner === owner && Date.now() - heard.at < STALE)) return asking;
+  asking = ask(owner, "events", { volcano: true })
+    .then(({ events, now }) => { heard = { owner, at: Date.now(), events, skew: (now || Date.now()) - Date.now() }; })
+    .catch(() => { heard = { owner, at: Date.now(), events: [], skew: 0 }; })
+    .finally(() => { asking = null; });
+  return asking;
+}
+
+// → the card, hidden until there's a ride to show. owner: the account's id; openAstra: opens Astra's ride setup.
+export function groupRideCard({ owner, openAstra, toast = () => {} }) {
+  const el = h("section.card.glass.group-ride", { hidden: true, "aria-label": "Next group ride" });
+  if (!owner) return el;
+  const draw = () => {
+    const e = heard?.owner === owner ? nextRide(heard.events, Date.now() + heard.skew) : null;
+    el.hidden = !e;
+    if (!e) return el.replaceChildren();
+    const when = new Date(e.start).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    const join = async (button) => {
+      button.disabled = true;
+      try { await ask(owner, "enter", { id: e.id, team: 1 }); e.team = 1; toast(`You’re in: ${e.title}`); draw(); }
+      catch (err) { button.disabled = false; toast(err.message, true); }
+    };
+    el.replaceChildren(
+      h("small.gr-kicker", {}, icon("team", 14, 2.4), `${FORMATS[e.kind] || "Group ride"} in Astra · ${when}`),
+      h("b.gr-title", { text: e.title }),
+      h("small.gr-sub", { text: [e.creator, SCOPES[e.scope], e.team ? "You’re going" : null].filter(Boolean).join(" · ") }),
+      h("div.gr-acts", {},
+        e.team ? h("button.pill.small.primary", { type: "button", onclick: () => openAstra() }, "Open Astra")
+          : h("button.pill.small.primary", { type: "button", onclick: ev => join(ev.currentTarget) }, "Join"),
+        e.team ? h("small", { text: "Choose it in Astra’s Clubhouse at the start." }) : null));
+  };
+  draw();
+  refresh(owner)?.then(draw);
+  return el;
+}

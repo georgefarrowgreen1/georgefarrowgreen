@@ -1263,3 +1263,11 @@ dialog.ac-screen {--ac-note-top:calc(max(env(safe-area-inset-top),14px) + 58px)}
 .ac-screen .ac-instruction:has(.ac-onto) {flex-wrap:nowrap}
 .ac-screen .ac-instruction .ac-onto {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ac-screen .ac-instruction .ac-dist {white-space:nowrap;flex:none}
+
+/* Fitness+ group rides in Astra, on Today: the next one, joined here, ridden in Astra (today-layout.js groupRideCard) */
+:is(.fitness-app,.m-fitness) .group-ride {display:grid;gap:4px;margin-block-end:16px}
+:is(.fitness-app,.m-fitness) .group-ride[hidden] {display:none}
+.group-ride .gr-kicker {display:flex;align-items:center;gap:6px;color:var(--ifl-accent-ink,var(--tint-text));font-weight:650;font-size:12.5px}
+.group-ride .gr-title {font-size:18px;line-height:1.25}
+.group-ride .gr-sub, .group-ride .gr-acts small {color:var(--journal-soft)}
+.group-ride .gr-acts {display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap}

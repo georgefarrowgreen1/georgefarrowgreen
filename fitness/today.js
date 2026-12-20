@@ -1,3 +1,4 @@
+import { groupRideCard } from "./today-layout.js";
 import { astraActivity, savedAstraActivityMap } from "./activity-overview.js";
 import { rideButton } from "./ui.js";
 import { trainingCalendar, workoutProfile, dayAction } from "./today-layout.js";
@@ -46,7 +47,7 @@ function todayView() {
   out.push(h("div.training-day" + (wide() && showCalendar ? ".two-up" : ""), {},
     h("div.training-selection", {}, selectedCard),
     showCalendar && weekGrid(sel)));
-  const left = [extras, isToday && offerCards(X), isToday && done.length ? tomorrowCard() : null,
+  const left = [extras, isToday && offerCards(X), isToday && groupRideCard({ owner: S.me?.id, openAstra: () => X.recordRide("astra"), toast }), isToday && done.length ? tomorrowCard() : null,
     planned && weekCard(), rhythmSays()];
   const right = [isToday && done.length ? didCard(done[0]) : null, isToday && morningCard(w),
     isToday && reviewCard(), headingCard(), planRows()];
@@ -155,7 +156,13 @@ function rhythmSays() {
   }
   if (ready && tw && rd.hard && !actsOn(TODAY).length) {
     if (ready.v >= 80) note("green", "check", `Fresh for ${tw.name}`, `Readiness ${ready.v}: today’s hard day is well timed. Hold the targets from the start.`);
-    else if (ready.v < 58) note("amber", "gauge", `Take ${tw.name} gently`, `Readiness ${ready.v}: ride the lower end of the targets, or swap it for an easier day below.`);
+    else if (ready.v < 58) {
+      // (the adaptive plan: a fresher day for it nearby, offered, moved only when you say so)
+      const mv = TC.adaptiveMove(ready, r.days, TODAY, S.swaps, actsOn(TODAY).length > 0), instead = mv && (mv.give ? wkById(mv.give)?.name || "the easier session" : "a rest");
+      if (mv) note("amber", "swap", `Move ${tw.name} to ${dayName(mv.day)}?`, `Readiness ${ready.v}: ${instead} today, and ${tw.name} on ${dayName(mv.day)}, when you’re fresher.`,
+        h("button.pill.small.primary.say-act", { type: "button", onclick: () => { S.swaps[TODAY] = mv.give; S.swaps[mv.day] = mv.take; keep("swaps"); redraw(); toast(`${tw.name} moved to ${dayName(mv.day)}`); } }, `Move to ${dayName(mv.day)}`));
+      else note("amber", "gauge", `Take ${tw.name} gently`, `Readiness ${ready.v}: ride the lower end of the targets, or swap it for an easier day below.`);
+    }
   } else if (ready && !tw && ready.v < 58) note("green", "heart", "A rest well timed", `Readiness ${ready.v}: today’s rest is just what’s needed.`);
   const mon = mondayOf(TODAY), from = startOfDay(S.rhythm.at ?? S.rhythm.start ?? mon);
   const missed = r.days.filter((d) => d.date >= mon && d.date >= from && d.date < TODAY && d.missed);

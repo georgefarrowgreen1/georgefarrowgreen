@@ -23,6 +23,8 @@ for(const hub of [false,true]){
     });
     await routeFitness(ctx,base,{me:{...meAnswer(),name:"Sam Taylor"}});
     await ctx.route(base+"/api/session",r=>r.fulfill({json:{signedIn:true,user:{id:"u-kit-0001",name:"Sam Taylor"}}}));
+    if(process.env.ASTRA_EVENTS)await ctx.route(base+"/api/fitness/astra",r=>r.fulfill({json:{now:Date.now(),clubs:[],series:[],events:[
+      {id:"ev-1",title:"Saturday Volcano Loop",kind:"group",start:Date.now()+26*3600e3,scope:"club",club:"c1",creator:"Alex Morgan",team:0}]}}));
     const p=await ctx.newPage();
     p.on("pageerror",e=>console.log("pageerror",e.message));
     if(hub){

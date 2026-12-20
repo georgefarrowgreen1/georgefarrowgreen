@@ -1859,8 +1859,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.16.1";
-const NEWS = "Five new tabs: Today (your day, readiness and today’s session), Train (the plan and its calendar), Ride (Record ride, Astra, routes and maps), Club (Fitness+: the feed, clubs and events) and You. Fitness opens on Today.";
+const BUILD = "11.17.1";
+const NEWS = "Fitness+ adapts your plan: on a low-readiness day Today offers to swap a hard session with an easy day later in the week, in one tap. Today also shows your next group ride in Astra, from your clubs, friends or the public, to join here and ride in Astra.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
