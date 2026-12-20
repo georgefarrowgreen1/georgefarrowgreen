@@ -193,8 +193,11 @@ async function exercise(engine, hub, width, theme) {
         await phone.check();
         await sharing.uncheck();
         assert(await phone.isDisabled()&&!await phone.isChecked(),"Stopping sharing withdraws shifting permission");
-        assert(!await shifting.isChecked());
-        await shifting.check();
+        const automatic=modal.getByRole("checkbox",{name:"Automatic gears · hold 80–95 rpm",exact:true});
+        assert(await automatic.isChecked()&&await shifting.isChecked(),"Automatic gears are on by default");
+        // The rest of this section shifts by hand.
+        await automatic.uncheck();
+        assert(await shifting.isChecked()&&!await automatic.isChecked());
         await p.evaluate(()=>{
           window.polls=0;
           window.pad={index:0,axes:[0],connected:true,mapping:"standard",

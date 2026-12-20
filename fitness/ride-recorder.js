@@ -245,7 +245,28 @@ export function feelGrade(feel){
   const momentum=clamp((mass-trainerFlywheel)*clamp(accel,-1.5,1.5),-.025*mass*9.81,.025*mass*9.81);
   return clamp((virtual-trainerCw*v*v+momentum)/(mass*9.81)*100,-4,4);
 }
-export function terrainLoad(last,now,{grade,ahead,strength=50,gear,surface,position,texture,feel,lead=0}){
+// Automatic gears. Shift the virtual gear to keep the legs turning between
+// 80 and 95 rpm, a gear at a time, sooner the further the cadence has
+// strayed. Once the easiest gear is not enough on a steep ramp, ease the
+// slope itself; give that back before shifting up again. A rider who has
+// stopped pedalling or is rolling to a halt is left alone.
+export function holdCadence(last,{cad,gear,now,low=80,high=95}){
+  const state={gear:Number.isInteger(gear)?clamp(gear,1,12):6,trim:last?.trim||0,under:last?.under||0,over:last?.over||0,at:now};
+  const dt=last?clamp((now-last.at)/1000,0,1):0;
+  if(!Number.isFinite(cad)||cad<35){state.under=state.over=0;return state;}
+  if(cad<low){
+    state.over=0;state.under+=dt;
+    if(state.gear>1){
+      if(state.under>=(cad<low-12?.6:1.2)){state.gear--;state.under=0;}
+    }else state.trim=Math.max(-6,state.trim-dt*(low-cad)*.06);
+  }else if(cad>high){
+    state.under=0;state.over+=dt;
+    if(state.trim<0)state.trim=Math.min(0,state.trim+dt*(cad-high)*.06);
+    else if(state.gear<12&&state.over>=(cad>high+12?.6:1.2)){state.gear++;state.over=0;}
+  }else state.under=state.over=0;
+  return state;
+}
+export function terrainLoad(last,now,{grade,ahead,strength=50,gear,trim=0,surface,position,texture,feel,lead=0}){
   const dt=last?clamp((now-last.time)/1000,0,1):0;
   const scale=Number.isFinite(strength)?clamp(strength,0,100):0;
   // Aim at where the wheel will be once the trainer has responded.
@@ -254,7 +275,7 @@ export function terrainLoad(last,now,{grade,ahead,strength=50,gear,surface,posit
   // Climbs at the chosen strength; descents at half of it, where trainers feel least like a road.
   const slope=(road<0&&feel?road*.5:road)*scale+(scale>0?feelGrade(feel):0);
   const shift=Number.isInteger(gear)?clamp(gear,1,12)-6:0;
-  const load=g=>clamp(g+shift*(.35+.055*Math.abs(g)),-8,10);
+  const load=g=>clamp(g+shift*(.35+.055*Math.abs(g))+(Number.isFinite(trim)?clamp(trim,-6,0):0),-8,10);
   const current=load(slope);
   // Weight the next four half-second samples towards the front wheel.
   // Cap relief per sample so a steep dip two seconds away cannot trigger
@@ -1511,11 +1532,12 @@ async function startRecorder(opts) {
   let lastBackup=Promise.resolve();
   let world=null,loadingWorld=false,updateWorld=null,terrainScale=100,readiness;
   let gear=null,roadFeel=false,texture=.5,gamepad=false,fan=false,shifters=[];
+  let autoGear=true,gearHold=null;
   function setControl(mode){
     control=mode;
     if(mode!=="terrain"){
       gear=null;roadFeel=false;texture=.5;
-    }
+    }else if(autoGear&&gear==null)gear=6;
   }
   function sendFan(percent){
     if(!fan)return;
@@ -1686,9 +1708,16 @@ async function startRecorder(opts) {
       draw();
       return;
     }
-    if (control==="terrain") t.follow({grade:world.grade(),ahead:world.grade,strength:terrainScale,gear,
-      surface:roadFeel?world.surface():"Asphalt",position:ride.world.s,texture,feel:world.feel?.()},performance.now());
-    else if (control==="erg") t.set("erg",ergRelief(target?.watts??manualWatts,performance.now()));
+    if (control==="terrain") {
+      const now=performance.now();
+      if(autoGear&&!steps.length){
+        gearHold=holdCadence(gearHold,{cad:sensors.metrics(now,wheelMM).cad,gear:gear??6,now});
+        gear=gearHold.gear;
+        if(ride.world)ride.world.virtualGear=gear;
+      }else gearHold=null;
+      t.follow({grade:world.grade(),ahead:world.grade,strength:terrainScale,gear,trim:gearHold?.trim,
+      surface:roadFeel?world.surface():"Asphalt",position:ride.world.s,texture,feel:world.feel?.()},now);
+    } else if (control==="erg") t.set("erg",ergRelief(target?.watts??manualWatts,performance.now()));
     else t.set("level",level*(target?.fraction??1));
   }
   // ERG at a low cadence asks ever more torque: ease the target while the
@@ -2400,9 +2429,10 @@ async function startRecorder(opts) {
         String(texture),v=>texture=Number(v)));
       feel.hidden=!roadFeel;
       settings.append(label("Gradient strength",select([["0","Flat"],["25","25%"],["50","50%"],["75","75%"],["100","100%"]],String(terrainScale),v=>terrainScale=Number(v))),
-        toggle("Virtual gears",gear!==null,on=>gear=on?6:null),
+        toggle("Automatic gears · hold 80–95 rpm",autoGear,on=>{autoGear=on;if(on&&gear==null)gear=6;draw();}),
+        toggle("Virtual gears",gear!==null,on=>{gear=on?6:null;if(!on)autoGear=false;draw();}),
         toggle("Road surface resistance",roadFeel,on=>{roadFeel=on;feel.hidden=!on;}),feel,
-        h("small",{},"Shift with − and +, a gamepad, or a Zwift Click, Play or Ride controller. The Cog stays in one physical gear. Slopes ease over crests within −8% to +10%."));
+        h("small",{},"Automatic gears shift for you to keep your cadence between 80 and 95 rpm. Turn them off to shift yourself with − and +, a gamepad, or a Zwift Click, Play or Ride controller. The Cog stays in one physical gear. Slopes ease over crests within −8% to +10%."));
       if(sensors.bluetooth?.requestDevice){
         const n=shifters.length,full=n>=MAX_SHIFTERS;
         const pair=button(full?"Both controllers connected":n?"Pair second controller":"Pair Zwift shifter",()=>pairShifter());
