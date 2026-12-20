@@ -40,7 +40,7 @@ export const panelWith = (cls, title, sub, right, ...kids) => h("section.mx-pane
 export const fig = (label, value, unit = null, delta = null, deltaCls = "") => h("div.mx-fig", {}, h("dt", { text: label }),
   h("dd", {}, value, unit && h("small", { text: unit }), delta && h("span.mx-delta" + (deltaCls ? "." + deltaCls : ""), { text: delta })));
 export const figs = (n, ...kids) => h("dl.mx-figs.mx-" + n, {}, ...kids);
-export const btn = (label, onclick, { kind = "", ic = null, small = false } = {}) => h("button.mx-btn" + (kind ? ".mx-" + kind : "") + (small ? ".mx-small" : ""), { type: "button", onclick }, ic && icon(ic, small ? 16 : 18, 2.2), label);
+export const btn = (label, onclick, { kind = "", ic = null, small = false, cls = "" } = {}) => h("button.mx-btn" + (kind ? ".mx-" + kind : "") + (small ? ".mx-small" : "") + (cls ? "." + cls : ""), { type: "button", onclick }, ic && icon(ic, small ? 16 : 18, 2.2), label);
 export function seg(label, options, value, set) {
   return h("div.mx-seg", { role: "group", "aria-label": label }, options.map(([v, l]) =>
     h("button", { type: "button", "aria-pressed": String(v === value), onclick: () => set(v) }, l)));

@@ -11,8 +11,8 @@ export function maxYou() {
   const A = analysis(), p = P(), acts = A.acts, now = new Date(TODAY);
   const since = acts.length ? new Date(Math.min(...acts.map((a) => a.start))).getFullYear() : null;
   const out = [top("You", "Your record",
-    btn("Upload", () => upload(), { kind: "quiet", ic: "upload", small: true }),
-    h("button.mx-btn.mx-quiet.mx-small", { type: "button", onclick: (e) => youMenu(e.currentTarget), "aria-label": "Settings and your account" }, icon("sliders", 16, 2.2), "Settings"))];
+    btn("Upload", () => upload(), { kind: "quiet", ic: "upload", small: true, cls: "mx-host-has" }),
+    h("button.mx-btn.mx-quiet.mx-small.mx-host-has", { type: "button", onclick: (e) => youMenu(e.currentTarget), "aria-label": "Settings and your account" }, icon("sliders", 16, 2.2), "Settings"))];
   // (your riding, three spans and a streak: rides only, as the Lab analyses them)
   const rides = acts.filter((a) => a.sport === "ride");
   const span = (from) => X.totals(rides, from, Infinity);

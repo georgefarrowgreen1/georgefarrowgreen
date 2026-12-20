@@ -347,8 +347,9 @@ html.max .side-me[aria-current="page"] { background: color-mix(in srgb, var(--if
 
 /* ---- under InFlite's roof: its header carries the screen's name and line, so a screen's own top keeps only its actions ---- */
 html:not(.max) .m-fitness .mx-top { justify-content: flex-end; }
-html:not(.max) .m-fitness :is(.mx-top-t, .mx-me-btn) { display: none; }
-html:not(.max) .m-fitness .mx-top:not(:has(.mx-top-acts > *)) { display: none; }
+/* (and You's Upload and Settings: InFlite's header has both) */
+html:not(.max) .m-fitness :is(.mx-top-t, .mx-me-btn, .mx-host-has) { display: none; }
+html:not(.max) .m-fitness .mx-top:not(:has(.mx-top-acts > :not(.mx-me-btn, .mx-host-has))) { display: none; }
 .m-fitness .screen.mx-screen { grid-column: 1 / -1; min-width: 0; max-width: 1320px; width: 100%; margin: 0 auto; }
 
 /* ---- You: your riding, four columns of it under your name ---- */

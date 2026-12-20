@@ -970,7 +970,7 @@ var fig = (label, value, unit = null, delta = null, deltaCls = "") => h(
   h("dd", {}, value, unit && h("small", { text: unit }), delta && h("span.mx-delta" + (deltaCls ? "." + deltaCls : ""), { text: delta }))
 );
 var figs = (n, ...kids) => h("dl.mx-figs.mx-" + n, {}, ...kids);
-var btn = (label, onclick, { kind = "", ic = null, small = false } = {}) => h("button.mx-btn" + (kind ? ".mx-" + kind : "") + (small ? ".mx-small" : ""), { type: "button", onclick }, ic && icon(ic, small ? 16 : 18, 2.2), label);
+var btn = (label, onclick, { kind = "", ic = null, small = false, cls = "" } = {}) => h("button.mx-btn" + (kind ? ".mx-" + kind : "") + (small ? ".mx-small" : "") + (cls ? "." + cls : ""), { type: "button", onclick }, ic && icon(ic, small ? 16 : 18, 2.2), label);
 function seg(label, options, value, set) {
   return h("div.mx-seg", { role: "group", "aria-label": label }, options.map(([v, l]) => h("button", { type: "button", "aria-pressed": String(v === value), onclick: () => set(v) }, l)));
 }
@@ -1041,8 +1041,8 @@ function maxYou() {
   const out = [top(
     "You",
     "Your record",
-    btn("Upload", () => upload(), { kind: "quiet", ic: "upload", small: true }),
-    h("button.mx-btn.mx-quiet.mx-small", { type: "button", onclick: (e) => youMenu(e.currentTarget), "aria-label": "Settings and your account" }, icon("sliders", 16, 2.2), "Settings")
+    btn("Upload", () => upload(), { kind: "quiet", ic: "upload", small: true, cls: "mx-host-has" }),
+    h("button.mx-btn.mx-quiet.mx-small.mx-host-has", { type: "button", onclick: (e) => youMenu(e.currentTarget), "aria-label": "Settings and your account" }, icon("sliders", 16, 2.2), "Settings")
   )];
   const rides2 = acts.filter((a) => a.sport === "ride");
   const span = (from) => max_model_exports.totals(rides2, from, Infinity);
