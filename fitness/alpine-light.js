@@ -42,7 +42,7 @@ export function makeProgram(gl,vs,fs){
 // A stationary, texel-aligned sun camera. Only redraw the static shadow map
 // after 20 metres of travel or a lighting change. The riders have their own
 // road-plane projection and never invalidate the cached scenery.
-const depthVertex=`#version 300 es
+export const depthVertex=`#version 300 es
 precision highp float;
 layout(location=0) in vec3 p;
 layout(location=1) in vec3 n;
@@ -61,15 +61,92 @@ void main(){
     kind==39 || kind==25 || kind==26 || kind==62 || kind==65 || kind==70 || (kind>=48 && kind<=51))q.z=2.;
   gl_Position=vec4(q,1.);
 }`;
-const depthFragment=`#version 300 es
+export const depthFragment=`#version 300 es
 precision highp float;
 in vec2 uv;
 flat in int leaf;
 uniform sampler2D forest;
 void main(){if(leaf==1 && texture(forest,uv).a<.45)discard;}`;
 
-export function sunlight(gl,program,economy){
+// One uniform schema for both backends, read from the GLSL declarations.
+// WebGL sets each name on the program; WebGPU packs the same names into two
+// uniform blocks (WGSL natural layout, which equals std140 for these types).
+// Everything one rider or vehicle owns is in Actor, in this order, so a draw
+// can swap the whole record at once (and an instanced path can index it).
+export const actorFields=["bones","cockpit","bikeSet","brakes","fit","groom","drive","equipment","trim","bib","finish",
+  "accessory","hairColor","shades","jersey","kitIndex","complexion","helmet","shoe","paint","freehub","spin","steer",
+  "shifting","chassis","flutter","origin","roadNormal","basis","opacity","actor","chain","cogs"];
+const samplerTypes=new Set(["sampler2D","sampler2DShadow"]);
+export function uniformList(...sources){
+  const seen=new Map();
+  for(const src of sources)src.replace(/^\s*uniform\s+(?:highp\s+|mediump\s+|lowp\s+)?(\w+)\s+([^;]+);/gm,(m,type,names)=>{
+    for(const part of names.split(",")){
+      const [,name,len]=part.trim().match(/^(\w+)(?:\[(\d+)\])?$/);
+      if(!seen.has(name))seen.set(name,{name,type,len:len?Number(len):0,sampler:samplerTypes.has(type)});
+    }
+    return m;
+  });
+  return [...seen.values()];
+}
+const shapes={float:[4,4],int:[4,4],bool:[4,4],vec2:[8,8],vec3:[12,16],vec4:[16,16],mat3:[48,16],mat4:[64,16]};
+// Byte offsets of each block member. A float array is stored as vec4s.
+export function uniformBlocks(list,extra=[]){
+  const blocks={scene:{name:"Scene",fields:[],size:0},actor:{name:"Actor",fields:[],size:0}};
+  const values=[...list,...extra].filter(u=>!u.sampler);
+  const order=u=>{const i=actorFields.indexOf(u.name);return i<0?actorFields.length:i;};
+  for(const u of values.slice().sort((a,b)=>order(a)-order(b))){
+    const block=actorFields.includes(u.name)?blocks.actor:blocks.scene;
+    let [size,align]=shapes[u.type];
+    if(u.len){size=u.type==="float"?16*Math.ceil(u.len/4):Math.ceil(size/16)*16*u.len;align=16;}
+    const offset=Math.ceil(block.size/align)*align;
+    block.fields.push({...u,offset});block.size=offset+size;
+  }
+  for(const b of Object.values(blocks))b.size=Math.max(16,Math.ceil(b.size/16)*16);
+  return blocks;
+}
+
+export function sunlight(device,economy){
   const size=economy?256:1024;
+  const map=device.shadowMap(size);
+  const available=map.available,set=device.set;
+  set("shadows",Number(available));
+  let previous,center,matrix,stamp,dynamic;
+  function update(p,mode,visible,draw){
+    const tick=Math.floor(Date.now()/3000);
+    if(mode==="cycle"&&stamp!==tick){stamp=tick;dynamic=dayCycle();}
+    const set=mode==="cycle"?dynamic:Object.hasOwn(lighting,mode)?lighting[mode]:lighting.day;
+    if(previous===set && Math.hypot(p.x-center[0],p.y-center[1],p.z-center[2])<20)return;
+    const [x,y,z]=set.sun.map(n=>n/Math.hypot(...set.sun));
+    const h=Math.hypot(x,z),side=[z/h,0,-x/h],top=[-x*y/h,h,-z*y/h];
+    if(previous!==set){
+      const dir=[x,y,z];
+      for(const name of ["sky","horizon","fill","beam","glow"])device.set(name,set[name]);
+      device.set("twilight",set.twilight);
+      device.set("light",dir);
+      matrix=dir.flatMap((n,i)=>[side[i]/64,top[i]/64,-n/180]);
+      previous=set;
+    }
+    center=[p.x,p.y,p.z];
+    if(!available)return;
+    const texel=128/size;
+    for(const axis of [side,top]){
+      const a=axis[0]*p.x+axis[1]*p.y+axis[2]*p.z;
+      const delta=Math.round(a/texel)*texel-a;
+      center=center.map((n,i)=>n+axis[i]*delta);
+    }
+    map.pass(center,matrix,()=>{
+      for(const tile of visible){
+        const dx=tile.cx-p.x,dz=tile.cz-p.z;
+        if(Math.abs(dx)<210 && Math.abs(dz)<210)draw(tile);
+      }
+    });
+    device.set("anchor",center);
+    device.set("sunView",matrix);
+  }
+  return {update,destroy(){map.destroy();}};
+}
+// The WebGL 2 shadow map: a depth texture on unit 2 compared by sampler2DShadow.
+export function glShadowMap(gl,program,size){
   const shadow=gl.createTexture(),target=gl.createFramebuffer();
   gl.activeTexture(gl.TEXTURE2);
   gl.bindTexture(gl.TEXTURE_2D,shadow);
@@ -84,33 +161,8 @@ export function sunlight(gl,program,economy){
   const available=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
   const depth=available?makeProgram(gl,depthVertex,depthFragment):null;
-  const uniform=name=>gl.getUniformLocation(program,name);
-  gl.uniform1i(uniform("occlusion"),2);
-  gl.uniform1i(uniform("shadows"),Number(available));
-  let previous,center,matrix,stamp,dynamic;
-  function update(p,mode,visible,draw){
-    const tick=Math.floor(Date.now()/3000);
-    if(mode==="cycle"&&stamp!==tick){stamp=tick;dynamic=dayCycle();}
-    const set=mode==="cycle"?dynamic:Object.hasOwn(lighting,mode)?lighting[mode]:lighting.day;
-    if(previous===set && Math.hypot(p.x-center[0],p.y-center[1],p.z-center[2])<20)return;
-    const [x,y,z]=set.sun.map(n=>n/Math.hypot(...set.sun));
-    const h=Math.hypot(x,z),side=[z/h,0,-x/h],top=[-x*y/h,h,-z*y/h];
-    if(previous!==set){
-      const dir=[x,y,z];
-      for(const name of ["sky","horizon","fill","beam","glow"])gl.uniform3fv(uniform(name),set[name]);
-      gl.uniform1f(uniform("twilight"),set.twilight);
-      gl.uniform3fv(uniform("light"),dir);
-      matrix=dir.flatMap((n,i)=>[side[i]/64,top[i]/64,-n/180]);
-      previous=set;
-    }
-    center=[p.x,p.y,p.z];
-    if(!available)return;
-    const texel=128/size;
-    for(const axis of [side,top]){
-      const a=axis[0]*p.x+axis[1]*p.y+axis[2]*p.z;
-      const delta=Math.round(a/texel)*texel-a;
-      center=center.map((n,i)=>n+axis[i]*delta);
-    }
+  gl.uniform1i(gl.getUniformLocation(program,"occlusion"),2);
+  return {available,pass(center,matrix,draw){
     gl.useProgram(depth);
     gl.uniform1i(gl.getUniformLocation(depth,"forest"),1);
     gl.uniform3fv(gl.getUniformLocation(depth,"anchor"),center);
@@ -119,22 +171,15 @@ export function sunlight(gl,program,economy){
     gl.viewport(0,0,size,size);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
-    for(const tile of visible){
-      const dx=tile.cx-p.x,dz=tile.cz-p.z;
-      if(Math.abs(dx)<210 && Math.abs(dz)<210)draw(tile);
-    }
+    draw();
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     gl.viewport(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight);
     gl.useProgram(program);
-    gl.uniform3fv(uniform("anchor"),center);
-    gl.uniformMatrix3fv(uniform("sunView"),false,matrix);
-  }
-  return {update,destroy(){
+  },destroy(){
     if(depth)gl.deleteProgram(depth);
     gl.deleteFramebuffer(target);gl.deleteTexture(shadow);
   }};
 }
-
 
 // Two intersecting gust fronts move through the field with the air.
 // Integral frequencies match the 64 × 2π metre wrap in the renderer.

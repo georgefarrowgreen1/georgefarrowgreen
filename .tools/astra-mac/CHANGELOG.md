@@ -4,6 +4,13 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.8.1
+
+- The 3D ride draws with WebGPU on Metal where macOS supports it, and switches to WebGL by itself if it can’t.
+- On WebGPU the whole peloton is drawn in a handful of draws.
+- Choose the renderer in Graphics & display; the frame rate shows which one is drawing.
+- The ride is Astra 11.28.1.
+
 ## 12.7.1
 
 - A new ride screen: a Liquid Glass instrument bar with power at its centre, cadence and heart-rate bands, and the time to go.

@@ -43,13 +43,17 @@ export const hasRoutines = hiveMajor >= 7;
 export const hasRideWatch = hiveMajor > 2 || hiveMajor === 2 && (hiveFeature > 7 || hiveFeature === 7 && hivePatch >= 1);
 export const hasFollowThrough = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 8;
 export const hasUnifiedHive = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 9;
-const hasRepositoryDiscovery = hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 10;
+// (Hive 8 runs on its device model alone: repository sources went with the hosted coding tasks)
+const hasRepositoryDiscovery = (hiveMajor > 2 || hiveMajor === 2 && hiveFeature >= 10) && hiveMajor < 8;
 const hasLocalAppReads = hiveMajor > 4 || hiveMajor === 4 && hiveFeature >= 2;
 export const hasDayInsights = hiveMajor > 4 || hiveMajor === 4 && hiveFeature >= 3;
 const hasLocalActions = hiveMajor > 4 || hiveMajor === 4 && hiveFeature >= 5;
 const hasLocalRecovery = hiveMajor > 4 || hiveMajor === 4 && (hiveFeature > 4 || hiveFeature === 4 && hivePatch >= 1);
+// (Hive 8.1 keeps the iPhone GPU and storage checks in local-device.js, which local-storage.js imports)
+const hasLocalDevice = hiveMajor > 8 || hiveMajor === 8 && hiveFeature >= 1;
 const localDependencies = ['/hive/roof/local-model.js', '/hive/roof/local-router.js',
-  ...(hasLocalRecovery ? ['/hive/roof/local-recovery.js'] : []), '/hive/roof/local-storage.js'];
+  ...(hasLocalRecovery ? ['/hive/roof/local-recovery.js'] : []), '/hive/roof/local-storage.js',
+  ...(hasLocalDevice ? ['/hive/roof/local-device.js'] : [])];
 export const HIVE_FILES = Object.freeze(['/hive/roof/connector.js', '/hive/roof/module.js', '/hive/roof/template.js', '/hive/roof/native.js', '/hive/assets/app.js', '/hive/assets/style.css', '/hive/roof/workspace.css', ...(hasUnifiedHive ? ['/hive/roof/intent.js'] : []), ...(hasLocalAppReads ? ['/hive/roof/weather-intent.js', '/hive/roof/local-data.js', ...(hasLocalActions ? ['/hive/roof/local-actions.js'] : []), ...(hiveMajor>=5 ? ['/hive/roof/local-intelligence.js'] : []), ...(hiveMajor>=7 ? ['/hive/roof/local-capabilities.js'] : []), ...localDependencies] : []), ...(hasRepositoryDiscovery ? ['/hive/roof/repository-context.js'] : [])]);
 // Only the editor and its static dependencies belong in the app cache.
 // The two admin-only workers and optional model data stay outside it.
