@@ -3,6 +3,7 @@ import CoreFoundation
 import Metal
 import SceneKit
 import simd
+import SwiftUI
 
 // One bounded local road span. The bridge sends only the paint phase,
 // never a GPS point, road name or distance along a private course.
@@ -1094,7 +1095,10 @@ private final class CyclistRig {
   private var window: NSWindow?
   private var surface: SCNView?
   private var renderer: ChaseScene?
-  private var strip: NSTextField?
+  // The same native instrument bar and Pulses as the ride data window.
+  private let hud = HUDFeed()
+  private var latest: [String:String] = [:]
+  private var strip: NSView?
   private var message: NSTextField?
   private var live = false
   private(set) var screen: NSScreen?
@@ -1160,9 +1164,18 @@ private final class CyclistRig {
         ])
         return field
       }
-      let data = label("")
-      data.topAnchor.constraint(equalTo:screenView.topAnchor,constant:20).isActive = true
-      strip = data
+      let overlay = NSHostingView(rootView:MetalRideHUD(feed:hud))
+      overlay.sizingOptions = []
+      overlay.translatesAutoresizingMaskIntoConstraints = false
+      screenView.addSubview(overlay)
+      NSLayoutConstraint.activate([
+        overlay.leadingAnchor.constraint(equalTo:screenView.leadingAnchor),
+        overlay.trailingAnchor.constraint(equalTo:screenView.trailingAnchor),
+        overlay.topAnchor.constraint(equalTo:screenView.topAnchor),
+        overlay.bottomAnchor.constraint(equalTo:screenView.bottomAnchor)
+      ])
+      overlay.isHidden = true
+      strip = overlay
       let wait = label("  Start or resume a ride in Astra  ")
       wait.centerYAnchor.constraint(equalTo:screenView.centerYAnchor).isActive = true
       message = wait
@@ -1185,10 +1198,11 @@ private final class CyclistRig {
   }
 
   func updateData(_ data: [String:String]) {
-    let values = ["Power","Speed","Grade","Distance","Time"].compactMap { data[$0] }
-    strip?.stringValue = "  " + values.joined(separator:"    ·    ") + "  "
-    strip?.isHidden = !live || values.isEmpty
+    latest = data
+    hud.values = live ? data : [:]
+    strip?.isHidden = !live || data.isEmpty
   }
+  func zoom(_ level: Double) { hud.zoom = level }
   func accept(_ data: [String:Any]) -> Bool {
     guard let monitor = window, let renderer, let surface else { return false }
     guard requestedRate > 0, monitor.occlusionState.contains(.visible) else { return true }
@@ -1197,7 +1211,8 @@ private final class CyclistRig {
     if !live {
       live = true
       message?.isHidden = true
-      strip?.isHidden = strip?.stringValue.isEmpty != false
+      hud.values = latest
+      strip?.isHidden = latest.isEmpty
       surface.scene = renderer.scene
       surface.pointOfView = renderer.eye
       expiry = Timer.scheduledTimer(withTimeInterval:1,repeats:true) { [weak self] _ in
@@ -1215,7 +1230,8 @@ private final class CyclistRig {
     expiry = nil
     live = false
     message?.isHidden = false
-    strip?.stringValue = ""
+    latest = [:]
+    hud.values = [:]
     strip?.isHidden = true
     surface?.scene = nil
     renderer?.resetSkyline()
