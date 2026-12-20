@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.22.2";
-export const NEWS = "Astra’s automatic gears respond faster and no longer overcorrect: they shift as the slope arrives, make one sized shift, then wait for the trainer to answer. A single missed Bluetooth reply from the trainer no longer pauses the ride.";
+export const BUILD = "11.23.1";
+export const NEWS = "Astra rides on through a trainer dropout: if the Bluetooth link, a reply or the readings are lost, the ride no longer pauses. Astra reconnects in the background and eases resistance back in. Leaving the window or a stalled screen no longer pauses the ride either.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
