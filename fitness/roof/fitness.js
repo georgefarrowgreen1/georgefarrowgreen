@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.8.1";
-export const NEWS = "Astra Home leads with your next ride and opens the Garage or Devices directly. Finish shows your personal bests and an elevation replay.";
+export const BUILD = "11.9.1";
+export const NEWS = "Astra's trainer feels more like the road: drafting, wind and momentum, climbs on time and at full strength, and ERG eases off when you grind. Astra installs as an app.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

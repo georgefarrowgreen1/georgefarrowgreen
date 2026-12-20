@@ -224,10 +224,28 @@ export function phoneGear(control,hasPlan,gear,t,cmd){
 }
 // Virtual speed still comes from measured power alone. Start every session
 // on flat tarmac. Grade preview can only ease an existing uphill load.
-export function terrainLoad(last,now,{grade,ahead,strength=50,gear,surface,position,texture}){
+// The trainer models its own air drag as 0.34 kg/m in still air and its own
+// flywheel's momentum. Fold the difference from the virtual bike into the
+// grade: drag area, air density, headwind, draft, and a real bike's momentum.
+// The command keeps its usual form, so every host and trainer accepts it.
+export const trainerCw=.34,trainerFlywheel=22;
+export function feelGrade(feel){
+  if(!feel)return 0;
+  const {speed:v,accel=0,draft=0,head=0,air=1.1,cda,mass}=feel;
+  if(![v,accel,draft,head,air,cda,mass].every(Number.isFinite)||mass<30||cda<=0||v<1)return 0;
+  const rel=v+clamp(head,-15,15);
+  const virtual=.5*clamp(air,.8,1.4)*cda*rel*Math.abs(rel)*(1-clamp(draft,0,.6));
+  const momentum=clamp((mass-trainerFlywheel)*clamp(accel,-1.5,1.5),-.025*mass*9.81,.025*mass*9.81);
+  return clamp((virtual-trainerCw*v*v+momentum)/(mass*9.81)*100,-4,4);
+}
+export function terrainLoad(last,now,{grade,ahead,strength=50,gear,surface,position,texture,feel,lead=0}){
   const dt=last?clamp((now-last.time)/1000,0,1):0;
   const scale=Number.isFinite(strength)?clamp(strength,0,100):0;
-  const slope=Number.isFinite(grade)?clamp(grade,-.4,.4)*scale:0;
+  // Aim at where the wheel will be once the trainer has responded.
+  const lookahead=typeof ahead==="function"&&lead>0?ahead(clamp(lead,0,1.5)):grade;
+  const road=Number.isFinite(lookahead)?clamp(lookahead,-.4,.4):0;
+  // Climbs at the chosen strength; descents at half of it, where trainers feel least like a road.
+  const slope=(road<0&&feel?road*.5:road)*scale+(scale>0?feelGrade(feel):0);
   const shift=Number.isInteger(gear)?clamp(gear,1,12)-6:0;
   const load=g=>clamp(g+shift*(.35+.055*Math.abs(g)),-8,10);
   const current=load(slope);
@@ -254,6 +272,15 @@ export function terrainLoad(last,now,{grade,ahead,strength=50,gear,surface,posit
   const next=clamp(eased,previous-1.8*dt,previous+rise*dt);
   return {time:now,grade:next,rise:dt>0?Math.max(0,next-previous)/dt:null,
     rolling:clamp(drag,rolling-20*dt,rolling+20*dt)};
+}
+
+// Down to 70% over about six seconds below 60 rpm; back over about three.
+// No cadence reading leaves the target alone.
+export function easeErg(last,cad,now){
+  const dt=last.at?clamp((now-last.at)/1000,0,1):0;
+  if(!Number.isFinite(cad)||cad<=0)return {factor:last.factor,at:now};
+  const factor=cad<60?Math.max(.7,last.factor-.05*dt):Math.min(1,last.factor+.1*dt);
+  return {factor,at:now};
 }
 
 export function trainerCommand(mode, value, range, rolling=45) {
@@ -528,7 +555,10 @@ export class Trainer {
     // Do not accumulate increases while a slow control point is busy.
     if(!this.active||this.updating||!this.ranges.terrain||this.mode&&this.mode!=="terrain")return;
     if(!Number.isFinite(now)||!this.fresh(now)||this.terrain&&now-this.terrain.time<400)return;
-    this.terrain=terrainLoad(this.terrain,now,road);
+    // Lead by this trainer's measured reply time plus about half a motor response.
+    const replies=(this.replies||[]).slice().sort((a,b)=>a-b);
+    const reply=replies.length?replies[replies.length>>1]:250;
+    this.terrain=terrainLoad(this.terrain,now,road.feel?{...road,lead:reply/1000+.35}:road);
     return this.set("terrain",this.terrain.grade,this.terrain.rolling);
   }
   set(mode,value,rolling) {
@@ -1377,7 +1407,7 @@ async function startRecorder(opts) {
   let lastTick=0, nextBackup=0, gps, lastFix, fixes, gpsError, wake, closing=false, savePending=false;
   let timer, trace, intervalIndex=-1, metrics, liveTitle, liveDetail, leftLabel, progress, meter, mapLine;
   let lastBackup=Promise.resolve();
-  let world=null,loadingWorld=false,updateWorld=null,terrainScale=50,readiness;
+  let world=null,loadingWorld=false,updateWorld=null,terrainScale=100,readiness;
   let gear=null,roadFeel=false,texture=.5,gamepad=false,fan=false,shifter=null;
   function setControl(mode){
     control=mode;
@@ -1555,9 +1585,17 @@ async function startRecorder(opts) {
       return;
     }
     if (control==="terrain") t.follow({grade:world.grade(),ahead:world.grade,strength:terrainScale,gear,
-      surface:roadFeel?world.surface():"Asphalt",position:ride.world.s,texture},performance.now());
-    else if (control==="erg") t.set("erg",target?.watts??manualWatts);
+      surface:roadFeel?world.surface():"Asphalt",position:ride.world.s,texture,feel:world.feel?.()},performance.now());
+    else if (control==="erg") t.set("erg",ergRelief(target?.watts??manualWatts,performance.now()));
     else t.set("level",level*(target?.fraction??1));
+  }
+  // ERG at a low cadence asks ever more torque: ease the target while the
+  // rider is grinding below 60 rpm, then return to it once they spin up.
+  let ergEase={factor:1,at:0};
+  function ergRelief(watts,now){
+    const cad=sensors.metrics(now,wheelMM).cad;
+    ergEase=easeErg(ergEase,cad,now);
+    return Math.round(watts*ergEase.factor);
   }
   // Only an active Astra ride needs 100 ms input windows. Keep the single
   // recorder clock (including its pause-on-stall guard) independent of FPS.

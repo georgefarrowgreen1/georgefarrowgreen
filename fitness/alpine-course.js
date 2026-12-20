@@ -1103,6 +1103,7 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
   // Integrate constant power once for the whole input window. Only the
   // simulated effort can vary inside it as the rider exhausts their reserve.
   let work=requested*duration,distance=0,p=at(st);
+  const startSpeed=st.speed;
   while(dt>1e-6){
     const h=Math.min(1/physicsHz,dt),v=st.speed;
     if(st.targetLane!=null){
@@ -1142,7 +1143,7 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     // High wheel speed alone (for example on a descent) isn't a sprint.
     const driving=watts>0&&values.cad!==0&&!st.brake;
     posture(st,h,p.grade,driving,measured==null?watts:values.pwr);
-    st.draft=draft;st.headwind=head;st.crosswind=side;
+    st.draft=draft;st.headwind=head;st.crosswind=side;st.air=air;
     // Extra crank watts needed to match this speed in open air. Use the same
     // drag forces as the integrator, including wind and air density.
     // Keep this display estimate separate from power samples and rider work.
@@ -1190,6 +1191,8 @@ export function advance(st,dt,values,rider,manual=0,conditions={},peers=[]) {
     st.ascent+=Math.max(0,next.y-p.y);
     distance+=ds/radius;p=next;dt-=h;
   }
+  // Smoothed acceleration over about half a second, for the trainer's sense of momentum.
+  st.accel=mix(st.accel||0,(st.speed-startSpeed)/duration,-Math.expm1(-duration/.5));
   st.joules=(st.joules||0)+work;
   st.fatigue=rider.cp?clamp(.64*(1-st.reserve/capacity)+.36*st.joules/(rider.cp*7200)):0;
   return distance;

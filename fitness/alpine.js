@@ -3112,6 +3112,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     },
     // Anticipate the selected road, without mutating the rider or overshooting a crest at speed.
     grade:(ahead=0)=>at(ahead>0?travel({...state},Math.min(30,Math.max(0,state.speed||0)*ahead)):state).grade,
+    // What the virtual bike feels beyond grade, for the trainer. Nothing once the ride is not live.
+    feel:()=>active&&rider?{speed:state.speed||0,accel:state.accel||0,draft:state.draft||0,head:state.headwind||0,
+      air:state.air||1.1,cda:rider.cda,mass:rider.mass+(rider.inertiaMass||0)}:null,
     surface:()=>roadSurface(state),
     get name(){return circuits[state.name].name;}
   };
