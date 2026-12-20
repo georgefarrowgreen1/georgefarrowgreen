@@ -3208,3 +3208,17 @@ dialog.as-route-browser {
 @media (max-height:490px) {
   dialog.as-route-browser {inset:0 0 calc(0px - var(--fix-gap,0px));margin:0;height:auto;max-height:none}
 }
+/* The plan's reason under a junction's roads, and the lock-screen alerts switch (alpine.js). */
+.al-hud .al-turn .al-plan-why {margin:6px 2px 0;font:640 12px/1.25 system-ui;color:#e2d9ff}
+.al-lock-alerts .al-lock-note {display:block;margin:-2px 0 6px 29px;color:var(--muted,#8aa0ad);font-size:12px;line-height:1.3}
+/* Zwift controllers: pairing and what each button does (ride-recorder.js controllerSettings). */
+.rr .rr-buttons {margin-top:10px}
+.rr .rr-buttons>summary {font-weight:650}
+.rr .rr-buttons>button {margin:8px 0 4px}
+.rr .rr-buttons .rr-shifters {display:block;margin-bottom:8px}
+.rr .rr-button-actions {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0}
+.rr .rr-button-map {display:grid;gap:5px}
+.rr .rr-button-row {display:grid;grid-template-columns:minmax(74px,.8fr) minmax(0,1.3fr) minmax(0,1fr);gap:6px;align-items:center}
+.rr .rr-button-row b {font-size:13px;font-weight:650}
+.rr .rr-button-row select {min-width:0;width:100%;font-size:12.5px}
+.rr .rr-button-head span {font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted,#8aa0ad)}

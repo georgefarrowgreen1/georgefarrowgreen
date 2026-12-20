@@ -1975,14 +1975,15 @@ function bigMapView(name, route) {
 function openPreferences() {
     return openSheet(settingsView);
   }
+async function openCompanionHere() {
+  const id=S.me?.id;
+  try{
+    const mod=await import("./astra-club.js");
+    if(id&&id===S.me?.id&&!document.querySelector("dialog.ac-screen[open]"))mod.openCompanion(id,()=>S.me?.id===id,U.metric);
+  }catch{toast("Couldn’t load Companion. Reconnect and try again.");}
+}
 function astraSettings() {
-  return { title: "Astra", body: [astraForMac(async()=>{
-    const id=S.me?.id;
-    try{
-      const mod=await import("./astra-club.js");
-      if(id&&id===S.me?.id)mod.openCompanion(id,()=>S.me?.id===id,U.metric);
-    }catch{toast("Couldn’t load Companion. Reconnect and try again.");}
-  })] };
+  return { title: "Astra", body: [astraForMac(openCompanionHere)] };
 }
 function settingsView() {
   const experimental=createExperimentalControl({coach,state:()=>({rhythm:S.rhythm,swaps:S.swaps}),owner:()=>S.me?.id,today:()=>TODAY,save:patch=>{if(patch.rhythm)S.rhythm=patch.rhythm;if(patch.swaps)S.swaps=patch.swaps;keep(...Object.keys(patch));changed();redraw();todayRefresh();},refresh:()=>Sheet.redraw?.(),notify:toast});
@@ -3398,6 +3399,8 @@ const dayOfKey = (k) => { const [y, mo, d] = k.split("-").map(Number), t = new D
 // → whether it was a section Fitness knows
 function openTo(hash) {
   if (hash === "#settings" && S.me) { openSheet(settingsView); return true; }
+  // (a ride alert tapped on the lock screen: Astra's Companion, on this phone)
+  if (hash === "#companion" && S.me) { openCompanionHere(); return true; }
   const m = SECTION.exec(hash || "");
   if (!m || !S.me) return false;
   if(m[1].startsWith("feed=profile-")) {
@@ -3482,7 +3485,7 @@ addEventListener("hashchange", () => { if (S.me) openTo(location.hash); });
   if (early) takeUp(m); else { arrive(m); document.body.dataset.fresh = "1"; }
   arv?.in();
   // (the section the address asked for: one ride, a day, a plan; the tab's already drawn)
-  if ((wantTab || want === "#settings") && !fromStrava) openTo(want);
+  if ((wantTab || want === "#settings" || want === "#companion") && !fromStrava) openTo(want);
   if (fromStrava === "on") { if (!store.get(ONB, null)) go("activities"); bringIn({ src: "strava" }); }
   else if (fromStrava === "taken") toast("That Strava account is connected to another Fitness account. On Strava’s page, sign in as yourself, or disconnect it from the other account first.", true, 9000);
   else if (fromStrava) toast(fromStrava === "no" ? "Strava wasn’t connected: Fitness needs to see your activities. Try again, and leave the activities box ticked on Strava’s page." : "Strava didn’t connect. Try again in a moment.", true, 7000);

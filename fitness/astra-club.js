@@ -778,7 +778,7 @@ export function clubMarkers(frame){
   return markers;
 }
 
-export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eventKind,climbInfo,wheelGap,clubs,shifting}){
+export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eventKind,climbInfo,wheelGap,clubs,shifting,alert}){
   const p=at(st),ahead=[],probe={...st};
   for(let i=0;i<=40;i++){
     const q=i?at(travel(probe,25)):p,dx=q.x-p.x,dz=q.z-p.z;
@@ -820,7 +820,9 @@ export function rideScreen(st,values,{turns,social,sim,watts,cue,mode,others,eve
     ...(st.draftWatts>0&&st.draftWatts<=32767?{draftWatts:st.draftWatts}:{}),
     ...(social&&wheelGap?{wheelGap:true}:{}),
     grade:round(p.grade*100),seconds:Math.floor(st.seconds),metres:Math.round(st.metres),
-    climb:Math.round(st.ascent),remaining:Math.round(left(st)),ahead};
+    climb:Math.round(st.ascent),remaining:Math.round(left(st)),ahead,
+    // (a lock-screen alert for the rider's own phone: its words, nothing more)
+    ...(alert?{alert:{id:String(alert.id),kind:alert.kind,title:String(alert.title),body:String(alert.body||"")}}:{})};
 }
 
 // The ride and Companion show the same estimate without announcing every tick.
@@ -943,10 +945,19 @@ export function junctionChoices(st,metric=true){
       const s=r.length*((dir>0?k:48-k)/48);
       return clamp((at({edge:r.id,s,dir}).y-base)/height);
     });
-    return {...guide,name:r.name,profile,grade:dir>0?r.up:r.down,
+    return {...guide,name:r.name,profile,grade:dir>0?r.up:r.down,metres:r.length,climb:r.gain,
       distance:(r.length/(metric?1000:1609.344)).toFixed(1)+(metric?" km":" mi"),
       gain:Math.round(r.gain*(metric?1:3.28084))+(metric?" m":" ft")};
   });
+}
+
+// A controller's left or right at a junction: the next road that way from
+// the one chosen now, in the order the buttons are drawn (left to right).
+export function stepChoice(choices,pick,dir){
+  if(!choices?.length)return null;
+  const at=choices.findIndex(c=>c.pick===pick);
+  const from=at<0?(dir<0?choices.length:-1):at;
+  return choices[Math.min(choices.length-1,Math.max(0,from+(dir<0?-1:1)))].pick;
 }
 
 // Build once on approach. Keep the same focus targets as positions arrive.
@@ -1005,7 +1016,33 @@ export function turnButtons(st,metric,choose,shortcuts=false){
         (status==="over"?", over time":status==="tight"?", tight for time":""):""));
     }
   }
-  return {buttons,select,choices,returnTimes};
+  // The road that fits today's plan: a badge on it and the reason, said.
+  let fitted;
+  function planFit(fit){
+    const pick=fit?.pick,reason=fit?.reason||"";
+    if(fitted&&fitted.pick===pick&&fitted.reason===reason)return;
+    fitted=fit?{pick,reason}:null;
+    readings.forEach((row,i)=>{
+      row.btn.querySelector(".ac-plan-fit")?.remove();
+      const mine=choices[i].pick===pick;
+      if(mine){row.btn.dataset.plan="fit";row.btn.append(h("span.ac-plan-fit",{title:reason},icon("today",13),"Plan"));}
+      else delete row.btn.dataset.plan;
+      const rest=(row.btn.getAttribute("aria-description")||"").split(". ").filter(t=>t&&!t.startsWith("Plan: ")).join(". ");
+      const said=[rest,mine&&"Plan: "+reason].filter(Boolean).join(". ");
+      if(said)row.btn.setAttribute("aria-description",said);else row.btn.removeAttribute("aria-description");
+    });
+  }
+  // A controller's pick: that road lights up for a moment as it's taken.
+  function flash(pick){
+    const i=choices.findIndex(c=>c.pick===pick);
+    if(i<0)return;
+    for(const b of buttons)delete b.dataset.button;
+    const b=buttons[i];
+    b.dataset.button="picked";
+    clearTimeout(b._flash);
+    b._flash=setTimeout(()=>{delete b.dataset.button;},1600);
+  }
+  return {buttons,select,choices,returnTimes,planFit,flash,get fit(){return fitted;}};
 }
 
 function profile(canvas,points){
@@ -1145,7 +1182,7 @@ function phonePreferences(){
   const key="astra:companion-display";
   let prefs;
   try{prefs=JSON.parse(localStorage.getItem(key));}catch{}
-  const settings={buzz:prefs?.buzz===true,wheelBuzz:prefs?.wheelBuzz===true,large:prefs?.large===true,smart:prefs?.smart!==false,
+  const settings={buzz:prefs?.buzz===true,wheelBuzz:prefs?.wheelBuzz===true,large:prefs?.large===true,smart:prefs?.smart!==false,lock:prefs?.lock===true,
     slots:defaultTiles.map((v,i)=>tileTypes.includes(prefs?.slots?.[i])?prefs.slots[i]:v),
     bar:defaultBar.map((v,i)=>tileTypes.includes(prefs?.bar?.[i])&&!/^Power/.test(prefs.bar[i])?prefs.bar[i]:v)};
   return {settings,save(){try{localStorage.setItem(key,JSON.stringify(settings));}catch{}}};
@@ -1334,6 +1371,63 @@ export function smartSuggestions(st,{choices=[],distance=m=>Math.round(m)+" m",w
   if(Number.isFinite(st.headwind)&&st.headwind>=5)out.push({id:"wind",tone:"info",icon:"wave",title:"Headwind "+windSpeed(st.headwind),cell:"Speed",
     body:st.social?"Tuck in behind a rider.":"Stay low on the drops.",action:null,again:900});
   return out;
+}
+
+// Lock-screen alerts: a climb about to start, a junction about to come.
+// Heights are every `step` metres along the road chosen, from here. A climb
+// is at least `min` metres averaging `grade`, running on while the last
+// 200 m still rise at 2%, to its top. null with no climb in sight.
+export function climbAhead(heights,step=50,{min=400,grade=.03}={}){
+  const n=Math.max(1,Math.round(min/step)),w=Math.max(1,Math.round(200/step));
+  if(!Array.isArray(heights)||heights.length<=n)return null;
+  for(let i=0;i+n<heights.length;i++){
+    if((heights[i+n]-heights[i])/(n*step)<grade)continue;
+    let j=i+n;
+    while(j+1<heights.length&&(heights[j+1]-heights[Math.max(i,j+1-w)])/(Math.min(w,j+1-i)*step)>=.02)j++;
+    // (it starts where the road starts to rise, not on the flat before it)
+    while(i<j&&(heights[i+1]-heights[i])/step<.02)i++;
+    let top=i;
+    for(let k=i;k<=j;k++)if(heights[k]>heights[top])top=k;
+    const length=(top-i)*step,gain=heights[top]-heights[i];
+    if(length<min)return null;
+    return {start:i*step,length,gain,grade:gain/length,open:j+1>=heights.length};
+  }
+  return null;
+}
+// What's worth waking a phone for, now: a climb starting in about 500 m, a
+// junction in about 250 m. Each has an id for the place it's about (so it's
+// said once), and words only: no position, route or rider data.
+export function rideAlerts(st,{climb=null,choices=[],fit=null,remaining=st.remaining,distance=m=>Math.round(m)+" m",gain=m=>Math.round(m)+" m"}={}){
+  const out=[];
+  const metres=Number(st.metres)||0;
+  if(st.turns!==false&&choices.length>1&&Number.isFinite(remaining)&&remaining>=60&&remaining<=290){
+    const chosen=fit&&choices.find(c=>c.pick===fit.pick)||choices.find(c=>c.pick===st.pick);
+    const roads=choices.map(c=>[c.hint,c.name].filter(Boolean).join(" ")+(c.climb>=20?" ↑"+gain(c.climb):"")).join(" · ");
+    const pick=chosen?(fit&&chosen.pick===fit.pick?"Suggested: "+chosen.name+" · "+fit.reason:"Selected: "+chosen.name):"";
+    out.push({id:"junction:"+Math.round((metres+remaining)/50),kind:"junction",title:"Junction in "+distance(Math.round(remaining/10)*10),
+      body:[roads,pick].filter(Boolean).join("\n")});
+  }
+  if(climb&&climb.start>=330&&climb.start<=680&&climb.length>=400&&climb.grade>=.03){
+    out.push({id:"climb:"+Math.round((metres+climb.start)/100),kind:"climb",title:"Climb in "+distance(Math.round(climb.start/10)*10),
+      body:(climb.open?"At least ":"")+distance(climb.length)+" at "+(climb.grade*100).toFixed(1)+"% average · ↑"+gain(climb.gain)});
+  }
+  return out;
+}
+// Never more than one alert every `gap` ms, nor `hourly` an hour, nor the
+// same one twice. A junction goes before a climb: it won't wait.
+export function alertGate({gap=45000,hourly=20}={}){
+  const said=new Set();let last=-Infinity,times=[];
+  return {
+    take(list,now=Date.now()){
+      times=times.filter(t=>now-t<3600e3);
+      if(now-last<gap||times.length>=hourly)return null;
+      const next=list.filter(a=>a&&!said.has(a.id)).sort((a,b)=>(a.kind==="junction"?0:1)-(b.kind==="junction"?0:1))[0];
+      if(!next)return null;
+      said.add(next.id);last=now;times.push(now);
+      return {id:next.id,kind:next.kind,title:next.title,body:next.body};
+    },
+    seen:id=>said.has(id),
+  };
 }
 
 // The lane of notifications, shown as the ride screens' Pulses (ride-hud.js): they
@@ -1554,6 +1648,17 @@ export function openCompanion(owner,current,metric=true,accountLink){
   const lane=suggestionLane({act:a=>command(a.kind,a.pick),glow:(name,ink)=>{
     if(name==="Power")bar.glow("pwr",ink);else if(barShape.split("|").includes(name))bar.glow(barKey(name),ink);
   }});
+  // Lock-screen alerts: climbs and junctions while this phone's screen is
+  // off, sent by push (Fitness's service worker shows them). Opt-in, here.
+  const lockable=!accountLink&&canLockAlerts();
+  const lockNote=h("small.ac-lock-note",{hidden:!lockable||!settings.lock},"Climbs and junctions come to the lock screen while this screen is off.");
+  const lock=lockable&&h("input",{type:"checkbox",checked:settings.lock,onchange:async()=>{
+    const on=lock.checked;
+    lock.disabled=true;
+    try{await lockAlerts(on);settings.lock=on;save();lockNote.textContent=on?"Climbs and junctions come to the lock screen while this screen is off.":"";}
+    catch(e){lock.checked=settings.lock;lockNote.textContent=e.message||"Lock-screen alerts are unavailable here.";}
+    finally{lock.disabled=false;lockNote.hidden=!lockNote.textContent;}
+  }});
   const large=h("input",{type:"checkbox",checked:settings.large,onchange:()=>{
     settings.large=large.checked;save();dialog.classList.toggle("ac-large",settings.large);fields();select(page);
   }});
@@ -1563,6 +1668,7 @@ export function openCompanion(owner,current,metric=true,accountLink){
       fields();save();
     })),fieldList,
     h("label.ac-haptic",{},smart,"Smart suggestions"),
+    lock&&h("label.ac-haptic",{},lock,"Lock-screen alerts · climbs & junctions"),lock&&lockNote,
     h("label.ac-haptic",{},large,"Large numbers"),
     typeof navigator.vibrate==="function"?[
       h("label.ac-haptic",{},buzz,"Vibrate before turns"),
@@ -1862,6 +1968,8 @@ export function openCompanion(owner,current,metric=true,accountLink){
     // Ignore delayed replies from a previous network connection or from
     // before the phone went to sleep. Never retry a control command.
     reading=null;
+    // (the ride's alerts come by push only while this screen is off)
+    if(lockable&&settings.lock)api("companion",{action:"away",away:document.hidden}).catch(()=>{});
     if(!document.hidden){keepAwake();read();}
     else {clearTimeout(timer);wake?.release().catch(()=>{});wake=null;offline("Waiting");}
   }
@@ -1887,7 +1995,33 @@ export function openCompanion(owner,current,metric=true,accountLink){
   window.addEventListener("online",visible);
   window.addEventListener("offline",disconnected);
   dialog.showModal();keepAwake();read();
+  if(lockable&&settings.lock)api("companion",{action:"away",away:false}).catch(()=>{});
   return end;
+}
+
+// This phone can be sent the ride's alerts: Fitness's service worker is in
+// charge of it, and the browser can take a push (on an iPhone, only once
+// Fitness is on the Home Screen).
+export function canLockAlerts(){
+  return typeof navigator!=="undefined"&&!!navigator.serviceWorker?.controller&&"PushManager" in globalThis&&"Notification" in globalThis;
+}
+async function lockAlerts(on){
+  const reg=await navigator.serviceWorker.ready;
+  let sub=await reg.pushManager.getSubscription();
+  const send=(method,body)=>fetch("/api/fitness/ride-push",{method,credentials:"same-origin",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(body),signal:AbortSignal.timeout(8500)}).then(async res=>{
+      if(!res.ok)throw Error((await res.json().catch(()=>({}))).error||"Lock-screen alerts are unavailable right now.");
+    });
+  // (off: only the ride's alerts stop; the subscription is shared with the morning notification)
+  if(!on){if(sub)await send("DELETE",{endpoint:sub.endpoint});return;}
+  if(Notification.permission!=="granted"&&await Notification.requestPermission()!=="granted")
+    throw Error("Notifications weren’t allowed. Turn them on for Fitness in this phone’s settings.");
+  if(!sub){
+    const {key}=await (await fetch("/api/fitness/push-key",{credentials:"same-origin"})).json();
+    const raw=atob(key.replace(/-/g,"+").replace(/_/g,"/")+"===".slice((key.length+3)%4));
+    sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(raw,c=>c.charCodeAt(0))});
+  }
+  await send("POST",{sub:sub.toJSON()});
 }
 
 // Send a route to the ride screen from this rider’s phone.
