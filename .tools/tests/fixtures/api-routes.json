@@ -304,6 +304,8 @@
   "GET push-key": "public",
   "POST push": "session",
   "POST push-move": "session",
+  "POST ride-push": "session",
+  "DELETE ride-push": "session",
   "DELETE push": "session",
   "POST today": "session",
   "POST offers/:id": "session",

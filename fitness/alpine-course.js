@@ -125,7 +125,49 @@ function highPath(i) {
   add(.925,38);add(.965,9);add(1,0);
   return roundBends(raw);
 }
-function roundBends(raw){
+// A road crew sets out each bend as a spiral, a circular arc and a spiral
+// (an Euler spiral or clothoid). Curvature grows in proportion to distance,
+// so steering, lean and the chase camera turn in without a jerk, and a
+// hairpin holds its tightest radius round the apex. The shape is for a
+// unit length and depends only on the deflection, so every client agrees.
+const spirals=new Map();
+function spiralShape(theta){
+  const key=Math.round(theta*1e5);
+  if(spirals.has(key))return spirals.get(key);
+  // Share of the length held at the minimum radius.
+  const f=mix(1,.42,smooth((theta-.6)/2)),plateau=(1-f)/(1+f),ramp=(1-plateau)/2;
+  const n=512,xy=[[0,0]];
+  let area=0;
+  for(let j=0;j<n;j++)area+=Math.min(1,Math.min(j+.5,n-j-.5)/n/ramp)/n;
+  let x=0,y=0,h=0;
+  for(let j=0;j<n;j++){
+    const dh=theta*Math.min(1,Math.min(j+.5,n-j-.5)/n/ramp)/(area*n);
+    x+=Math.cos(h+dh/2)/n;y+=Math.sin(h+dh/2)/n;h+=dh;
+    xy.push([x,y]);
+  }
+  // Tangent length per unit length: where the exit tangent meets the entry.
+  const g=x-y*Math.cos(theta)/Math.max(Math.sin(theta),.035);
+  // Length of the earlier quadratic corner with a unit tangent. Routes keep
+  // their surveyed distance: the spiral starts on the leg where needed.
+  let quadratic=0;
+  for(let j=0,px=0,py=0;j<64;j++){
+    const t=(j+1)/64,qx=2*t*(1-t)+t*t*(1+Math.cos(theta)),qy=t*t*Math.sin(theta);
+    quadratic+=Math.hypot(qx-px,qy-py);px=qx;py=qy;
+  }
+  const shape={g,radius:area/theta,xy,theta,quadratic};
+  spirals.set(key,shape);
+  return shape;
+}
+// Tangent length and shape for a bend whose legs reach `cut` metres: the
+// same distance as the earlier quadratic corner, within the legs' room.
+function setOut(theta,cut,room){
+  const shape=spiralShape(theta);
+  const T=clamp((2-shape.quadratic)*cut/Math.max(1e-6,2-1/shape.g),cut*.25,room),L=T/shape.g;
+  return {shape,T,L,radius:L*shape.radius};
+}
+// The earlier corners: a quadratic from leg to leg. Its length is still the
+// surveyed distance of each road (events, records and saved rides use it).
+function quadraticBends(raw){
   const pts=[raw[0]], lerp=(a,b,t)=>a.map((v,k)=>mix(v,b[k],t));
   const dist=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
   function line(b) {
@@ -144,6 +186,110 @@ function roundBends(raw){
     }
   }
   line(raw.at(-1));
+  return pts;
+}
+function roundBends(raw){
+  const pts=[raw[0]], lerp=(a,b,t)=>a.map((v,k)=>mix(v,b[k],t));
+  const dist=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
+  const bends=[];
+  function line(b) {
+    const a=pts.at(-1), n=Math.max(1,Math.ceil(dist(a,b)/5));
+    for(let j=1;j<=n;j++) pts.push(lerp(a,b,j/n));
+  }
+  for (let j=1;j<raw.length-1;j++) {
+    const p=raw[j], a=raw[j-1], b=raw[j+1];
+    const cut=Math.min(190,dist(p,a)*.42,dist(p,b)*.42);
+    const ux=(p[0]-a[0])/dist(a,p),uz=(p[2]-a[2])/dist(a,p);
+    const vx=(b[0]-p[0])/dist(p,b),vz=(b[2]-p[2])/dist(p,b);
+    const theta=Math.abs(Math.atan2(ux*vz-uz*vx,ux*vx+uz*vz));
+    if(theta<1e-4||cut<.5){line(p);continue;}
+    const side=Math.sign(ux*vz-uz*vx);
+    const {shape,T,L,radius}=setOut(theta,cut,Math.min(cut*1.35,dist(p,a)*.48,dist(p,b)*.48));
+    const x=lerp(p,a,T/dist(a,p)), y=lerp(p,b,T/dist(b,p));
+    line(x);
+    // Chords sag no more than about 1.5 cm from the arc.
+    const count=Math.max(2,Math.ceil(L/clamp(Math.sqrt(.12*radius),1.5,4))),first=pts.length-1;
+    const end=shape.xy.at(-1),n=shape.xy.length-1;
+    // Place the exact exit tangent point, spreading any rounding evenly.
+    const ex=[x[0]+(ux*end[0]-uz*side*end[1])*L,x[2]+(uz*end[0]+ux*side*end[1])*L];
+    const err=[y[0]-ex[0],y[2]-ex[1]];
+    for(let k=1;k<=count;k++){
+      const t=k/count,f=t*n,i=Math.min(n-1,Math.floor(f)),w=f-i;
+      const lx=mix(shape.xy[i][0],shape.xy[i+1][0],w),ly=mix(shape.xy[i][1],shape.xy[i+1][1],w);
+      pts.push([x[0]+(ux*lx-uz*side*ly)*L+err[0]*t,mix(x[1],y[1],t),x[2]+(uz*lx+ux*side*ly)*L+err[1]*t]);
+    }
+    // The earlier corner's height by distance: a quadratic over the same span.
+    const xo=lerp(p,a,cut/dist(a,p)),yo=lerp(p,b,cut/dist(b,p)),profile=[[0,xo[1]]];
+    for(let k=1,last=xo;k<=64;k++){
+      const t=k/64,q=lerp(lerp(xo,p,t),lerp(p,yo,t),t);
+      profile.push([profile.at(-1)[0]+dist(last,q),q[1]]);last=q;
+    }
+    bends.push({first,last:pts.length-1,theta,lead:cut-T,profile,
+      ga:(p[1]-a[1])/dist(a,p),gb:(b[1]-p[1])/dist(p,b)});
+  }
+  line(raw.at(-1));
+  easeGrades(pts,bends).reference=quadraticBends(raw);
+  return pts;
+}
+// Each bend has its own window. Within it the height gained is unchanged,
+// so a pass keeps its summit and total climb. A hairpin's apex is eased,
+// as on a real pass, and the difference is taken up along the approach
+// and exit. The grade then blends smoothly into and out of every bend.
+function easeGrades(pts,bends){
+  const n=pts.length,s=new Float64Array(n);
+  for(let j=1;j<n;j++)s[j]=s[j-1]+Math.hypot(pts[j][0]-pts[j-1][0],pts[j][2]-pts[j-1][2]);
+  // Heights follow the earlier corners by distance, so climbs, crests and
+  // the steepest ramps are unchanged by the new plan shape.
+  for(const {first,last,lead,profile,ga,gb} of bends){
+    const L=profile.at(-1)[0],start=s[first]-lead,span=s[last]-s[first]+2*lead;
+    const k=span>L*.5?L/span:1;
+    const height=u=>{
+      if(u<=0)return profile[0][1]+u*ga;
+      if(u>=L)return profile.at(-1)[1]+(u-L)*gb;
+      let i=1;while(profile[i][0]<u)i++;
+      const [u0,y0]=profile[i-1],[u1,y1]=profile[i];
+      return mix(y0,y1,(u-u0)/Math.max(1e-9,u1-u0));
+    };
+    let j=first;while(j>0&&s[j-1]>=Math.min(start,s[first]))j--;
+    for(;j<n&&s[j]<=Math.max(start+span,s[last]);j++)pts[j][1]=height((s[j]-start)*k);
+  }
+  bends.forEach((bend,k)=>{
+    const s0=s[bend.first],s1=s[bend.last];
+    const before=k?s[bends[k-1].last]:0,after=k<bends.length-1?s[bends[k+1].first]:s[n-1];
+    const lead=Math.min(70,(s0-before)*.5),trail=Math.min(70,(after-s1)*.5);
+    if(s1-s0<1)return;
+    let i0=bend.first,i1=bend.last;
+    while(i0>0&&s[i0-1]>=s0-lead)i0--;
+    while(i1<n-1&&s[i1+1]<=s1+trail)i1++;
+    const lo=s[i0],hi=s[i1];
+    const hairpin=.42*smooth((bend.theta-1.9)/.6);
+    const dy=[],len=[],mid=[];
+    for(let j=i0+1;j<=i1;j++){dy.push(pts[j][1]-pts[j-1][1]);len.push(s[j]-s[j-1]);mid.push((s[j]+s[j-1])/2);}
+    const total=dy.reduce((a,b)=>a+b,0);
+    // Leave crests and dips alone: easing them would lower a summit.
+    if(dy.some(d=>d*total<-1e-9)||Math.abs(total)<1e-6)return;
+    const core=x=>x<=s0||x>=s1?0:Math.sin(PI*(x-s0)/(s1-s0))**2;
+    const approach=x=>x<lo||x>hi?0:x<s0?Math.sin(PI*(x-lo)/Math.max(1e-6,s0-lo))**2:x>s1?Math.sin(PI*(x-s1)/Math.max(1e-6,hi-s1))**2:0;
+    // Ease the apex, then smooth the grade over about 16 m.
+    let removed=0,room=0;
+    const g=dy.map((d,j)=>{const r=d*hairpin*core(mid[j]);removed+=r;room+=approach(mid[j])*len[j];return d-r;});
+    if(room>1e-6)g.forEach((_,j)=>{g[j]+=removed*approach(mid[j])*len[j]/room;});
+    const grade=g.map((d,j)=>d/len[j]),smoothed=grade.map((_,j)=>{
+      let w=0,v=0;
+      for(let q=j;q>=0&&mid[j]-mid[q]<16;q--){const c=(1-(mid[j]-mid[q])/16)*len[q];w+=c;v+=c*grade[q];}
+      for(let q=j+1;q<grade.length&&mid[q]-mid[j]<16;q++){const c=(1-(mid[q]-mid[j])/16)*len[q];w+=c;v+=c*grade[q];}
+      return v/w;
+    });
+    // Keep the window's ends exactly where they were.
+    let sum=0,weight=0;
+    smoothed.forEach((v,j)=>{sum+=v*len[j];weight+=len[j]*Math.sin(PI*(mid[j]-lo)/Math.max(1e-6,hi-lo))**2;});
+    let y=pts[i0][1];
+    for(let j=0;j<dy.length;j++){
+      const w=len[j]*Math.sin(PI*(mid[j]-lo)/Math.max(1e-6,hi-lo))**2;
+      y+=smoothed[j]*len[j]+(weight>1e-9?(total-sum)*w/weight:0);
+      pts[i0+j+1][1]=j===dy.length-1?pts[i1][1]:y;
+    }
+  });
   return pts;
 }
 function outerPath(i){
@@ -238,17 +384,17 @@ function regionalPath(i){
     add(.994,18,16.3);
   }
   add(1,0,16);
-  const pts=roundBends(raw);
+  const line=roundBends(raw);
   // Bound the grade after rounding each bend. Shorter inside arcs would
   // otherwise turn a gentle climb into a near-vertical training spike.
   const maxGrade=[0,.06,.095,.105,.135,.04,.155,.095][i];
-  for(const step of [1,-1]){
+  for(const pts of [line,line.reference])for(const step of [1,-1]){
     for(let k=step===1?1:pts.length-2;pts[k];k+=step){
       const p=pts[k],q=pts[k-step];
       p[1]=Math.min(p[1],q[1]+maxGrade*Math.hypot(p[0]-q[0],p[2]-q[2]));
     }
   }
-  return pts;
+  return line;
 }
 // Metres east, elevation, metres south. The crossing leaves the Harbour
 // between the Garda and Opal roads. The north rim climbs to the bore, then
@@ -295,6 +441,15 @@ function road(id,raw=id<8?lakePath(id):highPath(id%8),name=districts[id%8][Numbe
     up=Math.max(up,grade);down=Math.max(down,-grade);
     return {x,y,z,fx:dx/l,fz:dz/l,s:length,grade};
   });
+  // Chainage keeps each road's surveyed distance. The spirals differ from
+  // it by at most a few metres per kilometre, spread evenly along the road.
+  if(raw.reference){
+    let surveyed=0;
+    raw.reference.forEach((p,k)=>{const q=raw.reference[k-1]||p;surveyed+=Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2]);});
+    const scale=surveyed/length;
+    for(const p of points)p.s*=scale;
+    length=surveyed;climb*=scale;
+  }
   // Signed curvature in radians per metre. Propagate the cornering limit
   // backwards along each approach so braking starts before a tight switchback.
   for(let j=0;j<points.length;j++){
@@ -311,6 +466,9 @@ function road(id,raw=id<8?lakePath(id):highPath(id%8),name=districts[id%8][Numbe
     const k=sum/(to-from),tight=Math.abs(k);
     const level=clamp((Math.min(p.s,length-p.s)-300)/90);
     p.bank=-Math.sign(k)*(.07*clamp(tight/.012)+.025*clamp((tight-.02)/.04))*level*level*(3-2*level);
+    // Tight bends are widened on the inside, as on a mountain pass, in
+    // metres beyond the usual 4.5 m half width. Positive is to the right.
+    p.widen=Math.sign(k)*Math.min(1.3,Math.max(0,(tight-.014)*36))*level*level*(3-2*level);
   }
   for(const [key,step] of [["forward",-1],["reverse",1]]){
     for(let j=step>0?1:points.length-2;points[j];j+=step){
@@ -391,6 +549,7 @@ export function installCourse(source){
     for(const i of source.earth.fork.indices)for(const p of r.points){
       const level=clamp((Math.abs(p.s-r.points[i].s)-300)/90);
       p.bank*=level*level*(3-2*level);
+      p.widen*=level*level*(3-2*level);
     }
   }
   if(source.earth?.fork)r.exits=earthExits(r,source);
@@ -668,7 +827,7 @@ export function at(st) {
     }
   }
   return {x:v("x"),y:v("y"),z:v("z"),fx:v("fx")*st.dir,fz:v("fz")*st.dir,grade:v("grade")*st.dir,
-    bend:v("bend")*st.dir,bank:v("bank")*st.dir,limit};
+    bend:v("bend")*st.dir,bank:v("bank")*st.dir,widen:v("widen")*st.dir,limit};
 }
 // A bounded local-only elevation strip for the Mac dashboard, including the
 // selected exit. Two digits per sample and a 25 m minimum range for flats.

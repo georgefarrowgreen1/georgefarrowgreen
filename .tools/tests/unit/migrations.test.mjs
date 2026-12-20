@@ -62,7 +62,8 @@ test("0002 only adds: every table and index 0001 has is unchanged after it", () 
   const before = new Map(baseline().prepare("SELECT name, sql FROM sqlite_master").all().map((r) => [r.name, r.sql]));
   const after = migrate(new DatabaseSync(":memory:")).prepare("SELECT name, sql FROM sqlite_master").all();
   for (const r of after) if (before.has(r.name)) assert.equal(r.sql, before.get(r.name), r.name);
-  assert.equal(after.filter((r) => !before.has(r.name) && r.sql).length, 17);   // (its 17 statements; their automatic indexes besides)
+  // (0002's 17 statements and 0003's 3, Astra's ride alerts; their automatic indexes besides)
+  assert.equal(after.filter((r) => !before.has(r.name) && r.sql).length, 17 + 3);
 });
 
 // Nothing in functions/ makes or changes the schema at runtime: that's a new migration's job. A file allowed to has to

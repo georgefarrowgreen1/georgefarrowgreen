@@ -214,14 +214,17 @@ export function roadJunctions(network){
     };
     const first=a.apex?[a.apex.pos[0],a.apex.pos[1]-.008,a.apex.pos[2]]:null;
     const left=[first||side(a,"r",from)],right=[first||side(b,"l",from)];
-    for(let k=1;k<=4;k++){
-      left.push(side(a,"r",from+4*k));right.push(side(b,"l",from+4*k));
-      if(k>1&&hypot(left[k][0]-right[k][0],left[k][2]-right[k][2])>=10)break;
+    // Sample both kerbs every 2.5 m until they are 12 m apart, so the
+    // corner is swept on a radius that suits a bike or a car turning in.
+    const step=2.5;
+    for(let k=1;k<=8;k++){
+      left.push(side(a,"r",from+step*k));right.push(side(b,"l",from+step*k));
+      if(k>2&&hypot(left[k][0]-right[k][0],left[k][2]-right[k][2])>=12)break;
     }
     const K=left.length-1,p=left[K],q=right[K];
     const u=[p[0]-left[K-1][0],p[2]-left[K-1][2]],v=[q[0]-right[K-1][0],q[2]-right[K-1][2]];
     const cross=u[0]*v[1]-u[1]*v[0],dot=(u[0]*v[0]+u[1]*v[1])/(hypot(...u)*hypot(...v));
-    if(dot<-.86||hypot(p[0]-q[0],p[2]-q[2])<2.5)return;
+    if(dot<-.97||hypot(p[0]-q[0],p[2]-q[2])<2.5)return;
     // The control point is where the two kerbs would have met.
     let corner=[(left[0][0]+right[0][0])*.5,0,(left[0][2]+right[0][2])*.5];
     if(abs(cross)>.02){
@@ -230,9 +233,23 @@ export function roadJunctions(network){
       if(hypot(x[0]-corner[0],x[2]-corner[2])<30)corner=x;
     }
     corner[1]=(left[0][1]+right[0][1])*.5;
-    a.round=max(a.round||0,from+4*K);b.round=max(b.round||0,from+4*K);
-    const curve=t=>{
-      const pos=p.map((w,k)=>(1-t)*(1-t)*w+2*t*(1-t)*corner[k]+t*t*q[k]);
+    const bezier=t=>p.map((w,k)=>(1-t)*(1-t)*w+2*t*(1-t)*corner[k]+t*t*q[k]);
+    // Space the stones by both distance and turn, so a tight island nose
+    // gets as many as a long sweeping corner.
+    const fine=Array.from({length:257},(_,k)=>bezier(k/256)),walk=[0],turn=[0];
+    for(let k=1;k<fine.length;k++){
+      const a=fine[k-1],b=fine[k];
+      walk.push(walk[k-1]+hypot(b[0]-a[0],b[2]-a[2]));
+      const c=fine[min(256,k+1)],h=Math.atan2(b[2]-a[2],b[0]-a[0]),g=Math.atan2(c[2]-b[2],c[0]-b[0]);
+      turn.push(turn[k-1]+(k<256?abs(Math.atan2(Math.sin(g-h),Math.cos(g-h))):0));
+    }
+    const measure=walk.map((w,k)=>w/(walk[256]||1)+turn[k]/(turn[256]||1));
+    const curve=m=>{
+      const goal=m*measure[256];
+      let k=1;
+      while(k<256&&measure[k]<goal)k++;
+      const t=(k-1+clamp((goal-measure[k-1])/((measure[k]-measure[k-1])||1)))/256;
+      const pos=bezier(t);
       const vtx=vertex(...pos,12,4.5);
       vtx.seam=4.5;
       return vtx;
@@ -243,26 +260,128 @@ export function roadJunctions(network){
       const up=(j[2]-i[2])*(k[0]-i[0])-(j[0]-i[0])*(k[2]-i[2]);
       if(abs(up)>1e-4)corners.push(up>0?[x,y,z]:[x,z,y]);
     };
-    const arc=Array.from({length:2*K+1},(_,k)=>curve(k/(2*K)));
-    const L=left.map(kerb),R=right.map(kerb),mid=arc[K];
+    // At least 32 kerb stones, so even a sharp island nose looks round.
+    const M=max(2*K,32),arc=Array.from({length:M+1},(_,k)=>curve(k/M));
+    const L=left.map(kerb),R=right.map(kerb);
     const gap=(v,w)=>hypot(v.pos[0]-w.pos[0],v.pos[2]-w.pos[2]);
-    const widths=(side,step)=>{
-      const w=side.map((v,k)=>gap(v,arc[K+step*k]));
-      side.forEach((v,k)=>{v.u=max(0,4.5-w[k]);});
+    const widths=side=>{
+      // Distance to the nearest point of the new kerb, not to one sample.
+      const reach=v=>{
+        let best=Infinity;
+        for(let j=1;j<arc.length;j++){
+          const [x,,z]=arc[j-1].pos,[X,,Z]=arc[j].pos,dx=X-x,dz=Z-z;
+          const t=clamp(((v.pos[0]-x)*dx+(v.pos[2]-z)*dz)/(dx*dx+dz*dz||1));
+          best=min(best,hypot(v.pos[0]-x-t*dx,v.pos[2]-z-t*dz));
+        }
+        return best;
+      };
+      const w=side.map(reach);
+      // Paint stays 0.96 m inside the new kerb, also at a broad nose.
+      side.forEach((v,k)=>{v.u=max(-3,4.5-w[k]);});
       return d=>{
-        const x=clamp((d-from)/4,0,K),k=min(K-1,floor(x));
+        const x=clamp((d-from)/step,0,K),k=min(K-1,floor(x));
         return mix(w[k],w[k+1],x-k);
       };
     };
-    a.trimr=widths(L,-1);b.triml=widths(R,1);
-    for(let k=0;k<K;k++){
-      face(L[k],arc[K-k],arc[K-k-1]);face(L[k],arc[K-k-1],L[k+1]);
-      face(R[k],arc[K+k],arc[K+k+1]);face(R[k],arc[K+k+1],R[k+1]);
+    // Pave the corner in two bands. A narrow strip follows the new kerb, so
+    // the edge line keeps its distance from it all the way round; the rest
+    // reaches back to both arms' original kerbs from the new kerb to the nose.
+    let chain=[...L.slice().reverse(),...(first?R.slice(1):R)];
+    // Two kerbs that already cross before the first sample meet at a point.
+    if(!first)search:for(let i=0;i<K;i++)for(let j=0;j<K;j++){
+      const [a,b,c,d]=[L[i],L[i+1],R[j],R[j+1]].map(v=>v.pos);
+      const ex=b[0]-a[0],ez=b[2]-a[2],fx=d[0]-c[0],fz=d[2]-c[2],den=ex*fz-ez*fx;
+      if(abs(den)<1e-9)continue;
+      const t=((c[0]-a[0])*fz-(c[2]-a[2])*fx)/den,u=((c[0]-a[0])*ez-(c[2]-a[2])*ex)/den;
+      if(t<0||t>1||u<0||u>1)continue;
+      const meet=kerb(a.map((v,k)=>mix(v,b[k],t)));
+      meet.u=0;
+      chain=[...L.slice(i+1).reverse(),meet,...R.slice(j+1)];
+      break search;
     }
-    if(!first)face(L[0],R[0],mid);
-    for(let k=0;k<2*K;k++)kerbs.push([arc[k],arc[k+1]]);
+    const toChain=v=>{
+      let best=Infinity;
+      for(let j=1;j<chain.length;j++){
+        const [x,,z]=chain[j-1].pos,[X,,Z]=chain[j].pos,dx=X-x,dz=Z-z;
+        const t=clamp(((v[0]-x)*dx+(v[2]-z)*dz)/(dx*dx+dz*dz||1));
+        best=min(best,hypot(v[0]-x-t*dx,v[2]-z-t*dz));
+      }
+      return best;
+    };
+    // A nearly straight-through pair keeps its kerbs: a curve that would
+    // cross them adds nothing but overlapping tarmac.
+    const crosses=(e,f)=>{
+      const [a,b]=e,[c,d]=f,ex=b[0]-a[0],ez=b[2]-a[2],fx=d[0]-c[0],fz=d[2]-c[2],den=ex*fz-ez*fx;
+      if(abs(den)<1e-9)return false;
+      const t=((c[0]-a[0])*fz-(c[2]-a[2])*fx)/den,u=((c[0]-a[0])*ez-(c[2]-a[2])*ex)/den;
+      return t>1e-3&&t<1-1e-3&&u>1e-3&&u<1-1e-3;
+    };
+    for(let i=1;i<arc.length;i++)for(let j=1;j<chain.length;j++)
+      if(crosses([arc[i-1].pos,arc[i].pos],[chain[j-1].pos,chain[j].pos]))return;
+    a.round=max(a.round||0,from+step*K);b.round=max(b.round||0,from+step*K);
+    a.trimr=widths(L);b.triml=widths(R);
+    // The paved side is the one facing where the kerbs would have met.
+    const half=arc[M>>1].pos,hp=arc[(M>>1)-1].pos,hn=arc[(M>>1)+1].pos;
+    const facing=Math.sign(-(hn[2]-hp[2])*(corner[0]-half[0])+(hn[0]-hp[0])*(corner[2]-half[2]))||1;
+    const inner=arc.map((v,j)=>{
+      const prev=arc[max(0,j-1)].pos,next=arc[min(arc.length-1,j+1)].pos;
+      let nx=-(next[2]-prev[2])*facing,nz=(next[0]-prev[0])*facing;
+      const l=hypot(nx,nz)||1;nx/=l;nz/=l;
+      // Never offset past the kerb's own centre of curvature at a tight nose.
+      const ax=v.pos[0]-prev[0],az=v.pos[2]-prev[2],bx=next[0]-v.pos[0],bz=next[2]-v.pos[2];
+      const bend=abs(ax*bz-az*bx)/((hypot(ax,az)*hypot(bx,bz)*hypot(next[0]-prev[0],next[2]-prev[2]))||1)*2;
+      const d=min(1.6,.85*toChain(v.pos),bend>1e-6?.6/bend:1.6);
+      const w=vertex(v.pos[0]+nx*d,v.pos[1],v.pos[2]+nz*d,12,4.5-d);
+      w.seam=4.5;
+      return w;
+    });
+    for(let j=1;j<arc.length;j++){face(arc[j-1],arc[j],inner[j]);face(arc[j-1],inner[j],inner[j-1]);}
+    // Zip the inner band to the old kerbs in step along both, by the share
+    // of each one's length, so no two triangles fold over each other.
+    const share=list=>{
+      const t=[0];
+      for(let j=1;j<list.length;j++)t.push(t[j-1]+gap(list[j-1],list[j]));
+      return t.map(v=>v/(t.at(-1)||1));
+    };
+    const ti=share(inner),tc=share(chain);
+    for(let i=0,j=0;i<inner.length-1||j<chain.length-1;){
+      const a=inner[i],b=chain[j];
+      if(j>=chain.length-1||i<inner.length-1&&ti[i+1]<=tc[j+1]){face(a,inner[i+1],b);i++;}
+      else{face(a,chain[j+1],b);j++;}
+    }
+    for(let k=0;k<M;k++)kerbs.push([arc[k],arc[k+1]]);
   }
-  return {spans,faces,skirts,corners,kerbs};
+  // A verge belongs only on an exposed edge. Where a neighbouring arm or a
+  // rounded corner already paves the ground beyond it, its skirt would
+  // poke through that surface as a dark seam across the junction.
+  const cells=new Map(),cell=(x,z)=>Math.floor(x/12)*100003+Math.floor(z/12);
+  for(const face of [...faces,...corners]){
+    const [a,b,c]=face.map(v=>v.pos);
+    for(let i=Math.floor(min(a[0],b[0],c[0])/12);i<=Math.floor(max(a[0],b[0],c[0])/12);i++)
+      for(let j=Math.floor(min(a[2],b[2],c[2])/12);j<=Math.floor(max(a[2],b[2],c[2])/12);j++){
+        const key=i*100003+j;
+        if(!cells.has(key))cells.set(key,[]);
+        cells.get(key).push(face);
+      }
+  }
+  const paved=(x,z,skip)=>(cells.get(cell(x,z))||[]).some(face=>{
+    if(face.includes(skip[0])&&face.includes(skip[1]))return false;
+    const [a,b,c]=face.map(v=>v.pos);
+    const d=(b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]);
+    if(abs(d)<1e-9)return false;
+    const u=((x-a[0])*(c[2]-a[2])-(z-a[2])*(c[0]-a[0]))/d,v=((b[0]-a[0])*(z-a[2])-(b[2]-a[2])*(x-a[0]))/d;
+    return u>-1e-6&&v>-1e-6&&u+v<1+1e-6;
+  });
+  const exposed=edge=>{
+    const [a,b]=edge,dx=b.pos[0]-a.pos[0],dz=b.pos[2]-a.pos[2],l=hypot(dx,dz);
+    if(l<1e-6)return false;
+    return ![.2,.5,.8].every(t=>{
+      const x=mix(a.pos[0],b.pos[0],t)+dz/l*.6,z=mix(a.pos[2],b.pos[2],t)-dx/l*.6;
+      return paved(x,z,edge);
+    });
+  };
+  // Buried edges stay listed: they are borders of the arms, under a corner.
+  return {spans,faces,skirts:skirts.filter(exposed),buried:skirts.filter(e=>!exposed(e)),corners,kerbs:kerbs.filter(exposed)};
 }
 
 // The continent is divided into sixteen sectors around the sea. Select

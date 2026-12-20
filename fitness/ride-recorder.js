@@ -33,7 +33,7 @@ function readVarint(view, offset) {
   return null;
 }
 
-function fields(view) {
+function fields(view, nested = false) {
   if (!view?.byteLength) return null;
   const type = view.getUint8(0);
   const out = [];
@@ -42,6 +42,13 @@ function fields(view) {
     const key = readVarint(view, i);
     if (!key) return null;
     i = key.next;
+    // A Ride's analog paddles arrive as nested groups: step over them.
+    if (nested && (key.value & 7) === 2) {
+      const size = readVarint(view, i);
+      if (!size || size.next + size.value > view.byteLength) return null;
+      i = size.next + size.value;
+      continue;
+    }
     if ((key.value & 7) !== 0) return null;
     const body = readVarint(view, i);
     if (!body) return null;
@@ -71,6 +78,120 @@ export function zwiftButtons(view) {
   return null;
 }
 
+// Every button a Zwift controller can report, by the name the ride's
+// button settings use. Click: + and −. Play: a pad for each hand (the
+// left's arrows, the right's Y Z A B), its shifter button, its paddle and
+// its side power-up button. Ride: the same, with shift up as the shifter
+// and shift down as the paddle. Click v2 reports + and − as a Ride would.
+export const ZWIFT_KEYS = [
+  ["plus", "Click +"], ["minus", "Click −"],
+  ["left", "◀ Left"], ["right", "▶ Right"], ["up", "▲ Up"], ["down", "▼ Down"],
+  ["y", "Y"], ["z", "Z"], ["a", "A"], ["b", "B"],
+  ["shiftL", "Left shifter"], ["shiftR", "Right shifter"],
+  ["paddleL", "Left paddle"], ["paddleR", "Right paddle"],
+  ["powerL", "Left power-up"], ["powerR", "Right power-up"],
+];
+const RIDE_BITS = [[0, "left"], [1, "up"], [2, "right"], [3, "down"], [4, "a"], [5, "minus"], [6, "y"], [8, "z"],
+  [9, "shiftL"], [10, "paddleL"], [11, "powerL"], [12, "plus"], [13, "shiftR"], [14, "paddleR"], [16, "powerR"]];
+const zigzag = n => (n >>> 1) ^ -(n & 1);
+// The buttons held down in one notification, as a set of names; null for
+// anything that isn't a button report (battery, keep-alive).
+export function zwiftKeys(view) {
+  const message = fields(view, true);
+  if (!message) return null;
+  const value = field => message.out.find(([f]) => f === field)?.[1];
+  const keys = new Set();
+  if (message.type === 0x37) {
+    const plus = value(1), minus = value(2);
+    if (plus == null || minus == null) return null;
+    if (plus === 0) keys.add("plus");
+    if (minus === 0) keys.add("minus");
+    return keys;
+  }
+  if (message.type === 0x07) {
+    // Play: field 1 says which hand (0, the right); 0 in a button field is held.
+    const right = value(1) === 0;
+    const pad = right ? ["y", "z", "a", "b"] : ["up", "left", "right", "down"];
+    pad.forEach((name, i) => { if (value(i + 2) === 0) keys.add(name); });
+    if (value(6) === 0) keys.add(right ? "shiftR" : "shiftL");
+    if (value(7) === 0) keys.add(right ? "powerR" : "powerL");
+    const lr = value(8);
+    if (lr != null && Math.abs(zigzag(lr)) >= 100) keys.add(right ? "paddleR" : "paddleL");
+    return keys;
+  }
+  if (message.type === 0x23) {
+    const mask = value(1);
+    if (mask == null) return null;
+    for (const [bit, name] of RIDE_BITS) if ((mask & (1 << bit)) === 0) keys.add(name);
+    return keys;
+  }
+  return null;
+}
+
+// What a button can do on the ride. Left and right step through the roads
+// at a junction; anywhere else they shift gears where gears are manual, or
+// move the riding line while gears are automatic.
+export const BUTTON_ACTIONS = [
+  ["none", "Nothing"], ["left", "Left road"], ["right", "Right road"],
+  ["confirm", "Take the suggested road"], ["camera", "Next camera"], ["uturn", "U-turn"], ["pause", "Pause or resume"],
+  ["lap", "Mark a lap"], ["easier", "Easier gear"], ["harder", "Harder gear"],
+];
+// [press, hold] for each button. Long presses turn round or pause.
+export const DEFAULT_BUTTONS = {
+  plus: ["right", "uturn"], minus: ["left", "pause"],
+  left: ["left", "none"], right: ["right", "none"], up: ["confirm", "none"], down: ["camera", "none"],
+  y: ["camera", "none"], z: ["none", "pause"], a: ["confirm", "none"], b: ["none", "uturn"],
+  shiftL: ["left", "pause"], shiftR: ["right", "uturn"],
+  paddleL: ["easier", "none"], paddleR: ["harder", "none"],
+  powerL: ["none", "none"], powerR: ["lap", "none"],
+};
+const actionKeys = new Set(BUTTON_ACTIONS.map(([k]) => k));
+// The saved choices over the defaults; anything unknown is left as the default.
+export function buttonMap(saved) {
+  const out = {};
+  for (const [key, [press, hold]] of Object.entries(DEFAULT_BUTTONS)) {
+    const mine = Array.isArray(saved?.[key]) ? saved[key] : [];
+    out[key] = [actionKeys.has(mine[0]) ? mine[0] : press, actionKeys.has(mine[1]) ? mine[1] : hold];
+  }
+  return out;
+}
+export const BUTTONS_KEY = "astra:buttons";
+export function savedButtons(storage = globalThis.localStorage) {
+  try { return buttonMap(JSON.parse(storage?.getItem(BUTTONS_KEY) || "null")); } catch { return buttonMap(null); }
+}
+// Presses and long presses from the held-button reports of one controller.
+// A button with nothing on its long press acts as it goes down; one with a
+// long press acts on release, or as the hold passes `hold` ms (tick() is
+// called meanwhile, as a controller sends nothing while a button stays down).
+export function buttonPresses(map, { hold = 650 } = {}) {
+  const down = new Map();
+  const out = [];
+  function emit(key, kind) {
+    const action = map()[key]?.[kind === "hold" ? 1 : 0];
+    if (action && action !== "none") out.push({ key, kind, action });
+  }
+  function tick(now) {
+    for (const [key, d] of down) if (!d.done && now - d.at >= hold) { d.done = true; emit(key, "hold"); }
+    return out.splice(0);
+  }
+  function feed(keys, now) {
+    if (!keys) return tick(now);
+    for (const key of keys) {
+      if (down.has(key)) continue;
+      const long = (map()[key]?.[1] || "none") !== "none";
+      down.set(key, { at: now, done: !long });
+      if (!long) emit(key, "press");
+    }
+    for (const [key, d] of [...down]) {
+      if (keys.has(key)) continue;
+      down.delete(key);
+      if (!d.done) { if (now - d.at >= hold) emit(key, "hold"); else emit(key, "press"); }
+    }
+    return tick(now);
+  }
+  return { feed, tick, get held() { return down.size; }, reset() { down.clear(); out.length = 0; } };
+}
+
 // One step on the press, nothing while the button stays down, and nothing
 // if both arrive together.
 export function zwiftShift(held, view) {
@@ -88,7 +209,10 @@ function fresh(device, paired) {
   if (paired?.has?.(device.id)) throw Error("That controller is already paired. Wake the other one and choose it.");
   return device;
 }
-export async function openZwiftShifter(bluetooth, { mac = false, onShift, onGone, paired } = {}) {
+export async function openZwiftShifter(bluetooth, { mac = false, onShift, onKeys, onGone, paired } = {}) {
+  // Every report also goes out whole, as the buttons held, for the ride's
+  // button actions (the same bytes on the web and through the Mac's bridge).
+  const keysOf = event => { if (onKeys) { const keys = zwiftKeys(event.target.value); if (keys) onKeys(keys); } };
   if (mac) {
     const device = fresh(await bluetooth.requestDevice({ filters: [{ services: [MAC_SERVICE] }] }), paired);
     const server = await device.gatt.connect();
@@ -96,6 +220,7 @@ export async function openZwiftShifter(bluetooth, { mac = false, onShift, onGone
     const notify = await service.getCharacteristic(MAC_NOTIFY);
     let held = { plus: false, minus: false };
     const hear = event => {
+      keysOf(event);
       const step = zwiftShift(held, event.target.value);
       held = step.held;
       if (step.delta) onShift?.(step.delta);
@@ -120,6 +245,7 @@ export async function openZwiftShifter(bluetooth, { mac = false, onShift, onGone
   else await rx.writeValueWithResponse(RIDE_ON);
   let held = { plus: false, minus: false };
   const hear = event => {
+    keysOf(event);
     const step = zwiftShift(held, event.target.value);
     held = step.held;
     if (step.delta) onShift?.(step.delta);
@@ -1629,6 +1755,9 @@ async function startRecorder(opts) {
   let lastBackup=Promise.resolve();
   let world=null,loadingWorld=false,updateWorld=null,terrainScale=100,readiness;
   let gear=null,roadFeel=false,texture=.5,gamepad=false,fan=false,shifters=[];
+  // Zwift controller buttons: what each does (astra:buttons), and the live
+  // ride's handler for them while it's on screen.
+  let buttons=savedButtons(),buttonSink=null,buttonTick=null,buttonsOpen=false;
   let gearHold=null,terrainDefault=false;
   function setControl(mode){
     control=mode;
@@ -2433,14 +2562,65 @@ async function startRecorder(opts) {
     const input=h("input",{type:"checkbox",checked,onchange:()=>change(input.checked)});
     return h("label.al-remember",{},input,text);
   }
+  // A controller's presses and long presses become ride actions. With no
+  // ride on screen, only the gear buttons mean anything.
+  function controllerActions(events){
+    for(const e of events){
+      if(buttonSink&&phase==="recording"&&live()&&!document.hidden)buttonSink(e.action,e);
+      else if(e.action==="easier"||e.action==="harder")controllerShift(e.action==="easier"?-1:1);
+    }
+  }
+  function holdWatch(){
+    if(buttonTick||!shifters.length)return;
+    buttonTick=setInterval(()=>{
+      if(!shifters.length){clearInterval(buttonTick);buttonTick=null;return;}
+      for(const s of shifters)controllerActions(s.presses?.tick(performance.now())||[]);
+    },80);
+  }
+  function saveButtons(){
+    const diff={};
+    for(const [key,pair] of Object.entries(buttons))if(pair.join()!==DEFAULT_BUTTONS[key].join())diff[key]=pair;
+    try{Object.keys(diff).length?localStorage.setItem(BUTTONS_KEY,JSON.stringify(diff)):localStorage.removeItem(BUTTONS_KEY);}catch{}
+  }
+  // Pair up to two controllers, and choose what each button does.
+  function controllerSettings(){
+    if(!world||!sensors.bluetooth?.requestDevice)return null;
+    const section=h("details.rr-buttons",{},h("summary",{},"Zwift controllers"));
+    // (open as it was: pairing redraws the panel)
+    section.open=buttonsOpen;
+    section.addEventListener("toggle",()=>{buttonsOpen=section.open;});
+    {
+      const n=shifters.length,full=n>=MAX_SHIFTERS;
+      const pair=button(full?"Both controllers connected":n?"Pair second controller":"Pair Zwift controller",()=>pairShifter());
+      pair.disabled=full||sensors.pending.has("shifter");
+      section.append(pair,h("small.rr-shifters",{text:n?"Connected: "+shifters.map(s=>s.device?.name||"Zwift controller").join(" and ")+
+        (full?".":". A Zwift Play set or a Click for each hand pairs as two."):"Click, Play or Ride. At a junction the steer buttons choose the road; long presses turn round or pause."}));
+    }
+    const actions=BUTTON_ACTIONS;
+    const row=(key,name)=>{
+      const pick=i=>{
+        const el=select(actions,buttons[key][i],v=>{buttons={...buttons,[key]:i?[buttons[key][0],v]:[v,buttons[key][1]]};saveButtons();});
+        el.setAttribute("aria-label",name+(i?" · long press":" · press"));
+        el.dataset.button=key;el.dataset.hold=String(!!i);
+        return el;
+      };
+      return h("div.rr-button-row",{},h("b",{text:name}),pick(0),pick(1));
+    };
+    const head=h("div.rr-button-row.rr-button-head",{},h("span",{text:"Button"}),h("span",{text:"Press"}),h("span",{text:"Long press"}));
+    const table=h("div.rr-button-map",{role:"group","aria-label":"Controller buttons"},head,...ZWIFT_KEYS.map(([key,name])=>row(key,name)));
+    const reset=button("Reset buttons",()=>{buttons=buttonMap(null);saveButtons();draw();});
+    section.append(h("div.rr-button-actions",{},h("small",{text:"Click: + and −. Play and Ride: both hands’ buttons. Away from a junction, Left and Right road shift gears where gears are manual, or move your riding line."}),reset),table);
+    return section;
+  }
   function accessories(){
-    if(!world||(!navigator.getGamepads&&!opts.fan))return null;
+    if(!world||(!navigator.getGamepads&&!opts.fan))return controllerSettings();
     const group=h("details",{},h("summary",{},"Ride accessories"));
     if(navigator.getGamepads)group.append(toggle("Gamepad steering",gamepad,on=>gamepad=on),
       h("small",{},"Left stick to steer · D-pad at junctions · shoulder buttons to shift virtual gears."));
     if(opts.fan)group.append(toggle("Fan bridge",fan,on=>fan=on),
       h("small",{},"Requires a local fan adapter and power readings. Shares only fan speed on this Mac."));
-    return group;
+    const pads=controllerSettings();
+    return pads?[group,pads]:group;
   }
   function devices() {
     const section=h("section.rr-panel",{},h("h3",{},world&&icon("wave"),opts.mac?"Mac Bluetooth":"Sensors"));
@@ -2452,7 +2632,7 @@ async function startRecorder(opts) {
           h("p",{},"To record sensor data, pair in Astra for Mac or in Chrome on desktop or Android."));
       }else section.append(h("p",{text:opts.mac?"The Astra Bluetooth connection is unavailable. Reopen Astra and check Bluetooth access in System Settings.":world?
         "Pair sensors in Astra on Mac or Chrome on desktop or Android. You can ride here with simulated power.":"Bluetooth pairing needs a compatible browser, such as Chrome on Android or desktop. You can still record here."}));
-      if(world&&navigator.getGamepads)section.append(accessories());
+      if(world&&navigator.getGamepads)section.append(...[accessories()].flat().filter(Boolean));
       return section;
     }
     for (const kind of indoor?["trainer","power","heart","cadence"]:["power","heart","cadence"]) {
@@ -2534,7 +2714,7 @@ async function startRecorder(opts) {
     const bridgeHelp=h("small",{text:"ANT+ sensors need a compatible Bluetooth bridge."});
     section.append(world?h("details",{},h("summary",{},"Sensor help"),spinHelp,bridgeHelp):bridgeHelp);
     const extra=accessories();
-    if(extra)section.append(extra);
+    if(extra)section.append(...[extra].flat().filter(Boolean));
     return section;
   }
   function numberField(title,value,min,max,change,step=1) {
@@ -2563,23 +2743,25 @@ async function startRecorder(opts) {
     sensors.pending.add("shifter");
     if(live()&&phase!=="recording")draw();
     try{
+      const presses=buttonPresses(()=>buttons);
       const link=await openZwiftShifter(sensors.bluetooth,{
         mac:!!opts.mac,
-        onShift:controllerShift,
+        onKeys:keys=>controllerActions(presses.feed(keys,performance.now())),
         paired:new Set(shifters.map(s=>s.device?.id).filter(Boolean)),
         onGone:()=>{
           if(!shifters.includes(link))return;
           shifters=shifters.filter(s=>s!==link);
-          if(!closing)warn(shifters.length?"One controller disconnected. The other still shifts.":"Shifter disconnected.");
+          if(!closing)warn(shifters.length?"One controller disconnected. The other still works.":"Controller disconnected.");
           if(live()&&phase!=="recording")draw();
         }
       });
       if(closing){link.stop().catch(()=>{});return;}
+      link.presses=presses;
       shifters=[...shifters,link];
-      if(control==="terrain"&&gear==null)gear=6;
-      warn((shifters.length>1?"Both controllers connected":"Shifter connected")+". Gear "+(gear??6)+".",2400);
+      holdWatch();
+      warn((shifters.length>1?"Both controllers connected":"Controller connected")+". Its buttons work on the ride.",2400);
     }catch(e){
-      if(e?.name!=="NotFoundError")warn(e?.message||"Couldn’t pair the shifter. Wake it and close other training apps.");
+      if(e?.name!=="NotFoundError")warn(e?.message||"Couldn’t pair the controller. Wake it and close other training apps.");
     }finally{
       sensors.pending.delete("shifter");
       if(live()&&phase!=="recording")draw();
@@ -2747,7 +2929,7 @@ async function startRecorder(opts) {
           if(phase!=="recording"||!live()||document.hidden)return false;
           return false; // gears are automatic
         },
-        rejoin:rejoinFriend,control,gamepad,gearing:control==="terrain"&&!!gear,hasPlan:!!steps.length,pause:()=>pause(),adjust:changeValue,
+        rejoin:rejoinFriend,control,gamepad,buttons:fn=>{buttonSink=fn;return()=>{if(buttonSink===fn)buttonSink=null;};},gearing:control==="terrain"&&!!gear,hasPlan:!!steps.length,pause:()=>pause(),adjust:changeValue,
         lap:()=>{
           tick();
           if(phase!=="recording")return;
@@ -3170,7 +3352,7 @@ async function startRecorder(opts) {
     readiness?.cancel();
     sendFan(0);
     for(const s of shifters)s.stop()?.catch(()=>{});
-    shifters=[];
+    shifters=[];clearInterval(buttonTick);buttonTick=null;buttonSink=null;
     clearInterval(timer);clearTimeout(noticeTimer);
     world?.destroy();
     signal.aborted || scope.abort();

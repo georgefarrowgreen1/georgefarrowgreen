@@ -2,7 +2,7 @@ name: Astra Mac
 on:
   workflow_dispatch:
   push:
-    branches: [release/astra-mac-12.8.1]
+    branches: [release/astra-mac-12.9.1]
     paths:
       - .github/workflows/astra-mac.yml
       - .tools/astra-mac/**
@@ -53,7 +53,7 @@ jobs:
       - name: Test signed World updates and rollback
         run: |
           cd .tools/astra-mac
-          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/World.swift Tests/WorldTests.swift -o "$RUNNER_TEMP/test-world"
+          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/World.swift Sources/Astra/Sigstore.swift Sources/Astra/SigstoreTrust.swift Tests/WorldTests.swift -o "$RUNNER_TEMP/test-world"
           "$RUNNER_TEMP/test-world"
       - name: Validate native client and render the SwiftUI home
         run: |
@@ -63,7 +63,7 @@ jobs:
           cp Info.plist "$RUNNER_TEMP/Client.app/Contents/"
           cp Astra.icns "$RUNNER_TEMP/Client.app/Contents/Resources/"
           node bundle.mjs "$RUNNER_TEMP/Client.app/Contents/Resources/World"
-          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Access,Contract,Devices,Diagnostics,Displays,Home,Host,InFlite,MetalRide,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
+          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Access,Contract,Devices,Diagnostics,Displays,Home,Host,InFlite,MetalRide,Sigstore,SigstoreTrust,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
           codesign --force --sign - "$RUNNER_TEMP/Client.app"
           "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra" "$RUNNER_TEMP/Astra-home.png"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -142,7 +142,7 @@ jobs:
   publish:
     needs: [silicon-primary, silicon-fallback, intel, intel-retry]
     if: >-
-      ${{ always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/release/astra-mac-12.8.1' &&
+      ${{ always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/release/astra-mac-12.9.1' &&
           (needs.intel.result == 'success' || needs.intel-retry.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
