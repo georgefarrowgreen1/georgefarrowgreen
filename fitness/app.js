@@ -1899,8 +1899,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "11.23.2";
-const NEWS = "Astra’s automatic gears are steadier: they no longer make a climb easier than the flat, hunt on rolling roads, or shift when you sprint, and resistance never fades away if you prefer a different cadence. Trainer recovery gives up after four failed tries, respects Release, and a long stall now stops the trainer.";
+const BUILD = "11.24.1";
+const NEWS = "Astra’s ride screen is new: a Liquid Glass instrument bar with power at its centre and cadence and heart-rate bands, an elevation strip of the last kilometre and the next three, insights that float in and fade away, the route chooser at the top, and the ride controls tucked behind a settings button by the round map. Indoor rides get the same bar.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
