@@ -1,0 +1,42 @@
+[package]
+name = "routenet"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "InFlite Fitness route network (functions/_fitroutenetwork.js) ported to Rust/WebAssembly"
+publish = false
+build = "build.rs"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# Pure-Rust sin/cos (an fdlibm port, as in Node's V8) instead of calling the host's Math.sin/cos/atan2.
+# Faster, but bit-identical to JavaScript only where the host's Math is fdlibm (Node), not in workerd.
+fdlibm = []
+# Extra entry points for the benchmark: serde-wasm-bindgen and JSON boundaries, and Wasm-internal loops.
+bench = ["dep:serde_json"]
+
+[dependencies]
+wasm-bindgen = "=0.2.130"
+serde = { version = "1", default-features = false, features = ["derive", "std"] }
+serde-wasm-bindgen = "0.6.5"
+serde_json = { version = "1", optional = true, features = ["float_roundtrip"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[build-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = false
+
+[[bench]]
+name = "native"
+harness = false

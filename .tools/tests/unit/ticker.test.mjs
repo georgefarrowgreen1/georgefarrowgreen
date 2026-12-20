@@ -83,3 +83,23 @@ test("one address: fine, slow, down, not answering, or behind a bot check (which
     assert.equal(slow.s, "ok");
   } finally { globalThis.fetch = real; }
 });
+
+test("with its APPS service binding, every job and the report go through it (a workers.dev fetch on the same account is answered 404 by Cloudflare), at the site's address", async () => {
+  const through = [], real = globalThis.fetch;
+  const APPS = { fetch: async (url, o) => { through.push(`${new URL(url).host}${new URL(url).pathname} ${o.headers.Authorization}`); assert.equal(o.redirect, "manual"); return new Response("{}"); } };
+  globalThis.fetch = async (url, o) => {
+    assert.ok(!o?.headers?.Authorization, `a credentialed request went past the binding: ${url}`);
+    const svc = API_PROBES.find(s => s.probe === url);
+    return new Response(JSON.stringify(svc ? { [svc.field]: svc.value } : { build: "1.50" }), { status: svc?.status || 200, headers: { "Content-Type": "application/json" } });
+  };
+  try { await ticker.scheduled({}, { ...env, APPS }, { waitUntil() {} }); }
+  finally { globalThis.fetch = real; }
+  assert.deepEqual(through.sort(), [
+    "inflite-apps.georgefarrowgreen.workers.dev/api/fitness/garmin-tick Bearer chat",
+    "inflite-apps.georgefarrowgreen.workers.dev/api/markets/tick Bearer chat",
+    "inflite-apps.georgefarrowgreen.workers.dev/api/pigeon/notify-tick Bearer chat",
+    "inflite-apps.georgefarrowgreen.workers.dev/api/status/report Bearer chat",
+    "inflite-apps.georgefarrowgreen.workers.dev/api/today/tick Bearer chat",
+    "inflite-apps.georgefarrowgreen.workers.dev/api/weather/tick Bearer wx",
+  ]);
+});
