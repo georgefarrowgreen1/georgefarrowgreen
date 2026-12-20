@@ -15,8 +15,8 @@ function ride(grade,seconds,start=6){
   }
   return {cad,gear,trim:state.trim,shifts};
 }
-test("Automatic gears bring the cadence back between 80 and 95 rpm on flats and climbs up to 14%",()=>{
-  for(const grade of [0,.03,.06,.1,.14]){
+test("Automatic gears bring the cadence back between 80 and 95 rpm on descents, flats and climbs up to 14%",()=>{
+  for(const grade of [-.08,-.04,0,.03,.06,.1,.14]){
     const {cad,gear}=ride(grade,90);
     assert.ok(cad>=79&&cad<=96,`cadence ${cad.toFixed(1)} at ${grade*100}% in gear ${gear}`);
   }

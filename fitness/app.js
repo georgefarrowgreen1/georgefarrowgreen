@@ -1900,7 +1900,7 @@ const meFace = () => { const f = face(); return typeof f === "string" ? document
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
 const BUILD = "11.22.1";
-const NEWS = "Astra has automatic gears: on a ride that follows the terrain, the virtual gear now shifts for you to keep your cadence between 80 and 95 rpm, and eases the steepest ramps when the lowest gear is not enough. Turn it off under Trainer control to shift yourself.";
+const NEWS = "Astra gears are now automatic: when the trainer follows the terrain, Astra shifts for you to keep your cadence between 80 and 95 rpm, easing the steepest ramps and adding resistance on fast descents. The Virtual gears switch is gone.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
