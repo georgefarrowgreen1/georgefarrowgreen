@@ -22,8 +22,8 @@ import { h, init, release, openSheet, closeSheet, paint, icon, Sheet, topView, t
 import { view as todayView } from "./todayview.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.48.2";
-export const NEWS = "Markets checks decimal amounts before saving a transaction.";
+export const BUILD = "2.49.1";
+export const NEWS = "Markets sits over InFlite's orbs in Fitness's glass, with icons on its tabs.";
 export const SECTIONS = [["today", "Today"], ["holdings", "Holdings"], ["news", "News"]];
 
 const SYMBOL = /^[A-Z0-9^][A-Z0-9.=^-]{0,19}$/;

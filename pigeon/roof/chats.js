@@ -26,8 +26,8 @@ import { view as lockView, watch as lockWatch } from "./lock.js";
 import { readShareHash } from "../cards.js";
 
 export const CONTRACT = 1;
-export const BUILD = "2.19.3";
-export const NEWS = "Chats keeps recovered drafts available for review before use.";
+export const BUILD = "2.20.1";
+export const NEWS = "Chats sits over InFlite's orbs, in the same glass as Fitness.";
 export const PROTOCOL = 1;
 export const SECTIONS = [["chats", "Chats"], ["friends", "Friends"]];
 

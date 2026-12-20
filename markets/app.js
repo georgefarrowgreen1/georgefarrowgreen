@@ -1210,8 +1210,8 @@ const IFL = (() => {
 // ==== end of InFlite's menu ====
 
 // (Markets's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "2.48.2";
-const NEWS = "Markets checks decimal amounts before saving a transaction.";
+const BUILD = "2.49.1";
+const NEWS = "Markets sits over InFlite's orbs in Fitness's glass, with icons on its tabs.";
 const INDICES = ["^FTSE", "^GSPC", "BTC-USD"];
 const INDEX_NAMES = { "^FTSE": "FTSE 100", "^GSPC": "S&P 500", "BTC-USD": "Bitcoin", "^IXIC": "Nasdaq" };
 // each exchange's market, to say how a holding did against it (the two the app has prices for anyway)
@@ -2613,7 +2613,7 @@ function go(tab) {
   if (tab === "holdings") loadPaid();
 }
 function drawTabs() {
-  tabsEl.replaceChildren(...[["today", "Today"], ["holdings", "Holdings"], ["news", "News"]].map(([t, l]) => h("button.tab", { type: "button", "data-tab": t, onclick: () => go(t) }, l, t === "news" ? h("span.tabn", { hidden: true, "aria-hidden": "true" }) : null)));
+  tabsEl.replaceChildren(...[["today", "Today", "trend"], ["holdings", "Holdings", "list"], ["news", "News", "file"]].map(([t, l, g]) => h("button.tab", { type: "button", "data-tab": t, onclick: () => go(t) }, icon(g, 22, 1.9), h("span.tab-l", { text: l }), t === "news" ? h("span.tabn", { hidden: true, "aria-hidden": "true" }) : null)));
   newsBadge();
 }
 

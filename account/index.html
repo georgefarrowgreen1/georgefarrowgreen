@@ -31,14 +31,15 @@
   <script src="boot.js"></script>
   <link rel="stylesheet" href="styles.css" />
   <script type="module" data-account-page src="app.js"></script>
+  <script type="module" src="wallpaper/wallpaper.js"></script>
   <!-- (what the script brings in, asked for alongside it rather than after it's arrived) -->
   <link rel="modulepreload" href="crypto.js" />
   <link rel="modulepreload" href="auth-frame.js" />
 </head>
 <body>
-  <!-- the sky behind it all: a gradient, with slow light drifting over it -->
+  <!-- behind it all: InFlite's orbs (wallpaper/, copied from InFlite), the glass over them; dawn and dusk over those -->
   <div class="sky" aria-hidden="true">
-    <i class="aura a1"></i><i class="aura a2"></i><i class="aura a3"></i><i class="dawn"></i><i class="dusk"></i>
+    <canvas></canvas><i class="dawn"></i><i class="dusk"></i>
   </div>
   <!-- behind the status bar, glass once the page has scrolled under it -->
   <div class="status" aria-hidden="true"></div>

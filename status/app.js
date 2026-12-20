@@ -1,4 +1,4 @@
-const BUILD = "1.1.2";
+const BUILD = "1.2.1";
 "use strict";
 // ==== InFlite motion: shared lifecycle ====
 // Pause presentation motion before first paint and while the page is in the app

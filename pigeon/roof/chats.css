@@ -269,3 +269,20 @@
 .m-chats .ch-filters button[aria-pressed=true] { background:var(--ifl-surface,var(--bg)); box-shadow:inset 0 0 0 1px var(--ifl-glass-line,var(--sep)),0 2px 5px #0001; font-weight:680; }
 .m-chats .ch-filters button:focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
 .m-chats .ch-filter-empty { text-align:center; padding:22px 10px; color:var(--ifl-muted,var(--text-2)); }
+
+/* Liquid Glass (Chat, with Today 8.1): the list, requests, news and sealed pigeons are panes of InFlite's glass over its
+   orbs, as Fitness's cards are (InFlite's --ifl-pane tokens, roof.css: solid wherever its glass is); the field and the
+   filters a lighter pane of it; the chosen filter in Chat's own blue, as the section switcher shows it. Bubbles keep
+   their colours: they're the words, not the glass. */
+.m-chats :is(.ch-list, .ch-req, .ch-news, .ch-airp, .ch-b.sealed) {
+  background-color: var(--ifl-pane, var(--ifl-surface));
+  background-image: var(--ifl-pane-fill, none);
+  -webkit-backdrop-filter: var(--ifl-pane-blur, none); backdrop-filter: var(--ifl-pane-blur, none);
+  box-shadow: var(--ifl-pane-shadow, var(--ifl-shadow-card));
+}
+.m-chats :is(.ch-field, .ch-warn, .ch-filters:not([hidden])) { background-color: var(--ifl-pane-control, var(--ifl-surface-2)); }
+.m-chats .ch-filters button[aria-pressed=true] { background: color-mix(in srgb, var(--ifl-nav-tint, var(--acc-ink)) 14%, transparent); color: var(--ifl-nav-tint, var(--text)); box-shadow: none; }
+@media (hover: hover) { .m-chats .ch-row:hover { background-color: color-mix(in srgb, var(--ifl-text, var(--text)) 6%, transparent); } }
+@media (prefers-contrast: more) {
+  .m-chats :is(.ch-list, .ch-req, .ch-news, .ch-airp, .ch-b.sealed) { background-image: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 55%, var(--ifl-surface)); }
+}
