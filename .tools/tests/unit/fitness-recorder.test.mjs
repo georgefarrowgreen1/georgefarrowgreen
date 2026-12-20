@@ -149,3 +149,20 @@ test("a timer-only ride has no invented sensor, GPS or distance values",()=>{
   assert.equal(a.s.lat,null);
   assert.equal(activityFromFit(fitFromActivity(a,sum),"ride.fit")[0].s.t.at(-1),90);
 });
+
+test("live ride insights name intervals, easy spells, averages and heart zones",async()=>{
+  const {stepInsight,averagePower,heartAt,heartZone}=await import("../../../fitness/ride-recorder.js");
+  const steps=quickIntervals({count:5,work:240,recovery:120,intensity:102,easy:50});
+  assert.deepEqual([stepInsight(steps,2,240).title,stepInsight(steps,2,240).text],["Interval 2 of 5","4:00 at 245 W"]);
+  assert.deepEqual([stepInsight(steps,1,240).title,stepInsight(steps,1,240).text],["Two minutes easy","Spin at 120 W · next 4:00 at 245 W"]);
+  assert.equal(stepInsight(steps,9,240).text,"Spin at 120 W");
+  assert.equal(stepInsight(steps,0,null).text,"4:00 at 102%");
+  assert.equal(stepInsight([{kind:"warmup",secs:600,from:.5,to:.75}],0,250).text,"10:00 at 125–188 W");
+  assert.equal(stepInsight(steps,10,240),null);
+  const s={t:[0,1,2,3,4],pwr:[100,null,200,300,400]};
+  assert.equal(averagePower(s,1,4),250);
+  assert.equal(averagePower(s,0),250);
+  assert.equal(averagePower({t:[0],pwr:[null]},0),null);
+  assert.equal(heartAt(.5),0);assert.equal(heartAt(1.2),1);assert.equal(heartAt(.94),.62);
+  assert.equal(heartZone(.85)[0],"Z2 aerobic");assert.equal(heartZone(NaN),null);
+});

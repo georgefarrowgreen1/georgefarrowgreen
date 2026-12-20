@@ -631,6 +631,58 @@ dialog.rr::backdrop { background: #06081199; backdrop-filter: blur(6px); }
   .rr .rr-grid div { padding-block: 4px; border: none; }
 }
 
+/* The live ride screen without Astra: the shared glass bar along the bottom
+   (ride-hud.js), the interval in the middle, and controls that rest above the bar. */
+dialog.rr.rr-hud {
+  color-scheme: dark; --rr-hot: #ff956d; --rh-top: calc(78px + env(safe-area-inset-top));
+  width: 100%; height: 100dvh; max-width: 100vw; max-height: 100dvh; border-radius: 0; color: #f2f6ff;
+  background: radial-gradient(120% 75% at 50% -10%,#21336a 0%,transparent 62%),radial-gradient(80% 60% at 90% 110%,#3b1f4f 0%,transparent 60%),linear-gradient(180deg,#0b1126,#05070f);
+}
+.rr-hud .rr-bar { background: transparent; padding: calc(16px + env(safe-area-inset-top)) 24px 8px; }
+.rr-hud .rr-body { flex: 1; display: grid; align-content: center; justify-items: center; padding: 8px 20px; }
+.rr-hud .rr-now { width: min(100%,620px); display: grid; gap: 14px; text-align: center; }
+.rr-hud .rr-now > * + * { margin: 0; }
+.rr-hud .rr-now .rr-data { flex-direction: column; gap: 8px; }
+.rr-hud .rr-now strong { display: block; font-size: clamp(26px,4.2vw,42px); font-weight: 760; letter-spacing: -.03em; color: #f2f6ff; }
+.rr-hud .rr-now small { color: #aab8d3; font-size: 14px; }
+.rr-hud .rr-now .rr-data > b { font-size: clamp(18px,2.4vw,26px); color: #ffd36b; }
+.rr-hud .rr-now .rr-data > b:empty { display: none; }
+.rr-hud .rr-profile svg { height: clamp(48px,9vh,88px); }
+.rr-hud progress { height: 6px; }
+.rr-hud .rr-laps { color: #aab8d3; }
+.rr-hud .rr-trace { width: min(100%,620px); }
+.rr-hud .rr-trace svg { background: #ffffff0d; }
+.rr-hud .rr-note { align-self: center; width: min(calc(100% - 24px),640px); margin: 0 0 10px; border-radius: 16px; text-align: center;
+  color: #ffe6d6; background: #3a2216e6; border: 1px solid #ffffff24; }
+.rr-hud .rr-foot:empty { display: none; }
+.rr-hudfoot { flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 0 10px calc(16px + env(safe-area-inset-bottom)); }
+.rr-hudfoot .rh-bar { position: relative; left: auto; right: auto; bottom: auto; transform: none; }
+.rr-dock { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; max-width: 100%; padding: 6px; border-radius: 30px;
+  background: linear-gradient(180deg,#1a223ab0,#090d1cc4); -webkit-backdrop-filter: blur(22px) saturate(1.4); backdrop-filter: blur(22px) saturate(1.4);
+  border: 1px solid #ffffff24; box-shadow: 0 14px 40px #0006,inset 0 1px 0 #ffffff2e; }
+.rr-dock button { min-height: 46px; min-width: 46px; padding: 8px 22px; border-radius: 24px; color: #f2f6ff; background: #ffffff1a; }
+.rr-dock button.rr-main { color: #1a0d07; background: #ff956d; }
+.rr-dock .rr-release { display: inline-block; width: auto; border: 1px solid #ffffff33; background: transparent; }
+.rr-dock .rr-adjust { gap: 6px; padding-inline: 2px 6px; }
+.rr-dock .rr-adjust button { width: 46px; padding: 0; border-radius: 50%; font-size: 22px; background: #ffffff1a; }
+.rr-dock .rr-adjust span { display: grid; min-width: 96px; text-align: center; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.rr-dock .rr-adjust small { font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #aab8d3; }
+.rr-dock .rr-adjust b { font-size: 17px; }
+@media (max-width: 600px) {
+  .rr-hudfoot { padding-inline: 8px; gap: 10px; }
+  .rr-hudfoot .rh-bar { width: 100%; }
+  .rr-dock button { padding-inline: 16px; }
+  .rr-hud .rr-bar { padding-inline: 18px; }
+  /* Pulses arrive at the top: keep the interval low, just above the controls. */
+  .rr-hud .rr-body { align-content: end; padding-bottom: 14px; }
+  .rr-hud .rr-now { gap: 10px; }
+  .rr-hud .rr-profile svg { height: 44px; }
+}
+@media (max-height: 560px) {
+  .rr-hud .rr-profile svg { height: 36px; }
+  .rr-hud .rr-now { gap: 8px; }
+}
+
 .rr button.rr-alpine {
   display:flex;align-items:center;gap:12px;width:100%;min-height:64px;text-align:start;
   color:white;background:linear-gradient(118deg,#0b3a44,#226458 72%,#306b5c);padding:13px 15px;
