@@ -1,5 +1,4 @@
 {
- "fitness/alpine-wgsl.js": "f1417d9f0f4d9e5f3fd3898d361a361afa8209ddeac8d83caad91fb33daa5ac1",
  "404.js": "4c1880d5f7a695c5efbc36c0134fb1ff8faff9fc10212c6bef6806a12433f4b2",
  "account/admin.js": "d661c8ca59d3c759121fae488db76c038e7aab147e04b0e16a8b735a684578b0",
  "account/app.js": "8462a8427d9feb4fabd61b15212a85af5bfcacb0fd4886c23fba5d7a49e7b1d9",
@@ -31,9 +30,10 @@
  "fitness/alpine-light.js": "81f6fc10e8883045dbc425152a2894db27a78f73ae5c82fbec212a9bbebbfe8b",
  "fitness/alpine-mesh.js": "a8390016a8a9b900d1be34582c9439c61438e5598cb3cfbc0e60a677a273ada5",
  "fitness/alpine-post.js": "7a1a44612b84b8b6416fb824393af3b55938105992a90d121fe64c8f75b189d2",
- "fitness/alpine-rider.js": "b53d949fe6c395a7b2f93f84a902eb84b1e0c9b49e7745125d46d50a76d645bc",
+ "fitness/alpine-rider.js": "2ffd6971fb860c977fca70b14f91a8b32839b93f5aa983633870acc19edb9f6b",
  "fitness/alpine-scene.js": "3d2bbbd16cfa9672bab0b806631683e2834ca3545eb852a3e946097c28c4989f",
  "fitness/alpine-scenery.js": "8142046d282cdd6d2c0babffaea7cbaf386a132b192fe87186767e137a437221",
+ "fitness/alpine-wgsl.js": "f1417d9f0f4d9e5f3fd3898d361a361afa8209ddeac8d83caad91fb33daa5ac1",
  "fitness/alpine.css": "b850f004791a7578d89733956a61d3ed0b194d368074968da37bbc915fc74a2a",
  "fitness/alpine.js": "ff96544b6c84b314d27e4d8e9754a9b449dfdf7d3980f793f609a56c06691300",
  "fitness/app.js": "69450f23d729b0994403245b04420643bbf215ffa42d89e3979076bda05f8680",
