@@ -151,7 +151,7 @@ try{
   assert(!await launch({entry,destination:"clubhouse"}));
   await assert.rejects(p.evaluate(()=>fetch("/api/fitness/me")),/Unavailable for Astra/);
   assert(await launch({entry,destination:"garage",companion:true}));
-  await p.locator(".ag-cloud summary").click();
+  await p.locator(".ag-cloud > summary").click();
   await button("Save to Astra").click();
   await button("Load from Astra").click();
   await button("Load setup").click();
@@ -243,7 +243,7 @@ try{
       }
       if(destination==="garage"){
         assert.deepEqual(await p.evaluate(()=>window.observed.setupRequests),[]);
-        await p.locator(".ag-cloud summary").click();
+        await p.locator(".ag-cloud > summary").click();
         await button("Save to cloud").click();
         await p.getByText("Setup saved to InFlite.",{exact:true}).waitFor();
         await button("Load from cloud").click();
