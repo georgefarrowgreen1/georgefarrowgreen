@@ -33,6 +33,8 @@ export function signinPage(src, transformSync) {
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop())) {
+  // (Fitness's screens for InFlite's roof, bundled first, so the copy minified is the one made now: .tools/maxbundle.mjs)
+  writeFileSync(ROOT + "fitness/roof/maxview.js", await (await import("./maxbundle.mjs")).maxBundle());
   const { transformSync } = createRequire(ROOT + ".tools/tests/package.json")("esbuild");
   const list = sources(), manifest = {};
   let before = 0, after = 0;

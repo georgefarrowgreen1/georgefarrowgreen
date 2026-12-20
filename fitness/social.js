@@ -198,7 +198,7 @@ const views = new WeakMap();
 export function back(el) {
   return views.get(el)?.back() || false;
 }
-export function view(el, ctx) {
+export function view(el, ctx, extra = {}) {
   const owner = ctx.fw.session.user.id,
     hold = Symbol("social");
   return mountSocial(el, {
@@ -214,6 +214,7 @@ export function view(el, ctx) {
     go: ctx.goFitness,
     rideMap: (id, o) => ctx.core.rideMapPicture?.(id, o),
     integrated: true,
+    ...extra,
   });
 }
 export function mountSocial(el, opts) {
@@ -589,13 +590,13 @@ export function mountSocial(el, opts) {
       button("tab " + id,label,"tab " + (tab === id ? "active" : ""),"",tab===id && html`aria-current="page"`))}
       ${tab === "clubs" ? data.clubs.length > 0 && simple("newClub", "Create club")
         : tab === "events" && data.clubs.some((c) => c.mine) && simple("newEvent", "Create event")}</nav>`;
-    return tab === "feed" ? [nav, week()] : nav;
+    return tab === "feed" && !opts.noStreak ? [nav, week()] : nav;
   }
   function dashboard() {
     const requests = data.people.filter((p) => p.follower === 0),
       unread = requests.length || (self().notices && data.notices.some((x) => x.made > self().seen));
     const tools = html`<div class="top">
-      <div class="grow">${!opts.integrated && html`<h1>Club</h1>`}
+      <div class="grow">${!opts.integrated && !opts.noTitle && html`<h1>Club</h1>`}
       ${tab==="feed" ? button("filter", [sources[feed.source], icon("down", 15)], "feedChoice", "Filter feed · " + sources[feed.source])
         : button("profile "+self().id,[person(self()),"Profile"],"headSelf","Your profile")}</div>
       <div class="tools">${round("search", "search", "Find people and clubs")}

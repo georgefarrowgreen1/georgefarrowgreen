@@ -308,8 +308,8 @@ await part(6, 'the budget: first open of Feed', '§4.6, S2-D5, RI12', async () =
   await tapTile(Wm.p); await fitnessUp(Wm.p, 'feed');
   await Wm.p.click(dest('you')); await fitnessUp(Wm.p, 'progress');
   await Wm.p.click(personal('activities')); await fitnessUp(Wm.p, 'activities'); await wait(1000);
-  const warmed = (await wm.report()).rows.map((x) => x.path).filter((x) => /\/fitness\/roof\/(actsview|progview)\.js$/.test(x));
-  ok(warmed.length === 2, '6. …Activities and Progress load through You', js(warmed));
+  const warmed = (await wm.report()).rows.map((x) => x.path).filter((x) => /\/fitness\/roof\/maxview\.js$/.test(x));
+  ok(warmed.length === 1, '6. …You and the Lab load through the one screens module', js(warmed));
   await Wm.ctx.close();
 });
 

@@ -139,3 +139,8 @@ test("explore: a metric by week, two metrics together, the year's heatmap", () =
   assert.ok(X.streak(acts, today) <= 1);
   assert.ok(Math.abs(X.correlation([1, 2, 3], [2, 4, 6]) - 1) < 1e-9);
 });
+
+test("the roof's screens module (fitness/roof/maxview.js) is made from today's sources", async () => {
+  const { maxBundleStale } = await import("../../maxbundle.mjs");
+  assert.equal(await maxBundleStale(), false, "run node .tools/minify.mjs: fitness/roof/maxview.js is out of date");
+});

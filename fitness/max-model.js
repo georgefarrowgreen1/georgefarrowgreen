@@ -271,8 +271,8 @@ export function ftpHistory(acts, today, weeks = 26, weight = null) {
   return out;
 }
 // When a target is reached at the recent rate: { rate (W a week), date or null, already, weeks }
-export function goalEta(history, target, today) {
-  const pts = history.filter((x) => x.mftp != null).slice(-12);
+export function goalEta(past, target, today) {
+  const pts = past.filter((x) => x.mftp != null).slice(-12);
   if (pts.length < 3) return null;
   const now = pts.at(-1).mftp;
   if (now >= target) return { rate: 0, date: today, already: true, weeks: 0, now };

@@ -30,7 +30,7 @@ import * as G from "./progress.js";
 import * as M from "./map.js";
 import * as BT from "./besttime.js";
 import * as E from "./efforts.js";
-import { askToday, lookAt, stepDay, todayView } from "./today.js";
+import { askToday, lookAt, stepDay, todayView, FEEL, setFeel } from "./today.js";
 // Fitness Max (12): the new screens, the navigation and what they share
 import { MAX_TABS, maxDestination, forgetAnalysis } from "./max-shell.js";
 import { maxToday } from "./max-today.js";
@@ -38,7 +38,8 @@ import { maxTrain } from "./max-train.js";
 import { maxYou, openDive } from "./max-you.js";
 import { rideScreen } from "./max-ride.js";
 import { clubScreen } from "./max-club.js";
-import { dayStamp, openDay, planView, rhythmSetup } from "./plan.js";
+import { setHost, sync as syncMax, hosted } from "./max-host.js";
+import { dayStamp, openDay, openWorkout, planView, rhythmSaid, rhythmSetup, workoutsView } from "./plan.js";
 import { activitiesView, figuresOf, openAct, routes, stepAct, uploadFilesView } from "./activities.js";
 import { todaySwaps, openOffer } from "./invites.js";
 // (this module's own exports, as the screens' modules are handed them: invites.js openOffer)
@@ -1748,6 +1749,7 @@ const busyControl = () => !!recorder || openingRecorder || !!socialView?.busy ||
 function renderStandaloneRoutes() {
   if (!routeView) {
     const lease = privateLease(), host = h("section.mx-host", { "aria-label": "Cycling routes" });
+    hostMax();
     const screen = h("div.screen.mx-screen.t-routes.m-fitness", {}, rideScreen({ record: recordRide, host, openRide: openDive }));
     routeView = { lease, host, screen };
   }
@@ -1786,6 +1788,7 @@ function openSocial(request) {
 }
 function renderSocial() {
   if (!socialView) {
+    hostMax();
     const lease = privateLease(), host = h("div.mx-host"), screen = h("div.screen.mx-screen.t-social", {}, clubScreen({ host }));
     socialView = { lease, screen, host };
   }
@@ -1804,7 +1807,7 @@ function renderSocial() {
         const activity = S.acts.find(a => a.id === id);
         if (activity) openAct(activity);
         else openTo("#act=" + id);
-      }, upload:()=>openSheet(uploadFilesView), rideMap:rideMapPicture });
+      }, upload:()=>openSheet(uploadFilesView), rideMap:rideMapPicture, noStreak:true, noTitle:true });
     v.controller.draw();
   }).catch(() => {
     if(current()) v.host.replaceChildren(h("button.mx-btn.mx-quiet", { type:"button",text:"Retry loading Fitness +",onclick:renderSocial }));
@@ -1877,7 +1880,20 @@ function render(fresh = false) {
   requestAnimationFrame(() => IFL.settle(window));
   document.title = { activities: "Activities · Fitness", progress: "Progress · Fitness",gallery:"Gallery · Fitness",more:"More · Fitness" }[S.tab] || "Fitness";
 }
+// The new screens' host (max-host.js): this app's state, sheets and openers under the names they use; set once, read
+// again (today's date) before each draw.
+function hostMax() {
+  if (hosted()) return syncMax();
+  setHost({
+    S, P, get TODAY() { return TODAY; }, U, WORKOUTS, h, icon, face, sportIcon, flatten, zoneOf, paceFor, measure, progActs, fitnessSeries,
+    rh, rhDay, rhythmOn, rhythmSaid, plannedOn, wkById, addDays, mondayOf, startOfDay, actsOn, sumOf, load, perSecond,
+    nightsSeries, dayShort, dayLetter, dayName, dist, store, redraw, keep, toast, wide, sheetW, openSheet, FEEL, setFeel,
+    go, recordRide, openWorkout, openDay, rhythmSetup, openAct,
+    openWorkouts: () => openSheet(workoutsView), upload: () => openSheet(uploadFilesView), youMenu, numbers: () => openSheet(numbersView),
+  });
+}
 function renderMax(fresh) {
+  hostMax();
   athlete?.destroy(); athlete = null;
   const tab = maxDestination(S.tab);
   if (tab === "lab" && !labMod.view) { main.setAttribute("aria-busy", "true"); labMod().then(() => S.tab === "lab" && render(fresh), () => main.removeAttribute("aria-busy")); return; }
@@ -1931,8 +1947,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "12.0.1";
-const NEWS = "Fitness 12 is rebuilt from the ground up in Liquid Glass. Today opens on the session’s profile with a readiness score and a three-week form forecast, Train draws the whole block, and the new Lab models your power curve (critical power, W′, modelled FTP), your rider profile, load warnings, intensity, efficiency and a goal with its projected date. Every ride now opens into a deep dive with W′ balance and the matches you burned.";
+const BUILD = "12.1.1";
+const NEWS = "Every screen now has one job. Today is today’s session and whether you’re ready for it. Train is the week ahead and your workouts. The Lab holds all the analysis. Ride gets you out of the door or plans a route. Club is your club’s standings and the feed. You has your totals, streak, rides and numbers. InFlite’s Fitness draws the same screens.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

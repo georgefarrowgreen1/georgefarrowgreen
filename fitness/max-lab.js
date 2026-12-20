@@ -5,8 +5,7 @@
 
 import { cw, analysis, top, panelWith, fig, figs, btn, seg, insightList, meter, num, signedNum, X } from "./max-shell.js";
 import { lines, bars, radar, heat, scatter } from "./max-charts.js";
-import { S, P, TODAY, h, addDays, dayShort, store, redraw, keep, toast, wide, openSheet, chooseFiles } from "./app.js";
-import { uploadFilesView } from "./activities.js";
+import { S, P, TODAY, h, addDays, dayShort, store, redraw, keep, toast, wide, openSheet, upload } from "./max-host.js";
 
 const W = () => (wide() ? 760 : 380);
 const monthShort = (t) => new Date(t).toLocaleDateString("en-GB", { month: "short" });
@@ -18,10 +17,10 @@ export function labView() {
   if (!A.acts.some((a) => a.sport === "ride" && a.sum?.curve)) {
     out.push(h("section.mx-empty", {}, h("h2", { text: "Bring in rides with power" }),
       h("p", { text: "The Lab fits a power-duration model to your best efforts, profiles you as a rider and tracks your load. It needs rides recorded with a power meter or smart trainer." }),
-      btn("Upload rides", () => openSheet(uploadFilesView), { ic: "upload" })));
+      btn("Upload rides", () => upload(), { ic: "upload" })));
     return out;
   }
-  out.push(h("nav.mx-lab-nav", { "aria-label": "Lab sections" }, SECTIONS.map(([id, l]) => h("a", { href: "#lab-" + id, onclick: (e) => { e.preventDefault(); document.getElementById("lab-" + id)?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); } }, l))));
+  out.push(h("nav.mx-lab-nav", { "aria-label": "Lab sections" }, SECTIONS.map(([id, l]) => h("a", { href: "#lab-" + id, onclick: (e) => { e.preventDefault(); e.currentTarget.closest(".mx-screen")?.querySelector("#lab-" + id)?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); } }, l))));
   out.push(curveHero(A));
   out.push(section("profile", "Rider profile", "Your best efforts against riders from untrained to world class, per kilogram"), profileGrid(A));
   out.push(section("curve", "Power curve", "The last 90 days against the 90 before"), curveGrid(A));

@@ -6,7 +6,7 @@
    stage opens with its profile drawing; the seven zone colours carry the data. The --mx-* names below are only aliases
    of the shared tokens, so a palette, light or dark, Glass off or reduced transparency all carry through. */
 
-html.max {
+:is(html.max, .m-fitness) {
   --mx-chalk: var(--ifl-text, var(--text)); --mx-steel: var(--ifl-muted, var(--text-2));
   --mx-rule: var(--ifl-line, var(--line)); --mx-rule-2: color-mix(in srgb, var(--mx-chalk) 22%, transparent);
   --mx-lead: var(--ifl-accent, var(--tint)); --mx-on-lead: var(--ifl-on-accent, var(--on-tint)); --mx-lead-ink: var(--ifl-accent-ink, var(--tint-text));
@@ -14,7 +14,7 @@ html.max {
   --mx-ctl: var(--ifl-pane-control, var(--glass-ctl));
   --mx-good: var(--form-up, #3fd08f); --mx-warn: var(--warn, #ffbd4a); --mx-bad: var(--danger, #ff6a5f); --mx-info: var(--fit, #4aa3ff);
   --mx-fit: var(--fit, #4aa3ff); --mx-fat: var(--fat, #ff6fae); --mx-form: var(--form-up, #3fd08f);
-  --mx-display: var(--font-d); --mx-text: var(--font);
+  --mx-display: var(--font-d, -apple-system, BlinkMacSystemFont, system-ui, sans-serif); --mx-text: var(--font, -apple-system, BlinkMacSystemFont, system-ui, sans-serif);
   --mx-r-hero: 26px; --mx-r: 26px; --mx-r-s: 16px;
 }
 
@@ -150,7 +150,7 @@ html.max .screen.mx-screen { max-width: 1320px; margin: 0 auto; }
 .mx-legend i { width: 10px; height: 10px; border-radius: 3px; }
 
 /* ---- the zone colours (fills for blocks and bars, strokes for lines) ---- */
-html.max { --z1: #8d99ae; --z2: #3d8bfd; --z3: #2fc48a; --z4: #ffd23f; --z5: #ff8f3d; --z6: #ff5a5f; --z7: #b07cff; }
+:is(html.max, .m-fitness) { --z1: #8d99ae; --z2: #3d8bfd; --z3: #2fc48a; --z4: #ffd23f; --z5: #ff8f3d; --z6: #ff5a5f; --z7: #b07cff; }
 .mx-z1 { fill: var(--z1); background: var(--z1); } .mx-z2 { fill: var(--z2); background: var(--z2); } .mx-z3 { fill: var(--z3); background: var(--z3); }
 .mx-z4 { fill: var(--z4); background: var(--z4); } .mx-z5 { fill: var(--z5); background: var(--z5); } .mx-z6 { fill: var(--z6); background: var(--z6); } .mx-z7 { fill: var(--z7); background: var(--z7); }
 .mx-t1 { background: var(--z2); } .mx-t2 { background: var(--z4); } .mx-t3 { background: var(--z6); }
@@ -329,7 +329,7 @@ html.max { --z1: #8d99ae; --z2: #3d8bfd; --z3: #2fc48a; --z4: #ffd23f; --z5: #ff
 
 /* ---- the older parts (sheets, the Routes and Club hosts) keep their own Liquid Glass; only the Club feed's own heading goes, the screen has one ---- */
 html.max .t-social { max-width: none; }
-html.max .mx-club-feed .fhead, html.max .mx-host .fhead { display: none; }
+:is(html.max, .m-fitness) :is(.mx-club-feed, .mx-host) .fhead { display: none; }
 
 /* forced colours: the system's own colours; the accent fills stay readable as buttons */
 @media (forced-colors: active) {
@@ -342,3 +342,31 @@ html.max .mx-club-feed .fhead, html.max .mx-host .fhead { display: none; }
 html.max .tabs.mx-none::before { opacity: 0; }
 html.max .side-me[aria-current="page"] { background: color-mix(in srgb, var(--ifl-nav-tint, var(--ift-tint)) 13%, transparent); }
 .mx-chart .mx-line.mx-ghost { stroke: none; }
+
+/* ---- under InFlite's roof: its header carries the screen's name and line, so a screen's own top keeps only its actions ---- */
+html:not(.max) .m-fitness .mx-top { justify-content: flex-end; }
+html:not(.max) .m-fitness :is(.mx-top-t, .mx-me-btn) { display: none; }
+html:not(.max) .m-fitness .mx-top:not(:has(.mx-top-acts > *)) { display: none; }
+.m-fitness .screen.mx-screen { grid-column: 1 / -1; min-width: 0; max-width: 1320px; width: 100%; margin: 0 auto; }
+
+/* ---- You: your riding, four columns of it under your name ---- */
+.mx-you-hero { padding-bottom: 24px; }
+@media (min-width: 760px) { .mx-you-hero { padding-bottom: 30px; } }
+.mx-tally { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; margin-top: 24px; }
+@media (min-width: 600px) { .mx-tally { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; } }
+@media (min-width: 1180px) { .mx-tally { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.mx-tally-col { min-width: 0; padding-top: 14px; border-top: 1px solid var(--mx-rule); }
+.mx-tally-col h3 { margin: 0 0 12px; color: var(--mx-steel); font: 600 15px/1.2 var(--mx-text); }
+.mx-tally .mx-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.mx-tally .mx-fig dd { font-size: 24px; letter-spacing: -0.6px; }
+.mx-you-hero .mx-id h2 { font-size: 40px; letter-spacing: -1.4px; }
+@media (min-width: 760px) { .mx-you-hero .mx-id h2 { font-size: 52px; } }
+.mx-you-hero .mx-kicker { margin-bottom: 4px; }
+
+/* ---- Ride: the ways out of the door are the screen's opening ---- */
+.mx-launch-hero .mx-pad { min-height: 190px; }
+.mx-launch-hero .mx-pad b { font-size: 26px; }
+.mx-launch-hero .mx-pad.mx-primary { min-height: 230px; }
+.mx-launch-hero .mx-pad.mx-primary b { font-size: 34px; letter-spacing: -1px; }
+@media (min-width: 760px) { .mx-launch-hero .mx-pad.mx-primary { grid-row: span 2; } .mx-launch-hero { grid-template-columns: 1.4fr 1fr; } }
+.mx-launch-hero + .mx-section .mx-section-h { margin-top: 30px; }

@@ -212,8 +212,8 @@ const csp = await p.evaluate(() => window.kit?.state?.csp || []);
 ok(csp.length === 0, 'no CSP violation', csp.join(' | '));
 ok(st.errors.length === 0, 'no page error', st.errors.slice(0, 5).join(' | '));
 const asked = kit.log.filter((x) => /^\/fitness\/roof\//.test(x)).map((x) => x.replace(/\?.*$/, ''));
-ok(asked.every((x) => /^\/fitness\/roof\/(fitness|connector|core|idb|fxui|fxcalc|x|todayview|offers|actsview|progview|planview|fxsettings)\.(js|css)$|^\/fitness\/roof\/(fitness|fxviews)\.css$/.test(x)), 'only Fitness’s own module files asked for', [...new Set(asked)].join(' '));
-ok(['actsview', 'progview', 'planview', 'fxsettings'].every((f) => asked.includes(`/fitness/roof/${f}.js`)), 'each of FXB’s lazy files fetched as it was first needed');
+ok(asked.every((x) => /^\/fitness\/roof\/(fitness|connector|core|idb|fxui|fxcalc|x|todayview|offers|actsview|maxview|planview|fxsettings)\.(js|css)$|^\/fitness\/roof\/(fitness|fxviews)\.css$|^\/fitness\/max\.css$/.test(x)), 'only Fitness’s own module files asked for', [...new Set(asked)].join(' '));
+ok(['maxview', 'planview', 'fxsettings'].every((f) => asked.includes(`/fitness/roof/${f}.js`)), 'each of FXB’s lazy files fetched as it was first needed');
 
 await b.close();
 console.log(`FAILS ${fails}`);

@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "12.0.1";
-export const NEWS = "Fitness 12 is rebuilt from the ground up in Liquid Glass. Today opens on the session’s profile with a readiness score and a three-week form forecast, Train draws the whole block, and the new Lab models your power curve (critical power, W′, modelled FTP), your rider profile, load warnings, intensity, efficiency and a goal with its projected date. Every ride now opens into a deep dive with W′ balance and the matches you burned.";
+export const BUILD = "12.1.1";
+export const NEWS = "Every screen now has one job. Today is today’s session and whether you’re ready for it. Train is the week ahead and your workouts. The Lab holds all the analysis. Ride gets you out of the door or plans a route. Club is your club’s standings and the feed. You has your totals, streak, rides and numbers. InFlite’s Fitness draws the same screens.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
@@ -82,15 +82,21 @@ export async function mount(root, fw) {
   }).catch((error) => { routeCSS = null; throw error; });
   // (each lazy file, through fw.lazy; its literal for roofcontract and C4's lazy list)
   const L = {
-    today: () => fw.lazy((q) => import("./todayview.js" + (q || ""))),
-    feed: () => fw.lazy((q) => import("../social.js" + (q || ""))),
+    // (Fitness 12: Today, Train, Lab (Progress's page), You (Activities'), Ride and Club are the new screens, one view
+    // for them all (maxview.js, made by .tools/maxbundle.mjs), each section drawn by its own name)
+    today: () => fw.lazy((q) => import("./maxview.js" + (q || ""))),
+    feed: () => fw.lazy((q) => import("./maxview.js" + (q || ""))),
+    mtrain: () => fw.lazy((q) => import("./maxview.js" + (q || ""))),
+    social: () => fw.lazy((q) => import("../social.js" + (q || ""))),
+    mlab: () => fw.lazy((q) => import("./maxview.js" + (q || ""))),
+    myou: () => fw.lazy((q) => import("./maxview.js" + (q || ""))),
     acts: () => fw.lazy((q) => import("./actsview.js" + (q || ""))),
-    routes: () => Promise.all([routeStyles(), fw.lazy((q) => import("./routesview.js" + (q || "")))]).then(([, module]) => module),
-    prog: () => fw.lazy((q) => import("./progview.js" + (q || ""))),
+    routes: () => Promise.all([routeStyles(), fw.lazy((q) => import("./maxview.js" + (q || "")))]).then(([, module]) => module),
     plan: () => fw.lazy((q) => import("./planview.js" + (q || ""))),
     set: () => fw.lazy((q) => import("./fxsettings.js" + (q || ""))),
   };
   const loaded = {};
+  ctx.social = L.social;
   const via = (k, name) => (...a) => {
     const mine = episode;
     if (!here(mine)) return Promise.resolve(null);
@@ -102,7 +108,6 @@ export async function mount(root, fw) {
     form: via("acts", "openForm"), upload: via("acts", "openUpload"),
     session: via("plan", "openSession"), workout: via("plan", "openWorkout"), day: via("plan", "openDay"), move: via("plan", "openMove"),
     workouts: via("plan", "openWorkouts"), rhythmSetup: via("plan", "openRhythmSetup"), sendDevice: via("plan", "openSendDevice"),
-    power: via("prog", "openPower"), training: via("prog", "openTraining"), engine: via("prog", "openEngine"), year: via("prog", "openYear"),
     settings: via("set", "openSettings"),
     offer: (id) => openOffer(ctx, id),
   });
@@ -253,7 +258,7 @@ export async function mount(root, fw) {
       destroy() { dead = true; generation++; loading = null; drawn = false; real?.destroy?.(); real = null; },
     };
   };
-  const viewsBySection = { training: "plan", activities: "acts", progress: "prog" };
+  const viewsBySection = { training: "mtrain", activities: "myou", progress: "mlab" };
   const secs = new Map(), views = new Map();
   const section = (container, id, name) => {
     const el = doc.createElement("section");
@@ -289,6 +294,8 @@ export async function mount(root, fw) {
   const personalMenu = id => {
     if (id === workoutPage || athlete?.matches(id,S)) return;
     clearProfile();
+    // (Lab and You are whole screens of their own: no athlete header or page tabs over them)
+    if (id === "progress" || id === "activities") { workoutPage = id; return; }
     if (inYou(id)) {
       athlete = athletePanel(id, {state:S,read:core.sumOf,go:choosePage,social:ctx.openFeed,accountChanged,
         activity:key=>ctx.open.act(key),photo:at=>"/api/fitness/me/photo?v="+encodeURIComponent(at),
@@ -366,7 +373,7 @@ export async function mount(root, fw) {
   };
   const header = ctx.header = () => {
     if (!onScreen) return;
-    const name = shown === "feed" ? "Club" : shown === "routes" ? "Ride" : inYou(shown) ? "You" : shown === "training" ? "Train" : "Today";
+    const name = shown === "feed" ? "Club" : shown === "routes" ? "Ride" : shown === "progress" ? "Lab" : inYou(shown) ? "You" : shown === "training" ? "Train" : "Today";
     fw.header.set({
       sections:false, title:name, compactTitle:name, pick:null, line:lineOf(shown),
       acts: [{ icon: "upload", label: "Add Files", run: () => {

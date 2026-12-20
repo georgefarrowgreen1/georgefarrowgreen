@@ -4,7 +4,7 @@
 
 import * as X from "./max-model.js";
 import { profile as profileChart } from "./max-charts.js";
-import { S, P, TODAY, h, icon, face, go, flatten, zoneOf, paceFor, progActs, fitnessSeries, rh, rhythmOn, plannedOn, wkById, measure, addDays, mondayOf, startOfDay, actsOn } from "./app.js";
+import { S, P, TODAY, h, icon, face, go, flatten, zoneOf, paceFor, progActs, fitnessSeries, rh, rhythmOn, plannedOn, wkById, measure, addDays, mondayOf, startOfDay, actsOn } from "./max-host.js";
 
 export const MAX_TABS = [["today", "Today", "today"], ["training", "Train", "plan"], ["lab", "Lab", "lab"], ["routes", "Ride", "ride"], ["feed", "Club", "team"]];
 export const maxDestination = (id) => (["progress"].includes(id) ? "lab" : ["activities", "gallery", "more", "you"].includes(id) ? "you" : id === "groups" ? "feed" : id === "plan" ? "training" : id);

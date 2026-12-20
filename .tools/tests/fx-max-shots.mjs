@@ -2,6 +2,7 @@
 // riding with power (a rider whose fitness builds through the year), recent rides readable second by second, and a
 // club with its month's standings.
 //   SHOTS=dir node .tools/tests/fx-max-shots.mjs        (THEMES=dark,light  SIZES=phone,desktop  SCREENS=today,lab,...)
+//   ROOF=1 draws them as InFlite's Fitness module, on the framework's kit page (roofkit/serve.mjs, the inflite repo beside)
 import { chromium } from "playwright";
 import { existsSync, mkdirSync } from "node:fs";
 import { routeFitness, meAnswer } from "./mocks/fitnessmock.mjs";
@@ -10,7 +11,10 @@ import { startOfDay, addDays, mondayOf } from "../../fitness/workouts.js";
 
 const out = process.env.SHOTS || "/tmp/fx-max";
 mkdirSync(out, { recursive: true });
-const base = "https://fitness.localhost";
+const ROOF = !!process.env.ROOF;
+const kitServe = ROOF ? await import("./roofkit/serve.mjs") : null;
+const base = ROOF ? kitServe.KIT : "https://fitness.localhost";
+const SEC = { today: "today", training: "training", lab: "progress", routes: "routes", feed: "feed", you: "activities" };
 const DAY = 86400000;
 
 // ---- a year of riding ----
@@ -98,13 +102,14 @@ function account() {
 }
 const STANDINGS = [["Alex Morgan", "alex", 1312], ["Sam Taylor", "sam", 1188], ["Priya Shah", "priya", 1104], ["Jonny Okafor", "jonny", 962], ["Megan Hart", "megan", 811], ["Tom Reilly", "tom", 645], ["Chloe Evans", "chloe", 503], ["Ben Ward", "ben", 377]];
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
 const sizes = [["phone", 390, 844], ["desktop", 1440, 960]].filter(([l]) => (process.env.SIZES || "phone,desktop").split(",").includes(l));
 const screens = (process.env.SCREENS || "today,training,lab,routes,feed,you,dive").split(",");
 for (const [label, width, height] of sizes) for (const theme of (process.env.THEMES || "dark").split(",")) {
-  const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: "en-GB", timezoneId: "Europe/London", isMobile: width < 700, hasTouch: width < 700, serviceWorkers: "block", deviceScaleFactor: Number(process.env.DPR || 1) });
+  const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: "en-GB", timezoneId: "Europe/London", isMobile: width < 700, hasTouch: width < 700, serviceWorkers: "block", reducedMotion: "reduce", deviceScaleFactor: Number(process.env.DPR || 1) });
   await ctx.addInitScript(() => { localStorage.setItem("fitness:welcomed", "true"); localStorage.setItem("fitness:asked", String(new Date().setHours(0, 0, 0, 0))); });
-  await ctx.route("**/*", (r) => {
+  if (ROOF) await kitServe.serveKit(ctx, { main: new URL("../../", import.meta.url).pathname, ifl: new URL("../../../inflite/", import.meta.url).pathname });
+  else await ctx.route("**/*", (r) => {
     const { pathname, origin } = new URL(r.request().url());
     const path = new URL("../../fitness/" + (pathname === "/" ? "index.html" : pathname.slice(1)), import.meta.url).pathname;
     if (pathname === "/version") return r.fulfill({ json: { build: null } });
@@ -119,16 +124,29 @@ for (const [label, width, height] of sizes) for (const theme of (process.env.THE
   await ctx.route(base + "/api/fitness/social", (r) => {
     const b = JSON.parse(r.request().postData() || "{}");
     if (b.op === "board") return r.fulfill({ json: { month: "2026-12", standings: STANDINGS.map(([name, handle, km], i) => ({ name, handle, id: "p" + i, metres: km * 1000 })) } });
-    return r.fulfill({ json: { me: { id: "p1", name: "Sam Taylor", handle: "sam", notices: false }, clubs: [{ id: "c1", name: "Bristol Road Club", joined: true, mine: false, sport: "ride", members: 48 }], events: [], posts: [], people: [], more: false } });
+    return r.fulfill({ json: { me: { id: "p1", name: "Sam Taylor", handle: "sam", notices: false }, clubs: [{ id: "c1", name: "Bristol Road Club", joined: true, mine: false, sport: "ride", members: 48, goal: 1500, month: "2026-12" }], events: [], posts: [], people: [], more: false } });
   });
   const p = await ctx.newPage();
   p.on("pageerror", (e) => console.log("pageerror", e.message));
   p.on("console", (m) => { if (m.type() === "error") console.log("console", m.text().slice(0, 200)); });
-  await p.goto(base + "/#today");
+  if (ROOF) {
+    await p.goto(`${base}/?module=/fitness/roof/fitness.js&apps=weather,fitness`);
+    await p.waitForFunction(() => !!window.kit?.ready, null, { timeout: 15000 });
+    await p.evaluate(() => window.kit.F.nav.go("/fitness/#today"));
+  } else await p.goto(base + "/#today");
   await p.waitForSelector(".mx-screen", { timeout: 20000 }).catch(() => console.log("no mx-screen"));
   await p.waitForTimeout(1500);
   for (const sc of screens) {
     const tag = `${label}-${theme}-${sc}`;
+    if (ROOF && sc === "dive") continue;
+    if (ROOF) {
+      await p.locator(`[data-destination=${SEC[sc]}]`).first().click();
+      await p.waitForTimeout(sc === "lab" ? 2600 : 1800);
+      await p.evaluate(() => scrollTo(0, 0));
+      await p.screenshot({ path: `${out}/${tag}.png` });
+      if (process.env.FULL !== "0") await p.screenshot({ path: `${out}/${tag}-full.png`, fullPage: true });
+      continue;
+    }
     if (sc === "dive") {
       await p.evaluate(() => { location.hash = "#you"; });
       await p.waitForTimeout(800);

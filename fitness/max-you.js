@@ -1,33 +1,39 @@
-// Fitness Max: You (who you are as a rider, your numbers, everything you've ridden) and a ride's deep dive: its verdict,
-// its W′ story (the matches burned), what was left late on, how heart rate held to power, and its traces. Drawn by
-// app.js render; the dive is a sheet over any screen.
+// Fitness Max: You. One job: your record. What you've ridden this week, month and year and your streak, every activity
+// by month, and the numbers everything is worked out from. What those rides say about you is the Lab's. And a ride's
+// deep dive: its verdict, its W′ story (the matches burned), what was left late on, how heart rate held to power, and
+// its traces. Drawn by app.js render; the dive is a sheet over any screen.
 
 import { analysis, top, panel, panelWith, fig, figs, btn, num, signedNum, hm, X, seg } from "./max-shell.js";
 import { lines, trace, bars } from "./max-charts.js";
-import { S, P, TODAY, h, icon, go, sumOf, load, perSecond, openSheet, dist, dayShort, sportIcon, chooseFiles, youMenu, openAccount, numbersView, openPreferences, store, redraw, wide, face, sheetW } from "./app.js";
-import { openAct, uploadFilesView } from "./activities.js";
+import { S, P, TODAY, h, icon, go, sumOf, load, perSecond, openSheet, dist, dayShort, sportIcon, youMenu, numbers, store, redraw, wide, face, sheetW, openAct, upload } from "./max-host.js";
 
 export function maxYou() {
-  const A = analysis(), p = P(), acts = A.acts;
-  const year = X.totals(acts, new Date(new Date(TODAY).getFullYear(), 0, 1).getTime(), Infinity, null);
-  const out = [top("You", S.me?.handle ? `@${S.me.handle}` : null,
-    btn("Upload", () => openSheet(uploadFilesView), { kind: "quiet", ic: "upload", small: true }),
+  const A = analysis(), p = P(), acts = A.acts, now = new Date(TODAY);
+  const since = acts.length ? new Date(Math.min(...acts.map((a) => a.start))).getFullYear() : null;
+  const out = [top("You", S.me?.handle ? `@${S.me.handle}` : "Everything you've ridden",
+    btn("Upload", () => upload(), { kind: "quiet", ic: "upload", small: true }),
     h("button.mx-btn.mx-quiet.mx-small", { type: "button", onclick: (e) => youMenu(e.currentTarget), "aria-label": "Settings and your account" }, icon("sliders", 16, 2.2), "Settings"))];
-  out.push(h("div.mx-grid", {},
-    h("section.mx-panel.mx-s5", {},
-      h("div.mx-id", {}, h("span.mx-avatar", {}, face()), h("div", {}, h("h2", { text: S.me?.name || "You" }),
-        h("p", { text: A.profile?.type ? `${A.profile.type}, ${A.weight ? (p.ftp / A.weight).toFixed(2) + " W/kg" : p.ftp + " W"}` : `${acts.length} activities` }))),
-      h("dl.mx-figs.mx-3", { vars: { "margin-top": "20px" } },
-        fig(`${new Date(TODAY).getFullYear()} rides`, num(year.rides)), fig("Distance", num(year.km), "km"), fig("Climbing", num(year.climb), "m"))),
-    h("section.mx-panel.mx-s7", {},
+  // (your riding, three spans and a streak: rides only, as the Lab analyses them)
+  const rides = acts.filter((a) => a.sport === "ride");
+  const span = (from) => X.totals(rides, from, Infinity);
+  const week = span(TODAY - ((now.getDay() + 6) % 7) * 864e5), month = span(new Date(now.getFullYear(), now.getMonth(), 1).getTime()), year = span(new Date(now.getFullYear(), 0, 1).getTime());
+  const streak = X.streak(acts, TODAY);
+  out.push(h("section.mx-hero.mx-you-hero", { "aria-label": "Your riding" },
+    h("div.mx-hero-top", {},
+      h("div.mx-id", {}, h("span.mx-avatar", {}, face()), h("div", {}, h("p.mx-kicker", { text: since ? `Riding with Fitness since ${since}` : "Welcome" }), h("h2", { text: S.me?.name || "You" })))),
+    h("div.mx-tally", {},
+      tally("This week", week), tally(now.toLocaleDateString("en-GB", { month: "long" }), month), tally(String(now.getFullYear()), year),
+      h("div.mx-tally-col", {}, h("h3", { text: "Streak" }), h("dl.mx-figs", {}, fig("Days in a row", num(streak)), fig("Activities", num(acts.length)))))));
+  out.push(h("div.mx-grid", {}, log(acts),
+    h("section.mx-panel.mx-s4", {},
       h("div.mx-panel-head", {}, h("div", {}, h("h2", { text: "Your numbers" }), h("p", { text: "What every zone, target and stress score is worked out from" })),
-        btn("Change", () => openSheet(numbersView), { kind: "quiet", small: true })),
-      figs(4, fig("FTP", num(p.ftp), "W", A.model ? `Modelled ${A.model.mftp} W` : null, A.model && Math.abs(A.model.mftp - p.ftp) >= p.ftp * 0.03 ? (A.model.mftp > p.ftp ? "mx-up" : "mx-down") : ""),
-        fig("Weight", num(p.weight, 1), "kg"), fig("Threshold HR", num(p.lthr), "bpm"), fig("Max HR", num(p.maxHr), "bpm")),
+        btn("Change", () => numbers(), { kind: "quiet", small: true })),
+      h("dl.mx-figs", {}, fig("FTP", num(p.ftp), "W"), fig("Weight", num(p.weight, 1), "kg"), fig("Threshold HR", num(p.lthr), "bpm"), fig("Max HR", num(p.maxHr), "bpm")),
       zoneTable(p.ftp))));
-  out.push(log(acts));
   return out;
 }
+const tally = (label, t) => h("div.mx-tally-col", {}, h("h3", { text: `${label}` }),
+  h("dl.mx-figs", {}, fig("Distance", num(t.km), "km"), fig("Climbing", num(t.climb), "m"), fig("Time", hm(t.hours * 3600)), fig("Rides", num(t.rides))));
 
 function zoneTable(ftp) {
   const tops = [0.55, 0.75, 0.9, 1.05, 1.2, 1.5];
@@ -44,7 +50,7 @@ function log(acts) {
     if (!months.has(k)) months.set(k, []);
     months.get(k).push(a);
   }
-  return h("section.mx-panel.mx-acts", { vars: { "margin-top": "18px" } },
+  return h("section.mx-panel.mx-acts.mx-s8", {},
     h("div.mx-panel-head", {}, h("div", {}, h("h2", { text: "Activities" }), h("p", { text: `${shown.length} in all` })),
       seg("Sport", [["all", "All"], ["ride", "Rides"], ["run", "Runs"], ["swim", "Swims"]], sport, (v) => { store.set("mx-log-sport", v); redraw(); })),
     [...months].map(([m, xs]) => h("div", {}, h("h3.mx-note", { text: m, vars: { margin: "18px 0 4px", "font-weight": "600" } }),
