@@ -82,6 +82,10 @@ html.max .screen.mx-screen { max-width: 1320px; margin: 0 auto; }
 @media (min-width: 760px) { .mx-hero-chart { margin: 26px -32px 0; } }
 .mx-hero-chart .mx-chart { display: block; width: 100%; height: auto; }
 .mx-hero-acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px 0 20px; }
+/* (Lab's figures, and under them the offer to train by the model's FTP: a line saying both, its button beside it) */
+.mx-hero-figs { display: grid; gap: 16px; min-width: 0; }
+.mx-ftp-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 12px 12px 16px; border-radius: var(--ifl-radius-row, 16px); background: var(--mx-well-2); }
+.mx-ftp-offer p { flex: 1 1 200px; margin: 0; color: var(--mx-steel); font-size: 14px; line-height: 1.35; }
 
 /* ---- figures ---- */
 .mx-figs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; margin: 0; }
@@ -174,6 +178,20 @@ html.max .screen.mx-screen { max-width: 1320px; margin: 0 auto; }
 .mx-chart .mx-hr { stroke: var(--mx-fat); stroke-width: 1.4; }
 .mx-chart .mx-wbal { stroke: var(--mx-lead); stroke-width: 2; } .mx-chart .mx-area.mx-wbal { fill: var(--mx-lead); opacity: 0.12; }
 .mx-chart .mx-band { fill: var(--mx-chalk); opacity: 0.045; }
+/* the power curve's: your bests bold, over a wash that fades to the floor; the model a fine line of the text's colour;
+   CP's level across, named at the right; faint guides down from each duration */
+.mx-chart .mx-fade { stroke: none; }
+.mx-chart .mx-stop-top.mx-lead { stop-color: var(--mx-lead); stop-opacity: 0.32; } .mx-chart .mx-stop-end.mx-lead { stop-color: var(--mx-lead); stop-opacity: 0; }
+.mx-chart .mx-line.mx-best { stroke-width: 3; }
+.mx-chart .mx-model { stroke: var(--mx-chalk); stroke-width: 1.5; opacity: 0.7; }
+.mx-chart .mx-vgrid { opacity: 0.55; }
+.mx-chart .mx-ref { stroke: var(--mx-chalk); stroke-width: 1; stroke-dasharray: 2 4; opacity: 0.5; }
+.mx-chart .mx-ref-label { fill: var(--mx-steel); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mx-chart .mx-dot.mx-now { stroke: var(--mx-lead); stroke-width: 2; fill: var(--ifl-surface, var(--mx-lead)); }
+.mx-legend-lines i { width: 18px; height: 0; border-radius: 0; border-top: 3px solid var(--mx-lead); }
+.mx-legend-lines i.mx-key-model { border-top: 1.5px solid var(--mx-chalk); opacity: 0.7; }
+.mx-legend-lines i.mx-key-prev { border-top: 1.5px dashed var(--mx-steel); }
+.mx-chart .mx-line.mx-steel.mx-dash { stroke-width: 1.5; stroke-dasharray: 4 4; }
 .mx-chart .mx-band.mx-good { fill: var(--mx-good); opacity: 0.08; } .mx-chart .mx-band.mx-warn { fill: var(--mx-warn); opacity: 0.08; } .mx-chart .mx-band.mx-bad { fill: var(--mx-bad); opacity: 0.08; }
 .mx-chart .mx-marker { stroke: var(--mx-lead); stroke-width: 1.5; stroke-dasharray: 3 3; }
 .mx-chart .mx-marker-label { fill: var(--mx-lead-ink); font-size: 11.5px; font-weight: 600; }

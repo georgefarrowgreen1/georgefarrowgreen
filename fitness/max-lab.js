@@ -37,26 +37,35 @@ const section = (id, title, sub) => h("div.mx-section-h.mx-section", { id: "lab-
 function curveHero(A) {
   const m = A.model, ds = X.DURATIONS.filter((t) => A.curve90[t]);
   const best = ds.map((t) => [t, A.curve90[t].w]);
+  // (everything over the durations you have a best for: the model and the 90 days before don't run on past them)
+  const t0 = ds[0] ?? 5, t1 = ds.at(-1) ?? 3600, inside = (t) => t >= t0 && t <= t1;
   const prevCurve = X.bestCurve(A.acts, addDays(TODAY, -180), addDays(TODAY, -90));
-  const prev = X.DURATIONS.filter((t) => prevCurve[t]).map((t) => [t, prevCurve[t].w]);
-  const model = m ? X.MODEL_AT.filter((t) => t >= 3).map((t) => [t, m.power(t)]) : [];
+  const prev = X.DURATIONS.filter((t) => prevCurve[t] && inside(t)).map((t) => [t, prevCurve[t].w]);
+  const model = m ? [...new Set([t0, ...X.MODEL_AT.filter(inside), t1])].sort((a, b) => a - b).map((t) => [t, m.power(t)]) : [];
   const lbl = (t) => (t < 60 ? `${t}s` : t < 3600 ? `${t / 60}m` : `${t / 3600}h`);
-  const xTicks = [5, 15, 60, 300, 1200, 3600].map((t) => [t, lbl(t)]);
+  const xTicks = [5, 15, 60, 300, 1200, 3600].filter(inside).map((t) => [t, lbl(t)]);
+  const offer = m && P().ftp && Math.abs(m.mftp - P().ftp) >= 3 && m.sure;
+  const cpSaid = !A.prev ? null : m.cp === A.prev.cp ? "Same as the 90 days before" : `${signedNum(m.cp - A.prev.cp)} W on the 90 days before`;
   const wkg = (w) => (A.weight ? `${(w / A.weight).toFixed(2)} W/kg` : null);
   const type = A.profile?.type;
   return h("section.mx-hero", { "aria-label": "Power-duration model" },
     h("div.mx-hero-top", {},
       h("div.mx-hero-t", {}, h("p.mx-kicker", { text: "Your power, the last 90 days" }), h("h2", { text: type || (m ? `${m.mftp} W` : "Your power") }),
         h("p.mx-hero-why", { text: A.profile?.line || (m ? "" : "A few more hard efforts from 2 to 20 minutes and the model can be fitted.") })),
-      m && figs(4, fig("Modelled FTP", num(m.mftp), "W", wkg(m.mftp)), fig("Critical power", num(m.cp), "W", A.prev ? `${signedNum(m.cp - A.prev.cp)} W on before` : null, A.prev ? (m.cp >= A.prev.cp ? "mx-up" : "mx-down") : ""),
-        fig("W′", num(m.wPrime / 1000, 1), "kJ", "Above-CP reserve"), fig("Held for", m.tte ? `${Math.round(m.tte / 60)}` : "—", "min", "Time at modelled FTP"))),
+      m && h("div.mx-hero-figs", {}, figs(4, fig("Modelled FTP", num(m.mftp), "W", wkg(m.mftp)), fig("Critical power", num(m.cp), "W", cpSaid, !A.prev || m.cp === A.prev.cp ? "" : m.cp > A.prev.cp ? "mx-up" : "mx-down"),
+        fig("W′", num(m.wPrime / 1000, 1), "kJ", "Above-CP reserve"), fig("Held for", m.tte ? `${Math.round(m.tte / 60)}` : "—", "min", "Time at modelled FTP")),
+        // (the model's FTP against the one you train by, and the way to take it: with the figures it's about)
+        offer && h("div.mx-ftp-offer", {}, h("p", {}, `You train by ${num(P().ftp)} W; your rides say ${num(m.mftp)} W.`),
+          btn(`Use ${num(m.mftp)} W as FTP`, () => setFtp(m.mftp), { small: true })))),
     h("div.mx-hero-chart", {}, lines({ series: [
+      { pts: best, cls: "mx-lead", area: true, fade: true, areaOnly: true },
       ...(prev.length > 1 ? [{ pts: prev, cls: "mx-steel", dash: true }] : []),
-      { pts: model, cls: "mx-fitl", smooth: true },
-      { pts: best, cls: "mx-lead", area: true },
-    ], dots: best.map(([t, w]) => ({ x: t, y: w, cls: "mx-now", title: `${lbl(t)}: ${Math.round(w)} W` })), logX: true, xTicks, w: cw(12, { bleed: true }), h: wide() ? 300 : 240, pad: [18, 30, 28, 58], yFmt: (v) => `${v} W`, zero: true, label: "Best power for each duration, with the model fitted through it" })),
-    h("div.mx-hero-acts", {}, h("div.mx-legend", {}, h("span", {}, h("i", { vars: { background: "var(--mx-lead)" } }), "Your bests"), h("span", {}, h("i", { vars: { background: "var(--mx-fit)" } }), "Model"), prev.length > 1 && h("span", {}, h("i", { vars: { background: "var(--mx-steel)" } }), "The 90 days before")),
-      m && P().ftp && Math.abs(m.mftp - P().ftp) >= 3 && m.sure && btn(`Use ${m.mftp} W as FTP`, () => setFtp(m.mftp), { small: true, kind: "quiet" })));
+      { pts: model, cls: "mx-model" },
+      { pts: best, cls: "mx-lead mx-best" },
+    ], dots: best.map(([t, w]) => ({ x: t, y: w, r: 3.5, cls: "mx-now", title: `${lbl(t)}: ${num(Math.round(w))} W` })),
+    hlines: m ? [{ y: m.cp, label: `CP ${num(m.cp)} W`, cls: "mx-cp", left: true }] : [],
+    logX: true, xTicks, xGrid: true, yN: 6, w: cw(12, { bleed: true }), h: wide() ? 320 : 260, pad: [18, 24, 28, 58], yFmt: (v) => `${num(v)} W`, yMin: 0, label: "Best power for each duration, with the model fitted through it" })),
+    h("div.mx-hero-acts", {}, h("div.mx-legend.mx-legend-lines", {}, h("span", {}, h("i.mx-key-best"), "Your bests"), m && h("span", {}, h("i.mx-key-model"), "Model"), prev.length > 1 && h("span", {}, h("i.mx-key-prev"), "The 90 days before"))));
 }
 function setFtp(v) {
   P().ftp = v; P().set = [...new Set([...(P().set || []), "ftp"])];

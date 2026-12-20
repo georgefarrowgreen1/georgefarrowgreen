@@ -1316,7 +1316,9 @@ dialog.sheet.fresh .stats .stat:nth-child(5) { animation-delay: 64ms; } dialog.s
 .checkin-said, .screen.in .checkin.done { animation: pop-in 0.4s var(--ease-out); }
 @media (prefers-reduced-motion: reduce) {
   .screen.in > *, .screen.in .group > .row, .says .say, dialog.sheet.fresh .sheet-body > *, dialog.sheet.fresh .stats .stat, .chart .l-fit, .p-hero-chart .ln, .p-ftp .ln, .heading .rh-line, .chart .a-fit,
-  .profile svg, .tab[aria-current="page"] svg, .maplibregl-canvas, .checkin-said, .checkin.done { animation: none !important; stroke: var(--fit); }
+  .profile svg, .tab[aria-current="page"] svg, .maplibregl-canvas, .checkin-said, .checkin.done { animation: none !important; }
+  /* (the drawn lines' colour, as drawing gives it; not the screen's: a stroke there reaches every chart's text) */
+  :is(.screen.in, dialog.sheet.fresh) :is(.chart .l-fit, .p-hero-chart .ln, .p-ftp .ln, .heading .rh-line.up:not(.ahead)) { stroke: var(--fit); }
 }
 
 /* (the check-in, open: the whole width, Done on the title's line, the answer a heading and its detail) */

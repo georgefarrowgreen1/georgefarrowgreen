@@ -10,9 +10,10 @@ export function s(tag, attrs = {}, ...kids) {
   return el;
 }
 const r1 = (v) => Math.round(v * 10) / 10;
+let gradN = 0;
 const box = (w, h, label, cls = "") => s("svg", { viewBox: `0 0 ${w} ${h}`, class: "mx-chart " + cls, role: "img", "aria-label": label, preserveAspectRatio: "xMidYMid meet" });
 const path = (pts) => pts.map(([x, y], i) => `${i ? "L" : "M"}${r1(x)} ${r1(y)}`).join("");
-// a smooth line through points (monotone cubic, so it never overshoots a peak)
+// a smooth line through points (monotone cubic, Fritsch–Carlson: it never overshoots a point, nor dips between two)
 function smooth(pts) {
   if (pts.length < 3) return path(pts);
   const n = pts.length, d = [], m = [];
@@ -20,6 +21,11 @@ function smooth(pts) {
   m.push(d[0]);
   for (let i = 1; i < n - 1; i++) m.push(d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2);
   m.push(d[n - 2]);
+  for (let i = 0; i < n - 1; i++) {
+    if (!d[i]) { m[i] = m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], t = a * a + b * b;
+    if (t > 9) { const k = 3 / Math.sqrt(t); m[i] = k * a * d[i]; m[i + 1] = k * b * d[i]; }
+  }
   let out = `M${r1(pts[0][0])} ${r1(pts[0][1])}`;
   for (let i = 0; i < n - 1; i++) {
     const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], dx = (x1 - x0) / 3;
@@ -28,7 +34,7 @@ function smooth(pts) {
   return out;
 }
 const niceStep = (span, n = 4) => { const raw = span / n, p = 10 ** Math.floor(Math.log10(raw || 1)), f = raw / p; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p; };
-export function ticks(lo, hi, n = 4) { const st = niceStep(hi - lo, n), out = []; for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(Math.round(v * 1e6) / 1e6); return out; }
+export function ticks(lo, hi, n = 4) { const st = niceStep(hi - lo, n), out = []; for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(Math.round(v * 1e6) / 1e6 + 0); return out; }
 
 // A workout's profile: blocks [{ secs, from, to (shares of FTP), zone (1–7) }] side by side in zone colours, each as
 // tall as it's hard, a ramp as a slope, with FTP's line and room over the hardest. No gaps between a session's
@@ -62,7 +68,7 @@ export const profileTop = (lists) => Math.max(1.3, ...lists.flat().map((b) => Ma
 
 // Lines over time (or any x): series [{ pts: [[x, y]], cls, area: bool, dash: bool, smooth: bool }], bands
 // [{ y0, y1, cls }], xTicks [[x, label]], a marker { x, label }, yFmt
-export function lines({ series = [], bands = [], xTicks = [], yTicks = null, marker = null, w = 640, h = 220, pad = [16, 12, 26, 38], label = "Chart", yMin = null, yMax = null, yFmt = (v) => String(v), zero = false, logX = false, dots = [] } = {}) {
+export function lines({ series = [], bands = [], xTicks = [], yTicks = null, marker = null, w = 640, h = 220, pad = [16, 12, 26, 38], label = "Chart", yMin = null, yMax = null, yFmt = (v) => String(v), zero = false, logX = false, dots = [], hlines = [], xGrid = false, yN = 4 } = {}) {
   const [pt, pr, pb, pl] = pad, iw = w - pl - pr, ih = h - pt - pb;
   const all = series.flatMap((x) => x.pts).filter(([x, y]) => finite(x) && finite(y));
   if (!all.length) return box(w, h, label);
@@ -76,18 +82,37 @@ export function lines({ series = [], bands = [], xTicks = [], yTicks = null, mar
   const X = (v) => pl + ((fx(v) - x0) / (x1 - x0 || 1)) * iw, Y = (v) => pt + ih - ((v - y0) / (y1 - y0)) * ih;
   const svg = box(w, h, label);
   for (const b of bands) svg.append(s("rect", { x: pl, width: iw, y: r1(Y(Math.min(y1, b.y1))), height: r1(Math.max(0, Y(Math.max(y0, b.y0)) - Y(Math.min(y1, b.y1)))), class: "mx-band " + (b.cls || "") }));
-  for (const v of yTicks || ticks(y0, y1, 4)) {
+  for (const v of yTicks || ticks(y0, y1, yN)) {
     if (v < y0 || v > y1) continue;
     svg.append(s("line", { x1: pl, x2: w - pr, y1: r1(Y(v)), y2: r1(Y(v)), class: "mx-grid" + (v === 0 ? " mx-zero" : "") }),
       s("text", { x: pl - 8, y: r1(Y(v) + 4), class: "mx-tick", "text-anchor": "end" }, yFmt(v)));
   }
-  for (const [x, l] of xTicks) svg.append(s("text", { x: r1(X(x)), y: h - 6, class: "mx-tick", "text-anchor": "middle" }, l));
+  for (const [x, l] of xTicks) {
+    if (xGrid) svg.append(s("line", { x1: r1(X(x)), x2: r1(X(x)), y1: pt, y2: pt + ih, class: "mx-grid mx-vgrid" }));
+    svg.append(s("text", { x: r1(X(x)), y: h - 6, class: "mx-tick", "text-anchor": "middle" }, l));
+  }
+  // reference lines across (a threshold: CP, FTP), each with its name above it, at the right (or the left, left: true)
+  for (const l of hlines) {
+    if (!finite(l.y) || l.y < y0 || l.y > y1) continue;
+    svg.append(s("line", { x1: pl, x2: w - pr, y1: r1(Y(l.y)), y2: r1(Y(l.y)), class: "mx-ref " + (l.cls || "") }));
+    if (l.label) svg.append(s("text", { x: l.left ? pl + 8 : w - pr, y: r1(Y(l.y) - 6), class: "mx-ref-label " + (l.cls || ""), "text-anchor": l.left ? "start" : "end" }, l.label));
+  }
   for (const se of series) {
     const p = se.pts.filter(([x, y]) => finite(x) && finite(y)).map(([x, y]) => [X(x), Y(y)]);
     if (!p.length) continue;
     const d = se.smooth === false ? path(p) : smooth(p);
-    if (se.area) svg.append(s("path", { d: d + `L${r1(p.at(-1)[0])} ${r1(Y(Math.max(y0, 0)))}L${r1(p[0][0])} ${r1(Y(Math.max(y0, 0)))}Z`, class: "mx-area " + (se.cls || "") }));
-    svg.append(s("path", { d, class: "mx-line " + (se.cls || "") + (se.dash ? " mx-dash" : "") }));
+    if (se.area) {
+      // (fading to nothing at the floor: a gradient the stops' classes colour)
+      let fill = null;
+      if (se.fade) {
+        const id = "mxg" + ++gradN;
+        svg.append(s("defs", {}, s("linearGradient", { id, x1: 0, x2: 0, y1: 0, y2: 1 },
+          s("stop", { offset: 0, class: "mx-stop-top " + (se.cls || "") }), s("stop", { offset: 1, class: "mx-stop-end " + (se.cls || "") }))));
+        fill = `url(#${id})`;
+      }
+      svg.append(s("path", { d: d + `L${r1(p.at(-1)[0])} ${r1(Y(Math.max(y0, 0)))}L${r1(p[0][0])} ${r1(Y(Math.max(y0, 0)))}Z`, fill, class: fill ? "mx-fade" : "mx-area " + (se.cls || "") }));
+    }
+    if (!se.areaOnly) svg.append(s("path", { d, class: "mx-line " + (se.cls || "") + (se.dash ? " mx-dash" : "") }));
   }
   for (const d of dots) svg.append(s("circle", { cx: r1(X(d.x)), cy: r1(Y(d.y)), r: d.r || 3.5, class: "mx-dot " + (d.cls || "") }, d.title ? s("title", {}, d.title) : null));
   if (marker && finite(marker.x)) {

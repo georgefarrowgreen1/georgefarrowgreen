@@ -721,6 +721,7 @@ function s(tag, attrs = {}, ...kids) {
   return el;
 }
 var r1 = (v) => Math.round(v * 10) / 10;
+var gradN = 0;
 var box = (w, h3, label, cls = "") => s("svg", { viewBox: `0 0 ${w} ${h3}`, class: "mx-chart " + cls, role: "img", "aria-label": label, preserveAspectRatio: "xMidYMid meet" });
 var path = (pts) => pts.map(([x, y], i) => `${i ? "L" : "M"}${r1(x)} ${r1(y)}`).join("");
 function smooth(pts) {
@@ -730,6 +731,18 @@ function smooth(pts) {
   m.push(d[0]);
   for (let i = 1; i < n - 1; i++) m.push(d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2);
   m.push(d[n - 2]);
+  for (let i = 0; i < n - 1; i++) {
+    if (!d[i]) {
+      m[i] = m[i + 1] = 0;
+      continue;
+    }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], t = a * a + b * b;
+    if (t > 9) {
+      const k = 3 / Math.sqrt(t);
+      m[i] = k * a * d[i];
+      m[i + 1] = k * b * d[i];
+    }
+  }
   let out = `M${r1(pts[0][0])} ${r1(pts[0][1])}`;
   for (let i = 0; i < n - 1; i++) {
     const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], dx = (x1 - x0) / 3;
@@ -743,7 +756,7 @@ var niceStep = (span, n = 4) => {
 };
 function ticks(lo, hi, n = 4) {
   const st = niceStep(hi - lo, n), out = [];
-  for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(Math.round(v * 1e6) / 1e6);
+  for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(Math.round(v * 1e6) / 1e6 + 0);
   return out;
 }
 function profile(blocks, { w = 640, h: h3 = 180, label = "Session profile", max = null, animate = true, ftp = true } = {}) {
@@ -771,7 +784,7 @@ function profile(blocks, { w = 640, h: h3 = 180, label = "Session profile", max 
   return svg;
 }
 var profileTop = (lists) => Math.max(1.3, ...lists.flat().map((b) => Math.max(b.from, b.to ?? b.from))) * 1.12;
-function lines({ series: series2 = [], bands = [], xTicks = [], yTicks = null, marker = null, w = 640, h: h3 = 220, pad = [16, 12, 26, 38], label = "Chart", yMin = null, yMax = null, yFmt = (v) => String(v), zero = false, logX = false, dots = [] } = {}) {
+function lines({ series: series2 = [], bands = [], xTicks = [], yTicks = null, marker = null, w = 640, h: h3 = 220, pad = [16, 12, 26, 38], label = "Chart", yMin = null, yMax = null, yFmt = (v) => String(v), zero = false, logX = false, dots = [], hlines = [], xGrid = false, yN = 4 } = {}) {
   const [pt, pr, pb, pl] = pad, iw = w - pl - pr, ih = h3 - pt - pb;
   const all = series2.flatMap((x) => x.pts).filter(([x, y]) => finite2(x) && finite2(y));
   if (!all.length) return box(w, h3, label);
@@ -790,20 +803,41 @@ function lines({ series: series2 = [], bands = [], xTicks = [], yTicks = null, m
   const X2 = (v) => pl + (fx(v) - x0) / (x1 - x0 || 1) * iw, Y = (v) => pt + ih - (v - y0) / (y1 - y0) * ih;
   const svg = box(w, h3, label);
   for (const b of bands) svg.append(s("rect", { x: pl, width: iw, y: r1(Y(Math.min(y1, b.y1))), height: r1(Math.max(0, Y(Math.max(y0, b.y0)) - Y(Math.min(y1, b.y1)))), class: "mx-band " + (b.cls || "") }));
-  for (const v of yTicks || ticks(y0, y1, 4)) {
+  for (const v of yTicks || ticks(y0, y1, yN)) {
     if (v < y0 || v > y1) continue;
     svg.append(
       s("line", { x1: pl, x2: w - pr, y1: r1(Y(v)), y2: r1(Y(v)), class: "mx-grid" + (v === 0 ? " mx-zero" : "") }),
       s("text", { x: pl - 8, y: r1(Y(v) + 4), class: "mx-tick", "text-anchor": "end" }, yFmt(v))
     );
   }
-  for (const [x, l] of xTicks) svg.append(s("text", { x: r1(X2(x)), y: h3 - 6, class: "mx-tick", "text-anchor": "middle" }, l));
+  for (const [x, l] of xTicks) {
+    if (xGrid) svg.append(s("line", { x1: r1(X2(x)), x2: r1(X2(x)), y1: pt, y2: pt + ih, class: "mx-grid mx-vgrid" }));
+    svg.append(s("text", { x: r1(X2(x)), y: h3 - 6, class: "mx-tick", "text-anchor": "middle" }, l));
+  }
+  for (const l of hlines) {
+    if (!finite2(l.y) || l.y < y0 || l.y > y1) continue;
+    svg.append(s("line", { x1: pl, x2: w - pr, y1: r1(Y(l.y)), y2: r1(Y(l.y)), class: "mx-ref " + (l.cls || "") }));
+    if (l.label) svg.append(s("text", { x: l.left ? pl + 8 : w - pr, y: r1(Y(l.y) - 6), class: "mx-ref-label " + (l.cls || ""), "text-anchor": l.left ? "start" : "end" }, l.label));
+  }
   for (const se of series2) {
     const p = se.pts.filter(([x, y]) => finite2(x) && finite2(y)).map(([x, y]) => [X2(x), Y(y)]);
     if (!p.length) continue;
     const d = se.smooth === false ? path(p) : smooth(p);
-    if (se.area) svg.append(s("path", { d: d + `L${r1(p.at(-1)[0])} ${r1(Y(Math.max(y0, 0)))}L${r1(p[0][0])} ${r1(Y(Math.max(y0, 0)))}Z`, class: "mx-area " + (se.cls || "") }));
-    svg.append(s("path", { d, class: "mx-line " + (se.cls || "") + (se.dash ? " mx-dash" : "") }));
+    if (se.area) {
+      let fill2 = null;
+      if (se.fade) {
+        const id = "mxg" + ++gradN;
+        svg.append(s("defs", {}, s(
+          "linearGradient",
+          { id, x1: 0, x2: 0, y1: 0, y2: 1 },
+          s("stop", { offset: 0, class: "mx-stop-top " + (se.cls || "") }),
+          s("stop", { offset: 1, class: "mx-stop-end " + (se.cls || "") })
+        )));
+        fill2 = `url(#${id})`;
+      }
+      svg.append(s("path", { d: d + `L${r1(p.at(-1)[0])} ${r1(Y(Math.max(y0, 0)))}L${r1(p[0][0])} ${r1(Y(Math.max(y0, 0)))}Z`, fill: fill2, class: fill2 ? "mx-fade" : "mx-area " + (se.cls || "") }));
+    }
+    if (!se.areaOnly) svg.append(s("path", { d, class: "mx-line " + (se.cls || "") + (se.dash ? " mx-dash" : "") }));
   }
   for (const d of dots) svg.append(s("circle", { cx: r1(X2(d.x)), cy: r1(Y(d.y)), r: d.r || 3.5, class: "mx-dot " + (d.cls || "") }, d.title ? s("title", {}, d.title) : null));
   if (marker && finite2(marker.x)) {
@@ -1536,11 +1570,14 @@ var section = (id, title, sub) => h("div.mx-section-h.mx-section", { id: "lab-" 
 function curveHero(A) {
   const m = A.model, ds = max_model_exports.DURATIONS.filter((t) => A.curve90[t]);
   const best = ds.map((t) => [t, A.curve90[t].w]);
+  const t0 = ds[0] ?? 5, t1 = ds.at(-1) ?? 3600, inside = (t) => t >= t0 && t <= t1;
   const prevCurve = max_model_exports.bestCurve(A.acts, addDays(TODAY, -180), addDays(TODAY, -90));
-  const prev = max_model_exports.DURATIONS.filter((t) => prevCurve[t]).map((t) => [t, prevCurve[t].w]);
-  const model = m ? max_model_exports.MODEL_AT.filter((t) => t >= 3).map((t) => [t, m.power(t)]) : [];
+  const prev = max_model_exports.DURATIONS.filter((t) => prevCurve[t] && inside(t)).map((t) => [t, prevCurve[t].w]);
+  const model = m ? [.../* @__PURE__ */ new Set([t0, ...max_model_exports.MODEL_AT.filter(inside), t1])].sort((a, b) => a - b).map((t) => [t, m.power(t)]) : [];
   const lbl = (t) => t < 60 ? `${t}s` : t < 3600 ? `${t / 60}m` : `${t / 3600}h`;
-  const xTicks = [5, 15, 60, 300, 1200, 3600].map((t) => [t, lbl(t)]);
+  const xTicks = [5, 15, 60, 300, 1200, 3600].filter(inside).map((t) => [t, lbl(t)]);
+  const offer = m && P().ftp && Math.abs(m.mftp - P().ftp) >= 3 && m.sure;
+  const cpSaid = !A.prev ? null : m.cp === A.prev.cp ? "Same as the 90 days before" : `${signedNum(m.cp - A.prev.cp)} W on the 90 days before`;
   const wkg = (w) => A.weight ? `${(w / A.weight).toFixed(2)} W/kg` : null;
   const type = A.profile?.type;
   return h(
@@ -1556,25 +1593,46 @@ function curveHero(A) {
         h("h2", { text: type || (m ? `${m.mftp} W` : "Your power") }),
         h("p.mx-hero-why", { text: A.profile?.line || (m ? "" : "A few more hard efforts from 2 to 20 minutes and the model can be fitted.") })
       ),
-      m && figs(
-        4,
-        fig("Modelled FTP", num(m.mftp), "W", wkg(m.mftp)),
-        fig("Critical power", num(m.cp), "W", A.prev ? `${signedNum(m.cp - A.prev.cp)} W on before` : null, A.prev ? m.cp >= A.prev.cp ? "mx-up" : "mx-down" : ""),
-        fig("W′", num(m.wPrime / 1e3, 1), "kJ", "Above-CP reserve"),
-        fig("Held for", m.tte ? `${Math.round(m.tte / 60)}` : "—", "min", "Time at modelled FTP")
+      m && h(
+        "div.mx-hero-figs",
+        {},
+        figs(
+          4,
+          fig("Modelled FTP", num(m.mftp), "W", wkg(m.mftp)),
+          fig("Critical power", num(m.cp), "W", cpSaid, !A.prev || m.cp === A.prev.cp ? "" : m.cp > A.prev.cp ? "mx-up" : "mx-down"),
+          fig("W′", num(m.wPrime / 1e3, 1), "kJ", "Above-CP reserve"),
+          fig("Held for", m.tte ? `${Math.round(m.tte / 60)}` : "—", "min", "Time at modelled FTP")
+        ),
+        // (the model's FTP against the one you train by, and the way to take it: with the figures it's about)
+        offer && h(
+          "div.mx-ftp-offer",
+          {},
+          h("p", {}, `You train by ${num(P().ftp)} W; your rides say ${num(m.mftp)} W.`),
+          btn(`Use ${num(m.mftp)} W as FTP`, () => setFtp(m.mftp), { small: true })
+        )
       )
     ),
-    h("div.mx-hero-chart", {}, lines({ series: [
-      ...prev.length > 1 ? [{ pts: prev, cls: "mx-steel", dash: true }] : [],
-      { pts: model, cls: "mx-fitl", smooth: true },
-      { pts: best, cls: "mx-lead", area: true }
-    ], dots: best.map(([t, w]) => ({ x: t, y: w, cls: "mx-now", title: `${lbl(t)}: ${Math.round(w)} W` })), logX: true, xTicks, w: cw(12, { bleed: true }), h: wide() ? 300 : 240, pad: [18, 30, 28, 58], yFmt: (v) => `${v} W`, zero: true, label: "Best power for each duration, with the model fitted through it" })),
-    h(
-      "div.mx-hero-acts",
-      {},
-      h("div.mx-legend", {}, h("span", {}, h("i", { vars: { background: "var(--mx-lead)" } }), "Your bests"), h("span", {}, h("i", { vars: { background: "var(--mx-fit)" } }), "Model"), prev.length > 1 && h("span", {}, h("i", { vars: { background: "var(--mx-steel)" } }), "The 90 days before")),
-      m && P().ftp && Math.abs(m.mftp - P().ftp) >= 3 && m.sure && btn(`Use ${m.mftp} W as FTP`, () => setFtp(m.mftp), { small: true, kind: "quiet" })
-    )
+    h("div.mx-hero-chart", {}, lines({
+      series: [
+        { pts: best, cls: "mx-lead", area: true, fade: true, areaOnly: true },
+        ...prev.length > 1 ? [{ pts: prev, cls: "mx-steel", dash: true }] : [],
+        { pts: model, cls: "mx-model" },
+        { pts: best, cls: "mx-lead mx-best" }
+      ],
+      dots: best.map(([t, w]) => ({ x: t, y: w, r: 3.5, cls: "mx-now", title: `${lbl(t)}: ${num(Math.round(w))} W` })),
+      hlines: m ? [{ y: m.cp, label: `CP ${num(m.cp)} W`, cls: "mx-cp", left: true }] : [],
+      logX: true,
+      xTicks,
+      xGrid: true,
+      yN: 6,
+      w: cw(12, { bleed: true }),
+      h: wide() ? 320 : 260,
+      pad: [18, 24, 28, 58],
+      yFmt: (v) => `${num(v)} W`,
+      yMin: 0,
+      label: "Best power for each duration, with the model fitted through it"
+    })),
+    h("div.mx-hero-acts", {}, h("div.mx-legend.mx-legend-lines", {}, h("span", {}, h("i.mx-key-best"), "Your bests"), m && h("span", {}, h("i.mx-key-model"), "Model"), prev.length > 1 && h("span", {}, h("i.mx-key-prev"), "The 90 days before")))
   );
 }
 function setFtp(v) {

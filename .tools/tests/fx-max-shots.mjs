@@ -145,6 +145,8 @@ for (const [label, width, height] of sizes) for (const theme of (process.env.THE
       await p.evaluate(() => scrollTo(0, 0));
       await p.screenshot({ path: `${out}/${tag}.png` });
       if (process.env.FULL !== "0") await p.screenshot({ path: `${out}/${tag}-full.png`, fullPage: true });
+      // (PART=selector: that part of the screen alone, as well)
+      if (process.env.PART) await p.locator(process.env.PART).first().screenshot({ path: `${out}/${tag}-part.png` }).catch((e) => console.log(tag, e.message.split("\n")[0]));
       continue;
     }
     if (sc === "dive") {
@@ -162,6 +164,8 @@ for (const [label, width, height] of sizes) for (const theme of (process.env.THE
     await p.evaluate(() => scrollTo(0, 0));
     await p.screenshot({ path: `${out}/${tag}.png` });
     if (process.env.FULL !== "0") await p.screenshot({ path: `${out}/${tag}-full.png`, fullPage: true });
+    if (process.env.PART) await p.locator(process.env.PART).first().screenshot({ path: `${out}/${tag}-part.png` }).catch((e) => console.log(tag, e.message.split("\n")[0]));
+    if (process.env.EVAL) console.log(tag, await p.evaluate(process.env.EVAL).catch((e) => e.message));
   }
   await ctx.close();
 }
