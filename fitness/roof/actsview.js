@@ -303,8 +303,8 @@ function actView(a) {
   const planned = plannedId && plannedId !== "event" ? wkById(plannedId) : null;
   const SW = sheetW(), body = [];
   body.push(h("div.sheet-top", {}, h("div.sub", {}, sportTile(rideKind(a), true), `${dayLong(a.start)}, ${timeOf(a.start)}`),
-    h("div.sub.act-links", {}, h("button.pill.small", { type: "button", "data-k": "workout-review", onclick: (e) => openReview(a, x, e.currentTarget) }, "Workout review"),
-      !a.sample && h("button.pill.small", { type: "button", "data-k": "rename", onclick: () => push(() => renameView(a), "rename") }, "Rename"),
+    h("div.sub.act-links", {}, h("button.pill.small", { type: "button", "data-k": "workout-review", onclick: (e) => openReview(a, x, e.currentTarget) }, icon("pulse", 14, 2.4), "Workout review"),
+      !a.sample && h("button.pill.small", { type: "button", "data-k": "rename", onclick: () => push(() => renameView(a), "rename") }, icon("edit", 14, 2.4), "Rename"),
       h("button.pill.small", { type: "button", "data-k": "share", onclick: () => push(rideShare(a, x, s), "share") }, icon("upload", 14, 2.4), "Share"),
       /^s\d{1,20}$/.test(a.id) && h("a.pill.small.strava", { href: `https://www.strava.com/activities/${a.id.slice(1)}`, target: "_blank", rel: "noopener noreferrer" }, "View on Strava"),
       stravaPill(a, { A, S, h, toast, lost, connect: () => { closeSheet(); X.open.settings("devices"); } })),

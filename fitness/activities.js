@@ -294,8 +294,8 @@ function actView(a) {
   const SW = inPane ? paneW() : sheetW(), sub = inPane ? (v) => openSheet(v) : pushSheet, pane = inPane;
   const body = [];
   body.push(h("div.sheet-top", {}, h("div.sub", {}, sportTile(rideKind(a), true), `${dayLong(a.start)}, ${timeOf(a.start)}`), h("h1", { text: a.name }),
-    h("div.sub.act-links", {}, h("button.pill.small", { type: "button", "data-k": "workout-review", onclick: (e) => openReview(a, x, e.currentTarget, sub) }, "Workout review"),
-      !a.sample && h("button.pill.small", { type: "button", onclick: () => sub(() => renameView(a)) }, "Rename"),
+    h("div.sub.act-links", {}, h("button.pill.small", { type: "button", "data-k": "workout-review", onclick: (e) => openReview(a, x, e.currentTarget, sub) }, icon("pulse", 14, 2.4), "Workout review"),
+      !a.sample && h("button.pill.small", { type: "button", onclick: () => sub(() => renameView(a)) }, icon("edit", 14, 2.4), "Rename"),
       h("button.pill.small", { type: "button", onclick: () => sub(shareView(() => SH.rideImage(rideCard(a, x, s)), { name: `${new Date(a.start).toISOString().slice(0, 10)} ${a.name}.png`.replace(/[\\/:*?"<>|]/g, ""), title: a.name, activity: a })) }, icon("upload", 14, 2.4), "Share"),
       /^s\d{1,20}$/.test(a.id) && h("a.pill.small.strava", { href: `https://www.strava.com/activities/${a.id.slice(1)}`, target: "_blank", rel: "noopener noreferrer" }, "View on Strava"),
       stravaPill(a, { A, S, h, toast, lost: signedOutHere, connect: () => sub(stravaView) })),

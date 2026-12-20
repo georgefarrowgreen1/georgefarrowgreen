@@ -21,12 +21,22 @@ import { clubScreen } from "../max-club.js";
 // ---- the host: this module's engine and openers, as the screens know them ----
 const PAGE = { today: "today", training: "training", plan: "training", lab: "progress", progress: "progress", you: "activities", activities: "activities", routes: "routes", feed: "feed" };
 let bound = null;
+// Your photo: Fitness's of you, else your InFlite account's, else your initial (and your initial if the picture won't load)
+function face(ctx) {
+  const initial = X.face(), u = ctx.fw.session?.user;
+  const src = X.S.me?.photoAt ? "/api/fitness/me/photo?v=" + encodeURIComponent(X.S.me.photoAt)
+    : u?.photoAt && /^[\w-]{8,64}$/.test(u.id || "") ? `/api/avatar?id=${encodeURIComponent(u.id)}&v=${encodeURIComponent(String(u.photoAt))}` : null;
+  if (!src) return initial;
+  const img = X.h("img", { src, alt: "", width: 108, height: 108, decoding: "async" });
+  img.addEventListener("error", () => img.replaceWith(initial), { once: true });
+  return img;
+}
 function host(ctx) {
   bindToday(ctx);
   if (bound === ctx) return sync();
   bound = ctx;
   setHost({
-    S: X.S, P: X.P, get TODAY() { return X.TODAY; }, U: X.U, WORKOUTS: X.WORKOUTS, h: X.h, icon: X.icon, face: X.face, sportIcon: X.sportIcon,
+    S: X.S, P: X.P, get TODAY() { return X.TODAY; }, U: X.U, WORKOUTS: X.WORKOUTS, h: X.h, icon: X.icon, face: () => face(ctx), sportIcon: X.sportIcon,
     flatten: X.flatten, zoneOf: X.zoneOf, paceFor: X.paceFor, measure: X.measure, progActs: X.progActs, fitnessSeries: X.fitnessSeries,
     rh: X.rh, rhDay: X.rhDay, rhythmOn: X.rhythmOn, rhythmSaid: X.rhythmSaid, plannedOn: X.plannedOn, wkById: X.wkById,
     addDays: X.addDays, mondayOf: X.mondayOf, startOfDay: X.startOfDay, actsOn: X.actsOn, sumOf: X.sumOf, load: X.load, perSecond: X.perSecond,

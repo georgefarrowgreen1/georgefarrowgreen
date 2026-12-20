@@ -61,11 +61,19 @@ export function blocksOf(w) {
   }).filter((b) => b.secs > 0);
 }
 export const sessionChart = (w, opts = {}) => profileChart(blocksOf(w), { label: `${w?.name || "Session"}: its shape`, ...opts });
-// A recorded ride's blocks from its time in zones (its shape as a stack, longest at the bottom): a stand-in until its file's read
-export function zoneBlocks(zones) {
-  if (!zones?.length) return [];
-  const mid = [0.45, 0.65, 0.83, 0.97, 1.12, 1.35, 1.8];
-  return zones.map((secs, i) => ({ secs, from: mid[i], to: mid[i], zone: i + 1 })).filter((b) => b.secs > 0);
+// A ride's time in each power zone, as it was spent: a bar for each zone, as long as its share of the longest, with
+// its name, its time and its share of the ride. (A ride's shape is its file's, drawn second by second in its dive.)
+export function zoneSpread(zones) {
+  const z = (zones || []).slice(0, 7), total = z.reduce((a, b) => a + (b || 0), 0), most = Math.max(...z, 1);
+  if (!total) return null;
+  const names = [0.4, 0.6, 0.8, 1, 1.1, 1.3, 2].map((x) => zoneOf(x).name);
+  return h("div.mx-zones", { role: "list", "aria-label": "Time in each power zone" }, z.map((secs, i) => {
+    const share = (secs || 0) / total;
+    return h("div.mx-zone-row" + (secs ? "" : ".mx-zone-none"), { role: "listitem" },
+      h("span.mx-zone-k", {}, h("b", { text: `Z${i + 1}` }), names[i]),
+      h("span.mx-zone-track", {}, h("i.mx-z" + (i + 1), { vars: { "--w": ((secs || 0) / most).toFixed(3) } })),
+      h("span.mx-zone-v", {}, secs ? hm(secs) : "–", h("small", { text: secs ? `${Math.round(share * 100)}%` : "" })));
+  }));
 }
 
 // ---- the analysis, worked out once a change ----

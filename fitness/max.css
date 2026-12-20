@@ -184,6 +184,8 @@ html.max .screen.mx-screen { max-width: 1320px; margin: 0 auto; }
 .mx-chart .mx-fit { stroke: var(--mx-lead); stroke-width: 2; stroke-dasharray: 6 4; }
 .mx-chart .mx-scatter-dot { fill: var(--mx-fit); opacity: 0.7; } .mx-chart .mx-scatter-dot.mx-now { fill: var(--mx-lead); opacity: 1; }
 .mx-profile .mx-ftp-line { stroke: var(--mx-chalk); stroke-width: 1; stroke-dasharray: 2 4; opacity: 0.55; }
+.mx-profile .mx-profile-edge { fill: none; stroke: color-mix(in srgb, #fff 55%, transparent); stroke-width: 1.25; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.mx-profile .mx-ftp-label { fill: var(--mx-steel); font: 600 10px/1 var(--mx-text); letter-spacing: 0.4px; }
 .mx-profile path { stroke: none; }
 .mx-radar .mx-ring { fill: none; stroke: var(--mx-rule); } .mx-radar .mx-ring-out { stroke: var(--mx-rule-2); }
 .mx-radar .mx-spoke { stroke: var(--mx-rule); }
@@ -352,13 +354,11 @@ html:not(.max) .m-fitness .mx-top:not(:has(.mx-top-acts > *)) { display: none; }
 /* ---- You: your riding, four columns of it under your name ---- */
 .mx-you-hero { padding-bottom: 24px; }
 @media (min-width: 760px) { .mx-you-hero { padding-bottom: 30px; } }
-.mx-tally { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; margin-top: 24px; }
-@media (min-width: 600px) { .mx-tally { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; } }
-@media (min-width: 1180px) { .mx-tally { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-.mx-tally-col { min-width: 0; padding-top: 14px; border-top: 1px solid var(--mx-rule); }
-.mx-tally-col h3 { margin: 0 0 12px; color: var(--mx-steel); font: 600 15px/1.2 var(--mx-text); }
-.mx-tally .mx-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.mx-tally .mx-fig dd { font-size: 24px; letter-spacing: -0.6px; }
+.mx-tally { display: grid; gap: 16px; margin-top: 24px; padding-top: 20px; border-top: .5px solid var(--mx-rule); }
+.mx-tally .mx-seg { justify-self: start; }
+.mx-figs.mx-figs-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; }
+@media (min-width: 600px) { .mx-figs.mx-figs-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.mx-tally .mx-fig dd { font-size: 30px; letter-spacing: -0.8px; }
 .mx-you-hero .mx-id h2 { font-size: 40px; letter-spacing: -1.4px; }
 @media (min-width: 760px) { .mx-you-hero .mx-id h2 { font-size: 52px; } }
 .mx-you-hero .mx-kicker { margin-bottom: 4px; }
@@ -370,3 +370,60 @@ html:not(.max) .m-fitness .mx-top:not(:has(.mx-top-acts > *)) { display: none; }
 .mx-launch-hero .mx-pad.mx-primary b { font-size: 34px; letter-spacing: -1px; }
 @media (min-width: 760px) { .mx-launch-hero .mx-pad.mx-primary { grid-row: span 2; } .mx-launch-hero { grid-template-columns: 1.4fr 1fr; } }
 .mx-launch-hero + .mx-section .mx-section-h { margin-top: 30px; }
+
+/* ---- Train's week: a tile a day, each session's shape on one scale ---- */
+.mx-weekstrip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(128px, 1fr); gap: 8px; margin: 22px -20px 0; padding: 0 20px 4px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
+.mx-weekstrip::-webkit-scrollbar { display: none; }
+@media (min-width: 760px) { .mx-weekstrip { margin: 26px 0 0; padding: 0; grid-auto-columns: minmax(0, 1fr); overflow: visible; } }
+.mx-wday { all: unset; box-sizing: border-box; display: grid; grid-template-rows: auto 1fr auto auto; gap: 6px; min-width: 0; padding: 10px 10px 12px; border-radius: 16px; background: var(--mx-well); box-shadow: inset 0 0 0 .5px var(--mx-rule); scroll-snap-align: start; cursor: pointer; }
+.mx-wday:focus-visible { outline: 2px solid var(--mx-lead); outline-offset: 2px; }
+@media (hover: hover) { button.mx-wday:hover { background: var(--mx-well-2); } }
+.mx-wday-d { color: var(--mx-steel); font: 600 12px/1.2 var(--mx-text); }
+.mx-wday-shape { display: flex; align-items: end; min-height: 64px; border-radius: 8px; overflow: hidden; }
+.mx-wday-shape .mx-chart { display: block; width: 100%; height: auto; }
+.mx-wday-rest .mx-wday-shape { align-items: center; justify-content: center; border: 1px dashed var(--mx-rule-2); color: var(--mx-steel); font: 600 12px/1 var(--mx-text); }
+.mx-wday b { overflow: hidden; color: var(--mx-chalk); font: 600 13.5px/1.25 var(--mx-text); text-overflow: ellipsis; white-space: nowrap; }
+.mx-wday > small:last-child { color: var(--mx-steel); font: 500 12px/1.2 var(--mx-text); white-space: nowrap; }
+.mx-hero > .mx-weekstrip + .mx-hero-acts { padding-top: 14px; }
+
+/* ---- a ride's time in each zone ---- */
+.mx-hero-zones { margin-top: 22px; padding-bottom: 4px; }
+.mx-hero-zones h3 { margin: 0 0 10px; color: var(--mx-steel); font: 600 13px/1.2 var(--mx-text); }
+.mx-zones { display: grid; gap: 7px; max-width: 760px; }
+.mx-zone-row { display: grid; grid-template-columns: minmax(96px, 150px) minmax(0, 1fr) 92px; align-items: center; gap: 12px; }
+.mx-zone-k { overflow: hidden; color: var(--mx-steel); font: 500 13px/1.2 var(--mx-text); white-space: nowrap; text-overflow: ellipsis; }
+.mx-zone-k b { display: inline-block; width: 26px; color: var(--mx-chalk); font-weight: 700; }
+.mx-zone-track { height: 10px; border-radius: 5px; background: var(--mx-well-2); overflow: hidden; }
+.mx-zone-track i { display: block; height: 100%; width: calc(var(--w, 0) * 100%); min-width: 3px; border-radius: 5px; }
+.mx-zone-none .mx-zone-track i { min-width: 0; }
+.mx-zone-none { opacity: 0.45; }
+.mx-zone-v { display: flex; justify-content: end; align-items: baseline; gap: 6px; color: var(--mx-chalk); font: 600 13.5px/1 var(--mx-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mx-zone-v small { width: 30px; color: var(--mx-steel); font-weight: 500; font-size: 12px; text-align: right; }
+@media (max-width: 420px) { .mx-zone-row { grid-template-columns: 92px minmax(0, 1fr) 84px; gap: 8px; } }
+
+/* ---- You: your photo, the span's four figures, your streak ---- */
+.mx-you-hero .mx-id { align-items: center; gap: 18px; }
+.mx-you-hero .mx-avatar { flex: none; width: 84px; height: 84px; font-size: 34px; box-shadow: 0 0 0 3px var(--mx-well), 0 0 0 4.5px color-mix(in srgb, var(--mx-lead) 70%, transparent); }
+@media (min-width: 760px) { .mx-you-hero .mx-avatar { width: 108px; height: 108px; font-size: 44px; } }
+.mx-you-hero .mx-id > div { min-width: 0; }
+.mx-you-hero .mx-id h2 { overflow-wrap: anywhere; }
+@media (max-width: 599px) { .mx-you-hero .mx-id h2 { font-size: 30px; letter-spacing: -0.9px; } }
+.mx-you-hero .mx-handle { margin: 4px 0 0; color: var(--mx-steel); font: 500 14px/1.2 var(--mx-text); }
+.mx-you-foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.mx-you-foot > span { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; background: var(--mx-well); box-shadow: inset 0 0 0 .5px var(--mx-rule); color: var(--mx-steel); font: 500 13.5px/1.2 var(--mx-text); }
+.mx-you-foot b { color: var(--mx-chalk); font-weight: 650; font-variant-numeric: tabular-nums; }
+.mx-you-foot svg { color: var(--mx-lead-ink); }
+
+/* ---- a ride's sheet: when, its tile, and what you can do with it, as even tiles (two across, four on a wide sheet) ---- */
+:is(html.max, .m-fitness) .sheet-top { gap: 14px; padding: 2px 0 6px; }
+:is(html.max, .m-fitness) .sheet-top > .sub:first-child { gap: 12px; color: var(--mx-chalk); font: 600 16px/1.25 var(--mx-text); }
+:is(html.max, .m-fitness) .sheet-top > .sub:first-child > .tile { width: 40px; height: 40px; border-radius: 12px; }
+:is(html.max, .m-fitness) .sheet-top .act-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 560px) { :is(html.max, .m-fitness) .sheet-top .act-links { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); } }
+:is(html.max, .m-fitness) .sheet-top .act-links > .pill, :is(html.max, .m-fitness) .sheet-top .act-links > .strava-send > .pill {
+  justify-content: flex-start; gap: 9px; min-width: 0; min-height: 48px; margin: 0; padding: 0 14px; border-radius: 14px;
+  background: var(--mx-well); box-shadow: inset 0 0 0 .5px var(--mx-rule); color: var(--mx-chalk); font: 600 14.5px/1.15 var(--mx-text); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(html.max, .m-fitness) .sheet-top .act-links > .pill svg { flex: none; width: 17px; height: 17px; color: var(--mx-lead-ink); }
+:is(html.max, .m-fitness) .sheet-top .act-links .pill.strava, :is(html.max, .m-fitness) .sheet-top .act-links [data-k="strava-send"] { color: #fc5200; }
+@media (hover: hover) { :is(html.max, .m-fitness) .sheet-top .act-links > .pill:hover, :is(html.max, .m-fitness) .sheet-top .act-links > .strava-send > .pill:hover { background: var(--mx-well-2); } }
+:is(html.max, .m-fitness) .sheet-top .tick-badge + * { color: var(--mx-steel); }

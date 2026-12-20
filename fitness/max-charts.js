@@ -30,26 +30,35 @@ function smooth(pts) {
 const niceStep = (span, n = 4) => { const raw = span / n, p = 10 ** Math.floor(Math.log10(raw || 1)), f = raw / p; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p; };
 export function ticks(lo, hi, n = 4) { const st = niceStep(hi - lo, n), out = []; for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(Math.round(v * 1e6) / 1e6); return out; }
 
-// A workout's or a ride's profile: blocks [{ secs, from, to (shares of FTP), zone (1–7) }] as columns in zone colours.
-// The hero of Today and of each session.
-export function profile(blocks, { w = 640, h = 180, label = "Session profile", max = null, animate = true } = {}) {
-  const total = blocks.reduce((a, b) => a + b.secs, 0) || 1, top = max || Math.max(1.25, ...blocks.map((b) => Math.max(b.from, b.to ?? b.from))) * 1.05;
+// A workout's profile: blocks [{ secs, from, to (shares of FTP), zone (1–7) }] side by side in zone colours, each as
+// tall as it's hard, a ramp as a slope, with FTP's line and room over the hardest. No gaps between a session's
+// blocks (a seam would read as a step of its own); a lighter line along the top gives the shape its edge.
+export function profile(blocks, { w = 640, h = 180, label = "Session profile", max = null, animate = true, ftp = true } = {}) {
+  const total = blocks.reduce((a, b) => a + b.secs, 0) || 1;
+  const top = max || Math.max(1.3, ...blocks.map((b) => Math.max(b.from, b.to ?? b.from))) * 1.12;
   const svg = box(w, h, label, "mx-profile" + (animate ? " mx-grow" : ""));
-  let x = 0, i = 0;
-  const g = s("g", { class: "mx-profile-bars" });
+  const Y = (v) => h - (Math.max(v, 0.06) / top) * h;
+  const g = s("g", { class: "mx-profile-bars" }), edge = [];
+  let x = 0;
   for (const b of blocks) {
-    const bw = (b.secs / total) * w, a = h - (b.from / top) * h, c = h - ((b.to ?? b.from) / top) * h;
-    const el = s("path", { d: `M${r1(x + 0.6)} ${h}L${r1(x + 0.6)} ${r1(a)}L${r1(x + bw - 0.6)} ${r1(c)}L${r1(x + bw - 0.6)} ${h}Z`, class: `mx-z${b.zone || 1}` });
+    const bw = (b.secs / total) * w, a = Y(b.from), c = Y(b.to ?? b.from), x2 = x + bw;
+    const el = s("path", { d: `M${r1(x)} ${h}L${r1(x)} ${r1(a)}L${r1(x2)} ${r1(c)}L${r1(x2)} ${h}Z`, class: `mx-z${b.zone || 1}`, "shape-rendering": "crispEdges" });
     if (animate) el.style.setProperty("--i", ((x / w) || 0).toFixed(3));
     g.append(el);
-    x += bw;
+    edge.push([x, a], [x2, c]);
+    x = x2;
   }
   svg.append(g);
-  // FTP's line
-  const fy = h - (1 / top) * h;
-  svg.append(s("line", { x1: 0, x2: w, y1: r1(fy), y2: r1(fy), class: "mx-ftp-line" }));
+  if (edge.length) svg.append(s("path", { d: path(edge), class: "mx-profile-edge" }));
+  if (ftp) {
+    const fy = r1(Y(1));
+    svg.append(s("line", { x1: 0, x2: w, y1: fy, y2: fy, class: "mx-ftp-line" }));
+    if (h >= 80) svg.append(s("text", { x: w - 6, y: fy - 5, class: "mx-ftp-label", "text-anchor": "end" }, "FTP"));
+  }
   return svg;
 }
+// the scale several profiles share, so a hard day looks harder than an easy one beside it
+export const profileTop = (lists) => Math.max(1.3, ...lists.flat().map((b) => Math.max(b.from, b.to ?? b.from))) * 1.12;
 
 // Lines over time (or any x): series [{ pts: [[x, y]], cls, area: bool, dash: bool, smooth: bool }], bands
 // [{ y0, y1, cls }], xTicks [[x, label]], a marker { x, label }, yFmt

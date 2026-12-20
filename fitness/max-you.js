@@ -10,7 +10,7 @@ import { S, P, TODAY, h, icon, go, sumOf, load, perSecond, openSheet, dist, dayS
 export function maxYou() {
   const A = analysis(), p = P(), acts = A.acts, now = new Date(TODAY);
   const since = acts.length ? new Date(Math.min(...acts.map((a) => a.start))).getFullYear() : null;
-  const out = [top("You", S.me?.handle ? `@${S.me.handle}` : "Everything you've ridden",
+  const out = [top("You", "Your record",
     btn("Upload", () => upload(), { kind: "quiet", ic: "upload", small: true }),
     h("button.mx-btn.mx-quiet.mx-small", { type: "button", onclick: (e) => youMenu(e.currentTarget), "aria-label": "Settings and your account" }, icon("sliders", 16, 2.2), "Settings"))];
   // (your riding, three spans and a streak: rides only, as the Lab analyses them)
@@ -18,12 +18,24 @@ export function maxYou() {
   const span = (from) => X.totals(rides, from, Infinity);
   const week = span(TODAY - ((now.getDay() + 6) % 7) * 864e5), month = span(new Date(now.getFullYear(), now.getMonth(), 1).getTime()), year = span(new Date(now.getFullYear(), 0, 1).getTime());
   const streak = X.streak(acts, TODAY);
+  // (one span at a time, chosen above its four figures: the week, the month or the year)
+  const spans = [["week", "This week", week], ["month", now.toLocaleDateString("en-GB", { month: "long" }), month], ["year", String(now.getFullYear()), year]];
+  let cur = spans.some(([k]) => k === store.get("mx-you-span")) ? store.get("mx-you-span") : "month";
+  const figsBox = h("div.mx-tally-figs", { "aria-live": "polite" });
+  const paint = () => { const t = spans.find(([k]) => k === cur)[2]; figsBox.replaceChildren(h("dl.mx-figs.mx-figs-4", {}, fig("Distance", num(t.km), "km"), fig("Climbing", num(t.climb), "m"), fig("Time", hm(t.hours * 3600)), fig("Rides", num(t.rides)))); };
+  const pick = seg("Totals for", spans.map(([k, l]) => [k, l]), cur, (v) => {
+    cur = v; store.set("mx-you-span", v); paint();
+    pick.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(spans[i][0] === v)));
+  });
+  paint();
   out.push(h("section.mx-hero.mx-you-hero", { "aria-label": "Your riding" },
-    h("div.mx-hero-top", {},
-      h("div.mx-id", {}, h("span.mx-avatar", {}, face()), h("div", {}, h("p.mx-kicker", { text: since ? `Riding with Fitness since ${since}` : "Welcome" }), h("h2", { text: S.me?.name || "You" })))),
-    h("div.mx-tally", {},
-      tally("This week", week), tally(now.toLocaleDateString("en-GB", { month: "long" }), month), tally(String(now.getFullYear()), year),
-      h("div.mx-tally-col", {}, h("h3", { text: "Streak" }), h("dl.mx-figs", {}, fig("Days in a row", num(streak)), fig("Activities", num(acts.length)))))));
+    h("div.mx-id", {}, h("span.mx-avatar", {}, face()),
+      h("div", {}, h("p.mx-kicker", { text: since ? `Riding with Fitness since ${since}` : "Welcome" }), h("h2", { text: S.me?.name || "You" }),
+        S.me?.handle && h("p.mx-handle", { text: `@${S.me.handle}` }))),
+    h("div.mx-tally", {}, pick, figsBox),
+    h("div.mx-you-foot", {},
+      h("span", {}, icon("calendar", 18, 2), h("b", { text: num(streak) }), streak === 1 ? " day in a row" : " days in a row"),
+      h("span", {}, icon("pulse", 18, 2), h("b", { text: num(acts.length) }), acts.length === 1 ? " activity" : " activities"))));
   out.push(h("div.mx-grid", {}, log(acts),
     h("section.mx-panel.mx-s4", {},
       h("div.mx-panel-head", {}, h("div", {}, h("h2", { text: "Your numbers" }), h("p", { text: "What every zone, target and stress score is worked out from" })),
@@ -32,8 +44,6 @@ export function maxYou() {
       zoneTable(p.ftp))));
   return out;
 }
-const tally = (label, t) => h("div.mx-tally-col", {}, h("h3", { text: `${label}` }),
-  h("dl.mx-figs", {}, fig("Distance", num(t.km), "km"), fig("Climbing", num(t.climb), "m"), fig("Time", hm(t.hours * 3600)), fig("Rides", num(t.rides))));
 
 function zoneTable(ftp) {
   const tops = [0.55, 0.75, 0.9, 1.05, 1.2, 1.5];

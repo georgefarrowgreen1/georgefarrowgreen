@@ -1947,8 +1947,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "12.1.2";
-const NEWS = "Every screen now has one job. Today is today’s session and whether you’re ready for it. Train is the week ahead and your workouts. The Lab holds all the analysis. Ride gets you out of the door or plans a route. Club is your club’s standings and the feed. You has your totals, streak, rides and numbers. InFlite’s Fitness draws the same screens. Today has its Download button back, a route planned for today shows beneath the session again, and sharing a second ride to Fitness + opens its post.";
+const BUILD = "12.1.3";
+const NEWS = "Every screen now has one job. Today is today’s session and whether you’re ready for it. Train is the week ahead and your workouts. The Lab holds all the analysis. Ride gets you out of the door or plans a route. Club is your club’s standings and the feed. You has your totals, streak, rides and numbers. InFlite’s Fitness draws the same screens. Train shows the week ahead a tile a day, each session’s shape on one scale; a ride done today shows its time in each zone; You has your photo and one span’s totals at a time; and a ride’s sheet lays out what you can do with it as even tiles.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

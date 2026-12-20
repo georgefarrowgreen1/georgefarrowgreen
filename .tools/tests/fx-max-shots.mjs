@@ -33,15 +33,15 @@ const KINDS = {
 const WEEK = ["recovery", "vo2", "endurance", "threshold", null, "long", "endurance"];
 const PLACES = ["Cheddar Gorge loop", "Mendips", "Severn Bridge out-and-back", "Chew Valley", "Cotswold edge", "Bath two tunnels"];
 const acts = [];
-for (let i = 364; i >= 1; i--) {
+for (let i = 364; i >= (process.env.DONE_TODAY ? 0 : 1); i--) {  // (DONE_TODAY=1: a ride today, so Today shows it done)
   const d = addDays(today, -i), dow = (new Date(d).getDay() + 6) % 7, wk = Math.floor(i / 7);
-  if (wk % 4 === 0 && rnd() < 0.35) continue;          // (lighter weeks)
+  if (i && wk % 4 === 0 && rnd() < 0.35) continue;          // (lighter weeks)
   if (i > 300 && rnd() < 0.45) continue;               // (a slow start to the year)
   let kind = WEEK[dow];
   if (!kind) continue;
   if (kind === "vo2" && wk % 3 === 1) kind = "sprint";
   if (kind === "threshold" && dow === 3 && wk % 5 === 2) kind = "race";
-  if (rnd() < 0.08) continue;
+  if (i && rnd() < 0.08) continue;
   const K = KINDS[kind], prog = (364 - i) / 364;
   const cp = 238 + 34 * prog + (rnd() - 0.5) * 4, wPrime = 17500 + 2500 * prog, pmax = 1020 + 80 * prog;
   const P = (t) => (t <= 1800 ? cp + wPrime / (t + wPrime / (pmax - cp)) : cp + wPrime / (1800 + wPrime / (pmax - cp)) - 9 * Math.log(t / 1800));

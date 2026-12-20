@@ -746,23 +746,31 @@ function ticks(lo, hi, n = 4) {
   for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(Math.round(v * 1e6) / 1e6);
   return out;
 }
-function profile(blocks, { w = 640, h: h3 = 180, label = "Session profile", max = null, animate = true } = {}) {
-  const total = blocks.reduce((a, b) => a + b.secs, 0) || 1, top2 = max || Math.max(1.25, ...blocks.map((b) => Math.max(b.from, b.to ?? b.from))) * 1.05;
+function profile(blocks, { w = 640, h: h3 = 180, label = "Session profile", max = null, animate = true, ftp = true } = {}) {
+  const total = blocks.reduce((a, b) => a + b.secs, 0) || 1;
+  const top2 = max || Math.max(1.3, ...blocks.map((b) => Math.max(b.from, b.to ?? b.from))) * 1.12;
   const svg = box(w, h3, label, "mx-profile" + (animate ? " mx-grow" : ""));
-  let x = 0, i = 0;
-  const g = s("g", { class: "mx-profile-bars" });
+  const Y = (v) => h3 - Math.max(v, 0.06) / top2 * h3;
+  const g = s("g", { class: "mx-profile-bars" }), edge = [];
+  let x = 0;
   for (const b of blocks) {
-    const bw = b.secs / total * w, a = h3 - b.from / top2 * h3, c = h3 - (b.to ?? b.from) / top2 * h3;
-    const el = s("path", { d: `M${r1(x + 0.6)} ${h3}L${r1(x + 0.6)} ${r1(a)}L${r1(x + bw - 0.6)} ${r1(c)}L${r1(x + bw - 0.6)} ${h3}Z`, class: `mx-z${b.zone || 1}` });
+    const bw = b.secs / total * w, a = Y(b.from), c = Y(b.to ?? b.from), x2 = x + bw;
+    const el = s("path", { d: `M${r1(x)} ${h3}L${r1(x)} ${r1(a)}L${r1(x2)} ${r1(c)}L${r1(x2)} ${h3}Z`, class: `mx-z${b.zone || 1}`, "shape-rendering": "crispEdges" });
     if (animate) el.style.setProperty("--i", (x / w || 0).toFixed(3));
     g.append(el);
-    x += bw;
+    edge.push([x, a], [x2, c]);
+    x = x2;
   }
   svg.append(g);
-  const fy = h3 - 1 / top2 * h3;
-  svg.append(s("line", { x1: 0, x2: w, y1: r1(fy), y2: r1(fy), class: "mx-ftp-line" }));
+  if (edge.length) svg.append(s("path", { d: path(edge), class: "mx-profile-edge" }));
+  if (ftp) {
+    const fy = r1(Y(1));
+    svg.append(s("line", { x1: 0, x2: w, y1: fy, y2: fy, class: "mx-ftp-line" }));
+    if (h3 >= 80) svg.append(s("text", { x: w - 6, y: fy - 5, class: "mx-ftp-label", "text-anchor": "end" }, "FTP"));
+  }
   return svg;
 }
+var profileTop = (lists) => Math.max(1.3, ...lists.flat().map((b) => Math.max(b.from, b.to ?? b.from))) * 1.12;
 function lines({ series: series2 = [], bands = [], xTicks = [], yTicks = null, marker = null, w = 640, h: h3 = 220, pad = [16, 12, 26, 38], label = "Chart", yMin = null, yMax = null, yFmt = (v) => String(v), zero = false, logX = false, dots = [] } = {}) {
   const [pt, pr, pb, pl] = pad, iw = w - pl - pr, ih = h3 - pt - pb;
   const all = series2.flatMap((x) => x.pts).filter(([x, y]) => finite2(x) && finite2(y));
@@ -980,10 +988,20 @@ function blocksOf(w) {
   }).filter((b) => b.secs > 0);
 }
 var sessionChart = (w, opts = {}) => profile(blocksOf(w), { label: `${w?.name || "Session"}: its shape`, ...opts });
-function zoneBlocks(zones) {
-  if (!zones?.length) return [];
-  const mid = [0.45, 0.65, 0.83, 0.97, 1.12, 1.35, 1.8];
-  return zones.map((secs, i) => ({ secs, from: mid[i], to: mid[i], zone: i + 1 })).filter((b) => b.secs > 0);
+function zoneSpread(zones) {
+  const z = (zones || []).slice(0, 7), total = z.reduce((a, b) => a + (b || 0), 0), most = Math.max(...z, 1);
+  if (!total) return null;
+  const names = [0.4, 0.6, 0.8, 1, 1.1, 1.3, 2].map((x) => zoneOf(x).name);
+  return h("div.mx-zones", { role: "list", "aria-label": "Time in each power zone" }, z.map((secs, i) => {
+    const share = (secs || 0) / total;
+    return h(
+      "div.mx-zone-row" + (secs ? "" : ".mx-zone-none"),
+      { role: "listitem" },
+      h("span.mx-zone-k", {}, h("b", { text: `Z${i + 1}` }), names[i]),
+      h("span.mx-zone-track", {}, h("i.mx-z" + (i + 1), { vars: { "--w": ((secs || 0) / most).toFixed(3) } })),
+      h("span.mx-zone-v", {}, secs ? hm(secs) : "–", h("small", { text: secs ? `${Math.round(share * 100)}%` : "" }))
+    );
+  }));
 }
 var memo = { key: null, v: null };
 function analysis() {
@@ -1022,7 +1040,7 @@ function maxYou() {
   const since = acts.length ? new Date(Math.min(...acts.map((a) => a.start))).getFullYear() : null;
   const out = [top(
     "You",
-    S.me?.handle ? `@${S.me.handle}` : "Everything you've ridden",
+    "Your record",
     btn("Upload", () => upload(), { kind: "quiet", ic: "upload", small: true }),
     h("button.mx-btn.mx-quiet.mx-small", { type: "button", onclick: (e) => youMenu(e.currentTarget), "aria-label": "Settings and your account" }, icon("sliders", 16, 2.2), "Settings")
   )];
@@ -1030,21 +1048,41 @@ function maxYou() {
   const span = (from) => max_model_exports.totals(rides2, from, Infinity);
   const week = span(TODAY - (now.getDay() + 6) % 7 * 864e5), month = span(new Date(now.getFullYear(), now.getMonth(), 1).getTime()), year = span(new Date(now.getFullYear(), 0, 1).getTime());
   const streak2 = max_model_exports.streak(acts, TODAY);
+  const spans = [["week", "This week", week], ["month", now.toLocaleDateString("en-GB", { month: "long" }), month], ["year", String(now.getFullYear()), year]];
+  let cur = spans.some(([k]) => k === store.get("mx-you-span")) ? store.get("mx-you-span") : "month";
+  const figsBox = h("div.mx-tally-figs", { "aria-live": "polite" });
+  const paint = () => {
+    const t = spans.find(([k]) => k === cur)[2];
+    figsBox.replaceChildren(h("dl.mx-figs.mx-figs-4", {}, fig("Distance", num(t.km), "km"), fig("Climbing", num(t.climb), "m"), fig("Time", hm(t.hours * 3600)), fig("Rides", num(t.rides))));
+  };
+  const pick = seg("Totals for", spans.map(([k, l]) => [k, l]), cur, (v) => {
+    cur = v;
+    store.set("mx-you-span", v);
+    paint();
+    pick.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(spans[i][0] === v)));
+  });
+  paint();
   out.push(h(
     "section.mx-hero.mx-you-hero",
     { "aria-label": "Your riding" },
     h(
-      "div.mx-hero-top",
+      "div.mx-id",
       {},
-      h("div.mx-id", {}, h("span.mx-avatar", {}, face()), h("div", {}, h("p.mx-kicker", { text: since ? `Riding with Fitness since ${since}` : "Welcome" }), h("h2", { text: S.me?.name || "You" })))
+      h("span.mx-avatar", {}, face()),
+      h(
+        "div",
+        {},
+        h("p.mx-kicker", { text: since ? `Riding with Fitness since ${since}` : "Welcome" }),
+        h("h2", { text: S.me?.name || "You" }),
+        S.me?.handle && h("p.mx-handle", { text: `@${S.me.handle}` })
+      )
     ),
+    h("div.mx-tally", {}, pick, figsBox),
     h(
-      "div.mx-tally",
+      "div.mx-you-foot",
       {},
-      tally("This week", week),
-      tally(now.toLocaleDateString("en-GB", { month: "long" }), month),
-      tally(String(now.getFullYear()), year),
-      h("div.mx-tally-col", {}, h("h3", { text: "Streak" }), h("dl.mx-figs", {}, fig("Days in a row", num(streak2)), fig("Activities", num(acts.length))))
+      h("span", {}, icon("calendar", 18, 2), h("b", { text: num(streak2) }), streak2 === 1 ? " day in a row" : " days in a row"),
+      h("span", {}, icon("pulse", 18, 2), h("b", { text: num(acts.length) }), acts.length === 1 ? " activity" : " activities")
     )
   ));
   out.push(h(
@@ -1066,12 +1104,6 @@ function maxYou() {
   ));
   return out;
 }
-var tally = (label, t) => h(
-  "div.mx-tally-col",
-  {},
-  h("h3", { text: `${label}` }),
-  h("dl.mx-figs", {}, fig("Distance", num(t.km), "km"), fig("Climbing", num(t.climb), "m"), fig("Time", hm(t.hours * 3600)), fig("Rides", num(t.rides)))
-);
 function zoneTable(ftp) {
   const tops = [0.55, 0.75, 0.9, 1.05, 1.2, 1.5];
   return h(
@@ -1218,7 +1250,7 @@ function maxToday() {
 function hero(w, id, done, r, A) {
   if (done.length) {
     const a = done[0], s2 = sumOf(a) || a.sum || {};
-    const blocks = zoneBlocks(s2.zones);
+    const zonesEl = rideZones(a, s2);
     return h(
       "section.mx-hero",
       { "aria-label": "Today's ride", "data-k": "daycard", "data-session-day": dayKey(TODAY) },
@@ -1234,7 +1266,7 @@ function hero(w, id, done, r, A) {
         ),
         figs(3, fig("Time", hm(s2.moving)), fig("Stress", num(s2.tss), "TSS"), s2.np ? fig("Normalized", num(s2.np), "W") : fig("Distance", dist(s2.dist || 0)))
       ),
-      blocks.length ? h("div.mx-hero-chart", {}, profile(blocks, { w: cw(12, { bleed: true }), h: 150, label: "Time in each zone" })) : null,
+      zonesEl,
       h("div.mx-hero-acts", {}, btn("Open the ride", () => openDive(a), { ic: "pulse" }))
     );
   }
@@ -1273,6 +1305,26 @@ function hero(w, id, done, r, A) {
       r?.fuel && h("span.mx-chip", { text: typeof r.fuel === "string" ? r.fuel : r.fuel.said || "Fuel the ride" })
     )
   );
+}
+function rideZones(a, s2) {
+  const slot = h("div.mx-hero-zones", { hidden: true }, h("h3", { text: "Time in each zone" }));
+  const show = (z) => {
+    const el = zoneSpread(z);
+    if (el) {
+      slot.append(el);
+      slot.hidden = false;
+    }
+  };
+  if (s2.zones?.some((v) => v > 0)) show(s2.zones);
+  else load(a).then((x) => {
+    const pwr = x ? perSecond(x)?.pwr : null, ftp = P().ftp;
+    if (!pwr || !ftp) return;
+    const z = [0, 0, 0, 0, 0, 0, 0];
+    for (const v of pwr) if (Number.isFinite(v) && v > 0) z[zoneOf(v / ftp).n - 1]++;
+    show(z);
+  }).catch(() => {
+  });
+  return slot;
 }
 function readiness2(last) {
   const night = nightsSeries(7).at(-1);
@@ -1330,18 +1382,29 @@ function maxTrain() {
   return out;
 }
 function hero2(days) {
-  const blocks = [];
   let secs = 0, tss = 0, hard = 0;
   for (const d of days) {
     if (d.w) {
       const m = measure(d.w, paceFor(d.w.sport));
+      d.m = m;
       secs += m.secs;
       tss += m.tss;
       if (d.r?.hard || m.iF >= 0.85) hard++;
-      blocks.push(...blocksOf(d.w));
     }
-    blocks.push({ secs: d.w ? 240 : 1200, from: 0, to: 0, zone: 1 });
   }
+  const scale = profileTop(days.filter((d) => d.w).map((d) => blocksOf(d.w)));
+  const strip = h("div.mx-weekstrip", { role: "list", "aria-label": "The week ahead, day by day" }, days.map((d) => {
+    const when = h("small.mx-wday-d", { text: `${dayName(d.day).slice(0, 3)} ${new Date(d.day).getDate()}` });
+    if (!d.w) return h("div.mx-wday.mx-wday-rest", { role: "listitem" }, when, h("span.mx-wday-shape", {}, h("span", { text: d.id === "event" ? "Event" : "Rest" })), h("b", { text: d.id === "event" ? "Event day" : "Rest" }), h("small", { text: " " }));
+    return h(
+      "button.mx-wday",
+      { type: "button", role: "listitem", onclick: () => openDay(d.day), "aria-label": `${dayName(d.day)}: ${d.w.name}, ${hm(d.m.secs)}` },
+      when,
+      h("span.mx-wday-shape", {}, profile(blocksOf(d.w), { w: 200, h: 96, max: scale, animate: false, ftp: false, label: d.w.name })),
+      h("b", { text: d.w.name }),
+      h("small", { text: `${hm(d.m.secs)}, ${Math.round(d.m.tss)} TSS` })
+    );
+  }));
   const p = rh(), b = p?.block;
   const title = b ? `${THEMES[b.theme] || b.theme} block` : S.chosen ? "Your event plan" : "The week ahead";
   return h(
@@ -1359,7 +1422,7 @@ function hero2(days) {
       ),
       figs(3, fig("Riding", hm(secs)), fig("Stress", num(tss), "TSS"), fig("Hard days", String(hard), null, "Never two in a row"))
     ),
-    h("div.mx-hero-chart", {}, profile(blocks, { w: cw(12, { bleed: true }), h: 170, label: "Every session of the week ahead, end to end" })),
+    strip,
     b ? h("div.mx-hero-acts", {}, h("div.mx-block", { vars: { width: "100%" } }, [0, 1, 2, 3].map((i) => h("div" + (i === b.week ? ".mx-on" : ""), {}, h("b", { text: `Week ${i + 1}` }), h("small", { text: i === 3 ? "Lighter: absorb" : i === b.week ? "Now" : i < b.week ? "Done" : "Building" }))))) : h("div.mx-hero-acts", {})
   );
 }
@@ -1380,8 +1443,7 @@ function sessions(days) {
           "span.mx-what",
           {},
           h("b", { text: d.w ? d.w.name : d.id === "event" ? "Event" : "Rest" }),
-          h("small", { text: d.r?.why || (d.w ? d.w.kind || "" : "Recover") }),
-          d.w ? sessionChart(d.w, { w: 360, h: 26, animate: false }) : null
+          h("small", { text: d.r?.why || (d.w ? d.w.kind || "" : "Recover") })
         ),
         h("span.mx-num", {}, m ? `${Math.round(m.tss)}` : "", h("small", { text: m ? hm(m.secs) : "" }))
       );
@@ -1871,6 +1933,14 @@ async function loadStandings(el, hero3) {
 // fitness/roof/maxview.src.js
 var PAGE = { today: "today", training: "training", plan: "training", lab: "progress", progress: "progress", you: "activities", activities: "activities", routes: "routes", feed: "feed" };
 var bound = null;
+function face3(ctx) {
+  const initial = X.face(), u = ctx.fw.session?.user;
+  const src2 = X.S.me?.photoAt ? "/api/fitness/me/photo?v=" + encodeURIComponent(X.S.me.photoAt) : u?.photoAt && /^[\w-]{8,64}$/.test(u.id || "") ? `/api/avatar?id=${encodeURIComponent(u.id)}&v=${encodeURIComponent(String(u.photoAt))}` : null;
+  if (!src2) return initial;
+  const img = X.h("img", { src: src2, alt: "", width: 108, height: 108, decoding: "async" });
+  img.addEventListener("error", () => img.replaceWith(initial), { once: true });
+  return img;
+}
 function host(ctx) {
   bindToday(ctx);
   if (bound === ctx) return sync();
@@ -1885,7 +1955,7 @@ function host(ctx) {
     WORKOUTS: X.WORKOUTS,
     h: X.h,
     icon: X.icon,
-    face: X.face,
+    face: () => face3(ctx),
     sportIcon: X.sportIcon,
     flatten: X.flatten,
     zoneOf: X.zoneOf,

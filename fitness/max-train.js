@@ -1,10 +1,10 @@
-// Fitness Max: Train. One job: the plan, from tomorrow on. The week ahead drawn as one profile, session after
-// session; where you are in the block; each day's session with its shape, length and stress, to move or swap; the mix
+// Fitness Max: Train. One job: the plan, from tomorrow on. The week ahead a tile a day, each session's shape on
+// one scale; where you are in the block; each day's session with its shape, length and stress, to move or swap; the mix
 // of hard and easy; and every workout to ride or send to a device. Today's session is Today's; what your riding says
 // about you is the Lab's. Drawn by app.js render; the plan itself is Rhythm's (rhythm.js) or an event plan's.
 
-import { cw, top, panelWith, fig, figs, btn, sessionChart, blocksOf, num, hm } from "./max-shell.js";
-import { profile as profileChart } from "./max-charts.js";
+import { top, panelWith, fig, figs, btn, sessionChart, blocksOf, num, hm } from "./max-shell.js";
+import { profile as profileChart, profileTop } from "./max-charts.js";
 import { S, TODAY, h, rh, rhDay, rhythmOn, plannedOn, wkById, measure, paceFor, addDays, dayName, WORKOUTS, openWorkout, openDay, rhythmSaid, rhythmSetup, openWorkouts } from "./max-host.js";
 
 const THEMES = { aerobic: "Aerobic", threshold: "Threshold", topend: "Top end", vo2: "VO₂ max", base: "Base" };
@@ -19,14 +19,21 @@ export function maxTrain() {
   return out;
 }
 
-// The week ahead as one profile: each session's blocks end to end, a gap for each rest day
+// The week ahead, a tile a day: each session's shape on one scale (a hard day stands taller than an easy one), its
+// length under it, a rest day as rest
 function hero(days) {
-  const blocks = [];
   let secs = 0, tss = 0, hard = 0;
   for (const d of days) {
-    if (d.w) { const m = measure(d.w, paceFor(d.w.sport)); secs += m.secs; tss += m.tss; if (d.r?.hard || m.iF >= 0.85) hard++; blocks.push(...blocksOf(d.w)); }
-    blocks.push({ secs: d.w ? 240 : 1200, from: 0, to: 0, zone: 1 });
+    if (d.w) { const m = measure(d.w, paceFor(d.w.sport)); d.m = m; secs += m.secs; tss += m.tss; if (d.r?.hard || m.iF >= 0.85) hard++; }
   }
+  const scale = profileTop(days.filter((d) => d.w).map((d) => blocksOf(d.w)));
+  const strip = h("div.mx-weekstrip", { role: "list", "aria-label": "The week ahead, day by day" }, days.map((d) => {
+    const when = h("small.mx-wday-d", { text: `${dayName(d.day).slice(0, 3)} ${new Date(d.day).getDate()}` });
+    if (!d.w) return h("div.mx-wday.mx-wday-rest", { role: "listitem" }, when, h("span.mx-wday-shape", {}, h("span", { text: d.id === "event" ? "Event" : "Rest" })), h("b", { text: d.id === "event" ? "Event day" : "Rest" }), h("small", { text: "\u00a0" }));
+    return h("button.mx-wday", { type: "button", role: "listitem", onclick: () => openDay(d.day), "aria-label": `${dayName(d.day)}: ${d.w.name}, ${hm(d.m.secs)}` },
+      when, h("span.mx-wday-shape", {}, profileChart(blocksOf(d.w), { w: 200, h: 96, max: scale, animate: false, ftp: false, label: d.w.name })),
+      h("b", { text: d.w.name }), h("small", { text: `${hm(d.m.secs)}, ${Math.round(d.m.tss)} TSS` }));
+  }));
   const p = rh(), b = p?.block;
   const title = b ? `${THEMES[b.theme] || b.theme} block` : S.chosen ? "Your event plan" : "The week ahead";
   return h("section.mx-hero", { "aria-label": "The week ahead" },
@@ -34,7 +41,7 @@ function hero(days) {
       h("div.mx-hero-t", {}, h("p.mx-kicker", { text: b ? `Week ${b.week + 1} of 4${b.absorb ? ", the lighter one" : ""}` : "The week from tomorrow" }), h("h2", { text: title }),
         h("p.mx-hero-why", { text: p?.event ? `${p.event.name || "Your event"} in ${p.event.days} days.` : b ? blockSaid(b.theme) : "Each day's session, end to end." })),
       figs(3, fig("Riding", hm(secs)), fig("Stress", num(tss), "TSS"), fig("Hard days", String(hard), null, "Never two in a row"))),
-    h("div.mx-hero-chart", {}, profileChart(blocks, { w: cw(12, { bleed: true }), h: 170, label: "Every session of the week ahead, end to end" })),
+    strip,
     b ? h("div.mx-hero-acts", {}, h("div.mx-block", { vars: { width: "100%" } }, [0, 1, 2, 3].map((i) => h("div" + (i === b.week ? ".mx-on" : ""), {}, h("b", { text: `Week ${i + 1}` }), h("small", { text: i === 3 ? "Lighter: absorb" : i === b.week ? "Now" : i < b.week ? "Done" : "Building" }))))) : h("div.mx-hero-acts", {}));
 }
 const blockSaid = (t) => ({ aerobic: "Long, steady time to grow the engine everything else sits on.", threshold: "Sustained efforts near FTP: the power you can hold for an hour.", topend: "Short, very hard work to raise your ceiling: VO₂ max and anaerobic power." }[t] || "Four weeks with a theme, the fourth lighter.");
@@ -46,8 +53,7 @@ function sessions(days) {
       return h("button.mx-session" + (d.day === addDays(TODAY, 1) ? ".mx-today" : ""), { type: "button", onclick: () => openDay(d.day) },
         h("span.mx-when", {}, h("b", { text: String(new Date(d.day).getDate()) }), h("small", { text: d.day === addDays(TODAY, 1) ? "Tomorrow" : dayName(d.day).slice(0, 3) })),
         h("span.mx-what", {}, h("b", { text: d.w ? d.w.name : d.id === "event" ? "Event" : "Rest" }),
-          h("small", { text: d.r?.why || (d.w ? d.w.kind || "" : "Recover") }),
-          d.w ? sessionChart(d.w, { w: 360, h: 26, animate: false }) : null),
+          h("small", { text: d.r?.why || (d.w ? d.w.kind || "" : "Recover") })),
         h("span.mx-num", {}, m ? `${Math.round(m.tss)}` : "", h("small", { text: m ? hm(m.secs) : "" })));
     })));
 }

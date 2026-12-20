@@ -2,10 +2,10 @@
 // day), and whether you're ready for it: how you feel, last night and your form, and what that means for the session.
 // The plan ahead is Train's, the trends are the Lab's, your rides are You's. Drawn by app.js render.
 
-import { cw, analysis, top, fig, figs, btn, seg, sessionChart, zoneBlocks, num, hm, X } from "./max-shell.js";
-import { dial, profile as profileChart } from "./max-charts.js";
+import { cw, analysis, top, fig, figs, btn, seg, sessionChart, zoneSpread, num, hm, X } from "./max-shell.js";
+import { dial } from "./max-charts.js";
 import { openDive } from "./max-you.js";
-import { S, TODAY, h, rhDay, rhythmOn, plannedOn, wkById, measure, paceFor, actsOn, sumOf, dist, recordRide, nightsSeries, FEEL, setFeel, openWorkout, openDay, rhythmSaid, rhythmSetup, download } from "./max-host.js";
+import { S, TODAY, h, rhDay, rhythmOn, plannedOn, wkById, measure, paceFor, actsOn, sumOf, dist, recordRide, nightsSeries, FEEL, setFeel, openWorkout, openDay, rhythmSaid, rhythmSetup, download, load, perSecond, zoneOf, P } from "./max-host.js";
 
 // (the hero is the day's card: a route planned for today goes beneath it, route-plan.js; its day as the plan keys it)
 const dayKey = (d) => { const t = new Date(d); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
@@ -23,13 +23,13 @@ export function maxToday() {
 function hero(w, id, done, r, A) {
   if (done.length) {
     const a = done[0], s = sumOf(a) || a.sum || {};
-    const blocks = zoneBlocks(s.zones);
+    const zonesEl = rideZones(a, s);
     return h("section.mx-hero", { "aria-label": "Today's ride", "data-k": "daycard", "data-session-day": dayKey(TODAY) },
       h("div.mx-hero-top", {},
         h("div.mx-hero-t", {}, h("p.mx-kicker", { text: `${dateSaid(TODAY)}, done` }), h("h2", { text: a.name || "Today's ride" }),
           h("p.mx-hero-why", { text: X.rideVerdict(s, null, A.ftp)?.kind + (w ? `, for ${w.name}` : "") })),
         figs(3, fig("Time", hm(s.moving)), fig("Stress", num(s.tss), "TSS"), s.np ? fig("Normalized", num(s.np), "W") : fig("Distance", dist(s.dist || 0)))),
-      blocks.length ? h("div.mx-hero-chart", {}, profileChart(blocks, { w: cw(12, { bleed: true }), h: 150, label: "Time in each zone" })) : null,
+      zonesEl,
       h("div.mx-hero-acts", {}, btn("Open the ride", () => openDive(a), { ic: "pulse" })));
   }
   if (!w) {
@@ -50,6 +50,22 @@ function hero(w, id, done, r, A) {
       btn("Steps", () => openWorkout(w), { kind: "quiet", ic: "list" }),
       btn("Change", () => openDay(TODAY), { kind: "quiet", ic: "swap" }),
       r?.fuel && h("span.mx-chip", { text: typeof r.fuel === "string" ? r.fuel : r.fuel.said || "Fuel the ride" })));
+}
+
+// The ride's time in each zone: as its summary has it, or, where your FTP has moved since (the summary's then none),
+// from its file at today's FTP
+function rideZones(a, s) {
+  const slot = h("div.mx-hero-zones", { hidden: true }, h("h3", { text: "Time in each zone" }));
+  const show = (z) => { const el = zoneSpread(z); if (el) { slot.append(el); slot.hidden = false; } };
+  if (s.zones?.some((v) => v > 0)) show(s.zones);
+  else load(a).then((x) => {
+    const pwr = x ? perSecond(x)?.pwr : null, ftp = P().ftp;
+    if (!pwr || !ftp) return;
+    const z = [0, 0, 0, 0, 0, 0, 0];
+    for (const v of pwr) if (Number.isFinite(v) && v > 0) z[zoneOf(v / ftp).n - 1]++;
+    show(z);
+  }).catch(() => {});
+  return slot;
 }
 
 // ---- readiness: ready for what today asks? ----
