@@ -1394,3 +1394,11 @@ html[data-midnight-lava] dialog.rr.rr-hud::backdrop { background: #0508142e; -we
 .rr-dock .rr-release { border: 0; background: #ffffff14; }
 .rr-dock .rr-adjust button { width: 44px; background: #ffffff14; }
 @media (max-width: 600px) { .rr-dock { border-radius: 28px; } .rr-dock > * + * { border-left: 0; padding-left: 0; margin-left: 0; } }
+/* Fitness's own sections (Today · Train · Ride · Club · You) in Liquid Glass (Fitness 11.27): a pane of InFlite's glass
+   lit along its top, kept glass where it sticks under the header, the chosen section a lens tinted with its colour */
+.m-fitness .fx-main-nav, .m-fitness:not(.ifl-in-pane) > .fx-main-nav {
+  background-color:var(--ifl-glass, color-mix(in srgb,var(--journal-paper) 92%,transparent)); border-color:transparent;
+  -webkit-backdrop-filter:var(--ifl-glass-blur, blur(22px)); backdrop-filter:var(--ifl-glass-blur, blur(22px));
+  box-shadow:var(--ifl-button-edge, none), var(--ifl-glass-shadow, none);
+}
+.m-fitness .fx-main-nav [aria-current] { box-shadow:var(--ifl-button-edge, none); }

@@ -81,11 +81,16 @@ test("not sent where Strava hasn't said Fitness may: connected before it asked, 
   const before = await withStrava(() => null, async () => [await stravaUpState(w.env, "sue", "a1734600000000"), await stravaUpload(w.env, "sue", "a1734600000000")]);
   assert.deepEqual(before.out, [{ state: "allow" }, { state: "allow" }]);
   assert.equal(before.asked.length, 0, "Strava not asked");
-  // (Strava refuses the token: told to connect again, and not tried again till then)
+  // (Strava switching Fitness's app off: no fault of the athlete's, so not told to connect again, and still allowed)
   w.s.prepare("UPDATE fx_strava SET can_up = 1").run();
+  await assert.rejects(withStrava((url) => url.pathname === "/api/v3/uploads" && Response.json({ message: "Forbidden", errors: [{ resource: "Application", field: "Status", code: "Inactive" }] }, { status: 403 }),
+    () => stravaUpload(w.env, "sue", "a1734600000000")), { status: 503, message: /switched off Fitness/ });
+  assert.equal(w.s.prepare("SELECT can_up FROM fx_strava WHERE user_id = 'sue'").get().can_up, 1);
+  assert.equal(w.s.prepare("SELECT COUNT(*) AS n FROM fx_strava_up WHERE user_id = 'sue'").get().n, 0, "nothing kept as sent");
+  // (Strava refuses the token: told to connect again, and not tried again till then)
   const refused = await withStrava((url) => url.pathname === "/api/v3/uploads" && Response.json({ message: "Authorization Error", errors: [{ field: "activity:write", code: "missing" }] }, { status: 401 }),
     () => stravaUpload(w.env, "sue", "a1734600000000"));
-  assert.deepEqual(refused.out, { state: "allow" });
+  assert.deepEqual(refused.out, { state: "allow", said: "Authorization Error: activity:write missing" }, "with Strava's words for why");
   assert.equal(w.s.prepare("SELECT can_up FROM fx_strava WHERE user_id = 'sue'").get().can_up, 0);
   // (not connected at all, and not one of yours)
   assert.deepEqual(await stravaUpState(w.env, "tom", "a1"), { state: "off" });
