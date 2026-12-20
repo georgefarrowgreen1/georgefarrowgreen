@@ -2,16 +2,8 @@
 // Keep this storage isolated even if an InFlite account uses the same ID.
 import { licenceDB } from "./_astra-licence.js";
 import { checkGarageUpdate, decodeGarage } from "./_astra-setup.js";
-import { tablesOnce } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
 import { HttpError } from "./_http.js";
-
-async function make(D) {
-  await D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_only_setup (
-    user_id TEXT PRIMARY KEY NOT NULL REFERENCES fx_astra_riders(id) ON DELETE CASCADE,
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    setup TEXT
-  )`).run();
-}
 
 // A session could expire, sign out or lose its licence after authentication.
 // Recheck access in each read or change, including the read after a conflict.
@@ -28,7 +20,7 @@ export async function standaloneSetup(env, owner, value, digest) {
   if (!digest) throw new HttpError(401, "Sign in to Astra again.");
   if (value !== undefined) checkGarageUpdate(value);
   await licenceDB(env);
-  const D = await tablesOnce(env, "astra_only_setup", make);
+  const D = await fitdb(env); // (made by the database's migrations: migrations/)
   if (value === undefined) return read(D, owner, digest);
   const { revision, setup } = value, data = setup === null ? null : JSON.stringify(setup);
   // Keep the revision when clearing so a delayed save cannot undo a deletion.

@@ -26,7 +26,7 @@
 //   explicitRide(row) → whether an fx_times row (the one with source) or an fx_offers row is an explicit ride
 // (Made by B0, then batch F's; the names and arguments stay.)
 import { HttpError } from "./_http.js";
-import { fitdb, tablesOnce } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
 import { zoneOk } from "../pigeon/cards.js";
 
 export const EXPLICIT_OFFER = "o.state = 'yes' AND (o.role IN ('asked','answered') OR o.taken = 1)";
@@ -38,15 +38,8 @@ const KEEP = 8 * DAY, SHORTEST = 15 * MIN, LONGEST = 6 * HOUR;
 export const TIME_SOURCES = ["set", "today", "moved"];
 const SPORT = /^[a-z]{2,16}$/;
 
-async function makeTimes(D) {
-  await D.batch([
-    // (day: YYYY-MM-DD in tz; source: set | today | moved)
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_times (user_id TEXT NOT NULL, day TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, tz TEXT NOT NULL,
-      sport TEXT NOT NULL DEFAULT 'ride', source TEXT NOT NULL, made INTEGER NOT NULL, PRIMARY KEY (user_id, day))`),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_times_start ON fx_times (start)"),
-  ]);
-}
-const timesDb = (env) => tablesOnce(env, "times", makeTimes);
+// (day: YYYY-MM-DD in tz; source: set | today | moved) (made by the database's migrations: migrations/)
+const timesDb = (env) => fitdb(env);
 
 // ---- days ----
 const DAYKEY = /^\d{4}-\d\d-\d\d$/;

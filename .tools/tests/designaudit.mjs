@@ -4,6 +4,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { migrate } from './unit/fixtures/migrations.mjs';
 import { jsBlock } from '../iflmenu.mjs';
 import { onRequest } from '../../functions/_middleware.js';
 const ROOT = new URL('../../', import.meta.url).pathname;
@@ -94,7 +95,7 @@ try {
 
   // Real fitting login, signed cookie, private app assets and all workflow steps.
   // Status uses the actual summary schema against a disposable SQLite-backed D1.
-  const sql=new DatabaseSync(':memory:');
+  const sql=migrate(new DatabaseSync(':memory:'));
   const exec=(q,a)=>{const s=sql.prepare(q);return s.columns().length?{results:s.all(...a),success:true}:{results:[],meta:{changes:Number(s.run(...a).changes)},success:true}};
   const stmt=(q,a=[])=>({bind:(...v)=>stmt(q,v),first:async col=>{const r=sql.prepare(q).get(...a)??null;return col&&r?r[col]:r},all:async()=>exec(q,a),run:async()=>exec(q,a),now:()=>exec(q,a)});
   const kv=new Map(), env={DB:{prepare:stmt,batch:async a=>a.map(x=>x.now())},FITTING_USERS:'Auditor:local-browser-fixture-password',BIO_KV:{get:async k=>kv.get(k)??null,put:async(k,v)=>kv.set(k,v),delete:async k=>kv.delete(k)},ASSETS:{fetch:async req=>{

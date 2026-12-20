@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { cashInput, cashTotals, cashNumber, cashSeries, cashRows, cashBands, cashInterest, cashPayout, cashNextPayout, cashToday, MAX_CASH } from "../../../markets/cash.js";
 import { createCashStore } from "../../../markets/cash-store.js";
 import { cashHoldings, putCash, dropCash } from "../../../functions/_marketcash.js";
@@ -90,15 +91,14 @@ test("the existing cash refresh redraws due dates after UK midnight, even when o
   assert.equal(changes, 1); assert.deepEqual(state.cash, before); assert.equal(cashNextPayout(state.cash[0].payout), "2026-02-28");
 });
 
-const sql = new DatabaseSync(":memory:"), val = (a) => a.map((x) => x === undefined ? null : typeof x === "boolean" ? +x : x);
+const sql = migrate(new DatabaseSync(":memory:")), val = (a) => a.map((x) => x === undefined ? null : typeof x === "boolean" ? +x : x);
 const stmt = (q, args = []) => ({ bind: (...a) => stmt(q, a), first: async () => sql.prepare(q).get(...val(args)) ?? null,
   all: async () => ({ results: sql.prepare(q).all(...val(args)), meta: {} }), run: async () => ({ meta: { changes: Number(sql.prepare(q).run(...val(args)).changes) } }) });
 const env = { DB: { prepare: (q) => stmt(q), batch: async (list) => { sql.exec("BEGIN"); try { const out = []; for (const s of list) out.push(await s.all()); sql.exec("COMMIT"); return out; } catch (e) { sql.exec("ROLLBACK"); throw e; } } } };
 await db(env);
-// Upgrade the actual previous schema with a kept balance; an additive migration must preserve it.
-sql.exec("CREATE TABLE mk_cash (user_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, amount REAL NOT NULL, rate REAL NOT NULL, account TEXT, tier TEXT, added INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY (user_id, id))");
-sql.prepare("INSERT INTO mk_cash VALUES ('legacy', ?, 'Kept savings', 12000, 4, NULL, NULL, 100, 100)").run(id(999));
-sql.prepare("INSERT INTO mk_cash VALUES ('legacy', ?, 'Kept tiers', 10000, 3.96, NULL, ?, 101, 101)").run(id(998), JSON.stringify({ limit: 5000, rate: 0.7 }));
+// Balances kept from before payout dates (the column empty, as the migration that added it left them) must read as before.
+sql.prepare("INSERT INTO mk_cash (user_id, id, name, amount, rate, account, tier, added, updated) VALUES ('legacy', ?, 'Kept savings', 12000, 4, NULL, NULL, 100, 100)").run(id(999));
+sql.prepare("INSERT INTO mk_cash (user_id, id, name, amount, rate, account, tier, added, updated) VALUES ('legacy', ?, 'Kept tiers', 10000, 3.96, NULL, ?, 101, 101)").run(id(998), JSON.stringify({ limit: 5000, rate: 0.7 }));
 await mkdb(env);
 test("adding payout dates preserves existing single-rate and tiered balances", async () => {
   const [row, tiered] = await cashHoldings(env, "legacy");

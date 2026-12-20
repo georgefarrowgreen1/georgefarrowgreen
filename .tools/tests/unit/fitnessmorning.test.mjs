@@ -5,11 +5,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db } from "../../../functions/_pigeon.js";
 import { setMorning, morningTick } from "../../../functions/_fitpush.js";
 
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const st = (sql, args = []) => ({
     bind: (...a) => st(sql, a),
     first: async () => s.prepare(sql).get(...args) ?? null,

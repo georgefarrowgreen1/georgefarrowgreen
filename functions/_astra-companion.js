@@ -1,5 +1,4 @@
 import {HttpError,hex} from "./_pigeon.js";
-import {tablesOnce} from "./_fitness.js";
 import {supportsVolcano,usesVolcano} from "./_astra-stream.js";
 
 // Only the rider's own signed-in screens can exchange data. This is deliberately
@@ -145,15 +144,6 @@ function frame(f){
   if(f.cue!=null)result.cue=workout(f.cue);
   return JSON.stringify(result);
 }
-async function makeDisplay(D){
-  await D.batch([
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_display (
-      owner TEXT PRIMARY KEY REFERENCES fx_astra_riders(id) ON DELETE CASCADE,
-      id TEXT NOT NULL, updated INTEGER NOT NULL, payload TEXT NOT NULL,
-      seq INTEGER DEFAULT 0, command TEXT, sent INTEGER)`),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_display_age ON fx_astra_display(updated)")
-  ]);
-}
 // Separate owner namespaces. A verified Astra account never needs an InFlite
 // identity. On this channel a phone can choose a junction, never run a trainer.
 export async function standaloneCompanion(D,owner,b,now=Date.now()){
@@ -161,7 +151,6 @@ export async function standaloneCompanion(D,owner,b,now=Date.now()){
   if(b.action==="open"||b.action==="update"){
     b={...b,data:{...b.data,shifting:false,social:false}};
   }
-  await tablesOnce({DB:D},"astra_display",makeDisplay);
   return display(D,owner,b,now,"fx_astra_display");
 }
 export function companion(D,owner,b,now=Date.now()){

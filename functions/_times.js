@@ -30,11 +30,9 @@
 //   promoteTimeQ(…the same) → that UPDATE alone, for the caller's own D.batch (addTime's)
 //   timesForQ(env, userId, from, to, { t }) → timesFor's read as the statement alone, for the caller's own D.batch
 //     (Chat's sync), each row then through timeView
-// The table is made on first use, its setup fingerprinted as functions/_today.js tddb's is (td_meta 'times_fp'), so a
-// change to it is run once more everywhere.
+// The table is made by the database's migrations (migrations/).
 // (Made by B0, the table and the reads in full; then batch CS's, which writes addTime and promoteTime; the names and
 // arguments stay.)
-import { schemaSetup } from "./_schema.js";
 import { HttpError } from "./_http.js";
 import { zoneOk } from "../pigeon/cards.js";
 
@@ -46,30 +44,13 @@ export const TIME_KEEP = 12 * 3600e3;
 const MIN = 60e3, QUARTER = 15 * MIN;
 export const TIME_SHORTEST = 15 * MIN, TIME_LONGEST = 240 * MIN, TIME_OPTS = 3, TIMES_PENDING_MAX = 20, TIMES_MAX = 200;
 
-const ensureTimesSchema = schemaSetup(async (env) => {
-  if ((await env.DB.prepare("SELECT v FROM td_meta WHERE k = 'times_fp'").first().catch(() => null))?.v === TIMES_FP) return;
-  await setup(env);
-  await env.DB.prepare("INSERT OR REPLACE INTO td_meta (k, v) VALUES ('times_fp', ?)").bind(TIMES_FP).run();
-});
-async function timesDb(env) {
-  if (!env.DB) throw new HttpError(503, "Not set up.");
-  await ensureTimesSchema(env);
-  return env.DB;
-}
-// (td_meta is Today's, made here too where this comes first. id: the invite letter's UUID; kind: call | meet; who: the
+// (td_times is made by the database's migrations: migrations/. id: the invite letter's UUID; kind: call | meet; who: the
 // friend's first name; role: asked | answered; state: pending | yes; opts: JSON [[start, stop], …], at most 3, pending
 // only; until: stop + 12 hours, a pending row's its last offered stop)
-async function setup(env) {
-  await env.DB.batch([
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS td_meta (k TEXT PRIMARY KEY, v TEXT)"),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS td_times (user_id TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
-      tz TEXT NOT NULL, with_id TEXT NOT NULL, who TEXT NOT NULL, role TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'yes', opts TEXT,
-      made INTEGER NOT NULL, until INTEGER NOT NULL, PRIMARY KEY (user_id, id))`),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS td_times_until ON td_times (until)"),
-  ]);
+async function timesDb(env) {
+  if (!env.DB) throw new HttpError(503, "Not set up.");
+  return env.DB;
 }
-const fingerprint = (text) => { let h = 2166136261; for (const c of text) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return "m" + h.toString(36); };
-const TIMES_FP = fingerprint(setup.toString());
 
 const COLS = "id, kind, start, stop, tz, with_id, who, role";
 export const timeView = (r) => ({ id: r.id, kind: r.kind, start: r.start, stop: r.stop, tz: r.tz, withId: r.with_id, who: r.who, role: r.role });

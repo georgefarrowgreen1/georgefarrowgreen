@@ -2,7 +2,7 @@
 // alone. InFlite's passkeys, cookie and related-site trust never enter here.
 import { b64url, fromB64url, checkClientData, checkRegistration, verifyAssertionProof,
   newChallenge, sha256, hex, HttpError, limit } from "./_pigeon.js";
-import { tablesOnce } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
 import { licenceDB, startAstraSession, verifyAstraSession, verifyAstraPassword } from "./_astra-licence.js";
 
 const rp = "astra.inflite.ai", origin = "https://" + rp;
@@ -15,24 +15,8 @@ const full = () => new HttpError(409, "Remove a passkey before adding another.")
 const userHandle = id => b64url(new TextEncoder().encode(id));
 const binding = async a => hex(await sha256("astra:registration:" + a.sessionDigest + ":" + a.salt));
 
-async function make(D) {
-  // Database triggers also cover password recovery, admin revocation and
-  // concurrent changes made by other clients without relying on their UI.
-  await D.batch([
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_astra_passkeys (
-      id TEXT PRIMARY KEY NOT NULL, rider TEXT NOT NULL REFERENCES fx_astra_riders(id) ON DELETE CASCADE,
-      credential TEXT UNIQUE NOT NULL, public_key TEXT NOT NULL, alg INTEGER NOT NULL,
-      sign_count INTEGER NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER
-    )`),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_astra_passkey_owner ON fx_astra_passkeys(rider)"),
-    D.prepare(`CREATE TRIGGER IF NOT EXISTS fx_astra_reset_keys AFTER UPDATE OF password,salt ON fx_astra_riders
-      BEGIN DELETE FROM fx_astra_passkeys WHERE rider=NEW.id; END`),
-    D.prepare(`CREATE TRIGGER IF NOT EXISTS fx_astra_revoke_keys AFTER UPDATE OF revoked_at ON fx_astra_licences
-      WHEN NEW.revoked_at IS NOT NULL
-      BEGIN DELETE FROM fx_astra_passkeys WHERE rider=(SELECT id FROM fx_astra_riders WHERE licence=NEW.id); END`),
-  ]);
-}
-
+// Database triggers also cover password recovery, admin revocation and concurrent changes made by other clients
+// without relying on their UI: fx_astra_reset_keys and fx_astra_revoke_keys (migrations/0002_astra_and_races.sql).
 const live = `SELECT r.salt FROM fx_astra_riders r JOIN fx_astra_sessions s ON r.id=s.rider
   JOIN fx_astra_licences l ON l.id=r.licence
   WHERE r.id=? AND s.digest=? AND s.expires_at>? AND l.revoked_at IS NULL`;
@@ -113,7 +97,7 @@ export async function astraPasskey(env, b, ip, request) {
     return { challenge: await newChallenge(env, login) };
   }
   await licenceDB(env);
-  const D = await tablesOnce(env, "astra_passkeys", make);
+  const D = await fitdb(env); // (made by the database's migrations: migrations/)
   if (b.action === "passkey-signin") return signIn(D, env, request, b);
   if (b.action === "passkey-add") return register(D, env, request, b);
   if (b.action === "passkey-list") {

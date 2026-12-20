@@ -14,6 +14,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { migrate } from './fixtures/migrations.mjs';
 import { db, hex, sha256, b64url, createReset, findReset, resetKx, keyProofOk, issueSession, SESSION_TTL } from '../../../functions/_pigeon.js';
 import { passwordUser, cookieUser, withKnown, oneLink } from '../../../functions/_account.js';
 import { onRequest as accountApi } from '../../../functions/api/account/[[path]].js';
@@ -24,7 +25,7 @@ import { E2E } from '../../../pigeon/crypto.js';
 
 // D1, as much of it as the server uses: prepare, bind, first, all, run, and batch (all or nothing)
 function d1() {
-  const s = new DatabaseSync(':memory:');
+  const s = migrate(new DatabaseSync(':memory:'));
   const st = (sql, args = []) => ({
     bind: (...a) => st(sql, a),
     first: async () => s.prepare(sql).get(...args) ?? null,

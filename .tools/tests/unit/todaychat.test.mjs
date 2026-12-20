@@ -9,13 +9,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db } from "../../../functions/_pigeon.js";
 import { chatCard, CHAT_COLUMNS, GROUP_COLUMNS, waitingFor, wroteWhile } from "../../../functions/_todaychat.js";
 import { avatarFor } from "../../../functions/_todaycards.js";
 import { avatarKey } from "../../../functions/_profile.js";
 import { morningLines } from "../../../functions/_todaymorning.js";
 
-const sql = new DatabaseSync(":memory:"), asked = [];
+const sql = migrate(new DatabaseSync(":memory:")), asked = [];
 const val = (a) => a.map((x) => (typeof x === "boolean" ? +x : x === undefined ? null : x));
 const st = (q, a = []) => ({ bind: (...b) => st(q, b), first: async () => sql.prepare(q).get(...val(a)) ?? null,
   all: async () => ({ results: sql.prepare(q).all(...val(a)), meta: {} }), run: async () => ({ meta: { changes: Number(sql.prepare(q).run(...val(a)).changes) } }) });

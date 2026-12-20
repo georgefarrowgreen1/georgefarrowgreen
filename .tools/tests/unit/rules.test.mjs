@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db } from "../../../functions/_pigeon.js";
 import { tddb } from "../../../functions/_today.js";
 import { levelOf, capOf, cappedLevel, recordLine, habitBuckets, rulesGet, rulesPut, ruleLevel, LEVELS, RULE_NAMES } from "../../../functions/_todayacts.js";
@@ -89,7 +90,7 @@ test("the record's words", () => {
 });
 
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((x) => (typeof x === "boolean" ? +x : x === undefined ? null : x));
   const st = (sql, args = []) => ({
     bind: (...a) => st(sql, a),

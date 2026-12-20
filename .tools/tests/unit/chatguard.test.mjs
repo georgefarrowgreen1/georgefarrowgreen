@@ -6,13 +6,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db, issueSession, hex, sha256 } from "../../../functions/_pigeon.js";
 import { onRequest } from "../../../functions/api/pigeon/[[path]].js";
 import { GROUP_MAX } from "../../../functions/_groups.js";
 
 // ---- D1, as much of it as the server uses: prepare, bind, first, all, run, raw, and batch (all or nothing) ----
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const val = (a) => a.map((v) => (v === undefined ? null : typeof v === "boolean" ? Number(v) : v));
   const exec = (sql, args) => {
     const p = s.prepare(sql);

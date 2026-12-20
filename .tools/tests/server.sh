@@ -45,7 +45,11 @@ VARS=(); for b in "${BINDS[@]}"; do VARS+=(--var "${b%%=*}:${b#*=}"); done
 node -e '
   const fs = require("fs"), c = JSON.parse(fs.readFileSync("wrangler.worker.jsonc", "utf8").replace(/^\s*\/\/.*$/gm, ""));
   delete c.routes; delete c.$schema; c.main = "../site.js"; c.assets.directory = "../../..";
+  c.d1_databases[0].migrations_dir = "../../../migrations";
   fs.writeFileSync(".tools/workers/dist/wrangler.test.json", JSON.stringify(c, null, 1));' || { echo "the Worker's test config wasn't made" >&2; exit 1; }
+# the database's tables, as production's are made: its migrations (migrations/), any not applied to this copy yet
+"$HERE/node_modules/.bin/wrangler" d1 migrations apply bio-db --local -c .tools/workers/dist/wrangler.test.json --persist-to "$S/wrstate" \
+  < /dev/null >> "$S/wrangler.log" 2>&1 || { echo "the database's migrations didn't apply" >&2; exit 1; }
 nohup "$HERE/node_modules/.bin/wrangler" dev -c .tools/workers/dist/wrangler.test.json --port 8788 --inspector-port 9233 --show-interactive-dev-session=false --persist-to "$S/wrstate" \
   "${VARS[@]}" < /dev/null >> "$S/wrangler.log" 2>&1 &
 for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:8788/pigeon/ && break; sleep 1; done

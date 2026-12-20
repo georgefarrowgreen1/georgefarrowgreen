@@ -1,6 +1,6 @@
 // Account-scoped screen references only. Draft content stays inside its app.
 import { HttpError } from "./_pigeon.js";
-import { tablesOnce } from "./_fitness.js";
+import { fitdb } from "./_fitness.js";
 const fail=(s,m)=>{throw new HttpError(s,m)};
 const device=v=>typeof v==="string"&&/^[a-f0-9]{32}$/.test(v);
 export function continuationTarget(v){
@@ -9,12 +9,8 @@ export function continuationTarget(v){
  if(!allowed.test(v.path))return fail(400,"That screen cannot be continued.");
  return {path:v.path,y:Number.isFinite(v.y)?Math.min(1e6,Math.max(0,Math.round(v.y))):0};
 }
-export async function continuitydb(env){const D=await tablesOnce(env,"continuity-v2",async X=>{
- await X.batch([
-  X.prepare("CREATE TABLE IF NOT EXISTS ifl_open_tabs(user_id TEXT NOT NULL,device_id TEXT NOT NULL,tab_id TEXT NOT NULL,seq INTEGER NOT NULL,target TEXT,updated INTEGER NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(user_id,device_id,tab_id))"),
-  X.prepare("CREATE INDEX IF NOT EXISTS ifl_open_tabs_expiry ON ifl_open_tabs(expires)")
- ]);
- await X.prepare("CREATE TABLE IF NOT EXISTS ifl_continuity(user_id TEXT NOT NULL,device_id TEXT NOT NULL,revision INTEGER NOT NULL,target TEXT NOT NULL,label TEXT NOT NULL,modified INTEGER NOT NULL,PRIMARY KEY(user_id,device_id))").run();const cols=await X.prepare("PRAGMA table_info(ifl_continuity)").all();if(!cols.results.some(c=>c.name==="revoked"))try{await X.prepare("ALTER TABLE ifl_continuity ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0").run()}catch(e){const now=await X.prepare("PRAGMA table_info(ifl_continuity)").all();if(!now.results.some(c=>c.name==="revoked"))throw e}});return D.withSession?D.withSession("first-primary"):D}
+// (made by the database's migrations: migrations/)
+export async function continuitydb(env){const D=await fitdb(env);return D.withSession?D.withSession("first-primary"):D}
 const live="EXISTS(SELECT 1 FROM pg_users WHERE id=?1 AND delete_at IS NULL)";
 export async function readContinuity(env,owner){const D=await continuitydb(env);const result=await D.prepare(`SELECT device_id,revision,target,label,modified FROM ifl_continuity WHERE user_id=?1 AND revoked=0 AND modified>?2 AND ${live} ORDER BY modified DESC LIMIT 12`).bind(owner,Date.now()-30*864e5).all();return {devices:result.results.map(r=>({id:r.device_id,revision:r.revision,target:continuationTarget(JSON.parse(r.target)),label:r.label,updatedAt:r.modified}))}}
 export async function writeContinuity(env,owner,v){

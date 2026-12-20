@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./fixtures/migrations.mjs";
 import { db } from "../../../functions/_pigeon.js";
 import { tddb, todayPrefs, morningCandidates } from "../../../functions/_today.js";
 import { wxdb, OM_KEEP } from "../../../functions/_wxpush.js";
@@ -231,7 +232,7 @@ test("due: once its time has come where the account is (Chat's zone, else the pa
 
 // ---- the scheduler's turn ----
 function d1() {
-  const s = new DatabaseSync(":memory:");
+  const s = migrate(new DatabaseSync(":memory:"));
   const exec = (sql, args) => {
     const p = s.prepare(sql);
     if (p.columns().length) return { results: p.all(...args), success: true, meta: { changes: 0 } };

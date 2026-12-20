@@ -16,7 +16,7 @@
 // whose Authorization Callback Domain is fitness.inflite.ai. STRAVA_API stands in for Strava in tests.
 import { HttpError, limit, hex, sha256, serverSecret } from "./_pigeon.js";
 import { lockVault, openVault } from "./_atrest.js";
-import { fitdb, tablesOnce, MAX_STORE, fileKey } from "./_fitness.js";
+import { fitdb, MAX_STORE, fileKey } from "./_fitness.js";
 
 const SITE = "https://www.strava.com";
 const base = (env) => (env.STRAVA_API || SITE).replace(/\/$/, "");
@@ -29,30 +29,8 @@ export const sNewKey = (userId, id) => `fitness/${userId}/strava/${id}`;
 const owner = (userId) => "fitness/strava|" + userId;
 const SCOPE = "read,activity:read_all,activity:write";
 
-// (made once for each change to them, as Fitness's own are: functions/_fitness.js tablesOnce)
-const tables = (env) => tablesOnce(env, "strava", async (D) => {
-  await D.batch([
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_strava (user_id TEXT PRIMARY KEY, athlete INTEGER NOT NULL, access TEXT NOT NULL, refresh TEXT NOT NULL, exp INTEGER NOT NULL,
-      since INTEGER, seen TEXT, last INTEGER, due INTEGER NOT NULL DEFAULT 0, back INTEGER NOT NULL DEFAULT 0, back_at INTEGER, ok INTEGER NOT NULL DEFAULT 1, said TEXT, added INTEGER NOT NULL)`),
-    D.prepare("CREATE UNIQUE INDEX IF NOT EXISTS fx_strava_athlete ON fx_strava (athlete)"),
-    D.prepare("CREATE INDEX IF NOT EXISTS fx_strava_due ON fx_strava (ok, due, last)"),
-    D.prepare(`CREATE TABLE IF NOT EXISTS fx_strava_new (user_id TEXT NOT NULL, id TEXT NOT NULL, start INTEGER, name TEXT, sport TEXT, indoor INTEGER NOT NULL DEFAULT 0,
-      device TEXT, size INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL, PRIMARY KEY (user_id, id))`),
-  ]);
-  // (whose Strava it is, by name, so the app can say)
-  await D.prepare("ALTER TABLE fx_strava ADD COLUMN name TEXT").run().catch(() => {});
-  // (the activities whose streams Strava hasn't handed over when asked, how many times and since when: as Garmin's)
-  await D.prepare("ALTER TABLE fx_strava ADD COLUMN missed TEXT").run().catch(() => {});
-  // (each waiting activity's moving time and distance, as Strava's activity said them, so InFlite Today can show a ride
-  // before the app has read it: functions/_fitshare.js donesIn)
-  await D.prepare("ALTER TABLE fx_strava_new ADD COLUMN secs INTEGER").run().catch(() => {});
-  await D.prepare("ALTER TABLE fx_strava_new ADD COLUMN dist REAL").run().catch(() => {});
-  // (whether Strava takes activities from Fitness: those connected before it asked, not till they connect again)
-  await D.prepare("ALTER TABLE fx_strava ADD COLUMN can_up INTEGER NOT NULL DEFAULT 0").run().catch(() => {});
-  // (each of yours sent to Strava: Strava's upload, then its activity, and how it went: stravaUpload, below)
-  await D.prepare(`CREATE TABLE IF NOT EXISTS fx_strava_up (user_id TEXT NOT NULL, act TEXT NOT NULL, up TEXT, strava TEXT, state TEXT NOT NULL, said TEXT,
-    at INTEGER NOT NULL, checked INTEGER, PRIMARY KEY (user_id, act))`).run();
-});
+// (made by the database's migrations: migrations/)
+const tables = (env) => fitdb(env);
 
 // ---- the way in: to Strava's page, and back, the state signed so the answer's only taken for the one who asked ----
 async function hmacKey(env) {

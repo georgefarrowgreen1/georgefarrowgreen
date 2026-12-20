@@ -13,7 +13,6 @@
 // Nothing here reads a file: the phone did that. What's kept is checked to be what it says, and limited in size.
 
 import { cleanAstraRidden } from "../fitness/routes-geometry.js";
-import { schemaSetup } from "./_schema.js";
 import { HttpError, pace } from "./_pigeon.js";
 import { dropShares } from "./_fitshare.js";
 import { deleteRouteData } from "./_fitroutes.js";
@@ -24,60 +23,10 @@ export const SPORTS = ["ride", "run", "swim", "walk", "strength", "row", "other"
 const TYPES = ["fit", "gpx", "tcx"];
 export const fileKey = (userId, id) => `fitness/${userId}/${id}`;
 
-const ensureSchema = schemaSetup(async (env) => {
-  if (!env.DB) throw new HttpError(503, "Not set up.");
-  // (the tables made as setup() makes them already, by this or another copy of the server: one look, not a few trips;
-  // the same look saying which of the other parts' tables are made too: tablesOnce)
-  const { results } = (await env.DB.prepare("SELECT k, v FROM fx_meta WHERE k LIKE 'schema%'").all().catch(() => null)) || {};
-  const made = new Map((results || []).map((r) => [r.k, r.v]));
-  if (made.get("schema_fp") !== SCHEMA_FP) {
-    await setup(env);
-    await env.DB.prepare("INSERT OR REPLACE INTO fx_meta (k, v) VALUES ('schema_fp', ?)").bind(SCHEMA_FP).run();
-  }
-  return { made, sure: new Set() };
-});
+// The tables are made by the database's migrations (migrations/, applied before each deploy), not here.
 export async function fitdb(env) {
-  await ensureSchema(env);
+  if (!env.DB) throw new HttpError(503, "Not set up.");
   return env.DB;
-}
-// The tables (each step safe to run again). SCHEMA_FP is its own text's fingerprint, so a change here has every copy of
-// the server run it once more.
-async function setup(env) {
-  await env.DB.batch([
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS fx_state (user_id TEXT PRIMARY KEY, data TEXT NOT NULL, ver INTEGER NOT NULL, updated INTEGER)"),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS fx_acts (user_id TEXT NOT NULL, id TEXT NOT NULL, start INTEGER NOT NULL, sport TEXT NOT NULL, indoor INTEGER NOT NULL DEFAULT 0,
-      name TEXT, device TEXT, file TEXT, type TEXT NOT NULL, size INTEGER NOT NULL, sum TEXT, added INTEGER NOT NULL, PRIMARY KEY (user_id, id))`),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS fx_acts_start ON fx_acts (user_id, start)"),
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS fx_meta (k TEXT PRIMARY KEY, v TEXT)"),
-  ]);
-  // (whether a file's kept gzipped: a table made before it had none)
-  await env.DB.prepare("ALTER TABLE fx_acts ADD COLUMN gz INTEGER NOT NULL DEFAULT 0").run().catch(() => {});
-  // (when each last changed: added, renamed, its figures or its file; so a phone asks for only what's changed since)
-  await env.DB.prepare("ALTER TABLE fx_acts ADD COLUMN changed INTEGER").run().catch(() => {});
-  // Private activity reflections. Exclude them from the activity list and its incremental sync.
-  for (const column of ["review TEXT", "review_ver INTEGER NOT NULL DEFAULT 0"]) {
-    await env.DB.prepare(`ALTER TABLE fx_acts ADD COLUMN ${column}`).run().catch((error) => {
-      if (!/duplicate column name:/i.test(error.message)) throw error;
-    });
-  }
-}
-const fingerprint = (text) => { let h = 2166136261; for (const c of text) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return "f" + h.toString(36); };
-const SCHEMA_FP = fingerprint(setup.toString());
-// Another part's tables (Garmin's, Strava's, Apple Health's, the morning notification's), made as its make(D) makes them
-// (each step safe to run again), once for each change to make, as setup's are: whether they're made known from fitdb's
-// one look, so a new copy of the server makes no trips for them at all. → the database
-export async function tablesOnce(env, name, make) {
-  const { made, sure } = await ensureSchema(env);
-  const D = env.DB, k = `schema_${name}`;
-  if (sure.has(k)) return D;
-  const fp = fingerprint(make.toString());
-  if (made.get(k) !== fp) {
-    await make(D);
-    await D.prepare("INSERT OR REPLACE INTO fx_meta (k, v) VALUES (?, ?)").bind(k, fp).run();
-    made.set(k, fp);
-  }
-  sure.add(k);
-  return D;
 }
 
 // ---- what's kept, made safe ----

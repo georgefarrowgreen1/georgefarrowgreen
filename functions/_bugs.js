@@ -13,7 +13,6 @@
 //   fileServerBug(env, src, e) → the code a server error's filed under (logError's)
 import { HttpError, db, clientNet, limit, readCapped, sha256, hex, serverSecret } from "./_pigeon.js";
 import { tickHost, appsSite } from "./_sites.js";
-import { ignoreDuplicateColumn, schemaSetup } from "./_schema.js";
 import { tickAuthOk } from "./_notify.js";
 import { diagnosticsOrigin } from "./_diagnostics-origin.js";
 
@@ -44,22 +43,8 @@ export const scrub = (s, n = 500) => String(s ?? "").split("\n").map((line) => {
 const CODE = /^IF-[A-Z]-[0-9A-Z]{4,6}$/;
 const text = (v, n) => (typeof v === "string" ? scrub(v, n) : "");
 
-const ensureBugSchema = schemaSetup(async (env) => {
-  const D = await db(env);
-  await D.batch([
-    D.prepare(`CREATE TABLE IF NOT EXISTS pg_bugs (id TEXT PRIMARY KEY, code TEXT NOT NULL, app TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL,
-      version TEXT, words TEXT, at_where TEXT, stack TEXT, path TEXT, device TEXT, note TEXT, filed_at INTEGER, issue INTEGER)`),
-    D.prepare("CREATE INDEX IF NOT EXISTS pg_bugs_unfiled ON pg_bugs(filed_at, at)"),
-    D.prepare("CREATE INDEX IF NOT EXISTS pg_bugs_code ON pg_bugs(code, at)"),
-    D.prepare("CREATE INDEX IF NOT EXISTS pg_bugs_app_at ON pg_bugs(app, at)"),
-  ]);
-  // Upgrade older reports with server-side detail, the recipient of a fix, and a non-reversible reporter key.
-  for (const column of ["detail TEXT", "user_id TEXT", "reporter TEXT"]) {
-    await D.prepare(`ALTER TABLE pg_bugs ADD COLUMN ${column}`).run().catch(ignoreDuplicateColumn);
-  }
-});
+// (pg_bugs is made by the database's migrations: migrations/)
 export async function table(env) {
-  await ensureBugSchema(env);
   return db(env);
 }
 const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => ALPHA[b % 32]).join("");
