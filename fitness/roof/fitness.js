@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.27.1";
-export const NEWS = "Club is Liquid Glass too: Fitness’s sections, Feed · Clubs · Events and Up next are glass capsules with the chosen one a tinted lens, and the search, notification and share buttons are glass lit along their top.";
+export const BUILD = "11.27.2";
+export const NEWS = "Send to Strava says so plainly when Strava has switched off Fitness’s link, rather than asking you to connect Strava again, which wouldn’t help.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

@@ -309,6 +309,7 @@ async function keepUp(D, userId, actId, up, o) {
 // (Strava refusing the token: no more tries till it's connected again; and Strava's words for why, to the app and the
 // Worker's log, as "Authorization Error: activity:write_permission missing". Never the token)
 const whyOf = (u) => words([u?.message, ...(Array.isArray(u?.errors) ? u.errors.map((e) => [e?.field, e?.code].filter(Boolean).join(" ")) : [])].filter(Boolean).join(": "));
+const off = (u) => Array.isArray(u?.errors) && u.errors.some((e) => /^inactive$/i.test(String(e?.code || "")));
 const refused = async (D, userId, status, u) => {
   await D.prepare("UPDATE fx_strava SET can_up = 0 WHERE user_id = ?").bind(userId).run();
   const said = whyOf(u);
@@ -346,7 +347,16 @@ export async function stravaUpload(env, userId, actId) {
   const r = await fetch(`${base(env)}/api/v3/uploads`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form, signal: AbortSignal.timeout(45000) }).catch(() => null);
   if (!r) throw new HttpError(502, "Strava isn’t answering. Try again in a moment.");
   // (a token that can't send: the box left unticked on Strava's page, or Strava's taken it back since)
-  if (r.status === 401 || r.status === 403) return refused(D, userId, r.status, await r.json().catch(() => null));
+  if (r.status === 401 || r.status === 403) {
+    const no = await r.json().catch(() => null);
+    // (Strava switching off Fitness's own app — "Forbidden: Status Inactive" — is no fault of the athlete's: their
+    // permission kept, and nothing asked of them, as connecting again won't help)
+    if (r.status === 403 && off(no)) {
+      console.error(`strava upload refused: the app is off at Strava: ${whyOf(no)}`);
+      throw new HttpError(503, "Strava has switched off Fitness’s link for now, so rides can’t be sent yet. Nothing to change your end.");
+    }
+    return refused(D, userId, r.status, no);
+  }
   if (r.status === 429) throw new HttpError(429, "Strava’s busy just now. Try again in a few minutes.");
   const u = await r.json().catch(() => null);
   if (r.status >= 500 || !u || typeof u !== "object") throw new HttpError(502, "Strava couldn’t take it just now. Try again in a moment.");
