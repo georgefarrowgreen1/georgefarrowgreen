@@ -4,6 +4,28 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.5.2
+
+- Automatic gears respond faster and no longer overcorrect: they shift as the slope arrives, make one sized shift, then wait for the trainer to answer.
+- A single missed Bluetooth reply from the trainer no longer pauses the ride.
+- The ride is Astra 11.22.2.
+
+## 12.5.1
+
+- Gears are automatic: Astra shifts for you to keep your cadence between 80 and 95 rpm, on climbs and descents.
+- Astra follows the terrain as soon as a supporting trainer is connected.
+- The ride is Astra 11.22.1.
+
+## 12.4.2
+
+- The painted edge line sweeps smoothly round each curved junction corner.
+- The ride is Astra 11.21.2.
+
+## 12.4.1
+
+- Roads look more like real ones: bends are banked, with the outside edge raised through switchbacks, and junction corners sweep round on a curve with the kerb line following them.
+- The ride is Astra 11.21.
+
 ## 12.3.1
 
 - Riders are rebuilt from a real riding position: the back slopes forward from the hips to the shoulders, the arms reach long to the hoods, and the ankles keep a natural angle through the pedal stroke.

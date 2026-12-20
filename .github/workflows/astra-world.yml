@@ -1,0 +1,78 @@
+name: Astra World patch
+# Keeps installed Mac apps on the current ride without a new installer. Each
+# change to the ride on main is bundled exactly as the Mac build bundles it,
+# ridden once in a browser, signed, and published to the astra-world-v1
+# release the app checks. The Ed25519 signing key is the ASTRA_WORLD_KEY
+# secret (the PEM that patch.mjs --init wrote); its public half is in
+# Info.plist. Without the secret the run stops before signing and passes.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - fitness/**
+      - .tools/astra-mac/Web/**
+      - .tools/astra-mac/bundle.mjs
+      - .tools/astra-mac/release.json
+permissions:
+  contents: read
+concurrency:
+  group: astra-world
+  cancel-in-progress: false
+jobs:
+  patch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      FEED: https://github.com/${{ github.repository }}/releases/download/astra-world-v1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
+      - name: Bundle the ride and plan the patch
+        id: plan
+        run: |
+          set -euo pipefail
+          node .tools/astra-mac/bundle.mjs "$RUNNER_TEMP/world"
+          curl -fsSL -o "$RUNNER_TEMP/live.json" "$FEED/world.json" || : > "$RUNNER_TEMP/live.json"
+          next=$(node .tools/astra-mac/feed.mjs "$RUNNER_TEMP/world" "$RUNNER_TEMP/live.json")
+          echo "$next"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+      - name: Ride the bundled World once
+        if: steps.plan.outputs.next != 'current'
+        run: |
+          set -euo pipefail
+          .tools/tests/node_modules/.bin/playwright install --with-deps chromium
+          node .tools/tests/astra-mac.mjs "$RUNNER_TEMP/world"
+      - name: Sign and publish
+        if: steps.plan.outputs.next != 'current'
+        env:
+          ASTRA_WORLD_KEY: ${{ secrets.ASTRA_WORLD_KEY }}
+          NEXT: ${{ steps.plan.outputs.next }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ASTRA_WORLD_KEY" ]; then
+            echo "::notice::No ASTRA_WORLD_KEY secret, so nothing was signed or published."
+            exit 0
+          fi
+          umask 077
+          export ASTRA_PATCH_KEY="$RUNNER_TEMP/world-signing.pem"
+          printf '%s\n' "$ASTRA_WORLD_KEY" > "$ASTRA_PATCH_KEY"
+          field() { node -p "JSON.parse(process.env.NEXT).$1"; }
+          node .tools/astra-mac/patch.mjs "$RUNNER_TEMP/world" "$RUNNER_TEMP/feed" "$(field build)" "$(field version)" "$(field notes)"
+          rm -f "$ASTRA_PATCH_KEY"
+          gh release view astra-world-v1 >/dev/null 2>&1 ||
+            gh release create astra-world-v1 --title "Astra World patches" --notes "Signed ride updates for Astra for Mac. The app downloads these itself." --latest=false
+          # Blobs first: the manifest must never name a file that is not there yet.
+          gh release upload astra-world-v1 "$RUNNER_TEMP"/feed/*.bin --clobber
+          gh release upload astra-world-v1 "$RUNNER_TEMP/feed/world.json" --clobber
+          echo "::notice::Published World $(field version), build $(field build)."

@@ -113,7 +113,7 @@ async function exercise(engine, hub, width, theme) {
   const click=name=>modal.getByRole("button",{name,exact:true}).click();
   const launch=async()=>{
     await tabs.nth(2).click();
-    await p.locator(".rr-launch").click();
+    await p.locator(".rr-launch:visible").click();
     await modal.waitFor();
   };
   const shot=async part=>{
@@ -186,15 +186,9 @@ async function exercise(engine, hub, width, theme) {
         await click("Devices");
         await mode.selectOption("terrain");
         const shifting=modal.getByRole("checkbox",{name:"Virtual gears",exact:true});
-        const phone=modal.getByRole("checkbox",{name:"Allow Companion to shift virtual gears",exact:true});
-        const sharing=modal.getByRole("checkbox",{name:"Share directions and live readings",exact:true});
-        assert(await phone.isDisabled()&&!await phone.isChecked());
-        await sharing.check();
-        await phone.check();
-        await sharing.uncheck();
-        assert(await phone.isDisabled()&&!await phone.isChecked(),"Stopping sharing withdraws shifting permission");
-        assert(!await shifting.isChecked());
-        await shifting.check();
+        assert.equal(await modal.getByRole("checkbox",{name:"Allow Companion to shift virtual gears",exact:true}).count(),0,"The Companion has no gear permission to grant");
+        assert.equal(await modal.getByRole("button",{name:/Zwift shifter/}).count(),0);
+        assert.equal(await shifting.count(),0,"Gears are automatic, with no option to switch them off");
         await p.evaluate(()=>{
           window.polls=0;
           window.pad={index:0,axes:[0],connected:true,mapping:"standard",
@@ -213,29 +207,16 @@ async function exercise(engine, hub, width, theme) {
         await click("Start ride");
         await p.waitForFunction(()=>window.commands.some(c=>c[0]===17));
         assert.deepEqual(await p.evaluate(()=>window.commands.find(c=>c[0]===17)),[17,0,0,0,0,45,34]);
-        await click("Increase gear");
-        await modal.getByText("Gear 7",{exact:true}).waitFor();
-        await p.keyboard.press("-");
-        await modal.getByText("Gear 6",{exact:true}).waitFor();
-        // A suspended window may not poll at all between losing and
-        // regaining focus. A replacement controller can reuse the slot too.
-        for(const cause of ["blur","visibilitychange","gamepaddisconnected"]){
-          await p.waitForFunction(()=>window.polls>=2);
-          await p.evaluate(cause=>{
-            (cause==="visibilitychange"?document:window).dispatchEvent(new Event(cause));
-            window.pad.buttons[5].pressed=true;
-            window.polls=0;
-          },cause);
-          await p.waitForFunction(()=>window.polls>=5);
-          assert.equal(await modal.locator(".al-gear").innerText(),"Gear 6","Held shift after "+cause);
-          await p.evaluate(()=>{window.pad.buttons[5].pressed=false;window.polls=0;});
-          await p.waitForFunction(()=>window.polls>=2);
-          await p.evaluate(()=>window.pad.buttons[5].pressed=true);
-          await modal.getByText("Gear 7",{exact:true}).waitFor();
-          await p.evaluate(()=>{window.pad.buttons[5].pressed=false;window.polls=0;});
-          await p.keyboard.press("-");
-          await modal.getByText("Gear 6",{exact:true}).waitFor();
-        }
+        // Gears are automatic: a readout, with nothing to shift by hand.
+        await modal.locator(".al-gear").waitFor();
+        assert.match(await modal.locator(".al-gear").innerText(),/^Gear \d+$/);
+        assert.equal(await modal.getByRole("button",{name:"Increase gear"}).count(),0);
+        const held=await modal.locator(".al-gear").innerText();
+        await p.keyboard.press("+");
+        await p.evaluate(()=>window.pad.buttons[5].pressed=true);
+        await p.waitForTimeout(400);
+        await p.evaluate(()=>window.pad.buttons[5].pressed=false);
+        assert.equal(await modal.locator(".al-gear").innerText(),held,"Keys and gamepad buttons do not shift");
         await shot("virtual-gears");
         await modal.getByText("231",{exact:true}).waitFor();
         await modal.getByText("142",{exact:true}).waitFor();
@@ -257,7 +238,6 @@ async function exercise(engine, hub, width, theme) {
         assert.equal(await p.evaluate(()=>window.commands.length),before);
         await click("Devices");
         await mode.selectOption("terrain");
-        assert(!await shifting.isChecked(),"Releasing a trainer clears virtual shifting");
         assert(await texture.isHidden(),"Resistance texture needs a new opt-in after losing control");
         await click("Resume");
         await p.waitForFunction(n=>window.commands.slice(n).some(c=>c[0]===17),before);

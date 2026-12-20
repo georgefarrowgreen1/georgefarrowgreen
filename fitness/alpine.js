@@ -1735,8 +1735,6 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       devices.append(h("section.rr-panel.as-companion",{},h("h3",{},icon("device"),"Companion"),
         h("label.al-remember",{},share,"Share directions and live readings"),
         h("small",{},astraAccount?"On your phone, sign in to astra.inflite.ai with the same Astra account and open Companion. Pair sensors on the ride screen.":"On your phone, open Fitness → Settings → Astra."),
-        !astraAccount&&h("label.al-remember",{},remote,"Allow Companion to shift virtual gears"),
-        !astraAccount&&h("small",{},"For this ride only. Requires Terrain and virtual gears on a connected trainer outside a workout."),
         !mac&&h("div.as-links",{},receiver())));
       if(!offline){
         quick.append(btn([icon("pulse"),"Watch live"],()=>watch(),".al-watch"));
@@ -2567,7 +2565,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     const intensity=hasPlan?dial("Intensity",adjust):null;
     const gearReadout=gearing?h("b.al-gear",{role:"status","aria-live":"polite",text:"Gear 6"}):null;
-    if(gearing)dial("gear",adjust,gearReadout);
+    if(gearing)tune.append(h("div",{},gearReadout));
     if(!hasPlan&&control!=="free"&&control!=="terrain")dial("Target",adjust);
     if(control!=="free"){
       const stopControl=btn("Release",release);
@@ -2643,7 +2641,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const {sound,speaker,row}=sounds.live(notice);
     racing.append(row);
     const desktop=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,steer,braking,race,speaker,controls,
-      gamepad,shiftGear:gearing?adjust:null,
+      gamepad,shiftGear:null,
       turn:right=>{
         if(track?.earth)return earthTurns?.choose(right)??false;
         if(forkBox.hidden)return false;
@@ -2659,7 +2657,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     host.replaceChildren(panel);
     const resize=new ResizeObserver(()=>{if(active&&panel.isConnected)refresh();});
     resize.observe(panel);
-    const shifting=!astraAccount&&phoneShift&&gearing&&!hasPlan&&control==="terrain"&&!!shift;
+    const shifting=false; // gears are automatic
     const unlink=companion&&linked?shareScreen(accountLink||api,()=>active&&current()&&panel.isConnected,
       ()=>rideScreen(state,input,{shifting,climbInfo,others:nearby(clock),clubs:traffic?.leaders,wheelGap:wheel?.warning&&!wheel.suspended,mode,eventKind:event?.kind,cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered()}),cmd=>{
         if(astraAccount&&cmd.kind!=="turn"&&cmd.kind!=="earth")return false;

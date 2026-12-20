@@ -1,4 +1,4 @@
-# Astra for Mac · 12.3.1
+# Astra for Mac · 12.5.2
 
 This kit targets Intel and Apple silicon Macs on macOS 14 or later. `"beta": false` in `release.json` is the stable label: the About window does not say beta, and the GitHub release is not a prerelease. That does not sign or notarise the app. Support is [geo@inflite.ai](mailto:geo@inflite.ai). The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The build uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,7 +7,7 @@ This kit targets Intel and Apple silicon Macs on macOS 14 or later. `"beta": fal
 1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-12.3.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The **Astra Mac** workflow builds the same artifact on a macOS runner and publishes it from `release/astra-mac-12.3.1` after the Intel launch passes.
+4. The output is `dist/Astra-12.5.2-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The **Astra Mac** workflow builds the same artifact on a macOS runner and publishes it from `release/astra-mac-12.5.2` after the Intel launch passes.
 
 ## First ride
 
@@ -49,7 +49,7 @@ Use **Garage → Cloud setup → Save to cloud** to save one private setup in In
 
 Sign in on another device with the same account. Choose **Load from cloud** and confirm to replace that device’s setup and kit slots. If a different device has saved changes, check the latest copy before replacing it. Deleting the cloud copy keeps local kits. Offline, use **Save kit on device**.
 
-Install the Universal 12.3.1 app for native phone sign-in, saved riders and ride options. Home has a sidebar with live devices and ⌘R to ride. One or two Zwift Click, Play or Ride controllers shift the virtual gear, and the current gear is shown beside the watts. World patches from 10.3.0 require native build 103001 or later.
+Install the Universal 12.5.2 app for native phone sign-in, saved riders and ride options. Home has a sidebar with live devices and ⌘R to ride. One or two Zwift Click, Play or Ride controllers shift the virtual gear, and the current gear is shown beside the watts. World patches from 10.3.0 require native build 103001 or later.
 
 ### The Grand Crossing in 10.0
 
@@ -166,7 +166,7 @@ node .tools/astra-mac/bundle.mjs /tmp/astra-world
 node .tools/astra-mac/patch.mjs /tmp/astra-world /tmp/astra-feed 115101 11.5.1 "Release notes"
 ```
 
-Publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.
+The **Astra World patch** workflow does all of this on every change to the ride on `main`, once the signing key is stored as the `ASTRA_WORLD_KEY` repository secret: it bundles the World, rides it once in a browser, numbers the patch above the current Mac build with `feed.mjs`, signs it and publishes it. Without the secret it stops before signing. To publish by hand instead: publish the content-addressed `.bin` files to the GitHub release tagged `astra-world-v1` in the app repository. Replace `world.json` last. Keep blobs available while older downloads are running. The packaging command only prepares local files. Increment the build number above the highest released host or World build. Change the release note and version for each patch.
 
 Standard Bluetooth services include cycling power, speed and cadence, heart rate, FTMS, battery and device details. The bridge can also discover standard running speed and cadence and environmental measurements for future decoders. Device availability, wireless signal and battery readings depend on the peripheral. A supported power meter offers zero offset. Only the selected device can receive the supported FTMS and power calibration commands. Proprietary protocols and changes to native code can require a new application build.
 
