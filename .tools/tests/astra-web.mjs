@@ -196,7 +196,7 @@ async function record(page, checks) {
   await ride.locator(".al-load").waitFor({ state: "hidden" });
   // Wait for recorded samples rather than guessing how long the engine takes to load.
   await page.waitForFunction(() => {
-    const clock = document.querySelector(".al-totals > div:last-child b")?.textContent;
+    const clock = document.querySelector(".rh-cell[data-k=time] b")?.textContent;
     return /^00:(0[3-9]|[1-5]\d)$/.test(clock);
   });
   if (process.env.ASTRA_WEB_SHOTS) await page.screenshot({ path: process.env.ASTRA_WEB_SHOTS + "/ride-" + page.viewportSize().width + ".png" });

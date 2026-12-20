@@ -2929,3 +2929,24 @@ dialog.rr.as-studio::backdrop {background:#03080fd9;backdrop-filter:none}
 .as-studio .al-garage .ag-builds button small {font-size:12px;color:var(--rr-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .as-studio .al-garage .ag-builds button[aria-pressed=true] {background:color-mix(in srgb,var(--rr-hot) 22%,var(--field));box-shadow:inset 0 0 0 1.5px var(--rr-hot)}
 @media (max-width:560px){.as-studio .ag-builds {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ---- Glass ride screen (11.24): one instrument bar along the bottom,
+   Pulses for insights and a control dock that sleeps when the pointer
+   rests. Everything that sat on the bottom edge rides above the bar. ---- */
+.al-hud.al-glass {--rh-floor:var(--base,14px);--rh-lift:calc(var(--rh-h,96px) + 12px);}
+.al-hud.al-glass > :not(.rh-bar,.al-road,.al-load,.al-names,.rh-pulses) {--base:calc(var(--rh-floor) + var(--rh-lift));}
+.al-hud.al-glass .rh-bar {--rh-base:var(--rh-floor);z-index:2;}
+.al-hud.al-glass .rh-pulses {z-index:7;}
+.al-glass .al-sensors {width:auto;min-width:0;max-width:var(--wing,clamp(160px,18vw,240px));display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:8px 12px;text-align:left;}
+.al-glass .al-sensors:not(:has(> :not([hidden],:empty))) {display:none;}
+.al-glass .al-sensors .al-source {font-size:12px;}
+.al-glass .al-sensors>div:nth-child(3) {border-inline:0;}
+.al-glass.al-reading .rh-bar,.al-glass.al-fallback .rh-bar {opacity:.94;}
+@media (max-width:600px) {
+  .al-hud.al-glass {--rh-lift:calc(var(--rh-h,150px) + 10px);}
+  .al-glass .al-sensors {padding:5px 9px;}
+}
+@media (max-height:520px) and (min-width:601px) {
+  .al-hud.al-glass .rh-bar {scale:.8;transform-origin:50% 100%;}
+  .al-hud.al-glass {--rh-lift:calc(var(--rh-h,96px) * .8 + 8px);}
+}

@@ -63,10 +63,26 @@ export const HUD_CSS = `
 @media (prefers-reduced-motion:reduce){.rh-dock{transition:opacity .2s}.rh-sleep .rh-dock{translate:0}.rh-meter .rh-at{transition:none}}
 `;
 
+// Ride pages send style-src 'self': inline <style> and style attributes are
+// refused there, so the sheet is adopted and styles go through the CSSOM.
+const adopted = new WeakSet();
 export function hudStyles(doc = document) {
-  if (doc.getElementById("rh-css")) return;
-  doc.head.append(Object.assign(doc.createElement("style"), { id: "rh-css", textContent: HUD_CSS }));
+  if (adopted.has(doc) || doc.getElementById("rh-css")) return;
+  adopted.add(doc);
+  try {
+    const sheet = new doc.defaultView.CSSStyleSheet();
+    sheet.replaceSync(HUD_CSS);
+    doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
+  } catch {
+    doc.head.append(Object.assign(doc.createElement("style"), { id: "rh-css", textContent: HUD_CSS }));
+  }
 }
+// h() with a style string applied through the CSSOM rather than an attribute.
+const hs = (spec, { style, ...props } = {}, ...kids) => {
+  const el = h(spec, props, ...kids);
+  if (style) el.style.cssText = style;
+  return el;
+};
 
 const calm = () => !!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 const play = (el, frames, opts) => (typeof el.animate === "function" ? el.animate(frames, opts) : null);
@@ -124,9 +140,9 @@ export function pulses(host, { limit = 2, glow } = {}) {
     if (same) { Object.assign(same, d); return same; }
     if (live.length >= limit) { queue.push(d); if (queue.length > 4) queue.shift(); return null; }
     const [wash, ink] = TONES[d.tone] || TONES.mint;
-    const title = h("b"), text = h("span"), bar = h("i.rh-t", { style: `background:${ink}` });
+    const title = h("b"), text = h("span"), bar = hs("i.rh-t", { style: `background:${ink}` });
     const node = h("div.rh-pulse", { role: "status" },
-      h("div.rh-ic", { style: `background:${wash};color:${ink}` }, glyph(d.icon)), h("div.rh-tx", {}, title, text));
+      hs("div.rh-ic", { style: `background:${wash};color:${ink}` }, glyph(d.icon)), h("div.rh-tx", {}, title, text));
     const p = { el: node, title, text, back: false, d };
     fill(p, d);
     if (d.action) {
@@ -168,6 +184,7 @@ export function pulses(host, { limit = 2, glow } = {}) {
 
 // The instrument bar. cells: [{k, label, unit, main, wide, meter:"zones"|"band", band:[from,to]}]
 export function hudBar(cells) {
+  hudStyles();
   const parts = {};
   const prof = h("div.rh-prof", { "aria-hidden": "true" });
   const el = h("section.rh-bar", { "aria-label": "Ride data" }, prof);
@@ -178,8 +195,8 @@ export function hudBar(cells) {
     let at = null;
     if (c.meter) {
       const meter = h(`div.rh-meter${c.meter === "zones" ? ".rh-zones" : ""}`);
-      if (c.meter === "band") meter.append(h("i.rh-band", { style: `left:${(c.band?.[0] ?? .3) * 100}%;right:${(1 - (c.band?.[1] ?? .7)) * 100}%` }));
-      at = h("i.rh-at", { style: "left:50%" });
+      if (c.meter === "band") meter.append(hs("i.rh-band", { style: `left:${(c.band?.[0] ?? .3) * 100}%;right:${(1 - (c.band?.[1] ?? .7)) * 100}%` }));
+      at = hs("i.rh-at", { style: "left:50%" });
       meter.append(at); cell.append(meter);
     }
     cell.append(sub);
@@ -199,6 +216,7 @@ export function hudBar(cells) {
   let shape = "";
   return {
     el, glow: glowCell,
+    part: k => parts[k],
     set(k, value, { unit, sub, at, hidden, tone } = {}) {
       const p = parts[k];
       if (!p) return;
@@ -209,7 +227,7 @@ export function hudBar(cells) {
         const s = sub || "";
         if (p.sub.dataset.s !== s) {
           p.sub.dataset.s = s;
-          if (tone && s.includes(" · ")) { const [a, ...b] = s.split(" · "); p.sub.replaceChildren(h("strong", { style: `color:${tone}`, text: a }), " · " + b.join(" · ")); }
+          if (tone && s.includes(" · ")) { const [a, ...b] = s.split(" · "); p.sub.replaceChildren(hs("strong", { style: `color:${tone}`, text: a }), " · " + b.join(" · ")); }
           else p.sub.textContent = s;
         }
         p.sub.hidden = !s;
@@ -234,9 +252,12 @@ export function hudBar(cells) {
 }
 
 // Controls that only show while the pointer moves (or keyboard focus is in them).
-export function idleControls(panel, { ms = 2600 } = {}) {
+// Browsers driven by automation never sleep the controls: a hidden dock
+// cannot be clicked. Pass force to test the sleeping state itself.
+export function idleControls(panel, { ms = 2600, force = false } = {}) {
   let timer = 0;
-  const sleep = () => panel.classList.add("rh-sleep");
+  const never = !force && !!globalThis.navigator?.webdriver;
+  const sleep = () => { if (!never) panel.classList.add("rh-sleep"); };
   const wake = () => { panel.classList.remove("rh-sleep"); clearTimeout(timer); timer = setTimeout(sleep, ms); };
   const events = new AbortController();
   for (const type of ["pointermove", "pointerdown", "keydown", "touchstart"])

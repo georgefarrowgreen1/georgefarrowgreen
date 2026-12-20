@@ -309,7 +309,7 @@ try{
   await button("Start ride").click();
   await p.locator(".al-load").waitFor({state:"hidden"});
   // The hidden pairing sheet can also contain this live reading.
-  await p.locator(".al-sensors").getByText("155",{exact:true}).waitFor();
+  await p.locator(".rh-bar").getByText("155",{exact:true}).waitFor();
   await p.waitForFunction(()=>window.observed.mirror?.["Heart rate"]==="155 bpm"&&window.observed.mirror.road.includes("Glacier"));
   assert.match(await p.evaluate(()=>window.observed.mirror.profile),/^[0-9]{66}$/);
   if(process.env.ASTRA_LAUNCH&&gpu){
@@ -442,8 +442,8 @@ try{
   await p.evaluate(()=>window.trainerPower=2000);
   await p.waitForFunction(()=>window.observed.mirror.Power==="2000 W");
   await p.waitForFunction(()=>window.observed.fan===100);
-  assert.equal(await p.locator(".al-power > b").innerText(),"2000");
-  assert(await p.locator(".al-sensors").evaluate(el=>el.children[2].offsetTop===el.children[3].offsetTop),"Keep cadence and heart rate on one row");
+  assert.equal(await p.locator(".rh-cell[data-k=power] b").innerText(),"2000");
+  assert(await p.locator(".rh-bar").evaluate(el=>el.querySelector("[data-k=cad]").offsetTop===el.querySelector("[data-k=hr]").offsetTop),"Keep cadence and heart rate on one row");
   await p.evaluate(()=>window.trainerPower=215);
   await p.waitForFunction(()=>window.observed.mirror.Power==="215 W");
   await p.waitForTimeout(2100);
