@@ -7,8 +7,8 @@
   <key>CFBundleExecutable</key><string>Astra</string>
   <key>CFBundleIconFile</key><string>Astra.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>12.6.2</string>
-  <key>CFBundleVersion</key><string>126200</string>
+  <key>CFBundleShortVersionString</key><string>12.7.1</string>
+  <key>CFBundleVersion</key><string>127100</string>
   <key>AstraBeta</key><false/>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
