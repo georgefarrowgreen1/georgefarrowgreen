@@ -1,0 +1,18 @@
+{
+  "//": "Type-checks the Astra modules that start with // @ts-check from their JSDoc, with no build step. Run: npx tsc -p tsconfig.astra.json (unit test astra-types.test.mjs).",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": true,
+    "target": "es2022",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "dom", "webworker"],
+    "skipLibCheck": true
+  },
+  "files": [
+    "../../fitness/astra-contract.js",
+    "../../fitness/astra-ride-core.js"
+  ]
+}

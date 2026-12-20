@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "11.9.1";
-export const NEWS = "Astra's trainer feels more like the road: drafting, wind and momentum, climbs on time and at full strength, and ERG eases off when you grind. Astra installs as an app.";
+export const BUILD = "11.10.1";
+export const NEWS = "Astra’s web and Mac apps now share one set of trainer rules, so the Mac app checks exactly what the ride sends. The ride engine and finish screen are rebuilt as their own parts.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

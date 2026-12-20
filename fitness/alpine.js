@@ -20,6 +20,8 @@ import {favoriteLimit,publicRoute,visibleStyle} from "./astra-identity.js";
 import {twinForms,twinSetup,spawnTwin,stepTwin,tyreSetup,twinGap} from "./astra-twin.js";
 import {raceCourse,raceSetup,raceProgress,tactics,raceHUD,finishReview,raceCalls,rideAnalysis,analysisPanel,relayStart} from "./astra-racing.js";
 import {drawMap,cafes,cafeAt,riddenPath,cover,terrain,snowRise} from "./alpine-land.js";
+import {rideStep,trainerFeel} from "./astra-ride-core.js";
+import {personalBests,elevationReplay,downloadRideCard,summitCard,finishHeading,finishLayout} from "./astra-review.js";
 import {h,icon,svg} from "./ui.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
 import {portal,VOLCANO,volcano,bendPreview,publicRoads,dashboardProfile,packetRiders,forecast,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup,roadHeight} from "./alpine-course.js";
@@ -1786,36 +1788,6 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       .map(r=>[r.id,r.edge,r.s,r.dir,r.lane,r.speed,r.metres,r.kit,r.label,r.stand>=.5]):null;
     replay.push([state.seconds,state.edge,state.s,state.dir,state.speed,state.metres,state.lane,state.pick,shot,standing,...(discontinuity?[true]:[])]);
   }
-  // Height along the ride from its replay. Scrub to read it; let go to replay from there.
-  function elevationReplay(samples,play){
-    const points=[];
-    for(const p of samples){
-      let y;try{y=roadHeight(p[1],p[2]);}catch{continue;}
-      if(Number.isFinite(y)&&Number.isFinite(p[5]))points.push([p[5],y,p[0]]);
-    }
-    if(points.length<4)return null;
-    const start=points[0][0],end=points.at(-1)[0];
-    if(!(end-start>200))return null;
-    const step=Math.max(1,Math.floor(points.length/300)),line=points.filter((p,i)=>i%step===0||i===points.length-1);
-    const low=Math.min(...line.map(p=>p[1])),top=Math.max(...line.map(p=>p[1])),span=Math.max(8,top-low);
-    const W=600,H=150,x=m=>((m-start)/(end-start)*W).toFixed(1),y=v=>(H-6-(v-low)/span*(H-18)).toFixed(1);
-    const d=line.map((p,i)=>(i?"L":"M")+x(p[0])+" "+y(p[1])).join("");
-    const chart=svg(`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path class="as-climb-fill" d="${d}L${W} ${H}L0 ${H}Z"/><path class="as-climb-line" d="${d}"/><line class="as-climb-mark" x1="0" x2="0" y1="0" y2="${H}"/></svg>`);
-    const mark=chart.querySelector("line");
-    const read=h("span",{},far(end-start)+" · "+(top-low<2?"Flat":high(top-low)+" range"));
-    const scrub=h("input",{type:"range",min:0,max:line.length-1,step:1,value:0,"aria-label":"Replay from a point on the ride"});
-    const show=()=>{
-      const p=line[+scrub.value];
-      mark.setAttribute("x1",x(p[0]));mark.setAttribute("x2",x(p[0]));figure.classList.add("as-reading");
-      read.textContent=far(p[0]-start)+" · "+high(p[1]);
-      scrub.setAttribute("aria-valuetext",read.textContent);
-    };
-    scrub.addEventListener("input",show);
-    scrub.addEventListener("change",()=>play(line[+scrub.value][2]));
-    const figure=h("div.as-climb-chart",{},chart,scrub);
-    return h("section.rr-panel.as-climb",{},h("h3",{},icon("mountain",19),"Elevation",read),figure,
-      h("small.as-climb-hint",{},"Drag along the profile and let go to replay from there"));
-  }
   function review(ride,stats,averages,name,download,discard){
     area="Ride";
     replay=ride.replay||[];
@@ -1836,44 +1808,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           h("figcaption",{},h("b",{},icon("explore",16),"Route ridden"),h("span",{},"Start"),h("span",{},"Finish")));
       }
     }
-    const card=()=>{
-      const picture=h("canvas",{width:1200,height:700});
-      const c=picture.getContext("2d");
-      c.drawImage(alpineBackdrop(false,1200,480),0,0,1200,480);
-      c.fillStyle="#071e2b";c.fillRect(0,480,1200,220);
-      const shade=c.createLinearGradient(0,0,800,0);
-      shade.addColorStop(0,"#051728e6");shade.addColorStop(1,"#05172800");
-      c.fillStyle=shade;c.fillRect(0,0,800,480);
-      if(routeMap&&ride.astraMap){
-        c.save();
-        c.beginPath();c.roundRect(748,45,408,180,26);c.clip();
-        c.drawImage(routeMap.firstChild,748,45,408,180);
-        c.restore();
-      }
-      c.fillStyle="#95ffd4";c.font="bold 32px system-ui";c.fillText("ASTRA   /   VIRTUAL RIDE",60,86);
-      c.fillStyle="white";c.font="bold 100px system-ui";c.fillText(display(ride.distance/scale,2)+" "+unit,60,318);
-      c.font="bold 37px system-ui";c.fillText(high(state.ascent)+" ascent  ·  "+duration(Math.floor(state.seconds)),60,393);
-      c.fillStyle="#95ffd4";c.font="bold 30px system-ui";
-      c.fillText("PEAK SPEED   "+display(peak[4]*3600/scale,1)+" "+unit+"/h",60,495);
-      c.drawImage(speedTrace(replay,peak),60,517,1080,152);
-      const link=h("a",{href:picture.toDataURL(),download:"Astra-ride.png"});link.click();
-    };
-    function summitCard(){
-      const {image,name,height,seconds}=summitPhoto;
-      const picture=h("canvas",{width:image.width,height:image.height});
-      const c=picture.getContext("2d");
-      c.drawImage(image,0,0);
-      const pad=Math.round(picture.width*.047),size=Math.round(Math.min(picture.height,picture.width)*.055);
-      const shade=c.createLinearGradient(0,picture.height-5*size,0,picture.height);
-      shade.addColorStop(0,"#071e2b00");shade.addColorStop(1,"#071e2bf0");
-      c.fillStyle=shade;c.fillRect(0,0,picture.width,picture.height);
-      c.fillStyle="#b3ffe2";c.font="bold "+Math.round(size*.52)+"px system-ui";
-      c.fillText("ASTRA   /   SUMMIT     "+high(height)+"    ·    "+duration(Math.floor(seconds)),pad,picture.height-size*2,picture.width-pad*2);
-      c.fillStyle="white";c.font="bold "+size+"px system-ui";
-      c.fillText(name,pad,picture.height-size*.65,picture.width-pad*2);
-      const save=()=>h("a",{href:picture.toDataURL(),download:"Astra-summit.png"}).click();
-      return h("div.as-summit-shot",{},picture,btn([icon("download",18),"Download summit photo"],save));
-    }
+    const card=()=>downloadRideCard({backdrop:alpineBackdrop(false,1200,480),
+      route:routeMap&&ride.astraMap?routeMap.firstChild:null,
+      distance:display(ride.distance/scale,2)+" "+unit,
+      detail:high(state.ascent)+" ascent  ·  "+duration(Math.floor(state.seconds)),
+      peak:display(peak[4]*3600/scale,1)+" "+unit+"/h",trace:speedTrace(replay,peak)});
     const run=state.attempt;
     const podium=run?.finish&&mode==="race"?raceResult(state,peers).filter(r=>r.seconds):[];
     // Freeze-frame timing strip for a close sprint. The marker offsets are
@@ -1894,7 +1833,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const fastest=peak&&h("span",{},icon("bolt",16),"Peak "+display(peak[4]*3600/scale,1)+" "+unit+"/h");
     const hasReplay=replay.length>1;
     const detail=h("section.rr-panel.al-review",{},
-      h("h3",{},icon("sparkle"),"Highlights"),checkpoint(state,track,far),line,mode==="race"&&virtualFinish(state,peers),summitPhoto&&summitCard(),
+      h("h3",{},icon("sparkle"),"Highlights"),checkpoint(state,track,far),line,mode==="race"&&virtualFinish(state,peers),summitPhoto&&summitCard(summitPhoto,{high,duration}),
       mode==="twin"&&peers[0]&&h("strong",{},twinGap(state,peers[0],metric)),
       event&&finishReview(api,event),
       Object.entries(state.splits||{}).filter(([,s])=>s.seconds).map(([key,s])=>h("strong",{},key+" · "+s.seconds.toFixed(2)+" s")),
@@ -1918,30 +1857,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const when=started.toLocaleDateString(undefined,{weekday:"long",day:"numeric",month:"short"})+" · "+started.toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"});
     // The ride's own name is the title; the pencil edits it in the save panel.
     const field=name.querySelector?.("input")||name;
-    const head=banner("Ride complete · "+location(),field.value||roadName(),when+" · "+roadName(),
-      btn(icon("edit",18),()=>{field.focus();field.select?.();},".as-rename"));
-    head.querySelector(".as-rename").setAttribute("aria-label","Rename ride");
-    const heading=head.querySelector("h3");
-    const titleRow=h("div.as-title");
-    heading.before(titleRow);titleRow.append(heading,head.querySelector(".as-rename"));
-    field.addEventListener("input",()=>{heading.textContent=field.value.trim()||roadName();heading.title=heading.textContent;});
-    // Personal bests only where this ride beat a time already in the record book.
-    const bests=[];
-    if(run&&!run.assisted){
-      const course=run.finish&&book.records?.[run.key];
-      if(course&&run.finish<course.seconds)bests.push("Course PB · "+duration(run.finish));
-      for(const [key,effort] of Object.entries(run.climbs||{})){
-        const before=book.climbs?.[key];
-        if(before&&effort.seconds<before.seconds)bests.push("Climb PB · "+duration(effort.seconds));
-      }
-    }
-    if(bests.length)head.querySelector(".as-place").append(h("div.as-bests",{},bests.map(b=>h("span.as-best",{},icon("mountain",14),b))));
-    const climb=hasReplay&&elevationReplay(replay,t=>watch(replay,Math.max(0,t-2)));
-    return h("div.as-finish",{},
-      h("section.rr-panel.as-report",{},head,stats,
-        h("div.as-review-grid",{},routeMap&&h("section.rr-panel.as-map",{},routeMap),climb,detail,averages,
-          analysisPanel(ride.analysis,hasReplay?t=>watch(replay,Math.max(0,t-2)):null),timeResult(state.homePlan,state.seconds))),
-      h("div.as-group",{},keep,exports.length>0&&h("div.as-links.as-export",{},exports),discard));
+    const head=finishHeading(banner("Ride complete · "+location(),field.value||roadName(),when+" · "+roadName()),
+      field,roadName(),personalBests(run,book,duration));
+    const climb=hasReplay&&elevationReplay(replay,t=>watch(replay,Math.max(0,t-2)),{heightAt:roadHeight,far,high});
+    return finishLayout({head,stats,keep,exports,discard,panels:[routeMap&&h("section.rr-panel.as-map",{},routeMap),climb,detail,averages,
+      analysisPanel(ride.analysis,hasReplay?t=>watch(replay,Math.max(0,t-2)):null),timeResult(state.homePlan,state.seconds)]});
   }
   function watch(recording,from=0,reel=false){
     closeWatch();
@@ -2399,10 +2319,6 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     state.virtualGear=values.gear;
     input={pwr:values.pwr,spd:values.spd,cad:values.cad,hr:values.hr};
     climate(dt);
-    const effort=clamp(((manual?watts:input.pwr||0)/rider.cp-.32)/1.15);
-    const demand=effort*effort*(3-2*effort);
-    const breath=state.breath||0;
-    state.breath=demand+(breath-demand)*Math.exp(-dt/(demand>breath?4:13));
     const approach=roads[state.edge];
     const oldS=state.s,oldDir=state.dir;
     const riderAtStart=mode==="race"||mode==="partner"||mode==="twin"?{...state}:null;
@@ -2425,7 +2341,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         state.speed+=clamp(target-state.speed,0,1.6*dt);
       }
     }
-    const metres=advance(state,dt,effortInput,rider,manual?watts:0,state.conditions,drafting(clock-dt*1000));
+    const metres=rideStep(state,dt,{input:effortInput,rider,manual:manual?watts:0,effort:manual?watts:input.pwr,
+      conditions:state.conditions,peers:drafting(clock-dt*1000)});
     traffic?.step(dt,prior);
     if(paired&&!traffic.partner)splitNotice=paired.club?"Split from "+paired.clubName:paired.label+" left your ride";
     const friends=mode==="friends"?group?.all(clock)||[]:null;
@@ -3113,8 +3030,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     // Anticipate the selected road, without mutating the rider or overshooting a crest at speed.
     grade:(ahead=0)=>at(ahead>0?travel({...state},Math.min(30,Math.max(0,state.speed||0)*ahead)):state).grade,
     // What the virtual bike feels beyond grade, for the trainer. Nothing once the ride is not live.
-    feel:()=>active&&rider?{speed:state.speed||0,accel:state.accel||0,draft:state.draft||0,head:state.headwind||0,
-      air:state.air||1.1,cda:rider.cda,mass:rider.mass+(rider.inertiaMass||0)}:null,
+    feel:()=>active?trainerFeel(state,rider):null,
     surface:()=>roadSurface(state),
     get name(){return circuits[state.name].name;}
   };

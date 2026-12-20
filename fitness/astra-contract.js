@@ -8,27 +8,9 @@
 /** Version of this contract. A host states the version it was built with. */
 export const CONTRACT = 1;
 
-/**
- * @typedef {{grade:[number,number],crr:[number,number],cw:[number,number],wind:[number,number]}} Simulation
- * FTMS Set Indoor Bike Simulation Parameters (opcode 17). Grade is signed
- * hundredths of a percent, Crr is .0001 units, Cw is .01 kg/m and wind is
- * mm/s. The trainer's air drag stays at .34 kg/m in still air: Astra folds
- * the virtual bike's air, draft and momentum into the grade, because its
- * speed comes from measured power, not from the trainer's flywheel.
- */
-
-export const FTMS = Object.freeze({
-  service: 0x1826,
-  control: 0x2AD9,
-  // Exact byte length of every control-point opcode a host forwards.
-  sizes: Object.freeze({0:1, 1:1, 2:3, 3:3, 4:3, 5:3, 6:2, 7:1, 8:2, 17:7, 18:3, 19:2, 20:3}),
-  // Stop/pause (8) and spin down (19) take only these parameters.
-  parameters: Object.freeze({8:[1,2], 19:[1,2]}),
-  /** @type {Simulation} */
-  simulation: Object.freeze({grade:[-800,1000], crr:[45,110], cw:[34,34], wind:[0,0]}),
-  // Cycling Power Control Point: only the offset-compensation request.
-  power: Object.freeze({service:0x1818, control:0x2A66, bytes:[12]})
-});
+// The trainer half lives in the recorder, which the Fitness shell keeps
+// offline under a fixed file budget. It is re-exported here unchanged.
+export {FTMS, hostContract, validWrite, simulationBytes} from "./ride-recorder.js";
 
 // The Mac's native chase view. Every bound the host enforces on a packet.
 export const CHASE = Object.freeze({
@@ -46,68 +28,7 @@ export const CHASE = Object.freeze({
   paint: Object.freeze({count:66, limit:14400})
 });
 
-const within = (/** @type {number} */ n, /** @type {[number,number]} */ [lo,hi]) => n>=lo && n<=hi;
-
-/**
- * The host's own statement of what it accepts. Older hosts state nothing:
- * they get the contract they were built with, version 1.
- * @param {any} host the Bluetooth object the engine was given
- * @returns {{version:number, kind:string, simulation:Simulation}}
- */
-export function hostContract(host) {
-  const stated = host?.contract;
-  const kind = typeof stated?.kind==="string" ? stated.kind : host===globalThis.navigator?.bluetooth ? "web" : "host";
-  const version = Number.isInteger(stated?.version) && stated.version>0 ? stated.version : 1;
-  /** @type {Simulation} */
-  const simulation = {...FTMS.simulation};
-  // A host may narrow a range, never widen it past what this engine knows.
-  for (const key of /** @type {(keyof Simulation)[]} */ (Object.keys(simulation))) {
-    const range = stated?.simulation?.[key];
-    if (Array.isArray(range) && range.length===2 && range.every(Number.isInteger) && range[0]<=range[1]) {
-      const lo = Math.max(simulation[key][0], range[0]), hi = Math.min(simulation[key][1], range[1]);
-      if (lo<=hi) simulation[key] = [lo,hi];
-    }
-  }
-  return {version, kind, simulation};
-}
-
-/**
- * The same check a host makes before it writes to a trainer.
- * @param {ArrayLike<number>} bytes
- * @param {number} uuid
- * @param {number} service
- * @param {Simulation} [simulation]
- */
-export function validWrite(bytes, uuid, service, simulation=FTMS.simulation) {
-  const b = Array.from(bytes);
-  if (!b.length || !b.every(n=>Number.isInteger(n) && n>=0 && n<=255)) return false;
-  if (uuid===FTMS.power.control && service===FTMS.power.service)
-    return b.length===FTMS.power.bytes.length && b.every((n,i)=>n===FTMS.power.bytes[i]);
-  if (uuid!==FTMS.control || service!==FTMS.service) return false;
-  const op = b[0];
-  if (/** @type {Record<number,number>} */ (FTMS.sizes)[op]!==b.length) return false;
-  if (op===17) {
-    const wind = (b[1]|(b[2]<<8))<<16>>16, grade = (b[3]|(b[4]<<8))<<16>>16;
-    return within(wind, simulation.wind) && within(grade, simulation.grade)
-      && within(b[5], simulation.crr) && within(b[6], simulation.cw);
-  }
-  const allowed = /** @type {Record<number,number[]>} */ (FTMS.parameters)[op];
-  return !allowed || allowed.includes(b[1]);
-}
-
-/**
- * Set Indoor Bike Simulation Parameters within the host's ranges.
- * @param {number} percent road grade
- * @param {number} rolling Crr in .0001 units
- * @param {Simulation} [simulation]
- */
-export function simulationBytes(percent, rolling, simulation=FTMS.simulation) {
-  const [lo,hi] = simulation.grade;
-  const grade = Math.max(lo, Math.min(hi, Math.round(percent*10)*10));
-  const crr = Number.isFinite(rolling) ? Math.max(simulation.crr[0], Math.min(simulation.crr[1], Math.round(rolling))) : simulation.crr[0];
-  const cw = Math.max(simulation.cw[0], Math.min(simulation.cw[1], 34));
-  return {target: grade/100, bytes: new Uint8Array([17, 0, 0, grade&255, (grade>>8)&255, crr, cw])};
-}
+const within = (/** @type {number} */ n, /** @type {readonly number[]} */ [lo,hi]) => n>=lo && n<=hi;
 
 /**
  * Whether a chase packet is within the bounds the Mac host enforces. Tests
@@ -141,5 +62,5 @@ export function validChase(p) {
     && pairs(p.hands,(r,l)=>Math.abs(r)<=1 && l>=0 && l<=1)
     && pairs(p.flex,(l,f)=>within(l,CHASE.flex.length) && Math.abs(f)<=CHASE.flex.flick)
     && (p.paint===undefined || finite(p.paint, CHASE.paint.count, CHASE.paint.limit))
-    && (p.ridge===undefined || Array.isArray(p.ridge) && p.ridge.length===CHASE.ridge && p.ridge.every(v=>Number.isInteger(v) && v>=0 && v<=255));
+    && (p.ridge===undefined || Array.isArray(p.ridge) && p.ridge.length===CHASE.ridge && p.ridge.every((/** @type {any} */ v)=>Number.isInteger(v) && v>=0 && v<=255));
 }

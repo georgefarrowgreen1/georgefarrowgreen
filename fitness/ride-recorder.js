@@ -1,7 +1,6 @@
 // Shared by the Workout page in Fitness and in InFlite. No device access on import.
 import { h, icon } from "./ui.js";
 import { flatten, WORKOUTS } from "./workouts.js";
-import { hostContract, simulationBytes } from "./astra-contract.js";
 
 const clamp = (x,min,max) => Math.min(max,Math.max(min,x));
 const staleAfter=4000,stopAfter=10000;
@@ -283,6 +282,97 @@ export function easeErg(last,cad,now){
   const factor=cad<60?Math.max(.7,last.factor-.05*dt):Math.min(1,last.factor+.1*dt);
   return {factor,at:now};
 }
+
+// ---- The trainer contract (re-exported by astra-contract.js) ----
+// What the engine may send to a host. The Mac app's Swift checks are
+// generated from it by .tools/astra-mac/contract.mjs (Contract.swift), and a
+// unit test fails if that copy is out of date.
+/**
+ * @typedef {{grade:[number,number],crr:[number,number],cw:[number,number],wind:[number,number]}} Simulation
+ * FTMS Set Indoor Bike Simulation Parameters (opcode 17). Grade is signed
+ * hundredths of a percent, Crr is .0001 units, Cw is .01 kg/m and wind is
+ * mm/s. The trainer's air drag stays at .34 kg/m in still air: Astra folds
+ * the virtual bike's air, draft and momentum into the grade, because its
+ * speed comes from measured power, not from the trainer's flywheel.
+ */
+
+export const FTMS = Object.freeze({
+  service: 0x1826,
+  control: 0x2AD9,
+  // Exact byte length of every control-point opcode a host forwards.
+  sizes: Object.freeze({0:1, 1:1, 2:3, 3:3, 4:3, 5:3, 6:2, 7:1, 8:2, 17:7, 18:3, 19:2, 20:3}),
+  // Stop/pause (8) and spin down (19) take only these parameters.
+  parameters: Object.freeze({8:[1,2], 19:[1,2]}),
+  /** @type {Simulation} */
+  simulation: Object.freeze({grade:[-800,1000], crr:[45,110], cw:[34,34], wind:[0,0]}),
+  // Cycling Power Control Point: only the offset-compensation request.
+  power: Object.freeze({service:0x1818, control:0x2A66, bytes:[12]})
+});
+
+const within = (/** @type {number} */ n, /** @type {readonly number[]} */ [lo,hi]) => n>=lo && n<=hi;
+
+/**
+ * The host's own statement of what it accepts. Older hosts state nothing:
+ * they get the contract they were built with, version 1.
+ * @param {any} host the Bluetooth object the engine was given
+ * @returns {{version:number, kind:string, simulation:Simulation}}
+ */
+export function hostContract(host) {
+  const stated = host?.contract;
+  // Never read navigator.bluetooth here: the Mac app makes that an error.
+  const kind = typeof stated?.kind==="string" ? stated.kind : "host";
+  const version = Number.isInteger(stated?.version) && stated.version>0 ? stated.version : 1;
+  /** @type {Simulation} */
+  const simulation = {...FTMS.simulation};
+  // A host may narrow a range, never widen it past what this engine knows.
+  for (const key of /** @type {(keyof Simulation)[]} */ (Object.keys(simulation))) {
+    const range = stated?.simulation?.[key];
+    if (Array.isArray(range) && range.length===2 && range.every(Number.isInteger) && range[0]<=range[1]) {
+      const lo = Math.max(simulation[key][0], range[0]), hi = Math.min(simulation[key][1], range[1]);
+      if (lo<=hi) simulation[key] = [lo,hi];
+    }
+  }
+  return {version, kind, simulation};
+}
+
+/**
+ * The same check a host makes before it writes to a trainer.
+ * @param {ArrayLike<number>} bytes
+ * @param {number} uuid
+ * @param {number} service
+ * @param {Simulation} [simulation]
+ */
+export function validWrite(bytes, uuid, service, simulation=FTMS.simulation) {
+  const b = Array.from(bytes);
+  if (!b.length || !b.every(n=>Number.isInteger(n) && n>=0 && n<=255)) return false;
+  if (uuid===FTMS.power.control && service===FTMS.power.service)
+    return b.length===FTMS.power.bytes.length && b.every((n,i)=>n===FTMS.power.bytes[i]);
+  if (uuid!==FTMS.control || service!==FTMS.service) return false;
+  const op = b[0];
+  if (/** @type {Record<number,number>} */ (FTMS.sizes)[op]!==b.length) return false;
+  if (op===17) {
+    const wind = (b[1]|(b[2]<<8))<<16>>16, grade = (b[3]|(b[4]<<8))<<16>>16;
+    return within(wind, simulation.wind) && within(grade, simulation.grade)
+      && within(b[5], simulation.crr) && within(b[6], simulation.cw);
+  }
+  const allowed = /** @type {Record<number,number[]>} */ (FTMS.parameters)[op];
+  return !allowed || allowed.includes(b[1]);
+}
+
+/**
+ * Set Indoor Bike Simulation Parameters within the host's ranges.
+ * @param {number} percent road grade
+ * @param {number} rolling Crr in .0001 units
+ * @param {Simulation} [simulation]
+ */
+export function simulationBytes(percent, rolling, simulation=FTMS.simulation) {
+  const [lo,hi] = simulation.grade;
+  const grade = Math.max(lo, Math.min(hi, Math.round(percent*10)*10));
+  const crr = Number.isFinite(rolling) ? Math.max(simulation.crr[0], Math.min(simulation.crr[1], Math.round(rolling))) : simulation.crr[0];
+  const cw = Math.max(simulation.cw[0], Math.min(simulation.cw[1], 34));
+  return {target: grade/100, bytes: new Uint8Array([17, 0, 0, grade&255, (grade>>8)&255, crr, cw])};
+}
+
 
 export function trainerCommand(mode, value, range, rolling=45) {
   if (!range || !Number.isFinite(value)) throw Error("Choose a valid trainer target.");
@@ -728,8 +818,12 @@ export function sensorLink(kind,item,now) {
 export class Sensors {
   constructor(bluetooth=globalThis.navigator?.bluetooth,grantsOnly=false){this.bluetooth=bluetooth;this.grantsOnly=grantsOnly;}
   // Ask the host once what it accepts (the device gateway's handshake).
-  contract(){return this.stated??=Promise.resolve(this.bluetooth?.describe?.()).catch(()=>null)
-    .then(stated=>hostContract(stated?{contract:stated}:this.bluetooth));}
+  // A host that refuses or doesn't answer within a second keeps contract 1.
+  contract(){
+    const wait=new Promise(done=>setTimeout(done,1000,null));
+    return this.stated??=Promise.race([Promise.resolve(this.bluetooth?.describe?.()).catch(()=>null),wait])
+      .then(stated=>hostContract(stated?{contract:stated}:this.bluetooth));
+  }
   devices=new Map();
   pending=new Set();
   disposed=false;

@@ -177,3 +177,33 @@ Every phase ships on its own and leaves the current tests passing. None needs a 
   Choose one rule before the ride core fixes it in place.
 - **Virtual gears as ratios.** This is cleaner in the ride core than in the grade offset used today. It changes how
   every gear feels, so it needs a ride test with real trainers first.
+
+## Status (Astra 11.10.1)
+
+Built:
+
+- **Contract and gateway (2, 3).** `fitness/astra-contract.js` holds the chase-packet bounds and re-exports the trainer
+  rules from `ride-recorder.js`; `.tools/astra-mac/contract.mjs` generates `Contract.swift`, which the Mac host's
+  command check and `ChasePacket` now read. The Mac host answers a `contract` request; an older host's refusal, or
+  no answer within a second, keeps contract 1. Unit tests run every terrain command and real chase packets through
+  the host's checks.
+- **Ride core (1, first half).** `fitness/astra-ride-core.js`: breathing, the live step, trainer feel, snapshots and
+  `simulate`, which rides a power trace headless. Unit tests cover it with no browser.
+- **Finish screen as a module (4, first screen).** `fitness/astra-review.js`.
+- **Types (7).** `tsc` over the `// @ts-check` modules (`.tools/tests/tsconfig.astra.json`, unit test
+  `astra-types.test.mjs`).
+- **Compile every host (8).** The Astra Mac check workflow type-checks every Swift source for both architectures on
+  every change to the Mac app or the contract.
+
+Changed from the plan:
+
+- **The live step stays on the main thread.** Web Bluetooth only exists there, so each trainer command is written
+  from the main thread whatever runs the physics. A worker would add a frame of delay without steadier control.
+- **Air and wind stay folded into the grade.** Astra's speed comes from measured power and virtual gears, not the
+  trainer's flywheel, so a trainer's own wind model would work from the wrong speed. The handshake lets a host
+  narrow its ranges, not widen the air terms.
+- **The Fitness shell has a 60-file offline budget,** already full. New Astra modules are network-only (as the rest
+  of the 3D ride is), and the trainer rules live in the recorder that the shell already keeps.
+
+Not yet done: cascade layers for `alpine.css` (5) and the local data store (6). Both change behaviour across the
+whole app at once, so each needs its own visual and migration pass rather than riding along with this one.
