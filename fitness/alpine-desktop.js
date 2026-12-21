@@ -91,15 +91,21 @@ export function powerWindow(){
 export function instruments(){
   const canvas=h("canvas",{width:456,height:74,"aria-hidden":"true"});
   const label=h("span"),average=h("b"),index=h("span"),timer=h("b");
+  // (the lap and its clock are text nodes, rewritten only when they change: a
+  // replaced node is a tree change that restyles the ride screen around it)
+  const lapText=document.createTextNode(""),clockText=document.createTextNode("");
+  index.append(lapText);timer.append(clockText);
   const history=h("div.al-power-history",{},h("div",{},label,average),canvas);
   const split=h("div.al-split",{},index,timer);
   const sample=powerWindow();
   let last,previous,start;
   function update({seconds=0,lap=1,split="00:00"}={},watts,visible){
     start??=seconds;
-    index.textContent="Lap "+lap;timer.textContent=split;
+    const lapName="Lap "+lap,clock=String(split);
+    if(lapText.data!==lapName)lapText.data=lapName;
+    if(clockText.data!==clock)clockText.data=clock;
     const {readings,avg}=sample(seconds,watts);
-    history.hidden=!readings.length;
+    if(history.hidden!==!readings.length)history.hidden=!readings.length;
     if(!visible || !readings.length){last=null;return;}
     if(last===seconds && previous===watts)return;
     last=seconds;previous=watts;
@@ -245,7 +251,8 @@ export function rideTools(panel,{screen,manual,pause,mark,reverse,map,turn,effor
     else if(shiftGear&&(key==="+"||key==="="||key==="-")){
       if(!e.repeat)shiftGear(key==="-"?-1:1);
     }
-    else if(!wide.matches || e.shiftKey && key!=="?" && key!=="+")return;
+    // (the keys named on buttons shown at every size - Pause, Lap, U-turn, Map - work at every size)
+    else if(!wide.matches && !"plum".includes(key) || e.shiftKey && key!=="?" && key!=="+")return;
     else if(manual&&(key==="+"||key==="="||key==="-"))effort(key==="-"?-1:1);
     else {
       const action=shortcutsByKey[key];

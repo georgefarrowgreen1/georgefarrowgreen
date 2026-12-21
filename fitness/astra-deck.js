@@ -121,7 +121,8 @@ export function junctionHeading(metric){
     const distance=Math.max(0,metres);
     const label=distance<1?"Now":Math.round(metric?distance:distance/.9144)+(metric?" m":" yd");
     if(range.textContent!==label){
-      range.textContent=label;
+      // (rewritten in place: replacing the text node restyles the whole ride screen, twice a second on the approach)
+      if(range.firstChild)range.firstChild.data=label;else range.textContent=label;
       range.classList.toggle("al-close",distance<=40);
       range.style.setProperty("--covered",Math.round(100*Math.max(0,1-distance/220))+"%");
     }
@@ -630,9 +631,12 @@ export function slidingPill(group){
     if(!on||!on.offsetWidth||!group.offsetWidth){group.classList.remove("as-pilled","as-pill-live");return;}
     if(getComputedStyle(group).position==="static")group.classList.add("as-anchor");
     const outer=group.getBoundingClientRect(),inner=on.getBoundingClientRect();
+    // (inside a zoomed panel - the ride's drawers on a very large screen - boxes are measured as drawn,
+    // while a length set here is zoomed again: divide the zoom back out)
+    const zoom=group.currentCSSZoom||1;
     const set=(k,v)=>group.style.setProperty(k,Math.round(v*10)/10+"px");
-    set("--pill-x",inner.left-outer.left-group.clientLeft);set("--pill-y",inner.top-outer.top-group.clientTop);
-    set("--pill-w",inner.width);set("--pill-h",inner.height);
+    set("--pill-x",(inner.left-outer.left)/zoom-group.clientLeft);set("--pill-y",(inner.top-outer.top)/zoom-group.clientTop);
+    set("--pill-w",inner.width/zoom);set("--pill-h",inner.height/zoom);
     group.style.setProperty("--pill-r",getComputedStyle(on).borderTopLeftRadius);
     if(!group.classList.contains("as-pilled")){
       group.classList.add("as-pilled");
@@ -662,10 +666,11 @@ export function flipRows(list,rows){
   if(!before.size||reducedMotion()||typeof Element.prototype.animate!=="function")return;
   const tokens=getComputedStyle(list);
   let easing=tokens.getPropertyValue("--ifl-ease-spring").trim()||tokens.getPropertyValue("--spring-snappy").trim()||"cubic-bezier(.2,.9,.3,1)";
+  const zoom=list.currentCSSZoom||1; // (in a zoomed panel a distance measured on screen is that much longer than one set inside it)
   for(const el of rows){
     const was=el.dataset?.key&&before.get(el.dataset.key);
     if(!was)continue;
-    const dy=was.top-el.getBoundingClientRect().top;
+    const dy=(was.top-el.getBoundingClientRect().top)/zoom;
     if(Math.abs(dy)<.5)continue;
     // A row already gliding keeps going for what remained of its glide, from where it is now.
     const remaining=was.gliding?Math.max(160,(was.gliding.effect.getTiming().duration||0)-(was.gliding.currentTime||0)):560;

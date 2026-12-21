@@ -35,7 +35,20 @@ import {dayCycle,lighting,weatherLayer} from "./alpine-light.js";
 let ultraTexture;
 const btn=(title,action,cls="")=>h("button"+cls,{type:"button",onclick:action},title);
 const label=(name,node)=>h("label.rr-field",{},h("span",{text:name}),node);
-const display=(n,d=0)=>Number.isFinite(n)?n.toFixed(d):"—";
+// A reading for the ride screen: fixed decimals, "—" when there is none, and never "-0".
+export const display=(n,d=0)=>Number.isFinite(n)?n.toFixed(d).replace(/^-(?=[0.]+$)/,""):"—";
+// Live text is written only when it changed, and into the text node already
+// there: replacing a node (or setting an attribute to the value it has) is a
+// change to the tree, and every :has() rule above it restyles the ride screen.
+const put=(el,text)=>{
+  text=text==null?"":String(text);
+  const node=el.firstChild;
+  if(node&&node===el.lastChild&&node.nodeType===3){if(node.data!==text)node.data=text;}
+  else if(el.textContent!==text)el.textContent=text;
+};
+const hide=(el,hidden)=>{if(el.hidden!==hidden)el.hidden=hidden;};
+const press=(el,on)=>{on=String(on);if(el.getAttribute("aria-pressed")!==on)el.setAttribute("aria-pressed",on);};
+const disable=(el,off)=>{if(el.disabled!==off)el.disabled=off;};
 // Cadence meter spans 50–120 rpm; automatic gears aim for 80–95.
 const CAD_MIN=50,CAD_MAX=120,CAD_RPM=[80,95];
 const CAD_LOW=(CAD_RPM[0]-CAD_MIN)/(CAD_MAX-CAD_MIN),CAD_HIGH=(CAD_RPM[1]-CAD_MIN)/(CAD_MAX-CAD_MIN);
@@ -235,13 +248,15 @@ function roadPanel(st,traffic,history,notice,range,pace,locate,nearby,release){
   pin.before(turns.text,turns.el);
   const id=r=>r.club||r.id;
   const title=r=>r.club?r.clubName+" "+(r.wave+1)+" · "+roads[r.edge].name:r.label+" · "+r.kind;
+  // (called twice a second while the drawer is open: it writes only what changed,
+  // as every attribute or text node replaced restyles the whole ride screen)
   function update(){
     const partner=traffic.partner;
-    turns.update();
+    if(traffic.rotation||!turns.el.hidden)turns.update();
     if(partner)clubs=!!partner.club;
-    tabs.hidden=!!partner||!traffic.leaders.length;
-    riders.setAttribute("aria-pressed",String(!clubs));
-    groups.setAttribute("aria-pressed",String(clubs));
+    hide(tabs,!!partner||!traffic.leaders.length);
+    press(riders,!clubs);
+    press(groups,clubs);
     const local=clubs?traffic.groups():[];
     const choices=partner?[partner]:!clubs?traffic.candidates():[
       ...local.filter(r=>Math.abs(roadGap(st,r)??Infinity)<=100),
@@ -262,20 +277,20 @@ function roadPanel(st,traffic,history,notice,range,pace,locate,nearby,release){
     const r=selected=partner||choices.find(q=>id(q)===menu.value);
     const gap=!r?null:partner?traffic.approach(r):roadViewGap(st,r);
     const eligible=r&&Math.abs(roadGap(st,r)??Infinity)<=100;
-    menu.disabled=!!partner||!r;
-    action.disabled=!partner&&!eligible;
-    action.textContent=clubs?partner?"Leave group":"Join group":partner?"Leave rider":"Ride together";
-    action.setAttribute("aria-pressed",String(!!partner));
-    pin.hidden=!clubs||!r;
-    familiar.hidden=true;
+    disable(menu,!!partner||!r);
+    disable(action,!partner&&!eligible);
+    put(action,clubs?partner?"Leave group":"Join group":partner?"Leave rider":"Ride together");
+    press(action,!!partner);
+    hide(pin,!clubs||!r);
     if(!r){
-      info.textContent="Ride within "+range(100)+" of someone going your way.";
-      description.textContent="Make a U-turn to follow an oncoming rider.";
+      hide(familiar,true);
+      put(info,"Ride within "+range(100)+" of someone going your way.");
+      put(description,"Make a U-turn to follow an oncoming rider.");
       return;
     }
     const pos=gap==null?roads[r.edge].name:Math.abs(gap)<1?"Alongside":range(Math.abs(gap))+(gap>0?" ahead":" behind");
     const direction=r.dir===st.dir?"":"Oncoming · ";
-    info.textContent=direction+pos+" · "+pace(r.speed)+(clubs?" · "+r.clubSize+" riders":" · "+(r.cruise/r.body.kg).toFixed(1)+" W/kg typical");
+    put(info,direction+pos+" · "+pace(r.speed)+(clubs?" · "+r.clubSize+" riders":" · "+(r.cruise/r.body.kg).toFixed(1)+" W/kg typical"));
     const prev=history.read(r);
     const visits=prev.count?"Seen on "+prev.count+(prev.count===1?" ride":" rides")+
       (prev.together?" · Rode together ×"+prev.together:"")+" · "+new Date(prev.last).toLocaleDateString():"";
@@ -284,16 +299,15 @@ function roadPanel(st,traffic,history,notice,range,pace,locate,nearby,release){
       const turn=r.exit&&Number.isFinite(eta)?" · "+r.exit+" in about "+(eta<60?eta+"s":duration(eta)):"";
       const via=partner&&traffic.exit();
       const forkName=via!=null&&fork(st).options[via].name;
-      description.textContent=partner&&st.edge!==r.edge&&forkName?"Take "+forkName+" to stay together":r.kind+turn;
-      familiar.textContent=partner?"With "+r.label+(visits?" · "+visits:" · Choose the same exit to stay together."):
-        eligible?"Ride at their pace to stay in the group.":"Get within "+range(100)+" going the same way to join.";
-      familiar.hidden=false;
+      put(description,partner&&st.edge!==r.edge&&forkName?"Take "+forkName+" to stay together":r.kind+turn);
+      put(familiar,partner?"With "+r.label+(visits?" · "+visits:" · Choose the same exit to stay together."):
+        eligible?"Ride at their pace to stay in the group.":"Get within "+range(100)+" going the same way to join.");
     }else{
-      description.textContent=r.personality+" · "+r.session+" ride · "+(traffic.shared?"Match their pace to stay together.":
-        partner?"Take turns leading. Leave at any time or make a U-turn.":"They’ll adjust their pace. You control your effort.");
-      familiar.textContent=visits||"Usually rides "+roads[r.home].name;
-      familiar.hidden=false;
+      put(description,r.personality+" · "+r.session+" ride · "+(traffic.shared?"Match their pace to stay together.":
+        partner?"Take turns leading. Leave at any time or make a U-turn.":"They’ll adjust their pace. You control your effort."));
+      put(familiar,visits||"Usually rides "+roads[r.home].name);
     }
+    hide(familiar,false);
   }
   update();
   return {el,update};
@@ -2610,6 +2624,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const top=h("section.al-card.al-top",{},
       h("div.al-heading",{},icon("mountain",18),automatic,road,ascent),art,home.el);
     const crowdRows=h("section");
+    // (the roster's heading, group message and rows, kept between refreshes)
+    const roster={title:document.createTextNode(""),count:h("b"),message:h("div"),rows:new Map(),order:null};
+    roster.head=h("strong",{},icon("team",17),roster.title,roster.count);
     const rollStatus=h("span",{role:"status",hidden:true},"Roll-in assist active");
     const rejoinButton=btn("Rejoin",()=>{
       const target=offerRejoin();
@@ -2618,7 +2635,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     rejoinButton.hidden=true;
     const friendActions=h("section.as-friend-live-actions",{hidden:true},rollStatus,rejoinButton);
     const crowd=h("div.al-crowd",{},crowdRows,friendActions);
-    const names=h("div.al-names");
+    const names=h("div.al-names"),tags=[];
+    // The panel's size, kept by its resize observer (place, below): frames and
+    // refreshes read it from here rather than asking for layout.
+    const view={w:0,h:0,k:1};
     const forkBox=h("div.al-turn",{hidden:true});
     const turnInfo=junctionHeading(metric),options=h("div",{role:"group","aria-label":"Choose the next road"});
     const brakeStatus=h("span.al-brake-status",{role:"status","aria-atomic":"true"});
@@ -2937,7 +2957,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     let wakeTimer=0;
     if(state.seconds>0&&!hushed()){panel.classList.add("al-settled");wakeTimer=setTimeout(wake,1500);}
     // On phones and split views the controls and Riders open as a bottom sheet.
-    const sheet=rideSheet(panel,[foot,racing],{close:()=>openControls(false),opener:()=>gear,place:()=>place()});
+    const sheet=rideSheet(panel,[foot,racing],{close:()=>openControls(false),opener:()=>gear,place:()=>place(),lifted:()=>[tools,crowd]});
     canvas.after(sheet.scrim);loading.before(sheet.el);
     sheet.sync(false);
     // Group rides, races and events keep their roster on screen.
@@ -2956,53 +2976,102 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(n!==panel||!el.offsetHeight)return null;
       return {left:x,top:y,right:x+el.offsetWidth,bottom:y+el.offsetHeight};
     };
+    // (a custom property is rewritten only when its value changed: each write restyles the whole panel)
+    const vars=new Map();
+    const setVar=(name,value)=>{
+      if(vars.get(name)===value)return;
+      vars.set(name,value);
+      if(value==null)panel.style.removeProperty(name);else panel.style.setProperty(name,value);
+    };
     function place(){
       if(!panel.isConnected)return;
-      const box=panel.getBoundingClientRect(),under=navigation.getBoundingClientRect();
-      panel.style.setProperty("--rh-h",bar.el.offsetHeight+"px");
+      const box=panel.getBoundingClientRect();
+      view.w=panel.clientWidth;view.h=panel.clientHeight;
+      // The bar is drawn smaller on a short window and larger on a very large
+      // screen: lift what sits above it by its height as drawn.
+      const barScale=parseFloat(getComputedStyle(bar.el).scale)||1;
+      setVar("--rh-h",Math.round(bar.el.offsetHeight*barScale)+"px");
+      view.k=Math.max(1,barScale);
+      // The route title's foot: the settings sit under it over the route map.
+      const head=laid(top);
+      if(head)setVar("--al-head",Math.round(head.bottom)+"px");
       // With the bottom sheet out, the Pulse pill sits under the route title, the
       // round map and the settings button, and the junction chooser under it.
       if(sheet.open){
         // (on a phone held upright the map and settings step aside while a junction is chosen)
         const aside=panel.classList.contains("al-choosing")&&box.width<=640&&box.height>box.width;
         const side=aside?[]:[mapBtn,gradient,gearDock].map(laid).filter(b=>b&&b.top<box.height/2);
-        const head=laid(top),pill=Math.round((head?.bottom??0)+8);
-        const edge=Math.min(box.width-12,...side.filter(b=>b.top<pill+44).map(b=>b.left-12));
-        panel.style.setProperty("--al-pill-top",pill+"px");
-        panel.style.setProperty("--al-pill-w",Math.round(Math.max(160,edge-(head?.left??12)))+"px");
-        panel.style.setProperty("--al-turn-top",Math.round(Math.max(pill+52,...side.map(b=>b.bottom+10)))+"px");
-        panel.style.removeProperty("--rh-x");panel.style.removeProperty("--rh-w");
+        const pill=Math.round((head?.bottom??0)+8);
+        // (over the route map the settings button is on the left, under the title: the pill starts beside it)
+        const [from,edge]=pillSpan(box.width,head?.left??12,side.filter(b=>b.top<pill+44&&b.bottom>pill));
+        setVar("--al-pill-top",pill+"px");
+        setVar("--al-pill-x",from>(head?.left??12)?Math.round(from)+"px":null);
+        setVar("--al-pill-w",Math.round(Math.max(160,edge-from))+"px");
+        setVar("--al-turn-top",Math.round(Math.max(pill+52,...side.map(b=>b.bottom+10)))+"px");
+        setVar("--rh-x",null);setVar("--rh-w",null);
         return;
       }
       // On a phone the controls open beneath the round map, its grade and the settings button.
       if(box.width<=640){
         const low=Math.max(0,...[mapBtn,gradient,gearDock].map(el=>laid(el)?.bottom||0));
-        if(low)panel.style.setProperty("--al-menu-top",Math.round(low+10)+"px");
+        if(low)setVar("--al-menu-top",Math.round(low+10)+"px");
       }
-      // Pulses share the top edge with the route title on wide screens and
-      // sit under it on phones, and under the junction chooser while it shows
-      // (unless the open controls have tucked it away).
       const tucked=panel.classList.contains("al-tucks")&&panel.classList.contains("al-controls-open");
       const turn=forkBox.hidden||tucked?null:laid(forkBox);
-      let below=turn?turn.bottom+10:(box.width>600?under.top:under.bottom+10)-box.top;
-      // Never under the open controls: a Pulse column is up to 560 px wide, centred.
-      const menu=foot.classList.contains("al-open")?laid(foot):null;
       const mid=box.width/2,half=Math.min(280,box.width/2-12);
-      if(menu&&menu.left<mid+half&&menu.right>mid-half&&menu.top<below+80)below=Math.max(below,menu.bottom+10);
-      if(under.height||turn)panel.style.setProperty("--rh-top",Math.round(below)+"px");
+      // (the column is drawn larger on a very large screen)
+      const drawn=new DOMMatrixReadOnly(getComputedStyle(insight.el).transform).a||1;
+      const menu=foot.classList.contains("al-open")?laid(foot):null;
+      // (the route map counts when it is a panel at the side, not when it fills the screen behind everything)
+      const atlas=laid(zoom),sidePanel=atlas&&atlas.left>mid?atlas:null;
       // The Riders and shortcuts drawers stop short of the controls (or their button)...
       const anchor=menu||laid(gearDock);
-      if(anchor)panel.style.setProperty("--al-drawer-top",Math.round(anchor.bottom+10)+"px");
-      // ...and Pulses move to the open side of the screen while one is open.
+      const hang=anchor?Math.round(anchor.bottom+10):null;
+      if(anchor)setVar("--al-drawer-top",hang+"px");
+      // ...and hang from there down to the bar. A window too short for that gives
+      // them the column beside the bar instead, down to the floor.
+      const rail=laid(bar.el);
+      if(rail&&hang!=null&&box.width>880){
+        const slot=drawerColumn({hang,mid,barTop:rail.bottom-(rail.bottom-rail.top)*barScale,barHalf:(rail.right-rail.left)*barScale/2,
+          edge:box.width-(laid(mapBtn)?.right??box.width-14)});
+        panel.classList.toggle("al-drawer-side",slot>0);
+        setVar("--al-drawer-w",slot?slot+"px":null);
+      }else{panel.classList.remove("al-drawer-side");setVar("--al-drawer-w",null);}
+      // Pulses keep to the open side of the screen while a drawer is out. There
+      // they share the top edge with the route title where their column fits
+      // between the title and whatever else is up there (the settings button,
+      // the open controls). Where it does not (a narrow window, a long title)
+      // they sit under the title, short of the round map and the controls. On
+      // a phone they take the top edge, and under the junction chooser while it
+      // shows (unless the open controls have tucked it away).
       const drawer=box.width>640&&[racing,desktopTools?.help].map(d=>d&&!d.hidden&&laid(d)).find(Boolean);
       const free=!drawer?null:drawer.left>mid?[0,drawer.left]:drawer.right<mid?[drawer.right,box.width]:null;
-      if(free&&free[1]-free[0]>=300){
-        panel.style.setProperty("--rh-x",Math.round((free[0]+free[1])/2)+"px");
-        panel.style.setProperty("--rh-w",Math.round(free[1]-free[0]-24)+"px");
-      }else{panel.style.removeProperty("--rh-x");panel.style.removeProperty("--rh-w");}
+      const side=free&&free[1]-free[0]>=300?[free[0]+12,free[1]-12]:null;
+      // (the draft chip under the title is in their way too; its edge is taken to
+      // the next 40 px, so a changing number in it does not nudge the Pulses)
+      const chip=laid(sensors);
+      if(chip)chip.right=Math.ceil(chip.right/40)*40;
+      let {below,span}=turn?{below:turn.bottom+10,span:null}:box.width>600&&head?
+        pulseRow(box.width,Math.min(420*drawn,(side?side[1]-side[0]:box.width-24)),head,[laid(gearDock),laid(mapBtn),laid(gradient),chip,sidePanel,menu].filter(Boolean),
+          side?(side[0]+side[1])/2:mid):{below:null,span:null};
+      const reach=side&&span?[Math.max(side[0],span[0]),Math.min(side[1],span[1])]:side||span;
+      const fits=r=>r&&r[1]-r[0]>=276;
+      const lane=fits(reach)?reach:fits(side)?side:fits(span)?span:null;
+      // Never under the open controls (with no lane of their own, Pulses are a column up to 560 px wide, centred).
+      const [from,to]=lane||[mid-half,mid+half];
+      if(below!=null&&menu&&menu.left<to&&menu.right>from&&menu.top<below+80&&menu.bottom>below)below=menu.bottom+10;
+      setVar("--rh-top",below==null?null:Math.round(below)+"px");
+      // (their column is drawn larger on a very large screen: divide its width back)
+      if(lane){
+        setVar("--rh-x",Math.round((lane[0]+lane[1])/2)+"px");
+        setVar("--rh-w",Math.round((lane[1]-lane[0])/drawn)+"px");
+      }else{setVar("--rh-x",null);setVar("--rh-w",null);}
     }
     const resize=new ResizeObserver(()=>{place();if(active&&panel.isConnected)refresh();});
-    for(const el of [panel,bar.el,navigation,forkBox,foot,racing,desktop.help])resize.observe(el);
+    for(const el of [panel,bar.el,navigation,top,forkBox,foot,racing,desktop.help])resize.observe(el);
+    // (the draft chip comes and goes, and its number changes: Pulses are placed again, nothing else is redrawn)
+    const chipWatch=new ResizeObserver(()=>place());
+    chipWatch.observe(sensors);
     // The chooser moves (not only resizes) as the controls open and close.
     forkBox.addEventListener("transitionend",e=>{if(e.target===forkBox)place();});
     const shifting=false; // gears are automatic
@@ -3023,14 +3092,14 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         else if(cmd.kind==="lap")lap();
         else if(mode==="friends"&&Object.hasOwn(reactions,cmd.kind))react(cmd.kind);
       },notice):()=>{};
-    stopDraw=()=>{sheet.stop();clearTimeout(settleTimer);clearTimeout(wakeTimer);settling=null;unbutton();wheel?.release();wheel=null;meetup=null;sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);idle.stop();insight.clear();};
+    stopDraw=()=>{sheet.stop();clearTimeout(settleTimer);clearTimeout(wakeTimer);settling=null;unbutton();wheel?.release();wheel=null;meetup=null;sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();chipWatch.disconnect();desktop.stop();clearTimeout(tipTimer);idle.stop();insight.clear();};
     const riding=()=>zoom.hidden||desktop.wide.matches&&!lost;
     let guided;
     // Locked races and automatic turnarounds use the road-name row. Never
     // offer an exit that would take a rider off a mandatory course.
     function guidance(remain){
       const auto=remain<=220&&(track?!track.loop&&!track.earth:event||state.stage!=null);
-      automatic.hidden=!auto;
+      hide(automatic,!auto);
       if(!auto){
         if(guided){guided=null;turnStatus.textContent="";}
         return;
@@ -3103,7 +3172,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       junction.planFit(fit);
       const why=fit?"Plan · "+fit.reason:"";
       if(planWhy.textContent!==why)planWhy.textContent=why;
-      planWhy.hidden=!fit;
+      hide(planWhy,!fit);
       const selectedExit=junction.choices.find(q=>q.pick===n.choice);
       const range=turnInfo.update(remain,selectedExit);
       // Announce the incoming junction and changed choices, never every metre.
@@ -3119,16 +3188,20 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       }
       const wattsShown=manual?delivered():values.pwr;
       const air=state.conditions;
-      line.textContent=air.label+" · "+Math.round(air.temp)+" °C · "+(air.ice>.1?"Icy ":air.damp>.24?"Wet ":"")+roadSurface(state)+" · "+display(air.wind*1000/scale)+" "+unit+"/h wind";
-      forces.textContent=display(Math.abs(state.headwind||0)*3600/scale)+" "+unit+"/h "+(state.headwind<0?"tail":"head")+"wind · "+
+      put(line,air.label+" · "+Math.round(air.temp)+" °C · "+(air.ice>.1?"Icy ":air.damp>.24?"Wet ":"")+roadSurface(state)+" · "+display(air.wind*1000/scale)+" "+unit+"/h wind");
+      put(forces,display(Math.abs(state.headwind||0)*3600/scale)+" "+unit+"/h "+(state.headwind<0?"tail":"head")+"wind · "+
         display(Math.abs(state.crosswind||0)*3600/scale)+" crosswind · "+display((state.draft||0)*100)+"% draft"+
-        (state.draftWatts?" · ≈"+state.draftWatts+" W saved":"");
-      draft.update(state.draftWatts);
-      reserve.textContent="Reserve "+display((state.reserve??20000)/200)+"% · "+(ftp?"FTP ":"Est. FTP ")+rider.cp+" W · Line "+display(state.lane,1)+" m"+(values.gear?" · Gear "+values.gear:motion.get("self")?.gear?" · Est. gear "+motion.get("self").gear:"");
-      wheel?.refresh();meetup?.refresh();home.update(state);
+        (state.draftWatts?" · ≈"+state.draftWatts+" W saved":""));
+      // (the draft chip, the return clock and the workout step set their own hidden
+      // attribute on every call, and each such write restyles the whole panel:
+      // they are called only when what they show has changed)
+      if(seen.saved!==state.draftWatts){seen.saved=state.draftWatts;draft.update(state.draftWatts);}
+      put(reserve,"Reserve "+display((state.reserve??20000)/200)+"% · "+(ftp?"FTP ":"Est. FTP ")+rider.cp+" W · Line "+display(state.lane,1)+" m"+(values.gear?" · Gear "+values.gear:motion.get("self")?.gear?" · Est. gear "+motion.get("self").gear:""));
+      wheel?.refresh();meetup?.refresh();
+      if(state.homePlan||!home.el.hidden)home.update(state);
       if(splitNotice){notice(splitNotice);splitNotice="";}
       if(!racing.hidden&&roadControls&&!roadControls.el.hidden)roadControls.update();
-      race.textContent=state.brake?"Braking":wheel?.suspended?"Wheel paused":wheel?.warning?"Gap opening":wheel?.active?"On wheel":traffic?"Riders":state.autoBraking?"Cornering":state.draft>.005?display(state.draft*100)+"% draft":"Race";
+      put(race,state.brake?"Braking":wheel?.suspended?"Wheel paused":wheel?.warning?"Gap opening":wheel?.active?"On wheel":traffic?"Riders":state.autoBraking?"Cornering":state.draft>.005?display(state.draft*100)+"% draft":"Race");
       data.power.textContent=display(wattsShown);
       const intensityPct=Number.isFinite(wattsShown)?Math.round(100*wattsShown/rider.cp):null;
       const load=intensityPct==null?"Power unavailable":intensityPct+"% of "+(ftp?"FTP":"estimated FTP");
@@ -3145,7 +3218,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         hidden:bar.part("cad").cell.hidden&&!Number.isFinite(values.cad)});
       bar.set("hr",display(values.hr),{at:heartScale&&Number.isFinite(values.hr)?heartAt(values.hr/heartScale):null,
         hidden:bar.part("hr").cell.hidden&&!Number.isFinite(values.hr)});
-      gauges.update(status,wattsShown,desktop.wide.matches&&!panel.classList.contains("al-minimal"));
+      // (the glass screen keeps the power history and split off screen: nothing to draw there)
+      gauges.update(status,wattsShown,false);
       const link=manual?null:values.sensorStatus;
       const label=link?.label||"";
       if(linkStatus.textContent!==label)linkStatus.textContent=label;
@@ -3183,42 +3257,43 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const cafe=!track&&cafeAt(state.edge,state.s,85);
       const peak=state.dir>0?r.climb-state.s:state.s-r.climb;
       const remain=left(state),guidedRoad=guidance(remain);
-      if(road.title)road.removeAttribute("title");
+      // (the title's words are worked out first and written once, below)
+      let roadText,roadTitle="",ascentText;
       const site=islandFeature(state);
-      road.textContent=guidedRoad||(track||state.edge===VOLCANO&&!site?r.name:region(state.edge)+" · "+(cafe?.name||site||r.name));
-      if(guidedRoad)ascent.textContent=r.name;
+      roadText=guidedRoad||(track||state.edge===VOLCANO&&!site?r.name:region(state.edge)+" · "+(cafe?.name||site||r.name));
+      if(guidedRoad)ascentText=r.name;
       else if(track?.continent&&!track.earth){
         const cue=journeyCue(state,track,remain<1000?near:far);
-        road.textContent=cue.title;ascent.textContent=cue.next;
+        roadText=cue.title;ascentText=cue.next;
       }else if(track?.key){
         const turn=summitBend(r,state.s,state.dir);
-        road.textContent=track.name+" · Bend "+turn+"/"+track.turns;
-        ascent.textContent=(remain<1000?near(remain):far(remain))+(state.dir===1?" to summit":" to valley");
+        roadText=track.name+" · Bend "+turn+"/"+track.turns;
+        ascentText=(remain<1000?near(remain):far(remain))+(state.dir===1?" to summit":" to valley");
       }else if(track?.earth){
         const exit=earthTurns?.();
-        ascent.textContent=exit?"Next · "+exit.name:"Free ride";
+        ascentText=exit?"Next · "+exit.name:"Free ride";
       }
-      else if(track?.loop)ascent.textContent="Circuit";
-      else if(track)ascent.textContent=(remain<1000?near(remain):far(remain))+" to turnaround";
+      else if(track?.loop)ascentText="Circuit";
+      else if(track)ascentText=(remain<1000?near(remain):far(remain))+" to turnaround";
       else if(remain<=220){
         const next=fork(state);
-        ascent.textContent="Next · "+next.options[next.choice].name;
+        ascentText="Next · "+next.options[next.choice].name;
       }else if(state.edge===VOLCANO&&portal(state.edge,state.s)>0){
         const end=volcano.tunnel[state.dir===1?1:0],distance=Math.abs(end-state.s);
-        ascent.textContent=(distance<1000?near(distance):far(distance))+" to tunnel exit";
-      }else if(r.gain>60 && peak>0)ascent.textContent=(peak<1000?near(peak):far(peak))+" to summit";
-      else ascent.textContent=(remain<1000?near(remain):far(remain))+" to fork";
+        ascentText=(distance<1000?near(distance):far(distance))+" to tunnel exit";
+      }else if(r.gain>60 && peak>0)ascentText=(peak<1000?near(peak):far(peak))+" to summit";
+      else ascentText=(remain<1000?near(remain):far(remain))+" to fork";
       // Keep turn choices, stage directions and the existing race readouts
       // authoritative. Personal timing stays on this rider's own screens.
       const openRoad=!guidedRoad&&(!!track||remain>220);
       climbInfo=openRoad&&!state.attempt?.assisted?climbPacing(state,book):null;
       if(event?.kind==="relay"){
         const left=distanceOf(event.course)/2-state.metres;
-        ascent.textContent=left<=0?"Relay leg complete":(left>1000?far(left):near(left))+(event.leg?" to finish":" to handoff");
-      }else if(state.attempt?.finish)ascent.textContent="Finish · "+duration(state.attempt.finish);
-      else if(mode==="race")ascent.textContent=virtualPosition(state,peers)+" · "+(sector(state)||ascent.textContent);
-      if(mode==="twin")ascent.textContent=twinGap(state,peers[0],metric);
-      if(event)ascent.textContent=raceHUD(state,event,ascent.textContent);
+        ascentText=left<=0?"Relay leg complete":(left>1000?far(left):near(left))+(event.leg?" to finish":" to handoff");
+      }else if(state.attempt?.finish)ascentText="Finish · "+duration(state.attempt.finish);
+      else if(mode==="race")ascentText=virtualPosition(state,peers)+" · "+(sector(state)||ascentText);
+      if(mode==="twin")ascentText=twinGap(state,peers[0],metric);
+      if(event)ascentText=raceHUD(state,event,ascentText);
       const bend=openRoad&&!state.attempt?.finish?bendPreview(state,rider):null;
       const climb=climbInfo&&!event&&mode!=="race"&&mode!=="twin"&&!state.attempt?.finish?
         climbLabel(climbInfo,near,far):"";
@@ -3229,19 +3304,21 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       ascent.classList.toggle("al-brake-cue",!!bend?.brake);
       if(bend){
         const entry=display(bend.speed*3600/scale)+" "+unit+"/h";
-        ascent.textContent=(bend.brake?"Brake · ":"")+bend.direction+" in "+near(bend.distance)+" · "+entry;
+        ascentText=(bend.brake?"Brake · ":"")+bend.direction+" in "+near(bend.distance)+" · "+entry;
       }else if(climb){
         const left=climbInfo.remaining;
         const distance=left>=1000?far(left):near(left);
-        road.textContent=desktop.wide.matches?distance+" to summit · "+(site||r.name):distance+" ↑";
-        road.title=(site||r.name)+" · "+distance+" to summit";
-        ascent.textContent=climb;
+        roadText=desktop.wide.matches?distance+" to summit · "+(site||r.name):distance+" ↑";
+        roadTitle=(site||r.name)+" · "+distance+" to summit";
+        ascentText=climb;
       }
       if(openRoad&&meetup?.label){
-        if(bend||climb)road.textContent=meetup.label;
-        else ascent.textContent=meetup.label;
+        if(bend||climb)roadText=meetup.label;
+        else ascentText=meetup.label;
       }
-      gradient.textContent=(g>.04?"+":"")+display(g,1)+"%";
+      put(road,roadText);put(ascent,ascentText);
+      if(road.title!==roadTitle){if(roadTitle)road.title=roadTitle;else road.removeAttribute("title");}
+      put(gradient,(g>.04?"+":"")+display(g,1)+"%");
       if(mac)window.astraTelemetry?.({
         profile:dashboardProfile(state),road:cue?road.textContent+" · "+ascent.textContent:road.textContent,
         next:cue?workoutLine(cue):ascent.textContent,Time:String(elapsed),
@@ -3249,7 +3326,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         Grade:gradient.textContent,"Heart rate":data.hr.textContent+" bpm",Cadence:data.cad.textContent+" rpm",
         Distance:distanceText+" "+unit,Climb:heightText+(metric?" m":" ft")
       });
-      gradient.dataset.climb=g>6?"steep":g>2?"up":g< -1?"down":"flat";
+      const climbing=g>6?"steep":g>2?"up":g< -1?"down":"flat";
+      if(gradient.dataset.climb!==climbing)gradient.dataset.climb=climbing;
       // The bar's base is an elevation profile: the last kilometre lit in mint
       // up to the rider's marker, then the next three kilometres in white.
       const here=at(state).y;
@@ -3314,17 +3392,27 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         drawMap(map,state,others);
       }
       mapView();
-      names.hidden=!riding();
-      profile(art,state);
+      hide(names,!riding());
+      // (the glass screen draws the road's profile in the bar; the title card's own is never shown)
+      if(!panel.classList.contains("al-glass"))profile(art,state);
       turns();
       alertsNow(performance.now());
       if(!target.hidden&&!cue)notice("Workout complete · Free ride");
-      workout.update(cue,intervalName);
+      if(cue||!target.hidden)workout.update(cue,intervalName);
       if(intensity&&!cue&&status.seconds!=null)intensity.remove();
-      crowd.hidden=state.tt||mode==="solo"&&!ghostBase&&(!traffic||!others.length);
+      hide(crowd,!!(state.tt||mode==="solo"&&!ghostBase&&(!traffic||!others.length)));
       if(!crowd.hidden){
+        const canRejoin=!!offerRejoin();
+        if(!canRejoin&&document.activeElement===rejoinButton)race.focus({preventScroll:true});
+        hide(rejoinButton,!canRejoin);
+        hide(rollStatus,!rollInUntil||!currentFriend());
+        hide(friendActions,rollStatus.hidden&&rejoinButton.hidden);
+      }
+      // The list itself shows only in company (a group ride, a race, an event) or
+      // with Riders open (alpine.css): out of sight it is left as it is.
+      if(!crowd.hidden&&(panel.classList.contains("al-social")||!racing.hidden)){
         const wide=desktop.wide.matches;
-        const height=panel.clientHeight;
+        const height=view.h;
         const limit=!wide?8:height<605?3:height<=740?4:7;
         // Keep the roster above both Riders and Race controls. Budget for
         // the heading and our own row, plus the extra line on virtual riders.
@@ -3344,26 +3432,57 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           list.push({key:"you",who:"You",speed:state.speed,kit:kit[0],gap:0});
           list.sort((a,b)=>a.gap==null?Number(b.gap!=null):b.gap==null?-1:b.gap-a.gap);
         }
-        const canRejoin=!!offerRejoin();
-        if(!canRejoin&&document.activeElement===rejoinButton)race.focus({preventScroll:true});
-        rejoinButton.hidden=!canRejoin;
-        rollStatus.hidden=!rollInUntil||!currentFriend();
-        friendActions.hidden=rollStatus.hidden&&rejoinButton.hidden;
-        // Overtakes glide (astra-deck.js flipRows): each row slides from where it was to its new place.
-        flipRows(crowdRows,[h("strong",{},icon("team",17),traffic&&!traffic.shared?"Virtual riders":event?"Event riders":mode==="friends"?"Friends · live":mode==="race"?"Peloton":mode==="twin"?"Digital twin":mode==="partner"?"Partner":mode==="solo"?"Ghost":"Pace group",h("b",{},String(visible.length))),
-          ...(group?.message?[h("div",{},group.message)]:[]),...list.map(({key,who,d,speed,kit,gap,road,facing,joined,kind})=>{
-            const dot=h("i",{"aria-hidden":"true"});
-            dot.style.backgroundColor=kitColour(kit);
-            const you=d==null;
-            const offset=you?"":d>999?far(d):near(d);
-            const direction=gap==null?"":joined?"⇈ ":facing?"⇄ ":gap>0?"↑ ":gap<0?"↓ ":"";
-            const title=you?"Your speed":gap==null?road+" · "+offset+" away":
-              gap===0?"Alongside":offset+(gap>0?" ahead":" behind");
-            const detail=(joined?"Riding together · ":facing?"Opposite direction · ":"")+title;
-            return h(you?"div.al-self":joined?"div.ar-together":"div",{title:detail,"data-key":key},dot,h("span",{},who,
-                kind&&wide&&height>740&&h("em.ar-style",{},kind)),
-              h("b",you?{"aria-hidden":"true"}:{role:"img","aria-label":detail},direction,offset),h("small",{},display(speed*3600/scale,1)+" "+unit+"/h"));
-          })]);
+        // The roster's rows are kept and rewritten where they changed. Only a
+        // change of order (an overtake, a rider arriving or leaving) lays them
+        // out again, and then they glide (astra-deck.js flipRows): each row
+        // slides from where it was to its new place.
+        const heading=traffic&&!traffic.shared?"Virtual riders":event?"Event riders":mode==="friends"?"Friends · live":mode==="race"?"Peloton":mode==="twin"?"Digital twin":mode==="partner"?"Partner":mode==="solo"?"Ghost":"Pace group";
+        if(roster.title.data!==heading)roster.title.data=heading;
+        put(roster.count,String(visible.length));
+        const message=group?.message||"";
+        put(roster.message,message);
+        const taken=new Set();
+        const lines=list.map(({key,who,d,speed,kit,gap,road,facing,joined,kind})=>{
+          // (two riders may share a name: each still gets a row of its own)
+          for(let n=2,base=key;taken.has(key);n++)key=base+"\u0002"+n;
+          taken.add(key);
+          const you=d==null;
+          const offset=you?"":d>999?far(d):near(d);
+          const direction=gap==null?"":joined?"⇈ ":facing?"⇄ ":gap>0?"↑ ":gap<0?"↓ ":"";
+          const title=you?"Your speed":gap==null?road+" · "+offset+" away":
+            gap===0?"Alongside":offset+(gap>0?" ahead":" behind");
+          const detail=(joined?"Riding together · ":facing?"Opposite direction · ":"")+title;
+          const style=kind&&wide&&height>740?kind:"";
+          let row=roster.rows.get(key);
+          if(!row){
+            row={dot:h("i",{"aria-hidden":"true"}),who:h("span"),gap:h("b"),speed:h("small")};
+            row.el=h("div",{"data-key":key},row.dot,row.who,row.gap,row.speed);
+            roster.rows.set(key,row);
+          }
+          const face=[you?"al-self":joined?"ar-together":"",kitColour(kit),who,style].join("\u0001");
+          if(row.face!==face){
+            row.face=face;
+            row.el.className=you?"al-self":joined?"ar-together":"";
+            row.dot.style.backgroundColor=kitColour(kit);
+            row.who.replaceChildren(who,...(style?[h("em.ar-style",{},style)]:[]));
+            if(you){row.gap.removeAttribute("role");row.gap.setAttribute("aria-hidden","true");}
+            else{row.gap.removeAttribute("aria-hidden");row.gap.setAttribute("role","img");}
+          }
+          if(row.detail!==detail){
+            row.detail=detail;
+            row.el.title=detail;
+            if(you)row.gap.removeAttribute("aria-label");else row.gap.setAttribute("aria-label",detail);
+          }
+          put(row.gap,direction+offset);
+          put(row.speed,display(speed*3600/scale,1)+" "+unit+"/h");
+          return row;
+        });
+        const order=(message?"m":"")+"\u0001"+lines.map(row=>row.el.dataset.key).join("\u0001");
+        if(roster.order!==order){
+          roster.order=order;
+          flipRows(crowdRows,[roster.head,...(message?[roster.message]:[]),...lines.map(row=>row.el)]);
+          for(const [key,row] of roster.rows)if(!row.el.isConnected)roster.rows.delete(key);
+        }
       }
 
     };
@@ -3475,19 +3594,24 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             if(revivedAt>0){notice("3D view restored");revivedAt=-now;}
             else if(now+revivedAt>20000){revives=0;revivedAt=0;}
           }
-          if(labels.length||names.childElementCount){
-            while(names.childElementCount>labels.length)names.lastChild.remove();
-            const w=panel.clientWidth,hgt=panel.clientHeight,occupied=[];
+          if(labels.length||tags.length){
+            // Every frame: the panel's size comes from its resize observer, and a
+            // label is touched only where it changed (a tag kept out of the way
+            // is hidden through its style, which no selector watches).
+            while(tags.length>labels.length)tags.pop().el.remove();
+            // (name tags, and the corners they keep out of, grow with the rest on a very large screen)
+            const w=view.w,hgt=view.h,k=view.k,occupied=[],wide=desktop.wide.matches;
             labels.forEach(({x,y,text,joined},i)=>{
-              if(i>=names.childElementCount)names.append(h("span"));
-              const el=names.children[i];
-              if(el.textContent!==text)el.textContent=text;
-              el.classList.toggle("ar-joined",!!joined);
+              let tag=tags[i];
+              if(!tag){tag=tags[i]={el:h("span"),text:"",joined:false,out:false};names.append(tag.el);}
+              if(tag.text!==text){tag.text=text;put(tag.el,text);}
+              if(tag.joined!==!!joined){tag.joined=!!joined;tag.el.classList.toggle("ar-joined",tag.joined);}
               const cx=x*w,cy=y*hgt;
-              el.hidden=cx<85||cx>w-85||cy<30||desktop.wide.matches&&(cx<390&&cy<340||cx>w-395&&cy<555)||occupied.some(p=>Math.abs(p.x-cx)<176&&Math.abs(p.y-cy)<27);
-              if(el.hidden)return;
+              const out=cx<85*k||cx>w-85*k||cy<30*k||wide&&(cx<390*k&&cy<340*k||cx>w-395*k&&cy<555*k)||occupied.some(p=>Math.abs(p.x-cx)<176*k&&Math.abs(p.y-cy)<27*k);
+              if(tag.out!==out){tag.out=out;tag.el.style.display=out?"none":"";}
+              if(out)return;
               occupied.push({x:cx,y:cy});
-              el.style.transform=`translate(${cx}px, ${cy}px) translate(-50%,-100%)`;
+              tag.el.style.transform=`translate(${cx}px, ${cy}px) translate(-50%,-100%)`;
             });
           }
         } catch(e) {
@@ -3538,6 +3662,40 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   };
 }
 
+// Where Pulses go on a ride screen wider than a phone. They share the top row
+// with the route title when their column (need px wide, centred) clears the
+// title and everything else up there (the settings button, the round map, the
+// open controls, the route map). Otherwise they sit under the title, and span
+// says how far they may reach: between whatever is level with them on either
+// side. Boxes are {left,top,right,bottom} within the ride panel.
+export function pulseRow(width,need,head,others,mid=width/2){
+  const half=need/2+12,row=[head,...others].filter(b=>b.top<head.top+70&&b.bottom>head.top);
+  if(!row.some(b=>b.left<mid+half&&b.right>mid-half)){
+    // (still centred on mid: as wide as the nearest thing on either side allows)
+    const room=Math.min(mid-Math.max(12,...row.filter(b=>b.right<=mid).map(b=>b.right+12)),
+      Math.min(width-12,...row.filter(b=>b.left>=mid).map(b=>b.left-12))-mid);
+    return {below:head.top,span:[mid-room,mid+room]};
+  }
+  const below=head.bottom+10,level=others.filter(b=>b.top<below+76&&b.bottom>below);
+  return {below,span:[Math.max(head.left,...level.filter(b=>b.right<=mid).map(b=>b.right+12)),
+    Math.min(width-12,...level.filter(b=>b.right>mid).map(b=>b.left-12))]};
+}
+// The Pulse pill's row while the bottom sheet is out: from the title's left edge
+// (or past whatever sits level with it on the left) to whatever is on the right.
+export function pillSpan(width,left,level){
+  const mid=width/2;
+  return [Math.max(left,...level.filter(b=>b.left<mid).map(b=>b.right+10)),
+    Math.min(width-12,...level.filter(b=>b.left>=mid).map(b=>b.left-12))];
+}
+// Where a drawer (Riders, shortcuts) hangs: from beneath the controls (hang)
+// down to the bar while there are 300 px of height for it; on a shorter window
+// in the column beside the bar, if that is 300 px wide. Returns that column's
+// width, or 0 to hang above the bar. edge: the drawer's gap to the screen edge.
+export function drawerColumn({hang,mid,barTop,barHalf,edge}){
+  const slot=Math.floor(mid-barHalf-12-edge);
+  return barTop-12-hang<300&&slot>=300?slot:0;
+}
+
 // Phones and split views (880 px wide or less): the ride controls and the Riders
 // drawer open together as one bottom sheet. It opens at half height; drag its
 // handle up for full height or down to put it away (it follows the finger and
@@ -3545,7 +3703,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
 // button, a tap on the scene around it or Escape. While it is out, Pulses
 // shrink to a pill under the route title and the ride bar steps aside
 // (alpine.css). parts: [controls, riders]; above 880 px they go back in place.
-export function rideSheet(panel,[controls,riders],{close,opener,place}){
+// lifted(): what floats above the sheet (the map's tools, the riders list).
+export function rideSheet(panel,[controls,riders],{close,opener,place,lifted=()=>[]}){
   const narrow=matchMedia("(max-width:880px)");
   const handle=h("button.al-sheet-handle",{type:"button","aria-label":"Expand panel"},h("i",{"aria-hidden":"true"}));
   const shut=h("button.al-sheet-close",{type:"button","aria-label":"Close panel",title:"Close panel",onclick:()=>close()},icon("x",18));
@@ -3557,11 +3716,32 @@ export function rideSheet(panel,[controls,riders],{close,opener,place}){
   let placed=false,shown=false,snap="half",back=null,ridersOpen=false,drag=null,dragged=false;
   const isOpen=()=>controls.classList.contains("al-open")||!riders.hidden;
   const later=()=>requestAnimationFrame(()=>place());
+  // What floats above the sheet keeps to its top edge while it moves (a drag,
+  // a snap, opening, closing): each frame its --base is the sheet's height as
+  // drawn, never lower than the ride bar's. Once the sheet rests, the
+  // stylesheet's own value (the same place) takes over again.
+  let following=0,held=[];
+  const settle=()=>{for(const node of held)node.style.removeProperty("--base");held=[];following=0;};
+  function follow(){
+    if(following)return;
+    const step=()=>{
+      const moving=panel.isConnected&&narrow.matches&&(!!drag||el.getAnimations().some(a=>a.playState==="running"));
+      const nodes=moving?lifted().filter(node=>node&&!node.hidden):[];
+      for(const node of held)if(!nodes.includes(node))node.style.removeProperty("--base");
+      held=nodes;
+      if(!moving){following=0;return;}
+      const out=Math.max(0,panel.getBoundingClientRect().bottom-el.getBoundingClientRect().top);
+      const base="max("+(Math.round(out)+10)+"px,calc(var(--rh-floor) + var(--rh-lift)))";
+      for(const node of nodes)node.style.setProperty("--base",base);
+      following=requestAnimationFrame(step);
+    };
+    following=requestAnimationFrame(step);
+  }
   function setSnap(next){
     snap=next;el.dataset.snap=next;
     handle.setAttribute("aria-label",next==="full"?"Shrink panel":"Expand panel");
     panel.classList.toggle("al-sheet-full",shown&&next==="full");
-    later();
+    later();follow();
   }
   function sync(focus=true){
     const on=narrow.matches;
@@ -3580,6 +3760,8 @@ export function rideSheet(panel,[controls,riders],{close,opener,place}){
         el.classList.add("al-sheet-open");panel.classList.add("al-sheeted");
         if(focus&&!el.contains(document.activeElement)){back=document.activeElement;el.focus({preventScroll:true});}
       }else{
+        // (closed under a finger still on its handle: the drag ends with it)
+        if(drag){drag=null;el.classList.remove("al-sheet-drag");}
         el.classList.remove("al-sheet-open");panel.classList.remove("al-sheeted","al-sheet-full");
         const at=document.activeElement;
         // (a tap on the scene leaves focus on the ride dialog itself)
@@ -3589,7 +3771,7 @@ export function rideSheet(panel,[controls,riders],{close,opener,place}){
         }
         back=null;
       }
-      later();
+      later();follow();
     }
     // Riders is a long drawer: the sheet grows to full height if it doesn't fit.
     const now=!riders.hidden;
@@ -3610,6 +3792,7 @@ export function rideSheet(panel,[controls,riders],{close,opener,place}){
     el.style.setProperty("height",start+"px");
     drag={id:e.pointerId,y:e.clientY,start,full,half:panel.clientHeight/2,h:start,v:0,at:e.timeStamp,last:e.clientY};
     try{handle.setPointerCapture(e.pointerId);}catch{}
+    follow();
   });
   handle.addEventListener("pointermove",e=>{
     if(!drag||e.pointerId!==drag.id)return;
@@ -3622,12 +3805,15 @@ export function rideSheet(panel,[controls,riders],{close,opener,place}){
     drag.h=Math.max(0,Math.min(drag.full,drag.start-dy));
     el.style.setProperty("height",drag.h+"px");
   });
-  const release=e=>{
+  // A drag the system takes back (pointercancel, or the capture lost without
+  // a release) returns the sheet to the stop it was at: nothing is flung, and
+  // no later hover is mistaken for the same drag.
+  const release=(e,cancelled=false)=>{
     if(!drag||e.pointerId!==drag.id)return;
     const {h:height,half,full}=drag,v=e.timeStamp-drag.at>120?0:drag.v;
     drag=null;
     el.classList.remove("al-sheet-drag");
-    if(!dragged){el.style.removeProperty("height");return;}
+    if(!dragged||cancelled||!shown){el.style.removeProperty("height");dragged=false;follow();return;}
     // Settle where it's heading: a flick carries it on to the next stop.
     const aim=height+v*180;
     const to=[0,half,full].reduce((a,b)=>Math.abs(b-aim)<Math.abs(a-aim)?b:a);
@@ -3635,17 +3821,25 @@ export function rideSheet(panel,[controls,riders],{close,opener,place}){
     el.style.removeProperty("height");
     setSnap(to===full?"full":"half");
   };
-  handle.addEventListener("pointerup",release);
-  handle.addEventListener("pointercancel",release);
-  el.addEventListener("keydown",e=>{
-    if(e.key!=="Escape"||e.defaultPrevented||!shown)return;
+  handle.addEventListener("pointerup",e=>release(e));
+  for(const type of ["pointercancel","lostpointercapture"])handle.addEventListener(type,e=>release(e,true));
+  // Escape puts the sheet away from anywhere on the ride screen (focus can be
+  // on the settings button behind it, or nowhere at all after the window was
+  // resized); with no sheet out, Escape pauses as ever. The ride's dialog keeps
+  // its keys to itself, so the ride screen listens for those from within it
+  // and the document for one pressed with nothing focused.
+  const escape=e=>{
+    if(e.key!=="Escape"||e.defaultPrevented||!shown||!panel.isConnected)return;
+    if(!panel.contains(e.target)&&e.target!==document.body&&e.target!==document.documentElement)return;
     e.preventDefault();e.stopPropagation();close();
-  });
+  };
+  panel.addEventListener("keydown",escape);
+  document.addEventListener("keydown",escape);
   const watch=new MutationObserver(()=>sync());
   watch.observe(controls,{attributes:true,attributeFilter:["class"]});
   watch.observe(riders,{attributes:true,attributeFilter:["hidden"]});
   const change=()=>sync(false);
   narrow.addEventListener("change",change);
   return {el,scrim,sync,get open(){return shown;},
-    stop(){watch.disconnect();narrow.removeEventListener("change",change);}};
+    stop(){watch.disconnect();narrow.removeEventListener("change",change);panel.removeEventListener("keydown",escape);document.removeEventListener("keydown",escape);cancelAnimationFrame(following);settle();}};
 }

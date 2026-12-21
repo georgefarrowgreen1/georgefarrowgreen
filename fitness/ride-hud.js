@@ -20,7 +20,14 @@ const GLYPHS = {
 };
 const glyph = name => svg(`<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${GLYPHS[name] || GLYPHS.info}"/></svg>`);
 
+// --rh-k grows the bar and Pulses with the screen: 1 up to a 1680 × 945
+// window, then in step with it (1.14 at 1920 × 1080, 1.52 at 2560 × 1440),
+// held to the shorter side so an ultra-wide window keeps its road clear.
 export const HUD_CSS = `
+:root{--rh-k:1}
+@media (min-width:2000px) and (min-height:1125px){:root{--rh-k:1.2}}
+@media (min-width:2560px) and (min-height:1440px){:root{--rh-k:1.5}}
+@supports (scale:tan(atan2(1px,1px))){:root{--rh-k:clamp(1,tan(atan2(min(100vw,177.78vh),1680px)),1.75)}}
 :root{--rh-lg-fill:linear-gradient(180deg,#ffffff26,#ffffff0a 38%,#ffffff05 70%,#ffffff10),#121b2e7a;
  --rh-lg-blur:blur(22px) saturate(1.8) brightness(.94) contrast(.96);--rh-lg-rim:#ffffff40;
  --rh-lg-shadow:inset 0 1.5px 0 #ffffff80,inset 0 -1px 0 #ffffff1a,inset 0 0 0 .5px #ffffff2e,inset 0 0 24px #ffffff0d,0 22px 50px -24px #000b}
@@ -28,16 +35,16 @@ export const HUD_CSS = `
 :root[data-glass="off"]{--rh-lg-fill:#0d1526;--rh-lg-blur:none}
 @media (prefers-reduced-transparency:reduce){:root{--rh-lg-fill:#0d1526;--rh-lg-blur:none}}
 @media (prefers-contrast:more){:root{--rh-lg-fill:#0a1020;--rh-lg-rim:#ffffffaa;--rh-lg-blur:none}}
-.rh-pulses{position:absolute;left:50%;top:var(--rh-top,20px);transform:translateX(-50%);z-index:6;display:flex;flex-direction:column;align-items:center;gap:10px;width:max-content;max-width:calc(100% - 24px);pointer-events:none}
+.rh-pulses{position:absolute;left:50%;top:var(--rh-top,20px);transform:translateX(-50%) scale(var(--rh-k,1));transform-origin:50% 0;z-index:6;display:flex;flex-direction:column;align-items:center;gap:10px;width:max-content;max-width:calc(100% - 24px);pointer-events:none}
 .rh-pulse{pointer-events:auto;position:relative;overflow:hidden;display:flex;align-items:center;gap:13px;min-width:min(420px,calc(100vw - 24px));max-width:560px;padding:11px 18px 11px 11px;border-radius:22px;color:#f2f6ff;
- background:var(--rh-lg-fill);-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);border:1px solid var(--rh-lg-rim);box-shadow:var(--rh-lg-shadow);transform-origin:50% 0;will-change:transform,opacity}
+ background:var(--rh-lg-fill);-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);border:1px solid var(--rh-lg-rim);box-shadow:var(--rh-lg-shadow);transform-origin:50% 0}
 .rh-pulse .rh-ic{flex:none;width:44px;height:44px;border-radius:14px;display:grid;place-items:center}
 .rh-pulse b{display:block;font-size:15px;font-weight:720;letter-spacing:-.01em}.rh-pulse span{display:block;font-size:13px;color:#c6d3ea;margin-top:2px}
 .rh-pulse button{margin-left:auto;flex:none;border:0;padding:8px 14px;border-radius:999px;font:700 13px/1 inherit;color:inherit;background:#ffffff1f;box-shadow:inset 0 1px 0 #ffffff40,inset 0 0 0 .5px #ffffff26;cursor:pointer}
 .rh-pulse button{transition:scale var(--ifl-dur-press,.16s) var(--ifl-ease-spring,ease-out),background-color .2s}.rh-pulse button:hover{background:#ffffff2e}.rh-pulse button:active{scale:var(--ifl-press-scale,.96)}
 .rh-pulse button:focus-visible{outline:2px solid #8ef5cf;outline-offset:2px}
 .rh-pulse i.rh-t{position:absolute;left:0;right:0;bottom:0;height:3px;transform-origin:0 50%}
-.rh-bar{position:absolute;left:50%;bottom:var(--rh-base,18px);transform:translateX(-50%);z-index:4;display:flex;align-items:stretch;padding:0 8px;border-radius:26px;color:#f2f6ff;max-width:calc(100% - 20px);
+.rh-bar{position:absolute;left:0;right:0;margin-inline:auto;width:fit-content;bottom:var(--rh-base,18px);scale:var(--rh-k,1);transform-origin:50% 100%;z-index:4;display:flex;align-items:stretch;padding:0 8px;border-radius:26px;color:#f2f6ff;max-width:calc(100% - 20px);
  background:var(--rh-lg-fill);-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);border:1px solid var(--rh-lg-rim);box-shadow:var(--rh-lg-shadow);font-variant-numeric:tabular-nums}
 .rh-bar .rh-prof{position:absolute;left:18px;right:18px;bottom:8px;height:34px;pointer-events:none}
 .rh-bar .rh-prof svg{display:block;width:100%;height:100%;overflow:visible}
@@ -70,15 +77,15 @@ export const HUD_CSS = `
 .rh-sleep .rh-dock{opacity:0;translate:0 14px;pointer-events:none}
 .rh-sleep .rh-dock:focus-within{opacity:1;translate:0;pointer-events:auto}
 @media (max-width:600px){
- .rh-bar{flex-wrap:wrap;left:10px;right:10px;transform:none;max-width:none;padding:0;border-radius:26px}
+ .rh-bar{flex-wrap:wrap;left:10px;right:10px;width:auto;max-width:none;padding:0;border-radius:26px}
  .rh-cell{width:auto;flex:1 1 25%;padding:9px 2px 10px}.rh-cell .rh-v b{font-size:24px}.rh-cell .rh-v em{font-size:10px}.rh-cell small{font-size:8.5px;letter-spacing:.08em}.rh-cell p{font-size:9.5px;margin-top:4px}
+ .rh-cell.rh-long:not(.rh-main) .rh-v b{font-size:19px;line-height:24px;letter-spacing:-.04em}
  .rh-cell.rh-main{order:-1;flex:1 1 100%;padding-top:12px}.rh-cell.rh-main .rh-v b{font-size:60px}.rh-cell.rh-main+.rh-cell:before{display:none}
  .rh-meter{width:50px}.rh-main .rh-meter{width:190px}.rh-cell.rh-wide{display:none}.rh-bar{padding-bottom:50px}.rh-bar .rh-prof{left:14px;right:14px;height:24px}
  .rh-pulse{min-width:0;width:calc(100vw - 24px);padding:9px 13px 9px 9px}.rh-pulse b{font-size:14px}.rh-pulse span{font-size:12px}.rh-pulse .rh-ic{width:38px;height:38px}
 }
 @media (min-width:600px) and (max-width:1100px){.rh-cell{width:120px}.rh-cell .rh-v b{font-size:32px}.rh-cell.rh-main .rh-v b{font-size:54px}.rh-cell.rh-wide{display:none}}
 @media (max-width:1700px){.rh-cell.rh-wide{display:none}}
-@media (min-width:2000px){.rh-bar{scale:1.25;transform-origin:50% 100%}.rh-pulses{scale:1.2;transform-origin:50% 0}}
 @media (prefers-reduced-motion:reduce){.rh-dock{transition:opacity .2s}.rh-sleep .rh-dock{translate:0}.rh-meter .rh-at{transition:none}.rh-d:before{transition:none}}
 @media (pointer:coarse){.rh-pulse button{min-height:44px;padding-inline:16px}}
 `;
@@ -104,7 +111,11 @@ const hs = (spec, { style, ...props } = {}, ...kids) => {
   return el;
 };
 
-const calm = () => !!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+let calmQuery;
+const calm = () => {
+  calmQuery ??= globalThis.matchMedia?.("(prefers-reduced-motion: reduce)") || null;
+  return !!calmQuery?.matches;
+};
 // The shared easings (interface.css's motion tokens), read once; close
 // cubic-bezier stand-ins where the page doesn't carry them or can't do linear().
 // exit is the token for leaving: it accelerates away.
@@ -135,9 +146,12 @@ export function pulses(host, { limit = 2, glow } = {}) {
   const live = [], queue = [];
   const rects = () => live.map(p => [p.el, p.el.getBoundingClientRect()]);
   const flip = before => {
+    // (the column is drawn larger on a very large screen: a distance measured on
+    // screen is that much longer than one set inside it)
+    const drawn = el.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight || 1 : 1;
     for (const [node, was] of before) {
       if (!node.isConnected) continue;
-      const dy = was.top - node.getBoundingClientRect().top;
+      const dy = (was.top - node.getBoundingClientRect().top) / drawn;
       if (Math.abs(dy) >= 1) play(node, [{ translate: `0 ${dy}px` }, { translate: "0 0" }], { duration: calm() ? 0 : 520, easing: spring() });
     }
   };
@@ -227,10 +241,10 @@ export function pulses(host, { limit = 2, glow } = {}) {
 // column that rolls, like a watch, to the new digit. Leading digits appear
 // only when the value has them; ":", "." and "—" stay still.
 const isDigit = ch => ch >= "0" && ch <= "9";
-const amount = s => {
-  const n = Number(String(s).replace(/[^\d]/g, ""));
-  return String(s).trim().startsWith("-") || String(s).startsWith("−") ? -n : n;
-};
+// A value's size, whatever its sign: a descent steepening from −9 to −10
+// carries its units forward exactly as a climb from 9 to 10 does.
+const amount = s => Number(String(s).replace(/[^\d]/g, ""));
+export const rollsUp = (prev, next) => amount(next) >= amount(prev);
 // For each character of next, the character in the same place of prev,
 // counting from the right so units stay over units (9:59 → 10:00).
 export function digitColumns(prev, next) {
@@ -287,7 +301,7 @@ export function rollText(state, text) {
       box.style.setProperty("--rh-ease", spring(TIERS[tier][1]));
     }
   }
-  const up = amount(text) >= amount(prev);
+  const up = rollsUp(prev, text);
   const cols = digitColumns(prev, text), shift = old.length - cols.length;
   const slots = cols.map(({ ch, digit }, i) => {
     const was = old[i + shift];
@@ -359,6 +373,9 @@ export function hudBar(cells) {
       if (!p) return;
       const text = value == null || value === "" ? "—" : String(value);
       rollText(p.roll, text);
+      // (a clock past the hour, 1:00:00, is drawn smaller in a phone's narrow cell)
+      const long = text.length > 6;
+      if (p.long !== long) { p.long = long; p.cell.classList.toggle("rh-long", long); }
       if (unit != null && p.unit.textContent !== unit) p.unit.textContent = unit;
       if (sub !== undefined) {
         const s = sub || "";
@@ -366,10 +383,13 @@ export function hudBar(cells) {
           p.sub.dataset.s = s;
           if (tone && s.includes(" · ")) { const [a, ...b] = s.split(" · "); p.sub.replaceChildren(hs("strong", { style: `color:${tone}`, text: a }), " · " + b.join(" · ")); }
           else p.sub.textContent = s;
+          p.sub.hidden = !s;
         }
-        p.sub.hidden = !s;
       }
-      if (p.at && at != null && Number.isFinite(at)) p.at.style.setProperty("--at", (Math.max(0, Math.min(1, at)) * 100).toFixed(1) + "%");
+      if (p.at && at != null && Number.isFinite(at)) {
+        const mark = (Math.max(0, Math.min(1, at)) * 100).toFixed(1) + "%";
+        if (p.mark !== mark) { p.mark = mark; p.at.style.setProperty("--at", mark); }
+      }
       if (hidden != null && p.cell.hidden !== hidden) p.cell.hidden = hidden;
     },
     // heights: elevations sampled evenly along the road, past then ahead;
