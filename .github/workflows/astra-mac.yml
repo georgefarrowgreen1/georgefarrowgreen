@@ -89,7 +89,9 @@ jobs:
   silicon-fallback:
     name: Apple silicon fallback (macos-26)
     needs: silicon-primary
-    if: ${{ needs.silicon-primary.result == 'cancelled' }}
+    # always(): without a status function GitHub adds success(), which skips
+    # this job exactly when the primary was cancelled in the queue.
+    if: ${{ always() && needs.silicon-primary.result == 'cancelled' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps: *silicon
