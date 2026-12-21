@@ -4,6 +4,19 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.12.1
+
+- Home fills the window: a full-height sidebar with your favourite routes and sensors, a larger hero, and cards for Grand Crossing, Grand Tour, your last 7 days and your year.
+- The ride screen, ride setup and Garage grow with large displays, and the route map in setup fills its column.
+- Friends keep seeing you while the Astra window is hidden or covered, and a ride that drops out of a group after a silence rejoins by itself.
+- A sensor that never answers gives up after 15 seconds instead of holding the ride, a sensor reconnecting in the background no longer blocks Start or Resume, and pairing lists a sensor another app is already using.
+- One ride Fitness refuses no longer holds up the rides queued behind it, and Home says why it was refused.
+- If the ride view closes unexpectedly Astra says so and how to recover your ride; if it keeps closing it stops reloading.
+- Pause records to the instant you press it, laps add up to the ride, and a controller's pause button can resume.
+- Lakes reflect the mountains again, resolution no longer hunts up and down, sheep graze beside the road, and the mini map no longer hitches.
+- The second-display mirror keeps its skyline after the window has been covered or moved to another display.
+- The ride is Astra 12.5.1.
+
 ## 12.11.1
 
 - Live numbers roll to each new value, on the web ride bar and in the Mac ride displays.

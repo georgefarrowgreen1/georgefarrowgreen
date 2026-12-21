@@ -1,4 +1,4 @@
-# Astra for Mac · 12.11.1
+# Astra for Mac · 12.12.1
 
 This kit targets Intel and Apple silicon Macs on macOS 14 or later. `"beta": false` in `release.json` is the stable label: the About window does not say beta, and the GitHub release is not a prerelease. That does not sign or notarise the app. Support is [geo@inflite.ai](mailto:geo@inflite.ai). The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The build uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,7 +7,7 @@ This kit targets Intel and Apple silicon Macs on macOS 14 or later. `"beta": fal
 1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-12.11.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The **Astra Mac** workflow builds the same artifact on a macOS runner and publishes it from `release/astra-mac-12.9.1` after the Intel launch passes.
+4. The output is `dist/Astra-12.12.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The **Astra Mac** workflow builds the same artifact on a macOS runner and publishes it from `release/astra-mac-12.9.1` after the Intel launch passes.
 
 ## First ride
 
@@ -49,7 +49,7 @@ Use **Garage → Cloud setup → Save to cloud** to save one private setup in In
 
 Sign in on another device with the same account. Choose **Load from cloud** and confirm to replace that device’s setup and kit slots. If a different device has saved changes, check the latest copy before replacing it. Deleting the cloud copy keeps local kits. Offline, use **Save kit on device**.
 
-Install the Universal 12.11.1 app for native phone sign-in, saved riders and ride options. Home has a sidebar with live devices and ⌘R to ride. One or two Zwift Click, Play or Ride controllers shift the virtual gear, and the current gear is shown beside the watts. World patches from 10.3.0 require native build 103001 or later.
+Install the Universal 12.12.1 app for native phone sign-in, saved riders and ride options. Home has a sidebar with live devices and ⌘R to ride. One or two Zwift Click, Play or Ride controllers shift the virtual gear, and the current gear is shown beside the watts. World patches from 10.3.0 require native build 103001 or later.
 
 ### The Grand Crossing in 10.0
 
@@ -196,9 +196,9 @@ Standard Bluetooth services include cycling power, speed and cadence, heart rate
 
 ## Build numbers
 
-`CFBundleVersion` comes from the version by one rule, in `numbers.mjs` (`node .tools/astra-mac/numbers.mjs 12.11.1` prints one; `--check` fails unless `release.json` and `Info.plist` carry it, and `build.sh` and the **Astra Mac check** workflow run it):
+`CFBundleVersion` comes from the version by one rule, in `numbers.mjs` (`node .tools/astra-mac/numbers.mjs 12.12.1` prints one; `--check` fails unless `release.json` and `Info.plist` carry it, and `build.sh` and the **Astra Mac check** workflow run it):
 
-- Up to 12.9.1: major·10000 + feature·1000 + minor·100 (12.9.1 is 129100). Those builds are installed, so they keep their numbers, but the rule gives 12.11.1 and 13.0.1 the same 130100.
+- Up to 12.9.1: major·10000 + feature·1000 + minor·100 (12.9.1 is 129100). Those builds are installed, so they keep their numbers, but the rule gives 12.10.1 and 13.0.1 the same 130100.
 - After 12.9.1: major·1000000 + feature·10000 + minor·100 (12.9.2 is 12090200, 12.10.1 is 12100100, 13.0.1 is 13000100). Feature and minor run to 99 without a collision, and every number is above anything the old rule shipped, so installed apps take the new ones as newer.
 
 A World patch is numbered host + 1 to host + 99 (`feed.mjs`); the next Mac version is at least 100 higher. Its `minimumHost` is worked out by `patch.mjs` from what the ride needs (`numbers.mjs`): the bridge-1 floor 103001, raised to the first Mac build of any native action it sends that is listed with a later build, and of the contract (`Contract.swift`, by SHA-256) it was built with. An app refuses a patch whose `minimumHost` is above its own build. A new native action or contract must be listed there with the build of the first Mac release that handles it; the unit test `astra-mac-numbers.test.mjs` fails until it is.

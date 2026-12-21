@@ -210,8 +210,8 @@ test('Fitness Settings, driven: its pages open at [data-page], each control save
   assert.equal(astra.querySelector('.fx-open-companion').textContent, 'Open Companion');
   assert.equal(astra.querySelector(".fx-open-web").getAttribute("href"), "https://astra.inflite.ai/");
   const installer = astra.querySelector('a[download]');
-  // The public download is the published 12.11.1 disk. It is not a beta, and macOS can still say it is unverified.
-  const version = "12.11.1";
+  // The public download is the published 12.12.1 disk. It is not a beta, and macOS can still say it is unverified.
+  const version = "12.12.1";
   assert.equal(installer.getAttribute('download'), `Astra-${version}-universal.dmg`);
   assert.ok(astra.querySelector('.fx-mac-hero').textContent.includes(version));
   assert.equal(installer.getAttribute('href'), `https://github.com/georgefarrowgreen1/georgefarrowgreen/releases/download/astra-mac-v${version}/Astra-${version}-universal.dmg`);
