@@ -98,6 +98,92 @@ test("A session that ends during a background upload reloads once and keeps the 
   assert.equal(page.state.reloads,1);
 });
 
+test("A ride Fitness refuses is reported with its reason while the ride behind it uploads",async()=>{
+  const refused=savedRide(Date.UTC(2026,0,11,18)),next=savedRide(Date.UTC(2026,0,12,18));
+  const reason="Your activities have used all the space there is (2 GB). Delete some old ones first.";
+  const page=await host(q=>{
+    if(q.action==="api"&&q.path==="/api/fitness/acts")return JSON.parse(q.body.meta).id===refused.meta.id
+      ?{status:413,body:JSON.stringify({error:reason})}:{status:200,body:JSON.stringify({kept:true})};
+  });
+  page.store.set("alex/pending",JSON.stringify([refused,next]));
+  await window.astraSignedIn({id:"alex",name:"Alex"});
+  await until(()=>page.state.sync.length>0);
+  assert.equal(uploads(page.calls),2,"the refused ride does not hold back the next one");
+  assert.deepEqual(JSON.parse(page.store.get("alex/pending")).map(row=>row.meta.id),[refused.meta.id]);
+  const told=page.state.sync.at(-1);
+  assert.equal(told.text,"1 waiting to sync · "+reason);
+  assert.equal(told.canExport,true,"the refused ride can be exported");
+});
+
+// The page's own fetch for the ride API goes to the native client, which
+// cannot be cancelled. The caller's signal must still end the wait, as it
+// does in a browser, so the engine's timeouts mean the same on the Mac.
+const apiCalls=calls=>calls.filter(q=>q.action==="api").length;
+// How a request ended ("resolved", or the error it rejected with), or "pending" if it has not within the time
+// a loaded machine may need. The spare timer is cancelled so it never holds the test process open.
+const settled=async promise=>{
+  const spare=new AbortController();
+  try{return await Promise.race([promise.then(()=>"resolved",error=>error),wait(8000,"pending",{signal:spare.signal})]);}
+  finally{spare.abort();}
+};
+
+test("An aborted ride request rejects at once and its late native reply is ignored",async()=>{
+  let release;
+  const page=await host(q=>{
+    if(q.action==="api")return new Promise(resolve=>{release=()=>resolve({status:200,body:JSON.stringify({hours:[]})});});
+  });
+  await window.astraSignedIn({id:"alex",name:"Alex"});
+  const before=apiCalls(page.calls);
+  const early=await settled(fetch("/api/fitness/weather",{signal:AbortSignal.abort()}));
+  assert.equal(early?.name,"AbortError","a signal aborted beforehand rejects as fetch does");
+  assert.equal(apiCalls(page.calls),before,"and the native client is never asked");
+
+  const stop=new AbortController();
+  const asked=fetch("/api/fitness/weather",{signal:stop.signal});
+  await until(()=>apiCalls(page.calls)===before+1);
+  assert.equal(apiCalls(page.calls),before+1);
+  stop.abort();
+  const ended=await settled(asked);
+  assert.ok(ended instanceof DOMException&&ended.name==="AbortError","the caller stops waiting with an AbortError");
+  release();
+  await wait(30);
+  assert.equal(page.state.reloads,0);
+  assert.deepEqual(page.state.status,[],"the late reply changes nothing");
+
+  // A timeout signal ends the wait with the same error a browser gives.
+  const slow=await settled(fetch("/api/fitness/weather",{signal:AbortSignal.timeout(40)}));
+  assert.equal(slow?.name,"TimeoutError");
+  release();
+  // Without a signal, and with one that never aborts, the reply still arrives.
+  const plain=fetch("/api/fitness/weather");
+  await until(()=>apiCalls(page.calls)===before+3);
+  release();
+  assert.equal((await plain).status,200);
+  const kept=fetch("/api/fitness/weather",{signal:new AbortController().signal});
+  await until(()=>apiCalls(page.calls)===before+4);
+  release();
+  assert.deepEqual(await (await kept).json(),{hours:[]});
+});
+
+test("A session found ended by a reply nobody is waiting for still returns the page to sign-in",async()=>{
+  let release;
+  const page=await host(q=>{
+    if(q.action==="api")return new Promise(resolve=>{release=()=>resolve({status:401,body:"{}"});});
+  });
+  await window.astraSignedIn({id:"alex",name:"Alex"});
+  const before=apiCalls(page.calls);
+  const stop=new AbortController();
+  const asked=fetch("/api/fitness/ride-world",{method:"POST",body:"{}",signal:stop.signal});
+  await until(()=>apiCalls(page.calls)===before+1);
+  stop.abort();
+  assert.equal((await settled(asked))?.name,"AbortError");
+  // The host has already signed the rider out by the time it answers 401.
+  release();
+  await until(()=>page.state.reloads===1);
+  assert.equal(page.state.reloads,1,"the page follows the host back to sign-in");
+  await assert.rejects(fetch("/api/fitness/weather"),/Reconnect to InFlite/);
+});
+
 // No Swift toolchain runs these tests, so the host's side is read as source
 // (the pure part is also checked natively in Tests/ClientTests.swift).
 test("When the ride view's process ends the host says why the selector is back and watches the reload",()=>{
@@ -107,9 +193,29 @@ test("When the ride view's process ends the host says why the selector is back a
     "what the rider was doing is read before the ride is reset");
   assert.match(ended,/restartNotice\(riding: wasRiding, signedIn: wasSignedIn\) \{ status = notice \}/);
   assert.match(ended,/recover your ride/);
+  // A view that ends three times within a minute is left closed, with what to do, and the engine check stays quiet.
+  assert.match(ended,/guard Self\.reloadsRideView\(after: rideViewEnds\) else \{[^}]*rideViewStopped = true\s+status = Self\.rideViewStoppedNotice[^}]*return\s+\}\s+if let notice/);
+  assert.match(ended,/static func reloadsRideView\(after ends: \[TimeInterval\]\) -> Bool \{\s+guard let latest = ends\.last else \{ return true \}\s+return ends\.filter \{ latest - \$0 < 60 \}\.count < 3/);
   // Without a watch the home screen shows "Opening ride engine…" for ever when the reload never reaches ready.
   assert.match(ended,/game\.loadFileURL\(index[^\n]+\n\s+if !engineWatched \{ watchEngine\(15\) \}/);
   const check=swift.slice(swift.indexOf("private func engineTimeout()"),swift.indexOf("private func scheduleWorld()"));
-  assert.match(check,/engineTimeout\(\) \{\n\s+engineWatched = false\n\s+guard !engineReady else \{ return \}/);
+  assert.match(check,/engineTimeout\(\) \{\n\s+engineWatched = false\n\s+guard !engineReady, !rideViewStopped else \{ return \}/);
   assert.equal(swift.match(/asyncAfter\([^\n]*engineTimeout\(\)/g)?.length,1,"every engine check is armed by watchEngine");
+});
+
+test("An Astra session that ends while a ride is still opening restarts the page instead of freezing Home",()=>{
+  const swift=readFileSync(new URL("../../astra-mac/Sources/Astra/Host.swift",import.meta.url),"utf8");
+  const expire=swift.slice(swift.indexOf("private func expireStandalone()"),swift.indexOf("private func verifyStandalone("));
+  // Read before resetRide() clears it: an entry is held only while astraLaunch has not answered.
+  assert.match(expire,/let opening = entry != nil\n\s+resetRide\(\)/);
+  assert.match(expire,/if opening \{\n\s+busy = false\n\s+engineReady = false\n\s+game\.loadFileURL\(index[^\n]+\n\s+if !engineWatched \{ watchEngine\(15\) \}\n\s+\} else \{\n\s+send\("astraSignedIn", \[:\]\)/);
+  assert.match(expire,/status = "Your Astra session expired\. Sign in again to ride\."/);
+  // The page refuses a sign-out while a ride is opening, which is why it has to start again.
+  const page=readFileSync(new URL("../../astra-mac/Web/app.js",import.meta.url),"utf8");
+  assert.match(page,/window\.astraSignedIn=async me=>\{\n\s+if\(active\)throw Error\("Finish your ride first\."\);/);
+});
+
+test("Saving a ride on the Mac hands its recovery copy to the queue's own check",()=>{
+  const page=readFileSync(new URL("../../astra-mac/Web/app.js",import.meta.url),"utf8");
+  assert.match(page,/meta\.pending=await sync\(owner,\{meta:\{\.\.\.meta\},body:await encode\(bytes\)\},\s*\(\)=>forgetDraft\(storage,owner,a\.start\)\.catch\(\(\)=>\{\}\)\);/);
 });

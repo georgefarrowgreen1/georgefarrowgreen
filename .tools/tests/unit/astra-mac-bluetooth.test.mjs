@@ -105,3 +105,22 @@ test("Mac Home names the Bluetooth state and links the privacy pane",async()=>{
   assert.equal((home.match(/BluetoothHeader\(compact:/g)||[]).length,1);
   assert.match(home,/content\.disabled\(pairs && !status\.canPair\)/);
 });
+
+test("Mac pairing also offers a sensor another app holds, and connects it like a scanned one",async()=>{
+  const source=await swift("Devices.swift");
+  const state=method(source,"func centralManagerDidUpdateState(");
+  // Only when pairing (never for a remembered sensor), once this request's scan has started,
+  // and never a sensor Astra already has.
+  assert.match(state,new RegExp(String.raw`radio\.scanForPeripherals\(withServices: wanted\)\s+scanning = true\s+(?://.*\s+)*`+
+    String.raw`if remembered == nil \{\s+for held in radio\.retrieveConnectedPeripherals\(withServices: wanted\) `+
+    String.raw`where selected\[held\.identifier\.uuidString\] == nil \{\s+offered\[held\.identifier\] = held\s+\}\s+\}`));
+  // One entry per identifier: a scan result for the same sensor takes the same place.
+  assert.match(source,/private var offered: \[UUID: CBPeripheral\]/);
+  assert.match(method(source,"didDiscover p: CBPeripheral"),/offered\[p\.identifier\] = p/);
+  // From the sheet, anything that is not already Astra's own link goes through connect(_:):
+  // one timeout, then finish() gives it a new link token.
+  assert.match(method(source,"private func choose()"),
+    /self\.selected\[p\.identifier\.uuidString\]\?\.peripheral === p \{\s+return self\.finish\(p, nil\)\s+\}\s+self\.connect\(p\)/);
+  assert.equal((source.match(/radio\.connect\(/g)||[]).length,1,"there is one way to connect");
+  assert.match(method(source,"private func connect("),/radio\.connect\(p\)\s+schedule\(remembered == nil \? 15 : 5\)/);
+});

@@ -4,6 +4,21 @@ const decodes=body=>{try{atob(body);return true;}catch{return false;}};
 const readable=r=>!!r&&typeof r==="object"&&!!r.meta&&typeof r.meta==="object"&&
   typeof r.meta.id==="string"&&typeof r.body==="string"&&decodes(r.body);
 export const unreadableFile="astra-unreadable-sync-queue.json";
+// Fitness answered that it will not keep this file itself (not an activity
+// file, too big, no room left). Sending it again changes nothing, so it must
+// not hold back the rides behind it. Sign-in, rate, server and network
+// failures are not refusals: they stop the pass and everything is retried.
+const refusal=e=>[400,413,415,422].includes(e?.status);
+// The recorder's recovery copy of a ride. Once that ride is in the sync queue
+// the copy is spare: left behind (the session ended, or Astra quit, during the
+// upload) it would be offered again as an unfinished ride although it is
+// already saved. Only this ride's copy is removed, never another ride's.
+export async function forgetDraft(storage,owner,start){
+  const key=["ride-in-progress",owner],draft=await storage.get(key);
+  if(draft?.ride?.start!==start)return false;
+  await storage.del(key);
+  return true;
+}
 export function rideQueue({storage,account,send,read,report,warn=()=>{}}){
   let chain=Promise.resolve();
   const serial=work=>{
@@ -41,7 +56,8 @@ export function rideQueue({storage,account,send,read,report,warn=()=>{}}){
     warn("Saved sync queue was unreadable. "+good.length+" ride(s) kept; the rest was set aside for export.");
     return good;
   };
-  const run=(owner,add)=>{
+  // queued: called once `add` is stored here, before any upload is tried.
+  const run=(owner,add,queued)=>{
     const current=()=>owner&&account()?.id===owner;
     return serial(async()=>{
       if(!current())throw Error("Sign in again.");
@@ -52,8 +68,9 @@ export function rideQueue({storage,account,send,read,report,warn=()=>{}}){
         const old=rows.find(r=>r.meta.id===add.meta.id);
         if(old&&old.body!==add.body)throw Error("A different ride is waiting at this start time.");
         if(!old){rows=[...rows,add];await storage.put(key,rows);}
+        await queued?.();
       }
-      let conflict=false;
+      let conflict=false,refused="";
       for(const row of rows){
         if(!current()||account().offline)break;
         const bytes=Uint8Array.from(atob(row.body),c=>c.charCodeAt(0));
@@ -77,9 +94,14 @@ export function rideQueue({storage,account,send,read,report,warn=()=>{}}){
           const remaining=rows.filter(r=>r!==row);
           await storage.put(key,remaining);
           rows=remaining;
-        }catch{break;}
+        }catch(e){
+          if(!refusal(e)||!current())break;
+          // Kept for export, and reported with what Fitness said.
+          refused||=String(e.message||"Fitness couldn’t accept a ride.").slice(0,160);
+        }
       }
-      if(current())report(rows.length,conflict,rows[0],await keptCount(owner));
+      // The refusal is a fifth argument only when there is one.
+      if(current())report(rows.length,conflict,rows[0],await keptCount(owner),...(refused?[refused]:[]));
       return !!add&&rows.some(r=>r.meta.id===add.meta.id);
     });
   };
