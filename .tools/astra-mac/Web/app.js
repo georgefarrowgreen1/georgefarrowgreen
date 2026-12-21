@@ -72,7 +72,7 @@ const sync=rideQueue({storage,account:()=>account,read:fileOf,
           }
         }catch(e){toast(e.message);}
       }:null;
-    native("sync",{owner:id,text,canExport:!!copy}).catch(()=>{});
+    native("sync",{owner:id,text,canExport:!!copy,exports:first?"fit":kept?"unreadable":null}).catch(()=>{});
   }});
 // The timer backs off while rides stay unsynced. Sign-in and ride saves sync at once.
 const retry=retrySchedule(()=>flush());
