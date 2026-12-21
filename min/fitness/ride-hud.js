@@ -28,7 +28,7 @@ import{h,svg}from"./ui.js";const TONES={amber:["#ffc56b33","#ffc56b"],mint:["#8e
 .rh-cell .rh-v{display:flex;align-items:baseline;gap:3px;margin-top:3px;line-height:1}.rh-cell .rh-v b{font-size:40px;font-weight:780;letter-spacing:-.025em}.rh-cell .rh-v em{font-style:normal;font-size:12.5px;font-weight:650;color:#aab8d3}
 .rh-cell p{margin:7px 0 0;font-size:11.5px;font-weight:620;color:#aab8d3;white-space:nowrap}.rh-cell p strong{font-weight:720}
 .rh-cell.rh-main{width:auto;min-width:220px;padding-inline:34px;padding-top:10px;background:radial-gradient(60% 55% at 50% 45%,#ffffff0d,transparent)}.rh-cell.rh-main .rh-v b{font-size:64px;line-height:.95}.rh-cell.rh-main .rh-v em{font-size:16px}
-.rh-meter{position:relative;width:92px;height:4px;border-radius:4px;margin-top:9px;background:#ffffff24}
+.rh-meter{position:relative;width:92px;height:4px;border-radius:4px;margin-top:9px;background:#ffffff24;overflow-x:clip;overflow-clip-margin:4px}
 .rh-main .rh-meter{width:170px;height:5px}
 .rh-meter.rh-zones{background:linear-gradient(90deg,#5fb2ff 0 20%,#6fe3c0 20% 40%,#ffd36b 40% 62%,#ff9d5c 62% 82%,#ff6b7d 82%)}
 .rh-meter .rh-band{position:absolute;top:0;bottom:0;border-radius:4px;background:#8ef5cf}
