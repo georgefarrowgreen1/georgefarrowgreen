@@ -620,6 +620,9 @@ export function paintKit(canvas,kit,colour,style={}){
 // A selection pill that slides between a group's pressed buttons on a spring, like a native segmented
 // control. It only places a pseudo-element with custom properties: the buttons keep their own semantics.
 // It follows the pressed button when the group or any button resizes, and when buttons are added or removed.
+// How far a transform has scaled a box: its drawn size over its layout size. Layout sizes are whole pixels,
+// so a difference under a pixel is rounding, not a transform.
+export const pillScale=(drawn,laid)=>laid>0&&drawn>0&&Math.abs(drawn-laid)>.6?drawn/laid:1;
 export function slidingPill(group){
   if(!group||group.dataset.pill!==undefined||typeof ResizeObserver!=="function")return;
   group.dataset.pill="";
@@ -628,11 +631,18 @@ export function slidingPill(group){
     cancelAnimationFrame(frame);
     const on=[...group.children].find(b=>b.getAttribute("aria-pressed")==="true");
     if(!on||!on.offsetWidth||!group.offsetWidth){group.classList.remove("as-pilled","as-pill-live");return;}
+    // Anchor the pill to a group that is not positioned. Asked afresh each time: the group may first be
+    // measured before its styles arrive, or in a short window where it does not stick, and an anchor left
+    // on would then hold a sticky group (the settings areas) in the flow for good.
+    group.classList.remove("as-anchor");
     if(getComputedStyle(group).position==="static")group.classList.add("as-anchor");
     const outer=group.getBoundingClientRect(),inner=on.getBoundingClientRect();
+    // An entrance animation may be scaling the sheet or panel while this is first measured, and nothing
+    // reports when it ends: work in the group's own layout pixels, or the pill stays that much too small.
+    const sx=pillScale(outer.width,group.offsetWidth),sy=pillScale(outer.height,group.offsetHeight);
     const set=(k,v)=>group.style.setProperty(k,Math.round(v*10)/10+"px");
-    set("--pill-x",inner.left-outer.left-group.clientLeft);set("--pill-y",inner.top-outer.top-group.clientTop);
-    set("--pill-w",inner.width);set("--pill-h",inner.height);
+    set("--pill-x",(inner.left-outer.left)/sx-group.clientLeft);set("--pill-y",(inner.top-outer.top)/sy-group.clientTop);
+    set("--pill-w",inner.width/sx);set("--pill-h",inner.height/sy);
     group.style.setProperty("--pill-r",getComputedStyle(on).borderTopLeftRadius);
     if(!group.classList.contains("as-pilled")){
       group.classList.add("as-pilled");
@@ -680,19 +690,39 @@ export function flipRows(list,rows){
 // On a wide window the route column (preview, summary and route chips) stays in view while the settings
 // beside it scroll. Only while the two columns sit side by side and the route column fits in the scroll
 // area: a taller column scrolls with the page rather than hiding its own end.
+// The map takes the height the column has left over (--as-map-fill), instead of leaving a dead band under the
+// route chips on a tall window: mapFill() is what remains once everything else in the column is counted.
+export function mapFill(room,column,map,width){
+  if(!(room>0)||!(map>0))return 0;
+  // No taller than a slightly upright map for its width, so a narrow column on a tall window stays a map.
+  return Math.max(0,Math.floor(Math.min(room-8-(column-map),width*.85)));
+}
 function stickyCourse(root,course,nav){
   if(typeof ResizeObserver!=="function")return;
-  let scroller=null;
-  const check=()=>{
+  let scroller=null,frame=0;
+  const check=entries=>{
+    // A change to the column's own height can't be answered in the same pass (the observer would report a
+    // loop): wait a frame, then measure again.
+    if(entries?.length&&entries.every(e=>e.target===course)){
+      cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>check());
+      return;
+    }
     const body=root.closest(".rr-body");
     if(body!==scroller){scroller=body;if(body)sizes.observe(body);}
-    let fits=false;
+    let side=false,room=0,fill=0;
     if(body&&course.offsetWidth&&nav.offsetWidth){
-      const side=nav.getBoundingClientRect().left>=course.getBoundingClientRect().right-1;
+      side=nav.getBoundingClientRect().left>=course.getBoundingClientRect().right-1;
       const style=getComputedStyle(body);
-      const room=body.clientHeight-parseFloat(style.paddingTop||0)-parseFloat(style.paddingBottom||0);
-      fits=side&&course.offsetHeight<=room-8;
+      room=body.clientHeight-parseFloat(style.paddingTop||0)-parseFloat(style.paddingBottom||0);
+      const map=side&&course.querySelector(".al-atlas");
+      if(map)fill=mapFill(room,course.offsetHeight,map.offsetHeight,map.offsetWidth);
     }
+    if(fill){
+      if(root.style.getPropertyValue("--as-map-fill")!==fill+"px")root.style.setProperty("--as-map-fill",fill+"px");
+    }else root.style.removeProperty("--as-map-fill");
+    if(!!fill!==root.hasAttribute("data-fill"))root.toggleAttribute("data-fill",!!fill);
+    // Measured after the map has its height, so the column is judged as it will be drawn.
+    const fits=side&&course.offsetHeight<=room-8;
     if(fits!==root.hasAttribute("data-stick"))root.toggleAttribute("data-stick",fits);
   };
   const sizes=new ResizeObserver(check);

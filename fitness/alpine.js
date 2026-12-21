@@ -2034,14 +2034,16 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     function tvMode(on){
       if(tv===on)return;
       tv=on;dialog.classList.toggle("at-tv",on);
-      tvLead.hidden=tvGroups.hidden=tvExit.hidden=!on;
+      // The leader and groups appear with the next standings (tvBoard), never as empty panels in the lobby.
+      tvExit.hidden=!on;tvLead.hidden=tvGroups.hidden=true;
       for(const el of [top,footer,board,tools,stage])el.inert=on;
       // The director's camera suits a sofa view, where the 3D view is available.
       if(on){tvAngle=angle;if(!camera.querySelector('[value="auto"]').disabled)angle=camera.value="auto";tvExit.focus({preventScroll:true});}
       else{angle=camera.value=tvAngle;dialog.classList.remove("at-tv-awake");tvButton.focus({preventScroll:true});}
       lastUi=-Infinity;
     }
-    dialog.addEventListener("pointermove",()=>{
+    // A tap wakes Exit TV as a pointer move does: a touch screen sends no moves and has no Escape key.
+    for(const stir of ["pointermove","pointerdown"])dialog.addEventListener(stir,()=>{
       if(!tv)return;
       dialog.classList.add("at-tv-awake");clearTimeout(tvWake);
       tvWake=setTimeout(()=>dialog.classList.remove("at-tv-awake"),2600);

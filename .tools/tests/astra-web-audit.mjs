@@ -21,7 +21,9 @@ const env = { ASSETS: { async fetch(request) {
   const data = await readFile(new URL("../.." + file, import.meta.url));
   return new Response(data, { headers: { "Content-Type": mime[extname(file)] } });
 } } };
-const sizes = [[1440, 900], [1280, 800], [820, 1180], [390, 844]].filter(([w]) => !only || String(w) === only);
+// SIZES=1728x1117,2560x1440 walks those windows instead (large desktops, where wasted space shows).
+const sizes = (process.env.SIZES ? process.env.SIZES.split(",").map(s => s.split("x").map(Number)) :
+  [[1440, 900], [1280, 800], [820, 1180], [390, 844]]).filter(([w]) => !only || String(w) === only);
 const report = [];
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--disable-webgl", "--host-resolver-rules=MAP * ~NOTFOUND"] });

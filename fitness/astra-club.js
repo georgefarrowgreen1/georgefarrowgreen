@@ -2182,7 +2182,10 @@ export function openHandoff(owner,current,accountLink,metric=true,{selected,appl
   region.onchange=()=>{routes();preview();};
   course.onchange=direction.onchange=preview;
   dialog.addEventListener("close",()=>{
-    controller.abort();clearTimeout(timer);dialog.remove();
+    controller.abort();clearTimeout(timer);
+    // Leave once the exit transition has played (astra-handoff.css); at once with reduced motion.
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches)return dialog.remove();
+    dialog.inert=true;setTimeout(()=>dialog.remove(),320);
   },{once:true});
   document.body.append(dialog);
   dialog.showModal();
