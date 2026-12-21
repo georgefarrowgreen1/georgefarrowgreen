@@ -2013,6 +2013,9 @@ async function startRecorder(opts) {
       sensors.devices.get("trainer")?.device.heartbeat?.().catch(()=>{});
     }
     if (phase==="recording") {
+      // Pause is pressed and the road is settling to a stop (alpine.js
+      // settledPause). The ride ended at the press: leave this time out of it.
+      if(updateWorld?.settling?.()){base=elapsed;since=lastTick=now;return;}
       const gap=(now-lastTick)/1000;
       // The clock stalled (a hidden tab, a sleeping screen). Leave the gap
       // out of the ride and carry on, easing the trainer back in.
@@ -2935,6 +2938,8 @@ async function startRecorder(opts) {
           return false; // gears are automatic
         },
         rejoin:rejoinFriend,control,gamepad,buttons:fn=>{buttonSink=fn;return()=>{if(buttonSink===fn)buttonSink=null;};},gearing:control==="terrain"&&!!gear,hasPlan:!!steps.length,pause:()=>pause(),adjust:changeValue,
+        // Record up to this instant: the ride ends when Pause is pressed.
+        flush:()=>{if(phase==="recording"&&live())tick();},
         lap:()=>{
           tick();
           if(phase!=="recording")return;

@@ -2517,7 +2517,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     return metres;
   }
 
-  function mount(host,{pause,lap,adjust,shift,release,hasPlan,control,gearing,gamepad,rejoin,buttons}){
+  function mount(host,{pause,flush,lap,adjust,shift,release,hasPlan,control,gearing,gamepad,rejoin,buttons}){
     stopDraw(); cancelAnimationFrame(frame);
     scene?.destroy();scene=null;
     // Pausing settles the ride before the pause card: the road slows to a
@@ -2525,18 +2525,17 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     // Resuming springs back. Reduced motion, a hidden page and automated
     // browsers (which read the paused state straight away) pause at once.
     const halt=pause,hushed=()=>navigator.webdriver||matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let settling=null,settleTimer=0;
-    pause=halt&&(()=>{
-      if(settling)return;
-      if(!active||lost||document.hidden||hushed()){halt();return;}
-      const at=performance.now();
-      settling={at,held:clamp((at-clock)/1000,0,.6),state:{...state},dur:560};
-      panel.classList.add("al-settling");
-      settleTimer=setTimeout(()=>{
+    let settling=null;
+    pause=halt&&settledPause({halt,flush,calm:()=>!active||lost||document.hidden||hushed(),
+      begin(dur){
+        const at=performance.now();
+        settling={at,held:clamp((at-clock)/1000,0,.6),state:{...state},dur};
+        panel.classList.add("al-settling");
+      },
+      end(){
         if(active&&panel.isConnected)halt();
         if(panel.isConnected){settling=null;panel.classList.remove("al-settling");}
-      },settling.dur);
-    });
+      }});
     let canvas=h("canvas.al-road",{"aria-label":"Third-person ride through Astra"});
     const panel=h("div.al-hud");
     let rain=weatherLayer(canvas);
@@ -3023,7 +3022,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         else if(cmd.kind==="lap")lap();
         else if(mode==="friends"&&Object.hasOwn(reactions,cmd.kind))react(cmd.kind);
       },notice):()=>{};
-    stopDraw=()=>{sheet.stop();clearTimeout(settleTimer);clearTimeout(wakeTimer);settling=null;unbutton();wheel?.release();wheel=null;meetup=null;sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);idle.stop();insight.clear();};
+    stopDraw=()=>{sheet.stop();pause?.cancel();clearTimeout(wakeTimer);settling=null;unbutton();wheel?.release();wheel=null;meetup=null;sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);idle.stop();insight.clear();};
     const riding=()=>zoom.hidden||desktop.wide.matches&&!lost;
     let guided;
     // Locked races and automatic turnarounds use the road-name row. Never
@@ -3500,7 +3499,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const instance=++tag;
     frame=requestAnimationFrame(animate);
     // The recorder's own passing notes (a lap marked) come through as Pulses too.
-    return Object.assign(details=>{status=details;refresh();},{notice:msg=>{if(!active||!panel.isConnected)return false;notice(msg);return true;}});
+    return Object.assign(details=>{status=details;refresh();},{notice:msg=>{if(!active||!panel.isConnected)return false;notice(msg);return true;},
+      settling:()=>!!pause?.holding()});
   }
   return {
     setup,summary,start,friendStart,step,mount,stop,decorate,saveMeasurements,
@@ -3536,6 +3536,27 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     surface:()=>roadSurface(state),
     get name(){return circuits[state.name].name;}
   };
+}
+
+// The pause that settles (see mount). The ride itself ends at the press:
+// `flush` records up to that instant, and while `holding()` the recorder
+// leaves its clock still, so the half second of settling adds no time,
+// distance or samples to the ride. `end` pauses for real, still held, so the
+// final tick adds nothing either. `calm` (reduced motion, a hidden page, an
+// automated browser, a ride that is not live) pauses at once.
+export function settledPause({halt,flush,calm,begin,end,dur=560}){
+  let timer=0,on=false;
+  const pause=()=>{
+    if(on)return;
+    if(calm()){halt();return;}
+    flush?.();
+    // That last tick can end the recording itself (a stall, the 24 hour
+    // limit); `halt` is then a no-op.
+    if(calm()){halt();return;}
+    on=true;begin(dur);
+    timer=setTimeout(()=>{try{end();}finally{on=false;}},dur);
+  };
+  return Object.assign(pause,{holding:()=>on,cancel(){clearTimeout(timer);on=false;}});
 }
 
 // Phones and split views (880 px wide or less): the ride controls and the Riders
