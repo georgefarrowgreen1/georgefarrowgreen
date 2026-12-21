@@ -24,7 +24,7 @@ export function dayChanges(day, open = null) {
   const d = rhDay(day), id = S.swaps[day] !== undefined ? S.swaps[day] : d?.id, w = id ? wkById(id) : null;
   if (!rhythmOn() || day < TODAY) return [];
   const set = (v, said) => { if (v === undefined) delete S.swaps[day]; else S.swaps[day] = v; keep("swaps"); toast(said); redraw("plan"); };
-  const mins = d?.mins || 60, kind = /^rh:([a-z0-9]+):/.exec(id || "")?.[1], out = [];
+  const mins = d?.mins || 60, kind = R.kindOf(id), out = [];
   if (w) {
     const steady = kind === "endurance" || kind === "long" || kind === "recovery";
     const sid = kind ? R.withMins(id, steady ? Math.max(30, Math.round(mins / 2 / 5) * 5) : Math.max(35, mins - 20)) : "recovery-45", sw = wkById(sid);
