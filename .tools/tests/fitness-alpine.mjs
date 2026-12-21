@@ -759,6 +759,9 @@ async function reconnectRide(kind,width){
     await meter.getByText("Pair",{exact:true}).waitFor();
     assert(!await integrated.isVisible(),"Disconnected trainer cannot supply power");
     await waitRadio(()=>!!radio.release);
+    // Pair on another row, pressed meanwhile, says why it has to wait.
+    await meter.getByText("Pair",{exact:true}).click();
+    await dialog.locator(".rr-note").filter({hasText:"Smart trainer is reconnecting. Try again in a moment"}).waitFor();
     // A reconnect still waiting for its trainer must not hold the ride up.
     await click("Resume");
     await source.locator('[role=status]').filter({hasText:/Reconnecting trainer/i}).waitFor();

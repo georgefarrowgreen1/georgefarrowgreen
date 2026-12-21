@@ -2557,7 +2557,13 @@ async function startRecorder(opts) {
     return null;
   }
   async function pair(kind,remembered,link) {
-    if (!live() || savePending || sensors.pending.size || trainer()?.calibrating) return;
+    if (!live() || savePending) return;
+    if (sensors.pending.size) {
+      // A Pair pressed while another sensor reconnects must not just do nothing.
+      if(!link&&!remembered&&backgroundPair)warn(sensorNames[backgroundPair.kind]+" is reconnecting. Try again in a moment, or stop retrying it first.",2400);
+      return;
+    }
+    if (trainer()?.calibrating) return;
     if(!link){cancelRetry(kind);warn("");}
     if (sensors.devices.has(kind)) {
       if(link){cancelRetry(kind);return;}
