@@ -7,7 +7,7 @@
 // your last ride, recording and Astra) and feed (Club: the feed under the month's classification). The screens get
 // this module's state, sheets and openers (x.js, ctx.open) through max-host.js under the names they use standalone.
 import * as X from "./x.js";
-import { FEEL, setFeel, bindToday, sendableToday as todaySendable } from "./todayview.js";
+import { FEEL, setFeel, feelNow, bindToday, sendableToday as todaySendable } from "./todayview.js";
 import { createLiveRoutes } from "../routes-live.js";
 import { routeTraining } from "../routes-training.js";
 import { setHost, sync } from "../max-host.js";
@@ -41,7 +41,7 @@ function host(ctx) {
     rh: X.rh, rhDay: X.rhDay, rhythmOn: X.rhythmOn, rhythmSaid: X.rhythmSaid, plannedOn: X.plannedOn, wkById: X.wkById,
     addDays: X.addDays, mondayOf: X.mondayOf, startOfDay: X.startOfDay, actsOn: X.actsOn, sumOf: X.sumOf, load: X.load, perSecond: X.perSecond,
     nightsSeries: X.nightsSeries, dayShort: X.dayShort, dayLetter: X.dayLetter, dayName: X.dayName, dist: X.dist, store: X.store,
-    redraw: X.redraw, keep: X.keep, toast: X.toast, wide: X.wide, sheetW: X.sheetW, openSheet: X.openSheet, FEEL, setFeel,
+    redraw: X.redraw, keep: X.keep, toast: X.toast, wide: X.wide, sheetW: X.sheetW, openSheet: X.openSheet, FEEL, setFeel, feelNow,
     go: (tab) => ctx.goFitness(PAGE[tab] || tab),
     recordRide: (entry) => ctx.recordRide(entry),
     openWorkout: (w) => ctx.open.workout(w),
@@ -66,6 +66,29 @@ function styles(doc) {
 const failed = (e) => [X.h("section.mx-empty", {}, X.h("h2", { text: "This screen couldn’t be drawn" }), X.h("p", { text: String(e?.message || e) }))];
 const screen = (kind, kids) => X.h("div.screen.mx-screen.t-" + kind, {}, kids);
 
+// (what scrolls the screen: its nearest box that scrolls, else the page)
+function scroller(el) {
+  const doc = el.ownerDocument, win = doc.defaultView;
+  for (let n = el.parentElement; n && n !== doc.body && n !== doc.documentElement; n = n.parentElement) {
+    const o = win.getComputedStyle(n).overflowY;
+    if ((o === "auto" || o === "scroll") && n.scrollHeight > n.clientHeight) return n;
+  }
+  return doc.scrollingElement;
+}
+// (the focused control found again in what's drawn by its kind, label and words, and which of those it was: app.js's)
+const focusSig = (n) => n.getAttribute("aria-label") || n.textContent.trim();
+function focusOf(root) {
+  const a = root.ownerDocument.activeElement;
+  if (!a || a === root || !root.contains(a)) return null;
+  const s = focusSig(a);
+  return { tag: a.tagName, s, i: [...root.querySelectorAll(a.tagName)].filter((n) => focusSig(n) === s).indexOf(a) };
+}
+function refocus(root, f) {
+  if (!f) return;
+  const n = [...root.querySelectorAll(f.tag)].filter((x) => focusSig(x) === f.s)[f.i];
+  n?.focus({ preventScroll: true });
+}
+
 // ---- Today, Train, Lab and You: drawn afresh from the state each time fitness.js asks ----
 const SCREENS = { today: ["today", maxToday], training: ["training", maxTrain], progress: ["lab", labView], activities: ["you", maxYou] };
 function page(el, ctx, [kind, build]) {
@@ -76,7 +99,14 @@ function page(el, ctx, [kind, build]) {
       styles(el.ownerDocument); host(ctx);
       let kids;
       try { kids = build(); } catch (e) { console.error(e); kids = failed(e); }
+      // (drawn again where you are: the page held at its height and scrolled where it was, a frame on, until what's drawn
+      // after, a chart or a ride's zones, has filled in; and the focus back on the control that was pressed)
+      const sc = scroller(el), y = sc?.scrollTop ?? 0, tall = el.childElementCount ? el.offsetHeight : 0, f = focusOf(el);
+      if (tall) el.style.minHeight = `${tall}px`;
       el.replaceChildren(screen(kind, kids));
+      if (sc && sc.scrollTop !== y) sc.scrollTop = y;
+      refocus(el, f);
+      if (tall) requestAnimationFrame(() => requestAnimationFrame(() => { el.style.minHeight = ""; }));
     },
     resume() {}, hide() {},
     destroy() { dead = true; el.replaceChildren(); },

@@ -5,7 +5,7 @@
 // hosts call it before each draw).
 export let S, P, TODAY, U, WORKOUTS, h, icon, face, sportIcon, flatten, zoneOf, paceFor, measure, progActs, fitnessSeries,
   rh, rhDay, rhythmOn, rhythmSaid, plannedOn, wkById, addDays, mondayOf, startOfDay, actsOn, sumOf, load, perSecond,
-  nightsSeries, dayShort, dayLetter, dayName, dist, store, redraw, keep, toast, wide, sheetW, openSheet, FEEL, setFeel,
+  nightsSeries, dayShort, dayLetter, dayName, dist, store, redraw, keep, toast, wide, sheetW, openSheet, FEEL, setFeel, feelNow,
   go, recordRide, openWorkout, openDay, rhythmSetup, openWorkouts, openAct, upload, youMenu, numbers, download;
 let src = null;
 export const hosted = () => !!src;
@@ -13,7 +13,7 @@ export function sync() {
   if (!src) return;
   ({ S, P, TODAY, U, WORKOUTS, h, icon, face, sportIcon, flatten, zoneOf, paceFor, measure, progActs, fitnessSeries,
     rh, rhDay, rhythmOn, rhythmSaid, plannedOn, wkById, addDays, mondayOf, startOfDay, actsOn, sumOf, load, perSecond,
-    nightsSeries, dayShort, dayLetter, dayName, dist, store, redraw, keep, toast, wide, sheetW, openSheet, FEEL, setFeel,
+    nightsSeries, dayShort, dayLetter, dayName, dist, store, redraw, keep, toast, wide, sheetW, openSheet, FEEL, setFeel, feelNow,
     go, recordRide, openWorkout, openDay, rhythmSetup, openWorkouts, openAct, upload, youMenu, numbers, download } = src);
 }
 export function setHost(o) { src = o; sync(); }

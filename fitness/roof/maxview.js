@@ -7,7 +7,7 @@ var __export = (target, all) => {
 
 // fitness/roof/maxview.src.js
 import * as X from "./x.js";
-import { FEEL as FEEL2, setFeel as setFeel2, bindToday, sendableToday as todaySendable } from "./todayview.js";
+import { FEEL as FEEL2, setFeel as setFeel2, feelNow as feelNow2, bindToday, sendableToday as todaySendable } from "./todayview.js";
 import { createLiveRoutes } from "../routes-live.js";
 import { routeTraining } from "../routes-training.js";
 
@@ -54,6 +54,7 @@ var sheetW;
 var openSheet;
 var FEEL;
 var setFeel;
+var feelNow;
 var go;
 var recordRide;
 var openWorkout;
@@ -111,6 +112,7 @@ function sync() {
     openSheet,
     FEEL,
     setFeel,
+    feelNow,
     go,
     recordRide,
     openWorkout,
@@ -1278,7 +1280,7 @@ function maxToday() {
   return [
     top("Today", rhythmOn() ? rhythmSaid() : dateSaid(TODAY)),
     hero(w, id, done, r, A),
-    h("div.mx-grid", {}, readyPanel(R, w, done), feelPanel())
+    h("div.mx-grid", {}, readyPanel(R, w, done), feelPanel(() => readyPanel(readiness2(last), w, done)))
   ];
 }
 function hero(w, id, done, r, A) {
@@ -1386,18 +1388,35 @@ function readyPanel(R, w, done) {
     )
   );
 }
-function feelPanel() {
-  const f = S.feel[TODAY] || {};
+function feelPanel(callNow) {
+  const all = (f) => FEEL.every(([k]) => f[k] != null);
+  const said = (f) => {
+    const n = FEEL.filter(([k]) => f[k] != null).length;
+    return n === FEEL.length ? "Today's call takes these in. Change one and it's weighed again." : n ? `${n} of ${FEEL.length} in: ${FEEL.length - n === 1 ? "one" : "two"} to go.` : "Three taps, and today's call takes how you are into account.";
+  };
+  const f0 = feelNow();
+  const line = h("p", { text: said(f0) });
+  const pick = (k, v, group) => {
+    for (const b of group.querySelectorAll("button")) b.setAttribute("aria-pressed", String(Number(b.dataset.v) === v));
+    const r = setFeel(k, v, { draw: false }) || {};
+    if (r.moved) return redraw();
+    const f = feelNow();
+    line.textContent = said(f);
+    if (!r.done || !all(f)) return;
+    const was = group.closest(".mx-grid")?.querySelector(".mx-call-panel");
+    if (!was) return;
+    const now = callNow();
+    now.classList.add("mx-fresh");
+    was.replaceWith(now);
+  };
   return h(
-    "section.mx-panel.mx-s5",
+    "section.mx-panel.mx-s5.mx-feel-panel",
     { "aria-label": "How you are this morning" },
-    h("div.mx-panel-head", {}, h("div", {}, h("h2", { text: "How are you?" }), h("p", { text: "Three taps: they move the call beside this" }))),
-    h("div.mx-feel", {}, FEEL.map(([k, label, , words]) => h(
-      "div.mx-feel-row",
-      {},
-      h("span", { text: label }),
-      seg(label, words.map((wd, i) => [i, wd]), f[k], (v) => setFeel(k, v))
-    )))
+    h("div.mx-panel-head", {}, h("div", {}, h("h2", { text: "How are you?" }), line)),
+    h("div.mx-feel", {}, FEEL.map(([k, label, ic, words]) => {
+      const group = h("div.mx-seg", { role: "group", "aria-label": label }, words.map((wd, i) => h("button", { type: "button", "data-v": String(i), "aria-pressed": String(f0[k] === i), onclick: () => pick(k, i, group) }, wd)));
+      return h("div.mx-feel-row", {}, h("span.mx-feel-k", {}, icon(ic, 16, 2.2), label), group);
+    }))
   );
 }
 
@@ -2048,6 +2067,7 @@ function host(ctx) {
     openSheet: X.openSheet,
     FEEL: FEEL2,
     setFeel: setFeel2,
+    feelNow: feelNow2,
     go: (tab) => ctx.goFitness(PAGE[tab] || tab),
     recordRide: (entry) => ctx.recordRide(entry),
     openWorkout: (w) => ctx.open.workout(w),
@@ -2072,6 +2092,26 @@ function styles(doc) {
 }
 var failed = (e) => [X.h("section.mx-empty", {}, X.h("h2", { text: "This screen couldn’t be drawn" }), X.h("p", { text: String(e?.message || e) }))];
 var screen = (kind, kids) => X.h("div.screen.mx-screen.t-" + kind, {}, kids);
+function scroller(el) {
+  const doc = el.ownerDocument, win = doc.defaultView;
+  for (let n = el.parentElement; n && n !== doc.body && n !== doc.documentElement; n = n.parentElement) {
+    const o = win.getComputedStyle(n).overflowY;
+    if ((o === "auto" || o === "scroll") && n.scrollHeight > n.clientHeight) return n;
+  }
+  return doc.scrollingElement;
+}
+var focusSig = (n) => n.getAttribute("aria-label") || n.textContent.trim();
+function focusOf(root) {
+  const a = root.ownerDocument.activeElement;
+  if (!a || a === root || !root.contains(a)) return null;
+  const s2 = focusSig(a);
+  return { tag: a.tagName, s: s2, i: [...root.querySelectorAll(a.tagName)].filter((n) => focusSig(n) === s2).indexOf(a) };
+}
+function refocus(root, f) {
+  if (!f) return;
+  const n = [...root.querySelectorAll(f.tag)].filter((x) => focusSig(x) === f.s)[f.i];
+  n?.focus({ preventScroll: true });
+}
 var SCREENS = { today: ["today", maxToday], training: ["training", maxTrain], progress: ["lab", labView], activities: ["you", maxYou] };
 function page(el, ctx, [kind, build]) {
   let dead = false;
@@ -2087,7 +2127,14 @@ function page(el, ctx, [kind, build]) {
         console.error(e);
         kids = failed(e);
       }
+      const sc = scroller(el), y = sc?.scrollTop ?? 0, tall = el.childElementCount ? el.offsetHeight : 0, f = focusOf(el);
+      if (tall) el.style.minHeight = `${tall}px`;
       el.replaceChildren(screen(kind, kids));
+      if (sc && sc.scrollTop !== y) sc.scrollTop = y;
+      refocus(el, f);
+      if (tall) requestAnimationFrame(() => requestAnimationFrame(() => {
+        el.style.minHeight = "";
+      }));
     },
     resume() {
     },

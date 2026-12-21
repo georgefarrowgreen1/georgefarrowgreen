@@ -5,7 +5,7 @@
 import { cw, analysis, top, fig, figs, btn, seg, sessionChart, zoneSpread, num, hm, X } from "./max-shell.js";
 import { dial } from "./max-charts.js";
 import { openDive } from "./max-you.js";
-import { S, TODAY, h, rhDay, rhythmOn, plannedOn, wkById, measure, paceFor, actsOn, sumOf, dist, recordRide, nightsSeries, FEEL, setFeel, openWorkout, openDay, rhythmSaid, rhythmSetup, download, load, perSecond, zoneOf, P } from "./max-host.js";
+import { S, TODAY, h, rhDay, rhythmOn, plannedOn, wkById, measure, paceFor, actsOn, sumOf, dist, recordRide, nightsSeries, FEEL, setFeel, feelNow, redraw, icon, openWorkout, openDay, rhythmSaid, rhythmSetup, download, load, perSecond, zoneOf, P } from "./max-host.js";
 
 // (the hero is the day's card: a route planned for today goes beneath it, route-plan.js; its day as the plan keys it)
 const dayKey = (d) => { const t = new Date(d); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
@@ -16,7 +16,7 @@ export function maxToday() {
   const last = A.series.at(-1) || { ctl: 0, atl: 0, tsb: 0 };
   const R = readiness(last);
   return [top("Today", rhythmOn() ? rhythmSaid() : dateSaid(TODAY)), hero(w, id, done, r, A),
-    h("div.mx-grid", {}, readyPanel(R, w, done), feelPanel())];
+    h("div.mx-grid", {}, readyPanel(R, w, done), feelPanel(() => readyPanel(readiness(last), w, done)))];
 }
 
 // ---- the session, big ----
@@ -88,10 +88,32 @@ function readyPanel(R, w, done) {
         h("ul", {}, R.parts.map((p) => h("li", {}, p.name, h("b", { text: p.said })))),
         w && !done.length && R.score < 55 && btn("Swap today's session", () => openDay(TODAY), { kind: "quiet", ic: "swap", small: true }))));
 }
-function feelPanel() {
-  const f = S.feel[TODAY] || {};
-  return h("section.mx-panel.mx-s5", { "aria-label": "How you are this morning" },
-    h("div.mx-panel-head", {}, h("div", {}, h("h2", { text: "How are you?" }), h("p", { text: "Three taps: they move the call beside this" }))),
-    h("div.mx-feel", {}, FEEL.map(([k, label, , words]) => h("div.mx-feel-row", {}, h("span", { text: label }),
-      seg(label, words.map((wd, i) => [i, wd]), f[k], (v) => setFeel(k, v))))));
+// How you are: three answers, each shown the moment it's tapped and the call beside (above, on a phone) drawn again in
+// place once all three are in, so the screen stays where it is; drawn afresh only if they move the plan itself
+function feelPanel(callNow) {
+  const all = (f) => FEEL.every(([k]) => f[k] != null);
+  const said = (f) => { const n = FEEL.filter(([k]) => f[k] != null).length;
+    return n === FEEL.length ? "Today's call takes these in. Change one and it's weighed again." : n ? `${n} of ${FEEL.length} in: ${FEEL.length - n === 1 ? "one" : "two"} to go.` : "Three taps, and today's call takes how you are into account."; };
+  const f0 = feelNow();
+  const line = h("p", { text: said(f0) });
+  const pick = (k, v, group) => {
+    for (const b of group.querySelectorAll("button")) b.setAttribute("aria-pressed", String(Number(b.dataset.v) === v));
+    const r = setFeel(k, v, { draw: false }) || {};
+    if (r.moved) return redraw();
+    const f = feelNow();
+    line.textContent = said(f);
+    if (!r.done || !all(f)) return;
+    const was = group.closest(".mx-grid")?.querySelector(".mx-call-panel");
+    if (!was) return;
+    const now = callNow();
+    now.classList.add("mx-fresh");
+    was.replaceWith(now);
+  };
+  return h("section.mx-panel.mx-s5.mx-feel-panel", { "aria-label": "How you are this morning" },
+    h("div.mx-panel-head", {}, h("div", {}, h("h2", { text: "How are you?" }), line)),
+    h("div.mx-feel", {}, FEEL.map(([k, label, ic, words]) => {
+      const group = h("div.mx-seg", { role: "group", "aria-label": label }, words.map((wd, i) =>
+        h("button", { type: "button", "data-v": String(i), "aria-pressed": String(f0[k] === i), onclick: () => pick(k, i, group) }, wd)));
+      return h("div.mx-feel-row", {}, h("span.mx-feel-k", {}, icon(ic, 16, 2.2), label), group);
+    })));
 }

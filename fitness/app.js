@@ -30,7 +30,7 @@ import * as G from "./progress.js";
 import * as M from "./map.js";
 import * as BT from "./besttime.js";
 import * as E from "./efforts.js";
-import { askToday, lookAt, stepDay, todayView, FEEL, setFeel } from "./today.js";
+import { askToday, lookAt, stepDay, todayView, FEEL, setFeel, feelNow } from "./today.js";
 // Fitness Max (12): the new screens, the navigation and what they share
 import { MAX_TABS, maxDestination, forgetAnalysis } from "./max-shell.js";
 import { maxToday } from "./max-today.js";
@@ -1887,7 +1887,7 @@ function hostMax() {
   setHost({
     S, P, get TODAY() { return TODAY; }, U, WORKOUTS, h, icon, face, sportIcon, flatten, zoneOf, paceFor, measure, progActs, fitnessSeries,
     rh, rhDay, rhythmOn, rhythmSaid, plannedOn, wkById, addDays, mondayOf, startOfDay, actsOn, sumOf, load, perSecond,
-    nightsSeries, dayShort, dayLetter, dayName, dist, store, redraw, keep, toast, wide, sheetW, openSheet, FEEL, setFeel,
+    nightsSeries, dayShort, dayLetter, dayName, dist, store, redraw, keep, toast, wide, sheetW, openSheet, FEEL, setFeel, feelNow,
     go, recordRide, openWorkout, openDay, rhythmSetup, openAct,
     openWorkouts: () => openSheet(workoutsView), upload: () => openSheet(uploadFilesView), youMenu, numbers: () => openSheet(numbersView),
   });
@@ -1947,8 +1947,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "12.2.2";
-const NEWS = "Clearer screens. Train shows the week ahead a tile a day, each session’s shape on one scale. A ride done today shows its time in each zone. You has your photo and one span’s totals at a time, and in InFlite leaves Upload and Settings to InFlite’s header. A ride’s sheet lays out what you can do with it as even tiles, and buttons are rounded as InFlite’s. The Lab’s power curve shows your bests over the durations you have, with the model, the 90 days before and your critical power marked, and the offer to take the model’s FTP sits with the figures.";
+const BUILD = "12.2.3";
+const NEWS = "How are you? shows each answer the moment you tap it and keeps the screen where it is, with a line saying how many are left; once all three are in, today’s call beside it is weighed again in place. In InFlite, Fitness’s screens no longer jump to the top when they’re drawn again.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,
