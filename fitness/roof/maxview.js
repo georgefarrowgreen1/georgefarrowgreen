@@ -1951,7 +1951,7 @@ function rideScreen({ record, host: host2 }) {
 
 // fitness/max-club.js
 function clubScreen({ host: host2 }) {
-  const feed = h("section.mx-section.mx-club-feed", {}, h("div.mx-section-h", {}, h("div", {}, h("h2", { text: "Feed" }), h("p", { text: "Rides from people you follow, your clubs and events" }))), host2);
+  const feed = h("section.mx-section.mx-club-feed", { "aria-label": "Feed" }, host2);
   return [top("Club", "Riding with other people"), feed];
 }
 

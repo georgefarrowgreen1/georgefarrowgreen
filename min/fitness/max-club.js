@@ -1,1 +1,1 @@
-import{top}from"./max-shell.js";import{h}from"./max-host.js";export function clubScreen({host}){const feed=h("section.mx-section.mx-club-feed",{},h("div.mx-section-h",{},h("div",{},h("h2",{text:"Feed"}),h("p",{text:"Rides from people you follow, your clubs and events"}))),host);return[top("Club","Riding with other people"),feed]}
+import{top}from"./max-shell.js";import{h}from"./max-host.js";export function clubScreen({host}){const feed=h("section.mx-section.mx-club-feed",{"aria-label":"Feed"},host);return[top("Club","Riding with other people"),feed]}
