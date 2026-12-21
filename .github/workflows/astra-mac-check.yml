@@ -63,7 +63,12 @@ jobs:
       # The same native client tests the release workflow runs (astra-mac.yml):
       # every source but Astra.swift with Tests/ClientTests.swift as the entry
       # point, inside an ad hoc app bundle, rendering the home to a PNG.
+      # ASTRA_SHOTS=log also prints every native screen to this log as base64
+      # JPEG between =====SHOT name===== and =====END===== lines. Save the raw
+      # log and run `node .tools/astra-mac/shots.mjs <log> <dir>` to see them.
       - name: Native client tests and the SwiftUI home
+        env:
+          ASTRA_SHOTS: log
         run: |
           set -euo pipefail
           cd .tools/astra-mac
@@ -78,7 +83,9 @@ jobs:
         if: always()
         with:
           name: Astra-home-check
-          path: ${{ runner.temp }}/Astra-home*.png
+          path: |
+            ${{ runner.temp }}/Astra-*.png
+            ${{ runner.temp }}/Astra-*.jpg
           if-no-files-found: warn
       - name: Native entry points, Metal ride data, the contract and keyless World signing
         run: node --test .tools/astra-mac/Tests/Launch.test.mjs .tools/tests/unit/astra-contract.test.mjs .tools/tests/unit/astra-mac-world-sigstore.test.mjs .tools/tests/unit/astra-mac-numbers.test.mjs .tools/tests/unit/astra-world-feed.test.mjs

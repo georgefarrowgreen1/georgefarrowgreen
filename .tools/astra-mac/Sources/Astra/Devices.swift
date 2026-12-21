@@ -43,6 +43,7 @@ final class BluetoothStatus: ObservableObject {
   @Published private(set) var availability: Availability = .ready
   // Set by Devices. Reading it starts Core Bluetooth.
   fileprivate var probe: (() -> CBManagerState)?
+  init(availability: Availability = .ready) { self.availability = availability }
   var canPair: Bool { availability == .ready }
   var summary: String {
     switch availability {
@@ -479,18 +480,11 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard !list.isEmpty else {
       return finish(nil, "No nearby sensors. Wake the device and try again.")
     }
-    let panel = NSAlert()
-    panel.messageText = "Pair a device"
-    let items = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 310, height: 30))
-    for p in list {
-      let strength = signal[p.identifier].map { " · " + String($0) + " dBm" } ?? ""
-      let suffix = String(p.identifier.uuidString.suffix(4))
-      let connected = selected[p.identifier.uuidString] == nil ? "" : " · Connected"
-      items.addItem(withTitle: (p.name ?? "Sensor") + " · " + suffix + strength + connected)
+    let choices = list.map { p in
+      Self.pickerItem(name: p.name, id: p.identifier, rssi: signal[p.identifier],
+        connected: selected[p.identifier.uuidString] != nil)
     }
-    panel.accessoryView = items
-    panel.addButton(withTitle: "Connect")
-    panel.addButton(withTitle: "Cancel")
+    let (panel, items) = Self.pickerAlert(Self.pickerKind(code(query.service)), choices: choices)
     // A window-modal sheet, never runModal: an app-modal loop would hold
     // WebKit messages and trainer heartbeats until the 8 s deadline drops
     // the trainer mid-ride.
@@ -514,6 +508,56 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       }
       self.connect(p)
     }
+  }
+  // MARK: The pairing sheet
+  //
+  // Which kind of device it asks for, in the words Home uses, and each nearby
+  // device with a plain signal word instead of a dBm figure. Strongest first.
+  private func code(_ service: CBUUID) -> Int {
+    supported.first { number($0) == service } ?? 0
+  }
+  static func pickerKind(_ service: Int) -> String {
+    switch service {
+    case 0x1826: return "smart trainer"
+    case 0x1818: return "power meter"
+    case 0x180D: return "heart rate monitor"
+    case 0x1816: return "speed or cadence sensor"
+    case 0xFC82: return "controller"
+    default: return "sensor"
+    }
+  }
+  static func signalWord(_ rssi: Int?) -> String? {
+    guard let rssi, rssi < 0 else { return nil }
+    return rssi >= -60 ? "Strong signal" : rssi >= -78 ? "Good signal" : "Weak signal"
+  }
+  static func pickerItem(name: String?, id: UUID, rssi: Int?, connected: Bool) -> String {
+    let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    // The last four characters tell two devices with the same name apart.
+    var parts = [(trimmed.isEmpty ? "Unnamed sensor" : trimmed) + " (" + String(id.uuidString.suffix(4)) + ")"]
+    if connected { parts.append("Connected") } else if let word = signalWord(rssi) { parts.append(word) }
+    return parts.joined(separator: " · ")
+  }
+  static func pickerAlert(_ kind: String, choices: [String]) -> (NSAlert, NSPopUpButton) {
+    let panel = NSAlert()
+    panel.messageText = "Pair a " + kind
+    panel.informativeText = choices.count == 1
+      ? "Astra found one nearby. Choose Connect to pair it."
+      : "Astra found " + String(choices.count) + " nearby, strongest signal first. Wake the device if it isn’t listed."
+    panel.icon = NSImage(systemSymbolName: "antenna.radiowaves.left.and.right", accessibilityDescription: "Bluetooth")?
+      .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 44, weight: .medium))
+      ?? NSApplication.shared.applicationIconImage
+    let items = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 28), pullsDown: false)
+    items.addItems(withTitles: choices)
+    // Duplicate titles collapse in a pop-up button; numbered, they never do.
+    if items.numberOfItems < choices.count {
+      items.removeAllItems()
+      for (i, title) in choices.enumerated() { items.addItem(withTitle: String(i + 1) + ". " + title) }
+    }
+    items.setAccessibilityLabel("Nearby " + kind + "s")
+    panel.accessoryView = items
+    panel.addButton(withTitle: "Connect")
+    panel.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+    return (panel, items)
   }
   private func connect(_ p: CBPeripheral) {
     timer?.invalidate()

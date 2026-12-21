@@ -221,6 +221,17 @@ ASTRA_INTERVALS=1 ALPINE_GPU=1 node .tools/tests/astra-mac.mjs /tmp/astra-world
 LP_NUM_THREADS=4 WEBKIT=1 ASTRA_LAUNCH=1 ASTRA_INTERVALS=1 ALPINE_GPU=1 node .tools/tests/astra-mac.mjs /tmp/astra-world
 ```
 
+### Native screens in the check log
+
+The **Astra Mac check** workflow renders the native screens headlessly (the home in each sign-in state, account and settings popovers, Bluetooth notices, the sign-in bar, ride data and Metal windows, and the End ride and pairing sheets in light and dark). With `ASTRA_SHOTS=log` the client tests print each JPEG to the job log as base64. Save the raw log, then decode it:
+
+```sh
+gh run view <run id> --log > check.log
+node .tools/astra-mac/shots.mjs check.log /tmp/astra-shots
+```
+
+The same JPEGs and PNGs are in the job's **Astra-home-check** artifact.
+
 ## Mac validation before release
 
 - Build and launch on a clean Intel and Apple silicon Mac. Verify InFlite online and offline launches, the seven-day expiry, separate Astra sign-in and creation, account switching and a cancelled file export.

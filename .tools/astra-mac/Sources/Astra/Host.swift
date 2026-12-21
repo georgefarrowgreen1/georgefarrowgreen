@@ -935,8 +935,13 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     let confirm = NSAlert()
     confirm.messageText = message
     confirm.addButton(withTitle: "OK")
-    confirm.addButton(withTitle: "Cancel")
-    completionHandler(confirm.runModal() == .alertFirstButtonReturn)
+    confirm.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+    // A sheet on the ride window, so trainer heartbeats and WebKit messages
+    // keep flowing while the rider decides. runModal only without a window.
+    guard let window = browser.window, window.attachedSheet == nil else {
+      return completionHandler(confirm.runModal() == .alertFirstButtonReturn)
+    }
+    confirm.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
   }
   func signOut(switching:Bool = false) {
     guard !riding, ready else { return }

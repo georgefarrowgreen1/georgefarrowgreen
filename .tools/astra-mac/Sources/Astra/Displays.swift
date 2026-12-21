@@ -238,17 +238,23 @@ import MetalKit
     confirmClose(window)
     return true
   }
+  /// The End ride sheet. Return saves and closes; Esc keeps riding.
+  static func endRideAlert() -> NSAlert {
+    let alert = NSAlert()
+    alert.messageText = "End ride?"
+    alert.informativeText = "Astra saves your ride on this Mac, releases the trainer and closes. Your ride data and Metal windows close with it."
+    alert.icon = NSApplication.shared.applicationIconImage
+    alert.addButton(withTitle: "Save & close")
+    alert.addButton(withTitle: "Keep riding").keyEquivalent = "\u{1b}"
+    return alert
+  }
   // Ending the ride from here takes the same path as Quit: the recorder saves
   // the unfinished ride and the trainer is released before Astra closes.
   private func confirmClose(_ window: NSWindow) {
     guard !asking else { return }
     guard window.attachedSheet == nil else { return NSSound.beep() }
     asking = true
-    let alert = NSAlert()
-    alert.messageText = "End ride?"
-    alert.informativeText = "Astra saves your ride on this Mac, releases the trainer and closes."
-    alert.addButton(withTitle: "Save & close")
-    alert.addButton(withTitle: "Keep riding").keyEquivalent = "\u{1b}"
+    let alert = Self.endRideAlert()
     alert.beginSheetModal(for: window) { [weak self, weak window] response in
       self?.asking = false
       guard response == .alertFirstButtonReturn, let window else { return }
@@ -259,23 +265,46 @@ import MetalKit
 
 struct RideData: View {
   @ObservedObject var displays: RideDisplays
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     GeometryReader { box in
       let size = min(box.size.width/28,box.size.height/20)
-      if displays.values.isEmpty {
-        VStack(spacing:12) {
-          SymbolWell(symbol:"bicycle",color:.mint,size:size*2.5)
-          Text("Waiting for ride").font(.system(size:size*1.13,weight:.bold,design:.rounded))
-        }.padding(size*1.12).astraGlass(size*1.2)
-          .frame(maxWidth:.infinity,maxHeight:.infinity)
-      } else {
-        RideHUD(values:displays.values,zoom:displays.zoom,announce:true)
-      }
+      ZStack {
+        if displays.values.isEmpty {
+          RideWaiting(size:size)
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .transition(.lift(reduceMotion,y:16,blur:0))
+        } else {
+          RideHUD(values:displays.values,zoom:displays.zoom,announce:true)
+            .transition(.opacity)
+        }
+      }.animation(Motion.fade(reduceMotion,Motion.smooth),value:displays.values.isEmpty)
     }
     .foregroundStyle(.white)
     .background { Skyline().overlay(Color(red:0.01,green:0.06,blue:0.14).opacity(displays.values.isEmpty ? 0.25 : 0.76)) }
     .preferredColorScheme(.dark)
+  }
+}
+
+/// Shown in the ride data and Metal windows until readings arrive. The
+/// bicycle rocks gently, like a bike waiting at the start; still with Reduce Motion.
+struct RideWaiting: View {
+  let size: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  var body: some View {
+    VStack(spacing:size * 0.5) {
+      let well = SymbolWell(symbol:"bicycle",color:.mint,size:size*2.5)
+      if reduceMotion { well } else {
+        well.phaseAnimator([0.0, -3, 0, 3]) { view, tilt in
+          view.rotationEffect(.degrees(tilt)).offset(y:CGFloat(abs(tilt)) * -0.6)
+        } animation: { _ in .easeInOut(duration:0.9) }
+      }
+      Text("Waiting for ride").font(.system(size:size*1.13,weight:.bold,design:.rounded))
+      Text("Start or resume a ride in Astra.").font(.system(size:max(12,size*0.62),weight:.medium))
+        .foregroundStyle(HUDPalette.dim)
+    }.padding(size*1.12).astraGlass(size*1.2)
+      .accessibilityElement(children:.combine)
   }
 }
 
@@ -299,11 +328,12 @@ struct DisplayMenu: View {
     }
     Button("Close Metal 3D ride") { displays.metal.close() }
     Button("Close ride data windows") { displays.closeData() }
-    Menu("Interface size") {
+    // A picker, so the menu shows the native checkmark beside the current size.
+    Picker("Interface size", selection: Binding(
+      get: { Int((displays.zoom * 100).rounded()) },
+      set: { displays.scale(Double($0) / 100) })) {
       ForEach([85, 100, 115, 125], id: \.self) { percent in
-        Button((Int((displays.zoom * 100).rounded()) == percent ? "✓ " : "") + String(percent) + "%") {
-          displays.scale(Double(percent) / 100)
-        }
+        Text(String(percent) + "%").tag(percent)
       }
     }
   }
@@ -668,6 +698,7 @@ private struct InstrumentCell: View {
 private struct CadenceMeter: View {
   let rpm: Double?
   let unit: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     let width = 92 * unit
     let low = 40.0, high = 120.0
@@ -680,6 +711,8 @@ private struct CadenceMeter: View {
         RoundedRectangle(cornerRadius:1.5).fill(Color.white)
           .frame(width:3, height:12 * unit)
           .offset(x:width * CGFloat(min(max((rpm - low) / (high - low), 0), 1)) - 1.5)
+          // The marker glides between readings rather than jumping.
+          .animation(Motion.or(reduceMotion, Motion.smooth), value:rpm)
       }
     }
     .frame(width:width, height:4 * unit)
@@ -939,10 +972,10 @@ private struct PulseStack: View {
           .zIndex(Double(2 - index))
           .transition(motion)
           .onTapGesture { deck.dismiss(pulse.id) }
+          .accessibilityAction(named:"Dismiss") { deck.dismiss(pulse.id) }
       }
     }
-    .animation(reduceMotion ? Animation.easeOut(duration:0.2) : Animation.spring(response:0.52, dampingFraction:0.76),
-      value:deck.live.map(\.id))
+    .animation(Motion.fade(reduceMotion, Motion.bouncy), value:deck.live.map(\.id))
   }
 }
 

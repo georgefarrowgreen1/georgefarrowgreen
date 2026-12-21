@@ -1117,7 +1117,7 @@ private final class CyclistRig {
   private let hud = HUDFeed()
   private var latest: [String:String] = [:]
   private var strip: NSView?
-  private var message: NSTextField?
+  private var message: NSView?
   private var live = false
   private(set) var screen: NSScreen?
   private var seen: TimeInterval = 0
@@ -1166,22 +1166,6 @@ private final class CyclistRig {
       monitor.contentView = screenView
       monitor.delegate = self
       monitor.isReleasedWhenClosed = false
-      func label(_ text: String) -> NSTextField {
-        let field = NSTextField(labelWithString:text)
-        field.translatesAutoresizingMaskIntoConstraints = false
-        field.maximumNumberOfLines = 1
-        field.lineBreakMode = .byTruncatingTail
-        field.font = NSFont.monospacedDigitSystemFont(ofSize:18,weight:.semibold)
-        field.textColor = tint(0xc1fff0)
-        field.backgroundColor = tint(0x061823).withAlphaComponent(0.93)
-        field.drawsBackground = true
-        screenView.addSubview(field)
-        NSLayoutConstraint.activate([
-          field.centerXAnchor.constraint(equalTo:screenView.centerXAnchor),
-          field.widthAnchor.constraint(lessThanOrEqualTo:screenView.widthAnchor,constant:-36)
-        ])
-        return field
-      }
       let overlay = NSHostingView(rootView:MetalRideHUD(feed:hud))
       overlay.sizingOptions = []
       overlay.translatesAutoresizingMaskIntoConstraints = false
@@ -1194,8 +1178,16 @@ private final class CyclistRig {
       ])
       overlay.isHidden = true
       strip = overlay
-      let wait = label("  Start or resume a ride in Astra  ")
-      wait.centerYAnchor.constraint(equalTo:screenView.centerYAnchor).isActive = true
+      // The same rounded waiting card as the ride data window.
+      let wait = NSHostingView(rootView:RideWaiting(size:22).foregroundStyle(.white).environment(\.colorScheme,.dark))
+      wait.sizingOptions = [.intrinsicContentSize]
+      wait.translatesAutoresizingMaskIntoConstraints = false
+      screenView.addSubview(wait)
+      NSLayoutConstraint.activate([
+        wait.centerXAnchor.constraint(equalTo:screenView.centerXAnchor),
+        wait.centerYAnchor.constraint(equalTo:screenView.centerYAnchor),
+        wait.widthAnchor.constraint(lessThanOrEqualTo:screenView.widthAnchor,constant:-36)
+      ])
       message = wait
       window = monitor
       stop()
@@ -1210,11 +1202,15 @@ private final class CyclistRig {
     refreshDemand(force:true)
   }
 
+  // A sheet on the ride window, never runModal: an app-modal loop would hold
+  // WebKit messages and trainer heartbeats mid-ride.
   private func unsupported() {
     let alert = NSAlert()
-    alert.messageText = "Metal is unavailable on this Mac."
-    alert.informativeText = "Continue riding in the main Astra window."
-    alert.runModal()
+    alert.messageText = "Metal 3D isn’t available on this Mac"
+    alert.informativeText = "Keep riding in the main Astra window. Ride data windows still work."
+    let app = NSApplication.shared
+    if let window = app.mainWindow ?? app.keyWindow { alert.beginSheetModal(for:window,completionHandler:nil) }
+    else { alert.runModal() }
   }
 
   func updateData(_ data: [String:String]) {

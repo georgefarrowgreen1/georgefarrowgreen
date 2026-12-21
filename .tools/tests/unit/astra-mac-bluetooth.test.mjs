@@ -101,6 +101,7 @@ test("Mac Home names the Bluetooth state and links the privacy pane",async()=>{
   assert.match(devices,/CBCentralManagerOptionShowPowerAlertKey: false/);
   assert.match(method(devices,"func centralManagerDidUpdateState("),/^\{\s+BluetoothStatus\.shared\.update\(central\.state\)/);
   assert.doesNotMatch(home,/Label\("Mac Bluetooth"/);
-  assert.equal((home.match(/BluetoothHeader\(compact:/g)||[]).length,2);
+  // The sidebar is the one Devices list on Home.
+  assert.equal((home.match(/BluetoothHeader\(compact:/g)||[]).length,1);
   assert.match(home,/content\.disabled\(pairs && !status\.canPair\)/);
 });
