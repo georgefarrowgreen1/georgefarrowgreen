@@ -6,10 +6,10 @@ import {guideRide,timePlan} from "./astra-return.js";
 import {planner,timeSummary,timeResult,homeClock,planTarget,suggestRoutes,junctionFit} from "./astra-planner.js";
 import {clubTurns,virtualFormat,virtualFinish,virtualPosition} from "./astra-racing.js";
 import {encounterBook} from "./astra-regulars.js";
-import {director,rideMoments,highlights,replayTravel,instantReplay,clipWriter} from "./astra-tv.js";
+import {director,rideMoments,highlights,replayTravel,instantReplay,clipWriter,raceGroups} from "./astra-tv.js";
 import {rideStream,wheelControl,rollingRegroup,rideScreen,shareScreen,openCompanion,intervalPanel,workoutLine,draftReadout,reactions,turnButtons,junctionChoices,stepChoice,climbAhead,rideAlerts,alertGate,
   openHandoff,astraAPI,eventBrowser,standings,timesBoard,spatialVoice} from "./astra-club.js";
-import {routeChoices,matchRoutes,islandFeature,alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading} from "./astra-deck.js";
+import {routeChoices,matchRoutes,islandFeature,alpineBackdrop,studioNav,speedTrace,deck,duration,titleOf,distanceOf,junctionHeading,slidingPill,flipRows} from "./astra-deck.js";
 import {readPacingCourse} from "./roof/route-files.js";
 import {journeyDesk,recordJourney,markJourney,journeyCue,checkpoint,publicJourney,restoreCourse,recoveryCourse} from "./astra-journeys.js";
 import {earthPicker,earthTurnPanel} from "./astra-earth.js";
@@ -100,6 +100,7 @@ function browseRoutes(trigger,rows,far,high,rider,current,done,target=null){
   close.setAttribute("aria-label","Close route picker");
   const search=h("input",{type:"search","aria-label":"Search routes",placeholder:"Route or region",autocomplete:"off"});
   const filters=h("div.as-route-filters",{role:"group","aria-label":"Filter routes"});
+  slidingPill(filters);
   const count=h("div.as-route-count",{role:"status"});
   const results=h("div.as-route-results");
   const dialog=h("dialog.as-route-browser",{"aria-labelledby":"astra-route-title"},
@@ -214,6 +215,7 @@ function roadPanel(st,traffic,history,notice,range,pace,locate,nearby,release){
   const tab=(label,show)=>btn(label,()=>{clubs=show;update();});
   const riders=tab("Cyclists",false),groups=tab("Clubs",true);
   const tabs=h("div.ar-views",{role:"group","aria-label":"Virtual riders"},riders,groups);
+  slidingPill(tabs);
   const marker=(cls,text)=>h("span",{},h("i."+cls,{"aria-hidden":"true"}),text);
   const key=h("div.ar-key",{},marker("ar-ahead","Same way"),marker("ar-facing","Oncoming"),marker("ar-pair","Together"));
   const action=btn("Ride together",()=>{
@@ -2012,7 +2014,32 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const done=()=>{close();if(hadGroup&&current())redraw();};
     const hidden=()=>{if(document.hidden)done();};
     closeWatch=close;
-    dialog.oncancel=e=>{e.preventDefault();done();};
+    // TV mode: a watch-only big screen. Every control steps aside (inert); the leader and the groups on
+    // the road read from the sofa. Escape, or Exit TV (shown on a pointer move or keyboard focus), leaves it.
+    let tv=false,tvAngle=angle,tvWake=0;
+    const tvLeader=h("strong"),tvStatus=h("span");
+    const tvLead=h("div.at-tv-lead",{hidden:true},h("small",{},"Leader"),tvLeader,tvStatus);
+    const tvGroups=h("ol.at-tv-groups",{"aria-label":"Groups on the road",hidden:true});
+    const tvExit=btn([icon("x",20),"Exit TV"],()=>tvMode(false),".at-tv-exit");
+    const tvButton=btn([icon("gallery",18),"TV"],()=>tvMode(true),".at-tv-on");
+    tvButton.setAttribute("aria-label","TV mode");
+    function tvMode(on){
+      if(tv===on)return;
+      tv=on;dialog.classList.toggle("at-tv",on);
+      tvLead.hidden=tvGroups.hidden=tvExit.hidden=!on;
+      for(const el of [top,footer,board,tools,stage])el.inert=on;
+      // The director's camera suits a sofa view, where the 3D view is available.
+      if(on){tvAngle=angle;if(!camera.querySelector('[value="auto"]').disabled)angle=camera.value="auto";tvExit.focus({preventScroll:true});}
+      else{angle=camera.value=tvAngle;dialog.classList.remove("at-tv-awake");tvButton.focus({preventScroll:true});}
+      lastUi=-Infinity;
+    }
+    dialog.addEventListener("pointermove",()=>{
+      if(!tv)return;
+      dialog.classList.add("at-tv-awake");clearTimeout(tvWake);
+      tvWake=setTimeout(()=>dialog.classList.remove("at-tv-awake"),2600);
+    });
+    tvExit.hidden=true;
+    dialog.oncancel=e=>{e.preventDefault();if(tv)tvMode(false);else done();};
     document.addEventListener("visibilitychange",hidden);
     const exit=btn(icon("x",23),done,".as-exit");
     exit.setAttribute("aria-label","Close");
@@ -2020,6 +2047,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const top=h("header",{},heading,
       camera,synth&&h("label",{},voice,"Commentary"));
     if(recording&&globalThis.MediaRecorder&&video.captureStream)top.append(record,save);
+    if(!recording)top.append(tvButton);
     top.append(exit);
     const message=h("h2",{role:"status"},"Looking for live rides…");
     const hint=h("p");
@@ -2040,7 +2068,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       retry.hidden=empty.hidden=true;
     }
     const footer=h("footer",{},caption,info);
-    dialog.append(video,zoom,tools,empty,top,lobby,stage,board,footer);
+    dialog.append(video,zoom,tools,empty,top,lobby,stage,board,footer,tvLead,tvGroups,tvExit);
     document.body.append(dialog);dialog.showModal();
     let seek,play,rewind,chapter;
     if(recording){
@@ -2112,19 +2140,21 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const signature=sorted.map(r=>r.id+":"+r.label).join("|");
       if(signature!==oldList){
         oldList=signature;
-        board.replaceChildren();
-        if(!recording&&sorted.length){
-          board.append(h("b",{},"Distance · est. gap"));
-          for(const r of sorted){
-            board.append(btn([h("span",{},r.label),h("b")],()=>{selectedId=r.id;lastUi=-Infinity;}));
-          }
-        }
+        // Overtakes glide: rows keep rank order and slide from where they were.
+        const held=board.contains(document.activeElement)&&document.activeElement.dataset.key;
+        flipRows(board,!recording&&sorted.length?[h("b",{},"Distance · est. gap"),...sorted.map(r=>{
+          const row=btn([h("span",{},r.label),h("b")],()=>{selectedId=r.id;lastUi=-Infinity;});
+          row.dataset.key=r.id;
+          return row;
+        })]:[]);
+        if(held)[...board.children].find(b=>b.dataset.key===held)?.focus({preventScroll:true});
       }
       if(!recording)sorted.forEach((r,i)=>{
         const row=board.children[i+1],gap=sorted[0].broadcast.metres-r.broadcast.metres;
         row.setAttribute("aria-pressed",String(focus.id===r.id));
         row.lastChild.textContent=i&&r.speed>1?"~+"+Math.round(gap/r.speed)+" s":far(r.broadcast.metres);
       });
+      if(tv)tvBoard(sorted);
       if(!focus){stage.textContent="";return;}
       stage.textContent=angle==="map"?"":moment?.label||shot?.caption||"";
       if(rewind){
@@ -2147,6 +2177,23 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           (grade>1?"Climbing at "+grade+" percent. ":grade< -1?"Descending. ":"")+
           speed+(metric?" kilometres":" miles")+" per hour."));
       }
+    }
+    function tvBoard(sorted){
+      const leader=sorted[0];
+      tvLead.hidden=!leader;
+      if(leader){
+        tvLeader.textContent=leader.label;
+        tvStatus.textContent=roads[leader.edge].name+" · "+readout(leader);
+      }
+      const groups=raceGroups(sorted.map(r=>({id:r.id,label:r.label,metres:r.broadcast.metres,speed:r.speed})));
+      tvGroups.hidden=!groups.length;
+      tvGroups.replaceChildren(...groups.map(g=>{
+        const names=g.riders.slice(0,4).map(r=>r.label).join(", ")+(g.riders.length>4?" +"+(g.riders.length-4):"");
+        return h("li",{"data-group":g.name.split(" ")[0].toLowerCase()},
+          h("b",{},g.name,h("span",{},g.riders.length===1?"1 rider":g.riders.length+" riders")),
+          h("strong",{},g.seconds?"+"+g.seconds+" s":g.gap?"+"+Math.round(g.gap)+" m":"Leads"),
+          h("small",{},names));
+      }));
     }
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     const follow=riderMotion(),measure=displayBudget();
@@ -3250,11 +3297,11 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           const a=at(q),gap=q.ambient?roadViewGap(state,q):wide?roadGap(state,q):null;
           const d=gap==null?Math.hypot(p.x-a.x,p.z-a.z,p.y-a.y):Math.abs(gap);
           const action=q.gesture?reactions[q.gesture]||raceCalls[q.gesture]:mode==="race"?q.tactic:null;
-          return {who:(q.label||"Pacer "+(i+1))+(action?" · "+action:""),kind:q.ambient&&(q.clubName||q.kind),
+          return {key:String(q.id??q.label??"pacer-"+i),who:(q.label||"Pacer "+(i+1))+(action?" · "+action:""),kind:q.ambient&&(q.clubName||q.kind),
             d,speed:q.speed,kit:q.kit,gap,road:roads[q.edge].name,facing:q.ambient&&q.dir!==state.dir,joined:q.joined};
         }).sort((a,b)=>(b.joined?1:0)-(a.joined?1:0)||a.d-b.d).slice(0,Math.min(limit,rows));
         if(wide && list.length){
-          list.push({who:"You",speed:state.speed,kit:kit[0],gap:0});
+          list.push({key:"you",who:"You",speed:state.speed,kit:kit[0],gap:0});
           list.sort((a,b)=>a.gap==null?Number(b.gap!=null):b.gap==null?-1:b.gap-a.gap);
         }
         const canRejoin=!!offerRejoin();
@@ -3262,8 +3309,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         rejoinButton.hidden=!canRejoin;
         rollStatus.hidden=!rollInUntil||!currentFriend();
         friendActions.hidden=rollStatus.hidden&&rejoinButton.hidden;
-        crowdRows.replaceChildren(h("strong",{},icon("team",17),traffic&&!traffic.shared?"Virtual riders":event?"Event riders":mode==="friends"?"Friends · live":mode==="race"?"Peloton":mode==="twin"?"Digital twin":mode==="partner"?"Partner":mode==="solo"?"Ghost":"Pace group",h("b",{},String(visible.length))),
-          ...(group?.message?[h("div",{},group.message)]:[]),...list.map(({who,d,speed,kit,gap,road,facing,joined,kind})=>{
+        // Overtakes glide (astra-deck.js flipRows): each row slides from where it was to its new place.
+        flipRows(crowdRows,[h("strong",{},icon("team",17),traffic&&!traffic.shared?"Virtual riders":event?"Event riders":mode==="friends"?"Friends · live":mode==="race"?"Peloton":mode==="twin"?"Digital twin":mode==="partner"?"Partner":mode==="solo"?"Ghost":"Pace group",h("b",{},String(visible.length))),
+          ...(group?.message?[h("div",{},group.message)]:[]),...list.map(({key,who,d,speed,kit,gap,road,facing,joined,kind})=>{
             const dot=h("i",{"aria-hidden":"true"});
             dot.style.backgroundColor=kitColour(kit);
             const you=d==null;
@@ -3272,10 +3320,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             const title=you?"Your speed":gap==null?road+" · "+offset+" away":
               gap===0?"Alongside":offset+(gap>0?" ahead":" behind");
             const detail=(joined?"Riding together · ":facing?"Opposite direction · ":"")+title;
-            return h(you?"div.al-self":joined?"div.ar-together":"div",{title:detail},dot,h("span",{},who,
+            return h(you?"div.al-self":joined?"div.ar-together":"div",{title:detail,"data-key":key},dot,h("span",{},who,
                 kind&&wide&&height>740&&h("em.ar-style",{},kind)),
               h("b",you?{"aria-hidden":"true"}:{role:"img","aria-label":detail},direction,offset),h("small",{},display(speed*3600/scale,1)+" "+unit+"/h"));
-          }));
+          })]);
       }
 
     };
