@@ -675,7 +675,10 @@ export function flipRows(list,rows){
   if(!before.size||reducedMotion()||typeof Element.prototype.animate!=="function")return;
   const tokens=getComputedStyle(list);
   let easing=tokens.getPropertyValue("--ifl-ease-spring").trim()||tokens.getPropertyValue("--spring-snappy").trim()||"cubic-bezier(.2,.9,.3,1)";
-  const zoom=list.currentCSSZoom||1; // (in a zoomed panel a distance measured on screen is that much longer than one set inside it)
+  // In a zoomed panel (the ride's drawers on a very large screen) a distance measured on screen is that much
+  // longer than one set inside it. Taken as the list's drawn-to-laid ratio, as the pill does, so it holds in
+  // engines without currentCSSZoom (Safari before 18, and so Astra for Mac on macOS 14).
+  const zoom=pillScale(list.getBoundingClientRect?.().width,list.offsetWidth);
   for(const el of rows){
     const was=el.dataset?.key&&before.get(el.dataset.key);
     if(!was)continue;
