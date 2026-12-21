@@ -21,8 +21,8 @@ const GLYPHS = {
 const glyph = name => svg(`<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${GLYPHS[name] || GLYPHS.info}"/></svg>`);
 
 export const HUD_CSS = `
-:root{--rh-lg-fill:linear-gradient(180deg,#ffffff2b,#ffffff0d 38%,#ffffff05 70%,#ffffff12),#1a243a4d;
- --rh-lg-blur:blur(20px) saturate(1.9) brightness(1.08) contrast(.94);--rh-lg-rim:#ffffff40;
+:root{--rh-lg-fill:linear-gradient(180deg,#ffffff26,#ffffff0a 38%,#ffffff05 70%,#ffffff10),#121b2e7a;
+ --rh-lg-blur:blur(22px) saturate(1.8) brightness(.94) contrast(.96);--rh-lg-rim:#ffffff40;
  --rh-lg-shadow:inset 0 1.5px 0 #ffffff80,inset 0 -1px 0 #ffffff1a,inset 0 0 0 .5px #ffffff2e,inset 0 0 24px #ffffff0d,0 22px 50px -24px #000b}
 .rh-bar,.rh-pulse{text-shadow:0 1px 8px #00000070}
 :root[data-glass="off"]{--rh-lg-fill:#0d1526;--rh-lg-blur:none}
@@ -34,6 +34,7 @@ export const HUD_CSS = `
 .rh-pulse .rh-ic{flex:none;width:44px;height:44px;border-radius:14px;display:grid;place-items:center}
 .rh-pulse b{display:block;font-size:15px;font-weight:720;letter-spacing:-.01em}.rh-pulse span{display:block;font-size:13px;color:#c6d3ea;margin-top:2px}
 .rh-pulse button{margin-left:auto;flex:none;border:0;padding:8px 14px;border-radius:999px;font:700 13px/1 inherit;color:inherit;background:#ffffff1f;box-shadow:inset 0 1px 0 #ffffff40,inset 0 0 0 .5px #ffffff26;cursor:pointer}
+.rh-pulse button{transition:scale var(--ifl-dur-press,.16s) var(--ifl-ease-spring,ease-out),background-color .2s}.rh-pulse button:hover{background:#ffffff2e}.rh-pulse button:active{scale:var(--ifl-press-scale,.96)}
 .rh-pulse button:focus-visible{outline:2px solid #8ef5cf;outline-offset:2px}
 .rh-pulse i.rh-t{position:absolute;left:0;right:0;bottom:0;height:3px;transform-origin:0 50%}
 .rh-bar{position:absolute;left:50%;bottom:var(--rh-base,18px);transform:translateX(-50%);z-index:4;display:flex;align-items:stretch;padding:0 8px;border-radius:26px;color:#f2f6ff;max-width:calc(100% - 20px);
@@ -53,7 +54,8 @@ export const HUD_CSS = `
 .rh-main .rh-meter{width:170px;height:5px}
 .rh-meter.rh-zones{background:linear-gradient(90deg,#5fb2ff 0 20%,#6fe3c0 20% 40%,#ffd36b 40% 62%,#ff9d5c 62% 82%,#ff6b7d 82%)}
 .rh-meter .rh-band{position:absolute;top:0;bottom:0;border-radius:4px;background:#8ef5cf}
-.rh-meter .rh-at{position:absolute;top:-4px;width:3px;height:12px;margin-left:-1.5px;border-radius:2px;background:#fff;transition:left .5s cubic-bezier(.2,.9,.3,1)}
+.rh-meter .rh-at{position:absolute;inset:-4px 0;transform:translateX(var(--at,50%));transition:transform .5s var(--ifl-ease-spring,cubic-bezier(.2,.9,.3,1));pointer-events:none}
+.rh-meter .rh-at:before{content:"";position:absolute;top:0;left:-1.5px;width:3px;height:12px;border-radius:2px;background:#fff;box-shadow:0 0 6px #0006}
 .rh-cell .rh-glow{position:absolute;inset:6px 4px 50px;border-radius:20px;opacity:0;pointer-events:none}
 .rh-cell[hidden]{display:none}
 .rh-dock{transition:opacity .45s ease,translate .5s cubic-bezier(.2,.9,.3,1)}
@@ -70,6 +72,7 @@ export const HUD_CSS = `
 @media (max-width:1700px){.rh-cell.rh-wide{display:none}}
 @media (min-width:2000px){.rh-bar{scale:1.25;transform-origin:50% 100%}.rh-pulses{scale:1.2;transform-origin:50% 0}}
 @media (prefers-reduced-motion:reduce){.rh-dock{transition:opacity .2s}.rh-sleep .rh-dock{translate:0}.rh-meter .rh-at{transition:none}}
+@media (pointer:coarse){.rh-pulse button{min-height:44px;padding-inline:16px}}
 `;
 
 // Ride pages send style-src 'self': inline <style> and style attributes are
@@ -94,6 +97,23 @@ const hs = (spec, { style, ...props } = {}, ...kids) => {
 };
 
 const calm = () => !!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+// The shared spring easings (interface.css's motion tokens), read once; close
+// cubic-bezier stand-ins where the page doesn't carry them or can't do linear().
+let springs;
+export function spring(kind = "spring") {
+  if (!springs) {
+    const fall = { spring: "cubic-bezier(.2,1.05,.3,1)", bounce: "cubic-bezier(.2,1.35,.35,1)", smooth: "cubic-bezier(.2,.9,.3,1)" };
+    springs = { ...fall };
+    try {
+      const css = getComputedStyle(document.documentElement);
+      for (const k of Object.keys(fall)) {
+        const v = css.getPropertyValue("--ifl-ease-" + k).trim();
+        if (v.startsWith("linear(") && CSS.supports("transition-timing-function", v)) springs[k] = v;
+      }
+    } catch {}
+  }
+  return springs[kind] || springs.spring;
+}
 const play = (el, frames, opts) => (typeof el.animate === "function" ? el.animate(frames, opts) : null);
 
 // Pulses: show(d) with {key, tone, icon, title, text, action, onAction, ttl, cell}.
@@ -109,7 +129,7 @@ export function pulses(host, { limit = 2, glow } = {}) {
     for (const [node, was] of before) {
       if (!node.isConnected) continue;
       const dy = was.top - node.getBoundingClientRect().top;
-      if (Math.abs(dy) >= 1) play(node, [{ translate: `0 ${dy}px` }, { translate: "0 0" }], { duration: calm() ? 0 : 520, easing: "cubic-bezier(.2,1.15,.3,1)" });
+      if (Math.abs(dy) >= 1) play(node, [{ translate: `0 ${dy}px` }, { translate: "0 0" }], { duration: calm() ? 0 : 520, easing: spring() });
     }
   };
   const rank = () => live.forEach((p, i) => {
@@ -117,7 +137,7 @@ export function pulses(host, { limit = 2, glow } = {}) {
     if (p.back === back) return;
     p.back = back;
     play(p.el, [{ scale: back ? 1 : .94, opacity: back ? 1 : .72 }, { scale: back ? .94 : 1, opacity: back ? .72 : 1 }],
-      { duration: calm() ? 0 : 420, easing: "cubic-bezier(.2,1,.3,1)", fill: "forwards" });
+      { duration: calm() ? 0 : 420, easing: spring(), fill: "forwards" });
     if (back) p.clock?.pause(); else if (!p.hover) p.clock?.play();
   });
   function hide(p) {
@@ -150,13 +170,14 @@ export function pulses(host, { limit = 2, glow } = {}) {
     if (live.length >= limit) { queue.push(d); if (queue.length > 4) queue.shift(); return null; }
     const [wash, ink] = TONES[d.tone] || TONES.mint;
     const title = h("b"), text = h("span"), bar = hs("i.rh-t", { style: `background:${ink}` });
-    const node = h("div.rh-pulse", { role: "status" },
+    // (announced once, by the region's own polite live region: no nested status)
+    const node = h("div.rh-pulse", {},
       hs("div.rh-ic", { style: `background:${wash};color:${ink}` }, glyph(d.icon)), h("div.rh-tx", {}, title, text));
     const p = { el: node, title, text, back: false, d };
     fill(p, d);
     if (d.action) {
       const act = h("button", { type: "button", text: d.action, onclick: () => {
-        act.textContent = "✓"; play(act, [{ scale: 1 }, { scale: 1.18 }, { scale: 1 }], { duration: 320 });
+        act.textContent = "✓"; play(act, [{ scale: .8 }, { scale: 1 }], { duration: 420, easing: spring("bounce") });
         try { d.onAction?.(); } finally { setTimeout(() => hide(p), 480); }
       } });
       node.append(act);
@@ -166,13 +187,14 @@ export function pulses(host, { limit = 2, glow } = {}) {
     el.append(node); live.push(p); flip(before);
     if (calm()) play(node, [{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
     else {
-      play(node, [{ opacity: 0, transform: "translateY(-34px) scale(.9)", filter: "blur(10px)" },
-        { opacity: 1, transform: "translateY(4px) scale(1.012)", filter: "blur(0)", offset: .62 },
-        { opacity: 1, transform: "none", filter: "blur(0)" }], { duration: 620, easing: "cubic-bezier(.22,.9,.3,1)" });
-      play(node.firstChild, [{ transform: "scale(.4) rotate(-18deg)", opacity: 0 }, { transform: "scale(1.12) rotate(4deg)", opacity: 1, offset: .6 }, { transform: "none", opacity: 1 }],
-        { duration: 620, delay: 140, easing: "cubic-bezier(.2,1.2,.3,1)", fill: "backwards" });
+      // Floats down into place on a spring, the icon pops, the words follow.
+      play(node, [{ transform: "translateY(-30px) scale(.9)", filter: "blur(10px)" }, { transform: "none", filter: "blur(0)" }],
+        { duration: 640, easing: spring("bounce") });
+      play(node, [{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
+      play(node.firstChild, [{ transform: "scale(.4) rotate(-18deg)", opacity: 0 }, { transform: "none", opacity: 1 }],
+        { duration: 620, delay: 120, easing: spring("bounce"), fill: "backwards" });
       [title, text, node.querySelector("button")].filter(Boolean).forEach((n, i) =>
-        play(n, [{ opacity: 0, transform: "translateY(7px)" }, { opacity: 1, transform: "none" }], { duration: 380, delay: 200 + i * 70, easing: "ease-out", fill: "backwards" }));
+        play(n, [{ opacity: 0, transform: "translateY(7px)" }, { opacity: 1, transform: "none" }], { duration: 460, delay: 180 + i * 60, easing: spring(), fill: "backwards" }));
     }
     p.clock = play(bar, [{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }], { duration: d.ttl || 6000, easing: "linear", fill: "forwards" });
     if (p.clock) p.clock.onfinish = () => hide(p);
@@ -205,7 +227,7 @@ export function hudBar(cells) {
     if (c.meter) {
       const meter = h(`div.rh-meter${c.meter === "zones" ? ".rh-zones" : ""}`);
       if (c.meter === "band") meter.append(hs("i.rh-band", { style: `left:${(c.band?.[0] ?? .3) * 100}%;right:${(1 - (c.band?.[1] ?? .7)) * 100}%` }));
-      at = hs("i.rh-at", { style: "left:50%" });
+      at = hs("i.rh-at", { style: "--at:50%" });
       meter.append(at); cell.append(meter);
     }
     cell.append(sub);
@@ -221,6 +243,7 @@ export function hudBar(cells) {
     g.style.background = `radial-gradient(closest-side,${ink}55,transparent)`;
     play(g, [{ opacity: 0, scale: .8 }, { opacity: 1, scale: 1.05, offset: .3 }, { opacity: 0, scale: 1.15 }], { duration: 1500, easing: "ease-out" });
     play(p.value, [{ scale: 1 }, { scale: 1.07, offset: .25 }, { scale: 1 }], { duration: 700, easing: "cubic-bezier(.2,1.4,.3,1)" });
+    play(p.value, [{ translate: "0 0" }, { translate: "0 -2px", offset: .25 }, { translate: "0 0" }], { duration: 700, easing: spring("bounce"), composite: "add" });
   };
   let shape = "";
   return {
@@ -241,7 +264,7 @@ export function hudBar(cells) {
         }
         p.sub.hidden = !s;
       }
-      if (p.at && at != null && Number.isFinite(at)) p.at.style.left = (Math.max(0, Math.min(1, at)) * 100).toFixed(1) + "%";
+      if (p.at && at != null && Number.isFinite(at)) p.at.style.setProperty("--at", (Math.max(0, Math.min(1, at)) * 100).toFixed(1) + "%");
       if (hidden != null && p.cell.hidden !== hidden) p.cell.hidden = hidden;
     },
     // heights: elevations sampled evenly along the road, past then ahead;
