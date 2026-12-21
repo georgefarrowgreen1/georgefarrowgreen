@@ -5,10 +5,18 @@ import WebKit
 struct RideWindow: NSViewRepresentable {
   let host: Host
   func makeNSView(context: Context) -> NSView {
-    DispatchQueue.main.async { host.view.window?.setFrameAutosaveName("AstraRideWindow") }
+    DispatchQueue.main.async { adopt() }
     return host.view
   }
-  func updateNSView(_ view: NSView, context: Context) {}
+  // Again on later updates, in case the view reached its window late or
+  // AppKit rebuilt the title bar's buttons. Adopting is idempotent.
+  func updateNSView(_ view: NSView, context: Context) { adopt() }
+  private func adopt() {
+    let host = self.host
+    guard let window = host.view.window else { return }
+    // The page has a recorder open from launch until it goes home.
+    host.displays.adopt(window) { [weak host] in host?.riding == true }
+  }
 }
 
 private struct AccountSheet: NSViewRepresentable {
@@ -267,30 +275,163 @@ extension View {
   }
 }
 
+// MARK: Motion
+//
+// One small vocabulary for every native screen, so a pill, a sensor row and a
+// page change all move alike. Springs settle on their own and nothing loops
+// unless it shows work in progress. Reduce Motion turns movement into a plain
+// fade (`Motion.fade`) or none at all (`Motion.or`).
+enum Motion {
+  /// Hover, toggles and small reflows: quick, with a hint of bounce.
+  static let snappy = Animation.snappy(duration:0.26,extraBounce:0.06)
+  /// Something arriving that matters: a sensor connected, a code copied.
+  static let bouncy = Animation.bouncy(duration:0.46,extraBounce:0.12)
+  /// Pages, sections and notices changing place.
+  static let smooth = Animation.smooth(duration:0.38)
+  /// Press-down feedback. Short and firm, like a physical key.
+  static let press = Animation.spring(response:0.2,dampingFraction:0.64)
+  /// The motion, or nothing when Reduce Motion is on.
+  static func or(_ reduce:Bool,_ motion:Animation) -> Animation? { reduce ? nil : motion }
+  /// The motion, or a short fade when Reduce Motion is on.
+  static func fade(_ reduce:Bool,_ motion:Animation) -> Animation { reduce ? .easeOut(duration:0.18) : motion }
+}
+
+/// A view arriving: it rises a little into focus and scale, then leaves the
+/// same way, slightly quicker. Blur is for small views only.
+struct Lift: ViewModifier {
+  var y:CGFloat = 0
+  var scale:CGFloat = 1
+  var blur:CGFloat = 0
+  var opacity:Double = 1
+  static let rest = Lift()
+  func body(content: Content) -> some View {
+    content.scaleEffect(scale).blur(radius:blur).offset(y:y).opacity(opacity)
+  }
+}
+
+extension AnyTransition {
+  @MainActor static func lift(_ reduce:Bool, y:CGFloat = 10, blur:CGFloat = 6) -> AnyTransition {
+    if reduce { return .opacity }
+    return .asymmetric(
+      insertion:.modifier(active:Lift(y:y,scale:0.96,blur:blur,opacity:0),identity:.rest),
+      removal:.modifier(active:Lift(y:-y*0.6,scale:0.98,blur:blur*0.6,opacity:0),identity:.rest))
+  }
+}
+
+/// Hover lifts and brightens a control a touch; pressing sinks it. Both on springs.
+private struct Springy<Label: View>: View {
+  let label:Label
+  let pressed:Bool
+  let enabled:Bool
+  var grow:CGFloat = 1.02
+  var sink:CGFloat = 0.965
+  @Environment(\.accessibilityReduceMotion) private var reduce
+  @State private var hover = false
+  var body: some View {
+    label
+      .brightness(hover && enabled && !pressed ? 0.06 : 0)
+      .scaleEffect(reduce || !enabled ? 1 : pressed ? sink : hover ? grow : 1)
+      .animation(Motion.or(reduce,Motion.press),value:pressed)
+      .animation(Motion.or(reduce,Motion.snappy),value:hover)
+      .onHover { hover = $0 }
+  }
+}
+
 /// Exactly one per screen: Ride now on Home.
 private struct MintButton: ButtonStyle {
   @Environment(\.isEnabled) var enabled
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label
+    Springy(label:configuration.label
       .font(.system(size:17,weight:.semibold,design:.rounded))
+      .lineLimit(1).fixedSize()
       .foregroundStyle(mintInk)
       .padding(.horizontal,26).frame(minHeight:52)
       .background(mint,in:Capsule(style:.circular))
-      .shadow(color:mint.opacity(0.22),radius:14,y:6)
-      .opacity(enabled ? configuration.isPressed ? 0.82 : 1 : 0.5)
+      .shadow(color:mint.opacity(configuration.isPressed ? 0.12 : 0.24),radius:configuration.isPressed ? 8 : 14,y:configuration.isPressed ? 3 : 6)
+      .opacity(enabled ? configuration.isPressed ? 0.9 : 1 : 0.5),
+      pressed:configuration.isPressed,enabled:enabled,grow:1.03,sink:0.96)
   }
 }
 
 private struct QuietButton: ButtonStyle {
-  var outlined = false
   @Environment(\.isEnabled) var enabled
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label
+    Springy(label:configuration.label
       .font(.system(size:16,weight:.semibold,design:.rounded))
+      .lineLimit(1).fixedSize()
       .foregroundStyle(Color.white)
       .padding(.horizontal,22).frame(minHeight:52)
-      .background(outlined ? Color.clear : raised,in:Capsule(style:.circular))
-      .opacity(enabled ? configuration.isPressed ? 0.78 : 1 : 0.5)
+      .background(raised,in:Capsule(style:.circular))
+      .opacity(enabled ? configuration.isPressed ? 0.85 : 1 : 0.5),
+      pressed:configuration.isPressed,enabled:enabled)
+  }
+}
+
+/// Sidebar rows highlight in place, as Finder's do, rather than growing.
+private struct SidebarRow: ButtonStyle {
+  @Environment(\.isEnabled) var enabled
+  func makeBody(configuration: Configuration) -> some View {
+    Highlight(label:configuration.label,pressed:configuration.isPressed,enabled:enabled)
+  }
+  private struct Highlight<Label: View>: View {
+    let label:Label
+    let pressed:Bool
+    let enabled:Bool
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var hover = false
+    var body: some View {
+      label
+        .background(Color.white.opacity(!enabled ? 0 : pressed ? 0.12 : hover ? 0.065 : 0),
+          in:RoundedRectangle(cornerRadius:8,style:.continuous))
+        .opacity(enabled ? 1 : 0.5)
+        .scaleEffect(reduce || !pressed ? 1 : 0.985)
+        .animation(Motion.or(reduce,Motion.snappy),value:hover)
+        .animation(Motion.or(reduce,Motion.press),value:pressed)
+        .onHover { hover = $0 }
+    }
+  }
+}
+
+/// Labels inside full-width pills: symbol, then title, both leading, so a
+/// column of pills lines up on its text.
+private struct PillLabel: LabelStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing:8) {
+      configuration.icon.frame(width:18).accessibilityHidden(true)
+      configuration.title
+      Spacer(minLength:0)
+    }.frame(maxWidth:.infinity)
+  }
+}
+
+/// Liquid Glass shapes that sit side by side blend and morph together on
+/// macOS 26. Elsewhere it is a plain container.
+struct GlassGroup<Content: View>: View {
+  var spacing:CGFloat = 12
+  @ViewBuilder let content:Content
+  var body: some View {
+    #if compiler(>=6.2)
+    if #available(macOS 26.0, *) {
+      GlassEffectContainer(spacing:spacing) { content }
+    } else { content }
+    #else
+    content
+    #endif
+  }
+}
+
+/// A one-shot pop when `trigger` changes: a connected sensor, a copied code.
+/// Still when Reduce Motion is on.
+private struct Pop<Trigger: Equatable>: ViewModifier {
+  let trigger:Trigger
+  var scale:CGFloat = 1.6
+  @Environment(\.accessibilityReduceMotion) private var reduce
+  func body(content: Content) -> some View {
+    if reduce { content } else {
+      content.phaseAnimator([false,true],trigger:trigger) { view, up in
+        view.scaleEffect(up ? scale : 1)
+      } animation: { up in up ? Animation.spring(response:0.18,dampingFraction:0.5) : Motion.bouncy }
+    }
   }
 }
 
@@ -308,22 +449,13 @@ private extension RideDestination {
   }
 }
 
-private extension SensorRole {
-  var light: Color {
-    switch self {
-    case .trainer: return sky
-    case .power: return dawn
-    case .heart: return bloom
-    case .cadence: return iris
-    }
-  }
-}
-
 // The 26 SDK supplies native refraction. Older systems get the same silhouettes,
 // legible ink and bevel using materials. Reduced transparency skips both paths.
 private struct Lens<S: InsettableShape>: ViewModifier {
   let plate: S
   let primary: Bool
+  // A control: native glass answers the pointer itself on macOS 26.
+  var interactive = false
   @Environment(\.accessibilityReduceTransparency) private var reduce
   @Environment(\.colorSchemeContrast) private var contrast
   private var solid: Bool { reduce || contrast == .increased }
@@ -340,9 +472,10 @@ private struct Lens<S: InsettableShape>: ViewModifier {
     } else {
       #if compiler(>=6.2)
       if #available(macOS 26.0, *) {
+        let glass = Glass.regular.tint(primary ? pearl.opacity(0.52) : ink.opacity(0.27))
         content
           .background(primary ? pearl.opacity(0.81) : ink.opacity(0.38),in:plate)
-          .glassEffect(.regular.tint(primary ? pearl.opacity(0.52) : ink.opacity(0.27)),in:plate)
+          .glassEffect(interactive ? glass.interactive() : glass,in:plate)
       } else { material(content) }
       #else
       material(content)
@@ -376,8 +509,8 @@ extension View {
   func astraGlass(_ radius:CGFloat) -> some View {
     modifier(Lens(plate:RoundedRectangle(cornerRadius:radius,style:.continuous),primary:false))
   }
-  func astraCapsule(primary:Bool = false) -> some View {
-    modifier(Lens(plate:Capsule(style:.circular),primary:primary))
+  func astraCapsule(primary:Bool = false, interactive:Bool = false) -> some View {
+    modifier(Lens(plate:Capsule(style:.circular),primary:primary,interactive:interactive))
   }
 }
 
@@ -403,27 +536,11 @@ struct SymbolWell: View {
   }
 }
 
-private struct SoftPress: ButtonStyle {
+struct SoftPress: ButtonStyle {
   @Environment(\.isEnabled) var enabled
-  @Environment(\.accessibilityReduceMotion) var reduceMotion
   func makeBody(configuration: Configuration) -> some View {
-    Pressed(configuration:configuration,enabled:enabled,reduceMotion:reduceMotion)
-  }
-  private struct Pressed: View {
-    let configuration:ButtonStyleConfiguration
-    let enabled:Bool
-    let reduceMotion:Bool
-    @State private var hover = false
-    var body: some View {
-      let down = configuration.isPressed
-      configuration.label
-        .opacity(enabled ? down ? 0.81 : 1 : 0.61)
-        .brightness(hover && enabled ? 0.06 : 0)
-        .scaleEffect(reduceMotion || !enabled ? 1 : down ? 0.965 : hover ? 1.02 : 1)
-        .animation(reduceMotion ? nil : .easeOut(duration:0.15),value:hover)
-        .animation(reduceMotion ? nil : .easeOut(duration:0.11),value:down)
-        .onHover { hover = $0 }
-    }
+    Springy(label:configuration.label.opacity(enabled ? configuration.isPressed ? 0.84 : 1 : 0.61),
+      pressed:configuration.isPressed,enabled:enabled)
   }
 }
 
@@ -432,13 +549,16 @@ struct GlassPill: ButtonStyle {
   var compact = false
   @Environment(\.isEnabled) var enabled
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label
+    Springy(label:configuration.label
       .font(.system(size:compact ? 13 : 15,weight:.semibold,design:.rounded))
+      // A pill is one line: it shrinks its text a little before it would wrap.
+      .lineLimit(1).minimumScaleFactor(0.82)
       .foregroundStyle(primary ? ink : Color.white)
       .padding(.horizontal,compact ? 14 : 18)
       .frame(minHeight:compact ? 32 : 44)
-      .astraCapsule(primary:primary)
-      .opacity(enabled ? configuration.isPressed ? 0.74 : 1 : 0.54)
+      .astraCapsule(primary:primary,interactive:enabled)
+      .opacity(enabled ? configuration.isPressed ? 0.82 : 1 : 0.54),
+      pressed:configuration.isPressed,enabled:enabled,grow:compact ? 1.03 : 1.02,sink:0.96)
   }
 }
 
@@ -514,6 +634,8 @@ struct AstraRecoveryReceipt: View {
   let done:() -> Void
   @State private var copied = false
   @State private var copyFailed = false
+  @State private var copies = 0
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private func copyCode() {
     let board = NSPasteboard.general
     let item = NSPasteboardItem()
@@ -524,6 +646,7 @@ struct AstraRecoveryReceipt: View {
     copied = board.writeObjects([item])
     copyFailed = !copied
     guard copied else { return }
+    copies += 1
     let change = board.changeCount
     AccessibilityNotification.Announcement("Recovery code copied for one minute.").post()
     Task { @MainActor in
@@ -534,6 +657,7 @@ struct AstraRecoveryReceipt: View {
   var body: some View {
     VStack(alignment:.leading,spacing:16) {
       SymbolWell(symbol:"key.fill",color:pearl,size:44)
+        .symbolEffect(.bounce,value:reduceMotion ? 0 : copies)
       Text("Save your recovery code").font(.system(size:29,weight:.bold,design:.rounded))
         .accessibilityAddTraits(.isHeader)
       Text("Keep this code in a password manager. You’ll need it if you forget your Astra password. It works once and won’t be shown again.")
@@ -542,21 +666,27 @@ struct AstraRecoveryReceipt: View {
         .lineLimit(1).minimumScaleFactor(0.73).padding(14).frame(maxWidth:.infinity)
         .background(ink.opacity(0.85),in:RoundedRectangle(cornerRadius:15))
         .foregroundStyle(pearl).privacySensitive()
-      if copyFailed {
-        Label("Copy failed. Write down your code before continuing.",systemImage:"exclamationmark.circle")
-          .font(.callout).foregroundStyle(dawn)
-      } else if copied {
-        Text("Copied. Astra clears this copy after one minute while the app is open.").font(.callout)
-      }
+      Group {
+        if copyFailed {
+          Label("Copy failed. Write down your code before continuing.",systemImage:"exclamationmark.circle")
+            .font(.callout).foregroundStyle(dawn)
+        } else if copied {
+          Label("Copied. Astra clears this copy after one minute while the app is open.",systemImage:"checkmark.circle.fill")
+            .font(.callout)
+        }
+      }.transition(.lift(reduceMotion,y:-6,blur:3))
       HStack(spacing:12) {
         Button(action:copyCode) {
-          Label("Copy code",systemImage:"doc.on.doc")
+          Label(copied ? "Copied" : "Copy code",systemImage:copied ? "checkmark" : "doc.on.doc")
+            .contentTransition(.symbolEffect(.replace))
         }.buttonStyle(GlassPill())
         Spacer(minLength:0)
         Button("I’ve saved my code",action:done).buttonStyle(GlassPill(primary:true))
           .accessibilityHint("Dismisses this code permanently.")
       }
     }.padding(26).frame(maxWidth:540,alignment:.leading).astraGlass(34)
+      .animation(Motion.fade(reduceMotion,Motion.bouncy),value:copied)
+      .animation(Motion.fade(reduceMotion,Motion.bouncy),value:copyFailed)
   }
 }
 
@@ -572,6 +702,7 @@ private struct AstraLogin: View {
   @State private var recoveryCode = ""
   @State private var issue = ""
   @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private var newPassword: Bool { access == .create || access == .recover }
   private var message: String { issue.isEmpty ? host.status : issue }
 
@@ -659,6 +790,8 @@ private struct AstraLogin: View {
       }.font(.system(size:15)).padding(.horizontal,13).frame(minHeight:40)
         .background(ink.opacity(contrast == .increased ? 1 : 0.64),in:shape)
         .overlay(shape.strokeBorder(border,lineWidth:active ? 2 : 1).allowsHitTesting(false))
+        .shadow(color:pearl.opacity(active && !reduceMotion ? 0.28 : 0),radius:8)
+        .animation(Motion.or(reduceMotion,Motion.snappy),value:active)
         .contentShape(shape).onTapGesture { focus = field }
     }
   }
@@ -694,6 +827,8 @@ private struct AstraLogin: View {
         Label(message,systemImage:"exclamationmark.circle.fill")
           .font(.callout.weight(.medium)).foregroundStyle(dawn)
           .fixedSize(horizontal:false,vertical:true)
+          .symbolEffect(.bounce,value:reduceMotion ? "" : message)
+          .transition(.lift(reduceMotion,y:-6,blur:3))
       }
       Button(action:submit) {
         HStack(spacing:10) {
@@ -704,7 +839,7 @@ private struct AstraLogin: View {
             Text(access.action)
             Image(systemName:"arrow.right").accessibilityHidden(true)
           }
-        }.frame(maxWidth:.infinity)
+        }.frame(maxWidth:.infinity).contentTransition(.opacity)
       }.buttonStyle(GlassPill(primary:true)).keyboardShortcut(.defaultAction)
       if access == .signIn {
         Button { access = .recover } label: {
@@ -713,6 +848,9 @@ private struct AstraLogin: View {
         }.buttonStyle(SoftPress())
       }
     }.padding(22).astraGlass(32).disabled(!host.ready)
+      .animation(Motion.fade(reduceMotion,Motion.smooth),value:access)
+      .animation(Motion.fade(reduceMotion,Motion.snappy),value:message)
+      .animation(Motion.fade(reduceMotion,Motion.snappy),value:host.busy)
       .onAppear(perform:startStep)
       .onChange(of:access) { _,_ in startStep() }
       .onChange(of:message) { _,text in
@@ -732,200 +870,6 @@ struct AstraWindow: View {
   @Environment(\.colorSchemeContrast) private var contrast
   private var opaque:Bool { contrast == .increased }
 
-  private func feature(_ item:RideDestination) -> some View {
-    let primary = item == .ride
-    return Button { host.launch(item) } label: {
-      HStack(spacing:12) {
-        SymbolWell(symbol:item.symbol,color:item.light,size:48,dark:primary)
-        VStack(alignment:.leading,spacing:3) {
-          Text(item.label).font(.system(size:23,weight:.bold,design:.rounded))
-          Text(item.detail).font(.system(size:14,weight:.medium)).opacity(0.92)
-        }.lineLimit(1).minimumScaleFactor(0.8)
-        Spacer(minLength:0)
-        Image(systemName:"arrow.up.right").font(.system(size:16,weight:.bold))
-      }
-      .foregroundStyle(primary ? ink : Color.white)
-      .padding(.leading,16).padding(.trailing,21)
-      .frame(maxWidth:.infinity,minHeight:88)
-      .astraCapsule(primary:primary)
-    }.buttonStyle(SoftPress()).accessibilityLabel(item.label).accessibilityHint(item.detail)
-  }
-
-  private func shortcut(_ item:RideDestination,online:Bool,standalone:Bool) -> some View {
-    let available = item.available(online:online)
-    let detail = available ? item.detail : "Sign in to join"
-    return Button { host.launch(item) } label: {
-      VStack(spacing:8) {
-        SymbolWell(symbol:item.symbol,color:item.light,size:44)
-        Text(item.label).font(.system(size:15,weight:.semibold,design:.rounded))
-          .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.82)
-        if standalone {
-          Text(detail).font(.callout).foregroundStyle(.white.opacity(0.86))
-            .lineLimit(1).minimumScaleFactor(0.83)
-        }
-      }.frame(maxWidth:.infinity,minHeight:96).contentShape(Rectangle())
-    }.buttonStyle(SoftPress()).disabled(!available)
-      .accessibilityLabel(item.label).accessibilityHint(detail).help(detail)
-  }
-
-  private var expedition: some View {
-    let item = RideDestination.crossing
-    let crossing = host.passport?.crossing
-    let detail = crossing?.detail ?? item.detail
-    return Button { host.launch(item) } label: {
-      HStack(spacing:12) {
-        SymbolWell(symbol:item.symbol,color:item.light,size:42)
-        VStack(alignment:.leading,spacing:2) {
-          Text(item.label).font(.system(size:19,weight:.bold,design:.rounded))
-          Text(detail).font(.system(size:14,weight:.medium)).opacity(0.9)
-        }.lineLimit(1).minimumScaleFactor(0.8)
-        Spacer(minLength:0)
-        if let crossing {
-          ProgressView(value:Double(crossing.percent),total:100)
-            .progressViewStyle(.linear).tint(pearl).frame(maxWidth:112).accessibilityHidden(true)
-        }
-        Image(systemName:"chevron.right").font(.system(size:15,weight:.bold))
-      }
-      .foregroundStyle(.white)
-      .padding(.leading,18).padding(.trailing,24)
-      .frame(maxWidth:.infinity,minHeight:66)
-      .astraGlass(33)
-    }.buttonStyle(SoftPress()).accessibilityLabel(item.label).accessibilityValue(detail)
-  }
-
-  private func rideChoices(online:Bool) -> some View {
-    let p = host.passport
-    let recent = p?.last
-    return HStack(spacing:12) {
-      Button { host.launch(option:recent == nil ? "onboarding" : "quick") } label: {
-        HStack(spacing:8) {
-          Image(systemName:recent == nil ? "checklist" : "bolt.fill").foregroundStyle(pearl)
-          Text(recent == nil ? "Guided setup" : "Quick Ride").font(.headline)
-          if let recent { Text(recent).lineLimit(1).foregroundStyle(.white.opacity(0.88)) }
-          Spacer(minLength:0)
-        }.padding(.horizontal,16).frame(minHeight:44).astraCapsule()
-      }.buttonStyle(SoftPress()).help(recent == nil ? "Set up your rider, bike and devices." :
-        "Reuse your last setup. A recent solo ride can start once you pedal with a paired power source.")
-      Menu {
-        if let p, !p.favorites.isEmpty {
-          Section("Favourite routes") {
-            ForEach(p.favorites.indices,id:\.self) { i in
-              Button(p.favorites[i]) { host.launch(option:"favorite",favorite:i) }
-            }
-          }
-        }
-        Button("Pre-ride check") { host.launch(option:"checks") }
-        if online { Button("Route from phone") { host.launch(option:"handoff") } }
-        if recent != nil { Button("Guided setup") { host.launch(option:"onboarding") } }
-      } label: {
-        Label("Ride options",systemImage:"star").font(.headline)
-          .padding(.horizontal,14).frame(minHeight:44).astraCapsule()
-      }.menuStyle(.borderlessButton).fixedSize()
-    }
-  }
-
-  private func launchpad(online:Bool, standalone:Bool) -> some View {
-    VStack(alignment:.leading,spacing:12) {
-      VStack(alignment:.leading,spacing:8) {
-        HStack(spacing:10) {
-          Text("Ready to ride?")
-          .font(.system(size:42,weight:.bold,design:.rounded)).tracking(-1.4)
-          .lineLimit(1).minimumScaleFactor(0.76)
-          .shadow(color:.black.opacity(0.62),radius:10,y:3)
-          .accessibilityAddTraits(.isHeader)
-          if let p = host.passport {
-            Spacer(minLength:2)
-            Label(p.bike,systemImage:"bicycle").font(.headline)
-              .lineLimit(1).padding(.horizontal,12).frame(height:34).astraCapsule()
-          }
-        }
-        if let p = host.passport, p.rides > 0 {
-          HStack(spacing:17) {
-            Label(p.distance.formatted() + (p.imperial ? " mi" : " km"), systemImage:"road.lanes")
-            Label(p.rides.formatted() + (p.rides == 1 ? " ride" : " rides"), systemImage:"bicycle")
-            Label(p.peaks.formatted() + (p.peaks == 1 ? " summit" : " summits"), systemImage:"mountain.2")
-          }.monospacedDigit().font(.headline).lineLimit(1).minimumScaleFactor(0.74)
-            .accessibilityElement(children:.combine)
-        }
-      }.padding(.leading,6)
-      HStack(spacing:14) {
-        feature(.ride)
-        feature(.explore)
-      }
-      rideChoices(online:online)
-      expedition
-      HStack(spacing:0) {
-        ForEach([RideDestination.race,.clubhouse,.garage,.progress].filter { !standalone || $0 != .clubhouse },id:\.rawValue) { item in
-          if item != .race { Rectangle().fill(.white.opacity(0.16)).frame(width:1,height:40) }
-          shortcut(item,online:online,standalone:standalone)
-        }
-      }.padding(.horizontal,6).padding(.vertical,8).astraGlass(38)
-    }.disabled(!host.ready)
-  }
-
-  private func sensor(_ role:SensorRole) -> some View {
-    let link = host.paired[role]
-    let integrated = role == .power && host.paired.powerViaTrainer
-    let action = integrated ? "Change" : link == nil ? "Pair" : "Disconnect"
-    return HStack(spacing:11) {
-      SymbolWell(symbol:role.symbol,color:role.light,size:37)
-      VStack(alignment:.leading,spacing:3) {
-        Text(role.label).font(.system(size:14,weight:.semibold))
-          .lineLimit(1).minimumScaleFactor(0.84)
-        if let link {
-          Label(link.name,systemImage:"checkmark.circle.fill").font(.caption).foregroundStyle(pearl)
-            .lineLimit(1).help(link.name)
-        } else if integrated {
-          Label("Via trainer",systemImage:"checkmark.circle.fill").font(.caption).foregroundStyle(pearl)
-            .help("Your smart trainer supports power. Choose Change to pair a separate meter.")
-        }
-      }
-      Spacer(minLength:0)
-      if host.pairing == role {
-        ProgressView().controlSize(.small).accessibilityLabel("Pairing " + role.label)
-      } else {
-        Button(action) { host.pair(role) }.buttonStyle(GlassPill(compact:true))
-          .disabled(!host.ready).accessibilityLabel(action + " " + role.label)
-      }
-    }.frame(minHeight:46)
-  }
-
-  private func switchRow(_ title:String,symbol:String,isOn:Binding<Bool>) -> some View {
-    HStack {
-      Label(title,systemImage:symbol).font(.system(size:14,weight:.semibold))
-        .accessibilityHidden(true).onTapGesture { isOn.wrappedValue.toggle() }
-      Spacer()
-      Toggle(title,isOn:isOn).labelsHidden().toggleStyle(.switch).tint(.mint)
-    }
-  }
-
-  private func devices(online: Bool, standalone: Bool) -> some View {
-    VStack(alignment:.leading,spacing:5) {
-      HStack {
-        Text("Devices").font(.system(size:23,weight:.bold,design:.rounded))
-          .accessibilityAddTraits(.isHeader)
-        Spacer()
-        Label("Mac Bluetooth",systemImage:"antenna.radiowaves.left.and.right")
-          .font(.system(size:12,weight:.semibold)).foregroundStyle(pearl)
-      }.padding(.bottom,7)
-      ForEach(SensorRole.allCases,id:\.rawValue) { role in sensor(role) }
-      Divider().padding(.vertical,6)
-      Button { host.launch(option:"checks") } label: {
-        Label("Pre-ride check",systemImage:"checkmark.circle").frame(maxWidth:.infinity)
-      }.buttonStyle(GlassPill(compact:true)).disabled(!host.ready)
-      if online {
-        switchRow("Phone Companion",symbol:"iphone",isOn:$host.companion)
-          .help("Share live directions and readings with your phone.")
-        if host.companion {
-          Text(standalone ? "Open Companion at astra.inflite.ai with this Astra account." :
-            "Fitness → Settings → Astra → Open Companion").font(.caption).foregroundStyle(pearl)
-        }
-      } else {
-        switchRow("Sync rides on sign-in",symbol:"arrow.triangle.2.circlepath",isOn:$host.autoSync)
-      }
-    }.padding(23).astraGlass(40)
-  }
-
   private func account(_ name:String, online:Bool, standalone:Bool) -> some View {
     Button { showAccount.toggle() } label: {
       HStack(spacing:8) {
@@ -933,55 +877,83 @@ struct AstraWindow: View {
           Image(systemName:"tshirt.fill").font(.title2).foregroundStyle(p.jersey)
             .shadow(color:.white.opacity(0.38),radius:2)
         } else { Image(systemName:"person.crop.circle.fill").font(.title2).foregroundStyle(pearl) }
-        Text(name).font(.system(size:14,weight:.semibold)).lineLimit(1)
-          .frame(maxWidth:online ? 203 : 164,alignment:.leading).fixedSize(horizontal:true,vertical:false)
+        Text(name).font(.system(size:14,weight:.semibold)).lineLimit(1).truncationMode(.tail)
+          .frame(maxWidth:online ? 203 : 164,alignment:.leading)
         if !online { Text("Offline").foregroundStyle(pearl).font(.caption).fixedSize().layoutPriority(2) }
         Image(systemName:"chevron.down").font(.caption.bold())
-      }.padding(.horizontal,14).frame(height:44).astraCapsule()
+          .rotationEffect(.degrees(showAccount ? 180 : 0))
+          .animation(Motion.or(reduceMotion,Motion.snappy),value:showAccount)
+      }.padding(.horizontal,14).frame(height:44).astraCapsule(interactive:true)
     }.buttonStyle(SoftPress()).accessibilityLabel("Account, " + name)
+      .accessibilityValue(online ? "" : "Offline")
       .popover(isPresented:$showAccount,arrowEdge:.bottom) {
-        VStack(alignment:.leading,spacing:13) {
-          if standalone {
-            Text("Astra account").font(.callout.weight(.semibold)).foregroundStyle(pearl)
-          }
-          Label(name,systemImage:"person.crop.circle").font(.headline).lineLimit(2)
-          if standalone {
-            Button {
-              showAccount = false
-              access = .renew
-            } label: {
-              Label("Recovery code",systemImage:"key")
-            }.buttonStyle(GlassPill(primary:true))
-              .accessibilityHint("Generate a new recovery code with your current password.")
-            Divider()
-            Button("Account settings in browser") {
-              showAccount = false
-              NSWorkspace.shared.open(URL(string:"https://astra.inflite.ai/#account")!)
-            }.buttonStyle(GlassPill())
-            if host.remembered {
-              Button("Switch rider") { showAccount=false; host.signOut(switching:true) }
-                .buttonStyle(GlassPill())
-              Text("Switching keeps your sign-in in Keychain. Signing out removes it.").font(.caption)
-            }
-            Text("Signing out keeps your saved FIT files on this Mac.")
-              .font(.callout).fixedSize(horizontal:false,vertical:true)
-          }
-          if !online {
-            Button("Sign in with InFlite") { showAccount=false; host.signIn() }.buttonStyle(GlassPill(primary:true))
-          }
-          Button("Sign out") { showAccount=false; host.signOut() }.buttonStyle(GlassPill())
-        }.padding(18).frame(maxWidth:310).disabled(!host.ready)
+        accountCard(name,online:online,standalone:standalone)
       }
+  }
+
+  /// The account popover. Every action is a full-width pill, primary first.
+  func accountCard(_ name:String, online:Bool, standalone:Bool) -> some View {
+    VStack(alignment:.leading,spacing:12) {
+      VStack(alignment:.leading,spacing:3) {
+        Text(standalone ? "Astra account" : online ? "InFlite account" : "Riding offline")
+          .font(.callout.weight(.semibold)).foregroundStyle(pearl)
+        Label(name,systemImage:"person.crop.circle").font(.headline).lineLimit(2)
+      }.accessibilityElement(children:.combine)
+      if !online {
+        Button { showAccount=false; host.signIn() } label: {
+          Label("Sign in with InFlite",systemImage:"person.badge.key")
+        }.buttonStyle(GlassPill(primary:true))
+      }
+      if standalone {
+        Button {
+          showAccount = false
+          access = .renew
+        } label: {
+          Label("Recovery code",systemImage:"key")
+        }.buttonStyle(GlassPill(primary:online))
+          .accessibilityHint("Generate a new recovery code with your current password.")
+        Button {
+          showAccount = false
+          NSWorkspace.shared.open(URL(string:"https://astra.inflite.ai/#account")!)
+        } label: {
+          Label("Account settings in browser",systemImage:"safari")
+        }.buttonStyle(GlassPill())
+      }
+      Divider()
+      if standalone && host.remembered {
+        Button {
+          showAccount=false; host.signOut(switching:true)
+        } label: {
+          Label("Switch rider",systemImage:"person.2")
+        }.buttonStyle(GlassPill())
+      }
+      Button {
+        showAccount=false; host.signOut()
+      } label: {
+        Label("Sign out",systemImage:"rectangle.portrait.and.arrow.right")
+      }.buttonStyle(GlassPill())
+      Text(standalone && host.remembered ?
+        "Switching keeps your sign-in in Keychain. Signing out removes it. Your FIT files stay on this Mac." :
+        "Signing out keeps your saved rides and FIT files on this Mac.")
+        .font(.caption).foregroundStyle(.white.opacity(0.8)).fixedSize(horizontal:false,vertical:true)
+    }
+    .labelStyle(PillLabel())
+    .padding(18).frame(width:320).fixedSize(horizontal:false,vertical:true).disabled(!host.ready)
+    .foregroundStyle(.white).background(night.opacity(0.6))
+    .preferredColorScheme(.dark)
   }
 
   private func updates(standalone:Bool) -> some View {
     Button { showUpdates.toggle() } label: {
       Image(systemName:"gearshape").font(.system(size:19,weight:.medium))
-        .frame(width:44,height:44).astraCapsule()
+        .rotationEffect(.degrees(showUpdates && !reduceMotion ? 60 : 0))
+        .animation(Motion.or(reduceMotion,Motion.bouncy),value:showUpdates)
+        .frame(width:44,height:44).astraCapsule(interactive:true)
         .overlay(alignment:.topTrailing) {
-          if host.fetching { ProgressView().controlSize(.mini) }
+          if host.fetching { ProgressView().controlSize(.mini).transition(.opacity) }
         }
     }.buttonStyle(SoftPress()).accessibilityLabel("Settings and updates")
+      .accessibilityValue(host.fetching ? "Checking for ride updates" : "")
       .help("Settings and updates")
       .popover(isPresented:$showUpdates,arrowEdge:.bottom) {
         settings(standalone:standalone)
@@ -1000,25 +972,45 @@ struct AstraWindow: View {
   }
 
   func settings(standalone:Bool) -> some View {
-    VStack(alignment:.leading,spacing:16) {
+    VStack(alignment:.leading,spacing:14) {
+      Text(standalone ? "Astra settings" : "Settings").font(.title2.bold()).accessibilityAddTraits(.isHeader)
       if standalone {
-        Text("Astra settings").font(.title2.bold()).accessibilityAddTraits(.isHeader)
         info("doc","Ride files","Choose Save FIT on Mac when you finish a ride.")
         info("icloud","Bike and kit","Open Cloud setup in Garage, then choose Save to Astra or Load from Astra.")
         Divider()
       }
-      Text(AstraDiagnostics.shared.releaseTitle(host.version)).font(.headline)
-      Text("A crash is sent to InFlite’s status page. The fuller log stays on this Mac until you attach it to a support email.")
-        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-      HStack {
-        Button("Contact support") { AstraDiagnostics.shared.contact() }
-        Button("Save diagnostics") { AstraDiagnostics.shared.export() }
+      VStack(alignment:.leading,spacing:6) {
+        Text(AstraDiagnostics.shared.releaseTitle(host.version)).font(.headline)
+        Toggle("Download world updates in background",isOn:$host.automaticWorld)
+          .toggleStyle(.switch).tint(mint).font(.callout)
+        Button {
+          showUpdates=false; host.updates()
+        } label: {
+          HStack(spacing:8) {
+            if host.fetching { ProgressView().controlSize(.small).accessibilityHidden(true) }
+            else { Image(systemName:"arrow.down.circle").accessibilityHidden(true) }
+            Text(host.updateLabel).contentTransition(.opacity)
+          }.frame(maxWidth:.infinity)
+        }.buttonStyle(GlassPill(primary:true)).disabled(!host.ready || host.fetching)
       }
-      Toggle("Download world updates in background",isOn:$host.automaticWorld)
-        .toggleStyle(.switch).tint(.mint)
-      Button(host.updateLabel) { showUpdates=false; host.updates() }
-        .buttonStyle(GlassPill(primary:true)).disabled(!host.ready || host.fetching)
-    }.padding(20).frame(width:standalone ? 360 : 340)
+      Divider()
+      VStack(alignment:.leading,spacing:8) {
+        Text("Help").font(.headline)
+        Text("A crash report goes to InFlite’s status page. The fuller log stays on this Mac until you attach it to a support email.")
+          .font(.caption).foregroundStyle(.white.opacity(0.8)).fixedSize(horizontal:false,vertical:true)
+        Button { AstraDiagnostics.shared.contact() } label: {
+          Label("Contact support",systemImage:"envelope")
+        }.buttonStyle(GlassPill(compact:true))
+        Button { AstraDiagnostics.shared.export() } label: {
+          Label("Save diagnostics",systemImage:"square.and.arrow.down")
+        }.buttonStyle(GlassPill(compact:true))
+      }
+    }
+    .labelStyle(PillLabel())
+    .padding(20).frame(width:standalone ? 360 : 340)
+    .fixedSize(horizontal:false,vertical:true)
+    .foregroundStyle(.white).background(night.opacity(0.6))
+    .preferredColorScheme(.dark)
   }
 
   private func header(_ rider: String?, online: Bool, standalone: Bool) -> some View {
@@ -1043,26 +1035,30 @@ struct AstraWindow: View {
   }
 
   @ViewBuilder private func headerControls(_ rider: String?, online: Bool, standalone: Bool) -> some View {
-    HStack(spacing:12) {
+    GlassGroup(spacing:12) { HStack(spacing:12) {
       if let name = rider {
         if online && !standalone {
           Button { host.launch(watch:true) } label: {
             Label("Astra TV",systemImage:"play.fill")
-          }.buttonStyle(GlassPill()).disabled(!host.ready)
+          }.buttonStyle(GlassPill()).fixedSize().disabled(!host.ready)
         } else if !online {
-          Button("Sign in") { host.signIn() }.buttonStyle(GlassPill(primary:true)).disabled(!host.ready)
+          Button("Sign in") { host.signIn() }.buttonStyle(GlassPill(primary:true)).fixedSize()
+            .disabled(!host.ready)
         }
         account(name,online:online,standalone:standalone)
       }
       if rider == nil && host.issuedRecoveryCode == nil {
         Button { sound.toggle() } label: {
           Image(systemName:sound.playing ? "speaker.wave.2" : "speaker.slash")
-            .font(.system(size:17)).frame(width:44,height:44).astraCapsule()
+            .font(.system(size:17))
+            .contentTransition(.symbolEffect(.replace))
+            .symbolEffect(.variableColor.iterative,isActive:sound.playing && !reduceMotion)
+            .frame(width:44,height:44).astraCapsule(interactive:true)
         }.buttonStyle(SoftPress()).accessibilityLabel(sound.playing ? "Mute mountain wind" : "Play mountain wind")
           .help(sound.playing ? "Mute mountain wind" : "Play mountain wind")
       }
       updates(standalone:standalone)
-    }
+    } }
   }
 
   private var signIn: some View {
@@ -1071,21 +1067,38 @@ struct AstraWindow: View {
         .lineLimit(1).minimumScaleFactor(0.62).shadow(color:.black.opacity(0.42),radius:14,y:4)
         .accessibilityAddTraits(.isHeader)
       if !host.engineReady {
-        ProgressView("Opening ride engine…")
+        HStack(spacing:10) {
+          ProgressView().controlSize(.small)
+          Text("Opening ride engine…").font(.headline)
+        }.padding(.horizontal,16).frame(minHeight:44).astraCapsule()
+          .accessibilityElement(children:.combine)
+          .transition(.lift(reduceMotion))
       } else {
         HStack(spacing:14) {
           Button { host.signIn() } label: {
             HStack(spacing:20) {
               Text("Sign in with InFlite")
-              Image(systemName:"arrow.right")
+              Image(systemName:"arrow.right").accessibilityHidden(true)
             }.font(.system(size:18,weight:.semibold,design:.rounded)).padding(.vertical,16).padding(.horizontal,10)
           }.buttonStyle(GlassPill(primary:true)).keyboardShortcut(.defaultAction).disabled(!host.ready)
           if host.available {
             Button("Ride offline") { host.rideOffline() }.buttonStyle(GlassPill()).disabled(!host.ready)
           }
         }
+        .transition(.lift(reduceMotion))
         Text("All InFlite accounts include Astra. No licence key needed.").foregroundStyle(pearl)
+          .transition(.opacity)
       }
+    }.animation(Motion.fade(reduceMotion,Motion.smooth),value:host.engineReady)
+  }
+
+  /// The sign-in choices share one shape: symbol, title, then an arrow at the end.
+  private func entryRow(_ title:String,symbol:String) -> some View {
+    HStack(spacing:10) {
+      Image(systemName:symbol).frame(width:18).accessibilityHidden(true)
+      Text(title)
+      Spacer(minLength:0)
+      Image(systemName:"arrow.right").accessibilityHidden(true)
     }
   }
 
@@ -1107,17 +1120,13 @@ struct AstraWindow: View {
         host.clearAccessMessage()
         page.wrappedValue = .signIn
       } label: {
-        HStack {
-          Text("Sign in to Astra")
-          Spacer()
-          Image(systemName:"arrow.right").accessibilityHidden(true)
-        }
+        entryRow("Sign in to Astra",symbol:"person.fill")
       }.buttonStyle(GlassPill())
       Button {
         host.clearAccessMessage()
         page.wrappedValue = .phone
       } label: {
-        Label("Sign in with phone",systemImage:"qrcode").frame(maxWidth:.infinity)
+        entryRow("Sign in with phone",symbol:"qrcode")
       }.buttonStyle(GlassPill())
       Divider()
       Button {
@@ -1141,9 +1150,15 @@ struct AstraWindow: View {
       if page.wrappedValue == .entry {
         VStack(alignment:.leading,spacing:16) {
           signIn
-          if !host.status.isEmpty || !host.pending.isEmpty { notices }
+          if !host.status.isEmpty || !host.pending.isEmpty { notices.transition(.lift(reduceMotion)) }
         }.frame(maxWidth:.infinity,alignment:.leading)
-        if host.engineReady { entry(page).frame(width:compact ? 336 : 390) }
+          .animation(Motion.fade(reduceMotion,Motion.smooth),value:host.status)
+          .animation(Motion.fade(reduceMotion,Motion.smooth),value:host.pending)
+          .transition(.lift(reduceMotion,y:-12,blur:0))
+        if host.engineReady {
+          entry(page).frame(width:compact ? 336 : 390)
+            .transition(.lift(reduceMotion,y:18,blur:0))
+        }
       } else {
         VStack(alignment:.leading,spacing:18) {
           Text(page.wrappedValue.title)
@@ -1166,25 +1181,48 @@ struct AstraWindow: View {
             Label(page.wrappedValue.backLabel,systemImage:"chevron.left")
           }.buttonStyle(GlassPill()).keyboardShortcut(.cancelAction).disabled(!host.ready)
         }.frame(maxWidth:.infinity,alignment:.leading)
+          .transition(.lift(reduceMotion,y:12,blur:0))
         if page.wrappedValue == .phone {
           PhoneAccess(host:host).frame(width:compact ? 408 : 446)
+            .transition(.lift(reduceMotion,y:18,blur:0))
         } else {
           AstraLogin(host:host,access:page).frame(width:compact ? 408 : 446)
+            .transition(.lift(reduceMotion,y:18,blur:0))
         }
       }
     }
   }
 
   private var notices:some View {
-    VStack(alignment:.leading,spacing:8) {
+    VStack(alignment:.leading,spacing:10) {
       if !host.status.isEmpty {
-        Text(host.status).font(.headline).fixedSize(horizontal:false,vertical:true)
+        // A status that ends in an ellipsis is work under way; anything else needs a look.
+        let working = host.status.hasSuffix("…")
+        HStack(alignment:.firstTextBaseline,spacing:10) {
+          if working {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+          } else {
+            Image(systemName:"exclamationmark.circle.fill").foregroundStyle(dawn)
+              .symbolEffect(.bounce,value:reduceMotion ? "" : host.status).accessibilityHidden(true)
+          }
+          Text(host.status).font(.headline).fixedSize(horizontal:false,vertical:true)
+            .contentTransition(.opacity)
+        }.accessibilityElement(children:.combine)
       }
       if !host.pending.isEmpty {
-        Text(host.pending).font(.callout)
-        if host.canExport { Button("Export pending FIT") { host.exportPending() }.buttonStyle(GlassPill()) }
+        HStack(alignment:.firstTextBaseline,spacing:10) {
+          Image(systemName:host.exportsUnreadable ? "exclamationmark.triangle.fill" : "arrow.triangle.2.circlepath")
+            .foregroundStyle(host.exportsUnreadable ? dawn : pearl).accessibilityHidden(true)
+          Text(host.pending).font(.callout).fixedSize(horizontal:false,vertical:true)
+        }.accessibilityElement(children:.combine)
+        if host.canExport {
+          Button { host.exportPending() } label: {
+            Label(host.exportsUnreadable ? "Export unreadable sync data" : "Export pending FIT",
+              systemImage:"square.and.arrow.up")
+          }.buttonStyle(GlassPill(compact:true)).padding(.leading,26)
+        }
       }
-    }.padding(16).astraGlass(22)
+    }.padding(16).frame(maxWidth:.infinity,alignment:.leading).astraGlass(22)
   }
 
   // MARK: Ride-first home: sidebar, one hero and a quiet column beside it.
@@ -1198,7 +1236,7 @@ struct AstraWindow: View {
         Text(item.label).font(.system(size:14,weight:.medium)).foregroundStyle(.white)
         Spacer(minLength:0)
       }.padding(.horizontal,10).frame(height:32).contentShape(Rectangle())
-    }.buttonStyle(SoftPress()).disabled(!available)
+    }.buttonStyle(SidebarRow()).disabled(!available)
       .accessibilityLabel(item.label).accessibilityHint(available ? item.detail : "Sign in to join")
       .help(available ? item.detail : "Sign in to join")
   }
@@ -1213,30 +1251,62 @@ struct AstraWindow: View {
     let link = host.paired[role]
     let integrated = role == .power && host.paired.powerViaTrainer
     let connected = link != nil || integrated
+    let searching = host.pairing == role
     // A tap pairs. Disconnecting asks for the context menu, so a stray click mid-warm-up
     // never drops the trainer.
     return Button { if !connected { host.pair(role) } } label: {
       HStack(spacing:9) {
         Circle().fill(connected ? mint : soft.opacity(0.5)).frame(width:7,height:7)
+          .shadow(color:mint.opacity(connected ? 0.7 : 0),radius:4)
+          .modifier(Pop(trigger:connected,scale:1.9))
         Text(role.label).font(.system(size:13,weight:.medium)).foregroundStyle(.white)
-          .lineLimit(1).minimumScaleFactor(0.85)
+          .lineLimit(1).fixedSize().layoutPriority(1)
         Spacer(minLength:4)
-        if host.pairing == role {
-          ProgressView().controlSize(.mini).accessibilityLabel("Pairing " + role.label)
-        } else {
-          Text(link?.name ?? (integrated ? "Via trainer" : "Pair"))
-            .font(.system(size:12,weight:.medium)).foregroundStyle(connected ? soft : mint)
-            .lineLimit(1).truncationMode(.middle).frame(maxWidth:92,alignment:.trailing)
-        }
-      }.frame(height:26).contentShape(Rectangle())
-    }.buttonStyle(SoftPress()).disabled(!host.ready)
+        Group {
+          if searching {
+            SearchingSymbol().accessibilityLabel("Pairing " + role.label)
+          } else {
+            Text(link?.name ?? (integrated ? "Via trainer" : "Pair"))
+              .font(.system(size:12,weight:.medium)).foregroundStyle(connected ? soft : mint)
+              .lineLimit(1).truncationMode(.middle).frame(maxWidth:88,alignment:.trailing)
+          }
+        }.transition(.lift(reduceMotion,y:4,blur:3))
+      }.padding(.horizontal,8).frame(height:28).contentShape(Rectangle())
+    }.buttonStyle(SidebarRow()).disabled(!host.ready).modifier(PairGate(pairs:!connected))
+      .animation(Motion.fade(reduceMotion,Motion.snappy),value:searching)
+      .animation(Motion.fade(reduceMotion,Motion.snappy),value:link?.name)
       .contextMenu {
         if link != nil { Button("Disconnect " + role.label) { host.pair(role) } }
-        if integrated { Button("Pair a separate " + role.label.lowercased()) { host.pair(role) } }
+        if integrated {
+          Button("Pair a separate " + role.label.lowercased()) { host.pair(role) }.modifier(PairGate(pairs:true))
+        }
       }
-      .accessibilityLabel(role.label + (connected ? ", connected" : ", not paired"))
+      .accessibilityLabel(role.label + (link.map { ", " + $0.name } ?? (integrated ? ", via trainer" : ", not paired")))
+      // VoiceOver reaches the same choices as the context menu without opening it.
+      .accessibilityActions {
+        if link != nil { Button("Disconnect " + role.label) { host.pair(role) } }
+        if integrated && BluetoothStatus.shared.canPair {
+          Button("Pair a separate " + role.label.lowercased()) { host.pair(role) }
+        }
+      }
+      .accessibilityHint(connected ? "Use the actions to disconnect or change." : "Pairs over Bluetooth.")
       .help(link.map { $0.name + ". Control-click to disconnect." } ??
         (integrated ? "Your smart trainer reports power. Control-click to pair a separate meter." : "Pair " + role.label))
+  }
+
+  private func sideSwitch(_ title:String,symbol:String,isOn:Binding<Bool>,help:String) -> some View {
+    HStack {
+      // The label flips the switch too, as in System Settings.
+      HStack {
+        Label(title,systemImage:symbol).font(.system(size:13,weight:.medium))
+          .foregroundStyle(soft)
+        Spacer(minLength:0)
+      }.contentShape(Rectangle()).onTapGesture { isOn.wrappedValue.toggle() }
+        .accessibilityHidden(true)
+      Toggle(title,isOn:isOn).labelsHidden().toggleStyle(.switch)
+        .controlSize(.mini).tint(mint)
+    }.padding(.horizontal,10).frame(height:30)
+      .help(help)
   }
 
   private func sidebar(online:Bool, standalone:Bool) -> some View {
@@ -1252,45 +1322,44 @@ struct AstraWindow: View {
       sideItem(.progress,online:online)
       Spacer(minLength:18)
       Divider().overlay(Color.white.opacity(0.08)).padding(.bottom,8)
-      HStack {
+      HStack(alignment:.firstTextBaseline,spacing:6) {
         Text("Devices").font(.system(size:11,weight:.semibold)).foregroundStyle(soft.opacity(0.8))
           .accessibilityAddTraits(.isHeader)
-        Spacer()
-        Image(systemName:"antenna.radiowaves.left.and.right").font(.system(size:10,weight:.semibold))
-          .foregroundStyle(soft.opacity(0.8)).help("Mac Bluetooth")
-      }.padding(.horizontal,10).padding(.bottom,4)
-      ForEach(SensorRole.allCases,id:\.rawValue) { role in sideSensor(role).padding(.horizontal,10) }
+        Spacer(minLength:0)
+        BluetoothHeader(compact:true)
+      }.frame(height:18).padding(.horizontal,10).padding(.bottom,4)
+      BluetoothNotice().padding(.horizontal,10).padding(.bottom,6)
+      ForEach(SensorRole.allCases,id:\.rawValue) { role in sideSensor(role).padding(.horizontal,2) }
       Button { host.launch(option:"checks") } label: {
         Label("Pre-ride check",systemImage:"checkmark.circle").font(.system(size:13,weight:.medium))
           .foregroundStyle(soft).frame(maxWidth:.infinity,alignment:.leading)
-          .padding(.horizontal,10).frame(height:30).contentShape(Rectangle())
-      }.buttonStyle(SoftPress()).disabled(!host.ready)
+          .padding(.horizontal,8).frame(height:30).contentShape(Rectangle())
+      }.buttonStyle(SidebarRow()).disabled(!host.ready).padding(.horizontal,2)
       if online {
-        HStack {
-          Label("Phone Companion",systemImage:"iphone").font(.system(size:13,weight:.medium))
-            .foregroundStyle(soft).accessibilityHidden(true)
-          Spacer()
-          Toggle("Phone Companion",isOn:$host.companion).labelsHidden().toggleStyle(.switch)
-            .controlSize(.mini).tint(mint)
-        }.padding(.horizontal,10).frame(height:30)
-          .help(standalone ? "Open Companion at astra.inflite.ai with this Astra account." :
-            "Share live directions and readings with your phone.")
+        sideSwitch("Phone Companion",symbol:"iphone",isOn:$host.companion,
+          help:"Share live directions and readings with your phone.")
+        if host.companion {
+          // Switching it on says where to go next.
+          Text(standalone ? "Open Companion at astra.inflite.ai with this Astra account." :
+            "On your phone: Fitness → Settings → Astra → Open Companion.")
+            .font(.system(size:11,weight:.medium)).foregroundStyle(pearl.opacity(0.9))
+            .fixedSize(horizontal:false,vertical:true)
+            .padding(.horizontal,10).padding(.bottom,4)
+            .transition(.lift(reduceMotion,y:-4,blur:2))
+        }
       } else {
-        HStack {
-          Label("Sync on sign-in",systemImage:"arrow.triangle.2.circlepath").font(.system(size:13,weight:.medium))
-            .foregroundStyle(soft).accessibilityHidden(true)
-          Spacer()
-          Toggle("Sync rides on sign-in",isOn:$host.autoSync).labelsHidden().toggleStyle(.switch)
-            .controlSize(.mini).tint(mint)
-        }.padding(.horizontal,10).frame(height:30)
+        sideSwitch("Sync on sign-in",symbol:"arrow.triangle.2.circlepath",isOn:$host.autoSync,
+          help:"Queue rides saved offline for Fitness when you sign back in.")
       }
     }.padding(12).frame(width:236).frame(maxHeight:.infinity,alignment:.top)
       .astraSurface(20,fill:night.opacity(0.94))
+      .animation(Motion.fade(reduceMotion,Motion.snappy),value:host.companion)
   }
 
   private func stat(_ value:String,_ unit:String) -> some View {
     HStack(alignment:.firstTextBaseline,spacing:4) {
       Text(value).font(.system(size:17,weight:.semibold,design:.rounded)).monospacedDigit()
+        .contentTransition(.numericText())
       Text(unit).font(.system(size:15,weight:.medium)).foregroundStyle(soft)
     }
   }
@@ -1316,23 +1385,21 @@ struct AstraWindow: View {
           stat(p.peaks.formatted(),p.peaks == 1 ? "summit" : "summits")
           Label(p.bike,systemImage:"bicycle").font(.system(size:15,weight:.medium)).foregroundStyle(soft)
         }.lineLimit(1).minimumScaleFactor(0.8).accessibilityElement(children:.combine)
+          .animation(Motion.or(reduceMotion,Motion.smooth),value:p.distance)
+          .transition(.lift(reduceMotion,y:8,blur:3))
       }
-      HStack(spacing:12) {
-        Button { host.launch(option:recent == nil ? "onboarding" : "quick") } label: {
-          HStack(spacing:12) {
-            Text(recent == nil ? "Start guided setup" : "Ride now")
-            Text("⌘R").font(.system(size:11,weight:.bold,design:.rounded))
-              .padding(.horizontal,6).padding(.vertical,3)
-              .background(mintInk.opacity(0.12),in:RoundedRectangle(cornerRadius:5))
-              .accessibilityHidden(true)
-          }
-        }.buttonStyle(MintButton()).keyboardShortcut("r",modifiers:.command)
-          .help(recent == nil ? "Set up your rider, bike and devices." :
-            "Reuse your last setup. A recent solo ride can start once you pedal with a paired power source.")
-        Button("Set up ride…") { host.launch(.ride) }.buttonStyle(QuietButton())
-        rideOptions(online:online)
+      // One row when it fits; otherwise Ride options drops below, then the
+      // secondary actions stack. The mint button never wraps.
+      ViewThatFits(in:.horizontal) {
+        HStack(spacing:12) { rideNow(recent:recent); setUp; rideOptions(online:online) }
+        VStack(alignment:.leading,spacing:12) {
+          HStack(spacing:12) { rideNow(recent:recent); setUp }
+          rideOptions(online:online)
+        }
+        VStack(alignment:.leading,spacing:12) { rideNow(recent:recent); setUp; rideOptions(online:online) }
       }
     }.padding(30).frame(maxWidth:.infinity,minHeight:430,alignment:.bottomLeading)
+      .animation(Motion.fade(reduceMotion,Motion.smooth),value:recent)
       .background {
         ZStack(alignment:.bottom) {
           Skyline().overlay { SkyLight(region:host.passport?.region) }
@@ -1340,6 +1407,24 @@ struct AstraWindow: View {
             startPoint:.top,endPoint:.bottom)
         }.clipShape(RoundedRectangle(cornerRadius:22,style:.continuous))
       }
+  }
+
+  private var setUp: some View {
+    Button("Set up ride…") { host.launch(.ride) }.buttonStyle(QuietButton())
+  }
+
+  private func rideNow(recent:String?) -> some View {
+    Button { host.launch(option:recent == nil ? "onboarding" : "quick") } label: {
+      HStack(spacing:12) {
+        Text(recent == nil ? "Start guided setup" : "Ride now")
+        Text("⌘R").font(.system(size:11,weight:.bold,design:.rounded))
+          .padding(.horizontal,6).padding(.vertical,3)
+          .background(mintInk.opacity(0.12),in:RoundedRectangle(cornerRadius:5))
+          .accessibilityHidden(true)
+      }
+    }.buttonStyle(MintButton()).keyboardShortcut("r",modifiers:.command)
+      .help(recent == nil ? "Set up your rider, bike and devices." :
+        "Reuse your last setup. A recent solo ride can start once you pedal with a paired power source.")
   }
 
   private func rideOptions(online:Bool) -> some View {
@@ -1356,10 +1441,15 @@ struct AstraWindow: View {
       if online { Button("Route from phone") { host.launch(option:"handoff") } }
       if p?.last != nil { Button("Guided setup") { host.launch(option:"onboarding") } }
     } label: {
-      Label("Ride options",systemImage:"star").font(.system(size:16,weight:.semibold,design:.rounded))
+      HStack(spacing:8) {
+        Image(systemName:"star").accessibilityHidden(true)
+        Text("Ride options")
+        Image(systemName:"chevron.down").font(.system(size:11,weight:.bold)).accessibilityHidden(true)
+      }.font(.system(size:16,weight:.semibold,design:.rounded))
         .padding(.horizontal,18).frame(minHeight:52)
         .background(raised,in:Capsule(style:.circular))
-    }.menuStyle(.borderlessButton).fixedSize()
+    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+      .accessibilityLabel("Ride options")
   }
 
   private func crossingCard() -> some View {
@@ -1396,8 +1486,9 @@ struct AstraWindow: View {
         }.lineLimit(1)
         Spacer(minLength:0)
         Image(systemName:"chevron.right").font(.system(size:12,weight:.bold)).foregroundStyle(soft)
-      }.foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:58).contentShape(Rectangle())
-    }.buttonStyle(SoftPress()).disabled(!available).accessibilityLabel(item.label)
+      }.foregroundStyle(.white).padding(.horizontal,10).frame(minHeight:56).contentShape(Rectangle())
+    }.buttonStyle(SidebarRow()).padding(.horizontal,4).disabled(!available)
+      .accessibilityLabel(item.label).accessibilityHint(available ? item.detail : "Sign in to join")
   }
 
   private func homeColumn(online:Bool, standalone:Bool) -> some View {
@@ -1414,9 +1505,10 @@ struct AstraWindow: View {
         Divider().overlay(Color.white.opacity(0.06)).padding(.leading,60)
         shortcutCard(.garage,online:online)
       }.padding(.vertical,4).astraSurface(18)
-      if !host.status.isEmpty || !host.pending.isEmpty { notices }
+      if !host.status.isEmpty || !host.pending.isEmpty { notices.transition(.lift(reduceMotion)) }
       Spacer(minLength:0)
-    }
+    }.animation(Motion.fade(reduceMotion,Motion.smooth),value:host.status)
+      .animation(Motion.fade(reduceMotion,Motion.smooth),value:host.pending)
   }
 
   private func home(rider:String, online:Bool, standalone:Bool, compact:Bool) -> some View {
@@ -1445,6 +1537,7 @@ struct AstraWindow: View {
             .frame(maxWidth:1500,minHeight:box.size.height - (compact ? 28 : 36),alignment:.top)
             .frame(maxWidth:.infinity)
         }.background(night)
+          .transition(reduceMotion ? .opacity : .opacity.combined(with:.scale(scale:0.985)))
       } else {
         ScrollView {
           VStack(alignment:.leading,spacing:18) {
@@ -1456,6 +1549,7 @@ struct AstraWindow: View {
                 page.wrappedValue = .entry
                 host.dismissRecoveryCode()
               }.frame(maxWidth:.infinity)
+                .transition(.lift(reduceMotion,y:24,blur:0))
             } else {
               accountAccess(page,compact:compact)
             }
@@ -1464,7 +1558,7 @@ struct AstraWindow: View {
           .padding(.top,24).padding(.bottom,compact ? 34 : 56)
           .frame(maxWidth:1340,minHeight:box.size.height)
           .frame(maxWidth:.infinity)
-        }
+        }.transition(.opacity)
       }
     }
     .foregroundStyle(.white)
@@ -1474,7 +1568,9 @@ struct AstraWindow: View {
           ink.opacity(opaque ? 1 : 0.31)],startPoint:.top,endPoint:.bottom)
       }
     }.preferredColorScheme(.dark)
-      .animation(reduceMotion ? nil : .easeInOut(duration:0.24),value:page.wrappedValue)
+      .animation(Motion.fade(reduceMotion,Motion.smooth),value:page.wrappedValue)
+      .animation(Motion.fade(reduceMotion,Motion.smooth),value:rider)
+      .animation(Motion.fade(reduceMotion,Motion.smooth),value:host.issuedRecoveryCode)
       .onDisappear { sound.stop() }
   }
 
@@ -1482,22 +1578,123 @@ struct AstraWindow: View {
     ZStack {
       RideWindow(host:host).opacity(host.riding ? 1 : 0)
         .allowsHitTesting(host.riding).accessibilityHidden(!host.riding)
-      if !host.riding { welcome(rider:host.rider, online:host.online, standalone:host.astraAccount,page:$access) }
-    }.onChange(of:host.rider) { _,_ in
+      if !host.riding {
+        welcome(rider:host.rider, online:host.online, standalone:host.astraAccount,page:$access)
+          .transition(.opacity)
+      }
+    }.animation(Motion.fade(reduceMotion,Motion.smooth),value:host.riding)
+    .onChange(of:host.rider) { _,_ in
       sound.stop()
       access = .entry
     }.sheet(isPresented:$host.showingLogin) {
       VStack(spacing:0) {
-        HStack(spacing:10) {
-          Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:36,height:36)
-          Text("Sign in with InFlite").font(.title3.bold())
-          Spacer()
-          Button("Cancel") { host.cancelSignIn() }.buttonStyle(GlassPill(compact:true))
-            .keyboardShortcut(.cancelAction)
-        }.padding(14).foregroundStyle(.white).background(ink)
+        SignInHeader { host.cancelSignIn() }
         AccountSheet(browser:host.login)
       }.frame(minWidth:440,idealWidth:500,minHeight:460,idealHeight:615)
         .interactiveDismissDisabled()
     }
+  }
+}
+
+/// The InFlite sign-in sheet's bar: where you are signing in, and the way out.
+struct SignInHeader: View {
+  let cancel: () -> Void
+  var body: some View {
+    HStack(spacing:10) {
+      Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:36,height:36)
+        .accessibilityHidden(true)
+      VStack(alignment:.leading,spacing:1) {
+        Text("Sign in with InFlite").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+        Label("inflite.ai · secure connection",systemImage:"lock.fill")
+          .font(.caption).foregroundStyle(pearl)
+      }
+      Spacer()
+      Button("Cancel",action:cancel).buttonStyle(GlassPill(compact:true))
+        .keyboardShortcut(.cancelAction).help("Close sign-in (Esc)")
+    }.padding(14).foregroundStyle(.white).background(ink)
+      .environment(\.colorScheme,.dark)
+  }
+}
+
+// Devices: say plainly when Bluetooth cannot pair, and offer Pair again as
+// soon as it can. Each view observes the status itself.
+struct BluetoothHeader: View {
+  @ObservedObject var status = BluetoothStatus.shared
+  let compact: Bool
+  var body: some View {
+    let symbol = status.canPair ? "antenna.radiowaves.left.and.right" : "antenna.radiowaves.left.and.right.slash"
+    // Neutral while Bluetooth can pair (or hasn't answered yet); orange only
+    // when it can't. Sits on the Devices title's line; the notice below explains.
+    Group {
+      if compact {
+        Image(systemName:symbol).font(.system(size:10,weight:.semibold))
+          .foregroundStyle(status.canPair ? soft.opacity(0.8) : Color.orange)
+          .help(status.detail ?? "Mac Bluetooth")
+      } else {
+        Label(status.summary,systemImage:symbol).font(.system(size:12,weight:.semibold))
+          .foregroundStyle(status.canPair ? pearl : Color.orange)
+      }
+    }
+    .fixedSize()
+    .contentTransition(.symbolEffect(.replace))
+    .accessibilityLabel(status.summary)
+    .onAppear { if status === BluetoothStatus.shared { status.refresh() } }
+    // Permission and power change in System Settings or Control Center.
+    .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+      if status === BluetoothStatus.shared { status.refresh() }
+    }
+  }
+}
+
+struct BluetoothNotice: View {
+  @ObservedObject var status = BluetoothStatus.shared
+  @Environment(\.accessibilityReduceMotion) private var reduce
+  var body: some View {
+    VStack(alignment:.leading,spacing:0) {
+      if let detail = status.detail {
+        VStack(alignment:.leading,spacing:6) {
+          Label {
+            Text(detail).font(.system(size:12,weight:.medium)).foregroundStyle(.white.opacity(0.9))
+              .fixedSize(horizontal:false,vertical:true)
+          } icon: {
+            Image(systemName:status.availability == .resetting ? "arrow.triangle.2.circlepath" : "exclamationmark.triangle.fill")
+              .font(.system(size:11,weight:.semibold)).foregroundStyle(Color.orange)
+              .symbolEffect(.pulse,isActive:!reduce && status.availability == .resetting)
+          }
+          if status.availability == .denied {
+            Button("Open Bluetooth Settings") { status.openPrivacySettings() }
+              .buttonStyle(GlassPill(compact:true))
+              .help("System Settings › Privacy & Security › Bluetooth")
+          }
+        }.padding(10).frame(maxWidth:.infinity,alignment:.leading)
+          .background(Color.orange.opacity(0.1),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+          .transition(.lift(reduce,y:-6,blur:4))
+      }
+    }
+    .animation(Motion.fade(reduce,Motion.smooth),value:status.availability)
+  }
+}
+
+/// Searching for a sensor: the antenna fills in waves. A plain spinner when
+/// Reduce Motion is on.
+struct SearchingSymbol: View {
+  @Environment(\.accessibilityReduceMotion) private var reduce
+  var body: some View {
+    if reduce {
+      ProgressView().controlSize(.mini)
+    } else {
+      Image(systemName:"antenna.radiowaves.left.and.right")
+        .font(.system(size:12,weight:.semibold)).foregroundStyle(mint)
+        .symbolEffect(.variableColor.iterative.reversing,isActive:true)
+    }
+  }
+}
+
+// Pairing waits for Bluetooth. Disconnecting never does.
+private struct PairGate: ViewModifier {
+  @ObservedObject var status = BluetoothStatus.shared
+  let pairs: Bool
+  func body(content: Content) -> some View {
+    content.disabled(pairs && !status.canPair)
   }
 }

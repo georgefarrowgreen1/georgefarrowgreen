@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Applied only to a Developer ID build, which is signed with the hardened
+     runtime. Under it, WebKit's microphone capture for ride voice chat is
+     refused without this entitlement. The ad hoc build carries none. -->
+<plist version="1.0"><dict>
+  <key>com.apple.security.device.audio-input</key><true/>
+</dict></plist>

@@ -34,13 +34,16 @@ export function attachBluetooth(native){
           return rows.map(c=>characteristic(profile,c.uuid,c));
         }
       });
+      // A retired connection rejects, as Web Bluetooth does, rather than
+      // handing back a server whose every request then fails.
+      const live=()=>{if(active.get(id)!==this)throw Error("Sensor disconnected.");};
       this.gatt={
-        connected:true,connect:async()=>this.gatt,
+        connected:true,connect:async()=>{live();return this.gatt;},
         disconnect:()=>{
           if(active.get(id)!==this)return;
           this.gatt.connected=false;active.delete(id);native({action:"disconnect",...target}).catch(()=>{});
         },
-        getPrimaryService:async(profile=service)=>primary(profile),
+        getPrimaryService:async(profile=service)=>{live();return primary(profile);},
         getPrimaryServices:async()=>(await send("profiles")).map(s=>primary(s.uuid,s.characteristics))
       };
     }

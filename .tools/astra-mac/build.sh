@@ -6,6 +6,9 @@ if [[ "$(uname -s)" != Darwin ]]; then
   echo "Astra needs macOS, Xcode and the macOS SDK." >&2
   exit 1
 fi
+# The build number is the version's, by the rule in numbers.mjs: a hand-typed
+# one could repeat an earlier release's and stop updates and World patches.
+node numbers.mjs --check
 identity="${DEVELOPER_ID:--}"
 if [[ -n "${NOTARY_PROFILE:-}" && "$identity" == "-" ]]; then
   echo "Notarisation needs a Developer ID Application identity." >&2
@@ -113,7 +116,15 @@ if [[ -n "${dest:-}" ]]; then
   done
   "${sign[@]}" "$dest"
 fi
-"${sign[@]}" "$app"
+app_sign=("${sign[@]}")
+if [[ "$identity" != "-" ]]; then
+  # The hardened runtime refuses WebKit's microphone (ride voice chat) unless
+  # the app is entitled to audio input.
+  [[ -f Astra.entitlements ]] || { echo "Astra.entitlements is missing." >&2; exit 1; }
+  plutil -lint Astra.entitlements
+  app_sign+=(--entitlements "$PWD/Astra.entitlements")
+fi
+"${app_sign[@]}" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 ln -s /Applications "$stage/Applications"
 disk="$PWD/dist/Astra-${ASTRA_VERSION:-$version}-universal.dmg"

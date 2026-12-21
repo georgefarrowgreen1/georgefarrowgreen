@@ -2,7 +2,7 @@ import {h,icon} from "./ui.js";
 import {outfit,bikes,clamp,bikeParts,partChoices,clearance,gearRollout,tyreContact} from "./alpine-course.js";
 import {visibleStyle,pressures,validSetup,validPreferences} from "./astra-identity.js";
 import {garageView,kitColour} from "./alpine-scene.js";
-import {paintKit} from "./astra-deck.js";
+import {paintKit,slidingPill} from "./astra-deck.js";
 
 // Keep unselected tyre widths automatic across frame changes. Older kits
 // omit parts entirely. Never copy rider measurements or race settings.
@@ -276,6 +276,7 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book,setting
   const rotate=h("div.ag-rotate",{},icon("loop",18),slider,angle);
   const shots=[["all","Full",52],["bike","Bike",90],["rider","Rider",150],["fit","Top",90]];
   const views=h("div.ag-views",{role:"group","aria-label":"Inspect model"});
+  slidingPill(views);
   const camera=h("div.ag-camera",{hidden:true},rotate,views);
   const stats=h("dl.ag-data",{"aria-label":"Estimated performance"});
   const values=["Bike + kit","Tyre pressure",metric?"Drag at 35 km/h":"Drag at 22 mph"].map(name=>{

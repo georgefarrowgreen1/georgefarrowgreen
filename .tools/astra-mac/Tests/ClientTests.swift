@@ -230,6 +230,29 @@ import simd
     precondition(MetalRide.refreshRate(50,visible:true) == 50)
     precondition(MetalRide.refreshRate(0,visible:true) == 60)
     precondition(MetalRide.refreshRate(120,visible:false) == 0)
+    // MARK: Ride data readings (Displays audit)
+    // A run of digits is not a reading: a Pulse milestone would trap in Int().
+    precondition(RideReading.parse("12.50 km") == 12.5 && RideReading.parse("−3.5%") == -3.5)
+    precondition(RideReading.parse(String(repeating:"9",count:40) + " km") == nil)
+    precondition(RideReading.parse("— W") == nil && RideReading.parse(nil) == nil)
+    // MARK: end Ride data readings
+    // MARK: Ride window placement (Displays follow-up)
+    let shown = [NSRect(x:0,y:0,width:1440,height:875),NSRect(x:1440,y:0,width:2560,height:1415)]
+    precondition(RideDisplays.fit(NSRect(x:100,y:100,width:1200,height:700),in:shown) == nil)
+    precondition(RideDisplays.fit(NSRect(x:0,y:0,width:900,height:610),in:[]) == nil)
+    // A frame saved on a display that is gone lands wholly on the first one.
+    precondition(RideDisplays.fit(NSRect(x:-3000,y:200,width:1420,height:890),in:shown)
+      == NSRect(x:0,y:0,width:1420,height:875))
+    // One that straddles two goes to the display holding most of it.
+    precondition(RideDisplays.fit(NSRect(x:1300,y:100,width:800,height:600),in:shown)
+      == NSRect(x:1440,y:100,width:800,height:600))
+    // MARK: end Ride window placement
+    // MARK: Sign-in store (host audit)
+    // Only InFlite's own domains move out of the ride page's store.
+    for domain in ["inflite.ai", ".inflite.ai", "fitness.inflite.ai", "INFLITE.AI"] { precondition(SignInStore.inflite(domain)) }
+    for domain in ["evilinflite.ai", "inflite.ai.example", "", "file"] { precondition(!SignInStore.inflite(domain)) }
+    precondition(SignInStore.shared.isPersistent && SignInStore.shared !== WKWebsiteDataStore.default())
+    // MARK: end Sign-in store
     precondition(Host.fitsEarthLibrary(6*1024*1024))
     precondition(Host.fitsEarthLibrary(40*1024*1024))
     precondition(!Host.fitsEarthLibrary(40*1024*1024+1))
@@ -495,6 +518,12 @@ import simd
       precondition(sky?.morpher?.targets.first?.materials.count == 3)
       preview.draw(panorama)
       precondition(road?.geometry === mesh)
+      // MARK: Road mesh buffer (Metal follow-up)
+      // One interleaved position · normal · uv buffer read by all three sources.
+      let points = mesh.sources(for:.vertex).first, normals = mesh.sources(for:.normal).first
+      precondition(points?.dataStride == 32 && normals?.dataStride == 32 && normals?.dataOffset == 12)
+      precondition(mesh.sources(for:.texcoord).first?.dataOffset == 24 && points?.bytesPerComponent == 4)
+      // MARK: end Road mesh buffer
       preview.resetSkyline()
       precondition(sky?.morpher == nil)
       preview.draw(chase)
@@ -550,29 +579,44 @@ import simd
       try await capture(AstraRecoveryReceipt(code:synthetic,done:{}).foregroundStyle(.white)
         .frame(maxWidth:.infinity,maxHeight:.infinity).background(Skyline()),
         width:900,height:610,at:directory.appendingPathComponent("Astra-home-recovery-card.png"))
-      try await capture(AstraWindow(host:host).settings(standalone:true)
-        .frame(maxHeight:.infinity).background(.regularMaterial),
-        width:360,height:390,at:directory.appendingPathComponent("Astra-home-settings.png"))
+      try await capture(fitting:AstraWindow(host:host).settings(standalone:true).background(.regularMaterial),
+        width:360,at:directory.appendingPathComponent("Astra-home-settings.png"))
       let secondary = RideDisplays()
       secondary.values = ["road":"Glacier Ridge","next":"Next summit in 1.8 km",
         "Power":"245 W","Speed":"18.1 km/h","Grade":"+7.5%","Heart rate":"144 bpm",
         "Time":"24:13","Distance":"12.5 km","Climb":"314 m","Cadence":"87 rpm"]
       try await capture(RideData(displays:secondary),width:840,height:530,
         at:directory.appendingPathComponent("Astra-home-data.png"))
+      try await shots(host:host,values:secondary.values,in:directory)
     }
     print("PASS Astra-only and InFlite sign-in, network isolation, Companion, upload and rider data")
   }
 
+  // MARK: Native screenshots
+  //
+  // Every capture also writes a JPEG (at most 1280 px wide) beside the PNG.
+  // With ASTRA_SHOTS=log the JPEGs go to standard output as base64 between
+  // =====SHOT name===== and =====END===== lines, for the CI log; decode them
+  // with `node .tools/astra-mac/shots.mjs <log> <dir>`. The log keeps under
+  // about 3 MB: a shot past the budget prints =====SKIP name===== instead.
+  @MainActor private static var logged = 0
+  private static let budget = 2_900_000
+  private static var logging: Bool { ProcessInfo.processInfo.environment["ASTRA_SHOTS"] == "log" }
+
+  // The home, its popovers and the ride windows are dark by design
+  // (preferredColorScheme), so one appearance covers them. AppKit sheets
+  // follow the system and are drawn in both (capture(alert:)).
   @MainActor private static func capture<V:View>(_ frame:V,width:CGFloat,height:CGFloat,at output:URL) async throws {
     // Native buttons and switches require AppKit to draw them.
     let window = NSWindow(contentRect:NSRect(x:0,y:0,width:width,height:height),
       styleMask:[.borderless],backing:.buffered,defer:false)
+    window.appearance = NSAppearance(named:.darkAqua)
     let root = frame.frame(width:width,height:height).environment(\.colorScheme,.dark)
     let view = NSHostingView(rootView:root)
     window.contentView = view
     window.orderFrontRegardless()
     defer { window.orderOut(nil) }
-    try await Task.sleep(nanoseconds:400_000_000)
+    try await Task.sleep(nanoseconds:450_000_000)
     view.layoutSubtreeIfNeeded()
     view.displayIfNeeded()
     precondition(view.bounds.width == width && view.bounds.height == height)
@@ -581,5 +625,112 @@ import simd
     guard let png = bitmap.representation(using:.png,properties:[:]) else { fatalError("No SwiftUI preview") }
     precondition(png.count>8000,"Empty native screen")
     try png.write(to:output)
+    try shot(bitmap,name:output.deletingPathExtension().lastPathComponent + "-dark",dark:true,
+      in:output.deletingLastPathComponent())
+  }
+
+  /// A view as tall as its content at this width: popovers and small cards.
+  @MainActor private static func capture<V:View>(fitting frame:V,width:CGFloat,at output:URL) async throws {
+    let probe = NSHostingView(rootView:frame.frame(width:width).environment(\.colorScheme,.dark))
+    let height = max(40,ceil(probe.fittingSize.height))
+    try await capture(frame,width:width,height:height,at:output)
+  }
+
+  /// An AppKit sheet (NSAlert) drawn without a parent window, in light and dark.
+  @MainActor private static func capture(alert:NSAlert,name:String,in directory:URL) async throws {
+    for dark in [true,false] {
+      alert.window.appearance = NSAppearance(named:dark ? .darkAqua : .aqua)
+      alert.layout()
+      alert.window.orderFrontRegardless()
+      defer { alert.window.orderOut(nil) }
+      try await Task.sleep(nanoseconds:300_000_000)
+      guard let view = alert.window.contentView,
+        let bitmap = view.bitmapImageRepForCachingDisplay(in:view.bounds) else { fatalError("No alert bitmap") }
+      view.cacheDisplay(in:view.bounds,to:bitmap)
+      try shot(bitmap,name:name + (dark ? "-dark" : "-light"),dark:dark,in:directory)
+    }
+  }
+
+  @MainActor private static func shot(_ bitmap:NSBitmapImageRep,name:String,dark:Bool,in directory:URL) throws {
+    let scale = min(1,1280/CGFloat(max(1,bitmap.pixelsWide)))
+    let width = max(1,Int(CGFloat(bitmap.pixelsWide)*scale)), height = max(1,Int(CGFloat(bitmap.pixelsHigh)*scale))
+    guard let small = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:width,pixelsHigh:height,
+      bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,
+      bytesPerRow:0,bitsPerPixel:0), let context = NSGraphicsContext(bitmapImageRep:small) else { fatalError("No JPEG canvas") }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = context
+    context.imageInterpolation = .high
+    // JPEG has no alpha: lay transparent corners on the appearance's own ground.
+    (dark ? NSColor(calibratedWhite:0.11,alpha:1) : NSColor(calibratedWhite:0.93,alpha:1)).setFill()
+    NSRect(x:0,y:0,width:width,height:height).fill()
+    bitmap.draw(in:NSRect(x:0,y:0,width:width,height:height),from:.zero,operation:.sourceOver,
+      fraction:1,respectFlipped:false,hints:nil)
+    NSGraphicsContext.restoreGraphicsState()
+    guard let jpeg = small.representation(using:.jpeg,properties:[.compressionFactor:0.65]) else { fatalError("No JPEG") }
+    precondition(jpeg.count > 1500,"Empty native screen: " + name)
+    try jpeg.write(to:directory.appendingPathComponent(name + ".jpg"))
+    guard logging else { return }
+    let text = Array(jpeg.base64EncodedString().utf8)
+    guard logged + text.count <= budget else {
+      print("=====SKIP " + name + "=====")
+      return
+    }
+    logged += text.count
+    print("=====SHOT " + name + "=====")
+    for start in stride(from:0,to:text.count,by:4000) {
+      print(String(decoding:text[start..<min(start+4000,text.count)],as:UTF8.self))
+    }
+    print("=====END=====")
+    fflush(stdout)
+  }
+
+  /// The rest of the native screens: account and settings popovers, Bluetooth
+  /// notices, the sign-in bar, ride data and Metal windows, and AppKit sheets.
+  /// Synthetic values only; nothing signs in or connects.
+  @MainActor private static func shots(host:Host,values:[String:String],in directory:URL) async throws {
+    func url(_ name:String) -> URL { directory.appendingPathComponent("Astra-" + name + ".png") }
+    let window = AstraWindow(host:host)
+    let ground = Color(red:0.024,green:0.055,blue:0.102)
+    try await capture(window.welcome(rider:"Alex Morgan",online:true),width:900,height:610,at:url("home-compact"))
+    // Popovers are drawn at the size of their content, as AppKit sizes them.
+    try await capture(fitting:window.accountCard("Alex Morgan",online:true,standalone:false).background(ground),
+      width:320,at:url("account-inflite"))
+    try await capture(fitting:window.accountCard("test_rider",online:true,standalone:true).background(ground),
+      width:320,at:url("account-astra"))
+    try await capture(fitting:window.accountCard("Example offline rider",online:false,standalone:false).background(ground),
+      width:320,at:url("account-offline"))
+    try await capture(fitting:window.settings(standalone:false).background(ground),width:340,at:url("settings-inflite"))
+    // The sidebar's Devices heading in each state Bluetooth can be in, ready first.
+    try await capture(fitting:VStack(alignment:.leading,spacing:14) {
+      ForEach([BluetoothStatus.Availability.ready,.off,.denied,.resetting,.unsupported],id:\.self) { state in
+        let status = BluetoothStatus(availability:state)
+        VStack(alignment:.leading,spacing:6) {
+          HStack(alignment:.firstTextBaseline,spacing:6) {
+            Text("Devices").font(.system(size:11,weight:.semibold)).opacity(0.8)
+            Spacer(minLength:0)
+            BluetoothHeader(status:status,compact:true)
+          }.frame(height:18)
+          BluetoothNotice(status:status)
+        }
+      }
+    }.padding(16).frame(width:236).background(ground).foregroundStyle(.white),width:236,at:url("bluetooth"))
+    try await capture(VStack(spacing:0) { SignInHeader {}; Color.white },width:500,height:150,at:url("signin-sheet"))
+    try await capture(RideData(displays:RideDisplays()),width:840,height:530,at:url("data-waiting"))
+    let wide = RideDisplays()
+    wide.values = values.merging(["profile":"001122334455667788990099887766554433221100112233445566778899"
+      + "000102"]) { _, new in new }
+    try await capture(RideData(displays:wide),width:1600,height:900,at:url("data-wide"))
+    let feed = HUDFeed()
+    feed.values = values
+    let road = LinearGradient(colors:[Color(red:0.36,green:0.55,blue:0.74),Color(red:0.09,green:0.17,blue:0.12)],
+      startPoint:.top,endPoint:.bottom)
+    try await capture(MetalRideHUD(feed:feed).background(road),width:1000,height:620,at:url("metal-hud"))
+    try await capture(RideWaiting(size:22).foregroundStyle(.white).frame(maxWidth:.infinity,maxHeight:.infinity)
+      .background(Color(red:0.035,green:0.13,blue:0.18)),width:1000,height:620,at:url("metal-waiting"))
+    try await capture(alert:RideDisplays.endRideAlert(),name:"Astra-end-ride",in:directory)
+    let choices = [Devices.pickerItem(name:"KICKR CORE",id:UUID(),rssi:-52,connected:false),
+      Devices.pickerItem(name:"Tacx Neo",id:UUID(),rssi:-81,connected:false)]
+    try await capture(alert:Devices.pickerAlert(Devices.pickerKind(0x1826),choices:choices).0,
+      name:"Astra-pair-trainer",in:directory)
   }
 }

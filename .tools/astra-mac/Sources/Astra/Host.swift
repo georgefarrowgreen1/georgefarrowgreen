@@ -131,6 +131,84 @@ enum SensorRole: String, CaseIterable {
   }
 }
 
+// WKUserContentController keeps its message handlers strongly. It is given
+// this, not Host, so the ride bridge can never keep Host alive by itself.
+@MainActor
+final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandlerWithReply {
+  private weak var target: Host?
+  init(_ target: Host) {
+    self.target = target
+    super.init()
+  }
+  func userContentController(
+    _ c: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler reply: @escaping Reply
+  ) {
+    guard let target else { return reply(nil, "Open Astra first.") }
+    target.userContentController(c, didReceive: message, replyHandler: reply)
+  }
+}
+
+// InFlite's cookies live in a persistent WebKit store of their own. The ride
+// page (a local file) uses the default store and so never holds an InFlite
+// cookie a request of its own could carry. The native client reads the
+// account cookie from here, so a rider stays signed in across launches.
+enum SignInStore {
+  static let identifier = UUID(uuidString: "3E0C5B7A-9D41-4F2B-8A6E-1C7D2B9F4A60")!
+  @MainActor static let shared = WKWebsiteDataStore(forIdentifier: identifier)
+  static let movedKey = "AstraSignInStoreMoved"
+  static func inflite(_ domain: String) -> Bool {
+    let name = domain.lowercased()
+    return name == "inflite.ai" || name.hasSuffix(".inflite.ai")
+  }
+  @MainActor static func view() -> WKWebView {
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = shared
+    return WKWebView(frame: .zero, configuration: config)
+  }
+  // Builds before this one kept the sign-in in the default store, beside the
+  // ride page. Once, move InFlite's cookies here, so nobody is signed out,
+  // then remove everything of inflite.ai's from the default store. Astra
+  // accounts keep their credential in Keychain and are not touched. If the
+  // copy cannot be confirmed, the default store is left alone and the move
+  // is tried again at the next launch.
+  @MainActor static func move() async {
+    guard !UserDefaults.standard.bool(forKey: movedKey) else { return }
+    let old = WKWebsiteDataStore.default()
+    let theirs = await old.httpCookieStore.allCookies().filter { inflite($0.domain) }
+    for cookie in theirs { await shared.httpCookieStore.setCookie(cookie) }
+    let copied = Set(await shared.httpCookieStore.allCookies().map { $0.name + "@" + $0.domain })
+    guard theirs.allSatisfy({ copied.contains($0.name + "@" + $0.domain) }) else { return }
+    for cookie in theirs {
+      await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        old.httpCookieStore.delete(cookie) { done.resume() }
+      }
+    }
+    let types = WKWebsiteDataStore.allWebsiteDataTypes()
+    let records = await withCheckedContinuation { (done: CheckedContinuation<[WKWebsiteDataRecord], Never>) in
+      old.fetchDataRecords(ofTypes: types) { done.resume(returning: $0) }
+    }
+    let sites = records.filter { inflite($0.displayName) }
+    if !sites.isEmpty {
+      await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        old.removeData(ofTypes: types, for: sites) { done.resume() }
+      }
+    }
+    UserDefaults.standard.set(true, forKey: movedKey)
+  }
+  // Sign-out: everything in the sign-in store, and the ride page's store as
+  // before the two were separate, so a shared Mac keeps nothing of this
+  // rider's in WebKit.
+  @MainActor static func clear() async {
+    let types = WKWebsiteDataStore.allWebsiteDataTypes()
+    for store in [shared, WKWebsiteDataStore.default()] {
+      await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        store.removeData(ofTypes: types, modifiedSince: .distantPast) { done.resume() }
+      }
+    }
+  }
+}
+
 @MainActor
 final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate {
   // The same owner-scoped file now holds up to eight projected routes.
@@ -149,12 +227,13 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   private var rotations:[String:Task<AstraAccount,Error>] = [:]
   private var standalone: AstraAccount?
   private var entry: AstraEntry?
-  @Published private(set) var riding = false
+  @Published private(set) var riding = false { didSet { holdRide(riding) } }
   @Published private(set) var available = false
   @Published private(set) var busy = false
   @Published private(set) var status = ""
   @Published private(set) var pending = ""
-  @Published private(set) var canExport = false
+  @Published private(set) var canExport = false { didSet { if !canExport { exportsUnreadable = false } } }
+  @Published private(set) var exportsUnreadable = false
   @Published private(set) var passport: RidePassport?
   @Published private(set) var paired: [SensorRole: SensorLink] = [:]
   @Published private(set) var pairing: SensorRole?
@@ -163,7 +242,8 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   @Published var showingLogin = false
   @Published private(set) var online = false
   private var attempt = UUID()
-  private lazy var api = InFlite(store: login.configuration.websiteDataStore.httpCookieStore)
+  private lazy var api = InFlite(store: SignInStore.shared.httpCookieStore)
+  private var moved: Task<Void, Never>?
   private let relay = RideRelay()
   var version: String { world.version }
   @Published var automaticWorld = UserDefaults.standard.bool(forKey: "AstraBackgroundWorld") {
@@ -184,8 +264,33 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   private let fan = FanOutput()
   let displays = RideDisplays()
   let view = NSView()
-  let game = WKWebView()
-  private(set) var login = WKWebView()
+  let game = Host.rideView()
+  private(set) var login = SignInStore.view()
+  // macOS throttles, then suspends, a web view that is hidden, minimised or
+  // covered by another window (WKPreferences.InactiveSchedulingPolicy.throttle). The ride
+  // keeps its trainer control, recorder and timers running there instead.
+  // WebKit still pauses drawing (requestAnimationFrame) for a view no one can
+  // see; no public API changes that.
+  private static func rideView() -> WKWebView {
+    let config = WKWebViewConfiguration()
+    config.preferences.inactiveSchedulingPolicy = WKPreferences.InactiveSchedulingPolicy.none
+    return WKWebView(frame: .zero, configuration: config)
+  }
+  // While a ride runs: no App Nap or timer coalescing, and no idle system
+  // sleep in the middle of a ride. The display may still sleep as set in
+  // System Settings. Ended when the ride ends, pauses for sleep or quit, or
+  // the trainer is released; the next ride reading takes it again.
+  private var rideActivity: NSObjectProtocol?
+  private func holdRide(_ active: Bool) {
+    if active, rideActivity == nil {
+      rideActivity = ProcessInfo.processInfo.beginActivity(
+        options: [.userInitiated, .idleSystemSleepDisabled, .latencyCritical],
+        reason: "Astra is riding: trainer control and the ride recorder")
+    } else if !active, let token = rideActivity {
+      ProcessInfo.processInfo.endActivity(token)
+      rideActivity = nil
+    }
+  }
   private var owner: String? {
     didSet {
       if oldValue != owner { passport = nil; entry = nil }
@@ -218,7 +323,8 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     game.pageZoom = displays.zoom
     displays.changed = { [weak self] descriptor in self?.send("astraDisplayChanged", descriptor) }
     game.configuration.userContentController.addScriptMessageHandler(
-      self, contentWorld: .page, name: "astra")
+      WeakScriptMessageHandler(self), contentWorld: .page, name: "astra")
+    moved = Task { await SignInStore.move() }
     devices.trainerPowerAvailable = { [weak self] id in
       guard let self, self.paired[.trainer]?.id == id else { return }
       self.paired[.trainer]?.offersPower = true
@@ -231,13 +337,30 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       self.send("astraPeripheral", packet)
     }
     game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
-    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
-      guard let self, !self.engineReady, self.world.canRestore else { return }
-      self.world.fallback()
-      self.game.loadFileURL(self.index, allowingReadAccessTo: self.index.deletingLastPathComponent())
-    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.engineTimeout() }
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(sleep), name: NSWorkspace.willSleepNotification, object: nil)
+  }
+  // A patched engine that has not reached ready falls back to the last
+  // working one. The bundled engine has nothing to fall back to, and the home
+  // screen otherwise shows "Opening ride engine…" for ever: say what is
+  // happening, then after 45 s in all how to recover, and note it in
+  // diagnostics. Reloading a slow engine would only restart its load.
+  private var engineSlow = false
+  private func engineTimeout() {
+    guard !engineReady else { return }
+    if world.canRestore {
+      world.fallback()
+      game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
+      DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.engineTimeout() }
+    } else if !engineSlow {
+      engineSlow = true
+      status = "The ride engine is taking longer than usual to open…"
+      DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.engineTimeout() }
+    } else {
+      AstraDiagnostics.shared.report("ride-view", "The bundled ride engine did not open within 45 seconds.", place: "WKWebView")
+      status = "The ride engine didn’t open. Quit and reopen Astra. If it happens again, choose Help → Contact support."
+    }
   }
   // Stage verified World assets while the home screen is idle. Never block a
   // ride, start a second update or switch out the running engine.
@@ -280,6 +403,10 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       }
       do {
         if restore {
+          if world.restored {
+            _ = alert("Bundled engine selected", "Quit and reopen Astra to use it.")
+            return
+          }
           if world.canRestore && alert("Restore the bundled ride engine?", "Your rides, sensors and progress stay on this Mac.", "Restore") {
             try world.restore()
             _ = alert("Bundled engine selected", "Quit and reopen Astra to use it.")
@@ -327,12 +454,19 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     owner = nil
     game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
   }
-  @objc func sleep() {
+  @objc func sleep() { suspend() }
+  // Pause the ride and release the trainer. astraSleep returns the recorder's
+  // save of the unfinished ride, so `saved` runs once that write has finished
+  // (or the page could not make it). Quitting waits for it.
+  func suspend(_ saved: (() -> Void)? = nil) {
+    holdRide(false)
     relay.stop()
     fan.stop()
     download?.cancel()
     displays.stop()
-    game.evaluateJavaScript("window.astraSleep?.()")
+    game.callAsyncJavaScript("await window.astraSleep?.(); return true", arguments: [:], in: nil, in: .page) { _ in
+      saved?()
+    }
     devices.stop()
     paired = [:]
   }
@@ -668,6 +802,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     busy = true
     status = "Checking InFlite…"
     Task {
+      await moved?.value
       do {
         let account = try await api.account()
         guard attempt == ticket else { return }
@@ -681,7 +816,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
           status = ""
           // A fresh document prevents a previous sign-in form or fragment
           // history from opening again when switching accounts.
-          login = WKWebView()
+          login = SignInStore.view()
           login.navigationDelegate = self
           login.uiDelegate = self
           login.allowsBackForwardNavigationGestures = false
@@ -800,8 +935,13 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     let confirm = NSAlert()
     confirm.messageText = message
     confirm.addButton(withTitle: "OK")
-    confirm.addButton(withTitle: "Cancel")
-    completionHandler(confirm.runModal() == .alertFirstButtonReturn)
+    confirm.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+    // A sheet on the ride window, so trainer heartbeats and WebKit messages
+    // keep flowing while the rider decides. runModal only without a window.
+    guard let window = browser.window, window.attachedSheet == nil else {
+      return completionHandler(confirm.runModal() == .alertFirstButtonReturn)
+    }
+    confirm.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
   }
   func signOut(switching:Bool = false) {
     guard !riding, ready else { return }
@@ -836,9 +976,10 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       return
     }
     Offline.revoke()
-    let store = login.configuration.websiteDataStore
-    store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-    { [weak self] in self?.busy = false }
+    Task { [weak self] in
+      await SignInStore.clear()
+      self?.busy = false
+    }
   }
   private func request(_ p: [String: Any], _ reply: @escaping Reply) {
     guard let owner, online else { return reply(nil, "Reconnect to InFlite.") }
@@ -905,6 +1046,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       profiles = RiderKeychain.profiles()
       available = Offline.read() != nil
       FileHandle.standardError.write(Data("Astra ride engine ready\n".utf8))
+      if engineSlow { self.status = ""; engineSlow = false }
       engineReady = true
       world.ready()
       scheduleWorld()
@@ -930,6 +1072,11 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       guard !astraAccount, q["owner"] as? String == owner, owner != nil else { return reply(nil, "Check account.") }
       pending = q["text"] as? String ?? ""
       canExport = q["canExport"] as? Bool == true
+      // The export is the first unsynced FIT, or else the set-aside
+      // unreadable queue. The page may say which; otherwise its status reads
+      // "Unreadable sync data kept" only when no FIT is waiting.
+      exportsUnreadable = canExport && ((q["exports"] as? String).map { $0 == "unreadable" }
+        ?? pending.hasPrefix("Unreadable sync data"))
       return reply(true, nil)
     default: break
     }
@@ -954,6 +1101,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       return reply(true, nil)
     case "telemetry":
       if let fields = q["values"] as? [String: String], !fields.isEmpty, fields.count <= 16 {
+        if riding { holdRide(true) }
         displays.feed(fields)
       } else { displays.stop() }
       return reply(true, nil)
@@ -1032,8 +1180,11 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
         } catch { reply(nil, error.localizedDescription) }
       }
     case "get", "put", "del":
-      guard owner == q["owner"] as? String, let key = q["key"] as? String, !astraAccount || key != "pending",
-        ["ride-in-progress", "astra", "alpine-kit", "rider", "pending", "sensors", "earth", "astra-preferences"].contains(key)
+      guard owner == q["owner"] as? String, let key = q["key"] as? String, !astraAccount || !key.hasPrefix("pending"),
+        // "pending-unreadable" is a damaged sync queue set aside for export.
+        // Standalone Astra accounts never sync to InFlite, so neither exists for them.
+        ["ride-in-progress", "astra", "alpine-kit", "rider", "pending", "pending-unreadable", "sensors", "earth",
+         "astra-preferences"].contains(key)
       else { return reply(nil, "Check account.") }
       do {
         let scope = astraAccount ? "astra-account:" + owner : owner

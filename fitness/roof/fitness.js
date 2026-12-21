@@ -27,7 +27,7 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "12.2.6";
+export const BUILD = "12.4.2";
 export const NEWS = "Ride’s ways out are compact: Record a ride a slim row in the accent, Astra and Plan a route side by side under it on a phone, all three in a row wider.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 

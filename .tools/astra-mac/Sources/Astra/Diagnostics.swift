@@ -13,6 +13,7 @@ final class AstraDiagnostics: NSObject, MXMetricManagerSubscriber {
   private let contactPage = URL(string: "https://georgefarrowgreen.com/contact/")!
   private let bugs = URL(string: "https://fitness.inflite.ai/api/bugs")!
   private let gate = NSLock()
+  private let disk = NSLock()
   private var sent = Set<String>()
   private var statusURL: String?
 
@@ -36,19 +37,25 @@ final class AstraDiagnostics: NSObject, MXMetricManagerSubscriber {
     record("launch", "Astra opened.")
   }
 
+  // Lines arrive from the main thread, URLSession's delegate queue and
+  // MetricKit's. One writer at a time, so an append never races a trim.
   func record(_ kind: String, _ message: String) {
     let line = ISO8601DateFormatter().string(from: Date()) + " " + kind + " " + message
       .replacingOccurrences(of: "\n", with: " ")
     guard let data = (line + "\n").data(using: .utf8) else { return }
+    disk.lock()
+    defer { disk.unlock() }
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    var length = UInt64(data.count)
     if !FileManager.default.fileExists(atPath: logURL.path) {
       try? data.write(to: logURL, options: .atomic)
     } else if let handle = try? FileHandle(forWritingTo: logURL) {
       defer { try? handle.close() }
-      _ = try? handle.seekToEnd()
+      let end = (try? handle.seekToEnd()) ?? 0
       try? handle.write(contentsOf: data)
+      length += end
     }
-    trim()
+    if length > 1_000_000 { trim() }
   }
 
   // File a crash with InFlite. The same words and place produce the same status code.
@@ -86,6 +93,8 @@ final class AstraDiagnostics: NSObject, MXMetricManagerSubscriber {
       self.gate.unlock()
       self.record("status", code + (link.isEmpty ? "" : " " + link))
     }.resume()
+    // A session is made per report: let it go once its one request is done.
+    session.finishTasksAndInvalidate()
   }
 
   private func scrub(_ text: String, _ limit: Int) -> String {
@@ -123,13 +132,16 @@ final class AstraDiagnostics: NSObject, MXMetricManagerSubscriber {
     panel.nameFieldStringValue = "Astra-diagnostics.txt"
     panel.canCreateDirectories = true
     guard panel.runModal() == .OK, let destination = panel.url else { return }
-    var text = (try? String(contentsOf: logURL, encoding: .utf8)) ?? "No local log yet.\n"
+    disk.lock()
+    // A log written by an earlier build may hold a split character: keep the rest.
+    var text = (try? Data(contentsOf: logURL)).map { String(decoding: $0, as: UTF8.self) } ?? "No local log yet.\n"
     if let items = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
       for item in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where item.pathExtension == "json" {
         text += "\n\n--- \(item.lastPathComponent) ---\n"
         text += (try? String(contentsOf: item, encoding: .utf8)) ?? ""
       }
     }
+    disk.unlock()
     do {
       try text.write(to: destination, atomically: true, encoding: .utf8)
     } catch {
@@ -158,18 +170,31 @@ final class AstraDiagnostics: NSObject, MXMetricManagerSubscriber {
     return statusURL
   }
 
+  // MetricKit delivers about once a day. Keep the newest reports of each
+  // kind so the folder (and a saved diagnostics file) stays bounded.
   private func write(_ prefix: String, _ payloads: [Data]) {
     let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+    disk.lock()
+    defer { disk.unlock() }
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     for (index, payload) in payloads.enumerated() {
       let url = folder.appendingPathComponent("\(prefix)-\(stamp)-\(index).json")
       try? payload.write(to: url, options: .atomic)
     }
+    guard let items = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+    else { return }
+    let reports = items.filter { $0.pathExtension == "json" && $0.lastPathComponent.hasPrefix(prefix + "-") }
+      .sorted { $0.lastPathComponent > $1.lastPathComponent }
+    for old in reports.dropFirst(20) { try? FileManager.default.removeItem(at: old) }
   }
 
+  // Called with `disk` held. Cut at a line boundary: a split UTF-8 character
+  // would make the whole log unreadable when it is saved for support.
   private func trim() {
     guard let bytes = try? Data(contentsOf: logURL), bytes.count > 1_000_000 else { return }
-    let kept = bytes.suffix(500_000)
-    try? kept.write(to: logURL, options: .atomic)
+    var kept = bytes.suffix(500_000)
+    if let newline = kept.firstIndex(of: 0x0A) { kept = kept[kept.index(after: newline)...] }
+    try? Data(kept).write(to: logURL, options: .atomic)
   }
 }
 

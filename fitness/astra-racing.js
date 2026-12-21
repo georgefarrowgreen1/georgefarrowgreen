@@ -273,8 +273,10 @@ export function finishReview(api,event){
           return h("div.ax-event",{},h("b",{},riderName(r)),select,
             button("Apply decision",()=>load("ruling",{rider:r.id,reason:select.value})));
         }));
+      // Individual classifications earn a podium; team events are decided by team times.
+      const steps=!["group","relay","team"].includes(event.kind)&&podiumCard(formatName(event.kind),podium(ranked,r=>r.mine),r=>ms(r.finish));
       target.replaceChildren(h("strong",{},event.title+(event.kind!=="group"&&me?" · P"+me.place:"")),
-        standings(event,rows),...(event.kind==="group"?[]:[
+        steps||"",standings(event,rows),...(event.kind==="group"?[]:[
           captainPanel(event,rows,now,plan,load)||"",finishStrip(rows)||"",steward||"",h("small",{},event.series?"Power source reported by the rider’s device.":"Open event · includes simulated rides.")
         ]));
     }catch(error){if(turn===revision)status.textContent=error.message||"Try refreshing the results.";}
@@ -452,15 +454,41 @@ export function virtualPosition(st,peers){
   return "P"+(1+peers.filter(q=>q.metres>st.metres).length)+" / "+(peers.length+1);
 }
 
+// The top three of a finished classification, and where you placed. Only riders and teams the
+// result already ranks: nothing is filled in for an empty step. Places come from the ranking itself
+// (a shared place stays shared), or from its order when it gives none.
+export function podium(ranked,mine=r=>r.id===0){
+  const placed=ranked.map((r,i)=>({...r,place:r.place??i+1}));
+  const you=placed.find(mine);
+  return {top:placed.slice(0,3).map(r=>({...r,mine:!!mine(r)})),place:you?.place??null,total:placed.length};
+}
+export const ordinal=n=>n+(n%100>=11&&n%100<=13?"th":["th","st","nd","rd"][n%10]||"th");
+// A finish moment: the top three on podium steps that grow in, and your own place beneath.
+export function podiumCard(title,{top,place,total},value,{team=false,provisional=false}={}){
+  if(!top.length)return null;
+  const steps=h("ol.ax-steps",{},top.map(r=>h("li",{"data-place":String(r.place),"data-self":r.mine?"yes":null,
+    "aria-label":ordinal(r.place)+", "+(r.mine&&!team?"you":r.name)+", "+value(r)},
+    h("span.ax-step-name",{"aria-hidden":"true"},r.mine&&!team?"You":r.name),
+    h("small",{"aria-hidden":"true"},value(r)),
+    h("i.ax-step",{"aria-hidden":"true"},h("b",{},String(r.place))))));
+  const you=place==null?null:(team?"Your team finished ":"You finished ")+ordinal(place)+(total>1?" of "+total:"");
+  return h("section.ax-podium",{"aria-label":title+" podium"},
+    h("strong",{},title+(provisional?" · Provisional":"")),steps,
+    you&&h("p.ax-you",{},you));
+}
+
 export function virtualFinish(st,peers){
   const format=st.virtualFormat;
   if(!st.attempt?.finish||!st.attempt.valid||!format||!Object.hasOwn(races,format))return;
   const rows=raceResult(st,peers),ranked=virtualStandings(format,rows);
   const provisional=rows.some(r=>!r.seconds);
+  const team=format==="team";
+  const value=r=>!team?r.points+" pts":r.seconds?duration(r.seconds):r.finished+"/3 finished";
+  // A team without three finishers has no time and no place yet.
+  const placed=team?ranked.filter(r=>r.seconds):ranked;
   return h("div.ax-finish",{},
-    h("strong",{},races[format][0]+(provisional?" · Provisional":"")),
-    ranked.map((r,i)=>(i<3||!r.id)&&h("div.ax-split",{},
-      h("b",{},(format!=="team"||r.seconds?i+1+". ":"")+r.name),
-      h("span",{},format!=="team"?r.points+" pts":r.seconds?duration(r.seconds):r.finished+"/3 finished"))),
+    podiumCard(races[format][0],podium(placed),value,{team,provisional})||h("strong",{},races[format][0]+(provisional?" · Provisional":"")),
+    ranked.map((r,i)=>(i>=3&&!r.id||team&&!r.seconds&&!r.id)&&h("div.ax-split",{},
+      h("b",{},(!team||r.seconds?i+1+". ":"")+r.name),h("span",{},value(r)))),
     provisional&&h("small",{},"The final result is calculated on save. See it in Race format on your next ride."));
 }

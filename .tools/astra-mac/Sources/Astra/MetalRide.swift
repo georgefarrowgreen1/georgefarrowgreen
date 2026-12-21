@@ -726,6 +726,12 @@ private final class CyclistRig {
   private var lastRoad: [Float] = []
   private var lastPaint: [LaneSpan] = []
   private var lastMetres: Float = -1
+  // Reused by every road rebuild (up to 120 a second): one interleaved
+  // position · normal · uv buffer that keeps its capacity, and the paint
+  // draws, whose indices change only with the lane markings themselves.
+  private var roadFloats: [Float] = []
+  private var paintLayers: [SCNGeometryElement] = []
+  private var paintMaterials: [SCNMaterial] = []
   private var lastCover: [Int] = []
   private var lastFilm = -1
   private var riders: [CyclistRig] = []
@@ -962,14 +968,19 @@ private final class CyclistRig {
   }
   private func roadMesh(_ p: ChasePacket) {
     guard lastMetres != p.metres || lastRoad != p.road || lastPaint != p.paint else { return }
+    // The stripes' vertex order depends only on the markings, so their
+    // index lists (and elements) are rebuilt only when the markings change.
+    let repaint = lastPaint != p.paint || ground.geometry == nil
     lastMetres = p.metres
     lastRoad = p.road
     lastPaint = p.paint
-    var verts: [SCNVector3] = [], normals: [SCNVector3] = []
-    var uvs: [CGPoint] = []
-    verts.reserveCapacity((offsets.count+16)*67)
-    normals.reserveCapacity((offsets.count+16)*67)
-    uvs.reserveCapacity((offsets.count+16)*67)
+    roadFloats.removeAll(keepingCapacity:true)
+    roadFloats.reserveCapacity((offsets.count+16)*67*8)
+    func vertex(_ x:Float,_ y:Float,_ z:Float,_ n:V3,_ u:Float,_ v:Float) {
+      roadFloats.append(x); roadFloats.append(y); roadFloats.append(z)
+      roadFloats.append(n.x); roadFloats.append(n.y); roadFloats.append(n.z)
+      roadFloats.append(u); roadFloats.append(v)
+    }
     let phase = p.metres.truncatingRemainder(dividingBy:4)/4
     for i in 0..<67 {
       let k = i*4
@@ -980,9 +991,7 @@ private final class CyclistRig {
       for d in offsets {
         let side = max(0,abs(d)-8)
         let bank = (side > 0 ? 3.5+3.4*sin((p.metres+Float(i)*4)/17) : 0)
-        verts.append(SCNVector3(CGFloat(x+d*c),CGFloat(y+bank),CGFloat(z-d*s)))
-        normals.append(SCNVector3(CGFloat(normal.x),CGFloat(normal.y),CGFloat(normal.z)))
-        uvs.append(CGPoint(x:CGFloat(d/4),y:CGFloat(phase)+CGFloat(i)))
+        vertex(x+d*c,y+bank,z-d*s,normal,d/4,phase+Float(i))
       }
     }
     // Batch all markings into at most two additional draws. Interpolate
@@ -996,16 +1005,15 @@ private final class CyclistRig {
       let right = V3(cos(p.road[k+7]),0,-sin(p.road[k+7]))
       func corner(_ d:Float,_ t:Float) {
         let point:V3 = (a+left*d)*(1-t)+(b+right*d)*t
-        verts.append(SCNVector3(CGFloat(point.x),CGFloat(point.y)+0.011,CGFloat(point.z)))
-        normals.append(SCNVector3(CGFloat(0),CGFloat(1),CGFloat(0)))
-        uvs.append(.zero)
+        vertex(point.x,point.y+0.011,point.z,up,0,0)
       }
       func stripe(_ offset:Float,_ radius:Float,_ start:Float = 0,_ end:Float = 1,_ yellow:Bool = false) {
-        let index = UInt16(verts.count)
+        let index = UInt16(roadFloats.count/8)
         corner(offset-radius,start)
         corner(offset+radius,start)
         corner(offset-radius,end)
         corner(offset+radius,end)
+        guard repaint else { return }
         let face:[UInt16] = [index,index+1,index+2,index+2,index+1,index+3]
         if yellow { gold.append(contentsOf:face) } else { ivory.append(contentsOf:face) }
       }
@@ -1028,19 +1036,29 @@ private final class CyclistRig {
       case .local,.bare: break
       }
     }
-    var layers = indices
-    var materials = [meadow,gravel,tarmac]
-    if !ivory.isEmpty {
-      layers.append(SCNGeometryElement(indices:ivory,primitiveType:.triangles))
-      materials.append(paint)
+    if repaint {
+      paintLayers = []
+      paintMaterials = []
+      if !ivory.isEmpty {
+        paintLayers.append(SCNGeometryElement(indices:ivory,primitiveType:.triangles))
+        paintMaterials.append(paint)
+      }
+      if !gold.isEmpty {
+        paintLayers.append(SCNGeometryElement(indices:gold,primitiveType:.triangles))
+        paintMaterials.append(centre)
+      }
     }
-    if !gold.isEmpty {
-      layers.append(SCNGeometryElement(indices:gold,primitiveType:.triangles))
-      materials.append(centre)
+    // One Data per rebuild, shared by the three sources (32-byte stride).
+    let size = MemoryLayout<Float>.size
+    let count = roadFloats.count/8
+    let data = roadFloats.withUnsafeBufferPointer { Data(buffer:$0) }
+    func source(_ semantic:SCNGeometrySource.Semantic,_ components:Int,_ offset:Int) -> SCNGeometrySource {
+      SCNGeometrySource(data:data,semantic:semantic,vectorCount:count,usesFloatComponents:true,
+        componentsPerVector:components,bytesPerComponent:size,dataOffset:offset*size,dataStride:8*size)
     }
-    let mesh = SCNGeometry(sources:[SCNGeometrySource(vertices:verts),SCNGeometrySource(normals:normals),
-      SCNGeometrySource(textureCoordinates:uvs)],elements:layers)
-    mesh.materials = materials
+    let mesh = SCNGeometry(sources:[source(.vertex,3,0),source(.normal,3,3),source(.texcoord,2,6)],
+      elements:indices+paintLayers)
+    mesh.materials = [meadow,gravel,tarmac]+paintMaterials
     ground.geometry = mesh
     let surface = p.metres.truncatingRemainder(dividingBy:16)
     for (i,tree) in trees.enumerated() {
@@ -1099,7 +1117,7 @@ private final class CyclistRig {
   private let hud = HUDFeed()
   private var latest: [String:String] = [:]
   private var strip: NSView?
-  private var message: NSTextField?
+  private var message: NSView?
   private var live = false
   private(set) var screen: NSScreen?
   private var seen: TimeInterval = 0
@@ -1148,22 +1166,6 @@ private final class CyclistRig {
       monitor.contentView = screenView
       monitor.delegate = self
       monitor.isReleasedWhenClosed = false
-      func label(_ text: String) -> NSTextField {
-        let field = NSTextField(labelWithString:text)
-        field.translatesAutoresizingMaskIntoConstraints = false
-        field.maximumNumberOfLines = 1
-        field.lineBreakMode = .byTruncatingTail
-        field.font = NSFont.monospacedDigitSystemFont(ofSize:18,weight:.semibold)
-        field.textColor = tint(0xc1fff0)
-        field.backgroundColor = tint(0x061823).withAlphaComponent(0.93)
-        field.drawsBackground = true
-        screenView.addSubview(field)
-        NSLayoutConstraint.activate([
-          field.centerXAnchor.constraint(equalTo:screenView.centerXAnchor),
-          field.widthAnchor.constraint(lessThanOrEqualTo:screenView.widthAnchor,constant:-36)
-        ])
-        return field
-      }
       let overlay = NSHostingView(rootView:MetalRideHUD(feed:hud))
       overlay.sizingOptions = []
       overlay.translatesAutoresizingMaskIntoConstraints = false
@@ -1176,8 +1178,16 @@ private final class CyclistRig {
       ])
       overlay.isHidden = true
       strip = overlay
-      let wait = label("  Start or resume a ride in Astra  ")
-      wait.centerYAnchor.constraint(equalTo:screenView.centerYAnchor).isActive = true
+      // The same rounded waiting card as the ride data window.
+      let wait = NSHostingView(rootView:RideWaiting(size:22).foregroundStyle(.white).environment(\.colorScheme,.dark))
+      wait.sizingOptions = [.intrinsicContentSize]
+      wait.translatesAutoresizingMaskIntoConstraints = false
+      screenView.addSubview(wait)
+      NSLayoutConstraint.activate([
+        wait.centerXAnchor.constraint(equalTo:screenView.centerXAnchor),
+        wait.centerYAnchor.constraint(equalTo:screenView.centerYAnchor),
+        wait.widthAnchor.constraint(lessThanOrEqualTo:screenView.widthAnchor,constant:-36)
+      ])
       message = wait
       window = monitor
       stop()
@@ -1185,16 +1195,22 @@ private final class CyclistRig {
     screen = target
     let rect = target.visibleFrame
     let frame = target == main ? rect.insetBy(dx:rect.width*0.16,dy:rect.height*0.14) : rect
+    // A minimised mirror would otherwise stay in the Dock when chosen again.
+    if window?.isMiniaturized == true { window?.deminiaturize(nil) }
     if window?.styleMask.contains(.fullScreen) == false { window?.setFrame(frame,display:true) }
     window?.orderFront(nil)
     refreshDemand(force:true)
   }
 
+  // A sheet on the ride window, never runModal: an app-modal loop would hold
+  // WebKit messages and trainer heartbeats mid-ride.
   private func unsupported() {
     let alert = NSAlert()
-    alert.messageText = "Metal is unavailable on this Mac."
-    alert.informativeText = "Continue riding in the main Astra window."
-    alert.runModal()
+    alert.messageText = "Metal 3D isn’t available on this Mac"
+    alert.informativeText = "Keep riding in the main Astra window. Ride data windows still work."
+    let app = NSApplication.shared
+    if let window = app.mainWindow ?? app.keyWindow { alert.beginSheetModal(for:window,completionHandler:nil) }
+    else { alert.runModal() }
   }
 
   func updateData(_ data: [String:String]) {
@@ -1215,11 +1231,15 @@ private final class CyclistRig {
       strip?.isHidden = latest.isEmpty
       surface.scene = renderer.scene
       surface.pointOfView = renderer.eye
-      expiry = Timer.scheduledTimer(withTimeInterval:1,repeats:true) { [weak self] _ in
+      // In the common modes, so a live resize or a window drag (event
+      // tracking) never holds back the 2 s expiry of a stopped feed.
+      let check = Timer(timeInterval:1,repeats:true) { [weak self] _ in
         Task { @MainActor in
           if let self, ProcessInfo.processInfo.systemUptime - self.seen > 2 { self.stop() }
         }
       }
+      RunLoop.main.add(check,forMode:.common)
+      expiry = check
     }
     renderer.draw(packet)
     surface.needsDisplay = true
@@ -1230,7 +1250,9 @@ private final class CyclistRig {
     expiry = nil
     live = false
     message?.isHidden = false
-    latest = [:]
+    // Keep the last readings: the ride data window only forwards changes, so
+    // a mirror uncovered while paused would otherwise show an empty bar. The
+    // ride's end clears them through updateData.
     hud.values = [:]
     strip?.isHidden = true
     surface?.scene = nil

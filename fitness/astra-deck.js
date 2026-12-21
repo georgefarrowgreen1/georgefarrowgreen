@@ -617,6 +617,88 @@ export function paintKit(canvas,kit,colour,style={}){
   c.restore();
 }
 
+// A selection pill that slides between a group's pressed buttons on a spring, like a native segmented
+// control. It only places a pseudo-element with custom properties: the buttons keep their own semantics.
+// It follows the pressed button when the group or any button resizes, and when buttons are added or removed.
+export function slidingPill(group){
+  if(!group||group.dataset.pill!==undefined||typeof ResizeObserver!=="function")return;
+  group.dataset.pill="";
+  let frame=0;
+  const place=()=>{
+    cancelAnimationFrame(frame);
+    const on=[...group.children].find(b=>b.getAttribute("aria-pressed")==="true");
+    if(!on||!on.offsetWidth||!group.offsetWidth){group.classList.remove("as-pilled","as-pill-live");return;}
+    if(getComputedStyle(group).position==="static")group.classList.add("as-anchor");
+    const outer=group.getBoundingClientRect(),inner=on.getBoundingClientRect();
+    const set=(k,v)=>group.style.setProperty(k,Math.round(v*10)/10+"px");
+    set("--pill-x",inner.left-outer.left-group.clientLeft);set("--pill-y",inner.top-outer.top-group.clientTop);
+    set("--pill-w",inner.width);set("--pill-h",inner.height);
+    group.style.setProperty("--pill-r",getComputedStyle(on).borderTopLeftRadius);
+    if(!group.classList.contains("as-pilled")){
+      group.classList.add("as-pilled");
+      // Appear in place first; slide only on later changes.
+      frame=requestAnimationFrame(()=>group.classList.add("as-pill-live"));
+    }
+  };
+  const sizes=new ResizeObserver(place);
+  const watch=()=>{sizes.disconnect();sizes.observe(group);for(const b of group.children)sizes.observe(b);};
+  new MutationObserver(records=>{
+    if(records.some(r=>r.type==="childList"))watch();
+    place();
+  }).observe(group,{childList:true,subtree:true,attributes:true,attributeFilter:["aria-pressed","hidden"]});
+  watch();
+  place();
+}
+
+// Rows that change order glide to their new places (FLIP) instead of jumping. The list is rebuilt in rank
+// order as before, so reading order stays true; only a transform plays, from where each row was drawn.
+// Rows are matched by data-key. Reduced motion, or no Web Animations, places them at once.
+const reducedMotion=()=>typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+export function flipRows(list,rows){
+  const before=new Map();
+  for(const el of list.children)if(el.dataset?.key)before.set(el.dataset.key,{top:el.getBoundingClientRect().top,
+    gliding:el.getAnimations?.().find(a=>a.id==="flip"&&a.playState==="running")});
+  list.replaceChildren(...rows);
+  if(!before.size||reducedMotion()||typeof Element.prototype.animate!=="function")return;
+  const tokens=getComputedStyle(list);
+  let easing=tokens.getPropertyValue("--ifl-ease-spring").trim()||tokens.getPropertyValue("--spring-snappy").trim()||"cubic-bezier(.2,.9,.3,1)";
+  for(const el of rows){
+    const was=el.dataset?.key&&before.get(el.dataset.key);
+    if(!was)continue;
+    const dy=was.top-el.getBoundingClientRect().top;
+    if(Math.abs(dy)<.5)continue;
+    // A row already gliding keeps going for what remained of its glide, from where it is now.
+    const remaining=was.gliding?Math.max(160,(was.gliding.effect.getTiming().duration||0)-(was.gliding.currentTime||0)):560;
+    const keyframes=[{transform:`translateY(${Math.round(dy*10)/10}px)`},{transform:"none"}];
+    let animation;
+    try{animation=el.animate(keyframes,{duration:remaining,easing});}
+    catch{easing="cubic-bezier(.2,.9,.3,1)";animation=el.animate(keyframes,{duration:remaining,easing});}
+    animation.id="flip";
+  }
+}
+
+// On a wide window the route column (preview, summary and route chips) stays in view while the settings
+// beside it scroll. Only while the two columns sit side by side and the route column fits in the scroll
+// area: a taller column scrolls with the page rather than hiding its own end.
+function stickyCourse(root,course,nav){
+  if(typeof ResizeObserver!=="function")return;
+  let scroller=null;
+  const check=()=>{
+    const body=root.closest(".rr-body");
+    if(body!==scroller){scroller=body;if(body)sizes.observe(body);}
+    let fits=false;
+    if(body&&course.offsetWidth&&nav.offsetWidth){
+      const side=nav.getBoundingClientRect().left>=course.getBoundingClientRect().right-1;
+      const style=getComputedStyle(body);
+      const room=body.clientHeight-parseFloat(style.paddingTop||0)-parseFloat(style.paddingBottom||0);
+      fits=side&&course.offsetHeight<=room-8;
+    }
+    if(fits!==root.hasAttribute("data-stick"))root.toggleAttribute("data-stick",fits);
+  };
+  const sizes=new ResizeObserver(check);
+  sizes.observe(root);sizes.observe(course);
+}
+
 export function studioNav(course,areas,selected,change){
   const nav=h("div.as-nav",{role:"group","aria-label":"Ride settings"});
   const panels=h("div.al-equipment");
@@ -640,6 +722,12 @@ export function studioNav(course,areas,selected,change){
     nav.append(h("button",{type:"button","aria-controls":panel.id,onclick:()=>select(key)},icon(glyph,20),key));
   }
   select(selected);
+  slidingPill(nav);
+  stickyCourse(root,course,nav);
+  // The Garage's own switcher can arrive later; give it the same pill when it does.
+  const segmented=()=>{for(const tabs of panels.querySelectorAll(".as-garage-tabs"))slidingPill(tabs);};
+  segmented();
+  if(typeof MutationObserver==="function")new MutationObserver(segmented).observe(panels,{childList:true,subtree:true});
   return {root,select};
 }
 

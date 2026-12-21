@@ -1,7 +1,7 @@
 // Only the opaque link goes in the fragment. A phone never sees the desktop
 // proof, and only the desktop receives the new, independent session.
 import { h, icon, svg } from "./ui.js";
-import { astraLogin, request, session } from "./astra-licence.js";
+import { astraLogin, request, retire, session } from "./astra-licence.js";
 
 const hex32 = /^[a-f0-9]{32}$/;
 export const phoneLink = hash => /^#astra-phone=([a-f0-9]{32})$/.exec(hash)?.[1] || null;
@@ -32,7 +32,7 @@ function panel(onCancel) {
     if(signal.aborted)return;
     scope.abort();
     if(!value||value===again)onCancel?.();
-    dialog.close();dialog.remove();
+    dialog.close();retire(dialog);
     finish(value);
   }
   function show(heading,text,children=[],controls=[]) {

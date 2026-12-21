@@ -67,3 +67,16 @@ dialog.ah-dialog {
   dialog.ah-dialog {background:linear-gradient(150deg,#164457,#092338 48%,#08182c);border-color:var(--ah-line);-webkit-backdrop-filter:none;backdrop-filter:none}
   .ah-dialog button:not(.ah-main,.ah-retry) {background:#14344d;border-color:var(--ah-line)}
 }
+/* Motion: the sheet springs in; buttons squish when pressed. */
+@media (prefers-reduced-motion:no-preference) {
+  dialog.ah-dialog[open] {animation:ah-in var(--ifl-dur-bounce) var(--ifl-ease-bounce)}
+  dialog.ah-dialog[open]::backdrop {animation:ah-fade .28s ease-out}
+  @keyframes ah-in {from {opacity:0;transform:scale(.92) translateY(18px)}}
+  @keyframes ah-fade {from {opacity:0}}
+  .ah-dialog button {transition:transform var(--ifl-dur-bounce) var(--ifl-ease-bounce),box-shadow .18s}
+  .ah-dialog button:active:enabled {transform:scale(var(--ifl-press-scale));transition-duration:.12s,.18s}
+}
+@media (prefers-reduced-motion:reduce) {
+  dialog.ah-dialog[open] {animation:ah-fade .15s ease-out}
+  @keyframes ah-fade {from {opacity:0}}
+}

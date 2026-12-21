@@ -1,4 +1,4 @@
-# Astra for Mac · 12.9.1
+# Astra for Mac · 12.11.1
 
 This kit targets Intel and Apple silicon Macs on macOS 14 or later. `"beta": false` in `release.json` is the stable label: the About window does not say beta, and the GitHub release is not a prerelease. That does not sign or notarise the app. Support is [geo@inflite.ai](mailto:geo@inflite.ai). The Universal 2 disk image includes native x86_64 and arm64 executables in one app. It contains a SwiftUI host and a bundled version of the Astra 3D cycling engine. A Mac with Xcode is required to compile a disk image. The build uses ad hoc signing only and has no Apple notarisation. Real trainer and sensor compatibility still needs testing.
 
@@ -7,7 +7,7 @@ This kit targets Intel and Apple silicon Macs on macOS 14 or later. `"beta": fal
 1. Use Xcode 26.3 for native Liquid Glass on macOS 26. Select its command-line tools before building. Older toolchains from Xcode 15.3 use the translucent material fallback. The unsigned build uses the macOS SDK and has no updater dependency.
 2. From the extracted source kit, run `./build.sh`. The kit includes the prebuilt engine in `World/`.
 3. For a repository build, use Node 24 and run `npm ci --prefix .tools/tests` from the root, then `.tools/astra-mac/build.sh`. In the absence of a local World directory, the script compiles the engine from the shared Fitness sources.
-4. The output is `dist/Astra-12.9.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The **Astra Mac** workflow builds the same artifact on a macOS runner and publishes it from `release/astra-mac-12.9.1` after the Intel launch passes.
+4. The output is `dist/Astra-12.11.1-universal.dmg` inside the kit or the repository’s `.tools/astra-mac` directory. An unconfigured build uses an ad hoc signature for local development. The **Astra Mac** workflow builds the same artifact on a macOS runner and publishes it from `release/astra-mac-12.9.1` after the Intel launch passes.
 
 ## First ride
 
@@ -39,7 +39,7 @@ The ride engine can render at adaptive resolution or target 1080p, 1440p, 4K, 5K
 
 Each connected display can have its own dashboard. Its next 800 m of terrain follows the selected exit, with a native Metal elevation strip and a SwiftUI fallback. **Adaptive** follows the active display up to 120 fps. After sustained misses it targets 60 fps and tries the higher rate again after 15 stable seconds.
 
-**Ride → Show Metal 3D ride on** opens an optional second window on a Metal-capable Mac. This native SceneKit view follows you in third person with up to eleven nearby riders. It draws simplified terrain from the road and rider poses in the current ride. It runs alongside the main view, so it adds GPU load. Pause, stop or lose live readings and it clears automatically. Keep the main Astra window visible for ride controls and directions. Closing the Metal window leaves the main ride running.
+**Ride → Show Metal 3D ride on** opens an optional second window on a Metal-capable Mac. This native SceneKit view follows you in third person with up to eleven nearby riders. It draws simplified terrain from the road and rider poses in the current ride. It runs alongside the main view, so it adds GPU load. Pause, stop or lose live readings and it clears automatically. Keep the main Astra window visible for ride controls and directions. Closing the Metal window leaves the main ride running. Closing the main Astra window during a ride asks first: **Save & close** saves the ride, releases the trainer and quits, as Quit does, and closes the ride data and Metal windows with it. **Keep riding** returns to the ride.
 
 The ride engine uses WebGL 2 through WKWebView. **Display → Generate in Metal** uses a native Metal compute kernel to generate an optional 2K surface atlas. **Open 2K surface pack** loads a 2048 × 2048 RGBA8 file with the .astraworld extension. In a checkout, `node .tools/astra-mac/surfaces.mjs Astra-Ultra.astraworld` creates one. Frame settings are targets, subject to the hardware and display.
 
@@ -49,7 +49,7 @@ Use **Garage → Cloud setup → Save to cloud** to save one private setup in In
 
 Sign in on another device with the same account. Choose **Load from cloud** and confirm to replace that device’s setup and kit slots. If a different device has saved changes, check the latest copy before replacing it. Deleting the cloud copy keeps local kits. Offline, use **Save kit on device**.
 
-Install the Universal 12.9.1 app for native phone sign-in, saved riders and ride options. Home has a sidebar with live devices and ⌘R to ride. One or two Zwift Click, Play or Ride controllers shift the virtual gear, and the current gear is shown beside the watts. World patches from 10.3.0 require native build 103001 or later.
+Install the Universal 12.11.1 app for native phone sign-in, saved riders and ride options. Home has a sidebar with live devices and ⌘R to ride. One or two Zwift Click, Play or Ride controllers shift the virtual gear, and the current gear is shown beside the watts. World patches from 10.3.0 require native build 103001 or later.
 
 ### The Grand Crossing in 10.0
 
@@ -145,7 +145,8 @@ The app writes only a 20–100% request to `~/Library/Application Support/Astra/
 
 - After an InFlite sign-in, Keychain holds a seven-day offline grant for that InFlite account. Choose **Ride offline** to start a solo ride. Save exports a FIT file on the Mac. **Sync saved rides when I sign back in** also queues a copy for Fitness. Untick it before starting to keep the ride on the Mac. The queue retries when signed into the same account and retains conflicting files for export.
 - Standalone access tokens live only in native app memory. The optional device credential stays in Keychain until it expires or you remove it. Astra sign-in, private road and Garage backups, Companion and route handoff use a separate connection without InFlite cookies. The Mac keeps local drafts and kits separate for each account.
-- On a shared Mac, use **Sign out** before handing over the Mac. Signing out of InFlite removes the grant and clears this app’s WebKit website data. Each account has a separate folder for local drafts, saved personal roads, rider measurements, kit, remembered sensor identifiers, unsynced rides and passport in Application Support/Astra. Sign-out retains these files so the same rider can recover them.
+- InFlite sign-in has a WebKit data store of its own (a persistent `WKWebsiteDataStore(forIdentifier:)`), apart from the ride page's, so ride code never sits beside an InFlite cookie. The native client reads the account cookie from that store, which is why it persists: a rider stays signed in across launches. On the first launch of a build with the separate store, Astra moves the InFlite cookies out of the default store into it and then removes all of inflite.ai's data from the default store; the rider sees nothing and stays signed in. If the move can't be confirmed it is left until the next launch. Astra accounts keep their credential in Keychain and are not affected.
+- On a shared Mac, use **Sign out** before handing over the Mac. Signing out of InFlite removes the grant and clears both WebKit stores: the sign-in store and the ride page's. Each account has a separate folder for local drafts, saved personal roads, rider measurements, kit, remembered sensor identifiers, unsynced rides and passport in Application Support/Astra. Sign-out retains these files so the same rider can recover them.
 - A ride saved online goes to the rider’s Fitness account. Event entries, live position, audio, broadcasting and shared ghost splits have separate controls. Live services require a connection and the corresponding InFlite server release. Direct voice is limited to consenting nearby mutual friends and can fail across networks that require a relay.
 - The trainer controls use standard Core Bluetooth services and FTMS. Pairing and the operating system’s permission prompts require the real hardware. Use the trainer’s own stop control if the connection drops.
 
@@ -155,7 +156,9 @@ Build the 8.0.0 development app for visible hand signals on the Metal display. O
 
 Enable **Download world updates in background** to check while the home screen is idle. Starting a ride cancels an unfinished check. Only verified patches are staged, and they take effect at relaunch. The default is manual.
 
-Use **Ride updates** on the home screen or **Astra → Check for Ride Updates** while idle. The app displays release notes and the size of changed files before downloading. A patch takes effect when you quit and reopen Astra. InFlite offline riding continues with the last installed version. **Restore Bundled Ride Engine** selects the original version on the next launch. A missing release channel means there is no published patch yet.
+While a ride runs, Astra holds off App Nap, timer coalescing and idle system sleep (not display sleep), and the ride view is never throttled or suspended when its window is hidden or covered (`WKPreferences.inactiveSchedulingPolicy = .none`, macOS 14). WebKit still pauses drawing for a view nobody can see. The hold ends when the ride ends, when Astra pauses it for sleep or quit, or on **Pause and release trainer**; the next ride reading takes it again.
+
+Use **Ride updates** on the home screen or **Astra → Check for Ride Updates** while idle. The app displays release notes and the size of changed files before downloading. A patch takes effect when you quit and reopen Astra. InFlite offline riding continues with the last installed version. **Restore Bundled Ride Engine** selects the original version on the next launch, and stays chosen even if the ride view reloads on the patch before then. Patch folders the selection no longer names (a superseded, restored or failed patch, or one an older Mac build installed) are removed; the running one never is. A missing release channel means there is no published patch yet.
 
 The native shell only accepts a complete manifest for bridge version 1 that is signed keylessly with [Sigstore](https://www.sigstore.dev/) by the **Astra World patch** workflow (`.github/workflows/astra-world.yml`) on `refs/heads/main` of this repository. There is no signing key and no secret to store or lose: the workflow's GitHub Actions OIDC token gets a ten-minute Fulcio certificate, cosign signs the manifest with it and records the signature in Rekor. A patch can replace the seven web resources in the World directory, including the bundled ride logic. Each file is checked against its signed SHA-256 hash and length. Unchanged files are reused. The install is staged under Application Support/Astra/World-v1 outside the application bundle. The previous engine is retained for the trial launch. A failed boot or an integrity failure restores a working version. Older builds are refused, including the same build after a rollback.
 
@@ -191,11 +194,20 @@ To prepare the files locally without signing: `node .tools/astra-mac/bundle.mjs 
 
 Standard Bluetooth services include cycling power, speed and cadence, heart rate, FTMS, battery and device details. The bridge can also discover standard running speed and cadence and environmental measurements for future decoders. Device availability, wireless signal and battery readings depend on the peripheral. A supported power meter offers zero offset. Only the selected device can receive the supported FTMS and power calibration commands. Proprietary protocols and changes to native code can require a new application build.
 
+## Build numbers
+
+`CFBundleVersion` comes from the version by one rule, in `numbers.mjs` (`node .tools/astra-mac/numbers.mjs 12.11.1` prints one; `--check` fails unless `release.json` and `Info.plist` carry it, and `build.sh` and the **Astra Mac check** workflow run it):
+
+- Up to 12.9.1: major·10000 + feature·1000 + minor·100 (12.9.1 is 129100). Those builds are installed, so they keep their numbers, but the rule gives 12.11.1 and 13.0.1 the same 130100.
+- After 12.9.1: major·1000000 + feature·10000 + minor·100 (12.9.2 is 12090200, 12.10.1 is 12100100, 13.0.1 is 13000100). Feature and minor run to 99 without a collision, and every number is above anything the old rule shipped, so installed apps take the new ones as newer.
+
+A World patch is numbered host + 1 to host + 99 (`feed.mjs`); the next Mac version is at least 100 higher. Its `minimumHost` is worked out by `patch.mjs` from what the ride needs (`numbers.mjs`): the bridge-1 floor 103001, raised to the first Mac build of any native action it sends that is listed with a later build, and of the contract (`Contract.swift`, by SHA-256) it was built with. An app refuses a patch whose `minimumHost` is above its own build. A new native action or contract must be listed there with the build of the first Mac release that handles it; the unit test `astra-mac-numbers.test.mjs` fails until it is.
+
 ## Release build
 
 Set `DEVELOPER_ID` to a Developer ID Application identity installed on the build Mac. Set `NOTARY_PROFILE` to a configured Apple notarytool Keychain profile when intentionally submitting the disk image for notarisation. The script signs nested frameworks, verifies the app, creates the image and staples the ticket after Apple accepts the submission.
 
-For native app updates, allow Swift Package Manager to fetch Sparkle and configure `ASTRA_UPDATE_FEED` with an HTTPS appcast and `ASTRA_UPDATE_PUBLIC_KEY` with the corresponding EdDSA public key. Both values are required to activate update checking. Increment `ASTRA_BUILD` for each release and publish signed entries using Sparkle’s generate_appcast tooling. No live update service is configured in this kit.
+For native app updates, allow Swift Package Manager to fetch Sparkle and configure `ASTRA_UPDATE_FEED` with an HTTPS appcast and `ASTRA_UPDATE_PUBLIC_KEY` with the corresponding EdDSA public key. Both values are required to activate update checking. `ASTRA_BUILD` overrides the build number for a local test only; publish signed entries using Sparkle’s generate_appcast tooling. No live update service is configured in this kit.
 
 ## Test interval guidance from the repository
 
@@ -208,6 +220,17 @@ node .tools/astra-mac/bundle.mjs /tmp/astra-world
 ASTRA_INTERVALS=1 ALPINE_GPU=1 node .tools/tests/astra-mac.mjs /tmp/astra-world
 LP_NUM_THREADS=4 WEBKIT=1 ASTRA_LAUNCH=1 ASTRA_INTERVALS=1 ALPINE_GPU=1 node .tools/tests/astra-mac.mjs /tmp/astra-world
 ```
+
+### Native screens in the check log
+
+The **Astra Mac check** workflow renders the native screens headlessly (the home in each sign-in state, account and settings popovers, Bluetooth notices, the sign-in bar, ride data and Metal windows, and the End ride and pairing sheets in light and dark). With `ASTRA_SHOTS=log` the client tests print each JPEG to the job log as base64. Save the raw log, then decode it:
+
+```sh
+gh run view <run id> --log > check.log
+node .tools/astra-mac/shots.mjs check.log /tmp/astra-shots
+```
+
+The same JPEGs and PNGs are in the job's **Astra-home-check** artifact.
 
 ## Mac validation before release
 

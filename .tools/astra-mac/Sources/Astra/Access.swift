@@ -187,18 +187,24 @@ struct PhoneScan: View {
 struct PhoneAccess: View {
   @ObservedObject var host:Host
   @StateObject private var link = PhoneLink()
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body:some View {
     VStack(spacing:14) {
       if let challenge = link.challenge {
         if let name = link.approved {
-          Image(systemName:"person.crop.circle.badge.checkmark").font(.largeTitle)
-          Text("Sign in as @" + name + "?").font(.title2.bold()).lineLimit(2)
-          Text("Continue only if this is your Astra username.").font(.callout)
-          Button("Confirm sign-in") {
-            guard let (q,handle) = link.claim() else { return }
-            host.finishPhone(q,handle:handle)
-          }.buttonStyle(GlassPill(primary:true))
-        } else { PhoneScan(challenge:challenge) }
+          VStack(spacing:14) {
+            Image(systemName:"person.crop.circle.badge.checkmark").font(.largeTitle)
+              .symbolEffect(.bounce,value:reduceMotion ? "" : name)
+            Text("Sign in as @" + name + "?").font(.title2.bold()).lineLimit(2)
+            Text("Continue only if this is your Astra username.").font(.callout)
+            Button("Confirm sign-in") {
+              guard let (q,handle) = link.claim() else { return }
+              host.finishPhone(q,handle:handle)
+            }.buttonStyle(GlassPill(primary:true)).keyboardShortcut(.defaultAction)
+          }.transition(.lift(reduceMotion))
+        } else {
+          VStack(spacing:14) { PhoneScan(challenge:challenge) }.transition(.lift(reduceMotion))
+        }
         Text(timerInterval:link.expires.addingTimeInterval(-180)...link.expires,countsDown:true)
           .monospacedDigit().font(.callout).multilineTextAlignment(.center)
           .accessibilityLabel("Time until this code expires")
@@ -208,9 +214,12 @@ struct PhoneAccess: View {
         Button("Get new code") { host.clearAccessMessage(); link.start() }
           .buttonStyle(GlassPill(primary:true))
       } else {
-        ProgressView(host.busy ? "Signing in…" : "Preparing sign-in…")
+        ProgressView(host.busy ? "Signing in…" : "Preparing sign-in…").transition(.opacity)
       }
     }.padding(24).frame(maxWidth:.infinity).astraGlass(32).disabled(!host.ready)
+      .animation(Motion.fade(reduceMotion,Motion.smooth),value:link.challenge?.link)
+      .animation(Motion.fade(reduceMotion,Motion.bouncy),value:link.approved)
+      .animation(Motion.fade(reduceMotion,Motion.smooth),value:link.note)
       .onAppear { link.start() }.onDisappear { link.stop() }
   }
 }
@@ -218,6 +227,7 @@ struct PhoneAccess: View {
 struct RiderPicker: View {
   @ObservedObject var host:Host
   @State private var removal:SavedRider?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body:some View {
     VStack(alignment:.leading,spacing:8) {
       Text("Remembered on this Mac").font(.headline)
@@ -230,13 +240,15 @@ struct RiderPicker: View {
               Spacer()
               Image(systemName:"arrow.right")
             }
-          }.buttonStyle(GlassPill())
+          }.buttonStyle(GlassPill()).accessibilityLabel("Sign in as " + rider.handle)
           Button { removal = rider } label: {
-            Image(systemName:"minus.circle").frame(width:36,height:36)
-          }.buttonStyle(.plain).help("Forget rider").accessibilityLabel("Forget " + rider.handle)
-        }
+            Image(systemName:"minus.circle").font(.system(size:16,weight:.medium))
+              .foregroundStyle(.white).frame(width:36,height:36).astraCapsule(interactive:true)
+          }.buttonStyle(SoftPress()).help("Forget rider").accessibilityLabel("Forget " + rider.handle)
+        }.transition(.lift(reduceMotion,y:-6,blur:3))
       }
     }.disabled(!host.ready)
+      .animation(Motion.fade(reduceMotion,Motion.snappy),value:host.profiles)
       .alert("Forget this rider?",isPresented:Binding(get:{ removal != nil },set:{ if !$0 { removal = nil } }),
         presenting:removal) { rider in
         Button("Forget rider",role:.destructive) { host.forget(rider) }

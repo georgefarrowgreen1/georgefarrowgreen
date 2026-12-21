@@ -2,7 +2,8 @@ name: Astra Mac check
 # Compile the Mac app on every change that can break it: its Swift, its
 # bundled web bridge, and the contract its checks are generated from. This
 # builds nothing for release (the Astra Mac workflow does that): it only
-# type-checks every source file, runs the World and launch tests, and makes
+# type-checks every source file, runs the World, native client and launch
+# tests, checks the build number, and makes
 # sure Contract.swift matches fitness/astra-contract.js.
 on:
   push:
@@ -10,6 +11,7 @@ on:
     paths:
       - .github/workflows/astra-mac-check.yml
       - .tools/astra-mac/**
+      - .tools/tests/unit/astra-mac-numbers.test.mjs
       - fitness/astra-contract.js
       - fitness/ride-recorder.js
   pull_request:
@@ -25,7 +27,7 @@ jobs:
   compile:
     name: Compile and test (macos-15)
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -35,6 +37,8 @@ jobs:
           node-version: 24
       - name: The Swift contract matches the engine's
         run: node .tools/astra-mac/contract.mjs --check
+      - name: The build number is the version's
+        run: node .tools/astra-mac/numbers.mjs --check
       - name: Choose the macOS 26 SDK
         run: |
           set -euo pipefail
@@ -56,5 +60,32 @@ jobs:
           xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/World.swift Sources/Astra/Sigstore.swift Sources/Astra/SigstoreTrust.swift Tests/WorldTests.swift -o "$RUNNER_TEMP/test-world"
           "$RUNNER_TEMP/test-world"
       - run: npm ci --prefix .tools/tests --ignore-scripts --no-audit --no-fund
+      # The same native client tests the release workflow runs (astra-mac.yml):
+      # every source but Astra.swift with Tests/ClientTests.swift as the entry
+      # point, inside an ad hoc app bundle, rendering the home to a PNG.
+      # ASTRA_SHOTS=log also prints every native screen to this log as base64
+      # JPEG between =====SHOT name===== and =====END===== lines. Save the raw
+      # log and run `node .tools/astra-mac/shots.mjs <log> <dir>` to see them.
+      - name: Native client tests and the SwiftUI home
+        env:
+          ASTRA_SHOTS: log
+        run: |
+          set -euo pipefail
+          cd .tools/astra-mac
+          mkdir -p "$RUNNER_TEMP/Client.app/Contents/MacOS" "$RUNNER_TEMP/Client.app/Contents/Resources"
+          cp Info.plist "$RUNNER_TEMP/Client.app/Contents/"
+          cp Astra.icns "$RUNNER_TEMP/Client.app/Contents/Resources/"
+          node bundle.mjs "$RUNNER_TEMP/Client.app/Contents/Resources/World"
+          xcrun swiftc -swift-version 5 -parse-as-library Sources/Astra/{Access,Contract,Devices,Diagnostics,Displays,Home,Host,InFlite,MetalRide,Sigstore,SigstoreTrust,Surface,World}.swift Tests/ClientTests.swift -o "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra"
+          codesign --force --sign - "$RUNNER_TEMP/Client.app"
+          "$RUNNER_TEMP/Client.app/Contents/MacOS/Astra" "$RUNNER_TEMP/Astra-home.png"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: Astra-home-check
+          path: |
+            ${{ runner.temp }}/Astra-*.png
+            ${{ runner.temp }}/Astra-*.jpg
+          if-no-files-found: warn
       - name: Native entry points, Metal ride data, the contract and keyless World signing
-        run: node --test .tools/astra-mac/Tests/Launch.test.mjs .tools/tests/unit/astra-contract.test.mjs .tools/tests/unit/astra-mac-world-sigstore.test.mjs
+        run: node --test .tools/astra-mac/Tests/Launch.test.mjs .tools/tests/unit/astra-contract.test.mjs .tools/tests/unit/astra-mac-world-sigstore.test.mjs .tools/tests/unit/astra-mac-numbers.test.mjs .tools/tests/unit/astra-world-feed.test.mjs

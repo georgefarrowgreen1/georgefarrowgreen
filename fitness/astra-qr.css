@@ -41,3 +41,18 @@ dialog.aq-dialog{border-color:transparent;box-shadow:0 22px 70px #0316276b,inset
 .aq-dialog .aq-cancel{border-color:transparent;box-shadow:inset 0 1px 0 #ffffff38,inset 0 0 0 .5px #ffffff1f}
 .aq-dialog .aq-primary{background:var(--aw-fill,linear-gradient(175deg,#ffffffa6,#ffffff00 58%),#8ff7d9);box-shadow:inset 0 1px 0 #ffffffd9,inset 0 0 0 .5px #ffffff8c,0 8px 26px #8ff7d93d}
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){.aq-dialog .aq-primary{background:#8ff7d9}}
+/* The sheet springs in and fades out, as Astra's other sheets do. */
+@media (prefers-reduced-motion:no-preference){
+  dialog.aq-dialog{transition:opacity .22s ease-out,transform var(--ifl-dur-bounce) var(--ifl-ease-bounce),overlay .24s allow-discrete,display .24s allow-discrete}
+  dialog.aq-dialog:not([open]){opacity:0;transform:scale(.95) translateY(8px);pointer-events:none;transition-duration:.2s,.22s,.24s,.24s;transition-timing-function:ease-in}
+  @starting-style{dialog.aq-dialog[open]{opacity:0;transform:scale(.92) translateY(18px)}}
+  .aq-dialog::backdrop{transition:opacity .28s ease-out,overlay .28s allow-discrete,display .28s allow-discrete}
+  .aq-dialog:not([open])::backdrop{opacity:0}
+  @starting-style{.aq-dialog[open]::backdrop{opacity:0}}
+  .aq-dialog button{transition:transform var(--ifl-dur-bounce) var(--ifl-ease-bounce),filter .18s}
+  .aq-dialog button:active:not(:disabled){transform:scale(var(--ifl-press-scale));transition-duration:.12s,.18s}
+}
+@media (prefers-reduced-motion:reduce){
+  @starting-style{dialog.aq-dialog[open]{opacity:0}}
+  dialog.aq-dialog{transition:opacity .15s ease-out}
+}

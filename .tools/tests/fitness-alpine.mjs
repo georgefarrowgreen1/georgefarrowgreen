@@ -823,6 +823,9 @@ async function mapPinchFlow(){
       await click("Start ride");
       const fallback=dialog.locator(".al-hud.al-fallback");
       await fallback.waitFor();
+      // (on a phone the ride controls are a bottom sheet over the map, out from the start in automated browsers: put it away)
+      await click("Close panel");
+      await fallback.locator(".al-sheet").waitFor({state:"hidden"});
       const rideMap=fallback.locator("canvas.al-overview");
       const before=await snapshot(rideMap);
       if(width===390)await shot("astra-live-map-390-before-pinch");
@@ -844,6 +847,7 @@ async function mapPinchFlow(){
       await dispatch("touchEnd");
       await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
       assert.notEqual(await snapshot(rideMap),pan,"single finger can pan after a cancelled pinch");
+      await click("Ride controls");
       await click("Pause");
       console.log("PASS setup pinch, live pinch, zoom buttons, cancellation and one-finger pan at "+width);
     }finally{

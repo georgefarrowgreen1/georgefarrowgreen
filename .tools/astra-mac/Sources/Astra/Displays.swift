@@ -28,20 +28,45 @@ import MetalKit
     let center = NotificationCenter.default
     for name in [NSApplication.didChangeScreenParametersNotification,
       NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification] {
-      center.addObserver(self, selector: #selector(refresh), name: name, object: nil)
+      center.addObserver(self, selector: #selector(refresh(_:)), name: name, object: nil)
     }
     center.addObserver(self, selector: #selector(exited(_:)), name: NSWindow.didExitFullScreenNotification, object: nil)
     center.addObserver(self, selector: #selector(closing(_:)), name: NSWindow.willCloseNotification, object: nil)
   }
-  @objc func refresh() {
-    screens = NSScreen.screens
-    let attached = Set(screens.compactMap(number))
-    if let screen = metal.screen, !screens.contains(screen) { metal.close() }
+  // One window moving between displays posts a screen and a backing change,
+  // and an arrangement change posts one for every window. Settle them all
+  // into a single pass about 100 ms later.
+  private var settling = false
+  private var arranged = false
+  private var described: NSDictionary?
+  @objc func refresh(_ note: Notification) {
+    if note.name == NSApplication.didChangeScreenParametersNotification { arranged = true }
+    guard !settling else { return }
+    settling = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.settle() }
+  }
+  private func settle() {
+    settling = false
+    let current = NSScreen.screens
+    if current != screens { screens = current }
+    let attached = Set(current.compactMap(number))
+    // AppKit can hand out new NSScreen objects when the arrangement, Dock or
+    // resolution changes. Only a display that is gone closes its mirror.
+    if let screen = metal.screen, let id = number(screen), !attached.contains(id) { metal.close() }
     else { metal.refreshDemand() }
     for id in Array(dashboards.keys) where !attached.contains(id) {
       dashboards.removeValue(forKey: id)?.close()
     }
-    if let screen = game?.window?.screen { changed?(describe(screen)) }
+    if arranged, let window = rideWindow { keepOnScreen(window) }
+    arranged = false
+    // The page only keeps the ride window's display. Tell it when that
+    // display, or what it can do, actually changes.
+    guard let screen = game?.window?.screen else { return }
+    let descriptor = describe(screen)
+    let fresh = descriptor as NSDictionary
+    guard described.map({ !$0.isEqual(fresh) }) ?? true else { return }
+    described = fresh
+    changed?(descriptor)
   }
   func describe(_ s: NSScreen) -> [String: Any] {
     let scale = s.backingScaleFactor
@@ -75,7 +100,8 @@ import MetalKit
     guard moving, let window = note.object as? NSWindow, window === game?.window else { return }
     moving = false
     defer { requested = nil }
-    guard let screen = requested, screens.contains(screen) else { return }
+    guard let id = requested.flatMap(number),
+      let screen = NSScreen.screens.first(where: { number($0) == id }) else { return }
     window.setFrame(screen.visibleFrame, display: true)
     window.saveFrame(usingName: "AstraRideWindow")
     DispatchQueue.main.async { window.toggleFullScreen(nil) }
@@ -83,8 +109,20 @@ import MetalKit
   @objc private func closing(_ note: Notification) {
     guard let window = note.object as? NSWindow else { return }
     if window === game?.window {
+      let ride = riding?() == true
       stop()
       closeData()
+      // Closing the ride window ends a ride the way Quit does: through the
+      // save-on-quit path. With the dashboards and the Metal mirror closed
+      // that is normally the last window, and AppKit quits by itself. If
+      // anything else is still open (a save panel, an update window), the
+      // ride must not keep running out of sight, so quit explicitly.
+      if ride {
+        DispatchQueue.main.async {
+          let others = NSApp.windows.contains { $0 !== window && $0.isVisible && $0.sheetParent == nil }
+          if others { NSApp.terminate(nil) }
+        }
+      }
     } else {
       dashboards = dashboards.filter { $0.value !== window }
     }
@@ -121,37 +159,152 @@ import MetalKit
       awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Astra ride")
     }
     expiry?.invalidate()
-    expiry = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] _ in
+    // Common modes: a live resize or drag must not hold back the safety stop.
+    let safety = Timer(timeInterval: 8, repeats: false) { [weak self] _ in
       Task { @MainActor in self?.stop() }
     }
+    RunLoop.main.add(safety, forMode: .common)
+    expiry = safety
   }
   func stop() {
     expiry?.invalidate()
     metal.stop()
+    metal.updateData([:])
     if !values.isEmpty { values = [:] }
     if let token = awake { ProcessInfo.processInfo.endActivity(token); awake = nil }
+  }
+
+  // MARK: The ride window
+  //
+  // SwiftUI owns the main window and its delegate, so it is left alone. The
+  // close button and ⌘W ask first while a ride is under way, and the
+  // restored frame is kept on a display that is there.
+  private weak var rideWindow: NSWindow?
+  // The page has a recorder open (any destination, from launch until home).
+  private var riding: (() -> Bool)?
+  private var keys: Any?
+  private var asking = false
+  // A ride is under way while its readings arrive: the 3D ride is drawing.
+  // Garage, Progress or the route picker close without asking.
+  private var underWay: Bool { awake != nil && riding?() == true }
+
+  func adopt(_ window: NSWindow, riding: @escaping () -> Bool) {
+    self.riding = riding
+    if rideWindow !== window {
+      rideWindow = window
+      window.setFrameAutosaveName("AstraRideWindow")
+      // The saved frame can belong to a display that is no longer attached.
+      keepOnScreen(window)
+    }
+    if let button = window.standardWindowButton(.closeButton), button.target !== self {
+      button.target = self
+      button.action = #selector(closeClicked(_:))
+    }
+    if keys == nil {
+      keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        let held = MainActor.assumeIsolated { self?.closeKey(event) ?? false }
+        return held ? nil : event
+      }
+    }
+  }
+  /// A frame that lies wholly within one of `areas`, or nil when it already
+  /// does. The area it overlaps most wins; with no overlap, the first (the
+  /// display with the menu bar). The size shrinks only to fit that area.
+  static func fit(_ frame: NSRect, in areas: [NSRect]) -> NSRect? {
+    guard let first = areas.first, !areas.contains(where: { $0.contains(frame) }) else { return nil }
+    func overlap(_ area: NSRect) -> CGFloat {
+      let shared = area.intersection(frame)
+      return shared.isNull ? 0 : shared.width * shared.height
+    }
+    let best = areas.max { overlap($0) < overlap($1) }
+    let area = best.map { overlap($0) > 0 ? $0 : first } ?? first
+    let width = min(frame.width, area.width), height = min(frame.height, area.height)
+    return NSRect(x: min(max(frame.minX, area.minX), area.maxX - width),
+      y: min(max(frame.minY, area.minY), area.maxY - height), width: width, height: height)
+  }
+  private func keepOnScreen(_ window: NSWindow) {
+    guard !moving, !window.styleMask.contains(.fullScreen), !window.isMiniaturized, !window.inLiveResize,
+      let frame = Self.fit(window.frame, in: NSScreen.screens.map(\.visibleFrame)) else { return }
+    window.setFrame(frame, display: true)
+  }
+  @objc private func closeClicked(_ sender: Any?) {
+    guard let window = rideWindow else { return }
+    if underWay { confirmClose(window) } else { window.performClose(sender) }
+  }
+  private func closeKey(_ event: NSEvent) -> Bool {
+    guard let window = rideWindow, event.window === window, underWay,
+      event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+      event.charactersIgnoringModifiers?.lowercased() == "w" else { return false }
+    confirmClose(window)
+    return true
+  }
+  /// The End ride sheet. Return saves and closes; Esc keeps riding.
+  static func endRideAlert() -> NSAlert {
+    let alert = NSAlert()
+    alert.messageText = "End ride?"
+    alert.informativeText = "Astra saves your ride on this Mac, releases the trainer and closes. Your ride data and Metal windows close with it."
+    alert.icon = NSApplication.shared.applicationIconImage
+    alert.addButton(withTitle: "Save & close")
+    alert.addButton(withTitle: "Keep riding").keyEquivalent = "\u{1b}"
+    return alert
+  }
+  // Ending the ride from here takes the same path as Quit: the recorder saves
+  // the unfinished ride and the trainer is released before Astra closes.
+  private func confirmClose(_ window: NSWindow) {
+    guard !asking else { return }
+    guard window.attachedSheet == nil else { return NSSound.beep() }
+    asking = true
+    let alert = Self.endRideAlert()
+    alert.beginSheetModal(for: window) { [weak self, weak window] response in
+      self?.asking = false
+      guard response == .alertFirstButtonReturn, let window else { return }
+      window.close()
+    }
   }
 }
 
 struct RideData: View {
   @ObservedObject var displays: RideDisplays
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     GeometryReader { box in
       let size = min(box.size.width/28,box.size.height/20)
-      if displays.values.isEmpty {
-        VStack(spacing:12) {
-          SymbolWell(symbol:"bicycle",color:.mint,size:size*2.5)
-          Text("Waiting for ride").font(.system(size:size*1.13,weight:.bold,design:.rounded))
-        }.padding(size*1.12).astraGlass(size*1.2)
-          .frame(maxWidth:.infinity,maxHeight:.infinity)
-      } else {
-        RideHUD(values:displays.values,zoom:displays.zoom,announce:true)
-      }
+      ZStack {
+        if displays.values.isEmpty {
+          RideWaiting(size:size)
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .transition(.lift(reduceMotion,y:16,blur:0))
+        } else {
+          RideHUD(values:displays.values,zoom:displays.zoom,announce:true)
+            .transition(.opacity)
+        }
+      }.animation(Motion.fade(reduceMotion,Motion.smooth),value:displays.values.isEmpty)
     }
     .foregroundStyle(.white)
     .background { Skyline().overlay(Color(red:0.01,green:0.06,blue:0.14).opacity(displays.values.isEmpty ? 0.25 : 0.76)) }
     .preferredColorScheme(.dark)
+  }
+}
+
+/// Shown in the ride data and Metal windows until readings arrive. The
+/// bicycle rocks gently, like a bike waiting at the start; still with Reduce Motion.
+struct RideWaiting: View {
+  let size: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  var body: some View {
+    VStack(spacing:size * 0.5) {
+      let well = SymbolWell(symbol:"bicycle",color:.mint,size:size*2.5)
+      if reduceMotion { well } else {
+        well.phaseAnimator([0.0, -3, 0, 3]) { view, tilt in
+          view.rotationEffect(.degrees(tilt)).offset(y:CGFloat(abs(tilt)) * -0.6)
+        } animation: { _ in .easeInOut(duration:0.9) }
+      }
+      Text("Waiting for ride").font(.system(size:size*1.13,weight:.bold,design:.rounded))
+      Text("Start or resume a ride in Astra.").font(.system(size:max(12,size*0.62),weight:.medium))
+        .foregroundStyle(HUDPalette.dim)
+    }.padding(size*1.12).astraGlass(size*1.2)
+      .accessibilityElement(children:.combine)
   }
 }
 
@@ -175,11 +328,12 @@ struct DisplayMenu: View {
     }
     Button("Close Metal 3D ride") { displays.metal.close() }
     Button("Close ride data windows") { displays.closeData() }
-    Menu("Interface size") {
+    // A picker, so the menu shows the native checkmark beside the current size.
+    Picker("Interface size", selection: Binding(
+      get: { Int((displays.zoom * 100).rounded()) },
+      set: { displays.scale(Double($0) / 100) })) {
       ForEach([85, 100, 115, 125], id: \.self) { percent in
-        Button((Int((displays.zoom * 100).rounded()) == percent ? "✓ " : "") + String(percent) + "%") {
-          displays.scale(Double(percent) / 100)
-        }
+        Text(String(percent) + "%").tag(percent)
       }
     }
   }
@@ -332,7 +486,10 @@ struct RideReading: Equatable {
   static func parse(_ text: String?) -> Double? {
     guard let text else { return nil }
     let cleaned = text.replacingOccurrences(of:"−",with:"-").filter { "0123456789.-".contains($0) }
-    return cleaned.isEmpty ? nil : Double(cleaned)
+    // A reading is at most 90 characters: a run of digits is not a distance.
+    // Pulses turn values into Int milestones, which would trap past Int.max.
+    guard !cleaned.isEmpty, let value = Double(cleaned), value.isFinite, abs(value) < 1e9 else { return nil }
+    return value
   }
 }
 
@@ -406,6 +563,7 @@ private struct RideHeader: View {
 private struct GradeChip: View {
   let text: String
   let unit: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     let grade = RideReading.parse(text) ?? 0
     let tint: Color = grade >= 4 ? HUDPalette.amber : grade <= -3 ? HUDPalette.sky : Color.white
@@ -413,6 +571,8 @@ private struct GradeChip: View {
       Image(systemName:grade < 0 ? "arrowtriangle.down.fill" : "arrowtriangle.up.fill")
         .font(.system(size:10 * unit, weight:.bold))
       Text(text).font(.system(size:13 * unit, weight:.bold)).monospacedDigit()
+        .contentTransition(.numericText(value:grade))
+        .animation(Motion.or(reduceMotion, Motion.snappy), value:text)
     }
     .foregroundStyle(tint)
     .padding(.horizontal, 14 * unit).padding(.vertical, 7 * unit)
@@ -496,8 +656,10 @@ private struct InstrumentCell: View {
         Text(reading.number)
           .font(.system(size:(main ? 66 : 42) * unit, weight:.bold, design:.rounded))
           .monospacedDigit()
-          .contentTransition(.numericText())
-          .animation(reduceMotion ? nil : Animation.smooth(duration:0.28), value:reading.number)
+          // Digits roll like a watch, up as the value rises and down as it
+          // falls; with Reduce Motion they change in place.
+          .contentTransition(.numericText(value:reading.value ?? 0))
+          .animation(Motion.or(reduceMotion, Motion.snappy), value:reading.number)
         if !reading.unit.isEmpty {
           Text(reading.unit)
             .font(.system(size:(main ? 16 : 12.5) * unit, weight:.semibold))
@@ -541,6 +703,7 @@ private struct InstrumentCell: View {
 private struct CadenceMeter: View {
   let rpm: Double?
   let unit: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     let width = 92 * unit
     let low = 40.0, high = 120.0
@@ -553,6 +716,8 @@ private struct CadenceMeter: View {
         RoundedRectangle(cornerRadius:1.5).fill(Color.white)
           .frame(width:3, height:12 * unit)
           .offset(x:width * CGFloat(min(max((rpm - low) / (high - low), 0), 1)) - 1.5)
+          // The marker glides between readings rather than jumping.
+          .animation(Motion.or(reduceMotion, Motion.smooth), value:rpm)
       }
     }
     .frame(width:width, height:4 * unit)
@@ -812,10 +977,10 @@ private struct PulseStack: View {
           .zIndex(Double(2 - index))
           .transition(motion)
           .onTapGesture { deck.dismiss(pulse.id) }
+          .accessibilityAction(named:"Dismiss") { deck.dismiss(pulse.id) }
       }
     }
-    .animation(reduceMotion ? Animation.easeOut(duration:0.2) : Animation.spring(response:0.52, dampingFraction:0.76),
-      value:deck.live.map(\.id))
+    .animation(Motion.fade(reduceMotion, Motion.bouncy), value:deck.live.map(\.id))
   }
 }
 

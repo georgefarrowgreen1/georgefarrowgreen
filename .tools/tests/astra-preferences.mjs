@@ -78,7 +78,7 @@ test("Guided rider setup, private preferences, cloud road and Quick Ride remain 
     assert.ok(delta<2,stage+" fits the viewport");
     if(process.env.ASTRA_PREF_SHOTS)await page.screenshot({path:process.env.ASTRA_PREF_SHOTS+"/"+stage+".png"});
   };
-  await page.getByText("Rider fit",{exact:true}).waitFor();
+  await page.getByText("Rider fit",{exact:true}).first().waitFor();
   await inspect("rider");
   await page.getByRole("spinbutton",{name:"Weight (kg)"}).fill("71");
   await page.getByRole("checkbox",{name:"Remember height and weight on this device"}).check();
@@ -106,7 +106,7 @@ test("Guided rider setup, private preferences, cloud road and Quick Ride remain 
   const cloud=await page.evaluate(()=>window.remote.setup.preferences);
   assert.equal(cloud.display.quality,"balanced");
   assert.deepEqual(cloud.favorites,[{route:"lake",dir:1}]);
-  assert.deepEqual(cloud.sensors,{wheelMM:2105,terrainScale:50});
+  assert.deepEqual(cloud.sensors,{wheelMM:2105,terrainScale:100});   // (full gradient feel by default since Astra 11.9.1)
   await tap(page,"Ride");
   await page.locator(".as-explore-earth").click();
   const file=page.getByLabel("GPX course",{exact:true});

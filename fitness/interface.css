@@ -1078,9 +1078,9 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
   .ac-screen [data-page=Customise] .ac-control {align-self:center;display:grid}
 }
 @media(prefers-reduced-motion:no-preference) {
-  .ac-screen button {transition:transform .26s cubic-bezier(.2,.9,.3,1.4),filter .18s ease}
+  .ac-screen button {transition:transform var(--ifl-dur-quick) var(--ifl-ease-bounce),filter .18s ease}
   .ac-screen button:active {transform:translateY(1px);filter:brightness(1.1);transition-duration:.08s}
-  .ac-screen .ac-haptic input::before {transition:transform .22s cubic-bezier(.2,.9,.3,1.2)}
+  .ac-screen .ac-haptic input::before {transition:transform var(--ifl-dur-quick) var(--ifl-ease-spring)}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
   dialog.ac-screen {
@@ -1254,7 +1254,7 @@ dialog.ac-screen {--ac-note-top:calc(max(env(safe-area-inset-top),14px) + 58px)}
 .ac-screen .ac-note-out,.ac-screen .ac-note-done {opacity:0;scale:.96;translate:0 -12px}
 .ac-screen .ac-note-swipe {opacity:0;translate:110% 0}
 @media (prefers-reduced-motion:no-preference) {
-  .ac-screen .ac-note {animation:ac-note-in .42s cubic-bezier(.2,.9,.25,1.15)}
+  .ac-screen .ac-note {animation:ac-note-in var(--ifl-dur-spring) var(--ifl-ease-bounce)}
   @keyframes ac-note-in {from {opacity:0;translate:0 -26px;scale:.94}}
 }
 /* the next move, first: how far, which way, onto what; the road you're on beneath it */
@@ -1419,3 +1419,33 @@ html[data-midnight-lava] dialog.rr.rr-hud::backdrop { background: #0508142e; -we
   100% {transform:scale(1);box-shadow:0 0 0 3px #ffd875,0 0 22px 4px #ffd87599}
 }
 .ac-lock-note {display:block;margin:-4px 0 8px 30px;color:#bcd3df;font-size:12px}
+
+/* ==== Shared motion tokens (InFlite / Astra) ==========================================
+   Springs as linear() easings, for every screen to share rather than redefine:
+   --ifl-ease-spring  snappy, settles with a ~1.5% overshoot (panels, sheets, chips)
+   --ifl-ease-bounce  playful, ~12% overshoot (selections, badges, small pops)
+   --ifl-ease-smooth  critically damped, no overshoot (large surfaces, maps)
+   --ifl-ease-exit    leaving: accelerates away
+   --ifl-press-scale, --ifl-enter-scale, --ifl-enter-blur, --ifl-pop-scale: how far things give, start and pop from
+   Durations pair with them (--ifl-dur-*). Animate transform, opacity and filter only.
+   Reduced motion turns every spring into a short plain fade; browsers without linear()
+   get close cubic-bezier stand-ins. */
+:root {
+  --ifl-ease-spring:linear(0, .041, .137, .261, .392, .517, .63, .726, .805, .868, .916, .952, .977, .994, 1.005, 1.012, 1.014, 1.015, 1.014, 1.013, 1.011, 1.009, 1.007, 1.005, 1.004, 1.003, 1);
+  --ifl-ease-bounce:linear(0, .037, .131, .26, .406, .554, .693, .816, .919, 1, 1.058, 1.097, 1.119, 1.126, 1.123, 1.112, 1.096, 1.078, 1.059, 1.041, 1.025, 1.012, 1.001, .994, .988, .985, .984, .984, .986, .988, .99, .992, .995, .997, .998, 1, 1.001, 1.001, 1.002, 1.002, 1);
+  --ifl-ease-smooth:linear(0, .043, .14, .257, .376, .486, .583, .666, .736, .792, .838, .874, .903, .925, .943, .956, .967, .975, .981, .986, .989, .992, .994, .995, .997, .997, 1);
+  --ifl-ease-exit:cubic-bezier(.4,0,.9,.4);
+  --ifl-dur-press:.16s; --ifl-dur-quick:.24s; --ifl-dur-spring:.46s; --ifl-dur-bounce:.62s; --ifl-dur-exit:.22s;
+  --ifl-press-scale:.96; --ifl-enter-scale:.94; --ifl-enter-blur:6px; --ifl-pop-scale:.6;
+}
+@supports not (transition-timing-function:linear(0, 1)) {
+  :root {--ifl-ease-spring:cubic-bezier(.2,1.05,.3,1);--ifl-ease-bounce:cubic-bezier(.2,1.35,.35,1);--ifl-ease-smooth:cubic-bezier(.2,.9,.3,1);}
+}
+@media (prefers-reduced-motion:reduce) {
+  :root {
+    --ifl-ease-spring:ease;--ifl-ease-bounce:ease;--ifl-ease-smooth:ease;--ifl-ease-exit:ease;
+    --ifl-dur-spring:.18s;--ifl-dur-bounce:.18s;--ifl-dur-exit:.14s;--ifl-dur-quick:.14s;
+    --ifl-press-scale:1;--ifl-enter-scale:1;--ifl-enter-blur:0px;--ifl-pop-scale:1;
+  }
+}
+/* ==== end shared motion tokens ==== */

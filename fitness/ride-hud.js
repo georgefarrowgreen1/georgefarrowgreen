@@ -21,8 +21,8 @@ const GLYPHS = {
 const glyph = name => svg(`<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${GLYPHS[name] || GLYPHS.info}"/></svg>`);
 
 export const HUD_CSS = `
-:root{--rh-lg-fill:linear-gradient(180deg,#ffffff2b,#ffffff0d 38%,#ffffff05 70%,#ffffff12),#1a243a4d;
- --rh-lg-blur:blur(20px) saturate(1.9) brightness(1.08) contrast(.94);--rh-lg-rim:#ffffff40;
+:root{--rh-lg-fill:linear-gradient(180deg,#ffffff26,#ffffff0a 38%,#ffffff05 70%,#ffffff10),#121b2e7a;
+ --rh-lg-blur:blur(22px) saturate(1.8) brightness(.94) contrast(.96);--rh-lg-rim:#ffffff40;
  --rh-lg-shadow:inset 0 1.5px 0 #ffffff80,inset 0 -1px 0 #ffffff1a,inset 0 0 0 .5px #ffffff2e,inset 0 0 24px #ffffff0d,0 22px 50px -24px #000b}
 .rh-bar,.rh-pulse{text-shadow:0 1px 8px #00000070}
 :root[data-glass="off"]{--rh-lg-fill:#0d1526;--rh-lg-blur:none}
@@ -34,6 +34,7 @@ export const HUD_CSS = `
 .rh-pulse .rh-ic{flex:none;width:44px;height:44px;border-radius:14px;display:grid;place-items:center}
 .rh-pulse b{display:block;font-size:15px;font-weight:720;letter-spacing:-.01em}.rh-pulse span{display:block;font-size:13px;color:#c6d3ea;margin-top:2px}
 .rh-pulse button{margin-left:auto;flex:none;border:0;padding:8px 14px;border-radius:999px;font:700 13px/1 inherit;color:inherit;background:#ffffff1f;box-shadow:inset 0 1px 0 #ffffff40,inset 0 0 0 .5px #ffffff26;cursor:pointer}
+.rh-pulse button{transition:scale var(--ifl-dur-press,.16s) var(--ifl-ease-spring,ease-out),background-color .2s}.rh-pulse button:hover{background:#ffffff2e}.rh-pulse button:active{scale:var(--ifl-press-scale,.96)}
 .rh-pulse button:focus-visible{outline:2px solid #8ef5cf;outline-offset:2px}
 .rh-pulse i.rh-t{position:absolute;left:0;right:0;bottom:0;height:3px;transform-origin:0 50%}
 .rh-bar{position:absolute;left:50%;bottom:var(--rh-base,18px);transform:translateX(-50%);z-index:4;display:flex;align-items:stretch;padding:0 8px;border-radius:26px;color:#f2f6ff;max-width:calc(100% - 20px);
@@ -49,14 +50,23 @@ export const HUD_CSS = `
 .rh-cell .rh-v{display:flex;align-items:baseline;gap:3px;margin-top:3px;line-height:1}.rh-cell .rh-v b{font-size:40px;font-weight:780;letter-spacing:-.025em}.rh-cell .rh-v em{font-style:normal;font-size:12.5px;font-weight:650;color:#aab8d3}
 .rh-cell p{margin:7px 0 0;font-size:11.5px;font-weight:620;color:#aab8d3;white-space:nowrap}.rh-cell p strong{font-weight:720}
 .rh-cell.rh-main{width:auto;min-width:220px;padding-inline:34px;padding-top:10px;background:radial-gradient(60% 55% at 50% 45%,#ffffff0d,transparent)}.rh-cell.rh-main .rh-v b{font-size:64px;line-height:.95}.rh-cell.rh-main .rh-v em{font-size:16px}
-.rh-meter{position:relative;width:92px;height:4px;border-radius:4px;margin-top:9px;background:#ffffff24}
+.rh-meter{position:relative;width:92px;height:4px;border-radius:4px;margin-top:9px;background:#ffffff24;overflow-x:clip;overflow-clip-margin:4px}
 .rh-main .rh-meter{width:170px;height:5px}
 .rh-meter.rh-zones{background:linear-gradient(90deg,#5fb2ff 0 20%,#6fe3c0 20% 40%,#ffd36b 40% 62%,#ff9d5c 62% 82%,#ff6b7d 82%)}
 .rh-meter .rh-band{position:absolute;top:0;bottom:0;border-radius:4px;background:#8ef5cf}
-.rh-meter .rh-at{position:absolute;top:-4px;width:3px;height:12px;margin-left:-1.5px;border-radius:2px;background:#fff;transition:left .5s cubic-bezier(.2,.9,.3,1)}
+.rh-meter .rh-at{position:absolute;inset:-4px 0;transform:translateX(var(--at,50%));transition:transform .5s var(--ifl-ease-spring,cubic-bezier(.2,.9,.3,1));pointer-events:none}
+.rh-meter .rh-at:before{content:"";position:absolute;top:0;left:-1.5px;width:3px;height:12px;border-radius:2px;background:#fff;box-shadow:0 0 6px #0006}
+.rh-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.rh-roll{display:inline-flex;align-items:baseline}
+.rh-d,.rh-c{position:relative;display:inline-block;font-style:normal}
+.rh-d{clip-path:inset(-.04em -.12em)}
+.rh-d:after{content:"0";content:"0"/"";visibility:hidden}.rh-c:after{content:attr(data-c);content:attr(data-c)/""}
+.rh-d:before{content:"0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9\\A 0";content:"0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9\\A 0"/"";position:absolute;left:0;top:0;width:100%;white-space:pre;text-align:left;
+ translate:0 calc(var(--d,0)*-1lh);transition:translate var(--rh-roll,.45s) var(--rh-ease,cubic-bezier(.2,1.05,.3,1))}
+.rh-d.rh-snap:before{transition:none}
 .rh-cell .rh-glow{position:absolute;inset:6px 4px 50px;border-radius:20px;opacity:0;pointer-events:none}
 .rh-cell[hidden]{display:none}
-.rh-dock{transition:opacity .45s ease,translate .5s cubic-bezier(.2,.9,.3,1)}
+.rh-dock{transition:opacity .45s ease,translate var(--ifl-dur-spring,.46s) var(--ifl-ease-spring,cubic-bezier(.2,.9,.3,1))}
 .rh-sleep .rh-dock{opacity:0;translate:0 14px;pointer-events:none}
 .rh-sleep .rh-dock:focus-within{opacity:1;translate:0;pointer-events:auto}
 @media (max-width:600px){
@@ -69,7 +79,8 @@ export const HUD_CSS = `
 @media (min-width:600px) and (max-width:1100px){.rh-cell{width:120px}.rh-cell .rh-v b{font-size:32px}.rh-cell.rh-main .rh-v b{font-size:54px}.rh-cell.rh-wide{display:none}}
 @media (max-width:1700px){.rh-cell.rh-wide{display:none}}
 @media (min-width:2000px){.rh-bar{scale:1.25;transform-origin:50% 100%}.rh-pulses{scale:1.2;transform-origin:50% 0}}
-@media (prefers-reduced-motion:reduce){.rh-dock{transition:opacity .2s}.rh-sleep .rh-dock{translate:0}.rh-meter .rh-at{transition:none}}
+@media (prefers-reduced-motion:reduce){.rh-dock{transition:opacity .2s}.rh-sleep .rh-dock{translate:0}.rh-meter .rh-at{transition:none}.rh-d:before{transition:none}}
+@media (pointer:coarse){.rh-pulse button{min-height:44px;padding-inline:16px}}
 `;
 
 // Ride pages send style-src 'self': inline <style> and style attributes are
@@ -94,6 +105,24 @@ const hs = (spec, { style, ...props } = {}, ...kids) => {
 };
 
 const calm = () => !!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+// The shared easings (interface.css's motion tokens), read once; close
+// cubic-bezier stand-ins where the page doesn't carry them or can't do linear().
+// exit is the token for leaving: it accelerates away.
+let springs;
+export function spring(kind = "spring") {
+  if (!springs) {
+    const fall = { spring: "cubic-bezier(.2,1.05,.3,1)", bounce: "cubic-bezier(.2,1.35,.35,1)", smooth: "cubic-bezier(.2,.9,.3,1)", exit: "cubic-bezier(.4,0,.9,.4)" };
+    springs = { ...fall };
+    try {
+      const css = getComputedStyle(document.documentElement);
+      for (const k of Object.keys(fall)) {
+        const v = css.getPropertyValue("--ifl-ease-" + k).trim();
+        if ((k === "exit" ? v.startsWith("cubic-bezier(") : v.startsWith("linear(")) && CSS.supports("transition-timing-function", v)) springs[k] = v;
+      }
+    } catch {}
+  }
+  return springs[kind] || springs.spring;
+}
 const play = (el, frames, opts) => (typeof el.animate === "function" ? el.animate(frames, opts) : null);
 
 // Pulses: show(d) with {key, tone, icon, title, text, action, onAction, ttl, cell}.
@@ -109,7 +138,7 @@ export function pulses(host, { limit = 2, glow } = {}) {
     for (const [node, was] of before) {
       if (!node.isConnected) continue;
       const dy = was.top - node.getBoundingClientRect().top;
-      if (Math.abs(dy) >= 1) play(node, [{ translate: `0 ${dy}px` }, { translate: "0 0" }], { duration: calm() ? 0 : 520, easing: "cubic-bezier(.2,1.15,.3,1)" });
+      if (Math.abs(dy) >= 1) play(node, [{ translate: `0 ${dy}px` }, { translate: "0 0" }], { duration: calm() ? 0 : 520, easing: spring() });
     }
   };
   const rank = () => live.forEach((p, i) => {
@@ -117,7 +146,7 @@ export function pulses(host, { limit = 2, glow } = {}) {
     if (p.back === back) return;
     p.back = back;
     play(p.el, [{ scale: back ? 1 : .94, opacity: back ? 1 : .72 }, { scale: back ? .94 : 1, opacity: back ? .72 : 1 }],
-      { duration: calm() ? 0 : 420, easing: "cubic-bezier(.2,1,.3,1)", fill: "forwards" });
+      { duration: calm() ? 0 : 420, easing: spring(), fill: "forwards" });
     if (back) p.clock?.pause(); else if (!p.hover) p.clock?.play();
   });
   function hide(p) {
@@ -133,7 +162,7 @@ export function pulses(host, { limit = 2, glow } = {}) {
     };
     const out = play(p.el, calm() ? [{ opacity: 1 }, { opacity: 0 }] :
       [{ opacity: 1, transform: "none", filter: "blur(0)" }, { opacity: 0, transform: "translateY(-22px) scale(.93)", filter: "blur(8px)" }],
-      { duration: calm() ? 160 : 340, easing: "cubic-bezier(.5,0,.8,.4)", fill: "forwards" });
+      { duration: calm() ? 160 : 340, easing: spring("exit"), fill: "forwards" });
     if (out) out.onfinish = done; else done();
   }
   function fill(p, d) {
@@ -150,13 +179,14 @@ export function pulses(host, { limit = 2, glow } = {}) {
     if (live.length >= limit) { queue.push(d); if (queue.length > 4) queue.shift(); return null; }
     const [wash, ink] = TONES[d.tone] || TONES.mint;
     const title = h("b"), text = h("span"), bar = hs("i.rh-t", { style: `background:${ink}` });
-    const node = h("div.rh-pulse", { role: "status" },
+    // (announced once, by the region's own polite live region: no nested status)
+    const node = h("div.rh-pulse", {},
       hs("div.rh-ic", { style: `background:${wash};color:${ink}` }, glyph(d.icon)), h("div.rh-tx", {}, title, text));
     const p = { el: node, title, text, back: false, d };
     fill(p, d);
     if (d.action) {
       const act = h("button", { type: "button", text: d.action, onclick: () => {
-        act.textContent = "✓"; play(act, [{ scale: 1 }, { scale: 1.18 }, { scale: 1 }], { duration: 320 });
+        act.textContent = "✓"; play(act, [{ scale: .8 }, { scale: 1 }], { duration: 420, easing: spring("bounce") });
         try { d.onAction?.(); } finally { setTimeout(() => hide(p), 480); }
       } });
       node.append(act);
@@ -166,13 +196,14 @@ export function pulses(host, { limit = 2, glow } = {}) {
     el.append(node); live.push(p); flip(before);
     if (calm()) play(node, [{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
     else {
-      play(node, [{ opacity: 0, transform: "translateY(-34px) scale(.9)", filter: "blur(10px)" },
-        { opacity: 1, transform: "translateY(4px) scale(1.012)", filter: "blur(0)", offset: .62 },
-        { opacity: 1, transform: "none", filter: "blur(0)" }], { duration: 620, easing: "cubic-bezier(.22,.9,.3,1)" });
-      play(node.firstChild, [{ transform: "scale(.4) rotate(-18deg)", opacity: 0 }, { transform: "scale(1.12) rotate(4deg)", opacity: 1, offset: .6 }, { transform: "none", opacity: 1 }],
-        { duration: 620, delay: 140, easing: "cubic-bezier(.2,1.2,.3,1)", fill: "backwards" });
+      // Floats down into place on a spring, the icon pops, the words follow.
+      play(node, [{ transform: "translateY(-30px) scale(.9)", filter: "blur(10px)" }, { transform: "none", filter: "blur(0)" }],
+        { duration: 640, easing: spring("bounce") });
+      play(node, [{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
+      play(node.firstChild, [{ transform: "scale(.4) rotate(-18deg)", opacity: 0 }, { transform: "none", opacity: 1 }],
+        { duration: 620, delay: 120, easing: spring("bounce"), fill: "backwards" });
       [title, text, node.querySelector("button")].filter(Boolean).forEach((n, i) =>
-        play(n, [{ opacity: 0, transform: "translateY(7px)" }, { opacity: 1, transform: "none" }], { duration: 380, delay: 200 + i * 70, easing: "ease-out", fill: "backwards" }));
+        play(n, [{ opacity: 0, transform: "translateY(7px)" }, { opacity: 1, transform: "none" }], { duration: 460, delay: 180 + i * 60, easing: spring(), fill: "backwards" }));
     }
     p.clock = play(bar, [{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }], { duration: d.ttl || 6000, easing: "linear", fill: "forwards" });
     if (p.clock) p.clock.onfinish = () => hide(p);
@@ -191,6 +222,100 @@ export function pulses(host, { limit = 2, glow } = {}) {
   };
 }
 
+// Rolling digits. Each digit stays its real character (so the text, copying
+// and screen readers get the plain value) and is drawn as a clipped 0–9
+// column that rolls, like a watch, to the new digit. Leading digits appear
+// only when the value has them; ":", "." and "—" stay still.
+const isDigit = ch => ch >= "0" && ch <= "9";
+const amount = s => {
+  const n = Number(String(s).replace(/[^\d]/g, ""));
+  return String(s).trim().startsWith("-") || String(s).startsWith("−") ? -n : n;
+};
+// For each character of next, the character in the same place of prev,
+// counting from the right so units stay over units (9:59 → 10:00).
+export function digitColumns(prev, next) {
+  const a = [...String(prev ?? "")], b = [...String(next ?? "")], shift = a.length - b.length;
+  return b.map((ch, i) => ({ ch, was: a[i + shift] ?? null, digit: isDigit(ch) }));
+}
+// How a change should move: "quiet" for a nudge, "big" for a jump (a power
+// surge or a reading arriving), "roll" otherwise and for clocks.
+export function rollTier(prev, next) {
+  const plain = /^-?\d+(\.\d+)?$/;
+  if (!plain.test(String(prev)) || !plain.test(String(next))) return "roll";
+  const a = Number(prev), b = Number(next), d = Math.abs(b - a), base = Math.max(Math.abs(a), 1);
+  if (d > 60 || d / base > .25) return "big";
+  if (d / base <= .03) return "quiet";
+  return "roll";
+}
+const TIERS = { quiet: [".32s", "smooth"], roll: [".45s", "spring"], big: [".7s", "bounce"] };
+// A digit is an empty slot (sized by an invisible 0, the tabular width) whose
+// column is drawn by CSS; other characters are drawn by CSS too. Only the
+// visually hidden copy of the value is text, so it reads and copies plainly.
+function makeSlot(ch) {
+  const digit = isDigit(ch), el = h(digit ? "i.rh-d" : "i.rh-c");
+  if (digit) el.style.setProperty("--d", ch);
+  else el.dataset.c = ch;
+  return { ch, el, at: digit ? +ch : null };
+}
+// Place a digit's column without a transition (style is flushed for this
+// one element only, never layout).
+function snap(slot, at) {
+  slot.el.classList.add("rh-snap");
+  slot.el.style.setProperty("--d", at);
+  getComputedStyle(slot.el, "::before").translate;
+  slot.el.classList.remove("rh-snap");
+  slot.at = at;
+}
+// Write text into a value element, touching only the digits that changed.
+export function rollText(state, text) {
+  const prev = state.text;
+  if (prev === text) return;
+  state.text = text;
+  const box = state.el;
+  if (!state.copy) {
+    state.copy = document.createTextNode("");
+    state.row = h("span.rh-roll", { "aria-hidden": "true" });
+    box.replaceChildren(h("span.rh-sr", {}, state.copy), state.row);
+  }
+  state.copy.data = text;
+  const old = state.slots || [], still = calm();
+  if (!still) {
+    const tier = rollTier(prev, text);
+    if (state.tier !== tier) {
+      state.tier = tier;
+      box.style.setProperty("--rh-roll", TIERS[tier][0]);
+      box.style.setProperty("--rh-ease", spring(TIERS[tier][1]));
+    }
+  }
+  const up = amount(text) >= amount(prev);
+  const cols = digitColumns(prev, text), shift = old.length - cols.length;
+  const slots = cols.map(({ ch, digit }, i) => {
+    const was = old[i + shift];
+    if (was && was.ch === ch) return was;
+    if (was && digit && isDigit(was.ch)) {
+      const d = +ch;
+      if (still) { was.el.style.setProperty("--d", d); was.at = d; }
+      else {
+        if (was.at === 10) snap(was, 0);
+        let to = d;
+        if (up && was.ch === "9" && d === 0) to = 10;
+        else if (!up && was.ch === "0" && d === 9) snap(was, 10);
+        was.el.style.setProperty("--d", to);
+        was.at = to;
+      }
+      was.ch = ch;
+      return was;
+    }
+    const made = makeSlot(ch);
+    if (was) was.el.replaceWith(made.el);
+    return made;
+  });
+  for (let i = 0; i < shift; i++) old[i].el.remove();
+  const fresh = slots.slice(0, Math.max(0, -shift)).map(s => s.el);
+  if (fresh.length) state.row.prepend(...fresh);
+  state.slots = slots;
+}
+
 // The instrument bar. cells: [{k, label, unit, main, wide, meter:"zones"|"band", band:[from,to]}]
 export function hudBar(cells) {
   hudStyles();
@@ -198,20 +323,21 @@ export function hudBar(cells) {
   const prof = h("div.rh-prof", { "aria-hidden": "true" });
   const el = h("section.rh-bar", { "aria-label": "Ride data" }, prof);
   for (const c of cells) {
-    const value = h("b", { text: "—" }), unit = h("em", { text: c.unit || "" }), sub = h("p");
+    const value = h("b"), unit = h("em", { text: c.unit || "" }), sub = h("p");
     const cell = h(`div.rh-cell${c.main ? ".rh-main" : ""}${c.wide ? ".rh-wide" : ""}`, { "data-k": c.k },
       h("small", { text: c.label }), h("div.rh-v", {}, value, unit));
     let at = null;
     if (c.meter) {
       const meter = h(`div.rh-meter${c.meter === "zones" ? ".rh-zones" : ""}`);
       if (c.meter === "band") meter.append(hs("i.rh-band", { style: `left:${(c.band?.[0] ?? .3) * 100}%;right:${(1 - (c.band?.[1] ?? .7)) * 100}%` }));
-      at = hs("i.rh-at", { style: "left:50%" });
+      at = hs("i.rh-at", { style: "--at:50%" });
       meter.append(at); cell.append(meter);
     }
     cell.append(sub);
     sub.hidden = true;
     el.append(cell);
-    parts[c.k] = { cell, value, unit, sub, at };
+    parts[c.k] = { cell, value, unit, sub, at, roll: { el: value } };
+    rollText(parts[c.k].roll, "—");
   }
   const glowCell = (k, ink) => {
     const p = parts[k];
@@ -220,17 +346,19 @@ export function hudBar(cells) {
     if (!g) { g = h("i.rh-glow"); p.cell.prepend(g); }
     g.style.background = `radial-gradient(closest-side,${ink}55,transparent)`;
     play(g, [{ opacity: 0, scale: .8 }, { opacity: 1, scale: 1.05, offset: .3 }, { opacity: 0, scale: 1.15 }], { duration: 1500, easing: "ease-out" });
-    play(p.value, [{ scale: 1 }, { scale: 1.07, offset: .25 }, { scale: 1 }], { duration: 700, easing: "cubic-bezier(.2,1.4,.3,1)" });
+    play(p.value, [{ scale: 1 }, { scale: 1.07, offset: .25 }, { scale: 1 }], { duration: 700, easing: spring("bounce") });
+    play(p.value, [{ translate: "0 0" }, { translate: "0 -2px", offset: .25 }, { translate: "0 0" }], { duration: 700, easing: spring("bounce"), composite: "add" });
   };
   let shape = "";
   return {
     el, glow: glowCell,
     part: k => parts[k],
+    text: k => parts[k]?.roll.text ?? "",
     set(k, value, { unit, sub, at, hidden, tone } = {}) {
       const p = parts[k];
       if (!p) return;
       const text = value == null || value === "" ? "—" : String(value);
-      if (p.value.textContent !== text) p.value.textContent = text;
+      rollText(p.roll, text);
       if (unit != null && p.unit.textContent !== unit) p.unit.textContent = unit;
       if (sub !== undefined) {
         const s = sub || "";
@@ -241,7 +369,7 @@ export function hudBar(cells) {
         }
         p.sub.hidden = !s;
       }
-      if (p.at && at != null && Number.isFinite(at)) p.at.style.left = (Math.max(0, Math.min(1, at)) * 100).toFixed(1) + "%";
+      if (p.at && at != null && Number.isFinite(at)) p.at.style.setProperty("--at", (Math.max(0, Math.min(1, at)) * 100).toFixed(1) + "%");
       if (hidden != null && p.cell.hidden !== hidden) p.cell.hidden = hidden;
     },
     // heights: elevations sampled evenly along the road, past then ahead;

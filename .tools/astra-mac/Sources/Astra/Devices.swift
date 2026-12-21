@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreBluetooth
 
 typealias Reply = (Any?, String?) -> Void
@@ -33,10 +34,81 @@ final class FanOutput {
   }
 }
 
+// What Home shows above the pairing controls. Core Bluetooth answers on the
+// main queue, so this only ever changes there.
+final class BluetoothStatus: ObservableObject {
+  enum Availability: Equatable { case ready, off, denied, restricted, unsupported, resetting }
+  static let shared = BluetoothStatus()
+  static let privacyPane = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth")!
+  @Published private(set) var availability: Availability = .ready
+  // Set by Devices. Reading it starts Core Bluetooth.
+  fileprivate var probe: (() -> CBManagerState)?
+  init(availability: Availability = .ready) { self.availability = availability }
+  var canPair: Bool { availability == .ready }
+  var summary: String {
+    switch availability {
+    case .ready: return "Mac Bluetooth"
+    case .off: return "Bluetooth is off"
+    case .denied: return "Bluetooth not allowed"
+    case .restricted: return "Bluetooth restricted"
+    case .unsupported: return "Bluetooth unavailable"
+    case .resetting: return "Bluetooth restarting"
+    }
+  }
+  var detail: String? {
+    switch availability {
+    case .ready: return nil
+    case .off: return "Bluetooth is off. Turn it on in Control Center to pair sensors."
+    case .denied: return "Astra isn’t allowed to use Bluetooth. Open System Settings › Privacy & Security › Bluetooth and turn on Astra."
+    case .restricted: return "Bluetooth is restricted on this Mac by a profile or Screen Time."
+    case .unsupported: return "Bluetooth unavailable. This Mac does not offer Bluetooth Low Energy."
+    case .resetting: return "Bluetooth is restarting. Pairing returns in a moment."
+    }
+  }
+  static func availability(_ state: CBManagerState, _ permission: CBManagerAuthorization) -> Availability? {
+    switch permission {
+    case .denied: return .denied
+    case .restricted: return .restricted
+    default: break
+    }
+    switch state {
+    case .poweredOn: return .ready
+    case .poweredOff: return .off
+    case .unauthorized: return .denied
+    case .unsupported: return .unsupported
+    case .resetting: return .resetting
+    case .unknown: return nil
+    @unknown default: return nil
+    }
+  }
+  fileprivate func update(_ state: CBManagerState) {
+    let permission = CBManager.authorization
+    if let next = Self.availability(state, permission) { return set(next) }
+    // Still starting. Permission granted since the last answer is enough to offer Pair.
+    if permission != .denied, permission != .restricted, availability == .denied || availability == .restricted {
+      set(.ready)
+    }
+  }
+  // Permission is read without a central manager, so Home never prompts.
+  // Only an app already allowed starts Core Bluetooth to learn the power state.
+  func refresh() {
+    switch CBManager.authorization {
+    case .denied: set(.denied)
+    case .restricted: set(.restricted)
+    case .allowedAlways: update(probe?() ?? .unknown)
+    default: set(.ready)
+    }
+  }
+  func openPrivacySettings() { NSWorkspace.shared.open(Self.privacyPane) }
+  private func set(_ next: Availability) { if availability != next { availability = next } }
+}
+
 // The app exposes only the standard cycling services used by the recorder.
 // Control-point indications go back to the same FTMS queue as on the web.
 final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
-  private lazy var radio = CBCentralManager(delegate: self, queue: .main)
+  // Home shows the radio's state itself, so the system alert stays off.
+  private lazy var radio = CBCentralManager(
+    delegate: self, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: false])
   // Stable IDs identify the sensor. A fresh token identifies each connection
   // so a delayed WebKit message cannot affect a newly reconnected trainer.
   private struct Link {
@@ -56,6 +128,10 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private var releasing = Set<UUID>()
   private var connecting: CBPeripheral?
   private var timer: Timer?
+  // Only a scan started for the current request may offer or connect.
+  private var scanning = false
+  // The device picker is a sheet, so rides, heartbeats and WebKit keep running.
+  private var picker: (sheet: NSAlert, window: NSWindow)?
   var emit: (([String: Any]) -> Void)?
   var trainerPowerAvailable: ((String) -> Void)?
   // Standard SIG services only. A ride patch can add decoders for any
@@ -75,6 +151,26 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private var details: [UUID: [String: Any]] = [:]
   private var lastRead: [UUID: Date] = [:]
   private var lastBattery: [UUID: Date] = [:]
+  override init() {
+    super.init()
+    BluetoothStatus.shared.probe = { [weak self] in self?.radio.state ?? .unknown }
+    // Know the state before Home first draws, so the Devices list opens as it
+    // is rather than animating a notice in. Until Core Bluetooth answers, the
+    // state stays neutral (ready to pair, nothing orange).
+    BluetoothStatus.shared.refresh()
+  }
+  // Common modes, so a timeout still fires while another panel is modal.
+  private func schedule(_ seconds: TimeInterval, _ fire: @escaping () -> Void) {
+    timer?.invalidate()
+    let next = Timer(timeInterval: seconds, repeats: false) { _ in fire() }
+    RunLoop.main.add(next, forMode: .common)
+    timer = next
+  }
+  private func endScan() {
+    guard scanning else { return }
+    scanning = false
+    if radio.state == .poweredOn { radio.stopScan() }
+  }
   enum ScanAction { case offer, connect, ignore }
   static func scanAction(for discovered: UUID, remembered: UUID?) -> ScanAction {
     guard let remembered else { return .offer }
@@ -124,6 +220,14 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     let wanted = uuid == 0xFC02 ? shifterNotify : uuid == 0xFC03 ? shifterWrite : nil
     guard let wanted else { return nil }
     return service.characteristics?.first { $0.uuid == wanted }
+  }
+  // The RideOn handshake. A controller that accepts only acknowledged
+  // writes drops an unacknowledged one, and then never sends its buttons.
+  private func greet(_ p: CBPeripheral) {
+    guard let rx = shifterCharacteristic(p, 0xFC03) else { return }
+    let type: CBCharacteristicWriteType =
+      rx.properties.contains(.writeWithoutResponse) || !rx.properties.contains(.write) ? .withoutResponse : .withResponse
+    p.writeValue(rideOn, for: rx, type: type)
   }
   private func key(_ p: CBPeripheral, _ c: CBCharacteristic, _ op: String) -> String {
     p.identifier.uuidString + "/" + c.uuid.uuidString + "/" + op
@@ -208,8 +312,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       // Core Bluetooth can remain unknown during permission changes. Do not
       // leave every control on the home screen disabled indefinitely.
       if radio.state == .unknown {
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: remembered == nil ? 20 : 2, repeats: false) { [weak self] _ in
+        schedule(remembered == nil ? 20 : 2) { [weak self] in
           self?.finish(nil, "Bluetooth is not ready yet. Allow Astra in System Settings, under Privacy & Security, then Bluetooth, and try again.")
         }
       } else { centralManagerDidUpdateState(radio) }
@@ -272,6 +375,13 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
     let k = key(p, c, op == "unsubscribe" ? "notify" : op)
     guard pending[k] == nil else { return reply(nil, "Device busy.") }
+    // A trainer's power profile can already be live for a second role on
+    // the same link. Core Bluetooth need not report an unchanged state, and
+    // a missed callback would expire and drop the whole peripheral.
+    if (op == "notify" && c.isNotifying) || (op == "unsubscribe" && !c.isNotifying) {
+      if op == "notify", code == 0xFC82 { greet(p) }
+      return reply(true, nil)
+    }
     let token = UUID()
     generation[k] = token
     pending[k] = { [weak self] data, error in
@@ -286,9 +396,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     switch op {
     case "read": p.readValue(for: c)
     case "notify", "unsubscribe":
-      if op == "notify", code == 0xFC82, let rx = shifterCharacteristic(p, 0xFC03) {
-        p.writeValue(rideOn, for: rx, type: .withoutResponse)
-      }
+      if op == "notify", code == 0xFC82 { greet(p) }
       p.setNotifyValue(op == "notify", for: c)
     case "write":
       guard let bytes = q["bytes"] as? [Int], Self.validWrite(bytes, u, code)
@@ -309,8 +417,11 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
   }
   func centralManagerDidUpdateState(_ central: CBCentralManager) {
+    BluetoothStatus.shared.update(central.state)
     guard central.state != .unknown else { return }
     guard central.state == .poweredOn else {
+      // The radio has stopped any scan already.
+      scanning = false
       for link in Array(selected.values) { disconnected(link.peripheral) }
       if request != nil {
         switch central.state {
@@ -322,7 +433,11 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       }
       return
     }
-    guard let current = request, connecting == nil, !central.isScanning else { return }
+    guard let current = request, connecting == nil, picker == nil else { return }
+    // No scan belongs to an earlier request. Returning here instead would
+    // leave this one with no timer, and every later pairing "busy".
+    if central.isScanning { central.stopScan() }
+    scanning = false
     if let id = remembered {
       if let p = radio.retrievePeripherals(withIdentifiers: [id]).first ??
         radio.retrieveConnectedPeripherals(withServices: [current.service]).first(where: { $0.identifier == id }) {
@@ -333,10 +448,10 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     // UUID during a brief service scan, without prompting or selecting by name.
     let wanted = current.service == number(0xFC82) ? [number(0xFC82), playService] : [current.service]
     radio.scanForPeripherals(withServices: wanted)
-    timer?.invalidate()
-    timer = Timer.scheduledTimer(withTimeInterval: remembered == nil ? 5 : 2, repeats: false) { [weak self] _ in
+    scanning = true
+    schedule(remembered == nil ? 5 : 2) { [weak self] in
       guard let self else { return }
-      self.radio.stopScan()
+      self.endScan()
       if self.remembered != nil { self.finish(nil, "Remembered sensor not found.") }
       else { self.choose() }
     }
@@ -345,11 +460,13 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     _ central: CBCentralManager, didDiscover p: CBPeripheral, advertisementData: [String: Any],
     rssi: NSNumber
   ) {
-    guard request != nil, connecting == nil, central.isScanning else { return }
+    // Core Bluetooth can deliver a discovery queued before stopScan, and
+    // isScanning can read false while a scan is still starting.
+    guard scanning, request != nil, connecting == nil, picker == nil else { return }
     switch Self.scanAction(for: p.identifier, remembered: remembered) {
     case .ignore: return
     case .connect:
-      central.stopScan()
+      endScan()
       connect(p)
     case .offer:
       guard selected[p.identifier.uuidString] == nil else { return }
@@ -358,7 +475,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
   }
   private func choose() {
-    guard let query = request, remembered == nil else { return }
+    guard let query = request, remembered == nil, picker == nil else { return }
     // A combination device may offer a power meter and FTMS on one link.
     for link in selected.values where matches(link.peripheral, query.service) {
       offered[link.peripheral.identifier] = link.peripheral
@@ -367,37 +484,101 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard !list.isEmpty else {
       return finish(nil, "No nearby sensors. Wake the device and try again.")
     }
-    let panel = NSAlert()
-    panel.messageText = "Pair a device"
-    let items = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 310, height: 30))
-    for p in list {
-      let strength = signal[p.identifier].map { " · " + String($0) + " dBm" } ?? ""
-      let suffix = String(p.identifier.uuidString.suffix(4))
-      let connected = selected[p.identifier.uuidString] == nil ? "" : " · Connected"
-      items.addItem(withTitle: (p.name ?? "Sensor") + " · " + suffix + strength + connected)
+    let choices = list.map { p in
+      Self.pickerItem(name: p.name, id: p.identifier, rssi: signal[p.identifier],
+        connected: selected[p.identifier.uuidString] != nil)
     }
+    let (panel, items) = Self.pickerAlert(Self.pickerKind(code(query.service)), choices: choices)
+    // A window-modal sheet, never runModal: an app-modal loop would hold
+    // WebKit messages and trainer heartbeats until the 8 s deadline drops
+    // the trainer mid-ride.
+    let app = NSApplication.shared
+    guard let window = app.mainWindow ?? app.keyWindow ?? app.windows.first(where: { $0.isVisible && $0.canBecomeMain })
+    else { return finish(nil, "Open the Astra window, then pair again.") }
+    picker = (panel, window)
+    // An unattended picker must not hold every later pairing.
+    schedule(60) { [weak self] in self?.finish(nil, "Pairing timed out.") }
+    if !app.isActive { _ = app.requestUserAttention(.informationalRequest) }
+    panel.beginSheetModal(for: window) { [weak self, weak panel] response in
+      // finish() clears picker first, so a sheet it ended is ignored here.
+      guard let self, let panel, self.picker?.sheet === panel else { return }
+      self.picker = nil
+      guard response == .alertFirstButtonReturn else { return self.finish(nil, "Pairing cancelled.") }
+      guard self.request != nil else { return }
+      guard list.indices.contains(items.indexOfSelectedItem) else { return self.finish(nil, "Pairing cancelled.") }
+      let p = list[items.indexOfSelectedItem]
+      if self.matches(p, query.service), self.selected[p.identifier.uuidString]?.peripheral === p {
+        return self.finish(p, nil)
+      }
+      self.connect(p)
+    }
+  }
+  // MARK: The pairing sheet
+  //
+  // Which kind of device it asks for, in the words Home uses, and each nearby
+  // device with a plain signal word instead of a dBm figure. Strongest first.
+  private func code(_ service: CBUUID) -> Int {
+    supported.first { number($0) == service } ?? 0
+  }
+  static func pickerKind(_ service: Int) -> String {
+    switch service {
+    case 0x1826: return "smart trainer"
+    case 0x1818: return "power meter"
+    case 0x180D: return "heart rate monitor"
+    case 0x1816: return "speed or cadence sensor"
+    case 0xFC82: return "controller"
+    default: return "sensor"
+    }
+  }
+  static func signalWord(_ rssi: Int?) -> String? {
+    guard let rssi, rssi < 0 else { return nil }
+    return rssi >= -60 ? "Strong signal" : rssi >= -78 ? "Good signal" : "Weak signal"
+  }
+  static func pickerItem(name: String?, id: UUID, rssi: Int?, connected: Bool) -> String {
+    let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    // The last four characters tell two devices with the same name apart.
+    var parts = [(trimmed.isEmpty ? "Unnamed sensor" : trimmed) + " (" + String(id.uuidString.suffix(4)) + ")"]
+    if connected { parts.append("Connected") } else if let word = signalWord(rssi) { parts.append(word) }
+    return parts.joined(separator: " · ")
+  }
+  static func pickerAlert(_ kind: String, choices: [String]) -> (NSAlert, NSPopUpButton) {
+    let panel = NSAlert()
+    panel.messageText = "Pair a " + kind
+    panel.informativeText = choices.count == 1
+      ? "Astra found one nearby. Choose Connect to pair it."
+      : "Astra found " + String(choices.count) + " nearby, strongest signal first. Wake the device if it isn’t listed."
+    panel.icon = NSImage(systemSymbolName: "antenna.radiowaves.left.and.right", accessibilityDescription: "Bluetooth")?
+      .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 44, weight: .medium))
+      ?? NSApplication.shared.applicationIconImage
+    let items = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 28), pullsDown: false)
+    items.addItems(withTitles: choices)
+    // Duplicate titles collapse in a pop-up button; numbered, they never do.
+    if items.numberOfItems < choices.count {
+      items.removeAllItems()
+      for (i, title) in choices.enumerated() { items.addItem(withTitle: String(i + 1) + ". " + title) }
+    }
+    items.setAccessibilityLabel("Nearby " + kind + "s")
     panel.accessoryView = items
     panel.addButton(withTitle: "Connect")
-    panel.addButton(withTitle: "Cancel")
-    guard panel.runModal() == .alertFirstButtonReturn else {
-      return finish(nil, "Pairing cancelled.")
-    }
-    guard request != nil, list.indices.contains(items.indexOfSelectedItem) else { return }
-    let p = list[items.indexOfSelectedItem]
-    if matches(p, query.service), selected[p.identifier.uuidString]?.peripheral === p { return finish(p, nil) }
-    connect(p)
+    panel.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+    return (panel, items)
   }
   private func connect(_ p: CBPeripheral) {
     timer?.invalidate()
     p.delegate = self
     connecting = p
     radio.connect(p)
-    timer = Timer.scheduledTimer(withTimeInterval: remembered == nil ? 15 : 5, repeats: false) { [weak self] _ in
+    schedule(remembered == nil ? 15 : 5) { [weak self] in
       self?.radio.cancelPeripheralConnection(p)
       self?.finish(nil, "Pairing timed out.")
     }
   }
   private func finish(_ p: CBPeripheral?, _ error: String?) {
+    if let shown = picker {
+      picker = nil
+      shown.window.endSheet(shown.sheet.window, returnCode: .cancel)
+    }
+    endScan()
     timer?.invalidate()
     timer = nil
     connecting = nil
@@ -567,10 +748,8 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   }
   func stop() {
     if let p = connecting { radio.cancelPeripheralConnection(p) }
-    if request != nil {
-      radio.stopScan()
-      finish(nil, "Pairing cancelled.")
-    }
+    // finish() ends the scan and any picker sheet.
+    if request != nil { finish(nil, "Pairing cancelled.") }
     for link in selected.values { release(link.peripheral) }
   }
 }

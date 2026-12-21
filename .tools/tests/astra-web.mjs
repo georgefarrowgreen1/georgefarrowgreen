@@ -202,6 +202,14 @@ async function record(page, checks) {
   if (process.env.ASTRA_WEB_SHOTS) await page.screenshot({ path: process.env.ASTRA_WEB_SHOTS + "/ride-" + page.viewportSize().width + ".png" });
   await button(ride, "Pause").click();
   await dialog(page, "Ride paused").waitFor();
+  if (process.env.ASTRA_WEB_SHOTS) await page.screenshot({ path: process.env.ASTRA_WEB_SHOTS + "/paused-" + page.viewportSize().width + ".png" });
+  // The pause card says where the ride stands, waits on Resume, and P resumes.
+  const card = ride.getByRole("group", { name: "Paused", exact: true });
+  await card.getByText(/^\d\d:\d\d$/).waitFor();
+  assert.ok(await button(card, "Resume").evaluate(el => el === document.activeElement), "Focus waits on Resume");
+  await page.keyboard.press("p");
+  await button(ride, "Pause").click();
+  await dialog(page, "Ride paused").waitFor();
   if (checks) {
     assert.ok(checks.slice(before).includes("me"), "Starting verifies the separate session");
     const paused = checks.length;
@@ -607,4 +615,91 @@ test("Astra invitations lead to a private rider overview with favourites and Qui
     assert.equal(await sound.getAttribute("aria-pressed"), "false");
     assert.equal(await page.locator(".as-route-name h3").innerText(), width === 390 ? "Lake Alba" : "Orchards & meadows");
   }
+});
+
+test("Setup keeps a fitting route column in view on a wide window, and segmented pills follow the choice", async t => {
+  const { page, state } = await open(t, 1280);
+  state.me = meAnswer();
+  await page.reload();
+  const setup = dialog(page, "Set up ride");
+  const column = () => page.evaluate(async () => {
+    const body = document.querySelector("dialog[open] .rr-body"), course = body.querySelector(".al-course");
+    const options = course.closest(".al-options");
+    body.scrollTop = 0;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const start = course.getBoundingClientRect().top;
+    body.scrollTop = body.scrollHeight;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const view = body.getBoundingClientRect(), box = course.getBoundingClientRect();
+    return { stick: options.hasAttribute("data-stick"), position: getComputedStyle(course).position, scrolled: body.scrollTop,
+      start, top: box.top, bottom: box.bottom, viewTop: view.top, viewBottom: view.bottom, height: course.offsetHeight, room: body.clientHeight };
+  });
+  for (const [width, height, wide] of [[1280, 720, true], [1440, 760, true], [820, 1180, false], [390, 844, false]]) {
+    await page.setViewportSize({ width, height });
+    if (!await setup.isVisible()) await enter(page);
+    await button(setup, "Start ride").waitFor();
+    await page.waitForFunction(wide => !!document.querySelector(".al-options[data-stick]") === wide, wide);
+    const c = await column();
+    if (wide) {
+      // The right column scrolls; the whole route column stays inside the scroll area.
+      assert.ok(c.scrolled > 20, width + ": setup scrolls " + JSON.stringify(c));
+      assert.equal(c.position, "sticky");
+      assert.ok(c.top >= c.viewTop - 1 && c.bottom <= c.viewBottom + 1, width + ": route column stays in view " + JSON.stringify(c));
+    } else assert.notEqual(c.position, "sticky", width + ": a single column scrolls as one");
+  }
+  // A route column taller than the scroll area is never pinned, so its end stays reachable.
+  await page.setViewportSize({ width: 1280, height: 430 });
+  await page.waitForTimeout(300);
+  const short = await column();
+  assert.ok(!short.stick && short.height > short.room - 8, JSON.stringify(short));
+  assert.notEqual(short.position, "sticky");
+
+  // Segmented controls: the pill sits under the pressed option and moves with it.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const pill = selector => page.evaluate(selector => {
+    const group = document.querySelector(selector), on = group.querySelector('[aria-pressed="true"]');
+    const g = group.getBoundingClientRect(), b = on.getBoundingClientRect();
+    const x = parseFloat(group.style.getPropertyValue("--pill-x")), w = parseFloat(group.style.getPropertyValue("--pill-w"));
+    return { pilled: group.classList.contains("as-pilled"), offset: Math.abs(g.left + group.clientLeft + x - b.left), width: Math.abs(w - b.width), pressed: on.textContent.trim() };
+  }, selector);
+  await button(setup, "Change route").click();
+  const picker = dialog(page, "Choose a route");
+  const filters = picker.getByRole("group", { name: "Filter routes" });
+  await filters.waitFor();
+  for (const name of ["Climbs", "Flat"]) {
+    await button(filters, name).click();
+    await page.waitForFunction(name => document.querySelector(".as-route-filters [aria-pressed=true]")?.textContent.trim() === name, name);
+    await page.waitForTimeout(100);
+    const p = await pill(".as-route-filters");
+    assert.ok(p.pilled && p.offset < 1.5 && p.width < 1.5, name + ": pill under the pressed filter " + JSON.stringify(p));
+    assert.equal(await button(filters, name).getAttribute("aria-pressed"), "true");
+  }
+  await page.keyboard.press("Escape");
+  await picker.waitFor({ state: "hidden" });
+  // The settings areas: Display, then back to Ride; Garage's own switcher too.
+  for (const area of ["Display", "Garage", "Ride"]) {
+    await setup.getByRole("group", { name: "Ride settings" }).getByRole("button", { name: area, exact: true }).click();
+    await page.waitForTimeout(100);
+    const p = await pill(".as-nav");
+    assert.ok(p.pilled && p.offset < 1.5 && p.width < 1.5 && p.pressed === area, area + ": " + JSON.stringify(p));
+  }
+  // Rows that change places glide on a spring, and only with motion allowed.
+  const glide = () => page.evaluate(async () => {
+    const { flipRows } = await import("/astra-deck.js");
+    const list = document.createElement("div");
+    document.querySelector("dialog[open] .rr-body").append(list);
+    const rows = order => order.map(key => {
+      const row = document.createElement("div");
+      row.textContent = key; row.style.height = "30px"; row.dataset.key = key;
+      return row;
+    });
+    flipRows(list, rows(["a", "b", "c"]));
+    flipRows(list, rows(["c", "a", "b"]));
+    const moving = [...list.children].map(el => el.getAnimations().length);
+    list.remove();
+    return moving;
+  });
+  assert.deepEqual(await glide(), [0, 0, 0], "Reduced motion places rows at once");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  assert.deepEqual(await glide(), [1, 1, 1], "Each row that moved glides from where it was");
 });

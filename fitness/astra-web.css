@@ -354,3 +354,97 @@ dialog.ax-licence{box-shadow:0 25px 85px #0009144f,inset 0 1px 0 #ffffff47,inset
   .aw-home .aw-menu{background:#0f1e31}
 }
 :root[data-glass=off] :is(.aw-home,.ax-licence){--aw-glass:#0f1e31eb;--aw-btn:#15283f;--aw-blur:none}
+
+/* Motion tokens: one set for every Astra screen, in and out of the ride. interface.css defines them once
+   (--ifl-ease-*, --ifl-dur-*, --ifl-press-scale, with Reduce Motion's short plain fade and the stand-ins for browsers
+   without linear()); these older names are only aliases of them. Animate transform, opacity and filter only. */
+:root{
+  --spring-snappy:var(--ifl-ease-spring);--spring-bouncy:var(--ifl-ease-bounce);--spring-smooth:var(--ifl-ease-smooth);
+  --dur-quick:var(--ifl-dur-spring);--dur-medium:var(--ifl-dur-bounce);
+}
+
+/* Home (Astra 11.x audit): larger tap targets, a short support label on phones, and a calmer header. */
+.aw-home .aw-brand{min-height:44px;min-width:44px;border-radius:14px}
+.aw-home .aw-tally strong,.aw-home .aw-recent strong{font-variant-numeric:tabular-nums}
+/* Loading: a shimmer where the choices will appear, under the plain-words status line. */
+.aw-home .aw-skeleton{display:grid;gap:10px;width:100%}
+.aw-home .aw-skeleton span{display:block;height:58px;border-radius:29px;background:#ffffff10;overflow:hidden;position:relative}
+.aw-home .aw-skeleton span+span{height:46px;width:72%;border-radius:23px;background:#ffffff0b}
+.aw-home .aw-skeleton span::after{content:"";position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(100deg,transparent 20%,#ffffff1c 50%,transparent 80%)}
+/* Saved: a mint capsule with a check that springs in. */
+.aw-home .aw-note.aw-done:not(:empty){display:inline-flex;align-items:center;gap:9px;padding:9px 16px 9px 10px;border-radius:100px;
+  background:var(--aw-glass);box-shadow:var(--aw-top);-webkit-backdrop-filter:var(--aw-blur);backdrop-filter:var(--aw-blur);color:#eafff8}
+.aw-home .aw-note .aw-tick{display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:50%;background:#8ff7d9;color:#03261f}
+@media(min-height:861px){.aw-dashboard .aw-portrait{min-height:115px}}
+@media(max-height:860px) and (min-width:960px){
+  .aw-dashboard .aw-portrait{min-height:0;margin:0 auto}
+  .aw-dashboard .aw-portrait svg{max-width:170px}
+  .aw-home .aw-dashboard{padding:18px}
+}
+.aw-home .aw-dashboard{overscroll-behavior:contain}
+
+@media(prefers-reduced-motion:no-preference){
+  /* Press squish and a springy release on every Home control; hover lifts cards and tiles. */
+  .aw-home :is(button,.aw-install a,.aw-brand),.ax-licence button{
+    transition:transform var(--dur-medium) var(--spring-bouncy),filter .18s,background-color .18s,opacity .18s
+  }
+  .aw-home :is(button,.aw-install a,.aw-brand):active:not(:disabled),.ax-licence button:active:not(:disabled){
+    transform:scale(var(--ifl-press-scale));transition-duration:.12s,.18s,.18s,.18s;transition-timing-function:ease-out
+  }
+  .aw-home :is(.aw-menu .aw-item,.aw-menu .aw-exit):active{transform:scale(.98)}
+  @media(hover:hover){
+    .aw-home :is(nav.aw-tools button,.aw-choice,.aw-dashboard .aw-routes button):hover:not(:active,:disabled){transform:translateY(-2px)}
+    .aw-home .aw-action:hover:not(:active,:disabled){transform:scale(1.015)}
+    .aw-home .aw-action:hover svg:last-child{transform:translateX(3px)}
+    .aw-home nav.aw-tools button:hover svg{transform:translateY(-2px) scale(1.1)}
+  }
+  .aw-home :is(.aw-action svg,nav.aw-tools svg,.aw-next>svg){transition:transform var(--dur-medium) var(--spring-bouncy)}
+  .aw-home .aw-next:hover>svg{transform:translateX(3px)}
+
+  /* Content arrives in a quick cascade: rise, scale and fade on a bouncy spring. */
+  @keyframes aw-rise{from{opacity:0;transform:translateY(14px) scale(.97)}}
+  .aw-home .aw-launch,.aw-home .aw-dashboard{animation:none}
+  .aw-home .aw-launch>*,.aw-home .aw-dashboard>*,.aw-home nav.aw-tools>button{
+    animation:aw-rise var(--dur-medium) var(--spring-bouncy) backwards
+  }
+  .aw-home .aw-launch>:nth-child(2),.aw-home .aw-dashboard>:nth-child(2),.aw-home nav.aw-tools>:nth-child(1){animation-delay:45ms}
+  .aw-home .aw-launch>:nth-child(3),.aw-home .aw-dashboard>:nth-child(3),.aw-home nav.aw-tools>:nth-child(2){animation-delay:90ms}
+  .aw-home .aw-launch>:nth-child(4),.aw-home .aw-dashboard>:nth-child(4),.aw-home nav.aw-tools>:nth-child(3){animation-delay:135ms}
+  .aw-home .aw-launch>:nth-child(n+5),.aw-home .aw-dashboard>:nth-child(n+5),.aw-home nav.aw-tools>:nth-child(4){animation-delay:180ms}
+  .aw-home .aw-launch>.aw-choice[hidden]+*{animation-delay:45ms}
+  .aw-home .aw-dashboard{animation:aw-rise var(--dur-medium) var(--spring-smooth) 60ms backwards}
+  .aw-home .aw-portrait svg{animation:aw-ride-in .9s var(--spring-bouncy) .2s backwards}
+  @keyframes aw-ride-in{from{opacity:0;transform:translateX(-28px) rotate(-2deg)}}
+  .aw-home .aw-skeleton span::after{animation:aw-shimmer 1.4s ease-in-out infinite}
+  @keyframes aw-shimmer{to{transform:translateX(100%)}}
+  .aw-home .aw-note:not(:empty){animation:aw-rise var(--dur-quick) var(--spring-smooth)}
+  .aw-home .aw-note.aw-done:not(:empty){animation:aw-pop var(--dur-medium) var(--spring-bouncy)}
+  .aw-home .aw-note .aw-tick{animation:aw-pop .7s var(--spring-bouncy) .12s backwards}
+  @keyframes aw-pop{from{opacity:0;transform:scale(.6)}}
+
+  /* The account menu grows out of the rider's initial and settles. */
+  .aw-home .aw-menu{transform-origin:calc(100% - 22px) -8px;
+    transition:opacity .2s ease-out,transform var(--dur-medium) var(--spring-bouncy),display .2s allow-discrete}
+  .aw-home .aw-menu[hidden]{display:none;opacity:0;transform:scale(.9) translateY(-6px);transition-duration:var(--ifl-dur-exit);transition-timing-function:var(--ifl-ease-exit)}
+  @starting-style{.aw-home .aw-menu:not([hidden]){opacity:0;transform:scale(.86) translateY(-10px)}}
+  .aw-home .aw-menu:not([hidden])>*{animation:aw-rise var(--ifl-dur-spring) var(--ifl-ease-smooth) backwards}
+  .aw-home .aw-menu>:nth-child(2){animation-delay:30ms}
+  .aw-home .aw-menu>:nth-child(3){animation-delay:60ms}
+  .aw-home .aw-menu>:nth-child(4){animation-delay:90ms}
+  .aw-home .aw-menu>:nth-child(n+5){animation-delay:120ms}
+  .aw-home .aw-me .aw-avatar{transition:box-shadow .3s,transform var(--dur-medium) var(--spring-bouncy)}
+  .aw-home .aw-me[aria-expanded=true] .aw-avatar{transform:scale(1.06)}
+  .aw-home .aw-circle[aria-pressed=true] svg{animation:aw-pop .6s var(--spring-bouncy)}
+}
+@media(prefers-reduced-motion:reduce){
+  /* Quick fades only. */
+  @keyframes aw-fade{from{opacity:0}}
+  .aw-home .aw-launch>*,.aw-home .aw-dashboard,.aw-home .aw-note:not(:empty){animation:aw-fade .16s ease-out}
+  .aw-home .aw-skeleton span::after{display:none}
+}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.45s;animation-timing-function:ease-in-out}
+/* The InFlite account name in the menu is a link: give it a full-size target without moving the text. */
+.aw-home .aw-menu .aw-details a{display:inline-flex;align-items:center;min-height:44px;margin-block:-11.5px}
+/* A quiet recheck (coming back to the tab) redraws Home without replaying its entrance. */
+.aw-home.aw-still :is(.aw-launch>*,.aw-dashboard,.aw-dashboard>*,nav.aw-tools>button,.aw-portrait svg){animation:none}

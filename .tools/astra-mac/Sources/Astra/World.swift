@@ -59,6 +59,10 @@ final class WorldStore {
   @MainActor private var staging = false
   private var parts: URL { root.appendingPathComponent("verified-parts", isDirectory: true) }
   var waiting: Bool { state.pending != nil }
+  // Restore Bundled Ride Engine was chosen in this run. The ride view can
+  // still be showing the patch until relaunch, and a reload of it reports
+  // ready again: that must not make the patch the working engine once more.
+  private(set) var restored = false
   var canRestore: Bool { running != host || waiting }
   var index: URL { directory(running).appendingPathComponent("index.html") }
 
@@ -68,7 +72,7 @@ final class WorldStore {
       root: URL.applicationSupportDirectory.appendingPathComponent("Astra/World-v1"),
       verify: { WorldStore.signed($0) },
       host: Int(app.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 126200,
-      version: app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "12.9.1")
+      version: app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "12.11.1")
   }
   // verify returns the manifest bytes of a world.json it accepts. The app
   // passes the Sigstore check above; tests may pass their own.
@@ -81,6 +85,10 @@ final class WorldStore {
     self.version = version
     running = host
     state = Selection(good: host, highest: host)
+    resume()
+    prune(launching: true)
+  }
+  private func resume() {
     guard let raw = try? Data(contentsOf: pointer),
       let old = try? JSONDecoder().decode(Selection.self, from: raw) else { return }
     state = old
@@ -164,13 +172,32 @@ final class WorldStore {
     try? save(Selection(good: running, highest: max(host, state.highest)))
   }
   func ready() {
-    guard running != state.good else { return }
-    let old = state.good
+    guard running != state.good, !restored else { return }
     try? save(Selection(good: running, highest: max(state.highest, running)))
-    if state.good == running && old > host { try? manager.removeItem(at: directory(old)) }
+    prune(launching: false)
   }
   func restore() throws {
     try save(Selection(good: host, highest: state.highest))
+    restored = true
+  }
+  // Remove patch folders the selection no longer names: a superseded or
+  // restored patch, a failed trial, or one an older Mac build installed.
+  // Never the running engine, the working one or a staged one, and only
+  // folders named as a patch build. A download in progress writes to a
+  // UUID-named folder, so those go only at launch, before any download.
+  private func prune(launching: Bool) {
+    let keep = Set([running, state.good, state.pending ?? running].map { String($0) })
+    guard let items = try? manager.contentsOfDirectory(at: root,
+      includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles])
+    else { return }
+    for item in items {
+      let name = item.lastPathComponent
+      guard !keep.contains(name),
+        let info = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+        info.isDirectory == true, info.isSymbolicLink != true else { continue }
+      let patch = !name.isEmpty && name.utf8.allSatisfy { (48...57).contains($0) }
+      if patch || (launching && UUID(uuidString: name) != nil) { try? manager.removeItem(at: item) }
+    }
   }
   func candidate(_ raw: Data) throws -> Candidate? {
     let manifest = try decode(raw)
@@ -207,7 +234,9 @@ final class WorldStore {
     let target = directory(build)
     if manager.fileExists(atPath: target.path) { try manager.removeItem(at: target) }
     try manager.moveItem(at: folder, to: target)
-    try save(Selection(good: running, highest: build, pending: build))
+    // The working engine stays the fallback: after a restore that is the
+    // bundled one, not the patch still on screen.
+    try save(Selection(good: state.good, highest: build, pending: build))
     if canUseParts {
       for (name, asset) in release.manifest.files where local(parts, name, asset) != nil {
         try? manager.removeItem(at: parts.appendingPathComponent(name))
