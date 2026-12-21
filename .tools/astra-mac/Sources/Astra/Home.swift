@@ -214,7 +214,59 @@ struct RidePassport {
       percent = fields[2]
     }
   }
+  /// This calendar year on this Mac: the six figures of "Your riding year"
+  /// in Progress, then the days ridden in each month.
+  struct Year {
+    let year, rides, distance, ascent, days, minutes, longest: Int
+    let months: [Int]
+    var hours: String { String(format:"%.1f",Double(minutes)/60) }
+    init?(_ raw: Any?) {
+      guard let fields = raw as? [Int], fields.count == 19, (2000...9999).contains(fields[0]),
+            fields.allSatisfy({ (0..<1_000_000_000).contains($0) }), fields[4] <= 366 else { return nil }
+      year = fields[0]
+      rides = fields[1]
+      distance = fields[2]
+      ascent = fields[3]
+      days = fields[4]
+      minutes = fields[5]
+      longest = fields[6]
+      months = Array(fields[7...])
+    }
+  }
+  /// Grand Tour: the stages saved so far and the public name of the next one.
+  struct Tour {
+    let done, total: Int
+    let stage, kind: String?
+    init?(_ raw: Any?, stage: Any?, kind: Any?) {
+      guard let fields = raw as? [Int], fields.count == 2, (1...50).contains(fields[1]),
+            (0...fields[1]).contains(fields[0]) else { return nil }
+      done = fields[0]
+      total = fields[1]
+      self.stage = (stage as? String).flatMap { text -> String? in text.isEmpty ? nil : String(text.prefix(48)) }
+      self.kind = (kind as? String).flatMap { text -> String? in text.isEmpty ? nil : String(text.prefix(48)) }
+    }
+  }
+  /// This week's community challenge, by its public route name.
+  struct Weekly {
+    let title: String
+    let distance: Int
+    let won: Bool
+    init?(_ q: [String: Any]) {
+      guard let name = q["weekly"] as? String, !name.isEmpty,
+            let length = q["weeklyDistance"] as? Int, (0..<1_000_000_000).contains(length) else { return nil }
+      title = String(name.prefix(48))
+      distance = length
+      won = q["weeklyWon"] as? Bool == true
+    }
+  }
   let crossing: Crossing?
+  let year: Year?
+  let tour: Tour?
+  let weekly: Weekly?
+  /// All-time ascent, in metres or feet.
+  let gain: Int?
+  /// Days ridden in the last five weeks, as yyyymmdd.
+  let active: Set<Int>
   let bike:String
   let jersey:Color
   let last:String?
@@ -231,6 +283,11 @@ struct RidePassport {
     self.peaks = peaks
     self.imperial = imperial
     crossing = Crossing(q["crossing"])
+    year = Year(q["year"])
+    tour = Tour(q["tour"],stage:q["tourStage"],kind:q["tourKind"])
+    weekly = Weekly(q)
+    gain = (q["gain"] as? Int).flatMap { value -> Int? in (0..<1_000_000_000).contains(value) ? value : nil }
+    active = Set(((q["days"] as? [Int]) ?? []).prefix(64).filter { (20000101...99991231).contains($0) })
     let choices = ["Road","Aero","Climbing","Time trial","Gravel","Aurora","Endurance"]
     let palette:[Color] = [.orange,.mint,.purple,.yellow,.blue,.pink,.gray,.green,.white,.cyan]
     let frame = q["frame"] as? Int ?? 0, shade = q["jersey"] as? Int ?? 0
@@ -240,6 +297,66 @@ struct RidePassport {
     region = (q["region"] as? String).map { String($0.prefix(48)) }
     favorites = ((q["favorites"] as? [String]) ?? []).prefix(8).map { String($0.prefix(100)) }
   }
+}
+
+/// Stand-in data for previews and the screenshot tests. The app never sets it.
+struct HomeSample {
+  var passport: RidePassport?
+  var paired: [SensorRole: SensorLink] = [:]
+}
+
+/// The last seven days, oldest first, for Home's strip of days ridden.
+struct WeekStrip {
+  struct Day: Identifiable, Equatable {
+    let id: Int
+    let letter: String
+    let ridden, today: Bool
+  }
+  /// The ride page's calendar: JavaScript dates are Gregorian, in this Mac's time zone.
+  static var gregorian: Calendar {
+    var calendar = Calendar(identifier:.gregorian)
+    calendar.timeZone = TimeZone.current
+    calendar.locale = Locale.current
+    return calendar
+  }
+  static func days(_ active: Set<Int>, now: Date = Date(), calendar: Calendar = WeekStrip.gregorian) -> [Day] {
+    let start = calendar.startOfDay(for:now)
+    let symbols = calendar.veryShortWeekdaySymbols
+    var week: [Day] = []
+    for back in stride(from:6,through:0,by:-1) {
+      guard let date = calendar.date(byAdding:.day,value:-back,to:start) else { continue }
+      let parts = calendar.dateComponents([.year,.month,.day,.weekday],from:date)
+      guard let year = parts.year, let month = parts.month, let day = parts.day,
+            let weekday = parts.weekday else { continue }
+      let key = year*10000 + month*100 + day
+      let letter = symbols.indices.contains(weekday-1) ? symbols[weekday-1] : ""
+      week.append(Day(id:key,letter:letter,ridden:active.contains(key),today:back == 0))
+    }
+    return week
+  }
+}
+
+/// Home's sizes for a window. At the smallest windows everything is as it
+/// always was; a larger window grows type, rows and controls by up to a fifth,
+/// in steps of 5% so a live resize does not restyle every label on every frame.
+struct HomeMetrics: Equatable {
+  let size: CGSize
+  let compact: Bool
+  let scale: CGFloat
+  init(_ size: CGSize) {
+    self.size = size
+    compact = size.width < 1040
+    let fit = min(size.width/1360,size.height/840)
+    let stepped = (fit*20).rounded(.down)/20
+    scale = size.width < 1040 ? 1 : min(1.2,max(1,stepped))
+  }
+  var pad: CGFloat { compact ? 14 : (18*scale).rounded() }
+  var gap: CGFloat { (18*scale).rounded() }
+  var bar: CGFloat { (44*scale).rounded() }
+  var sidebar: CGFloat { (236 + 200*(scale-1)).rounded() }
+  var column: CGFloat { (320 + 400*(scale-1)).rounded() }
+  /// The hero and the column beside it: the window less its padding and the toolbar.
+  var stage: CGFloat { max(430,size.height - pad*2 - bar - gap) }
 }
 
 private let pearl = Color(red:0.62,green:1,blue:0.94)
@@ -339,13 +456,14 @@ private struct Springy<Label: View>: View {
 
 /// Exactly one per screen: Ride now on Home.
 private struct MintButton: ButtonStyle {
+  var scale:CGFloat = 1
   @Environment(\.isEnabled) var enabled
   func makeBody(configuration: Configuration) -> some View {
     Springy(label:configuration.label
-      .font(.system(size:17,weight:.semibold,design:.rounded))
+      .font(.system(size:17*scale,weight:.semibold,design:.rounded))
       .lineLimit(1).fixedSize()
       .foregroundStyle(mintInk)
-      .padding(.horizontal,26).frame(minHeight:52)
+      .padding(.horizontal,26*scale).frame(minHeight:52*scale)
       .background(mint,in:Capsule(style:.circular))
       .shadow(color:mint.opacity(configuration.isPressed ? 0.12 : 0.24),radius:configuration.isPressed ? 8 : 14,y:configuration.isPressed ? 3 : 6)
       .opacity(enabled ? configuration.isPressed ? 0.9 : 1 : 0.5),
@@ -354,13 +472,14 @@ private struct MintButton: ButtonStyle {
 }
 
 private struct QuietButton: ButtonStyle {
+  var scale:CGFloat = 1
   @Environment(\.isEnabled) var enabled
   func makeBody(configuration: Configuration) -> some View {
     Springy(label:configuration.label
-      .font(.system(size:16,weight:.semibold,design:.rounded))
+      .font(.system(size:16*scale,weight:.semibold,design:.rounded))
       .lineLimit(1).fixedSize()
       .foregroundStyle(Color.white)
-      .padding(.horizontal,22).frame(minHeight:52)
+      .padding(.horizontal,22*scale).frame(minHeight:52*scale)
       .background(raised,in:Capsule(style:.circular))
       .opacity(enabled ? configuration.isPressed ? 0.85 : 1 : 0.5),
       pressed:configuration.isPressed,enabled:enabled)
@@ -862,6 +981,7 @@ private struct AstraLogin: View {
 
 struct AstraWindow: View {
   @ObservedObject var host: Host
+  var sample: HomeSample? = nil
   @State private var access: AstraAccess = .entry
   @State private var showAccount = false
   @State private var showUpdates = false
@@ -869,11 +989,13 @@ struct AstraWindow: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
   private var opaque:Bool { contrast == .increased }
+  private var passport: RidePassport? { sample?.passport ?? host.passport }
+  private var paired: [SensorRole: SensorLink] { sample?.paired ?? host.paired }
 
   private func account(_ name:String, online:Bool, standalone:Bool) -> some View {
     Button { showAccount.toggle() } label: {
       HStack(spacing:8) {
-        if let p = host.passport {
+        if let p = passport {
           Image(systemName:"tshirt.fill").font(.title2).foregroundStyle(p.jersey)
             .shadow(color:.white.opacity(0.38),radius:2)
         } else { Image(systemName:"person.crop.circle.fill").font(.title2).foregroundStyle(pearl) }
@@ -1024,11 +1146,11 @@ struct AstraWindow: View {
     }
   }
 
-  private func toolbar(_ rider:String, online:Bool, standalone:Bool) -> some View {
-    HStack(spacing:10) {
-      Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:30,height:30)
+  private func toolbar(_ rider:String, online:Bool, standalone:Bool, scale s:CGFloat) -> some View {
+    HStack(spacing:10*s) {
+      Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:30*s,height:30*s)
         .accessibilityHidden(true)
-      Text("Home").font(.system(size:20,weight:.semibold,design:.rounded)).accessibilityAddTraits(.isHeader)
+      Text("Home").font(.system(size:20*s,weight:.semibold,design:.rounded)).accessibilityAddTraits(.isHeader)
       Spacer()
       headerControls(rider,online:online,standalone:standalone)
     }
@@ -1061,9 +1183,9 @@ struct AstraWindow: View {
     } }
   }
 
-  private var signIn: some View {
+  private func signIn(scale s:CGFloat) -> some View {
     VStack(alignment:.leading,spacing:22) {
-      Text("Ride Astra").font(.system(size:74,weight:.bold,design:.rounded)).tracking(-3)
+      Text("Ride Astra").font(.system(size:74*s,weight:.bold,design:.rounded)).tracking(-3)
         .lineLimit(1).minimumScaleFactor(0.62).shadow(color:.black.opacity(0.42),radius:14,y:4)
         .accessibilityAddTraits(.isHeader)
       if !host.engineReady {
@@ -1145,11 +1267,11 @@ struct AstraWindow: View {
     }.padding(22).astraGlass(32).disabled(!host.ready)
   }
 
-  private func accountAccess(_ page:Binding<AstraAccess>, compact:Bool) -> some View {
+  private func accountAccess(_ page:Binding<AstraAccess>, compact:Bool, scale s:CGFloat) -> some View {
     HStack(alignment:.bottom,spacing:compact ? 24 : 48) {
       if page.wrappedValue == .entry {
         VStack(alignment:.leading,spacing:16) {
-          signIn
+          signIn(scale:s)
           if !host.status.isEmpty || !host.pending.isEmpty { notices.transition(.lift(reduceMotion)) }
         }.frame(maxWidth:.infinity,alignment:.leading)
           .animation(Motion.fade(reduceMotion,Motion.smooth),value:host.status)
@@ -1162,7 +1284,7 @@ struct AstraWindow: View {
       } else {
         VStack(alignment:.leading,spacing:18) {
           Text(page.wrappedValue.title)
-            .font(.system(size:compact ? 44 : 58,weight:.bold,design:.rounded)).tracking(-1.4)
+            .font(.system(size:compact ? 44 : 58*s,weight:.bold,design:.rounded)).tracking(-1.4)
             .lineLimit(1).minimumScaleFactor(0.8)
             .shadow(color:.black.opacity(0.55),radius:10,y:3)
             .accessibilityAddTraits(.isHeader)
@@ -1225,53 +1347,94 @@ struct AstraWindow: View {
     }.padding(16).frame(maxWidth:.infinity,alignment:.leading).astraGlass(22)
   }
 
-  // MARK: Ride-first home: sidebar, one hero and a quiet column beside it.
+  // MARK: Ride-first home: a sidebar, one hero and what's next beside it.
+  //
+  // Home fills the window at every size (HomeMetrics). The sidebar and the
+  // column each offer several versions of themselves, fullest first, and
+  // ViewThatFits takes the first that fits the height: nothing is cut off on a
+  // small window and nothing is left empty on a large one.
 
-  private func sideItem(_ item:RideDestination,online:Bool) -> some View {
+  private func sideItem(_ item:RideDestination,online:Bool,scale s:CGFloat,roomy:Bool) -> some View {
     let available = item.available(online:online)
+    let row:CGFloat = roomy ? 36 : 32
     return Button { host.launch(item) } label: {
-      HStack(spacing:11) {
-        Image(systemName:item.symbol).font(.system(size:14,weight:.semibold))
-          .foregroundStyle(item == .ride ? mint : soft).frame(width:20)
-        Text(item.label).font(.system(size:14,weight:.medium)).foregroundStyle(.white)
+      HStack(spacing:11*s) {
+        Image(systemName:item.symbol).font(.system(size:14*s,weight:.semibold))
+          .foregroundStyle(item == .ride ? mint : soft).frame(width:20*s)
+        Text(item.label).font(.system(size:14*s,weight:.medium)).foregroundStyle(.white)
         Spacer(minLength:0)
-      }.padding(.horizontal,10).frame(height:32).contentShape(Rectangle())
+      }.padding(.horizontal,10).frame(height:row*s).contentShape(Rectangle())
     }.buttonStyle(SidebarRow()).disabled(!available)
       .accessibilityLabel(item.label).accessibilityHint(available ? item.detail : "Sign in to join")
       .help(available ? item.detail : "Sign in to join")
   }
 
-  private func sideTitle(_ title:String) -> some View {
-    Text(title).font(.system(size:11,weight:.semibold)).foregroundStyle(soft.opacity(0.8))
-      .padding(.horizontal,10).padding(.top,14).padding(.bottom,3)
+  private func sideTitle(_ title:String,scale s:CGFloat,roomy:Bool) -> some View {
+    Text(title).font(.system(size:11*s,weight:.semibold)).foregroundStyle(soft.opacity(0.8))
+      .padding(.horizontal,10).padding(.top,roomy ? 18 : 14).padding(.bottom,3)
       .accessibilityAddTraits(.isHeader)
   }
 
-  private func sideSensor(_ role:SensorRole) -> some View {
-    let link = host.paired[role]
-    let integrated = role == .power && host.paired.powerViaTrainer
+  /// A favourite route, one click from its ride setup, as in Ride options.
+  private func sideFavorite(_ name:String,index:Int,scale s:CGFloat,roomy:Bool) -> some View {
+    let row:CGFloat = roomy ? 36 : 32
+    return Button { host.launch(option:"favorite",favorite:index) } label: {
+      HStack(spacing:11*s) {
+        Image(systemName:"star.fill").font(.system(size:11*s,weight:.semibold))
+          .foregroundStyle(dawn).frame(width:20*s)
+        Text(name).font(.system(size:14*s,weight:.medium)).foregroundStyle(.white)
+          .lineLimit(1).truncationMode(.tail)
+        Spacer(minLength:0)
+      }.padding(.horizontal,10).frame(height:row*s).contentShape(Rectangle())
+    }.buttonStyle(SidebarRow())
+      .accessibilityLabel(name).accessibilityHint("Opens ride setup on this favourite route.")
+      .help("Set up a ride on " + name)
+  }
+
+  private func sideSensor(_ role:SensorRole,scale s:CGFloat,roomy:Bool) -> some View {
+    let link = paired[role]
+    let integrated = role == .power && paired.powerViaTrainer
     let connected = link != nil || integrated
     let searching = host.pairing == role
+    let name = link?.name ?? (integrated ? "Via trainer" : "Not paired")
+    let row:CGFloat = roomy ? 44 : 28
     // A tap pairs. Disconnecting asks for the context menu, so a stray click mid-warm-up
     // never drops the trainer.
     return Button { if !connected { host.pair(role) } } label: {
-      HStack(spacing:9) {
-        Circle().fill(connected ? mint : soft.opacity(0.5)).frame(width:7,height:7)
+      HStack(spacing:9*s) {
+        Circle().fill(connected ? mint : soft.opacity(0.5)).frame(width:7*s,height:7*s)
           .shadow(color:mint.opacity(connected ? 0.7 : 0),radius:4)
           .modifier(Pop(trigger:connected,scale:1.9))
-        Text(role.label).font(.system(size:13,weight:.medium)).foregroundStyle(.white)
-          .lineLimit(1).fixedSize().layoutPriority(1)
-        Spacer(minLength:4)
-        Group {
-          if searching {
-            SearchingSymbol().accessibilityLabel("Pairing " + role.label)
-          } else {
-            Text(link?.name ?? (integrated ? "Via trainer" : "Pair"))
-              .font(.system(size:12,weight:.medium)).foregroundStyle(connected ? soft : mint)
-              .lineLimit(1).truncationMode(.middle).frame(maxWidth:88,alignment:.trailing)
-          }
-        }.transition(.lift(reduceMotion,y:4,blur:3))
-      }.padding(.horizontal,8).frame(height:28).contentShape(Rectangle())
+        if roomy {
+          // Two lines where the sidebar has the height: the sensor's whole name fits.
+          VStack(alignment:.leading,spacing:1) {
+            Text(role.label).font(.system(size:13*s,weight:.medium)).foregroundStyle(.white)
+            Text(name).font(.system(size:11.5*s,weight:.medium)).foregroundStyle(soft)
+              .truncationMode(.middle)
+          }.lineLimit(1)
+          Spacer(minLength:4)
+          Group {
+            if searching {
+              SearchingSymbol().accessibilityLabel("Pairing " + role.label)
+            } else if !connected {
+              Text("Pair").font(.system(size:12*s,weight:.semibold)).foregroundStyle(mint)
+            }
+          }.transition(.lift(reduceMotion,y:4,blur:3))
+        } else {
+          Text(role.label).font(.system(size:13*s,weight:.medium)).foregroundStyle(.white)
+            .lineLimit(1).fixedSize().layoutPriority(1)
+          Spacer(minLength:4)
+          Group {
+            if searching {
+              SearchingSymbol().accessibilityLabel("Pairing " + role.label)
+            } else {
+              Text(link?.name ?? (integrated ? "Via trainer" : "Pair"))
+                .font(.system(size:12*s,weight:.medium)).foregroundStyle(connected ? soft : mint)
+                .lineLimit(1).truncationMode(.middle).frame(maxWidth:88*s,alignment:.trailing)
+            }
+          }.transition(.lift(reduceMotion,y:4,blur:3))
+        }
+      }.padding(.horizontal,8).frame(height:row*s).contentShape(Rectangle())
     }.buttonStyle(SidebarRow()).disabled(!host.ready).modifier(PairGate(pairs:!connected))
       .animation(Motion.fade(reduceMotion,Motion.snappy),value:searching)
       .animation(Motion.fade(reduceMotion,Motion.snappy),value:link?.name)
@@ -1294,96 +1457,133 @@ struct AstraWindow: View {
         (integrated ? "Your smart trainer reports power. Control-click to pair a separate meter." : "Pair " + role.label))
   }
 
-  private func sideSwitch(_ title:String,symbol:String,isOn:Binding<Bool>,help:String) -> some View {
+  private func sideSwitch(_ title:String,symbol:String,isOn:Binding<Bool>,help:String,scale s:CGFloat) -> some View {
     HStack {
       // The label flips the switch too, as in System Settings.
       HStack {
-        Label(title,systemImage:symbol).font(.system(size:13,weight:.medium))
+        Label(title,systemImage:symbol).font(.system(size:13*s,weight:.medium))
           .foregroundStyle(soft)
         Spacer(minLength:0)
       }.contentShape(Rectangle()).onTapGesture { isOn.wrappedValue.toggle() }
         .accessibilityHidden(true)
       Toggle(title,isOn:isOn).labelsHidden().toggleStyle(.switch)
         .controlSize(.mini).tint(mint)
-    }.padding(.horizontal,10).frame(height:30)
+    }.padding(.horizontal,10).frame(height:30*s)
       .help(help)
   }
 
-  private func sidebar(online:Bool, standalone:Bool) -> some View {
-    VStack(alignment:.leading,spacing:1) {
-      sideItem(.ride,online:online)
-      sideItem(.explore,online:online)
-      sideTitle("Compete")
-      sideItem(.race,online:online)
-      if !standalone { sideItem(.clubhouse,online:online) }
-      sideItem(.crossing,online:online)
-      sideTitle("You")
-      sideItem(.garage,online:online)
-      sideItem(.progress,online:online)
+  /// One version of the sidebar. `roomy` gives rows more height and sensors a
+  /// second line; `pinned` is how many favourite routes it lists.
+  private func sideColumn(online:Bool, standalone:Bool, scale s:CGFloat, roomy:Bool, pinned:Int, hint:Bool) -> some View {
+    let favorites = passport?.favorites ?? []
+    let shown = min(pinned,favorites.count)
+    return VStack(alignment:.leading,spacing:1) {
+      sideItem(.ride,online:online,scale:s,roomy:roomy)
+      sideItem(.explore,online:online,scale:s,roomy:roomy)
+      sideTitle("Compete",scale:s,roomy:roomy)
+      sideItem(.race,online:online,scale:s,roomy:roomy)
+      if !standalone { sideItem(.clubhouse,online:online,scale:s,roomy:roomy) }
+      sideItem(.crossing,online:online,scale:s,roomy:roomy)
+      sideTitle("You",scale:s,roomy:roomy)
+      sideItem(.garage,online:online,scale:s,roomy:roomy)
+      sideItem(.progress,online:online,scale:s,roomy:roomy)
+      if shown > 0 {
+        sideTitle("Favourites",scale:s,roomy:roomy)
+        ForEach(0..<shown,id:\.self) { i in
+          sideFavorite(favorites[i],index:i,scale:s,roomy:roomy)
+        }
+      } else if hint {
+        sideTitle("Favourites",scale:s,roomy:roomy)
+        Text("Choose Add to favourites on a route and it stays here.")
+          .font(.system(size:12*s,weight:.medium)).foregroundStyle(soft.opacity(0.8))
+          .fixedSize(horizontal:false,vertical:true)
+          .padding(.horizontal,10).padding(.top,2)
+      }
       Spacer(minLength:18)
       Divider().overlay(Color.white.opacity(0.08)).padding(.bottom,8)
       HStack(alignment:.firstTextBaseline,spacing:6) {
-        Text("Devices").font(.system(size:11,weight:.semibold)).foregroundStyle(soft.opacity(0.8))
+        Text("Devices").font(.system(size:11*s,weight:.semibold)).foregroundStyle(soft.opacity(0.8))
           .accessibilityAddTraits(.isHeader)
         Spacer(minLength:0)
         BluetoothHeader(compact:true)
-      }.frame(height:18).padding(.horizontal,10).padding(.bottom,4)
+      }.frame(height:18*s).padding(.horizontal,10).padding(.bottom,4)
       BluetoothNotice().padding(.horizontal,10).padding(.bottom,6)
-      ForEach(SensorRole.allCases,id:\.rawValue) { role in sideSensor(role).padding(.horizontal,2) }
+      ForEach(SensorRole.allCases,id:\.rawValue) { role in
+        sideSensor(role,scale:s,roomy:roomy).padding(.horizontal,2)
+      }
       Button { host.launch(option:"checks") } label: {
-        Label("Pre-ride check",systemImage:"checkmark.circle").font(.system(size:13,weight:.medium))
+        Label("Pre-ride check",systemImage:"checkmark.circle").font(.system(size:13*s,weight:.medium))
           .foregroundStyle(soft).frame(maxWidth:.infinity,alignment:.leading)
-          .padding(.horizontal,8).frame(height:30).contentShape(Rectangle())
+          .padding(.horizontal,8).frame(height:30*s).contentShape(Rectangle())
       }.buttonStyle(SidebarRow()).disabled(!host.ready).padding(.horizontal,2)
       if online {
         sideSwitch("Phone Companion",symbol:"iphone",isOn:$host.companion,
-          help:"Share live directions and readings with your phone.")
+          help:"Share live directions and readings with your phone.",scale:s)
         if host.companion {
           // Switching it on says where to go next.
           Text(standalone ? "Open Companion at astra.inflite.ai with this Astra account." :
             "On your phone: Fitness → Settings → Astra → Open Companion.")
-            .font(.system(size:11,weight:.medium)).foregroundStyle(pearl.opacity(0.9))
+            .font(.system(size:11*s,weight:.medium)).foregroundStyle(pearl.opacity(0.9))
             .fixedSize(horizontal:false,vertical:true)
             .padding(.horizontal,10).padding(.bottom,4)
             .transition(.lift(reduceMotion,y:-4,blur:2))
         }
       } else {
         sideSwitch("Sync on sign-in",symbol:"arrow.triangle.2.circlepath",isOn:$host.autoSync,
-          help:"Queue rides saved offline for Fitness when you sign back in.")
+          help:"Queue rides saved offline for Fitness when you sign back in.",scale:s)
       }
-    }.padding(12).frame(width:236).frame(maxHeight:.infinity,alignment:.top)
+    }
+  }
+
+  /// The sidebar is as tall as the window and never scrolls with the page, so
+  /// Devices is always in reach. Fullest version first; the last one scrolls
+  /// within itself rather than run off the window.
+  private func sidebar(online:Bool, standalone:Bool, m:HomeMetrics) -> some View {
+    let s = m.scale
+    let count = passport?.favorites.count ?? 0
+    let inner = max(200,m.size.height - m.pad*2 - 24)
+    return ViewThatFits(in:.vertical) {
+      sideColumn(online:online,standalone:standalone,scale:s,roomy:true,pinned:min(count,5),hint:true)
+      sideColumn(online:online,standalone:standalone,scale:s,roomy:true,pinned:min(count,3),hint:false)
+      sideColumn(online:online,standalone:standalone,scale:s,roomy:false,pinned:min(count,2),hint:false)
+      sideColumn(online:online,standalone:standalone,scale:s,roomy:false,pinned:0,hint:false)
+      ScrollView {
+        sideColumn(online:online,standalone:standalone,scale:s,roomy:false,pinned:0,hint:false)
+      }
+    }.frame(height:inner,alignment:.top)
+      .padding(12).frame(width:m.sidebar)
       .astraSurface(20,fill:night.opacity(0.94))
       .animation(Motion.fade(reduceMotion,Motion.snappy),value:host.companion)
   }
 
-  private func stat(_ value:String,_ unit:String) -> some View {
+  private func stat(_ value:String,_ unit:String,scale s:CGFloat) -> some View {
     HStack(alignment:.firstTextBaseline,spacing:4) {
-      Text(value).font(.system(size:17,weight:.semibold,design:.rounded)).monospacedDigit()
+      Text(value).font(.system(size:17*s,weight:.semibold,design:.rounded)).monospacedDigit()
         .contentTransition(.numericText())
-      Text(unit).font(.system(size:15,weight:.medium)).foregroundStyle(soft)
+      Text(unit).font(.system(size:15*s,weight:.medium)).foregroundStyle(soft)
     }
   }
 
-  private func hero(online:Bool) -> some View {
-    let p = host.passport
+  private func hero(online:Bool, scale s:CGFloat) -> some View {
+    let p = passport
     let recent = p?.last
     let stage = p?.crossing.flatMap { $0.complete < $0.total ? $0 : nil }
-    return VStack(alignment:.leading,spacing:14) {
+    return VStack(alignment:.leading,spacing:14*s) {
       Spacer(minLength:0)
       Text(stage.map { "Next stage · Grand Crossing \($0.complete + 1)/\($0.total)" } ??
         (recent == nil ? "Your first ride" : "Ride again"))
-        .font(.system(size:12,weight:.bold)).tracking(1.6).textCase(.uppercase).foregroundStyle(mint)
+        .font(.system(size:12*s,weight:.bold)).tracking(1.6).textCase(.uppercase).foregroundStyle(mint)
       Text(recent ?? "Ready to ride?")
-        .font(.system(size:44,weight:.bold,design:.rounded)).tracking(-1.4)
+        .font(.system(size:44*s,weight:.bold,design:.rounded)).tracking(-1.4)
         .lineLimit(2).minimumScaleFactor(0.7)
         .shadow(color:.black.opacity(0.5),radius:12,y:3)
         .accessibilityAddTraits(.isHeader)
       if let p, p.rides > 0 {
-        HStack(spacing:22) {
-          stat(p.distance.formatted(),p.imperial ? "mi ridden" : "km ridden")
-          stat(p.rides.formatted(),p.rides == 1 ? "ride" : "rides")
-          stat(p.peaks.formatted(),p.peaks == 1 ? "summit" : "summits")
-          Label(p.bike,systemImage:"bicycle").font(.system(size:15,weight:.medium)).foregroundStyle(soft)
+        HStack(spacing:22*s) {
+          stat(p.distance.formatted(),p.imperial ? "mi ridden" : "km ridden",scale:s)
+          stat(p.rides.formatted(),p.rides == 1 ? "ride" : "rides",scale:s)
+          stat(p.peaks.formatted(),p.peaks == 1 ? "summit" : "summits",scale:s)
+          Label(p.bike,systemImage:"bicycle").font(.system(size:15*s,weight:.medium)).foregroundStyle(soft)
         }.lineLimit(1).minimumScaleFactor(0.8).accessibilityElement(children:.combine)
           .animation(Motion.or(reduceMotion,Motion.smooth),value:p.distance)
           .transition(.lift(reduceMotion,y:8,blur:3))
@@ -1391,44 +1591,49 @@ struct AstraWindow: View {
       // One row when it fits; otherwise Ride options drops below, then the
       // secondary actions stack. The mint button never wraps.
       ViewThatFits(in:.horizontal) {
-        HStack(spacing:12) { rideNow(recent:recent); setUp; rideOptions(online:online) }
-        VStack(alignment:.leading,spacing:12) {
-          HStack(spacing:12) { rideNow(recent:recent); setUp }
-          rideOptions(online:online)
+        HStack(spacing:12*s) { rideNow(recent:recent,scale:s); setUp(scale:s); rideOptions(online:online,scale:s) }
+        VStack(alignment:.leading,spacing:12*s) {
+          HStack(spacing:12*s) { rideNow(recent:recent,scale:s); setUp(scale:s) }
+          rideOptions(online:online,scale:s)
         }
-        VStack(alignment:.leading,spacing:12) { rideNow(recent:recent); setUp; rideOptions(online:online) }
+        VStack(alignment:.leading,spacing:12*s) {
+          rideNow(recent:recent,scale:s); setUp(scale:s); rideOptions(online:online,scale:s)
+        }
       }
-    }.padding(30).frame(maxWidth:.infinity,minHeight:430,alignment:.bottomLeading)
+    }.padding(30*s).frame(maxWidth:.infinity,minHeight:430,alignment:.bottomLeading)
       .animation(Motion.fade(reduceMotion,Motion.smooth),value:recent)
       .background {
         ZStack(alignment:.bottom) {
-          Skyline().overlay { SkyLight(region:host.passport?.region) }
+          // The landscape keeps its proportions and is cropped to the hero,
+          // whatever shape the window gives it.
+          Color.clear.overlay { Skyline().aspectRatio(1.6,contentMode:.fill) }.clipped()
+            .overlay { SkyLight(region:p?.region) }
           LinearGradient(colors:[.clear,night.opacity(0.35),night.opacity(0.92)],
             startPoint:.top,endPoint:.bottom)
         }.clipShape(RoundedRectangle(cornerRadius:22,style:.continuous))
       }
   }
 
-  private var setUp: some View {
-    Button("Set up ride…") { host.launch(.ride) }.buttonStyle(QuietButton())
+  private func setUp(scale s:CGFloat) -> some View {
+    Button("Set up ride…") { host.launch(.ride) }.buttonStyle(QuietButton(scale:s))
   }
 
-  private func rideNow(recent:String?) -> some View {
+  private func rideNow(recent:String?,scale s:CGFloat) -> some View {
     Button { host.launch(option:recent == nil ? "onboarding" : "quick") } label: {
-      HStack(spacing:12) {
+      HStack(spacing:12*s) {
         Text(recent == nil ? "Start guided setup" : "Ride now")
-        Text("⌘R").font(.system(size:11,weight:.bold,design:.rounded))
+        Text("⌘R").font(.system(size:11*s,weight:.bold,design:.rounded))
           .padding(.horizontal,6).padding(.vertical,3)
           .background(mintInk.opacity(0.12),in:RoundedRectangle(cornerRadius:5))
           .accessibilityHidden(true)
       }
-    }.buttonStyle(MintButton()).keyboardShortcut("r",modifiers:.command)
+    }.buttonStyle(MintButton(scale:s)).keyboardShortcut("r",modifiers:.command)
       .help(recent == nil ? "Set up your rider, bike and devices." :
         "Reuse your last setup. A recent solo ride can start once you pedal with a paired power source.")
   }
 
-  private func rideOptions(online:Bool) -> some View {
-    let p = host.passport
+  private func rideOptions(online:Bool,scale s:CGFloat) -> some View {
+    let p = passport
     return Menu {
       if let p, !p.favorites.isEmpty {
         Section("Favourite routes") {
@@ -1441,102 +1646,270 @@ struct AstraWindow: View {
       if online { Button("Route from phone") { host.launch(option:"handoff") } }
       if p?.last != nil { Button("Guided setup") { host.launch(option:"onboarding") } }
     } label: {
-      HStack(spacing:8) {
+      HStack(spacing:8*s) {
         Image(systemName:"star").accessibilityHidden(true)
         Text("Ride options")
-        Image(systemName:"chevron.down").font(.system(size:11,weight:.bold)).accessibilityHidden(true)
-      }.font(.system(size:16,weight:.semibold,design:.rounded))
-        .padding(.horizontal,18).frame(minHeight:52)
+        Image(systemName:"chevron.down").font(.system(size:11*s,weight:.bold)).accessibilityHidden(true)
+      }.font(.system(size:16*s,weight:.semibold,design:.rounded))
+        .padding(.horizontal,18*s).frame(minHeight:52*s)
         .background(raised,in:Capsule(style:.circular))
     }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
       .accessibilityLabel("Ride options")
   }
 
-  private func crossingCard() -> some View {
+  // MARK: The column: what's next, and this rider's riding at a glance.
+  //
+  // Every figure comes from the passport the ride page already keeps on this
+  // Mac (RidePassport); nothing here asks the network for anything. A rider
+  // with no saved rides sees the same cards with their starting state.
+
+  private func cardTitle(_ title:String,symbol:String,tint:Color,trailing:String?,scale s:CGFloat) -> some View {
+    HStack(spacing:8*s) {
+      Image(systemName:symbol).font(.system(size:13*s,weight:.semibold)).foregroundStyle(tint)
+        .frame(width:18*s).accessibilityHidden(true)
+      Text(title).font(.system(size:15*s,weight:.semibold)).foregroundStyle(.white)
+      Spacer(minLength:8)
+      if let trailing {
+        Text(trailing).font(.system(size:13*s,weight:.medium)).foregroundStyle(soft).monospacedDigit()
+          .contentTransition(.numericText())
+      }
+    }.lineLimit(1)
+  }
+
+  private func crossingCard(scale s:CGFloat) -> some View {
     let item = RideDestination.crossing
-    let crossing = host.passport?.crossing
+    let crossing = passport?.crossing
     return Button { host.launch(item) } label: {
-      VStack(alignment:.leading,spacing:10) {
-        HStack {
-          Label(item.label,systemImage:"flag").font(.system(size:15,weight:.semibold))
-          Spacer()
-          if let crossing {
-            Text("Stage \(min(crossing.complete + 1,crossing.total)) of \(crossing.total)")
-              .font(.system(size:13,weight:.medium)).foregroundStyle(soft).monospacedDigit()
-          }
-        }
+      VStack(alignment:.leading,spacing:10*s) {
+        cardTitle(item.label,symbol:"flag",tint:item.light,trailing:crossing.map { "\($0.percent)%" },scale:s)
         ProgressView(value:Double(crossing?.percent ?? 0),total:100)
           .progressViewStyle(.linear).tint(dawn).accessibilityHidden(true)
-        Text(crossing?.detail ?? item.detail).font(.system(size:13)).foregroundStyle(soft)
-      }.foregroundStyle(.white).padding(18).frame(maxWidth:.infinity,alignment:.leading)
+        Text(crossing?.detail ?? item.detail).font(.system(size:13*s)).foregroundStyle(soft)
+          .lineLimit(1).minimumScaleFactor(0.85)
+      }.padding(16*s).frame(maxWidth:.infinity,alignment:.leading)
         .astraSurface(18).contentShape(Rectangle())
     }.buttonStyle(SoftPress()).accessibilityLabel(item.label)
       .accessibilityValue(crossing?.detail ?? item.detail)
+      .help("Open your next Grand Crossing stage")
   }
 
-  private func shortcutCard(_ item:RideDestination,online:Bool) -> some View {
-    let available = item.available(online:online)
+  /// The next race: the Grand Tour stage this rider has reached.
+  private func raceCard(scale s:CGFloat) -> some View {
+    let item = RideDestination.race
+    let tour = passport?.tour
+    let finished = tour.map { $0.done >= $0.total } ?? false
+    let headline = finished ? "Tour complete" : tour?.stage ?? "Race the Grand Tour"
+    let detail = finished ? "All \(tour?.total ?? 5) stages saved"
+      : tour?.kind ?? "Five stages against six virtual teams"
     return Button { host.launch(item) } label: {
-      HStack(spacing:12) {
-        Image(systemName:item.symbol).font(.system(size:15,weight:.semibold)).foregroundStyle(item.light)
-          .frame(width:34,height:34).background(raised,in:Circle())
-        VStack(alignment:.leading,spacing:2) {
-          Text(item.label).font(.system(size:15,weight:.semibold))
-          Text(available ? item.detail : "Sign in to join").font(.system(size:13)).foregroundStyle(soft)
-        }.lineLimit(1)
-        Spacer(minLength:0)
-        Image(systemName:"chevron.right").font(.system(size:12,weight:.bold)).foregroundStyle(soft)
-      }.foregroundStyle(.white).padding(.horizontal,10).frame(minHeight:56).contentShape(Rectangle())
-    }.buttonStyle(SidebarRow()).padding(.horizontal,4).disabled(!available)
-      .accessibilityLabel(item.label).accessibilityHint(available ? item.detail : "Sign in to join")
+      VStack(alignment:.leading,spacing:7*s) {
+        cardTitle(item.detail,symbol:item.symbol,tint:item.light,
+          trailing:tour.map { "Stage \(min($0.done + 1,$0.total)) of \($0.total)" },scale:s)
+        Text(headline).font(.system(size:17*s,weight:.semibold,design:.rounded)).foregroundStyle(.white)
+          .lineLimit(1).minimumScaleFactor(0.8)
+        Text(detail).font(.system(size:13*s)).foregroundStyle(soft).lineLimit(1).minimumScaleFactor(0.85)
+      }.padding(16*s).frame(maxWidth:.infinity,alignment:.leading)
+        .astraSurface(18).contentShape(Rectangle())
+    }.buttonStyle(SoftPress()).accessibilityLabel(item.detail)
+      .accessibilityValue(headline + ", " + detail)
+      .help("Open the Grand Tour")
   }
 
-  private func homeColumn(online:Bool, standalone:Bool) -> some View {
-    VStack(spacing:14) {
-      crossingCard()
-      VStack(spacing:0) {
-        shortcutCard(.explore,online:online)
-        Divider().overlay(Color.white.opacity(0.06)).padding(.leading,60)
-        shortcutCard(.race,online:online)
-        if !standalone {
-          Divider().overlay(Color.white.opacity(0.06)).padding(.leading,60)
-          shortcutCard(.clubhouse,online:online)
+  /// The last seven days, and this week's community challenge.
+  private func weekCard(scale s:CGFloat) -> some View {
+    let p = passport
+    let week = WeekStrip.days(p?.active ?? [])
+    let ridden = week.filter { $0.ridden }.count
+    let summary:String = ridden == 0 ? "No rides yet" : ridden == 1 ? "1 day ridden" : "\(ridden) days ridden"
+    let far:String = p?.imperial == true ? "mi" : "km"
+    return VStack(alignment:.leading,spacing:12*s) {
+      // Read once: the strip of dots below says the same to the eye.
+      cardTitle("Last 7 days",symbol:"calendar",tint:mint,trailing:summary,scale:s)
+        .accessibilityElement(children:.combine)
+      HStack(spacing:0) {
+        ForEach(week) { day in
+          VStack(spacing:6*s) {
+            Text(day.letter).font(.system(size:11*s,weight:.semibold))
+              .foregroundStyle(day.today ? Color.white : soft)
+            Circle().fill(day.ridden ? mint : Color.white.opacity(0.08))
+              .frame(width:20*s,height:20*s)
+              .overlay {
+                if day.today { Circle().strokeBorder(Color.white.opacity(0.75),lineWidth:1.5) }
+              }
+          }.frame(maxWidth:.infinity)
         }
-        Divider().overlay(Color.white.opacity(0.06)).padding(.leading,60)
-        shortcutCard(.garage,online:online)
-      }.padding(.vertical,4).astraSurface(18)
+      }.accessibilityHidden(true)
+      if let weekly = p?.weekly {
+        let medal:String = weekly.won ? "Medal earned" : "Ride it for this week’s medal"
+        let line:String = "\(weekly.distance.formatted()) \(far) · " + medal
+        HStack(spacing:8*s) {
+          Image(systemName:"rosette").font(.system(size:14*s,weight:.semibold))
+            .foregroundStyle(weekly.won ? dawn : soft).frame(width:18*s)
+            .modifier(Pop(trigger:weekly.won,scale:1.5)).accessibilityHidden(true)
+          VStack(alignment:.leading,spacing:1) {
+            Text("This week’s challenge · " + weekly.title).font(.system(size:13*s,weight:.medium))
+              .foregroundStyle(.white)
+            Text(line)
+              .font(.system(size:12*s)).foregroundStyle(weekly.won ? dawn : soft)
+          }.lineLimit(1).minimumScaleFactor(0.85)
+          Spacer(minLength:0)
+        }.accessibilityElement(children:.combine)
+      }
+    }.padding(16*s).frame(maxWidth:.infinity,alignment:.leading).astraSurface(18)
+  }
+
+  private func yearTile(_ value:String,_ unit:String,_ caption:String,scale s:CGFloat) -> some View {
+    VStack(spacing:2*s) {
+      HStack(alignment:.firstTextBaseline,spacing:3) {
+        Text(value).font(.system(size:18*s,weight:.semibold,design:.rounded)).monospacedDigit()
+          .foregroundStyle(.white).contentTransition(.numericText())
+        if !unit.isEmpty {
+          Text(unit).font(.system(size:12*s,weight:.medium)).foregroundStyle(soft)
+        }
+      }.lineLimit(1).minimumScaleFactor(0.7)
+      Text(caption).font(.system(size:11.5*s,weight:.medium)).foregroundStyle(soft).lineLimit(1)
+    }.padding(.vertical,8*s).padding(.horizontal,4*s).frame(maxWidth:.infinity)
+      .background(raised.opacity(0.6),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+      .accessibilityElement(children:.ignore).accessibilityLabel(caption)
+      .accessibilityValue(unit.isEmpty ? value : value + " " + unit)
+  }
+
+  /// Days ridden in each month. The bars take whatever height the column has
+  /// left over, so the card closes the column on any window.
+  private func monthBars(_ months:[Int],scale s:CGFloat) -> some View {
+    let calendar = WeekStrip.gregorian
+    let symbols = calendar.veryShortMonthSymbols
+    let current = calendar.component(.month,from:Date()) - 1
+    let peak = CGFloat(max(1,months.max() ?? 1))
+    let sum = months.reduce(0,+)
+    let spoken:String = sum == 1 ? "1 day this year" : "\(sum) days this year"
+    return HStack(alignment:.bottom,spacing:4*s) {
+      ForEach(0..<12,id:\.self) { i in
+        let days = months.indices.contains(i) ? months[i] : 0
+        VStack(spacing:4*s) {
+          ZStack(alignment:.bottom) {
+            RoundedRectangle(cornerRadius:3,style:.continuous).fill(Color.white.opacity(0.06))
+            RoundedRectangle(cornerRadius:3,style:.continuous).fill(i == current ? mint : mint.opacity(0.55))
+              .scaleEffect(x:1,y:max(0.001,CGFloat(days)/peak),anchor:.bottom)
+          }.frame(minHeight:36*s,maxHeight:.infinity)
+          Text(symbols.indices.contains(i) ? symbols[i] : "").font(.system(size:10*s,weight:.semibold))
+            .foregroundStyle(i == current ? Color.white : soft.opacity(0.8))
+        }.frame(maxWidth:.infinity)
+      }
+    }.animation(Motion.or(reduceMotion,Motion.smooth),value:months)
+      .accessibilityElement(children:.ignore).accessibilityLabel("Days ridden each month")
+      .accessibilityValue(spoken)
+  }
+
+  /// This year on this Mac, as Progress shows it, and the all-time totals.
+  private func yearCard(scale s:CGFloat) -> some View {
+    let p = passport
+    let year = p?.year
+    let far = p?.imperial == true ? "mi" : "km"
+    let high = p?.imperial == true ? "ft" : "m"
+    let title:String = year.map { "Your \(String($0.year))" } ?? "Your riding year"
+    let rides = p?.rides ?? 0
+    let distance = p?.distance ?? 0
+    let climbed:String = p?.gain.map { " · \($0.formatted()) \(high) up" } ?? ""
+    let noun:String = rides == 1 ? "ride" : "rides"
+    let allTime:String = "All time · \(rides.formatted()) \(noun) · \(distance.formatted()) \(far)" + climbed
+    let total:String = rides == 0 ? "Totals start with your first saved ride." : allTime
+    let spoken:String = year.map {
+      "\($0.distance.formatted()) \(far), \($0.ascent.formatted()) \(high) climbed, \($0.days) active days, \($0.rides) rides"
+    } ?? total
+    return Button { host.launch(.progress) } label: {
+      VStack(alignment:.leading,spacing:10*s) {
+        cardTitle(title,symbol:RideDestination.progress.symbol,tint:RideDestination.progress.light,trailing:nil,scale:s)
+        HStack(spacing:8*s) {
+          yearTile((year?.distance ?? 0).formatted(),far,"Distance",scale:s)
+          yearTile((year?.ascent ?? 0).formatted(),high,"Climbing",scale:s)
+          yearTile((year?.days ?? 0).formatted(),"","Active days",scale:s)
+        }
+        HStack(spacing:8*s) {
+          yearTile((year?.rides ?? 0).formatted(),"","Rides",scale:s)
+          yearTile(year?.hours ?? "0.0","h","Hours",scale:s)
+          yearTile((year?.longest ?? 0).formatted(),far,"Longest",scale:s)
+        }
+        monthBars(year?.months ?? [],scale:s)
+        Text(total).font(.system(size:12*s)).foregroundStyle(soft).lineLimit(1).minimumScaleFactor(0.8)
+      }.padding(16*s).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        .astraSurface(18).contentShape(Rectangle())
+    }.buttonStyle(SoftPress()).accessibilityLabel(title).accessibilityValue(spoken)
+      .accessibilityHint("Opens Progress.")
+      .help("Open Progress")
+  }
+
+  /// One version of the column. Grand Crossing is always in it; the year's
+  /// card, where it is shown, stretches to the foot of the column.
+  private func homeCards(scale s:CGFloat,race:Bool,week:Bool,year:Bool) -> some View {
+    VStack(spacing:14*s) {
       if !host.status.isEmpty || !host.pending.isEmpty { notices.transition(.lift(reduceMotion)) }
-      Spacer(minLength:0)
+      crossingCard(scale:s)
+      if race { raceCard(scale:s) }
+      if week { weekCard(scale:s) }
+      if year { yearCard(scale:s) }
+    }
+  }
+
+  private func homeColumn(m:HomeMetrics) -> some View {
+    Group {
+      if m.compact {
+        // Under the hero on a narrow window, and scrolling with it.
+        homeCards(scale:1,race:true,week:true,year:true)
+      } else {
+        // Beside the hero and exactly its height: as many cards as fit, and
+        // the year's bars stretch to the foot of the column. A short window
+        // keeps the year before the week, so the column still ends level
+        // with the hero; the last two are for a column crowded by notices.
+        ViewThatFits(in:.vertical) {
+          homeCards(scale:m.scale,race:true,week:true,year:true)
+          homeCards(scale:m.scale,race:false,week:true,year:true)
+          homeCards(scale:m.scale,race:false,week:false,year:true)
+          homeCards(scale:m.scale,race:false,week:true,year:false)
+          ScrollView { homeCards(scale:m.scale,race:false,week:true,year:false) }
+        }.frame(width:m.column,height:m.stage,alignment:.top)
+      }
     }.animation(Motion.fade(reduceMotion,Motion.smooth),value:host.status)
       .animation(Motion.fade(reduceMotion,Motion.smooth),value:host.pending)
   }
 
-  private func home(rider:String, online:Bool, standalone:Bool, compact:Bool) -> some View {
-    HStack(alignment:.top,spacing:18) {
-      sidebar(online:online,standalone:standalone)
-      VStack(alignment:.leading,spacing:16) {
-        toolbar(rider,online:online,standalone:standalone)
-        HStack(alignment:.top,spacing:18) {
-          hero(online:online)
-          if !compact { homeColumn(online:online,standalone:standalone).frame(width:320) }
+  private func home(rider:String, online:Bool, standalone:Bool, m:HomeMetrics) -> some View {
+    HStack(alignment:.top,spacing:m.gap) {
+      sidebar(online:online,standalone:standalone,m:m)
+      VStack(alignment:.leading,spacing:m.gap) {
+        toolbar(rider,online:online,standalone:standalone,scale:m.scale).frame(height:m.bar)
+        if m.compact {
+          // Only this side scrolls: the sidebar and the toolbar stay put.
+          ScrollView {
+            VStack(alignment:.leading,spacing:m.gap) {
+              hero(online:online,scale:1)
+              homeColumn(m:m)
+            }
+          }
+        } else {
+          HStack(alignment:.top,spacing:m.gap) {
+            hero(online:online,scale:m.scale).frame(height:m.stage)
+            homeColumn(m:m)
+          }
         }
-        if compact { homeColumn(online:online,standalone:standalone) }
       }.frame(maxWidth:.infinity,alignment:.topLeading)
     }.disabled(!host.ready)
+      // The passport arrives a moment after sign-in and after every ride:
+      // its figures and cards settle in rather than jump.
+      .animation(Motion.fade(reduceMotion,Motion.smooth),value:passport?.rides)
   }
 
   func welcome(rider: String?, online: Bool, standalone: Bool = false,
                page:Binding<AstraAccess> = .constant(.entry)) -> some View {
-    GeometryReader { box in
-      let compact = box.size.width < 1040
-      let signedIn = host.issuedRecoveryCode == nil && rider != nil && !(standalone && page.wrappedValue == .renew)
+    let signedIn = host.issuedRecoveryCode == nil && rider != nil && !(standalone && page.wrappedValue == .renew)
+    return GeometryReader { box in
+      let m = HomeMetrics(box.size)
+      let compact = m.compact
       if signedIn, let rider {
-        ScrollView {
-          home(rider:rider,online:online,standalone:standalone,compact:compact)
-            .padding(compact ? 14 : 18)
-            .frame(maxWidth:1500,minHeight:box.size.height - (compact ? 28 : 36),alignment:.top)
-            .frame(maxWidth:.infinity)
-        }.background(night)
+        home(rider:rider,online:online,standalone:standalone,m:m)
+          .padding(m.pad)
+          .frame(width:box.size.width,height:box.size.height,alignment:.top)
+          .background(night)
           .transition(reduceMotion ? .opacity : .opacity.combined(with:.scale(scale:0.985)))
       } else {
         ScrollView {
@@ -1551,21 +1924,28 @@ struct AstraWindow: View {
               }.frame(maxWidth:.infinity)
                 .transition(.lift(reduceMotion,y:24,blur:0))
             } else {
-              accountAccess(page,compact:compact)
+              accountAccess(page,compact:compact,scale:m.scale)
             }
           }
           .padding(.horizontal,compact ? 26 : 52)
           .padding(.top,24).padding(.bottom,compact ? 34 : 56)
-          .frame(maxWidth:1340,minHeight:box.size.height)
+          // The sign-in pages keep a measure, which widens with the window.
+          .frame(maxWidth:1340*m.scale,minHeight:box.size.height)
           .frame(maxWidth:.infinity)
         }.transition(.opacity)
       }
     }
     .foregroundStyle(.white)
     .background {
-      Skyline().overlay { SkyLight(region:host.passport?.region) }.overlay {
-        LinearGradient(colors:[.clear,.clear,ink.opacity(opaque ? 0.89 : 0.36),
-          ink.opacity(opaque ? 1 : 0.31)],startPoint:.top,endPoint:.bottom)
+      // Home is opaque: the landscape and its moving clouds are drawn only
+      // where they can be seen, on the sign-in pages.
+      if signedIn {
+        night
+      } else {
+        Skyline().overlay { SkyLight(region:passport?.region) }.overlay {
+          LinearGradient(colors:[.clear,.clear,ink.opacity(opaque ? 0.89 : 0.36),
+            ink.opacity(opaque ? 1 : 0.31)],startPoint:.top,endPoint:.bottom)
+        }
       }
     }.preferredColorScheme(.dark)
       .animation(Motion.fade(reduceMotion,Motion.smooth),value:page.wrappedValue)

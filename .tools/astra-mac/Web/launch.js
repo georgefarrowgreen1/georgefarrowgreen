@@ -1,4 +1,5 @@
 import {itinerary} from "../../../fitness/astra-journeys.js";
+import {glance} from "./glance.js";
 
 // Swift independently validates and wraps each operation before sending
 // it to the personal account service. Never open general Fitness access.
@@ -59,5 +60,5 @@ export function passport(book,imperial){
     const percent=trip.index===n?100:Math.min(99,valid(Math.floor(trip.covered/trip.total*100)));
     stats.crossing=[trip.index,n,percent];
   }
-  return stats;
+  return Object.assign(stats,glance(book,imperial));
 }

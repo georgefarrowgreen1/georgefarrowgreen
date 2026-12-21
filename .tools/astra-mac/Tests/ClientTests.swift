@@ -262,6 +262,75 @@ import simd
     precondition(RidePassport.Crossing([8,8,100])?.complete == 8)
     precondition(RidePassport.Crossing([9,8,65]) == nil)
     precondition(RidePassport.Crossing([8,8,1]) == nil)
+    // MARK: Home column
+    // A passport from an earlier ride engine has none of the column's fields,
+    // and every card then shows its starting state.
+    let earlier = RidePassport(["rides":5,"peaks":2,"distance":10,"imperial":true])
+    precondition(earlier != nil)
+    precondition(earlier?.year == nil)
+    precondition(earlier?.tour == nil)
+    precondition(earlier?.weekly == nil)
+    precondition(earlier?.gain == nil)
+    precondition(earlier?.active.isEmpty == true)
+    let monthly: [Int] = [3,5,4,6,2,4,5,3,4,6,4,2]
+    let yearly: [Int] = [2026,52,1240,12480,48,3690,86] + monthly
+    let recent: [Int] = [20261221,20261219,7,20261215]
+    let glance: [String:Any] = ["rides":52,"peaks":7,"distance":1240,"imperial":false,"gain":12480,
+      "year":yearly,"days":recent,
+      "weekly":"Lago Alba","weeklyDistance":12,"weeklyWon":true,
+      "tour":[2,5],"tourStage":"Solara","tourKind":"Individual time trial"]
+    let full = RidePassport(glance)
+    let season = full?.year
+    precondition(season?.days == 48)
+    precondition(season?.hours == "61.5")
+    precondition(season?.months == monthly)
+    let ridden: Set<Int> = [20261221,20261219,20261215]
+    precondition(full?.active == ridden)
+    precondition(full?.gain == 12480)
+    let challenge = full?.weekly
+    precondition(challenge?.title == "Lago Alba")
+    precondition(challenge?.won == true)
+    precondition(challenge?.distance == 12)
+    let stages = full?.tour
+    precondition(stages?.done == 2)
+    precondition(stages?.total == 5)
+    precondition(stages?.kind == "Individual time trial")
+    precondition(RidePassport.Year([2026,52,1240,12480,48,3690,86]) == nil)
+    let leap: [Int] = [2026,52,1240,12480,400,3690,86] + monthly
+    precondition(RidePassport.Year(leap) == nil)
+    precondition(RidePassport.Tour([6,5],stage:nil,kind:nil) == nil)
+    precondition(RidePassport.Tour([5,5],stage:"",kind:nil)?.stage == nil)
+    // The strip of the last seven days ends today and crosses the turn of a year.
+    var utc = Calendar(identifier:.gregorian)
+    utc.timeZone = TimeZone(identifier:"UTC")!
+    utc.locale = Locale(identifier:"en_GB")
+    let saturday = utc.date(from:DateComponents(year:2027,month:1,day:2,hour:9))!
+    let strip = WeekStrip.days(Set([20261230,20270102,20261220]),now:saturday,calendar:utc)
+    let stripDays: [Int] = [20261227,20261228,20261229,20261230,20261231,20270101,20270102]
+    let stripRidden: [Bool] = [false,false,false,true,false,false,true]
+    let stripLetters: [String] = ["S","M","T","W","T","F","S"]
+    precondition(strip.map { $0.id } == stripDays)
+    precondition(strip.map { $0.ridden } == stripRidden)
+    precondition(strip.last?.today == true)
+    precondition(strip.filter { $0.today }.count == 1)
+    precondition(strip.map { $0.letter } == stripLetters)
+    // Home's sizes: unchanged at the smallest windows, a fifth larger at most,
+    // and the hero with its column always exactly as tall as the window allows.
+    let least = HomeMetrics(CGSize(width:900,height:610))
+    precondition(least.compact && least.scale == 1)
+    precondition(least.pad == 14 && least.sidebar == 236)
+    let laptop = HomeMetrics(CGSize(width:1180,height:720))
+    precondition(!laptop.compact && laptop.scale == 1)
+    precondition(laptop.column == 320 && laptop.stage == 622)
+    let small = HomeMetrics(CGSize(width:1440,height:900))
+    precondition(abs(small.scale - 1.05) < 0.001)
+    precondition(small.pad == 19 && small.bar == 46)
+    precondition(small.pad*2 + small.bar + small.gap + small.stage == 900)
+    let large = HomeMetrics(CGSize(width:1728,height:1117))
+    precondition(abs(large.scale - 1.2) < 0.001)
+    precondition(large.sidebar == 276 && large.column == 400)
+    precondition(HomeMetrics(CGSize(width:3440,height:1440)).scale == large.scale)
+    // MARK: end Home column
     let rider: [Double] = [1.4,0,0,0,0,1.4,2.3,0,0,0,0,2,3]
     var samples: [Double] = []
     for i in -2...64 { samples.append(contentsOf:[0,0,Double(-4*i),0]) }
@@ -549,6 +618,18 @@ import simd
       try await capture(AstraWindow(host:host).welcome(rider:"Alex Morgan",online:true),
         width:1180,height:720,at:output)
       let directory = output.deletingLastPathComponent()
+      // Home with a season of riding behind it, at the two laptop sizes it is
+      // seen at most: 1440 × 900 (13-inch) and 1728 × 1117 (16-inch), then the
+      // sign-in page at both. Astra-home.png above is a rider with nothing saved.
+      let sampled = AstraWindow(host:host,sample:homeSample())
+      try await capture(sampled.welcome(rider:"Alex Morgan",online:true),
+        width:1440,height:900,at:directory.appendingPathComponent("Astra-home-1440.png"))
+      try await capture(sampled.welcome(rider:"Alex Morgan",online:true),
+        width:1728,height:1117,at:directory.appendingPathComponent("Astra-home-1728.png"))
+      try await capture(AstraWindow(host:host).welcome(rider:nil,online:false),
+        width:1440,height:900,at:directory.appendingPathComponent("Astra-home-login-1440.png"))
+      try await capture(AstraWindow(host:host).welcome(rider:nil,online:false),
+        width:1728,height:1117,at:directory.appendingPathComponent("Astra-home-login-1728.png"))
       let phoneData = try JSONSerialization.data(withJSONObject:[
         "link":String(repeating:"0",count:32),"proof":String(repeating:"0",count:64),
         "code":"000000","expiresIn":180])
@@ -598,9 +679,9 @@ import simd
   // With ASTRA_SHOTS=log the JPEGs go to standard output as base64 between
   // =====SHOT name===== and =====END===== lines, for the CI log; decode them
   // with `node .tools/astra-mac/shots.mjs <log> <dir>`. The log keeps under
-  // about 3 MB: a shot past the budget prints =====SKIP name===== instead.
+  // about 4.5 MB: a shot past the budget prints =====SKIP name===== instead.
   @MainActor private static var logged = 0
-  private static let budget = 2_900_000
+  private static let budget = 4_400_000
   private static var logging: Bool { ProcessInfo.processInfo.environment["ASTRA_SHOTS"] == "log" }
 
   // The home, its popovers and the ride windows are dark by design
@@ -684,6 +765,27 @@ import simd
     fflush(stdout)
   }
 
+  /// A season of riding for the Home screenshots: synthetic, like every value here.
+  @MainActor private static func homeSample() -> HomeSample {
+    let calendar = WeekStrip.gregorian
+    let today = Date()
+    let rode: [Int] = [0,1,3,4,6,9,12].compactMap { back -> Int? in
+      guard let date = calendar.date(byAdding:.day,value:-back,to:today) else { return nil }
+      let parts = calendar.dateComponents([.year,.month,.day],from:date)
+      guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
+      return year*10000 + month*100 + day
+    }
+    let season: [Int] = [calendar.component(.year,from:today),52,1240,12480,48,3690,86,3,5,4,6,2,4,5,3,4,6,4,2]
+    let fields: [String:Any] = ["rides":52,"peaks":7,"distance":1240,"imperial":false,
+      "crossing":[5,16,31],"frame":1,"jersey":1,"last":"Volcano Circuit","region":"coast",
+      "favorites":["Volcano Circuit","Monte Fiamma","Seven regions"],"gain":12480,
+      "year":season,"days":rode,"weekly":"Lago Alba","weeklyDistance":12,"weeklyWon":true,
+      "tour":[2,5],"tourStage":"Solara","tourKind":"Individual time trial"]
+    return HomeSample(passport:RidePassport(fields),
+      paired:[.trainer:SensorLink(id:"sample-trainer",name:"KICKR CORE 4F2A",offersPower:true),
+        .heart:SensorLink(id:"sample-heart",name:"HRM-Dual")])
+  }
+
   /// The rest of the native screens: account and settings popovers, Bluetooth
   /// notices, the sign-in bar, ride data and Metal windows, and AppKit sheets.
   /// Synthetic values only; nothing signs in or connects.
@@ -691,7 +793,9 @@ import simd
     func url(_ name:String) -> URL { directory.appendingPathComponent("Astra-" + name + ".png") }
     let window = AstraWindow(host:host)
     let ground = Color(red:0.024,green:0.055,blue:0.102)
-    try await capture(window.welcome(rider:"Alex Morgan",online:true),width:900,height:610,at:url("home-compact"))
+    // The smallest window, with the same season of riding as the large shots.
+    try await capture(AstraWindow(host:host,sample:homeSample()).welcome(rider:"Alex Morgan",online:true),
+      width:900,height:610,at:url("home-compact"))
     // Popovers are drawn at the size of their content, as AppKit sizes them.
     try await capture(fitting:window.accountCard("Alex Morgan",online:true,standalone:false).background(ground),
       width:320,at:url("account-inflite"))
