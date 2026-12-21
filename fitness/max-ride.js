@@ -7,12 +7,15 @@ import { h, icon } from "./max-host.js";
 
 export function rideScreen({ record, host }) {
   const smooth = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
-  const pad = (cls, ic, size, title, said, onclick) => h("button.mx-pad" + cls, { type: "button", onclick },
-    h("span.mx-pad-ico", {}, icon(ic, size, 2)), h("span", {}, h("b", { text: title }), h("small", { text: said })));
+  // (compact: an icon, a name and a line; Record a ride the one in the accent, the other two side by side under it on a
+  // phone, all three in a row wider)
+  const pad = (cls, ic, title, said, onclick) => h("button.mx-pad.mx-go" + cls, { type: "button", onclick },
+    h("span.mx-pad-ico", {}, icon(ic, 20, 2.2)), h("span.mx-go-t", {}, h("b", { text: title }), h("small", { text: said })),
+    cls && h("span.mx-go-chev", {}, icon("chev", 16, 2.4)));
   const launch = h("section.mx-launch.mx-launch-hero", { "aria-label": "Ways to ride" },
-    pad(".mx-primary", "record", 30, "Record a ride", "Outdoors with your phone, or indoors on a smart trainer: power, heart rate and the map as you go", () => record()),
-    pad("", "mountain", 26, "Astra", "Ride a living world on your trainer, alone or with friends", () => record("astra")),
-    pad("", "pin", 26, "Plan a route", "Pins on a map, or a loop found for you, to ride or send to your device", () => host.scrollIntoView({ behavior: smooth() })));
+    pad(".mx-primary", "record", "Record a ride", "Outdoors or on a smart trainer", () => record()),
+    pad("", "mountain", "Astra", "A virtual world", () => record("astra")),
+    pad("", "pin", "Plan a route", "Pins or a loop", () => host.scrollIntoView({ behavior: smooth() })));
   const planner = h("section.mx-section", { id: "ride-routes" }, h("div.mx-section-h", {}, h("div", {}, h("h2", { text: "Routes" }), h("p", { text: "Plan one to ride, send to your device, or take into Astra" }))), host);
   return [top("Ride", "Out of the door, on the trainer, or somewhere new"), launch, planner];
 }

@@ -1932,18 +1932,19 @@ function exploreGrid(A) {
 // fitness/max-ride.js
 function rideScreen({ record, host: host2 }) {
   const smooth2 = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-  const pad = (cls, ic, size, title, said, onclick) => h(
-    "button.mx-pad" + cls,
+  const pad = (cls, ic, title, said, onclick) => h(
+    "button.mx-pad.mx-go" + cls,
     { type: "button", onclick },
-    h("span.mx-pad-ico", {}, icon(ic, size, 2)),
-    h("span", {}, h("b", { text: title }), h("small", { text: said }))
+    h("span.mx-pad-ico", {}, icon(ic, 20, 2.2)),
+    h("span.mx-go-t", {}, h("b", { text: title }), h("small", { text: said })),
+    cls && h("span.mx-go-chev", {}, icon("chev", 16, 2.4))
   );
   const launch = h(
     "section.mx-launch.mx-launch-hero",
     { "aria-label": "Ways to ride" },
-    pad(".mx-primary", "record", 30, "Record a ride", "Outdoors with your phone, or indoors on a smart trainer: power, heart rate and the map as you go", () => record()),
-    pad("", "mountain", 26, "Astra", "Ride a living world on your trainer, alone or with friends", () => record("astra")),
-    pad("", "pin", 26, "Plan a route", "Pins on a map, or a loop found for you, to ride or send to your device", () => host2.scrollIntoView({ behavior: smooth2() }))
+    pad(".mx-primary", "record", "Record a ride", "Outdoors or on a smart trainer", () => record()),
+    pad("", "mountain", "Astra", "A virtual world", () => record("astra")),
+    pad("", "pin", "Plan a route", "Pins or a loop", () => host2.scrollIntoView({ behavior: smooth2() }))
   );
   const planner = h("section.mx-section", { id: "ride-routes" }, h("div.mx-section-h", {}, h("div", {}, h("h2", { text: "Routes" }), h("p", { text: "Plan one to ride, send to your device, or take into Astra" }))), host2);
   return [top("Ride", "Out of the door, on the trainer, or somewhere new"), launch, planner];
