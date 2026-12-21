@@ -7,21 +7,44 @@ import SwiftUI
   let host = Host()
   #if canImport(Sparkle)
   var updater: SPUStandardUpdaterController?
+  #endif
+  // Diagnostics start in every build. The ad hoc release has no Sparkle, and
+  // starting them only alongside the updater left it without MetricKit crash
+  // reports or the uncaught-exception note.
   func applicationDidFinishLaunching(_ notification: Notification) {
     AstraDiagnostics.shared.start()
+    #if canImport(Sparkle)
     if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil {
       updater = SPUStandardUpdaterController(
         startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
     }
+    #endif
   }
-  #endif
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+  // Quit once the page has saved the unfinished ride and the trainer release
+  // has had at least 0.85 s to go out. A hung page cannot hold the quit for
+  // more than five seconds.
+  private var quitting = false, rideSaved = false, released = false, answered = false
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    host.sleep()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
-      sender.reply(toApplicationShouldTerminate: true)
+    guard !quitting else { return .terminateCancel }
+    quitting = true
+    host.suspend { [weak self] in
+      self?.rideSaved = true
+      self?.finishQuit(sender, force: false)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
+      self?.released = true
+      self?.finishQuit(sender, force: false)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+      self?.finishQuit(sender, force: true)
     }
     return .terminateLater
+  }
+  private func finishQuit(_ sender: NSApplication, force: Bool) {
+    guard !answered, force || (rideSaved && released) else { return }
+    answered = true
+    sender.reply(toApplicationShouldTerminate: true)
   }
 }
 

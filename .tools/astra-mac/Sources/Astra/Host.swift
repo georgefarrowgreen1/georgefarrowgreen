@@ -231,13 +231,30 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       self.send("astraPeripheral", packet)
     }
     game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
-    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
-      guard let self, !self.engineReady, self.world.canRestore else { return }
-      self.world.fallback()
-      self.game.loadFileURL(self.index, allowingReadAccessTo: self.index.deletingLastPathComponent())
-    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.engineTimeout() }
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(sleep), name: NSWorkspace.willSleepNotification, object: nil)
+  }
+  // A patched engine that has not reached ready falls back to the last
+  // working one. The bundled engine has nothing to fall back to, and the home
+  // screen otherwise shows "Opening ride engine…" for ever: say what is
+  // happening, then after 45 s in all how to recover, and note it in
+  // diagnostics. Reloading a slow engine would only restart its load.
+  private var engineSlow = false
+  private func engineTimeout() {
+    guard !engineReady else { return }
+    if world.canRestore {
+      world.fallback()
+      game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
+      DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.engineTimeout() }
+    } else if !engineSlow {
+      engineSlow = true
+      status = "The ride engine is taking longer than usual to open…"
+      DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.engineTimeout() }
+    } else {
+      AstraDiagnostics.shared.report("ride-view", "The bundled ride engine did not open within 45 seconds.", place: "WKWebView")
+      status = "The ride engine didn’t open. Quit and reopen Astra. If it happens again, choose Help → Contact support."
+    }
   }
   // Stage verified World assets while the home screen is idle. Never block a
   // ride, start a second update or switch out the running engine.
@@ -327,12 +344,18 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     owner = nil
     game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
   }
-  @objc func sleep() {
+  @objc func sleep() { suspend() }
+  // Pause the ride and release the trainer. astraSleep returns the recorder's
+  // save of the unfinished ride, so `saved` runs once that write has finished
+  // (or the page could not make it). Quitting waits for it.
+  func suspend(_ saved: (() -> Void)? = nil) {
     relay.stop()
     fan.stop()
     download?.cancel()
     displays.stop()
-    game.evaluateJavaScript("window.astraSleep?.()")
+    game.callAsyncJavaScript("await window.astraSleep?.(); return true", arguments: [:], in: nil, in: .page) { _ in
+      saved?()
+    }
     devices.stop()
     paired = [:]
   }
@@ -905,6 +928,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       profiles = RiderKeychain.profiles()
       available = Offline.read() != nil
       FileHandle.standardError.write(Data("Astra ride engine ready\n".utf8))
+      if engineSlow { self.status = ""; engineSlow = false }
       engineReady = true
       world.ready()
       scheduleWorld()
