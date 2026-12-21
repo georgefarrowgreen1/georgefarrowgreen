@@ -356,7 +356,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   }
   private func engineTimeout() {
     engineWatched = false
-    guard !engineReady else { return }
+    guard !engineReady, !rideViewStopped else { return }
     if world.canRestore {
       world.fallback()
       game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
@@ -461,10 +461,32 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     engineReady = false
     online = false
     owner = nil
+    rideViewEnds.append(ProcessInfo.processInfo.systemUptime)
+    if rideViewEnds.count > 3 { rideViewEnds.removeFirst() }
+    guard Self.reloadsRideView(after: rideViewEnds) else {
+      // Loading it again would only end the same way. The engine check stays
+      // quiet too (engineTimeout), so this message is the one that remains.
+      rideViewStopped = true
+      status = Self.rideViewStoppedNotice
+      AstraDiagnostics.shared.report("ride-view", "The ride view closed three times within a minute and was not reloaded.", place: "WKWebView")
+      return
+    }
     if let notice = Self.restartNotice(riding: wasRiding, signedIn: wasSignedIn) { status = notice }
     game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
     if !engineWatched { watchEngine(15) }
   }
+  // A ride view that ends on every load must not be reloaded for ever. At its
+  // third end within a minute it is left closed, and the rider is told to
+  // reopen Astra. An end after a longer healthy spell reloads as before.
+  // `ends` is when each end happened, in seconds, the latest last.
+  private var rideViewEnds: [TimeInterval] = []
+  private var rideViewStopped = false
+  static func reloadsRideView(after ends: [TimeInterval]) -> Bool {
+    guard let latest = ends.last else { return true }
+    return ends.filter { latest - $0 < 60 }.count < 3
+  }
+  static let rideViewStoppedNotice =
+    "The ride engine keeps closing. Quit and reopen Astra. Any unfinished ride is kept on this Mac. If it happens again, choose Help → Contact support."
   // Why the account selector is back after the ride view's process ended. The
   // recorder keeps the unfinished ride on this Mac and offers it when the
   // same rider opens a ride again. A rider not yet signed in is told nothing.
@@ -788,11 +810,22 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       fan.stop()
       game.evaluateJavaScript("window.astraSleep?.()")
     } else {
+      // While astraLaunch has not answered, the page counts the ride as open:
+      // it would refuse this sign-out and every later launch, and nothing
+      // would clear `busy`. Nothing is recorded yet, so start the page again.
+      let opening = entry != nil
       resetRide()
       owner = nil
       rider = nil
       online = false
-      send("astraSignedIn", [:])
+      if opening {
+        busy = false
+        engineReady = false
+        game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
+        if !engineWatched { watchEngine(15) }
+      } else {
+        send("astraSignedIn", [:])
+      }
     }
   }
   private func verifyStandalone(_ complete: @escaping (Bool) -> Void) {

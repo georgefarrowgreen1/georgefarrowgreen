@@ -8,7 +8,7 @@ import * as world from "../../../fitness/alpine.js";
 import {fitFromActivity,readAny} from "../../../fitness/formats.js";
 import {summarise} from "../../../fitness/load.js";
 import {gzip,fileOf,upload} from "../../../fitness/account.js";
-import {rideQueue,retrySchedule} from "./outbox.js";
+import {rideQueue,retrySchedule,forgetDraft} from "./outbox.js";
 import {attachBluetooth} from "./bluetooth.js";
 const toast=text=>native("status",{text}).catch(()=>{});
 const native=(action,args={})=>window.webkit.messageHandlers.astra.postMessage({action,...args});
@@ -27,9 +27,14 @@ const storage={
   put:([key,owner],v)=>native("put",{owner,key,value:JSON.stringify(v)}),
   del:([key,owner])=>native("del",{owner,key})
 };
+// What fetch rejects with once its signal has aborted: the signal's own
+// reason (an AbortError, or the TimeoutError of AbortSignal.timeout).
+const stopped=signal=>signal.reason??new DOMException("The request was aborted.","AbortError");
 // The native client performs only the permitted ride requests for this account.
 window.fetch=async(path,opts={})=>{
   if(typeof path!=="string"||!path.startsWith("/api/fitness/"))return plain(path,opts);
+  const {signal}=opts;
+  if(signal?.aborted)throw stopped(signal);
   const owner=account?.id;
   if(!owner||account.offline)throw Error("Reconnect to InFlite for this feature.");
   if(account.astraAccount&&!permitsPersonal(path,opts))throw Error("Unavailable for Astra accounts.");
@@ -40,9 +45,22 @@ window.fetch=async(path,opts={})=>{
   let body=opts.body||null;
   if(body instanceof FormData)body={meta:body.get("meta"),file:await encode(body.get("file"))};
   if(account?.id!==owner)throw Error("Rider changed.");
-  const result=await native("api",{owner,path,method:opts.method||"GET",body});
-  if(account?.id!==owner)throw Error("Rider changed.");
-  if(result.status===401){account=null;location.reload();throw Error("Sign in again.");}
+  if(signal?.aborted)throw stopped(signal);
+  // The native request cannot be cancelled, so its reply is read even when
+  // the caller has stopped waiting: the host signs the rider out before it
+  // answers 401, and the page must follow whoever asked.
+  const reply=native("api",{owner,path,method:opts.method||"GET",body}).then(result=>{
+    if(account?.id!==owner)throw Error("Rider changed.");
+    if(result.status===401){account=null;location.reload();throw Error("Sign in again.");}
+    return result;
+  });
+  // As in a browser, the caller's signal ends the wait at once, so the
+  // engine's own timeouts apply here too. A reply after that is dropped.
+  const result=await (signal?new Promise((resolve,reject)=>{
+    const stop=()=>reject(stopped(signal));
+    signal.addEventListener("abort",stop,{once:true});
+    reply.then(resolve,reject).finally(()=>signal.removeEventListener("abort",stop));
+  }):reply);
   const data=result.binary?Uint8Array.from(atob(result.body),c=>c.charCodeAt(0)):result.body;
   return new Response([204,205,304].includes(result.status)?null:data,{status:result.status});
 };
@@ -54,10 +72,11 @@ const sync=rideQueue({storage,account:()=>account,read:fileOf,
     return upload(meta,meta.file,file,owner);
   },
   warn:message=>{console.warn(message);toast("Unsynced ride data couldn’t be read. Astra kept a copy to export.");},
-  report:(n,conflict,first,kept=0)=>{
+  report:(n,conflict,first,kept=0,refused="")=>{
     retry.settled(n===0);
     const unreadable=kept?"Unreadable sync data kept · Export a copy":"";
-    const text=n?n+" waiting to sync · "+(conflict?"Check conflicting activity in Fitness":"Retries when signed in")+
+    // A ride Fitness refused stays here for export, with the reason it gave.
+    const text=n?n+" waiting to sync · "+(conflict?"Check conflicting activity in Fitness":refused||"Retries when signed in")+
       (kept?" · "+unreadable:""):unreadable;
     const id=account.id;
     copy=first?()=>{if(account?.id===id)native("export",{name:first.meta.file,base64:first.body}).catch(e=>toast(e.message));}:
@@ -149,7 +168,10 @@ window.astraLaunch=async({destination="ride",watch=false,companion=false,sensors
         }
         const meta={id:"i"+a.start,start:a.start,sport:"ride",indoor:true,name:a.name,device:"Astra for Mac",file,type:"fit",sum};
         if(offline||astraAccount)await writeFile(file,bytes);
-        if(!astraAccount&&(!offline||autoSync))meta.pending=await sync(owner,{meta:{...meta},body:await encode(bytes)});
+        // Queued, the ride no longer needs its recovery copy. Removing it here, before the upload, means a
+        // session that ends during the upload cannot leave a saved ride to be offered again as unfinished.
+        if(!astraAccount&&(!offline||autoSync))meta.pending=await sync(owner,{meta:{...meta},body:await encode(bytes)},
+          ()=>forgetDraft(storage,owner,a.start).catch(()=>{}));
         if(!offline&&!astraAccount&&!meta.pending)meta.synced=true;
         return {done:[meta]};
       },

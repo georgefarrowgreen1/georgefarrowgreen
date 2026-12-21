@@ -449,6 +449,15 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     let wanted = current.service == number(0xFC82) ? [number(0xFC82), playService] : [current.service]
     radio.scanForPeripherals(withServices: wanted)
     scanning = true
+    // A sensor that another app on this Mac holds has stopped advertising, so
+    // the scan never finds it, but the system can share its link. Offer it
+    // beside the scanned ones (one entry per identifier). Chosen, it connects
+    // through connect(_:) like any other, with the same timeout and a new link.
+    if remembered == nil {
+      for held in radio.retrieveConnectedPeripherals(withServices: wanted) where selected[held.identifier.uuidString] == nil {
+        offered[held.identifier] = held
+      }
+    }
     schedule(remembered == nil ? 5 : 2) { [weak self] in
       guard let self else { return }
       self.endScan()

@@ -261,6 +261,16 @@ import simd
     precondition(Host.restartNotice(riding:true,signedIn:true)?.hasSuffix("Sign in again to recover your ride.") == true)
     precondition(Host.restartNotice(riding:false,signedIn:true) == "The ride engine restarted. Sign in again to continue.")
     precondition(Host.restartNotice(riding:false,signedIn:false) == nil)
+    // A ride view that ends on every load is reloaded twice, then left closed.
+    precondition(Host.reloadsRideView(after:[]))
+    precondition(Host.reloadsRideView(after:[100]))
+    precondition(Host.reloadsRideView(after:[100,130]))
+    precondition(!Host.reloadsRideView(after:[100,130,159.5]))
+    // Only ends within a minute of the latest count: a healthy spell starts again.
+    precondition(Host.reloadsRideView(after:[100,130,160]))
+    precondition(Host.reloadsRideView(after:[10,500,1000]))
+    precondition(!Host.reloadsRideView(after:[130,160,185]))
+    precondition(Host.rideViewStoppedNotice.contains("Quit and reopen Astra") && Host.rideViewStoppedNotice.contains("kept on this Mac"))
     // MARK: end Ride view restart
     precondition(RidePassport(["rides":5,"peaks":2,"distance":10,"imperial":true])?.distance == 10)
     precondition(RidePassport(["rides":5,"peaks":2,"distance":-1,"imperial":true]) == nil)
