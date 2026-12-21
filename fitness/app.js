@@ -1947,8 +1947,8 @@ const hubBack = () => h("button.ifl-back", { type: "button", onclick: () => HUB.
 const meFace = () => { const f = face(); return typeof f === "string" ? document.createTextNode(f) : f; };
 // ---- you, your apps and Fitness's own few: InFlite's menu, the same in every app, from your photo at the top left ----
 // (Fitness's version: up by 0.01 with each change to it that goes out; and what's new in it, said once it's in)
-const BUILD = "12.4.2";
-const NEWS = "Ride’s ways out are compact: Record a ride a slim row in the accent, Astra and Plan a route side by side under it on a phone, all three in a row wider.";
+const BUILD = "12.4.3";
+const NEWS = "Short on time now shortens the session you have: a 3 h long ride becomes a 1 h 30 min one, and intervals keep their kind, where Rhythm’s newer plans had swapped them for a 45 min recovery spin.";
 function youMenu(at) {
   IFL.menu(at, {
     app: "fitness", build: BUILD,

@@ -148,6 +148,9 @@ function rung(c) {
   const work = LADDERS.thirty.steps.includes(c) ? c.len * 0.75 : c.len;
   return { ...c, core: c.wu + c.cd + c.n * (work + c.rec), steps: (f, name, easy = 0.55) => [wu(c.wu), rep(c.n, on(c.len, f, name), off(c.rec, easy)), cd(c.cd)] };
 }
+// the kind of session an id of Rhythm's is, in either plan's form (rh:<kind>:<minutes>…, or the newer r2:<kind>:<minutes>:…);
+// null for one of the library's
+export const kindOf = (id) => /^(?:rh|r2):([a-z0-9]+):/.exec(id || "")?.[1] || null;
 // an id for a session at a length, its level kept
 export const withMins = (id, mins) => String(id).replace(/^((?:rh|r2):[a-z0-9]+:)\d+/, `$1${mins}`);
 // a session Rhythm makes, from its id (rh:<kind>:<minutes>, and :<level> for the hard ones): its steps, with any spare

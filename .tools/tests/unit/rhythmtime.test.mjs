@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { plan, session, workoutOf, LADDERS } from "../../../fitness/rhythm.js";
+import { plan, session, workoutOf, LADDERS, kindOf, withMins } from "../../../fitness/rhythm.js";
+import { workoutFromId } from "../../../fitness/rhythm2.js";
 import { measure, flatten, addDays, mondayOf, DAY } from "../../../fitness/workouts.js";
 
 const today = Date.UTC(2026, 10, 9); // Monday; the screenshot's 10-hour, three-day week
@@ -91,4 +92,19 @@ test("recovery weeks, holding and tapering still reduce the load with long slots
   const taper = plan({ prefs: { ...prefs, event: { date: addDays(today, 10), kind: "sportive" } }, today });
   assert.ok(taper.today.taper && taper.today.mins <= 120);
   assert.ok(upcoming(taper).reduce((sum, d) => sum + d.tss, 0) < load({}));
+});
+
+// (Short on time, Today's day sheet and its card: a session of the newer plan, r2:, is read as its kind and shortened as
+// the same work; it once wasn't, and a 3 h long ride became a 45 min recovery spin)
+test("short on time: an r2: session keeps its kind, shortened", () => {
+  assert.equal(kindOf("r2:long:180:0"), "long");
+  assert.equal(kindOf("rh:threshold:75:2"), "threshold");
+  assert.equal(kindOf("recovery-45"), null);
+  assert.equal(kindOf(null), null);
+  const long = workoutFromId(withMins("r2:long:180:0", 90), 250);
+  assert.equal(long.id, "r2:long:90:0");
+  assert.equal(Math.round(measure(long).secs / 60), 90);
+  const thr = workoutFromId(withMins("r2:threshold:75:3:480:240:950", 45), 250);
+  assert.equal(thr.family, "threshold");
+  assert.ok(measure(thr).secs <= 45 * 60);
 });
