@@ -2113,7 +2113,7 @@ export function weatherLayer(surface){
       const data=new Float32Array(4);
       device.lost.then(fallback);
       render=(t,snow,wind,count)=>{
-        data.set([t,snow,wind,sheet.height/sheet.width]);
+        data[0]=t;data[1]=snow;data[2]=wind;data[3]=sheet.height/sheet.width;
         device.queue.writeBuffer(buffer,0,data);
         const encoder=device.createCommandEncoder();
         const pass=encoder.beginRenderPass({colorAttachments:[{view:gpu.getCurrentTexture().createView(),loadOp:"clear",clearValue:[0,0,0,0],storeOp:"store"}]});

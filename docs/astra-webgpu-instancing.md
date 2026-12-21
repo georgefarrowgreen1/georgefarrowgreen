@@ -242,6 +242,15 @@ members used; where a hot path touches one member, `actors[instance].bones[i]` i
   store growth/upload, and **parity**: the renderer's own `actor()` source is lifted from `alpine-scene.js`
   and run against a recording `gl`; its uniforms equal the packed record field for field, for three riders
   (default kit, full style, custom parts and drops).
+* `node --test .tools/tests/unit/astra-gfx-core.test.mjs`: what the renderer's core can prove without a GPU.
+  The post chain keeps its textures off the scene's sampler units (a recording WebGL context), and the
+  resolution governor (`frameQuality`) settles one step under what a display can keep up with instead of
+  climbing and falling for the whole ride.
+* `CHROMIUM=… node .tools/tests/astra-gfx-bench.mjs [out.json]` (not a pass/fail test): what one frame asks
+  of the graphics API, per backend, for a still frame and for riding forward: draw calls, vertices, passes,
+  state and uniform calls, uploads and their bytes, objects created, and the CPU time and heap of
+  `render()`. Headless frame times mean little; the counts are exact. `ONLY=webgl|webgpu`, `ECONOMY=1`,
+  `FRAMES=n`, `MOVING=n`, `STEADY=1`, `PACK=n`.
 * `node .tools/tests/astra-webgpu-actor.mjs` (standalone; headless Chromium with `--enable-unsafe-webgpu`
   on a localhost page, SwiftShader): `actorWGSL()` + storage compile in a render pipeline shaped like the
   rider's with no errors, and a compute shader reading three packed records through `actorData()` sees all
