@@ -136,6 +136,22 @@ test("indoor sensors and outdoor GPS survive a FIT roundtrip with laps",()=>{
     assert.equal(ride.laps.length,1);
   }
 });
+test("laps add up to the ride when Lap is pressed in its last second",()=>{
+  const ride=newRide(true,1765724280000);
+  for(let t=0;t<=60;t++){ride.distance=t*10;appendSample(ride,t,{pwr:200,spd:10});}
+  markLap(ride);
+  // Ride on to 60.8 s and pause: no new sample, the last one takes the distance.
+  ride.distance=608;ride.s.dist[60]=608;
+  const a=asActivity(ride,"Test");
+  assert.deepEqual(a.laps,[{start:0,secs:60,dist:608}]);
+  assert.deepEqual(ride.laps,[{start:0,secs:60,dist:600}],"the recording itself is left alone");
+  const [read]=activityFromFit(fitFromActivity(a,summarise(a)),"ride.fit");
+  assert.equal(read.laps.reduce((n,l)=>n+l.dist,0),read.s.dist.at(-1));
+  // A lap that ends earlier keeps its distance, and the rest is the final lap's.
+  appendSample(ride,61,{pwr:200,spd:10});
+  ride.distance=625;appendSample(ride,62,{pwr:200,spd:10});
+  assert.deepEqual(asActivity(ride,"Test").laps,[{start:0,secs:60,dist:600},{start:60,secs:2,dist:25}]);
+});
 test("a timer-only ride has no invented sensor, GPS or distance values",()=>{
   const ride=newRide(true,1765724280000);
   appendSample(ride,0,{});

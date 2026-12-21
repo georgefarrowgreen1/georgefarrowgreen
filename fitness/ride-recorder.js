@@ -1389,6 +1389,10 @@ export function asActivity(ride,name) {
   for(const k of columns) if (!s[k].some(Number.isFinite)) s[k]=null;
   const a={...ride,laps:ride.laps.slice()};
   markLap(a);
+  // A lap marked in the ride's last second leaves no room for another: the
+  // metres ridden after it belong to that lap, so the laps add up to the ride.
+  const last=a.laps.at(-1),rest=ride.distance-a.laps.reduce((n,l)=>n+l.dist,0);
+  if(last&&rest>0)a.laps[a.laps.length-1]={...last,dist:last.dist+rest};
   return {sport:"ride",indoor:ride.indoor,start:ride.start,name:name.trim()||"Ride",virtual:!!ride.world,device:ride.world?"InFlite · Astra":"InFlite Fitness",
     ...(ride.world&&ride.astraRoute?{astraRoute:ride.astraRoute,astraMap:ride.astraMap===true,...(ride.astraRidden&&{astraRidden:ride.astraRidden})}:{}),
     raw:{type:"recording",name:"Ride-"+ride.start+".fit"},laps:a.laps,s};

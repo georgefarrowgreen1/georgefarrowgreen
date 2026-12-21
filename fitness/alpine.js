@@ -2526,7 +2526,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     // browsers (which read the paused state straight away) pause at once.
     const halt=pause,hushed=()=>navigator.webdriver||matchMedia("(prefers-reduced-motion: reduce)").matches;
     let settling=null;
-    pause=halt&&settledPause({halt,flush,calm:()=>!active||lost||document.hidden||hushed(),
+    pause=halt&&settledPause({halt,flush,calm:()=>!active||!panel.isConnected||lost||document.hidden||hushed(),
       begin(dur){
         const at=performance.now();
         settling={at,held:clamp((at-clock)/1000,0,.6),state:{...state},dur};
