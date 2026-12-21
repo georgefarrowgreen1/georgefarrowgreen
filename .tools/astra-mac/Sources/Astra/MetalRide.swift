@@ -726,6 +726,12 @@ private final class CyclistRig {
   private var lastRoad: [Float] = []
   private var lastPaint: [LaneSpan] = []
   private var lastMetres: Float = -1
+  // Reused by every road rebuild (up to 120 a second): one interleaved
+  // position · normal · uv buffer that keeps its capacity, and the paint
+  // draws, whose indices change only with the lane markings themselves.
+  private var roadFloats: [Float] = []
+  private var paintLayers: [SCNGeometryElement] = []
+  private var paintMaterials: [SCNMaterial] = []
   private var lastCover: [Int] = []
   private var lastFilm = -1
   private var riders: [CyclistRig] = []
@@ -962,14 +968,19 @@ private final class CyclistRig {
   }
   private func roadMesh(_ p: ChasePacket) {
     guard lastMetres != p.metres || lastRoad != p.road || lastPaint != p.paint else { return }
+    // The stripes' vertex order depends only on the markings, so their
+    // index lists (and elements) are rebuilt only when the markings change.
+    let repaint = lastPaint != p.paint || ground.geometry == nil
     lastMetres = p.metres
     lastRoad = p.road
     lastPaint = p.paint
-    var verts: [SCNVector3] = [], normals: [SCNVector3] = []
-    var uvs: [CGPoint] = []
-    verts.reserveCapacity((offsets.count+16)*67)
-    normals.reserveCapacity((offsets.count+16)*67)
-    uvs.reserveCapacity((offsets.count+16)*67)
+    roadFloats.removeAll(keepingCapacity:true)
+    roadFloats.reserveCapacity((offsets.count+16)*67*8)
+    func vertex(_ x:Float,_ y:Float,_ z:Float,_ n:V3,_ u:Float,_ v:Float) {
+      roadFloats.append(x); roadFloats.append(y); roadFloats.append(z)
+      roadFloats.append(n.x); roadFloats.append(n.y); roadFloats.append(n.z)
+      roadFloats.append(u); roadFloats.append(v)
+    }
     let phase = p.metres.truncatingRemainder(dividingBy:4)/4
     for i in 0..<67 {
       let k = i*4
@@ -980,9 +991,7 @@ private final class CyclistRig {
       for d in offsets {
         let side = max(0,abs(d)-8)
         let bank = (side > 0 ? 3.5+3.4*sin((p.metres+Float(i)*4)/17) : 0)
-        verts.append(SCNVector3(CGFloat(x+d*c),CGFloat(y+bank),CGFloat(z-d*s)))
-        normals.append(SCNVector3(CGFloat(normal.x),CGFloat(normal.y),CGFloat(normal.z)))
-        uvs.append(CGPoint(x:CGFloat(d/4),y:CGFloat(phase)+CGFloat(i)))
+        vertex(x+d*c,y+bank,z-d*s,normal,d/4,phase+Float(i))
       }
     }
     // Batch all markings into at most two additional draws. Interpolate
@@ -996,16 +1005,15 @@ private final class CyclistRig {
       let right = V3(cos(p.road[k+7]),0,-sin(p.road[k+7]))
       func corner(_ d:Float,_ t:Float) {
         let point:V3 = (a+left*d)*(1-t)+(b+right*d)*t
-        verts.append(SCNVector3(CGFloat(point.x),CGFloat(point.y)+0.011,CGFloat(point.z)))
-        normals.append(SCNVector3(CGFloat(0),CGFloat(1),CGFloat(0)))
-        uvs.append(.zero)
+        vertex(point.x,point.y+0.011,point.z,up,0,0)
       }
       func stripe(_ offset:Float,_ radius:Float,_ start:Float = 0,_ end:Float = 1,_ yellow:Bool = false) {
-        let index = UInt16(verts.count)
+        let index = UInt16(roadFloats.count/8)
         corner(offset-radius,start)
         corner(offset+radius,start)
         corner(offset-radius,end)
         corner(offset+radius,end)
+        guard repaint else { return }
         let face:[UInt16] = [index,index+1,index+2,index+2,index+1,index+3]
         if yellow { gold.append(contentsOf:face) } else { ivory.append(contentsOf:face) }
       }
@@ -1028,19 +1036,29 @@ private final class CyclistRig {
       case .local,.bare: break
       }
     }
-    var layers = indices
-    var materials = [meadow,gravel,tarmac]
-    if !ivory.isEmpty {
-      layers.append(SCNGeometryElement(indices:ivory,primitiveType:.triangles))
-      materials.append(paint)
+    if repaint {
+      paintLayers = []
+      paintMaterials = []
+      if !ivory.isEmpty {
+        paintLayers.append(SCNGeometryElement(indices:ivory,primitiveType:.triangles))
+        paintMaterials.append(paint)
+      }
+      if !gold.isEmpty {
+        paintLayers.append(SCNGeometryElement(indices:gold,primitiveType:.triangles))
+        paintMaterials.append(centre)
+      }
     }
-    if !gold.isEmpty {
-      layers.append(SCNGeometryElement(indices:gold,primitiveType:.triangles))
-      materials.append(centre)
+    // One Data per rebuild, shared by the three sources (32-byte stride).
+    let size = MemoryLayout<Float>.size
+    let count = roadFloats.count/8
+    let data = roadFloats.withUnsafeBufferPointer { Data(buffer:$0) }
+    func source(_ semantic:SCNGeometrySource.Semantic,_ components:Int,_ offset:Int) -> SCNGeometrySource {
+      SCNGeometrySource(data:data,semantic:semantic,vectorCount:count,usesFloatComponents:true,
+        componentsPerVector:components,bytesPerComponent:size,dataOffset:offset*size,dataStride:8*size)
     }
-    let mesh = SCNGeometry(sources:[SCNGeometrySource(vertices:verts),SCNGeometrySource(normals:normals),
-      SCNGeometrySource(textureCoordinates:uvs)],elements:layers)
-    mesh.materials = materials
+    let mesh = SCNGeometry(sources:[source(.vertex,3,0),source(.normal,3,3),source(.texcoord,2,6)],
+      elements:indices+paintLayers)
+    mesh.materials = [meadow,gravel,tarmac]+paintMaterials
     ground.geometry = mesh
     let surface = p.metres.truncatingRemainder(dividingBy:16)
     for (i,tree) in trees.enumerated() {
@@ -1217,11 +1235,15 @@ private final class CyclistRig {
       strip?.isHidden = latest.isEmpty
       surface.scene = renderer.scene
       surface.pointOfView = renderer.eye
-      expiry = Timer.scheduledTimer(withTimeInterval:1,repeats:true) { [weak self] _ in
+      // In the common modes, so a live resize or a window drag (event
+      // tracking) never holds back the 2 s expiry of a stopped feed.
+      let check = Timer(timeInterval:1,repeats:true) { [weak self] _ in
         Task { @MainActor in
           if let self, ProcessInfo.processInfo.systemUptime - self.seen > 2 { self.stop() }
         }
       }
+      RunLoop.main.add(check,forMode:.common)
+      expiry = check
     }
     renderer.draw(packet)
     surface.needsDisplay = true

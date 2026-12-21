@@ -236,6 +236,17 @@ import simd
     precondition(RideReading.parse(String(repeating:"9",count:40) + " km") == nil)
     precondition(RideReading.parse("— W") == nil && RideReading.parse(nil) == nil)
     // MARK: end Ride data readings
+    // MARK: Ride window placement (Displays follow-up)
+    let shown = [NSRect(x:0,y:0,width:1440,height:875),NSRect(x:1440,y:0,width:2560,height:1415)]
+    precondition(RideDisplays.fit(NSRect(x:100,y:100,width:1200,height:700),in:shown) == nil)
+    precondition(RideDisplays.fit(NSRect(x:0,y:0,width:900,height:610),in:[]) == nil)
+    // A frame saved on a display that is gone lands wholly on the first one.
+    precondition(RideDisplays.fit(NSRect(x:-3000,y:200,width:1420,height:890),in:shown)
+      == NSRect(x:0,y:0,width:1420,height:875))
+    // One that straddles two goes to the display holding most of it.
+    precondition(RideDisplays.fit(NSRect(x:1300,y:100,width:800,height:600),in:shown)
+      == NSRect(x:1440,y:100,width:800,height:600))
+    // MARK: end Ride window placement
     precondition(Host.fitsEarthLibrary(6*1024*1024))
     precondition(Host.fitsEarthLibrary(40*1024*1024))
     precondition(!Host.fitsEarthLibrary(40*1024*1024+1))
@@ -501,6 +512,12 @@ import simd
       precondition(sky?.morpher?.targets.first?.materials.count == 3)
       preview.draw(panorama)
       precondition(road?.geometry === mesh)
+      // MARK: Road mesh buffer (Metal follow-up)
+      // One interleaved position · normal · uv buffer read by all three sources.
+      let points = mesh.sources(for:.vertex).first, normals = mesh.sources(for:.normal).first
+      precondition(points?.dataStride == 32 && normals?.dataStride == 32 && normals?.dataOffset == 12)
+      precondition(mesh.sources(for:.texcoord).first?.dataOffset == 24 && points?.bytesPerComponent == 4)
+      // MARK: end Road mesh buffer
       preview.resetSkyline()
       precondition(sky?.morpher == nil)
       preview.draw(chase)

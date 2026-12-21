@@ -5,10 +5,18 @@ import WebKit
 struct RideWindow: NSViewRepresentable {
   let host: Host
   func makeNSView(context: Context) -> NSView {
-    DispatchQueue.main.async { host.view.window?.setFrameAutosaveName("AstraRideWindow") }
+    DispatchQueue.main.async { adopt() }
     return host.view
   }
-  func updateNSView(_ view: NSView, context: Context) {}
+  // Again on later updates, in case the view reached its window late or
+  // AppKit rebuilt the title bar's buttons. Adopting is idempotent.
+  func updateNSView(_ view: NSView, context: Context) { adopt() }
+  private func adopt() {
+    let host = self.host
+    guard let window = host.view.window else { return }
+    // The page has a recorder open from launch until it goes home.
+    host.displays.adopt(window) { [weak host] in host?.riding == true }
+  }
 }
 
 private struct AccountSheet: NSViewRepresentable {

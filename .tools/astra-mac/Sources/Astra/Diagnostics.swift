@@ -93,6 +93,8 @@ final class AstraDiagnostics: NSObject, MXMetricManagerSubscriber {
       self.gate.unlock()
       self.record("status", code + (link.isEmpty ? "" : " " + link))
     }.resume()
+    // A session is made per report: let it go once its one request is done.
+    session.finishTasksAndInvalidate()
   }
 
   private func scrub(_ text: String, _ limit: Int) -> String {
