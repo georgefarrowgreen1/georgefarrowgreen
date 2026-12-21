@@ -24,7 +24,7 @@ import {rideStep,trainerFeel} from "./astra-ride-core.js";
 import {personalBests,elevationReplay,downloadRideCard,summitCard,finishHeading,finishLayout} from "./astra-review.js";
 import {createTiming} from "./astra-timing.js";
 import {h,icon,svg} from "./ui.js";
-import {hudBar,pulses,idleControls,zoneAt,zoneName} from "./ride-hud.js";
+import {hudBar,pulses,idleControls,zoneAt,zoneName,spring} from "./ride-hud.js";
 import {elevation,instruments,rideDisplay,rideTools,rideSoundControls} from "./alpine-desktop.js";
 import {portal,VOLCANO,volcano,bendPreview,publicRoads,dashboardProfile,packetRiders,forecast,riderTimeline,riderMotion,projectCourse,installCourse,IMPORTED,outfit,bikes,bikeParts,region,roadSurface,roads,at,travel,spawn,plan,circuits,advance,riderPhysics,clamp,left,fork,roadGap,riderPose,paceGroup,roadHeight} from "./alpine-course.js";
 import {createScene,adaptiveDisplay,displayBudget,framePacer,kitColour,skinColour,rendererNames,rendererSetting} from "./alpine-scene.js";
@@ -2481,13 +2481,27 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const gradient=h("b.al-grade");
     const {zoom,tools,cart,mapView,reset}=mapControls(state,()=>nearby(clock,true));
     cart.metric=metric;
-    const toggleMap=()=>{
-      if(lost){reset.click();return;}
+    const flipMap=()=>{
       tools.hidden=zoom.hidden=!zoom.hidden;
       panel.classList.toggle("al-reading",!zoom.hidden);
       names.hidden=!zoom.hidden&&!desktop.wide.matches;
       mapBtn.setAttribute("aria-expanded",String(!zoom.hidden));
       mapView();
+      place();
+    };
+    // The round map grows into the route map (and back) as one View
+    // Transition where the browser has them: the map, junction chooser and
+    // settings glide to their new places while the 3D view carries on live.
+    // Automated browsers swap at once, as they read the new state straight away.
+    const toggleMap=()=>{
+      if(lost){reset.click();return;}
+      const calm=matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if(!document.startViewTransition||calm||navigator.webdriver||document.hidden){flipMap();return;}
+      panel.classList.add("al-morph");
+      try{
+        const t=document.startViewTransition(flipMap);
+        t.finished.finally(()=>panel.classList.remove("al-morph"));
+      }catch{panel.classList.remove("al-morph");flipMap();}
     };
     const mapBtn=btn([map,gradient],toggleMap,".al-map");
     mapBtn.setAttribute("aria-label","Toggle route map");
@@ -2553,6 +2567,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(state.stage!=null||event)return;
       wheel?.release();
       if(traffic?.partner){traffic.leave();notice(traffic.shared?"Left the virtual ride":"Riding solo");}
+      else notice("U-turn · riding the other way");
       state.attempt.valid=state.attempt.roadStart=false;ghostBase=null;
       rollInUntil=0;state.dir*=-1;state.pick=null;state.name=track?"imported":"free";
       if(state.homePlan&&state.homePlan.arrived==null)state.homePlan.turned=true;
@@ -2632,11 +2647,20 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     const foot=h("div.al-actions",{id:"al-controls",role:"group","aria-label":"Ride controls"},tune,controls);
     // Ride controls live behind a small settings button beside the round map.
+    // The Riders and shortcuts drawers open beneath the controls and close with them.
     const openControls=open=>{
       foot.classList.toggle("al-open",open);
       gear.setAttribute("aria-expanded",String(open));
       panel.classList.toggle("al-controls-open",open);
+      if(!open&&!racing.hidden){racing.hidden=true;race.setAttribute("aria-expanded","false");}
+      if(!open&&desktopTools&&!desktopTools.help.hidden){
+        const had=document.activeElement;
+        desktopTools.help.querySelector("header button")?.click();
+        had?.focus?.({preventScroll:true});
+      }
+      if(typeof place==="function")requestAnimationFrame(place);
     };
+    let desktopTools=null;
     const gear=h("button.al-gear-button",{type:"button","aria-label":"Ride controls","aria-controls":"al-controls","aria-expanded":"false",title:"Ride controls",
       onclick:()=>openControls(!foot.classList.contains("al-open"))},icon("sliders",20));
     foot.addEventListener("keydown",e=>{if(e.key==="Escape"&&!e.defaultPrevented&&foot.classList.contains("al-open")){e.stopPropagation();openControls(false);gear.focus();}});
@@ -2714,7 +2738,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     if((event||mode==="race")&&!state.tt)racing.append(tactics(state,()=>mode==="friends"?group?.all(clock)||[]:peers,notice));
     const {sound,speaker,row}=sounds.live(notice);
     racing.append(row);
-    const desktop=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,steer,braking,race,speaker,controls,
+    const desktop=desktopTools=rideTools(panel,{screen,manual,pause:action,mark,reverse,map:mapBtn,effort,notice,steer,braking,race,speaker,controls,
       gamepad,shiftGear:null,
       turn:right=>{
         if(track?.earth)return earthTurns?.choose(right)??false;
@@ -2851,17 +2875,49 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     host.replaceChildren(panel);
     // The bar's height lifts the bottom controls; Pulses float just under
     // the route card.
-    const place=()=>{
+    // A box within the ride panel as laid out, before any transform or scale
+    // (a panel mid-spring measures where it will settle).
+    const laid=el=>{
+      let x=0,y=0,n=el;
+      while(n&&n!==panel){x+=n.offsetLeft;y+=n.offsetTop;n=n.offsetParent;}
+      if(n!==panel||!el.offsetHeight)return null;
+      return {left:x,top:y,right:x+el.offsetWidth,bottom:y+el.offsetHeight};
+    };
+    function place(){
+      if(!panel.isConnected)return;
       const box=panel.getBoundingClientRect(),under=navigation.getBoundingClientRect();
       panel.style.setProperty("--rh-h",bar.el.offsetHeight+"px");
+      // On a phone the controls open beneath the round map, its grade and the settings button.
+      if(box.width<=640){
+        const low=Math.max(0,...[mapBtn,gradient,gearDock].map(el=>laid(el)?.bottom||0));
+        if(low)panel.style.setProperty("--al-menu-top",Math.round(low+10)+"px");
+      }
       // Pulses share the top edge with the route title on wide screens and
-      // sit under it on phones.
-      const turn=forkBox.hidden?null:forkBox.getBoundingClientRect();
-      const below=turn?.height?turn.bottom+10:box.width>600?under.top:under.bottom+10;
-      if(under.height||turn)panel.style.setProperty("--rh-top",Math.round(below-box.top)+"px");
-    };
+      // sit under it on phones, and under the junction chooser while it shows
+      // (unless the open controls have tucked it away).
+      const tucked=panel.classList.contains("al-tucks")&&panel.classList.contains("al-controls-open");
+      const turn=forkBox.hidden||tucked?null:laid(forkBox);
+      let below=turn?turn.bottom+10:(box.width>600?under.top:under.bottom+10)-box.top;
+      // Never under the open controls: a Pulse column is up to 560 px wide, centred.
+      const menu=foot.classList.contains("al-open")?laid(foot):null;
+      const mid=box.width/2,half=Math.min(280,box.width/2-12);
+      if(menu&&menu.left<mid+half&&menu.right>mid-half&&menu.top<below+80)below=Math.max(below,menu.bottom+10);
+      if(under.height||turn)panel.style.setProperty("--rh-top",Math.round(below)+"px");
+      // The Riders and shortcuts drawers stop short of the controls (or their button)...
+      const anchor=menu||laid(gearDock);
+      if(anchor)panel.style.setProperty("--al-drawer-top",Math.round(anchor.bottom+10)+"px");
+      // ...and Pulses move to the open side of the screen while one is open.
+      const drawer=box.width>640&&[racing,desktopTools?.help].map(d=>d&&!d.hidden&&laid(d)).find(Boolean);
+      const free=!drawer?null:drawer.left>mid?[0,drawer.left]:drawer.right<mid?[drawer.right,box.width]:null;
+      if(free&&free[1]-free[0]>=300){
+        panel.style.setProperty("--rh-x",Math.round((free[0]+free[1])/2)+"px");
+        panel.style.setProperty("--rh-w",Math.round(free[1]-free[0]-24)+"px");
+      }else{panel.style.removeProperty("--rh-x");panel.style.removeProperty("--rh-w");}
+    }
     const resize=new ResizeObserver(()=>{place();if(active&&panel.isConnected)refresh();});
-    resize.observe(panel);resize.observe(bar.el);resize.observe(navigation);resize.observe(forkBox);
+    for(const el of [panel,bar.el,navigation,forkBox,foot,racing,desktop.help])resize.observe(el);
+    // The chooser moves (not only resizes) as the controls open and close.
+    forkBox.addEventListener("transitionend",e=>{if(e.target===forkBox)place();});
     const shifting=false; // gears are automatic
     const unlink=companion&&linked?shareScreen(accountLink||api,()=>active&&current()&&panel.isConnected,
       ()=>rideScreen(state,input,{shifting,climbInfo,others:nearby(clock),clubs:traffic?.leaders,wheelGap:wheel?.warning&&!wheel.suspended,mode,eventKind:event?.kind,cue:status.cue,turns:!track&&!event&&state.stage==null,social:mode==="friends",sim:manual,watts:delivered(),
@@ -2911,15 +2967,18 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         if(forkOut){forkOut.cancel();forkOut=null;}
         if(!forkBox.hidden)return;
         forkBox.hidden=false;
-        if(!still()&&forkBox.animate)forkBox.animate([{opacity:0,translate:"0 -14px",scale:.96,filter:"blur(6px)"},{opacity:1,translate:"0 0",scale:1,filter:"blur(0)"}],
-          {duration:440,easing:"cubic-bezier(.2,1.1,.3,1)"});
+        if(!still()&&forkBox.animate){
+          forkBox.animate([{translate:"0 -18px",scale:.94,filter:"blur(8px)"},{translate:"0 0",scale:1,filter:"blur(0)"}],{duration:560,easing:spring("bounce")});
+          forkBox.animate([{opacity:0},{opacity:1}],{duration:220,easing:"ease-out"});
+        }
+        requestAnimationFrame(place);
         return;
       }
       if(forkBox.hidden||forkOut)return;
-      if(still()||!forkBox.animate){forkBox.hidden=true;return;}
+      if(still()||!forkBox.animate){forkBox.hidden=true;place();return;}
       forkOut=forkBox.animate([{opacity:1,translate:"0 0",scale:1,filter:"blur(0)"},{opacity:0,translate:"0 -12px",scale:.97,filter:"blur(6px)"}],
         {duration:320,easing:"cubic-bezier(.4,0,.6,1)",fill:"forwards"});
-      forkOut.onfinish=()=>{forkBox.hidden=true;forkOut.cancel();forkOut=null;};
+      forkOut.onfinish=()=>{forkBox.hidden=true;forkOut.cancel();forkOut=null;place();};
     }
     function turns(){
       const remain=left(state);
@@ -3349,7 +3408,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     }
     const instance=++tag;
     frame=requestAnimationFrame(animate);
-    return details=>{status=details;refresh();};
+    // The recorder's own passing notes (a lap marked) come through as Pulses too.
+    return Object.assign(details=>{status=details;refresh();},{notice:msg=>{if(!active||!panel.isConnected)return false;notice(msg);return true;}});
   }
   return {
     setup,summary,start,friendStart,step,mount,stop,decorate,saveMeasurements,

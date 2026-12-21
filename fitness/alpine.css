@@ -3222,3 +3222,132 @@ dialog.as-route-browser {
 .rr .rr-button-row b {font-size:13px;font-weight:650}
 .rr .rr-button-row select {min-width:0;width:100%;font-size:12.5px}
 .rr .rr-button-head span {font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted,#8aa0ad)}
+
+/* ==== Ride screen polish (web and Mac): readable over any scene, nothing stacked on the junction
+   chooser, drawers that hang beneath the controls, thumb-sized targets, and motion on the shared
+   spring tokens (interface.css, "Shared motion tokens"). Ride selectors only. ==== */
+/* Route title: a soft shade behind it over a bright sky; a glass capsule over the route map. */
+dialog.rr .al-hud.al-glass .al-top {isolation:isolate}
+dialog.rr .al-hud.al-glass .al-top::before {content:"";position:absolute;z-index:-1;inset:-24px -56px -24px -28px;pointer-events:none;
+  background:radial-gradient(closest-side,#07101cb3,#07101c59 60%,transparent)}
+dialog.rr .al-hud.al-glass .al-heading {text-shadow:0 1px 2px #000000c0,0 0 18px #000000a0}
+dialog.rr .al-hud.al-glass .al-heading span {color:#eef3fa}
+dialog.rr .al-hud.al-glass .al-heading svg {background:#0b1322b8;-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur)}
+dialog.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-top {padding:3px 18px 3px 3px;border-radius:22px;background:var(--glass);
+  -webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);box-shadow:var(--float)}
+dialog.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-top::before {display:none}
+dialog.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-heading {text-shadow:none}
+
+/* With the chooser at the top centre, a long route title stops short of it. */
+@media (min-width:1101px) and (min-height:521px) {
+  dialog.rr .al-hud.al-glass.al-choosing:not(.al-reading,.al-fallback) .al-top {max-width:calc(50% - min(320px,50% - 310px) - var(--left) - 14px)}
+  dialog.rr .al-hud.al-glass.al-choosing:not(.al-reading,.al-fallback) .al-heading :is(b,span) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+}
+/* Over the route map the chooser moves beside the settings button, clear of the map panel. */
+@media (min-width:641px), (orientation:landscape) {
+  .rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-turn {left:calc(var(--left) + 58px);transform:none;top:calc(var(--top) + 64px);
+    width:min(640px,calc(100% - var(--left) - var(--right) - 278px))}
+}
+/* With the map filling a smaller screen its zoom sits centred above the instruments, out from under the chooser. */
+@media (max-width:1100px), (max-height:520px) {
+  .rr .al-hud.al-glass.al-reading .al-map-tools {top:auto;bottom:calc(var(--base) + 10px);left:50%;right:auto;transform:translateX(-50%);z-index:3}
+}
+.rr .al-hud.al-glass.al-fallback .al-map-tools {top:auto;bottom:calc(var(--base) + 10px);left:50%;right:auto;transform:translateX(-50%);z-index:3}
+/* (automated browsers keep the controls out beside it: the chooser waits beneath them) */
+.rr .al-hud.al-glass.al-controls-open:not(.al-tucks):is(.al-reading,.al-fallback) .al-turn {top:var(--al-drawer-top,calc(var(--top) + 340px))}
+@media (min-width:1101px) and (min-height:521px) {
+  .rr .al-hud.al-glass.al-reading .al-turn {width:min(640px,calc(100% - var(--left) - var(--right) - var(--map-w,480px) - 90px))}
+}
+
+/* Pulses keep to the open side of the screen while a drawer is open (alpine.js sets --rh-x and --rh-w). */
+.al-hud.al-glass .rh-pulses {left:var(--rh-x,50%);max-width:var(--rh-w,calc(100% - 24px))}
+.al-hud.al-glass .rh-pulse {min-width:min(420px,var(--rh-w,calc(100vw - 24px)));max-width:min(560px,var(--rh-w,560px))}
+/* Riders and shortcuts rise from above the instruments as before, but never over the ride controls
+   (alpine.js measures --al-drawer-top beneath them): a long drawer scrolls instead. */
+.rr .al-hud.al-glass :is(.al-racing,.al-help) {
+  max-height:calc(100% - var(--al-drawer-top,calc(var(--top) + 64px)) - var(--base) - 80px);transform-origin:100% 100%;border-radius:26px;
+}
+@media (max-width:640px) and (orientation:portrait) {
+  .rr .al-hud.al-glass :is(.al-racing,.al-help) {max-height:calc(100% - var(--al-drawer-top,calc(var(--top) + 64px)) - var(--base) - 129px);transform-origin:50% 100%}
+  /* The controls open beneath the round map and its grade, wherever those sit. */
+  .rr .al-hud.al-glass .al-actions {top:var(--al-menu-top,calc(var(--top) + 160px))}
+  .rr .al-hud.al-glass.al-controls-open:not(.al-tucks) .al-turn {top:var(--al-drawer-top,calc(var(--top) + 340px))}
+  /* While a junction is chosen the map steps aside, but the settings (and Pause) stay in reach, in its corner. */
+  .rr .al-hud.al-glass.al-choosing:not(.al-tucks.al-controls-open) .al-gear-dock {top:var(--top);right:var(--right);left:auto;
+    opacity:1;scale:1;filter:none;pointer-events:auto;animation:al-dock-in var(--ifl-dur-bounce) var(--ifl-ease-bounce)}
+  .rr .al-hud.al-glass .al-gear-dock {animation:al-dock-back var(--ifl-dur-bounce) var(--ifl-ease-bounce)}
+}
+@keyframes al-dock-in {from {opacity:0;scale:var(--ifl-pop-scale,.6)}}
+@keyframes al-dock-back {from {opacity:0;scale:var(--ifl-pop-scale,.6)}}
+
+/* Touch: every ride control at least 44 px. */
+@media (pointer:coarse) {
+  .rr .al-hud.al-glass .al-actions button,.rr .al-hud .al-map-tools button,.rr .al-hud.al-glass .al-racing button,.rr .al-hud.al-glass .al-sim input.al-sim-watts,.rr .al-hud.al-glass .al-racing input[type=range] {min-height:44px;min-width:44px}
+}
+
+/* Motion. Panels and drawers spring in (scale, fade, a little blur) and fall away quickly; the
+   leaving state keeps them on screen just long enough to fade (allow-discrete), where supported. */
+.rr .al-hud.al-glass :is(.al-actions,.al-racing,.al-help) {
+  transition-property:opacity,scale,translate,filter,display;transition-behavior:allow-discrete;
+  transition-duration:var(--ifl-dur-quick),var(--ifl-dur-spring),var(--ifl-dur-spring),var(--ifl-dur-quick),var(--ifl-dur-spring);
+  transition-timing-function:ease-out,var(--ifl-ease-spring),var(--ifl-ease-spring),ease-out,linear;
+}
+.rr .al-hud.al-glass .al-actions.al-open {animation:none}
+.rr .al-hud.al-glass .al-actions:not(.al-open),.rr .al-hud.al-glass :is(.al-racing,.al-help)[hidden] {
+  display:none;opacity:0;scale:.96;translate:0 -6px;filter:blur(4px);pointer-events:none;
+  transition-duration:var(--ifl-dur-exit);transition-timing-function:var(--ifl-ease-exit);
+}
+@starting-style {
+  .rr .al-hud.al-glass .al-actions.al-open,.rr .al-hud.al-glass :is(.al-racing,.al-help):not([hidden]) {
+    opacity:0;scale:var(--ifl-enter-scale);translate:0 -10px;filter:blur(var(--ifl-enter-blur));
+  }
+}
+/* The settings gear turns on a bouncy spring as its panel opens. */
+.rr .al-hud.al-glass .al-gear-button svg {transition:rotate var(--ifl-dur-bounce) var(--ifl-ease-bounce)}
+.rr .al-hud.al-glass .al-gear-button[aria-expanded=true] svg {rotate:180deg}
+/* Press and hover: a quick give under the finger, back on a spring. */
+.rr .al-hud.al-glass :is(.al-actions,.al-racing,.al-help,.al-map-tools,.al-turn,.al-gear-dock,.as-friend-live-actions) button {
+  transition:scale var(--ifl-dur-press) var(--ifl-ease-spring),background-color .2s ease,color .2s ease,box-shadow .25s ease;
+}
+.rr .al-hud.al-glass :is(.al-actions,.al-racing,.al-help,.al-map-tools,.al-turn,.al-gear-dock,.as-friend-live-actions) button:active:not(:disabled) {
+  transform:none;filter:none;scale:var(--ifl-press-scale);
+}
+.rr .al-hud.al-glass button.al-map {transition:opacity .38s ease,scale var(--ifl-dur-spring) var(--ifl-ease-spring),filter .38s ease}
+.rr .al-hud.al-glass button.al-map:active {scale:var(--ifl-press-scale)}
+@media (hover:hover) {
+  .rr .al-hud.al-glass .al-gear-button:hover {scale:1.06}
+  .rr .al-hud.al-glass .al-gear-button {transition:scale var(--ifl-dur-press) var(--ifl-ease-spring),background-color .2s ease}
+  .rr .al-hud.al-glass .al-gear-button:active {scale:var(--ifl-press-scale)}
+}
+@media (prefers-reduced-motion:no-preference) {
+  /* Junction roads arrive one after another; the road taken pops and brightens. */
+  .rr .al-hud.al-glass .al-turn button.ac-road {animation:al-road-in var(--ifl-dur-spring) var(--ifl-ease-spring) backwards}
+  .rr .al-hud.al-glass .al-turn button.ac-road:nth-child(2) {animation-delay:50ms}
+  .rr .al-hud.al-glass .al-turn button.ac-road:nth-child(3) {animation-delay:100ms}
+  .rr .al-hud.al-glass .al-turn button.ac-road:nth-child(4) {animation-delay:150ms}
+  .rr .al-hud.al-glass .al-turn button.ac-road:nth-child(n+5) {animation-delay:200ms}
+  .rr .al-hud.al-glass .al-turn button.ac-road[aria-pressed=true]:not([data-button=picked]) {
+    animation:al-road-in var(--ifl-dur-spring) var(--ifl-ease-spring) backwards,al-road-pick var(--ifl-dur-bounce) var(--ifl-ease-bounce);
+  }
+  @keyframes al-road-in {from {opacity:0;translate:0 12px;scale:.9;filter:blur(4px)}}
+  @keyframes al-road-pick {from {scale:.93;filter:brightness(1.45) saturate(1.3)}}
+}
+/* The round map grows into the route map as one View Transition (alpine.js toggleMap). */
+.rr .al-hud.al-glass.al-morph:not(.al-reading) .al-map,.rr .al-hud.al-glass.al-morph.al-reading .al-overview {view-transition-name:al-map}
+.rr .al-hud.al-glass.al-morph .al-turn {view-transition-name:al-turn}
+.rr .al-hud.al-glass.al-morph .al-gear-dock {view-transition-name:al-gear}
+::view-transition-group(al-map),::view-transition-group(al-turn),::view-transition-group(al-gear) {
+  animation-duration:var(--ifl-dur-spring);animation-timing-function:var(--ifl-ease-spring);
+}
+::view-transition-old(al-map),::view-transition-new(al-map) {height:100%;object-fit:cover}
+::view-transition-old(root),::view-transition-new(root) {animation:none}
+
+/* Zwift controller buttons: whole action names and a one-line Reset on a phone. */
+.rr .rr-button-actions>button {white-space:nowrap;flex:none}
+@media (max-width:520px) {
+  .rr .rr-button-actions {flex-direction:column;align-items:stretch}
+  .rr .rr-button-row {grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .rr .rr-button-row>b {grid-column:1/-1;margin-top:6px}
+  .rr .rr-button-head>span:first-child {display:none}
+}
+/* ==== end ride screen polish ==== */

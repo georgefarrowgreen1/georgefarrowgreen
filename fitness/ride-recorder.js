@@ -1838,6 +1838,11 @@ async function startRecorder(opts) {
     disconnected=sensor;
     // On the live ride screen a passing note is a Pulse. Notices that
     // need the rider stay in the status line above the controls.
+    // In Astra the 3D ride has its own Pulses: a passing note goes there.
+    if(text&&timeout&&updateWorld?.notice?.(text.replace(/\.$/,"").split(/\.\s+/).join(" · "))){
+      status.hidden=true;status.textContent="";status.classList.remove("rr-confirm");
+      return;
+    }
     if(text&&timeout&&hud?.on){
       status.hidden=true;status.textContent="";status.classList.remove("rr-confirm");
       const [title,...rest]=text.replace(/\.$/,"").split(/\.\s+/);
@@ -2609,7 +2614,7 @@ async function startRecorder(opts) {
     const head=h("div.rr-button-row.rr-button-head",{},h("span",{text:"Button"}),h("span",{text:"Press"}),h("span",{text:"Long press"}));
     const table=h("div.rr-button-map",{role:"group","aria-label":"Controller buttons"},head,...ZWIFT_KEYS.map(([key,name])=>row(key,name)));
     const reset=button("Reset buttons",()=>{buttons=buttonMap(null);saveButtons();draw();});
-    section.append(h("div.rr-button-actions",{},h("small",{text:"Click: + and −. Play and Ride: both hands’ buttons. Away from a junction, Left and Right road shift gears where gears are manual, or move your riding line."}),reset),table);
+    section.append(h("div.rr-button-actions",{},h("small",{text:"Click: + and −. Play and Ride: both hands’ buttons. Away from a junction, “Left road” and “Right road” shift gears where gears are manual, or move your riding line."}),reset),table);
     return section;
   }
   function accessories(){
