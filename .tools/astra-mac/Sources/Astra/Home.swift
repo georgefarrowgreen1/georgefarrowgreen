@@ -885,7 +885,8 @@ struct AstraWindow: View {
         ProgressView().controlSize(.small).accessibilityLabel("Pairing " + role.label)
       } else {
         Button(action) { host.pair(role) }.buttonStyle(GlassPill(compact:true))
-          .disabled(!host.ready).accessibilityLabel(action + " " + role.label)
+          .disabled(!host.ready).modifier(PairGate(pairs:action != "Disconnect"))
+          .accessibilityLabel(action + " " + role.label)
       }
     }.frame(minHeight:46)
   }
@@ -905,9 +906,9 @@ struct AstraWindow: View {
         Text("Devices").font(.system(size:23,weight:.bold,design:.rounded))
           .accessibilityAddTraits(.isHeader)
         Spacer()
-        Label("Mac Bluetooth",systemImage:"antenna.radiowaves.left.and.right")
-          .font(.system(size:12,weight:.semibold)).foregroundStyle(pearl)
+        BluetoothHeader(compact:false)
       }.padding(.bottom,7)
+      BluetoothNotice().padding(.bottom,6)
       ForEach(SensorRole.allCases,id:\.rawValue) { role in sensor(role) }
       Divider().padding(.vertical,6)
       Button { host.launch(option:"checks") } label: {
@@ -1229,10 +1230,12 @@ struct AstraWindow: View {
             .lineLimit(1).truncationMode(.middle).frame(maxWidth:92,alignment:.trailing)
         }
       }.frame(height:26).contentShape(Rectangle())
-    }.buttonStyle(SoftPress()).disabled(!host.ready)
+    }.buttonStyle(SoftPress()).disabled(!host.ready).modifier(PairGate(pairs:!connected))
       .contextMenu {
         if link != nil { Button("Disconnect " + role.label) { host.pair(role) } }
-        if integrated { Button("Pair a separate " + role.label.lowercased()) { host.pair(role) } }
+        if integrated {
+          Button("Pair a separate " + role.label.lowercased()) { host.pair(role) }.modifier(PairGate(pairs:true))
+        }
       }
       .accessibilityLabel(role.label + (connected ? ", connected" : ", not paired"))
       // Activating a connected row does nothing, so say where Disconnect is.
@@ -1258,9 +1261,9 @@ struct AstraWindow: View {
         Text("Devices").font(.system(size:11,weight:.semibold)).foregroundStyle(soft.opacity(0.8))
           .accessibilityAddTraits(.isHeader)
         Spacer()
-        Image(systemName:"antenna.radiowaves.left.and.right").font(.system(size:10,weight:.semibold))
-          .foregroundStyle(soft.opacity(0.8)).help("Mac Bluetooth")
+        BluetoothHeader(compact:true)
       }.padding(.horizontal,10).padding(.bottom,4)
+      BluetoothNotice().padding(.horizontal,10).padding(.bottom,6)
       ForEach(SensorRole.allCases,id:\.rawValue) { role in sideSensor(role).padding(.horizontal,10) }
       Button { host.launch(option:"checks") } label: {
         Label("Pre-ride check",systemImage:"checkmark.circle").font(.system(size:13,weight:.medium))
@@ -1501,5 +1504,57 @@ struct AstraWindow: View {
       }.frame(minWidth:440,idealWidth:500,minHeight:460,idealHeight:615)
         .interactiveDismissDisabled()
     }
+  }
+}
+
+// Devices: say plainly when Bluetooth cannot pair, and offer Pair again as
+// soon as it can. Each view observes the status itself.
+private struct BluetoothHeader: View {
+  @ObservedObject var status = BluetoothStatus.shared
+  let compact: Bool
+  var body: some View {
+    let symbol = status.canPair ? "antenna.radiowaves.left.and.right" : "antenna.radiowaves.left.and.right.slash"
+    Group {
+      if compact {
+        Image(systemName:symbol).font(.system(size:10,weight:.semibold))
+          .foregroundStyle(status.canPair ? soft.opacity(0.8) : Color.orange)
+          .help(status.detail ?? "Mac Bluetooth")
+      } else {
+        Label(status.summary,systemImage:symbol).font(.system(size:12,weight:.semibold))
+          .foregroundStyle(status.canPair ? pearl : Color.orange)
+      }
+    }
+    .accessibilityLabel(status.summary)
+    .onAppear { status.refresh() }
+    // Permission and power change in System Settings or Control Center.
+    .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+      status.refresh()
+    }
+  }
+}
+
+private struct BluetoothNotice: View {
+  @ObservedObject var status = BluetoothStatus.shared
+  var body: some View {
+    if let detail = status.detail {
+      VStack(alignment:.leading,spacing:6) {
+        Text(detail).font(.system(size:12,weight:.medium)).foregroundStyle(.white.opacity(0.9))
+          .fixedSize(horizontal:false,vertical:true)
+        if status.availability == .denied {
+          Button("Open Bluetooth Settings") { status.openPrivacySettings() }
+            .buttonStyle(GlassPill(compact:true))
+            .help("System Settings › Privacy & Security › Bluetooth")
+        }
+      }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+  }
+}
+
+// Pairing waits for Bluetooth. Disconnecting never does.
+private struct PairGate: ViewModifier {
+  @ObservedObject var status = BluetoothStatus.shared
+  let pairs: Bool
+  func body(content: Content) -> some View {
+    content.disabled(pairs && !status.canPair)
   }
 }
