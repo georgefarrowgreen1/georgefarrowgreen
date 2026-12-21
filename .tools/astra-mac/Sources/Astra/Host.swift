@@ -267,13 +267,13 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   let game = Host.rideView()
   private(set) var login = SignInStore.view()
   // macOS throttles, then suspends, a web view that is hidden, minimised or
-  // covered by another window (WKInactiveSchedulingPolicy.throttle). The ride
+  // covered by another window (WKPreferences.InactiveSchedulingPolicy.throttle). The ride
   // keeps its trainer control, recorder and timers running there instead.
   // WebKit still pauses drawing (requestAnimationFrame) for a view no one can
   // see; no public API changes that.
   private static func rideView() -> WKWebView {
     let config = WKWebViewConfiguration()
-    config.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicy.none
+    config.preferences.inactiveSchedulingPolicy = WKPreferences.InactiveSchedulingPolicy.none
     return WKWebView(frame: .zero, configuration: config)
   }
   // While a ride runs: no App Nap or timer coalescing, and no idle system
