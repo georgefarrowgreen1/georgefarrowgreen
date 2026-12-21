@@ -64,3 +64,48 @@ test("After a stall the Metal mirror sends the skyline again, from the same bear
     if(prior===undefined)delete globalThis.window;else globalThis.window=prior;
   }
 });
+
+// Moving the mirror's window to a display with another refresh rate reports
+// the new rate. That used to start the skyline from a new bearing while the
+// host still showed the old sweep, so the mountains jumped sideways for half
+// a second whenever the rider had turned since.
+test("A new refresh rate keeps the Metal skyline's bearing; a mirror switched back on starts afresh",async()=>{
+  const prior=globalThis.window,w=globalThis.window={};
+  try{
+    const packets=[];
+    installMetal(async(_,{packet})=>{packets.push(packet);return true;},()=>true);
+    w.astraMetalEnable(60);
+    const me=spawn("lake");
+    let now=0;
+    const step=async count=>{
+      for(let i=0;i<count;i++){
+        now+=17;
+        w.astraMetalFrame(me,[],"day",now,false);
+        await new Promise(resolve=>setImmediate(resolve));
+      }
+    };
+    await step(32);
+    const first=packets.at(-1).ridge;
+    assert.equal(first?.length,64);
+    me.dir*=-1;
+    await step(1);
+    const turned=packets.at(-1).turn;
+    assert(Math.abs(Math.abs(turned)-Math.PI)<1e-5);
+    w.astraMetalEnable(120);
+    await step(1);
+    assert.equal(packets.at(-1).turn,turned,"the sweep on the host keeps its bearing");
+    await step(31);
+    assert.deepEqual(packets.at(-1).ridge,first,"and the same sweep is sent again");
+    assert.equal(packets.filter(p=>p.ridge).length,2);
+    // Covered, then visible again: the host cleared its skyline, so this is a new bearing.
+    w.astraMetalEnable(0);
+    w.astraMetalEnable(60);
+    await step(1);
+    assert.equal(packets.at(-1).turn,0);
+    await step(31);
+    assert.equal(packets.at(-1).ridge?.length,64);
+    assert.notDeepEqual(packets.at(-1).ridge,first);
+  }finally{
+    if(prior===undefined)delete globalThis.window;else globalThis.window=prior;
+  }
+});

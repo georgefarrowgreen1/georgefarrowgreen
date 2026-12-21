@@ -168,7 +168,12 @@ export function installMetal(native,active){
     // rate (not necessarily the main screen's) and zero while occluded.
     const hz=rate===true?60:Number.isFinite(rate)&&rate>0?Math.min(120,Math.max(1,rate)):0;
     enabled=hz>0;
-    skyline=enabled?panorama():null;
+    // A new rate for the same mirror (its window moved to another display)
+    // keeps the bearing the host's skyline was surveyed on, and sends the
+    // sweep again. Only a mirror that was off starts from a fresh bearing:
+    // the host cleared its skyline when it stopped.
+    skyline=enabled?skyline||panorama():null;
+    skyline?.again();
     period=1000/(hz||60);
     next=-Infinity;
     session++;
