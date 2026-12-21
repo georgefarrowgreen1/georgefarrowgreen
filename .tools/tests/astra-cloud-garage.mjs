@@ -153,7 +153,8 @@ export async function checkCloudGarage(source,openSecondDevice,owner,env){
   // this device's setup, including the independent slot and riding position.
   await other.p.keyboard.press("Escape");
   await other.dialog.waitFor({state:"hidden"});
-  await button(other,"Open Astra").click();
+  // (Fitness 12's Ride screen: Astra is a pad there, as fitness-alpine.mjs's open() reaches it)
+  await other.p.locator(".mx-pad:visible").filter({hasText:"Astra"}).first().click();
   await other.click("Garage");
   await other.click("Rider setup");
   assert.equal(await choice(other,"Riding position"),"drops");

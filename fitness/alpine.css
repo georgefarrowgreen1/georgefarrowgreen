@@ -2819,6 +2819,10 @@ dialog.rr.as-studio::backdrop {background:#03080fd9;backdrop-filter:none}
   .as-studio .al-options:not([data-guide]) .ag-builds {margin-bottom:8px}
   .as-studio .al-options:not([data-guide]) .al-garage .ag-builds button {min-height:50px;padding-block:6px}
 }
+/* Cloud setup empties its Delete row while a confirmation shows. Left in the layout (empty, it has no height) the
+   row rises once with the panel; taken out, it played its entrance again, alone, every time it came back, and
+   was drawn under 44 px while it did. */
+.rr.as-studio .ag-cloud .ag-cloud-more:empty {display:flex}
 /* ── end of out-of-ride block ── */
 .rr.as-studio .rr-note {border-radius:16px}
 @media (min-width:880px) {
