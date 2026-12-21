@@ -617,6 +617,33 @@ export function paintKit(canvas,kit,colour,style={}){
   c.restore();
 }
 
+// A selection pill that slides between a group's pressed buttons on a spring, like a native segmented
+// control. It only places a pseudo-element with custom properties: the buttons keep their own semantics.
+export function slidingPill(group){
+  if(!group||group.dataset.pill!==undefined||typeof ResizeObserver!=="function")return;
+  group.dataset.pill="";
+  let frame=0;
+  const place=()=>{
+    cancelAnimationFrame(frame);
+    const on=[...group.children].find(b=>b.getAttribute("aria-pressed")==="true");
+    if(!on||!on.offsetWidth||!group.offsetWidth){group.classList.remove("as-pilled");return;}
+    if(getComputedStyle(group).position==="static")group.classList.add("as-anchor");
+    const outer=group.getBoundingClientRect(),inner=on.getBoundingClientRect();
+    const set=(k,v)=>group.style.setProperty(k,Math.round(v*10)/10+"px");
+    set("--pill-x",inner.left-outer.left-group.clientLeft);set("--pill-y",inner.top-outer.top-group.clientTop);
+    set("--pill-w",inner.width);set("--pill-h",inner.height);
+    group.style.setProperty("--pill-r",getComputedStyle(on).borderTopLeftRadius);
+    if(!group.classList.contains("as-pilled")){
+      group.classList.add("as-pilled");
+      // Appear in place first; slide only on later changes.
+      frame=requestAnimationFrame(()=>group.classList.add("as-pill-live"));
+    }
+  };
+  new MutationObserver(place).observe(group,{subtree:true,attributes:true,attributeFilter:["aria-pressed"]});
+  new ResizeObserver(place).observe(group);
+  place();
+}
+
 export function studioNav(course,areas,selected,change){
   const nav=h("div.as-nav",{role:"group","aria-label":"Ride settings"});
   const panels=h("div.al-equipment");
@@ -640,6 +667,11 @@ export function studioNav(course,areas,selected,change){
     nav.append(h("button",{type:"button","aria-controls":panel.id,onclick:()=>select(key)},icon(glyph,20),key));
   }
   select(selected);
+  slidingPill(nav);
+  // The Garage's own switcher can arrive later; give it the same pill when it does.
+  const segmented=()=>{for(const tabs of panels.querySelectorAll(".as-garage-tabs"))slidingPill(tabs);};
+  segmented();
+  if(typeof MutationObserver==="function")new MutationObserver(segmented).observe(panels,{childList:true,subtree:true});
   return {root,select};
 }
 

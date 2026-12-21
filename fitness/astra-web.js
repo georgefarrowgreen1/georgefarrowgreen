@@ -12,7 +12,12 @@ import {summarise} from "./load.js";
 import {readAny,fitFromActivity} from "./formats.js";
 
 const home=document.querySelector(".aw-home"),launch=home.querySelector(".aw-launch");
-const note=home.querySelector(".aw-note"),notice=text=>{note.textContent=text;};
+const note=home.querySelector(".aw-note"),notice=text=>{note.classList.remove("aw-done");note.textContent=text;};
+// A finished job gets a mint capsule with a check that springs in.
+const done=text=>{
+  note.classList.add("aw-done");
+  note.replaceChildren(h("span.aw-tick",{"aria-hidden":"true"},icon("check",16)),text);
+};
 const intro=home.querySelector(".aw-intro"),slogan=intro.textContent;
 const glyph=path=>svg(`<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`);
 const arrow=()=>glyph('<path d="M4 12h16m-7-7 7 7-7 7"/>');
@@ -23,7 +28,8 @@ home.querySelector(".aw-install").append(
   h("a",{href:macRelease+macImage,download:macImage,rel:"noreferrer noopener",
     "aria-label":"Download for Mac","aria-describedby":"aw-req"},
     icon("download",18),h("span",{},"Download for Mac"),h("b",{}, "Mac")),
-  h("a",{href:"mailto:geo@inflite.ai?subject=Astra%20for%20Mac"},"Contact support"));
+  h("a",{href:"mailto:geo@inflite.ai?subject=Astra%20for%20Mac","aria-label":"Contact support",title:"Contact support"},
+    icon("info",18),h("span",{},"Contact support"),h("b",{},"Support")));
 const scene=welcome(home,idb,notice);
 const action=(label,onclick)=>h("button.aw-action",{type:"button",onclick},label,arrow());
 const loginKey="astra:sign-in";
@@ -139,7 +145,7 @@ function render(){
       await offer.prompt();render();
     }},icon("download",18),"Install Astra"),
     mac,h("a.aw-item",{href:"mailto:geo@inflite.ai?subject=Astra"},icon("info",18),"Contact support"),leave);
-  for(const link of menu.querySelectorAll("a"))link.classList.add("aw-item");
+  for(const link of menu.querySelectorAll(":scope>a"))link.classList.add("aw-item");
   const me=h("button.aw-me",{type:"button","aria-label":"Account menu","aria-expanded":"false","aria-controls":"aw-menu"},
     h("span.aw-avatar",{"aria-hidden":"true"},Array.from(name)[0].toUpperCase()));
   const holder=h("div.aw-account",{},browserNote(true),me,menu);
@@ -148,7 +154,18 @@ function render(){
     if(open)menu.querySelector("button,a")?.focus({preventScroll:true});
   }
   me.onclick=()=>toggle();
-  holder.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){toggle(false);me.focus();}});
+  holder.addEventListener("keydown",e=>{
+    if(menu.hidden)return;
+    if(e.key==="Escape"){toggle(false);me.focus();return;}
+    // Arrow keys, Home and End move through the menu, as in a native menu.
+    const items=[...menu.querySelectorAll("button,a")],at=items.indexOf(document.activeElement);
+    const to={ArrowDown:at+1,ArrowUp:at-1,Home:0,End:items.length-1}[e.key];
+    if(to===undefined||!items.length)return;
+    e.preventDefault();
+    items[(to+items.length)%items.length].focus();
+  });
+  // Tabbing out of the menu closes it.
+  holder.addEventListener("focusout",e=>{if(e.relatedTarget&&!holder.contains(e.relatedTarget)&&!menu.hidden)toggle(false);});
   document.addEventListener("pointerdown",e=>{if(!holder.contains(e.target)&&!menu.hidden)toggle(false);},{signal:session.signal});
   home.querySelector("header").append(holder);
   if(standalone)intro.textContent="Your Garage syncs across devices. Rides save as FIT files on this device.";
@@ -170,9 +187,14 @@ function render(){
 }
 async function refresh(code){
   const generation=++epoch;
+  // Coming back to the tab rechecks quietly behind what's already on screen, with no flash of the loading state.
+  const quiet=!code&&!!rider&&!!launch.querySelector(".aw-action");
   rider=null;
-  home.querySelector(".aw-dashboard")?.remove();
-  launch.replaceChildren(h("div.aw-progress",{},code?"Finishing sign-in…":"Checking your account…"));
+  if(!quiet){
+    home.querySelector(".aw-dashboard")?.remove();
+    launch.replaceChildren(h("div.aw-progress",{},code?"Finishing sign-in…":"Checking your account…"),
+      h("div.aw-skeleton",{"aria-hidden":"true"},h("span"),h("span")));
+  }
   try{
     let answer;
     if(code&&code!=="shared"){
@@ -190,6 +212,7 @@ async function refresh(code){
         if(saved)standalone=rider=saved;
       }catch{notice("Couldn’t restore your saved sign-in. Try again or use your password.");}
     }
+    if(quiet){home.classList.add("aw-still");setTimeout(()=>home.classList.remove("aw-still"),1500);}
     render();
     if(code&&!rider)notice("Your InFlite sign-in didn’t finish. Try signing in again.");
     if(code&&rider)launch.querySelector(".aw-action").focus({preventScroll:true});
@@ -280,8 +303,8 @@ async function ride(event,{quickRide=false,onboarding=false,astraRoute,area}={})
         return {done:[meta]};
       },
       toast:notice,open:()=>{
-        if(standalone){notice("FIT download started.");return;}
-        notice("Ride saved to Fitness.");refresh();
+        if(standalone){done("FIT download started.");return;}
+        done("Ride saved to Fitness.");refresh();
       },
       done:()=>{
         recorder=null;scene.pause(false);

@@ -2710,6 +2710,83 @@ dialog.rr.as-studio::backdrop {background:#03080fd9;backdrop-filter:none}
 .rr.as-studio .al-atlas,.rr.as-studio .al-route-atlas.al-atlas {border-radius:18px}
 .rr.as-studio .as-ridden,.rr.as-studio .as-ridden canvas,.rr.as-studio canvas.as-trace {border-radius:16px}
 .rr.as-studio .rr-body :is(img,canvas:not(.as-backdrop)) {border-radius:inherit}
+/* ── Out of the ride: setup, Garage and finish (motion and fit) ──
+   Springs come from the shared motion tokens, with a plain fallback where those aren't loaded (Astra for Mac).
+   Only transform, opacity and filter animate. Reduced motion keeps quick fades. */
+@media (max-width:879.98px) {
+  /* A tall, narrow window (an iPad upright) fills with the sheet, as a phone does, rather than leaving bands. */
+  dialog.rr.as-studio:has(.al-options,.as-finish) {height:100dvh;max-height:100dvh}
+}
+.rr.as-studio .rr-body .as-route-row button.as-favorite {width:44px;height:44px;min-height:44px}
+.rr.as-studio .as-kit>details>summary,.rr.as-studio .ag-cloud .ag-what summary,.rr.as-studio .ag-tailor summary {min-height:44px}
+/* The sliding selection pill (astra-deck.js slidingPill) sits under the buttons of a segmented group. */
+.rr.as-studio .as-anchor {position:relative}
+.rr.as-studio .as-pilled::before {
+  content:"";position:absolute;left:0;top:0;z-index:0;pointer-events:none;
+  width:var(--pill-w);height:var(--pill-h);border-radius:var(--pill-r,100px);
+  transform:translate(var(--pill-x),var(--pill-y));
+  background:#ffffff1f;box-shadow:inset 0 1px 0 #ffffff38,inset 0 0 0 .5px #ffffff1f,0 4px 12px -6px #00081480;
+}
+.rr.as-studio .as-pilled>button {position:relative;z-index:1}
+.rr.as-studio .rr-body .as-pilled>button[aria-pressed=true] {background:transparent;box-shadow:none}
+@media (prefers-contrast:more),(prefers-reduced-transparency:reduce) {
+  .rr.as-studio .as-pilled::before {background:var(--as-raised,#15283f);box-shadow:inset 0 0 0 1px #ffffffaa}
+}
+@media (prefers-reduced-motion:no-preference) {
+  dialog.rr.as-studio[open] {animation:as-sheet-in var(--dur-medium,.6s) var(--spring-smooth,cubic-bezier(.25,.8,.3,1))}
+  dialog.rr.as-studio[open]::backdrop {animation:as-fade .3s ease-out}
+  @keyframes as-sheet-in {from {opacity:0;transform:scale(.965) translateY(16px)}}
+  @keyframes as-fade {from {opacity:0}}
+  @keyframes as-rise {from {opacity:0;transform:translateY(12px) scale(.98)}}
+  @keyframes as-medal {0% {opacity:0;transform:scale(.3) rotate(-25deg)} 60% {opacity:1}}
+  .rr.as-studio .as-pill-live::before {transition:transform .5s var(--spring-snappy,cubic-bezier(.2,.9,.3,1))}
+  /* Presses squish and spring back. */
+  .rr.as-studio :is(.al-options,.as-finish) :is(button,summary) {
+    transition:transform var(--dur-medium,.6s) var(--spring-bouncy,cubic-bezier(.3,1.3,.5,1)),box-shadow .18s ease,background-color .18s ease,color .18s ease
+  }
+  .rr.as-studio :is(.al-options,.as-finish) :is(button,summary):active:not(:disabled) {transform:scale(.96);transition-duration:.12s,.18s,.18s,.18s;transition-timing-function:ease-out}
+  .rr.as-studio .rr-foot button {transition:transform var(--dur-medium,.6s) var(--spring-bouncy,cubic-bezier(.3,1.3,.5,1)),box-shadow .18s ease,background-color .18s ease}
+  .rr.as-studio .rr-foot button:active:not(:disabled) {transform:scale(.96);transition-duration:.12s,.18s,.18s}
+  @media (hover:hover) {
+    .rr.as-studio .rr-foot button.rr-main:hover:not(:disabled,:active) {transform:scale(1.02)}
+    .rr.as-studio .al-garage .ag-builds button:hover:not(:active) {transform:translateY(-2px)}
+  }
+  /* Toggles slide their knob on a spring and stretch a little while pressed. */
+  .as-studio .al-remember input::after {transition:transform var(--dur-medium,.6s) var(--spring-bouncy,cubic-bezier(.3,1.3,.5,1))}
+  .rr.as-studio .al-remember input:active::after {transform:scaleX(1.18)}
+  .rr.as-studio .al-remember input:checked:active::after {transform:translateX(20px) scaleX(1.18)}
+  /* Each settings area cascades in when it's chosen; the route card leads. */
+  .rr.as-studio .al-equipment>:not([hidden])>*,.rr.as-studio .al-options>.al-course {animation:as-rise .55s var(--spring-smooth,ease-out) backwards}
+  .rr.as-studio .al-equipment>:not([hidden])>:nth-child(2) {animation-delay:40ms}
+  .rr.as-studio .al-equipment>:not([hidden])>:nth-child(3) {animation-delay:80ms}
+  .rr.as-studio .al-equipment>:not([hidden])>:nth-child(4) {animation-delay:120ms}
+  .rr.as-studio .al-equipment>:not([hidden])>:nth-child(n+5) {animation-delay:160ms}
+  .rr.as-studio .ag-tailor[open]>:not(summary) {animation:as-rise .45s var(--spring-smooth,ease-out) backwards}
+  /* Finish: the report and the save panel cascade in, figures count up (astra-review.js) and a personal best's
+     medal springs into place. */
+  .rr.as-studio .as-finish>*,.rr.as-studio .as-report>*,.rr.as-studio .as-review-grid>*,.rr.as-studio .as-group>* {
+    animation:as-rise .6s var(--spring-smooth,ease-out) backwards
+  }
+  .rr.as-studio .as-finish>:nth-child(2) {animation-delay:120ms}
+  .rr.as-studio .as-report>:nth-child(2),.rr.as-studio .as-group>:nth-child(2) {animation-delay:70ms}
+  .rr.as-studio .as-report>:nth-child(3),.rr.as-studio .as-group>:nth-child(3) {animation-delay:140ms}
+  .rr.as-studio .as-review-grid>:nth-child(2) {animation-delay:200ms}
+  .rr.as-studio .as-review-grid>:nth-child(n+3) {animation-delay:260ms}
+  .rr.as-studio .as-stats>div {animation:as-rise .6s var(--spring-bouncy,ease-out) backwards}
+  .rr.as-studio .as-stats>div:nth-child(2) {animation-delay:60ms}
+  .rr.as-studio .as-stats>div:nth-child(3) {animation-delay:120ms}
+  .rr.as-studio .as-stats>div:nth-child(n+4) {animation-delay:180ms}
+  .rr.as-studio .as-bests .as-best {animation:as-medal .8s var(--spring-bouncy,cubic-bezier(.3,1.4,.5,1)) .45s backwards}
+  .rr.as-studio .as-bests .as-best:nth-child(2) {animation-delay:.6s}
+  .rr.as-studio .as-bests .as-best svg {animation:as-medal .9s var(--spring-bouncy,cubic-bezier(.3,1.4,.5,1)) .7s backwards}
+}
+@media (prefers-reduced-motion:reduce) {
+  dialog.rr.as-studio[open],.rr.as-studio .as-finish>*,.rr.as-studio .al-equipment>:not([hidden])>* {animation:as-fade .15s ease-out}
+  @keyframes as-fade {from {opacity:0}}
+}
+.rr.as-studio .as-bests .as-best {display:inline-flex;align-items:center;gap:5px}
+.rr.as-studio .as-stats dd b {font-variant-numeric:tabular-nums}
+/* ── end of out-of-ride block ── */
 .rr.as-studio .rr-note {border-radius:16px}
 @media (min-width:880px) {
   .rr.as-studio .al-atlas {height:clamp(150px,100dvh - 690px,373px)}

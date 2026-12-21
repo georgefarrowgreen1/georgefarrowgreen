@@ -175,3 +175,24 @@ dialog.ax-licence{
   .ax-licence[open] :is(form,.ax-list,.ax-safe){animation:ax-enter .21s ease-out}
   @keyframes ax-enter{from{opacity:.25;transform:translateY(6px)}}
 }
+/* Sheets spring in from slightly smaller and settle; closing shrinks and fades them out. */
+@media(prefers-reduced-motion:no-preference){
+  dialog.ax-licence{
+    transition:opacity .22s ease-out,transform var(--dur-medium,.6s) var(--spring-bouncy,ease-out),
+      overlay .24s allow-discrete,display .24s allow-discrete
+  }
+  dialog.ax-licence:not([open]){opacity:0;transform:scale(.95) translateY(8px);pointer-events:none;
+    transition-duration:.2s,.22s,.24s,.24s;transition-timing-function:ease-in}
+  @starting-style{dialog.ax-licence[open]{opacity:0;transform:scale(.92) translateY(18px)}}
+  .ax-licence::backdrop{transition:opacity .28s ease-out,overlay .28s allow-discrete,display .28s allow-discrete}
+  .ax-licence:not([open])::backdrop{opacity:0}
+  @starting-style{.ax-licence[open]::backdrop{opacity:0}}
+  .ax-licence[open] :is(form,.ax-list,.ax-safe){animation:ax-enter var(--dur-medium,.5s) var(--spring-smooth,ease-out)}
+  @keyframes ax-enter{from{opacity:0;transform:translateY(10px)}}
+  .ax-licence .ax-error{animation:ax-nudge .5s var(--spring-bouncy,ease-out)}
+  @keyframes ax-nudge{0%{transform:translateX(0)}20%{transform:translateX(-6px)}45%{transform:translateX(5px)}70%{transform:translateX(-2px)}}
+}
+@media(prefers-reduced-motion:reduce){
+  @starting-style{dialog.ax-licence[open]{opacity:0}}
+  dialog.ax-licence{transition:opacity .15s ease-out}
+}

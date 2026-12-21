@@ -64,7 +64,12 @@ export function welcome(home,storage,notice){
     if(next.coast!==state?.coast){
       silence();home.dataset.region=next.coast?"coast":"pass";
       const src=next.coast?"/astra-coast.webp":"/astra-pass.webp";
-      if(scene.getAttribute("src")!==src)scene.src=src;
+      // A chosen change of scenery cross-fades; the first picture simply appears.
+      if(scene.getAttribute("src")!==src){
+        const swap=()=>{scene.src=src;return scene.decode().catch(()=>{});};
+        if(state&&document.startViewTransition&&!still())document.startViewTransition(swap);
+        else swap();
+      }
     }
     state=next;
     scenic.replaceChildren(icon(state.coast?"wave":"mountain",20));
@@ -87,6 +92,21 @@ export function welcome(home,storage,notice){
   };
 }
 
+const still=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Count a figure up from zero once it's on screen; the final text is set at once for reduced motion.
+export function countUp(el,value,{duration=900}={}){
+  el.textContent=String(value);
+  if(!(value>0)||still()||!el.animate)return;
+  const start=performance.now();
+  const step=now=>{
+    if(!el.isConnected)return;
+    const t=Math.min(1,(now-start)/duration),eased=1-Math.pow(2,-10*t);
+    el.textContent=String(t<1?Math.round(value*eased):value);
+    if(t<1)requestAnimationFrame(step);
+  };
+  el.textContent="0";
+  requestAnimationFrame(step);
+}
 const local=(storage,group,id)=>storage.get([group,id]).catch(()=>null);
 const recentKey="astra-recent";
 export async function noteRide(storage,owner,a,sum){
@@ -96,7 +116,16 @@ export async function noteRide(storage,owner,a,sum){
   const recent=Array.isArray(old)?old.filter(r=>r&&r.at!==a.start):[];
   await storage.put([recentKey,owner],[row,...recent].slice(0,3));
 }
-const recentDate=at=>new Date(at).toLocaleDateString(undefined,{day:"numeric",month:"short"});
+const recentDate=at=>{
+  const day=new Date(at),today=new Date();
+  const days=Math.round((new Date(today.toDateString())-new Date(day.toDateString()))/864e5);
+  return days===0?"today":days===1?"yesterday":day.toLocaleDateString(undefined,{day:"numeric",month:"short"});
+};
+const capital=text=>text[0].toUpperCase()+text.slice(1);
+export const rideLength=secs=>{
+  const m=Math.max(1,Math.round(secs/60));
+  return m<60?m+" min":Math.floor(m/60)+" h"+(m%60?" "+m%60+" min":"");
+};
 function rows(recent,history){
   const combined=new Map();
   for(const a of history||[])if(a?.indoor&&a?.sport==="ride"&&(a.device==="InFlite · Astra"||a.sum?.astraMap)){
@@ -116,13 +145,14 @@ export async function riderHome({rider,storage,scene,panel,primary,ride}){
   if(!panel.isConnected)return;
   scene.set(id,region,(prefs.favorites[0]||prefs.last)?.route);
   const length=n=>(n/(metric?1000:1609.344)).toFixed(1)+(metric?" km":" mi");
-  const item=(label,value)=>h("div",{},h("strong",{},String(value)),h("span",{},label));
+  const quietly=panel.closest(".aw-still");
+  const item=(label,value)=>{const figure=h("strong",{},String(value));if(!quietly)countUp(figure,value);return h("div",{},figure,h("span",{},label));};
   const hero=h("div.aw-portrait",{},portrait);
   const awards=h("div.aw-tally",{},item("Rides",book?.rides||0),item("Summits",book?.peaks?.length||0),
     item("Medals",Object.keys(book?.weeks||{}).length));
   const trips=rows(recent,rider.acts);
   const history=h("div.aw-recent",{},h("h3",{},icon("trend",17),"Recent rides"),
-    trips.length?trips.map(a=>h("div",{},h("span",{},recentDate(a.at)),h("strong",{},length(a.dist)),h("span",{},Math.max(1,Math.round(a.secs/60))+" min"))):
+    trips.length?trips.map(a=>h("div",{},h("span",{},capital(recentDate(a.at))),h("strong",{},length(a.dist)),h("span",{},rideLength(a.secs)))):
       h("p",{},"Your first saved ride will appear here."));
   const favourites=h("div.aw-routes",{},h("h3",{},icon("bookmark",16),"Favourites"),
     prefs.favorites.length?prefs.favorites.map(f=>h("button",{type:"button",onclick:e=>ride(e,{astraRoute:f})},f.name,icon("chev",15))):

@@ -1,6 +1,7 @@
 // Security settings stay separate from the ride engine and the InFlite account.
 import {h,icon} from "./ui.js";
 import {passkeysSupported} from "./astra-passkeys.js";
+import {retire} from "./astra-licence.js";
 const btn=(label,click,cls="ax-switch")=>h("button."+cls,{type:"button",onclick:click},label);
 const date=ms=>new Date(ms).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
 const descriptions={
@@ -38,7 +39,7 @@ export function accountPanel(account){
       list.replaceChildren();
     }
     function close(result){
-      life.abort();clear();dialog.close();dialog.remove();resolve(result);
+      life.abort();clear();dialog.close();retire(dialog);resolve(result);
     }
     dialog.oncancel=e=>{e.preventDefault();if(!blocked)close();};
     window.addEventListener("pagehide",()=>close(),{signal:life.signal});
