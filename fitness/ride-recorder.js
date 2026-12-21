@@ -202,6 +202,46 @@ export function zwiftShift(held, view) {
   return { held: now, delta: plus === minus ? 0 : plus ? 1 : -1 };
 }
 
+// Web Bluetooth's connect() waits for a sensor that is asleep or out of
+// range, for ever on some systems. Give each attempt a deadline, and a way
+// to end it sooner. The browser's own request can outlive both (Chrome does
+// not end it on disconnect()), so the next attempt takes it up again where
+// it is, and an answer nobody is waiting for hangs the link up. `shared`
+// says another role is using the link, which must then be left up.
+export const connectWithin = 15000;
+const requests = new WeakMap();
+export function reach(device, shared = () => false, ms = connectWithin) {
+  let request = requests.get(device);
+  if (!request) {
+    request = { wanted: 0, server: (async () => device.gatt.connect())() };
+    requests.set(device, request);
+    const settle = () => { if (requests.get(device) === request) requests.delete(device); };
+    request.server.then(settle, settle);
+  }
+  request.wanted++;
+  let open = true, timer, drop;
+  const close = () => { open = false; request.wanted--; clearTimeout(timer); };
+  const hang = () => { if (!request.wanted && !shared()) device.gatt.disconnect(); };
+  const server = new Promise((resolve, reject) => {
+    drop = error => {
+      if (!open) return;
+      close(); hang(); reject(error);
+    };
+    timer = setTimeout(() => drop(new DOMException("The sensor did not answer.", "TimeoutError")), ms);
+    request.server.then(found => {
+      if (!open) return hang();
+      close(); resolve(found);
+    }, error => { if (open) { close(); reject(error); } });
+  });
+  return { server, drop };
+}
+// The browser's own answer to requestDevice, marked to tell it from a
+// sensor that turns out to lack the profile: both are a NotFoundError.
+const ask = (bluetooth, options) => bluetooth.requestDevice(options).catch(e => {
+  try { e.asked = true; } catch { /* A frozen error keeps its name. */ }
+  throw e;
+});
+
 // A Zwift Play set, or a Click for each hand, is two devices: `paired` holds
 // the ids already linked, so the second pairing can't take the first again.
 export const MAX_SHIFTERS = 2;
@@ -230,10 +270,12 @@ export async function openZwiftShifter(bluetooth, { mac = false, onShift, onKeys
     await notify.startNotifications();
     return { device, async stop() { notify.removeEventListener("characteristicvaluechanged", hear); device.gatt.disconnect(); } };
   }
-  const device = fresh(await bluetooth.requestDevice({
+  const device = fresh(await ask(bluetooth, {
     filters: [{ services: [CLICK_SERVICE] }, { services: [PLAY_SERVICE] }],
   }), paired);
-  const server = await device.gatt.connect();
+  const server = await reach(device).server.catch(e => {
+    throw e.name === "TimeoutError" ? Error("The controller did not answer. Wake it and pair again.") : e;
+  });
   let service;
   for (const id of [CLICK_SERVICE, PLAY_SERVICE]) {
     try { service = await server.getPrimaryService(id); break; } catch { /* The other service is the one this controller advertises. */ }
@@ -241,7 +283,10 @@ export async function openZwiftShifter(bluetooth, { mac = false, onShift, onKeys
   if (!service) throw Error("This controller did not offer its button service.");
   const rx = await service.getCharacteristic(RX_CHAR);
   const notify = await service.getCharacteristic(ASYNC_CHAR);
-  if (rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(RIDE_ON);
+  // As the Mac host chooses: a controller that takes only acknowledged
+  // writes drops an unacknowledged RideOn, and then never sends its buttons.
+  const traits = rx.properties;
+  if (rx.writeValueWithoutResponse && (!traits || traits.writeWithoutResponse || !traits.write)) await rx.writeValueWithoutResponse(RIDE_ON);
   else await rx.writeValueWithResponse(RIDE_ON);
   let held = { plus: false, minus: false };
   const hear = event => {
@@ -994,6 +1039,20 @@ export async function zeroOffset(point) {
     await point.stopNotifications().catch(()=>{});
   }
 }
+// What to tell the rider when a pairing they asked for fails. Nothing ("")
+// only when they closed the browser's chooser themselves. A browser that
+// cannot scan (no adapter, Bluetooth blocked for the site or by policy)
+// refuses with the same error name and no chooser: say so.
+export function pairFailure(e,{mac=false,remembered=false,name="Sensor",controller=false}={}){
+  if(remembered)return name+" unavailable. Wake the sensor or pair again.";
+  // Only this app's own wording is fit to show. A browser's is not.
+  const own=e&&!(typeof DOMException==="function"&&e instanceof DOMException)&&typeof e.message==="string"?e.message:"";
+  if(mac)return e?.message||(controller?"Couldn’t pair the controller. Wake it and close other training apps.":"Check Bluetooth access for Astra in System Settings.");
+  if(e?.asked&&e.name==="NotFoundError")return /cancel/i.test(e.message||"")?"":
+    "Bluetooth is off or blocked in this browser. Turn it on, allow it for this site, then pair again.";
+  return controller?own||"Couldn’t pair the controller. Wake it and close other training apps.":
+    "Couldn’t pair. Wake the sensor, close other training apps and try again.";
+}
 // getDevices returns only previously granted origins. Never retry a stale
 // permission through requestDevice, which would reopen the browser picker.
 async function approvedDevice(bluetooth,id){
@@ -1024,7 +1083,10 @@ export class Sensors {
   }
   devices=new Map();
   pending=new Set();
+  reaching=new Map();
   disposed=false;
+  // End a connection attempt that is still waiting for its sensor.
+  cancel(kind){this.reaching.get(kind)?.drop(new DOMException("Pairing cancelled.","AbortError"));}
   async pair(kind,changed,lost,remembered,sessionDevice,valid=()=>true) {
     if (this.disposed || this.pending.has(kind) || this.devices.has(kind)) return;
     this.pending.add(kind);
@@ -1038,10 +1100,16 @@ export class Sensors {
         device=sessionDevice;
       else if(remembered&&(this.grantsOnly||this.bluetooth.getDevices))
         device=await approvedDevice(this.bluetooth,remembered);
-      else device=await this.bluetooth.requestDevice({filters:[{services:[serviceID]}],
+      else device=await ask(this.bluetooth,{filters:[{services:[serviceID]}],
         ...(kind==="trainer"?{optionalServices:[services.power[0]]}:{}),...(remembered?{remembered}:{})});
       if (this.disposed||!valid()) throw new DOMException("Pairing cancelled.","AbortError");
-      const server=await device.gatt.connect();
+      const attempt=reach(device,()=>[...this.devices.values()].some(i=>i.device===device)||
+        [...this.reaching.values()].some(other=>other!==attempt&&other.device===device));
+      attempt.device=device;
+      this.reaching.set(kind,attempt);
+      let server;
+      try{server=await attempt.server;}
+      finally{if(this.reaching.get(kind)===attempt)this.reaching.delete(kind);}
       if(this.disposed||!valid())throw new DOMException("Pairing cancelled.","AbortError");
       const service=await server.getPrimaryService(serviceID);
       const ch=await service.getCharacteristic(measurement);
@@ -1254,6 +1322,7 @@ export class Sensors {
   }
   close() {
     this.disposed=true;
+    for (const kind of [...this.reaching.keys()]) this.cancel(kind);
     for (const key of this.devices.keys()) this.remove(key);
   }
 }
@@ -1777,6 +1846,11 @@ async function startRecorder(opts) {
     });
   }
   const motionDevice=()=>["power","trainer","cadence"].some(kind=>sensors.devices.has(kind)||reconnect.has(kind));
+  // Only a pairing the rider asked for holds the ride up, and the first try
+  // for a remembered trainer, so its control is ready as the ride starts. A
+  // reconnect in the background must not: its sensor may stay asleep all ride.
+  const firstTrainer=()=>phase==="setup"&&backgroundPair?.kind==="trainer"&&!backgroundPair.attempts&&sensors.pending.has("trainer");
+  const holdUp=()=>[...sensors.pending].some(kind=>kind!==backgroundPair?.kind)||firstTrainer();
   let checkingRide=false,joiningFriend=false,ridePrefs,guideStep,quickUntil=0,astraPrefs;
   async function enableWorld(){
     loadingWorld=true;
@@ -2205,7 +2279,10 @@ async function startRecorder(opts) {
     if (loadingWorld || (world && !world.valid())) return;
     if (ride?.world && !world) return warn("Reopen this ride online to resume in 3D, or finish it here.");
     if (document.hidden && (world || control!=="free")) return warn("Keep "+product+" on screen for trainer control.");
-    if (sensors.pending.size) return;
+    if (holdUp()) {
+      if(firstTrainer())warn("Reconnecting your trainer. Start again in a moment.",2400);
+      return;
+    }
     if (steps.reduce((n,s)=>n+s.secs,0)>86400) return warn("Choose a workout under 24 hours.");
     if (steps.length && control==="erg" && !ftp) {world?.show("Ride");return warn("Set your FTP to use workout targets.");}
     if (control!=="free" && (!trainer() || !trainer().ranges[control])) return warn("Pair a controllable trainer first.");
@@ -2214,7 +2291,7 @@ async function startRecorder(opts) {
     if(friend){
       const expected=world,expectedTrainer=trainer(),expectedControl=control;
       const valid=()=>live()&&modal.open&&!document.hidden&&phase==="setup"&&!ride&&!savePending&&world===expected&&
-        !sensors.pending.size&&!trainer()?.calibrating&&trainer()===expectedTrainer&&control===expectedControl;
+        !holdUp()&&!trainer()?.calibrating&&trainer()===expectedTrainer&&control===expectedControl;
       joiningFriend=true;
       let joined;
       try{joined=await joinCountdown(friend,valid);}
@@ -2414,6 +2491,8 @@ async function startRecorder(opts) {
     if(link){
       clearTimeout(link.timer);
       reconnect.delete(kind);
+      // An attempt still waiting for its sensor would hold every other pairing.
+      if(link.busy)sensors.cancel(kind);
     }
     if(restoredLink?.kind===kind)restoredLink=null;
     if(unavailable===kind)unavailable=null;
@@ -2485,7 +2564,13 @@ async function startRecorder(opts) {
     return null;
   }
   async function pair(kind,remembered,link) {
-    if (!live() || savePending || sensors.pending.size || trainer()?.calibrating) return;
+    if (!live() || savePending) return;
+    if (sensors.pending.size) {
+      // A Pair pressed while another sensor reconnects must not just do nothing.
+      if(!link&&!remembered&&backgroundPair)warn(sensorNames[backgroundPair.kind]+" is reconnecting. Try again in a moment, or stop retrying it first.",2400);
+      return;
+    }
+    if (trainer()?.calibrating) return;
     if(!link){cancelRetry(kind);warn("");}
     if (sensors.devices.has(kind)) {
       if(link){cancelRetry(kind);return;}
@@ -2563,9 +2648,10 @@ async function startRecorder(opts) {
             warn(sensorNames[kind]+" unavailable. Pair again in Devices.",0,kind);
           }else if(!link.refresh)return;
         }
-        else if(remembered)warn(sensorNames[kind]+" unavailable. Wake the sensor or pair again.");
-        else if (opts.mac) warn(e?.message||"Check Bluetooth access for Astra in System Settings.");
-        else if (e.name!=="NotFoundError") warn("Couldn’t pair. Wake the sensor, close other training apps and try again.");
+        else{
+          const said=pairFailure(e,{mac:!!opts.mac,remembered:!!remembered,name:sensorNames[kind]});
+          if(said)warn(said);
+        }
       }
     }
     if (live() && phase!=="recording") draw();
@@ -2579,6 +2665,9 @@ async function startRecorder(opts) {
   function controllerActions(events){
     for(const e of events){
       if(buttonSink&&phase==="recording"&&live()&&!document.hidden)buttonSink(e.action,e);
+      // "Pause or resume": the button that paused the ride brings it back, as P does.
+      else if(e.action==="pause"&&phase==="paused"&&live()&&!document.hidden&&document.querySelectorAll("dialog[open]").length===1)
+        foot.querySelector(".as-pause-card .rr-main:not(:disabled)")?.click();
       else if(e.action==="easier"||e.action==="harder")controllerShift(e.action==="easier"?-1:1);
     }
   }
@@ -2773,7 +2862,8 @@ async function startRecorder(opts) {
       holdWatch();
       warn((shifters.length>1?"Both controllers connected":"Controller connected")+". Its buttons work on the ride.",2400);
     }catch(e){
-      if(e?.name!=="NotFoundError")warn(e?.message||"Couldn’t pair the controller. Wake it and close other training apps.");
+      const said=pairFailure(e,{mac:!!opts.mac,controller:true});
+      if(said)warn(said);
     }finally{
       sensors.pending.delete("shifter");
       if(live()&&phase!=="recording")draw();
@@ -2826,7 +2916,7 @@ async function startRecorder(opts) {
       numberField("FTP (W)",ftp||"",40,800,n=>{ftp=n;draw();}) : null,controlSettings(),devices()];
   }
   function guideTo(index){
-    if(!live()||phase!=="setup"||sensors.pending.size)return;
+    if(!live()||phase!=="setup"||holdUp())return;
     if(index===1&&!world.valid())return;
     if(index===4){
       const {display,build}=world.preferences();
@@ -2858,7 +2948,7 @@ async function startRecorder(opts) {
     main.prepend(intro);
     const back=button(guideStep?"Back":"Skip guide",()=>guideTo(guideStep?guideStep-1:undefined));
     const next=button(guideStep===3?"Save setup":"Next",()=>guideTo(guideStep+1),".rr-main");
-    back.disabled=next.disabled=!!sensors.pending.size;
+    back.disabled=next.disabled=holdUp();
     foot.replaceChildren(back,next);
     if(guideStep===3)readiness.open();
   }
@@ -2909,7 +2999,7 @@ async function startRecorder(opts) {
     }else main.replaceChildren(modes,hint,...(indoor?[worldToggle()]:[]),plan,...[power,mode,pairing].filter(Boolean));
     updatePreview(false);
     const startButton=button("Start ride",start,".rr-main");
-    startButton.disabled=loadingWorld || !!sensors.pending.size;
+    startButton.disabled=loadingWorld || holdUp();
     foot.replaceChildren(...(world?[world.summary()]:[]),startButton);
   }
   function changeValue(sign) {
@@ -3007,7 +3097,7 @@ async function startRecorder(opts) {
       }
       else main.append(...gear);
       const resume=button("Resume",start,".rr-main");
-      resume.disabled=!!sensors.pending.size || (!!ride.world && !world);
+      resume.disabled=holdUp() || (!!ride.world && !world);
       const end=button("Finish",finish);
       end.disabled=!!sensors.pending.size&&!backgroundPair;
       if(world){
