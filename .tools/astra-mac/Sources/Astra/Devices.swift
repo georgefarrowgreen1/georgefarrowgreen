@@ -125,6 +125,14 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard let wanted else { return nil }
     return service.characteristics?.first { $0.uuid == wanted }
   }
+  // The RideOn handshake. A controller that accepts only acknowledged
+  // writes drops an unacknowledged one, and then never sends its buttons.
+  private func greet(_ p: CBPeripheral) {
+    guard let rx = shifterCharacteristic(p, 0xFC03) else { return }
+    let type: CBCharacteristicWriteType =
+      rx.properties.contains(.writeWithoutResponse) || !rx.properties.contains(.write) ? .withoutResponse : .withResponse
+    p.writeValue(rideOn, for: rx, type: type)
+  }
   private func key(_ p: CBPeripheral, _ c: CBCharacteristic, _ op: String) -> String {
     p.identifier.uuidString + "/" + c.uuid.uuidString + "/" + op
   }
@@ -272,6 +280,13 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
     let k = key(p, c, op == "unsubscribe" ? "notify" : op)
     guard pending[k] == nil else { return reply(nil, "Device busy.") }
+    // A trainer's power profile can already be live for a second role on
+    // the same link. Core Bluetooth need not report an unchanged state, and
+    // a missed callback would expire and drop the whole peripheral.
+    if (op == "notify" && c.isNotifying) || (op == "unsubscribe" && !c.isNotifying) {
+      if op == "notify", code == 0xFC82 { greet(p) }
+      return reply(true, nil)
+    }
     let token = UUID()
     generation[k] = token
     pending[k] = { [weak self] data, error in
@@ -286,9 +301,7 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     switch op {
     case "read": p.readValue(for: c)
     case "notify", "unsubscribe":
-      if op == "notify", code == 0xFC82, let rx = shifterCharacteristic(p, 0xFC03) {
-        p.writeValue(rideOn, for: rx, type: .withoutResponse)
-      }
+      if op == "notify", code == 0xFC82 { greet(p) }
       p.setNotifyValue(op == "notify", for: c)
     case "write":
       guard let bytes = q["bytes"] as? [Int], Self.validWrite(bytes, u, code)
@@ -322,7 +335,10 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       }
       return
     }
-    guard let current = request, connecting == nil, !central.isScanning else { return }
+    guard let current = request, connecting == nil else { return }
+    // No scan belongs to an earlier request. Returning here instead would
+    // leave this one with no timer, and every later pairing "busy".
+    if central.isScanning { central.stopScan() }
     if let id = remembered {
       if let p = radio.retrievePeripherals(withIdentifiers: [id]).first ??
         radio.retrieveConnectedPeripherals(withServices: [current.service]).first(where: { $0.identifier == id }) {
