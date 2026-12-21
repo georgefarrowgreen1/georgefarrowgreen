@@ -2513,7 +2513,10 @@ async function startRecorder(opts) {
     link.timer=setTimeout(async()=>{
       const {kind,id}=link;
       if(!live()||document.hidden&&!link.device||reconnect.get(kind)!==link||(!opts.mac&&!world))return;
-      if(!["paused","setup","recording"].includes(phase)||savePending)return;
+      if(!["paused","setup","recording"].includes(phase))return;
+      // A save in progress only postpones the attempt: if it fails, the
+      // ride is still open and the sensor is still wanted.
+      if(savePending)return schedule(link,1000);
       // CoreBluetooth resolves one peripheral at a time. Busy time does
       // not consume an attempt or lengthen the other sensor's backoff.
       if(sensors.pending.size||trainer()?.calibrating)return schedule(link,200);
