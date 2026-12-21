@@ -106,7 +106,7 @@ test("Guided rider setup, private preferences, cloud road and Quick Ride remain 
   const cloud=await page.evaluate(()=>window.remote.setup.preferences);
   assert.equal(cloud.display.quality,"balanced");
   assert.deepEqual(cloud.favorites,[{route:"lake",dir:1}]);
-  assert.deepEqual(cloud.sensors,{wheelMM:2105,terrainScale:50});
+  assert.deepEqual(cloud.sensors,{wheelMM:2105,terrainScale:100});   // (full gradient feel by default since Astra 11.9.1)
   await tap(page,"Ride");
   await page.locator(".as-explore-earth").click();
   const file=page.getByLabel("GPX course",{exact:true});
