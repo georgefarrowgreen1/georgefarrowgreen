@@ -1,6 +1,6 @@
 // Screenshots of Fitness Max (12) for review: every screen, phone and computer, dark and light, on a year of made-up
 // riding with power (a rider whose fitness builds through the year), recent rides readable second by second, and a
-// club with its month's standings.
+// club (its feed, clubs and events).
 //   SHOTS=dir node .tools/tests/fx-max-shots.mjs        (THEMES=dark,light  SIZES=phone,desktop  SCREENS=today,lab,...)
 //   ROOF=1 draws them as InFlite's Fitness module, on the framework's kit page (roofkit/serve.mjs, the inflite repo beside)
 import { chromium } from "playwright";

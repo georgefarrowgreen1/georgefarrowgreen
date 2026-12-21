@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "12.2.3";
-export const NEWS = "How are you? shows each answer the moment you tap it and keeps the screen where it is, with a line saying how many are left; once all three are in, today’s call beside it is weighed again in place. In InFlite, Fitness’s screens no longer jump to the top when they’re drawn again.";
+export const BUILD = "12.2.4";
+export const NEWS = "Club opens on the feed: the month’s standings are gone from the top of it.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";

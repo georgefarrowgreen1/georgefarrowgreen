@@ -329,16 +329,6 @@ html.max .screen.mx-screen { max-width: 1320px; margin: 0 auto; }
 .mx-host { min-width: 0; }
 .mx-host > section { display: grid; gap: 14px; }
 
-/* ---- Club: standings ---- */
-.mx-gc { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.mx-gc th { padding: 0 8px 8px; color: var(--mx-steel); font: 600 12.5px/1.2 var(--mx-text); text-align: right; }
-.mx-gc th:nth-child(-n+2) { text-align: left; }
-.mx-gc td { padding: 12px 8px; border-top: 1px solid var(--mx-rule); text-align: right; font: 600 16px/1.1 var(--mx-display); }
-.mx-gc td:first-child { width: 28px; text-align: left; color: var(--mx-steel); }
-.mx-gc td:nth-child(2) { text-align: left; font: 600 15px/1.2 var(--mx-text); }
-.mx-gc tr.mx-you td { background: color-mix(in srgb, var(--mx-lead) 10%, transparent); }
-.mx-gc tr.mx-you td:first-child { box-shadow: inset 3px 0 0 var(--mx-lead); }
-.mx-jersey { display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-radius: 3px; vertical-align: -1px; background: var(--z4); }
 .mx-challenge { display: grid; gap: 8px; }
 .mx-challenge .mx-big { font-size: 52px; }
 

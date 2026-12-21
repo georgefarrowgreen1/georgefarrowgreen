@@ -4,7 +4,7 @@
 //
 // One view for every section fitness.js's lazyView draws from here, chosen by the section's own name (data-sec):
 // today, training, progress (Lab: Progress's page) and activities (You: Activities'), routes (Ride: the planner under
-// your last ride, recording and Astra) and feed (Club: the feed under the month's classification). The screens get
+// your last ride, recording and Astra) and feed (Club: the feed). The screens get
 // this module's state, sheets and openers (x.js, ctx.open) through max-host.js under the names they use standalone.
 import * as X from "./x.js";
 import { FEEL, setFeel, feelNow, bindToday, sendableToday as todaySendable } from "./todayview.js";
