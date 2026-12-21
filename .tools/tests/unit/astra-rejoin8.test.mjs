@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import {liveGroup} from "../../../fitness/alpine.js";
 import {riderMotion,riderTimeline,spawn} from "../../../fitness/alpine-course.js";
 
@@ -315,4 +316,27 @@ test("a refused rejoin is final and an unanswered one keeps the normal backoff",
   assert.equal(group.session,"");
   assert.equal(group.message,"This event has not started yet.");
   assert.deepEqual(requests.filter(r=>r.op==="leave"),[]);
+});
+
+// A hidden or covered window keeps recording (a hidden tab no longer pauses
+// the ride), so friends must keep seeing its rider. The ride's own group once
+// counted "not hidden" as part of being active: it left at the next heartbeat
+// and never came back until pause and resume.
+test("a hidden or covered window keeps its rider among friends",async t=>{
+  const f=fixture(t),{group,state,requests}=f;
+  await f.reply();
+  globalThis.document.hidden=true;
+  for(let i=1;i<=4;i++){
+    state.s=200+i*15;
+    const move=f.pulse();
+    assert.deepEqual([move.op,move.session,move.s],["move",session,state.s]);
+    await f.reply();
+    assert.equal(group.publishing,true);
+  }
+  assert.deepEqual(requests.filter(r=>r.op==="leave"),[]);
+  const source=await readFile(new URL("../../../fitness/alpine.js",import.meta.url),"utf8");
+  const ride=source.match(/group=liveGroup\(owner,\(\)=>([^,]+),\(\)=>state,/);
+  assert.ok(ride,"the ride's own live group");
+  assert.match(ride[1],/\bactive\b/);
+  assert.doesNotMatch(ride[1],/hidden|visibility/,"presence follows the ride, not the window");
 });
