@@ -26,7 +26,8 @@ import { publicApp } from "../../_canonical.js";
 //                                     once, for two minutes, and only in the tab that asked: functions/_handback.js)
 //   POST /api/account/password/upgrade  an account from before Argon2id, signed in to with its password: stretched anew
 //   GET  /api/account/apps/today-build  InFlite Today's version, for its About sheet (asked of inflite.ai only then)
-//   (Mail's and InFlite Today's, asked by their servers: functions/_mailapp.js, functions/_todayapp.js)
+//   (Mail's and InFlite Today's, asked by their servers: functions/_mailapp.js, functions/_todayapp.js; and InFlite 2's,
+//   gen2/*, by its own with its key: functions/_gen2.js)
 //   POST /api/account/join            can an account be made (with this invite, or by anyone on a test server)
 //   GET  /api/account/handle?h=       is a handle free (and what's near it that is)
 //   POST /api/account/signup          a new account: its key pair made, and locked with the password, in the browser
@@ -60,6 +61,7 @@ import {SECURITY_ROUTES} from '../../_security-app.js';
 import {exportSecurity,consumeConfirmation} from '../../_security-store.js';
 import {confirmation as securityConfirmation} from '../../_security-service.js';
 import { ORGANISE_ROUTES } from '../../_organiseapp.js';
+import { GEN2_ROUTES } from "../../_gen2.js";
 import { HIVE_RIDE_ROUTES } from '../../_hive-ride-app.js';
 import { canonicalHiveAccountPath } from '../../_hive-compat.js';
 import { streamOrganiseExport } from '../../_organise400.js';
@@ -473,6 +475,7 @@ export const ROUTES = {
   ...settingsRoutes,
   // Mail's and InFlite Today's, asked by their servers (functions/_mailapp.js, functions/_todayapp.js)
   ...MAIL_ROUTES,
+  ...GEN2_ROUTES,
   ...TODAY_ROUTES,
   ...FILES_ROUTES,
   ...SYSTEM_ROUTES,

@@ -24,6 +24,8 @@ const ENTRIES = [
   // (and Today First's, beside its _today*.js above: sign-ins' columns, devices, holds while riding, agreed times, ride
   // times. pigeon/digest.js is the phone's alone, and imports nothing)
   "functions/_sessions.js", "functions/_devices.js", "functions/_busy.js", "functions/_times.js", "functions/_fittimes.js",
+  // (and InFlite 2's way in, which imports the account's parts)
+  "functions/_gen2.js",
 ];
 
 // each loaded in its own Node, all at once → null, or what went wrong
