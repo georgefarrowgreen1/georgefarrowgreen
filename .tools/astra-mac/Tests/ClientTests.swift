@@ -230,6 +230,12 @@ import simd
     precondition(MetalRide.refreshRate(50,visible:true) == 50)
     precondition(MetalRide.refreshRate(0,visible:true) == 60)
     precondition(MetalRide.refreshRate(120,visible:false) == 0)
+    // MARK: Ride data readings (Displays audit)
+    // A run of digits is not a reading: a Pulse milestone would trap in Int().
+    precondition(RideReading.parse("12.50 km") == 12.5 && RideReading.parse("−3.5%") == -3.5)
+    precondition(RideReading.parse(String(repeating:"9",count:40) + " km") == nil)
+    precondition(RideReading.parse("— W") == nil && RideReading.parse(nil) == nil)
+    // MARK: end Ride data readings
     precondition(Host.fitsEarthLibrary(6*1024*1024))
     precondition(Host.fitsEarthLibrary(40*1024*1024))
     precondition(!Host.fitsEarthLibrary(40*1024*1024+1))

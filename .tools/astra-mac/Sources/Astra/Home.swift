@@ -1235,6 +1235,8 @@ struct AstraWindow: View {
         if integrated { Button("Pair a separate " + role.label.lowercased()) { host.pair(role) } }
       }
       .accessibilityLabel(role.label + (connected ? ", connected" : ", not paired"))
+      // Activating a connected row does nothing, so say where Disconnect is.
+      .accessibilityHint(connected ? "Open the actions menu to disconnect or change." : "Pairs over Bluetooth.")
       .help(link.map { $0.name + ". Control-click to disconnect." } ??
         (integrated ? "Your smart trainer reports power. Control-click to pair a separate meter." : "Pair " + role.label))
   }

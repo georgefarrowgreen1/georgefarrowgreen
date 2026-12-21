@@ -137,7 +137,11 @@ export function metalPacket(st,riders,lighting,now,reduced,skyline){
   const light=(lighting==="cycle"?dayCycle():presets[lighting])||presets.day;
   // Display adjustments are numeric and local. Never forward the profile,
   // power history or identifiers to the Metal renderer.
-  const view=[st.chase?.distance||0,st.chase?.height||0,reduced||st.chase?.comfort?0:Math.min(1,(st.speed||0)/22)];
+  // Keep a camera saved by an earlier build inside the host's bounds: one
+  // value outside them would close the mirror for the rest of the ride.
+  const within=(n,lo,hi)=>Number.isFinite(n)?Math.max(lo,Math.min(n,hi)):0;
+  const view=[within(st.chase?.distance,-.4,2),within(st.chase?.height,-.21,.8),
+    reduced||st.chase?.comfort?0:within((st.speed||0)/22,0,1)];
   // A separate, bounded local bike keeps the original 13-number poses
   // compatible with earlier clients. -1 uses the existing palette swatch.
   const kit=outfit(st.outfit),colour=st.style?.framePaint;
@@ -147,7 +151,7 @@ export function metalPacket(st,riders,lighting,now,reduced,skyline){
   const land=cover(origin.x,origin.z,origin.y);
   const air=[...light.sky,sunX,light.sun[1],sunZ,unit(st.conditions?.mist),...land.slice(0,3).map(unit)];
   const packet={road,paint,view,bike,actors,gaze,hands,flex,air,wet:unit(st.conditions?.damp??st.conditions?.wet),
-    light:[...light.horizon,...light.beam],metres:(st.metres||0)%4096,
+    light:[...light.horizon,...light.beam],metres:Number.isFinite(st.metres)?(st.metres%4096+4096)%4096:0,
     snow:!!st.conditions?.snow||st.season==="winter",gravel:roadSurface(st)==="Gravel"};
   skyline?.(packet,origin);
   return packet;

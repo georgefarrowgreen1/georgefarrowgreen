@@ -36,7 +36,9 @@ import MetalKit
   @objc func refresh() {
     screens = NSScreen.screens
     let attached = Set(screens.compactMap(number))
-    if let screen = metal.screen, !screens.contains(screen) { metal.close() }
+    // AppKit can hand out new NSScreen objects when the arrangement, Dock or
+    // resolution changes. Only a display that is gone closes its mirror.
+    if let screen = metal.screen, let id = number(screen), !attached.contains(id) { metal.close() }
     else { metal.refreshDemand() }
     for id in Array(dashboards.keys) where !attached.contains(id) {
       dashboards.removeValue(forKey: id)?.close()
@@ -75,7 +77,8 @@ import MetalKit
     guard moving, let window = note.object as? NSWindow, window === game?.window else { return }
     moving = false
     defer { requested = nil }
-    guard let screen = requested, screens.contains(screen) else { return }
+    guard let id = requested.flatMap(number),
+      let screen = NSScreen.screens.first(where: { number($0) == id }) else { return }
     window.setFrame(screen.visibleFrame, display: true)
     window.saveFrame(usingName: "AstraRideWindow")
     DispatchQueue.main.async { window.toggleFullScreen(nil) }
@@ -128,6 +131,7 @@ import MetalKit
   func stop() {
     expiry?.invalidate()
     metal.stop()
+    metal.updateData([:])
     if !values.isEmpty { values = [:] }
     if let token = awake { ProcessInfo.processInfo.endActivity(token); awake = nil }
   }
@@ -332,7 +336,10 @@ struct RideReading: Equatable {
   static func parse(_ text: String?) -> Double? {
     guard let text else { return nil }
     let cleaned = text.replacingOccurrences(of:"−",with:"-").filter { "0123456789.-".contains($0) }
-    return cleaned.isEmpty ? nil : Double(cleaned)
+    // A reading is at most 90 characters: a run of digits is not a distance.
+    // Pulses turn values into Int milestones, which would trap past Int.max.
+    guard !cleaned.isEmpty, let value = Double(cleaned), value.isFinite, abs(value) < 1e9 else { return nil }
+    return value
   }
 }
 

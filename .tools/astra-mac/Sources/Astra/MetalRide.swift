@@ -1185,6 +1185,8 @@ private final class CyclistRig {
     screen = target
     let rect = target.visibleFrame
     let frame = target == main ? rect.insetBy(dx:rect.width*0.16,dy:rect.height*0.14) : rect
+    // A minimised mirror would otherwise stay in the Dock when chosen again.
+    if window?.isMiniaturized == true { window?.deminiaturize(nil) }
     if window?.styleMask.contains(.fullScreen) == false { window?.setFrame(frame,display:true) }
     window?.orderFront(nil)
     refreshDemand(force:true)
@@ -1230,7 +1232,9 @@ private final class CyclistRig {
     expiry = nil
     live = false
     message?.isHidden = false
-    latest = [:]
+    // Keep the last readings: the ride data window only forwards changes, so
+    // a mirror uncovered while paused would otherwise show an empty bar. The
+    // ride's end clears them through updateData.
     hud.values = [:]
     strip?.isHidden = true
     surface?.scene = nil
