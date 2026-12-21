@@ -448,3 +448,36 @@ dialog.ax-licence{box-shadow:0 25px 85px #0009144f,inset 0 1px 0 #ffffff47,inset
 .aw-home .aw-menu .aw-details a{display:inline-flex;align-items:center;min-height:44px;margin-block:-11.5px}
 /* A quiet recheck (coming back to the tab) redraws Home without replaying its entrance. */
 .aw-home.aw-still :is(.aw-launch>*,.aw-dashboard,.aw-dashboard>*,nav.aw-tools>button,.aw-portrait svg){animation:none}
+/* A large window (a 27-inch display, a maximised browser): Home's column, its dashboard and their type grow with the
+   window rather than sitting at laptop size in a corner of the photo. Everything below 1700 × 1000 is unchanged. */
+@media(min-width:1700px) and (min-height:1000px){
+  .aw-home section{width:clamp(480px,26vw,620px)}
+  .aw-home .aw-launch{width:min(100%,clamp(362px,21vw,470px))}
+  .aw-home .aw-entry{min-height:clamp(70px,4vw,88px);font-size:clamp(15px,.95vw,19px)}
+  .aw-home .aw-entry small{font-size:clamp(13px,.76vw,15px)}
+  .aw-home.aw-connected section{width:clamp(500px,30vw,640px)}
+  .aw-home.aw-connected h1{font-size:clamp(102px,6.4vw,150px)}
+  .aw-home.aw-connected .aw-intro{font-size:clamp(17px,1.05vw,22px)}
+  .aw-home .aw-sport{font-size:clamp(13px,.76vw,15px)}
+  .aw-home .aw-action{min-height:clamp(58px,3.4vw,72px);font-size:clamp(17px,1.02vw,20px)}
+  .aw-home .aw-launch .aw-choice.aw-next{min-height:clamp(96px,5.6vw,122px);padding:clamp(16px,1vw,22px) clamp(20px,1.3vw,28px)}
+  .aw-home .aw-next strong{font-size:clamp(26px,1.6vw,34px)}
+  .aw-home .aw-next small{font-size:clamp(13px,.76vw,15px)}
+  .aw-home .aw-next .aw-next-eyebrow{font-size:clamp(11px,.62vw,13px)}
+  .aw-home .aw-register{font-size:clamp(15px,.86vw,17px)}
+  .aw-home nav.aw-tools{gap:clamp(8px,.55vw,12px)}
+  .aw-home nav.aw-tools button{min-height:clamp(74px,4.4vw,96px);font-size:clamp(13px,.8vw,16px)}
+  .aw-home nav.aw-tools button svg{width:clamp(20px,1.25vw,26px);height:clamp(20px,1.25vw,26px)}
+  .aw-home .aw-browser{font-size:clamp(14px,.82vw,16px)}
+  .aw-home .aw-dashboard{width:clamp(410px,23.5vw,540px);padding:clamp(21px,1.4vw,30px)}
+  .aw-dashboard h2{font-size:clamp(18px,1.1vw,22px)}
+  .aw-dashboard h3{font-size:clamp(16px,.95vw,19px)}
+  .aw-dashboard .aw-portrait{min-height:clamp(115px,9vw,200px)}
+  .aw-portrait svg{max-width:clamp(230px,15vw,340px)}
+  .aw-tally strong{font-size:clamp(23px,1.5vw,32px)}
+  .aw-tally span{font-size:clamp(12px,.72vw,14px)}
+  .aw-dashboard .aw-award{font-size:clamp(13px,.78vw,15px)}
+  .aw-dashboard .aw-recent div,.aw-dashboard .aw-routes button{font-size:clamp(14px,.86vw,17px);margin-top:clamp(7px,.5vw,11px)}
+  .aw-dashboard .aw-routes button{padding:clamp(9px,.62vw,13px) clamp(13px,.86vw,18px)}
+  .aw-home .aw-dashboard p{font-size:clamp(14px,.86vw,17px)}
+}

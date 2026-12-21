@@ -1185,16 +1185,17 @@ async function desktopMenus(){
       await click("Start ride");
       await dialog.locator(".al-load").waitFor({state:"hidden"});
       const drawer=dialog.locator(".al-buttons button[aria-expanded]");
-      await p.waitForFunction(()=>document.querySelector(".al-crowd")?.childElementCount>=8);
+      // The roster's rows sit in the list's first section (its heading, then one row a rider).
+      await p.waitForFunction(()=>document.querySelector(".al-crowd>section")?.childElementCount>=8);
       await drawer.click();
       await p.waitForFunction(()=>{
         const list=document.querySelector(".al-crowd"),panel=document.querySelector(".al-racing");
-        return !panel.hidden&&panel.offsetWidth>480&&list.childElementCount>=3&&
+        return !panel.hidden&&panel.offsetWidth>480&&list.firstElementChild.childElementCount>=3&&
           getComputedStyle(list).visibility==="visible"&&list.getBoundingClientRect().bottom<=panel.getBoundingClientRect().top;
       });
       await shot("menu-1440-peloton");
       await drawer.click();
-      await p.waitForFunction(()=>document.querySelector(".al-crowd")?.childElementCount>=8);
+      await p.waitForFunction(()=>document.querySelector(".al-crowd>section")?.childElementCount>=8);
     }
     await p.context().close();
   }

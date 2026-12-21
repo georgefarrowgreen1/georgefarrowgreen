@@ -2803,6 +2803,22 @@ dialog.rr.as-studio::backdrop {background:#03080fd9;backdrop-filter:none}
 }
 .rr.as-studio .as-bests .as-best {display:inline-flex;align-items:center;gap:5px}
 .rr.as-studio .as-stats dd b {font-variant-numeric:tabular-nums}
+/* Kit & bike beside the model (wide windows): closed sections sit two to a row, with Save beside the last of the
+   three editors and Equal equipment beside Team kit, so the whole list fits one screen at 1440 × 900 again (Quick
+   builds had pushed it 190 px past the fold). An open section takes the full width, as before. */
+@media (min-width:1180px) {
+  .rr.as-studio .al-options:not([data-guide]) .as-kit {grid-template-columns:repeat(2,minmax(0,1fr));column-gap:18px}
+  .rr.as-studio .al-options:not([data-guide]) .as-kit>* {grid-column:1/-1}
+  .rr.as-studio .al-options:not([data-guide]) .as-kit>:is(details:not([open]),details:not([open])+button,details:not([open])+.al-remember) {grid-column:auto}
+  .rr.as-studio .al-options:not([data-guide]) .as-kit>details.ax-club:not([open]) {border-block-start:1px solid var(--rr-line)}
+  .rr.as-studio .al-options:not([data-guide]) .as-kit>details.ax-club:not([open])>summary {padding-block:0;display:flex;align-items:center}
+  .rr.as-studio .al-options:not([data-guide]) .as-kit>details:not([open])+.al-remember {border-block-start:1px solid var(--rr-line);min-height:44px}
+  .rr.as-studio .al-options:not([data-guide]) .as-kit>:is(.rr-field,.rr-field+.ag-awards) {grid-column:auto;align-self:end}
+}
+@media (min-width:1180px) and (max-height:960px) {
+  .as-studio .al-options:not([data-guide]) .ag-builds {margin-bottom:8px}
+  .as-studio .al-options:not([data-guide]) .al-garage .ag-builds button {min-height:50px;padding-block:6px}
+}
 /* ── end of out-of-ride block ── */
 .rr.as-studio .rr-note {border-radius:16px}
 @media (min-width:880px) {
@@ -3482,6 +3498,27 @@ dialog.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-heading {text-shadow
    sets data-stick only while the columns sit side by side and the route column fits the scroll area. */
 @media (min-width:880px), (min-width:740px) and (max-height:550px) {
   .rr.as-studio .al-options[data-stick]>.al-course {position:sticky;top:0;align-self:start}
+}
+/* Its map takes the height the column has left over (--as-map-fill, astra-deck.js) rather than a fixed share
+   of the window: a tall window shows more map instead of an empty band under the route chips, and a full
+   column gives the map back down to its old minimum before it has to scroll. */
+@media (min-width:880px) and (min-height:551px) {
+  .rr.as-studio .al-options[data-fill]>.al-course .al-atlas.al-atlas {height:max(150px,var(--as-map-fill))}
+  .rr.as-studio .al-options[data-fill]>.al-course .al-route-atlas.al-atlas.al-atlas {height:max(206px,var(--as-map-fill))}
+}
+/* A large display: the studio grows with the window instead of stopping at 1500 × 1100 in the middle of it.
+   The settings column keeps a readable width; the route column (map, profile, model) takes the rest. */
+@media (min-width:1880px) and (min-height:1000px) {
+  dialog.rr.as-studio:has(.al-options,.as-finish) {
+    width:min(calc(100vw - 24px),max(1500px,80vw));height:min(calc(100dvh - 24px),max(1100px,86dvh));
+  }
+  .rr.as-studio .al-options {grid-template-columns:minmax(0,1fr) minmax(0,min(46%,760px))}
+}
+/* The Garage's live model grows on a tall window as the map does (it stopped at 430 px). */
+@supports (grid-template-columns:subgrid) {
+  @media (min-width:880px) and (min-height:1000px) {
+    .rr.as-studio .ag-display canvas[role=img] {height:clamp(430px,48dvh - 40px,640px)}
+  }
 }
 /* The race board: your own row wears a mint ring; rows glide past each other on overtakes (flipRows). */
 .al-crowd b,.al-standings b {font-variant-numeric:tabular-nums}

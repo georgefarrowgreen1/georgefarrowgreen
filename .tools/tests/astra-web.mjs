@@ -654,6 +654,25 @@ test("Setup keeps a fitting route column in view on a wide window, and segmented
   assert.ok(!short.stick && short.height > short.room - 8, JSON.stringify(short));
   assert.notEqual(short.position, "sticky");
 
+  // On a tall window the map takes the height the column has left: no dead band under the route chips, and
+  // the column still ends inside the scroll area. A single column keeps its own map height.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForFunction(() => !!document.querySelector(".al-options[data-stick][data-fill]"));
+  const tall = await page.evaluate(() => {
+    const body = document.querySelector("dialog[open] .rr-body"), course = body.querySelector(".al-course");
+    const end = body.getBoundingClientRect().bottom - parseFloat(getComputedStyle(body).paddingBottom);
+    return { gap: end - course.getBoundingClientRect().bottom, map: course.querySelector(".al-atlas").offsetHeight };
+  });
+  assert.ok(tall.gap >= 0 && tall.gap <= 12 && tall.map >= 300, "the map fills its column " + JSON.stringify(tall));
+  // The settings areas' bar sticks again now the window is tall enough. In the short window above it did not
+  // stick, so the sliding pill anchored it in the flow; that anchor must not outlast the layout it was for.
+  await page.waitForFunction(() => !document.querySelector("dialog[open] .as-nav").classList.contains("as-anchor")).catch(() => {});
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("dialog[open] .as-nav")).position), "sticky",
+    "the settings bar sticks after a short window");
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await page.waitForFunction(() => !document.querySelector(".al-options[data-fill]"));
+  assert.equal(await page.evaluate(() => document.querySelector(".al-options").style.getPropertyValue("--as-map-fill")), "");
+
   // Segmented controls: the pill sits under the pressed option and moves with it.
   await page.setViewportSize({ width: 1280, height: 800 });
   const pill = selector => page.evaluate(selector => {
@@ -682,6 +701,15 @@ test("Setup keeps a fitting route column in view on a wide window, and segmented
     await page.waitForTimeout(100);
     const p = await pill(".as-nav");
     assert.ok(p.pilled && p.offset < 1.5 && p.width < 1.5 && p.pressed === area, area + ": " + JSON.stringify(p));
+    // This browser has no WebGL: once the 3D model has given up, the Garage shows its flat picture of the kit,
+    // never an empty stage with rotate and view controls that do nothing.
+    if (area === "Garage") {
+      await page.waitForFunction(() => {
+        const stage = document.querySelector(".ag-display");
+        return stage?.offsetHeight > 100 && !stage.querySelector("canvas[role=img]:not([hidden])");
+      });
+      assert.equal(await page.locator(".ag-camera").isVisible(), false);
+    }
   }
   // Rows that change places glide on a spring, and only with motion allowed.
   const glide = () => page.evaluate(async () => {

@@ -67,12 +67,20 @@ dialog.ah-dialog {
   dialog.ah-dialog {background:linear-gradient(150deg,#164457,#092338 48%,#08182c);border-color:var(--ah-line);-webkit-backdrop-filter:none;backdrop-filter:none}
   .ah-dialog button:not(.ah-main,.ah-retry) {background:#14344d;border-color:var(--ah-line)}
 }
-/* Motion: the sheet springs in; buttons squish when pressed. */
+/* Motion: the sheet springs in and leaves the way it came, as the sign-in and phone sheets do; buttons squish
+   when pressed. The entrance is a keyframe animation because these rules can arrive after the sheet has opened
+   (astra-club.js adds them on first use); the exit is a transition, so a close while the sheet is still arriving
+   leaves from where it is. astra-club.js keeps the closed sheet in the page until it has gone. */
 @media (prefers-reduced-motion:no-preference) {
   dialog.ah-dialog[open] {animation:ah-in var(--ifl-dur-bounce) var(--ifl-ease-bounce)}
   dialog.ah-dialog[open]::backdrop {animation:ah-fade .28s ease-out}
   @keyframes ah-in {from {opacity:0;transform:scale(.92) translateY(18px)}}
   @keyframes ah-fade {from {opacity:0}}
+  dialog.ah-dialog:not([open]) {
+    opacity:0;transform:scale(.95) translateY(8px);pointer-events:none;
+    transition:opacity var(--ifl-dur-exit) var(--ifl-ease-exit),transform var(--ifl-dur-exit) var(--ifl-ease-exit),overlay .24s allow-discrete,display .24s allow-discrete;
+  }
+  dialog.ah-dialog:not([open])::backdrop {opacity:0;transition:opacity .24s ease-out,overlay .24s allow-discrete,display .24s allow-discrete}
   .ah-dialog button {transition:transform var(--ifl-dur-bounce) var(--ifl-ease-bounce),box-shadow .18s}
   .ah-dialog button:active:enabled {transform:scale(var(--ifl-press-scale));transition-duration:.12s,.18s}
 }

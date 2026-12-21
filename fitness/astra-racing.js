@@ -459,8 +459,11 @@ export function virtualPosition(st,peers){
 // (a shared place stays shared), or from its order when it gives none.
 export function podium(ranked,mine=r=>r.id===0){
   const placed=ranked.map((r,i)=>({...r,place:r.place??i+1}));
-  const you=placed.find(mine);
-  return {top:placed.slice(0,3).map(r=>({...r,mine:!!mine(r)})),place:you?.place??null,total:placed.length};
+  const you=placed.find(mine),top=placed.slice(0,3);
+  // A dead heat can run past the third step. When you share its place you stand on it, rather than
+  // reading "You finished 3rd" under a third step that names someone else.
+  if(you&&top.length===3&&!top.includes(you)&&you.place===top[2].place)top[2]=you;
+  return {top:top.map(r=>({...r,mine:!!mine(r)})),place:you?.place??null,total:placed.length};
 }
 export const ordinal=n=>n+(n%100>=11&&n%100<=13?"th":["th","st","nd","rd"][n%10]||"th");
 // A finish moment: the top three on podium steps that grow in, and your own place beneath.
@@ -487,7 +490,8 @@ export function virtualFinish(st,peers){
   // A team without three finishers has no time and no place yet.
   const placed=team?ranked.filter(r=>r.seconds):ranked;
   return h("div.ax-finish",{},
-    podiumCard(races[format][0],podium(placed),value,{team,provisional})||h("strong",{},races[format][0]+(provisional?" · Provisional":"")),
+    // "of 7" counts every team in the trial, not only those with a time so far.
+    podiumCard(races[format][0],{...podium(placed),total:ranked.length},value,{team,provisional})||h("strong",{},races[format][0]+(provisional?" · Provisional":"")),
     ranked.map((r,i)=>(i>=3&&!r.id||team&&!r.seconds&&!r.id)&&h("div.ax-split",{},
       h("b",{},(!team||r.seconds?i+1+". ":"")+r.name),h("span",{},value(r)))),
     provisional&&h("small",{},"The final result is calculated on save. See it in Race format on your next ride."));

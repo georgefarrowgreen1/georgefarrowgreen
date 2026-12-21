@@ -302,29 +302,45 @@ export function fittingRoom({kit,style,view,label,select,btn,update,book,setting
   for(const [part,name,degrees] of shots)views.append(btn(name,()=>inspect(part,degrees)));
   inspect(view.focus,view.angle);
   slider.oninput=()=>turn(slider.valueAsNumber);
+  let failures=0;
   const reset=()=>{
+    watcher.disconnect();
     drag=null;model?.destroy();model=null;
     canvas?.remove();canvas=null;
     camera.hidden=true;flat.hidden=false;
   };
+  const steer=target=>{
+    target.onpointerdown=e=>{
+      if(!e.isPrimary)return;
+      drag={x:e.clientX,angle:view.angle};
+      target.setPointerCapture(e.pointerId);
+    };
+    target.onpointermove=e=>{
+      if(drag&&e.isPrimary)turn(drag.angle+360*(e.clientX-drag.x)/target.clientWidth);
+    };
+    target.onlostpointercapture=()=>drag=null;
+    target.addEventListener("webglcontextlost",()=>{if(!disposed)reset();},{once:true});
+  };
+  // The renderer can give up after it has been handed the canvas (WebGPU starts asynchronously; with no adapter
+  // it falls back to WebGL on a fresh canvas, and with neither it hides the canvas). Follow it: steer the canvas
+  // actually on screen, and go back to the flat picture, without its rotation controls, when there is none.
+  const watcher=new MutationObserver(()=>{
+    if(!model)return;
+    const live=display.querySelector("canvas[role=img]");
+    if(!live||live.hidden){failures++;reset();}
+    else if(live!==canvas){canvas=live;steer(live);}
+  });
   // Only allocate a GL context when the Garage tab is actually visible.
   function activate(show){
-    if(!show){reset();return;}
-    if(disposed||model||!hero.isConnected)return;
+    if(!show){failures=0;reset();return;}
+    // (a renderer that keeps failing isn't retried on every layout change)
+    if(disposed||model||failures>1||!hero.isConnected)return;
     canvas=h("canvas",{width:920,height:510,role:"img","aria-label":"Your rider and bike"});
     display.append(canvas);
     try{model=garageView(canvas,kit,preview(),view.angle,view.focus);}catch{model=null;}
     if(!model){reset();return;}
-    canvas.onpointerdown=e=>{
-      if(!e.isPrimary)return;
-      drag={x:e.clientX,angle:view.angle};
-      canvas.setPointerCapture(e.pointerId);
-    };
-    canvas.onpointermove=e=>{
-      if(drag&&e.isPrimary)turn(drag.angle+360*(e.clientX-drag.x)/canvas.clientWidth);
-    };
-    canvas.onlostpointercapture=()=>drag=null;
-    canvas.addEventListener("webglcontextlost",()=>{if(!disposed)reset();},{once:true});
+    steer(canvas);
+    watcher.observe(display,{childList:true,attributes:true,subtree:true,attributeFilter:["hidden"]});
     flat.hidden=true;camera.hidden=false;
     turn(view.angle);
   }
