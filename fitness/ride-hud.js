@@ -58,7 +58,7 @@ export const HUD_CSS = `
 .rh-meter .rh-at:before{content:"";position:absolute;top:0;left:-1.5px;width:3px;height:12px;border-radius:2px;background:#fff;box-shadow:0 0 6px #0006}
 .rh-cell .rh-glow{position:absolute;inset:6px 4px 50px;border-radius:20px;opacity:0;pointer-events:none}
 .rh-cell[hidden]{display:none}
-.rh-dock{transition:opacity .45s ease,translate .5s cubic-bezier(.2,.9,.3,1)}
+.rh-dock{transition:opacity .45s ease,translate var(--ifl-dur-spring,.46s) var(--ifl-ease-spring,cubic-bezier(.2,.9,.3,1))}
 .rh-sleep .rh-dock{opacity:0;translate:0 14px;pointer-events:none}
 .rh-sleep .rh-dock:focus-within{opacity:1;translate:0;pointer-events:auto}
 @media (max-width:600px){
@@ -97,18 +97,19 @@ const hs = (spec, { style, ...props } = {}, ...kids) => {
 };
 
 const calm = () => !!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-// The shared spring easings (interface.css's motion tokens), read once; close
+// The shared easings (interface.css's motion tokens), read once; close
 // cubic-bezier stand-ins where the page doesn't carry them or can't do linear().
+// exit is the token for leaving: it accelerates away.
 let springs;
 export function spring(kind = "spring") {
   if (!springs) {
-    const fall = { spring: "cubic-bezier(.2,1.05,.3,1)", bounce: "cubic-bezier(.2,1.35,.35,1)", smooth: "cubic-bezier(.2,.9,.3,1)" };
+    const fall = { spring: "cubic-bezier(.2,1.05,.3,1)", bounce: "cubic-bezier(.2,1.35,.35,1)", smooth: "cubic-bezier(.2,.9,.3,1)", exit: "cubic-bezier(.4,0,.9,.4)" };
     springs = { ...fall };
     try {
       const css = getComputedStyle(document.documentElement);
       for (const k of Object.keys(fall)) {
         const v = css.getPropertyValue("--ifl-ease-" + k).trim();
-        if (v.startsWith("linear(") && CSS.supports("transition-timing-function", v)) springs[k] = v;
+        if ((k === "exit" ? v.startsWith("cubic-bezier(") : v.startsWith("linear(")) && CSS.supports("transition-timing-function", v)) springs[k] = v;
       }
     } catch {}
   }
@@ -153,7 +154,7 @@ export function pulses(host, { limit = 2, glow } = {}) {
     };
     const out = play(p.el, calm() ? [{ opacity: 1 }, { opacity: 0 }] :
       [{ opacity: 1, transform: "none", filter: "blur(0)" }, { opacity: 0, transform: "translateY(-22px) scale(.93)", filter: "blur(8px)" }],
-      { duration: calm() ? 160 : 340, easing: "cubic-bezier(.5,0,.8,.4)", fill: "forwards" });
+      { duration: calm() ? 160 : 340, easing: spring("exit"), fill: "forwards" });
     if (out) out.onfinish = done; else done();
   }
   function fill(p, d) {
@@ -242,7 +243,7 @@ export function hudBar(cells) {
     if (!g) { g = h("i.rh-glow"); p.cell.prepend(g); }
     g.style.background = `radial-gradient(closest-side,${ink}55,transparent)`;
     play(g, [{ opacity: 0, scale: .8 }, { opacity: 1, scale: 1.05, offset: .3 }, { opacity: 0, scale: 1.15 }], { duration: 1500, easing: "ease-out" });
-    play(p.value, [{ scale: 1 }, { scale: 1.07, offset: .25 }, { scale: 1 }], { duration: 700, easing: "cubic-bezier(.2,1.4,.3,1)" });
+    play(p.value, [{ scale: 1 }, { scale: 1.07, offset: .25 }, { scale: 1 }], { duration: 700, easing: spring("bounce") });
     play(p.value, [{ translate: "0 0" }, { translate: "0 -2px", offset: .25 }, { translate: "0 0" }], { duration: 700, easing: spring("bounce"), composite: "add" });
   };
   let shape = "";

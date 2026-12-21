@@ -3,7 +3,8 @@
 // Playwright answers every request locally, as in astra-web.mjs. It reports layout problems
 // (horizontal overflow, small tap targets, unlabelled controls) beside each shot, in <out-dir>/report.json.
 // MOTION=1 saves frames part-way through Home's, the menu's and setup's transitions; CHALLENGES=1 visits every
-// page under Challenges & events; EVAL='<expression>' prints its value on signed-in Home at each size.
+// page under Challenges & events; EVAL='<expression>' prints its value on signed-in Home at each size; SHEETS=1 checks
+// the in-ride bottom sheet at 390 and 820 px (phones and split views) and saves its states.
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { chromium } from "playwright";
@@ -220,6 +221,106 @@ if (process.env.CHALLENGES) {
   await browser.close();
   for (const r of report) console.log(r.name, JSON.stringify({ ...r, name: undefined }));
   process.exit(0);
+}
+if (process.env.SHEETS) {
+  // The in-ride bottom sheet on phones and split views (880 px wide or less, alpine.js rideSheet): it opens at half
+  // height (automated browsers start with the ride controls out), its handle toggles full height, a drag down, Escape,
+  // Close or a tap on the scene puts it away and focus goes back to the settings button; while it is out the ride bar
+  // steps aside, Pulses shrink to a pill above it, and nothing scrolls sideways. Screenshots of each state in <out-dir>.
+  const failures = [];
+  const expect = (ok, message) => { if (!ok) failures.push(message); };
+  for (const size of [[390, 844], [820, 1180]].filter(([w]) => !only || String(w) === only)) {
+    const tag = size[0];
+    const { page, context } = await open(size, { me: meAnswer() });
+    await btn(page, "Set up ride").click();
+    const setup = dlg(page, "Set up ride");
+    await btn(setup, "Start ride").click();
+    const ride = page.locator("dialog.rr[open]");
+    await btn(ride, "Pause").waitFor();
+    await ride.locator(".al-load").waitFor({ state: "hidden" });
+    const facts = () => page.evaluate(() => {
+      const box = el => { const r = el?.getBoundingClientRect(); return r && { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height }; };
+      const doc = document.documentElement, dialog = document.querySelector("dialog.rr[open]");
+      const panel = document.querySelector(".al-hud"), sheet = document.querySelector(".al-sheet"), bar = document.querySelector(".rh-bar");
+      const pulse = document.querySelector(".rh-pulse"), top = document.querySelector(".al-top");
+      return { overflow: Math.max(doc.scrollWidth - doc.clientWidth, dialog.scrollWidth - dialog.clientWidth),
+        panel: box(panel), sheet: box(sheet), snap: sheet.dataset.snap, open: sheet.classList.contains("al-sheet-open"),
+        shown: getComputedStyle(sheet).visibility === "visible", bar: box(bar), barOpacity: +getComputedStyle(bar).opacity,
+        barPointer: getComputedStyle(bar).pointerEvents, pulse: pulse && box(pulse), header: box(top),
+        focus: document.activeElement?.getAttribute("aria-label") || document.activeElement?.className || "" };
+    });
+    const settle = async test => { await page.waitForFunction(test, null, { timeout: 8000 }).catch(() => {}); await page.waitForTimeout(250); };
+    const overlaps = (a, b) => a && b && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 1 && Math.min(a.right, b.right) > Math.max(a.left, b.left) + 1;
+
+    // Half height, with a Pulse as a one-line pill above it.
+    await settle(() => document.querySelector(".al-sheet.al-sheet-open"));
+    await btn(ride, "U-turn").click();
+    await settle(() => document.querySelector(".al-sheeted .rh-pulse")?.getAnimations().every(a => a.playState === "finished") &&
+      +getComputedStyle(document.querySelector(".rh-bar")).opacity < .02);
+    let f = await facts();
+    expect(f.open && f.snap === "half" && Math.abs(f.sheet.height - f.panel.height / 2) <= 2, `${tag}: the sheet opens at half height ${JSON.stringify(f.sheet)}`);
+    expect(f.overflow <= 1, `${tag}: no horizontal overflow with the sheet at half height (${f.overflow})`);
+    expect(f.barOpacity < .02 && f.barPointer === "none", `${tag}: the ride bar steps aside under the sheet (${f.barOpacity}, ${f.barPointer})`);
+    expect(f.pulse && f.pulse.height <= 48 && f.pulse.bottom <= f.sheet.top && f.pulse.top >= f.header.bottom, `${tag}: the Pulse is a pill under the title, above the sheet ${JSON.stringify(f.pulse)}`);
+    expect(await btn(ride, "Expand panel").evaluate(el => el.offsetWidth >= 44 && el.offsetHeight >= 44 && getComputedStyle(el).touchAction === "none"), `${tag}: the handle is a 44 px target that takes the drag`);
+    await shot(page, `sheet-half-${tag}`);
+
+    // The handle toggles full height, and back.
+    await btn(ride, "Expand panel").click();
+    await settle(() => { const s = document.querySelector(".al-sheet"); return s.dataset.snap === "full" && s.offsetHeight > innerHeight * .8; });
+    f = await facts();
+    expect(f.snap === "full" && f.sheet.top <= f.panel.top + 40 && f.sheet.bottom >= f.panel.bottom - 1, `${tag}: the handle opens it to full height ${JSON.stringify(f.sheet)}`);
+    expect(f.overflow <= 1, `${tag}: no horizontal overflow at full height (${f.overflow})`);
+    await shot(page, `sheet-full-${tag}`);
+    await btn(ride, "Shrink panel").click();
+    await settle(() => { const s = document.querySelector(".al-sheet"); return s.dataset.snap === "half" && Math.abs(s.offsetHeight - s.parentElement.clientHeight / 2) < 2; });
+    expect((await facts()).snap === "half", `${tag}: the handle shrinks it back to half height`);
+
+    // Dragged down, it follows the pointer, then closes; the ride bar comes back.
+    const grip = await btn(ride, "Expand panel").boundingBox(), x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down();
+    for (let i = 1; i <= 6; i++) { await page.mouse.move(x, y + i * 20); await page.waitForTimeout(20); }
+    const held = (await facts()).sheet.height;
+    expect(Math.abs(held - (f.panel.height / 2 - 120)) <= 6, `${tag}: the sheet follows the pointer as it's dragged (${held})`);
+    await shot(page, `sheet-drag-${tag}`);
+    for (let i = 7; i <= 14; i++) { await page.mouse.move(x, y + i * 20); await page.waitForTimeout(10); }
+    await page.mouse.up();
+    await settle(() => !document.querySelector(".al-sheet.al-sheet-open") && +getComputedStyle(document.querySelector(".rh-bar")).opacity > .98);
+    f = await facts();
+    expect(!f.open && !f.shown, `${tag}: dragging the handle down closes the sheet`);
+    expect(f.barOpacity > .98 && f.barPointer !== "none" && !overlaps(f.bar, f.shown ? f.sheet : null), `${tag}: the ride bar is back once it closes`);
+    expect(f.focus === "Ride controls", `${tag}: focus goes back to the settings button (${f.focus})`);
+    expect(f.overflow <= 1, `${tag}: no horizontal overflow with the sheet closed (${f.overflow})`);
+    await shot(page, `sheet-closed-${tag}`);
+
+    // Opened by the settings button, focus moves into it; Escape, Close and a tap on the scene each put it away.
+    for (const how of ["Escape", "Close panel", "scene"]) {
+      await btn(ride, "Ride controls").click();
+      await settle(() => document.querySelector(".al-sheet.al-sheet-open"));
+      expect(await page.evaluate(() => document.querySelector(".al-sheet").contains(document.activeElement)), `${tag}: opening moves focus into the sheet`);
+      if (how === "Escape") await page.keyboard.press("Escape");
+      else if (how === "Close panel") await btn(ride, how).click();
+      else {
+        const spot = await page.evaluate(() => { const s = document.querySelector(".al-sheet").getBoundingClientRect();
+          for (let y = s.top - 12; y > 0; y -= 24) for (let x = 20; x < innerWidth; x += 30)
+            if (document.elementFromPoint(x, y)?.classList.contains("al-scrim")) return { x, y };
+          return null; });
+        expect(spot, `${tag}: the scene around the sheet can be tapped`);
+        if (spot) await page.mouse.click(spot.x, spot.y);
+      }
+      await settle(() => !document.querySelector(".al-sheet.al-sheet-open"));
+      f = await facts();
+      expect(!f.open && f.focus === "Ride controls", `${tag}: ${how} closes the sheet and returns focus (${f.focus})`);
+      expect(await dlg(page, "Ride paused").count() === 0, `${tag}: ${how} doesn't pause or leave the ride`);
+    }
+    report.push({ name: `sheets-${tag}`, errors: page.errors.splice(0) });
+    await context.close();
+  }
+  await browser.close();
+  for (const r of report) if (r.errors?.length) failures.push(r.name + ": " + r.errors.join("; "));
+  for (const message of failures) console.log("FAIL", message);
+  console.log(failures.length ? `FAILS ${failures.length}` : "PASS in-ride bottom sheet at 390 and 820 px");
+  process.exit(failures.length ? 1 : 0);
 }
 if (process.env.EVAL) {
   for (const size of sizes) {

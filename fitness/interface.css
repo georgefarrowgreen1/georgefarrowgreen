@@ -1078,9 +1078,9 @@ dialog.ac-screen[open] {display:flex;flex-direction:column;gap:var(--ac-gap)}
   .ac-screen [data-page=Customise] .ac-control {align-self:center;display:grid}
 }
 @media(prefers-reduced-motion:no-preference) {
-  .ac-screen button {transition:transform .26s cubic-bezier(.2,.9,.3,1.4),filter .18s ease}
+  .ac-screen button {transition:transform var(--ifl-dur-quick) var(--ifl-ease-bounce),filter .18s ease}
   .ac-screen button:active {transform:translateY(1px);filter:brightness(1.1);transition-duration:.08s}
-  .ac-screen .ac-haptic input::before {transition:transform .22s cubic-bezier(.2,.9,.3,1.2)}
+  .ac-screen .ac-haptic input::before {transition:transform var(--ifl-dur-quick) var(--ifl-ease-spring)}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
   dialog.ac-screen {
@@ -1254,7 +1254,7 @@ dialog.ac-screen {--ac-note-top:calc(max(env(safe-area-inset-top),14px) + 58px)}
 .ac-screen .ac-note-out,.ac-screen .ac-note-done {opacity:0;scale:.96;translate:0 -12px}
 .ac-screen .ac-note-swipe {opacity:0;translate:110% 0}
 @media (prefers-reduced-motion:no-preference) {
-  .ac-screen .ac-note {animation:ac-note-in .42s cubic-bezier(.2,.9,.25,1.15)}
+  .ac-screen .ac-note {animation:ac-note-in var(--ifl-dur-spring) var(--ifl-ease-bounce)}
   @keyframes ac-note-in {from {opacity:0;translate:0 -26px;scale:.94}}
 }
 /* the next move, first: how far, which way, onto what; the road you're on beneath it */
