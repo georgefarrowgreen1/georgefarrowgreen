@@ -302,6 +302,16 @@ async function featureShots(dir){
     await p.evaluate(b=>window.zwift.press(b),right(false));
     await turn.locator('button[data-button="picked"][data-plan="fit"][aria-pressed="true"]').waitFor();
     await p.screenshot({path:dir+"/chooser-plan-confirm.png"});
+    // Z's long press is "Pause or resume": it pauses, and the same press brings the ride back.
+    const z=held=>[0x07,8,0,0x10,1,0x18,held?0:1,0x20,1,0x28,1,0x30,1,0x38,1,0x40,0];
+    const paused=dialog.getByText("Ride paused",{exact:true});
+    await p.evaluate(b=>window.zwift.press(b),z(true));
+    await paused.waitFor();
+    await p.evaluate(b=>window.zwift.press(b),z(false));
+    await p.evaluate(b=>window.zwift.press(b),z(true));
+    await paused.waitFor({state:"hidden"});
+    await dialog.getByRole("button",{name:"Pause",exact:true}).waitFor();
+    await p.evaluate(b=>window.zwift.press(b),z(false));
     const push=ridePayload(shown[0]);
     const page=await p.context().newPage();
     await page.setViewportSize({width:430,height:400});
@@ -748,8 +758,14 @@ async function reconnectRide(kind,width){
     await row.getByText("Stop retrying").waitFor();
     await meter.getByText("Pair",{exact:true}).waitFor();
     assert(!await integrated.isVisible(),"Disconnected trainer cannot supply power");
-    // Closing the ride before a delayed connect returns must release it.
     await waitRadio(()=>!!radio.release);
+    // A reconnect still waiting for its trainer must not hold the ride up.
+    await click("Resume");
+    await source.locator('[role=status]').filter({hasText:/Reconnecting trainer/i}).waitFor();
+    assert(await p.evaluate(()=>!!radio.release),"The same attempt is still waiting");
+    await click("Pause");
+    await dialog.getByText("Ride paused",{exact:true}).waitFor();
+    // Closing the ride before a delayed connect returns must release it.
   }
   await click("Keep for later");
   await dialog.waitFor({state:"hidden"});

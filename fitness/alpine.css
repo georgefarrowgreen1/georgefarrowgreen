@@ -3052,11 +3052,12 @@ dialog.rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-grade {top:calc(100
 .al-glass .al-grade[data-climb=up]::after {content:" · rising";font-weight:560;color:#dbe4ef;}
 .al-glass .al-grade[data-climb=steep]::after {content:" · steep";font-weight:560;color:#ffc58a;}
 .al-glass .al-grade[data-climb=down]::after {content:" · falling";font-weight:560;color:#dbe4ef;}
-/* Sensors only appear for the draft or a dropped link, as one small chip. */
+/* Sensors only appear for the draft or a dropped link, as one small chip:
+   while it reconnects, as it comes back, and when it needs pairing again. */
 dialog.rr .al-hud.al-glass .al-sensors {display:none;}
-dialog.rr .al-hud.al-glass .al-sensors:has(.ac-draft:not([hidden]),.al-source[data-link=reconnecting],.al-source[data-link=waiting]) {display:flex;flex-direction:column;gap:4px;top:calc(var(--top) + 74px);left:var(--left);width:auto;max-width:260px;padding:6px 12px;border-radius:999px;text-align:left;background:#0b1322c9;}
+dialog.rr .al-hud.al-glass .al-sensors:has(.ac-draft:not([hidden]),.al-source[data-link]) {display:flex;flex-direction:column;gap:4px;top:calc(var(--top) + 74px);left:var(--left);width:auto;max-width:260px;padding:6px 12px;border-radius:999px;text-align:left;background:#0b1322c9;}
 dialog.rr .al-hud.al-glass .al-sensors :is(.al-power-history,.al-split) {display:none;}
-dialog.rr .al-hud.al-glass .al-sensors .al-source:not([data-link=reconnecting],[data-link=waiting]) {display:none;}
+dialog.rr .al-hud.al-glass .al-sensors .al-source:not([data-link]) {display:none;}
 dialog.rr .al-hud.al-glass .al-sensors .ac-draft {background:none;padding:0;}
 /* Riders list only with the Riders drawer open. */
 dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .al-crowd {display:none;}
