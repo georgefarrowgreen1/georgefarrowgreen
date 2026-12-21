@@ -209,10 +209,10 @@ await part(1, 'Apps’ tile → Mail in the same document: the header, People’
   ok((await count(p, H.HD_COMPOSE)) === 1 && !(await count(p, H.HD_SETTINGS)) && !(await count(p, H.HD_EDIT)), '1. one act: Write (data-act=compose); no Settings, no Edit (S4-D26)');
   ok((await attrOf(p, H.HD_BACK, 'aria-label')) === 'Back to Apps', '1. Back says “Back to Apps” (§2.1)', await attrOf(p, H.HD_BACK, 'aria-label'));
   const secs = await sections(p);
-  ok(js(secs.map((s) => s.id)) === js(['people', 'updates', 'later', 'done']) && secs[0]?.on === 'true', '1. the switcher: People · Updates · Later · Done, People selected (§2.1, REGISTRY)', js(secs));
-  const badge = await p.waitForFunction(([s, n]) => document.querySelector(s)?.textContent.trim() === String(n), [`${H.hdSec('people')} ${H.SEC_BADGE}`, unread], { timeout: 15000 }).then(() => true, () => false);
-  const named = await p.getByRole('tab', { name: new RegExp(`People, ${unread} unread`) }).count().catch(() => 0);
-  ok(badge && named === 1 && !(await count(p, `${H.hdSec('updates')} ${H.SEC_BADGE}`)) && !(await count(p, `${H.hdSec('later')} ${H.SEC_BADGE}`)), `1. one badge, on People: ${unread}, its tab named “People, ${unread} unread” (S4-D26)`, `${await textOf(p, `${H.hdSec('people')} ${H.SEC_BADGE}`)} ${named}`);
+  ok(js(secs.map((s) => s.id)) === js(['inbox', 'later', 'done', 'sent', 'trash']) && secs[0]?.on === 'true', '1. the switcher: Inbox · Later · Done · Sent · Trash, Inbox selected (§2.1, REGISTRY)', js(secs));
+  const badge = await p.waitForFunction(([s, n]) => document.querySelector(s)?.textContent.trim() === String(n), [`${H.hdSec('inbox')} ${H.SEC_BADGE}`, unread], { timeout: 15000 }).then(() => true, () => false);
+  const named = await p.getByRole('tab', { name: new RegExp(`Inbox, ${unread} unread from people`) }).count().catch(() => 0);
+  ok(badge && named === 1 && !(await count(p, `${H.hdSec('sent')} ${H.SEC_BADGE}`)) && !(await count(p, `${H.hdSec('later')} ${H.SEC_BADGE}`)), `1. one badge, on Inbox: ${unread}, its tab named “Inbox, ${unread} unread from people” (S4-D26)`, `${await textOf(p, `${H.hdSec('inbox')} ${H.SEC_BADGE}`)} ${named}`);
   // (the ▾: the Views sheet, Mail Settings its last row)
   await p.click(H.HD_PICK);
   const views = await sheetUp(p, 'mail-views');
@@ -223,7 +223,7 @@ await part(1, 'Apps’ tile → Mail in the same document: the header, People’
 
   // the lenses by replaceState (S4-D5)
   const len0 = await p.evaluate(() => history.length);
-  for (const [id, url] of [['updates', '/mail/#updates'], ['later', '/mail/#later'], ['done', '/mail/#done'], ['people', '/mail/']]) {
+  for (const [id, url] of [['later', '/mail/#later'], ['done', '/mail/#done'], ['sent', '/mail/#sent'], ['trash', '/mail/#trash'], ['inbox', '/mail/']]) {
     const h0 = (await history(p)).length;
     await p.click(H.hdSec(id));
     const there = await at(p, url);
@@ -299,7 +299,7 @@ await part(2, 'the phone’s reader: pushed and kept, “Back to Mail” with sc
   ok((await readerUp(C.p)) && (await attrOf(C.p, H.HD_BACK, 'aria-label')) === 'Back to Mail', '2. a cold reader: “Back to Mail” (depth 0, S4-D7, C5, C6)', await attrOf(C.p, H.HD_BACK, 'aria-label'));
   const cl = await alive(C.p), ch0 = (await history(C.p)).length;
   await C.p.click(H.HD_BACK);
-  const toPeople = (await at(C.p, '/mail/')) && (await mailUp(C.p)) && (await attrOf(C.p, H.hdSec('people'), 'aria-selected')) === 'true';
+  const toPeople = (await at(C.p, '/mail/')) && (await mailUp(C.p)) && (await attrOf(C.p, H.hdSec('inbox'), 'aria-selected')) === 'true';
   const chs = (await history(C.p)).slice(ch0);
   ok(toPeople && (await cl.same()) && chs.length > 0 && chs.every((x) => x.kind === 'replace'), '2. …its Back: People at /mail/, replacing the address, in the page (never off the site, S4-D7, C4)', js({ url: here(C.p), hs: chs.map((x) => x.kind) }));
   ok((await attrOf(C.p, H.HD_BACK, 'aria-label')) === 'Back to Apps', '2. …then the list’s own Back: “Back to Apps” (the frame’s for a cold screen, stage 1 §3.4)', await attrOf(C.p, H.HD_BACK, 'aria-label'));
@@ -394,7 +394,7 @@ await part(4, 'swipes and the row menu with Undo; the Later sheet; a picture at 
   ok(!!pick && snoozed, `4. “${pick?.trim()}”: the row leaves People, Mail has it in Later`, js({ pick }));
   await p.click(H.hdSec('later'));
   ok(await shown(p, row(b), 15000), '4. …and the Later lens lists it');
-  await p.click(H.hdSec('people')); await mailUp(p);
+  await p.click(H.hdSec('inbox')); await mailUp(p);
 
   // the row menu (press and hold): Done from there, Undo (once People's rows are drawn again after the Later lens)
   const c = await until(firstId, 10000);

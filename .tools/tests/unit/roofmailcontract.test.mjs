@@ -62,7 +62,7 @@ const lazyTargets = (s0) => [...uncomment(s0).matchAll(/fw\.lazy\(\s*(?:async\s*
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/([;{},)\]])[ \t]*\/\/(?![^\n]*["'`])[^\n]*$/gm, '$1');
 const gz = (files) => gzipSync(files.map((f) => strip(read(f))).join('\n'), { level: 9 }).length;
 
-const SECTIONS = [['people', 'People'], ['updates', 'Updates'], ['later', 'Later'], ['done', 'Done']];
+const SECTIONS = [['inbox', 'Inbox'], ['later', 'Later'], ['done', 'Done'], ['sent', 'Sent'], ['trash', 'Trash']];
 const FILES = ['mail.js', 'store.js', 'api.js', 'logic.js', 'actions.js', 'list.js', 'rows.js', 'menus.js', 'icons.js', 'reader.js', 'bodyframe.js', 'outbox.js'].map((f) => `/mail/roof/${f}`);
 const CSS = ['mail.css', 'reader.css', 'mailsheets.css'].map((f) => `/mail/roof/${f}`);
 // (s24-contracts §8: Mail's NET is none, so lazy is every fw.lazy target less files; it overrides s4/spec §4.4's two)
@@ -137,8 +137,8 @@ test('each file exports its frozen names: openers, views, the store’s keys, th
   assert.deepEqual(literalOf(store, 'KEYS'), ['access', 'me', 'counts', 'version', 'offline', 'updatedAt', 'lens', 'filter', 'address', 'box', 'query', 'list', 'threadId', 'thread', 'layout', 'compose', 'sending', 'outbox']);
   assert.equal(literalOf(store, 'CAP'), 262144);
   const storage = store.includes('export function privateJournal')
-    ? '{ replies: "mail:replies:v1", unsent: "mail:unsent:v1", outbox: "mail:outbox:v1", owner: "mail:owner", remoteImages: "mail:remote-images", lens: "mail:lens" }'
-    : '{ replies: "mail:replies", unsent: "mail:unsent", outbox: "mail:outbox", remoteImages: "mail:remote-images", lens: "mail:lens" }';
+    ? '{ replies: "mail:replies:v1", unsent: "mail:unsent:v1", outbox: "mail:outbox:v1", owner: "mail:owner", remoteImages: "mail:remote-images", lens: "mail:place" }'
+    : '{ replies: "mail:replies", unsent: "mail:unsent", outbox: "mail:outbox", remoteImages: "mail:remote-images", lens: "mail:place" }';
   assert.ok(store.includes(`export const STORAGE = ${storage};`));
   assert.match(store, /export const SESSION = \{ verifier: "mail:signin-verifier" \};/);
   // (the API: §4.7's methods, each in createApi's answer; MAIL by modules.js's rule)
@@ -200,10 +200,10 @@ test('the connector: no imports, ≤ 4 KB, the agreed words, Mail’s sections a
     cards: 'How many from people are waiting, and what’s back from Later: numbers only',
     search: 'Conversations already on screen, on this phone; asking Mail is your choice',
     notifications: 'New mail from people and what’s back from Later, through InFlite when you choose',
-    actions: 'Open People, Updates, Later or Done, or a conversation',
-    screens: 'People · Updates · Later · Done',
+    actions: 'Open Inbox, Later, Done, Sent or Trash, or a conversation',
+    screens: 'Inbox · Later · Done · Sent · Trash',
   });
-  assert.deepEqual(connector.aliases, { thread: 'people', settings: 'people', signin: 'people' });
+  assert.deepEqual(connector.aliases, { thread: 'inbox', settings: 'inbox', signin: 'inbox', people: 'inbox', updates: 'inbox', drafts: 'sent' });
   assert.deepEqual(connector.lazy, LAZY);
   assert.ok(!('search' in connector), 'no search: Mail’s provider is only while mounted (S4-D9)');
   assert.equal(connector.mini(null), null);

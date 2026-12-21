@@ -135,7 +135,9 @@ test('text: mailtoDraft, parseAddress, linkify, textToHtml, escapeHtml, hue, ini
   for (const n of [0, 1, 1023, 1024, 50000, 1048576, 5e6]) assert.equal(L.fmtSize(n), A.fmtSize(n));
   for (const p of [null, { name: 'A', email: 'a@b' }, { email: 'a@b' }, {}]) assert.equal(L.displayName(p), A.displayName(p));
   assert.equal(String(L.EMAIL_RE), String(A.EMAIL_RE));
-  assert.deepEqual(L.LENSES, A.LENSES);
+  // InFlite's Inbox (every address, People and Updates together) is the roof's own; the standalone app keeps its tabs
+  assert.deepEqual(L.LENSES[0], { k: 'inbox', label: 'Inbox', icon: 'inbox' });
+  assert.deepEqual(L.LENSES.slice(1), A.LENSES);
 });
 
 // threads in every state, and every view a list can be

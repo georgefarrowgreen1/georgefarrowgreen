@@ -187,8 +187,8 @@ test('stages 2–4: REGISTRY’s Markets, Fitness and Mail exactly; link, stay a
     aliases: { social: 'feed', today: 'you', training: 'you', activities: 'you', progress: 'you', plan: 'you', day: 'you', offer: 'you', settings: 'you', act: 'you' }, stay: ['you', 'today', 'training', 'activities', 'progress'] });
   assert.deepEqual(JSON.parse(JSON.stringify(R.REGISTRY.mail)), { app: 'mail', name: 'Mail', path: '/mail/', link: 'email',
     entry: '/mail/roof/mail.js', connector: '/mail/roof/connector.js', css: ['/mail/roof/mail.css', '/mail/roof/reader.css', '/mail/roof/mailsheets.css'],
-    sections: [['people', 'People'], ['updates', 'Updates'], ['later', 'Later'], ['done', 'Done']],
-    aliases: { thread: 'people', settings: 'people', signin: 'people' }, stay: ['thread'] });
+    sections: [['inbox', 'Inbox'], ['later', 'Later'], ['done', 'Done'], ['sent', 'Sent'], ['trash', 'Trash']],
+    aliases: { thread: 'inbox', settings: 'inbox', signin: 'inbox', people: 'inbox', updates: 'inbox', drafts: 'sent' }, stay: ['thread'] });
   for (const r of Object.values(R.REGISTRY)) {
     assert.ok(Object.isFrozen(r) && Object.isFrozen(r.css) && Object.isFrozen(r.sections) && Object.isFrozen(r.aliases) && r.sections.every(Object.isFrozen), r.app);
     if (r.stay) assert.ok(Object.isFrozen(r.stay));
@@ -281,8 +281,11 @@ test('stages 2–4: the wider arg, after one decodeURIComponent: TSCO.L, ^GSPC, 
     ['/markets/', mk('today', null), '/markets/'],
     ['/fitness/#act=12345', { kind: 'app', app: 'fitness', section: 'you', key: 'act', arg: '12345', query: '' }, '/fitness/#act=12345'],
     ['/fitness/#settings=numbers', { kind: 'app', app: 'fitness', section: 'you', key: 'settings', arg: 'numbers', query: '' }, '/fitness/#settings=numbers'],
-    ['/mail/#thread=0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b', { kind: 'app', app: 'mail', section: 'people', key: 'thread', arg: '0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b', query: '' }, '/mail/#thread=0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b'],
-    ['/mail/#people', { kind: 'app', app: 'mail', section: 'people', key: 'people', arg: null, query: '' }, '/mail/'],
+    ['/mail/#thread=0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b', { kind: 'app', app: 'mail', section: 'inbox', key: 'thread', arg: '0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b', query: '' }, '/mail/#thread=0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b'],
+    ['/mail/#people', { kind: 'app', app: 'mail', section: 'inbox', key: 'people', arg: null, query: '' }, '/mail/#people'],
+    ['/mail/#inbox', { kind: 'app', app: 'mail', section: 'inbox', key: 'inbox', arg: null, query: '' }, '/mail/'],
+    ['/mail/#drafts', { kind: 'app', app: 'mail', section: 'sent', key: 'drafts', arg: null, query: '' }, '/mail/#drafts'],
+    ['/mail/#trash', { kind: 'app', app: 'mail', section: 'trash', key: 'trash', arg: null, query: '' }, '/mail/#trash'],
   ];
   for (const [href, route, back] of cases) {
     assert.deepEqual(R.parse(href, on), route, href);
@@ -295,7 +298,7 @@ test('stages 2–4: the wider arg, after one decodeURIComponent: TSCO.L, ^GSPC, 
   // (You's arg as stage 1: [\w-] only)
   assert.deepEqual(R.parse('/#you=a.b', on), tab('you')); assert.equal(R.format(tab('you', 'a.b')), '/#you');
   // (the D6 tidy's call for Mail's People and a spread reader route whose section changed)
-  assert.equal(R.format({ app: 'mail', section: 'people' }), '/mail/');
+  assert.equal(R.format({ app: 'mail', section: 'inbox' }), '/mail/');
   assert.equal(R.format({ kind: 'app', app: 'mail', section: 'later', key: 'thread', arg: 'x' }), '/mail/#later');
   assert.equal(R.format({ app: 'markets', key: 's', arg: 'TSCO.L' }), '/markets/#s=TSCO.L');
 });

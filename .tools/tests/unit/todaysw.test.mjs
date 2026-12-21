@@ -90,7 +90,7 @@ function worker(net, { windows = [] } = {}) {
     await Promise.all(waits);
     return res;
   };
-  const get = (path, mode = 'cors') => send('fetch', { request: { method: 'GET', url: `${ORIGIN}${path}`, mode } });
+  const get = (path, mode = 'cors', clientId = '') => send('fetch', { clientId, request: { method: 'GET', url: `${ORIGIN}${path}`, mode } });
   return { send, get, stores, fetchInit, shown, asked, opened, posts, wins, subscribed: () => subscribed };
 }
 
@@ -475,6 +475,27 @@ test('stages 2–4: Markets’ and Fitness’s files kept in roof-<app>-<build> 
 
 // ---- stage 3 (s3 spec §6.3, risk I11, build I17): Chats ----
 const s3Case = s24Case || (!S3 && 'the inflite repo beside is from before stage 3 (sw.js MODS without chats)');
+test('One roof: a page given a kept build’s file, with no answer, is given that build’s files after, never the network’s newer ones beside them; another page, the network’s', { skip: roofCase }, async () => {
+  let mode = 'down';
+  const w = worker((path) => {
+    if (mode === 'down') throw new TypeError('Load failed');
+    return okFile(`${path} (network)`);
+  });
+  w.stores.set('roof-mail-2.33.4', new Map([['/mail/roof/logic.js', okFile('/mail/roof/logic.js (2.33.4)')], ['/mail/roof/list.js', okFile('/mail/roof/list.js (2.33.4)')]]));
+  // (a phone waking: the page's first ask has no answer, and it's given the kept copy)
+  assert.equal(await (await w.get('/mail/roof/logic.js', 'cors', 'page-a')).text(), 'file /mail/roof/logic.js (2.33.4)');
+  mode = 'up';
+  // (the network back: that page is given the same build's files, where it has them, and the network's for the rest)
+  assert.equal(await (await w.get('/mail/roof/list.js', 'cors', 'page-a')).text(), 'file /mail/roof/list.js (2.33.4)', 'one build for the page');
+  assert.equal(await (await w.get('/mail/roof/menus.js', 'cors', 'page-a')).text(), 'file /mail/roof/menus.js (network)', 'not kept: the network');
+  // (another page, and another app's files on the first page: the network first, as ever)
+  assert.equal(await (await w.get('/mail/roof/list.js', 'cors', 'page-b')).text(), 'file /mail/roof/list.js (network)');
+  w.stores.set('roof-weather-1.64', new Map([['/weather/data.js', okFile('/weather/data.js (kept)')]]));
+  assert.equal(await (await w.get('/weather/data.js', 'cors', 'page-a')).text(), 'file /weather/data.js (network)');
+  // (a page with no id (none given): the network first)
+  assert.equal(await (await w.get('/mail/roof/list.js')).text(), 'file /mail/roof/list.js (network)');
+});
+
 test('stage 3: Chats’ document /chats/ as the others’ (the network, else the copy of /), never with ?engine and never /chats/in/; its files kept (roof/* and its own <name>.js|css only) and served network first, plain or ?v=<12 hex>, the kept copy by path', { skip: s3Case }, async () => {
   let mode = 'up';
   const w = worker((path) => {
