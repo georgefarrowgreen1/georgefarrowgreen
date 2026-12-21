@@ -53,6 +53,10 @@ function savedRide(start){
   return {meta,body:Buffer.from(fitFromActivity(activity,sum)).toString("base64")};
 }
 const uploads=calls=>calls.filter(q=>q.action==="api"&&q.path==="/api/fitness/acts").length;
+// Wait for something to happen, not for a fixed time: a loaded machine is slow to start the first upload.
+async function until(check,ms=8000){
+  for(const end=Date.now()+ms;!check()&&Date.now()<end;)await wait(10);
+}
 
 test("Signing out while a ride uploads keeps the ride and puts no sync error on the sign-in screen",async()=>{
   let release;
@@ -62,7 +66,7 @@ test("Signing out while a ride uploads keeps the ride and puts no sync error on 
   });
   page.store.set("alex/pending",JSON.stringify([savedRide(Date.UTC(2026,0,9,18))]));
   await window.astraSignedIn({id:"alex",name:"Alex"});
-  await wait(50);
+  await until(()=>uploads(page.calls)===1);
   assert.equal(uploads(page.calls),1,"the waiting ride starts to upload at sign-in");
   // The network returns: a second sync waits behind the upload in flight.
   page.fire("online");
@@ -82,7 +86,8 @@ test("A session that ends during a background upload reloads once and keeps the 
   });
   page.store.set("alex/pending",JSON.stringify([savedRide(Date.UTC(2026,0,10,18))]));
   await window.astraSignedIn({id:"alex",name:"Alex"});
-  await wait(100);
+  await until(()=>page.state.reloads===1);
+  await wait(50);
   assert.equal(uploads(page.calls),1);
   assert.equal(page.state.reloads,1,"the page returns to sign-in once");
   assert.equal(JSON.parse(page.store.get("alex/pending")).length,1,"the ride is still waiting to sync");
