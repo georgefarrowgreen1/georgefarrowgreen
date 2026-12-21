@@ -56,6 +56,14 @@ export const HUD_CSS = `
 .rh-meter .rh-band{position:absolute;top:0;bottom:0;border-radius:4px;background:#8ef5cf}
 .rh-meter .rh-at{position:absolute;inset:-4px 0;transform:translateX(var(--at,50%));transition:transform .5s var(--ifl-ease-spring,cubic-bezier(.2,.9,.3,1));pointer-events:none}
 .rh-meter .rh-at:before{content:"";position:absolute;top:0;left:-1.5px;width:3px;height:12px;border-radius:2px;background:#fff;box-shadow:0 0 6px #0006}
+.rh-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.rh-roll{display:inline-flex;align-items:baseline}
+.rh-d,.rh-c{position:relative;display:inline-block;font-style:normal}
+.rh-d{clip-path:inset(-.04em -.12em)}
+.rh-d:after{content:"0";content:"0"/"";visibility:hidden}.rh-c:after{content:attr(data-c);content:attr(data-c)/""}
+.rh-d:before{content:"0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9\\A 0";content:"0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9\\A 0"/"";position:absolute;left:0;top:0;width:100%;white-space:pre;text-align:left;
+ translate:0 calc(var(--d,0)*-1lh);transition:translate var(--rh-roll,.45s) var(--rh-ease,cubic-bezier(.2,1.05,.3,1))}
+.rh-d.rh-snap:before{transition:none}
 .rh-cell .rh-glow{position:absolute;inset:6px 4px 50px;border-radius:20px;opacity:0;pointer-events:none}
 .rh-cell[hidden]{display:none}
 .rh-dock{transition:opacity .45s ease,translate .5s cubic-bezier(.2,.9,.3,1)}
@@ -71,7 +79,7 @@ export const HUD_CSS = `
 @media (min-width:600px) and (max-width:1100px){.rh-cell{width:120px}.rh-cell .rh-v b{font-size:32px}.rh-cell.rh-main .rh-v b{font-size:54px}.rh-cell.rh-wide{display:none}}
 @media (max-width:1700px){.rh-cell.rh-wide{display:none}}
 @media (min-width:2000px){.rh-bar{scale:1.25;transform-origin:50% 100%}.rh-pulses{scale:1.2;transform-origin:50% 0}}
-@media (prefers-reduced-motion:reduce){.rh-dock{transition:opacity .2s}.rh-sleep .rh-dock{translate:0}.rh-meter .rh-at{transition:none}}
+@media (prefers-reduced-motion:reduce){.rh-dock{transition:opacity .2s}.rh-sleep .rh-dock{translate:0}.rh-meter .rh-at{transition:none}.rh-d:before{transition:none}}
 @media (pointer:coarse){.rh-pulse button{min-height:44px;padding-inline:16px}}
 `;
 
@@ -213,6 +221,100 @@ export function pulses(host, { limit = 2, glow } = {}) {
   };
 }
 
+// Rolling digits. Each digit stays its real character (so the text, copying
+// and screen readers get the plain value) and is drawn as a clipped 0–9
+// column that rolls, like a watch, to the new digit. Leading digits appear
+// only when the value has them; ":", "." and "—" stay still.
+const isDigit = ch => ch >= "0" && ch <= "9";
+const amount = s => {
+  const n = Number(String(s).replace(/[^\d]/g, ""));
+  return String(s).trim().startsWith("-") || String(s).startsWith("−") ? -n : n;
+};
+// For each character of next, the character in the same place of prev,
+// counting from the right so units stay over units (9:59 → 10:00).
+export function digitColumns(prev, next) {
+  const a = [...String(prev ?? "")], b = [...String(next ?? "")], shift = a.length - b.length;
+  return b.map((ch, i) => ({ ch, was: a[i + shift] ?? null, digit: isDigit(ch) }));
+}
+// How a change should move: "quiet" for a nudge, "big" for a jump (a power
+// surge or a reading arriving), "roll" otherwise and for clocks.
+export function rollTier(prev, next) {
+  const plain = /^-?\d+(\.\d+)?$/;
+  if (!plain.test(String(prev)) || !plain.test(String(next))) return "roll";
+  const a = Number(prev), b = Number(next), d = Math.abs(b - a), base = Math.max(Math.abs(a), 1);
+  if (d > 60 || d / base > .25) return "big";
+  if (d / base <= .03) return "quiet";
+  return "roll";
+}
+const TIERS = { quiet: [".32s", "smooth"], roll: [".45s", "spring"], big: [".7s", "bounce"] };
+// A digit is an empty slot (sized by an invisible 0, the tabular width) whose
+// column is drawn by CSS; other characters are drawn by CSS too. Only the
+// visually hidden copy of the value is text, so it reads and copies plainly.
+function makeSlot(ch) {
+  const digit = isDigit(ch), el = h(digit ? "i.rh-d" : "i.rh-c");
+  if (digit) el.style.setProperty("--d", ch);
+  else el.dataset.c = ch;
+  return { ch, el, at: digit ? +ch : null };
+}
+// Place a digit's column without a transition (style is flushed for this
+// one element only, never layout).
+function snap(slot, at) {
+  slot.el.classList.add("rh-snap");
+  slot.el.style.setProperty("--d", at);
+  getComputedStyle(slot.el, "::before").translate;
+  slot.el.classList.remove("rh-snap");
+  slot.at = at;
+}
+// Write text into a value element, touching only the digits that changed.
+export function rollText(state, text) {
+  const prev = state.text;
+  if (prev === text) return;
+  state.text = text;
+  const box = state.el;
+  if (!state.copy) {
+    state.copy = document.createTextNode("");
+    state.row = h("span.rh-roll", { "aria-hidden": "true" });
+    box.replaceChildren(h("span.rh-sr", {}, state.copy), state.row);
+  }
+  state.copy.data = text;
+  const old = state.slots || [], still = calm();
+  if (!still) {
+    const tier = rollTier(prev, text);
+    if (state.tier !== tier) {
+      state.tier = tier;
+      box.style.setProperty("--rh-roll", TIERS[tier][0]);
+      box.style.setProperty("--rh-ease", spring(TIERS[tier][1]));
+    }
+  }
+  const up = amount(text) >= amount(prev);
+  const cols = digitColumns(prev, text), shift = old.length - cols.length;
+  const slots = cols.map(({ ch, digit }, i) => {
+    const was = old[i + shift];
+    if (was && was.ch === ch) return was;
+    if (was && digit && isDigit(was.ch)) {
+      const d = +ch;
+      if (still) { was.el.style.setProperty("--d", d); was.at = d; }
+      else {
+        if (was.at === 10) snap(was, 0);
+        let to = d;
+        if (up && was.ch === "9" && d === 0) to = 10;
+        else if (!up && was.ch === "0" && d === 9) snap(was, 10);
+        was.el.style.setProperty("--d", to);
+        was.at = to;
+      }
+      was.ch = ch;
+      return was;
+    }
+    const made = makeSlot(ch);
+    if (was) was.el.replaceWith(made.el);
+    return made;
+  });
+  for (let i = 0; i < shift; i++) old[i].el.remove();
+  const fresh = slots.slice(0, Math.max(0, -shift)).map(s => s.el);
+  if (fresh.length) state.row.prepend(...fresh);
+  state.slots = slots;
+}
+
 // The instrument bar. cells: [{k, label, unit, main, wide, meter:"zones"|"band", band:[from,to]}]
 export function hudBar(cells) {
   hudStyles();
@@ -220,7 +322,7 @@ export function hudBar(cells) {
   const prof = h("div.rh-prof", { "aria-hidden": "true" });
   const el = h("section.rh-bar", { "aria-label": "Ride data" }, prof);
   for (const c of cells) {
-    const value = h("b", { text: "—" }), unit = h("em", { text: c.unit || "" }), sub = h("p");
+    const value = h("b"), unit = h("em", { text: c.unit || "" }), sub = h("p");
     const cell = h(`div.rh-cell${c.main ? ".rh-main" : ""}${c.wide ? ".rh-wide" : ""}`, { "data-k": c.k },
       h("small", { text: c.label }), h("div.rh-v", {}, value, unit));
     let at = null;
@@ -233,7 +335,8 @@ export function hudBar(cells) {
     cell.append(sub);
     sub.hidden = true;
     el.append(cell);
-    parts[c.k] = { cell, value, unit, sub, at };
+    parts[c.k] = { cell, value, unit, sub, at, roll: { el: value } };
+    rollText(parts[c.k].roll, "—");
   }
   const glowCell = (k, ink) => {
     const p = parts[k];
@@ -249,11 +352,12 @@ export function hudBar(cells) {
   return {
     el, glow: glowCell,
     part: k => parts[k],
+    text: k => parts[k]?.roll.text ?? "",
     set(k, value, { unit, sub, at, hidden, tone } = {}) {
       const p = parts[k];
       if (!p) return;
       const text = value == null || value === "" ? "—" : String(value);
-      if (p.value.textContent !== text) p.value.textContent = text;
+      rollText(p.roll, text);
       if (unit != null && p.unit.textContent !== unit) p.unit.textContent = unit;
       if (sub !== undefined) {
         const s = sub || "";

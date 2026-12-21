@@ -2473,6 +2473,23 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
   function mount(host,{pause,lap,adjust,shift,release,hasPlan,control,gearing,gamepad,rejoin,buttons}){
     stopDraw(); cancelAnimationFrame(frame);
     scene?.destroy();scene=null;
+    // Pausing settles the ride before the pause card: the road slows to a
+    // stop, the view softens and the bar steps down, then the ride pauses.
+    // Resuming springs back. Reduced motion, a hidden page and automated
+    // browsers (which read the paused state straight away) pause at once.
+    const halt=pause,hushed=()=>navigator.webdriver||matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let settling=null,settleTimer=0;
+    pause=halt&&(()=>{
+      if(settling)return;
+      if(!active||lost||document.hidden||hushed()){halt();return;}
+      const at=performance.now();
+      settling={at,held:clamp((at-clock)/1000,0,.6),state:{...state},dur:560};
+      panel.classList.add("al-settling");
+      settleTimer=setTimeout(()=>{
+        if(active&&panel.isConnected)halt();
+        if(panel.isConnected){settling=null;panel.classList.remove("al-settling");}
+      },settling.dur);
+    });
     let canvas=h("canvas.al-road",{"aria-label":"Third-person ride through Astra"});
     const panel=h("div.al-hud");
     let rain=weatherLayer(canvas);
@@ -2520,7 +2537,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       {k:"time",label:"Time"},
       {k:hud[1],label:choice(hud[1])[1],unit:choice(hud[1])[2],wide:true}
     ]);
-    for(const k of ["speed","cad","power","hr","time",...hud])data[k]=bar.part(k).value;
+    // Readouts roll their digits: write and read them through the bar.
+    for(const k of ["speed","cad","power","hr","time",...hud])data[k]={get textContent(){return bar.text(k);},set textContent(v){bar.set(k,v);}};
     bar.part("power").cell.classList.add("al-power");
     const heartScale=known?.lthr>=100&&known.lthr<=220?known.lthr:null;
     if(!heartScale)bar.part("hr").cell.querySelector(".rh-meter").hidden=true;
@@ -2867,6 +2885,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     controls.before(desktop.strip);
     panel.append(canvas,zoom,tools,names,sensors,navigation,mapBtn,crowd,forkBox,turnStatus,brakeStatus,foot,gearDock,bar.el,racing,desktop.help,loading);
     panel.classList.add("al-glass");
+    // A resumed ride starts soft and stepped down, and springs back once drawn.
+    const wake=()=>{clearTimeout(wakeTimer);if(panel.classList.contains("al-settled"))requestAnimationFrame(()=>panel.classList.remove("al-settled"));};
+    let wakeTimer=0;
+    if(state.seconds>0&&!hushed()){panel.classList.add("al-settled");wakeTimer=setTimeout(wake,1500);}
     // Group rides, races and events keep their roster on screen.
     panel.classList.toggle("al-social",mode==="friends"||mode==="race"||mode==="twin"||!!event);
     const idle=idleControls(panel);
@@ -2936,7 +2958,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         else if(cmd.kind==="lap")lap();
         else if(mode==="friends"&&Object.hasOwn(reactions,cmd.kind))react(cmd.kind);
       },notice):()=>{};
-    stopDraw=()=>{unbutton();wheel?.release();wheel=null;meetup=null;sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);idle.stop();insight.clear();};
+    stopDraw=()=>{clearTimeout(settleTimer);clearTimeout(wakeTimer);settling=null;unbutton();wheel?.release();wheel=null;meetup=null;sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);idle.stop();insight.clear();};
     const riding=()=>zoom.hidden||desktop.wide.matches&&!lost;
     let guided;
     // Locked races and automatic turnarounds use the road-name row. Never
@@ -3345,8 +3367,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           if(web&&!scene)scene=createScene(canvas,quality==="ultra"||quality==="cinematic"?ultraTexture:null,fresh=>{
             rain.destroy();canvas=fresh;rain=weatherLayer(canvas);
           });
-          const held=clamp((now-clock)/1000,0,.6);
-          const {attempt,...st}=state;
+          // While pausing, the road eases to a stop on the last known state.
+          const ease=settling?clamp((now-settling.at)/settling.dur,0,1):0;
+          const held=settling?settling.held+settling.dur/1000*(ease-ease*ease/2):clamp((now-clock)/1000,0,.6);
+          const {attempt,...st}=settling?settling.state:state;
           const fieldNow=nearby(now,false,true);
           advance(st,held,input,rider,manual?watts:0,state.conditions,drafting(clock));
           // Visual only, applied to the predictive copy. A simulated club
@@ -3355,7 +3379,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
           if(rotation?.state==="peel"&&!reduced.matches&&!st.brake&&!st.autoBraking&&st.speed>2&&!(st.stand>.2)){
             st.gesture="peel";st.gestureSide=rotation.side;st.gesturePhase=clamp((rotation.elapsed+held)/1.4);
           }
-          cyclist(st,"self",dt,input.cad,(manual?watts:input.pwr??input.spd??0)>0);
+          if(settling)st.speed*=1-ease;
+          cyclist(st,"self",dt,settling&&input.cad!=null?input.cad*(1-ease):input.cad,!settling&&(manual?watts:input.pwr??input.spd??0)>0||settling&&ease<.6);
           const predicted=fieldNow.map(r=>mode==="friends"&&!r.ambient?r:travel({...r},r.speed*held));
           const people=follow(predicted,now,st).map(other=>{
             const cad=other.cadence??(mode==="pace" && other.speed>.25 && at(other).grade>-.045 ?
@@ -3379,7 +3404,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
             }
           }
           if(!labels){frame=requestAnimationFrame(animate);return;}
-          loading.remove();drawn=true;
+          loading.remove();drawn=true;wake();
           if(revivedAt){
             if(revivedAt>0){notice("3D view restored");revivedAt=-now;}
             else if(now+revivedAt>20000){revives=0;revivedAt=0;}

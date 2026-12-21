@@ -3428,3 +3428,35 @@ dialog.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-heading {text-shadow
   .rr .rr-button-head>span:first-child {display:none}
 }
 /* ==== end ride screen polish ==== */
+
+/* Pausing: the road slows to a stop and softens while the bar steps down;
+   resuming springs both back. Reduced motion pauses at once. */
+.al-hud > :is(.al-road,.al-precipitation) {transition:filter .55s var(--ifl-ease-smooth,cubic-bezier(.2,.9,.3,1))}
+.al-hud:is(.al-settling,.al-settled) > :is(.al-road,.al-precipitation) {filter:blur(7px) saturate(.4) brightness(.8)}
+.al-hud .rh-bar {transition:translate var(--ifl-dur-spring,.46s) var(--ifl-ease-spring,cubic-bezier(.2,1.05,.3,1)),opacity .3s ease}
+.al-hud.al-settling .rh-bar {translate:0 28px;opacity:0;transition:translate .4s var(--ifl-ease-exit,cubic-bezier(.4,0,.9,.4)),opacity .34s ease}
+.al-hud.al-settled .rh-bar {translate:0 28px;opacity:0;transition:none}
+@media (prefers-reduced-motion:reduce) {.al-hud > :is(.al-road,.al-precipitation),.al-hud .rh-bar {transition:none}}
+
+/* Astra's pause card: where the ride stands, then Finish and Resume. */
+.rr.as-studio .rr-foot:has(.as-pause-card) {justify-content:center}
+.as-pause-card {
+  flex:1 1 auto;min-width:0;max-width:760px;display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;
+  padding:12px 12px 12px 22px;border-radius:30px;color:white;transform-origin:50% 100%;
+  background:linear-gradient(180deg,#ffffff26,#ffffff0a 40%,#ffffff0d),#0d2033a8;border:1px solid #ffffff52;
+  box-shadow:inset 0 1.5px 0 #ffffff80,inset 0 0 0 .5px #ffffff2e,0 24px 50px -22px #000c;
+  -webkit-backdrop-filter:blur(22px) saturate(1.7);backdrop-filter:blur(22px) saturate(1.7);
+}
+.as-pause-head {flex:1 1 220px;min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;column-gap:12px}
+.as-pause-head b {grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:780;letter-spacing:.18em;text-transform:uppercase;color:#97fce0}
+.as-pause-head b i {flex:none;width:10px;height:11px;box-sizing:border-box;border-inline:3.5px solid currentColor}
+.as-pause-time {font-size:clamp(28px,3.2vw,36px);font-weight:760;letter-spacing:-.035em;line-height:1.1;font-variant-numeric:tabular-nums;text-shadow:0 1px 8px #00000059}
+.as-pause-head small {font-size:14px;font-weight:600;color:#d9e6f3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.as-pause-actions {flex:1 1 auto;display:flex;justify-content:flex-end;gap:10px;min-width:0}
+@media (max-width:879px) {
+  .as-pause-card {padding:12px 12px 12px 18px;border-radius:26px}
+  .as-pause-actions {flex-basis:100%}
+  .rr.as-studio .as-pause-actions button {flex:1 1 0;min-width:0}
+}
+@media (max-height:620px) {.as-pause-card {padding-block:8px;gap:8px 16px}.as-pause-time {font-size:24px}}
+@media (prefers-contrast:more),(prefers-reduced-transparency:reduce) {.as-pause-card {background:#081f36;-webkit-backdrop-filter:none;backdrop-filter:none}}

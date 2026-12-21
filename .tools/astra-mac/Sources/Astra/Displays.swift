@@ -563,6 +563,7 @@ private struct RideHeader: View {
 private struct GradeChip: View {
   let text: String
   let unit: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     let grade = RideReading.parse(text) ?? 0
     let tint: Color = grade >= 4 ? HUDPalette.amber : grade <= -3 ? HUDPalette.sky : Color.white
@@ -570,6 +571,8 @@ private struct GradeChip: View {
       Image(systemName:grade < 0 ? "arrowtriangle.down.fill" : "arrowtriangle.up.fill")
         .font(.system(size:10 * unit, weight:.bold))
       Text(text).font(.system(size:13 * unit, weight:.bold)).monospacedDigit()
+        .contentTransition(.numericText(value:grade))
+        .animation(Motion.or(reduceMotion, Motion.snappy), value:text)
     }
     .foregroundStyle(tint)
     .padding(.horizontal, 14 * unit).padding(.vertical, 7 * unit)
@@ -653,8 +656,10 @@ private struct InstrumentCell: View {
         Text(reading.number)
           .font(.system(size:(main ? 66 : 42) * unit, weight:.bold, design:.rounded))
           .monospacedDigit()
-          .contentTransition(.numericText())
-          .animation(reduceMotion ? nil : Animation.smooth(duration:0.28), value:reading.number)
+          // Digits roll like a watch, up as the value rises and down as it
+          // falls; with Reduce Motion they change in place.
+          .contentTransition(.numericText(value:reading.value ?? 0))
+          .animation(Motion.or(reduceMotion, Motion.snappy), value:reading.number)
         if !reading.unit.isEmpty {
           Text(reading.unit)
             .font(.system(size:(main ? 16 : 12.5) * unit, weight:.semibold))

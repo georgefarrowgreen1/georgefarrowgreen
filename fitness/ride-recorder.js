@@ -1,7 +1,7 @@
 // Shared by the Workout page in Fitness and in InFlite. No device access on import.
 import { h, icon } from "./ui.js";
 import { flatten, WORKOUTS } from "./workouts.js";
-import { hudBar, pulses, idleControls, zoneAt, zoneName } from "./ride-hud.js";
+import { hudBar, pulses, idleControls, zoneAt, zoneName, spring } from "./ride-hud.js";
 
 const clamp = (x,min,max) => Math.min(max,Math.max(min,x));
 const staleAfter=4000,stopAfter=10000;
@@ -3001,11 +3001,25 @@ async function startRecorder(opts) {
       resume.disabled=!!sensors.pending.size || (!!ride.world && !world);
       const end=button("Finish",finish);
       end.disabled=!!sensors.pending.size&&!backgroundPair;
-      foot.replaceChildren(end,...(world?[world.summary()]:[]),resume);
+      if(world){
+        // Astra's pause is one glass card: where the ride stands, then Resume.
+        resume.setAttribute("aria-keyshortcuts","P");
+        foot.replaceChildren(pauseCard(end,resume));
+      }
+      else foot.replaceChildren(end,resume);
     } else {
       foot.replaceChildren(button("Lap",()=>{tick();markLap(ride);backup();renderLive();}),button("Pause",()=>pause(),".rr-main"));
     }
     renderLive();
+  }
+  function pauseCard(end,resume){
+    const watts=(ride.s.pwr||[]).filter(Number.isFinite);
+    const average=watts.length?Math.round(watts.reduce((a,b)=>a+b,0)/watts.length):null;
+    const facts=[reading(distance(),2)+" "+unit,average!=null&&average+" W avg"].filter(Boolean).join(" · ");
+    return h("div.as-pause-card",{role:"group","aria-labelledby":"as-pause-title"},
+      h("div.as-pause-head",{},h("b",{id:"as-pause-title"},h("i",{"aria-hidden":"true"}),"Paused"),
+        h("span.as-pause-time",{},secondsText(elapsed)),h("small",{},facts)),
+      h("div.as-pause-actions",{},end,resume));
   }
   // The live ride screen without the Astra world: the shared glass bar,
   // Pulses for passing insights, and controls that rest while you ride.
@@ -3308,7 +3322,7 @@ async function startRecorder(opts) {
     modal.classList.toggle("rr-world",!!world && phase==="recording");
     modal.classList.toggle("as-studio",!!world && phase!=="recording");
     world?.decorate?.(modal);
-    const changed=main.dataset.phase!==phase;
+    const was=main.dataset.phase,changed=was!==phase;
     if (changed) {
       if(phase==="paused"&&["review","discard"].includes(main.dataset.phase))
         for(const link of reconnect.values())schedule(link,200);
@@ -3339,9 +3353,20 @@ async function startRecorder(opts) {
       const go=foot.querySelector(".rr-main");
       if(go)go.prepend(icon(phase==="review"?(opts.astraAccount?"download":"check"):"ride",21));
     }
+    const card=world&&phase==="paused"&&foot.querySelector(".as-pause-card");
+    if(card&&changed&&was==="recording"){
+      // The card springs up as the ride settles; focus waits on Resume.
+      const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+      card.animate?.(still?[{opacity:0},{opacity:1}]:[{opacity:0,translate:"0 36px",scale:.9},{opacity:1,translate:"0 0",scale:1}],
+        {duration:still?180:620,easing:still?"ease-out":spring("bounce"),fill:"backwards"});
+    }
     if(world&&changed&&phase!=="recording"&&modal.open){
-      heading.tabIndex=-1;
-      heading.focus({preventScroll:true});
+      const go=card&&was==="recording"&&foot.querySelector(".rr-main:not(:disabled)");
+      if(go)go.focus({preventScroll:true});
+      else{
+        heading.tabIndex=-1;
+        heading.focus({preventScroll:true});
+      }
     }
     if(world&&control!=="free"&&(phase==="setup"||phase==="paused")){
       const mode=control==="terrain"?"Follow terrain":control==="erg"?"ERG":"Resistance";
@@ -3375,6 +3400,13 @@ async function startRecorder(opts) {
   on(modal,"pointerdown",cancelQuick);
   on(modal,"keydown",cancelQuick);
   on(modal,"cancel",e=>{e.preventDefault();close();});
+  // P pauses an Astra ride; on the pause card it resumes, outside text fields.
+  on(modal,"keydown",e=>{
+    if(!world||phase!=="paused"||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.key?.toLowerCase()!=="p")return;
+    if(e.target.closest?.("input,select,textarea,[contenteditable]")||e.target.closest?.("dialog")!==modal)return;
+    const go=foot.querySelector(".as-pause-card .rr-main:not(:disabled)");
+    if(go){e.preventDefault();go.click();}
+  });
   on(modal,"keydown",e=>e.stopPropagation());
   on(document,"visibilitychange",()=>{
     if (!live()) return;

@@ -202,6 +202,14 @@ async function record(page, checks) {
   if (process.env.ASTRA_WEB_SHOTS) await page.screenshot({ path: process.env.ASTRA_WEB_SHOTS + "/ride-" + page.viewportSize().width + ".png" });
   await button(ride, "Pause").click();
   await dialog(page, "Ride paused").waitFor();
+  if (process.env.ASTRA_WEB_SHOTS) await page.screenshot({ path: process.env.ASTRA_WEB_SHOTS + "/paused-" + page.viewportSize().width + ".png" });
+  // The pause card says where the ride stands, waits on Resume, and P resumes.
+  const card = ride.getByRole("group", { name: "Paused", exact: true });
+  await card.getByText(/^\d\d:\d\d$/).waitFor();
+  assert.ok(await button(card, "Resume").evaluate(el => el === document.activeElement), "Focus waits on Resume");
+  await page.keyboard.press("p");
+  await button(ride, "Pause").click();
+  await dialog(page, "Ride paused").waitFor();
   if (checks) {
     assert.ok(checks.slice(before).includes("me"), "Starting verifies the separate session");
     const paused = checks.length;
