@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "12.2.5";
-export const NEWS = "Club opens on the feed itself: the month’s standings and the Feed heading over it are gone.";
+export const BUILD = "12.3.1";
+export const NEWS = "Astra moves like it means it: panels, sheets and Pulses spring into place, the ride bar is clearer over bright scenery, the map and riders list no longer cover each other, and every Astra screen is easier to tap and read.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
