@@ -113,7 +113,15 @@ if [[ -n "${dest:-}" ]]; then
   done
   "${sign[@]}" "$dest"
 fi
-"${sign[@]}" "$app"
+app_sign=("${sign[@]}")
+if [[ "$identity" != "-" ]]; then
+  # The hardened runtime refuses WebKit's microphone (ride voice chat) unless
+  # the app is entitled to audio input.
+  [[ -f Astra.entitlements ]] || { echo "Astra.entitlements is missing." >&2; exit 1; }
+  plutil -lint Astra.entitlements
+  app_sign+=(--entitlements "$PWD/Astra.entitlements")
+fi
+"${app_sign[@]}" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 ln -s /Applications "$stage/Applications"
 disk="$PWD/dist/Astra-${ASTRA_VERSION:-$version}-universal.dmg"
