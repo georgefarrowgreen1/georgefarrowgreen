@@ -78,7 +78,7 @@ test("Guided rider setup, private preferences, cloud road and Quick Ride remain 
     assert.ok(delta<2,stage+" fits the viewport");
     if(process.env.ASTRA_PREF_SHOTS)await page.screenshot({path:process.env.ASTRA_PREF_SHOTS+"/"+stage+".png"});
   };
-  await page.getByText("Rider fit",{exact:true}).waitFor();
+  await page.getByText("Rider fit",{exact:true}).first().waitFor();
   await inspect("rider");
   await page.getByRole("spinbutton",{name:"Weight (kg)"}).fill("71");
   await page.getByRole("checkbox",{name:"Remember height and weight on this device"}).check();
