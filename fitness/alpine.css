@@ -19,7 +19,9 @@ dialog.rr.rr-world::backdrop { background:#153640;backdrop-filter:none;-webkit-b
 }
 .rr-world .rr-note.rr-confirm {color:#acffe1;background:#0d3232f2;pointer-events:none}
 .al-hud,.al-road,.al-load,.al-names { position:absolute;inset:0;width:100%;height:100%; }
-.al-hud { overflow:hidden;isolation:isolate;user-select:none; }
+/* (clip, where the browser has it: the ride screen is never a scroller, so nothing - a control brought into
+   view by a screen reader or by Find in page - can leave it shifted with no way back) */
+.al-hud { overflow:hidden;overflow:clip;isolation:isolate;user-select:none; }
 .al-hud [hidden] { display:none!important; }
 .al-load { pointer-events:none;background:linear-gradient(165deg,#276686,#183343);display:grid;place-items:center;font-weight:700;z-index:-1; }
 .al-road { z-index:-2;contain:strict; }
@@ -3053,19 +3055,23 @@ dialog.rr.as-studio::backdrop {background:#03080fd9;backdrop-filter:none}
 .al-hud.al-glass .rh-bar {--rh-base:var(--rh-floor);z-index:2;}
 .al-hud.al-glass .rh-pulses {z-index:7;}
 /* Route title: plain text over the scene, no card. */
-dialog.rr .al-hud.al-glass .al-top {left:var(--left);top:var(--top);transform:none;width:max-content;max-width:min(40vw,560px);background:none;border:0;box-shadow:none;padding:0;overflow:visible;}
+dialog.rr .al-hud.al-glass .al-top {left:var(--left);top:var(--top);transform:none;width:max-content;max-width:min(40vw,calc(560px * var(--rh-k,1)));background:none;border:0;box-shadow:none;padding:0;overflow:visible;}
 dialog.rr .al-hud.al-glass .al-top .al-profile {display:none;}
 dialog.rr .al-hud.al-glass .al-top {-webkit-backdrop-filter:none;backdrop-filter:none;}
 dialog.rr .al-hud.al-glass .al-heading {display:grid;grid-template-columns:auto auto;justify-content:start;column-gap:14px;row-gap:3px;align-items:center;border:0;margin:0;padding:0;text-shadow:0 1px 10px #000a;}
-dialog.rr .al-hud.al-glass .al-heading svg {display:block;box-sizing:content-box;grid-row:1/4;width:22px;height:22px;padding:10px;border-radius:13px;background:#8ef5cf24;color:#8ef5cf;box-shadow:inset 0 0 0 1px #8ef5cf66;}
-dialog.rr .al-hud.al-glass .al-heading b {grid-column:2;font-size:clamp(17px,1.45vw,23px);font-weight:760;color:#fff;letter-spacing:-.01em;}
-dialog.rr .al-hud.al-glass .al-heading span {grid-column:2;margin:0;max-width:none;font-size:clamp(12px,1vw,15px);font-weight:520;color:#dbe4ef;white-space:nowrap;overflow:visible;text-overflow:clip;}
+dialog.rr .al-hud.al-glass .al-heading svg {display:block;box-sizing:content-box;grid-row:1/4;width:calc(22px * var(--rh-k,1));height:calc(22px * var(--rh-k,1));padding:calc(10px * var(--rh-k,1));border-radius:calc(13px * var(--rh-k,1));background:#8ef5cf24;color:#8ef5cf;box-shadow:inset 0 0 0 1px #8ef5cf66;}
+dialog.rr .al-hud.al-glass .al-heading b {grid-column:2;font-size:calc(clamp(17px,1.45vw,23px) * var(--rh-k,1));font-weight:760;color:#fff;letter-spacing:-.01em;}
+dialog.rr .al-hud.al-glass .al-heading span {grid-column:2;margin:0;max-width:none;font-size:calc(clamp(12px,1vw,15px) * var(--rh-k,1));font-weight:520;color:#dbe4ef;white-space:nowrap;overflow:visible;text-overflow:clip;}
 dialog.rr .al-hud.al-glass .al-heading .al-automatic {grid-column:2;justify-self:start;}
-dialog.rr .al-hud.al-glass .al-home-time {background:none;border:0;padding:6px 0 0 64px;text-shadow:0 1px 8px #000a;}
+/* The return clock sits under the title's words (the icon is 42 px wide, 32 on a phone, and 14 px from them) and never outgrows its card. */
+dialog.rr .al-hud.al-glass .al-home-time {background:none;border:0;justify-content:start;padding:6px 0 0 calc(42px * var(--rh-k,1) + 14px);font-size:calc(clamp(12px,1vw,16px) * var(--rh-k,1));text-shadow:0 1px 8px #000a;}
+dialog.rr .al-hud.al-glass .al-home-time b {min-width:0;overflow:hidden;text-overflow:ellipsis;}
 /* Round map with the grade chip beneath it. */
-dialog.rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-map {width:clamp(120px,13vw,180px);aspect-ratio:1;min-height:0;border-radius:50%;padding:0;overflow:visible;background:none;border:0;box-shadow:none;}
+dialog.rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-map {width:var(--map-d);aspect-ratio:1;min-height:0;border-radius:50%;padding:0;overflow:visible;background:none;border:0;box-shadow:none;}
 dialog.rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-map canvas {width:100%;height:100%;object-fit:cover;border-radius:50%;box-shadow:0 0 0 2px #ffffff38,0 12px 34px #0007;}
-dialog.rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-grade {top:calc(100% + 12px);left:50%;right:auto;transform:translateX(-50%);white-space:nowrap;padding:5px 13px;border-radius:999px;font-size:14px;font-weight:700;color:#fff;background:#0b1322d9;box-shadow:inset 0 0 0 1px #ffffff26;}
+/* (the grade is centred under the round map; one wider than the map - "+12.5% · rising" on a phone - grows to the
+   left from the map's right edge instead of off the screen) */
+dialog.rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-grade {top:calc(100% + 12px);left:50%;right:auto;transform:translateX(calc(-1 * max(50%,100% - var(--map-d) / 2)));white-space:nowrap;padding:calc(5px * var(--rh-k,1)) calc(13px * var(--rh-k,1));border-radius:999px;font-size:calc(14px * var(--rh-k,1));font-weight:700;color:#fff;background:#0b1322d9;box-shadow:inset 0 0 0 1px #ffffff26;}
 .al-glass .al-grade::before {content:"▲ ";font-size:.8em;}
 .al-glass .al-grade[data-climb=down]::before {content:"▼ ";}
 .al-glass .al-grade[data-climb=flat]::before {content:"";}
@@ -3075,7 +3081,7 @@ dialog.rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-grade {top:calc(100
 /* Sensors only appear for the draft or a dropped link, as one small chip:
    while it reconnects, as it comes back, and when it needs pairing again. */
 dialog.rr .al-hud.al-glass .al-sensors {display:none;}
-dialog.rr .al-hud.al-glass .al-sensors:has(.ac-draft:not([hidden]),.al-source[data-link]) {display:flex;flex-direction:column;gap:4px;top:calc(var(--top) + 74px);left:var(--left);width:auto;max-width:260px;padding:6px 12px;border-radius:999px;text-align:left;background:#0b1322c9;}
+dialog.rr .al-hud.al-glass .al-sensors:has(.ac-draft:not([hidden]),.al-source[data-link]) {display:flex;flex-direction:column;gap:4px;top:calc(var(--al-head,calc(var(--top) + 64px)) + 10px);margin-top:0;left:var(--al-chip-left,var(--left));width:auto;max-width:260px;padding:6px 12px;border-radius:999px;text-align:left;background:#0b1322c9;}
 dialog.rr .al-hud.al-glass .al-sensors :is(.al-power-history,.al-split) {display:none;}
 dialog.rr .al-hud.al-glass .al-sensors .al-source:not([data-link]) {display:none;}
 dialog.rr .al-hud.al-glass .al-sensors .ac-draft {background:none;padding:0;}
@@ -3086,14 +3092,15 @@ dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .
   dialog.rr .al-hud.al-glass .al-top {max-width:calc(100% - var(--left) - var(--right) - 130px);}
   dialog.rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-map {width:104px;}
   dialog.rr .al-hud.al-glass .al-heading svg {padding:7px;width:18px;height:18px;}
+  dialog.rr .al-hud.al-glass .al-home-time {padding-left:46px;}
   dialog.rr .al-hud.al-glass .al-top {max-width:calc(100vw - var(--left) - var(--right) - 130px);}
 }
 @media (max-height:520px) and (min-width:601px) {
   .al-hud.al-glass .rh-bar {scale:.8;transform-origin:50% 100%;}
-  .al-hud.al-glass {--rh-lift:calc(var(--rh-h,96px) * .8 + 8px);}
+  .al-hud.al-glass {--rh-lift:calc(var(--rh-h,77px) + 8px);}
 }
 @media (min-width:880px) and (min-height:521px) {
-  dialog.rr .al-hud.al-glass .al-navigation {left:var(--left);transform:none;justify-items:start;width:min(40vw,560px);}
+  dialog.rr .al-hud.al-glass .al-navigation {left:var(--left);transform:none;justify-items:start;width:min(40vw,calc(560px * var(--rh-k,1)));}
   dialog.rr .al-hud.al-glass.al-reading .al-navigation {left:var(--left);}
 }
 
@@ -3109,7 +3116,8 @@ dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .
   -webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);
 }
 .rr .al-hud.al-glass :is(.al-racing,.al-help) {background:var(--glass);}
-.rr .al-hud.al-glass .al-names span {background:#0b1324b3;-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);box-shadow:var(--lip);border-radius:999px;}
+.rr .al-hud.al-glass .al-names span {background:#0b1324b3;-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);box-shadow:var(--lip);border-radius:999px;
+  font-size:calc(12px * var(--rh-k,1));max-width:calc(170px * var(--rh-k,1));padding:calc(3px * var(--rh-k,1)) calc(9px * var(--rh-k,1));}
 /* The dock: one pill, its groups split by hairlines. */
 .rr .al-hud.al-glass .al-actions {
   position:absolute;left:50%;right:auto;bottom:var(--base);transform:translateX(-50%);z-index:3;
@@ -3169,31 +3177,31 @@ dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .
 }
 /* Junction chooser at the top centre, between the route title and the map; Pulses
    queue beneath it while it shows (alpine.js sets --rh-top). */
-.rr .al-hud.al-glass .al-turn {top:var(--top);bottom:auto;width:min(640px,calc(100% - 620px));}
+.rr .al-hud.al-glass .al-turn {top:var(--top);bottom:auto;width:min(calc(640px * var(--rh-k,1)),calc(100% - 620px * var(--rh-k,1)));}
 @media (max-width:1100px), (max-height:520px) {
-  .rr .al-hud.al-glass .al-turn {top:calc(var(--top) + 64px);width:min(640px,calc(100% - 2 * var(--edge,14px) - 200px));left:calc(var(--left) + 0px);transform:none;}
+  .rr .al-hud.al-glass .al-turn {top:calc(var(--al-head,calc(var(--top) + 54px)) + 10px);width:min(640px,calc(100% - 2 * var(--edge,14px) - 200px));left:calc(var(--left) + 0px);transform:none;}
 }
 @media (max-width:640px) and (orientation:portrait) {
   .rr .al-hud.al-glass .al-turn {top:calc(var(--top) + 150px);bottom:auto;left:50%;transform:translateX(-50%);width:calc(100% - 2 * var(--edge,14px));}
 }
 @media (max-width:640px) and (orientation:portrait) {
-  .rr .al-hud.al-glass .al-turn {top:calc(var(--top) + 60px);}
+  .rr .al-hud.al-glass .al-turn {top:calc(var(--al-head,calc(var(--top) + 52px)) + 8px);}
 }
 
 /* ---- Ride controls behind a settings button beside the round map: a
    Liquid Glass panel that opens beneath it, grouped dial · view · ride. ---- */
-.rr .al-hud.al-glass {--map-d:clamp(120px,13vw,180px);}
+.rr .al-hud.al-glass {--map-d:calc(clamp(120px,13vw,180px) * var(--rh-k,1));--gear-d:calc(44px * var(--rh-k,1));}
 .rr .al-hud.al-glass .al-gear-dock {position:absolute;z-index:4;top:var(--top);right:calc(var(--right) + var(--map-d) + 12px);}
 .rr .al-hud.al-glass .al-gear-button {
-  width:44px;height:44px;min-height:44px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;color:#f4f8ff;
+  width:var(--gear-d);height:var(--gear-d);min-height:44px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;color:#f4f8ff;
   background:var(--glass);-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);box-shadow:var(--float);
 }
-.rr .al-hud.al-glass .al-gear-button svg {display:block;transition:rotate var(--ifl-dur-spring) var(--ifl-ease-spring);}
+.rr .al-hud.al-glass .al-gear-button svg {display:block;scale:var(--rh-k,1);transition:rotate var(--ifl-dur-spring) var(--ifl-ease-spring);}
 .rr .al-hud.al-glass .al-gear-button[aria-expanded=true] {background:var(--pearl);color:var(--ink);}
 .rr .al-hud.al-glass .al-gear-button[aria-expanded=true] svg {rotate:90deg;}
 .rr .al-hud.al-glass .al-actions {
-  top:calc(var(--top) + 54px);bottom:auto;left:auto;right:calc(var(--right) + var(--map-d) + 12px);transform:none;
-  flex-direction:column;align-items:stretch;flex-wrap:nowrap;width:max-content;max-width:min(400px,calc(100% - 2 * var(--edge,14px)));
+  top:calc(var(--top) + var(--gear-d) + 10px);bottom:auto;left:auto;right:calc(var(--right) + var(--map-d) + 12px);transform:none;
+  flex-direction:column;align-items:stretch;flex-wrap:nowrap;width:max-content;max-width:min(calc(460px * var(--rh-k,1)),calc(100% - 2 * var(--edge,14px)));
   gap:6px;padding:10px;border-radius:26px;transform-origin:100% 0;
 }
 .rr .al-hud.al-glass .al-actions:not(.al-open) {display:none;}
@@ -3233,9 +3241,13 @@ dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .
 @media (prefers-reduced-motion:reduce) {
   .rr .al-hud.al-glass .al-turn,.rr .al-hud.al-glass.al-tucks.al-controls-open .al-turn {translate:none;scale:1;filter:none;}
 }
-/* With the map expanded (or standing in for the 3D view) the settings move to the left. */
-.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-gear-dock {right:auto;left:var(--left);top:calc(var(--top) + 64px);}
-.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-actions {right:auto;left:var(--left);top:calc(var(--top) + 118px);transform-origin:0 0;}
+/* With the map expanded (or standing in for the 3D view) the settings move to the left, under the route
+   title however tall it is (alpine.js place measures --al-head: a return clock adds a line). */
+.rr .al-hud.al-glass:is(.al-reading,.al-fallback) {--al-under:calc(var(--al-head,calc(var(--top) + 54px * var(--rh-k,1))) + 10px);
+  /* (the draft chip sits beside the settings button here, not over it) */
+  --al-chip-left:calc(var(--left) + var(--gear-d) + 10px);}
+.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-gear-dock {right:auto;left:var(--left);top:var(--al-under);}
+.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-actions {right:auto;left:var(--left);top:calc(var(--al-under) + var(--gear-d) + 10px);transform-origin:0 0;}
 
 /* Liquid Glass (Astra 11.26, web and Mac). The studio's panels are glass over the still landscape again: a translucent
    pane that blurs the scene behind it, lit along its top edge with a hairline rim, rather than 11.7's opaque navy; one
@@ -3355,12 +3367,12 @@ dialog.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-heading {text-shadow
 
 /* With the chooser at the top centre, a long route title stops short of it. */
 @media (min-width:1101px) and (min-height:521px) {
-  dialog.rr .al-hud.al-glass.al-choosing:not(.al-reading,.al-fallback) .al-top {max-width:calc(50% - min(320px,50% - 310px) - var(--left) - 14px)}
+  dialog.rr .al-hud.al-glass.al-choosing:not(.al-reading,.al-fallback) .al-top {max-width:calc(50% - min(320px * var(--rh-k,1),50% - 310px * var(--rh-k,1)) - var(--left) - 14px)}
   dialog.rr .al-hud.al-glass.al-choosing:not(.al-reading,.al-fallback) .al-heading :is(b,span) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 }
 /* Over the route map the chooser moves beside the settings button, clear of the map panel. */
 @media (min-width:641px), (orientation:landscape) {
-  .rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-turn {left:calc(var(--left) + 58px);transform:none;top:calc(var(--top) + 64px);
+  .rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-turn {left:calc(var(--left) + var(--gear-d) + 14px);transform:none;top:var(--al-under);
     width:min(640px,calc(100% - var(--left) - var(--right) - 278px))}
 }
 /* With the map filling a smaller screen its zoom sits centred above the instruments, out from under the chooser. */
@@ -3498,6 +3510,48 @@ dialog.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-heading {text-shadow
 }
 @media (max-height:620px) {.as-pause-card {padding-block:8px;gap:8px 16px}.as-pause-time {font-size:24px}}
 @media (prefers-contrast:more),(prefers-reduced-transparency:reduce) {.as-pause-card {background:#081f36;-webkit-backdrop-filter:none;backdrop-filter:none}}
+/* ==== Ride screen at every window size. Above a 1680 × 945 window the ride's chrome grows with the screen
+   (--rh-k, ride-hud.js): the bar and Pulses by scale; the title, round map, grade and settings button by their
+   own sizes (the glass rules above); and what the panels hold by zoom, so each panel keeps its own place. ==== */
+.rr .al-hud.al-glass :is(.al-actions,.al-racing,.al-help,.al-turn,.al-crowd)>* {zoom:var(--rh-k,1)}
+@media (min-width:1024px) and (min-height:521px) {
+  .rr .al-hud.al-glass {--ride-drawer:min(37vw,calc(560px * var(--rh-k,1)))}
+}
+/* Riders and shortcuts hang from beneath the controls right down to the bar: nothing else lives in between. */
+.rr .al-hud.al-glass :is(.al-racing,.al-help),
+.rr .al-hud.al-glass .al-turn:not([hidden])~.al-racing:not([hidden])~.al-help:not([hidden]) {
+  bottom:var(--base);max-height:calc(100% - var(--al-drawer-top,calc(var(--top) + 64px)) - var(--base));
+}
+/* A window too short for that (alpine.js place): the drawer takes the column beside the bar, down to the floor. */
+.rr .al-hud.al-glass.al-drawer-side :is(.al-racing,.al-help),
+.rr .al-hud.al-glass.al-drawer-side .al-turn:not([hidden])~.al-racing:not([hidden])~.al-help:not([hidden]) {
+  width:var(--al-drawer-w,var(--ride-drawer));bottom:var(--rh-floor);
+  max-height:calc(100% - var(--al-drawer-top,calc(var(--top) + 64px)) - var(--rh-floor));
+}
+.rr .al-hud.al-glass.al-drawer-side .al-help:not([hidden]) {grid-template-columns:minmax(0,1fr)}
+/* (880 to 1023 px wide: with Riders out too, shortcuts take the left edge, as on a wider window, rather than lie over it) */
+@media (min-width:880px) and (max-width:1023px) and (min-height:521px) {
+  .rr .al-hud.al-glass .al-racing:not([hidden])~.al-help:not([hidden]) {left:var(--left);right:auto;transform:none}
+}
+@media (min-width:880px) and (min-height:521px) {
+  /* The riders list hangs under the round map and its grade, and steps down while the open controls would lie over it. */
+  .rr .al-hud.al-glass:not(.al-reading,.al-fallback) .al-crowd {
+    --start:max(calc(var(--top) + var(--map-d) + 30px * var(--rh-k,1) + 22px),var(--al-drawer-top,0px));
+    width:calc(var(--wing) * var(--rh-k,1));
+  }
+}
+/* Targets of 44 px throughout: the simulated power field, the volume slider, closing the shortcuts, the map's zoom, closing the map. */
+.rr .al-hud.al-glass input.al-sim-watts,.rr .al-hud.al-glass .al-volume input[type=range] {min-height:44px}
+.rr .al-hud.al-glass .al-help button,.rr .al-hud.al-glass .al-map-tools button {min-width:44px;min-height:44px}
+.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-map {min-height:44px}
+/* While a junction is chosen under the route title (a window 1100 px wide or less, or over the route map) the
+   chooser has the draft chip's place: the chip waits. Any word about the sensor link is still said. */
+@media (max-width:1100px), (max-height:520px) {
+  dialog.rr .al-hud.al-glass.al-choosing .al-sensors:not(:has(.al-source[data-link])) {visibility:hidden}
+}
+dialog.rr .al-hud.al-glass.al-choosing:is(.al-reading,.al-fallback) .al-sensors:not(:has(.al-source[data-link])) {visibility:hidden}
+/* ==== end ride screen at every window size ==== */
+
 /* ==== Setup column, race board, podium and TV ==== */
 /* Setup on a wide window: the route column stays in view while the settings beside it scroll. astra-deck.js
    sets data-stick only while the columns sit side by side and the route column fits the scroll area. */
@@ -3668,7 +3722,7 @@ dialog.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-heading {text-shadow
     transition:scale var(--ifl-dur-press) var(--ifl-ease-spring),background-color .2s;
   }
   .rr .al-hud.al-glass .al-sheet-close:active {scale:var(--ifl-press-scale)}
-  .rr .al-hud.al-glass :is(.al-sheet-handle,.al-sheet-close):focus-visible {outline:2px solid #8ef5cf;outline-offset:2px}
+  .rr .al-hud.al-glass :is(.al-sheet-handle,.al-sheet-close):focus-visible {outline:3px solid #fff;outline-offset:2px}
   .al-sheet-body {flex:1;min-height:0;overflow:hidden auto;overscroll-behavior:contain;display:grid;align-content:start;gap:12px;
     padding:2px 14px calc(16px + env(safe-area-inset-bottom))}
   /* The controls and Riders lie flat in the sheet: no card of their own, no pop of their own. */
@@ -3679,13 +3733,17 @@ dialog.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-heading {text-shadow
     transition:none;animation:none;
   }
   .rr .al-hud.al-glass .al-sheet .al-actions {padding:0}
+  /* (the sheet has room for full-size targets, on a tablet as on a phone) */
+  .rr .al-hud.al-glass .al-sheet .al-actions button {min-height:44px}
   .rr .al-hud.al-glass .al-sheet .al-actions:not(.al-open),.rr .al-hud.al-glass .al-sheet .al-racing[hidden] {display:none}
   .rr .al-hud.al-glass .al-sheet .al-actions.al-open+.al-racing {padding:14px 0 0;border-top:1px solid #ffffff1f}
   .rr .al-hud.al-glass .al-sheet .al-racing {padding:0}
   /* Tap the scene around the sheet to put it away (the ride's own controls stay above this). */
-  .rr .al-hud.al-glass.al-sheeted>.al-scrim {display:block;position:absolute;inset:0;background:#02081452;
-    animation:al-scrim-in var(--ifl-dur-quick) ease-out}
-  @keyframes al-scrim-in {from {opacity:0}}
+  .rr .al-hud.al-glass>.al-scrim {position:absolute;inset:0;background:#02081452;opacity:0;pointer-events:none;
+    transition:opacity var(--ifl-dur-exit) var(--ifl-ease-exit),display var(--ifl-dur-exit) allow-discrete}
+  .rr .al-hud.al-glass.al-sheeted>.al-scrim {display:block;opacity:1;pointer-events:auto;
+    transition:opacity var(--ifl-dur-quick) ease-out,display 0s}
+  @starting-style {.rr .al-hud.al-glass.al-sheeted>.al-scrim {opacity:0}}
   /* Whatever floated above the ride bar (riders list, map tools, tips) floats above the sheet. */
   .al-hud.al-glass.al-sheeted>:not(.rh-bar,.al-road,.al-load,.al-names,.rh-pulses,.al-sheet,.al-scrim) {--base:calc(50% + 10px)}
   .al-hud.al-glass.al-sheeted.al-sheet-full>:not(.rh-bar,.al-road,.al-load,.al-names,.rh-pulses,.al-sheet,.al-scrim) {--base:calc(100% - var(--top) + 10px)}
@@ -3693,10 +3751,11 @@ dialog.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-heading {text-shadow
   .al-hud.al-glass .rh-bar {transition:opacity var(--ifl-dur-quick) ease-out,translate var(--ifl-dur-spring) var(--ifl-ease-spring)}
   .al-hud.al-glass.al-sheeted .rh-bar {opacity:0;translate:0 32px;pointer-events:none;
     transition-duration:var(--ifl-dur-exit);transition-timing-function:var(--ifl-ease-exit)}
-  /* Pulses: a single one-line pill under the route title. */
-  .al-hud.al-glass .rh-pulses {transition:top var(--ifl-dur-spring) var(--ifl-ease-spring)}
-  .al-hud.al-glass.al-sheeted .rh-pulses {top:var(--al-pill-top,calc(var(--top) + 56px));left:var(--left);transform:none;align-items:flex-start;
-    max-width:min(var(--al-pill-w,100%),calc(100% - var(--left) - var(--right)))}
+  /* Pulses: a single one-line pill under the route title. (The column is moved by its translate, not its
+     top: nothing is laid out again while it travels.) */
+  .al-hud.al-glass .rh-pulses {top:0;translate:0 var(--rh-top,20px);transition:translate var(--ifl-dur-spring) var(--ifl-ease-spring)}
+  .al-hud.al-glass.al-sheeted .rh-pulses {translate:0 var(--al-pill-top,calc(var(--top) + 56px));left:var(--al-pill-x,var(--left));transform:none;align-items:flex-start;
+    max-width:min(var(--al-pill-w,100%),calc(100% - var(--al-pill-x,var(--left)) - var(--right)))}
   .al-hud.al-glass.al-sheeted .rh-pulse {min-width:0;width:auto;max-width:100%;gap:9px;padding:5px 16px 5px 5px;border-radius:999px}
   .al-hud.al-glass.al-sheeted .rh-pulse+.rh-pulse {display:none}
   .al-hud.al-glass.al-sheeted .rh-pulse .rh-ic {width:30px;height:30px;border-radius:50%}
@@ -3712,6 +3771,7 @@ dialog.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-heading {text-shadow
 @media (max-width:880px) and (prefers-reduced-motion:reduce) {
   .rr .al-hud.al-glass .al-sheet:not(.al-sheet-open) {translate:none}
   .al-hud.al-glass.al-sheeted .rh-bar {translate:none}
+  .al-hud.al-glass .rh-pulses {transition:none}
 }
 @media (max-width:880px) and (forced-colors:active) {
   .rr .al-hud.al-glass .al-sheet {border:1px solid CanvasText;border-bottom:0}

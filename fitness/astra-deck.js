@@ -121,7 +121,8 @@ export function junctionHeading(metric){
     const distance=Math.max(0,metres);
     const label=distance<1?"Now":Math.round(metric?distance:distance/.9144)+(metric?" m":" yd");
     if(range.textContent!==label){
-      range.textContent=label;
+      // (rewritten in place: replacing the text node restyles the whole ride screen, twice a second on the approach)
+      if(range.firstChild)range.firstChild.data=label;else range.textContent=label;
       range.classList.toggle("al-close",distance<=40);
       range.style.setProperty("--covered",Math.round(100*Math.max(0,1-distance/220))+"%");
     }
@@ -639,6 +640,8 @@ export function slidingPill(group){
     const outer=group.getBoundingClientRect(),inner=on.getBoundingClientRect();
     // An entrance animation may be scaling the sheet or panel while this is first measured, and nothing
     // reports when it ends: work in the group's own layout pixels, or the pill stays that much too small.
+    // (The same ratio takes out CSS zoom: the ride's drawers are zoomed on a very large screen, where a
+    // box is measured as drawn but a length set here is zoomed again.)
     const sx=pillScale(outer.width,group.offsetWidth),sy=pillScale(outer.height,group.offsetHeight);
     const set=(k,v)=>group.style.setProperty(k,Math.round(v*10)/10+"px");
     set("--pill-x",(inner.left-outer.left)/sx-group.clientLeft);set("--pill-y",(inner.top-outer.top)/sy-group.clientTop);
@@ -672,10 +675,11 @@ export function flipRows(list,rows){
   if(!before.size||reducedMotion()||typeof Element.prototype.animate!=="function")return;
   const tokens=getComputedStyle(list);
   let easing=tokens.getPropertyValue("--ifl-ease-spring").trim()||tokens.getPropertyValue("--spring-snappy").trim()||"cubic-bezier(.2,.9,.3,1)";
+  const zoom=list.currentCSSZoom||1; // (in a zoomed panel a distance measured on screen is that much longer than one set inside it)
   for(const el of rows){
     const was=el.dataset?.key&&before.get(el.dataset.key);
     if(!was)continue;
-    const dy=was.top-el.getBoundingClientRect().top;
+    const dy=(was.top-el.getBoundingClientRect().top)/zoom;
     if(Math.abs(dy)<.5)continue;
     // A row already gliding keeps going for what remained of its glide, from where it is now.
     const remaining=was.gliding?Math.max(160,(was.gliding.effect.getTiming().duration||0)-(was.gliding.currentTime||0)):560;
