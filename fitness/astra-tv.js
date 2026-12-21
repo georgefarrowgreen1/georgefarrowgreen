@@ -162,6 +162,26 @@ export function director(focus,others,seconds){
   return {camera,caption,leader};
 }
 
+// Split a broadcast field into road groups, front first: a gap of more than `split` metres between
+// consecutive riders starts a new group. Each group's gap is to the leader, in metres and estimated
+// seconds at the group's own speed (as the standings estimate it). Names: Front, Chase, Bunch.
+export function raceGroups(riders,split=25){
+  const sorted=riders.filter(r=>Number.isFinite(r.metres)).sort((a,b)=>b.metres-a.metres);
+  const groups=[];
+  for(const r of sorted){
+    const last=groups.at(-1);
+    if(!last||last.riders.at(-1).metres-r.metres>split)groups.push({riders:[r]});
+    else last.riders.push(r);
+  }
+  const lead=sorted[0]?.metres;
+  return groups.map((g,i)=>{
+    const head=g.riders[0],gap=lead-head.metres;
+    const name=groups.length===1?"Bunch":!i?"Front":i===groups.length-1&&groups.length>2?"Bunch":
+      groups.length>3?"Chase "+i:"Chase";
+    return {name,riders:g.riders,gap,seconds:i?Math.round(gap/Math.max(1,head.speed||0)):0};
+  });
+}
+
 // Replay-only capture. Composite from the actual moving camera, never the
 // screen, microphone, participant list or private file metadata.
 export function clipWriter(){
