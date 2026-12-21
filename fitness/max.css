@@ -235,9 +235,20 @@ html.max .screen.mx-screen { max-width: 1320px; margin: 0 auto; }
 .mx-ready ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; font-size: 13.5px; }
 .mx-ready li { display: flex; justify-content: space-between; gap: 8px; color: var(--mx-steel); }
 .mx-ready li b { color: var(--mx-chalk); font-weight: 600; }
-.mx-feel { display: grid; gap: 10px; }
-.mx-feel-row { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 10px; font-size: 14.5px; font-weight: 600; }
-.mx-feel-row .mx-seg { width: 100%; } .mx-feel-row .mx-seg button { flex: 1; }
+/* How are you: a row an answer, its name and icon over the three choices on a phone, beside them wider; the one chosen
+   in the accent; the call it changes lit a moment as it's drawn again */
+.mx-feel { display: grid; gap: 14px; }
+.mx-feel-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.mx-feel-k { display: inline-flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 600; }
+.mx-feel-k svg { color: var(--mx-steel); }
+@media (min-width: 420px) { .mx-feel-row { grid-template-columns: 124px minmax(0, 1fr); align-items: center; gap: 12px; } }
+.mx-feel-row .mx-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
+.mx-feel-row .mx-seg button { min-height: 40px; padding: 0 6px; justify-content: center; text-align: center; font-size: 14px; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.mx-feel-row .mx-seg button[aria-pressed="true"] { background: color-mix(in srgb, var(--mx-lead) 24%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mx-lead) 55%, transparent); color: var(--mx-chalk); }
+.mx-feel-row .mx-seg button:active { transform: scale(0.97); }
+.mx-call-panel.mx-fresh { animation: mx-fresh 1.2s var(--ifl-ease-out, ease-out); }
+@keyframes mx-fresh { 0% { outline: 2px solid color-mix(in srgb, var(--mx-lead) 70%, transparent); outline-offset: 0; } 100% { outline: 2px solid transparent; outline-offset: 4px; } }
+@media (prefers-reduced-motion: reduce) { .mx-call-panel.mx-fresh { animation: none; } .mx-feel-row .mx-seg button:active { transform: none; } }
 .mx-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 .mx-day { display: grid; gap: 6px; min-width: 0; padding: 10px 6px 8px; border: 0; border-radius: 16px; background: var(--mx-well); box-shadow: inset 0 0 0 .5px var(--mx-rule); color: inherit; text-align: center; cursor: pointer; font: inherit; }
 .mx-day.mx-today { box-shadow: inset 0 0 0 1.5px var(--mx-lead-ink); }
@@ -318,16 +329,6 @@ html.max .screen.mx-screen { max-width: 1320px; margin: 0 auto; }
 .mx-host { min-width: 0; }
 .mx-host > section { display: grid; gap: 14px; }
 
-/* ---- Club: standings ---- */
-.mx-gc { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.mx-gc th { padding: 0 8px 8px; color: var(--mx-steel); font: 600 12.5px/1.2 var(--mx-text); text-align: right; }
-.mx-gc th:nth-child(-n+2) { text-align: left; }
-.mx-gc td { padding: 12px 8px; border-top: 1px solid var(--mx-rule); text-align: right; font: 600 16px/1.1 var(--mx-display); }
-.mx-gc td:first-child { width: 28px; text-align: left; color: var(--mx-steel); }
-.mx-gc td:nth-child(2) { text-align: left; font: 600 15px/1.2 var(--mx-text); }
-.mx-gc tr.mx-you td { background: color-mix(in srgb, var(--mx-lead) 10%, transparent); }
-.mx-gc tr.mx-you td:first-child { box-shadow: inset 3px 0 0 var(--mx-lead); }
-.mx-jersey { display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-radius: 3px; vertical-align: -1px; background: var(--z4); }
 .mx-challenge { display: grid; gap: 8px; }
 .mx-challenge .mx-big { font-size: 52px; }
 

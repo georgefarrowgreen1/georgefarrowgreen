@@ -1,6 +1,6 @@
 // Screenshots of Fitness Max (12) for review: every screen, phone and computer, dark and light, on a year of made-up
 // riding with power (a rider whose fitness builds through the year), recent rides readable second by second, and a
-// club with its month's standings.
+// club (its feed, clubs and events).
 //   SHOTS=dir node .tools/tests/fx-max-shots.mjs        (THEMES=dark,light  SIZES=phone,desktop  SCREENS=today,lab,...)
 //   ROOF=1 draws them as InFlite's Fitness module, on the framework's kit page (roofkit/serve.mjs, the inflite repo beside)
 import { chromium } from "playwright";
@@ -95,7 +95,7 @@ function account() {
   m.data.profile = { ...m.data.profile, ftp: 262, weight: 71, lthr: 162, maxHr: 186, set: ["ftp", "weight", "lthr", "maxHr"], ftpLog: [[addDays(today, -120), 248, 1], [addDays(today, -40), 262, 1]] };
   m.data.rhythm = { days: [60, 75, 60, 75, 0, 210, 90], run: false, swim: false, lean: "balanced", mode: "build", start: mondayOf(addDays(today, -70)), at: addDays(today, -70) };
   m.data.swaps = {};
-  m.data.feel = { [today]: { sleep: 2, legs: 1, mood: 2 } };
+  m.data.feel = process.env.NOFEEL ? {} : { [today]: { sleep: 2, legs: 1, mood: 2 } };
   m.data.prefs = { ...m.data.prefs, onboarded: true, maps: "tap", goal: { kind: "wkg", value: 4.0 } };
   m.offers = []; m.times = [];
   return m;
@@ -146,6 +146,7 @@ for (const [label, width, height] of sizes) for (const theme of (process.env.THE
       await p.screenshot({ path: `${out}/${tag}.png` });
       if (process.env.FULL !== "0") await p.screenshot({ path: `${out}/${tag}-full.png`, fullPage: true });
       // (PART=selector: that part of the screen alone, as well)
+      if (process.env.EVAL) console.log(tag, await p.evaluate(process.env.EVAL).catch((e) => e.message));
       if (process.env.PART) await p.locator(process.env.PART).first().screenshot({ path: `${out}/${tag}-part.png` }).catch((e) => console.log(tag, e.message.split("\n")[0]));
       continue;
     }
@@ -164,8 +165,8 @@ for (const [label, width, height] of sizes) for (const theme of (process.env.THE
     await p.evaluate(() => scrollTo(0, 0));
     await p.screenshot({ path: `${out}/${tag}.png` });
     if (process.env.FULL !== "0") await p.screenshot({ path: `${out}/${tag}-full.png`, fullPage: true });
-    if (process.env.PART) await p.locator(process.env.PART).first().screenshot({ path: `${out}/${tag}-part.png` }).catch((e) => console.log(tag, e.message.split("\n")[0]));
     if (process.env.EVAL) console.log(tag, await p.evaluate(process.env.EVAL).catch((e) => e.message));
+    if (process.env.PART) await p.locator(process.env.PART).first().screenshot({ path: `${out}/${tag}-part.png` }).catch((e) => console.log(tag, e.message.split("\n")[0]));
   }
   await ctx.close();
 }

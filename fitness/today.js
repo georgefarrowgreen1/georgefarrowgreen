@@ -665,15 +665,26 @@ function verdictOf(w) {
   const score = f.sleep + f.legs + f.mood, hard = w && measure(w).iF > 0.8;
   return score <= 2 && hard ? ["amber", "swap", "Take it easy today", `${w.name} would cost more than it gives today.`] : ["green", "check", score >= 5 ? "Ready for it" : "Good to go", w ? `${w.name} as planned.` : "Ride as you feel."];
 }
-function setFeel(k, v) {
+// (draw: false, for a screen that shows the answer itself in place: nothing drawn again here, and what came of it said:
+// { done: all three in, moved: the plan changed with them })
+function setFeel(k, v, { draw = true } = {}) {
   feelToday();
   const was = S.feel[TODAY], all = (f) => FEEL.every(([x]) => f?.[x] != null);
   try { localStorage.setItem("fitness:asked", String(TODAY)); } catch (_) {}
-  if (!all(was)) { const ws = watchSleep(); feelDraft = { ...(ws ? { sleep: ws.v } : {}), ...feelDraft, [k]: v }; if (!all(feelDraft)) return redraw(); }
+  if (!all(was)) { const ws = watchSleep(); feelDraft = { ...(ws ? { sleep: ws.v } : {}), ...feelDraft, [k]: v }; if (!all(feelDraft)) { if (draw) redraw(); return { done: false, moved: false }; } }
   const before = rhythmOn() ? JSON.stringify([rhDay(TODAY)?.id, rhDay(addDays(TODAY, 1))?.id]) : null;
-  S.feel[TODAY] = all(was) ? { ...was, [k]: v } : { ...feelDraft }; feelDraft = {}; keep("feel"); redraw();
+  S.feel[TODAY] = all(was) ? { ...was, [k]: v } : { ...feelDraft }; feelDraft = {}; keep("feel"); if (draw) redraw();
   const after = rhythmOn() ? JSON.stringify([rhDay(TODAY)?.id, rhDay(addDays(TODAY, 1))?.id]) : null;
   if (!all(was) || after !== before) toast(before && after !== before ? "Rhythm has changed your plan to suit" : "Thanks: today stands");
+  return { done: true, moved: after !== before };
+}
+// today's answers as they stand: all three once given, else those given so far (and the watch's night, for sleep)
+function feelNow() {
+  feelToday();
+  const f = S.feel[TODAY];
+  if (FEEL.every(([x]) => f?.[x] != null)) return f;
+  const ws = watchSleep();
+  return { ...(ws ? { sleep: ws.v } : {}), ...feelDraft };
 }
 function feelCard(w, inside = false) {
   feelToday();
@@ -734,4 +745,4 @@ function askToday() {
   setTimeout(() => { if (!sheetEl.open && !S.feel[TODAY]) openCheckIn(); }, 700);
 }
 
-export { FEEL, setFeel, askToday, effortFigs, effortsCard, effortsOf, effortsSeen, lookAt, nightsView, stepDay, todayView };
+export { FEEL, setFeel, feelNow, askToday, effortFigs, effortsCard, effortsOf, effortsSeen, lookAt, nightsView, stepDay, todayView };

@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "12.2.2";
-export const NEWS = "Clearer screens. Train shows the week ahead a tile a day, each session’s shape on one scale. A ride done today shows its time in each zone. You has your photo and one span’s totals at a time, and in InFlite leaves Upload and Settings to InFlite’s header. A ride’s sheet lays out what you can do with it as even tiles, and buttons are rounded as InFlite’s. The Lab’s power curve shows your bests over the durations you have, with the model, the 90 days before and your critical power marked, and the offer to take the model’s FTP sits with the figures.";
+export const BUILD = "12.2.5";
+export const NEWS = "Club opens on the feed itself: the month’s standings and the Feed heading over it are gone.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
