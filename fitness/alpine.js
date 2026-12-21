@@ -383,7 +383,7 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
       if(!Array.isArray(packet?.riders)||!Number.isFinite(packet.now)||packet.now<=serverAt||
          st&&(typeof packet.session!=="string"||!packet.session))throw Error("Missing ride response.");
       if(session&&packet.session!==session)
-        throw Object.assign(Error("Live ride changed. Reconnect from the pause screen."),{status:409});
+        throw Object.assign(Error("Live ride changed. Reconnect from the pause screen."),{status:409,changed:true});
       const clock=performance.now(),elapsed=clock-now;
       const rows=packet.riders.filter(r=>roads[r.edge] && r.s<=roads[r.edge].length);
       const next=packetRiders(rows,riders,packet.now,clock,elapsed);
@@ -404,18 +404,26 @@ export function liveGroup(owner,active,position,change,{course,watch=false,room,
       backoff=st?Math.max(1000,1600-elapsed):watch?2000:5500;
     }catch(e){
       if(closed)return;
-      if([401,403,409].includes(e.status)) {
+      const clock=performance.now();
+      // The service forgets a rider after 12 s of silence (a suspended tab,
+      // a sleeping screen, a long outage) while the ride itself carries on.
+      // Once our own grant has lapsed that long, an expired session is ours
+      // to renew: join again, once, from where the rider is now. A session
+      // refused while its grant is still fresh was replaced or released
+      // elsewhere, and a refused join is final. Both end presence.
+      const lapsed=e.status===409&&!e.changed&&!joining&&!!session&&!fresh(clock);
+      if([401,403,409].includes(e.status)&&!lapsed) {
         message=e.message;close(false);change();return;
       }
+      if(lapsed)session="";
       failed=true;
       // Short interruptions get another normal heartbeat with the original
       // session, event and current position. Never replay queued positions
-      // or turn an expired move into a new join.
-      const clock=performance.now();
+      // or send a position from before the gap.
       if(!fresh(clock)&&timeline){
         riders=[];timeline=null;stream?.roster([]);
       }
-      backoff=session&&fresh(clock)&&e.status!==429?Math.max(250,1600-(clock-now)):
+      backoff=lapsed?1000:session&&fresh(clock)&&e.status!==429?Math.max(250,1600-(clock-now)):
         Math.min(Math.max(1600,backoff*1.6),8500);
       message="Reconnecting…";
     }
@@ -2402,7 +2410,9 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     ride.lighting=lightingMode;
     ride.world=state;active=true;clock=performance.now();
     if(mode==="friends"){
-      group=liveGroup(owner,()=>current() && active && !document.hidden,()=>state,()=>refresh(),{course:track?.code,room:event?.id,meet:()=>meetup?.point,sampledAt:()=>clock});
+      // A hidden or covered window keeps recording, so it keeps its place
+      // among friends too. Only pausing or leaving the ride ends presence.
+      group=liveGroup(owner,()=>current() && active,()=>state,()=>refresh(),{course:track?.code,room:event?.id,meet:()=>meetup?.point,sampledAt:()=>clock});
     }
     const same=ride.mode===mode;
     // Freeze this local population over a pause. Keep it out of ride.bunch,
