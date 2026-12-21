@@ -282,7 +282,11 @@ struct RideData: View {
       }.animation(Motion.fade(reduceMotion,Motion.smooth),value:displays.values.isEmpty)
     }
     .foregroundStyle(.white)
-    .background { Skyline().overlay(Color(red:0.01,green:0.06,blue:0.14).opacity(displays.values.isEmpty ? 0.25 : 0.76)) }
+    // The backdrop dims with the same motion as the readings arriving over it.
+    .background {
+      Skyline().overlay(Color(red:0.01,green:0.06,blue:0.14).opacity(displays.values.isEmpty ? 0.25 : 0.76)
+        .animation(Motion.fade(reduceMotion,Motion.smooth),value:displays.values.isEmpty))
+    }
     .preferredColorScheme(.dark)
   }
 }

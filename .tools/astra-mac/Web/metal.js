@@ -12,7 +12,7 @@ const unit=n=>Math.max(0,angleWithin(n,1));
 // a single local anchor throughout a sweep, even if the rider turns around.
 function panorama(){
   let anchor,base,course,sweep;
-  return (packet,p)=>{
+  const survey=(packet,p)=>{
     const world=roads[IMPORTED]||publicRoads,heading=Math.atan2(p.fz,p.fx);
     if(course!==world){
       course=world;
@@ -37,6 +37,10 @@ function panorama(){
     }
     if(sweep.length===64)packet.ridge=sweep;
   };
+  // Survey again from wherever the rider is now, on the same bearing, so the
+  // sweep that follows replaces whatever the host is showing without turning it.
+  survey.again=()=>{anchor=null;};
+  return survey;
 }
 
 // Retain only the ranges where the shared road mesh owns the intersection.
@@ -158,13 +162,18 @@ export function metalPacket(st,riders,lighting,now,reduced,skyline){
 }
 
 export function installMetal(native,active){
-  let enabled=false,inFlight=false,next=-Infinity,period=1000/60,session=0,skyline;
+  let enabled=false,inFlight=false,next=-Infinity,period=1000/60,session=0,skyline,sent=-Infinity;
   window.astraMetalEnable=rate=>{
     // Earlier hosts send a boolean. New ones report the mirror's refresh
     // rate (not necessarily the main screen's) and zero while occluded.
     const hz=rate===true?60:Number.isFinite(rate)&&rate>0?Math.min(120,Math.max(1,rate)):0;
     enabled=hz>0;
-    skyline=enabled?panorama():null;
+    // A new rate for the same mirror (its window moved to another display)
+    // keeps the bearing the host's skyline was surveyed on, and sends the
+    // sweep again. Only a mirror that was off starts from a fresh bearing:
+    // the host cleared its skyline when it stopped.
+    skyline=enabled?skyline||panorama():null;
+    skyline?.again();
     period=1000/(hz||60);
     next=-Infinity;
     session++;
@@ -184,6 +193,11 @@ export function installMetal(native,active){
     // Carry fractional time between displays (e.g. a 90 Hz main view
     // driving a 60 Hz TV). Drop missed deadlines instead of replaying them.
     next=(now-next>=period?now:next)+period;
+    // The host forgets its skyline two seconds after the last frame (a
+    // covered ride window stops drawing), and a sweep is sent only once.
+    // After a gap that long, send this place's skyline again.
+    if(now-sent>=1900)skyline?.again();
+    sent=now;
     // Never block the WebGL view, or allow callbacks to queue behind a
     // busy external display. A native failure only disables its own mirror.
     try{
