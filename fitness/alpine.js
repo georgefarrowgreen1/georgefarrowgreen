@@ -3110,6 +3110,8 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       const selected=junction.select(n.choice);
       if(selected)turnStatus.textContent="Junction in "+range+". Selected "+selected+".";
     }
+    // The mini map shades new relief in idle moments, and draws again when it lands.
+    const relief={stream:()=>refresh()};
     refresh=()=>{
       if(!active)return;
       const {values={},elapsed="00:00",distance=0,cue,intervalName,light=""}=status;
@@ -3311,7 +3313,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(!desktop.wide.matches || zoom.hidden&&!panel.classList.contains("al-minimal") || lost){
         const width=desktop.wide.matches?506:382;
         if(map.width!==width){map.width=width;map.height=desktop.wide.matches?320:254;}
-        drawMap(map,state,others);
+        drawMap(map,state,others,"mini",relief);
       }
       mapView();
       names.hidden=!riding();

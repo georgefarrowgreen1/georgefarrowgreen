@@ -678,7 +678,8 @@ function terrainTile(tx,tz,economy) {
       continue;
     }
     if(i<(economy?6:35) && field<.37 && sand<.23){
-      const r=.38+rng()**3*3;
+      // A slab spreads to 1.24 radii: one beside the road stays off the tarmac.
+      const r=min(.38+rng()**3*3,max(.38,(g.dist-5.4)/1.24));
       boulder(m,x,g.y-.4,z,r,false,rng);
       continue;
     }

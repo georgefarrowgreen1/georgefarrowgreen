@@ -233,7 +233,8 @@ export function roadJunctions(network){
       if(hypot(x[0]-corner[0],x[2]-corner[2])<30)corner=x;
     }
     corner[1]=(left[0][1]+right[0][1])*.5;
-    const bezier=t=>p.map((w,k)=>(1-t)*(1-t)*w+2*t*(1-t)*corner[k]+t*t*q[k]);
+    const bezier=t=>[(1-t)*(1-t)*p[0]+2*t*(1-t)*corner[0]+t*t*q[0],
+      (1-t)*(1-t)*p[1]+2*t*(1-t)*corner[1]+t*t*q[1],(1-t)*(1-t)*p[2]+2*t*(1-t)*corner[2]+t*t*q[2]];
     // Space the stones by both distance and turn, so a tight island nose
     // gets as many as a long sweeping corner.
     const fine=Array.from({length:257},(_,k)=>bezier(k/256)),walk=[0],turn=[0];
@@ -256,7 +257,7 @@ export function roadJunctions(network){
     };
     const kerb=pos=>{const vtx=vertex(...pos,12,0);vtx.seam=4.5;return vtx;};
     const face=(x,y,z)=>{
-      const [i,j,k]=[x,y,z].map(w=>w.pos);
+      const i=x.pos,j=y.pos,k=z.pos;
       const up=(j[2]-i[2])*(k[0]-i[0])-(j[0]-i[0])*(k[2]-i[2]);
       if(abs(up)>1e-4)corners.push(up>0?[x,y,z]:[x,z,y]);
     };
@@ -269,7 +270,7 @@ export function roadJunctions(network){
       const reach=v=>{
         let best=Infinity;
         for(let j=1;j<arc.length;j++){
-          const [x,,z]=arc[j-1].pos,[X,,Z]=arc[j].pos,dx=X-x,dz=Z-z;
+          const e=arc[j-1].pos,f=arc[j].pos,x=e[0],z=e[2],dx=f[0]-x,dz=f[2]-z;
           const t=clamp(((v.pos[0]-x)*dx+(v.pos[2]-z)*dz)/(dx*dx+dz*dz||1));
           best=min(best,hypot(v.pos[0]-x-t*dx,v.pos[2]-z-t*dz));
         }
@@ -302,7 +303,7 @@ export function roadJunctions(network){
     const toChain=v=>{
       let best=Infinity;
       for(let j=1;j<chain.length;j++){
-        const [x,,z]=chain[j-1].pos,[X,,Z]=chain[j].pos,dx=X-x,dz=Z-z;
+        const e=chain[j-1].pos,f=chain[j].pos,x=e[0],z=e[2],dx=f[0]-x,dz=f[2]-z;
         const t=clamp(((v[0]-x)*dx+(v[2]-z)*dz)/(dx*dx+dz*dz||1));
         best=min(best,hypot(v[0]-x-t*dx,v[2]-z-t*dz));
       }
@@ -310,14 +311,14 @@ export function roadJunctions(network){
     };
     // A nearly straight-through pair keeps its kerbs: a curve that would
     // cross them adds nothing but overlapping tarmac.
-    const crosses=(e,f)=>{
-      const [a,b]=e,[c,d]=f,ex=b[0]-a[0],ez=b[2]-a[2],fx=d[0]-c[0],fz=d[2]-c[2],den=ex*fz-ez*fx;
+    const crosses=(a,b,c,d)=>{
+      const ex=b[0]-a[0],ez=b[2]-a[2],fx=d[0]-c[0],fz=d[2]-c[2],den=ex*fz-ez*fx;
       if(abs(den)<1e-9)return false;
       const t=((c[0]-a[0])*fz-(c[2]-a[2])*fx)/den,u=((c[0]-a[0])*ez-(c[2]-a[2])*ex)/den;
       return t>1e-3&&t<1-1e-3&&u>1e-3&&u<1-1e-3;
     };
     for(let i=1;i<arc.length;i++)for(let j=1;j<chain.length;j++)
-      if(crosses([arc[i-1].pos,arc[i].pos],[chain[j-1].pos,chain[j].pos]))return;
+      if(crosses(arc[i-1].pos,arc[i].pos,chain[j-1].pos,chain[j].pos))return;
     a.round=max(a.round||0,from+step*K);b.round=max(b.round||0,from+step*K);
     a.trimr=widths(L);b.triml=widths(R);
     // The paved side is the one facing where the kerbs would have met.
@@ -355,8 +356,8 @@ export function roadJunctions(network){
   // rounded corner already paves the ground beyond it, its skirt would
   // poke through that surface as a dark seam across the junction.
   const cells=new Map(),cell=(x,z)=>Math.floor(x/12)*100003+Math.floor(z/12);
-  for(const face of [...faces,...corners]){
-    const [a,b,c]=face.map(v=>v.pos);
+  for(const list of [faces,corners])for(const face of list){
+    const a=face[0].pos,b=face[1].pos,c=face[2].pos;
     for(let i=Math.floor(min(a[0],b[0],c[0])/12);i<=Math.floor(max(a[0],b[0],c[0])/12);i++)
       for(let j=Math.floor(min(a[2],b[2],c[2])/12);j<=Math.floor(max(a[2],b[2],c[2])/12);j++){
         const key=i*100003+j;
@@ -364,24 +365,31 @@ export function roadJunctions(network){
         cells.get(key).push(face);
       }
   }
-  const paved=(x,z,skip)=>(cells.get(cell(x,z))||[]).some(face=>{
-    if(face.includes(skip[0])&&face.includes(skip[1]))return false;
-    const [a,b,c]=face.map(v=>v.pos);
-    const d=(b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]);
-    if(abs(d)<1e-9)return false;
-    const u=((x-a[0])*(c[2]-a[2])-(z-a[2])*(c[0]-a[0]))/d,v=((b[0]-a[0])*(z-a[2])-(b[2]-a[2])*(x-a[0]))/d;
-    return u>-1e-6&&v>-1e-6&&u+v<1+1e-6;
-  });
+  // Thousands of edges are tested against the faces of their cell, in each
+  // worker that builds roads: plain loops, and one verdict per edge.
+  const paved=(x,z,skip)=>{
+    const near=cells.get(cell(x,z));
+    if(near)for(const face of near){
+      if(face.includes(skip[0])&&face.includes(skip[1]))continue;
+      const a=face[0].pos,b=face[1].pos,c=face[2].pos;
+      const d=(b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]);
+      if(abs(d)<1e-9)continue;
+      const u=((x-a[0])*(c[2]-a[2])-(z-a[2])*(c[0]-a[0]))/d,v=((b[0]-a[0])*(z-a[2])-(b[2]-a[2])*(x-a[0]))/d;
+      if(u>-1e-6&&v>-1e-6&&u+v<1+1e-6)return true;
+    }
+    return false;
+  };
+  const probes=[.2,.5,.8];
   const exposed=edge=>{
-    const [a,b]=edge,dx=b.pos[0]-a.pos[0],dz=b.pos[2]-a.pos[2],l=hypot(dx,dz);
+    const a=edge[0].pos,b=edge[1].pos,dx=b[0]-a[0],dz=b[2]-a[2],l=hypot(dx,dz);
     if(l<1e-6)return false;
-    return ![.2,.5,.8].every(t=>{
-      const x=mix(a.pos[0],b.pos[0],t)+dz/l*.6,z=mix(a.pos[2],b.pos[2],t)-dx/l*.6;
-      return paved(x,z,edge);
-    });
+    for(const t of probes)if(!paved(mix(a[0],b[0],t)+dz/l*.6,mix(a[2],b[2],t)-dx/l*.6,edge))return true;
+    return false;
   };
   // Buried edges stay listed: they are borders of the arms, under a corner.
-  return {spans,faces,skirts:skirts.filter(exposed),buried:skirts.filter(e=>!exposed(e)),corners,kerbs:kerbs.filter(exposed)};
+  const open=[],buried=[];
+  for(const edge of skirts)(exposed(edge)?open:buried).push(edge);
+  return {spans,faces,skirts:open,buried,corners,kerbs:kerbs.filter(exposed)};
 }
 
 // The continent is divided into sixteen sectors around the sea. Select
@@ -545,7 +553,7 @@ function continentCover(c,x,z,y,local,regional){
 
 function grid(road,spacing=180){
   if(grids.has(road))return grids.get(road);
-  const points=road.points,cells=new Map(),reach=540/spacing;
+  const points=road.points,cells=new Map(),reach=540/spacing,unit=(spacing/180)**2;
   const continent=road.source?.continent,contours=continent?new Map():null;
   let low=Infinity,high=-Infinity,left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
   let next=0,coarse=0;
@@ -562,12 +570,16 @@ function grid(road,spacing=180){
       }
     }else if(i%14&&i!==points.length-1)continue;
     const u=x/spacing,v=z/spacing;
+    // About a million weights for the native passes: a square root is far
+    // cheaper than a general power, and a cell is only stored once.
     for(let a=floor(u)-reach+1;a<=u+reach;a++)for(let b=floor(v)-reach+1;b<=v+reach;b++){
-      const k=a*10000+b,d=((u-a)**2+(v-b)**2)*(spacing/180)**2;
+      const d=((u-a)**2+(v-b)**2)*unit;
       if(d>9)continue;
-      const w=1/(.03+d)**1.5,p=cells.get(k)||{sum:0,n:0,d:Infinity};
+      const t=.03+d,k=a*10000+b,w=1/(t*Math.sqrt(t));
+      let p=cells.get(k);
+      if(!p)cells.set(k,p={sum:0,n:0,d:Infinity,near:undefined});
       if(d<p.d){p.d=d;p.near=points[i];}
-      p.sum+=y*w;p.n+=w;cells.set(k,p);
+      p.sum+=y*w;p.n+=w;
     }
   }
   const data={x:(left+right)*.5,z:(top+bottom)*.5,w:right-left,h:bottom-top,
@@ -671,23 +683,26 @@ function passHeight(base,x,z){
   return mix(mix(shelf,-6,water),broad,fade);
 }
 function wideShelf(base,x,z){
-  if(!highlands)highlands=grid({points:passes.flatMap(r=>r.points)},90);
-  const u=x/90,v=z/90,a=floor(u),b=floor(v);
+  if(!highlands){
+    highlands=grid({points:passes.flatMap(r=>r.points)},90);
+    // Every sample reads four cells: keep each one's shore with it.
+    for(const g of highlands.cells.values())g.sea=waterSide.get(g.near)||0;
+  }
+  const u=x/90,v=z/90,a=floor(u),b=floor(v),cells=highlands.cells;
   // Project onto the local road tangent at each grid corner. Weight the
   // closest projections more heavily so a hairpin on another contour
   // cannot pull a shelf up across the carriageway.
   let sum=0,weight=0,offset=0,dist=0,water=0;
-  const node=(i,j)=>{
-    const g=highlands.cells.get(i*10000+j);
-    if(!g)return;
+  for(let corner=0;corner<4;corner++){
+    const i=a+(corner&1),j=b+(corner>>1),g=cells.get(i*10000+j);
+    if(!g)continue;
     const p=g.near,dx=x-p.x,dz=z-p.z,along=dx*p.fx+dz*p.fz,side=dz*p.fx-dx*p.fz;
-    const r=hypot(side,max(0,abs(along)-62));
+    const past=max(0,abs(along)-62),r=Math.sqrt(side*side+past*past);
     const w=smooth(1-abs(u-i))*smooth(1-abs(v-j))*smooth((9-g.d)/3)/(1+(r/90)**2)**2;
     sum+=w*(p.y+p.grade*along);weight+=w;
     offset+=w*side;dist+=w*r;
-    water+=w*clamp(side*(waterSide.get(p)||0)/max(45,p.y*.72));
-  };
-  node(a,b);node(a+1,b);node(a,b+1);node(a+1,b+1);
+    water+=w*clamp(side*g.sea/max(45,p.y*.72));
+  }
   if(!weight)return base;
   const y=sum/weight,side=offset/weight,d=dist/weight;
   // The high road traverses a tilted shelf, with a drop on one side and
@@ -880,25 +895,57 @@ export function parcel(x,z) {
 // Cache relief tiles independently of the route and moving markers. Each
 // includes a gutter so that a rotating mini-map cannot expose seams.
 const nativeRelief=new Map(),size=80;
-function tile(col,row,m) {
-  const water=earthWater(),relief=roads[IMPORTED]?grid(roads[IMPORTED]).relief:nativeRelief;
-  const key=col+","+row+","+m;
+const reliefStore=()=>roads[IMPORTED]?grid(roads[IMPORTED]).relief:nativeRelief;
+function keepRelief(relief,key,map) {
+  if(relief.size>=100)relief.delete(relief.keys().next().value);
+  relief.set(key,map);
+  return map;
+}
+// Shade a tile of `span` cells a few rows at a time. Each call works until
+// the `until` time (always at least one row) and returns the canvas once the
+// last row is done; with no time given it finishes in one call.
+function reliefJob(col,row,m,span=size) {
+  const water=earthWater(),n=span+2,stride=n+2;
+  const x0=(col*span-1)*m,z0=(row*span-1)*m;
+  let y,map,c,image,data,sampled=-1,shaded=0;
+  return until=>{
+    y??=new Float32Array(stride*stride);
+    while(sampled<=n){
+      const j=sampled++;
+      for(let i=-1;i<=n;i++)y[(j+1)*stride+i+1]=terrain(x0+i*m,z0+j*m);
+      if(until&&performance.now()>=until)return null;
+    }
+    if(!map){
+      map=document.createElement("canvas");
+      map.width=map.height=n;
+      c=map.getContext("2d");image=c.createImageData(n,n);data=image.data;
+    }
+    while(shaded<n){
+      const j=shaded++;
+      reliefRow(data,y,j,n,stride,x0,z0,m,col*span,row*span,water);
+      if(until&&shaded<n&&performance.now()>=until)return null;
+    }
+    c.putImageData(image,0,0);
+    return map;
+  };
+}
+function tile(col,row,m,span=size) {
+  const relief=reliefStore(),key=col+","+row+","+m+(span===size?"":"/"+span);
   if(relief.has(key)){
     const tile=relief.get(key);
     relief.delete(key);relief.set(key,tile);
     return tile;
   }
-  const n=size+2,stride=n+2;
-  const x0=(col*size-1)*m,z0=(row*size-1)*m;
-  const map=document.createElement("canvas");
-  map.width=map.height=n;
-  const c=map.getContext("2d"),image=c.createImageData(n,n),data=image.data;
-  const y=new Float32Array(stride*stride);
-  for(let j=-1;j<=n;j++)for(let i=-1;i<=n;i++)y[(j+1)*stride+i+1]=terrain(x0+i*m,z0+j*m);
-  for(let j=0;j<n;j++)for(let i=0;i<n;i++) {
+  // Finish a tile the idle builder has begun instead of sampling it twice.
+  const begun=relief===streaming.relief&&streaming.queue.get(key);
+  if(begun)streaming.queue.delete(key);
+  return keepRelief(relief,key,(begun?.job||reliefJob(col,row,m,span))());
+}
+function reliefRow(data,y,j,n,stride,x0,z0,m,left,top,water) {
+  for(let i=0;i<n;i++) {
     const k=(j+1)*stride+i+1,x=x0+i*m,z=z0+j*m,h=y[k];
     const dx=(y[k+1]-y[k-1])/(2*m),dz=(y[k+stride]-y[k-stride])/(2*m);
-    const slope=hypot(dx,dz),fleck=hash(col*size+i,row*size+j);
+    const slope=hypot(dx,dz),fleck=hash(left+i,top+j);
     let r,g,b;
     if(roads[IMPORTED]?water&&inWater(x,z,water):h<0){
       const shore=1-smooth(((water?.y||0)-h)/26);
@@ -927,10 +974,72 @@ function tile(col,row,m) {
       +(fleck-.5)*.067-(contour?.115:0);
     const q=4*(j*n+i);data[q]=r*light;data[q+1]=g*light;data[q+2]=b*light;data[q+3]=255;
   }
-  c.putImageData(image,0,0);
-  if(relief.size>=100)relief.delete(relief.keys().next().value);
-  relief.set(key,map);
-  return map;
+}
+// The ride's own mini map never samples the land while it draws. A tile not
+// yet shaded shows a quick stand-in at a quarter of the detail, and the full
+// tile is shaded in idle moments: those in view first, then a margin around
+// the view so that the map has them before the rider arrives.
+const COARSE=4,streaming={relief:null,queue:new Map(),armed:false,notify:null,drawn:0,told:0};
+function streamRelief(c,x,z,m,side,box,notify) {
+  const relief=reliefStore(),M=m*COARSE,wanted=[];
+  const [l,t,right,bottom]=box.map(v=>floor(v/side)),reach=side/2;
+  const L=floor((box[0]-reach)/side),T=floor((box[1]-reach)/side);
+  const R=floor((box[2]+reach)/side),B=floor((box[3]+reach)/side);
+  const ready=[];
+  for(let j=T;j<=B;j++)for(let i=L;i<=R;i++){
+    const key=i+","+j+","+m,visible=i>=l&&i<=right&&j>=t&&j<=bottom;
+    if(relief.has(key)){
+      if(visible)ready.push(i,j,tile(i,j,m));
+      continue;
+    }
+    wanted.push({key,col:i,row:j,m,visible,far:hypot((i+.5)*side-x,(j+.5)*side-z)});
+    // Stand-ins go down first: their wider gutter must not cover a finished neighbour.
+    if(visible)c.drawImage(tile(i,j,M,size/COARSE),i*side-M,j*side-M,side+2*M,side+2*M);
+  }
+  for(let k=0;k<ready.length;k+=3)
+    c.drawImage(ready[k+2],ready[k]*side-m,ready[k+1]*side-m,side+2*m,side+2*m);
+  wanted.sort((a,b)=>b.visible-a.visible||a.far-b.far);
+  const begun=streaming.relief===relief?streaming.queue:null;
+  streaming.queue=new Map(wanted.map(q=>[q.key,Object.assign(begun?.get(q.key)||q,{visible:q.visible})]));
+  streaming.relief=relief;streaming.drawn=performance.now();
+  streaming.notify=typeof notify==="function"&&wanted.some(q=>q.visible)?notify:null;
+  armRelief();
+}
+function armRelief() {
+  if(streaming.armed||!streaming.queue.size)return;
+  streaming.armed=true;
+  if(globalThis.requestIdleCallback)requestIdleCallback(pumpRelief,{timeout:250});
+  else setTimeout(pumpRelief,12);
+}
+function pumpRelief(deadline) {
+  const s=streaming,now=performance.now(),idle=deadline?.timeRemaining?.();
+  s.armed=false;
+  // A new course, or a map that is no longer drawn: its tiles are not wanted.
+  if(reliefStore()!==s.relief||now-s.drawn>5000){s.queue.clear();s.notify=null;return;}
+  const until=now+(idle>=0?clamp(idle-1,2,6):3);
+  let landed=false;
+  for(const [key,q] of s.queue){
+    q.job??=reliefJob(q.col,q.row,q.m);
+    const map=q.job(until);
+    if(!map)break;
+    s.queue.delete(key);
+    keepRelief(s.relief,key,map);
+    s.relief.delete(q.col+","+q.row+","+q.m*COARSE+"/"+size/COARSE);
+    landed||=q.visible;
+    if(performance.now()>=until)break;
+  }
+  if(landed&&s.notify){
+    let more=false;
+    for(const q of s.queue.values())if(q.visible){more=true;break;}
+    // Redraw with the finished tiles: at once when the view is complete.
+    if(!more||now-s.told>300){
+      const tell=s.notify;
+      s.told=now;
+      if(!more)s.notify=null;
+      tell();
+    }
+  }
+  armRelief();
 }
 // Setup maps have a separate LRU. Keep private/imported relief tied to its
 // road object and avoid evicting any tiles used by the live ride map.
@@ -1052,7 +1161,7 @@ function atlasTile(col,row,m) {
   tiles.set(key,tile);
   return tile;
 }
-function reliefLayer(c,x,z,w,h,scale,rotated,atlas=false) {
+function reliefLayer(c,x,z,w,h,scale,rotated,atlas=false,stream=null) {
   const half=rotated?hypot(w,h)*.51:w/2, height=rotated?half:h/2;
   // The atlas shades three pixels per sample. Round its grid step up to
   // reusable zoom levels (64, 96, 128, 192, …), bounding square maps too.
@@ -1065,6 +1174,7 @@ function reliefLayer(c,x,z,w,h,scale,rotated,atlas=false) {
   const side=(atlas?atlasSize:size)*m;
   const l=floor((x-half/scale)/side),t=floor((z-height/scale)/side);
   const right=floor((x+half/scale)/side),bottom=floor((z+height/scale)/side);
+  if(stream&&!atlas)return streamRelief(c,x,z,m,side,[x-half/scale,z-height/scale,x+half/scale,z+height/scale],stream);
   const trees=atlas&&m*scale<=9?new Path2D():null;
   for(let j=t;j<=bottom;j++)for(let i=l;i<=right;i++){
     const land=atlas?atlasTile(i,j,m):null;
@@ -1748,7 +1858,7 @@ export function drawMap(canvas,st,others,mode="mini",view={}) {
   const xy=q=>[w/2+(q.x-x)*u-(q.z-z)*s,h/2+(q.z-z)*u+(q.x-x)*s];
   if(full)view.units=canvas.width/canvas.clientWidth/scale;
   c.save();c.translate(w/2,h/2);c.rotate(rotation);c.scale(scale,scale);c.translate(-x,-z);
-  reliefLayer(c,x,z,w,h,scale,mini,atlas);
+  reliefLayer(c,x,z,w,h,scale,mini,atlas,mini&&view.stream);
   if(!bounds&&!preview&&visibleRoad(st,VOLCANO)&&scale>=.015*ratio&&
     hypot(x-volcano.x,z-volcano.z)<1240+hypot(w,h)*.5/scale)lavaLayer(c,ratio/scale);
   c.restore();

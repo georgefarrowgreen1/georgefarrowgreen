@@ -927,6 +927,14 @@ export function tuft(m,x,y,z,h,sand,rng,sparse=false){
   }
 }
 
+// A stone closes on a single point. One flat triangle takes the place of
+// a quad whose second half would have no area.
+function facet(m,a,b,c,color,kind){
+  const ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2];
+  const x=uy*vz-uz*vy,y=uz*vx-ux*vz,z=ux*vy-uy*vx,f=1/(hypot(x,y,z)||1),n=[x*f,y*f,z*f];
+  m.vertex(a,n,color,0,0,kind);m.vertex(b,n,color,0,0,kind);m.vertex(c,n,color,0,0,kind);
+}
+
 // Alpine scree breaks along common bedding planes. Cut asymmetric plates
 // into the rendered slope, with an inclined cap and a deep buried skirt.
 export function scree(m,shadow,x,y,z,r,angle,surface,rng){
@@ -955,7 +963,7 @@ export function scree(m,shadow,x,y,z,r,angle,surface,rng){
     const k=(i+1)%ct,[base,edge,cap]=ring[i],[b,e,c]=ring[k];
     m.quad(base,edge,e,b,granite.map(ch=>ch*.72),null,19);
     m.quad(edge,cap,c,e,granite,null,19);
-    m.quad(cap,centre,c,c,granite,null,19);
+    facet(m,cap,centre,c,granite,19);
     // Contact darkening follows the grade even outside the shadow atlas.
     if(r>.55){
       shadow.vertex(origin,UP,[.59,0,0],0,0,7);
@@ -981,12 +989,12 @@ export function boulder(m,x,y,z,r,sand,rng,formation){
     sand?[[1,.14],[.72,.39],[.69,.62],[.54,.68],[.57,.86],[.45,.97],[0,1.01]]:
       [[.94,.2],[.74,.55],[.58,.79],[.22,.97],[0,1.06]];
   for(const [w,h] of profile){
-    const rim=layer(w,h);
+    const rim=layer(w,h),tint=color.map(c=>c*(.94+.21*h));
     for(let j=0;j<ct;j++){
       const k=(j+1)%ct;
-      // At the very top the two rim points coincide. Use the non-degenerate
-      // triangle to derive the cap normal, including on low precision GPUs.
-      m.quad(last[j],rim[j],w?rim[k]:last[k],last[k],color.map(c=>c*(.94+.21*h)),null,19);
+      // At the very top the rim is one point: each face is a single triangle.
+      if(w)m.quad(last[j],rim[j],rim[k],last[k],tint,null,19);
+      else facet(m,last[j],rim[j],last[k],tint,19);
     }
     last=rim;
   }
@@ -1062,7 +1070,10 @@ function walker(m,p,side,seed,rng){
   for(let k=index+11;k<m.data.length;k+=12)m.data[k]+=p.grade;
 }
 function grazing(m,p,d,rng){
-  const wool=[.92,.89,.79],foot=[.19,.154,.13],pt=(h,w=0,x=0)=>pointAt({x:p.x+x*p.fx,y:p.y,z:p.z+x*p.fz},h,d+w);
+  // Stand on the sampled ground at the same widened offset it was probed at.
+  // The point needs its own tangent: without one every vertex came out NaN.
+  const wool=[.92,.89,.79],foot=[.19,.154,.13];
+  const pt=(h,w=0,x=0)=>pointAt({x:p.x+x*p.fx,y:p.y,z:p.z+x*p.fz,fx:p.fx,fz:p.fz,widen:p.widen},h,d+w);
   for(const side of [-1,1])for(const leg of [-1,1])
     m.tube(pt(.44,side*.21,leg*.13),pt(-.1,side*.23,leg*.15),.047,.025,foot,4);
   m.ball(pt(.51),[.35,.303,.34],wool,6);
