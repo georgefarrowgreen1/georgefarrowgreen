@@ -267,7 +267,7 @@ if (process.env.SHEETS) {
 
     // The handle toggles full height, and back.
     await btn(ride, "Expand panel").click();
-    await settle(() => { const s = document.querySelector(".al-sheet"); return s.dataset.snap === "full" && s.offsetHeight > innerHeight * .8; });
+    await settle(() => { const s = document.querySelector(".al-sheet"); return s.dataset.snap === "full" && s.offsetHeight > innerHeight * .8 && !s.getAnimations({ subtree: false }).length && s.getBoundingClientRect().top <= s.parentElement.getBoundingClientRect().top + 40; });
     f = await facts();
     expect(f.snap === "full" && f.sheet.top <= f.panel.top + 40 && f.sheet.bottom >= f.panel.bottom - 1, `${tag}: the handle opens it to full height ${JSON.stringify(f.sheet)}`);
     expect(f.overflow <= 1, `${tag}: no horizontal overflow at full height (${f.overflow})`);
