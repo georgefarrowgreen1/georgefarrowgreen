@@ -154,6 +154,10 @@ final class Devices: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   override init() {
     super.init()
     BluetoothStatus.shared.probe = { [weak self] in self?.radio.state ?? .unknown }
+    // Know the state before Home first draws, so the Devices list opens as it
+    // is rather than animating a notice in. Until Core Bluetooth answers, the
+    // state stays neutral (ready to pair, nothing orange).
+    BluetoothStatus.shared.refresh()
   }
   // Common modes, so a timeout still fires while another panel is modal.
   private func schedule(_ seconds: TimeInterval, _ fire: @escaping () -> Void) {

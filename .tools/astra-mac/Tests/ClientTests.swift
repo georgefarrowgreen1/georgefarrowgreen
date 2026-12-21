@@ -579,9 +579,8 @@ import simd
       try await capture(AstraRecoveryReceipt(code:synthetic,done:{}).foregroundStyle(.white)
         .frame(maxWidth:.infinity,maxHeight:.infinity).background(Skyline()),
         width:900,height:610,at:directory.appendingPathComponent("Astra-home-recovery-card.png"))
-      try await capture(AstraWindow(host:host).settings(standalone:true)
-        .frame(maxHeight:.infinity).background(.regularMaterial),
-        width:360,height:500,at:directory.appendingPathComponent("Astra-home-settings.png"))
+      try await capture(fitting:AstraWindow(host:host).settings(standalone:true).background(.regularMaterial),
+        width:360,at:directory.appendingPathComponent("Astra-home-settings.png"))
       let secondary = RideDisplays()
       secondary.values = ["road":"Glacier Ridge","next":"Next summit in 1.8 km",
         "Power":"245 W","Speed":"18.1 km/h","Grade":"+7.5%","Heart rate":"144 bpm",
@@ -628,6 +627,13 @@ import simd
     try png.write(to:output)
     try shot(bitmap,name:output.deletingPathExtension().lastPathComponent + "-dark",dark:true,
       in:output.deletingLastPathComponent())
+  }
+
+  /// A view as tall as its content at this width: popovers and small cards.
+  @MainActor private static func capture<V:View>(fitting frame:V,width:CGFloat,at output:URL) async throws {
+    let probe = NSHostingView(rootView:frame.frame(width:width).environment(\.colorScheme,.dark))
+    let height = max(40,ceil(probe.fittingSize.height))
+    try await capture(frame,width:width,height:height,at:output)
   }
 
   /// An AppKit sheet (NSAlert) drawn without a parent window, in light and dark.
@@ -686,24 +692,28 @@ import simd
     let window = AstraWindow(host:host)
     let ground = Color(red:0.024,green:0.055,blue:0.102)
     try await capture(window.welcome(rider:"Alex Morgan",online:true),width:900,height:610,at:url("home-compact"))
-    try await capture(window.accountCard("Alex Morgan",online:true,standalone:false)
-      .frame(maxHeight:.infinity,alignment:.top).background(ground),width:300,height:300,at:url("account-inflite"))
-    try await capture(window.accountCard("test_rider",online:true,standalone:true)
-      .frame(maxHeight:.infinity,alignment:.top).background(ground),width:300,height:400,at:url("account-astra"))
-    try await capture(window.accountCard("Example offline rider",online:false,standalone:false)
-      .frame(maxHeight:.infinity,alignment:.top).background(ground),width:300,height:330,at:url("account-offline"))
-    try await capture(window.settings(standalone:false).frame(maxHeight:.infinity,alignment:.top).background(ground),
-      width:340,height:340,at:url("settings-inflite"))
-    try await capture(VStack(alignment:.leading,spacing:14) {
-      ForEach([BluetoothStatus.Availability.off,.denied,.resetting,.unsupported],id:\.self) { state in
+    // Popovers are drawn at the size of their content, as AppKit sizes them.
+    try await capture(fitting:window.accountCard("Alex Morgan",online:true,standalone:false).background(ground),
+      width:320,at:url("account-inflite"))
+    try await capture(fitting:window.accountCard("test_rider",online:true,standalone:true).background(ground),
+      width:320,at:url("account-astra"))
+    try await capture(fitting:window.accountCard("Example offline rider",online:false,standalone:false).background(ground),
+      width:320,at:url("account-offline"))
+    try await capture(fitting:window.settings(standalone:false).background(ground),width:340,at:url("settings-inflite"))
+    // The sidebar's Devices heading in each state Bluetooth can be in, ready first.
+    try await capture(fitting:VStack(alignment:.leading,spacing:14) {
+      ForEach([BluetoothStatus.Availability.ready,.off,.denied,.resetting,.unsupported],id:\.self) { state in
         let status = BluetoothStatus(availability:state)
         VStack(alignment:.leading,spacing:6) {
-          BluetoothHeader(status:status,compact:false)
+          HStack(alignment:.firstTextBaseline,spacing:6) {
+            Text("Devices").font(.system(size:11,weight:.semibold)).opacity(0.8)
+            Spacer(minLength:0)
+            BluetoothHeader(status:status,compact:true)
+          }.frame(height:18)
           BluetoothNotice(status:status)
         }
       }
-    }.padding(16).frame(width:236).frame(maxHeight:.infinity,alignment:.top).background(ground)
-      .foregroundStyle(.white),width:236,height:470,at:url("bluetooth"))
+    }.padding(16).frame(width:236).background(ground).foregroundStyle(.white),width:236,at:url("bluetooth"))
     try await capture(VStack(spacing:0) { SignInHeader {}; Color.white },width:500,height:150,at:url("signin-sheet"))
     try await capture(RideData(displays:RideDisplays()),width:840,height:530,at:url("data-waiting"))
     let wide = RideDisplays()
