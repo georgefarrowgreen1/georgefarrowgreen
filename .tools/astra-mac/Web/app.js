@@ -8,7 +8,7 @@ import * as world from "../../../fitness/alpine.js";
 import {fitFromActivity,readAny} from "../../../fitness/formats.js";
 import {summarise} from "../../../fitness/load.js";
 import {gzip,fileOf,upload} from "../../../fitness/account.js";
-import {rideQueue} from "./outbox.js";
+import {rideQueue,retrySchedule} from "./outbox.js";
 import {attachBluetooth} from "./bluetooth.js";
 const toast=text=>native("status",{text}).catch(()=>{});
 const native=(action,args={})=>window.webkit.messageHandlers.astra.postMessage({action,...args});
@@ -22,6 +22,8 @@ installMetal(native,()=>active);
 const bluetooth=attachBluetooth(params=>native("bluetooth",{params}));
 const storage={
   get:async([key,owner])=>JSON.parse(await native("get",{owner,key})||"null"),
+  // The stored text as it is, so a value that no longer parses can be kept.
+  text:async([key,owner])=>await native("get",{owner,key})||"null",
   put:([key,owner],v)=>native("put",{owner,key,value:JSON.stringify(v)}),
   del:([key,owner])=>native("del",{owner,key})
 };
@@ -51,17 +53,35 @@ const sync=rideQueue({storage,account:()=>account,read:fileOf,
     if(account?.id!==owner||account.offline||account.astraAccount)throw Error("Rider changed.");
     return upload(meta,meta.file,file,owner);
   },
-  report:(n,conflict,first)=>{
-    const text=n?n+" waiting to sync · "+(conflict?"Check conflicting activity in Fitness":"Retries when signed in"):"";
+  warn:message=>{console.warn(message);toast("Unsynced ride data couldn’t be read. Astra kept a copy to export.");},
+  report:(n,conflict,first,kept=0)=>{
+    retry.settled(n===0);
+    const unreadable=kept?"Unreadable sync data kept · Export a copy":"";
+    const text=n?n+" waiting to sync · "+(conflict?"Check conflicting activity in Fitness":"Retries when signed in")+
+      (kept?" · "+unreadable:""):unreadable;
     const id=account.id;
-    copy=first?()=>{if(account?.id===id)native("export",{name:first.meta.file,base64:first.body}).catch(e=>toast(e.message));}:null;
+    copy=first?()=>{if(account?.id===id)native("export",{name:first.meta.file,base64:first.body}).catch(e=>toast(e.message));}:
+      kept?async()=>{
+        try{
+          const file=account?.id===id&&await sync.unreadable(id);
+          if(!file)return;
+          // Forget the set-aside copy only once it is saved where the rider chose.
+          if(await native("export",{name:file.name,base64:await encode(new TextEncoder().encode(file.text))})===true&&account?.id===id){
+            await sync.forgetUnreadable(id,file.count);
+            flush();
+          }
+        }catch(e){toast(e.message);}
+      }:null;
     native("sync",{owner:id,text,canExport:!!copy}).catch(()=>{});
   }});
+// The timer backs off while rides stay unsynced. Sign-in and ride saves sync at once.
+const retry=retrySchedule(()=>flush());
 function flush(){
-  if(account&&!account.astraAccount&&!active)sync(account.id).catch(()=>toast("Couldn’t read unsynced rides."));
+  if(!account||account.astraAccount||active)return Promise.resolve();
+  return sync(account.id).catch(()=>{retry.settled(false);toast("Couldn’t read unsynced rides.");});
 }
-window.addEventListener("online",flush);
-setInterval(flush,60000);
+window.addEventListener("online",()=>{retry.online();flush();});
+retry.start();
 document.addEventListener("click",e=>{
   const link=e.target.closest("a[download]");
   if(!link||!/^(blob:|data:)/.test(link.href))return;
