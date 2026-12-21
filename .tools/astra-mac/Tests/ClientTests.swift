@@ -247,6 +247,12 @@ import simd
     precondition(RideDisplays.fit(NSRect(x:1300,y:100,width:800,height:600),in:shown)
       == NSRect(x:1440,y:100,width:800,height:600))
     // MARK: end Ride window placement
+    // MARK: Sign-in store (host audit)
+    // Only InFlite's own domains move out of the ride page's store.
+    for domain in ["inflite.ai", ".inflite.ai", "fitness.inflite.ai", "INFLITE.AI"] { precondition(SignInStore.inflite(domain)) }
+    for domain in ["evilinflite.ai", "inflite.ai.example", "", "file"] { precondition(!SignInStore.inflite(domain)) }
+    precondition(SignInStore.shared.isPersistent && SignInStore.shared !== WKWebsiteDataStore.default())
+    // MARK: end Sign-in store
     precondition(Host.fitsEarthLibrary(6*1024*1024))
     precondition(Host.fitsEarthLibrary(40*1024*1024))
     precondition(!Host.fitsEarthLibrary(40*1024*1024+1))

@@ -1191,7 +1191,7 @@ struct AstraWindow: View {
       }
       if !host.pending.isEmpty {
         Text(host.pending).font(.callout)
-        if host.canExport { Button("Export pending FIT") { host.exportPending() }.buttonStyle(GlassPill()) }
+        if host.canExport { Button(host.exportsUnreadable ? "Export unreadable sync data" : "Export pending FIT") { host.exportPending() }.buttonStyle(GlassPill()) }
       }
     }.padding(16).astraGlass(22)
   }

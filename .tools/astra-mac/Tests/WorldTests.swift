@@ -16,8 +16,8 @@ struct TestEnvelope: Codable { let payload, signature: Data }
     defer { try? FileManager.default.removeItem(at: root) }
     let key = Curve25519.Signing.PrivateKey()
     let original = Data("base".utf8), updated = Data("new engine".utf8)
-    func store() -> WorldStore {
-      WorldStore(bundled: bundled, root: cache, verify: { raw in
+    func store(at folder: URL? = nil) -> WorldStore {
+      WorldStore(bundled: bundled, root: folder ?? cache, verify: { raw in
         guard let envelope = try? JSONDecoder().decode(TestEnvelope.self, from: raw),
           key.publicKey.isValidSignature(envelope.signature, for: envelope.payload) else { return nil }
         return envelope.payload
@@ -109,7 +109,45 @@ struct TestEnvelope: Codable { let payload, signature: Data }
     catch WorldStore.Fault.invalid {}
     do { _ = try production.candidate(try conformanceWorld()); fatalError("Accepted another workflow") }
     catch WorldStore.Fault.invalid {}
-    print("PASS verified delta, wrong key, incompatible bridge, resumable interruption, rollback and disk integrity")
+    try await stickyRestoreAndPrune({ store(at: $0) }, { try release($0, key, changed: ["astra.js"]) }, updated)
+    print("PASS verified delta, wrong key, incompatible bridge, resumable interruption, rollback, disk integrity, a restore that sticks and pruned patch folders")
+  }
+
+  // MARK: Restore and old patch folders
+  // Restore Bundled Ride Engine survives the ride view reloading on the patch
+  // and a later download; folders no selection names are removed, and the
+  // running engine's never is.
+  static func stickyRestoreAndPrune(_ store: (URL) -> WorldStore, _ release: (Int) throws -> Data,
+                                    _ updated: Data) async throws {
+    let files = FileManager.default
+    let later = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: later) }
+    let exists = { (name: String) in files.fileExists(atPath: later.appendingPathComponent(name).path) }
+    let first = store(later)
+    try await first.stage(first.candidate(release(5))!) { _, _ in updated }
+    let trial = store(later)
+    precondition(trial.running == 5)
+    trial.ready()
+    try trial.restore()
+    trial.ready()
+    precondition(trial.restored && store(later).running == 1, "A reload undid the restore")
+    let second = store(later)
+    precondition(!exists("5"), "Kept a restored patch")
+    try await second.stage(second.candidate(release(6))!) { _, _ in updated }
+    try second.restore()
+    precondition(!second.waiting && store(later).running == 1, "A restore left a staged patch")
+    let third = store(later)
+    try await third.stage(third.candidate(release(7))!) { _, _ in updated }
+    try files.createDirectory(at: later.appendingPathComponent(UUID().uuidString), withIntermediateDirectories: true)
+    try files.createDirectory(at: later.appendingPathComponent("keep-me"), withIntermediateDirectories: true)
+    try files.createDirectory(at: later.appendingPathComponent("42"), withIntermediateDirectories: true)
+    let trying = store(later)
+    precondition(trying.running == 7 && exists("7"), "Removed the running patch")
+    precondition(!exists("6") && !exists("42") && exists("keep-me"))
+    let left = try files.contentsOfDirectory(atPath: later.path)
+    precondition(left.allSatisfy { UUID(uuidString: $0) == nil }, "Kept an unfinished download")
+    let after = store(later)
+    precondition(after.running == 1 && !exists("7"), "Kept a trial that never reached ready")
   }
 
   // Real bundles from sigstore-conformance (Tests/Sigstore/README.md): a.txt

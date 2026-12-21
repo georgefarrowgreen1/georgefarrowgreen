@@ -12,12 +12,18 @@ import {readFile,mkdir,writeFile} from "node:fs/promises";
 import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {verifyWorld} from "./sigstore.mjs";
+import {swift} from "./contract.mjs";
+import {minimumHost} from "./numbers.mjs";
 
 const files=["alpine.css","astra.js","astra.svg","index.html","interface.css","mac.css","styles.css"];
-// 10.3.0 requires the new owner-scoped preferences, private road and phone bridges.
-export async function pack(input,out,build,version,notes,host=103001){
-  if(!Number.isSafeInteger(build)||build<host||!/^\d+\.\d+\.\d+$/.test(version)||!notes||notes.length>300)
+// minimumHost is the oldest Mac build that answers every native call the
+// ride makes and enforces its contract (numbers.mjs). An older app refuses
+// the patch and keeps its own engine.
+export async function pack(input,out,build,version,notes,host){
+  host??=minimumHost(await readFile(join(input,"astra.js"),"utf8"),swift());
+  if(!Number.isSafeInteger(build)||!/^\d+\.\d+\.\d+$/.test(version)||!notes||notes.length>300)
     throw Error("Choose a numeric build, a version and a release note up to 300 characters.");
+  if(build<=host)throw Error("This ride needs Astra for Mac build "+host+" or later. Ship that Mac build before patch "+build+".");
   const manifest={product:"ai.inflite.astra.world",bridge:1,minimumHost:host,build,version,notes,files:{}};
   await mkdir(out,{recursive:true});
   for(const name of files){

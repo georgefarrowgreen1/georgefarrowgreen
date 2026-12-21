@@ -6,6 +6,9 @@ if [[ "$(uname -s)" != Darwin ]]; then
   echo "Astra needs macOS, Xcode and the macOS SDK." >&2
   exit 1
 fi
+# The build number is the version's, by the rule in numbers.mjs: a hand-typed
+# one could repeat an earlier release's and stop updates and World patches.
+node numbers.mjs --check
 identity="${DEVELOPER_ID:--}"
 if [[ -n "${NOTARY_PROFILE:-}" && "$identity" == "-" ]]; then
   echo "Notarisation needs a Developer ID Application identity." >&2
