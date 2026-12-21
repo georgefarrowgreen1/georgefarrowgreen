@@ -337,7 +337,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       self.send("astraPeripheral", packet)
     }
     game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
-    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.engineTimeout() }
+    watchEngine(15)
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(sleep), name: NSWorkspace.willSleepNotification, object: nil)
   }
@@ -347,16 +347,24 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
   // happening, then after 45 s in all how to recover, and note it in
   // diagnostics. Reloading a slow engine would only restart its load.
   private var engineSlow = false
+  // One check pending at a time: a reload after the ride view closed starts
+  // the watch again only when the last check has already run.
+  private var engineWatched = false
+  private func watchEngine(_ seconds: TimeInterval) {
+    engineWatched = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.engineTimeout() }
+  }
   private func engineTimeout() {
+    engineWatched = false
     guard !engineReady else { return }
     if world.canRestore {
       world.fallback()
       game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
-      DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.engineTimeout() }
+      watchEngine(15)
     } else if !engineSlow {
       engineSlow = true
       status = "The ride engine is taking longer than usual to open…"
-      DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.engineTimeout() }
+      watchEngine(30)
     } else {
       AstraDiagnostics.shared.report("ride-view", "The bundled ride engine did not open within 45 seconds.", place: "WKWebView")
       status = "The ride engine didn’t open. Quit and reopen Astra. If it happens again, choose Help → Contact support."
@@ -438,6 +446,7 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
       if browser === login && showingLogin { cancelSignIn(); status = "Sign-in closed. Try again." }
       return
     }
+    let wasRiding = riding, wasSignedIn = owner != nil
     cancelSignIn()
     resetRide()
     rider = nil
@@ -452,7 +461,16 @@ final class Host: NSObject, ObservableObject, WKScriptMessageHandlerWithReply, W
     engineReady = false
     online = false
     owner = nil
+    if let notice = Self.restartNotice(riding: wasRiding, signedIn: wasSignedIn) { status = notice }
     game.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
+    if !engineWatched { watchEngine(15) }
+  }
+  // Why the account selector is back after the ride view's process ended. The
+  // recorder keeps the unfinished ride on this Mac and offers it when the
+  // same rider opens a ride again. A rider not yet signed in is told nothing.
+  static func restartNotice(riding: Bool, signedIn: Bool) -> String? {
+    if riding { return "The ride view closed unexpectedly. Sign in again to recover your ride." }
+    return signedIn ? "The ride engine restarted. Sign in again to continue." : nil
   }
   @objc func sleep() { suspend() }
   // Pause the ride and release the trainer. astraSleep returns the recorder's

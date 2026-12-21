@@ -78,7 +78,10 @@ const sync=rideQueue({storage,account:()=>account,read:fileOf,
 const retry=retrySchedule(()=>flush());
 function flush(){
   if(!account||account.astraAccount||active)return Promise.resolve();
-  return sync(account.id).catch(()=>{retry.settled(false);toast("Couldn’t read unsynced rides.");});
+  // A sync that stops because the rider signed out or changed is not a failed
+  // read: say nothing on the next rider's screen and leave their retry alone.
+  const rider=account;
+  return sync(rider.id).catch(()=>{if(account!==rider)return;retry.settled(false);toast("Couldn’t read unsynced rides.");});
 }
 window.addEventListener("online",()=>{retry.online();flush();});
 retry.start();

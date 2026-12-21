@@ -256,6 +256,12 @@ import simd
     precondition(Host.fitsEarthLibrary(6*1024*1024))
     precondition(Host.fitsEarthLibrary(40*1024*1024))
     precondition(!Host.fitsEarthLibrary(40*1024*1024+1))
+    // MARK: Ride view restart (connectivity audit)
+    // The account selector says why it is back, and what happened to the ride.
+    precondition(Host.restartNotice(riding:true,signedIn:true)?.hasSuffix("Sign in again to recover your ride.") == true)
+    precondition(Host.restartNotice(riding:false,signedIn:true) == "The ride engine restarted. Sign in again to continue.")
+    precondition(Host.restartNotice(riding:false,signedIn:false) == nil)
+    // MARK: end Ride view restart
     precondition(RidePassport(["rides":5,"peaks":2,"distance":10,"imperial":true])?.distance == 10)
     precondition(RidePassport(["rides":5,"peaks":2,"distance":-1,"imperial":true]) == nil)
     precondition(RidePassport.Crossing([1,8,15])?.detail == "Stage 2 of 8 · 15% complete")
