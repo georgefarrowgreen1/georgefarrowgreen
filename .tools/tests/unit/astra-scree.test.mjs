@@ -5,8 +5,19 @@ import {scree} from "../../../fitness/alpine-scenery.js";
 const surface=(x,z)=>1800+.27*x-.1*z;
 function rock(seed,radius=1.5){
   const rng=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
-  const faces=[],shade=[];
-  scree({quad(...q){faces.push(q);}},{vertex(...q){shade.push(q);}},0,1800,0,radius,.84,surface,rng);
+  const sides=[],caps=[],shade=[];
+  scree({quad(...q){sides.push(q);},vertex(...q){caps.push(q);}},{vertex(...q){shade.push(q);}},0,1800,0,radius,.84,surface,rng);
+  // Each side is two quads and a cap. The cap is one triangle to the centre:
+  // read it as the face it replaced, whose last two corners met.
+  assert.equal(caps.length*2,sides.length*3);
+  const faces=[];
+  for(let i=0;i<caps.length;i+=3){
+    const [[a,n,tint,u,v,kind],[b,...same],[c,...too]]=caps.slice(i,i+3);
+    assert.deepEqual([same,too],[[n,tint,u,v,kind],[n,tint,u,v,kind]]);
+    assert.deepEqual([u,v],[0,0]);
+    assert.ok(Math.abs(Math.hypot(...n)-1)<1e-9);
+    faces.push(sides[i/3*2],sides[i/3*2+1],[a,b,c,c,tint,null,kind]);
+  }
   return {faces,shade};
 }
 

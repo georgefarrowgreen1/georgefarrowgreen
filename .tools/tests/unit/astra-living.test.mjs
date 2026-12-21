@@ -48,6 +48,30 @@ test("Every café has exactly one pair of approach signs clear of the road, incl
   }
 });
 
+test("Sheep graze on finite ground at the spot that was probed beside the road",()=>{
+  let flocks=0;
+  for(const edge of [2,3,18,19]){
+    const pts=roads[edge].points;
+    for(let i=43;i<pts.length;i+=43){
+      const a=pts[i-1],b=pts[i];
+      if(a.y>=670)continue;
+      const m=new Capture(),probes=[];
+      landmarks(m,{edge,a,b,i},(x,z)=>(probes.push([x,z]),{dist:22,y:a.y-3}),()=>.5,false);
+      const head=m.points(22);
+      if(!head.length)continue;
+      flocks++;
+      assert(m.data.every(Number.isFinite),`road ${edge} segment ${i}`);
+      // The probe that placed the sheep is 14.5 m out; the animal stands on it.
+      const [px,pz]=probes.find(([x,z])=>Math.abs(Math.hypot(x-a.x,z-a.z)-14.5)<1);
+      for(const [x,y,z] of head){
+        assert(Math.hypot(x-px,z-pz)<.6,`road ${edge} segment ${i}`);
+        assert(y>a.y-3&&y<a.y-2,`road ${edge} segment ${i}`);
+      }
+    }
+  }
+  assert(flocks>8);
+});
+
 test("A third lane at a fork keeps both verges free of grass on the carriageway",()=>{
   for(const edge of [0,8,16]){
     const [a,b]=roads[edge].points,grass=new Capture();

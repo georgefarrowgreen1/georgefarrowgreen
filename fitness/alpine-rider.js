@@ -36,29 +36,54 @@ export function limb(out,i,base,tip,invRest,build){
   const x=(base[0]-tip[0])*invRest,y=(base[1]-tip[1])*invRest,z=(base[2]-tip[2])*invRest;
   // Z is perpendicular to the bike's lateral axis and the segment.
   const nx=across[1]*z-across[2]*y,ny=across[2]*x-across[0]*z,nz=across[0]*y-across[1]*x;
-  const inv=1/(hypot(nx,ny,nz)||1),zx=nx*inv,zy=ny*inv,zz=nz*inv;
+  const inv=1/(sqrt(nx*nx+ny*ny+nz*nz)||1),zx=nx*inv,zy=ny*inv,zz=nz*inv;
   const xx=y*zz-z*zy,xy=z*zx-x*zz,xz=x*zy-y*zx;
-  const scale=1/(hypot(xx,xy,xz)||1);
+  const scale=1/(sqrt(xx*xx+xy*xy+xz*xz)||1);
   out[j]=xx*scale*build;out[j+1]=xy*scale*build;out[j+2]=xz*scale*build;
   out[j+4]=x;out[j+5]=y;out[j+6]=z;
   out[j+8]=zx*build;out[j+9]=zy*build;out[j+10]=zz*build;
   out[j+12]=base[0];out[j+13]=base[1];out[j+14]=base[2];out[j+15]=1;
 }
+// A rig is solved for every rider on every frame. Its vectors live here, in
+// doubles, and are written in place: nothing is left for the collector. Each
+// helper rounds exactly as the add(mul()) chain it replaces.
+const rig=(()=>{
+  const v=()=>new Float64Array(3);
+  return {joint:v(),pelvis:v(),sideways:v(),ahead:v(),sy:v(),sz:v(),crossBody:v(),shoulderLine:v(),chest:v(),trunk:v(),
+    depth:v(),face:v(),right:v(),fwd:v(),vertical:v(),front:v(),x:v(),up:v(),cheek:v(),axis:v(),flask:v(),glassX:v(),
+    glassZ:v(),shoulder:v(),hand:v(),goal:v(),pole:v(),gripAxis:v(),palm:v(),side:v(),hip:v(),pedal:v(),bootY:v(),
+    bootZ:v(),ankle:v(),options:{time:0,kit:0,tuck:0,look:0,steer:0,reduced:false,speed:0,parts:undefined,rider:undefined}};
+})();
+function set2(out,x,y){out[0]=x;out[1]=y;return out;}
+function set3(out,x,y,z){out[0]=x;out[1]=y;out[2]=z;return out;}
+// a·f + b·g
+function blend3(out,a,f,b,g){
+  out[0]=a[0]*f+b[0]*g;out[1]=a[1]*f+b[1]*g;out[2]=a[2]*f+b[2]*g;
+  return out;
+}
+// p + (a·f + b·g)
+function offset3(out,p,a,f,b,g){
+  out[0]=p[0]+(a[0]*f+b[0]*g);out[1]=p[1]+(a[1]*f+b[1]*g);out[2]=p[2]+(a[2]*f+b[2]*g);
+  return out;
+}
+function scale3(out,a,f){out[0]=a[0]*f;out[1]=a[1]*f;out[2]=a[2]*f;return out;}
+function cross3(out,a,b){
+  return set3(out,a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]);
+}
 function hinge(out,i,a,b,length,lower,pole,build){
   // The elbow or knee lies on the circle where the limb spheres meet.
   // Project its bend direction into that plane before solving both links.
   const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2];
-  const l=max(.001,hypot(dx,dy,dz)),inv=1/l;
+  const l=max(.001,sqrt(dx*dx+dy*dy+dz*dz)),inv=1/l;
   const x=dx*inv,y=dy*inv,z=dz*inv;
   const nx=y*pole[2]-z*pole[1],ny=z*pole[0]-x*pole[2],nz=x*pole[1]-y*pole[0];
-  const scale=1/(hypot(nx,ny,nz)||1),px=nx*scale,py=ny*scale,pz=nz*scale;
+  const scale=1/(sqrt(nx*nx+ny*ny+nz*nz)||1),px=nx*scale,py=ny*scale,pz=nz*scale;
   const along=(length*length-lower*lower+l*l)/(2*l);
   const radius=sqrt(max(0,length*length-along*along));
-  const joint=[
-    a[0]+(x*along+(py*z-pz*y)*radius),
-    a[1]+(y*along+(pz*x-px*z)*radius),
-    a[2]+(z*along+(px*y-py*x)*radius)
-  ];
+  const joint=rig.joint;
+  joint[0]=a[0]+(x*along+(py*z-pz*y)*radius);
+  joint[1]=a[1]+(y*along+(pz*x-px*z)*radius);
+  joint[2]=a[2]+(z*along+(px*y-py*x)*radius);
   limb(out,i,a,joint,1/.31,build);
   limb(out,i+1,joint,b,1/.29,build);
 }
@@ -133,6 +158,8 @@ export function spinePoint(s,offset=0){
 }
 // Rolled forward around the rib cage, as they are with weight on the hands.
 const shoulderSet=.02;
+// Where the neck and the shoulders leave the spine: the same two points for every rider.
+const neckPost=spinePoint(.715,.022),shoulderPost=spinePoint(.5,shoulderSet);
 function equipmentFit(style,frame,out,parts){
   const height=style.stature===1?-.043:style.stature===2?.048:0;
   const delta=(parts?.size??54)-54;
@@ -154,7 +181,9 @@ const bottleOrigin=[0,.552,.12];
 // targets live in the bar frame and cleats are always fixed to the crank.
 export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.gaze||0,steer=0,reduced=false,speed=0,parts=style.parts,rider=pose}={},
   out=new Float32Array(15*16),cockpit=new Float32Array(4)){
-  const height=equipmentFit(style,frame,cockpit,parts),[seat,reach,width,rise]=cockpit;
+  const height=equipmentFit(style,frame,cockpit,parts),seat=cockpit[0],reach=cockpit[1],width=cockpit[2],rise=cockpit[3];
+  const {pelvis,sideways,ahead,sy,sz,crossBody,shoulderLine,chest,trunk,depth,face,right,fwd,vertical,front,x,up,cheek,
+    axis,flask,glassX,glassZ,shoulder,hand,goal,pole,gripAxis,palm,side,hip,pedal,bootY,bootZ,ankle}=rig;
   const crank=(parts?.crank??172)*.001;
   const size=1+height*.85,build=style.build===1?.91:style.build===2?1.115:1;
   const {angle,stand,rpm,load=0,ventilation=load}=pose,drive=smooth(rpm/40);
@@ -187,7 +216,7 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
   // Bracing on the hoods opens the elbows and moves the hips back 12 mm.
   const riseFromSeat=smooth(stand);
   const lift=cos(angle*2)*drive*(.003+.007*stand)+.083*smooth(stand*1.14);
-  const pelvis=[sway,1.016+seat+lift,-.164+.145*riseFromSeat-.012*brace];
+  pelvis[0]=sway;pelvis[1]=1.016+seat+lift;pelvis[2]=-.164+.145*riseFromSeat-.012*brace;
   const tt=frame===3?(1-stand):0;
   const pitch=.51-1.84*tuck+.095*(pose.tuck||0)*(1-stand)+.17*tt-.066*stretch-.059*abs(shift)-.048*abs(greeting)+
     .115*stand-.05*(frame===6?1:0)+fatigue*.067-pulse+.009*sin(angle*2)*drive-.056*brace;
@@ -196,48 +225,53 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
   // and solve both arms again so the rider never loses the grips.
   const roll=reduced?0:drive*sin(angle)*(.002+.005*stand+.002*load);
   const yaw=reduced?0:drive*cos(angle)*(.006+.009*stand);
-  const sideways=[cos(yaw),0,-sin(yaw)],ahead=[sin(yaw),0,cos(yaw)];
-  const sy=add(mul(UP,cos(lean)),mul(ahead,sin(lean)));
-  const sz=add(mul(UP,-sin(lean)),mul(ahead,cos(lean)));
+  sideways[0]=cos(yaw);sideways[1]=0;sideways[2]=-sin(yaw);
+  ahead[0]=sin(yaw);ahead[1]=0;ahead[2]=cos(yaw);
+  blend3(sy,UP,cos(lean),ahead,sin(lean));
+  blend3(sz,UP,-sin(lean),ahead,cos(lean));
   // Turn around the spine to look back. Rotating at the hips would pull
   // the rider off the contact line and stretch the opposite arm.
-  const crossBody=add(mul(sideways,cos(roll)),mul(sy,-sin(roll)));
-  let shoulderLine=crossBody,chest=sz;
+  blend3(crossBody,sideways,cos(roll),sy,-sin(roll));
   if(shoulderCheck){
     const c=cos(.21*shoulderCheck),s=sin(.21*shoulderCheck);
-    shoulderLine=add(mul(crossBody,c),mul(sz,-s));
-    chest=add(mul(sz,c),mul(crossBody,s));
+    blend3(shoulderLine,crossBody,c,sz,-s);
+    blend3(chest,sz,c,crossBody,s);
+  }else{
+    scale3(shoulderLine,crossBody,1);scale3(chest,sz,1);
   }
-  shoulderLine=mul(shoulderLine,build);
-  const trunk=mul(add(mul(sy,cos(roll)),mul(sideways,sin(roll))),size);
-  const post=(y,z)=>{
-    const [along,ahead]=spinePoint(y,z);
-    return add(pelvis,add(mul(trunk,along),mul(chest,ahead*size)));
-  };
-  bone(out,0,pelvis,shoulderLine,trunk,mul(chest,build+pulse*2));
-  const face=add(post(.715,.022),[.045*shoulderCheck,0,-.027*abs(shoulderCheck)]);
+  scale3(shoulderLine,shoulderLine,build);
+  scale3(trunk,blend3(trunk,sy,cos(roll),sideways,sin(roll)),size);
+  bone(out,0,pelvis,shoulderLine,trunk,scale3(depth,chest,build+pulse*2));
+  offset3(face,pelvis,trunk,neckPost[0],chest,neckPost[1]*size);
+  face[0]+=.045*shoulderCheck;face[1]+=0;face[2]+=-.027*abs(shoulderCheck);
   const glance=mix(.74*(pose.glance||0),Math.sign(greeting)*.5,abs(greeting));
   const heading=reduced?0:clamp(look+glance*(1-abs(shoulderCheck))+1.43*shoulderCheck,-1.48,1.48);
   const nod=.085+check*.32+fatigue*(.125-pulse*2.5)-drink*.205-.08*abs(shoulderCheck)+(reduced?0:pose.sight||0);
-  const right=[cos(heading),0,-sin(heading)],fwd=[-right[2],0,right[0]];
-  const vertical=add(mul(UP,cos(nod)),mul(fwd,sin(nod))),front=cross(right,vertical);
+  right[0]=cos(heading);right[1]=0;right[2]=-sin(heading);
+  fwd[0]=-right[2];fwd[1]=0;fwd[2]=right[0];
+  blend3(vertical,UP,cos(nod),fwd,sin(nod));cross3(front,right,vertical);
   // Keep the eyes closer to the horizon while the bike banks underneath.
   const level=reduced?0:clamp(.38*(pose.lean||0),-.15,.15);
-  const x=add(mul(right,cos(level)),mul(vertical,sin(level)));
-  const up=add(mul(vertical,cos(level)),mul(right,-sin(level)));
+  blend3(x,right,cos(level),vertical,sin(level));
+  blend3(up,vertical,cos(level),right,-sin(level));
   bone(out,1,face,x,up,front);
-  const cheek=add(face,add(mul(front,.101),mul(up,-.052)));
+  offset3(cheek,face,front,.101,up,-.052);
   const tip=mix(-.71,1.95,smooth((drink-.16)/.84)),cant=.19*drink;
-  const axis=[-sin(cant)*sin(tip),cos(tip),-sin(tip)*cos(cant)];
+  axis[0]=-sin(cant)*sin(tip);axis[1]=cos(tip);axis[2]=-sin(tip)*cos(cant);
   // Lift the bottle away from its cage before tilting it to the mouth.
-  const flask=between(bottleOrigin,sub(cheek,mul(axis,.11)),drink);
+  const stay=1-drink;
+  for(let k=0;k<3;k++)flask[k]=bottleOrigin[k]*stay+(cheek[k]-axis[k]*.11)*drink;
   const arc=sin(PI*drink);
   flask[0]+=.21*arc;
   flask[2]+=.08*arc;
-  const glassX=unit(cross(axis,[0,sin(tip),cos(tip)]));
-  bone(out,14,flask,glassX,axis,cross(glassX,axis));
+  goal[0]=0;goal[1]=sin(tip);goal[2]=cos(tip);
+  cross3(glassX,axis,goal);
+  scale3(glassX,glassX,1/(sqrt(glassX[0]*glassX[0]+glassX[1]*glassX[1]+glassX[2]*glassX[2])||1));
+  bone(out,14,flask,glassX,axis,cross3(glassZ,glassX,axis));
   for(let i=2,d=-1;i<=8;i+=6,d+=2){
-    const shoulder=add(post(.5,shoulderSet),mul(shoulderLine,d*.158));
+    offset3(shoulder,pelvis,trunk,shoulderPost[0],chest,shoulderPost[1]*size);
+    const set=d*.158;
+    shoulder[0]+=shoulderLine[0]*set;shoulder[1]+=shoulderLine[1]*set;shoulder[2]+=shoulderLine[2]*set;
     // Unweight one wrist at a time, tracing the taped bend onto the
     // tops. Keep the selected drops and aero extensions undisturbed.
     const slide=max(0,d*shift),liftHand=4*slide*(1-slide);
@@ -247,44 +281,55 @@ export function cyclingRig(pose,style={},frame=0,{time=0,kit=0,tuck=0,look=pose.
     // Keep the heel of the hand on the flat; let the drop grip travel
     // forward to cover the brake blade before it pivots under pressure.
     const gripZ=reach+mix(.60-.08*tops-(.048-.042*brace)*drops-.023*liftHand,.701,tt);
-    let hand=[cos(steer)*gripX+sin(steer)*(gripZ-.42),
-      rise+mix(.89-.136*drops,.932,tt)+.016*liftHand,.42+cos(steer)*(gripZ-.42)-sin(steer)*gripX];
+    hand[0]=cos(steer)*gripX+sin(steer)*(gripZ-.42);
+    hand[1]=rise+mix(.89-.136*drops,.932,tt)+.016*liftHand;
+    hand[2]=.42+cos(steer)*(gripZ-.42)-sin(steer)*gripX;
     if(d>0){
-      if(adjust)hand=between(hand,add(face,add(mul(x,.108),mul(front,.078))),adjust);
+      if(adjust)blend3(hand,hand,1-adjust,offset3(goal,face,x,.108,front,.078),adjust);
       if(collect){
-        hand=between(hand,add(flask,mul(axis,.061)),collect);
+        goal[0]=flask[0]+axis[0]*.061;goal[1]=flask[1]+axis[1]*.061;goal[2]=flask[2]+axis[2]*.061;
+        blend3(hand,hand,1-collect,goal,collect);
         hand[0]+=.115*sin(PI*collect);
       }
     }
     const wave=max(0,d*signal),lower=min(1,(pose.hazard||0)+(pose.slow||0));
-    if(wave)hand=between(hand,add(shoulder,[d*(.58-.26*lower),-.131-.42*lower,.035]),wave);
+    if(wave){
+      goal[0]=shoulder[0]+d*(.58-.26*lower);goal[1]=shoulder[1]+(-.131-.42*lower);goal[2]=shoulder[2]+.035;
+      blend3(hand,hand,1-wave,goal,wave);
+    }
     // A friendly raised palm is deliberately distinct from a turn signal.
     // Keep the elbow bent and face the approaching cyclist with the wrist.
     const hello=max(0,d*greeting),beat=pose.salute||0;
-    if(hello)hand=between(hand,add(shoulder,[d*(.251+.05*beat),.118+.024*beat,.29]),hello);
+    if(hello){
+      goal[0]=shoulder[0]+d*(.251+.05*beat);goal[1]=shoulder[1]+(.118+.024*beat);goal[2]=shoulder[2]+.29;
+      blend3(hand,hand,1-hello,goal,hello);
+    }
     // As a hand rises above the shoulder, bend that elbow out and down
     // instead of folding the forearm across the chest.
     const raised=max(hello,d>0?max(adjust,drink):0);
     const flick=max(0,d*peel)*(1-max(raised,wave,slide,brace,stand));
-    const pole=[d*(.14+.23*stand+.28*wave+.5*raised+2.6*flick),-.75+.14*flick,-.82+.83*raised];
+    pole[0]=d*(.14+.23*stand+.28*wave+.5*raised+2.6*flick);pole[1]=-.75+.14*flick;pole[2]=-.82+.83*raised;
     hinge(out,i,shoulder,hand,.315*size,.311*size,pole,build);
     const twist=d*wave*1.46+tops*1.57*d+steer+d*hello*(.3+.2*beat);
     const wrist=hello*d*(1.48-.26*beat);
-    const gripAxis=[cos(twist)*cos(wrist),sin(wrist),-sin(twist)*cos(wrist)];
-    let palm=UP;
+    gripAxis[0]=cos(twist)*cos(wrist);gripAxis[1]=sin(wrist);gripAxis[2]=-sin(twist)*cos(wrist);
+    let flat=UP;
     if(d>0&&collect||hello){
       const pitch=hello?-hello*1.3:collect*(.82-.48*(tip+.71));
       const lift=sin(wrist)*cos(pitch);
-      palm=[sin(twist)*sin(pitch)-cos(twist)*lift,cos(wrist)*cos(pitch),cos(twist)*sin(pitch)+sin(twist)*lift];
+      palm[0]=sin(twist)*sin(pitch)-cos(twist)*lift;palm[1]=cos(wrist)*cos(pitch);palm[2]=cos(twist)*sin(pitch)+sin(twist)*lift;
+      flat=palm;
     }
-    bone(out,i+2,hand,gripAxis,palm,cross(gripAxis,palm));
-    const hip=add(pelvis,[d*.083*build,0,0]);
-    const pedal=[d*.103,.277-crank*d*sin(angle),crank*d*cos(angle)];
+    bone(out,i+2,hand,gripAxis,flat,cross3(side,gripAxis,flat));
+    hip[0]=pelvis[0]+d*.083*build;hip[1]=pelvis[1]+0;hip[2]=pelvis[2]+0;
+    pedal[0]=d*.103;pedal[1]=.277-crank*d*sin(angle);pedal[2]=crank*d*cos(angle);
     const toe=.3-.15*d*cos(angle)+.05*drive*d*sin(angle)+.1*stand;
-    const bootY=[0,cos(toe),sin(toe)],bootZ=[0,-bootY[2],bootY[1]];
-    const ankle=add(pedal,add(mul(bootY,.087),mul(bootZ,-.094)));
+    bootY[0]=0;bootY[1]=cos(toe);bootY[2]=sin(toe);
+    bootZ[0]=0;bootZ[1]=-bootY[2];bootZ[2]=bootY[1];
+    offset3(ankle,pedal,bootY,.087,bootZ,-.094);
     const leg=.442+.5*height;
-    hinge(out,i+3,hip,ankle,leg,leg,[d*.062,0,1],build);
+    pole[0]=d*.062;pole[1]=0;pole[2]=1;
+    hinge(out,i+3,hip,ankle,leg,leg,pole,build);
     bone(out,i+5,pedal,across,bootY,bootZ);
   }
   return out;
@@ -1374,18 +1419,22 @@ function intView(out){
 }
 // Write one record. values holds the arrays WebGL would upload: basis as nine
 // column-major floats (the mat3 uniform), cogs as twelve teeth, bones as 240.
+const packPlan=ACTOR_LAYOUT.map(f=>({name:f.name,offset:f.offset,
+  kind:f.type==="i32"?0:f.type==="f32"?1:f.type==="mat3x3<f32>"?2:3,count:f.type==="vec3<f32>"?3:f.size}));
 export function packActor(out,index,values){
   const base=index*ACTOR_STRIDE;
   if(base+ACTOR_STRIDE>out.length)throw RangeError("Actor record "+index+" is past the buffer");
   out.fill(0,base,base+ACTOR_STRIDE);
-  for(const f of ACTOR_LAYOUT){
-    const v=values[f.name];
+  for(let k=0;k<packPlan.length;k++){
+    const f=packPlan[k],v=values[f.name];
     if(v==null)continue;
     const at=base+f.offset;
-    if(f.type==="i32")intView(out)[at]=v|0;
-    else if(f.type==="f32")out[at]=v;
-    else if(f.type==="mat3x3<f32>")for(let c=0;c<3;c++)for(let r=0;r<3;r++)out[at+c*4+r]=v[c*3+r];
-    else for(let i=0,n=f.type==="vec3<f32>"?3:f.size;i<n&&i<v.length;i++)out[at+i]=v[i];
+    if(f.kind===0)intView(out)[at]=v|0;
+    else if(f.kind===1)out[at]=v;
+    else if(f.kind===2)for(let c=0;c<3;c++)for(let r=0;r<3;r++)out[at+c*4+r]=v[c*3+r];
+    // Bones, chain and cogs are typed arrays, most of the record: one block copy each.
+    else if(ArrayBuffer.isView(v)&&v.length<=f.count)out.set(v,at);
+    else for(let i=0,n=f.count;i<n&&i<v.length;i++)out[at+i]=v[i];
   }
   return out;
 }
@@ -1421,54 +1470,86 @@ export function pigment(hex,fallback){
 // fields are always written: the same record serves the shadow pass (low
 // mesh, no materials) and the colour pass, so nothing may be left stale.
 // opts: time, reduced, shadeRange (range.shade), suspension (alpine-scene's).
+// With a palette (the renderer's storage for one record) nothing is allocated:
+// the chain and the returned values live on it, and the next call with the
+// same palette rewrites them. Pack or copy the result before then.
+const noOutfit=[],faceFit=[0,.12,-.065],atRest=Object.freeze([0,0]),tones=new Map();
+// A rider's own colours are the same strings on every frame: parse each once.
+function tone(hex,fallback){
+  if(typeof hex!=="string")return fallback;
+  let rgb=tones.get(hex);
+  if(rgb===undefined){
+    if(tones.size>=512)tones.clear();
+    tones.set(hex,rgb=pigment(hex,null));
+  }
+  return rgb||fallback;
+}
+const given=(value,fallback)=>value===undefined?fallback:value;
+function actorScratch(){
+  return {accents:[WHITE,carbon,WHITE],chain:new Float32Array(32),gear:NaN,big:0,teeth:0,ring:0,values:{
+    bones:null,cockpit:null,chain:null,cogs:null,basis:null,origin:null,roadNormal:null,
+    bikeSet:[0,0,0,0],brakes:[0,0],fit:[0,0,0],groom:[0,0],drive:[0,0,0],equipment:[0,0],trim:[0,0,0,0],bib:0,
+    finish:[0,0],accessory:[0,0,0],hairColor:null,shades:null,jersey:null,kitIndex:0,complexion:null,helmet:null,
+    shoe:null,paint:null,freehub:[0,0],spin:[0,0],steer:[0,0],shifting:0,chassis:null,flutter:[0,0,0],opacity:1,shade:1}};
+}
 export function actorValues(person,{time=0,reduced=false,shadeRange,suspension,palette}={}){
   const {r,kit,tuck,depth=0}=person;
   const {angle,stand,spin}=r.pose;
   const {basis,normal,steer}=person.frame;
-  const [,skinTone=kit%complexions.length,pattern=kit,frame=0,tint=kit,rim=0,helmetIndex=kit%3,shoe=0]=r.outfit||[];
+  const outfit=r.outfit||noOutfit;
+  const skinTone=given(outfit[1],kit%complexions.length),pattern=given(outfit[2],kit),frame=given(outfit[3],0),tint=given(outfit[4],kit);
+  const rim=given(outfit[5],0),helmetIndex=given(outfit[6],kit%3),shoe=given(outfit[7],0);
   const style=r.style||{},parts=r.parts??style.parts,ring=parts?.ring??48;
   const width=parts?.width??(frame===4?38:frame===6?32:28);
   const gear=clamp(r.pose.sprocket??(r.pose.gear??6)-1,0,11);
   const brake=reduced||frame===3||tuck>0?0:r.pose.brace||0;
-  const trim=pigment(style.secondary,null),jersey=pigment(style.primary,kits[kit]||kits[0]);
-  const accents=[WHITE,carbon,jersey];
+  const trim=tone(style.secondary,null),jersey=tone(style.primary,kits[kit]||kits[0]);
+  const scratch=palette?palette.actor??=actorScratch():actorScratch(),{accents,values}=scratch;
+  accents[2]=jersey;
   const profile=parts&&cogProfiles.find(t=>t[0]===parts.large&&t[11]===parts.small)||cogProfiles[0];
   const cassette=r.pose.cassette||0;
   const look=reduced?0:(r.pose.gaze||0)+.021*(1-smooth(r.speed/10))*sin(time*1.39+kit);
   if(!person.palette){
-    const rig=palette??{bones:new Float32Array(15*16),cockpit:new Float32Array(4)};
-    cyclingRig(r.pose,style,frame,{time,kit,tuck:tuck*(1-stand),look,steer,reduced,speed:r.speed,parts,rider:r},rig.bones,rig.cockpit);
-    person.palette=rig;
+    const store=palette??{bones:new Float32Array(15*16),cockpit:new Float32Array(4)},o=rig.options;
+    o.time=time;o.kit=kit;o.tuck=tuck*(1-stand);o.look=look;o.steer=steer;o.reduced=reduced;o.speed=r.speed;o.parts=parts;o.rider=r;
+    cyclingRig(r.pose,style,frame,o,store.bones,store.cockpit);
+    o.parts=o.rider=undefined;
+    person.palette=store;
   }
   const inhale=reduced?0:sin(r.pose.breath||0)*(.19+.81*(r.pose.ventilation||0));
-  const opacity=person.opacity??1;
-  return {
-    bones:person.palette.bones,cockpit:person.palette.cockpit,
-    chain:chainPath(gear+1,parts),cogs:profile,basis,origin:person.foot,roadNormal:normal,
-    bikeSet:[(parts?.crank??172)/172,ring/48,(width-28)*.001,(parts?.size??54)-54],
-    brakes:[brake,Number(tuck<0)],
-    fit:[r.pose.load??0,[0,.12,-.065][style.face]||0,style.beard===1||style.beard===2?style.beard:0],
-    groom:[style.hair||0,style.ageLook||0],
-    drive:[cos(angle),sin(angle),angle*ring/TAU],
-    equipment:[frame,rim],
-    trim:[...(trim||carbon),Number(!!trim)],
-    bib:Number.isInteger(style.number)?clamp(style.number,0,999):0,
-    finish:[style.finish||0,parts?.material??0],
-    accessory:[style.decals||0,style.tyres||0,style.tape||0],
-    hairColor:hairTones[style.hairTint]||hairTones[0],
-    shades:visors[style.glasses]||visors[0],
-    jersey,kitIndex:pattern,
-    complexion:complexions[skinTone]||complexions[0],
-    helmet:pigment(style.helmetPaint,accents[helmetIndex]||WHITE),
-    shoe:accents[shoe]||WHITE,
-    paint:pigment(style.framePaint,kits[tint]||jersey),
-    freehub:[cos(cassette),sin(cassette)],
-    spin:[cos(spin),sin(spin)],steer:[cos(steer),sin(steer)],
-    shifting:r.pose.shift||0,
-    chassis:suspension?suspension(r,frame,reduced):[0,0],
-    flutter:[reduced?0:Math.min(1,r.speed/12),reduced?0:r.pose.greeting||0,inhale],
-    opacity,shade:shadeRange==null?opacity:opacity*smooth((shadeRange-depth)/5),
-  };
+  const opacity=person.opacity??1,trimmed=trim||carbon,v=values;
+  v.bones=person.palette.bones;v.cockpit=person.palette.cockpit;
+  // The chain only moves across the cassette during a shift: trace it again when what it wraps has changed.
+  const big=rearTeeth(1,parts),teeth=rearTeeth(gear+1,parts);
+  if(scratch.gear!==gear||scratch.big!==big||scratch.teeth!==teeth||scratch.ring!==ring){
+    chainPath(gear+1,parts,scratch.chain);
+    scratch.gear=gear;scratch.big=big;scratch.teeth=teeth;scratch.ring=ring;
+  }
+  v.chain=scratch.chain;v.cogs=profile;v.basis=basis;v.origin=person.foot;v.roadNormal=normal;
+  set3(v.bikeSet,(parts?.crank??172)/172,ring/48,(width-28)*.001);v.bikeSet[3]=(parts?.size??54)-54;
+  set2(v.brakes,brake,Number(tuck<0));
+  set3(v.fit,r.pose.load??0,faceFit[style.face]||0,style.beard===1||style.beard===2?style.beard:0);
+  set2(v.groom,style.hair||0,style.ageLook||0);
+  set3(v.drive,cos(angle),sin(angle),angle*ring/TAU);
+  set2(v.equipment,frame,rim);
+  set3(v.trim,trimmed[0],trimmed[1],trimmed[2]);v.trim[3]=Number(!!trim);
+  v.bib=Number.isInteger(style.number)?clamp(style.number,0,999):0;
+  set2(v.finish,style.finish||0,parts?.material??0);
+  set3(v.accessory,style.decals||0,style.tyres||0,style.tape||0);
+  v.hairColor=hairTones[style.hairTint]||hairTones[0];
+  v.shades=visors[style.glasses]||visors[0];
+  v.jersey=jersey;v.kitIndex=pattern;
+  v.complexion=complexions[skinTone]||complexions[0];
+  v.helmet=tone(style.helmetPaint,accents[helmetIndex]||WHITE);
+  v.shoe=accents[shoe]||WHITE;
+  v.paint=tone(style.framePaint,kits[tint]||jersey);
+  set2(v.freehub,cos(cassette),sin(cassette));
+  set2(v.spin,cos(spin),sin(spin));set2(v.steer,cos(steer),sin(steer));
+  v.shifting=r.pose.shift||0;
+  v.chassis=suspension?suspension(r,frame,reduced):atRest;
+  set3(v.flutter,reduced?0:Math.min(1,r.speed/12),reduced?0:r.pose.greeting||0,inhale);
+  v.opacity=opacity;v.shade=shadeRange==null?opacity:opacity*smooth((shadeRange-depth)/5);
+  return v;
 }
 
 // Group one frame's riders into instanced draws. people is the renderer's
