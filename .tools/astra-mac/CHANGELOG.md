@@ -4,6 +4,16 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.11.1
+
+- Live numbers roll to each new value, on the web ride bar and in the Mac ride displays.
+- Pausing slows the road to a stop and brings up a Paused card with the time, distance and power, and Resume.
+- In a narrow window, ride controls and riders open as a sheet from the bottom that you can drag.
+- Ride setup keeps the route in view while you scroll the options, and choices slide between options.
+- Race standings slide as riders overtake, races finish on a podium, and Astra live has a TV mode for the big screen.
+- Every screen now moves with one shared set of springs.
+- The ride is Astra 12.4.1.
+
 ## 12.10.1
 
 - Every window, sheet and popover moves on springs, with Liquid Glass on macOS 26 and a softer press on every button.

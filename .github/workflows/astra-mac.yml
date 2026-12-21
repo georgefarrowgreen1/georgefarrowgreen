@@ -2,7 +2,7 @@ name: Astra Mac
 on:
   workflow_dispatch:
   push:
-    branches: [release/astra-mac-12.10.1]
+    branches: [release/astra-mac-12.11.1]
     paths:
       - .github/workflows/astra-mac.yml
       - .tools/astra-mac/**
@@ -142,7 +142,7 @@ jobs:
   publish:
     needs: [silicon-primary, silicon-fallback, intel, intel-retry]
     if: >-
-      ${{ always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/release/astra-mac-12.10.1' &&
+      ${{ always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/release/astra-mac-12.11.1' &&
           (needs.intel.result == 'success' || needs.intel-retry.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

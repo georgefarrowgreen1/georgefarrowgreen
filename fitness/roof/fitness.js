@@ -27,8 +27,8 @@ import { WORKOUT_PAGES, fitnessNav, YOU_PAGES, inYou, youTabs, dur, dist, timeOf
 import { measure, startOfDay, addDays, mondayOf, WORKOUTS } from "../workouts.js";
 
 export const CONTRACT = 1;
-export const BUILD = "12.3.1";
-export const NEWS = "Astra moves like it means it: panels, sheets and Pulses spring into place, the ride bar is clearer over bright scenery, the map and riders list no longer cover each other, and every Astra screen is easier to tap and read.";
+export const BUILD = "12.4.1";
+export const NEWS = "Astra’s numbers now roll like a watch, pausing slows the road to a stop under a Paused card, phones get a bottom sheet for ride controls and riders, setup keeps your route in view, races end on a podium, and Astra live has a TV mode.";
 export const SECTIONS = [["feed", "Feed"], ["routes", "Routes"], ["you", "You"]];
 
 const ACCEPT = ".fit,.gpx,.tcx,.zwo,.erg,.mrc,.zip";
