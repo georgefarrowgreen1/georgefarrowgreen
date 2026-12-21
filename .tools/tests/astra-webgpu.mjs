@@ -30,7 +30,7 @@ function world(pack){
   }
   return {st,riders};
 }
-window.frame=async({renderer,economy,pack=7,lose=false,local=false,width=640,height=360})=>{
+window.frame=async({renderer,economy,pack=7,lose=false,local=false,width=640,height=360,dpi=1})=>{
   let canvas=document.querySelector("canvas");
   {const fresh=canvas.cloneNode(false);fresh.style.cssText="width:"+width+"px;height:"+height+"px;display:block";canvas.replaceWith(fresh);canvas=fresh;}
   const first=canvas;
@@ -42,7 +42,7 @@ window.frame=async({renderer,economy,pack=7,lose=false,local=false,width=640,hei
   let photo=null,frames=0,backends=[];
   const until=performance.now()+(lose?90000:60000);
   while(performance.now()<until){
-    try{scene.render(st,riders,"day",1000,"hoods",16,true,width,height,1);}catch(e){return {error:e.message+" "+e.stack};}
+    try{scene.render(st,riders,"day",1000,"hoods",16,true,width,height,dpi);}catch(e){return {error:e.message+" "+e.stack};}
     await new Promise(r=>setTimeout(r,40));
     const shot=scene.takePhoto();
     if(shot){frames++;photo?.close?.();photo=shot;backends.push(scene.backend);}
@@ -83,13 +83,23 @@ window.perf=async({renderer,pack=21,frames=40,economy})=>{
   return {backend,frames:n,draws:total/n,ms:times[n>>1]};
 };
 // The garage (studio) view: a rider and bike on the floor, drawn once.
-window.garage=async({renderer})=>{
+window.garage=async({renderer,lose=false})=>{
   let canvas=document.querySelector("canvas");
   const fresh=canvas.cloneNode(false);fresh.style.cssText="width:900px;height:600px;display:block;background:#2a3038";
   canvas.replaceWith(fresh);canvas=fresh;
-  const view=garageView(canvas,[2,1,3,4,2,1,0,0],{number:27,primary:"#d8442b"},35,"all",{renderer});
+  let told=0;
+  canvas.addEventListener("webglcontextlost",()=>told++);
+  const view=garageView(canvas,[2,1,3,4,2,1,0,0],{number:27,primary:"#d8442b"},35,"all",{renderer,...(lose&&{forced:{loseDevice:1}})});
   for(let i=0;i<100&&!view.backend;i++)await new Promise(r=>setTimeout(r,100));
   await new Promise(r=>setTimeout(r,1500));
+  if(lose){
+    // Later changes are ignored rather than thrown.
+    let error=null;
+    try{view.update([1,1,1,1,1,1,0,0],{},90,"bike");await new Promise(r=>setTimeout(r,200));}catch(e){error=e.message;}
+    const out={backend:view.backend,told,hidden:canvas.hidden,error};
+    canvas.hidden=false;
+    return out;
+  }
   return view.backend;
 };
 window.compare=async(a,b)=>{
@@ -162,6 +172,20 @@ await check("A WebGPU device lost mid-ride rebuilds the ride on WebGL in a fresh
   assert(r.replaced,"the canvas was replaced");
   assert.equal(r.road,1,"exactly one canvas.al-road");
   save("lost-webgl.png",r.png);
+});
+await check("A WebGPU device lost in the garage closes the model and tells its page, as a lost WebGL context does",async()=>{
+  const r=await p.evaluate(o=>window.garage(o),{renderer:"webgpu",lose:true});
+  assert.equal(r.backend,"webgpu","the garage started on WebGPU");
+  assert.equal(r.told,1,"webglcontextlost was raised once on the canvas: "+r.told);
+  assert(r.hidden,"the dead canvas is hidden");
+  assert.equal(r.error,null);
+});
+await check("A canvas too small for a single pixel keeps WebGPU",async()=>{
+  // Half a device pixel to a CSS pixel (a page zoomed out), one CSS pixel high.
+  const r=await p.evaluate(o=>window.frame(o),{renderer:"webgpu",width:640,height:1,dpi:.5});
+  assert(!r.error,r.error);
+  assert.equal(r.backend,"webgpu","still on WebGPU: "+r.backends);
+  assert(!r.replaced,"the canvas was kept");
 });
 if(process.env.PERF){
   for(const renderer of ["webgpu","webgl"]){

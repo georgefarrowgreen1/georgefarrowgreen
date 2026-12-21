@@ -159,6 +159,21 @@ All of this is in the GPU tier only. The software tier is unchanged.
 - **Tree painting at startup:** 263 ms today and about 385 ms now, on this
   container's CPU. It runs once, in the render worker, off the main thread.
 
+## Texture units and uniforms on WebGL
+
+The scene's program owns texture units 0 to 3 (`grain`, `forest`, the sun's
+map, `ridge`). The post chain samples from units 8 to 11 and creates its
+targets on unit 8, so a resize can never leave one of its textures where the
+scene expects the skyline. (It used to: on WebGL the lake and wet-road
+reflections then read a bloom or resolve target instead.)
+
+Both backends skip a value that is set to what it already is. WebGL keeps a
+copy of each uniform; WebGPU snapshots the Scene or Draw block for the next
+draw only when a value in it changed. Post-processing uniform blocks on WebGPU
+are written only when they change, and its render-pass descriptors are built
+once per resize. Tiles are drawn nearest first, so the ones behind fail the
+depth test before their material is evaluated.
+
 ## Verification
 
 - Unit tests: 72 failures, the same Mail tests that fail on the untouched

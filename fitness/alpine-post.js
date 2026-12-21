@@ -130,6 +130,9 @@ void main(){
 
 // The same passes for WebGPU are generated from these sources (.tools/wgsl.mjs).
 export const postShaders={quad,occlusion,prefilter,down,up,composite};
+// The first texture unit the passes use; units below it belong to the scene.
+const SCRATCH=8;
+const NEUTRAL=[1,1,1];
 
 export function postProcess(gl,economy){
   const float=!economy&&!!gl.getExtension("EXT_color_buffer_float");
@@ -137,13 +140,25 @@ export function postProcess(gl,economy){
   const colourFormat=hdr?gl.RGBA16F:gl.RGBA8;
   const supported=gl.getInternalformatParameter(gl.RENDERBUFFER,colourFormat,gl.SAMPLES);
   const samples=Math.min(economy?2:4,supported?.[0]??0);
-  const programs=hdr?Object.fromEntries(Object.entries({occlusion,prefilter,down,up,composite})
-    .map(([k,fs])=>[k,makeProgram(gl,quad,fs)])):{};
+  // Each pass's inputs sit on units 8 and up, in this order: the scene's own
+  // samplers (units 0 to 3) are never touched. Locations are looked up once.
+  const inputs={occlusion:["depth"],prefilter:["colour"],down:["colour"],up:["colour"],composite:["colour","bloom","shade","depth"]};
+  const values={occlusion:["lens","radius"],prefilter:["threshold"],composite:["lens","grade","warm"]};
+  const programs={};
+  if(hdr)for(const [name,fs] of Object.entries({occlusion,prefilter,down,up,composite})){
+    const program=makeProgram(gl,quad,fs),at={};
+    gl.useProgram(program);
+    inputs[name].forEach((uniform,i)=>gl.uniform1i(gl.getUniformLocation(program,uniform),SCRATCH+i));
+    for(const uniform of values[name]||[])at[uniform]=gl.getUniformLocation(program,uniform);
+    programs[name]={program,at,count:inputs[name].length};
+  }
+  if(hdr){
+    // Fixed for the life of the renderer.
+    gl.useProgram(programs.occlusion.program);gl.uniform1f(programs.occlusion.at.radius,.55);
+    gl.useProgram(programs.prefilter.program);gl.uniform1f(programs.prefilter.at.threshold,1.05);
+  }
   const empty=gl.createVertexArray();
-  const loc={};
-  const set=(p,name)=>(loc[name+"@"+p.name]??=gl.getUniformLocation(programs[p.name],name));
-  for(const name in programs)programs[name].name=name;
-  let width=0,height=0,scene,colour,colourTex,depthBuffer,depthTex,resolved,ao,aoFBO,mips=[];
+  let width=0,height=0,scene,colour,colourTex,depthBuffer,depthTex,resolved,ao,aoFBO,mips=[],using=null;
   function texture(w,h,format,type,filter=gl.LINEAR){
     const t=gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D,t);
@@ -168,6 +183,9 @@ export function postProcess(gl,economy){
   }
   function resize(w,h){
     release();width=w;height=h;
+    // New textures are bound on the scratch unit. On whichever unit happened
+    // to be active they replaced the skyline (unit 3) under the scene's sampler.
+    gl.activeTexture(gl.TEXTURE0+SCRATCH);
     const storage=(format)=>{const r=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,r);
       if(samples>1)gl.renderbufferStorageMultisample(gl.RENDERBUFFER,samples,format,w,h);
       else gl.renderbufferStorage(gl.RENDERBUFFER,format,w,h);return r;};
@@ -185,16 +203,19 @@ export function postProcess(gl,economy){
     }else resolved=target([gl.COLOR_ATTACHMENT0,colourTex]);
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
   }
-  function pass(name,fbo,w,h,inputs,uniforms){
+  // Aim one pass: its target, program and input textures. The caller sets
+  // any values that change, then draws the triangle.
+  function pass(p,fbo,w,h,a,b,c,d){
     gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);gl.viewport(0,0,w,h);
-    const p=programs[name];gl.useProgram(p);
-    inputs.forEach(([uniform,t],i)=>{
-      gl.activeTexture(gl.TEXTURE8+i);gl.bindTexture(gl.TEXTURE_2D,t);
-      gl.uniform1i(set(p,uniform),8+i);
-    });
-    uniforms?.(p);
-    gl.drawArrays(gl.TRIANGLES,0,3);
+    if(using!==p){gl.useProgram(p.program);using=p;}
+    gl.activeTexture(gl.TEXTURE0+SCRATCH);gl.bindTexture(gl.TEXTURE_2D,a);
+    if(p.count>1){
+      gl.activeTexture(gl.TEXTURE1+SCRATCH);gl.bindTexture(gl.TEXTURE_2D,b);
+      gl.activeTexture(gl.TEXTURE2+SCRATCH);gl.bindTexture(gl.TEXTURE_2D,c);
+      gl.activeTexture(gl.TEXTURE3+SCRATCH);gl.bindTexture(gl.TEXTURE_2D,d);
+    }
   }
+  const triangle=()=>gl.drawArrays(gl.TRIANGLES,0,3);
   return {
     hdr,
     // Start the scene: everything drawn until finish() lands offscreen.
@@ -202,7 +223,7 @@ export function postProcess(gl,economy){
       if(w!==width||h!==height)resize(w,h);
       gl.bindFramebuffer(gl.FRAMEBUFFER,scene);gl.viewport(0,0,w,h);
     },
-    finish({lens,program,glow=[1,1,1],exposure=1,bloom=.06,shade=.85,sharpen=.5}){
+    finish({lens,glow=NEUTRAL,exposure=1,bloom=.06,shade=.85,sharpen=.5},program){
       const w=width,h=height;
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER,scene);
       if(!hdr){
@@ -217,24 +238,34 @@ export function postProcess(gl,economy){
       }
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
       gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT,gl.NEAREST);
-      const state=[gl.DEPTH_TEST,gl.BLEND,gl.STENCIL_TEST,gl.CULL_FACE].map(c=>[c,gl.isEnabled(c)]);
-      for(const [c] of state)gl.disable(c);
+      const depthTest=gl.isEnabled(gl.DEPTH_TEST),blend=gl.isEnabled(gl.BLEND);
+      const stencil=gl.isEnabled(gl.STENCIL_TEST),cull=gl.isEnabled(gl.CULL_FACE);
+      gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.disable(gl.STENCIL_TEST);gl.disable(gl.CULL_FACE);
       gl.bindVertexArray(empty);
-      pass("occlusion",aoFBO,ao.w,ao.h,[["depth",depthTex]],p=>{
-        gl.uniform2fv(set(p,"lens"),lens);gl.uniform1f(set(p,"radius"),.55);});
-      pass("prefilter",mips[0].f,mips[0].t.w,mips[0].t.h,[["colour",colourTex]],p=>gl.uniform1f(set(p,"threshold"),1.05));
-      for(let i=1;i<mips.length;i++)pass("down",mips[i].f,mips[i].t.w,mips[i].t.h,[["colour",mips[i-1].t]]);
+      using=null;
+      const P=programs;
+      pass(P.occlusion,aoFBO,ao.w,ao.h,depthTex);
+      gl.uniform2f(P.occlusion.at.lens,lens[0],lens[1]);
+      triangle();
+      pass(P.prefilter,mips[0].f,mips[0].t.w,mips[0].t.h,colourTex);
+      triangle();
+      for(let i=1;i<mips.length;i++){pass(P.down,mips[i].f,mips[i].t.w,mips[i].t.h,mips[i-1].t);triangle();}
       gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
-      for(let i=mips.length-2;i>=0;i--)pass("up",mips[i].f,mips[i].t.w,mips[i].t.h,[["colour",mips[i+1].t]]);
+      for(let i=mips.length-2;i>=0;i--){pass(P.up,mips[i].f,mips[i].t.w,mips[i].t.h,mips[i+1].t);triangle();}
       gl.disable(gl.BLEND);
-      pass("composite",null,w,h,[["colour",colourTex],["bloom",mips[0].t],["shade",ao],["depth",depthTex]],c=>{
-        gl.uniform2fv(set(c,"lens"),lens);
-        gl.uniform4f(set(c,"grade"),bloom,shade,sharpen,exposure);
-        const m=Math.max(...glow);gl.uniform3f(set(c,"warm"),...glow.map(x=>x/m));});
-      for(const [cap,on] of state)if(on)gl.enable(cap);
+      pass(P.composite,null,w,h,colourTex,mips[0].t,ao,depthTex);
+      gl.uniform2f(P.composite.at.lens,lens[0],lens[1]);
+      gl.uniform4f(P.composite.at.grade,bloom,shade,sharpen,exposure);
+      const m=Math.max(glow[0],glow[1],glow[2]);
+      gl.uniform3f(P.composite.at.warm,glow[0]/m,glow[1]/m,glow[2]/m);
+      triangle();
+      if(depthTest)gl.enable(gl.DEPTH_TEST);
+      if(blend)gl.enable(gl.BLEND);
+      if(stencil)gl.enable(gl.STENCIL_TEST);
+      if(cull)gl.enable(gl.CULL_FACE);
       gl.bindVertexArray(null);gl.useProgram(program);
     },
-    destroy(){release();for(const p of Object.values(programs))gl.deleteProgram(p);gl.deleteVertexArray(empty);}
+    destroy(){release();for(const p of Object.values(programs))gl.deleteProgram(p.program);gl.deleteVertexArray(empty);}
   };
 }
 
@@ -293,8 +324,11 @@ export async function makeGpuPost(device,{format,sceneFormat,hdr,samples,post,mo
         pipeline:await pipeline(code,name,target,{flip:name==="composite"?1:-1,blend:name==="up"?add:null,groups:values?[inputs,values]:[inputs]})};
     }));
   }
-  let width=0,height=0,owned=[],views={},groups={};
+  let width=0,height=0,owned=[],views={},groups={},targets={};
   const make=(w,h,format,usage,sampleCount=1)=>{const t=device.createTexture({size:[w,h],format,usage,sampleCount});owned.push(t);return t;};
+  // One render-pass descriptor per target, made when the targets are and reused every frame.
+  const onto=(view,loadOp="clear")=>({colorAttachments:[{view,loadOp,clearValue:[0,0,0,1],storeOp:"store"}]});
+  const screen=onto(null);
   function bind(name,inputs){
     const p=passes[name];
     return device.createBindGroup({layout:p.inputs,entries:p.textures.flatMap((t,i)=>[
@@ -309,6 +343,9 @@ export async function makeGpuPost(device,{format,sceneFormat,hdr,samples,post,mo
     const depth=make(w,h,"depth24plus-stencil8",hdr?sampled:target,samples);
     views.msDepth=depth.createView();
     groups.blit=device.createBindGroup({layout:blitLayout,entries:[{binding:0,resource:views.colour}]});
+    targets={scene:{colorAttachments:[{view:views.ms,resolveTarget:views.colour,loadOp:"clear",clearValue:[0,0,0,0],storeOp:"discard"}],
+      depthStencilAttachment:{view:views.msDepth,depthClearValue:1,depthLoadOp:"clear",depthStoreOp:hdr?"store":"discard",
+        stencilClearValue:0,stencilLoadOp:"clear",stencilStoreOp:"discard"}}};
     if(!hdr)return;
     groups.depthCopy=device.createBindGroup({layout:depthCopy.getBindGroupLayout(0),entries:[{binding:0,resource:depth.createView({aspect:"depth-only"})}]});
     views.depth=make(w,h,"r32float",sampled).createView();
@@ -320,17 +357,34 @@ export async function makeGpuPost(device,{format,sceneFormat,hdr,samples,post,mo
     groups.down=views.mips.map((m,i)=>i&&bind("down",{colour:views.mips[i-1]}));
     groups.up=views.mips.map((m,i)=>i<4&&bind("up",{colour:views.mips[i+1]}));
     groups.composite=bind("composite",{colour:views.colour,bloom:views.mips[0],shade:views.ao,depth:views.depth});
+    Object.assign(targets,{depth:onto(views.depth),ao:onto(views.ao),prefilter:onto(views.mips[0]),
+      down:views.mips.map(m=>onto(m)),up:views.mips.map(m=>onto(m,"load"))});
   }
-  function values(name,set){
+  // One value of a pass's uniform block; the block is uploaded only when a value changed.
+  const offsets={};
+  for(const name in passes){
+    offsets[name]={};
+    for(const f of passes[name].uniforms.fields)offsets[name][f.name]=f.offset>>2;
+    passes[name].stale=true;
+  }
+  function value(name,field,a,b=0,c=0,d=0){
+    const p=passes[name],o=offsets[name][field],data=p.data;
+    if(data[o]!==Math.fround(a)){data[o]=a;p.stale=true;}
+    if(arguments.length<4)return;
+    if(data[o+1]!==Math.fround(b)){data[o+1]=b;p.stale=true;}
+    if(arguments.length<5)return;
+    if(data[o+2]!==Math.fround(c)){data[o+2]=c;p.stale=true;}
+    if(arguments.length<6)return;
+    if(data[o+3]!==Math.fround(d)){data[o+3]=d;p.stale=true;}
+  }
+  function upload(name){
     const p=passes[name];
-    for(const f of p.uniforms.fields){
-      const v=set[f.name];
-      if(typeof v==="number")p.data[f.offset>>2]=v;else p.data.set(v,f.offset>>2);
-    }
+    if(!p.stale)return;
+    p.stale=false;
     device.queue.writeBuffer(p.buffer,0,p.data);
   }
-  function run(encoder,view,pipeline,inputs,uniforms,load="clear"){
-    const pass=encoder.beginRenderPass({colorAttachments:[{view,loadOp:load,clearValue:[0,0,0,1],storeOp:"store"}]});
+  function run(encoder,target,pipeline,inputs,uniforms){
+    const pass=encoder.beginRenderPass(target);
     pass.setPipeline(pipeline);pass.setBindGroup(0,inputs);
     if(uniforms)pass.setBindGroup(1,uniforms);
     pass.draw(3);pass.end();
@@ -338,22 +392,25 @@ export async function makeGpuPost(device,{format,sceneFormat,hdr,samples,post,mo
   return {
     begin(w,h){
       if(w!==width||h!==height)resize(w,h);
-      return {colorAttachments:[{view:views.ms,resolveTarget:views.colour,loadOp:"clear",clearValue:[0,0,0,0],storeOp:"discard"}],
-        depthStencilAttachment:{view:views.msDepth,depthClearValue:1,depthLoadOp:"clear",depthStoreOp:hdr?"store":"discard",
-          stencilClearValue:0,stencilLoadOp:"clear",stencilStoreOp:"discard"}};
+      return targets.scene;
     },
-    finish(encoder,canvas,{lens,glow=[1,1,1],exposure=1,bloom=.06,shade=.85,sharpen=.5}){
-      const screen=canvas.createView();
+    finish(encoder,canvas,{lens,glow=NEUTRAL,exposure=1,bloom=.06,shade=.85,sharpen=.5}){
+      screen.colorAttachments[0].view=canvas.createView();
       if(!hdr){run(encoder,screen,blit,groups.blit);return;}
-      run(encoder,views.depth,depthCopy,groups.depthCopy);
-      values("occlusion",{lens,radius:.55});
-      run(encoder,views.ao,passes.occlusion.pipeline,groups.occlusion,passes.occlusion.group);
-      values("prefilter",{threshold:1.05});
-      run(encoder,views.mips[0],passes.prefilter.pipeline,groups.prefilter,passes.prefilter.group);
-      for(let i=1;i<views.mips.length;i++)run(encoder,views.mips[i],passes.down.pipeline,groups.down[i]);
-      for(let i=views.mips.length-2;i>=0;i--)run(encoder,views.mips[i],passes.up.pipeline,groups.up[i],null,"load");
-      const m=Math.max(...glow);
-      values("composite",{lens,grade:[bloom,shade,sharpen,exposure],warm:glow.map(x=>x/m)});
+      run(encoder,targets.depth,depthCopy,groups.depthCopy);
+      value("occlusion","lens",lens[0],lens[1]);value("occlusion","radius",.55);
+      upload("occlusion");
+      run(encoder,targets.ao,passes.occlusion.pipeline,groups.occlusion,passes.occlusion.group);
+      value("prefilter","threshold",1.05);
+      upload("prefilter");
+      run(encoder,targets.prefilter,passes.prefilter.pipeline,groups.prefilter,passes.prefilter.group);
+      for(let i=1;i<views.mips.length;i++)run(encoder,targets.down[i],passes.down.pipeline,groups.down[i]);
+      for(let i=views.mips.length-2;i>=0;i--)run(encoder,targets.up[i],passes.up.pipeline,groups.up[i]);
+      const m=Math.max(glow[0],glow[1],glow[2]);
+      value("composite","lens",lens[0],lens[1]);
+      value("composite","grade",bloom,shade,sharpen,exposure);
+      value("composite","warm",glow[0]/m,glow[1]/m,glow[2]/m);
+      upload("composite");
       run(encoder,screen,passes.composite.pipeline,groups.composite,passes.composite.group);
     },
     // WebGPU has no generateMipmap: halve each level into the next.
@@ -362,7 +419,7 @@ export async function makeGpuPost(device,{format,sceneFormat,hdr,samples,post,mo
       for(let level=1;level<texture.mipLevelCount;level++){
         const group=device.createBindGroup({layout:halveLayout,entries:[
           {binding:0,resource:texture.createView({baseMipLevel:level-1,mipLevelCount:1})},{binding:1,resource:linear}]});
-        run(encoder,texture.createView({baseMipLevel:level,mipLevelCount:1}),halve,group);
+        run(encoder,onto(texture.createView({baseMipLevel:level,mipLevelCount:1})),halve,group);
       }
       device.queue.submit([encoder.finish()]);
     },

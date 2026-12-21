@@ -829,6 +829,10 @@ export function displayBudget(fps=0){
 export function frameQuality(economy=false){
   let size=1,samples=0,load=0,stable=0,lastBudget=0;
   let actual=0,expected=0,slow=0,clear=0,target=0,stress=0;
+  // A step up in resolution is on trial for three windows. `held` is the
+  // size that kept time before it. `wall` is a size that has just failed
+  // here, retried only after `rest` ms (4 s, doubling to 64 s).
+  let held=0,trial=0,wall=Infinity,rest=0,since=0;
   return {get stress(){return stress;},sample(ms,budget,ceiling=1,reduced=false){
     size=min(ceiling,size);
     // Preserve the current image through a tab restore or monitor change.
@@ -836,11 +840,26 @@ export function frameQuality(economy=false){
     const valid=ms>0&&ms<=900&&budget>0;
     if(!valid||abs(budget-lastBudget)>lastBudget*.16){
       actual=expected=slow=clear=stable=0;
+      // A different display or frame cap is a different limit to learn.
+      if(valid||budget!==lastBudget){trial=rest=0;wall=Infinity;}
       lastBudget=budget;
       if(!valid){load=samples=0;return size;}
       load=samples;
     }
     const ratio=clamp(ms/budget,.5,4);
+    load+=ratio;samples++;since+=ms;
+    // One step too many shows at once: every frame misses its slot. Go
+    // straight back to the size that held, before the miss is long enough
+    // to cost any effects, rather than a fifth below it, and leave that
+    // step alone for a while. Otherwise a display just short of the next
+    // step climbs, drops and climbs again for as long as the ride lasts.
+    if(trial&&held<size&&(samples===20?load>samples*1.10:trial===3&&samples>=6&&load>samples*1.6)){
+      wall=size;size=held;
+      rest=rest?min(64000,rest*2):4000;since=0;
+      trial=stable=load=samples=0;
+      actual=expected=slow=0;
+      return size;
+    }
     // Wall-clock windows rather than frame counts keep the same hysteresis
     // at 60 and 240 Hz. Limit each stall's contribution and blend between
     // stages. Restoring effects requires substantially more headroom.
@@ -854,14 +873,19 @@ export function frameQuality(economy=false){
     }
     const step=min(ms,60)/(reduced?960:480);
     stress+=clamp(target-stress,-step*.5,step);
-    load+=ratio;
-    if(++samples===20){
+    if(samples===20){
       const pressure=load/samples;
       if(pressure>1.10){
         size=max(economy?.74:.46,size*(pressure>1.65?.79:.91));
-        stable=0;
-      }else if(pressure<1.045 && ++stable>=6){
-        size=min(ceiling,size+.045);stable=0;
+        stable=trial=0;
+      }else{
+        // A step that kept time through its trial has moved the wall.
+        if(trial&&!--trial&&size>wall-.001){wall=Infinity;rest=0;}
+        if(pressure<1.045 && ++stable>=6){
+          stable=0;
+          const next=min(ceiling,size+.045);
+          if(next>size&&(next<wall-.001||since>=rest)){held=size;size=next;trial=3;}
+        }
       }
       load=samples=0;
     }
@@ -1030,6 +1054,8 @@ export function cameraPose(st,p,was,dt,portrait,reduced,nearby=0) {
 
 // Use exactly the drawing frustum for both the current patch and the views
 // around the next bend. A tile at the road centre precedes the distant verge.
+const nearestFirst=(a,b)=>a.d-b.d;
+const seasons={autumn:1,winter:2,spring:3},noWeather={};
 export function tilePatch(p,fx,fz,rx,rz,lens,margin=0,radius=2,seen){
   const tx=floor(p.x/tileSize),tz=floor(p.z/tileSize),rows=[];
   for(let x=tx-radius;x<=tx+radius;x++)for(let z=tz-radius;z<=tz+radius;z++){
@@ -1147,11 +1173,23 @@ function buildLandscape({key,x,z,economy}){
 
 const hairTones=[[.145,.082,.061],[.608,.427,.222],[.422,.408,.397]];
 const visors=[[.048,.142,.207],[.78,.243,.026],[.074,.082,.104]];
+// Each colour is parsed once: the same few are asked for by every rider in
+// every frame. The result is shared, so callers must not write to it.
+const pigments=new Map();
 function pigment(hex,fallback){
-  if(typeof hex!=="string"||!/^#[a-f0-9]{6}$/i.test(hex))return fallback;
-  const n=parseInt(hex.slice(1),16);
-  return [(n>>16)/255,((n>>8)&255)/255,(n&255)/255];
+  if(typeof hex!=="string")return fallback;
+  let rgb=pigments.get(hex);
+  if(rgb===undefined){
+    if(/^#[a-f0-9]{6}$/i.test(hex)){
+      const n=parseInt(hex.slice(1),16);
+      rgb=[(n>>16)/255,((n>>8)&255)/255,(n&255)/255];
+    }else rgb=null;
+    if(pigments.size>=512)pigments.clear();
+    pigments.set(hex,rgb);
+  }
+  return rgb||fallback;
 }
+const noOutfit=[],noStyle={};
 
 // Two backends behind one small device interface. The renderer sets every
 // shader value by name (the schema in alpine-light.js), uploads meshes and
@@ -1173,15 +1211,32 @@ function glDevice(canvas,studio,forced={}){
   const post=studio?null:postProcess(gl,economy);
   const program=makeProgram(gl,vertex,economy?fragment.replace("#version 300 es","#version 300 es\n#define SOFTWARE"):post?.hdr?fragment.replace("#version 300 es","#version 300 es\n#define HDR"):fragment);
   gl.useProgram(program);
+  // `last` mirrors what the program holds, so a value set to what it already
+  // is costs no call (a pack of riders shares most of its kit and bike values).
+  const floats={float:1,int:1,bool:1,vec2:2,vec3:3,vec4:4,mat3:9,mat4:16};
   const table=new Map(uniformList(vertex,fragment).filter(u=>!u.sampler)
-    .map(u=>[u.name,{type:u.type,loc:gl.getUniformLocation(program,u.len?u.name+"[0]":u.name)}]));
+    .map(u=>[u.name,{type:u.type,loc:gl.getUniformLocation(program,u.len?u.name+"[0]":u.name),
+      last:new Float64Array(floats[u.type]*(u.len||1)).fill(NaN)}]));
   gl.uniform1i(gl.getUniformLocation(program,"grain"),0);gl.uniform1i(gl.getUniformLocation(program,"forest"),1);
   gl.uniform1i(gl.getUniformLocation(program,"ridge"),3);
   let tex=[],fence;
   function set(name,a,b,c,d){
     const u=table.get(name);
     if(!u||u.loc===null)return;
-    const l=u.loc;
+    const l=u.loc,last=u.last;
+    if(typeof a!=="number"){
+      const n=a.length;
+      if(n<=last.length){
+        let i=0;
+        while(i<n&&last[i]===a[i])i++;
+        if(i===n)return;
+        for(;i<n;i++)last[i]=a[i];
+      }
+    }else if(last[0]===a&&(b===undefined||last[1]===b&&(c===undefined||last[2]===c&&(d===undefined||last[3]===d))))return;
+    else{
+      last[0]=a;
+      if(b!==undefined){last[1]=b;if(c!==undefined){last[2]=c;if(d!==undefined)last[3]=d;}}
+    }
     if(typeof a!=="number")switch(u.type){
       case "float":gl.uniform1fv(l,a);return;
       case "vec2":gl.uniform2fv(l,a);return;
@@ -1287,7 +1342,7 @@ function glDevice(canvas,studio,forced={}){
       gl.depthFunc(gl.LEQUAL);
     },
     finish(options){
-      post.finish({...options,program});
+      post.finish(options,program);
       fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
       gl.flush();
     },
@@ -1316,9 +1371,12 @@ async function gpuDevice(canvas,studio,forced={}){
   const economy=forced.economy??!!(adapter.isFallbackAdapter||info.isFallbackAdapter||
     softwareRenderer.test([info.vendor,info.architecture,info.device,info.description].join(" ")));
   const device=await adapter.requestDevice();
-  let failure=null,started=false;
-  device.lost.then(i=>{failure??="WebGPU device lost ("+i?.reason+")"+(i?.message?": "+i.message:"");});
-  device.onuncapturederror=e=>{failure??="WebGPU: "+(e.error?.message||"error");};
+  // The ride asks lost() before every frame. The garage draws only when
+  // something changes, so it is told (watch) the moment the device is gone.
+  let failure=null,started=false,notify=null;
+  const fail=message=>{if(failure)return;failure=message;notify?.();};
+  device.lost.then(i=>fail("WebGPU device lost ("+i?.reason+")"+(i?.message?": "+i.message:"")));
+  device.onuncapturederror=e=>fail("WebGPU: "+(e.error?.message||"error"));
   try{
     const wgsl=await import("./alpine-wgsl.js");
     const {makeGpuPost}=await import("./alpine-post.js");
@@ -1346,8 +1404,33 @@ async function gpuDevice(canvas,studio,forced={}){
     function set(name,a,b,c,d){
       const f=fields.get(name);
       if(!f)return;
-      const {f:fv,i:iv}=f.k===2?pending:cpu[f.k],view=f.int?iv:fv,o=f.o;
-      dirty[f.k]=true;
+      const store=f.k===2?pending:cpu[f.k],view=f.int?store.i:store.f,o=f.o;
+      if(f.k<2){
+        // Scene and Draw values: a block is snapshotted for the next draw only
+        // when a value in it really changed (most are set to what they were).
+        let changed=false,was;
+        if(typeof a==="number"){
+          was=view[o];view[o]=a;changed=view[o]!==was;
+          if(b!==undefined){
+            was=view[o+1];view[o+1]=b;if(view[o+1]!==was)changed=true;
+            if(c!==undefined){
+              was=view[o+2];view[o+2]=c;if(view[o+2]!==was)changed=true;
+              if(d!==undefined){was=view[o+3];view[o+3]=d;if(view[o+3]!==was)changed=true;}
+            }
+          }
+        }else if(f.type==="mat3"){
+          for(let i=0;i<9;i++){
+            const at=o+4*(i/3|0)+i%3;
+            was=view[at];view[at]=a[i];if(view[at]!==was)changed=true;
+          }
+        }else{
+          const n=f.max&&a.length>f.max?f.max:a.length;
+          for(let i=0;i<n;i++){was=view[o+i];view[o+i]=a[i];if(view[o+i]!==was)changed=true;}
+        }
+        if(changed)dirty[f.k]=true;
+        return;
+      }
+      dirty[2]=true;
       if(typeof a==="number"){
         view[o]=a;
         if(b!==undefined){view[o+1]=b;if(c!==undefined){view[o+2]=c;if(d!==undefined)view[o+3]=d;}}
@@ -1363,7 +1446,8 @@ async function gpuDevice(canvas,studio,forced={}){
     // Per-draw uniforms: a frame's snapshots are packed into chunks, written once before submit.
     function ring(size){
       const stride=align(size,256),per=64,chunks=[];let at=0;
-      return {
+      // `group` and `offset` name the latest snapshot; `group` is null until a frame takes one.
+      const r={group:null,offset:0,
         take(src){
           let chunk=chunks[at];
           if(chunk&&chunk.used>=per)chunk=chunks[++at];
@@ -1373,16 +1457,17 @@ async function gpuDevice(canvas,studio,forced={}){
               group:device.createBindGroup({layout:uniformLayout,entries:[{binding:0,resource:{buffer,size}}]})};
             chunks[at]=chunk;
           }
-          const offset=chunk.used++*stride;
-          chunk.data.set(src,offset);
-          return [chunk.group,offset];
+          r.offset=chunk.used++*stride;
+          chunk.data.set(src,r.offset);
+          r.group=chunk.group;
         },
         flush(){
           for(const c of chunks)if(c.used){device.queue.writeBuffer(c.buffer,0,c.data,0,c.used*stride);c.used=0;}
-          at=0;
+          at=0;r.group=null;
         },
         destroy(){for(const c of chunks)c.buffer.destroy();}
       };
+      return r;
     }
     const rings=cpu.map(c=>ring(c.b.size));
     const textureEntry=(binding,sampleType="float")=>({binding,visibility:both,texture:{sampleType}});
@@ -1477,24 +1562,30 @@ async function gpuDevice(canvas,studio,forced={}){
         {binding:2*i,resource:views[n]},{binding:2*i+1,resource:samplers[n]}])});
     }
     function commands(){return encoder??=device.createCommandEncoder();}
+    const dynamic=new Uint32Array(1);
     function uniforms(p){
       for(let k=0;k<(shadowing?1:2);k++){
-        if(dirty[k]||!rings[k].last){rings[k].last=rings[k].take(cpu[k].u);dirty[k]=false;}
-        const [group,offset]=rings[k].last;
-        if(bound[k]!==group||offsets[k]!==offset){p.setBindGroup(k+1,group,[offset]);bound[k]=group;offsets[k]=offset;}
+        const r=rings[k];
+        if(dirty[k]||!r.group){r.take(cpu[k].u);dirty[k]=false;}
+        if(bound[k]!==r.group||offsets[k]!==r.offset){
+          dynamic[0]=r.offset;
+          p.setBindGroup(k+1,r.group,dynamic,0,1);
+          bound[k]=r.group;offsets[k]=r.offset;
+        }
       }
     }
     function startPass(p,textures){
-      pass=p;current=null;bound=[null,null];
+      pass=p;current=null;bound[0]=bound[1]=null;
       p.setBindGroup(0,textures);
       if(!shadowing)p.setBindGroup(3,actorGroup);
     }
+    const done=()=>{inFlight--;};
     function submit(){
-      for(const r of rings){r.flush();r.last=null;}
+      for(const r of rings)r.flush();
       store.upload(records);
       device.queue.submit([encoder.finish()]);encoder=null;
       inFlight++;
-      device.queue.onSubmittedWorkDone().then(()=>inFlight--,()=>inFlight--);
+      device.queue.onSubmittedWorkDone().then(done,done);
     }
     const mips=(size)=>Math.floor(Math.log2(size))+1;
     return {
@@ -1606,8 +1697,11 @@ async function gpuDevice(canvas,studio,forced={}){
         pass.end();pass=null;
         post.finish(commands(),context.getCurrentTexture(),{});
         submit();
+        // Tests only, as in finish().
+        if(forced.loseDevice&&--forced.loseDevice===0)device.destroy();
       },
       lost(){return failure;},
+      watch(fn){notify=fn;},
       busy(){return inFlight>0;},
       begin(w,h){
         grow();
@@ -1676,8 +1770,12 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
     const wheel=spin;
     set("origin",person.foot);set("roadNormal",normal);
     set("basis",basis);
-    const [,skin=kit%complexions.length,pattern=kit,frame=0,tint=kit,rim=0,helmet=kit%3,shoe=0]=r.outfit||[];
-    const style=r.style||{},parts=r.parts??style.parts,ring=parts?.ring??48;
+    // As a destructuring with defaults reads it, without the iterator.
+    const o=r.outfit||noOutfit;
+    const skin=o[1]===undefined?kit%complexions.length:o[1],pattern=o[2]===undefined?kit:o[2];
+    const frame=o[3]===undefined?0:o[3],tint=o[4]===undefined?kit:o[4],rim=o[5]===undefined?0:o[5];
+    const helmet=o[6]===undefined?kit%3:o[6],shoe=o[7]===undefined?0:o[7];
+    const style=r.style||noStyle,parts=r.parts??style.parts,ring=parts?.ring??48;
     const width=parts?.width??(frame===4?38:frame===6?32:28);
     const gear=clamp(r.pose.sprocket??(r.pose.gear??6)-1,0,11);
     set("bikeSet",(parts?.crank??172)/172,ring/48,(width-28)*.001,(parts?.size??54)-54);
@@ -1692,8 +1790,8 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
     // or a rear gear stack. Skip all the parsing and material uploads.
     if(detail!==0){
       const trim=pigment(style.secondary,null),jersey=pigment(style.primary,kits[kit]||kits[0]);
-      const accents=[WHITE,carbon,jersey];
-      set("trim",...(trim||carbon),Number(!!trim));
+      const edge=trim||carbon;
+      set("trim",edge[0],edge[1],edge[2],Number(!!trim));
       set("bib",Number.isInteger(style.number)?clamp(style.number,0,999):0);
       set("finish",style.finish||0,parts?.material??0);
       // Transfers, tyre sidewalls and bar tape: three-way presets like finish.
@@ -1702,8 +1800,8 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
       set("shades",visors[style.glasses]||visors[0]);
       set("jersey",jersey);set("kitIndex",pattern);
       set("complexion",complexions[skin]||complexions[0]);
-      set("helmet",pigment(style.helmetPaint,accents[helmet]||WHITE));
-      set("shoe",accents[shoe]||WHITE);
+      set("helmet",pigment(style.helmetPaint,helmet===1?carbon:helmet===2?jersey:WHITE));
+      set("shoe",shoe===1?carbon:shoe===2?jersey:WHITE);
       set("paint",pigment(style.framePaint,kits[tint]||jersey));
       if(!depth||fine){
         const profile=parts&&cogProfiles.find(t=>t[0]===parts.large&&t[11]===parts.small)||cogProfiles[0];
@@ -1775,7 +1873,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
     floorMesh.shadow([0,.04,-.076],[.5,0,0],[0,0,1.08],.51);
     for(const z of [.428,-.582])floorMesh.shadow([0,.04,z],[.132,0,0],[0,0,.24],.85);
     const shadow=put(floorMesh);
-    return {backend:D.kind,destroy(){drop(shadow);disposeModels();},update(kit,style,degrees=35,focus="all"){
+    return {backend:D.kind,watch:D.watch,destroy(){drop(shadow);disposeModels();},update(kit,style,degrees=35,focus="all"){
       // Cap both dimensions at the same scale. Independent caps distort
       // tyre and body proportions on a wide Retina display.
       const dpi=min(2,globalThis.devicePixelRatio||1,1600/canvas.clientWidth,960/canvas.clientHeight);
@@ -1816,6 +1914,8 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
     tiles.set(id(x,z),{x,z,cx:(x+.5)*tileSize,cz:(z+.5)*tileSize,
       mesh:put(tile.m),shadow:put(tile.shadow),grass:put(tile.grass)});
   }
+  const drawScenery=t=>draw(t.mesh,true);
+  const finishing={lens:[0,0],glow:null};
   const clouds=[0,0];
   let hills,origin,markers=[],previous=0,rig,photo,windX=0,windZ=0;
   let frameStart=0,drawn=0,fps=0;
@@ -1837,7 +1937,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
     const cap=!requested&&!economy && w>=880 && h>520 && w>h && setting==="auto" ? min(dpi,1.7,sqrt(3686400/pixels)) : base;
     set("opacity",1);
     set("detailLevel",economy?0:level);
-    set("season",{autumn:1,winter:2,spring:3}[st.season]||0);
+    set("season",seasons[st.season]||0);
     set("front",st.conditions?.front||0);
     const storm=st.conditions;
     set("stormBank",storm?.west??-.8,storm?.south??.6,storm?.range??1500,storm?.incoming||0);
@@ -1864,9 +1964,11 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
     set("ranges",range.grass,range.ground,range.shadows,range.reflections);
     // Respect the actual GPU limits even on wide, high-DPI and tiled displays.
     const ratio=min(base*scale,D.maxWidth/w,D.maxHeight/h);
-    if(canvas.width!==floor(w*ratio)||canvas.height!==floor(h*ratio)){
-      canvas.width=floor(w*ratio);canvas.height=floor(h*ratio);
-    }
+    // Never an empty target: a canvas a pixel or two high (mid-transition, or
+    // zoomed far out) would otherwise ask WebGPU for a texture of no size,
+    // which it reports as a failure, and the ride would leave WebGPU for good.
+    const cw=max(1,floor(w*ratio)),ch=max(1,floor(h*ratio));
+    if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
     previous=now;
     const p=at(st);
     set("snowRise",snowRise(roads[st.edge],p));
@@ -1891,8 +1993,8 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
     }else set("guidePanel",0,0);
     const lamp=pointAt(p,.92,riderLine(st));
     set("headlamp",lamp[0],lamp[2],p.fx,p.fz);
-    for(const [k,v] of [eye,forward,right,up].entries())set(camera[k],v);
-    const weather=st.conditions||{},wind=windFlow(weather);
+    set("eye",eye);set("forward",forward);set("right",right);set("up",up);
+    const weather=st.conditions||noWeather,wind=windFlow(weather);
     // A windsock stretches out at about 15 knots. Bound the visual load
     // independently of drag so even extreme forecasts cannot distort plants.
     set("weather",weather.wet||0,weather.mist||0,weather.snow?weather.wet:0,min(1,wind.speed/7.72));
@@ -1915,7 +2017,9 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
     for(const [key,t] of tiles)if(abs(t.x-tx)>2 || abs(t.z-tz)>2){
       drop(t.mesh);drop(t.shadow);drop(t.grass);tiles.delete(key);
     }
-    const wanted=tilePatch(p,forward[0],forward[2],right[0],right[2],fx);
+    // Nearest first: a tile in front hides most of the ones behind it, so
+    // their pixels fail the depth test before the material is evaluated.
+    const wanted=tilePatch(p,forward[0],forward[2],right[0],right[2],fx).sort(nearestFirst);
     if(progressive||elapsed){
       stream??=streaming(tiles,economy);
       stream.prime(st,now,origin?moved:Infinity,p,wanted,fx);
@@ -1955,7 +2059,7 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
       const ahead=stream?.warm(tx,tz);
       if(ahead)upload(ahead,ahead.x,ahead.z);
     }
-    sun.update(p,lightMode,visible,t=>draw(t.mesh,true));
+    sun.update(p,lightMode,visible,drawScenery);
     D.begin(canvas.width,canvas.height);
     for(const t of visible){
       draw(t.mesh);
@@ -2068,7 +2172,8 @@ function renderer(canvas,atlasBytes,studio=false,progressive=false,D=glDevice(ca
     }
     set("actor",0);
     const lit=lightMode==="cycle"?dayCycle():lighting[lightMode]||lighting.day;
-    D.finish({lens:[fx,fy],glow:lit.glow});
+    finishing.lens[0]=fx;finishing.lens[1]=fy;finishing.glow=lit.glow;
+    D.finish(finishing);
     // Count submitted 3D frames, excluding callbacks skipped while the GPU
     // was busy. The display compositor may present fewer than this.
     if(!frameStart || elapsed>15000){frameStart=now;drawn=fps=0;}
@@ -2154,6 +2259,15 @@ export function garageView(canvas,kit,style={},angle=35,focus="all",options={}){
   const ready=s=>{
     if(closed){s.destroy();return;}
     studio=s;
+    // A lost WebGPU device raises no event on its canvas, and the model would
+    // stay as it was, deaf to every change. Close it and tell the page the
+    // way a lost WebGL context does, so it shows its flat picture instead.
+    s.watch?.(()=>{
+      if(closed||studio!==s)return;
+      const page=canvas;
+      lost();
+      page.dispatchEvent(new Event("webglcontextlost"));
+    });
     observer=new ResizeObserver(draw);observer.observe(canvas);
     draw();
   };
@@ -2165,7 +2279,7 @@ export function garageView(canvas,kit,style={},angle=35,focus="all",options={}){
       return view;
     }
     // WebGPU starts asynchronously; the first frame follows when it is ready.
-    startRenderer(canvas,null,true,false,choice).then(s=>{
+    startRenderer(canvas,null,true,false,choice,options.forced).then(s=>{
       if(s.backend==="webgl")canvas.addEventListener("webglcontextlost",lost);
       ready(s);
     },e=>{
