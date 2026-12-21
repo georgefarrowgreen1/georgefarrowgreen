@@ -74,6 +74,9 @@ jobs:
       - name: Astra web sign-in, isolated Garage, FIT download and licence administration
         working-directory: georgefarrowgreen
         run: node --test --test-concurrency=1 .tools/tests/astra-web.mjs .tools/tests/astra-licence-admin.test.cjs
+      - name: The sign-in page and passkeys it doesn't know
+        working-directory: georgefarrowgreen
+        run: node --test .tools/tests/signin-foreign-passkey.test.cjs
       - name: Unified app continuity, real schedules, downloads and lifetime
         working-directory: georgefarrowgreen
         run: node --test --test-concurrency=1 .tools/tests/appearance-apps-ui.test.cjs .tools/tests/unified-shell-integration.test.cjs .tools/tests/weather-workspace-ui.test.cjs .tools/tests/fitnessworkspace-pane.test.cjs .tools/tests/chatsworkspace-pane.test.cjs .tools/tests/marketsworkspace-pane.test.cjs

@@ -1253,8 +1253,8 @@ const tok = (name) => getComputedStyle(host?.element || document.documentElement
 const ms = (name) => (parseFloat(tok(name)) || 0.3) * 1000;
 const S = { me: null, settled: false, pulled: 0 };
 // Account's major, feature and patch version, and the release note shown on opening the update.
-const BUILD = "2.41.1";
-const NEWS = "The Incident Desk no longer offers Hive repairs: Hive now runs only on your device.";
+const BUILD = "2.41.2";
+const NEWS = "The sign-in page only asks your password manager to forget a passkey that was removed from an InFlite account, and leaves any other alone.";
 try { S.invite = sessionStorage.getItem("acct:invite") || null; } catch (_) {}
 // Opened from an app (Chat's profile, Weather's account card): a sign-in handed over by a code in the address's #
 // (good once, for a minute: taken out of the address at once, so it's never in the history or a bookmark), what to open,
@@ -1608,7 +1608,10 @@ async function signalPasskeys(m) {
     }
   } catch (_) {}
 }
-// (a passkey the account doesn't have any more, used to sign in: its password manager told, so it stops offering it)
+// (whose passkey it is, as it says itself: its account's id. "" where it doesn't)
+const passkeyWhose = (a) => { try { return new TextDecoder().decode(a.response.userHandle || new Uint8Array()); } catch (_) { return ""; } };
+// (a passkey the account doesn't have any more, used to sign in: its password manager told, so it stops offering it. Only
+// ever one made here (passkeyWhose: ids here are UUIDs): being told deletes it, and others make passkeys for this site too)
 function signalGone(id) { try { if (RP && id) PublicKeyCredential.signalUnknownCredential?.({ rpId: RP, credentialId: id }).catch(() => {}); } catch (_) {} }
 // (one passkey asked for at a time: one offered in the keyboard put away first)
 // (whether a passkey asked for here is asked for its secret too: for Chat, or for Today taking Chats along: chatBack)
@@ -3436,7 +3439,13 @@ async function signInWithPasskey(only) {
 async function passkeySignedIn(o, a) {
   const m = await post("signin/passkey", { challenge: o.challenge, id: a.id, clientDataJSON: b64url(a.response.clientDataJSON),
     authenticatorData: b64url(a.response.authenticatorData), signature: b64url(a.response.signature), app: S.signFor?.app })
-    .catch((e) => { if (e.field === "unknownpasskey") signalGone(a.id); throw e; });
+    .catch((e) => {
+      const whose = e.field === "unknownpasskey" ? passkeyWhose(a) : "";
+      if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(whose)) signalGone(a.id);
+      // (InFlite 2's: for the same site, so offered here too, and still good there)
+      if (whose.startsWith("acc_")) throw new Error("That passkey is for InFlite 2. Use another one, or your password.");
+      throw e;
+    });
   return { m, prf: wantsPrf() ? prfOf(a) : null, id: a.id };
 }
 // Signed in, with a passkey (get: asked for, or picked from the keyboard) or a password: who it was kept here, then back to
