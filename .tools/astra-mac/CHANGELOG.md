@@ -4,6 +4,17 @@ User-facing notes for the Mac build. The release workflow copies the section who
 
 Support: [geo@inflite.ai](mailto:geo@inflite.ai) or the [contact form](https://georgefarrowgreen.com/contact/).
 
+## 12.10.1
+
+- Every window, sheet and popover moves on springs, with Liquid Glass on macOS 26 and a softer press on every button.
+- End ride is a proper sheet on the ride window; ⌘W asks before it ends a ride.
+- Bluetooth tells you when it is off, not allowed or still starting, and pairing no longer blocks the app: the picker is a sheet that gives up after a minute.
+- Quitting during a ride waits for the ride to be saved.
+- Your InFlite sign-in is kept in its own store, out of reach of the ride page, and stays signed in across launches.
+- The ride keeps full speed when the window is behind others, and a ride that can't be read is kept aside and can be exported.
+- Many smaller fixes from a full audit: trainer reconnects, display choice, diagnostics and update checks.
+- The ride is Astra 12.3.1.
+
 ## 12.9.1
 
 - Roads bend like real ones: bends ease in and out, hairpins bank into the turn and are wider on the inside, and every junction kerb is rounded.

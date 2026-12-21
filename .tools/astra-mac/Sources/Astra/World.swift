@@ -72,7 +72,7 @@ final class WorldStore {
       root: URL.applicationSupportDirectory.appendingPathComponent("Astra/World-v1"),
       verify: { WorldStore.signed($0) },
       host: Int(app.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 126200,
-      version: app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "12.9.1")
+      version: app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "12.10.1")
   }
   // verify returns the manifest bytes of a world.json it accepts. The app
   // passes the Sigstore check above; tests may pass their own.
