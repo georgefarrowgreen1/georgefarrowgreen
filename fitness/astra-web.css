@@ -355,16 +355,12 @@ dialog.ax-licence{box-shadow:0 25px 85px #0009144f,inset 0 1px 0 #ffffff47,inset
 }
 :root[data-glass=off] :is(.aw-home,.ax-licence){--aw-glass:#0f1e31eb;--aw-btn:#15283f;--aw-blur:none}
 
-/* Motion tokens. Springs as linear() curves, shared with the ride screens (interface.css defines the same names;
-   these match them, so whichever stylesheet loads last changes nothing). Animate transform, opacity and filter only. */
+/* Motion tokens: one set for every Astra screen, in and out of the ride. interface.css defines them once
+   (--ifl-ease-*, --ifl-dur-*, --ifl-press-scale, with Reduce Motion's short plain fade and the stand-ins for browsers
+   without linear()); these older names are only aliases of them. Animate transform, opacity and filter only. */
 :root{
-  --spring-snappy:linear(0,.07,.222,.396,.559,.697,.804,.882,.936,.972,.993,1.004,1.01,1.011,1.01,1.009,1.007,1.005,1.003,1.002,1.001,1.001,1);
-  --spring-bouncy:linear(0,.06,.202,.38,.561,.723,.856,.955,1.023,1.062,1.081,1.083,1.075,1.062,1.047,1.032,1.019,1.009,1.002,.997,.994,.993,.993,.994,.995,.996,.998,.999,1);
-  --spring-smooth:linear(0,.074,.223,.385,.531,.651,.745,.817,.87,.908,.936,.956,.969,.979,.986,.99,.993,.996,1);
-  --dur-quick:.38s;--dur-medium:.62s;
-}
-@supports not (transition-timing-function:linear(0,1)){
-  :root{--spring-snappy:cubic-bezier(.2,.9,.3,1);--spring-bouncy:cubic-bezier(.3,1.35,.5,1);--spring-smooth:cubic-bezier(.25,.8,.3,1)}
+  --spring-snappy:var(--ifl-ease-spring);--spring-bouncy:var(--ifl-ease-bounce);--spring-smooth:var(--ifl-ease-smooth);
+  --dur-quick:var(--ifl-dur-spring);--dur-medium:var(--ifl-dur-bounce);
 }
 
 /* Home (Astra 11.x audit): larger tap targets, a short support label on phones, and a calmer header. */
@@ -394,7 +390,7 @@ dialog.ax-licence{box-shadow:0 25px 85px #0009144f,inset 0 1px 0 #ffffff47,inset
     transition:transform var(--dur-medium) var(--spring-bouncy),filter .18s,background-color .18s,opacity .18s
   }
   .aw-home :is(button,.aw-install a,.aw-brand):active:not(:disabled),.ax-licence button:active:not(:disabled){
-    transform:scale(.96);transition-duration:.12s,.18s,.18s,.18s;transition-timing-function:ease-out
+    transform:scale(var(--ifl-press-scale));transition-duration:.12s,.18s,.18s,.18s;transition-timing-function:ease-out
   }
   .aw-home :is(.aw-menu .aw-item,.aw-menu .aw-exit):active{transform:scale(.98)}
   @media(hover:hover){
@@ -430,9 +426,9 @@ dialog.ax-licence{box-shadow:0 25px 85px #0009144f,inset 0 1px 0 #ffffff47,inset
   /* The account menu grows out of the rider's initial and settles. */
   .aw-home .aw-menu{transform-origin:calc(100% - 22px) -8px;
     transition:opacity .2s ease-out,transform var(--dur-medium) var(--spring-bouncy),display .2s allow-discrete}
-  .aw-home .aw-menu[hidden]{display:none;opacity:0;transform:scale(.9) translateY(-6px);transition-duration:.16s,.18s,.18s;transition-timing-function:ease-in}
+  .aw-home .aw-menu[hidden]{display:none;opacity:0;transform:scale(.9) translateY(-6px);transition-duration:var(--ifl-dur-exit);transition-timing-function:var(--ifl-ease-exit)}
   @starting-style{.aw-home .aw-menu:not([hidden]){opacity:0;transform:scale(.86) translateY(-10px)}}
-  .aw-home .aw-menu:not([hidden])>*{animation:aw-rise .5s var(--spring-smooth) backwards}
+  .aw-home .aw-menu:not([hidden])>*{animation:aw-rise var(--ifl-dur-spring) var(--ifl-ease-smooth) backwards}
   .aw-home .aw-menu>:nth-child(2){animation-delay:30ms}
   .aw-home .aw-menu>:nth-child(3){animation-delay:60ms}
   .aw-home .aw-menu>:nth-child(4){animation-delay:90ms}

@@ -1310,7 +1310,7 @@ dialog.rr.as-studio:has(.al-options,.as-finish) {
   .rr.as-studio .as-keep {white-space:nowrap}
 }
 @media(prefers-reduced-motion:no-preference) {
-  .as-studio .al-equipment>section:not([hidden]),.as-studio .al-equipment>div:not([hidden]) {animation:as-tab-enter .22s cubic-bezier(.22,.8,.36,1)}
+  .as-studio .al-equipment>section:not([hidden]),.as-studio .al-equipment>div:not([hidden]) {animation:as-tab-enter var(--ifl-dur-quick) var(--ifl-ease-smooth)}
   .as-studio .al-remember input::after {transition:transform .18s ease-out}
 }
 @keyframes as-tab-enter {from {opacity:.55;transform:translateY(5px)} to {opacity:1;transform:none}}
@@ -2746,12 +2746,12 @@ dialog.rr.as-studio::backdrop {background:#03080fd9;backdrop-filter:none}
 @media (prefers-reduced-motion:no-preference) {
   /* Slides on the shared bounce; a width change between unequal options eases with it. */
   .as-pill-live::before {
-    transition:transform .5s var(--ifl-ease-bounce,var(--spring-bouncy,cubic-bezier(.3,1.3,.5,1))),
-      width .5s var(--ifl-ease-bounce,var(--spring-bouncy,cubic-bezier(.3,1.3,.5,1))),height .3s ease;
+    transition:transform .5s var(--ifl-ease-bounce,cubic-bezier(.3,1.3,.5,1)),
+      width .5s var(--ifl-ease-bounce,cubic-bezier(.3,1.3,.5,1)),height .3s ease;
   }
 }
 @media (prefers-reduced-motion:no-preference) {
-  dialog.rr.as-studio[open] {animation:as-sheet-in var(--dur-medium,.6s) var(--spring-smooth,cubic-bezier(.25,.8,.3,1))}
+  dialog.rr.as-studio[open] {animation:as-sheet-in var(--ifl-dur-bounce) var(--ifl-ease-smooth)}
   dialog.rr.as-studio[open]::backdrop {animation:as-fade .3s ease-out}
   @keyframes as-sheet-in {from {opacity:0;transform:scale(.965) translateY(16px)}}
   @keyframes as-fade {from {opacity:0}}
@@ -2759,43 +2759,43 @@ dialog.rr.as-studio::backdrop {background:#03080fd9;backdrop-filter:none}
   @keyframes as-medal {0% {opacity:0;transform:scale(.3) rotate(-25deg)} 60% {opacity:1}}
   /* Presses squish and spring back. */
   .rr.as-studio :is(.al-options,.as-finish) :is(button,summary) {
-    transition:transform var(--dur-medium,.6s) var(--spring-bouncy,cubic-bezier(.3,1.3,.5,1)),box-shadow .18s ease,background-color .18s ease,color .18s ease
+    transition:transform var(--ifl-dur-bounce) var(--ifl-ease-bounce),box-shadow .18s ease,background-color .18s ease,color .18s ease
   }
-  .rr.as-studio :is(.al-options,.as-finish) :is(button,summary):active:not(:disabled) {transform:scale(.96);transition-duration:.12s,.18s,.18s,.18s;transition-timing-function:ease-out}
-  .rr.as-studio .rr-foot button {transition:transform var(--dur-medium,.6s) var(--spring-bouncy,cubic-bezier(.3,1.3,.5,1)),box-shadow .18s ease,background-color .18s ease}
-  .rr.as-studio .rr-foot button:active:not(:disabled) {transform:scale(.96);transition-duration:.12s,.18s,.18s}
+  .rr.as-studio :is(.al-options,.as-finish) :is(button,summary):active:not(:disabled) {transform:scale(var(--ifl-press-scale));transition-duration:.12s,.18s,.18s,.18s;transition-timing-function:ease-out}
+  .rr.as-studio .rr-foot button {transition:transform var(--ifl-dur-bounce) var(--ifl-ease-bounce),box-shadow .18s ease,background-color .18s ease}
+  .rr.as-studio .rr-foot button:active:not(:disabled) {transform:scale(var(--ifl-press-scale));transition-duration:.12s,.18s,.18s}
   @media (hover:hover) {
     .rr.as-studio .rr-foot button.rr-main:hover:not(:disabled,:active) {transform:scale(1.02)}
     .rr.as-studio .al-garage .ag-builds button:hover:not(:active) {transform:translateY(-2px)}
   }
   /* Toggles slide their knob on a spring and stretch a little while pressed. */
-  .as-studio .al-remember input::after {transition:transform var(--dur-medium,.6s) var(--spring-bouncy,cubic-bezier(.3,1.3,.5,1))}
+  .as-studio .al-remember input::after {transition:transform var(--ifl-dur-bounce) var(--ifl-ease-bounce)}
   .rr.as-studio .al-remember input:active::after {transform:scaleX(1.18)}
   .rr.as-studio .al-remember input:checked:active::after {transform:translateX(20px) scaleX(1.18)}
   /* Each settings area cascades in when it's chosen; the route card leads. */
-  .rr.as-studio .al-equipment>:not([hidden])>*,.rr.as-studio .al-options>.al-course {animation:as-rise .55s var(--spring-smooth,ease-out) backwards}
+  .rr.as-studio .al-equipment>:not([hidden])>*,.rr.as-studio .al-options>.al-course {animation:as-rise var(--ifl-dur-spring) var(--ifl-ease-smooth) backwards}
   .rr.as-studio .al-equipment>:not([hidden])>:nth-child(2) {animation-delay:40ms}
   .rr.as-studio .al-equipment>:not([hidden])>:nth-child(3) {animation-delay:80ms}
   .rr.as-studio .al-equipment>:not([hidden])>:nth-child(4) {animation-delay:120ms}
   .rr.as-studio .al-equipment>:not([hidden])>:nth-child(n+5) {animation-delay:160ms}
-  .rr.as-studio .ag-tailor[open]>:not(summary) {animation:as-rise .45s var(--spring-smooth,ease-out) backwards}
+  .rr.as-studio .ag-tailor[open]>:not(summary) {animation:as-rise var(--ifl-dur-spring) var(--ifl-ease-smooth) backwards}
   /* Finish: the report and the save panel cascade in, figures count up (astra-review.js) and a personal best's
      medal springs into place. */
   .rr.as-studio .as-finish>*,.rr.as-studio .as-report>*,.rr.as-studio .as-review-grid>*,.rr.as-studio .as-group>* {
-    animation:as-rise .6s var(--spring-smooth,ease-out) backwards
+    animation:as-rise var(--ifl-dur-bounce) var(--ifl-ease-smooth) backwards
   }
   .rr.as-studio .as-finish>:nth-child(2) {animation-delay:120ms}
   .rr.as-studio .as-report>:nth-child(2),.rr.as-studio .as-group>:nth-child(2) {animation-delay:70ms}
   .rr.as-studio .as-report>:nth-child(3),.rr.as-studio .as-group>:nth-child(3) {animation-delay:140ms}
   .rr.as-studio .as-review-grid>:nth-child(2) {animation-delay:200ms}
   .rr.as-studio .as-review-grid>:nth-child(n+3) {animation-delay:260ms}
-  .rr.as-studio .as-stats>div {animation:as-rise .6s var(--spring-bouncy,ease-out) backwards}
+  .rr.as-studio .as-stats>div {animation:as-rise var(--ifl-dur-bounce) var(--ifl-ease-bounce) backwards}
   .rr.as-studio .as-stats>div:nth-child(2) {animation-delay:60ms}
   .rr.as-studio .as-stats>div:nth-child(3) {animation-delay:120ms}
   .rr.as-studio .as-stats>div:nth-child(n+4) {animation-delay:180ms}
-  .rr.as-studio .as-bests .as-best {animation:as-medal .8s var(--spring-bouncy,cubic-bezier(.3,1.4,.5,1)) .45s backwards}
+  .rr.as-studio .as-bests .as-best {animation:as-medal .8s var(--ifl-ease-bounce) .45s backwards}
   .rr.as-studio .as-bests .as-best:nth-child(2) {animation-delay:.6s}
-  .rr.as-studio .as-bests .as-best svg {animation:as-medal .9s var(--spring-bouncy,cubic-bezier(.3,1.4,.5,1)) .7s backwards}
+  .rr.as-studio .as-bests .as-best svg {animation:as-medal .9s var(--ifl-ease-bounce) .7s backwards}
 }
 @media (prefers-reduced-motion:reduce) {
   dialog.rr.as-studio[open],.rr.as-studio .as-finish>*,.rr.as-studio .al-equipment>:not([hidden])>* {animation:as-fade .15s ease-out}
@@ -3167,7 +3167,7 @@ dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .
   width:44px;height:44px;min-height:44px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;color:#f4f8ff;
   background:var(--glass);-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);box-shadow:var(--float);
 }
-.rr .al-hud.al-glass .al-gear-button svg {display:block;transition:rotate .35s cubic-bezier(.2,.9,.3,1);}
+.rr .al-hud.al-glass .al-gear-button svg {display:block;transition:rotate var(--ifl-dur-spring) var(--ifl-ease-spring);}
 .rr .al-hud.al-glass .al-gear-button[aria-expanded=true] {background:var(--pearl);color:var(--ink);}
 .rr .al-hud.al-glass .al-gear-button[aria-expanded=true] svg {rotate:90deg;}
 .rr .al-hud.al-glass .al-actions {
@@ -3179,7 +3179,7 @@ dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .
 .rr .al-hud.al-glass .al-actions>:is(div,.al-tools) {justify-content:center;flex-wrap:wrap;padding:0;}
 .rr .al-hud.al-glass .al-actions>:not(:empty)~:not(:empty) {border-left:0;padding-left:0;margin-left:0;border-top:1px solid #ffffff1f;padding-top:6px;}
 @media (prefers-reduced-motion:no-preference) {
-  .rr .al-hud.al-glass .al-actions.al-open {animation:al-menu-in .32s cubic-bezier(.2,1.1,.3,1);}
+  .rr .al-hud.al-glass .al-actions.al-open {animation:al-menu-in var(--ifl-dur-spring) var(--ifl-ease-spring);}
   @keyframes al-menu-in {from {opacity:0;scale:.92;translate:0 -8px;filter:blur(4px);}}
 }
 @media (max-width:880px), (max-height:520px) {
@@ -3192,7 +3192,7 @@ dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .
 }
 
 /* Phones: the round map and settings step aside, smoothly, while a junction is chosen. */
-.rr .al-hud.al-glass :is(.al-map,.al-gear-dock) {transition:opacity .38s ease,scale .5s cubic-bezier(.2,.9,.3,1),filter .38s ease;}
+.rr .al-hud.al-glass :is(.al-map,.al-gear-dock) {transition:opacity .38s ease,scale var(--ifl-dur-spring) var(--ifl-ease-spring),filter .38s ease;}
 @media (max-width:640px) and (orientation:portrait) {
   .rr .al-hud.al-glass.al-choosing:not(.al-tucks.al-controls-open) :is(.al-map,.al-gear-dock) {opacity:0;scale:.82;filter:blur(6px);pointer-events:none;}
 }
@@ -3202,7 +3202,7 @@ dialog.rr .al-hud.al-glass:not(.al-social):not(:has(.al-racing:not([hidden]))) .
 }
 /* Opening the ride controls tucks the junction chooser away; closing them
    brings it back. (Automated browsers keep it out, as their controls start open.) */
-.rr .al-hud.al-glass .al-turn {transition:opacity .34s ease,translate .42s cubic-bezier(.2,.9,.3,1),scale .42s cubic-bezier(.2,.9,.3,1),filter .34s ease,visibility 0s;}
+.rr .al-hud.al-glass .al-turn {transition:opacity .34s ease,translate var(--ifl-dur-spring) var(--ifl-ease-spring),scale var(--ifl-dur-spring) var(--ifl-ease-spring),filter .34s ease,visibility 0s;}
 .rr .al-hud.al-glass.al-tucks.al-controls-open .al-turn {opacity:0;translate:0 -12px;scale:.97;filter:blur(6px);visibility:hidden;pointer-events:none;
   transition:opacity .26s ease,translate .3s ease,scale .3s ease,filter .26s ease,visibility 0s .3s;}
 .rr .al-hud.al-glass.al-controls-open:not(.al-tucks) .al-turn {top:calc(var(--top) + 250px);}
@@ -3590,3 +3590,88 @@ dialog.rr .al-hud.al-glass:is(.al-reading,.al-fallback) .al-heading {text-shadow
   .al-theatre .at-tv-groups li:nth-child(n+3) {display:none}
 }
 /* ==== end setup column, race board, podium and TV ==== */
+
+/* ---- Bottom sheet (phones and split views, 880 px wide or less). The ride controls and the Riders
+   drawer open as one sheet from the bottom edge (alpine.js rideSheet): half height, or full height from
+   its handle. While it is out, Pulses shrink to a one-line pill under the route title, the ride bar
+   steps aside, and what floated above the bar floats above the sheet instead. ---- */
+.al-sheet,.al-scrim {display:none}
+@media (max-width:880px) {
+  .rr .al-hud.al-glass .al-sheet {
+    position:absolute;left:0;right:0;bottom:0;z-index:8;margin-inline:auto;box-sizing:border-box;
+    display:flex;flex-direction:column;width:100%;max-width:640px;height:50%;max-height:calc(100% - var(--top));
+    color:#f4f8ff;background:var(--glass);border:1px solid var(--rim);border-bottom:0;border-radius:28px 28px 0 0;
+    box-shadow:var(--float);-webkit-backdrop-filter:var(--rh-lg-blur);backdrop-filter:var(--rh-lg-blur);outline:none;
+    transition:height var(--ifl-dur-spring) var(--ifl-ease-spring),translate var(--ifl-dur-spring) var(--ifl-ease-spring),
+      opacity var(--ifl-dur-quick) ease-out,visibility 0s;
+  }
+  .rr .al-hud.al-glass .al-sheet[data-snap=full] {height:calc(100% - var(--top))}
+  .rr .al-hud.al-glass .al-sheet:not(.al-sheet-open) {
+    translate:0 calc(100% + 24px);opacity:0;visibility:hidden;pointer-events:none;
+    transition:height 0s,translate var(--ifl-dur-exit) var(--ifl-ease-exit),opacity var(--ifl-dur-exit) var(--ifl-ease-exit),visibility 0s var(--ifl-dur-exit);
+  }
+  .rr .al-hud.al-glass .al-sheet.al-sheet-drag {transition:none}
+  .al-sheet-top {position:relative;flex:none;display:flex;justify-content:center;padding:2px 60px 0}
+  .rr .al-hud.al-glass .al-sheet-handle {
+    width:112px;height:44px;min-height:44px;padding:0;border:0;border-radius:22px;display:grid;place-items:center;
+    background:none;box-shadow:none;cursor:grab;touch-action:none;
+  }
+  .rr .al-hud.al-glass .al-sheet.al-sheet-drag .al-sheet-handle {cursor:grabbing}
+  .al-sheet-handle i {display:block;width:40px;height:5px;border-radius:3px;background:#ffffff73;
+    transition:width var(--ifl-dur-quick) var(--ifl-ease-spring),background-color .2s}
+  .al-sheet-handle:hover i,.al-sheet.al-sheet-drag .al-sheet-handle i {width:52px;background:#ffffffb3}
+  .rr .al-hud.al-glass .al-sheet-close {
+    position:absolute;top:6px;right:10px;width:44px;height:44px;min-height:44px;padding:0;border:0;border-radius:50%;
+    display:grid;place-items:center;color:#f4f8ff;background:var(--tint);box-shadow:var(--lip);
+    transition:scale var(--ifl-dur-press) var(--ifl-ease-spring),background-color .2s;
+  }
+  .rr .al-hud.al-glass .al-sheet-close:active {scale:var(--ifl-press-scale)}
+  .rr .al-hud.al-glass :is(.al-sheet-handle,.al-sheet-close):focus-visible {outline:2px solid #8ef5cf;outline-offset:2px}
+  .al-sheet-body {flex:1;min-height:0;overflow:hidden auto;overscroll-behavior:contain;display:grid;align-content:start;gap:12px;
+    padding:2px 14px calc(16px + env(safe-area-inset-bottom))}
+  /* The controls and Riders lie flat in the sheet: no card of their own, no pop of their own. */
+  .rr .al-hud.al-glass .al-sheet :is(.al-actions,.al-racing) {
+    position:static;inset:auto;transform:none;translate:none;scale:none;filter:none;opacity:1;
+    width:auto;min-width:0;max-width:none;max-height:none;margin:0;overflow:visible;
+    background:none;border:0;border-radius:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;
+    transition:none;animation:none;
+  }
+  .rr .al-hud.al-glass .al-sheet .al-actions {padding:0}
+  .rr .al-hud.al-glass .al-sheet .al-actions:not(.al-open),.rr .al-hud.al-glass .al-sheet .al-racing[hidden] {display:none}
+  .rr .al-hud.al-glass .al-sheet .al-actions.al-open+.al-racing {padding:14px 0 0;border-top:1px solid #ffffff1f}
+  .rr .al-hud.al-glass .al-sheet .al-racing {padding:0}
+  /* Tap the scene around the sheet to put it away (the ride's own controls stay above this). */
+  .rr .al-hud.al-glass.al-sheeted>.al-scrim {display:block;position:absolute;inset:0;background:#02081452;
+    animation:al-scrim-in var(--ifl-dur-quick) ease-out}
+  @keyframes al-scrim-in {from {opacity:0}}
+  /* Whatever floated above the ride bar (riders list, map tools, tips) floats above the sheet. */
+  .al-hud.al-glass.al-sheeted>:not(.rh-bar,.al-road,.al-load,.al-names,.rh-pulses,.al-sheet,.al-scrim) {--base:calc(50% + 10px)}
+  .al-hud.al-glass.al-sheeted.al-sheet-full>:not(.rh-bar,.al-road,.al-load,.al-names,.rh-pulses,.al-sheet,.al-scrim) {--base:calc(100% - var(--top) + 10px)}
+  /* The ride bar steps aside, and comes back when the sheet goes. */
+  .al-hud.al-glass .rh-bar {transition:opacity var(--ifl-dur-quick) ease-out,translate var(--ifl-dur-spring) var(--ifl-ease-spring)}
+  .al-hud.al-glass.al-sheeted .rh-bar {opacity:0;translate:0 32px;pointer-events:none;
+    transition-duration:var(--ifl-dur-exit);transition-timing-function:var(--ifl-ease-exit)}
+  /* Pulses: a single one-line pill under the route title. */
+  .al-hud.al-glass .rh-pulses {transition:top var(--ifl-dur-spring) var(--ifl-ease-spring)}
+  .al-hud.al-glass.al-sheeted .rh-pulses {top:var(--al-pill-top,calc(var(--top) + 56px));left:var(--left);transform:none;align-items:flex-start;
+    max-width:min(var(--al-pill-w,100%),calc(100% - var(--left) - var(--right)))}
+  .al-hud.al-glass.al-sheeted .rh-pulse {min-width:0;width:auto;max-width:100%;gap:9px;padding:5px 16px 5px 5px;border-radius:999px}
+  .al-hud.al-glass.al-sheeted .rh-pulse+.rh-pulse {display:none}
+  .al-hud.al-glass.al-sheeted .rh-pulse .rh-ic {width:30px;height:30px;border-radius:50%}
+  .al-hud.al-glass.al-sheeted .rh-pulse .rh-ic svg {width:17px;height:17px}
+  .al-hud.al-glass.al-sheeted .rh-pulse .rh-tx {flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}
+  .al-hud.al-glass.al-sheeted .rh-pulse :is(b,span) {display:inline;margin:0;font-size:13px}
+  .al-hud.al-glass.al-sheeted .rh-pulse span:not(:empty)::before {content:" · "}
+  .al-hud.al-glass.al-sheeted .rh-pulse button {padding:6px 12px}
+  /* (automated browsers keep the junction chooser out with the sheet: it waits under the pill) */
+  .rr.rr .al-hud.al-glass.al-sheeted.al-sheeted.al-sheeted .al-turn {top:var(--al-turn-top,calc(var(--top) + 110px));bottom:auto}
+  .rr .al-hud.al-glass.al-sheeted:not(.al-sheet-full) .al-turn {z-index:9}
+}
+@media (max-width:880px) and (prefers-reduced-motion:reduce) {
+  .rr .al-hud.al-glass .al-sheet:not(.al-sheet-open) {translate:none}
+  .al-hud.al-glass.al-sheeted .rh-bar {translate:none}
+}
+@media (max-width:880px) and (forced-colors:active) {
+  .rr .al-hud.al-glass .al-sheet {border:1px solid CanvasText;border-bottom:0}
+  .al-sheet-handle i {background:CanvasText}
+}

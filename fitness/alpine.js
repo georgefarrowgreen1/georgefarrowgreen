@@ -2936,6 +2936,10 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     const wake=()=>{clearTimeout(wakeTimer);if(panel.classList.contains("al-settled"))requestAnimationFrame(()=>panel.classList.remove("al-settled"));};
     let wakeTimer=0;
     if(state.seconds>0&&!hushed()){panel.classList.add("al-settled");wakeTimer=setTimeout(wake,1500);}
+    // On phones and split views the controls and Riders open as a bottom sheet.
+    const sheet=rideSheet(panel,[foot,racing],{close:()=>openControls(false),opener:()=>gear,place:()=>place()});
+    canvas.after(sheet.scrim);loading.before(sheet.el);
+    sheet.sync(false);
     // Group rides, races and events keep their roster on screen.
     panel.classList.toggle("al-social",mode==="friends"||mode==="race"||mode==="twin"||!!event);
     const idle=idleControls(panel);
@@ -2956,6 +2960,20 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(!panel.isConnected)return;
       const box=panel.getBoundingClientRect(),under=navigation.getBoundingClientRect();
       panel.style.setProperty("--rh-h",bar.el.offsetHeight+"px");
+      // With the bottom sheet out, the Pulse pill sits under the route title, the
+      // round map and the settings button, and the junction chooser under it.
+      if(sheet.open){
+        // (on a phone held upright the map and settings step aside while a junction is chosen)
+        const aside=panel.classList.contains("al-choosing")&&box.width<=640&&box.height>box.width;
+        const side=aside?[]:[mapBtn,gradient,gearDock].map(laid).filter(b=>b&&b.top<box.height/2);
+        const head=laid(top),pill=Math.round((head?.bottom??0)+8);
+        const edge=Math.min(box.width-12,...side.filter(b=>b.top<pill+44).map(b=>b.left-12));
+        panel.style.setProperty("--al-pill-top",pill+"px");
+        panel.style.setProperty("--al-pill-w",Math.round(Math.max(160,edge-(head?.left??12)))+"px");
+        panel.style.setProperty("--al-turn-top",Math.round(Math.max(pill+52,...side.map(b=>b.bottom+10)))+"px");
+        panel.style.removeProperty("--rh-x");panel.style.removeProperty("--rh-w");
+        return;
+      }
       // On a phone the controls open beneath the round map, its grade and the settings button.
       if(box.width<=640){
         const low=Math.max(0,...[mapBtn,gradient,gearDock].map(el=>laid(el)?.bottom||0));
@@ -3005,7 +3023,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
         else if(cmd.kind==="lap")lap();
         else if(mode==="friends"&&Object.hasOwn(reactions,cmd.kind))react(cmd.kind);
       },notice):()=>{};
-    stopDraw=()=>{clearTimeout(settleTimer);clearTimeout(wakeTimer);settling=null;unbutton();wheel?.release();wheel=null;meetup=null;sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);idle.stop();insight.clear();};
+    stopDraw=()=>{sheet.stop();clearTimeout(settleTimer);clearTimeout(wakeTimer);settling=null;unbutton();wheel?.release();wheel=null;meetup=null;sound.close();if(mac)window.astraTelemetry?.({});unlink();mic?.close();rain.destroy();resize.disconnect();desktop.stop();clearTimeout(tipTimer);idle.stop();insight.clear();};
     const riding=()=>zoom.hidden||desktop.wide.matches&&!lost;
     let guided;
     // Locked races and automatic turnarounds use the road-name row. Never
@@ -3046,7 +3064,7 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
       if(forkBox.hidden||forkOut)return;
       if(still()||!forkBox.animate){forkBox.hidden=true;place();return;}
       forkOut=forkBox.animate([{opacity:1,translate:"0 0",scale:1,filter:"blur(0)"},{opacity:0,translate:"0 -12px",scale:.97,filter:"blur(6px)"}],
-        {duration:320,easing:"cubic-bezier(.4,0,.6,1)",fill:"forwards"});
+        {duration:320,easing:spring("exit"),fill:"forwards"});
       forkOut.onfinish=()=>{forkBox.hidden=true;forkOut.cancel();forkOut=null;place();};
     }
     function turns(){
@@ -3518,4 +3536,116 @@ export function createWorld({owner,current,metric,profile:known,saveNumbers,redr
     surface:()=>roadSurface(state),
     get name(){return circuits[state.name].name;}
   };
+}
+
+// Phones and split views (880 px wide or less): the ride controls and the Riders
+// drawer open together as one bottom sheet. It opens at half height; drag its
+// handle up for full height or down to put it away (it follows the finger and
+// settles on a spring), tap the handle to switch, or close it with its Close
+// button, a tap on the scene around it or Escape. While it is out, Pulses
+// shrink to a pill under the route title and the ride bar steps aside
+// (alpine.css). parts: [controls, riders]; above 880 px they go back in place.
+export function rideSheet(panel,[controls,riders],{close,opener,place}){
+  const narrow=matchMedia("(max-width:880px)");
+  const handle=h("button.al-sheet-handle",{type:"button","aria-label":"Expand panel"},h("i",{"aria-hidden":"true"}));
+  const shut=h("button.al-sheet-close",{type:"button","aria-label":"Close panel",title:"Close panel",onclick:()=>close()},icon("x",18));
+  const body=h("div.al-sheet-body");
+  const el=h("div.al-sheet",{role:"region","aria-label":"Ride panel",tabindex:"-1","data-snap":"half"},
+    h("div.al-sheet-top",{},handle,shut),body);
+  const scrim=h("div.al-scrim",{"aria-hidden":"true",onclick:()=>close()});
+  const marks=[controls,riders].map(part=>{const mark=document.createComment("");part.before(mark);return mark;});
+  let placed=false,shown=false,snap="half",back=null,ridersOpen=false,drag=null,dragged=false;
+  const isOpen=()=>controls.classList.contains("al-open")||!riders.hidden;
+  const later=()=>requestAnimationFrame(()=>place());
+  function setSnap(next){
+    snap=next;el.dataset.snap=next;
+    handle.setAttribute("aria-label",next==="full"?"Shrink panel":"Expand panel");
+    panel.classList.toggle("al-sheet-full",shown&&next==="full");
+    later();
+  }
+  function sync(focus=true){
+    const on=narrow.matches;
+    if(on!==placed){
+      placed=on;
+      if(on)body.append(controls,riders);
+      else{marks[0].after(controls);marks[1].after(riders);}
+    }
+    const want=on&&isOpen();
+    if(want!==shown){
+      shown=want;
+      if(want){
+        // Each time it opens at half height, wherever the last one was dragged.
+        el.classList.add("al-sheet-drag");el.style.removeProperty("height");setSnap("half");
+        void el.offsetHeight;el.classList.remove("al-sheet-drag");
+        el.classList.add("al-sheet-open");panel.classList.add("al-sheeted");
+        if(focus&&!el.contains(document.activeElement)){back=document.activeElement;el.focus({preventScroll:true});}
+      }else{
+        el.classList.remove("al-sheet-open");panel.classList.remove("al-sheeted","al-sheet-full");
+        const at=document.activeElement;
+        // (a tap on the scene leaves focus on the ride dialog itself)
+        if(!at||el.contains(at)||!at.matches("button,input,select,textarea,a[href],[tabindex]:not([tabindex='-1'])")){
+          const to=back?.isConnected&&!el.contains(back)?back:opener();
+          to?.focus({preventScroll:true});
+        }
+        back=null;
+      }
+      later();
+    }
+    // Riders is a long drawer: the sheet grows to full height if it doesn't fit.
+    const now=!riders.hidden;
+    if(shown&&now&&!ridersOpen)requestAnimationFrame(()=>{if(shown&&snap==="half"&&body.scrollHeight>body.clientHeight+1)setSnap("full");});
+    ridersOpen=now;
+  }
+  handle.addEventListener("click",()=>{
+    if(dragged){dragged=false;return;}
+    if(shown)setSnap(snap==="full"?"half":"full");
+  });
+  handle.addEventListener("pointerdown",e=>{
+    if(!shown||e.button>0)return;
+    dragged=false;
+    const start=el.offsetHeight;
+    el.classList.add("al-sheet-drag");
+    el.style.setProperty("height","100000px");
+    const full=el.offsetHeight;
+    el.style.setProperty("height",start+"px");
+    drag={id:e.pointerId,y:e.clientY,start,full,half:panel.clientHeight/2,h:start,v:0,at:e.timeStamp,last:e.clientY};
+    try{handle.setPointerCapture(e.pointerId);}catch{}
+  });
+  handle.addEventListener("pointermove",e=>{
+    if(!drag||e.pointerId!==drag.id)return;
+    const dy=e.clientY-drag.y;
+    if(!dragged&&Math.abs(dy)<5)return;
+    dragged=true;
+    const dt=Math.max(1,e.timeStamp-drag.at);
+    drag.v=.7*(drag.last-e.clientY)/dt+.3*drag.v;
+    drag.at=e.timeStamp;drag.last=e.clientY;
+    drag.h=Math.max(0,Math.min(drag.full,drag.start-dy));
+    el.style.setProperty("height",drag.h+"px");
+  });
+  const release=e=>{
+    if(!drag||e.pointerId!==drag.id)return;
+    const {h:height,half,full}=drag,v=e.timeStamp-drag.at>120?0:drag.v;
+    drag=null;
+    el.classList.remove("al-sheet-drag");
+    if(!dragged){el.style.removeProperty("height");return;}
+    // Settle where it's heading: a flick carries it on to the next stop.
+    const aim=height+v*180;
+    const to=[0,half,full].reduce((a,b)=>Math.abs(b-aim)<Math.abs(a-aim)?b:a);
+    if(to===0){close();return;}
+    el.style.removeProperty("height");
+    setSnap(to===full?"full":"half");
+  };
+  handle.addEventListener("pointerup",release);
+  handle.addEventListener("pointercancel",release);
+  el.addEventListener("keydown",e=>{
+    if(e.key!=="Escape"||e.defaultPrevented||!shown)return;
+    e.preventDefault();e.stopPropagation();close();
+  });
+  const watch=new MutationObserver(()=>sync());
+  watch.observe(controls,{attributes:true,attributeFilter:["class"]});
+  watch.observe(riders,{attributes:true,attributeFilter:["hidden"]});
+  const change=()=>sync(false);
+  narrow.addEventListener("change",change);
+  return {el,scrim,sync,get open(){return shown;},
+    stop(){watch.disconnect();narrow.removeEventListener("change",change);}};
 }
