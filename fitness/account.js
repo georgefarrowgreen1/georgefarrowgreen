@@ -7,6 +7,16 @@
 const API = "/api/fitness";
 // (iOS 15 has no AbortSignal.timeout: the same, by hand, as the account's page and Weather have)
 if (typeof AbortSignal !== "undefined" && !AbortSignal.timeout) AbortSignal.timeout = (ms) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
+// (Safari before 17.4, and so Astra for Mac on macOS 14.0 to 14.3, has no AbortSignal.any: the first signal to
+// abort aborts the one returned, with its reason)
+if (typeof AbortSignal !== "undefined" && !AbortSignal.any) AbortSignal.any = (signals) => {
+  const c = new AbortController();
+  for (const s of signals) {
+    if (s.aborted) { c.abort(s.reason); break; }
+    s.addEventListener("abort", () => c.abort(s.reason), { once: true, signal: c.signal });
+  }
+  return c.signal;
+};
 async function call(path, { method = "GET", body, form, raw = false, wait = 30000, owner } = {}) {
   let r;
   try {
