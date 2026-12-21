@@ -104,8 +104,41 @@ export function finishHeading(head,field,fallback,bests){
   return head;
 }
 
+// Count a figure such as "12.40", "1,204" or "01:02:03" up from zero, keeping its format, so the totals
+// land with a little ceremony. With reduced motion the final figure simply stays.
+export function countFigure(el,{duration=1100,reduce=globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches}={}){
+  const text=el.textContent.trim();
+  const time=/^(\d+):(\d\d)(?::(\d\d))?$/.exec(text),plain=/^\d{1,3}(?:,\d{3})*(?:\.\d+)?$|^\d+(?:\.\d+)?$/.test(text);
+  if(reduce||!(time||plain))return null;
+  const pad=n=>String(n).padStart(2,"0");
+  let total,format;
+  if(time){
+    const [a,b,c]=[time[1],time[2],time[3]].map(Number),width=time[1].length;
+    total=time[3]===undefined?a*60+b:a*3600+b*60+c;
+    format=t=>time[3]===undefined?String(Math.floor(t/60)).padStart(width,"0")+":"+pad(t%60):
+      String(Math.floor(t/3600)).padStart(width,"0")+":"+pad(Math.floor(t/60)%60)+":"+pad(t%60);
+  }else{
+    const decimals=(text.split(".")[1]||"").length,grouped=text.includes(",");
+    total=Number(text.replace(/,/g,""));
+    format=t=>grouped?t.toLocaleString("en-GB",{minimumFractionDigits:decimals,maximumFractionDigits:decimals}):t.toFixed(decimals);
+  }
+  if(!(total>0))return null;
+  const start=performance.now();
+  const frame=now=>{
+    if(!el.isConnected)return;
+    const p=Math.min(1,(now-start)/duration),eased=1-Math.pow(2,-10*p);
+    const value=time?Math.round(total*eased):total*eased;
+    el.textContent=p<1?format(value):text;
+    if(p<1)requestAnimationFrame(frame);
+  };
+  el.textContent=format(0);
+  requestAnimationFrame(frame);
+  return text;
+}
+
 // The whole screen: the report on the left, saving on the right.
 export function finishLayout({head,stats,panels,keep,exports,discard}){
+  for(const figure of stats?.querySelectorAll?.("dd b")||[])countFigure(figure);
   return h("div.as-finish",{},
     h("section.rr-panel.as-report",{},head,stats,h("div.as-review-grid",{},...panels)),
     h("div.as-group",{},keep,exports.length>0&&h("div.as-links.as-export",{},exports),discard));

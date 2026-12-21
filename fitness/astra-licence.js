@@ -3,6 +3,13 @@
 import {passkeysSupported,signInPasskey,addPasskey,listPasskeys,removePasskey} from "./astra-passkeys.js";
 import {h,icon,svg} from "./ui.js";
 
+// Let a closed sheet finish its exit animation before it leaves the page (at once with reduced motion).
+export function retire(dialog){
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches)return dialog.remove();
+  dialog.inert=true;dialog.setAttribute("aria-hidden","true");
+  setTimeout(()=>{if(!dialog.open)dialog.remove();},320);
+}
+
 export async function request(data,signal,route="astra-licence",withCookie=false){
   const ctrl=new AbortController(),abort=()=>ctrl.abort();
   if(signal?.aborted)abort();
@@ -143,11 +150,12 @@ function message(action,status){
   return "Couldn’t reach Astra. Check your connection and try again.";
 }
 
+const copyIcon=()=>svg(`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 9V6.5A2.5 2.5 0 0 0 12.5 4h-6A2.5 2.5 0 0 0 4 6.5v6A2.5 2.5 0 0 0 6.5 15H9"/></svg>`);
 const codePattern=/^ASTRA-R(?:-[A-F0-9]{4}){8}$/;
 const button=(name,onclick,style="ax-switch")=>h("button."+style,{type:"button",onclick},name);
 function recoveryPanel(code,done){
   const title=h("h2",{},"Save your recovery code");
-  const copy=h("button.ax-copy",{type:"button"},icon("bookmark",18),"Copy code");
+  const copy=h("button.ax-copy",{type:"button"},copyIcon(),"Copy code");
   const feedback=h("span.ax-feedback",{role:"status"});
   const field=h("textarea",{"aria-label":"Recovery code",rows:2,readonly:true,autocomplete:"off",spellcheck:"false",value:code});
   const confirm=button("Done",done,"ax-submit");
@@ -234,7 +242,7 @@ export function astraLogin(first,{account,withInFlite}={}){
       scrub();
       for(const field of dialog.querySelectorAll("textarea"))field.value="";
       handle.value=licence="";
-      dialog.close();dialog.remove();
+      dialog.close();retire(dialog);
       resolve(result);
     }
     function clear(){
