@@ -1202,6 +1202,22 @@ async function desktopMenus(){
   console.log("PASS desktop and compact setup, kit preview, devices, graphics, guided steps and stacked phone controls");
 }
 
+// The countdown's own lookup at Go is the first request sent once its number reads "…". Mark it in the
+// page, where it is sent: reading the page back from the answering side, against a deadline, misses
+// it on a busy machine, and the join then takes the setup list's row.
+const markLookup=p=>p.evaluate(()=>{
+  const send=window.fetch,marked=new WeakSet();
+  window.fetch=(url,init)=>{
+    const number=document.querySelector(".as-join-number");
+    if(number?.textContent==="…"&&!marked.has(number)&&String(url).endsWith("/api/fitness/ride-world")){
+      marked.add(number);
+      init={...init,headers:{...init.headers,"X-Test-Lookup":"1"}};
+    }
+    return send(url,init);
+  };
+});
+const atGo=r=>r.request().headers()["x-test-lookup"]==="1";
+
 // ASTRA_JOIN_COUNTDOWN=1. Reuse the normal ride-world route with synthetic
 // responses; prove placement uses the response at Go rather than setup.
 async function joinCountdownFlow(){
@@ -1211,11 +1227,12 @@ async function joinCountdownFlow(){
     let polls=0,found=0;
     const member={id:"fixture-join-a",name:"Maya Test",edge:0,s:120,dir:1,pick:0,speed:7,lane:1.3};
     const rolling={...member,edge:4,s:740,dir:-1,pick:0,speed:9,lane:2.3};
+    await markLookup(p);
     await p.route("**/api/fitness/ride-world",async r=>{
       const req=r.request().postDataJSON();
       const now=Date.now()+ ++polls;
       if(req.op==="list"){
-        const go=await p.locator(".as-join-number").textContent({timeout:80}).catch(()=>null)==="…";
+        const go=atGo(r);
         if(go)found++;
         const row=go?rolling:member;
         return r.fulfill({json:{now,riders:[{...row,updated:go&&width===320?now-8000:now},
@@ -1279,10 +1296,11 @@ async function friendRegroupFlow(){
     let seq=0,fetches=0,drop=false,stale=false;
     const member={id:"social-fixture",name:"Maya Test",edge:4,s:1050,dir:-1,pick:0,speed:7,lane:2.3};
     const relocated={...member,edge:2,s:415,dir:1,speed:11};
+    await markLookup(p);
     await p.route("**/api/fitness/ride-world",async r=>{
       const req=r.request().postDataJSON(),now=Date.now()+ ++seq;
       if(req.op==="list"){
-        const go=await p.locator(".as-join-number").textContent({timeout:80}).catch(()=>null)==="…";
+        const go=atGo(r);
         if(go)fetches++;
         const row=go?(fetches>1?relocated:{...member,speed:9}):member;
         return r.fulfill({json:{now,riders:[{...row,updated:go&&fetches>1&&stale?now-8000:now}]}});
@@ -2950,6 +2968,27 @@ try{
     await waitForView(theatre);
     assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM fs_world").get().n,1);
     await b.shot("spectator");
+    // A hidden or covered window keeps recording, so it keeps its place for
+    // friends: the same session carries on posting and the viewer's ride stays.
+    const riding=()=>sql.prepare("SELECT session,updated FROM fs_world").get();
+    const seen=riding();
+    const cover=on=>a.p.evaluate(on=>{
+      if(on){
+        Object.defineProperty(document,"hidden",{configurable:true,get:()=>true});
+        Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>"hidden"});
+      }else{delete document.hidden;delete document.visibilityState;}
+      document.dispatchEvent(new Event("visibilitychange"));
+    },on);
+    await cover(true);
+    for(let i=0;;i++){
+      await a.p.waitForTimeout(500);
+      const now=riding();
+      assert.equal(now?.session,seen.session,"a hidden window keeps its live session");
+      if(i>=8&&now.updated>seen.updated+3500)break;
+      assert(i<40,"a hidden window keeps posting its position");
+    }
+    assert(await theatre.getByText("Maya Ellis · Seabreeze").isVisible());
+    await cover(false);
     await a.click("Pause");
     await theatre.getByText("No friends live on this course").waitFor();
     await theatre.getByRole("button",{name:"Close",exact:true}).click();
@@ -2964,8 +3003,14 @@ try{
     assert.equal(download.suggestedFilename(),"Astra-ride.png");
     await a.click("Save ride");await a.dialog.waitFor({state:"hidden"});
     await a.p.locator("dialog#sheet[open]").waitFor();await a.p.keyboard.press("Escape");
-    await a.p.getByRole("button",{name:"Open Astra ride",exact:true}).waitFor();
-    await a.p.getByRole("button",{name:"Open Astra",exact:true}).click();
+    // (Fitness 12: the ride just saved is Today's own card, by its name; Astra starts from Ride)
+    await a.p.getByRole("button",{name:"Today",exact:true}).click();
+    const saved=a.p.getByRole("region",{name:"Today's ride",exact:true});
+    await saved.getByRole("heading",{name:"Astra · Seabreeze",exact:true}).waitFor();
+    await saved.getByRole("button",{name:"Open the ride",exact:true}).waitFor();
+    await a.p.locator(".tabbar button.tab:not(.side-only)").filter({hasText:"Ride"}).first().click();
+    await a.p.locator(".mx-pad:visible").filter({hasText:"Astra"}).first().click();
+    await a.dialog.locator(".al-options").waitFor();
     await a.click("Garage");
     assert.equal(await a.dialog.getByRole("combobox",{name:"Jersey",exact:true}).inputValue(),"3");
     assert.equal(await a.dialog.getByLabel("Wheels").inputValue(),"2");

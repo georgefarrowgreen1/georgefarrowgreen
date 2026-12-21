@@ -256,3 +256,63 @@ test("a coasting rider fades back on their recorded line without a catch-up spri
     assert.equal(alpha,1);
   }
 });
+
+const expired=request=>request.resolve({ok:false,status:409,json:async()=>({error:"Live ride expired. Reconnect from the pause screen."})});
+
+test("presence that lapsed over a long silence is renewed by one join from where the rider is now",async t=>{
+  const f=fixture(t),{group,state,requests,sockets}=f;
+  await f.reply({relay:"a".repeat(96)});
+  // A suspended tab or a long outage: twelve seconds pass with no grant
+  // while the recorder carries on.
+  while(f.now<12000){
+    assert.equal(f.pulse().op,"move");
+    await f.timeout();
+  }
+  assert.equal(group.publishing,false);
+  state.s=260;state.progress=68;
+  expired(f.pulse());
+  await settle();
+  assert.equal(group.session,"");
+  assert.equal(group.message,"Reconnecting…");
+  assert.deepEqual(group.health(),offline);
+  const before=f.now,join=f.pulse();
+  assert.equal(f.now-before,1000);
+  assert.deepEqual([join.op,join.session,join.room,join.s,join.progress],["join","",room,260,68]);
+  const renewed="4".repeat(32);
+  await f.reply({session:renewed,relay:"b".repeat(96)});
+  assert.equal(group.session,renewed);
+  assert.equal(group.publishing,true);
+  assert.equal(group.all().length,1);
+  assert.equal(sockets.at(-1).token,"b".repeat(96));
+  assert.deepEqual(requests.filter(r=>r.op==="leave"),[]);
+  // The renewed grant is fresh: a refusal now means another screen took
+  // the session, which still ends presence without a second join.
+  const move=f.pulse();
+  assert.deepEqual([move.op,move.session],["move",renewed]);
+  expired(move);
+  await settle();
+  assert.equal(f.scheduled,false);
+  assert.equal(group.session,"");
+  assert.equal(group.message,"Live ride expired. Reconnect from the pause screen.");
+  assert.deepEqual(requests.map(r=>r.op).slice(-3),["move","join","move"]);
+});
+
+test("a refused rejoin is final and an unanswered one keeps the normal backoff",async t=>{
+  const f=fixture(t),{group,requests}=f;
+  await f.reply();
+  while(f.now<12000){f.pulse();await f.timeout();}
+  expired(f.pulse());
+  await settle();
+  assert.equal(f.pulse().op,"join");
+  await f.timeout();
+  // Still joining, still spaced out: never a burst of joins.
+  const at=f.now,again=f.pulse();
+  assert.equal(again.op,"join");
+  assert.equal(f.now-at,1600);
+  again.resolve({ok:false,status:409,json:async()=>({error:"This event has not started yet."})});
+  await settle();
+  assert.equal(f.scheduled,false);
+  assert.equal(group.session,"");
+  assert.equal(group.message,"This event has not started yet.");
+  assert.deepEqual(requests.filter(r=>r.op==="leave"),[]);
+});

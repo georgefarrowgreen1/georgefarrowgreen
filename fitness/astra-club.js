@@ -12,11 +12,21 @@ import {earthLabels} from "./astra-earth-data.js";
 import {formats,formatName,venueOf,eligibleCourse,eventLength,raceCalls} from "./astra-race-rules.js";
 import {championshipView,finishReview} from "./astra-racing.js";
 export {standings,teamTimes} from "./astra-racing.js";
-export const astraAPI=owner=>async(op,params={})=>{
-  const res=await fetch("/api/fitness/astra",{method:"POST",headers:{"Content-Type":"application/json",
-    "X-Inflite-Route-Owner":owner},body:JSON.stringify({op,...params}),signal:AbortSignal.timeout(8500)});
-  const data=await res.json();
-  if(!res.ok)throw Object.assign(Error(data.error||"Astra is offline."),{status:res.status});
+// A caller's signal cancels its own request. With no network, or no answer
+// in 8.5 s, say so in Astra's words, never the browser's. A proxy's or a
+// signed-out reply can be an empty or HTML page: keep its status either way.
+export const astraAPI=owner=>async(op,params={},signal)=>{
+  const timeout=AbortSignal.timeout(8500);
+  let res,data;
+  try{
+    res=await fetch("/api/fitness/astra",{method:"POST",headers:{"Content-Type":"application/json",
+      "X-Inflite-Route-Owner":owner},body:JSON.stringify({op,...params}),signal:signal?AbortSignal.any([signal,timeout]):timeout});
+  }catch(e){
+    if(signal?.aborted)throw e;
+    throw Object.assign(Error("Couldn’t reach Astra. Check your connection and try again."),{cause:e});
+  }
+  try{data=await res.json();}catch{}
+  if(!res.ok||!data)throw Object.assign(Error(data?.error||"Astra is offline."),{status:res.status});
   return data;
 };
 // Only active riders can get a one-use ticket. Browser and native transports
@@ -839,7 +849,7 @@ export function draftReadout(){
 }
 
 export function shareScreen(api,current,read,receive,notify){
-  let closed=false,timer,id,ack=0,lastShift=0,failed=false;
+  let closed=false,timer,id,ack=0,lastShift=0,failed=false,heard=performance.now();
   const request=(action,params={})=>api("companion",{id,action,...params});
   const stop=()=>{if(id)request("close").catch(()=>{});};
   async function send(){
@@ -850,7 +860,17 @@ export function shareScreen(api,current,read,receive,notify){
       const next=await request(id?"update":"open",{data:read(),ack});
       if(next.id)id=next.id;
       if(closed||!current()){stop();return;}
-      if(next.closed){notify("Companion session ended");return;}
+      if(next.closed){
+        // The service clears a session left silent for a minute (a long
+        // outage while the ride carried on): open a new one, once. A session
+        // that ends while it is being kept up was taken over by another
+        // screen, and stays ended.
+        if(start-heard<60000){notify("Companion session ended");return;}
+        id=null;ack=lastShift=0;heard=start;failed=true;
+        timer=setTimeout(send,1150);
+        return;
+      }
+      heard=start;
       // A shift can already be near its 2.2 s deadline when it leaves the
       // queue. Bound its total age with this request's round trip. Never
       // retry a refused shift if trainer ownership returns before expiry.
@@ -1884,7 +1904,12 @@ export function openCompanion(owner,current,metric=true,accountLink){
       if(!stopped&&current()&&id===session&&token===pending){
         waitingFor={seq,kind,edge,dir,pick,junction};feedback.textContent="Sent to Astra";
       }
-    }catch(e){if(!stopped&&current()&&id===session&&token===pending)feedback.textContent=e.message;}
+    }catch(e){
+      // The service's own reason where it gave one (a standalone account
+      // keeps it in the reply's body), else that Astra can't be reached.
+      if(!stopped&&current()&&id===session&&token===pending)
+        feedback.textContent=e.body?.error||(e.status?e.message:"Couldn’t reach Astra. Check your connection and try again.");
+    }
     finally{if(pending===token)pending=false;}
   }
   async function read(){
