@@ -323,3 +323,42 @@ test('answering words with no spaces in them: laid out in time that grows with t
   assert.equal(linkify('Write to jo.b+x@mail.example.co.uk, or (sam@example.com).'), `Write to ${a('jo.b+x@mail.example.co.uk')}, or (${a('sam@example.com')}).`);
   assert.match(linkify('See https://example.com/a?b=1.'), /^See <a href="https:\/\/example\.com\/a\?b=1"[^>]*>https:\/\/example\.com\/a\?b=1<\/a>\.$/);
 });
+
+test('any email is read once from start to end, whatever its tags are', async () => {
+  const { htmlToText, bodyInner } = await load('src/quote.js'), { microdata, jsonLd } = await load('src/spot.js');
+  const fill = (s, n = 1 << 20) => s.repeat(Math.ceil(n / s.length)).slice(0, n), order = '<div itemscope itemtype="http://schema.org/Order">';
+  const pages = [`<${fill('a')}`, `</${fill('a')}`, fill('<a "'), fill(`<a "<b '`), fill('<body '), `<body>${fill('</body ')}`, ...['title', 'script', 'style', 'head'].map((t) => `<${t}>${fill(`</${t} `)}`),
+    `application/ld+json<script type=${fill(' ')}>`, `${order}<b itemprop="${fill('x ')}">hi</b>`, `${order}${fill('<b itemprop="n">h</b>')}`, `${order}${'<b itemprop="n">'.repeat(250)}${fill('hello ')}`];
+  for (const p of pages) for (const f of [htmlToText, bodyInner, microdata, jsonLd]) {
+    const [ms] = await timed(() => f(p));
+    assert.ok(ms < 1500, `${f.name} of ${JSON.stringify(p.slice(0, 40))}: ${Math.round(ms)} ms`);
+  }
+});
+
+test('an ordinary email reads as it did', async () => {
+  const { htmlToText, bodyInner } = await load('src/quote.js'), { microdata, jsonLd } = await load('src/spot.js');
+  const page = `<!doctype html><html><head><title>Hi</title><style>p{color:red}</style></head><body class="a"><p style="x" onclick="y()">Hello &amp; <b title="a > b">welcome</b><br/>1 < 2</p><!-- not this --><script>no()</script><a href="java&#115;cript:x" title='q'>Link</a></body></html>`;
+  assert.equal(htmlToText(page), 'Hello & welcome\n1 < 2\nLink');
+  assert.equal(bodyInner(page), `<p style="x">Hello &amp; <b title="a &gt; b">welcome</b><br>1 &lt; 2</p><a title="q">Link</a>`);
+  assert.deepEqual(jsonLd(`<script data-x=1 TYPE = 'application/ld+json' >{"a":1}</script><script type=application/ld+json>[2]</script><script type="text/plain">3</script>`), [{ a: 1 }, [2]]);
+  assert.deepEqual(microdata('<div itemscope itemtype="http://schema.org/Order"><meta itemprop="orderNumber name" content="A1"><span itemprop=seller>The <b>Shop</b></span><i itemprop="n">1</i><i itemprop="n">2</i><i itemprop="n">3</i></div>'),
+    [{ '@type': 'http://schema.org/Order', orderNumber: 'A1', name: 'A1', seller: 'The Shop', n: ['1', '2', '3'] }]);
+});
+
+test('a preview, a zone, a list of dates and a rule that never matches each take no time', async () => {
+  const { withoutCss } = await load('src/without-css.js'), { zoneOfTzid, icsBookings } = await load('src/spot.js'), { parseRule, expand } = await load('src/repeat.js');
+  const quick = async (what, f, most = 1000) => { const [ms] = await timed(f); assert.ok(ms < most, `${what}: ${Math.round(ms)} ms`); };
+  for (const p of [`{${'a'.repeat(1e6)}`, `{a:}${'@a'.repeat(5e5)}`, `{a:}x${' '.repeat(1e6)}x`, `{a:}${'a,'.repeat(5e5)}`]) await quick(JSON.stringify(p.slice(0, 8)), () => withoutCss(p));
+  await quick('a zone', () => assert.equal(zoneOfTzid('a'.repeat(290000)), null));
+  await quick('dates', () => icsBookings(`BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:1\nDTSTART:20270105T100000Z\nRRULE:FREQ=DAILY\nEXDATE;TZID=Europe/London:${'20270105T100000,'.repeat(18000)}\nEND:VEVENT\nEND:VCALENDAR`, { zone: 'Europe/London' }));
+  const rule = parseRule('FREQ=YEARLY;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYSETPOS=300'), now = Date.UTC(2026, 11, 22), wall = { y: 2026, mo: 1, d: 5, hh: 9, mi: 0 };
+  await quick('a rule', () => { for (let i = 0; i < 50; i++) expand(rule, { wall, zone: 'Europe/London', from: now, to: now + 366 * 864e5 }); });
+  assert.equal(withoutCss('*, body, td { margin: 0 } Hello {name}, @media x { .a { b: c } } bye'), '  Hello {name , bye');
+});
+
+test('a badly quoted tag before a large picture costs nothing after it', async () => {
+  const { bodyInner, htmlToText } = await load('src/quote.js');
+  const page = `<table><tr><td width="20"">Hi</td></tr></table><img src="data:image/jpeg;base64,${'A'.repeat(1.2e6)}"><p class="x">Bye</p>`;
+  assert.equal(htmlToText(page).replace(/\s+/g, ' ').slice(-3), 'Bye');
+  assert.ok(htmlToText(page).length < 200 && bodyInner(page).includes('<img src="data:image/jpeg'));
+});
