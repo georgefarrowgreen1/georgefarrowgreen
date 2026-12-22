@@ -29,7 +29,7 @@
   "workers_dev": true,
   "vars": {
     "TICK_HOST": "inflite-apps.georgefarrowgreen.workers.dev",
-    "HUB_ORIGINS": "https://inflite.ai,https://next.inflite.ai,https://os.inflite.ai"
+    "HUB_ORIGINS": "https://inflite.ai,https://next.inflite.ai,https://os.inflite.ai,https://2.inflite.ai"
   },
   // Custom domains, each with its own DNS record.
   "routes": [
