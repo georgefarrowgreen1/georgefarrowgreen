@@ -152,6 +152,17 @@ test('originOk takes InFlite’s hub origins exactly, beside its own address; /.
   assert.equal(new Set(await list(env)).size, (await list(env)).length, 'each once');
 });
 
+test('the two sites’ settings name the same hub origins, InFlite 2 among them, so a passkey made at the older address can be used there', async () => {
+  const said = (f) => /"HUB_ORIGINS": "([^"]+)"/.exec(readFileSync(new URL('../../../' + f, import.meta.url), 'utf8'))[1], apps = said('wrangler.worker.jsonc');
+  assert.equal(said('wrangler.gfg.jsonc'), apps);
+  const { origins } = await (await drive('https://georgefarrowgreen.com/.well-known/webauthn', { env: { HUB_ORIGINS: apps } }).run()).json();
+  assert.ok(origins.includes('https://2.inflite.ai'));
+  // (a browser looks at no more than five different sites' names in the list)
+  assert.ok(new Set(origins.map((o) => new URL(o).hostname.split('.').slice(-2).join('.'))).size <= 5);
+  const chat = new Request('https://chat.inflite.ai/api/pigeon/passkey-add');
+  assert.ok(originOk('https://2.inflite.ai', chat, { HUB_ORIGINS: apps })); for (const bad of ['https://2-next.inflite.ai', 'https://3.inflite.ai', 'http://2.inflite.ai', 'https://2.inflite.ai.evil.example']) assert.ok(!originOk(bad, chat, { HUB_ORIGINS: apps }), bad);
+});
+
 test('a sign-in used from the hub is named InFlite’s (and only from the hub)', () => {
   const r = (path, headers) => new Request('https://weather.inflite.ai' + path, { headers });
   assert.equal(homeOf(r('/api/weather/me', { 'X-Hub-Ok': '1' })), 'inflite');
