@@ -294,3 +294,32 @@ test('two switches turned on at once, each before the other’s written: both re
   await setSpot(env, null, { trips: true });
   assert.deepEqual(JSON.parse(sql.prepare(`SELECT v FROM meta WHERE k = 'spot_back'`).get().v).kinds.sort(), ['bills', 'parcels', 'trips'], 'and one more after');
 });
+
+// =====================================================================================================================
+// booking details that point at each other
+// =====================================================================================================================
+test('booking details that name one another over and over: read in a moment, and a real booking still found by its references', { skip }, async () => {
+  const { reservationsIn, spotEmail } = await load('src/spot.js');
+  const web = (n, w) => [{ '@graph': Array.from({ length: n }, (_, i) => ({ '@id': `#${i}`, '@type': 'EventReservation', x: Array.from({ length: w }, (_, j) => ({ '@id': `#${j % n}` })) })) }];
+  const size = (v) => (v && typeof v === 'object' ? 1 + Object.values(v).reduce((n, x) => n + size(x), 0) : 1);
+  const [ms, found] = await timed(() => reservationsIn(web(12, 12)));
+  assert.ok(size(found) < 60000, `${size(found)} parts kept`);
+  assert.ok(ms < 250, `${Math.round(ms)} ms`);
+  const [big] = await timed(() => reservationsIn(web(40, 40)));
+  assert.ok(big < 500, `${Math.round(big)} ms`);
+  // (a flight whose airline and airports are written once and pointed at, as airlines do)
+  const f = flight('ABC123', '4821'), r = f.reservationFor, airports = [['#from', 'departureAirport'], ['#to', 'arrivalAirport']].map(([id, k]) => { const a = { '@id': id, ...r[k] }; r[k] = { '@id': id }; return a; });
+  const [b] = await spotEmail({ html: LD({ '@context': 'http://schema.org', '@graph': [f, ...airports] }), sender: 'a@easyjet.com' });
+  assert.equal(b?.ref, 'ABC123'); assert.equal(b.from, 'BRS'); assert.equal(b.to, 'GVA');
+});
+
+test('answering words with no spaces in them: laid out in time that grows with their length, and addresses still linked', { skip }, async () => {
+  const { linkify } = await load('src/quote.js');
+  for (const c of ['a', '_', 'a.', 'a@', '-'] ) {
+    const [ms] = await timed(() => linkify(c.repeat(200000 / c.length)));
+    assert.ok(ms < 500, `${JSON.stringify(c)}: ${Math.round(ms)} ms`);
+  }
+  const a = (m) => `<a href="mailto:${m}">${m}</a>`;
+  assert.equal(linkify('Write to jo.b+x@mail.example.co.uk, or (sam@example.com).'), `Write to ${a('jo.b+x@mail.example.co.uk')}, or (${a('sam@example.com')}).`);
+  assert.match(linkify('See https://example.com/a?b=1.'), /^See <a href="https:\/\/example\.com\/a\?b=1"[^>]*>https:\/\/example\.com\/a\?b=1<\/a>\.$/);
+});
