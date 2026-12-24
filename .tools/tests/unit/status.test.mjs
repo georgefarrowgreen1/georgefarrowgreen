@@ -362,7 +362,7 @@ test("a day's quarter-hours (while its checks are kept), a code looked up, and u
   await statusUnsubscribe(env, { endpoint: sub(1).endpoint });
   assert.equal(await tellSubscribers(pushEnv, { svcs: ["chat"], title: "x", id: "i3" }), 0);
   await statusSubscribe(env, { sub: sub(3), apps: ["today"], maint: true }, "1.1.1.1");
-  for (const svc of ["today", "morning", "api-today", "perf-today"]) {
+  for (const svc of ["today", "morning", "api-weather", "perf-weather"]) {
     assert.equal(await tellSubscribers(pushEnv, { svcs: [svc], title: "x", id: "today" }), 1, svc);
   }
   assert.equal(await tellSubscribers(pushEnv, { svcs: ["dep-weather"], maint: true, title: "x", id: "dep" }), 2);

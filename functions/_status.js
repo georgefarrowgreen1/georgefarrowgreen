@@ -46,7 +46,7 @@ const cacheKey = (env, path) => new Request(`https://${statusHostOf(env)}${path}
 const S = { ok: 0, warn: 1, down: 2, none: 3 }, NAME = ["ok", "warn", "down", "none"];
 const SVC = Object.fromEntries(STATUS_SERVICES.map((s) => [s.id, s])), JOB = Object.fromEntries(STATUS_JOBS.map((j) => [j.id, j]));
 const DEP = Object.fromEntries(STATUS_DEPS.map((d) => [d.id, d]));
-const OTHER = { db: "Database and storage" };
+const OTHER = { "api-today": "Today API", "perf-today": "Today performance", db: "Database and storage" };
 const nameOf = (id) => SVC[id]?.name || JOB[id]?.name || DEP[id]?.name || OTHER[id] || id;
 const known = (id) => !!(SVC[id] || JOB[id] || DEP[id] || OTHER[id]);
 const ORDER = [...STATUS_SERVICES, ...STATUS_JOBS, ...STATUS_DEPS].map((x) => x.id).concat(["db"]), byOrder = (a, b) => ORDER.indexOf(a) - ORDER.indexOf(b);

@@ -1,6 +1,5 @@
 // Read-only, signed-out contracts. No cookies, tokens, customer data or writes.
 export const API_PROBES = [
-  { app: "today", name: "Today API", probe: "https://inflite.ai/api/session", field: "signedIn", value: false },
   { app: "chat", name: "Chat API", probe: "https://chat.inflite.ai/api/pigeon/sync", status: 401, field: "field", value: "session" },
   { app: "weather", name: "Weather API", probe: "https://weather.inflite.ai/api/weather/me", field: "signedIn", value: false },
   { app: "fitness", name: "Fitness API", probe: "https://fitness.inflite.ai/api/fitness/me", field: "signedIn", value: false },

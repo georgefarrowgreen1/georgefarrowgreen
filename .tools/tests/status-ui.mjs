@@ -18,9 +18,9 @@ const fixture = {at:now,since:dayKeys[0],dayKeys,services,
 fixture.incidents.push({...structuredClone(fixture.incidents[0]),id:'resolved-mail',title:'Mail not answering',svcs:['mail'],notOutage:true});
 fixture.bugs=['fixed','new','known','back'].map((state,i)=>({code:`IF-T-TEST${i}`,state,app:i===0?'server':'markets',title:i===0?'Today: building your day':null,first:now-864e5,last:now-3600e3,fixedAt:state==='fixed'||state==='back'?now-1800e3:null,n:i+1}));
 fixture.deps.push(
- {id:'api-today',name:'Today API',monitor:'api',s:'ok',ms:45,why:null},
+ {id:'api-weather',name:'Weather API',monitor:'api',s:'ok',ms:45,why:null},
  {id:'api-fitness',name:'Fitness API',monitor:'api',s:'ok',ms:75,why:null},
- {id:'perf-today',name:'Today performance',monitor:'performance',s:'none',why:'Collecting performance samples'},
+ {id:'perf-weather',name:'Weather performance',monitor:'performance',s:'none',why:'Collecting performance samples'},
  {id:'perf-mail',name:'Mail performance',monitor:'performance',s:'ok',why:'Enough samples; within thresholds'}
 );
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined,args:['--no-sandbox']});
