@@ -157,6 +157,8 @@ test('the two sites’ settings name the same hub origins, InFlite 2 among them,
   assert.equal(said('wrangler.gfg.jsonc'), apps);
   const { origins } = await (await drive('https://georgefarrowgreen.com/.well-known/webauthn', { env: { HUB_ORIGINS: apps } }).run()).json();
   assert.ok(origins.includes('https://2.inflite.ai'));
+  // (and Weather by itself, by the setting too: the older Weather's own address is in the list whatever it says)
+  assert.ok(apps.split(',').includes('https://weather.inflite.ai')); assert.equal(new Set(origins).size, origins.length, 'each once');
   // (a browser looks at no more than five different sites' names in the list)
   assert.ok(new Set(origins.map((o) => new URL(o).hostname.split('.').slice(-2).join('.'))).size <= 5);
   const chat = new Request('https://chat.inflite.ai/api/pigeon/passkey-add');
